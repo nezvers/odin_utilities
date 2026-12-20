@@ -3,6 +3,9 @@
 Tick an item when it is done and verified (tests pass, committed).
 
 ## Next
+- [x] (high) Birthday punching, random-port symmetric NAT against a port restricted NAT (`birthday.odin`, 2026-12-20).
+- [ ] (medium) Random against random (or against a counting symmetric NAT): both sides would send from many sockets and spray at once; the product of mappings and permissions has to be about 64000 for one meeting, so it needs about 250 x 250 per round and a longer window, untested for what real routers allow (mapping table sizes). Real routers are not tried: only the simulation proves the logic.
+- [ ] (low) Birthday punching in the browser build: none (no sockets); the DERP relay or WebRTC carries it.
 - [x] (medium) `TestRouterUdp` (portmap.odin) failed on the Windows runner of GitHub: its stand in router runs on a new thread, which a loaded runner does not start in time. The test waits for it now, and says what the router saw if it fails again.
 - [x] (low) A larger send window: 256 messages and 256 KB instead of 64 (`INVITE_VERSION` 8). In fake_lan one connection went from 2.8 to 10 MB/s at 20 ms ping and from 0.7 to 2.5 MB/s at 80 ms.
 

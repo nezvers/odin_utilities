@@ -59,6 +59,7 @@ To try two computers without anybody at the keys, `odin run tool/coinbot -- --ho
    first and lets the answer in. The STUN servers only answer one small packet at the start.
 3. **Port guessing for symmetric NATs**: when the NAT gives a new public port per destination but counts up (many home routers), the code
    carries the step and the last port, and the peer sprays the next ones. Works even between two such NATs.
+   **Birthday punching** (`birthday.odin`): a symmetric NAT with RANDOM ports against a port restricted NAT with a stable mapping. The random side opens 256 extra UDP sockets (256 random public ports) and sends one punch from each to the peer; the peer sprays 256 punches per 200 ms round at random, never repeated ports of the first side's address (each is a permission for that source port); about one of the 256 sockets meets a permitted port per round, and the socket that gets an answer becomes the route to that peer (the others close). Simulated (50 seeds, both roles): 50 of 50 connected, 470 ms on average, 1.4 s worst, about 300 packets from the random side and 450 to 600 from the other. Only while connecting, at most 20 s: 30 to 60 kB/s. Not for the web build (no sockets), and random against random or against a counting symmetric NAT stays out (it needs both roles at once).
 4. **Port forwarding on request**: `LinkPortMap` asks the router (PCP, NAT-PMP, UPnP) to forward the port. The public address becomes stable
    and open, so nothing has to be punched or guessed.
 5. **IPv6**: with a global IPv6 address on both sides there is no NAT, only a stateful firewall that both sides open by sending first.
@@ -76,7 +77,8 @@ To try two computers without anybody at the keys, `odin run tool/coinbot -- --ho
 | same LAN, any NAT | 1 |
 | full cone, address restricted, port restricted (cone) NATs, in any combination | 2 |
 | symmetric NAT that counts up, against anything (including another one) | 3 |
-| symmetric NAT with random ports (carrier and company NATs) against port restricted or symmetric | 4 (router with UPnP/PCP), 5 (IPv6 on both), 6 (DERP, free) or 7 (TURN, account) |
+| symmetric NAT with random ports (carrier and company NATs) against port restricted (birthday punch) | 3 |
+| symmetric NAT with random ports against another random or counting symmetric NAT | 4 (router with UPnP/PCP), 5 (IPv6 on both), 6 (DERP, free) or 7 (TURN, account) |
 | both behind carrier grade NAT with no IPv6 | 6 or 7 (a relay) |
 
 ## Files
@@ -319,7 +321,7 @@ the last few inputs inside each one.
 - **Relays**: DERP (free, no account, `--derp`) covers the last rows of the table. TURN needs an account from a provider (see above). Without either, those rows fail
   and the link says why (`link.nat_mapping`, `PEER_FAILED`).
 - **Encryption** is on (section "Encryption of the Link"); the code is the secret. WireGuard (above) is optional for a virtual LAN.
-- A random-port symmetric NAT against another strict NAT cannot be guessed (no birthday attack: it would need hundreds of sockets).
+- A random-port symmetric NAT is reached by the birthday punch only from a port restricted NAT with a stable mapping (see "Port guessing"). Against another symmetric NAT (random or counting) it cannot be guessed: a relay is needed.
 - The CHANGE-REQUEST test measures the router **and this computer's firewall** together (an unprogrammed Windows firewall drops unsolicited UDP,
   which is correct for security and does not stop punching, because the first outgoing packet opens it).
 - A port mapping lasts 2 hours (the lease) and is removed by `LinkClose`; there is no renewal yet. Not for the web build (`core:net`).

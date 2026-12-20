@@ -15,7 +15,7 @@
 // packet and cannot replay one. The key is per pair of ids and the packet counter in the nonce is checked against a window.
 //
 // Not covered, on purpose and stated in the README: the invite itself must reach the other person privately (a code in a public
-// place gives the channel away), IPv4 only, and two peers behind symmetric NATs (or CGNAT on both sides) need a relay: DERP or TURN.
+// place gives the channel away), IPv4 only, and two peers behind symmetric NATs (or CGNAT on both sides) need a relay: DERP or TURN. (A random-port symmetric NAT against a port restricted one is punched by the birthday method of birthday.odin.)
 // The Link tells (`link.nat`) so the program can say why a connection failed.
 package p2p
 
@@ -189,6 +189,12 @@ Transport :: struct {
     user: rawptr,
     send: proc(user: rawptr, to: net.Endpoint, data: []byte),
     receive: proc(user: rawptr, buffer: []byte) -> (length: int, from: net.Endpoint, ok: bool),
+    // Optional, for birthday punching (birthday.odin): more sockets of the same host, each with its own public mapping. Without them the
+    // transport takes no part in it.
+    extra_open: proc(user: rawptr, index: int) -> bool,
+    extra_close: proc(user: rawptr, index: int),
+    extra_send: proc(user: rawptr, index: int, to: net.Endpoint, data: []byte),
+    extra_receive: proc(user: rawptr, index: int, buffer: []byte) -> (length: int, from: net.Endpoint, ok: bool),
 }
 
 Message :: struct {
@@ -309,6 +315,9 @@ Link :: struct {
     derp: DerpPath,                 // see LinkDerpBegin
     rtc: Rtc,                       // direct channels beside the relay, rtc.odin
     mailbox: LinkMailbox,           // a path through notes of a rendezvous room, see mailbox_link.odin
+    birthday: Birthday,             // see birthday.odin
+    rx_socket: int,                 // while a datagram of an extra socket is handled: its index + 1
+    extra_sockets: [BIRTHDAY_SOCKETS]net.UDP_Socket,
     filter_state: FilterState,
     filter_server: int,
     filter_txid: StunTxId,
@@ -375,6 +384,7 @@ LinkClose :: proc(link: ^Link) {
     }
     LinkRtcClose(link)
     LinkDerpClose(link)
+    LinkBirthdayClose(link)
     if !link.open {
         return
     }
@@ -387,6 +397,12 @@ LinkSendRaw :: proc(link: ^Link, to: net.Endpoint, data: []byte) {
     if IsMailboxEndpoint(to) {
         LinkMailboxSend(link, to, data)
         return
+    }
+    if link.birthday.open_count > 0 {
+        if socket, routed := BirthdayRouteFind(&link.birthday, to); routed {
+            LinkExtraSend(link, socket, to, data)
+            return
+        }
     }
     if slot, is_derp := DerpEndpointSlot(to); is_derp {
         LinkDerpSend(link, slot, data)
@@ -1327,6 +1343,9 @@ LinkHandleDatagram :: proc(link: ^Link, from: net.Endpoint, data: []byte, now_ms
             peer.tx_ms = now_ms
             LinkPushEvent(link, {kind = .PEER_CONNECTED, peer = peer_index})
         }
+        if link.rx_socket > 0 && peer.state == .CONNECTED {
+            LinkBirthdayAdopt(link, peer_index, from)         // the answer below goes out through the same socket
+        }
         if kind == .PUNCH {
             // always answer, the peer may still be punching because our earlier answer was lost
             LinkSendPacket(link, peer, from, .PUNCH_ACK, nil, nil, relay)
@@ -1625,6 +1644,7 @@ LinkDropped :: proc(link: ^Link) -> bool {
 LinkUpdate :: proc(link: ^Link, now_ms: i64) {
     assert(link.open)
     LinkMailboxDrain(link, now_ms)
+    LinkBirthdayUpdate(link, now_ms)
     for _ in 0 ..< DATAGRAMS_PER_UPDATE {
         length, from := LinkReadRaw(link)
         if length < 0 {
@@ -1674,7 +1694,10 @@ LinkUpdate :: proc(link: ^Link, now_ms: i64) {
             if now_ms - peer.punch_start_ms >= PUNCH_TIMEOUT_MS {
                 peer.state = .FAILED
                 LinkPushEvent(link, {kind = .PEER_FAILED, peer = i})
-            } else if now_ms - peer.punch_last_ms >= PUNCH_INTERVAL_MS {
+            } else {
+                LinkBirthdayRound(link, i, peer, now_ms)
+            }
+            if peer.state == .PUNCHING && now_ms - peer.punch_last_ms >= PUNCH_INTERVAL_MS {
                 peer.punch_last_ms = now_ms
                 // every candidate at once: whichever route the NATs allow is the one that answers
                 // guesses first, and not the advertised port itself: every send to a new destination uses up one port of a
@@ -1768,6 +1791,9 @@ LinkUpdatePeer :: proc(link: ^Link, index: int, peer: ^Peer, now_ms: i64) {
         LinkSendAck(link, peer, now_ms)
     }
     PeerMeterUpdate(link, peer, now_ms)
+    if peer.via_relay {
+        LinkBirthdayRound(link, index, peer, now_ms)       // the relay is a way in, not a home
+    }
     // through a relay: keep trying the direct path, the first punch that is answered moves the connection (LinkHandleDatagram)
     if peer.via_relay && now_ms - peer.upgrade_ms >= DERP_UPGRADE_MS {
         peer.upgrade_ms = now_ms

@@ -18,9 +18,14 @@ import "core:time"
 
 SIM_HOSTS :: 8
 SIM_NATS :: 4
-SIM_MAPPINGS :: 256
-SIM_QUEUE :: 128
-SIM_PERMITTED :: 32
+SIM_MAPPINGS :: 512
+SIM_QUEUE :: 400
+SIM_PERMITTED :: 16
+SIM_BIG_PERMITTED :: 1024           // an entry that gets more permissions than the short list (a sprayer) moves to one of these
+SIM_BIG_LISTS :: 2
+SIM_EXTRA :: 256                    // extra sockets of a host (birthday.odin)
+SIM_EXTRA_STRIDE :: 100             // port distance of the private address of extra socket i + 1: port + stride * (i + 1)
+SIM_EXTRA_QUEUE :: 64
 
 SimMapping :: enum {
     INDEPENDENT,
@@ -68,6 +73,7 @@ SimConfigOf :: proc(kind: SimKind) -> SimNatConfig {
 
 SimDatagram :: struct {
     from: net.Endpoint,
+    socket: int,                    // extra socket + 1 it was delivered to, 0 = the main one
     length: int,
     data: [1300]byte,
 }
@@ -84,6 +90,9 @@ SimHost :: struct {
     queue: [SIM_QUEUE]SimDatagram,
     head: int,
     count: int,
+    extra_queue: [SIM_EXTRA_QUEUE]SimDatagram,
+    extra_count: int,
+    extra_open: [SIM_EXTRA]bool,
     derp: SimDerpHost,              // its connection to the fake DERP relay (sim_derp_test.odin)
 }
 
@@ -95,6 +104,7 @@ SimEntry :: struct {
     permitted: [SIM_PERMITTED]net.Endpoint,
     permitted_count: int,
     permitted_next: int,
+    big: int,                       // 0 = none, else index + 1 into SimNat.big
 }
 
 SimNat :: struct {
@@ -104,6 +114,14 @@ SimNat :: struct {
     next_port: int,
     random: u32,
     host_count: int,
+    big: [SIM_BIG_LISTS]SimBigList,
+}
+
+SimBigList :: struct {
+    used: bool,
+    list: [SIM_BIG_PERMITTED]net.Endpoint,
+    count: int,
+    next: int,
 }
 
 SIM_ALLOCATIONS :: 8
@@ -185,7 +203,7 @@ SimGiveV6 :: proc(host: ^SimHost, firewall: bool) {
 }
 
 SimTransport :: proc(host: ^SimHost) -> Transport {
-    return {user = host, send = SimTransportSend, receive = SimTransportReceive}
+    return {user = host, send = SimTransportSend, receive = SimTransportReceive, extra_open = SimExtraOpen, extra_close = SimExtraClose, extra_send = SimExtraSend, extra_receive = SimExtraReceive}
 }
 
 SimTransportSend :: proc(user: rawptr, to: net.Endpoint, data: []byte) {
@@ -204,6 +222,59 @@ SimTransportReceive :: proc(user: rawptr, buffer: []byte) -> (length: int, from:
     return datagram.length, datagram.from, true
 }
 
+// The extra sockets of birthday punching: socket i is "socket i + 1" for the NAT, its own mapping each.
+SimExtraOpen :: proc(user: rawptr, index: int) -> bool {
+    host: ^SimHost = (^SimHost)(user)
+    if host.nat < 0 || index >= SIM_EXTRA {
+        return false
+    }
+    host.extra_open[index] = true
+    return true
+}
+
+SimExtraClose :: proc(user: rawptr, index: int) {
+    host: ^SimHost = (^SimHost)(user)
+    host.extra_open[index] = false
+    for k := 0; k < host.extra_count; {
+        if host.extra_queue[k].socket == index + 1 {
+            host.extra_count -= 1
+            host.extra_queue[k] = host.extra_queue[host.extra_count]
+        } else {
+            k += 1
+        }
+    }
+}
+
+SimExtraSend :: proc(user: rawptr, index: int, to: net.Endpoint, data: []byte) {
+    SimSendVia((^SimHost)(user), index + 1, to, data)
+}
+
+SimExtraReceive :: proc(user: rawptr, index: int, buffer: []byte) -> (length: int, from: net.Endpoint, ok: bool) {
+    host: ^SimHost = (^SimHost)(user)
+    for k in 0 ..< host.extra_count {
+        if host.extra_queue[k].socket == index + 1 {
+            datagram: SimDatagram = host.extra_queue[k]
+            host.extra_count -= 1
+            host.extra_queue[k] = host.extra_queue[host.extra_count]
+            copy(buffer, datagram.data[:datagram.length])
+            return datagram.length, datagram.from, true
+        }
+    }
+    return
+}
+
+SimQueueExtra :: proc(host: ^SimHost, socket: int, from: net.Endpoint, data: []byte) {
+    if socket < 1 || socket > SIM_EXTRA || !host.extra_open[socket - 1] || host.extra_count >= SIM_EXTRA_QUEUE || len(data) > len(host.extra_queue[0].data) {
+        return
+    }
+    datagram: ^SimDatagram = &host.extra_queue[host.extra_count]
+    datagram.from = from
+    datagram.socket = socket
+    datagram.length = len(data)
+    copy(datagram.data[:], data)
+    host.extra_count += 1
+}
+
 SimQueue :: proc(host: ^SimHost, from: net.Endpoint, data: []byte) {
     if host.count >= SIM_QUEUE || len(data) > len(host.queue[0].data) {
         return
@@ -217,6 +288,15 @@ SimQueue :: proc(host: ^SimHost, from: net.Endpoint, data: []byte) {
 
 // What a host sends: through its NAT (creating the mapping and the permission), or straight onto the internet.
 SimSend :: proc(host: ^SimHost, to: net.Endpoint, data: []byte) {
+    SimSendVia(host, 0, to, data)
+}
+
+// The private address of socket `socket` of a host: 0 is the main one, the others are the extra sockets (their own NAT mapping each).
+SimInside :: proc(host: ^SimHost, socket: int) -> net.Endpoint {
+    return {host.private.address, host.private.port + SIM_EXTRA_STRIDE * socket}
+}
+
+SimSendVia :: proc(host: ^SimHost, socket: int, to: net.Endpoint, data: []byte) {
     sim: ^Sim = host.sim
     if _, to_v6 := to.address.(net.IP6_Address); to_v6 {
         if !host.has_v6 {
@@ -249,7 +329,7 @@ SimSend :: proc(host: ^SimHost, to: net.Endpoint, data: []byte) {
         }
         return
     }
-    entry: ^SimEntry = SimNatOutbound(nat, host.private, to)
+    entry: ^SimEntry = SimNatOutbound(nat, SimInside(host, socket), to)
     source: net.Endpoint = {nat.address, entry.external}
     if to_address == nat.address {
         if nat.config.hairpin {
@@ -322,7 +402,7 @@ SimNatOutbound :: proc(nat: ^SimNat, inside: net.Endpoint, to: net.Endpoint) -> 
             continue
         }
         if entry.inside == inside && (!dependent || entry.dest == to) {
-            SimPermit(&entry, to)
+            SimPermit(nat, &entry, to)
             return &entry
         }
     }
@@ -330,16 +410,42 @@ SimNatOutbound :: proc(nat: ^SimNat, inside: net.Endpoint, to: net.Endpoint) -> 
     free_entry^ = {used = true, inside = inside, dest = to}
     if nat.config.mapping == .DEPENDENT_RANDOM {
         nat.random = nat.random * 1664525 + 1013904223
-        free_entry.external = 20000 + int(nat.random >> 8) % 40000
+        for {
+            nat.random = nat.random * 1664525 + 1013904223
+            free_entry.external = 1024 + int(nat.random >> 8) % 64512
+            taken: bool
+            for &other in nat.entries {
+                taken ||= &other != free_entry && other.used && other.external == free_entry.external
+            }
+            if !taken {
+                break
+            }
+        }
     } else {
         nat.next_port += 1
         free_entry.external = nat.next_port
     }
-    SimPermit(free_entry, to)
+    SimPermit(nat, free_entry, to)
     return free_entry
 }
 
-SimPermit :: proc(entry: ^SimEntry, to: net.Endpoint) {
+SimPermit :: proc(nat: ^SimNat, entry: ^SimEntry, to: net.Endpoint) {
+    if entry.big > 0 {
+        big: ^SimBigList = &nat.big[entry.big - 1]
+        for i in 0 ..< big.count {
+            if big.list[i] == to {
+                return
+            }
+        }
+        if big.count < SIM_BIG_PERMITTED {
+            big.list[big.count] = to
+            big.count += 1
+        } else {
+            big.list[big.next] = to
+            big.next = (big.next + 1) % SIM_BIG_PERMITTED
+        }
+        return
+    }
     for i in 0 ..< entry.permitted_count {
         if entry.permitted[i] == to {
             return
@@ -349,6 +455,19 @@ SimPermit :: proc(entry: ^SimEntry, to: net.Endpoint) {
         entry.permitted[entry.permitted_count] = to
         entry.permitted_count += 1
         return
+    }
+    // a sprayer: the short list is full, the entry gets a long one (a real NAT keeps them all for its timeout, this keeps the newest 1024)
+    for i in 0 ..< SIM_BIG_LISTS {
+        if !nat.big[i].used {
+            nat.big[i] = {used = true}
+            entry.big = i + 1
+            for k in 0 ..< SIM_PERMITTED {
+                nat.big[i].list[k] = entry.permitted[k]
+            }
+            nat.big[i].count = SIM_PERMITTED
+            SimPermit(nat, entry, to)
+            return
+        }
     }
     entry.permitted[entry.permitted_next] = to
     entry.permitted_next = (entry.permitted_next + 1) % SIM_PERMITTED
@@ -367,9 +486,13 @@ SimNatInbound :: proc(sim: ^Sim, nat: ^SimNat, source: net.Endpoint, external: i
         case nat.config.filter == .FULL_CONE:
             allowed = true
         case:
-            for i in 0 ..< entry.permitted_count {
-                same_address: bool = entry.permitted[i].address == source.address
-                if same_address && (nat.config.filter == .ADDRESS_RESTRICTED || entry.permitted[i].port == source.port) {
+            count: int = entry.permitted_count
+            list: []net.Endpoint = entry.permitted[:count]
+            if entry.big > 0 {
+                list = nat.big[entry.big - 1].list[:nat.big[entry.big - 1].count]
+            }
+            for permitted in list {
+                if permitted.address == source.address && (nat.config.filter == .ADDRESS_RESTRICTED || permitted.port == source.port) {
                     allowed = true
                     break
                 }
@@ -379,8 +502,15 @@ SimNatInbound :: proc(sim: ^Sim, nat: ^SimNat, source: net.Endpoint, external: i
             return
         }
         for i in 0 ..< sim.host_count {
-            if sim.hosts[i].nat >= 0 && &sim.nats[sim.hosts[i].nat] == nat && sim.hosts[i].private == entry.inside {
-                SimQueue(&sim.hosts[i], source, data)
+            host: ^SimHost = &sim.hosts[i]
+            if host.nat < 0 || &sim.nats[host.nat] != nat || host.private.address != entry.inside.address {
+                continue
+            }
+            offset: int = entry.inside.port - host.private.port
+            if offset == 0 {
+                SimQueue(host, source, data)
+            } else if offset > 0 && offset % SIM_EXTRA_STRIDE == 0 {
+                SimQueueExtra(host, offset / SIM_EXTRA_STRIDE, source, data)
             }
         }
         return
@@ -695,8 +825,9 @@ SimExpected :: proc(a: SimKind, b: SimKind) -> bool {
     symmetric :: proc(kind: SimKind) -> bool {
         return kind == .SYMMETRIC_SEQUENTIAL || kind == .SYMMETRIC_RANDOM
     }
-    // a port that cannot be guessed needs the other side to accept anything, or an address on the open internet
-    if random(a) && (b == .PORT_RESTRICTED || symmetric(b)) || random(b) && (a == .PORT_RESTRICTED || symmetric(a)) {
+    // a port that cannot be guessed needs the other side to accept anything, an address on the open internet, or (random against port restricted)
+    // the birthday punch of birthday.odin; random against another symmetric NAT stays out
+    if random(a) && symmetric(b) || random(b) && symmetric(a) {
         return false
     }
     return true
