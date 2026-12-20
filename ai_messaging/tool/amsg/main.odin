@@ -629,6 +629,9 @@ main :: proc() {
             launch.messenger, launch.relay, launch.auto_reconnect, launch.verbose = config, use_derp, auto_reconnect, verbose
         }
     }
+    if config.freenet && len(config.freenet_gateways) == 0 {
+        p2p.FreenetGatewaysPrefetch()                    // freenet.org's gateway list is read while the screen comes up
+    }
     current = config
     relay_wanted = use_derp
     ChannelSeen(config.channel)
