@@ -92,6 +92,8 @@ MessengerConfig :: struct {
     // direct. A separate way from the Tailscale DERP relays above (there is no relay: when no direct path works the connection fails), may be
     // combined with them. Finding takes a few seconds (the network is polled). The name is the secret: use a password.
     freenet: bool,
+    freenet_gateways: []light.Gateway,   // empty: the public ones. Tests give a gateway of their own on loopback; the slice must outlive the messenger
+    freenet_poll_ms: i64,                // how often the room is read (0: the light node's default)
     use_stun: bool,                      // look up the public address for codes that are sent over the internet (blocking at open)
     receive_dir: string,                 // incoming files go here ("" refuses all)
     auto_accept: bool,                   // accept offers without asking (else a FILE_OFFERED event, then MessengerFileAnswer)
@@ -307,7 +309,7 @@ MessengerOpen :: proc(m: ^Messenger, config: MessengerConfig, now_ms: i64) -> bo
     m.config.password = StringKeep(m.password_buffer[:], config.password)
     MessengerSetReceiveDir(m, config.receive_dir)
     m.config.derp_host = StringKeep(m.derp_host_buffer[:], config.derp_host)
-    if config.freenet {
+    if config.freenet && len(config.freenet_gateways) == 0 {
         m.config.use_stun = true         // the invite in the room must carry the public address: there is no relay behind it (found 2026-12-20, two networks)
     }
     if m.config.max_file_size == 0 {
@@ -401,7 +403,7 @@ FreenetStart :: proc(m: ^Messenger) -> bool {
         room[i * 2 + 1] = HEX[value & 15]
     }
     m.freenet_node = new(light.Light)
-    if !light.LightOpen(m.freenet_node, string(room[:])) {
+    if !light.LightOpen(m.freenet_node, string(room[:]), {gateways = m.config.freenet_gateways, poll_ms = m.config.freenet_poll_ms}) {
         free(m.freenet_node)
         m.freenet_node = nil
         return false
@@ -2518,6 +2520,54 @@ MessengerPasswordTest :: proc(t: ^testing.T) {
     testing.expect(t, !nobody.connected)
     testing.expect(t, !wrong.connected)
     testing.expect_value(t, host.joined, 1)
+}
+
+// Freenet as the way to find each other: a host and a guest that share nothing but the channel name and the password meet through the room of a
+// gateway of our own on loopback (no internet), connect directly and trade a text. The host's invite is in the room, so the guest found it there.
+@(test)
+MessengerFreenetTest :: proc(t: ^testing.T) {
+    gateway := new(light.FakeGateway)
+    defer free(gateway)
+    if !light.FakeGatewayStart(gateway, 3293) {
+        testing.fail_now(t, "the fake gateway could not bind")
+    }
+    defer net.close(gateway.socket)
+    list: [1]light.Gateway = {{"127.0.0.1:3293", string(gateway.public_hex[:])}}
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("freenet-%x", random)
+    defer delete(channel)
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 100})
+    guest: ^Node = NodeOpen({channel = channel, name = "guest", role = .GUEST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 100})
+    testing.expect(t, host != nil && guest != nil)
+    defer NodeClose(host)
+    defer NodeClose(guest)
+    nodes: [2]^Node = {host, guest}
+    connected: bool
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        if guest.connected && host.joined == 1 {
+            connected = true
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, connected, "the guest finds the host's invite in the room and joins")
+    testing.expect(t, gateway.intros >= 2, "both went through the gateway")
+    testing.expect(t, MessengerSendText(guest.m, ALL, "over freenet", p2p.LinkNow()))
+    heard: bool
+    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline) && !heard; {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        heard = Heard(host, "over freenet")
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, heard)
 }
 
 // A pasted code is not enough for a channel with a password: it holds the session secret, and whoever has it could otherwise join under

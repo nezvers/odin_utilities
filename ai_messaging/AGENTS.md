@@ -64,3 +64,4 @@ Channel of humans and agents over p2p, no server.
 ## Tests
 - `odin test ai_messaging -strict-style -vet` (72 tests, ~15 s; `P2P_LIVE=1` adds a live relay test). Tests are at the bottom of the files they test; those of `messenger.odin` use real loopback sockets, those of `session.odin` the fake agent.
 - `odin test <pkg>` leaves `<pkg>.exe` in the working directory: delete it.
+- `MessengerFreenetTest` runs a host and a guest through `freenet/light`'s fake gateway (`MessengerConfig.freenet_gateways`, loopback port 3293): no internet, the invite travels through the room, then a text over the direct link.
