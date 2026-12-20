@@ -1,0 +1,105 @@
+// Two programs that know only a room name find each other through the public Freenet network (no node program, no code to paste), then
+// connect directly and trade a few messages. A way to try `p2p.RendezvousFreenet` between two computers or two networks.
+//
+//   odin run peer_to_peer/tool/meet -- ROOM host [--seconds N]     one side leaves its invite in the room
+//   odin run peer_to_peer/tool/meet -- ROOM guest [--seconds N]    the other side finds it
+//
+// The room name is the secret of the room (the invite note is only readable by those who know it): use a long random one. Updates through the
+// network take seconds (a poll every 3 s), so finding each other takes a few of them. Exit 0 when a message of the other side arrived.
+package main
+
+import "core:fmt"
+import "core:net"
+import "core:os"
+import "core:strconv"
+import "core:time"
+
+import p2p "../.."
+import light "../../../freenet/light"
+
+main :: proc() {
+    if len(os.args) < 3 || (os.args[2] != "host" && os.args[2] != "guest") {
+        fmt.eprintln("usage: meet ROOM host|guest [--seconds N]")
+        os.exit(2)
+    }
+    room: string = os.args[1]
+    is_host: bool = os.args[2] == "host"
+    seconds: int = 120
+    for i := 3; i + 1 < len(os.args); i += 1 {
+        if os.args[i] == "--seconds" {
+            seconds, _ = strconv.parse_int(os.args[i + 1])
+        }
+    }
+    name: string = "host" if is_host else "guest"
+
+    link: ^p2p.Link = new(p2p.Link)
+    if !p2p.LinkInit(link, {}) {
+        fmt.eprintln("cannot open the UDP socket")
+        os.exit(1)
+    }
+    servers: [p2p.STUN_MAX_SERVERS]net.Endpoint
+    server_count: int = p2p.LinkResolveStun(servers[:])
+    p2p.LinkGatherBegin(link, servers[:server_count], p2p.LinkNow())
+    for !p2p.LinkGathered(link) {
+        p2p.LinkUpdate(link, p2p.LinkNow())
+        time.sleep(10 * time.Millisecond)
+    }
+    node: ^light.Light = new(light.Light)
+    if !light.LightOpen(node, room) {
+        fmt.eprintln("freenet:", node.error)
+        os.exit(1)
+    }
+    provider: p2p.Rendezvous = p2p.RendezvousFreenet(node)
+    state: p2p.RendezvousState
+    p2p.RendezvousBegin(&state, room)
+    if is_host {
+        p2p.LinkHost(link, name)
+    }
+    fmt.printfln("%s: looking for the other side through Freenet (room name is the secret)", name)
+
+    started: i64 = p2p.LinkNow()
+    last_send: i64
+    last_error: string
+    sent, received: int
+    reported_connected: bool
+    buffer: [p2p.MAX_PAYLOAD]byte
+    for p2p.LinkNow() - started < i64(seconds) * 1000 {
+        now: i64 = p2p.LinkNow()
+        light.LightUpdate(node, now)
+        p2p.LinkUpdate(link, now)
+        p2p.LinkRendezvousUpdate(link, provider, &state, name, now)
+        if node.error != "" && node.error != last_error {
+            last_error = node.error
+            fmt.printfln("freenet: %s", node.error)
+        }
+        for {
+            event, ok := p2p.LinkPollEvent(link)
+            if !ok { break }
+            if event.kind == .PEER_FAILED {
+                fmt.printfln("t %d s: connecting to the other side failed", (now - started) / 1000)
+            }
+        }
+        if p2p.LinkPeerCount(link) > 0 {
+            if !reported_connected {
+                reported_connected = true
+                fmt.printfln("t %d s: connected, path %v", (now - started) / 1000, p2p.LinkPeerPath(link, 0))
+            }
+            if now - last_send >= 1000 {
+                last_send = now
+                text: string = fmt.tprintf("hello from %s %d", name, sent)
+                if p2p.LinkSend(link, 0, transmute([]byte)text, true, now) { sent += 1 }
+            }
+            for {
+                _, length, ok := p2p.LinkReceive(link, buffer[:])
+                if !ok { break }
+                received += 1
+                if received <= 3 { fmt.printfln("t %d s: received %q", (now - started) / 1000, string(buffer[:length])) }
+            }
+            if received >= 3 && sent >= 3 { break }
+        }
+        time.sleep(10 * time.Millisecond)
+    }
+    fmt.printfln("%s: sent %d, received %d, freenet ready %v, connected %v", name, sent, received, light.LightReady(node), reported_connected)
+    light.LightClose(node)
+    os.exit(0 if received > 0 else 1)
+}

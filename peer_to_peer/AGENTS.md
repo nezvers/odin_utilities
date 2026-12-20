@@ -41,6 +41,7 @@ What is not obvious from the code of this library. The rules that hold for every
 
 ## Relays
 - `rendezvous.odin`: pluggable meeting place (`Rendezvous.post/fetch` by room and key; notes are binary invites, host key 0, guest key = link id), `LinkRendezvousUpdate` runs host/guest from the link's role (call `LinkHost` first for a host), `RendezvousBoard` = in memory provider; tests `rendezvous_test.odin` (NAT matrix, many guests, other room). `DerpChannelKey` rooms and pasted codes stay as they are; a provider for them is not written. Timers use `LONG_AGO`, not `min(i64)` (subtraction overflows).
+- `tool/meet`: the manual and live test of `RendezvousFreenet` between two computers (host and guest by room name); checked on one PC (path LAN, connected in 3 s) and see FREENET.md for the two network run.
 - `rendezvous_freenet.odin`: `RendezvousFreenet(light)`, the meeting place on the public Freenet network through the light node of `freenet/light` (no node program; `peer_to_peer` imports `freenet/light`, which imports only the core `freenet`: never the other way round). `!js` only.
 - `FREENET.md`: notes on using Freenet for rendezvous and slow state instead of DERP, with a first latency measurement (the provider is the `freenet` library).
 - `turn.odin`: TURN client, long term credentials, non blocking from `LinkUpdate`.

@@ -162,6 +162,46 @@
             }
         },
         {
+            "name": "Run meet host (Freenet room)",
+            "request": "launch",
+            "preLaunchTask": "Build Meet",
+            "args": ["a-long-secret-room-name", "host"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_meet.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_meet.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_meet.bin"
+            }
+        },
+        {
+            "name": "Run meet guest (Freenet room)",
+            "request": "launch",
+            "preLaunchTask": "Build Meet",
+            "args": ["a-long-secret-room-name", "guest"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_meet.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_meet.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_meet.bin"
+            }
+        },
+        {
             "name": "Run chat host",
             "request": "launch",
             "preLaunchTask": "Build Chat",
