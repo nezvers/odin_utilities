@@ -183,3 +183,22 @@ LiveGatewaysKeepANoteTest :: proc(t: ^testing.T) {
     testing.expect(t, hasNote(second, 5, text), "the second light reads the note back")
     LightClose(second)
 }
+
+// A name server that fails right when a node is opened again must not cost a round of attempts: the address the name had before is used.
+@(test)
+AGatewayNameThatFailsToResolveUsesTheLastAddressTest :: proc(t: ^testing.T) {
+    name: string = "gateway-that-does-not-exist.invalid:31337"
+    _, found := resolvedFind(name)
+    testing.expect(t, !found)
+    resolvedKeep(name, {address = net.IP4_Loopback, port = DEAD_PORT})
+    endpoint, again := resolvedFind(name)
+    testing.expect(t, again && endpoint.port == DEAD_PORT)
+    light := new(Light)
+    defer free(light)
+    list: [1]Gateway = {{name, "0000000000000000000000000000000000000000000000000000000000000000"}}
+    testing.expect(t, LightOpen(light, "a room", {gateways = list[:]}))
+    LightUpdate(light, 0)
+    testing.expect_value(t, light.error, "")
+    testing.expect_value(t, light.state, LightState.INTRO)
+    LightClose(light)
+}
