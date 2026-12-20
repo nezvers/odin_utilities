@@ -3,6 +3,7 @@
 //
 //   odin run peer_to_peer/tool/meet -- ROOM host [--seconds N]     one side leaves its invite in the room
 //   odin run peer_to_peer/tool/meet -- ROOM guest [--seconds N]    the other side finds it
+//   --soak: keep talking for the whole time (a message every 2 s each way) and print a line a minute: sent, received, path, errors
 //   --mailbox-only on both sides: no address but the Freenet mailbox goes in the invites (the slow last-resort path, for a live test)
 //
 // The room name is the secret of the room (the invite note is only readable by those who know it): use a long random one. Updates through the
@@ -26,12 +27,13 @@ main :: proc() {
     room: string = os.args[1]
     is_host: bool = os.args[2] == "host"
     seconds: int = 120
-    mailbox_only: bool
+    mailbox_only, soak: bool
     for i := 3; i < len(os.args); i += 1 {
         if os.args[i] == "--seconds" && i + 1 < len(os.args) {
             seconds, _ = strconv.parse_int(os.args[i + 1])
         }
         mailbox_only ||= os.args[i] == "--mailbox-only"
+        soak ||= os.args[i] == "--soak"
     }
     name: string = "host" if is_host else "guest"
 
@@ -64,7 +66,7 @@ main :: proc() {
     fmt.printfln("%s: looking for the other side through Freenet (room name is the secret)", name)
 
     started: i64 = p2p.LinkNow()
-    last_send: i64
+    last_send, last_report: i64
     last_error: string
     sent, received, notes_seen: int
     reported_connected: bool
@@ -96,12 +98,16 @@ main :: proc() {
                 fmt.printfln("t %d s: connecting to the other side failed", (now - started) / 1000)
             }
         }
+        if soak && now - last_report >= 60_000 {
+            last_report = now
+            fmt.printfln("t %d s: sent %d, received %d, notes %d, path %v, freenet error %q", (now - started) / 1000, sent, received, notes_seen, p2p.LinkPeerPath(link, 0) if p2p.LinkPeerCount(link) > 0 else p2p.PeerPath.NONE, node.error)
+        }
         if p2p.LinkPeerCount(link) > 0 {
             if !reported_connected {
                 reported_connected = true
                 fmt.printfln("t %d s: connected, path %v", (now - started) / 1000, p2p.LinkPeerPath(link, 0))
             }
-            if now - last_send >= 1000 {
+            if now - last_send >= (2000 if soak else 1000) {
                 last_send = now
                 text: string = fmt.tprintf("hello from %s %d", name, sent)
                 if p2p.LinkSend(link, 0, transmute([]byte)text, true, now) { sent += 1 }
@@ -110,9 +116,9 @@ main :: proc() {
                 _, length, ok := p2p.LinkReceive(link, buffer[:])
                 if !ok { break }
                 received += 1
-                if received <= 3 { fmt.printfln("t %d s: received %q", (now - started) / 1000, string(buffer[:length])) }
+                if received <= 3 || soak && received % 50 == 0 { fmt.printfln("t %d s: received %q", (now - started) / 1000, string(buffer[:length])) }
             }
-            if received >= 3 && sent >= 3 { break }
+            if !soak && received >= 3 && sent >= 3 { break }
         }
         time.sleep(10 * time.Millisecond)
     }
