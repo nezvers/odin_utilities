@@ -12,6 +12,7 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:testing"
+import "core:thread"
 import "core:time"
 
 import light "../freenet/light"
@@ -192,23 +193,50 @@ FreenetGatewaysFetch :: proc(list: ^FreenetGatewayList) -> int {
     return list.count
 }
 
-// The process wide list: fetched once by the first caller, then handed out again. `[]` (nil) means the built in list is to be used.
+// The process wide list: fetched once, then handed out again. `nil` means the built in list is to be used.
 @(private = "file")
 fetched_list: FreenetGatewayList
 @(private = "file")
 fetched_state: enum {
     UNTRIED,
+    RUNNING,
     DONE,
 }
 @(private = "file")
+fetched_thread: ^thread.Thread
+@(private = "file")
 fetched_lock: sync.Mutex
 
+@(private = "file")
+freenetGatewaysWork :: proc(_: ^thread.Thread) {
+    FreenetGatewaysFetch(&fetched_list)
+}
+
+// Starts the fetch on a thread of its own and returns at once: call it as early as the program knows that Freenet will be used, so that
+// `FreenetGatewaysCurrent` finds the list ready.
+FreenetGatewaysPrefetch :: proc() {
+    sync.mutex_guard(&fetched_lock)
+    if fetched_state != .UNTRIED {
+        return
+    }
+    fetched_state = .RUNNING
+    fetched_thread = thread.create(freenetGatewaysWork)
+    thread.start(fetched_thread)
+}
+
+// The list: waits for a prefetch that is still running, else fetches now (blocking).
 FreenetGatewaysCurrent :: proc() -> []light.Gateway {
     sync.mutex_guard(&fetched_lock)
-    if fetched_state == .UNTRIED {
+    switch fetched_state {
+    case .UNTRIED:
         FreenetGatewaysFetch(&fetched_list)
-        fetched_state = .DONE
+    case .RUNNING:
+        thread.join(fetched_thread)
+        thread.destroy(fetched_thread)
+        fetched_thread = nil
+    case .DONE:
     }
+    fetched_state = .DONE
     return fetched_list.gateways[:fetched_list.count] if fetched_list.count > 0 else nil
 }
 
