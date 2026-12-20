@@ -30,6 +30,7 @@ import "core:crypto/chacha20poly1305"
 import "core:crypto/x25519"
 import "core:mem"
 import "core:net"
+import "core:sync"
 
 import fn ".."
 
@@ -250,11 +251,63 @@ lightFailAttempt :: proc(light: ^Light, now_ms: i64, text: string) {
     lightSetError(light, text)
 }
 
+// The last address each gateway name resolved to, for the whole process: a member that opens a node again (after it gave way to another host) has
+// resolved these names a moment ago, and one failed lookup right then cost a whole round of attempts (seen 2026-12-20). Fixed table, one lock.
+RESOLVED_MAX :: 8
+@(private = "file")
+resolved_names: [RESOLVED_MAX][64]u8
+@(private = "file")
+resolved_lengths: [RESOLVED_MAX]int
+@(private = "file")
+resolved_endpoints: [RESOLVED_MAX]net.Endpoint
+@(private = "file")
+resolved_lock: sync.Mutex
+
+@(private)
+resolvedKeep :: proc(name: string, endpoint: net.Endpoint) {
+    if len(name) > 64 {
+        return
+    }
+    sync.mutex_guard(&resolved_lock)
+    slot: int = -1
+    for i in 0 ..< RESOLVED_MAX {
+        if resolved_lengths[i] == len(name) && string(resolved_names[i][:resolved_lengths[i]]) == name {
+            slot = i
+            break
+        }
+        if slot < 0 && resolved_lengths[i] == 0 {
+            slot = i
+        }
+    }
+    if slot < 0 {
+        return
+    }
+    copy(resolved_names[slot][:], name)
+    resolved_lengths[slot] = len(name)
+    resolved_endpoints[slot] = endpoint
+}
+
+@(private)
+resolvedFind :: proc(name: string) -> (endpoint: net.Endpoint, found: bool) {
+    sync.mutex_guard(&resolved_lock)
+    for i in 0 ..< RESOLVED_MAX {
+        if resolved_lengths[i] == len(name) && string(resolved_names[i][:resolved_lengths[i]]) == name {
+            return resolved_endpoints[i], true
+        }
+    }
+    return
+}
+
 NO_ANSWER :: "the gateway did not answer: its minimum version may have moved past ours (see FINDINGS)"
 
 lightBegin :: proc(light: ^Light, now_ms: i64) {
     gateway: Gateway = light.gateways[(light.attempts / 2) % len(light.gateways)]
     endpoint, resolve_error := net.resolve_ip4(gateway.address)
+    if resolve_error == nil {
+        resolvedKeep(gateway.address, endpoint)
+    } else if cached, found := resolvedFind(gateway.address); found {
+        endpoint, resolve_error = cached, nil           // a name server that hiccups must not stop a node that reached this gateway before
+    }
     if resolve_error != nil {
         light.attempts += 1
         light.state = .WAIT
