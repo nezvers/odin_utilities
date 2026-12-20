@@ -205,6 +205,7 @@ OutTransfer :: struct {
     secret_length: int,
     spool: [PATH_MAX]byte,               // a folder is packed into this file first (the contracts read a file at any offset, a folder stream is sequential)
     spool_length: int,
+    switching: bool,                     // the direct path broke while this file went: FILE_SWITCH is out, the receiver's answer (the start) is awaited
 }
 
 InState :: enum {
@@ -1467,6 +1468,8 @@ Deliver :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
         OfferReceive(m, frame, now_ms)
     case .FILE_ACCEPT, .FILE_REJECT, .FILE_CREDIT, .FILE_DONE:
         OutReceive(m, frame, now_ms)
+    case .FILE_SWITCH:
+        SwitchReceive(m, frame, now_ms)
     case .FILE_CANCEL:
         CancelReceive(m, frame)
     case .FILE_CHUNK, .FILE_END:
@@ -1696,8 +1699,8 @@ SlowFree :: proc(slow: ^light.Transfer) {
 }
 
 @(private)
-SlowOptions :: proc(m: ^Messenger) -> light.TransferOptions {
-    return {gateways = m.config.freenet_gateways, lanes = m.config.freenet_file_lanes}
+SlowOptions :: proc(m: ^Messenger, start: u64 = 0) -> light.TransferOptions {
+    return {gateways = m.config.freenet_gateways, lanes = m.config.freenet_file_lanes, start = start}
 }
 
 @(private)
@@ -1748,15 +1751,72 @@ SlowSpool :: proc(out: ^OutTransfer) -> bool {
 
 // The offer was accepted: the file goes into the contracts the secret names (the receiver opens the same ones).
 @(private)
-SlowSendStart :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64) {
+SlowSendStart :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64, start: u64 = 0) {
     if out.bundle != nil && !SlowSpool(out) {
         OutFinish(m, out, false, "cannot pack the folder")
         return
     }
     out.slow = new(light.Transfer)
     contract: []byte = fnet.CHUNK_CONTRACT
-    if !light.TransferSend(out.slow, string(out.secret[:out.secret_length]), "file", out.size, contract, SlowSource, out, SlowOptions(m)) {
+    if !light.TransferSend(out.slow, string(out.secret[:out.secret_length]), "file", out.size, contract, SlowSource, out, SlowOptions(m, start)) {
         OutFinish(m, out, false, "cannot open the Freenet connection for the file")
+    }
+}
+
+// The direct path to the receiver broke and the mailbox is all there is: the rest of the file goes through Freenet.
+@(private)
+SlowSwitch :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64) {
+    SlowSecretMake(out)
+    out.switching = true
+    out.active_ms = now_ms
+    writer: serial.Writer
+    FrameBegin(&writer, m.scratch[:], .FILE_SWITCH, m.self_id, out.to)
+    serial.WriteU16(&writer, out.id)
+    serial.WriteString(&writer, string(out.secret[:out.secret_length]))
+    serial.WriteU64(&writer, 0)
+    FrameSend(m, out.to, serial.WriterBytes(&writer), now_ms, true)
+}
+
+@(private)
+SwitchReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
+    id: u16 = serial.ReadU16(&frame.body)
+    secret: string = serial.ReadString(&frame.body)
+    start: u64 = serial.ReadU64(&frame.body)
+    if !serial.ReaderOk(&frame.body) {
+        return
+    }
+    if len(secret) == 0 {
+        // the receiver's answer: where the contracts begin
+        out: ^OutTransfer = OutFind(m, frame.from, id)
+        if out == nil || !out.switching || out.slow != nil || start > out.size || start % light.TRANSFER_CHUNK != 0 {
+            return
+        }
+        out.active_ms = now_ms
+        SlowSendStart(m, out, now_ms, start)
+        return
+    }
+    for &in_ in m.ins {
+        if in_.state == .RECEIVING && in_.from == frame.from && in_.id == id {
+            if in_.slow != nil || in_.folder || !m.config.freenet || len(secret) != SLOW_SECRET || in_.file == nil {
+                return
+            }
+            in_.secret_length = copy(in_.secret[:], secret)
+            first: u64 = in_.received - in_.received % light.TRANSFER_CHUNK
+            in_.received = first
+            in_.active_ms = now_ms
+            writer: serial.Writer
+            FrameBegin(&writer, m.scratch[:], .FILE_SWITCH, m.self_id, in_.from)
+            serial.WriteU16(&writer, in_.id)
+            serial.WriteString(&writer, "")
+            serial.WriteU64(&writer, first)
+            FrameSend(m, in_.from, serial.WriterBytes(&writer), now_ms, true)
+            in_.slow = new(light.Transfer)
+            contract: []byte = fnet.CHUNK_CONTRACT
+            if !light.TransferReceive(in_.slow, secret, contract, SlowSink, &in_, SlowOptions(m)) {
+                InFail(m, &in_, "cannot open the Freenet connection for the file", now_ms)
+            }
+            return
+        }
     }
 }
 
@@ -2213,6 +2273,9 @@ InReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
         return
     }
     in_.active_ms = now_ms
+    if in_.slow != nil {
+        return                          // the file goes through Freenet now: what is still on its way on the old path is ignored
+    }
     #partial switch frame.kind {
     case .FILE_CHUNK:
         offset: u64 = serial.ReadU64(&frame.body)
@@ -2300,6 +2363,16 @@ TransfersPump :: proc(m: ^Messenger, now_ms: i64) {
         case .SENDING:
             if out.slow != nil {
                 SlowOutPump(m, &out, now_ms)
+                continue
+            }
+            if !out.switching && out.file != nil && out.bundle == nil && m.config.freenet && MessengerPath(m, out.to) == .MAILBOX {
+                SlowSwitch(m, &out, now_ms)
+            }
+            if out.switching {
+                // the receiver's answer starts the transfer through the contracts
+                if now_ms - out.active_ms > STALL_TIMEOUT_MS {
+                    OutFinish(m, &out, false, "the receiver did not answer the switch to Freenet")
+                }
                 continue
             }
             OutPump(m, &out, now_ms)
@@ -3885,6 +3958,81 @@ MessengerFreenetFileTest :: proc(t: ^testing.T) {
         two, two_error := os.read_entire_file(fmt.tprintf("%s/sub/two.txt", root), context.allocator)
         defer delete(two)
         testing.expect(t, one_error == nil && string(one) == string(data[:100_000]) && two_error == nil && string(two) == "two", "the folder arrives whole")
+    }
+}
+
+// A file that goes on a direct path and the path breaks half way (here: the sender is told so as soon as the bytes flow): the rest goes
+// through Freenet from the last whole chunk the receiver has, and the file is equal in the end.
+@(test)
+MessengerFreenetSwitchTest :: proc(t: ^testing.T) {
+    gateway := new(light.FakeGateway)
+    defer free(gateway)
+    if !light.FakeGatewayStart(gateway, 3287) {
+        testing.fail_now(t, "the fake gateway could not bind")
+    }
+    defer net.close(gateway.socket)
+    contract: []byte = fnet.CHUNK_CONTRACT
+    light.FakeGatewayBlobs(gateway, contract)
+    list: [1]light.Gateway = {{"127.0.0.1:3287", string(gateway.public_hex[:])}}
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("freenet-switch-%x", random)
+    defer delete(channel)
+    folder: string = TempFolder("freenet_switch")
+    defer delete(folder)
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 50, freenet_file_lanes = 2, receive_dir = fmt.tprintf("%s/host_in", folder), auto_accept = true})
+    guest: ^Node = NodeOpen({channel = channel, name = "guest", role = .GUEST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 50, freenet_file_lanes = 2, receive_dir = fmt.tprintf("%s/guest_in", folder), auto_accept = true})
+    testing.expect(t, host != nil && guest != nil)
+    if host == nil || guest == nil {
+        return
+    }
+    defer NodeClose(host)
+    defer NodeClose(guest)
+    nodes: [2]^Node = {host, guest}
+    connected: bool
+    for deadline := wait_for.DeadlineStart(60); !wait_for.DeadlineExpired(&deadline); {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        if guest.connected && host.joined == 1 {
+            connected = true
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, connected, "they connect")
+    data: []byte = make([]byte, 400 * 1024 + 11)
+    defer delete(data)
+    crypto.rand_bytes(data)
+    source: string = fmt.tprintf("%s/source.bin", folder)
+    testing.expect(t, os.write_entire_file(source, data) == nil)
+    id, started := MessengerSendFile(guest.m, HOST_ID, source, p2p.LinkNow())
+    testing.expect(t, started)
+    out: ^OutTransfer = OutFind(guest.m, HOST_ID, id)
+    switched: bool
+    finished: bool
+    for deadline := wait_for.DeadlineStart(120); !wait_for.DeadlineExpired(&deadline); {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        if !switched && out.state == .SENDING && out.sent > 0 {
+            SlowSwitch(guest.m, out, p2p.LinkNow())
+            switched = true
+        }
+        if len(host.done) > 0 && len(guest.done) > 0 {
+            finished = true
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, switched && finished, "the transfer ends on both sides after the switch")
+    if finished {
+        testing.expect(t, host.done[0].ok && guest.done[0].ok, "both ends say ok")
+        saved, read_error := os.read_entire_file(string(host.done[0].text[:host.done[0].text_length]), context.allocator)
+        defer delete(saved)
+        testing.expect(t, read_error == nil && string(saved) == string(data), "the bytes are equal")
     }
 }
 

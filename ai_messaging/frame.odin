@@ -41,6 +41,7 @@ Kind :: enum u8 {
     REMOTE_RUN,                         // [job u32][command]: run a shell command on the device of `to` (only when it gave `from` remote control)
     REMOTE_OUT,                         // [job u32][done bool][exit i32][text]: output of the command of that job, in pieces; the last one has done = true and the exit code
     EMBED,                              // [type u8][job u32][size u32][offset u32][bytes]: a piece of a message between an agent and the device it works on (embed.odin)
+    FILE_SWITCH,                        // [transfer u16][secret][start u64]: a file that goes on over Freenet (the direct path broke); the sender names the secret, the receiver answers with an empty one and the start (a multiple of the chunk it still needs)
 }
 
 ModerationAction :: enum u8 {

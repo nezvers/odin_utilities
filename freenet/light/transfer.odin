@@ -70,6 +70,7 @@ TransferState :: enum {
 TransferOptions :: struct {
     lanes: int,                     // 1 to 8 (0: 8); a receiver takes the number of the offer
     poll_ms: i64,                   // how often the contracts are read (0: 100)
+    start: u64,                     // sender: the first TRANSFER_CHUNK multiple that is still to go (the head arrived by another way), at most the size
     gateways: []Gateway,            // empty: the public ones
 }
 
@@ -83,6 +84,7 @@ Transfer :: struct {
     key: [32]u8,                    // of this transfer (the base key and the id): the chunks
     id: u64,
     size: u64,
+    start: u64,                     // bytes before this one are not carried by the contracts
     count: u32,                     // chunks of the file
     lanes: int,
     name: [TRANSFER_NAME_MAX]u8,
@@ -177,6 +179,16 @@ laneChunks :: proc(t: ^Transfer, lane: int) -> u32 {
         return 0
     }
     return u32((int(t.count) - lane + t.lanes - 1) / t.lanes)
+}
+
+// The chunks before `start` are done already: the lanes count from there.
+@(private = "file")
+applyStart :: proc(t: ^Transfer) {
+    first: int = int(t.start / TRANSFER_CHUNK)
+    for l in 0 ..< t.lanes {
+        t.lane_done[l] = u32((first - l + t.lanes - 1) / t.lanes) if first > l else 0
+    }
+    t.bytes_done = t.start
 }
 
 // A version that is above the last one written to the contract and above the clock.
@@ -323,6 +335,8 @@ TransferSend :: proc(t: ^Transfer, secret: string, name: string, size: u64, cont
     t.lanes = clamp(options.lanes if options.lanes > 0 else TRANSFER_LANES_DEFAULT, 1, TRANSFER_LANES_MAX)
     t.size, t.source, t.user = size, source, user
     t.count = u32((size + TRANSFER_CHUNK - 1) / TRANSFER_CHUNK)
+    t.start = options.start - options.start % TRANSFER_CHUNK if options.start < size else 0
+    applyStart(t)
     t.name_length = copy(t.name[:], name)
     id_bytes: [8]u8
     crypto.rand_bytes(id_bytes[:])
@@ -441,13 +455,14 @@ sendUpdate :: proc(t: ^Transfer, now_ms: i64) {
             return
         }
         // the offer: id, size, chunk size, chunks, lanes, name
-        plain: [8 + 8 + 4 + 4 + 4 + 2 + TRANSFER_NAME_MAX]u8
+        plain: [8 + 8 + 4 + 4 + 4 + 8 + 2 + TRANSFER_NAME_MAX]u8
         at: int
         putLE(plain[:], &at, t.id, 8)
         putLE(plain[:], &at, t.size, 8)
         putLE(plain[:], &at, TRANSFER_CHUNK, 4)
         putLE(plain[:], &at, u64(t.count), 4)
         putLE(plain[:], &at, u64(t.lanes), 4)
+        putLE(plain[:], &at, t.start, 8)
         putLE(plain[:], &at, u64(t.name_length), 2)
         copy(plain[at:], t.name[:t.name_length])
         at += t.name_length
@@ -570,9 +585,9 @@ receiveUpdate :: proc(t: ^Transfer, now_ms: i64) {
                 return
             }
             t.offer_changes = changes
-            plain: [8 + 8 + 4 + 4 + 4 + 2 + TRANSFER_NAME_MAX]u8
+            plain: [8 + 8 + 4 + 4 + 4 + 8 + 2 + TRANSFER_NAME_MAX]u8
             length, ok := openMessage(t.base_key, state, MAGIC_OFFER, plain[:])
-            if !ok || length < 30 {
+            if !ok || length < 38 {
                 return
             }
             at: int
@@ -581,12 +596,14 @@ receiveUpdate :: proc(t: ^Transfer, now_ms: i64) {
             chunk, _ := getLE(plain[:], &at, 4)
             count, _ := getLE(plain[:], &at, 4)
             lanes, _ := getLE(plain[:], &at, 4)
+            start, _ := getLE(plain[:], &at, 8)
             name_length, _ := getLE(plain[:], &at, 2)
             if chunk != TRANSFER_CHUNK || lanes < 1 || lanes > TRANSFER_LANES_MAX || int(name_length) > TRANSFER_NAME_MAX || at + int(name_length) > length ||
-               u64(count) != (size + TRANSFER_CHUNK - 1) / TRANSFER_CHUNK {
+               u64(count) != (size + TRANSFER_CHUNK - 1) / TRANSFER_CHUNK || start % TRANSFER_CHUNK != 0 || start > 0 && start >= size {
                 return
             }
-            t.id, t.size, t.count, t.lanes = id, size, u32(count), int(lanes)
+            t.id, t.size, t.count, t.lanes, t.start = id, size, u32(count), int(lanes), start
+            applyStart(t)
             t.name_length = copy(t.name[:], plain[at:at + int(name_length)])
             id_bytes: [8]u8
             nat: int
@@ -734,26 +751,38 @@ testSink :: proc(user: rawptr, offset: u64, data: []u8) -> bool {
 // resends are part of the run): the bytes arrive equal, the contracts are wiped at the end.
 @(test)
 TransferFakeGatewayTest :: proc(t: ^testing.T) {
+    transferThroughFake(t, 3290, 0)
+}
+
+// The head of the file (two chunks) arrived another way: the contracts carry the rest, the receiver's file is whole.
+@(test)
+TransferFromStartTest :: proc(t: ^testing.T) {
+    transferThroughFake(t, 3288, 2 * TRANSFER_CHUNK)
+}
+
+@(private = "file")
+transferThroughFake :: proc(t: ^testing.T, port: int, start: u64) {
     gateway := new(FakeGateway)
     defer free(gateway)
-    if !FakeGatewayStart(gateway, 3290) {
+    if !FakeGatewayStart(gateway, port) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
     contract: []u8 = fn.CHUNK_CONTRACT
     FakeGatewayBlobs(gateway, contract)
-    list: [1]Gateway = {{"127.0.0.1:3290", string(gateway.public_hex[:])}}
+    list: [1]Gateway = {{fmt.tprintf("127.0.0.1:%d", port), string(gateway.public_hex[:])}}
     original: []u8 = make([]u8, 300 * 1024 + 123)
     copied: []u8 = make([]u8, len(original))
     defer delete(original)
     defer delete(copied)
     crypto.rand_bytes(original)
+    copy(copied[:start], original[:start])
     out, in_: TestFile = {original}, {copied}
     sender, receiver := new(Transfer), new(Transfer)
     defer free(sender)
     defer free(receiver)
     secret: string = "a secret for the test"
-    options: TransferOptions = {lanes = 2, poll_ms = 50, gateways = list[:]}
+    options: TransferOptions = {lanes = 2, poll_ms = 50, gateways = list[:], start = start}
     testing.expect(t, TransferSend(sender, secret, "test.bin", u64(len(original)), contract, testSource, &out, options))
     testing.expect(t, TransferReceive(receiver, secret, contract, testSink, &in_, options))
     started: time.Tick = time.tick_now()
