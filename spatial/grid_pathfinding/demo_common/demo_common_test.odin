@@ -2,7 +2,7 @@
 package demo_common
 
 import "core:testing"
-import kit "../../demo_kit"
+import kit "../../../demo_kit"
 
 // Every demo of the library with simulated input and its checks, without a window
 @(test)
