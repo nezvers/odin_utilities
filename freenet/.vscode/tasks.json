@@ -4,6 +4,18 @@
     "args": [],
     "tasks": [
         {
+            "label": "Build Speed",
+            "type": "shell",
+            "command": "odin build tool/speed -strict-style -vet -out:${config:project_name}_speed.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/speed -strict-style -vet -out:${config:project_name}_speed.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/speed -strict-style -vet -out:${config:project_name}_speed.bin -debug"
+            }
+        },
+        {
             "label": "Build Room",
             "type": "shell",
             "command": "odin build tool/room -strict-style -vet -out:${config:project_name}_room.exe -debug",
