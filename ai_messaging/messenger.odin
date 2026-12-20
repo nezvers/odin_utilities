@@ -203,6 +203,8 @@ OutTransfer :: struct {
     slow: ^light.Transfer,               // the file goes through Freenet contracts (the path to `to` is the mailbox): heap, about 1 MB, made when the offer is accepted
     secret: [SLOW_SECRET]byte,           // names and seals those contracts; it travels in the offer, which the mailbox carries sealed
     secret_length: int,
+    spool: [PATH_MAX]byte,               // a folder is packed into this file first (the contracts read a file at any offset, a folder stream is sequential)
+    spool_length: int,
 }
 
 InState :: enum {
@@ -1522,7 +1524,7 @@ OutOffer :: proc(m: ^Messenger, out: ^OutTransfer, name: string, folder: bool, f
     FrameBegin(&writer, m.scratch[:], .FILE_OFFER, m.self_id, out.to)
     serial.WriteU16(&writer, out.id)
     serial.WriteU64(&writer, out.size)
-    serial.WriteU8(&writer, 2 if out.secret_length > 0 else 1 if folder else 0)
+    serial.WriteU8(&writer, (3 if folder else 2) if out.secret_length > 0 else 1 if folder else 0)
     serial.WriteU32(&writer, files)
     serial.WriteString(&writer, FileNameSafe(safe[:], name))
     if out.secret_length > 0 {
@@ -1545,17 +1547,17 @@ TransferId :: proc(m: ^Messenger) -> u16 {
     return m.next_transfer
 }
 
-// The path to `to` is the Freenet mailbox: seconds of delay and a few kB per second. Text is fine; a file goes through Freenet contracts
-// instead (`light.Transfer`, about 100 kB/s), a folder does not go. Says so as an error event when it cannot.
+// The path to `to` is the Freenet mailbox: seconds of delay and a few kB per second. Text is fine; a file or folder goes through Freenet
+// contracts instead (`light.Transfer`, up to 300 kB/s), which needs the Freenet option. Says so as an error event when it cannot.
 @(private)
-SlowPath :: proc(m: ^Messenger, to: u8, file: bool) -> bool {
+SlowPath :: proc(m: ^Messenger, to: u8) -> bool {
     if MessengerPath(m, to) != .MAILBOX {
         return false
     }
-    if file && m.config.freenet {
+    if m.config.freenet {
         return false
     }
-    EventPush(m, .ERROR, to, "this path is too slow for a file without the Freenet option" if file else "this path is too slow for folders (only a file or text goes through the Freenet mailbox)")
+    EventPush(m, .ERROR, to, "this path is too slow for files without the Freenet option")
     return true
 }
 
@@ -1577,7 +1579,7 @@ MessengerSendFile :: proc(m: ^Messenger, to: u8, path: string, now_ms: i64) -> (
     if !TransferTargetOk(m, to) {
         return
     }
-    if SlowPath(m, to, true) {
+    if SlowPath(m, to) {
         return
     }
     slot: ^OutTransfer = OutSlot(m)
@@ -1612,7 +1614,7 @@ MessengerSendFolder :: proc(m: ^Messenger, to: u8, path: string, excludes: []str
     if !TransferTargetOk(m, to) {
         return
     }
-    if SlowPath(m, to, false) {
+    if SlowPath(m, to) {
         return
     }
     slot: ^OutTransfer = OutSlot(m)
@@ -1632,6 +1634,9 @@ MessengerSendFolder :: proc(m: ^Messenger, to: u8, path: string, excludes: []str
         if trimmed[i] == '/' || trimmed[i] == '\\' {
             base = trimmed[i + 1:]
         }
+    }
+    if MessengerPath(m, to) == .MAILBOX {
+        SlowSecretMake(slot)
     }
     if !OutOffer(m, slot, base, true, u32(bundle.files), now_ms) {
         BundleDestroy(bundle)
@@ -1661,6 +1666,9 @@ OutFinish :: proc(m: ^Messenger, out: ^OutTransfer, ok: bool, reason: string) {
         os.close(out.file)
     }
     SlowFree(out.slow)
+    if out.spool_length > 0 {
+        os.remove(string(out.spool[:out.spool_length]))
+    }
     folder: bool = out.bundle != nil
     files: u32
     if folder {
@@ -1706,9 +1714,45 @@ SlowSink :: proc(user: rawptr, offset: u64, data: []byte) -> bool {
     return error == nil && count == len(data)
 }
 
+// A folder as one file in the temporary folder: the stream of the bundle, read again at any offset by the transfer.
+@(private)
+SlowSpool :: proc(out: ^OutTransfer) -> bool {
+    base, _ := os.temp_directory(context.temp_allocator)
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    path: string = fmt.tprintf("%s/amsg_spool_%x.bundle", strings.trim_right(base, "/\\"), random)
+    file, error := os.open(path, {.Write, .Create, .Trunc})
+    if error != nil {
+        return false
+    }
+    out.spool_length = min(len(path), PATH_MAX)
+    copy(out.spool[:out.spool_length], path)
+    buffer: [64 * 1024]byte
+    written: u64
+    for written < out.size {
+        count: int = int(min(u64(len(buffer)), out.size - written))
+        if BundleRead(out.bundle, buffer[:count]) != count {
+            os.close(file)
+            return false
+        }
+        if _, write_error := os.write(file, buffer[:count]); write_error != nil {
+            os.close(file)
+            return false
+        }
+        written += u64(count)
+    }
+    os.close(file)
+    out.file, error = os.open(path)
+    return error == nil
+}
+
 // The offer was accepted: the file goes into the contracts the secret names (the receiver opens the same ones).
 @(private)
 SlowSendStart :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64) {
+    if out.bundle != nil && !SlowSpool(out) {
+        OutFinish(m, out, false, "cannot pack the folder")
+        return
+    }
     out.slow = new(light.Transfer)
     contract: []byte = fnet.CHUNK_CONTRACT
     if !light.TransferSend(out.slow, string(out.secret[:out.secret_length]), "file", out.size, contract, SlowSource, out, SlowOptions(m)) {
@@ -1732,6 +1776,35 @@ SlowOutPump :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64) {
     }
 }
 
+// Unpacks the spooled bundle stream into `stage`. Returns why it failed, "" when it did not.
+@(private)
+SlowUnpack :: proc(m: ^Messenger, in_: ^InTransfer, spool: string, stage: string) -> string {
+    file, error := os.open(spool)
+    if error != nil {
+        return "cannot read what arrived"
+    }
+    defer os.close(file)
+    BundleReaderInit(&in_.reader, stage, m.config.keep_executable)
+    defer BundleReaderClose(&in_.reader)
+    buffer: [64 * 1024]byte
+    offset: i64
+    for u64(offset) < in_.size {
+        count: int = int(min(u64(len(buffer)), in_.size - u64(offset)))
+        read, read_error := os.read_at(file, buffer[:count], offset)
+        if read_error != nil || read != count {
+            return "cannot read what arrived"
+        }
+        if !BundleFeed(&in_.reader, buffer[:count]) {
+            return in_.reader.failure
+        }
+        offset += i64(count)
+    }
+    if !in_.reader.ended {
+        return "the folder stream ended too early"
+    }
+    return ""
+}
+
 @(private)
 SlowInPump :: proc(m: ^Messenger, in_: ^InTransfer, now_ms: i64) {
     light.TransferUpdate(in_.slow, now_ms)
@@ -1745,8 +1818,24 @@ SlowInPump :: proc(m: ^Messenger, in_: ^InTransfer, now_ms: i64) {
     case .DONE:
         os.close(in_.file)
         in_.file = nil
+        part: string = string(in_.part_path[:in_.part_length])
         final: string = FileUniquePath(m.config.receive_dir, string(in_.name[:in_.name_length]))
-        if os.rename(string(in_.part_path[:in_.part_length]), final) != nil {
+        if in_.folder {
+            // the spool holds the bundle stream: unpack it into a staging folder, then the folder takes its name
+            stage: string = FileUniquePath(m.config.receive_dir, string(in_.name[:in_.name_length]), ".folder")
+            reason: string = SlowUnpack(m, in_, part, stage)
+            if reason != "" {
+                os.remove_all(stage)
+                InFail(m, in_, reason, now_ms)
+                return
+            }
+            os.remove(part)
+            if os.rename(stage, final) != nil {
+                os.remove_all(stage)
+                InFail(m, in_, "cannot save it", now_ms)
+                return
+            }
+        } else if os.rename(part, final) != nil {
             InFail(m, in_, "cannot save it", now_ms)
             return
         }
@@ -1873,10 +1962,10 @@ OfferReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
     files: u32 = serial.ReadU32(&frame.body)
     wanted: string = serial.ReadString(&frame.body)
     secret: string
-    if kind == 2 {
+    if kind >= 2 {
         secret = serial.ReadString(&frame.body)
     }
-    if !serial.ReaderOk(&frame.body) || kind > 2 || kind == 2 && len(secret) != SLOW_SECRET {
+    if !serial.ReaderOk(&frame.body) || kind > 3 || kind >= 2 && len(secret) != SLOW_SECRET {
         return
     }
     slot: ^InTransfer
@@ -1895,17 +1984,17 @@ OfferReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
     case size > m.config.max_file_size:
         OfferReject(m, frame.from, id, fmt.tprintf("too big (limit %d bytes)", m.config.max_file_size), now_ms)
         return
-    case kind == 1 && files > BUNDLE_MAX_FILES:
+    case (kind == 1 || kind == 3) && files > BUNDLE_MAX_FILES:
         OfferReject(m, frame.from, id, "too many files in the folder", now_ms)
         return
     case slot == nil:
         OfferReject(m, frame.from, id, "too many transfers at once", now_ms)
         return
-    case kind == 2 && !m.config.freenet:
+    case kind >= 2 && !m.config.freenet:
         OfferReject(m, frame.from, id, "this member has no Freenet connection for a file on a slow path", now_ms)
         return
     }
-    slot^ = {state = .PENDING, from = frame.from, id = id, size = size, active_ms = now_ms, progress_ms = now_ms, folder = kind == 1, files = files}
+    slot^ = {state = .PENDING, from = frame.from, id = id, size = size, active_ms = now_ms, progress_ms = now_ms, folder = kind == 1 || kind == 3, files = files}
     slot.secret_length = copy(slot.secret[:], secret)
     name: [FILE_NAME_MAX]byte
     safe: string = FileNameSafe(name[:], wanted)
@@ -1970,7 +2059,7 @@ PartHash :: proc(file: ^os.File, count: u64, hash: ^sha2.Context_256) -> bool {
 InAccept :: proc(m: ^Messenger, in_: ^InTransfer, now_ms: i64) {
     os.make_directory_all(m.config.receive_dir)
     path: string = FileUniquePath(m.config.receive_dir, string(in_.name[:in_.name_length]), ".part")
-    if in_.folder {
+    if in_.folder && in_.secret_length == 0 {
         // the leftover of an interrupted transfer of this folder: its staging folder and the manifest of the headers that came
         stage: string = fmt.tprintf("%s/%s.part", m.config.receive_dir, string(in_.name[:in_.name_length]))
         manifest: string = fmt.tprintf("%s.manifest", stage)
@@ -3644,8 +3733,6 @@ MessengerFreenetMailboxTest :: proc(t: ^testing.T) {
         time.sleep(time.Millisecond)
     }
     testing.expect(t, heard)
-    _, started := MessengerSendFolder(guest.m, HOST_ID, "tool", nil, p2p.LinkNow())
-    testing.expect(t, !started, "a folder is refused on the slow path")
 }
 
 // A host and two guests with no direct path: all three directions of the star share the one mailbox room (32 notes), and the texts of both
@@ -3766,6 +3853,38 @@ MessengerFreenetFileTest :: proc(t: ^testing.T) {
         saved, read_error := os.read_entire_file(string(host.done[0].text[:host.done[0].text_length]), context.allocator)
         defer delete(saved)
         testing.expect(t, read_error == nil && string(saved) == string(data), "the bytes are equal")
+    }
+    if !finished {
+        return
+    }
+    // and a folder, the other way round
+    tree: string = fmt.tprintf("%s/tree", folder)
+    os.make_directory_all(fmt.tprintf("%s/sub", tree))
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/one.bin", tree), data[:100_000]) == nil)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/sub/two.txt", tree), transmute([]byte)string("two")) == nil)
+    _, folder_started := MessengerSendFolder(host.m, 1, tree, nil, p2p.LinkNow())
+    testing.expect(t, folder_started, "a folder is offered on the mailbox path")
+    folder_done: bool
+    for deadline := wait_for.DeadlineStart(120); !wait_for.DeadlineExpired(&deadline); {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        if len(host.done) > 1 && len(guest.done) > 1 {
+            folder_done = true
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, folder_done, "the folder transfer ends on both sides")
+    if folder_done {
+        testing.expect(t, host.done[1].ok && guest.done[1].ok, "both ends say ok")
+        root: string = string(guest.done[1].text[:guest.done[1].text_length])
+        one, one_error := os.read_entire_file(fmt.tprintf("%s/one.bin", root), context.allocator)
+        defer delete(one)
+        two, two_error := os.read_entire_file(fmt.tprintf("%s/sub/two.txt", root), context.allocator)
+        defer delete(two)
+        testing.expect(t, one_error == nil && string(one) == string(data[:100_000]) && two_error == nil && string(two) == "two", "the folder arrives whole")
     }
 }
 
