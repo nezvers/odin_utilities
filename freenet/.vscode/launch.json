@@ -2,6 +2,26 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Run chunk (live, public network)",
+            "request": "launch",
+            "preLaunchTask": "Build Chunk",
+            "args": ["--sizes", "16,64", "--times", "3"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_chunk.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_chunk.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_chunk.bin"
+            }
+        },
+        {
             "name": "Run speed (live, public network)",
             "request": "launch",
             "preLaunchTask": "Build Speed",
