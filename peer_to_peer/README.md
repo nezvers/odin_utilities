@@ -308,6 +308,15 @@ the last few inputs inside each one.
 ## Ping and packet loss (`LinkProbeSet`, `LinkPeerStats`)
 `LinkProbeSet(link, PROBE_DEFAULT_MS)` makes the link send a small numbered probe to every peer every 100 ms (the other side always answers). `LinkPeerStats(link, peer, now_ms)` then gives, over the last 3 seconds: `rtt_ms` and `jitter_ms` of the answered probes, `loss_round` (probes without an answer, either direction), `loss_out` (our packets that never arrived, from the packet count the answer carries) and `loss_in` (the peer's packets that never arrived, from the gaps in the packet counters: needs no probe). -1 means not known yet. Also the reliable channel's own round trip, resends and window use. Method from the Godot project this grew out of (NetStats.gd); thresholds used by the fake_lan panel: green under 5 percent, yellow under 20, red above. About 600 bytes a second per peer.
 
+## What Freenet is for in a game (measured on the public gateways, 2026-12-20)
+Freenet (`RendezvousFreenet`, the mailbox, `freenet/light`) is the meeting place and a slow fallback. The game itself runs on the direct link.
+- **Meeting:** two programs that know only a room name find each other and punch a direct UDP path, usually in a few seconds. This is what Freenet is good at.
+- **Delay:** a write is stored in 50 ms to 2 s; the other side sees it at its next poll (100 to 200 ms in the mailbox), so one way is about 0.3 to 2 s. There is no push for a client that is not a ring peer, so it cannot get below the poll interval.
+- **Rate:** one room takes about 7 updates a second, a few kB/s of small notes; notes that arrive in a burst are mostly dropped and a lost update is never sent again. Blob contracts (files) carry 50 to 300 kB/s over 8 lanes, and the public network is slower at some hours (75 and even 15 kB/s were seen).
+- **Fits:** lobbies, matchmaking, chat, turn based moves, saves, maps and mods (a file of a few MB in seconds to a minute, `ai_messaging` uses it when no direct path exists).
+- **Does not fit:** anything real time (movement or shooting at 20 to 60 updates a second). A player with no direct path (both ends behind NATs that cannot be punched) plays only with a relay (DERP, off by default, or TURN); over the mailbox the connection stays and text goes, the game is not playable.
+- The numbers: `freenet/tool/speed` (room notes), `freenet/tool/chunk` (one blob), `freenet/tool/file` (a whole file), details in `freenet/AGENTS.md`.
+
 ## What free servers exist (measured with `tool/probe` on 2026-11-16, from one home network; run it on yours)
 - **STUN**: 28 of 41 candidates answer. Google and Cloudflare are the dependable ones. Only `stun.nextcloud.com` honored CHANGE-REQUEST with
   a public second address, the others ignore it or announce a private address, so it is the one used for the filtering test.
