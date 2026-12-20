@@ -24,6 +24,7 @@ if local_node.RoomOpen(room, "a long secret room name") {   // the node must be 
 - `freenet.odin`: the requests (put, get, subscribe, update, close) and the answers of the node, `ContractKeyOf`, `Base58Id`. Allocation free: the caller gives the buffers.
 - `notes.odin` (package `freenet`, pure, also builds for the web): the notes of a room, `RoomNotes`, the merge rule of the contract, `RoomParameters`, `RoomNotesFetch`. Shared by every client of a room.
 - `local_node/` (package `local_node`): the client of a node on this computer or another one: `Room` (a WebSocket, the contract of the room, a cache of its notes), `RoomOpen/RoomUpdate/RoomPost/RoomClose`, `RoomProvider`. Imports `peer_to_peer` and `spacetimedb`.
+- `light/` (package `light`, own README): a light node, no node program: the UDP client of a public gateway (`LightOpen/LightUpdate/LightPost/LightFetch`), the same room as `local_node`. Imports only this core.
 - `room_contract/`: the contract (Rust, see AGENTS.md for building it), `room_contract.wasm`: the built contract that is embedded.
 
 ## What it needs and costs
