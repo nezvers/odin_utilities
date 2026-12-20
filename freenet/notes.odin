@@ -17,12 +17,14 @@ ROOM_NOTES :: 32
 ROOM_NOTE_MAX :: 512
 ROOM_NOTE_AGE_MS :: 30_000
 ROOM_NOTE_SKEW_MS :: 300_000
+ROOM_NOTE_LIVE_MS :: 6_000              // a renewal this recent: the writer is still there (hosts renew every second, rooms are read every 0.6-3 s)
 
 RoomNote :: struct {
     used: bool,
     key: u32,
     stamp: u64,
     seen: u64,                      // our wall clock when this stamp first arrived
+    renewed: u64,                   // our wall clock at the last renewal
     updates: u32,                   // how often its writer replaced it with a newer stamp while we watched: a writer that is still there keeps doing it
     length: int,
     data: [ROOM_NOTE_MAX]u8,
@@ -77,6 +79,7 @@ RoomNotesMerge :: proc(notes: ^RoomNotes, state: []u8) {
 RoomNotesPut :: proc(notes: ^RoomNotes, key: u32, stamp: u64, data: []u8) {
     now: u64 = RoomWallMs()
     updates: u32
+    renewed: u64
     if now > stamp + ROOM_NOTE_SKEW_MS {
         return
     }
@@ -99,6 +102,9 @@ RoomNotesPut :: proc(notes: ^RoomNotes, key: u32, stamp: u64, data: []u8) {
             }
             if stamp > note.stamp {
                 updates = note.updates + 1
+                renewed = now
+            } else {
+                updates, renewed = note.updates, note.renewed
             }
             free_slot = i
             break
@@ -116,6 +122,7 @@ RoomNotesPut :: proc(notes: ^RoomNotes, key: u32, stamp: u64, data: []u8) {
     note.stamp = stamp
     note.seen = now
     note.updates = updates
+    note.renewed = renewed
     note.length = len(data)
     copy(note.data[:], data)
 }
@@ -166,7 +173,7 @@ RoomNotesLive :: proc(notes: ^RoomNotes, index: int) -> bool {
             continue
         }
         if seen == index {
-            return note.updates > 0
+            return note.updates > 0 && now <= note.renewed + ROOM_NOTE_LIVE_MS
         }
         seen += 1
     }

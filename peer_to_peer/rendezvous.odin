@@ -38,12 +38,14 @@ RendezvousState :: struct {
     // Host: the id of another host's invite (0 = none seen). With `Rendezvous.live` it must have been seen renewed; without it invites that were there at the
     // first poll are not counted: a host that stopped leaves its note until the board forgets it, and the guest search before hosting would have joined a live one.
     rival: u32,
+    first_ms: i64,                  // guest: when it first looked in the room
     polled: bool,
     stale: [RENDEZVOUS_STALE_MAX]u32,
     stale_count: int,
 }
 
 RENDEZVOUS_STALE_MAX :: 8
+RENDEZVOUS_LIVE_WAIT_MS :: 8000            // a guest waits this long for a renewed invite before it tries an old one
 
 RendezvousBegin :: proc(state: ^RendezvousState, room: string) {
     assert(len(room) > 0 && len(room) <= RENDEZVOUS_ROOM_MAX)
@@ -80,12 +82,21 @@ LinkRendezvousUpdate :: proc(link: ^Link, rendezvous: Rendezvous, state: ^Rendez
             return
         }
         state.poll_ms = now_ms
+        if state.first_ms == 0 {
+            state.first_ms = now_ms
+        }
+        // a note that was never seen renewed may be left by a host that stopped (the room keeps it up to 30 s, and a member that opens again meets its
+        // own old one): such a note is taken only when no renewed one showed up for RENDEZVOUS_LIVE_WAIT_MS
+        accept_unrenewed: bool = rendezvous.live == nil || now_ms - state.first_ms >= RENDEZVOUS_LIVE_WAIT_MS
         for index in 0 ..< 64 {
             length, ok := rendezvous.fetch(rendezvous.user, room, index, note[:])
             if !ok {
                 break
             }
             invite, valid := InviteFromBinary(note[:length])
+            if valid && invite.kind == .INVITE && !accept_unrenewed && !rendezvous.live(rendezvous.user, room, index) {
+                continue
+            }
             if valid && invite.kind == .INVITE && LinkJoin(link, invite, name, now_ms) {
                 state.post_ms = LONG_AGO
                 return
