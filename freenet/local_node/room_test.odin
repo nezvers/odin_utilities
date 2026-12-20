@@ -1,5 +1,5 @@
 #+build !js
-package freenet
+package local_node
 
 import "core:fmt"
 import "core:net"
@@ -10,8 +10,9 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
-import p2p "../peer_to_peer"
-import st "../spacetimedb"
+import fn ".."
+import p2p "../../peer_to_peer"
+import st "../../spacetimedb"
 
 @(private = "file")
 livePorts :: proc() -> (ports: [2]int, ok: bool) {
@@ -67,7 +68,7 @@ RoomNotesCrossBetweenNodesTest :: proc(t: ^testing.T) {
     answer: [2]u8 = {9, 9}
     testing.expect(t, RoomPost(b, 77, answer[:]))
     seen_a, seen_b: bool
-    buffer: [ROOM_NOTE_MAX]u8
+    buffer: [fn.ROOM_NOTE_MAX]u8
     sent: time.Time = time.now()
     for !(seen_a && seen_b) && time.since(sent) < 15 * time.Second {
         RoomUpdate(a)
