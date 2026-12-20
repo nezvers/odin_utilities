@@ -69,6 +69,7 @@ Role :: enum {
 }
 
 FREENET_READY_MS :: 25_000              // an AUTO member waits this long for the gateway before it hosts anyway
+FREENET_MAILBOX_POLL_MS :: 600             // the room is read this often while the mailbox carries datagrams
 
 MessengerConfig :: struct {
     channel: string,
@@ -94,6 +95,7 @@ MessengerConfig :: struct {
     freenet: bool,
     freenet_gateways: []light.Gateway,   // empty: the public ones. Tests give a gateway of their own on loopback; the slice must outlive the messenger
     freenet_poll_ms: i64,                // how often the room is read (0: the light node's default)
+    freenet_mailbox_off: bool,           // default: a slow text only fallback through the room itself (p2p.Mailbox) when no direct path opens, so Freenet needs no relay
     use_stun: bool,                      // look up the public address for codes that are sent over the internet (blocking at open)
     receive_dir: string,                 // incoming files go here ("" refuses all)
     auto_accept: bool,                   // accept offers without asking (else a FILE_OFFERED event, then MessengerFileAnswer)
@@ -276,6 +278,7 @@ Messenger :: struct {
     channel_public: p2p.BoxKey,
     derp_finding: bool,
     freenet_node: ^light.Light,          // heap, about 600 kB; nil without `config.freenet`
+    freenet_mailbox: ^p2p.Mailbox,       // heap; nil without it
     freenet_state: p2p.RendezvousState,
     freenet_error: string,
     derp_was_lost: bool,
@@ -408,6 +411,10 @@ FreenetStart :: proc(m: ^Messenger) -> bool {
         m.freenet_node = nil
         return false
     }
+    if !m.config.freenet_mailbox_off {
+        m.freenet_mailbox = new(p2p.Mailbox)
+        p2p.MailboxBegin(m.freenet_mailbox, p2p.RendezvousFreenet(m.freenet_node), string(room[:]), &m.link)
+    }
     p2p.RendezvousBegin(&m.freenet_state, string(room[:]))
     return true
 }
@@ -423,6 +430,11 @@ FreenetUpdate :: proc(m: ^Messenger, now_ms: i64) {
         }
     }
     p2p.LinkRendezvousUpdate(&m.link, p2p.RendezvousFreenet(m.freenet_node), &m.freenet_state, m.config.name, now_ms)
+    if m.freenet_mailbox != nil {
+        p2p.MailboxUpdate(m.freenet_mailbox, &m.link, now_ms)
+        // while the notes carry the connection the room is read faster
+        light.LightSetPollMs(m.freenet_node, FREENET_MAILBOX_POLL_MS if p2p.MailboxActive(m.freenet_mailbox, now_ms) && m.config.freenet_poll_ms == 0 else m.config.freenet_poll_ms)
+    }
     if m.is_host && m.freenet_state.rival != 0 {
         rival: u32 = m.freenet_state.rival
         m.freenet_state.rival = 0
@@ -466,6 +478,8 @@ MessengerClose :: proc(m: ^Messenger) {
     p2p.LinkClose(&m.link)
     if m.freenet_node != nil {
         light.LightClose(m.freenet_node)
+        free(m.freenet_mailbox)
+        m.freenet_mailbox = nil
         free(m.freenet_node)
         m.freenet_node = nil
     }
@@ -1512,9 +1526,22 @@ TransferId :: proc(m: ^Messenger) -> u16 {
     return m.next_transfer
 }
 
+// The path to `to` is the Freenet mailbox: seconds of delay and a few kB per second, a file would never arrive. Says so as an error event.
+@(private)
+SlowPath :: proc(m: ^Messenger, to: u8) -> bool {
+    if MessengerPath(m, to) != .MAILBOX {
+        return false
+    }
+    EventPush(m, .ERROR, to, "this path is too slow for files (only text goes through the Freenet mailbox)")
+    return true
+}
+
 // Offers a file to one member. Returns the transfer id (events carry it); false when it cannot start (no such file, no free slot).
 MessengerSendFile :: proc(m: ^Messenger, to: u8, path: string, now_ms: i64) -> (transfer: u16, ok: bool) {
     if !TransferTargetOk(m, to) {
+        return
+    }
+    if SlowPath(m, to) {
         return
     }
     slot: ^OutTransfer = OutSlot(m)
@@ -1544,6 +1571,9 @@ MessengerSendFile :: proc(m: ^Messenger, to: u8, path: string, now_ms: i64) -> (
 // names left out anywhere in the tree (".git", "node_modules", "*.tmp"). The file list lives in `allocator` until the transfer ends.
 MessengerSendFolder :: proc(m: ^Messenger, to: u8, path: string, excludes: []string, now_ms: i64, allocator := context.allocator) -> (transfer: u16, ok: bool) {
     if !TransferTargetOk(m, to) {
+        return
+    }
+    if SlowPath(m, to) {
         return
     }
     slot: ^OutTransfer = OutSlot(m)
@@ -3350,4 +3380,55 @@ NameProblemTest :: proc(t: ^testing.T) {
     testing.expect_value(t, NameClean("bob"), "bob")
     testing.expect_value(t, NameClean("all"), "all_")
     testing.expect_value(t, NameClean("a b"), "a_b")
+}
+
+// No direct path exists (the invites carry only the mailbox address): the text still gets through the notes of the room, the path says so,
+// and a file is refused as too slow.
+@(test)
+MessengerFreenetMailboxTest :: proc(t: ^testing.T) {
+    gateway := new(light.FakeGateway)
+    defer free(gateway)
+    if !light.FakeGatewayStart(gateway, 3291) {
+        testing.fail_now(t, "the fake gateway could not bind")
+    }
+    defer net.close(gateway.socket)
+    list: [1]light.Gateway = {{"127.0.0.1:3291", string(gateway.public_hex[:])}}
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("freenet-mail-%x", random)
+    defer delete(channel)
+    only: p2p.LinkConfig = {mailbox_only = true}
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 100, link = only})
+    guest: ^Node = NodeOpen({channel = channel, name = "guest", role = .GUEST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 100, link = only})
+    testing.expect(t, host != nil && guest != nil)
+    defer NodeClose(host)
+    defer NodeClose(guest)
+    nodes: [2]^Node = {host, guest}
+    connected: bool
+    for deadline := wait_for.DeadlineStart(60); !wait_for.DeadlineExpired(&deadline); {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        if guest.connected && host.joined == 1 {
+            connected = true
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, connected, "the members meet and connect through the mailbox")
+    testing.expect_value(t, MessengerPath(guest.m, HOST_ID), p2p.PeerPath.MAILBOX)
+    testing.expect(t, MessengerSendText(guest.m, ALL, "through the mailbox", p2p.LinkNow()))
+    heard: bool
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline) && !heard; {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        heard = Heard(host, "through the mailbox")
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, heard)
+    _, started := MessengerSendFile(guest.m, HOST_ID, "AGENTS.md", p2p.LinkNow())
+    testing.expect(t, !started, "a file is refused on the slow path")
 }

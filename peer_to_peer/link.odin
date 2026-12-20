@@ -152,6 +152,9 @@ LinkEvent :: struct {
 LinkConfig :: struct {
     port: u16,                      // local UDP port, 0 = any
     include_loopback: bool,         // also offer 127.0.0.1 (two programs on one computer, tests)
+    // Put only the mailbox address in the code (when a mailbox is set, mailbox_link.odin): every datagram goes through the notes of the room, no
+    // other address of this computer is offered. For tests of that path, and for a member that wants no direct contact.
+    mailbox_only: bool,
     // Offer exactly these local addresses instead of the ones found on the network cards (a program that knows better, a
     // simulated network). Zero count = look at the network cards.
     local_addresses: [MAX_CANDIDATES]net.IP4_Address,
@@ -207,6 +210,7 @@ Peer :: struct {
     derp_key: BoxKey,
     signal_ms: i64,                 // last time a guest sent its reply through the relay
     upgrade_ms: i64,                // last time a connection through a relay tried the direct path
+    mailbox_ms: i64,                // last punch sent to its mailbox address (they are slow and few, see MAILBOX_PUNCH_MS)
     nat_mapping: NatMapping,        // from its code: how to reach it
     nat_filtering: NatFiltering,
     port_delta: int,                // public port step of its NAT between destinations (0 = unknown)
@@ -304,6 +308,7 @@ Link :: struct {
     turn: TurnClient,               // see LinkTurnBegin
     derp: DerpPath,                 // see LinkDerpBegin
     rtc: Rtc,                       // direct channels beside the relay, rtc.odin
+    mailbox: LinkMailbox,           // a path through notes of a rendezvous room, see mailbox_link.odin
     filter_state: FilterState,
     filter_server: int,
     filter_txid: StunTxId,
@@ -379,6 +384,10 @@ LinkClose :: proc(link: ^Link) {
 
 @(private)
 LinkSendRaw :: proc(link: ^Link, to: net.Endpoint, data: []byte) {
+    if IsMailboxEndpoint(to) {
+        LinkMailboxSend(link, to, data)
+        return
+    }
     if slot, is_derp := DerpEndpointSlot(to); is_derp {
         LinkDerpSend(link, slot, data)
         return
@@ -422,7 +431,7 @@ LinkAddCandidate :: proc(link: ^Link, endpoint: net.Endpoint) -> bool {
             return false
         }
     }
-    if link.candidate_count >= MAX_CANDIDATES {
+    if link.candidate_count >= LinkCandidateRoom(link, endpoint) {
         return false
     }
     link.candidates[link.candidate_count] = endpoint
@@ -540,10 +549,11 @@ LinkAddCandidateFirst :: proc(link: ^Link, endpoint: net.Endpoint) {
         }
     }
     if end == link.candidate_count {
-        if link.candidate_count < MAX_CANDIDATES {
+        room: int = LinkCandidateRoom(link, endpoint)
+        if link.candidate_count < room {
             link.candidate_count += 1
         } else {
-            end = MAX_CANDIDATES - 1
+            end = room - 1
         }
     }
     for j := end; j > 0; j -= 1 {
@@ -580,6 +590,7 @@ LinkGatherFinish :: proc(link: ^Link, now_ms: i64) {
         return
     }
     link.gather = .DONE
+    LinkMailboxCandidate(link)
     LinkMeasureMapping(link)
     LinkPushEvent(link, {kind = .GATHERED})
     LinkFilterBegin(link, now_ms)
@@ -797,6 +808,9 @@ LinkMakeInvite :: proc(link: ^Link, short: bool = false) -> (invite: Invite) {
         if link.config.relay_only && link.turn.phase == .READY && link.candidates[i] != link.turn.relayed {
             continue
         }
+        if link.config.mailbox_only && link.mailbox.send != nil && !IsMailboxEndpoint(link.candidates[i]) {
+            continue
+        }
         InviteAddCandidate(&invite, link.candidates[i])
     }
     return
@@ -835,6 +849,7 @@ PeerPath :: enum {
     LAN,                            // direct, to a private / link local / loopback address: the same network (or a VPN that looks like one)
     DIRECT,                         // direct, to a public address: over the internet, through the NAT holes
     RELAY,                          // through a relay (DERP or TURN): no direct path (yet, it keeps trying)
+    MAILBOX,                        // through notes left in a rendezvous room (mailbox.odin): seconds of delay, a few kB, for text only
 }
 
 // An address that only a neighbour can reach: RFC 1918, link local, loopback, IPv6 unique local and link local. The carrier grade NAT range
@@ -858,7 +873,7 @@ LinkPeerPath :: proc(link: ^Link, peer: int) -> PeerPath {
         return .NONE
     }
     if link.peers[peer].via_relay {
-        return .RELAY
+        return .MAILBOX if IsMailboxEndpoint(link.peers[peer].endpoint) else .RELAY
     }
     if _, is_rtc := RtcEndpointSlot(link.peers[peer].endpoint); is_rtc {
         return .DIRECT      // its addresses are the browser's business
@@ -970,7 +985,7 @@ PeerQueueReliable :: proc(link: ^Link, peer: ^Peer, head: []byte, data: []byte, 
     if peer.send_count >= (WINDOW if lane == 0 else WINDOW - FIRST_LANE_SLOTS) {
         return false
     }
-    if peer.send_count > 0 && peer.flight_bytes + length > peer.flight_limit + (FIRST_LANE_BYTES if lane == 0 else 0) {
+    if peer.send_count > 0 && peer.flight_bytes + length > PeerFlightLimit(peer) + (FIRST_LANE_BYTES if lane == 0 else 0) {
         peer.flight_full = true
         return false
     }
@@ -1534,6 +1549,15 @@ LinkHandleAck :: proc(peer: ^Peer, ack: u16, mask: []byte, now_ms: i64) {
     }
 }
 
+// The bytes that may be unacknowledged: a mailbox path holds only a flush or two of notes whatever the round trip says.
+@(private)
+PeerFlightLimit :: proc(peer: ^Peer) -> int {
+    if peer.via_relay && IsMailboxEndpoint(peer.endpoint) {
+        return min(peer.flight_limit, FLIGHT_MAILBOX_MAX)
+    }
+    return peer.flight_limit
+}
+
 // Once a round trip: less in flight while a queue is building, more while the limit is what holds the sender back.
 @(private)
 PeerFlightAdjust :: proc(peer: ^Peer, now_ms: i64) {
@@ -1541,10 +1565,14 @@ PeerFlightAdjust :: proc(peer: ^Peer, now_ms: i64) {
         return
     }
     peer.flight_checked_ms = now_ms
-    top: int = FLIGHT_RELAY_MAX if peer.via_relay else FLIGHT_MAX
+    top: int = FLIGHT_MAX
+    if peer.via_relay {
+        top = FLIGHT_MAILBOX_MAX if IsMailboxEndpoint(peer.endpoint) else FLIGHT_RELAY_MAX
+    }
     peer.flight_limit = min(peer.flight_limit, top)      // the path may have moved to a relay
     if peer.rtt_ms > peer.rtt_best_ms + max(peer.rtt_best_ms * 0.5, 40) {
         peer.flight_limit = max(peer.flight_limit * 3 / 4, FLIGHT_MIN)
+        peer.flight_limit = min(peer.flight_limit, top)
     } else if peer.flight_full && peer.rtt_fresh {      // never on an old round trip: after a burst of losses it still looks healthy
         peer.flight_limit = min(peer.flight_limit + peer.flight_limit / 4, top)
     }
@@ -1596,6 +1624,7 @@ LinkDropped :: proc(link: ^Link) -> bool {
 // Call every frame (or at least every 50 ms): reads the socket, finishes the gathering, punches, resends, keeps alive.
 LinkUpdate :: proc(link: ^Link, now_ms: i64) {
     assert(link.open)
+    LinkMailboxDrain(link, now_ms)
     for _ in 0 ..< DATAGRAMS_PER_UPDATE {
         length, from := LinkReadRaw(link)
         if length < 0 {
@@ -1653,8 +1682,15 @@ LinkUpdate :: proc(link: ^Link, now_ms: i64) {
                 // next port on both sides makes the two sequences pair up exactly.
                 LinkDerpSignalGuest(link, peer, now_ms)
                 spray_base: net.Endpoint = LinkSpray(link, peer)
+                mailbox_due: bool = now_ms - peer.mailbox_ms >= MAILBOX_PUNCH_MS
                 for c in 0 ..< peer.candidate_count {
-                    if peer.candidates[c] != spray_base {
+                    if IsMailboxEndpoint(peer.candidates[c]) {
+                        // notes are slow and few: one punch a second is plenty, and a mailbox only we lack is not used at all
+                        if mailbox_due && link.mailbox.send != nil {
+                            peer.mailbox_ms = now_ms
+                            LinkSendPacket(link, peer, peer.candidates[c], .PUNCH, nil)
+                        }
+                    } else if peer.candidates[c] != spray_base {
                         LinkSendPacket(link, peer, peer.candidates[c], .PUNCH, nil)
                     }
                 }
@@ -1698,6 +1734,10 @@ LinkUpdatePeer :: proc(link: ^Link, index: int, peer: ^Peer, now_ms: i64) {
     grace: bool = peer.via_relay && peer.has_derp && link.derp.state != .READY && link.derp.state != .OFF
     silence: i64 = DERP_OUTAGE_GRACE_MS if grace else SILENCE_MS
     stall: i64 = DERP_OUTAGE_GRACE_MS if grace else STALL_MS
+    by_mailbox: bool = peer.via_relay && IsMailboxEndpoint(peer.endpoint)
+    if by_mailbox {
+        silence, stall = MAILBOX_SILENCE_MS, MAILBOX_SILENCE_MS      // a round trip takes seconds, the wait before a peer is given up grows with it
+    }
     if now_ms - peer.rx_ms >= silence || peer.send_count > 0 && now_ms - peer.send_progress_ms >= stall {
         peer.state = .LOST
         LinkPushEvent(link, {kind = .PEER_LOST, peer = index})
@@ -1724,7 +1764,7 @@ LinkUpdatePeer :: proc(link: ^Link, index: int, peer: ^Peer, now_ms: i64) {
         peer.resent += 1
         peer.tx_ms = now_ms
     }
-    if peer.ack_due || now_ms - peer.tx_ms >= KEEPALIVE_MS {
+    if peer.ack_due || now_ms - peer.tx_ms >= (MAILBOX_KEEPALIVE_MS if by_mailbox else KEEPALIVE_MS) {
         LinkSendAck(link, peer, now_ms)
     }
     PeerMeterUpdate(link, peer, now_ms)
@@ -1732,7 +1772,7 @@ LinkUpdatePeer :: proc(link: ^Link, index: int, peer: ^Peer, now_ms: i64) {
     if peer.via_relay && now_ms - peer.upgrade_ms >= DERP_UPGRADE_MS {
         peer.upgrade_ms = now_ms
         for c in 0 ..< peer.candidate_count {
-            if _, is_derp := DerpEndpointSlot(peer.candidates[c]); !is_derp {
+            if _, is_derp := DerpEndpointSlot(peer.candidates[c]); !is_derp && !IsMailboxEndpoint(peer.candidates[c]) {
                 LinkSendPacket(link, peer, peer.candidates[c], .PUNCH, nil)
             }
         }

@@ -6,7 +6,7 @@ package p2p
 // notes, which fits anything that stores small values by key (a Freenet contract, a database row, a web server, a shared file).
 //
 // A note is an invite in binary form (`InviteToBinary`). The host's note has the key of its link id with the top bit set, a guest's reply
-// the key of its link id without it, so a member that posts again replaces its own note and two hosts leave two notes (the hosts see each
+// the key of its link id with the top two bits clear (the mailbox notes of mailbox.odin have 01 there), so a member that posts again replaces its own note and two hosts leave two notes (the hosts see each
 // other: `RendezvousState.rival`). A provider keeps what it was given and hands it out in any order.
 //
 // The room name is the secret of the room (the host's note holds the session secret, as every invite does): a provider that makes
@@ -15,6 +15,7 @@ package p2p
 RENDEZVOUS_ROOM_MAX :: 64
 RENDEZVOUS_POST_MS :: 1000                  // a note is left again this often (the previous one may have been lost or aged out)
 RENDEZVOUS_POLL_MS :: 500
+RENDEZVOUS_NOTE_MAX :: 512                  // a room holds notes up to this (mailbox notes are full ones: a smaller buffer would end the scan)
 @(private)
 LONG_AGO :: i64(-1) << 40                   // not min(i64): now - min overflows
 
@@ -50,9 +51,9 @@ RendezvousBegin :: proc(state: ^RendezvousState, room: string) {
     state.poll_ms = LONG_AGO
 }
 
-// The key of a guest's note: its link id without the top bit (never 0).
+// The key of a guest's note: its link id with the top two bits clear (never 0).
 RendezvousReplyKey :: proc(link: ^Link) -> u32 {
-    key: u32 = link.id & 0x7fff_ffff
+    key: u32 = link.id & 0x3fff_ffff
     return key if key != 0 else 1
 }
 
@@ -69,7 +70,7 @@ LinkRendezvousUpdate :: proc(link: ^Link, rendezvous: Rendezvous, state: ^Rendez
         return
     }
     room: string = string(state.room[:state.room_length])
-    note: [CODE_BINARY_MAX]byte
+    note: [RENDEZVOUS_NOTE_MAX]byte
     switch link.role {
     case .NONE:
         if now_ms - state.poll_ms < RENDEZVOUS_POLL_MS {
@@ -156,7 +157,7 @@ BoardNote :: struct {
     room_length: int,
     key: u32,
     length: int,
-    data: [CODE_BINARY_MAX]byte,
+    data: [RENDEZVOUS_NOTE_MAX]byte,
 }
 
 // A board that lives in the program: the provider for tests and for several links in one process. Fixed capacity, `post` fails when full.
@@ -170,7 +171,7 @@ RendezvousBoardProvider :: proc(board: ^RendezvousBoard) -> Rendezvous {
 
 RendezvousBoardPost :: proc(user: rawptr, room: string, key: u32, data: []byte) -> bool {
     board: ^RendezvousBoard = cast(^RendezvousBoard)user
-    if len(data) > CODE_BINARY_MAX || len(room) > RENDEZVOUS_ROOM_MAX {
+    if len(data) > RENDEZVOUS_NOTE_MAX || len(room) > RENDEZVOUS_ROOM_MAX {
         return false
     }
     free_slot: int = -1

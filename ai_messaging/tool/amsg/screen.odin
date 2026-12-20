@@ -1858,7 +1858,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
             value: ^bool,
         } = {
             {"Find others on this network", &s.lan}, {"Put the public address in the code", &s.stun}, {"Internet: Tailscale DERP relays (free, relay fallback)", &s.relay},
-            {"Internet: Freenet (direct; DERP carries it if also on)", &s.freenet},
+            {"Internet: Freenet (direct; slow text-only fallback through Freenet itself)", &s.freenet},
             {"Accept files without asking", &s.accept}, {"Join again by itself when the host is lost", &s.rejoin}, {"Show everything that happens", &s.verbose},
         }
         TourMark(.SETTINGS_CHECKS, {inner.x, y, inner.width, len(checks)})

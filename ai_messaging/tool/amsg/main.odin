@@ -36,7 +36,7 @@
 // at different places). --derp-only sends everything through the relay (no addresses offered): for tests and privacy.
 // --freenet: find the others over the internet through the public Freenet network (no account, nothing to paste, no node program to install): the host
 // leaves its invite in a room made from the channel name and password. A separate way from --derp (the Tailscale relays), they may be combined. There
-// is no relay: when no direct path works the connection fails. Finding takes some seconds. Use a password: the name and password make the room.
+// is no relay, but when no direct path works the text goes through the notes of the room itself (the mailbox: seconds of delay, no files). Finding takes some seconds. Use a password: the name and password make the room.
 // --derp-host name: any DERP server by name instead of the built in list (a relay of your own, or a current one from `derp -- map`).
 // --reconnect (a command) closes this member and joins the channel again; --auto-reconnect does it by itself when the host is lost, so
 // the channel finds a new host (whoever searches first takes over) and everybody comes back.
@@ -1676,6 +1676,8 @@ PathWord :: proc(path: p2p.PeerPath) -> string {
         return "direct"
     case .RELAY:
         return "relay"
+    case .MAILBOX:
+        return "mailbox"
     }
     return "unknown"
 }
@@ -1690,6 +1692,8 @@ PathText :: proc(path: p2p.PeerPath) -> string {
         return "direct over the internet"
     case .RELAY:
         return "through a relay"
+    case .MAILBOX:
+        return "through the Freenet mailbox (slow, text only)"
     }
     return ""
 }

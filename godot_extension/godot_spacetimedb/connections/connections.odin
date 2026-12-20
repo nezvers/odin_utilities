@@ -7,7 +7,7 @@ import ge "../.."
 import "../../../spacetimedb/session"
 
 @(private, rodata)
-PATH_NAMES := [p2p.PeerPath]string{.NONE = "none", .LAN = "lan", .DIRECT = "direct", .RELAY = "relay"}
+PATH_NAMES := [p2p.PeerPath]string{.NONE = "none", .LAN = "lan", .DIRECT = "direct", .RELAY = "relay", .MAILBOX = "mailbox"}
 
 // An Array of Dictionaries {name, path ("lan", "direct" or "relay"), ping (ms, -1 until measured)}, in temp memory
 ConnectionsValue :: proc(lobby: ^session.Lobby) -> ge.Value {
