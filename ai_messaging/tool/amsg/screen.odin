@@ -1866,6 +1866,11 @@ ScreenSettings :: proc(screen: tui.Rect) {
             widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, check.label, check.value)
             y += 1
         }
+        if s.freenet {
+            // said before it matters: a file offered over that path is refused, the person should know why in advance
+            widgets.TextDraw(&scr.terminal, inner.x, y, "Freenet: with no direct path text still goes (slowly), files do not.", ui.theme.muted, inner.width)
+            y += 1
+        }
         for id in ([?]rawptr{&s.name, &s.group, &s.password, &s.role, &s.lan, &s.stun, &s.relay, &s.freenet, &s.accept, &s.rejoin, &s.verbose}) {
             order[count] = id
             count += 1
@@ -2712,6 +2717,44 @@ ScreenSettingsPasswordWarningTest :: proc(t: ^testing.T) {
 }
 
 // The settings page: typing a group and pressing Enter applies it and asks for the connection; a bad name is refused and the page stays.
+// The Freenet checkbox says in advance what the last resort path cannot do.
+@(test)
+ScreenSettingsFreenetHintTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    @(static)
+    memory: tui.MemoryBackend
+    tui.MemoryBackendInit(&memory, 80, 24)
+    defer tui.MemoryBackendDestroy(&memory)
+    _, ok := tui.TuiInit(&scr.terminal, {
+        backend = tui.TuiMemoryBackend(&memory), options = tui.OPTIONS_DEFAULT,
+        cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
+    })
+    testing.expect(t, ok)
+    widgets.UiInit(&scr.ui, &scr.terminal)
+    saved_current, saved_idle := current, idle
+    defer {
+        current, idle = saved_current, saved_idle
+        scr.settings_open = false
+        scr.settings = {}
+        scr.terminal = {}
+    }
+    current = {name = "alice", lan = true, role = .AUTO, freenet = true}
+    idle = true
+    SettingsOpen()
+    buffer: [512]byte
+    hint: bool
+    for _ in 0 ..< 2 {
+        tui.TuiClear(&scr.terminal)
+        widgets.UiBegin(&scr.ui)
+        ScreenSettings(tui.TuiScreenRect(&scr.terminal))
+        widgets.UiEnd(&scr.ui)
+    }
+    for y in 0 ..< 24 {
+        hint ||= strings.contains(tui.TuiRowText(&scr.terminal, y, buffer[:]), "files do not")
+    }
+    testing.expect(t, hint, "the hint is on the page when Freenet is on")
+}
+
 @(test)
 ScreenSettingsTest :: proc(t: ^testing.T) {
     sync.mutex_guard(&scr_lock)
