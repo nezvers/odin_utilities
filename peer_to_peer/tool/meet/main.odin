@@ -50,14 +50,15 @@ main :: proc() {
         time.sleep(10 * time.Millisecond)
     }
     node: ^light.Light = new(light.Light)
-    if !light.LightOpen(node, room) {
+    gateways: []light.Gateway = p2p.FreenetGatewaysCurrent()      // freenet.org's list today, nil: the built in one
+    if !light.LightOpen(node, room, {gateways = gateways}) {
         fmt.eprintln("freenet:", node.error)
         os.exit(1)
     }
     provider: p2p.Rendezvous = p2p.RendezvousFreenet(node)
     mailbox: ^p2p.Mailbox = new(p2p.Mailbox)
     mailbox_room: p2p.FreenetMailbox
-    p2p.FreenetMailboxBegin(&mailbox_room, mailbox, link, room, {})
+    p2p.FreenetMailboxBegin(&mailbox_room, mailbox, link, room, {gateways = gateways})
     state: p2p.RendezvousState
     p2p.RendezvousBegin(&state, room)
     if is_host {

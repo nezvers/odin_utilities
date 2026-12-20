@@ -92,7 +92,7 @@ MessengerConfig :: struct {
     // direct. A separate way from the Tailscale DERP relays above (there is no relay: when no direct path works the connection fails), may be
     // combined with them. Finding takes a few seconds (the network is polled). The name is the secret: use a password.
     freenet: bool,
-    freenet_gateways: []light.Gateway,   // empty: the public ones. Tests give a gateway of their own on loopback; the slice must outlive the messenger
+    freenet_gateways: []light.Gateway,   // empty: the list read from freenet.org at start, else the built in one. Tests give a gateway of their own on loopback; the slice must outlive the messenger
     freenet_poll_ms: i64,                // how often the room is read (0: the light node's default)
     freenet_mailbox_off: bool,           // default: a slow text only fallback through the room itself (p2p.Mailbox) when no direct path opens, so Freenet needs no relay
     use_stun: bool,                      // look up the public address for codes that are sent over the internet (blocking at open)
@@ -404,6 +404,10 @@ FreenetStart :: proc(m: ^Messenger) -> bool {
     for value, i in digest {
         room[i * 2] = HEX[value >> 4]
         room[i * 2 + 1] = HEX[value & 15]
+    }
+    if len(m.config.freenet_gateways) == 0 {
+        // the list freenet.org publishes today (read once per program, a few seconds at most); nil keeps the built in one
+        m.config.freenet_gateways = p2p.FreenetGatewaysCurrent()
     }
     m.freenet_node = new(light.Light)
     if !light.LightOpen(m.freenet_node, string(room[:]), {gateways = m.config.freenet_gateways, poll_ms = m.config.freenet_poll_ms}) {
