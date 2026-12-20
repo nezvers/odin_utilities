@@ -353,6 +353,7 @@ path_text :: proc(path: p2p.PeerPath) -> string {
     case .LAN: return "local"
     case .DIRECT: return "direct"
     case .RELAY: return "relay"
+    case .MAILBOX: return "mailbox"
     }
     return ""
 }

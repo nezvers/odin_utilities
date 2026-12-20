@@ -178,6 +178,11 @@ LightClose :: proc(light: ^Light) {
     light.state = .CLOSED
 }
 
+// How often the room is read from now on (0: the default). A mailbox in use wants it faster: its notes are the connection.
+LightSetPollMs :: proc(light: ^Light, poll_ms: i64) {
+    light.poll_ms = poll_ms if poll_ms > 0 else POLL_MS_DEFAULT
+}
+
 // True once the room exists on the network and the cache has been read at least once: posts are accepted from then on.
 LightReady :: proc(light: ^Light) -> bool {
     return light.state == .CONNECTED && light.stage == .READY
