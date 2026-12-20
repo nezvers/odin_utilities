@@ -2,6 +2,26 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Run file selftest (live, public network)",
+            "request": "launch",
+            "preLaunchTask": "Build File",
+            "args": ["selftest", "--kb", "1000"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_file.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_file.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_file.bin"
+            }
+        },
+        {
             "name": "Run chunk (live, public network)",
             "request": "launch",
             "preLaunchTask": "Build Chunk",
