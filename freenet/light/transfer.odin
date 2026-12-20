@@ -62,7 +62,8 @@ TransferState :: enum {
     IDLE,
     OPENING,                        // the contracts are being made (a receiver: the offer is awaited)
     RUNNING,
-    FINISHING,                      // sender: wiping what was put; receiver: the last ack is on its way
+    FINISHING,                      // sender: wiping what was put; receiver: the last ack is on its way, then the wipe
+    WIPING,                         // TransferWipe: ended early, the contracts are being emptied
     DONE,
     FAILED,
 }
@@ -110,6 +111,8 @@ Transfer :: struct {
     ack_state: [96]u8,
     ack_dirty: bool,
     wiped: bool,
+    active: bool,                   // something may be in the contracts (RUNNING was reached)
+    wipe_ms: i64,
     scratch: [TRANSFER_CHUNK]u8,
 
     bytes_done: u64,
@@ -436,6 +439,12 @@ TransferUpdate :: proc(t: ^Transfer, now_ms: i64) {
         t.progress_ms = now_ms
     }
     updateLights(t, now_ms)
+    if t.state == .WIPING {
+        if wipeStep(t, now_ms) || now_ms - t.wipe_ms > 8000 {
+            t.state = .FAILED
+        }
+        return
+    }
     switch t.role {
     case .SEND:
         sendUpdate(t, now_ms)
@@ -471,6 +480,7 @@ sendUpdate :: proc(t: ^Transfer, now_ms: i64) {
             return
         }
         t.state = .RUNNING
+        t.active = true
         t.progress_ms = now_ms
     }
     if t.state == .RUNNING || t.state == .FINISHING {
@@ -511,34 +521,54 @@ sendUpdate :: proc(t: ^Transfer, now_ms: i64) {
             t.state = .FINISHING
         }
     }
-    if t.state == .FINISHING {
-        if !t.wiped {
-            // the file is through: leave nothing of it in the contracts (a state of the version only)
-            ready: bool = !LightBlobSending(t.offer)
-            for l in 0 ..< t.lanes {
-                ready &&= !LightBlobSending(t.lane[l]) && LightReady(t.lane[l])
-            }
-            if ready {
-                for l in 0 ..< t.lanes {
-                    at: int
-                    putLE(t.lane_buffer[l][:], &at, nextVersion(&t.lane_version[l]), 8)
-                    LightBlobPut(t.lane[l], t.lane_buffer[l][:TRANSFER_VERSION], now_ms)
-                }
-                at: int
-                putLE(t.offer_state[:], &at, nextVersion(&t.offer_version), 8)
-                LightBlobPut(t.offer, t.offer_state[:TRANSFER_VERSION], now_ms)
-                t.wiped = true
-            }
-        } else {
-            sending: bool = LightBlobSending(t.offer)
-            for l in 0 ..< t.lanes {
-                sending ||= LightBlobSending(t.lane[l])
-            }
-            if !sending {
-                t.state = .DONE
-            }
-        }
+    if t.state == .FINISHING && wipeStep(t, now_ms) {
+        t.state = .DONE
     }
+}
+
+// Leaves nothing of the file in the contracts: every lane and the offer get a state of a version only (newer than what is there, by the
+// clock; a peer whose clock runs far ahead can keep its last chunk, it is sealed and the network forgets contracts nobody reads). First call
+// waits until the lights are ready and idle, then puts; true once the puts are through.
+@(private = "file")
+wipeStep :: proc(t: ^Transfer, now_ms: i64) -> bool {
+    if !t.wiped {
+        ready: bool = t.offer != nil && !LightBlobSending(t.offer) && LightReady(t.offer)
+        for l in 0 ..< t.lanes {
+            ready &&= t.lane[l] != nil && !LightBlobSending(t.lane[l]) && LightReady(t.lane[l])
+        }
+        if !ready {
+            return false
+        }
+        for l in 0 ..< t.lanes {
+            at: int
+            putLE(t.lane_buffer[l][:], &at, nextVersion(&t.lane_version[l]), 8)
+            LightBlobPut(t.lane[l], t.lane_buffer[l][:TRANSFER_VERSION], now_ms)
+        }
+        at: int
+        putLE(t.offer_state[:], &at, nextVersion(&t.offer_version), 8)
+        LightBlobPut(t.offer, t.offer_state[:TRANSFER_VERSION], now_ms)
+        t.wiped = true
+        return false
+    }
+    sending: bool = LightBlobSending(t.offer)
+    for l in 0 ..< t.lanes {
+        sending ||= LightBlobSending(t.lane[l])
+    }
+    return !sending
+}
+
+// A transfer that ends before its end (cancelled, failed, the other side gone) wipes what it put: the state becomes WIPING until the puts are
+// through or 8 s passed, then FAILED. Nothing was put before RUNNING, so it ends at once then.
+TransferWipe :: proc(t: ^Transfer, now_ms: i64) {
+    if !t.active || t.wiped || t.state == .DONE || t.state == .WIPING {
+        return
+    }
+    if t.error == "" {
+        fail(t, "stopped")
+    }
+    t.state = .WIPING
+    t.progress_ms = now_ms
+    t.wipe_ms = now_ms
 }
 
 // Starts or repeats the chunk this lane is waiting to get through.
@@ -621,6 +651,7 @@ receiveUpdate :: proc(t: ^Transfer, now_ms: i64) {
         }
         if allReady(t) {
             t.state = .RUNNING
+            t.active = true
             t.progress_ms = now_ms
         }
         return
@@ -674,8 +705,8 @@ receiveUpdate :: proc(t: ^Transfer, now_ms: i64) {
             if LightBlobPut(t.ack, t.ack_state[:length], now_ms) {
                 t.ack_dirty = false
             }
-        } else if !t.ack_dirty && !LightBlobSending(t.ack) {
-            t.state = .DONE
+        } else if !t.ack_dirty && !LightBlobSending(t.ack) && wipeStep(t, now_ms) {
+            t.state = .DONE             // the lanes are wiped here too: the sender may be gone
         }
     }
 }
@@ -807,6 +838,63 @@ transferThroughFake :: proc(t: ^testing.T, port: int, start: u64) {
         }
     }
     testing.expect_value(t, wiped, 3)               // the two lanes and the offer hold only a version
+    TransferClose(sender)
+    TransferClose(receiver)
+}
+
+// A transfer that is stopped half way empties the contracts it filled: after TransferWipe no lane or offer holds a chunk.
+@(test)
+TransferWipeTest :: proc(t: ^testing.T) {
+    gateway := new(FakeGateway)
+    defer free(gateway)
+    if !FakeGatewayStart(gateway, 3286) {
+        testing.fail_now(t, "the fake gateway could not bind")
+    }
+    defer net.close(gateway.socket)
+    contract: []u8 = fn.CHUNK_CONTRACT
+    FakeGatewayBlobs(gateway, contract)
+    list: [1]Gateway = {{"127.0.0.1:3286", string(gateway.public_hex[:])}}
+    original: []u8 = make([]u8, 900 * 1024)
+    copied: []u8 = make([]u8, len(original))
+    defer delete(original)
+    defer delete(copied)
+    crypto.rand_bytes(original)
+    out, in_: TestFile = {original}, {copied}
+    sender, receiver := new(Transfer), new(Transfer)
+    defer free(sender)
+    defer free(receiver)
+    options: TransferOptions = {lanes = 2, poll_ms = 50, gateways = list[:]}
+    testing.expect(t, TransferSend(sender, "wipe secret", "w.bin", u64(len(original)), contract, testSource, &out, options))
+    testing.expect(t, TransferReceive(receiver, "wipe secret", contract, testSink, &in_, options))
+    started: time.Tick = time.tick_now()
+    stopped: bool
+    for {
+        now: i64 = i64(time.duration_milliseconds(time.tick_since(started)))
+        if now > 60_000 {
+            break
+        }
+        FakeGatewayPump(gateway)
+        TransferUpdate(sender, now)
+        TransferUpdate(receiver, now)
+        if !stopped && receiver.bytes_done >= 2 * TRANSFER_CHUNK {
+            TransferWipe(sender, now)
+            TransferWipe(receiver, now)
+            stopped = true
+        }
+        if stopped && sender.state != .WIPING && receiver.state != .WIPING {
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, stopped, "the transfer got going")
+    testing.expect_value(t, sender.state, TransferState.FAILED)
+    big: int
+    for &blob in gateway.blobs {
+        if blob.used && blob.length > 100 {
+            big += 1
+        }
+    }
+    testing.expect_value(t, big, 0)                 // no chunk is left in any contract
     TransferClose(sender)
     TransferClose(receiver)
 }
