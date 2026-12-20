@@ -431,6 +431,9 @@ FreenetUpdate :: proc(m: ^Messenger, now_ms: i64) {
         m.freenet_error = m.freenet_node.error             // static text of the light node: nothing to copy
         if m.freenet_error != "" {
             EventPush(m, .ERROR, 0, fmt.tprintf("freenet: %s", m.freenet_error))
+            if note: string = light.LightVersionNote(m.freenet_node); note != "" {
+                EventPush(m, .ERROR, 0, fmt.tprintf("freenet: %s", note))
+            }
         }
     }
     p2p.LinkRendezvousUpdate(&m.link, p2p.RendezvousFreenet(m.freenet_node), &m.freenet_state, m.config.name, now_ms)
