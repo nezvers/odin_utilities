@@ -5,8 +5,9 @@ package p2p
 // does it with packets (derp_link.odin, `LinkDerpFind`), a pasted code does it by hand; this is the third shape: a board with
 // notes, which fits anything that stores small values by key (a Freenet contract, a database row, a web server, a shared file).
 //
-// A note is an invite in binary form (`InviteToBinary`). The host's note has key 0, a guest's reply has the key of its link id, so
-// a guest that posts again replaces its own note. A provider keeps what it was given and hands it out in any order.
+// A note is an invite in binary form (`InviteToBinary`). The host's note has the key of its link id with the top bit set, a guest's reply
+// the key of its link id without it, so a member that posts again replaces its own note and two hosts leave two notes (the hosts see each
+// other: `RendezvousState.rival`). A provider keeps what it was given and hands it out in any order.
 //
 // The room name is the secret of the room (the host's note holds the session secret, as every invite does): a provider that makes
 // notes readable to everybody who knows the name must derive its address from a hash of it, as `DerpChannelKey` does.
@@ -30,7 +31,15 @@ RendezvousState :: struct {
     room_length: int,
     post_ms: i64,
     poll_ms: i64,
+    // Host: the id of another host's invite that appeared after this one started hosting (0 = none seen). Invites that were there at the first poll are
+    // not counted: a host that stopped leaves its note until the board forgets it, and the guest search before hosting would have joined a live one.
+    rival: u32,
+    polled: bool,
+    stale: [RENDEZVOUS_STALE_MAX]u32,
+    stale_count: int,
 }
+
+RENDEZVOUS_STALE_MAX :: 8
 
 RendezvousBegin :: proc(state: ^RendezvousState, room: string) {
     assert(len(room) > 0 && len(room) <= RENDEZVOUS_ROOM_MAX)
@@ -41,9 +50,15 @@ RendezvousBegin :: proc(state: ^RendezvousState, room: string) {
     state.poll_ms = LONG_AGO
 }
 
-// The key of a guest's note: its link id (never 0, that is the host's).
+// The key of a guest's note: its link id without the top bit (never 0).
 RendezvousReplyKey :: proc(link: ^Link) -> u32 {
-    return link.id if link.id != 0 else 1
+    key: u32 = link.id & 0x7fff_ffff
+    return key if key != 0 else 1
+}
+
+// The key of a host's note: its link id with the top bit set.
+RendezvousHostKey :: proc(link: ^Link) -> u32 {
+    return link.id | 0x8000_0000
 }
 
 // Call it every frame after LinkUpdate, once the gathering is done. A link without a role looks for the host's note and joins it; a
@@ -90,7 +105,7 @@ LinkRendezvousUpdate :: proc(link: ^Link, rendezvous: Rendezvous, state: ^Rendez
             state.post_ms = now_ms
             count: int = InviteToBinary(LinkMakeInvite(link), note[:])
             if count > 0 {
-                rendezvous.post(rendezvous.user, room, 0, note[:count])
+                rendezvous.post(rendezvous.user, room, RendezvousHostKey(link), note[:count])
             }
         }
         if now_ms - state.poll_ms < RENDEZVOUS_POLL_MS {
@@ -106,8 +121,29 @@ LinkRendezvousUpdate :: proc(link: ^Link, rendezvous: Rendezvous, state: ^Rendez
             if valid && reply.kind == .REPLY {
                 LinkAcceptReply(link, reply, now_ms)
             }
+            if valid && reply.kind == .INVITE && reply.id != link.id {
+                rendezvousRival(state, reply.id)
+            }
+        }
+        state.polled = true
+    }
+}
+
+@(private)
+rendezvousRival :: proc(state: ^RendezvousState, id: u32) {
+    for i in 0 ..< state.stale_count {
+        if state.stale[i] == id {
+            return
         }
     }
+    if !state.polled {
+        if state.stale_count < RENDEZVOUS_STALE_MAX {
+            state.stale[state.stale_count] = id
+            state.stale_count += 1
+        }
+        return
+    }
+    state.rival = id
 }
 
 // ---------------------------------------------------------------------------------------------------------------- board in memory

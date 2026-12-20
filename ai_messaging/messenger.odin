@@ -421,6 +421,11 @@ FreenetUpdate :: proc(m: ^Messenger, now_ms: i64) {
         }
     }
     p2p.LinkRendezvousUpdate(&m.link, p2p.RendezvousFreenet(m.freenet_node), &m.freenet_state, m.config.name, now_ms)
+    if m.is_host && m.freenet_state.rival != 0 {
+        rival: u32 = m.freenet_state.rival
+        m.freenet_state.rival = 0
+        HostRival(m, rival, {})                          // no beacon to tell it to yield: the room is all there is between them
+    }
     if !m.is_host && !m.joined && m.link.role == .GUEST {
         m.joined = true             // the link joined the invite it found in the room
         m.phase = .RUNNING
@@ -607,7 +612,7 @@ MessengerUpdate :: proc(m: ^Messenger, now_ms: i64) {
 // never gives way, and tells the other to (`.YIELD`); the guests of the one that gives way lose their host and join the other (with `--auto-reconnect`, as when any host is lost).
 @(private)
 HostRival :: proc(m: ^Messenger, rival: u32, from: net.Endpoint) {
-    if m.config.role == .HOST {
+    if m.config.role == .HOST && m.beacon_up {
         BeaconSend(&m.beacon, from, .YIELD, "")           // the rival may be an AUTO member with the lower id, which would stay
     }
     if m.config.role == .AUTO && rival < m.link.id {

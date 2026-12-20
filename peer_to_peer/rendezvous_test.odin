@@ -160,3 +160,24 @@ RendezvousManyGuestsTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, stranger.role == .NONE)
 }
+
+// Invites that were in the room at the first poll are old (a host that stopped); one that appears later is a second host.
+@(test)
+RendezvousRivalTest :: proc(t: ^testing.T) {
+    state: RendezvousState
+    RendezvousBegin(&state, "room")
+    rendezvousRival(&state, 11)
+    testing.expect_value(t, state.rival, 0)
+    state.polled = true
+    rendezvousRival(&state, 11)
+    testing.expect_value(t, state.rival, 0)
+    rendezvousRival(&state, 22)
+    testing.expect_value(t, state.rival, 22)
+
+    a, b: ^Link = new(Link), new(Link)          // a Link is big
+    defer free(a)
+    defer free(b)
+    a.id, b.id = 0x8000_0005, 5
+    testing.expect(t, RendezvousHostKey(a) != RendezvousReplyKey(a) && RendezvousHostKey(b) != RendezvousReplyKey(b))
+    testing.expect(t, RendezvousReplyKey(a) != 0)
+}
