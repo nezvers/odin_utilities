@@ -3563,3 +3563,65 @@ MessengerFreenetMailboxThreeTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, heard, "the star delivers in every direction")
 }
+
+// A host and four guests chatting at once, no direct path: the most the 32 notes of the mailbox room hold (MailboxSlots). With five guests the
+// room overflows and the members drop out (measured 2026-12-20, freenet/TODO.md).
+@(test)
+MessengerFreenetMailboxCrowdTest :: proc(t: ^testing.T) {
+    GUESTS :: 4
+    gateway := new(light.FakeGateway)
+    defer free(gateway)
+    if !light.FakeGatewayStart(gateway, 3297) {
+        testing.fail_now(t, "the fake gateway could not bind")
+    }
+    defer net.close(gateway.socket)
+    list: [1]light.Gateway = {{"127.0.0.1:3297", string(gateway.public_hex[:])}}
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("freenet-crowd-%x", random)
+    defer delete(channel)
+    only: p2p.LinkConfig = {mailbox_only = true}
+    nodes: [1 + GUESTS]^Node
+    nodes[0] = NodeOpen({channel = channel, name = "host", role = .HOST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 100, link = only})
+    for i in 1 ..= GUESTS {
+        nodes[i] = NodeOpen({channel = channel, name = fmt.tprintf("guest%d", i), role = .GUEST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 100, link = only})
+    }
+    defer for node in nodes {
+        NodeClose(node)
+    }
+    for node in nodes {
+        testing.expect(t, node != nil)
+        if node == nil {
+            return
+        }
+    }
+    all_in: bool
+    for deadline := wait_for.DeadlineStart(120); !wait_for.DeadlineExpired(&deadline) && !all_in; {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        all_in = nodes[0].joined == GUESTS
+        for i in 1 ..= GUESTS {
+            all_in &&= nodes[i].connected
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, all_in, "all guests connect through the mailbox")
+    for i in 1 ..= GUESTS {
+        testing.expect(t, MessengerSendText(nodes[i].m, ALL, fmt.tprintf("crowd from %d", i), p2p.LinkNow()))
+    }
+    heard: bool
+    for deadline := wait_for.DeadlineStart(120); !wait_for.DeadlineExpired(&deadline) && !heard; {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        heard = true
+        for i in 1 ..= GUESTS {
+            heard &&= Heard(nodes[0], fmt.tprintf("crowd from %d", i))
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, heard, "every text reaches the host at the edge of the room budget")
+}
