@@ -91,6 +91,9 @@ main :: proc() {
         if node.error != "" && node.error != last_error {
             last_error = node.error
             fmt.printfln("freenet: %s", node.error)
+            if note: string = light.LightVersionNote(node); note != "" {
+                fmt.printfln("freenet: %s", note)
+            }
         }
         for {
             event, ok := p2p.LinkPollEvent(link)
