@@ -1952,10 +1952,12 @@ OutReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
     case .FILE_ACCEPT:
         if out.state == .OFFERED {
             out.state = .SENDING
-            if out.secret_length > 0 {
-                SlowSendStart(m, out, now_ms)
-            } else if serial.ReaderRemaining(&frame.body) > 0 {
+            if serial.ReaderRemaining(&frame.body) > 0 {
                 OutResume(m, out, serial.ReadU64(&frame.body), serial.ReadBytes(&frame.body, HASH_SIZE), now_ms)
+            }
+            if out.secret_length > 0 && out.state == .SENDING {
+                // the contracts carry the file from the last whole chunk of what the receiver kept (nothing: from the start)
+                SlowSendStart(m, out, now_ms, out.sent - out.sent % light.TRANSFER_CHUNK)
             }
         }
     case .FILE_REJECT:
@@ -2187,7 +2189,7 @@ InAccept :: proc(m: ^Messenger, in_: ^InTransfer, now_ms: i64) {
         // the leftover of an interrupted transfer of this name: continue it (the sender checks the start against its own file)
         resume: string = fmt.tprintf("%s/%s.part", m.config.receive_dir, string(in_.name[:in_.name_length]))
         resumed: bool
-        if in_.secret_length == 0 && os.is_file(resume) && !PartInUse(m, in_, resume) {
+        if os.is_file(resume) && !PartInUse(m, in_, resume) {
             if file, error := os.open(resume, {.Read, .Write}); error == nil {
                 size, size_error := os.file_size(file)
                 sha2.init_256(&in_.hash)
@@ -2248,6 +2250,10 @@ InFinish :: proc(m: ^Messenger, in_: ^InTransfer, ok: bool, text: string, keep_p
         return
     }
     if in_.file != nil {
+        if in_.slow != nil && !ok {
+            // the lanes write chunks out of order: only the whole prefix is kept, so that sending the file again continues from it
+            os.truncate(in_.file, i64(light.TransferContiguous(in_.slow)))
+        }
         os.close(in_.file)
         in_.file = nil
     }
@@ -3994,6 +4000,39 @@ MessengerFreenetFileTest :: proc(t: ^testing.T) {
         two, two_error := os.read_entire_file(fmt.tprintf("%s/sub/two.txt", root), context.allocator)
         defer delete(two)
         testing.expect(t, one_error == nil && string(one) == string(data[:100_000]) && two_error == nil && string(two) == "two", "the folder arrives whole")
+    }
+    if !folder_done {
+        return
+    }
+    // a file whose start the receiver kept from an earlier try: the contracts carry only what is left (from the last whole chunk)
+    resume_source: string = fmt.tprintf("%s/resume.bin", folder)
+    testing.expect(t, os.write_entire_file(resume_source, data) == nil)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/host_in/resume.bin.part", folder), data[:250_000]) == nil)
+    _, resume_started := MessengerSendFile(guest.m, HOST_ID, resume_source, p2p.LinkNow())
+    testing.expect(t, resume_started)
+    resume_done: bool
+    for deadline := wait_for.DeadlineStart(120); !wait_for.DeadlineExpired(&deadline); {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        if len(host.done) > 2 && len(guest.done) > 2 {
+            resume_done = true
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, resume_done, "the resumed transfer ends on both sides")
+    if resume_done {
+        testing.expect(t, host.done[2].ok && guest.done[2].ok, "both ends say ok")
+        saved, read_error := os.read_entire_file(string(host.done[2].text[:host.done[2].text_length]), context.allocator)
+        defer delete(saved)
+        testing.expect(t, read_error == nil && string(saved) == string(data), "the resumed file is equal")
+        continued: bool
+        for line in host.errors {
+            continued ||= strings.contains(line, "continuing an interrupted transfer")
+        }
+        testing.expect(t, continued, "the receiver said it continued from the part it kept")
     }
 }
 

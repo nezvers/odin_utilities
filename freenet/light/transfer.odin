@@ -394,6 +394,16 @@ TransferProgress :: proc(t: ^Transfer) -> (done: u64, size: u64, finished: bool)
     return t.bytes_done, t.size, t.state == .DONE
 }
 
+// Receiver: how many bytes from the start are all there (the chunks of the lanes arrive out of order; what lies beyond the first missing
+// chunk cannot be trusted as a prefix). A file kept for a later resume is cut to this.
+TransferContiguous :: proc(t: ^Transfer) -> u64 {
+    first: u64 = max(u64)
+    for l in 0 ..< t.lanes {
+        first = min(first, u64(l) + u64(t.lane_done[l]) * u64(t.lanes))
+    }
+    return min(first * TRANSFER_CHUNK, t.size) if t.lanes > 0 else 0
+}
+
 // The name from the offer (receiver) or given (sender).
 TransferName :: proc(t: ^Transfer) -> string {
     return string(t.name[:t.name_length])
