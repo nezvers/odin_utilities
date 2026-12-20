@@ -307,6 +307,9 @@ MessengerOpen :: proc(m: ^Messenger, config: MessengerConfig, now_ms: i64) -> bo
     m.config.password = StringKeep(m.password_buffer[:], config.password)
     MessengerSetReceiveDir(m, config.receive_dir)
     m.config.derp_host = StringKeep(m.derp_host_buffer[:], config.derp_host)
+    if config.freenet {
+        m.config.use_stun = true         // the invite in the room must carry the public address: there is no relay behind it (found 2026-12-20, two networks)
+    }
     if m.config.max_file_size == 0 {
         m.config.max_file_size = DEFAULT_MAX_FILE
     }
@@ -332,7 +335,7 @@ MessengerOpen :: proc(m: ^Messenger, config: MessengerConfig, now_ms: i64) -> bo
     if config.freenet && !FreenetStart(m) {
         return false
     }
-    if config.use_stun {
+    if m.config.use_stun {
         m.stun_count = p2p.LinkResolveStun(m.stun[:])
     }
     if config.derp_server != 0 && !DerpStart(m, now_ms) {
