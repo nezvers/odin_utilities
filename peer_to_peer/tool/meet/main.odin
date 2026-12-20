@@ -94,6 +94,9 @@ main :: proc() {
         for {
             event, ok := p2p.LinkPollEvent(link)
             if !ok { break }
+            if event.kind == .NAT_MEASURED {
+                fmt.printfln("t %d s: this NAT: mapping %v (port step %d), filtering %v", (now - started) / 1000, link.nat_mapping, link.nat_port_delta, link.nat_filtering)
+            }
             if event.kind == .PEER_FAILED {
                 fmt.printfln("t %d s: connecting to the other side failed", (now - started) / 1000)
             }
@@ -105,7 +108,7 @@ main :: proc() {
         if p2p.LinkPeerCount(link) > 0 {
             if !reported_connected {
                 reported_connected = true
-                fmt.printfln("t %d s: connected, path %v", (now - started) / 1000, p2p.LinkPeerPath(link, 0))
+                fmt.printfln("t %d s: connected, path %v, the peer's NAT: mapping %v, filtering %v", (now - started) / 1000, p2p.LinkPeerPath(link, 0), link.peers[0].nat_mapping, link.peers[0].nat_filtering)
             }
             if now - last_send >= (2000 if soak else 1000) {
                 last_send = now
