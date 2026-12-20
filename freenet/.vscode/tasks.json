@@ -4,6 +4,18 @@
     "args": [],
     "tasks": [
         {
+            "label": "Build Keep",
+            "type": "shell",
+            "command": "odin build tool/keep -strict-style -vet -out:${config:project_name}_keep.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/keep -strict-style -vet -out:${config:project_name}_keep.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/keep -strict-style -vet -out:${config:project_name}_keep.bin -debug"
+            }
+        },
+        {
             "label": "Build File",
             "type": "shell",
             "command": "odin build tool/file -strict-style -vet -out:${config:project_name}_file.exe -debug",
