@@ -308,6 +308,7 @@ Messenger :: struct {
     outs: [MAX_OUT]OutTransfer,
     ins: [MAX_IN]InTransfer,
     next_transfer: u16,
+    reapers: [4]^light.Transfer,         // transfers through Freenet that ended early and empty their contracts first (SlowFree)
     scratch: [p2p.MAX_PAYLOAD]byte,      // frames are built here, one at a time
 }
 
@@ -490,6 +491,13 @@ MessengerClose :: proc(m: ^Messenger) {
     }
     for &in_ in m.ins {
         InFinish(m, &in_, false, "closed", true)
+    }
+    for &reaper in m.reapers {
+        if reaper != nil {
+            light.TransferClose(reaper)
+            free(reaper)
+            reaper = nil
+        }
     }
     BeaconClose(&m.beacon)
     p2p.ChannelProbeClose(&m.probe)
@@ -1668,7 +1676,7 @@ OutFinish :: proc(m: ^Messenger, out: ^OutTransfer, ok: bool, reason: string) {
     if out.file != nil {
         os.close(out.file)
     }
-    SlowFree(out.slow)
+    SlowFree(m, out.slow, p2p.LinkNow())
     if out.spool_length > 0 {
         os.remove(string(out.spool[:out.spool_length]))
     }
@@ -1690,11 +1698,38 @@ OutFinish :: proc(m: ^Messenger, out: ^OutTransfer, ok: bool, reason: string) {
     out^ = {}
 }
 
+// A transfer through Freenet that ends early (cancel, failure, the other side gone) leaves its contracts to be emptied: it moves to a small
+// list and is pumped until the wipe is through (8 s at most), then freed. The finished ones wiped themselves already.
 @(private)
-SlowFree :: proc(slow: ^light.Transfer) {
-    if slow != nil {
-        light.TransferClose(slow)
-        free(slow)
+SlowFree :: proc(m: ^Messenger, slow: ^light.Transfer, now_ms: i64) {
+    if slow == nil {
+        return
+    }
+    if slow.state == .RUNNING || slow.state == .FINISHING || slow.state == .FAILED {
+        for &reaper in m.reapers {
+            if reaper == nil {
+                light.TransferWipe(slow, now_ms)
+                reaper = slow
+                return
+            }
+        }
+    }
+    light.TransferClose(slow)
+    free(slow)
+}
+
+@(private)
+SlowReap :: proc(m: ^Messenger, now_ms: i64) {
+    for &reaper in m.reapers {
+        if reaper == nil {
+            continue
+        }
+        light.TransferUpdate(reaper, now_ms)
+        if reaper.state != .WIPING {
+            light.TransferClose(reaper)
+            free(reaper)
+            reaper = nil
+        }
     }
 }
 
@@ -2219,7 +2254,7 @@ InFinish :: proc(m: ^Messenger, in_: ^InTransfer, ok: bool, text: string, keep_p
     if in_.folder {
         BundleReaderClose(&in_.reader)
     }
-    SlowFree(in_.slow)
+    SlowFree(m, in_.slow, p2p.LinkNow())
     in_.slow = nil
     // an interrupted file or folder (the link was lost, the program closed) keeps what arrived: sending the same one again continues there
     if !ok && in_.part_length > 0 && !keep_part {
@@ -2353,6 +2388,7 @@ Progress :: proc(m: ^Messenger, member: u8, id: u16, incoming: bool, done: u64, 
 
 @(private)
 TransfersPump :: proc(m: ^Messenger, now_ms: i64) {
+    SlowReap(m, now_ms)
     for &out in m.outs {
         switch out.state {
         case .FREE:
