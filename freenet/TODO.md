@@ -10,3 +10,4 @@
 - [x] (medium) `tool/room` starts nodes for the live tests. Still open: running it from `tool/test` (needs a node program on every machine).
 - [ ] (low) Streamed answers (`StreamHeader`/`StreamChunk`) for states over 64 kB, if a contract ever needs it.
 - [ ] (low) Web build: a WebSocket from the page (the node is on the computer, the page is not).
+- [x] Gateway list read from freenet.org at start (`peer_to_peer/freenet_gateways.odin`, 2026-12-20): amsg and `tool/meet` use it, the built in list stays as fallback.
