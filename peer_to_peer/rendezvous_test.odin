@@ -227,3 +227,60 @@ RendezvousLiveRivalTest :: proc(t: ^testing.T) {
     LinkRendezvousUpdate(link, provider, &state, "me", 2000)
     testing.expect_value(t, state.rival, 7)        // renewed since: running
 }
+
+// A guest does not join an invite nobody renews (the leftover of a host that stopped, or of its own earlier run) while it can wait for a renewed one, but
+// does when none shows up.
+@(test)
+RendezvousGuestPrefersRenewedInviteTest :: proc(t: ^testing.T) {
+    Fake :: struct {
+        live: bool,
+        note: [CODE_BINARY_MAX]byte,
+        length: int,
+    }
+    fake: Fake
+    host: ^Link = new(Link)
+    guest: ^Link = new(Link)
+    defer free(host)
+    defer free(guest)
+    host.id = 7
+    host.role = .HOST
+    LinkAddCandidate(host, {address = net.IP4_Address{203, 0, 113, 7}, port = 4000})
+    fake.length = InviteToBinary(LinkMakeInvite(host), fake.note[:])
+    guest.id = 100
+    guest.gather, guest.open = .DONE, true
+    provider: Rendezvous = {
+        user = &fake,
+        post = proc(user: rawptr, room: string, key: u32, data: []byte) -> bool { return true },
+        fetch = proc(user: rawptr, room: string, index: int, out: []byte) -> (int, bool) {
+            fake: ^Fake = cast(^Fake)user
+            if index != 0 {
+                return 0, false
+            }
+            copy(out, fake.note[:fake.length])
+            return fake.length, true
+        },
+        live = proc(user: rawptr, room: string, index: int) -> bool { return (cast(^Fake)user).live },
+    }
+    state: RendezvousState
+    RendezvousBegin(&state, "room")
+    LinkRendezvousUpdate(guest, provider, &state, "guest", 1000)
+    testing.expect_value(t, guest.role, LinkRole.NONE)
+    LinkRendezvousUpdate(guest, provider, &state, "guest", 2000)
+    testing.expect_value(t, guest.role, LinkRole.NONE)
+    fake.live = true
+    LinkRendezvousUpdate(guest, provider, &state, "guest", 3000)
+    testing.expect_value(t, guest.role, LinkRole.GUEST)
+
+    // nobody renews it for the whole wait: it is taken then
+    fake.live = false
+    other: ^Link = new(Link)
+    defer free(other)
+    other.id = 101
+    other.gather, other.open = .DONE, true
+    state = {}
+    RendezvousBegin(&state, "room")
+    LinkRendezvousUpdate(other, provider, &state, "other", 10_000)
+    testing.expect_value(t, other.role, LinkRole.NONE)
+    LinkRendezvousUpdate(other, provider, &state, "other", 10_000 + RENDEZVOUS_LIVE_WAIT_MS)
+    testing.expect_value(t, other.role, LinkRole.GUEST)
+}

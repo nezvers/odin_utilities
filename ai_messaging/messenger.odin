@@ -3339,6 +3339,73 @@ TwoHostsTest :: proc(t: ^testing.T) {
     testing.expect(t, winner.m.is_host && !loser.m.is_host)
 }
 
+// The same race through a Freenet room (no beacon, a gateway of our own): both host at once, each sees the other's renewed invite in the room, the one
+// with the higher link id gives way and, opened again, joins the other.
+@(test)
+TwoHostsFreenetTest :: proc(t: ^testing.T) {
+    gateway := new(light.FakeGateway)
+    defer free(gateway)
+    if !light.FakeGatewayStart(gateway, 3292) {
+        testing.fail_now(t, "the fake gateway could not bind")
+    }
+    defer net.close(gateway.socket)
+    list: [1]light.Gateway = {{"127.0.0.1:3292", string(gateway.public_hex[:])}}
+    random: [6]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("freenet-rivals-%x", random)
+    defer delete(channel)
+    config: MessengerConfig = {channel = channel, role = .HOST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 100}
+    config.name = "one"
+    one: ^Node = NodeOpen(config)
+    config.name = "two"
+    two: ^Node = NodeOpen(config)
+    testing.expect(t, one != nil && two != nil)
+    defer NodeClose(one)
+    defer NodeClose(two)
+    nodes: [2]^Node = {one, two}
+    // runs the gateway with the nodes until `done` or the time is up
+    run :: proc(gateway: ^light.FakeGateway, nodes: []^Node, seconds: f64, done: proc(nodes: []^Node) -> bool) -> bool {
+        for deadline := wait_for.DeadlineStart(seconds); !wait_for.DeadlineExpired(&deadline); {
+            light.FakeGatewayPump(gateway)
+            for node in nodes {
+                NodeUpdate(node)
+            }
+            if done(nodes) {
+                return true
+            }
+            time.sleep(time.Millisecond)
+        }
+        return false
+    }
+    both_hosting := proc(nodes: []^Node) -> bool {
+        return nodes[0].m.is_host && nodes[1].m.is_host && nodes[0].m.phase == .RUNNING && nodes[1].m.phase == .RUNNING
+    }
+    testing.expect(t, run(gateway, nodes[:], 20, both_hosting))
+    for node in nodes {
+        node.m.config.role = .AUTO                       // both were AUTO members that found nobody
+    }
+    gave_way := proc(nodes: []^Node) -> bool {
+        return nodes[0].m.demoted || nodes[1].m.demoted
+    }
+    testing.expect(t, run(gateway, nodes[:], 30, gave_way), "one of them sees the other host in the room")
+    testing.expect_value(t, int(one.m.demoted) + int(two.m.demoted), 1)
+    loser, winner: ^Node = one, two
+    if two.m.demoted {
+        loser, winner = two, one
+    }
+    testing.expect(t, winner.m.link.id < loser.m.link.id)
+    name: string = MessengerName(loser.m, MessengerSelf(loser.m))
+    MessengerClose(loser.m)
+    config.name, config.role = name, .AUTO
+    testing.expect(t, MessengerOpen(loser.m, config, p2p.LinkNow()))
+    loser.m.demoted = false
+    met := proc(nodes: []^Node) -> bool {
+        return MessengerReady(nodes[0].m) && MessengerReady(nodes[1].m) && (nodes[0].m.is_host != nodes[1].m.is_host)
+    }
+    testing.expect(t, run(gateway, nodes[:], 40, met), "the member that gave way joins the other")
+    testing.expect(t, winner.m.is_host && !loser.m.is_host)
+}
+
 // A member that was asked to be the host (`.HOST`) is not given way to by chance of the ids: the other one yields whatever its id.
 @(test)
 AskedHostTest :: proc(t: ^testing.T) {
