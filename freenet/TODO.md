@@ -11,3 +11,4 @@
 - [ ] (low) Streamed answers (`StreamHeader`/`StreamChunk`) for states over 64 kB, if a contract ever needs it.
 - [ ] (low) Web build: a WebSocket from the page (the node is on the computer, the page is not).
 - [x] Gateway list read from freenet.org at start (`peer_to_peer/freenet_gateways.odin`, 2026-12-20): amsg and `tool/meet` use it, the built in list stays as fallback.
+- [ ] (medium) Mailbox past 4 guests: with a host and 5 chatting guests (fake gateway, 2026-12-20) every member sits at path NONE after 2 minutes and no text arrives: the 32 note room overflows and the oldest notes (control datagrams too) are dropped faster than they are read. 4 guests work (`MessengerFreenetMailboxCrowdTest`, 16 s). Options: a mailbox room per guest pair with the host (the host opens one light node per guest), or tell the member that the mailbox is full instead of failing silently.

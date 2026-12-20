@@ -47,7 +47,7 @@ FakeGateway :: struct {
     socket: net.UDP_Socket,
     secret: [32]u8,
     public_hex: [64]u8,
-    sessions: [8]FakeSession,
+    sessions: [16]FakeSession,
     rooms: [4]FakeRoom,
     code_known: bool,
     refuse_intros: int,
