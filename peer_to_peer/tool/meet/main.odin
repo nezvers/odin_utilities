@@ -54,7 +54,8 @@ main :: proc() {
     }
     provider: p2p.Rendezvous = p2p.RendezvousFreenet(node)
     mailbox: ^p2p.Mailbox = new(p2p.Mailbox)
-    p2p.MailboxBegin(mailbox, provider, room, link)
+    mailbox_room: p2p.FreenetMailbox
+    p2p.FreenetMailboxBegin(&mailbox_room, mailbox, link, room, {})
     state: p2p.RendezvousState
     p2p.RendezvousBegin(&state, room)
     if is_host {
@@ -73,8 +74,7 @@ main :: proc() {
         light.LightUpdate(node, now)
         p2p.LinkUpdate(link, now)
         p2p.LinkRendezvousUpdate(link, provider, &state, name, now)
-        p2p.MailboxUpdate(mailbox, link, now)
-        light.LightSetPollMs(node, 600 if p2p.MailboxActive(mailbox, now) else 0)
+        p2p.FreenetMailboxUpdate(&mailbox_room, mailbox, link, now)
         visible: int
         for {
             _, found := light.LightFetch(node, visible, buffer[:])

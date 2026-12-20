@@ -69,7 +69,6 @@ Role :: enum {
 }
 
 FREENET_READY_MS :: 25_000              // an AUTO member waits this long for the gateway before it hosts anyway
-FREENET_MAILBOX_POLL_MS :: 600             // the room is read this often while the mailbox carries datagrams
 
 MessengerConfig :: struct {
     channel: string,
@@ -278,7 +277,8 @@ Messenger :: struct {
     channel_public: p2p.BoxKey,
     derp_finding: bool,
     freenet_node: ^light.Light,          // heap, about 600 kB; nil without `config.freenet`
-    freenet_mailbox: ^p2p.Mailbox,       // heap; nil without it
+    freenet_mailbox: ^p2p.Mailbox,       // heap; nil without it. Its room is a second one (p2p.FreenetMailbox), opened only when a path needs it
+    freenet_mailbox_room: p2p.FreenetMailbox,
     freenet_state: p2p.RendezvousState,
     freenet_error: string,
     derp_was_lost: bool,
@@ -413,7 +413,7 @@ FreenetStart :: proc(m: ^Messenger) -> bool {
     }
     if !m.config.freenet_mailbox_off {
         m.freenet_mailbox = new(p2p.Mailbox)
-        p2p.MailboxBegin(m.freenet_mailbox, p2p.RendezvousFreenet(m.freenet_node), string(room[:]), &m.link)
+        p2p.FreenetMailboxBegin(&m.freenet_mailbox_room, m.freenet_mailbox, &m.link, string(room[:]), {gateways = m.config.freenet_gateways, poll_ms = m.config.freenet_poll_ms})
     }
     p2p.RendezvousBegin(&m.freenet_state, string(room[:]))
     return true
@@ -431,9 +431,7 @@ FreenetUpdate :: proc(m: ^Messenger, now_ms: i64) {
     }
     p2p.LinkRendezvousUpdate(&m.link, p2p.RendezvousFreenet(m.freenet_node), &m.freenet_state, m.config.name, now_ms)
     if m.freenet_mailbox != nil {
-        p2p.MailboxUpdate(m.freenet_mailbox, &m.link, now_ms)
-        // while the notes carry the connection the room is read faster
-        light.LightSetPollMs(m.freenet_node, FREENET_MAILBOX_POLL_MS if p2p.MailboxActive(m.freenet_mailbox, now_ms) && m.config.freenet_poll_ms == 0 else m.config.freenet_poll_ms)
+        p2p.FreenetMailboxUpdate(&m.freenet_mailbox_room, m.freenet_mailbox, &m.link, now_ms)
     }
     if m.is_host && m.freenet_state.rival != 0 {
         rival: u32 = m.freenet_state.rival
@@ -477,6 +475,7 @@ MessengerClose :: proc(m: ^Messenger) {
     p2p.ChannelProbeClose(&m.probe)
     p2p.LinkClose(&m.link)
     if m.freenet_node != nil {
+        p2p.FreenetMailboxClose(&m.freenet_mailbox_room)
         light.LightClose(m.freenet_node)
         free(m.freenet_mailbox)
         m.freenet_mailbox = nil
@@ -3418,6 +3417,12 @@ MessengerFreenetMailboxTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, connected, "the members meet and connect through the mailbox")
     testing.expect_value(t, MessengerPath(guest.m, HOST_ID), p2p.PeerPath.MAILBOX)
+    rooms: int
+    for room in gateway.rooms {
+        rooms += int(room.used)
+    }
+    testing.expect_value(t, rooms, 2)               // the invite room and the mailbox room, two rooms of one gateway
+    testing.expect(t, host.m.freenet_mailbox_room.node != nil && guest.m.freenet_mailbox_room.node != nil)
     testing.expect(t, MessengerSendText(guest.m, ALL, "through the mailbox", p2p.LinkNow()))
     heard: bool
     for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline) && !heard; {

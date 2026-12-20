@@ -17,9 +17,9 @@ import "core:mem"
 // lands in `MailboxSend`, a datagram read from a note goes back with LinkMailboxReceive. Everything else (punching, order, resends,
 // the direct path taking over when it opens) is the Link's own.
 //
-// The room has room for 32 notes in total (freenet ROOM_NOTES_MAX), invites included. Each direction between two members owns a small ring
+// A room has 32 notes in total (freenet ROOM_NOTES_MAX). The mailbox should have a room of its own, not the one of the invites (FreenetMailbox in rendezvous_freenet.odin does that: the room named by a hash of the invite room, opened only when a path needs it). Each direction between two members owns a small ring
 // of note keys that is written over, never grown: MAILBOX_NOTE_BUDGET notes for all directions together, shared out by the members in
-// use (one other member: 4 notes each way, more: 3). Notes are written only by directions that send, so a full mesh of 3 busy members (18 notes) and a star of 3 guests fit; beyond that a post fails and the data waits. A flush that holds more bytes than the ring keeps the newest datagrams;
+// use (one other member: 4 notes each way, more: 3). Notes are written only by directions that send, so a star of a host and 4 busy guests (4 x (3 + 4) = 28 notes) or a full mesh of 3 fits the 32; beyond that the room replaces its oldest notes (a loss for the Link to resend, never a refusal). A flush that holds more bytes than the ring keeps the newest datagrams;
 // the Link resends what matters and a loss is only a delay.
 //
 // Note: tag byte, sender id, receiver id, batch number, chunk index, chunk count, then the chunk of the batch (datagrams, each u16 length
@@ -34,7 +34,7 @@ MAILBOX_MAGIC :: 0xB7
 MAILBOX_PEERS :: MAX_PEERS
 MAILBOX_SLOTS_MAX :: 4              // notes of one direction when it is alone
 MAILBOX_NOTES_PER_FLUSH :: MAILBOX_SLOTS_MAX
-MAILBOX_NOTE_BUDGET :: 24           // notes of all mailbox directions together, when every one is busy; the rest of the 32 are invites and replies
+MAILBOX_NOTE_BUDGET :: 32           // notes of all mailbox directions together when every one is busy: the room of the mailbox is its own (rendezvous_freenet.odin), all 32 notes
 MAILBOX_SLOTS_MIN :: 3              // a datagram of the Link is up to ~1050 bytes: three chunks, or it could never pass
 MAILBOX_IDLE_MS :: 120000           // a direction that sent nothing this long no longer counts for the share of notes (its batch number is kept: the receiver only takes newer ones)
 MAILBOX_OUT_MAX :: MAILBOX_SLOTS_MAX * MAILBOX_CHUNK
