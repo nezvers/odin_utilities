@@ -385,6 +385,7 @@ pathText :: proc(path: p2p.PeerPath) -> string {
     case .LAN: return "direct, same network"
     case .DIRECT: return "direct over the internet"
     case .RELAY: return "through the relay"
+    case .MAILBOX: return "through the Freenet mailbox (slow)"
     }
     return ""
 }

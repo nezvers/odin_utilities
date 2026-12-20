@@ -6,6 +6,8 @@ package p2p
 import "base:runtime"
 import "core:crypto"
 import "core:net"
+import "core:testing"
+import "core:time"
 
 // Opens the socket (non blocking). Returns false when the port cannot be bound.
 LinkInit :: proc(link: ^Link, config: LinkConfig = {}) -> bool {
@@ -194,4 +196,73 @@ LinkGatherInterfaces :: proc(link: ^Link) {
             }
         }
     }
+}
+
+// The extra sockets of birthday punching (birthday.odin): small buffers, bound to any port, never blocking.
+@(private)
+LinkSocketExtraOpen :: proc(link: ^Link, index: int) -> bool {
+    socket, make_error := net.make_unbound_udp_socket(.IP4)
+    if make_error != nil {
+        return false
+    }
+    if net.bind(socket, {address = net.IP4_Any, port = 0}) != nil || net.set_blocking(socket, false) != nil {
+        net.close(socket)
+        return false
+    }
+    link.extra_sockets[index] = socket
+    return true
+}
+
+@(private)
+LinkSocketExtraClose :: proc(link: ^Link, index: int) {
+    net.close(link.extra_sockets[index])
+}
+
+@(private)
+LinkSocketExtraSend :: proc(link: ^Link, index: int, to: net.Endpoint, data: []byte) {
+    net.send_udp(link.extra_sockets[index], data, to)
+}
+
+@(private)
+LinkSocketExtraRead :: proc(link: ^Link, index: int) -> (length: int, from: net.Endpoint) {
+    error: net.UDP_Recv_Error
+    length, from, error = net.recv_udp(link.extra_sockets[index], link.datagram[:])
+    if error != nil {
+        return 0, from
+    }
+    return length, from
+}
+
+@(test)
+LinkSocketExtraTest :: proc(t: ^testing.T) {
+    a: ^Link = new(Link)
+    b: ^Link = new(Link)
+    defer free(a)
+    defer free(b)
+    testing.expect(t, LinkInit(a, {no_ipv6 = true}))
+    testing.expect(t, LinkInit(b, {no_ipv6 = true}))
+    defer LinkClose(a)
+    defer LinkClose(b)
+    testing.expect(t, LinkSocketExtraOpen(a, 3))
+    defer LinkSocketExtraClose(a, 3)
+    hello: [5]byte = {'h', 'e', 'l', 'l', 'o'}
+    LinkSocketExtraSend(a, 3, {address = net.IP4_Loopback, port = b.local_port}, hello[:])
+    length: int
+    from: net.Endpoint
+    for _ in 0 ..< 200 {
+        length, from = LinkSocketRead(b)
+        if length > 0 {
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect_value(t, length, 5)
+    testing.expect(t, from.port != a.local_port)          // another socket: its own port
+    LinkSocketSend(b, from, hello[:])
+    got: int
+    for attempt := 0; attempt < 200 && got == 0; attempt += 1 {
+        got, _ = LinkSocketExtraRead(a, 3)
+        time.sleep(time.Millisecond)
+    }
+    testing.expect_value(t, got, 5)
 }

@@ -47,3 +47,20 @@ LinkSocketRead :: proc(link: ^Link) -> (length: int, from: net.Endpoint) {
 
 @(private)
 LinkGatherInterfaces :: proc(link: ^Link) {}
+
+// A browser has no sockets: birthday punching (birthday.odin) opens none.
+@(private)
+LinkSocketExtraOpen :: proc(link: ^Link, index: int) -> bool {
+    return false
+}
+
+@(private)
+LinkSocketExtraClose :: proc(link: ^Link, index: int) {}
+
+@(private)
+LinkSocketExtraSend :: proc(link: ^Link, index: int, to: net.Endpoint, data: []byte) {}
+
+@(private)
+LinkSocketExtraRead :: proc(link: ^Link, index: int) -> (length: int, from: net.Endpoint) {
+    return 0, {}
+}
