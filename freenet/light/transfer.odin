@@ -26,7 +26,9 @@ import "core:crypto/chacha20poly1305"
 import "core:crypto/sha2"
 import "core:fmt"
 import "core:mem"
+import "core:net"
 import "core:testing"
+import "core:time"
 
 import fn ".."
 
@@ -704,4 +706,78 @@ TransferChunkRoundTripTest :: proc(t: ^testing.T) {
     transfer.count = 5
     testing.expect_value(t, laneChunks(transfer, 0), 3)
     testing.expect_value(t, laneChunks(transfer, 1), 2)
+}
+
+// Memory as the file, for the tests.
+@(private = "file")
+TestFile :: struct {
+    data: []u8,
+}
+
+@(private = "file")
+testSource :: proc(user: rawptr, offset: u64, out: []u8) -> int {
+    file: ^TestFile = cast(^TestFile)user
+    return copy(out, file.data[offset:])
+}
+
+@(private = "file")
+testSink :: proc(user: rawptr, offset: u64, data: []u8) -> bool {
+    file: ^TestFile = cast(^TestFile)user
+    if int(offset) + len(data) > len(file.data) {
+        return false
+    }
+    copy(file.data[offset:], data)
+    return true
+}
+
+// A file of 300 kB through two lanes of the fake gateway that runs the blob contract (it also drops the first copy of some packets, so
+// resends are part of the run): the bytes arrive equal, the contracts are wiped at the end.
+@(test)
+TransferFakeGatewayTest :: proc(t: ^testing.T) {
+    gateway := new(FakeGateway)
+    defer free(gateway)
+    if !FakeGatewayStart(gateway, 3290) {
+        testing.fail_now(t, "the fake gateway could not bind")
+    }
+    defer net.close(gateway.socket)
+    contract: []u8 = fn.CHUNK_CONTRACT
+    FakeGatewayBlobs(gateway, contract)
+    list: [1]Gateway = {{"127.0.0.1:3290", string(gateway.public_hex[:])}}
+    original: []u8 = make([]u8, 300 * 1024 + 123)
+    copied: []u8 = make([]u8, len(original))
+    defer delete(original)
+    defer delete(copied)
+    crypto.rand_bytes(original)
+    out, in_: TestFile = {original}, {copied}
+    sender, receiver := new(Transfer), new(Transfer)
+    defer free(sender)
+    defer free(receiver)
+    secret: string = "a secret for the test"
+    options: TransferOptions = {lanes = 2, poll_ms = 50, gateways = list[:]}
+    testing.expect(t, TransferSend(sender, secret, "test.bin", u64(len(original)), contract, testSource, &out, options))
+    testing.expect(t, TransferReceive(receiver, secret, contract, testSink, &in_, options))
+    started: time.Tick = time.tick_now()
+    for (sender.state != .DONE || receiver.state != .DONE) && sender.state != .FAILED && receiver.state != .FAILED {
+        now: i64 = i64(time.duration_milliseconds(time.tick_since(started)))
+        if now > 90_000 {
+            break
+        }
+        FakeGatewayPump(gateway)
+        TransferUpdate(sender, now)
+        TransferUpdate(receiver, now)
+        time.sleep(time.Millisecond)
+    }
+    testing.expect_value(t, sender.state, TransferState.DONE)
+    testing.expect_value(t, receiver.state, TransferState.DONE)
+    testing.expect(t, mem.compare(original, copied) == 0, "the bytes arrive equal")
+    testing.expect_value(t, TransferName(receiver), "test.bin")
+    wiped: int
+    for &blob in gateway.blobs {
+        if blob.used && blob.length == TRANSFER_VERSION {
+            wiped += 1
+        }
+    }
+    testing.expect_value(t, wiped, 3)               // the two lanes and the offer hold only a version
+    TransferClose(sender)
+    TransferClose(receiver)
 }

@@ -763,6 +763,7 @@ lightAnswer :: proc(light: ^Light, answer: Answer, now_ms: i64) {
         }
     case .PUT_STORED:
         if light.stage == .PUT || light.stage == .STREAM {
+            light.put_state = nil
             light.stage = .READY
             light.poll_sent_ms = LONG_AGO
             light.stream_count = 0
@@ -793,10 +794,8 @@ lightRoom :: proc(light: ^Light, now_ms: i64) {
             lightQueue(light, MessagePutCodeHash(message[:], TransactionNew(NET_PUT, fn.RoomWallMs()), light.key, light.parameters[:], empty[:]), now_ms)
         }
     case .STREAM:
-        if now_ms - light.stage_started_ms > 40_000 {   // the put never finished: start over from the code hash
-            light.stage = .PUT
-            light.stage_ms = LONG_AGO
-            light.stream_count = 0
+        if now_ms - light.stage_started_ms > 40_000 {   // the put never finished: start over
+            lightStreamRestart(light, now_ms)
         }
     case .READY:
         // no new poll while the answer of the last one is still arriving (a big state takes longer than a short poll interval)
@@ -806,6 +805,18 @@ lightRoom :: proc(light: ^Light, now_ms: i64) {
             lightQueue(light, MessageGet(message[:], TransactionNew(NET_GET, fn.RoomWallMs()), light.key.id, false), now_ms)
         }
     }
+}
+
+// A put that did not get through. A state of a blob that is on its way is sent again as a whole new stream (the code hash put would answer
+// "stored" without it: the state would be lost, found by the wipe of a transfer whose announcement was dropped). Else from the code hash.
+lightStreamRestart :: proc(light: ^Light, now_ms: i64) {
+    if light.blob_mode && light.put_state != nil {
+        lightStreamStart(light, now_ms)
+        return
+    }
+    light.stage = .PUT
+    light.stage_ms = LONG_AGO
+    light.stream_count = 0
 }
 
 // The put of the contract as a stream: an announcing message, then the fragments of the body (see lightStreamStep).
@@ -869,9 +880,7 @@ lightStreamStep :: proc(light: ^Light, now_ms: i64) {
         light.stream_sent_ms = now_ms
         light.stream_tries += 1
         if light.stream_tries > 8 {
-            light.stage = .PUT
-            light.stage_ms = LONG_AGO
-            light.stream_count = 0
+            lightStreamRestart(light, now_ms)
             return
         }
         for i in 0 ..< light.stream_count {

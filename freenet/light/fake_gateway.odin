@@ -7,6 +7,10 @@ package light
 // code), Put as a stream and Update, sends big states as a stream of fragments and drops the first copy of some client packets, so
 // retransmission is part of every run. Not for any use but tests: it has no limits worth the name and trusts every client.
 //
+// With `FakeGatewayBlobs` it also runs the blob contract (`chunk_contract`): one state per contract, the newest version (the first 8 bytes) wins,
+// the whole state comes back for a Get (a stream of fragments paced over several pumps, the first one shorter above 64 kB as the public network
+// does it). Any contract whose code hash is not the blob's stays a room.
+//
 // FakeGatewayStart opens it on a loopback port, `public_hex` is the key for `Gateway.key_hex`; FakeGatewayPump (every loop of the test) serves it.
 
 import "core:crypto"
@@ -27,14 +31,29 @@ FakeSession :: struct {
     next_id: u32,
     owed: [64]u32,
     owed_count: int,
-    dropped: [4096]bool,
-    seen: [4096]bool,
+    dropped: [32768]bool,
+    seen: [32768]bool,
     put_active: bool,
     put_tx: [35]u8,
     put_total: int,
     put_got: int,
     put_stream: u32,
     transport_streams: u32,
+    put_key: [64]u8,
+    put_buffer: [LIGHT_SEND]u8,             // the stream of a put of a blob, put together
+    put_seen: [FRAGMENTS + 2]bool,
+    tx_buffer: [LIGHT_RECEIVE + 64]u8,      // an answer on its way (a blob state), sent a few fragments per pump
+    tx_total: int,
+    tx_next: int,
+    tx_stream: u32,
+    tx_named: bool,
+}
+
+FakeBlob :: struct {
+    used: bool,
+    id: [32]u8,
+    length: int,
+    data: [LIGHT_RECEIVE]u8,
 }
 
 FakeRoom :: struct {
@@ -49,12 +68,129 @@ FakeGateway :: struct {
     public_hex: [64]u8,
     sessions: [16]FakeSession,
     rooms: [4]FakeRoom,
+    blobs: [12]FakeBlob,
+    blob_hash: [32]u8,
+    blob_enabled: bool,
     code_known: bool,
     refuse_intros: int,
     dropped: int,
     streamed_puts: int,
     streamed_answers: int,
     intros: int,
+}
+
+// The code hash of the contracts that are blobs (bytes 8 to 40 of the contract file of `chunk_contract`).
+FakeGatewayBlobs :: proc(gateway: ^FakeGateway, contract_file: []u8) {
+    copy(gateway.blob_hash[:], contract_file[8:40])
+    gateway.blob_enabled = true
+}
+
+fakeIsBlob :: proc(gateway: ^FakeGateway, key: []u8) -> bool {
+    return gateway.blob_enabled && len(key) == 64 && string(key[32:64]) == string(gateway.blob_hash[:])
+}
+
+fakeBlob :: proc(gateway: ^FakeGateway, id: []u8, create: bool) -> ^FakeBlob {
+    for i in 0 ..< len(gateway.blobs) {
+        if gateway.blobs[i].used && string(gateway.blobs[i].id[:]) == string(id) {
+            return &gateway.blobs[i]
+        }
+    }
+    if create {
+        for i in 0 ..< len(gateway.blobs) {
+            if !gateway.blobs[i].used {
+                gateway.blobs[i].used = true
+                copy(gateway.blobs[i].id[:], id)
+                return &gateway.blobs[i]
+            }
+        }
+    }
+    return nil
+}
+
+fakeVersion :: proc(state: []u8) -> u64 {
+    value: u64
+    for i in 0 ..< min(8, len(state)) {
+        value |= u64(state[i]) << uint(8 * i)
+    }
+    return value if len(state) >= 8 else 0
+}
+
+// The contract of the blob: the newest version replaces the state, an equal or older one is dropped.
+fakeBlobPut :: proc(blob: ^FakeBlob, state: []u8) {
+    if len(state) <= len(blob.data) && (blob.length == 0 || fakeVersion(state) > fakeVersion(blob.data[:blob.length])) {
+        copy(blob.data[:], state)
+        blob.length = len(state)
+    }
+}
+
+// Answers a Get of a blob: the state is copied into the session and goes out a few fragments per pump (a burst of a hundred would overflow
+// the socket buffer of the client on loopback).
+fakeBlobAnswer :: proc(gateway: ^FakeGateway, session: ^FakeSession, tx: []u8, id: []u8, blob: ^FakeBlob) {
+    state: []u8 = blob.data[:blob.length]
+    out: Out
+    if len(state) >= 64_000 {
+        // ResponseCodeHashStreaming: a stream the operation names, key, StoreResponse { state, no contract }
+        OutInit(&out, session.tx_buffer[:])
+        zeros: [64]u8
+        outBytes(&out, zeros[:])
+        outU8(&out, 1)
+        outBlob(&out, state)
+        outU8(&out, 0)
+        session.transport_streams += 1
+        session.tx_named = true
+        session.tx_stream = STREAM_NAMED_BIT | (1000 + session.transport_streams)
+    } else {
+        OutInit(&out, session.tx_buffer[:])
+        outU32(&out, 0)
+        outU32(&out, NET_GET)
+        outU32(&out, 5)
+        outBytes(&out, tx)
+        outBytes(&out, id)
+        outBytes(&out, id)
+        zeros: [32]u8
+        outBytes(&out, zeros[:])
+        outBlob(&out, state)
+        outBlob(&out, zeros[:])
+        outU64(&out, 4)
+        session.transport_streams += 1
+        session.tx_named = false
+        session.tx_stream = session.transport_streams
+        if out.length <= 1000 {
+            fakeShort(gateway, session, OutResult(&out))
+            return
+        }
+    }
+    session.tx_total = out.length
+    session.tx_next = 0
+    gateway.streamed_answers += 1
+}
+
+// Sends the next fragments of the answer that is on its way.
+fakePaceAnswer :: proc(gateway: ^FakeGateway, session: ^FakeSession) {
+    if session.tx_total == 0 {
+        return
+    }
+    first: int = 965 if session.tx_named else FRAGMENT
+    for _ in 0 ..< 10 {
+        if session.tx_next >= session.tx_total {
+            session.tx_total = 0
+            return
+        }
+        // fragment number n carries bytes from `from`; the first of a named stream is shorter
+        from: int = session.tx_next
+        length: int = min(first if from == 0 else FRAGMENT, session.tx_total - from)
+        number: int = 1 if from == 0 else (from - first) / FRAGMENT + 2
+        body: [FRAGMENT + 40]u8
+        out: Out
+        OutInit(&out, body[:])
+        outU32(&out, session.tx_stream)
+        outU64(&out, u64(session.tx_total))
+        outU32(&out, u32(number))
+        outBlob(&out, session.tx_buffer[from:from + length])
+        outU8(&out, 0)
+        fakeSend(gateway, session, PAYLOAD_STREAM_FRAGMENT, OutResult(&out), false)
+        session.tx_next += length
+    }
 }
 
 FakeGatewayStart :: proc(gateway: ^FakeGateway, port: int, refuse: int = 0) -> bool {
@@ -208,6 +344,10 @@ fakeHandleMessage :: proc(gateway: ^FakeGateway, session: ^FakeSession, message:
         }, nil, nil)
     case NET_GET:
         id: []u8 = inBytes(&in_, 32)
+        if blob: ^FakeBlob = fakeBlob(gateway, id, false); blob != nil {
+            fakeBlobAnswer(gateway, session, tx, id, blob)
+            return
+        }
         room: ^FakeRoom = fakeRoom(gateway, id, false)
         if room == nil {
             fakeReply(gateway, session, NET_GET, 1, tx, proc(out: ^Out, room: ^FakeRoom, id: []u8) {
@@ -236,7 +376,11 @@ fakeHandleMessage :: proc(gateway: ^FakeGateway, session: ^FakeSession, message:
                     outBytes(out, id)
                 }, nil, key[32:64])
             } else {
-                fakeRoom(gateway, key[:32], true)
+                if fakeIsBlob(gateway, key) {
+                    fakeBlob(gateway, key[:32], true)
+                } else {
+                    fakeRoom(gateway, key[:32], true)
+                }
                 fakeReply(gateway, session, NET_PUT, 1, tx, proc(out: ^Out, room: ^FakeRoom, id: []u8) {
                     outBytes(out, id)
                     outU64(out, 10)
@@ -245,9 +389,13 @@ fakeHandleMessage :: proc(gateway: ^FakeGateway, session: ^FakeSession, message:
         case 2:
             session.put_stream = inU32(&in_)
             key: []u8 = inBytes(&in_, 64)
-            fakeRoom(gateway, key[:32], true)
+            copy(session.put_key[:], key)
+            if !fakeIsBlob(gateway, key) {
+                fakeRoom(gateway, key[:32], true)
+            }
             session.put_total = int(inU64(&in_))
             session.put_got = 0
+            session.put_seen = {}
             session.put_active = true
             copy(session.put_tx[:], tx)
         }
@@ -259,6 +407,25 @@ fakeHandleMessage :: proc(gateway: ^FakeGateway, session: ^FakeSession, message:
         if room != nil && !in_.failed {
             fn.RoomNotesMerge(&room.notes, state)
         }
+    }
+}
+
+// The put of a blob is whole: its body is ContractContainer (version 0 twice, code, hash, parameters, key), related contracts, the state.
+fakeBlobFromPut :: proc(gateway: ^FakeGateway, session: ^FakeSession) {
+    in_: In = {data = session.put_buffer[:session.put_total]}
+    _ = inU32(&in_)
+    _ = inU32(&in_)
+    _ = inBlob(&in_)
+    _ = inBytes(&in_, 32)
+    _ = inBlob(&in_)
+    _ = inBytes(&in_, 64)
+    _ = inU64(&in_)
+    state: []u8 = inBlob(&in_)
+    if in_.failed {
+        return
+    }
+    if blob: ^FakeBlob = fakeBlob(gateway, session.put_key[:32], true); blob != nil {
+        fakeBlobPut(blob, state)
     }
 }
 
@@ -300,13 +467,21 @@ fakeHandlePacket :: proc(gateway: ^FakeGateway, session: ^FakeSession, message: 
     case PAYLOAD_STREAM_FRAGMENT:
         stream: u32 = inU32(&in_)
         _ = inU64(&in_)
-        _ = inU32(&in_)
+        number: u32 = inU32(&in_)
         payload: []u8 = inBlob(&in_)
         if session.put_active && stream == session.put_stream && !in_.failed {
+            at: int = int(number - 1) * FRAGMENT
+            if number == 0 || at + len(payload) > len(session.put_buffer) {
+                return
+            }
+            copy(session.put_buffer[at:], payload)
             session.put_got += len(payload)
             if session.put_got == session.put_total {
                 session.put_active = false
                 gateway.code_known = true
+                if fakeIsBlob(gateway, session.put_key[:]) {
+                    fakeBlobFromPut(gateway, session)
+                }
                 gateway.streamed_puts += 1
                 fakeReply(gateway, session, NET_PUT, 1, session.put_tx[:], proc(out: ^Out, room: ^FakeRoom, id: []u8) {
                     zeros: [64]u8
@@ -342,6 +517,9 @@ FakeGatewayPump :: proc(gateway: ^FakeGateway) {
     }
     for i in 0 ..< len(gateway.sessions) {
         session: ^FakeSession = &gateway.sessions[i]
+        if session.used {
+            fakePaceAnswer(gateway, session)
+        }
         if session.used && session.owed_count > 0 {
             fakeSend(gateway, session, PAYLOAD_NOOP, nil, true)
         }
