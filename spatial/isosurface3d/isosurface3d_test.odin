@@ -1,0 +1,233 @@
+#+build !js
+package isosurface3d
+
+import "core:math"
+import "core:math/rand"
+import "core:testing"
+
+@(private = "file")
+sphereField :: proc(field: []f32, size: Vec3i, center: Vec3, radius: f32) {
+    for z in 0 ..< size.z {
+        for y in 0 ..< size.y {
+            for x in 0 ..< size.x {
+                d: Vec3 = {f32(x), f32(y), f32(z)} - center
+                field[sampleIndex(size, x, y, z)] = radius - math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+            }
+        }
+    }
+}
+
+@(private = "file")
+cross :: proc(a, b: Vec3) -> Vec3 {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}
+}
+
+@(private = "file")
+dot :: proc(a, b: Vec3) -> f32 {
+    return a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+// A closed solid: every directed edge of the mesh has its opposite once, the volume is that of the ball, and every triangle faces away from the center.
+@(test)
+IsoSurfaceSphereIsClosedAndOutwardTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{24, 24, 24}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    center: Vec3 = {11.3, 11.7, 12.1}
+    sphereField(field[:], SIZE, center, 8)
+    triangles: []Triangle = make([]Triangle, SIZE.x * SIZE.y * SIZE.z * 2)
+    defer delete(triangles)
+    count, ok := IsoSurface(field[:], SIZE, 0, triangles)
+    testing.expect(t, ok)
+    testing.expect(t, count > 500)
+
+    Key :: [3]u32
+    edges: map[[2]Key]int
+    defer delete(edges)
+    key :: proc(v: Vec3) -> Key {
+        return {transmute(u32)v.x, transmute(u32)v.y, transmute(u32)v.z}
+    }
+    volume: f32
+    for tri in triangles[:count] {
+        a: Vec3 = tri.a
+        b: Vec3 = tri.b
+        c: Vec3 = tri.c
+        pairs: [3][2]Vec3 = {{a, b}, {b, c}, {c, a}}
+        for pair in pairs {
+            edges[{key(pair[0]), key(pair[1])}] += 1
+        }
+        volume += dot(a, cross(b, c)) / 6
+        normal: Vec3 = cross(b - a, c - a)
+        centroid: Vec3 = (a + b + c) / 3
+        if dot(normal, normal) > 1e-12 {
+            testing.expect(t, dot(normal, centroid - center) > 0, "a triangle faces away from the center")
+        }
+    }
+    open: int
+    for pair, n in edges {
+        if pair[0] == pair[1] { continue }                       // a collapsed edge of a sliver
+        if n != 1 || edges[{pair[1], pair[0]}] != 1 { open += 1 }
+    }
+    testing.expectf(t, open == 0, "%d edges without their opposite", open)
+    exact: f32 = 4.0 / 3 * math.PI * 8 * 8 * 8
+    testing.expectf(t, abs(volume - exact) / exact < 0.06, "volume %v against %v", volume, exact)
+}
+
+@(test)
+IsoSurfaceChunksAddUpTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{19, 17, 21}
+    CHUNK :: 5
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(3, generator)
+    context.random_generator = generator
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    for i in 0 ..< len(field) {
+        field[i] = rand.float32()
+    }
+    all: []Triangle = make([]Triangle, SIZE.x * SIZE.y * SIZE.z * 6)
+    defer delete(all)
+    whole, _ := IsoSurface(field[:], SIZE, 0.5, all)
+    chunks: Vec3i = IsoSurfaceChunks(SIZE, CHUNK)
+    testing.expect_value(t, chunks, Vec3i{4, 4, 4})
+    pieces: []Triangle = make([]Triangle, SIZE.x * SIZE.y * SIZE.z * 6)
+    defer delete(pieces)
+    total: int
+    sum_whole: f32
+    sum_pieces: f32
+    for tri in all[:whole] { sum_whole += tri.a.x + tri.b.y + tri.c.z }
+    for cz in 0 ..< chunks.z {
+        for cy in 0 ..< chunks.y {
+            for cx in 0 ..< chunks.x {
+                edges: Edges = IsoSurfaceChunkEdges(SIZE, CHUNK, {cx, cy, cz})
+                n, ok := IsoSurfaceIn(field[:], SIZE, 0.5, edges, pieces[total:])
+                testing.expect(t, ok)
+                total += n
+            }
+        }
+    }
+    testing.expect_value(t, total, whole)
+    for tri in pieces[:total] { sum_pieces += tri.a.x + tri.b.y + tri.c.z }
+    testing.expect(t, abs(sum_pieces - sum_whole) < 0.01 * max(abs(sum_whole), 1), "the same triangles")
+}
+
+@(test)
+IsoSurfaceTooSmallBufferTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{12, 12, 12}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    sphereField(field[:], SIZE, {5.5, 5.5, 5.5}, 3)
+    small: [10]Triangle
+    count, ok := IsoSurface(field[:], SIZE, 0, small[:])
+    testing.expect(t, !ok)
+    testing.expect(t, count > 10)
+    big: [1000]Triangle
+    count_again, _ := IsoSurface(field[:], SIZE, 0, big[:])
+    testing.expect_value(t, count_again, count)
+}
+
+@(test)
+IsoSurfaceMarkDirtyTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{17, 17, 17}                      // 16 cells: 4 x 4 x 4 chunks of 4
+    dirty: [64]bool
+    testing.expect_value(t, IsoSurfaceMarkDirty(dirty[:], SIZE, 4, {{6, 6, 6}, {6, 6, 6}}), 1)
+    for i in 0 ..< 64 { dirty[i] = false }
+    testing.expect_value(t, IsoSurfaceMarkDirty(dirty[:], SIZE, 4, {{4, 4, 4}, {4, 4, 4}}), 8)       // on a corner of eight chunks
+    testing.expect_value(t, IsoSurfaceMarkDirty(dirty[:], SIZE, 4, {{4, 4, 4}, {4, 4, 4}}), 0)
+    for i in 0 ..< 64 { dirty[i] = false }
+    testing.expect_value(t, IsoSurfaceMarkDirty(dirty[:], SIZE, 4, {{0, 0, 0}, {-1, -1, -1}}), 0)
+    testing.expect_value(t, IsoSurfaceMarkDirty(dirty[:], SIZE, 4, {{16, 16, 16}, {16, 16, 16}}), 1)
+}
+
+@(test)
+IsoSurfaceBrushTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{14, 14, 14}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    for i in 0 ..< len(field) { field[i] = 1 }
+    region: Region = IsoSurfaceBrush(field[:], SIZE, {from = {7, 7, 7}, to = {7, 7, 7}, radius = 3, strength = -5, hardness = 0.5, low = 0, high = 1})
+    testing.expect_value(t, region.min, Vec3i{4, 4, 4})
+    testing.expect_value(t, region.max, Vec3i{10, 10, 10})
+    testing.expect_value(t, field[sampleIndex(SIZE, 7, 7, 7)], f32(0))
+    testing.expect_value(t, field[sampleIndex(SIZE, 10, 7, 7)], f32(1))            // exactly at the radius
+    testing.expect_value(t, field[sampleIndex(SIZE, 2, 2, 2)], f32(1))
+    // a stroke reaches the samples between its ends
+    for i in 0 ..< len(field) { field[i] = 1 }
+    _ = IsoSurfaceBrush(field[:], SIZE, {from = {2, 2, 2}, to = {11, 11, 11}, radius = 1.1, strength = -2, hardness = 1, low = 0, high = 1})
+    for i in 2 ..= 11 {
+        testing.expect_value(t, field[sampleIndex(SIZE, i, i, i)], f32(0))
+    }
+    outside: Region = IsoSurfaceBrush(field[:], SIZE, {from = {-9, 0, 0}, to = {-8, 0, 0}, radius = 1, strength = 1, low = 0, high = 1})
+    testing.expect(t, outside.min.x > outside.max.x)
+}
+
+// After edits only the dirty chunks are made again, and what is kept plus what is new equals a rebuild of everything.
+@(test)
+IsoSurfaceIncrementalEditTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{25, 25, 25}
+    CHUNK :: 6
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(8, generator)
+    context.random_generator = generator
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    sphereField(field[:], SIZE, {12, 12, 12}, 7)
+    for i in 0 ..< len(field) { field[i] = clamp(field[i] + 0.5, 0, 1) }
+    chunks: Vec3i = IsoSurfaceChunks(SIZE, CHUNK)
+    chunk_total: int = chunks.x * chunks.y * chunks.z
+    kept: [64]int
+    dirty: [64]bool
+    for i in 0 ..< chunk_total { dirty[i] = true }
+    scratch: []Triangle = make([]Triangle, SIZE.x * SIZE.y * SIZE.z * 6)
+    defer delete(scratch)
+    all: []Triangle = make([]Triangle, SIZE.x * SIZE.y * SIZE.z * 6)
+    defer delete(all)
+    rebuilt: int
+    for round in 0 ..< 25 {
+        for cz in 0 ..< chunks.z {
+            for cy in 0 ..< chunks.y {
+                for cx in 0 ..< chunks.x {
+                    index: int = cx + cy * chunks.x + cz * chunks.x * chunks.y
+                    if !dirty[index] { continue }
+                    kept[index], _ = IsoSurfaceIn(field[:], SIZE, 0.5, IsoSurfaceChunkEdges(SIZE, CHUNK, {cx, cy, cz}), scratch)
+                    dirty[index] = false
+                    rebuilt += 1
+                }
+            }
+        }
+        total: int
+        for n in kept[:chunk_total] { total += n }
+        whole, _ := IsoSurface(field[:], SIZE, 0.5, all)
+        testing.expectf(t, total == whole, "round %d: kept chunks plus new ones are the whole", round)
+        center: Vec3 = {f32(rand.int_max(SIZE.x)), f32(rand.int_max(SIZE.y)), f32(rand.int_max(SIZE.z))}
+        region: Region = IsoSurfaceBrush(field[:], SIZE, {from = center, to = center + {2, 1, 0}, radius = 2.5, strength = -0.6 if round % 2 == 0 else 0.6, hardness = 0.3, low = 0, high = 1})
+        _ = IsoSurfaceMarkDirty(dirty[:], SIZE, CHUNK, region)
+    }
+    testing.expect(t, rebuilt - chunk_total < 25 * chunk_total / 2, "an edit rebuilds some chunks, not all of them")
+}
+
+@(test)
+IsoSurfaceQueriesTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{8, 8, 8}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    for z in 0 ..< SIZE.z {
+        for y in 0 ..< SIZE.y {
+            for x in 0 ..< SIZE.x {
+                field[sampleIndex(SIZE, x, y, z)] = f32(z)                    // solid from z = 4.5 up, at the level 4.5
+            }
+        }
+    }
+    testing.expect_value(t, IsoSurfaceValue(field[:], SIZE, {2.3, 3.1, 2.5}), f32(2.5))
+    testing.expect_value(t, IsoSurfaceValue(field[:], SIZE, {-4, 3, 99}), f32(7))                   // clamped
+    testing.expect(t, IsoSurfaceSolid(field[:], SIZE, 4.5, {3, 3, 5}))
+    testing.expect(t, !IsoSurfaceSolid(field[:], SIZE, 4.5, {3, 3, 4}))
+    normal: Vec3 = IsoSurfaceNormal(field[:], SIZE, {3, 3, 4.5})
+    testing.expect(t, abs(normal.z + 1) < 0.001 && abs(normal.x) < 0.001)                           // towards smaller z: out of the solid
+    hit: Hit = IsoSurfaceRay(field[:], SIZE, 4.5, {3, 3, 1}, {0, 0, 2}, 100)
+    testing.expect(t, hit.hit)
+    testing.expect(t, abs(hit.distance - 3.5) < 0.01)
+    testing.expect(t, abs(hit.normal.z + 1) < 0.001)
+    testing.expect(t, !IsoSurfaceRay(field[:], SIZE, 4.5, {3, 3, 1}, {0, 0, -1}, 100).hit)
+    testing.expect(t, !IsoSurfaceRay(field[:], SIZE, 4.5, {3, 3, 1}, {0, 0, 1}, 3).hit)
+    inside: Hit = IsoSurfaceRay(field[:], SIZE, 4.5, {3, 3, 6}, {1, 0, 0}, 100)
+    testing.expect(t, inside.hit && inside.distance == 0)
+    oblique: Hit = IsoSurfaceRay(field[:], SIZE, 4.5, {1, 1, 0}, {1, 1, 1}, 100)
+    testing.expect(t, oblique.hit && abs(oblique.point.z - 4.5) < 0.01)
+}

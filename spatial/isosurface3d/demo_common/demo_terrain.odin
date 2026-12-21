@@ -1,0 +1,270 @@
+#+private file
+package demo_common
+
+// Editable 3D terrain: a field of 33 x 25 x 33 samples (ground with a cave and a floating island), meshed in chunks of 8 cells, a ball shaped brush that digs and builds,
+// and only the chunks the brush touched are meshed again (tinted for a moment). The kit has no 3D backend, so the points are projected here and the triangles are drawn far
+// to near with flat shading; back faces are left out.
+//
+// Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse.
+
+import "core:fmt"
+import "core:math"
+import "core:slice"
+import kit "../../../demo_kit"
+import iso ".."
+
+@(private = "package")
+demo_terrain: kit.Demo = {
+    name = "terrain 3d",
+    init = init,
+    finit = finit,
+    update = update,
+    draw = draw,
+    script = script, rules = rules,
+}
+
+SIZE :: iso.Vec3i{33, 25, 33}
+LEVEL :: f32(0.5)
+CHUNK :: 8
+CHUNKS :: iso.Vec3i{(SIZE.x - 1 + CHUNK - 1) / CHUNK, (SIZE.y - 1 + CHUNK - 1) / CHUNK, (SIZE.z - 1 + CHUNK - 1) / CHUNK}
+CHUNK_COUNT :: CHUNKS.x * CHUNKS.y * CHUNKS.z
+CHUNK_TRIANGLES :: 2000                                  // what a chunk keeps (a chunk that needs more is cut: the count says so)
+SCREEN :: kit.Vec2{1280, 720}
+FOCAL :: f32(900)
+BRUSH_RADIUS :: f32(3.5)
+
+field: [SIZE.x * SIZE.y * SIZE.z]f32
+chunk_triangles: [CHUNK_COUNT][CHUNK_TRIANGLES]iso.Triangle
+chunk_count: [CHUNK_COUNT]int
+chunk_needed: [CHUNK_COUNT]int
+chunk_dirty: [CHUNK_COUNT]bool
+chunk_rebuilt_at: [CHUNK_COUNT]int
+rebuilt_now: int
+rebuilt_total: int
+rebuilt_peak: int
+
+Item :: struct {
+    depth: f32,
+    chunk: i32,
+    triangle: i32,
+}
+items: [CHUNK_COUNT * CHUNK_TRIANGLES]Item
+item_count: int
+
+yaw: f32
+pitch: f32
+distance: f32
+brush_hit: iso.Hit
+last_hit: iso.Vec3
+stroking: bool
+
+Basis :: struct {
+    eye: iso.Vec3,
+    forward: iso.Vec3,
+    right: iso.Vec3,
+    up: iso.Vec3,
+}
+
+center :: proc() -> iso.Vec3 {
+    return {f32(SIZE.x - 1) * 0.5, f32(SIZE.y - 1) * 0.35, f32(SIZE.z - 1) * 0.5}
+}
+
+normalize :: proc(v: iso.Vec3) -> iso.Vec3 {
+    return v / max(math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z), 1e-9)
+}
+
+cross :: proc(a, b: iso.Vec3) -> iso.Vec3 {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}
+}
+
+dot :: proc(a, b: iso.Vec3) -> f32 {
+    return a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+camera :: proc() -> Basis {
+    target: iso.Vec3 = center()
+    eye: iso.Vec3 = target + {math.cos(pitch) * math.sin(yaw), math.sin(pitch), math.cos(pitch) * math.cos(yaw)} * distance
+    forward: iso.Vec3 = normalize(target - eye)
+    right: iso.Vec3 = normalize(cross(forward, {0, 1, 0}))
+    return {eye = eye, forward = forward, right = right, up = cross(right, forward)}
+}
+
+project :: proc(view: Basis, p: iso.Vec3) -> (screen: kit.Vec2, depth: f32, ok: bool) {
+    d: iso.Vec3 = p - view.eye
+    depth = dot(d, view.forward)
+    if depth < 0.3 { return }
+    return {SCREEN.x * 0.5 + dot(d, view.right) / depth * FOCAL, SCREEN.y * 0.5 - dot(d, view.up) / depth * FOCAL}, depth, true
+}
+
+// The ray through a pixel.
+pixel_ray :: proc(view: Basis, pixel: kit.Vec2) -> iso.Vec3 {
+    return view.forward + view.right * ((pixel.x - SCREEN.x * 0.5) / FOCAL) - view.up * ((pixel.y - SCREEN.y * 0.5) / FOCAL)
+}
+
+init :: proc(ctx: ^kit.Context) {
+    for z in 0 ..< SIZE.z {
+        for y in 0 ..< SIZE.y {
+            for x in 0 ..< SIZE.x {
+                surface: f32 = 9 + 3 * math.sin(f32(x) * 0.3) + 2 * math.cos(f32(z) * 0.25)
+                value: f32 = clamp(surface - f32(y) + 0.5, 0, 1)
+                cave: f32 = math.sqrt(math.pow(f32(x) - 16, 2) + math.pow(f32(y) - 8, 2) + math.pow(f32(z) - 16, 2))
+                value = min(value, clamp(cave - 5 + 0.5, 0, 1))                 // a cave under the middle
+                island: f32 = math.sqrt(math.pow(f32(x) - 7, 2) + math.pow(f32(y) - 17, 2) + math.pow(f32(z) - 24, 2))
+                value = max(value, clamp(3.2 - island + 0.5, 0, 1))             // a floating island
+                border: bool = x == 0 || z == 0 || y == 0 || x == SIZE.x - 1 || z == SIZE.z - 1 || y == SIZE.y - 1
+                field[x + y * SIZE.x + z * SIZE.x * SIZE.y] = 0 if border else value             // an empty border closes the surface
+            }
+        }
+    }
+    for i in 0 ..< CHUNK_COUNT {
+        chunk_dirty[i] = true
+        chunk_rebuilt_at[i] = 0
+    }
+    yaw = 0.7
+    pitch = 0.65
+    distance = 48
+    stroking = false
+    rebuilt_total = 0
+    rebuild(ctx)
+    rebuilt_peak = 0
+}
+
+finit :: proc(ctx: ^kit.Context) {
+}
+
+rebuild :: proc(ctx: ^kit.Context) {
+    rebuilt_now = 0
+    for cz in 0 ..< CHUNKS.z {
+        for cy in 0 ..< CHUNKS.y {
+            for cx in 0 ..< CHUNKS.x {
+                index: int = cx + cy * CHUNKS.x + cz * CHUNKS.x * CHUNKS.y
+                if !chunk_dirty[index] { continue }
+                chunk_dirty[index] = false
+                edges: iso.Edges = iso.IsoSurfaceChunkEdges(SIZE, CHUNK, {cx, cy, cz})
+                n, _ := iso.IsoSurfaceIn(field[:], SIZE, LEVEL, edges, chunk_triangles[index][:])
+                chunk_needed[index] = n
+                chunk_count[index] = min(n, CHUNK_TRIANGLES)
+                chunk_rebuilt_at[index] = ctx.frame
+                rebuilt_now += 1
+            }
+        }
+    }
+    rebuilt_total += rebuilt_now
+}
+
+total_triangles :: proc() -> int {
+    total: int
+    for n in chunk_count { total += n }
+    return total
+}
+
+update :: proc(ctx: ^kit.Context) {
+    if kit.KeyDown(&ctx.input, .LEFT) { yaw -= 0.02 }
+    if kit.KeyDown(&ctx.input, .RIGHT) { yaw += 0.02 }
+    if kit.KeyDown(&ctx.input, .UP) { pitch = min(pitch + 0.02, 1.5) }
+    if kit.KeyDown(&ctx.input, .DOWN) { pitch = max(pitch - 0.02, 0.1) }
+    if kit.KeyDown(&ctx.input, .W) { distance = max(distance - 0.5, 15) }
+    if kit.KeyDown(&ctx.input, .S) { distance = min(distance + 0.5, 90) }
+    view: Basis = camera()
+    brush_hit = {}
+    if !ctx.ui_hover {
+        brush_hit = iso.IsoSurfaceRay(field[:], SIZE, LEVEL, view.eye, pixel_ray(view, ctx.input.mouse_position), 200)
+        digging: bool = kit.MouseDown(&ctx.input, .LEFT)
+        building: bool = kit.MouseDown(&ctx.input, .RIGHT)
+        if (digging || building) && brush_hit.hit {
+            from: iso.Vec3 = last_hit if stroking else brush_hit.point
+            // a build lays its ball just outside of the surface, a dig reaches into it
+            target: iso.Vec3 = brush_hit.point + brush_hit.normal * (2 if building else -1)
+            region: iso.Region = iso.IsoSurfaceBrush(field[:], SIZE, {
+                from = from, to = target, radius = BRUSH_RADIUS, strength = 0.5 if building else -0.5, hardness = 0.3, low = 0, high = 1,
+            })
+            _ = iso.IsoSurfaceMarkDirty(chunk_dirty[:], SIZE, CHUNK, region)
+            last_hit = target
+            stroking = true
+        } else {
+            stroking = false
+        }
+    }
+    rebuild(ctx)
+    rebuilt_peak = max(rebuilt_peak, rebuilt_now)
+}
+
+draw :: proc(ctx: ^kit.Context) {
+    view: Basis = camera()
+    light: iso.Vec3 = normalize({0.4, 0.8, 0.3})
+    item_count = 0
+    for chunk in 0 ..< CHUNK_COUNT {
+        for i in 0 ..< chunk_count[chunk] {
+            tri: iso.Triangle = chunk_triangles[chunk][i]
+            centroid: iso.Vec3 = (tri.a + tri.b + tri.c) / 3
+            normal: iso.Vec3 = cross(tri.b - tri.a, tri.c - tri.a)
+            if dot(normal, view.eye - centroid) <= 0 { continue }                      // facing away
+            depth: f32 = dot(centroid - view.eye, view.forward)
+            if depth < 0.3 { continue }
+            items[item_count] = {depth = depth, chunk = i32(chunk), triangle = i32(i)}
+            item_count += 1
+        }
+    }
+    slice.sort_by(items[:item_count], proc(a, b: Item) -> bool { return a.depth > b.depth })          // far to near
+    for item in items[:item_count] {
+        tri: iso.Triangle = chunk_triangles[item.chunk][item.triangle]
+        normal: iso.Vec3 = normalize(cross(tri.b - tri.a, tri.c - tri.a))
+        a, depth_a, ok_a := project(view, tri.a)
+        b, _, ok_b := project(view, tri.b)
+        c, _, ok_c := project(view, tri.c)
+        if !(ok_a && ok_b && ok_c) { continue }
+        _ = depth_a
+        grass: f32 = clamp((normal.y - 0.45) * 4, 0, 1)
+        shade: f32 = 0.35 + 0.65 * max(dot(normal, light), 0)
+        fresh: bool = ctx.frame - chunk_rebuilt_at[item.chunk] < 20 && chunk_rebuilt_at[item.chunk] > 0
+        base: [3]f32 = {140, 125, 110} * (1 - grass) + {85, 165, 80} * grass
+        if fresh { base = base * 0.7 + {255, 220, 120} * 0.3 }
+        color: kit.Color = {u8(clamp(base.x * shade, 0, 255)), u8(clamp(base.y * shade, 0, 255)), u8(clamp(base.z * shade, 0, 255)), 255}
+        kit.DrawTriangle(ctx, a, b, c, color)
+    }
+    if brush_hit.hit {
+        marker, _, ok := project(view, brush_hit.point)
+        if ok { kit.DrawCircleOutline(ctx, marker, 14, 2, kit.RED) }
+    }
+    kit.DrawText(ctx, "Terrain in 3D: left button digs, right button builds, arrows turn the view, W / S zoom. Only the touched chunks are meshed again (tinted).", {10, 10}, 18, kit.DARK_GRAY)
+    kit.DrawText(ctx, fmt.tprintf("triangles: %d   chunks meshed this frame: %d of %d   in total: %d", total_triangles(), rebuilt_now, CHUNK_COUNT, rebuilt_total), {10, 40}, 18, kit.DARK_GRAY)
+}
+
+// The chunks hold exactly the mesh of the whole field (when none waits for a rebuild and none was cut for its size).
+chunks_match_whole :: proc() -> bool {
+    for dirty in chunk_dirty {
+        if dirty { return true }
+    }
+    needed: int
+    for n in chunk_needed { needed += n }
+    whole, _ := iso.IsoSurfaceIn(field[:], SIZE, LEVEL, {{0, 0, 0}, SIZE}, nil)
+    return needed == whole
+}
+
+script: []kit.Step = {
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rebuilt_total == CHUNK_COUNT && total_triangles() > 1000 }, "every chunk is meshed once at the start"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return chunks_match_whole() }, "the chunks hold the mesh of the whole field"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for n, i in chunk_needed { if n > CHUNK_TRIANGLES { return false }; _ = i }
+        return true
+    }, "no chunk is cut for lack of room"),
+    kit.MoveTo({640, 420}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return brush_hit.hit }, "the ray through the mouse hits the ground"),
+    kit.Drag({560, 420}, {720, 440}, 40, .LEFT),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rebuilt_peak > 0 && rebuilt_peak < CHUNK_COUNT / 2 + 4 }, "a stroke meshes some chunks a frame, not all of them"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return chunks_match_whole() }, "after the dig the chunks still hold the whole mesh"),
+    kit.Drag({600, 440}, {680, 440}, 20, .RIGHT),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return chunks_match_whole() }, "after the build too"),
+    kit.Drag({700, 450}, {640, 400}, 20, .LEFT),
+    kit.Wait(2),
+    kit.Capture("isosurface3d_terrain_edited"),
+    kit.Wait(1),
+}
+
+rules: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return total_triangles() >= 0 && rebuilt_now <= CHUNK_COUNT }, "never more chunks than there are"),
+}

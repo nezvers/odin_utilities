@@ -1,0 +1,63 @@
+# Isosurface 3D
+
+## Build and run
+
+Run from this folder (`cd spatial/isosurface3d`); the commands for checking the whole repository are in the root [README](../../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demo on Karl2D (needs the Karl2D fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo script, headless
+```
+
+Editable 3D terrain, the 3D counterpart of [marching_squares](../marching_squares/README.md): the surface of a scalar field on a 3D grid as triangles, a ball brush that
+builds and digs, chunks that are meshed again only when an edit touched them, and point queries. Caves, overhangs, tunnels and floating islands work, which a height
+field (`heightmap`) cannot do. The field is your slice, one sample per grid point (index `x + y * W + z * W * H`), a sample is solid when it is >= the level. Every output goes into a slice of yours and nothing is allocated.
+
+The mesher is surface nets (a marching cubes alternative): one vertex in each cell the surface crosses, one quad for every grid edge with a solid and an empty end.
+That gives the same smooth surface without the 256 case table and its ambiguous cases, a mesh that is closed wherever the field is, vertices that depend only on the
+eight samples of their cell (so chunks that share samples meet exactly), and about half the triangles. Sharp corners are rounded to about a cell.
+
+```odin
+import iso "spatial/isosurface3d"
+
+SIZE :: iso.Vec3i{33, 25, 33}
+field: [SIZE.x * SIZE.y * SIZE.z]f32
+triangles: [20000]iso.Triangle                              // geometry3d triangles, fronts point out of the solid (counter clockwise from outside)
+count, ok := iso.IsoSurface(field[:], SIZE, 0.5, triangles[:])         // triangles[:count]; !ok: count says how many it needed
+```
+
+## Terrain editing
+
+```odin
+CHUNK :: 8                                                    // cells a side
+chunks := iso.IsoSurfaceChunks(SIZE, CHUNK)
+dirty: [CHUNKS_X * CHUNKS_Y * CHUNKS_Z]bool                   // x + y * chunks.x + z * chunks.x * chunks.y
+
+// a stroke from the last hit point to this one (no gaps), a soft ball, strength < 0 digs
+hit := iso.IsoSurfaceRay(field[:], SIZE, 0.5, eye, direction, 200)
+region := iso.IsoSurfaceBrush(field[:], SIZE, {from = last, to = hit.point, radius = 3.5, strength = -0.5, hardness = 0.3, low = 0, high = 1})
+iso.IsoSurfaceMarkDirty(dirty[:], SIZE, CHUNK, region)
+
+// then mesh only what changed, into the storage the chunk keeps
+edges := iso.IsoSurfaceChunkEdges(SIZE, CHUNK, {cx, cy, cz})
+n, _ := iso.IsoSurfaceIn(field[:], SIZE, 0.5, edges, chunk_triangles[chunk][:])      // IsoSurfaceTrianglesMax(edges) is the most it can need
+```
+
+- A chunk owns the grid edges whose lower sample lies in its range; the pieces of all the chunks are exactly the surface of the field (a test checks it). An edit near a border marks the neighbours too.
+- `IsoSurfaceValue` (trilinear), `IsoSurfaceSolid`, `IsoSurfaceNormal` (the smooth normal for a vertex, or where to push something out) and `IsoSurfaceRay` (steps a quarter cell, then halves the last step eight times).
+- The output is `geometry3d` triangles, so it goes straight into `mesh3d`, `bsp3d` (collision against the triangles of a chunk) and `octree`.
+- Positions are in sample units: scale and offset them into your world.
+
+## Known limits
+- One level per call; no materials per sample, no scrolling window, no sphere sweep or Box2D style glue yet (see TODO).
+- The triangles are loose (a vertex is recomputed for each quad that uses it) and there is no level of detail.
+- The surface is open where it reaches the border of the field: give the field an empty border to close it, as the demo does.
+- A ray steps a quarter cell, so a feature thinner than that can be missed; a ray that starts in the solid hits at 0, and outside of the field the values of the border count.
+- Sharp edges are rounded to about a cell.
+
+## Demo and tests
+`terrain 3d`: a field with ground, a cave and a floating island; left button digs, right button builds, arrows turn the view, W / S zoom; the chunks that were meshed again are tinted and counted.
+The 3D view is drawn by the demo itself (projected points, far to near, flat shading), the kit has no 3D backend. The tests check that a ball is a closed mesh (every edge has its
+opposite) that faces outwards with the volume of the ball, that the chunks add up to the whole field, the dirty marks, the brush, that an edit meshes a few chunks and what is kept plus what is new equals a full rebuild, the queries and the ray.
