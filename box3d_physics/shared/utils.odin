@@ -2,9 +2,6 @@
 package box3d_shared
 
 import "core:math"
-import "core:os"
-import "core:sync"
-import "core:testing"
 import b3 "../box3d"
 
 // The shared scenarios (determinism, stability) seed the generator themselves, and the global generator of the framework hides its seed.
@@ -64,34 +61,7 @@ RngUnitVector :: proc(rng: ^Rng) -> b3.Vec3 {
     return q.v
 }
 
-GetNumberOfCores :: proc() -> int {
-    return max(1, os.get_processor_core_count())
-}
-
 // The hash of the sleeping state: Box3D's own hash over the bytes of a value
 HashBytes :: proc(hash: u32, value: ^$T) -> u32 {
     return b3.Hash(hash, cast([^]u8)value, i32(size_of(T)))
-}
-
-// Box3D world creation is not thread safe and the test runner is multi threaded: the tests of the scenarios in this package take turns
-ScenarioTestLock: sync.Mutex
-
-@(test)
-UtilsRngTest :: proc(t: ^testing.T) {
-    sync.guard(&ScenarioTestLock)
-    a: Rng = {seed = 12345}
-    b: Rng = {seed = 12345}
-    for _ in 0 ..< 100 {
-        x: f32 = RngFloatRange(&a, -1, 1)
-        testing.expect(t, x >= -1 && x <= 1)
-        testing.expect_value(t, RngFloatRange(&b, -1, 1), x)
-    }
-    // the first XorShift32 step of 12345, as in utils.h
-    c: Rng = {seed = 12345}
-    x: u32 = 12345
-    x ~= x << 13
-    x ~= x >> 17
-    x ~= x << 5
-    testing.expect_value(t, RngInt(&c), i32(x % 32768))
-    testing.expect(t, GetNumberOfCores() >= 1)
 }

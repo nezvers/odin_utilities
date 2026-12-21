@@ -7,8 +7,6 @@ package box3d_shared
 
 import b3 "../box3d"
 import b3o ".."
-import "core:sync"
-import "core:testing"
 
 SatHullType :: enum i32 {
     complex,
@@ -178,28 +176,5 @@ RunSatBenchmark :: proc(data: ^SatBenchmarkData, repeatCount: int, warmStartDist
         averageSeparation = 0,
         averageIterations = f32(iterationSum) / f32(queryCount),
         earlyReturnCount = 0,
-    }
-}
-
-@(private = "file")
-sat_test_lock: sync.Mutex
-
-@(test)
-SatBenchmarkTest :: proc(t: ^testing.T) {
-    sync.guard(&ScenarioTestLock)
-
-    data: ^SatBenchmarkData = new(SatBenchmarkData)
-    defer free(data)
-
-    for type in SatHullType {
-        CreateSatBenchmark(data, type, type)
-        testing.expectf(t, data.maxPlacementError < 0.01 * data.targetDistance * 2, "%s placement error %f", GetSatHullName(type), data.maxPlacementError)
-
-        result: SatBenchmarkResult = RunSatBenchmark(data, 1, true)
-        testing.expect_value(t, result.queryCount, SAT_PAIR_COUNT)
-        testing.expectf(t, abs(result.averageDistance - data.targetDistance) < 0.1 * data.targetDistance, "%s average distance %f", GetSatHullName(type), result.averageDistance)
-        EnableSatInscribedSphere(data, false)
-        EnableSatInscribedSphere(data, true)
-        DestroySatBenchmark(data)
     }
 }

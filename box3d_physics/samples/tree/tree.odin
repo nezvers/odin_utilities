@@ -1,15 +1,12 @@
 // Port of box3d/samples/sample_tree.cpp
-//
-// The tree files are read with core:os, so this package is not built for the web.
-#+build !js
 package box3d_sample_tree
 
 import "core:fmt"
-import "core:os"
 import "core:strconv"
 import "core:strings"
 import b3 "../../box3d"
 import b3o "../.."
+import "../../shared"
 
 TREE_FILE_COUNT :: 3
 TEST_COUNT :: 1024
@@ -195,8 +192,8 @@ create_tree :: proc() {
     scale: f32 = config[file_index].scale
     z_up: bool = config[file_index].z_up
 
-    data, err := os.read_entire_file(file_path, context.temp_allocator)
-    if err != nil {
+    data, read_ok := shared.ReadDataFile(file_path, context.temp_allocator)
+    if !read_ok {
         fmt.eprintfln("Failed to open '%s'", file_path)
         return
     }
