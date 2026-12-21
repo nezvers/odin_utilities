@@ -339,7 +339,6 @@ needle_mesh_destroy :: proc(ctx: ^b3o.SampleContext) {
 @(private = "file") md_replay_seed: i32
 @(private = "file") md_solo: [2]i32
 @(private = "file") md_last_step_count: int
-@(private = "file") md_amplitude_dirty: bool
 @(private = "file") md_failure_text: [2]i32
 
 rough_mesh_drop_create :: proc(ctx: ^b3o.SampleContext) {
@@ -364,7 +363,6 @@ mesh_drop_create_with :: proc(ctx: ^b3o.SampleContext, rough: bool) {
     md_ground_mesh = nil
     md_replay_seed = 0
     md_solo = {-1, -1}
-    md_amplitude_dirty = false
     md_failure_text = {-1, -1}
     mesh_drop_create_ground(ctx)
 
@@ -454,11 +452,8 @@ mesh_drop_controls :: proc(ctx: ^b3o.SampleContext) {
     // The rough mesh is slow to build, so wait for the slider to settle (the C++ waits for IsItemDeactivatedAfterEdit)
     max_amplitude: f32 = 0.05 if md_settings.rough else 1
     amplitude_changed: bool = b3o.UiSlider(ui, "Amplitude", &md_settings.amplitude, 0, max_amplitude)
-    if amplitude_changed {
-        md_amplitude_dirty = true
-    }
-    if md_amplitude_dirty && (!md_settings.rough || !ctx.input.mouse_down[.LEFT]) {
-        md_amplitude_dirty = false
+    released: bool = b3o.UiSliderReleased(ui, &md_settings.amplitude)
+    if (amplitude_changed && !md_settings.rough) || (released && md_settings.rough) {
         mesh_drop_create_ground(ctx)
         mesh_drop_generate(ctx)
     }

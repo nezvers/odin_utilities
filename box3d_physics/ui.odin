@@ -29,6 +29,7 @@ Ui :: struct {
     font_size: f32,
     row_height: f32,
     active: rawptr,         // slider that is being dragged
+    edited: rawptr,         // slider whose value changed and has not been let go yet (UiSliderReleased)
     open: rawptr,           // dropdown that shows its list
 }
 
@@ -113,6 +114,16 @@ UiCheckbox :: proc(ui: ^Ui, label: string, value: ^bool) -> (changed: bool) {
     return
 }
 
+// True once, on the frame after the mouse let go of a slider whose value was edited by the drag
+// (the IsItemDeactivatedAfterEdit of Dear ImGui). For work that is too slow to redo on every change.
+UiSliderReleased :: proc(ui: ^Ui, value: rawptr) -> bool {
+    if ui.edited == value && !ui.input.mouse_down[.LEFT] {
+        ui.edited = nil
+        return true
+    }
+    return false
+}
+
 // Label with the value is drawn on the slider
 UiSlider :: proc(ui: ^Ui, label: string, value: ^f32, low: f32, high: f32) -> (changed: bool) {
     rect: Rect = UiNextRect(ui)
@@ -126,6 +137,7 @@ UiSlider :: proc(ui: ^Ui, label: string, value: ^f32, low: f32, high: f32) -> (c
         if new_value != value^ {
             value^ = new_value
             changed = true
+            ui.edited = rawptr(value)
         }
     }
 
@@ -151,6 +163,7 @@ UiSliderInt :: proc(ui: ^Ui, label: string, value: ^i32, low: i32, high: i32) ->
         if new_value != value^ {
             value^ = new_value
             changed = true
+            ui.edited = rawptr(value)
         }
     }
     ui.backend.rect(rect, UI_COLOR_HOVER if hovered else UI_COLOR_WIDGET)

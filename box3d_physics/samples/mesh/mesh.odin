@@ -1108,7 +1108,6 @@ WEDGED_MAX_VERTICES :: 3 * WEDGED_MAX_TRIANGLES
 @(private = "file") wedged_sleep_step: int
 @(private = "file") wedged_max_manifold_count: i32
 @(private = "file") wedged_fit: f32
-@(private = "file") wedged_fit_edited: bool
 @(private = "file") wedged_radius: f32
 @(private = "file") wedged_inscribed_radius: f32
 @(private = "file") wedged_max_offset: f32
@@ -1127,7 +1126,6 @@ wedged_create :: proc(ctx: ^b3o.SampleContext) {
     wedged_body = b3.nullBodyId
     wedged_subdivisions = 3
     wedged_fit = 5
-    wedged_fit_edited = false
     wedged_triangle_count = 0
 
     wedged_build(ctx)
@@ -1237,11 +1235,8 @@ wedged_controls :: proc(ctx: ^b3o.SampleContext) {
     if b3o.UiRadio(ctx.ui, "5120 triangles", &wedged_subdivisions, 4) { rebuild = true }
 
     // Positive is a sphere larger than the cavity. The C++ rebuilds when the slider is let go (IsItemDeactivatedAfterEdit).
-    if b3o.UiSlider(ctx.ui, "Fit (mm)", &wedged_fit, -20, 20) {
-        wedged_fit_edited = true
-    }
-    if wedged_fit_edited && !ctx.input.mouse_down[.LEFT] {
-        wedged_fit_edited = false
+    _ = b3o.UiSlider(ctx.ui, "Fit (mm)", &wedged_fit, -20, 20)
+    if b3o.UiSliderReleased(ctx.ui, &wedged_fit) {
         rebuild = true
     }
 
