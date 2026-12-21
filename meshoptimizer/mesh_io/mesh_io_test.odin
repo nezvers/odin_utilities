@@ -162,3 +162,81 @@ LocalTexturedModelTest :: proc(t: ^testing.T) {
     if len(again.images) == 1 && len(model.images) == 1 { testing.expect(t, string(again.images[0].data) == string(model.images[0].data), "the palette is the same file") }
     testing.expect_value(t, again.parts[0].image, 1)
 }
+
+@(test)
+ExternalFilesTest :: proc(t: ^testing.T) {
+    // a .gltf whose buffer and image are files next to it
+    png, png_err := base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", allocator = context.allocator)
+    testing.expect(t, png_err == nil)
+    defer delete(png)
+    positions: [4][3]f32 = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}
+    uvs: [4][2]f32 = {{0, 0}, {1, 0}, {1, 1}, {0, 1}}
+    indices: [6]u32 = {0, 1, 2, 0, 2, 3}
+    bin: [dynamic]u8
+    defer delete(bin)
+    append(&bin, ..(cast([^]u8)&positions)[:size_of(positions)])
+    append(&bin, ..(cast([^]u8)&uvs)[:size_of(uvs)])
+    append(&bin, ..(cast([^]u8)&indices)[:size_of(indices)])
+    gltf :: `{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],
+"materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}],"textures":[{"source":0}],"images":[{"uri":"tex.png"}],
+"buffers":[{"uri":"mesh.bin","byteLength":104}],
+"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},{"buffer":0,"byteOffset":80,"byteLength":24}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5126,"count":4,"type":"VEC2"},{"bufferView":2,"componentType":5125,"count":6,"type":"SCALAR"}]}`
+
+    folder, folder_err := os.join_path({os.temp_dir(context.temp_allocator) or_else ".", "meshopt_external_files_test"}, context.temp_allocator)
+    testing.expect(t, folder_err == nil)
+    if !os.exists(folder) { testing.expect(t, os.make_directory_all(folder) == nil || os.exists(folder)) }
+    model_path, _ := os.join_path({folder, "quad.gltf"}, context.temp_allocator)
+    bin_path, _ := os.join_path({folder, "mesh.bin"}, context.temp_allocator)
+    png_path, _ := os.join_path({folder, "tex.png"}, context.temp_allocator)
+    defer { os.remove(model_path); os.remove(bin_path); os.remove(png_path); os.remove(folder) }
+    testing.expect(t, os.write_entire_file(model_path, transmute([]u8)string(gltf)) == nil)
+    testing.expect(t, os.write_entire_file(bin_path, bin[:]) == nil)
+    testing.expect(t, os.write_entire_file(png_path, png) == nil)
+
+    model, ok := MeshLoadFileModel(model_path, context.allocator)
+    defer ModelDestroy(&model, context.allocator)
+    testing.expect(t, ok, "the buffer is read from the folder of the file")
+    testing.expect_value(t, len(model.indices), 6)
+    testing.expect_value(t, len(model.images), 1)
+    if len(model.images) == 1 {
+        testing.expect_value(t, model.images[0].mime_type, "image/png")
+        testing.expect(t, string(model.images[0].data) == string(png), "the image is read from the folder of the file")
+    }
+    if len(model.parts) == 1 { testing.expect_value(t, model.parts[0].image, 1) }
+
+    // the same bytes without a folder: the buffer cannot be found, so the file does not load
+    bytes, read_err := os.read_entire_file(model_path, context.temp_allocator)
+    testing.expect(t, read_err == nil)
+    _, alone_ok := MeshLoadModel(bytes, .Gltf, context.allocator)
+    testing.expect(t, !alone_ok, "without a folder the files are not read")
+
+    // an image that is missing only costs the texture
+    os.remove(png_path)
+    no_image, no_image_ok := MeshLoadFileModel(model_path, context.allocator)
+    defer ModelDestroy(&no_image, context.allocator)
+    testing.expect(t, no_image_ok)
+    testing.expect_value(t, len(no_image.images), 0)
+}
+
+@(test)
+ImageMimeTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, imageMime({0xFF, 0xD8, 0xFF, 0xE0}), "image/jpeg")
+    testing.expect_value(t, imageMime({0x89, 'P', 'N', 'G'}), "image/png")
+}
+
+// The sample models of assets/gltf (a .gltf with a .bin and an image next to it) are downloaded by the user, not part of the repository
+@(test)
+LocalExternalModelTest :: proc(t: ^testing.T) {
+    path :: #directory + "../../assets/gltf/BoxTextured.gltf"
+    if !os.exists(path) {
+        fmt.println("SKIPPED: assets/gltf/BoxTextured.gltf is not there")
+        return
+    }
+    model, ok := MeshLoadFileModel(path, context.allocator)
+    defer ModelDestroy(&model, context.allocator)
+    testing.expect(t, ok)
+    testing.expect_value(t, len(model.images), 1)
+    testing.expect_value(t, len(model.indices), 36)
+}

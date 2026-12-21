@@ -1,4 +1,4 @@
-﻿# 3D models
+# 3D models
 
 ## Build and run
 
@@ -20,7 +20,7 @@ Demo: Adventurer.glb (skinned character with many animations), left mouse drag o
 import m3d "3d_models"
 import glue "gltf_models/glue_raylib"
 
-model, ok := m3d.ModelLoadGltf("../assets/gltf/Adventurer.glb", arena_allocator)   // .gltf or .glb
+model, ok := m3d.ModelLoadGltf("../assets/gltf/Adventurer.glb", arena_allocator)   // .gltf or .glb (a .gltf reads its .bin and images from its folder; `ModelLoadGltfBytesIn` does the same for bytes you read yourself)
 textures := make([]rl.Texture2D, len(model.images), arena_allocator)
 glue.LoadTextures(&model, textures)
 

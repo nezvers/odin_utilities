@@ -164,9 +164,15 @@ ModelLoadGltf :: proc(path: string, allocator := context.allocator) -> (model: M
     return ModelFromGltf(data, allocator)
 }
 
-// Load from memory, for example `#load("model.glb")`. Buffers that point to files are not supported.
+// Load from memory, for example `#load("model.glb")`. Buffers that point to files are not supported (see ModelLoadGltfBytesIn).
 ModelLoadGltfBytes :: proc(bytes: []byte, allocator := context.allocator) -> (model: Model, ok: bool) {
+    return ModelLoadGltfBytesIn(bytes, "", allocator)
+}
+
+// Load from memory with the folder that the uris of buffers and images are relative to (a .gltf whose bytes were read by the caller). An empty folder reads no files.
+ModelLoadGltfBytesIn :: proc(bytes: []byte, directory: string, allocator := context.allocator) -> (model: Model, ok: bool) {
     options: gltf2.Options
+    options.gltf_dir = directory
     // GLB files start with "glTF"
     options.is_glb = len(bytes) >= 4 && bytes[0] == 'g' && bytes[1] == 'l' && bytes[2] == 'T' && bytes[3] == 'F'
     data, err: = gltf2.parse(bytes, options)

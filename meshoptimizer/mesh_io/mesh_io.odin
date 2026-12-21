@@ -45,6 +45,12 @@ ModelDestroy :: proc(model: ^Model, allocator: runtime.Allocator) {
     model^ = {}
 }
 
+// PNG or JPEG by the first bytes (an image that came from a file has no type in the glTF)
+imageMime :: proc(data: []u8) -> string {
+    if len(data) > 2 && data[0] == 0xFF && data[1] == 0xD8 { return "image/jpeg" }
+    return "image/png"
+}
+
 // What the extension of a file name says
 FormatOf :: proc(name: string) -> Format {
     lower: [8]u8
@@ -83,21 +89,22 @@ MeshLoadParts :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator,
     return model.vertices, model.indices, model.parts, ok
 }
 
-// MeshLoadParts that also returns the base color images of the materials (embedded ones; an image that is only a file name is left out). `ModelDestroy` frees it.
-MeshLoadModel :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator, scratch: runtime.Allocator = context.temp_allocator) -> (model: Model, ok: bool) {
+// MeshLoadParts that also returns the base color images of the materials. `directory` is where the files a .gltf points to (`.bin` buffers, images) are read from (the folder of
+// the file whose bytes these are); empty: only embedded data, as in a .glb. An image file that is missing is left out, a missing buffer fails the load. `ModelDestroy` frees it.
+MeshLoadModel :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator, scratch: runtime.Allocator = context.temp_allocator, directory: string = "") -> (model: Model, ok: bool) {
     switch format {
     case .Obj:
         model.vertices, model.indices, ok = objLoad(bytes, allocator, scratch)
         return
-    case .Gltf, .Glb: return gltfLoad(bytes, allocator)
+    case .Gltf, .Glb: return gltfLoad(bytes, allocator, directory)
     case .Unknown: return
     }
     return
 }
 
 @(private)
-gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator) -> (result: Model, ok: bool) {
-    model, loaded := models3d.ModelLoadGltfBytes(bytes, context.temp_allocator)
+gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator, directory: string) -> (result: Model, ok: bool) {
+    model, loaded := models3d.ModelLoadGltfBytesIn(bytes, directory, context.temp_allocator)
     if !loaded { return }
     models3d.ModelUpdateNodes(&model)
     vertex_total, index_total, primitive_total: int
@@ -144,7 +151,7 @@ gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator) -> (result: Model, o
                 if image := material.base_color_image; image != models3d.NONE && image < len(model.images) && len(model.images[image].data) > 0 {
                     if slots[image] == 0 {
                         mime: string = model.images[image].mime_type
-                        if len(mime) == 0 { mime = "image/png" }
+                        if len(mime) == 0 { mime = imageMime(model.images[image].data) }
                         append(&images, Image{mime_type = strings.clone(mime, allocator), data = slice.clone(model.images[image].data, allocator)})
                         slots[image] = len(images)
                     }

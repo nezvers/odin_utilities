@@ -248,14 +248,14 @@ loadModel :: proc(path: string, bytes: []u8) {
         say("%s: not a model this program reads (obj, gltf, glb)", name)
         return
     }
-    model, ok := mio.MeshLoadModel(bytes, format, context.allocator)
+    model, ok := mio.MeshLoadModel(bytes, format, context.allocator, directory = fb.PathDirectory(path))
     vertices, indices, parts := model.vertices, model.indices, model.parts
     defer { delete(vertices); delete(indices); delete(parts); free_all(context.temp_allocator) }
     // the images stay with the viewer for the next save (set only when the model was taken)
     keep_images: bool
     defer if !keep_images { for image in model.images { delete(image.mime_type); delete(image.data) }; delete(model.images) }
     if !ok {
-        say("%s could not be read as a model (a .gltf must hold its buffers inside)", name)
+        say("%s could not be read as a model (a .gltf needs its .bin and image files in the same folder)", name)
         return
     }
     if setModel(name, vertices, indices, parts) {
