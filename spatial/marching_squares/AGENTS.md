@@ -1,6 +1,6 @@
 # marching_squares: notes for agents
 
-What is not obvious from the code. Rules for every library and the map: [../../AGENTS.md](../../AGENTS.md); user facing description: README.md. Added 2026-12-21; imports nothing.
+What is not obvious from the code. Rules for every library and the map: [../../AGENTS.md](../../AGENTS.md); user facing description: README.md. Added 2026-12-21; imports `chunk_store` (for the world window, `marching_squares_world.odin`).
 
 - `marching_squares.odin` has the case tables (`CASE_SEGMENTS`, built once by an `@(init)` proc), the walk over cells shared by `...Segments`, `...Count`, `...Chains`, and `...Fill`. Tests in `marching_squares_test.odin` (`#+build !js`, the package builds for the web).
 - Orientation is the contract that makes chains possible: every segment is walked with the inside on the positive cross side. Then the segment that ends on an edge in one cell is the one that starts on that edge in the neighbouring cell, and `MarchingSquaresChains` only needs two tables indexed by edge (`next`, `previous`, in the caller's scratch) and no segment storage. The complement cases (14, 13, 11, 7) are the one corner cases walked the other way. Do not "fix" the direction of a case without the orientation test.

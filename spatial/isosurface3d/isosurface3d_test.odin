@@ -4,6 +4,7 @@ package isosurface3d
 import "core:math"
 import "core:math/rand"
 import "core:testing"
+import cs "../chunk_store"
 
 @(private = "file")
 sphereField :: proc(field: []f32, size: Vec3i, center: Vec3, radius: f32) {
@@ -526,4 +527,77 @@ IsoSurfaceScrollTest :: proc(t: ^testing.T) {
     testing.expect_value(t, store.origin, Vec3i{0, 0, 0})
     testing.expect_value(t, field[sampleIndex(SIZE, 4, 3, 5)], f32(99))
     testing.expect_value(t, layers[sampleIndex(SIZE, 4, 3, 5)], u8(4))
+}
+
+@(private = "file")
+Saved :: struct {
+    values:  map[cs.Key][]f32,
+}
+
+@(private = "file")
+worldGenerate :: proc(user: rawptr, key: cs.Key, values: []f32, materials: []u8) {
+    saved := cast(^Saved)user
+    if kept, found := saved.values[key]; found {
+        copy(values, kept)
+        return
+    }
+    for i in 0 ..< len(values) {
+        x, y, z := i % 4, (i / 4) % 4, i / 16
+        values[i] = worldValue({key.x * 4 + x, key.y * 4 + y, key.z * 4 + z})
+    }
+}
+
+@(private = "file")
+worldEvict :: proc(user: rawptr, key: cs.Key, values: []f32, materials: []u8, edited: bool) {
+    if !edited { return }
+    saved := cast(^Saved)user
+    if key not_in saved.values { saved.values[key] = make([]f32, len(values)) }
+    copy(saved.values[key], values)
+}
+
+// The window on a chunk store: the same view of the world however it is scrolled and however few slots the store has; an edit is saved when it leaves and is back when the
+// window returns.
+@(test)
+IsoSurfaceWorldTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{9, 8, 10}
+    for slot_count in ([2]int{200, 6}) {
+        saved: Saved
+        saved.values = make(map[cs.Key][]f32)
+        defer {
+            for _, v in saved.values { delete(v) }
+            delete(saved.values)
+        }
+        slots: []cs.Slot = make([]cs.Slot, slot_count)
+        values: []f32 = make([]f32, slot_count * 64)
+        defer delete(slots)
+        defer delete(values)
+        store: cs.Store
+        cs.ChunkStoreInit(&store, 64, slots, values, nil, &saved, worldGenerate, worldEvict)
+        field: [SIZE.x * SIZE.y * SIZE.z]f32
+        window: World = {store = &store, chunk = {4, 4, 4}}
+        IsoSurfaceWorldFill(field[:], SIZE, &window)
+        field[sampleIndex(SIZE, 4, 3, 5)] = 99
+        edited: Vec3i = {4, 3, 5}
+        shifts: [8]Vec3i = {{3, 0, 0}, {0, -2, 1}, {-4, 1, -3}, {20, 0, 0}, {-20, 0, 0}, {-3, 4, 5}, {3, -4, -5}, {1, 0, -1}}
+        for shift in shifts {
+            IsoSurfaceWorldScroll(field[:], SIZE, shift, &window)
+            for z in 0 ..< SIZE.z {
+                for y in 0 ..< SIZE.y {
+                    for x in 0 ..< SIZE.x {
+                        world: Vec3i = window.origin + {x, y, z}
+                        if world == edited { continue }
+                        if abs(field[sampleIndex(SIZE, x, y, z)] - worldValue(world)) > 0.0001 {
+                            testing.expectf(t, false, "%d slots, shift %v: sample %v is wrong", slot_count, shift, world)
+                            return
+                        }
+                    }
+                }
+            }
+        }
+        IsoSurfaceWorldScroll(field[:], SIZE, {0, 1, 3}, &window)
+        testing.expect_value(t, window.origin, Vec3i{0, 0, 0})
+        testing.expect_value(t, field[sampleIndex(SIZE, 4, 3, 5)], f32(99))
+        // at most the edited chunk was ever handed to the disk
+        testing.expect(t, len(saved.values) <= 1)
+    }
 }

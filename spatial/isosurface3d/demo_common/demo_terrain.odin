@@ -6,7 +6,7 @@ package demo_common
 // to near with flat shading; back faces are left out.
 //
 // Tools (keys 1 to 4): brush, level (to the height where the stroke began), smooth, box; M changes the material that building lays (rock, sand), ground is the
-// material of the top. Page up / down and home / end move the window over the endless world by a chunk (edits are kept in a map and come back; the ball and the
+// material of the top. Page up / down and home / end move the window over the endless world by a chunk (the world is a chunk store, edited chunks go to a map when evicted and come back; the ball and the
 // character stay where they stand in the world). Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse. B drops a ball over the spot under the mouse: it falls and
 // slides on the ground with IsoSurfaceSphereSlide (swept against the triangles around its path, so it also follows every dig and build). C puts a walking capsule
 // character on the spot (I J K L walk relative to the view, SPACE jumps): IsoSurfaceCapsuleWalk climbs small ledges and follows the slope down, gravity is the demo's.
@@ -16,6 +16,7 @@ import "core:math"
 import "core:slice"
 import kit "../../../demo_kit"
 import iso ".."
+import cs "../../chunk_store"
 
 @(private = "package")
 demo_terrain: kit.Demo = {
@@ -146,35 +147,41 @@ world_sample :: proc(wx, y, wz: int) -> (value: f32, material: u8) {
     return value, 1 if f32(y) < surface - 3 else 0                      // rock deep down, ground on top
 }
 
-// What the window keeps of the world that left it: edited samples come back as they were left
-saved: map[[3]int]f32
-saved_materials: map[[3]int]u8
-origin: [2]int
-scroll_shift: iso.Vec3i
+// The world in chunks of 8 samples: the store makes a chunk from `world_sample` and, when it has to give a slot up, hands an edited chunk to the "disk" (a map here)
+WORLD_CHUNK :: 8
+WORLD_SLOTS :: 120                       // enough for every chunk the window overlaps (5 x 4 x 5 = 100)
+world_slots: [WORLD_SLOTS]cs.Slot
+world_values: [WORLD_SLOTS * WORLD_CHUNK * WORLD_CHUNK * WORLD_CHUNK]f32
+world_layers: [WORLD_SLOTS * WORLD_CHUNK * WORLD_CHUNK * WORLD_CHUNK]u8
+world_store: cs.Store
+window: iso.World
+disk: map[cs.Key][]f32
+disk_layers: map[cs.Key][]u8
 
-unload_sample :: proc(user: rawptr, x, y, z: int, value: f32, material: u8) {
-    key: [3]int = {x + origin.x, y, z + origin.y}
-    // only what differs from the generated world is kept
-    generated, generated_material := world_sample(key.x, key.y, key.z)
-    if abs(generated - value) > 0.0005 || generated_material != material {
-        saved[key] = value
-        saved_materials[key] = material
-    } else {
-        delete_key(&saved, key)
-        delete_key(&saved_materials, key)
+generate_chunk :: proc(user: rawptr, key: cs.Key, values: []f32, materials: []u8) {
+    if kept, found := disk[key]; found {
+        copy(values, kept)
+        copy(materials, disk_layers[key])
+        return
+    }
+    for i in 0 ..< len(values) {
+        x, y, z := key.x * WORLD_CHUNK + i % WORLD_CHUNK, key.y * WORLD_CHUNK + (i / WORLD_CHUNK) % WORLD_CHUNK, key.z * WORLD_CHUNK + i / (WORLD_CHUNK * WORLD_CHUNK)
+        values[i], materials[i] = world_sample(x, y, z)
     }
 }
 
-load_sample :: proc(user: rawptr, x, y, z: int) -> (f32, u8) {
-    key: [3]int = {x + origin.x + scroll_shift.x, y, z + origin.y + scroll_shift.z}
-    if value, found := saved[key]; found { return value, saved_materials[key] }
-    return world_sample(key.x, key.y, key.z)
+evict_chunk :: proc(user: rawptr, key: cs.Key, values: []f32, materials: []u8, edited: bool) {
+    if !edited { return }
+    if key not_in disk {
+        disk[key] = make([]f32, len(values))
+        disk_layers[key] = make([]u8, len(values))
+    }
+    copy(disk[key], values)
+    copy(disk_layers[key], materials)
 }
 
 scroll_window :: proc(shift: iso.Vec3i) {
-    scroll_shift = shift
-    iso.IsoSurfaceScroll(field[:], SIZE, shift, nil, unload_sample, load_sample, materials[:])
-    origin += {shift.x, shift.z}
+    iso.IsoSurfaceWorldScroll(field[:], SIZE, shift, &window, materials[:])
     for i in 0 ..< CHUNK_COUNT { chunk_dirty[i] = true }
     // what stands in the window moves with it
     ball -= {f32(shift.x), 0, f32(shift.z)}
@@ -184,19 +191,15 @@ scroll_window :: proc(shift: iso.Vec3i) {
 }
 
 init :: proc(ctx: ^kit.Context) {
-    if saved == nil { saved = make(map[[3]int]f32) }
-    if saved_materials == nil { saved_materials = make(map[[3]int]u8) }
-    clear(&saved)
-    clear(&saved_materials)
-    origin = {}
-    for z in 0 ..< SIZE.z {
-        for y in 0 ..< SIZE.y {
-            for x in 0 ..< SIZE.x {
-                index: int = x + y * SIZE.x + z * SIZE.x * SIZE.y
-                field[index], materials[index] = world_sample(x, y, z)
-            }
-        }
-    }
+    if disk == nil { disk = make(map[cs.Key][]f32) }
+    if disk_layers == nil { disk_layers = make(map[cs.Key][]u8) }
+    for _, v in disk { delete(v) }
+    for _, v in disk_layers { delete(v) }
+    clear(&disk)
+    clear(&disk_layers)
+    cs.ChunkStoreInit(&world_store, WORLD_CHUNK * WORLD_CHUNK * WORLD_CHUNK, world_slots[:], world_values[:], world_layers[:], nil, generate_chunk, evict_chunk)
+    window = {store = &world_store, chunk = {WORLD_CHUNK, WORLD_CHUNK, WORLD_CHUNK}}
+    iso.IsoSurfaceWorldFill(field[:], SIZE, &window, materials[:])
     for i in 0 ..< CHUNK_COUNT {
         chunk_dirty[i] = true
         chunk_rebuilt_at[i] = 0
@@ -216,10 +219,12 @@ init :: proc(ctx: ^kit.Context) {
 }
 
 finit :: proc(ctx: ^kit.Context) {
-    delete(saved)
-    delete(saved_materials)
-    saved = nil
-    saved_materials = nil
+    for _, v in disk { delete(v) }
+    for _, v in disk_layers { delete(v) }
+    delete(disk)
+    delete(disk_layers)
+    disk = nil
+    disk_layers = nil
 }
 
 rebuild :: proc(ctx: ^kit.Context) {
@@ -527,10 +532,10 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { snapshot = field_sum(); return true }, "remember the window"),
     kit.Tap(.PAGE_UP),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return origin.x == CHUNK && chunks_match_whole() && abs(field_sum() - snapshot) > 0.01 }, "the window moved over the world and shows something else"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return window.origin.x == CHUNK && chunks_match_whole() && abs(field_sum() - snapshot) > 0.01 }, "the window moved over the world and shows something else"),
     kit.Tap(.PAGE_DOWN),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return origin.x == 0 && chunks_match_whole() && abs(field_sum() - snapshot) < 0.01 }, "back again: the edits came back from the map"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return window.origin.x == 0 && chunks_match_whole() && abs(field_sum() - snapshot) < 0.01 }, "back again: the edits came back from the map"),
     kit.Drag({700, 450}, {640, 400}, 20, .LEFT),
     kit.Wait(2),
     kit.Capture("isosurface3d_terrain_edited"),
