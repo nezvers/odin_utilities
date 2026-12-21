@@ -687,11 +687,11 @@ spawn_body :: proc(ctx: ^b3o.SampleContext) {
 
     case .Capsule:
         capsule: b3.Capsule = {{-0.3, 0, 0}, {0.3, 0, 0}, 0.15}
-        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
 
     case .Sphere:
         sphere: b3.Sphere = {b3.Vec3_zero, 0.25}
-        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
 
     case:
         _ = b3.CreateHullShape(body_id, shape_def, cylinder_hull)

@@ -2,16 +2,72 @@
 // Assumes the library was built without BOX3D_DOUBLE_PRECISION.
 package box3d
 
+import "base:intrinsics"
 import "core:c"
 
+ENABLE_VALIDATION :: false
+
+@(private)
+LIB_PATH :: (
+	     "lib/box3d_windows_amd64.lib" when ODIN_OS == .Windows && ODIN_ARCH == .amd64
+	else "lib/box3d_linux_amd64.a"     when ODIN_OS == .Linux && ODIN_ARCH == .amd64
+	else "lib/box3d_linux_arm64.a"     when ODIN_OS == .Linux && ODIN_ARCH == .arm64
+	else "lib/box3d_darwin_arm64.a"    when ODIN_OS == .Darwin && ODIN_ARCH == .arm64
+	else "lib/box3d_darwin_amd64.a"    when ODIN_OS == .Darwin && ODIN_ARCH == .amd64
+	else "lib/box3d_js_wasm32.o"       when ODIN_ARCH == .wasm32
+	else ""
+)
+
 when LIB_PATH != "" {
+	when !#exists(LIB_PATH) {
+		#panic("Could not find the compiled Box3D library at \"box3d_physics/box3d/" + LIB_PATH + "\". Build it once, from the odin_utilities folder, with:\n\n" +
+			"    odin run box3d_physics/box3d/tool/build_lib\n\n" +
+			"That tool clones the Box3D sources (git is needed) into box3d_physics/box3d/source and compiles them with a C compiler: clang and llvm-ar on Windows (LLVM from https://releases.llvm.org), cc and ar on Linux and macOS (Debian and Ubuntu: sudo apt install clang llvm).\n" +
+			"The web build (js_wasm32) object comes from the same tool and needs wasm-ld of LLVM too (Debian and Ubuntu: sudo apt install lld) and Odin's vendor/libc-shim.\n" +
+			"To use sources you already have: set BOX3D_SOURCE=<path of the box3d checkout> before running it.")
+	}
+
 	when ODIN_OS == .Linux {
+		@(export)
 		foreign import lib { LIB_PATH, "system:m" }
 	} else {
+		@(export)
 		foreign import lib { LIB_PATH }
 	}
 } else {
+	@(export)
 	foreign import lib "system:box3d"
+}
+
+// Prototype for user allocation function.
+//	@param size the allocation size in bytes
+//	@param alignment the required alignment, guaranteed to be a power of 2
+AllocFcn :: #type proc "c" (size: uint, alignment: i32) -> rawptr
+
+// Prototype for user free function.
+//	@param mem the memory previously allocated through `AllocFcn`
+//	@param size the size of the allocation in bytes.
+FreeFcn :: #type proc "c" (mem: rawptr, size: uint)
+
+// Prototype for the user assert callback. Return 0 to skip the debugger break.
+AssertFcn :: #type proc "c" (condition: cstring, fileName: cstring, lineNumber: i32) -> i32
+
+// Prototype for user log callback. Used to log warnings.
+LogFcn :: #type proc "c" (message: cstring)
+
+BREAKPOINT :: intrinsics.debug_trap
+
+// Version numbering scheme.
+// See https://semver.org/
+Version :: struct {
+	// Significant changes
+	major: i32,
+
+	// Incremental changes
+	minor: i32,
+
+	// Bug fixes
+	revision: i32,
 }
 
 // Opaque recording handle. Create with CreateRecording, destroy with DestroyRecording.
@@ -246,11 +302,11 @@ foreign lib {
 	World_GetJointEvents :: proc(worldId: WorldId) -> JointEvents ---
 
 	// Overlap test for all shapes that *potentially* overlap the provided AABB.
-	World_OverlapAABB :: proc(worldId: WorldId, aabb: AABB, filter: QueryFilter, fcn: OverlapResultFcn, userContext: rawptr) -> TreeStats ---
+	World_OverlapAABB :: proc(worldId: WorldId, aabb: AABB, filter: QueryFilter, fcn: OverlapResultFcn, ctx: rawptr) -> TreeStats ---
 
 	// Overlap test for all shapes that overlap the provided shape proxy. The proxy points are relative
 	// to the world origin, which lets the query stay precise far from the world origin.
-	World_OverlapShape :: proc(worldId: WorldId, origin: Pos, #by_ptr proxy: ShapeProxy, filter: QueryFilter, fcn: OverlapResultFcn, userContext: rawptr) -> TreeStats ---
+	World_OverlapShape :: proc(worldId: WorldId, origin: Pos, #by_ptr proxy: ShapeProxy, filter: QueryFilter, fcn: OverlapResultFcn, ctx: rawptr) -> TreeStats ---
 
 	// Cast a ray into the world to collect shapes in the path of the ray.
 	// Your callback function controls whether you get the closest point, any point, or n-points.
@@ -263,7 +319,7 @@ foreign lib {
 	// @param fcn A user implemented callback function
 	// @param context A user context that is passed along to the callback function
 	// @return traversal performance counters
-	World_CastRay :: proc(worldId: WorldId, origin: Pos, translation: Vec3, filter: QueryFilter, fcn: CastResultFcn, userContext: rawptr) -> TreeStats ---
+	World_CastRay :: proc(worldId: WorldId, origin: Pos, translation: Vec3, filter: QueryFilter, fcn: CastResultFcn, ctx: rawptr) -> TreeStats ---
 
 	// Cast a ray into the world to collect the closest hit. This is a convenience function. Ignores
 	// initial overlap. This is less general than b3World_CastRay() and does not allow for custom
@@ -275,22 +331,22 @@ foreign lib {
 	// positions, so the cast stays precise far from the world origin. Ignores back-side collision on
 	// meshes and height-fields.
 	// @see b3World_CastRay
-	World_CastShape :: proc(worldId: WorldId, origin: Pos, #by_ptr proxy: ShapeProxy, translation: Vec3, filter: QueryFilter, fcn: CastResultFcn, userContext: rawptr) -> TreeStats ---
+	World_CastShape :: proc(worldId: WorldId, origin: Pos, #by_ptr proxy: ShapeProxy, translation: Vec3, filter: QueryFilter, fcn: CastResultFcn, ctx: rawptr) -> TreeStats ---
 
 	// Overlap test for all shapes that *potentially* overlap the provided AABB. This only considers static bodies,
 	// so it may be invoked concurrently with b3World_Step. This is not thread-safe with creation and destruction
 	// operations. This is a workaround for The Legend of California and may be removed later if the workaround is no
 	// longer needed. This is not part of a strategy to make concurrent queries thread-safe.
-	World_OverlapAABB_Static :: proc(worldId: WorldId, aabb: AABB, filter: QueryFilter, fcn: OverlapResultFcn, userContext: rawptr) -> TreeStats ---
+	World_OverlapAABB_Static :: proc(worldId: WorldId, aabb: AABB, filter: QueryFilter, fcn: OverlapResultFcn, ctx: rawptr) -> TreeStats ---
 
 	// Similar for shape overlap.
-	World_OverlapShape_Static :: proc(worldId: WorldId, origin: Pos, #by_ptr proxy: ShapeProxy, filter: QueryFilter, fcn: OverlapResultFcn, userContext: rawptr) -> TreeStats ---
+	World_OverlapShape_Static :: proc(worldId: WorldId, origin: Pos, #by_ptr proxy: ShapeProxy, filter: QueryFilter, fcn: OverlapResultFcn, ctx: rawptr) -> TreeStats ---
 
 	// Similar for cast ray.
-	World_CastRay_Static :: proc(worldId: WorldId, origin: Pos, translation: Vec3, filter: QueryFilter, fcn: CastResultFcn, userContext: rawptr) -> TreeStats ---
+	World_CastRay_Static :: proc(worldId: WorldId, origin: Pos, translation: Vec3, filter: QueryFilter, fcn: CastResultFcn, ctx: rawptr) -> TreeStats ---
 
 	// Similar for cast shape.
-	World_CastShape_Static :: proc(worldId: WorldId, origin: Pos, #by_ptr proxy: ShapeProxy, translation: Vec3, filter: QueryFilter, fcn: CastResultFcn, userContext: rawptr) -> TreeStats ---
+	World_CastShape_Static :: proc(worldId: WorldId, origin: Pos, #by_ptr proxy: ShapeProxy, translation: Vec3, filter: QueryFilter, fcn: CastResultFcn, ctx: rawptr) -> TreeStats ---
 
 	// Cast a capsule mover through the world. This is a special shape cast that handles sliding along
 	// other shapes while reducing clipping. This is not a good source of information about what the
@@ -304,12 +360,12 @@ foreign lib {
 	// @param fcn Optional callback for custom shape filtering
 	// @param context A user context that is passed along to the callback function
 	// @return the translation fraction
-	World_CastMover :: proc(worldId: WorldId, origin: Pos, #by_ptr mover: Capsule, translation: Vec3, filter: QueryFilter, fcn: MoverFilterFcn, userContext: rawptr) -> f32 ---
+	World_CastMover :: proc(worldId: WorldId, origin: Pos, #by_ptr mover: Capsule, translation: Vec3, filter: QueryFilter, fcn: MoverFilterFcn, ctx: rawptr) -> f32 ---
 
 	// Collide a capsule mover with the world, gathering collision planes that can be fed to
 	// b3SolvePlanes. Useful for kinematic character movement. The mover and the returned planes are
 	// relative to the origin. Ignores back-side collision on meshes and height-fields.
-	World_CollideMover :: proc(worldId: WorldId, origin: Pos, #by_ptr mover: Capsule, filter: QueryFilter, fcn: PlaneResultFcn, userContext: rawptr) ---
+	World_CollideMover :: proc(worldId: WorldId, origin: Pos, #by_ptr mover: Capsule, filter: QueryFilter, fcn: PlaneResultFcn, ctx: rawptr) ---
 
 	// Enable/disable sleep. If your application does not need sleeping, you can gain some performance
 	// by disabling sleep completely at the world level.
@@ -358,10 +414,10 @@ foreign lib {
 	World_GetHitEventThreshold :: proc(worldId: WorldId) -> f32 ---
 
 	// Register the custom filter callback. This is optional.
-	World_SetCustomFilterCallback :: proc(worldId: WorldId, fcn: CustomFilterFcn, userContext: rawptr) ---
+	World_SetCustomFilterCallback :: proc(worldId: WorldId, fcn: CustomFilterFcn, ctx: rawptr) ---
 
 	// Register the pre-solve callback. This is optional.
-	World_SetPreSolveCallback :: proc(worldId: WorldId, fcn: PreSolveFcn, userContext: rawptr) ---
+	World_SetPreSolveCallback :: proc(worldId: WorldId, fcn: PreSolveFcn, ctx: rawptr) ---
 
 	// Set the gravity vector for the entire world. Box3D has no concept of an up direction and this
 	// is left as a decision for the application. Usually in m/s^2.
@@ -599,7 +655,7 @@ foreign lib {
 	// @param createDebugShape called when a replayed shape is added; returns a user draw handle
 	// @param destroyDebugShape called when a replayed shape is removed; may be NULL
 	// @param context user context passed to both callbacks
-	RecPlayer_SetDebugShapeCallbacks :: proc(player: ^RecPlayer, createDebugShape: CreateDebugShapeCallback, destroyDebugShape: DestroyDebugShapeCallback, userContext: rawptr) ---
+	RecPlayer_SetDebugShapeCallbacks :: proc(player: ^RecPlayer, createDebugShape: CreateDebugShapeCallback, destroyDebugShape: DestroyDebugShapeCallback, ctx: rawptr) ---
 
 	// Draw the spatial queries recorded during the most recently replayed frame, layered on top of the
 	// world. Call after b3World_Draw. NULL draw function pointers are skipped.
@@ -946,12 +1002,12 @@ foreign lib {
 	// Create a circle shape and attach it to a body. The shape definition and geometry are fully
 	// cloned. Contacts are not created until the next time step.
 	// @return the shape id for accessing the shape
-	CreateSphereShape :: proc(bodyId: BodyId, #by_ptr def: ShapeDef, #by_ptr sphere: Sphere) -> ShapeId ---
+	CreateSphereShape :: proc(bodyId: BodyId, #by_ptr def: ShapeDef, sphere: ^Sphere) -> ShapeId ---
 
 	// Create a capsule shape and attach it to a body. The shape definition and geometry are fully
 	// cloned. Contacts are not created until the next time step.
 	// @return the shape id for accessing the shape
-	CreateCapsuleShape :: proc(bodyId: BodyId, #by_ptr def: ShapeDef, #by_ptr capsule: Capsule) -> ShapeId ---
+	CreateCapsuleShape :: proc(bodyId: BodyId, #by_ptr def: ShapeDef, capsule: ^Capsule) -> ShapeId ---
 
 	// Create a convex hull shape and attach it to a body. The shape definition is fully cloned.
 	// Contacts are not created until the next time step.
@@ -984,7 +1040,7 @@ foreign lib {
 	// Baked compound shapes are only allowed on static bodies.
 	// Note: runtime compounds are achieved by adding multiple shapes to a body.
 	// Runtime compounds can be dynamic and/or kinematic.
-	CreateBakedCompoundShape :: proc(bodyId: BodyId, def: ^ShapeDef, compound: ^CompoundData) -> ShapeId ---
+	CreateBakedCompoundShape :: proc(bodyId: BodyId, #by_ptr def: ShapeDef, compound: ^CompoundData) -> ShapeId ---
 
 	// Destroy a shape. You may defer the body mass update which can improve performance if several
 	// shapes on a

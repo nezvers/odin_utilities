@@ -28,7 +28,7 @@ drag_move :: proc(ctx: ^b3o.SampleContext, drag: ^MouseDrag, point: b3o.Vec2, tr
     if drag.tracking {
         origin, direction := b3o.CameraPickRay(&ctx.camera, point)
         position: b3.Pos = origin + 10 * b3.Normalize(direction)
-        transform.p = drag.base_translation + b3.SubPos(position, drag.origin)
+        transform.p = drag.base_translation + (position - drag.origin)
     }
 }
 
@@ -168,7 +168,7 @@ mover_overlap_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {-3, 1, 0}
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         sphere: b3.Sphere = {b3.Vec3_zero, 0.6}
-        _ = b3.CreateSphereShape(body, shape_def, sphere)
+        _ = b3.CreateSphereShape(body, shape_def, &sphere)
     }
 
     // Static capsule
@@ -177,7 +177,7 @@ mover_overlap_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {0, 1, 0}
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         capsule: b3.Capsule = {{0, 0, -0.7}, {0, 0, 0.7}, 0.4}
-        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
     }
 
     // Static box hull

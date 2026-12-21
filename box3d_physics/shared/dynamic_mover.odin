@@ -259,7 +259,7 @@ DynamicMoverCreate :: proc(m: ^DynamicMover, worldId: b3.WorldId, def: ^DynamicM
     shape_def.enablePreSolveEvents = def.enablePreSolveEvents
     shape_def.enableSensorEvents = def.enableSensorEvents
 
-    _ = b3.CreateCapsuleShape(m.moverId, shape_def, m.capsule)
+    _ = b3.CreateCapsuleShape(m.moverId, shape_def, &m.capsule)
 
     DynamicMoverCreateMoverJoint(m, m.groundId)
 }

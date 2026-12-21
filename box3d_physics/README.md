@@ -5,7 +5,7 @@
 Run from this folder (`cd box3d_physics`); the commands for checking the whole repository are in the root [README](../README.md).
 
 ```sh
-odin run box3d/tool/build_lib                        # once, from odin_utilities: clones the Box3D sources into references/box3d (git needed), builds the static library into box3d/lib (clang and llvm-ar on Windows, cc and ar elsewhere)
+odin run box3d/tool/build_lib                        # once, from odin_utilities: clones the Box3D sources into box3d/source (git needed), builds the static library into box3d/lib (clang and llvm-ar on Windows, cc and ar elsewhere)
 odin test box3d -strict-style -vet                   # bindings: struct layout against the C headers, a falling sphere
 odin test samples/stacking -strict-style -vet        # one sample package (every samples/<name> has a smoke test)
 odin run demo_raylib                                 # the samples browser on raylib

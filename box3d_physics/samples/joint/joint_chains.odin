@@ -35,7 +35,7 @@ ball_and_chain_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {(1 + 2 * f32(i)) * link_extent, 0, 0}
         child_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
-        _ = b3.CreateCapsuleShape(child_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(child_id, shape_def, &capsule)
 
         joint_def.base.bodyIdA = parent
         joint_def.base.bodyIdB = child_id
@@ -52,7 +52,7 @@ ball_and_chain_create :: proc(ctx: ^b3o.SampleContext) {
 
     child_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
-    _ = b3.CreateSphereShape(child_id, shape_def, sphere)
+    _ = b3.CreateSphereShape(child_id, shape_def, &sphere)
     joint_def.base.bodyIdA = parent
     joint_def.base.bodyIdB = child_id
     joint_def.base.localFrameB = {{-sphere_radius, 0, 0}, b3.Quat_identity}
@@ -754,7 +754,7 @@ motion_lock_joint_create :: proc(ctx: ^b3o.SampleContext) {
         _ = b3.CreateHullShape(platform_id, shape_def, &platform.base)
 
         mass_data: b3.MassData = b3.Body_GetMassData(platform_id)
-        mass_data.inertia = b3.MulSM(1 / mass_data.mass, mass_data.inertia)
+        mass_data.inertia = (1 / mass_data.mass) * mass_data.inertia
         mass_data.mass = 1
         b3.Body_SetMassData(platform_id, mass_data)
 
@@ -772,10 +772,10 @@ motion_lock_joint_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {0, 9, 6}
         s.sphere_id = b3.CreateBody(ctx.world, body_def)
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(s.sphere_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(s.sphere_id, shape_def, &sphere)
 
         mass_data = b3.Body_GetMassData(s.sphere_id)
-        mass_data.inertia = b3.MulSM(10 / mass_data.mass, mass_data.inertia)
+        mass_data.inertia = (10 / mass_data.mass) * mass_data.inertia
         mass_data.mass = 10
         b3.Body_SetMassData(s.sphere_id, mass_data)
     }

@@ -537,7 +537,7 @@ revolute_joint_render :: proc(ctx: ^b3o.SampleContext) {
     mass_data: b3.MassData = b3.Body_GetMassData(s.body_id)
     angular_velocity: b3.Vec3 = b3.Body_GetAngularVelocity(s.body_id)
     linear_velocity: b3.Vec3 = b3.Body_GetLinearVelocity(s.body_id)
-    kinetic_energy: f32 = 0.5 * b3.Dot(angular_velocity, b3.MulMV(mass_data.inertia, angular_velocity))
+    kinetic_energy: f32 = 0.5 * b3.Dot(angular_velocity, mass_data.inertia * angular_velocity)
     kinetic_energy += 0.5 * mass_data.mass * b3.Dot(linear_velocity, linear_velocity)
     center: b3.Pos = b3.Body_GetWorldCenter(s.body_id)
     gravity: b3.Vec3 = b3.World_GetGravity(ctx.world)

@@ -211,11 +211,11 @@ driving_create_wheel_shapes :: proc() {
         switch s.wheel_type {
         case WHEEL_SPHERE:
             sphere: b3.Sphere = {b3.Vec3_zero, radius}
-            s.wheel_shape_ids[i] = b3.CreateSphereShape(body_id, shape_def, sphere)
+            s.wheel_shape_ids[i] = b3.CreateSphereShape(body_id, shape_def, &sphere)
 
         case WHEEL_CAPSULE:
             capsule: b3.Capsule = {{0, -0.5 * width, 0}, {0, 0.5 * width, 0}, radius}
-            s.wheel_shape_ids[i] = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+            s.wheel_shape_ids[i] = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
 
         case WHEEL_CYLINDER:
             s.wheel_shape_ids[i] = b3.CreateHullShape(body_id, shape_def, cylinder)

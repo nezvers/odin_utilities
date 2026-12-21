@@ -139,7 +139,7 @@ hit_create :: proc(ctx: ^b3o.SampleContext) {
 
     for i in 0 ..< shape_count {
         capsule: b3.Capsule = {{offset, y, 0}, {0, y + l, -offset}, r}
-        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
 
         if (i + 1) % shapes_per_body == 0 || i == shape_count - 1 {
             b3.Body_ApplyMassFromShapes(body_id)
@@ -511,10 +511,10 @@ contact_create :: proc(ctx: ^b3o.SampleContext) {
         // Friction is what turns the drive torque into motion
         shape_def.baseMaterial.friction = 0.6
         shape_def.baseMaterial.rollingResistance = 0.1
-        shape_def.baseMaterial.customColor = b3.MakeDebugColor(.Plum, .debugMaterialMetallic)
+        shape_def.baseMaterial.customColor = b3.MakeDebugColor(.Plum, .Metallic)
 
         sphere: b3.Sphere = {b3.Vec3_zero, 1}
-        contact_core_shape_id = b3.CreateSphereShape(contact_player_id, shape_def, sphere)
+        contact_core_shape_id = b3.CreateSphereShape(contact_player_id, shape_def, &sphere)
 
         contact_torque = 30000
 
@@ -567,10 +567,10 @@ contact_spawn_debris :: proc(ctx: ^b3o.SampleContext) {
 
     if (index + 1) % 3 == 0 {
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(contact_debris_ids[index], shape_def, sphere)
+        _ = b3.CreateSphereShape(contact_debris_ids[index], shape_def, &sphere)
     } else if (index + 1) % 2 == 0 {
         capsule: b3.Capsule = {{0, -0.25, 0}, {0, 0.25, 0}, 0.25}
-        _ = b3.CreateCapsuleShape(contact_debris_ids[index], shape_def, capsule)
+        _ = b3.CreateCapsuleShape(contact_debris_ids[index], shape_def, &capsule)
     } else {
         box: b3.BoxHull = b3.MakeBoxHull(0.4, 0.6, 0.5)
         _ = b3.CreateHullShape(contact_debris_ids[index], shape_def, &box.base)
@@ -606,14 +606,14 @@ contact_attach_debris :: proc(index: int) {
         sphere: b3.Sphere = b3.Shape_GetSphere(shape_id)
         sphere.center = b3.TransformPoint(relative_transform, sphere.center)
 
-        _ = b3.CreateSphereShape(contact_player_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(contact_player_id, shape_def, &sphere)
 
     case .capsuleShape:
         capsule: b3.Capsule = b3.Shape_GetCapsule(shape_id)
         capsule.center1 = b3.TransformPoint(relative_transform, capsule.center1)
         capsule.center2 = b3.TransformPoint(relative_transform, capsule.center2)
 
-        _ = b3.CreateCapsuleShape(contact_player_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(contact_player_id, shape_def, &capsule)
 
     case .hullShape:
         // The hull is cloned and baked, so the source body can go away right after
@@ -773,7 +773,7 @@ persistent_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.enableContactEvents = true
         shape_def.baseMaterial.rollingResistance = 0.01
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
     }
 
     persistent_contact_id = b3.nullContactId
@@ -915,7 +915,7 @@ hits_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.enableSensorEvents = true
 
         capsule: b3.Capsule = {{0, 1, 0}, {0, 9, 0}, 0.1}
-        hits_dynamic_sensor_id = b3.CreateCapsuleShape(hits_dynamic_body_id, shape_def, capsule)
+        hits_dynamic_sensor_id = b3.CreateCapsuleShape(hits_dynamic_body_id, shape_def, &capsule)
 
         pivot: b3.Vec3 = body_def.position + b3.Vec3{0, 6, 0}
         joint_def: b3.PrismaticJointDef = b3.DefaultPrismaticJointDef()
@@ -970,7 +970,7 @@ hits_launch :: proc(ctx: ^b3o.SampleContext) {
     shape_def.baseMaterial.friction = 0.8
     shape_def.baseMaterial.rollingResistance = 0.01
     sphere: b3.Sphere = {{0, 0, 0}, 0.25}
-    hits_shape_id = b3.CreateSphereShape(hits_body_id, shape_def, sphere)
+    hits_shape_id = b3.CreateSphereShape(hits_body_id, shape_def, &sphere)
 }
 
 hits_controls :: proc(ctx: ^b3o.SampleContext) {
@@ -1073,7 +1073,7 @@ shatter_create :: proc(ctx: ^b3o.SampleContext) {
 
         pole_hull: ^b3.HullData = b3.CreateCylinder(8, SHATTER_POLE_RADIUS, 0, 16)
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-        shape_def.baseMaterial.customColor = b3.MakeDebugColor(.SlateGray, .debugMaterialMetallic)
+        shape_def.baseMaterial.customColor = b3.MakeDebugColor(.SlateGray, .Metallic)
         _ = b3.CreateHullShape(shatter_pole_id, shape_def, pole_hull)
         b3.DestroyHull(pole_hull)
     }

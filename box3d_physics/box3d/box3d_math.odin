@@ -1,16 +1,20 @@
 package box3d
 
+import "base:builtin"
 import "core:math"
+import "core:math/linalg"
 
-// The math types are Odin types with the layout of Box3D's own: `Vec2` and `Vec3` are `[N]f32` so they have the
-// vector operators and swizzles. Quat, Matrix3 and Transform are structs because their C layout is a struct of
-// vectors (an Odin matrix would be column major but padded).
+// The math types are Odin types with the layout of Box3D's own: `Vec2` and `Vec3` are `[N]f32` (vector operators and
+// swizzles), `Quat` is the built-in `quaternion128` (x, y, z, w in memory, like b3Quat) and `Matrix3` is the built-in
+// `matrix[3, 3]f32` (three columns of three floats, like b3Matrix3: `m[0]` is the column cx, `m * v` multiplies).
 //
 // The functions that Box3D implements in math_functions.c (ComputeCosSin, MakeQuatFromMatrix,
 // ComputeQuatBetweenUnitVectors, Steiner, the segment distances and the IsValid checks) link to the library and are
 // declared in box3d.odin. The rest of the header only functions are here. The bindings only support single precision.
 
 // https://en.wikipedia.org/wiki/Pi
+DOUBLE_PRECISION :: false
+
 PI :: math.PI
 
 EPSILON :: math.F32_EPSILON
@@ -38,11 +42,8 @@ CosSin :: struct {
 	sine:   f32,
 }
 
-// A quaternion.
-Quat :: struct {
-	v: Vec3,
-	s: f32,
-}
+// A quaternion. `q.xyz` is the vector part and `q.w` the scalar part.
+Quat :: quaternion128
 
 // A rigid transform.
 Transform :: struct {
@@ -50,16 +51,17 @@ Transform :: struct {
 	q: Quat,
 }
 
-// A world position. This is an alias in single precision, and the bindings only support single precision.
-Pos :: Vec3
+// A world position. The bindings only support single precision.
+Pos :: [3]f64 when DOUBLE_PRECISION else [3]f32
 
-// A world transform. This is an alias in single precision, and the bindings only support single precision.
-WorldTransform :: Transform
+// A world transform. As in the C library the type is the plain transform in single precision.
+WorldTransform :: Transform when !DOUBLE_PRECISION else struct {
+	p: Pos,
+	q: Quat,
+}
 
 // A 3x3 matrix, stored as three column vectors.
-Matrix3 :: struct {
-	cx, cy, cz: Vec3,
-}
+Matrix3 :: matrix[3, 3]f32
 
 // Axis aligned bounding box.
 AABB :: struct {
@@ -87,54 +89,20 @@ Vec3_one                :: Vec3{1, 1, 1}
 Vec3_axisX              :: Vec3{1, 0, 0}
 Vec3_axisY              :: Vec3{0, 1, 0}
 Vec3_axisZ              :: Vec3{0, 0, 1}
-Quat_identity           :: Quat{{0, 0, 0}, 1}
-Transform_identity      :: Transform{{0, 0, 0}, {{0, 0, 0}, 1}}
-Mat3_zero               :: Matrix3{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}
-Mat3_identity           :: Matrix3{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
+Quat_identity           :: Quat(1)
+Transform_identity      :: Transform{p = {0, 0, 0}, q = 1}
+Mat3_zero               :: Matrix3(0)
+Mat3_identity           :: Matrix3(1)
 Pos_zero                :: Pos{0, 0, 0}
-WorldTransform_identity :: WorldTransform{{0, 0, 0}, {{0, 0, 0}, 1}}
+WorldTransform_identity :: WorldTransform{p = {0, 0, 0}, q = 1}
 
-// @return the minimum of two integers.
-@(deprecated="Prefer the built-in 'min(a, b)'", require_results)
-MinInt :: proc "c" (a, b: i32) -> i32 {
-	return min(a, b)
-}
-
-// @return the maximum of two integers.
-@(deprecated="Prefer the built-in 'max(a, b)'", require_results)
-MaxInt :: proc "c" (a, b: i32) -> i32 {
-	return max(a, b)
-}
-
-// @return an integer clamped between a lower and upper bound.
-@(deprecated="Prefer the built-in 'clamp(a, lower, upper)'", require_results)
-ClampInt :: proc "c" (a, lower, upper: i32) -> i32 {
-	return clamp(a, lower, upper)
-}
-
-// @return the absolute value of a float.
-@(deprecated="Prefer the built-in 'abs(a)'", require_results)
-AbsFloat :: proc "c" (a: f32) -> f32 {
-	return abs(a)
-}
-
-// @return the minimum of two floats.
-@(deprecated="Prefer the built-in 'min(a, b)'", require_results)
-MinFloat :: proc "c" (a, b: f32) -> f32 {
-	return min(a, b)
-}
-
-// @return the maximum of two floats.
-@(deprecated="Prefer the built-in 'max(a, b)'", require_results)
-MaxFloat :: proc "c" (a, b: f32) -> f32 {
-	return max(a, b)
-}
-
-// @return a float clamped between a lower and upper bound.
-@(deprecated="Prefer the built-in 'clamp(a, lower, upper)'", require_results)
-ClampFloat :: proc "c" (a, lower, upper: f32) -> f32 {
-	return clamp(a, lower, upper)
-}
+MinInt :: builtin.min
+MaxInt :: builtin.max
+ClampInt :: builtin.clamp
+AbsFloat :: builtin.abs
+MinFloat :: builtin.min
+MaxFloat :: builtin.max
+ClampFloat :: builtin.clamp
 
 // Interpolate a scalar.
 @(require_results)
@@ -185,46 +153,10 @@ Atan2 :: proc "c" (y, x: f32) -> f32 {
 	return r
 }
 
-// @deprecated
-@(deprecated="Use ComputeCosSin", require_results)
-Sin :: proc "c" (radians: f32) -> f32 {
-	return ComputeCosSin(radians).sine
-}
-
-// @deprecated
-@(deprecated="Use ComputeCosSin", require_results)
-Cos :: proc "c" (radians: f32) -> f32 {
-	return ComputeCosSin(radians).cosine
-}
-
 // Convert any angle into the range [-pi, pi].
 @(require_results)
 UnwindAngle :: proc "c" (radians: f32) -> f32 {
 	return math.remainder(radians, 2 * PI)
-}
-
-// Vector addition.
-@(deprecated="Prefer 'a + b'", require_results)
-Add :: proc "c" (a, b: Vec3) -> Vec3 {
-	return a + b
-}
-
-// Vector subtraction.
-@(deprecated="Prefer 'a - b'", require_results)
-Sub :: proc "c" (a, b: Vec3) -> Vec3 {
-	return a - b
-}
-
-// Vector component-wise multiplication.
-@(deprecated="Prefer 'a * b'", require_results)
-Mul :: proc "c" (a, b: Vec3) -> Vec3 {
-	return a * b
-}
-
-// Vector negation.
-@(deprecated="Prefer '-a'", require_results)
-Neg :: proc "c" (a: Vec3) -> Vec3 {
-	return -a
 }
 
 // Vector dot product.
@@ -303,24 +235,6 @@ Perp :: proc "c" (a: Vec3) -> Vec3 {
 IsNormalized :: proc "c" (a: Vec3) -> bool {
 	aa := Dot(a, a)
 	return abs(1 - aa) < 100 * EPSILON
-}
-
-// a + s * b
-@(deprecated="Prefer 'a + s * b'", require_results)
-MulAdd :: proc "c" (a: Vec3, s: f32, b: Vec3) -> Vec3 {
-	return a + s * b
-}
-
-// a - s * b
-@(deprecated="Prefer 'a - s * b'", require_results)
-MulSub :: proc "c" (a: Vec3, s: f32, b: Vec3) -> Vec3 {
-	return a - s * b
-}
-
-// s * a
-@(deprecated="Prefer 's * a'", require_results)
-MulSV :: proc "c" (s: f32, a: Vec3) -> Vec3 {
-	return s * a
 }
 
 // https://en.wikipedia.org/wiki/Cross_product
@@ -404,65 +318,59 @@ SafeScale :: proc "c" (a: Vec3) -> Vec3 {
 // Does the supplied quaternion have unit length?
 @(require_results)
 IsNormalizedQuat :: proc "c" (q: Quat) -> bool {
-	qq := q.v.x * q.v.x + q.v.y * q.v.y + q.v.z * q.v.z + q.s * q.s
+	qq := q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w
 	return 1 - 20 * EPSILON < qq && qq < 1 + 20 * EPSILON
 }
 
 // Rotate a vector.
 @(require_results)
 RotateVector :: proc "c" (q: Quat, v: Vec3) -> Vec3 {
-	// v + 2 * cross(q.v, cross(q.v, v) + q.s * v)
-	t1 := Cross(q.v, v)
-	t2 := t1 + q.s * v
-	t3 := Cross(q.v, t2)
+	// v + 2 * cross(q.xyz, cross(q.xyz, v) + q.w * v)
+	t1 := Cross(q.xyz, v)
+	t2 := t1 + q.w * v
+	t3 := Cross(q.xyz, t2)
 	return v + 2 * t3
 }
 
 // Inverse rotate a vector.
 @(require_results)
 InvRotateVector :: proc "c" (q: Quat, v: Vec3) -> Vec3 {
-	// v + 2 * cross(q.v, cross(q.v, v) - q.s * v)
-	t1 := Cross(q.v, v)
-	t2 := t1 - q.s * v
-	t3 := Cross(q.v, t2)
+	// v + 2 * cross(q.xyz, cross(q.xyz, v) - q.w * v)
+	t1 := Cross(q.xyz, v)
+	t2 := t1 - q.w * v
+	t3 := Cross(q.xyz, t2)
 	return v + 2 * t3
 }
 
 // Compute dot product of two quaternions. Useful for polarity tests.
 @(require_results)
 DotQuat :: proc "c" (a, b: Quat) -> f32 {
-	return a.v.x * b.v.x + a.v.y * b.v.y + a.v.z * b.v.z + a.s * b.s
+	return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
 }
 
 // Multiply two quaternions.
 @(require_results)
 MulQuat :: proc "c" (q1, q2: Quat) -> Quat {
-	t1 := Cross(q1.v, q2.v)
-	t2 := t1 + q1.s * q2.v
-	t3 := t2 + q2.s * q1.v
-	return {t3, q1.s * q2.s - Dot(q1.v, q2.v)}
+	return q1 * q2
 }
 
 // Compute a relative quaternion.
 // inv(q1) * q2
 @(require_results)
 InvMulQuat :: proc "c" (q1, q2: Quat) -> Quat {
-	t1 := Cross(q2.v, q1.v)
-	t2 := t1 + q1.s * q2.v
-	t3 := t2 - q2.s * q1.v
-	return {t3, q1.s * q2.s + Dot(q1.v, q2.v)}
+	t1 := Cross(q2.xyz, q1.xyz)
+	t2 := t1 + q1.w * q2.xyz
+	t3 := t2 - q2.w * q1.xyz
+	return quaternion(x = t3.x, y = t3.y, z = t3.z, w = q1.w * q2.w + Dot(q1.xyz, q2.xyz))
 }
 
 // Quaternion conjugate (cheap inverse).
-@(require_results)
-Conjugate :: proc "c" (q: Quat) -> Quat {
-	return {{-q.v.x, -q.v.y, -q.v.z}, q.s}
-}
+Conjugate :: builtin.conj
 
 // Component-wise quaternion negation.
 @(require_results)
 NegateQuat :: proc "c" (q: Quat) -> Quat {
-	return {{-q.v.x, -q.v.y, -q.v.z}, -q.s}
+	return -q
 }
 
 // Normalize a quaternion.
@@ -471,7 +379,7 @@ NormalizeQuat :: proc "c" (q: Quat) -> Quat {
 	lengthSq := DotQuat(q, q)
 	if lengthSq > 1000 * math.F32_MIN {
 		s := 1 / math.sqrt(lengthSq)
-		return {{s * q.v.x, s * q.v.y, s * q.v.z}, s * q.s}
+		return Quat(s) * q
 	}
 
 	return Quat_identity
@@ -482,17 +390,17 @@ NormalizeQuat :: proc "c" (q: Quat) -> Quat {
 MakeQuatFromAxisAngle :: proc "c" (axis: Vec3, radians: f32) -> Quat {
 	assert_contextless(IsNormalized(axis))
 	cs := ComputeCosSin(0.5 * radians)
-	return {{cs.sine * axis.x, cs.sine * axis.y, cs.sine * axis.z}, cs.cosine}
+	return quaternion(x = cs.sine * axis.x, y = cs.sine * axis.y, z = cs.sine * axis.z, w = cs.cosine)
 }
 
 // Get the axis and angle from a quaternion. Assumes the quaternion is normalized.
 @(require_results)
 GetAxisAngle :: proc "c" (q: Quat) -> (radians: f32, axis: Vec3) {
-	length := math.sqrt(q.v.x * q.v.x + q.v.y * q.v.y + q.v.z * q.v.z)
-	radians = 2 * Atan2(length, q.s)
+	length := math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z)
+	radians = 2 * Atan2(length, q.w)
 	if length > 0 {
 		invLength := 1 / length
-		axis = {invLength * q.v.x, invLength * q.v.y, invLength * q.v.z}
+		axis = {invLength * q.x, invLength * q.y, invLength * q.z}
 	}
 	return
 }
@@ -500,8 +408,8 @@ GetAxisAngle :: proc "c" (q: Quat) -> (radians: f32, axis: Vec3) {
 // Get the angle for a quaternion in radians
 @(require_results)
 GetQuatAngle :: proc "c" (q: Quat) -> f32 {
-	length := math.sqrt(q.v.x * q.v.x + q.v.y * q.v.y + q.v.z * q.v.z)
-	return 2 * Atan2(length, q.s)
+	length := math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z)
+	return 2 * Atan2(length, q.w)
 }
 
 // Twist angle around the z-axis, used for twist limit and revolute angle limit
@@ -509,7 +417,7 @@ GetQuatAngle :: proc "c" (q: Quat) -> f32 {
 GetTwistAngle :: proc "c" (q: Quat) -> f32 {
 	// Account for polarity to keep the twist angle in range.
 	// This is simpler than asking the user to check polarity or unwinding.
-	twist := q.s < 0 ? Atan2(-q.v.z, -q.s) : Atan2(q.v.z, q.s)
+	twist := q.w < 0 ? Atan2(-q.z, -q.w) : Atan2(q.z, q.w)
 	twist *= 2
 	assert_contextless(-PI <= twist && twist <= PI)
 	return twist
@@ -519,8 +427,8 @@ GetTwistAngle :: proc "c" (q: Quat) -> f32 {
 @(require_results)
 GetSwingAngle :: #force_inline proc "c" (q: Quat) -> f32 {
 	// Polarity should not matter because all terms are squared.
-	x := math.sqrt(q.v.z * q.v.z + q.s * q.s)
-	y := math.sqrt(q.v.x * q.v.x + q.v.y * q.v.y)
+	x := math.sqrt(q.z * q.z + q.w * q.w)
+	y := math.sqrt(q.x * q.x + q.y * q.y)
 	swing := 2 * Atan2(y, x)
 	assert_contextless(0 <= swing && swing <= PI)
 	return swing
@@ -531,12 +439,12 @@ GetSwingAngle :: #force_inline proc "c" (q: Quat) -> f32 {
 NLerp :: proc "c" (q1, q2: Quat, alpha: f32) -> Quat {
 	q1 := q1
 	if DotQuat(q1, q2) < 0 {
-		q1 = {{-q1.v.x, -q1.v.y, -q1.v.z}, -q1.s}
+		q1 = -q1
 	}
 
 	q: Quat
-	q.v = Lerp(q1.v, q2.v, alpha)
-	q.s = (1 - alpha) * q1.s + alpha * q2.s
+	q.xyz = Lerp(q1.xyz, q2.xyz, alpha)
+	q.w = (1 - alpha) * q1.w + alpha * q2.w
 
 	return NormalizeQuat(q)
 }
@@ -612,12 +520,6 @@ RoundDownFloat :: proc "c" (x: f64) -> f32 {
 @(require_results)
 RoundUpFloat :: proc "c" (x: f64) -> f32 {
 	return f32(x)
-}
-
-// a - b, demoted to float. The primary precision boundary operation.
-@(require_results)
-SubPos :: proc "c" (a, b: Pos) -> Vec3 {
-	return a - b
 }
 
 // p + d
@@ -703,67 +605,10 @@ OffsetAABB :: proc "c" (localBox: AABB, origin: Pos) -> AABB {
 }
 
 // Compute the determinant of a 3-by-3 matrix.
-@(require_results)
-Det :: proc "c" (m: Matrix3) -> f32 {
-	return Dot(m.cx, Cross(m.cy, m.cz))
-}
-
-// Multiply a matrix times a column vector.
-@(require_results)
-MulMV :: proc "c" (m: Matrix3, a: Vec3) -> Vec3 {
-	return {
-		m.cx.x * a.x + m.cy.x * a.y + m.cz.x * a.z,
-		m.cx.y * a.x + m.cy.y * a.y + m.cz.y * a.z,
-		m.cx.z * a.x + m.cy.z * a.y + m.cz.z * a.z,
-	}
-}
-
-// Negate a matrix.
-@(require_results)
-NegateMat3 :: proc "c" (a: Matrix3) -> Matrix3 {
-	return {-a.cx, -a.cy, -a.cz}
-}
-
-// Matrix addition.
-// @return a + b
-@(require_results)
-AddMM :: proc "c" (a, b: Matrix3) -> Matrix3 {
-	return {a.cx + b.cx, a.cy + b.cy, a.cz + b.cz}
-}
-
-// Matrix subtraction.
-// @return a - b
-@(require_results)
-SubMM :: proc "c" (a, b: Matrix3) -> Matrix3 {
-	return {a.cx - b.cx, a.cy - b.cy, a.cz - b.cz}
-}
-
-// Multiply a matrix by a scalar, component-wise.
-@(require_results)
-MulSM :: proc "c" (s: f32, a: Matrix3) -> Matrix3 {
-	return {s * a.cx, s * a.cy, s * a.cz}
-}
-
-// Matrix multiplication.
-// @return a * b
-@(require_results)
-MulMM :: proc "c" (a, b: Matrix3) -> Matrix3 {
-	return {
-		cx = MulMV(a, b.cx),
-		cy = MulMV(a, b.cy),
-		cz = MulMV(a, b.cz),
-	}
-}
+Det :: linalg.determinant
 
 // Matrix transpose.
-@(require_results)
-Transpose :: proc "c" (m: Matrix3) -> Matrix3 {
-	return {
-		cx = {m.cx.x, m.cy.x, m.cz.x},
-		cy = {m.cx.y, m.cy.y, m.cz.y},
-		cz = {m.cx.z, m.cy.z, m.cz.z},
-	}
-}
+Transpose :: linalg.transpose
 
 // General matrix inverse.
 @(require_results)
@@ -772,10 +617,9 @@ InvertMatrix :: proc "c" (m: Matrix3) -> Matrix3 {
 	if abs(det) > 1000 * math.F32_MIN {
 		invDet := 1 / det
 		out: Matrix3
-		out.cx = invDet * Cross(m.cy, m.cz)
-		out.cy = invDet * Cross(m.cz, m.cx)
-		out.cz = invDet * Cross(m.cx, m.cy)
-
+		out[0] = invDet * Cross(m[1], m[2])
+		out[1] = invDet * Cross(m[2], m[0])
+		out[2] = invDet * Cross(m[0], m[1])
 		return Transpose(out)
 	}
 
@@ -789,15 +633,10 @@ Solve3 :: #force_inline proc "c" (m: Matrix3, a: Vec3) -> Vec3 {
 	det := Det(m)
 	if abs(det) > 1000 * math.F32_MIN {
 		invDet := 1 / det
-		s: Matrix3
-		s.cx = Cross(m.cy, m.cz)
-		s.cy = Cross(m.cz, m.cx)
-		s.cz = Cross(m.cx, m.cy)
-
 		return {
-			invDet * Dot(s.cx, a),
-			invDet * Dot(s.cy, a),
-			invDet * Dot(s.cz, a),
+			invDet * Dot(Cross(m[1], m[2]), a),
+			invDet * Dot(Cross(m[2], m[0]), a),
+			invDet * Dot(Cross(m[0], m[1]), a),
 		}
 	}
 
@@ -811,9 +650,9 @@ InvertT :: proc "c" (m: Matrix3) -> Matrix3 {
 	if abs(det) > 1000 * math.F32_MIN {
 		invDet := 1 / det
 		out: Matrix3
-		out.cx = invDet * Cross(m.cy, m.cz)
-		out.cy = invDet * Cross(m.cz, m.cx)
-		out.cz = invDet * Cross(m.cx, m.cy)
+		out[0] = invDet * Cross(m[1], m[2])
+		out[1] = invDet * Cross(m[2], m[0])
+		out[2] = invDet * Cross(m[0], m[1])
 		return out
 	}
 
@@ -822,29 +661,31 @@ InvertT :: proc "c" (m: Matrix3) -> Matrix3 {
 
 // Get the component-wise absolute value of a matrix.
 @(require_results)
-AbsMatrix3 :: proc "c" (m: Matrix3) -> Matrix3 {
-	return {Abs(m.cx), Abs(m.cy), Abs(m.cz)}
+AbsMatrix3 :: proc "c" (m: Matrix3) -> (out: Matrix3) {
+	out[0] = Abs(m[0])
+	out[1] = Abs(m[1])
+	out[2] = Abs(m[2])
+	return
 }
 
 // Make a matrix from a quaternion. This is useful if you need to
 // rotate many vectors.
 @(require_results)
-MakeMatrixFromQuat :: #force_inline proc "c" (q: Quat) -> Matrix3 {
-	xx := q.v.x * q.v.x
-	yy := q.v.y * q.v.y
-	zz := q.v.z * q.v.z
-	xy := q.v.x * q.v.y
-	xz := q.v.x * q.v.z
-	xw := q.v.x * q.s
-	yz := q.v.y * q.v.z
-	yw := q.v.y * q.s
-	zw := q.v.z * q.s
+MakeMatrixFromQuat :: #force_inline proc "c" (q: Quat) -> (out: Matrix3) {
+	xx := q.x * q.x
+	yy := q.y * q.y
+	zz := q.z * q.z
+	xy := q.x * q.y
+	xz := q.x * q.z
+	xw := q.x * q.w
+	yz := q.y * q.z
+	yw := q.y * q.w
+	zw := q.z * q.w
 
-	return {
-		{1 - 2 * (yy + zz), 2 * (xy + zw), 2 * (xz - yw)},
-		{2 * (xy - zw), 1 - 2 * (xx + zz), 2 * (yz + xw)},
-		{2 * (xz + yw), 2 * (yz - xw), 1 - 2 * (xx + yy)},
-	}
+	out[0] = {1 - 2 * (yy + zz), 2 * (xy + zw), 2 * (xz - yw)}
+	out[1] = {2 * (xy - zw), 1 - 2 * (xx + zz), 2 * (yz + xw)}
+	out[2] = {2 * (xz + yw), 2 * (yz - xw), 1 - 2 * (xx + yy)}
+	return
 }
 
 // Get the AABB of a point cloud.
@@ -943,7 +784,7 @@ AABB_Overlaps :: proc "c" (a, b: AABB) -> bool {
 AABB_Transform :: #force_inline proc "c" (transform: Transform, a: AABB) -> AABB {
 	center := TransformPoint(transform, AABB_Center(a))
 	m := MakeMatrixFromQuat(transform.q)
-	extent := MulMV(AbsMatrix3(m), AABB_Extents(a))
+	extent := AbsMatrix3(m) * AABB_Extents(a)
 	return {center - extent, center + extent}
 }
 

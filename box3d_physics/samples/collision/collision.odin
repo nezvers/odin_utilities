@@ -194,13 +194,13 @@ ray_curtain_create :: proc(ctx: ^b3o.SampleContext) {
     body_def.angularVelocity = {0.8, 0.4, 0.8}
     sphere_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
     sphere: b3.Sphere = {b3.Vec3_zero, 0.9}
-    _ = b3.CreateSphereShape(sphere_body, shape_def, sphere)
+    _ = b3.CreateSphereShape(sphere_body, shape_def, &sphere)
 
     body_def.position = {-2, 3, 0}
     body_def.angularVelocity = {0.8, 0.4, 0.8}
     capsule_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
     capsule: b3.Capsule = {{-0.5, 0, 0}, {0.5, 0, 0}, 0.8}
-    _ = b3.CreateCapsuleShape(capsule_body, shape_def, capsule)
+    _ = b3.CreateCapsuleShape(capsule_body, shape_def, &capsule)
 
     body_def.position = {2, 3, 0}
     body_def.angularVelocity = {0.8, 0.4, 0.8}
@@ -230,7 +230,7 @@ ray_curtain_render :: proc(ctx: ^b3o.SampleContext) {
     for x <= 8 {
         ray_origin: b3.Pos = {x, 8, rc_state.offset}
         ray_end: b3.Pos = {x, 0, rc_state.offset}
-        ray_translation: b3.Vec3 = b3.SubPos(ray_end, ray_origin)
+        ray_translation: b3.Vec3 = ray_end - ray_origin
 
         result: b3.RayResult = b3.World_CastRayClosest(ctx.world, ray_origin, ray_translation, b3.DefaultQueryFilter())
         if result.hit {
@@ -368,10 +368,10 @@ cast_world_create_shapes :: proc(ctx: ^b3o.SampleContext, shape_type: b3.ShapeTy
         #partial switch shape_type {
         case .sphereShape:
             shape_def.baseMaterial.userMaterialId = 11
-            _ = b3.CreateSphereShape(body_id, shape_def, cw.sphere)
+            _ = b3.CreateSphereShape(body_id, shape_def, &cw.sphere)
         case .capsuleShape:
             shape_def.baseMaterial.userMaterialId = 22
-            _ = b3.CreateCapsuleShape(body_id, shape_def, cw.capsule)
+            _ = b3.CreateCapsuleShape(body_id, shape_def, &cw.capsule)
         case .hullShape:
             shape_def.baseMaterial.userMaterialId = 33
             _ = b3.CreateHullShape(body_id, shape_def, &cw.box.base)
@@ -618,7 +618,7 @@ mesh_scale_controls :: proc(ctx: ^b3o.SampleContext) {
         b3.Shape_SetMesh(ms.mesh_shape_id, ms.mesh, ms.scale)
     }
 
-    delta: b3.Vec3 = b3.SubPos(ms.start, b3.Pos_zero)
+    delta: b3.Vec3 = ms.start - b3.Pos_zero
     b3o.UiSlider(ctx.ui, "Start Y", &delta.y, -2, 2)
     b3o.UiSlider(ctx.ui, "Start Z", &delta.z, -2, 2)
     ms.start = b3.OffsetPos(b3.Pos_zero, delta)
@@ -696,13 +696,13 @@ shape_cast_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.rotation = b3.MakeQuatFromAxisAngle(b3.Vec3_axisX, 0.5 * b3.PI)
         sphere_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         sphere: b3.Sphere = {b3.Vec3_zero, 0.9}
-        _ = b3.CreateSphereShape(sphere_body, shape_def, sphere)
+        _ = b3.CreateSphereShape(sphere_body, shape_def, &sphere)
 
         body_def.position = {-2, 3 + 2 * fi, 0}
         body_def.rotation = b3.MakeQuatFromAxisAngle(b3.Vec3_axisZ, 0.25 * b3.PI)
         capsule_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         capsule: b3.Capsule = {{-0.5, 0, 0}, {0.5, 0, 0}, 0.7}
-        _ = b3.CreateCapsuleShape(capsule_body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(capsule_body, shape_def, &capsule)
 
         body_def.position = {2, 3 + 2 * fi, 0}
         body_def.rotation = b3.MakeQuatFromAxisAngle(b3.Vec3_axisZ, 0.25 * b3.PI)
@@ -901,14 +901,14 @@ overlap_world_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.rotation = b3.MakeQuatFromAxisAngle(b3.Vec3_axisX, 0.5 * b3.PI)
         sphere_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         sphere: b3.Sphere = {b3.Vec3_zero, 0.8}
-        _ = b3.CreateSphereShape(sphere_body, shape_def, sphere)
+        _ = b3.CreateSphereShape(sphere_body, shape_def, &sphere)
 
         body_def.type = type
         body_def.position = {-3, 3 + 2 * fi, 0}
         body_def.rotation = b3.MakeQuatFromAxisAngle(b3.Vec3_axisZ, 0.25 * b3.PI)
         capsule_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         capsule: b3.Capsule = {{-0.5, 0, 0}, {0.5, 0, 0}, 0.5}
-        _ = b3.CreateCapsuleShape(capsule_body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(capsule_body, shape_def, &capsule)
 
         body_def.type = type
         body_def.position = {0, 3 + 2 * fi, 0}
@@ -1080,7 +1080,7 @@ long_ray_cast_create :: proc(ctx: ^b3o.SampleContext) {
     {
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         sphere: b3.Sphere = {b3.Vec3_zero, 1}
-        _ = b3.CreateSphereShape(body, shape_def, sphere)
+        _ = b3.CreateSphereShape(body, shape_def, &sphere)
     }
 
     // Capsule along the x-axis
@@ -1088,7 +1088,7 @@ long_ray_cast_create :: proc(ctx: ^b3o.SampleContext) {
     {
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         capsule: b3.Capsule = {{-1, 0, 0}, {1, 0, 0}, 0.7}
-        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
     }
 
     // Hull

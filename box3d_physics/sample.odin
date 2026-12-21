@@ -309,7 +309,7 @@ MeasureEnergy :: proc(world: b3.WorldId, bodies: []b3.BodyId) -> MechanicalEnerg
         // the inertia tensor is in the body frame: bring the angular velocity back to it
         w: Vec3 = b3.InvRotateVector(b3.Body_GetRotation(body), b3.Body_GetAngularVelocity(body))
         energy.linear += 0.5 * mass_data.mass * b3.Dot(v, v)
-        energy.angular += 0.5 * b3.Dot(w, b3.MulMV(mass_data.inertia, w))
+        energy.angular += 0.5 * b3.Dot(w, mass_data.inertia * w)
         energy.potential -= mass_data.mass * b3.Dot(gravity, b3.Body_GetWorldCenter(body))
     }
     return energy
@@ -619,7 +619,7 @@ mouseDownDefault :: proc(host: ^SampleHost, button: MouseButton) {
             body_def.linearVelocity = direction * (20 * ctx.launch_speed_scale)
             body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
             shape_def.density *= 4
-            _ = b3.CreateSphereShape(body, shape_def, b3.Sphere{radius = 0.25})
+            _ = b3.CreateSphereShape(body, shape_def, &b3.Sphere{radius = 0.25})
         }
         return
     }
@@ -657,7 +657,7 @@ mouseDownDefault :: proc(host: ^SampleHost, button: MouseButton) {
     joint_def.maxSpringForce = ctx.mouse_force_scale * mg
     if mass_data.mass > 0 {
         // this acts like angular friction
-        trace: f32 = mass_data.inertia.cx.x + mass_data.inertia.cy.y + mass_data.inertia.cz.z
+        trace: f32 = mass_data.inertia[0, 0] + mass_data.inertia[1, 1] + mass_data.inertia[2, 2]
         lever: f32 = math.sqrt(trace / (3 * mass_data.mass))
         joint_def.maxVelocityTorque = 0.5 * lever * mg
     }

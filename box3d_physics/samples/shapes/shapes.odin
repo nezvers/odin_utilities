@@ -86,7 +86,7 @@ rolling_resistance_create :: proc(ctx: ^b3o.SampleContext) {
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def.baseMaterial.rollingResistance = 0.05 * f32(index)
-        _ = b3.CreateSphereShape(body, shape_def, sphere)
+        _ = b3.CreateSphereShape(body, shape_def, &sphere)
     }
 
     capsule: b3.Capsule = {{-1, 0, 0}, {1, 0, 0}, 0.5}
@@ -96,7 +96,7 @@ rolling_resistance_create :: proc(ctx: ^b3o.SampleContext) {
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def.baseMaterial.rollingResistance = 0.05 * f32(index)
-        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
     }
 }
 
@@ -124,7 +124,7 @@ high_resistance_create :: proc(ctx: ^b3o.SampleContext) {
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def.baseMaterial.rollingResistance = 0.2 * f32(index)
-        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
     }
 }
 
@@ -221,7 +221,7 @@ static_invoke_create :: proc(ctx: ^b3o.SampleContext) {
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     shape_def.baseMaterial.rollingResistance = 0.2
     sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-    _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+    _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
 
     static_invoke_mode = 0
     static_invoke_body = {}
@@ -240,7 +240,7 @@ static_invoke_make_static :: proc(ctx: ^b3o.SampleContext) {
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     shape_def.invokeContactCreation = static_invoke_mode == 1
 
-    _ = b3.CreateSphereShape(static_invoke_body, shape_def, sphere)
+    _ = b3.CreateSphereShape(static_invoke_body, shape_def, &sphere)
 }
 
 static_invoke_controls :: proc(ctx: ^b3o.SampleContext) {
@@ -526,9 +526,9 @@ wind_scene :: proc(ctx: ^b3o.SampleContext) {
 
         switch wind_shape_type {
         case .sphere:
-            _ = b3.CreateSphereShape(wind_body_ids[i], shape_def, sphere)
+            _ = b3.CreateSphereShape(wind_body_ids[i], shape_def, &sphere)
         case .capsule:
-            _ = b3.CreateCapsuleShape(wind_body_ids[i], shape_def, capsule)
+            _ = b3.CreateCapsuleShape(wind_body_ids[i], shape_def, &capsule)
         case .box:
             _ = b3.CreateHullShape(wind_body_ids[i], shape_def, &box.base)
         }
@@ -674,7 +674,7 @@ wind_flap_create :: proc(ctx: ^b3o.SampleContext) {
     torso_body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
     shape_def.density = 10
-    wind_flap_torso_shape = b3.CreateCapsuleShape(torso_body_id, shape_def, capsule)
+    wind_flap_torso_shape = b3.CreateCapsuleShape(torso_body_id, shape_def, &capsule)
 
     joint_def: b3.RevoluteJointDef = b3.DefaultRevoluteJointDef()
     joint_def.base.drawScale = 0.1
@@ -832,10 +832,10 @@ buoyancy_drop :: proc(ctx: ^b3o.SampleContext) {
         switch type {
         case 0:
             sphere: b3.Sphere = {{0, 0, 0}, scale}
-            _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+            _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
         case 1:
             capsule: b3.Capsule = {{-scale, 0, 0}, {scale, 0, 0}, 0.5 * scale}
-            _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+            _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
         case 2:
             box: b3.BoxHull = b3.MakeBoxHull(2 * scale, 0.5 * scale, scale)
             _ = b3.CreateHullShape(body_id, shape_def, &box.base)
@@ -936,10 +936,10 @@ single_buoyancy_make_body :: proc(ctx: ^b3o.SampleContext) {
     switch single_shape_type {
     case .sphere:
         sphere: b3.Sphere = {{0, 0, 0}, 0.5}
-        _ = b3.CreateSphereShape(single_body, shape_def, sphere)
+        _ = b3.CreateSphereShape(single_body, shape_def, &sphere)
     case .capsule:
         capsule: b3.Capsule = {{-0.5, 0, 0}, {0.5, 0, 0}, 0.3}
-        _ = b3.CreateCapsuleShape(single_body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(single_body, shape_def, &capsule)
     case .box:
         box: b3.BoxHull = b3.MakeBoxHull(0.8, 0.3, 0.5)
         _ = b3.CreateHullShape(single_body, shape_def, &box.base)

@@ -194,9 +194,9 @@ CreateWavePile :: proc(worldId: b3.WorldId) -> WavePileData {
 
                 switch index % 4 {
                 case 0:
-                    _ = b3.CreateSphereShape(bodyId, shapeDef, sphere)
+                    _ = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
                 case 1:
-                    _ = b3.CreateCapsuleShape(bodyId, shapeDef, capsule)
+                    _ = b3.CreateCapsuleShape(bodyId, shapeDef, &capsule)
                 case 2:
                     _ = b3.CreateHullShape(bodyId, shapeDef, &box.base)
                 case:
@@ -366,10 +366,10 @@ querySpawnOnce :: proc(worldId: b3.WorldId, data: ^QuerySpawnData) {
     switch (data.spawnCount + overlap.count) % 3 {
     case 0:
         sphere: b3.Sphere = {b3.Vec3_zero, size}
-        _ = b3.CreateSphereShape(bodyId, shapeDef, sphere)
+        _ = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
     case 1:
         capsule: b3.Capsule = {{0, -size, 0}, {0, size, 0}, 0.7 * size}
-        _ = b3.CreateCapsuleShape(bodyId, shapeDef, capsule)
+        _ = b3.CreateCapsuleShape(bodyId, shapeDef, &capsule)
     case:
         box: b3.BoxHull = b3.MakeBoxHull(size, 0.7 * size, 0.5 * size)
         _ = b3.CreateHullShape(bodyId, shapeDef, &box.base)

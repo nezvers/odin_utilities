@@ -119,7 +119,7 @@ capsule_mesh_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.baseMaterial.customColor = u32(b3.HexColor.Magenta)
 
         capsule: b3.Capsule = {{0, -0.5, 0}, {0, 0.5, 0}, 0.3}
-        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
     }
 }
 

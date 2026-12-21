@@ -72,7 +72,7 @@ simple_create :: proc(ctx: ^b3o.SampleContext) {
         ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-        _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
+        _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
     }
 
     b3.World_SetContactRecycleDistance(ctx.world, 0)
@@ -85,7 +85,7 @@ simple_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         sphere: b3.Sphere = {b3.Vec3_zero, 0.25}
-        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
     }
 
     ctx.launch_speed_scale = 1
@@ -128,7 +128,7 @@ spheres_create :: proc(ctx: ^b3o.SampleContext) {
     ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-    _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
+    _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -175,7 +175,7 @@ hulls_create :: proc(ctx: ^b3o.SampleContext) {
     ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-    _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
+    _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -232,7 +232,7 @@ tile_floor_create :: proc(ctx: ^b3o.SampleContext) {
         ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-        _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
+        _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
     }
 
     {
@@ -243,7 +243,7 @@ tile_floor_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         sphere: b3.Sphere = {b3.Vec3_zero, 0.25}
-        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
     }
 }
 
@@ -313,7 +313,7 @@ mesh_tile_create :: proc(ctx: ^b3o.SampleContext) {
         ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-        _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
+        _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
     }
 }
 
@@ -562,7 +562,7 @@ village_create :: proc(ctx: ^b3o.SampleContext) {
         ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-        _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
+        _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
 
         shared.DestroyMeshData(building_mesh)
     }

@@ -169,7 +169,7 @@ geometric_mover_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.userData = &gm_enemy_shape
         shape_def.baseMaterial.customColor = u32(b3.HexColor.MediumVioletRed)
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
     }
 
     {
@@ -187,7 +187,7 @@ geometric_mover_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.userData = &gm_friendly_shape
         shape_def.baseMaterial.customColor = u32(b3.HexColor.LimeGreen)
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
     }
 
     {
@@ -198,7 +198,7 @@ geometric_mover_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(body, shape_def, sphere)
+        _ = b3.CreateSphereShape(body, shape_def, &sphere)
     }
 
     // Falls through the mover start position on a loop to feed the mover time of impact.
@@ -337,7 +337,7 @@ create_falling_tree :: proc(ctx: ^b3o.SampleContext) {
 
     center: b3.Pos = b3.Body_GetWorldCenter(gm_tree_id)
     b3.Body_SetAngularVelocity(gm_tree_id, gm_tree_spin)
-    b3.Body_SetLinearVelocity(gm_tree_id, b3.Cross(gm_tree_spin, b3.SubPos(center, gm_tree_spawn)))
+    b3.Body_SetLinearVelocity(gm_tree_id, b3.Cross(gm_tree_spin, center - gm_tree_spawn))
 }
 
 // Spin about the base so the trunk sweeps down through anything standing in the fall line.
@@ -391,7 +391,7 @@ settled_for_one_second :: proc(ctx: ^b3o.SampleContext, body_id: b3.BodyId, time
 @(private = "file")
 update_falling_tree :: proc(ctx: ^b3o.SampleContext, mover_start: b3.Pos, tree_start: b3.WorldTransform) {
     tree_end: b3.WorldTransform = b3.Body_GetTransform(gm_tree_id)
-    mover_translation: b3.Vec3 = b3.SubPos(gm_mover.position, mover_start)
+    mover_translation: b3.Vec3 = gm_mover.position - mover_start
 
     toi: b3.BodyTOIResult = b3.Body_TimeOfImpactMover(gm_tree_id, mover_start, gm_mover.capsule, mover_translation,
         b3.DefaultQueryFilter(), tree_start, tree_end)
@@ -410,13 +410,13 @@ update_falling_tree :: proc(ctx: ^b3o.SampleContext, mover_start: b3.Pos, tree_s
 @(private = "file")
 update_falling_box :: proc(ctx: ^b3o.SampleContext, mover_start: b3.Pos, box_start: b3.WorldTransform) {
     box_end: b3.WorldTransform = b3.Body_GetTransform(gm_falling_box_id)
-    mover_translation: b3.Vec3 = b3.SubPos(gm_mover.position, mover_start)
+    mover_translation: b3.Vec3 = gm_mover.position - mover_start
 
     toi: b3.BodyTOIResult = b3.Body_TimeOfImpactMover(gm_falling_box_id, mover_start, gm_mover.capsule,
         mover_translation, b3.DefaultQueryFilter(), box_start, box_end)
 
     if toi.fraction < 1 {
-        gm_impact_transform.p = box_start.p + toi.fraction * b3.SubPos(box_end.p, box_start.p)
+        gm_impact_transform.p = box_start.p + toi.fraction * (box_end.p - box_start.p)
         gm_impact_transform.q = b3.NLerp(box_start.q, box_end.q, toi.fraction)
         gm_box_impact = make_impact(gm_falling_box_id, toi)
     }
