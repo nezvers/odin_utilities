@@ -41,6 +41,7 @@ Target :: struct {
 
 BACKGROUND :: [4]u8{28, 31, 36, 255}
 WIRE_COLOR :: [4]u8{20, 24, 30, 255}
+DEFAULT_COLOR :: [4]u8{190, 198, 210, 255}
 
 // A camera that sees the whole box of a mesh
 CameraFrame :: proc(camera: ^Camera, lo: Vec3, hi: Vec3) {
@@ -124,6 +125,17 @@ Projected :: struct {
 
 // Draws the triangles; `scratch` holds the screen position of every vertex (len(vertices) entries)
 Render :: proc(target: ^Target, camera: Camera, style: Style, vertices: []mo.Vertex, indices: []u32, scratch: []Projected) {
+    RenderParts(target, camera, style, vertices, indices, nil, scratch)
+}
+
+// The base color of a part for the shaded view (its linear factor as sRGB, a gamma of 2.2 is close enough for a preview)
+partColor :: proc(part: mo.Part) -> [4]u8 {
+    channel :: proc(value: f32) -> u8 { return u8(math.pow(clamp(value, 0, 1), 1.0 / 2.2) * 255) }
+    return {channel(part.color.r), channel(part.color.g), channel(part.color.b), 255}
+}
+
+// Render with the base color of the part that a triangle belongs to (`parts` empty: one color for all). Triangles outside of every part get the default color.
+RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, scratch: []Projected) {
     assert(len(scratch) >= len(vertices))
     Clear(target)
     if len(vertices) == 0 { return }
@@ -142,16 +154,22 @@ Render :: proc(target: ^Target, camera: Camera, style: Style, vertices: []mo.Ver
     }
     // the light comes from above the camera on the left, so a surface that faces the camera is still shaded
     light: Vec3 = normalize(basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35)
+    part: int
+    base: [4]u8 = DEFAULT_COLOR
     for t := 0; t + 2 < len(indices); t += 3 {
+        // the parts are in index order, so the part of a triangle only moves forward
+        base = DEFAULT_COLOR
+        for part < len(parts) && t >= parts[part].index_offset + parts[part].index_count { part += 1 }
+        if part < len(parts) && t >= parts[part].index_offset { base = partColor(parts[part]) }
         ia, ib, ic := indices[t], indices[t + 1], indices[t + 2]
         a, b, c := scratch[ia], scratch[ib], scratch[ic]
         if !(a.visible && b.visible && c.visible) { continue }
-        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3))
+        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), base)
     }
 }
 
 @(private)
-triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: mo.Vertex, a, b, c: Projected, id: u32) {
+triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: mo.Vertex, a, b, c: Projected, id: u32, shaded_base: [4]u8) {
     area: f32 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     if abs(area) < 1e-6 { return }
     min_x: int = max(int(math.floor(min(a.x, b.x, c.x))), 0)
@@ -169,7 +187,7 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
         h: u32 = id * 2654435761
         base = {u8(70 + (h >> 8) % 160), u8(70 + (h >> 16) % 160), u8(70 + (h >> 24) % 160), 255}
     case:
-        base = {190, 198, 210, 255}
+        base = shaded_base
     }
     flat_light: f32 = 0.22 + 0.78 * max(dot(face, light), 0)
     inv_area: f32 = 1 / area

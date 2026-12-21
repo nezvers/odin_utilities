@@ -30,6 +30,7 @@ demo_viewer: kit.Demo = {
 // The biggest mesh that can be opened; a bigger one is refused with a message
 MAX_VERTICES :: 400_000
 MAX_INDICES :: 1_500_000
+MAX_PARTS :: 256                         // materials (glTF primitives) of a model; more are merged into the last one
 FILE_CAPACITY :: 48 * 1024 * 1024
 VIEW_WIDTH :: 450
 BIG_WIDTH :: 2 * VIEW_WIDTH + 10         // one view as wide as both
@@ -66,6 +67,10 @@ State :: struct {
     source_vertices: []mo.Vertex,           // the model as it was loaded
     source_indices: []u32,
     source_count: int,
+    source_parts: [MAX_PARTS]mo.Part,       // the materials of the model (none for an OBJ file)
+    source_part_count: int,
+    out_parts: [MAX_PARTS]mo.Part,
+    out_part_count: int,
     source_index_count: int,
     out_vertices: []mo.Vertex,              // what the chain made of it
     out_indices: []u32,
@@ -201,8 +206,8 @@ say :: proc(format: string, args: ..any) {
 }
 
 // Takes a mesh as the model that is looked at (copied into the fixed buffers); false when it does not fit
-setModel :: proc(name: string, vertices: []mo.Vertex, indices: []u32) -> bool {
-    if len(vertices) > MAX_VERTICES || len(indices) > MAX_INDICES {
+setModel :: proc(name: string, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part = nil) -> bool {
+    if len(vertices) > MAX_VERTICES || len(indices) > MAX_INDICES || len(parts) > MAX_PARTS {
         say("%s is too big: %d vertices and %d triangles (the limits are %d and %d)", name, len(vertices), len(indices) / 3, MAX_VERTICES, MAX_INDICES / 3)
         return false
     }
@@ -210,6 +215,8 @@ setModel :: proc(name: string, vertices: []mo.Vertex, indices: []u32) -> bool {
     copy(state.source_indices, indices)
     state.source_count = len(vertices)
     state.source_index_count = len(indices)
+    copy(state.source_parts[:], parts)
+    state.source_part_count = len(parts)
     state.model_name_length = copy(state.model_name[:], name)
     state.notice_length = 0
     lo, hi := mo.MeshBounds(vertices)
@@ -227,13 +234,13 @@ loadModel :: proc(path: string, bytes: []u8) {
         say("%s: not a model this program reads (obj, gltf, glb)", name)
         return
     }
-    vertices, indices, ok := mio.MeshLoad(bytes, format, context.allocator)
-    defer { delete(vertices); delete(indices); free_all(context.temp_allocator) }
+    vertices, indices, parts, ok := mio.MeshLoadParts(bytes, format, context.allocator)
+    defer { delete(vertices); delete(indices); delete(parts); free_all(context.temp_allocator) }
     if !ok {
         say("%s could not be read as a model (a .gltf must hold its buffers inside)", name)
         return
     }
-    setModel(name, vertices, indices)
+    setModel(name, vertices, indices, parts)
 }
 
 // A file dropped on the window
@@ -256,7 +263,14 @@ optimize :: proc() {
     if state.regularize { settings.simplify_options += {.Regularize} }
     if state.permissive { settings.simplify_options += {.Permissive} }
     start: time.Tick = time.tick_now()
-    ok: bool = mo.MeshOptimize(state.source_vertices[:state.source_count], state.source_indices[:state.source_index_count], settings, state.out_vertices, state.out_indices, &state.result, context.temp_allocator)
+    ok: bool
+    if state.source_part_count > 0 {
+        ok = mo.MeshOptimizeParts(state.source_vertices[:state.source_count], state.source_indices[:state.source_index_count], state.source_parts[:state.source_part_count], settings, state.out_vertices, state.out_indices, state.out_parts[:], &state.result, context.temp_allocator)
+        state.out_part_count = state.source_part_count if ok else 0
+    } else {
+        ok = mo.MeshOptimize(state.source_vertices[:state.source_count], state.source_indices[:state.source_index_count], settings, state.out_vertices, state.out_indices, &state.result, context.temp_allocator)
+        state.out_part_count = 0
+    }
     state.optimize_milliseconds = time.duration_milliseconds(time.tick_since(start))
     state.compression[0] = mo.MeshCompress(state.source_vertices[:state.source_count], state.source_indices[:state.source_index_count], context.temp_allocator)
     state.compression[1] = mo.MeshCompress(state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], context.temp_allocator)
@@ -440,11 +454,13 @@ refreshViews :: proc(ctx: ^kit.Context) {
         state.view_dirty[i] = false
         vertices: []mo.Vertex = state.source_vertices[:state.source_count]
         indices: []u32 = state.source_indices[:state.source_index_count]
+        parts: []mo.Part = state.source_parts[:state.source_part_count]
         if i == 1 {
             vertices = state.out_vertices[:state.result.vertex_count]
             indices = state.out_indices[:state.result.index_count]
+            parts = state.out_parts[:state.out_part_count]
         }
-        pv.Render(&state.targets[i], state.camera, state.style_view, vertices, indices, state.projected)
+        pv.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected)
         kit.TextureUnload(ctx, state.textures[i])
         state.textures[i] = kit.TextureFromPixels(ctx, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4])
     }
@@ -467,7 +483,7 @@ save :: proc(glb: bool) {
     stem: string = name
     if extension := fb.PathExtension(name); len(extension) > 0 { stem = name[:len(name) - len(extension) - 1] }
     if glb {
-        state.save_bytes = mio.MeshSaveGlb(vertices, indices, context.allocator)
+        state.save_bytes = mio.MeshSaveGlbParts(vertices, indices, state.out_parts[:state.out_part_count], context.allocator)
         fb.FileBrowserSave(&state.browser, state.save_bytes, fmt.tprintf("%s_optimized.glb", stem), SAVE_GLB_FILTERS[:])
     } else {
         state.save_bytes = mio.MeshSaveObj(vertices, indices, context.allocator)

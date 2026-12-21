@@ -45,3 +45,28 @@ CameraTest :: proc(t: ^testing.T) {
     CameraOrbit(&camera, 0, 10)
     testing.expect(t, camera.pitch <= 1.5)
 }
+
+@(test)
+RenderPartsTest :: proc(t: ^testing.T) {
+    // two triangles side by side, one red and one blue
+    vertices: [6]mo.Vertex = {
+        {position = {-2, -1, 0}, normal = {0, 0, 1}}, {position = {-0.2, -1, 0}, normal = {0, 0, 1}}, {position = {-0.2, 1, 0}, normal = {0, 0, 1}},
+        {position = {0.2, -1, 0}, normal = {0, 0, 1}}, {position = {2, -1, 0}, normal = {0, 0, 1}}, {position = {2, 1, 0}, normal = {0, 0, 1}},
+    }
+    indices: [6]u32 = {0, 1, 2, 3, 4, 5}
+    parts: [2]mo.Part = {{index_offset = 0, index_count = 3, color = {1, 0, 0, 1}}, {index_offset = 3, index_count = 3, color = {0, 0, 1, 1}}}
+    pixels: [64 * 64 * 4]u8
+    depth: [64 * 64]f32
+    target: Target = {width = 64, height = 64, pixels = pixels[:], depth = depth[:]}
+    camera: Camera = CAMERA_DEFAULT
+    camera.yaw, camera.pitch = 0, 0
+    lo, hi := mo.MeshBounds(vertices[:])
+    CameraFrame(&camera, lo, hi)
+    scratch: [6]Projected
+    RenderParts(&target, camera, {smooth = true}, vertices[:], indices[:], parts[:], scratch[:])
+    // a pixel inside each triangle: the left one is red, the right one blue
+    left: int = (44 * 64 + 12) * 4
+    right: int = (44 * 64 + 52) * 4
+    testing.expect(t, pixels[left] > pixels[left + 2], "the first part is red")
+    testing.expect(t, pixels[right + 2] > pixels[right], "the second part is blue")
+}

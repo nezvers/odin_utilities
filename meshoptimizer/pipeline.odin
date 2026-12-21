@@ -244,3 +244,62 @@ MeshMeshlets :: proc(vertices: []Vertex, indices: []u32, allocator: runtime.Allo
     if count > 0 { result.average_fill = f32(result.triangles) / f32(count) / MESHLET_MAX_TRIANGLES }
     return
 }
+
+// A range of the index buffer that is drawn with one material: a mesh made of several parts keeps its colors through the chain
+Part :: struct {
+    index_offset: int,
+    index_count:  int,
+    color:        [4]f32,     // the base color factor (linear), what a viewer paints the part with
+}
+
+// MeshOptimize for a mesh of parts: every part is optimized on its own (the vertex cache and overdraw passes reorder triangles, which would mix the parts), its vertices
+// are compacted to what it uses, and the results are written one after the other. A vertex that two parts share is written once for each. `out_vertices` therefore may need
+// more room than `vertices`: false when it is too small. `out_parts` needs as many entries as `parts`. In `result`, `error` is the biggest of the parts and the statistics
+// are those of the whole mesh.
+MeshOptimizeParts :: proc(vertices: []Vertex, indices: []u32, parts: []Part, settings: Settings, out_vertices: []Vertex, out_indices: []u32, out_parts: []Part, result: ^Result, allocator: runtime.Allocator = context.temp_allocator) -> bool {
+    assert(result != nil)
+    result^ = {}
+    if len(out_parts) < len(parts) || len(out_indices) < len(indices) || len(indices) % 3 != 0 { return false }
+    for index in indices {
+        if int(index) >= len(vertices) { return false }
+    }
+    result.before = MeshAnalyze(vertices, indices)
+
+    local, _ := make([]i32, len(vertices), allocator)
+    sub_vertices, _ := make([]Vertex, len(vertices), allocator)
+    sub_indices, _ := make([]u32, len(indices), allocator)
+    part_vertices, _ := make([]Vertex, len(vertices), allocator)
+    part_indices, _ := make([]u32, len(indices), allocator)
+    defer { delete(local, allocator); delete(sub_vertices, allocator); delete(sub_indices, allocator); delete(part_vertices, allocator); delete(part_indices, allocator) }
+
+    vertex_at, index_at: int
+    for part, p in parts {
+        if part.index_offset < 0 || part.index_count < 0 || part.index_offset + part.index_count > len(indices) || part.index_count % 3 != 0 { return false }
+        out_parts[p] = {index_offset = index_at, index_count = 0, color = part.color}
+        if part.index_count == 0 { continue }
+        for i in 0 ..< len(local) { local[i] = -1 }
+        used: int
+        for k in 0 ..< part.index_count {
+            source: u32 = indices[part.index_offset + k]
+            if local[source] < 0 {
+                local[source] = i32(used)
+                sub_vertices[used] = vertices[source]
+                used += 1
+            }
+            sub_indices[k] = u32(local[source])
+        }
+        part_result: Result
+        if !MeshOptimize(sub_vertices[:used], sub_indices[:part.index_count], settings, part_vertices, part_indices, &part_result, allocator) { return false }
+        if vertex_at + part_result.vertex_count > len(out_vertices) || index_at + part_result.index_count > len(out_indices) { return false }
+        copy(out_vertices[vertex_at:], part_vertices[:part_result.vertex_count])
+        for k in 0 ..< part_result.index_count { out_indices[index_at + k] = part_indices[k] + u32(vertex_at) }
+        out_parts[p].index_count = part_result.index_count
+        vertex_at += part_result.vertex_count
+        index_at += part_result.index_count
+        result.error = max(result.error, part_result.error)
+    }
+    result.vertex_count = vertex_at
+    result.index_count = index_at
+    result.after = MeshAnalyze(out_vertices[:vertex_at], out_indices[:index_at])
+    return true
+}

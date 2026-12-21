@@ -74,20 +74,24 @@ main :: proc() {
         fmt.print(USAGE)
         os.exit(2)
     }
-    vertices, indices, ok := io.MeshLoadFile(input, context.allocator)
+    vertices, indices, parts, ok := io.MeshLoadFileParts(input, context.allocator)
     if !ok { fail("cannot read a mesh from", input) }
 
-    out_vertices: []mo.Vertex = make([]mo.Vertex, len(vertices))
+    // parts are optimized one by one and a vertex that two parts share is written for each: the output may need more vertices than the input
+    out_vertices: []mo.Vertex = make([]mo.Vertex, len(vertices) if len(parts) == 0 else len(indices))
     out_indices: []u32 = make([]u32, len(indices))
+    out_parts: []mo.Part = make([]mo.Part, len(parts))
     result: mo.Result
-    if !mo.MeshOptimize(vertices, indices, settings, out_vertices, out_indices, &result, context.allocator) { fail("the mesh is not valid (indices outside the vertices?)") }
+    if len(parts) > 0 {
+        if !mo.MeshOptimizeParts(vertices, indices, parts, settings, out_vertices, out_indices, out_parts, &result, context.allocator) { fail("the mesh is not valid (indices outside the vertices?)") }
+    } else if !mo.MeshOptimize(vertices, indices, settings, out_vertices, out_indices, &result, context.allocator) { fail("the mesh is not valid (indices outside the vertices?)") }
 
     fmt.printfln("%s:", input)
     report("before", result.before)
     report("after ", result.after)
     if settings.simplify { fmt.printfln("simplification error: %.4f", result.error) }
     if len(output) > 0 {
-        if !io.MeshSaveFile(output, out_vertices[:result.vertex_count], out_indices[:result.index_count]) { fail("cannot write", output, "(.obj and .glb are written)") }
+        if !io.MeshSaveFile(output, out_vertices[:result.vertex_count], out_indices[:result.index_count], out_parts) { fail("cannot write", output, "(.obj and .glb are written)") }
         fmt.println("wrote", output)
     }
 }
