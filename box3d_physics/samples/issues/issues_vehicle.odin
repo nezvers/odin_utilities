@@ -761,6 +761,12 @@ static_load_controls :: proc(ctx: ^b3o.SampleContext) {
         static_load_reset(ctx)
     }
 
-    // not ported: the two PlotLines of the load history (no plot widget in ui.odin); the history is still recorded
-    // in load_history_c and load_history_ab, the text lines show the current and peak values
+    peak: f32 = 1
+    for i in 0 ..< load_history_count {
+        peak = max(peak, load_history_c[i], load_history_ab[i])
+    }
+    b3o.UiLabel(ctx.ui, "load on C (N)")
+    b3o.UiPlot(ctx.ui, load_history_c[:], load_history_count, load_history_index, 0, peak, 50)
+    b3o.UiLabel(ctx.ui, "load on A and B (N)")
+    b3o.UiPlot(ctx.ui, load_history_ab[:], load_history_count, load_history_index, 0, peak, 50)
 }

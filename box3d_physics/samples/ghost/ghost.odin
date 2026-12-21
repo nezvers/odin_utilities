@@ -411,12 +411,12 @@ draw_ghost_controls :: proc(ctx: ^b3o.SampleContext) {
     }
 
     if gb.show_history {
-        // not ported: ImGui::PlotLines (no plot widget); the slider and the latest value stay
         b3o.UiSlider(ui, "Plot Scale (m/s)", &gb.plot_scale, 0.1, 5)
         latest: f32 = 0
         if gb.history_count > 0 {
             latest = gb.history[(gb.history_index + HISTORY_CAPACITY - 1) % HISTORY_CAPACITY]
         }
         b3o.UiLabelf(ui, "vertical velocity %.2f m/s", latest)
+        b3o.UiPlot(ui, gb.history[:], gb.history_count, gb.history_index, -gb.plot_scale, gb.plot_scale)
     }
 }
