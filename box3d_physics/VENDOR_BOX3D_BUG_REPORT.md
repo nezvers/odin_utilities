@@ -80,11 +80,44 @@ The C parameters are `const b3HullData*`, `const b3MeshData*`, `const b3Compound
 
 Fix: take `^HullData`, `^MeshData`, `^HeightFieldData` and `^CompoundData` in all of the procs above.
 
+Minimal reproduction without Box3D. C's `memset` returns the pointer it was given, so it shows which pointer a `#by_ptr` parameter passes. On Windows it prints `false`: the callee got the address of a copy, 4 bytes below the block.
+
+```odin
+package main
+
+import "core:c"
+import "core:fmt"
+
+// A C struct in the style of b3HullData: a fixed header, the variable tail follows in the same allocation.
+Header :: struct {
+	count: i32,
+}
+
+when ODIN_OS == .Windows {
+	foreign import lib "system:ucrt.lib"
+} else {
+	foreign import lib "system:c"
+}
+
+foreign lib {
+	// void* memset(void* dest, int value, size_t count) returns `dest`; declared like the binding declares `const b3HullData*`
+	@(link_name = "memset")
+	memset_by_ptr :: proc(#by_ptr dest: Header, value: c.int, count: c.size_t) -> rawptr ---
+}
+
+main :: proc() {
+	block: [12]u8 = {1, 0, 0, 0, 10, 20, 30, 40, 50, 60, 70, 80} // header + 8 bytes of tail
+	header: ^Header = cast(^Header)&block
+	got: rawptr = memset_by_ptr(header^, 0, 0) // count 0: nothing is written
+	fmt.println("callee saw the original block:", got == rawptr(&block))
+}
+```
+
 Check: build a box hull with `MakeBoxHull`, call `CollideHulls` through the binding and compare the manifold with the C result. With `#by_ptr` the points differ.
 
 ## Reproduction notes
 
-- Found by comparing the binding with the headers of Box3D commit `804557e` and by the layout test below; the formulas and layouts in sections 1 and 2 were read from both sources side by side. The wrong results of section 3 were seen in the samples, but a minimal reproduction program is still to be written.
+- Found by comparing the binding with the headers of Box3D commit `804557e` and by the layout test below; the formulas and layouts in sections 1 and 2 were read from both sources side by side. The wrong results of section 3 were seen in the samples; the program in section 3 shows the cause without Box3D.
 - A binding with all three fixes, plus a test that compares `size_of` and `offset_of` of every struct against the C compiler, is in `box3d_physics/box3d/` (`abi_test.odin`). It can serve as a starting point for a patch.
 
 ## Context: what the vendored Box3D lacks
@@ -103,6 +136,6 @@ This is not a binding bug, but it decides whether the samples can use the vendor
 
 ## Before filing
 
-- [ ] Re-check the three bugs against the current `master` of Odin.
+- [x] Re-checked against `origin/master` on 2026-12-21: `vendor/box3d` is unchanged since the local checkout, so `LocalManifold.points`, `InvMulQuat` and the `#by_ptr` hull, mesh and compound procs are all still as described.
 - [ ] Attach the C program output for `sizeof(b3LocalManifold)` and the Odin `size_of`.
 - [ ] Decide whether to send three issues or one pull request with the fixes.
