@@ -55,7 +55,14 @@ Pack :: struct {
     index_file:     ^os.File,               // the disk index (nil: the index is `entries`)
     index_path:     string,
     capacity:       int,                    // buckets of the disk index
+    compact_phase:  int,                    // 0 none, 1 copying records into the new file, 2 clearing the new-file mark of the index
+    compact_file:   ^os.File,
+    compact_at:     i64,
+    compact_slot:   int,
 }
+
+// An index offset with this bit set points into the NEW file while a compaction runs (and is cleared again at its end), so lookups and writes can go on between the steps.
+NEW_FILE :: i64(1) << 60
 
 // Entries for a pack of `chunks` chunks: a power of two of at least twice that.
 PackIndexSize :: proc(chunks: int) -> int {
@@ -161,7 +168,7 @@ packLookup :: proc(pack: ^Pack, key: cs.Key) -> (offset: i64, found: bool) {
     if !hit { return 0, false }
     _, offset, _ = bucketAt(pack, position)
     // an offset beyond the log is a leftover of a lost tail: not found
-    if offset + i64(PackRecordBytes(pack.samples, pack.materials)) > pack.end { return 0, false }
+    if offset & NEW_FILE == 0 && offset + i64(PackRecordBytes(pack.samples, pack.materials)) > pack.end { return 0, false }
     return offset, true
 }
 
@@ -245,6 +252,7 @@ diskFormat :: proc(pack: ^Pack) -> bool {
 // Writes the header of the disk index: what it holds and how far into the log it is current.
 @(private)
 diskHeader :: proc(pack: ^Pack) -> bool {
+    if pack.compact_phase != 0 { return true }          // the header stays invalid until the compaction is over: its offsets are marked
     head: [INDEX_HEADER_BYTES]u8
     putWord(head[:], 0, u64(INDEX_MAGIC) | u64(PACK_VERSION) << 32)
     putWord(head[:], 8, u64(pack.samples) | (u64(1) << 40 if pack.materials else 0))
@@ -317,6 +325,11 @@ packDecodeKey :: proc(record: []u8) -> (key: cs.Key, ok: bool) {
 // Opens the log file, makes it when it is not there, checks the header. `size` is the file size, `fresh` says there is no record to read.
 @(private)
 openLog :: proc(pack: ^Pack) -> (size: i64, fresh: bool, ok: bool) {
+    if !os.exists(pack.path) {
+        // a compaction that died between removing the old log and renaming the new one: the new file is complete
+        temp_buffer: [512]u8
+        _ = os.rename(tempPath(temp_buffer[:], pack.path), pack.path)
+    }
     existed: bool = os.exists(pack.path)
     file, error := os.open(pack.path, {.Read, .Write, .Create})
     if error != nil { return 0, false, false }
@@ -451,7 +464,10 @@ ChunkPackGenerate :: proc(user: rawptr, key: cs.Key, values: []f32, materials: [
     if pack.file != nil { offset, found = packLookup(pack, key) }
     if found {
         record_bytes: int = PackRecordBytes(pack.samples, pack.materials)
-        n, e := os.read_at(pack.file, pack.scratch[:record_bytes], offset)
+        from: ^os.File = pack.file
+        if offset & NEW_FILE != 0 && pack.compact_phase == 1 { from = pack.compact_file }
+        offset &= ~NEW_FILE
+        n, e := os.read_at(from, pack.scratch[:record_bytes], offset)
         stored, valid := packDecodeKey(pack.scratch[:record_bytes])
         if e == nil && n == record_bytes && valid && stored == key && len(values) == pack.samples {
             copy(slice.to_bytes(values), pack.scratch[PACK_RECORD_HEAD:][:pack.samples * 4])
@@ -476,77 +492,164 @@ ChunkPackEvict :: proc(user: rawptr, key: cs.Key, values: []f32, materials: []u8
     }
     record_bytes: int = PackRecordBytes(pack.samples, pack.materials)
     packEncode(pack.scratch[:record_bytes], key, values, materials if pack.materials else nil)
-    _, e := os.write_at(pack.file, pack.scratch[:record_bytes], pack.end)
+    // while a compaction copies, new records go to the new file (marked), so the copying never has to look at them again
+    target: ^os.File = pack.file
+    at: i64 = pack.end
+    if pack.compact_phase == 1 {
+        target = pack.compact_file
+        at = pack.compact_at
+    }
+    _, e := os.write_at(target, pack.scratch[:record_bytes], at)
     if e != nil {
         pack.failed += 1
         return
     }
-    if !packSet(pack, key, pack.end) {
+    if !packSet(pack, key, at | (NEW_FILE if pack.compact_phase != 0 else 0)) {
         pack.failed += 1                               // the index is full or cannot be written; the record stays in the log and is found again at the next open of a disk index
         return
     }
-    pack.end += i64(record_bytes)
+    if pack.compact_phase == 1 { pack.compact_at += i64(record_bytes) } else { pack.end += i64(record_bytes) }
     pack.records += 1
     pack.saved += 1
 }
 
-// Writes the live records (the newest of every chunk) to a new file and replaces the pack with it; the index follows. Uses the pack's own scratch (one record).
-ChunkPackCompact :: proc(pack: ^Pack) -> bool {
-    if pack.file == nil { return false }
+// Compaction in steps, so a frame never stalls: Begin, then Step with a budget (slots of the index looked at) every frame until it says done. Lookups and saves keep working in
+// between: records are copied into a new file and the index offsets move to it as they go (marked with NEW_FILE), saves go to the new file too. At the end the new file replaces the
+// log and the marks are cleared in steps as well. The disk index header is invalid during a compaction (a crash then rebuilds the index from the log, which is still whole until
+// the swap). `tempPath` of the log is the new file.
+ChunkPackCompactBegin :: proc(pack: ^Pack) -> bool {
+    if pack.file == nil || pack.compact_phase != 0 { return false }
     temp_buffer: [512]u8
-    temp: string = tempPath(temp_buffer[:], pack.path)
-    out, error := os.open(temp, {.Write, .Create, .Trunc})
+    out, error := os.open(tempPath(temp_buffer[:], pack.path), {.Read, .Write, .Create, .Trunc})
     if error != nil { return false }
-    fail :: proc(out: ^os.File, temp: string) -> bool {
+    head: [PACK_HEADER_BYTES]u8 = packHeader(pack.samples, pack.materials)
+    if _, e := os.write_at(out, head[:], 0); e != nil {
         os.close(out)
-        os.remove(temp)
         return false
     }
-    head: [PACK_HEADER_BYTES]u8 = packHeader(pack.samples, pack.materials)
-    if _, e := os.write_at(out, head[:], 0); e != nil { return fail(out, temp) }
+    if pack.index_file != nil {
+        zero: [8]u8
+        _, _ = os.write_at(pack.index_file, zero[:], 0)          // the magic word: the index is not trusted until the compaction ends
+    }
+    pack.compact_file = out
+    pack.compact_at = PACK_HEADER_BYTES
+    pack.compact_slot = 0
+    pack.compact_phase = 1
+    return true
+}
+
+@(private)
+slotCount :: proc(pack: ^Pack) -> int {
+    return pack.capacity if pack.index_file != nil else len(pack.entries)
+}
+
+@(private)
+slotGet :: proc(pack: ^Pack, slot: int) -> (key: cs.Key, offset: i64, ok: bool) {
+    if pack.index_file != nil { return bucketAt(pack, slot) }
+    entry: PackEntry = pack.entries[slot]
+    return entry.key, entry.offset if entry.used else 0, true
+}
+
+@(private)
+slotSet :: proc(pack: ^Pack, slot: int, key: cs.Key, offset: i64) -> bool {
+    if pack.index_file != nil { return writeBucket(pack, slot, key, offset) }
+    pack.entries[slot].offset = offset
+    return true
+}
+
+// Works on the compaction for up to `budget` slots of the index. `done` when it is over; `ok` false when a file failed (the compaction is dropped and the old log stays).
+ChunkPackCompactStep :: proc(pack: ^Pack, budget: int) -> (done: bool, ok: bool) {
+    if pack.compact_phase == 0 { return true, true }
     record_bytes: int = PackRecordBytes(pack.samples, pack.materials)
-    at: i64 = PACK_HEADER_BYTES
-    // the live records go out in the order of the table (memory) or of the buckets (disk)
-    slots: int = pack.capacity if pack.index_file != nil else len(pack.entries)
-    for slot in 0 ..< slots {
-        offset: i64
-        if pack.index_file != nil {
-            _, o, ok := bucketAt(pack, slot)
-            if !ok { return fail(out, temp) }
-            offset = o
-        } else if pack.entries[slot].used {
-            offset = pack.entries[slot].offset
+    slots: int = slotCount(pack)
+    visited: int
+    for pack.compact_slot < slots && visited < budget {
+        slot: int = pack.compact_slot
+        pack.compact_slot += 1
+        visited += 1
+        key, offset, readable := slotGet(pack, slot)
+        if !readable {
+            ChunkPackCompactAbort(pack)
+            return false, false
         }
         if offset == 0 { continue }
-        n, e := os.read_at(pack.file, pack.scratch[:record_bytes], offset)
-        if e != nil || n != record_bytes { return fail(out, temp) }
-        if _, we := os.write_at(out, pack.scratch[:record_bytes], at); we != nil { return fail(out, temp) }
-        at += i64(record_bytes)
-    }
-    os.close(out)
-    os.close(pack.file)
-    pack.file = nil
-    os.remove(pack.path)
-    if os.rename(temp, pack.path) != nil { return false }
-    moved: i64 = PACK_HEADER_BYTES
-    for slot in 0 ..< slots {
-        if pack.index_file != nil {
-            key, o, _ := bucketAt(pack, slot)
-            if o == 0 { continue }
-            _ = writeBucket(pack, slot, key, moved)
-        } else {
-            if !pack.entries[slot].used { continue }
-            pack.entries[slot].offset = moved
+        if pack.compact_phase == 2 {
+            _ = slotSet(pack, slot, key, offset & ~NEW_FILE)
+            continue
         }
-        moved += i64(record_bytes)
+        if offset & NEW_FILE != 0 { continue }                    // written since the compaction began: already in the new file
+        n, e := os.read_at(pack.file, pack.scratch[:record_bytes], offset)
+        if e != nil || n != record_bytes {
+            ChunkPackCompactAbort(pack)
+            return false, false
+        }
+        if _, we := os.write_at(pack.compact_file, pack.scratch[:record_bytes], pack.compact_at); we != nil {
+            ChunkPackCompactAbort(pack)
+            return false, false
+        }
+        _ = slotSet(pack, slot, key, pack.compact_at | NEW_FILE)
+        pack.compact_at += i64(record_bytes)
     }
-    file, open_error := os.open(pack.path, {.Read, .Write})
-    if open_error != nil { return false }
-    pack.file = file
-    pack.end = at
+    if pack.compact_slot < slots { return false, true }
+    if pack.compact_phase == 1 {
+        // everything is in the new file: it becomes the log (a crash between the remove and the rename leaves the complete new file, which the next open finds)
+        temp_buffer: [512]u8
+        temp: string = tempPath(temp_buffer[:], pack.path)
+        os.close(pack.compact_file)
+        os.close(pack.file)
+        pack.compact_file = nil
+        pack.file = nil
+        os.remove(pack.path)
+        if os.rename(temp, pack.path) != nil {
+            pack.compact_phase = 0
+            return false, false
+        }
+        file, error := os.open(pack.path, {.Read, .Write})
+        if error != nil {
+            pack.compact_phase = 0
+            return false, false
+        }
+        pack.file = file
+        pack.end = pack.compact_at
+        pack.compact_phase = 2
+        pack.compact_slot = 0
+        return false, true
+    }
+    pack.compact_phase = 0
     pack.records = pack.count
     if pack.index_file != nil { _ = diskHeader(pack) }
-    return true
+    return true, true
+}
+
+// Drops a compaction that has not swapped yet: the index goes back to the old log by a rebuild of the offsets that moved (disk: invalid header, so the next open rebuilds; memory:
+// the entries are read from the log again).
+ChunkPackCompactAbort :: proc(pack: ^Pack) {
+    if pack.compact_phase != 1 { return }
+    temp_buffer: [512]u8
+    if pack.compact_file != nil { os.close(pack.compact_file) }
+    os.remove(tempPath(temp_buffer[:], pack.path))
+    pack.compact_file = nil
+    pack.compact_phase = 0
+    // records already moved or written point into the dropped file: read the log again
+    for &entry in pack.entries { entry = {} }
+    pack.count = 0
+    if pack.index_file != nil {
+        pack.capacity = max(pack.capacity, 8)
+        _ = diskFormat(pack)
+    }
+    pack.records = 0
+    size, _ := os.file_size(pack.file)
+    _, _ = scanLog(pack, PACK_HEADER_BYTES, size)
+}
+
+// All of it at once (between frames, at a quit): Begin and Step until done.
+ChunkPackCompact :: proc(pack: ^Pack) -> bool {
+    if !ChunkPackCompactBegin(pack) { return false }
+    for {
+        done, ok := ChunkPackCompactStep(pack, 1 << 30)
+        if !ok { return false }
+        if done { return true }
+    }
 }
 
 @(private)
