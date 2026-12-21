@@ -177,3 +177,70 @@ MeshComputeNormals :: proc(vertices: []Vertex, indices: []u32) {
         if length > 0 { v.normal /= math.sqrt(length) } else { v.normal = {0, 1, 0} }
     }
 }
+
+// What the compression of the library makes of a mesh (the vertex and index codecs, the size a mesh takes in a file or in memory before the GPU)
+Compression :: struct {
+    raw_bytes:    int,     // vertices and 32 bit indices as they are
+    vertex_bytes: int,     // encoded vertices
+    index_bytes:  int,     // encoded indices
+    round_trip:   bool,    // decoding gave the same vertices and the same triangles back
+}
+
+// Encodes the mesh, decodes it again and compares (the index codec may rotate the corners of a triangle, so triangles are compared as such).
+// The scratch buffers come from `allocator` and are freed again.
+MeshCompress :: proc(vertices: []Vertex, indices: []u32, allocator: runtime.Allocator = context.temp_allocator) -> (result: Compression) {
+    result.raw_bytes = len(vertices) * size_of(Vertex) + len(indices) * size_of(u32)
+    if len(vertices) == 0 || len(indices) < 3 { return }
+
+    vertex_bound: uint = EncodeVertexBufferBound(uint(len(vertices)), size_of(Vertex))
+    index_bound: uint = EncodeIndexBufferBound(uint(len(indices)), uint(len(vertices)))
+    vertex_buffer, _ := make([]u8, vertex_bound, allocator)
+    index_buffer, _ := make([]u8, index_bound, allocator)
+    decoded_vertices, _ := make([]Vertex, len(vertices), allocator)
+    decoded_indices, _ := make([]u32, len(indices), allocator)
+    defer { delete(vertex_buffer, allocator); delete(index_buffer, allocator); delete(decoded_vertices, allocator); delete(decoded_indices, allocator) }
+
+    vertex_size: uint = EncodeVertexBuffer(&vertex_buffer[0], vertex_bound, &vertices[0], uint(len(vertices)), size_of(Vertex))
+    index_size: uint = EncodeIndexBuffer(&index_buffer[0], index_bound, &indices[0], uint(len(indices)))
+    result.vertex_bytes, result.index_bytes = int(vertex_size), int(index_size)
+    if vertex_size == 0 || index_size == 0 { return }
+
+    if DecodeVertexBuffer(&decoded_vertices[0], uint(len(vertices)), size_of(Vertex), &vertex_buffer[0], vertex_size) != 0 { return }
+    if DecodeIndexBuffer(&decoded_indices[0], uint(len(indices)), size_of(u32), &index_buffer[0], index_size) != 0 { return }
+    for v, i in vertices {
+        if decoded_vertices[i] != v { return }
+    }
+    for t := 0; t + 2 < len(indices); t += 3 {
+        same: bool
+        for r in 0 ..< 3 {
+            if decoded_indices[t] == indices[t + r] && decoded_indices[t + 1] == indices[t + (r + 1) % 3] && decoded_indices[t + 2] == indices[t + (r + 2) % 3] { same = true }
+        }
+        if !same { return }
+    }
+    result.round_trip = true
+    return
+}
+
+// How the mesh splits into meshlets (clusters for mesh shaders and cluster culling), with the usual limits of 64 vertices and 124 triangles
+Meshlets :: struct {
+    count:         int,
+    triangles:     int,
+    average_fill:  f32,     // average share of the triangle limit a meshlet uses
+}
+
+MESHLET_MAX_VERTICES :: 64
+MESHLET_MAX_TRIANGLES :: 124
+
+MeshMeshlets :: proc(vertices: []Vertex, indices: []u32, allocator: runtime.Allocator = context.temp_allocator) -> (result: Meshlets) {
+    if len(vertices) == 0 || len(indices) < 3 { return }
+    bound: uint = BuildMeshletsBound(uint(len(indices)), MESHLET_MAX_VERTICES, MESHLET_MAX_TRIANGLES)
+    meshlets, _ := make([]Meshlet, bound, allocator)
+    meshlet_vertices, _ := make([]u32, len(indices), allocator)
+    meshlet_triangles, _ := make([]u8, len(indices), allocator)
+    defer { delete(meshlets, allocator); delete(meshlet_vertices, allocator); delete(meshlet_triangles, allocator) }
+    count: uint = BuildMeshlets(&meshlets[0], &meshlet_vertices[0], &meshlet_triangles[0], &indices[0], uint(len(indices)), &vertices[0].position[0], uint(len(vertices)), size_of(Vertex), MESHLET_MAX_VERTICES, MESHLET_MAX_TRIANGLES, 0)
+    result.count = int(count)
+    for m in meshlets[:count] { result.triangles += int(m.triangleCount) }
+    if count > 0 { result.average_fill = f32(result.triangles) / f32(count) / MESHLET_MAX_TRIANGLES }
+    return
+}
