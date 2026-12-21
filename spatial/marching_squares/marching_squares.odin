@@ -373,6 +373,60 @@ MarchingSquaresFillIn :: proc(
     return count, count <= len(out)
 }
 
+// The inside region of a cell for a corner mask: the inside corners and the crossings of the edges between an inside and an outside corner, walking the perimeter (at most 6
+// points, convex).
+@(private)
+cellOutline :: proc(field: []f32, size: Vec2i, x, y: int, iso: f32, mask: u8, smooth: bool) -> (polygon: [6]Vec2, n: int) {
+    corners: [4]Vec2 = {{f32(x), f32(y)}, {f32(x + 1), f32(y)}, {f32(x + 1), f32(y + 1)}, {f32(x), f32(y + 1)}}
+    sides: [4]Side = {.TOP, .RIGHT, .BOTTOM, .LEFT}      // the edge after corner i, walking top left, top right, bottom right, bottom left
+    for i in 0 ..< 4 {
+        inside: bool = mask & (1 << u8(i)) != 0
+        next_inside: bool = mask & (1 << u8((i + 1) % 4)) != 0
+        if inside {
+            polygon[n] = corners[i]
+            n += 1
+        }
+        if inside != next_inside {
+            polygon[n] = sideOfEdge(field, size, x, y, sides[i], iso, smooth)
+            n += 1
+        }
+    }
+    return
+}
+
+// Is a point inside the terrain exactly as the outline and the fill draw it? `MarchingSquaresSolid` reads the bilinear value, whose level line curves inside a cell while the
+// outline is straight between the crossings of the edges; the two differ by up to a fraction of a cell. This one tests the point against the very polygons of
+// `MarchingSquaresFill` (same `smooth`), so a character that stands on the drawn surface is on the line it sees, and the answer is the same from both cells at a shared edge.
+// Points outside the field are clamped to it.
+MarchingSquaresInside :: proc(field: []f32, size: Vec2i, iso: f32, point: Vec2, smooth: bool = true) -> bool {
+    assert(size.x >= 2 && size.y >= 2)
+    x: f32 = clamp(point.x, 0, f32(size.x - 1))
+    y: f32 = clamp(point.y, 0, f32(size.y - 1))
+    ix: int = min(int(x), size.x - 2)
+    iy: int = min(int(y), size.y - 2)
+    a, b, c, d := cellCorners(field, size, ix, iy)
+    index: u8 = MarchingSquaresCase(a, b, c, d, iso)
+    if index == 0 { return false }
+    p: Vec2 = {x, y}
+    if (index == 5 || index == 10) && (a + b + c + d) * 0.25 < iso {
+        first: u8 = 1 if index == 5 else 2
+        second: u8 = 4 if index == 5 else 8
+        return insideConvex(cellOutline(field, size, ix, iy, iso, first, smooth), p) || insideConvex(cellOutline(field, size, ix, iy, iso, second, smooth), p)
+    }
+    return insideConvex(cellOutline(field, size, ix, iy, iso, index, smooth), p)
+}
+
+@(private)
+insideConvex :: proc(polygon: [6]Vec2, n: int, p: Vec2) -> bool {
+    // the perimeter is walked top left, top right, bottom right, bottom left: the same turn at every corner for a point inside (on an edge counts as inside)
+    for i in 0 ..< n {
+        a: Vec2 = polygon[i]
+        b: Vec2 = polygon[(i + 1) % n]
+        if (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) < 0 { return false }
+    }
+    return true
+}
+
 // The polygon of the inside corners in `mask` (and the crossings between them and the outside), walked around the cell and fanned into triangles.
 @(private)
 cellPolygon :: proc(
@@ -390,22 +444,7 @@ cellPolygon :: proc(
             }
         }
     }
-    corners: [4]Vec2 = {{f32(x), f32(y)}, {f32(x + 1), f32(y)}, {f32(x + 1), f32(y + 1)}, {f32(x), f32(y + 1)}}
-    sides: [4]Side = {.TOP, .RIGHT, .BOTTOM, .LEFT}      // the edge after corner i, walking top left, top right, bottom right, bottom left
-    polygon: [6]Vec2
-    n: int
-    for i in 0 ..< 4 {
-        inside: bool = mask & (1 << u8(i)) != 0
-        next_inside: bool = mask & (1 << u8((i + 1) % 4)) != 0
-        if inside {
-            polygon[n] = corners[i]
-            n += 1
-        }
-        if inside != next_inside {
-            polygon[n] = sideOfEdge(field, size, x, y, sides[i], iso, smooth)
-            n += 1
-        }
-    }
+    polygon, n := cellOutline(field, size, x, y, iso, mask, smooth)
     result: int = count
     for i in 1 ..< n - 1 {
         if result < len(out) {

@@ -103,7 +103,7 @@ rayVsPolygon :: proc(from, dir: Vec2, length: f32, polygon: []Vec2) -> (t: f32, 
 MarchingSquaresSweepBox :: proc(field: []f32, size: Vec2i, iso: f32, from, to: Vec2, half: Vec2, smooth: bool = true) -> Hit {
     assert(size.x >= 2 && size.y >= 2)
     assert(half.x > 0 && half.y > 0)
-    if MarchingSquaresSolid(field, size, iso, from) {
+    if MarchingSquaresInside(field, size, iso, from) {
         return {hit = true, distance = 0, point = from, position = from, normal = MarchingSquaresNormal(field, size, from)}
     }
     move: Vec2 = to - from
