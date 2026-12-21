@@ -268,3 +268,45 @@ IsoSurfaceSphereSweepTest :: proc(t: ^testing.T) {
     dug, found_dug, _ := IsoSurfaceSphereSweep(field[:], SIZE, 0, {8, 8, 12}, 1, {0, 0, -10}, scratch)
     testing.expect(t, found_dug && dug.t * 10 > 6, "the dug floor is lower")
 }
+
+// A standing capsule lands with its lower end one radius above the floor, is stopped by a wall (a block of solid), slides along it, and the prepared-area forms give the
+// same answers as the ones that mesh for themselves.
+@(test)
+IsoSurfaceCapsuleTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{20, 20, 20}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    for z in 0 ..< SIZE.z {
+        for y in 0 ..< SIZE.y {
+            for x in 0 ..< SIZE.x {
+                value: f32 = 6 - f32(z)                                        // floor at z = 5.5
+                if x >= 12 && z <= 12 { value = max(value, 1) }                // a wall from x = 11.83 up to z = 12
+                field[sampleIndex(SIZE, x, y, z)] = value
+            }
+        }
+    }
+    scratch: []Triangle = make([]Triangle, 6000)
+    defer delete(scratch)
+    hit, found, fit := IsoSurfaceCapsuleSweep(field[:], SIZE, 0.5, {6, 8, 10}, {6, 8, 13}, 1, {0, 0, -8}, scratch)
+    testing.expect(t, found && fit)
+    testing.expect(t, abs(hit.t * 8 - 3.5) < 0.05, "the feet stop one radius above the floor")
+    _, wall_found, _ := IsoSurfaceCapsuleSweep(field[:], SIZE, 0.5, {6, 8, 8}, {6, 8, 11}, 1, {8, 0, 0}, scratch)
+    testing.expect(t, wall_found, "the wall stops a walk")
+    moved, slid, ok := IsoSurfaceCapsuleSlide(field[:], SIZE, 0.5, {6, 8, 8}, {6, 8, 11}, 1, {8, 4, 0}, scratch)
+    testing.expect(t, ok && slid)
+    testing.expect(t, abs(moved.x - 4.83) < 0.05 && abs(moved.y - 4) < 0.05, "it stops at the wall and keeps the sideways part")
+    area: []Triangle = make([]Triangle, 6000)
+    defer delete(area)
+    count, area_ok := IsoSurfaceArea(field[:], SIZE, 0.5, {0, 0, 0}, {20, 20, 20}, area)
+    testing.expect(t, area_ok)
+    area_hit, area_found := IsoSurfaceAreaSweep(field[:], SIZE, 0.5, area[:count], {6, 8, 10}, {6, 8, 13}, 1, {0, 0, -8})
+    testing.expect(t, area_found && abs(area_hit.t - hit.t) < 0.001)
+    area_moved, area_slid := IsoSurfaceAreaSlide(field[:], SIZE, 0.5, area[:count], {6, 8, 8}, {6, 8, 11}, 1, {8, 4, 0})
+    testing.expect(t, area_slid && linalg_length(area_moved - moved) < 0.001)
+    sphere_moved, _ := IsoSurfaceAreaSlide(field[:], SIZE, 0.5, area[:count], {6, 8, 8}, {6, 8, 8}, 1, {0, 0, -5})
+    testing.expect(t, abs(sphere_moved.z + 1.5) < 0.01, "a == b is a sphere")
+}
+
+@(private = "file")
+linalg_length :: proc(v: Vec3) -> f32 {
+    return math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+}
