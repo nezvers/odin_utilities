@@ -18,6 +18,8 @@ package marching_squares
 // Limits: 2D only; one iso level per call; a field sample that is NaN counts as outside; no multi resolution or merging of neighbouring chunks
 // (call it per chunk with one sample of overlap: the crossings on the shared edge are identical); chains are not simplified.
 
+import "core:math"
+
 Vec2 :: [2]f32
 Vec2i :: [2]int
 
@@ -27,6 +29,18 @@ Segment :: struct {
 }
 
 Triangle :: [3]Vec2
+
+// A rectangle of cells (the cell at x, y lies between the samples x, y and x + 1, y + 1): `min` is in, `max` is out.
+Cells :: struct {
+    min: Vec2i,
+    max: Vec2i,
+}
+
+// A rectangle of samples, `max` is in. Empty when min > max (an edit that touched nothing).
+Region :: struct {
+    min: Vec2i,
+    max: Vec2i,
+}
 
 // A run of `count` points in a points slice: a line (open) or a loop (closed: the last point joins the first, it is not repeated).
 Chain :: struct {
@@ -171,6 +185,19 @@ sideOfEdge :: proc(field: []f32, size: Vec2i, x, y: int, side: Side, iso: f32, s
 
 // ---------------------------------------------------------------------------------------------------------------------- segments
 
+@(private)
+wholeField :: proc(size: Vec2i) -> Cells {
+    return {{0, 0}, {size.x - 1, size.y - 1}}
+}
+
+@(private)
+clampCells :: proc(size: Vec2i, cells: Cells) -> Cells {
+    return {
+        {clamp(cells.min.x, 0, size.x - 1), clamp(cells.min.y, 0, size.y - 1)},
+        {clamp(cells.max.x, 0, size.x - 1), clamp(cells.max.y, 0, size.y - 1)},
+    }
+}
+
 // The most segments any field of this size can give (two in every saddle cell).
 MarchingSquaresSegmentsMax :: proc(size: Vec2i) -> int {
     return max(size.x - 1, 0) * max(size.y - 1, 0) * 2
@@ -180,10 +207,16 @@ MarchingSquaresSegmentsMax :: proc(size: Vec2i) -> int {
 // cross(to - from, inside - from) > 0 (with y pointing down that is clockwise: the inside is on the right hand as drawn on a screen).
 // `ok` is false when `out` was too small: count then says how many segments the field has, and `out` holds the first len(out) of them.
 MarchingSquaresSegments :: proc(field: []f32, size: Vec2i, iso: f32, out: []Segment, smooth: bool = true) -> (count: int, ok: bool) {
+    return MarchingSquaresSegmentsIn(field, size, iso, wholeField(size), out, smooth)
+}
+
+// The same for the cells of a rectangle only (a chunk of the terrain): the segments are the ones the whole field would give there.
+MarchingSquaresSegmentsIn :: proc(field: []f32, size: Vec2i, iso: f32, cells: Cells, out: []Segment, smooth: bool = true) -> (count: int, ok: bool) {
     assert(size.x >= 2 && size.y >= 2, "a field needs at least 2 x 2 samples")
     assert(len(field) >= size.x * size.y)
-    for y in 0 ..< size.y - 1 {
-        for x in 0 ..< size.x - 1 {
+    area: Cells = clampCells(size, cells)
+    for y in area.min.y ..< area.max.y {
+        for x in area.min.x ..< area.max.x {
             crossings, n := cellCrossings(field, size, x, y, iso)
             for i in 0 ..< n {
                 if count < len(out) {
@@ -200,11 +233,12 @@ MarchingSquaresSegments :: proc(field: []f32, size: Vec2i, iso: f32, out: []Segm
 }
 
 // How many segments the field has (for sizing a buffer exactly).
-MarchingSquaresCount :: proc(field: []f32, size: Vec2i, iso: f32) -> int {
+MarchingSquaresCount :: proc(field: []f32, size: Vec2i, iso: f32, cells: Cells = {{0, 0}, {max(int), max(int)}}) -> int {
     assert(size.x >= 2 && size.y >= 2)
     count: int
-    for y in 0 ..< size.y - 1 {
-        for x in 0 ..< size.x - 1 {
+    area: Cells = clampCells(size, cells)
+    for y in area.min.y ..< area.max.y {
+        for x in area.min.x ..< area.max.x {
             _, n := cellCrossings(field, size, x, y, iso)
             count += n
         }
@@ -225,19 +259,33 @@ MarchingSquaresScratch :: proc(size: Vec2i) -> int {
 MarchingSquaresChains :: proc(
     field: []f32, size: Vec2i, iso: f32, points: []Vec2, chains: []Chain, scratch: []i32, smooth: bool = true,
 ) -> (point_count: int, chain_count: int, ok: bool) {
+    return MarchingSquaresChainsIn(field, size, iso, wholeField(size), points, chains, scratch, smooth)
+}
+
+// The same for the cells of a rectangle (a chunk): lines and loops that reach the rectangle's border end there, they are not followed into the next chunk.
+// Only the edges of the rectangle are touched in `scratch`, so a small rectangle costs in proportion to its size, not to the field's.
+MarchingSquaresChainsIn :: proc(
+    field: []f32, size: Vec2i, iso: f32, cells: Cells, points: []Vec2, chains: []Chain, scratch: []i32, smooth: bool = true,
+) -> (point_count: int, chain_count: int, ok: bool) {
     assert(size.x >= 2 && size.y >= 2)
     assert(len(field) >= size.x * size.y)
     edges: int = edgeCount(size)
     assert(len(scratch) >= 2 * edges, "scratch is too small: MarchingSquaresScratch")
     next: []i32 = scratch[:edges]               // the edge a segment that starts on this edge ends on, -1 none, -2 already walked
     previous: []i32 = scratch[edges:2 * edges]  // the edge a segment that ends on this edge starts on, -1 none
-    for i in 0 ..< edges {
-        next[i] = -1
-        previous[i] = -1
+    area: Cells = clampCells(size, cells)
+    for y in area.min.y ..< area.max.y {
+        for x in area.min.x ..< area.max.x {
+            for side in Side {
+                edge: int = edgeOfCell(size, x, y, side)
+                next[edge] = -1
+                previous[edge] = -1
+            }
+        }
     }
     // every crossed edge is the end of one segment and the start of the one in the cell on the other side (or the line ends at the border)
-    for y in 0 ..< size.y - 1 {
-        for x in 0 ..< size.x - 1 {
+    for y in area.min.y ..< area.max.y {
+        for x in area.min.x ..< area.max.x {
             crossings, n := cellCrossings(field, size, x, y, iso)
             for i in 0 ..< n {
                 from: int = edgeOfCell(size, x, y, crossings[i].from)
@@ -249,7 +297,10 @@ MarchingSquaresChains :: proc(
     }
     // lines first (they start where nothing leads in), then what is left is loops
     for pass in 0 ..< 2 {
-        for start in 0 ..< edges {
+        for cell in 0 ..< (area.max.x - area.min.x) * (area.max.y - area.min.y) * 4 {
+            // the edges of the rectangle's cells in turn (an edge two cells share is met twice: the second time it is walked already)
+            width: int = area.max.x - area.min.x
+            start: int = edgeOfCell(size, area.min.x + cell / 4 % width, area.min.y + cell / 4 / width, Side(cell % 4))
             if next[start] < 0 { continue }
             if pass == 0 && previous[start] >= 0 { continue }
             chain: Chain = {first = point_count, closed = pass == 1}
@@ -290,10 +341,16 @@ MarchingSquaresTrianglesMax :: proc(size: Vec2i) -> int {
 // The inside as triangles, cell by cell. Every triangle is wound the same way as the walk of the outline (clockwise on a screen with y down).
 // ok is false when `out` was too small: count says how many triangles the field has.
 MarchingSquaresFill :: proc(field: []f32, size: Vec2i, iso: f32, out: []Triangle, smooth: bool = true) -> (count: int, ok: bool) {
+    return MarchingSquaresFillIn(field, size, iso, wholeField(size), out, smooth)
+}
+
+// The same for the cells of a rectangle.
+MarchingSquaresFillIn :: proc(field: []f32, size: Vec2i, iso: f32, cells: Cells, out: []Triangle, smooth: bool = true) -> (count: int, ok: bool) {
     assert(size.x >= 2 && size.y >= 2)
     assert(len(field) >= size.x * size.y)
-    for y in 0 ..< size.y - 1 {
-        for x in 0 ..< size.x - 1 {
+    area: Cells = clampCells(size, cells)
+    for y in area.min.y ..< area.max.y {
+        for x in area.min.x ..< area.max.x {
             a, b, c, d := cellCorners(field, size, x, y)
             index: u8 = MarchingSquaresCase(a, b, c, d, iso)
             if index == 0 { continue }
@@ -338,4 +395,119 @@ cellPolygon :: proc(field: []f32, size: Vec2i, x, y: int, iso: f32, mask: u8, sm
         result += 1
     }
     return result
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- editing
+
+// A soft round brush, or a stroke (a capsule from `from` to `to`, in sample units): every sample within `radius` of the stroke moves by `strength` times the falloff, kept
+// between `low` and `high`. A positive strength builds ground, a negative one digs. Inside `hardness` * radius (0 .. 1) the push is full, beyond it it fades to nothing, so the
+// edge of the dug hole moves smoothly with the brush (the interpolated crossings follow it) instead of snapping to samples. For a mouse, give the position of the last frame as
+// `from` and the position of this frame as `to`: a fast move leaves no gaps.
+Brush :: struct {
+    from: Vec2,
+    to: Vec2,
+    radius: f32,
+    strength: f32,
+    hardness: f32,
+    low: f32,
+    high: f32,
+}
+
+// Applies the brush and returns the samples it touched (to give to MarchingSquaresMarkDirty). Empty when the stroke is outside of the field.
+MarchingSquaresBrush :: proc(field: []f32, size: Vec2i, brush: Brush) -> Region {
+    assert(len(field) >= size.x * size.y)
+    assert(brush.radius > 0)
+    low: Vec2i = {int(math.floor(min(brush.from.x, brush.to.x) - brush.radius)), int(math.floor(min(brush.from.y, brush.to.y) - brush.radius))}
+    high: Vec2i = {int(math.ceil(max(brush.from.x, brush.to.x) + brush.radius)), int(math.ceil(max(brush.from.y, brush.to.y) + brush.radius))}
+    region: Region = {
+        {max(low.x, 0), max(low.y, 0)},
+        {min(high.x, size.x - 1), min(high.y, size.y - 1)},
+    }
+    if region.min.x > region.max.x || region.min.y > region.max.y {
+        return {{0, 0}, {-1, -1}}
+    }
+    hardness: f32 = clamp(brush.hardness, 0, 0.999)
+    axis: Vec2 = brush.to - brush.from
+    length_squared: f32 = axis.x * axis.x + axis.y * axis.y
+    for y in region.min.y ..= region.max.y {
+        for x in region.min.x ..= region.max.x {
+            point: Vec2 = {f32(x), f32(y)}
+            along: f32 = 0
+            if length_squared > 0 {
+                along = clamp(((point.x - brush.from.x) * axis.x + (point.y - brush.from.y) * axis.y) / length_squared, 0, 1)
+            }
+            nearest: Vec2 = brush.from + axis * along
+            distance: f32 = math.hypot(point.x - nearest.x, point.y - nearest.y)
+            if distance >= brush.radius { continue }
+            t: f32 = distance / brush.radius
+            falloff: f32 = 1
+            if t > hardness {
+                falloff = (1 - t) / (1 - hardness)
+                falloff = falloff * falloff * (3 - 2 * falloff)         // smoothstep: no crease at the rim of the brush
+            }
+            index: int = x + y * size.x
+            field[index] = clamp(field[index] + brush.strength * falloff, brush.low, brush.high)
+        }
+    }
+    return region
+}
+
+// How many chunks of `chunk_cells` x `chunk_cells` cells cover the field (the last ones may be smaller).
+MarchingSquaresChunks :: proc(size: Vec2i, chunk_cells: int) -> Vec2i {
+    return {(size.x - 1 + chunk_cells - 1) / chunk_cells, (size.y - 1 + chunk_cells - 1) / chunk_cells}
+}
+
+// The cells of one chunk. Neighbouring chunks share the samples on their border: the crossings there are identical, so the pieces join without a seam.
+MarchingSquaresChunkCells :: proc(size: Vec2i, chunk_cells: int, chunk: Vec2i) -> Cells {
+    return clampCells(size, {{chunk.x * chunk_cells, chunk.y * chunk_cells}, {(chunk.x + 1) * chunk_cells, (chunk.y + 1) * chunk_cells}})
+}
+
+// Marks the chunks that an edit of `region` changed (`dirty` holds one flag per chunk, x + y * chunks.x): a sample belongs to the four cells around it, so an edit at the
+// border of a chunk marks the neighbour too. Returns how many chunks were newly marked.
+MarchingSquaresMarkDirty :: proc(dirty: []bool, size: Vec2i, chunk_cells: int, region: Region) -> (marked: int) {
+    if region.min.x > region.max.x || region.min.y > region.max.y { return }
+    chunks: Vec2i = MarchingSquaresChunks(size, chunk_cells)
+    assert(len(dirty) >= chunks.x * chunks.y)
+    first: Vec2i = {max(region.min.x - 1, 0) / chunk_cells, max(region.min.y - 1, 0) / chunk_cells}
+    last: Vec2i = {min(region.max.x, size.x - 2) / chunk_cells, min(region.max.y, size.y - 2) / chunk_cells}
+    for y in first.y ..= last.y {
+        for x in first.x ..= last.x {
+            if !dirty[x + y * chunks.x] {
+                dirty[x + y * chunks.x] = true
+                marked += 1
+            }
+        }
+    }
+    return
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- queries
+
+// The field at any position (bilinear between the four samples around it, clamped at the border): `>= iso` is the same answer as the outline gives, to the accuracy of the
+// interpolation. For a point that stands on terrain, a bullet, a mouse.
+MarchingSquaresValue :: proc(field: []f32, size: Vec2i, point: Vec2) -> f32 {
+    x: f32 = clamp(point.x, 0, f32(size.x - 1))
+    y: f32 = clamp(point.y, 0, f32(size.y - 1))
+    ix: int = min(int(x), size.x - 2)
+    iy: int = min(int(y), size.y - 2)
+    fx: f32 = x - f32(ix)
+    fy: f32 = y - f32(iy)
+    a, b, c, d := cellCorners(field, size, ix, iy)
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + c * fx) * fy
+}
+
+MarchingSquaresSolid :: proc(field: []f32, size: Vec2i, iso: f32, point: Vec2) -> bool {
+    return MarchingSquaresValue(field, size, point) >= iso
+}
+
+// The direction out of the terrain at a point (the way the field falls, unit length; zero where it is flat): where a thing that sank into the ground is pushed, and
+// which way a decal or a particle sprays.
+MarchingSquaresNormal :: proc(field: []f32, size: Vec2i, point: Vec2) -> Vec2 {
+    gradient: Vec2 = {
+        MarchingSquaresValue(field, size, point + {0.5, 0}) - MarchingSquaresValue(field, size, point - {0.5, 0}),
+        MarchingSquaresValue(field, size, point + {0, 0.5}) - MarchingSquaresValue(field, size, point - {0, 0.5}),
+    }
+    length: f32 = math.hypot(gradient.x, gradient.y)
+    if length < 1e-6 { return {} }
+    return -gradient / length
 }

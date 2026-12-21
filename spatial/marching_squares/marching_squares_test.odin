@@ -237,3 +237,154 @@ MarchingSquaresMidpointTest :: proc(t: ^testing.T) {
     _, _ = MarchingSquaresSegments(field[:], {2, 2}, 0.5, out[:], smooth = true)
     testing.expect(t, abs(out[0].from.x - 0.4 / 0.9) < 0.0001)
 }
+
+// The chunks together give what the whole field gives, for segments, triangles and chain segments.
+@(test)
+MarchingSquaresChunksAddUpTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{23, 17}
+    CHUNK :: 5
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(5, generator)
+    context.random_generator = generator
+    field: [SIZE.x * SIZE.y]f32
+    for i in 0 ..< len(field) {
+        field[i] = rand.float32()
+    }
+    chunks: Vec2i = MarchingSquaresChunks(SIZE, CHUNK)
+    testing.expect_value(t, chunks, Vec2i{5, 4})
+    segments: int
+    triangles: int
+    chain_segments: int
+    for cy in 0 ..< chunks.y {
+        for cx in 0 ..< chunks.x {
+            cells: Cells = MarchingSquaresChunkCells(SIZE, CHUNK, {cx, cy})
+            segments += MarchingSquaresCount(field[:], SIZE, 0.5, cells)
+            tris: [CHUNK * CHUNK * 4]Triangle
+            n, ok := MarchingSquaresFillIn(field[:], SIZE, 0.5, cells, tris[:])
+            testing.expect(t, ok)
+            triangles += n
+            points: [CHUNK * CHUNK * 4]Vec2
+            chain_list: [CHUNK * CHUNK]Chain
+            scratch: [2 * ((SIZE.x - 1) * SIZE.y + SIZE.x * (SIZE.y - 1))]i32
+            _, chain_count, chains_ok := MarchingSquaresChainsIn(field[:], SIZE, 0.5, cells, points[:], chain_list[:], scratch[:])
+            testing.expect(t, chains_ok)
+            for chain in chain_list[:chain_count] {
+                chain_segments += chain.count if chain.closed else chain.count - 1
+            }
+        }
+    }
+    testing.expect_value(t, segments, MarchingSquaresCount(field[:], SIZE, 0.5))
+    testing.expect_value(t, chain_segments, segments)
+    all: [(SIZE.x - 1) * (SIZE.y - 1) * 4]Triangle
+    whole, _ := MarchingSquaresFill(field[:], SIZE, 0.5, all[:])
+    testing.expect_value(t, triangles, whole)
+}
+
+@(test)
+MarchingSquaresBrushTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{20, 12}
+    field: [SIZE.x * SIZE.y]f32
+    for i in 0 ..< len(field) {
+        field[i] = 1
+    }
+    // dig a round hole: a full push inside the hard core, nothing outside of the radius
+    region: Region = MarchingSquaresBrush(field[:], SIZE, {from = {10, 6}, to = {10, 6}, radius = 3, strength = -5, hardness = 0.5, low = 0, high = 1})
+    testing.expect_value(t, region.min, Vec2i{7, 3})
+    testing.expect_value(t, region.max, Vec2i{13, 9})
+    testing.expect_value(t, field[10 + 6 * SIZE.x], f32(0))
+    testing.expect_value(t, field[3 + 6 * SIZE.x], f32(1))
+    testing.expect_value(t, field[7 + 6 * SIZE.x], f32(1))                      // exactly at the radius: untouched
+    // a soft push moves the rim a little each time
+    soft: Brush = {from = {10, 6}, to = {10, 6}, radius = 3, strength = 0.1, hardness = 0, low = 0, high = 1}
+    _ = MarchingSquaresBrush(field[:], SIZE, soft)
+    testing.expect_value(t, field[10 + 6 * SIZE.x], f32(0.1))
+    testing.expect(t, field[9 + 6 * SIZE.x] > 0 && field[9 + 6 * SIZE.x] < 0.1)  // weaker towards the rim
+    // a stroke leaves no gaps: every sample on the line between the ends is reached
+    for i in 0 ..< len(field) { field[i] = 1 }
+    stroke: Brush = {from = {2, 2}, to = {17, 9}, radius = 1.2, strength = -2, hardness = 1, low = 0, high = 1}
+    _ = MarchingSquaresBrush(field[:], SIZE, stroke)
+    count: int
+    for x in 2 ..= 17 {
+        y: int = 2 + int(f32(x - 2) * 7 / 15 + 0.5)
+        if field[x + y * SIZE.x] == 0 { count += 1 }
+    }
+    testing.expect_value(t, count, 16)
+    // outside of the field: nothing and an empty region
+    outside: Region = MarchingSquaresBrush(field[:], SIZE, {from = {-10, -10}, to = {-9, -9}, radius = 2, strength = 1, low = 0, high = 1})
+    testing.expect(t, outside.min.x > outside.max.x)
+}
+
+@(test)
+MarchingSquaresMarkDirtyTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{21, 21}                         // 20 x 20 cells: 4 x 4 chunks of 5
+    dirty: [16]bool
+    // a sample in the middle of a chunk
+    testing.expect_value(t, MarchingSquaresMarkDirty(dirty[:], SIZE, 5, {{7, 7}, {7, 7}}), 1)
+    testing.expect(t, dirty[1 + 1 * 4])
+    // a sample on the border between chunks belongs to the cells of all of them
+    for i in 0 ..< 16 { dirty[i] = false }
+    testing.expect_value(t, MarchingSquaresMarkDirty(dirty[:], SIZE, 5, {{5, 5}, {5, 5}}), 4)
+    // already marked ones are not counted again
+    testing.expect_value(t, MarchingSquaresMarkDirty(dirty[:], SIZE, 5, {{5, 5}, {5, 5}}), 0)
+    // the corner of the field and an empty region
+    for i in 0 ..< 16 { dirty[i] = false }
+    testing.expect_value(t, MarchingSquaresMarkDirty(dirty[:], SIZE, 5, {{20, 20}, {20, 20}}), 1)
+    testing.expect_value(t, MarchingSquaresMarkDirty(dirty[:], SIZE, 5, {{0, 0}, {-1, -1}}), 0)
+}
+
+// The point of editing: after an edit only the dirty chunks are made again, and what is kept plus what is new equals a rebuild of everything.
+@(test)
+MarchingSquaresIncrementalEditTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{41, 31}
+    CHUNK :: 8
+    field: [SIZE.x * SIZE.y]f32
+    for y in 0 ..< SIZE.y {
+        for x in 0 ..< SIZE.x {
+            field[x + y * SIZE.x] = 1 if y > 15 + int(3 * math.sin(f32(x) * 0.4)) else 0       // ground below a wavy surface
+        }
+    }
+    chunks: Vec2i = MarchingSquaresChunks(SIZE, CHUNK)
+    kept: [20]int
+    dirty: [20]bool
+    for i in 0 ..< 20 { dirty[i] = true }
+    rebuilt: int
+    for round in 0 ..< 30 {
+        for cy in 0 ..< chunks.y {
+            for cx in 0 ..< chunks.x {
+                if dirty[cx + cy * chunks.x] {
+                    kept[cx + cy * chunks.x] = MarchingSquaresCount(field[:], SIZE, 0.5, MarchingSquaresChunkCells(SIZE, CHUNK, {cx, cy}))
+                    dirty[cx + cy * chunks.x] = false
+                    rebuilt += 1
+                }
+            }
+        }
+        total: int
+        for n in kept { total += n }
+        testing.expectf(t, total == MarchingSquaresCount(field[:], SIZE, 0.5), "round %d: kept chunks plus new ones are the whole", round)
+        center: Vec2 = {f32(rand.int_max(SIZE.x)), f32(rand.int_max(SIZE.y))}
+        region: Region = MarchingSquaresBrush(field[:], SIZE, {from = center, to = center + {3, 1}, radius = 2.5, strength = -1 if round % 2 == 0 else 1, hardness = 0.3, low = 0, high = 1})
+        _ = MarchingSquaresMarkDirty(dirty[:], SIZE, CHUNK, region)
+    }
+    testing.expect(t, rebuilt < 20 + 30 * 4, "an edit rebuilds a few chunks, not all of them")
+}
+
+@(test)
+MarchingSquaresQueriesTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{6, 5}
+    field: [SIZE.x * SIZE.y]f32
+    for y in 0 ..< SIZE.y {
+        for x in 0 ..< SIZE.x {
+            field[x + y * SIZE.x] = f32(x)
+        }
+    }
+    testing.expect_value(t, MarchingSquaresValue(field[:], SIZE, {2.5, 1.2}), f32(2.5))
+    testing.expect_value(t, MarchingSquaresValue(field[:], SIZE, {-3, 1}), f32(0))               // clamped at the border
+    testing.expect_value(t, MarchingSquaresValue(field[:], SIZE, {5, 4}), f32(5))                // the last sample
+    testing.expect(t, MarchingSquaresSolid(field[:], SIZE, 2.5, {3, 2}))
+    testing.expect(t, !MarchingSquaresSolid(field[:], SIZE, 2.5, {2, 2}))
+    normal: Vec2 = MarchingSquaresNormal(field[:], SIZE, {2.5, 2})
+    testing.expect(t, abs(normal.x + 1) < 0.001 && abs(normal.y) < 0.001)                         // out of the solid side: towards smaller x
+    flat: [4]f32 = {1, 1, 1, 1}
+    testing.expect_value(t, MarchingSquaresNormal(flat[:], {2, 2}, {0.5, 0.5}), Vec2{})
+}
