@@ -135,7 +135,7 @@ partColor :: proc(part: mo.Part) -> [4]u8 {
 }
 
 // Render with the base color of the part that a triangle belongs to (`parts` empty: one color for all). Triangles outside of every part get the default color.
-RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, scratch: []Projected) {
+RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, scratch: []Projected, textures: []Texture = nil) {
     assert(len(scratch) >= len(vertices))
     Clear(target)
     if len(vertices) == 0 { return }
@@ -156,20 +156,26 @@ RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []m
     light: Vec3 = normalize(basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35)
     part: int
     base: [4]u8 = DEFAULT_COLOR
+    texture: ^Texture
     for t := 0; t + 2 < len(indices); t += 3 {
         // the parts are in index order, so the part of a triangle only moves forward
         base = DEFAULT_COLOR
+        texture = nil
         for part < len(parts) && t >= parts[part].index_offset + parts[part].index_count { part += 1 }
-        if part < len(parts) && t >= parts[part].index_offset { base = partColor(parts[part]) }
+        if part < len(parts) && t >= parts[part].index_offset {
+            base = partColor(parts[part])
+            // a texture that could not be decoded has an empty slot: the part keeps its color
+            if image := parts[part].image; image > 0 && image <= len(textures) && textures[image - 1].width > 0 { texture = &textures[image - 1] }
+        }
         ia, ib, ic := indices[t], indices[t + 1], indices[t + 2]
         a, b, c := scratch[ia], scratch[ib], scratch[ic]
         if !(a.visible && b.visible && c.visible) { continue }
-        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), base)
+        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), base, texture, parts[part].color if part < len(parts) else {1, 1, 1, 1})
     }
 }
 
 @(private)
-triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: mo.Vertex, a, b, c: Projected, id: u32, shaded_base: [4]u8) {
+triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: mo.Vertex, a, b, c: Projected, id: u32, shaded_base: [4]u8, texture: ^Texture, factor: [4]f32) {
     area: f32 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     if abs(area) < 1e-6 { return }
     min_x: int = max(int(math.floor(min(a.x, b.x, c.x))), 0)
@@ -205,6 +211,13 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
             if z >= target.depth[index] { continue }
             target.depth[index] = z
             color: [4]u8 = base
+            pixel_base: [4]u8 = base
+            // texture times the color factor (the glTF rule), as a base for the shading
+            if texture != nil && style.color_mode == .Shaded {
+                uv: [2]f32 = va.uv * w0 + vb.uv * w1 + vc.uv * w2
+                texel: [3]f32 = textureSample(texture^, uv)
+                pixel_base = {u8(texel.r * clamp(factor.r, 0, 1)), u8(texel.g * clamp(factor.g, 0, 1)), u8(texel.b * clamp(factor.b, 0, 1)), 255}
+            }
             n: Vec3 = face
             if style.smooth {
                 n = normalize(va.normal * w0 + vb.normal * w1 + vc.normal * w2)
@@ -216,7 +229,7 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
             case:
                 shade: f32 = flat_light
                 if style.smooth { shade = 0.22 + 0.78 * max(dot(n, light), 0) }
-                color = {u8(f32(base.r) * shade), u8(f32(base.g) * shade), u8(f32(base.b) * shade), 255}
+                color = {u8(f32(pixel_base.r) * shade), u8(f32(pixel_base.g) * shade), u8(f32(pixel_base.b) * shade), 255}
             }
             put(target.pixels, index, color)
         }

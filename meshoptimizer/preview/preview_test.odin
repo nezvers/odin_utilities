@@ -1,6 +1,7 @@
 #+build !js
 package meshopt_preview
 
+import "core:encoding/base64"
 import "core:testing"
 import mo ".."
 
@@ -69,4 +70,45 @@ RenderPartsTest :: proc(t: ^testing.T) {
     right: int = (44 * 64 + 52) * 4
     testing.expect(t, pixels[left] > pixels[left + 2], "the first part is red")
     testing.expect(t, pixels[right + 2] > pixels[right], "the second part is blue")
+}
+
+@(test)
+TextureDecodeTest :: proc(t: ^testing.T) {
+    png, err := base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", allocator = context.allocator)
+    testing.expect(t, err == nil)
+    defer delete(png)
+    texture, ok := TextureDecode(png, context.allocator)
+    defer TextureDestroy(&texture, context.allocator)
+    testing.expect(t, ok)
+    testing.expect_value(t, texture.width, 1)
+    testing.expect_value(t, texture.height, 1)
+    testing.expect_value(t, len(texture.pixels), 4)
+    _, not_an_image := TextureDecode({1, 2, 3, 4, 5, 6, 7, 8, 9}, context.allocator)
+    testing.expect(t, !not_an_image, "garbage is refused")
+}
+
+@(test)
+TexturedRenderTest :: proc(t: ^testing.T) {
+    // a quad whose texture is red on the left half and blue on the right half
+    vertices: [4]mo.Vertex = {
+        {position = {-1, -1, 0}, normal = {0, 0, 1}, uv = {0, 1}}, {position = {1, -1, 0}, normal = {0, 0, 1}, uv = {1, 1}},
+        {position = {1, 1, 0}, normal = {0, 0, 1}, uv = {1, 0}}, {position = {-1, 1, 0}, normal = {0, 0, 1}, uv = {0, 0}},
+    }
+    indices: [6]u32 = {0, 1, 2, 0, 2, 3}
+    parts: [1]mo.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}, image = 1}}
+    texels: [8]u8 = {255, 0, 0, 255, 0, 0, 255, 255}
+    textures: [1]Texture = {{width = 2, height = 1, pixels = texels[:]}}
+    pixels: [64 * 64 * 4]u8
+    depth: [64 * 64]f32
+    target: Target = {width = 64, height = 64, pixels = pixels[:], depth = depth[:]}
+    camera: Camera = CAMERA_DEFAULT
+    camera.yaw, camera.pitch = 0, 0
+    lo, hi := mo.MeshBounds(vertices[:])
+    CameraFrame(&camera, lo, hi)
+    scratch: [4]Projected
+    RenderParts(&target, camera, {}, vertices[:], indices[:], parts[:], scratch[:], textures[:])
+    left: int = (32 * 64 + 24) * 4
+    right: int = (32 * 64 + 40) * 4
+    testing.expect(t, pixels[left] > 60 && pixels[left + 2] == 0, "the left half is red")
+    testing.expect(t, pixels[right + 2] > 60 && pixels[right] == 0, "the right half is blue")
 }
