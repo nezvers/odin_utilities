@@ -815,3 +815,47 @@ IsoSurfaceCubesMeshTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, good)
 }
+
+// Level of detail: stride 1 is the normal mesh; stride 2 meshes the whole ball from every second sample (a closed ball with fewer triangles); a chunk with a skirt gets strips along
+// its sides, they fit the buffers of IsoSurfaceCubesLodMax and hang by the skirt vector.
+@(test)
+IsoSurfaceCubesLodTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{25, 25, 25}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    center: Vec3 = {12.3, 11.7, 12.1}
+    sphereField(field[:], SIZE, center, 8)
+    whole: Edges = {{0, 0, 0}, SIZE}
+    vertices: []Vertex = make([]Vertex, 20000)
+    indices: []u32 = make([]u32, 60000)
+    table: []i32 = make([]i32, IsoSurfaceTetraTable(whole))
+    defer { delete(vertices); delete(indices); delete(table) }
+    _, fine, ok1 := IsoSurfaceCubesLodMesh(field[:], SIZE, 0, whole, 1, {}, vertices, indices, table)
+    loose, _ := IsoSurfaceCubes(field[:], SIZE, 0, whole, nil)
+    testing.expect(t, ok1)
+    testing.expect_value(t, fine, loose * 3)
+    vc, coarse, ok2 := IsoSurfaceCubesLodMesh(field[:], SIZE, 0, whole, 2, {}, vertices, indices, table)
+    testing.expect(t, ok2 && coarse > 300)
+    testing.expect(t, coarse * 3 < fine * 2, "fewer triangles at stride 2")
+    triangles: []Triangle = make([]Triangle, coarse / 3)
+    defer delete(triangles)
+    for i in 0 ..< coarse / 3 {
+        triangles[i] = {vertices[indices[i * 3]].position, vertices[indices[i * 3 + 1]].position, vertices[indices[i * 3 + 2]].position}
+    }
+    checkClosedBall(t, triangles, center, 8, 0.12)
+    _ = vc
+    // a chunk under the ball with skirts: strips hang along the sides that face neighbours
+    chunk: Edges = {{8, 0, 8}, {16, 8, 16}}
+    max_vertices, max_indices := IsoSurfaceCubesLodMax(chunk, 2)
+    testing.expect(t, max_vertices <= len(vertices) && max_indices <= len(indices))
+    skirt: Vec3 = {0, -2, 0}
+    base_v, base_i, _ := IsoSurfaceCubesLodMesh(field[:], SIZE, 0, chunk, 2, {}, vertices, indices, table)
+    skirt_v, skirt_i, ok3 := IsoSurfaceCubesLodMesh(field[:], SIZE, 0, chunk, 2, skirt, vertices, indices, table)
+    testing.expect(t, ok3)
+    testing.expect(t, skirt_v > base_v && skirt_i > base_i)
+    testing.expect_value(t, (skirt_i - base_i) % 12, 0)
+    testing.expect(t, skirt_v <= max_vertices && skirt_i <= max_indices)
+    testing.expect(t, skirt_v - base_v == 2 * ((skirt_i - base_i) / 12), "two new vertices for every strip")
+    // too small buffers are reported
+    _, _, small := IsoSurfaceCubesLodMesh(field[:], SIZE, 0, chunk, 2, skirt, vertices[:skirt_v - 1], indices, table)
+    testing.expect(t, !small)
+}
