@@ -173,3 +173,23 @@ PipelineTest :: proc(t: ^testing.T) {
     indices[0] = 0
     testing.expect(t, !MeshOptimize(vertices, indices[:], settings, out_vertices[:3], out_indices, &result))
 }
+
+@(test)
+CompressAndMeshletsTest :: proc(t: ^testing.T) {
+    positions: [dynamic][3]f32
+    indices: [dynamic]u32
+    defer delete(positions)
+    defer delete(indices)
+    gridMake(30, &positions, &indices)
+    vertices := make([]Vertex, len(positions))
+    defer delete(vertices)
+    for p, i in positions { vertices[i] = {position = p, normal = {0, 0, 1}} }
+    compression := MeshCompress(vertices, indices[:])
+    testing.expect(t, compression.round_trip, "decoding gives the mesh back")
+    testing.expect(t, compression.vertex_bytes + compression.index_bytes < compression.raw_bytes / 2, "the codecs at least halve the size of a grid")
+    meshlets := MeshMeshlets(vertices, indices[:])
+    testing.expect(t, meshlets.count > 1)
+    testing.expect_value(t, meshlets.triangles, len(indices) / 3)
+    testing.expect(t, meshlets.average_fill > 0.3 && meshlets.average_fill <= 1)
+    testing.expect_value(t, MeshCompress(nil, nil), Compression{})
+}

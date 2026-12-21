@@ -20,7 +20,7 @@ Odin bindings for [meshoptimizer](https://github.com/zeux/meshoptimizer) (Arseny
 The library is not in the repository: until `tool/build_lib` has run, compiling stops with the exact command (like Odin's vendor packages). The tool fetches the sources itself and builds a native library and, when `wasm-ld` and Odin's `vendor/libc-shim` are there, an object for the web (`js_wasm32`); `MESHOPTIMIZER_SOURCE=<checkout>` uses sources you already have.
 
 ## Library
-- Package `meshopt` (this folder): `meshoptimizer.odin` has the bindings of `src/meshoptimizer.h` (the C interface: `meshopt_simplifyWithAttributes` is `meshopt.SimplifyWithAttributes`, `meshopt_Meshlet` is `meshopt.Meshlet`, option masks are `bit_set`s: `{.LockBorder, .Prune}`). The C++ templates are not bound; indices are `u32`. `pipeline.odin` is the embeddable part:
+- Package `meshopt` (this folder): `meshoptimizer.odin` has the bindings of `src/meshoptimizer.h` (the C interface: `meshopt_simplifyWithAttributes` is `meshopt.SimplifyWithAttributes`, `meshopt_Meshlet` is `meshopt.Meshlet`, option masks are `bit_set`s: `{.LockBorder, .Prune}`). The C++ templates are not bound; indices are `u32`. `pipeline.odin` is the embeddable part (`MeshOptimize`, `MeshAnalyze`, `MeshCompress`: encode, decode and compare, `MeshMeshlets`):
 
 ```odin
 settings: meshopt.Settings = meshopt.SETTINGS_DEFAULT      // weld, simplify to half, vertex cache, overdraw, vertex fetch

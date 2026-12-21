@@ -69,6 +69,8 @@ State :: struct {
     out_indices: []u32,
     result: mo.Result,
     optimize_milliseconds: f64,
+    compression: [2]mo.Compression,         // original, optimized
+    meshlets: [2]mo.Meshlets,
     projected: []pv.Projected,
 
     model_name: [128]u8,
@@ -253,6 +255,10 @@ optimize :: proc() {
     start: time.Tick = time.tick_now()
     ok: bool = mo.MeshOptimize(state.source_vertices[:state.source_count], state.source_indices[:state.source_index_count], settings, state.out_vertices, state.out_indices, &state.result, context.temp_allocator)
     state.optimize_milliseconds = time.duration_milliseconds(time.tick_since(start))
+    state.compression[0] = mo.MeshCompress(state.source_vertices[:state.source_count], state.source_indices[:state.source_index_count], context.temp_allocator)
+    state.compression[1] = mo.MeshCompress(state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], context.temp_allocator)
+    state.meshlets[0] = mo.MeshMeshlets(state.source_vertices[:state.source_count], state.source_indices[:state.source_index_count], context.temp_allocator)
+    state.meshlets[1] = mo.MeshMeshlets(state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], context.temp_allocator)
     free_all(context.temp_allocator)
     if !ok { say("the chain refused this mesh (indices outside of the vertices?)") }
     state.runs += 1
@@ -321,11 +327,11 @@ draw :: proc(ctx: ^kit.Context) {
             if ui.UiRow(c, {gap = 10}) {
                 if ui.UiColumn(c, {gap = 2, size = {ui.Fixed(VIEW_WIDTH), {}}}) {
                     ui.UiTitle(c, "Original", 1)
-                    statistics(c, state.result.before, 0, 0)
+                    statistics(c, state.result.before, 0, 0, 0)
                 }
                 if ui.UiColumn(c, {gap = 2, size = {ui.Fixed(VIEW_WIDTH), {}}}) {
                     ui.UiTitle(c, "Optimized", 1)
-                    statistics(c, state.result.after, state.result.error, state.optimize_milliseconds)
+                    statistics(c, state.result.after, state.result.error, state.optimize_milliseconds, 1)
                 }
             }
         }
@@ -424,9 +430,11 @@ refreshViews :: proc(ctx: ^kit.Context) {
     }
 }
 
-statistics :: proc(c: ^ui.Context, stats: mo.Statistics, error: f32, milliseconds: f64) {
+statistics :: proc(c: ^ui.Context, stats: mo.Statistics, error: f32, milliseconds: f64, side: int) {
     ui.UiLabel(c, fmt.tprintf("%d vertices, %d triangles", stats.vertices, stats.triangles))
     ui.UiLabel(c, fmt.tprintf("ACMR %.3f  ATVR %.3f  overfetch %.3f  overdraw %.3f", stats.cache.acmr, stats.cache.atvr, stats.fetch.overfetch, stats.overdraw.overdraw))
+    compression: mo.Compression = state.compression[side]
+    ui.UiLabel(c, fmt.tprintf("raw %d KB, compressed %d KB%s; %d meshlets", compression.raw_bytes / 1024, (compression.vertex_bytes + compression.index_bytes) / 1024, "" if compression.round_trip else " (round trip failed)", state.meshlets[side].count))
     if milliseconds > 0 { ui.UiLabelDim(c, fmt.tprintf("simplification error %.4f, the chain took %.1f ms", error, milliseconds)) }
 }
 
@@ -468,6 +476,7 @@ script: []kit.Step = {
         return state.runs >= 1 && state.result.before.triangles == 40000 && state.result.after.triangles > 0 && state.result.after.triangles < 40000
     }, "the generated torus is simplified when the viewer starts"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.result.after.cache.acmr < state.result.before.cache.acmr + 0.001 }, "the optimized mesh is not worse for the vertex cache"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.compression[0].round_trip && state.compression[1].round_trip && state.meshlets[1].count > 0 }, "both meshes compress and decode back, and split into meshlets"),
     kit.Capture("meshoptimizer_viewer_start"),
 
     // a smaller share of the triangles gives fewer triangles
