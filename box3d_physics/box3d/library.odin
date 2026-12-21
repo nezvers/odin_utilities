@@ -18,6 +18,7 @@ when LIB_PATH != "" {
 		#panic("Could not find the compiled Box3D library at \"box3d_physics/box3d/" + LIB_PATH + "\". Build it once, from the odin_utilities folder, with:\n\n" +
 			"    odin run box3d_physics/box3d/tool/build_lib\n\n" +
 			"That tool clones the Box3D sources (git is needed) into references/box3d and compiles them with a C compiler: clang and llvm-ar on Windows (LLVM from https://releases.llvm.org), cc and ar on Linux and macOS (Debian and Ubuntu: sudo apt install clang llvm).\n" +
+			"The web build (js_wasm32) object comes from the same tool and needs wasm-ld of LLVM too (Debian and Ubuntu: sudo apt install lld) and Odin's vendor/libc-shim.\n" +
 			"To use sources you already have: set BOX3D_SOURCE=<path of the box3d checkout> before running it.")
 	}
 }
