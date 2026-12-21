@@ -4,6 +4,7 @@ package box3d_sample_issues
 import b3 "../../box3d"
 import b3o "../.."
 import shared "../../shared"
+import meshopt "../../../meshoptimizer"
 
 // ------------------------------------------------------------------------------------------------
 // s&box mover
@@ -393,33 +394,52 @@ ghost_clip_span :: proc(a0, a1, c0, c1: f32) -> (o0: f32, o1: f32, ok: bool) {
     return o0, o1, o1 - o0 > 0.01
 }
 
-// Replaces Remesh of the C++ file. That one welds exact duplicates and then lets meshoptimizer (meshopt_simplify) collapse every edge that
-// leaves the surface in place, which closes the t-junction seams. There is no meshoptimizer in the Odin tree, so only the exact weld
-// (meshopt_generateVertexRemap + remap) is done here; b3.CreateMesh welds again with its own tolerance. Returns the number of simplify
-// passes, which is 0 here.
+// Remesh of the C++ file: weld exact duplicates, then let meshoptimizer collapse every edge that leaves the surface in place, which closes the
+// t-junction seams. The error limit is absolute (meters). Locked border vertices are fixed per call, so a corner held by a t-junction stays locked
+// after its seam closes: repeating reclassifies, but the limit applies per pass, so the deviation can accumulate. Winding is not repaired.
+// Returns the number of passes.
 @(private = "file")
-ghost_remesh_weld :: proc(vertices: ^[dynamic]b3.Vec3, indices: ^[dynamic]i32) -> int {
-    remap: map[b3.Vec3]i32
-    remap.allocator = context.allocator
+ghost_remesh_weld :: proc(vertices: ^[dynamic]b3.Vec3, indices: ^[dynamic]i32, error_limit: f32, repeat: bool) -> int {
+    index_count: uint = uint(len(indices))
+    source: [^]u32 = cast([^]u32)raw_data(indices^)
+    remap: []u32 = make([]u32, len(vertices))
     defer delete(remap)
+    vertex_count: uint = meshopt.GenerateVertexRemap(raw_data(remap), source, index_count, raw_data(vertices^), uint(len(vertices)), size_of(b3.Vec3))
 
-    welded_vertices: [dynamic]b3.Vec3
-    defer delete(welded_vertices)
+    welded: []u32 = make([]u32, index_count)
+    defer delete(welded)
+    meshopt.RemapIndexBuffer(raw_data(welded), source, index_count, raw_data(remap))
+    positions: []b3.Vec3 = make([]b3.Vec3, vertex_count)
+    defer delete(positions)
+    meshopt.RemapVertexBuffer(raw_data(positions), raw_data(vertices^), uint(len(vertices)), size_of(b3.Vec3), raw_data(remap))
 
-    for &index in indices {
-        vertex: b3.Vec3 = vertices[index]
-        new_index, found := remap[vertex]
-        if !found {
-            new_index = i32(len(welded_vertices))
-            append(&welded_vertices, vertex)
-            remap[vertex] = new_index
+    simplified: []u32 = make([]u32, index_count)
+    defer delete(simplified)
+    welded_count: uint = index_count
+    pass_count: int
+    for {
+        simplified_count: uint = meshopt.Simplify(raw_data(simplified), raw_data(welded), welded_count, &positions[0][0], vertex_count, size_of(b3.Vec3), 0, error_limit, {.ErrorAbsolute}, nil)
+        pass_count += 1
+        reduced: bool = simplified_count < welded_count
+        copy(welded[:simplified_count], simplified[:simplified_count])
+        welded_count = simplified_count
+        if !repeat || !reduced {
+            break
         }
-        index = new_index
     }
 
-    clear(vertices)
-    append(vertices, ..welded_vertices[:])
-    return 0
+    // keep the vertices that are still used, in order of first use
+    used: []b3.Vec3 = make([]b3.Vec3, vertex_count)
+    defer delete(used)
+    used_count: uint = meshopt.OptimizeVertexFetch(raw_data(used), raw_data(welded), welded_count, raw_data(positions), vertex_count, size_of(b3.Vec3))
+
+    resize(vertices, int(used_count))
+    copy(vertices[:], used[:used_count])
+    resize(indices, int(welded_count))
+    for i in 0 ..< int(welded_count) {
+        indices[i] = i32(welded[i])
+    }
+    return pass_count
 }
 
 @(private = "file")
@@ -495,7 +515,7 @@ ghost_chunk_create :: proc(ctx: ^b3o.SampleContext, chunk: int, x0_u, x1_u: f32)
     }
 
     if ghost_remesh {
-        ghost_simplify_pass_count[chunk] = ghost_remesh_weld(&vertices, &indices)
+        ghost_simplify_pass_count[chunk] = ghost_remesh_weld(&vertices, &indices, 0.001 * ghost_simplify_error_mm, ghost_repeat_simplify)
     }
 
     ghost_chunk_triangle_count[chunk] = len(indices) / 3
@@ -578,9 +598,9 @@ ghost_render :: proc(ctx: ^b3o.SampleContext) {
 
     if ghost_remesh {
         if ghost_combine_chunks {
-            b3o.DrawTextLine(ctx, "simplify passes: %d (exact weld only, no meshoptimizer)", ghost_simplify_pass_count[0])
+            b3o.DrawTextLine(ctx, "simplify passes: %d", ghost_simplify_pass_count[0])
         } else {
-            b3o.DrawTextLine(ctx, "simplify passes: %d + %d (exact weld only, no meshoptimizer)", ghost_simplify_pass_count[0], ghost_simplify_pass_count[1])
+            b3o.DrawTextLine(ctx, "simplify passes: %d + %d", ghost_simplify_pass_count[0], ghost_simplify_pass_count[1])
         }
     }
 }
@@ -598,10 +618,10 @@ ghost_controls :: proc(ctx: ^b3o.SampleContext) {
 
     rebuild: bool = b3o.UiCheckbox(ctx.ui, "Fix Winding", &ghost_fix_winding)
     rebuild = b3o.UiCheckbox(ctx.ui, "Combine Chunks", &ghost_combine_chunks) || rebuild
-    rebuild = b3o.UiCheckbox(ctx.ui, "Remesh (weld only)", &ghost_remesh) || rebuild
+    rebuild = b3o.UiCheckbox(ctx.ui, "Remesh (meshoptimizer)", &ghost_remesh) || rebuild
 
-    // no effect without meshoptimizer: the slider is kept for the layout of the C++ panel
     _ = b3o.UiSlider(ctx.ui, "Simplify Error (mm)", &ghost_simplify_error_mm, 0.1, 50)
+    rebuild = (b3o.UiSliderReleased(ctx.ui, &ghost_simplify_error_mm) && ghost_remesh) || rebuild
 
     rebuild = (b3o.UiCheckbox(ctx.ui, "Repeat Simplify", &ghost_repeat_simplify) && ghost_remesh) || rebuild
 
