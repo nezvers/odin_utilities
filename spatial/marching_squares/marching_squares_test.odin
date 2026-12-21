@@ -515,7 +515,7 @@ MarchingSquaresRayMatchesAllSegmentsTest :: proc(t: ^testing.T) {
         origin: Vec2 = {rand.float32() * 11, rand.float32() * 9}
         angle: f32 = rand.float32() * math.TAU
         dir: Vec2 = {math.cos(angle), math.sin(angle)}
-        if MarchingSquaresSolid(field[:], SIZE, 0.5, origin) { continue }
+        if MarchingSquaresInside(field[:], SIZE, 0.5, origin) { continue }
         best: f32 = max(f32)
         for s in segments[:count] {
             distance, ok := rayVsSegment(origin, dir, s)
@@ -576,7 +576,7 @@ MarchingSquaresSweepMatchesSteppingTest :: proc(t: ^testing.T) {
         from: Vec2 = {1 + rand.float32() * 9, 1 + rand.float32() * 7}
         to: Vec2 = from + {rand.float32() * 6 - 3, rand.float32() * 6 - 3}
         radius: f32 = 0.3 + rand.float32() * 0.4
-        if MarchingSquaresSolid(field[:], SIZE, 0.5, from) { continue }
+        if MarchingSquaresInside(field[:], SIZE, 0.5, from) { continue }
         overlapping: bool
         for s in segments[:count] {
             if distanceToSegment(from, s.from, s.to) <= radius { overlapping = true }
@@ -879,7 +879,7 @@ MarchingSquaresBoxTest :: proc(t: ^testing.T) {
             }
             return false
         }
-        if overlaps(blobs[:], BIG, start, box) || MarchingSquaresSolid(blobs[:], BIG, 0.5, start) { continue }
+        if overlaps(blobs[:], BIG, start, box) || MarchingSquaresInside(blobs[:], BIG, 0.5, start) { continue }
         angle: f32 = rand.float32() * 6.2831853
         move: Vec2 = {math.cos(angle), math.sin(angle)} * (2 + rand.float32() * 6)
         length: f32 = math.hypot(move.x, move.y)
@@ -915,4 +915,62 @@ MarchingSquaresChunkOfTest :: proc(t: ^testing.T) {
     hit: Hit = MarchingSquaresRay(field[:], SIZE, 0.5, {20, 2}, {0, 1}, 100)
     testing.expect(t, hit.hit)
     testing.expect_value(t, MarchingSquaresChunkOf(SIZE, 8, hit.point), Vec2i{2, 1})
+}
+
+// `MarchingSquaresInside` is the filled region exactly: on random fields (saddles included) it agrees with "the point lies in a triangle of MarchingSquaresFill" for random points
+// away from the outline, and a point just to either side of an outline segment is inside on the inside (positive cross) side only. Where `Solid` (bilinear) differs it is the
+// bilinear curve that is off, never this.
+@(test)
+MarchingSquaresInsideTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{14, 12}
+    field: [SIZE.x * SIZE.y]f32
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(5, generator)
+    context.random_generator = generator
+    triangles: [(SIZE.x - 1) * (SIZE.y - 1) * 4]Triangle
+    segments: [(SIZE.x - 1) * (SIZE.y - 1) * 2]Segment
+    disagree_with_solid: int
+    tested: int
+    for round in 0 ..< 20 {
+        for &v in field { v = rand.float32() }
+        n, ok := MarchingSquaresFill(field[:], SIZE, 0.5, triangles[:])
+        testing.expect(t, ok)
+        in_fill :: proc(tris: []Triangle, p: Vec2) -> bool {
+            for tri in tris {
+                a, b, c := tri[0], tri[1], tri[2]
+                d1: f32 = (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y)
+                d2: f32 = (p.x - c.x) * (b.y - c.y) - (b.x - c.x) * (p.y - c.y)
+                d3: f32 = (p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y)
+                negative: bool = d1 < 0 || d2 < 0 || d3 < 0
+                positive: bool = d1 > 0 || d2 > 0 || d3 > 0
+                if !(negative && positive) { return true }
+            }
+            return false
+        }
+        for _ in 0 ..< 400 {
+            p: Vec2 = {rand.float32() * f32(SIZE.x - 1), rand.float32() * f32(SIZE.y - 1)}
+            inside: bool = MarchingSquaresInside(field[:], SIZE, 0.5, p)
+            if inside != in_fill(triangles[:n], p) {
+                // only a point within a hair of the outline may differ (the edge of a triangle)
+                testing.expectf(t, false, "round %d: %v inside %v but the fill says %v", round, p, inside, !inside)
+                return
+            }
+            tested += 1
+            if inside != MarchingSquaresSolid(field[:], SIZE, 0.5, p) { disagree_with_solid += 1 }
+        }
+        // each outline segment: a hair to its inside is inside, a hair to the other side is not (the inside is on the positive cross side)
+        count, _ := MarchingSquaresSegments(field[:], SIZE, 0.5, segments[:])
+        for seg in segments[:count] {
+            mid: Vec2 = (seg.from + seg.to) * 0.5
+            dir: Vec2 = seg.to - seg.from
+            length: f32 = math.sqrt(dir.x * dir.x + dir.y * dir.y)
+            if length < 0.05 { continue }
+            normal: Vec2 = {-dir.y, dir.x} / length            // the positive cross side is the inside
+            testing.expect(t, MarchingSquaresInside(field[:], SIZE, 0.5, mid + normal * 0.002), "a hair to the inside is inside")
+            testing.expect(t, !MarchingSquaresInside(field[:], SIZE, 0.5, mid - normal * 0.002), "a hair to the outside is outside")
+        }
+    }
+    testing.expect(t, tested == 20 * 400)
+    testing.expectf(t, disagree_with_solid > 0, "the bilinear Solid differs from the outline somewhere (%d of %d), which is the reason for this proc", disagree_with_solid, tested)
 }

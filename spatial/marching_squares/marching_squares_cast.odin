@@ -2,7 +2,7 @@ package marching_squares
 
 // Ray casts and circle sweeps against the outline of a field, without making the outline first: they walk the cells the ray or the sweep touches and
 // test the segments of those cells only. For bullets, a character that moves over editable terrain, a camera that must not enter the ground.
-// Limits: the start of a ray that is inside of the terrain is a hit at distance 0 (decided with MarchingSquaresSolid, the bilinear value, which can
+// Limits: the start of a ray that is inside of the terrain is a hit at distance 0 (decided with MarchingSquaresInside, the outline itself; the bilinear `MarchingSquaresSolid` can
 // differ from the outline by a fraction of a cell); a sweep costs in proportion to the area it covers, so sweep per frame, not across the map.
 
 import "core:math"
@@ -43,7 +43,7 @@ MarchingSquaresRay :: proc(field: []f32, size: Vec2i, iso: f32, origin, directio
     length: f32 = math.hypot(direction.x, direction.y)
     assert(length > 0, "a ray needs a direction")
     dir: Vec2 = direction / length
-    if MarchingSquaresSolid(field, size, iso, origin) {
+    if MarchingSquaresInside(field, size, iso, origin) {
         return {hit = true, distance = 0, point = origin, normal = MarchingSquaresNormal(field, size, origin), position = origin}
     }
     // clip the ray to the field (outside of it nothing is solid)
@@ -128,7 +128,7 @@ rayVsCircle :: proc(origin, dir, center: Vec2, radius: f32) -> (t: f32, ok: bool
 MarchingSquaresSweepCircle :: proc(field: []f32, size: Vec2i, iso: f32, from, to: Vec2, radius: f32, smooth: bool = true) -> Hit {
     assert(size.x >= 2 && size.y >= 2)
     assert(radius > 0)
-    if MarchingSquaresSolid(field, size, iso, from) {
+    if MarchingSquaresInside(field, size, iso, from) {
         return {hit = true, distance = 0, point = from, position = from, normal = MarchingSquaresNormal(field, size, from)}
     }
     move: Vec2 = to - from
