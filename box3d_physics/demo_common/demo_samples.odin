@@ -141,6 +141,11 @@ script_head: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.step_count < 10 }, "R restarts the sample: the step counter starts over"),
     kit.Wait(2),
+    kit.Tap(.I),
+    kit.Wait(20),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.show_profile && host.ctx.profile.count > 5 }, "I shows the profile panel and the world steps are recorded"),
+    kit.Tap(.I),
+    kit.Wait(1),
 }
 
 // After the head the script visits every sample of the library: the next one and a run of simulation (a bug that only shows while a sample runs). The first sample of

@@ -70,6 +70,8 @@ SampleContext :: struct {
     restart: bool,                          // the sample is created again (R): keep the camera
     step_count: int,
     did_step: bool,
+    profile: ProfileHistory,
+    show_profile: bool,         // key I
 
     // mouse grab (Sample::MouseDown with Ctrl)
     mouse_body: b3.BodyId,
@@ -389,6 +391,7 @@ destroySampleWorld :: proc(ctx: ^SampleContext, sample: ^Sample) {
 createSampleWorld :: proc(ctx: ^SampleContext, sample: ^Sample, restart: bool) {
     ctx.step_count = 0
     ctx.did_step = false
+    ctx.profile = {}
     ctx.single_step = 0
     ctx.pause = false
     ctx.restart = restart
@@ -444,6 +447,9 @@ HostPanels :: proc(host: ^SampleHost) {
         hostUi(host, GetSample(host.selected))
     }
     hostText(host)
+    if host.show_ui && host.ctx.show_profile && SampleHasProfile(GetSample(host.selected)) {
+        ProfilePanel(&host.backend, &host.ctx.profile, BROWSER_WIDTH + 8, host.screen.y - 30)
+    }
 }
 
 // The time step of this frame (0 when paused): the pause and the single step counter are used up by SampleStep
@@ -485,6 +491,7 @@ SampleStep :: proc(ctx: ^SampleContext) {
         b3.World_Step(ctx.world, time_step, ctx.sub_steps)
         ctx.step_count += 1
         ctx.did_step = true
+        ProfileRecord(&ctx.profile, b3.World_GetProfile(ctx.world))
     }
 
     // the surface under the cursor (the readout of some samples)
@@ -517,6 +524,7 @@ hostInput :: proc(host: ^SampleHost, sample: ^Sample, over_ui: bool) {
     if input.key_pressed[.LEFT_BRACKET] || input.key_pressed[.PAGE_UP] { HostSelect(host, host.selected - 1); return }
     if input.key_pressed[.RIGHT_BRACKET] || input.key_pressed[.PAGE_DOWN] { HostSelect(host, host.selected + 1); return }
     if input.key_pressed[.TAB] { host.show_ui = !host.show_ui }
+    if input.key_pressed[.I] { ctx.show_profile = !ctx.show_profile }
     if input.key_pressed[.HOME] || input.key_pressed[.F] { CameraSetView(camera, ctx.home_yaw, ctx.home_pitch, ctx.home_radius, ctx.home_pivot) }
 
     // Camera: right button orbits, middle button or shift + right button pans, the wheel zooms. In third person the sample follows its body and the mouse looks.
@@ -690,11 +698,24 @@ hostUi :: proc(host: ^SampleHost, sample: ^Sample) {
         UiSpace(ui)
     }
     UiLabel(ui, "World", UI_COLOR_TITLE)
-    UiSlider(ui, "Hertz", &ctx.hertz, 30, 240)
-    UiSliderInt(ui, "Sub-steps", &ctx.sub_steps, 1, 8)
-    UiCheckbox(ui, "Sleep", &ctx.enable_sleep)
-    UiCheckbox(ui, "Warm starting", &ctx.enable_warm_starting)
-    UiCheckbox(ui, "Continuous", &ctx.enable_continuous)
+    if SampleHasSolverControls(sample) {
+        UiSlider(ui, "Hertz", &ctx.hertz, 5, 240)
+        UiSliderInt(ui, "Sub-steps", &ctx.sub_steps, 1, 50)
+        UiSliderInt(ui, "Bounce iterations", &ctx.restitution_iterations, 0, 8)
+        recycle_cm: f32 = 100 * ctx.recycle_distance
+        if UiSlider(ui, "Recycle (cm)", &recycle_cm, 0, 10) {
+            ctx.recycle_distance = 0.01 * recycle_cm
+            b3.World_SetContactRecycleDistance(ctx.world, ctx.recycle_distance)
+        }
+        UiCheckbox(ui, "Sleep", &ctx.enable_sleep)
+        UiCheckbox(ui, "Warm starting", &ctx.enable_warm_starting)
+        UiCheckbox(ui, "Continuous", &ctx.enable_continuous)
+        UiCheckbox(ui, "Bounce propagation", &ctx.enable_restitution_propagation)
+        // not ported: Workers (one thread, no task system in the samples) and SSE2 Fallback
+    }
+    if SampleHasProfile(sample) {
+        UiCheckbox(ui, "Profile (I)", &ctx.show_profile)
+    }
     UiCheckbox(ui, "Pause (P) / step (.)", &ctx.pause)
     UiLabel(ui, "Draw", UI_COLOR_TITLE)
     UiCheckbox(ui, "Shapes", &ctx.debug_draw.drawShapes)
