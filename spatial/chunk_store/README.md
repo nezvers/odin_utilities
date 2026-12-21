@@ -45,6 +45,8 @@ cs.ChunkStoreInit(&store, SAMPLES, slots[:], values[:], materials[:], &files, cf
 
 A terrain window on a pack across two sessions (dig, scroll far enough that chunks are evicted and written, close, open again: the dig is there) is the test `ChunkPackWorldSessionsTest`; it is the shortest example of `IsoSurfaceWorldFill`, `IsoSurfaceWorldScroll`, `IsoSurfaceWorldStore`, `ChunkStoreFlush` and the pack together.
 
+`ChunkPackOpenDisk(&pack, path, index_path, SAMPLES, true, scratch[:], generator, user)` keeps the index in a second file instead of memory (32 byte buckets, doubling when half full), so memory use does not grow with the world: no `entries` array, a lookup is one to a few small reads. The index is only a cache of the log: a missing, damaged or longer-than-the-log index is rebuilt from the log, one that is behind it (a crash) reads the records it has not seen. `ChunkPackSync` writes its header; close does too.
+
 ## Known limits
 - Without the index a slot is found by a scan (the last one used is remembered): a few hundred slots are fine, thousands want the index.
 - A chunk slice is valid until the next `ChunkStoreGet` that may evict: use it, then ask for the next.
