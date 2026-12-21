@@ -198,7 +198,8 @@ uri_parse :: proc(uri: Uri, gltf_dir: string) -> Uri {
     str_data := uri.(string)
     type_idx := strings.index_rune(str_data, ':')
     if type_idx == -1 {
-        // Check if this is possible file and if so load it
+        // Check if this is possible file and if so load it (no folder given: the bytes of the file were read by the caller, there is nothing to read)
+        if len(gltf_dir) == 0 { return uri }
         bytes, read_err := os.read_entire_file_from_path(fmt.tprintf("%s/%s", gltf_dir, str_data), context.allocator)
         if read_err != nil {
             return uri

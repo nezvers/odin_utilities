@@ -3,6 +3,7 @@ package meshopt_io
 
 import "base:runtime"
 import "core:os"
+import "core:path/filepath"
 import mo ".."
 
 // Load a mesh file of the operating system; the format is the one of the extension
@@ -29,7 +30,7 @@ MeshLoadFileModel :: proc(path: string, allocator: runtime.Allocator) -> (model:
     if format == .Unknown { return }
     bytes, err := os.read_entire_file(path, context.temp_allocator)
     if err != nil { return }
-    return MeshLoadModel(bytes, format, allocator)
+    return MeshLoadModel(bytes, format, allocator, directory = filepath.dir(path))
 }
 
 // Write a mesh to a file; the format is the one of the extension (.obj, .glb)
