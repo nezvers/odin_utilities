@@ -70,6 +70,7 @@ State :: struct {
     source_parts: [MAX_PARTS]mo.Part,       // the materials of the model (none for an OBJ file)
     source_part_count: int,
     images: []mio.Image,                    // the textures of the parts, carried to the saved .glb
+    image_textures: []pv.Texture,           // the same decoded for the preview (an empty one when the format is not read)
     out_parts: [MAX_PARTS]mo.Part,
     out_part_count: int,
     source_index_count: int,
@@ -212,6 +213,9 @@ dropImages :: proc() {
     for image in state.images { delete(image.mime_type); delete(image.data) }
     delete(state.images)
     state.images = nil
+    for &texture in state.image_textures { pv.TextureDestroy(&texture, context.allocator) }
+    delete(state.image_textures)
+    state.image_textures = nil
 }
 
 // Takes a mesh as the model that is looked at (copied into the fixed buffers); false when it does not fit
@@ -257,6 +261,8 @@ loadModel :: proc(path: string, bytes: []u8) {
     if setModel(name, vertices, indices, parts) {
         state.images = model.images
         keep_images = true
+        state.image_textures = make([]pv.Texture, len(state.images))
+        for image, i in state.images { state.image_textures[i], _ = pv.TextureDecode(image.data, context.allocator) }
     }
 }
 
@@ -477,7 +483,7 @@ refreshViews :: proc(ctx: ^kit.Context) {
             indices = state.out_indices[:state.result.index_count]
             parts = state.out_parts[:state.out_part_count]
         }
-        pv.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected)
+        pv.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected, state.image_textures)
         kit.TextureUnload(ctx, state.textures[i])
         state.textures[i] = kit.TextureFromPixels(ctx, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4])
     }
