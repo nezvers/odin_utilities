@@ -43,6 +43,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
     - ✅ grid 2D (4-way Manhattan, 8-way Euclidian)
 - ✅ [Atlas Packer][atlas_packer] `odin run atlas_packer/demo_raylib -out:atlas_packer/demo.exe`
 - ✅ Box2d Odin `odin run box2d_physics/demo_raylib`
+- ✅ Box3d Odin `odin run box3d_physics/demo_raylib`
 - ✅ Game math `odin run game_math/demo_raylib`
 - ✅ Noise `odin run noise/demo_raylib`
     - ❎ cool math (lerps, vectors, jump arcs)

@@ -12,6 +12,7 @@ box2d_physics/glue_karl2d
 box2d_physics/glue_raylib
 box2d_physics/kit
 box2d_physics/samples
+box3d_physics/samples/tree
 browser_extension
 browser_extension/demo
 browser_extension/runtime
