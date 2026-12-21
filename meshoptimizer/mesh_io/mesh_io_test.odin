@@ -2,6 +2,8 @@
 package meshopt_io
 
 import "core:encoding/base64"
+import "core:fmt"
+import "core:os"
 import "core:testing"
 import mo ".."
 
@@ -131,4 +133,32 @@ ImagesSurviveTest :: proc(t: ^testing.T) {
         testing.expect_value(t, model.parts[0].image, 0)
         testing.expect_value(t, model.parts[1].image, 1)
     }
+}
+
+// The textured models in assets/gltf are the user's own local files (git ignored): the test runs where they are
+@(test)
+LocalTexturedModelTest :: proc(t: ^testing.T) {
+    path :: #directory + "../../assets/gltf/Brain_Hopper.glb"
+    if !os.exists(path) {
+        fmt.println("SKIPPED: assets/gltf/Brain_Hopper.glb is not there")
+        return
+    }
+    model, ok := MeshLoadFileModel(path, context.allocator)
+    defer ModelDestroy(&model, context.allocator)
+    testing.expect(t, ok)
+    testing.expect_value(t, len(model.images), 1)
+    out_vertices := make([]mo.Vertex, len(model.indices))
+    out_indices := make([]u32, len(model.indices))
+    out_parts := make([]mo.Part, len(model.parts))
+    defer { delete(out_vertices); delete(out_indices); delete(out_parts) }
+    result: mo.Result
+    testing.expect(t, mo.MeshOptimizeParts(model.vertices, model.indices, model.parts, mo.SETTINGS_DEFAULT, out_vertices, out_indices, out_parts, &result))
+    glb := MeshSaveGlbModel(out_vertices[:result.vertex_count], out_indices[:result.index_count], out_parts, model.images, context.allocator)
+    defer delete(glb)
+    again, again_ok := MeshLoadModel(glb, .Glb, context.allocator)
+    defer ModelDestroy(&again, context.allocator)
+    testing.expect(t, again_ok)
+    testing.expect_value(t, len(again.images), 1)
+    if len(again.images) == 1 && len(model.images) == 1 { testing.expect(t, string(again.images[0].data) == string(model.images[0].data), "the palette is the same file") }
+    testing.expect_value(t, again.parts[0].image, 1)
 }
