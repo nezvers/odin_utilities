@@ -38,7 +38,7 @@ if meshopt.MeshOptimize(vertices, indices, settings, out_vertices, out_indices, 
 - `demo_common/` (+ thin `demo_raylib`, `demo_karl2d`): the viewer.
 
 ## The viewer
-Open a model with the file browser or drop a `.obj`, `.gltf` or `.glb` on the window (raylib everywhere, Karl2D on Windows). The panel runs the chain on every change and shows the original and the optimized mesh side by side with one orbit camera: left button turns, right or middle button moves, wheel zooms, F frames the model. Save writes the optimized mesh as `.glb` or `.obj`. Colors by triangle make the work of the simplifier visible, edges show the triangles.
+Open a model with the file browser or drop a `.obj`, `.gltf` or `.glb` on the window (raylib everywhere, Karl2D on Windows). The panel runs the chain on every change and shows the original and the optimized mesh side by side with one orbit camera: left button turns, right or middle button moves, wheel zooms, F frames the model, and the layout switch shows one view at the width of both. Save writes the optimized mesh as `.glb` or `.obj`. Colors by triangle make the work of the simplifier visible, edges show the triangles.
 
 ## Known limits
 - Not bound: the C++ index templates, `meshopt_generateVertexRemapCustom` callbacks work but have no helper, the opacity micromap and remesh procedures are bound without a helper.

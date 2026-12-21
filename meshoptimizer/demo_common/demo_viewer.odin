@@ -32,6 +32,7 @@ MAX_VERTICES :: 400_000
 MAX_INDICES :: 1_500_000
 FILE_CAPACITY :: 48 * 1024 * 1024
 VIEW_WIDTH :: 450
+BIG_WIDTH :: 2 * VIEW_WIDTH + 10         // one view as wide as both
 VIEW_HEIGHT :: 520
 PANEL_WIDTH :: 340
 
@@ -42,6 +43,7 @@ SAVE_OBJ_FILTERS: [1]fb.Filter = {{name = "Wavefront OBJ", extensions = {"obj"}}
 // a widget as wide as the panel
 wide :: proc() -> ui.Size { return {width = ui.Grow()} }
 
+LAYOUTS: [3]string = {"Both", "Original", "Optimized"}
 COLOR_MODES: [3]string = {"Shaded", "Triangles", "Normals"}
 
 State :: struct {
@@ -85,6 +87,7 @@ State :: struct {
     camera: pv.Camera,
     style_view: pv.Style,
     color_mode: int,
+    layout: int,                            // 0 both views, 1 the original alone, 2 the optimized alone
     view_rects: [2]ui.Rect,
     targets: [2]pv.Target,
     target_pixels: [2][]u8,
@@ -112,7 +115,7 @@ init :: proc(ctx: ^kit.Context) {
     state.out_indices = make([]u32, MAX_INDICES)
     state.projected = make([]pv.Projected, MAX_VERTICES)
     for i in 0 ..< 2 {
-        pixel_bytes, depth_bytes := pv.TargetBytes(VIEW_WIDTH, VIEW_HEIGHT)
+        pixel_bytes, depth_bytes := pv.TargetBytes(BIG_WIDTH, VIEW_HEIGHT)
         state.target_pixels[i] = make([]u8, pixel_bytes)
         state.target_depth[i] = make([]f32, depth_bytes / size_of(f32))
         state.targets[i] = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = state.target_pixels[i], depth = state.target_depth[i]}
@@ -313,6 +316,7 @@ draw :: proc(ctx: ^kit.Context) {
     c: ^ui.Context = &state.ctx
     browser: ^fb.FileBrowser = &state.browser
     busy: bool = browser.state == .BROWSING || browser.state == .PICKING
+    state.view_rects = {}                   // the views that are drawn this frame write theirs
     refreshViews(ctx)
 
     if ui.UiPanel(c, "viewer", {size = {ui.Grow(), ui.Grow()}, direction = .LEFT_TO_RIGHT, padding = ui.PaddingAll(10), gap = 10}) {
@@ -321,17 +325,21 @@ draw :: proc(ctx: ^kit.Context) {
         }
         if ui.UiColumn(c, {gap = 6, size = {ui.Grow(), ui.Grow()}}) {
             if ui.UiRow(c, {gap = 10}) {
-                view(c, 0)
-                view(c, 1)
+                if state.layout != 2 { view(c, 0) }
+                if state.layout != 1 { view(c, 1) }
             }
             if ui.UiRow(c, {gap = 10}) {
-                if ui.UiColumn(c, {gap = 2, size = {ui.Fixed(VIEW_WIDTH), {}}}) {
-                    ui.UiTitle(c, "Original", 1)
-                    statistics(c, state.result.before, 0, 0, 0)
+                if state.layout != 2 {
+                    if ui.UiColumn(c, {gap = 2, size = {ui.Fixed(viewWidth()), {}}}) {
+                        ui.UiTitle(c, "Original", 1)
+                        statistics(c, state.result.before, 0, 0, 0)
+                    }
                 }
-                if ui.UiColumn(c, {gap = 2, size = {ui.Fixed(VIEW_WIDTH), {}}}) {
-                    ui.UiTitle(c, "Optimized", 1)
-                    statistics(c, state.result.after, state.result.error, state.optimize_milliseconds, 1)
+                if state.layout != 1 {
+                    if ui.UiColumn(c, {gap = 2, size = {ui.Fixed(viewWidth()), {}}}) {
+                        ui.UiTitle(c, "Optimized", 1)
+                        statistics(c, state.result.after, state.result.error, state.optimize_milliseconds, 1)
+                    }
                 }
             }
         }
@@ -387,6 +395,7 @@ controls :: proc(c: ^ui.Context, ctx: ^kit.Context, busy: bool) {
             state.style_view.color_mode = pv.ColorMode(state.color_mode)
             state.view_dirty = {true, true}
         }
+        if ui.UiSegmented(c, "layout", LAYOUTS[:], &state.layout) { state.view_rects = {} }
         if ui.UiSwitch(c, "Edges##wire", &state.style_view.wireframe) { state.view_dirty = {true, true} }
         if ui.UiSwitch(c, "Smooth normals##smooth", &state.style_view.smooth) { state.view_dirty = {true, true} }
         if ui.UiButton(c, "Frame the model (F)##frame") { frame() }
@@ -399,7 +408,7 @@ controls :: proc(c: ^ui.Context, ctx: ^kit.Context, busy: bool) {
 view :: proc(c: ^ui.Context, index: int) {
     ui.ElementOpen(c, {
         id = ui.UiId(c, fmt.tprintf("view%d", index)),
-        layout = {size = {ui.Fixed(VIEW_WIDTH), ui.Fixed(VIEW_HEIGHT)}},
+        layout = {size = {ui.Fixed(viewWidth()), ui.Fixed(VIEW_HEIGHT)}},
         draw = {kind = .CUSTOM, custom = view_draw, texture = u32(state.textures[index]), actual = f32(index)},
     })
     ui.ElementClose(c)
@@ -414,8 +423,19 @@ view_draw :: proc(c: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 // Renders the views that are out of date and makes them textures
+// The width of a view: both are shown, or one that fills the place of both
+viewWidth :: proc() -> f32 {
+    return VIEW_WIDTH if state.layout == 0 else BIG_WIDTH
+}
+
 refreshViews :: proc(ctx: ^kit.Context) {
     for i in 0 ..< 2 {
+        if state.layout != 0 && i != state.layout - 1 { continue }     // a view that is not shown is rendered when it comes back
+        width: int = int(viewWidth())
+        if state.targets[i].width != width {
+            state.targets[i].width = width
+            state.view_dirty[i] = true
+        }
         if !state.view_dirty[i] && state.textures[i] != kit.TEXTURE_NONE { continue }
         state.view_dirty[i] = false
         vertices: []mo.Vertex = state.source_vertices[:state.source_count]
@@ -426,7 +446,7 @@ refreshViews :: proc(ctx: ^kit.Context) {
         }
         pv.Render(&state.targets[i], state.camera, state.style_view, vertices, indices, state.projected)
         kit.TextureUnload(ctx, state.textures[i])
-        state.textures[i] = kit.TextureFromPixels(ctx, VIEW_WIDTH, VIEW_HEIGHT, state.target_pixels[i])
+        state.textures[i] = kit.TextureFromPixels(ctx, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4])
     }
 }
 
@@ -526,6 +546,13 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.browser.state == .BROWSING }, "Open model... shows the file browser"),
     kit.Tap(.ESCAPE), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.browser.state != .BROWSING }, "Escape closes it"),
+    // one big view
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.layout = 2; return true }, "the optimized view alone"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.targets[1].width == BIG_WIDTH && state.view_rects[0].z == 0 && state.view_rects[1].z == BIG_WIDTH }, "it fills the place of both"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.layout = 0; return true }, "both views again"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.targets[0].width == VIEW_WIDTH && state.view_rects[0].z == VIEW_WIDTH && state.view_rects[1].z == VIEW_WIDTH }, "and each is half"),
     kit.Capture("meshoptimizer_viewer_end"),
 }
 
