@@ -340,12 +340,17 @@ MarchingSquaresTrianglesMax :: proc(size: Vec2i) -> int {
 
 // The inside as triangles, cell by cell. Every triangle is wound the same way as the walk of the outline (clockwise on a screen with y down).
 // ok is false when `out` was too small: count says how many triangles the field has.
-MarchingSquaresFill :: proc(field: []f32, size: Vec2i, iso: f32, out: []Triangle, smooth: bool = true) -> (count: int, ok: bool) {
-    return MarchingSquaresFillIn(field, size, iso, wholeField(size), out, smooth)
+MarchingSquaresFill :: proc(
+    field: []f32, size: Vec2i, iso: f32, out: []Triangle, smooth: bool = true, materials: []u8 = nil, out_materials: []u8 = nil,
+) -> (count: int, ok: bool) {
+    return MarchingSquaresFillIn(field, size, iso, wholeField(size), out, smooth, materials, out_materials)
 }
 
-// The same for the cells of a rectangle.
-MarchingSquaresFillIn :: proc(field: []f32, size: Vec2i, iso: f32, cells: Cells, out: []Triangle, smooth: bool = true) -> (count: int, ok: bool) {
+// The same for the cells of a rectangle. With `materials` (one id per sample, like the field) and `out_materials` (one per triangle) every triangle gets the material of
+// the strongest inside corner of its cell, so layers of soil and rock can be drawn or told apart.
+MarchingSquaresFillIn :: proc(
+    field: []f32, size: Vec2i, iso: f32, cells: Cells, out: []Triangle, smooth: bool = true, materials: []u8 = nil, out_materials: []u8 = nil,
+) -> (count: int, ok: bool) {
     assert(size.x >= 2 && size.y >= 2)
     assert(len(field) >= size.x * size.y)
     area: Cells = clampCells(size, cells)
@@ -358,10 +363,10 @@ MarchingSquaresFillIn :: proc(field: []f32, size: Vec2i, iso: f32, cells: Cells,
                 // two separate blobs: one triangle in each inside corner
                 first: u8 = 1 if index == 5 else 2          // top left or top right
                 second: u8 = 4 if index == 5 else 8         // bottom right or bottom left
-                count = cellPolygon(field, size, x, y, iso, first, smooth, out, count)
-                count = cellPolygon(field, size, x, y, iso, second, smooth, out, count)
+                count = cellPolygon(field, size, x, y, iso, first, smooth, out, count, materials, out_materials)
+                count = cellPolygon(field, size, x, y, iso, second, smooth, out, count, materials, out_materials)
             } else {
-                count = cellPolygon(field, size, x, y, iso, index, smooth, out, count)
+                count = cellPolygon(field, size, x, y, iso, index, smooth, out, count, materials, out_materials)
             }
         }
     }
@@ -370,7 +375,21 @@ MarchingSquaresFillIn :: proc(field: []f32, size: Vec2i, iso: f32, cells: Cells,
 
 // The polygon of the inside corners in `mask` (and the crossings between them and the outside), walked around the cell and fanned into triangles.
 @(private)
-cellPolygon :: proc(field: []f32, size: Vec2i, x, y: int, iso: f32, mask: u8, smooth: bool, out: []Triangle, count: int) -> int {
+cellPolygon :: proc(
+    field: []f32, size: Vec2i, x, y: int, iso: f32, mask: u8, smooth: bool, out: []Triangle, count: int, materials: []u8, out_materials: []u8,
+) -> int {
+    material: u8
+    if materials != nil {
+        best: f32 = -max(f32)
+        offsets: [4]int = {0, 1, 1 + size.x, size.x}
+        for i in 0 ..< 4 {
+            index: int = x + y * size.x + offsets[i]
+            if mask & (1 << u8(i)) != 0 && field[index] > best {
+                best = field[index]
+                material = materials[index]
+            }
+        }
+    }
     corners: [4]Vec2 = {{f32(x), f32(y)}, {f32(x + 1), f32(y)}, {f32(x + 1), f32(y + 1)}, {f32(x), f32(y + 1)}}
     sides: [4]Side = {.TOP, .RIGHT, .BOTTOM, .LEFT}      // the edge after corner i, walking top left, top right, bottom right, bottom left
     polygon: [6]Vec2
@@ -391,6 +410,9 @@ cellPolygon :: proc(field: []f32, size: Vec2i, x, y: int, iso: f32, mask: u8, sm
     for i in 1 ..< n - 1 {
         if result < len(out) {
             out[result] = {polygon[0], polygon[i], polygon[i + 1]}
+            if result < len(out_materials) {
+                out_materials[result] = material
+            }
         }
         result += 1
     }
@@ -413,8 +435,8 @@ Brush :: struct {
     high: f32,
 }
 
-// Applies the brush and returns the samples it touched (to give to MarchingSquaresMarkDirty). Empty when the stroke is outside of the field.
-MarchingSquaresBrush :: proc(field: []f32, size: Vec2i, brush: Brush) -> Region {
+// Applies the brush (and with `materials`, building sets the material of the samples it raised) and returns the samples it touched (to give to MarchingSquaresMarkDirty). Empty when the stroke is outside of the field.
+MarchingSquaresBrush :: proc(field: []f32, size: Vec2i, brush: Brush, materials: []u8 = nil, material: u8 = 0) -> Region {
     assert(len(field) >= size.x * size.y)
     assert(brush.radius > 0)
     low: Vec2i = {int(math.floor(min(brush.from.x, brush.to.x) - brush.radius)), int(math.floor(min(brush.from.y, brush.to.y) - brush.radius))}
@@ -447,6 +469,9 @@ MarchingSquaresBrush :: proc(field: []f32, size: Vec2i, brush: Brush) -> Region 
             }
             index: int = x + y * size.x
             field[index] = clamp(field[index] + brush.strength * falloff, brush.low, brush.high)
+            if materials != nil && brush.strength > 0 && falloff > 0 {
+                materials[index] = material                    // building lays the material, digging leaves what is below
+            }
         }
     }
     return region

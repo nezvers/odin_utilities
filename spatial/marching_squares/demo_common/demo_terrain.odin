@@ -19,6 +19,17 @@ demo_terrain: kit.Demo = {
     script = script, rules = rules,
 }
 
+Tool :: enum {
+    BUILD,                  // 1: the round brush
+    LEVEL,                  // 2: flatten to the height where the stroke began
+    SMOOTH,                 // 3: blur
+    BOX,                    // 4: a box of ground (left) or of air (right)
+}
+TOOL_NAMES: [Tool]string = {.BUILD = "brush", .LEVEL = "level", .SMOOTH = "smooth", .BOX = "box"}
+
+// The ground is 0 .. 1 and the surface at one half: a brush stroke that raises a sample a little already moves the outline
+LEVEL_ISO :: f32(0.5)
+
 CHUNK :: 8                                          // cells per side of a chunk
 CHUNKS_X :: (FIELD_W - 1 + CHUNK - 1) / CHUNK
 CHUNKS_Y :: (FIELD_H - 1 + CHUNK - 1) / CHUNK
@@ -44,6 +55,11 @@ rebuilt_peak: int                                   // the most chunks one frame
 simplify_scratch: [3 * POINTS_PER_CHUNK]i32
 scratch: [2 * ((FIELD_W - 1) * FIELD_H + FIELD_W * (FIELD_H - 1))]i32
 last_sample: kit.Vec2
+last_mouse: kit.Vec2
+tool: Tool
+level_height: f32                                    // the height a levelling stroke works to: where it started
+smooth_scratch: [169]f32                            // (2 * 4 + 5) squared: MarchingSquaresSmoothScratch(4)
+laser_hit: ms.Hit
 stroking: bool
 ball: kit.Vec2
 ball_speed: kit.Vec2
@@ -77,8 +93,8 @@ rebuild :: proc(ctx: ^kit.Context) {
             if !chunk_dirty[chunk] { continue }
             chunk_dirty[chunk] = false
             cells: ms.Cells = ms.MarchingSquaresChunkCells({FIELD_W, FIELD_H}, CHUNK, {cx, cy})
-            chunk_triangle_count[chunk], _ = ms.MarchingSquaresFillIn(field[:], {FIELD_W, FIELD_H}, ISO, cells, chunk_triangles[chunk][:])
-            _, chunk_chain_count[chunk], _ = ms.MarchingSquaresChainsIn(field[:], {FIELD_W, FIELD_H}, ISO, cells, chunk_points[chunk][:], chunk_chains[chunk][:], scratch[:])
+            chunk_triangle_count[chunk], _ = ms.MarchingSquaresFillIn(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, cells, chunk_triangles[chunk][:])
+            _, chunk_chain_count[chunk], _ = ms.MarchingSquaresChainsIn(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, cells, chunk_points[chunk][:], chunk_chains[chunk][:], scratch[:])
             simplify(chunk)
             chunk_rebuilt_at[chunk] = ctx.frame
             rebuilt_now += 1
@@ -118,9 +134,21 @@ outline_points_total :: proc() -> int {
 edit :: proc(ctx: ^kit.Context, strength: f32) {
     sample, _ := sample_at(ctx.input.mouse_position)
     from: kit.Vec2 = last_sample if stroking else sample
-    region: ms.Region = ms.MarchingSquaresBrush(field[:], {FIELD_W, FIELD_H}, {
-        from = from, to = sample, radius = 3, strength = strength, hardness = 0.4, low = 0, high = 1,
-    })
+    if !stroking { level_height = sample.y }
+    size: ms.Vec2i = {FIELD_W, FIELD_H}
+    region: ms.Region
+    switch tool {
+    case .BUILD:
+        region = ms.MarchingSquaresBrush(field[:], size, {from = from, to = sample, radius = 3, strength = strength, hardness = 0.4, low = 0, high = 1})
+    case .LEVEL:
+        region = ms.MarchingSquaresLevel(field[:], size, sample, 4, level_height, 0.5)
+    case .SMOOTH:
+        region = ms.MarchingSquaresSmooth(field[:], size, sample, 4, 0.6, smooth_scratch[:])
+    case .BOX:
+        if !stroking {                                        // one box per click, not one per frame
+            region = ms.MarchingSquaresSetBox(field[:], size, sample - {3, 1.5}, sample + {3, 1.5}, 1 if strength > 0 else 0, 1)
+        }
+    }
     _ = ms.MarchingSquaresMarkDirty(chunk_dirty[:], {FIELD_W, FIELD_H}, CHUNK, region)
     last_sample = sample
     stroking = true
@@ -135,6 +163,10 @@ update :: proc(ctx: ^kit.Context) {
         } else {
             stroking = false
         }
+        if kit.KeyPressed(&ctx.input, .N1) { tool = .BUILD }
+        if kit.KeyPressed(&ctx.input, .N2) { tool = .LEVEL }
+        if kit.KeyPressed(&ctx.input, .N3) { tool = .SMOOTH }
+        if kit.KeyPressed(&ctx.input, .N4) { tool = .BOX }
         if kit.KeyPressed(&ctx.input, .B) {
             sample, over := sample_at(ctx.input.mouse_position)
             if over {
@@ -144,30 +176,51 @@ update :: proc(ctx: ^kit.Context) {
             }
         }
     }
+    last_mouse = ctx.input.mouse_position
     rebuild(ctx)
+    laser()
     rebuilt_peak = max(rebuilt_peak, rebuilt_now)
     if has_ball {
         step_ball(1.0 / 60)
     }
 }
 
-// A ball of one sample radius: gravity, then pushed out of the ground along its normal; the normal speed is kept a little (a bounce).
+BALL_RADIUS :: f32(0.8)
+
+// A ball of 0.8 samples: gravity, then moved with a circle sweep that stops at the ground; the part of the move that is left slides along the surface and the
+// speed into the ground is turned into a small bounce. No collision shapes: the sweep reads the field.
 step_ball :: proc(dt: f32) {
-    ball_speed.y += 40 * dt
-    ball += ball_speed * dt
     size: ms.Vec2i = {FIELD_W, FIELD_H}
-    for _ in 0 ..< 24 {
-        if !ms.MarchingSquaresSolid(field[:], size, ISO, ball + {0, 0.8}) { break }
-        normal: ms.Vec2 = ms.MarchingSquaresNormal(field[:], size, ball + {0, 0.8})
-        if normal == {} { normal = {0, -1} }
-        ball += normal * 0.1
-        along: f32 = ball_speed.x * normal.x + ball_speed.y * normal.y
-        if along < 0 {
-            ball_speed -= normal * along * 1.4
+    ball_speed.y += 40 * dt
+    remaining: kit.Vec2 = ball_speed * dt
+    for _ in 0 ..< 3 {
+        target: kit.Vec2 = ball + remaining
+        hit: ms.Hit = ms.MarchingSquaresSweepCircle(field[:], size, LEVEL_ISO, ball, target, BALL_RADIUS)
+        if !hit.hit {
+            ball = target
+            break
         }
+        ball = hit.position + hit.normal * 0.001
+        left: kit.Vec2 = remaining * (1 - hit.distance)
+        into: f32 = ball_speed.x * hit.normal.x + ball_speed.y * hit.normal.y
+        if into < 0 { ball_speed -= hit.normal * into * 1.3 }
+        inward: f32 = left.x * hit.normal.x + left.y * hit.normal.y
+        remaining = left - hit.normal * inward                // slide
     }
     ball.x = clamp(ball.x, 0, f32(FIELD_W - 1))
     ball.y = clamp(ball.y, 0, f32(FIELD_H - 1))
+}
+
+LASER_ORIGIN :: kit.Vec2{2, 2}
+
+// A ray from the corner towards the mouse, read from the field.
+laser :: proc() {
+    sample, over := sample_at(last_mouse)
+    laser_hit = {}
+    if !over { return }
+    direction: kit.Vec2 = sample - LASER_ORIGIN
+    if direction == {} { return }
+    laser_hit = ms.MarchingSquaresRay(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, LASER_ORIGIN, direction, 100)
 }
 
 draw :: proc(ctx: ^kit.Context) {
@@ -200,9 +253,18 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawRectOutline(ctx, {corner.x, corner.y, CELL * f32(cells.max.x - cells.min.x), CELL * f32(cells.max.y - cells.min.y)}, 1, {0, 0, 0, 30})
     }
     if has_ball {
-        kit.DrawCircle(ctx, to_screen(ball), CELL * 0.8, kit.RED)
+        kit.DrawCircle(ctx, to_screen(ball), CELL * BALL_RADIUS, kit.RED)
     }
-    kit.DrawText(ctx, "Terrain: left button builds, right button digs, B drops a ball at the mouse. Only the chunks the brush touched are made again (tinted).", {10, 10}, 18, kit.DARK_GRAY)
+    sample, over := sample_at(last_mouse)
+    if over {
+        end: kit.Vec2 = laser_hit.point if laser_hit.hit else LASER_ORIGIN + (sample - LASER_ORIGIN) * 100
+        kit.DrawLine(ctx, to_screen(LASER_ORIGIN), to_screen(end), 1, {230, 41, 55, 120})
+        if laser_hit.hit {
+            kit.DrawCircle(ctx, to_screen(laser_hit.point), 4, kit.RED)
+            kit.DrawLine(ctx, to_screen(laser_hit.point), to_screen(laser_hit.point + laser_hit.normal * 1.5), 2, kit.RED)
+        }
+    }
+    kit.DrawText(ctx, fmt.tprintf("Terrain, tool: %s (1 brush, 2 level, 3 smooth, 4 box). Left builds, right digs, B drops a ball. Red: a ray from the corner.", TOOL_NAMES[tool]), {10, 10}, 18, kit.DARK_GRAY)
     kit.DrawText(ctx, fmt.tprintf("chunks rebuilt this frame: %d of %d   in total: %d   outline points: %d, collider points (blue): %d", rebuilt_now, CHUNK_COUNT, rebuilt_total, outline_points_total(), collider_points_total()), {10, 40}, 18, kit.DARK_GRAY)
 }
 
@@ -222,7 +284,7 @@ total_chain_segments :: proc() -> int {
 
 script: []kit.Step = {
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return rebuilt_total == CHUNK_COUNT && total_chain_segments() == ms.MarchingSquaresCount(field[:], {FIELD_W, FIELD_H}, ISO) },
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rebuilt_total == CHUNK_COUNT && total_chain_segments() == ms.MarchingSquaresCount(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO) },
         "every chunk is made once at the start and the chunks hold the whole outline"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rebuilt_now == 0 }, "nothing is rebuilt while nothing is edited"),
@@ -231,16 +293,31 @@ script: []kit.Step = {
     kit.Drag(pixel(8, 14), pixel(24, 17), 40, .RIGHT),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rebuilt_peak > 0 && rebuilt_peak <= CHUNK_COUNT / 3 }, "a stroke rebuilds a few chunks a frame, not all of them"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ms.MarchingSquaresSolid(field[:], {FIELD_W, FIELD_H}, ISO, {16, 15.5}) }, "the tunnel is empty"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return total_chain_segments() == ms.MarchingSquaresCount(field[:], {FIELD_W, FIELD_H}, ISO) }, "the kept chunks and the new ones hold the whole outline"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ms.MarchingSquaresSolid(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, {16, 15.5}) }, "the tunnel is empty"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return total_chain_segments() == ms.MarchingSquaresCount(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO) }, "the kept chunks and the new ones hold the whole outline"),
     // build a pillar up from the soil
     kit.Drag(pixel(34, 14), pixel(34, 6), 30, .LEFT),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return ms.MarchingSquaresSolid(field[:], {FIELD_W, FIELD_H}, ISO, {34, 9}) }, "the pillar is solid"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ms.MarchingSquaresSolid(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, {34, 9}) }, "the pillar is solid"),
+    // a box of air at the top of the pillar's flank, then smoothing and levelling
+    kit.Tap(.N4),
+    kit.Click(pixel(14, 21), .LEFT),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ms.MarchingSquaresSolid(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, {14, 21}) }, "the box tool builds a block of ground"),
+    kit.Tap(.N3),
+    kit.Drag(pixel(10, 21), pixel(18, 21), 20, .LEFT),
+    kit.Tap(.N2),
+    kit.Drag(pixel(4, 8), pixel(10, 8), 20, .LEFT),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return total_chain_segments() == ms.MarchingSquaresCount(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO) }, "after the other tools the chunks still hold the whole outline"),
+    kit.Tap(.N1),
+    kit.MoveTo(pixel(30, 20)),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return laser_hit.hit && ms.MarchingSquaresSolid(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, laser_hit.point + laser_hit.normal * -0.3) }, "the ray from the corner hits the ground"),
     kit.MoveTo(pixel(34, 3)),
     kit.Tap(.B),
     kit.Wait(120),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return has_ball && !ms.MarchingSquaresSolid(field[:], {FIELD_W, FIELD_H}, ISO, ball) && ball.y < 20 }, "the ball came to rest on the ground and not inside of it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return has_ball && !ms.MarchingSquaresSolid(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, ball) && ball.y < 20 }, "the ball came to rest on the ground and not inside of it"),
     kit.Capture("marching_squares_terrain_edited"),
     kit.Wait(1),
 }
@@ -248,6 +325,6 @@ script: []kit.Step = {
 rules: []kit.Step = {
     kit.Always(proc(ctx: ^kit.Context) -> bool {
         // chunks that are not dirty hold exactly the outline of the field
-        return rebuilt_now >= 0 && total_chain_segments() == ms.MarchingSquaresCount(field[:], {FIELD_W, FIELD_H}, ISO) || chunk_dirty != {}
+        return rebuilt_now >= 0 && total_chain_segments() == ms.MarchingSquaresCount(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO) || chunk_dirty != {}
     }, "the chunks hold the whole outline whenever none is waiting for a rebuild"),
 }

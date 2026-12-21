@@ -463,3 +463,293 @@ MarchingSquaresSimplifyCircleTest :: proc(t: ^testing.T) {
         testing.expect_value(t, out[kept - 1], chunk_points[chain.first + chain.count - 1])
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------- ray casts and sweeps
+
+@(private = "file")
+groundField :: proc(field: []f32, size: Vec2i) {
+    for y in 0 ..< size.y {
+        for x in 0 ..< size.x {
+            field[x + y * size.x] = f32(y)                  // solid from y = 4.5 down at the level 4.5
+        }
+    }
+}
+
+@(test)
+MarchingSquaresRayTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{10, 10}
+    field: [SIZE.x * SIZE.y]f32
+    groundField(field[:], SIZE)
+    hit: Hit = MarchingSquaresRay(field[:], SIZE, 4.5, {3, 1}, {0, 1}, 100)
+    testing.expect(t, hit.hit)
+    testing.expect(t, abs(hit.distance - 3.5) < 0.001)
+    testing.expect(t, abs(hit.normal.y + 1) < 0.001 && abs(hit.normal.x) < 0.001)
+    diagonal: Hit = MarchingSquaresRay(field[:], SIZE, 4.5, {0, 0}, {3, 3}, 100)             // any length of direction
+    testing.expect(t, diagonal.hit && abs(diagonal.distance - 4.5 * math.SQRT_TWO) < 0.001)
+    testing.expect(t, !MarchingSquaresRay(field[:], SIZE, 4.5, {3, 1}, {0, -1}, 100).hit)     // away from it
+    testing.expect(t, !MarchingSquaresRay(field[:], SIZE, 4.5, {3, 1}, {0, 1}, 3).hit)        // too short
+    testing.expect(t, !MarchingSquaresRay(field[:], SIZE, 4.5, {-5, 2}, {1, 0}, 100).hit)     // along the open air
+    inside: Hit = MarchingSquaresRay(field[:], SIZE, 4.5, {3, 7}, {1, 0}, 100)
+    testing.expect(t, inside.hit && inside.distance == 0)
+    from_outside: Hit = MarchingSquaresRay(field[:], SIZE, 4.5, {-4, -4}, {1, 1}, 100)        // starts outside of the field and crosses it
+    testing.expect(t, from_outside.hit && abs(from_outside.point.y - 4.5) < 0.001)
+}
+
+// Against the plain way: the nearest of all segments of the field.
+@(test)
+MarchingSquaresRayMatchesAllSegmentsTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{12, 10}
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(21, generator)
+    context.random_generator = generator
+    mismatches: int
+    for _ in 0 ..< 400 {
+        field: [SIZE.x * SIZE.y]f32
+        for i in 0 ..< len(field) {
+            field[i] = rand.float32()
+        }
+        segments: [(SIZE.x - 1) * (SIZE.y - 1) * 2]Segment
+        count, _ := MarchingSquaresSegments(field[:], SIZE, 0.5, segments[:])
+        origin: Vec2 = {rand.float32() * 11, rand.float32() * 9}
+        angle: f32 = rand.float32() * math.TAU
+        dir: Vec2 = {math.cos(angle), math.sin(angle)}
+        if MarchingSquaresSolid(field[:], SIZE, 0.5, origin) { continue }
+        best: f32 = max(f32)
+        for s in segments[:count] {
+            distance, ok := rayVsSegment(origin, dir, s)
+            if ok && distance < best { best = distance }
+        }
+        hit: Hit = MarchingSquaresRay(field[:], SIZE, 0.5, origin, dir, 1000)
+        if hit.hit != (best < max(f32)) || (hit.hit && abs(hit.distance - best) > 0.002) {
+            mismatches += 1
+        }
+    }
+    testing.expectf(t, mismatches == 0, "%d of 400 rays differ from the nearest segment", mismatches)
+}
+
+@(test)
+MarchingSquaresSweepTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{10, 10}
+    field: [SIZE.x * SIZE.y]f32
+    groundField(field[:], SIZE)
+    hit: Hit = MarchingSquaresSweepCircle(field[:], SIZE, 4.5, {3, 1}, {3, 8}, 1)
+    testing.expect(t, hit.hit)
+    testing.expect(t, abs(hit.position.y - 3.5) < 0.001)                           // the circle's center when it touches
+    testing.expect(t, abs(hit.distance - 2.5 / 7) < 0.001)
+    testing.expect(t, abs(hit.normal.y + 1) < 0.001)
+    testing.expect(t, abs(hit.point.y - 4.5) < 0.001)
+    testing.expect(t, !MarchingSquaresSweepCircle(field[:], SIZE, 4.5, {3, 1}, {3, 3}, 1).hit)   // stops short
+    already: Hit = MarchingSquaresSweepCircle(field[:], SIZE, 4.5, {3, 4}, {3, 5}, 1)             // overlapping at the start
+    testing.expect(t, already.hit && already.distance == 0)
+
+    // against a bump: the circle meets its end point first
+    bump: [SIZE.x * SIZE.y]f32
+    for y in 0 ..< SIZE.y {
+        for x in 0 ..< SIZE.x {
+            bump[x + y * SIZE.x] = 1 if y >= 6 || (x == 5 && y >= 4) else 0
+        }
+    }
+    side: Hit = MarchingSquaresSweepCircle(bump[:], SIZE, 0.5, {1, 3.5}, {8, 3.5}, 0.5)
+    testing.expect(t, side.hit)
+    testing.expect(t, side.position.x < 5 && side.position.x > 3)
+    testing.expect(t, side.normal.x < 0)
+}
+
+// Against stepping the circle along the move and measuring the distance to every segment: the sweep stops where the stepping first overlaps (within one step).
+@(test)
+MarchingSquaresSweepMatchesSteppingTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{12, 10}
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(33, generator)
+    context.random_generator = generator
+    bad: int
+    for _ in 0 ..< 300 {
+        field: [SIZE.x * SIZE.y]f32
+        for i in 0 ..< len(field) {
+            field[i] = rand.float32() if rand.float32() < 0.5 else 0
+        }
+        segments: [(SIZE.x - 1) * (SIZE.y - 1) * 2]Segment
+        count, _ := MarchingSquaresSegments(field[:], SIZE, 0.5, segments[:])
+        from: Vec2 = {1 + rand.float32() * 9, 1 + rand.float32() * 7}
+        to: Vec2 = from + {rand.float32() * 6 - 3, rand.float32() * 6 - 3}
+        radius: f32 = 0.3 + rand.float32() * 0.4
+        if MarchingSquaresSolid(field[:], SIZE, 0.5, from) { continue }
+        overlapping: bool
+        for s in segments[:count] {
+            if distanceToSegment(from, s.from, s.to) <= radius { overlapping = true }
+        }
+        if overlapping { continue }
+        STEPS :: 400
+        first: int = -1
+        for i in 0 ..= STEPS {
+            point: Vec2 = from + (to - from) * (f32(i) / STEPS)
+            for s in segments[:count] {
+                if distanceToSegment(point, s.from, s.to) < radius { first = i }
+                if first >= 0 { break }
+            }
+            if first >= 0 { break }
+        }
+        hit: Hit = MarchingSquaresSweepCircle(field[:], SIZE, 0.5, from, to, radius)
+        if first < 0 {
+            if hit.hit && hit.distance < 0.99 { bad += 1 }
+        } else {
+            expected: f32 = f32(first) / STEPS
+            if !hit.hit || hit.distance > expected + 0.0001 || hit.distance < expected - 0.02 { bad += 1 }
+        }
+    }
+    testing.expectf(t, bad == 0, "%d of 300 sweeps differ from stepping", bad)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------- more edits
+
+@(test)
+MarchingSquaresBoxAndPolygonTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{12, 10}
+    field: [SIZE.x * SIZE.y]f32
+    region: Region = MarchingSquaresSetBox(field[:], SIZE, {2, 3}, {5, 6}, 1)
+    for y in 0 ..< SIZE.y {
+        for x in 0 ..< SIZE.x {
+            inside: bool = x >= 2 && x <= 5 && y >= 3 && y <= 6
+            testing.expect_value(t, field[x + y * SIZE.x], f32(1) if inside else f32(0))
+        }
+    }
+    testing.expect(t, region.min.x <= 2 && region.max.x >= 5)
+    // a soft edge: weight 0.5 half a soft width away
+    for i in 0 ..< len(field) { field[i] = 0 }
+    _ = MarchingSquaresSetBox(field[:], SIZE, {4, 4}, {6, 6}, 1, 2)
+    testing.expect_value(t, field[5 + 5 * SIZE.x], f32(1))
+    testing.expect_value(t, field[7 + 5 * SIZE.x], f32(0.5))
+    testing.expect_value(t, field[9 + 5 * SIZE.x], f32(0))
+    // a triangle
+    for i in 0 ..< len(field) { field[i] = 0 }
+    triangle: [3]Vec2 = {{1, 1}, {9, 1}, {1, 7}}
+    poly_region: Region = MarchingSquaresSetPolygon(field[:], SIZE, triangle[:], 1)
+    testing.expect_value(t, field[2 + 2 * SIZE.x], f32(1))
+    testing.expect_value(t, field[8 + 6 * SIZE.x], f32(0))
+    testing.expect(t, poly_region.min.x == 1 && poly_region.max.y == 7)
+    outside: Region = MarchingSquaresSetBox(field[:], SIZE, {50, 50}, {60, 60}, 1)
+    testing.expect(t, outside.min.x > outside.max.x)
+}
+
+@(test)
+MarchingSquaresLevelAndSmoothTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{20, 14}
+    field: [SIZE.x * SIZE.y]f32
+    for i in 0 ..< len(field) { field[i] = 0.5 }
+    _ = MarchingSquaresLevel(field[:], SIZE, {10, 9}, 4, 6, 1)                  // the center is below the height 6: solid
+    testing.expect_value(t, field[10 + 9 * SIZE.x], f32(1))
+    _ = MarchingSquaresLevel(field[:], SIZE, {10, 3}, 4, 6, 1)                  // above it: empty
+    testing.expect_value(t, field[10 + 3 * SIZE.x], f32(0))
+    // smoothing a spike
+    for i in 0 ..< len(field) { field[i] = 0 }
+    field[10 + 7 * SIZE.x] = 1
+    scratch: [128]f32
+    testing.expect(t, MarchingSquaresSmoothScratch(3) <= len(scratch))
+    _ = MarchingSquaresSmooth(field[:], SIZE, {10, 7}, 3, 1, scratch[:])
+    testing.expect(t, abs(field[10 + 7 * SIZE.x] - 1.0 / 9) < 0.0001)
+    testing.expect(t, field[11 + 7 * SIZE.x] > 0 && field[11 + 7 * SIZE.x] < 1.0 / 9 + 0.0001)
+    testing.expect_value(t, field[16 + 7 * SIZE.x], f32(0))
+}
+
+@(test)
+MarchingSquaresMaskTest :: proc(t: ^testing.T) {
+    MASK :: Vec2i{3, 2}
+    mask: [MASK.x * MASK.y]u8 = {0, 1, 0, 0, 0, 0}
+    field: [(MASK.x + 1) * (MASK.y + 1)]f32
+    _ = MarchingSquaresFromMask(mask[:], MASK, field[:])
+    testing.expect_value(t, field[1 + 0 * 4], f32(0.5))
+    testing.expect_value(t, field[2 + 1 * 4], f32(0.25))
+    testing.expect_value(t, field[0 + 2 * 4], f32(0))
+    segments: [8]Segment
+    count, _ := MarchingSquaresSegments(field[:], {4, 3}, 0.5, segments[:])
+    testing.expect(t, count > 0)
+    // a tile changes: only the corners around it are written, and the result equals a full conversion
+    mask[2 + 1 * 3] = 1
+    updated: [(MASK.x + 1) * (MASK.y + 1)]f32 = field
+    written: Region = MarchingSquaresFromMaskIn(mask[:], MASK, updated[:], {{2, 1}, {2, 1}})
+    testing.expect(t, written.max.x - written.min.x <= 1)
+    again: [(MASK.x + 1) * (MASK.y + 1)]f32
+    _ = MarchingSquaresFromMask(mask[:], MASK, again[:])
+    testing.expect_value(t, updated, again)
+}
+
+@(test)
+MarchingSquaresMaterialsTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{14, 8}
+    field: [SIZE.x * SIZE.y]f32
+    materials: [SIZE.x * SIZE.y]u8
+    _ = MarchingSquaresBrush(field[:], SIZE, {from = {3, 4}, to = {3, 4}, radius = 3, strength = 1, hardness = 1, low = 0, high = 1}, materials[:], 1)
+    _ = MarchingSquaresBrush(field[:], SIZE, {from = {10, 4}, to = {10, 4}, radius = 3, strength = 1, hardness = 1, low = 0, high = 1}, materials[:], 2)
+    testing.expect_value(t, materials[3 + 4 * SIZE.x], u8(1))
+    testing.expect_value(t, materials[10 + 4 * SIZE.x], u8(2))
+    // digging leaves the material
+    _ = MarchingSquaresBrush(field[:], SIZE, {from = {10, 4}, to = {10, 4}, radius = 1.5, strength = -1, hardness = 1, low = 0, high = 1}, materials[:], 9)
+    testing.expect_value(t, materials[10 + 4 * SIZE.x], u8(2))
+    triangles: [(SIZE.x - 1) * (SIZE.y - 1) * 4]Triangle
+    tri_materials: [(SIZE.x - 1) * (SIZE.y - 1) * 4]u8
+    count, ok := MarchingSquaresFill(field[:], SIZE, 0.5, triangles[:], true, materials[:], tri_materials[:])
+    testing.expect(t, ok)
+    ones: int
+    twos: int
+    for i in 0 ..< count {
+        center: Vec2 = (triangles[i][0] + triangles[i][1] + triangles[i][2]) / 3
+        if tri_materials[i] == 1 {
+            ones += 1
+            testing.expect(t, center.x < 7, "material 1 is on the left")
+        } else if tri_materials[i] == 2 {
+            twos += 1
+            testing.expect(t, center.x > 7, "material 2 is on the right")
+        }
+    }
+    testing.expect(t, ones > 0 && twos > 0)
+}
+
+@(private = "file")
+Window :: struct {
+    origin: Vec2i,
+    unloaded: int,
+    unloaded_sum: f32,
+}
+
+@(private = "file")
+worldValue :: proc(x, y: int) -> f32 {
+    return f32(x * 100 + y)
+}
+
+@(test)
+MarchingSquaresScrollTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{6, 5}
+    window: Window
+    field: [SIZE.x * SIZE.y]f32
+    for y in 0 ..< SIZE.y {
+        for x in 0 ..< SIZE.x {
+            field[x + y * SIZE.x] = worldValue(x, y)
+        }
+    }
+    unload :: proc(user: rawptr, x, y: int, value: f32) {
+        window: ^Window = cast(^Window)user
+        window.unloaded += 1
+        window.unloaded_sum += value
+        _ = x
+        _ = y
+    }
+    load :: proc(user: rawptr, x, y: int) -> f32 {
+        window: ^Window = cast(^Window)user
+        return worldValue(window.origin.x + x, window.origin.y + y)
+    }
+    shifts: [6]Vec2i = {{2, 0}, {-1, 0}, {0, 1}, {0, -2}, {-3, 2}, {10, -10}}
+    for shift in shifts {
+        before: int = window.unloaded
+        window.origin += shift                              // the window's corner in the world
+        MarchingSquaresScroll(field[:], SIZE, shift, &window, unload, load)
+        for y in 0 ..< SIZE.y {
+            for x in 0 ..< SIZE.x {
+                testing.expectf(t, field[x + y * SIZE.x] == worldValue(window.origin.x + x, window.origin.y + y), "shift %v: sample %d, %d", shift, x, y)
+            }
+        }
+        left: int = SIZE.x * SIZE.y - max(SIZE.x - abs(shift.x), 0) * max(SIZE.y - abs(shift.y), 0)
+        testing.expectf(t, window.unloaded - before == left, "shift %v: %d samples left", shift, left)
+    }
+}
