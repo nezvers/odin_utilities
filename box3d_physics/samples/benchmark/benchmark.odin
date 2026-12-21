@@ -5,7 +5,7 @@
 // of Explosion; the `#if 0` Large World class (a copy of Rain) is dead code in C++.
 package box3d_sample_benchmark
 
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 import shared "../../shared"
 import "core:slice"
@@ -34,7 +34,6 @@ register_benchmark :: proc "contextless" () {
     b3o.RegisterSample({category = "Benchmark", name = "Convex Pile", create = convex_pile_create})
     b3o.RegisterSample({category = "Benchmark", name = "Spinner", create = spinner_create, render = spinner_render, destroy = spinner_destroy})
     b3o.RegisterSample({category = "Benchmark", name = "Sleep", create = sleep_create, step = sleep_step})
-    b3o.RegisterSample({category = "Benchmark", name = "Buoyancy", create = buoyancy_create, step = buoyancy_step, render = buoyancy_render})
     // BOX3D_INTERNAL_BENCHMARKS in C++; the GJK half works through the bindings, see shared/sat_benchmark.odin
     b3o.RegisterSample({category = "Benchmark", name = "SAT vs GJK", create = sat_create, step = sat_step, render = sat_render, controls = sat_controls, destroy = sat_destroy})
 }
@@ -91,7 +90,7 @@ rain_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
 
 rain_render :: proc(ctx: ^b3o.SampleContext) {
     t: b3.Transform = {{0, 0.1, 0}, b3.Quat_identity}
-    b3o.DrawAxes(b3.MakeWorldTransform(t), 2)
+    b3o.DrawAxes(t, 2)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -107,7 +106,7 @@ joint_grid_create :: proc(ctx: ^b3o.SampleContext) {
 
 joint_grid_render :: proc(ctx: ^b3o.SampleContext) {
     t: b3.Transform = {{0, 0.1, 0}, b3.Quat_identity}
-    b3o.DrawAxes(b3.MakeWorldTransform(t), 4)
+    b3o.DrawAxes(t, 4)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -400,7 +399,7 @@ height_field_render :: proc(ctx: ^b3o.SampleContext) {
                     if height_field_radius > 0 {
                         t: b3.WorldTransform = b3.WorldTransform_identity
                         t.p = ray_origin + result.fraction * ray_translation
-                        b3o.DrawSphereEx(t, height_field_radius, b3o.MakeColorAlpha(.Purple, 0.5))
+                        b3o.DrawSphereEx(b3o.Tf(t), height_field_radius, b3o.MakeColorAlpha(.Purple, 0.5))
                     }
 
                     ray_end: b3.Pos = ray_origin + result.fraction * ray_translation
@@ -574,7 +573,7 @@ village_render :: proc(ctx: ^b3o.SampleContext) {
         if village_draw_spheres {
             transform: b3.WorldTransform = b3.WorldTransform_identity
             transform.p = end
-            b3o.DrawSphereEx(transform, curtain.radius, b3o.MakeColorAlpha(.Purple, 0.5))
+            b3o.DrawSphereEx(b3o.Tf(transform), curtain.radius, b3o.MakeColorAlpha(.Purple, 0.5))
         }
     }
 
@@ -650,7 +649,7 @@ sensor_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.isSensor = true
         shape_def.enableSensorEvents = true
         shape_def.userData = &sensor_active
-        shape_def.baseMaterial.customColor = b3.MakeDebugColor(b3.HexColor(0x505050), .debugMaterialMetallic)
+        shape_def.baseMaterial.customColor = b3.MakeDebugColor(b3.HexColor(0x505050), .Metallic)
 
         y: f32 = 0
         x: f32 = -40 * grid_size
@@ -726,7 +725,7 @@ sensor_create_row :: proc(ctx: ^b3o.SampleContext, y: f32) {
         body_def.position = {shift * f32(i) - x_center, y + y_offset, 0}
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
-        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
     }
 }
 
@@ -858,7 +857,7 @@ hull_create :: proc(ctx: ^b3o.SampleContext) {
 
     hull_hull = b3.CreateHull(raw_data(hull_points[:]), HULL_POINT_CAPACITY, HULL_POINT_COUNT)
     hull_scale = {-1, 1, 1}
-    hull_transformed = b3.CloneAndTransformHull(hull_hull, b3.Transform_identity, hull_scale)
+    hull_transformed = b3o.CloneAndTransformHull(hull_hull, b3.Transform_identity, hull_scale)
 }
 
 hull_destroy :: proc(ctx: ^b3o.SampleContext) {
@@ -872,8 +871,8 @@ hull_render :: proc(ctx: ^b3o.SampleContext) {
     t1: b3.Transform = {{-2, 0, 0}, b3.Quat_identity}
     t2: b3.Transform = {{2, 0, 0}, b3.Quat_identity}
 
-    b3o.DrawHull(b3.MakeWorldTransform(t1), hull_hull, b3o.MakeColor(.Green))
-    b3o.DrawHull(b3.MakeWorldTransform(t2), hull_transformed, b3o.MakeColor(.Yellow))
+    b3o.DrawHull(t1, hull_hull, b3o.MakeColor(.Green))
+    b3o.DrawHull(t2, hull_transformed, b3o.MakeColor(.Yellow))
 }
 
 hull_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
@@ -891,7 +890,7 @@ hull_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
 
     scaled_area: f32 = 0
     for _ in 0 ..< trials {
-        hull: ^b3.HullData = b3.CloneAndTransformHull(hull_hull, b3.Transform_identity, hull_scale)
+        hull: ^b3.HullData = b3o.CloneAndTransformHull(hull_hull, b3.Transform_identity, hull_scale)
         scaled_area += hull.surfaceArea
         b3.DestroyHull(hull)
     }
@@ -959,7 +958,7 @@ chains_create :: proc(ctx: ^b3o.SampleContext) {
 
                 body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
-                shape_id: b3.ShapeId = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+                shape_id: b3.ShapeId = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
                 if i == link_count - 1 {
                     chains_shape_ids[shape_index] = shape_id
                     shape_index += 1
@@ -993,7 +992,7 @@ chains_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     wind: b3.Vec3 = speed * (direction + chains_noise)
 
     for i in 0 ..< CHAINS_GRID_COUNT * CHAINS_GRID_COUNT {
-        b3.Shape_ApplyWind(chains_shape_ids[i], wind, 1, 1, false)
+        b3.Shape_ApplyWind(chains_shape_ids[i], wind, 1, 1, 1000, false) // vendor: extra maxSpeed argument, set high so it never clamps
     }
 
     rand: b3.Vec3 = b3o.RandomVec3({-0.3, -0.3, -0.3}, {0.3, 0.3, 0.3})
@@ -1175,7 +1174,7 @@ convex_pile_create :: proc(ctx: ^b3o.SampleContext) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Spinner, Sleep, Buoyancy
+// Spinner, Sleep
 // ------------------------------------------------------------------------------------------------
 
 spinner_create :: proc(ctx: ^b3o.SampleContext) {
@@ -1214,30 +1213,6 @@ sleep_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     if !ctx.pause || ctx.single_step > 0 {
         shared.StepSleep(ctx.world, ctx.step_count)
     }
-}
-
-buoyancy_create :: proc(ctx: ^b3o.SampleContext) {
-    if !ctx.restart {
-        b3o.SetView(ctx, 20, 30, 70, {0, 3, 0})
-    }
-
-    capacity: b3.Capacity
-    shared.GetBuoyancyCapacity(&capacity)
-    b3o.SampleCreateWorld(ctx, &capacity)
-
-    shared.CreateBuoyancy(ctx.world)
-}
-
-buoyancy_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
-    if !ctx.pause || ctx.single_step > 0 {
-        shared.StepBuoyancy(ctx.world, ctx.step_count)
-    }
-}
-
-buoyancy_render :: proc(ctx: ^b3o.SampleContext) {
-    plane: b3.Plane = shared.GetBuoyancyWaterPlane()
-    center: b3.Pos = {0, plane.offset / plane.normal.y, 0}
-    b3o.DrawGrid(center, plane.normal, shared.GetBuoyancyHalfWidth(), 20, b3o.MakeColorAlpha(.DodgerBlue, 0.6))
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1303,23 +1278,23 @@ sat_controls :: proc(ctx: ^b3o.SampleContext) {
 
 sat_render :: proc(ctx: ^b3o.SampleContext) {
     transform_b: b3.Transform = sat_data.transforms[sat_pair_index]
-    world_a: b3.WorldTransform = b3.MakeWorldTransform(b3.Transform_identity)
-    world_b: b3.WorldTransform = b3.MakeWorldTransform(transform_b)
+    world_a: b3.Transform = b3.Transform_identity
+    world_b: b3.Transform = transform_b
 
     b3o.DrawHull(world_a, sat_data.hullA, b3o.MakeColor(.Green))
     b3o.DrawHull(world_b, sat_data.hullB, b3o.MakeColor(.Cyan))
 
     input: b3.DistanceInput
-    input.proxyA = {b3.GetHullPoints(sat_data.hullA), sat_data.hullA.vertexCount, 0}
-    input.proxyB = {b3.GetHullPoints(sat_data.hullB), sat_data.hullB.vertexCount, 0}
+    input.proxyA = {cast([^]b3.Vec3)b3.GetHullPoints(sat_data.hullA).?, sat_data.hullA.vertexCount, 0}
+    input.proxyB = {cast([^]b3.Vec3)b3.GetHullPoints(sat_data.hullB).?, sat_data.hullB.vertexCount, 0}
     input.transform = transform_b
     input.useRadii = false
 
     cache: b3.SimplexCache
     output: b3.DistanceOutput = b3.ShapeDistance(input, &cache, nil, 0)
 
-    p_a: b3.Pos = b3.TransformWorldPoint(world_a, output.pointA)
-    p_b: b3.Pos = b3.TransformWorldPoint(world_a, output.pointB)
+    p_a: b3.Pos = b3.TransformWorldPoint(b3.MakeWorldTransform(world_a), output.pointA)
+    p_b: b3.Pos = b3.TransformWorldPoint(b3.MakeWorldTransform(world_a), output.pointB)
     b3o.DrawPoint(p_a, 8, b3o.MakeColor(.Red))
     b3o.DrawPoint(p_b, 8, b3o.MakeColor(.Yellow))
     b3o.DrawLine(p_a, p_b, b3o.MakeColor(.White))

@@ -1,7 +1,7 @@
 package box3d_sample_ghost
 
 import "core:math"
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 
 // A cone apex shared by 6 to 48 triangles with uneven spacing, so some triangles near the apex are slivers. Every spoke is a crest whose dihedral

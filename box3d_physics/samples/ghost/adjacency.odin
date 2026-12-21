@@ -1,7 +1,7 @@
 package box3d_sample_ghost
 
 import "core:math"
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 
 // Triangle adjacency of the mesh under test and the ghost test of a manifold point (GhostSample::BuildAdjacency, AdmitsPoint ... of the C++ class
 // and the same code of ConveyorCircuit). The C++ keeps std::vector of vectors; here a vertex lists its triangles in one flat array (counting sort), the
@@ -50,8 +50,8 @@ AdjacencyBuild :: proc(mesh: ^b3.MeshData) {
     vertex_count: int = int(mesh.vertexCount)
     assert(triangle_count <= MESH_MAX_TRIANGLES && vertex_count <= MESH_MAX_VERTICES, "ghost adjacency capacity")
     adj_triangle_count = triangle_count
-    triangles: [^]b3.MeshTriangle = b3.GetMeshTriangles(mesh)
-    vertices: [^]b3.Vec3 = b3.GetMeshVertices(mesh)
+    triangles: [^]b3.MeshTriangle = cast([^]b3.MeshTriangle)b3.GetMeshTriangles(mesh).?
+    vertices: [^]b3.Vec3 = cast([^]b3.Vec3)b3.GetMeshVertices(mesh).?
 
     for i in 0 ..= vertex_count {
         adj_vertex_start[i] = 0
@@ -123,8 +123,8 @@ adjacencyAdmitsEdge :: proc(normal: b3.Vec3, triangle_index: int, edge_index: in
         return true
     }
 
-    triangles: [^]b3.MeshTriangle = b3.GetMeshTriangles(adj_mesh)
-    vertices: [^]b3.Vec3 = b3.GetMeshVertices(adj_mesh)
+    triangles: [^]b3.MeshTriangle = cast([^]b3.MeshTriangle)b3.GetMeshTriangles(adj_mesh).?
+    vertices: [^]b3.Vec3 = cast([^]b3.Vec3)b3.GetMeshVertices(adj_mesh).?
     v: [3]i32 = {triangles[triangle_index].index1, triangles[triangle_index].index2, triangles[triangle_index].index3}
     ia: i32 = v[edge_index]
     ib: i32 = v[edge_index + 1 if edge_index < 2 else 0]
@@ -162,8 +162,8 @@ adjacencyAdmitsVertex :: proc(normal: b3.Vec3, vertex_index: i32) -> bool {
         }
     }
 
-    triangles: [^]b3.MeshTriangle = b3.GetMeshTriangles(adj_mesh)
-    vertices: [^]b3.Vec3 = b3.GetMeshVertices(adj_mesh)
+    triangles: [^]b3.MeshTriangle = cast([^]b3.MeshTriangle)b3.GetMeshTriangles(adj_mesh).?
+    vertices: [^]b3.Vec3 = cast([^]b3.Vec3)b3.GetMeshVertices(adj_mesh).?
     vertex: b3.Vec3 = vertices[vertex_index]
     // the ring of the vertex is the other corners of its triangles, a corner listed twice is tested twice with the same result
     for slot in first ..< last {
@@ -180,11 +180,13 @@ adjacencyAdmitsVertex :: proc(normal: b3.Vec3, vertex_index: i32) -> bool {
 }
 
 AdjacencyAdmitsPoint :: proc(normal: b3.Vec3, point: ^b3.ManifoldPoint) -> bool {
-    triangles: [^]b3.MeshTriangle = b3.GetMeshTriangles(adj_mesh)
+    triangles: [^]b3.MeshTriangle = cast([^]b3.MeshTriangle)b3.GetMeshTriangles(adj_mesh).?
     triangle: b3.MeshTriangle = triangles[point.triangleIndex]
     v: [3]i32 = {triangle.index1, triangle.index2, triangle.index3}
     triangle_index: int = int(point.triangleIndex)
-    feature: b3.TriangleFeature = b3.TriangleFeature(point.triangleFeature)
+    // vendor: ManifoldPoint has no triangleFeature, so every point is treated as unresolved and the oracle admits it when any feature of the
+    // triangle owns the normal (the fallback branch below): a weaker oracle than the C++, it reports fewer ghosts.
+    feature: b3.TriangleFeature = .featureNone
 
     #partial switch feature {
     case .featureTriangleFace:
@@ -212,7 +214,8 @@ AdjacencyAdmitsPoint :: proc(normal: b3.Vec3, point: ^b3.ManifoldPoint) -> bool 
 }
 
 AdjacencyClassify :: proc(point: ^b3.ManifoldPoint) -> GhostClass {
-    #partial switch b3.TriangleFeature(point.triangleFeature) {
+    // vendor: no per point triangle feature, see AdjacencyAdmitsPoint
+    #partial switch b3.TriangleFeature.featureNone {
     case .featureTriangleFace:
         return .Face
     case .featureEdge1, .featureEdge2, .featureEdge3:

@@ -2,8 +2,9 @@
 package box3d_sample_manifold
 
 import "core:math"
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
+import "../../shared"
 
 // ------------------------------------------------------------------------------------------------
 // Hull Culling
@@ -104,8 +105,8 @@ culling_create_hulls :: proc() {
         cull.hull_a = b3.CreateCylinder(cull.cylinder_height, cull.cylinder_radius, y_offset, cull.cylinder_sides)
         cull.hull_b = b3.CreateCylinder(cull.cylinder_height, cull.cylinder_radius, y_offset, cull.cylinder_sides)
     } else {
-        cull.hull_a = b3.CreateComplexHull(2)
-        cull.hull_b = b3.CreateComplexHull(2)
+        cull.hull_a = shared.CreateComplexHull(2)
+        cull.hull_b = shared.CreateComplexHull(2)
     }
 }
 
@@ -155,8 +156,8 @@ culling_reset_counts :: proc() {
 
 // Face of A against the vertices of B, in frame A. The deepest vertex of B is the support point.
 face_separation_a :: proc(hull_a: ^b3.HullData, hull_b: ^b3.HullData, transform_b_to_a: b3.Transform, face_index: int) -> (separation: f32, vertex_index: int) {
-    plane: b3.Plane = b3.GetHullPlanes(hull_a)[face_index]
-    points: [^]b3.Vec3 = b3.GetHullPoints(hull_b)
+    plane: b3.Plane = b3o.ManifoldHullPlanes(hull_a)[face_index]
+    points: [^]b3.Vec3 = b3o.ManifoldHullPoints(hull_b)
     separation = max(f32)
     for i in 0 ..< int(hull_b.vertexCount) {
         point: b3.Vec3 = b3.TransformPoint(transform_b_to_a, points[i])
@@ -171,8 +172,8 @@ face_separation_a :: proc(hull_a: ^b3.HullData, hull_b: ^b3.HullData, transform_
 
 // Face of B against the vertices of A, in frame B. The deepest vertex of A is the support point.
 face_separation_b :: proc(hull_a: ^b3.HullData, hull_b: ^b3.HullData, transform_b_to_a: b3.Transform, face_index: int) -> (separation: f32, vertex_index: int) {
-    plane: b3.Plane = b3.GetHullPlanes(hull_b)[face_index]
-    points: [^]b3.Vec3 = b3.GetHullPoints(hull_a)
+    plane: b3.Plane = b3o.ManifoldHullPlanes(hull_b)[face_index]
+    points: [^]b3.Vec3 = b3o.ManifoldHullPoints(hull_a)
     separation = max(f32)
     for i in 0 ..< int(hull_a.vertexCount) {
         point: b3.Vec3 = b3.InvTransformPoint(transform_b_to_a, points[i])
@@ -200,9 +201,9 @@ arc_can_reach_sorted :: proc(a: f32, b: f32, c: f32, bound: f32) -> bool {
 // Arc test of every surviving edge against the plane separations of a point on the other hull. Mirrors the gather loops and
 // b3FilterEdgeCandidates, edges that fail are culled.
 cull_edges :: proc(hull: ^b3.HullData, point: b3.Vec3, bound: f32, states: ^[b3.MAX_HULL_EDGES]u8) -> int {
-    edges: [^]b3.HullHalfEdge = b3.GetHullEdges(hull)
-    planes: [^]b3.Plane = b3.GetHullPlanes(hull)
-    cosines: [^]f32 = b3.GetHullEdgeCosines(hull)
+    edges: [^]b3.HullHalfEdge = b3o.ManifoldHullEdges(hull)
+    planes: [^]b3.Plane = b3o.ManifoldHullPlanes(hull)
+    // vendor: no b3GetHullEdgeCosines, the cosine of an edge is the dot product of the normals of its two faces (computed below)
     kept_count: int = 0
     for i := 0; i < int(hull.edgeCount); i += 2 {
         if states[i / 2] == STATE_CULLED { continue }
@@ -211,7 +212,7 @@ cull_edges :: proc(hull: ^b3.HullData, point: b3.Vec3, bound: f32, states: ^[b3.
         plane2: b3.Plane = planes[edges[i + 1].face]
         d1: f32 = b3.Dot(plane1.normal, point) - plane1.offset
         d2: f32 = b3.Dot(plane2.normal, point) - plane2.offset
-        kept: bool = arc_can_reach_sorted(d1, d2, cosines[i >> 1], bound)
+        kept: bool = arc_can_reach_sorted(d1, d2, b3.Dot(plane1.normal, plane2.normal), bound)
         states[i / 2] = STATE_TESTED if kept else STATE_CULLED
         kept_count += 1 if kept else 0
     }
@@ -224,8 +225,8 @@ compute_culling :: proc(transform_b_to_a: b3.Transform) {
 
     hull_a: ^b3.HullData = cull.hull_a
     hull_b: ^b3.HullData = cull.hull_b
-    planes_a: [^]b3.Plane = b3.GetHullPlanes(hull_a)
-    planes_b: [^]b3.Plane = b3.GetHullPlanes(hull_b)
+    planes_a: [^]b3.Plane = b3o.ManifoldHullPlanes(hull_a)
+    planes_b: [^]b3.Plane = b3o.ManifoldHullPlanes(hull_b)
     speculative_distance: f32 = b3.SPECULATIVE_DISTANCE()
     linear_slop: f32 = b3.LINEAR_SLOP()
 
@@ -320,8 +321,8 @@ compute_culling :: proc(transform_b_to_a: b3.Transform) {
     cull.probe_applied = use_support && test_count >= PROBE_MIN_TESTS
     if cull.probe_applied {
         probe_bound: f32 = max_face_separation - (0.1 * linear_slop + 0.001 * abs(center_distance + radius))
-        probe_b: b3.Vec3 = b3.TransformPoint(transform_b_to_a, b3.GetHullPoints(hull_b)[cull.probe_vertex_b])
-        probe_a: b3.Vec3 = b3.InvTransformPoint(transform_b_to_a, b3.GetHullPoints(hull_a)[cull.probe_vertex_a])
+        probe_b: b3.Vec3 = b3.TransformPoint(transform_b_to_a, b3o.ManifoldHullPoints(hull_b)[cull.probe_vertex_b])
+        probe_a: b3.Vec3 = b3.InvTransformPoint(transform_b_to_a, b3o.ManifoldHullPoints(hull_a)[cull.probe_vertex_a])
         cull.kept_edge_count_a = cull_edges(hull_a, probe_b, probe_bound, &cull.edge_state_a)
         cull.kept_edge_count_b = cull_edges(hull_b, probe_a, probe_bound, &cull.edge_state_b)
     }
@@ -330,8 +331,8 @@ compute_culling :: proc(transform_b_to_a: b3.Transform) {
 hull_culling_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     // Clear the cache so every step runs the full separating axis test
     base.sat_cache = {}
-    transform_b_to_a: b3.Transform = b3.InvMulWorldTransforms(base.transform_a, base.transform_b)
-    b3.CollideHulls(&base.manifold, base.capacity, cull.hull_a, cull.hull_b, transform_b_to_a, &base.sat_cache)
+    transform_b_to_a: b3.Transform = b3.InvMulTransforms(base.transform_a, base.transform_b)
+    b3o.ManifoldCollideHulls(&base.manifold, base.capacity, cull.hull_a, cull.hull_b, transform_b_to_a, &base.sat_cache)
     compute_culling(transform_b_to_a)
 }
 
@@ -345,11 +346,11 @@ count_state :: proc(states: []u8, state: u8) -> int {
 
 // not ported: the dashed and dimmed occlusion modes of the overlay lines, the thickness is the only part kept
 culling_draw_edges :: proc(transform: b3.Transform, hull: ^b3.HullData, states: []u8, kept_color: b3o.Vec4) {
-    edges: [^]b3.HullHalfEdge = b3.GetHullEdges(hull)
-    points: [^]b3.Vec3 = b3.GetHullPoints(hull)
+    edges: [^]b3.HullHalfEdge = b3o.ManifoldHullEdges(hull)
+    points: [^]b3.Vec3 = b3o.ManifoldHullPoints(hull)
     for i := 0; i < int(hull.edgeCount); i += 2 {
-        p1: b3.Vec3 = b3.TransformWorldPoint(transform, points[edges[i].origin])
-        p2: b3.Vec3 = b3.TransformWorldPoint(transform, points[edges[i + 1].origin])
+        p1: b3.Vec3 = b3.TransformPoint(transform, points[edges[i].origin])
+        p2: b3.Vec3 = b3.TransformPoint(transform, points[edges[i + 1].origin])
         state: u8 = states[i / 2]
         if state == STATE_TESTED {
             b3o.DrawLineEx(p1, p2, kept_color, 4)
@@ -362,10 +363,10 @@ culling_draw_edges :: proc(transform: b3.Transform, hull: ^b3.HullData, states: 
 }
 
 culling_draw_face_normals :: proc(transform: b3.Transform, hull: ^b3.HullData, states: []u8, seed: int, tested_color: b3o.Vec4) {
-    faces: [^]b3.HullFace = b3.GetHullFaces(hull)
-    edges: [^]b3.HullHalfEdge = b3.GetHullEdges(hull)
-    planes: [^]b3.Plane = b3.GetHullPlanes(hull)
-    points: [^]b3.Vec3 = b3.GetHullPoints(hull)
+    faces: [^]b3.HullFace = b3o.ManifoldHullFaces(hull)
+    edges: [^]b3.HullHalfEdge = b3o.ManifoldHullEdges(hull)
+    planes: [^]b3.Plane = b3o.ManifoldHullPlanes(hull)
+    points: [^]b3.Vec3 = b3o.ManifoldHullPoints(hull)
     length: f32 = 0.4 * b3.GetLengthUnitsPerMeter()
 
     for i in 0 ..< int(hull.faceCount) {
@@ -383,8 +384,8 @@ culling_draw_face_normals :: proc(transform: b3.Transform, hull: ^b3.HullData, s
         }
         centroid = (1 / f32(count)) * centroid
 
-        p1: b3.Vec3 = b3.TransformWorldPoint(transform, centroid)
-        p2: b3.Vec3 = b3.TransformWorldPoint(transform, centroid + length * planes[i].normal)
+        p1: b3.Vec3 = b3.TransformPoint(transform, centroid)
+        p2: b3.Vec3 = b3.TransformPoint(transform, centroid + length * planes[i].normal)
 
         if i == seed {
             b3o.DrawArrowEx(p1, p2, b3o.MakeColor(.Gold), 3)
@@ -408,8 +409,8 @@ hull_culling_render :: proc(ctx: ^b3o.SampleContext) {
         culling_draw_face_normals(base.transform_b, hull_b, cull.face_state_b[:], cull.seed_b, b3o.MakeColor(.DeepSkyBlue))
     }
 
-    center_a: b3.Vec3 = b3.TransformWorldPoint(base.transform_a, hull_a.center)
-    center_b: b3.Vec3 = b3.TransformWorldPoint(base.transform_b, hull_b.center)
+    center_a: b3.Vec3 = b3.TransformPoint(base.transform_a, hull_a.center)
+    center_b: b3.Vec3 = b3.TransformPoint(base.transform_b, hull_b.center)
     b3o.DrawLine(center_a, center_b, b3o.MakeColor(.White))
 
     if cull.show_spheres {
@@ -420,8 +421,8 @@ hull_culling_render :: proc(ctx: ^b3o.SampleContext) {
     }
 
     if cull.probe_applied {
-        probe_a: b3.Vec3 = b3.TransformWorldPoint(base.transform_a, b3.GetHullPoints(hull_a)[cull.probe_vertex_a])
-        probe_b: b3.Vec3 = b3.TransformWorldPoint(base.transform_b, b3.GetHullPoints(hull_b)[cull.probe_vertex_b])
+        probe_a: b3.Vec3 = b3.TransformPoint(base.transform_a, b3o.ManifoldHullPoints(hull_a)[cull.probe_vertex_a])
+        probe_b: b3.Vec3 = b3.TransformPoint(base.transform_b, b3o.ManifoldHullPoints(hull_b)[cull.probe_vertex_b])
         b3o.DrawPoint(probe_a, 12, b3o.MakeColor(.Magenta))
         b3o.DrawPoint(probe_b, 12, b3o.MakeColor(.Magenta))
     }
@@ -579,7 +580,7 @@ wedge_set_hull :: proc(type: i32) {
         wedge.created_hull = b3.CreateHull(raw_data(points[:]), 4, 4)
         wedge.hull_a = wedge.created_hull
     } else {
-        wedge.created_hull = b3.CreateComplexHull(2)
+        wedge.created_hull = shared.CreateComplexHull(2)
         wedge.hull_a = wedge.created_hull
     }
 
@@ -608,12 +609,12 @@ wedge_random_direction :: proc() -> b3.Vec3 {
 
 // Mirrors the Gauss map test and edge axis of the scalar path in b3ComputeSeparatingAxis, without pruning
 find_best_edge_axis :: proc(hull_a: ^b3.HullData, hull_b: ^b3.HullData, transform_b_to_a: b3.Transform) -> EdgeAxis {
-    edges_a: [^]b3.HullHalfEdge = b3.GetHullEdges(hull_a)
-    planes_a: [^]b3.Plane = b3.GetHullPlanes(hull_a)
-    points_a: [^]b3.Vec3 = b3.GetHullPoints(hull_a)
-    edges_b: [^]b3.HullHalfEdge = b3.GetHullEdges(hull_b)
-    planes_b: [^]b3.Plane = b3.GetHullPlanes(hull_b)
-    points_b: [^]b3.Vec3 = b3.GetHullPoints(hull_b)
+    edges_a: [^]b3.HullHalfEdge = b3o.ManifoldHullEdges(hull_a)
+    planes_a: [^]b3.Plane = b3o.ManifoldHullPlanes(hull_a)
+    points_a: [^]b3.Vec3 = b3o.ManifoldHullPoints(hull_a)
+    edges_b: [^]b3.HullHalfEdge = b3o.ManifoldHullEdges(hull_b)
+    planes_b: [^]b3.Plane = b3o.ManifoldHullPlanes(hull_b)
+    points_b: [^]b3.Vec3 = b3o.ManifoldHullPoints(hull_b)
 
     eps: f32 = -0.0001
     squared_tolerance: f32 = b3.PARALLEL_EDGE_TOL * b3.PARALLEL_EDGE_TOL
@@ -741,7 +742,7 @@ wedge_search :: proc() {
 }
 
 wedge_compute :: proc() {
-    transform_b_to_a: b3.Transform = b3.InvMulWorldTransforms(base.transform_a, base.transform_b)
+    transform_b_to_a: b3.Transform = b3.InvMulTransforms(base.transform_a, base.transform_b)
     wedge_max_separation(transform_b_to_a, &wedge.face_separation_a, &wedge.face_separation_b, &wedge.edge)
     wedge.edge_wins = wedge.edge.edge_a != b3.NULL_INDEX && wedge.edge.separation > max(wedge.face_separation_a, wedge.face_separation_b)
 
@@ -750,16 +751,16 @@ wedge_compute :: proc() {
 
     if wedge.edge.edge_a == b3.NULL_INDEX { return }
 
-    edges_a: [^]b3.HullHalfEdge = b3.GetHullEdges(wedge.hull_a)
-    planes_a: [^]b3.Plane = b3.GetHullPlanes(wedge.hull_a)
+    edges_a: [^]b3.HullHalfEdge = b3o.ManifoldHullEdges(wedge.hull_a)
+    planes_a: [^]b3.Plane = b3o.ManifoldHullPlanes(wedge.hull_a)
     face_a1: int = int(edges_a[wedge.edge.edge_a].face)
     face_a2: int = int(edges_a[wedge.edge.edge_a + 1].face)
     sep_a1, _ := face_separation_a(wedge.hull_a, wedge.hull_b, transform_b_to_a, face_a1)
     sep_a2, _ := face_separation_a(wedge.hull_a, wedge.hull_b, transform_b_to_a, face_a2)
     wedge.arc_a = make_arc(planes_a[face_a1].normal, planes_a[face_a2].normal, wedge.center_offset, sep_a1, sep_a2)
 
-    edges_b: [^]b3.HullHalfEdge = b3.GetHullEdges(wedge.hull_b)
-    planes_b: [^]b3.Plane = b3.GetHullPlanes(wedge.hull_b)
+    edges_b: [^]b3.HullHalfEdge = b3o.ManifoldHullEdges(wedge.hull_b)
+    planes_b: [^]b3.Plane = b3o.ManifoldHullPlanes(wedge.hull_b)
     face_b1: int = int(edges_b[wedge.edge.edge_b].face)
     face_b2: int = int(edges_b[wedge.edge.edge_b + 1].face)
     c: b3.Vec3 = -b3.RotateVector(transform_b_to_a.q, planes_b[face_b1].normal)
@@ -823,10 +824,10 @@ draw_great_circle :: proc(u: b3.Vec3, v: b3.Vec3, color: b3o.Vec4) {
 }
 
 wedge_draw_edge :: proc(transform: b3.Transform, hull: ^b3.HullData, edge_index: int, color: b3o.Vec4) {
-    edges: [^]b3.HullHalfEdge = b3.GetHullEdges(hull)
-    points: [^]b3.Vec3 = b3.GetHullPoints(hull)
-    p1: b3.Vec3 = b3.TransformWorldPoint(transform, points[edges[edge_index].origin])
-    p2: b3.Vec3 = b3.TransformWorldPoint(transform, points[edges[edge_index + 1].origin])
+    edges: [^]b3.HullHalfEdge = b3o.ManifoldHullEdges(hull)
+    points: [^]b3.Vec3 = b3o.ManifoldHullPoints(hull)
+    p1: b3.Vec3 = b3.TransformPoint(transform, points[edges[edge_index].origin])
+    p2: b3.Vec3 = b3.TransformPoint(transform, points[edges[edge_index + 1].origin])
     b3o.DrawLineEx(p1, p2, color, 5)
 }
 
@@ -844,8 +845,8 @@ edge_wedge_render :: proc(ctx: ^b3o.SampleContext) {
     b3o.DrawHull(base.transform_a, wedge.hull_a, b3o.MakeColor(.SlateGray))
     b3o.DrawHull(base.transform_b, wedge.hull_b, b3o.MakeColor(.SlateGray))
 
-    center_a: b3.Vec3 = b3.TransformWorldPoint(base.transform_a, wedge.hull_a.center)
-    center_b: b3.Vec3 = b3.TransformWorldPoint(base.transform_b, wedge.hull_b.center)
+    center_a: b3.Vec3 = b3.TransformPoint(base.transform_a, wedge.hull_a.center)
+    center_b: b3.Vec3 = b3.TransformPoint(base.transform_b, wedge.hull_b.center)
     b3o.DrawLine(center_a, center_b, b3o.MakeColor(.White))
 
     b3o.DrawTextLine(ctx, "search: %s after %d poses", "found" if wedge.search_found else "not found", wedge.search_count)
@@ -866,10 +867,10 @@ edge_wedge_render :: proc(ctx: ^b3o.SampleContext) {
 
     // Winning axis from the midpoint of edge A
     {
-        edges: [^]b3.HullHalfEdge = b3.GetHullEdges(wedge.hull_a)
-        points: [^]b3.Vec3 = b3.GetHullPoints(wedge.hull_a)
+        edges: [^]b3.HullHalfEdge = b3o.ManifoldHullEdges(wedge.hull_a)
+        points: [^]b3.Vec3 = b3o.ManifoldHullPoints(wedge.hull_a)
         mid: b3.Vec3 = b3.Lerp(points[edges[wedge.edge.edge_a].origin], points[edges[wedge.edge.edge_a + 1].origin], 0.5)
-        p: b3.Vec3 = b3.TransformWorldPoint(base.transform_a, mid)
+        p: b3.Vec3 = b3.TransformPoint(base.transform_a, mid)
         n: b3.Vec3 = b3.RotateVector(base.transform_a.q, wedge.edge.normal)
         b3o.DrawArrowEx(p, p + n, color_n, 3)
     }
@@ -935,8 +936,8 @@ triangle_hull_create :: proc(ctx: ^b3o.SampleContext) {
 
     triangle_box_hull = b3.MakeBoxHull(0.4, 0.2, 0.4)
 
-    base.transform_a = b3.WorldTransform_identity
-    base.transform_b = b3.WorldTransform_identity
+    base.transform_a = b3.Transform_identity
+    base.transform_b = b3.Transform_identity
     gizmo_attach(&base.transform_b, true)
 
     base.sat_cache = {}
@@ -954,7 +955,7 @@ triangle_hull_render :: proc(ctx: ^b3o.SampleContext) {
     b3o.DrawHull(base.transform_b, triangle_hull, b3o.MakeColor(.Green))
 
     xf: b3.Transform
-    xf.p = b3.TransformWorldPoint(base.transform_b, triangle_hull.center)
+    xf.p = b3.TransformPoint(base.transform_b, triangle_hull.center)
     xf.q = base.transform_b.q
     b3o.DrawAxes(xf, 0.1)
 
@@ -965,5 +966,5 @@ triangle_hull_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     apply_sat_cache_mode()
 
     local_triangle: [3]b3.Vec3 = triangle_in_frame_of(base.transform_b)
-    b3.CollideTriangleAndHull(&base.manifold, base.capacity, local_triangle[0], local_triangle[1], local_triangle[2], triangle_hull, &base.sat_cache, true)
+    b3o.ManifoldCollideTriangleAndHull(&base.manifold, base.capacity, local_triangle[0], local_triangle[1], local_triangle[2], 0, triangle_hull, &base.sat_cache, true)
 }

@@ -4,7 +4,7 @@ package box3d_shared
 import "core:sync"
 import "core:math"
 import "core:testing"
-import b3 "../box3d"
+import b3 "vendor:box3d"
 
 // Mesh Drop scene, shared by the Continuous / Mesh Drop sample and the soak tools. A generation drops a grid of small bodies with random
 // velocities on a wave mesh and steps until they sleep. A body that falls out of the world tunneled. The depth tracker measures how far
@@ -252,11 +252,11 @@ CreateMeshDropBodies :: proc(worldId: b3.WorldId, settings: MeshDropSettings, se
             case .box:
                 _ = b3.CreateHullShape(bodyId, shapeDef, &box.base)
             case .capsule:
-                _ = b3.CreateCapsuleShape(bodyId, shapeDef, capsule)
+                _ = b3.CreateCapsuleShape(bodyId, shapeDef, &capsule)
             case .cylinder:
                 _ = b3.CreateHullShape(bodyId, shapeDef, cylinder)
             case:
-                _ = b3.CreateSphereShape(bodyId, shapeDef, sphere)
+                _ = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
             }
 
             bodies[index] = bodyId
@@ -293,7 +293,7 @@ ResetMeshDropDepth :: proc(depth: ^MeshDropDepth, settings: MeshDropSettings, cy
     case .box, .cylinder:
         box: b3.BoxHull = makeDropBox()
         hull: ^b3.HullData = &box.base if settings.shape == .box else cylinder
-        points: [^]b3.Vec3 = b3.GetHullPoints(hull)
+        points: [^]b3.Vec3 = cast([^]b3.Vec3)b3.GetHullPoints(hull).?
         count: i32 = min(hull.vertexCount, MESH_DROP_MAX_PROBES)
         for i in 0 ..< count {
             depth.probes[i] = points[i]

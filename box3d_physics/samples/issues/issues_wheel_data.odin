@@ -1,7 +1,7 @@
 // The vertex data of the metal wheel of box3d/samples/sample_issues.cpp (s_metalWheel1Verts, s_metalWheel1Hulls)
 package box3d_sample_issues
 
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 
 WheelHullSpan :: struct {
     offset: int,

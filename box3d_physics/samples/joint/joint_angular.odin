@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_joint.cpp (spherical, spherical motor frame, parallel, revolute, weld, wheel)
 package box3d_sample_joint
 
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 
 // ------------------------------------------------------------------------------------------------
@@ -353,7 +353,7 @@ parallel_joint_create :: proc(ctx: ^b3o.SampleContext) {
     joint_def.base.bodyIdA = ground_id
     joint_def.base.bodyIdB = s.body_id
     joint_def.base.localFrameA.q = b3.ComputeQuatBetweenUnitVectors(b3.Vec3_axisZ, b3.Vec3_axisY)
-    joint_def.base.localFrameB.q = b3.InvMulQuat(body_def.rotation, joint_def.base.localFrameA.q)
+    joint_def.base.localFrameB.q = conj(body_def.rotation) * joint_def.base.localFrameA.q // vendor: b3.InvMulQuat is wrong (not normalized)
 
     joint_def.base.drawScale = 2
     joint_def.base.collideConnected = true
@@ -391,7 +391,6 @@ RevoluteJointSample :: struct {
     motor_torque: f32,
     hertz: f32,
     damping_ratio: f32,
-    max_spring_torque: f32,
     lower_degrees: f32,
     upper_degrees: f32,
     enable_spring: bool,
@@ -413,7 +412,6 @@ revolute_joint_create :: proc(ctx: ^b3o.SampleContext) {
         motor_torque = 5000,
         hertz = 2,
         damping_ratio = 0.7,
-        max_spring_torque = 50000,
         lower_degrees = -35,
         upper_degrees = 35,
         enable_spring = false,
@@ -452,7 +450,6 @@ revolute_joint_create :: proc(ctx: ^b3o.SampleContext) {
     joint_def.enableSpring = s.enable_spring
     joint_def.hertz = s.hertz
     joint_def.dampingRatio = s.damping_ratio
-    joint_def.maxSpringTorque = s.max_spring_torque
     joint_def.enableMotor = s.enable_motor
     joint_def.maxMotorTorque = s.motor_torque
     joint_def.motorSpeed = s.motor_speed
@@ -520,11 +517,7 @@ revolute_joint_controls :: proc(ctx: ^b3o.SampleContext) {
             b3.Joint_WakeBodies(s.joint_id)
         }
 
-        if b3o.UiSlider(ui, "Spring Torque", &s.max_spring_torque, 0, 500000) {
-            b3.RevoluteJoint_SetMaxSpringTorque(s.joint_id, s.max_spring_torque)
-            b3.Joint_WakeBodies(s.joint_id)
-        }
-
+        // not ported: the Spring Torque slider (no maxSpringTorque in vendor:box3d)
         if b3o.UiSlider(ui, "Rotation", &s.target_angle, -180, 180) {
             b3.RevoluteJoint_SetTargetAngle(s.joint_id, b3.DEG_TO_RAD * s.target_angle)
             b3.Joint_WakeBodies(s.joint_id)
@@ -537,7 +530,7 @@ revolute_joint_render :: proc(ctx: ^b3o.SampleContext) {
     mass_data: b3.MassData = b3.Body_GetMassData(s.body_id)
     angular_velocity: b3.Vec3 = b3.Body_GetAngularVelocity(s.body_id)
     linear_velocity: b3.Vec3 = b3.Body_GetLinearVelocity(s.body_id)
-    kinetic_energy: f32 = 0.5 * b3.Dot(angular_velocity, b3.MulMV(mass_data.inertia, angular_velocity))
+    kinetic_energy: f32 = 0.5 * b3.Dot(angular_velocity, mass_data.inertia * angular_velocity)
     kinetic_energy += 0.5 * mass_data.mass * b3.Dot(linear_velocity, linear_velocity)
     center: b3.Pos = b3.Body_GetWorldCenter(s.body_id)
     gravity: b3.Vec3 = b3.World_GetGravity(ctx.world)

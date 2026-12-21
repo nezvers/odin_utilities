@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_determinism.cpp
 package box3d_sample_determinism
 
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 import shared "../../shared"
 

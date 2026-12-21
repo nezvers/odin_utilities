@@ -1,7 +1,7 @@
 // Port of GeometricMoverSample of box3d/samples/sample_character.cpp
 package box3d_sample_character
 
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 import shared "../../shared"
 
@@ -169,7 +169,7 @@ geometric_mover_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.userData = &gm_enemy_shape
         shape_def.baseMaterial.customColor = u32(b3.HexColor.MediumVioletRed)
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
     }
 
     {
@@ -187,7 +187,7 @@ geometric_mover_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.userData = &gm_friendly_shape
         shape_def.baseMaterial.customColor = u32(b3.HexColor.LimeGreen)
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
     }
 
     {
@@ -198,7 +198,7 @@ geometric_mover_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(body, shape_def, sphere)
+        _ = b3.CreateSphereShape(body, shape_def, &sphere)
     }
 
     // Falls through the mover start position on a loop to feed the mover time of impact.
@@ -337,7 +337,7 @@ create_falling_tree :: proc(ctx: ^b3o.SampleContext) {
 
     center: b3.Pos = b3.Body_GetWorldCenter(gm_tree_id)
     b3.Body_SetAngularVelocity(gm_tree_id, gm_tree_spin)
-    b3.Body_SetLinearVelocity(gm_tree_id, b3.Cross(gm_tree_spin, b3.SubPos(center, gm_tree_spawn)))
+    b3.Body_SetLinearVelocity(gm_tree_id, b3.Cross(gm_tree_spin, b3o.PosToVec3(center - gm_tree_spawn)))
 }
 
 // Spin about the base so the trunk sweeps down through anything standing in the fall line.
@@ -347,9 +347,65 @@ reset_falling_tree :: proc(ctx: ^b3o.SampleContext) {
     create_falling_tree(ctx)
 }
 
+BodyTOIResult :: struct {
+    fraction: f32,
+    point: b3.Pos,
+    normal: b3.Vec3,
+}
+
+// vendor: Body_TimeOfImpactMover is not in vendor:box3d. Same query built from b3.TimeOfImpact: the mover capsule swept along its translation against
+// every hull shape of the body swept from its start to its end pose; the earliest hit wins. Only hull shapes are swept (the box and the tree are hulls).
+@(private = "file")
+body_time_of_impact_mover :: proc(body_id: b3.BodyId, mover_origin: b3.Pos, mover: b3.Capsule, translation: b3.Vec3, filter: b3.QueryFilter,
+    start: b3.WorldTransform, end: b3.WorldTransform) -> BodyTOIResult {
+    result: BodyTOIResult = {fraction = 1}
+
+    start_tf: b3.Transform = b3o.Tf(start)
+    end_tf: b3.Transform = b3o.Tf(end)
+    local_center: b3.Vec3 = b3.Body_GetLocalCenter(body_id)
+
+    body_sweep: b3.Sweep = {
+        localCenter = local_center,
+        c1 = start_tf.p + b3.RotateVector(start_tf.q, local_center),
+        c2 = end_tf.p + b3.RotateVector(end_tf.q, local_center),
+        q1 = start_tf.q,
+        q2 = end_tf.q,
+    }
+
+    origin: b3.Vec3 = b3o.PosToVec3(mover_origin)
+    mover_sweep: b3.Sweep = {c1 = origin, c2 = origin + translation, q1 = b3.Quat_identity, q2 = b3.Quat_identity}
+    mover_points: [2]b3.Vec3 = {mover.center1, mover.center2}
+    mover_proxy: b3.ShapeProxy = {raw_data(mover_points[:]), 2, mover.radius}
+
+    shape_ids: [64]b3.ShapeId
+    count: i32 = b3.Body_GetShapes(body_id, raw_data(shape_ids[:]), len(shape_ids))
+    for i in 0 ..< int(count) {
+        hull: ^b3.HullData = b3.Shape_GetHull(shape_ids[i])
+        if hull == nil { continue }
+        points: Maybe(^b3.Vec3) = b3.GetHullPoints(hull)
+        if points == nil { continue }
+
+        input: b3.TOIInput = {
+            proxyA = {cast([^]b3.Vec3)points.?, hull.vertexCount, 0},
+            proxyB = mover_proxy,
+            sweepA = body_sweep,
+            sweepB = mover_sweep,
+            maxFraction = result.fraction,
+        }
+        output: b3.TOIOutput = b3.TimeOfImpact(input)
+        if output.state == .Hit && output.fraction < result.fraction {
+            result.fraction = output.fraction
+            result.point = b3.ToPos(output.point)
+            result.normal = output.normal
+        }
+    }
+
+    return result
+}
+
 // The normal points from the body to the mover, so approach gives a positive speed.
 @(private = "file")
-make_impact :: proc(body_id: b3.BodyId, toi: b3.BodyTOIResult) -> MoverImpact {
+make_impact :: proc(body_id: b3.BodyId, toi: BodyTOIResult) -> MoverImpact {
     point_velocity: b3.Vec3 = b3.Body_GetWorldPointVelocity(body_id, toi.point)
     speed: f32 = b3.Dot(toi.normal, point_velocity - gm_mover.velocity)
 
@@ -391,9 +447,9 @@ settled_for_one_second :: proc(ctx: ^b3o.SampleContext, body_id: b3.BodyId, time
 @(private = "file")
 update_falling_tree :: proc(ctx: ^b3o.SampleContext, mover_start: b3.Pos, tree_start: b3.WorldTransform) {
     tree_end: b3.WorldTransform = b3.Body_GetTransform(gm_tree_id)
-    mover_translation: b3.Vec3 = b3.SubPos(gm_mover.position, mover_start)
+    mover_translation: b3.Vec3 = b3o.PosToVec3(gm_mover.position - mover_start)
 
-    toi: b3.BodyTOIResult = b3.Body_TimeOfImpactMover(gm_tree_id, mover_start, gm_mover.capsule, mover_translation,
+    toi: BodyTOIResult = body_time_of_impact_mover(gm_tree_id, mover_start, gm_mover.capsule, mover_translation,
         b3.DefaultQueryFilter(), tree_start, tree_end)
 
     if toi.fraction < 1 {
@@ -410,13 +466,13 @@ update_falling_tree :: proc(ctx: ^b3o.SampleContext, mover_start: b3.Pos, tree_s
 @(private = "file")
 update_falling_box :: proc(ctx: ^b3o.SampleContext, mover_start: b3.Pos, box_start: b3.WorldTransform) {
     box_end: b3.WorldTransform = b3.Body_GetTransform(gm_falling_box_id)
-    mover_translation: b3.Vec3 = b3.SubPos(gm_mover.position, mover_start)
+    mover_translation: b3.Vec3 = b3o.PosToVec3(gm_mover.position - mover_start)
 
-    toi: b3.BodyTOIResult = b3.Body_TimeOfImpactMover(gm_falling_box_id, mover_start, gm_mover.capsule,
+    toi: BodyTOIResult = body_time_of_impact_mover(gm_falling_box_id, mover_start, gm_mover.capsule,
         mover_translation, b3.DefaultQueryFilter(), box_start, box_end)
 
     if toi.fraction < 1 {
-        gm_impact_transform.p = box_start.p + toi.fraction * b3.SubPos(box_end.p, box_start.p)
+        gm_impact_transform.p = box_start.p + toi.fraction * b3o.PosToVec3(box_end.p - box_start.p)
         gm_impact_transform.q = b3.NLerp(box_start.q, box_end.q, toi.fraction)
         gm_box_impact = make_impact(gm_falling_box_id, toi)
     }
@@ -472,7 +528,7 @@ geometric_mover_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     }
 
     if gm_box_impact.valid {
-        b3o.DrawCube(gm_impact_transform, 2 * gm_falling_extent, b3o.MakeColorAlpha(.Yellow, 0.4))
+        b3o.DrawCube(b3o.Tf(gm_impact_transform), 2 * gm_falling_extent, b3o.MakeColorAlpha(.Yellow, 0.4))
     }
 
     draw_impact(gm_box_impact, .Yellow)
