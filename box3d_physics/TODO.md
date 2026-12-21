@@ -1,6 +1,5 @@
 # box3d_physics TODO
 
-- (medium) A dropdown and a plot widget in `ui.odin` (Combo cycles now; the velocity and load history plots are missing).
 - (medium) Selection highlight and `SetGroundShape` equivalent for the samples that mark a ground shape.
 - (medium) Profile and solver panels (`HasSolverControls`, `HasProfile` of the C++ samples).
 - (low) Release event for sliders (`IsItemDeactivatedAfterEdit`): samples that rebuild on release rebuild on every change or on mouse release.

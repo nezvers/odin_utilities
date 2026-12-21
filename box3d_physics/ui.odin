@@ -29,6 +29,7 @@ Ui :: struct {
     font_size: f32,
     row_height: f32,
     active: rawptr,         // slider that is being dragged
+    open: rawptr,           // dropdown that shows its list
 }
 
 UiInit :: proc(ui: ^Ui, backend: ^Backend, input: ^Input, font_size: f32 = 16) {
@@ -50,6 +51,10 @@ UiBegin :: proc(ui: ^Ui, panel: Rect, title: string = "") {
     }
     if !ui.input.mouse_down[.LEFT] {
         ui.active = nil
+    }
+    // a press outside of the panel closes an open list
+    if ui.input.mouse_pressed[.LEFT] && !RectContains(panel, ui.input.mouse) {
+        ui.open = nil
     }
 }
 
@@ -176,16 +181,52 @@ UiRadio :: proc(ui: ^Ui, label: string, value: ^i32, option: i32) -> (changed: b
     return
 }
 
-// A list of choices (ImGui::Combo): the button shows the selected item and cycles through the items when pressed
+// A dropdown (ImGui::Combo): the header shows the selected item, pressing it opens the list under it (the widgets below move down while it is open),
+// choosing an item or pressing the header again closes it
 UiCombo :: proc(ui: ^Ui, label: string, value: ^i32, items: []string) -> (changed: bool) {
     if len(items) == 0 { return }
     current: string = items[clamp(int(value^), 0, len(items) - 1)]
     buffer: [128]byte
-    if UiButton(ui, fmt.bprintf(buffer[:], "%s: %s", label, current)) {
-        value^ = (value^ + 1) % i32(len(items))
-        changed = true
+    is_open: bool = ui.open == rawptr(value)
+    if UiButton(ui, fmt.bprintf(buffer[:], "%s: %s %s", label, current, "^" if is_open else "v"), is_open) {
+        ui.open = nil if is_open else rawptr(value)
+        is_open = !is_open
+    }
+    if is_open {
+        for item, i in items {
+            ui.cursor.x += 10
+            ui.panel.w -= 10
+            if UiButton(ui, item, i32(i) == value^) {
+                value^ = i32(i)
+                changed = true
+                ui.open = nil
+            }
+            ui.panel.w += 10
+            ui.cursor.x -= 10
+        }
     }
     return
+}
+
+// Line graph of a ring buffer (ImGui::PlotLines): `count` values ending before `next` (the slot the next value goes to), drawn between `low` and
+// `high`, a line marks zero when it is inside; the caller owns the storage. The line is a short bar per value, as the backend draws rectangles only.
+UiPlot :: proc(ui: ^Ui, values: []f32, count: int, next: int, low: f32, high: f32, height: f32 = 60) {
+    rect: Rect = UiNextRect(ui, height)
+    ui.backend.rect(rect, UI_COLOR_WIDGET)
+    if high <= low { return }
+    inner: f32 = rect.h - 4
+    if low < 0 && high > 0 {
+        ui.backend.rect({rect.x, rect.y + 2 + inner * (high / (high - low)), rect.w, 1}, UI_COLOR_HOVER)
+    }
+    if count <= 0 || len(values) == 0 { return }
+    columns: int = min(count, int(rect.w))
+    width: f32 = rect.w / f32(columns)
+    for column in 0 ..< columns {
+        // oldest shown value first
+        index: int = (next - columns + column + 2 * len(values)) % len(values)
+        t: f32 = clamp((values[index] - low) / (high - low), 0, 1)
+        ui.backend.rect({rect.x + f32(column) * width, rect.y + 2 + inner * (1 - t) - 1, max(width, 1), 2}, UI_COLOR_ACTIVE)
+    }
 }
 
 // Text in one color (ImGui::TextColored)
