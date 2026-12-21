@@ -1,6 +1,7 @@
 #+build !js
 package chunk_store
 
+import "core:math/rand"
 import "core:testing"
 
 @(private = "file")
@@ -72,4 +73,63 @@ ChunkStoreTest :: proc(t: ^testing.T) {
     key, index = ChunkStoreLocate({-8, -9, 0}, {8, 8, 8})
     testing.expect_value(t, key, Key{-1, -2, 0})
     testing.expect_value(t, index, 0 + 7 * 8)
+}
+
+@(private = "file")
+Tally :: struct {
+    generated: int,
+    evicted:   int,
+    order:     u64,         // a running hash of the order in which chunks left
+}
+
+@(private = "file")
+tallyGenerate :: proc(user: rawptr, key: Key, values: []f32, materials: []u8) {
+    values[0] = f32(key.x * 7 + key.y * 3 + key.z)
+}
+
+@(private = "file")
+tallyEvict :: proc(user: rawptr, key: Key, values: []f32, materials: []u8, edited: bool) {
+    tally := cast(^Tally)user
+    tally.evicted += 1
+    tally.order = (tally.order ~ u64(key.x * 31 + key.y * 17 + key.z + 1000)) * 1099511628211
+}
+
+// A store with the hash index behaves exactly like the scanning one: the same chunks come back, the same ones are evicted in the same order, also with many keys that collide.
+@(test)
+ChunkStoreIndexTest :: proc(t: ^testing.T) {
+    for slot_count in ([3]int{8, 300, 3000}) {
+        state: rand.Default_Random_State
+        generator: rand.Generator = rand.default_random_generator(&state)
+        rand.reset(u64(slot_count), generator)
+        context.random_generator = generator
+        slots_a: []Slot = make([]Slot, slot_count)
+        slots_b: []Slot = make([]Slot, slot_count)
+        values_a: []f32 = make([]f32, slot_count)
+        values_b: []f32 = make([]f32, slot_count)
+        index: []i32 = make([]i32, ChunkStoreIndexSize(slot_count))
+        defer { delete(slots_a); delete(slots_b); delete(values_a); delete(values_b); delete(index) }
+        tally_a, tally_b: Tally
+        scan, hashed: Store
+        ChunkStoreInit(&scan, 1, slots_a, values_a, nil, &tally_a, tallyGenerate, tallyEvict)
+        ChunkStoreInit(&hashed, 1, slots_b, values_b, nil, &tally_b, tallyGenerate, tallyEvict, index)
+        key_range: int = slot_count * 3
+        for _ in 0 ..< slot_count * 12 {
+            // some keys repeat a lot (the window), most are spread out
+            k: int = rand.int_max(key_range) if rand.int_max(4) == 0 else rand.int_max(max(slot_count / 2, 2))
+            key: Key = {k % 37 - 10, (k / 37) % 41 - 20, k / (37 * 41)}
+            a, _ := ChunkStoreGet(&scan, key)
+            b, _ := ChunkStoreGet(&hashed, key)
+            if a[0] != b[0] || a[0] != f32(key.x * 7 + key.y * 3 + key.z) {
+                testing.expectf(t, false, "%d slots: the chunk %v came back wrong", slot_count, key)
+                return
+            }
+        }
+        testing.expect_value(t, hashed.generated, scan.generated)
+        testing.expect_value(t, hashed.evicted, scan.evicted)
+        testing.expect(t, scan.evicted > 0)
+        for k in 0 ..< key_range {
+            key: Key = {k % 37 - 10, (k / 37) % 41 - 20, k / (37 * 41)}
+            testing.expect_value(t, ChunkStoreHas(&hashed, key), ChunkStoreHas(&scan, key))
+        }
+    }
 }
