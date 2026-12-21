@@ -14,7 +14,12 @@ package chunk_store_files
 //   ChunkStoreInit(&store, SAMPLES, slots[:], values[:], materials[:], &pack, ChunkPackGenerate, ChunkPackEvict)
 //   ... ChunkStoreFlush(&store); ChunkPackClose(&pack)
 //
-// Limits: the index lives in memory (24 bytes a chunk of the world that has been saved, plus the empty half); a full index makes saves fail (`failed`), size it for the world.
+// Two ways to keep the index. In memory (`ChunkPackOpen`): a hash table in your memory, 24 bytes a saved chunk plus the empty half, a full table makes saves fail (`failed`), size it
+// for the world. On disk (`ChunkPackOpenDisk`): a second file next to the pack holds the hash table (32 byte buckets, linear probing, doubled when half full), so memory use does not
+// grow with the world: a lookup is one to a few small reads, which the operating system's cache makes cheap for the chunks in use. The disk index is only a cache of the log: it
+// remembers how far into the log it is current (`indexed_end`), so after a crash the records after that point are read again, and an index that is missing, damaged or longer
+// than the log (the log lost its tail) is rebuilt from the log. `ChunkPackSync` writes the header (also done by close).
+//
 // The file is opened by one program at a time. Little endian, as everywhere here.
 
 import "core:os"
@@ -47,6 +52,9 @@ Pack :: struct {
     saved:          int,
     failed:         int,
     records:        int,                    // records in the file, live or replaced: compact when this is far above `count`
+    index_file:     ^os.File,               // the disk index (nil: the index is `entries`)
+    index_path:     string,
+    capacity:       int,                    // buckets of the disk index
 }
 
 // Entries for a pack of `chunks` chunks: a power of two of at least twice that.
@@ -90,6 +98,185 @@ packFind :: proc(pack: ^Pack, key: cs.Key) -> ^PackEntry {
     return nil
 }
 
+// ---------------------------------------------------------------------------------------------------------------------- the disk index
+
+INDEX_MAGIC :: u32(0x58495043)              // "CPIX"
+INDEX_HEADER_BYTES :: 64
+BUCKET_BYTES :: 32                          // key 3 x i64, offset i64 (0: empty, a record is never at 0: the header is there)
+
+@(private)
+putWord :: proc(into: []u8, at: int, word: u64) {
+    for byte in 0 ..< 8 { into[at + byte] = u8(word >> u32(byte * 8)) }
+}
+
+@(private)
+getWord :: proc(from: []u8, at: int) -> u64 {
+    word: u64
+    for byte in 0 ..< 8 { word |= u64(from[at + byte]) << u32(byte * 8) }
+    return word
+}
+
+@(private)
+bucketAt :: proc(pack: ^Pack, position: int) -> (key: cs.Key, offset: i64, ok: bool) {
+    bucket: [BUCKET_BYTES]u8
+    n, e := os.read_at(pack.index_file, bucket[:], i64(INDEX_HEADER_BYTES + position * BUCKET_BYTES))
+    if e != nil || n != BUCKET_BYTES { return {}, 0, false }
+    for axis in 0 ..< 3 { key[axis] = int(i64(getWord(bucket[:], axis * 8))) }
+    return key, i64(getWord(bucket[:], 24)), true
+}
+
+@(private)
+writeBucket :: proc(pack: ^Pack, position: int, key: cs.Key, offset: i64) -> bool {
+    bucket: [BUCKET_BYTES]u8
+    for axis in 0 ..< 3 { putWord(bucket[:], axis * 8, u64(i64(key[axis]))) }
+    putWord(bucket[:], 24, u64(offset))
+    _, e := os.write_at(pack.index_file, bucket[:], i64(INDEX_HEADER_BYTES + position * BUCKET_BYTES))
+    return e == nil
+}
+
+// The position of the key's bucket (found) or of the empty bucket where it goes (not found); -1 when the file cannot be read.
+@(private)
+diskFind :: proc(pack: ^Pack, key: cs.Key) -> (position: int, found: bool) {
+    mask: int = pack.capacity - 1
+    position = packHash(key) & mask
+    for _ in 0 ..< pack.capacity {
+        stored, offset, ok := bucketAt(pack, position)
+        if !ok { return -1, false }
+        if offset == 0 { return position, false }
+        if stored == key { return position, true }
+        position = (position + 1) & mask
+    }
+    return -1, false
+}
+
+// The offset of the newest record of a key: from the memory table or the disk index.
+@(private)
+packLookup :: proc(pack: ^Pack, key: cs.Key) -> (offset: i64, found: bool) {
+    if pack.index_file == nil {
+        entry: ^PackEntry = packFind(pack, key)
+        if entry == nil || !entry.used { return 0, false }
+        return entry.offset, true
+    }
+    position, hit := diskFind(pack, key)
+    if !hit { return 0, false }
+    _, offset, _ = bucketAt(pack, position)
+    // an offset beyond the log is a leftover of a lost tail: not found
+    if offset + i64(PackRecordBytes(pack.samples, pack.materials)) > pack.end { return 0, false }
+    return offset, true
+}
+
+// Sets the newest record of a key. False when the memory table is full or the disk index cannot be written.
+@(private)
+packSet :: proc(pack: ^Pack, key: cs.Key, offset: i64) -> bool {
+    if pack.index_file == nil {
+        entry: ^PackEntry = packFind(pack, key)
+        if entry == nil { return false }
+        if !entry.used { pack.count += 1 }
+        entry^ = {key = key, offset = offset, used = true}
+        return true
+    }
+    if (pack.count + 1) * 2 > pack.capacity && !diskGrow(pack) { return false }
+    position, found := diskFind(pack, key)
+    if position < 0 || !writeBucket(pack, position, key, offset) { return false }
+    if !found { pack.count += 1 }
+    return true
+}
+
+// Doubles the disk index: a new file with the entries of the old one, which replaces it.
+@(private)
+diskGrow :: proc(pack: ^Pack) -> bool {
+    temp_buffer: [512]u8
+    temp: string = tempPath(temp_buffer[:], pack.index_path)
+    old_file: ^os.File = pack.index_file
+    old_capacity: int = pack.capacity
+    kept: int = pack.count
+    new_file, error := os.open(temp, {.Read, .Write, .Create, .Trunc})
+    if error != nil { return false }
+    pack.index_file = new_file
+    pack.capacity = old_capacity * 2
+    ok: bool = diskFormat(pack)
+    for position in 0 ..< old_capacity {
+        if !ok { break }
+        bucket: [BUCKET_BYTES]u8
+        n, e := os.read_at(old_file, bucket[:], i64(INDEX_HEADER_BYTES + position * BUCKET_BYTES))
+        if e != nil || n != BUCKET_BYTES { ok = false; break }
+        offset: i64 = i64(getWord(bucket[:], 24))
+        if offset == 0 { continue }
+        key: cs.Key
+        for axis in 0 ..< 3 { key[axis] = int(i64(getWord(bucket[:], axis * 8))) }
+        place, _ := diskFind(pack, key)
+        ok = place >= 0 && writeBucket(pack, place, key, offset)
+    }
+    if !ok {
+        os.close(new_file)
+        os.remove(temp)
+        pack.index_file = old_file
+        pack.capacity = old_capacity
+        pack.count = kept
+        return false
+    }
+    os.close(new_file)
+    os.close(old_file)
+    os.remove(pack.index_path)
+    if os.rename(temp, pack.index_path) != nil { return false }
+    file, open_error := os.open(pack.index_path, {.Read, .Write})
+    if open_error != nil { return false }
+    pack.index_file = file
+    pack.count = kept
+    return diskHeader(pack)
+}
+
+// An empty disk index of `pack.capacity` buckets: the header and zeroed buckets.
+@(private)
+diskFormat :: proc(pack: ^Pack) -> bool {
+    if os.truncate(pack.index_file, 0) != nil { return false }
+    zero: [BUCKET_BYTES * 64]u8
+    total: int = pack.capacity * BUCKET_BYTES
+    written: int
+    for written < total {
+        step: int = min(len(zero), total - written)
+        if _, e := os.write_at(pack.index_file, zero[:step], i64(INDEX_HEADER_BYTES + written)); e != nil { return false }
+        written += step
+    }
+    pack.count = 0
+    return diskHeader(pack)
+}
+
+// Writes the header of the disk index: what it holds and how far into the log it is current.
+@(private)
+diskHeader :: proc(pack: ^Pack) -> bool {
+    head: [INDEX_HEADER_BYTES]u8
+    putWord(head[:], 0, u64(INDEX_MAGIC) | u64(PACK_VERSION) << 32)
+    putWord(head[:], 8, u64(pack.samples) | (u64(1) << 40 if pack.materials else 0))
+    putWord(head[:], 16, u64(pack.capacity))
+    putWord(head[:], 24, u64(pack.count))
+    putWord(head[:], 32, u64(pack.end))
+    putWord(head[:], 40, u64(INDEX_MAGIC) ~ u64(pack.capacity) ~ u64(pack.end) ~ u64(pack.count))     // a check that the header was written whole
+    _, e := os.write_at(pack.index_file, head[:], 0)
+    return e == nil
+}
+
+// Reads the header of an existing disk index: false when it does not belong to this pack (other chunk size), is damaged, or has the wrong size.
+@(private)
+diskReadHeader :: proc(pack: ^Pack) -> (indexed_end: i64, ok: bool) {
+    head: [INDEX_HEADER_BYTES]u8
+    n, e := os.read_at(pack.index_file, head[:], 0)
+    if e != nil || n != INDEX_HEADER_BYTES { return }
+    magic: u64 = getWord(head[:], 0)
+    flags: u64 = getWord(head[:], 8)
+    capacity: int = int(getWord(head[:], 16))
+    count: int = int(getWord(head[:], 24))
+    end: u64 = getWord(head[:], 32)
+    if magic != u64(INDEX_MAGIC) | u64(PACK_VERSION) << 32 { return }
+    if flags != u64(pack.samples) | (u64(1) << 40 if pack.materials else 0) { return }
+    if getWord(head[:], 40) != u64(INDEX_MAGIC) ~ u64(capacity) ~ end ~ u64(count) { return }
+    size, _ := os.file_size(pack.index_file)
+    if capacity < 8 || capacity & (capacity - 1) != 0 || size != i64(INDEX_HEADER_BYTES + capacity * BUCKET_BYTES) { return }
+    pack.capacity = capacity
+    pack.count = count
+    return i64(end), true
+}
+
 @(private)
 packHeader :: proc(samples: int, materials: bool) -> [PACK_HEADER_BYTES]u8 {
     words: [4]u32 = {PACK_MAGIC, PACK_VERSION, u32(samples), 1 if materials else 0}
@@ -127,74 +314,144 @@ packDecodeKey :: proc(record: []u8) -> (key: cs.Key, ok: bool) {
     return key, stored == checksum(record[PACK_RECORD_HEAD:])
 }
 
-// Opens (or makes) the pack file and builds the index from its records. `entries` and `scratch` stay yours and must outlive the pack. False when the file has another chunk size, cannot
-// be opened, or has more chunks than the index holds.
-ChunkPackOpen :: proc(
-    pack: ^Pack, path: string, samples: int, materials: bool, entries: []PackEntry, scratch: []u8, generator: cs.GenerateProc = nil, generator_user: rawptr = nil,
-) -> bool {
-    record_bytes: int = PackRecordBytes(samples, materials)
-    assert(len(entries) >= 8 && len(entries) & (len(entries) - 1) == 0, "entries must be a power of two: PackIndexSize")
-    assert(len(scratch) >= record_bytes, "scratch must hold one record: PackRecordBytes")
-    pack^ = {path = path, samples = samples, materials = materials, entries = entries, scratch = scratch, generator = generator, generator_user = generator_user}
-    for &entry in entries { entry = {} }
-    existed: bool = os.exists(path)
-    file, error := os.open(path, {.Read, .Write, .Create})
-    if error != nil { return false }
+// Opens the log file, makes it when it is not there, checks the header. `size` is the file size, `fresh` says there is no record to read.
+@(private)
+openLog :: proc(pack: ^Pack) -> (size: i64, fresh: bool, ok: bool) {
+    existed: bool = os.exists(pack.path)
+    file, error := os.open(pack.path, {.Read, .Write, .Create})
+    if error != nil { return 0, false, false }
     pack.file = file
-    wanted: [PACK_HEADER_BYTES]u8 = packHeader(samples, materials)
-    if !existed {
-        _, e := os.write_at(file, wanted[:], 0)
-        if e != nil {
-            os.close(file)
-            pack.file = nil
-            return false
-        }
-        pack.end = PACK_HEADER_BYTES
-        return true
-    }
-    size, _ := os.file_size(file)
+    wanted: [PACK_HEADER_BYTES]u8 = packHeader(pack.samples, pack.materials)
+    size, _ = os.file_size(file)
     head: [PACK_HEADER_BYTES]u8
     got, _ := os.read_at(file, head[:], 0)
     if (size > 0 && size < PACK_HEADER_BYTES) || (got == PACK_HEADER_BYTES && head != wanted) {
         os.close(file)
         pack.file = nil
-        return false
+        return 0, false, false
     }
-    if size == 0 {
-        // an empty file that was just created: a pack of no chunks
-        _, _ = os.write_at(file, wanted[:], 0)
-        pack.end = PACK_HEADER_BYTES
-        return true
-    }
-    offset: i64 = PACK_HEADER_BYTES
-    for offset + i64(record_bytes) <= size {
-        n, e := os.read_at(file, scratch[:record_bytes], offset)
-        if e != nil || n != record_bytes { break }
-        key, valid := packDecodeKey(scratch[:record_bytes])
-        if !valid { break }                          // a cut or damaged record ends the log
-        entry: ^PackEntry = packFind(pack, key)
-        if entry == nil {
+    if !existed || size == 0 {
+        if _, e := os.write_at(file, wanted[:], 0); e != nil {
             os.close(file)
             pack.file = nil
-            return false
+            return 0, false, false
         }
-        if !entry.used { pack.count += 1 }
-        entry^ = {key = key, offset = offset, used = true}
+        pack.end = PACK_HEADER_BYTES
+        return PACK_HEADER_BYTES, true, true
+    }
+    return size, false, true
+}
+
+// Reads the records from `from` to the end of the valid log into the index; the first cut or damaged record ends it and the file is cut there. Returns how many it read.
+@(private)
+scanLog :: proc(pack: ^Pack, from, size: i64) -> (read: int, ok: bool) {
+    record_bytes: int = PackRecordBytes(pack.samples, pack.materials)
+    offset: i64 = from
+    for offset + i64(record_bytes) <= size {
+        n, e := os.read_at(pack.file, pack.scratch[:record_bytes], offset)
+        if e != nil || n != record_bytes { break }
+        key, valid := packDecodeKey(pack.scratch[:record_bytes])
+        if !valid { break }
+        if !packSet(pack, key, offset) { return read, false }
         pack.records += 1
+        read += 1
         offset += i64(record_bytes)
     }
     pack.end = offset
-    if size > offset { _ = os.truncate(file, offset) }          // a cut record at the end is cut off for good
+    if size > offset { _ = os.truncate(pack.file, offset) }          // a cut record at the end is cut off for good
+    return read, true
+}
+
+@(private)
+closeAll :: proc(pack: ^Pack) {
+    if pack.file != nil { os.close(pack.file) }
+    if pack.index_file != nil { os.close(pack.index_file) }
+    pack.file = nil
+    pack.index_file = nil
+}
+
+// Opens (or makes) the pack file and builds the index in memory from its records. `entries` and `scratch` stay yours and must outlive the pack. False when the file has another
+// chunk size, cannot be opened, or has more chunks than the index holds.
+ChunkPackOpen :: proc(
+    pack: ^Pack, path: string, samples: int, materials: bool, entries: []PackEntry, scratch: []u8, generator: cs.GenerateProc = nil, generator_user: rawptr = nil,
+) -> bool {
+    assert(len(entries) >= 8 && len(entries) & (len(entries) - 1) == 0, "entries must be a power of two: PackIndexSize")
+    assert(len(scratch) >= PackRecordBytes(samples, materials), "scratch must hold one record: PackRecordBytes")
+    pack^ = {path = path, samples = samples, materials = materials, entries = entries, scratch = scratch, generator = generator, generator_user = generator_user}
+    for &entry in entries { entry = {} }
+    size, fresh, ok := openLog(pack)
+    if !ok { return false }
+    if fresh { return true }
+    _, scanned := scanLog(pack, PACK_HEADER_BYTES, size)
+    if !scanned {
+        closeAll(pack)
+        return false
+    }
     return true
+}
+
+// Opens the pack with the index on disk (`index_path`, a file of its own), so memory does not grow with the world. `buckets` is the starting size of a new index (a power of two,
+// it doubles as the world grows). An index that is missing, damaged, of another chunk size or longer than the log is rebuilt from the log; one that is behind the log (a crash) reads
+// the records it has not seen.
+ChunkPackOpenDisk :: proc(
+    pack: ^Pack, path, index_path: string, samples: int, materials: bool, scratch: []u8, generator: cs.GenerateProc = nil, generator_user: rawptr = nil, buckets: int = 1024,
+) -> bool {
+    record_bytes: int = PackRecordBytes(samples, materials)
+    assert(buckets >= 8 && buckets & (buckets - 1) == 0, "buckets must be a power of two")
+    assert(len(scratch) >= record_bytes, "scratch must hold one record: PackRecordBytes")
+    pack^ = {path = path, index_path = index_path, samples = samples, materials = materials, scratch = scratch, generator = generator, generator_user = generator_user}
+    size, fresh, ok := openLog(pack)
+    if !ok { return false }
+    file, error := os.open(index_path, {.Read, .Write, .Create})
+    if error != nil {
+        closeAll(pack)
+        return false
+    }
+    pack.index_file = file
+    from: i64 = PACK_HEADER_BYTES
+    indexed_end, valid := diskReadHeader(pack)
+    if fresh || !valid || indexed_end < PACK_HEADER_BYTES || indexed_end > size || (indexed_end - PACK_HEADER_BYTES) % i64(record_bytes) != 0 {
+        pack.capacity = buckets
+        pack.end = size
+        if !diskFormat(pack) {
+            closeAll(pack)
+            return false
+        }
+    } else {
+        from = indexed_end
+        pack.end = size
+        pack.records = int((indexed_end - PACK_HEADER_BYTES) / i64(record_bytes))
+    }
+    if fresh { return true }
+    read, scanned := scanLog(pack, from, size)
+    if !scanned {
+        closeAll(pack)
+        return false
+    }
+    if read > 0 && from > PACK_HEADER_BYTES { diskRecount(pack) }          // the records after a stale header may already have buckets: count what is there
+    _ = diskHeader(pack)
+    return true
+}
+
+// Counts the used buckets again (after a crash the count of the header may be behind).
+@(private)
+diskRecount :: proc(pack: ^Pack) {
+    pack.count = 0
+    for position in 0 ..< pack.capacity {
+        _, offset, ok := bucketAt(pack, position)
+        if ok && offset != 0 { pack.count += 1 }
+    }
 }
 
 // The generate hook: the newest record of the chunk, else the generator.
 ChunkPackGenerate :: proc(user: rawptr, key: cs.Key, values: []f32, materials: []u8) {
     pack: ^Pack = cast(^Pack)user
-    entry: ^PackEntry = packFind(pack, key) if pack.file != nil else nil
-    if entry != nil && entry.used {
+    offset: i64
+    found: bool
+    if pack.file != nil { offset, found = packLookup(pack, key) }
+    if found {
         record_bytes: int = PackRecordBytes(pack.samples, pack.materials)
-        n, e := os.read_at(pack.file, pack.scratch[:record_bytes], entry.offset)
+        n, e := os.read_at(pack.file, pack.scratch[:record_bytes], offset)
         stored, valid := packDecodeKey(pack.scratch[:record_bytes])
         if e == nil && n == record_bytes && valid && stored == key && len(values) == pack.samples {
             copy(slice.to_bytes(values), pack.scratch[PACK_RECORD_HEAD:][:pack.samples * 4])
@@ -217,11 +474,6 @@ ChunkPackEvict :: proc(user: rawptr, key: cs.Key, values: []f32, materials: []u8
         pack.failed += 1
         return
     }
-    entry: ^PackEntry = packFind(pack, key)
-    if entry == nil {
-        pack.failed += 1                               // the index is full
-        return
-    }
     record_bytes: int = PackRecordBytes(pack.samples, pack.materials)
     packEncode(pack.scratch[:record_bytes], key, values, materials if pack.materials else nil)
     _, e := os.write_at(pack.file, pack.scratch[:record_bytes], pack.end)
@@ -229,41 +481,46 @@ ChunkPackEvict :: proc(user: rawptr, key: cs.Key, values: []f32, materials: []u8
         pack.failed += 1
         return
     }
-    if !entry.used { pack.count += 1 }
-    entry^ = {key = key, offset = pack.end, used = true}
+    if !packSet(pack, key, pack.end) {
+        pack.failed += 1                               // the index is full or cannot be written; the record stays in the log and is found again at the next open of a disk index
+        return
+    }
     pack.end += i64(record_bytes)
     pack.records += 1
     pack.saved += 1
 }
 
-// Writes the live records (the newest of every chunk) to a new file and replaces the pack with it; the index is rebuilt. Needs scratch for one record (the pack's own).
+// Writes the live records (the newest of every chunk) to a new file and replaces the pack with it; the index follows. Uses the pack's own scratch (one record).
 ChunkPackCompact :: proc(pack: ^Pack) -> bool {
     if pack.file == nil { return false }
     temp_buffer: [512]u8
     temp: string = tempPath(temp_buffer[:], pack.path)
     out, error := os.open(temp, {.Write, .Create, .Trunc})
     if error != nil { return false }
-    head: [PACK_HEADER_BYTES]u8 = packHeader(pack.samples, pack.materials)
-    if _, e := os.write_at(out, head[:], 0); e != nil {
+    fail :: proc(out: ^os.File, temp: string) -> bool {
         os.close(out)
         os.remove(temp)
         return false
     }
+    head: [PACK_HEADER_BYTES]u8 = packHeader(pack.samples, pack.materials)
+    if _, e := os.write_at(out, head[:], 0); e != nil { return fail(out, temp) }
     record_bytes: int = PackRecordBytes(pack.samples, pack.materials)
     at: i64 = PACK_HEADER_BYTES
-    for &entry in pack.entries {
-        if !entry.used { continue }
-        n, e := os.read_at(pack.file, pack.scratch[:record_bytes], entry.offset)
-        if e != nil || n != record_bytes {
-            os.close(out)
-            os.remove(temp)
-            return false
+    // the live records go out in the order of the table (memory) or of the buckets (disk)
+    slots: int = pack.capacity if pack.index_file != nil else len(pack.entries)
+    for slot in 0 ..< slots {
+        offset: i64
+        if pack.index_file != nil {
+            _, o, ok := bucketAt(pack, slot)
+            if !ok { return fail(out, temp) }
+            offset = o
+        } else if pack.entries[slot].used {
+            offset = pack.entries[slot].offset
         }
-        if _, we := os.write_at(out, pack.scratch[:record_bytes], at); we != nil {
-            os.close(out)
-            os.remove(temp)
-            return false
-        }
+        if offset == 0 { continue }
+        n, e := os.read_at(pack.file, pack.scratch[:record_bytes], offset)
+        if e != nil || n != record_bytes { return fail(out, temp) }
+        if _, we := os.write_at(out, pack.scratch[:record_bytes], at); we != nil { return fail(out, temp) }
         at += i64(record_bytes)
     }
     os.close(out)
@@ -271,11 +528,16 @@ ChunkPackCompact :: proc(pack: ^Pack) -> bool {
     pack.file = nil
     os.remove(pack.path)
     if os.rename(temp, pack.path) != nil { return false }
-    // the index follows the new file: the records went out in the order of the table
     moved: i64 = PACK_HEADER_BYTES
-    for &entry in pack.entries {
-        if !entry.used { continue }
-        entry.offset = moved
+    for slot in 0 ..< slots {
+        if pack.index_file != nil {
+            key, o, _ := bucketAt(pack, slot)
+            if o == 0 { continue }
+            _ = writeBucket(pack, slot, key, moved)
+        } else {
+            if !pack.entries[slot].used { continue }
+            pack.entries[slot].offset = moved
+        }
         moved += i64(record_bytes)
     }
     file, open_error := os.open(pack.path, {.Read, .Write})
@@ -283,6 +545,7 @@ ChunkPackCompact :: proc(pack: ^Pack) -> bool {
     pack.file = file
     pack.end = at
     pack.records = pack.count
+    if pack.index_file != nil { _ = diskHeader(pack) }
     return true
 }
 
@@ -293,8 +556,13 @@ tempPath :: proc(buffer: []u8, path: string) -> string {
     return string(buffer[:n])
 }
 
-// Closes the file (the index stays in `entries`). Flush the store first.
+// Writes the header of a disk index (how far into the log it is current), so the next open reads little.
+ChunkPackSync :: proc(pack: ^Pack) {
+    if pack.index_file != nil { _ = diskHeader(pack) }
+}
+
+// Closes the files (a memory index stays in `entries`). Flush the store first.
 ChunkPackClose :: proc(pack: ^Pack) {
-    if pack.file != nil { os.close(pack.file) }
-    pack.file = nil
+    ChunkPackSync(pack)
+    closeAll(pack)
 }

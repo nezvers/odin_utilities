@@ -4,6 +4,6 @@
 - [x] Hash index for stores with thousands of slots (`index` argument of `ChunkStoreInit`)
 - [x] File backed hooks, a file per chunk, versioned header (`glue_files`)
 - [x] Pack file: many chunks in one append only file with an in memory index (`ChunkPackOpen`), compaction
-- [ ] (medium) Pack index that does not hold every chunk in memory (an on disk index or sorted segments) for worlds beyond what memory holds
+- [x] Pack index on disk (`ChunkPackOpenDisk`): hash buckets in a second file, grows by doubling, rebuilt from the log when missing, damaged or stale
 - [ ] (low priority) Compaction while the world is in use (now it runs between frames and rewrites the whole file)
 - [ ] (low priority) Pinning a chunk (a chunk that must not be evicted while it is in use)
