@@ -22,5 +22,6 @@ game_math: property_tween timer
 scene_prefabs: event_signals binary_serialization
 binary_serialization: scene_prefabs save_file
 save_file: binary_serialization scene_prefabs
-box2d_physics: spatial
+box2d_physics: spatial box3d_physics
+box3d_physics: box2d_physics spatial
 spatial: tilemap box2d_physics

@@ -1,0 +1,191 @@
+#+private file
+package demo_common
+
+// The Box3D samples (box3d_physics/samples, ports of box3d/samples) in the sample browser of the library: its own small ui, camera and mouse grab.
+// The library draws its panels through a Backend and its 3D through a draw list (software projected), both are made over the demo kit here.
+
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
+import b3 "../box3d"
+import b3_odin ".."
+import b3_kit "../kit"
+import _ "../samples/benchmark"
+import _ "../samples/bodies"
+import _ "../samples/character"
+import _ "../samples/collision"
+import _ "../samples/compound"
+import _ "../samples/continuous"
+import _ "../samples/determinism"
+import _ "../samples/events"
+import _ "../samples/geometry"
+import _ "../samples/ghost"
+import _ "../samples/issues"
+import _ "../samples/joint"
+import _ "../samples/manifold"
+import _ "../samples/mesh"
+import _ "../samples/ragdoll"
+import _ "../samples/replay"
+import _ "../samples/restitution"
+import _ "../samples/robustness"
+import _ "../samples/shapes"
+import _ "../samples/stacking"
+import _ "../samples/tree"
+import _ "../samples/vehicle"
+import _ "../samples/world"
+import kit "../../demo_kit"
+
+@(private="package")
+demo_samples: kit.Demo = {
+    name = "samples",
+    init = init,
+    finit = finit,
+    update = update,
+    draw = draw,
+    script = nil,           // built by buildScript: a picture for the first sample of every category, a run of all the others
+}
+
+host: ^b3_odin.SampleHost
+ctx_now: ^kit.Context       // the Backend procs have no context of their own
+
+keys: [b3_odin.Key]kit.Key = #partial {
+    .A = .A, .B = .B, .C = .C, .D = .D, .E = .E, .F = .F, .G = .G, .H = .H, .I = .I, .J = .J, .K = .K, .L = .L, .M = .M,
+    .N = .N, .O = .O, .P = .P, .Q = .Q, .R = .R, .S = .S, .T = .T, .U = .U, .V = .V, .W = .W, .X = .X, .Y = .Y, .Z = .Z,
+    .N0 = .N0, .N1 = .N1, .N2 = .N2, .N3 = .N3, .N4 = .N4, .N5 = .N5, .N6 = .N6, .N7 = .N7, .N8 = .N8, .N9 = .N9,
+    .SPACE = .SPACE, .ENTER = .ENTER, .TAB = .TAB, .ESCAPE = .ESCAPE, .BACKSPACE = .BACKSPACE,
+    .COMMA = .COMMA, .PERIOD = .PERIOD, .MINUS = .MINUS, .EQUAL = .EQUAL, .SLASH = .SLASH, .LEFT_BRACKET = .LEFT_BRACKET, .RIGHT_BRACKET = .RIGHT_BRACKET,
+    .LEFT = .LEFT, .RIGHT = .RIGHT, .UP = .UP, .DOWN = .DOWN,
+    .HOME = .HOME, .END = .END, .PAGE_UP = .PAGE_UP, .PAGE_DOWN = .PAGE_DOWN,
+    .LEFT_SHIFT = .LEFT_SHIFT, .RIGHT_SHIFT = .RIGHT_SHIFT, .LEFT_CONTROL = .LEFT_CTRL, .RIGHT_CONTROL = .RIGHT_CTRL, .LEFT_ALT = .LEFT_ALT, .RIGHT_ALT = .RIGHT_ALT,
+    .F1 = .F1, .F2 = .F2, .F3 = .F3, .F4 = .F4, .F5 = .F5, .F6 = .F6, .F7 = .F7, .F8 = .F8, .F9 = .F9, .F10 = .F10, .F11 = .F11, .F12 = .F12,
+}
+
+backend: b3_odin.Backend = {
+    rect = proc(rect: b3_odin.Rect, color: b3_odin.Color) {
+        kit.DrawRect(ctx_now, {rect.x, rect.y, rect.w, rect.h}, kit.Color(color))
+    },
+    rect_outline = proc(rect: b3_odin.Rect, color: b3_odin.Color) {
+        kit.DrawRectOutline(ctx_now, {rect.x, rect.y, rect.w, rect.h}, 1, kit.Color(color))
+    },
+    text = proc(text: string, position: b3_odin.Vec2, size: f32, color: b3_odin.Color) {
+        kit.DrawText(ctx_now, text, position, size, kit.Color(color))
+    },
+    text_width = proc(text: string, size: f32) -> f32 {
+        return kit.MeasureText(ctx_now, text, size).x
+    },
+}
+
+init :: proc(ctx: ^kit.Context) {
+    ctx_now = ctx
+    // the host is big (the draw list lives in the package): keep it off the stack
+    host = new(b3_odin.SampleHost)
+    b3_odin.HostInit(host, backend, ctx.screen)
+    host.margin_top = 80
+    b3_odin.HostSelect(host, host.selected)
+}
+
+finit :: proc(ctx: ^kit.Context) {
+    b3_odin.HostShutdown(host)
+    free(host)
+    host = nil
+}
+
+update :: proc(ctx: ^kit.Context) {}
+
+// the input of the frame for the library, from the kit
+read_input :: proc(input: ^b3_odin.Input, from: ^kit.Input) {
+    input.mouse = from.mouse_position
+    input.mouse_delta = from.mouse_delta
+    input.wheel = from.mouse_wheel
+    buttons: [b3_odin.MouseButton]kit.MouseButton = {.LEFT = .LEFT, .RIGHT = .RIGHT, .MIDDLE = .MIDDLE}
+    for button in b3_odin.MouseButton {
+        input.mouse_down[button] = kit.MouseDown(from, buttons[button])
+        input.mouse_pressed[button] = kit.MousePressed(from, buttons[button])
+        input.mouse_released[button] = kit.MouseReleased(from, buttons[button])
+    }
+    for key in b3_odin.Key {
+        if key == .NONE { continue }
+        input.key_down[key] = kit.KeyDown(from, keys[key])
+        input.key_pressed[key] = kit.KeyPressed(from, keys[key])
+    }
+}
+
+draw :: proc(ctx: ^kit.Context) {
+    ctx_now = ctx
+    host.screen = ctx.screen
+    read_input(&host.input, &ctx.input)
+    b3_odin.HostFrame(host, ctx.delta_time)
+    kit.DrawRect(ctx, {0, 0, ctx.screen.x, ctx.screen.y}, {28, 30, 38, 255})
+    b3_kit.Draw(ctx)
+    b3_odin.HostPanels(host)
+}
+
+script_head: []kit.Step = {
+    kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return b3.World_IsValid(host.ctx.world) && b3_odin.SampleCount() > 1 }, "a sample world is running and the library has samples"),
+    kit.Wait(60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.step_count > 30 }, "the world is stepped every frame"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return b3_odin.draw_list.tri_count > 0 }, "the world is drawn"),
+    kit.Tap(.RIGHT_BRACKET),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return host.selected == 1 && b3.World_IsValid(host.ctx.world) }, "the right bracket selects the next sample and makes its world"),
+    kit.Tap(.LEFT_BRACKET),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return host.selected == 0 }, "the left bracket goes back"),
+    kit.Tap(.P),
+    kit.Wait(10),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.pause }, "P pauses"),
+    kit.Tap(.P),
+    kit.Wait(1),
+    kit.Tap(.R),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.step_count < 10 }, "R restarts the sample: the step counter starts over"),
+    kit.Wait(2),
+}
+
+// After the head the script visits every sample of the library: the next one and a run of simulation (a bug that only shows while a sample runs). The first sample of
+// every category also gets a picture named after it (a new sample in a category adds none, a reordering of categories renames).
+SAMPLE_FRAMES :: 40
+STEPS_PER_SAMPLE :: 5
+script_buffer: [64 + STEPS_PER_SAMPLE * b3_odin.MAX_SAMPLES]kit.Step
+
+@(init)
+buildScript :: proc "contextless" () {
+    context = runtime.default_context()
+    count: int
+    for step in script_head {
+        script_buffer[count] = step
+        count += 1
+    }
+    last_category: string
+    for index in 1 ..< b3_odin.SampleCount() {
+        sample: ^b3_odin.Sample = b3_odin.GetSample(index)
+        script_buffer[count] = kit.Tap(.RIGHT_BRACKET)
+        script_buffer[count + 1] = kit.Wait(SAMPLE_FRAMES)
+        script_buffer[count + 2] = kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.step_count > SAMPLE_FRAMES / 2 }, "the next sample runs")
+        if sample.category != last_category {
+            last_category = sample.category
+            name: string = fmt.aprintf("box3d_physics_%s_%s", pictureName(sample.category), pictureName(sample.name))
+            script_buffer[count + 3] = kit.Capture(name)
+        } else {
+            script_buffer[count + 3] = kit.Wait(1)
+        }
+        script_buffer[count + 4] = kit.Wait(1)
+        count += STEPS_PER_SAMPLE
+    }
+    demo_samples.script = script_buffer[:count]
+    demos = {demo_samples}
+}
+
+// "Single Circle Restitution" -> "single_circle_restitution": a file name
+pictureName :: proc(text: string) -> string {
+    builder: strings.Builder
+    for character in text {
+        switch {
+        case character >= 'a' && character <= 'z', character >= '0' && character <= '9': strings.write_rune(&builder, character)
+        case character >= 'A' && character <= 'Z': strings.write_rune(&builder, character + 32)
+        case: if strings.builder_len(builder) > 0 && builder.buf[len(builder.buf) - 1] != '_' { strings.write_byte(&builder, '_') }
+        }
+    }
+    return strings.to_string(builder)
+}
