@@ -13,4 +13,4 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Sub-cell accuracy of the point queries: `MarchingSquaresInside` tests against the fill's polygons (rays and sweeps use it); `Value` and `Normal` stay bilinear
 - [x] A world store for `Scroll`: `chunk_store` + `MarchingSquaresWorldScroll` (generate and evict hooks, edited flag so only edited chunks are handed over)
 - [x] A file backed generate/evict pair as glue (`chunk_store/glue_files`, also a pack file)
-- [ ] (low priority) Join the lines of neighbouring chunks into one chain (one body per loop that crosses chunks)
+- [x] Join the lines of neighbouring chunks into one chain (`MarchingSquaresJoin`)

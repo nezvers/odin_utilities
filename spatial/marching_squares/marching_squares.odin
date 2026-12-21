@@ -531,6 +531,113 @@ MarchingSquaresChunkOf :: proc(size: Vec2i, chunk_cells: int, point: Vec2) -> Ve
     }
 }
 
+// The scratch of MarchingSquaresJoin for `chain_count` chains.
+MarchingSquaresJoinScratch :: proc(chain_count: int) -> int {
+    return joinTableSize(chain_count) + 4 * chain_count
+}
+
+@(private)
+joinTableSize :: proc(chain_count: int) -> int {
+    size: int = 8
+    for size < chain_count * 2 { size *= 2 }
+    return size
+}
+
+@(private)
+pointKey :: proc(p: Vec2) -> u64 {
+    x: f32 = p.x + 0      // -0 and 0 are the same place
+    y: f32 = p.y + 0
+    h: u64 = (u64(transmute(u32)x) << 32 | u64(transmute(u32)y)) * 0x9E3779B97F4A7C15
+    return h ~ (h >> 29)
+}
+
+// Joins the lines of neighbouring chunks into one chain per line or loop. Chunk lines end on the crossings of the border edges, which both chunks compute from the same two samples,
+// so the last point of a line is bit for bit the first point of the one that continues it in the next chunk. `points` and `chains` are the outputs of the chunks put one after the
+// other (a chain's `first` indexes `points`: add the chunk's offset). The joined chains go to `out_points` / `out_chains` (never more than the input has, joint points are written once);
+// a set of lines that closes up (a loop that crosses chunks) becomes a closed chain; chains that were closed are copied. `scratch` is MarchingSquaresJoinScratch(len(chains)).
+// Then simplify per joined chain if wanted: a loop that crosses chunks is one body for a collider.
+MarchingSquaresJoin :: proc(points: []Vec2, chains: []Chain, out_points: []Vec2, out_chains: []Chain, scratch: []i32) -> (point_count: int, chain_count: int, ok: bool) {
+    n: int = len(chains)
+    table_size: int = joinTableSize(n)
+    assert(len(scratch) >= table_size + 4 * n, "scratch is too small: MarchingSquaresJoinScratch")
+    table: []i32 = scratch[:table_size]                      // start point -> chain + 1
+    next: []i32 = scratch[table_size:table_size + n]          // the chain that continues this one, -1 none
+    has_previous: []i32 = scratch[table_size + n:table_size + 2 * n]
+    done: []i32 = scratch[table_size + 2 * n:table_size + 3 * n]
+    for i in 0 ..< table_size { table[i] = 0 }
+    mask: int = table_size - 1
+    for c in 0 ..< n {
+        next[c] = -1
+        has_previous[c] = 0
+        done[c] = 0
+        if chains[c].closed || chains[c].count == 0 { continue }
+        position: int = int(pointKey(points[chains[c].first])) & mask
+        for table[position] != 0 { position = (position + 1) & mask }
+        table[position] = i32(c + 1)
+    }
+    for c in 0 ..< n {
+        if chains[c].closed || chains[c].count == 0 { continue }
+        end: Vec2 = points[chains[c].first + chains[c].count - 1]
+        position: int = int(pointKey(end)) & mask
+        for table[position] != 0 {
+            d: int = int(table[position]) - 1
+            if points[chains[d].first] == end && has_previous[d] == 0 {
+                next[c] = i32(d)
+                has_previous[d] = 1
+                break
+            }
+            position = (position + 1) & mask
+        }
+    }
+    put :: proc(out_points: []Vec2, count: ^int, p: Vec2) {
+        if count^ < len(out_points) { out_points[count^] = p }
+        count^ += 1
+    }
+    emit :: proc(out_chains: []Chain, count: ^int, chain: Chain) {
+        if count^ < len(out_chains) { out_chains[count^] = chain }
+        count^ += 1
+    }
+    // lines: from every chain nothing leads into, along the continuations
+    for c in 0 ..< n {
+        if chains[c].closed || chains[c].count == 0 || has_previous[c] != 0 { continue }
+        joined: Chain = {first = point_count}
+        at: int = c
+        for first := true; at >= 0; first = false {
+            done[at] = 1
+            from: int = 1 if !first else 0                 // the joint point is already written by the chain before
+            for i in from ..< chains[at].count { put(out_points, &point_count, points[chains[at].first + i]) }
+            joined.count = point_count - joined.first
+            at = int(next[at])
+        }
+        emit(out_chains, &chain_count, joined)
+    }
+    // what is left of the open chains continues in a circle: a loop that crosses chunks (the last point equals the first one: left out)
+    for c in 0 ..< n {
+        if chains[c].closed || chains[c].count == 0 || done[c] != 0 { continue }
+        joined: Chain = {first = point_count, closed = true}
+        at: int = c
+        for first := true; done[at] == 0; first = false {
+            done[at] = 1
+            from: int = 1 if !first else 0
+            for i in from ..< chains[at].count { put(out_points, &point_count, points[chains[at].first + i]) }
+            at = int(next[at])
+            if at < 0 { break }
+        }
+        point_count -= 1
+        joined.count = point_count - joined.first
+        emit(out_chains, &chain_count, joined)
+    }
+    // loops that were closed already
+    for c in 0 ..< n {
+        if !chains[c].closed { continue }
+        joined: Chain = {first = point_count, count = chains[c].count, closed = true}
+        for i in 0 ..< chains[c].count { put(out_points, &point_count, points[chains[c].first + i]) }
+        emit(out_chains, &chain_count, joined)
+    }
+    ok = point_count <= len(out_points) && chain_count <= len(out_chains)
+    return
+}
+
 // The cells of one chunk. Neighbouring chunks share the samples on their border: the crossings there are identical, so the pieces join without a seam.
 MarchingSquaresChunkCells :: proc(size: Vec2i, chunk_cells: int, chunk: Vec2i) -> Cells {
     return clampCells(size, {{chunk.x * chunk_cells, chunk.y * chunk_cells}, {(chunk.x + 1) * chunk_cells, (chunk.y + 1) * chunk_cells}})
