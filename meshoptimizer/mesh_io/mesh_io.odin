@@ -158,7 +158,19 @@ gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator, directory: string) -
                     slot = slots[image]
                 }
             }
-            out_parts[part_at] = {index_offset = index_at, index_count = len(primitive.indices), color = color, image = slot}
+            out_parts[part_at] = {index_offset = index_at, index_count = len(primitive.indices), color = color, image = slot, metallic = 1, roughness = 1, alpha_cutoff = 0.5}
+            if primitive.material != models3d.NONE {
+                material: models3d.Material = model.materials[primitive.material]
+                out_parts[part_at].metallic, out_parts[part_at].roughness = material.metallic, material.roughness
+                out_parts[part_at].emissive = material.emissive
+                out_parts[part_at].alpha_cutoff = material.alpha_cutoff
+                out_parts[part_at].double_sided = material.double_sided
+                switch material.alpha_mode {
+                case .OPAQUE: out_parts[part_at].alpha_mode = .Opaque
+                case .MASK: out_parts[part_at].alpha_mode = .Mask
+                case .BLEND: out_parts[part_at].alpha_mode = .Blend
+                }
+            }
             part_at += 1
             vertex_at += len(primitive.vertices)
             index_at += len(primitive.indices)
@@ -318,7 +330,20 @@ MeshSaveGlbModel :: proc(vertices: []mo.Vertex, indices: []u32, parts: []mo.Part
             for k in 0 ..< 4 { if k > 0 { w(&json, ",") }; w(&json, flt(scratch[:], part.color[k])) }
             w(&json, `]`)
             if part.image > 0 && part.image <= len(images) { w(&json, `,"baseColorTexture":{"index":`); w(&json, num(scratch[:], part.image - 1)); w(&json, `}`) }
-            w(&json, `,"metallicFactor":0,"roughnessFactor":1}}`)
+            w(&json, `,"metallicFactor":`); w(&json, flt(scratch[:], part.metallic))
+            w(&json, `,"roughnessFactor":`); w(&json, flt(scratch[:], part.roughness)); w(&json, `}`)
+            if part.emissive != {} {
+                w(&json, `,"emissiveFactor":[`)
+                for k in 0 ..< 3 { if k > 0 { w(&json, ",") }; w(&json, flt(scratch[:], part.emissive[k])) }
+                w(&json, `]`)
+            }
+            switch part.alpha_mode {
+            case .Opaque:
+            case .Mask: w(&json, `,"alphaMode":"MASK","alphaCutoff":`); w(&json, flt(scratch[:], part.alpha_cutoff))
+            case .Blend: w(&json, `,"alphaMode":"BLEND"`)
+            }
+            if part.double_sided { w(&json, `,"doubleSided":true`) }
+            w(&json, `}`)
         }
         w(&json, `],`)
         if len(images) > 0 {

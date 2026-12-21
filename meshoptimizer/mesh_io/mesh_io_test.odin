@@ -240,3 +240,34 @@ LocalExternalModelTest :: proc(t: ^testing.T) {
     testing.expect_value(t, len(model.images), 1)
     testing.expect_value(t, len(model.indices), 36)
 }
+
+@(test)
+MaterialFieldsSurviveTest :: proc(t: ^testing.T) {
+    vertices: [4]mo.Vertex = {
+        {position = {0, 0, 0}, normal = {0, 0, 1}}, {position = {1, 0, 0}, normal = {0, 0, 1}},
+        {position = {1, 1, 0}, normal = {0, 0, 1}}, {position = {0, 1, 0}, normal = {0, 0, 1}},
+    }
+    indices: [6]u32 = {0, 1, 2, 0, 2, 3}
+    parts: [2]mo.Part = {
+        {index_offset = 0, index_count = 3, color = {0.2, 0.4, 0.6, 1}, metallic = 0.3, roughness = 0.7, emissive = {0.1, 0.2, 0.3}, alpha_mode = .Mask, alpha_cutoff = 0.4, double_sided = true},
+        {index_offset = 3, index_count = 3, color = {1, 1, 1, 0.5}, metallic = 1, roughness = 0.25, alpha_mode = .Blend},
+    }
+    glb := MeshSaveGlbParts(vertices[:], indices[:], parts[:], context.allocator)
+    defer delete(glb)
+    model, ok := MeshLoadModel(glb, .Glb, context.allocator)
+    defer ModelDestroy(&model, context.allocator)
+    testing.expect(t, ok)
+    testing.expect_value(t, len(model.parts), 2)
+    if len(model.parts) == 2 {
+        a, b := model.parts[0], model.parts[1]
+        testing.expect(t, abs(a.metallic - 0.3) < 1e-4 && abs(a.roughness - 0.7) < 1e-4)
+        testing.expect(t, abs(a.emissive.g - 0.2) < 1e-4)
+        testing.expect_value(t, a.alpha_mode, mo.PartAlpha.Mask)
+        testing.expect(t, abs(a.alpha_cutoff - 0.4) < 1e-4)
+        testing.expect(t, a.double_sided)
+        testing.expect_value(t, b.alpha_mode, mo.PartAlpha.Blend)
+        testing.expect(t, !b.double_sided)
+        testing.expect(t, abs(b.color.a - 0.5) < 1e-4 && abs(b.roughness - 0.25) < 1e-4)
+        testing.expect_value(t, b.emissive, [3]f32{})
+    }
+}
