@@ -10,5 +10,6 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] More edit shapes: box, polygon, level, smooth; a field from a tile mask; materials; levels by drawing order; a scrolling window; `glue_box2d`
 - [ ] (medium) A `MarchingSquaresSweepBox` (a character with a box, not a circle) and a ray cast that reports which chunk it ended in
 - [ ] (medium) Sub-cell accuracy of the point queries: `Solid` uses the bilinear value, the outline is straight between edge crossings; make them agree exactly where it matters (a character standing on the surface)
-- [ ] (medium) A world store for `Scroll`: chunks saved and loaded by a callback pair (a file per chunk) with a dirty flag, so only edited chunks are written
+- [x] A world store for `Scroll`: `chunk_store` + `MarchingSquaresWorldScroll` (generate and evict hooks, edited flag so only edited chunks are handed over)
+- [ ] (medium) A file backed generate/evict pair as glue (a file per chunk), see `chunk_store/TODO.md`
 - [ ] (low priority) Join the lines of neighbouring chunks into one chain (one body per loop that crosses chunks)

@@ -4,6 +4,7 @@ package marching_squares
 import "core:math"
 import "core:math/rand"
 import "core:testing"
+import cs "../chunk_store"
 
 @(private = "file")
 cross :: proc(a, b: Vec2) -> f32 {
@@ -751,5 +752,70 @@ MarchingSquaresScrollTest :: proc(t: ^testing.T) {
         }
         left: int = SIZE.x * SIZE.y - max(SIZE.x - abs(shift.x), 0) * max(SIZE.y - abs(shift.y), 0)
         testing.expectf(t, window.unloaded - before == left, "shift %v: %d samples left", shift, left)
+    }
+}
+
+@(private = "file")
+worldHeight :: proc(x, y: int) -> f32 {
+    return math.sin(f32(x) * 0.37) + math.cos(f32(y) * 0.29)
+}
+
+@(private = "file")
+worldGenerate :: proc(user: rawptr, key: cs.Key, values: []f32, materials: []u8) {
+    saved := cast(^map[cs.Key][]f32)user
+    if kept, found := saved[key]; found {
+        copy(values, kept)
+        return
+    }
+    for i in 0 ..< len(values) {
+        values[i] = worldHeight(key.x * 4 + i % 4, key.y * 4 + i / 4)
+    }
+}
+
+@(private = "file")
+worldEvict :: proc(user: rawptr, key: cs.Key, values: []f32, materials: []u8, edited: bool) {
+    if !edited { return }
+    saved := cast(^map[cs.Key][]f32)user
+    if key not_in saved { saved[key] = make([]f32, len(values)) }
+    copy(saved[key], values)
+}
+
+// The window over a chunk store shows the same world however it is scrolled and however few slots the store has, and an edit comes back.
+@(test)
+MarchingSquaresWorldTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{9, 7}
+    for slot_count in ([2]int{50, 4}) {
+        saved: map[cs.Key][]f32 = make(map[cs.Key][]f32)
+        defer {
+            for _, v in saved { delete(v) }
+            delete(saved)
+        }
+        slots: []cs.Slot = make([]cs.Slot, slot_count)
+        values: []f32 = make([]f32, slot_count * 16)
+        defer delete(slots)
+        defer delete(values)
+        store: cs.Store
+        cs.ChunkStoreInit(&store, 16, slots, values, nil, &saved, worldGenerate, worldEvict)
+        field: [SIZE.x * SIZE.y]f32
+        window: World = {store = &store, chunk = {4, 4}}
+        MarchingSquaresWorldFill(field[:], SIZE, &window)
+        field[4 + 3 * SIZE.x] = 99
+        shifts: [7]Vec2i = {{3, 0}, {0, -2}, {-4, 1}, {20, 0}, {-20, 0}, {-3, 4}, {4, -3}}
+        for shift in shifts {
+            MarchingSquaresWorldScroll(field[:], SIZE, shift, &window)
+            for y in 0 ..< SIZE.y {
+                for x in 0 ..< SIZE.x {
+                    world: Vec2i = window.origin + {x, y}
+                    if world == {4, 3} { continue }
+                    if abs(field[x + y * SIZE.x] - worldHeight(world.x, world.y)) > 0.0001 {
+                        testing.expectf(t, false, "%d slots, shift %v: sample %v is wrong", slot_count, shift, world)
+                        return
+                    }
+                }
+            }
+        }
+        MarchingSquaresWorldScroll(field[:], SIZE, {0, 0} - window.origin, &window)
+        testing.expect_value(t, window.origin, Vec2i{0, 0})
+        testing.expect_value(t, field[4 + 3 * SIZE.x], f32(99))
     }
 }

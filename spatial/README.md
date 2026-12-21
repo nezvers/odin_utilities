@@ -26,6 +26,7 @@ One folder for everything that answers "what is near, inside or hit" in space. I
 | [mesh3d](mesh3d/README.md) | triangle meshes in your storage and the shape generators (box, oriented box, sphere, capsule, cylinder, ground) with outward fronts, plus bounds, flip, translate, volume | done |
 | [grid_pathfinding](grid_pathfinding/README.md) | A* on a grid, 4 or 8 way, on your cost slice and your search memory, nothing allocated (package `astar`; was `astar_pathfinding`) | done |
 | [marching_squares](marching_squares/README.md) | editable terrain on a scalar field: brush strokes, chunked rebuild of the outline and fill, point queries, metaballs; all on your buffers | done |
+| [chunk_store](chunk_store/README.md) | a fixed size cache of world chunks on your slots, with generate and evict hooks: the world behind the scrolling windows of the two terrain pieces | done |
 | [isosurface3d](isosurface3d/README.md) | editable 3D terrain on a scalar field: surface nets mesh in chunks, ball brush, ray and point queries (caves and overhangs); the 3D counterpart of marching_squares | done |
 | [navmesh](navmesh/README.md) | navigation mesh as in Godot: polygons joined by edges, path search with funnel, nearest point, surface ray, the source interface for bakers; baker, regions, agents and editor tools follow (see its TODO) | in progress |
 
