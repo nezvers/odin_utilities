@@ -5,7 +5,10 @@ package demo_common
 // in the panel, and look at the original and the result side by side with the same orbit camera (left button turns, right or middle button moves, wheel zooms).
 // The meshes are drawn by the software renderer of `meshoptimizer/preview` into two pictures, so every framework shows them the same and no 3D layer is needed.
 
+import "base:runtime"
 import "core:fmt"
+import "core:image"
+import "core:image/png"
 import "core:math"
 import "core:time"
 import fb "../../file_browser"
@@ -140,6 +143,7 @@ init :: proc(ctx: ^kit.Context) {
         torus_vertices, torus_indices := torus(context.temp_allocator)
         fb.MemoryFsAdd(&state.fs, "/demo/models/torus.obj", mio.MeshSaveObj(torus_vertices, torus_indices, context.temp_allocator))
         fb.MemoryFsAdd(&state.fs, "/demo/models/notes.txt", []u8{'h', 'i'})
+        fb.MemoryFsAdd(&state.fs, "/demo/models/checker.glb", texturedTorus(context.temp_allocator))
         fb.MemoryFsDirectory(&state.fs, "/demo/saved")
         state.io = fb.IoMemory(&state.fs)
     } else {
@@ -170,6 +174,28 @@ finit :: proc(ctx: ^kit.Context) {
     }
     free(state)
     state = nil
+}
+
+// A .glb with the torus and a checker board as its base color texture (a PNG made here), for the script that opens a textured model
+texturedTorus :: proc(allocator: runtime.Allocator) -> []u8 {
+    cells: [16 * 16][4]u8
+    for y in 0 ..< 16 {
+        for x in 0 ..< 16 {
+            even: bool = (x / 2 + y / 2) % 2 == 0
+            cells[y * 16 + x] = {230, 140, 40, 255} if even else {40, 90, 200, 255}
+        }
+    }
+    img, pixels_ok := image.pixels_to_image(cells[:], 16, 16)
+    assert(pixels_ok)
+    png_bytes: [dynamic]u8
+    defer delete(png_bytes)
+    assert(png.save_to_buffer(&png_bytes, &img) == nil)
+    vertices, indices := torus(allocator)
+    // the checker repeats: the uvs of the torus run 0..1 once around, so they are scaled to show the cells
+    for &v in vertices { v.uv *= {12, 6} }
+    parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}, image = 1}}
+    images: [1]mio.Image = {{mime_type = "image/png", data = png_bytes[:]}}
+    return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
 }
 
 // A torus of 200 x 100 quads
@@ -593,6 +619,17 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.targets[0].width == VIEW_WIDTH && state.view_rects[0].z == VIEW_WIDTH && state.view_rects[1].z == VIEW_WIDTH }, "and each is half"),
     kit.Capture("meshoptimizer_viewer_end"),
+
+    // a model with a texture: opened by a drop, the texture is decoded and the views show it
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        loads_before = state.loads
+        return kit.DropPush(ctx.backend, "/demo/models/checker.glb")
+    }, "a textured model is dropped"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before + 1 && len(state.images) == 1 }, "it is loaded with its image"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(state.image_textures) == 1 && state.image_textures[0].width == 16 }, "the PNG is decoded"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.out_part_count == 1 && state.out_parts[0].image == 1 }, "the optimized mesh still points to it"),
+    kit.Capture("meshoptimizer_viewer_textured"),
 }
 
 loads_before: int
