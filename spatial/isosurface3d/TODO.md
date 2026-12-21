@@ -12,5 +12,5 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Indexed output with smooth normals: `IsoSurfaceMesh`
 - [x] Second mesher for sharper silhouettes: marching tetrahedra (`IsoSurfaceTetra`), same chunks and edits; vertices on the grid edges
 - [x] The tetrahedra mesher as an indexed mesh with smooth normals and materials (`IsoSurfaceTetraMesh`), switch (T) and a capture in the demo
-- [ ] (low priority) Real marching cubes (256 case table) for about a third of the triangles of the tetrahedra
+- [x] Marching cubes (`IsoSurfaceCubes`) with a table built from a face rule, not typed in; about a third of the triangles of the tetrahedra
 - [ ] (low priority) Level of detail for far chunks (a field sampled every second sample)
