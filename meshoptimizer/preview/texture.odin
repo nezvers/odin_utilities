@@ -1,11 +1,12 @@
 package meshopt_preview
 
-// Textures for the preview: PNG and JPEG bytes decoded once into RGBA 8 bit, sampled with the uvs of the mesh (nearest, repeating).
+// Textures for the preview: PNG and JPEG bytes decoded once into RGBA 8 bit, sampled with the uvs of the mesh (bilinear, repeating).
 
 import "base:runtime"
 import "core:image"
 import "core:image/jpeg"
 import "core:image/png"
+import "core:math"
 
 Texture :: struct {
     width, height: int,
@@ -44,12 +45,21 @@ TextureDestroy :: proc(texture: ^Texture, allocator: runtime.Allocator) {
     texture^ = {}
 }
 
-// The color at a uv (repeating, v down as in glTF)
+// The color at a uv: bilinear between the four nearest texels, repeating (v down as in glTF). Without mipmaps a far away texture still shimmers, but no longer shows blocks.
 textureSample :: proc(texture: Texture, uv: [2]f32) -> [3]f32 {
-    u: f32 = uv.x - f32(int(uv.x)) if uv.x >= 0 else 1 - (-uv.x - f32(int(-uv.x)))
-    v: f32 = uv.y - f32(int(uv.y)) if uv.y >= 0 else 1 - (-uv.y - f32(int(-uv.y)))
-    x: int = min(int(u * f32(texture.width)), texture.width - 1)
-    y: int = min(int(v * f32(texture.height)), texture.height - 1)
-    i: int = (y * texture.width + x) * 4
-    return {f32(texture.pixels[i]), f32(texture.pixels[i + 1]), f32(texture.pixels[i + 2])}
+    fx: f32 = uv.x * f32(texture.width) - 0.5
+    fy: f32 = uv.y * f32(texture.height) - 0.5
+    x0f, y0f: f32 = math.floor(fx), math.floor(fy)
+    tx, ty: f32 = fx - x0f, fy - y0f
+    wrap :: proc(i: int, size: int) -> int { return ((i % size) + size) % size }
+    x0, y0: int = wrap(int(x0f), texture.width), wrap(int(y0f), texture.height)
+    x1, y1: int = wrap(x0 + 1, texture.width), wrap(y0 + 1, texture.height)
+    texel :: proc(texture: Texture, x, y, channel: int) -> f32 { return f32(texture.pixels[(y * texture.width + x) * 4 + channel]) }
+    result: [3]f32
+    for c in 0 ..< 3 {
+        top: f32 = texel(texture, x0, y0, c) * (1 - tx) + texel(texture, x1, y0, c) * tx
+        bottom: f32 = texel(texture, x0, y1, c) * (1 - tx) + texel(texture, x1, y1, c) * tx
+        result[c] = top * (1 - ty) + bottom * ty
+    }
+    return result
 }
