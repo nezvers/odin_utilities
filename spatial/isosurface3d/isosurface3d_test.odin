@@ -394,3 +394,67 @@ IsoSurfaceMeshTest :: proc(t: ^testing.T) {
     _, _, tiny := IsoSurfaceMesh(field[:], SIZE, 0, edges, vertices, indices[:5], table)
     testing.expect(t, !tiny)
 }
+
+@(test)
+IsoSurfaceEditShapesTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{16, 16, 16}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    materials: [SIZE.x * SIZE.y * SIZE.z]u8
+    // a box that builds: inside it the samples are the value, outside (beyond the soft edge) nothing changed
+    region: Region = IsoSurfaceSetBox(field[:], SIZE, {4, 4, 4}, {8, 8, 8}, 1, 2, materials[:], 3)
+    testing.expect(t, region.min == Vec3i{2, 2, 2} && region.max == Vec3i{10, 10, 10})
+    testing.expect_value(t, field[sampleIndex(SIZE, 6, 6, 6)], f32(1))
+    testing.expect_value(t, materials[sampleIndex(SIZE, 6, 6, 6)], u8(3))
+    testing.expect(t, field[sampleIndex(SIZE, 9, 6, 6)] > 0 && field[sampleIndex(SIZE, 9, 6, 6)] < 1, "the soft edge")
+    testing.expect_value(t, field[sampleIndex(SIZE, 11, 6, 6)], f32(0))
+    testing.expect_value(t, materials[sampleIndex(SIZE, 11, 6, 6)], u8(0))
+    // a level: a hill and a hole under the ball both end up at the height (surface at y = 7.5 for iso 0.5, height 8)
+    for z in 0 ..< SIZE.z {
+        for y in 0 ..< SIZE.y {
+            for x in 0 ..< SIZE.x {
+                bump: f32 = 3 * math.sin(f32(x) * 0.7) * math.cos(f32(z) * 0.6)
+                field[sampleIndex(SIZE, x, y, z)] = clamp(8 + bump - f32(y) + 0.5, 0, 1)
+            }
+        }
+    }
+    _ = IsoSurfaceLevel(field[:], SIZE, {8, 8, 8}, 6, 8, 1, 0, 1, materials[:], 5)
+    testing.expect(t, abs(field[sampleIndex(SIZE, 8, 8, 8)] - 0.5) < 0.01, "the surface at the centre is at the height")
+    // a blur makes a spike smaller and leaves a flat field alone
+    spike: [SIZE.x * SIZE.y * SIZE.z]f32
+    spike[sampleIndex(SIZE, 8, 8, 8)] = 1
+    scratch: []f32 = make([]f32, IsoSurfaceSmoothScratch(4))
+    defer delete(scratch)
+    _ = IsoSurfaceSmooth(spike[:], SIZE, {8, 8, 8}, 4, 1, scratch)
+    testing.expect(t, spike[sampleIndex(SIZE, 8, 8, 8)] < 0.2 && spike[sampleIndex(SIZE, 9, 8, 8)] > 0.01, "the spike spreads")
+    // the brush lays materials when building, not when digging
+    brushed: [SIZE.x * SIZE.y * SIZE.z]f32
+    layers: [SIZE.x * SIZE.y * SIZE.z]u8
+    _ = IsoSurfaceBrush(brushed[:], SIZE, {from = {8, 8, 8}, to = {8, 8, 8}, radius = 3, strength = 1, hardness = 1, low = 0, high = 1}, layers[:], 7)
+    testing.expect_value(t, layers[sampleIndex(SIZE, 8, 8, 8)], u8(7))
+    _ = IsoSurfaceBrush(brushed[:], SIZE, {from = {8, 8, 8}, to = {8, 8, 8}, radius = 3, strength = -1, hardness = 1, low = 0, high = 1}, layers[:], 9)
+    testing.expect_value(t, layers[sampleIndex(SIZE, 8, 8, 8)], u8(7))
+    // the mesh carries the material of the corner that owns each vertex: soil above, rock below the plane y = 8
+    for z in 0 ..< SIZE.z {
+        for y in 0 ..< SIZE.y {
+            for x in 0 ..< SIZE.x {
+                brushed[sampleIndex(SIZE, x, y, z)] = clamp(8 - f32(y) + 0.5, 0, 1)
+                layers[sampleIndex(SIZE, x, y, z)] = 1 if y >= 7 else 2
+            }
+        }
+    }
+    edges: Edges = {{0, 0, 0}, SIZE}
+    vertices: []Vertex = make([]Vertex, IsoSurfaceMeshVerticesMax(edges))
+    defer delete(vertices)
+    indices: []u32 = make([]u32, IsoSurfaceTrianglesMax(edges) * 3)
+    defer delete(indices)
+    table: []i32 = make([]i32, IsoSurfaceMeshTable(edges))
+    defer delete(table)
+    vertex_count, _, ok := IsoSurfaceMesh(brushed[:], SIZE, 0.5, edges, vertices, indices, table, layers[:])
+    testing.expect(t, ok && vertex_count > 100)
+    for v in vertices[:vertex_count] {
+        if v.material != 1 {
+            testing.expect(t, false, "every vertex of the plane is of the soil layer")
+            break
+        }
+    }
+}

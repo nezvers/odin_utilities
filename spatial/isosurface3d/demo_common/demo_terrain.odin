@@ -5,7 +5,8 @@ package demo_common
 // and only the chunks the brush touched are meshed again (tinted for a moment). The kit has no 3D backend, so the points are projected here and the triangles are drawn far
 // to near with flat shading; back faces are left out.
 //
-// Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse. B drops a ball over the spot under the mouse: it falls and
+// Tools (keys 1 to 4): brush, level (to the height where the stroke began), smooth, box; M changes the material that building lays (rock, sand), ground is the
+// material of the top. Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse. B drops a ball over the spot under the mouse: it falls and
 // slides on the ground with IsoSurfaceSphereSlide (swept against the triangles around its path, so it also follows every dig and build). C puts a walking capsule
 // character on the spot (I J K L walk relative to the view, SPACE jumps): IsoSurfaceCapsuleWalk climbs small ledges and follows the slope down, gravity is the demo's.
 
@@ -67,6 +68,12 @@ distance: f32
 brush_hit: iso.Hit
 last_hit: iso.Vec3
 stroking: bool
+Tool :: enum { BRUSH, LEVEL, SMOOTH, BOX }
+tool: Tool
+layer: u8                               // the material that building lays: 1 rock, 2 sand
+level_height: f32
+materials: [SIZE.x * SIZE.y * SIZE.z]u8
+smooth_scratch: [2197]f32               // IsoSurfaceSmoothScratch(BRUSH_RADIUS): 13 ^ 3
 ball_on: bool
 ball: iso.Vec3
 ball_velocity: iso.Vec3
@@ -133,6 +140,7 @@ init :: proc(ctx: ^kit.Context) {
                 value = max(value, clamp(3.2 - island + 0.5, 0, 1))             // a floating island
                 border: bool = x == 0 || z == 0 || y == 0 || x == SIZE.x - 1 || z == SIZE.z - 1 || y == SIZE.y - 1
                 field[x + y * SIZE.x + z * SIZE.x * SIZE.y] = 0 if border else value             // an empty border closes the surface
+                materials[x + y * SIZE.x + z * SIZE.x * SIZE.y] = 1 if f32(y) < surface - 3 else 0           // rock deep down, ground on top
             }
         }
     }
@@ -144,6 +152,8 @@ init :: proc(ctx: ^kit.Context) {
     pitch = 0.65
     distance = 48
     stroking = false
+    tool = .BRUSH
+    layer = 1
     ball_on = false
     ball_touched = false
     char_on = false
@@ -166,7 +176,7 @@ rebuild :: proc(ctx: ^kit.Context) {
                 edges: iso.Edges = iso.IsoSurfaceChunkEdges(SIZE, CHUNK, {cx, cy, cz})
                 n, _ := iso.IsoSurfaceIn(field[:], SIZE, LEVEL, edges, nil)
                 chunk_needed[index] = n
-                _, index_count, _ := iso.IsoSurfaceMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:])
+                _, index_count, _ := iso.IsoSurfaceMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
                 chunk_count[index] = index_count / 3
                 chunk_rebuilt_at[index] = ctx.frame
                 rebuilt_now += 1
@@ -188,6 +198,17 @@ triangle_of :: proc(chunk, triangle: int) -> iso.Triangle {
     return {vertex_of(chunk, triangle, 0).position, vertex_of(chunk, triangle, 1).position, vertex_of(chunk, triangle, 2).position}
 }
 
+// Vertices of the chunk meshes that carry a material
+count_material :: proc(material: u8) -> int {
+    total: int
+    for chunk in 0 ..< CHUNK_COUNT {
+        for i in 0 ..< chunk_count[chunk] * 3 {
+            if chunk_vertices[chunk][chunk_indices[chunk][i]].material == material { total += 1 }
+        }
+    }
+    return total
+}
+
 total_triangles :: proc() -> int {
     total: int
     for n in chunk_count { total += n }
@@ -207,13 +228,35 @@ update :: proc(ctx: ^kit.Context) {
         brush_hit = iso.IsoSurfaceRay(field[:], SIZE, LEVEL, view.eye, pixel_ray(view, ctx.input.mouse_position), 200)
         digging: bool = kit.MouseDown(&ctx.input, .LEFT)
         building: bool = kit.MouseDown(&ctx.input, .RIGHT)
-        if (digging || building) && brush_hit.hit {
+        if kit.KeyPressed(&ctx.input, .N1) { tool = .BRUSH }
+        if kit.KeyPressed(&ctx.input, .N2) { tool = .LEVEL }
+        if kit.KeyPressed(&ctx.input, .N3) { tool = .SMOOTH }
+        if kit.KeyPressed(&ctx.input, .N4) { tool = .BOX }
+        if kit.KeyPressed(&ctx.input, .M) { layer = layer % 2 + 1 }
+        if (digging || building) && brush_hit.hit && tool != .BRUSH {
+            at: iso.Vec3 = brush_hit.point
+            region: iso.Region
+            switch tool {
+            case .BRUSH:
+            case .LEVEL:
+                // the first press fixes the height, the stroke keeps it
+                if !stroking { level_height = at.y }
+                region = iso.IsoSurfaceLevel(field[:], SIZE, at, BRUSH_RADIUS + 1, level_height, 0.4, 0, 1, materials[:], layer)
+            case .SMOOTH:
+                region = iso.IsoSurfaceSmooth(field[:], SIZE, at, BRUSH_RADIUS, 0.6, smooth_scratch[:])
+            case .BOX:
+                centre: iso.Vec3 = at + brush_hit.normal * (2 if building else -1)
+                region = iso.IsoSurfaceSetBox(field[:], SIZE, centre - 2, centre + 2, 1 if building else 0, 1, materials[:], layer)
+            }
+            _ = iso.IsoSurfaceMarkDirty(chunk_dirty[:], SIZE, CHUNK, region)
+            stroking = true
+        } else if (digging || building) && brush_hit.hit {
             from: iso.Vec3 = last_hit if stroking else brush_hit.point
             // a build lays its ball just outside of the surface, a dig reaches into it
             target: iso.Vec3 = brush_hit.point + brush_hit.normal * (2 if building else -1)
             region: iso.Region = iso.IsoSurfaceBrush(field[:], SIZE, {
                 from = from, to = target, radius = BRUSH_RADIUS, strength = 0.5 if building else -0.5, hardness = 0.3, low = 0, high = 1,
-            })
+            }, materials[:], layer)
             _ = iso.IsoSurfaceMarkDirty(chunk_dirty[:], SIZE, CHUNK, region)
             last_hit = target
             stroking = true
@@ -323,7 +366,9 @@ draw :: proc(ctx: ^kit.Context) {
         grass: f32 = clamp((normal.y - 0.45) * 4, 0, 1)
         shade: f32 = 0.35 + 0.65 * max(dot(normal, light), 0)
         fresh: bool = ctx.frame - chunk_rebuilt_at[item.chunk] < 20 && chunk_rebuilt_at[item.chunk] > 0
+        material: u8 = vertex_of(int(item.chunk), int(item.triangle), 0).material
         base: [3]f32 = {140, 125, 110} * (1 - grass) + {85, 165, 80} * grass
+        if material == 1 { base = {120, 122, 128} } else if material == 2 { base = {214, 190, 120} }
         if fresh { base = base * 0.7 + {255, 220, 120} * 0.3 }
         color: kit.Color = {u8(clamp(base.x * shade, 0, 255)), u8(clamp(base.y * shade, 0, 255)), u8(clamp(base.z * shade, 0, 255)), 255}
         kit.DrawTriangle(ctx, a, b, c, color)
@@ -346,7 +391,7 @@ draw :: proc(ctx: ^kit.Context) {
             kit.DrawCircle(ctx, head, pixels, kit.BLUE)
         }
     }
-    kit.DrawText(ctx, "Terrain in 3D: left button digs, right builds, B ball, C character (IJKL, space), arrows turn, W / S zoom. Touched chunks are meshed again (tinted).", {10, 10}, 18, kit.DARK_GRAY)
+    kit.DrawText(ctx, "Terrain in 3D: left digs, right builds (1 brush, 2 level, 3 smooth, 4 box; M material), B ball, C character, arrows turn, W / S zoom.", {10, 10}, 18, kit.DARK_GRAY)
     kit.DrawText(ctx, fmt.tprintf("triangles: %d   chunks meshed this frame: %d of %d   in total: %d", total_triangles(), rebuilt_now, CHUNK_COUNT, rebuilt_total), {10, 40}, 18, kit.DARK_GRAY)
 }
 
@@ -396,6 +441,20 @@ script: []kit.Step = {
     kit.Drag({600, 440}, {680, 440}, 20, .RIGHT),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return chunks_match_whole() }, "after the build too"),
+    kit.Tap(.M),
+    kit.Tap(.N4),
+    kit.Drag({600, 460}, {610, 460}, 6, .RIGHT),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return chunks_match_whole() && count_material(2) > 0 }, "a box of sand: the chunks hold the mesh and sand is in the mesh"),
+    kit.Tap(.N2),
+    kit.Drag({560, 470}, {640, 470}, 12, .LEFT),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return chunks_match_whole() }, "after a level"),
+    kit.Tap(.N3),
+    kit.Drag({600, 440}, {700, 440}, 12, .LEFT),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return chunks_match_whole() }, "after a smooth"),
+    kit.Tap(.N1),
     kit.Drag({700, 450}, {640, 400}, 20, .LEFT),
     kit.Wait(2),
     kit.Capture("isosurface3d_terrain_edited"),

@@ -1,5 +1,7 @@
 package isosurface3d
 
+import "core:math"
+
 // The surface as an indexed mesh with smooth normals, for rendering: every vertex is stored once and the triangles are index triples (`IsoSurfaceIn` gives loose triangles, which
 // is what collision wants). The positions and triangles are exactly those of IsoSurfaceIn (same order, same winding); a vertex's normal is the gradient of the field at its place,
 // so shading is smooth and the normals at the border of two chunks agree (a vertex that two chunks both use is stored in each, with the same position and normal).
@@ -12,6 +14,7 @@ package isosurface3d
 Vertex :: struct {
     position: Vec3,
     normal:   Vec3,         // unit length, out of the solid
+    material: u8,           // the material of the strongest inside corner of the cell (0 without a materials array)
 }
 
 // The cells whose vertices the quads of the edges use: one cell before the range and the last one of it, on every axis
@@ -33,7 +36,7 @@ IsoSurfaceMeshVerticesMax :: proc(edges: Edges) -> int {
 
 // Meshes the edges of a range (a chunk or the whole field). ok is false when a buffer was too small; the counts are then not complete.
 IsoSurfaceMesh :: proc(
-    field: []f32, size: Vec3i, iso: f32, edges: Edges, vertices: []Vertex, indices: []u32, table: []i32,
+    field: []f32, size: Vec3i, iso: f32, edges: Edges, vertices: []Vertex, indices: []u32, table: []i32, materials: []u8 = nil,
 ) -> (vertex_count, index_count: int, ok: bool) {
     assert(size.x >= 3 && size.y >= 3 && size.z >= 3, "a field needs at least 3 samples a side")
     assert(len(field) >= size.x * size.y * size.z)
@@ -68,7 +71,7 @@ IsoSurfaceMesh :: proc(
                         if table[slot] < 0 {
                             if vertex_count >= len(vertices) { return vertex_count, index_count, false }
                             position: Vec3 = cellVertex(field, size, iso, cell.x, cell.y, cell.z)
-                            vertices[vertex_count] = {position, IsoSurfaceNormal(field, size, position)}
+                            vertices[vertex_count] = {position, IsoSurfaceNormal(field, size, position), cellMaterial(field, size, materials, cell)}
                             table[slot] = i32(vertex_count)
                             vertex_count += 1
                         }
@@ -89,4 +92,20 @@ IsoSurfaceMesh :: proc(
         }
     }
     return vertex_count, index_count, true
+}
+
+// The material of the inside corner with the highest field value (the one that most owns the cell's surface)
+@(private)
+cellMaterial :: proc(field: []f32, size: Vec3i, materials: []u8, cell: Vec3i) -> u8 {
+    if materials == nil { return 0 }
+    best: f32 = -math.F32_MAX
+    material: u8
+    for corner in CORNERS {
+        index: int = sampleIndex(size, cell.x + corner.x, cell.y + corner.y, cell.z + corner.z)
+        if field[index] > best {
+            best = field[index]
+            material = materials[index]
+        }
+    }
+    return material
 }
