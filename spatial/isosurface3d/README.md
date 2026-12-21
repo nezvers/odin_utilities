@@ -48,17 +48,18 @@ n, _ := iso.IsoSurfaceIn(field[:], SIZE, 0.5, edges, chunk_triangles[chunk][:]) 
 - A chunk owns the grid edges whose lower sample lies in its range; the pieces of all the chunks are exactly the surface of the field (a test checks it). An edit near a border marks the neighbours too.
 - `IsoSurfaceValue` (trilinear), `IsoSurfaceSolid`, `IsoSurfaceNormal` (the smooth normal for a vertex, or where to push something out) and `IsoSurfaceRay` (steps a quarter cell, then halves the last step eight times).
 - `IsoSurfaceSphereSweep` / `IsoSurfaceSphereSlide` and the capsule forms `IsoSurfaceCapsuleSweep` / `IsoSurfaceCapsuleSlide` (a standing character: segment `a` to `b` grown by a radius) move a sphere or capsule through the terrain: the triangles around the path go into a scratch of yours and every one is swept exactly (faces, edges, corners), so a dig or a build counts on the very next call, with no collider to rebuild. `fit` is false when the scratch was too small. For many movers in a frame, `IsoSurfaceArea` makes the triangles of one box once and `IsoSurfaceAreaSweep` / `IsoSurfaceAreaSlide` use them (`a == b` is a sphere).
+- `IsoSurfaceCapsuleWalk` is one step of a walking character: it raises the capsule by `walk.step_height`, slides it along the ground, and comes down by the step height plus `walk.snap`. That climbs ledges, follows slopes down, and refuses ground steeper than `walk.min_ground`; it returns how far it moved and whether it stands. Gravity and jumping are yours (the demo does both).
 - The output is `geometry3d` triangles, so it goes straight into `mesh3d` and `octree`. `bsp3d` wants closed solids, and a chunk of terrain is an open patch, so collision goes through the sweep above, not through a tree per chunk.
 - Positions are in sample units: scale and offset them into your world.
 
 ## Known limits
-- One level per call; no materials per sample, no scrolling window; sweeps are spheres and capsules (no box) and a slide has no step up or ground snapping (see TODO).
+- One level per call; no materials per sample, no scrolling window; sweeps are spheres and capsules (no box); the walk step has no moving ground, no crouching and no sliding down steep slopes by itself (see TODO).
 - The triangles are loose (a vertex is recomputed for each quad that uses it) and there is no level of detail.
 - The surface is open where it reaches the border of the field: give the field an empty border to close it, as the demo does.
 - A ray steps a quarter cell, so a feature thinner than that can be missed; a ray that starts in the solid hits at 0, and outside of the field the values of the border count.
 - Sharp edges are rounded to about a cell.
 
 ## Demo and tests
-`terrain 3d`: a field with ground, a cave and a floating island; left button digs, right button builds, B drops a ball that falls and slides on the ground, arrows turn the view, W / S zoom; the chunks that were meshed again are tinted and counted.
+`terrain 3d`: a field with ground, a cave and a floating island; left button digs, right button builds, B drops a ball that falls and slides on the ground, C puts a walking character there (I J K L walk, space jumps), arrows turn the view, W / S zoom; the chunks that were meshed again are tinted and counted.
 The 3D view is drawn by the demo itself (projected points, far to near, flat shading), the kit has no 3D backend. The tests check that a ball is a closed mesh (every edge has its
 opposite) that faces outwards with the volume of the ball, that the chunks add up to the whole field, the dirty marks, the brush, that an edit meshes a few chunks and what is kept plus what is new equals a full rebuild, the queries and the ray.

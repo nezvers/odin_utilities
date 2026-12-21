@@ -6,7 +6,8 @@ package demo_common
 // to near with flat shading; back faces are left out.
 //
 // Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse. B drops a ball over the spot under the mouse: it falls and
-// slides on the ground with IsoSurfaceSphereSlide (swept against the triangles around its path, so it also follows every dig and build).
+// slides on the ground with IsoSurfaceSphereSlide (swept against the triangles around its path, so it also follows every dig and build). C puts a walking capsule
+// character on the spot (I J K L walk relative to the view, SPACE jumps): IsoSurfaceCapsuleWalk climbs small ledges and follows the slope down, gravity is the demo's.
 
 import "core:fmt"
 import "core:math"
@@ -35,6 +36,9 @@ FOCAL :: f32(900)
 BRUSH_RADIUS :: f32(3.5)
 BALL_RADIUS :: f32(1.2)
 GRAVITY :: f32(0.025)
+CHAR_RADIUS :: f32(0.9)
+CHAR_HEIGHT :: f32(2.2)                    // from the lower sphere centre to the upper one
+WALK :: iso.Walk{up = {0, 1, 0}, step_height = 1.0, snap = 0.6, min_ground = 0.6}
 
 field: [SIZE.x * SIZE.y * SIZE.z]f32
 chunk_triangles: [CHUNK_COUNT][CHUNK_TRIANGLES]iso.Triangle
@@ -65,6 +69,11 @@ ball: iso.Vec3
 ball_velocity: iso.Vec3
 ball_touched: bool                      // it has met the ground since it was dropped
 ball_scratch: [4000]iso.Triangle
+char_on: bool
+char: iso.Vec3                          // the lower sphere centre
+char_vy: f32
+char_grounded: bool
+char_walked: f32                        // how far it has walked, for the script
 
 Basis :: struct {
     eye: iso.Vec3,
@@ -134,6 +143,7 @@ init :: proc(ctx: ^kit.Context) {
     stroking = false
     ball_on = false
     ball_touched = false
+    char_on = false
     rebuilt_total = 0
     rebuild(ctx)
     rebuilt_peak = 0
@@ -205,9 +215,55 @@ update :: proc(ctx: ^kit.Context) {
         ball_on = true
         ball_touched = false
     }
+    if kit.KeyPressed(&ctx.input, .C) && brush_hit.hit {
+        char = brush_hit.point + {0, 1.5, 0}
+        char_vy = 0
+        char_on = true
+        char_walked = 0
+    }
     if ball_on { move_ball() }
+    if char_on { move_char(ctx) }
     rebuild(ctx)
     rebuilt_peak = max(rebuilt_peak, rebuilt_now)
+}
+
+move_char :: proc(ctx: ^kit.Context) {
+    forward: iso.Vec3 = {-math.sin(yaw), 0, -math.cos(yaw)}
+    right: iso.Vec3 = {-forward.z, 0, forward.x}
+    wish: iso.Vec3
+    if kit.KeyDown(&ctx.input, .I) { wish += forward }
+    if kit.KeyDown(&ctx.input, .K) { wish -= forward }
+    if kit.KeyDown(&ctx.input, .L) { wish += right }
+    if kit.KeyDown(&ctx.input, .J) { wish -= right }
+    if wish != {} { wish = normalize(wish) * 0.18 }
+    top: iso.Vec3 = {0, CHAR_HEIGHT, 0}
+    moved: iso.Vec3
+    grounded: bool
+    fit: bool
+    if char_vy > 0 {
+        // rising: the walk would snap it back to the ground
+        moved, _, fit = iso.IsoSurfaceCapsuleSlide(field[:], SIZE, LEVEL, char, char + top, CHAR_RADIUS, wish, ball_scratch[:])
+    } else {
+        moved, grounded, fit = iso.IsoSurfaceCapsuleWalk(field[:], SIZE, LEVEL, char, char + top, CHAR_RADIUS, wish, WALK, ball_scratch[:])
+    }
+    if !fit { return }
+    char += moved
+    char_walked += math.sqrt(moved.x * moved.x + moved.z * moved.z)
+    char_grounded = grounded
+    if grounded && char_vy <= 0 {
+        char_vy = 0
+        if kit.KeyPressed(&ctx.input, .SPACE) { char_vy = 0.33 }
+    } else {
+        char_vy = max(char_vy - GRAVITY, -0.8)
+    }
+    if char_vy != 0 {
+        lift, hit, fit_lift := iso.IsoSurfaceCapsuleSlide(field[:], SIZE, LEVEL, char, char + top, CHAR_RADIUS, {0, char_vy, 0}, ball_scratch[:])
+        if fit_lift {
+            char += lift
+            if hit { char_vy = 0 }
+        }
+    }
+    if char.y < -10 { char_on = false }
 }
 
 move_ball :: proc() {
@@ -267,7 +323,17 @@ draw :: proc(ctx: ^kit.Context) {
         centre, depth, ok := project(view, ball)
         if ok { kit.DrawCircle(ctx, centre, BALL_RADIUS / depth * FOCAL, kit.RED) }
     }
-    kit.DrawText(ctx, "Terrain in 3D: left button digs, right builds, B drops a ball, arrows turn, W / S zoom. Touched chunks are meshed again (tinted).", {10, 10}, 18, kit.DARK_GRAY)
+    if char_on {
+        foot, depth, ok := project(view, char)
+        head, _, ok_head := project(view, char + {0, CHAR_HEIGHT, 0})
+        if ok && ok_head {
+            pixels: f32 = CHAR_RADIUS / depth * FOCAL
+            kit.DrawLine(ctx, foot, head, pixels * 2, kit.BLUE)
+            kit.DrawCircle(ctx, foot, pixels, kit.BLUE)
+            kit.DrawCircle(ctx, head, pixels, kit.BLUE)
+        }
+    }
+    kit.DrawText(ctx, "Terrain in 3D: left button digs, right builds, B ball, C character (IJKL, space), arrows turn, W / S zoom. Touched chunks are meshed again (tinted).", {10, 10}, 18, kit.DARK_GRAY)
     kit.DrawText(ctx, fmt.tprintf("triangles: %d   chunks meshed this frame: %d of %d   in total: %d", total_triangles(), rebuilt_now, CHUNK_COUNT, rebuilt_total), {10, 40}, 18, kit.DARK_GRAY)
 }
 
@@ -298,6 +364,18 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ball_on && ball_touched }, "the ball fell on the ground and rests"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !iso.IsoSurfaceSolid(field[:], SIZE, LEVEL, ball) && iso.IsoSurfaceValue(field[:], SIZE, ball) < LEVEL }, "the ball is not inside the terrain"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return linalg_length(ball_velocity) < 0.2 }, "and it has come to rest"),
+    kit.Tap(.C),
+    kit.Wait(80),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return char_on && char_grounded }, "the character stands on the ground"),
+    kit.Hold(.L, 40),
+    kit.Wait(10),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return char_walked > 2 }, "it walks"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !iso.IsoSurfaceSolid(field[:], SIZE, LEVEL, char) && !iso.IsoSurfaceSolid(field[:], SIZE, LEVEL, char + {0, CHAR_HEIGHT, 0}) }, "and is not inside the terrain"),
+    kit.Tap(.SPACE),
+    kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !char_grounded }, "a jump leaves the ground"),
+    kit.Wait(60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return char_grounded }, "and lands again"),
     kit.Drag({560, 420}, {720, 440}, 40, .LEFT),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rebuilt_peak > 0 && rebuilt_peak < CHUNK_COUNT / 2 + 4 }, "a stroke meshes some chunks a frame, not all of them"),
