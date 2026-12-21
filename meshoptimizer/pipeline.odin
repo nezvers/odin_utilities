@@ -1,0 +1,179 @@
+package meshopt
+
+// The embeddable part of the library: one call that runs the usual optimization chain of meshoptimizer on an indexed triangle mesh
+// (weld, simplify, vertex cache, overdraw, vertex fetch) and measures the result. Everything the bindings do stays available for a
+// different chain; this is what the viewer demo and the command line tool run.
+//
+// Memory: the output buffers are the caller's (as big as the input: the chain never grows a mesh); the scratch memory of one call
+// is taken from `allocator` and freed before the call returns, so a frame arena or the temp allocator fits.
+
+import "base:runtime"
+import "core:math"
+
+// A vertex of the chain: the attributes a viewer needs. The simplifier keeps normals and uvs in its error metric.
+Vertex :: struct {
+    position: [3]f32,
+    normal:   [3]f32,
+    uv:       [2]f32,
+}
+
+// What to run, in this order. Every stage can be switched off.
+Settings :: struct {
+    weld:               bool,    // merge vertices that are binary equal (the remap of GenerateVertexRemap)
+    simplify:           bool,
+    simplify_ratio:     f32,     // share of the indices to keep, 0..1 (0.25 keeps a quarter of the triangles)
+    simplify_error:     f32,     // largest error relative to the mesh size (0.01 is 1%) the simplifier may reach before it stops
+    simplify_options:   SimplifyOptions,
+    normal_weight:      f32,     // how much the simplifier protects normals (0 ignores them); uvs get half of it
+    vertex_cache:       bool,    // reorder triangles for the transform cache
+    overdraw:           bool,    // reorder clusters of triangles to cut pixel overdraw (needs vertex_cache)
+    overdraw_threshold: f32,     // how much of the cache efficiency may be given up for it, 1.05 is the usual value
+    vertex_fetch:       bool,    // reorder and compact vertices in the order they are first used
+}
+
+SETTINGS_DEFAULT :: Settings {
+    weld = true,
+    simplify = true,
+    simplify_ratio = 0.5,
+    simplify_error = 0.05,
+    simplify_options = {.Permissive},   // flat shaded meshes have a seam on every edge: without it simplification stops at once
+    normal_weight = 1,
+    vertex_cache = true,
+    overdraw = true,
+    overdraw_threshold = 1.05,
+    vertex_fetch = true,
+}
+
+// What the transform cache and the fetch of a mesh cost (lower is better), measured by the analyzers of the library
+Statistics :: struct {
+    vertices:  int,
+    triangles: int,
+    cache:     VertexCacheStatistics,
+    fetch:     VertexFetchStatistics,
+    overdraw:  OverdrawStatistics,
+}
+
+Result :: struct {
+    vertex_count: int,
+    index_count:  int,
+    error:        f32,          // the error the simplifier reached, relative to the mesh size unless ErrorAbsolute is set
+    before:       Statistics,
+    after:        Statistics,
+}
+
+// The numbers of a mesh. `scratch` is not needed: the analyzers keep their memory inside the library.
+MeshAnalyze :: proc(vertices: []Vertex, indices: []u32) -> Statistics {
+    stats: Statistics = {
+        vertices = len(vertices),
+        triangles = len(indices) / 3,
+    }
+    if len(vertices) == 0 || len(indices) < 3 { return stats }
+    stats.cache = AnalyzeVertexCache(&indices[0], uint(len(indices)), uint(len(vertices)), 16, 0, 0)
+    stats.fetch = AnalyzeVertexFetch(&indices[0], uint(len(indices)), uint(len(vertices)), size_of(Vertex))
+    stats.overdraw = AnalyzeOverdraw(&indices[0], uint(len(indices)), &vertices[0].position[0], uint(len(vertices)), size_of(Vertex))
+    return stats
+}
+
+// Runs the chain of `settings` on `vertices` / `indices` and writes the result to `out_vertices` / `out_indices` (each at least as long as its input).
+// The input is left as it is. Returns false when an output is too small or an index points outside the vertices.
+MeshOptimize :: proc(vertices: []Vertex, indices: []u32, settings: Settings, out_vertices: []Vertex, out_indices: []u32, result: ^Result, allocator: runtime.Allocator = context.temp_allocator) -> bool {
+    assert(result != nil)
+    result^ = {}
+    if len(indices) % 3 != 0 || len(out_vertices) < len(vertices) || len(out_indices) < len(indices) { return false }
+    for index in indices {
+        if int(index) >= len(vertices) { return false }
+    }
+    result.before = MeshAnalyze(vertices, indices)
+    if len(indices) == 0 { return true }
+
+    vertex_count: int = len(vertices)
+    index_count: int = len(indices)
+    // the working copy lives in the outputs: stages go from one to the other through scratch buffers
+    work_vertices, _ := make([]Vertex, vertex_count, allocator)
+    work_indices, _ := make([]u32, index_count, allocator)
+    scratch_indices, _ := make([]u32, index_count, allocator)
+    defer { delete(work_vertices, allocator); delete(work_indices, allocator); delete(scratch_indices, allocator) }
+    copy(work_vertices, vertices)
+    copy(work_indices, indices)
+
+    if settings.weld {
+        remap, _ := make([]u32, vertex_count, allocator)
+        defer delete(remap, allocator)
+        unique: int = int(GenerateVertexRemap(&remap[0], &work_indices[0], uint(index_count), &work_vertices[0], uint(vertex_count), size_of(Vertex)))
+        RemapIndexBuffer(&scratch_indices[0], &work_indices[0], uint(index_count), &remap[0])
+        copy(work_indices, scratch_indices)
+        welded, _ := make([]Vertex, unique, allocator)
+        defer delete(welded, allocator)
+        RemapVertexBuffer(&welded[0], &work_vertices[0], uint(vertex_count), size_of(Vertex), &remap[0])
+        copy(work_vertices, welded)
+        vertex_count = unique
+    }
+
+    if settings.simplify {
+        target: int = int(f32(index_count) * clamp(settings.simplify_ratio, 0, 1)) / 3 * 3
+        target = max(target, 3)
+        weights: [5]f32 = {settings.normal_weight, settings.normal_weight, settings.normal_weight, settings.normal_weight * 0.5, settings.normal_weight * 0.5}
+        count: uint
+        if settings.normal_weight > 0 {
+            count = SimplifyWithAttributes(&scratch_indices[0], &work_indices[0], uint(index_count), &work_vertices[0].position[0], uint(vertex_count), size_of(Vertex),
+                &work_vertices[0].normal[0], size_of(Vertex), &weights[0], 5, nil, uint(target), settings.simplify_error, settings.simplify_options, &result.error)
+        } else {
+            count = Simplify(&scratch_indices[0], &work_indices[0], uint(index_count), &work_vertices[0].position[0], uint(vertex_count), size_of(Vertex),
+                uint(target), settings.simplify_error, settings.simplify_options, &result.error)
+        }
+        index_count = int(count)
+        copy(work_indices[:index_count], scratch_indices[:index_count])
+    }
+
+    if settings.vertex_cache {
+        OptimizeVertexCache(&scratch_indices[0], &work_indices[0], uint(index_count), uint(vertex_count))
+        copy(work_indices[:index_count], scratch_indices[:index_count])
+        if settings.overdraw {
+            OptimizeOverdraw(&scratch_indices[0], &work_indices[0], uint(index_count), &work_vertices[0].position[0], uint(vertex_count), size_of(Vertex), settings.overdraw_threshold)
+            copy(work_indices[:index_count], scratch_indices[:index_count])
+        }
+    }
+
+    // the simplifier leaves vertices nobody uses; the fetch pass drops them and orders the rest by first use
+    if settings.vertex_fetch && index_count > 0 {
+        used, _ := make([]Vertex, vertex_count, allocator)
+        defer delete(used, allocator)
+        vertex_count = int(OptimizeVertexFetch(&used[0], &work_indices[0], uint(index_count), &work_vertices[0], uint(vertex_count), size_of(Vertex)))
+        copy(work_vertices[:vertex_count], used[:vertex_count])
+    }
+
+    copy(out_vertices, work_vertices[:vertex_count])
+    copy(out_indices, work_indices[:index_count])
+    result.vertex_count = vertex_count
+    result.index_count = index_count
+    result.after = MeshAnalyze(out_vertices[:vertex_count], out_indices[:index_count])
+    return true
+}
+
+// Bounding box of the positions, for a camera to frame a mesh
+MeshBounds :: proc(vertices: []Vertex) -> (lo: [3]f32, hi: [3]f32) {
+    if len(vertices) == 0 { return }
+    lo, hi = vertices[0].position, vertices[0].position
+    for v in vertices[1:] {
+        lo = {min(lo.x, v.position.x), min(lo.y, v.position.y), min(lo.z, v.position.z)}
+        hi = {max(hi.x, v.position.x), max(hi.y, v.position.y), max(hi.z, v.position.z)}
+    }
+    return
+}
+
+// Face normals averaged per vertex, for a mesh that has none (an OBJ without `vn`). Writes into the normals of `vertices`.
+MeshComputeNormals :: proc(vertices: []Vertex, indices: []u32) {
+    for &v in vertices { v.normal = {} }
+    for i := 0; i + 2 < len(indices); i += 3 {
+        a, b, c := vertices[indices[i]].position, vertices[indices[i + 1]].position, vertices[indices[i + 2]].position
+        e1, e2 := b - a, c - a
+        n: [3]f32 = {e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x}
+        vertices[indices[i]].normal += n
+        vertices[indices[i + 1]].normal += n
+        vertices[indices[i + 2]].normal += n
+    }
+    for &v in vertices {
+        length: f32 = v.normal.x * v.normal.x + v.normal.y * v.normal.y + v.normal.z * v.normal.z
+        if length > 0 { v.normal /= math.sqrt(length) } else { v.normal = {0, 1, 0} }
+    }
+}

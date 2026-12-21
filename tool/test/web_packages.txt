@@ -100,6 +100,8 @@ input_binding/glue_raylib
 localization
 localization/demo_common
 localization/demo_karl2d
+meshoptimizer
+meshoptimizer/preview
 microui_glue
 microui_glue/demo_common
 microui_glue/demo_karl2d

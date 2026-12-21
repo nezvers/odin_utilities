@@ -35,6 +35,8 @@ Backend :: struct {
     name: string,
     state: rawptr,                          // the backend's own data
     headless: bool,                         // nothing is shown, a Player drives the input
+    drop_supported: bool,                   // the backend pushes the files that are dropped on its window into `drops` (drop.odin)
+    drops: DropQueue,
     stats: Stats,
 
     // frame: begin polls the window and the devices into `input` (the kit lets a Player replace it) and says if the window lives
