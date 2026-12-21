@@ -54,6 +54,8 @@ Mesher :: enum {
     CUBES,          // marching cubes with the built table, a third of the triangles
 }
 mesher: Mesher                          // T cycles through them
+lod: bool                               // G: far chunks of the cubes mesher use every second sample, with skirts
+LOD_DISTANCE :: 12.0                    // cells from the middle of the field
 chunk_count: [CHUNK_COUNT]int
 chunk_needed: [CHUNK_COUNT]int
 chunk_dirty: [CHUNK_COUNT]bool
@@ -216,6 +218,7 @@ init :: proc(ctx: ^kit.Context) {
     stroking = false
     tool = .BRUSH
     mesher = .NETS
+    lod = false
     layer = 1
     ball_on = false
     ball_touched = false
@@ -250,8 +253,16 @@ rebuild :: proc(ctx: ^kit.Context) {
                     n, _ = iso.IsoSurfaceTetra(field[:], SIZE, LEVEL, edges, nil)
                     _, index_count, _ = iso.IsoSurfaceTetraMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
                 case .CUBES:
-                    n, _ = iso.IsoSurfaceCubes(field[:], SIZE, LEVEL, edges, nil)
-                    _, index_count, _ = iso.IsoSurfaceCubesMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
+                    middle: [3]f32 = {f32(edges.min.x + edges.max.x) * 0.5 - f32(SIZE.x) * 0.5, 0, f32(edges.min.z + edges.max.z) * 0.5 - f32(SIZE.z) * 0.5}
+                    if lod && middle.x * middle.x + middle.z * middle.z > LOD_DISTANCE * LOD_DISTANCE {
+                        // far: every second sample, a skirt hides the cracks to finer neighbours
+                        fits: bool
+                        _, index_count, fits = iso.IsoSurfaceCubesLodMesh(field[:], SIZE, LEVEL, edges, 2, {0, -2, 0}, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
+                        n = index_count / 3 if fits else CHUNK_TRIANGLES + 1
+                    } else {
+                        n, _ = iso.IsoSurfaceCubes(field[:], SIZE, LEVEL, edges, nil)
+                        _, index_count, _ = iso.IsoSurfaceCubesMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
+                    }
                 case .NETS:
                     n, _ = iso.IsoSurfaceIn(field[:], SIZE, LEVEL, edges, nil)
                     _, index_count, _ = iso.IsoSurfaceMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
@@ -360,6 +371,10 @@ update :: proc(ctx: ^kit.Context) {
     }
     if kit.KeyPressed(&ctx.input, .T) {
         mesher = Mesher((int(mesher) + 1) % len(Mesher))
+        for i in 0 ..< CHUNK_COUNT { chunk_dirty[i] = true }
+    }
+    if kit.KeyPressed(&ctx.input, .G) {
+        lod = !lod
         for i in 0 ..< CHUNK_COUNT { chunk_dirty[i] = true }
     }
     if kit.KeyPressed(&ctx.input, .PAGE_UP) { scroll_window({CHUNK, 0, 0}) }
@@ -487,7 +502,7 @@ draw :: proc(ctx: ^kit.Context) {
             kit.DrawCircle(ctx, head, pixels, kit.BLUE)
         }
     }
-    kit.DrawText(ctx, "Terrain in 3D: left digs, right builds (1 brush, 2 level, 3 smooth, 4 box; M material), B ball, C character, arrows turn, W / S zoom, T next mesher.", {10, 10}, 18, kit.DARK_GRAY)
+    kit.DrawText(ctx, "Terrain in 3D: left digs, right builds (1 brush, 2 level, 3 smooth, 4 box; M material), B ball, C character, arrows turn, W / S zoom, T mesher, G detail.", {10, 10}, 18, kit.DARK_GRAY)
     kit.DrawText(ctx, fmt.tprintf("triangles: %d   chunks meshed this frame: %d of %d   in total: %d", total_triangles(), rebuilt_now, CHUNK_COUNT, rebuilt_total), {10, 40}, 18, kit.DARK_GRAY)
 }
 
@@ -505,6 +520,12 @@ chunks_match_whole :: proc() -> bool {
     case .CUBES: whole, _ = iso.IsoSurfaceCubes(field[:], SIZE, LEVEL, {{0, 0, 0}, SIZE}, nil)
     }
     return needed == whole
+}
+
+// The triangles of the whole field with the cubes mesher at full detail (what the level of detail is measured against).
+chunks_needed_whole :: proc() -> int {
+    whole, _ := iso.IsoSurfaceCubes(field[:], SIZE, LEVEL, {{0, 0, 0}, SIZE}, nil)
+    return whole
 }
 
 script: []kit.Step = {
@@ -586,6 +607,17 @@ script: []kit.Step = {
         for n, i in chunk_needed { if n > CHUNK_TRIANGLES || chunk_count[i] != n { return false } }
         return true
     }, "with no chunk cut"),
+    // level of detail: far chunks from every second sample, fewer triangles, none cut
+    kit.Tap(.G),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for n in chunk_needed { if n > CHUNK_TRIANGLES { return false } }
+        return lod && total_triangles() > 1000 && total_triangles() < chunks_needed_whole() - 300
+    }, "far chunks use fewer triangles and none is cut for lack of room"),
+    kit.Capture("isosurface3d_terrain_detail"),
+    kit.Tap(.G),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !lod && chunks_match_whole() }, "and back to the full mesh"),
     kit.Tap(.T),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return mesher == .NETS && chunks_match_whole() }, "and round to surface nets"),

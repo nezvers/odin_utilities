@@ -52,7 +52,8 @@ MeshSink :: struct {
     iso:       f32,
     materials: []u8,
     origin:    Vec3i,        // lowest sample of the range
-    dims:      Vec3i,        // samples of the range on each axis
+    dims:      Vec3i,        // samples of the range on each axis (in steps of `stride`)
+    stride:    int,          // 1, or the step of a coarse level of detail
     table:     []i32,
     vertices:  []Vertex,
     indices:   []u32,
@@ -64,8 +65,9 @@ MeshSink :: struct {
 // The vertex of an edge crossing: made at the first use, found in the table after that
 @(private)
 sinkVertex :: proc(sink: ^MeshSink, cell: Vec3i, from, to: int, position: Vec3) -> u32 {
-    lower: Vec3i = cell + CORNERS[from] - sink.origin
-    upper: Vec3i = cell + CORNERS[to] - sink.origin
+    step: int = max(sink.stride, 1)
+    lower: Vec3i = (cell + CORNERS[from] * step - sink.origin) / step
+    upper: Vec3i = (cell + CORNERS[to] * step - sink.origin) / step
     slot: int = ((lower.x + lower.y * sink.dims.x + lower.z * sink.dims.x * sink.dims.y)) * 7 + directionIndex(upper - lower)
     if sink.table[slot] >= 0 { return u32(sink.table[slot]) }
     if sink.vertex_count >= len(sink.vertices) {
@@ -74,8 +76,8 @@ sinkVertex :: proc(sink: ^MeshSink, cell: Vec3i, from, to: int, position: Vec3) 
     }
     material: u8
     if sink.materials != nil {
-        a: Vec3i = cell + CORNERS[from]
-        b: Vec3i = cell + CORNERS[to]
+        a: Vec3i = cell + CORNERS[from] * step
+        b: Vec3i = cell + CORNERS[to] * step
         inside: Vec3i = a if sink.field[sampleIndex(sink.size, a.x, a.y, a.z)] >= sink.iso else b
         material = sink.materials[sampleIndex(sink.size, inside.x, inside.y, inside.z)]
     }

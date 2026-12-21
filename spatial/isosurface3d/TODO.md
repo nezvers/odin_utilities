@@ -13,4 +13,5 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Second mesher for sharper silhouettes: marching tetrahedra (`IsoSurfaceTetra`), same chunks and edits; vertices on the grid edges
 - [x] The tetrahedra mesher as an indexed mesh with smooth normals and materials (`IsoSurfaceTetraMesh`), switch (T) and a capture in the demo
 - [x] Marching cubes (`IsoSurfaceCubes`) with a table built from a face rule, not typed in; about a third of the triangles of the tetrahedra
-- [ ] (low priority) Level of detail for far chunks (a field sampled every second sample)
+- [x] Level of detail for far chunks (`IsoSurfaceCubesLodMesh`: stride and skirts)
+- [ ] (low priority) Exact seams between levels of detail (transition cells instead of skirts), and a level of detail for the other two meshers
