@@ -819,3 +819,84 @@ MarchingSquaresWorldTest :: proc(t: ^testing.T) {
         testing.expect_value(t, field[4 + 3 * SIZE.x], f32(99))
     }
 }
+
+// A box lands on a floor and stops with its bottom on it, slides along it, and is stopped by a wall; it hits where a fine stepping of the same box first overlaps the terrain.
+@(test)
+MarchingSquaresBoxTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{16, 12}
+    field: [SIZE.x * SIZE.y]f32
+    for y in 0 ..< SIZE.y {
+        for x in 0 ..< SIZE.x {
+            value: f32 = f32(y) - 5                                          // the floor: solid from y = 5.5 down (y grows downwards)
+            if x >= 11 { value = 100 }                                         // a wall from x = 10.02
+            field[x + y * SIZE.x] = value
+        }
+    }
+    half: Vec2 = {1, 2}
+    hit: Hit = MarchingSquaresSweepBox(field[:], SIZE, 0.5, {5, 1}, {5, 11}, half)
+    testing.expect(t, hit.hit)
+    testing.expect(t, abs(hit.position.y - 3.5) < 0.01, "the bottom of the box stops on the floor")
+    testing.expect(t, abs(hit.normal.y + 1) < 0.01 && abs(hit.normal.x) < 0.01)
+    position, slid, normal := MarchingSquaresSlideBox(field[:], SIZE, 0.5, {3, 3.5}, {4, 1}, half)
+    testing.expect(t, slid && abs(normal.y + 1) < 0.01)
+    testing.expect(t, abs(position.y - 3.5) < 0.01 && abs(position.x - 7) < 0.01, "slides along the floor with the sideways part of the move")
+    wall: Hit = MarchingSquaresSweepBox(field[:], SIZE, 0.5, {3, 3}, {13, 3}, half)
+    testing.expect(t, wall.hit && abs(wall.position.x - 9.02) < 0.02 && abs(wall.normal.x + 1) < 0.01, "the wall stops the box with its side")
+    free: Hit = MarchingSquaresSweepBox(field[:], SIZE, 0.5, {3, 3.5}, {3, 0}, half)
+    testing.expect(t, !free.hit, "moving up and away from the floor is free")
+    along: Hit = MarchingSquaresSweepBox(field[:], SIZE, 0.5, {3, 3.5}, {8, 3.5}, half)
+    testing.expect(t, !along.hit, "moving along the floor while touching it is free")
+    inside: Hit = MarchingSquaresSweepBox(field[:], SIZE, 0.5, {3, 8}, {5, 8}, half)
+    testing.expect(t, inside.hit && inside.distance == 0)
+    // a box that is already in the corner between the floor and the wall does not move into either
+    corner, _, _ := MarchingSquaresSlideBox(field[:], SIZE, 0.5, {9.02, 3.5}, {4, 4}, half)
+    testing.expect(t, abs(corner.x - 9.02) < 0.05 && abs(corner.y - 3.5) < 0.05)
+
+    // against a fine stepping on a field of blobs
+    BIG :: Vec2i{40, 30}
+    blobs: [BIG.x * BIG.y]f32
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(7, generator)
+    context.random_generator = generator
+    agree: int
+    rounds: int
+    for _ in 0 ..< 400 {
+        for i in 0 ..< len(blobs) { blobs[i] = 0 }
+        for _ in 0 ..< 6 {
+            centre: Vec2 = {5 + rand.float32() * 30, 5 + rand.float32() * 20}
+            radius: f32 = 2 + rand.float32() * 3
+            _ = MarchingSquaresBrush(blobs[:], BIG, {from = centre, to = centre, radius = radius, strength = 1, hardness = 0.5, low = 0, high = 1})
+        }
+        box: Vec2 = {0.5 + rand.float32() * 1.5, 0.5 + rand.float32() * 1.5}
+        start: Vec2 = {3 + rand.float32() * 34, 3 + rand.float32() * 24}
+        overlaps :: proc(field: []f32, size: Vec2i, at, half: Vec2) -> bool {
+            for i in 0 ..= 20 {
+                u: f32 = f32(i) / 20 * 2 - 1
+                for p in ([4]Vec2{{u * half.x, -half.y}, {u * half.x, half.y}, {-half.x, u * half.y}, {half.x, u * half.y}}) {
+                    if MarchingSquaresSolid(field, size, 0.5, at + p) { return true }
+                }
+            }
+            return false
+        }
+        if overlaps(blobs[:], BIG, start, box) || MarchingSquaresSolid(blobs[:], BIG, 0.5, start) { continue }
+        angle: f32 = rand.float32() * 6.2831853
+        move: Vec2 = {math.cos(angle), math.sin(angle)} * (2 + rand.float32() * 6)
+        length: f32 = math.hypot(move.x, move.y)
+        end: Vec2 = start + move
+        if end.x < 3 || end.y < 3 || end.x > 37 || end.y > 27 { continue }
+        rounds += 1
+        swept: Hit = MarchingSquaresSweepBox(blobs[:], BIG, 0.5, start, end, box)
+        stepped: f32 = -1
+        for s in 1 ..= 400 {
+            if overlaps(blobs[:], BIG, start + move * (f32(s) / 400), box) {
+                stepped = f32(s) / 400 * length
+                break
+            }
+        }
+        if !swept.hit && stepped < 0 { agree += 1; continue }
+        if swept.hit && stepped >= 0 && abs(swept.distance * length - stepped) < 0.3 { agree += 1; continue }
+    }
+    testing.expect(t, rounds > 100)
+    testing.expectf(t, agree * 100 >= rounds * 97, "the sweep agrees with the fine stepping in %d of %d random moves", agree, rounds)
+}

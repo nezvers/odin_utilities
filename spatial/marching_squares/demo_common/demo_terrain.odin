@@ -64,6 +64,11 @@ stroking: bool
 ball: kit.Vec2
 ball_speed: kit.Vec2
 has_ball: bool
+hero: kit.Vec2                      // the centre of a box character
+hero_speed: kit.Vec2
+has_hero: bool
+hero_grounded: bool
+hero_walked: f32
 
 init :: proc(ctx: ^kit.Context) {
     for y in 0 ..< FIELD_H {
@@ -77,6 +82,7 @@ init :: proc(ctx: ^kit.Context) {
     }
     stroking = false
     has_ball = false
+    has_hero = false
     rebuilt_total = 0
     rebuild(ctx)
     rebuilt_peak = 0
@@ -176,6 +182,15 @@ update :: proc(ctx: ^kit.Context) {
             }
         }
     }
+    if kit.KeyPressed(&ctx.input, .P) {
+        sample, over := sample_at(ctx.input.mouse_position)
+        if over {
+            hero = sample
+            hero_speed = {}
+            has_hero = true
+            hero_walked = 0
+        }
+    }
     last_mouse = ctx.input.mouse_position
     rebuild(ctx)
     laser()
@@ -183,6 +198,30 @@ update :: proc(ctx: ^kit.Context) {
     if has_ball {
         step_ball(1.0 / 60)
     }
+    if has_hero {
+        step_hero(ctx, 1.0 / 60)
+    }
+}
+
+HERO_HALF :: kit.Vec2{0.6, 1.0}
+
+// A box character: left / right walk, up or space jumps when it stands on something. Gravity, then MarchingSquaresSlideBox moves the box and slides it along the ground.
+step_hero :: proc(ctx: ^kit.Context, dt: f32) {
+    walk: f32
+    if kit.KeyDown(&ctx.input, .LEFT) { walk -= 1 }
+    if kit.KeyDown(&ctx.input, .RIGHT) { walk += 1 }
+    hero_speed.x = walk * 9
+    hero_speed.y += 40 * dt
+    if hero_grounded && (kit.KeyPressed(&ctx.input, .UP) || kit.KeyPressed(&ctx.input, .SPACE)) { hero_speed.y = -16 }
+    before: kit.Vec2 = hero
+    position, hit, normal := ms.MarchingSquaresSlideBox(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, hero, hero_speed * dt, HERO_HALF)
+    hero = position
+    hero_grounded = hit && normal.y < -0.6
+    if hit && normal.y < -0.6 && hero_speed.y > 0 { hero_speed.y = 0 }
+    if hit && normal.y > 0.6 && hero_speed.y < 0 { hero_speed.y = 0 }                // a ceiling
+    hero_walked += abs(hero.x - before.x)
+    hero.x = clamp(hero.x, HERO_HALF.x, f32(FIELD_W - 1) - HERO_HALF.x)
+    hero.y = clamp(hero.y, HERO_HALF.y, f32(FIELD_H - 1) - HERO_HALF.y)
 }
 
 BALL_RADIUS :: f32(0.8)
@@ -255,6 +294,10 @@ draw :: proc(ctx: ^kit.Context) {
     if has_ball {
         kit.DrawCircle(ctx, to_screen(ball), CELL * BALL_RADIUS, kit.RED)
     }
+    if has_hero {
+        top_left: kit.Vec2 = to_screen(hero - HERO_HALF)
+        kit.DrawRect(ctx, {top_left.x, top_left.y, CELL * HERO_HALF.x * 2, CELL * HERO_HALF.y * 2}, kit.BLUE)
+    }
     sample, over := sample_at(last_mouse)
     if over {
         end: kit.Vec2 = laser_hit.point if laser_hit.hit else LASER_ORIGIN + (sample - LASER_ORIGIN) * 100
@@ -264,7 +307,7 @@ draw :: proc(ctx: ^kit.Context) {
             kit.DrawLine(ctx, to_screen(laser_hit.point), to_screen(laser_hit.point + laser_hit.normal * 1.5), 2, kit.RED)
         }
     }
-    kit.DrawText(ctx, fmt.tprintf("Terrain, tool: %s (1 brush, 2 level, 3 smooth, 4 box). Left builds, right digs, B drops a ball. Red: a ray from the corner.", TOOL_NAMES[tool]), {10, 10}, 18, kit.DARK_GRAY)
+    kit.DrawText(ctx, fmt.tprintf("Terrain, tool: %s (1 brush, 2 level, 3 smooth, 4 box). Left builds, right digs, B drops a ball, P a box (arrows, space). Red: a ray from the corner.", TOOL_NAMES[tool]), {10, 10}, 18, kit.DARK_GRAY)
     kit.DrawText(ctx, fmt.tprintf("chunks rebuilt this frame: %d of %d   in total: %d   outline points: %d, collider points (blue): %d", rebuilt_now, CHUNK_COUNT, rebuilt_total, outline_points_total(), collider_points_total()), {10, 40}, 18, kit.DARK_GRAY)
 }
 
@@ -318,6 +361,19 @@ script: []kit.Step = {
     kit.Tap(.B),
     kit.Wait(120),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return has_ball && !ms.MarchingSquaresSolid(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, ball) && ball.y < 20 }, "the ball came to rest on the ground and not inside of it"),
+    // a box character: P puts it down, it lands, walks and jumps
+    kit.MoveTo(pixel(20, 3)),
+    kit.Tap(.P),
+    kit.Wait(90),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return has_hero && hero_grounded }, "the box character stands on the ground"),
+    kit.Hold(.RIGHT, 40),
+    kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return hero_walked > 2 }, "it walks"),
+    kit.Tap(.SPACE),
+    kit.Wait(6),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !hero_grounded }, "a jump leaves the ground"),
+    kit.Wait(90),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return hero_grounded && !ms.MarchingSquaresSolid(field[:], {FIELD_W, FIELD_H}, LEVEL_ISO, hero) }, "and it lands again"),
     kit.Capture("marching_squares_terrain_edited"),
     kit.Wait(1),
 }
