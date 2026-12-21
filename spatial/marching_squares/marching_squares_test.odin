@@ -388,3 +388,78 @@ MarchingSquaresQueriesTest :: proc(t: ^testing.T) {
     flat: [4]f32 = {1, 1, 1, 1}
     testing.expect_value(t, MarchingSquaresNormal(flat[:], {2, 2}, {0.5, 0.5}), Vec2{})
 }
+
+@(test)
+MarchingSquaresSimplifyTest :: proc(t: ^testing.T) {
+    out: [64]Vec2
+    scratch: [3 * 64]i32
+    // collinear points collapse to the two ends of the line
+    line: [5]Vec2 = {{0, 0}, {1, 0}, {2, 0}, {3, 0}, {4, 0}}
+    count, ok := MarchingSquaresSimplify(line[:], {first = 0, count = 5, closed = false}, 0.01, out[:], scratch[:])
+    testing.expect(t, ok)
+    testing.expect_value(t, count, 2)
+    testing.expect_value(t, out[0], Vec2{0, 0})
+    testing.expect_value(t, out[1], Vec2{4, 0})
+    // a corner stays
+    corner: [5]Vec2 = {{0, 0}, {1, 0}, {2, 0}, {2, 1}, {2, 2}}
+    count, _ = MarchingSquaresSimplify(corner[:], {first = 0, count = 5, closed = false}, 0.01, out[:], scratch[:])
+    testing.expect_value(t, count, 3)
+    // a tolerance of 0 keeps what is not collinear
+    zigzag: [4]Vec2 = {{0, 0}, {1, 0.3}, {2, 0}, {3, 0.3}}
+    count, _ = MarchingSquaresSimplify(zigzag[:], {first = 0, count = 4, closed = false}, 0, out[:], scratch[:])
+    testing.expect_value(t, count, 4)
+    // too small an output says how many it needs
+    small: [2]Vec2
+    count, ok = MarchingSquaresSimplify(corner[:], {first = 0, count = 5, closed = false}, 0.01, small[:], scratch[:])
+    testing.expect(t, !ok)
+    testing.expect_value(t, count, 3)
+}
+
+// The simplified outline of a circle stays within the tolerance of every original point, keeps the direction and fewer points, in a loop and when a line is cut at a border.
+@(test)
+MarchingSquaresSimplifyCircleTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{33, 33}
+    field: [SIZE.x * SIZE.y]f32
+    for y in 0 ..< SIZE.y {
+        for x in 0 ..< SIZE.x {
+            field[x + y * SIZE.x] = 10 - math.hypot(f32(x) - 16.3, f32(y) - 15.9)
+        }
+    }
+    points: [512]Vec2
+    chains: [8]Chain
+    scratch: [2 * ((SIZE.x - 1) * SIZE.y + SIZE.x * (SIZE.y - 1))]i32
+    _, chain_count, _ := MarchingSquaresChains(field[:], SIZE, 0, points[:], chains[:], scratch[:])
+    testing.expect_value(t, chain_count, 1)
+    simple_scratch: [3 * 512]i32
+    out: [512]Vec2
+    TOLERANCE :: f32(0.05)
+    count, ok := MarchingSquaresSimplify(points[:], chains[0], TOLERANCE, out[:], simple_scratch[:])
+    testing.expect(t, ok)
+    testing.expect(t, count < chains[0].count, "fewer points")
+    testing.expect(t, count >= 8, "still round")
+    for i in 0 ..< chains[0].count {
+        nearest: f32 = max(f32)
+        for j in 0 ..< count {
+            nearest = min(nearest, distanceToSegment(points[i], out[j], out[(j + 1) % count]))
+        }
+        testing.expectf(t, nearest <= TOLERANCE + 0.0001, "point %d is %v from the simplified loop", i, nearest)
+    }
+    twice: f32
+    for i in 0 ..< count {
+        twice += cross(out[i], out[(i + 1) % count])
+    }
+    testing.expect(t, twice > 0, "same direction")
+
+    // a line that is cut at a chunk border keeps its end points
+    cells: Cells = MarchingSquaresChunkCells(SIZE, 8, {1, 1})
+    chunk_points: [256]Vec2
+    chunk_chains: [64]Chain
+    _, chunk_count, _ := MarchingSquaresChainsIn(field[:], SIZE, 0, cells, chunk_points[:], chunk_chains[:], scratch[:])
+    testing.expect(t, chunk_count >= 1)
+    for chain in chunk_chains[:chunk_count] {
+        if chain.closed { continue }
+        kept, _ := MarchingSquaresSimplify(chunk_points[:], chain, TOLERANCE, out[:], simple_scratch[:])
+        testing.expect_value(t, out[0], chunk_points[chain.first])
+        testing.expect_value(t, out[kept - 1], chunk_points[chain.first + chain.count - 1])
+    }
+}

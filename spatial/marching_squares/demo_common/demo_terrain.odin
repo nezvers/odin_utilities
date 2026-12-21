@@ -33,11 +33,15 @@ chunk_triangle_count: [CHUNK_COUNT]int
 chunk_points: [CHUNK_COUNT][POINTS_PER_CHUNK]ms.Vec2
 chunk_chains: [CHUNK_COUNT][CHAINS_PER_CHUNK]ms.Chain
 chunk_chain_count: [CHUNK_COUNT]int
+chunk_collider: [CHUNK_COUNT][POINTS_PER_CHUNK]ms.Vec2         // the simplified outline: what a physics chain per chunk would be made from
+chunk_collider_chains: [CHUNK_COUNT][CHAINS_PER_CHUNK]ms.Chain
+chunk_collider_points: [CHUNK_COUNT]int
 chunk_dirty: [CHUNK_COUNT]bool
 chunk_rebuilt_at: [CHUNK_COUNT]int                  // the frame of the last rebuild (to show it)
 rebuilt_now: int
 rebuilt_total: int
 rebuilt_peak: int                                   // the most chunks one frame rebuilt after the start
+simplify_scratch: [3 * POINTS_PER_CHUNK]i32
 scratch: [2 * ((FIELD_W - 1) * FIELD_H + FIELD_W * (FIELD_H - 1))]i32
 last_sample: kit.Vec2
 stroking: bool
@@ -75,11 +79,39 @@ rebuild :: proc(ctx: ^kit.Context) {
             cells: ms.Cells = ms.MarchingSquaresChunkCells({FIELD_W, FIELD_H}, CHUNK, {cx, cy})
             chunk_triangle_count[chunk], _ = ms.MarchingSquaresFillIn(field[:], {FIELD_W, FIELD_H}, ISO, cells, chunk_triangles[chunk][:])
             _, chunk_chain_count[chunk], _ = ms.MarchingSquaresChainsIn(field[:], {FIELD_W, FIELD_H}, ISO, cells, chunk_points[chunk][:], chunk_chains[chunk][:], scratch[:])
+            simplify(chunk)
             chunk_rebuilt_at[chunk] = ctx.frame
             rebuilt_now += 1
         }
     }
     rebuilt_total += rebuilt_now
+}
+
+// A collider needs far fewer points than the outline: Douglas-Peucker within a fifth of a sample. The ends of lines are kept, so chunks still meet.
+COLLIDER_TOLERANCE :: f32(0.2)
+
+simplify :: proc(chunk: int) {
+    used: int
+    for c, i in chunk_chains[chunk][:chunk_chain_count[chunk]] {
+        count, _ := ms.MarchingSquaresSimplify(chunk_points[chunk][:], c, COLLIDER_TOLERANCE, chunk_collider[chunk][used:], simplify_scratch[:])
+        chunk_collider_chains[chunk][i] = {first = used, count = count, closed = c.closed}
+        used += count
+    }
+    chunk_collider_points[chunk] = used
+}
+
+collider_points_total :: proc() -> int {
+    total: int
+    for n in chunk_collider_points { total += n }
+    return total
+}
+
+outline_points_total :: proc() -> int {
+    total: int
+    for chunk in 0 ..< CHUNK_COUNT {
+        for c in chunk_chains[chunk][:chunk_chain_count[chunk]] { total += c.count }
+    }
+    return total
 }
 
 // Builds with the left button, digs with the right one; a stroke runs from where the mouse was to where it is.
@@ -158,6 +190,11 @@ draw :: proc(ctx: ^kit.Context) {
                 kit.DrawLine(ctx, to_screen(chunk_points[chunk][c.first + i]), to_screen(chunk_points[chunk][c.first + next]), 2, kit.DARK_GREEN)
             }
         }
+        for c in chunk_collider_chains[chunk][:chunk_chain_count[chunk]] {
+            for i in 0 ..< c.count {
+                kit.DrawCircle(ctx, to_screen(chunk_collider[chunk][c.first + i]), 3, kit.BLUE)
+            }
+        }
         corner: kit.Vec2 = to_screen({f32(cx * CHUNK), f32(cy * CHUNK)})
         cells: ms.Cells = ms.MarchingSquaresChunkCells({FIELD_W, FIELD_H}, CHUNK, {cx, cy})         // the last chunks are smaller
         kit.DrawRectOutline(ctx, {corner.x, corner.y, CELL * f32(cells.max.x - cells.min.x), CELL * f32(cells.max.y - cells.min.y)}, 1, {0, 0, 0, 30})
@@ -166,7 +203,7 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawCircle(ctx, to_screen(ball), CELL * 0.8, kit.RED)
     }
     kit.DrawText(ctx, "Terrain: left button builds, right button digs, B drops a ball at the mouse. Only the chunks the brush touched are made again (tinted).", {10, 10}, 18, kit.DARK_GRAY)
-    kit.DrawText(ctx, fmt.tprintf("chunks rebuilt this frame: %d of %d   in total: %d", rebuilt_now, CHUNK_COUNT, rebuilt_total), {10, 40}, 18, kit.DARK_GRAY)
+    kit.DrawText(ctx, fmt.tprintf("chunks rebuilt this frame: %d of %d   in total: %d   outline points: %d, collider points (blue): %d", rebuilt_now, CHUNK_COUNT, rebuilt_total, outline_points_total(), collider_points_total()), {10, 40}, 18, kit.DARK_GRAY)
 }
 
 pixel :: proc "contextless" (x, y: f32) -> kit.Vec2 {
@@ -189,6 +226,7 @@ script: []kit.Step = {
         "every chunk is made once at the start and the chunks hold the whole outline"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rebuilt_now == 0 }, "nothing is rebuilt while nothing is edited"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return collider_points_total() > 0 && collider_points_total() * 2 < outline_points_total() }, "the collider has fewer than half of the outline's points"),
     // dig a tunnel with a drag
     kit.Drag(pixel(8, 14), pixel(24, 17), 40, .RIGHT),
     kit.Wait(2),
