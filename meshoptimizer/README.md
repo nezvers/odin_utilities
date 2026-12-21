@@ -43,5 +43,5 @@ Open a model with the file browser or drop a `.obj`, `.gltf` or `.glb` on the wi
 ## Known limits
 - Not bound: the C++ index templates, `meshopt_generateVertexRemapCustom` callbacks work but have no helper, the opacity micromap and remesh procedures are bound without a helper.
 - The chain handles one mesh with positions, normals and one uv set; a glTF is merged into one mesh (node transforms applied, skins, animation and materials ignored). A `.gltf` must have its buffers inside (base64); use the `.glb`.
-- The library is built without the allocator cache (`MESHOPTIMIZER_ALLOC_NOCACHE`) and with `operator new` mapped to `malloc`, so no C++ runtime is linked. Tested on Windows x64 (library, viewer on raylib and Karl2D) and compiled for the web; Linux and macOS libraries are built by the same tool but were not run here.
+- The library is built without the allocator cache (`MESHOPTIMIZER_ALLOC_NOCACHE`) and with `operator new` mapped to `malloc`, so no C++ runtime is linked. Tested on Windows x64 (library, viewer on raylib and Karl2D), Linux x86_64 (library and tests, `c++` and `ar`) and compiled for the web; macOS and Linux ARM64 are built by the same tool but were not run.
 - The viewer renders on the CPU and opens meshes up to 400 thousand vertices and 500 thousand triangles. `mesh_io` and the viewer use `gltf_models`, which does not build for the web.
