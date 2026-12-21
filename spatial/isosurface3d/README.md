@@ -47,12 +47,12 @@ n, _ := iso.IsoSurfaceIn(field[:], SIZE, 0.5, edges, chunk_triangles[chunk][:]) 
 
 - A chunk owns the grid edges whose lower sample lies in its range; the pieces of all the chunks are exactly the surface of the field (a test checks it). An edit near a border marks the neighbours too.
 - `IsoSurfaceValue` (trilinear), `IsoSurfaceSolid`, `IsoSurfaceNormal` (the smooth normal for a vertex, or where to push something out) and `IsoSurfaceRay` (steps a quarter cell, then halves the last step eight times).
-- `IsoSurfaceSphereSweep` and `IsoSurfaceSphereSlide` move a sphere (a character, a ball) through the terrain: the triangles around the path go into a scratch of yours and every one is swept exactly (faces, edges, corners), so a dig or a build counts on the very next call, with no collider to rebuild. `fit` is false when the scratch was too small.
+- `IsoSurfaceSphereSweep` / `IsoSurfaceSphereSlide` and the capsule forms `IsoSurfaceCapsuleSweep` / `IsoSurfaceCapsuleSlide` (a standing character: segment `a` to `b` grown by a radius) move a sphere or capsule through the terrain: the triangles around the path go into a scratch of yours and every one is swept exactly (faces, edges, corners), so a dig or a build counts on the very next call, with no collider to rebuild. `fit` is false when the scratch was too small. For many movers in a frame, `IsoSurfaceArea` makes the triangles of one box once and `IsoSurfaceAreaSweep` / `IsoSurfaceAreaSlide` use them (`a == b` is a sphere).
 - The output is `geometry3d` triangles, so it goes straight into `mesh3d` and `octree`. `bsp3d` wants closed solids, and a chunk of terrain is an open patch, so collision goes through the sweep above, not through a tree per chunk.
 - Positions are in sample units: scale and offset them into your world.
 
 ## Known limits
-- One level per call; no materials per sample, no scrolling window; sweeps are spheres only (no capsule or box) yet (see TODO).
+- One level per call; no materials per sample, no scrolling window; sweeps are spheres and capsules (no box) and a slide has no step up or ground snapping (see TODO).
 - The triangles are loose (a vertex is recomputed for each quad that uses it) and there is no level of detail.
 - The surface is open where it reaches the border of the field: give the field an empty border to close it, as the demo does.
 - A ray steps a quarter cell, so a feature thinner than that can be missed; a ray that starts in the solid hits at 0, and outside of the field the values of the border count.
