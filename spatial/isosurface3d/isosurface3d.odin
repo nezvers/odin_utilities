@@ -159,6 +159,16 @@ IsoSurfaceChunks :: proc(size: Vec3i, chunk_cells: int) -> Vec3i {
     return {(size.x - 1 + chunk_cells - 1) / chunk_cells, (size.y - 1 + chunk_cells - 1) / chunk_cells, (size.z - 1 + chunk_cells - 1) / chunk_cells}
 }
 
+// The chunk that holds a point (a ray's hit point, a character's position), kept inside the chunk grid. A point on the border of two chunks belongs to the upper one.
+IsoSurfaceChunkOf :: proc(size: Vec3i, chunk_cells: int, point: Vec3) -> Vec3i {
+    chunks: Vec3i = IsoSurfaceChunks(size, chunk_cells)
+    result: Vec3i
+    for axis in 0 ..< 3 {
+        result[axis] = clamp(int(math.floor(point[axis])) / chunk_cells if point[axis] >= 0 else 0, 0, chunks[axis] - 1)
+    }
+    return result
+}
+
 // The edges one chunk owns (the last chunk of an axis reaches to the border of the field).
 IsoSurfaceChunkEdges :: proc(size: Vec3i, chunk_cells: int, chunk: Vec3i) -> Edges {
     chunks: Vec3i = IsoSurfaceChunks(size, chunk_cells)

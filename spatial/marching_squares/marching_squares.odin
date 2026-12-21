@@ -482,6 +482,16 @@ MarchingSquaresChunks :: proc(size: Vec2i, chunk_cells: int) -> Vec2i {
     return {(size.x - 1 + chunk_cells - 1) / chunk_cells, (size.y - 1 + chunk_cells - 1) / chunk_cells}
 }
 
+// The chunk that holds a point (a ray's hit point, a character's position): its cell divided by the chunk size, kept inside the chunk grid of the field. A point on the border
+// of two chunks belongs to the upper one (nudge the point along the ray when the lower one is wanted).
+MarchingSquaresChunkOf :: proc(size: Vec2i, chunk_cells: int, point: Vec2) -> Vec2i {
+    chunks: Vec2i = MarchingSquaresChunks(size, chunk_cells)
+    return {
+        clamp(int(math.floor(point.x)) / chunk_cells if point.x >= 0 else 0, 0, chunks.x - 1),
+        clamp(int(math.floor(point.y)) / chunk_cells if point.y >= 0 else 0, 0, chunks.y - 1),
+    }
+}
+
 // The cells of one chunk. Neighbouring chunks share the samples on their border: the crossings there are identical, so the pieces join without a seam.
 MarchingSquaresChunkCells :: proc(size: Vec2i, chunk_cells: int, chunk: Vec2i) -> Cells {
     return clampCells(size, {{chunk.x * chunk_cells, chunk.y * chunk_cells}, {(chunk.x + 1) * chunk_cells, (chunk.y + 1) * chunk_cells}})
