@@ -15,19 +15,29 @@ MeshLoadFile :: proc(path: string, allocator: runtime.Allocator) -> (vertices: [
 
 // MeshLoadFile with the parts (see MeshLoadParts)
 MeshLoadFileParts :: proc(path: string, allocator: runtime.Allocator) -> (vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, ok: bool) {
+    model: Model
+    model, ok = MeshLoadFileModel(path, allocator)
+    for &part in model.parts { part.image = 0 }
+    for image in model.images { delete(image.mime_type, allocator); delete(image.data, allocator) }
+    delete(model.images, allocator)
+    return model.vertices, model.indices, model.parts, ok
+}
+
+// MeshLoadFile with the parts and the images (see MeshLoadModel)
+MeshLoadFileModel :: proc(path: string, allocator: runtime.Allocator) -> (model: Model, ok: bool) {
     format: Format = FormatOf(path)
     if format == .Unknown { return }
     bytes, err := os.read_entire_file(path, context.temp_allocator)
     if err != nil { return }
-    return MeshLoadParts(bytes, format, allocator)
+    return MeshLoadModel(bytes, format, allocator)
 }
 
 // Write a mesh to a file; the format is the one of the extension (.obj, .glb)
-MeshSaveFile :: proc(path: string, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part = nil) -> bool {
+MeshSaveFile :: proc(path: string, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part = nil, images: []Image = nil) -> bool {
     bytes: []u8
     switch FormatOf(path) {
     case .Obj: bytes = MeshSaveObj(vertices, indices, context.temp_allocator)
-    case .Glb: bytes = MeshSaveGlbParts(vertices, indices, parts, context.temp_allocator)
+    case .Glb: bytes = MeshSaveGlbModel(vertices, indices, parts, images, context.temp_allocator)
     case .Gltf, .Unknown: return false
     }
     return os.write_entire_file(path, bytes) == nil

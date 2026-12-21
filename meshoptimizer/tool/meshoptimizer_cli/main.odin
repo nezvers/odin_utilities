@@ -74,7 +74,8 @@ main :: proc() {
         fmt.print(USAGE)
         os.exit(2)
     }
-    vertices, indices, parts, ok := io.MeshLoadFileParts(input, context.allocator)
+    model, ok := io.MeshLoadFileModel(input, context.allocator)
+    vertices, indices, parts := model.vertices, model.indices, model.parts
     if !ok { fail("cannot read a mesh from", input) }
 
     // parts are optimized one by one and a vertex that two parts share is written for each: the output may need more vertices than the input
@@ -91,7 +92,7 @@ main :: proc() {
     report("after ", result.after)
     if settings.simplify { fmt.printfln("simplification error: %.4f", result.error) }
     if len(output) > 0 {
-        if !io.MeshSaveFile(output, out_vertices[:result.vertex_count], out_indices[:result.index_count], out_parts) { fail("cannot write", output, "(.obj and .glb are written)") }
+        if !io.MeshSaveFile(output, out_vertices[:result.vertex_count], out_indices[:result.index_count], out_parts, model.images) { fail("cannot write", output, "(.obj and .glb are written)") }
         fmt.println("wrote", output)
     }
 }

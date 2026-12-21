@@ -250,6 +250,7 @@ Part :: struct {
     index_offset: int,
     index_count:  int,
     color:        [4]f32,     // the base color factor (linear), what a viewer paints the part with
+    image:        int,        // the base color texture: 1 + the index of an image the loader returned next to the parts, 0 for none (so a zero Part has no texture)
 }
 
 // MeshOptimize for a mesh of parts: every part is optimized on its own (the vertex cache and overdraw passes reorder triangles, which would mix the parts), its vertices
@@ -275,7 +276,7 @@ MeshOptimizeParts :: proc(vertices: []Vertex, indices: []u32, parts: []Part, set
     vertex_at, index_at: int
     for part, p in parts {
         if part.index_offset < 0 || part.index_count < 0 || part.index_offset + part.index_count > len(indices) || part.index_count % 3 != 0 { return false }
-        out_parts[p] = {index_offset = index_at, index_count = 0, color = part.color}
+        out_parts[p] = {index_offset = index_at, index_count = 0, color = part.color, image = part.image}
         if part.index_count == 0 { continue }
         for i in 0 ..< len(local) { local[i] = -1 }
         used: int
