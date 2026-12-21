@@ -6,8 +6,9 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Terrain editing: brush strokes, dirty chunks, rebuild of chunk rectangles (`...In`), point queries, demo `terrain editing`
 - [x] Colliders from the outline: `MarchingSquaresSimplify` (chunk lines keep their border ends, so chunks meet without a seam)
 - [ ] (medium) A `box2d_physics` glue: static chain bodies per chunk, replaced when the chunk is rebuilt
-- [ ] (high) Ray cast and circle sweep against the field (the same walk through the cells as `grid_collision2d`), for bullets and characters without a collider
-- [ ] (medium) More edit shapes: set a rectangle or a polygon to solid or empty, flatten towards a height (a building site), smoothing
-- [ ] (medium) A field from the tilemap or from `grid_collision2d` (smoothed solid cells) as the usual source of terrain
-- [ ] (medium) Several levels in one pass (bands between two levels filled, for contour maps) and a material per sample (layers of soil, rock)
-- [ ] (medium) A chunk ring for a big world: the field larger than memory, chunks loaded and saved as the camera moves (as `quadtree` chunks)
+- [x] Ray cast and circle sweep (`marching_squares_cast.odin`)
+- [x] More edit shapes: box, polygon, level, smooth; a field from a tile mask; materials; levels by drawing order; a scrolling window; `glue_box2d`
+- [ ] (medium) A `MarchingSquaresSweepBox` (a character with a box, not a circle) and a ray cast that reports which chunk it ended in
+- [ ] (medium) Sub-cell accuracy of the point queries: `Solid` uses the bilinear value, the outline is straight between edge crossings; make them agree exactly where it matters (a character standing on the surface)
+- [ ] (medium) A world store for `Scroll`: chunks saved and loaded by a callback pair (a file per chunk) with a dirty flag, so only edited chunks are written
+- [ ] (low priority) Join the lines of neighbouring chunks into one chain (one body per loop that crosses chunks)

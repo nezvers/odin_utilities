@@ -65,14 +65,25 @@ for each dirty chunk (cx, cy):
 - The brush clamps to `low .. high`, so the field never grows beyond what a sample can hold, and `hardness` sets how much of the radius is pushed fully; the interpolated outline moves smoothly while a stroke goes on.
 - The most points one chunk can need is twice its segments: `4 * CHUNK * CHUNK`; its chains at most `CHUNK * CHUNK`; its triangles `4 * CHUNK * CHUNK`.
 
+## Hits, more edits, tiles, materials, scrolling, Box2D
+
+- **Ray cast and sweep**, straight from the field (no outline made): `MarchingSquaresRay(field, size, iso, origin, direction, max_distance)` and `MarchingSquaresSweepCircle(field, size, iso, from, to, radius)` return a `Hit` (`distance`, `point`, `normal` out of the terrain, `position` = the circle's center at the contact). A sweep stops a character, then slides along the normal (the demo's ball does).
+- **Edits**: `MarchingSquaresSetBox` (soft edged), `MarchingSquaresSetPolygon`, `MarchingSquaresLevel` (flatten to a height, a building site), `MarchingSquaresSmooth` (blur; scratch of `MarchingSquaresSmoothScratch(radius)`). Every edit returns the `Region` it touched for `MarchingSquaresMarkDirty`.
+- **From tiles**: `MarchingSquaresFromMask(mask, mask_size, field)` makes a field with (width + 1) x (height + 1) samples from a tile mask (the share of solid tiles around each corner, level 0.5): a tilemap or `grid_collision2d` map gets sloped smooth terrain. `MarchingSquaresFromMaskIn` updates only the corners around changed tiles.
+- **Materials**: a second slice with one `u8` per sample. `MarchingSquaresBrush(..., materials, material)` lays the material where it builds (digging leaves it); `MarchingSquaresFill(..., materials, out_materials)` gives every triangle the material of its cell's strongest inside corner.
+- **Levels**: for a contour map or a layered fill call `MarchingSquaresFill` once per level from the lowest to the highest and draw them in that order, each over the last (no clipping needed).
+- **Scrolling**: `MarchingSquaresScroll(field, size, shift, user, unload, load)` moves a window over a world that is larger than the field: the content moves, the samples that leave go to `unload` (save them), the new ones come from `load` (generate or read them). Mark every chunk dirty afterwards, or scroll by whole chunks and shift your chunk caches the same way.
+- **Box2D**: the package `glue_box2d` (`import msb "spatial/marching_squares/glue_box2d"`) makes one static body per chunk with a chain shape for each simplified line or loop: `ColliderBuild(world, &collider, points, chains, scratch, scale, origin, flip_y)` replaces the body of a rebuilt chunk, `ColliderDestroy` removes it. `flip_y` for a world with y up.
+
 ## Known limits
 - 2D only, one level per call (call again for more levels). A NaN sample counts as outside.
-- No simplification of chains and no merging of chunks: a chain ends at the border of its chunk. No ray cast against the field yet.
+- A chain ends at the border of its chunk (the ends meet exactly, nothing joins them into one body). A sweep costs in proportion to the area it covers.
+- A ray that starts inside the terrain hits at 0 (decided with the bilinear value, which can differ from the outline by a fraction of a cell).
 - A brush edit marks the chunks around the samples it changed; an edit made without it (writing `field` yourself) must be marked with `MarchingSquaresMarkDirty` too.
 - A level exactly equal to a sample counts that sample as inside, so a plateau at the level fills.
 
 ## Demos and tests
-`metaballs` (three moving balls and one under the mouse, filled and outlined) and `terrain editing` (left button builds, right digs, B drops a ball that rolls on the field; the chunks that were rebuilt are tinted for a moment and counted).
+`metaballs` (three moving balls and one under the mouse, filled and outlined) and `terrain editing` (keys 1 to 4 pick the brush, level, smooth or box tool; left builds, right digs; B drops a ball that moves by circle sweeps; a ray is cast from the corner to the mouse; the chunks that were rebuilt are tinted for a moment and counted, the collider points are blue).
 Each demo has a script of simulated input with checks (`odin test demo_common -strict-style -vet`). The tests compare against hand derived cases and the editing path: the chunks add up to the whole field, a brush stroke leaves no gaps, the dirty marks reach the neighbour of a border sample, an edit rebuilds a few chunks and what is kept plus what is new equals a full rebuild, the point queries. The outline tests: the
 orientation of all 14 plain cases, both readings of the saddles, a half plane and a circle (outline radius, area), chains that hold exactly the
 segments of random fields, and too small buffers.
