@@ -25,7 +25,7 @@ triangles: [(FIELD_W - 1) * (FIELD_H - 1) * 4]ms.Triangle
 @(private = "package")
 triangle_count: int
 @(private = "package")
-points: [(FIELD_W - 1) * (FIELD_H - 1) * 2 + 8]ms.Vec2
+points: [(FIELD_W - 1) * (FIELD_H - 1) * 4]ms.Vec2
 @(private = "package")
 chains: [(FIELD_W - 1) * (FIELD_H - 1)]ms.Chain
 @(private = "package")
