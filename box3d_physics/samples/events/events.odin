@@ -4,7 +4,7 @@
 // stepped), the code before Sample::Step() is `step`.
 package box3d_sample_events
 
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 
 @(init)
@@ -16,7 +16,7 @@ register_events :: proc "contextless" () {
     b3o.RegisterSample({category = "Events", name = "Contact", create = contact_create, step = contact_step, render = contact_render, controls = contact_controls})
     b3o.RegisterSample({category = "Events", name = "Persistent Contact", create = persistent_create, render = persistent_render, destroy = persistent_destroy})
     b3o.RegisterSample({category = "Events", name = "Sensor Hits", create = hits_create, step = hits_step, render = hits_render, controls = hits_controls, destroy = hits_destroy})
-    b3o.RegisterSample({category = "Events", name = "Shatter", create = shatter_create, render = shatter_render, controls = shatter_controls})
+    b3o.RegisterSample({category = "Events", name = "Shatter", create = shatter_create, step = shatter_step, render = shatter_render, controls = shatter_controls})
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -139,7 +139,7 @@ hit_create :: proc(ctx: ^b3o.SampleContext) {
 
     for i in 0 ..< shape_count {
         capsule: b3.Capsule = {{offset, y, 0}, {0, y + l, -offset}, r}
-        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
 
         if (i + 1) % shapes_per_body == 0 || i == shape_count - 1 {
             b3.Body_ApplyMassFromShapes(body_id)
@@ -194,7 +194,7 @@ hit_render :: proc(ctx: ^b3o.SampleContext) {
     }
 
     transform: b3.Transform = {{0, 0.1, 0}, b3.Quat_identity}
-    b3o.DrawAxes(b3.MakeWorldTransform(transform), 4)
+    b3o.DrawAxes(transform, 4)
 
     for i in 0 ..< hit_event_count {
         p1: b3.Vec3 = hit_events[i].point
@@ -511,10 +511,10 @@ contact_create :: proc(ctx: ^b3o.SampleContext) {
         // Friction is what turns the drive torque into motion
         shape_def.baseMaterial.friction = 0.6
         shape_def.baseMaterial.rollingResistance = 0.1
-        shape_def.baseMaterial.customColor = b3.MakeDebugColor(.Plum, .debugMaterialMetallic)
+        shape_def.baseMaterial.customColor = b3.MakeDebugColor(.Plum, .Metallic)
 
         sphere: b3.Sphere = {b3.Vec3_zero, 1}
-        contact_core_shape_id = b3.CreateSphereShape(contact_player_id, shape_def, sphere)
+        contact_core_shape_id = b3.CreateSphereShape(contact_player_id, shape_def, &sphere)
 
         contact_torque = 30000
 
@@ -567,10 +567,10 @@ contact_spawn_debris :: proc(ctx: ^b3o.SampleContext) {
 
     if (index + 1) % 3 == 0 {
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(contact_debris_ids[index], shape_def, sphere)
+        _ = b3.CreateSphereShape(contact_debris_ids[index], shape_def, &sphere)
     } else if (index + 1) % 2 == 0 {
         capsule: b3.Capsule = {{0, -0.25, 0}, {0, 0.25, 0}, 0.25}
-        _ = b3.CreateCapsuleShape(contact_debris_ids[index], shape_def, capsule)
+        _ = b3.CreateCapsuleShape(contact_debris_ids[index], shape_def, &capsule)
     } else {
         box: b3.BoxHull = b3.MakeBoxHull(0.4, 0.6, 0.5)
         _ = b3.CreateHullShape(contact_debris_ids[index], shape_def, &box.base)
@@ -606,14 +606,14 @@ contact_attach_debris :: proc(index: int) {
         sphere: b3.Sphere = b3.Shape_GetSphere(shape_id)
         sphere.center = b3.TransformPoint(relative_transform, sphere.center)
 
-        _ = b3.CreateSphereShape(contact_player_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(contact_player_id, shape_def, &sphere)
 
     case .capsuleShape:
         capsule: b3.Capsule = b3.Shape_GetCapsule(shape_id)
         capsule.center1 = b3.TransformPoint(relative_transform, capsule.center1)
         capsule.center2 = b3.TransformPoint(relative_transform, capsule.center2)
 
-        _ = b3.CreateCapsuleShape(contact_player_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(contact_player_id, shape_def, &capsule)
 
     case .hullShape:
         // The hull is cloned and baked, so the source body can go away right after
@@ -773,7 +773,7 @@ persistent_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.enableContactEvents = true
         shape_def.baseMaterial.rollingResistance = 0.01
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
     }
 
     persistent_contact_id = b3.nullContactId
@@ -915,7 +915,7 @@ hits_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.enableSensorEvents = true
 
         capsule: b3.Capsule = {{0, 1, 0}, {0, 9, 0}, 0.1}
-        hits_dynamic_sensor_id = b3.CreateCapsuleShape(hits_dynamic_body_id, shape_def, capsule)
+        hits_dynamic_sensor_id = b3.CreateCapsuleShape(hits_dynamic_body_id, shape_def, &capsule)
 
         pivot: b3.Vec3 = body_def.position + b3.Vec3{0, 6, 0}
         joint_def: b3.PrismaticJointDef = b3.DefaultPrismaticJointDef()
@@ -970,7 +970,7 @@ hits_launch :: proc(ctx: ^b3o.SampleContext) {
     shape_def.baseMaterial.friction = 0.8
     shape_def.baseMaterial.rollingResistance = 0.01
     sphere: b3.Sphere = {{0, 0, 0}, 0.25}
-    hits_shape_id = b3.CreateSphereShape(hits_body_id, shape_def, sphere)
+    hits_shape_id = b3.CreateSphereShape(hits_body_id, shape_def, &sphere)
 }
 
 hits_controls :: proc(ctx: ^b3o.SampleContext) {
@@ -1014,7 +1014,7 @@ hits_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
 
 hits_render :: proc(ctx: ^b3o.SampleContext) {
     for i in 0 ..< hits_transform_count {
-        b3o.DrawAxes(hits_transforms[i], 0.1)
+        b3o.DrawAxes(b3o.Tf(hits_transforms[i]), 0.1)
     }
 
     sensor_events: b3.SensorEvents = b3.World_GetSensorEvents(ctx.world)
@@ -1055,7 +1055,7 @@ shatter_hit_point: b3.Vec3
 @(private = "file")
 shatter_approach_speed: f32
 @(private = "file")
-shatter_pre_linear_velocity, shatter_pre_angular_velocity, shatter_post_linear_velocity, shatter_post_angular_velocity: b3.Vec3
+shatter_before_linear_velocity, shatter_before_angular_velocity, shatter_pre_linear_velocity, shatter_pre_angular_velocity, shatter_post_linear_velocity, shatter_post_angular_velocity: b3.Vec3
 
 shatter_create :: proc(ctx: ^b3o.SampleContext) {
     if !ctx.restart {
@@ -1073,7 +1073,7 @@ shatter_create :: proc(ctx: ^b3o.SampleContext) {
 
         pole_hull: ^b3.HullData = b3.CreateCylinder(8, SHATTER_POLE_RADIUS, 0, 16)
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-        shape_def.baseMaterial.customColor = b3.MakeDebugColor(.SlateGray, .debugMaterialMetallic)
+        shape_def.baseMaterial.customColor = b3.MakeDebugColor(.SlateGray, .Metallic)
         _ = b3.CreateHullShape(shatter_pole_id, shape_def, pole_hull)
         b3.DestroyHull(pole_hull)
     }
@@ -1093,6 +1093,8 @@ shatter_create :: proc(ctx: ^b3o.SampleContext) {
     shatter_approach_speed = 0
     shatter_pre_linear_velocity = b3.Vec3_zero
     shatter_pre_angular_velocity = b3.Vec3_zero
+    shatter_before_linear_velocity = b3.Vec3_zero
+    shatter_before_angular_velocity = b3.Vec3_zero
     shatter_post_linear_velocity = b3.Vec3_zero
     shatter_post_angular_velocity = b3.Vec3_zero
 
@@ -1204,6 +1206,15 @@ shatter_controls :: proc(ctx: ^b3o.SampleContext) {
     }
 }
 
+// vendor: ContactHitEvent of this Box3D has no pre-impact velocities, so the body velocity is read before each world step: the hit of a
+// step then finds the velocity the body had when it arrived
+shatter_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
+    if b3.IS_NON_NULL(shatter_body_id) {
+        shatter_before_linear_velocity = b3.Body_GetLinearVelocity(shatter_body_id)
+        shatter_before_angular_velocity = b3.Body_GetAngularVelocity(shatter_body_id)
+    }
+}
+
 shatter_render :: proc(ctx: ^b3o.SampleContext) {
     if b3.IS_NON_NULL(shatter_body_id) {
         events: b3.ContactEvents = b3.World_GetContactEvents(ctx.world)
@@ -1221,8 +1232,8 @@ shatter_render :: proc(ctx: ^b3o.SampleContext) {
             shatter_hit_point = event.point
             shatter_approach_speed = event.approachSpeed
 
-            shatter_pre_linear_velocity = event.linearVelocityA if is_a else event.linearVelocityB
-            shatter_pre_angular_velocity = event.angularVelocityA if is_a else event.angularVelocityB
+            shatter_pre_linear_velocity = shatter_before_linear_velocity
+            shatter_pre_angular_velocity = shatter_before_angular_velocity
 
             shatter_post_linear_velocity = b3.Body_GetLinearVelocity(shatter_body_id)
             shatter_post_angular_velocity = b3.Body_GetAngularVelocity(shatter_body_id)

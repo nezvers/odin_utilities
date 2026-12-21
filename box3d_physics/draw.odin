@@ -8,7 +8,7 @@ package box3d_odin
 
 import "core:fmt"
 import "core:math"
-import b3 "box3d"
+import b3 "vendor:box3d"
 
 Vec4 :: [4]f32
 

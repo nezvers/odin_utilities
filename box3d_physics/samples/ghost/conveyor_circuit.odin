@@ -1,7 +1,7 @@
 package box3d_sample_ghost
 
 import "core:math"
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 
 // A closed conveyor circuit swept from a cross section and finely tessellated, so every body slides over thousands of internal edges. Belts carry
@@ -690,11 +690,11 @@ spawn_body :: proc(ctx: ^b3o.SampleContext) {
 
     case .Capsule:
         capsule: b3.Capsule = {{-0.3, 0, 0}, {0.3, 0, 0}, 0.15}
-        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
 
     case .Sphere:
         sphere: b3.Sphere = {b3.Vec3_zero, 0.25}
-        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
 
     case:
         _ = b3.CreateHullShape(body_id, shape_def, cylinder_hull)
@@ -819,8 +819,12 @@ count_conveyor_ghosts :: proc(body_id: b3.BodyId, center: b3.Pos, heat_bin: int)
             bin_ghosts[heat_bin] += 1
             step_ghost_count += 1
             class_counts[AdjacencyClassify(point)] += 1
-            for bit in 0 ..< FLAG_COUNT {
-                flag_counts[bit] += int((point.meshFlags >> u32(bit)) & 1)
+            // vendor: no per point meshFlags; the flags of the touched triangle stand in
+            mesh_flags: [^]u8 = b3.GetMeshFlags(adj_mesh)
+            if mesh_flags != nil {
+                for bit in 0 ..< FLAG_COUNT {
+                    flag_counts[bit] += int((mesh_flags[point.triangleIndex] >> u32(bit)) & 1)
+                }
             }
 
             anchor: b3.Vec3 = point.anchorA if body_is_a else point.anchorB

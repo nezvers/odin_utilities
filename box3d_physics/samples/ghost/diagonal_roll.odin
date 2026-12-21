@@ -1,7 +1,7 @@
 package box3d_sample_ghost
 
 import "core:math"
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 
 // A long run through grid vertices. At the 45 degree heading the path meets a vertex in every cell, so rare vertex misses add up instead of hiding in

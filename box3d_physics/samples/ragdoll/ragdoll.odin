@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_ragdoll.cpp
 package box3d_sample_ragdoll
 
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 import shared "../../shared"
 
@@ -10,7 +10,6 @@ register_ragdoll :: proc "contextless" () {
     b3o.RegisterSample({category = "Ragdoll", name = "Box", create = box_create, controls = box_controls})
     b3o.RegisterSample({category = "Ragdoll", name = "Mesh", create = mesh_create, controls = mesh_controls, destroy = mesh_destroy})
     b3o.RegisterSample({category = "Ragdoll", name = "Pile", create = pile_create, destroy = pile_destroy})
-    b3o.RegisterSample({category = "Ragdoll", name = "Buoyancy", create = buoyancy_create, controls = buoyancy_controls, step = buoyancy_step, render = buoyancy_render})
     b3o.RegisterSample({category = "Ragdoll", name = "Incline", create = incline_create, step = incline_step, destroy = incline_destroy})
     // not ported: RagdollPose (inside #if 0 in the C++ file, it does not compile there either)
 }
@@ -18,14 +17,9 @@ register_ragdoll :: proc "contextless" () {
 // m_isDebug of the C++ samples
 when ODIN_DEBUG {
     PILE_COUNT :: 8
-    BUOYANCY_GRID_SIZE :: 3
 } else {
     PILE_COUNT :: 20
-    BUOYANCY_GRID_SIZE :: 6
 }
-BUOYANCY_COUNT :: BUOYANCY_GRID_SIZE * BUOYANCY_GRID_SIZE
-BUOYANCY_HALF_WIDTH :: 12.0
-BUOYANCY_HEIGHT :: 4.0
 
 // ------------------------------------------------------------------------------------------------
 // Box
@@ -183,131 +177,6 @@ pile_create :: proc(ctx: ^b3o.SampleContext) {
 pile_destroy :: proc(ctx: ^b3o.SampleContext) {
     b3.DestroyMesh(pile_ground_mesh)
     pile_ground_mesh = nil
-}
-
-// ------------------------------------------------------------------------------------------------
-// Buoyancy
-// ------------------------------------------------------------------------------------------------
-
-@(private = "file") buoyancy_humans: [BUOYANCY_COUNT]shared.Human
-@(private = "file") buoyancy_water_level: f32
-@(private = "file") buoyancy_water_density: f32
-@(private = "file") buoyancy_current: f32
-@(private = "file") buoyancy_linear_drag: f32
-@(private = "file") buoyancy_angular_drag: f32
-@(private = "file") buoyancy_spin: f32
-@(private = "file") buoyancy_wake: bool
-
-buoyancy_create :: proc(ctx: ^b3o.SampleContext) {
-    if !ctx.restart {
-        b3o.SetView(ctx, 20, 30, 26, {0, 2, 0})
-    }
-
-    {
-        body_def: b3.BodyDef = b3.DefaultBodyDef()
-        ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-
-        thickness: f32 = 0.25
-        outer: f32 = BUOYANCY_HALF_WIDTH + thickness
-        half_height: f32 = 0.5 * BUOYANCY_HEIGHT
-
-        floor: b3.BoxHull = b3.MakeOffsetBoxHull(outer, thickness, outer, {0, -thickness, 0})
-        // not ported: SetGroundShape (selection highlight of the ground shape)
-        _ = b3.CreateHullShape(ground_id, shape_def, &floor.base)
-
-        wall: b3.BoxHull = b3.MakeOffsetBoxHull(thickness, half_height, outer, {outer, half_height, 0})
-        _ = b3.CreateHullShape(ground_id, shape_def, &wall.base)
-        wall = b3.MakeOffsetBoxHull(thickness, half_height, outer, {-outer, half_height, 0})
-        _ = b3.CreateHullShape(ground_id, shape_def, &wall.base)
-        wall = b3.MakeOffsetBoxHull(outer, half_height, thickness, {0, half_height, outer})
-        _ = b3.CreateHullShape(ground_id, shape_def, &wall.base)
-        wall = b3.MakeOffsetBoxHull(outer, half_height, thickness, {0, half_height, -outer})
-        _ = b3.CreateHullShape(ground_id, shape_def, &wall.base)
-    }
-
-    // Human tissue is close to the density of water
-    buoyancy_water_level = 3
-    buoyancy_water_density = 1200
-    buoyancy_current = 0
-    buoyancy_linear_drag = 4
-    buoyancy_angular_drag = 4
-    buoyancy_spin = 10
-    buoyancy_wake = true
-    buoyancy_humans = {}
-
-    buoyancy_spawn(ctx)
-}
-
-@(private = "file")
-buoyancy_spawn :: proc(ctx: ^b3o.SampleContext) {
-    spacing: f32 = 2 * BUOYANCY_HALF_WIDTH / BUOYANCY_GRID_SIZE
-    start: f32 = -BUOYANCY_HALF_WIDTH + 0.5 * spacing
-    jitter: f32 = 0.25 * spacing
-
-    for i in 0 ..< BUOYANCY_GRID_SIZE {
-        for j in 0 ..< BUOYANCY_GRID_SIZE {
-            index: int = BUOYANCY_GRID_SIZE * i + j
-            // argument order of the C++ initializer list: x, y, z
-            x: f32 = start + spacing * f32(i) + b3o.RandomFloatRange(-jitter, jitter)
-            y: f32 = buoyancy_water_level + b3o.RandomFloatRange(1, 4)
-            z: f32 = start + spacing * f32(j) + b3o.RandomFloatRange(-jitter, jitter)
-            position: b3.Pos = {x, y, z}
-
-            shared.CreateHuman(&buoyancy_humans[index], ctx.world, position, 5, 1, 0.7, i32(index + 1), nil, false)
-            shared.Human_ApplyRandomAngularImpulse(&buoyancy_humans[index], buoyancy_spin)
-        }
-    }
-
-    buoyancy_wake = true
-}
-
-buoyancy_controls :: proc(ctx: ^b3o.SampleContext) {
-    // Calm water lets ragdolls sleep, so changing the water wakes them
-    if b3o.UiSlider(ctx.ui, "Level", &buoyancy_water_level, 0, 0.75 * BUOYANCY_HEIGHT) {
-        buoyancy_wake = true
-    }
-    if b3o.UiSlider(ctx.ui, "Density", &buoyancy_water_density, 0, 2000) {
-        buoyancy_wake = true
-    }
-    if b3o.UiSlider(ctx.ui, "Current", &buoyancy_current, -5, 5) {
-        buoyancy_wake = true
-    }
-    b3o.UiSlider(ctx.ui, "Linear Drag", &buoyancy_linear_drag, 0, 5)
-    b3o.UiSlider(ctx.ui, "Angular Drag", &buoyancy_angular_drag, 0, 5)
-    b3o.UiSlider(ctx.ui, "Spin", &buoyancy_spin, 0, 50)
-
-    if b3o.UiButton(ctx.ui, "Respawn") {
-        for &human in buoyancy_humans {
-            shared.DestroyHuman(&human)
-        }
-        buoyancy_spawn(ctx)
-    }
-}
-
-buoyancy_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
-    if !ctx.pause || ctx.single_step > 0 {
-        water_position: b3.Pos = {0, buoyancy_water_level, 0}
-        current: b3.Vec3 = {buoyancy_current, 0, 0}
-
-        for &human in buoyancy_humans {
-            for j in 0 ..< shared.BONE_COUNT {
-                shape_ids: [4]b3.ShapeId
-                count: i32 = b3.Body_GetShapes(human.bones[j].bodyId, raw_data(shape_ids[:]), 4)
-                for k in 0 ..< int(count) {
-                    b3.Shape_ApplyBuoyancy(shape_ids[k], b3.Vec3_axisY, water_position, buoyancy_water_density, current,
-                                           buoyancy_linear_drag, buoyancy_angular_drag, buoyancy_wake)
-                }
-            }
-        }
-
-        buoyancy_wake = false
-    }
-}
-
-buoyancy_render :: proc(ctx: ^b3o.SampleContext) {
-    center: b3.Pos = {0, buoyancy_water_level, 0}
-    b3o.DrawGrid(center, b3.Vec3_axisY, BUOYANCY_HALF_WIDTH, 20, b3o.MakeColorAlpha(.DodgerBlue, 0.6))
 }
 
 // ------------------------------------------------------------------------------------------------

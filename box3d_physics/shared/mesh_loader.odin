@@ -5,7 +5,7 @@
 package box3d_shared
 
 import "core:sync"
-import b3 "../box3d"
+import b3 "vendor:box3d"
 import "core:fmt"
 import "core:os"
 import "core:strconv"

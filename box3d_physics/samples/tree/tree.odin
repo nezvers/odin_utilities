@@ -8,7 +8,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 
 TREE_FILE_COUNT :: 3
@@ -80,19 +80,21 @@ register_tree :: proc "contextless" () {
     b3o.RegisterSample({category = "Tree", name = "Benchmark", create = create, render = render, controls = controls, step = step, destroy = destroy})
 }
 
+// vendor: the tree of this Box3D keeps one node per box with child indices and flags (no sibling pairs, no flag index), so a node is
+// live when it is allocated and the user data sits in the leaf itself.
 @(private = "file")
 tree_is_leaf :: proc(node: ^b3.TreeNode) -> bool {
-    return node.flagIndex & (1 << 31) != 0
+    return .leafNode in node.flags
 }
 
 @(private = "file")
 tree_is_empty :: proc(node: ^b3.TreeNode) -> bool {
-    return node.flagIndex == (0x3FFFFFFF | (1 << 31))
+    return .allocatedNode not_in node.flags
 }
 
 @(private = "file")
-tree_index :: proc(node: ^b3.TreeNode) -> i32 {
-    return i32(node.flagIndex & 0x3FFFFFFF)
+node_count :: proc() -> int {
+    return min(int(tree.nodeCapacity), MAX_NODES)
 }
 
 create :: proc(ctx: ^b3o.SampleContext) {
@@ -133,24 +135,23 @@ destroy :: proc(ctx: ^b3o.SampleContext) {
     }
 }
 
-// Breadth-first search to compute node depth values, 0 at the root. The tree is walked a sibling pair at a time, so the depth is tracked
-// alongside each queued pair rather than looked up through the parent index.
+// Breadth-first search to compute node depth values, 0 at the root. Nodes that are not reached keep the depth 0xFFFF.
 @(private = "file")
 compute_depths :: proc() -> i32 {
-    if tree.nodes == nil || tree.proxyCount == 0 || tree.nodeEnd > MAX_NODES {
+    if tree.nodes == nil || tree.proxyCount == 0 || tree.nodeCapacity > MAX_NODES {
         return 0
     }
 
     nodes: [^]b3.TreeNode = tree.nodes
-    depths[0] = 0
-
-    if tree_is_leaf(&nodes[0]) {
-        return 0
+    for i in 0 ..< node_count() {
+        depths[i] = 0xFFFF
     }
 
+    root: i32 = tree.root
+    depths[root] = 0
     front: int = 0
     back: int = 0
-    queue[back] = {tree_index(&nodes[0]), 1}
+    queue[back] = {root, 0}
     back += 1
 
     depth: i32 = 0
@@ -159,16 +160,17 @@ compute_depths :: proc() -> i32 {
         front += 1
         depth = max(depth, item.depth)
 
-        for i in 0 ..< i32(2) {
-            index: i32 = item.pair + i
-            node: ^b3.TreeNode = &nodes[index]
-            depths[index] = u16(item.depth)
+        node: ^b3.TreeNode = &nodes[item.pair]
+        if tree_is_leaf(node) {
+            continue
+        }
 
-            if !tree_is_leaf(node) {
-                assert(back < int(tree.nodeEnd))
-                queue[back] = {tree_index(node), item.depth + 1}
-                back += 1
-            }
+        children: [2]i32 = {node.children.child1, node.children.child2}
+        for child in children {
+            depths[child] = u16(item.depth + 1)
+            assert(back < MAX_NODES)
+            queue[back] = {child, item.depth + 1}
+            back += 1
         }
     }
 
@@ -282,7 +284,7 @@ load_tree :: proc() {
         return
     }
 
-    for i in 0 ..< tree.nodeEnd {
+    for i in 0 ..< node_count() {
         node: ^b3.TreeNode = &tree.nodes[i]
         if !tree_is_leaf(node) || tree_is_empty(node) {
             continue
@@ -290,9 +292,8 @@ load_tree :: proc() {
 
         proxy: Proxy
         proxy.aabb = node.aabb
-        proxy_id: i32 = tree_index(node)
-        proxy.proxy_id = proxy_id
-        user_data: u64 = tree.proxies[proxy_id].userData
+        proxy.proxy_id = i32(i)
+        user_data: u64 = node.userData
         if user_data < MAX_PROXIES {
             proxies[user_data] = proxy
             proxy_count = max(proxy_count, int(user_data) + 1)
@@ -316,7 +317,7 @@ proxy_of :: proc "contextless" (user_data: u64) -> ^Proxy {
 }
 
 @(private = "file")
-ray_callback :: proc "c" (input: ^b3.RayCastInput, proxy_id: i32, user_data: u64, user_context: rawptr) -> f32 {
+ray_callback :: proc "c" (#by_ptr input: b3.RayCastInput, proxy_id: i32, user_data: u64, user_context: rawptr) -> f32 {
     proxy_of(user_data).ray_time_stamp = time_stamp
     return 1
 }
@@ -375,7 +376,7 @@ run_closest_query :: proc() {
     distance_squared: f32 = radius * radius
     closest_point = point
     have_closest = false
-    _ = b3.DynamicTree_QueryClosest(&tree, point, b3.DEFAULT_MASK_BITS, false, closest_point_callback, nil, &distance_squared)
+    _ = b3.DynamicTree_QueryClosest(tree, point, b3.DEFAULT_MASK_BITS, false, closest_point_callback, nil, &distance_squared)
 }
 
 @(private = "file")
@@ -383,12 +384,12 @@ profile :: proc() {
     ticks: u64 = b3.GetTicks()
     for i in 0 ..< TEST_COUNT {
         input: b3.RayCastInput = {rays[i].origin, rays[i].translation, 1}
-        _ = b3.DynamicTree_RayCast(&tree, input, b3.DEFAULT_MASK_BITS, false, ray_callback, nil)
+        _ = b3.DynamicTree_RayCast(tree, input, b3.DEFAULT_MASK_BITS, false, ray_callback, nil)
     }
     ray_time = b3.GetMillisecondsAndReset(&ticks)
 
     for i in 0 ..< TEST_COUNT {
-        _ = b3.DynamicTree_Query(&tree, overlap_queries[i], b3.DEFAULT_MASK_BITS, false, query_callback, nil)
+        _ = b3.DynamicTree_Query(tree, overlap_queries[i], b3.DEFAULT_MASK_BITS, false, query_callback, nil)
     }
     overlap_time = b3.GetMilliseconds(ticks)
 
@@ -455,11 +456,11 @@ step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     if do_ray {
         ray: Ray = rays[test_index]
         input: b3.RayCastInput = {ray.origin, ray.translation, 1}
-        _ = b3.DynamicTree_RayCast(&tree, input, b3.DEFAULT_MASK_BITS, false, ray_callback, nil)
+        _ = b3.DynamicTree_RayCast(tree, input, b3.DEFAULT_MASK_BITS, false, ray_callback, nil)
     }
 
     if do_overlap {
-        _ = b3.DynamicTree_Query(&tree, overlap_queries[test_index], b3.DEFAULT_MASK_BITS, false, query_callback, nil)
+        _ = b3.DynamicTree_Query(tree, overlap_queries[test_index], b3.DEFAULT_MASK_BITS, false, query_callback, nil)
     }
 
     if do_closest {
@@ -468,7 +469,7 @@ step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
 }
 
 render :: proc(ctx: ^b3o.SampleContext) {
-    b3o.DrawAxes(b3.WorldTransform_identity, 2)
+    b3o.DrawAxes(b3.Transform_identity, 2)
 
     if tree.proxyCount == 0 {
         return
@@ -493,9 +494,9 @@ render :: proc(ctx: ^b3o.SampleContext) {
             .Coral, .CornflowerBlue, .Cornsilk, .Crimson, .Cyan,
         }
 
-        for i in 0 ..< tree.nodeEnd {
+        for i in 0 ..< node_count() {
             node: ^b3.TreeNode = &nodes[i]
-            if i32(depths[i]) != draw_level || tree_is_empty(node) {
+            if depths[i] == 0xFFFF || i32(depths[i]) != draw_level || tree_is_empty(node) {
                 continue
             }
 
@@ -508,7 +509,7 @@ render :: proc(ctx: ^b3o.SampleContext) {
     } else {
         // Live leaves only. A mark on a leaf says its ancestors still need a refit, the leaf box itself is already current, so moved
         // leaves still draw.
-        for i in 0 ..< tree.nodeEnd {
+        for i in 0 ..< node_count() {
             node: ^b3.TreeNode = &nodes[i]
 
             if tree_is_empty(node) || !tree_is_leaf(node) {
@@ -521,7 +522,7 @@ render :: proc(ctx: ^b3o.SampleContext) {
                 continue
             }
 
-            proxy: ^Proxy = proxy_of(tree.proxies[tree_index(node)].userData)
+            proxy: ^Proxy = proxy_of(node.userData)
             if proxy.query_time_stamp == time_stamp || proxy.ray_time_stamp == time_stamp {
                 b3o.DrawBounds(node.aabb, 0, b3o.MakeColor(.LightGray))
             } else {
@@ -540,7 +541,7 @@ render :: proc(ctx: ^b3o.SampleContext) {
     }
 
     if do_closest {
-        b3o.DrawSolidSphere(b3.WorldTransform_identity, closest_point_queries[test_index], b3o.MakeColor(.Cyan))
+        b3o.DrawSolidSphere(b3.Transform_identity, closest_point_queries[test_index], b3o.MakeColor(.Cyan))
         if have_closest {
             b3o.DrawPoint(closest_point, 15, b3o.MakeColor(.Orange))
         }

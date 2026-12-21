@@ -1,8 +1,7 @@
 // Port of box3d/samples/sample_continuous.cpp
 package box3d_sample_continuous
 
-import "core:math"
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 import shared "../../shared"
 
@@ -18,7 +17,6 @@ register_continuous :: proc "contextless" () {
     b3o.RegisterSample({category = "Continuous", name = "Hump Mesh", create = hump_mesh_create, destroy = hump_mesh_destroy})
     b3o.RegisterSample({category = "Continuous", name = "Is Fast", create = is_fast_create})
     b3o.RegisterSample({category = "Continuous", name = "Stall", create = stall_create, controls = stall_controls, destroy = stall_destroy})
-    b3o.RegisterSample({category = "Continuous", name = "Safety Factor", create = safety_factor_create, render = safety_factor_render, controls = safety_factor_controls})
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -51,7 +49,7 @@ thin_wall_create :: proc(ctx: ^b3o.SampleContext) {
     sphere_body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
     sphere: b3.Sphere = {b3.Vec3_zero, 0.1}
-    _ = b3.CreateSphereShape(sphere_body_id, shape_def, sphere)
+    _ = b3.CreateSphereShape(sphere_body_id, shape_def, &sphere)
 
     body_def.position = {0, 10, 20}
     body_def.linearVelocity = {0, 0, -180}
@@ -59,7 +57,7 @@ thin_wall_create :: proc(ctx: ^b3o.SampleContext) {
     capsule_body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
     capsule: b3.Capsule = {{-0.3, 0, 0}, {0.3, 0, 0}, 0.1}
-    _ = b3.CreateCapsuleShape(capsule_body_id, shape_def, capsule)
+    _ = b3.CreateCapsuleShape(capsule_body_id, shape_def, &capsule)
 
     body_def.position = {5, 10, 20}
     body_def.linearVelocity = {0, 0, -180}
@@ -122,7 +120,7 @@ bounce_house_create :: proc(ctx: ^b3o.SampleContext) {
     sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
     shape_def.baseMaterial.friction = 0
     shape_def.baseMaterial.restitution = 1
-    _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+    _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
 
     // This mesh tries to collide with the hulls. Not a good setup. (The C++ creates it and never attaches it.)
     bounce_house_dummy_mesh = b3.CreateBoxMesh(b3.Vec3_zero, {0.8, 0.4, 0.4}, true)
@@ -218,7 +216,7 @@ bullet_stack_launch :: proc(ctx: ^b3o.SampleContext) {
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     shape_def.density *= 10
     sphere: b3.Sphere = {b3.Vec3_zero, 0.25}
-    _ = b3.CreateSphereShape(bullet_stack_bullet_id, shape_def, sphere)
+    _ = b3.CreateSphereShape(bullet_stack_bullet_id, shape_def, &sphere)
 }
 
 bullet_stack_keyboard :: proc(ctx: ^b3o.SampleContext, key: b3o.Key) {
@@ -516,10 +514,10 @@ mesh_drop_render :: proc(ctx: ^b3o.SampleContext) {
     // The last bucket is the cap, so it holds every contact that was reduced
     counters: b3.Counters = b3.World_GetCounters(ctx.world)
     contact_count: i32 = 0
-    for i in 0 ..< b3.MAX_MANIFOLDS {
+    for i in 0 ..< b3.CONTACT_MANIFOLD_COUNT_BUCKETS {
         contact_count += counters.manifoldCounts[i]
     }
-    b3o.DrawTextLine(ctx, "contacts at the manifold cap: %d of %d", counters.manifoldCounts[b3.MAX_MANIFOLDS - 1], contact_count)
+    b3o.DrawTextLine(ctx, "contacts at the manifold cap: %d of %d", counters.manifoldCounts[b3.CONTACT_MANIFOLD_COUNT_BUCKETS - 1], contact_count)
 
     if md_depth.maxIndex >= 0 {
         index: i32 = md_depth.maxIndex
@@ -705,7 +703,7 @@ is_fast_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         if use_capsule {
-            _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+            _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
         } else {
             _ = b3.CreateHullShape(body_id, shape_def, &box.base)
         }
@@ -773,88 +771,3 @@ stall_destroy :: proc(ctx: ^b3o.SampleContext) {
     b3.DestroyMesh(stall_mesh)
     stall_mesh = nil
 }
-
-// ------------------------------------------------------------------------------------------------
-// Safety Factor: adjusting the CCD safety factor can engage continuous collision at lower speeds to avoid the slight overlap that happens
-// with discrete collision detection. Run it paused (P), restart (R) or press Drop, then single step (.), and look at the metrics.
-// ------------------------------------------------------------------------------------------------
-
-@(private = "file") safety_body_id: b3.BodyId
-@(private = "file") safety_extent: f32
-@(private = "file") safety_height: f32
-@(private = "file") safety_factor: f32
-@(private = "file") safety_overlap: f32
-
-safety_factor_create :: proc(ctx: ^b3o.SampleContext) {
-    if !ctx.restart {
-        b3o.SetView(ctx, 0, 3, 8, {0, 1, 0})
-    }
-
-    b3o.AddGroundBox(ctx, 20)
-
-    safety_body_id = b3.nullBodyId
-    safety_extent = 0.5
-    safety_height = 0.3
-    safety_factor = 0.1
-    safety_overlap = 0
-
-    safety_launch(ctx)
-}
-
-@(private = "file")
-safety_launch :: proc(ctx: ^b3o.SampleContext) {
-    if b3.IS_NON_NULL(safety_body_id) {
-        b3.DestroyBody(safety_body_id)
-    }
-
-    body_def: b3.BodyDef = b3.DefaultBodyDef()
-    body_def.type = .dynamicBody
-    body_def.position = {0, safety_height + safety_extent, 0}
-    body_def.safetyFactor = safety_factor
-    safety_body_id = b3.CreateBody(ctx.world, body_def)
-
-    shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-    box: b3.BoxHull = b3.MakeBoxHull(safety_extent, safety_extent, safety_extent)
-    _ = b3.CreateHullShape(safety_body_id, shape_def, &box.base)
-
-    safety_overlap = 0
-}
-
-safety_factor_render :: proc(ctx: ^b3o.SampleContext) {
-    if ctx.did_step {
-        // Contacts are computed at the beginning of the step, so the manifold holds the initial separation.
-        data: b3.ContactData
-        count: i32 = b3.Body_GetContactData(safety_body_id, &data, 1)
-        if count == 1 {
-            for i in 0 ..< data.manifoldCount {
-                manifold: ^b3.Manifold = &data.manifolds[i]
-                for j in 0 ..< manifold.pointCount {
-                    safety_overlap = max(safety_overlap, -manifold.points[j].separation)
-                }
-            }
-        }
-    }
-
-    // not ported: the dashed occlusion of the overlap line (it sits below the ground surface); drawn as a plain line
-    b3o.DrawLineEx({-3, -safety_overlap, 0}, {3, -safety_overlap, 0}, b3o.MakeColor(.Red), 1.5)
-
-    time_step: f32 = 1 / ctx.hertz if ctx.hertz > 0 else 0
-    motion: f32 = time_step * b3.Length(b3.Body_GetLinearVelocity(safety_body_id))
-
-    b3o.DrawTextLine(ctx, "actual movement = %.3f m", motion)
-    b3o.DrawTextLine(ctx, "fast movement = %.3f m", safety_factor * safety_extent)
-    b3o.DrawTextLine(ctx, "overlap = %.4f m", safety_overlap)
-}
-
-safety_factor_controls :: proc(ctx: ^b3o.SampleContext) {
-    changed: bool = false
-
-    changed = b3o.UiSlider(ctx.ui, "Height", &safety_height, 0, 2) || changed
-    changed = b3o.UiSlider(ctx.ui, "Safety", &safety_factor, 0, 1) || changed
-
-    if b3o.UiButton(ctx.ui, "Drop") || changed {
-        safety_launch(ctx)
-    }
-}
-
-_ :: math

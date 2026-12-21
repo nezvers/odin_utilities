@@ -1,7 +1,7 @@
 // Port of box3d/shared/benchmarks.c and benchmarks.h: the benchmark scenes, used by the Benchmark samples (samples/benchmark).
 package box3d_shared
 
-import b3 "../box3d"
+import b3 "vendor:box3d"
 import b3o ".."
 import "core:math"
 import "core:sync"
@@ -82,7 +82,7 @@ CreateJointGrid :: proc(worldId: b3.WorldId) {
             bodyDef.position = {fk, -fi, 0}
 
             body: b3.BodyId = b3.CreateBody(worldId, bodyDef)
-            _ = b3.CreateSphereShape(body, shapeDef, sphere)
+            _ = b3.CreateSphereShape(body, shapeDef, &sphere)
 
             if i > 0 {
                 jointDef.base.bodyIdA = joint_grid_bodies[index - 1]
@@ -459,7 +459,7 @@ StepLargeWorld :: proc(worldId: b3.WorldId, stepCount: int) {
     sphere: b3.Sphere = {{0, 0, 0}, 0.5}
 
     body: b3.BodyId = b3.CreateBody(worldId, bodyDef)
-    _ = b3.CreateSphereShape(body, shapeDef, sphere)
+    _ = b3.CreateSphereShape(body, shapeDef, &sphere)
 
     static_floor_spheres_dropped += 1
 }
@@ -717,7 +717,7 @@ benchCreateTrees :: proc(worldId: b3.WorldId, scale: int, useHeightField: bool) 
         b3.Body_ApplyMassFromShapes(bodyId)
         center: b3.Pos = b3.Body_GetWorldCenter(bodyId)
         omega: b3.Vec3 = {0, 0, velocityScale * angularVelocity}
-        v: b3.Vec3 = b3.Cross(omega, b3.SubPos(center, bodyDef.position))
+        v: b3.Vec3 = b3.Cross(omega, (b3o.PosToVec3(center) - b3o.PosToVec3(bodyDef.position)))
         b3.Body_SetAngularVelocity(bodyId, omega)
         b3.Body_SetLinearVelocity(bodyId, v)
 
@@ -952,6 +952,27 @@ StepJunkyard :: proc(worldId: b3.WorldId, stepCount: int) {
 // Convex pile
 // ------------------------------------------------------------------------------------------------
 
+// vendor: b3CreateComplexHull is missing in vendor:box3d, so this is the hull.c version: 32 points of PEEL's BasicRandom (fixed
+// seed 42) pushed to the sphere of the radius, hulled with CreateHull.
+CreateComplexHull :: proc(radius: f32) -> ^b3.HullData {
+    POINT_COUNT :: 32
+    points: [POINT_COUNT]b3.Vec3
+    state: u32 = 42
+    next :: proc(state: ^u32) -> f32 {
+        state^ = state^ * 2147001325 + 715136305
+        return f32(state^ & 0xffff) / 65535.0 - 0.5
+    }
+    for i in 0 ..< POINT_COUNT {
+        point: b3.Vec3
+        for {
+            point = {next(&state), next(&state), next(&state)}
+            if b3.Dot(point, point) <= 0.25 { break }
+        }
+        points[i] = radius * b3.Normalize(point)
+    }
+    return b3.CreateHull(raw_data(points[:]), POINT_COUNT, POINT_COUNT)
+}
+
 // Huge pile of large convexes, ported from PEEL. Each convex is the hull of 32 random points on a sphere. A fixed seed makes the hull
 // identical across runs so results compare directly.
 GetConvexPileCapacity :: proc(capacity: ^b3.Capacity) {
@@ -979,7 +1000,7 @@ CreateConvexPile :: proc(worldId: b3.WorldId) {
     amplitude: f32 = 2
     scatter: f32 = 2 * amplitude
 
-    convex: ^b3.HullData = b3.CreateComplexHull(amplitude)
+    convex: ^b3.HullData = CreateComplexHull(amplitude)
 
     bodyDef: b3.BodyDef = b3.DefaultBodyDef()
     bodyDef.type = .dynamicBody
@@ -1162,7 +1183,7 @@ CreateSpinner :: proc(worldId: b3.WorldId) {
         bodyDef.position = {x, y, z}
         bodyId: b3.BodyId = b3.CreateBody(worldId, bodyDef)
 
-        _ = b3.CreateSphereShape(bodyId, shapeDef, sphere)
+        _ = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
 
         z += spacing
 
@@ -1415,13 +1436,13 @@ CreateVillage :: proc(worldId: b3.WorldId) {
 
         def: b3.CompoundDef = {
             capsules = raw_data(village_capsules[:]),
-            capsuleCount = i32(capsuleCount),
+            capsuleCount = capsuleCount,
             hulls = raw_data(village_hulls[:]),
-            hullCount = i32(hullCount),
+            hullCount = hullCount,
             meshes = raw_data(village_meshes[:]),
-            meshCount = i32(meshCount),
+            meshCount = meshCount,
             spheres = raw_data(village_spheres[:]),
-            sphereCount = i32(sphereCount),
+            sphereCount = sphereCount,
         }
 
         village_data.compound = b3.CreateCompound(def)
@@ -1437,7 +1458,7 @@ CreateVillage :: proc(worldId: b3.WorldId) {
         groundId: b3.BodyId = b3.CreateBody(worldId, bodyDef)
 
         shapeDef: b3.ShapeDef = b3.DefaultShapeDef()
-        _ = b3.CreateBakedCompoundShape(groundId, &shapeDef, village_data.compound)
+        _ = b3.CreateBakedCompoundShape(groundId, shapeDef, village_data.compound)
     }
 
     {
@@ -1471,9 +1492,9 @@ CreateVillage :: proc(worldId: b3.WorldId) {
 
                 switch index % 3 {
                 case 0:
-                    _ = b3.CreateSphereShape(bodyId, shapeDef, sphere)
+                    _ = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
                 case 1:
-                    _ = b3.CreateCapsuleShape(bodyId, shapeDef, capsule)
+                    _ = b3.CreateCapsuleShape(bodyId, shapeDef, &capsule)
                 case:
                     _ = b3.CreateHullShape(bodyId, shapeDef, &box.base)
                 }
@@ -1542,182 +1563,6 @@ DestroyVillage :: proc() {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Buoyancy
-// ------------------------------------------------------------------------------------------------
-
-BUOYANCY_GRID_COUNT :: 20
-BUOYANCY_LAYER_COUNT :: 1 when BENCHMARK_DEBUG else 10
-BUOYANCY_MAX_COUNT :: BUOYANCY_GRID_COUNT * BUOYANCY_GRID_COUNT * 10
-BUOYANCY_ROCK_COUNT :: 4
-
-@(private = "file")
-BuoyancyData :: struct {
-    shapeIds:   [BUOYANCY_MAX_COUNT]b3.ShapeId,
-    shapeCount: int,
-    waterPlane: b3.Plane,
-}
-
-@(private = "file")
-buoyancy_data: BuoyancyData
-
-@(private = "file")
-BUOYANCY_HALF_WIDTH :: 30.0
-@(private = "file")
-BUOYANCY_WATER_LEVEL :: 5.0
-
-// Same tuning as the Buoyancy sample
-@(private = "file")
-BUOYANCY_WATER_DENSITY :: 2.0
-@(private = "file")
-BUOYANCY_LINEAR_DRAG :: 4.0
-@(private = "file")
-BUOYANCY_ANGULAR_DRAG :: 4.0
-
-@(private = "file")
-benchBuoyancyRandom :: proc(state: ^u32, lower: f32, upper: f32) -> f32 {
-    state^ = 1664525 * state^ + 1013904223
-    unit: f32 = f32(state^ >> 8) * (1.0 / 16777216.0)
-    return lower + (upper - lower) * unit
-}
-
-@(private = "file")
-benchMakeBuoyancyWaterPlane :: proc(stepCount: int) -> b3.Plane {
-    // Slow sloshing on two axes keeps the floaters moving so the clip cases vary
-    time: f32 = f32(stepCount) / 60
-    tiltX: f32 = 0.04 * b3.ComputeCosSin(0.5 * time).sine
-    tiltZ: f32 = 0.03 * b3.ComputeCosSin(0.37 * time + 1).sine
-    normal: b3.Vec3 = b3.Normalize({-tiltX, 1, -tiltZ})
-    return {normal, normal.y * BUOYANCY_WATER_LEVEL}
-}
-
-GetBuoyancyCapacity :: proc(capacity: ^b3.Capacity) {
-    count: i32 = BUOYANCY_GRID_COUNT * BUOYANCY_GRID_COUNT * BUOYANCY_LAYER_COUNT
-    capacity.staticShapeCount = 8
-    capacity.staticBodyCount = 1
-    capacity.dynamicShapeCount = count
-    capacity.dynamicBodyCount = count
-    capacity.contactCount = 12 * count
-}
-
-// A tank of mixed shapes and densities in water. Floaters and sinkers both pile up, and every shape gets buoyancy every step.
-CreateBuoyancy :: proc(worldId: b3.WorldId) {
-    b3.World_EnableSleeping(worldId, false)
-
-    buoyancy_data.shapeCount = 0
-    buoyancy_data.waterPlane = benchMakeBuoyancyWaterPlane(0)
-
-    halfWidth: f32 = BUOYANCY_HALF_WIDTH
-    height: f32 = 8
-    wallThickness: f32 = 0.25
-
-    {
-        bodyDef: b3.BodyDef = b3.DefaultBodyDef()
-        groundId: b3.BodyId = b3.CreateBody(worldId, bodyDef)
-        shapeDef: b3.ShapeDef = b3.DefaultShapeDef()
-
-        outer: f32 = halfWidth + wallThickness
-        floor: b3.BoxHull = b3.MakeOffsetBoxHull(outer, wallThickness, outer, {0, -wallThickness, 0})
-        bench_ground_shape = b3.CreateHullShape(groundId, shapeDef, &floor.base)
-
-        wallHalfHeight: f32 = 0.5 * height
-        wall: b3.BoxHull = b3.MakeOffsetBoxHull(wallThickness, wallHalfHeight, outer, {halfWidth + wallThickness, wallHalfHeight, 0})
-        _ = b3.CreateHullShape(groundId, shapeDef, &wall.base)
-        wall = b3.MakeOffsetBoxHull(wallThickness, wallHalfHeight, outer, {-halfWidth - wallThickness, wallHalfHeight, 0})
-        _ = b3.CreateHullShape(groundId, shapeDef, &wall.base)
-        wall = b3.MakeOffsetBoxHull(outer, wallHalfHeight, wallThickness, {0, wallHalfHeight, halfWidth + wallThickness})
-        _ = b3.CreateHullShape(groundId, shapeDef, &wall.base)
-        wall = b3.MakeOffsetBoxHull(outer, wallHalfHeight, wallThickness, {0, wallHalfHeight, -halfWidth - wallThickness})
-        _ = b3.CreateHullShape(groundId, shapeDef, &wall.base)
-    }
-
-    state: u32 = 12345
-
-    cylinder: ^b3.HullData = b3.CreateCylinder(0.5, 0.25, -0.25, 16)
-    rocks: [BUOYANCY_ROCK_COUNT]^b3.HullData
-    for i in 0 ..< BUOYANCY_ROCK_COUNT {
-        rocks[i] = b3.CreateRock(0.25 + 0.05 * f32(i))
-    }
-
-    // Relative to the water density, so some float high, some float low, and some sink
-    densities: [4]f32 = {0.5, 1.0, 1.5, 3.0}
-
-    bodyDef: b3.BodyDef = b3.DefaultBodyDef()
-    bodyDef.type = .dynamicBody
-    shapeDef: b3.ShapeDef = b3.DefaultShapeDef()
-
-    spacing: f32 = 0.95 * 2 * halfWidth / BUOYANCY_GRID_COUNT
-    start: f32 = -0.5 * spacing * (BUOYANCY_GRID_COUNT - 1)
-    yStart: f32 = 8
-
-    for layer in 0 ..< BUOYANCY_LAYER_COUNT {
-        for i in 0 ..< BUOYANCY_GRID_COUNT {
-            for j in 0 ..< BUOYANCY_GRID_COUNT {
-                bodyDef.position = {start + f32(i) * spacing, yStart + f32(layer) * spacing, start + f32(j) * spacing}
-                axis: b3.Vec3 = {
-                    benchBuoyancyRandom(&state, -1, 1),
-                    benchBuoyancyRandom(&state, -1, 1),
-                    benchBuoyancyRandom(&state, -1, 1),
-                }
-                axis = b3.Normalize(axis + {0, 0.01, 0})
-                bodyDef.rotation = b3.MakeQuatFromAxisAngle(axis, benchBuoyancyRandom(&state, -b3.PI, b3.PI))
-                bodyId: b3.BodyId = b3.CreateBody(worldId, bodyDef)
-
-                shapeDef.density = densities[int(benchBuoyancyRandom(&state, 0, 3.999))]
-
-                scale: f32 = benchBuoyancyRandom(&state, 0.2, 0.35)
-                type: int = int(benchBuoyancyRandom(&state, 0, 4.999))
-
-                shapeId: b3.ShapeId
-                if type == 0 {
-                    sphere: b3.Sphere = {{0, 0, 0}, scale}
-                    shapeId = b3.CreateSphereShape(bodyId, shapeDef, sphere)
-                } else if type == 1 {
-                    capsule: b3.Capsule = {{-scale, 0, 0}, {scale, 0, 0}, 0.5 * scale}
-                    shapeId = b3.CreateCapsuleShape(bodyId, shapeDef, capsule)
-                } else if type == 2 {
-                    box: b3.BoxHull = b3.MakeBoxHull(1.5 * scale, 0.5 * scale, scale)
-                    shapeId = b3.CreateHullShape(bodyId, shapeDef, &box.base)
-                } else if type == 3 {
-                    shapeId = b3.CreateHullShape(bodyId, shapeDef, cylinder)
-                } else {
-                    rockIndex: int = int(benchBuoyancyRandom(&state, 0, BUOYANCY_ROCK_COUNT - 0.001))
-                    shapeId = b3.CreateHullShape(bodyId, shapeDef, rocks[rockIndex])
-                }
-
-                buoyancy_data.shapeIds[buoyancy_data.shapeCount] = shapeId
-                buoyancy_data.shapeCount += 1
-            }
-        }
-    }
-
-    b3.DestroyHull(cylinder)
-    for i in 0 ..< BUOYANCY_ROCK_COUNT {
-        b3.DestroyHull(rocks[i])
-    }
-}
-
-StepBuoyancy :: proc(worldId: b3.WorldId, stepCount: int) {
-    plane: b3.Plane = benchMakeBuoyancyWaterPlane(stepCount)
-    buoyancy_data.waterPlane = plane
-    waterPosition: b3.Pos = {0, BUOYANCY_WATER_LEVEL, 0}
-
-    for i in 0 ..< buoyancy_data.shapeCount {
-        b3.Shape_ApplyBuoyancy(
-            buoyancy_data.shapeIds[i], plane.normal, waterPosition, BUOYANCY_WATER_DENSITY, b3.Vec3_zero, BUOYANCY_LINEAR_DRAG,
-            BUOYANCY_ANGULAR_DRAG, true,
-        )
-    }
-}
-
-GetBuoyancyWaterPlane :: proc() -> b3.Plane {
-    return buoyancy_data.waterPlane
-}
-
-GetBuoyancyHalfWidth :: proc() -> f32 {
-    return BUOYANCY_HALF_WIDTH
-}
-
-// ------------------------------------------------------------------------------------------------
 // Tests
 // ------------------------------------------------------------------------------------------------
 
@@ -1751,7 +1596,6 @@ BenchmarkScenesTest :: proc(t: ^testing.T) {
         {CreateJunkyard, StepJunkyard},
         {CreateConvexPile, nil},
         {CreateSleep, StepSleep},
-        {CreateBuoyancy, StepBuoyancy},
         {CreateMeshDropBenchmark, nil},
         {CreateTrees100, nil},
         {CreateTrees100HeightField, nil},

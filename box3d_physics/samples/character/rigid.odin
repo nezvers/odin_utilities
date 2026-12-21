@@ -2,7 +2,7 @@
 package box3d_sample_character
 
 import "core:math"
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 import shared "../../shared"
 
@@ -141,7 +141,7 @@ character_initialize :: proc(c: ^RigidbodyCharacter, world: b3.WorldId, position
     body_def.type = .dynamicBody
     body_def.position = position
     c.mass_center_world = body_def.position
-    body_def.fixedRotation = true
+    body_def.motionLocks = {angularX = true, angularY = true, angularZ = true}
     body_def.enableSleep = false
     body_def.enableContactRecycling = false
     body_def.name = "character"
@@ -189,7 +189,7 @@ character_initialize :: proc(c: ^RigidbodyCharacter, world: b3.WorldId, position
             capsule_volume: f32 = b3.PI * r * r * (h + 4 * r / 3)
             shape_def.density = (RB_CHARACTER_MASS * 0.6) / capsule_volume
 
-            c.body_capsule_id = b3.CreateCapsuleShape(c.body_id, shape_def, capsule)
+            c.body_capsule_id = b3.CreateCapsuleShape(c.body_id, shape_def, &capsule)
         }
     }
 
@@ -781,7 +781,7 @@ rigid_body_create :: proc(ctx: ^b3o.SampleContext) {
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         hull_shape_def.baseMaterial.customColor = u32(b3.HexColor.Orange)
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(body, hull_shape_def, sphere)
+        _ = b3.CreateSphereShape(body, hull_shape_def, &sphere)
     }
 
     ctx.third_person = true
@@ -872,7 +872,7 @@ rigid_body_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
         // Keep the eye from clipping through geometry. Cast from the character toward the eye and, on a hit, shorten the boom for this frame only.
         // Restoring the radius lets the next frame start from the user's chosen distance instead of ratcheting inward.
         camera_radius: f32 = 0.15
-        translation: b3.Vec3 = b3.SubPos(ctx.camera.eye, char_pos)
+        translation: b3.Vec3 = b3o.PosToVec3(ctx.camera.eye - char_pos)
         desired_dist: f32 = b3.Length(translation)
 
         if desired_dist > 0.01 {

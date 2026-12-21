@@ -1,10 +1,11 @@
 // Port of box3d/samples/geometric_mover.h and geometric_mover.cpp
 package box3d_shared
 
+import "core:c"
 import "core:math"
 import "core:sync"
 import "core:testing"
-import b3 "../box3d"
+import b3 "vendor:box3d"
 import b3o ".."
 
 // Geometric character mover. The capsule is moved by casting and by solving collision
@@ -158,8 +159,16 @@ MoverFilterCallback :: proc "c" (shapeId: b3.ShapeId, ctx: rawptr) -> bool {
     return true
 }
 
+// vendor: b3.SpringDamper is not in vendor:box3d; same formula as math_functions.h
 @(private = "file")
-PlaneResultFcn :: proc "c" (shapeId: b3.ShapeId, planeResults: ^b3.PlaneResult, planeCount: i32, ctx: rawptr) -> bool {
+SpringDamper :: proc(hertz, dampingRatio, position, velocity, timeStep: f32) -> f32 {
+    omega: f32 = 2 * b3.PI * hertz
+    omegaH: f32 = omega * timeStep
+    return (velocity - omega * omegaH * position) / (1 + 2 * dampingRatio * omegaH + omegaH * omegaH)
+}
+
+@(private = "file")
+PlaneResultFcn :: proc "c" (shapeId: b3.ShapeId, planeResults: [^]b3.PlaneResult, planeCount: c.int, ctx: rawptr) -> bool {
     if !MoverFilterCallback(shapeId, ctx) {
         // ignore these planes but continue looking for more
         return true
@@ -174,7 +183,7 @@ PlaneResultFcn :: proc "c" (shapeId: b3.ShapeId, planeResults: ^b3.PlaneResult, 
         clipVelocity = userData.clipVelocity
     }
 
-    results: [^]b3.PlaneResult = cast([^]b3.PlaneResult)planeResults
+    results: [^]b3.PlaneResult = planeResults
     for i in 0 ..< int(planeCount) {
         if self.planeCount >= GEOMETRIC_MOVER_PLANE_CAPACITY {
             break
@@ -234,10 +243,10 @@ GeometricMoverPushBodies :: proc(m: ^GeometricMover) {
         invIB: b3.Matrix3 = b3.Body_GetWorldInverseRotationalInertia(bodyId)
 
         centerB: b3.Pos = b3.Body_GetWorldCenter(bodyId)
-        rB: b3.Vec3 = b3.SubPos(point, centerB)
+        rB: b3.Vec3 = b3o.PosToVec3(point - centerB)
 
         rnB: b3.Vec3 = b3.Cross(rB, normal)
-        kNormal: f32 = invMassA + invMassB + b3.Dot(rnB, b3.MulMV(invIB, rnB))
+        kNormal: f32 = invMassA + invMassB + b3.Dot(rnB, (invIB * rnB))
         normalMass: f32 = kNormal > 0 ? 1 / kNormal : 0
 
         vB: b3.Vec3 = b3.Body_GetLinearVelocity(bodyId)
@@ -326,7 +335,7 @@ GeometricMoverUpdate :: proc(m: ^GeometricMover, timeStep: f32, forward, right: 
         m.onGround = true
         pogoCurrentLength: f32 = rayResult.fraction * rayLength
         offset: f32 = pogoCurrentLength - m.pogoRestLength
-        m.pogoVelocity = b3.SpringDamper(m.pogoHertz, m.pogoDampingRatio, offset, m.pogoVelocity, timeStep)
+        m.pogoVelocity = SpringDamper(m.pogoHertz, m.pogoDampingRatio, offset, m.pogoVelocity, timeStep)
     }
 
     m.pogoHit = m.onGround

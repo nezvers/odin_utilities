@@ -5,7 +5,7 @@
 // in C, `satMs` and `earlyReturnCount` stay zero, and SetSimdWidth / GetSimdWidth are left out.
 package box3d_shared
 
-import b3 "../box3d"
+import b3 "vendor:box3d"
 import b3o ".."
 import "core:sync"
 import "core:testing"
@@ -60,7 +60,7 @@ GetSatHullName :: proc(type: SatHullType) -> string {
 @(private = "file")
 benchCreateSatHull :: proc(type: SatHullType) -> ^b3.HullData {
     switch type {
-    case .complex: return b3.CreateComplexHull(0.5)
+    case .complex: return CreateComplexHull(0.5)
     case .rock: return b3.CreateRock(0.5)
     case .cylinder: return b3.CreateCylinder(1, 0.1, -0.5, 32)
     }
@@ -87,8 +87,8 @@ CreateSatBenchmark :: proc(data: ^SatBenchmarkData, typeA: SatHullType, typeB: S
     hullB: ^b3.HullData = data.hullB
 
     input: b3.DistanceInput = {
-        proxyA = {b3.GetHullPoints(hullA), hullA.vertexCount, 0},
-        proxyB = {b3.GetHullPoints(hullB), hullB.vertexCount, 0},
+        proxyA = {cast([^]b3.Vec3)b3.GetHullPoints(hullA).?, hullA.vertexCount, 0},
+        proxyB = {cast([^]b3.Vec3)b3.GetHullPoints(hullB).?, hullB.vertexCount, 0},
         useRadii = false,
     }
 
@@ -147,8 +147,8 @@ RunSatBenchmark :: proc(data: ^SatBenchmarkData, repeatCount: int, warmStartDist
     hullB: ^b3.HullData = data.hullB
 
     input: b3.DistanceInput = {
-        proxyA = {b3.GetHullPoints(hullA), hullA.vertexCount, 0},
-        proxyB = {b3.GetHullPoints(hullB), hullB.vertexCount, 0},
+        proxyA = {cast([^]b3.Vec3)b3.GetHullPoints(hullA).?, hullA.vertexCount, 0},
+        proxyB = {cast([^]b3.Vec3)b3.GetHullPoints(hullB).?, hullB.vertexCount, 0},
         useRadii = false,
     }
 

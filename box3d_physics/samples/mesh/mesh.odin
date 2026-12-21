@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_mesh.cpp
 package box3d_sample_mesh
 
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 import shared "../../shared"
 
@@ -99,11 +99,11 @@ grid_spawn :: proc(ctx: ^b3o.SampleContext) {
     case .sphere:
         shape_def.baseMaterial.rollingResistance = 0.05
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(grid_body, shape_def, sphere)
+        _ = b3.CreateSphereShape(grid_body, shape_def, &sphere)
     case .capsule:
         shape_def.baseMaterial.rollingResistance = 0.05
         capsule: b3.Capsule = {{0, 0, 1.276}, {0, 0, 0.476}, 0.15}
-        _ = b3.CreateCapsuleShape(grid_body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(grid_body, shape_def, &capsule)
     case .box:
         box: b3.BoxHull = b3.MakeBoxHull(0.5, 0.5, 0.5)
         _ = b3.CreateHullShape(grid_body, shape_def, &box.base)
@@ -184,14 +184,14 @@ big_box_spawn :: proc(ctx: ^b3o.SampleContext) {
     switch big_box_shape_type {
     case .sphere:
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(big_box_body, shape_def, sphere)
+        _ = b3.CreateSphereShape(big_box_body, shape_def, &sphere)
     case .capsule:
         material: b3.SurfaceMaterial = b3.DefaultSurfaceMaterial()
         material.rollingResistance = 0.1
         shape_def.materials = &material
         shape_def.materialCount = 1
         capsule: b3.Capsule = {{0, 0, 1.276}, {0, 0, 0.476}, 0.15}
-        _ = b3.CreateCapsuleShape(big_box_body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(big_box_body, shape_def, &capsule)
     case .box:
         box: b3.BoxHull = b3.MakeBoxHull(0.5, 0.5, 0.5)
         _ = b3.CreateHullShape(big_box_body, shape_def, &box.base)
@@ -275,10 +275,10 @@ box_spawn :: proc(ctx: ^b3o.SampleContext) {
     switch box_shape_type {
     case .sphere:
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(box_body, shape_def, sphere)
+        _ = b3.CreateSphereShape(box_body, shape_def, &sphere)
     case .capsule:
         capsule: b3.Capsule = {{-0.5, 0, 0}, {0.5, 0, 0}, 0.1}
-        _ = b3.CreateCapsuleShape(box_body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(box_body, shape_def, &capsule)
     case .box:
         box: b3.BoxHull = b3.MakeBoxHull(0.5, 0.5, 0.5)
         _ = b3.CreateHullShape(box_body, shape_def, &box.base)
@@ -359,7 +359,7 @@ reflection_create :: proc(ctx: ^b3o.SampleContext) {
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
         shape_def.baseMaterial.rollingResistance = 0.2
         shape_def.baseMaterial.userMaterialId = 42
-        _ = b3.CreateSphereShape(body, shape_def, sphere)
+        _ = b3.CreateSphereShape(body, shape_def, &sphere)
     }
 
     {
@@ -368,7 +368,7 @@ reflection_create :: proc(ctx: ^b3o.SampleContext) {
         capsule: b3.Capsule = {{-0.5, 0.5, 0}, {0.5, 0, 0}, 0.25}
         shape_def.baseMaterial.rollingResistance = 0.2
         shape_def.baseMaterial.userMaterialId = 11
-        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
     }
 
     {
@@ -628,7 +628,7 @@ VIEWER_DEGENERATE_CAPACITY :: 64
 
 // The surface area of the internal nodes (the leaves are skipped)
 compute_internal_surface_area :: proc(data: ^b3.MeshData) -> f32 {
-    nodes: [^]b3.MeshNode = b3.GetMeshNodes(data)
+    nodes: [^]b3.MeshNode = cast([^]b3.MeshNode)b3.GetMeshNodes(data).?
     area: f32 = 0
     for i in 1 ..< int(data.nodeCount) {
         node: ^b3.MeshNode = &nodes[i]
@@ -722,7 +722,7 @@ viewer_load :: proc(ctx: ^b3o.SampleContext) {
     _ = b3.CreateMeshShape(viewer_body, shape_def, viewer_mesh, b3.Vec3_one)
 
     viewer_area = compute_internal_surface_area(viewer_mesh)
-    viewer_height = b3.GetHeight(viewer_mesh)
+    viewer_height = b3o.GetMeshHeight(viewer_mesh)
     viewer_draw_level = clamp(viewer_draw_level, -1, viewer_height)
 }
 
@@ -808,7 +808,7 @@ viewer_render :: proc(ctx: ^b3o.SampleContext) {
     b3o.DrawTextLine(ctx, "build time (ms) = %g", viewer_build_time)
 
     if viewer_draw_level >= 0 && viewer_mesh.nodeCount > 0 {
-        viewer_draw_nodes(b3.GetMeshNodes(viewer_mesh), 0, 0)
+        viewer_draw_nodes(cast([^]b3.MeshNode)b3.GetMeshNodes(viewer_mesh).?, 0, 0)
     }
 
     offset: b3.Vec3 = {0.01, 0.01, 0.01}
@@ -1002,7 +1002,7 @@ voxel_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.name = "cylinder"
         body_def.type = .dynamicBody
         body_def.position = {5020.27734, 3506.22559, -6986.48584}
-        body_def.rotation = {{0.664546967, 0.669287264, 0.135021493}, 0.303646326}
+        body_def.rotation = quaternion(x = 0.664546967, y = 0.669287264, z = 0.135021493, w = 0.303646326)
 
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
@@ -1074,7 +1074,7 @@ hollow_box_create :: proc(ctx: ^b3o.SampleContext) {
         for i in 0 ..< 8 {
             body_def.position = positions[i]
             body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-            _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+            _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
         }
     }
 }
@@ -1219,7 +1219,7 @@ wedged_build :: proc(ctx: ^b3o.SampleContext) {
 
     wedged_radius = wedged_inscribed_radius + 0.001 * wedged_fit
     sphere: b3.Sphere = {b3.Vec3_zero, wedged_radius}
-    _ = b3.CreateSphereShape(wedged_body, shape_def, sphere)
+    _ = b3.CreateSphereShape(wedged_body, shape_def, &sphere)
 
     wedged_build_step = ctx.step_count
     wedged_sleep_step = -1

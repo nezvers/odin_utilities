@@ -10,7 +10,7 @@
 // transport, speed, loop, sub-step and scrubber are in the controls panel).
 package box3d_sample_replay
 
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 import "core:fmt"
 import "core:math"
@@ -125,7 +125,7 @@ replay_destroy :: proc(ctx: ^b3o.SampleContext) {
 @(private = "file")
 close_player :: proc() {
     if player != nil {
-        b3.DestroyPlayer(player)
+        b3.RecPlayer_Destroy(player)
         player = nil
     }
     replay_world = b3.nullWorldId
@@ -148,7 +148,7 @@ create_player :: proc(ctx: ^b3o.SampleContext) {
     // The player copies the bytes, so the recording can be freed right away
     data, read_error := os.read_entire_file(REPLAY_FILE, context.allocator)
     if read_error == nil && len(data) > 0 {
-        player = b3.CreatePlayer(raw_data(data), i32(len(data)), WORKER_COUNT)
+        player = b3.RecPlayer_Create(raw_data(data), i32(len(data)), WORKER_COUNT)
     }
     delete(data)
 

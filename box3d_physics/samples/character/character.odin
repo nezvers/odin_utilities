@@ -21,10 +21,6 @@ register_character :: proc "contextless" () {
         destroy = geometric_mover_destroy, custom_step = true,
     })
     b3o.RegisterSample({
-        category = "Character", name = "Dynamic Mover", create = dynamic_mover_create, step = dynamic_mover_step,
-        controls = dynamic_mover_controls, keyboard = dynamic_mover_keyboard, destroy = dynamic_mover_destroy, custom_step = true,
-    })
-    b3o.RegisterSample({
         category = "Character", name = "Rigid Body", create = rigid_body_create, step = rigid_body_step,
         render = rigid_body_render, controls = rigid_body_controls, keyboard = rigid_body_keyboard,
         destroy = rigid_body_destroy, custom_step = true,

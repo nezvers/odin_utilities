@@ -2,7 +2,7 @@
 package box3d_sample_issues
 
 import "core:math"
-import b3 "../../box3d"
+import b3 "vendor:box3d"
 import b3o "../.."
 
 // A slider of the C++ file that restarts the scene on release (IsItemDeactivatedAfterEdit) restarts it on every change here: the UI has
@@ -47,7 +47,7 @@ overshoot_create :: proc(ctx: ^b3o.SampleContext) {
     box_def: b3.BodyDef = b3.DefaultBodyDef()
     box_def.type = .dynamicBody
     box_def.position = {0, OVERSHOOT_DROP_HEIGHT, 0}
-    box_def.safetyFactor = 0.1
+    // not ported: BodyDef.safetyFactor is not in this Box3D version
     overshoot_box[0] = b3.CreateBody(ctx.world, box_def)
 
     box_shape: b3.ShapeDef = b3.DefaultShapeDef()
