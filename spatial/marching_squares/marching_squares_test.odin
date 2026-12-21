@@ -974,3 +974,85 @@ MarchingSquaresInsideTest :: proc(t: ^testing.T) {
     testing.expect(t, tested == 20 * 400)
     testing.expectf(t, disagree_with_solid > 0, "the bilinear Solid differs from the outline somewhere (%d of %d), which is the reason for this proc", disagree_with_solid, tested)
 }
+
+// The lines of neighbouring chunks join into the chains of the whole field: same chains (same points, a loop may start elsewhere), loops that cross chunks become closed chains.
+@(test)
+MarchingSquaresJoinTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{31, 27}
+    CHUNK :: 6
+    field: [SIZE.x * SIZE.y]f32
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(9, generator)
+    context.random_generator = generator
+    LIMIT :: SIZE.x * SIZE.y * 2
+    whole_points: [LIMIT]Vec2
+    whole_chains: [LIMIT]Chain
+    scratch: [2 * (SIZE.x * SIZE.y * 2)]i32
+    piece_points: [LIMIT * 2]Vec2
+    piece_chains: [LIMIT]Chain
+    joined_points: [LIMIT * 2]Vec2
+    joined_chains: [LIMIT]Chain
+    join_scratch: [8192 + 4 * LIMIT]i32       // MarchingSquaresJoinScratch(LIMIT): the table is the next power of two of 2 * LIMIT
+    crossing_loops: int
+    for round in 0 ..< 12 {
+        // blobs, so there are loops, lines to the field border, and some loops that cross several chunks
+        for &v in field { v = 0 }
+        for _ in 0 ..< 6 {
+            centre: Vec2 = {rand.float32() * f32(SIZE.x), rand.float32() * f32(SIZE.y)}
+            radius: f32 = 3 + rand.float32() * 7
+            for y in 0 ..< SIZE.y {
+                for x in 0 ..< SIZE.x {
+                    d: Vec2 = {f32(x), f32(y)} - centre
+                    field[x + y * SIZE.x] += max(0, 1 - (d.x * d.x + d.y * d.y) / (radius * radius))
+                }
+            }
+        }
+        wp, wc, wok := MarchingSquaresChains(field[:], SIZE, 0.5, whole_points[:], whole_chains[:], scratch[:])
+        testing.expect(t, wok)
+        pp, pc: int
+        chunks: Vec2i = MarchingSquaresChunks(SIZE, CHUNK)
+        for cy in 0 ..< chunks.y {
+            for cx in 0 ..< chunks.x {
+                n_points, n_chains, ok := MarchingSquaresChainsIn(field[:], SIZE, 0.5, MarchingSquaresChunkCells(SIZE, CHUNK, {cx, cy}), piece_points[pp:], piece_chains[pc:], scratch[:])
+                testing.expect(t, ok)
+                for i in 0 ..< n_chains { piece_chains[pc + i].first += pp }
+                pp += n_points
+                pc += n_chains
+            }
+        }
+        jp, jc, jok := MarchingSquaresJoin(piece_points[:pp], piece_chains[:pc], joined_points[:], joined_chains[:], join_scratch[:])
+        testing.expect(t, jok)
+        testing.expect_value(t, jc, wc)
+        testing.expect_value(t, jp, wp)
+        // every joined chain is a chain of the whole field
+        for joined in joined_chains[:jc] {
+            found: bool
+            for whole in whole_chains[:wc] {
+                if whole.count != joined.count || whole.closed != joined.closed { continue }
+                if !joined.closed {
+                    same: bool = true
+                    for i in 0 ..< joined.count { if whole_points[whole.first + i] != joined_points[joined.first + i] { same = false; break } }
+                    if same { found = true; break }
+                } else {
+                    for shift in 0 ..< whole.count {
+                        same: bool = true
+                        for i in 0 ..< joined.count {
+                            if whole_points[whole.first + (i + shift) % whole.count] != joined_points[joined.first + i] { same = false; break }
+                        }
+                        if same { found = true; break }
+                    }
+                    if found { break }
+                }
+            }
+            testing.expectf(t, found, "round %d: a joined chain of %d points (closed %v) is not in the whole field", round, joined.count, joined.closed)
+            if joined.closed {
+                // was it in one chunk's output as a closed chain? if not, it crossed chunks
+                crosses: bool = true
+                for piece in piece_chains[:pc] { if piece.closed && piece.count == joined.count { crosses = false } }
+                if crosses { crossing_loops += 1 }
+            }
+        }
+    }
+    testing.expect(t, crossing_loops > 0, "the test fields have loops that cross chunks")
+}
