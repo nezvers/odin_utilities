@@ -816,46 +816,225 @@ IsoSurfaceCubesMeshTest :: proc(t: ^testing.T) {
     testing.expect(t, good)
 }
 
-// Level of detail: stride 1 is the normal mesh; stride 2 meshes the whole ball from every second sample (a closed ball with fewer triangles); a chunk with a skirt gets strips along
-// its sides, they fit the buffers of IsoSurfaceCubesLodMax and hang by the skirt vector.
-@(test)
-IsoSurfaceCubesLodTest :: proc(t: ^testing.T) {
-    SIZE :: Vec3i{25, 25, 25}
-    field: [SIZE.x * SIZE.y * SIZE.z]f32
-    center: Vec3 = {12.3, 11.7, 12.1}
-    sphereField(field[:], SIZE, center, 8)
-    whole: Edges = {{0, 0, 0}, SIZE}
-    vertices: []Vertex = make([]Vertex, 20000)
-    indices: []u32 = make([]u32, 60000)
-    table: []i32 = make([]i32, IsoSurfaceTetraTable(whole))
+// Level of detail with exact seams: random blob fields (saddles included), chunks at strides 1, 2 and 4 made valid by IsoSurfaceLodSmooth, every chunk meshed at its own level. The union
+// has no gap: every edge without a bit-identical opposite is covered by opposite edges along it (the fine vertices that subdivide a coarse edge lie on it), and the triangle count
+// is well below the full detail one.
+@(private = "file")
+lodSeamsCheck :: proc(t: ^testing.T, cubes: bool) {
+    SIZE :: Vec3i{33, 33, 33}
+    CHUNK :: 8
+    field: []f32 = make([]f32, SIZE.x * SIZE.y * SIZE.z)
+    defer delete(field)
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(31 if cubes else 17, generator)
+    context.random_generator = generator
+    chunks: Vec3i = IsoSurfaceChunks(SIZE, CHUNK)
+    strides: []int = make([]int, chunks.x * chunks.y * chunks.z)
+    defer delete(strides)
+    lod: Lod = {strides = strides, chunks = chunks, chunk_cells = CHUNK}
+    one_chunk: Edges = {{0, 0, 0}, {CHUNK + 1, CHUNK + 1, CHUNK + 1}}
+    vertices: []Vertex = make([]Vertex, IsoSurfaceTetraVerticesMax(one_chunk) + 100)
+    indices: []u32 = make([]u32, IsoSurfaceTetraTrianglesMax(one_chunk) * 3)
+    table: []i32 = make([]i32, IsoSurfaceTetraTable(one_chunk))
     defer { delete(vertices); delete(indices); delete(table) }
-    _, fine, ok1 := IsoSurfaceCubesLodMesh(field[:], SIZE, 0, whole, 1, {}, vertices, indices, table)
-    loose, _ := IsoSurfaceCubes(field[:], SIZE, 0, whole, nil)
-    testing.expect(t, ok1)
-    testing.expect_value(t, fine, loose * 3)
-    vc, coarse, ok2 := IsoSurfaceCubesLodMesh(field[:], SIZE, 0, whole, 2, {}, vertices, indices, table)
-    testing.expect(t, ok2 && coarse > 300)
-    testing.expect(t, coarse * 3 < fine * 2, "fewer triangles at stride 2")
-    triangles: []Triangle = make([]Triangle, coarse / 3)
-    defer delete(triangles)
-    for i in 0 ..< coarse / 3 {
-        triangles[i] = {vertices[indices[i * 3]].position, vertices[indices[i * 3 + 1]].position, vertices[indices[i * 3 + 2]].position}
+    lod_total, full_total: int
+    for round in 0 ..< (8 if cubes else 6) {
+        for &v in field { v = -1 }
+        for _ in 0 ..< 7 {
+            centre: Vec3 = {3 + rand.float32() * 27, 3 + rand.float32() * 27, 3 + rand.float32() * 27}
+            radius: f32 = 4 + rand.float32() * 8
+            for z in 1 ..< SIZE.z - 1 {
+                for y in 1 ..< SIZE.y - 1 {
+                    for x in 1 ..< SIZE.x - 1 {
+                        d: Vec3 = Vec3{f32(x), f32(y), f32(z)} - centre
+                        field[sampleIndex(SIZE, x, y, z)] += 2 * max(0, 1 - (d.x * d.x + d.y * d.y + d.z * d.z) / (radius * radius))
+                    }
+                }
+            }
+        }
+        for i in 0 ..< SIZE.x * SIZE.y * SIZE.z { if i % 7 == 0 { field[i] += (rand.float32() - 0.5) * 0.3 } }
+        for z in 0 ..< SIZE.z {
+            for y in 0 ..< SIZE.y {
+                for x in 0 ..< SIZE.x {
+                    if x == 0 || y == 0 || z == 0 || x == SIZE.x - 1 || y == SIZE.y - 1 || z == SIZE.z - 1 { field[sampleIndex(SIZE, x, y, z)] = -1 }
+                }
+            }
+        }
+        levels: [3]int = {1, 2, 4}
+        for &s in strides { s = levels[rand.int_max(3)] }
+        IsoSurfaceLodSmooth(lod)
+        testing.expect(t, IsoSurfaceLodValid(lod))
+        triangles: [dynamic]Triangle
+        defer delete(triangles)
+        for cz in 0 ..< chunks.z {
+            for cy in 0 ..< chunks.y {
+                for cx in 0 ..< chunks.x {
+                    edges: Edges = IsoSurfaceChunkEdges(SIZE, CHUNK, {cx, cy, cz})
+                    vc, ic: int
+                    ok: bool
+                    if cubes {
+                        vc, ic, ok = IsoSurfaceCubesLodMesh(field, SIZE, 0, {cx, cy, cz}, lod, vertices, indices, table)
+                    } else {
+                        vc, ic, ok = IsoSurfaceTetraLodMesh(field, SIZE, 0, {cx, cy, cz}, lod, vertices, indices, table)
+                    }
+                    testing.expect(t, ok)
+                    for i in 0 ..< ic / 3 {
+                        append(&triangles, Triangle{vertices[indices[i * 3]].position, vertices[indices[i * 3 + 1]].position, vertices[indices[i * 3 + 2]].position})
+                    }
+                    _ = vc
+                    _ = edges
+                }
+            }
+        }
+        lod_total += len(triangles)
+        full: int
+        if cubes { full, _ = IsoSurfaceCubes(field, SIZE, 0, {{0, 0, 0}, SIZE}, nil) } else { full, _ = IsoSurfaceTetra(field, SIZE, 0, {{0, 0, 0}, SIZE}, nil) }
+        full_total += full
+        gaps: int = lodGaps(triangles[:])
+        testing.expectf(t, gaps == 0, "round %d (%s): %d edges are not covered by their opposite", round, "cubes" if cubes else "tetrahedra", gaps)
     }
-    checkClosedBall(t, triangles, center, 8, 0.12)
-    _ = vc
-    // a chunk under the ball with skirts: strips hang along the sides that face neighbours
-    chunk: Edges = {{8, 0, 8}, {16, 8, 16}}
-    max_vertices, max_indices := IsoSurfaceCubesLodMax(chunk, 2)
-    testing.expect(t, max_vertices <= len(vertices) && max_indices <= len(indices))
-    skirt: Vec3 = {0, -2, 0}
-    base_v, base_i, _ := IsoSurfaceCubesLodMesh(field[:], SIZE, 0, chunk, 2, {}, vertices, indices, table)
-    skirt_v, skirt_i, ok3 := IsoSurfaceCubesLodMesh(field[:], SIZE, 0, chunk, 2, skirt, vertices, indices, table)
+    testing.expect(t, lod_total * 10 < full_total * 9, "the level of detail saves triangles")
+}
+
+// Edges that have no bit-identical opposite and are not covered by opposite edges along them (a coarse edge by the fine pieces that subdivide it, a fine piece by the coarse edge).
+@(private = "file")
+lodGaps :: proc(triangles: []Triangle) -> int {
+    Key :: [3]u32
+    key :: proc(v: Vec3) -> Key { return {transmute(u32)v.x, transmute(u32)v.y, transmute(u32)v.z} }
+    directed: map[[2]Key]int
+    defer delete(directed)
+    for tri in triangles {
+        pairs: [3][2]Vec3 = {{tri.a, tri.b}, {tri.b, tri.c}, {tri.c, tri.a}}
+        for pair in pairs { directed[{key(pair[0]), key(pair[1])}] += 1 }
+    }
+    Piece :: struct { a, b: Vec3 }
+    loose: [dynamic]Piece
+    defer delete(loose)
+    for tri in triangles {
+        pairs: [3][2]Vec3 = {{tri.a, tri.b}, {tri.b, tri.c}, {tri.c, tri.a}}
+        for pair in pairs {
+            if pair[0] == pair[1] { continue }
+            if directed[{key(pair[1]), key(pair[0])}] != directed[{key(pair[0]), key(pair[1])}] { append(&loose, Piece{pair[0], pair[1]}) }
+        }
+    }
+    on_segment :: proc(p, a, b: Vec3) -> bool {
+        ab: Vec3 = b - a
+        length2: f32 = dot(ab, ab)
+        if length2 < 1e-12 { return false }
+        s: f32 = clamp(dot(p - a, ab) / length2, 0, 1)
+        d: Vec3 = a + ab * s - p
+        return dot(d, d) < 1e-6
+    }
+    gaps: int
+    for piece in loose {
+        ab: Vec3 = piece.b - piece.a
+        length: f32 = linalg_length(ab)
+        if length < 1e-5 { continue }
+        inside_other: bool
+        covered: f32
+        for other in loose {
+            if dot(other.b - other.a, ab) >= 0 { continue }
+            if on_segment(piece.a, other.a, other.b) && on_segment(piece.b, other.a, other.b) { inside_other = true; break }
+            if on_segment(other.a, piece.a, piece.b) && on_segment(other.b, piece.a, piece.b) { covered += linalg_length(other.b - other.a) }
+        }
+        if !inside_other && covered < length - 0.002 { gaps += 1 }
+    }
+    return gaps
+}
+
+@(test)
+IsoSurfaceTetraLodSeamsTest :: proc(t: ^testing.T) {
+    lodSeamsCheck(t, false)
+}
+
+@(test)
+IsoSurfaceCubesLodSeamsTest :: proc(t: ^testing.T) {
+    lodSeamsCheck(t, true)
+}
+
+// The stride map: smoothing makes neighbours (corners and edges too) at most one level apart, never coarser; an invalid one is reported.
+@(test)
+IsoSurfaceLodSmoothTest :: proc(t: ^testing.T) {
+    chunks: Vec3i = {5, 4, 5}
+    strides: []int = make([]int, 100)
+    defer delete(strides)
+    for &s in strides { s = 8 }
+    strides[2 + 1 * 5 + 2 * 20] = 1
+    lod: Lod = {strides = strides, chunks = chunks, chunk_cells = 8}
+    testing.expect(t, !IsoSurfaceLodValid(lod))
+    changed := IsoSurfaceLodSmooth(lod)
+    testing.expect(t, changed > 0 && IsoSurfaceLodValid(lod))
+    testing.expect_value(t, IsoSurfaceLodStride(lod, {2, 1, 2}), 1)
+    testing.expect_value(t, IsoSurfaceLodStride(lod, {3, 2, 3}), 2)       // diagonal neighbour: counts
+    testing.expect_value(t, IsoSurfaceLodStride(lod, {4, 3, 4}), 4)       // two chunks away: 1, 2, 4
+    strides[0] = 3
+    testing.expect(t, !IsoSurfaceLodValid(lod))
+}
+
+// Surface nets at a level of detail: stride 1 is the normal mesh, a field of chunks all at stride 2 is a closed ball with fewer triangles (same strides meet exactly), and the skirt
+// of a chunk adds one strip (two vertices, twelve indices) for every boundary edge of its patch.
+@(test)
+IsoSurfaceMeshLodTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{33, 33, 33}
+    CHUNK :: 8
+    field: []f32 = make([]f32, SIZE.x * SIZE.y * SIZE.z)
+    defer delete(field)
+    center: Vec3 = {16.3, 15.7, 16.1}
+    sphereField(field, SIZE, center, 11)
+    chunks: Vec3i = IsoSurfaceChunks(SIZE, CHUNK)
+    strides: []int = make([]int, chunks.x * chunks.y * chunks.z)
+    defer delete(strides)
+    lod: Lod = {strides = strides, chunks = chunks, chunk_cells = CHUNK}
+    chunk_edges: Edges = {{0, 0, 0}, {CHUNK + 1, CHUNK + 1, CHUNK + 1}}
+    max_vertices, max_indices := IsoSurfaceMeshLodMax(chunk_edges)
+    vertices: []Vertex = make([]Vertex, max_vertices)
+    indices: []u32 = make([]u32, max_indices)
+    table: []i32 = make([]i32, IsoSurfaceMeshTable(chunk_edges))
+    scratch: []i32 = make([]i32, IsoSurfaceSkirtScratch(max_indices))
+    defer { delete(vertices); delete(indices); delete(table); delete(scratch) }
+    // stride 1 against the normal mesh
+    for &s in strides { s = 1 }
+    plain_v: []Vertex = make([]Vertex, IsoSurfaceMeshVerticesMax(chunk_edges))
+    plain_i: []u32 = make([]u32, IsoSurfaceTrianglesMax(chunk_edges) * 3)
+    defer { delete(plain_v); delete(plain_i) }
+    chunk: Vec3i = {1, 2, 1}
+    _, ic1, ok1 := IsoSurfaceMeshLod(field, SIZE, 0, chunk, lod, {}, vertices, indices, table, nil)
+    _, ic2, ok2 := IsoSurfaceMesh(field, SIZE, 0, IsoSurfaceChunkEdges(SIZE, CHUNK, chunk), plain_v, plain_i, table)
+    testing.expect(t, ok1 && ok2)
+    testing.expect_value(t, ic1, ic2)
+    // all chunks at stride 2: a closed ball
+    for &s in strides { s = 2 }
+    triangles: [dynamic]Triangle
+    defer delete(triangles)
+    for cz in 0 ..< chunks.z {
+        for cy in 0 ..< chunks.y {
+            for cx in 0 ..< chunks.x {
+                vc, ic, ok := IsoSurfaceMeshLod(field, SIZE, 0, {cx, cy, cz}, lod, {}, vertices, indices, table, nil)
+                testing.expect(t, ok)
+                _ = vc
+                for i in 0 ..< ic / 3 { append(&triangles, Triangle{vertices[indices[i * 3]].position, vertices[indices[i * 3 + 1]].position, vertices[indices[i * 3 + 2]].position}) }
+            }
+        }
+    }
+    full, _ := IsoSurface(field, SIZE, 0, nil)
+    testing.expect(t, len(triangles) * 3 < full * 2, "fewer triangles at stride 2")
+    checkClosedBall(t, triangles[:], center, 11, 0.1)
+    // the skirt: one strip for every boundary edge of the patch
+    vc0, ic0, _ := IsoSurfaceMeshLod(field, SIZE, 0, {1, 1, 1}, lod, {}, vertices, indices, table, nil)
+    counts: map[[2]u32]int
+    defer delete(counts)
+    for i in 0 ..< ic0 / 3 {
+        for e in 0 ..< 3 {
+            a, b := indices[i * 3 + e], indices[i * 3 + (e + 1) % 3]
+            counts[{min(a, b), max(a, b)}] += 1
+        }
+    }
+    boundary: int
+    for _, n in counts { if n == 1 { boundary += 1 } }
+    testing.expect(t, boundary > 0)
+    vc1, ic1b, ok3 := IsoSurfaceMeshLod(field, SIZE, 0, {1, 1, 1}, lod, {0, -2, 0}, vertices, indices, table, scratch)
     testing.expect(t, ok3)
-    testing.expect(t, skirt_v > base_v && skirt_i > base_i)
-    testing.expect_value(t, (skirt_i - base_i) % 12, 0)
-    testing.expect(t, skirt_v <= max_vertices && skirt_i <= max_indices)
-    testing.expect(t, skirt_v - base_v == 2 * ((skirt_i - base_i) / 12), "two new vertices for every strip")
-    // too small buffers are reported
-    _, _, small := IsoSurfaceCubesLodMesh(field[:], SIZE, 0, chunk, 2, skirt, vertices[:skirt_v - 1], indices, table)
-    testing.expect(t, !small)
+    testing.expect_value(t, vc1 - vc0, 2 * boundary)
+    testing.expect_value(t, ic1b - ic0, 12 * boundary)
 }

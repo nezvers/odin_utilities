@@ -79,6 +79,19 @@ sinkVertex :: proc(sink: ^MeshSink, cell: Vec3i, from, to: int, position: Vec3) 
         a: Vec3i = cell + CORNERS[from] * step
         b: Vec3i = cell + CORNERS[to] * step
         inside: Vec3i = a if sink.field[sampleIndex(sink.size, a.x, a.y, a.z)] >= sink.iso else b
+        outside: Vec3i = b if inside == a else a
+        if step > 1 {
+            // a coarse edge is `step` long: the material of the fine sample nearest to the surface, not of the far end deep in the ground
+            direction: Vec3i = (inside - outside) / step
+            at: Vec3i = outside
+            for _ in 0 ..< step {
+                at += direction
+                if sink.field[sampleIndex(sink.size, at.x, at.y, at.z)] >= sink.iso {
+                    inside = at
+                    break
+                }
+            }
+        }
         material = sink.materials[sampleIndex(sink.size, inside.x, inside.y, inside.z)]
     }
     sink.vertices[sink.vertex_count] = {position, IsoSurfaceNormal(sink.field, sink.size, position), material}
@@ -89,7 +102,7 @@ sinkVertex :: proc(sink: ^MeshSink, cell: Vec3i, from, to: int, position: Vec3) 
 
 // The surface pieces of the cells in a range (a chunk). `out` may be too small: count says how many there were, ok is false, and `out` holds the first len(out).
 IsoSurfaceTetra :: proc(field: []f32, size: Vec3i, iso: f32, edges: Edges, out: []Triangle) -> (count: int, ok: bool) {
-    return tetraCore(field, size, iso, edges, out, nil)
+    return tetraCore(field, size, iso, edges, out, nil, 1, nil)
 }
 
 // The size of the scratch table of IsoSurfaceTetraMesh: seven edge directions for every sample of the range
@@ -113,12 +126,12 @@ IsoSurfaceTetraMesh :: proc(
     if len(table) < 7 * dims.x * dims.y * dims.z { return 0, 0, false }
     for i in 0 ..< 7 * dims.x * dims.y * dims.z { table[i] = -1 }
     sink: MeshSink = {field = field, size = size, iso = iso, materials = materials, origin = origin, dims = dims, table = table, vertices = vertices, indices = indices}
-    _, _ = tetraCore(field, size, iso, edges, nil, &sink)
+    _, _ = tetraCore(field, size, iso, edges, nil, &sink, 1, nil)
     return sink.vertex_count, sink.index_count, !sink.failed
 }
 
 @(private)
-tetraCore :: proc(field: []f32, size: Vec3i, iso: f32, edges: Edges, out: []Triangle, sink: ^MeshSink) -> (count: int, ok: bool) {
+tetraCore :: proc(field: []f32, size: Vec3i, iso: f32, edges: Edges, out: []Triangle, sink: ^MeshSink, stride: int, lod: ^LodContext) -> (count: int, ok: bool) {
     assert(size.x >= 2 && size.y >= 2 && size.z >= 2)
     assert(len(field) >= size.x * size.y * size.z)
     range: Edges = {
@@ -148,17 +161,18 @@ tetraCore :: proc(field: []f32, size: Vec3i, iso: f32, edges: Edges, out: []Tria
         }
         count^ += 1
     }
-    for z in range.min.z ..< range.max.z {
-        for y in range.min.y ..< range.max.y {
-            for x in range.min.x ..< range.max.x {
+    for z := range.min.z; z + stride <= range.max.z; z += stride {
+        for y := range.min.y; y + stride <= range.max.y; y += stride {
+            for x := range.min.x; x + stride <= range.max.x; x += stride {
                 values: [8]f32
                 indices: [8]int
                 positions: [8]Vec3
                 below: int
                 for i in 0 ..< 8 {
-                    indices[i] = sampleIndex(size, x + CORNERS[i].x, y + CORNERS[i].y, z + CORNERS[i].z)
-                    values[i] = field[indices[i]]
-                    positions[i] = {f32(x + CORNERS[i].x), f32(y + CORNERS[i].y), f32(z + CORNERS[i].z)}
+                    p: Vec3i = {x, y, z} + CORNERS[i] * stride
+                    indices[i] = sampleIndex(size, p.x, p.y, p.z)
+                    values[i] = field[indices[i]] if lod == nil else lodValue(lod, p)
+                    positions[i] = {f32(p.x), f32(p.y), f32(p.z)}
                     if values[i] < iso { below += 1 }
                 }
                 if below == 0 || below == 8 { continue }

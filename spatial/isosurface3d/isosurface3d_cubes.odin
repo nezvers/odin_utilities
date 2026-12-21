@@ -128,7 +128,7 @@ IsoSurfaceCubesTrianglesMax :: proc(edges: Edges) -> int {
 
 // The surface pieces of the cells in a range (a chunk). `out` may be too small: count says how many there were, ok is false, and `out` holds the first len(out).
 IsoSurfaceCubes :: proc(field: []f32, size: Vec3i, iso: f32, edges: Edges, out: []Triangle) -> (count: int, ok: bool) {
-    return cubesCore(field, size, iso, edges, out, nil)
+    return cubesCore(field, size, iso, edges, out, nil, 1, nil)
 }
 
 // The same surface as an indexed mesh, like `IsoSurfaceTetraMesh` (same scratch table and vertex bound).
@@ -141,61 +141,17 @@ IsoSurfaceCubesMesh :: proc(
     if len(table) < 7 * dims.x * dims.y * dims.z { return 0, 0, false }
     for i in 0 ..< 7 * dims.x * dims.y * dims.z { table[i] = -1 }
     sink: MeshSink = {field = field, size = size, iso = iso, materials = materials, origin = origin, dims = dims, table = table, vertices = vertices, indices = indices}
-    _, _ = cubesCore(field, size, iso, edges, nil, &sink)
+    _, _ = cubesCore(field, size, iso, edges, nil, &sink, 1, nil)
     return sink.vertex_count, sink.index_count, !sink.failed
-}
-
-// Level of detail for far chunks (rendering only: collision and edits use the full field). `stride` 2 or 4 meshes the chunk from every second or fourth sample, a quarter or a
-// sixteenth of the triangles. `edges` is a chunk as usual and its corner has to be a multiple of `stride` (chunk sizes that are multiples of it). A coarse chunk does not fit the
-// vertices of a fine neighbour exactly (that needs transition cells), so `skirt` hides the cracks: a strip of that vector (down, `{0, -stride, 0}`) hangs from every mesh edge on the
-// chunk's sides that face a neighbour, seen from both sides. Zero skirt: no strips. Same scratch table as the other meshes; `IsoSurfaceCubesLodMax` sizes the buffers.
-IsoSurfaceCubesLodMesh :: proc(
-    field: []f32, size: Vec3i, iso: f32, edges: Edges, stride: int, skirt: Vec3, vertices: []Vertex, indices: []u32, table: []i32, materials: []u8 = nil,
-) -> (vertex_count, index_count: int, ok: bool) {
-    assert(stride >= 1)
-    origin: Vec3i = {clamp(edges.min.x, 0, size.x - 1), clamp(edges.min.y, 0, size.y - 1), clamp(edges.min.z, 0, size.z - 1)}
-    last: Vec3i = {clamp(edges.max.x, 0, size.x - 1), clamp(edges.max.y, 0, size.y - 1), clamp(edges.max.z, 0, size.z - 1)}
-    dims: Vec3i = (last - origin) / stride + 1
-    if len(table) < 7 * dims.x * dims.y * dims.z { return 0, 0, false }
-    for i in 0 ..< 7 * dims.x * dims.y * dims.z { table[i] = -1 }
-    sink: MeshSink = {field = field, size = size, iso = iso, materials = materials, origin = origin, dims = dims, stride = stride, table = table, vertices = vertices, indices = indices}
-    _, _ = cubesCore(field, size, iso, edges, nil, &sink, stride, skirt)
-    return sink.vertex_count, sink.index_count, !sink.failed
-}
-
-// The buffers of a coarse chunk with its skirts: at most `vertices` and `indices` (each loop edge on a chunk side hangs a strip: two vertices, four triangles).
-IsoSurfaceCubesLodMax :: proc(edges: Edges, stride: int) -> (vertices, indices: int) {
-    cx: int = max(edges.max.x - edges.min.x, 0) / stride + 1
-    cy: int = max(edges.max.y - edges.min.y, 0) / stride + 1
-    cz: int = max(edges.max.z - edges.min.z, 0) / stride + 1
-    side_cells: int = 2 * (cx * cy + cy * cz + cx * cz)
-    return IsoSurfaceTetraVerticesMax(edges) + 8 * side_cells, 10 * cx * cy * cz * 3 + 24 * side_cells
 }
 
 @(private)
-cubesCore :: proc(
-    field: []f32, size: Vec3i, iso: f32, edges: Edges, out: []Triangle, sink: ^MeshSink, stride: int = 1, skirt: Vec3 = {},
-) -> (count: int, ok: bool) {
+cubesCore :: proc(field: []f32, size: Vec3i, iso: f32, edges: Edges, out: []Triangle, sink: ^MeshSink, stride: int, lod: ^LodContext) -> (count: int, ok: bool) {
     assert(size.x >= 2 && size.y >= 2 && size.z >= 2)
     assert(len(field) >= size.x * size.y * size.z)
     range: Edges = {
         {clamp(edges.min.x, 0, size.x - 1), clamp(edges.min.y, 0, size.y - 1), clamp(edges.min.z, 0, size.z - 1)},
         {clamp(edges.max.x, 0, size.x - 1), clamp(edges.max.y, 0, size.y - 1), clamp(edges.max.z, 0, size.z - 1)},
-    }
-    // the sides of the range that face a neighbour (not the border of the field): where skirts hang
-    low_side: Vec3 = {f32(range.min.x), f32(range.min.y), f32(range.min.z)}
-    high_side: Vec3 = {
-        f32(range.min.x + (range.max.x - range.min.x) / stride * stride),
-        f32(range.min.y + (range.max.y - range.min.y) / stride * stride),
-        f32(range.min.z + (range.max.z - range.min.z) / stride * stride),
-    }
-    inner :: proc(plane: f32, extent: int) -> bool { return plane > 0 && plane < f32(extent - 1) }
-    on_side :: proc(a, b: Vec3, low, high: Vec3, size: Vec3i) -> bool {
-        for axis in 0 ..< 3 {
-            if a[axis] != b[axis] { continue }
-            if (a[axis] == low[axis] && inner(low[axis], size[axis])) || (a[axis] == high[axis] && inner(high[axis], size[axis])) { return true }
-        }
-        return false
     }
     for z := range.min.z; z + stride <= range.max.z; z += stride {
         for y := range.min.y; y + stride <= range.max.y; y += stride {
@@ -205,9 +161,10 @@ cubesCore :: proc(
                 positions: [8]Vec3
                 index: int
                 for i in 0 ..< 8 {
-                    indices[i] = sampleIndex(size, x + CORNERS[i].x * stride, y + CORNERS[i].y * stride, z + CORNERS[i].z * stride)
-                    values[i] = field[indices[i]]
-                    positions[i] = {f32(x + CORNERS[i].x * stride), f32(y + CORNERS[i].y * stride), f32(z + CORNERS[i].z * stride)}
+                    p: Vec3i = {x, y, z} + CORNERS[i] * stride
+                    indices[i] = sampleIndex(size, p.x, p.y, p.z)
+                    values[i] = field[indices[i]] if lod == nil else lodValue(lod, p)
+                    positions[i] = {f32(p.x), f32(p.y), f32(p.z)}
                     if values[i] >= iso { index |= 1 << uint(i) }
                 }
                 if index == 0 || index == 255 { continue }
@@ -219,16 +176,9 @@ cubesCore :: proc(
                     ends: [12][2]int
                     for i in 0 ..< n {
                         pair := CUBE_EDGES[entry.edge[l][i]]
-                        position, from, to := crossing(&positions, &values, &indices, iso, pair[0], pair[1])
+                        position, from, to := lodCrossing(lod, cell, stride, &positions, &values, &indices, iso, pair[0], pair[1])
                         points[i] = position
                         ends[i] = {from, to}
-                    }
-                    if sink != nil && skirt != {} {
-                        for i in 0 ..< n {
-                            j: int = (i + 1) % n
-                            if !on_side(points[i], points[j], low_side, high_side, size) { continue }
-                            hang(sink, cell, ends[i], ends[j], points[i], points[j], skirt)
-                        }
                     }
                     for i in 1 ..< n - 1 {
                         if sink != nil {
@@ -250,27 +200,4 @@ cubesCore :: proc(
         }
     }
     return count, count <= len(out)
-}
-
-// A strip below the edge between two vertices of the mesh, seen from both sides: two new vertices (the same normal and material, moved by `skirt`) and four triangles.
-@(private)
-hang :: proc(sink: ^MeshSink, cell: Vec3i, end_a, end_b: [2]int, a, b: Vec3, skirt: Vec3) {
-    if sink.index_count + 12 > len(sink.indices) || sink.vertex_count + 2 > len(sink.vertices) {
-        sink.failed = true
-        return
-    }
-    va: u32 = sinkVertex(sink, cell, end_a[0], end_a[1], a)
-    vb: u32 = sinkVertex(sink, cell, end_b[0], end_b[1], b)
-    if sink.failed { return }
-    ca: u32 = u32(sink.vertex_count)
-    sink.vertices[ca] = sink.vertices[va]
-    sink.vertices[ca].position += skirt
-    sink.vertices[ca + 1] = sink.vertices[vb]
-    sink.vertices[ca + 1].position += skirt
-    sink.vertex_count += 2
-    quad: [12]u32 = {va, vb, ca + 1, va, ca + 1, ca, va, ca + 1, vb, va, ca, ca + 1}
-    for v in quad {
-        sink.indices[sink.index_count] = v
-        sink.index_count += 1
-    }
 }
