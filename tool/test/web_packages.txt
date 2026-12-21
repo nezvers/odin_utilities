@@ -158,6 +158,9 @@ spatial/grid_pathfinding/demo_karl2d
 spatial/heightmap
 spatial/heightmap/demo_common
 spatial/heightmap/demo_karl2d
+spatial/marching_squares
+spatial/marching_squares/demo_common
+spatial/marching_squares/demo_karl2d
 spatial/mesh3d
 spatial/navmesh
 spatial/navmesh/demo_common
