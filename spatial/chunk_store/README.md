@@ -43,6 +43,8 @@ cs.ChunkStoreInit(&store, SAMPLES, slots[:], values[:], materials[:], &files, cf
 ## One file for the whole world
 `ChunkPackOpen` / `ChunkPackGenerate` / `ChunkPackEvict` (also in `glue_files`) keep all chunks in one append only file with a checksum per record; the index is a hash table in your memory (`PackIndexSize(chunks)` entries) built by reading the file once when it is opened. A chunk that is saved again is appended again and the newest record wins; a cut or damaged record ends the log (everything before it stays); `ChunkPackCompact` rewrites the live records when the file has grown. For worlds with many thousands of chunks, where a file per chunk would be too many files.
 
+A terrain window on a pack across two sessions (dig, scroll far enough that chunks are evicted and written, close, open again: the dig is there) is the test `ChunkPackWorldSessionsTest`; it is the shortest example of `IsoSurfaceWorldFill`, `IsoSurfaceWorldScroll`, `IsoSurfaceWorldStore`, `ChunkStoreFlush` and the pack together.
+
 ## Known limits
 - Without the index a slot is found by a scan (the last one used is remembered): a few hundred slots are fine, thousands want the index.
 - A chunk slice is valid until the next `ChunkStoreGet` that may evict: use it, then ask for the next.
