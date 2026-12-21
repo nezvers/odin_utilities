@@ -601,3 +601,12 @@ IsoSurfaceWorldTest :: proc(t: ^testing.T) {
         testing.expect(t, len(saved.values) <= 1)
     }
 }
+
+@(test)
+IsoSurfaceChunkOfTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{33, 20, 17}
+    testing.expect_value(t, IsoSurfaceChunkOf(SIZE, 8, {0, 0, 0}), Vec3i{0, 0, 0})
+    testing.expect_value(t, IsoSurfaceChunkOf(SIZE, 8, {8, 7.9, 16}), Vec3i{1, 0, 1})
+    testing.expect_value(t, IsoSurfaceChunkOf(SIZE, 8, {-1, 99, 3}), Vec3i{0, 2, 0})
+    testing.expect_value(t, IsoSurfaceChunkOf(SIZE, 8, {32, 19, 16}), Vec3i{3, 2, 1})
+}

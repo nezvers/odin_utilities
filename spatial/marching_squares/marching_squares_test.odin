@@ -900,3 +900,19 @@ MarchingSquaresBoxTest :: proc(t: ^testing.T) {
     testing.expect(t, rounds > 100)
     testing.expectf(t, agree * 100 >= rounds * 97, "the sweep agrees with the fine stepping in %d of %d random moves", agree, rounds)
 }
+
+@(test)
+MarchingSquaresChunkOfTest :: proc(t: ^testing.T) {
+    SIZE :: Vec2i{33, 20}
+    testing.expect_value(t, MarchingSquaresChunkOf(SIZE, 8, {0, 0}), Vec2i{0, 0})
+    testing.expect_value(t, MarchingSquaresChunkOf(SIZE, 8, {7.9, 8}), Vec2i{0, 1})
+    testing.expect_value(t, MarchingSquaresChunkOf(SIZE, 8, {16, 19}), Vec2i{2, 2})
+    testing.expect_value(t, MarchingSquaresChunkOf(SIZE, 8, {-3, 99}), Vec2i{0, 2})          // outside: the nearest chunk
+    testing.expect_value(t, MarchingSquaresChunkOf(SIZE, 8, {32.5, 5}), Vec2i{3, 0})
+    // a ray hit lies in the chunk that holds its terrain
+    field: [SIZE.x * SIZE.y]f32
+    for y in 0 ..< SIZE.y { for x in 0 ..< SIZE.x { field[x + y * SIZE.x] = f32(y) - 12 } }
+    hit: Hit = MarchingSquaresRay(field[:], SIZE, 0.5, {20, 2}, {0, 1}, 100)
+    testing.expect(t, hit.hit)
+    testing.expect_value(t, MarchingSquaresChunkOf(SIZE, 8, hit.point), Vec2i{2, 1})
+}
