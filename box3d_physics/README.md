@@ -28,5 +28,5 @@ RMB orbit, MMB (or Shift+RMB) pan, wheel zoom, LMB grab a body, Shift+LMB shoot,
 - The renderer is software projected: a scene of ten thousand bodies is slow in the debug build, big benchmarks use their debug sizes (`-define:BOX3D_BENCHMARK_FULL=true` for the full ones).
 - On the web: replay recordings cannot be opened at run time (embed one with `-define:BOX3D_REPLAY_FILE=<path>` at build time), one thread.
 - Single precision only (`Pos` is `Vec3`): the far world samples use offset 0.
-- Not ported (each marked `// not ported:` in the sample): the Workers slider and SSE2 fallback, the ground grid material, ImGuizmo (sliders replace it), the replay file dialog and outline, the SAT half of the SAT benchmark (internal API), the meshoptimizer remesh of one Issues sample (exact vertex weld only).
+- Not ported (each marked `// not ported:` in the sample): the ground grid material, ImGuizmo (sliders replace it), the replay file dialog and outline, the SAT half of the SAT benchmark (internal API), the meshoptimizer remesh of one Issues sample (exact vertex weld only).
 - `UiCombo` is a dropdown that opens inline (the widgets below move down), `UiPlot` draws a ring buffer as short bars, sliders show no format strings, logarithmic sliders are linear.

@@ -7,6 +7,8 @@ package box3d_odin
 import "core:fmt"
 import "core:sync"
 
+import b3 "box3d"
+
 // Box3D world creation is not thread safe, the draw list is one global and the test runner is multi threaded: the callers take turns
 @(private="file")
 smoke_lock: sync.Mutex
@@ -72,6 +74,18 @@ SmokeTest :: proc(frames: int = 60, allocator := context.allocator) -> (failures
         host.input.key_pressed[.RIGHT_BRACKET] = false
     }
     if host.selected != 0 { append(&failures, "the walk with the bracket key did not come round to the first sample") }
+
+    // several worker threads (Box3D starts its own) and the SSE2 path: the world is made again by the request of the slider
+    host.ctx.worker_count = 4
+    host.ctx.enable_sse2_fallback = true
+    host.ctx.restart_requested = true
+    HostFrame(host, 1.0 / 60)
+    for _ in 0 ..< 30 { HostFrame(host, 1.0 / 60) }
+    if !b3.World_IsValid(host.ctx.world) || host.ctx.step_count < 30 {
+        append(&failures, fmt.aprintf("the world did not run with 4 workers (%d steps)", host.ctx.step_count, allocator = allocator))
+    }
+    host.ctx.worker_count = 1
+    host.ctx.enable_sse2_fallback = false
     HostShutdown(host)
     return
 }
