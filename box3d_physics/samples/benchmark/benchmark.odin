@@ -650,7 +650,7 @@ sensor_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.isSensor = true
         shape_def.enableSensorEvents = true
         shape_def.userData = &sensor_active
-        shape_def.baseMaterial.customColor = b3.MakeDebugColor(b3.HexColor(0x505050), .debugMaterialMetallic)
+        shape_def.baseMaterial.customColor = b3.MakeDebugColor(b3.HexColor(0x505050), .Metallic)
 
         y: f32 = 0
         x: f32 = -40 * grid_size
@@ -726,7 +726,7 @@ sensor_create_row :: proc(ctx: ^b3o.SampleContext, y: f32) {
         body_def.position = {shift * f32(i) - x_center, y + y_offset, 0}
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
-        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
     }
 }
 
@@ -959,7 +959,7 @@ chains_create :: proc(ctx: ^b3o.SampleContext) {
 
                 body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
-                shape_id: b3.ShapeId = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+                shape_id: b3.ShapeId = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
                 if i == link_count - 1 {
                     chains_shape_ids[shape_index] = shape_id
                     shape_index += 1

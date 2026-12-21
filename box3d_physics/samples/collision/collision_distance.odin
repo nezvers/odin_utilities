@@ -55,7 +55,7 @@ shape_cast_debug_create :: proc(ctx: ^b3o.SampleContext) {
     scd.capsule.center2 = scale * b3.Vec3{342231.968750000, 359711.687500000, 132631.812500000}
     scd.capsule.radius = scale * 1
 
-    scd.transform = {scale * b3.Vec3{-115200, -19200, -202755} - origin, {{0, 0, 0}, 1}}
+    scd.transform = {scale * b3.Vec3{-115200, -19200, -202755} - origin, quaternion(x = 0, y = 0, z = 0, w = 1)}
 
     scd.translation = scale * b3.Vec3{0.008614914, 0, 72267.117187500}
 
@@ -268,7 +268,7 @@ distance_debug_create :: proc(ctx: ^b3o.SampleContext) {
     dd.box_b = b3.MakeTransformedBoxHull(0.5, 10, 0.5, {{0, 10, 0}, b3.Quat_identity})
 
     dd.transform_a = b3.WorldTransform_identity
-    dd.transform_b = {p = {-1.64657831e-06, 1.00989532471, 0}, q = {{0, 0, 0.00494779600}, 0.999987781}}
+    dd.transform_b = {p = {-1.64657831e-06, 1.00989532471, 0}, q = quaternion(x = 0, y = 0, z = 0.00494779600, w = 0.999987781)}
 
     dd.box = b3.CreateHull(&dd.points[0], 8, 8)
 
@@ -455,7 +455,7 @@ shape_distance_create :: proc(ctx: ^b3o.SampleContext) {
     sd.simplex_index = 0
     sd.drag_start = {0, 0, 0}
     sd.base_position = {0, 0, 0}
-    sd.base_quat = {v = {0, 0, 1}, s = 0}
+    sd.base_quat = quaternion(x = 0, y = 0, z = 1, w = 0)
 
     sd.dragging = false
     sd.rotating = false
@@ -546,7 +546,7 @@ shape_distance_controls :: proc(ctx: ^b3o.SampleContext) {
 shape_distance_plane_point :: proc(ctx: ^b3o.SampleContext, ps: b3o.Vec2) -> b3.Pos {
     origin, direction := b3o.CameraPickRay(&ctx.camera, ps)
     // p = c + alpha * d with dot(p, d) = 0: p = c - dot(c, d) * d
-    return origin - b3.Dot(b3.SubPos(origin, b3.Pos_zero), direction) * direction
+    return origin - b3.Dot(origin - b3.Pos_zero, direction) * direction
 }
 
 shape_distance_mouse_down :: proc(ctx: ^b3o.SampleContext, ps: b3o.Vec2, button: b3o.MouseButton) {
@@ -743,14 +743,14 @@ time_of_impact_create :: proc(ctx: ^b3o.SampleContext) {
     toi.proxy_b = toi_make_proxy(toi.type_b)
 
     toi.sweep_a = {}
-    toi.sweep_a.q1.s = 1
-    toi.sweep_a.q2.s = 1
+    toi.sweep_a.q1.w = 1
+    toi.sweep_a.q2.w = 1
 
     toi.sweep_b = {}
     toi.sweep_b.c1 = {-4.06512070, 0.101333618, -7.87591267}
     toi.sweep_b.c2 = {-4.15895557, 0.0356027633, -7.69682646}
-    toi.sweep_b.q1 = {{-0.860495985, -0.272824734, 0.0724888667}, 0.424097389}
-    toi.sweep_b.q2 = {{-0.604184389, -0.424355596, 0.0457959622}, 0.672894001}
+    toi.sweep_b.q1 = quaternion(x = -0.860495985, y = -0.272824734, z = 0.0724888667, w = 0.424097389)
+    toi.sweep_b.q2 = quaternion(x = -0.604184389, y = -0.424355596, z = 0.0457959622, w = 0.672894001)
 }
 
 @(private="file")
@@ -819,22 +819,22 @@ time_of_impact_render :: proc(ctx: ^b3o.SampleContext) {
         toi_draw_shape(toi.type_b, b3.MakeWorldTransform(transform_hit), .LightCyan)
     }
 
-    if output.state == .toiStateHit || output.state == .toiStateFailed {
+    if output.state == .Hit || output.state == .Failed {
         p: b3.Pos = b3.ToPos(output.point)
         b3o.DrawLine(p, b3.OffsetPos(p, 0.5 * output.normal), b3o.MakeColor(.DimGray))
         b3o.DrawPoint(p, 10, b3o.MakeColor(.LightGreen))
     }
 
     switch output.state {
-    case .toiStateUnknown:
+    case .Unknown:
         b3o.DrawTextLine(ctx, "unknown")
-    case .toiStateFailed:
+    case .Failed:
         b3o.DrawTextLine(ctx, "failed")
-    case .toiStateOverlapped:
+    case .Overlapped:
         b3o.DrawTextLine(ctx, "overlapped")
-    case .toiStateHit:
+    case .Hit:
         b3o.DrawTextLine(ctx, "hit %g", output.fraction)
-    case .toiStateSeparated:
+    case .Separated:
         b3o.DrawTextLine(ctx, "separated")
     }
 
@@ -873,7 +873,7 @@ capsule_cast_ray_create :: proc(ctx: ^b3o.SampleContext) {
 
     ccr.offset = capsule.center1
 
-    _ = b3.CreateCapsuleShape(ccr.body_id, shape_def, capsule)
+    _ = b3.CreateCapsuleShape(ccr.body_id, shape_def, &capsule)
 }
 
 capsule_cast_ray_render :: proc(ctx: ^b3o.SampleContext) {

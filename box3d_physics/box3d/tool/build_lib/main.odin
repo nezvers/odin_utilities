@@ -1,7 +1,7 @@
 package build_lib
 
 // Builds the static library the bindings link (box3d/lib/box3d_<os>_<arch>.lib or .a) from the C sources of Box3D, which are not part of this
-// repository: it clones https://github.com/erincatto/box3d into odin_utilities/references/box3d when that is missing (git is needed) and checks out the
+// repository: it clones https://github.com/erincatto/box3d into box3d_physics/box3d/source when that is missing (git is needed) and checks out the
 // commit the bindings were written and tested against; BOX3D_SOURCE names another checkout instead (used as it is).
 // Needs clang (or cc) and an archiver (llvm-ar / ar) in the PATH. The library is git ignored.
 //
@@ -15,7 +15,7 @@ main :: proc() {
     here: string = #directory
     source: string = os.get_env("BOX3D_SOURCE", context.temp_allocator)
     if len(source) == 0 {
-        source = fmt.tprintf("%s../../../../references/box3d", here)
+        source = fmt.tprintf("%s../../source", here)
     }
     if !os.exists(fmt.tprintf("%s/src/body.c", source)) {
         if len(os.get_env("BOX3D_SOURCE", context.temp_allocator)) > 0 {
@@ -130,7 +130,7 @@ buildWasm :: proc(source: string, lib_dir: string, object_dir: string) {
 SOURCE_COMMIT :: "804557e"
 SOURCE_URL :: "https://github.com/erincatto/box3d"
 
-// Clone the sources next to the other references, or say exactly what to run by hand
+// Clone the sources into the folder of the bindings (git ignored), or say exactly what to run by hand
 fetch :: proc(source: string) {
     fmt.println("Box3D sources not found, fetching", SOURCE_URL, "into", source)
     if !have("git") {

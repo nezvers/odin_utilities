@@ -385,7 +385,7 @@ capsule_hull_create :: proc(ctx: ^b3o.SampleContext) {
 
     base.transform_a = {{0, 0, 0}, b3.Quat_identity}
     // A pose captured from a failing case
-    base.transform_b = {{1.58523774, 0.729615569, 0.451690674}, {{-0.00256555085, -0.0201825816, 0.126076236}, 0.991811991}}
+    base.transform_b = {{1.58523774, 0.729615569, 0.451690674}, quaternion(x = -0.00256555085, y = -0.0201825816, z = 0.126076236, w = 0.991811991)}
     gizmo_attach(&base.transform_b, true)
 }
 

@@ -335,7 +335,7 @@ create_logs :: proc(ctx: ^b3o.SampleContext) {
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         capsule: b3.Capsule = {{0, 0, -half_length}, {0, 0, half_length}, radius}
-        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
     }
 }
 

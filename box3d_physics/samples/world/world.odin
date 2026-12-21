@@ -104,7 +104,7 @@ far_stack_controls :: proc(ctx: ^b3o.SampleContext) {
 far_stack_render :: proc(ctx: ^b3o.SampleContext) {
     // Height of the top box above the ground, measured in the offset's own frame. This holds steady at any offset under
     // double precision and drifts once float runs out of resolution.
-    top: b3.Vec3 = b3.SubPos(b3.Body_GetWorldCenter(stack_top_body), stack_base)
+    top: b3.Vec3 = b3.Body_GetWorldCenter(stack_top_body) - stack_base
 
     b3o.DrawTextLine(ctx, "double precision: %s", precision_text())
     b3o.DrawTextLine(ctx, "world offset: %.1f km", stack_offset_km)

@@ -51,7 +51,7 @@ thin_wall_create :: proc(ctx: ^b3o.SampleContext) {
     sphere_body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
     sphere: b3.Sphere = {b3.Vec3_zero, 0.1}
-    _ = b3.CreateSphereShape(sphere_body_id, shape_def, sphere)
+    _ = b3.CreateSphereShape(sphere_body_id, shape_def, &sphere)
 
     body_def.position = {0, 10, 20}
     body_def.linearVelocity = {0, 0, -180}
@@ -59,7 +59,7 @@ thin_wall_create :: proc(ctx: ^b3o.SampleContext) {
     capsule_body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
     capsule: b3.Capsule = {{-0.3, 0, 0}, {0.3, 0, 0}, 0.1}
-    _ = b3.CreateCapsuleShape(capsule_body_id, shape_def, capsule)
+    _ = b3.CreateCapsuleShape(capsule_body_id, shape_def, &capsule)
 
     body_def.position = {5, 10, 20}
     body_def.linearVelocity = {0, 0, -180}
@@ -122,7 +122,7 @@ bounce_house_create :: proc(ctx: ^b3o.SampleContext) {
     sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
     shape_def.baseMaterial.friction = 0
     shape_def.baseMaterial.restitution = 1
-    _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+    _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
 
     // This mesh tries to collide with the hulls. Not a good setup. (The C++ creates it and never attaches it.)
     bounce_house_dummy_mesh = b3.CreateBoxMesh(b3.Vec3_zero, {0.8, 0.4, 0.4}, true)
@@ -218,7 +218,7 @@ bullet_stack_launch :: proc(ctx: ^b3o.SampleContext) {
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     shape_def.density *= 10
     sphere: b3.Sphere = {b3.Vec3_zero, 0.25}
-    _ = b3.CreateSphereShape(bullet_stack_bullet_id, shape_def, sphere)
+    _ = b3.CreateSphereShape(bullet_stack_bullet_id, shape_def, &sphere)
 }
 
 bullet_stack_keyboard :: proc(ctx: ^b3o.SampleContext, key: b3o.Key) {
@@ -700,7 +700,7 @@ is_fast_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         if use_capsule {
-            _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+            _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
         } else {
             _ = b3.CreateHullShape(body_id, shape_def, &box.base)
         }

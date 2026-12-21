@@ -46,9 +46,9 @@ TaskCallback :: #type proc "c" (taskContext: rawptr)
 // must be non-null will be passed to FinishTaskCallback as the userTask.
 // @param task the Box3D task to be called by the scheduler
 // @param taskContext the Box3D context object that the scheduler must pass to the task
-// @param userContext the scheduler context object that is opaque to Box3D
+// @param ctx the scheduler context object that is opaque to Box3D
 // @param taskType the task type that the scheduler can use for diagnostics
-EnqueueTaskCallback :: #type proc "c" (task: TaskCallback, taskContext: rawptr, userContext: rawptr, taskType: TaskType) -> rawptr
+EnqueueTaskCallback :: #type proc "c" (task: TaskCallback, taskContext: rawptr, ctx: rawptr, taskType: TaskType) -> rawptr
 
 // Finishes a user task object that wraps a Box3D task. This must block until the task has
 // completed. The step blocks here on the tasks it spawned, so World_Step holds its stack across
@@ -59,7 +59,7 @@ EnqueueTaskCallback :: #type proc "c" (task: TaskCallback, taskContext: rawptr, 
 // thread. This callback is optional. Without it World_Step waits on an internal semaphore that the
 // last task of each phase signals, which suits task systems that can launch work but cannot wait on
 // a single task.
-FinishTaskCallback :: #type proc "c" (userTask: rawptr, userContext: rawptr)
+FinishTaskCallback :: #type proc "c" (userTask: rawptr, ctx: rawptr)
 
 // A task in the pull model.
 Task :: struct {
@@ -98,8 +98,8 @@ TaskBatch :: struct {
 // The user needs to be able to create debug draw shapes for multi-pass rendering to work
 // efficiently. These user shapes are created and destroyed via callback so they can be bound to
 // shape lifetime and scaling updates.
-CreateDebugShapeCallback :: #type proc "c" (debugShape: ^DebugShape, userContext: rawptr) -> rawptr
-DestroyDebugShapeCallback :: #type proc "c" (userShape: rawptr, userContext: rawptr)
+CreateDebugShapeCallback :: #type proc "c" (debugShape: ^DebugShape, ctx: rawptr) -> rawptr
+DestroyDebugShapeCallback :: #type proc "c" (userShape: rawptr, ctx: rawptr)
 
 // Optional friction mixing callback. This intentionally provides no context objects because this
 // is called from a worker thread.
@@ -462,7 +462,7 @@ ShapeDef :: struct {
 
 	// Surface material used on mesh shapes per triangle. Ignored for convex shapes. Ignored for
 	// compound shapes.
-	materials: [^]SurfaceMaterial,
+	materials: [^]SurfaceMaterial `fmt:"v,materialCount"`,
 
 	// Surface material count.
 	materialCount: i32,
@@ -652,7 +652,7 @@ JointDef :: struct {
 // Useful for ropes and springs.
 DistanceJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 
 	// The rest length of this joint. Clamped to a stable minimum value.
 	length: f32,
@@ -695,7 +695,7 @@ DistanceJointDef :: struct {
 // A motor joint is used to control the relative position and velocity between two bodies.
 MotorJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 
 	// The desired linear velocity
 	linearVelocity: Vec3,
@@ -732,7 +732,7 @@ MotorJointDef :: struct {
 // applied in the xz plane of joint frame B. Does not affect rotation.
 MoverJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 
 	// The desired linear velocity
 	linearVelocity: Vec3,
@@ -745,7 +745,7 @@ MoverJointDef :: struct {
 // y-axis.
 PogoJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 
 	// Normal vector at the contact
 	normal: Vec3,
@@ -777,14 +777,14 @@ PogoJointDef :: struct {
 // A filter joint is used to disable collision between two specific bodies.
 FilterJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 }
 
 // Parallel joint definition. Constrains the angle between axis z in body A and axis z in body B
 // using a spring. Useful to keep a body upright.
 ParallelJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 
 	// The spring stiffness Hertz, cycles per second
 	hertz: f32,
@@ -800,7 +800,7 @@ ParallelJointDef :: struct {
 // used to simulate 2D planar motion. All restrictions are relative to the joint frame in body A.
 MotionLockJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 
 	// Lock movement along the x axis.
 	lockLinearX: bool,
@@ -820,7 +820,7 @@ MotionLockJointDef :: struct {
 // world space.
 PrismaticJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 
 	// Enable a linear spring along the prismatic joint axis
 	enableSpring: bool,
@@ -858,7 +858,7 @@ PrismaticJointDef :: struct {
 // rotation about the z-axis.
 RevoluteJointDef :: struct {
 	// Base joint definition.
-	base: JointDef,
+	using base: JointDef,
 
 	// The bodyB angle minus bodyA angle in the reference state (radians). This defines the zero
 	// angle for the joint limit.
@@ -899,7 +899,7 @@ RevoluteJointDef :: struct {
 // about the shared point.
 SphericalJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 
 	// Enable a rotational spring that attempts to align the two joint frames. Avoid creating a
 	// conflict between the spring and the limits. A conflict can lead to undesirable rotation.
@@ -943,7 +943,7 @@ SphericalJointDef :: struct {
 // Tire joint definition. The axle is along the local z-axis in body B.
 TireJointDef :: struct {
 	// Base joint definition.
-	base: JointDef,
+	using base: JointDef,
 
 	// The contact normal.
 	normal: Vec3,
@@ -1011,7 +1011,7 @@ TireJointDef :: struct {
 // @note The approximate solver in Box3D cannot hold many bodies together rigidly
 WeldJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 
 	// Linear stiffness expressed as Hertz (cycles per second). Use zero for maximum stiffness.
 	linearHertz: f32,
@@ -1031,7 +1031,7 @@ WeldJointDef :: struct {
 // can optionally steer along the x-axis in frame A.
 WheelJointDef :: struct {
 	// Base joint definition
-	base: JointDef,
+	using base: JointDef,
 
 	// Enable a linear spring along the local axis
 	enableSuspensionSpring: bool,
@@ -1136,10 +1136,10 @@ SensorEndTouchEvent :: struct {
 // Note: these may become invalid if bodies and/or shapes are destroyed
 SensorEvents :: struct {
 	// Array of sensor begin touch events
-	beginEvents: [^]SensorBeginTouchEvent,
+	beginEvents: [^]SensorBeginTouchEvent `fmt:"v,beginCount"`,
 
 	// Array of sensor end touch events
-	endEvents: [^]SensorEndTouchEvent,
+	endEvents: [^]SensorEndTouchEvent `fmt:"v,endCount"`,
 
 	// The number of begin touch events
 	beginCount: i32,
@@ -1232,13 +1232,13 @@ ContactHitEvent :: struct {
 // Note: these may become invalid if bodies and/or shapes are destroyed
 ContactEvents :: struct {
 	// Array of begin touch events
-	beginEvents: [^]ContactBeginTouchEvent,
+	beginEvents: [^]ContactBeginTouchEvent `fmt:"v,beginCount"`,
 
 	// Array of end touch events
-	endEvents: [^]ContactEndTouchEvent,
+	endEvents: [^]ContactEndTouchEvent `fmt:"v,endCount"`,
 
 	// Array of hit events
-	hitEvents: [^]ContactHitEvent,
+	hitEvents: [^]ContactHitEvent `fmt:"v,hitCount"`,
 
 	// Number of begin touch events
 	beginCount: i32,
@@ -1278,7 +1278,7 @@ BodyMoveEvent :: struct {
 // Note: this data becomes invalid if bodies are destroyed
 BodyEvents :: struct {
 	// Array of move events
-	moveEvents: [^]BodyMoveEvent,
+	moveEvents: [^]BodyMoveEvent `fmt:"v,moveCount"`,
 
 	// Number of move events
 	moveCount: i32,
@@ -1299,7 +1299,7 @@ JointEvent :: struct {
 // Note: this data becomes invalid if joints are destroyed
 JointEvents :: struct {
 	// Array of events
-	jointEvents: [^]JointEvent,
+	jointEvents: [^]JointEvent `fmt:"v,count"`,
 
 	// Number of events
 	count: i32,
@@ -1321,7 +1321,7 @@ ContactData :: struct {
 
 	// The contact manifold. This points to internal data and may become invalid. Do not store this
 	// pointer.
-	manifolds: [^]Manifold,
+	manifolds: [^]Manifold `fmt:"v,manifoldCount"`,
 
 	// The number of contact manifolds. For mesh and height-field collision there can be multiple
 	// manifolds.
@@ -1399,7 +1399,7 @@ RayResult :: struct {
 // A shape proxy is used by the GJK algorithm. It can represent a convex shape.
 ShapeProxy :: struct {
 	// The point cloud.
-	points: [^]Vec3,
+	points: [^]Vec3 `fmt:"v,count"`,
 
 	// The number of points. Do not exceed MAX_SHAPE_CAST_POINTS.
 	count: i32,
@@ -1593,11 +1593,11 @@ TOIInput :: struct {
 
 // Describes the TOI output
 TOIState :: enum i32 {
-	toiStateUnknown,
-	toiStateFailed,
-	toiStateOverlapped,
-	toiStateHit,
-	toiStateSeparated,
+	Unknown,
+	Failed,
+	Overlapped,
+	Hit,
+	Separated,
 }
 
 // Time of impact output.
@@ -1991,7 +1991,7 @@ BoxHull :: struct {
 // MeshData. So all this data can be temporary.
 MeshDef :: struct {
 	// Triangle vertices.
-	vertices: [^]Vec3,
+	vertices: [^]Vec3 `fmt:"v,vertexCount"`,
 
 	// Stride between vertices. Use 0 for contiguous vertices.
 	stride: uint,
@@ -2291,7 +2291,7 @@ CompoundMeshDef :: struct {
 	scale: Vec3,
 
 	// Material properties. This array must line up with the material indices on the triangles.
-	materials: [^]SurfaceMaterial,
+	materials: [^]SurfaceMaterial `fmt:"v,materialCount"`,
 
 	// Number of materials.
 	materialCount: i32,
@@ -2310,25 +2310,25 @@ CompoundSphereDef :: struct {
 // compound shape.
 CompoundDef :: struct {
 	// Capsule instances.
-	capsules: [^]CompoundCapsuleDef,
+	capsules: [^]CompoundCapsuleDef `fmt:"v,capsuleCount"`,
 
 	// Number of capsules.
 	capsuleCount: i32,
 
 	// Hulls instances.
-	hulls: [^]CompoundHullDef,
+	hulls: [^]CompoundHullDef `fmt:"v,hullCount"`,
 
 	// Number of hull instances.
 	hullCount: i32,
 
 	// Mesh instances.
-	meshes: [^]CompoundMeshDef,
+	meshes: [^]CompoundMeshDef `fmt:"v,meshCount"`,
 
 	// Number of mesh instances.
 	meshCount: i32,
 
 	// Sphere instances.
-	spheres: [^]CompoundSphereDef,
+	spheres: [^]CompoundSphereDef `fmt:"v,sphereCount"`,
 
 	// Number of spheres.
 	sphereCount: i32,
@@ -2671,7 +2671,7 @@ LocalManifold :: struct {
 // See https://www.rapidtables.com/web/color/index.html
 // https://johndecember.com/html/spec/colorsvg.html
 // https://upload.wikimedia.org/wikipedia/commons/2/2b/SVG_Recognized_color_keyword_names.svg
-HexColor :: enum i32 {
+HexColor :: enum u32 {
 	AliceBlue = 0xF0F8FF,
 	AntiqueWhite = 0xFAEBD7,
 	Aqua = 0x00FFFF,
@@ -2822,15 +2822,15 @@ HexColor :: enum i32 {
 
 // Debug draw material preset. Optionally packed into the unused high byte of a HexColor (or
 // SurfaceMaterial::customColor) to drive the renderer's PBR roughness and metalness. The low 24
-// bits stay RGB, so a plain 0xRRGGBB color reads as debugMaterialDefault and keeps the renderer's
+// bits stay RGB, so a plain 0xRRGGBB color reads as Default and keeps the renderer's
 // per-body-type look.
-DebugMaterial :: enum i32 {
-	debugMaterialDefault = 0,
-	debugMaterialMatte,
-	debugMaterialSoft,
-	debugMaterialDead,
-	debugMaterialGlossy,
-	debugMaterialMetallic,
+DebugMaterial :: enum u32 {
+	Default = 0,
+	Matte,
+	Soft,
+	Dead,
+	Glossy,
+	Metallic,
 }
 
 // Pack an RGB color with a material preset for debug draw. The preset rides in the high byte where
@@ -2851,12 +2851,12 @@ DebugShape :: struct {
 
 	// Tagged union (the tag is `type`).
 	using _: struct #raw_union {
-		capsule:    ^Capsule,         // Capsule shape.
-		compound:   ^CompoundData,    // Compound shape.
-		heightField: ^HeightFieldData, // Height-field shape.
-		hull:       ^HullData,        // Convex hull shape.
-		mesh:       ^Mesh,            // Mesh shape with scale.
-		sphere:     ^Sphere,          // Sphere shape.
+		capsule: ^Capsule `raw_union_tag:"type=.capsuleShape"`,         // Capsule shape.
+		compound: ^CompoundData `raw_union_tag:"type=.compoundShape"`,    // Compound shape.
+		heightField: ^HeightFieldData `raw_union_tag:"type=.heightShape"`, // Height-field shape.
+		hull: ^HullData `raw_union_tag:"type=.hullShape"`,         // Convex hull shape.
+		mesh: ^Mesh `raw_union_tag:"type=.meshShape"`,            // Mesh shape with scale.
+		sphere: ^Sphere `raw_union_tag:"type=.sphereShape"`,          // Sphere shape.
 	},
 }
 
@@ -2867,31 +2867,31 @@ DebugDraw :: struct {
 	// Draws a user shape. The userShape pointer is owned by the application and is known to Box3D
 	// as an opaque pointer returned from CreateDebugShapeCallback. When this is called the drawn
 	// shape has passed a culling test against drawingBounds below.
-	DrawShapeFcn: proc "c" (userShape: rawptr, transform: WorldTransform, color: HexColor, userContext: rawptr),
+	DrawShapeFcn: proc "c" (userShape: rawptr, transform: WorldTransform, color: HexColor, ctx: rawptr),
 
 	// Draw a line segment.
-	DrawSegmentFcn: proc "c" (p1: Pos, p2: Pos, color: HexColor, userContext: rawptr),
+	DrawSegmentFcn: proc "c" (p1: Pos, p2: Pos, color: HexColor, ctx: rawptr),
 
 	// Draw a transform. Choose your own length scale.
-	DrawTransformFcn: proc "c" (transform: WorldTransform, userContext: rawptr),
+	DrawTransformFcn: proc "c" (transform: WorldTransform, ctx: rawptr),
 
 	// Draw a point.
-	DrawPointFcn: proc "c" (p: Pos, size: f32, color: HexColor, userContext: rawptr),
+	DrawPointFcn: proc "c" (p: Pos, size: f32, color: HexColor, ctx: rawptr),
 
 	// Draw a sphere.
-	DrawSphereFcn: proc "c" (p: Pos, radius: f32, color: HexColor, alpha: f32, userContext: rawptr),
+	DrawSphereFcn: proc "c" (p: Pos, radius: f32, color: HexColor, alpha: f32, ctx: rawptr),
 
 	// Draw a capsule.
-	DrawCapsuleFcn: proc "c" (p1: Pos, p2: Pos, radius: f32, color: HexColor, alpha: f32, userContext: rawptr),
+	DrawCapsuleFcn: proc "c" (p1: Pos, p2: Pos, radius: f32, color: HexColor, alpha: f32, ctx: rawptr),
 
 	// Draw a bounding box.
-	DrawBoundsFcn: proc "c" (aabb: AABB, color: HexColor, userContext: rawptr),
+	DrawBoundsFcn: proc "c" (aabb: AABB, color: HexColor, ctx: rawptr),
 
 	// Draw an oriented box.
-	DrawBoxFcn: proc "c" (extents: Vec3, transform: WorldTransform, color: HexColor, userContext: rawptr),
+	DrawBoxFcn: proc "c" (extents: Vec3, transform: WorldTransform, color: HexColor, ctx: rawptr),
 
 	// Draw a string in world space
-	DrawStringFcn: proc "c" (p: Pos, s: cstring, color: HexColor, userContext: rawptr),
+	DrawStringFcn: proc "c" (p: Pos, s: cstring, color: HexColor, ctx: rawptr),
 
 	// World bounds to use for debug draw
 	drawingBounds: AABB,
@@ -2945,5 +2945,5 @@ DebugDraw :: struct {
 	drawIslands: bool,
 
 	// User context that is passed as an argument to drawing callback functions (C name: context)
-	userContext: rawptr,
+	ctx: rawptr,
 }

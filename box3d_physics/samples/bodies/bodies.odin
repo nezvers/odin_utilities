@@ -171,7 +171,7 @@ body_type_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         shape_def.density = 2
-        _ = b3.CreateCapsuleShape(body_type_touching_body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_type_touching_body_id, shape_def, &capsule)
     }
 
     // Create a separate floating body
@@ -188,7 +188,7 @@ body_type_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         shape_def.density = 2
-        _ = b3.CreateSphereShape(body_type_floating_body_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(body_type_floating_body_id, shape_def, &sphere)
     }
 }
 
@@ -398,10 +398,10 @@ precession_create :: proc(ctx: ^b3o.SampleContext) {
     mass_data: b3.MassData = b3.Body_GetMassData(precession_top_id)
     precession_mass = mass_data.mass
     precession_pivot_distance = mass_data.center.y
-    precession_spin_inertia = mass_data.inertia.cy.y
+    precession_spin_inertia = mass_data.inertia[1, 1]
 
     // Transverse inertia belongs about the pivot, not the center of mass
-    transverse: f32 = 0.5 * (mass_data.inertia.cx.x + mass_data.inertia.cz.z)
+    transverse: f32 = 0.5 * (mass_data.inertia[0, 0] + mass_data.inertia[2, 2])
     precession_transverse_inertia = transverse + precession_mass * precession_pivot_distance * precession_pivot_distance
 
     precession_gravity = b3.Length(b3.World_GetGravity(ctx.world))
@@ -531,7 +531,7 @@ spinning_capsule_create_scene :: proc(ctx: ^b3o.SampleContext) {
     spinning_capsule_id = b3.CreateBody(ctx.world, body_def)
 
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-    _ = b3.CreateCapsuleShape(spinning_capsule_id, shape_def, capsule)
+    _ = b3.CreateCapsuleShape(spinning_capsule_id, shape_def, &capsule)
 }
 
 spinning_capsule_create :: proc(ctx: ^b3o.SampleContext) {
@@ -557,11 +557,11 @@ spinning_capsule_render :: proc(ctx: ^b3o.SampleContext) {
     // Same measure the world uses to skip the gyroscopic solve: the deviatoric part of the inertia
     // relative to its mean.
     inertia: b3.Matrix3 = b3.Body_GetLocalRotationalInertia(spinning_capsule_id)
-    mean: f32 = (inertia.cx.x + inertia.cy.y + inertia.cz.z) / 3
-    dx: f32 = inertia.cx.x - mean
-    dy: f32 = inertia.cy.y - mean
-    dz: f32 = inertia.cz.z - mean
-    off_diagonal: f32 = inertia.cy.x * inertia.cy.x + inertia.cz.x * inertia.cz.x + inertia.cz.y * inertia.cz.y
+    mean: f32 = (inertia[0, 0] + inertia[1, 1] + inertia[2, 2]) / 3
+    dx: f32 = inertia[0, 0] - mean
+    dy: f32 = inertia[1, 1] - mean
+    dz: f32 = inertia[2, 2] - mean
+    off_diagonal: f32 = inertia[0, 1] * inertia[0, 1] + inertia[0, 2] * inertia[0, 2] + inertia[1, 2] * inertia[1, 2]
     deviation: f32 = dx * dx + dy * dy + dz * dz + 2 * off_diagonal
     anisotropy: f32 = math.sqrt(2 * deviation / 3) / mean if mean > 0 else 0
     is_gyroscopic: bool = anisotropy > spinning_capsule_tolerance
@@ -600,7 +600,7 @@ weeble_create :: proc(ctx: ^b3o.SampleContext) {
     capsule: b3.Capsule = {{0, -1, 0}, {0, 1, 0}, 1}
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     shape_def.baseMaterial.rollingResistance = 0.1
-    _ = b3.CreateCapsuleShape(weeble_id, shape_def, capsule)
+    _ = b3.CreateCapsuleShape(weeble_id, shape_def, &capsule)
 
     mass: f32 = b3.Body_GetMass(weeble_id)
     inertia_tensor: b3.Matrix3 = b3.Body_GetLocalRotationalInertia(weeble_id)
@@ -608,7 +608,7 @@ weeble_create :: proc(ctx: ^b3o.SampleContext) {
     offset: b3.Vec3 = {0, -1.5, 0}
 
     // See: https://en.wikipedia.org/wiki/Parallel_axis_theorem
-    inertia_tensor = b3.AddMM(inertia_tensor, b3.Steiner(mass, offset))
+    inertia_tensor = inertia_tensor + b3.Steiner(mass, offset)
 
     mass_data: b3.MassData = {
         mass = mass,
@@ -683,7 +683,7 @@ disable_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {0, (f32(DISABLE_COUNT) - f32(link)) * link_length + 1, 0}
         body_def.type = .dynamicBody if b3.IS_NON_NULL(parent_id) else .kinematicBody
         child_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(child_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(child_id, shape_def, &capsule)
         disable_body_ids[link] = child_id
 
         if b3.IS_NON_NULL(parent_id) {
@@ -704,7 +704,7 @@ disable_create :: proc(ctx: ^b3o.SampleContext) {
     disable_ball_id = b3.CreateBody(ctx.world, body_def)
 
     sphere: b3.Sphere = {{0, 0, 0}, 0.5}
-    _ = b3.CreateSphereShape(disable_ball_id, shape_def, sphere)
+    _ = b3.CreateSphereShape(disable_ball_id, shape_def, &sphere)
 }
 
 disable_controls :: proc(ctx: ^b3o.SampleContext) {
@@ -803,7 +803,7 @@ body_cast_mouse_up :: proc(ctx: ^b3o.SampleContext, p: b3o.Vec2, button: b3o.Mou
 body_cast_mouse_move :: proc(ctx: ^b3o.SampleContext, p: b3o.Vec2) {
     if body_cast_tracking {
         origin: b3.Pos = body_cast_cursor_point(ctx, p)
-        body_cast_transform.p = body_cast_base_translation + b3.SubPos(origin, body_cast_origin)
+        body_cast_transform.p = body_cast_base_translation + (origin - body_cast_origin)
     }
 }
 
@@ -966,7 +966,7 @@ fixed_rotation_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {0, 0.5, 0}
 
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
     }
 
     {
@@ -979,7 +979,7 @@ fixed_rotation_create :: proc(ctx: ^b3o.SampleContext) {
 
         capsule.radius = 0.2
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
     }
 }
 
@@ -1027,13 +1027,13 @@ class_ring_create :: proc(ctx: ^b3o.SampleContext) {
 
     for i in 0 ..< N {
         capsule: b3.Capsule = {vertices[i], vertices[(i + 1) % N], TUBE_RADIUS}
-        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
     }
 
     // Heavy gem provides the mass asymmetry that drives the inversion
     shape_def.density = 2
     sphere: b3.Sphere = {center = {0, -0.65 * R, 0}, radius = 0.3}
-    _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+    _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
 
     angular_velocity: b3.Vec3 = b3.RotateVector(body_def.rotation, {0, 100, 0})
     b3.Body_SetAngularVelocity(body_id, angular_velocity)

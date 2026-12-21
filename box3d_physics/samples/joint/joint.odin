@@ -124,7 +124,7 @@ distance_joint_create_scene :: proc(ctx: ^b3o.SampleContext, new_count: i32) {
         body_def.angularDamping = 1
         body_def.position = {s.length * (f32(i) + 1), y_offset, 0}
         s.body_ids[i] = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateSphereShape(s.body_ids[i], shape_def, sphere)
+        _ = b3.CreateSphereShape(s.body_ids[i], shape_def, &sphere)
 
         pivot_a: b3.Pos = {s.length * f32(i), y_offset, 0}
         pivot_b: b3.Pos = {s.length * (f32(i) + 1), y_offset, 0}
@@ -444,9 +444,9 @@ top_down_friction_create :: proc(ctx: ^b3o.SampleContext) {
 
             remainder: int = (n * i + j) % 4
             if remainder == 0 {
-                _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+                _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
             } else if remainder == 1 {
-                _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+                _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
             } else {
                 _ = b3.CreateHullShape(body_id, shape_def, &cube.base)
             }

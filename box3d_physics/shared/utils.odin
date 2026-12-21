@@ -53,12 +53,12 @@ RngQuat :: proc(rng: ^Rng) -> b3.Quat {
     sqrt_u1: f32 = math.sqrt(u1)
     cs2: b3.CosSin = b3.ComputeCosSin(u2)
     cs3: b3.CosSin = b3.ComputeCosSin(u3)
-    return {v = {sqrt_1_minus_u1 * cs2.sine, sqrt_1_minus_u1 * cs2.cosine, sqrt_u1 * cs3.sine}, s = sqrt_u1 * cs3.cosine}
+    return quaternion(x = sqrt_1_minus_u1 * cs2.sine, y = sqrt_1_minus_u1 * cs2.cosine, z = sqrt_u1 * cs3.sine, w = sqrt_u1 * cs3.cosine)
 }
 
 RngUnitVector :: proc(rng: ^Rng) -> b3.Vec3 {
     q: b3.Quat = RngQuat(rng)
-    return q.v
+    return q.xyz
 }
 
 // The hash of the sleeping state: Box3D's own hash over the bytes of a value

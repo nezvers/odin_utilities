@@ -1,7 +1,7 @@
 #+build !js
 package box3d
 
-// Layout of every struct of the C API (size, alignment, offset of every field) as the C compiler reports it for the Box3D sources in references/box3d
+// Layout of every struct of the C API (size, alignment, offset of every field) as the C compiler reports it for the Box3D sources in box3d/source
 // (single precision): the bindings must match it byte for byte. Regenerate with the program described in AGENTS.md when the headers change.
 
 import "core:testing"
@@ -14,17 +14,18 @@ AbiLayoutTest :: proc(t: ^testing.T) {
 	testing.expect_value(t, offset_of(CosSin, sine), 4)
 	testing.expect_value(t, size_of(Quat), 16)
 	testing.expect_value(t, align_of(Quat), 4)
-	testing.expect_value(t, offset_of(Quat, v), 0)
-	testing.expect_value(t, offset_of(Quat, s), 12)
 	testing.expect_value(t, size_of(Transform), 28)
 	testing.expect_value(t, align_of(Transform), 4)
 	testing.expect_value(t, offset_of(Transform, p), 0)
 	testing.expect_value(t, offset_of(Transform, q), 12)
 	testing.expect_value(t, size_of(Matrix3), 36)
 	testing.expect_value(t, align_of(Matrix3), 4)
-	testing.expect_value(t, offset_of(Matrix3, cx), 0)
-	testing.expect_value(t, offset_of(Matrix3, cy), 12)
-	testing.expect_value(t, offset_of(Matrix3, cz), 24)
+	// the vector part comes first and the scalar last, columns of the matrix follow each other
+	q: Quat = quaternion(x = 1, y = 2, z = 3, w = 4)
+	testing.expect_value(t, transmute([4]f32)q, [4]f32{1, 2, 3, 4})
+	m: Matrix3
+	m[1] = {4, 5, 6}
+	testing.expect_value(t, transmute([9]f32)m, [9]f32{0, 0, 0, 4, 5, 6, 0, 0, 0})
 	testing.expect_value(t, size_of(AABB), 24)
 	testing.expect_value(t, align_of(AABB), 4)
 	testing.expect_value(t, offset_of(AABB, lowerBound), 0)
@@ -926,7 +927,7 @@ AbiLayoutTest :: proc(t: ^testing.T) {
 	testing.expect_value(t, offset_of(DebugDraw, drawContactNormals), 115)
 	testing.expect_value(t, offset_of(DebugDraw, drawContactForces), 116)
 	testing.expect_value(t, offset_of(DebugDraw, drawIslands), 117)
-	testing.expect_value(t, offset_of(DebugDraw, userContext), 120)
+	testing.expect_value(t, offset_of(DebugDraw, ctx), 120)
 	testing.expect_value(t, size_of(WorldId), 4)
 	testing.expect_value(t, align_of(WorldId), 2)
 	testing.expect_value(t, offset_of(WorldId, index1), 0)

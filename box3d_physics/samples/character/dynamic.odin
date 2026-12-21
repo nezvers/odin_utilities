@@ -349,7 +349,7 @@ dynamic_mover_create :: proc(ctx: ^b3o.SampleContext) {
                 body_def.position = position
                 body_def.gravityScale = 0
                 sphere_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-                _ = b3.CreateSphereShape(sphere_id, sphere_shape_def, sphere)
+                _ = b3.CreateSphereShape(sphere_id, sphere_shape_def, &sphere)
 
                 joint_def.base.bodyIdB = sphere_id
                 joint_def.base.localFrameA.p = b3.Body_GetLocalPoint(ground_id, position)
@@ -468,7 +468,7 @@ dynamic_mover_create :: proc(ctx: ^b3o.SampleContext) {
         ball_shape_def.baseMaterial.rollingResistance = 0.05
         ball_shape_def.baseMaterial.customColor = u32(b3.HexColor.Tomato)
         sphere: b3.Sphere = {b3.Vec3_zero, 1}
-        _ = b3.CreateSphereShape(ball_id, ball_shape_def, sphere)
+        _ = b3.CreateSphereShape(ball_id, ball_shape_def, &sphere)
     }
 
     // Sweeper
@@ -686,7 +686,7 @@ swap_mover_shape :: proc() {
         _ = b3.CreateHullShape(body_id, shape_def, &box.base)
     } else {
         shape_def.density = density
-        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
     }
 }
 
@@ -747,7 +747,7 @@ shoot_ball :: proc(ctx: ^b3o.SampleContext, aim: Aim, lead_time: f32) {
     shape_def.baseMaterial.customColor = u32(b3.HexColor.OrangeRed)
     shape_def.filter = {DM_PROJECTILE_BIT, DM_ALL_BITS & ~DM_MOVER_BIT, 0}
     sphere: b3.Sphere = {b3.Vec3_zero, DM_BALL_RADIUS}
-    _ = b3.CreateSphereShape(ball_id^, shape_def, sphere)
+    _ = b3.CreateSphereShape(ball_id^, shape_def, &sphere)
 
     dm_ball_index = (dm_ball_index + 1) % DM_BALL_CAPACITY
 }
@@ -793,7 +793,7 @@ follow_mover :: proc(ctx: ^b3o.SampleContext, position: b3.Pos) {
         b3o.CameraUpdate(camera)
     }
 
-    translation: b3.Vec3 = b3.SubPos(camera.eye, position)
+    translation: b3.Vec3 = camera.eye - position
     distance: f32 = b3.Length(translation)
     if distance > 0.01 {
         filter: b3.QueryFilter = {DM_STATIC_BIT, DM_STATIC_BIT, 0, "camera"}

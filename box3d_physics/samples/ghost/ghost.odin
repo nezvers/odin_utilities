@@ -114,7 +114,7 @@ get_specific_kinetic :: proc(body_id: b3.BodyId) -> f32 {
     v: b3.Vec3 = b3.Body_GetLinearVelocity(body_id)
     w: b3.Vec3 = b3.InvRotateVector(b3.Body_GetRotation(body_id), b3.Body_GetAngularVelocity(body_id))
     inertia: b3.Matrix3 = b3.Body_GetLocalRotationalInertia(body_id)
-    return 0.5 * b3.Dot(v, v) + 0.5 * b3.Dot(w, b3.MulMV(inertia, w)) / b3.Body_GetMass(body_id)
+    return 0.5 * b3.Dot(v, v) + 0.5 * b3.Dot(w, inertia * w) / b3.Body_GetMass(body_id)
 }
 
 get_specific_energy :: proc(body_id: b3.BodyId, gravity: b3.Vec3) -> f32 {
@@ -268,11 +268,11 @@ create_probe :: proc(ctx: ^b3o.SampleContext, shape: i32, position: b3.Pos, dire
         _ = b3.CreateHullShape(body_id, shape_def, gb.cylinder)
     case .Sphere:
         sphere: b3.Sphere = {b3.Vec3_zero, get_probe_radius(shape)}
-        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
     case .Capsule:
         // Axis across the direction of travel so it rolls
         capsule: b3.Capsule = {{0, 0, -0.4}, {0, 0, 0.4}, get_probe_radius(shape)}
-        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
     }
 
     return body_id

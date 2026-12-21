@@ -495,7 +495,7 @@ UpdateHorse :: proc(wagon: ^Wagon, time_step: f32) {
         heights: [2]f32
         for i in 0 ..< 2 {
             hooves[i], grounded[i] = CastHoof(wagon, feet[i], up)
-            heights[i] = b3.Dot(b3.SubPos(hooves[i], kingbolt), up) if grounded[i] else 0.0
+            heights[i] = b3.Dot(hooves[i] - kingbolt, up) if grounded[i] else 0.0
         }
 
         if grounded[0] == false && grounded[1] == false {
@@ -630,7 +630,7 @@ CreateHorse :: proc(wagon: ^Wagon, horse_mass: f32) {
     shape_def.density = horse_mass / volume
     shape_def.filter.categoryBits = wagon.categoryBits
     shape_def.baseMaterial.friction = wagon.tuning.bumperFriction
-    wagon.horseShapeId = b3.CreateCapsuleShape(wagon.horseId, shape_def, wagon.horseCapsule)
+    wagon.horseShapeId = b3.CreateCapsuleShape(wagon.horseId, shape_def, &wagon.horseCapsule)
 
     anchor_def: b3.BodyDef = b3.DefaultBodyDef()
     anchor_def.position = wagon.horseTransform.p
@@ -952,7 +952,7 @@ CastWheel :: proc(wagon: ^Wagon, wheel: ^WagonWheel, transform: b3.WorldTransfor
     if overlapped == false {
         axle: b3.Vec3 = b3.Cross(forward, up)
         hub: b3.Pos = b3.OffsetPos(origin, ((-cast_context.fraction * reach) * up))
-        to_hub: b3.Vec3 = b3.SubPos(hub, point)
+        to_hub: b3.Vec3 = hub - point
         to_hub = (to_hub - (b3.Dot(to_hub, axle)) * axle)
         distance, in_plane := b3.GetLengthAndNormalize(to_hub)
         lean: f32 = b3.Dot(normal, axle)
@@ -1149,7 +1149,7 @@ UpdateHorseJoints :: proc(wagon: ^Wagon) {
     // The leg frame on the anchor is a float offset to the horse, so it loses precision as the wagon
     // travels. Bring the anchor along. The joint holds the same world frame, so the horse never feels it.
     anchor: b3.Pos = b3.Body_GetPosition(wagon.horseAnchorId)
-    if b3.Length(b3.SubPos(wagon.horseTransform.p, anchor)) > 10.0 {
+    if b3.Length(wagon.horseTransform.p - anchor) > 10.0 {
         b3.Body_SetTransform(wagon.horseAnchorId, wagon.horseTransform.p, b3.Quat_identity)
     }
 
@@ -1294,7 +1294,7 @@ UpdateWagonResults :: proc(wagon: ^Wagon, time_step: f32) {
         // front gear
         horse: b3.WorldTransform = b3.Body_GetTransform(wagon.horseId)
         up: b3.Vec3 = b3.RotateVector(transform.q, b3.Vec3_axisY)
-        stray: b3.Vec3 = b3.SubPos(b3.TransformWorldPoint(horse, wagon.shaftFrameB.p), GetKingbolt(wagon))
+        stray: b3.Vec3 = b3.TransformWorldPoint(horse, wagon.shaftFrameB.p) - GetKingbolt(wagon)
         wagon.horseOffset = b3.Length((stray - (b3.Dot(stray, up)) * up))
         forward: b3.Vec3 = b3.RotateVector(horse.q, b3.Vec3_axisX)
         forward.y = 0

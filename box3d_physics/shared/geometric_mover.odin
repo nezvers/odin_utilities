@@ -232,10 +232,10 @@ GeometricMoverPushBodies :: proc(m: ^GeometricMover) {
         invIB: b3.Matrix3 = b3.Body_GetWorldInverseRotationalInertia(bodyId)
 
         centerB: b3.Pos = b3.Body_GetWorldCenter(bodyId)
-        rB: b3.Vec3 = b3.SubPos(point, centerB)
+        rB: b3.Vec3 = point - centerB
 
         rnB: b3.Vec3 = b3.Cross(rB, normal)
-        kNormal: f32 = invMassA + invMassB + b3.Dot(rnB, b3.MulMV(invIB, rnB))
+        kNormal: f32 = invMassA + invMassB + b3.Dot(rnB, invIB * rnB)
         normalMass: f32 = kNormal > 0 ? 1 / kNormal : 0
 
         vB: b3.Vec3 = b3.Body_GetLinearVelocity(bodyId)

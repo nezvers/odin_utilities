@@ -81,7 +81,7 @@ CreateJointGrid :: proc(worldId: b3.WorldId) {
             bodyDef.position = {fk, -fi, 0}
 
             body: b3.BodyId = b3.CreateBody(worldId, bodyDef)
-            _ = b3.CreateSphereShape(body, shapeDef, sphere)
+            _ = b3.CreateSphereShape(body, shapeDef, &sphere)
 
             if i > 0 {
                 jointDef.base.bodyIdA = joint_grid_bodies[index - 1]
@@ -458,7 +458,7 @@ StepLargeWorld :: proc(worldId: b3.WorldId, stepCount: int) {
     sphere: b3.Sphere = {{0, 0, 0}, 0.5}
 
     body: b3.BodyId = b3.CreateBody(worldId, bodyDef)
-    _ = b3.CreateSphereShape(body, shapeDef, sphere)
+    _ = b3.CreateSphereShape(body, shapeDef, &sphere)
 
     static_floor_spheres_dropped += 1
 }
@@ -716,7 +716,7 @@ benchCreateTrees :: proc(worldId: b3.WorldId, scale: int, useHeightField: bool) 
         b3.Body_ApplyMassFromShapes(bodyId)
         center: b3.Pos = b3.Body_GetWorldCenter(bodyId)
         omega: b3.Vec3 = {0, 0, velocityScale * angularVelocity}
-        v: b3.Vec3 = b3.Cross(omega, b3.SubPos(center, bodyDef.position))
+        v: b3.Vec3 = b3.Cross(omega, center - bodyDef.position)
         b3.Body_SetAngularVelocity(bodyId, omega)
         b3.Body_SetLinearVelocity(bodyId, v)
 
@@ -1161,7 +1161,7 @@ CreateSpinner :: proc(worldId: b3.WorldId) {
         bodyDef.position = {x, y, z}
         bodyId: b3.BodyId = b3.CreateBody(worldId, bodyDef)
 
-        _ = b3.CreateSphereShape(bodyId, shapeDef, sphere)
+        _ = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
 
         z += spacing
 
@@ -1436,7 +1436,7 @@ CreateVillage :: proc(worldId: b3.WorldId) {
         groundId: b3.BodyId = b3.CreateBody(worldId, bodyDef)
 
         shapeDef: b3.ShapeDef = b3.DefaultShapeDef()
-        _ = b3.CreateBakedCompoundShape(groundId, &shapeDef, village_data.compound)
+        _ = b3.CreateBakedCompoundShape(groundId, shapeDef, village_data.compound)
     }
 
     {
@@ -1470,9 +1470,9 @@ CreateVillage :: proc(worldId: b3.WorldId) {
 
                 switch index % 3 {
                 case 0:
-                    _ = b3.CreateSphereShape(bodyId, shapeDef, sphere)
+                    _ = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
                 case 1:
-                    _ = b3.CreateCapsuleShape(bodyId, shapeDef, capsule)
+                    _ = b3.CreateCapsuleShape(bodyId, shapeDef, &capsule)
                 case:
                     _ = b3.CreateHullShape(bodyId, shapeDef, &box.base)
                 }
@@ -1669,10 +1669,10 @@ CreateBuoyancy :: proc(worldId: b3.WorldId) {
                 shapeId: b3.ShapeId
                 if type == 0 {
                     sphere: b3.Sphere = {{0, 0, 0}, scale}
-                    shapeId = b3.CreateSphereShape(bodyId, shapeDef, sphere)
+                    shapeId = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
                 } else if type == 1 {
                     capsule: b3.Capsule = {{-scale, 0, 0}, {scale, 0, 0}, 0.5 * scale}
-                    shapeId = b3.CreateCapsuleShape(bodyId, shapeDef, capsule)
+                    shapeId = b3.CreateCapsuleShape(bodyId, shapeDef, &capsule)
                 } else if type == 2 {
                     box: b3.BoxHull = b3.MakeBoxHull(1.5 * scale, 0.5 * scale, scale)
                     shapeId = b3.CreateHullShape(bodyId, shapeDef, &box.base)

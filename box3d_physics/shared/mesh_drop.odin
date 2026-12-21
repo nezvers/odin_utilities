@@ -250,11 +250,11 @@ CreateMeshDropBodies :: proc(worldId: b3.WorldId, settings: MeshDropSettings, se
             case .box:
                 _ = b3.CreateHullShape(bodyId, shapeDef, &box.base)
             case .capsule:
-                _ = b3.CreateCapsuleShape(bodyId, shapeDef, capsule)
+                _ = b3.CreateCapsuleShape(bodyId, shapeDef, &capsule)
             case .cylinder:
                 _ = b3.CreateHullShape(bodyId, shapeDef, cylinder)
             case:
-                _ = b3.CreateSphereShape(bodyId, shapeDef, sphere)
+                _ = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
             }
 
             bodies[index] = bodyId

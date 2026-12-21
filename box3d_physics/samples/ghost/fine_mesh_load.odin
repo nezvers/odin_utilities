@@ -177,7 +177,7 @@ launch_large :: proc(ctx: ^b3o.SampleContext) {
     body_def.name = "long capsule"
     capsule_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
     capsule: b3.Capsule = {{0, 0, -2.5}, {0, 0, 2.5}, 0.5}
-    _ = b3.CreateCapsuleShape(capsule_id, shape_def, capsule)
+    _ = b3.CreateCapsuleShape(capsule_id, shape_def, &capsule)
     body_ids[body_count] = capsule_id
     body_count += 1
 

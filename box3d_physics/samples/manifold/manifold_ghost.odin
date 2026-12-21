@@ -473,7 +473,7 @@ ghost_render :: proc(ctx: ^b3o.SampleContext) {
             manifold: ^b3.LocalManifold = &ghost.triangle_manifolds[i].manifold
             if manifold.pointCount == 0 { continue }
 
-            normal: b3.Vec3 = b3.MulMV(rotation, manifold.normal)
+            normal: b3.Vec3 = rotation * manifold.normal
             for j in 0 ..< int(manifold.pointCount) {
                 point: b3.Vec3 = b3.TransformWorldPoint(ghost.transform, manifold.points[j].point)
                 b3o.DrawArrow(point, point + 0.5 * length * normal, b3o.MakeColor(.Orange))
