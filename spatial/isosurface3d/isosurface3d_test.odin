@@ -669,3 +669,47 @@ IsoSurfaceTetraTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, nets_farthest < 4 * math.sqrt(f32(3)) - 0.5, "surface nets round the corners in")
 }
+
+// The indexed tetrahedra mesh is the loose mesh with shared vertices: the same triangles in the same order, a vertex for every grid edge crossing, unit normals out of the ball,
+// the material of the inside sample.
+@(test)
+IsoSurfaceTetraMeshTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{20, 20, 20}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    layers: [SIZE.x * SIZE.y * SIZE.z]u8
+    center: Vec3 = {9.6, 10.2, 9.9}
+    sphereField(field[:], SIZE, center, 6.5)
+    for z in 0 ..< SIZE.z { for y in 0 ..< SIZE.y { for x in 0 ..< SIZE.x { layers[sampleIndex(SIZE, x, y, z)] = 1 if y < 10 else 2 } } }
+    edges: Edges = {{2, 3, 2}, {17, 18, 19}}
+    loose: []Triangle = make([]Triangle, IsoSurfaceTetraTrianglesMax(edges))
+    defer delete(loose)
+    count, ok := IsoSurfaceTetra(field[:], SIZE, 0, edges, loose)
+    testing.expect(t, ok && count > 200)
+    vertices: []Vertex = make([]Vertex, IsoSurfaceTetraVerticesMax(edges))
+    defer delete(vertices)
+    indices: []u32 = make([]u32, IsoSurfaceTetraTrianglesMax(edges) * 3)
+    defer delete(indices)
+    table: []i32 = make([]i32, IsoSurfaceTetraTable(edges))
+    defer delete(table)
+    vertex_count, index_count, mesh_ok := IsoSurfaceTetraMesh(field[:], SIZE, 0, edges, vertices, indices, table, layers[:])
+    testing.expect(t, mesh_ok)
+    testing.expect_value(t, index_count, count * 3)
+    testing.expect(t, vertex_count * 4 < index_count, "vertices are shared: a crossing serves several triangles")
+    same: bool = true
+    for i in 0 ..< count {
+        got: Triangle = {vertices[indices[i * 3]].position, vertices[indices[i * 3 + 1]].position, vertices[indices[i * 3 + 2]].position}
+        if got != loose[i] { same = false }
+    }
+    testing.expect(t, same, "the same triangles in the same order")
+    good: bool = true
+    for v in vertices[:vertex_count] {
+        toward: Vec3 = v.position - center
+        if abs(linalg_length(v.normal) - 1) > 0.001 || dot(v.normal, toward) / linalg_length(toward) < 0.95 { good = false }
+        if v.material != (1 if v.position.y < 10 else 2) && abs(v.position.y - 10) > 1 { good = false }
+    }
+    testing.expect(t, good, "unit normals out of the ball, materials of the layers")
+    _, _, small := IsoSurfaceTetraMesh(field[:], SIZE, 0, edges, vertices[:5], indices, table)
+    testing.expect(t, !small)
+    _, _, tiny := IsoSurfaceTetraMesh(field[:], SIZE, 0, edges, vertices, indices[:5], table)
+    testing.expect(t, !tiny)
+}
