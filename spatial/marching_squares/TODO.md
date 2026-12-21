@@ -8,7 +8,8 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [ ] (medium) A `box2d_physics` glue: static chain bodies per chunk, replaced when the chunk is rebuilt
 - [x] Ray cast and circle sweep (`marching_squares_cast.odin`)
 - [x] More edit shapes: box, polygon, level, smooth; a field from a tile mask; materials; levels by drawing order; a scrolling window; `glue_box2d`
-- [ ] (medium) A `MarchingSquaresSweepBox` (a character with a box, not a circle) and a ray cast that reports which chunk it ended in
+- [x] `MarchingSquaresSweepBox` and `MarchingSquaresSlideBox` (box character), box character in the terrain demo
+- [ ] (medium) A ray cast that reports which chunk it ended in
 - [ ] (medium) Sub-cell accuracy of the point queries: `Solid` uses the bilinear value, the outline is straight between edge crossings; make them agree exactly where it matters (a character standing on the surface)
 - [x] A world store for `Scroll`: `chunk_store` + `MarchingSquaresWorldScroll` (generate and evict hooks, edited flag so only edited chunks are handed over)
 - [ ] (medium) A file backed generate/evict pair as glue (a file per chunk), see `chunk_store/TODO.md`
