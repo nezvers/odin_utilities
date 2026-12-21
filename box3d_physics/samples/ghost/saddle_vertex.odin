@@ -1,7 +1,7 @@
 package box3d_sample_ghost
 
 import "core:math"
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 // A single fan whose spokes alternate between ridges and gullies. Each gully is a concave edge, so the mesh flags the hub concave, yet every spoke

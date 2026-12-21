@@ -1,7 +1,7 @@
 // Port of the SBoxMover, CapsuleMeshBug and SBoxGhostCollisions samples of box3d/samples/sample_issues.cpp
 package box3d_sample_issues
 
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 import shared "../../shared"
 
@@ -44,7 +44,7 @@ sbox_mover_create :: proc(ctx: ^b3o.SampleContext) {
         body_def: b3.BodyDef = b3.DefaultBodyDef()
         body_def.type = .dynamicBody
         body_def.position = {0, 3.5, 0}
-        body_def.motionLocks = {angularX = true, angularY = true, angularZ = true}
+        body_def.fixedRotation = true
         body_def.enableContactRecycling = false
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
@@ -109,7 +109,7 @@ capsule_mesh_create :: proc(ctx: ^b3o.SampleContext) {
         body_def: b3.BodyDef = b3.DefaultBodyDef()
         body_def.type = .dynamicBody
         body_def.position = {0, 4, 10}
-        body_def.motionLocks = {angularX = true, angularY = true, angularZ = true}
+        body_def.fixedRotation = true
         body_def.enableSleep = false
         body_def.enableContactRecycling = false
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
@@ -119,7 +119,7 @@ capsule_mesh_create :: proc(ctx: ^b3o.SampleContext) {
         shape_def.baseMaterial.customColor = u32(b3.HexColor.Magenta)
 
         capsule: b3.Capsule = {{0, -0.5, 0}, {0, 0.5, 0}, 0.3}
-        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
     }
 }
 
@@ -205,14 +205,14 @@ ghost_create :: proc(ctx: ^b3o.SampleContext) {
         body_def: b3.BodyDef = b3.DefaultBodyDef()
         body_def.type = .dynamicBody
         body_def.position = {-GHOST_WALK_RANGE_X, GHOST_BODY_HALF_HEIGHT + 0.1, 0}
-        body_def.motionLocks = {angularX = true, angularY = true, angularZ = true}
+        body_def.fixedRotation = true
         body_def.enableSleep = false
 
         // With current ghost mitigation enableContactRecycling = false seems unnecessary
 
         body_def.gravityScale = 2.03 // s&box gravity: 800 inch/s^2
         body_def.name = "character"
-        // not ported: BodyDef.safetyFactor is not in this Box3D version
+        body_def.safetyFactor = 0.05
         ghost_character = b3.CreateBody(ctx.world, body_def)
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()

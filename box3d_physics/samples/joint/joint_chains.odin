@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_joint.cpp (ball and chain, door, bridge, fold out, locked joints, motion lock joint)
 package box3d_sample_joint
 
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 // ------------------------------------------------------------------------------------------------
@@ -35,7 +35,7 @@ ball_and_chain_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {(1 + 2 * f32(i)) * link_extent, 0, 0}
         child_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
-        _ = b3.CreateCapsuleShape(child_id, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(child_id, shape_def, capsule)
 
         joint_def.base.bodyIdA = parent
         joint_def.base.bodyIdB = child_id
@@ -52,7 +52,7 @@ ball_and_chain_create :: proc(ctx: ^b3o.SampleContext) {
 
     child_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
-    _ = b3.CreateSphereShape(child_id, shape_def, &sphere)
+    _ = b3.CreateSphereShape(child_id, shape_def, sphere)
     joint_def.base.bodyIdA = parent
     joint_def.base.bodyIdB = child_id
     joint_def.base.localFrameB = {{-sphere_radius, 0, 0}, b3.Quat_identity}
@@ -705,7 +705,7 @@ motion_lock_joint_create :: proc(ctx: ^b3o.SampleContext) {
     s: ^MotionLockJointSample = &motion_lock_sample
     s^ = {}
 
-    _ = b3o.AddGroundBox(ctx, 20)
+    ground_id: b3.BodyId = b3o.AddGroundBox(ctx, 20)
 
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     box: b3.BoxHull = b3.MakeBoxHull(1, 0.5, 0.25)
@@ -733,12 +733,16 @@ motion_lock_joint_create :: proc(ctx: ^b3o.SampleContext) {
         s.body_ids[i] = b3.CreateBody(ctx.world, body_def)
         _ = b3.CreateHullShape(s.body_ids[i], shape_def, &box.base)
 
-        // vendor: no motion lock joint, the body motion locks do the same against the world
-        flags: b3o.MotionLockFlags = {linear_x = presets[i].x, linear_y = presets[i].y, linear_z = presets[i].z}
-        if presets[i].rotation {
-            flags.rotation = .SPIN_Z
-        }
-        s.joint_ids[i] = b3o.LockMotion(ctx, s.body_ids[i], flags)
+        joint_def: b3.MotionLockJointDef = b3.DefaultMotionLockJointDef()
+        joint_def.base.bodyIdA = ground_id
+        joint_def.base.bodyIdB = s.body_ids[i]
+        joint_def.base.localFrameA.p = b3.Body_GetLocalPoint(ground_id, position)
+        joint_def.base.collideConnected = true
+        joint_def.lockLinearX = presets[i].x
+        joint_def.lockLinearY = presets[i].y
+        joint_def.lockLinearZ = presets[i].z
+        joint_def.lockAngularXY = presets[i].rotation
+        s.joint_ids[i] = b3.CreateMotionLockJoint(ctx.world, joint_def)
     }
 
     {
@@ -750,21 +754,28 @@ motion_lock_joint_create :: proc(ctx: ^b3o.SampleContext) {
         _ = b3.CreateHullShape(platform_id, shape_def, &platform.base)
 
         mass_data: b3.MassData = b3.Body_GetMassData(platform_id)
-        mass_data.inertia = mass_data.inertia * matrix[3, 3]f32{1 / mass_data.mass, 0, 0, 0, 1 / mass_data.mass, 0, 0, 0, 1 / mass_data.mass}
+        mass_data.inertia = b3.MulSM(1 / mass_data.mass, mass_data.inertia)
         mass_data.mass = 1
         b3.Body_SetMassData(platform_id, mass_data)
 
-        // vendor: body motion locks instead of a motion lock joint (the platform is locked in all linear axes and spins only about z)
-        _ = b3o.LockMotion(ctx, platform_id, {linear_x = true, linear_y = true, linear_z = true, rotation = .SPIN_Z})
+        joint_def: b3.MotionLockJointDef = b3.DefaultMotionLockJointDef()
+        joint_def.base.bodyIdA = ground_id
+        joint_def.base.bodyIdB = platform_id
+        joint_def.base.localFrameA.p = b3.Body_GetLocalPoint(ground_id, position)
+        joint_def.lockLinearX = true
+        joint_def.lockLinearY = true
+        joint_def.lockLinearZ = true
+        joint_def.lockAngularXY = true
+        _ = b3.CreateMotionLockJoint(ctx.world, joint_def)
 
         body_def.name = nil
         body_def.position = {0, 9, 6}
         s.sphere_id = b3.CreateBody(ctx.world, body_def)
         sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-        _ = b3.CreateSphereShape(s.sphere_id, shape_def, &sphere)
+        _ = b3.CreateSphereShape(s.sphere_id, shape_def, sphere)
 
         mass_data = b3.Body_GetMassData(s.sphere_id)
-        mass_data.inertia = mass_data.inertia * matrix[3, 3]f32{10 / mass_data.mass, 0, 0, 0, 10 / mass_data.mass, 0, 0, 0, 10 / mass_data.mass}
+        mass_data.inertia = b3.MulSM(10 / mass_data.mass, mass_data.inertia)
         mass_data.mass = 10
         b3.Body_SetMassData(s.sphere_id, mass_data)
     }

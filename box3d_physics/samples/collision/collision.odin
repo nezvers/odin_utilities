@@ -3,7 +3,7 @@
 package box3d_sample_collision
 
 import "core:math"
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 @(init)
@@ -21,6 +21,7 @@ register_collision :: proc "contextless" () {
     b3o.RegisterSample({category = "Collision", name = "Shape Distance", custom_mouse = true, create = shape_distance_create, render = shape_distance_render, controls = shape_distance_controls, mouse_down = shape_distance_mouse_down, mouse_up = shape_distance_mouse_up, mouse_move = shape_distance_mouse_move})
     b3o.RegisterSample({category = "Collision", name = "Time of Impact", create = time_of_impact_create, render = time_of_impact_render, controls = time_of_impact_controls})
     b3o.RegisterSample({category = "Collision", name = "Capsule Cast Ray", create = capsule_cast_ray_create, render = capsule_cast_ray_render})
+    b3o.RegisterSample({category = "Collision", name = "Hull 2D", create = hull_2d_create, render = hull_2d_render, controls = hull_2d_controls})
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -193,13 +194,13 @@ ray_curtain_create :: proc(ctx: ^b3o.SampleContext) {
     body_def.angularVelocity = {0.8, 0.4, 0.8}
     sphere_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
     sphere: b3.Sphere = {b3.Vec3_zero, 0.9}
-    _ = b3.CreateSphereShape(sphere_body, shape_def, &sphere)
+    _ = b3.CreateSphereShape(sphere_body, shape_def, sphere)
 
     body_def.position = {-2, 3, 0}
     body_def.angularVelocity = {0.8, 0.4, 0.8}
     capsule_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
     capsule: b3.Capsule = {{-0.5, 0, 0}, {0.5, 0, 0}, 0.8}
-    _ = b3.CreateCapsuleShape(capsule_body, shape_def, &capsule)
+    _ = b3.CreateCapsuleShape(capsule_body, shape_def, capsule)
 
     body_def.position = {2, 3, 0}
     body_def.angularVelocity = {0.8, 0.4, 0.8}
@@ -229,7 +230,7 @@ ray_curtain_render :: proc(ctx: ^b3o.SampleContext) {
     for x <= 8 {
         ray_origin: b3.Pos = {x, 8, rc_state.offset}
         ray_end: b3.Pos = {x, 0, rc_state.offset}
-        ray_translation: b3.Vec3 = b3o.PosToVec3(ray_end) - b3o.PosToVec3(ray_origin)
+        ray_translation: b3.Vec3 = b3.SubPos(ray_end, ray_origin)
 
         result: b3.RayResult = b3.World_CastRayClosest(ctx.world, ray_origin, ray_translation, b3.DefaultQueryFilter())
         if result.hit {
@@ -367,10 +368,10 @@ cast_world_create_shapes :: proc(ctx: ^b3o.SampleContext, shape_type: b3.ShapeTy
         #partial switch shape_type {
         case .sphereShape:
             shape_def.baseMaterial.userMaterialId = 11
-            _ = b3.CreateSphereShape(body_id, shape_def, &cw.sphere)
+            _ = b3.CreateSphereShape(body_id, shape_def, cw.sphere)
         case .capsuleShape:
             shape_def.baseMaterial.userMaterialId = 22
-            _ = b3.CreateCapsuleShape(body_id, shape_def, &cw.capsule)
+            _ = b3.CreateCapsuleShape(body_id, shape_def, cw.capsule)
         case .hullShape:
             shape_def.baseMaterial.userMaterialId = 33
             _ = b3.CreateHullShape(body_id, shape_def, &cw.box.base)
@@ -506,13 +507,13 @@ cast_world_render :: proc(ctx: ^b3o.SampleContext) {
                 b3o.DrawLine(point, head, b3o.MakeColor(colors[i]))
             case CAST_TYPE_SPHERE:
                 b3o.DrawLine(point, head, b3o.MakeColor(color1))
-                b3o.DrawSolidSphere(b3o.Tf(transform), sphere, b3o.MakeColorAlpha(colors[i], 0.5))
+                b3o.DrawSolidSphere(transform, sphere, b3o.MakeColorAlpha(colors[i], 0.5))
             case CAST_TYPE_CAPSULE:
                 b3o.DrawLine(point, head, b3o.MakeColor(color1))
-                b3o.DrawSolidCapsule(b3o.Tf(transform), capsule, b3o.MakeColor(colors[i]))
+                b3o.DrawSolidCapsule(transform, capsule, b3o.MakeColor(colors[i]))
             case CAST_TYPE_BOX:
                 b3o.DrawLine(point, head, b3o.MakeColor(color1))
-                b3o.DrawHull(b3o.Tf(transform), &box.base, b3o.MakeColor(colors[i]))
+                b3o.DrawHull(transform, &box.base, b3o.MakeColor(colors[i]))
             }
         }
     } else {
@@ -522,11 +523,11 @@ cast_world_render :: proc(ctx: ^b3o.SampleContext) {
 
         switch cw.cast_type {
         case CAST_TYPE_SPHERE:
-            b3o.DrawSolidSphere(b3o.Tf(transform), sphere, b3o.MakeColor(gray))
+            b3o.DrawSolidSphere(transform, sphere, b3o.MakeColor(gray))
         case CAST_TYPE_CAPSULE:
-            b3o.DrawSolidCapsule(b3o.Tf(transform), capsule, b3o.MakeColor(gray))
+            b3o.DrawSolidCapsule(transform, capsule, b3o.MakeColor(gray))
         case CAST_TYPE_BOX:
-            b3o.DrawHull(b3o.Tf(transform), &box.base, b3o.MakeColor(gray))
+            b3o.DrawHull(transform, &box.base, b3o.MakeColor(gray))
         }
     }
 
@@ -561,7 +562,7 @@ cast_world_render :: proc(ctx: ^b3o.SampleContext) {
     }
 
     b3o.DrawGroundGrid(10)
-    b3o.DrawAxes(b3.Transform_identity, 1)
+    b3o.DrawAxes(b3.WorldTransform_identity, 1)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -617,7 +618,7 @@ mesh_scale_controls :: proc(ctx: ^b3o.SampleContext) {
         b3.Shape_SetMesh(ms.mesh_shape_id, ms.mesh, ms.scale)
     }
 
-    delta: b3.Vec3 = b3o.PosToVec3(ms.start)
+    delta: b3.Vec3 = b3.SubPos(ms.start, b3.Pos_zero)
     b3o.UiSlider(ctx.ui, "Start Y", &delta.y, -2, 2)
     b3o.UiSlider(ctx.ui, "Start Z", &delta.z, -2, 2)
     ms.start = b3.OffsetPos(b3.Pos_zero, delta)
@@ -642,14 +643,14 @@ mesh_scale_render :: proc(ctx: ^b3o.SampleContext) {
 
         if cc.count > 0 {
             transform: b3.WorldTransform = translation_transform(cc.fractions[0] * ray_translation)
-            b3o.DrawSolidSphere(b3o.Tf(transform), sphere, b3o.MakeColor(.Yellow))
+            b3o.DrawSolidSphere(transform, sphere, b3o.MakeColor(.Yellow))
 
             point: b3.Pos = cc.points[0]
             b3o.DrawLine(point, b3.OffsetPos(point, 0.5 * cc.normals[0]), b3o.MakeColor(.Green))
             b3o.DrawPoint(point, 5, b3o.MakeColor(.Yellow))
         } else {
             transform: b3.WorldTransform = translation_transform(ray_translation)
-            b3o.DrawSolidSphere(b3o.Tf(transform), sphere, b3o.MakeColor(.Gray))
+            b3o.DrawSolidSphere(transform, sphere, b3o.MakeColor(.Gray))
         }
     } else {
         result: b3.RayResult = b3.World_CastRayClosest(ctx.world, ray_origin, ray_translation, b3.DefaultQueryFilter())
@@ -695,13 +696,13 @@ shape_cast_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.rotation = b3.MakeQuatFromAxisAngle(b3.Vec3_axisX, 0.5 * b3.PI)
         sphere_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         sphere: b3.Sphere = {b3.Vec3_zero, 0.9}
-        _ = b3.CreateSphereShape(sphere_body, shape_def, &sphere)
+        _ = b3.CreateSphereShape(sphere_body, shape_def, sphere)
 
         body_def.position = {-2, 3 + 2 * fi, 0}
         body_def.rotation = b3.MakeQuatFromAxisAngle(b3.Vec3_axisZ, 0.25 * b3.PI)
         capsule_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         capsule: b3.Capsule = {{-0.5, 0, 0}, {0.5, 0, 0}, 0.7}
-        _ = b3.CreateCapsuleShape(capsule_body, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(capsule_body, shape_def, capsule)
 
         body_def.position = {2, 3 + 2 * fi, 0}
         body_def.rotation = b3.MakeQuatFromAxisAngle(b3.Vec3_axisZ, 0.25 * b3.PI)
@@ -750,14 +751,14 @@ shape_cast_spheres :: proc(ctx: ^b3o.SampleContext) {
 
         cc: CastContext = shape_cast_run(ctx, proxy, translation)
 
-        b3o.DrawSolidSphere(b3.Transform_identity, sphere, b3o.MakeColor(.Green))
+        b3o.DrawSolidSphere(b3.WorldTransform_identity, sphere, b3o.MakeColor(.Green))
 
         if cc.count > 0 {
             // final position with overlap resolution
-            b3o.DrawSolidSphere(b3o.Tf(translation_transform(cc.fractions[0] * translation)), sphere, b3o.MakeColor(.Red))
+            b3o.DrawSolidSphere(translation_transform(cc.fractions[0] * translation), sphere, b3o.MakeColor(.Red))
             shape_cast_hit_marks(&cc)
         } else {
-            b3o.DrawSolidSphere(b3o.Tf(translation_transform(translation)), sphere, b3o.MakeColor(.Gray))
+            b3o.DrawSolidSphere(translation_transform(translation), sphere, b3o.MakeColor(.Gray))
         }
     }
 }
@@ -775,13 +776,13 @@ shape_cast_capsules :: proc(ctx: ^b3o.SampleContext) {
 
         cc: CastContext = shape_cast_run(ctx, proxy, translation)
 
-        b3o.DrawSolidCapsule(b3.Transform_identity, capsule, b3o.MakeColor(.Green))
+        b3o.DrawSolidCapsule(b3.WorldTransform_identity, capsule, b3o.MakeColor(.Green))
 
         if cc.count > 0 {
-            b3o.DrawSolidCapsule(b3o.Tf(translation_transform(cc.fractions[0] * translation)), capsule, b3o.MakeColor(.Red))
+            b3o.DrawSolidCapsule(translation_transform(cc.fractions[0] * translation), capsule, b3o.MakeColor(.Red))
             shape_cast_hit_marks(&cc)
         } else {
-            b3o.DrawSolidCapsule(b3o.Tf(translation_transform(translation)), capsule, b3o.MakeColor(.Gray))
+            b3o.DrawSolidCapsule(translation_transform(translation), capsule, b3o.MakeColor(.Gray))
         }
     }
 }
@@ -805,14 +806,14 @@ shape_cast_hulls :: proc(ctx: ^b3o.SampleContext) {
 
         cc: CastContext = shape_cast_run(ctx, proxy, translation)
 
-        b3o.DrawHull(b3.Transform_identity, &box.base, b3o.MakeColor(.Green))
+        b3o.DrawHull(b3.WorldTransform_identity, &box.base, b3o.MakeColor(.Green))
 
         if cc.count > 0 {
             // final position with overlap resolution
-            b3o.DrawHull(b3o.Tf(translation_transform(cc.fractions[0] * translation)), &box.base, b3o.MakeColor(.Red))
+            b3o.DrawHull(translation_transform(cc.fractions[0] * translation), &box.base, b3o.MakeColor(.Red))
             shape_cast_hit_marks(&cc)
         } else {
-            b3o.DrawHull(b3o.Tf(translation_transform(translation)), &box.base, b3o.MakeColor(.Gray))
+            b3o.DrawHull(translation_transform(translation), &box.base, b3o.MakeColor(.Gray))
         }
     }
 }
@@ -856,7 +857,7 @@ shape_cast_render :: proc(ctx: ^b3o.SampleContext) {
     b3o.DrawTextLine(ctx, "Shift + LMB and drag to shift start position")
 
     b3o.DrawGroundGrid(10)
-    b3o.DrawAxes(b3.Transform_identity, 1)
+    b3o.DrawAxes(b3.WorldTransform_identity, 1)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -900,14 +901,14 @@ overlap_world_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.rotation = b3.MakeQuatFromAxisAngle(b3.Vec3_axisX, 0.5 * b3.PI)
         sphere_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         sphere: b3.Sphere = {b3.Vec3_zero, 0.8}
-        _ = b3.CreateSphereShape(sphere_body, shape_def, &sphere)
+        _ = b3.CreateSphereShape(sphere_body, shape_def, sphere)
 
         body_def.type = type
         body_def.position = {-3, 3 + 2 * fi, 0}
         body_def.rotation = b3.MakeQuatFromAxisAngle(b3.Vec3_axisZ, 0.25 * b3.PI)
         capsule_body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         capsule: b3.Capsule = {{-0.5, 0, 0}, {0.5, 0, 0}, 0.5}
-        _ = b3.CreateCapsuleShape(capsule_body, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(capsule_body, shape_def, capsule)
 
         body_def.type = type
         body_def.position = {0, 3 + 2 * fi, 0}
@@ -958,7 +959,7 @@ overlap_world_spheres :: proc(ctx: ^b3o.SampleContext) {
         sphere: b3.Sphere = {{-6 + 3 * f32(i), 3, -5 + ow.cast_offset}, 0.3}
         proxy: b3.ShapeProxy = {&sphere.center, 1, sphere.radius}
         color: b3.HexColor = overlap_proxy(ctx, proxy)
-        b3o.DrawSolidSphere(b3.Transform_identity, sphere, b3o.MakeColor(color))
+        b3o.DrawSolidSphere(b3.WorldTransform_identity, sphere, b3o.MakeColor(color))
     }
 }
 
@@ -971,7 +972,7 @@ overlap_world_capsules :: proc(ctx: ^b3o.SampleContext) {
         capsule.center2 += offset
         proxy: b3.ShapeProxy = {&capsule.center1, 2, capsule.radius}
         color: b3.HexColor = overlap_proxy(ctx, proxy)
-        b3o.DrawSolidCapsule(b3.Transform_identity, capsule, b3o.MakeColor(color))
+        b3o.DrawSolidCapsule(b3.WorldTransform_identity, capsule, b3o.MakeColor(color))
     }
 }
 
@@ -982,7 +983,7 @@ overlap_world_hulls :: proc(ctx: ^b3o.SampleContext) {
         box: b3.BoxHull = b3.MakeTransformedBoxHull(0.3, 0.3, 0.3, transform)
         proxy: b3.ShapeProxy = {&box.boxPoints[0], box.base.vertexCount, 0}
         color: b3.HexColor = overlap_proxy(ctx, proxy)
-        b3o.DrawHull(b3.Transform_identity, &box.base, b3o.MakeColor(color))
+        b3o.DrawHull(b3.WorldTransform_identity, &box.base, b3o.MakeColor(color))
     }
 }
 
@@ -1079,7 +1080,7 @@ long_ray_cast_create :: proc(ctx: ^b3o.SampleContext) {
     {
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         sphere: b3.Sphere = {b3.Vec3_zero, 1}
-        _ = b3.CreateSphereShape(body, shape_def, &sphere)
+        _ = b3.CreateSphereShape(body, shape_def, sphere)
     }
 
     // Capsule along the x-axis
@@ -1087,7 +1088,7 @@ long_ray_cast_create :: proc(ctx: ^b3o.SampleContext) {
     {
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         capsule: b3.Capsule = {{-1, 0, 0}, {1, 0, 0}, 0.7}
-        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
     }
 
     // Hull
@@ -1283,7 +1284,7 @@ initial_overlap_controls :: proc(ctx: ^b3o.SampleContext) {
 }
 
 initial_overlap_render :: proc(ctx: ^b3o.SampleContext) {
-    b3o.DrawAxes(b3.Transform_identity, 1)
+    b3o.DrawAxes(b3.WorldTransform_identity, 1)
 
     offset: b3.Vec3 = {-2.1, -0.8, 0.95}
 
@@ -1297,13 +1298,13 @@ initial_overlap_render :: proc(ctx: ^b3o.SampleContext) {
 
     proxy: b3.ShapeProxy = {&capsule.center1, 2, capsule.radius}
 
-    b3o.DrawSolidCapsule(b3.Transform_identity, capsule, b3o.MakeColor(.Green))
+    b3o.DrawSolidCapsule(b3.WorldTransform_identity, capsule, b3o.MakeColor(.Green))
 
     _ = b3.World_CastShape(ctx.world, b3.Pos_zero, proxy, translation, b3.DefaultQueryFilter(), RayCastClosestCallback, &cc)
 
     fraction: f32 = cc.fractions[0] if cc.count > 0 else 1
     shape_end: b3.WorldTransform = translation_transform(fraction * translation)
-    b3o.DrawSolidCapsule(b3o.Tf(shape_end), capsule, b3o.MakeColor(.Red if cc.count > 0 else .Green))
+    b3o.DrawSolidCapsule(shape_end, capsule, b3o.MakeColor(.Red if cc.count > 0 else .Green))
 
     if cc.count > 0 {
         p: b3.Pos = cc.points[0]

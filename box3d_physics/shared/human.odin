@@ -2,7 +2,7 @@
 package box3d_shared
 
 import "core:sync"
-import b3 "vendor:box3d"
+import b3 "../box3d"
 import b3o ".."
 import "core:testing"
 
@@ -79,120 +79,120 @@ BoneDef :: struct {
 BONE_DEFS := [BONE_COUNT]BoneDef {
     BoneId.pelvis = {
         name = "pelvis", parent = .pelvis,
-        ref = b3.Transform{{0.000000, 0.996219, -0.023868}, quaternion(x = 1.000000, y = 0.000000, z = 0.000000, w = 0.000000)},
+        ref = b3.Transform{{0.000000, 0.996219, -0.023868}, {{1.000000, 0.000000, 0.000000}, 0.000000}},
         negGroup = false, color = .Pant, friction = 0.6, rolling = 0.1,
         capsule = {{0.040000, 0.000001, 0.000000}, {-0.040000, -0.000001, 0.000000}, 0.150000},
     },
     BoneId.spine_01 = {
         name = "spine_01", parent = .pelvis,
-        ref = b3.Transform{{0.000000, 1.017288, -0.024882}, quaternion(x = 1.000000, y = 0.000000, z = 0.000000, w = 0.000000)},
+        ref = b3.Transform{{0.000000, 1.017288, -0.024882}, {{1.000000, 0.000000, 0.000000}, 0.000000}},
         negGroup = true, color = .Shirt, friction = 0.5, rolling = 0.1,
         capsule = {{0.029876, -0.146581, 0.006260}, {-0.029876, -0.146574, 0.006260}, 0.145663},
         jointType = .sphericalJoint,
-        frameA = b3.Transform{{0.000000, -0.021069, 0.001014}, quaternion(x = -0.642737, y = 0.000000, z = 0.000000, w = -0.766087)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = -0.707107, y = 0.000000, z = 0.000000, w = -0.707107)},
+        frameA = b3.Transform{{0.000000, -0.021069, 0.001014}, {{-0.642737, 0.000000, 0.000000}, -0.766087}},
+        frameB = b3.Transform{{0, 0, 0}, {{-0.707107, 0.000000, 0.000000}, -0.707107}},
         swing = 35, twistDeg = 17.5, jointFric = 1,
     },
     BoneId.spine_03 = {
         name = "spine_03", parent = .spine_01,
-        ref = b3.Transform{{0.000000, 1.267766, -0.022320}, quaternion(x = 1.000000, y = 0.000000, z = 0.000000, w = 0.000000)},
+        ref = b3.Transform{{0.000000, 1.267766, -0.022320}, {{1.000000, 0.000000, 0.000000}, 0.000000}},
         negGroup = false, color = .Shirt, friction = 0.5, rolling = 0.1,
         capsule = {{0.063996, -0.117434, -0.040199}, {-0.063996, -0.117432, -0.040199}, 0.165004},
         jointType = .sphericalJoint,
-        frameA = b3.Transform{{0.000000, -0.250478, -0.002562}, quaternion(x = -0.642766, y = 0.000000, z = 0.000000, w = -0.766063)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = -0.707107, y = 0.000000, z = 0.000000, w = -0.707107)},
+        frameA = b3.Transform{{0.000000, -0.250478, -0.002562}, {{-0.642766, 0.000000, 0.000000}, -0.766063}},
+        frameB = b3.Transform{{0, 0, 0}, {{-0.707107, 0.000000, 0.000000}, -0.707107}},
         swing = 35, twistDeg = 17.5, jointFric = 1,
     },
     BoneId.neck = {
         name = "neck_01", parent = .spine_03,
-        ref = b3.Transform{{0.000000, 1.498783, 0.024462}, quaternion(x = 0.987879, y = 0.000000, z = 0.000000, w = 0.155228)},
+        ref = b3.Transform{{0.000000, 1.498783, 0.024462}, {{0.987879, 0.000000, 0.000000}, 0.155228}},
         negGroup = false, color = .Skin, friction = 0.2, rolling = 0.05,
         capsule = {{0.000000, -0.212340, 0.000000}, {0.000000, -0.087340, 0.000000}, 0.110000},
         jointType = .sphericalJoint,
-        frameA = b3.Transform{{0.000000, -0.231017, -0.046781}, quaternion(x = -0.516157, y = -0.000002, z = 0.000003, w = -0.856494)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = -0.707108, y = -0.000002, z = 0.000002, w = -0.707106)},
+        frameA = b3.Transform{{0.000000, -0.231017, -0.046781}, {{-0.516157, -0.000002, 0.000003}, -0.856494}},
+        frameB = b3.Transform{{0, 0, 0}, {{-0.707108, -0.000002, 0.000002}, -0.707106}},
         swing = 30, twistDeg = 17.5, jointFric = 1,
     },
     BoneId.thigh_l = {
         name = "thigh_l", parent = .pelvis,
-        ref = b3.Transform{{0.092175, 0.971562, -0.011177}, quaternion(x = 0.471412, y = 0.529510, z = -0.499888, w = -0.497495)},
+        ref = b3.Transform{{0.092175, 0.971562, -0.011177}, {{0.471412, 0.529510, -0.499888}, -0.497495}},
         negGroup = true, color = .Pant, friction = 0.6, rolling = 0.1,
         capsule = {{-0.047269, 0.000001, 0.000000}, {-0.379769, 0.000005, 0.000000}, 0.091539},
         jointType = .sphericalJoint,
-        frameA = b3.Transform{{0.092175, 0.024656, -0.012691}, quaternion(x = -0.460186, y = -0.365368, z = -0.637662, w = 0.498118)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = -0.499997, y = -0.500003, z = 0.500002, w = 0.499998)},
+        frameA = b3.Transform{{0.092175, 0.024656, -0.012691}, {{-0.460186, -0.365368, -0.637662}, 0.498118}},
+        frameB = b3.Transform{{0, 0, 0}, {{-0.499997, -0.500003, 0.500002}, 0.499998}},
         swing = 30, twistDeg = 10, jointFric = 1,
     },
     BoneId.calf_l = {
         name = "calf_l", parent = .thigh_l,
-        ref = b3.Transform{{0.118720, 0.534541, -0.035362}, quaternion(x = 0.521188, y = 0.480597, z = -0.546380, w = -0.445935)},
+        ref = b3.Transform{{0.118720, 0.534541, -0.035362}, {{0.521188, 0.480597, -0.546380}, -0.445935}},
         negGroup = false, color = .Pant, friction = 0.1, rolling = 0,
         capsule = {{-0.445000, 0.000001, 0.000000}, {0.005000, -0.000001, 0.000000}, 0.080000},
         capsule2 = {{-0.456371, 0.129321, 0.000013}, {-0.359977, 0.014394, 0.000013}, 0.070000},
         jointType = .revoluteJoint,
-        frameA = b3.Transform{{-0.438494, -0.000175, 0.000000}, quaternion(x = 0.344866, y = -0.938652, z = 0.000002, w = -0.000008)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = -0.008182, y = -0.999967, z = 0.000001, w = -0.000007)},
+        frameA = b3.Transform{{-0.438494, -0.000175, 0.000000}, {{0.344866, -0.938652, 0.000002}, -0.000008}},
+        frameB = b3.Transform{{0, 0, 0}, {{-0.008182, -0.999967, 0.000001}, -0.000007}},
         twistDeg = 30, jointFric = 1,
     },
     BoneId.thigh_r = {
         name = "thigh_r", parent = .pelvis,
-        ref = b3.Transform{{-0.092175, 0.971562, -0.011177}, quaternion(x = -0.497495, y = 0.499888, z = 0.529510, w = -0.471412)},
+        ref = b3.Transform{{-0.092175, 0.971562, -0.011177}, {{-0.497495, 0.499888, 0.529510}, -0.471412}},
         negGroup = true, color = .Pant, friction = 0.6, rolling = 0.1,
         capsule = {{0.047269, -0.000001, 0.000000}, {0.379769, -0.000005, 0.000000}, 0.092587},
         jointType = .sphericalJoint,
-        frameA = b3.Transform{{-0.092175, 0.024656, -0.012691}, quaternion(x = 0.380666, y = 0.491846, z = 0.488644, w = -0.611889)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = -0.500002, y = 0.499998, z = -0.499998, w = 0.500002)},
+        frameA = b3.Transform{{-0.092175, 0.024656, -0.012691}, {{0.380666, 0.491846, 0.488644}, -0.611889}},
+        frameB = b3.Transform{{0, 0, 0}, {{-0.500002, 0.499998, -0.499998}, 0.500002}},
         swing = 30, twistDeg = 10, jointFric = 1,
     },
     BoneId.calf_r = {
         name = "calf_r", parent = .thigh_r,
-        ref = b3.Transform{{-0.118720, 0.534541, -0.035362}, quaternion(x = -0.445935, y = 0.546380, z = 0.480597, w = -0.521188)},
+        ref = b3.Transform{{-0.118720, 0.534541, -0.035362}, {{-0.445935, 0.546380, 0.480597}, -0.521188}},
         negGroup = false, color = .Pant, friction = 0.1, rolling = 0,
         capsule = {{0.445000, -0.000002, 0.000003}, {-0.005000, 0.000000, 0.000003}, 0.080000},
         capsule2 = {{0.369113, -0.006830, 0.000017}, {0.465507, -0.121757, 0.000017}, 0.070000},
         jointType = .revoluteJoint,
-        frameA = b3.Transform{{0.438494, 0.000175, 0.000000}, quaternion(x = 0.000007, y = 0.000005, z = -0.344860, w = -0.938654)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = 0.000006, y = 0.000005, z = 0.008188, w = -0.999966)},
+        frameA = b3.Transform{{0.438494, 0.000175, 0.000000}, {{0.000007, 0.000005, -0.344860}, -0.938654}},
+        frameB = b3.Transform{{0, 0, 0}, {{0.000006, 0.000005, 0.008188}, -0.999966}},
         twistDeg = 30, jointFric = 1,
     },
     BoneId.upper_arm_l = {
         name = "upperarm_l", parent = .spine_03,
-        ref = b3.Transform{{0.185817, 1.443630, 0.031306}, quaternion(x = 0.560220, y = -0.307179, z = 0.366233, w = -0.676512)},
+        ref = b3.Transform{{0.185817, 1.443630, 0.031306}, {{0.560220, -0.307179, 0.366233}, -0.676512}},
         negGroup = false, color = .Shirt, friction = 0.6, rolling = 0.1,
         capsule = {{0.296038, 0.004386, -0.000794}, {-0.016086, 0.004384, -0.016127}, 0.065000},
         jointType = .sphericalJoint,
-        frameA = b3.Transform{{0.185817, -0.175865, -0.053625}, quaternion(x = -0.559466, y = -0.213784, z = -0.670199, w = 0.438323)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = -0.500953, y = -0.502617, z = -0.509318, w = -0.486844)},
+        frameA = b3.Transform{{0.185817, -0.175865, -0.053625}, {{-0.559466, -0.213784, -0.670199}, 0.438323}},
+        frameB = b3.Transform{{0, 0, 0}, {{-0.500953, -0.502617, -0.509318}, -0.486844}},
         swing = 45, twistDeg = 20, jointFric = 0.8,
     },
     BoneId.lower_arm_l = {
         name = "lowerarm_l", parent = .upper_arm_l,
-        ref = b3.Transform{{0.347683, 1.193455, 0.029378}, quaternion(x = 0.406736, y = -0.493012, z = 0.089135, w = -0.763911)},
+        ref = b3.Transform{{0.347683, 1.193455, 0.029378}, {{0.406736, -0.493012, 0.089135}, -0.763911}},
         negGroup = false, color = .Skin, friction = 0.3, rolling = 0.1,
         capsule = {{0.312329, -0.008256, -0.016454}, {0.033153, 0.008259, -0.002741}, 0.060000},
         jointType = .revoluteJoint,
-        frameA = b3.Transform{{0.297979, 0.000361, 0.000000}, quaternion(x = 0.916726, y = 0.399352, z = 0.000839, w = -0.011456)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = 0.999922, y = -0.003857, z = 0.004659, w = -0.010908)},
+        frameA = b3.Transform{{0.297979, 0.000361, 0.000000}, {{0.916726, 0.399352, 0.000839}, -0.011456}},
+        frameB = b3.Transform{{0, 0, 0}, {{0.999922, -0.003857, 0.004659}, -0.010908}},
         twistDeg = 35, jointFric = 0.06,
     },
     BoneId.upper_arm_r = {
         name = "upperarm_r", parent = .spine_03,
-        ref = b3.Transform{{-0.185817, 1.443630, 0.031306}, quaternion(x = 0.676512, y = 0.366233, z = 0.307179, w = 0.560220)},
+        ref = b3.Transform{{-0.185817, 1.443630, 0.031306}, {{0.676512, 0.366233, 0.307179}, 0.560220}},
         negGroup = false, color = .Shirt, friction = 0.6, rolling = 0.1,
         capsule = {{-0.300237, -0.000001, -0.000319}, {0.011887, 0.000001, 0.015013}, 0.065000},
         jointType = .sphericalJoint,
-        frameA = b3.Transform{{-0.185817, -0.175865, -0.053625}, quaternion(x = 0.213793, y = 0.559449, z = 0.438334, w = -0.670204)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = -0.509319, y = 0.486843, z = 0.500954, w = -0.502617)},
+        frameA = b3.Transform{{-0.185817, -0.175865, -0.053625}, {{0.213793, 0.559449, 0.438334}, -0.670204}},
+        frameB = b3.Transform{{0, 0, 0}, {{-0.509319, 0.486843, 0.500954}, -0.502617}},
         swing = 45, twistDeg = 20, jointFric = 0.8,
     },
     BoneId.lower_arm_r = {
         name = "lowerarm_r", parent = .upper_arm_r,
-        ref = b3.Transform{{-0.347683, 1.193455, 0.029378}, quaternion(x = 0.763911, y = 0.089135, z = 0.493012, w = 0.406736)},
+        ref = b3.Transform{{-0.347683, 1.193455, 0.029378}, {{0.763911, 0.089135, 0.493012}, 0.406736}},
         negGroup = false, color = .Skin, friction = 0.3, rolling = 0.1,
         capsule = {{-0.312649, -0.000003, 0.016471}, {-0.032986, 0.000000, 0.002732}, 0.060000},
         jointType = .revoluteJoint,
-        frameA = b3.Transform{{-0.297979, -0.000361, 0.000000}, quaternion(x = -0.405444, y = 0.914059, z = 0.010541, w = 0.000852)},
-        frameB = b3.Transform{{0, 0, 0}, quaternion(x = -0.002794, y = 0.999936, z = 0.010042, w = 0.004364)},
+        frameA = b3.Transform{{-0.297979, -0.000361, 0.000000}, {{-0.405444, 0.914059, 0.010541}, 0.000852}},
+        frameB = b3.Transform{{0, 0, 0}, {{-0.002794, 0.999936, 0.010042}, 0.004364}},
         twistDeg = 35, jointFric = 0.06,
     },
 }
@@ -251,12 +251,12 @@ CreateHuman :: proc(human: ^Human, worldId: b3.WorldId, position: b3.Pos, fricti
         shapeDef.baseMaterial.friction = d.friction
         shapeDef.baseMaterial.rollingResistance = d.rolling
         capsule: b3.Capsule = d.capsule
-        _ = b3.CreateCapsuleShape(bone.bodyId, shapeDef, &capsule)
+        _ = b3.CreateCapsuleShape(bone.bodyId, shapeDef, capsule)
 
         if d.capsule2.radius > 0 {
             shapeDef.density = 0.5 * defaultDensity
             foot: b3.Capsule = d.capsule2
-            _ = b3.CreateCapsuleShape(bone.bodyId, shapeDef, &foot)
+            _ = b3.CreateCapsuleShape(bone.bodyId, shapeDef, foot)
             shapeDef.density = defaultDensity
         }
 
@@ -417,7 +417,7 @@ Human_AlignSpring :: proc(human: ^Human, worldId: b3.WorldId, groundId: b3.BodyI
     jointDef.base.bodyIdA = groundId
     jointDef.base.bodyIdB = bone.bodyId
     jointDef.base.localFrameA.q = q
-    jointDef.base.localFrameB.q = conj(qb) * q
+    jointDef.base.localFrameB.q = b3.InvMulQuat(qb, q)
     jointDef.base.drawScale = 2
     jointDef.base.collideConnected = true
     jointDef.hertz = hertz
@@ -474,7 +474,7 @@ Human_CreateParallelAnchors :: proc(human: ^Human, worldId: b3.WorldId) {
         jointDef.base.bodyIdA = bone.anchorId
         jointDef.base.bodyIdB = bone.bodyId
 
-        frameQuat: b3.Quat = conj(bodyTransform.q) * qFrameWorld
+        frameQuat: b3.Quat = b3.InvMulQuat(bodyTransform.q, qFrameWorld)
         jointDef.base.localFrameA.q = frameQuat
         jointDef.base.localFrameB.q = frameQuat
 

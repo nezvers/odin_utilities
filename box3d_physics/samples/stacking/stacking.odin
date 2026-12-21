@@ -2,7 +2,7 @@
 package box3d_sample_stacking
 
 import "core:fmt"
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 @(init)
@@ -107,7 +107,7 @@ sphere_stack_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position.y = y
         body_def.angularVelocity = {0, 0, 0}
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
         y += 3 * r
     }
 }
@@ -134,7 +134,7 @@ capsule_stack_create :: proc(ctx: ^b3o.SampleContext) {
     for _ in 0 ..< 20 {
         body_def.position.y = y
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
         _ = b3o.LockMotion(ctx, body_id, {linear_z = true, rotation = .FIXED_ROTATION})
 
         y += 2 * r
@@ -311,8 +311,8 @@ jenga_create_stack :: proc(ctx: ^b3o.SampleContext) {
         box_body2: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         if jenga_shape_type == JENGA_CAPSULE {
-            _ = b3.CreateCapsuleShape(box_body1, shape_def, &capsule)
-            _ = b3.CreateCapsuleShape(box_body2, shape_def, &capsule)
+            _ = b3.CreateCapsuleShape(box_body1, shape_def, capsule)
+            _ = b3.CreateCapsuleShape(box_body2, shape_def, capsule)
         } else {
             _ = b3.CreateHullShape(box_body1, shape_def, &box.base)
             _ = b3.CreateHullShape(box_body2, shape_def, &box.base)

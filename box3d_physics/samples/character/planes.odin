@@ -1,7 +1,7 @@
 // Port of CapsulePlane and MoverOverlap of box3d/samples/sample_character.cpp
 package box3d_sample_character
 
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 // A capsule that is dragged with the mouse: b3.World_CollideMover returns the planes and SolvePlanes pushes it out.
@@ -28,7 +28,7 @@ drag_move :: proc(ctx: ^b3o.SampleContext, drag: ^MouseDrag, point: b3o.Vec2, tr
     if drag.tracking {
         origin, direction := b3o.CameraPickRay(&ctx.camera, point)
         position: b3.Pos = origin + 10 * b3.Normalize(direction)
-        transform.p = drag.base_translation + b3o.PosToVec3(position - drag.origin)
+        transform.p = drag.base_translation + b3.SubPos(position, drag.origin)
     }
 }
 
@@ -89,8 +89,8 @@ capsule_plane_controls :: proc(ctx: ^b3o.SampleContext) {
 }
 
 @(private = "file")
-capsule_plane_result_fcn :: proc "c" (shape: b3.ShapeId, results: [^]b3.PlaneResult, plane_count: i32, user_context: rawptr) -> bool {
-    list: [^]b3.PlaneResult = results
+capsule_plane_result_fcn :: proc "c" (shape: b3.ShapeId, results: ^b3.PlaneResult, plane_count: i32, user_context: rawptr) -> bool {
+    list: [^]b3.PlaneResult = cast([^]b3.PlaneResult)results
     for i in 0 ..< int(plane_count) {
         if cp_plane_count >= CAPSULE_PLANE_CAPACITY { break }
         cp_planes[cp_plane_count] = {list[i].plane, max(f32), 0, true}
@@ -114,7 +114,7 @@ capsule_plane_mouse_move :: proc(ctx: ^b3o.SampleContext, point: b3o.Vec2) {
 capsule_plane_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     cp_plane_count = 0
 
-    b3o.DrawSolidCapsule(b3o.Tf(cp_transform), cp_capsule, b3o.MakeColor(.Green))
+    b3o.DrawSolidCapsule(cp_transform, cp_capsule, b3o.MakeColor(.Green))
     filter: b3.QueryFilter = b3.DefaultQueryFilter()
 
     capsule: b3.Capsule = {cp_capsule.center1, cp_capsule.center2, cp_capsule.radius}
@@ -168,7 +168,7 @@ mover_overlap_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {-3, 1, 0}
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         sphere: b3.Sphere = {b3.Vec3_zero, 0.6}
-        _ = b3.CreateSphereShape(body, shape_def, &sphere)
+        _ = b3.CreateSphereShape(body, shape_def, sphere)
     }
 
     // Static capsule
@@ -177,7 +177,7 @@ mover_overlap_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {0, 1, 0}
         body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
         capsule: b3.Capsule = {{0, 0, -0.7}, {0, 0, 0.7}, 0.4}
-        _ = b3.CreateCapsuleShape(body, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(body, shape_def, capsule)
     }
 
     // Static box hull
@@ -199,8 +199,8 @@ mover_overlap_render :: proc(ctx: ^b3o.SampleContext) {
 }
 
 @(private = "file")
-mover_overlap_result_fcn :: proc "c" (shape: b3.ShapeId, results: [^]b3.PlaneResult, plane_count: i32, user_context: rawptr) -> bool {
-    list: [^]b3.PlaneResult = results
+mover_overlap_result_fcn :: proc "c" (shape: b3.ShapeId, results: ^b3.PlaneResult, plane_count: i32, user_context: rawptr) -> bool {
+    list: [^]b3.PlaneResult = cast([^]b3.PlaneResult)results
     for i in 0 ..< int(plane_count) {
         if mo_plane_count >= MOVER_OVERLAP_CAPACITY { break }
         mo_results[mo_plane_count] = list[i]
@@ -231,7 +231,7 @@ mover_overlap_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     b3.World_CollideMover(ctx.world, mo_transform.p, mover, filter, mover_overlap_result_fcn, nil)
 
     // Mover at the queried position.
-    b3o.DrawSolidCapsule(b3o.Tf(mo_transform), mo_capsule, b3o.MakeColor(.Yellow))
+    b3o.DrawSolidCapsule(mo_transform, mo_capsule, b3o.MakeColor(.Yellow))
 
     // One arrow per returned plane, drawn from the contact point along the normal. A degenerate (zero) normal is drawn red to surface the bug.
     solver_planes: [MOVER_OVERLAP_CAPACITY]b3.CollisionPlane
@@ -251,7 +251,7 @@ mover_overlap_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     // Solve the planes and show the pushed-out capsule pose.
     solved: b3.PlaneSolverResult = b3.SolvePlanes(b3.Vec3_zero, raw_data(solver_planes[:]), i32(mo_plane_count))
     pushed: b3.WorldTransform = {mo_transform.p + solved.delta, mo_transform.q}
-    b3o.DrawSolidCapsule(b3o.Tf(pushed), mo_capsule, b3o.MakeColor(.Cyan))
+    b3o.DrawSolidCapsule(pushed, mo_capsule, b3o.MakeColor(.Cyan))
 
     b3o.DrawTextLine(ctx, "drag the capsule with the left mouse to push it into the shapes")
     b3o.DrawTextLine(ctx, "yellow = queried pose, cyan = solved push-out, lime = valid plane normals")

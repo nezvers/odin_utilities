@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_manifold.cpp (the base classes Manifold and TriangleManifold and the shape pairs without a hull search)
 package box3d_sample_manifold
 
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 // One @(init) so the order of the samples is the order of the C++ file (the order of @(init) procs of several files is not defined)
@@ -18,6 +18,9 @@ register_manifold :: proc "contextless" () {
     b3o.RegisterSample({category = "Manifold", name = "Hull Culling", custom_mouse = true, create = hull_culling_create, step = hull_culling_step, render = hull_culling_render, controls = hull_culling_controls, keyboard = manifold_keyboard, destroy = hull_culling_destroy})
     b3o.RegisterSample({category = "Manifold", name = "Edge Axis Wedge", custom_mouse = true, create = edge_wedge_create, step = edge_wedge_step, render = edge_wedge_render, controls = edge_wedge_controls, keyboard = manifold_keyboard, destroy = edge_wedge_destroy})
     b3o.RegisterSample({category = "Manifold", name = "Triangle vs Hull", custom_mouse = true, create = triangle_hull_create, step = triangle_hull_step, render = triangle_hull_render, controls = triangle_controls, keyboard = manifold_keyboard, destroy = triangle_hull_destroy})
+    b3o.RegisterSample({category = "Manifold", name = "Hull Ghost Manifold", custom_mouse = true, create = hull_ghost_create, step = ghost_step, render = ghost_render, controls = ghost_controls, keyboard = manifold_keyboard, destroy = ghost_destroy})
+    b3o.RegisterSample({category = "Manifold", name = "Sphere Ghost Manifold", custom_mouse = true, create = sphere_ghost_create, step = ghost_step, render = ghost_render, controls = ghost_controls, keyboard = manifold_keyboard, destroy = ghost_destroy})
+    b3o.RegisterSample({category = "Manifold", name = "Ghost Oracle", create = oracle_create, step = oracle_step, render = oracle_render, controls = oracle_controls, destroy = oracle_destroy})
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -85,7 +88,7 @@ POINT_CAPACITY :: 64
 TRIANGLE_POINT_CAPACITY :: 8
 
 Base :: struct {
-    manifold: b3o.ManifoldLocal,
+    manifold: b3.LocalManifold,
     points: [POINT_CAPACITY]b3.LocalManifoldPoint,
     capacity: i32,
     transform_a: b3.Transform,
@@ -129,7 +132,7 @@ triangle_base_create :: proc(ctx: ^b3o.SampleContext) {
 manifold_render :: proc(ctx: ^b3o.SampleContext) {
     b3o.DrawTextLine(ctx, "count = %d", base.manifold.pointCount)
 
-    b3o.DrawAxes(b3.Transform_identity, 0.5)
+    b3o.DrawAxes(b3.WorldTransform_identity, 0.5)
     b3o.DrawGroundGrid(80)
 
     if base.manifold.pointCount == 0 || !base.draw_points { return }
@@ -139,7 +142,7 @@ manifold_render :: proc(ctx: ^b3o.SampleContext) {
 
     for point_index in 0 ..< int(base.manifold.pointCount) {
         manifold_point: b3.LocalManifoldPoint = base.manifold.points[point_index]
-        point: b3.Vec3 = b3.TransformPoint(base.transform_a, manifold_point.point)
+        point: b3.Vec3 = b3.TransformWorldPoint(base.transform_a, manifold_point.point)
 
         b3o.DrawLine(point, point + length * normal, b3o.MakeColor(.White))
         if manifold_point.separation > 0 {
@@ -161,7 +164,7 @@ triangle_render :: proc(ctx: ^b3o.SampleContext) {
     b3o.DrawTextLine(ctx, "feature = %d", i32(base.manifold.feature))
     b3o.DrawTextLine(ctx, "cache hit = %d", base.sat_cache.hit)
 
-    b3o.DrawAxes(b3.Transform_identity, 1)
+    b3o.DrawAxes(b3.WorldTransform_identity, 1)
     b3o.DrawGroundGrid(10)
 
     if base.manifold.pointCount > 0 {
@@ -170,7 +173,7 @@ triangle_render :: proc(ctx: ^b3o.SampleContext) {
 
         for point_index in 0 ..< int(base.manifold.pointCount) {
             manifold_point: b3.LocalManifoldPoint = base.manifold.points[point_index]
-            point: b3.Vec3 = b3.TransformPoint(base.transform_b, manifold_point.point)
+            point: b3.Vec3 = b3.TransformWorldPoint(base.transform_b, manifold_point.point)
             b3o.DrawLine(point, point + length * normal, b3o.MakeColor(.White))
 
             if manifold_point.separation > 0 {
@@ -188,9 +191,9 @@ triangle_render :: proc(ctx: ^b3o.SampleContext) {
 
     b3o.DrawTriangle(base.transform_a, base.triangle[0], base.triangle[1], base.triangle[2], b3o.MakeColor(.Cyan))
 
-    p1: b3.Vec3 = b3.TransformPoint(base.transform_a, base.triangle[0])
-    p2: b3.Vec3 = b3.TransformPoint(base.transform_a, base.triangle[1])
-    p3: b3.Vec3 = b3.TransformPoint(base.transform_a, base.triangle[2])
+    p1: b3.Vec3 = b3.TransformWorldPoint(base.transform_a, base.triangle[0])
+    p2: b3.Vec3 = b3.TransformWorldPoint(base.transform_a, base.triangle[1])
+    p3: b3.Vec3 = b3.TransformWorldPoint(base.transform_a, base.triangle[2])
     b3o.DrawString3D(p1, b3o.MakeColor(.White), "0")
     b3o.DrawString3D(p2, b3o.MakeColor(.White), "1")
     b3o.DrawString3D(p3, b3o.MakeColor(.White), "2")
@@ -238,7 +241,7 @@ apply_sat_cache_mode :: proc() {
 
 // The triangle in the frame of the shape B of a triangle sample
 triangle_in_frame_of :: proc(shape: b3.Transform) -> [3]b3.Vec3 {
-    xf: b3.Transform = b3.InvMulTransforms(shape, base.transform_a)
+    xf: b3.Transform = b3.InvMulWorldTransforms(shape, base.transform_a)
     return {b3.TransformPoint(xf, base.triangle[0]), b3.TransformPoint(xf, base.triangle[1]), b3.TransformPoint(xf, base.triangle[2])}
 }
 
@@ -262,8 +265,8 @@ sphere_sphere_render :: proc(ctx: ^b3o.SampleContext) {
 }
 
 sphere_sphere_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
-    transform_b_to_a: b3.Transform = b3.InvMulTransforms(base.transform_a, base.transform_b)
-    b3o.ManifoldCollideSpheres(&base.manifold, base.capacity, sphere, sphere, transform_b_to_a)
+    transform_b_to_a: b3.Transform = b3.InvMulWorldTransforms(base.transform_a, base.transform_b)
+    b3.CollideSpheres(&base.manifold, base.capacity, sphere, sphere, transform_b_to_a)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -285,8 +288,8 @@ capsule_sphere_render :: proc(ctx: ^b3o.SampleContext) {
 }
 
 capsule_sphere_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
-    transform_b_to_a: b3.Transform = b3.InvMulTransforms(base.transform_a, base.transform_b)
-    b3o.ManifoldCollideCapsuleAndSphere(&base.manifold, base.capacity, capsule, sphere, transform_b_to_a)
+    transform_b_to_a: b3.Transform = b3.InvMulWorldTransforms(base.transform_a, base.transform_b)
+    b3.CollideCapsuleAndSphere(&base.manifold, base.capacity, capsule, sphere, transform_b_to_a)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -311,8 +314,8 @@ hull_sphere_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     if !base.use_cache {
         base.simplex_cache = {}
     }
-    transform_b_to_a: b3.Transform = b3.InvMulTransforms(base.transform_a, base.transform_b)
-    b3o.ManifoldCollideHullAndSphere(&base.manifold, base.capacity, &box_hull.base, sphere, transform_b_to_a, &base.simplex_cache)
+    transform_b_to_a: b3.Transform = b3.InvMulWorldTransforms(base.transform_a, base.transform_b)
+    b3.CollideHullAndSphere(&base.manifold, base.capacity, &box_hull.base, sphere, transform_b_to_a, &base.simplex_cache)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -330,7 +333,7 @@ triangle_sphere_create :: proc(ctx: ^b3o.SampleContext) {
     base.triangle[1] = {4, 0, 4}
     base.triangle[2] = {4, 0, 0}
 
-    base.transform_a = b3.Transform_identity
+    base.transform_a = b3.WorldTransform_identity
     base.transform_b = {{2, 0.5, 1}, b3.Quat_identity}
 }
 
@@ -342,7 +345,7 @@ triangle_sphere_render :: proc(ctx: ^b3o.SampleContext) {
 triangle_sphere_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     // Convert triangle to frame B
     local_triangle: [3]b3.Vec3 = triangle_in_frame_of(base.transform_b)
-    b3o.ManifoldCollideTriangleAndSphere(&base.manifold, base.capacity, &local_triangle, sphere)
+    b3.CollideTriangleAndSphere(&base.manifold, base.capacity, &local_triangle, sphere)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -363,8 +366,8 @@ capsule_capsule_render :: proc(ctx: ^b3o.SampleContext) {
 }
 
 capsule_capsule_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
-    transform_b_to_a: b3.Transform = b3.InvMulTransforms(base.transform_a, base.transform_b)
-    b3o.ManifoldCollideCapsules(&base.manifold, base.capacity, capsule, capsule, transform_b_to_a)
+    transform_b_to_a: b3.Transform = b3.InvMulWorldTransforms(base.transform_a, base.transform_b)
+    b3.CollideCapsules(&base.manifold, base.capacity, capsule, capsule, transform_b_to_a)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -382,7 +385,7 @@ capsule_hull_create :: proc(ctx: ^b3o.SampleContext) {
 
     base.transform_a = {{0, 0, 0}, b3.Quat_identity}
     // A pose captured from a failing case
-    base.transform_b = {{1.58523774, 0.729615569, 0.451690674}, quaternion(x = -0.00256555085, y = -0.0201825816, z = 0.126076236, w = 0.991811991)}
+    base.transform_b = {{1.58523774, 0.729615569, 0.451690674}, {{-0.00256555085, -0.0201825816, 0.126076236}, 0.991811991}}
     gizmo_attach(&base.transform_b, true)
 }
 
@@ -396,8 +399,8 @@ capsule_hull_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     if !base.use_cache {
         base.simplex_cache = {}
     }
-    transform_b_to_a: b3.Transform = b3.InvMulTransforms(base.transform_a, base.transform_b)
-    b3o.ManifoldCollideHullAndCapsule(&base.manifold, base.capacity, &box_hull.base, capsule, transform_b_to_a, &base.simplex_cache)
+    transform_b_to_a: b3.Transform = b3.InvMulWorldTransforms(base.transform_a, base.transform_b)
+    b3.CollideHullAndCapsule(&base.manifold, base.capacity, &box_hull.base, capsule, transform_b_to_a, &base.simplex_cache)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -415,7 +418,7 @@ triangle_capsule_create :: proc(ctx: ^b3o.SampleContext) {
     base.triangle[1] = {-4, 0, 0}
     base.triangle[2] = {0, 0, 0}
 
-    base.transform_a = b3.Transform_identity
+    base.transform_a = b3.WorldTransform_identity
     base.transform_b = {{-1, 0, -1}, b3.Quat_identity}
 }
 
@@ -432,7 +435,7 @@ triangle_capsule_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
 
     // Put triangle into capsule coordinates
     local_triangle: [3]b3.Vec3 = triangle_in_frame_of(base.transform_b)
-    b3o.ManifoldCollideTriangleAndCapsule(&base.manifold, base.capacity, &local_triangle, capsule, &base.simplex_cache)
+    b3.CollideTriangleAndCapsule(&base.manifold, base.capacity, &local_triangle, capsule, &base.simplex_cache)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -466,8 +469,8 @@ hull_hull_render :: proc(ctx: ^b3o.SampleContext) {
 hull_hull_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
     apply_sat_cache_mode()
 
-    transform_b_to_a: b3.Transform = b3.InvMulTransforms(base.transform_a, base.transform_b)
-    b3o.ManifoldCollideHulls(&base.manifold, base.capacity, &box_a.base, &box_b.base, transform_b_to_a, &base.sat_cache)
+    transform_b_to_a: b3.Transform = b3.InvMulWorldTransforms(base.transform_a, base.transform_b)
+    b3.CollideHulls(&base.manifold, base.capacity, &box_a.base, &box_b.base, transform_b_to_a, &base.sat_cache)
 
     b3o.DrawTextLine(ctx, "SAT type: %d", base.sat_cache.type)
 }

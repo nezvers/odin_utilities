@@ -8,7 +8,7 @@ package box3d_shared
 import "core:sync"
 import "core:math"
 import "core:testing"
-import b3 "vendor:box3d"
+import b3 "../box3d"
 
 // GHOST_RAIL_HEIGHT and GHOST_RAIL_THICKNESS (a conveyor side rail along x, the floor is on the -z side) are declared in ghost_oracle.odin
 
@@ -442,7 +442,7 @@ addHeightField :: proc(world: b3.WorldId, data: ^GhostCollisionsData, x0, x1: f3
     body_def: b3.BodyDef = b3.DefaultBodyDef()
     if mirror {
         body_def.position = {x1, 0, half_width}
-        body_def.rotation = quaternion(x = 0, y = 1, z = 0, w = 0)
+        body_def.rotation = {v = {0, 1, 0}, s = 0}
     } else {
         body_def.position = {x0, 0, -half_width}
     }
@@ -659,7 +659,7 @@ LaunchGhostBody :: proc(world: b3.WorldId, data: ^GhostCollisionsData) {
         body_def.linearVelocity = {settings.speed * d.x, settings.speed * d.y, 0}
     }
 
-    if settings.fixed_rotation { body_def.motionLocks = {angularX = true, angularY = true, angularZ = true} }
+    body_def.fixedRotation = settings.fixed_rotation
     body_def.enableSleep = false
     body_def.name = "slider"
     data.body_id = b3.CreateBody(world, body_def)
@@ -674,13 +674,13 @@ LaunchGhostBody :: proc(world: b3.WorldId, data: ^GhostCollisionsData) {
         data.shape_id = b3.CreateHullShape(data.body_id, shape_def, &box.base)
     case .HCapsule:
         capsule: b3.Capsule = {{0, 0, -capsule_half}, {0, 0, capsule_half}, capsule_radius}
-        data.shape_id = b3.CreateCapsuleShape(data.body_id, shape_def, &capsule)
+        data.shape_id = b3.CreateCapsuleShape(data.body_id, shape_def, capsule)
     case .VCapsule:
         capsule: b3.Capsule = {{0, -capsule_half, 0}, {0, capsule_half, 0}, capsule_radius}
-        data.shape_id = b3.CreateCapsuleShape(data.body_id, shape_def, &capsule)
+        data.shape_id = b3.CreateCapsuleShape(data.body_id, shape_def, capsule)
     case .Sphere:
         sphere: b3.Sphere = {b3.Vec3_zero, sphere_radius}
-        data.shape_id = b3.CreateSphereShape(data.body_id, shape_def, &sphere)
+        data.shape_id = b3.CreateSphereShape(data.body_id, shape_def, sphere)
     case .Cylinder:
         data.shape_id = b3.CreateHullShape(data.body_id, shape_def, data.peel_cylinder if peel else data.cylinder)
     }

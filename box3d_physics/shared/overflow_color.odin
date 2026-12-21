@@ -2,7 +2,7 @@
 package box3d_shared
 
 import "core:math"
-import b3 "vendor:box3d"
+import b3 "../box3d"
 
 OVERFLOW_PILE_RING_COUNT :: 5
 OVERFLOW_PILE_PER_RING :: 5

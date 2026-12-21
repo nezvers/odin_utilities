@@ -1,7 +1,7 @@
 // Port of the WheelStack sample of box3d/samples/sample_issues.cpp (the vertex data is in issues_wheel_data.odin)
 package box3d_sample_issues
 
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 WHEEL_HULL_COUNT :: 37
@@ -24,7 +24,7 @@ wheel_stack_create :: proc(ctx: ^b3o.SampleContext) {
         span: WheelHullSpan = metal_wheel1_hulls[h]
         wheel_hulls[h] = b3.CreateHull(raw_data(metal_wheel1_verts[span.offset:]), i32(span.count), i32(span.count))
 
-        points: [^]b3.Vec3 = cast([^]b3.Vec3)b3.GetHullPoints(wheel_hulls[h]).?
+        points: [^]b3.Vec3 = b3.GetHullPoints(wheel_hulls[h])
         for j in 0 ..< int(wheel_hulls[h].vertexCount) {
             if buffer_count >= N {
                 break

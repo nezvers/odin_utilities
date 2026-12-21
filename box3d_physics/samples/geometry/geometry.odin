@@ -3,7 +3,7 @@ package box3d_sample_geometry
 
 import "core:fmt"
 import "core:math"
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 // not ported: HasSolverControls() == false (the host always shows the world settings)
@@ -129,12 +129,12 @@ box_hull_controls :: proc(ctx: ^b3o.SampleContext) {
 box_hull_render :: proc(ctx: ^b3o.SampleContext) {
     // Thin scales make hull creation fail
     if box_hull != nil {
-        b3o.DrawHull(b3.Transform_identity, box_hull, b3o.MakeColor(.Yellow))
+        b3o.DrawHull(b3.WorldTransform_identity, box_hull, b3o.MakeColor(.Yellow))
     }
 
-    b3o.DrawHull(b3.Transform_identity, &box_box.base, b3o.MakeColor(.Cyan))
+    b3o.DrawHull(b3.WorldTransform_identity, &box_box.base, b3o.MakeColor(.Cyan))
 
-    b3o.DrawAxes(b3.Transform_identity, 1)
+    b3o.DrawAxes(b3.WorldTransform_identity, 1)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -203,10 +203,10 @@ hull_destroy :: proc(ctx: ^b3o.SampleContext) {
 
 hull_render :: proc(ctx: ^b3o.SampleContext) {
     if hull_hull != nil {
-        b3o.DrawHull(b3.Transform_identity, hull_hull, b3o.MakeColor(.Yellow))
+        b3o.DrawHull(b3.WorldTransform_identity, hull_hull, b3o.MakeColor(.Yellow))
     }
 
-    b3o.DrawAxes(b3.Transform_identity, 1)
+    b3o.DrawAxes(b3.WorldTransform_identity, 1)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -296,12 +296,12 @@ reduction_controls :: proc(ctx: ^b3o.SampleContext) {
 
 reduction_render :: proc(ctx: ^b3o.SampleContext) {
     if reduction_hull != nil {
-        b3o.DrawHull(b3.Transform_identity, reduction_hull, b3o.MakeColor(.Yellow))
+        b3o.DrawHull(b3.WorldTransform_identity, reduction_hull, b3o.MakeColor(.Yellow))
 
         b3o.DrawTextLine(ctx, "v/f/e = %d/%d/%d", reduction_hull.vertexCount, reduction_hull.faceCount, reduction_hull.edgeCount / 2)
     }
 
-    b3o.DrawAxes(b3.Transform_identity, 1)
+    b3o.DrawAxes(b3.WorldTransform_identity, 1)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -315,20 +315,6 @@ transform_original, transform_hull: ^b3.HullData
 @(private = "file")
 transform_angles, transform_scale, transform_offset: b3.Vec3
 
-// vendor: CloneAndTransformHull is declared `#by_ptr original: HullData`; the hull has trailing arrays, so the pointer itself is passed
-// (a `#by_ptr` argument may be copied by the compiler and lose the tail)
-@(private = "file")
-clone_and_transform_hull :: proc(original: ^b3.HullData, transform: b3.Transform, scale: b3.Vec3) -> ^b3.HullData {
-    clone_ptr: proc "c" (original: ^b3.HullData, transform: b3.Transform, scale: b3.Vec3) -> ^b3.HullData = auto_cast b3.CloneAndTransformHull
-    return clone_ptr(original, transform, scale)
-}
-
-@(private = "file")
-compute_hull_mass :: proc(hull: ^b3.HullData, density: f32) -> b3.MassData {
-    mass_ptr: proc "c" (hull: ^b3.HullData, density: f32) -> b3.MassData = auto_cast b3.ComputeHullMass
-    return mass_ptr(hull, density)
-}
-
 transform_create :: proc(ctx: ^b3o.SampleContext) {
     set_default_view(ctx)
 
@@ -337,7 +323,7 @@ transform_create :: proc(ctx: ^b3o.SampleContext) {
     transform_scale = {1, 1, 1}
     transform_angles = b3.Vec3_zero
     transform_offset = b3.Vec3_zero
-    transform_hull = clone_and_transform_hull(transform_original, b3.Transform_identity, transform_scale)
+    transform_hull = b3.CloneAndTransformHull(transform_original, b3.Transform_identity, transform_scale)
 }
 
 transform_destroy :: proc(ctx: ^b3o.SampleContext) {
@@ -360,16 +346,16 @@ transform_update_hull :: proc() {
     qz: b3.Quat = b3.MakeQuatFromAxisAngle(b3.Vec3_axisZ, transform_angles.z * b3.PI / 180)
     q: b3.Quat = b3.MulQuat(qz, b3.MulQuat(qy, qx))
 
-    transform_hull = clone_and_transform_hull(transform_original, {transform_offset, q}, transform_scale)
+    transform_hull = b3.CloneAndTransformHull(transform_original, {transform_offset, q}, transform_scale)
 }
 
 transform_render :: proc(ctx: ^b3o.SampleContext) {
     transform1: b3.Transform = {{-2, 0, 0}, b3.Quat_identity}
     transform2: b3.Transform = {{2, 0, 0}, b3.Quat_identity}
 
-    b3o.DrawHull(transform1, transform_original, b3o.MakeColor(.Green))
-    b3o.DrawHull(transform2, transform_hull, b3o.MakeColor(.Yellow))
-    b3o.DrawAxes(b3.Transform_identity, 1)
+    b3o.DrawHull(b3.MakeWorldTransform(transform1), transform_original, b3o.MakeColor(.Green))
+    b3o.DrawHull(b3.MakeWorldTransform(transform2), transform_hull, b3o.MakeColor(.Yellow))
+    b3o.DrawAxes(b3.WorldTransform_identity, 1)
 
     b3o.DrawTextLine(ctx, "hull 1: area = %g, volume = %g, radius = %g", transform_original.surfaceArea, transform_original.volume, transform_original.innerRadius)
     b3o.DrawTextLine(ctx, "hull 2: area = %g, volume = %g, radius = %g", transform_hull.surfaceArea, transform_hull.volume, transform_hull.innerRadius)
@@ -487,34 +473,34 @@ capsule_controls :: proc(ctx: ^b3o.SampleContext) {
 }
 
 capsule_render :: proc(ctx: ^b3o.SampleContext) {
-    b3o.DrawSolidCapsule(b3.Transform_identity, capsule_capsule, b3o.MakeColorAlpha(.Aqua, 0.8))
-    b3o.DrawHull(b3.Transform_identity, &capsule_box.base, b3o.MakeColor(.BlueViolet))
+    b3o.DrawSolidCapsule(b3.WorldTransform_identity, capsule_capsule, b3o.MakeColorAlpha(.Aqua, 0.8))
+    b3o.DrawHull(b3.WorldTransform_identity, &capsule_box.base, b3o.MakeColor(.BlueViolet))
 
     if capsule_hull != nil {
-        b3o.DrawHull(b3.Transform_identity, capsule_hull, b3o.MakeColor(.Yellow))
+        b3o.DrawHull(b3.WorldTransform_identity, capsule_hull, b3o.MakeColor(.Yellow))
     }
 
-    b3o.DrawAxes(b3.Transform_identity, 1)
+    b3o.DrawAxes(b3.WorldTransform_identity, 1)
 
     if capsule_hull != nil {
-        lower: b3.MassData = compute_hull_mass(capsule_hull, 1)
+        lower: b3.MassData = b3.ComputeHullMass(capsule_hull, 1)
         mid: b3.MassData = b3.ComputeCapsuleMass(capsule_capsule, 1)
-        upper: b3.MassData = compute_hull_mass(&capsule_box.base, 1)
+        upper: b3.MassData = b3.ComputeHullMass(&capsule_box.base, 1)
 
         b3o.DrawTextLine(ctx, "mass hull:    %g", lower.mass)
         b3o.DrawTextLine(ctx, "mass capsule: %g", mid.mass)
         b3o.DrawTextLine(ctx, "mass box:     %g", upper.mass)
         b3o.DrawTextLine(ctx, " ")
-        b3o.DrawTextLine(ctx, "Ixx hull:    %g", lower.inertia[0, 0])
-        b3o.DrawTextLine(ctx, "Ixx capsule: %g", mid.inertia[0, 0])
-        b3o.DrawTextLine(ctx, "Ixx box:     %g", upper.inertia[0, 0])
+        b3o.DrawTextLine(ctx, "Ixx hull:    %g", lower.inertia.cx.x)
+        b3o.DrawTextLine(ctx, "Ixx capsule: %g", mid.inertia.cx.x)
+        b3o.DrawTextLine(ctx, "Ixx box:     %g", upper.inertia.cx.x)
         b3o.DrawTextLine(ctx, " ")
-        b3o.DrawTextLine(ctx, "Iyy hull:    %g", lower.inertia[1, 1])
-        b3o.DrawTextLine(ctx, "Iyy capsule: %g", mid.inertia[1, 1])
-        b3o.DrawTextLine(ctx, "Iyy box:     %g", upper.inertia[1, 1])
+        b3o.DrawTextLine(ctx, "Iyy hull:    %g", lower.inertia.cy.y)
+        b3o.DrawTextLine(ctx, "Iyy capsule: %g", mid.inertia.cy.y)
+        b3o.DrawTextLine(ctx, "Iyy box:     %g", upper.inertia.cy.y)
         b3o.DrawTextLine(ctx, " ")
-        b3o.DrawTextLine(ctx, "Izz hull:    %g", lower.inertia[2, 2])
-        b3o.DrawTextLine(ctx, "Izz capsule: %g", mid.inertia[2, 2])
-        b3o.DrawTextLine(ctx, "Izz box:     %g", upper.inertia[2, 2])
+        b3o.DrawTextLine(ctx, "Izz hull:    %g", lower.inertia.cz.z)
+        b3o.DrawTextLine(ctx, "Izz capsule: %g", mid.inertia.cz.z)
+        b3o.DrawTextLine(ctx, "Izz box:     %g", upper.inertia.cz.z)
     }
 }
