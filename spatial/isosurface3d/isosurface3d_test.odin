@@ -231,3 +231,40 @@ IsoSurfaceQueriesTest :: proc(t: ^testing.T) {
     oblique: Hit = IsoSurfaceRay(field[:], SIZE, 4.5, {1, 1, 0}, {1, 1, 1}, 100)
     testing.expect(t, oblique.hit && abs(oblique.point.z - 4.5) < 0.01)
 }
+
+// A sphere dropped on a flat floor stops one radius above it; a slide along a slope keeps it on the ground; a dug hole lets it fall further; a ball of solid blocks it.
+@(test)
+IsoSurfaceSphereSweepTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{16, 16, 16}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    for z in 0 ..< SIZE.z {
+        for y in 0 ..< SIZE.y {
+            for x in 0 ..< SIZE.x {
+                field[sampleIndex(SIZE, x, y, z)] = 6 - f32(z)           // solid below z = 6 (the sign makes the floor face up)
+            }
+        }
+    }
+    scratch: []Triangle = make([]Triangle, 4000)
+    defer delete(scratch)
+    hit, found, fit := IsoSurfaceSphereSweep(field[:], SIZE, 0, {8, 8, 12}, 1.5, {0, 0, -10}, scratch)
+    testing.expect(t, found && fit)
+    testing.expect(t, abs(hit.t * 10 - 4.5) < 0.01)                      // the centre stops at z = 7.5
+    testing.expect(t, abs(hit.normal.z - 1) < 0.01)
+    _, free, _ := IsoSurfaceSphereSweep(field[:], SIZE, 0, {8, 8, 12}, 1.5, {0, 0, 2}, scratch)
+    testing.expect(t, !free)
+    _, away, _ := IsoSurfaceSphereSweep(field[:], SIZE, 0, {8, 8, 7.5}, 1.5, {3, 0, 1}, scratch)
+    testing.expect(t, !away, "moving along and away from the floor is free")
+    inside, found_inside, _ := IsoSurfaceSphereSweep(field[:], SIZE, 0, {8, 8, 3}, 1, {0, 0, 1}, scratch)
+    testing.expect(t, found_inside && inside.t == 0 && inside.normal == {})
+    position, slid, _ := IsoSurfaceSphereSlide(field[:], SIZE, 0, {4, 8, 9}, 1.5, {6, 0, -6}, scratch)
+    testing.expect(t, slid)
+    testing.expect(t, abs(position.z - 7.5) < 0.01 && abs(position.x - 10) < 0.02, "it slides along the floor with the sideways part of the move")
+    small: [3]Triangle
+    _, _, small_fit := IsoSurfaceSphereSweep(field[:], SIZE, 0, {8, 8, 12}, 1.5, {0, 0, -10}, small[:])
+    testing.expect(t, !small_fit)
+    // dig a shaft under the sphere: it falls through to the bottom of the shaft
+    region: Region = IsoSurfaceBrush(field[:], SIZE, {from = {8, 8, 5}, to = {8, 8, 2}, radius = 3, strength = -4, hardness = 1, low = -20, high = 20})
+    testing.expect(t, region.min.x <= region.max.x)
+    dug, found_dug, _ := IsoSurfaceSphereSweep(field[:], SIZE, 0, {8, 8, 12}, 1, {0, 0, -10}, scratch)
+    testing.expect(t, found_dug && dug.t * 10 > 6, "the dug floor is lower")
+}
