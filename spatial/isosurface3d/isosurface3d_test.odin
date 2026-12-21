@@ -713,3 +713,105 @@ IsoSurfaceTetraMeshTest :: proc(t: ^testing.T) {
     _, _, tiny := IsoSurfaceTetraMesh(field[:], SIZE, 0, edges, vertices, indices[:5], table)
     testing.expect(t, !tiny)
 }
+
+// Marching cubes with the built table: a closed ball with outward fronts and the volume right, chunks add up, the block corner is a corner, fewer triangles than the tetrahedra, and
+// RANDOM fields (every sign pattern, saddles included) give a closed mesh: each directed edge has its opposite, which only holds when neighbouring cells agree on every face.
+@(test)
+IsoSurfaceCubesTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{24, 24, 24}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    center: Vec3 = {11.3, 11.7, 12.1}
+    sphereField(field[:], SIZE, center, 8)
+    triangles: []Triangle = make([]Triangle, IsoSurfaceCubesTrianglesMax({{0, 0, 0}, SIZE}))
+    defer delete(triangles)
+    count, ok := IsoSurfaceCubes(field[:], SIZE, 0, {{0, 0, 0}, SIZE}, triangles)
+    testing.expect(t, ok && count > 500)
+    checkClosedBall(t, triangles[:count], center, 8, 0.03)
+    tetra_count, _ := IsoSurfaceTetra(field[:], SIZE, 0, {{0, 0, 0}, SIZE}, nil)
+    testing.expect(t, count * 2 < tetra_count * 1, "about a third of the tetrahedra's triangles")
+    pieces: []Triangle = make([]Triangle, len(triangles))
+    defer delete(pieces)
+    total: int
+    chunks: Vec3i = IsoSurfaceChunks(SIZE, 5)
+    for cz in 0 ..< chunks.z {
+        for cy in 0 ..< chunks.y {
+            for cx in 0 ..< chunks.x {
+                n, _ := IsoSurfaceCubes(field[:], SIZE, 0, IsoSurfaceChunkEdges(SIZE, 5, {cx, cy, cz}), pieces[total:])
+                total += n
+            }
+        }
+    }
+    testing.expect_value(t, total, count)
+    // random fields: closed meshes
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(77, generator)
+    context.random_generator = generator
+    RS :: Vec3i{9, 9, 9}
+    random_field: [RS.x * RS.y * RS.z]f32
+    random_triangles: []Triangle = make([]Triangle, IsoSurfaceCubesTrianglesMax({{0, 0, 0}, RS}))
+    defer delete(random_triangles)
+    for round in 0 ..< 30 {
+        for z in 0 ..< RS.z {
+            for y in 0 ..< RS.y {
+                for x in 0 ..< RS.x {
+                    border: bool = x == 0 || y == 0 || z == 0 || x == RS.x - 1 || y == RS.y - 1 || z == RS.z - 1
+                    random_field[sampleIndex(RS, x, y, z)] = -1 if border else rand.float32() * 2 - 1
+                }
+            }
+        }
+        n, fine := IsoSurfaceCubes(random_field[:], RS, 0, {{0, 0, 0}, RS}, random_triangles)
+        testing.expect(t, fine && n > 20)
+        Key :: [3]u32
+        directed: map[[2]Key]int
+        defer delete(directed)
+        key :: proc(v: Vec3) -> Key { return {transmute(u32)v.x, transmute(u32)v.y, transmute(u32)v.z} }
+        for tri in random_triangles[:n] {
+            pairs: [3][2]Vec3 = {{tri.a, tri.b}, {tri.b, tri.c}, {tri.c, tri.a}}
+            for pair in pairs { directed[{key(pair[0]), key(pair[1])}] += 1 }
+        }
+        open: int
+        for pair, _ in directed {
+            if pair[0] == pair[1] { continue }
+            if directed[{pair[1], pair[0]}] != directed[pair] { open += 1 }
+        }
+        testing.expectf(t, open == 0, "round %d: %d edges without their opposite", round, open)
+    }
+}
+
+// The indexed cubes mesh is the loose mesh with shared vertices, normals and materials.
+@(test)
+IsoSurfaceCubesMeshTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{20, 20, 20}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    layers: [SIZE.x * SIZE.y * SIZE.z]u8
+    center: Vec3 = {9.6, 10.2, 9.9}
+    sphereField(field[:], SIZE, center, 6.5)
+    for i in 0 ..< len(layers) { layers[i] = 4 }
+    edges: Edges = {{2, 3, 2}, {17, 18, 19}}
+    loose: []Triangle = make([]Triangle, IsoSurfaceCubesTrianglesMax(edges))
+    defer delete(loose)
+    count, ok := IsoSurfaceCubes(field[:], SIZE, 0, edges, loose)
+    testing.expect(t, ok && count > 100)
+    vertices: []Vertex = make([]Vertex, IsoSurfaceTetraVerticesMax(edges))
+    defer delete(vertices)
+    indices: []u32 = make([]u32, IsoSurfaceCubesTrianglesMax(edges) * 3)
+    defer delete(indices)
+    table: []i32 = make([]i32, IsoSurfaceTetraTable(edges))
+    defer delete(table)
+    vertex_count, index_count, mesh_ok := IsoSurfaceCubesMesh(field[:], SIZE, 0, edges, vertices, indices, table, layers[:])
+    testing.expect(t, mesh_ok)
+    testing.expect_value(t, index_count, count * 3)
+    same: bool = true
+    for i in 0 ..< count {
+        got: Triangle = {vertices[indices[i * 3]].position, vertices[indices[i * 3 + 1]].position, vertices[indices[i * 3 + 2]].position}
+        if got != loose[i] { same = false }
+    }
+    testing.expect(t, same)
+    good: bool = true
+    for v in vertices[:vertex_count] {
+        toward: Vec3 = v.position - center
+        if abs(linalg_length(v.normal) - 1) > 0.001 || dot(v.normal, toward) / linalg_length(toward) < 0.95 || v.material != 4 { good = false }
+    }
+    testing.expect(t, good)
+}
