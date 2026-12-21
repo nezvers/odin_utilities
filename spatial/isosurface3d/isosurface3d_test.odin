@@ -353,3 +353,44 @@ IsoSurfaceCapsuleWalkTest :: proc(t: ^testing.T) {
     moved, grounded, _ = IsoSurfaceCapsuleWalk(field[:], SIZE, 0.5, feet, head, 1, {-3, 0, 0}, walk, scratch)
     testing.expectf(t, grounded && abs(moved.z + 1) < 0.1, "a drop within the snap is followed %v %v", moved, grounded)
 }
+
+// The indexed mesh is the loose mesh with its vertices shared: same triangles in the same order, fewer vertices, unit normals that point out of the ball.
+@(test)
+IsoSurfaceMeshTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{20, 20, 20}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    center: Vec3 = {9.6, 10.2, 9.9}
+    sphereField(field[:], SIZE, center, 6.5)
+    edges: Edges = {{2, 3, 2}, {17, 18, 19}}                            // a part of the field, as a chunk would be
+    loose: []Triangle = make([]Triangle, IsoSurfaceTrianglesMax(edges))
+    defer delete(loose)
+    count, ok := IsoSurfaceIn(field[:], SIZE, 0, edges, loose)
+    testing.expect(t, ok && count > 100)
+    vertices: []Vertex = make([]Vertex, IsoSurfaceMeshVerticesMax(edges))
+    defer delete(vertices)
+    indices: []u32 = make([]u32, IsoSurfaceTrianglesMax(edges) * 3)
+    defer delete(indices)
+    table: []i32 = make([]i32, IsoSurfaceMeshTable(edges))
+    defer delete(table)
+    vertex_count, index_count, mesh_ok := IsoSurfaceMesh(field[:], SIZE, 0, edges, vertices, indices, table)
+    testing.expect(t, mesh_ok)
+    testing.expect_value(t, index_count, count * 3)
+    testing.expect(t, vertex_count * 3 < index_count, "vertices are shared (about a sixth of the indices)")
+    same: bool = true
+    for i in 0 ..< count {
+        got: Triangle = {vertices[indices[i * 3]].position, vertices[indices[i * 3 + 1]].position, vertices[indices[i * 3 + 2]].position}
+        if got != loose[i] { same = false }
+    }
+    testing.expect(t, same, "the same triangles in the same order")
+    outward: bool = true
+    for v in vertices[:vertex_count] {
+        length: f32 = linalg_length(v.normal)
+        toward: Vec3 = v.position - center
+        if abs(length - 1) > 0.001 || dot(v.normal, toward) / linalg_length(toward) < 0.95 { outward = false }
+    }
+    testing.expect(t, outward, "unit normals out of the ball")
+    _, _, small := IsoSurfaceMesh(field[:], SIZE, 0, edges, vertices[:5], indices, table)
+    testing.expect(t, !small)
+    _, _, tiny := IsoSurfaceMesh(field[:], SIZE, 0, edges, vertices, indices[:5], table)
+    testing.expect(t, !tiny)
+}
