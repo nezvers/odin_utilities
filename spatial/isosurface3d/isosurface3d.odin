@@ -213,8 +213,8 @@ Brush :: struct {
     high: f32,
 }
 
-// Applies the brush and returns the samples it touched (to give to IsoSurfaceMarkDirty). Empty when the stroke is outside of the field.
-IsoSurfaceBrush :: proc(field: []f32, size: Vec3i, brush: Brush) -> Region {
+// Applies the brush (and with `materials`, one id per sample like the field, building sets the material of the samples it raised: digging leaves what is below) and returns the samples it touched (to give to IsoSurfaceMarkDirty). Empty when the stroke is outside of the field.
+IsoSurfaceBrush :: proc(field: []f32, size: Vec3i, brush: Brush, materials: []u8 = nil, material: u8 = 0) -> Region {
     assert(len(field) >= size.x * size.y * size.z)
     assert(brush.radius > 0)
     region: Region
@@ -246,6 +246,7 @@ IsoSurfaceBrush :: proc(field: []f32, size: Vec3i, brush: Brush) -> Region {
                 }
                 index: int = sampleIndex(size, x, y, z)
                 field[index] = clamp(field[index] + brush.strength * falloff, brush.low, brush.high)
+                if materials != nil && brush.strength > 0 && falloff > 0 { materials[index] = material }
             }
         }
     }
