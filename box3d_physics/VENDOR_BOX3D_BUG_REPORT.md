@@ -137,5 +137,5 @@ This is not a binding bug, but it decides whether the samples can use the vendor
 ## Before filing
 
 - [x] Re-checked against `origin/master` on 2026-12-21: `vendor/box3d` is unchanged since the local checkout, so `LocalManifold.points`, `InvMulQuat` and the `#by_ptr` hull, mesh and compound procs are all still as described.
-- [ ] Attach the C program output for `sizeof(b3LocalManifold)` and the Odin `size_of`.
+- [x] Layout numbers (Box3D commit `804557e`, clang, 64 bit): C `sizeof(b3LocalManifold)` = 48, `offsetof(points)` = 24, `offsetof(pointCount)` = 32 (`points` is an 8 byte pointer). `vendor:box3d` on Odin master: `size_of(LocalManifold)` = 80, `offset_of(pointCount)` = 48 (the 28 byte point struct is inline). The C program prints those three values after `#include "box3d/box3d.h"`.
 - [ ] Decide whether to send three issues or one pull request with the fixes.
