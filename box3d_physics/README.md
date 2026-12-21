@@ -5,7 +5,7 @@
 Run from this folder (`cd box3d_physics`); the commands for checking the whole repository are in the root [README](../README.md).
 
 ```sh
-odin run box3d/tool/build_lib                        # once: builds the Box3D static library into box3d/lib (needs clang and llvm-ar or ar, source in ../references/box3d)
+odin run box3d/tool/build_lib                        # once, from odin_utilities: clones the Box3D sources into references/box3d (git needed), builds the static library into box3d/lib (clang and llvm-ar on Windows, cc and ar elsewhere)
 odin test box3d -strict-style -vet                   # bindings: struct layout against the C headers, a falling sphere
 odin test samples/stacking -strict-style -vet        # one sample package (every samples/<name> has a smoke test)
 odin run demo_raylib                                 # the samples browser on raylib
@@ -13,7 +13,7 @@ odin run demo_karl2d                                 # the same on Karl2D (needs
 odin test demo_common -strict-style -vet             # demo script, headless
 ```
 
-Odin bindings for Box3D (Erin Catto, MIT, <https://github.com/erincatto/box3d>) and all samples of its repository ported to Odin, in a framework agnostic sample browser. Clone Box3D into `references/box3d` (git ignored) before building the library.
+Odin bindings for Box3D (Erin Catto, MIT, <https://github.com/erincatto/box3d>) and all samples of its repository ported to Odin, in a framework agnostic sample browser. The library is not in the repository: until `tool/build_lib` has run, compiling stops with the exact command (like Odin's vendor packages). It fetches the sources itself; `BOX3D_SOURCE=<checkout>` uses sources you already have. The bindings are our own, not `vendor:box3d`: Odin's vendor copy is the Box3D of 29 July 2026 and lacks the mover, pogo and tire joints, motion lock joint, buoyancy, mesh collide functions, `Hull2D` and more that the samples of December 2026 use (and its binding has layout bugs); these bindings follow commit 804557e of 15 December 2026.
 
 ## Library
 - `box3d/` (package `box3d`): the bindings of `include/box3d/*.h` (`b3CreateWorld` is `b3.CreateWorld`, `b3_dynamicBody` is `.dynamicBody`, `Vec3 :: [3]f32`). `abi_test.odin` compares size, alignment and every field offset with the C compiler. `lib/` holds the static library (`*.lib` and `*.a` are git ignored; `tool/build_lib` makes them). Windows x64, Linux and macOS names are declared, only the one you build exists; there is no web build. Tested on Windows x64 and Linux x86_64 (`cc` and `ar`); ARM64 Linux and macOS are only compile checked.

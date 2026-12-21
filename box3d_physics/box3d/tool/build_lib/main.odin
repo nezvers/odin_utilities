@@ -1,8 +1,9 @@
 package build_lib
 
 // Builds the static library the bindings link (box3d/lib/box3d_<os>_<arch>.lib or .a) from the C sources of Box3D, which are not part of this
-// repository: clone https://github.com/erincatto/box3d into odin_utilities/references/box3d (or set BOX3D_SOURCE to another checkout).
-// Needs clang (or gcc / cc) and an archiver (llvm-ar / ar) in the PATH. The library is git ignored.
+// repository: it clones https://github.com/erincatto/box3d into odin_utilities/references/box3d when that is missing (git is needed) and checks out the
+// commit the bindings were written and tested against; BOX3D_SOURCE names another checkout instead (used as it is).
+// Needs clang (or cc) and an archiver (llvm-ar / ar) in the PATH. The library is git ignored.
 //
 //     odin run box3d_physics/box3d/tool/build_lib
 
@@ -17,8 +18,11 @@ main :: proc() {
         source = fmt.tprintf("%s../../../../references/box3d", here)
     }
     if !os.exists(fmt.tprintf("%s/src/body.c", source)) {
-        fmt.eprintln("no Box3D sources at", source, "- clone https://github.com/erincatto/box3d there or set BOX3D_SOURCE")
-        os.exit(1)
+        if len(os.get_env("BOX3D_SOURCE", context.temp_allocator)) > 0 {
+            fmt.eprintln("BOX3D_SOURCE has no Box3D sources:", source)
+            os.exit(1)
+        }
+        fetch(source)
     }
     name: string
     when ODIN_OS == .Windows {
@@ -73,6 +77,28 @@ main :: proc() {
     if !run(command[:]) { os.exit(1) }
     for object in objects { _ = os.remove(object) }
     fmt.println("built", library)
+}
+
+// The commit of Box3D the bindings match (struct layouts are checked by abi_test.odin against the headers of exactly this one)
+SOURCE_COMMIT :: "804557e"
+SOURCE_URL :: "https://github.com/erincatto/box3d"
+
+// Clone the sources next to the other references, or say exactly what to run by hand
+fetch :: proc(source: string) {
+    fmt.println("Box3D sources not found, fetching", SOURCE_URL, "into", source)
+    if !have("git") {
+        fmt.eprintln("git is not installed. Install it, or get the sources yourself:")
+        fmt.eprintfln("    git clone %s <folder>", SOURCE_URL)
+        fmt.eprintfln("    git -C <folder> checkout %s", SOURCE_COMMIT)
+        fmt.eprintln("and run again with BOX3D_SOURCE=<folder>")
+        os.exit(1)
+    }
+    if !run({"git", "clone", SOURCE_URL, source}) || !run({"git", "-C", source, "checkout", SOURCE_COMMIT}) {
+        fmt.eprintln("fetching failed (no network?). By hand:")
+        fmt.eprintfln("    git clone %s %s", SOURCE_URL, source)
+        fmt.eprintfln("    git -C %s checkout %s", source, SOURCE_COMMIT)
+        os.exit(1)
+    }
 }
 
 have :: proc(program: string) -> bool {
