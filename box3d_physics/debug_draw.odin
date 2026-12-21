@@ -7,7 +7,7 @@ package box3d_odin
 
 import "base:runtime"
 import "core:fmt"
-import b3 "vendor:box3d"
+import b3 "box3d"
 
 MAX_DEBUG_SHAPES :: 1 << 16
 
@@ -100,6 +100,8 @@ createDebugShape :: proc "c" (debug_shape: ^b3.DebugShape, user_context: rawptr)
     case .compoundShape:
         slot.kind = .COMPOUND
         slot.compound = debug_shape.compound
+    case .shapeTypeCount:
+        return nil
     }
     return rawptr(uintptr((uintptr(slot) - uintptr(&debug_shapes.slots[0])) / size_of(DebugShapeSlot) + 1))
 }
@@ -126,9 +128,9 @@ DebugShapesAttach :: proc(world_def: ^b3.WorldDef) {
 
 // A convex hull: the faces fanned from their first corner
 DrawHull :: proc(transform: b3.Transform, hull: ^b3.HullData, color: Vec4) {
-    points: [^]b3.Vec3 = ([^]b3.Vec3)(b3.GetHullPoints(hull).?)
-    edges: [^]b3.HullHalfEdge = ([^]b3.HullHalfEdge)(b3.GetHullEdges(hull).?)
-    faces: [^]b3.HullFace = ([^]b3.HullFace)(b3.GetHullFaces(hull).?)
+    points: [^]b3.Vec3 = b3.GetHullPoints(hull)
+    edges: [^]b3.HullHalfEdge = b3.GetHullEdges(hull)
+    faces: [^]b3.HullFace = b3.GetHullFaces(hull)
     for f in 0 ..< int(hull.faceCount) {
         first: u8 = faces[f].edge
         // fan around the first vertex of the face
@@ -148,8 +150,8 @@ DrawHull :: proc(transform: b3.Transform, hull: ^b3.HullData, color: Vec4) {
 // Triangles of a mesh with the scale, double sided: terrain is looked at from every side
 @(private="file")
 drawMesh :: proc(transform: b3.Transform, mesh: ^b3.MeshData, scale: b3.Vec3, color: Vec4) {
-    vertices: [^]b3.Vec3 = ([^]b3.Vec3)(b3.GetMeshVertices(mesh).?)
-    triangles: [^]b3.MeshTriangle = ([^]b3.MeshTriangle)(b3.GetMeshTriangles(mesh).?)
+    vertices: [^]b3.Vec3 = b3.GetMeshVertices(mesh)
+    triangles: [^]b3.MeshTriangle = b3.GetMeshTriangles(mesh)
     // a mesh that is not in view at all costs nothing
     if !boundsInView(transform, mesh.bounds, scale) { return }
     for i in 0 ..< int(mesh.triangleCount) {
@@ -208,29 +210,28 @@ boundsInView :: proc(transform: b3.Transform, bounds: b3.AABB, scale: b3.Vec3) -
 @(private="file")
 drawCompound :: proc(transform: b3.Transform, compound: ^b3.CompoundData, color: Vec4) {
     for i in 0 ..< int(compound.sphereCount) {
-        child: b3.CompoundSphere = GetCompoundSphere(compound, i32(i))
+        child: b3.CompoundSphere = b3.GetCompoundSphere(compound, i32(i))
         DrawSolidSphere(transform, child.sphere, color)
     }
     for i in 0 ..< int(compound.capsuleCount) {
-        child: b3.CompoundCapsule = GetCompoundCapsule(compound, i32(i))
+        child: b3.CompoundCapsule = b3.GetCompoundCapsule(compound, i32(i))
         DrawSolidCapsule(transform, child.capsule, color)
     }
     for i in 0 ..< int(compound.hullCount) {
-        child: b3.CompoundHull = GetCompoundHull(compound, i32(i))
+        child: b3.CompoundHull = b3.GetCompoundHull(compound, i32(i))
         DrawHull(b3.MulTransforms(transform, child.transform), child.hull, color)
     }
     for i in 0 ..< int(compound.meshCount) {
-        child: b3.CompoundMesh = GetCompoundMesh(compound, i32(i))
+        child: b3.CompoundMesh = b3.GetCompoundMesh(compound, i32(i))
         drawMesh(b3.MulTransforms(transform, child.transform), child.meshData, child.scale, color)
     }
 }
 
 @(private="file")
-drawShape :: proc "c" (user_shape: rawptr, world_transform: b3.WorldTransform, color: b3.HexColor, user_context: rawptr) -> bool {
+drawShape :: proc "c" (user_shape: rawptr, transform: b3.WorldTransform, color: b3.HexColor, user_context: rawptr) {
     context = runtime.default_context()
-    transform: b3.Transform = Tf(world_transform)
     slot: ^DebugShapeSlot = slotOf(user_shape)
-    if slot == nil { return false }
+    if slot == nil { return }
     rgba: Vec4 = MakeColor(color)
     switch slot.kind {
     case .FREE:
@@ -241,7 +242,6 @@ drawShape :: proc "c" (user_shape: rawptr, world_transform: b3.WorldTransform, c
     case .HEIGHT_FIELD: drawHeightField(transform, slot.height_field, rgba)
     case .COMPOUND: drawCompound(transform, slot.compound, rgba)
     }
-    return true
 }
 
 @(private="file")
@@ -253,7 +253,7 @@ drawSegment :: proc "c" (p1, p2: b3.Pos, color: b3.HexColor, user_context: rawpt
 @(private="file")
 drawTransform :: proc "c" (transform: b3.WorldTransform, user_context: rawptr) {
     context = runtime.default_context()
-    DrawAxes(Tf(transform), 0.5)
+    DrawAxes(transform, 0.5)
 }
 
 @(private="file")
@@ -283,7 +283,7 @@ drawBounds :: proc "c" (aabb: b3.AABB, color: b3.HexColor, user_context: rawptr)
 @(private="file")
 drawBox :: proc "c" (extents: b3.Vec3, transform: b3.WorldTransform, color: b3.HexColor, user_context: rawptr) {
     context = runtime.default_context()
-    DrawCube(Tf(transform), extents * 2, MakeColor(color))
+    DrawCube(transform, extents * 2, MakeColor(color))
 }
 
 @(private="file")

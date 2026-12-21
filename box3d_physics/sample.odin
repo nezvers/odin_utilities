@@ -11,7 +11,7 @@ package box3d_odin
 
 import "core:fmt"
 import "core:math"
-import b3 "vendor:box3d"
+import b3 "box3d"
 
 MAX_SAMPLES :: 256
 SCREEN_TEXT_LINES :: 48
@@ -179,7 +179,7 @@ MotionRotation :: enum {
     FIXED_ROTATION,
 }
 
-// Locks in world axes: the body motion locks of Box3D (the newer motion lock joint is not in vendor:box3d)
+// Locks in world axes, built from a motion lock joint and body fixed rotation
 MotionLockFlags :: struct {
     linear_x: bool,
     linear_y: bool,
@@ -187,27 +187,50 @@ MotionLockFlags :: struct {
     rotation: MotionRotation,
 }
 
-MotionLocksOf :: proc(flags: MotionLockFlags) -> b3.MotionLocks {
-    locks: b3.MotionLocks = {linearX = flags.linear_x, linearY = flags.linear_y, linearZ = flags.linear_z}
-    // spinning about an axis locks the other two
-    switch flags.rotation {
-    case .FREE_ROTATION:
-    case .SPIN_X: locks.angularY = true; locks.angularZ = true
-    case .SPIN_Y: locks.angularX = true; locks.angularZ = true
-    case .SPIN_Z: locks.angularX = true; locks.angularY = true
-    case .FIXED_ROTATION: locks.angularX = true; locks.angularY = true; locks.angularZ = true
-    }
-    return locks
-}
-
-// Lock the body motion. The first argument is kept for the C++ call shape (a static body the joint would be made against); there is no joint, so it returns the null joint.
+// Holds the body to a static body with a motion lock joint at its center of mass: call it after the shapes of the body exist
 CreateMotionLock :: proc(ground: b3.BodyId, body: b3.BodyId, flags: MotionLockFlags) -> b3.JointId {
-    b3.Body_SetMotionLocks(body, MotionLocksOf(flags))
-    return b3.nullJointId
+    b3.Body_SetFixedRotation(body, flags.rotation == .FIXED_ROTATION)
+
+    joint_def: b3.MotionLockJointDef = b3.DefaultMotionLockJointDef()
+    joint_def.lockLinearX = flags.linear_x
+    joint_def.lockLinearY = flags.linear_y
+    joint_def.lockLinearZ = flags.linear_z
+
+    frame_q: b3.Quat = b3.Quat_identity
+    if flags.rotation == .SPIN_X || flags.rotation == .SPIN_Y || flags.rotation == .SPIN_Z {
+        joint_def.lockAngularXY = true
+        if flags.rotation == .SPIN_X {
+            frame_q = b3.MakeQuatFromAxisAngle(b3.Vec3_axisY, 0.5 * b3.PI)
+            joint_def.lockLinearX = flags.linear_z
+            joint_def.lockLinearZ = flags.linear_x
+        } else if flags.rotation == .SPIN_Y {
+            frame_q = b3.MakeQuatFromAxisAngle(b3.Vec3_axisX, -0.5 * b3.PI)
+            joint_def.lockLinearY = flags.linear_z
+            joint_def.lockLinearZ = flags.linear_y
+        }
+    }
+
+    if !joint_def.lockLinearX && !joint_def.lockLinearY && !joint_def.lockLinearZ && !joint_def.lockAngularXY {
+        return b3.nullJointId
+    }
+
+    joint_def.base.bodyIdA = ground
+    joint_def.base.bodyIdB = body
+    joint_def.base.localFrameA.q = b3.InvMulQuat(b3.Body_GetRotation(ground), frame_q)
+    joint_def.base.localFrameA.p = b3.Body_GetLocalPoint(ground, b3.Body_GetWorldCenter(body))
+    joint_def.base.localFrameB.q = b3.InvMulQuat(b3.Body_GetRotation(body), frame_q)
+    joint_def.base.localFrameB.p = b3.Body_GetLocalCenter(body)
+    return b3.CreateMotionLockJoint(b3.Body_GetWorld(body), joint_def)
 }
 
+// Motion lock against one shared static body at the origin, made on first use
 LockMotion :: proc(ctx: ^SampleContext, body: b3.BodyId, flags: MotionLockFlags) -> b3.JointId {
-    return CreateMotionLock(b3.nullBodyId, body, flags)
+    if b3.IS_NULL(ctx.lock_ground) {
+        body_def: b3.BodyDef = b3.DefaultBodyDef()
+        body_def.name = "lock ground"
+        ctx.lock_ground = b3.CreateBody(ctx.world, body_def)
+    }
+    return CreateMotionLock(ctx.lock_ground, body, flags)
 }
 
 // WASD, space, shift and control, active in third person only so the free camera keeps its keys (GetMoverInput)
@@ -277,7 +300,7 @@ MeasureEnergy :: proc(world: b3.WorldId, bodies: []b3.BodyId) -> MechanicalEnerg
         // the inertia tensor is in the body frame: bring the angular velocity back to it
         w: Vec3 = b3.InvRotateVector(b3.Body_GetRotation(body), b3.Body_GetAngularVelocity(body))
         energy.linear += 0.5 * mass_data.mass * b3.Dot(v, v)
-        energy.angular += 0.5 * b3.Dot(w, mass_data.inertia * w)
+        energy.angular += 0.5 * b3.Dot(w, b3.MulMV(mass_data.inertia, w))
         energy.potential -= mass_data.mass * b3.Dot(gravity, b3.Body_GetWorldCenter(body))
     }
     return energy
@@ -455,7 +478,8 @@ SampleStep :: proc(ctx: ^SampleContext) {
     b3.World_EnableSleeping(ctx.world, ctx.enable_sleep)
     b3.World_EnableWarmStarting(ctx.world, ctx.enable_warm_starting)
     b3.World_EnableContinuous(ctx.world, ctx.enable_continuous)
-    // restitution iterations and propagation are settings of a newer Box3D than vendor:box3d: the fields stay for the samples' controls
+    b3.World_SetRestitutionIterations(ctx.world, ctx.restitution_iterations)
+    b3.World_EnableRestitutionPropagation(ctx.world, ctx.enable_restitution_propagation)
 
     if time_step > 0 {
         b3.World_Step(ctx.world, time_step, ctx.sub_steps)
@@ -565,8 +589,7 @@ mouseDownDefault :: proc(host: ^SampleHost, button: MouseButton) {
             body_def.linearVelocity = direction * (20 * ctx.launch_speed_scale)
             body: b3.BodyId = b3.CreateBody(ctx.world, body_def)
             shape_def.density *= 4
-            sphere: b3.Sphere = {radius = 0.25}
-            _ = b3.CreateSphereShape(body, shape_def, &sphere)
+            _ = b3.CreateSphereShape(body, shape_def, b3.Sphere{radius = 0.25})
         }
         return
     }
@@ -599,7 +622,7 @@ mouseDownDefault :: proc(host: ^SampleHost, button: MouseButton) {
     joint_def.maxSpringForce = ctx.mouse_force_scale * mg
     if mass_data.mass > 0 {
         // this acts like angular friction
-        trace: f32 = mass_data.inertia[0, 0] + mass_data.inertia[1, 1] + mass_data.inertia[2, 2]
+        trace: f32 = mass_data.inertia.cx.x + mass_data.inertia.cy.y + mass_data.inertia.cz.z
         lever: f32 = math.sqrt(trace / (3 * mass_data.mass))
         joint_def.maxVelocityTorque = 0.5 * lever * mg
     }

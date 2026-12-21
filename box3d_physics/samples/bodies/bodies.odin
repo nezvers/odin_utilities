@@ -2,7 +2,7 @@
 package box3d_sample_bodies
 
 import "core:math"
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 FLT_EPSILON :: 1.1920929e-7
@@ -13,6 +13,7 @@ register_bodies :: proc "contextless" () {
     b3o.RegisterSample({category = "Bodies", name = "Spinning Book", create = spinning_books_create})
     b3o.RegisterSample({category = "Bodies", name = "Gyroscopic Torque", create = gyro_torque_create, render = gyro_torque_render})
     b3o.RegisterSample({category = "Bodies", name = "Gyroscopic Precession", create = precession_create, render = precession_render})
+    b3o.RegisterSample({category = "Bodies", name = "Spinning Capsule", create = spinning_capsule_create, controls = spinning_capsule_controls, render = spinning_capsule_render})
     b3o.RegisterSample({category = "Bodies", name = "Weeble", create = weeble_create, controls = weeble_controls, render = weeble_render})
     b3o.RegisterSample({category = "Bodies", name = "Disable", create = disable_create, controls = disable_controls, step = disable_step})
     b3o.RegisterSample({category = "Bodies", name = "Cast", custom_mouse = true, create = body_cast_create, destroy = body_cast_destroy, mouse_down = body_cast_mouse_down, mouse_up = body_cast_mouse_up, mouse_move = body_cast_mouse_move, render = body_cast_render})
@@ -170,7 +171,7 @@ body_type_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         shape_def.density = 2
-        _ = b3.CreateCapsuleShape(body_type_touching_body_id, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(body_type_touching_body_id, shape_def, capsule)
     }
 
     // Create a separate floating body
@@ -187,7 +188,7 @@ body_type_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         shape_def.density = 2
-        _ = b3.CreateSphereShape(body_type_floating_body_id, shape_def, &sphere)
+        _ = b3.CreateSphereShape(body_type_floating_body_id, shape_def, sphere)
     }
 }
 
@@ -397,10 +398,10 @@ precession_create :: proc(ctx: ^b3o.SampleContext) {
     mass_data: b3.MassData = b3.Body_GetMassData(precession_top_id)
     precession_mass = mass_data.mass
     precession_pivot_distance = mass_data.center.y
-    precession_spin_inertia = mass_data.inertia[1, 1]
+    precession_spin_inertia = mass_data.inertia.cy.y
 
     // Transverse inertia belongs about the pivot, not the center of mass
-    transverse: f32 = 0.5 * (mass_data.inertia[0, 0] + mass_data.inertia[2, 2])
+    transverse: f32 = 0.5 * (mass_data.inertia.cx.x + mass_data.inertia.cz.z)
     precession_transverse_inertia = transverse + precession_mass * precession_pivot_distance * precession_pivot_distance
 
     precession_gravity = b3.Length(b3.World_GetGravity(ctx.world))
@@ -498,6 +499,85 @@ precession_render :: proc(ctx: ^b3o.SampleContext) {
 }
 
 // ------------------------------------------------------------------------------------------------
+// Spinning Capsule: shows that gyroscopic torque is necessary for plausible behavior on long skinny objects.
+// ------------------------------------------------------------------------------------------------
+
+@(private="file") spinning_capsule_id: b3.BodyId
+@(private="file") spinning_capsule_length: f32
+@(private="file") spinning_capsule_tolerance: f32
+
+@(private="file")
+spinning_capsule_create_scene :: proc(ctx: ^b3o.SampleContext) {
+    // The tolerance only applies to bodies created after it is set
+    capacity: b3.Capacity
+    b3o.SampleCreateWorld(ctx, &capacity)
+    b3.World_SetIsotropicInertiaTolerance(ctx.world, spinning_capsule_tolerance)
+
+    b3o.AddGroundBox(ctx, 20)
+
+    radius: f32 = 0.2
+    half_length: f32 = 0.5 * spinning_capsule_length
+    capsule: b3.Capsule = {{0, -half_length, 0}, {0, half_length, 0}, radius}
+
+    // Stand on the lower cap, tilted about it
+    rotation: b3.Quat = b3.MakeQuatFromAxisAngle(b3.Vec3_axisZ, 15 * b3.PI / 180)
+    axis: b3.Vec3 = b3.RotateVector(rotation, b3.Vec3_axisY)
+
+    body_def: b3.BodyDef = b3.DefaultBodyDef()
+    body_def.type = .dynamicBody
+    body_def.position = b3.OffsetPos({0, radius, 0}, half_length * axis)
+    body_def.rotation = rotation
+    body_def.angularVelocity = 20 * axis
+    spinning_capsule_id = b3.CreateBody(ctx.world, body_def)
+
+    shape_def: b3.ShapeDef = b3.DefaultShapeDef()
+    _ = b3.CreateCapsuleShape(spinning_capsule_id, shape_def, capsule)
+}
+
+spinning_capsule_create :: proc(ctx: ^b3o.SampleContext) {
+    if !ctx.restart {
+        b3o.SetView(ctx, 30, 25, 15, {0, 1, 0})
+    }
+
+    spinning_capsule_length = 4
+    spinning_capsule_tolerance = b3.World_GetIsotropicInertiaTolerance(ctx.world)
+    spinning_capsule_create_scene(ctx)
+}
+
+spinning_capsule_controls :: proc(ctx: ^b3o.SampleContext) {
+    changed: bool = false
+    if b3o.UiSlider(ctx.ui, "Length", &spinning_capsule_length, 0, 8) { changed = true }
+    if b3o.UiSlider(ctx.ui, "Tolerance", &spinning_capsule_tolerance, 0, 1) { changed = true }
+    if b3o.UiButton(ctx.ui, "Reset") || changed {
+        spinning_capsule_create_scene(ctx)
+    }
+}
+
+spinning_capsule_render :: proc(ctx: ^b3o.SampleContext) {
+    // Same measure the world uses to skip the gyroscopic solve: the deviatoric part of the inertia
+    // relative to its mean.
+    inertia: b3.Matrix3 = b3.Body_GetLocalRotationalInertia(spinning_capsule_id)
+    mean: f32 = (inertia.cx.x + inertia.cy.y + inertia.cz.z) / 3
+    dx: f32 = inertia.cx.x - mean
+    dy: f32 = inertia.cy.y - mean
+    dz: f32 = inertia.cz.z - mean
+    off_diagonal: f32 = inertia.cy.x * inertia.cy.x + inertia.cz.x * inertia.cz.x + inertia.cz.y * inertia.cz.y
+    deviation: f32 = dx * dx + dy * dy + dz * dz + 2 * off_diagonal
+    anisotropy: f32 = math.sqrt(2 * deviation / 3) / mean if mean > 0 else 0
+    is_gyroscopic: bool = anisotropy > spinning_capsule_tolerance
+
+    center: b3.Pos = b3.Body_GetWorldCenter(spinning_capsule_id)
+    axis: b3.Vec3 = b3.RotateVector(b3.Body_GetRotation(spinning_capsule_id), b3.Vec3_axisY)
+    omega: b3.Vec3 = b3.Body_GetAngularVelocity(spinning_capsule_id)
+    tilt: f32 = math.acos(clamp(abs(axis.y), 0, 1))
+
+    b3o.DrawLine(center, b3.OffsetPos(center, 0.2 * omega), b3o.MakeColor(.Yellow))
+
+    b3o.DrawTextLine(ctx, "anisotropy %.2f, gyroscopic torque %s", anisotropy, "on" if is_gyroscopic else "off")
+    b3o.DrawTextLine(ctx, "tilt %.0f deg, spin %.1f rad/s", (180 / b3.PI) * tilt, b3.Dot(omega, axis))
+}
+
+// ------------------------------------------------------------------------------------------------
 // Weeble
 // ------------------------------------------------------------------------------------------------
 
@@ -520,7 +600,7 @@ weeble_create :: proc(ctx: ^b3o.SampleContext) {
     capsule: b3.Capsule = {{0, -1, 0}, {0, 1, 0}, 1}
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     shape_def.baseMaterial.rollingResistance = 0.1
-    _ = b3.CreateCapsuleShape(weeble_id, shape_def, &capsule)
+    _ = b3.CreateCapsuleShape(weeble_id, shape_def, capsule)
 
     mass: f32 = b3.Body_GetMass(weeble_id)
     inertia_tensor: b3.Matrix3 = b3.Body_GetLocalRotationalInertia(weeble_id)
@@ -528,7 +608,7 @@ weeble_create :: proc(ctx: ^b3o.SampleContext) {
     offset: b3.Vec3 = {0, -1.5, 0}
 
     // See: https://en.wikipedia.org/wiki/Parallel_axis_theorem
-    inertia_tensor = inertia_tensor + b3.Steiner(mass, offset)
+    inertia_tensor = b3.AddMM(inertia_tensor, b3.Steiner(mass, offset))
 
     mass_data: b3.MassData = {
         mass = mass,
@@ -603,7 +683,7 @@ disable_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {0, (f32(DISABLE_COUNT) - f32(link)) * link_length + 1, 0}
         body_def.type = .dynamicBody if b3.IS_NON_NULL(parent_id) else .kinematicBody
         child_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(child_id, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(child_id, shape_def, capsule)
         disable_body_ids[link] = child_id
 
         if b3.IS_NON_NULL(parent_id) {
@@ -624,7 +704,7 @@ disable_create :: proc(ctx: ^b3o.SampleContext) {
     disable_ball_id = b3.CreateBody(ctx.world, body_def)
 
     sphere: b3.Sphere = {{0, 0, 0}, 0.5}
-    _ = b3.CreateSphereShape(disable_ball_id, shape_def, &sphere)
+    _ = b3.CreateSphereShape(disable_ball_id, shape_def, sphere)
 }
 
 disable_controls :: proc(ctx: ^b3o.SampleContext) {
@@ -723,16 +803,16 @@ body_cast_mouse_up :: proc(ctx: ^b3o.SampleContext, p: b3o.Vec2, button: b3o.Mou
 body_cast_mouse_move :: proc(ctx: ^b3o.SampleContext, p: b3o.Vec2) {
     if body_cast_tracking {
         origin: b3.Pos = body_cast_cursor_point(ctx, p)
-        body_cast_transform.p = body_cast_base_translation + b3o.PosToVec3(origin - body_cast_origin)
+        body_cast_transform.p = body_cast_base_translation + b3.SubPos(origin, body_cast_origin)
     }
 }
 
 body_cast_render :: proc(ctx: ^b3o.SampleContext) {
     b3o.DrawGroundGrid(10)
     t: b3.WorldTransform = {{0, 0.1, 0}, b3.Quat_identity}
-    b3o.DrawAxes(b3o.Tf(t), 4)
+    b3o.DrawAxes(t, 4)
 
-    b3o.DrawHull(b3o.Tf(body_cast_transform), body_cast_cylinder, b3o.MakeColor(.Blue))
+    b3o.DrawHull(body_cast_transform, body_cast_cylinder, b3o.MakeColor(.Blue))
 
     // Cast ray
     {
@@ -763,18 +843,18 @@ body_cast_render :: proc(ctx: ^b3o.SampleContext) {
         translation: b3.Vec3 = {8, 0, 0}
         filter: b3.QueryFilter = b3.DefaultQueryFilter()
         max_fraction: f32 = 1
-        can_encroach: b32 = true
+        can_encroach: bool = true
         result: b3.BodyCastResult = b3.Body_CastShape(body_cast_body_id, origin, proxy, translation, filter, max_fraction, can_encroach, body_cast_transform)
 
         sphere_center: b3.Pos = b3.OffsetPos(origin, sphere.center)
         if result.hit {
             st: b3.WorldTransform = {origin + result.fraction * translation, b3.Quat_identity}
-            b3o.DrawSolidSphere(b3o.Tf(st), sphere, b3o.MakeColor(.Green))
+            b3o.DrawSolidSphere(st, sphere, b3o.MakeColor(.Green))
             hit_point: b3.Pos = result.point
             b3o.DrawLine(hit_point, hit_point + 0.2 * result.normal, b3o.MakeColor(.Yellow))
         } else {
             st: b3.WorldTransform = {origin + max_fraction * translation, b3.Quat_identity}
-            b3o.DrawSolidSphere(b3o.Tf(st), sphere, b3o.MakeColor(.White))
+            b3o.DrawSolidSphere(st, sphere, b3o.MakeColor(.White))
         }
 
         b3o.DrawLine(sphere_center, sphere_center + max_fraction * translation, b3o.MakeColor(.White))
@@ -886,7 +966,7 @@ fixed_rotation_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {0, 0.5, 0}
 
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
     }
 
     {
@@ -895,11 +975,11 @@ fixed_rotation_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.type = .dynamicBody
         body_def.gravityScale = 0
         body_def.enableSleep = false
-        body_def.motionLocks = {angularX = true, angularY = true, angularZ = true}
+        body_def.fixedRotation = true
 
         capsule.radius = 0.2
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
     }
 }
 
@@ -947,13 +1027,13 @@ class_ring_create :: proc(ctx: ^b3o.SampleContext) {
 
     for i in 0 ..< N {
         capsule: b3.Capsule = {vertices[i], vertices[(i + 1) % N], TUBE_RADIUS}
-        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
     }
 
     // Heavy gem provides the mass asymmetry that drives the inversion
     shape_def.density = 2
     sphere: b3.Sphere = {center = {0, -0.65 * R, 0}, radius = 0.3}
-    _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
+    _ = b3.CreateSphereShape(body_id, shape_def, sphere)
 
     angular_velocity: b3.Vec3 = b3.RotateVector(body_def.rotation, {0, 100, 0})
     b3.Body_SetAngularVelocity(body_id, angular_velocity)

@@ -1,7 +1,7 @@
 package box3d_sample_ghost
 
 import "core:math"
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 // Roof ridges with crest angles from 1 to 20 degrees, separated by flat runs. The angles straddle the cutoffs of engines that keep one convex bit per

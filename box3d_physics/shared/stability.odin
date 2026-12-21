@@ -3,7 +3,7 @@ package box3d_shared
 
 import "core:sync"
 import "core:testing"
-import b3 "vendor:box3d"
+import b3 "../box3d"
 
 // Thin fast boxes dropped on a wave mesh. Stresses continuous collision and mesh contact stability, and doubles as a determinism scenario
 // via the sleep hash. (Named StabilityMeshDrop here: mesh_drop.odin has the other scene of the C code that is called MeshDrop.)

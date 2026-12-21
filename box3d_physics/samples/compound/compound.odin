@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_compound.cpp
 package box3d_sample_compound
 
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 import shared "../../shared"
 
@@ -72,7 +72,7 @@ simple_create :: proc(ctx: ^b3o.SampleContext) {
         ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-        _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
+        _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
     }
 
     b3.World_SetContactRecycleDistance(ctx.world, 0)
@@ -85,7 +85,7 @@ simple_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         sphere: b3.Sphere = {b3.Vec3_zero, 0.25}
-        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
     }
 
     ctx.launch_speed_scale = 1
@@ -94,7 +94,7 @@ simple_create :: proc(ctx: ^b3o.SampleContext) {
 // Shared by Simple, Spheres and Hulls
 simple_render :: proc(ctx: ^b3o.SampleContext) {
     draw_origin_axes(1)
-    b3o.DrawTextLine(ctx, "compound tree height = %d", b3o.CompoundTreeHeight(compound))
+    b3o.DrawTextLine(ctx, "compound tree height = %d", compound.treeHeight)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -128,7 +128,7 @@ spheres_create :: proc(ctx: ^b3o.SampleContext) {
     ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-    _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
+    _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -175,7 +175,7 @@ hulls_create :: proc(ctx: ^b3o.SampleContext) {
     ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-    _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
+    _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -232,7 +232,7 @@ tile_floor_create :: proc(ctx: ^b3o.SampleContext) {
         ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-        _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
+        _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
     }
 
     {
@@ -243,7 +243,7 @@ tile_floor_create :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         sphere: b3.Sphere = {b3.Vec3_zero, 0.25}
-        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
     }
 }
 
@@ -253,8 +253,8 @@ tile_floor_render :: proc(ctx: ^b3o.SampleContext) {
     b3o.DrawTextLine(ctx, "compound hull count = %d, mesh count = %d", compound.hullCount, compound.meshCount)
     b3o.DrawTextLine(ctx, "compound byte count = %d", compound.byteCount)
 
-    tree_bytes: i32 = compound.tree.nodeCount * i32(size_of(b3.TreeNode))
-    b3o.DrawTextLine(ctx, "compound tree byte count = %d, height = %d", tree_bytes, b3o.CompoundTreeHeight(compound))
+    tree_bytes: i32 = compound.nodeCount * i32(size_of(b3.TreeNode))
+    b3o.DrawTextLine(ctx, "compound tree byte count = %d, height = %d", tree_bytes, compound.treeHeight)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -313,7 +313,7 @@ mesh_tile_create :: proc(ctx: ^b3o.SampleContext) {
         ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-        _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
+        _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
     }
 }
 
@@ -322,8 +322,8 @@ mesh_tile_render :: proc(ctx: ^b3o.SampleContext) {
 
     b3o.DrawTextLine(ctx, "compound instance count = %d, byte count = %d", compound.meshCount, compound.byteCount)
 
-    tree_bytes: i32 = compound.tree.nodeCount * i32(size_of(b3.TreeNode))
-    b3o.DrawTextLine(ctx, "compound tree byte count = %d, height = %d", tree_bytes, b3o.CompoundTreeHeight(compound))
+    tree_bytes: i32 = compound.nodeCount * i32(size_of(b3.TreeNode))
+    b3o.DrawTextLine(ctx, "compound tree byte count = %d, height = %d", tree_bytes, compound.treeHeight)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -407,7 +407,7 @@ village_box_query_fcn :: proc "c" (shape_id: b3.ShapeId, user_context: rawptr) -
         body_transform: b3.WorldTransform = b3.Body_GetTransform(b3.Shape_GetBody(shape_id))
         world_to_local: b3.Transform = b3.InvMulWorldTransforms(body_transform, b3.WorldTransform_identity)
         local_box: b3.AABB = b3.AABB_Transform(world_to_local, query.aabb)
-        b3o.QueryCompoundPtr(compound, local_box, count_compound_child_fcn, &query.child_count)
+        b3.QueryCompound(b3.Shape_GetCompound(shape_id), local_box, count_compound_child_fcn, &query.child_count)
     }
 
     return true
@@ -546,13 +546,13 @@ village_create :: proc(ctx: ^b3o.SampleContext) {
 
         def: b3.CompoundDef
         def.capsules = raw_data(village_capsules[:])
-        def.capsuleCount = int(capsule_index)
+        def.capsuleCount = i32(capsule_index)
         def.hulls = raw_data(village_hulls[:])
         def.hullCount = VILLAGE_HULL_COUNT
         def.meshes = raw_data(village_meshes[:]) if building_mesh != nil else nil
-        def.meshCount = int(mesh_index)
+        def.meshCount = i32(mesh_index)
         def.spheres = raw_data(village_spheres[:])
-        def.sphereCount = int(sphere_index)
+        def.sphereCount = i32(sphere_index)
 
         compound = b3.CreateCompound(def)
 
@@ -562,7 +562,7 @@ village_create :: proc(ctx: ^b3o.SampleContext) {
         ground_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
-        _ = b3.CreateBakedCompoundShape(ground_id, shape_def, compound)
+        _ = b3.CreateBakedCompoundShape(ground_id, &shape_def, compound)
 
         shared.DestroyMeshData(building_mesh)
     }
@@ -651,8 +651,8 @@ village_render :: proc(ctx: ^b3o.SampleContext) {
         compound.hullCount, compound.meshCount, compound.sphereCount)
     b3o.DrawTextLine(ctx, "compound byte count = %d", compound.byteCount)
 
-    tree_bytes: i32 = compound.tree.nodeCount * i32(size_of(b3.TreeNode))
-    b3o.DrawTextLine(ctx, "compound tree byte count = %d, height = %d", tree_bytes, b3o.CompoundTreeHeight(compound))
+    tree_bytes: i32 = compound.nodeCount * i32(size_of(b3.TreeNode))
+    b3o.DrawTextLine(ctx, "compound tree byte count = %d, height = %d", tree_bytes, compound.treeHeight)
 
     // not ported: GetLastCompoundDrawStats ("compound children drawn"), the debug draw of the framework does not cull compound children
 }

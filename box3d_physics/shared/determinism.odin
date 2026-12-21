@@ -3,7 +3,7 @@ package box3d_shared
 
 import "core:sync"
 import "core:testing"
-import b3 "vendor:box3d"
+import b3 "../box3d"
 
 // Scenarios that run until every body sleeps and then hash the transforms. The hash is the same on every platform when the simulation is
 // deterministic. Each scenario is Create..., Update... (call after each world step, true once the hash is known) and Destroy....
@@ -196,9 +196,9 @@ CreateWavePile :: proc(worldId: b3.WorldId) -> WavePileData {
 
                 switch index % 4 {
                 case 0:
-                    _ = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
+                    _ = b3.CreateSphereShape(bodyId, shapeDef, sphere)
                 case 1:
-                    _ = b3.CreateCapsuleShape(bodyId, shapeDef, &capsule)
+                    _ = b3.CreateCapsuleShape(bodyId, shapeDef, capsule)
                 case 2:
                     _ = b3.CreateHullShape(bodyId, shapeDef, &box.base)
                 case:
@@ -368,10 +368,10 @@ querySpawnOnce :: proc(worldId: b3.WorldId, data: ^QuerySpawnData) {
     switch (data.spawnCount + overlap.count) % 3 {
     case 0:
         sphere: b3.Sphere = {b3.Vec3_zero, size}
-        _ = b3.CreateSphereShape(bodyId, shapeDef, &sphere)
+        _ = b3.CreateSphereShape(bodyId, shapeDef, sphere)
     case 1:
         capsule: b3.Capsule = {{0, -size, 0}, {0, size, 0}, 0.7 * size}
-        _ = b3.CreateCapsuleShape(bodyId, shapeDef, &capsule)
+        _ = b3.CreateCapsuleShape(bodyId, shapeDef, capsule)
     case:
         box: b3.BoxHull = b3.MakeBoxHull(size, 0.7 * size, 0.5 * size)
         _ = b3.CreateHullShape(bodyId, shapeDef, &box.base)
@@ -418,8 +418,7 @@ DestroyQuerySpawn :: proc(data: ^QuerySpawnData) {
 // sleeping islands, and island splitting.
 // ------------------------------------------------------------------------------------------------
 
-// Single precision values of the newer Box3D C code. NOT checked: vendor:box3d (29 July 2026) gives sleep step 270 and hash 0x1C682E60 for this
-// scenario (measured 2026-12-21, two runs agree). The test compares two runs with each other, because determinism is the point, not the constants.
+// Single precision values (the C code has others for BOX3D_DOUBLE_PRECISION)
 FALLING_HINGE_SLEEP_STEP :: 248
 FALLING_HINGE_HASH :: 0xF4CAB37C
 
@@ -547,17 +546,18 @@ DestroyFallingHinges :: proc(data: ^FallingHingeData) {
     data.bodyCount = 0
 }
 
-// vendor:box3d is the build of 29 July 2026: the pinned values of the newer C code (FALLING_HINGE_*) differ, so the test checks
-// what determinism means: two runs of the same scenario give the same sleep step and hash.
-RunFallingHinges :: proc() -> (data: FallingHingeData, done: bool) {
+@(test)
+FallingHingesDeterminismTest :: proc(t: ^testing.T) {
+    sync.guard(&ScenarioTestLock)
     worldDef: b3.WorldDef = b3.DefaultWorldDef()
     worldDef.workerCount = 1
     world: b3.WorldId = b3.CreateWorld(worldDef)
     defer b3.DestroyWorld(world)
 
-    data = CreateFallingHinges(world)
+    data: FallingHingeData = CreateFallingHinges(world)
     defer DestroyFallingHinges(&data)
 
+    done: bool = false
     for _ in 0 ..< 2000 {
         b3.World_Step(world, 1.0 / 60, 4)
         if UpdateFallingHinges(world, &data) {
@@ -565,17 +565,10 @@ RunFallingHinges :: proc() -> (data: FallingHingeData, done: bool) {
             break
         }
     }
-    return
-}
-
-@(test)
-FallingHingesDeterminismTest :: proc(t: ^testing.T) {
-    sync.guard(&ScenarioTestLock)
-    a, doneA := RunFallingHinges()
-    b, doneB := RunFallingHinges()
-    testing.expect(t, doneA && doneB)
-    testing.expect_value(t, b.sleepStep, a.sleepStep)
-    testing.expect_value(t, b.hash, a.hash)
+    testing.expect(t, done)
+    // the pinned values of the C code: the same on every platform when the simulation is deterministic
+    testing.expect_value(t, data.sleepStep, FALLING_HINGE_SLEEP_STEP)
+    testing.expect_value(t, data.hash, FALLING_HINGE_HASH)
 }
 
 @(test)

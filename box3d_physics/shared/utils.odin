@@ -5,7 +5,7 @@ import "core:math"
 import "core:os"
 import "core:sync"
 import "core:testing"
-import b3 "vendor:box3d"
+import b3 "../box3d"
 
 // The shared scenarios (determinism, stability) seed the generator themselves, and the global generator of the framework hides its seed.
 // This one has the same XorShift32 and the same mapping, with its state in the caller's hands (the equivalent of g_randomSeed).
@@ -56,12 +56,12 @@ RngQuat :: proc(rng: ^Rng) -> b3.Quat {
     sqrt_u1: f32 = math.sqrt(u1)
     cs2: b3.CosSin = b3.ComputeCosSin(u2)
     cs3: b3.CosSin = b3.ComputeCosSin(u3)
-    return quaternion(x = sqrt_1_minus_u1 * cs2.sine, y = sqrt_1_minus_u1 * cs2.cosine, z = sqrt_u1 * cs3.sine, w = sqrt_u1 * cs3.cosine)
+    return {v = {sqrt_1_minus_u1 * cs2.sine, sqrt_1_minus_u1 * cs2.cosine, sqrt_u1 * cs3.sine}, s = sqrt_u1 * cs3.cosine}
 }
 
 RngUnitVector :: proc(rng: ^Rng) -> b3.Vec3 {
     q: b3.Quat = RngQuat(rng)
-    return {q.x, q.y, q.z}
+    return q.v
 }
 
 GetNumberOfCores :: proc() -> int {

@@ -4,6 +4,12 @@
     "args": [],
     "tasks": [
         {
+            "label": "Build Box3D library",
+            "type": "shell",
+            "command": "odin run box3d/tool/build_lib",
+            "group": "build"
+        },
+        {
             "label": "Build Debug",
             "type": "shell",
             "command": "odin build demo_raylib -strict-style -vet -out:${config:project_name}.exe -debug",

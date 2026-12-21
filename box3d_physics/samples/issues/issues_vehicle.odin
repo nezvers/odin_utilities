@@ -2,7 +2,7 @@
 package box3d_sample_issues
 
 import "core:math"
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 // ------------------------------------------------------------------------------------------------

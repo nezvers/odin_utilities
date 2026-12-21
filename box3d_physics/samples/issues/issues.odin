@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_issues.cpp (the registration and the small samples; the others are in the issues_*.odin files)
 package box3d_sample_issues
 
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 @(init)
@@ -139,7 +139,7 @@ convex_jitter_create :: proc(ctx: ^b3o.SampleContext) {
         b: b3.Vec3 = {-459.292877, 217.398331, 1.00115335}
         body_def: b3.BodyDef = b3.DefaultBodyDef()
         body_def.position = {s * b.x, s * b.z + 2, s * b.y}
-        body_def.rotation = quaternion(x = 0, y = -0.707106769, z = 0, w = 0.707106769)
+        body_def.rotation = {{0, -0.707106769, 0}, 0.707106769}
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
@@ -175,7 +175,7 @@ convex_jitter_create :: proc(ctx: ^b3o.SampleContext) {
         b: b3.Vec3 = {-402.321838, 157.310364, 16.8169250}
         body_def: b3.BodyDef = b3.DefaultBodyDef()
         body_def.position = {s * b.x, s * b.z + 2, s * b.y}
-        body_def.rotation = quaternion(x = 0, y = -0.00152086187, z = 0, w = 0.999998868)
+        body_def.rotation = {{0, -0.00152086187, 0}, 0.999998868}
         body_def.type = .dynamicBody
 
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
@@ -453,14 +453,10 @@ locked_platform_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = {x, LOCKED_PLATFORM_Y + LOCKED_PLATFORM_HALF_HEIGHT + LOCKED_PLATFORM_RADIUS + 0.1, 0}
         body_def.enableSleep = false
         locked_spheres[i] = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateSphereShape(locked_spheres[i], shape_def, &sphere)
+        _ = b3.CreateSphereShape(locked_spheres[i], shape_def, sphere)
 
         mass_data: b3.MassData = b3.Body_GetMassData(locked_spheres[i])
-        for r in 0 ..< 3 {
-            for c in 0 ..< 3 {
-                mass_data.inertia[r, c] *= 10 / mass_data.mass
-            }
-        }
+        mass_data.inertia = b3.MulSM(10 / mass_data.mass, mass_data.inertia)
         mass_data.mass = 10
         b3.Body_SetMassData(locked_spheres[i], mass_data)
     }
@@ -573,7 +569,7 @@ bullet_plate_fire :: proc(ctx: ^b3o.SampleContext) {
 
         body_def.position = {-PLATE_HALF_LENGTH + 1, PLATE_Y + PLATE_DROP_HEIGHT, -1 if i == 0 else 1}
         plate_bullets[i] = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateSphereShape(plate_bullets[i], shape_def, &sphere)
+        _ = b3.CreateSphereShape(plate_bullets[i], shape_def, sphere)
 
         plate_shot_count[i] += 1
         plate_crossed[i] = false
@@ -684,7 +680,7 @@ bollard_create :: proc(ctx: ^b3o.SampleContext) {
         body_def.position = pivot
         body_def.rotation = b3.MulQuat(frame_q, twist_q)
         bollard_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(bollard_id, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(bollard_id, shape_def, capsule)
 
         joint_def: b3.SphericalJointDef = b3.DefaultSphericalJointDef()
         joint_def.base.bodyIdA = anchor_id

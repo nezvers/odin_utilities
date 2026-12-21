@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_joint.cpp (gear lift)
 package box3d_sample_joint
 
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 import shared "../../shared"
 import "core:math"
@@ -306,7 +306,7 @@ gear_lift_create_chain :: proc(ctx: ^b3o.SampleContext, top_body_id: b3.BodyId, 
     for _ in 0 ..< LINK_COUNT {
         body_def.position = position
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
+        _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
 
         pivot: b3.Pos = {position.x, position.y + LINK_HALF_LENGTH, attach.z}
         joint_def.base.bodyIdA = prev_body_id
@@ -333,7 +333,7 @@ gear_lift_create_door :: proc(ctx: ^b3o.SampleContext, ground_id: b3.BodyId, doo
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     shape_def.density *= 0.5
     shape_def.baseMaterial.friction = 0.1
-    shape_def.baseMaterial.customColor = b3.MakeDebugColor(.DarkCyan, .Metallic)
+    shape_def.baseMaterial.customColor = b3.MakeDebugColor(.DarkCyan, .debugMaterialMetallic)
     box: b3.BoxHull = b3.MakeBoxHull(0.05, DOOR_HALF_HEIGHT, DOOR_HALF_DEPTH)
     _ = b3.CreateHullShape(door_id, shape_def, &box.base)
 

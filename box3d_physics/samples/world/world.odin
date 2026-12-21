@@ -2,7 +2,7 @@
 package box3d_sample_world
 
 import "core:math"
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 import shared "../../shared"
 
@@ -104,7 +104,7 @@ far_stack_controls :: proc(ctx: ^b3o.SampleContext) {
 far_stack_render :: proc(ctx: ^b3o.SampleContext) {
     // Height of the top box above the ground, measured in the offset's own frame. This holds steady at any offset under
     // double precision and drifts once float runs out of resolution.
-    top: b3.Vec3 = b3o.PosToVec3(b3.Body_GetWorldCenter(stack_top_body) - stack_base)
+    top: b3.Vec3 = b3.SubPos(b3.Body_GetWorldCenter(stack_top_body), stack_base)
 
     b3o.DrawTextLine(ctx, "double precision: %s", precision_text())
     b3o.DrawTextLine(ctx, "world offset: %.1f km", stack_offset_km)
@@ -122,8 +122,7 @@ LOCK_COUNT :: 4
 @(private = "file") lock_offset_km: f32
 @(private = "file") lock_step_index: int
 @(private = "file") lock_body_ids: [LOCK_COUNT]b3.BodyId
-@(private = "file") lock_start: [LOCK_COUNT]b3.Pos
-@(private = "file") lock_axes: [LOCK_COUNT][3]bool
+@(private = "file") lock_joint_ids: [LOCK_COUNT]b3.JointId
 @(private = "file") lock_max_separation: [LOCK_COUNT]f32
 
 far_lock_create :: proc(ctx: ^b3o.SampleContext) {
@@ -144,6 +143,9 @@ far_lock_build :: proc(ctx: ^b3o.SampleContext) {
     ctx.camera.pivot = b3.OffsetPos(base, {0, -2, 0})
     b3o.CameraUpdate(&ctx.camera)
 
+    ground_def: b3.BodyDef = b3.DefaultBodyDef()
+    ground_def.name = "ground"
+    ground_id: b3.BodyId = b3.CreateBody(ctx.world, ground_def)
 
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     box: b3.BoxHull = b3.MakeBoxHull(0.5, 0.5, 0.5)
@@ -170,13 +172,16 @@ far_lock_build :: proc(ctx: ^b3o.SampleContext) {
         lock_body_ids[i] = b3.CreateBody(ctx.world, body_def)
         _ = b3.CreateHullShape(lock_body_ids[i], shape_def, &box.base)
 
-        // vendor: no motion lock joint, the body motion locks hold the body center instead of the anchor (the corner anchor of "point at corner" now
-        // lets the box spin about its center); the error is the drift of the center along the locked axes
-        flags: b3o.MotionLockFlags = {linear_x = presets[i].x, linear_y = presets[i].y, linear_z = presets[i].z}
-        if presets[i].rotation { flags.rotation = .SPIN_Z }
-        b3o.LockMotion(ctx, lock_body_ids[i], flags)
-        lock_start[i] = b3.Body_GetWorldCenter(lock_body_ids[i])
-        lock_axes[i] = {presets[i].x, presets[i].y, presets[i].z}
+        joint_def: b3.MotionLockJointDef = b3.DefaultMotionLockJointDef()
+        joint_def.base.bodyIdA = ground_id
+        joint_def.base.bodyIdB = lock_body_ids[i]
+        joint_def.base.localFrameA.p = b3.Body_GetLocalPoint(ground_id, anchor)
+        joint_def.base.localFrameB.p = presets[i].local_anchor
+        joint_def.lockLinearX = presets[i].x
+        joint_def.lockLinearY = presets[i].y
+        joint_def.lockLinearZ = presets[i].z
+        joint_def.lockAngularXY = presets[i].rotation
+        lock_joint_ids[i] = b3.CreateMotionLockJoint(ctx.world, joint_def)
 
         lock_max_separation[i] = 0
     }
@@ -210,12 +215,7 @@ far_lock_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
 
 far_lock_render :: proc(ctx: ^b3o.SampleContext) {
     for i in 0 ..< LOCK_COUNT {
-        drift: b3.Vec3 = b3o.PosToVec3(b3.Body_GetWorldCenter(lock_body_ids[i]) - lock_start[i])
-        separation: f32 = 0
-        for axis in 0 ..< 3 {
-            if lock_axes[i][axis] { separation += drift[axis] * drift[axis] }
-        }
-        lock_max_separation[i] = max(lock_max_separation[i], math.sqrt(separation))
+        lock_max_separation[i] = max(lock_max_separation[i], b3.Joint_GetLinearSeparation(lock_joint_ids[i]))
     }
 
     b3o.DrawTextLine(ctx, "double precision: %s", precision_text())

@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_robustness.cpp
 package box3d_sample_robustness
 
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 import shared "../../shared"
 

@@ -3,7 +3,7 @@ package box3d_sample_restitution
 
 import "core:fmt"
 import "core:math"
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 
 @(init)
@@ -93,7 +93,7 @@ varying_create_bodies :: proc(ctx: ^b3o.SampleContext) {
         varying_body_ids[i] = body_id
 
         if varying_shape_type == 0 {
-            _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
+            _ = b3.CreateSphereShape(body_id, shape_def, sphere)
         } else {
             _ = b3.CreateHullShape(body_id, shape_def, &box.base)
         }
@@ -157,7 +157,7 @@ single_box_create :: proc(ctx: ^b3o.SampleContext) {
     body_def: b3.BodyDef = b3.DefaultBodyDef()
     body_def.type = .dynamicBody
     body_def.position = {0, single_box_height, 0}
-    // not ported: BodyDef.safetyFactor does not exist in vendor:box3d (0.01)
+    body_def.safetyFactor = 0.01
     single_box_body_id = b3.CreateBody(ctx.world, body_def)
     _ = b3.CreateHullShape(single_box_body_id, shape_def, &box.base)
 
@@ -212,9 +212,9 @@ single_sphere_create :: proc(ctx: ^b3o.SampleContext) {
     body_def: b3.BodyDef = b3.DefaultBodyDef()
     body_def.type = .dynamicBody
     body_def.position = {0, 10, 0}
-    // not ported: BodyDef.safetyFactor does not exist in vendor:box3d (0.01)
+    body_def.safetyFactor = 0.01
     single_sphere_body_id = b3.CreateBody(ctx.world, body_def)
-    _ = b3.CreateSphereShape(single_sphere_body_id, shape_def, &sphere)
+    _ = b3.CreateSphereShape(single_sphere_body_id, shape_def, sphere)
 
     single_sphere_max_y = f32(body_def.position.y)
 
@@ -276,7 +276,7 @@ sphere_stack_create_ball :: proc(ctx: ^b3o.SampleContext, y, velocity_y, restitu
     shape_def.baseMaterial.restitution = restitution
     shape_def.enableHitEvents = hit_events
     sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-    _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
+    _ = b3.CreateSphereShape(body_id, shape_def, sphere)
 
     return body_id
 }
@@ -439,7 +439,7 @@ propagation_create_scene :: proc(ctx: ^b3o.SampleContext) {
 
         shape_def: b3.ShapeDef = b3.DefaultShapeDef()
         shape_def.baseMaterial.restitution = propagation_restitution
-        _ = b3.CreateSphereShape(ball_id, shape_def, &sphere)
+        _ = b3.CreateSphereShape(ball_id, shape_def, sphere)
 
         propagation_body_ids[propagation_body_count] = ball_id
         propagation_body_count += 1
@@ -652,7 +652,7 @@ rotated_create_scene :: proc(ctx: ^b3o.SampleContext) {
 
     body_def: b3.BodyDef = b3.DefaultBodyDef()
     body_def.type = .dynamicBody
-    // not ported: BodyDef.safetyFactor does not exist in vendor:box3d (rotated_safety_factor)
+    body_def.safetyFactor = rotated_safety_factor
 
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     shape_def.baseMaterial.friction = rotated_friction
@@ -801,11 +801,11 @@ sphere_restitution_create :: proc(ctx: ^b3o.SampleContext) {
 
         body_def.position = {x, 1, 0}
         body_id: b3.BodyId = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
 
         body_def.position = {x, 4, 0}
         body_id = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
+        _ = b3.CreateSphereShape(body_id, shape_def, sphere)
 
         shape_def.baseMaterial.restitution += dr
         x += dx
@@ -845,7 +845,7 @@ bounce_create_scene :: proc(ctx: ^b3o.SampleContext) {
     shape_def.baseMaterial.restitution = bounce_restitution
     shape_def.enableHitEvents = true
     sphere: b3.Sphere = {b3.Vec3_zero, 0.5}
-    _ = b3.CreateSphereShape(bounce_ball_id, shape_def, &sphere)
+    _ = b3.CreateSphereShape(bounce_ball_id, shape_def, sphere)
 
     bounce_mass = b3.Body_GetMass(bounce_ball_id)
 

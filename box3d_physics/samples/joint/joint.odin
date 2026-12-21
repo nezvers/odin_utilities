@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_joint.cpp (this file: registration, distance, filter, motor, top down friction, prismatic)
 package box3d_sample_joint
 
-import b3 "vendor:box3d"
+import b3 "../../box3d"
 import b3o "../.."
 import "core:math"
 
@@ -124,7 +124,7 @@ distance_joint_create_scene :: proc(ctx: ^b3o.SampleContext, new_count: i32) {
         body_def.angularDamping = 1
         body_def.position = {s.length * (f32(i) + 1), y_offset, 0}
         s.body_ids[i] = b3.CreateBody(ctx.world, body_def)
-        _ = b3.CreateSphereShape(s.body_ids[i], shape_def, &sphere)
+        _ = b3.CreateSphereShape(s.body_ids[i], shape_def, sphere)
 
         pivot_a: b3.Pos = {s.length * f32(i), y_offset, 0}
         pivot_b: b3.Pos = {s.length * (f32(i) + 1), y_offset, 0}
@@ -374,7 +374,7 @@ motor_joint_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
         angular_offset: f32 = 2 * s.time
         s.transform = {linear_offset, b3.MakeQuatFromAxisAngle(b3.Vec3_axisZ, angular_offset)}
 
-        b3.Body_SetTargetTransform(s.target_id, b3o.WorldTf(s.transform), dt, true)
+        b3.Body_SetTargetTransform(s.target_id, s.transform, dt, true)
     }
 
     b3o.DrawAxes(s.transform, 1)
@@ -444,9 +444,9 @@ top_down_friction_create :: proc(ctx: ^b3o.SampleContext) {
 
             remainder: int = (n * i + j) % 4
             if remainder == 0 {
-                _ = b3.CreateCapsuleShape(body_id, shape_def, &capsule)
+                _ = b3.CreateCapsuleShape(body_id, shape_def, capsule)
             } else if remainder == 1 {
-                _ = b3.CreateSphereShape(body_id, shape_def, &sphere)
+                _ = b3.CreateSphereShape(body_id, shape_def, sphere)
             } else {
                 _ = b3.CreateHullShape(body_id, shape_def, &cube.base)
             }
@@ -480,7 +480,7 @@ top_down_friction_render :: proc(ctx: ^b3o.SampleContext) {
     if top_down_flash {
         top_down_flash = false
         sphere: b3.Sphere = {{0, 10, 0}, 10}
-        b3o.DrawSolidSphere(b3.Transform_identity, sphere, b3o.MakeColor(.White))
+        b3o.DrawSolidSphere(b3.WorldTransform_identity, sphere, b3o.MakeColor(.White))
     }
 }
 
