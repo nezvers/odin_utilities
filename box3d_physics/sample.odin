@@ -61,6 +61,9 @@ SampleContext :: struct {
     sub_steps: i32,
     restitution_iterations: i32,
     recycle_distance: f32,
+    worker_count: i32,                      // threads of the world step, 1 is single threaded (a change restarts the sample)
+    enable_sse2_fallback: bool,
+    restart_requested: bool,                // the Workers slider was let go: HostFrame restarts the sample
     pause: bool,
     single_step: int,
     enable_sleep: bool,
@@ -137,6 +140,9 @@ DrawTextLine :: proc(ctx: ^SampleContext, format: string, args: ..any) {
     ctx.text_count += 1
 }
 
+// The browser has no threads, and its Box3D object is built without SIMD, so Workers and SSE2 fallback are not offered there
+WORKERS_AVAILABLE :: ODIN_ARCH != .wasm32 && ODIN_ARCH != .wasm64p32
+
 // The world of a sample: an empty one, made again (CreateWorld of the C++ Sample); `capacity` reserves space for many bodies
 SampleCreateWorld :: proc(ctx: ^SampleContext, capacity: ^b3.Capacity = nil) {
     if b3.World_IsValid(ctx.world) {
@@ -148,7 +154,7 @@ SampleCreateWorld :: proc(ctx: ^SampleContext, capacity: ^b3.Capacity = nil) {
     ctx.lock_ground = b3.nullBodyId
 
     world_def: b3.WorldDef = b3.DefaultWorldDef()
-    world_def.workerCount = 1
+    world_def.workerCount = u32(clamp(ctx.worker_count, 1, b3.MAX_WORKERS))
     world_def.enableSleep = ctx.enable_sleep
     DebugShapesAttach(&world_def)
     if capacity != nil {
@@ -353,6 +359,7 @@ HostInit :: proc(host: ^SampleHost, backend: Backend, screen: Vec2, selected: in
     ctx.sub_steps = 4
     ctx.restitution_iterations = 2
     ctx.recycle_distance = 0.05
+    ctx.worker_count = 1
     ctx.enable_sleep = true
     ctx.enable_warm_starting = true
     ctx.enable_continuous = true
@@ -417,7 +424,10 @@ HostFrame :: proc(host: ^SampleHost, dt: f32) {
     input: ^Input = &host.input
     if !b3.World_IsValid(ctx.world) {
         HostSelect(host, host.selected)
+    } else if ctx.restart_requested {
+        HostSelect(host, host.selected, true)
     }
+    ctx.restart_requested = false
     sample: ^Sample = GetSample(host.selected)
 
     ctx.camera.size = host.screen
@@ -486,6 +496,9 @@ SampleStep :: proc(ctx: ^SampleContext) {
     b3.World_EnableSleeping(ctx.world, ctx.enable_sleep)
     b3.World_EnableWarmStarting(ctx.world, ctx.enable_warm_starting)
     b3.World_EnableContinuous(ctx.world, ctx.enable_continuous)
+    when WORKERS_AVAILABLE {
+        b3.World_EnableSSE2Fallback(ctx.world, ctx.enable_sse2_fallback)
+    }
     b3.World_SetRestitutionIterations(ctx.world, ctx.restitution_iterations)
     b3.World_EnableRestitutionPropagation(ctx.world, ctx.enable_restitution_propagation)
 
@@ -725,7 +738,17 @@ hostUi :: proc(host: ^SampleHost, sample: ^Sample) {
         UiCheckbox(ui, "Warm starting", &ctx.enable_warm_starting)
         UiCheckbox(ui, "Continuous", &ctx.enable_continuous)
         UiCheckbox(ui, "Bounce propagation", &ctx.enable_restitution_propagation)
-        // not ported: Workers (one thread, no task system in the samples) and SSE2 Fallback
+        when WORKERS_AVAILABLE {
+            // Box3D starts its own threads when no task callbacks are given. A thread pool is rebuilt with the world, so the
+            // world is made again when the slider is let go, not on every step of the drag.
+            _ = UiSliderInt(ui, "Workers", &ctx.worker_count, 1, b3.MAX_WORKERS)
+            if UiSliderReleased(ui, &ctx.worker_count) {
+                ctx.restart_requested = true
+            }
+            if b3.IsAVX2Available() {
+                UiCheckbox(ui, "SSE2 fallback", &ctx.enable_sse2_fallback)
+            }
+        }
     }
     if SampleHasProfile(sample) {
         UiCheckbox(ui, "Profile (I)", &ctx.show_profile)
