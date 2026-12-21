@@ -310,3 +310,46 @@ IsoSurfaceCapsuleTest :: proc(t: ^testing.T) {
 linalg_length :: proc(v: Vec3) -> f32 {
     return math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
 }
+
+// Walking: onto a low ledge, not onto a high one, down a step keeps the contact, and a gap in the ground is not stood on.
+@(test)
+IsoSurfaceCapsuleWalkTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{24, 20, 20}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    for z in 0 ..< SIZE.z {
+        for y in 0 ..< SIZE.y {
+            for x in 0 ..< SIZE.x {
+                value: f32 = 6 - f32(z)                                        // floor at z = 5.5
+                if x >= 12 && x < 16 { value = max(value, 7 - f32(z)) }        // a ledge of one cell: top at z = 6.5
+                if x >= 16 && z <= 12 { value = 100 }                          // a wall from x = 15, up to z = 12
+                field[sampleIndex(SIZE, x, y, z)] = value
+            }
+        }
+    }
+    scratch: []Triangle = make([]Triangle, 8000)
+    defer delete(scratch)
+    walk: Walk = {up = {0, 0, 1}, step_height = 1.4, snap = 0.5, min_ground = 0.7}
+    feet: Vec3 = {8, 8, 6.5}                                                   // a radius above the floor
+    head: Vec3 = {8, 8, 9.5}
+    moved, grounded, fit := IsoSurfaceCapsuleWalk(field[:], SIZE, 0.5, feet, head, 1, {2, 0, 0}, walk, scratch)
+    testing.expect(t, fit && grounded)
+    testing.expect(t, abs(moved.x - 2) < 0.05 && abs(moved.z) < 0.05, "walks on flat ground")
+    // up the ledge (1 cell high) at x = 11.83 - 1: the feet end up one cell higher
+    feet = {10, 8, 6.5}
+    head = {10, 8, 9.5}
+    moved, grounded, _ = IsoSurfaceCapsuleWalk(field[:], SIZE, 0.5, feet, head, 1, {3, 0, 0}, walk, scratch)
+    testing.expect(t, grounded && abs(moved.z - 1) < 0.1 && moved.x > 2.5, "steps onto the ledge")
+    // the wall is higher than a step: blocked, still standing on the ledge
+    feet = {13, 8, 7.5}
+    head = {13, 8, 10.5}
+    moved, grounded, _ = IsoSurfaceCapsuleWalk(field[:], SIZE, 0.5, feet, head, 1, {5, 0, 0}, walk, scratch)
+    testing.expectf(t, grounded && moved.x < 2 && abs(moved.z) < 0.1, "a wall above the step height blocks %v %v", moved, grounded)
+    // off the ledge, one cell down: the snap distance of 0.5 is less than the drop (the capsule is in the air, back at its own height), a snap of 1.5 follows the ground down
+    feet = {13, 8, 7.5}
+    head = {13, 8, 10.5}
+    moved, grounded, _ = IsoSurfaceCapsuleWalk(field[:], SIZE, 0.5, feet, head, 1, {-3, 0, 0}, walk, scratch)
+    testing.expectf(t, moved.x < -2.5 && !grounded && abs(moved.z) < 0.1, "a drop beyond the snap is not followed %v %v", moved, grounded)
+    walk.snap = 1.5
+    moved, grounded, _ = IsoSurfaceCapsuleWalk(field[:], SIZE, 0.5, feet, head, 1, {-3, 0, 0}, walk, scratch)
+    testing.expectf(t, grounded && abs(moved.z + 1) < 0.1, "a drop within the snap is followed %v %v", moved, grounded)
+}

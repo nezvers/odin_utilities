@@ -150,3 +150,46 @@ IsoSurfaceAreaSlide :: proc(
     moved, hit, _ = bodySlide(field, size, iso, area, true, {a, b, radius}, delta, nil, iterations)
     return
 }
+
+// Settings of a walking character
+Walk :: struct {
+    up:          Vec3,       // unit length: the direction away from the ground
+    step_height: f32,        // the highest ledge it climbs
+    snap:        f32,        // how far below its feet it still counts as standing (walking downhill keeps contact)
+    min_ground:  f32,        // the least dot(normal, up) of ground it can stand on (0.7: slopes up to about 45 degrees)
+}
+
+// One walking step of a capsule: raise by the step height, slide along the ground by `move` (its part along `up` is dropped), then come back down by the step height plus the
+// snap distance onto what is there. That climbs ledges up to the step height and follows a slope down. Returns how far the capsule moved (add it to both ends) and whether it
+// stands on ground it can stand on (a slope steeper than `min_ground` is not stood on: the capsule comes back down only as far as the raise, and gravity is yours to add as a
+// separate move). A wall higher than the step height blocks, a lower one is stepped onto.
+IsoSurfaceCapsuleWalk :: proc(
+    field: []f32, size: Vec3i, iso: f32, a, b: Vec3, radius: f32, move: Vec3, walk: Walk, scratch: []Triangle,
+) -> (moved: Vec3, grounded: bool, fit: bool) {
+    flat: Vec3 = move - walk.up * linalg.dot(move, walk.up)
+    raised: Vec3
+    raised_hit: bool
+    raised, raised_hit, fit = IsoSurfaceCapsuleSlide(field, size, iso, a, b, radius, walk.up * walk.step_height, scratch, 1)
+    if !fit { return {}, false, false }
+    _ = raised_hit
+    start: Vec3 = raised
+    across: Vec3
+    across, _, fit = IsoSurfaceCapsuleSlide(field, size, iso, a + start, b + start, radius, flat, scratch)
+    if !fit { return {}, false, false }
+    start += across
+    down: Vec3 = -walk.up * (walk.step_height + walk.snap)
+    // a wall that the capsule leans on can catch the descent (the surface is never exactly vertical): a hit on ground it cannot stand on pushes it off a little and the descent goes on
+    for _ in 0 ..< 3 {
+        h, found, ok := IsoSurfaceCapsuleSweep(field, size, iso, a + start, b + start, radius, down, scratch)
+        if !ok { return {}, false, false }
+        if !found { break }
+        if h.normal != {} && linalg.dot(h.normal, walk.up) >= walk.min_ground {
+            return start + down * h.t, true, true
+        }
+        if h.normal == {} { break }
+        start += down * h.t + h.normal * 0.02
+        down *= 1 - h.t
+    }
+    // no ground to stand on: back down by the raise only
+    return start - walk.up * walk.step_height, false, true
+}

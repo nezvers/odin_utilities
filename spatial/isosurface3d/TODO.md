@@ -5,7 +5,7 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Surface nets mesher, chunks, dirty marking, brush, point queries, ray, demo `terrain 3d`
 - [x] Sphere sweep and slide against the field (`IsoSurfaceSphereSweep`, `IsoSurfaceSphereSlide`), ball in the demo; a bsp3d tree per chunk was dropped: terrain chunks are open patches and the sweep needs no tree
 - [x] Capsule sweep and slide, and `IsoSurfaceArea` (one mesh of the area for many movers per frame)
-- [ ] (medium) Step up and ground snapping for a walking character on the terrain (a helper over the capsule slide)
+- [x] Walking character: `IsoSurfaceCapsuleWalk` (step up, ground snap, slope limit), character in the demo
 - [ ] (medium) More edit shapes (box, flatten to a height, smooth), materials per sample (soil, rock) as in `marching_squares`
 - [ ] (medium) A scrolling window over a world larger than the field, with load and unload callbacks, as in `marching_squares`
 - [ ] (medium) Indexed output (shared vertices) and smooth normals per vertex for rendering
