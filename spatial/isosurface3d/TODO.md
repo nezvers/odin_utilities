@@ -7,7 +7,8 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Capsule sweep and slide, and `IsoSurfaceArea` (one mesh of the area for many movers per frame)
 - [x] Walking character: `IsoSurfaceCapsuleWalk` (step up, ground snap, slope limit), character in the demo
 - [x] Edit shapes (box, level, smooth) and materials per sample, in the mesh and the demo
-- [ ] (medium) A scrolling window over a world larger than the field, with load and unload callbacks, as in `marching_squares`
+- [x] Scrolling window (`IsoSurfaceScroll`) with load and unload callbacks and materials; demo over an endless world
+- [ ] (medium) A chunk store for the scrolling window (world chunks saved and loaded as a whole, in a caller buffer) instead of per sample callbacks
 - [x] Indexed output with smooth normals: `IsoSurfaceMesh`
 - [ ] (medium) Marching cubes as a second mesher for sharper silhouettes (same chunks and edits)
 - [ ] (low priority) Level of detail for far chunks (a field sampled every second sample)

@@ -458,3 +458,72 @@ IsoSurfaceEditShapesTest :: proc(t: ^testing.T) {
         }
     }
 }
+
+@(private = "file")
+Store :: struct {
+    origin:  Vec3i,                 // the world position of the window's corner
+    shift:   Vec3i,                 // the move being made: a loaded sample is at origin + shift + index
+    saved:   map[Vec3i]f32,
+    layers:  map[Vec3i]u8,
+}
+
+@(private = "file")
+worldValue :: proc(p: Vec3i) -> f32 {
+    return math.sin(f32(p.x) * 0.37) + math.cos(f32(p.y) * 0.29) + math.sin(f32(p.z) * 0.41 + 1)
+}
+
+// The window shows the world however it was scrolled: a sample that leaves is saved, one that comes back is read from the save, new ones are generated.
+@(test)
+IsoSurfaceScrollTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{9, 8, 10}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    layers: [SIZE.x * SIZE.y * SIZE.z]u8
+    store: Store
+    store.saved = make(map[Vec3i]f32)
+    store.layers = make(map[Vec3i]u8)
+    defer delete(store.saved)
+    defer delete(store.layers)
+    for z in 0 ..< SIZE.z {
+        for y in 0 ..< SIZE.y {
+            for x in 0 ..< SIZE.x {
+                field[sampleIndex(SIZE, x, y, z)] = worldValue({x, y, z})
+            }
+        }
+    }
+    unload :: proc(user: rawptr, x, y, z: int, value: f32, material: u8) {
+        store := cast(^Store)user
+        store.saved[store.origin + {x, y, z}] = value
+        store.layers[store.origin + {x, y, z}] = material
+    }
+    load :: proc(user: rawptr, x, y, z: int) -> (f32, u8) {
+        store := cast(^Store)user
+        world: Vec3i = store.origin + store.shift + {x, y, z}
+        if value, found := store.saved[world]; found { return value, store.layers[world] }
+        return worldValue(world), u8(abs(world.x + world.y + world.z) % 5)
+    }
+    // an edit that must survive the trip
+    field[sampleIndex(SIZE, 4, 3, 5)] = 99
+    layers[sampleIndex(SIZE, 4, 3, 5)] = 4
+    edited: Vec3i = {4, 3, 5}
+    shifts: [11]Vec3i = {{3, 0, 0}, {0, -2, 1}, {-4, 1, -3}, {2, 2, 2}, {0, 0, 0}, {-1, -1, -1}, {20, 0, 0}, {-20, 0, 0}, {-3, 4, 5}, {3, -4, -5}, {0, 0, 1}}
+    for shift in shifts {
+        store.shift = shift
+        IsoSurfaceScroll(field[:], SIZE, shift, &store, unload, load, layers[:])
+        store.origin += shift
+        for z in 0 ..< SIZE.z {
+            for y in 0 ..< SIZE.y {
+                for x in 0 ..< SIZE.x {
+                    world: Vec3i = store.origin + {x, y, z}
+                    if world == edited { continue }
+                    if abs(field[sampleIndex(SIZE, x, y, z)] - worldValue(world)) > 0.0001 {
+                        testing.expectf(t, false, "shift %v: sample %v shows the wrong world value", shift, world)
+                        return
+                    }
+                }
+            }
+        }
+    }
+    testing.expect_value(t, store.origin, Vec3i{0, 0, 0})
+    testing.expect_value(t, field[sampleIndex(SIZE, 4, 3, 5)], f32(99))
+    testing.expect_value(t, layers[sampleIndex(SIZE, 4, 3, 5)], u8(4))
+}

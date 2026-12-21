@@ -6,7 +6,8 @@ package demo_common
 // to near with flat shading; back faces are left out.
 //
 // Tools (keys 1 to 4): brush, level (to the height where the stroke began), smooth, box; M changes the material that building lays (rock, sand), ground is the
-// material of the top. Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse. B drops a ball over the spot under the mouse: it falls and
+// material of the top. Page up / down and home / end move the window over the endless world by a chunk (edits are kept in a map and come back; the ball and the
+// character stay where they stand in the world). Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse. B drops a ball over the spot under the mouse: it falls and
 // slides on the ground with IsoSurfaceSphereSlide (swept against the triangles around its path, so it also follows every dig and build). C puts a walking capsule
 // character on the spot (I J K L walk relative to the view, SPACE jumps): IsoSurfaceCapsuleWalk climbs small ledges and follows the slope down, gravity is the demo's.
 
@@ -128,19 +129,71 @@ pixel_ray :: proc(view: Basis, pixel: kit.Vec2) -> iso.Vec3 {
     return view.forward + view.right * ((pixel.x - SCREEN.x * 0.5) / FOCAL) - view.up * ((pixel.y - SCREEN.y * 0.5) / FOCAL)
 }
 
+// The endless world: a sample at a world position (the window shows SIZE of it from `origin`)
+world_sample :: proc(wx, y, wz: int) -> (value: f32, material: u8) {
+    x: f32 = f32(wx)
+    z: f32 = f32(wz)
+    surface: f32 = 9 + 3 * math.sin(x * 0.3) + 2 * math.cos(z * 0.25)
+    value = clamp(surface - f32(y) + 0.5, 0, 1)
+    // caves and floating islands repeat every 48 samples
+    cx: f32 = x - 48 * math.floor(x / 48)
+    cz: f32 = z - 48 * math.floor(z / 48)
+    cave: f32 = math.sqrt(math.pow(cx - 16, 2) + math.pow(f32(y) - 8, 2) + math.pow(cz - 16, 2))
+    value = min(value, clamp(cave - 5 + 0.5, 0, 1))
+    island: f32 = math.sqrt(math.pow(cx - 7, 2) + math.pow(f32(y) - 17, 2) + math.pow(cz - 24, 2))
+    value = max(value, clamp(3.2 - island + 0.5, 0, 1))
+    if y == 0 || y == SIZE.y - 1 { value = 0 }                         // closed below and above, open at the sides
+    return value, 1 if f32(y) < surface - 3 else 0                      // rock deep down, ground on top
+}
+
+// What the window keeps of the world that left it: edited samples come back as they were left
+saved: map[[3]int]f32
+saved_materials: map[[3]int]u8
+origin: [2]int
+scroll_shift: iso.Vec3i
+
+unload_sample :: proc(user: rawptr, x, y, z: int, value: f32, material: u8) {
+    key: [3]int = {x + origin.x, y, z + origin.y}
+    // only what differs from the generated world is kept
+    generated, generated_material := world_sample(key.x, key.y, key.z)
+    if abs(generated - value) > 0.0005 || generated_material != material {
+        saved[key] = value
+        saved_materials[key] = material
+    } else {
+        delete_key(&saved, key)
+        delete_key(&saved_materials, key)
+    }
+}
+
+load_sample :: proc(user: rawptr, x, y, z: int) -> (f32, u8) {
+    key: [3]int = {x + origin.x + scroll_shift.x, y, z + origin.y + scroll_shift.z}
+    if value, found := saved[key]; found { return value, saved_materials[key] }
+    return world_sample(key.x, key.y, key.z)
+}
+
+scroll_window :: proc(shift: iso.Vec3i) {
+    scroll_shift = shift
+    iso.IsoSurfaceScroll(field[:], SIZE, shift, nil, unload_sample, load_sample, materials[:])
+    origin += {shift.x, shift.z}
+    for i in 0 ..< CHUNK_COUNT { chunk_dirty[i] = true }
+    // what stands in the window moves with it
+    ball -= {f32(shift.x), 0, f32(shift.z)}
+    char -= {f32(shift.x), 0, f32(shift.z)}
+    last_hit -= {f32(shift.x), 0, f32(shift.z)}
+    stroking = false
+}
+
 init :: proc(ctx: ^kit.Context) {
+    if saved == nil { saved = make(map[[3]int]f32) }
+    if saved_materials == nil { saved_materials = make(map[[3]int]u8) }
+    clear(&saved)
+    clear(&saved_materials)
+    origin = {}
     for z in 0 ..< SIZE.z {
         for y in 0 ..< SIZE.y {
             for x in 0 ..< SIZE.x {
-                surface: f32 = 9 + 3 * math.sin(f32(x) * 0.3) + 2 * math.cos(f32(z) * 0.25)
-                value: f32 = clamp(surface - f32(y) + 0.5, 0, 1)
-                cave: f32 = math.sqrt(math.pow(f32(x) - 16, 2) + math.pow(f32(y) - 8, 2) + math.pow(f32(z) - 16, 2))
-                value = min(value, clamp(cave - 5 + 0.5, 0, 1))                 // a cave under the middle
-                island: f32 = math.sqrt(math.pow(f32(x) - 7, 2) + math.pow(f32(y) - 17, 2) + math.pow(f32(z) - 24, 2))
-                value = max(value, clamp(3.2 - island + 0.5, 0, 1))             // a floating island
-                border: bool = x == 0 || z == 0 || y == 0 || x == SIZE.x - 1 || z == SIZE.z - 1 || y == SIZE.y - 1
-                field[x + y * SIZE.x + z * SIZE.x * SIZE.y] = 0 if border else value             // an empty border closes the surface
-                materials[x + y * SIZE.x + z * SIZE.x * SIZE.y] = 1 if f32(y) < surface - 3 else 0           // rock deep down, ground on top
+                index: int = x + y * SIZE.x + z * SIZE.x * SIZE.y
+                field[index], materials[index] = world_sample(x, y, z)
             }
         }
     }
@@ -163,6 +216,10 @@ init :: proc(ctx: ^kit.Context) {
 }
 
 finit :: proc(ctx: ^kit.Context) {
+    delete(saved)
+    delete(saved_materials)
+    saved = nil
+    saved_materials = nil
 }
 
 rebuild :: proc(ctx: ^kit.Context) {
@@ -206,6 +263,14 @@ count_material :: proc(material: u8) -> int {
             if chunk_vertices[chunk][chunk_indices[chunk][i]].material == material { total += 1 }
         }
     }
+    return total
+}
+
+snapshot: f32
+
+field_sum :: proc() -> f32 {
+    total: f32
+    for v in field { total += v }
     return total
 }
 
@@ -270,6 +335,10 @@ update :: proc(ctx: ^kit.Context) {
         ball_on = true
         ball_touched = false
     }
+    if kit.KeyPressed(&ctx.input, .PAGE_UP) { scroll_window({CHUNK, 0, 0}) }
+    if kit.KeyPressed(&ctx.input, .PAGE_DOWN) { scroll_window({-CHUNK, 0, 0}) }
+    if kit.KeyPressed(&ctx.input, .HOME) { scroll_window({0, 0, CHUNK}) }
+    if kit.KeyPressed(&ctx.input, .END) { scroll_window({0, 0, -CHUNK}) }
     if kit.KeyPressed(&ctx.input, .C) && brush_hit.hit {
         char = brush_hit.point + {0, 1.5, 0}
         char_vy = 0
@@ -455,6 +524,13 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return chunks_match_whole() }, "after a smooth"),
     kit.Tap(.N1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { snapshot = field_sum(); return true }, "remember the window"),
+    kit.Tap(.PAGE_UP),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return origin.x == CHUNK && chunks_match_whole() && abs(field_sum() - snapshot) > 0.01 }, "the window moved over the world and shows something else"),
+    kit.Tap(.PAGE_DOWN),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return origin.x == 0 && chunks_match_whole() && abs(field_sum() - snapshot) < 0.01 }, "back again: the edits came back from the map"),
     kit.Drag({700, 450}, {640, 400}, 20, .LEFT),
     kit.Wait(2),
     kit.Capture("isosurface3d_terrain_edited"),
