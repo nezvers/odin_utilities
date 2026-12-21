@@ -54,8 +54,12 @@ Mesher :: enum {
     CUBES,          // marching cubes with the built table, a third of the triangles
 }
 mesher: Mesher                          // T cycles through them
-lod: bool                               // G: far chunks of the cubes mesher use every second sample, with skirts
-LOD_DISTANCE :: 12.0                    // cells from the middle of the field
+lod: bool                               // G: far chunks are meshed from every second or fourth sample (exact seams for tetrahedra and cubes, a skirt for nets)
+LOD_NEAR :: 9.0                         // cells from the middle of the field where stride 2 starts
+LOD_FAR :: 14.0                         // and stride 4
+chunk_strides: [CHUNK_COUNT]int
+lod_map: iso.Lod
+skirt_scratch: [3 * 32768]i32           // IsoSurfaceSkirtScratch(CHUNK_TRIANGLES * 3)
 chunk_count: [CHUNK_COUNT]int
 chunk_needed: [CHUNK_COUNT]int
 chunk_dirty: [CHUNK_COUNT]bool
@@ -219,6 +223,8 @@ init :: proc(ctx: ^kit.Context) {
     tool = .BRUSH
     mesher = .NETS
     lod = false
+    for &stride in chunk_strides { stride = 1 }
+    lod_map = {strides = chunk_strides[:], chunks = CHUNKS, chunk_cells = CHUNK}
     layer = 1
     ball_on = false
     ball_touched = false
@@ -237,6 +243,23 @@ finit :: proc(ctx: ^kit.Context) {
     disk_layers = nil
 }
 
+// The stride of every chunk by its distance from the middle of the field (all 1 with the level of detail off), then made valid: neighbours at most one level apart.
+update_lod :: proc() {
+    for cz in 0 ..< CHUNKS.z {
+        for cy in 0 ..< CHUNKS.y {
+            for cx in 0 ..< CHUNKS.x {
+                dx: f32 = (f32(cx) + 0.5) * f32(CHUNK) - f32(SIZE.x) * 0.5
+                dz: f32 = (f32(cz) + 0.5) * f32(CHUNK) - f32(SIZE.z) * 0.5
+                away: f32 = math.sqrt(dx * dx + dz * dz)
+                stride: int = 1
+                if lod && away > LOD_FAR { stride = 4 } else if lod && away > LOD_NEAR { stride = 2 }
+                chunk_strides[cx + cy * CHUNKS.x + cz * CHUNKS.x * CHUNKS.y] = stride
+            }
+        }
+    }
+    iso.IsoSurfaceLodSmooth(lod_map)
+}
+
 rebuild :: proc(ctx: ^kit.Context) {
     rebuilt_now = 0
     for cz in 0 ..< CHUNKS.z {
@@ -248,24 +271,29 @@ rebuild :: proc(ctx: ^kit.Context) {
                 edges: iso.Edges = iso.IsoSurfaceChunkEdges(SIZE, CHUNK, {cx, cy, cz})
                 n: int
                 index_count: int
+                if lod {
+                    fits: bool
+                    chunk: iso.Vec3i = {cx, cy, cz}
+                    verts: []iso.Vertex = chunk_vertices[index][:]
+                    inds: []u32 = chunk_indices[index][:]
+                    switch mesher {
+                    case .TETRAHEDRA: _, index_count, fits = iso.IsoSurfaceTetraLodMesh(field[:], SIZE, LEVEL, chunk, lod_map, verts, inds, mesh_table[:], materials[:])
+                    case .CUBES: _, index_count, fits = iso.IsoSurfaceCubesLodMesh(field[:], SIZE, LEVEL, chunk, lod_map, verts, inds, mesh_table[:], materials[:])
+                    case .NETS: _, index_count, fits = iso.IsoSurfaceMeshLod(field[:], SIZE, LEVEL, chunk, lod_map, {0, -f32(chunk_strides[index]), 0}, verts, inds, mesh_table[:], skirt_scratch[:], materials[:])
+                    }
+                    n = index_count / 3 if fits else CHUNK_TRIANGLES + 1
+                } else {
                 switch mesher {
                 case .TETRAHEDRA:
                     n, _ = iso.IsoSurfaceTetra(field[:], SIZE, LEVEL, edges, nil)
                     _, index_count, _ = iso.IsoSurfaceTetraMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
                 case .CUBES:
-                    middle: [3]f32 = {f32(edges.min.x + edges.max.x) * 0.5 - f32(SIZE.x) * 0.5, 0, f32(edges.min.z + edges.max.z) * 0.5 - f32(SIZE.z) * 0.5}
-                    if lod && middle.x * middle.x + middle.z * middle.z > LOD_DISTANCE * LOD_DISTANCE {
-                        // far: every second sample, a skirt hides the cracks to finer neighbours
-                        fits: bool
-                        _, index_count, fits = iso.IsoSurfaceCubesLodMesh(field[:], SIZE, LEVEL, edges, 2, {0, -2, 0}, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
-                        n = index_count / 3 if fits else CHUNK_TRIANGLES + 1
-                    } else {
-                        n, _ = iso.IsoSurfaceCubes(field[:], SIZE, LEVEL, edges, nil)
-                        _, index_count, _ = iso.IsoSurfaceCubesMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
-                    }
+                    n, _ = iso.IsoSurfaceCubes(field[:], SIZE, LEVEL, edges, nil)
+                    _, index_count, _ = iso.IsoSurfaceCubesMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
                 case .NETS:
                     n, _ = iso.IsoSurfaceIn(field[:], SIZE, LEVEL, edges, nil)
                     _, index_count, _ = iso.IsoSurfaceMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
+                }
                 }
                 chunk_needed[index] = n
                 chunk_count[index] = index_count / 3
@@ -375,6 +403,7 @@ update :: proc(ctx: ^kit.Context) {
     }
     if kit.KeyPressed(&ctx.input, .G) {
         lod = !lod
+        update_lod()
         for i in 0 ..< CHUNK_COUNT { chunk_dirty[i] = true }
     }
     if kit.KeyPressed(&ctx.input, .PAGE_UP) { scroll_window({CHUNK, 0, 0}) }
@@ -592,6 +621,7 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return mesher == .TETRAHEDRA && chunks_match_whole() && total_triangles() > 3000 }, "marching tetrahedra: the chunks hold its mesh of the whole field"),
     kit.Capture("isosurface3d_terrain_tetrahedra"),
+    kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         for n, i in chunk_needed { if n > CHUNK_TRIANGLES || chunk_count[i] != n { return false } }
         return true
@@ -603,24 +633,37 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return mesher == .CUBES && chunks_match_whole() && total_triangles() > 1000 }, "marching cubes: its mesh of the whole field"),
     kit.Capture("isosurface3d_terrain_cubes"),
+    kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         for n, i in chunk_needed { if n > CHUNK_TRIANGLES || chunk_count[i] != n { return false } }
         return true
     }, "with no chunk cut"),
-    // level of detail: far chunks from every second sample, fewer triangles, none cut
+    // level of detail: far chunks from every second or fourth sample, fewer triangles, none cut, for every mesher
     kit.Tap(.G),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         for n in chunk_needed { if n > CHUNK_TRIANGLES { return false } }
-        return lod && total_triangles() > 1000 && total_triangles() < chunks_needed_whole() - 300
-    }, "far chunks use fewer triangles and none is cut for lack of room"),
+        return lod && iso.IsoSurfaceLodValid(lod_map) && total_triangles() > 1000 && total_triangles() < chunks_needed_whole() - 300
+    }, "cubes: far chunks use fewer triangles, the map is valid and none is cut for lack of room"),
     kit.Capture("isosurface3d_terrain_detail"),
-    kit.Tap(.G),
-    kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !lod && chunks_match_whole() }, "and back to the full mesh"),
+    kit.Wait(1),
     kit.Tap(.T),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return mesher == .NETS && chunks_match_whole() }, "and round to surface nets"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for n in chunk_needed { if n > CHUNK_TRIANGLES { return false } }
+        return mesher == .NETS && total_triangles() > 1000
+    }, "nets at a level of detail (with skirts) fit too"),
+    kit.Tap(.T),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for n in chunk_needed { if n > CHUNK_TRIANGLES { return false } }
+        return mesher == .TETRAHEDRA && total_triangles() > 1000
+    }, "and tetrahedra"),
+    kit.Tap(.T),
+    kit.Tap(.T),
+    kit.Tap(.G),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !lod && mesher == .NETS && chunks_match_whole() }, "and back to the full mesh of surface nets"),
     kit.Wait(1),
 }
 
