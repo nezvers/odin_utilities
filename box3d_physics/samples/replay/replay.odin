@@ -14,7 +14,6 @@ import b3 "../../box3d"
 import b3o "../.."
 import "core:fmt"
 import "core:math"
-import "core:os"
 
 REPLAY_FILE :: #config(BOX3D_REPLAY_FILE, "")
 
@@ -146,8 +145,8 @@ create_player :: proc(ctx: ^b3o.SampleContext) {
     }
 
     // The player copies the bytes, so the recording can be freed right away
-    data, read_error := os.read_entire_file(REPLAY_FILE, context.allocator)
-    if read_error == nil && len(data) > 0 {
+    data: []u8 = read_recording()
+    if len(data) > 0 {
         player = b3.CreatePlayer(raw_data(data), i32(len(data)), WORKER_COUNT)
     }
     delete(data)

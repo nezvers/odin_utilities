@@ -1,16 +1,5 @@
 package box3d
 
-// Foreign imports are file scoped in Odin, so this file repeats the block of box3d.odin.
-when LIB_PATH != "" {
-	when ODIN_OS == .Linux {
-		foreign import lib { LIB_PATH, "system:m" }
-	} else {
-		foreign import lib { LIB_PATH }
-	}
-} else {
-	foreign import lib "system:box3d"
-}
-
 // Translated from include/box3d/types.h. Assumes BOX3D_DOUBLE_PRECISION is not defined (Pos is a Vec3).
 
 DEFAULT_CATEGORY_BITS :: max(u64)
@@ -2957,77 +2946,4 @@ DebugDraw :: struct {
 
 	// User context that is passed as an argument to drawing callback functions (C name: context)
 	userContext: rawptr,
-}
-
-@(default_calling_convention="c", link_prefix="b3")
-foreign lib {
-	// Helper to get a string for a task type.
-	GetTaskTypeName :: proc(type: TaskType) -> cstring ---
-
-	// Use this to initialize your world definition
-	DefaultWorldDef :: proc() -> WorldDef ---
-
-	// Use this to initialize your body definition
-	DefaultBodyDef :: proc() -> BodyDef ---
-
-	// Use this to initialize your shape definition
-	DefaultShapeDef :: proc() -> ShapeDef ---
-
-	// Use this to initialize your filter
-	DefaultFilter :: proc() -> Filter ---
-
-	// Use this to initialize your surface material
-	DefaultSurfaceMaterial :: proc() -> SurfaceMaterial ---
-
-	// Use this to initialize your joint definition
-	DefaultDistanceJointDef :: proc() -> DistanceJointDef ---
-
-	// Use this to initialize your joint definition
-	DefaultMotorJointDef :: proc() -> MotorJointDef ---
-
-	// Use this to initialize your joint definition
-	DefaultMoverJointDef :: proc() -> MoverJointDef ---
-
-	// Use this to initialize your joint definition
-	DefaultPogoJointDef :: proc() -> PogoJointDef ---
-
-	// Use this to initialize your joint definition
-	DefaultFilterJointDef :: proc() -> FilterJointDef ---
-
-	// Use this to initialize your joint definition
-	DefaultParallelJointDef :: proc() -> ParallelJointDef ---
-
-	// Use this to initialize your joint definition.
-	DefaultMotionLockJointDef :: proc() -> MotionLockJointDef ---
-
-	// Use this to initialize your joint definition
-	DefaultPrismaticJointDef :: proc() -> PrismaticJointDef ---
-
-	// Use this to initialize your joint definition.
-	DefaultRevoluteJointDef :: proc() -> RevoluteJointDef ---
-
-	// Use this to initialize your joint definition.
-	DefaultSphericalJointDef :: proc() -> SphericalJointDef ---
-
-	// Use this to initialize your joint definition.
-	DefaultTireJointDef :: proc() -> TireJointDef ---
-
-	// Use this to initialize your joint definition
-	DefaultWeldJointDef :: proc() -> WeldJointDef ---
-
-	// Use this to initialize your joint definition
-	DefaultWheelJointDef :: proc() -> WheelJointDef ---
-
-	// Use this to initialize your explosion definition
-	DefaultExplosionDef :: proc() -> ExplosionDef ---
-
-	// Use this to initialize your query filter
-	DefaultQueryFilter :: proc() -> QueryFilter ---
-
-	// Get the visualization color assigned to a constraint graph color slot. The last index
-	// (GRAPH_COLOR_COUNT - 1) is the overflow color.
-	GetGraphColor :: proc(index: i32) -> HexColor ---
-
-	// Create a debug draw struct with default values.
-	DefaultDebugDraw :: proc() -> DebugDraw ---
 }

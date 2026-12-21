@@ -1,9 +1,7 @@
 // Port of box3d/shared/mesh_drop.c and mesh_drop.h
 package box3d_shared
 
-import "core:sync"
 import "core:math"
-import "core:testing"
 import b3 "../box3d"
 
 // Mesh Drop scene, shared by the Continuous / Mesh Drop sample and the soak tools. A generation drops a grid of small bodies with random
@@ -328,7 +326,6 @@ ResetMeshDropDepth :: proc(depth: ^MeshDropDepth, settings: MeshDropSettings, cy
 
 // Signed distance to the plane of the wave triangle under the point. Exact away from the folds, where it reads a little deep on a crest
 // and shallow in a valley.
-@(private = "file")
 getWaveDistance :: proc(depth: ^MeshDropDepth, p: b3.Vec3) -> f32 {
     w: f32 = depth.cellWidth
     origin: f32 = -0.5 * f32(depth.waveCount) * w
@@ -400,27 +397,4 @@ GetMeshDropDepthCounts :: proc(depth: ^MeshDropDepth, counts: ^[MESH_DROP_DEPTH_
         }
         counts[level] = count
     }
-}
-
-@(test)
-MeshDropTest :: proc(t: ^testing.T) {
-    sync.guard(&ScenarioTestLock)
-    testing.expect_value(t, GetMeshDropBodyIndex(nil), -1)
-    testing.expect_value(t, GetMeshDropBodyIndex(rawptr(uintptr(5))), 4)
-    testing.expect_value(t, GetMeshDropBodyIndex(rawptr(uintptr(MESH_DROP_BODY_COUNT + 1))), -1)
-    testing.expect(t, GetMeshDropSeed(1, 0) != GetMeshDropSeed(1, 1))
-    testing.expect(t, GetMeshDropSeed(0, 0) != 0)
-
-    settings: MeshDropSettings = GetDefaultMeshDropSettings()
-    depth: ^MeshDropDepth = new(MeshDropDepth)
-    defer free(depth)
-    ResetMeshDropDepth(depth, settings, nil)
-    testing.expect_value(t, depth.probeCount, 8)
-    testing.expect_value(t, depth.maxIndex, -1)
-
-    // a point high above the flat part of the wave is far from it, a point under the wave is negative
-    above: f32 = getWaveDistance(depth, {0.5, 3, 0.5})
-    below: f32 = getWaveDistance(depth, {0.5, -3, 0.5})
-    testing.expect(t, above > 1)
-    testing.expect(t, below < -1)
 }
