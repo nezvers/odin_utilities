@@ -176,8 +176,6 @@ spawn_timer: int
 @(private = "file")
 cell_size: f32
 @(private = "file")
-cell_size_edited: bool
-@(private = "file")
 belt_speed: f32
 @(private = "file")
 slide_friction: f32
@@ -238,7 +236,6 @@ conveyor_circuit_create :: proc(ctx: ^b3o.SampleContext) {
     cylinder_hull = b3.CreateCylinder(0.4, 0.25, -0.2, 16)
 
     cell_size = 0.4
-    cell_size_edited = false
     belt_speed = 5
     slide_friction = 0.01
     target_count = 120
@@ -945,11 +942,8 @@ conveyor_circuit_controls :: proc(ctx: ^b3o.SampleContext) {
     respawn: bool = false
 
     // The C++ rebuilds when the slider is released (IsItemDeactivatedAfterEdit)
-    if b3o.UiSlider(ui, "Cell Size (m)", &cell_size, 0.1, 0.5) {
-        cell_size_edited = true
-    }
-    if cell_size_edited && !ctx.input.mouse_down[.LEFT] {
-        cell_size_edited = false
+    _ = b3o.UiSlider(ui, "Cell Size (m)", &cell_size, 0.1, 0.5)
+    if b3o.UiSliderReleased(ui, &cell_size) {
         rebuild = true
     }
 
