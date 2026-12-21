@@ -32,11 +32,12 @@ main :: proc() {
     object_dir: string = fmt.tprintf("%s/objects", lib_dir)
     if !os.exists(object_dir) { _ = os.make_directory_all(object_dir) }
 
+    // clang and llvm-ar on Windows; the system cc and ar elsewhere (cc is clang on macOS; a clang of the Windows PATH seen from WSL cannot be run)
     compiler: string = "clang"
     archiver: string = "llvm-ar"
     when ODIN_OS != .Windows {
-        if !have(compiler) { compiler = "cc" }
-        if !have(archiver) { archiver = "ar" }
+        compiler = "cc"
+        archiver = "ar"
     }
     if !have(compiler) {
         fmt.eprintln("no C compiler (clang) in the PATH")
