@@ -28,19 +28,9 @@ dot :: proc(a, b: Vec3) -> f32 {
     return a.x * b.x + a.y * b.y + a.z * b.z
 }
 
-// A closed solid: every directed edge of the mesh has its opposite once, the volume is that of the ball, and every triangle faces away from the center.
-@(test)
-IsoSurfaceSphereIsClosedAndOutwardTest :: proc(t: ^testing.T) {
-    SIZE :: Vec3i{24, 24, 24}
-    field: [SIZE.x * SIZE.y * SIZE.z]f32
-    center: Vec3 = {11.3, 11.7, 12.1}
-    sphereField(field[:], SIZE, center, 8)
-    triangles: []Triangle = make([]Triangle, SIZE.x * SIZE.y * SIZE.z * 2)
-    defer delete(triangles)
-    count, ok := IsoSurface(field[:], SIZE, 0, triangles)
-    testing.expect(t, ok)
-    testing.expect(t, count > 500)
-
+// A closed solid ball: every directed edge of the mesh has its opposite once, every triangle faces away from the center, and the volume is that of the ball.
+@(private = "file")
+checkClosedBall :: proc(t: ^testing.T, triangles: []Triangle, center: Vec3, radius: f32, tolerance: f32) {
     Key :: [3]u32
     edges: map[[2]Key]int
     defer delete(edges)
@@ -48,7 +38,7 @@ IsoSurfaceSphereIsClosedAndOutwardTest :: proc(t: ^testing.T) {
         return {transmute(u32)v.x, transmute(u32)v.y, transmute(u32)v.z}
     }
     volume: f32
-    for tri in triangles[:count] {
+    for tri in triangles {
         a: Vec3 = tri.a
         b: Vec3 = tri.b
         c: Vec3 = tri.c
@@ -69,8 +59,24 @@ IsoSurfaceSphereIsClosedAndOutwardTest :: proc(t: ^testing.T) {
         if n != 1 || edges[{pair[1], pair[0]}] != 1 { open += 1 }
     }
     testing.expectf(t, open == 0, "%d edges without their opposite", open)
-    exact: f32 = 4.0 / 3 * math.PI * 8 * 8 * 8
-    testing.expectf(t, abs(volume - exact) / exact < 0.06, "volume %v against %v", volume, exact)
+    exact: f32 = 4.0 / 3 * math.PI * radius * radius * radius
+    testing.expectf(t, abs(volume - exact) / exact < tolerance, "volume %v against %v", volume, exact)
+}
+
+// A closed solid: every directed edge of the mesh has its opposite once, the volume is that of the ball, and every triangle faces away from the center.
+@(test)
+IsoSurfaceSphereIsClosedAndOutwardTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{24, 24, 24}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    center: Vec3 = {11.3, 11.7, 12.1}
+    sphereField(field[:], SIZE, center, 8)
+    triangles: []Triangle = make([]Triangle, SIZE.x * SIZE.y * SIZE.z * 2)
+    defer delete(triangles)
+    count, ok := IsoSurface(field[:], SIZE, 0, triangles)
+    testing.expect(t, ok)
+    testing.expect(t, count > 500)
+
+    checkClosedBall(t, triangles[:count], center, 8, 0.06)
 }
 
 @(test)
@@ -609,4 +615,57 @@ IsoSurfaceChunkOfTest :: proc(t: ^testing.T) {
     testing.expect_value(t, IsoSurfaceChunkOf(SIZE, 8, {8, 7.9, 16}), Vec3i{1, 0, 1})
     testing.expect_value(t, IsoSurfaceChunkOf(SIZE, 8, {-1, 99, 3}), Vec3i{0, 2, 0})
     testing.expect_value(t, IsoSurfaceChunkOf(SIZE, 8, {32, 19, 16}), Vec3i{3, 2, 1})
+}
+
+// Marching tetrahedra: a closed, outward ball with the right volume (closer than surface nets: the vertices sit on the grid edges), the chunks add up, and a corner of a box
+// stays sharper than with surface nets.
+@(test)
+IsoSurfaceTetraTest :: proc(t: ^testing.T) {
+    SIZE :: Vec3i{24, 24, 24}
+    field: [SIZE.x * SIZE.y * SIZE.z]f32
+    center: Vec3 = {11.3, 11.7, 12.1}
+    sphereField(field[:], SIZE, center, 8)
+    triangles: []Triangle = make([]Triangle, IsoSurfaceTetraTrianglesMax({{0, 0, 0}, SIZE}))
+    defer delete(triangles)
+    count, ok := IsoSurfaceTetra(field[:], SIZE, 0, {{0, 0, 0}, SIZE}, triangles)
+    testing.expect(t, ok && count > 1000)
+    checkClosedBall(t, triangles[:count], center, 8, 0.03)
+    // chunks add up to the whole
+    pieces: []Triangle = make([]Triangle, len(triangles))
+    defer delete(pieces)
+    total: int
+    chunks: Vec3i = IsoSurfaceChunks(SIZE, 5)
+    for cz in 0 ..< chunks.z {
+        for cy in 0 ..< chunks.y {
+            for cx in 0 ..< chunks.x {
+                n, _ := IsoSurfaceTetra(field[:], SIZE, 0, IsoSurfaceChunkEdges(SIZE, 5, {cx, cy, cz}), pieces[total:])
+                total += n
+            }
+        }
+    }
+    testing.expect_value(t, total, count)
+    _, small := IsoSurfaceTetra(field[:], SIZE, 0, {{0, 0, 0}, SIZE}, triangles[:10])
+    testing.expect(t, !small)
+    // a block of solid from 8.5 to 16.5 on every axis: the tetrahedra put the corners of the block exactly there, surface nets pull them in
+    for z in 0 ..< SIZE.z {
+        for y in 0 ..< SIZE.y {
+            for x in 0 ..< SIZE.x {
+                inside: bool = x >= 9 && x <= 16 && y >= 9 && y <= 16 && z >= 9 && z <= 16
+                field[sampleIndex(SIZE, x, y, z)] = 1 if inside else 0
+            }
+        }
+    }
+    count, ok = IsoSurfaceTetra(field[:], SIZE, 0.5, {{0, 0, 0}, SIZE}, triangles)
+    testing.expect(t, ok)
+    farthest: f32
+    for tri in triangles[:count] {
+        for v in ([3]Vec3{tri.a, tri.b, tri.c}) { farthest = max(farthest, linalg_length(v - 12.5)) }
+    }
+    testing.expect(t, abs(farthest - 4 * math.sqrt(f32(3))) < 0.001, "the corner of the block is at the corner")
+    nets_count, _ := IsoSurface(field[:], SIZE, 0.5, triangles)
+    nets_farthest: f32
+    for tri in triangles[:nets_count] {
+        for v in ([3]Vec3{tri.a, tri.b, tri.c}) { nets_farthest = max(nets_farthest, linalg_length(v - 12.5)) }
+    }
+    testing.expect(t, nets_farthest < 4 * math.sqrt(f32(3)) - 0.5, "surface nets round the corners in")
 }
