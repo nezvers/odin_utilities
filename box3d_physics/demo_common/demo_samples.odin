@@ -146,6 +146,17 @@ script_head: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.show_profile && host.ctx.profile.count > 5 }, "I shows the profile panel and the world steps are recorded"),
     kit.Tap(.I),
     kit.Wait(1),
+    // select what is in the middle of the view the way a click does, the outline is in the picture of this step
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        origin, direction := b3_odin.CameraPickRay(&host.ctx.camera, {640, 360})
+        result: b3.RayResult = b3.World_CastRayClosest(host.ctx.world, origin, direction * 2000, b3.DefaultQueryFilter())
+        if result.hit { host.ctx.selected_body = b3.Shape_GetBody(result.shapeId) }
+        return result.hit
+    }, "a ray through the middle of the view hits a body, which is selected"),
+    kit.Wait(2),
+    kit.Capture("box3d_physics_selected_body"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { host.ctx.selected_body = {}; return true }, "the selection is cleared"),
 }
 
 // After the head the script visits every sample of the library: the next one and a run of simulation (a bug that only shows while a sample runs). The first sample of

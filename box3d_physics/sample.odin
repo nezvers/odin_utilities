@@ -71,6 +71,7 @@ SampleContext :: struct {
     step_count: int,
     did_step: bool,
     profile: ProfileHistory,
+    selected_body: b3.BodyId,   // plain click or grab; drawn with an outline
     show_profile: bool,         // key I
 
     // mouse grab (Sample::MouseDown with Ctrl)
@@ -385,6 +386,7 @@ destroySampleWorld :: proc(ctx: ^SampleContext, sample: ^Sample) {
     ctx.world = {}
     ctx.mouse_body = {}
     ctx.mouse_joint = {}
+    ctx.selected_body = {}
 }
 
 @(private="file")
@@ -510,6 +512,13 @@ SampleStep :: proc(ctx: ^SampleContext) {
 
     ctx.debug_draw.drawingBounds = {{-1e9, -1e9, -1e9}, {1e9, 1e9, 1e9}}
     b3.World_Draw(ctx.world, &ctx.debug_draw, b3.DEFAULT_MASK_BITS)
+    if b3.IS_NON_NULL(ctx.selected_body) {
+        if b3.Body_IsValid(ctx.selected_body) {
+            DrawBounds(b3.Body_ComputeAABB(ctx.selected_body), 0.02, MakeColor(.Orange))
+        } else {
+            ctx.selected_body = {}
+        }
+    }
 }
 
 @(private="file")
@@ -606,8 +615,13 @@ mouseDownDefault :: proc(host: ^SampleHost, button: MouseButton) {
     filter: b3.QueryFilter = b3.DefaultQueryFilter()
     filter.name = "grab"
     result: b3.RayResult = b3.World_CastRayClosest(ctx.world, origin, direction * 2000, filter)
-    if !result.hit { return }
+    // a plain click selects the body under the cursor (any type), empty space clears
+    if !result.hit {
+        ctx.selected_body = {}
+        return
+    }
     body: b3.BodyId = b3.Shape_GetBody(result.shapeId)
+    ctx.selected_body = body
     if b3.Body_GetType(body) != .dynamicBody { return }
 
     ctx.mouse_point = result.point
