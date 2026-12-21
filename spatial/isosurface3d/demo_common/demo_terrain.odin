@@ -7,7 +7,7 @@ package demo_common
 //
 // Tools (keys 1 to 4): brush, level (to the height where the stroke began), smooth, box; M changes the material that building lays (rock, sand), ground is the
 // material of the top. Page up / down and home / end move the window over the endless world by a chunk (the world is a chunk store, edited chunks go to a map when evicted and come back; the ball and the
-// character stay where they stand in the world). Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse. B drops a ball over the spot under the mouse: it falls and
+// character stay where they stand in the world). T switches between the two meshers (surface nets, marching tetrahedra). Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse. B drops a ball over the spot under the mouse: it falls and
 // slides on the ground with IsoSurfaceSphereSlide (swept against the triangles around its path, so it also follows every dig and build). C puts a walking capsule
 // character on the spot (I J K L walk relative to the view, SPACE jumps): IsoSurfaceCapsuleWalk climbs small ledges and follows the slope down, gravity is the demo's.
 
@@ -33,8 +33,8 @@ LEVEL :: f32(0.5)
 CHUNK :: 8
 CHUNKS :: iso.Vec3i{(SIZE.x - 1 + CHUNK - 1) / CHUNK, (SIZE.y - 1 + CHUNK - 1) / CHUNK, (SIZE.z - 1 + CHUNK - 1) / CHUNK}
 CHUNK_COUNT :: CHUNKS.x * CHUNKS.y * CHUNKS.z
-CHUNK_VERTICES :: 1200
-CHUNK_TRIANGLES :: 2000                                  // what a chunk keeps (a chunk that needs more is cut: the count says so)
+CHUNK_VERTICES :: 2000                                  // room for the tetrahedra mesher too (about three times the triangles of surface nets)
+CHUNK_TRIANGLES :: 4500                                  // what a chunk keeps (a chunk that needs more is cut: the count says so)
 SCREEN :: kit.Vec2{1280, 720}
 FOCAL :: f32(900)
 BRUSH_RADIUS :: f32(3.5)
@@ -47,7 +47,8 @@ WALK :: iso.Walk{up = {0, 1, 0}, step_height = 1.0, snap = 0.6, min_ground = 0.6
 field: [SIZE.x * SIZE.y * SIZE.z]f32
 chunk_vertices: [CHUNK_COUNT][CHUNK_VERTICES]iso.Vertex            // the indexed mesh of a chunk, with smooth normals
 chunk_indices: [CHUNK_COUNT][CHUNK_TRIANGLES * 3]u32
-mesh_table: [(CHUNK + 3) * (CHUNK + 3) * (CHUNK + 3)]i32            // the last chunk of an axis has one more edge
+mesh_table: [7 * (CHUNK + 3) * (CHUNK + 3) * (CHUNK + 3)]i32        // the last chunk of an axis has one more edge; the tetrahedra mesher keeps seven entries a sample
+tetra_mode: bool                        // T: marching tetrahedra (vertices on the grid edges) instead of surface nets
 chunk_count: [CHUNK_COUNT]int
 chunk_needed: [CHUNK_COUNT]int
 chunk_dirty: [CHUNK_COUNT]bool
@@ -209,6 +210,7 @@ init :: proc(ctx: ^kit.Context) {
     distance = 48
     stroking = false
     tool = .BRUSH
+    tetra_mode = false
     layer = 1
     ball_on = false
     ball_touched = false
@@ -236,9 +238,16 @@ rebuild :: proc(ctx: ^kit.Context) {
                 if !chunk_dirty[index] { continue }
                 chunk_dirty[index] = false
                 edges: iso.Edges = iso.IsoSurfaceChunkEdges(SIZE, CHUNK, {cx, cy, cz})
-                n, _ := iso.IsoSurfaceIn(field[:], SIZE, LEVEL, edges, nil)
+                n: int
+                index_count: int
+                if tetra_mode {
+                    n, _ = iso.IsoSurfaceTetra(field[:], SIZE, LEVEL, edges, nil)
+                    _, index_count, _ = iso.IsoSurfaceTetraMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
+                } else {
+                    n, _ = iso.IsoSurfaceIn(field[:], SIZE, LEVEL, edges, nil)
+                    _, index_count, _ = iso.IsoSurfaceMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
+                }
                 chunk_needed[index] = n
-                _, index_count, _ := iso.IsoSurfaceMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:], materials[:])
                 chunk_count[index] = index_count / 3
                 chunk_rebuilt_at[index] = ctx.frame
                 rebuilt_now += 1
@@ -339,6 +348,10 @@ update :: proc(ctx: ^kit.Context) {
         ball_velocity = {}
         ball_on = true
         ball_touched = false
+    }
+    if kit.KeyPressed(&ctx.input, .T) {
+        tetra_mode = !tetra_mode
+        for i in 0 ..< CHUNK_COUNT { chunk_dirty[i] = true }
     }
     if kit.KeyPressed(&ctx.input, .PAGE_UP) { scroll_window({CHUNK, 0, 0}) }
     if kit.KeyPressed(&ctx.input, .PAGE_DOWN) { scroll_window({-CHUNK, 0, 0}) }
@@ -465,7 +478,7 @@ draw :: proc(ctx: ^kit.Context) {
             kit.DrawCircle(ctx, head, pixels, kit.BLUE)
         }
     }
-    kit.DrawText(ctx, "Terrain in 3D: left digs, right builds (1 brush, 2 level, 3 smooth, 4 box; M material), B ball, C character, arrows turn, W / S zoom.", {10, 10}, 18, kit.DARK_GRAY)
+    kit.DrawText(ctx, "Terrain in 3D: left digs, right builds (1 brush, 2 level, 3 smooth, 4 box; M material), B ball, C character, arrows turn, W / S zoom, T other mesher.", {10, 10}, 18, kit.DARK_GRAY)
     kit.DrawText(ctx, fmt.tprintf("triangles: %d   chunks meshed this frame: %d of %d   in total: %d", total_triangles(), rebuilt_now, CHUNK_COUNT, rebuilt_total), {10, 40}, 18, kit.DARK_GRAY)
 }
 
@@ -476,7 +489,8 @@ chunks_match_whole :: proc() -> bool {
     }
     needed: int
     for n in chunk_needed { needed += n }
-    whole, _ := iso.IsoSurfaceIn(field[:], SIZE, LEVEL, {{0, 0, 0}, SIZE}, nil)
+    whole: int
+    if tetra_mode { whole, _ = iso.IsoSurfaceTetra(field[:], SIZE, LEVEL, {{0, 0, 0}, SIZE}, nil) } else { whole, _ = iso.IsoSurfaceIn(field[:], SIZE, LEVEL, {{0, 0, 0}, SIZE}, nil) }
     return needed == whole
 }
 
@@ -539,6 +553,21 @@ script: []kit.Step = {
     kit.Drag({700, 450}, {640, 400}, 20, .LEFT),
     kit.Wait(2),
     kit.Capture("isosurface3d_terrain_edited"),
+    // the other mesher: the chunks hold its mesh, an edit meshes some chunks, and back
+    kit.Tap(.T),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return tetra_mode && chunks_match_whole() && total_triangles() > 3000 }, "marching tetrahedra: the chunks hold its mesh of the whole field"),
+    kit.Capture("isosurface3d_terrain_tetrahedra"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for n, i in chunk_needed { if n > CHUNK_TRIANGLES || chunk_count[i] != n { return false } }
+        return true
+    }, "and no chunk is cut for lack of room"),
+    kit.Drag({600, 440}, {680, 440}, 20, .LEFT),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return chunks_match_whole() }, "an edit keeps them whole"),
+    kit.Tap(.T),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !tetra_mode && chunks_match_whole() }, "and back to surface nets"),
     kit.Wait(1),
 }
 
