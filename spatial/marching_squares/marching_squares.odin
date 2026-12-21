@@ -511,3 +511,104 @@ MarchingSquaresNormal :: proc(field: []f32, size: Vec2i, point: Vec2) -> Vec2 {
     if length < 1e-6 { return {} }
     return -gradient / length
 }
+
+// ---------------------------------------------------------------------------------------------------------------------- colliders
+
+// Scratch entries MarchingSquaresSimplify needs for a chain of `count` points.
+MarchingSquaresSimplifyScratch :: proc(count: int) -> int {
+    return 3 * count
+}
+
+// Douglas-Peucker: the points of a chain that are enough to stay within `tolerance` (sample units) of the full outline, written to `out` in the same order and the
+// same direction. The ends of a line are always kept, and they are the crossings on the border of the chunk, so the lines of two neighbouring chunks still meet at
+// the same point: a physics chain per chunk has no gap. A loop keeps its first point and the point farthest from it. A pixel sized tolerance (0.05 of a sample)
+// removes most of the points of a smooth blob. `scratch` holds MarchingSquaresSimplifyScratch(chain.count) entries. ok is false when `out` is too small (count says
+// how many points were needed).
+MarchingSquaresSimplify :: proc(points: []Vec2, chain: Chain, tolerance: f32, out: []Vec2, scratch: []i32) -> (count: int, ok: bool) {
+    n: int = chain.count
+    assert(len(scratch) >= 3 * n, "scratch is too small: MarchingSquaresSimplifyScratch")
+    keep: []i32 = scratch[:n]
+    stack: []i32 = scratch[n:3 * n]
+    for i in 0 ..< n {
+        keep[i] = 0
+    }
+    at :: proc(points: []Vec2, chain: Chain, i: int) -> Vec2 {
+        return points[chain.first + i % chain.count]
+    }
+    if n <= 2 || (chain.closed && n <= 3) {
+        for i in 0 ..< n { keep[i] = 1 }
+    } else if chain.closed {
+        farthest: int = 1
+        most: f32 = -1
+        for i in 1 ..< n {
+            d: Vec2 = at(points, chain, i) - at(points, chain, 0)
+            if d.x * d.x + d.y * d.y > most {
+                most = d.x * d.x + d.y * d.y
+                farthest = i
+            }
+        }
+        keep[0] = 1
+        keep[farthest] = 1
+        simplifyRun(points, chain, 0, farthest, tolerance, keep, stack)
+        simplifyRun(points, chain, farthest, n, tolerance, keep, stack)
+    } else {
+        keep[0] = 1
+        keep[n - 1] = 1
+        simplifyRun(points, chain, 0, n - 1, tolerance, keep, stack)
+    }
+    for i in 0 ..< n {
+        if keep[i] == 0 { continue }
+        if count < len(out) {
+            out[count] = points[chain.first + i]
+        }
+        count += 1
+    }
+    return count, count <= len(out)
+}
+
+// The points between `low` and `high` (indices of the chain, `high` may be n for the wrap of a loop) that are farther than the tolerance from the line between the
+// two, found by splitting at the farthest one; the pending ranges are kept in `stack` (never more than n of them).
+@(private)
+simplifyRun :: proc(points: []Vec2, chain: Chain, low, high: int, tolerance: f32, keep: []i32, stack: []i32) {
+    n: int = chain.count
+    depth: int
+    stack[0] = i32(low)
+    stack[1] = i32(high)
+    depth = 1
+    for depth > 0 {
+        depth -= 1
+        first: int = int(stack[depth * 2])
+        last: int = int(stack[depth * 2 + 1])
+        if last - first < 2 { continue }
+        a: Vec2 = points[chain.first + first % n]
+        b: Vec2 = points[chain.first + last % n]
+        split: int = -1
+        worst: f32 = tolerance
+        for i in first + 1 ..< last {
+            distance: f32 = distanceToSegment(points[chain.first + i % n], a, b)
+            if distance > worst {
+                worst = distance
+                split = i
+            }
+        }
+        if split < 0 { continue }
+        keep[split % n] = 1
+        stack[depth * 2] = i32(first)
+        stack[depth * 2 + 1] = i32(split)
+        stack[depth * 2 + 2] = i32(split)
+        stack[depth * 2 + 3] = i32(last)
+        depth += 2
+    }
+}
+
+@(private)
+distanceToSegment :: proc(p, a, b: Vec2) -> f32 {
+    axis: Vec2 = b - a
+    length_squared: f32 = axis.x * axis.x + axis.y * axis.y
+    t: f32 = 0
+    if length_squared > 0 {
+        t = clamp(((p.x - a.x) * axis.x + (p.y - a.y) * axis.y) / length_squared, 0, 1)
+    }
+    nearest: Vec2 = a + axis * t
+    return math.hypot(p.x - nearest.x, p.y - nearest.y)
+}
