@@ -9,6 +9,7 @@ LIB_PATH :: (
 	else "lib/box3d_linux_arm64.a"     when ODIN_OS == .Linux && ODIN_ARCH == .arm64
 	else "lib/box3d_darwin_arm64.a"    when ODIN_OS == .Darwin && ODIN_ARCH == .arm64
 	else "lib/box3d_darwin_amd64.a"    when ODIN_OS == .Darwin && ODIN_ARCH == .amd64
+	else "lib/box3d_js_wasm32.o"       when ODIN_ARCH == .wasm32
 	else ""
 )
 
