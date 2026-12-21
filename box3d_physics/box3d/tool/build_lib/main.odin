@@ -77,6 +77,53 @@ main :: proc() {
     if !run(command[:]) { os.exit(1) }
     for object in objects { _ = os.remove(object) }
     fmt.println("built", library)
+    buildWasm(source, lib_dir, object_dir)
+}
+
+// The web build (js_wasm32): one relocatable object, compiled with Odin's libc shim as the sysroot like vendor/box3d/src/build.sh does, without SIMD.
+// Skipped with a note when clang cannot target wasm, wasm-ld or the shim is missing: only the web build needs it.
+buildWasm :: proc(source: string, lib_dir: string, object_dir: string) {
+    root_state, root_output, _, root_err := os.process_exec({command = {"odin", "root"}}, context.temp_allocator)
+    shim: string = ""
+    if root_err == nil && root_state.exit_code == 0 {
+        shim = fmt.tprintf("%s/vendor/libc-shim", strings.trim_space(string(root_output)))
+    }
+    if len(shim) == 0 || !os.exists(shim) || !have("wasm-ld") {
+        fmt.println("note: no web library (needs `odin root` with vendor/libc-shim, and wasm-ld of LLVM in the PATH)")
+        return
+    }
+    compat_h: string = fmt.tprintf("%s/wasm_compat.h", object_dir)
+    compat_c: string = fmt.tprintf("%s/wasm_compat.c", object_dir)
+    // fscanf is declared by the shim headers but nothing links it: Box3D reads no files here
+    _ = os.write_entire_file(compat_h, "#pragma once\n#include <stdio.h>\n#ifndef PRIx64\n#define PRIx64 \"llx\"\n#endif\n#ifndef PRIu64\n#define PRIu64 \"llu\"\n#endif\nint fscanf(FILE* restrict stream, const char* restrict format, ...);\n")
+    _ = os.write_entire_file(compat_c, "#include <stdio.h>\nint fscanf(FILE* restrict stream, const char* restrict format, ...) { (void)stream; (void)format; return -1; }\n")
+    sources, err := os.read_all_directory_by_path(fmt.tprintf("%s/src", source), context.temp_allocator)
+    if err != nil { return }
+    objects: [dynamic]string
+    inputs: [dynamic]string
+    for info in sources {
+        if strings.has_suffix(info.name, ".c") { append(&inputs, info.fullpath) }
+    }
+    append(&inputs, compat_c)
+    for input in inputs {
+        object: string = fmt.tprintf("%s/wasm_%s.o", object_dir, input[max(strings.last_index_byte(input, 0x2f), strings.last_index_byte(input, 0x5c)) + 1:])
+        command: [dynamic]string
+        append(&command, "clang", "-c", "-O2", "-DNDEBUG", "-std=gnu17", "--target=wasm32", fmt.tprintf("--sysroot=%s", shim), "-include", compat_h, "-DBOX3D_DISABLE_SIMD")
+        append(&command, fmt.tprintf("-I%s/include", source), fmt.tprintf("-I%s/src", source), input, "-o", object)
+        if !run(command[:]) {
+            fmt.println("note: the web library failed to build (see above); the native library is built")
+            return
+        }
+        append(&objects, object)
+    }
+    library: string = fmt.tprintf("%s/box3d_js_wasm32.o", lib_dir)
+    command: [dynamic]string
+    append(&command, "wasm-ld", "-r", "-o", library)
+    append(&command, ..objects[:])
+    if run(command[:]) { fmt.println("built", library) }
+    for object in objects { _ = os.remove(object) }
+    _ = os.remove(compat_h)
+    _ = os.remove(compat_c)
 }
 
 // The commit of Box3D the bindings match (struct layouts are checked by abi_test.odin against the headers of exactly this one)

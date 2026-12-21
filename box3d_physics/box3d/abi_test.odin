@@ -1,3 +1,4 @@
+#+build !js
 package box3d
 
 // Layout of every struct of the C API (size, alignment, offset of every field) as the C compiler reports it for the Box3D sources in references/box3d
