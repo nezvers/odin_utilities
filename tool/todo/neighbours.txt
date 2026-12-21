@@ -25,3 +25,4 @@ save_file: binary_serialization scene_prefabs
 box2d_physics: spatial box3d_physics
 box3d_physics: box2d_physics spatial
 spatial: tilemap box2d_physics
+meshoptimizer: gltf_models box3d_physics spatial

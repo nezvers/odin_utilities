@@ -1264,3 +1264,18 @@ test_a_screen_is_asleep_when_no_connected_one_is_powered :: proc(t: ^testing.T) 
     put(folder, "card0-HDMI-1", "connected\n", "On\n")
     testing.expect(t, !screensAsleep(folder))
 }
+
+@(test)
+DropQueueTest :: proc(t: ^testing.T) {
+    backend: Backend
+    ctx: Context = {backend = &backend}
+    buffer: [DROP_PATH_MAX]u8
+    testing.expect_value(t, DropTake(&ctx, buffer[:]), "")
+    for _ in 0 ..< DROP_CAPACITY { testing.expect(t, DropPush(&backend, "/a/model.obj")) }
+    testing.expect(t, !DropPush(&backend, "/lost"), "a full queue refuses")
+    testing.expect_value(t, DropTake(&ctx, buffer[:]), "/a/model.obj")
+    testing.expect(t, DropPush(&backend, "/b/other.glb"), "a slot is free again")
+    for _ in 0 ..< DROP_CAPACITY - 1 { testing.expect_value(t, DropTake(&ctx, buffer[:]), "/a/model.obj") }
+    testing.expect_value(t, DropTake(&ctx, buffer[:]), "/b/other.glb")
+    testing.expect_value(t, DropTake(&ctx, buffer[:]), "")
+}

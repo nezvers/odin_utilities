@@ -1,0 +1,228 @@
+package meshopt_preview
+
+// A small software renderer for looking at a mesh: an orbit camera, a depth buffer and flat or smooth shading, random colors per triangle (to see what simplification
+// did), normals as colors, and the edges of the triangles. It draws into a pixel buffer that the caller owns (RGBA, 8 bits) so every framework shows it the same way, with a
+// texture made from the pixels; nothing here allocates. Written for inspecting a mesh, not for speed: a few hundred thousand triangles a frame in a release build.
+//
+// Limits: a triangle with a corner behind the camera is not drawn (no clipping), no textures, no transparency.
+
+import "core:math"
+import mo ".."
+
+Vec3 :: [3]f32
+
+Camera :: struct {
+    target:   Vec3,
+    yaw:      f32,
+    pitch:    f32,
+    distance: f32,
+    fov:      f32,    // vertical field of view in radians
+}
+
+CAMERA_DEFAULT :: Camera{yaw = 0.6, pitch = 0.35, distance = 3, fov = 0.8}
+
+ColorMode :: enum {
+    Shaded,         // light grey, lit from the camera
+    Triangles,      // a color for every triangle: the size of the triangles shows
+    Normals,        // the normal as red, green, blue
+}
+
+Style :: struct {
+    color_mode: ColorMode,
+    wireframe:  bool,
+    smooth:     bool,    // light with the vertex normals, else with the normal of the triangle
+}
+
+Target :: struct {
+    width, height: int,
+    pixels:        []u8,     // width * height * 4
+    depth:         []f32,    // width * height
+}
+
+BACKGROUND :: [4]u8{28, 31, 36, 255}
+WIRE_COLOR :: [4]u8{20, 24, 30, 255}
+
+// A camera that sees the whole box of a mesh
+CameraFrame :: proc(camera: ^Camera, lo: Vec3, hi: Vec3) {
+    camera.target = (lo + hi) * 0.5
+    extent: Vec3 = hi - lo
+    radius: f32 = 0.5 * math.sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z)
+    camera.distance = max(radius, 1e-4) / math.sin(camera.fov * 0.5) * 1.05
+}
+
+CameraOrbit :: proc(camera: ^Camera, delta_yaw: f32, delta_pitch: f32) {
+    camera.yaw += delta_yaw
+    camera.pitch = clamp(camera.pitch + delta_pitch, -1.5, 1.5)
+}
+
+CameraZoom :: proc(camera: ^Camera, factor: f32) {
+    camera.distance = max(camera.distance * factor, 1e-4)
+}
+
+// Moves the target across the view plane by a fraction of the view height (right and up are the screen directions)
+CameraPan :: proc(camera: ^Camera, right: f32, up: f32) {
+    basis := cameraBasis(camera^)
+    scale: f32 = 2 * camera.distance * math.tan(camera.fov * 0.5)
+    camera.target += (basis.right * -right + basis.up * up) * scale
+}
+
+CameraEye :: proc(camera: Camera) -> Vec3 {
+    return camera.target + Vec3{
+        camera.distance * math.cos(camera.pitch) * math.sin(camera.yaw),
+        camera.distance * math.sin(camera.pitch),
+        camera.distance * math.cos(camera.pitch) * math.cos(camera.yaw),
+    }
+}
+
+@(private)
+Basis :: struct {
+    eye, forward, right, up: Vec3,
+}
+
+@(private)
+cameraBasis :: proc(camera: Camera) -> Basis {
+    eye: Vec3 = CameraEye(camera)
+    forward: Vec3 = normalize(camera.target - eye)
+    right: Vec3 = normalize(cross(forward, {0, 1, 0}))
+    return {eye = eye, forward = forward, right = right, up = cross(right, forward)}
+}
+
+@(private)
+put :: proc(pixels: []u8, index: int, color: [4]u8) {
+    pixels[index * 4], pixels[index * 4 + 1], pixels[index * 4 + 2], pixels[index * 4 + 3] = color.r, color.g, color.b, color.a
+}
+
+@(private)
+dot :: proc(a, b: Vec3) -> f32 { return a.x * b.x + a.y * b.y + a.z * b.z }
+
+@(private)
+cross :: proc(a, b: Vec3) -> Vec3 { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x} }
+
+@(private)
+normalize :: proc(v: Vec3) -> Vec3 {
+    length: f32 = math.sqrt(dot(v, v))
+    return v / length if length > 1e-20 else {0, 1, 0}
+}
+
+// How many bytes of pixels and depth a target of this size takes: the caller makes the buffers
+TargetBytes :: proc(width: int, height: int) -> (pixels: int, depth: int) {
+    return width * height * 4, width * height * size_of(f32)
+}
+
+Clear :: proc(target: ^Target) {
+    for i in 0 ..< target.width * target.height {
+        put(target.pixels, i, BACKGROUND)
+        target.depth[i] = max(f32)
+    }
+}
+
+// The place of a vertex on the screen (the scratch of Render, one per vertex)
+Projected :: struct {
+    x, y, z: f32,
+    visible: bool,
+}
+
+// Draws the triangles; `scratch` holds the screen position of every vertex (len(vertices) entries)
+Render :: proc(target: ^Target, camera: Camera, style: Style, vertices: []mo.Vertex, indices: []u32, scratch: []Projected) {
+    assert(len(scratch) >= len(vertices))
+    Clear(target)
+    if len(vertices) == 0 { return }
+    basis: Basis = cameraBasis(camera)
+    focal: f32 = 0.5 * f32(target.height) / math.tan(camera.fov * 0.5)
+    cx, cy: f32 = f32(target.width) * 0.5, f32(target.height) * 0.5
+    near: f32 = camera.distance * 0.01
+    for v, i in vertices {
+        d: Vec3 = v.position - basis.eye
+        z: f32 = dot(d, basis.forward)
+        if z < near {
+            scratch[i].visible = false
+            continue
+        }
+        scratch[i] = {x = cx + dot(d, basis.right) / z * focal, y = cy - dot(d, basis.up) / z * focal, z = z, visible = true}
+    }
+    // the light comes from above the camera on the left, so a surface that faces the camera is still shaded
+    light: Vec3 = normalize(basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35)
+    for t := 0; t + 2 < len(indices); t += 3 {
+        ia, ib, ic := indices[t], indices[t + 1], indices[t + 2]
+        a, b, c := scratch[ia], scratch[ib], scratch[ic]
+        if !(a.visible && b.visible && c.visible) { continue }
+        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3))
+    }
+}
+
+@(private)
+triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: mo.Vertex, a, b, c: Projected, id: u32) {
+    area: f32 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    if abs(area) < 1e-6 { return }
+    min_x: int = max(int(math.floor(min(a.x, b.x, c.x))), 0)
+    max_x: int = min(int(math.ceil(max(a.x, b.x, c.x))), target.width - 1)
+    min_y: int = max(int(math.floor(min(a.y, b.y, c.y))), 0)
+    max_y: int = min(int(math.ceil(max(a.y, b.y, c.y))), target.height - 1)
+    if min_x > max_x || min_y > max_y { return }
+
+    face: Vec3 = normalize(cross(vb.position - va.position, vc.position - va.position))
+    // two sided: a normal that points away from the camera is turned around, so a surface seen from behind is lit like one seen from the front (a wrong winding is not a hole)
+    if dot(face, forward) > 0 { face = face * -1 }
+    base: [4]u8
+    #partial switch style.color_mode {
+    case .Triangles:
+        h: u32 = id * 2654435761
+        base = {u8(70 + (h >> 8) % 160), u8(70 + (h >> 16) % 160), u8(70 + (h >> 24) % 160), 255}
+    case:
+        base = {190, 198, 210, 255}
+    }
+    flat_light: f32 = 0.22 + 0.78 * max(dot(face, light), 0)
+    inv_area: f32 = 1 / area
+    for y in min_y ..= max_y {
+        py: f32 = f32(y) + 0.5
+        for x in min_x ..= max_x {
+            px: f32 = f32(x) + 0.5
+            w0: f32 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) * inv_area
+            w1: f32 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) * inv_area
+            w2: f32 = 1 - w0 - w1
+            if w0 < 0 || w1 < 0 || w2 < 0 { continue }
+            // depth is interpolated as 1/z, which is linear on the screen
+            z: f32 = 1 / (w0 / a.z + w1 / b.z + w2 / c.z)
+            index: int = y * target.width + x
+            if z >= target.depth[index] { continue }
+            target.depth[index] = z
+            color: [4]u8 = base
+            n: Vec3 = face
+            if style.smooth {
+                n = normalize(va.normal * w0 + vb.normal * w1 + vc.normal * w2)
+                if dot(n, forward) > 0 { n = n * -1 }
+            }
+            #partial switch style.color_mode {
+            case .Normals:
+                color = {u8((n.x * 0.5 + 0.5) * 255), u8((n.y * 0.5 + 0.5) * 255), u8((n.z * 0.5 + 0.5) * 255), 255}
+            case:
+                shade: f32 = flat_light
+                if style.smooth { shade = 0.22 + 0.78 * max(dot(n, light), 0) }
+                color = {u8(f32(base.r) * shade), u8(f32(base.g) * shade), u8(f32(base.b) * shade), 255}
+            }
+            put(target.pixels, index, color)
+        }
+    }
+    if style.wireframe {
+        line(target, a, b)
+        line(target, b, c)
+        line(target, c, a)
+    }
+}
+
+// A line with the depth test (a little in front of the surface it lies on, so the edge is not eaten by its own triangles)
+@(private)
+line :: proc(target: ^Target, a, b: Projected) {
+    dx, dy: f32 = b.x - a.x, b.y - a.y
+    steps: int = int(max(abs(dx), abs(dy)))
+    if steps == 0 { return }
+    for i in 0 ..= steps {
+        t: f32 = f32(i) / f32(steps)
+        x, y: int = int(a.x + dx * t), int(a.y + dy * t)
+        if x < 0 || y < 0 || x >= target.width || y >= target.height { continue }
+        z: f32 = 1 / (1 / a.z * (1 - t) + 1 / b.z * t)
+        index: int = y * target.width + x
+        if z > target.depth[index] * 1.0005 { continue }
+        put(target.pixels, index, WIRE_COLOR)
+    }
+}

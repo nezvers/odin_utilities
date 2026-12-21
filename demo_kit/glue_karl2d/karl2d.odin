@@ -33,6 +33,7 @@ State :: struct {
     default_font: karl2d.Font,      // Fira Code (assets/fonts): the font of every text that does not ask for another one
     vector_text: font_karl2d.TextSystem,    // the text drawn from the outlines of the font (-define:DEMO_VECTOR_TEXT)
     last_mouse: kit.Vec2,
+    drop_installed: bool,           // the window takes dropped files (drop_windows.odin), tried at the first frame
     capture_wanted: bool,           // web only: the demo wants the mouse, the page gets it with the next click
 }
 
@@ -290,6 +291,10 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
 beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, delta_time: f32) {
     state: ^State = cast(^State)backend.state
     if !karl2d.update() { return false, 0 }
+    if !state.drop_installed {
+        state.drop_installed = true
+        dropInstall(backend)
+    }
     when ODIN_OS == .JS {
         if state.capture_wanted && !karl2d.is_mouse_locked() && karl2d.mouse_button_went_down(.Left) { karl2d.set_mouse_locked(true) }
     }

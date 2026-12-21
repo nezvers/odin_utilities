@@ -106,6 +106,7 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
     backend^ = {
         name = "raylib" when kit.DEMO_VECTOR_TEXT == "" else "raylib_" + kit.DEMO_VECTOR_TEXT,
         state = state,
+        drop_supported = true,
         begin_frame = beginFrame,
         end_frame = proc(backend: ^kit.Backend) { rl.EndDrawing() },
         shutdown = shutdown,
@@ -268,6 +269,11 @@ beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, 
     state: ^State = cast(^State)backend.state
     if rl.WindowShouldClose() { return false, 0 }
     input^ = {}
+    if rl.IsFileDropped() {
+        files: rl.FilePathList = rl.LoadDroppedFiles()
+        for i in 0 ..< int(files.count) { kit.DropPush(backend, string(files.paths[i])) }
+        rl.UnloadDroppedFiles(files)
+    }
     for key in kit.Key {
         raylib_key: rl.KeyboardKey = keys[key]
         if key == .None || raylib_key == .KEY_NULL { continue }
