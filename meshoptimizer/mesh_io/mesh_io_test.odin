@@ -1,6 +1,7 @@
 #+build !js
 package meshopt_io
 
+import "core:encoding/base64"
 import "core:testing"
 import mo ".."
 
@@ -97,5 +98,37 @@ PartsKeepMaterialsTest :: proc(t: ^testing.T) {
         if i >= len(out_parts) { break }
         testing.expect_value(t, part.index_count, out_parts[i].index_count)
         for k in 0 ..< 3 { testing.expect(t, abs(part.color[k] - out_parts[i].color[k]) < 1e-4) }
+    }
+}
+
+@(test)
+ImagesSurviveTest :: proc(t: ^testing.T) {
+    // a 1x1 PNG, carried as bytes (never decoded) as the texture of the second part
+    png, err := base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", allocator = context.allocator)
+    testing.expect(t, err == nil)
+    defer delete(png)
+    vertices: [4]mo.Vertex = {
+        {position = {0, 0, 0}, normal = {0, 0, 1}, uv = {0, 0}}, {position = {1, 0, 0}, normal = {0, 0, 1}, uv = {1, 0}},
+        {position = {1, 1, 0}, normal = {0, 0, 1}, uv = {1, 1}}, {position = {0, 1, 0}, normal = {0, 0, 1}, uv = {0, 1}},
+    }
+    indices: [6]u32 = {0, 1, 2, 0, 2, 3}
+    parts: [2]mo.Part = {{index_offset = 0, index_count = 3, color = {1, 1, 1, 1}}, {index_offset = 3, index_count = 3, color = {0.5, 0.5, 0.5, 1}, image = 1}}
+    images: [1]Image = {{mime_type = "image/png", data = png}}
+    glb := MeshSaveGlbModel(vertices[:], indices[:], parts[:], images[:], context.allocator)
+    defer delete(glb)
+    testing.expect_value(t, len(glb) % 4, 0)
+    model, ok := MeshLoadModel(glb, .Glb, context.allocator)
+    defer ModelDestroy(&model, context.allocator)
+    testing.expect(t, ok)
+    testing.expect_value(t, len(model.parts), 2)
+    testing.expect_value(t, len(model.images), 1)
+    if len(model.images) == 1 {
+        testing.expect_value(t, model.images[0].mime_type, "image/png")
+        testing.expect_value(t, len(model.images[0].data), len(png))
+        testing.expect(t, string(model.images[0].data) == string(png), "the bytes are the same")
+    }
+    if len(model.parts) == 2 {
+        testing.expect_value(t, model.parts[0].image, 0)
+        testing.expect_value(t, model.parts[1].image, 1)
     }
 }

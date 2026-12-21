@@ -69,6 +69,7 @@ State :: struct {
     source_count: int,
     source_parts: [MAX_PARTS]mo.Part,       // the materials of the model (none for an OBJ file)
     source_part_count: int,
+    images: []mio.Image,                    // the textures of the parts, carried to the saved .glb
     out_parts: [MAX_PARTS]mo.Part,
     out_part_count: int,
     source_index_count: int,
@@ -156,6 +157,7 @@ finit :: proc(ctx: ^kit.Context) {
     for texture in state.textures { kit.TextureUnload(ctx, texture) }
     delete(state.file_bytes)
     delete(state.save_bytes)
+    dropImages()
     delete(state.source_vertices)
     delete(state.source_indices)
     delete(state.out_vertices)
@@ -205,6 +207,13 @@ say :: proc(format: string, args: ..any) {
     state.notice_length = len(fmt.bprintf(state.notice[:], format, ..args))
 }
 
+// Frees the images of the model that is looked at
+dropImages :: proc() {
+    for image in state.images { delete(image.mime_type); delete(image.data) }
+    delete(state.images)
+    state.images = nil
+}
+
 // Takes a mesh as the model that is looked at (copied into the fixed buffers); false when it does not fit
 setModel :: proc(name: string, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part = nil) -> bool {
     if len(vertices) > MAX_VERTICES || len(indices) > MAX_INDICES || len(parts) > MAX_PARTS {
@@ -215,6 +224,7 @@ setModel :: proc(name: string, vertices: []mo.Vertex, indices: []u32, parts: []m
     copy(state.source_indices, indices)
     state.source_count = len(vertices)
     state.source_index_count = len(indices)
+    dropImages()                            // those of the model before
     copy(state.source_parts[:], parts)
     state.source_part_count = len(parts)
     state.model_name_length = copy(state.model_name[:], name)
@@ -234,13 +244,20 @@ loadModel :: proc(path: string, bytes: []u8) {
         say("%s: not a model this program reads (obj, gltf, glb)", name)
         return
     }
-    vertices, indices, parts, ok := mio.MeshLoadParts(bytes, format, context.allocator)
+    model, ok := mio.MeshLoadModel(bytes, format, context.allocator)
+    vertices, indices, parts := model.vertices, model.indices, model.parts
     defer { delete(vertices); delete(indices); delete(parts); free_all(context.temp_allocator) }
+    // the images stay with the viewer for the next save (set only when the model was taken)
+    keep_images: bool
+    defer if !keep_images { for image in model.images { delete(image.mime_type); delete(image.data) }; delete(model.images) }
     if !ok {
         say("%s could not be read as a model (a .gltf must hold its buffers inside)", name)
         return
     }
-    setModel(name, vertices, indices, parts)
+    if setModel(name, vertices, indices, parts) {
+        state.images = model.images
+        keep_images = true
+    }
 }
 
 // A file dropped on the window
@@ -483,7 +500,7 @@ save :: proc(glb: bool) {
     stem: string = name
     if extension := fb.PathExtension(name); len(extension) > 0 { stem = name[:len(name) - len(extension) - 1] }
     if glb {
-        state.save_bytes = mio.MeshSaveGlbParts(vertices, indices, state.out_parts[:state.out_part_count], context.allocator)
+        state.save_bytes = mio.MeshSaveGlbModel(vertices, indices, state.out_parts[:state.out_part_count], state.images, context.allocator)
         fb.FileBrowserSave(&state.browser, state.save_bytes, fmt.tprintf("%s_optimized.glb", stem), SAVE_GLB_FILTERS[:])
     } else {
         state.save_bytes = mio.MeshSaveObj(vertices, indices, context.allocator)
