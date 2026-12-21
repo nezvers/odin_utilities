@@ -23,6 +23,14 @@ cs.ChunkStoreFlush(&store)                                           // save poi
 key, index := cs.ChunkStoreLocate({wx, wy, wz}, {8, 8, 8})           // the chunk and the sample of a world position (negative ones too)
 ```
 
+## Many chunks
+With thousands of slots give the store a hash index in your memory as the last argument of `ChunkStoreInit` (open addressing with linear probing, removal by shifting back; `ChunkStoreIndexSize(slots)` is its length): the same chunks come back and the same ones are evicted in the same order as with the scan (a test compares them), only the lookup is constant time.
+
+```odin
+index: [ChunkStoreIndexSize(N)]i32
+cs.ChunkStoreInit(&store, SAMPLES, slots[:], values[:], materials[:], user, generate, evict, index[:])
+```
+
 ## Files
 `glue_files` (package `chunk_store_files`, not for the web) is a ready pair of hooks: `ChunkFilesGenerate` reads a chunk's file (`chunk_<x>_<y>_<z>.chk`, 16 byte header, then the values and materials) or asks your generator for a new chunk; `ChunkFilesEvict` writes edited chunks (to a temporary file that replaces the old one). A file of another chunk size or a cut file is not used.
 
@@ -32,8 +40,11 @@ cf.ChunkFilesOpen(&files, "world", my_noise, nil)
 cs.ChunkStoreInit(&store, SAMPLES, slots[:], values[:], materials[:], &files, cf.ChunkFilesGenerate, cf.ChunkFilesEvict)
 ```
 
+## One file for the whole world
+`ChunkPackOpen` / `ChunkPackGenerate` / `ChunkPackEvict` (also in `glue_files`) keep all chunks in one append only file with a checksum per record; the index is a hash table in your memory (`PackIndexSize(chunks)` entries) built by reading the file once when it is opened. A chunk that is saved again is appended again and the newest record wins; a cut or damaged record ends the log (everything before it stays); `ChunkPackCompact` rewrites the live records when the file has grown. For worlds with many thousands of chunks, where a file per chunk would be too many files.
+
 ## Known limits
-- A slot is found by a scan (the last one used is remembered): a few hundred slots are fine, thousands are not.
+- Without the index a slot is found by a scan (the last one used is remembered): a few hundred slots are fine, thousands want the index.
 - A chunk slice is valid until the next `ChunkStoreGet` that may evict: use it, then ask for the next.
 - The store keeps no files itself: `generate` and `evict` are where reading and writing happen (`glue_files` is one pair, a file per chunk). A 2D world uses z = 0 for the chunk coordinate.
 
