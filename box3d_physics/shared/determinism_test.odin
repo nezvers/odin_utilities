@@ -60,3 +60,29 @@ WavePileAndQuerySpawnTest :: proc(t: ^testing.T) {
         testing.expect_value(t, data.spawnCount, 5)
     }
 }
+
+// The step is deterministic whatever the number of worker threads: the same pinned hash with 1, 2 and 4 workers
+@(test)
+WorkerCountDeterminismTest :: proc(t: ^testing.T) {
+    sync.guard(&ScenarioTestLock)
+    for workers in ([?]u32{1, 2, 4}) {
+        worldDef: b3.WorldDef = b3.DefaultWorldDef()
+        worldDef.workerCount = workers
+        world: b3.WorldId = b3.CreateWorld(worldDef)
+        defer b3.DestroyWorld(world)
+
+        data: FallingHingeData = CreateFallingHinges(world)
+        defer DestroyFallingHinges(&data)
+
+        done: bool = false
+        for _ in 0 ..< 2000 {
+            b3.World_Step(world, 1.0 / 60, 4)
+            if UpdateFallingHinges(world, &data) {
+                done = true
+                break
+            }
+        }
+        testing.expectf(t, done, "%d workers: the hinges fell asleep", workers)
+        testing.expectf(t, data.sleepStep == FALLING_HINGE_SLEEP_STEP && data.hash == FALLING_HINGE_HASH, "%d workers: step %d hash %x differ from the single thread values", workers, data.sleepStep, data.hash)
+    }
+}
