@@ -17,6 +17,8 @@ package isosurface3d
 // Positions are in sample units (the sample at x, y, z is at x, y, z): scale and offset them into your world. The surface is open where it reaches the border of the
 // field (give the field an empty border, or accept the cut). The output plugs into `mesh3d`, `bsp3d` (collision against the triangles) and `octree`.
 //
+// Moving a sphere through the terrain (sweep and slide) is in isosurface3d_sweep.odin.
+//
 // Limits: one level per call; the triangles are loose (no shared vertices, no index buffer: a vertex is recomputed for each quad that uses it); no level of detail;
 // the surface is cut at the field's border; sharp features (a box's edge) are rounded to about one cell.
 

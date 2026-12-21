@@ -5,7 +5,8 @@ package demo_common
 // and only the chunks the brush touched are meshed again (tinted for a moment). The kit has no 3D backend, so the points are projected here and the triangles are drawn far
 // to near with flat shading; back faces are left out.
 //
-// Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse.
+// Keys: arrows turn the view, W / S move in and out. Left button digs, right button builds, under the mouse. B drops a ball over the spot under the mouse: it falls and
+// slides on the ground with IsoSurfaceSphereSlide (swept against the triangles around its path, so it also follows every dig and build).
 
 import "core:fmt"
 import "core:math"
@@ -32,6 +33,8 @@ CHUNK_TRIANGLES :: 2000                                  // what a chunk keeps (
 SCREEN :: kit.Vec2{1280, 720}
 FOCAL :: f32(900)
 BRUSH_RADIUS :: f32(3.5)
+BALL_RADIUS :: f32(1.2)
+GRAVITY :: f32(0.025)
 
 field: [SIZE.x * SIZE.y * SIZE.z]f32
 chunk_triangles: [CHUNK_COUNT][CHUNK_TRIANGLES]iso.Triangle
@@ -57,6 +60,11 @@ distance: f32
 brush_hit: iso.Hit
 last_hit: iso.Vec3
 stroking: bool
+ball_on: bool
+ball: iso.Vec3
+ball_velocity: iso.Vec3
+ball_touched: bool                      // it has met the ground since it was dropped
+ball_scratch: [4000]iso.Triangle
 
 Basis :: struct {
     eye: iso.Vec3,
@@ -124,6 +132,8 @@ init :: proc(ctx: ^kit.Context) {
     pitch = 0.65
     distance = 48
     stroking = false
+    ball_on = false
+    ball_touched = false
     rebuilt_total = 0
     rebuild(ctx)
     rebuilt_peak = 0
@@ -150,6 +160,10 @@ rebuild :: proc(ctx: ^kit.Context) {
         }
     }
     rebuilt_total += rebuilt_now
+}
+
+linalg_length :: proc(v: iso.Vec3) -> f32 {
+    return math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
 }
 
 total_triangles :: proc() -> int {
@@ -185,8 +199,31 @@ update :: proc(ctx: ^kit.Context) {
             stroking = false
         }
     }
+    if kit.KeyPressed(&ctx.input, .B) && brush_hit.hit {
+        ball = brush_hit.point + {0, 6, 0}
+        ball_velocity = {}
+        ball_on = true
+        ball_touched = false
+    }
+    if ball_on { move_ball() }
     rebuild(ctx)
     rebuilt_peak = max(rebuilt_peak, rebuilt_now)
+}
+
+move_ball :: proc() {
+    ball_velocity.y = max(ball_velocity.y - GRAVITY, -0.8)
+    wanted: iso.Vec3 = ball + ball_velocity
+    position, hit, fit := iso.IsoSurfaceSphereSlide(field[:], SIZE, LEVEL, ball, BALL_RADIUS, ball_velocity, ball_scratch[:])
+    if !fit { return }
+    if hit {
+        ball_touched = true
+        moved: iso.Vec3 = position - ball
+        // what the slide took off the move is the speed lost against the surface, the rest stays; the ground also rubs a little
+        ball_velocity = moved * 0.97
+        if wanted.y < position.y - 0.0001 { ball_velocity.y = 0 }
+    }
+    ball = position
+    if ball.y < -10 { ball_on = false }                 // fell out of the world (through the open border)
 }
 
 draw :: proc(ctx: ^kit.Context) {
@@ -226,7 +263,11 @@ draw :: proc(ctx: ^kit.Context) {
         marker, _, ok := project(view, brush_hit.point)
         if ok { kit.DrawCircleOutline(ctx, marker, 14, 2, kit.RED) }
     }
-    kit.DrawText(ctx, "Terrain in 3D: left button digs, right button builds, arrows turn the view, W / S zoom. Only the touched chunks are meshed again (tinted).", {10, 10}, 18, kit.DARK_GRAY)
+    if ball_on {
+        centre, depth, ok := project(view, ball)
+        if ok { kit.DrawCircle(ctx, centre, BALL_RADIUS / depth * FOCAL, kit.RED) }
+    }
+    kit.DrawText(ctx, "Terrain in 3D: left button digs, right builds, B drops a ball, arrows turn, W / S zoom. Touched chunks are meshed again (tinted).", {10, 10}, 18, kit.DARK_GRAY)
     kit.DrawText(ctx, fmt.tprintf("triangles: %d   chunks meshed this frame: %d of %d   in total: %d", total_triangles(), rebuilt_now, CHUNK_COUNT, rebuilt_total), {10, 40}, 18, kit.DARK_GRAY)
 }
 
@@ -252,6 +293,11 @@ script: []kit.Step = {
     kit.MoveTo({640, 420}),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return brush_hit.hit }, "the ray through the mouse hits the ground"),
+    kit.Tap(.B),
+    kit.Wait(150),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ball_on && ball_touched }, "the ball fell on the ground and rests"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !iso.IsoSurfaceSolid(field[:], SIZE, LEVEL, ball) && iso.IsoSurfaceValue(field[:], SIZE, ball) < LEVEL }, "the ball is not inside the terrain"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return linalg_length(ball_velocity) < 0.2 }, "and it has come to rest"),
     kit.Drag({560, 420}, {720, 440}, 40, .LEFT),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rebuilt_peak > 0 && rebuilt_peak < CHUNK_COUNT / 2 + 4 }, "a stroke meshes some chunks a frame, not all of them"),
