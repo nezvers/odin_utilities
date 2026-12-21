@@ -60,3 +60,42 @@ LoadAdventurerTest :: proc(t: ^testing.T) {
     testing.expect(t, ok)
     testing.expect(t, len(indices) > 3000 && len(indices) % 3 == 0)
 }
+
+@(test)
+PartsKeepMaterialsTest :: proc(t: ^testing.T) {
+    vertices, indices, parts, ok := MeshLoadFileParts(#directory + "../../assets/gltf/Adventurer.glb", context.allocator)
+    defer { delete(vertices); delete(indices); delete(parts) }
+    testing.expect(t, ok)
+    testing.expect(t, len(parts) > 1, "the Adventurer has several materials")
+    total: int
+    different: bool
+    for part in parts {
+        total += part.index_count
+        if part.color != parts[0].color { different = true }
+    }
+    testing.expect_value(t, total, len(indices))
+    testing.expect(t, different, "the parts have different colors")
+
+    // optimize, save with the materials and read the file again: the colors survive
+    out_vertices := make([]mo.Vertex, len(indices))
+    out_indices := make([]u32, len(indices))
+    out_parts := make([]mo.Part, len(parts))
+    defer { delete(out_vertices); delete(out_indices); delete(out_parts) }
+    result: mo.Result
+    settings: mo.Settings = mo.SETTINGS_DEFAULT
+    settings.simplify_ratio = 0.5
+    testing.expect(t, mo.MeshOptimizeParts(vertices, indices, parts, settings, out_vertices, out_indices, out_parts, &result))
+    testing.expect(t, result.index_count < len(indices))
+    glb := MeshSaveGlbParts(out_vertices[:result.vertex_count], out_indices[:result.index_count], out_parts, context.allocator)
+    defer delete(glb)
+    again, again_indices, again_parts, again_ok := MeshLoadParts(glb, .Glb, context.allocator)
+    defer { delete(again); delete(again_indices); delete(again_parts) }
+    testing.expect(t, again_ok)
+    testing.expect_value(t, len(again_indices), result.index_count)
+    testing.expect_value(t, len(again_parts), len(out_parts))
+    for part, i in again_parts {
+        if i >= len(out_parts) { break }
+        testing.expect_value(t, part.index_count, out_parts[i].index_count)
+        for k in 0 ..< 3 { testing.expect(t, abs(part.color[k] - out_parts[i].color[k]) < 1e-4) }
+    }
+}

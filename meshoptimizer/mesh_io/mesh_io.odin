@@ -37,8 +37,19 @@ FormatOf :: proc(name: string) -> Format {
 // Load a mesh from the bytes of a file of `format`. All meshes and primitives of a glTF file are merged with the transforms of their nodes (skins and animation are ignored).
 // Normals a file lacks are computed from the faces. `scratch` holds the parser data and is freed again.
 MeshLoad :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator, scratch: runtime.Allocator = context.temp_allocator) -> (vertices: []mo.Vertex, indices: []u32, ok: bool) {
+    parts: []mo.Part
+    vertices, indices, parts, ok = MeshLoadParts(bytes, format, allocator, scratch)
+    delete(parts, allocator)
+    return
+}
+
+// MeshLoad that also says which ranges of the indices belong to which material: one part per glTF primitive, with the base color factor of its material (white without
+// one). An OBJ file has no parts (nil: one material for everything). The parts go through `mo.MeshOptimizeParts` and `MeshSaveGlbParts`.
+MeshLoadParts :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator, scratch: runtime.Allocator = context.temp_allocator) -> (vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, ok: bool) {
     switch format {
-    case .Obj: return objLoad(bytes, allocator, scratch)
+    case .Obj:
+        vertices, indices, ok = objLoad(bytes, allocator, scratch)
+        return
     case .Gltf, .Glb: return gltfLoad(bytes, allocator)
     case .Unknown: return
     }
@@ -46,22 +57,24 @@ MeshLoad :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator, scra
 }
 
 @(private)
-gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator) -> (vertices: []mo.Vertex, indices: []u32, ok: bool) {
+gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator) -> (vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, ok: bool) {
     model, loaded := models3d.ModelLoadGltfBytes(bytes, context.temp_allocator)
     if !loaded { return }
     models3d.ModelUpdateNodes(&model)
-    vertex_total, index_total: int
+    vertex_total, index_total, primitive_total: int
     for node in model.nodes {
         if node.mesh == models3d.NONE { continue }
         for primitive in model.meshes[node.mesh].primitives {
             vertex_total += len(primitive.vertices)
             index_total += len(primitive.indices)
+            primitive_total += 1
         }
     }
     if vertex_total == 0 || index_total == 0 { return }
     out_vertices, _ := make([]mo.Vertex, vertex_total, allocator)
     out_indices, _ := make([]u32, index_total, allocator)
-    vertex_at, index_at: int
+    out_parts, _ := make([]mo.Part, primitive_total, allocator)
+    vertex_at, index_at, part_at: int
     has_normals: bool
     for node in model.nodes {
         if node.mesh == models3d.NONE { continue }
@@ -81,12 +94,16 @@ gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator) -> (vertices: []mo.V
                 out_vertices[vertex_at + i] = {position = p.xyz, normal = n, uv = v.uv}
             }
             for index, i in primitive.indices { out_indices[index_at + i] = index + u32(vertex_at) }
+            color: [4]f32 = {1, 1, 1, 1}
+            if primitive.material != models3d.NONE { color = model.materials[primitive.material].base_color }
+            out_parts[part_at] = {index_offset = index_at, index_count = len(primitive.indices), color = color}
+            part_at += 1
             vertex_at += len(primitive.vertices)
             index_at += len(primitive.indices)
         }
     }
     if !has_normals { mo.MeshComputeNormals(out_vertices, out_indices) }
-    return out_vertices, out_indices, true
+    return out_vertices, out_indices, out_parts, true
 }
 
 // OBJ: v, vt, vn and f lines (polygons are cut into fans, negative indices count from the end). Every distinct v/vt/vn triple becomes one vertex.
@@ -197,6 +214,11 @@ MeshSaveObj :: proc(vertices: []mo.Vertex, indices: []u32, allocator: runtime.Al
 
 // A binary glTF (.glb) with one mesh: positions, normals, uvs and the indices
 MeshSaveGlb :: proc(vertices: []mo.Vertex, indices: []u32, allocator: runtime.Allocator) -> []u8 {
+    return MeshSaveGlbParts(vertices, indices, nil, allocator)
+}
+
+// MeshSaveGlb with materials: one primitive and one material (base color factor) for every part. `parts` empty: one primitive without a material.
+MeshSaveGlbParts :: proc(vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, allocator: runtime.Allocator) -> []u8 {
     lo, hi := mo.MeshBounds(vertices)
     vertex_bytes: int = len(vertices) * size_of(mo.Vertex)
     index_bytes: int = len(indices) * 4
@@ -208,7 +230,25 @@ MeshSaveGlb :: proc(vertices: []mo.Vertex, indices: []u32, allocator: runtime.Al
     flt :: proc(buffer: []u8, value: f32) -> string { return floatText(buffer, value) }
     w :: strings.write_string
     w(&json, `{"asset":{"version":"2.0","generator":"meshoptimizer viewer"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],`)
-    w(&json, `"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],`)
+    primitive_count: int = max(len(parts), 1)
+    w(&json, `"meshes":[{"primitives":[`)
+    for p in 0 ..< primitive_count {
+        if p > 0 { w(&json, ",") }
+        w(&json, `{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":`); w(&json, num(scratch[:], 3 + p))
+        if len(parts) > 0 { w(&json, `,"material":`); w(&json, num(scratch[:], p)) }
+        w(&json, "}")
+    }
+    w(&json, `]}],`)
+    if len(parts) > 0 {
+        w(&json, `"materials":[`)
+        for part, p in parts {
+            if p > 0 { w(&json, ",") }
+            w(&json, `{"pbrMetallicRoughness":{"baseColorFactor":[`)
+            for k in 0 ..< 4 { if k > 0 { w(&json, ",") }; w(&json, flt(scratch[:], part.color[k])) }
+            w(&json, `],"metallicFactor":0,"roughnessFactor":1}}`)
+        }
+        w(&json, `],`)
+    }
     w(&json, `"buffers":[{"byteLength":`); w(&json, num(scratch[:], vertex_bytes + index_bytes)); w(&json, `}],`)
     w(&json, `"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":`); w(&json, num(scratch[:], vertex_bytes)); w(&json, `,"byteStride":`); w(&json, num(scratch[:], size_of(mo.Vertex))); w(&json, `,"target":34962},`)
     w(&json, `{"buffer":0,"byteOffset":`); w(&json, num(scratch[:], vertex_bytes)); w(&json, `,"byteLength":`); w(&json, num(scratch[:], index_bytes)); w(&json, `,"target":34963}],`)
@@ -219,8 +259,14 @@ MeshSaveGlb :: proc(vertices: []mo.Vertex, indices: []u32, allocator: runtime.Al
     w(&json, `],"max":[`)
     for i in 0 ..< 3 { if i > 0 { w(&json, ",") }; w(&json, flt(scratch[:], hi[i])) }
     w(&json, `]},{"bufferView":0,"byteOffset":12,"componentType":5126,"count":`); w(&json, count); w(&json, `,"type":"VEC3"},`)
-    w(&json, `{"bufferView":0,"byteOffset":24,"componentType":5126,"count":`); w(&json, count); w(&json, `,"type":"VEC2"},`)
-    w(&json, `{"bufferView":1,"componentType":5125,"count":`); w(&json, num(scratch[:], len(indices))); w(&json, `,"type":"SCALAR"}]}`)
+    w(&json, `{"bufferView":0,"byteOffset":24,"componentType":5126,"count":`); w(&json, count); w(&json, `,"type":"VEC2"}`)
+    for p in 0 ..< primitive_count {
+        offset, length: int = 0, len(indices)
+        if len(parts) > 0 { offset, length = parts[p].index_offset, parts[p].index_count }
+        w(&json, ",")
+        w(&json, `{"bufferView":1,"byteOffset":`); w(&json, num(scratch[:], offset * 4)); w(&json, `,"componentType":5125,"count":`); w(&json, num(scratch[:], length)); w(&json, `,"type":"SCALAR"}`)
+    }
+    w(&json, `]}`)
     for len(json.buf) % 4 != 0 { strings.write_byte(&json, ' ') }
 
     total: int = 12 + 8 + len(json.buf) + 8 + vertex_bytes + index_bytes

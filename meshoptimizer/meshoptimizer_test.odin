@@ -193,3 +193,37 @@ CompressAndMeshletsTest :: proc(t: ^testing.T) {
     testing.expect(t, meshlets.average_fill > 0.3 && meshlets.average_fill <= 1)
     testing.expect_value(t, MeshCompress(nil, nil), Compression{})
 }
+
+@(test)
+OptimizePartsTest :: proc(t: ^testing.T) {
+    positions: [dynamic][3]f32
+    indices: [dynamic]u32
+    defer delete(positions)
+    defer delete(indices)
+    gridMake(20, &positions, &indices)
+    vertices := make([]Vertex, len(positions))
+    defer delete(vertices)
+    for p, i in positions { vertices[i] = {position = p, normal = {0, 0, 1}} }
+    // two parts: the first half of the triangles and the second
+    half: int = len(indices) / 6 * 3
+    parts: [2]Part = {{index_offset = 0, index_count = half, color = {1, 0, 0, 1}}, {index_offset = half, index_count = len(indices) - half, color = {0, 1, 0, 1}}}
+    out_vertices := make([]Vertex, len(vertices) * 2)
+    out_indices := make([]u32, len(indices))
+    defer { delete(out_vertices); delete(out_indices) }
+    out_parts: [2]Part
+    result: Result
+    settings: Settings = SETTINGS_DEFAULT
+    settings.simplify_ratio = 0.5
+    testing.expect(t, MeshOptimizeParts(vertices, indices[:], parts[:], settings, out_vertices, out_indices, out_parts[:], &result))
+    testing.expect_value(t, out_parts[0].color, [4]f32{1, 0, 0, 1})
+    testing.expect_value(t, out_parts[1].index_offset, out_parts[0].index_count)
+    testing.expect_value(t, out_parts[0].index_count + out_parts[1].index_count, result.index_count)
+    testing.expect(t, result.index_count > 0 && result.index_count < len(indices))
+    for i in 0 ..< result.index_count { testing.expect(t, int(out_indices[i]) < result.vertex_count) }
+    // a part keeps to its own vertices: the indices of the first part stay below the vertices written for it
+    first_vertices: u32 = 0
+    for i in 0 ..< out_parts[0].index_count { first_vertices = max(first_vertices, out_indices[i] + 1) }
+    for i in out_parts[1].index_offset ..< result.index_count { testing.expect(t, out_indices[i] >= first_vertices, "the second part has its own vertices") }
+    parts[1].index_count += 3
+    testing.expect(t, !MeshOptimizeParts(vertices, indices[:], parts[:], settings, out_vertices, out_indices, out_parts[:], &result), "a part that leaves the buffer is refused")
+}
