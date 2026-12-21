@@ -96,8 +96,9 @@ TexturedRenderTest :: proc(t: ^testing.T) {
     }
     indices: [6]u32 = {0, 1, 2, 0, 2, 3}
     parts: [1]mo.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}, image = 1}}
-    texels: [8]u8 = {255, 0, 0, 255, 0, 0, 255, 255}
-    textures: [1]Texture = {{width = 2, height = 1, pixels = texels[:]}}
+    texels: [8 * 4]u8
+    for i in 0 ..< 8 { texels[i * 4], texels[i * 4 + 2], texels[i * 4 + 3] = (255 if i < 4 else 0), (0 if i < 4 else 255), 255 }
+    textures: [1]Texture = {{width = 8, height = 1, pixels = texels[:]}}
     pixels: [64 * 64 * 4]u8
     depth: [64 * 64]f32
     target: Target = {width = 64, height = 64, pixels = pixels[:], depth = depth[:]}
@@ -111,4 +112,19 @@ TexturedRenderTest :: proc(t: ^testing.T) {
     right: int = (32 * 64 + 40) * 4
     testing.expect(t, pixels[left] > 60 && pixels[left + 2] == 0, "the left half is red")
     testing.expect(t, pixels[right + 2] > 60 && pixels[right] == 0, "the right half is blue")
+}
+
+@(test)
+TextureSampleTest :: proc(t: ^testing.T) {
+    // 2 x 1: black then white; between the two centres the value is mixed, outside it wraps
+    pixels: [8]u8 = {0, 0, 0, 255, 255, 255, 255, 255}
+    texture: Texture = {width = 2, height = 1, pixels = pixels[:]}
+    testing.expect_value(t, textureSample(texture, {0.25, 0.5}), [3]f32{0, 0, 0})
+    testing.expect_value(t, textureSample(texture, {0.75, 0.5}), [3]f32{255, 255, 255})
+    middle := textureSample(texture, {0.5, 0.5})
+    testing.expect(t, abs(middle.r - 127.5) < 0.01)
+    wrapped := textureSample(texture, {1.25, 0.5})
+    testing.expect_value(t, wrapped, [3]f32{0, 0, 0})
+    negative := textureSample(texture, {-0.25, 0.5})
+    testing.expect_value(t, negative, [3]f32{255, 255, 255})
 }
