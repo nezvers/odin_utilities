@@ -2,7 +2,7 @@
 package box3d_odin
 
 // The smoke test of the samples, for the tests of every sample package: each registered sample is created, simulated, drawn into the draw list
-// and has its controls, keys and a restart run, without a window. It returns what went wrong, one line each.
+// and has its controls, keys and a restart run, without a window. `keys = false` leaves the key presses out (a run on a slow machine: big benchmarks). It returns what went wrong, one line each.
 
 import "core:fmt"
 import "core:sync"
@@ -21,7 +21,7 @@ null_backend: Backend = {
     text_width = proc(text: string, size: f32) -> f32 { return 0 },
 }
 
-SmokeTest :: proc(frames: int = 60, allocator := context.allocator) -> (failures: [dynamic]string) {
+SmokeTest :: proc(frames: int = 60, keys: bool = true, allocator := context.allocator) -> (failures: [dynamic]string) {
     sync.guard(&smoke_lock)
     failures = make([dynamic]string, allocator)
     if SampleCount() == 0 {
@@ -51,6 +51,7 @@ SmokeTest :: proc(frames: int = 60, allocator := context.allocator) -> (failures
         }
         // the keys of the sample must not break it; the keys of the host (restart, pause, navigation) are left out
         for key in Key {
+            if !keys { break }
             #partial switch key {
             case .NONE, .R, .P, .TAB, .PERIOD, .LEFT_BRACKET, .RIGHT_BRACKET, .PAGE_UP, .PAGE_DOWN, .HOME, .F: continue
             }
