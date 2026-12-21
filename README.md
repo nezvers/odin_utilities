@@ -39,6 +39,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ [App state][app_state] `odin run state_machine/demo_raylib`
 - ✅ Grid pathfinding (A*) `odin run spatial/grid_pathfinding/demo_raylib`
 - ✅ Marching squares (outline and fill of a scalar field) `odin run spatial/marching_squares/demo_raylib`
+- ✅ Isosurface 3D (editable 3D terrain) `odin run spatial/isosurface3d/demo_raylib`
     - ✅ grid 2D (4-way Manhattan, 8-way Euclidian)
 - ✅ [Atlas Packer][atlas_packer] `odin run atlas_packer/demo_raylib -out:atlas_packer/demo.exe`
 - ✅ Box2d Odin `odin run box2d_physics/demo_raylib`
