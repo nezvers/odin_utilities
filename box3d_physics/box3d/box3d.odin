@@ -4,27 +4,11 @@ package box3d
 
 import "core:c"
 
-when ODIN_OS == .Windows {
-	foreign import lib {
-		"lib/box3d_windows_amd64.lib",
-	}
-} else when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
-	foreign import lib {
-		"lib/box3d_linux_amd64.a",
-		"system:m",
-	}
-} else when ODIN_OS == .Linux && ODIN_ARCH == .arm64 {
-	foreign import lib {
-		"lib/box3d_linux_arm64.a",
-		"system:m",
-	}
-} else when ODIN_OS == .Darwin && ODIN_ARCH == .arm64 {
-	foreign import lib {
-		"lib/box3d_darwin_arm64.a",
-	}
-} else when ODIN_OS == .Darwin && ODIN_ARCH == .amd64 {
-	foreign import lib {
-		"lib/box3d_darwin_amd64.a",
+when LIB_PATH != "" {
+	when ODIN_OS == .Linux {
+		foreign import lib { LIB_PATH, "system:m" }
+	} else {
+		foreign import lib { LIB_PATH }
 	}
 } else {
 	foreign import lib "system:box3d"
