@@ -19,7 +19,7 @@ package isosurface3d
 //
 // Moving a sphere through the terrain (sweep and slide) is in isosurface3d_sweep.odin.
 //
-// Limits: one level per call; the triangles are loose (no shared vertices, no index buffer: a vertex is recomputed for each quad that uses it); no level of detail;
+// Limits: one level per call; `IsoSurface` triangles are loose (`IsoSurfaceMesh` in isosurface3d_mesh.odin gives an indexed mesh with smooth normals); no level of detail;
 // the surface is cut at the field's border; sharp features (a box's edge) are rounded to about one cell.
 
 import "core:math"

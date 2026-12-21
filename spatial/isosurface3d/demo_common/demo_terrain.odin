@@ -30,6 +30,7 @@ LEVEL :: f32(0.5)
 CHUNK :: 8
 CHUNKS :: iso.Vec3i{(SIZE.x - 1 + CHUNK - 1) / CHUNK, (SIZE.y - 1 + CHUNK - 1) / CHUNK, (SIZE.z - 1 + CHUNK - 1) / CHUNK}
 CHUNK_COUNT :: CHUNKS.x * CHUNKS.y * CHUNKS.z
+CHUNK_VERTICES :: 1200
 CHUNK_TRIANGLES :: 2000                                  // what a chunk keeps (a chunk that needs more is cut: the count says so)
 SCREEN :: kit.Vec2{1280, 720}
 FOCAL :: f32(900)
@@ -41,7 +42,9 @@ CHAR_HEIGHT :: f32(2.2)                    // from the lower sphere centre to th
 WALK :: iso.Walk{up = {0, 1, 0}, step_height = 1.0, snap = 0.6, min_ground = 0.6}
 
 field: [SIZE.x * SIZE.y * SIZE.z]f32
-chunk_triangles: [CHUNK_COUNT][CHUNK_TRIANGLES]iso.Triangle
+chunk_vertices: [CHUNK_COUNT][CHUNK_VERTICES]iso.Vertex            // the indexed mesh of a chunk, with smooth normals
+chunk_indices: [CHUNK_COUNT][CHUNK_TRIANGLES * 3]u32
+mesh_table: [(CHUNK + 3) * (CHUNK + 3) * (CHUNK + 3)]i32            // the last chunk of an axis has one more edge
 chunk_count: [CHUNK_COUNT]int
 chunk_needed: [CHUNK_COUNT]int
 chunk_dirty: [CHUNK_COUNT]bool
@@ -161,9 +164,10 @@ rebuild :: proc(ctx: ^kit.Context) {
                 if !chunk_dirty[index] { continue }
                 chunk_dirty[index] = false
                 edges: iso.Edges = iso.IsoSurfaceChunkEdges(SIZE, CHUNK, {cx, cy, cz})
-                n, _ := iso.IsoSurfaceIn(field[:], SIZE, LEVEL, edges, chunk_triangles[index][:])
+                n, _ := iso.IsoSurfaceIn(field[:], SIZE, LEVEL, edges, nil)
                 chunk_needed[index] = n
-                chunk_count[index] = min(n, CHUNK_TRIANGLES)
+                _, index_count, _ := iso.IsoSurfaceMesh(field[:], SIZE, LEVEL, edges, chunk_vertices[index][:], chunk_indices[index][:], mesh_table[:])
+                chunk_count[index] = index_count / 3
                 chunk_rebuilt_at[index] = ctx.frame
                 rebuilt_now += 1
             }
@@ -174,6 +178,14 @@ rebuild :: proc(ctx: ^kit.Context) {
 
 linalg_length :: proc(v: iso.Vec3) -> f32 {
     return math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+}
+
+vertex_of :: proc(chunk, triangle, corner: int) -> iso.Vertex {
+    return chunk_vertices[chunk][chunk_indices[chunk][triangle * 3 + corner]]
+}
+
+triangle_of :: proc(chunk, triangle: int) -> iso.Triangle {
+    return {vertex_of(chunk, triangle, 0).position, vertex_of(chunk, triangle, 1).position, vertex_of(chunk, triangle, 2).position}
 }
 
 total_triangles :: proc() -> int {
@@ -288,7 +300,7 @@ draw :: proc(ctx: ^kit.Context) {
     item_count = 0
     for chunk in 0 ..< CHUNK_COUNT {
         for i in 0 ..< chunk_count[chunk] {
-            tri: iso.Triangle = chunk_triangles[chunk][i]
+            tri: iso.Triangle = triangle_of(chunk, i)
             centroid: iso.Vec3 = (tri.a + tri.b + tri.c) / 3
             normal: iso.Vec3 = cross(tri.b - tri.a, tri.c - tri.a)
             if dot(normal, view.eye - centroid) <= 0 { continue }                      // facing away
@@ -300,8 +312,9 @@ draw :: proc(ctx: ^kit.Context) {
     }
     slice.sort_by(items[:item_count], proc(a, b: Item) -> bool { return a.depth > b.depth })          // far to near
     for item in items[:item_count] {
-        tri: iso.Triangle = chunk_triangles[item.chunk][item.triangle]
-        normal: iso.Vec3 = normalize(cross(tri.b - tri.a, tri.c - tri.a))
+        tri: iso.Triangle = triangle_of(int(item.chunk), int(item.triangle))
+        // the smooth normals of the three vertices, averaged (the kit draws flat colored triangles)
+        normal: iso.Vec3 = normalize(vertex_of(int(item.chunk), int(item.triangle), 0).normal + vertex_of(int(item.chunk), int(item.triangle), 1).normal + vertex_of(int(item.chunk), int(item.triangle), 2).normal)
         a, depth_a, ok_a := project(view, tri.a)
         b, _, ok_b := project(view, tri.b)
         c, _, ok_c := project(view, tri.c)
@@ -353,7 +366,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rebuilt_total == CHUNK_COUNT && total_triangles() > 1000 }, "every chunk is meshed once at the start"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return chunks_match_whole() }, "the chunks hold the mesh of the whole field"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        for n, i in chunk_needed { if n > CHUNK_TRIANGLES { return false }; _ = i }
+        for n, i in chunk_needed { if n > CHUNK_TRIANGLES || chunk_count[i] != n { return false } }
         return true
     }, "no chunk is cut for lack of room"),
     kit.MoveTo({640, 420}),

@@ -8,6 +8,6 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Walking character: `IsoSurfaceCapsuleWalk` (step up, ground snap, slope limit), character in the demo
 - [ ] (medium) More edit shapes (box, flatten to a height, smooth), materials per sample (soil, rock) as in `marching_squares`
 - [ ] (medium) A scrolling window over a world larger than the field, with load and unload callbacks, as in `marching_squares`
-- [ ] (medium) Indexed output (shared vertices) and smooth normals per vertex for rendering
+- [x] Indexed output with smooth normals: `IsoSurfaceMesh`
 - [ ] (medium) Marching cubes as a second mesher for sharper silhouettes (same chunks and edits)
 - [ ] (low priority) Level of detail for far chunks (a field sampled every second sample)
