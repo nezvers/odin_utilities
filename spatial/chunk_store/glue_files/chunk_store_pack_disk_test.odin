@@ -9,6 +9,12 @@ import cs ".."
 PATH :: "chunk_store_pack_disk_test.pack"
 
 @(private = "file")
+STEP_PATH :: "chunk_store_pack_step_test.pack"
+
+@(private = "file")
+STEP_INDEX :: "chunk_store_pack_step_test.index"
+
+@(private = "file")
 INDEX :: "chunk_store_pack_disk_test.index"
 
 @(private = "file")
@@ -148,4 +154,83 @@ ChunkPackDiskIndexTest :: proc(t: ^testing.T) {
     testing.expect(t, ChunkPackOpenDisk(&short, PATH, INDEX, SAMPLES, true, scratch[:], generated, nil, 8))
     testing.expect_value(t, short.count, 125)
     ChunkPackClose(&short)
+}
+
+@(private = "file")
+STEP_ENTRIES :: 512
+
+// Compaction in small steps while the world is used: reads and saves between the steps see the newest data, the file shrinks at the end, and everything is there after a reopen.
+@(test)
+ChunkPackStepCompactionTest :: proc(t: ^testing.T) {
+    scratch: [PACK_RECORD_HEAD + SAMPLES * 5]u8
+    entries: [STEP_ENTRIES]PackEntry
+    for on_disk in ([2]bool{false, true}) {
+        cleanStep()
+        pack: Pack
+        if on_disk {
+            testing.expect(t, ChunkPackOpenDisk(&pack, STEP_PATH, STEP_INDEX, SAMPLES, true, scratch[:], generated, nil, 8))
+        } else {
+            testing.expect(t, ChunkPackOpen(&pack, STEP_PATH, SAMPLES, true, entries[:], scratch[:], generated))
+        }
+        writeChunks(&pack, 0, 60)
+        writeChunks(&pack, 0, 60)                                   // every chunk twice: half of the log is dead
+        size_full, _ := fileSize(STEP_PATH)
+        testing.expect(t, ChunkPackCompactBegin(&pack))
+        testing.expect(t, !ChunkPackCompactBegin(&pack), "one compaction at a time")
+        steps: int
+        next_write: int = 60
+        for {
+            done, ok := ChunkPackCompactStep(&pack, 7)
+            testing.expect(t, ok)
+            if done { break }
+            steps += 1
+            // between the steps: old chunks (copied or not) read right, saves and rewrites work
+            if !allThere(&pack, 60 + (next_write - 60)) {
+                testing.expectf(t, false, "a chunk was wrong after step %d (disk %v)", steps, on_disk)
+                break
+            }
+            writeChunks(&pack, next_write, 3)
+            next_write += 3
+            if steps > 500 { break }
+        }
+        testing.expect(t, steps > 5, "it took several steps")
+        testing.expect(t, allThere(&pack, next_write))
+        size_small, _ := fileSize(STEP_PATH)
+        testing.expect(t, size_small < size_full + i64(PackRecordBytes(SAMPLES, true)) * i64(next_write - 60), "dead records are gone")
+        testing.expect_value(t, pack.failed, 0)
+        testing.expect_value(t, pack.count, next_write)
+        ChunkPackClose(&pack)
+        again: Pack
+        if on_disk {
+            testing.expect(t, ChunkPackOpenDisk(&again, STEP_PATH, STEP_INDEX, SAMPLES, true, scratch[:], generated, nil, 8))
+        } else {
+            entries2: [STEP_ENTRIES]PackEntry
+            testing.expect(t, ChunkPackOpen(&again, STEP_PATH, SAMPLES, true, entries2[:], scratch[:], generated))
+            testing.expect(t, allThere(&again, next_write))
+            ChunkPackClose(&again)
+            cleanStep()
+            continue
+        }
+        testing.expect_value(t, again.count, next_write)
+        testing.expect(t, allThere(&again, next_write))
+        ChunkPackClose(&again)
+    }
+    cleanStep()
+}
+
+@(private = "file")
+cleanStep :: proc() {
+    os.remove(STEP_PATH)
+    os.remove(STEP_PATH + ".tmp")
+    os.remove(STEP_INDEX)
+    os.remove(STEP_INDEX + ".tmp")
+}
+
+@(private = "file")
+fileSize :: proc(path: string) -> (i64, bool) {
+    file, error := os.open(path)
+    if error != nil { return 0, false }
+    defer os.close(file)
+    size, _ := os.file_size(file)
+    return size, true
 }

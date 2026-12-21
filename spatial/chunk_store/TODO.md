@@ -5,5 +5,5 @@
 - [x] File backed hooks, a file per chunk, versioned header (`glue_files`)
 - [x] Pack file: many chunks in one append only file with an in memory index (`ChunkPackOpen`), compaction
 - [x] Pack index on disk (`ChunkPackOpenDisk`): hash buckets in a second file, grows by doubling, rebuilt from the log when missing, damaged or stale
-- [ ] (low priority) Compaction while the world is in use (now it runs between frames and rewrites the whole file)
+- [x] Compaction in steps while the world is in use (`ChunkPackCompactBegin` / `ChunkPackCompactStep`)
 - [ ] (low priority) Pinning a chunk (a chunk that must not be evicted while it is in use)

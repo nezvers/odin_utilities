@@ -47,6 +47,8 @@ A terrain window on a pack across two sessions (dig, scroll far enough that chun
 
 `ChunkPackOpenDisk(&pack, path, index_path, SAMPLES, true, scratch[:], generator, user)` keeps the index in a second file instead of memory (32 byte buckets, doubling when half full), so memory use does not grow with the world: no `entries` array, a lookup is one to a few small reads. The index is only a cache of the log: a missing, damaged or longer-than-the-log index is rebuilt from the log, one that is behind it (a crash) reads the records it has not seen. `ChunkPackSync` writes its header; close does too.
 
+Compaction without a stall: `ChunkPackCompactBegin`, then `ChunkPackCompactStep(&pack, budget)` every frame (budget = index slots looked at) until it says done. Reads and saves keep working between the steps. `ChunkPackCompact` does all of it at once. A failed step drops the compaction and the old log stays (saves made during it are counted in `failed`).
+
 ## Known limits
 - Without the index a slot is found by a scan (the last one used is remembered): a few hundred slots are fine, thousands want the index.
 - A chunk slice is valid until the next `ChunkStoreGet` that may evict: use it, then ask for the next.
