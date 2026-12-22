@@ -23,7 +23,7 @@ The pieces for drawing meshes. Import only what you need; they build for the web
 | Piece | What it is | State |
 |---|---|---|
 | [mesh](mesh/README.md) | the shared types: `Vertex` and `Part` (a range of indices with its material) | done |
-| [texture](texture/README.md) | decode PNG and JPEG into RGBA, the chain of smaller levels, bilinear and trilinear sampling, the level of detail of a pixel | done |
+| [texture](texture/README.md) | decode PNG and JPEG into RGBA, the chain of smaller levels, bilinear and trilinear sampling or nearest texels (retro look), the level of detail of a pixel | done |
 | [model_io](model_io/README.md) | read OBJ, glTF and GLB into vertices, indices, parts and images, and write them again | done |
 | [samples](samples/README.md) | test meshes made in code: a torus with a plain, textured, normal mapped, masked, blended or glowing material | done |
 | [camera](camera/README.md) | orbit camera: frame a box, orbit, zoom, pan, the screen directions | done |

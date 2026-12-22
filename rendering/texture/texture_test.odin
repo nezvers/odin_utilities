@@ -73,3 +73,17 @@ FootprintLodTest :: proc(t: ^testing.T) {
     testing.expect(t, abs(TextureFootprintLod(texture, {1.0 / 256, 0}, {0, 8.0 / 256}) - 3) < 0.01)
     testing.expect_value(t, TextureFootprintLod(texture, {0, 0}, {0, 0}), 0)
 }
+
+@(test)
+TextureNearestTest :: proc(t: ^testing.T) {
+    pixels: [8]u8 = {0, 0, 0, 255, 255, 255, 255, 255}
+    texture: Texture = {width = 2, height = 1, pixels = pixels[:]}
+    smooth: [3]f32 = TextureSample(texture, {0.5, 0.5})
+    testing.expect(t, smooth.x > 100 && smooth.x < 160, "smooth mixes the two texels at the edge between them")
+    texture.filter = .Nearest
+    testing.expect_value(t, TextureSample(texture, {0.49, 0.5}), [3]f32{0, 0, 0})
+    testing.expect_value(t, TextureSample(texture, {0.51, 0.5}), [3]f32{255, 255, 255})
+    testing.expect_value(t, TextureSample(texture, {1.25, 0.5}), [3]f32{0, 0, 0})
+    testing.expect_value(t, TextureSample(texture, {-0.25, 0.5}), [3]f32{255, 255, 255})
+    testing.expect_value(t, TextureSampleLod(texture, {0.51, 0.5}, 3), [3]f32{255, 255, 255})
+}

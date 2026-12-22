@@ -1,6 +1,6 @@
 package render_texture
 
-// Textures for renderers: PNG and JPEG bytes decoded once into RGBA 8 bit, sampled with the uvs of the mesh (trilinear over a chain of smaller levels, repeating).
+// Textures for renderers: PNG and JPEG bytes decoded once into RGBA 8 bit, sampled with the uvs of the mesh (trilinear over a chain of smaller levels by default, or the nearest texel of the full size texture for a retro look, repeating).
 
 import "base:runtime"
 import "core:image"
@@ -8,7 +8,14 @@ import "core:image/jpeg"
 import "core:image/png"
 import "core:math"
 
+// How a texture is read: Smooth is bilinear inside a level and trilinear between levels, Nearest takes the one texel under the uv of the full size texture (square pixels, no blur, no smaller levels)
+Filter :: enum {
+    Smooth,
+    Nearest,
+}
+
 Texture :: struct {
+    filter:        Filter,
     width, height: int,
     pixels:        []u8,     // RGBA, width * height * 4
     // the smaller levels (each half the size down to 1 x 1), what a far away or small triangle samples; empty: only the level above (a texture made by hand)
@@ -110,14 +117,24 @@ levelSample :: proc(pixels: []u8, width, height: int, uv: [2]f32) -> [3]f32 {
     return result
 }
 
+// The texel under a uv, repeating (v down as in glTF)
+levelNearest :: proc(pixels: []u8, width, height: int, uv: [2]f32) -> [3]f32 {
+    wrap :: proc(i: int, size: int) -> int { return ((i % size) + size) % size }
+    x: int = wrap(int(math.floor(uv.x * f32(width))), width)
+    y: int = wrap(int(math.floor(uv.y * f32(height))), height)
+    at: int = (y * width + x) * 4
+    return {f32(pixels[at]), f32(pixels[at + 1]), f32(pixels[at + 2])}
+}
+
 // The color at a uv, level of detail 0 (the full size texture)
 TextureSample :: proc(texture: Texture, uv: [2]f32) -> [3]f32 {
+    if texture.filter == .Nearest { return levelNearest(texture.pixels, texture.width, texture.height, uv) }
     return levelSample(texture.pixels, texture.width, texture.height, uv)
 }
 
 // The color at a uv with a level of detail: 0 is the full size texture, 1 the next smaller and so on, fractions blend two levels (trilinear). A texture without levels has only level 0.
 TextureSampleLod :: proc(texture: Texture, uv: [2]f32, lod: f32) -> [3]f32 {
-    if lod <= 0 || len(texture.levels) == 0 { return TextureSample(texture, uv) }
+    if lod <= 0 || len(texture.levels) == 0 || texture.filter == .Nearest { return TextureSample(texture, uv) }
     top: f32 = f32(len(texture.levels))
     clamped: f32 = min(lod, top)
     lower: int = int(clamped)

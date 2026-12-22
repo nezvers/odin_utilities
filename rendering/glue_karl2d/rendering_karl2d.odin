@@ -30,6 +30,7 @@ Chunk :: struct {
     cutout:  f32,                 // 0 for an opaque part
     blend:   bool,
     double_sided: bool,
+    nearest: bool,
     emissive: [3]f32,             // display space, added after the shading
     emissive_map: int,
     occlusion_map: int,
@@ -160,6 +161,10 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         if image := part.maps[.Emissive]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { emissive_map = image - 1 }
         if image := part.maps[.Occlusion]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { occlusion_map = image - 1 }
         if image := part.maps[.MetallicRoughness]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { metal_map = image - 1 }
+        nearest: bool
+        for image in ([?]int{part.image, part.maps[.Normal], part.maps[.Emissive], part.maps[.Occlusion], part.maps[.MetallicRoughness]}) {
+            if image > 0 && image <= len(images) && images[image - 1].filter == .Nearest { nearest = true }
+        }
         step: int = BLEND_CHUNK_TRIANGLES * 3 if part.alpha_mode == .Blend else count
         piece_remap, piece_err := make([]u32, used, allocator)
         piece_vertices, piece_vertex_err := make([]k2.R3d_Vertex, min(step, count), allocator)
@@ -187,7 +192,7 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
             }
             mesh, ok := k2.r3d_mesh_create(piece_vertices[:piece_used], piece_indices)
             if !ok { continue }
-            model.chunks[made] = {mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, double_sided = true,
+            model.chunks[made] = {mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, double_sided = true, nearest = nearest,
                 emissive = {srgb(part.emissive[0]), srgb(part.emissive[1]), srgb(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1,
                 metallic = part.metallic, roughness = part.roughness, metal_map = metal_map, center = (low + high) * 0.5}
             made += 1
@@ -205,7 +210,7 @@ srgb :: proc(value: f32) -> f32 {
 // The image with all of its levels, so a far away surface is not noisy
 @(private)
 textureUpload :: proc(image: rtex.Texture) -> k2.Texture {
-    levels: int = min(1 + len(image.levels), k2.get_max_mip_levels(image.width, image.height))
+    levels: int = 1 if image.filter == .Nearest else min(1 + len(image.levels), k2.get_max_mip_levels(image.width, image.height))
     texture, ok := k2.create_texture(image.width, image.height, .RGBA_8_Norm, levels)
     if !ok { return k2.TEXTURE_NONE }
     k2.update_texture(texture, image.pixels, {0, 0, f32(image.width), f32(image.height)})
@@ -213,7 +218,8 @@ textureUpload :: proc(image: rtex.Texture) -> k2.Texture {
         if i + 1 >= levels { break }
         k2.update_texture(texture, level.pixels, {0, 0, f32(level.width), f32(level.height)}, mip_level = i + 1)
     }
-    k2.set_texture_sampler(texture, k2.Texture_Sampler{scale_down_filter = .Linear, scale_up_filter = .Linear, mip_filter = .Linear, wrap_x = .Repeat, wrap_y = .Repeat})
+    filter: k2.Texture_Filter = .Point if image.filter == .Nearest else .Linear
+    k2.set_texture_sampler(texture, k2.Texture_Sampler{scale_down_filter = filter, scale_up_filter = filter, mip_filter = filter, wrap_x = .Repeat, wrap_y = .Repeat})
     return texture
 }
 
@@ -277,6 +283,7 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
         if chunk.cutout == 0 && !chunk.blend { material.tint.a = 1 }
         material.blend = chunk.blend
         material.double_sided = chunk.double_sided
+        material.nearest = chunk.nearest
         material.normal_map = k2.TEXTURE_NONE
         if normal_maps && chunk.normal_map != NO_TEXTURE {
             material.normal_map = model.textures[chunk.normal_map]
