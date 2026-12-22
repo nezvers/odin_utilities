@@ -128,3 +128,42 @@ TextureSampleTest :: proc(t: ^testing.T) {
     negative := textureSample(texture, {-0.25, 0.5})
     testing.expect_value(t, negative, [3]f32{255, 255, 255})
 }
+@(test)
+TextureLevelsTest :: proc(t: ^testing.T) {
+    // 4 x 4 with every other texel white: the smaller levels are the grey average
+    pixels: [4 * 4 * 4]u8
+    for i in 0 ..< 16 {
+        v: u8 = 255 if (i % 4 + i / 4) % 2 == 0 else 0
+        pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = v, v, v, 255
+    }
+    texture: Texture = {width = 4, height = 4, pixels = pixels[:]}
+    TextureBuildLevels(&texture, context.allocator)
+    defer { delete(texture.levels); delete(texture.level_data) }
+    testing.expect_value(t, len(texture.levels), 2)
+    testing.expect_value(t, texture.levels[0].width, 2)
+    testing.expect_value(t, texture.levels[1].width, 1)
+    testing.expect_value(t, texture.levels[1].pixels[0], 128)
+    // level 0 keeps the checker, level 1 and above are grey
+    sharp := textureSampleLod(texture, {0.125, 0.125}, 0)
+    testing.expect_value(t, sharp.r, 255)
+    grey := textureSampleLod(texture, {0.125, 0.125}, 1)
+    testing.expect(t, abs(grey.r - 128) < 1)
+    // between two levels it blends, beyond the last it stays on it
+    half := textureSampleLod(texture, {0.125, 0.125}, 0.5)
+    testing.expect(t, half.r > 128 && half.r < 255)
+    testing.expect(t, abs(textureSampleLod(texture, {0.3, 0.7}, 9).r - 128) < 1)
+    // a texture made by hand without levels ignores the level of detail
+    plain: Texture = {width = 4, height = 4, pixels = pixels[:]}
+    testing.expect_value(t, textureSampleLod(plain, {0.125, 0.125}, 3).r, 255)
+}
+
+@(test)
+TriangleLodTest :: proc(t: ^testing.T) {
+    texture: Texture = {width = 256, height = 256}
+    // the whole texture on 256 x 256 pixels is level 0, on 64 x 64 pixels it is two levels smaller
+    full := triangleLod(texture, {0, 0}, {1, 0}, {0, 1}, 256 * 256)
+    testing.expect(t, abs(full) < 0.01)
+    small := triangleLod(texture, {0, 0}, {1, 0}, {0, 1}, 64 * 64)
+    testing.expect(t, abs(small - 2) < 0.01)
+    testing.expect_value(t, triangleLod(texture, {0, 0}, {0, 0}, {0, 0}, 100), 0)
+}

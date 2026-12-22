@@ -1,6 +1,6 @@
 package meshopt_preview
 
-// Textures for the preview: PNG and JPEG bytes decoded once into RGBA 8 bit, sampled with the uvs of the mesh (bilinear, repeating).
+// Textures for the preview: PNG and JPEG bytes decoded once into RGBA 8 bit, sampled with the uvs of the mesh (trilinear over a chain of smaller levels, repeating).
 
 import "base:runtime"
 import "core:image"
@@ -11,6 +11,14 @@ import "core:math"
 Texture :: struct {
     width, height: int,
     pixels:        []u8,     // RGBA, width * height * 4
+    // the smaller levels (each half the size down to 1 x 1), what a far away or small triangle samples; empty: only the level above (a texture made by hand)
+    levels:        []Level,
+    level_data:    []u8,     // the pixels of all levels in one allocation
+}
+
+Level :: struct {
+    width, height: int,
+    pixels:        []u8,
 }
 
 // Decodes a PNG or JPEG file. False for other formats or more than 8 bits per channel (the part is then painted with its color factor). `allocator` holds the pixels.
@@ -37,29 +45,95 @@ TextureDecode :: proc(data: []u8, allocator: runtime.Allocator) -> (texture: Tex
         case: pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = p[0], p[1], p[2], p[3]
         }
     }
-    return {width = img.width, height = img.height, pixels = pixels}, true
+    texture = {width = img.width, height = img.height, pixels = pixels}
+    TextureBuildLevels(&texture, allocator)
+    return texture, true
+}
+
+// Makes the chain of smaller levels by averaging 2 x 2 texels (an odd size rounds down, the last row or column is counted twice).
+TextureBuildLevels :: proc(texture: ^Texture, allocator: runtime.Allocator) {
+    count: int
+    total: int
+    for w, h := texture.width, texture.height; w > 1 || h > 1; {
+        w, h = max(w / 2, 1), max(h / 2, 1)
+        count += 1
+        total += w * h * 4
+    }
+    if count == 0 { return }
+    texture.levels = make([]Level, count, allocator)
+    texture.level_data = make([]u8, total, allocator)
+    previous: Level = {width = texture.width, height = texture.height, pixels = texture.pixels}
+    at: int
+    for i in 0 ..< count {
+        w, h: int = max(previous.width / 2, 1), max(previous.height / 2, 1)
+        level: Level = {width = w, height = h, pixels = texture.level_data[at:][:w * h * 4]}
+        at += w * h * 4
+        for y in 0 ..< h {
+            for x in 0 ..< w {
+                x0, y0: int = min(x * 2, previous.width - 1), min(y * 2, previous.height - 1)
+                x1, y1: int = min(x0 + 1, previous.width - 1), min(y0 + 1, previous.height - 1)
+                for c in 0 ..< 4 {
+                    sum: int = int(previous.pixels[(y0 * previous.width + x0) * 4 + c]) + int(previous.pixels[(y0 * previous.width + x1) * 4 + c])
+                    sum += int(previous.pixels[(y1 * previous.width + x0) * 4 + c]) + int(previous.pixels[(y1 * previous.width + x1) * 4 + c])
+                    level.pixels[(y * w + x) * 4 + c] = u8((sum + 2) / 4)
+                }
+            }
+        }
+        texture.levels[i] = level
+        previous = level
+    }
 }
 
 TextureDestroy :: proc(texture: ^Texture, allocator: runtime.Allocator) {
     delete(texture.pixels, allocator)
+    delete(texture.levels, allocator)
+    delete(texture.level_data, allocator)
     texture^ = {}
 }
 
-// The color at a uv: bilinear between the four nearest texels, repeating (v down as in glTF). Without mipmaps a far away texture still shimmers, but no longer shows blocks.
-textureSample :: proc(texture: Texture, uv: [2]f32) -> [3]f32 {
-    fx: f32 = uv.x * f32(texture.width) - 0.5
-    fy: f32 = uv.y * f32(texture.height) - 0.5
+// The color at a uv from one level: bilinear between the four nearest texels, repeating (v down as in glTF)
+levelSample :: proc(pixels: []u8, width, height: int, uv: [2]f32) -> [3]f32 {
+    fx: f32 = uv.x * f32(width) - 0.5
+    fy: f32 = uv.y * f32(height) - 0.5
     x0f, y0f: f32 = math.floor(fx), math.floor(fy)
     tx, ty: f32 = fx - x0f, fy - y0f
     wrap :: proc(i: int, size: int) -> int { return ((i % size) + size) % size }
-    x0, y0: int = wrap(int(x0f), texture.width), wrap(int(y0f), texture.height)
-    x1, y1: int = wrap(x0 + 1, texture.width), wrap(y0 + 1, texture.height)
-    texel :: proc(texture: Texture, x, y, channel: int) -> f32 { return f32(texture.pixels[(y * texture.width + x) * 4 + channel]) }
+    x0, y0: int = wrap(int(x0f), width), wrap(int(y0f), height)
+    x1, y1: int = wrap(x0 + 1, width), wrap(y0 + 1, height)
+    texel :: proc(pixels: []u8, width, x, y, channel: int) -> f32 { return f32(pixels[(y * width + x) * 4 + channel]) }
     result: [3]f32
     for c in 0 ..< 3 {
-        top: f32 = texel(texture, x0, y0, c) * (1 - tx) + texel(texture, x1, y0, c) * tx
-        bottom: f32 = texel(texture, x0, y1, c) * (1 - tx) + texel(texture, x1, y1, c) * tx
+        top: f32 = texel(pixels, width, x0, y0, c) * (1 - tx) + texel(pixels, width, x1, y0, c) * tx
+        bottom: f32 = texel(pixels, width, x0, y1, c) * (1 - tx) + texel(pixels, width, x1, y1, c) * tx
         result[c] = top * (1 - ty) + bottom * ty
     }
     return result
+}
+
+// The color at a uv, level of detail 0 (the full size texture)
+textureSample :: proc(texture: Texture, uv: [2]f32) -> [3]f32 {
+    return levelSample(texture.pixels, texture.width, texture.height, uv)
+}
+
+// The color at a uv with a level of detail: 0 is the full size texture, 1 the next smaller and so on, fractions blend two levels (trilinear). A texture without levels has only level 0.
+textureSampleLod :: proc(texture: Texture, uv: [2]f32, lod: f32) -> [3]f32 {
+    if lod <= 0 || len(texture.levels) == 0 { return textureSample(texture, uv) }
+    top: f32 = f32(len(texture.levels))
+    clamped: f32 = min(lod, top)
+    lower: int = int(clamped)
+    blend: f32 = clamped - f32(lower)
+    near: [3]f32 = textureSample(texture, uv) if lower == 0 else levelSample(texture.levels[lower - 1].pixels, texture.levels[lower - 1].width, texture.levels[lower - 1].height, uv)
+    if blend == 0 || lower >= len(texture.levels) { return near }
+    level: Level = texture.levels[lower]
+    far: [3]f32 = levelSample(level.pixels, level.width, level.height, uv)
+    return near * (1 - blend) + far * blend
+}
+
+// The level of detail of a triangle: half the log2 of how many texels fall on one pixel (constant over the triangle, cheap and good enough for a preview)
+triangleLod :: proc(texture: Texture, uv_a, uv_b, uv_c: [2]f32, screen_area: f32) -> f32 {
+    uv_area: f32 = abs((uv_b.x - uv_a.x) * (uv_c.y - uv_a.y) - (uv_b.y - uv_a.y) * (uv_c.x - uv_a.x)) * 0.5
+    texels: f32 = uv_area * f32(texture.width) * f32(texture.height)
+    pixels: f32 = abs(screen_area) * 0.5
+    if texels <= 0 || pixels <= 0 { return 0 }
+    return max(0.5 * math.log2(texels / pixels), 0)
 }

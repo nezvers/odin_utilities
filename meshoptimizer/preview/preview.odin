@@ -197,6 +197,8 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
     }
     flat_light: f32 = 0.22 + 0.78 * max(dot(face, light), 0)
     inv_area: f32 = 1 / area
+    lod: f32
+    if texture != nil && style.color_mode == .Shaded { lod = triangleLod(texture^, va.uv, vb.uv, vc.uv, area) }
     for y in min_y ..= max_y {
         py: f32 = f32(y) + 0.5
         for x in min_x ..= max_x {
@@ -215,7 +217,7 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
             // texture times the color factor (the glTF rule), as a base for the shading
             if texture != nil && style.color_mode == .Shaded {
                 uv: [2]f32 = va.uv * w0 + vb.uv * w1 + vc.uv * w2
-                texel: [3]f32 = textureSample(texture^, uv)
+                texel: [3]f32 = textureSampleLod(texture^, uv, lod)
                 pixel_base = {u8(texel.r * clamp(factor.r, 0, 1)), u8(texel.g * clamp(factor.g, 0, 1)), u8(texel.b * clamp(factor.b, 0, 1)), 255}
             }
             n: Vec3 = face
