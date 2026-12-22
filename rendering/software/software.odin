@@ -25,6 +25,7 @@ Style :: struct {
     wireframe:  bool,
     smooth:     bool,    // light with the vertex normals, else with the normal of the triangle
     normal_map: bool,    // bend the normal with the normal map of the part (Shaded only)
+    metallic_roughness: bool,   // a metal part is darker in the diffuse light and has a highlight tinted by its color, a smooth one a narrow highlight (a preview: Blinn Phong from the camera direction, no reflections; Shaded only)
     emissive_occlusion: bool,   // add the emissive color of the part (factor times map) and darken the ambient light with its occlusion map (Shaded only)
 }
 
@@ -126,6 +127,12 @@ RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices
             paint.base, paint.factor = partColor(parts[part]), parts[part].color
             // a texture that could not be decoded has an empty slot: the part keeps its color
             if image := parts[part].image; image > 0 && image <= len(textures) && textures[image - 1].width > 0 { paint.texture = &textures[image - 1] }
+            if style.metallic_roughness {
+                paint.metallic, paint.roughness = parts[part].metallic, parts[part].roughness
+                if image := parts[part].maps[.MetallicRoughness]; image > 0 && image <= len(textures) && textures[image - 1].width > 0 { paint.metal_map = &textures[image - 1] }
+                // zero metal factor and no map: the plain look, as on the GPU renderers
+                paint.metal = paint.metallic > 0 || paint.metal_map != nil
+            }
             if style.emissive_occlusion {
                 // the emissive factor is linear, the picture is shaded in display space: the same gamma as the base color
                 paint.emissive = {srgbFloat(parts[part].emissive[0]), srgbFloat(parts[part].emissive[1]), srgbFloat(parts[part].emissive[2])}
@@ -222,6 +229,9 @@ PartPaint :: struct {
     texture:      ^rtex.Texture,     // the base color texture or nil
     normal_map:   ^rtex.Texture,     // the normal map or nil
     normal_scale: f32,
+    metal:        bool,
+    metallic, roughness: f32,        // the factors of the part
+    metal_map:    ^rtex.Texture,     // roughness in green, metallic in blue
     emissive:     [3]f32,            // display space (0..1), added after the shading
     emissive_map: ^rtex.Texture,
     occlusion_map: ^rtex.Texture,    // its red channel darkens the ambient light
@@ -322,6 +332,24 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
                         add = {add.x * texel.r / 255, add.y * texel.g / 255, add.z * texel.b / 255}
                     }
                 }
+                diffuse: f32 = 1
+                if style.color_mode == .Shaded && paint.metal {
+                    metallic, roughness: f32 = paint.metallic, paint.roughness
+                    if paint.metal_map != nil {
+                        texel: [3]f32 = normalTexel(paint.metal_map^, va, vb, vc, a, b, c, inv_area, px, py)
+                        roughness *= texel.g / 255
+                        metallic *= texel.b / 255
+                    }
+                    metallic, roughness = clamp(metallic, 0, 1), clamp(roughness, 0, 1)
+                    half: Vec3 = normalize(light - forward)
+                    shininess: f32 = 4 + 252 * (1 - roughness) * (1 - roughness)
+                    spec: f32 = math.pow(max(dot(n, half), 0), shininess) if dot(n, light) > 0 else 0
+                    // dielectrics reflect 4 % white, metals their color
+                    base: [3]f32 = {f32(pixel_base.r), f32(pixel_base.g), f32(pixel_base.b)}
+                    add += (0.04 * (1 - metallic) * 255 + base * metallic) * spec
+                    diffuse = 1 - 0.65 * metallic
+                }
+                shade *= diffuse
                 color = {u8(clamp(f32(pixel_base.r) * shade + add.x, 0, 255)), u8(clamp(f32(pixel_base.g) * shade + add.y, 0, 255)), u8(clamp(f32(pixel_base.b) * shade + add.z, 0, 255)), 255}
             }
             put(target.pixels, index, color)

@@ -214,19 +214,19 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, "Renderers: software and GPU", {20, 16}, 24, kit.BLACK)
     kit.DrawText(ctx, fmt.tprintf("%s: %d vertices, %d triangles. Left button turns, right or middle button moves, wheel zooms.", string(state.name[:state.name_length]), len(state.sample.vertices), len(state.sample.indices) / 3), {SOFTWARE_X, 56}, 16, kit.DARK_GRAY)
     if kit.DropSupported(ctx.backend) {
-        kit.DrawText(ctx, "Drop a model file here:", {20, 520}, 14, kit.DARK_GRAY)
-        kit.DrawText(ctx, ".obj, .gltf or .glb", {20, 538}, 14, kit.DARK_GRAY)
+        kit.DrawText(ctx, "Drop a model file here:", {20, 548}, 14, kit.DARK_GRAY)
+        kit.DrawText(ctx, ".obj, .gltf or .glb", {20, 566}, 14, kit.DARK_GRAY)
     }
-    if state.notice_length > 0 { kit.DrawText(ctx, string(state.notice[:state.notice_length]), {20, 570}, 14, kit.RED) }
+    if state.notice_length > 0 { kit.DrawText(ctx, string(state.notice[:state.notice_length]), {20, 592}, 14, kit.RED) }
     for kind in rsamples.SampleKind {
         rect: kit.Rect = {20, 100 + f32(int(kind)) * 44, BUTTON_WIDTH, 36}
         selected: bool = !state.from_file && state.kind == kind
         if kit.Toggle(ctx, rect, rsamples.SAMPLE_NAMES[kind], &selected) && (state.from_file || state.kind != kind) { loadSample(kind) }
     }
     changed: bool
-    changed |= kit.Toggle(ctx, {20, 390, BUTTON_WIDTH, 32}, "Normal maps", &state.normal_maps)
-    changed |= kit.Toggle(ctx, {20, 430, BUTTON_WIDTH, 32}, "Emissive and occlusion", &state.material_maps)
-    changed |= kit.Toggle(ctx, {20, 470, BUTTON_WIDTH, 32}, "Smooth normals", &state.smooth)
+    changed |= kit.Toggle(ctx, {20, 420, BUTTON_WIDTH, 32}, "Normal maps", &state.normal_maps)
+    changed |= kit.Toggle(ctx, {20, 460, BUTTON_WIDTH, 32}, "Emissive, occlusion, metal", &state.material_maps)
+    changed |= kit.Toggle(ctx, {20, 500, BUTTON_WIDTH, 32}, "Smooth normals", &state.smooth)
     if changed { state.view_dirty = true }
 
     kit.DrawText(ctx, "Software (CPU)", {SOFTWARE_X, VIEW_Y - 22}, 18, kit.BLACK)
@@ -240,7 +240,7 @@ draw :: proc(ctx: ^kit.Context) {
     if state.gpu_ready {
         both: int = max(state.parity.both, 1)
         kit.DrawText(ctx, fmt.tprintf("The GPU picture against the software picture: mean difference %.2f of 255 over %d pixels, %.1f %% of the drawn pixels only in one of them", state.parity.mean, state.parity.both, f32(state.parity.only_one) * 100 / f32(both)), {SOFTWARE_X, VIEW_Y + VIEW_HEIGHT + 12}, 16, kit.BLACK)
-        kit.DrawText(ctx, fmt.tprintf("%s: normal maps %s, emissive and occlusion %s, blending %s", gpu_drawer.name, yes(gpu_drawer.normal_maps), yes(gpu_drawer.material_maps), yes(gpu_drawer.blends)), {SOFTWARE_X, VIEW_Y + VIEW_HEIGHT + 36}, 16, kit.DARK_GRAY)
+        kit.DrawText(ctx, fmt.tprintf("%s: normal maps %s, emissive, occlusion and metal %s, blending %s", gpu_drawer.name, yes(gpu_drawer.normal_maps), yes(gpu_drawer.material_maps), yes(gpu_drawer.blends)), {SOFTWARE_X, VIEW_Y + VIEW_HEIGHT + 36}, 16, kit.DARK_GRAY)
     }
 }
 
@@ -253,7 +253,7 @@ refresh :: proc(ctx: ^kit.Context) {
     if !state.view_dirty && state.views[0] != kit.TEXTURE_NONE { return }
     state.view_dirty = false
     target: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = state.pixels[0], depth = state.depth}
-    style: rsoft.Style = {smooth = state.smooth, normal_map = state.normal_maps, emissive_occlusion = state.material_maps}
+    style: rsoft.Style = {smooth = state.smooth, normal_map = state.normal_maps, emissive_occlusion = state.material_maps, metallic_roughness = state.material_maps}
     sample: ^rsamples.Sample = &state.sample
     rsoft.RenderParts(&target, state.camera, style, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents)
     state.drawn[0] = drawnPixels(state.pixels[0])
@@ -262,7 +262,7 @@ refresh :: proc(ctx: ^kit.Context) {
         gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[1], normal_maps, material_maps)
         // what the software renderer draws with the same features, to compare with
         reference: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
-        rsoft.RenderParts(&reference, state.camera, {smooth = state.smooth, normal_map = normal_maps, emissive_occlusion = material_maps}, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents)
+        rsoft.RenderParts(&reference, state.camera, {smooth = state.smooth, normal_map = normal_maps, emissive_occlusion = material_maps, metallic_roughness = material_maps}, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents)
         state.parity = compare(state.pixels[1], reference.pixels)
         free_all(context.temp_allocator)
     } else {
@@ -306,6 +306,18 @@ compare :: proc(a, b: []u8) -> (result: Comparison) {
 // The GPU picture covers the same pixels as the software one and is close in color
 agrees :: proc() -> bool {
     return !state.gpu_ready || (state.parity.both > 1000 && state.parity.only_one * 20 < state.parity.both && state.parity.mean < 6)
+}
+
+// The software picture of the metal sample differs from the one without the metal look (a highlight and a darker diffuse part)
+metalShows :: proc() -> bool {
+    sums: [2]int
+    for with, k in ([2]bool{false, true}) {
+        target: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
+        rsoft.RenderParts(&target, state.camera, {smooth = true, metallic_roughness = with}, state.sample.vertices, state.sample.indices, state.sample.parts, state.projected, state.textures, state.tangents)
+        for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT * 4 { sums[k] += int(target.pixels[i]) }
+    }
+    free_all(context.temp_allocator)
+    return abs(sums[1] - sums[0]) > 500_000
 }
 
 // The software picture with the emissive and occlusion maps has more green than the same picture without them (the sample glows green)
@@ -391,6 +403,14 @@ script: []kit.Step = {
     }, "a file that is not there is dropped"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before && state.notice_length > 0 }, "it is refused with a message and the model stays"),
+
+    // a metal part: the highlight and the darker body show in the software view and the GPU picture agrees where it draws the same
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Metal); return true }, "the Metal sample is loaded"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return metalShows() }, "its metal look changes the software picture"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees"),
+    kit.Capture("renderers_metal"),
+    kit.Wait(1),
 
     // the switches change the pictures
     kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Glowing); state.material_maps = false; state.view_dirty = true; return true }, "the emissive and occlusion switch is turned off"),

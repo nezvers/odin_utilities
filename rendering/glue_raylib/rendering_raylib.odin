@@ -10,7 +10,7 @@ package render_raylib
 // Transparency: a Mask part discards the pixels whose alpha (texture times the factor) is under its cutoff; a Blend part is drawn after the others, far chunk to near chunk
 // (a chunk is sorted by its center, the triangles inside of one are not: a part that has to look right from everywhere should be a Mask), without writing depth.
 // The emissive color of a part (factor times map) is added after the shading and its occlusion map takes away from the ambient 0.22, as `render_software` does with `Style.emissive_occlusion`.
-// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no metallic map, triangles outside of every part are not drawn.
+// Limits: Shaded only (no triangle colors, no normals as colors, no edges), the metallic roughness map is a Blinn Phong highlight, no reflections, triangles outside of every part are not drawn.
 
 import "base:runtime"
 import "core:math"
@@ -36,6 +36,8 @@ Chunk :: struct {
     emissive_map: int,
     occlusion_map: int,
     occlusion_strength: f32,
+    metallic, roughness: f32,
+    metal_map: int,
     center:  [3]f32,              // of the bounds of its triangles, to sort the blended chunks
 }
 
@@ -59,6 +61,9 @@ Renderer :: struct {
     use_emissive_loc: i32,
     use_occlusion_loc: i32,
     occlusion_strength_loc: i32,
+    use_metal_loc: i32,
+    use_metal_map_loc: i32,
+    metal_factors_loc: i32,
     normal_scale_loc: i32,
     target:    rl.RenderTexture2D,
 }
@@ -100,6 +105,10 @@ uniform vec3 emissiveColor;
 uniform float useEmissiveMap;
 uniform float useOcclusionMap;
 uniform float occlusionStrength;
+uniform sampler2D metalMap;
+uniform vec2 metalFactors;
+uniform float useMetal;
+uniform float useMetalMap;
 void main() {
     vec3 n = normalize(normal);
     vec3 b0 = cross(n, tangent.xyz) * tangent.w;
@@ -117,8 +126,21 @@ void main() {
     vec3 emit = emissiveColor;
     if (useEmissiveMap > 0.5) { emit *= texture2D(emissiveMap, uv).rgb; }
     vec4 base = texture2D(texture0, uv) * colDiffuse;
+    vec3 spec = vec3(0.0);
+    if (useMetal > 0.5) {
+        float metallic = metalFactors.x;
+        float roughness = metalFactors.y;
+        if (useMetalMap > 0.5) { vec3 mr = texture2D(metalMap, uv).rgb; roughness *= mr.g; metallic *= mr.b; }
+        metallic = clamp(metallic, 0.0, 1.0);
+        roughness = clamp(roughness, 0.0, 1.0);
+        vec3 h = normalize(lightDirection - viewDirection);
+        float shininess = 4.0 + 252.0 * (1.0 - roughness) * (1.0 - roughness);
+        float lit = dot(n, lightDirection) > 0.0 ? pow(max(dot(n, h), 0.0), shininess) : 0.0;
+        spec = (vec3(0.04 * (1.0 - metallic)) + base.rgb * metallic) * lit;
+        shade *= 1.0 - 0.65 * metallic;
+    }
     if (alphaMode > 0.5 && alphaMode < 1.5 && base.a < alphaCutoff) { discard; }
-    gl_FragColor = vec4(base.rgb * shade + emit, alphaMode > 1.5 ? base.a : 1.0);
+    gl_FragColor = vec4(base.rgb * shade + spec + emit, alphaMode > 1.5 ? base.a : 1.0);
 }
 `
 } else {
@@ -157,6 +179,10 @@ uniform vec3 emissiveColor;
 uniform float useEmissiveMap;
 uniform float useOcclusionMap;
 uniform float occlusionStrength;
+uniform sampler2D metalMap;
+uniform vec2 metalFactors;
+uniform float useMetal;
+uniform float useMetalMap;
 out vec4 finalColor;
 void main() {
     vec3 n = normalize(normal);
@@ -175,8 +201,21 @@ void main() {
     vec3 emit = emissiveColor;
     if (useEmissiveMap > 0.5) { emit *= texture(emissiveMap, uv).rgb; }
     vec4 base = texture(texture0, uv) * colDiffuse;
+    vec3 spec = vec3(0.0);
+    if (useMetal > 0.5) {
+        float metallic = metalFactors.x;
+        float roughness = metalFactors.y;
+        if (useMetalMap > 0.5) { vec3 mr = texture(metalMap, uv).rgb; roughness *= mr.g; metallic *= mr.b; }
+        metallic = clamp(metallic, 0.0, 1.0);
+        roughness = clamp(roughness, 0.0, 1.0);
+        vec3 h = normalize(lightDirection - viewDirection);
+        float shininess = 4.0 + 252.0 * (1.0 - roughness) * (1.0 - roughness);
+        float lit = dot(n, lightDirection) > 0.0 ? pow(max(dot(n, h), 0.0), shininess) : 0.0;
+        spec = (vec3(0.04 * (1.0 - metallic)) + base.rgb * metallic) * lit;
+        shade *= 1.0 - 0.65 * metallic;
+    }
     if (alphaMode > 0.5 && alphaMode < 1.5 && base.a < alphaCutoff) { discard; }
-    finalColor = vec4(base.rgb * shade + emit, alphaMode > 1.5 ? base.a : 1.0);
+    finalColor = vec4(base.rgb * shade + spec + emit, alphaMode > 1.5 ? base.a : 1.0);
 }
 `
 }
@@ -200,6 +239,10 @@ RendererInit :: proc(renderer: ^Renderer) {
     renderer.use_emissive_loc = rl.GetShaderLocation(renderer.shader, "useEmissiveMap")
     renderer.use_occlusion_loc = rl.GetShaderLocation(renderer.shader, "useOcclusionMap")
     renderer.occlusion_strength_loc = rl.GetShaderLocation(renderer.shader, "occlusionStrength")
+    renderer.shader.locs[rl.ShaderLocationIndex.MAP_METALNESS] = rl.GetShaderLocation(renderer.shader, "metalMap")
+    renderer.use_metal_loc = rl.GetShaderLocation(renderer.shader, "useMetal")
+    renderer.use_metal_map_loc = rl.GetShaderLocation(renderer.shader, "useMetalMap")
+    renderer.metal_factors_loc = rl.GetShaderLocation(renderer.shader, "metalFactors")
     renderer.material = rl.LoadMaterialDefault()
     renderer.material.shader = renderer.shader
 }
@@ -257,14 +300,15 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         }
         normal_map: int = NO_TEXTURE
         if image := part.maps[.Normal]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { normal_map = image - 1 }
-        emissive_map, occlusion_map: int = NO_TEXTURE, NO_TEXTURE
+        emissive_map, occlusion_map, metal_map: int = NO_TEXTURE, NO_TEXTURE, NO_TEXTURE
+        if image := part.maps[.MetallicRoughness]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { metal_map = image - 1 }
         if image := part.maps[.Emissive]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { emissive_map = image - 1 }
         if image := part.maps[.Occlusion]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { occlusion_map = image - 1 }
         first: int = part.index_offset / 3
         triangles: int = min(part.index_count, len(indices) - part.index_offset) / 3
         for start := 0; start < triangles; start += CHUNK_TRIANGLES {
             n: int = min(CHUNK_TRIANGLES, triangles - start)
-            model.chunks[made] = {mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, emissive = {srgbFloat(part.emissive[0]), srgbFloat(part.emissive[1]), srgbFloat(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1, center = triangleCenter(vertices, indices[(first + start) * 3:][:n * 3])}
+            model.chunks[made] = {mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, emissive = {srgbFloat(part.emissive[0]), srgbFloat(part.emissive[1]), srgbFloat(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, metal_map = metal_map, metallic = part.metallic, roughness = part.roughness, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1, center = triangleCenter(vertices, indices[(first + start) * 3:][:n * 3])}
             made += 1
         }
     }
@@ -435,5 +479,13 @@ drawChunk :: proc(renderer: ^Renderer, model: Model, chunk: Chunk, default_textu
     rl.SetShaderValue(renderer.shader, renderer.occlusion_strength_loc, &strength, .FLOAT)
     renderer.material.maps[rl.MaterialMapIndex.EMISSION].texture = default_texture if use_emissive == 0 else model.textures[chunk.emissive_map]
     renderer.material.maps[rl.MaterialMapIndex.OCCLUSION].texture = default_texture if use_occlusion == 0 else model.textures[chunk.occlusion_map]
+    // a part without metal factor or map keeps the plain look (the glTF default of 1 is not applied, zero means "not set" here)
+    use_metal: f32 = 1 if material_maps && (chunk.metallic > 0 || chunk.metal_map != NO_TEXTURE) else 0
+    use_metal_map: f32 = 1 if material_maps && chunk.metal_map != NO_TEXTURE else 0
+    factors: [2]f32 = {chunk.metallic, chunk.roughness}
+    rl.SetShaderValue(renderer.shader, renderer.use_metal_loc, &use_metal, .FLOAT)
+    rl.SetShaderValue(renderer.shader, renderer.use_metal_map_loc, &use_metal_map, .FLOAT)
+    rl.SetShaderValue(renderer.shader, renderer.metal_factors_loc, &factors, .VEC2)
+    renderer.material.maps[rl.MaterialMapIndex.METALNESS].texture = default_texture if use_metal_map == 0 else model.textures[chunk.metal_map]
     rl.DrawMesh(chunk.mesh, renderer.material, 1)
 }

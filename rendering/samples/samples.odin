@@ -16,10 +16,11 @@ SampleKind :: enum {
     Bumpy,      // the checker with a normal map of stripes that tilt the normal to the two sides
     Leafy,      // a texture whose cells are opaque or clear, alpha mode Mask
     Glassy,     // no texture, a blue color with alpha 0.5 and alpha mode Blend
+    Metal,      // a gold part with a metallic factor of 1 and a medium rough surface (the factors only, the map is tested with a model)
     Glowing,    // a dark part whose stripes glow (emissive map and factor) and whose other stripes are darker in the ambient light (occlusion map)
 }
 
-SAMPLE_NAMES: [SampleKind]string = {.Torus = "Torus", .Checker = "Checker", .Bumpy = "Bumpy", .Leafy = "Leafy", .Glassy = "Glassy", .Glowing = "Glowing"}
+SAMPLE_NAMES: [SampleKind]string = {.Torus = "Torus", .Checker = "Checker", .Bumpy = "Bumpy", .Leafy = "Leafy", .Glassy = "Glassy", .Glowing = "Glowing", .Metal = "Metal"}
 
 // The images are PNG files; `Part.image` and `Part.maps` count into them the way the mesh tools do (1 + the index, 0 for none)
 Sample :: struct {
@@ -64,6 +65,10 @@ SampleMake :: proc(kind: SampleKind, allocator: runtime.Allocator) -> (sample: S
     case .Glassy:
         parts[0].color = {0.2, 0.5, 0.9, 0.5}
         parts[0].alpha_mode = .Blend
+    case .Metal:
+        parts[0].color = {1, 0.78, 0.34, 1}
+        parts[0].metallic = 1
+        parts[0].roughness = 0.3
     case .Glowing:
         images[0] = png16(allocator, proc(x, y: int) -> [4]u8 { return {0, 255, 120, 255} if (x / 4) % 2 == 0 else {0, 0, 0, 255} })
         images[1] = png16(allocator, proc(x, y: int) -> [4]u8 { return {255, 255, 255, 255} if (y / 4) % 2 == 0 else {30, 30, 30, 255} })

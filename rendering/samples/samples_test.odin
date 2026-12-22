@@ -36,5 +36,6 @@ SamplesHaveTheirMaterialsTest :: proc(t: ^testing.T) {
     testing.expect(t, check(t, .Glassy).alpha_mode == .Blend && check(t, .Glassy).color.a == 0.5)
     glowing := check(t, .Glowing)
     testing.expect(t, glowing.maps[.Emissive] > 0 && glowing.maps[.Occlusion] > 0 && glowing.emissive != {})
+    testing.expect(t, check(t, .Metal).metallic == 1 && check(t, .Metal).roughness > 0)
     testing.expect(t, len(SampleMake(.Torus, context.temp_allocator).parts) == 0)
 }
