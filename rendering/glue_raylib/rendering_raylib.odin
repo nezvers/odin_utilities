@@ -273,8 +273,12 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         if image.width <= 0 { continue }
         source: rl.Image = {data = raw_data(image.pixels), width = i32(image.width), height = i32(image.height), mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
         model.textures[i] = rl.LoadTextureFromImage(source)
-        rl.GenTextureMipmaps(&model.textures[i])
-        rl.SetTextureFilter(model.textures[i], .TRILINEAR)
+        if image.filter == .Nearest {
+            rl.SetTextureFilter(model.textures[i], .POINT)
+        } else {
+            rl.GenTextureMipmaps(&model.textures[i])
+            rl.SetTextureFilter(model.textures[i], .TRILINEAR)
+        }
         rl.SetTextureWrap(model.textures[i], .REPEAT)
     }
 

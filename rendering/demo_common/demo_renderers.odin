@@ -54,7 +54,7 @@ State :: struct {
     projected: []rsoft.Projected,
     tangents:  [][2]rcam.Vec3,
     camera:    rcam.Camera,
-    normal_maps, material_maps, smooth: bool,
+    normal_maps, material_maps, smooth, nearest: bool,
     view_dirty: bool,
     gpu_ready:  bool,                     // the sample is on the GPU
     pixels:    [2][]u8,                  // 0 software, 1 GPU (RGBA 8 bits)
@@ -166,12 +166,39 @@ say :: proc(format: string, args: ..any) {
     state.notice_length = len(fmt.bprintf(state.notice[:], format, ..args))
 }
 
+// The texture filter of every texture, in the software view and on the GPU (its textures are made again, a filter is part of the texture there)
+refilter :: proc() {
+    for &texture in state.textures { texture.filter = .Nearest if state.nearest else .Smooth }
+    if gpu_drawer.upload != nil && state.gpu_ready {
+        gpu_drawer.unload()
+        state.gpu_ready = gpu_drawer.upload(state.sample.vertices, state.sample.indices, state.sample.parts, state.textures)
+    }
+    state.view_dirty = true
+}
+
+// The software picture of the sample with nearest texels differs from the smooth one (the checker has blocks of 2 texels, so the edges are crisp)
+nearestShows :: proc() -> bool {
+    pictures: [2][]u8
+    for nearest, k in ([2]bool{false, true}) {
+        for &texture in state.textures { texture.filter = .Nearest if nearest else .Smooth }
+        target: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
+        rsoft.RenderParts(&target, state.camera, {smooth = true}, state.sample.vertices, state.sample.indices, state.sample.parts, state.projected, state.textures, state.tangents)
+        pictures[k] = target.pixels
+    }
+    difference: int
+    for i in 0 ..< len(pictures[0]) { difference += abs(int(pictures[0][i]) - int(pictures[1][i])) }
+    for &texture in state.textures { texture.filter = .Nearest if state.nearest else .Smooth }
+    free_all(context.temp_allocator)
+    return difference > 300_000
+}
+
 // What a new mesh in `state.sample` needs: its images decoded, the GPU copy, the camera on it
 adopt :: proc() {
     state.textures = make([]rtex.Texture, len(state.sample.images))
     for data, i in state.sample.images {
         texture, ok := rtex.TextureDecode(data, context.allocator)
         if ok { state.textures[i] = texture }
+        state.textures[i].filter = .Nearest if state.nearest else .Smooth
     }
     if gpu_drawer.upload != nil { state.gpu_ready = gpu_drawer.upload(state.sample.vertices, state.sample.indices, state.sample.parts, state.textures) }
     lo, hi := rmesh.MeshBounds(state.sample.vertices)
@@ -214,10 +241,10 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, "Renderers: software and GPU", {20, 16}, 24, kit.BLACK)
     kit.DrawText(ctx, fmt.tprintf("%s: %d vertices, %d triangles. Left button turns, right or middle button moves, wheel zooms.", string(state.name[:state.name_length]), len(state.sample.vertices), len(state.sample.indices) / 3), {SOFTWARE_X, 56}, 16, kit.DARK_GRAY)
     if kit.DropSupported(ctx.backend) {
-        kit.DrawText(ctx, "Drop a model file here:", {20, 548}, 14, kit.DARK_GRAY)
-        kit.DrawText(ctx, ".obj, .gltf or .glb", {20, 566}, 14, kit.DARK_GRAY)
+        kit.DrawText(ctx, "Drop a model file here:", {20, 590}, 14, kit.DARK_GRAY)
+        kit.DrawText(ctx, ".obj, .gltf or .glb", {20, 608}, 14, kit.DARK_GRAY)
     }
-    if state.notice_length > 0 { kit.DrawText(ctx, string(state.notice[:state.notice_length]), {20, 592}, 14, kit.RED) }
+    if state.notice_length > 0 { kit.DrawText(ctx, string(state.notice[:state.notice_length]), {20, 634}, 14, kit.RED) }
     for kind in rsamples.SampleKind {
         rect: kit.Rect = {20, 100 + f32(int(kind)) * 44, BUTTON_WIDTH, 36}
         selected: bool = !state.from_file && state.kind == kind
@@ -227,6 +254,10 @@ draw :: proc(ctx: ^kit.Context) {
     changed |= kit.Toggle(ctx, {20, 420, BUTTON_WIDTH, 32}, "Normal maps", &state.normal_maps)
     changed |= kit.Toggle(ctx, {20, 460, BUTTON_WIDTH, 32}, "Emissive, occlusion, metal", &state.material_maps)
     changed |= kit.Toggle(ctx, {20, 500, BUTTON_WIDTH, 32}, "Smooth normals", &state.smooth)
+    if kit.Toggle(ctx, {20, 540, BUTTON_WIDTH, 32}, "Nearest texels (retro)", &state.nearest) {
+        refilter()
+        changed = true
+    }
     if changed { state.view_dirty = true }
 
     kit.DrawText(ctx, "Software (CPU)", {SOFTWARE_X, VIEW_Y - 22}, 18, kit.BLACK)
@@ -411,6 +442,16 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees"),
     kit.Capture("renderers_metal"),
     kit.Wait(1),
+
+    // nearest texels: the textures of the Checker are read without blur, in both views
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Checker); state.nearest = true; refilter(); return true }, "the nearest texels switch is turned on"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return nearestShows() }, "the software picture has crisp texels"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees"),
+    kit.Capture("renderers_nearest"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.nearest = false; refilter(); return true }, "it is turned off again"),
+    kit.Wait(2),
 
     // the switches change the pictures
     kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Glowing); state.material_maps = false; state.view_dirty = true; return true }, "the emissive and occlusion switch is turned off"),
