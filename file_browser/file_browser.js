@@ -4,6 +4,7 @@
 //   imports = { ...imports, ...fileBrowserJsImports }
 //   setFileBrowserWasmMemory(exports.memory)          once the wasm memory exists
 //
+// A file dropped on the page is taken like a chosen one (`pick_poll` says ready, name and bytes as for the chooser): a program that wants drops polls `pick_poll` while it has no chooser open.
 // The program polls (`pick_poll`), nothing calls into it. A chooser can only be opened by a person's click: the program asks for it in the frame after the click, which the browsers allow
 // for a few seconds after the gesture.
 
@@ -19,6 +20,33 @@ const fileBrowserPick = {
 	bytes: null,
 	input: null,
 };
+
+// The file of the chooser or of a drop: read it, then the poll says ready
+function fileBrowserTake(file) {
+	file.arrayBuffer().then((buffer) => {
+		fileBrowserPick.name = file.name;
+		fileBrowserPick.bytes = new Uint8Array(buffer);
+		fileBrowserPick.status = 1;
+	}).catch((error) => {
+		console.error("file_browser: could not read the file", error);
+		fileBrowserPick.status = 3;
+	});
+}
+
+// A drop needs its dragover cancelled or the browser opens the file itself
+window.addEventListener("dragover", (event) => {
+	if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes("Files")) {
+		event.preventDefault();
+	}
+});
+window.addEventListener("drop", (event) => {
+	const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+	if (!file) {
+		return;
+	}
+	event.preventDefault();
+	fileBrowserTake(file);
+});
 
 function fileBrowserBytes(pointer, length) {
 	// the memory can grow between calls: take the buffer again every time
@@ -62,14 +90,7 @@ const fileBrowserJsImports = {
 					fileBrowserPick.status = 2;
 					return;
 				}
-				file.arrayBuffer().then((buffer) => {
-					fileBrowserPick.name = file.name;
-					fileBrowserPick.bytes = new Uint8Array(buffer);
-					fileBrowserPick.status = 1;
-				}).catch((error) => {
-					console.error("file_browser: could not read the file", error);
-					fileBrowserPick.status = 3;
-				});
+				fileBrowserTake(file);
 			});
 			// a short delay: a headless Firefox fires cancel at once and a driver answers the chooser a moment later (change), which must win; a person who cancels does not notice 250 ms
 			input.addEventListener("cancel", () => {
