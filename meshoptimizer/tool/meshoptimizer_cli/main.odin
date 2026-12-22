@@ -9,7 +9,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import mo "../.."
-import io "../../mesh_io"
+import io "../../../rendering/model_io"
 
 USAGE :: `meshoptimizer_cli <input.obj|.gltf|.glb> [-o <output.obj|.glb>] [options]
 

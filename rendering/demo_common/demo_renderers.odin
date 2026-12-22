@@ -3,11 +3,14 @@ package demo_common
 
 // The renderers of `rendering` side by side: a sample mesh (`rendering/samples`) drawn by the software renderer on the left and by the GPU renderer of the framework on the right (raylib or
 // Karl2D), seen from the same orbit camera (left button turns, right or middle button moves, wheel zooms). The script loads every sample, checks what its material does and that the two
-// pictures agree where both are meant to; the pictures of the two views are stored for each framework.
+// pictures agree where both are meant to; the pictures of the two views are stored for each framework. A .obj, .gltf or .glb file dropped on the window is drawn the same way.
 
 import "core:fmt"
+import "core:strings"
 import kit "../../demo_kit"
 import rcam "../camera"
+import rmesh "../mesh"
+import mio "../model_io"
 import rsamples "../samples"
 import rsoft "../software"
 import rtex "../texture"
@@ -28,6 +31,8 @@ VIEW_Y :: 100
 SOFTWARE_X :: 260
 GPU_X :: 770
 BUTTON_WIDTH :: 220
+MAX_VERTICES :: 300_000      // the biggest mesh that can be opened
+MAX_INDICES :: 1_500_000
 
 // What two pictures of the same mesh have in common
 Comparison :: struct {
@@ -38,6 +43,12 @@ Comparison :: struct {
 
 State :: struct {
     kind:      rsamples.SampleKind,
+    from_file: bool,                      // the mesh is a dropped file, not a sample
+    name:      [128]u8,
+    name_length: int,
+    notice:    [160]u8,
+    notice_length: int,
+    drop_path: [kit.DROP_PATH_MAX]u8,
     sample:    rsamples.Sample,
     textures:  []rtex.Texture,           // the images of the sample, decoded
     projected: []rsoft.Projected,
@@ -63,8 +74,8 @@ init :: proc(ctx: ^kit.Context) {
     pixel_bytes, depth_bytes := rsoft.TargetBytes(VIEW_WIDTH, VIEW_HEIGHT)
     for i in 0 ..< 2 { state.pixels[i] = make([]u8, pixel_bytes) }
     state.depth = make([]f32, depth_bytes / size_of(f32))
-    state.projected = make([]rsoft.Projected, rsamples.TORUS_MAJOR * rsamples.TORUS_MINOR)
-    state.tangents = make([][2]rcam.Vec3, rsamples.TORUS_MAJOR * rsamples.TORUS_MINOR)
+    state.projected = make([]rsoft.Projected, MAX_VERTICES)
+    state.tangents = make([][2]rcam.Vec3, MAX_VERTICES)
     state.normal_maps, state.material_maps, state.smooth = true, true, true
     loadSample(.Torus)
 }
@@ -89,22 +100,81 @@ unloadSample :: proc() {
     rsamples.SampleDestroy(&state.sample)
 }
 
-// Takes a sample as the mesh that is drawn: decodes its images, puts it on the GPU where there is one, and frames the camera on it
+// Takes a sample as the mesh that is drawn
 loadSample :: proc(kind: rsamples.SampleKind) {
     unloadSample()
     state.kind = kind
+    state.from_file = false
     state.sample = rsamples.SampleMake(kind, context.allocator)
+    state.name_length = copy(state.name[:], rsamples.SAMPLE_NAMES[kind])
+    state.notice_length = 0
+    adopt()
+}
+
+// Opens a model file (.obj, .gltf with its files beside it, .glb) as the mesh that is drawn; a message says why when it cannot
+loadFile :: proc(path: string) {
+    bytes, read_ok := readFile(path, context.allocator)
+    if !read_ok {
+        say("%s could not be read", baseName(path))
+        return
+    }
+    defer delete(bytes)
+    format: mio.Format = mio.FormatOf(path)
+    if format == .Unknown {
+        say("%s is not an .obj, .gltf or .glb file", baseName(path))
+        return
+    }
+    model, ok := mio.MeshLoadModel(bytes, format, context.allocator, directory = directoryOf(path))
+    if !ok || len(model.indices) < 3 {
+        say("%s has no triangles that can be read", baseName(path))
+        mio.ModelDestroy(&model, context.allocator)
+        return
+    }
+    if len(model.vertices) > MAX_VERTICES || len(model.indices) > MAX_INDICES {
+        say("%s is too big: %d vertices and %d triangles (the limits are %d and %d)", baseName(path), len(model.vertices), len(model.indices) / 3, MAX_VERTICES, MAX_INDICES / 3)
+        mio.ModelDestroy(&model, context.allocator)
+        return
+    }
+    unloadSample()
+    // the image bytes stay with the sample (PNG or JPEG files, decoded for drawing); the names of their types are not needed
+    sample: rsamples.Sample = {vertices = model.vertices, indices = model.indices, parts = model.parts, allocator = context.allocator}
+    sample.images = make([][]u8, len(model.images), context.allocator)
+    for image, i in model.images {
+        sample.images[i] = image.data
+        delete(image.mime_type, context.allocator)
+    }
+    delete(model.images, context.allocator)
+    state.sample = sample
+    state.from_file = true
+    state.name_length = copy(state.name[:], baseName(path))
+    state.notice_length = 0
+    adopt()
+    free_all(context.temp_allocator)
+}
+
+// The last part of a path and the folder before it (core:path/filepath needs core:os, which a page does not have)
+baseName :: proc(path: string) -> string {
+    return path[strings.last_index_any(path, "/\\") + 1:]
+}
+
+directoryOf :: proc(path: string) -> string {
+    at: int = strings.last_index_any(path, "/\\")
+    return path[:at] if at >= 0 else ""
+}
+
+say :: proc(format: string, args: ..any) {
+    state.notice_length = len(fmt.bprintf(state.notice[:], format, ..args))
+}
+
+// What a new mesh in `state.sample` needs: its images decoded, the GPU copy, the camera on it
+adopt :: proc() {
     state.textures = make([]rtex.Texture, len(state.sample.images))
     for data, i in state.sample.images {
         texture, ok := rtex.TextureDecode(data, context.allocator)
         if ok { state.textures[i] = texture }
     }
     if gpu_drawer.upload != nil { state.gpu_ready = gpu_drawer.upload(state.sample.vertices, state.sample.indices, state.sample.parts, state.textures) }
-    lo, hi: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
-    for v in state.sample.vertices {
-        lo = {min(lo.x, v.position.x), min(lo.y, v.position.y), min(lo.z, v.position.z)}
-        hi = {max(hi.x, v.position.x), max(hi.y, v.position.y), max(hi.z, v.position.z)}
-    }
+    lo, hi := rmesh.MeshBounds(state.sample.vertices)
     state.camera = rcam.CAMERA_DEFAULT
     rcam.CameraFrame(&state.camera, lo, hi)
     state.view_dirty = true
@@ -112,6 +182,11 @@ loadSample :: proc(kind: rsamples.SampleKind) {
 }
 
 update :: proc(ctx: ^kit.Context) {
+    for {
+        path: string = kit.DropTake(ctx, state.drop_path[:])
+        if len(path) == 0 { break }
+        loadFile(path)
+    }
     input: ^kit.Input = &ctx.input
     mouse: kit.Vec2 = input.mouse_position
     over: bool
@@ -137,11 +212,16 @@ update :: proc(ctx: ^kit.Context) {
 draw :: proc(ctx: ^kit.Context) {
     refresh(ctx)
     kit.DrawText(ctx, "Renderers: software and GPU", {20, 16}, 24, kit.BLACK)
-    kit.DrawText(ctx, "Left button turns, right or middle button moves, wheel zooms.", {SOFTWARE_X, 56}, 16, kit.DARK_GRAY)
+    kit.DrawText(ctx, fmt.tprintf("%s: %d vertices, %d triangles. Left button turns, right or middle button moves, wheel zooms.", string(state.name[:state.name_length]), len(state.sample.vertices), len(state.sample.indices) / 3), {SOFTWARE_X, 56}, 16, kit.DARK_GRAY)
+    if kit.DropSupported(ctx.backend) {
+        kit.DrawText(ctx, "Drop a model file here:", {20, 520}, 14, kit.DARK_GRAY)
+        kit.DrawText(ctx, ".obj, .gltf or .glb", {20, 538}, 14, kit.DARK_GRAY)
+    }
+    if state.notice_length > 0 { kit.DrawText(ctx, string(state.notice[:state.notice_length]), {20, 570}, 14, kit.RED) }
     for kind in rsamples.SampleKind {
         rect: kit.Rect = {20, 100 + f32(int(kind)) * 44, BUTTON_WIDTH, 36}
-        selected: bool = state.kind == kind
-        if kit.Toggle(ctx, rect, rsamples.SAMPLE_NAMES[kind], &selected) && state.kind != kind { loadSample(kind) }
+        selected: bool = !state.from_file && state.kind == kind
+        if kit.Toggle(ctx, rect, rsamples.SAMPLE_NAMES[kind], &selected) && (state.from_file || state.kind != kind) { loadSample(kind) }
     }
     changed: bool
     changed |= kit.Toggle(ctx, {20, 390, BUTTON_WIDTH, 32}, "Normal maps", &state.normal_maps)
@@ -241,6 +321,9 @@ glowShows :: proc() -> bool {
     return green[1] > green[0] + 100_000
 }
 
+ADVENTURER :: #directory + "../../assets/gltf/Adventurer.glb"
+loads_before: int
+
 script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.kind == .Torus && len(state.sample.vertices) == rsamples.TORUS_MAJOR * rsamples.TORUS_MINOR }, "the torus is drawn when the demo starts"),
@@ -290,6 +373,24 @@ script: []kit.Step = {
     }, "a blending GPU renderer shows the glass, one that does not draws it opaque"),
     kit.Capture("renderers_glassy"),
     kit.Wait(1),
+
+    // a model file dropped on the window: the Adventurer has several materials and a palette texture
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        loads_before = state.loads
+        return kit.DropPush(ctx.backend, ADVENTURER)
+    }, "a model file is dropped"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ODIN_OS == .JS || (state.loads == loads_before + 1 && state.from_file && len(state.sample.vertices) > 10_000 && len(state.sample.parts) > 1) }, "it is loaded with its materials (a page has no files to read)"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.drawn[0] > 5_000 }, "the software view draws it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture"),
+    kit.Capture("renderers_model"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        loads_before = state.loads
+        return kit.DropPush(ctx.backend, ADVENTURER + ".missing")
+    }, "a file that is not there is dropped"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before && state.notice_length > 0 }, "it is refused with a message and the model stays"),
 
     // the switches change the pictures
     kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Glowing); state.material_maps = false; state.view_dirty = true; return true }, "the emissive and occlusion switch is turned off"),

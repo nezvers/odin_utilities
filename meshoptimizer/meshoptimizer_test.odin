@@ -2,6 +2,8 @@
 package meshopt
 
 import "core:testing"
+import mio "../rendering/model_io"
+import rsamples "../rendering/samples"
 
 // A grid of (n+1)^2 vertices, 2 n^2 triangles in the z = 0 plane, every vertex repeated per triangle corner when `unindexed`
 @(private = "file")
@@ -226,4 +228,55 @@ OptimizePartsTest :: proc(t: ^testing.T) {
     for i in out_parts[1].index_offset ..< result.index_count { testing.expect(t, out_indices[i] >= first_vertices, "the second part has its own vertices") }
     parts[1].index_count += 3
     testing.expect(t, !MeshOptimizeParts(vertices, indices[:], parts[:], settings, out_vertices, out_indices, out_parts[:], &result), "a part that leaves the buffer is refused")
+}
+
+// The materials of a model go through the chain: optimize the parts of a model file, save them with their materials and read the file again
+@(test)
+PartsSurviveTheChainTest :: proc(t: ^testing.T) {
+    vertices, indices, parts, ok := mio.MeshLoadFileParts(#directory + "../assets/gltf/Adventurer.glb", context.allocator)
+    defer { delete(vertices); delete(indices); delete(parts) }
+    testing.expect(t, ok)
+    out_vertices := make([]Vertex, len(indices))
+    out_indices := make([]u32, len(indices))
+    out_parts := make([]Part, len(parts))
+    defer { delete(out_vertices); delete(out_indices); delete(out_parts) }
+    result: Result
+    settings: Settings = SETTINGS_DEFAULT
+    settings.simplify_ratio = 0.5
+    testing.expect(t, MeshOptimizeParts(vertices, indices, parts, settings, out_vertices, out_indices, out_parts, &result))
+    testing.expect(t, result.index_count < len(indices))
+    glb := mio.MeshSaveGlbParts(out_vertices[:result.vertex_count], out_indices[:result.index_count], out_parts, context.allocator)
+    defer delete(glb)
+    again, again_indices, again_parts, again_ok := mio.MeshLoadParts(glb, .Glb, context.allocator)
+    defer { delete(again); delete(again_indices); delete(again_parts) }
+    testing.expect(t, again_ok)
+    testing.expect_value(t, len(again_indices), result.index_count)
+    testing.expect_value(t, len(again_parts), len(out_parts))
+    for part, i in again_parts {
+        if i >= len(out_parts) { break }
+        testing.expect_value(t, part.index_count, out_parts[i].index_count)
+        for k in 0 ..< 3 { testing.expect(t, abs(part.color[k] - out_parts[i].color[k]) < 1e-4) }
+    }
+}
+
+// A model with a texture through the chain: the image bytes come back the same and the part still points to it
+@(test)
+ImagesSurviveTheChainTest :: proc(t: ^testing.T) {
+    sample: rsamples.Sample = rsamples.SampleMake(.Checker, context.allocator)
+    defer rsamples.SampleDestroy(&sample)
+    images: [1]mio.Image = {{mime_type = "image/png", data = sample.images[0]}}
+    out_vertices := make([]Vertex, len(sample.indices))
+    out_indices := make([]u32, len(sample.indices))
+    out_parts := make([]Part, len(sample.parts))
+    defer { delete(out_vertices); delete(out_indices); delete(out_parts) }
+    result: Result
+    testing.expect(t, MeshOptimizeParts(sample.vertices, sample.indices, sample.parts, SETTINGS_DEFAULT, out_vertices, out_indices, out_parts, &result))
+    glb := mio.MeshSaveGlbModel(out_vertices[:result.vertex_count], out_indices[:result.index_count], out_parts, images[:], context.allocator)
+    defer delete(glb)
+    again, again_ok := mio.MeshLoadModel(glb, .Glb, context.allocator)
+    defer mio.ModelDestroy(&again, context.allocator)
+    testing.expect(t, again_ok)
+    testing.expect_value(t, len(again.images), 1)
+    if len(again.images) == 1 { testing.expect(t, string(again.images[0].data) == string(sample.images[0]), "the texture is the same file") }
+    testing.expect_value(t, again.parts[0].image, 1)
 }

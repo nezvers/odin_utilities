@@ -1,4 +1,4 @@
-package meshopt_io
+package render_model_io
 
 // Reading and writing the triangle meshes the viewer and the command line tool work on: Wavefront OBJ, glTF 2 (.gltf with embedded buffers, .glb), and writing OBJ and GLB.
 // Works on bytes, so it builds for the web too (the files of the OS are in `mesh_io_file.odin`). Results are allocated with the allocator given.
@@ -8,7 +8,7 @@ import "core:math/linalg"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import mo ".."
+import rmesh "../mesh"
 import models3d "../../gltf_models"
 
 Format :: enum {
@@ -26,9 +26,9 @@ Image :: struct {
 
 // Everything a model file gives: the mesh, its materials as parts and the images the parts point to
 Model :: struct {
-    vertices: []mo.Vertex,
+    vertices: []rmesh.Vertex,
     indices:  []u32,
-    parts:    []mo.Part,
+    parts:    []rmesh.Part,
     images:   []Image,
 }
 
@@ -83,16 +83,16 @@ FormatOf :: proc(name: string) -> Format {
 
 // Load a mesh from the bytes of a file of `format`. All meshes and primitives of a glTF file are merged with the transforms of their nodes (skins and animation are ignored).
 // Normals a file lacks are computed from the faces. `scratch` holds the parser data and is freed again.
-MeshLoad :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator, scratch: runtime.Allocator = context.temp_allocator) -> (vertices: []mo.Vertex, indices: []u32, ok: bool) {
-    parts: []mo.Part
+MeshLoad :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator, scratch: runtime.Allocator = context.temp_allocator) -> (vertices: []rmesh.Vertex, indices: []u32, ok: bool) {
+    parts: []rmesh.Part
     vertices, indices, parts, ok = MeshLoadParts(bytes, format, allocator, scratch)
     delete(parts, allocator)
     return
 }
 
 // MeshLoad that also says which ranges of the indices belong to which material: one part per glTF primitive, with the base color factor of its material (white without
-// one). An OBJ file has no parts (nil: one material for everything). The parts go through `mo.MeshOptimizeParts` and `MeshSaveGlbParts`.
-MeshLoadParts :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator, scratch: runtime.Allocator = context.temp_allocator) -> (vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, ok: bool) {
+// one). An OBJ file has no parts (nil: one material for everything). The parts can go through a mesh tool (`meshopt.MeshOptimizeParts`) and `MeshSaveGlbParts`.
+MeshLoadParts :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator, scratch: runtime.Allocator = context.temp_allocator) -> (vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, ok: bool) {
     model: Model
     model, ok = MeshLoadModel(bytes, format, allocator, scratch)
     // the parts refer to images that are left out here: no texture
@@ -130,9 +130,9 @@ gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator, directory: string) -
         }
     }
     if vertex_total == 0 || index_total == 0 { return }
-    out_vertices, _ := make([]mo.Vertex, vertex_total, allocator)
+    out_vertices, _ := make([]rmesh.Vertex, vertex_total, allocator)
     out_indices, _ := make([]u32, index_total, allocator)
-    out_parts, _ := make([]mo.Part, primitive_total, allocator)
+    out_parts, _ := make([]rmesh.Part, primitive_total, allocator)
     // the images of the materials, once each: the slot of a model image in the result, 0 for not taken yet
     slots, _ := make([]int, len(model.images), context.temp_allocator)
     images: [dynamic]Image = make([dynamic]Image, 0, 4, allocator)
@@ -158,7 +158,7 @@ gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator, directory: string) -
             for index, i in primitive.indices { out_indices[index_at + i] = index + u32(vertex_at) }
             color: [4]f32 = {1, 1, 1, 1}
             slot: int
-            maps: [mo.PartMap]int
+            maps: [rmesh.PartMap]int
             if primitive.material != models3d.NONE {
                 material: models3d.Material = model.materials[primitive.material]
                 color = material.base_color
@@ -188,17 +188,17 @@ gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator, directory: string) -
             index_at += len(primitive.indices)
         }
     }
-    if !has_normals { mo.MeshComputeNormals(out_vertices, out_indices) }
+    if !has_normals { rmesh.MeshComputeNormals(out_vertices, out_indices) }
     return {vertices = out_vertices, indices = out_indices, parts = out_parts, images = images[:]}, true
 }
 
 // OBJ: v, vt, vn and f lines (polygons are cut into fans, negative indices count from the end). Every distinct v/vt/vn triple becomes one vertex.
 @(private)
-objLoad :: proc(bytes: []u8, allocator: runtime.Allocator, scratch: runtime.Allocator) -> (vertices: []mo.Vertex, indices: []u32, ok: bool) {
+objLoad :: proc(bytes: []u8, allocator: runtime.Allocator, scratch: runtime.Allocator) -> (vertices: []rmesh.Vertex, indices: []u32, ok: bool) {
     positions: [dynamic][3]f32 = make([dynamic][3]f32, 0, 1024, scratch)
     uvs: [dynamic][2]f32 = make([dynamic][2]f32, 0, 1024, scratch)
     normals: [dynamic][3]f32 = make([dynamic][3]f32, 0, 1024, scratch)
-    out_vertices: [dynamic]mo.Vertex = make([dynamic]mo.Vertex, 0, 1024, scratch)
+    out_vertices: [dynamic]rmesh.Vertex = make([dynamic]rmesh.Vertex, 0, 1024, scratch)
     out_indices: [dynamic]u32 = make([dynamic]u32, 0, 4096, scratch)
     lookup: map[[3]int]u32 = make(map[[3]int]u32, 1024, scratch)
     has_normals: bool
@@ -229,7 +229,7 @@ objLoad :: proc(bytes: []u8, allocator: runtime.Allocator, scratch: runtime.Allo
                 if key[0] < 0 { return }
                 index, found := lookup[key]
                 if !found {
-                    vertex: mo.Vertex = {position = positions[key[0]]}
+                    vertex: rmesh.Vertex = {position = positions[key[0]]}
                     if key[1] >= 0 { vertex.uv = uvs[key[1]] }
                     if key[2] >= 0 { vertex.normal = normals[key[2]]; has_normals = true }
                     index = u32(len(out_vertices))
@@ -242,11 +242,11 @@ objLoad :: proc(bytes: []u8, allocator: runtime.Allocator, scratch: runtime.Allo
         }
     }
     if len(out_vertices) == 0 || len(out_indices) == 0 { return }
-    vertices, _ = make([]mo.Vertex, len(out_vertices), allocator)
+    vertices, _ = make([]rmesh.Vertex, len(out_vertices), allocator)
     indices, _ = make([]u32, len(out_indices), allocator)
     copy(vertices, out_vertices[:])
     copy(indices, out_indices[:])
-    if !has_normals { mo.MeshComputeNormals(vertices, indices) }
+    if !has_normals { rmesh.MeshComputeNormals(vertices, indices) }
     return vertices, indices, true
 }
 
@@ -258,7 +258,7 @@ floatText :: proc(buffer: []u8, value: f32) -> string {
 }
 
 // OBJ text of a mesh
-MeshSaveObj :: proc(vertices: []mo.Vertex, indices: []u32, allocator: runtime.Allocator) -> []u8 {
+MeshSaveObj :: proc(vertices: []rmesh.Vertex, indices: []u32, allocator: runtime.Allocator) -> []u8 {
     builder: strings.Builder
     strings.builder_init(&builder, allocator)
     buffer: [64]u8
@@ -299,19 +299,19 @@ MeshSaveObj :: proc(vertices: []mo.Vertex, indices: []u32, allocator: runtime.Al
 }
 
 // A binary glTF (.glb) with one mesh: positions, normals, uvs and the indices
-MeshSaveGlb :: proc(vertices: []mo.Vertex, indices: []u32, allocator: runtime.Allocator) -> []u8 {
+MeshSaveGlb :: proc(vertices: []rmesh.Vertex, indices: []u32, allocator: runtime.Allocator) -> []u8 {
     return MeshSaveGlbParts(vertices, indices, nil, allocator)
 }
 
 // MeshSaveGlb with materials: one primitive and one material (base color factor) for every part. `parts` empty: one primitive without a material.
-MeshSaveGlbParts :: proc(vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, allocator: runtime.Allocator) -> []u8 {
+MeshSaveGlbParts :: proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, allocator: runtime.Allocator) -> []u8 {
     return MeshSaveGlbModel(vertices, indices, parts, nil, allocator)
 }
 
 // MeshSaveGlbParts with the images that the parts point to (`Part.image`): they are copied into the file as they are and become the base color textures of the materials.
-MeshSaveGlbModel :: proc(vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, images: []Image, allocator: runtime.Allocator) -> []u8 {
-    lo, hi := mo.MeshBounds(vertices)
-    vertex_bytes: int = len(vertices) * size_of(mo.Vertex)
+MeshSaveGlbModel :: proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []Image, allocator: runtime.Allocator) -> []u8 {
+    lo, hi := rmesh.MeshBounds(vertices)
+    vertex_bytes: int = len(vertices) * size_of(rmesh.Vertex)
     index_bytes: int = len(indices) * 4
     // the images follow the mesh, each starting on a multiple of 4 bytes
     mesh_bytes: int = vertex_bytes + index_bytes
@@ -382,7 +382,7 @@ MeshSaveGlbModel :: proc(vertices: []mo.Vertex, indices: []u32, parts: []mo.Part
         }
     }
     w(&json, `"buffers":[{"byteLength":`); w(&json, num(scratch[:], mesh_bytes + image_bytes)); w(&json, `}],`)
-    w(&json, `"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":`); w(&json, num(scratch[:], vertex_bytes)); w(&json, `,"byteStride":`); w(&json, num(scratch[:], size_of(mo.Vertex))); w(&json, `,"target":34962},`)
+    w(&json, `"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":`); w(&json, num(scratch[:], vertex_bytes)); w(&json, `,"byteStride":`); w(&json, num(scratch[:], size_of(rmesh.Vertex))); w(&json, `,"target":34962},`)
     w(&json, `{"buffer":0,"byteOffset":`); w(&json, num(scratch[:], vertex_bytes)); w(&json, `,"byteLength":`); w(&json, num(scratch[:], index_bytes)); w(&json, `,"target":34963}`)
     image_at: int = mesh_bytes
     for image in images {
