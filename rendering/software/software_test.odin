@@ -176,3 +176,34 @@ NearClipTest :: proc(t: ^testing.T) {
     // the depth in front of the lens is real (not the near cut value everywhere)
     testing.expect(t, depth[60 * 64 + 32] < max(f32))
 }
+
+@(test)
+NearClipFramesTest :: proc(t: ^testing.T) {
+    // a floor with a normal map that is much bigger than the view, so its triangles are cut at the near plane: the cut corners get interpolated frames. A map that tilts the
+    // normal lights the floor differently than a flat map does, which a zero frame at a cut corner would not (a big triangle averages a map with two halves away)
+    vertices: [4]rmesh.Vertex = {
+        {position = {-100, 0, -100}, normal = {0, 1, 0}, uv = {0, 0}}, {position = {-100, 0, 100}, normal = {0, 1, 0}, uv = {0, 1}},
+        {position = {100, 0, 100}, normal = {0, 1, 0}, uv = {1, 1}}, {position = {100, 0, -100}, normal = {0, 1, 0}, uv = {1, 0}},
+    }
+    indices: [6]u32 = {0, 1, 2, 0, 2, 3}
+    texels: [8 * 4]u8
+    for i in 0 ..< 8 {
+        texels[i * 4], texels[i * 4 + 1], texels[i * 4 + 2], texels[i * 4 + 3] = 217, 128, 218, 255
+    }
+    textures: [1]rtex.Texture = {{width = 8, height = 1, pixels = texels[:]}}
+    parts: [1]rmesh.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}}}
+    parts[0].maps[.Normal] = 1
+    pixels: [64 * 64 * 4]u8
+    depth: [64 * 64]f32
+    target: Target = {width = 64, height = 64, pixels = pixels[:], depth = depth[:]}
+    camera: rcam.Camera = {yaw = 0, pitch = 0.4, distance = 1, fov = 1.0}
+    scratch: [4]Projected
+    tangents: [4][2]Vec3
+    RenderParts(&target, camera, {smooth = true, normal_map = true}, vertices[:], indices[:], parts[:], scratch[:], textures[:], tangents[:])
+    at: int = (60 * 64 + 32) * 4
+    testing.expect(t, pixels[at] != BACKGROUND.r, "the floor is drawn")
+    tilted: u8 = pixels[at]
+    for i in 0 ..< 8 { texels[i * 4] = 128 }
+    RenderParts(&target, camera, {smooth = true, normal_map = true}, vertices[:], indices[:], parts[:], scratch[:], textures[:], tangents[:])
+    testing.expect(t, abs(int(tilted) - int(pixels[at])) > 20, "the tilted map lights the floor differently than the flat one")
+}
