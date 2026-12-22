@@ -16,7 +16,7 @@ package terrain_lod
 // `Edge` strips of 2 quads, one per axis, slide to the side that the smaller ring leaves uncovered (`test` of `snap()` in the original). Ring l's tiles then touch the strips, the strips touch
 // ring l + 1's tiles, and every point of the plane near the camera is under exactly one piece (a test counts that for many camera positions).
 //
-// Limits: the layout only (no mesh data except `GridIndices`, no height reading, no vertex morph shader); the camera is the clipmap's centre in x and z, and a layout is made again only
+// Limits: the layout only (the mesh data and the vertex shift are in terrain_lod_clipmap_mesh.odin; no height reading); the camera is the clipmap's centre in x and z, and a layout is made again only
 // when `ClipmapLayoutNeeded` says the camera crossed a vertex step.
 
 import "core:math"
