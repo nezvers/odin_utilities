@@ -151,6 +151,7 @@ init :: proc(ctx: ^kit.Context) {
         fb.MemoryFsAdd(&state.fs, "/demo/models/torus.obj", mio.MeshSaveObj(torus_vertices, torus_indices, context.temp_allocator))
         fb.MemoryFsAdd(&state.fs, "/demo/models/notes.txt", []u8{'h', 'i'})
         fb.MemoryFsAdd(&state.fs, "/demo/models/checker.glb", texturedTorus(context.temp_allocator))
+        fb.MemoryFsAdd(&state.fs, "/demo/models/bumpy.glb", bumpyTorus(context.temp_allocator))
         fb.MemoryFsDirectory(&state.fs, "/demo/saved")
         state.io = fb.IoMemory(&state.fs)
     } else {
@@ -204,6 +205,34 @@ texturedTorus :: proc(allocator: runtime.Allocator) -> []u8 {
     for &v in vertices { v.uv *= {12, 6} }
     parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}, image = 1}}
     images: [1]mio.Image = {{mime_type = "image/png", data = png_bytes[:]}}
+    return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
+}
+
+// The textured torus with a normal map of stripes that tilt the normal to the two sides (the GPU and the software picture have to agree on it)
+bumpyTorus :: proc(allocator: runtime.Allocator) -> []u8 {
+    colors: [16 * 16][4]u8
+    bumps: [16 * 16][4]u8
+    for y in 0 ..< 16 {
+        for x in 0 ..< 16 {
+            even: bool = (x / 2 + y / 2) % 2 == 0
+            colors[y * 16 + x] = {230, 140, 40, 255} if even else {40, 90, 200, 255}
+            bumps[y * 16 + x] = {217, 128, 180, 255} if (x / 2) % 2 == 0 else {38, 128, 180, 255}
+        }
+    }
+    color_png: [dynamic]u8
+    bump_png: [dynamic]u8
+    defer delete(color_png)
+    defer delete(bump_png)
+    color_image, color_ok := image.pixels_to_image(colors[:], 16, 16)
+    bump_image, bump_ok := image.pixels_to_image(bumps[:], 16, 16)
+    assert(color_ok && bump_ok)
+    assert(png.save_to_buffer(&color_png, &color_image) == nil)
+    assert(png.save_to_buffer(&bump_png, &bump_image) == nil)
+    vertices, indices := torus(allocator)
+    for &v in vertices { v.uv *= {12, 6} }
+    parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}, image = 1}}
+    parts[0].maps[.Normal] = 2
+    images: [2]mio.Image = {{mime_type = "image/png", data = color_png[:]}, {mime_type = "image/png", data = bump_png[:]}}
     return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
 }
 
@@ -468,7 +497,10 @@ controls :: proc(c: ^ui.Context, ctx: ^kit.Context, busy: bool) {
             if ui.UiSwitch(c, "GPU renderer##gpu", &state.use_gpu) { state.view_dirty = {true, true} }
         }
         if state.use_gpu && gpu_drawer.upload != nil {
-            ui.UiLabelDim(c, "The GPU renderer shows lit surfaces with their colors and textures; triangle colors, normals, edges and normal maps are the software renderer's.", .WORDS)
+            if gpu_drawer.normal_maps {
+                if ui.UiSwitch(c, "Normal maps##normalmaps", &state.style_view.normal_map) { state.view_dirty = {true, true} }
+            }
+            ui.UiLabelDim(c, "The GPU renderer shows lit surfaces with their colors and textures; triangle colors, normals and edges are the software renderer's." if gpu_drawer.normal_maps else "The GPU renderer shows lit surfaces with their colors and textures; triangle colors, normals, edges and normal maps are the software renderer's.", .WORDS)
         } else {
             if ui.UiSegmented(c, "color", COLOR_MODES[:], &state.color_mode) {
                 state.style_view.color_mode = rsoft.ColorMode(state.color_mode)
@@ -535,7 +567,7 @@ refreshViews :: proc(ctx: ^kit.Context) {
             }
         }
         if state.use_gpu && state.gpu_ready[i] {
-            gpu_drawer.pixels(i, state.camera, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4])
+            gpu_drawer.pixels(i, state.camera, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4], state.style_view.normal_map)
         } else {
             rsoft.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected, state.image_textures, state.tangents)
         }
@@ -673,6 +705,17 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || (state.gpu_ready[0] && state.gpu_ready[1]) }, "both meshes are on the GPU"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuMatchesSoftware() }, "the GPU picture covers the same pixels as the software picture and is close in color"),
     kit.Capture("meshoptimizer_viewer_gpu"),
+    kit.Wait(1),
+
+    // a model with a normal map, on the GPU where it can bend the normals, and as the software renderer draws it
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        loads_before = state.loads
+        return kit.DropPush(ctx.backend, "/demo/models/bumpy.glb")
+    }, "a model with a normal map is dropped"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before + 1 && len(state.images) == 2 && state.out_parts[0].maps[.Normal] == 2 }, "it is loaded with both images"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuMatchesSoftware() }, "the GPU picture agrees with the software picture with the normal map too"),
+    kit.Capture("meshoptimizer_viewer_bumpy"),
 }
 
 // The picture of the optimized view from the GPU against the software renderer for the same mesh and camera: the same silhouette, and about the same colors where both draw
@@ -680,8 +723,8 @@ gpuMatchesSoftware :: proc() -> bool {
     width: int = state.targets[1].width
     pixel_bytes, depth_bytes := rsoft.TargetBytes(width, VIEW_HEIGHT)
     target: rsoft.Target = {width = width, height = VIEW_HEIGHT, pixels = make([]u8, pixel_bytes, context.temp_allocator), depth = make([]f32, depth_bytes / size_of(f32), context.temp_allocator)}
-    style: rsoft.Style = {smooth = true}
-    rsoft.RenderParts(&target, state.camera, style, state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], state.out_parts[:state.out_part_count], state.projected, state.image_textures)
+    style: rsoft.Style = {smooth = true, normal_map = state.style_view.normal_map && gpu_drawer.normal_maps}
+    rsoft.RenderParts(&target, state.camera, style, state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], state.out_parts[:state.out_part_count], state.projected, state.image_textures, state.tangents)
     gpu: []u8 = state.target_pixels[1]
     both, only_one, difference: int
     for i in 0 ..< width * VIEW_HEIGHT {

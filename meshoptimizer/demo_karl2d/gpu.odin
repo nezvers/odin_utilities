@@ -32,6 +32,6 @@ gpuUnload :: proc(slot: int) {
     rk.ModelUnload(&models[slot])
 }
 
-gpuPixels :: proc(slot: int, camera: rcam.Camera, width, height: int, pixels: []u8) {
+gpuPixels :: proc(slot: int, camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps: bool) {
     rk.ModelPixels(&renderer, models[slot], camera, width, height, rsoft.BACKGROUND, pixels)
 }

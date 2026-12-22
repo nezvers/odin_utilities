@@ -40,3 +40,27 @@ PartAlpha :: enum {
     Mask,
     Blend,
 }
+
+// The tangent and bitangent of a triangle from its uvs, not normalized (their length is the weight when frames are added up). glTF has u to the right and v down and the
+// normal map has green up, so the bitangent points against v. False for a triangle whose uvs have no area.
+TriangleFrame :: proc "contextless" (va, vb, vc: Vertex) -> (tangent: [3]f32, bitangent: [3]f32, ok: bool) {
+    e1, e2: [3]f32 = vb.position - va.position, vc.position - va.position
+    d1, d2: [2]f32 = vb.uv - va.uv, vc.uv - va.uv
+    det: f32 = d1.x * d2.y - d2.x * d1.y
+    if abs(det) < 1e-12 { return }
+    r: f32 = 1 / det
+    tangent = (e1 * d2.y - e2 * d1.y) * r
+    bitangent = (e2 * d1.x - e1 * d2.x) * r * -1
+    return tangent, bitangent, tangent.x * tangent.x + tangent.y * tangent.y + tangent.z * tangent.z > 1e-20
+}
+
+// The frames of the vertices (tangent, bitangent) added up from the triangles around them, so the lighting of a normal map is smooth across triangles.
+// `frames` has an entry per vertex and is cleared first.
+VertexFrames :: proc "contextless" (vertices: []Vertex, indices: []u32, frames: [][2][3]f32) {
+    for i in 0 ..< len(vertices) { frames[i] = {} }
+    for t := 0; t + 2 < len(indices); t += 3 {
+        tangent, bitangent, valid := TriangleFrame(vertices[indices[t]], vertices[indices[t + 1]], vertices[indices[t + 2]])
+        if !valid { continue }
+        for k in 0 ..< 3 { frames[indices[t + k]][0] += tangent; frames[indices[t + k]][1] += bitangent }
+    }
+}

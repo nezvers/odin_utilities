@@ -6,7 +6,8 @@ package render_raylib
 //
 // Raylib meshes take 16 bit indices, so a part is uploaded as chunks of triangles without an index buffer (a chunk is at most 65535 vertices). The GPU holds three
 // vertices per triangle: fine for looking at a model, not for a game level.
-// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no normal, metallic, emissive or occlusion maps, no transparency (alpha mode is ignored),
+// The normal map of a part bends the normal in the shader with the tangent frames of the vertices (`rmesh.VertexFrames`), as `render_software` does.
+// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no metallic, emissive or occlusion maps, no transparency (alpha mode is ignored),
 // triangles outside of every part are not drawn.
 
 import "base:runtime"
@@ -25,6 +26,8 @@ Chunk :: struct {
     mesh:    rl.Mesh,
     color:   rl.Color,            // the factor of a textured part (linear, as the file has it), else the part color as it shows
     texture: int,                 // the index in Model.textures or NO_TEXTURE
+    normal_map: int,              // the index in Model.textures or NO_TEXTURE
+    normal_scale: f32,
 }
 
 // A mesh on the GPU, made by `ModelUpload`
@@ -40,6 +43,8 @@ Renderer :: struct {
     material:  rl.Material,
     light_loc: i32,
     view_loc:  i32,
+    use_normal_loc:   i32,
+    normal_scale_loc: i32,
     target:    rl.RenderTexture2D,
 }
 
@@ -48,12 +53,15 @@ when ODIN_OS == .JS {
 attribute vec3 vertexPosition;
 attribute vec2 vertexTexCoord;
 attribute vec3 vertexNormal;
+attribute vec4 vertexTangent;
 uniform mat4 mvp;
 varying vec2 uv;
 varying vec3 normal;
+varying vec4 tangent;
 void main() {
     uv = vertexTexCoord;
     normal = vertexNormal;
+    tangent = vertexTangent;
     gl_Position = mvp * vec4(vertexPosition, 1.0);
 }
 `
@@ -61,13 +69,26 @@ void main() {
 precision mediump float;
 varying vec2 uv;
 varying vec3 normal;
+varying vec4 tangent;
 uniform sampler2D texture0;
+uniform sampler2D normalMap;
 uniform vec4 colDiffuse;
 uniform vec3 lightDirection;
 uniform vec3 viewDirection;
+uniform float useNormalMap;
+uniform float normalScale;
 void main() {
     vec3 n = normalize(normal);
+    vec3 b0 = cross(n, tangent.xyz) * tangent.w;
     if (dot(n, viewDirection) > 0.0) { n = -n; }
+    if (useNormalMap > 0.5 && dot(tangent.xyz, tangent.xyz) > 1e-20) {
+        vec3 t = normalize(tangent.xyz - n * dot(n, tangent.xyz));
+        vec3 b = cross(n, t);
+        if (dot(b, b0) < 0.0) { b = -b; }
+        vec3 local = texture2D(normalMap, uv).rgb * 2.0 - 1.0;
+        vec3 bent = t * (local.x * normalScale) + b * (local.y * normalScale) + n * local.z;
+        if (dot(bent, bent) > 1e-12) { n = normalize(bent); }
+    }
     float shade = 0.22 + 0.78 * max(dot(n, lightDirection), 0.0);
     vec4 base = texture2D(texture0, uv) * colDiffuse;
     gl_FragColor = vec4(base.rgb * shade, 1.0);
@@ -78,26 +99,42 @@ void main() {
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in vec3 vertexNormal;
+in vec4 vertexTangent;
 uniform mat4 mvp;
 out vec2 uv;
 out vec3 normal;
+out vec4 tangent;
 void main() {
     uv = vertexTexCoord;
     normal = vertexNormal;
+    tangent = vertexTangent;
     gl_Position = mvp * vec4(vertexPosition, 1.0);
 }
 `
     FRAGMENT_SOURCE :: `#version 330
 in vec2 uv;
 in vec3 normal;
+in vec4 tangent;
 uniform sampler2D texture0;
+uniform sampler2D normalMap;
 uniform vec4 colDiffuse;
 uniform vec3 lightDirection;
 uniform vec3 viewDirection;
+uniform float useNormalMap;
+uniform float normalScale;
 out vec4 finalColor;
 void main() {
     vec3 n = normalize(normal);
+    vec3 b0 = cross(n, tangent.xyz) * tangent.w;
     if (dot(n, viewDirection) > 0.0) { n = -n; }
+    if (useNormalMap > 0.5 && dot(tangent.xyz, tangent.xyz) > 1e-20) {
+        vec3 t = normalize(tangent.xyz - n * dot(n, tangent.xyz));
+        vec3 b = cross(n, t);
+        if (dot(b, b0) < 0.0) { b = -b; }
+        vec3 local = texture(normalMap, uv).rgb * 2.0 - 1.0;
+        vec3 bent = t * (local.x * normalScale) + b * (local.y * normalScale) + n * local.z;
+        if (dot(bent, bent) > 1e-12) { n = normalize(bent); }
+    }
     float shade = 0.22 + 0.78 * max(dot(n, lightDirection), 0.0);
     vec4 base = texture(texture0, uv) * colDiffuse;
     finalColor = vec4(base.rgb * shade, 1.0);
@@ -112,7 +149,10 @@ RendererInit :: proc(renderer: ^Renderer) {
     renderer.shader.locs[rl.ShaderLocationIndex.COLOR_DIFFUSE] = rl.GetShaderLocation(renderer.shader, "colDiffuse")
     renderer.shader.locs[rl.ShaderLocationIndex.MAP_ALBEDO] = rl.GetShaderLocation(renderer.shader, "texture0")
     renderer.light_loc = rl.GetShaderLocation(renderer.shader, "lightDirection")
+    renderer.shader.locs[rl.ShaderLocationIndex.MAP_NORMAL] = rl.GetShaderLocation(renderer.shader, "normalMap")
     renderer.view_loc = rl.GetShaderLocation(renderer.shader, "viewDirection")
+    renderer.use_normal_loc = rl.GetShaderLocation(renderer.shader, "useNormalMap")
+    renderer.normal_scale_loc = rl.GetShaderLocation(renderer.shader, "normalScale")
     renderer.material = rl.LoadMaterialDefault()
     renderer.material.shader = renderer.shader
 }
@@ -148,6 +188,12 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         rl.SetTextureWrap(model.textures[i], .REPEAT)
     }
 
+    // the frames of the vertices, only when a part has a normal map
+    frames: [][2][3]f32
+    for part in ranges { if part.maps[.Normal] > 0 { frames = make([][2][3]f32, len(vertices), allocator) } }
+    defer delete(frames, allocator)
+    if frames != nil { rmesh.VertexFrames(vertices, indices, frames) }
+
     made: int
     for part in ranges {
         texture: int = NO_TEXTURE
@@ -160,11 +206,13 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         } else {
             color = {190, 198, 210, 255}
         }
+        normal_map: int = NO_TEXTURE
+        if image := part.maps[.Normal]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { normal_map = image - 1 }
         first: int = part.index_offset / 3
         triangles: int = min(part.index_count, len(indices) - part.index_offset) / 3
         for start := 0; start < triangles; start += CHUNK_TRIANGLES {
             n: int = min(CHUNK_TRIANGLES, triangles - start)
-            model.chunks[made] = {mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3]), color = color, texture = texture}
+            model.chunks[made] = {mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1}
             made += 1
         }
     }
@@ -179,7 +227,7 @@ srgb :: proc(value: f32) -> u8 {
 
 // The triangles as vertices without an index buffer, on the GPU; the copies in memory are freed again
 @(private)
-chunkMesh :: proc(vertices: []rmesh.Vertex, indices: []u32) -> rl.Mesh {
+chunkMesh :: proc(vertices: []rmesh.Vertex, indices: []u32, frames: [][2][3]f32) -> rl.Mesh {
     mesh: rl.Mesh
     count: int = len(indices)
     mesh.vertexCount = i32(count)
@@ -187,18 +235,29 @@ chunkMesh :: proc(vertices: []rmesh.Vertex, indices: []u32) -> rl.Mesh {
     positions: [^]f32 = cast([^]f32)rl.MemAlloc(u32(count * 3 * size_of(f32)))
     normals: [^]f32 = cast([^]f32)rl.MemAlloc(u32(count * 3 * size_of(f32)))
     uvs: [^]f32 = cast([^]f32)rl.MemAlloc(u32(count * 2 * size_of(f32)))
+    tangents: [^]f32 = cast([^]f32)rl.MemAlloc(u32(count * 4 * size_of(f32)))
     for index, i in indices {
         v: rmesh.Vertex = vertices[index]
         positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2] = v.position.x, v.position.y, v.position.z
         normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2] = v.normal.x, v.normal.y, v.normal.z
         uvs[i * 2], uvs[i * 2 + 1] = v.uv.x, v.uv.y
+        // xyz the tangent, w the side of the bitangent (mirrored uvs)
+        tangent: [4]f32
+        if frames != nil {
+            frame: [2][3]f32 = frames[index]
+            bitangent_side: [3]f32 = {v.normal.y * frame[0].z - v.normal.z * frame[0].y, v.normal.z * frame[0].x - v.normal.x * frame[0].z, v.normal.x * frame[0].y - v.normal.y * frame[0].x}
+            side: f32 = 1 if bitangent_side.x * frame[1].x + bitangent_side.y * frame[1].y + bitangent_side.z * frame[1].z >= 0 else -1
+            tangent = {frame[0].x, frame[0].y, frame[0].z, side}
+        }
+        tangents[i * 4], tangents[i * 4 + 1], tangents[i * 4 + 2], tangents[i * 4 + 3] = tangent[0], tangent[1], tangent[2], tangent[3]
     }
-    mesh.vertices, mesh.normals, mesh.texcoords = positions, normals, uvs
+    mesh.vertices, mesh.normals, mesh.texcoords, mesh.tangents = positions, normals, uvs, tangents
     rl.UploadMesh(&mesh, false)
     rl.MemFree(positions)
     rl.MemFree(normals)
     rl.MemFree(uvs)
-    mesh.vertices, mesh.normals, mesh.texcoords = nil, nil, nil
+    rl.MemFree(tangents)
+    mesh.vertices, mesh.normals, mesh.texcoords, mesh.tangents = nil, nil, nil, nil
     return mesh
 }
 
@@ -211,7 +270,7 @@ ModelUnload :: proc(model: ^Model) {
 }
 
 // Draws the model into the framebuffer that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera) {
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
     light = light / math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
@@ -230,6 +289,11 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera) {
     for chunk in model.chunks {
         renderer.material.maps[rl.MaterialMapIndex.ALBEDO].color = chunk.color
         renderer.material.maps[rl.MaterialMapIndex.ALBEDO].texture = default_texture if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
+        use_map: f32 = 1 if normal_maps && chunk.normal_map != NO_TEXTURE else 0
+        scale: f32 = chunk.normal_scale
+        rl.SetShaderValue(renderer.shader, renderer.use_normal_loc, &use_map, .FLOAT)
+        rl.SetShaderValue(renderer.shader, renderer.normal_scale_loc, &scale, .FLOAT)
+        renderer.material.maps[rl.MaterialMapIndex.NORMAL].texture = default_texture if use_map == 0 else model.textures[chunk.normal_map]
         rl.DrawMesh(chunk.mesh, renderer.material, 1)
     }
     rlgl.EnableBackfaceCulling()
@@ -239,7 +303,7 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera) {
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test).
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true) {
     assert(len(pixels) >= width * height * 4)
     if renderer.target.id == 0 || int(renderer.target.texture.width) != width || int(renderer.target.texture.height) != height {
         if renderer.target.id != 0 { rl.UnloadRenderTexture(renderer.target) }
@@ -247,7 +311,7 @@ ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, widt
     }
     rl.BeginTextureMode(renderer.target)
     rl.ClearBackground({background.r, background.g, background.b, background.a})
-    ModelDraw(renderer, model, camera)
+    ModelDraw(renderer, model, camera, normal_maps)
     rl.EndTextureMode()
     image: rl.Image = rl.LoadImageFromTexture(renderer.target.texture)
     defer rl.UnloadImage(image)

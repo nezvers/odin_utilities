@@ -114,12 +114,7 @@ RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices
         }
     }
     if use_frames {
-        for i in 0 ..< len(vertices) { tangents[i] = {} }
-        for t := 0; t + 2 < len(indices); t += 3 {
-            tangent, bitangent, valid := triangleFrame(vertices[indices[t]], vertices[indices[t + 1]], vertices[indices[t + 2]])
-            if !valid { continue }
-            for k in 0 ..< 3 { tangents[indices[t + k]][0] += tangent; tangents[indices[t + k]][1] += bitangent }
-        }
+        rmesh.VertexFrames(vertices, indices, tangents)
     }
     paint: PartPaint
     for t := 0; t + 2 < len(indices); t += 3 {
@@ -307,18 +302,9 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
     }
 }
 
-// The tangent and bitangent of a triangle from its uvs, not normalized (their length is the weight when frames are added up). glTF has u to the right and v down and the
-// normal map has green up, so the bitangent points against v. False for a triangle whose uvs have no area.
 @(private)
 triangleFrame :: proc(va, vb, vc: rmesh.Vertex) -> (tangent: Vec3, bitangent: Vec3, ok: bool) {
-    e1, e2: Vec3 = vb.position - va.position, vc.position - va.position
-    d1, d2: [2]f32 = vb.uv - va.uv, vc.uv - va.uv
-    det: f32 = d1.x * d2.y - d2.x * d1.y
-    if abs(det) < 1e-12 { return }
-    r: f32 = 1 / det
-    tangent = (e1 * d2.y - e2 * d1.y) * r
-    bitangent = (e2 * d1.x - e1 * d2.x) * r * -1
-    return tangent, bitangent, dot(tangent, tangent) > 1e-20
+    return rmesh.TriangleFrame(va, vb, vc)
 }
 
 // The normal `n` bent by a texel of a normal map (0..255 per channel, tangent space: x along the tangent, y along the bitangent, z along the normal)
