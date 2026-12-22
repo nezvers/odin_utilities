@@ -135,7 +135,7 @@ init :: proc(ctx: ^kit.Context) {
     state.settings.simplify_ratio = 0.25
     state.permissive = true
     state.camera = pv.CAMERA_DEFAULT
-    state.style_view = {smooth = true}
+    state.style_view = {smooth = true, normal_map = true}
 
     memory: bool = ctx.backend.headless || kit.DEMO_TEST
     if memory {
@@ -461,6 +461,7 @@ controls :: proc(c: ^ui.Context, ctx: ^kit.Context, busy: bool) {
         if ui.UiSegmented(c, "layout", LAYOUTS[:], &state.layout) { state.view_rects = {} }
         if ui.UiSwitch(c, "Edges##wire", &state.style_view.wireframe) { state.view_dirty = {true, true} }
         if ui.UiSwitch(c, "Smooth normals##smooth", &state.style_view.smooth) { state.view_dirty = {true, true} }
+        if ui.UiSwitch(c, "Normal maps##normalmaps", &state.style_view.normal_map) { state.view_dirty = {true, true} }
         if ui.UiButton(c, "Frame the model (F)##frame") { frame() }
         ui.UiLabelDim(c, "Left button turns, right or middle button moves, wheel zooms. The same camera drives both views.", .WORDS)
     }
