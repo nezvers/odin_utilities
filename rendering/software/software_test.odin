@@ -154,3 +154,25 @@ BendNormalTest :: proc(t: ^testing.T) {
     mirrored := bendNormal(n, {1, 0, 0}, {0, -1, 0}, {127.5, 255, 127.5}, 1)
     testing.expect(t, mirrored.y < -0.9)
 }
+
+@(test)
+NearClipTest :: proc(t: ^testing.T) {
+    // a floor much bigger than the view, seen from just above it: its far corners are behind the eye, and it still fills the lower half of the picture
+    vertices: [4]rmesh.Vertex = {
+        {position = {-100, 0, -100}, normal = {0, 1, 0}},
+        {position = {-100, 0, 100}, normal = {0, 1, 0}},
+        {position = {100, 0, 100}, normal = {0, 1, 0}},
+        {position = {100, 0, -100}, normal = {0, 1, 0}},
+    }
+    indices: [6]u32 = {0, 1, 2, 0, 2, 3}
+    pixels: [64 * 64 * 4]u8
+    depth: [64 * 64]f32
+    target: Target = {width = 64, height = 64, pixels = pixels[:], depth = depth[:]}
+    camera: rcam.Camera = {target = {0, 1, 0}, yaw = 0.3, pitch = 0.15, distance = 2, fov = 1.0}
+    scratch: [4]Projected
+    Render(&target, camera, {smooth = true}, vertices[:], indices[:], scratch[:])
+    bottom: int = (60 * 64 + 32) * 4
+    testing.expect(t, pixels[bottom] != BACKGROUND.r || pixels[bottom + 1] != BACKGROUND.g, "the floor is drawn although corners are behind the eye")
+    // the depth in front of the lens is real (not the near cut value everywhere)
+    testing.expect(t, depth[60 * 64 + 32] < max(f32))
+}
