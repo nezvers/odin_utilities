@@ -245,6 +245,7 @@ CardInstance :: struct {
     position: vec3,
     scale:    f32,
     turn:     f32,
+    key:      u32,    // any stable number of the plant (its cell hash): picks its hand over group and the phase of its dither
 }
 
 // The quad of a card as three vectors: `right` and `up` are the half extents, so the corners are `center +- right +- up`. A unit quad from -1 to 1 under the matrix with columns
@@ -254,12 +255,15 @@ CardQuad :: struct {
     right:  vec3,
     up:     vec3,
     turn:   f32,       // the plant's turn: a shader that blends the three views needs it to read the viewer in the plant's frame
+    limit:  f32,       // the distance where the mesh is gone (`HandOverSwitch` of the plant), 0: no hand over, the card is always whole
+    phase:  f32,       // 0..15, the shift of the plant's dither pattern
 }
 
 // Lays out the quads of `instances` seen from `eye` and groups them by the view each one reads (the nearest of its three, the single view mode: a draw without a shader that blends
 // three views draws one picture per card). `out` takes every quad ordered by view, `starts` (at least `GridViews + 1` long) says where each view's run begins: the quads of view
-// `f` are `out[starts[f]:starts[f+1]]`, one instanced draw per view with that view's picture. Two passes over the instances, no allocation. Returns the number of quads.
-CardsBucket :: proc(card: Card, grid: Grid, instances: []CardInstance, eye: vec3, out: []CardQuad, starts: []int) -> int {
+// `f` are `out[starts[f]:starts[f+1]]`, one instanced draw per view with that view's picture. `hand_over` (0: off) is the distance where the meshes of the plants are gone: a quad
+// carries its plant's switch distance and dither phase for a shader that fades the card in (`HandOverFade`). Two passes over the instances, no allocation. Returns the number of quads.
+CardsBucket :: proc(card: Card, grid: Grid, instances: []CardInstance, eye: vec3, out: []CardQuad, starts: []int, hand_over: f32 = 0) -> int {
     views: int = GridViews(grid)
     assert(len(starts) >= views + 1 && len(out) >= len(instances), "starts needs one more than the views, out one quad per instance")
     for i in 0 ..= views { starts[i] = 0 }
@@ -273,7 +277,8 @@ CardsBucket :: proc(card: Card, grid: Grid, instances: []CardInstance, eye: vec3
         frame: int = nearestFrame(placed.blend)
         r: vec3 = placed.right * (card.reach * instance.scale)
         u: vec3 = placed.up * (card.radius * instance.scale)
-        out[starts[frame]] = {center = placed.center, right = r, up = u, turn = instance.turn}
+        limit: f32 = HandOverSwitch(hand_over, instance.key) if hand_over > 0 else 0
+        out[starts[frame]] = {center = placed.center, right = r, up = u, turn = instance.turn, limit = limit, phase = f32(instance.key & 15)}
         starts[frame] += 1
     }
     for i := views; i > 0; i -= 1 { starts[i] = starts[i - 1] }
