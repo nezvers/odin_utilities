@@ -5,7 +5,7 @@ package impostor_raylib
 // - with the surface atlas too: ONE instanced draw for all cards. The shader finds the three views of a card itself (the viewer in the plant's frame, the fold, the barycentric weights:
 //   the same math as `BlendAt`, in the vertex stage; the turn of the plant rides in the unused fourth row of the instance matrix), blends their colors in linear light, takes the
 //   coverage of one view by interleaved gradient noise (`AlphaPick`), and lights the blended normal of the surface atlas (turned by the plant's turn) with one sun and an ambient.
-// `Trees` draws the near plants as their real mesh (one instanced draw, vertex colors, the same sun and ambient as the cards) with the mesh side of the dither, so a card takes over without a
+// `Trees` draws the near plants as their real mesh (one instanced draw a material, vertex colors or the material's texture with its alpha cut out, the same sun and ambient as the cards) with the mesh side of the dither, so a card takes over without a
 // jump. A quad with a hand over distance (`CardsBucket`'s `hand_over`) fades in by a dither as the mesh of its plant fades out. Call `CardsDraw` inside `BeginMode3D`. Limits: the fade is
 // in the blend mode only, one sun, no shadows.
 
@@ -301,12 +301,15 @@ CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []
 TREE_VERTEX :: `#version 330
 in vec3 vertexPosition;
 in vec3 vertexNormal;
+in vec2 vertexTexCoord;
 in vec4 vertexColor;
 in mat4 instanceTransform;
 uniform mat4 mvp;
 uniform vec3 eye;
 out vec3 normal;
 out vec3 color;
+out vec2 uv;
+out vec3 worldPosition;
 flat out float visibility;
 flat out int phase;
 
@@ -320,6 +323,8 @@ void main() {
     vec3 world = right * vertexPosition.x + up * vertexPosition.y + back * vertexPosition.z + origin;
     normal = normalize(right * vertexNormal.x + up * vertexNormal.y + back * vertexNormal.z);
     color = vertexColor.rgb;
+    uv = vertexTexCoord;
+    worldPosition = world;
     // the mesh is whole to limit / 1.08 and gone at limit; the distance is the card's, from its centre
     visibility = 1.0;
     if (limit > 0.0) {
@@ -333,8 +338,15 @@ void main() {
 TREE_FRAGMENT :: `#version 330
 in vec3 normal;
 in vec3 color;
+in vec2 uv;
+in vec3 worldPosition;
 flat in float visibility;
 flat in int phase;
+uniform vec3 eye;
+uniform sampler2D texture0;
+uniform vec4 tint;
+uniform float cutoff;
+uniform float doubleSided;
 uniform vec3 lightDirection;
 uniform float ambient;
 out vec4 finalColor;
@@ -345,16 +357,90 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     int bayer = BAYER[((pixel.x + phase) & 3) + (((pixel.y + (phase >> 2)) & 3) * 4)];
     if (visibility <= (float(bayer) + 0.5) / 16.0) { discard; }
-    float shade = ambient + (1.0 - ambient) * max(dot(normalize(normal), lightDirection), 0.0);
-    finalColor = vec4(pow(pow(color, vec3(2.2)) * shade, vec3(1.0 / 2.2)), 1.0);
+    vec4 base = texture(texture0, uv) * tint;
+    if (cutoff > 0.0 && base.a < cutoff) { discard; }
+    vec3 n = normalize(normal);
+    // turned to the viewer by position, not by winding (the same rule as the Karl2D material)
+    if (doubleSided > 0.5 && dot(n, eye - worldPosition) < 0.0) { n = -n; }
+    float shade = ambient + (1.0 - ambient) * max(dot(n, lightDirection), 0.0);
+    finalColor = vec4(pow(pow(base.rgb * color, vec3(2.2)) * shade, vec3(1.0 / 2.2)), 1.0);
 }
 `
 
+// most materials a plant mesh is split into (one instanced draw each)
+TREE_PARTS :: 8
+
+// The triangles of one material: its mesh, texture (none: the default white one), tint (sRGB), cutoff of the alpha and sidedness
+TreePart :: struct {
+    mesh:         rl.Mesh,
+    material:     rl.Material,
+    tint:         [4]f32,
+    cutoff:       f32,
+    double_sided: bool,
+    own_texture:  bool,
+}
+
 Trees :: struct {
-    mesh:     rl.Mesh,
-    material: rl.Material,
-    shader:   rl.Shader,
-    eye_loc, light_loc, ambient_loc: i32,
+    parts:   [TREE_PARTS]TreePart,
+    count:   int,
+    shader:  rl.Shader,
+    eye_loc, light_loc, ambient_loc, tint_loc, cutoff_loc, sided_loc: i32,
+}
+
+@(private)
+treesShader :: proc(trees: ^Trees) {
+    trees.shader = rl.LoadShaderFromMemory(TREE_VERTEX, TREE_FRAGMENT)
+    trees.shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(trees.shader, "mvp")
+    trees.shader.locs[rl.ShaderLocationIndex.MATRIX_MODEL] = rl.GetShaderLocationAttrib(trees.shader, "instanceTransform")
+    trees.eye_loc = rl.GetShaderLocation(trees.shader, "eye")
+    trees.light_loc = rl.GetShaderLocation(trees.shader, "lightDirection")
+    trees.ambient_loc = rl.GetShaderLocation(trees.shader, "ambient")
+    trees.tint_loc = rl.GetShaderLocation(trees.shader, "tint")
+    trees.cutoff_loc = rl.GetShaderLocation(trees.shader, "cutoff")
+    trees.sided_loc = rl.GetShaderLocation(trees.shader, "doubleSided")
+}
+
+// One mesh from `count` triangles given as corners, normals (zero: the face normal), uv and a color each
+@(private)
+treesPart :: proc(trees: ^Trees, count: int, fill: proc(user: rawptr, i: int) -> (corners: [3][3]f32, normals: [3][3]f32, uv: [3][2]f32, color: [3]u8), user: rawptr) {
+    mesh: rl.Mesh = {vertexCount = i32(count * 3), triangleCount = i32(count)}
+    mesh.vertices = cast([^]f32)rl.MemAlloc(u32(count * 3 * 3 * size_of(f32)))
+    mesh.normals = cast([^]f32)rl.MemAlloc(u32(count * 3 * 3 * size_of(f32)))
+    mesh.texcoords = cast([^]f32)rl.MemAlloc(u32(count * 3 * 2 * size_of(f32)))
+    mesh.colors = cast([^]u8)rl.MemAlloc(u32(count * 3 * 4))
+    for i in 0 ..< count {
+        corners, normals, uv, color := fill(user, i)
+        n: [3]f32 = {
+            (corners[1].y - corners[0].y) * (corners[2].z - corners[0].z) - (corners[1].z - corners[0].z) * (corners[2].y - corners[0].y),
+            (corners[1].z - corners[0].z) * (corners[2].x - corners[0].x) - (corners[1].x - corners[0].x) * (corners[2].z - corners[0].z),
+            (corners[1].x - corners[0].x) * (corners[2].y - corners[0].y) - (corners[1].y - corners[0].y) * (corners[2].x - corners[0].x),
+        }
+        length: f32 = math.sqrt(n.x * n.x + n.y * n.y + n.z * n.z)
+        if length > 0 { n = n / length }
+        for k in 0 ..< 3 {
+            v: int = i * 3 + k
+            vn: [3]f32 = normals[k] if normals[k] != {} else n
+            for a in 0 ..< 3 {
+                mesh.vertices[v * 3 + a] = corners[k][a]
+                mesh.normals[v * 3 + a] = vn[a]
+            }
+            mesh.texcoords[v * 2 + 0], mesh.texcoords[v * 2 + 1] = uv[k][0], uv[k][1]
+            mesh.colors[v * 4 + 0], mesh.colors[v * 4 + 1], mesh.colors[v * 4 + 2], mesh.colors[v * 4 + 3] = color.r, color.g, color.b, 255
+        }
+    }
+    rl.UploadMesh(&mesh, false)
+    part: ^TreePart = &trees.parts[trees.count]
+    trees.count += 1
+    part.mesh = mesh
+    part.tint = {1, 1, 1, 1}
+    part.material = rl.LoadMaterialDefault()
+    part.material.shader = trees.shader
+}
+
+@(private)
+FlatSource :: struct {
+    triangles: []geo.Triangle,
+    colors:    [][3]u8,
 }
 
 // Uploads the triangles (one flat color each) as one mesh with flat normals. Call after the window is open.
@@ -362,45 +448,69 @@ TreesInit :: proc(trees: ^Trees, triangles: []geo.Triangle, colors: [][3]u8) -> 
     count: int = len(triangles)
     if count == 0 || len(colors) < count { return false }
     trees^ = {}
-    mesh: rl.Mesh = {vertexCount = i32(count * 3), triangleCount = i32(count)}
-    mesh.vertices = cast([^]f32)rl.MemAlloc(u32(count * 3 * 3 * size_of(f32)))
-    mesh.normals = cast([^]f32)rl.MemAlloc(u32(count * 3 * 3 * size_of(f32)))
-    mesh.colors = cast([^]u8)rl.MemAlloc(u32(count * 3 * 4))
-    for t, i in triangles {
-        corners: [3][3]f32 = {t.a, t.b, t.c}
-        n: [3]f32 = {
-            (t.b.y - t.a.y) * (t.c.z - t.a.z) - (t.b.z - t.a.z) * (t.c.y - t.a.y),
-            (t.b.z - t.a.z) * (t.c.x - t.a.x) - (t.b.x - t.a.x) * (t.c.z - t.a.z),
-            (t.b.x - t.a.x) * (t.c.y - t.a.y) - (t.b.y - t.a.y) * (t.c.x - t.a.x),
-        }
-        length: f32 = math.sqrt(n.x * n.x + n.y * n.y + n.z * n.z)
-        if length > 0 { n = n / length }
-        for k in 0 ..< 3 {
-            v: int = i * 3 + k
-            for a in 0 ..< 3 {
-                mesh.vertices[v * 3 + a] = corners[k][a]
-                mesh.normals[v * 3 + a] = n[a]
-            }
-            mesh.colors[v * 4 + 0], mesh.colors[v * 4 + 1], mesh.colors[v * 4 + 2], mesh.colors[v * 4 + 3] = colors[i].r, colors[i].g, colors[i].b, 255
+    treesShader(trees)
+    source: FlatSource = {triangles, colors}
+    treesPart(trees, count, proc(user: rawptr, i: int) -> (corners: [3][3]f32, normals: [3][3]f32, uv: [3][2]f32, color: [3]u8) {
+        s: ^FlatSource = cast(^FlatSource)user
+        t: geo.Triangle = s.triangles[i]
+        return {t.a, t.b, t.c}, {}, {}, s.colors[i]
+    }, &source)
+    return true
+}
+
+@(private)
+TexturedSource :: struct {
+    triangles: []im.BakeTriangle,
+    material:  int,
+    last:      bool,
+    pick:      []int,
+}
+
+// Uploads the triangles of a textured source (`impostor.BakeTriangle`) as one mesh a material (at most TREE_PARTS): smooth normals, the uv, the texture of the material times its tint, the
+// alpha cut out and back faces drawn for a double sided one, so a near plant looks like its card. Vertex colors are not read (the bake does not either). Call after the window is open.
+TreesInitTextured :: proc(trees: ^Trees, triangles: []im.BakeTriangle, materials: []im.BakeMaterial) -> bool {
+    if len(triangles) == 0 || len(materials) == 0 || len(materials) > TREE_PARTS { return false }
+    trees^ = {}
+    treesShader(trees)
+    // the triangles of each material, in the order of the source
+    counts: [TREE_PARTS]int
+    for t in triangles { counts[clamp(t.material, 0, len(materials) - 1)] += 1 }
+    for m in 0 ..< len(materials) {
+        if counts[m] == 0 { continue }
+        picked: [dynamic]int = make([dynamic]int, 0, counts[m], context.temp_allocator)
+        for t, i in triangles { if clamp(t.material, 0, len(materials) - 1) == m { append(&picked, i) } }
+        source: TexturedSource = {triangles = triangles, pick = picked[:]}
+        treesPart(trees, counts[m], proc(user: rawptr, i: int) -> (corners: [3][3]f32, normals: [3][3]f32, uv: [3][2]f32, color: [3]u8) {
+            s: ^TexturedSource = cast(^TexturedSource)user
+            t: im.BakeTriangle = s.triangles[s.pick[i]]
+            return {t.corners.a, t.corners.b, t.corners.c}, t.normals, t.uv, {255, 255, 255}
+        }, &source)
+        part: ^TreePart = &trees.parts[trees.count - 1]
+        material: im.BakeMaterial = materials[m]
+        part.cutoff = material.alpha_cutoff
+        part.double_sided = material.double_sided
+        for c in 0 ..< 4 { part.tint[c] = math.pow(clamp(material.tint[c], 0, 1), 1.0 / 2.2) }
+        part.tint[3] = material.tint[3]
+        if len(material.pixels) >= material.width * material.height * 4 && material.width > 0 {
+            image: rl.Image = {data = raw_data(material.pixels), width = i32(material.width), height = i32(material.height), mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
+            texture: rl.Texture2D = rl.LoadTextureFromImage(image)
+            rl.SetTextureWrap(texture, .REPEAT)
+            rl.SetMaterialTexture(&part.material, .ALBEDO, texture)
+            part.own_texture = true
         }
     }
-    rl.UploadMesh(&mesh, false)
-    trees.mesh = mesh
-    trees.shader = rl.LoadShaderFromMemory(TREE_VERTEX, TREE_FRAGMENT)
-    trees.shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(trees.shader, "mvp")
-    trees.shader.locs[rl.ShaderLocationIndex.MATRIX_MODEL] = rl.GetShaderLocationAttrib(trees.shader, "instanceTransform")
-    trees.eye_loc = rl.GetShaderLocation(trees.shader, "eye")
-    trees.light_loc = rl.GetShaderLocation(trees.shader, "lightDirection")
-    trees.ambient_loc = rl.GetShaderLocation(trees.shader, "ambient")
-    trees.material = rl.LoadMaterialDefault()
-    trees.material.shader = trees.shader
     return true
 }
 
 TreesUnload :: proc(trees: ^Trees) {
     if trees.shader.id == 0 { return }
-    rl.UnloadMesh(trees.mesh)
-    rl.MemFree(trees.material.maps)
+    for i in 0 ..< trees.count {
+        part: ^TreePart = &trees.parts[i]
+        rl.UnloadMesh(part.mesh)
+        // the default white texture belongs to raylib, a texture of ours does not
+        if part.own_texture { rl.UnloadTexture(part.material.maps[rl.MaterialMapIndex.ALBEDO].texture) }
+        rl.MemFree(part.material.maps)
+    }
     rl.UnloadShader(trees.shader)
     trees^ = {}
 }
@@ -418,7 +528,7 @@ treeMatrix :: proc(instance: im.MeshInstance) -> rl.Matrix {
     return transmute(rl.Matrix)m
 }
 
-// Draws the meshes of `instances` in one instanced draw; `scratch` is as long as `instances`. Inside `BeginMode3D`.
+// Draws the meshes of `instances` (one instanced draw a material); `scratch` is as long as `instances`. Inside `BeginMode3D`.
 TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []rl.Matrix, eye: [3]f32, light: [3]f32 = {0.4, 0.8, 0.45}, ambient: f32 = 0.45) {
     if len(instances) == 0 { return }
     assert(len(scratch) >= len(instances), "scratch is shorter than the instances")
@@ -430,5 +540,16 @@ TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []rl.Matr
     rl.SetShaderValue(trees.shader, trees.eye_loc, &eye_value, .VEC3)
     rl.SetShaderValue(trees.shader, trees.light_loc, &light_value, .VEC3)
     rl.SetShaderValue(trees.shader, trees.ambient_loc, &ambient_value, .FLOAT)
-    rl.DrawMeshInstanced(trees.mesh, trees.material, raw_data(scratch), i32(len(instances)))
+    for i in 0 ..< trees.count {
+        part: TreePart = trees.parts[i]
+        tint: [4]f32 = part.tint
+        cutoff: f32 = part.cutoff
+        sided: f32 = 1 if part.double_sided else 0
+        rl.SetShaderValue(trees.shader, trees.tint_loc, &tint, .VEC4)
+        rl.SetShaderValue(trees.shader, trees.cutoff_loc, &cutoff, .FLOAT)
+        rl.SetShaderValue(trees.shader, trees.sided_loc, &sided, .FLOAT)
+        if part.double_sided { rlgl.DisableBackfaceCulling() }
+        rl.DrawMeshInstanced(part.mesh, part.material, raw_data(scratch), i32(len(instances)))
+        if part.double_sided { rlgl.EnableBackfaceCulling() }
+    }
 }

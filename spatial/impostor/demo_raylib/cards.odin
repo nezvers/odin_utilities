@@ -16,8 +16,8 @@ cardsInstall :: proc() {
     demo_common.cards_drawer = {name = "raylib shader, 3 views blended and lit", init = cardsInit, unload = cardsUnload, pixels = cardsPixels}
 }
 
-cardsInit :: proc(params: im.BakeParams, color_atlas, surface_atlas: []u8, triangles: []geo.Triangle, colors: [][3]u8) -> bool {
-    return ir.CardsInit(&cards, params, color_atlas, surface_atlas) && ir.TreesInit(&trees, triangles, colors)
+cardsInit :: proc(params: im.BakeParams, color_atlas, surface_atlas: []u8, triangles: []geo.Triangle, colors: [][3]u8, textured: []im.BakeTriangle, materials: []im.BakeMaterial) -> bool {
+    return ir.CardsInit(&cards, params, color_atlas, surface_atlas) && (ir.TreesInitTextured(&trees, textured, materials) if len(textured) > 0 else ir.TreesInit(&trees, triangles, colors))
 }
 
 cardsUnload :: proc() {

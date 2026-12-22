@@ -18,10 +18,10 @@ cardsInstall :: proc() {
     demo_common.cards_drawer = {name = "Karl2D 3D layer, 3 views blended and lit", init = cardsInit, unload = cardsUnload, pixels = cardsPixels}
 }
 
-cardsInit :: proc(params: im.BakeParams, color_atlas, surface_atlas: []u8, triangles: []geo.Triangle, colors: [][3]u8) -> bool {
+cardsInit :: proc(params: im.BakeParams, color_atlas, surface_atlas: []u8, triangles: []geo.Triangle, colors: [][3]u8, textured: []im.BakeTriangle, materials: []im.BakeMaterial) -> bool {
     // started once per process, whichever demo needs it first (demo_kit/glue_karl2d)
     ensure(kit_karl2d.R3dStart())
-    return ik.CardsInit(&cards, params, color_atlas, surface_atlas) && ik.TreesInit(&trees, triangles, colors)
+    return ik.CardsInit(&cards, params, color_atlas, surface_atlas) && (ik.TreesInitTextured(&trees, textured, materials) if len(textured) > 0 else ik.TreesInit(&trees, triangles, colors))
 }
 
 cardsUnload :: proc() {
