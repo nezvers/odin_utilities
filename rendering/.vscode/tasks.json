@@ -1,0 +1,19 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Test All Pieces",
+            "type": "shell",
+            "command": "odin test mesh -strict-style -vet && odin test texture -strict-style -vet && odin test camera -strict-style -vet && odin test software -strict-style -vet",
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "test"
+        },
+        {
+            "label": "Check All Pieces",
+            "type": "shell",
+            "command": "odin check mesh -no-entry-point -strict-style -vet && odin check texture -no-entry-point -strict-style -vet && odin check camera -no-entry-point -strict-style -vet && odin check software -no-entry-point -strict-style -vet",
+            "options": { "cwd": "${workspaceFolder}" },
+            "group": "build"
+        }
+    ]
+}

@@ -9,13 +9,10 @@ package meshopt
 
 import "base:runtime"
 import "core:math"
+import rmesh "../rendering/mesh"
 
-// A vertex of the chain: the attributes a viewer needs. The simplifier keeps normals and uvs in its error metric.
-Vertex :: struct {
-    position: [3]f32,
-    normal:   [3]f32,
-    uv:       [2]f32,
-}
+// A vertex of the chain (rendering/mesh): the attributes a viewer needs. The simplifier keeps normals and uvs in its error metric.
+Vertex :: rmesh.Vertex
 
 // What to run, in this order. Every stage can be switched off.
 Settings :: struct {
@@ -245,37 +242,10 @@ MeshMeshlets :: proc(vertices: []Vertex, indices: []u32, allocator: runtime.Allo
     return
 }
 
-// A range of the index buffer that is drawn with one material: a mesh made of several parts keeps its colors through the chain
-Part :: struct {
-    index_offset: int,
-    index_count:  int,
-    color:        [4]f32,     // the base color factor (linear), what a viewer paints the part with
-    image:        int,        // the base color texture: 1 + the index of an image the loader returned next to the parts, 0 for none (so a zero Part has no texture)
-    // the rest of the glTF material that a viewer does not need but a saved file should keep (zero values: a dull black, opaque, one sided material)
-    metallic:     f32,
-    roughness:    f32,
-    emissive:     [3]f32,
-    alpha_mode:   PartAlpha,
-    alpha_cutoff: f32,        // for .Mask
-    double_sided: bool,
-    // the other textures of the material: 1 + an image index like `image`, 0 for none; the scales are 0 for "the glTF default of 1"
-    maps:               [PartMap]int,
-    normal_scale:       f32,
-    occlusion_strength: f32,
-}
-
-PartMap :: enum {
-    Normal,
-    MetallicRoughness,
-    Emissive,
-    Occlusion,
-}
-
-PartAlpha :: enum {
-    Opaque,
-    Mask,
-    Blend,
-}
+// The part types are shared with the renderers (rendering/mesh); the names stay the ones of this package
+Part :: rmesh.Part
+PartMap :: rmesh.PartMap
+PartAlpha :: rmesh.PartAlpha
 
 // MeshOptimize for a mesh of parts: every part is optimized on its own (the vertex cache and overdraw passes reorder triangles, which would mix the parts), its vertices
 // are compacted to what it uses, and the results are written one after the other. A vertex that two parts share is written once for each. `out_vertices` therefore may need

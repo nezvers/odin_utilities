@@ -1,6 +1,6 @@
-package meshopt_preview
+package render_texture
 
-// Textures for the preview: PNG and JPEG bytes decoded once into RGBA 8 bit, sampled with the uvs of the mesh (trilinear over a chain of smaller levels, repeating).
+// Textures for renderers: PNG and JPEG bytes decoded once into RGBA 8 bit, sampled with the uvs of the mesh (trilinear over a chain of smaller levels, repeating).
 
 import "base:runtime"
 import "core:image"
@@ -111,18 +111,18 @@ levelSample :: proc(pixels: []u8, width, height: int, uv: [2]f32) -> [3]f32 {
 }
 
 // The color at a uv, level of detail 0 (the full size texture)
-textureSample :: proc(texture: Texture, uv: [2]f32) -> [3]f32 {
+TextureSample :: proc(texture: Texture, uv: [2]f32) -> [3]f32 {
     return levelSample(texture.pixels, texture.width, texture.height, uv)
 }
 
 // The color at a uv with a level of detail: 0 is the full size texture, 1 the next smaller and so on, fractions blend two levels (trilinear). A texture without levels has only level 0.
-textureSampleLod :: proc(texture: Texture, uv: [2]f32, lod: f32) -> [3]f32 {
-    if lod <= 0 || len(texture.levels) == 0 { return textureSample(texture, uv) }
+TextureSampleLod :: proc(texture: Texture, uv: [2]f32, lod: f32) -> [3]f32 {
+    if lod <= 0 || len(texture.levels) == 0 { return TextureSample(texture, uv) }
     top: f32 = f32(len(texture.levels))
     clamped: f32 = min(lod, top)
     lower: int = int(clamped)
     blend: f32 = clamped - f32(lower)
-    near: [3]f32 = textureSample(texture, uv) if lower == 0 else levelSample(texture.levels[lower - 1].pixels, texture.levels[lower - 1].width, texture.levels[lower - 1].height, uv)
+    near: [3]f32 = TextureSample(texture, uv) if lower == 0 else levelSample(texture.levels[lower - 1].pixels, texture.levels[lower - 1].width, texture.levels[lower - 1].height, uv)
     if blend == 0 || lower >= len(texture.levels) { return near }
     level: Level = texture.levels[lower]
     far: [3]f32 = levelSample(level.pixels, level.width, level.height, uv)
@@ -130,7 +130,7 @@ textureSampleLod :: proc(texture: Texture, uv: [2]f32, lod: f32) -> [3]f32 {
 }
 
 // The level of detail of a triangle: half the log2 of how many texels fall on one pixel (constant over the triangle, cheap and good enough for a preview)
-triangleLod :: proc(texture: Texture, uv_a, uv_b, uv_c: [2]f32, screen_area: f32) -> f32 {
+TextureTriangleLod :: proc(texture: Texture, uv_a, uv_b, uv_c: [2]f32, screen_area: f32) -> f32 {
     uv_area: f32 = abs((uv_b.x - uv_a.x) * (uv_c.y - uv_a.y) - (uv_b.y - uv_a.y) * (uv_c.x - uv_a.x)) * 0.5
     texels: f32 = uv_area * f32(texture.width) * f32(texture.height)
     pixels: f32 = abs(screen_area) * 0.5

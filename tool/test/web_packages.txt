@@ -101,7 +101,6 @@ localization
 localization/demo_common
 localization/demo_karl2d
 meshoptimizer
-meshoptimizer/preview
 microui_glue
 microui_glue/demo_common
 microui_glue/demo_karl2d
@@ -131,6 +130,10 @@ peer_to_peer/webrtc
 property_tween
 property_tween/demo_common
 property_tween/demo_karl2d
+rendering/camera
+rendering/mesh
+rendering/software
+rendering/texture
 reports
 reports/demo_common
 reports/demo_karl2d
