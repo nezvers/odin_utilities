@@ -272,6 +272,33 @@
             "group": "none"
         },
         {
+            "label": "Run foliage/demo_raylib",
+            "type": "shell",
+            "command": "odin run foliage/demo_raylib -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run foliage/demo_karl2d",
+            "type": "shell",
+            "command": "odin run foliage/demo_karl2d -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run foliage/tool/bench",
+            "type": "shell",
+            "command": "odin run foliage/tool/bench -o:speed -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
             "label": "Run heightmap/demo_raylib",
             "type": "shell",
             "command": "odin run heightmap/demo_raylib -strict-style -vet",
