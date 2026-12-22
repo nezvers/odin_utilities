@@ -290,3 +290,20 @@ test_cards_are_grouped_by_view_and_keep_their_place :: proc(t: ^testing.T) {
     }
     testing.expect(t, near(FrameUv(grid, 7)[0], 0.4) && near(FrameUv(grid, 7)[1], 0.2) && near(FrameUv(grid, 7)[2], 0.6) && near(FrameUv(grid, 7)[3], 0.4))
 }
+
+@(test)
+test_quads_carry_the_hand_over_of_their_plant :: proc(t: ^testing.T) {
+    grid: Grid = GridMake(9)
+    card: Card = {offset = {0, 2, 0}, reach = 1, radius = 2.5}
+    instances: [4]CardInstance
+    for &instance, i in instances { instance = {position = {f32(i) * 3, 0, 5}, scale = 1, key = u32(i)} }
+    out: [4]CardQuad
+    starts: [10]int
+    CardsBucket(card, grid, instances[:], {0, 5, 0}, out[:], starts[:], 100)
+    for quad in out {
+        testing.expect(t, quad.limit >= 94 - 1e-3 && quad.limit <= 106 + 1e-3)
+        testing.expect(t, quad.phase >= 0 && quad.phase < 16)
+    }
+    CardsBucket(card, grid, instances[:], {0, 5, 0}, out[:], starts[:])
+    for quad in out { testing.expect(t, quad.limit == 0) }
+}

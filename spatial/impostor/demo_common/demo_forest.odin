@@ -27,6 +27,7 @@ SHOWN :: kit.Rect{64, 56, 1152, 648}
 CELLS :: 40                   // cells a side, 16 m each: 640 m
 MAX_TREES :: CARDS_MAX
 TEXELS :: 32
+HAND_OVER :: 120.0
 SAMPLES :: 3
 VIEWS :: 25
 
@@ -46,6 +47,7 @@ starts: [VIEWS + 1]int
 pixels: [VIEW_W * VIEW_H * 4]u8
 view_texture: kit.Texture = kit.TEXTURE_NONE
 
+fade: bool                  // H: the cards fade in at the hand over distance (the meshes that would take their place are not drawn here)
 eye: [3]f32
 heading: f32
 pitch: f32
@@ -71,7 +73,7 @@ init :: proc(ctx: ^kit.Context) {
             n: int = fl.Scatter(&layer, ground, nil, cx, cz, 0, list[:])
             for plant in list[:n] {
                 if tree_count < MAX_TREES {
-                    instances[tree_count] = {position = plant.position, scale = plant.scale, turn = im.TurnOfFoliageYaw(plant.yaw)}
+                    instances[tree_count] = {position = plant.position, scale = plant.scale, turn = im.TurnOfFoliageYaw(plant.yaw), key = u32(tree_count) * 2654435761}
                     tree_count += 1
                 }
             }
@@ -100,15 +102,16 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyDown(&ctx.input, .S) { move -= 60 * dt }
     eye.x += math.cos(heading) * move
     eye.z += math.sin(heading) * move
+    if kit.KeyPressed(&ctx.input, .H) { fade = !fade }
     if kit.KeyDown(&ctx.input, .Q) { eye.y = min(eye.y + 20 * dt, 200) }
     if kit.KeyDown(&ctx.input, .E) { eye.y = max(eye.y - 20 * dt, 2) }
 }
 
 draw :: proc(ctx: ^kit.Context) {
-    kit.DrawText(ctx, "forest: W/S move, A/D turn, Q/E height, R/F tilt", {20, 10}, 20, kit.WHITE)
+    kit.DrawText(ctx, "forest: W/S move, A/D turn, Q/E height, R/F tilt, H hand over fade", {20, 10}, 20, kit.WHITE)
     started: time.Tick = time.tick_now()
     im_eye: [3]f32 = eye
-    im.CardsBucket(card, params.grid, instances[:tree_count], im_eye, quads[:], starts[:])
+    im.CardsBucket(card, params.grid, instances[:tree_count], im_eye, quads[:], starts[:], HAND_OVER if fade else 0)
     bucket_us = f32(time.duration_microseconds(time.tick_since(started)))
     if drawer_ready {
         forward: [3]f32 = {math.cos(heading) * math.cos(pitch), math.sin(pitch), math.sin(heading) * math.cos(pitch)}
@@ -143,5 +146,10 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return eye.z > -200 && heading > math.PI * 0.5 }, "moving and turning work"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || drawn_pixels > 3000 }, "the cards still show trees"),
     kit.Capture("forest_end"),
+    kit.Wait(1),
+    kit.Tap(.H),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return fade && quads[0].limit > 0 }, "H turns the hand over on: the quads carry their switch distance"),
+    kit.Capture("forest_fade"),
     kit.Wait(1),
 }

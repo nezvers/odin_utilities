@@ -6,7 +6,8 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - (low) A 3D demo in `rendering` that bakes a tree of the foliage assets, scatters it with `spatial/foliage` and draws mesh near and cards far with the hand over, to measure the gain
 - [x] Glue that draws the cards instanced on raylib and Karl2D (one view per card, unlit, cut out), forest demo
 - [x] The raylib card shader: three views blended, IGN coverage pick, lit by the surface atlas normals
-- (medium) The hand over fade (dither) in the card shader, and a shader hook in the Karl2D fork so its cards blend and light too
+- [x] The hand over fade (dither) in the card shader (raylib, `CardsBucket`'s `hand_over`)
+- (medium) A shader hook in the Karl2D fork so its cards blend, light and fade too
 - (medium) Select the cards with `foliage.Select` (frustum and range) and keep a mesh for the near ones, so the demo shows the hand over
 - (medium) Bake from glTF meshes with their textures and alpha cut out leaves (needs a texture sampler in the rasterizer), smooth normals
 - (medium) The top view's uv turn by the eye heading (null3D `topTurn`), so a camera high above reads the view straight up upright for any turn

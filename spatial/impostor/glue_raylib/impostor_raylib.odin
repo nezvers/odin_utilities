@@ -5,7 +5,8 @@ package impostor_raylib
 // - with the surface atlas too: ONE instanced draw for all cards. The shader finds the three views of a card itself (the viewer in the plant's frame, the fold, the barycentric weights:
 //   the same math as `BlendAt`, in the vertex stage; the turn of the plant rides in the unused fourth row of the instance matrix), blends their colors in linear light, takes the
 //   coverage of one view by interleaved gradient noise (`AlphaPick`), and lights the blended normal of the surface atlas (turned by the plant's turn) with one sun and an ambient.
-// Call `CardsDraw` inside `BeginMode3D`. Limits: no fade or dither at the hand over, one sun, no shadows.
+// A quad with a hand over distance (`CardsBucket`'s `hand_over`) fades in by a dither as the mesh of its plant fades out. Call `CardsDraw` inside `BeginMode3D`. Limits: the fade is
+// in the blend mode only, one sun, no shadows.
 
 import "core:math"
 import rl "vendor:raylib"
@@ -50,6 +51,8 @@ flat out vec2 cellB;
 flat out vec2 cellC;
 flat out vec3 weights;
 flat out float turn;
+flat out float visibility;
+flat out int phase;
 
 vec2 viewPlace(vec3 d) {
     float s = abs(d.x) + max(d.y, 0.0) + abs(d.z);
@@ -64,8 +67,20 @@ void main() {
     vec3 normal = instanceTransform[2].xyz;
     vec3 centre = instanceTransform[3].xyz;
     turn = instanceTransform[0].w;
+    float limit = instanceTransform[1].w;
+    phase = int(instanceTransform[2].w);
     uv = vertexTexCoord;
     gl_Position = mvp * vec4(right * vertexPosition.x + up * vertexPosition.y + normal * vertexPosition.z + centre, 1.0);
+    // the hand over: the mesh is whole to limit / 1.08 and gone at limit, the card starts where the mesh's nearest edge could be seen without it and is whole 8 percent later
+    visibility = 1.0;
+    if (limit > 0.0) {
+        float reach = length(vec2(length(right), length(up)));
+        float mesh_start = limit / 1.08;
+        float card_start = max(0.0, (mesh_start - reach) / 1.08);
+        float card_end = card_start * 1.08;
+        float dist = length(eye - centre);
+        visibility = card_end <= card_start ? (dist >= card_start ? 1.0 : 0.0) : clamp((dist - card_start) / (card_end - card_start), 0.0, 1.0);
+    }
     vec3 d = normalize(eye - centre);
     float c = cos(turn);
     float s = sin(turn);
@@ -95,6 +110,8 @@ flat in vec2 cellB;
 flat in vec2 cellC;
 flat in vec3 weights;
 flat in float turn;
+flat in float visibility;
+flat in int phase;
 uniform sampler2D texture0;
 uniform sampler2D surfaceMap;
 uniform vec2 grid;
@@ -110,7 +127,13 @@ vec3 octDecode(vec2 e) {
     return normalize(n);
 }
 
+const int BAYER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+
 void main() {
+    // a 4 x 4 ordered dither with a phase of its own per plant: each pixel draws exactly one of the mesh and the card
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    int bayer = BAYER[((pixel.x + phase) & 3) + (((pixel.y + (phase >> 2)) & 3) * 4)];
+    if (visibility <= (float(bayer) + 0.5) / 16.0) { discard; }
     vec2 cells[3] = vec2[3](cellA, cellB, cellC);
     float w[3] = float[3](weights.x, weights.y, weights.z);
     // each pixel takes the coverage of one view: blending it and cutting keeps one outline and then jumps
@@ -231,12 +254,12 @@ matrixOf :: proc(quad: im.CardQuad) -> rl.Matrix {
     length: f32 = math.sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z)
     if length > 0 { normal = normal / length }
     // the C struct lists m0, m4, m8, m12 first: memory is the rows of the matrix, the position in the last column. The last row is free (the shader reads the position itself):
-    // it carries the turn of the plant for the blend shader.
+    // it carries the turn of the plant, its hand over distance and its dither phase for the blend shader.
     m: [16]f32 = {
         quad.right.x, quad.up.x, normal.x, quad.center.x,
         quad.right.y, quad.up.y, normal.y, quad.center.y,
         quad.right.z, quad.up.z, normal.z, quad.center.z,
-        quad.turn, 0, 0, 1,
+        quad.turn, quad.limit, quad.phase, 1,
     }
     return transmute(rl.Matrix)m
 }
