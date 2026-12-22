@@ -15,7 +15,7 @@ renderer_ready: bool
 models: [2]rk.Model
 
 gpuInstall :: proc() {
-    demo_common.gpu_drawer = {upload = gpuUpload, unload = gpuUnload, pixels = gpuPixels}
+    demo_common.gpu_drawer = {upload = gpuUpload, unload = gpuUnload, pixels = gpuPixels, normal_maps = true}
 }
 
 gpuUpload :: proc(slot: int, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool {
@@ -33,5 +33,5 @@ gpuUnload :: proc(slot: int) {
 }
 
 gpuPixels :: proc(slot: int, camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps: bool) {
-    rk.ModelPixels(&renderer, models[slot], camera, width, height, rsoft.BACKGROUND, pixels)
+    rk.ModelPixels(&renderer, models[slot], camera, width, height, rsoft.BACKGROUND, pixels, normal_maps)
 }
