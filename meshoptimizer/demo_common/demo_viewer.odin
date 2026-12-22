@@ -301,6 +301,15 @@ update :: proc(ctx: ^kit.Context) {
         if len(path) == 0 { break }
         loadDropped(path)
     }
+    // a page has no paths: a file dropped on it waits in the file chooser of the browser (file_browser.js); the chooser of the program has the say while it is open
+    when ODIN_OS == .JS {
+        if state.browser.state != .BROWSING && state.browser.state != .PICKING && state.io.pick_poll != nil && state.io.pick_poll(state.io.user) == .READY {
+            name_buffer: [fb.NAME_MAX]u8
+            name: string = state.io.pick_name(state.io.user, name_buffer[:])
+            count, err := state.io.pick_take(state.io.user, state.file_bytes)
+            if err == .NONE { loadModel(name, state.file_bytes[:count]) } else { say("%s: %s", name, fb.ErrorText(err)) }
+        }
+    }
     if state.dirty { optimize() }
 
     // the camera: over a view the left button turns, the right and the middle button move, the wheel zooms
@@ -390,7 +399,7 @@ controls :: proc(c: ^ui.Context, ctx: ^kit.Context, busy: bool) {
         if ui.UiButton(c, "Save .obj...##save_obj", {}, busy || state.result.index_count == 0) { save(false) }
     }
     ui.UiLabel(c, fmt.tprintf("%s", string(state.model_name[:state.model_name_length])), .WORDS)
-    if kit.DropSupported(ctx.backend) { ui.UiLabelDim(c, "Drop a .obj, .gltf or .glb on the window to open it", .WORDS) }
+    if kit.DropSupported(ctx.backend) || ODIN_OS == .JS { ui.UiLabelDim(c, "Drop a .obj, .gltf or .glb on the window to open it", .WORDS) }
     if state.notice_length > 0 { ui.UiLabel(c, string(state.notice[:state.notice_length]), .WORDS) }
     ui.UiSeparator(c)
 

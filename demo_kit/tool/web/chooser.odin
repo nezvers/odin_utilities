@@ -14,10 +14,11 @@ Chooser :: struct {
     library: string,
     click_x, click_y: f64,
     file: string,
+    drops: bool,                // the page also takes a file dropped on it (checked with a made up drop event of a one triangle .obj)
 }
 
 CHOOSERS :: [?]Chooser{
-    {"meshoptimizer", 62, 50, "assets/gltf/Adventurer.glb"},
+    {"meshoptimizer", 62, 50, "assets/gltf/Adventurer.glb", true},
 }
 
 CHOOSER_WAIT_MS :: 15_000
@@ -79,6 +80,14 @@ chooserDrive :: proc(chooser: Chooser, page_directory: string, browser: browser_
     browser_drive.DriverClick(driver, chooser.click_x, chooser.click_y)
     check(&failures, browser_drive.DriverWaitUntil(driver, "(window.fileBrowserPicksTaken || 0) >= 1", CHOOSER_WAIT_MS) == .NONE, "the program takes the chosen file")
     check(&failures, browser_drive.DriverWaitChanged(driver, before, 500, CHOOSER_WAIT_MS) == .NONE, "the picture changes after the file was opened")
+    if chooser.drops {
+        after_chooser, _ := browser_drive.DriverPictureHash(driver)
+        script :: `(() => { const transfer = new DataTransfer(); transfer.items.add(new File(["v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"], "dropped.obj")); window.dispatchEvent(new DragEvent("drop", {dataTransfer: transfer, bubbles: true, cancelable: true})); return "sent" })()`
+        value, _ := browser_drive.DriverEvaluate(driver, script)
+        check(&failures, value == "sent", "the drop event is sent", value)
+        check(&failures, browser_drive.DriverWaitUntil(driver, "(window.fileBrowserPicksTaken || 0) >= 2", CHOOSER_WAIT_MS) == .NONE, "the program takes the dropped file")
+        check(&failures, browser_drive.DriverWaitChanged(driver, after_chooser, 500, CHOOSER_WAIT_MS) == .NONE, "the picture changes after the drop")
+    }
     check(&failures, browser_drive.DriverFileDialogs(driver) == 1, "the button opens the file chooser of the browser")
     check(&failures, len(browser_drive.DriverConsoleErrors(driver)) == 0, "the page has no console errors", browser_drive.DriverConsoleErrors(driver))
 
