@@ -1,0 +1,251 @@
+#+build !js
+package impostor
+
+import "core:math"
+import "core:testing"
+import fl "../foliage"
+import geo "../geometry3d"
+import mesh "../mesh3d"
+
+near :: proc(a, b: f32, tolerance: f32 = 1e-4) -> bool { return abs(a - b) <= tolerance }
+
+nearVec :: proc(a, b: vec3, tolerance: f32 = 1e-4) -> bool {
+    return near(a.x, b.x, tolerance) && near(a.y, b.y, tolerance) && near(a.z, b.z, tolerance)
+}
+
+@(test)
+test_grid_is_the_squarest_that_holds_the_views :: proc(t: ^testing.T) {
+    testing.expect_value(t, GridMake(25), Grid{5, 5})
+    testing.expect_value(t, GridMake(12), Grid{4, 3})
+    testing.expect_value(t, GridMake(1), Grid{1, 1})
+    testing.expect_value(t, GridMake(2), Grid{2, 1})
+}
+
+@(test)
+test_every_frame_direction_picks_its_own_frame :: proc(t: ^testing.T) {
+    for views in ([?]int{1, 2, 3, 4, 5, 9, 12, 16, 25, 49}) {
+        grid: Grid = GridMake(views)
+        for frame in 0 ..< GridViews(grid) {
+            d: vec3 = FrameDirection(grid, frame)
+            testing.expectf(t, near(math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z), 1), "grid %v frame %d: unit length", grid, frame)
+            testing.expectf(t, d.y >= -1e-6, "grid %v frame %d: upper hemisphere", grid, frame)
+            testing.expectf(t, FrameOf(grid, d) == frame, "grid %v: frame %d reads back as %d", grid, frame, FrameOf(grid, d))
+            blend: Blend = BlendAt(grid, d)
+            testing.expectf(t, near(blend.weights[0] + blend.weights[1] + blend.weights[2], 1), "grid %v frame %d: weights sum to 1", grid, frame)
+            top: f32 = 0
+            for i in 0 ..< 3 { if blend.frames[i] == frame { top += blend.weights[i] } }
+            testing.expectf(t, near(top, 1, 1e-3), "grid %v frame %d: its own direction gives it all the weight, got %f", grid, frame, top)
+        }
+    }
+}
+
+// A direction seen between views is the weighted mean of their places (the blend is the barycentric one of a triangle of the grid), and the weights never go negative
+@(test)
+test_blend_weights_are_barycentric_in_the_fold :: proc(t: ^testing.T) {
+    grid: Grid = GridMake(25)
+    seed: u32 = 7
+    for _ in 0 ..< 500 {
+        seed = seed * 1664525 + 1013904223
+        a: f32 = f32(seed >> 8) / f32(1 << 24) * math.TAU
+        seed = seed * 1664525 + 1013904223
+        e: f32 = f32(seed >> 8) / f32(1 << 24) * math.PI * 0.5
+        d: vec3 = {math.cos(e) * math.cos(a), math.sin(e), math.cos(e) * math.sin(a)}
+        blend: Blend = BlendAt(grid, d)
+        place: [2]f32 = ViewPlace(d)
+        mean: [2]f32
+        for i in 0 ..< 3 {
+            testing.expect(t, blend.weights[i] >= -1e-5)
+            p: [2]f32 = ViewPlace(FrameDirection(grid, blend.frames[i]))
+            mean += p * blend.weights[i]
+        }
+        testing.expectf(t, near(mean.x, place.x, 1e-3) && near(mean.y, place.y, 1e-3), "direction %v: blended place %v, wanted %v", d, mean, place)
+    }
+}
+
+@(test)
+test_octahedral_code_round_trips_and_keeps_the_poles_apart :: proc(t: ^testing.T) {
+    seed: u32 = 3
+    for _ in 0 ..< 1000 {
+        v: vec3
+        for k in 0 ..< 3 {
+            seed = seed * 1664525 + 1013904223
+            v[k] = f32(seed >> 8) / f32(1 << 24) * 2 - 1
+        }
+        length: f32 = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+        if length < 0.1 { continue }
+        v = v / length
+        back: vec3 = OctDecode(OctEncode(v))
+        testing.expectf(t, nearVec(back, v, 1e-4), "%v came back as %v", v, back)
+    }
+    front: [2]f32 = OctEncode({0, 0, 1})
+    back: [2]f32 = OctEncode({0, 0, -1})
+    testing.expect(t, front != back)
+    testing.expect(t, nearVec(OctDecode(back), {0, 0, -1}))
+    // a zero component takes the plus sign: the point (0, 0.5, -0.5) must not fold onto its mirror
+    mirrored: vec3 = OctDecode(OctEncode({0, 0.7071068, -0.7071068}))
+    testing.expect(t, nearVec(mirrored, {0, 0.7071068, -0.7071068}))
+}
+
+@(test)
+test_view_axes_are_a_frame_with_up_up :: proc(t: ^testing.T) {
+    for d in ([?]vec3{{0, 0, 1}, {1, 0, 0}, {0.6, 0.8, 0}, {0, 1, 0}}) {
+        right, up := ViewAxes(d)
+        testing.expect(t, near(dot(right, up), 0) && near(dot(right, d), 0) && near(dot(up, d), 0))
+        testing.expect(t, near(dot(right, right), 1) && near(dot(up, up), 1))
+    }
+    right, up := ViewAxes({0, 0, 1})
+    testing.expect(t, nearVec(right, {1, 0, 0}) && nearVec(up, {0, 1, 0}))
+    _, top_up := ViewAxes({0, 1, 0})
+    testing.expect(t, nearVec(top_up, {1, 0, 0}))
+}
+
+@(test)
+test_the_turn_of_a_foliage_instance_matches_its_transform :: proc(t: ^testing.T) {
+    for yaw in ([?]f32{0, 0.7, -1.9, 3.0}) {
+        out: [fl.FLOATS_PER_TRANSFORM]f32
+        fl.InstanceTransform({up = {0, 1, 0}, yaw = yaw, scale = 1}, &out)
+        x_axis: vec3 = {out[0], out[4], out[8]}
+        z_axis: vec3 = {out[2], out[6], out[10]}
+        turn: f32 = TurnOfFoliageYaw(yaw)
+        testing.expectf(t, nearVec(x_axis, Turned({1, 0, 0}, turn)), "yaw %f: x axis %v", yaw, x_axis)
+        testing.expectf(t, nearVec(z_axis, Turned({0, 0, 1}, turn)), "yaw %f: z axis %v", yaw, z_axis)
+    }
+}
+
+@(test)
+test_a_turned_plant_reads_the_same_view_from_the_turned_eye :: proc(t: ^testing.T) {
+    grid: Grid = GridMake(25)
+    card: Card = {offset = {0, 3, 0}, reach = 1.5, radius = 3.2}
+    base: Placement = Place(card, grid, {0, 0, 0}, 1, 0, {10, 8, 4})
+    for turn in ([?]f32{0.5, -1.2, 2.9}) {
+        eye: vec3 = Turned(vec3{10, 5, 4}, turn) + vec3{0, 3, 0}
+        turned: Placement = Place(card, grid, {0, 0, 0}, 1, turn, eye)
+        // the card centre is the same point of the plant in its own frame, so the viewing direction in the plant's frame is the same
+        expected: Placement = Place(card, grid, {0, 0, 0}, 1, 0, {10, 8, 4})
+        testing.expectf(t, turned.blend.frames == expected.blend.frames, "turn %f: frames %v, wanted %v", turn, turned.blend.frames, expected.blend.frames)
+        for i in 0 ..< 3 { testing.expect(t, near(turned.blend.weights[i], expected.blend.weights[i], 1e-3)) }
+    }
+    testing.expect(t, base.blend.weights[0] + base.blend.weights[1] + base.blend.weights[2] > 0.99)
+}
+
+@(test)
+test_the_card_faces_the_viewer_and_has_the_size_of_the_bake :: proc(t: ^testing.T) {
+    grid: Grid = GridMake(25)
+    card: Card = {offset = {0, 2, 0}, reach = 1, radius = 2.5}
+    p: Placement = Place(card, grid, {5, 0, 5}, 2, 0, {5, 4, 100})
+    testing.expect(t, nearVec(p.center, {5, 4, 5}))
+    testing.expect(t, nearVec(p.right, {1, 0, 0}, 1e-3))
+    width: f32 = p.corners[1].x - p.corners[0].x
+    height: f32 = p.corners[3].y - p.corners[0].y
+    testing.expectf(t, near(width, 4, 1e-3), "width %f", width)
+    testing.expectf(t, near(height, 10, 0.05), "height %f", height)
+    // the exact frame direction (0, 0, 1) is the view straight from the front
+    front: Placement = Place(card, grid, {0, 0, 0}, 1, 0, {0, 2, 50})
+    testing.expect(t, near(front.blend.weights[0] + front.blend.weights[1] + front.blend.weights[2], 1))
+}
+
+@(test)
+test_hand_over_never_fades_mesh_and_card_together :: proc(t: ^testing.T) {
+    for reach in ([?]f32{0.5, 3, 8}) {
+        switch_at: f32 = 120
+        for i in 0 ..< 2000 {
+            d: f32 = f32(i) * 0.1
+            shown, card := HandOverFade(d, switch_at, reach)
+            fading_mesh: bool = shown > 1e-4 && shown < 1 - 1e-4
+            fading_card: bool = card > 1e-4 && card < 1 - 1e-4
+            testing.expectf(t, !(fading_mesh && fading_card), "reach %f distance %f: both fade (%f, %f)", reach, d, shown, card)
+            testing.expect(t, shown + card > 0.99 || d < 0.1 || (fading_mesh || fading_card), "something is drawn")
+        }
+        near_mesh, near_card := HandOverFade(1, switch_at, reach)
+        far_mesh, far_card := HandOverFade(500, switch_at, reach)
+        testing.expect(t, near_mesh == 1 && near_card == 0)
+        testing.expect(t, far_mesh == 0 && far_card == 1)
+    }
+}
+
+@(test)
+test_hand_over_switches_straddle_the_distance :: proc(t: ^testing.T) {
+    low: f32 = 1e9
+    high: f32 = 0
+    for key in 0 ..< 4 {
+        d: f32 = HandOverSwitch(100, u32(key))
+        low = min(low, d)
+        high = max(high, d)
+        testing.expect(t, d == HandOverSwitch(100, u32(key)))
+    }
+    testing.expect(t, near(low, 94, 1e-3) && near(high, 106, 1e-3))
+    testing.expect(t, HandOverSwitch(100, 3, 1) == 100)
+    // a distance from the screen: a 20 m tree 40 pixels tall on 1080 pixels at 60 degrees
+    testing.expect(t, near(HandOverDistance(20, 40, math.PI / 3, 1080), 20 * 1080 / (2 * math.tan(f32(math.PI / 6)) * 40), 1e-2))
+}
+
+@(test)
+test_dither_keeps_the_share_it_is_given :: proc(t: ^testing.T) {
+    for step in 0 ..= 16 {
+        v: f32 = f32(step) / 16
+        kept: int = 0
+        for y in 0 ..< 4 { for x in 0 ..< 4 { if DitherKeep(v, x, y) { kept += 1 } } }
+        testing.expectf(t, kept == step, "visibility %f keeps %d of 16", v, kept)
+    }
+}
+
+// A cube of side 2 coloured one colour, baked with 9 views
+@(test)
+test_bake_of_a_cube_matches_the_geometry :: proc(t: ^testing.T) {
+    triangles: [12]geo.Triangle
+    buffer: mesh.Buffer = mesh.BufferMake(triangles[:])
+    mesh.BufferAddBox(&buffer, geo.Box{{-1, 0, -1}, {1, 2, 1}})
+    testing.expect(t, buffer.count == 12)
+    colors: [12][3]u8
+    for i in 0 ..< 12 { colors[i] = {200, 40, 40} }
+    params: BakeParams = {grid = GridMake(9), texels = 16, samples = 2}
+    samples: [16 * 2 * 16 * 2]BakeSample
+    valid: [9 * 16 * 16]u8
+    color: [9 * 16 * 16 * 4]u8
+    surface: [9 * 16 * 16 * 4]u8
+    card, ok := Bake(params, triangles[:], colors[:], {samples[:], valid[:]}, color[:], surface[:])
+    testing.expect(t, ok)
+    testing.expect(t, nearVec(card.offset, {0, 1, 0}))
+    testing.expect(t, near(card.reach, math.SQRT_TWO, 1e-4))
+    testing.expect(t, near(card.radius, math.sqrt(f32(3)), 1e-4))
+    // the view from +z is the top right cell of the first row
+    front: int = FrameOf(params.grid, {0, 0, 1})
+    centre: Texel = AtlasRead(params, color[:], surface[:], front, 0.5, 0.5)
+    testing.expectf(t, centre.alpha == 255, "centre alpha %d", centre.alpha)
+    testing.expect(t, centre.color == [3]u8{200, 40, 40})
+    testing.expectf(t, nearVec(centre.normal, {0, 0, 1}, 0.02), "normal %v", centre.normal)
+    // the front face is 1 nearer than the centre: depth 0.5 - 1 / (2 sqrt 3)
+    testing.expectf(t, near(centre.depth, 0.5 - 1 / (2 * math.sqrt(f32(3))), 0.01), "depth %f", centre.depth)
+    corner: Texel = AtlasRead(params, color[:], surface[:], front, 0.02, 0.02)
+    testing.expect(t, corner.alpha == 0)
+    // just outside the silhouette the color is the plant's, not black: the edge fill
+    edge: Texel = AtlasRead(params, color[:], surface[:], front, 0.1, 0.5)
+    testing.expectf(t, edge.alpha == 0 && edge.color == [3]u8{200, 40, 40}, "edge %v alpha %d", edge.color, edge.alpha)
+    // from straight above the top face is seen, normal up
+    top: int = FrameOf(params.grid, {0, 1, 0})
+    from_above: Texel = AtlasRead(params, color[:], surface[:], top, 0.5, 0.5)
+    testing.expectf(t, from_above.alpha == 255 && nearVec(from_above.normal, {0, 1, 0}, 0.02), "top %v alpha %d", from_above.normal, from_above.alpha)
+    // an exact frame direction reads that view whole
+    blend: Blend = BlendAt(params.grid, FrameDirection(params.grid, front))
+    blended: Texel = AtlasReadBlend(params, color[:], surface[:], blend, 0.5, 0.5, 3, 4)
+    testing.expect(t, blended.alpha == 255 && blended.color == [3]u8{200, 40, 40})
+}
+
+@(test)
+test_bake_fails_instead_of_overrunning_its_storage :: proc(t: ^testing.T) {
+    triangles: [12]geo.Triangle
+    buffer: mesh.Buffer = mesh.BufferMake(triangles[:])
+    mesh.BufferAddBox(&buffer, geo.Box{{-1, 0, -1}, {1, 2, 1}})
+    colors: [12][3]u8
+    params: BakeParams = {grid = GridMake(4), texels = 8, samples = 1}
+    samples: [8 * 8]BakeSample
+    valid: [4 * 8 * 8]u8
+    color: [4 * 8 * 8 * 4]u8
+    surface: [4 * 8 * 8 * 4]u8
+    _, ok := Bake(params, triangles[:], colors[:], {samples[:], valid[:]}, color[:], surface[:])
+    testing.expect(t, ok)
+    _, short := Bake(params, triangles[:], colors[:], {samples[:], valid[:]}, color[:10], surface[:])
+    testing.expect(t, !short)
+    _, none := Bake(params, nil, nil, {samples[:], valid[:]}, color[:], surface[:])
+    testing.expect(t, !none)
+}
