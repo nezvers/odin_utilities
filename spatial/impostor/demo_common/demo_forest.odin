@@ -26,9 +26,8 @@ demo_forest: kit.Demo = {
 VIEW_W :: 640
 VIEW_H :: 360
 SHOWN :: kit.Rect{64, 56, 1152, 648}
-CELLS :: 40                   // cells a side, 16 m each: 640 m
-FAR :: 600.0                  // cells beyond this are not drawn at all
-CACHE_SLOTS :: 4096
+FAR :: 1200.0                 // cells beyond this are not drawn at all
+CACHE_SLOTS :: 16384
 PER_CELL :: 14
 TEXELS :: 32
 HAND_OVER :: 120.0            // metres where a tree's mesh is gone and its card whole
@@ -49,7 +48,7 @@ ground: fl.Ground
 cache: fl.Cache
 cache_slots: [CACHE_SLOTS]fl.CacheSlot
 cached: [CACHE_SLOTS * PER_CELL]fl.Instance
-cells: [6400]fl.CellRef            // SelectCapacity of FAR 600 over 16 m cells is 79 * 79
+cells: [24000]fl.CellRef           // SelectCapacity of FAR 1200 over 16 m cells is 153 * 153
 instances: [CARDS_MAX]im.CardInstance
 meshes: [MESHES_MAX]im.MeshInstance
 card_count: int
@@ -60,13 +59,29 @@ starts: [VIEWS + 1]int
 pixels: [VIEW_W * VIEW_H * 4]u8
 view_texture: kit.Texture = kit.TEXTURE_NONE
 
-hand_over: bool = true      // H: off draws every tree as a card, no meshes
+Mode :: enum {
+    Hand_Over,    // meshes near, cards far, a dither between
+    Cards,        // every tree a card
+    Meshes,       // every tree its mesh: what the cards save is the difference
+}
+mode: Mode             // H cycles
+MODE_NAMES: [Mode]string = {.Hand_Over = "hand over", .Cards = "cards only", .Meshes = "meshes only"}
+// the time of the drawer's call (the render and the read back, which waits for the GPU), per mode, after a few frames of settling
+Timing :: struct {
+    microseconds: f64,
+    frames:       int,
+    settle:       int,
+}
+timings: [Mode]Timing
+draw_us: f32
+hand_over: bool        // mode == .Hand_Over
 eye: [3]f32
 heading: f32
 pitch: f32
 select_us: f32
 bucket_us: f32
 drawn_pixels: int
+tree_triangle_count: int
 background: [4]u8 = {170, 195, 215, 255}
 
 flatHeight :: proc(user: rawptr, x, z: f32) -> (f32, bool) { return 0, true }
@@ -75,6 +90,7 @@ flatNormal :: proc(user: rawptr, x, z: f32) -> [3]f32 { return {0, 1, 0} }
 init :: proc(ctx: ^kit.Context) {
     ctx.background = {30, 34, 40, 255}
     count: int = treeBuild()
+    tree_triangle_count = count
     params = {grid = im.GridMake(VIEWS), texels = TEXELS, samples = SAMPLES}
     card, baked = im.Bake(params, tree_triangles[:count], tree_colors[:count], {samples[:], valid[:]}, color_atlas[:], surface_atlas[:])
     drawer_ready = baked && cards_drawer.init != nil && cards_drawer.init(params, color_atlas[:], surface_atlas[:], tree_triangles[:count], tree_colors[:count])
@@ -106,7 +122,11 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyDown(&ctx.input, .S) { move -= 60 * dt }
     eye.x += math.cos(heading) * move
     eye.z += math.sin(heading) * move
-    if kit.KeyPressed(&ctx.input, .H) { hand_over = !hand_over }
+    if kit.KeyPressed(&ctx.input, .H) {
+        mode = Mode((int(mode) + 1) % len(Mode))
+        timings[mode] = {}
+    }
+    hand_over = mode == .Hand_Over
     if kit.KeyDown(&ctx.input, .Q) { eye.y = min(eye.y + 20 * dt, 200) }
     if kit.KeyDown(&ctx.input, .E) { eye.y = max(eye.y - 20 * dt, 2) }
 }
@@ -127,9 +147,14 @@ selectTrees :: proc(view: CardsView, forward: [3]f32) {
             offset: [3]f32 = centre - view.eye
             distance: f32 = math.sqrt(offset.x * offset.x + offset.y * offset.y + offset.z * offset.z)
             mesh_visible, card_visible: f32 = 1, 1
-            if hand_over { mesh_visible, card_visible = im.HandOverFade(distance, limit, reach * plant.scale) } else { mesh_visible = 0 }
+            switch mode {
+            case .Hand_Over: mesh_visible, card_visible = im.HandOverFade(distance, limit, reach * plant.scale)
+            case .Cards: mesh_visible = 0
+            case .Meshes: card_visible = 0
+            }
             if mesh_visible > 0 && mesh_count < MESHES_MAX {
-                meshes[mesh_count] = {centre = card.offset.y * plant.scale, limit = limit, phase = f32(key & 15)}
+                // limit 0: no fade (a mesh of the meshes only mode is never replaced by a card)
+                meshes[mesh_count] = {centre = card.offset.y * plant.scale, limit = limit if hand_over else 0, phase = f32(key & 15)}
                 fl.InstanceTransform(plant, (^[fl.FLOATS_PER_TRANSFORM]f32)(&meshes[mesh_count].rows))
                 mesh_count += 1
             }
@@ -142,7 +167,7 @@ selectTrees :: proc(view: CardsView, forward: [3]f32) {
 }
 
 draw :: proc(ctx: ^kit.Context) {
-    kit.DrawText(ctx, "forest: W/S move, A/D turn, Q/E height, R/F tilt, H cards only", {20, 10}, 20, kit.WHITE)
+    kit.DrawText(ctx, "forest: W/S move, A/D turn, Q/E height, R/F tilt, H mode (hand over, cards, meshes)", {20, 10}, 20, kit.WHITE)
     forward: [3]f32 = {math.cos(heading) * math.cos(pitch), math.sin(pitch), math.sin(heading) * math.cos(pitch)}
     view: CardsView = {eye = eye, target = eye + forward, fov_degrees = 60, near = 0.5, far = 1500}
     started: time.Tick = time.tick_now()
@@ -152,7 +177,14 @@ draw :: proc(ctx: ^kit.Context) {
     im.CardsBucket(card, params.grid, instances[:card_count], eye, quads[:], starts[:], HAND_OVER if hand_over else 0)
     bucket_us = f32(time.duration_microseconds(time.tick_since(started)))
     if drawer_ready {
+        started = time.tick_now()
         cards_drawer.pixels(view, quads[:card_count], starts[:], meshes[:mesh_count], VIEW_W, VIEW_H, background, pixels[:])
+        draw_us = f32(time.duration_microseconds(time.tick_since(started)))
+        timing: ^Timing = &timings[mode]
+        if timing.settle < 8 { timing.settle += 1 } else {
+            timing.microseconds += f64(draw_us)
+            timing.frames += 1
+        }
         drawn_pixels = 0
         for i in 0 ..< VIEW_W * VIEW_H {
             if pixels[i * 4] != background[0] || pixels[i * 4 + 1] != background[1] || pixels[i * 4 + 2] != background[2] { drawn_pixels += 1 }
@@ -164,7 +196,7 @@ draw :: proc(ctx: ^kit.Context) {
     } else {
         kit.DrawText(ctx, "no card renderer in this build (the raylib and Karl2D demos have one)", {80, 300}, 22, kit.LIGHT_GRAY)
     }
-    kit.DrawText(ctx, fmt.tprintf("%d cells, %d meshes, %d cards   select %.0f us, grouping %.0f us   %s", cell_count, mesh_count, card_count, select_us, bucket_us, cards_drawer.name if drawer_ready else "no renderer"), {64, 20 + 704}, 18, kit.WHITE)
+    kit.DrawText(ctx, fmt.tprintf("%s: %d meshes, %d cards, drawn in %.1f ms   select %.0f us, grouping %.0f us   %s", MODE_NAMES[mode], mesh_count, card_count, draw_us / 1000, select_us, bucket_us, cards_drawer.name if drawer_ready else "no renderer"), {64, 20 + 704}, 18, kit.WHITE)
 }
 
 rules: []kit.Step = {
@@ -186,7 +218,28 @@ script: []kit.Step = {
     kit.Wait(1),
     kit.Tap(.H),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !hand_over && mesh_count == 0 && card_count > mesh_count }, "H draws every tree as a card"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return mode == .Cards && mesh_count == 0 && card_count > 100 }, "H draws every tree as a card"),
     kit.Capture("forest_cards"),
+    // the three modes at the same camera: what the cards save is the difference
+    // a first pass lets the GPU clock up, the numbers are those of the second
+    kit.Check(proc(ctx: ^kit.Context) -> bool { mode = .Meshes; return true }, "warm up the GPU"),
+    kit.Wait(60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { timings = {}; mode = .Hand_Over; return true }, "measure the hand over mode"),
+    kit.Wait(120),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { mode = .Cards; return true }, "measure cards only"),
+    kit.Wait(120),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { mode = .Meshes; return true }, "measure meshes only"),
+    kit.Wait(120),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return mode == .Meshes && card_count == 0 && mesh_count > 100 }, "meshes only draws every tree as its mesh"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // nothing to say without a drawer
+        if !drawer_ready { return true }
+        fmt.printfln("forest draw time (%s, %d x %d, render and read back, %d trees of %d triangles):", cards_drawer.name, VIEW_W, VIEW_H, mesh_count, tree_triangle_count)
+        for m in Mode {
+            t: Timing = timings[m]
+            if t.frames > 0 { fmt.printfln("  %-12s %6.2f ms   (%d frames)", MODE_NAMES[m], t.microseconds / f64(t.frames) / 1000, t.frames) }
+        }
+        return true
+    }, "report the draw time of the three modes"),
     kit.Wait(1),
 }

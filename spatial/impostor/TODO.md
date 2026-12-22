@@ -4,7 +4,8 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 
 - [x] Octahedral view atlas math, blend, billboard quad, CPU bake into color and surface atlases, hand over distances and fades, demo
 - [x] CPU cost of selection, plants and grouping measured (`tool/bench`, numbers in the README)
-- (low) Measure the GPU side (a frame time with cards against all meshes) once a demo has a real tree model
+- [x] GPU side measured with the forest demo's three modes (numbers in the README)
+- (low) Measure again with a real tree model from the foliage assets and at the full window size
 - [x] Glue that draws the cards instanced on raylib and Karl2D (one view per card, unlit, cut out), forest demo
 - [x] The raylib card shader: three views blended, IGN coverage pick, lit by the surface atlas normals
 - [x] The hand over fade (dither) in the card shader (raylib, `CardsBucket`'s `hand_over`)
