@@ -235,6 +235,9 @@ spatial/quadtree
 spatial/quadtree/demo_common
 spatial/quadtree/demo_karl2d
 spatial/quadtree/kit
+spatial/terrain_lod
+spatial/terrain_lod/demo_common
+spatial/terrain_lod/demo_karl2d
 sprite_animation
 sprite_animation/demo_common
 sprite_animation/demo_karl2d
