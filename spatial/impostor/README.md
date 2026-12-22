@@ -1,0 +1,46 @@
+# Impostors
+
+## Build and run
+
+Run from this folder (`cd spatial/impostor`); the commands for checking the whole repository are in the root [README](../../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demo on Karl2D (needs the Karl2D fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo script, headless
+```
+
+A far tree drawn as one picture (a card) instead of thousands of triangles. The picture is chosen from a grid of views baked ahead of time: the views fill a square atlas by a hemi octahedral fold of the upper hemisphere, the three nearest views are blended, and the card faces the camera. No engine, no allocation: the bake runs on your triangles and your buffers, and the draw side is pure functions that a shader or a software renderer can copy. Imports `../geometry3d` for the triangle type only.
+
+```odin
+import im "impostor"
+
+params := im.BakeParams{grid = im.GridMake(25), texels = 32, samples = 4}       // 5 x 5 views of 32 x 32 texels, drawn at 128 x 128
+samples := make([]im.BakeSample, im.BakeSampleCount(params))                    // your scratch, once
+valid   := make([]u8, im.BakeTexelCount(params))
+color   := make([]u8, im.AtlasBytes(params));  surface := make([]u8, im.AtlasBytes(params))
+card, ok := im.Bake(params, triangles, colors, {samples, valid}, color, surface)   // colors: one sRGB color per triangle
+
+// every frame, per far plant
+p := im.Placement{}
+p = im.Place(card, params.grid, position, scale, im.TurnOfFoliageYaw(instance.yaw), camera)
+// p.corners: the quad (bottom left, bottom right, top right, top left); p.blend.frames / .weights: the three views to read
+t := im.AtlasReadBlend(params, color, surface, p.blend, u, v, pixel_x, pixel_y)    // the CPU reference of the card's pixel
+
+switch_at := im.HandOverSwitch(im.HandOverDistance(height, 40, fov, screen_height), cell_hash)
+mesh_visible, card_visible := im.HandOverFade(distance, switch_at, card.reach)     // 0..1 each, dither them with im.DitherKeep
+```
+
+## What it does
+
+- **View grid.** `GridMake(views)` is the squarest grid; `FrameDirection` is where a view is baked from, `FrameOf` the nearest view of a direction, `ViewPlace` the fold (straight up is the centre, the horizon the outer diamond). The grid lines span the whole square, so cells sit on lines: on 5 x 5 there are 16 level views 18 to 27 degrees apart, 8 views 45 to 55 degrees up and one from above. Only the upper hemisphere is baked: a far plant is never seen from below.
+- **Blend.** `BlendAt` returns the corners of the grid triangle that holds the direction and barycentric weights (continuous across edges). Coverage is not blended (blending and cutting keeps one outline and then jumps): `AlphaPick` gives each pixel the alpha of one of the three views by interleaved gradient noise.
+- **Bake.** `Bake` draws every view with an orthographic z buffer, folds the samples down (color averaged in linear light, normals renormalized, depth averaged), makes the coverage binary with an ordered threshold so sparse crowns keep their share, and spreads the color two texels past the outline so filtering has no dark halo. Color atlas: sRGB and coverage. Surface atlas: octahedral normal in the plant's own frame (R, G; a turned copy still lights right), depth (B, 0.5 = card plane), coverage (A).
+- **Card.** `Place` turns the viewer into the plant's frame (`Turned`), picks the views and lays the quad facing the viewer around the vertical axis, `2 * reach` wide and `2 * radius` high, centred on `offset`. `TurnOfFoliageYaw` converts the yaw of a `spatial/foliage` instance (a test checks it against `InstanceTransform`).
+- **Hand over.** `HandOverDistance` (screen size to metres), `HandOverSwitch` (four groups straddle the distance by 6 percent so a frame does not swap every plant), `HandOverFade` (fades over 8 percent bands that do not overlap, so with a dither each pixel draws exactly one of mesh and card), `DitherKeep` (4 x 4 ordered, with a per plant phase).
+- `OctEncode` / `OctDecode` for normals: the sign of zero counts as plus (a sign that gives 0 for 0 puts the back pole on the front pole's cell).
+
+Known limits: flat color and flat normal per triangle (no textures, no alpha cut out leaves, no smooth shading); no ambient occlusion or roughness in the bake; no parallax from the stored depth; no wind (a baked view is still); the view straight above reads upright only for the plant's +x axis (null3D rotates its uv by the eye heading); no merged middle band of cell meshes; no GPU card shader (the CPU reader `AtlasReadBlend` is the reference to port).
+
+The demo `card`: a tree of a trunk and three blobs baked into 25 views; the mouse is the camera around it, the three blended views are outlined in the atlas and the card they give is drawn lit; W/S move the tree away and show the mesh and card visibility.
