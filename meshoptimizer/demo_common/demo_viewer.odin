@@ -97,6 +97,9 @@ State :: struct {
     lock_border, prune, regularize, permissive: bool,
     dirty: bool,                            // the chain has to run again
     view_dirty: [2]bool,
+    use_gpu: bool,                          // the views come from the GPU renderer of the framework (gpu_drawer), when it has one
+    gpu_stale: [2]bool,                     // the mesh of a view changed since it was uploaded
+    gpu_ready: [2]bool,                     // a view has its mesh on the GPU
     camera: rcam.Camera,
     style_view: rsoft.Style,
     color_mode: int,
@@ -164,6 +167,7 @@ init :: proc(ctx: ^kit.Context) {
 
 finit :: proc(ctx: ^kit.Context) {
     for texture in state.textures { kit.TextureUnload(ctx, texture) }
+    for i in 0 ..< 2 { if state.gpu_ready[i] { gpu_drawer.unload(i) } }
     delete(state.file_bytes)
     delete(state.save_bytes)
     dropImages()
@@ -334,6 +338,7 @@ optimize :: proc() {
     if !ok { say("the chain refused this mesh (indices outside of the vertices?)") }
     state.runs += 1
     state.view_dirty = {true, true}
+    state.gpu_stale = {true, true}
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -459,14 +464,21 @@ controls :: proc(c: ^ui.Context, ctx: ^kit.Context, busy: bool) {
 
         ui.UiSeparator(c)
         ui.UiLabelDim(c, "View")
-        if ui.UiSegmented(c, "color", COLOR_MODES[:], &state.color_mode) {
-            state.style_view.color_mode = rsoft.ColorMode(state.color_mode)
-            state.view_dirty = {true, true}
+        if gpu_drawer.upload != nil {
+            if ui.UiSwitch(c, "GPU renderer##gpu", &state.use_gpu) { state.view_dirty = {true, true} }
+        }
+        if state.use_gpu && gpu_drawer.upload != nil {
+            ui.UiLabelDim(c, "The GPU renderer shows lit surfaces with their colors and textures; triangle colors, normals, edges and normal maps are the software renderer's.", .WORDS)
+        } else {
+            if ui.UiSegmented(c, "color", COLOR_MODES[:], &state.color_mode) {
+                state.style_view.color_mode = rsoft.ColorMode(state.color_mode)
+                state.view_dirty = {true, true}
+            }
+            if ui.UiSwitch(c, "Edges##wire", &state.style_view.wireframe) { state.view_dirty = {true, true} }
+            if ui.UiSwitch(c, "Smooth normals##smooth", &state.style_view.smooth) { state.view_dirty = {true, true} }
+            if ui.UiSwitch(c, "Normal maps##normalmaps", &state.style_view.normal_map) { state.view_dirty = {true, true} }
         }
         if ui.UiSegmented(c, "layout", LAYOUTS[:], &state.layout) { state.view_rects = {} }
-        if ui.UiSwitch(c, "Edges##wire", &state.style_view.wireframe) { state.view_dirty = {true, true} }
-        if ui.UiSwitch(c, "Smooth normals##smooth", &state.style_view.smooth) { state.view_dirty = {true, true} }
-        if ui.UiSwitch(c, "Normal maps##normalmaps", &state.style_view.normal_map) { state.view_dirty = {true, true} }
         if ui.UiButton(c, "Frame the model (F)##frame") { frame() }
         ui.UiLabelDim(c, "Left button turns, right or middle button moves, wheel zooms. The same camera drives both views.", .WORDS)
     }
@@ -515,7 +527,18 @@ refreshViews :: proc(ctx: ^kit.Context) {
             indices = state.out_indices[:state.result.index_count]
             parts = state.out_parts[:state.out_part_count]
         }
-        rsoft.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected, state.image_textures, state.tangents)
+        if state.use_gpu && gpu_drawer.upload != nil {
+            if state.gpu_stale[i] || !state.gpu_ready[i] {
+                if state.gpu_ready[i] { gpu_drawer.unload(i) }
+                state.gpu_ready[i] = gpu_drawer.upload(i, vertices, indices, parts, state.image_textures)
+                state.gpu_stale[i] = false
+            }
+        }
+        if state.use_gpu && state.gpu_ready[i] {
+            gpu_drawer.pixels(i, state.camera, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4])
+        } else {
+            rsoft.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected, state.image_textures, state.tangents)
+        }
         kit.TextureUnload(ctx, state.textures[i])
         state.textures[i] = kit.TextureFromPixels(ctx, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4])
     }
@@ -638,6 +661,42 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return len(state.image_textures) == 1 && state.image_textures[0].width == 16 }, "the PNG is decoded"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.out_part_count == 1 && state.out_parts[0].image == 1 }, "the optimized mesh still points to it"),
     kit.Capture("meshoptimizer_viewer_textured"),
+    kit.Wait(1),
+
+    // the GPU renderer of the framework, where it has one: the same textured model, lit and colored like the software picture
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.use_gpu = gpu_drawer.upload != nil
+        state.view_dirty = {true, true}
+        return true
+    }, "the GPU renderer is on where the framework has one"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || (state.gpu_ready[0] && state.gpu_ready[1]) }, "both meshes are on the GPU"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuMatchesSoftware() }, "the GPU picture covers the same pixels as the software picture and is close in color"),
+    kit.Capture("meshoptimizer_viewer_gpu"),
+}
+
+// The picture of the optimized view from the GPU against the software renderer for the same mesh and camera: the same silhouette, and about the same colors where both draw
+gpuMatchesSoftware :: proc() -> bool {
+    width: int = state.targets[1].width
+    pixel_bytes, depth_bytes := rsoft.TargetBytes(width, VIEW_HEIGHT)
+    target: rsoft.Target = {width = width, height = VIEW_HEIGHT, pixels = make([]u8, pixel_bytes, context.temp_allocator), depth = make([]f32, depth_bytes / size_of(f32), context.temp_allocator)}
+    style: rsoft.Style = {smooth = true}
+    rsoft.RenderParts(&target, state.camera, style, state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], state.out_parts[:state.out_part_count], state.projected, state.image_textures)
+    gpu: []u8 = state.target_pixels[1]
+    both, only_one, difference: int
+    for i in 0 ..< width * VIEW_HEIGHT {
+        a: [3]u8 = {gpu[i * 4], gpu[i * 4 + 1], gpu[i * 4 + 2]}
+        b: [3]u8 = {target.pixels[i * 4], target.pixels[i * 4 + 1], target.pixels[i * 4 + 2]}
+        a_drawn: bool = a != {rsoft.BACKGROUND.r, rsoft.BACKGROUND.g, rsoft.BACKGROUND.b}
+        b_drawn: bool = b != {rsoft.BACKGROUND.r, rsoft.BACKGROUND.g, rsoft.BACKGROUND.b}
+        if a_drawn && b_drawn {
+            both += 1
+            difference += abs(int(a.r) - int(b.r)) + abs(int(a.g) - int(b.g)) + abs(int(a.b) - int(b.b))
+        } else if a_drawn != b_drawn {
+            only_one += 1
+        }
+    }
+    return both > 1000 && only_one * 20 < both && difference < both * 3 * 6
 }
 
 loads_before: int

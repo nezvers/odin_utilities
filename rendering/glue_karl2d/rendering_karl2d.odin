@@ -1,0 +1,214 @@
+package render_karl2d
+
+// The GPU renderer of `rendering` for Karl2D: a mesh of `render_mesh` (vertices, indices, parts) uploaded once through the 3D layer of the Karl2D fork (`karl2d.r3d_*`, branch
+// `render3d`, not in upstream Karl2D), drawn from a `render_camera` orbit camera and lit the way `render_software` does (a light above the camera on the left, 0.22 ambient,
+// the base color factor times the base color texture): the layer is given a ramp texture that makes its toon light a plain `max(dot(n, l), 0)`.
+// Karl2D has to be started with `depth_test = true` and `karl2d.r3d_init()` called once.
+//
+// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no normal, metallic, emissive or occlusion maps, no transparency (alpha mode is ignored),
+// back faces are culled (a part is wound to face its vertex normals; the CPU renderer draws both sides, and a part that mixes windings shows holes here), triangles outside of every part are not drawn.
+
+import "base:runtime"
+import "core:math"
+import k2 "../../karl2d"
+import rcam "../camera"
+import rmesh "../mesh"
+import rtex "../texture"
+
+NO_TEXTURE :: -1
+RAMP_SIZE :: 256
+
+// A part of a mesh on the GPU
+Chunk :: struct {
+    mesh:    k2.R3d_Mesh,
+    tint:    [4]f32,          // the factor of a textured part (linear, as the file has it), else the part color as it shows
+    texture: int,             // the index in Model.textures or NO_TEXTURE
+}
+
+// A mesh on the GPU, made by `ModelUpload`
+Model :: struct {
+    chunks:    []Chunk,
+    textures:  []k2.Texture,  // one per image, TEXTURE_NONE where the image could not be read
+    allocator: runtime.Allocator,
+}
+
+// The light ramp and the picture the model is drawn into when it is read back
+Renderer :: struct {
+    ramp:   k2.Texture,
+    target: k2.Render_Texture,
+    size:   [2]int,
+}
+
+// The ramp that turns the half Lambert of the layer (`n . l * 0.5 + 0.5`) into `max(n . l, 0)`. Call once after the window is open.
+RendererInit :: proc(renderer: ^Renderer) {
+    pixels: [RAMP_SIZE * 4]u8
+    for i in 0 ..< RAMP_SIZE {
+        t: f32 = f32(i) / f32(RAMP_SIZE - 1)
+        value: u8 = u8(max(2 * t - 1, 0) * 255)
+        // the shader samples the ramp with a repeating sampler: a light that hits a surface head on (t a hair over 1) wraps to the first texel and would leave a dark spot.
+        // What faces away from the light head on is a back face, which is culled, so the first texel can take the value of the last one.
+        if i == 0 { value = 255 }
+        pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = value, value, value, 255
+    }
+    renderer.ramp = k2.create_texture(RAMP_SIZE, 1, .RGBA_8_Norm)
+    k2.update_texture(renderer.ramp, pixels[:], {0, 0, RAMP_SIZE, 1})
+    k2.set_texture_filter(renderer.ramp, .Linear)
+}
+
+RendererUnload :: proc(renderer: ^Renderer) {
+    if renderer.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(renderer.target) }
+    if renderer.ramp != k2.TEXTURE_NONE { k2.destroy_texture(renderer.ramp) }
+    renderer^ = {}
+}
+
+// Puts the part ranges of a mesh on the GPU. `images` are the decoded textures of the parts (an empty one for an image that could not be read). `allocator` holds the
+// chunk list and, while the upload runs, the vertices of one part. False when nothing could be uploaded.
+ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture, allocator: runtime.Allocator) -> bool {
+    model.allocator = allocator
+    if len(vertices) == 0 || len(indices) < 3 { return false }
+    default_part: [1]rmesh.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}}}
+    ranges: []rmesh.Part = parts if len(parts) > 0 else default_part[:]
+
+    chunks, chunk_err := make([]Chunk, len(ranges), allocator)
+    textures, texture_err := make([]k2.Texture, len(images), allocator)
+    remap, remap_err := make([]u32, len(vertices), allocator)
+    defer delete(remap, allocator)
+    if chunk_err != nil || texture_err != nil || remap_err != nil { return false }
+    model.chunks, model.textures = chunks, textures
+    for i in 0 ..< len(remap) { remap[i] = max(u32) }
+    for image, i in images {
+        model.textures[i] = k2.TEXTURE_NONE
+        if image.width <= 0 { continue }
+        model.textures[i] = textureUpload(image)
+    }
+
+    made: int
+    for part in ranges {
+        count: int = min(part.index_count, len(indices) - part.index_offset) / 3 * 3
+        if count < 3 { continue }
+        local_indices, index_err := make([]u32, count, allocator)
+        local_vertices, vertex_err := make([]k2.R3d_Vertex, count, allocator)     // a part has at most one new vertex per index
+        defer delete(local_indices, allocator)
+        defer delete(local_vertices, allocator)
+        if index_err != nil || vertex_err != nil { return false }
+        used: int
+        for i in 0 ..< count {
+            source: u32 = indices[part.index_offset + i]
+            if remap[source] == max(u32) {
+                v: rmesh.Vertex = vertices[source]
+                local_vertices[used] = {position = v.position, normal = v.normal, uv = v.uv, color = {255, 255, 255, 255}}
+                remap[source] = u32(used)
+                used += 1
+            }
+            local_indices[i] = remap[source]
+        }
+        for i in 0 ..< count { remap[indices[part.index_offset + i]] = max(u32) }
+
+        // the layer culls back faces: a part is wound the way its vertex normals point (most of its triangles decide), so a mesh with the other winding is not seen from inside
+        agree: int
+        for t := 0; t + 2 < count; t += 3 {
+            a, b, c: k2.R3d_Vertex = local_vertices[local_indices[t]], local_vertices[local_indices[t + 1]], local_vertices[local_indices[t + 2]]
+            e1, e2: [3]f32 = b.position - a.position, c.position - a.position
+            face: [3]f32 = {e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x}
+            n: [3]f32 = a.normal + b.normal + c.normal
+            agree += 1 if face.x * n.x + face.y * n.y + face.z * n.z >= 0 else -1
+        }
+        if agree < 0 {
+            for t := 0; t + 2 < count; t += 3 { local_indices[t + 1], local_indices[t + 2] = local_indices[t + 2], local_indices[t + 1] }
+        }
+
+        mesh, ok := k2.r3d_mesh_create(local_vertices[:used], local_indices)
+        if !ok { continue }
+        texture: int = NO_TEXTURE
+        tint: [4]f32 = {clamp(part.color.r, 0, 1), clamp(part.color.g, 0, 1), clamp(part.color.b, 0, 1), 1}
+        if image := part.image; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE {
+            texture = image - 1
+        } else if len(parts) > 0 {
+            // the color the CPU renderer shows for a part without a texture (the linear factor as an sRGB color)
+            tint = {srgb(part.color.r), srgb(part.color.g), srgb(part.color.b), 1}
+        } else {
+            tint = {190.0 / 255, 198.0 / 255, 210.0 / 255, 1}
+        }
+        model.chunks[made] = {mesh = mesh, tint = tint, texture = texture}
+        made += 1
+    }
+    model.chunks = model.chunks[:made]
+    return made > 0
+}
+
+@(private)
+srgb :: proc(value: f32) -> f32 {
+    return math.pow(clamp(value, 0, 1), 1.0 / 2.2)
+}
+
+// The image with all of its levels, so a far away surface is not noisy
+@(private)
+textureUpload :: proc(image: rtex.Texture) -> k2.Texture {
+    levels: int = min(1 + len(image.levels), k2.get_max_mip_levels(image.width, image.height))
+    texture, ok := k2.create_texture(image.width, image.height, .RGBA_8_Norm, levels)
+    if !ok { return k2.TEXTURE_NONE }
+    k2.update_texture(texture, image.pixels, {0, 0, f32(image.width), f32(image.height)})
+    for level, i in image.levels {
+        if i + 1 >= levels { break }
+        k2.update_texture(texture, level.pixels, {0, 0, f32(level.width), f32(level.height)}, mip_level = i + 1)
+    }
+    k2.set_texture_sampler(texture, k2.Texture_Sampler{scale_down_filter = .Linear, scale_up_filter = .Linear, mip_filter = .Linear, wrap_x = .Repeat, wrap_y = .Repeat})
+    return texture
+}
+
+ModelUnload :: proc(model: ^Model) {
+    for chunk in model.chunks { k2.r3d_mesh_destroy(chunk.mesh) }
+    for texture in model.textures { if texture != k2.TEXTURE_NONE { k2.destroy_texture(texture) } }
+    delete(model.chunks, model.allocator)
+    delete(model.textures, model.allocator)
+    model^ = {}
+}
+
+// Draws the model into the target that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera) {
+    basis: rcam.Basis = rcam.CameraBasis(camera)
+    light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
+    light = light / math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
+    view: k2.R3d_Camera = {
+        position = basis.eye, target = camera.target, up = {0, 1, 0},
+        fov_y_degrees = camera.fov * 180 / math.PI,
+        near = camera.distance * 0.01, far = camera.distance * 100,
+    }
+    environment: k2.R3d_Environment = k2.r3d_environment_default()
+    environment.sun_direction = light
+    environment.sun_color = {1, 1, 1}
+    environment.ambient_sky, environment.ambient_ground = {}, {}
+    environment.fog_density = 0
+
+    material: k2.R3d_Material = k2.r3d_material_default()
+    material.ramp = renderer.ramp
+    material.toon_ramp_mix = 1
+    material.shade_floor = 0.22
+    material.rim_color = {}
+    material.outline_width = 0
+    k2.r3d_begin_scene(view, environment)
+    for chunk in model.chunks {
+        material.tint = chunk.tint
+        material.albedo = k2.TEXTURE_NONE if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
+        if chunk.texture != NO_TEXTURE { material.tint = {chunk.tint.r, chunk.tint.g, chunk.tint.b, 1} }
+        k2.r3d_draw_one(chunk.mesh, material, 1)
+    }
+    k2.r3d_end_scene()
+}
+
+// Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
+// places that want pixels (a texture of the demo kit, a test). The read back uses temporary memory.
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8) {
+    assert(len(pixels) >= width * height * 4)
+    if renderer.target.render_target == k2.RENDER_TARGET_NONE || renderer.size != {width, height} {
+        if renderer.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(renderer.target) }
+        renderer.target = k2.create_render_texture(width, height)
+        renderer.size = {width, height}
+    }
+    k2.set_render_texture(renderer.target)
+    k2.clear({background.r, background.g, background.b, background.a})
+    ModelDraw(renderer, model, camera)
+    read, _, _, ok := k2.r3d_read_pixels(renderer.target, context.temp_allocator)
+    k2.set_render_texture(nil)
+    if ok { copy(pixels[:width * height * 4], read) }
+}
