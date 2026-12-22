@@ -20,7 +20,8 @@ demo_chunks: kit.Demo = {
 // A terrain of 64 x 64 base cells of 16 m (a heightmap of hills) seen from above. The camera is the mouse, E/Q raise and lower it: the level of a cell comes from the distance to its box
 // with the heights of the heightmap, so a high camera sees coarser chunks and a hill the camera looks at from above keeps its detail. Each chunk is one square (a fill by level, 0 bright and near, 3 dark and far); an orange edge is a
 // flagged side: the chunk collapses that edge to the spacing of its coarser neighbour. The numbers compare the triangles of all chunks (stitched meshes of 8 quads a base cell, halved
-// per level) with the whole terrain at the finest level. W/S change how far the levels reach.
+// per level) with the whole terrain at the finest level. W/S change how far the levels reach. M switches the rule: fixed ranges, or the screen error (`ParamsScreenError`: a level is
+// used while a cell of the next level would show more than 120 pixels, W/S scale the error), with the heights read from a pyramid of boxes (`Bounds`) instead of the heightmap.
 SIDE :: 64
 PIXELS :: 10.0
 OFFSET :: kit.Vec2{20, 60}
@@ -41,6 +42,12 @@ reach: f32 = 1
 SAMPLES :: 129
 heights: [SAMPLES * SAMPLES]f32
 ground: hm.Heightmap
+bounds: tl.Bounds
+bounds_storage: [SIDE * SIDE * 4]f32
+by_error: bool
+FOV :: 1.0471976      // 60 degrees
+SCREEN :: 540.0       // pixels the view is tall
+ERROR :: 120.0        // pixels a cell may show before the next level takes over
 
 groundRange :: proc(user: rawptr, low, high: [2]f32) -> (f32, f32) { return hm.HeightmapRegionBounds(&ground, low, high) }
 
@@ -59,12 +66,14 @@ init :: proc(ctx: ^kit.Context) {
         }
     }
     hm.HeightmapRefresh(&ground)
-    params.range = groundRange
+    tl.BoundsInit(&bounds, SIDE, SIDE, CELL, {}, 4, bounds_storage[:], groundRange)
+    params.range, params.range_user = tl.BoundsRange, &bounds
+    by_error = false
     refresh()
 }
 
 refresh :: proc() {
-    tl.ParamsLods(&params, {80 * reach, 200 * reach, 420 * reach})
+    if by_error { tl.ParamsScreenError(&params, FOV, SCREEN, ERROR / reach, 3) } else { tl.ParamsLods(&params, {80 * reach, 200 * reach, 420 * reach}) }
     chunk_count = tl.Select(&params, {camera.x, camera_y, camera.y}, levels[:], taken[:], chunks[:])
     triangles = 0
     for chunk in chunks[:chunk_count] {
@@ -75,6 +84,7 @@ refresh :: proc() {
 update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .W) { reach = min(reach * 1.5, 6) }
     if kit.KeyPressed(&ctx.input, .S) { reach = max(reach / 1.5, 0.3) }
+    if kit.KeyPressed(&ctx.input, .M) { by_error = !by_error }
     if kit.KeyPressed(&ctx.input, .E) { camera_y = min(camera_y + 60, 600) }
     if kit.KeyPressed(&ctx.input, .Q) { camera_y = max(camera_y - 60, 0) }
     mouse: kit.Vec2 = (ctx.input.mouse_position - OFFSET) / PIXELS * CELL
@@ -104,15 +114,17 @@ draw :: proc(ctx: ^kit.Context) {
     }
     eye: kit.Vec2 = OFFSET + camera / CELL * PIXELS
     kit.DrawCircle(ctx, eye, 6, kit.WHITE)
-    kit.DrawText(ctx, "chunks: the mouse is the camera, W/S reach, E/Q camera height", {20, 10}, 20, kit.WHITE)
+    kit.DrawText(ctx, "chunks: the mouse is the camera, W/S reach, E/Q camera height, M rule", {20, 10}, 20, kit.WHITE)
     uniform: int = SIDE * SIDE * BASE_SEGMENTS * BASE_SEGMENTS * 2
     x: f32 = 20 + SIDE * PIXELS + 30
     kit.DrawText(ctx, fmt.tprintf("chunks     %d  (cells %d)", chunk_count, SIDE * SIDE), {x, 80}, 20, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("triangles  %d", triangles), {x, 110}, 20, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("all fine   %d  (%.0f times more)", uniform, f32(uniform) / f32(max(triangles, 1))), {x, 140}, 20, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("camera height %.0f m", camera_y), {x, 170}, 20, kit.WHITE)
-    kit.DrawText(ctx, "bright: level 0 .. dark: level 3", {x, 210}, 18, kit.LIGHT_GRAY)
-    kit.DrawText(ctx, "orange edge: collapsed to the coarser neighbour", {x, 234}, 18, {255, 150, 30, 255})
+    rule: string = fmt.tprintf("rule: screen error %.0f px, ranges %.0f %.0f %.0f m", ERROR / reach, params.lod_ranges[0], params.lod_ranges[1], params.lod_ranges[2]) if by_error else "rule: fixed ranges"
+    kit.DrawText(ctx, rule, {x, 194}, 18, kit.WHITE)
+    kit.DrawText(ctx, "bright: level 0 .. dark: level 3", {x, 222}, 18, kit.LIGHT_GRAY)
+    kit.DrawText(ctx, "orange edge: collapsed to the coarser neighbour", {x, 246}, 18, {255, 150, 30, 255})
 }
 
 // every cell is in one chunk, and no chunk has a side that is both finer and coarser than its neighbours
@@ -131,6 +143,23 @@ rules: []kit.Step = {
         }
         return true
     }, "neighbouring cells are never more than one level apart"),
+    kit.Always(proc(ctx: ^kit.Context) -> bool {
+        if !by_error { return true }
+        // a cell of level 1 and up never shows more than the error (the neighbour rule only makes levels finer)
+        for z in 0 ..< SIDE {
+            for x in 0 ..< SIDE {
+                lod: int = int(levels[z * SIDE + x])
+                if lod == 0 || lod == params.lod_count { continue }
+                low: [2]f32 = {f32(x), f32(z)} * CELL
+                lowest, highest := hm.HeightmapRegionBounds(&ground, low, low + CELL)
+                dx: f32 = max(low.x - camera.x, 0, camera.x - (low.x + CELL))
+                dz: f32 = max(low.y - camera.y, 0, camera.y - (low.y + CELL))
+                dy: f32 = max(lowest - camera_y, 0, camera_y - highest)
+                if tl.CellScreenError(&params, lod, math.sqrt(dx * dx + dy * dy + dz * dz), FOV, SCREEN) > ERROR / reach + 0.01 { return false }
+            }
+        }
+        return true
+    }, "in the screen error rule no cell shows more than the error"),
 }
 
 script: []kit.Step = {
@@ -153,5 +182,11 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return camera_y > 100 && chunk_count < before_count }, "a higher camera sees coarser chunks"),
     kit.Capture("chunks_end"),
+    kit.Wait(1),
+    kit.Tap(.M),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return by_error && params.lod_ranges[1] > params.lod_ranges[0] * 1.9 }, "M picks the screen error rule: each range is twice the one before"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return chunk_count > 10 && chunk_count < SIDE * SIDE / 2 }, "the rule still merges the far terrain"),
+    kit.Capture("chunks_error"),
     kit.Wait(1),
 }

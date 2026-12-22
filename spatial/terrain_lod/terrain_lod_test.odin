@@ -279,3 +279,139 @@ test_grid_indices_face_up_and_cover_the_grid :: proc(t: ^testing.T) {
         testing.expect_value(t, area, f32(36))
     }
 }
+
+// ---- screen error and height boxes (terrain_lod_error.odin)
+
+@(test)
+test_the_ranges_follow_the_screen_error_rule :: proc(t: ^testing.T) {
+    params: Params = {width = W, depth = D, cell = 10, max_cells_log2 = 3}
+    fov: f32 = math.to_radians(f32(60))
+    ParamsScreenError(&params, fov, 1080, 2, 3)
+    testing.expect_value(t, params.lod_count, 3)
+    scale: f32 = ScreenScale(fov, 1080, 2)
+    for i in 0 ..< 3 {
+        // a cell of the level above the range shows exactly the error at the range's distance
+        testing.expect(t, abs(CellScreenError(&params, i + 1, params.lod_ranges[i], fov, 1080) - 2) < 1e-3)
+        testing.expect(t, abs(params.lod_ranges[i] - 10 * f32(int(1) << uint(i + 1)) * scale) < 1e-2)
+    }
+    // a narrow field of view or a taller screen keeps detail farther out, a larger error allows coarser ground sooner
+    narrow: Params = params
+    ParamsScreenError(&narrow, math.to_radians(f32(30)), 1080, 2, 3)
+    testing.expect(t, narrow.lod_ranges[0] > params.lod_ranges[0])
+    tall: Params = params
+    ParamsScreenError(&tall, fov, 2160, 2, 3)
+    testing.expect(t, abs(tall.lod_ranges[0] - 2 * params.lod_ranges[0]) < 1e-2)
+    loose: Params = params
+    ParamsScreenError(&loose, fov, 1080, 8, 3)
+    testing.expect(t, loose.lod_ranges[0] < params.lod_ranges[0])
+}
+
+@(test)
+test_no_chosen_level_shows_more_than_the_error :: proc(t: ^testing.T) {
+    scratch_levels: [W * D]u8
+    scratch_taken: [W * D]bool
+    scratch_out: [W * D]Chunk
+    params: Params = {width = W, depth = D, cell = 10, max_cells_log2 = 3}
+    fov: f32 = math.to_radians(f32(60))
+    ParamsScreenError(&params, fov, 720, 3, 3)
+    for camera in ([][3]f32{{5, 4, 5}, {160, 30, 120}, {315, 0, 235}}) {
+        n: int = Select(&params, camera, scratch_levels[:], scratch_taken[:], scratch_out[:])
+        testing.expect(t, n > 0)
+        for cz in 0 ..< D {
+            for cx in 0 ..< W {
+                lod: int = int(scratch_levels[cz * W + cx])
+                if lod == 0 || lod == params.lod_count { continue }
+                low: [2]f32 = {f32(cx) * 10, f32(cz) * 10}
+                dx: f32 = max(low.x - camera.x, 0, camera.x - (low.x + 10))
+                dz: f32 = max(low.y - camera.z, 0, camera.z - (low.y + 10))
+                distance: f32 = math.sqrt(dx * dx + camera.y * camera.y + dz * dz)
+                // the neighbour rule only ever makes a level finer, so the error stays under the limit
+                testing.expect(t, CellScreenError(&params, lod, distance, fov, 720) <= 3 + 1e-3)
+            }
+        }
+    }
+}
+
+boundsSurface :: proc(user: rawptr, low, high: [2]f32) -> (lowest, highest: f32) {
+    // a bumpy ground: the box of a rectangle is the extremes of the corners and the middle
+    f :: proc(x, z: f32) -> f32 { return 40 * math.sin(x * 0.05) * math.cos(z * 0.07) + 0.1 * x }
+    points: [5][2]f32 = {low, {high.x, low.y}, {low.x, high.y}, high, (low + high) * 0.5}
+    lowest, highest = math.INF_F32, -math.INF_F32
+    for p in points {
+        h: f32 = f(p.x, p.y)
+        lowest, highest = min(lowest, h), max(highest, h)
+    }
+    return
+}
+
+@(test)
+test_bounds_hold_every_cell_and_never_shrink_a_rectangle :: proc(t: ^testing.T) {
+    storage: [W * D * 4]f32
+    bounds: Bounds
+    BoundsInit(&bounds, W, D, 10, {0, 0}, 4, storage[:], boundsSurface)
+    // one cell: exact
+    for cz in 0 ..< D {
+        for cx in 0 ..< W {
+            low: [2]f32 = {f32(cx) * 10, f32(cz) * 10}
+            lowest, highest := BoundsRange(&bounds, low, low + 10)
+            exact_low, exact_high := boundsSurface(nil, low, low + 10)
+            testing.expect_value(t, lowest, exact_low)
+            testing.expect_value(t, highest, exact_high)
+        }
+    }
+    // any rectangle: the answer holds the union of its cells
+    rectangles: [][4]f32 = {{0, 0, 320, 240}, {15, 22, 133, 99}, {100, 100, 101, 101}, {250, 200, 400, 300}, {-30, -30, 25, 25}}
+    for r in rectangles {
+        lowest, highest := BoundsRange(&bounds, {r[0], r[1]}, {r[2], r[3]})
+        for cz in max(int(r[1] / 10), 0) ..< min(int(math.ceil(r[3] / 10)), D) {
+            for cx in max(int(r[0] / 10), 0) ..< min(int(math.ceil(r[2] / 10)), W) {
+                low: [2]f32 = {f32(cx) * 10, f32(cz) * 10}
+                cell_low, cell_high := boundsSurface(nil, low, low + 10)
+                testing.expect(t, lowest <= cell_low && highest >= cell_high)
+            }
+        }
+    }
+    // off the grid
+    lowest, highest := BoundsRange(&bounds, {-100, -100}, {-50, -50})
+    testing.expect(t, lowest == 0 && highest == 0)
+}
+
+@(test)
+test_select_with_bounds_equals_select_with_the_range_proc :: proc(t: ^testing.T) {
+    scratch_levels: [2][W * D]u8
+    scratch_taken: [W * D]bool
+    scratch_out: [W * D]Chunk
+    storage: [W * D * 4]f32
+    bounds: Bounds
+    BoundsInit(&bounds, W, D, 10, {0, 0}, 4, storage[:], boundsSurface)
+    direct: Params = testParams()
+    direct.range = boundsSurface
+    via: Params = testParams()
+    via.range, via.range_user = BoundsRange, &bounds
+    for camera in ([][3]f32{{5, 0, 5}, {160, 90, 120}, {315, 20, 235}}) {
+        a: int = Select(&direct, camera, scratch_levels[0][:], scratch_taken[:], scratch_out[:])
+        b: int = Select(&via, camera, scratch_levels[1][:], scratch_taken[:], scratch_out[:])
+        testing.expect_value(t, a, b)
+        testing.expect(t, scratch_levels[0] == scratch_levels[1])
+    }
+}
+
+@(test)
+test_bounds_refresh_follows_a_change_of_the_ground :: proc(t: ^testing.T) {
+    storage: [W * D * 4]f32
+    bounds: Bounds
+    raise: f32 = 0
+    ground :: proc(user: rawptr, low, high: [2]f32) -> (lowest, highest: f32) {
+        raise: ^f32 = cast(^f32)user
+        return 0, (raise^ if low.x < 50 else 0)
+    }
+    BoundsInit(&bounds, W, D, 10, {0, 0}, 4, storage[:], ground, &raise)
+    _, before := BoundsRange(&bounds, {0, 0}, {320, 240})
+    testing.expect_value(t, before, 0)
+    raise = 77
+    BoundsRefresh(&bounds, {0, 0}, {30, 30}, ground, &raise)
+    _, after := BoundsRange(&bounds, {0, 0}, {320, 240})
+    testing.expect_value(t, after, 77)
+    _, elsewhere := BoundsRange(&bounds, {200, 100}, {260, 160})
+    testing.expect_value(t, elsewhere, 0)
+}
