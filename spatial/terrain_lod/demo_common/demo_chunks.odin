@@ -2,7 +2,9 @@
 package demo_common
 
 import "core:fmt"
+import "core:math"
 import tl ".."
+import hm "../../heightmap"
 import kit "../../../demo_kit"
 
 @(private = "package")
@@ -15,7 +17,8 @@ demo_chunks: kit.Demo = {
     rules = rules,
 }
 
-// A terrain of 64 x 64 base cells of 16 m seen from above. The camera is the mouse. Each chunk is one square (a fill by level, 0 bright and near, 3 dark and far); an orange edge is a
+// A terrain of 64 x 64 base cells of 16 m (a heightmap of hills) seen from above. The camera is the mouse, E/Q raise and lower it: the level of a cell comes from the distance to its box
+// with the heights of the heightmap, so a high camera sees coarser chunks and a hill the camera looks at from above keeps its detail. Each chunk is one square (a fill by level, 0 bright and near, 3 dark and far); an orange edge is a
 // flagged side: the chunk collapses that edge to the spacing of its coarser neighbour. The numbers compare the triangles of all chunks (stitched meshes of 8 quads a base cell, halved
 // per level) with the whole terrain at the finest level. W/S change how far the levels reach.
 SIDE :: 64
@@ -32,19 +35,37 @@ indices: [64 * 64 * 6]u32
 chunk_count: int
 triangles: int
 camera: [2]f32
+camera_y: f32 = 60
+before_count: int
 reach: f32 = 1
+SAMPLES :: 129
+heights: [SAMPLES * SAMPLES]f32
+ground: hm.Heightmap
+
+groundRange :: proc(user: rawptr, low, high: [2]f32) -> (f32, f32) { return hm.HeightmapRegionBounds(&ground, low, high) }
 
 init :: proc(ctx: ^kit.Context) {
     ctx.background = {30, 32, 36, 255}
     params = {width = SIDE, depth = SIDE, cell = CELL, max_cells_log2 = 3}
     camera = {SIDE * CELL * 0.25, SIDE * CELL * 0.5}
     reach = 1
+    camera_y = 60
+    hm.HeightmapInit(&ground, heights[:], SAMPLES, SAMPLES, SIDE * CELL / f32(SAMPLES - 1))
+    for iz in 0 ..< SAMPLES {
+        for ix in 0 ..< SAMPLES {
+            x: f32 = f32(ix) * 0.09
+            z: f32 = f32(iz) * 0.09
+            hm.HeightmapSet(&ground, ix, iz, 60 + 55 * math.sin(x * 0.8 + 0.5) * math.cos(z * 0.7) + 25 * math.sin(x * 2.1 + z * 1.7))
+        }
+    }
+    hm.HeightmapRefresh(&ground)
+    params.range = groundRange
     refresh()
 }
 
 refresh :: proc() {
     tl.ParamsLods(&params, {80 * reach, 200 * reach, 420 * reach})
-    chunk_count = tl.Select(&params, camera, levels[:], taken[:], chunks[:])
+    chunk_count = tl.Select(&params, {camera.x, camera_y, camera.y}, levels[:], taken[:], chunks[:])
     triangles = 0
     for chunk in chunks[:chunk_count] {
         triangles += tl.ChunkIndices(tl.ChunkSegments(chunk, BASE_SEGMENTS), chunk.edges, indices[:]) / 3
@@ -54,13 +75,22 @@ refresh :: proc() {
 update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .W) { reach = min(reach * 1.5, 6) }
     if kit.KeyPressed(&ctx.input, .S) { reach = max(reach / 1.5, 0.3) }
+    if kit.KeyPressed(&ctx.input, .E) { camera_y = min(camera_y + 60, 600) }
+    if kit.KeyPressed(&ctx.input, .Q) { camera_y = max(camera_y - 60, 0) }
     mouse: kit.Vec2 = (ctx.input.mouse_position - OFFSET) / PIXELS * CELL
     if mouse.x >= 0 && mouse.y >= 0 && mouse.x < SIDE * CELL && mouse.y < SIDE * CELL { camera = mouse }
     refresh()
 }
 
 draw :: proc(ctx: ^kit.Context) {
-    shades := [4]kit.Color{{120, 220, 120, 255}, {80, 170, 110, 255}, {50, 120, 100, 255}, {35, 80, 90, 255}}
+    for z in 0 ..< SIDE {
+        for x in 0 ..< SIDE {
+            h, _ := hm.HeightmapHeight(&ground, (f32(x) + 0.5) * CELL, (f32(z) + 0.5) * CELL)
+            g: u8 = u8(math.clamp(h * 1.6, 0, 255))
+            kit.DrawRect(ctx, {OFFSET.x + f32(x) * PIXELS, OFFSET.y + f32(z) * PIXELS, PIXELS, PIXELS}, {g / 3, g / 2, g / 3, 255})
+        }
+    }
+    shades := [4]kit.Color{{120, 240, 120, 150}, {80, 190, 140, 150}, {50, 130, 170, 150}, {40, 70, 200, 150}}
     for chunk in chunks[:chunk_count] {
         size: f32 = f32(chunk.cells) * PIXELS
         at: kit.Vec2 = OFFSET + kit.Vec2{f32(chunk.x), f32(chunk.z)} * PIXELS
@@ -74,14 +104,15 @@ draw :: proc(ctx: ^kit.Context) {
     }
     eye: kit.Vec2 = OFFSET + camera / CELL * PIXELS
     kit.DrawCircle(ctx, eye, 6, kit.WHITE)
-    kit.DrawText(ctx, "chunks: the mouse is the camera, W/S change how far the levels reach", {20, 10}, 20, kit.WHITE)
+    kit.DrawText(ctx, "chunks: the mouse is the camera, W/S reach, E/Q camera height", {20, 10}, 20, kit.WHITE)
     uniform: int = SIDE * SIDE * BASE_SEGMENTS * BASE_SEGMENTS * 2
     x: f32 = 20 + SIDE * PIXELS + 30
     kit.DrawText(ctx, fmt.tprintf("chunks     %d  (cells %d)", chunk_count, SIDE * SIDE), {x, 80}, 20, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("triangles  %d", triangles), {x, 110}, 20, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("all fine   %d  (%.0f times more)", uniform, f32(uniform) / f32(max(triangles, 1))), {x, 140}, 20, kit.WHITE)
-    kit.DrawText(ctx, "bright: level 0 .. dark: level 3", {x, 190}, 18, kit.LIGHT_GRAY)
-    kit.DrawText(ctx, "orange edge: collapsed to the coarser neighbour", {x, 214}, 18, {255, 150, 30, 255})
+    kit.DrawText(ctx, fmt.tprintf("camera height %.0f m", camera_y), {x, 170}, 20, kit.WHITE)
+    kit.DrawText(ctx, "bright: level 0 .. dark: level 3", {x, 210}, 18, kit.LIGHT_GRAY)
+    kit.DrawText(ctx, "orange edge: collapsed to the coarser neighbour", {x, 234}, 18, {255, 150, 30, 255})
 }
 
 // every cell is in one chunk, and no chunk has a side that is both finer and coarser than its neighbours
@@ -117,6 +148,10 @@ script: []kit.Step = {
     kit.Tap(.W),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return reach > 1.4 }, "W lets the levels reach further"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { before_count = chunk_count; return true }, "remember the chunks"),
+    kit.Tap(.E),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return camera_y > 100 && chunk_count < before_count }, "a higher camera sees coarser chunks"),
     kit.Capture("chunks_end"),
     kit.Wait(1),
 }

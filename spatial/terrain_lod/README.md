@@ -11,15 +11,15 @@ odin run demo_karl2d                      # the same demo on Karl2D (needs the K
 odin test demo_common -strict-style -vet  # demo script, headless
 ```
 
-The chunks of a big terrain to draw around a camera, with no engine and no allocation. The terrain is a grid of equal square cells; every cell gets a level of detail from its distance, neighbours are held to one level apart, and aligned squares of cells at one level are merged into one chunk (2, 4, 8 ... cells a side), so a far field is a few big draw calls. A chunk with a coarser neighbour carries a flag for that side, and `ChunkIndices` writes a chunk mesh whose flagged edge has the coarser neighbour's vertices, so seams have no cracks and need no skirts. Imports nothing.
+The chunks of a big terrain to draw around a camera, with no engine and no allocation. The terrain is a grid of equal square cells; every cell gets a level of detail from its distance, neighbours are held to one level apart, and aligned squares of cells at one level are merged into one chunk (2, 4, 8 ... cells a side), so a far field is a few big draw calls. A chunk with a coarser neighbour carries a flag for that side, and `ChunkIndices` writes a chunk mesh whose flagged edge has the coarser neighbour's vertices, so seams have no cracks and need no skirts. The level and the culling use heights through one proc (`range`, the heightmap's `HeightmapRegionBounds`); imports `../geometry3d` for the frustum helper only.
 
 ```odin
 import tl "terrain_lod"
 
 levels: [W * D]u8;  taken: [W * D]bool;  chunks: [W * D]tl.Chunk      // your scratch and output
-params := tl.Params{width = W, depth = D, cell = 16, max_cells_log2 = 3}
+params := tl.Params{width = W, depth = D, cell = 16, max_cells_log2 = 3, range = my_range}    // range: the lowest and highest ground of a rectangle (nil: flat at y = 0)
 tl.ParamsLods(&params, {80, 200, 420})                   // four levels: nearer than 80 m is level 0 ...
-n := tl.Select(&params, camera_xz, levels[:], taken[:], chunks[:], visible_proc, user)   // visible is optional (a frustum test)
+n := tl.Select(&params, {x, y, z}, levels[:], taken[:], chunks[:], visible_proc, user)   // visible is optional (a frustum test)
 
 for chunk in chunks[:n] {
     segments := tl.ChunkSegments(chunk, 8)               // quads a side: 8 per base cell at level 0, halved per level
@@ -30,17 +30,17 @@ for chunk in chunks[:n] {
 
 ## What it does
 
-- **Levels from distance, one apart.** `LodAt(distance)` from the horizontal distance to the cell's box, then `lod(c) = min(lod(c), lod(neighbour) + 1)` as a forward and a backward pass (exact for the four neighbour rule, O(cells)). A seam between two levels is always one level, so one rule stitches all of them.
+- **Levels from distance, one apart.** `LodAt(distance)` from the 3D distance to the cell's box (its heights from `Params.range`: a cell of a ridge the camera looks at from above stays fine, a high camera over a plain sees coarse chunks), then `lod(c) = min(lod(c), lod(neighbour) + 1)` as a forward and a backward pass (exact for the four neighbour rule, O(cells)). A seam between two levels is always one level, so one rule stitches all of them.
 - **Merge.** From the largest size down, an aligned square of free cells at one level becomes a chunk when the neighbours along each of its sides are all one level coarser or none of them are (one flag per side is all a mesh can say). Cells that cannot merge stay single chunks.
 - **Stitched mesh.** The mesh is 2 x 2 blocks of quads, each a fan of triangles around the middle vertex (8 triangles); on a flagged side the block's middle vertex of that side is left out, so the edge keeps the even vertices, the spacing of the coarser neighbour. The triangles face up (+y) and cover the square exactly; tests check area, winding and the kept vertices.
-- **Culling after the levels.** `visible` drops chunks (a frustum test with the heights of the region) after the levels are fixed, so a culled chunk never changes a neighbour's seam.
+- **Culling after the levels.** `visible` drops chunks after the levels are fixed (`ViewVisible` with a `View{frustum, range, pad}` is the frustum test with the heights of the region and a margin for things that stand on it), so a culled chunk never changes a neighbour's seam.
 - **Clipmap alternative.** `ClipmapSnap(camera, spacing, rings)` gives the centre and vertex spacing of rings that follow the camera on the terrain's own grid, for a fixed set of ring meshes (the other way to cover a terrain, as Terrain3D does); the ring seams are not in the library.
 
-The demo `chunks`: a top down terrain of 64 x 64 cells, the mouse is the camera, chunk squares are shaded by level, orange edges are the flagged sides; the numbers compare the triangles with the whole terrain at level 0 (about 13 times fewer at the start view). W/S change the reach of the levels.
+The demo `chunks`: a top down terrain of 64 x 64 cells over a heightmap of hills, the mouse is the camera, E/Q change its height, chunk squares are shaded by level, orange edges are the flagged sides; the numbers compare the triangles with the whole terrain at level 0 (about 13 times fewer at the start view). W/S change the reach of the levels.
 
 ## Known limits
 
 - Square cells in a grid and merges aligned to powers of two; not a quadtree of unequal sizes (a side that has finer and coarser neighbours both keeps its cells apart, so the ring of a level boundary is made of small chunks).
-- The level is chosen from the horizontal distance to the cell's box; height differences are not in it (add them in your `visible` or by a larger camera offset).
+- The level is chosen from the distance to the cell's box; one `range` call per cell and frame (the heightmap's blocks make it cheap, a slow proc is the cost of `Select`).
 - A mesh has an even number of quads a side (`ChunkSegments` makes it so); one flag per side, no partial edges, no corner flags (a corner is the two sides).
 - The clipmap ring seams (the strips between two rings) are not provided.

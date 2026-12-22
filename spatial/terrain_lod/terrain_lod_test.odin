@@ -2,6 +2,7 @@
 package terrain_lod
 
 import "core:testing"
+import geo "../geometry3d"
 
 W :: 32
 D :: 24
@@ -18,7 +19,7 @@ test_every_cell_is_in_exactly_one_chunk_and_levels_are_one_apart :: proc(t: ^tes
     scratch_taken: [W * D]bool
     scratch_out: [W * D]Chunk
     params: Params = testParams()
-    for camera in ([][2]f32{{5, 5}, {160, 120}, {315, 235}, {-50, 100}, {1000, 1000}}) {
+    for camera in ([][3]f32{{5, 0, 5}, {160, 0, 120}, {315, 0, 235}, {-50, 0, 100}, {1000, 0, 1000}}) {
         n: int = Select(&params, camera, scratch_levels[:], scratch_taken[:], scratch_out[:])
         covered: [W * D]int
         for chunk in scratch_out[:n] {
@@ -47,7 +48,7 @@ test_the_level_grows_with_distance_and_far_cells_merge :: proc(t: ^testing.T) {
     scratch_taken: [W * D]bool
     scratch_out: [W * D]Chunk
     params: Params = testParams()
-    n: int = Select(&params, {5, 5}, scratch_levels[:], scratch_taken[:], scratch_out[:])
+    n: int = Select(&params, {5, 0, 5}, scratch_levels[:], scratch_taken[:], scratch_out[:])
     testing.expect_value(t, scratch_levels[0], u8(0))
     testing.expect_value(t, scratch_levels[(D - 1) * W + W - 1], u8(3))
     testing.expect(t, n < W * D / 4)                                 // the far field is a few big chunks
@@ -55,7 +56,7 @@ test_the_level_grows_with_distance_and_far_cells_merge :: proc(t: ^testing.T) {
     for chunk in scratch_out[:n] { biggest = max(biggest, chunk.cells) }
     testing.expect_value(t, biggest, i32(8))
     // a camera far outside: everything the farthest level, the largest chunks only
-    n = Select(&params, {5000, 5000}, scratch_levels[:], scratch_taken[:], scratch_out[:])
+    n = Select(&params, {5000, 0, 5000}, scratch_levels[:], scratch_taken[:], scratch_out[:])
     testing.expect_value(t, n, (W / 8) * (D / 8))
 }
 
@@ -65,7 +66,7 @@ test_a_flag_is_set_exactly_where_a_neighbour_is_coarser :: proc(t: ^testing.T) {
     scratch_taken: [W * D]bool
     scratch_out: [W * D]Chunk
     params: Params = testParams()
-    for camera in ([][2]f32{{5, 5}, {160, 120}, {200, 40}}) {
+    for camera in ([][3]f32{{5, 0, 5}, {160, 0, 120}, {200, 0, 40}}) {
         n: int = Select(&params, camera, scratch_levels[:], scratch_taken[:], scratch_out[:])
         for chunk in scratch_out[:n] {
             for edge in Edge {
@@ -99,9 +100,9 @@ test_culling_drops_chunks_but_not_levels :: proc(t: ^testing.T) {
     scratch_taken: [W * D]bool
     scratch_out: [W * D]Chunk
     params: Params = testParams()
-    all: int = Select(&params, {100, 100}, scratch_levels[:], scratch_taken[:], scratch_out[:])
+    all: int = Select(&params, {100, 0, 100}, scratch_levels[:], scratch_taken[:], scratch_out[:])
     levels_before: [W * D]u8 = scratch_levels
-    left: int = Select(&params, {100, 100}, scratch_levels[:], scratch_taken[:], scratch_out[:], proc(user: rawptr, low, high: [2]f32) -> bool { return low.x < 160 })
+    left: int = Select(&params, {100, 0, 100}, scratch_levels[:], scratch_taken[:], scratch_out[:], proc(user: rawptr, low, high: [2]f32) -> bool { return low.x < 160 })
     testing.expect(t, left > 0 && left < all)
     testing.expect(t, levels_before == scratch_levels)
     for chunk in scratch_out[:left] { testing.expect(t, f32(chunk.x) * 10 < 160) }
@@ -173,4 +174,37 @@ test_the_clipmap_rings_stay_on_their_grid :: proc(t: ^testing.T) {
             testing.expect(t, abs(ring.centre.x - camera.x) <= step && abs(ring.centre.y - camera.y) <= step)
         }
     }
+}
+
+@(test)
+test_height_changes_the_level_of_a_cell :: proc(t: ^testing.T) {
+    scratch_levels: [W * D]u8
+    scratch_taken: [W * D]bool
+    scratch_out: [W * D]Chunk
+    params: Params = testParams()
+    Select(&params, {5, 0, 5}, scratch_levels[:], scratch_taken[:], scratch_out[:])
+    flat: u8 = scratch_levels[0]
+    // the camera 150 m up over flat ground: the whole terrain is at least that far, level 2 and up
+    Select(&params, {5, 150, 5}, scratch_levels[:], scratch_taken[:], scratch_out[:])
+    testing.expect(t, scratch_levels[0] > flat)
+    // a ridge as high as the camera in the cells around (200, 200): those cells are near again
+    params.range = proc(user: rawptr, low, high: [2]f32) -> (f32, f32) {
+        if low.x >= 190 && high.x <= 230 && low.y >= 190 && high.y <= 230 { return 140, 150 }
+        return 0, 0
+    }
+    Select(&params, {200, 150, 200}, scratch_levels[:], scratch_taken[:], scratch_out[:])
+    testing.expect_value(t, scratch_levels[19 * W + 19], u8(0))
+}
+
+@(test)
+test_the_view_hook_keeps_what_the_frustum_sees :: proc(t: ^testing.T) {
+    view: View = {frustum = geo.FrustumFromCamera({0, 300, 0}, {1, 0, 0}, {0, 1, 0}, 1.0, 1.5, 0.1, 400)}
+    testing.expect(t, !ViewVisible(&view, {50, -5}, {60, 5}))        // flat ground 300 m below, ahead: under the view
+    testing.expect(t, !ViewVisible(&view, {-80, -5}, {-70, 5}))      // behind
+    testing.expect(t, !ViewVisible(&view, {50, 200}, {60, 210}))     // far to the side
+    view.range = proc(user: rawptr, low, high: [2]f32) -> (f32, f32) { return 0, 320 }
+    testing.expect(t, ViewVisible(&view, {50, -5}, {60, 5}))         // a ridge that reaches the camera's height is in the view
+    view.range = proc(user: rawptr, low, high: [2]f32) -> (f32, f32) { return 0, 0 }
+    view.pad = 320
+    testing.expect(t, ViewVisible(&view, {50, -5}, {60, 5}))         // so are tall things standing on it
 }
