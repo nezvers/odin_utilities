@@ -253,6 +253,7 @@ CardQuad :: struct {
     center: vec3,
     right:  vec3,
     up:     vec3,
+    turn:   f32,       // the plant's turn: a shader that blends the three views needs it to read the viewer in the plant's frame
 }
 
 // Lays out the quads of `instances` seen from `eye` and groups them by the view each one reads (the nearest of its three, the single view mode: a draw without a shader that blends
@@ -272,7 +273,7 @@ CardsBucket :: proc(card: Card, grid: Grid, instances: []CardInstance, eye: vec3
         frame: int = nearestFrame(placed.blend)
         r: vec3 = placed.right * (card.reach * instance.scale)
         u: vec3 = placed.up * (card.radius * instance.scale)
-        out[starts[frame]] = {center = placed.center, right = r, up = u}
+        out[starts[frame]] = {center = placed.center, right = r, up = u, turn = instance.turn}
         starts[frame] += 1
     }
     for i := views; i > 0; i -= 1 { starts[i] = starts[i - 1] }

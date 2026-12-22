@@ -1,8 +1,11 @@
 package impostor_raylib
 
-// Draws the cards of `impostor` with raylib: one `DrawMeshInstanced` per view of the atlas, each with a quad mesh whose uv is that view's cell, and a small shader that reads the
-// atlas and cuts at alpha 0.5. The quads come from `impostor.CardsBucket` (grouped by view). A card reads ONE view (the nearest) and is drawn unlit: the blend of three views and the
-// lighting by the stored normals are the next step (a fragment shader that reads the surface atlas, see the TODO). Call `CardsDraw` inside `BeginMode3D`.
+// Draws the cards of `impostor` with raylib and a shader of our own, from the quads of `impostor.CardsBucket`. Two modes, chosen by `CardsInit`:
+// - with only the color atlas: one `DrawMeshInstanced` per view of the atlas, each with a quad whose uv is that view's cell; a card reads ONE view (the nearest), unlit, cut out at 0.5.
+// - with the surface atlas too: ONE instanced draw for all cards. The shader finds the three views of a card itself (the viewer in the plant's frame, the fold, the barycentric weights:
+//   the same math as `BlendAt`, in the vertex stage; the turn of the plant rides in the unused fourth row of the instance matrix), blends their colors in linear light, takes the
+//   coverage of one view by interleaved gradient noise (`AlphaPick`), and lights the blended normal of the surface atlas (turned by the plant's turn) with one sun and an ambient.
+// Call `CardsDraw` inside `BeginMode3D`. Limits: no fade or dither at the hand over, one sun, no shadows.
 
 import "core:math"
 import rl "vendor:raylib"
@@ -11,7 +14,7 @@ import im ".."
 
 MAX_VIEWS :: 64
 
-VERTEX_SOURCE :: `#version 330
+SINGLE_VERTEX :: `#version 330
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in mat4 instanceTransform;
@@ -23,7 +26,7 @@ void main() {
 }
 `
 
-FRAGMENT_SOURCE :: `#version 330
+SINGLE_FRAGMENT :: `#version 330
 in vec2 uv;
 uniform sampler2D texture0;
 out vec4 finalColor;
@@ -34,87 +37,238 @@ void main() {
 }
 `
 
-// The atlas on the GPU, one quad per view, the shader
+BLEND_VERTEX :: `#version 330
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+in mat4 instanceTransform;
+uniform mat4 mvp;
+uniform vec3 eye;
+uniform vec2 grid;
+out vec2 uv;
+flat out vec2 cellA;
+flat out vec2 cellB;
+flat out vec2 cellC;
+flat out vec3 weights;
+flat out float turn;
+
+vec2 viewPlace(vec3 d) {
+    float s = abs(d.x) + max(d.y, 0.0) + abs(d.z);
+    if (s < 1e-9) { return vec2(0.0); }
+    vec2 p = vec2(d.x, d.z) / s;
+    return vec2(p.x + p.y, p.x - p.y);
+}
+
+void main() {
+    vec3 right = instanceTransform[0].xyz;
+    vec3 up = instanceTransform[1].xyz;
+    vec3 normal = instanceTransform[2].xyz;
+    vec3 centre = instanceTransform[3].xyz;
+    turn = instanceTransform[0].w;
+    uv = vertexTexCoord;
+    gl_Position = mvp * vec4(right * vertexPosition.x + up * vertexPosition.y + normal * vertexPosition.z + centre, 1.0);
+    vec3 d = normalize(eye - centre);
+    float c = cos(turn);
+    float s = sin(turn);
+    vec3 local = vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+    vec2 at = (viewPlace(local) * 0.5 + 0.5) * (grid - 1.0);
+    vec2 base = floor(at);
+    vec2 f = at - base;
+    vec2 a; vec2 b; vec2 k; vec3 w;
+    if (f.x + f.y <= 1.0) {
+        a = base; b = base + vec2(1.0, 0.0); k = base + vec2(0.0, 1.0);
+        w = vec3(1.0 - f.x - f.y, f.x, f.y);
+    } else {
+        a = base + vec2(1.0, 0.0); b = base + vec2(0.0, 1.0); k = base + vec2(1.0, 1.0);
+        w = vec3(1.0 - f.y, 1.0 - f.x, f.x + f.y - 1.0);
+    }
+    cellA = clamp(a, vec2(0.0), grid - 1.0);
+    cellB = clamp(b, vec2(0.0), grid - 1.0);
+    cellC = clamp(k, vec2(0.0), grid - 1.0);
+    weights = w;
+}
+`
+
+BLEND_FRAGMENT :: `#version 330
+in vec2 uv;
+flat in vec2 cellA;
+flat in vec2 cellB;
+flat in vec2 cellC;
+flat in vec3 weights;
+flat in float turn;
+uniform sampler2D texture0;
+uniform sampler2D surfaceMap;
+uniform vec2 grid;
+uniform vec3 lightDirection;
+uniform float ambient;
+out vec4 finalColor;
+
+vec3 octDecode(vec2 e) {
+    vec3 n = vec3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0) {
+        n.xy = vec2((1.0 - abs(e.y)) * (e.x < 0.0 ? -1.0 : 1.0), (1.0 - abs(e.x)) * (e.y < 0.0 ? -1.0 : 1.0));
+    }
+    return normalize(n);
+}
+
+void main() {
+    vec2 cells[3] = vec2[3](cellA, cellB, cellC);
+    float w[3] = float[3](weights.x, weights.y, weights.z);
+    // each pixel takes the coverage of one view: blending it and cutting keeps one outline and then jumps
+    float t = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+    int pick = t < weights.x ? 0 : (t < weights.x + weights.y ? 1 : 2);
+    vec3 linear = vec3(0.0);
+    vec3 n = vec3(0.0);
+    float alpha = 0.0;
+    for (int i = 0; i < 3; i++) {
+        vec2 st = (cells[i] + uv) / grid;
+        vec4 c = texture(texture0, st);
+        if (i == pick) { alpha = c.a; }
+        if (w[i] <= 0.0) { continue; }
+        vec4 sf = texture(surfaceMap, st);
+        linear += w[i] * pow(c.rgb, vec3(2.2));
+        n += w[i] * octDecode(sf.rg * 2.0 - 1.0);
+    }
+    if (alpha < 0.5) { discard; }
+    n = normalize(n);
+    float c = cos(turn);
+    float s = sin(turn);
+    vec3 world = vec3(c * n.x + s * n.z, n.y, -s * n.x + c * n.z);
+    float shade = ambient + (1.0 - ambient) * max(dot(world, lightDirection), 0.0);
+    finalColor = vec4(pow(linear * shade, vec3(1.0 / 2.2)), 1.0);
+}
+`
+
+// The atlas on the GPU, one quad per view (or one unit quad), the shader
 Cards :: struct {
     grid:     im.Grid,
+    blend:    bool,
     texture:  rl.Texture2D,
+    surface:  rl.Texture2D,
     meshes:   [MAX_VIEWS]rl.Mesh,
     material: rl.Material,
     shader:   rl.Shader,
+    eye_loc, grid_loc, light_loc, ambient_loc: i32,
 }
 
-// Uploads the color atlas of `Bake` (`AtlasSize(params)` pixels, RGBA8) and makes the quads and the shader. Call after the window is open. False when the grid has more than
-// `MAX_VIEWS` views or the atlas is short.
-CardsInit :: proc(cards: ^Cards, params: im.BakeParams, color_atlas: []u8) -> bool {
-    views: int = im.GridViews(params.grid)
-    if views > MAX_VIEWS || len(color_atlas) < im.AtlasBytes(params) { return false }
+@(private)
+textureOf :: proc(params: im.BakeParams, pixels: []u8) -> rl.Texture2D {
     size: [2]int = im.AtlasSize(params)
-    image: rl.Image = {data = raw_data(color_atlas), width = i32(size.x), height = i32(size.y), mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
-    cards^ = {grid = params.grid}
-    cards.texture = rl.LoadTextureFromImage(image)
+    image: rl.Image = {data = raw_data(pixels), width = i32(size.x), height = i32(size.y), mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
+    texture: rl.Texture2D = rl.LoadTextureFromImage(image)
+    if texture.id != 0 {
+        // no mips: a mip would mix the neighbouring views
+        rl.SetTextureFilter(texture, .BILINEAR)
+        rl.SetTextureWrap(texture, .CLAMP)
+    }
+    return texture
+}
+
+@(private)
+quadMesh :: proc(uv: [4]f32) -> rl.Mesh {
+    mesh: rl.Mesh = {vertexCount = 4, triangleCount = 2}
+    mesh.vertices = cast([^]f32)rl.MemAlloc(4 * 3 * size_of(f32))
+    mesh.texcoords = cast([^]f32)rl.MemAlloc(4 * 2 * size_of(f32))
+    mesh.indices = cast([^]u16)rl.MemAlloc(6 * size_of(u16))
+    corners: [4][3]f32 = {{-1, 1, 0}, {1, 1, 0}, {1, -1, 0}, {-1, -1, 0}}
+    coords: [4][2]f32 = {{uv[0], uv[1]}, {uv[2], uv[1]}, {uv[2], uv[3]}, {uv[0], uv[3]}}
+    for i in 0 ..< 4 {
+        for k in 0 ..< 3 { mesh.vertices[i * 3 + k] = corners[i][k] }
+        for k in 0 ..< 2 { mesh.texcoords[i * 2 + k] = coords[i][k] }
+    }
+    triangles: [6]u16 = {0, 1, 2, 0, 2, 3}
+    for i in 0 ..< 6 { mesh.indices[i] = triangles[i] }
+    rl.UploadMesh(&mesh, false)
+    return mesh
+}
+
+// Uploads the atlases of `Bake` (`AtlasSize(params)` pixels, RGBA8) and makes the quads and the shader. Call after the window is open. With `surface_atlas` the cards blend three
+// views and are lit; without it they read one view, unlit. False when the grid has more than `MAX_VIEWS` views, an atlas is short or the GPU refuses.
+CardsInit :: proc(cards: ^Cards, params: im.BakeParams, color_atlas: []u8, surface_atlas: []u8 = nil) -> bool {
+    views: int = im.GridViews(params.grid)
+    blend: bool = len(surface_atlas) > 0
+    if views > MAX_VIEWS || len(color_atlas) < im.AtlasBytes(params) || (blend && len(surface_atlas) < im.AtlasBytes(params)) { return false }
+    cards^ = {grid = params.grid, blend = blend}
+    cards.texture = textureOf(params, color_atlas)
     if cards.texture.id == 0 { return false }
-    // no mips: a mip would mix the neighbouring views
-    rl.SetTextureFilter(cards.texture, .BILINEAR)
-    rl.SetTextureWrap(cards.texture, .CLAMP)
-    cards.shader = rl.LoadShaderFromMemory(VERTEX_SOURCE, FRAGMENT_SOURCE)
+    if blend { cards.surface = textureOf(params, surface_atlas) }
+    cards.shader = rl.LoadShaderFromMemory(BLEND_VERTEX if blend else SINGLE_VERTEX, BLEND_FRAGMENT if blend else SINGLE_FRAGMENT)
     cards.shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(cards.shader, "mvp")
     cards.shader.locs[rl.ShaderLocationIndex.MATRIX_MODEL] = rl.GetShaderLocationAttrib(cards.shader, "instanceTransform")
     cards.shader.locs[rl.ShaderLocationIndex.MAP_ALBEDO] = rl.GetShaderLocation(cards.shader, "texture0")
     cards.material = rl.LoadMaterialDefault()
     cards.material.shader = cards.shader
     cards.material.maps[rl.MaterialMapIndex.ALBEDO].texture = cards.texture
-    for frame in 0 ..< views {
-        uv: [4]f32 = im.FrameUv(params.grid, frame)
-        mesh: rl.Mesh = {vertexCount = 4, triangleCount = 2}
-        mesh.vertices = cast([^]f32)rl.MemAlloc(4 * 3 * size_of(f32))
-        mesh.texcoords = cast([^]f32)rl.MemAlloc(4 * 2 * size_of(f32))
-        mesh.indices = cast([^]u16)rl.MemAlloc(6 * size_of(u16))
-        corners: [4][3]f32 = {{-1, 1, 0}, {1, 1, 0}, {1, -1, 0}, {-1, -1, 0}}
-        coords: [4][2]f32 = {{uv[0], uv[1]}, {uv[2], uv[1]}, {uv[2], uv[3]}, {uv[0], uv[3]}}
-        for i in 0 ..< 4 {
-            for k in 0 ..< 3 { mesh.vertices[i * 3 + k] = corners[i][k] }
-            for k in 0 ..< 2 { mesh.texcoords[i * 2 + k] = coords[i][k] }
-        }
-        triangles: [6]u16 = {0, 1, 2, 0, 2, 3}
-        for i in 0 ..< 6 { mesh.indices[i] = triangles[i] }
-        rl.UploadMesh(&mesh, false)
-        cards.meshes[frame] = mesh
+    if blend {
+        cards.shader.locs[rl.ShaderLocationIndex.MAP_NORMAL] = rl.GetShaderLocation(cards.shader, "surfaceMap")
+        cards.material.maps[rl.MaterialMapIndex.NORMAL].texture = cards.surface
+        cards.eye_loc = rl.GetShaderLocation(cards.shader, "eye")
+        cards.grid_loc = rl.GetShaderLocation(cards.shader, "grid")
+        cards.light_loc = rl.GetShaderLocation(cards.shader, "lightDirection")
+        cards.ambient_loc = rl.GetShaderLocation(cards.shader, "ambient")
+        cards.meshes[0] = quadMesh({0, 0, 1, 1})
+        return true
     }
+    for frame in 0 ..< views { cards.meshes[frame] = quadMesh(im.FrameUv(params.grid, frame)) }
     return true
 }
 
 CardsUnload :: proc(cards: ^Cards) {
-    for frame in 0 ..< im.GridViews(cards.grid) { rl.UnloadMesh(cards.meshes[frame]) }
+    count: int = 1 if cards.blend else im.GridViews(cards.grid)
+    for frame in 0 ..< count { rl.UnloadMesh(cards.meshes[frame]) }
     if cards.texture.id != 0 {
-        // not UnloadMaterial: it would unload the texture and the shader a second time
+        // not UnloadMaterial: it would unload the textures and the shader a second time
         rl.MemFree(cards.material.maps)
         rl.UnloadShader(cards.shader)
         rl.UnloadTexture(cards.texture)
+        if cards.surface.id != 0 { rl.UnloadTexture(cards.surface) }
     }
     cards^ = {}
 }
 
-// One instanced draw per view that has quads. `scratch` takes the transforms of the biggest run (at least as long as it). Inside `BeginMode3D`.
-CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []rl.Matrix) {
+@(private)
+matrixOf :: proc(quad: im.CardQuad) -> rl.Matrix {
+    normal: [3]f32 = {quad.right.y * quad.up.z - quad.right.z * quad.up.y, quad.right.z * quad.up.x - quad.right.x * quad.up.z, quad.right.x * quad.up.y - quad.right.y * quad.up.x}
+    length: f32 = math.sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z)
+    if length > 0 { normal = normal / length }
+    // the C struct lists m0, m4, m8, m12 first: memory is the rows of the matrix, the position in the last column. The last row is free (the shader reads the position itself):
+    // it carries the turn of the plant for the blend shader.
+    m: [16]f32 = {
+        quad.right.x, quad.up.x, normal.x, quad.center.x,
+        quad.right.y, quad.up.y, normal.y, quad.center.y,
+        quad.right.z, quad.up.z, normal.z, quad.center.z,
+        quad.turn, 0, 0, 1,
+    }
+    return transmute(rl.Matrix)m
+}
+
+// The cards of `quads` (grouped by `CardsBucket`; `starts` is its run table). `scratch` takes the transforms: at least the biggest run in the single view mode, all quads in the
+// blend mode. `eye` is the camera position and `light` the direction toward the sun (blend mode only). Inside `BeginMode3D`.
+CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []rl.Matrix, eye: [3]f32 = {}, light: [3]f32 = {0.4, 0.8, 0.45}, ambient: f32 = 0.45) {
     rlgl.DisableBackfaceCulling()
-    for frame in 0 ..< im.GridViews(cards.grid) {
+    defer rlgl.EnableBackfaceCulling()
+    views: int = im.GridViews(cards.grid)
+    if cards.blend {
+        total: int = starts[views]
+        if total == 0 { return }
+        assert(len(scratch) >= total, "scratch is shorter than the quads")
+        for quad, i in quads[:total] { scratch[i] = matrixOf(quad) }
+        eye_value: [3]f32 = eye
+        grid: [2]f32 = {f32(cards.grid.cols), f32(cards.grid.rows)}
+        length: f32 = math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
+        light_value: [3]f32 = light / length
+        ambient_value: f32 = ambient
+        rl.SetShaderValue(cards.shader, cards.eye_loc, &eye_value, .VEC3)
+        rl.SetShaderValue(cards.shader, cards.grid_loc, &grid, .VEC2)
+        rl.SetShaderValue(cards.shader, cards.light_loc, &light_value, .VEC3)
+        rl.SetShaderValue(cards.shader, cards.ambient_loc, &ambient_value, .FLOAT)
+        rl.DrawMeshInstanced(cards.meshes[0], cards.material, raw_data(scratch), i32(total))
+        return
+    }
+    for frame in 0 ..< views {
         run: []im.CardQuad = quads[starts[frame]:starts[frame + 1]]
         if len(run) == 0 { continue }
         assert(len(scratch) >= len(run), "scratch is shorter than a view's run of quads")
-        for quad, i in run {
-            normal: [3]f32 = {quad.right.y * quad.up.z - quad.right.z * quad.up.y, quad.right.z * quad.up.x - quad.right.x * quad.up.z, quad.right.x * quad.up.y - quad.right.y * quad.up.x}
-            length: f32 = math.sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z)
-            if length > 0 { normal = normal / length }
-            // the C struct lists m0, m4, m8, m12 first: memory is the rows of the matrix, the position in the last column
-            m: [16]f32 = {
-                quad.right.x, quad.up.x, normal.x, quad.center.x,
-                quad.right.y, quad.up.y, normal.y, quad.center.y,
-                quad.right.z, quad.up.z, normal.z, quad.center.z,
-                0, 0, 0, 1,
-            }
-            scratch[i] = transmute(rl.Matrix)m
-        }
+        for quad, i in run { scratch[i] = matrixOf(quad) }
         rl.DrawMeshInstanced(cards.meshes[frame], cards.material, raw_data(scratch), i32(len(run)))
     }
-    rlgl.EnableBackfaceCulling()
 }
