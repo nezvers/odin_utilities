@@ -14,7 +14,7 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Bake from glTF meshes with their textures and alpha cut out leaves, smooth normals (`BakeTextured`, `glue_gltf`, `tool/bake`)
 - [x] Textured near meshes in both glues (`TreesInitTextured`: a mesh and a draw a material, texture, cut out leaves, smooth normals)
 - (low) Normal maps, emissive and vertex colors in the textured bake
-- (medium) The top view's uv turn by the eye heading (null3D `topTurn`), so a camera high above reads the view straight up upright for any turn
+- [x] The top view's uv turn (null3D `topTurn`): `TopTurn`, in the CPU reference and in the raylib and Karl2D card shaders
 - (medium) A merged middle band: group far plants by cell and merge their meshes into one draw per cell (null3D `merge.ts`, mirrored copies flip the winding)
 - (low) Ambient occlusion in the bake with a BVH of the triangles, and a per plant mean roughness
 - (low) A bake cache on disk (version plus content hash) so a level does not bake at start

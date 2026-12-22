@@ -1,0 +1,143 @@
+// Impostor cards of `spatial/impostor` for the 3D layer of the Karl2D fork (GLSL, GL and WebGL2), a custom shader (`R3d_Shader_Source`): the views a card reads and how visible it is are found once per instance from the viewer in the plant's frame, the pixel blends the three views in linear light, takes the coverage of one of them by interleaved gradient noise, lights the blended normal with the sun and an ambient, and fades in by a dither at the hand over. The view from straight above turns the card's uv (`TopTurn` in impostor.odin).
+// Inputs: albedo_tex = color atlas, normal_tex = surface atlas (octahedral normal in rg), material_user[0] = (grid columns, grid rows, ambient, 0), instance texel 6 = (turn, hand over distance, dither phase, 0). The quad is a unit quad scaled by the instance transform.
+
+VARYING vec2 v_uv;
+FLAT_VARYING vec4 v_card_a;
+FLAT_VARYING vec4 v_card_b;
+FLAT_VARYING vec4 v_card_w;
+FLAT_VARYING vec4 v_card_t;
+
+#ifdef R3D_VERTEX
+
+// Impostor cards: the views a card reads and how visible it is, found once per instance from the viewer in the plant's frame. Instance texel 6 is
+// (turn, hand over distance, dither phase, 0); normal_params is not used here, material_user[0].xy is the grid of the atlas.
+void card_setup(vec4 r0, vec4 r1, vec4 r2, vec4 params) {
+	vec3 right = vec3(r0.x, r1.x, r2.x);
+	vec3 up = vec3(r0.y, r1.y, r2.y);
+	vec3 centre = vec3(r0.w, r1.w, r2.w);
+	vec2 grid = material_user[0].xy;
+	float turn = params.x;
+	float visibility = 1.0;
+
+	if (params.y > 0.0) {
+		float reach = length(vec2(length(right), length(up)));
+		float mesh_start = params.y / 1.08;
+		float card_start = max(0.0, (mesh_start - reach) / 1.08);
+		float card_end = card_start * 1.08;
+		float dist = length(camera_position.xyz - centre);
+		visibility = card_end <= card_start ? (dist >= card_start ? 1.0 : 0.0) : clamp((dist - card_start) / (card_end - card_start), 0.0, 1.0);
+	}
+
+	vec3 d = normalize(camera_position.xyz - centre);
+	float c = cos(turn);
+	float s = sin(turn);
+	vec3 local_d = vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+	float sum = abs(local_d.x) + max(local_d.y, 0.0) + abs(local_d.z);
+	vec2 p = sum < 1e-9 ? vec2(0.0) : vec2(local_d.x, local_d.z) / sum;
+	vec2 place = vec2(p.x + p.y, p.x - p.y);
+	vec2 at = (place * 0.5 + 0.5) * (grid - 1.0);
+	vec2 base = floor(at);
+	vec2 f = at - base;
+	vec2 a;
+	vec2 b;
+	vec2 k;
+	vec3 w;
+
+	if (f.x + f.y <= 1.0) {
+		a = base; b = base + vec2(1.0, 0.0); k = base + vec2(0.0, 1.0);
+		w = vec3(1.0 - f.x - f.y, f.x, f.y);
+	} else {
+		a = base + vec2(1.0, 0.0); b = base + vec2(0.0, 1.0); k = base + vec2(1.0, 1.0);
+		w = vec3(1.0 - f.y, 1.0 - f.x, f.x + f.y - 1.0);
+	}
+
+	vec2 top = grid - 1.0;
+	v_card_a = vec4(clamp(a, vec2(0.0), top), clamp(b, vec2(0.0), top));
+	v_card_b = vec4(clamp(k, vec2(0.0), top), visibility, params.z);
+	v_card_w = vec4(w, turn);
+	// the view from straight above has no upright: the card's uv turns about the picture's middle before that view reads it (impostor TopTurn)
+	vec3 rn = normalize(right);
+	vec3 un = normalize(up);
+	vec3 rl = vec3(c * rn.x - s * rn.z, rn.y, s * rn.x + c * rn.z);
+	vec3 ul = vec3(c * un.x - s * un.z, un.y, s * un.x + c * un.z);
+	float aspect = length(up) / max(length(right), 1e-6);
+	v_card_t = vec4(rl.z, -ul.z * aspect, -rl.x / aspect, ul.x);
+}
+
+void main() {
+	vec4 r0 = fetch_instance(gl_InstanceID, 0);
+	vec4 r1 = fetch_instance(gl_InstanceID, 1);
+	vec4 r2 = fetch_instance(gl_InstanceID, 2);
+	vec3 world = transform_point(r0, r1, r2, a_position);
+	v_uv = a_uv;
+	gl_Position = view_proj * vec4(world, 1.0);
+	card_setup(r0, r1, r2, fetch_instance(gl_InstanceID, 6));
+}
+
+#endif
+
+#ifdef R3D_FRAGMENT
+
+layout(location = 0) out vec4 frag_color;
+
+vec3 card_oct_decode(vec2 e) {
+	vec3 n = vec3(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+
+	if (n.z < 0.0) {
+		n.xy = vec2((1.0 - abs(e.y)) * (e.x < 0.0 ? -1.0 : 1.0), (1.0 - abs(e.x)) * (e.y < 0.0 ? -1.0 : 1.0));
+	}
+
+	return normalize(n);
+}
+
+const int CARD_BAYER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+
+// An impostor card: the three views of v_card_* blended in linear light, the coverage of one of them by interleaved gradient noise, lit by the sun and an ambient.
+void main() {
+	ivec2 pixel = ivec2(gl_FragCoord.xy);
+	int phase = int(v_card_b.w + 0.5);
+	int index = ((pixel.x + phase) & 3) + (((pixel.y + (phase >> 2)) & 3) * 4);
+
+	if (v_card_b.z <= (float(CARD_BAYER[index]) + 0.5) / 16.0) discard;
+
+	vec2 grid = material_user[0].xy;
+	vec2 cells[3] = vec2[3](v_card_a.xy, v_card_a.zw, v_card_b.xy);
+	float w[3] = float[3](v_card_w.x, v_card_w.y, v_card_w.z);
+	float t = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+	int pick = t < w[0] ? 0 : (t < w[0] + w[1] ? 1 : 2);
+	vec3 lin = vec3(0.0);
+	vec3 n = vec3(0.0);
+	float alpha = 0.0;
+
+	for (int k = 0; k < 3; k++) {
+		vec2 point = v_uv;
+
+		// the middle cell of an odd grid is the view from straight above
+		if (grid.x > 2.5 && grid.y > 2.5 && cells[k] * 2.0 == grid - 1.0) {
+			point = clamp(vec2(0.5) + mat2(v_card_t.x, v_card_t.z, v_card_t.y, v_card_t.w) * (v_uv - vec2(0.5)), 0.0, 1.0);
+		}
+
+		vec2 st = (cells[k] + point) / grid;
+		vec4 c = texture(albedo_tex, st);
+
+		if (k == pick) alpha = c.a;
+		if (w[k] <= 0.0) continue;
+
+		vec4 sf = texture(normal_tex, st);
+		lin += w[k] * pow(c.rgb, vec3(2.2));
+		n += w[k] * card_oct_decode(sf.rg * 2.0 - 1.0);
+	}
+
+	if (alpha < 0.5) discard;
+
+	n = normalize(n);
+	float turn = v_card_w.w;
+	float cs = cos(turn);
+	float sn = sin(turn);
+	vec3 world_n = vec3(cs * n.x + sn * n.z, n.y, -sn * n.x + cs * n.z);
+	float ambient = material_user[0].z;
+	float shade = ambient + (1.0 - ambient) * max(dot(world_n, sun_direction.xyz), 0.0);
+	frag_color = vec4(pow(lin * shade, vec3(1.0 / 2.2)), 1.0);
+}
+
+#endif

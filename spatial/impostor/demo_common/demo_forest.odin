@@ -241,5 +241,10 @@ script: []kit.Step = {
         }
         return true
     }, "report the draw time of the three modes"),
+    // straight down from 100 m, every tree a card: the trees under the camera read the view from above (the card's uv turn)
+    kit.Check(proc(ctx: ^kit.Context) -> bool { mode = .Cards; eye.y = 100; pitch = -1.5; return true }, "look straight down"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return card_count > 20 }, "cards are seen from above"),
+    kit.Capture("forest_top"),
     kit.Wait(1),
 }

@@ -403,3 +403,31 @@ test_corner_normals_give_the_baked_normal_and_a_missing_one_the_face :: proc(t: 
     back: Texel = AtlasRead(params, color[:], surface[:], FrameOf(params.grid, {0, 0.001, -1}), 0.5, 0.5)
     testing.expect(t, back.alpha == 0)
 }
+
+@(test)
+test_the_top_view_is_read_where_the_cards_point_really_is :: proc(t: ^testing.T) {
+    card: Card = {offset = {0.2, 1.5, -0.3}, reach = 1.2, radius = 2.4}
+    grid: Grid = GridMake(25)
+    testing.expect_value(t, TopFrame(grid), 12)
+    testing.expect_value(t, TopFrame(GridMake(4)), -1)
+    // a card seen from nearly straight above, at several turns and heights of the eye: a point of the card plane is read at the same place of the top picture as the bake put it
+    for turn in ([4]f32{0, 0.7, -2.1, 3.0}) {
+        for eye in ([3][3]f32{{0.1, 40, 0.3}, {-0.4, 25, -0.2}, {0, 60, 0.05}}) {
+            placed: Placement = Place(card, grid, {3, 0, -2}, 1.5, turn, eye)
+            // the card point at uv (0.3, 0.8): across `a` of the half width, up `b` of the half height
+            uv: [2]f32 = {0.3, 0.8}
+            a: f32 = (uv.x * 2 - 1) * card.reach * 1.5
+            b: f32 = (1 - uv.y * 2) * card.radius * 1.5
+            point: vec3 = placed.center + placed.right * a + placed.up * b
+            local: vec3 = Turned(point - [3]f32{3, 0, -2}, -turn) / 1.5 - card.offset
+            // the bake of the top view: sx = dot(p, right) / reach, sy = dot(p, up) / (2 radius) + 0.5
+            right, up := ViewAxes({0, 1, 0})
+            sx: f32 = dot(local, right) / card.reach
+            sy: f32 = dot(local, up) / card.radius
+            want: [2]f32 = {0.5 + 0.5 * sx, 0.5 - 0.5 * sy}
+            got: [2]f32 = TopUv(placed.top, uv)
+            // the card plane leans a little from the viewer's off-axis, so the match is to a few percent
+            testing.expectf(t, near(got.x, want.x, 0.06) && near(got.y, want.y, 0.06), "turn %f eye %v: got %v want %v", turn, eye, got, want)
+        }
+    }
+}
