@@ -25,6 +25,7 @@ Style :: struct {
     wireframe:  bool,
     smooth:     bool,    // light with the vertex normals, else with the normal of the triangle
     normal_map: bool,    // bend the normal with the normal map of the part (Shaded only)
+    emissive_occlusion: bool,   // add the emissive color of the part (factor times map) and darken the ambient light with its occlusion map (Shaded only)
 }
 
 Target :: struct {
@@ -125,6 +126,15 @@ RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices
             paint.base, paint.factor = partColor(parts[part]), parts[part].color
             // a texture that could not be decoded has an empty slot: the part keeps its color
             if image := parts[part].image; image > 0 && image <= len(textures) && textures[image - 1].width > 0 { paint.texture = &textures[image - 1] }
+            if style.emissive_occlusion {
+                // the emissive factor is linear, the picture is shaded in display space: the same gamma as the base color
+                paint.emissive = {srgbFloat(parts[part].emissive[0]), srgbFloat(parts[part].emissive[1]), srgbFloat(parts[part].emissive[2])}
+                if image := parts[part].maps[.Emissive]; image > 0 && image <= len(textures) && textures[image - 1].width > 0 { paint.emissive_map = &textures[image - 1] }
+                if image := parts[part].maps[.Occlusion]; image > 0 && image <= len(textures) && textures[image - 1].width > 0 {
+                    paint.occlusion_map = &textures[image - 1]
+                    paint.occlusion_strength = parts[part].occlusion_strength if parts[part].occlusion_strength > 0 else 1
+                }
+            }
             if image := parts[part].maps[.Normal]; style.normal_map && image > 0 && image <= len(textures) && textures[image - 1].width > 0 {
                 paint.normal_map = &textures[image - 1]
                 paint.normal_scale = parts[part].normal_scale if parts[part].normal_scale > 0 else 1
@@ -212,6 +222,15 @@ PartPaint :: struct {
     texture:      ^rtex.Texture,     // the base color texture or nil
     normal_map:   ^rtex.Texture,     // the normal map or nil
     normal_scale: f32,
+    emissive:     [3]f32,            // display space (0..1), added after the shading
+    emissive_map: ^rtex.Texture,
+    occlusion_map: ^rtex.Texture,    // its red channel darkens the ambient light
+    occlusion_strength: f32,
+}
+
+@(private)
+srgbFloat :: proc(value: f32) -> f32 {
+    return math.pow(clamp(value, 0, 1), 1.0 / 2.2)
 }
 
 @(private)
@@ -290,7 +309,20 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
             case:
                 shade: f32 = flat_light
                 if style.smooth { shade = 0.22 + 0.78 * max(dot(n, light), 0) }
-                color = {u8(f32(pixel_base.r) * shade), u8(f32(pixel_base.g) * shade), u8(f32(pixel_base.b) * shade), 255}
+                add: [3]f32
+                if style.color_mode == .Shaded && style.emissive_occlusion {
+                    if paint.occlusion_map != nil {
+                        texel: [3]f32 = normalTexel(paint.occlusion_map^, va, vb, vc, a, b, c, inv_area, px, py)
+                        // occlusion only takes away from the ambient part of the light
+                        shade -= 0.22 * paint.occlusion_strength * (1 - texel.r / 255)
+                    }
+                    add = paint.emissive * 255
+                    if paint.emissive_map != nil {
+                        texel: [3]f32 = normalTexel(paint.emissive_map^, va, vb, vc, a, b, c, inv_area, px, py)
+                        add = {add.x * texel.r / 255, add.y * texel.g / 255, add.z * texel.b / 255}
+                    }
+                }
+                color = {u8(clamp(f32(pixel_base.r) * shade + add.x, 0, 255)), u8(clamp(f32(pixel_base.g) * shade + add.y, 0, 255)), u8(clamp(f32(pixel_base.b) * shade + add.z, 0, 255)), 255}
             }
             put(target.pixels, index, color)
         }

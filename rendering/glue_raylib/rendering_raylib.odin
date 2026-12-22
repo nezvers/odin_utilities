@@ -9,7 +9,8 @@ package render_raylib
 // The normal map of a part bends the normal in the shader with the tangent frames of the vertices (`rmesh.VertexFrames`), as `render_software` does.
 // Transparency: a Mask part discards the pixels whose alpha (texture times the factor) is under its cutoff; a Blend part is drawn after the others, far chunk to near chunk
 // (a chunk is sorted by its center, the triangles inside of one are not: a part that has to look right from everywhere should be a Mask), without writing depth.
-// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no metallic, emissive or occlusion maps, triangles outside of every part are not drawn.
+// The emissive color of a part (factor times map) is added after the shading and its occlusion map takes away from the ambient 0.22, as `render_software` does with `Style.emissive_occlusion`.
+// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no metallic map, triangles outside of every part are not drawn.
 
 import "base:runtime"
 import "core:math"
@@ -31,6 +32,10 @@ Chunk :: struct {
     normal_scale: f32,
     alpha_mode: rmesh.PartAlpha,
     alpha_cutoff: f32,
+    emissive: [3]f32,             // display space, added after the shading
+    emissive_map: int,
+    occlusion_map: int,
+    occlusion_strength: f32,
     center:  [3]f32,              // of the bounds of its triangles, to sort the blended chunks
 }
 
@@ -50,6 +55,10 @@ Renderer :: struct {
     use_normal_loc:   i32,
     alpha_mode_loc:   i32,
     alpha_cutoff_loc: i32,
+    emissive_loc:     i32,
+    use_emissive_loc: i32,
+    use_occlusion_loc: i32,
+    occlusion_strength_loc: i32,
     normal_scale_loc: i32,
     target:    rl.RenderTexture2D,
 }
@@ -85,6 +94,12 @@ uniform float useNormalMap;
 uniform float normalScale;
 uniform float alphaMode;
 uniform float alphaCutoff;
+uniform sampler2D emissiveMap;
+uniform sampler2D occlusionMap;
+uniform vec3 emissiveColor;
+uniform float useEmissiveMap;
+uniform float useOcclusionMap;
+uniform float occlusionStrength;
 void main() {
     vec3 n = normalize(normal);
     vec3 b0 = cross(n, tangent.xyz) * tangent.w;
@@ -98,9 +113,12 @@ void main() {
         if (dot(bent, bent) > 1e-12) { n = normalize(bent); }
     }
     float shade = 0.22 + 0.78 * max(dot(n, lightDirection), 0.0);
+    if (useOcclusionMap > 0.5) { shade -= 0.22 * occlusionStrength * (1.0 - texture2D(occlusionMap, uv).r); }
+    vec3 emit = emissiveColor;
+    if (useEmissiveMap > 0.5) { emit *= texture2D(emissiveMap, uv).rgb; }
     vec4 base = texture2D(texture0, uv) * colDiffuse;
     if (alphaMode > 0.5 && alphaMode < 1.5 && base.a < alphaCutoff) { discard; }
-    gl_FragColor = vec4(base.rgb * shade, alphaMode > 1.5 ? base.a : 1.0);
+    gl_FragColor = vec4(base.rgb * shade + emit, alphaMode > 1.5 ? base.a : 1.0);
 }
 `
 } else {
@@ -133,6 +151,12 @@ uniform float useNormalMap;
 uniform float normalScale;
 uniform float alphaMode;
 uniform float alphaCutoff;
+uniform sampler2D emissiveMap;
+uniform sampler2D occlusionMap;
+uniform vec3 emissiveColor;
+uniform float useEmissiveMap;
+uniform float useOcclusionMap;
+uniform float occlusionStrength;
 out vec4 finalColor;
 void main() {
     vec3 n = normalize(normal);
@@ -147,9 +171,12 @@ void main() {
         if (dot(bent, bent) > 1e-12) { n = normalize(bent); }
     }
     float shade = 0.22 + 0.78 * max(dot(n, lightDirection), 0.0);
+    if (useOcclusionMap > 0.5) { shade -= 0.22 * occlusionStrength * (1.0 - texture(occlusionMap, uv).r); }
+    vec3 emit = emissiveColor;
+    if (useEmissiveMap > 0.5) { emit *= texture(emissiveMap, uv).rgb; }
     vec4 base = texture(texture0, uv) * colDiffuse;
     if (alphaMode > 0.5 && alphaMode < 1.5 && base.a < alphaCutoff) { discard; }
-    finalColor = vec4(base.rgb * shade, alphaMode > 1.5 ? base.a : 1.0);
+    finalColor = vec4(base.rgb * shade + emit, alphaMode > 1.5 ? base.a : 1.0);
 }
 `
 }
@@ -167,6 +194,12 @@ RendererInit :: proc(renderer: ^Renderer) {
     renderer.normal_scale_loc = rl.GetShaderLocation(renderer.shader, "normalScale")
     renderer.alpha_mode_loc = rl.GetShaderLocation(renderer.shader, "alphaMode")
     renderer.alpha_cutoff_loc = rl.GetShaderLocation(renderer.shader, "alphaCutoff")
+    renderer.shader.locs[rl.ShaderLocationIndex.MAP_EMISSION] = rl.GetShaderLocation(renderer.shader, "emissiveMap")
+    renderer.shader.locs[rl.ShaderLocationIndex.MAP_OCCLUSION] = rl.GetShaderLocation(renderer.shader, "occlusionMap")
+    renderer.emissive_loc = rl.GetShaderLocation(renderer.shader, "emissiveColor")
+    renderer.use_emissive_loc = rl.GetShaderLocation(renderer.shader, "useEmissiveMap")
+    renderer.use_occlusion_loc = rl.GetShaderLocation(renderer.shader, "useOcclusionMap")
+    renderer.occlusion_strength_loc = rl.GetShaderLocation(renderer.shader, "occlusionStrength")
     renderer.material = rl.LoadMaterialDefault()
     renderer.material.shader = renderer.shader
 }
@@ -224,11 +257,14 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         }
         normal_map: int = NO_TEXTURE
         if image := part.maps[.Normal]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { normal_map = image - 1 }
+        emissive_map, occlusion_map: int = NO_TEXTURE, NO_TEXTURE
+        if image := part.maps[.Emissive]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { emissive_map = image - 1 }
+        if image := part.maps[.Occlusion]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { occlusion_map = image - 1 }
         first: int = part.index_offset / 3
         triangles: int = min(part.index_count, len(indices) - part.index_offset) / 3
         for start := 0; start < triangles; start += CHUNK_TRIANGLES {
             n: int = min(CHUNK_TRIANGLES, triangles - start)
-            model.chunks[made] = {mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, center = triangleCenter(vertices, indices[(first + start) * 3:][:n * 3])}
+            model.chunks[made] = {mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, emissive = {srgbFloat(part.emissive[0]), srgbFloat(part.emissive[1]), srgbFloat(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1, center = triangleCenter(vertices, indices[(first + start) * 3:][:n * 3])}
             made += 1
         }
     }
@@ -244,6 +280,11 @@ triangleCenter :: proc(vertices: []rmesh.Vertex, indices: []u32) -> [3]f32 {
         high = {max(high.x, vertices[index].position.x), max(high.y, vertices[index].position.y), max(high.z, vertices[index].position.z)}
     }
     return (low + high) * 0.5
+}
+
+@(private)
+srgbFloat :: proc(value: f32) -> f32 {
+    return math.pow(clamp(value, 0, 1), 1.0 / 2.2)
 }
 
 @(private)
@@ -296,7 +337,7 @@ ModelUnload :: proc(model: ^Model) {
 }
 
 // Draws the model into the framebuffer that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true) {
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
     light = light / math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
@@ -323,7 +364,7 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
             distances[i] = offset.x * offset.x + offset.y * offset.y + offset.z * offset.z
             blended += 1
         } else {
-            drawChunk(renderer, model, chunk, default_texture, normal_maps)
+            drawChunk(renderer, model, chunk, default_texture, normal_maps, material_maps)
         }
     }
     if blended > 0 {
@@ -341,7 +382,7 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
             }
             order[j] = held
         }
-        for i in order[:blended] { drawChunk(renderer, model, model.chunks[i], default_texture, normal_maps) }
+        for i in order[:blended] { drawChunk(renderer, model, model.chunks[i], default_texture, normal_maps, material_maps) }
         rlgl.EnableDepthMask()
         rl.EndBlendMode()
     }
@@ -352,7 +393,7 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test).
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true) {
     assert(len(pixels) >= width * height * 4)
     if renderer.target.id == 0 || int(renderer.target.texture.width) != width || int(renderer.target.texture.height) != height {
         if renderer.target.id != 0 { rl.UnloadRenderTexture(renderer.target) }
@@ -360,7 +401,7 @@ ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, widt
     }
     rl.BeginTextureMode(renderer.target)
     rl.ClearBackground({background.r, background.g, background.b, background.a})
-    ModelDraw(renderer, model, camera, normal_maps)
+    ModelDraw(renderer, model, camera, normal_maps, material_maps)
     rl.EndTextureMode()
     image: rl.Image = rl.LoadImageFromTexture(renderer.target.texture)
     defer rl.UnloadImage(image)
@@ -371,7 +412,7 @@ ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, widt
 }
 
 @(private)
-drawChunk :: proc(renderer: ^Renderer, model: Model, chunk: Chunk, default_texture: rl.Texture2D, normal_maps: bool) {
+drawChunk :: proc(renderer: ^Renderer, model: Model, chunk: Chunk, default_texture: rl.Texture2D, normal_maps: bool, material_maps: bool) {
     renderer.material.maps[rl.MaterialMapIndex.ALBEDO].color = chunk.color
     renderer.material.maps[rl.MaterialMapIndex.ALBEDO].texture = default_texture if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
     use_map: f32 = 1 if normal_maps && chunk.normal_map != NO_TEXTURE else 0
@@ -383,5 +424,16 @@ drawChunk :: proc(renderer: ^Renderer, model: Model, chunk: Chunk, default_textu
     rl.SetShaderValue(renderer.shader, renderer.alpha_mode_loc, &mode, .FLOAT)
     rl.SetShaderValue(renderer.shader, renderer.alpha_cutoff_loc, &cutoff, .FLOAT)
     renderer.material.maps[rl.MaterialMapIndex.NORMAL].texture = default_texture if use_map == 0 else model.textures[chunk.normal_map]
+    // the emissive color and the occlusion map of the part, or nothing of them
+    emissive: [3]f32 = chunk.emissive if material_maps else {}
+    use_emissive: f32 = 1 if material_maps && chunk.emissive_map != NO_TEXTURE else 0
+    use_occlusion: f32 = 1 if material_maps && chunk.occlusion_map != NO_TEXTURE else 0
+    strength: f32 = chunk.occlusion_strength
+    rl.SetShaderValue(renderer.shader, renderer.emissive_loc, &emissive, .VEC3)
+    rl.SetShaderValue(renderer.shader, renderer.use_emissive_loc, &use_emissive, .FLOAT)
+    rl.SetShaderValue(renderer.shader, renderer.use_occlusion_loc, &use_occlusion, .FLOAT)
+    rl.SetShaderValue(renderer.shader, renderer.occlusion_strength_loc, &strength, .FLOAT)
+    renderer.material.maps[rl.MaterialMapIndex.EMISSION].texture = default_texture if use_emissive == 0 else model.textures[chunk.emissive_map]
+    renderer.material.maps[rl.MaterialMapIndex.OCCLUSION].texture = default_texture if use_occlusion == 0 else model.textures[chunk.occlusion_map]
     rl.DrawMesh(chunk.mesh, renderer.material, 1)
 }
