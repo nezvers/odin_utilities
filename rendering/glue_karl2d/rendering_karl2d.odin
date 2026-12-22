@@ -5,7 +5,8 @@ package render_karl2d
 // the base color factor times the base color texture): the layer is given a ramp texture that makes its toon light a plain `max(dot(n, l), 0)`.
 // Karl2D has to be started with `depth_test = true` and `karl2d.r3d_init()` called once.
 //
-// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no normal, metallic, emissive or occlusion maps, no transparency (alpha mode is ignored),
+// The normal map of a part bends the normal in the pixel shader of the layer (a tangent frame from the screen derivatives of the position and the uv: one frame per triangle).
+// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no metallic, emissive or occlusion maps, no transparency (alpha mode is ignored),
 // back faces are culled (a part is wound to face its vertex normals; the CPU renderer draws both sides, and a part that mixes windings shows holes here), triangles outside of every part are not drawn.
 
 import "base:runtime"
@@ -23,6 +24,8 @@ Chunk :: struct {
     mesh:    k2.R3d_Mesh,
     tint:    [4]f32,          // the factor of a textured part (linear, as the file has it), else the part color as it shows
     texture: int,             // the index in Model.textures or NO_TEXTURE
+    normal_map: int,          // the index in Model.textures or NO_TEXTURE
+    normal_scale: f32,
 }
 
 // A mesh on the GPU, made by `ModelUpload`
@@ -129,7 +132,9 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         } else {
             tint = {190.0 / 255, 198.0 / 255, 210.0 / 255, 1}
         }
-        model.chunks[made] = {mesh = mesh, tint = tint, texture = texture}
+        normal_map: int = NO_TEXTURE
+        if image := part.maps[.Normal]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { normal_map = image - 1 }
+        model.chunks[made] = {mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale}
         made += 1
     }
     model.chunks = model.chunks[:made]
@@ -165,7 +170,7 @@ ModelUnload :: proc(model: ^Model) {
 }
 
 // Draws the model into the target that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera) {
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
     light = light / math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
@@ -191,6 +196,11 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera) {
         material.tint = chunk.tint
         material.albedo = k2.TEXTURE_NONE if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
         if chunk.texture != NO_TEXTURE { material.tint = {chunk.tint.r, chunk.tint.g, chunk.tint.b, 1} }
+        material.normal_map = k2.TEXTURE_NONE
+        if normal_maps && chunk.normal_map != NO_TEXTURE {
+            material.normal_map = model.textures[chunk.normal_map]
+            material.normal_scale = chunk.normal_scale
+        }
         k2.r3d_draw_one(chunk.mesh, material, 1)
     }
     k2.r3d_end_scene()
@@ -198,7 +208,7 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera) {
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test). The read back uses temporary memory.
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true) {
     assert(len(pixels) >= width * height * 4)
     if renderer.target.render_target == k2.RENDER_TARGET_NONE || renderer.size != {width, height} {
         if renderer.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(renderer.target) }
@@ -207,7 +217,7 @@ ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, widt
     }
     k2.set_render_texture(renderer.target)
     k2.clear({background.r, background.g, background.b, background.a})
-    ModelDraw(renderer, model, camera)
+    ModelDraw(renderer, model, camera, normal_maps)
     read, _, _, ok := k2.r3d_read_pixels(renderer.target, context.temp_allocator)
     k2.set_render_texture(nil)
     if ok { copy(pixels[:width * height * 4], read) }
