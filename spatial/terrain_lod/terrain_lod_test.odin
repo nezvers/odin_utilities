@@ -1,6 +1,7 @@
 #+build !js
 package terrain_lod
 
+import "core:math"
 import "core:testing"
 import geo "../geometry3d"
 
@@ -207,4 +208,74 @@ test_the_view_hook_keeps_what_the_frustum_sees :: proc(t: ^testing.T) {
     view.range = proc(user: rawptr, low, high: [2]f32) -> (f32, f32) { return 0, 0 }
     view.pad = 320
     testing.expect(t, ViewVisible(&view, {50, -5}, {60, 5}))         // so are tall things standing on it
+}
+
+// every unit cell of the plane near the camera is under exactly one piece of the clipmap
+@(test)
+test_the_clipmap_covers_the_plane_once :: proc(t: ^testing.T) {
+    N :: 8
+    LODS :: 4
+    pieces: [24 + 20 * (LODS - 1)]ClipmapPiece
+    for camera in ([][2]f32{{0, 0}, {0.3, 0.7}, {5.5, -3.2}, {-17.9, 22.1}, {40.4, 40.6}, {-100, 3}, {63.99, -64.01}, {1000.5, -2000.25}}) {
+        n: int = ClipmapLayout(camera, 1, N, LODS, pieces[:])
+        testing.expect_value(t, n, ClipmapPieceCapacity(LODS))
+        // the finest cells within the radius the outer ring can cover everywhere
+        reach: f32 = f32((2 * N) * (1 << (LODS - 1)))
+        for dz in -int(reach) ..< int(reach) {
+            for dx in -int(reach) ..< int(reach) {
+                px: f32 = math.floor(camera.x) + f32(dx) + 0.5
+                pz: f32 = math.floor(camera.y) + f32(dz) + 0.5
+                covered: int = 0
+                for piece in pieces[:n] {
+                    size: [2]int = ClipmapPieceSize(piece.kind, N)
+                    if px >= piece.origin.x && px < piece.origin.x + f32(size.x) * piece.scale && pz >= piece.origin.y && pz < piece.origin.y + f32(size.y) * piece.scale { covered += 1 }
+                }
+                if covered != 1 {
+                    testing.expectf(t, false, "camera %v: cell (%v, %v) is under %d pieces", camera, px, pz, covered)
+                    return
+                }
+            }
+        }
+    }
+}
+
+@(test)
+test_the_clipmap_only_moves_by_whole_steps :: proc(t: ^testing.T) {
+    a, b: [24 + 20 * 2]ClipmapPiece
+    na: int = ClipmapLayout({10.1, 20.2}, 1, 8, 3, a[:])
+    nb: int = ClipmapLayout({10.9, 20.8}, 1, 8, 3, b[:])
+    testing.expect_value(t, na, nb)
+    for i in 0 ..< na { testing.expect(t, a[i] == b[i]) }
+    testing.expect(t, !ClipmapLayoutNeeded({10.9, 20.8}, {10.1, 20.2}, 1))
+    testing.expect(t, ClipmapLayoutNeeded({11.2, 20.2}, {10.1, 20.2}, 1))
+    ClipmapLayout({11.1, 20.2}, 1, 8, 3, b[:])
+    moved: bool = false
+    for i in 0 ..< na { if a[i] != b[i] { moved = true } }
+    testing.expect(t, moved)
+}
+
+@(test)
+test_the_morph_is_zero_inside_and_one_at_the_rim :: proc(t: ^testing.T) {
+    testing.expect_value(t, ClipmapMorph(10, 1, 48), f32(0))
+    testing.expect_value(t, ClipmapMorph(2 * 48, 1, 48), f32(1))
+    testing.expect(t, ClipmapMorph(48 + 4 + 22, 1, 48) > 0.4 && ClipmapMorph(48 + 4 + 22, 1, 48) < 0.6)
+    testing.expect_value(t, ClipmapMorph(2 * 48 * 4, 4, 48), f32(1))
+}
+
+@(test)
+test_grid_indices_face_up_and_cover_the_grid :: proc(t: ^testing.T) {
+    out: [6 * 6 * 6]u32
+    for alternate in ([]bool{false, true}) {
+        n: int = GridIndices(6, 6, alternate, out[:])
+        testing.expect_value(t, n, 6 * 6 * 6)
+        area: f32 = 0
+        for i := 0; i < n; i += 3 {
+            a, b, c := int(out[i]), int(out[i + 1]), int(out[i + 2])
+            ax, az := f32(a % 7), f32(a / 7)
+            cross: f32 = (f32(b / 7) - az) * (f32(c % 7) - ax) - (f32(b % 7) - ax) * (f32(c / 7) - az)
+            testing.expect(t, cross > 0)
+            area += cross * 0.5
+        }
+        testing.expect_value(t, area, f32(36))
+    }
 }
