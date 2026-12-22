@@ -207,3 +207,16 @@ NearClipFramesTest :: proc(t: ^testing.T) {
     RenderParts(&target, camera, {smooth = true, normal_map = true}, vertices[:], indices[:], parts[:], scratch[:], textures[:], tangents[:])
     testing.expect(t, abs(int(tilted) - int(pixels[at])) > 20, "the tilted map lights the floor differently than the flat one")
 }
+
+@(test)
+PerspectiveUvTest :: proc(t: ^testing.T) {
+    // the middle of the screen between a corner at depth 1 and one at depth 3 is a quarter of the way along the surface, not half
+    va: rmesh.Vertex = {uv = {0, 0}}
+    vb: rmesh.Vertex = {uv = {1, 0}}
+    vc: rmesh.Vertex = {uv = {0, 1}}
+    a: Projected = {x = 0, y = 0, z = 1}
+    b: Projected = {x = 10, y = 0, z = 3}
+    c: Projected = {x = 0, y = 10, z = 1}
+    uv := uvAt(va, vb, vc, a, b, c, 1.0 / 100, 5, 0)
+    testing.expect(t, abs(uv.x - 0.25) < 1e-4 && abs(uv.y) < 1e-4)
+}

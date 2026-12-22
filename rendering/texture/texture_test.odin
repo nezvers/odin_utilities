@@ -64,12 +64,12 @@ TextureLevelsTest :: proc(t: ^testing.T) {
 }
 
 @(test)
-TriangleLodTest :: proc(t: ^testing.T) {
+FootprintLodTest :: proc(t: ^testing.T) {
     texture: Texture = {width = 256, height = 256}
-    // the whole texture on 256 x 256 pixels is level 0, on 64 x 64 pixels it is two levels smaller
-    full := TextureTriangleLod(texture, {0, 0}, {1, 0}, {0, 1}, 256 * 256)
-    testing.expect(t, abs(full) < 0.01)
-    small := TextureTriangleLod(texture, {0, 0}, {1, 0}, {0, 1}, 64 * 64)
-    testing.expect(t, abs(small - 2) < 0.01)
-    testing.expect_value(t, TextureTriangleLod(texture, {0, 0}, {0, 0}, {0, 0}, 100), 0)
+    // one pixel step that covers one texel is level 0, four texels two levels up
+    testing.expect(t, abs(TextureFootprintLod(texture, {1.0 / 256, 0}, {0, 1.0 / 256})) < 0.01)
+    testing.expect(t, abs(TextureFootprintLod(texture, {4.0 / 256, 0}, {0, 1.0 / 256}) - 2) < 0.01)
+    // the longer side counts (a steep surface), and a step that is smaller than a texel is level 0
+    testing.expect(t, abs(TextureFootprintLod(texture, {1.0 / 256, 0}, {0, 8.0 / 256}) - 3) < 0.01)
+    testing.expect_value(t, TextureFootprintLod(texture, {0, 0}, {0, 0}), 0)
 }
