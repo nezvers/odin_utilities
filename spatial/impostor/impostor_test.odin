@@ -249,3 +249,44 @@ test_bake_fails_instead_of_overrunning_its_storage :: proc(t: ^testing.T) {
     _, none := Bake(params, nil, nil, {samples[:], valid[:]}, color[:], surface[:])
     testing.expect(t, !none)
 }
+
+@(test)
+test_cards_are_grouped_by_view_and_keep_their_place :: proc(t: ^testing.T) {
+    grid: Grid = GridMake(25)
+    card: Card = {offset = {0, 2, 0}, reach = 1, radius = 2.5}
+    instances: [200]CardInstance
+    seed: u32 = 5
+    for &instance in instances {
+        seed = seed * 1664525 + 1013904223
+        x: f32 = f32(seed >> 8) / f32(1 << 24) * 200 - 100
+        seed = seed * 1664525 + 1013904223
+        z: f32 = f32(seed >> 8) / f32(1 << 24) * 200 - 100
+        instance = {position = {x, 0, z}, scale = 1, turn = 0.3}
+    }
+    out: [200]CardQuad
+    starts: [26]int
+    eye: vec3 = {0, 30, 0}
+    n: int = CardsBucket(card, grid, instances[:], eye, out[:], starts[:])
+    testing.expect_value(t, n, 200)
+    testing.expect_value(t, starts[0], 0)
+    testing.expect_value(t, starts[25], 200)
+    for f in 0 ..< 25 { testing.expect(t, starts[f] <= starts[f + 1]) }
+    // every quad of a run reads that view: placing it again gives the same view
+    for f in 0 ..< 25 {
+        for quad in out[starts[f]:starts[f + 1]] {
+            // the instance at this centre: find it by its position (the offset is a turned (0, 2, 0): the centre is above the foot)
+            foot: vec3 = {quad.center.x, 0, quad.center.z}
+            found: bool = false
+            for instance in instances {
+                if abs(instance.position.x - foot.x) < 1e-3 && abs(instance.position.z - foot.z) < 1e-3 {
+                    placed: Placement = Place(card, grid, instance.position, instance.scale, instance.turn, eye)
+                    testing.expect_value(t, nearestFrame(placed.blend), f)
+                    found = true
+                    break
+                }
+            }
+            testing.expect(t, found)
+        }
+    }
+    testing.expect(t, near(FrameUv(grid, 7)[0], 0.4) && near(FrameUv(grid, 7)[1], 0.2) && near(FrameUv(grid, 7)[2], 0.6) && near(FrameUv(grid, 7)[3], 0.4))
+}

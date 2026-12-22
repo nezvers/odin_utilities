@@ -237,3 +237,59 @@ DitherKeep :: proc(visibility: f32, x, y: int, phase: u32 = 0) -> bool {
     index: int = (x + int(phase)) & 3 + ((y + int(phase >> 2)) & 3) * 4
     return visibility > (f32(bayer[index]) + 0.5) / 16
 }
+
+// ---- cards for an instanced draw
+
+// A far plant: where it stands, its size factor and its turn (see `Turned`, `TurnOfFoliageYaw`)
+CardInstance :: struct {
+    position: vec3,
+    scale:    f32,
+    turn:     f32,
+}
+
+// The quad of a card as three vectors: `right` and `up` are the half extents, so the corners are `center +- right +- up`. A unit quad from -1 to 1 under the matrix with columns
+// `right`, `up`, `cross(right, up)` and `center` is the card.
+CardQuad :: struct {
+    center: vec3,
+    right:  vec3,
+    up:     vec3,
+}
+
+// Lays out the quads of `instances` seen from `eye` and groups them by the view each one reads (the nearest of its three, the single view mode: a draw without a shader that blends
+// three views draws one picture per card). `out` takes every quad ordered by view, `starts` (at least `GridViews + 1` long) says where each view's run begins: the quads of view
+// `f` are `out[starts[f]:starts[f+1]]`, one instanced draw per view with that view's picture. Two passes over the instances, no allocation. Returns the number of quads.
+CardsBucket :: proc(card: Card, grid: Grid, instances: []CardInstance, eye: vec3, out: []CardQuad, starts: []int) -> int {
+    views: int = GridViews(grid)
+    assert(len(starts) >= views + 1 && len(out) >= len(instances), "starts needs one more than the views, out one quad per instance")
+    for i in 0 ..= views { starts[i] = 0 }
+    for instance in instances {
+        starts[nearestFrame(Place(card, grid, instance.position, instance.scale, instance.turn, eye).blend) + 1] += 1
+    }
+    for i in 1 ..= views { starts[i] += starts[i - 1] }
+    // fill with starts[f] as the write cursor of f, then the cursors are the ends: shift them back by one view
+    for instance in instances {
+        placed: Placement = Place(card, grid, instance.position, instance.scale, instance.turn, eye)
+        frame: int = nearestFrame(placed.blend)
+        r: vec3 = placed.right * (card.reach * instance.scale)
+        u: vec3 = placed.up * (card.radius * instance.scale)
+        out[starts[frame]] = {center = placed.center, right = r, up = u}
+        starts[frame] += 1
+    }
+    for i := views; i > 0; i -= 1 { starts[i] = starts[i - 1] }
+    starts[0] = 0
+    return len(instances)
+}
+
+@(private)
+nearestFrame :: proc(blend: Blend) -> int {
+    best: int = 0
+    for i in 1 ..< 3 { if blend.weights[i] > blend.weights[best] { best = i } }
+    return blend.frames[best]
+}
+
+// The uv rectangle of a view in the atlas, (u0, v0, u1, v1) with v0 at the top row: what a quad of that view maps to
+FrameUv :: proc(grid: Grid, frame: int) -> [4]f32 {
+    col: f32 = f32(frame % grid.cols)
+    row: f32 = f32(frame / grid.cols)
+    return {col / f32(grid.cols), row / f32(grid.rows), (col + 1) / f32(grid.cols), (row + 1) / f32(grid.rows)}
+}

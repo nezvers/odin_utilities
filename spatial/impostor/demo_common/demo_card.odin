@@ -4,8 +4,6 @@ package demo_common
 import "core:fmt"
 import "core:math"
 import im ".."
-import geo "../../geometry3d"
-import mesh "../../mesh3d"
 import kit "../../../demo_kit"
 
 @(private = "package")
@@ -30,8 +28,6 @@ CARD_SCALE :: 6.0
 ATLAS_AT :: kit.Vec2{20, 70}
 CARD_AT :: kit.Vec2{470, 70}
 
-triangles: [2048]geo.Triangle
-colors: [2048][3]u8
 samples: [TEXELS * SAMPLES * TEXELS * SAMPLES]im.BakeSample
 valid: [VIEWS * TEXELS * TEXELS]u8
 color_atlas: [VIEWS * TEXELS * TEXELS * 4]u8
@@ -54,21 +50,9 @@ last_frame: int = -1
 
 init :: proc(ctx: ^kit.Context) {
     ctx.background = {30, 34, 40, 255}
-    buffer: mesh.Buffer = mesh.BufferMake(triangles[:])
-    add :: proc(buffer: ^mesh.Buffer, color: [3]u8) {
-        for i in 0 ..< buffer.count { if colors[i] == {} { colors[i] = color } }
-    }
-    mesh.BufferAddCylinder(&buffer, {0, 0, 0}, {0, 3, 0}, 0.35, 8)
-    add(&buffer, {110, 76, 48})
-    mesh.BufferAddSphere(&buffer, {centre = {0, 4.2, 0}, radius = 2.2}, 10)
-    add(&buffer, {50, 140, 60})
-    mesh.BufferAddSphere(&buffer, {centre = {1.3, 3.2, 0.6}, radius = 1.5}, 10)
-    add(&buffer, {70, 160, 70})
-    mesh.BufferAddSphere(&buffer, {centre = {-1.2, 3.6, -0.8}, radius = 1.6}, 10)
-    add(&buffer, {40, 120, 55})
-    triangle_count = buffer.count
+    triangle_count = treeBuild()
     params = {grid = im.GridMake(VIEWS), texels = TEXELS, samples = SAMPLES}
-    card, baked = im.Bake(params, triangles[:buffer.count], colors[:buffer.count], {samples[:], valid[:]}, color_atlas[:], surface_atlas[:])
+    card, baked = im.Bake(params, tree_triangles[:triangle_count], tree_colors[:triangle_count], {samples[:], valid[:]}, color_atlas[:], surface_atlas[:])
     turn = 0
     distance = 60
     last_frame = -1

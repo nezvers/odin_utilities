@@ -217,6 +217,8 @@ spatial/heightmap/demo_karl2d
 spatial/impostor
 spatial/impostor/demo_common
 spatial/impostor/demo_karl2d
+spatial/impostor/glue_karl2d
+spatial/impostor/glue_raylib
 spatial/isosurface3d
 spatial/isosurface3d/demo_common
 spatial/isosurface3d/demo_karl2d
