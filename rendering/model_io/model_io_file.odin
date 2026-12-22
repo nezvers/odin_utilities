@@ -1,21 +1,21 @@
 #+build !js
-package meshopt_io
+package render_model_io
 
 import "base:runtime"
 import "core:os"
 import "core:path/filepath"
-import mo ".."
+import rmesh "../mesh"
 
 // Load a mesh file of the operating system; the format is the one of the extension
-MeshLoadFile :: proc(path: string, allocator: runtime.Allocator) -> (vertices: []mo.Vertex, indices: []u32, ok: bool) {
-    parts: []mo.Part
+MeshLoadFile :: proc(path: string, allocator: runtime.Allocator) -> (vertices: []rmesh.Vertex, indices: []u32, ok: bool) {
+    parts: []rmesh.Part
     vertices, indices, parts, ok = MeshLoadFileParts(path, allocator)
     delete(parts, allocator)
     return
 }
 
 // MeshLoadFile with the parts (see MeshLoadParts)
-MeshLoadFileParts :: proc(path: string, allocator: runtime.Allocator) -> (vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, ok: bool) {
+MeshLoadFileParts :: proc(path: string, allocator: runtime.Allocator) -> (vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, ok: bool) {
     model: Model
     model, ok = MeshLoadFileModel(path, allocator)
     for &part in model.parts { part.image = 0; part.maps = {} }
@@ -34,7 +34,7 @@ MeshLoadFileModel :: proc(path: string, allocator: runtime.Allocator) -> (model:
 }
 
 // Write a mesh to a file; the format is the one of the extension (.obj, .glb)
-MeshSaveFile :: proc(path: string, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part = nil, images: []Image = nil) -> bool {
+MeshSaveFile :: proc(path: string, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part = nil, images: []Image = nil) -> bool {
     bytes: []u8
     switch FormatOf(path) {
     case .Obj: bytes = MeshSaveObj(vertices, indices, context.temp_allocator)

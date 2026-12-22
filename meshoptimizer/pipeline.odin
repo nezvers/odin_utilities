@@ -8,7 +8,6 @@ package meshopt
 // is taken from `allocator` and freed before the call returns, so a frame arena or the temp allocator fits.
 
 import "base:runtime"
-import "core:math"
 import rmesh "../rendering/mesh"
 
 // A vertex of the chain (rendering/mesh): the attributes a viewer needs. The simplifier keeps normals and uvs in its error metric.
@@ -147,33 +146,8 @@ MeshOptimize :: proc(vertices: []Vertex, indices: []u32, settings: Settings, out
     return true
 }
 
-// Bounding box of the positions, for a camera to frame a mesh
-MeshBounds :: proc(vertices: []Vertex) -> (lo: [3]f32, hi: [3]f32) {
-    if len(vertices) == 0 { return }
-    lo, hi = vertices[0].position, vertices[0].position
-    for v in vertices[1:] {
-        lo = {min(lo.x, v.position.x), min(lo.y, v.position.y), min(lo.z, v.position.z)}
-        hi = {max(hi.x, v.position.x), max(hi.y, v.position.y), max(hi.z, v.position.z)}
-    }
-    return
-}
-
-// Face normals averaged per vertex, for a mesh that has none (an OBJ without `vn`). Writes into the normals of `vertices`.
-MeshComputeNormals :: proc(vertices: []Vertex, indices: []u32) {
-    for &v in vertices { v.normal = {} }
-    for i := 0; i + 2 < len(indices); i += 3 {
-        a, b, c := vertices[indices[i]].position, vertices[indices[i + 1]].position, vertices[indices[i + 2]].position
-        e1, e2 := b - a, c - a
-        n: [3]f32 = {e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x}
-        vertices[indices[i]].normal += n
-        vertices[indices[i + 1]].normal += n
-        vertices[indices[i + 2]].normal += n
-    }
-    for &v in vertices {
-        length: f32 = v.normal.x * v.normal.x + v.normal.y * v.normal.y + v.normal.z * v.normal.z
-        if length > 0 { v.normal /= math.sqrt(length) } else { v.normal = {0, 1, 0} }
-    }
-}
+MeshBounds :: rmesh.MeshBounds
+MeshComputeNormals :: rmesh.MeshComputeNormals
 
 // What the compression of the library makes of a mesh (the vertex and index codecs, the size a mesh takes in a file or in memory before the GPU)
 Compression :: struct {

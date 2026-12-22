@@ -109,7 +109,6 @@ localization/demo_karl2d
 meshoptimizer
 meshoptimizer/demo_common
 meshoptimizer/demo_karl2d
-meshoptimizer/mesh_io
 microui_glue
 microui_glue/demo_common
 microui_glue/demo_karl2d
@@ -145,6 +144,7 @@ rendering/demo_karl2d
 rendering/glue_karl2d
 rendering/glue_raylib
 rendering/mesh
+rendering/model_io
 rendering/projected
 rendering/projected/kit
 rendering/samples

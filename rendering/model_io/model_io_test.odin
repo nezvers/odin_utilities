@@ -1,11 +1,11 @@
 #+build !js
-package meshopt_io
+package render_model_io
 
 import "core:encoding/base64"
 import "core:fmt"
 import "core:os"
 import "core:testing"
-import mo ".."
+import rmesh "../mesh"
 
 @(test)
 FormatOfTest :: proc(t: ^testing.T) {
@@ -38,7 +38,7 @@ ObjRoundTripTest :: proc(t: ^testing.T) {
 
 @(test)
 GlbRoundTripTest :: proc(t: ^testing.T) {
-    vertices: [4]mo.Vertex = {
+    vertices: [4]rmesh.Vertex = {
         {position = {0, 0, 0}, normal = {0, 0, 1}, uv = {0, 0}},
         {position = {1, 0, 0}, normal = {0, 0, 1}, uv = {1, 0}},
         {position = {1, 1, 0}, normal = {0, 0, 1}, uv = {1, 1}},
@@ -79,22 +79,14 @@ PartsKeepMaterialsTest :: proc(t: ^testing.T) {
     testing.expect_value(t, total, len(indices))
     testing.expect(t, different, "the parts have different colors")
 
-    // optimize, save with the materials and read the file again: the colors survive
-    out_vertices := make([]mo.Vertex, len(indices))
-    out_indices := make([]u32, len(indices))
-    out_parts := make([]mo.Part, len(parts))
-    defer { delete(out_vertices); delete(out_indices); delete(out_parts) }
-    result: mo.Result
-    settings: mo.Settings = mo.SETTINGS_DEFAULT
-    settings.simplify_ratio = 0.5
-    testing.expect(t, mo.MeshOptimizeParts(vertices, indices, parts, settings, out_vertices, out_indices, out_parts, &result))
-    testing.expect(t, result.index_count < len(indices))
-    glb := MeshSaveGlbParts(out_vertices[:result.vertex_count], out_indices[:result.index_count], out_parts, context.allocator)
+    // save with the materials and read the file again: the colors survive
+    out_vertices, out_indices, out_parts := vertices, indices, parts
+    glb := MeshSaveGlbParts(out_vertices, out_indices, out_parts, context.allocator)
     defer delete(glb)
     again, again_indices, again_parts, again_ok := MeshLoadParts(glb, .Glb, context.allocator)
     defer { delete(again); delete(again_indices); delete(again_parts) }
     testing.expect(t, again_ok)
-    testing.expect_value(t, len(again_indices), result.index_count)
+    testing.expect_value(t, len(again_indices), len(out_indices))
     testing.expect_value(t, len(again_parts), len(out_parts))
     for part, i in again_parts {
         if i >= len(out_parts) { break }
@@ -109,12 +101,12 @@ ImagesSurviveTest :: proc(t: ^testing.T) {
     png, err := base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", allocator = context.allocator)
     testing.expect(t, err == nil)
     defer delete(png)
-    vertices: [4]mo.Vertex = {
+    vertices: [4]rmesh.Vertex = {
         {position = {0, 0, 0}, normal = {0, 0, 1}, uv = {0, 0}}, {position = {1, 0, 0}, normal = {0, 0, 1}, uv = {1, 0}},
         {position = {1, 1, 0}, normal = {0, 0, 1}, uv = {1, 1}}, {position = {0, 1, 0}, normal = {0, 0, 1}, uv = {0, 1}},
     }
     indices: [6]u32 = {0, 1, 2, 0, 2, 3}
-    parts: [2]mo.Part = {{index_offset = 0, index_count = 3, color = {1, 1, 1, 1}}, {index_offset = 3, index_count = 3, color = {0.5, 0.5, 0.5, 1}, image = 1}}
+    parts: [2]rmesh.Part = {{index_offset = 0, index_count = 3, color = {1, 1, 1, 1}}, {index_offset = 3, index_count = 3, color = {0.5, 0.5, 0.5, 1}, image = 1}}
     images: [1]Image = {{mime_type = "image/png", data = png}}
     glb := MeshSaveGlbModel(vertices[:], indices[:], parts[:], images[:], context.allocator)
     defer delete(glb)
@@ -147,13 +139,8 @@ LocalTexturedModelTest :: proc(t: ^testing.T) {
     defer ModelDestroy(&model, context.allocator)
     testing.expect(t, ok)
     testing.expect_value(t, len(model.images), 1)
-    out_vertices := make([]mo.Vertex, len(model.indices))
-    out_indices := make([]u32, len(model.indices))
-    out_parts := make([]mo.Part, len(model.parts))
-    defer { delete(out_vertices); delete(out_indices); delete(out_parts) }
-    result: mo.Result
-    testing.expect(t, mo.MeshOptimizeParts(model.vertices, model.indices, model.parts, mo.SETTINGS_DEFAULT, out_vertices, out_indices, out_parts, &result))
-    glb := MeshSaveGlbModel(out_vertices[:result.vertex_count], out_indices[:result.index_count], out_parts, model.images, context.allocator)
+    out_vertices, out_indices, out_parts := model.vertices, model.indices, model.parts
+    glb := MeshSaveGlbModel(out_vertices, out_indices, out_parts, model.images, context.allocator)
     defer delete(glb)
     again, again_ok := MeshLoadModel(glb, .Glb, context.allocator)
     defer ModelDestroy(&again, context.allocator)
@@ -243,12 +230,12 @@ LocalExternalModelTest :: proc(t: ^testing.T) {
 
 @(test)
 MaterialFieldsSurviveTest :: proc(t: ^testing.T) {
-    vertices: [4]mo.Vertex = {
+    vertices: [4]rmesh.Vertex = {
         {position = {0, 0, 0}, normal = {0, 0, 1}}, {position = {1, 0, 0}, normal = {0, 0, 1}},
         {position = {1, 1, 0}, normal = {0, 0, 1}}, {position = {0, 1, 0}, normal = {0, 0, 1}},
     }
     indices: [6]u32 = {0, 1, 2, 0, 2, 3}
-    parts: [2]mo.Part = {
+    parts: [2]rmesh.Part = {
         {index_offset = 0, index_count = 3, color = {0.2, 0.4, 0.6, 1}, metallic = 0.3, roughness = 0.7, emissive = {0.1, 0.2, 0.3}, alpha_mode = .Mask, alpha_cutoff = 0.4, double_sided = true},
         {index_offset = 3, index_count = 3, color = {1, 1, 1, 0.5}, metallic = 1, roughness = 0.25, alpha_mode = .Blend},
     }
@@ -262,10 +249,10 @@ MaterialFieldsSurviveTest :: proc(t: ^testing.T) {
         a, b := model.parts[0], model.parts[1]
         testing.expect(t, abs(a.metallic - 0.3) < 1e-4 && abs(a.roughness - 0.7) < 1e-4)
         testing.expect(t, abs(a.emissive.g - 0.2) < 1e-4)
-        testing.expect_value(t, a.alpha_mode, mo.PartAlpha.Mask)
+        testing.expect_value(t, a.alpha_mode, rmesh.PartAlpha.Mask)
         testing.expect(t, abs(a.alpha_cutoff - 0.4) < 1e-4)
         testing.expect(t, a.double_sided)
-        testing.expect_value(t, b.alpha_mode, mo.PartAlpha.Blend)
+        testing.expect_value(t, b.alpha_mode, rmesh.PartAlpha.Blend)
         testing.expect(t, !b.double_sided)
         testing.expect(t, abs(b.color.a - 0.5) < 1e-4 && abs(b.roughness - 0.25) < 1e-4)
         testing.expect_value(t, b.emissive, [3]f32{})
@@ -277,12 +264,12 @@ OtherTexturesSurviveTest :: proc(t: ^testing.T) {
     first: [5]u8 = {0x89, 'P', 'N', 'G', 1}
     second: [7]u8 = {0x89, 'P', 'N', 'G', 2, 3, 4}
     images: [2]Image = {{mime_type = "image/png", data = first[:]}, {mime_type = "image/png", data = second[:]}}
-    vertices: [4]mo.Vertex = {
+    vertices: [4]rmesh.Vertex = {
         {position = {0, 0, 0}, normal = {0, 0, 1}}, {position = {1, 0, 0}, normal = {0, 0, 1}},
         {position = {1, 1, 0}, normal = {0, 0, 1}}, {position = {0, 1, 0}, normal = {0, 0, 1}},
     }
     indices: [6]u32 = {0, 1, 2, 0, 2, 3}
-    parts: [1]mo.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}, image = 1, normal_scale = 0.5, occlusion_strength = 0.8}}
+    parts: [1]rmesh.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}, image = 1, normal_scale = 0.5, occlusion_strength = 0.8}}
     parts[0].maps[.Emissive] = 1
     parts[0].maps[.Normal] = 2
     parts[0].maps[.MetallicRoughness] = 2

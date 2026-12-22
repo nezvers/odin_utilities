@@ -7,7 +7,6 @@ Run from this folder (`cd meshoptimizer`); the commands for checking the whole r
 ```sh
 odin run tool/build_lib                              # once: clones the meshoptimizer sources into source/ (git needed) and builds the static library into lib/ (clang++ and llvm-ar on Windows, c++ and ar elsewhere)
 odin test . -strict-style -vet                       # bindings: struct layout, remap, simplify, codecs, meshlets, the optimization chain
-odin test mesh_io -strict-style -vet                 # OBJ and glTF reading, OBJ and GLB writing
 odin test ../rendering/software -strict-style -vet      # the software renderer of the viewer (see ../rendering)
 odin run tool/meshoptimizer_cli -- model.glb -o small.glb --ratio 0.25      # the command line tool, `--help` lists the options
 odin run demo_raylib                                 # the viewer on raylib
@@ -32,7 +31,7 @@ if meshopt.MeshOptimize(vertices, indices, settings, out_vertices, out_indices, 
     use(out_vertices[:result.vertex_count], out_indices[:result.index_count])    // result.before and result.after: ACMR, ATVR, overfetch, overdraw
 }
 ```
-- `mesh_io/` (package `meshopt_io`): `MeshLoad(bytes, format)` for `.obj`, `.gltf` (with `directory` set, its `.bin` and image files are read from there), `.glb`; `MeshSaveObj`, `MeshSaveGlb`; `MeshLoadFile` and `MeshSaveFile` for the files of the operating system.
+- Reading and writing meshes is [rendering/model_io](../rendering/model_io/README.md) (the meshoptimizer library is not needed for it): `MeshLoad(bytes, format)` for `.obj`, `.gltf` (with `directory` set, its `.bin` and image files are read from there), `.glb`; `MeshSaveObj`, `MeshSaveGlb`; `MeshLoadFile` and `MeshSaveFile` for the files of the operating system.
 - The viewer draws with the software renderer of [rendering](../rendering/README.md) (`rendering/software`, with `texture`, `camera` and `mesh`): an RGBA buffer the caller owns, orbit camera, shaded, per triangle colors and normal colors, edges, textures with mipmaps and normal maps. The GPU renderers are shown in the demo of [rendering](../rendering/README.md).
 - `tool/build_lib`: fetches and builds the library. `tool/meshoptimizer_cli`: reads a mesh, runs the chain, writes `.obj` or `.glb`, prints the numbers before and after.
 - `demo_common/` (+ thin `demo_raylib`, `demo_karl2d`): the viewer.
