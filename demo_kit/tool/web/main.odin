@@ -5,6 +5,7 @@
 //   odin run demo_kit/tool/web -- --list
 //   odin run demo_kit/tool/web -- --all --scripts      (plays the input script of every demo in its page and fails on a failed check)
 //   odin run demo_kit/tool/web -- --goldens            (the first screen of the pages of PICTURED has to look as the stored picture; --update-golden writes them)
+//   odin run demo_kit/tool/web -- meshoptimizer --chooser [--browser firefox]   (clicks the open button of a page in a browser and answers its file chooser; CHOOSERS)
 //   odin run demo_kit/tool/web -- --all --pictures web_demos/pictures      (checks, and saves <folder>/<library>.png of each page to look at)
 //
 // The desktop demo (demo_karl2d) runs its own loop, which a page cannot: this writes the small package with init, step and shutdown that web_build
@@ -50,7 +51,7 @@ main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     libraries: [dynamic]string
     odin_arguments: [dynamic]string
-    all, list, check, scripts, goldens, update_golden: bool
+    all, list, check, scripts, goldens, update_golden, chooser: bool
     browser: Maybe(browser_drive.Browser)
     pictures: string
     arguments: []string = os.args[1:]
@@ -60,6 +61,7 @@ main :: proc() {
         case "--list": list = true
         case "--check": check = true
         case "--scripts": scripts, check = true, true
+        case "--chooser": chooser = true
         case "--goldens": goldens, check = true, true
         case "--update-golden": goldens, check, update_golden = true, true, true
         case "--pictures":
@@ -121,6 +123,17 @@ main :: proc() {
             failures += 1
             continue
         }
+        if chooser {
+            found: bool
+            for entry in CHOOSERS {
+                if entry.library != library { continue }
+                found = true
+                code: int = chooserDrive(entry, fmt.tprintf("%s/bin/web", config.source_directory), browser.? or_else .CHROME)
+                if code == 3 { unchecked += 1 } else if code != 0 { failures += 1 }
+            }
+            if !found { fail(fmt.tprintf("%s has no chooser check (CHOOSERS in chooser.odin)", library)) }
+            continue
+        }
         if !check {
             fmt.printfln("ok   %-20s %s/bin/web", library, config.source_directory)
             continue
@@ -153,7 +166,7 @@ main :: proc() {
     }
     if unchecked > 0 { os.exit(3) }
     if goldens { fmt.printfln("%d pages %s", len(libraries), "pictured" if update_golden else "look as stored") }
-    if !check { fmt.printfln("serve one with: odin run web_file_server/tool -- %s/<library>/bin/web --open", OUTPUT) }
+    if !check && !chooser { fmt.printfln("serve one with: odin run web_file_server/tool -- %s/<library>/bin/web --open", OUTPUT) }
 }
 
 // The line a TestQueue ends with names how many demos failed
