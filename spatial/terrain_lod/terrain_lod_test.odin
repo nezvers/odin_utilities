@@ -415,3 +415,85 @@ test_bounds_refresh_follows_a_change_of_the_ground :: proc(t: ^testing.T) {
     _, elsewhere := BoundsRange(&bounds, {200, 100}, {260, 160})
     testing.expect_value(t, elsewhere, 0)
 }
+
+// ---- clipmap vertex shift and meshes (terrain_lod_clipmap_mesh.odin)
+
+@(test)
+test_a_morphed_vertex_lands_on_the_coarser_grid :: proc(t: ^testing.T) {
+    for first in ([]bool{true, false}) {
+        for scale in ([]f32{1, 2, 4}) {
+            for iz in -9 ..= 9 {
+                for ix in -9 ..= 9 {
+                    world: [2]f32 = {f32(ix), f32(iz)} * scale
+                    m: ClipmapShift = ClipmapMorphed(world, {0.3, -0.7}, scale, 16, first)
+                    testing.expect_value(t, m.start, world)
+                    // every end is an even vertex of the ring: the grid of the ring outside, which has twice the spacing
+                    ex: f32 = m.end.x / scale
+                    ez: f32 = m.end.y / scale
+                    testing.expect(t, ex == math.round(ex) && ez == math.round(ez))
+                    testing.expect(t, int(ex) % 2 == 0 && int(ez) % 2 == 0)
+                    // never farther than one step of the ring
+                    testing.expect(t, abs(m.end.x - world.x) <= scale + 1e-4 && abs(m.end.y - world.y) <= scale + 1e-4)
+                    // an even vertex does not move
+                    if ix % 2 == 0 && iz % 2 == 0 { testing.expect_value(t, m.end, world) }
+                }
+            }
+        }
+    }
+}
+
+@(test)
+test_the_morph_factor_grows_toward_the_edge_of_the_ring :: proc(t: ^testing.T) {
+    camera: [2]f32 = {10, 20}
+    near: ClipmapShift = ClipmapMorphed(camera + {5, 3}, camera, 1, 16, false)
+    edge: ClipmapShift = ClipmapMorphed(camera + {40, 3}, camera, 1, 16, false)
+    mid: ClipmapShift = ClipmapMorphed(camera + {26, -3}, camera, 1, 16, false)
+    testing.expect_value(t, near.t, 0)
+    testing.expect_value(t, edge.t, 1)
+    testing.expect(t, mid.t > 0 && mid.t < 1)
+    testing.expect_value(t, mid.t, ClipmapMorph(26, 1, 16))
+}
+
+@(test)
+test_the_clipmap_meshes_are_whole_grids_facing_up :: proc(t: ^testing.T) {
+    N :: 8
+    need_vertices, need_indices := ClipmapMeshCapacity(N)
+    vertices: [dynamic]ClipmapVertex
+    indices: [dynamic]u32
+    resize(&vertices, need_vertices)
+    resize(&indices, need_indices)
+    defer delete(vertices)
+    defer delete(indices)
+    meshes: [2][ClipmapKind]ClipmapMeshRange
+    testing.expect(t, ClipmapMeshes(N, vertices[:], indices[:], &meshes))
+    // too short a buffer writes nothing and says so
+    testing.expect(t, !ClipmapMeshes(N, vertices[:need_vertices - 1], indices[:], &meshes))
+    vertex_total, index_total: int
+    for variant in 0 ..< 2 {
+        for kind in ClipmapKind {
+            m: ClipmapMeshRange = meshes[variant][kind]
+            size: [2]int = ClipmapPieceSize(kind, N)
+            testing.expect_value(t, m.vertex_count, (size.x + 1) * (size.y + 1))
+            testing.expect_value(t, m.index_count, size.x * size.y * 6)
+            testing.expect_value(t, m.first_vertex, vertex_total)
+            testing.expect_value(t, m.first_index, index_total)
+            vertex_total += m.vertex_count
+            index_total += m.index_count
+            area: f32 = 0
+            for i := 0; i < m.index_count; i += 3 {
+                a: ClipmapVertex = vertices[m.first_vertex + int(indices[m.first_index + i])]
+                b: ClipmapVertex = vertices[m.first_vertex + int(indices[m.first_index + i + 1])]
+                c: ClipmapVertex = vertices[m.first_vertex + int(indices[m.first_index + i + 2])]
+                // normal y of the triangle: positive is up
+                cross_y: f32 = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z)
+                testing.expect(t, cross_y > 0)
+                area += cross_y * 0.5
+            }
+            testing.expect(t, abs(area - f32(size.x * size.y)) < 1e-3)
+        }
+    }
+    testing.expect_value(t, vertex_total, need_vertices)
+    testing.expect_value(t, index_total, need_indices)
+    testing.expect_value(t, ClipmapPieceVariant({lod = 0}), 0)
+    testing.expect_value(t, ClipmapPieceVariant({lod = 2}), 1)
+}
