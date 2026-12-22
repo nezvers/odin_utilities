@@ -229,6 +229,25 @@ sampleMaterial :: proc(m: BakeMaterial, uv: [2]f32) -> (lin: [3]f32, alpha: f32)
     return
 }
 
+// One sRGB color for a triangle of a textured source, for a caller that draws it flat (the near mesh of a plant that is a card farther away): the material read at the centre and at three points
+// between the centre and the corners, weighted by alpha so the holes of a leaf texture do not darken it
+BakeTriangleColor :: proc(triangle: BakeTriangle, materials: []BakeMaterial) -> [3]u8 {
+    m: BakeMaterial = materials[triangle.material] if triangle.material >= 0 && triangle.material < len(materials) else white_material
+    centre: [2]f32 = (triangle.uv[0] + triangle.uv[1] + triangle.uv[2]) / 3
+    sum: [3]f32
+    weight: f32
+    first: [3]f32
+    for k in 0 ..< 4 {
+        uv: [2]f32 = centre if k == 3 else (centre + triangle.uv[k]) * 0.5
+        lin, alpha := sampleMaterial(m, uv)
+        if k == 0 { first = lin }
+        sum += lin * alpha
+        weight += alpha
+    }
+    lin: [3]f32 = sum / weight if weight > 1e-6 else first
+    return {linearToSrgb(lin[0]), linearToSrgb(lin[1]), linearToSrgb(lin[2])}
+}
+
 @(private)
 shadeTextured :: proc(source: BakeSource, index: int, w: [3]f32) -> (color: [3]u8, visible: bool) {
     t: BakeTriangle = source.textured[index]

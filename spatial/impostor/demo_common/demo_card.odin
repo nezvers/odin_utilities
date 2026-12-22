@@ -52,7 +52,7 @@ init :: proc(ctx: ^kit.Context) {
     ctx.background = {30, 34, 40, 255}
     triangle_count = treeBuild()
     params = {grid = im.GridMake(VIEWS), texels = TEXELS, samples = SAMPLES}
-    card, baked = im.Bake(params, tree_triangles[:triangle_count], tree_colors[:triangle_count], {samples[:], valid[:]}, color_atlas[:], surface_atlas[:])
+    card, baked = treeBake(params, triangle_count, {samples[:], valid[:]}, color_atlas[:], surface_atlas[:])
     turn = 0
     distance = 60
     last_frame = -1
