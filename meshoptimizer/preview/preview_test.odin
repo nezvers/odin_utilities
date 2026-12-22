@@ -200,6 +200,12 @@ NormalMapTest :: proc(t: ^testing.T) {
 
     RenderParts(&target, camera, {smooth = true, normal_map = true}, vertices[:], indices[:], parts[:], scratch[:], textures[:])
     testing.expect(t, pixels[left] > pixels[right] + 20, "the half tilted toward the light is brighter")
+
+    // the same with the frames of the vertices added up
+    tangents: [4][2]Vec3
+    RenderParts(&target, camera, {smooth = true, normal_map = true}, vertices[:], indices[:], parts[:], scratch[:], textures[:], tangents[:])
+    testing.expect(t, pixels[left] > pixels[right] + 20, "also with the frames of the vertices")
+    testing.expect(t, tangents[0][0].x > 0 && abs(tangents[0][1].y) > 0, "a frame was made for the vertex")
 }
 
 @(test)
