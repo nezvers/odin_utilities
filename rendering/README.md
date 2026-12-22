@@ -22,7 +22,7 @@ The pieces for drawing meshes. Import only what you need; they build for the web
 | [texture](texture/README.md) | decode PNG and JPEG into RGBA, the chain of smaller levels, bilinear and trilinear sampling, the level of detail of a pixel | done |
 | [camera](camera/README.md) | orbit camera: frame a box, orbit, zoom, pan, the screen directions | done |
 | [projected](projected/README.md) | a draw list of flat lit screen space triangles, lines, points and labels, sorted far to near, with a `demo_kit` glue (`projected/kit`); what `box3d_physics` draws with | done |
-| [glue_raylib](glue_raylib/README.md) | the GPU renderer for raylib: a mesh uploaded once, one lit shader, drawn from the orbit camera or read back as pixels | done |
+| [glue_raylib](glue_raylib/README.md) | the GPU renderer for raylib: a mesh uploaded once, one lit shader with normal maps, drawn from the orbit camera or read back as pixels | done |
 | [glue_karl2d](glue_karl2d/README.md) | the same for Karl2D, through the 3D layer of the fork | done |
 | [software](software/README.md) | CPU rasterizer into a pixel buffer: depth buffer, flat or smooth shading, textures with mipmaps, normal maps, per part materials, edges | done |
 

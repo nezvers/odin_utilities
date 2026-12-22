@@ -10,7 +10,8 @@ import rtex "../../rendering/texture"
 GpuDrawer :: struct {
     upload: proc(slot: int, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool,
     unload: proc(slot: int),
-    pixels: proc(slot: int, camera: rcam.Camera, width, height: int, pixels: []u8),   // RGBA 8 bits, the top row first, over the background of the software renderer
+    pixels: proc(slot: int, camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps: bool),   // RGBA 8 bits, the top row first, over the background of the software renderer
+    normal_maps: bool,      // the GPU renderer bends the normals with the normal maps of the parts
 }
 
 gpu_drawer: GpuDrawer
