@@ -258,6 +258,17 @@ Part :: struct {
     alpha_mode:   PartAlpha,
     alpha_cutoff: f32,        // for .Mask
     double_sided: bool,
+    // the other textures of the material: 1 + an image index like `image`, 0 for none; the scales are 0 for "the glTF default of 1"
+    maps:               [PartMap]int,
+    normal_scale:       f32,
+    occlusion_strength: f32,
+}
+
+PartMap :: enum {
+    Normal,
+    MetallicRoughness,
+    Emissive,
+    Occlusion,
 }
 
 PartAlpha :: enum {

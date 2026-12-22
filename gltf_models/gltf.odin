@@ -65,6 +65,12 @@ Material :: struct {
     name: string,
     base_color: Vec4,           // factor
     base_color_image: int,      // index into Model.images or NONE
+    normal_image: int,          // the other textures of the material, the same way
+    metallic_roughness_image: int,
+    emissive_image: int,
+    occlusion_image: int,
+    normal_scale: f32,          // glTF scale of the normal texture (1 by default)
+    occlusion_strength: f32,    // glTF strength of the occlusion texture (1 by default)
     metallic: f32,
     roughness: f32,
     emissive: Vec3,
@@ -234,6 +240,15 @@ CloneName :: proc(name: Maybe(string), allocator: runtime.Allocator) -> string {
     return strings.clone(text, allocator)
 }
 
+// The image behind a texture reference of a material, NONE when there is none
+@(private="file")
+TextureSource :: proc(data: ^gltf2.Data, info: Maybe(gltf2.Texture_Info)) -> int {
+    texture_info, has_info := info.?
+    if !has_info || int(texture_info.index) >= len(data.textures) { return NONE }
+    if source, has_source := data.textures[texture_info.index].source.?; has_source { return int(source) }
+    return NONE
+}
+
 // Convert parsed glTF2 data into a Model
 ModelFromGltf :: proc(data: ^gltf2.Data, allocator := context.allocator) -> (model: Model, ok: bool) {
     model.materials = make([]Material, len(data.materials), allocator)
@@ -243,6 +258,12 @@ ModelFromGltf :: proc(data: ^gltf2.Data, allocator := context.allocator) -> (mod
             name = CloneName(material.name, allocator),
             base_color = {1, 1, 1, 1},
             base_color_image = NONE,
+            normal_image = NONE,
+            metallic_roughness_image = NONE,
+            emissive_image = NONE,
+            occlusion_image = NONE,
+            normal_scale = 1,
+            occlusion_strength = 1,
             metallic = 1,
             roughness = 1,
             alpha_cutoff = material.alpha_cutoff if material.alpha_cutoff > 0 else 0.5,
@@ -253,11 +274,17 @@ ModelFromGltf :: proc(data: ^gltf2.Data, allocator := context.allocator) -> (mod
             out.base_color = pbr.base_color_factor
             out.metallic = pbr.metallic_factor
             out.roughness = pbr.roughness_factor
-            if info, has_texture := pbr.base_color_texture.?; has_texture && int(info.index) < len(data.textures) {
-                if source, has_source := data.textures[info.index].source.?; has_source {
-                    out.base_color_image = int(source)
-                }
-            }
+            out.base_color_image = TextureSource(data, pbr.base_color_texture)
+            out.metallic_roughness_image = TextureSource(data, pbr.metallic_roughness_texture)
+        }
+        out.emissive_image = TextureSource(data, material.emissive_texture)
+        if info, has_info := material.normal_texture.?; has_info {
+            out.normal_image = TextureSource(data, Maybe(gltf2.Texture_Info)(gltf2.Texture_Info{index = info.index, tex_coord = info.tex_coord}))
+            out.normal_scale = f32(info.scale) if info.scale != 0 else 1
+        }
+        if info, has_info := material.occlusion_texture.?; has_info {
+            out.occlusion_image = TextureSource(data, Maybe(gltf2.Texture_Info)(gltf2.Texture_Info{index = info.index, tex_coord = info.tex_coord}))
+            out.occlusion_strength = f32(info.strength) if info.strength != 0 else 1
         }
         #partial switch material.alpha_mode {
         case .Mask, .Alpha_Cutoff: out.alpha_mode = .MASK

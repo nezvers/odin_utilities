@@ -18,7 +18,7 @@ MeshLoadFile :: proc(path: string, allocator: runtime.Allocator) -> (vertices: [
 MeshLoadFileParts :: proc(path: string, allocator: runtime.Allocator) -> (vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, ok: bool) {
     model: Model
     model, ok = MeshLoadFileModel(path, allocator)
-    for &part in model.parts { part.image = 0 }
+    for &part in model.parts { part.image = 0; part.maps = {} }
     for image in model.images { delete(image.mime_type, allocator); delete(image.data, allocator) }
     delete(model.images, allocator)
     return model.vertices, model.indices, model.parts, ok
