@@ -14,4 +14,4 @@ Transparency: a Mask part discards the pixels under its alpha cutoff; a Blend pa
 
 Normal maps: the shader bends the normal with the tangent frames of the vertices (`render_mesh` `VertexFrames`), the same way as `software`; `ModelDraw` and `ModelPixels` take `normal_maps` to switch them off.
 
-Known limits: shaded only (no triangle colors, normals as colors or edges), no metallic, emissive or occlusion maps, triangles outside every part are not drawn. Builds for the web (the shader has a GLSL ES 1.00 version), not tried in a browser.
+Known limits: shaded only (no triangle colors, normals as colors or edges), no metallic map, triangles outside every part are not drawn. Builds for the web (the shader has a GLSL ES 1.00 version), not tried in a browser.

@@ -180,7 +180,8 @@ ModelUnload :: proc(model: ^Model) {
 }
 
 // Draws the model into the target that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true) {
+// `material_maps` is for the same calls as the raylib glue: the layer has no emissive color and no occlusion map, so it changes nothing here.
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
     light = light / math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
@@ -220,7 +221,7 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test). The read back uses temporary memory.
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true) {
     assert(len(pixels) >= width * height * 4)
     if renderer.target.render_target == k2.RENDER_TARGET_NONE || renderer.size != {width, height} {
         if renderer.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(renderer.target) }
@@ -229,7 +230,7 @@ ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, widt
     }
     k2.set_render_texture(renderer.target)
     k2.clear({background.r, background.g, background.b, background.a})
-    ModelDraw(renderer, model, camera, normal_maps)
+    ModelDraw(renderer, model, camera, normal_maps, material_maps)
     read, _, _, ok := k2.r3d_read_pixels(renderer.target, context.temp_allocator)
     k2.set_render_texture(nil)
     if ok { copy(pixels[:width * height * 4], read) }

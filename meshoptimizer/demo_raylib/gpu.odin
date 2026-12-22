@@ -13,7 +13,7 @@ renderer_ready: bool
 models: [2]rr.Model
 
 gpuInstall :: proc() {
-    demo_common.gpu_drawer = {upload = gpuUpload, unload = gpuUnload, pixels = gpuPixels, normal_maps = true}
+    demo_common.gpu_drawer = {upload = gpuUpload, unload = gpuUnload, pixels = gpuPixels, normal_maps = true, material_maps = true}
 }
 
 gpuUpload :: proc(slot: int, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool {

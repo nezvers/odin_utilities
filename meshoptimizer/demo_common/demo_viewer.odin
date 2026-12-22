@@ -142,7 +142,7 @@ init :: proc(ctx: ^kit.Context) {
     state.settings.simplify_ratio = 0.25
     state.permissive = true
     state.camera = rcam.CAMERA_DEFAULT
-    state.style_view = {smooth = true, normal_map = true}
+    state.style_view = {smooth = true, normal_map = true, emissive_occlusion = true}
 
     memory: bool = ctx.backend.headless || kit.DEMO_TEST
     if memory {
@@ -153,6 +153,7 @@ init :: proc(ctx: ^kit.Context) {
         fb.MemoryFsAdd(&state.fs, "/demo/models/checker.glb", texturedTorus(context.temp_allocator))
         fb.MemoryFsAdd(&state.fs, "/demo/models/bumpy.glb", bumpyTorus(context.temp_allocator))
         fb.MemoryFsAdd(&state.fs, "/demo/models/leafy.glb", leafyTorus(context.temp_allocator))
+        fb.MemoryFsAdd(&state.fs, "/demo/models/glowing.glb", glowingTorus(context.temp_allocator))
         fb.MemoryFsDirectory(&state.fs, "/demo/saved")
         state.io = fb.IoMemory(&state.fs)
     } else {
@@ -252,6 +253,34 @@ leafyTorus :: proc(allocator: runtime.Allocator) -> []u8 {
     for &v in vertices { v.uv *= {12, 6} }
     parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}, image = 1, alpha_mode = .Mask, alpha_cutoff = 0.5}}
     images: [1]mio.Image = {{mime_type = "image/png", data = color_png[:]}}
+    return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
+}
+
+// A dark torus whose stripes glow (an emissive map and factor) and whose other stripes are darker in the ambient light (an occlusion map)
+glowingTorus :: proc(allocator: runtime.Allocator) -> []u8 {
+    glow: [16 * 16][4]u8
+    occlusion: [16 * 16][4]u8
+    for y in 0 ..< 16 {
+        for x in 0 ..< 16 {
+            glow[y * 16 + x] = {0, 255, 120, 255} if (x / 4) % 2 == 0 else {0, 0, 0, 255}
+            occlusion[y * 16 + x] = {255, 255, 255, 255} if (y / 4) % 2 == 0 else {30, 30, 30, 255}
+        }
+    }
+    glow_png: [dynamic]u8
+    occlusion_png: [dynamic]u8
+    defer delete(glow_png)
+    defer delete(occlusion_png)
+    glow_image, glow_ok := image.pixels_to_image(glow[:], 16, 16)
+    occlusion_image, occlusion_ok := image.pixels_to_image(occlusion[:], 16, 16)
+    assert(glow_ok && occlusion_ok)
+    assert(png.save_to_buffer(&glow_png, &glow_image) == nil)
+    assert(png.save_to_buffer(&occlusion_png, &occlusion_image) == nil)
+    vertices, indices := torus(allocator)
+    for &v in vertices { v.uv *= {12, 6} }
+    parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {0.3, 0.3, 0.3, 1}, emissive = {1, 1, 1}, occlusion_strength = 1}}
+    parts[0].maps[.Emissive] = 1
+    parts[0].maps[.Occlusion] = 2
+    images: [2]mio.Image = {{mime_type = "image/png", data = glow_png[:]}, {mime_type = "image/png", data = occlusion_png[:]}}
     return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
 }
 
@@ -746,6 +775,31 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before + 1 && state.out_parts[0].alpha_mode == .Mask }, "it is loaded as a mask"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuCutsHoles() }, "the GPU picture shows the background through the clear cells"),
     kit.Capture("meshoptimizer_viewer_leafy"),
+    kit.Wait(1),
+
+    // a model with an emissive map and an occlusion map: the software picture shows the glow, and a GPU renderer that has the maps agrees with it
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        loads_before = state.loads
+        return kit.DropPush(ctx.backend, "/demo/models/glowing.glb")
+    }, "a model with an emissive and an occlusion map is dropped"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before + 1 && len(state.images) == 2 && state.out_parts[0].maps[.Emissive] > 0 && state.out_parts[0].maps[.Occlusion] > 0 }, "it is loaded with both maps"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return glowShowsInSoftware() }, "the software picture shows the glow"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuMatchesSoftware() }, "the GPU picture agrees with the software picture"),
+    kit.Capture("meshoptimizer_viewer_glowing"),
+}
+
+// The software picture of the optimized mesh with the emissive and occlusion maps has more green than without them
+glowShowsInSoftware :: proc() -> bool {
+    width: int = state.targets[1].width
+    pixel_bytes, depth_bytes := rsoft.TargetBytes(width, VIEW_HEIGHT)
+    green: [2]int
+    for with, k in ([2]bool{false, true}) {
+        target: rsoft.Target = {width = width, height = VIEW_HEIGHT, pixels = make([]u8, pixel_bytes, context.temp_allocator), depth = make([]f32, depth_bytes / size_of(f32), context.temp_allocator)}
+        rsoft.RenderParts(&target, state.camera, {smooth = true, emissive_occlusion = with}, state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], state.out_parts[:state.out_part_count], state.projected, state.image_textures, state.tangents)
+        for i in 0 ..< width * VIEW_HEIGHT { green[k] += int(target.pixels[i * 4 + 1]) - int(target.pixels[i * 4]) }
+    }
+    return green[1] > green[0] + 100_000
 }
 
 // The optimized view from the GPU has clearly fewer drawn pixels than the software picture of the same mesh (which draws every triangle)
@@ -771,7 +825,7 @@ gpuMatchesSoftware :: proc() -> bool {
     width: int = state.targets[1].width
     pixel_bytes, depth_bytes := rsoft.TargetBytes(width, VIEW_HEIGHT)
     target: rsoft.Target = {width = width, height = VIEW_HEIGHT, pixels = make([]u8, pixel_bytes, context.temp_allocator), depth = make([]f32, depth_bytes / size_of(f32), context.temp_allocator)}
-    style: rsoft.Style = {smooth = true, normal_map = state.style_view.normal_map && gpu_drawer.normal_maps}
+    style: rsoft.Style = {smooth = true, normal_map = state.style_view.normal_map && gpu_drawer.normal_maps, emissive_occlusion = gpu_drawer.material_maps}
     rsoft.RenderParts(&target, state.camera, style, state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], state.out_parts[:state.out_part_count], state.projected, state.image_textures, state.tangents)
     gpu: []u8 = state.target_pixels[1]
     both, only_one, difference: int

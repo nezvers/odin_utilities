@@ -11,6 +11,7 @@ GpuDrawer :: struct {
     upload: proc(slot: int, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool,
     unload: proc(slot: int),
     pixels: proc(slot: int, camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps: bool),   // RGBA 8 bits, the top row first, over the background of the software renderer
+    material_maps: bool,    // the GPU renderer adds the emissive color of the parts and darkens the ambient light with their occlusion maps
     normal_maps: bool,      // the GPU renderer bends the normals with the normal maps of the parts
 }
 
