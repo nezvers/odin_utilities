@@ -1,0 +1,10 @@
+# terrain_lod: notes for agents
+
+Rules for every library: [../../AGENTS.md](../../AGENTS.md); the piece list: [../AGENTS.md](../AGENTS.md). README.md has the API.
+
+- `terrain_lod.odin` (imports nothing); tests in `terrain_lod_test.odin` (`#+build !js`; every test has its own scratch arrays, the test runner uses threads).
+- From the MTerrain plugin (`mgrid.cpp` `update_lods`, `merge_chunks`, `get_edge_num`; `mchunk_generator.cpp`): distance levels, one level apart, merge into power of two chunks, edge flags. Differences on purpose: the levels come from a forward and a backward neighbour pass (an exact distance transform over the four neighbour rule) instead of growing square rings from the camera cell, so there is no ring order to get right; the merge is aligned to the chunk size (MTerrain also merges from any cell); the mesh is the 2 x 2 block fan of MTerrain's main vertices with the middle vertex of a flagged side dropped, without its special rows next to a stitched edge, because a block is the whole unit here (all 8 edge combinations are tested for area, winding and kept vertices).
+- Neighbour rule in `blockMergeable`: along a side the neighbours must be all coarser or none coarser; coarser means the cell's level is higher than the block's, the pass makes that exactly one. A single cell always passes (a side of one cell has one neighbour). A flag is `sideCoarser` (all neighbours coarser). A coarser chunk next to a finer one has no flag: the finer one collapses.
+- `Select` stamps `taken` while merging, so the output order is by size then by row: not by distance. Culling (`visible`) happens when a chunk is emitted and does not unmark its cells.
+- `ClipmapSnap` is Terrain3D's `snap()` formula only (floor to the vertex grid, then round to the level's step `2^(l+1) * spacing`); the ring tiles, trims, fills and the seam offsets of its mesher are not ported.
+- The demo `chunks` (`demo_chunks.odin`): 64 x 64 cells of 16 m shown as 10 pixel squares; the camera is the mouse; the script moves the mouse to cell (50, 12). Rules: the chunks cover every cell once; neighbours one level apart.
