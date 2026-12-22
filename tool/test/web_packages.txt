@@ -140,11 +140,14 @@ property_tween
 property_tween/demo_common
 property_tween/demo_karl2d
 rendering/camera
+rendering/demo_common
+rendering/demo_karl2d
 rendering/glue_karl2d
 rendering/glue_raylib
 rendering/mesh
 rendering/projected
 rendering/projected/kit
+rendering/samples
 rendering/software
 rendering/texture
 reports

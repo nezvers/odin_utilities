@@ -6,7 +6,7 @@
 odin check . -no-entry-point -strict-style -vet   # from rendering/glue_raylib
 ```
 
-The GPU renderer of [rendering](../README.md) for raylib. `ModelUpload` puts a mesh of `render_mesh` (vertices, indices, parts) and its decoded textures on the GPU once, `ModelDraw` draws it from a `render_camera` orbit camera into the framebuffer that is current, `ModelPixels` draws it into a render texture and copies RGBA pixels (for a `demo_kit` texture or a test). One shader lights it like the software renderer: a light above the camera on the left, 0.22 ambient, two sided, the base color factor times the base color texture. The viewer of [meshoptimizer](../../meshoptimizer/README.md) switches between the two and checks that their pictures match (a mean difference below 6 of 255 per channel; about 1 measured).
+The GPU renderer of [rendering](../README.md) for raylib. `ModelUpload` puts a mesh of `render_mesh` (vertices, indices, parts) and its decoded textures on the GPU once, `ModelDraw` draws it from a `render_camera` orbit camera into the framebuffer that is current, `ModelPixels` draws it into a render texture and copies RGBA pixels (for a `demo_kit` texture or a test). One shader lights it like the software renderer: a light above the camera on the left, 0.22 ambient, two sided, the base color factor times the base color texture. The [rendering demo](../README.md) shows the two side by side and checks that their pictures match (a mean difference below 6 of 255 per channel; about 1 measured).
 
 Raylib meshes take 16 bit indices, so a part is uploaded as chunks of triangles without an index buffer (the GPU holds three vertices per triangle).
 

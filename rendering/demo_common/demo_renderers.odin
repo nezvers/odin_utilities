@@ -1,0 +1,307 @@
+#+private file
+package demo_common
+
+// The renderers of `rendering` side by side: a sample mesh (`rendering/samples`) drawn by the software renderer on the left and by the GPU renderer of the framework on the right (raylib or
+// Karl2D), seen from the same orbit camera (left button turns, right or middle button moves, wheel zooms). The script loads every sample, checks what its material does and that the two
+// pictures agree where both are meant to; the pictures of the two views are stored for each framework.
+
+import "core:fmt"
+import kit "../../demo_kit"
+import rcam "../camera"
+import rsamples "../samples"
+import rsoft "../software"
+import rtex "../texture"
+
+@(private = "package")
+demo_renderers: kit.Demo = {
+    name = "renderers",
+    init = init,
+    finit = finit,
+    update = update,
+    draw = draw,
+    script = script,
+}
+
+VIEW_WIDTH :: 490
+VIEW_HEIGHT :: 540
+VIEW_Y :: 100
+SOFTWARE_X :: 260
+GPU_X :: 770
+BUTTON_WIDTH :: 220
+
+// What two pictures of the same mesh have in common
+Comparison :: struct {
+    both:     int,        // pixels that both pictures draw
+    only_one: int,        // pixels that only one draws
+    mean:     f32,        // the mean difference of a color channel over `both`, 0..255
+}
+
+State :: struct {
+    kind:      rsamples.SampleKind,
+    sample:    rsamples.Sample,
+    textures:  []rtex.Texture,           // the images of the sample, decoded
+    projected: []rsoft.Projected,
+    tangents:  [][2]rcam.Vec3,
+    camera:    rcam.Camera,
+    normal_maps, material_maps, smooth: bool,
+    view_dirty: bool,
+    gpu_ready:  bool,                     // the sample is on the GPU
+    pixels:    [2][]u8,                  // 0 software, 1 GPU (RGBA 8 bits)
+    depth:     []f32,
+    views:     [2]kit.Texture,
+    parity:    Comparison,               // the GPU picture against the software picture drawn with what the GPU renderer can do
+    drawn:     [2]int,                   // pixels that differ from the background, per picture
+    dragging:  bool,
+    loads:     int,
+}
+
+state: ^State
+
+init :: proc(ctx: ^kit.Context) {
+    state = new(State)
+    ctx.background = {235, 237, 240, 255}
+    pixel_bytes, depth_bytes := rsoft.TargetBytes(VIEW_WIDTH, VIEW_HEIGHT)
+    for i in 0 ..< 2 { state.pixels[i] = make([]u8, pixel_bytes) }
+    state.depth = make([]f32, depth_bytes / size_of(f32))
+    state.projected = make([]rsoft.Projected, rsamples.TORUS_MAJOR * rsamples.TORUS_MINOR)
+    state.tangents = make([][2]rcam.Vec3, rsamples.TORUS_MAJOR * rsamples.TORUS_MINOR)
+    state.normal_maps, state.material_maps, state.smooth = true, true, true
+    loadSample(.Torus)
+}
+
+finit :: proc(ctx: ^kit.Context) {
+    for view in state.views { kit.TextureUnload(ctx, view) }
+    unloadSample()
+    delete(state.projected)
+    delete(state.tangents)
+    delete(state.depth)
+    for pixels in state.pixels { delete(pixels) }
+    free(state)
+    state = nil
+}
+
+unloadSample :: proc() {
+    if state.gpu_ready { gpu_drawer.unload() }
+    state.gpu_ready = false
+    for &texture in state.textures { rtex.TextureDestroy(&texture, context.allocator) }
+    delete(state.textures)
+    state.textures = nil
+    rsamples.SampleDestroy(&state.sample)
+}
+
+// Takes a sample as the mesh that is drawn: decodes its images, puts it on the GPU where there is one, and frames the camera on it
+loadSample :: proc(kind: rsamples.SampleKind) {
+    unloadSample()
+    state.kind = kind
+    state.sample = rsamples.SampleMake(kind, context.allocator)
+    state.textures = make([]rtex.Texture, len(state.sample.images))
+    for data, i in state.sample.images {
+        texture, ok := rtex.TextureDecode(data, context.allocator)
+        if ok { state.textures[i] = texture }
+    }
+    if gpu_drawer.upload != nil { state.gpu_ready = gpu_drawer.upload(state.sample.vertices, state.sample.indices, state.sample.parts, state.textures) }
+    lo, hi: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
+    for v in state.sample.vertices {
+        lo = {min(lo.x, v.position.x), min(lo.y, v.position.y), min(lo.z, v.position.z)}
+        hi = {max(hi.x, v.position.x), max(hi.y, v.position.y), max(hi.z, v.position.z)}
+    }
+    state.camera = rcam.CAMERA_DEFAULT
+    rcam.CameraFrame(&state.camera, lo, hi)
+    state.view_dirty = true
+    state.loads += 1
+}
+
+update :: proc(ctx: ^kit.Context) {
+    input: ^kit.Input = &ctx.input
+    mouse: kit.Vec2 = input.mouse_position
+    over: bool
+    for x in ([2]f32{SOFTWARE_X, GPU_X}) {
+        if !ctx.ui_hover && mouse.x >= x && mouse.x < x + VIEW_WIDTH && mouse.y >= VIEW_Y && mouse.y < VIEW_Y + VIEW_HEIGHT { over = true }
+    }
+    if kit.MousePressed(input, .LEFT) || kit.MousePressed(input, .RIGHT) || kit.MousePressed(input, .MIDDLE) { state.dragging = over }
+    if !(kit.MouseDown(input, .LEFT) || kit.MouseDown(input, .RIGHT) || kit.MouseDown(input, .MIDDLE)) { state.dragging = false }
+    if state.dragging && (input.mouse_delta.x != 0 || input.mouse_delta.y != 0) {
+        if kit.MouseDown(input, .LEFT) {
+            rcam.CameraOrbit(&state.camera, -input.mouse_delta.x * 0.01, input.mouse_delta.y * 0.01)
+        } else {
+            rcam.CameraPan(&state.camera, input.mouse_delta.x / VIEW_HEIGHT, input.mouse_delta.y / VIEW_HEIGHT)
+        }
+        state.view_dirty = true
+    }
+    if over && input.mouse_wheel != 0 {
+        rcam.CameraZoom(&state.camera, 1 - input.mouse_wheel * 0.1)
+        state.view_dirty = true
+    }
+}
+
+draw :: proc(ctx: ^kit.Context) {
+    refresh(ctx)
+    kit.DrawText(ctx, "Renderers: software and GPU", {20, 16}, 24, kit.BLACK)
+    kit.DrawText(ctx, "Left button turns, right or middle button moves, wheel zooms.", {SOFTWARE_X, 56}, 16, kit.DARK_GRAY)
+    for kind in rsamples.SampleKind {
+        rect: kit.Rect = {20, 100 + f32(int(kind)) * 44, BUTTON_WIDTH, 36}
+        selected: bool = state.kind == kind
+        if kit.Toggle(ctx, rect, rsamples.SAMPLE_NAMES[kind], &selected) && state.kind != kind { loadSample(kind) }
+    }
+    changed: bool
+    changed |= kit.Toggle(ctx, {20, 390, BUTTON_WIDTH, 32}, "Normal maps", &state.normal_maps)
+    changed |= kit.Toggle(ctx, {20, 430, BUTTON_WIDTH, 32}, "Emissive and occlusion", &state.material_maps)
+    changed |= kit.Toggle(ctx, {20, 470, BUTTON_WIDTH, 32}, "Smooth normals", &state.smooth)
+    if changed { state.view_dirty = true }
+
+    kit.DrawText(ctx, "Software (CPU)", {SOFTWARE_X, VIEW_Y - 22}, 18, kit.BLACK)
+    gpu_title: string = fmt.tprintf("GPU: %s", gpu_drawer.name) if state.gpu_ready else "GPU: none here, the software picture again"
+    kit.DrawText(ctx, gpu_title, {GPU_X, VIEW_Y - 22}, 18, kit.BLACK)
+    for x, i in ([2]f32{SOFTWARE_X, GPU_X}) {
+        rect: kit.Rect = {x, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT}
+        if state.views[i] != kit.TEXTURE_NONE { kit.DrawTexture(ctx, state.views[i], rect) }
+        kit.DrawRectOutline(ctx, rect, 1, kit.GRAY)
+    }
+    if state.gpu_ready {
+        both: int = max(state.parity.both, 1)
+        kit.DrawText(ctx, fmt.tprintf("The GPU picture against the software picture: mean difference %.2f of 255 over %d pixels, %.1f %% of the drawn pixels only in one of them", state.parity.mean, state.parity.both, f32(state.parity.only_one) * 100 / f32(both)), {SOFTWARE_X, VIEW_Y + VIEW_HEIGHT + 12}, 16, kit.BLACK)
+        kit.DrawText(ctx, fmt.tprintf("%s: normal maps %s, emissive and occlusion %s, blending %s", gpu_drawer.name, yes(gpu_drawer.normal_maps), yes(gpu_drawer.material_maps), yes(gpu_drawer.blends)), {SOFTWARE_X, VIEW_Y + VIEW_HEIGHT + 36}, 16, kit.DARK_GRAY)
+    }
+}
+
+yes :: proc(value: bool) -> string {
+    return "yes" if value else "no"
+}
+
+// Draws what changed: the software picture, and the picture of the GPU renderer (or a copy of the software one where there is none), as textures
+refresh :: proc(ctx: ^kit.Context) {
+    if !state.view_dirty && state.views[0] != kit.TEXTURE_NONE { return }
+    state.view_dirty = false
+    target: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = state.pixels[0], depth = state.depth}
+    style: rsoft.Style = {smooth = state.smooth, normal_map = state.normal_maps, emissive_occlusion = state.material_maps}
+    sample: ^rsamples.Sample = &state.sample
+    rsoft.RenderParts(&target, state.camera, style, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents)
+    state.drawn[0] = drawnPixels(state.pixels[0])
+    if state.gpu_ready {
+        normal_maps, material_maps: bool = state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps
+        gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[1], normal_maps, material_maps)
+        // what the software renderer draws with the same features, to compare with
+        reference: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
+        rsoft.RenderParts(&reference, state.camera, {smooth = state.smooth, normal_map = normal_maps, emissive_occlusion = material_maps}, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents)
+        state.parity = compare(state.pixels[1], reference.pixels)
+        free_all(context.temp_allocator)
+    } else {
+        copy(state.pixels[1], state.pixels[0])
+        state.parity = {}
+    }
+    state.drawn[1] = drawnPixels(state.pixels[1])
+    for i in 0 ..< 2 {
+        kit.TextureUnload(ctx, state.views[i])
+        state.views[i] = kit.TextureFromPixels(ctx, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[i])
+    }
+}
+
+drawnPixels :: proc(pixels: []u8) -> (count: int) {
+    background: [3]u8 = {rsoft.BACKGROUND.r, rsoft.BACKGROUND.g, rsoft.BACKGROUND.b}
+    for i in 0 ..< len(pixels) / 4 {
+        if ([3]u8{pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]}) != background { count += 1 }
+    }
+    return
+}
+
+// How alike two pictures are: where both draw, and how far apart their colors are
+compare :: proc(a, b: []u8) -> (result: Comparison) {
+    background: [3]u8 = {rsoft.BACKGROUND.r, rsoft.BACKGROUND.g, rsoft.BACKGROUND.b}
+    sum: int
+    for i in 0 ..< len(a) / 4 {
+        pa: [3]u8 = {a[i * 4], a[i * 4 + 1], a[i * 4 + 2]}
+        pb: [3]u8 = {b[i * 4], b[i * 4 + 1], b[i * 4 + 2]}
+        a_drawn, b_drawn: bool = pa != background, pb != background
+        if a_drawn && b_drawn {
+            result.both += 1
+            sum += abs(int(pa.r) - int(pb.r)) + abs(int(pa.g) - int(pb.g)) + abs(int(pa.b) - int(pb.b))
+        } else if a_drawn != b_drawn {
+            result.only_one += 1
+        }
+    }
+    if result.both > 0 { result.mean = f32(sum) / f32(result.both * 3) }
+    return
+}
+
+// The GPU picture covers the same pixels as the software one and is close in color
+agrees :: proc() -> bool {
+    return !state.gpu_ready || (state.parity.both > 1000 && state.parity.only_one * 20 < state.parity.both && state.parity.mean < 6)
+}
+
+// The software picture with the emissive and occlusion maps has more green than the same picture without them (the sample glows green)
+glowShows :: proc() -> bool {
+    green: [2]int
+    sample: ^rsamples.Sample = &state.sample
+    for with, k in ([2]bool{false, true}) {
+        target: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
+        rsoft.RenderParts(&target, state.camera, {smooth = true, emissive_occlusion = with}, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents)
+        for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT { green[k] += int(target.pixels[i * 4 + 1]) - int(target.pixels[i * 4]) }
+    }
+    free_all(context.temp_allocator)
+    return green[1] > green[0] + 100_000
+}
+
+script: []kit.Step = {
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.kind == .Torus && len(state.sample.vertices) == rsamples.TORUS_MAJOR * rsamples.TORUS_MINOR }, "the torus is drawn when the demo starts"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.drawn[0] > 20_000 }, "the software view shows it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture"),
+    kit.Capture("renderers_torus"),
+    kit.Wait(1),
+
+    // a base color texture
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Checker); return true }, "the checker sample is loaded"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(state.textures) == 1 && state.textures[0].width == 16 }, "its PNG is decoded"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture"),
+    kit.Capture("renderers_checker"),
+    kit.Wait(1),
+
+    // a normal map: both renderers bend the normals with it
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Bumpy); return true }, "the bumpy sample is loaded"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture with the normal map"),
+    kit.Capture("renderers_bumpy"),
+    kit.Wait(1),
+
+    // an alpha mask: a GPU renderer cuts the clear cells out, the software renderer ignores alpha and draws the whole torus
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Leafy); return true }, "the leafy sample is loaded"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.sample.parts[0].alpha_mode == .Mask && state.drawn[0] > 20_000 }, "it is a mask and the software view draws all of it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || state.drawn[1] * 10 < state.drawn[0] * 8 }, "the GPU picture shows the background through the clear cells"),
+    kit.Capture("renderers_leafy"),
+    kit.Wait(1),
+
+    // emissive and occlusion: the software picture glows, and a GPU renderer that has the maps agrees with it
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Glowing); return true }, "the glowing sample is loaded"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return glowShows() }, "the software picture shows the glow"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture with the emissive and occlusion maps"),
+    kit.Capture("renderers_glowing"),
+    kit.Wait(1),
+
+    // blending: a GPU renderer that blends shows the inside of the torus through the glass, the software renderer ignores alpha; one that does not blend draws it opaque
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Glassy); return true }, "the glassy sample is loaded"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.sample.parts[0].alpha_mode == .Blend }, "it is a blended part"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !state.gpu_ready { return true }
+        return state.parity.mean > 8 if gpu_drawer.blends else agrees()
+    }, "a blending GPU renderer shows the glass, one that does not draws it opaque"),
+    kit.Capture("renderers_glassy"),
+    kit.Wait(1),
+
+    // the switches change the pictures
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Glowing); state.material_maps = false; state.view_dirty = true; return true }, "the emissive and occlusion switch is turned off"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !glowShowsNow() }, "the glow is gone from the software view"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.material_maps = true; state.view_dirty = true; return true }, "it is turned on again"),
+    kit.Wait(2),
+}
+
+// The software view itself shows the glow (a bright green average)
+glowShowsNow :: proc() -> bool {
+    green: int
+    for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT { green += int(state.pixels[0][i * 4 + 1]) - int(state.pixels[0][i * 4]) }
+    return green > 1_000_000
+}
