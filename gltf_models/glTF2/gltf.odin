@@ -4,8 +4,6 @@ import "core:encoding/base64"
 import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
-import "core:os"
-import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
 
@@ -19,35 +17,6 @@ GLTF_MIN_VERSION :: 2
 /*
     Main library interface procedures
 */
-@(require_results)
-load_from_file :: proc(file_name: string, allocator := context.allocator) -> (data: ^Data, err: Error) {
-    if !os.exists(file_name) {
-        return nil, GLTF_Error{type = .No_File, proc_name = #procedure, param = {name = file_name}}
-    }
-
-    file_content, read_err := os.read_entire_file_from_path(file_name, allocator)
-    if read_err != nil {
-        return nil, GLTF_Error{type = .Cant_Read_File, proc_name = #procedure, param = {name = file_name}}
-    }
-
-    // filepath.dir returns a slice of file_name in current Odin versions, there is nothing to free
-    gltf_dir := filepath.dir(file_name)
-
-    options := Options {
-        delete_content = true,
-        gltf_dir       = gltf_dir,
-    }
-    switch strings.to_lower(filepath.ext(file_name), context.temp_allocator) {
-    case ".gltf":
-        return parse(file_content, options, allocator)
-    case ".glb":
-        options.is_glb = true
-        return parse(file_content, options, allocator)
-    case:
-        return nil, GLTF_Error{type = .Unknown_File_Type, proc_name = #procedure, param = {name = file_name}}
-    }
-}
-
 @(require_results)
 parse :: proc(file_content: []byte, opt := Options{}, allocator := context.allocator) -> (data: ^Data, err: Error) {
     defer if opt.delete_content {
@@ -200,8 +169,8 @@ uri_parse :: proc(uri: Uri, gltf_dir: string) -> Uri {
     if type_idx == -1 {
         // Check if this is possible file and if so load it (no folder given: the bytes of the file were read by the caller, there is nothing to read)
         if len(gltf_dir) == 0 { return uri }
-        bytes, read_err := os.read_entire_file_from_path(fmt.tprintf("%s/%s", gltf_dir, str_data), context.allocator)
-        if read_err != nil {
+        bytes, read_ok := read_relative_file(gltf_dir, str_data)
+        if !read_ok {
             return uri
         }
         return bytes

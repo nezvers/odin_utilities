@@ -257,6 +257,7 @@ Script :: struct {
 
 SCRIPTS :: [?]Script{
     {"file_browser", "file_browser/file_browser.js", "fileBrowserJsImports", "setFileBrowserWasmMemory"},
+    {"meshoptimizer", "file_browser/file_browser.js", "fileBrowserJsImports", "setFileBrowserWasmMemory"},
     {"peer_to_peer", "peer_to_peer/p2p.js", "p2pJsImports", "setP2pWasmMemory"},
 }
 
