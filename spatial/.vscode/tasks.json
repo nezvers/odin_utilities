@@ -191,6 +191,15 @@
             "group": "none"
         },
         {
+            "label": "Run impostor/tool/bake",
+            "type": "shell",
+            "command": "odin run impostor/tool/bake -strict-style -vet -- ../assets/gltf/folliage/CommonTree_1.gltf bake",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
             "label": "Run octree/tool/bench",
             "type": "shell",
             "command": "odin run octree/tool/bench -o:speed -strict-style -vet",

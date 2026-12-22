@@ -8,7 +8,10 @@ import geo "../geometry3d"
 // G; a turned copy still lights right), the depth (B, 0 at the front of the view, 1 at the back, 0.5 is the card plane) and the coverage (A). Both are RGBA8, row 0 on top, cell
 // (col, row) at (col * texels, row * texels). No mip levels: a mip would mix the neighbouring views.
 //
-// Limits: flat colors per triangle and flat normals (no textures, no smooth shading), no alpha cut out leaves, no ambient occlusion, no roughness.
+// Two sources: `Bake` takes triangles with one flat color each; `BakeTextured` takes triangles with uvs, smooth normals and materials (a base color texture, a tint, an alpha cut off for
+// leaves: a texel below it is a hole, nothing is drawn, so the crown keeps its see through gaps).
+//
+// Limits: no normal maps (the normal is the vertex one or the face one), no vertex colors, no emissive, no ambient occlusion, no roughness, blended materials are cut at 0.5 like a mask.
 
 BAKE_EDGE_RINGS :: 2 // empty texels next to a drawn one take its color for this many rings, so bilinear filtering finds no dark halo
 
@@ -32,6 +35,44 @@ BakeScratch :: struct {
     valid:   []u8,
 }
 
+// One triangle of a textured source: the corners, the uv of each, the normal of each (all three zero: the face normal) and the material it uses (out of range: flat white).
+BakeTriangle :: struct {
+    corners:  geo.Triangle,
+    uv:       [3][2]f32,
+    normals:  [3]vec3,
+    material: int,
+}
+
+// What a textured triangle looks like. `pixels` is RGBA8 in sRGB, row 0 on top, `width` x `height`; empty means no texture (the tint alone). The texture repeats and is read with
+// bilinear filtering. `tint` multiplies the texture in linear light (glTF's base color factor), `alpha_cutoff` above 0 makes every point whose alpha is below it a hole.
+BakeMaterial :: struct {
+    pixels:       []u8,
+    width, height: int,
+    tint:         [4]f32,
+    alpha_cutoff: f32,
+    double_sided: bool,
+}
+
+// A material with a white tint, opaque, one sided: the zero value would be a transparent black one
+BakeMaterialMake :: proc(pixels: []u8, width, height: int, alpha_cutoff: f32 = 0, double_sided: bool = false) -> BakeMaterial {
+    return {pixels = pixels, width = width, height = height, tint = {1, 1, 1, 1}, alpha_cutoff = alpha_cutoff, double_sided = double_sided}
+}
+
+// The two kinds of source that the rasterizer reads: flat colored triangles, or textured ones
+@(private)
+BakeSource :: struct {
+    flat:      []geo.Triangle,
+    colors:    [][3]u8,
+    textured:  []BakeTriangle,
+    materials: []BakeMaterial,
+}
+
+@(private)
+sourceCount :: proc(source: BakeSource) -> int { return len(source.textured) if source.textured != nil else len(source.flat) }
+
+@(private)
+sourceCorners :: proc(source: BakeSource, i: int) -> geo.Triangle { return source.textured[i].corners if source.textured != nil else source.flat[i] }
+
 BakeSampleCount :: proc(params: BakeParams) -> int { return params.texels * params.samples * params.texels * params.samples }
 BakeTexelCount :: proc(params: BakeParams) -> int { return GridViews(params.grid) * params.texels * params.texels }
 
@@ -46,14 +87,25 @@ AtlasBytes :: proc(params: BakeParams) -> int { return BakeTexelCount(params) * 
 // Bake `triangles` (`colors` has one sRGB color per triangle) into `color_atlas` and `surface_atlas` (each `AtlasBytes` long). Returns the card the views were taken of; false when the
 // storage does not fit or the plant has no extent. Front faces are the counter clockwise ones as seen from outside.
 Bake :: proc(params: BakeParams, triangles: []geo.Triangle, colors: [][3]u8, scratch: BakeScratch, color_atlas, surface_atlas: []u8) -> (card: Card, ok: bool) {
-    assert(params.texels >= 1 && params.samples >= 1 && params.samples <= 8, "texels >= 1, samples 1..8")
     assert(len(colors) >= len(triangles), "one color per triangle")
+    return bakeRun(params, {flat = triangles, colors = colors}, scratch, color_atlas, surface_atlas)
+}
+
+// The same bake for textured triangles (see `BakeTriangle`, `BakeMaterial`): leaves cut out by their alpha, bark and leaf textures, smooth normals. The storage is the same.
+BakeTextured :: proc(params: BakeParams, triangles: []BakeTriangle, materials: []BakeMaterial, scratch: BakeScratch, color_atlas, surface_atlas: []u8) -> (card: Card, ok: bool) {
+    return bakeRun(params, {textured = triangles, materials = materials}, scratch, color_atlas, surface_atlas)
+}
+
+@(private)
+bakeRun :: proc(params: BakeParams, source: BakeSource, scratch: BakeScratch, color_atlas, surface_atlas: []u8) -> (card: Card, ok: bool) {
+    assert(params.texels >= 1 && params.samples >= 1 && params.samples <= 8, "texels >= 1, samples 1..8")
     if len(scratch.samples) < BakeSampleCount(params) || len(scratch.valid) < BakeTexelCount(params) { return {}, false }
     if len(color_atlas) < AtlasBytes(params) || len(surface_atlas) < AtlasBytes(params) { return {}, false }
-    if len(triangles) == 0 { return {}, false }
-    low: vec3 = triangles[0].a
+    if sourceCount(source) == 0 { return {}, false }
+    low: vec3 = sourceCorners(source, 0).a
     high: vec3 = low
-    for t in triangles {
+    for i in 0 ..< sourceCount(source) {
+        t: geo.Triangle = sourceCorners(source, i)
         for p in ([3]vec3{t.a, t.b, t.c}) {
             low = {min(low.x, p.x), min(low.y, p.y), min(low.z, p.z)}
             high = {max(high.x, p.x), max(high.y, p.y), max(high.z, p.z)}
@@ -68,7 +120,7 @@ Bake :: proc(params: BakeParams, triangles: []geo.Triangle, colors: [][3]u8, scr
     for i in 0 ..< AtlasBytes(params) { color_atlas[i] = 0; surface_atlas[i] = 0 }
     for i in 0 ..< BakeTexelCount(params) { scratch.valid[i] = 0 }
     for frame in 0 ..< GridViews(params.grid) {
-        drawView(params, card, frame, triangles, colors, scratch.samples)
+        drawView(params, card, frame, source, scratch.samples)
         foldView(params, card, frame, scratch, color_atlas, surface_atlas)
     }
     fillEdges(params, scratch.valid, color_atlas, surface_atlas)
@@ -76,7 +128,7 @@ Bake :: proc(params: BakeParams, triangles: []geo.Triangle, colors: [][3]u8, scr
 }
 
 @(private)
-drawView :: proc(params: BakeParams, card: Card, frame: int, triangles: []geo.Triangle, colors: [][3]u8, samples: []BakeSample) {
+drawView :: proc(params: BakeParams, card: Card, frame: int, source: BakeSource, samples: []BakeSample) {
     side: int = params.texels * params.samples
     for i in 0 ..< side * side { samples[i] = {depth = math.inf_f32(-1)} }
     direction: vec3 = FrameDirection(params.grid, frame)
@@ -87,14 +139,17 @@ drawView :: proc(params: BakeParams, card: Card, frame: int, triangles: []geo.Tr
         sy: f32 = dot(d, up) / (2 * radius) + 0.5
         return {(sx * 0.5 + 0.5) * f32(side), (1 - sy) * f32(side), dot(d, direction)}
     }
-    for t, index in triangles {
+    for index in 0 ..< sourceCount(source) {
+        t: geo.Triangle = sourceCorners(source, index)
         n: vec3 = cross(t.b - t.a, t.c - t.a)
         length: f32 = math.sqrt(dot(n, n))
         if length < 1e-12 { continue }
         n = n / length
+        flipped: bool = false
         if dot(n, direction) < 0 {
-            if !params.double_sided { continue }
+            if !params.double_sided && !(source.textured != nil && materialOf(source, index).double_sided) { continue }
             n = -n
+            flipped = true
         }
         a: vec3 = project(t.a, card.offset, right, up, direction, card.reach, card.radius, side)
         b: vec3 = project(t.b, card.offset, right, up, direction, card.reach, card.radius, side)
@@ -116,10 +171,73 @@ drawView :: proc(params: BakeParams, card: Card, frame: int, triangles: []geo.Tr
                 if w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6 { continue }
                 z: f32 = w0 * a.z + w1 * b.z + w2 * c.z
                 s: ^BakeSample = &samples[y * side + x]
-                if z > s.depth { s^ = {depth = z, color = colors[index], normal = n} }
+                if z <= s.depth { continue }
+                color: [3]u8
+                normal: vec3 = n
+                if source.textured == nil {
+                    color = source.colors[index]
+                } else {
+                    // the sample's color and alpha from the material, its normal from the corners when they have one
+                    visible: bool
+                    color, visible = shadeTextured(source, index, {w0, w1, w2})
+                    if !visible { continue }
+                    smooth: vec3 = source.textured[index].normals[0] * w0 + source.textured[index].normals[1] * w1 + source.textured[index].normals[2] * w2
+                    smooth_length: f32 = math.sqrt(dot(smooth, smooth))
+                    if smooth_length > 1e-9 { normal = smooth / smooth_length * (-1 if flipped else 1) }
+                }
+                s^ = {depth = z, color = color, normal = normal}
             }
         }
     }
+}
+
+@(private)
+white_material: BakeMaterial = {tint = {1, 1, 1, 1}}
+
+@(private)
+materialOf :: proc(source: BakeSource, index: int) -> BakeMaterial {
+    m: int = source.textured[index].material
+    return source.materials[m] if m >= 0 && m < len(source.materials) else white_material
+}
+
+// Linear color and alpha of a material at uv: the texture read bilinearly with repeat, times the tint (the texture is sRGB, the tint linear)
+@(private)
+sampleMaterial :: proc(m: BakeMaterial, uv: [2]f32) -> (lin: [3]f32, alpha: f32) {
+    lin, alpha = {1, 1, 1}, 1
+    if m.width > 0 && m.height > 0 && len(m.pixels) >= m.width * m.height * 4 {
+        x: f32 = uv.x * f32(m.width) - 0.5
+        y: f32 = uv.y * f32(m.height) - 0.5
+        x0: int = int(math.floor(x))
+        y0: int = int(math.floor(y))
+        fx: f32 = x - f32(x0)
+        fy: f32 = y - f32(y0)
+        lin, alpha = {}, 0
+        for k in 0 ..< 4 {
+            tx: int = ((x0 + (k & 1)) % m.width + m.width) % m.width
+            ty: int = ((y0 + (k >> 1)) % m.height + m.height) % m.height
+            weight: f32 = (fx if k & 1 == 1 else 1 - fx) * (fy if k >> 1 == 1 else 1 - fy)
+            at: int = (ty * m.width + tx) * 4
+            // colors average in linear light, alpha as it is; a transparent texel must not drag a leaf's edge to its hidden color, so the color is weighted by alpha
+            a: f32 = f32(m.pixels[at + 3]) / 255
+            for c in 0 ..< 3 { lin[c] += srgbToLinear(m.pixels[at + c]) * weight * a }
+            alpha += a * weight
+        }
+        if alpha > 1e-6 { lin = lin / alpha }
+    }
+    for c in 0 ..< 3 { lin[c] *= m.tint[c] }
+    alpha *= m.tint[3]
+    return
+}
+
+@(private)
+shadeTextured :: proc(source: BakeSource, index: int, w: [3]f32) -> (color: [3]u8, visible: bool) {
+    t: BakeTriangle = source.textured[index]
+    m: BakeMaterial = materialOf(source, index)
+    uv: [2]f32 = {t.uv[0][0] * w[0] + t.uv[1][0] * w[1] + t.uv[2][0] * w[2], t.uv[0][1] * w[0] + t.uv[1][1] * w[1] + t.uv[2][1] * w[2]}
+    lin, alpha := sampleMaterial(m, uv)
+    if m.alpha_cutoff > 0 && alpha < m.alpha_cutoff { return {}, false }
+    for c in 0 ..< 3 { color[c] = linearToSrgb(lin[c]) }
+    return color, true
 }
 
 @(private)

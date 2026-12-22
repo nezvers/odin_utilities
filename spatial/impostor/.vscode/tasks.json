@@ -64,6 +64,18 @@
             }
         },
         {
+            "label": "Build Bake",
+            "type": "shell",
+            "command": "odin build tool/bake -strict-style -vet -out:bake.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/bake -strict-style -vet -out:bake.bin"
+            },
+            "osx": {
+                "command": "odin build tool/bake -strict-style -vet -out:bake.bin"
+            }
+        },
+        {
             "label": "Build Tests",
             "type": "shell",
             "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
