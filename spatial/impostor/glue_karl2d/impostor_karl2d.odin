@@ -5,7 +5,7 @@ package impostor_karl2d
 // - with the surface atlas too: ONE instanced draw for all cards through the card mode of the layer's shader (`R3d_Material.card_grid`): the shader finds the three views of a card from
 //   the viewer in the plant's frame, blends them in linear light, takes the coverage of one view per pixel, lights the blended normal with the sun of the scene's environment and an
 //   ambient, and fades the card in by a dither where a quad has a hand over distance. The turn, hand over distance and dither phase ride in `R3d_Instance.params[2]`.
-// `Trees` draws the near plants as their real mesh with the fork's `mesh_dither` material (fades out by the mesh side of the hand over dither, lit like a card).
+// `Trees` draws the near plants as their real mesh (a draw a material: vertex colors, or the texture with its alpha cut out) with the fork's `mesh_dither` material (fades out by the mesh side of the hand over dither, lit like a card).
 // Karl2D has to be started with `depth_test = true` and `karl2d.r3d_init()` called once; `CardsDraw` goes between `r3d_begin_scene` and `r3d_end_scene`. Limits: no fog on cards, one sun.
 
 import "core:math"
@@ -127,9 +127,33 @@ CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []
     }
 }
 
-// The near plants as one mesh (flat colors, flat normals)
+// most materials a plant mesh is split into (one draw each)
+TREE_PARTS :: 8
+
+// The triangles of one material: its mesh, texture (none: vertex colors), tint, alpha cutoff and sidedness
+TreePart :: struct {
+    mesh:         k2.R3d_Mesh,
+    texture:      k2.Texture,
+    tint:         [4]f32,
+    cutoff:       f32,
+    double_sided: bool,
+}
+
+// The near plants: a mesh a material (flat colors with flat normals, or textured with smooth normals)
 Trees :: struct {
-    mesh: k2.R3d_Mesh,
+    parts: [TREE_PARTS]TreePart,
+    count: int,
+}
+
+@(private)
+faceNormal :: proc(a, b, c: [3]f32) -> [3]f32 {
+    n: [3]f32 = {
+        (b.y - a.y) * (c.z - a.z) - (b.z - a.z) * (c.y - a.y),
+        (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z),
+        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x),
+    }
+    length: f32 = math.sqrt(n.x * n.x + n.y * n.y + n.z * n.z)
+    return n / length if length > 0 else n
 }
 
 TreesInit :: proc(trees: ^Trees, triangles: []geo.Triangle, colors: [][3]u8) -> bool {
@@ -139,13 +163,7 @@ TreesInit :: proc(trees: ^Trees, triangles: []geo.Triangle, colors: [][3]u8) -> 
     indices: []u32 = make([]u32, count * 3, context.temp_allocator)
     for t, i in triangles {
         corners: [3][3]f32 = {t.a, t.b, t.c}
-        n: [3]f32 = {
-            (t.b.y - t.a.y) * (t.c.z - t.a.z) - (t.b.z - t.a.z) * (t.c.y - t.a.y),
-            (t.b.z - t.a.z) * (t.c.x - t.a.x) - (t.b.x - t.a.x) * (t.c.z - t.a.z),
-            (t.b.x - t.a.x) * (t.c.y - t.a.y) - (t.b.y - t.a.y) * (t.c.x - t.a.x),
-        }
-        length: f32 = math.sqrt(n.x * n.x + n.y * n.y + n.z * n.z)
-        if length > 0 { n = n / length }
+        n: [3]f32 = faceNormal(t.a, t.b, t.c)
         for k in 0 ..< 3 {
             vertices[i * 3 + k] = {position = corners[k], normal = n, color = {colors[i].r, colors[i].g, colors[i].b, 255}}
             indices[i * 3 + k] = u32(i * 3 + k)
@@ -153,16 +171,64 @@ TreesInit :: proc(trees: ^Trees, triangles: []geo.Triangle, colors: [][3]u8) -> 
     }
     mesh, ok := k2.r3d_mesh_create(vertices, indices)
     if !ok { return false }
-    trees^ = {mesh = mesh}
+    trees^ = {}
+    trees.parts[0] = {mesh = mesh, tint = {1, 1, 1, 1}}
+    trees.count = 1
     return true
 }
 
+// A mesh a material from the triangles of a textured source (`impostor.BakeTriangle`), at most TREE_PARTS: smooth normals, the uv, the texture times the tint, the alpha cut out and back
+// faces drawn and lit for a double sided one, so a near plant looks like its card. Vertex colors are not read (the bake does not either).
+TreesInitTextured :: proc(trees: ^Trees, triangles: []im.BakeTriangle, materials: []im.BakeMaterial) -> bool {
+    if len(triangles) == 0 || len(materials) == 0 || len(materials) > TREE_PARTS { return false }
+    trees^ = {}
+    for material, m in materials {
+        count: int
+        for t in triangles { if clamp(t.material, 0, len(materials) - 1) == m { count += 1 } }
+        if count == 0 { continue }
+        vertices: []k2.R3d_Vertex = make([]k2.R3d_Vertex, count * 3, context.temp_allocator)
+        indices: []u32 = make([]u32, count * 3, context.temp_allocator)
+        at: int
+        for t in triangles {
+            if clamp(t.material, 0, len(materials) - 1) != m { continue }
+            corners: [3][3]f32 = {t.corners.a, t.corners.b, t.corners.c}
+            face: [3]f32 = faceNormal(t.corners.a, t.corners.b, t.corners.c)
+            for k in 0 ..< 3 {
+                normal: [3]f32 = t.normals[k] if t.normals[k] != {} else face
+                vertices[at * 3 + k] = {position = corners[k], normal = normal, uv = {t.uv[k][0], t.uv[k][1]}, color = {255, 255, 255, 255}}
+                indices[at * 3 + k] = u32(at * 3 + k)
+            }
+            at += 1
+        }
+        mesh, ok := k2.r3d_mesh_create(vertices, indices)
+        if !ok { return false }
+        part: TreePart = {mesh = mesh, cutoff = material.alpha_cutoff, double_sided = material.double_sided}
+        // the shader squares an sRGB color, so the linear factor goes in as its sRGB form
+        for c in 0 ..< 3 { part.tint[c] = math.pow(clamp(material.tint[c], 0, 1), 1.0 / 2.2) }
+        part.tint[3] = material.tint[3]
+        if material.width > 0 && len(material.pixels) >= material.width * material.height * 4 {
+            texture, texture_ok := k2.create_texture(material.width, material.height, .RGBA_8_Norm, 1)
+            if texture_ok {
+                k2.update_texture(texture, material.pixels, {0, 0, f32(material.width), f32(material.height)})
+                k2.set_texture_sampler(texture, k2.Texture_Sampler{scale_down_filter = .Linear, scale_up_filter = .Linear, mip_filter = .Linear, wrap_x = .Repeat, wrap_y = .Repeat})
+                part.texture = texture
+            }
+        }
+        trees.parts[trees.count] = part
+        trees.count += 1
+    }
+    return trees.count > 0
+}
+
 TreesUnload :: proc(trees: ^Trees) {
-    if trees.mesh != {} { k2.r3d_mesh_destroy(trees.mesh) }
+    for i in 0 ..< trees.count {
+        if trees.parts[i].mesh != {} { k2.r3d_mesh_destroy(trees.parts[i].mesh) }
+        if trees.parts[i].texture != k2.TEXTURE_NONE { k2.destroy_texture(trees.parts[i].texture) }
+    }
     trees^ = {}
 }
 
-// Draws the meshes of `instances` in one draw; `scratch` is as long as `instances`. The sun of the scene's environment lights them; `ambient` is the floor. Inside a scene.
+// Draws the meshes of `instances` (one draw a material); `scratch` is as long as `instances`. The sun of the scene's environment lights them; `ambient` is the floor. Inside a scene.
 TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []k2.R3d_Instance, ambient: f32 = 0.45) {
     if len(instances) == 0 { return }
     assert(len(scratch) >= len(instances), "scratch is shorter than the instances")
@@ -172,10 +238,16 @@ TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []k2.R3d_
         scratch[i] = k2.r3d_instance_from_matrix(m)
         scratch[i].params[2] = {instance.centre, instance.limit, instance.phase, 0}
     }
-    material: k2.R3d_Material = k2.r3d_material_default()
-    material.use_vertex_color = true
-    material.double_sided = true
-    material.mesh_dither = true
-    material.card_ambient = ambient
-    k2.r3d_draw(trees.mesh, material, scratch[:len(instances)])
+    for i in 0 ..< trees.count {
+        part: TreePart = trees.parts[i]
+        material: k2.R3d_Material = k2.r3d_material_default()
+        material.use_vertex_color = part.texture == k2.TEXTURE_NONE
+        material.albedo = part.texture
+        material.tint = part.tint
+        material.cutout = part.cutoff
+        material.double_sided = true if part.texture == k2.TEXTURE_NONE else part.double_sided
+        material.mesh_dither = true
+        material.card_ambient = ambient
+        k2.r3d_draw(part.mesh, material, scratch[:len(instances)])
+    }
 }

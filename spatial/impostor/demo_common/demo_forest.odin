@@ -93,7 +93,7 @@ init :: proc(ctx: ^kit.Context) {
     tree_triangle_count = count
     params = {grid = im.GridMake(VIEWS), texels = TEXELS, samples = SAMPLES}
     card, baked = treeBake(params, count, {samples[:], valid[:]}, color_atlas[:], surface_atlas[:])
-    drawer_ready = baked && cards_drawer.init != nil && cards_drawer.init(params, color_atlas[:], surface_atlas[:], tree_triangles[:count], tree_colors[:count])
+    drawer_ready = baked && cards_drawer.init != nil && cards_drawer.init(params, color_atlas[:], surface_atlas[:], tree_triangles[:count], tree_colors[:count], tree_bake[:count] if tree_textured else nil, tree_materials[:tree_material_count])
     layer = {seed = 21, cell = 16, per_cell = PER_CELL, min_distance = 9, scale_min = 1.4, scale_max = 2.4, slope_max = 0.5, height_min = -1, height_max = 1, variants = 1, height_pad = 16}
     // one range: the density stays the same at every distance, the near / far choice is made per plant below
     fl.LayerLods(&layer, {FAR})
