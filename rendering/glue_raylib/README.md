@@ -10,6 +10,8 @@ The GPU renderer of [rendering](../README.md) for raylib. `ModelUpload` puts a m
 
 Raylib meshes take 16 bit indices, so a part is uploaded as chunks of triangles without an index buffer (the GPU holds three vertices per triangle).
 
+Transparency: a Mask part discards the pixels under its alpha cutoff; a Blend part is drawn after the others, far chunk to near chunk, without writing depth (the triangles inside of one chunk are not sorted: use Mask where the order matters).
+
 Normal maps: the shader bends the normal with the tangent frames of the vertices (`render_mesh` `VertexFrames`), the same way as `software`; `ModelDraw` and `ModelPixels` take `normal_maps` to switch them off.
 
-Known limits: shaded only (no triangle colors, normals as colors or edges), no metallic, emissive or occlusion maps, no transparency, triangles outside every part are not drawn. Builds for the web (the shader has a GLSL ES 1.00 version), not tried in a browser.
+Known limits: shaded only (no triangle colors, normals as colors or edges), no metallic, emissive or occlusion maps, triangles outside every part are not drawn. Builds for the web (the shader has a GLSL ES 1.00 version), not tried in a browser.

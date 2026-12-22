@@ -6,7 +6,8 @@ package render_karl2d
 // Karl2D has to be started with `depth_test = true` and `karl2d.r3d_init()` called once.
 //
 // The normal map of a part bends the normal in the pixel shader of the layer (a tangent frame from the screen derivatives of the position and the uv: one frame per triangle).
-// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no metallic, emissive or occlusion maps, no transparency (alpha mode is ignored),
+// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no metallic, emissive or occlusion maps, a Mask part is cut out by the layer (`R3d_Material.cutout`, the alpha of the texture times the factor under the cutoff is discarded); the layer has no blending, so a Blend part
+// is cut out at 0.5 when it has a texture and drawn opaque when it has none,
 // back faces are culled (a part is wound to face its vertex normals; the CPU renderer draws both sides, and a part that mixes windings shows holes here), triangles outside of every part are not drawn.
 
 import "base:runtime"
@@ -26,6 +27,7 @@ Chunk :: struct {
     texture: int,             // the index in Model.textures or NO_TEXTURE
     normal_map: int,          // the index in Model.textures or NO_TEXTURE
     normal_scale: f32,
+    cutout:  f32,                 // 0 for an opaque part
 }
 
 // A mesh on the GPU, made by `ModelUpload`
@@ -123,18 +125,26 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         mesh, ok := k2.r3d_mesh_create(local_vertices[:used], local_indices)
         if !ok { continue }
         texture: int = NO_TEXTURE
-        tint: [4]f32 = {clamp(part.color.r, 0, 1), clamp(part.color.g, 0, 1), clamp(part.color.b, 0, 1), 1}
+        alpha: f32 = clamp(part.color.a, 0, 1)
+        tint: [4]f32 = {clamp(part.color.r, 0, 1), clamp(part.color.g, 0, 1), clamp(part.color.b, 0, 1), alpha}
         if image := part.image; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE {
             texture = image - 1
         } else if len(parts) > 0 {
             // the color the CPU renderer shows for a part without a texture (the linear factor as an sRGB color)
-            tint = {srgb(part.color.r), srgb(part.color.g), srgb(part.color.b), 1}
+            tint = {srgb(part.color.r), srgb(part.color.g), srgb(part.color.b), alpha}
         } else {
             tint = {190.0 / 255, 198.0 / 255, 210.0 / 255, 1}
+            alpha = 1
+        }
+        cutout: f32
+        switch part.alpha_mode {
+        case .Opaque:
+        case .Mask: cutout = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5
+        case .Blend: cutout = 0.5 if texture != NO_TEXTURE else 0
         }
         normal_map: int = NO_TEXTURE
         if image := part.maps[.Normal]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { normal_map = image - 1 }
-        model.chunks[made] = {mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale}
+        model.chunks[made] = {mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout}
         made += 1
     }
     model.chunks = model.chunks[:made]
@@ -195,7 +205,9 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     for chunk in model.chunks {
         material.tint = chunk.tint
         material.albedo = k2.TEXTURE_NONE if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
-        if chunk.texture != NO_TEXTURE { material.tint = {chunk.tint.r, chunk.tint.g, chunk.tint.b, 1} }
+        material.cutout = chunk.cutout
+        // an opaque part ignores the alpha of its factor, as the others do
+        if chunk.cutout == 0 { material.tint.a = 1 }
         material.normal_map = k2.TEXTURE_NONE
         if normal_maps && chunk.normal_map != NO_TEXTURE {
             material.normal_map = model.textures[chunk.normal_map]
