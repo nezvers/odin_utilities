@@ -2,7 +2,11 @@
 
 ## Open
 - [ ] (medium) A Gaussian splat library, its own package next to `rendering` (null3D has one: `references/null3d/packages/splats`, its decisions D-285 and D-298): read the `.splat` stream (the format of antimatter15/splat, 32 bytes a splat), SPZ and glTF `KHR_gaussian_splatting`; pack into chunks with detail levels and a budget; cull and sort back to front; the projection of the 3D covariance to a screen ellipse; a CPU reference (`software`) plus `glue_raylib` and `glue_karl2d` draws (one instanced draw of quads, the sort on the CPU or a worker). Example captures live in `assets/gaussian_splats` (git ignored, third party, non commercial: `plush`, `nike`, `bonsai-7k-mini`, `bicycle-7k-mini`; the larger ones are in `references/dcsplat/tools/scenes.json`).
-- [ ] (medium) Analyse `references/dcsplat` (MIT, real time splatting on a Sega Dreamcast: a PowerVR2 with per pixel sorting, 16 000 splats a scene): read `docs/how-it-works.md`, `docs/performance.md` and `tools/make_scene.py` (the offline conversion that cuts a capture down to a budget: the choice of splats, the flip and auto level, the size), the per splat maths and the lighting of a splat scene. Write down what transfers to the library above (budget per frame, which splats to keep, a cheaper projection, lit splats) and what is the hardware's; add the findings to the library's `AGENTS.md` and open tasks for the useful ones.
+- [ ] (medium) Splat library, first piece: `.splat` reader, importer cleanups (opacity, giants, crop, fit, auto level, factor M) as procs plus a tool, ordered most important first (see `docs/SPLATS_DCSPLAT.md`).
+- [ ] (medium) Splat library: counting sort on 1/z with caller storage, tested against an exact sort.
+- [ ] (medium) Splat library: EWA projection from the factored covariance, tested against a brute force projection of sample points.
+- [ ] (medium) Splat library: a prefix budget taken from a measured frame time.
+- [x] Analyse `references/dcsplat`: findings in `docs/SPLATS_DCSPLAT.md` (factored covariance, 0.3 low pass, prefix budget by importance, counting sort on 1/z, import cleanups, what is Dreamcast only).
 
 Decided limits below, kept so nobody picks them up as tasks.
 
