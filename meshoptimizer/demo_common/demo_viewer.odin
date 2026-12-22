@@ -3,7 +3,7 @@ package demo_common
 
 // A viewer for 3D models with the optimizations of meshoptimizer: open a .obj, .gltf or .glb with the file browser (or drop it on the window), choose what to run
 // in the panel, and look at the original and the result side by side with the same orbit camera (left button turns, right or middle button moves, wheel zooms).
-// The meshes are drawn by the software renderer of `meshoptimizer/preview` into two pictures, so every framework shows them the same and no 3D layer is needed.
+// The meshes are drawn by the software renderer of `rendering/software` into two pictures, so every framework shows them the same and no 3D layer is needed.
 
 import "base:runtime"
 import "core:fmt"
@@ -18,7 +18,9 @@ import ui_kit "../../immediate_ui/kit"
 import kit "../../demo_kit"
 import mo ".."
 import mio "../mesh_io"
-import pv "../preview"
+import rcam "../../rendering/camera"
+import rsoft "../../rendering/software"
+import rtex "../../rendering/texture"
 
 @(private = "package")
 demo_viewer: kit.Demo = {
@@ -73,7 +75,7 @@ State :: struct {
     source_parts: [MAX_PARTS]mo.Part,       // the materials of the model (none for an OBJ file)
     source_part_count: int,
     images: []mio.Image,                    // the textures of the parts, carried to the saved .glb
-    image_textures: []pv.Texture,           // the same decoded for the preview (an empty one when the format is not read)
+    image_textures: []rtex.Texture,           // the same decoded for drawing (an empty one when the format is not read)
     out_parts: [MAX_PARTS]mo.Part,
     out_part_count: int,
     source_index_count: int,
@@ -83,8 +85,8 @@ State :: struct {
     optimize_milliseconds: f64,
     compression: [2]mo.Compression,         // original, optimized
     meshlets: [2]mo.Meshlets,
-    projected: []pv.Projected,
-    tangents: [][2]pv.Vec3,                 // the frames of the vertices for the normal maps (see pv.RenderParts)
+    projected: []rsoft.Projected,
+    tangents: [][2]rcam.Vec3,                 // the frames of the vertices for the normal maps (see rsoft.RenderParts)
 
     model_name: [128]u8,
     model_name_length: int,
@@ -95,12 +97,12 @@ State :: struct {
     lock_border, prune, regularize, permissive: bool,
     dirty: bool,                            // the chain has to run again
     view_dirty: [2]bool,
-    camera: pv.Camera,
-    style_view: pv.Style,
+    camera: rcam.Camera,
+    style_view: rsoft.Style,
     color_mode: int,
     layout: int,                            // 0 both views, 1 the original alone, 2 the optimized alone
     view_rects: [2]ui.Rect,
-    targets: [2]pv.Target,
+    targets: [2]rsoft.Target,
     target_pixels: [2][]u8,
     target_depth: [2][]f32,
     textures: [2]kit.Texture,
@@ -124,10 +126,10 @@ init :: proc(ctx: ^kit.Context) {
     state.source_indices = make([]u32, MAX_INDICES)
     state.out_vertices = make([]mo.Vertex, MAX_VERTICES)
     state.out_indices = make([]u32, MAX_INDICES)
-    state.projected = make([]pv.Projected, MAX_VERTICES)
-    state.tangents = make([][2]pv.Vec3, MAX_VERTICES)
+    state.projected = make([]rsoft.Projected, MAX_VERTICES)
+    state.tangents = make([][2]rcam.Vec3, MAX_VERTICES)
     for i in 0 ..< 2 {
-        pixel_bytes, depth_bytes := pv.TargetBytes(BIG_WIDTH, VIEW_HEIGHT)
+        pixel_bytes, depth_bytes := rsoft.TargetBytes(BIG_WIDTH, VIEW_HEIGHT)
         state.target_pixels[i] = make([]u8, pixel_bytes)
         state.target_depth[i] = make([]f32, depth_bytes / size_of(f32))
         state.targets[i] = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = state.target_pixels[i], depth = state.target_depth[i]}
@@ -136,7 +138,7 @@ init :: proc(ctx: ^kit.Context) {
     state.settings = mo.SETTINGS_DEFAULT
     state.settings.simplify_ratio = 0.25
     state.permissive = true
-    state.camera = pv.CAMERA_DEFAULT
+    state.camera = rcam.CAMERA_DEFAULT
     state.style_view = {smooth = true, normal_map = true}
 
     memory: bool = ctx.backend.headless || kit.DEMO_TEST
@@ -242,7 +244,7 @@ dropImages :: proc() {
     for image in state.images { delete(image.mime_type); delete(image.data) }
     delete(state.images)
     state.images = nil
-    for &texture in state.image_textures { pv.TextureDestroy(&texture, context.allocator) }
+    for &texture in state.image_textures { rtex.TextureDestroy(&texture, context.allocator) }
     delete(state.image_textures)
     state.image_textures = nil
 }
@@ -263,7 +265,7 @@ setModel :: proc(name: string, vertices: []mo.Vertex, indices: []u32, parts: []m
     state.model_name_length = copy(state.model_name[:], name)
     state.notice_length = 0
     lo, hi := mo.MeshBounds(vertices)
-    pv.CameraFrame(&state.camera, lo, hi)
+    rcam.CameraFrame(&state.camera, lo, hi)
     state.dirty = true
     state.loads += 1
     return true
@@ -290,8 +292,8 @@ loadModel :: proc(path: string, bytes: []u8) {
     if setModel(name, vertices, indices, parts) {
         state.images = model.images
         keep_images = true
-        state.image_textures = make([]pv.Texture, len(state.images))
-        for image, i in state.images { state.image_textures[i], _ = pv.TextureDecode(image.data, context.allocator) }
+        state.image_textures = make([]rtex.Texture, len(state.images))
+        for image, i in state.images { state.image_textures[i], _ = rtex.TextureDecode(image.data, context.allocator) }
     }
 }
 
@@ -356,14 +358,14 @@ update :: proc(ctx: ^kit.Context) {
     if !(kit.MouseDown(input, .LEFT) || kit.MouseDown(input, .RIGHT) || kit.MouseDown(input, .MIDDLE)) { state.dragging = false }
     if state.dragging && (input.mouse_delta.x != 0 || input.mouse_delta.y != 0) {
         if kit.MouseDown(input, .LEFT) {
-            pv.CameraOrbit(&state.camera, -input.mouse_delta.x * 0.01, input.mouse_delta.y * 0.01)
+            rcam.CameraOrbit(&state.camera, -input.mouse_delta.x * 0.01, input.mouse_delta.y * 0.01)
         } else {
-            pv.CameraPan(&state.camera, input.mouse_delta.x / VIEW_HEIGHT, input.mouse_delta.y / VIEW_HEIGHT)
+            rcam.CameraPan(&state.camera, input.mouse_delta.x / VIEW_HEIGHT, input.mouse_delta.y / VIEW_HEIGHT)
         }
         state.view_dirty = {true, true}
     }
     if over && input.mouse_wheel != 0 {
-        pv.CameraZoom(&state.camera, 1 - input.mouse_wheel * 0.1)
+        rcam.CameraZoom(&state.camera, 1 - input.mouse_wheel * 0.1)
         state.view_dirty = {true, true}
     }
     if !ctx.ui_focus && kit.KeyPressed(input, .F) { frame() }
@@ -372,7 +374,7 @@ update :: proc(ctx: ^kit.Context) {
 // The camera looks at the whole of the model
 frame :: proc() {
     lo, hi := mo.MeshBounds(state.source_vertices[:state.source_count])
-    pv.CameraFrame(&state.camera, lo, hi)
+    rcam.CameraFrame(&state.camera, lo, hi)
     state.view_dirty = {true, true}
 }
 
@@ -458,7 +460,7 @@ controls :: proc(c: ^ui.Context, ctx: ^kit.Context, busy: bool) {
         ui.UiSeparator(c)
         ui.UiLabelDim(c, "View")
         if ui.UiSegmented(c, "color", COLOR_MODES[:], &state.color_mode) {
-            state.style_view.color_mode = pv.ColorMode(state.color_mode)
+            state.style_view.color_mode = rsoft.ColorMode(state.color_mode)
             state.view_dirty = {true, true}
         }
         if ui.UiSegmented(c, "layout", LAYOUTS[:], &state.layout) { state.view_rects = {} }
@@ -513,7 +515,7 @@ refreshViews :: proc(ctx: ^kit.Context) {
             indices = state.out_indices[:state.result.index_count]
             parts = state.out_parts[:state.out_part_count]
         }
-        pv.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected, state.image_textures, state.tangents)
+        rsoft.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected, state.image_textures, state.tangents)
         kit.TextureUnload(ctx, state.textures[i])
         state.textures[i] = kit.TextureFromPixels(ctx, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4])
     }

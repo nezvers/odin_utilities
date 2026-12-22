@@ -1,4 +1,4 @@
-package meshopt_preview
+package render_software
 
 // A small software renderer for looking at a mesh: an orbit camera, a depth buffer and flat or smooth shading, random colors per triangle (to see what simplification
 // did), normals as colors, and the edges of the triangles. It draws into a pixel buffer that the caller owns (RGBA, 8 bits) so every framework shows it the same way, with a
@@ -8,19 +8,11 @@ package meshopt_preview
 // Limits: a triangle with a corner behind the camera is not drawn (no clipping), no transparency, a normal map uses one tangent frame per triangle.
 
 import "core:math"
-import mo ".."
+import rcam "../camera"
+import rmesh "../mesh"
+import rtex "../texture"
 
-Vec3 :: [3]f32
-
-Camera :: struct {
-    target:   Vec3,
-    yaw:      f32,
-    pitch:    f32,
-    distance: f32,
-    fov:      f32,    // vertical field of view in radians
-}
-
-CAMERA_DEFAULT :: Camera{yaw = 0.6, pitch = 0.35, distance = 3, fov = 0.8}
+Vec3 :: rcam.Vec3
 
 ColorMode :: enum {
     Shaded,         // light grey, lit from the camera
@@ -44,51 +36,6 @@ Target :: struct {
 BACKGROUND :: [4]u8{28, 31, 36, 255}
 WIRE_COLOR :: [4]u8{20, 24, 30, 255}
 DEFAULT_COLOR :: [4]u8{190, 198, 210, 255}
-
-// A camera that sees the whole box of a mesh
-CameraFrame :: proc(camera: ^Camera, lo: Vec3, hi: Vec3) {
-    camera.target = (lo + hi) * 0.5
-    extent: Vec3 = hi - lo
-    radius: f32 = 0.5 * math.sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z)
-    camera.distance = max(radius, 1e-4) / math.sin(camera.fov * 0.5) * 1.05
-}
-
-CameraOrbit :: proc(camera: ^Camera, delta_yaw: f32, delta_pitch: f32) {
-    camera.yaw += delta_yaw
-    camera.pitch = clamp(camera.pitch + delta_pitch, -1.5, 1.5)
-}
-
-CameraZoom :: proc(camera: ^Camera, factor: f32) {
-    camera.distance = max(camera.distance * factor, 1e-4)
-}
-
-// Moves the target across the view plane by a fraction of the view height (right and up are the screen directions)
-CameraPan :: proc(camera: ^Camera, right: f32, up: f32) {
-    basis := cameraBasis(camera^)
-    scale: f32 = 2 * camera.distance * math.tan(camera.fov * 0.5)
-    camera.target += (basis.right * -right + basis.up * up) * scale
-}
-
-CameraEye :: proc(camera: Camera) -> Vec3 {
-    return camera.target + Vec3{
-        camera.distance * math.cos(camera.pitch) * math.sin(camera.yaw),
-        camera.distance * math.sin(camera.pitch),
-        camera.distance * math.cos(camera.pitch) * math.cos(camera.yaw),
-    }
-}
-
-@(private)
-Basis :: struct {
-    eye, forward, right, up: Vec3,
-}
-
-@(private)
-cameraBasis :: proc(camera: Camera) -> Basis {
-    eye: Vec3 = CameraEye(camera)
-    forward: Vec3 = normalize(camera.target - eye)
-    right: Vec3 = normalize(cross(forward, {0, 1, 0}))
-    return {eye = eye, forward = forward, right = right, up = cross(right, forward)}
-}
 
 @(private)
 put :: proc(pixels: []u8, index: int, color: [4]u8) {
@@ -126,12 +73,12 @@ Projected :: struct {
 }
 
 // Draws the triangles; `scratch` holds the screen position of every vertex (len(vertices) entries)
-Render :: proc(target: ^Target, camera: Camera, style: Style, vertices: []mo.Vertex, indices: []u32, scratch: []Projected) {
+Render :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices: []rmesh.Vertex, indices: []u32, scratch: []Projected) {
     RenderParts(target, camera, style, vertices, indices, nil, scratch)
 }
 
 // The base color of a part for the shaded view (its linear factor as sRGB, a gamma of 2.2 is close enough for a preview)
-partColor :: proc(part: mo.Part) -> [4]u8 {
+partColor :: proc(part: rmesh.Part) -> [4]u8 {
     channel :: proc(value: f32) -> u8 { return u8(math.pow(clamp(value, 0, 1), 1.0 / 2.2) * 255) }
     return {channel(part.color.r), channel(part.color.g), channel(part.color.b), 255}
 }
@@ -139,11 +86,11 @@ partColor :: proc(part: mo.Part) -> [4]u8 {
 // Render with the base color of the part that a triangle belongs to (`parts` empty: one color for all). Triangles outside of every part get the default color.
 // `tangents` (len(vertices) entries, optional) holds the tangent frame of every vertex for the normal maps: the frames of the triangles around a vertex are added up, so the
 // lighting is smooth across triangles; without it a normal map uses one frame per triangle (faint seams on a smooth surface).
-RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, scratch: []Projected, textures: []Texture = nil, tangents: [][2]Vec3 = nil) {
+RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, scratch: []Projected, textures: []rtex.Texture = nil, tangents: [][2]Vec3 = nil) {
     assert(len(scratch) >= len(vertices))
     Clear(target)
     if len(vertices) == 0 { return }
-    basis: Basis = cameraBasis(camera)
+    basis: rcam.Basis = rcam.CameraBasis(camera)
     focal: f32 = 0.5 * f32(target.height) / math.tan(camera.fov * 0.5)
     cx, cy: f32 = f32(target.width) * 0.5, f32(target.height) * 0.5
     near: f32 = camera.distance * 0.01
@@ -200,14 +147,14 @@ RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []m
 PartPaint :: struct {
     base:         [4]u8,
     factor:       [4]f32,       // the base color factor (linear)
-    texture:      ^Texture,     // the base color texture or nil
-    normal_map:   ^Texture,     // the normal map or nil
+    texture:      ^rtex.Texture,     // the base color texture or nil
+    normal_map:   ^rtex.Texture,     // the normal map or nil
     normal_scale: f32,
 }
 
 @(private)
-triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: mo.Vertex, a, b, c: Projected, id: u32, paint: PartPaint, frame_a, frame_b, frame_c: [][2]Vec3) {
-    texture: ^Texture = paint.texture
+triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: rmesh.Vertex, a, b, c: Projected, id: u32, paint: PartPaint, frame_a, frame_b, frame_c: [][2]Vec3) {
+    texture: ^rtex.Texture = paint.texture
     factor: [4]f32 = paint.factor
     shaded_base: [4]u8 = paint.base
     area: f32 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
@@ -232,12 +179,12 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
     flat_light: f32 = 0.22 + 0.78 * max(dot(face, light), 0)
     inv_area: f32 = 1 / area
     lod, normal_lod: f32
-    if texture != nil && style.color_mode == .Shaded { lod = triangleLod(texture^, va.uv, vb.uv, vc.uv, area) }
+    if texture != nil && style.color_mode == .Shaded { lod = rtex.TextureTriangleLod(texture^, va.uv, vb.uv, vc.uv, area) }
     // the tangent frame of the triangle from its uvs (glTF: u to the right, v down, the normal map has green up, so the bitangent points against v)
     tangent, bitangent: Vec3
     use_normal_map: bool = paint.normal_map != nil && style.color_mode == .Shaded
     if use_normal_map {
-        normal_lod = triangleLod(paint.normal_map^, va.uv, vb.uv, vc.uv, area)
+        normal_lod = rtex.TextureTriangleLod(paint.normal_map^, va.uv, vb.uv, vc.uv, area)
         valid: bool
         tangent, bitangent, valid = triangleFrame(va, vb, vc)
         use_normal_map = valid || len(frame_a) > 0
@@ -260,7 +207,7 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
             // texture times the color factor (the glTF rule), as a base for the shading
             if texture != nil && style.color_mode == .Shaded {
                 uv: [2]f32 = va.uv * w0 + vb.uv * w1 + vc.uv * w2
-                texel: [3]f32 = textureSampleLod(texture^, uv, lod)
+                texel: [3]f32 = rtex.TextureSampleLod(texture^, uv, lod)
                 pixel_base = {u8(texel.r * clamp(factor.r, 0, 1)), u8(texel.g * clamp(factor.g, 0, 1)), u8(texel.b * clamp(factor.b, 0, 1)), 255}
             }
             n: Vec3 = face
@@ -275,7 +222,7 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
                     pixel_bitangent = frame_a[0][1] * w0 + frame_b[0][1] * w1 + frame_c[0][1] * w2
                 }
                 if dot(pixel_tangent, pixel_tangent) > 1e-20 {
-                    n = bendNormal(n, pixel_tangent, pixel_bitangent, textureSampleLod(paint.normal_map^, va.uv * w0 + vb.uv * w1 + vc.uv * w2, normal_lod), paint.normal_scale)
+                    n = bendNormal(n, pixel_tangent, pixel_bitangent, rtex.TextureSampleLod(paint.normal_map^, va.uv * w0 + vb.uv * w1 + vc.uv * w2, normal_lod), paint.normal_scale)
                 }
             }
             #partial switch style.color_mode {
@@ -299,7 +246,7 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
 // The tangent and bitangent of a triangle from its uvs, not normalized (their length is the weight when frames are added up). glTF has u to the right and v down and the
 // normal map has green up, so the bitangent points against v. False for a triangle whose uvs have no area.
 @(private)
-triangleFrame :: proc(va, vb, vc: mo.Vertex) -> (tangent: Vec3, bitangent: Vec3, ok: bool) {
+triangleFrame :: proc(va, vb, vc: rmesh.Vertex) -> (tangent: Vec3, bitangent: Vec3, ok: bool) {
     e1, e2: Vec3 = vb.position - va.position, vc.position - va.position
     d1, d2: [2]f32 = vb.uv - va.uv, vc.uv - va.uv
     det: f32 = d1.x * d2.y - d2.x * d1.y

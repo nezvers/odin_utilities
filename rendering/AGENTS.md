@@ -1,0 +1,10 @@
+# rendering: notes for agents
+
+A folder of libraries for drawing meshes (types, textures, cameras and the renderers), each piece a package with its own tests, like `spatial/`. Rules for every library and the map: [../AGENTS.md](../AGENTS.md).
+
+- Pieces and what they import: `mesh` (package `render_mesh`: `Vertex`, `Part` with its material; imports nothing), `texture` (`render_texture`: PNG/JPEG decode, mip chain, trilinear sampling, level of detail of a triangle; imports nothing), `camera` (`render_camera`: orbit camera and its screen directions; imports nothing), `software` (`render_software`: the CPU rasterizer; imports the three others). Import them with aliases (`rmesh`, `rtex`, `rcam`, `rsoft`): `texture` and `camera` are names that locals take.
+- Pieces move here from `meshoptimizer/preview` (2026-12-22, the preview had grown into a general renderer). `meshoptimizer` imports `mesh` and aliases its types (`meshopt.Vertex :: rmesh.Vertex`), so a renderer never depends on the mesh tools. The meshoptimizer viewer is the demo of the software renderer for now: it is in `meshoptimizer/demo_common`.
+- Framework agnostic like every library: a GPU renderer is glue per framework (`glue_raylib`, `glue_karl2d` inside its piece or a piece of its own), not part of `software`. None exists yet; build one when a consumer needs it, on the same `mesh`, `texture` and `camera`.
+- `software` limits: no clipping (a triangle with a corner behind the camera is not drawn), no transparency, one level of detail per triangle, a normal map uses the tangent frames of the vertices when the caller gives the buffer, else one per triangle.
+- Candidate consumers that draw 3D by hand today: `box3d_physics/draw.odin`, the `spatial` demos (`heightmap/demo_common/demo_fly.odin`, `csg3d/demo_common/demo_mesh.odin`).
+- Tests are in `*_test.odin` with `#+build !js` (`core:testing` does not build for the web, the pieces do). New piece: README starting with `## Build and run`, the table in `README.md`, the lists in the root `AGENTS.md` and `README.md`, `.vscode/tasks.json` tasks, `odin run tool/test -- --update-web` for the web list.

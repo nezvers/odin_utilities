@@ -1,13 +1,24 @@
 #+build !js
-package meshopt_preview
+package render_software
 
-import "core:encoding/base64"
 import "core:testing"
-import mo ".."
+import rcam "../camera"
+import rmesh "../mesh"
+import rtex "../texture"
+
+// the box of the vertices (the tests need no mesh library)
+meshBounds :: proc(vertices: []rmesh.Vertex) -> (lo: Vec3, hi: Vec3) {
+    lo, hi = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
+    for v in vertices {
+        lo = {min(lo.x, v.position.x), min(lo.y, v.position.y), min(lo.z, v.position.z)}
+        hi = {max(hi.x, v.position.x), max(hi.y, v.position.y), max(hi.z, v.position.z)}
+    }
+    return
+}
 
 @(test)
 RenderQuadTest :: proc(t: ^testing.T) {
-    vertices: [4]mo.Vertex = {
+    vertices: [4]rmesh.Vertex = {
         {position = {-1, -1, 0}, normal = {0, 0, 1}},
         {position = {1, -1, 0}, normal = {0, 0, 1}},
         {position = {1, 1, 0}, normal = {0, 0, 1}},
@@ -17,10 +28,10 @@ RenderQuadTest :: proc(t: ^testing.T) {
     pixels: [64 * 64 * 4]u8
     depth: [64 * 64]f32
     target: Target = {width = 64, height = 64, pixels = pixels[:], depth = depth[:]}
-    camera: Camera = CAMERA_DEFAULT
+    camera: rcam.Camera = rcam.CAMERA_DEFAULT
     camera.yaw, camera.pitch = 0, 0
-    lo, hi := mo.MeshBounds(vertices[:])
-    CameraFrame(&camera, lo, hi)
+    lo, hi := meshBounds(vertices[:])
+    rcam.CameraFrame(&camera, lo, hi)
     scratch: [4]Projected
     Render(&target, camera, {smooth = true}, vertices[:], indices[:], scratch[:])
     // the centre is the quad (not the background), the corner is the background
@@ -36,33 +47,21 @@ RenderQuadTest :: proc(t: ^testing.T) {
 }
 
 @(test)
-CameraTest :: proc(t: ^testing.T) {
-    camera: Camera = CAMERA_DEFAULT
-    CameraFrame(&camera, {-1, -1, -1}, {1, 1, 1})
-    testing.expect(t, camera.distance > 1.7)
-    before: Vec3 = camera.target
-    CameraPan(&camera, 0.1, 0)
-    testing.expect(t, camera.target != before)
-    CameraOrbit(&camera, 0, 10)
-    testing.expect(t, camera.pitch <= 1.5)
-}
-
-@(test)
 RenderPartsTest :: proc(t: ^testing.T) {
     // two triangles side by side, one red and one blue
-    vertices: [6]mo.Vertex = {
+    vertices: [6]rmesh.Vertex = {
         {position = {-2, -1, 0}, normal = {0, 0, 1}}, {position = {-0.2, -1, 0}, normal = {0, 0, 1}}, {position = {-0.2, 1, 0}, normal = {0, 0, 1}},
         {position = {0.2, -1, 0}, normal = {0, 0, 1}}, {position = {2, -1, 0}, normal = {0, 0, 1}}, {position = {2, 1, 0}, normal = {0, 0, 1}},
     }
     indices: [6]u32 = {0, 1, 2, 3, 4, 5}
-    parts: [2]mo.Part = {{index_offset = 0, index_count = 3, color = {1, 0, 0, 1}}, {index_offset = 3, index_count = 3, color = {0, 0, 1, 1}}}
+    parts: [2]rmesh.Part = {{index_offset = 0, index_count = 3, color = {1, 0, 0, 1}}, {index_offset = 3, index_count = 3, color = {0, 0, 1, 1}}}
     pixels: [64 * 64 * 4]u8
     depth: [64 * 64]f32
     target: Target = {width = 64, height = 64, pixels = pixels[:], depth = depth[:]}
-    camera: Camera = CAMERA_DEFAULT
+    camera: rcam.Camera = rcam.CAMERA_DEFAULT
     camera.yaw, camera.pitch = 0, 0
-    lo, hi := mo.MeshBounds(vertices[:])
-    CameraFrame(&camera, lo, hi)
+    lo, hi := meshBounds(vertices[:])
+    rcam.CameraFrame(&camera, lo, hi)
     scratch: [6]Projected
     RenderParts(&target, camera, {smooth = true}, vertices[:], indices[:], parts[:], scratch[:])
     // a pixel inside each triangle: the left one is red, the right one blue
@@ -73,39 +72,24 @@ RenderPartsTest :: proc(t: ^testing.T) {
 }
 
 @(test)
-TextureDecodeTest :: proc(t: ^testing.T) {
-    png, err := base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", allocator = context.allocator)
-    testing.expect(t, err == nil)
-    defer delete(png)
-    texture, ok := TextureDecode(png, context.allocator)
-    defer TextureDestroy(&texture, context.allocator)
-    testing.expect(t, ok)
-    testing.expect_value(t, texture.width, 1)
-    testing.expect_value(t, texture.height, 1)
-    testing.expect_value(t, len(texture.pixels), 4)
-    _, not_an_image := TextureDecode({1, 2, 3, 4, 5, 6, 7, 8, 9}, context.allocator)
-    testing.expect(t, !not_an_image, "garbage is refused")
-}
-
-@(test)
 TexturedRenderTest :: proc(t: ^testing.T) {
     // a quad whose texture is red on the left half and blue on the right half
-    vertices: [4]mo.Vertex = {
+    vertices: [4]rmesh.Vertex = {
         {position = {-1, -1, 0}, normal = {0, 0, 1}, uv = {0, 1}}, {position = {1, -1, 0}, normal = {0, 0, 1}, uv = {1, 1}},
         {position = {1, 1, 0}, normal = {0, 0, 1}, uv = {1, 0}}, {position = {-1, 1, 0}, normal = {0, 0, 1}, uv = {0, 0}},
     }
     indices: [6]u32 = {0, 1, 2, 0, 2, 3}
-    parts: [1]mo.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}, image = 1}}
+    parts: [1]rmesh.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}, image = 1}}
     texels: [8 * 4]u8
     for i in 0 ..< 8 { texels[i * 4], texels[i * 4 + 2], texels[i * 4 + 3] = (255 if i < 4 else 0), (0 if i < 4 else 255), 255 }
-    textures: [1]Texture = {{width = 8, height = 1, pixels = texels[:]}}
+    textures: [1]rtex.Texture = {{width = 8, height = 1, pixels = texels[:]}}
     pixels: [64 * 64 * 4]u8
     depth: [64 * 64]f32
     target: Target = {width = 64, height = 64, pixels = pixels[:], depth = depth[:]}
-    camera: Camera = CAMERA_DEFAULT
+    camera: rcam.Camera = rcam.CAMERA_DEFAULT
     camera.yaw, camera.pitch = 0, 0
-    lo, hi := mo.MeshBounds(vertices[:])
-    CameraFrame(&camera, lo, hi)
+    lo, hi := meshBounds(vertices[:])
+    rcam.CameraFrame(&camera, lo, hi)
     scratch: [4]Projected
     RenderParts(&target, camera, {}, vertices[:], indices[:], parts[:], scratch[:], textures[:])
     left: int = (32 * 64 + 24) * 4
@@ -115,62 +99,9 @@ TexturedRenderTest :: proc(t: ^testing.T) {
 }
 
 @(test)
-TextureSampleTest :: proc(t: ^testing.T) {
-    // 2 x 1: black then white; between the two centres the value is mixed, outside it wraps
-    pixels: [8]u8 = {0, 0, 0, 255, 255, 255, 255, 255}
-    texture: Texture = {width = 2, height = 1, pixels = pixels[:]}
-    testing.expect_value(t, textureSample(texture, {0.25, 0.5}), [3]f32{0, 0, 0})
-    testing.expect_value(t, textureSample(texture, {0.75, 0.5}), [3]f32{255, 255, 255})
-    middle := textureSample(texture, {0.5, 0.5})
-    testing.expect(t, abs(middle.r - 127.5) < 0.01)
-    wrapped := textureSample(texture, {1.25, 0.5})
-    testing.expect_value(t, wrapped, [3]f32{0, 0, 0})
-    negative := textureSample(texture, {-0.25, 0.5})
-    testing.expect_value(t, negative, [3]f32{255, 255, 255})
-}
-@(test)
-TextureLevelsTest :: proc(t: ^testing.T) {
-    // 4 x 4 with every other texel white: the smaller levels are the grey average
-    pixels: [4 * 4 * 4]u8
-    for i in 0 ..< 16 {
-        v: u8 = 255 if (i % 4 + i / 4) % 2 == 0 else 0
-        pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = v, v, v, 255
-    }
-    texture: Texture = {width = 4, height = 4, pixels = pixels[:]}
-    TextureBuildLevels(&texture, context.allocator)
-    defer { delete(texture.levels); delete(texture.level_data) }
-    testing.expect_value(t, len(texture.levels), 2)
-    testing.expect_value(t, texture.levels[0].width, 2)
-    testing.expect_value(t, texture.levels[1].width, 1)
-    testing.expect_value(t, texture.levels[1].pixels[0], 128)
-    // level 0 keeps the checker, level 1 and above are grey
-    sharp := textureSampleLod(texture, {0.125, 0.125}, 0)
-    testing.expect_value(t, sharp.r, 255)
-    grey := textureSampleLod(texture, {0.125, 0.125}, 1)
-    testing.expect(t, abs(grey.r - 128) < 1)
-    // between two levels it blends, beyond the last it stays on it
-    half := textureSampleLod(texture, {0.125, 0.125}, 0.5)
-    testing.expect(t, half.r > 128 && half.r < 255)
-    testing.expect(t, abs(textureSampleLod(texture, {0.3, 0.7}, 9).r - 128) < 1)
-    // a texture made by hand without levels ignores the level of detail
-    plain: Texture = {width = 4, height = 4, pixels = pixels[:]}
-    testing.expect_value(t, textureSampleLod(plain, {0.125, 0.125}, 3).r, 255)
-}
-
-@(test)
-TriangleLodTest :: proc(t: ^testing.T) {
-    texture: Texture = {width = 256, height = 256}
-    // the whole texture on 256 x 256 pixels is level 0, on 64 x 64 pixels it is two levels smaller
-    full := triangleLod(texture, {0, 0}, {1, 0}, {0, 1}, 256 * 256)
-    testing.expect(t, abs(full) < 0.01)
-    small := triangleLod(texture, {0, 0}, {1, 0}, {0, 1}, 64 * 64)
-    testing.expect(t, abs(small - 2) < 0.01)
-    testing.expect_value(t, triangleLod(texture, {0, 0}, {0, 0}, {0, 0}, 100), 0)
-}
-@(test)
 NormalMapTest :: proc(t: ^testing.T) {
     // a flat quad facing the camera; its normal map tilts the normal toward the light (the light comes from the left) on the left half and away on the right half
-    vertices: [4]mo.Vertex = {
+    vertices: [4]rmesh.Vertex = {
         {position = {-1, -1, 0}, normal = {0, 0, 1}, uv = {0, 1}}, {position = {1, -1, 0}, normal = {0, 0, 1}, uv = {1, 1}},
         {position = {1, 1, 0}, normal = {0, 0, 1}, uv = {1, 0}}, {position = {-1, 1, 0}, normal = {0, 0, 1}, uv = {0, 0}},
     }
@@ -180,16 +111,16 @@ NormalMapTest :: proc(t: ^testing.T) {
         // x = -0.7 on the left (r = 38), +0.7 on the right (r = 217), y = 0, z = 0.71 (b = 218)
         texels[i * 4], texels[i * 4 + 1], texels[i * 4 + 2], texels[i * 4 + 3] = (38 if i < 4 else 217), 128, 218, 255
     }
-    textures: [1]Texture = {{width = 8, height = 1, pixels = texels[:]}}
-    parts: [1]mo.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}}}
+    textures: [1]rtex.Texture = {{width = 8, height = 1, pixels = texels[:]}}
+    parts: [1]rmesh.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}}}
     parts[0].maps[.Normal] = 1
     pixels: [64 * 64 * 4]u8
     depth: [64 * 64]f32
     target: Target = {width = 64, height = 64, pixels = pixels[:], depth = depth[:]}
-    camera: Camera = CAMERA_DEFAULT
+    camera: rcam.Camera = rcam.CAMERA_DEFAULT
     camera.yaw, camera.pitch = 0, 0
-    lo, hi := mo.MeshBounds(vertices[:])
-    CameraFrame(&camera, lo, hi)
+    lo, hi := meshBounds(vertices[:])
+    rcam.CameraFrame(&camera, lo, hi)
     scratch: [4]Projected
     left: int = (32 * 64 + 24) * 4
     right: int = (32 * 64 + 40) * 4
