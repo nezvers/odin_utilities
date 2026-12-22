@@ -14,6 +14,7 @@ foreign file_browser_js {
     file_browser_pick_poll :: proc() -> i32 ---                     // 0 pending, 1 ready, 2 cancelled, 3 failed
     file_browser_pick_name :: proc(buffer: []u8) -> int ---         // bytes written
     file_browser_pick_take :: proc(buffer: []u8) -> int ---         // bytes written, -1 when the file does not fit
+    file_browser_pick_discard :: proc() ---
     file_browser_download :: proc(name: string, data: []u8) ---
 }
 
@@ -28,6 +29,7 @@ IoWeb :: proc() -> Io {
         pick_poll = webPickPoll,
         pick_name = webPickName,
         pick_take = webPickTake,
+        pick_discard = webPickDiscard,
         download = webDownload,
     }
 }
@@ -82,6 +84,11 @@ webPickTake :: proc(user: rawptr, buffer: []u8) -> (count: int, err: Error) {
     taken: int = file_browser_pick_take(buffer)
     if taken < 0 { return 0, .TOO_BIG }
     return taken, .NONE
+}
+
+@(private)
+webPickDiscard :: proc(user: rawptr) {
+    file_browser_pick_discard()
 }
 
 @(private)

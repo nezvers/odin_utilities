@@ -447,6 +447,7 @@ poll :: proc(browser: ^FileBrowser) {
         name: string = browser.io.pick_name(browser.io.user, name_buffer[:])
         count, err := browser.io.pick_take(browser.io.user, browser.destination)
         if err != .NONE {
+            if browser.io.pick_discard != nil { browser.io.pick_discard(browser.io.user) }
             fail(browser, err, name)
             browser.state = .FAILED
             return
