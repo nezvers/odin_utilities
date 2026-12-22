@@ -96,8 +96,10 @@ get_window_size :: proc()->[2]f32 {
 }
 
 get_local_mouse_position :: proc()->[2]f32 {
+	// the game texture may sit anywhere in the window (an editor panel): move to its corner, then back to game pixels
 	mouse_pos: = karl2d.get_mouse_position()
-	return {mouse_pos.x - view_rect.x, mouse_pos.y - view_rect.y}
+	ratio: [2]f32 = {view_rect.w / max(projected_rect.w, 1), view_rect.h / max(projected_rect.h, 1)}
+	return {(mouse_pos.x - projected_rect.x) * ratio.x, (mouse_pos.y - projected_rect.y) * ratio.y}
 }
 
 update_scale :: proc() {
