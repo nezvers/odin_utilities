@@ -77,6 +77,12 @@ freenet/tool/speed
 game_math
 game_math/demo_common
 game_math/demo_karl2d
+gltf_models
+gltf_models/demo_common
+gltf_models/demo_karl2d
+gltf_models/glTF2
+gltf_models/glue_karl2d
+gltf_models/glue_raylib
 godot_extension
 godot_extension/engine
 godot_extension/godot_ntsc/godot_test
@@ -101,6 +107,9 @@ localization
 localization/demo_common
 localization/demo_karl2d
 meshoptimizer
+meshoptimizer/demo_common
+meshoptimizer/demo_karl2d
+meshoptimizer/mesh_io
 microui_glue
 microui_glue/demo_common
 microui_glue/demo_karl2d
