@@ -132,6 +132,8 @@ property_tween/demo_common
 property_tween/demo_karl2d
 rendering/camera
 rendering/mesh
+rendering/projected
+rendering/projected/kit
 rendering/software
 rendering/texture
 reports
