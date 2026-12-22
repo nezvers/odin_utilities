@@ -4,7 +4,7 @@ import karl2d "../karl2d"
 Rect :: karl2d.Rect
 Vec2 :: karl2d.Vec2
 
-import viewport "../viewport_rect"
+import viewport "../game_math"
 
 window_width:int = 1280
 window_height:int = 720
