@@ -12,13 +12,13 @@ cards_size: [2]int
 cards_scratch: [demo_common.CARDS_MAX]k2.R3d_Instance
 
 cardsInstall :: proc() {
-    demo_common.cards_drawer = {name = "Karl2D 3D layer", init = cardsInit, unload = cardsUnload, pixels = cardsPixels}
+    demo_common.cards_drawer = {name = "Karl2D 3D layer, 3 views blended and lit", init = cardsInit, unload = cardsUnload, pixels = cardsPixels}
 }
 
 cardsInit :: proc(params: im.BakeParams, color_atlas, surface_atlas: []u8) -> bool {
     // a capture run has started the 3D layer already (demo_kit/glue_karl2d)
     when !kit.DEMO_CAPTURE { ensure(k2.r3d_init()) }
-    return ik.CardsInit(&cards, params, color_atlas)
+    return ik.CardsInit(&cards, params, color_atlas, surface_atlas)
 }
 
 cardsUnload :: proc() {
@@ -38,6 +38,9 @@ cardsPixels :: proc(view: demo_common.CardsView, quads: []im.CardQuad, starts: [
     camera: k2.R3d_Camera = {position = view.eye, target = view.target, up = {0, 1, 0}, fov_y_degrees = view.fov_degrees, near = view.near, far = view.far}
     environment: k2.R3d_Environment = k2.r3d_environment_default()
     environment.fog_density = 0
+    environment.sun_direction = {0.3995, 0.7990, 0.4494}
+    environment.sun_color = {1, 1, 1}
+    environment.ambient_sky, environment.ambient_ground = {}, {}
     k2.r3d_begin_scene(camera, environment)
     ik.CardsDraw(cards, quads, starts, cards_scratch[:])
     k2.r3d_end_scene()
