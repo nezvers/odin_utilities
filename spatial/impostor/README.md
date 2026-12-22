@@ -9,6 +9,7 @@ odin test . -strict-style -vet            # tests
 odin run demo_raylib                      # demo on raylib
 odin run demo_karl2d                      # the same demo on Karl2D (needs the Karl2D fork next to the libraries)
 odin test demo_common -strict-style -vet  # demo script, headless
+odin run tool/bench -o:speed              # what the CPU side of a forest costs (add -- --quick for a short run)
 ```
 
 A far tree drawn as one picture (a card) instead of thousands of triangles. The picture is chosen from a grid of views baked ahead of time: the views fill a square atlas by a hemi octahedral fold of the upper hemisphere, the three nearest views are blended, and the card faces the camera. No engine, no allocation: the bake runs on your triangles and your buffers, and the draw side is pure functions that a shader or a software renderer can copy. Imports `../geometry3d` for the triangle type only.
@@ -43,6 +44,17 @@ mesh_visible, card_visible := im.HandOverFade(distance, switch_at, card.reach)  
 - `OctEncode` / `OctDecode` for normals: the sign of zero counts as plus (a sign that gives 0 for 0 puts the back pole on the front pole's cell).
 
 - **Near meshes.** `MeshInstance` plus `Trees` (`TreesInit`, `TreesDraw`) in both glues draw the plants nearer than the hand over as their real mesh in one instanced draw, fading out by the mesh side of the dither while the card fades in. The forest demo picks cells with `foliage.Select`, plants with `foliage.CacheGet`, and splits each plant by its own switch distance.
+
+- **What the CPU side costs** (`tool/bench`, one thread of a desktop CPU, a flat forest of about 4 plants a 16 m cell, a 60 degree view, microseconds a frame, median of 15; the GPU is not measured):
+
+  | range | cells in view | plants | `Select` | plants cold (`Scatter`) | plants warm (`CacheGet`) | whole frame |
+  |---|---|---|---|---|---|---|
+  | 300 m | 330 | 349 | 11 | 391 | 6 | 40 |
+  | 600 m | 1 220 | 1 260 | 46 | 1 514 | 47 | 202 |
+  | 1 200 m | 4 622 | 4 709 | 190 | 5 765 | 1 459 | 2 209 |
+  | 2 400 m | 17 994 | 18 297 | 825 | 22 431 | 14 948 | 18 098 |
+
+  The whole frame is select, the plants of the cells, the split into meshes and cards, and `CardsBucket`. The cache of these runs had 16 384 slots: the 2 400 m row thrashes it (warm is not much below cold), so give a cache about twice the cells in view. `CardsBucket` costs about 78 ns a plant (1 000 plants 74 us, 10 000 766 us, 40 000 3.1 ms, 100 000 7.9 ms), a little over twice one `Place` a plant (34 us, 356 us, 1.4 ms, 3.7 ms), the least any renderer does; the hand over fields add nothing measurable. So the grouping is not the limit: a 600 m forest of 1 260 plants is 0.2 ms of CPU before the GPU draws 25 instanced card draws and the near meshes, instead of 1 260 draws or a mesh each.
 
 Known limits: flat color and flat normal per triangle (no textures, no alpha cut out leaves, no smooth shading); no ambient occlusion or roughness in the bake; no parallax from the stored depth; no wind (a baked view is still); the view straight above reads upright only for the plant's +x axis (null3D rotates its uv by the eye heading); no merged middle band of cell meshes.
 
