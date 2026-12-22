@@ -1,7 +1,7 @@
 package demo_karl2d
 
 import k2 "../../../karl2d"
-import kit "../../../demo_kit"
+import kit_karl2d "../../../demo_kit/glue_karl2d"
 import demo_common "../demo_common"
 import im ".."
 import ik "../glue_karl2d"
@@ -16,8 +16,8 @@ cardsInstall :: proc() {
 }
 
 cardsInit :: proc(params: im.BakeParams, color_atlas, surface_atlas: []u8) -> bool {
-    // a capture run has started the 3D layer already (demo_kit/glue_karl2d)
-    when !kit.DEMO_CAPTURE { ensure(k2.r3d_init()) }
+    // started once per process, whichever demo needs it first (demo_kit/glue_karl2d)
+    ensure(kit_karl2d.R3dStart())
     return ik.CardsInit(&cards, params, color_atlas, surface_atlas)
 }
 
