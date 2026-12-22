@@ -37,6 +37,14 @@ slots: [4096]fl.CacheSlot
 cache_instances: [4096 * 300]fl.Instance
 cache: fl.Cache
 cells: [2048]fl.CellRef
+tree_layer: fl.Layer
+tree_slots: [1024]fl.CacheSlot
+tree_instances: [1024 * 12]fl.Instance
+tree_cache: fl.Cache
+tree_cells: [1024]fl.CellRef
+tree_points: [2048][2]f32
+tree_count: int
+tree_errors: int                    // pairs of trees closer than the minimum distance
 
 eye: [2]f32
 heading: f32
@@ -68,6 +76,9 @@ init :: proc(ctx: ^kit.Context) {
     fl.LayerLods(&layer, {60, 130, 240})
     fl.MaskInit(&mask, mask_values[:], MASK_SIDE, MASK_SIDE, WORLD / f32(MASK_SIDE - 1))
     fl.CacheInit(&cache, slots[:], cache_instances[:], layer.per_cell)
+    tree_layer = {seed = 5, cell = 16, per_cell = 12, min_distance = 7, scale_min = 1.5, scale_max = 2.5, slope_max = 0.35, height_min = 3, height_max = 40, align = 0.2, variants = 2, height_pad = 8, fade = 30}
+    fl.LayerLods(&tree_layer, {100, 180})
+    fl.CacheInit(&tree_cache, tree_slots[:], tree_instances[:], tree_layer.per_cell)
     eye = {120, 256}
     heading = 0
     budget = 24000
@@ -135,6 +146,24 @@ draw :: proc(ctx: ^kit.Context) {
             kit.DrawRect(ctx, {MAP_OFFSET.x + plant.position.x * SCALE, MAP_OFFSET.y + plant.position.z * SCALE, 1 + plant.scale * 0.6, 1 + plant.scale * 0.6}, {tint[0], tint[1], tint[2], u8(255 * fade)})
         }
     }
+    // trees: a second layer with a minimum distance; drawn as dark discs
+    tree_count = 0
+    tree_errors = 0
+    tree_selected := fl.Select(&tree_layer, groundTable(), view, 0, tree_cells[:])
+    for cell in tree_cells[:tree_selected] {
+        list := fl.CacheGet(&tree_cache, &tree_layer, groundTable(), &mask, cell.cx, cell.cz, int(cell.lod))
+        for plant in list {
+            if tree_count < len(tree_points) {
+                for other in tree_points[:tree_count] {
+                    if (other.x - plant.position.x) * (other.x - plant.position.x) + (other.y - plant.position.z) * (other.y - plant.position.z) < tree_layer.min_distance * tree_layer.min_distance - 1e-3 { tree_errors += 1 }
+                }
+                tree_points[tree_count] = {plant.position.x, plant.position.z}
+                tree_count += 1
+            }
+            radius: f32 = plant.scale * 2 * fl.LayerFade(&tree_layer, cell.distance)
+            kit.DrawCircle(ctx, MAP_OFFSET + {plant.position.x, plant.position.z} * SCALE, radius, {20, 70, 30, 255})
+        }
+    }
     // the camera and its cone
     tip: kit.Vec2 = MAP_OFFSET + eye * SCALE
     left: [2]f32 = {math.cos(heading - fov * 0.5), math.sin(heading - fov * 0.5)}
@@ -148,7 +177,8 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, fmt.tprintf("plants drawn   %d", drawn), {x, 110}, 20, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("budget         %d (counted %d)", budget, estimated), {x, 140}, 20, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("cache hits     %d  misses %d", cache.hits, cache.misses), {x, 170}, 20, kit.WHITE)
-    kit.DrawText(ctx, "level 0 near, 1, 2 far: fewer, larger plants", {x, 220}, 18, kit.LIGHT_GRAY)
+    kit.DrawText(ctx, fmt.tprintf("trees         %d (at least 7 m apart)", tree_count), {x, 200}, 20, kit.WHITE)
+    kit.DrawText(ctx, "level 0 near, 1, 2 far: fewer, larger plants", {x, 240}, 18, kit.LIGHT_GRAY)
 }
 
 cell_estimate :: proc(cell: fl.CellRef) -> int { return cell.estimate }
@@ -162,6 +192,7 @@ checkPlant :: proc(plant: fl.Instance) {
 }
 
 rules: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return tree_errors == 0 }, "no two trees are closer than the minimum distance, also across cells"),
     kit.Always(proc(ctx: ^kit.Context) -> bool { return draw_errors == 0 }, "every plant stands on the ground, on a gentle slope, above the pond"),
     kit.Always(proc(ctx: ^kit.Context) -> bool { return selected == 0 || estimated <= budget + layer.per_cell }, "the cells taken stay within the budget (the last cell may go over)"),
 }
@@ -170,6 +201,7 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return selected > 10 && drawn > 1000 }, "the cone has cells and plants"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return cache.misses > 0 && cache.hits > 0 }, "a cell that stays in view comes from the cache"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return tree_count > 20 }, "there are trees in view"),
     kit.Capture("meadow_start"),
     kit.Wait(1),
     // erase with the left button around a point in front of the camera: the plants there are gone, the rest is the same

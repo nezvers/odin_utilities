@@ -197,3 +197,58 @@ test_fade_and_levels :: proc(t: ^testing.T) {
     testing.expect_value(t, LayerLod(&layer, 30), 1)
     testing.expect_value(t, LayerLod(&layer, 500), 3)
 }
+
+@(test)
+test_min_distance_holds_across_cells_and_keeps_the_subset_rule :: proc(t: ^testing.T) {
+    layer: Layer = testLayer()
+    layer.per_cell = 40
+    layer.min_distance = 3
+    flat: Flat = {slope_from = 1e9}
+    ground: Ground = {user = &flat, height = flatHeight, normal = flatNormal}
+    all: [dynamic]Instance
+    defer delete(all)
+    cell: [40]Instance
+    for cz in 6 ..= 8 {
+        for cx in 6 ..= 8 {
+            n: int = Scatter(&layer, ground, nil, cx, cz, 0, cell[:])
+            for i in 0 ..< n { append(&all, cell[i]) }
+        }
+    }
+    testing.expect(t, len(all) > 15)
+    for a, i in all {
+        for b, j in all {
+            if i >= j { continue }
+            dx: f32 = a.position.x - b.position.x
+            dz: f32 = a.position.z - b.position.z
+            testing.expect(t, dx * dx + dz * dz >= 9)
+        }
+    }
+    // fewer plants than without the rule, and the far level keeps a subset of the near level
+    layer.min_distance = 0
+    free: int = Scatter(&layer, ground, nil, 7, 7, 0, cell[:])
+    layer.min_distance = 3
+    ruled: int = Scatter(&layer, ground, nil, 7, 7, 0, cell[:])
+    testing.expect(t, ruled < free)
+    far: [40]Instance
+    nfar: int = Scatter(&layer, ground, nil, 7, 7, 1, far[:])
+    for i in 0 ..< nfar {
+        found: bool = false
+        for j in 0 ..< ruled { if cell[j].position == far[i].position { found = true } }
+        testing.expect(t, found)
+    }
+    // painting a hole next to the cell leaves the plants of the cell as they were
+    store: [41 * 41]u8
+    mask: Mask
+    MaskInit(&mask, store[:], 41, 41, 5, {0, 0})
+    before: [40]Instance
+    nbefore: int = Scatter(&layer, ground, &mask, 7, 7, 0, before[:])
+    MaskPaint(&mask, {60, 80}, 8, 0, 1)                               // beside cell (7, 7) = x 70..80, z 70..80, and inside the 3 m reach of its edge
+    after: [40]Instance
+    nafter: int = Scatter(&layer, ground, &mask, 7, 7, 0, after[:])
+    testing.expect(t, nafter <= nbefore)
+    for i in 0 ..< nafter {
+        found: bool = false
+        for j in 0 ..< nbefore { if before[j].position == after[i].position { found = true } }
+        testing.expect(t, found)
+    }
+}

@@ -45,6 +45,7 @@ Layer :: struct {
     height_max: f32,
     align:      f32,         // 0: straight up, 1: along the ground normal
     variants:   int,         // number of meshes to choose from (at least 1)
+    min_distance: f32,       // no two plants of the layer closer than this (metres, at most `cell`); 0: no rule. For trees: keep `per_cell` small, the test costs per_cell^2 a cell
     height_pad: f32,         // how tall the plants grow, so a cell's box is tall enough for the frustum test
     fade:       f32,         // metres before the last range where the plants fade out (see `LayerFade`)
     lod_count:  int,
@@ -187,6 +188,7 @@ Scatter :: proc(layer: ^Layer, ground: Ground, mask: ^Mask, cx, cz: int, lod: in
         if !ok || height < layer.height_min || height > layer.height_max { continue }
         normal: vec3 = ground.normal(ground.user, x, z)
         if normal.y < cos_slope { continue }
+        if layer.min_distance > 0 && crowded(layer, cx, cz, i, x, z) { continue }
         up: vec3 = normalize(vec3{0, 1, 0} + (normal - vec3{0, 1, 0}) * layer.align)
         variant: u8 = 0
         if layer.variants > 1 { variant = u8(min(int(unit(layer.seed, cx, cz, i, 6) * f32(layer.variants)), layer.variants - 1)) }
@@ -201,6 +203,36 @@ Scatter :: proc(layer: ^Layer, ground: Ground, mask: ^Mask, cx, cz: int, lod: in
         count += 1
     }
     return count
+}
+
+// Matern type II thinning: a candidate gives way when another candidate (of its cell or of the 8 around it) within `min_distance` has a lower priority number. Every candidate counts, whether
+// the mask, the ground or the level would keep it or not, so the answer for a plant never depends on a brush stroke, the ground under its neighbour or the level: painting still changes only
+// the cells it touches and the far level's plants are still a subset of the near level's. Neighbouring cells need no data from each other beyond the hash.
+@(private)
+crowded :: proc(layer: ^Layer, cx, cz, i: int, x, z: f32) -> bool {
+    assert(layer.min_distance <= layer.cell, "foliage: min_distance is at most the cell size")
+    limit: f32 = layer.min_distance * layer.min_distance
+    mine: u64 = mix(layer.seed, cx, cz, i, 8)
+    for dz in -1 ..= 1 {
+        for dx in -1 ..= 1 {
+            ox: int = cx + dx
+            oz: int = cz + dz
+            // the whole neighbour cell is too far to hold a close plant: skip its candidates
+            near_x: f32 = max(f32(ox) * layer.cell - x, 0, x - f32(ox + 1) * layer.cell)
+            near_z: f32 = max(f32(oz) * layer.cell - z, 0, z - f32(oz + 1) * layer.cell)
+            if near_x * near_x + near_z * near_z >= limit { continue }
+            for j in 0 ..< layer.per_cell {
+                if dx == 0 && dz == 0 && j == i { continue }
+                px: f32 = (f32(ox) + unit(layer.seed, ox, oz, j, 0)) * layer.cell
+                pz: f32 = (f32(oz) + unit(layer.seed, ox, oz, j, 1)) * layer.cell
+                if (px - x) * (px - x) + (pz - z) * (pz - z) >= limit { continue }
+                // the lower number wins; equal numbers (never in practice) go to the lower cell and index
+                other: u64 = mix(layer.seed, ox, oz, j, 8)
+                if other < mine || (other == mine && (oz < cz || (oz == cz && (ox < cx || (ox == cx && j < i))))) { return true }
+            }
+        }
+    }
+    return false
 }
 
 @(private)
