@@ -240,6 +240,16 @@ DitherKeep :: proc(visibility: f32, x, y: int, phase: u32 = 0) -> bool {
 
 // ---- cards for an instanced draw
 
+// A near plant drawn as its real mesh: the 3x4 transform as 12 floats row by row (`foliage.InstanceTransform`), the height of the card's centre above its origin (the card measures its
+// distance from there, so mesh and card agree) and the plant's hand over distance and dither phase (`CardQuad.limit`, `.phase`). A glue's mesh shader fades the mesh out by the mesh
+// side of `HandOverFade` while the card, drawn from the same distance rule, fades in.
+MeshInstance :: struct {
+    rows:   [12]f32,
+    centre: f32,
+    limit:  f32,
+    phase:  f32,
+}
+
 // A far plant: where it stands, its size factor and its turn (see `Turned`, `TurnOfFoliageYaw`)
 CardInstance :: struct {
     position: vec3,

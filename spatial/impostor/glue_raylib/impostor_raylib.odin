@@ -5,12 +5,14 @@ package impostor_raylib
 // - with the surface atlas too: ONE instanced draw for all cards. The shader finds the three views of a card itself (the viewer in the plant's frame, the fold, the barycentric weights:
 //   the same math as `BlendAt`, in the vertex stage; the turn of the plant rides in the unused fourth row of the instance matrix), blends their colors in linear light, takes the
 //   coverage of one view by interleaved gradient noise (`AlphaPick`), and lights the blended normal of the surface atlas (turned by the plant's turn) with one sun and an ambient.
-// A quad with a hand over distance (`CardsBucket`'s `hand_over`) fades in by a dither as the mesh of its plant fades out. Call `CardsDraw` inside `BeginMode3D`. Limits: the fade is
+// `Trees` draws the near plants as their real mesh (one instanced draw, vertex colors, the same sun and ambient as the cards) with the mesh side of the dither, so a card takes over without a
+// jump. A quad with a hand over distance (`CardsBucket`'s `hand_over`) fades in by a dither as the mesh of its plant fades out. Call `CardsDraw` inside `BeginMode3D`. Limits: the fade is
 // in the blend mode only, one sun, no shadows.
 
 import "core:math"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
+import geo "../../geometry3d"
 import im ".."
 
 MAX_VIEWS :: 64
@@ -294,4 +296,139 @@ CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []
         for quad, i in run { scratch[i] = matrixOf(quad) }
         rl.DrawMeshInstanced(cards.meshes[frame], cards.material, raw_data(scratch), i32(len(run)))
     }
+}
+
+TREE_VERTEX :: `#version 330
+in vec3 vertexPosition;
+in vec3 vertexNormal;
+in vec4 vertexColor;
+in mat4 instanceTransform;
+uniform mat4 mvp;
+uniform vec3 eye;
+out vec3 normal;
+out vec3 color;
+flat out float visibility;
+flat out int phase;
+
+void main() {
+    vec3 right = instanceTransform[0].xyz;
+    vec3 up = instanceTransform[1].xyz;
+    vec3 back = instanceTransform[2].xyz;
+    vec3 origin = instanceTransform[3].xyz;
+    float limit = instanceTransform[1].w;
+    phase = int(instanceTransform[2].w);
+    vec3 world = right * vertexPosition.x + up * vertexPosition.y + back * vertexPosition.z + origin;
+    normal = normalize(right * vertexNormal.x + up * vertexNormal.y + back * vertexNormal.z);
+    color = vertexColor.rgb;
+    // the mesh is whole to limit / 1.08 and gone at limit; the distance is the card's, from its centre
+    visibility = 1.0;
+    if (limit > 0.0) {
+        float dist = length(eye - (origin + vec3(0.0, instanceTransform[0].w, 0.0)));
+        visibility = clamp((limit - dist) / (limit - limit / 1.08), 0.0, 1.0);
+    }
+    gl_Position = mvp * vec4(world, 1.0);
+}
+`
+
+TREE_FRAGMENT :: `#version 330
+in vec3 normal;
+in vec3 color;
+flat in float visibility;
+flat in int phase;
+uniform vec3 lightDirection;
+uniform float ambient;
+out vec4 finalColor;
+
+const int BAYER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+
+void main() {
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    int bayer = BAYER[((pixel.x + phase) & 3) + (((pixel.y + (phase >> 2)) & 3) * 4)];
+    if (visibility <= (float(bayer) + 0.5) / 16.0) { discard; }
+    float shade = ambient + (1.0 - ambient) * max(dot(normalize(normal), lightDirection), 0.0);
+    finalColor = vec4(pow(pow(color, vec3(2.2)) * shade, vec3(1.0 / 2.2)), 1.0);
+}
+`
+
+Trees :: struct {
+    mesh:     rl.Mesh,
+    material: rl.Material,
+    shader:   rl.Shader,
+    eye_loc, light_loc, ambient_loc: i32,
+}
+
+// Uploads the triangles (one flat color each) as one mesh with flat normals. Call after the window is open.
+TreesInit :: proc(trees: ^Trees, triangles: []geo.Triangle, colors: [][3]u8) -> bool {
+    count: int = len(triangles)
+    if count == 0 || len(colors) < count { return false }
+    trees^ = {}
+    mesh: rl.Mesh = {vertexCount = i32(count * 3), triangleCount = i32(count)}
+    mesh.vertices = cast([^]f32)rl.MemAlloc(u32(count * 3 * 3 * size_of(f32)))
+    mesh.normals = cast([^]f32)rl.MemAlloc(u32(count * 3 * 3 * size_of(f32)))
+    mesh.colors = cast([^]u8)rl.MemAlloc(u32(count * 3 * 4))
+    for t, i in triangles {
+        corners: [3][3]f32 = {t.a, t.b, t.c}
+        n: [3]f32 = {
+            (t.b.y - t.a.y) * (t.c.z - t.a.z) - (t.b.z - t.a.z) * (t.c.y - t.a.y),
+            (t.b.z - t.a.z) * (t.c.x - t.a.x) - (t.b.x - t.a.x) * (t.c.z - t.a.z),
+            (t.b.x - t.a.x) * (t.c.y - t.a.y) - (t.b.y - t.a.y) * (t.c.x - t.a.x),
+        }
+        length: f32 = math.sqrt(n.x * n.x + n.y * n.y + n.z * n.z)
+        if length > 0 { n = n / length }
+        for k in 0 ..< 3 {
+            v: int = i * 3 + k
+            for a in 0 ..< 3 {
+                mesh.vertices[v * 3 + a] = corners[k][a]
+                mesh.normals[v * 3 + a] = n[a]
+            }
+            mesh.colors[v * 4 + 0], mesh.colors[v * 4 + 1], mesh.colors[v * 4 + 2], mesh.colors[v * 4 + 3] = colors[i].r, colors[i].g, colors[i].b, 255
+        }
+    }
+    rl.UploadMesh(&mesh, false)
+    trees.mesh = mesh
+    trees.shader = rl.LoadShaderFromMemory(TREE_VERTEX, TREE_FRAGMENT)
+    trees.shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(trees.shader, "mvp")
+    trees.shader.locs[rl.ShaderLocationIndex.MATRIX_MODEL] = rl.GetShaderLocationAttrib(trees.shader, "instanceTransform")
+    trees.eye_loc = rl.GetShaderLocation(trees.shader, "eye")
+    trees.light_loc = rl.GetShaderLocation(trees.shader, "lightDirection")
+    trees.ambient_loc = rl.GetShaderLocation(trees.shader, "ambient")
+    trees.material = rl.LoadMaterialDefault()
+    trees.material.shader = trees.shader
+    return true
+}
+
+TreesUnload :: proc(trees: ^Trees) {
+    if trees.shader.id == 0 { return }
+    rl.UnloadMesh(trees.mesh)
+    rl.MemFree(trees.material.maps)
+    rl.UnloadShader(trees.shader)
+    trees^ = {}
+}
+
+@(private)
+treeMatrix :: proc(instance: im.MeshInstance) -> rl.Matrix {
+    r: [12]f32 = instance.rows
+    // rows of the matrix in memory (see `matrixOf`); the last row is free: the card's centre height, the hand over distance, the dither phase
+    m: [16]f32 = {
+        r[0], r[1], r[2], r[3],
+        r[4], r[5], r[6], r[7],
+        r[8], r[9], r[10], r[11],
+        instance.centre, instance.limit, instance.phase, 1,
+    }
+    return transmute(rl.Matrix)m
+}
+
+// Draws the meshes of `instances` in one instanced draw; `scratch` is as long as `instances`. Inside `BeginMode3D`.
+TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []rl.Matrix, eye: [3]f32, light: [3]f32 = {0.4, 0.8, 0.45}, ambient: f32 = 0.45) {
+    if len(instances) == 0 { return }
+    assert(len(scratch) >= len(instances), "scratch is shorter than the instances")
+    for instance, i in instances { scratch[i] = treeMatrix(instance) }
+    eye_value: [3]f32 = eye
+    length: f32 = math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
+    light_value: [3]f32 = light / length
+    ambient_value: f32 = ambient
+    rl.SetShaderValue(trees.shader, trees.eye_loc, &eye_value, .VEC3)
+    rl.SetShaderValue(trees.shader, trees.light_loc, &light_value, .VEC3)
+    rl.SetShaderValue(trees.shader, trees.ambient_loc, &ambient_value, .FLOAT)
+    rl.DrawMeshInstanced(trees.mesh, trees.material, raw_data(scratch), i32(len(instances)))
 }
