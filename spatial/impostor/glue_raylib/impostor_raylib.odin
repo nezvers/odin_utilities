@@ -52,6 +52,7 @@ flat out vec2 cellA;
 flat out vec2 cellB;
 flat out vec2 cellC;
 flat out vec3 weights;
+flat out vec4 top;
 flat out float turn;
 flat out float visibility;
 flat out int phase;
@@ -102,6 +103,13 @@ void main() {
     cellB = clamp(b, vec2(0.0), grid - 1.0);
     cellC = clamp(k, vec2(0.0), grid - 1.0);
     weights = w;
+    // the view from straight above has no upright: the card's uv turns about the picture's middle before that view reads it (TopTurn)
+    vec3 rn = normalize(right);
+    vec3 un = normalize(up);
+    vec3 rl = vec3(c * rn.x - s * rn.z, rn.y, s * rn.x + c * rn.z);
+    vec3 ul = vec3(c * un.x - s * un.z, un.y, s * un.x + c * un.z);
+    float aspect = length(up) / max(length(right), 1e-6);
+    top = vec4(rl.z, -ul.z * aspect, -rl.x / aspect, ul.x);
 }
 `
 
@@ -111,6 +119,7 @@ flat in vec2 cellA;
 flat in vec2 cellB;
 flat in vec2 cellC;
 flat in vec3 weights;
+flat in vec4 top;
 flat in float turn;
 flat in float visibility;
 flat in int phase;
@@ -145,7 +154,12 @@ void main() {
     vec3 n = vec3(0.0);
     float alpha = 0.0;
     for (int i = 0; i < 3; i++) {
-        vec2 st = (cells[i] + uv) / grid;
+        vec2 point = uv;
+        // the middle cell of an odd grid is the view from straight above
+        if (grid.x > 2.5 && grid.y > 2.5 && cells[i] * 2.0 == grid - 1.0) {
+            point = clamp(vec2(0.5) + mat2(top.x, top.z, top.y, top.w) * (uv - vec2(0.5)), 0.0, 1.0);
+        }
+        vec2 st = (cells[i] + point) / grid;
         vec4 c = texture(texture0, st);
         if (i == pick) { alpha = c.a; }
         if (w[i] <= 0.0) { continue; }

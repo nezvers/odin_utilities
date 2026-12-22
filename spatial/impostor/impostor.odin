@@ -174,6 +174,7 @@ Placement :: struct {
     up:      vec3,           // up the picture, unit
     center:  vec3,           // the middle of the quad in the world
     turn:    f32,            // the plant's turn: the stored normals are turned back by it for light (not by the camera)
+    top:     [4]f32,         // `TopTurn`: how the card's uv lands on the picture of the view from straight above (row major 2 x 2)
 }
 
 // `position` is where the plant stands, `scale` its size factor, `turn` its yaw (see `Turned`). The card faces the viewer around the vertical axis, so a viewer above sees it lean
@@ -192,10 +193,33 @@ Place :: proc(card: Card, grid: Grid, position: vec3, scale, turn: f32, eye: vec
     result.up = up
     result.center = center
     result.turn = turn
+    result.top = TopTurn(card, right, up, turn)
     r: vec3 = right * (card.reach * scale)
     u: vec3 = up * (card.radius * scale)
     result.corners = {center - r - u, center + r - u, center + r + u, center - r + u}
     return result
+}
+
+// The view from straight above has no upright: its picture is laid with the plant's +x up and +z to the right (`ViewAxes`), while a card is level with its up leaning away from the viewer.
+// So a card that reads that view has to turn its uv about the middle of the picture: `uv_picture = 0.5 + T * (uv - 0.5)` (v down, T row major {t00, t01, t10, t11}), then clamp to the
+// picture. T is the card's right and up (given in the world) seen in the plant's frame, from above, with the picture's width over its height between the two axes (null3D `topTurn`).
+TopTurn :: proc(card: Card, right, up: vec3, turn: f32) -> [4]f32 {
+    r: vec3 = Turned(right, -turn)
+    u: vec3 = Turned(up, -turn)
+    aspect: f32 = card.radius / max(card.reach, 1e-6)
+    return {r.z, -u.z * aspect, -r.x / aspect, u.x}
+}
+
+// `uv` of a card (0..1, v down) in the picture of the view from straight above
+TopUv :: proc(top: [4]f32, uv: [2]f32) -> [2]f32 {
+    d: [2]f32 = uv - 0.5
+    return {clamp(0.5 + top[0] * d.x + top[1] * d.y, 0, 1), clamp(0.5 + top[2] * d.x + top[3] * d.y, 0, 1)}
+}
+
+// The frame of the view from straight above: the middle of the grid, which exists when both sides are odd and more than one (-1 otherwise, then no view is upright-less)
+TopFrame :: proc(grid: Grid) -> int {
+    if grid.cols < 3 || grid.rows < 3 || grid.cols % 2 == 0 || grid.rows % 2 == 0 { return -1 }
+    return (grid.rows / 2) * grid.cols + grid.cols / 2
 }
 
 // ---- hand over from the mesh to the card

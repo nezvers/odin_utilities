@@ -120,7 +120,7 @@ draw :: proc(ctx: ^kit.Context) {
         for px in 0 ..< CARD_PIXELS {
             u: f32 = (f32(px) + 0.5) / CARD_PIXELS
             v: f32 = (f32(py) + 0.5) / CARD_PIXELS
-            t: im.Texel = im.AtlasReadBlend(params, color_atlas[:], surface_atlas[:], placement.blend, u, v, px, py)
+            t: im.Texel = im.AtlasReadBlend(params, color_atlas[:], surface_atlas[:], placement.blend, u, v, px, py, placement.top)
             if t.alpha == 0 { continue }
             card_pixels += 1
             n: [3]f32 = im.Turned(t.normal, placement.turn)
@@ -155,5 +155,15 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return distance > 60 && card_visible > 0.99 }, "far away the card is whole and the mesh is gone"),
     kit.Capture("card_end"),
+    // straight above: the view without an upright, read through the card's uv turn; the tree is turned a little so the turn shows
+    kit.Hold(.W, 60),
+    kit.MoveTo({640, 3}),
+    kit.Hold(.D, 40),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for i in 0 ..< 3 { if placement.blend.frames[i] == im.TopFrame(params.grid) && placement.blend.weights[i] > 0.5 { return true } }
+        return false
+    }, "from above the top view leads the blend"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return card_pixels > 100 }, "the card shows the tree from above"),
+    kit.Capture("card_top"),
     kit.Wait(1),
 }

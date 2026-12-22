@@ -389,14 +389,16 @@ AtlasRead :: proc(params: BakeParams, color_atlas, surface_atlas: []u8, frame: i
 }
 
 // The CPU reference of what a card shows at a point: the three views of `blend` read at (u, v) and blended, color in linear light, normals summed, depth by weight; the coverage comes
-// from one view only (`AlphaPick` at the pixel `(x, y)`). The result's normal is in the plant's frame: turn it with `Turned(n, placement.turn)` for light.
-AtlasReadBlend :: proc(params: BakeParams, color_atlas, surface_atlas: []u8, blend: Blend, u, v: f32, x, y: int) -> Texel {
+// from one view only (`AlphaPick` at the pixel `(x, y)`). The result's normal is in the plant's frame: turn it with `Turned(n, placement.turn)` for light. `top` is `placement.top`: the card's uv turned for the view from straight above.
+AtlasReadBlend :: proc(params: BakeParams, color_atlas, surface_atlas: []u8, blend: Blend, u, v: f32, x, y: int, top: [4]f32 = {1, 0, 0, 1}) -> Texel {
+    top_frame: int = TopFrame(params.grid)
+    top_uv: [2]f32 = TopUv(top, {u, v})
     result: Texel
     lin: [3]f32
     normal: vec3
     for i in 0 ..< 3 {
         if blend.weights[i] <= 0 { continue }
-        t: Texel = AtlasRead(params, color_atlas, surface_atlas, blend.frames[i], u, v)
+        t: Texel = AtlasReadFrom(params, color_atlas, surface_atlas, blend.frames[i], u, v, top_frame, top_uv)
         for k in 0 ..< 3 { lin[k] += srgbToLinear(t.color[k]) * blend.weights[i] }
         normal += t.normal * blend.weights[i]
         result.depth += t.depth * blend.weights[i]
@@ -405,6 +407,13 @@ AtlasReadBlend :: proc(params: BakeParams, color_atlas, surface_atlas: []u8, ble
     length: f32 = math.sqrt(dot(normal, normal))
     result.normal = length < 1e-9 ? vec3{0, 1, 0} : normal / length
     pick: int = AlphaPick(blend, x, y)
-    result.alpha = AtlasRead(params, color_atlas, surface_atlas, blend.frames[pick], u, v).alpha
+    result.alpha = AtlasReadFrom(params, color_atlas, surface_atlas, blend.frames[pick], u, v, top_frame, top_uv).alpha
     return result
+}
+
+// `AtlasRead`, with the view from straight above read at its own uv
+@(private)
+AtlasReadFrom :: proc(params: BakeParams, color_atlas, surface_atlas: []u8, frame: int, u, v: f32, top_frame: int, top_uv: [2]f32) -> Texel {
+    if frame == top_frame { return AtlasRead(params, color_atlas, surface_atlas, frame, top_uv.x, top_uv.y) }
+    return AtlasRead(params, color_atlas, surface_atlas, frame, u, v)
 }

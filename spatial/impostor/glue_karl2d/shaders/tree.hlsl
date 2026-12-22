@@ -1,0 +1,61 @@
+// The near mesh of an impostor card for the 3D layer of the Karl2D fork (HLSL, D3D11), a custom shader (`R3d_Shader_Source`): the same math as tree.glsl, see there. The backend compiles r3d_common_d3d11.hlsl followed by this file.
+
+struct TREE_OUT {
+	float4 clip : SV_Position;
+	float3 world : TEXCOORD0;
+	float3 normal : TEXCOORD1;
+	float2 uv : TEXCOORD2;
+	float4 color : COLOR0;
+	nointerpolation float2 fade : TEXCOORD3;
+};
+
+TREE_OUT vs_main(VS_IN v) {
+	float4 r0 = fetch_instance(v.instance, 0);
+	float4 r1 = fetch_instance(v.instance, 1);
+	float4 r2 = fetch_instance(v.instance, 2);
+	float4 params = fetch_instance(v.instance, 6);
+	float3 world = transform_point(r0, r1, r2, v.position);
+
+	TREE_OUT o;
+	o.clip = mul(view_proj, float4(world, 1));
+	o.world = world;
+	o.normal = normalize(transform_direction(r0, r1, r2, v.normal));
+	o.uv = v.uv;
+	o.color = v.color;
+
+	// the mesh is whole to limit / 1.08 and gone at limit, the distance is the card's, from its centre
+	float visibility = 1.0;
+
+	if (params.y > 0.0) {
+		float3 centre = float3(r0.w, r1.w + params.x, r2.w);
+		float dist = length(camera_position.xyz - centre);
+		visibility = saturate((params.y - dist) / (params.y - params.y / 1.08));
+	}
+
+	o.fade = float2(visibility, params.z);
+	return o;
+}
+
+float4 ps_main(TREE_OUT i) : SV_Target {
+	static const int bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+	int2 pixel = int2(i.clip.xy);
+	int phase = int(i.fade.y + 0.5);
+	int index = ((pixel.x + phase) & 3) + (((pixel.y + (phase >> 2)) & 3) * 4);
+
+	if (i.fade.x <= (float(bayer[index]) + 0.5) / 16.0) discard;
+
+	float4 base = tint;
+
+	if (flags.x > 0.5) base *= SAMPLE_MATERIAL(albedo_tex, i.uv);
+	if (flags.y > 0.5) base *= i.color;
+	if (flags.z > 0.0 && base.a < flags.z) discard;
+
+	float3 n = normalize(i.normal);
+
+	// turned to the viewer by position, not by winding
+	if (pipeline_params.x > 0.5 && dot(n, camera_position.xyz - i.world) < 0.0) n = -n;
+
+	float ambient = material_user[0].z;
+	float shade = ambient + (1.0 - ambient) * max(dot(n, sun_direction.xyz), 0.0);
+	return float4(pow(pow(base.rgb, 2.2) * shade, 1.0 / 2.2), 1.0);
+}
