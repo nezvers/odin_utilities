@@ -194,6 +194,10 @@ spatial/chunk_store/glue_files
 spatial/csg3d
 spatial/csg3d/demo_common
 spatial/csg3d/demo_karl2d
+spatial/foliage
+spatial/foliage/demo_common
+spatial/foliage/demo_karl2d
+spatial/foliage/tool/bench
 spatial/geometry3d
 spatial/geometry3d/demo_common
 spatial/geometry3d/demo_karl2d
