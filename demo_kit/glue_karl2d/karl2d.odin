@@ -15,6 +15,15 @@ import font_karl2d "../../vector_font/glue_karl2d"
 
 _ :: font           // only used with -define:DEMO_VECTOR_TEXT
 
+r3d_started: bool
+
+// Starts the 3D layer of the Karl2D fork once per process: a run that plays several demos (or a capture run, which has started it already) can call it from each one.
+R3dStart :: proc() -> bool {
+    if r3d_started { return true }
+    r3d_started = karl2d.r3d_init()
+    return r3d_started
+}
+
 MAX_TEXTURES :: 64
 MAX_SOUNDS :: 64
 MAX_FONTS :: 16
@@ -67,7 +76,7 @@ Run :: proc(title: string, demos: []kit.Demo, width: int = 1280, height: int = 7
             exit_process(false)
         }
     }
-    when kit.DEMO_CAPTURE { karl2d.r3d_init() }
+    when kit.DEMO_CAPTURE { R3dStart() }
     // on the heap: a State holds the text system of the font library, whose fonts are 34 KB each: too much for a stack
     state: ^State = new(State)
     defer free(state)

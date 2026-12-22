@@ -3,6 +3,7 @@ package demo_karl2d
 import "../../karl2d"
 import m3d "../"
 import glue "../glue_karl2d"
+import kit_karl2d "../../demo_kit/glue_karl2d"
 import kit "../../demo_kit"
 import demo_common "../demo_common"
 
@@ -13,8 +14,8 @@ material: karl2d.R3d_Material
 
 draw_model :: proc(ctx: ^kit.Context, model: ^m3d.Model, view: demo_common.OrbitView) {
     if !ready {
-        // a capture run has started the 3D layer already (demo_kit/glue_karl2d)
-        when !kit.DEMO_CAPTURE { ensure(karl2d.r3d_init()) }
+        // started once per process, whichever demo needs it first (demo_kit/glue_karl2d)
+        ensure(kit_karl2d.R3dStart())
         material = karl2d.r3d_material_default()
         material.outline_width = 1.5
         material.rim_color = {}

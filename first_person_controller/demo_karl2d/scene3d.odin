@@ -4,6 +4,7 @@ package demo_karl2d
 // of the player. The floor, the boxes and the spheres are instanced, one draw call per mesh and material.
 
 import "../../karl2d"
+import kit_karl2d "../../demo_kit/glue_karl2d"
 import kit "../../demo_kit"
 import demo_common "../demo_common"
 import fps "../"
@@ -87,8 +88,8 @@ color4 :: proc(color: kit.Color) -> [4]f32 {
 }
 
 renderer_init :: proc() {
-    // a capture run has started the 3D layer already (demo_kit/glue_karl2d)
-    when !kit.DEMO_CAPTURE { ensure(karl2d.r3d_init()) }
+    // started once per process, whichever demo needs it first (demo_kit/glue_karl2d)
+    ensure(kit_karl2d.R3dStart())
     data := karl2d.r3d_mesh_data_plane({demo_common.TILE_SIZE, demo_common.TILE_SIZE})
     renderer.plane, _ = karl2d.r3d_mesh_create_from_data(data)
     karl2d.r3d_mesh_data_destroy(&data)

@@ -1,7 +1,6 @@
 package demo_karl2d
 
-import "../../karl2d"
-import kit "../../demo_kit"
+import kit_karl2d "../../demo_kit/glue_karl2d"
 import demo_common "../demo_common"
 import rcam "../camera"
 import rmesh "../mesh"
@@ -20,8 +19,8 @@ gpuInstall :: proc() {
 
 gpuUpload :: proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool {
     if !renderer_ready {
-        // a capture run has started the 3D layer already (demo_kit/glue_karl2d)
-        when !kit.DEMO_CAPTURE { ensure(karl2d.r3d_init()) }
+        // started once per process, whichever demo needs it first (demo_kit/glue_karl2d)
+        ensure(kit_karl2d.R3dStart())
         rk.RendererInit(&renderer)
         renderer_ready = true
     }
