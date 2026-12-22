@@ -45,6 +45,19 @@ ModelDestroy :: proc(model: ^Model, allocator: runtime.Allocator) {
     model^ = {}
 }
 
+// The slot (1 + index in `images`) of an image of the model, copied into `images` the first time it is asked for; 0 when there is no image with data
+@(private)
+takeImage :: proc(model: models3d.Model, image: int, slots: []int, images: ^[dynamic]Image, allocator: runtime.Allocator) -> int {
+    if image == models3d.NONE || image >= len(model.images) || len(model.images[image].data) == 0 { return 0 }
+    if slots[image] == 0 {
+        mime: string = model.images[image].mime_type
+        if len(mime) == 0 { mime = imageMime(model.images[image].data) }
+        append(images, Image{mime_type = strings.clone(mime, allocator), data = slice.clone(model.images[image].data, allocator)})
+        slots[image] = len(images)
+    }
+    return slots[image]
+}
+
 // PNG or JPEG by the first bytes (an image that came from a file has no type in the glTF)
 imageMime :: proc(data: []u8) -> string {
     if len(data) > 2 && data[0] == 0xFF && data[1] == 0xD8 { return "image/jpeg" }
@@ -83,7 +96,7 @@ MeshLoadParts :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator,
     model: Model
     model, ok = MeshLoadModel(bytes, format, allocator, scratch)
     // the parts refer to images that are left out here: no texture
-    for &part in model.parts { part.image = 0 }
+    for &part in model.parts { part.image = 0; part.maps = {} }
     for image in model.images { delete(image.mime_type, allocator); delete(image.data, allocator) }
     delete(model.images, allocator)
     return model.vertices, model.indices, model.parts, ok
@@ -145,22 +158,21 @@ gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator, directory: string) -
             for index, i in primitive.indices { out_indices[index_at + i] = index + u32(vertex_at) }
             color: [4]f32 = {1, 1, 1, 1}
             slot: int
+            maps: [mo.PartMap]int
             if primitive.material != models3d.NONE {
                 material: models3d.Material = model.materials[primitive.material]
                 color = material.base_color
-                if image := material.base_color_image; image != models3d.NONE && image < len(model.images) && len(model.images[image].data) > 0 {
-                    if slots[image] == 0 {
-                        mime: string = model.images[image].mime_type
-                        if len(mime) == 0 { mime = imageMime(model.images[image].data) }
-                        append(&images, Image{mime_type = strings.clone(mime, allocator), data = slice.clone(model.images[image].data, allocator)})
-                        slots[image] = len(images)
-                    }
-                    slot = slots[image]
-                }
+                slot = takeImage(model, material.base_color_image, slots, &images, allocator)
+                maps[.Normal] = takeImage(model, material.normal_image, slots, &images, allocator)
+                maps[.MetallicRoughness] = takeImage(model, material.metallic_roughness_image, slots, &images, allocator)
+                maps[.Emissive] = takeImage(model, material.emissive_image, slots, &images, allocator)
+                maps[.Occlusion] = takeImage(model, material.occlusion_image, slots, &images, allocator)
             }
             out_parts[part_at] = {index_offset = index_at, index_count = len(primitive.indices), color = color, image = slot, metallic = 1, roughness = 1, alpha_cutoff = 0.5}
+            out_parts[part_at].maps = maps
             if primitive.material != models3d.NONE {
                 material: models3d.Material = model.materials[primitive.material]
+                out_parts[part_at].normal_scale, out_parts[part_at].occlusion_strength = material.normal_scale, material.occlusion_strength
                 out_parts[part_at].metallic, out_parts[part_at].roughness = material.metallic, material.roughness
                 out_parts[part_at].emissive = material.emissive
                 out_parts[part_at].alpha_cutoff = material.alpha_cutoff
@@ -330,8 +342,20 @@ MeshSaveGlbModel :: proc(vertices: []mo.Vertex, indices: []u32, parts: []mo.Part
             for k in 0 ..< 4 { if k > 0 { w(&json, ",") }; w(&json, flt(scratch[:], part.color[k])) }
             w(&json, `]`)
             if part.image > 0 && part.image <= len(images) { w(&json, `,"baseColorTexture":{"index":`); w(&json, num(scratch[:], part.image - 1)); w(&json, `}`) }
+            if slot := part.maps[.MetallicRoughness]; slot > 0 && slot <= len(images) { w(&json, `,"metallicRoughnessTexture":{"index":`); w(&json, num(scratch[:], slot - 1)); w(&json, `}`) }
             w(&json, `,"metallicFactor":`); w(&json, flt(scratch[:], part.metallic))
             w(&json, `,"roughnessFactor":`); w(&json, flt(scratch[:], part.roughness)); w(&json, `}`)
+            if slot := part.maps[.Normal]; slot > 0 && slot <= len(images) {
+                w(&json, `,"normalTexture":{"index":`); w(&json, num(scratch[:], slot - 1))
+                if part.normal_scale > 0 { w(&json, `,"scale":`); w(&json, flt(scratch[:], part.normal_scale)) }
+                w(&json, `}`)
+            }
+            if slot := part.maps[.Occlusion]; slot > 0 && slot <= len(images) {
+                w(&json, `,"occlusionTexture":{"index":`); w(&json, num(scratch[:], slot - 1))
+                if part.occlusion_strength > 0 { w(&json, `,"strength":`); w(&json, flt(scratch[:], part.occlusion_strength)) }
+                w(&json, `}`)
+            }
+            if slot := part.maps[.Emissive]; slot > 0 && slot <= len(images) { w(&json, `,"emissiveTexture":{"index":`); w(&json, num(scratch[:], slot - 1)); w(&json, `}`) }
             if part.emissive != {} {
                 w(&json, `,"emissiveFactor":[`)
                 for k in 0 ..< 3 { if k > 0 { w(&json, ",") }; w(&json, flt(scratch[:], part.emissive[k])) }

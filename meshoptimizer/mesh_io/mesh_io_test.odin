@@ -271,3 +271,37 @@ MaterialFieldsSurviveTest :: proc(t: ^testing.T) {
         testing.expect_value(t, b.emissive, [3]f32{})
     }
 }
+@(test)
+OtherTexturesSurviveTest :: proc(t: ^testing.T) {
+    // two images: the first is the base color and the emissive map, the second the normal and the metallic roughness map
+    first: [5]u8 = {0x89, 'P', 'N', 'G', 1}
+    second: [7]u8 = {0x89, 'P', 'N', 'G', 2, 3, 4}
+    images: [2]Image = {{mime_type = "image/png", data = first[:]}, {mime_type = "image/png", data = second[:]}}
+    vertices: [4]mo.Vertex = {
+        {position = {0, 0, 0}, normal = {0, 0, 1}}, {position = {1, 0, 0}, normal = {0, 0, 1}},
+        {position = {1, 1, 0}, normal = {0, 0, 1}}, {position = {0, 1, 0}, normal = {0, 0, 1}},
+    }
+    indices: [6]u32 = {0, 1, 2, 0, 2, 3}
+    parts: [1]mo.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}, image = 1, normal_scale = 0.5, occlusion_strength = 0.8}}
+    parts[0].maps[.Emissive] = 1
+    parts[0].maps[.Normal] = 2
+    parts[0].maps[.MetallicRoughness] = 2
+    parts[0].maps[.Occlusion] = 1
+    glb := MeshSaveGlbModel(vertices[:], indices[:], parts[:], images[:], context.allocator)
+    defer delete(glb)
+    model, ok := MeshLoadModel(glb, .Glb, context.allocator)
+    defer ModelDestroy(&model, context.allocator)
+    testing.expect(t, ok)
+    testing.expect_value(t, len(model.images), 2)
+    testing.expect_value(t, len(model.parts), 1)
+    if len(model.parts) == 1 && len(model.images) == 2 {
+        part := model.parts[0]
+        // the loader numbers images in the order the parts ask for them: base color, normal, metallic roughness, emissive, occlusion
+        testing.expect_value(t, string(model.images[part.image - 1].data), string(first[:]))
+        testing.expect_value(t, string(model.images[part.maps[.Emissive] - 1].data), string(first[:]))
+        testing.expect_value(t, string(model.images[part.maps[.Occlusion] - 1].data), string(first[:]))
+        testing.expect_value(t, string(model.images[part.maps[.Normal] - 1].data), string(second[:]))
+        testing.expect_value(t, string(model.images[part.maps[.MetallicRoughness] - 1].data), string(second[:]))
+        testing.expect(t, abs(part.normal_scale - 0.5) < 1e-4 && abs(part.occlusion_strength - 0.8) < 1e-4)
+    }
+}
