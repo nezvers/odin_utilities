@@ -7,14 +7,14 @@ package terrain_lod
 //
 //   levels: [W * D]u8, taken: [W * D]bool, chunks: [W * D]Chunk
 //   params := terrain_lod.Params{width = W, depth = D, cell = 16, lod_ranges = {48, 120, 300}, max_cells_log2 = 3}
-//   n := terrain_lod.Select(&params, camera, levels[:], taken[:], chunks[:])
+//   n := terrain_lod.Select(&params, {x, y, z}, levels[:], taken[:], chunks[:])
 //   for chunk in chunks[:n] { count := terrain_lod.ChunkIndices(terrain_lod.ChunkSegments(chunk, 8), chunk.edges, indices[:]); ... draw ... }
 //
 // The mesh of a chunk is a regular grid of `ChunkSegments` quads a side (vertex (x, z) is at index z * (segments + 1) + x), so one vertex buffer per (segments) serves every chunk of that
 // size and the vertex shader moves it to the chunk's place and reads the heights. The same idea as the stitched chunk meshes of the MTerrain plugin; the first answer of the clipmap
 // (`ClipmapSnap`) is the other way to cover a terrain, a fixed set of rings that follow the camera.
 //
-// Limits: square cells in a grid (no quadtree of unequal sizes: that is the merge); the level is chosen from the horizontal distance to the cell's box; a chunk merges only when the cells
+// Limits: square cells in a grid (no quadtree of unequal sizes: that is the merge); the level is chosen from the distance to the cell's box (its heights from `Params.range`, flat ground when there is none); a chunk merges only when the cells
 // around its sides allow one flag per side (a side with both a finer and a coarser neighbour keeps its cells apart).
 
 import "core:math"
@@ -44,6 +44,10 @@ Params :: struct {
     lod_ranges:     [MAX_LODS - 1]f32,       // level i holds the cells nearer than lod_ranges[i]; the last used range ends the last level
     lod_count:      int,                     // number of ranges; the levels are lod_count + 1
     max_cells_log2: int,                     // the largest chunk is 2^n cells a side
+    // the lowest and highest ground of a world rectangle (the heightmap's `HeightmapRegionBounds`). With it the distance to a cell is the distance to its box in 3D, so a cell of a high
+    // ridge is nearer than the flat plain below the camera; without it the ground is taken as flat at y = 0.
+    range:          proc(user: rawptr, low, high: [2]f32) -> (lowest, highest: f32),
+    range_user:     rawptr,
 }
 
 // Fills the ranges (increasing). `ranges` is `{48, 120, 300}` for four levels.
@@ -64,10 +68,10 @@ LodAt :: proc(params: ^Params, distance: f32) -> u8 {
     return u8(params.lod_count)
 }
 
-// The chunks to draw for a camera at (x, z) = `camera`, in `out` (at least `width * depth` long), the number of them returned. `levels` and `taken` are scratch of `width * depth` each.
+// The chunks to draw for a camera at `camera` (x, y, z), in `out` (at least `width * depth` long), the number of them returned. `levels` and `taken` are scratch of `width * depth` each.
 // `visible` (optional) is asked for the world rectangle of every chunk after the levels are fixed and drops the chunks it says no to (a frustum test with the heights of the region):
 // culling never changes a level, so a chunk beyond the edge of the view keeps its neighbours' seams right.
-Select :: proc(params: ^Params, camera: [2]f32, levels: []u8, taken: []bool, out: []Chunk, visible: proc(user: rawptr, low, high: [2]f32) -> bool = nil, user: rawptr = nil) -> int {
+Select :: proc(params: ^Params, camera: [3]f32, levels: []u8, taken: []bool, out: []Chunk, visible: proc(user: rawptr, low, high: [2]f32) -> bool = nil, user: rawptr = nil) -> int {
     w: int = params.width
     d: int = params.depth
     assert(len(levels) >= w * d && len(taken) >= w * d && len(out) >= w * d, "terrain_lod: scratch and output hold width * depth")
@@ -77,8 +81,11 @@ Select :: proc(params: ^Params, camera: [2]f32, levels: []u8, taken: []bool, out
         for cx in 0 ..< w {
             low: [2]f32 = params.origin + {f32(cx), f32(cz)} * params.cell
             dx: f32 = max(low.x - camera.x, 0, camera.x - (low.x + params.cell))
-            dz: f32 = max(low.y - camera.y, 0, camera.y - (low.y + params.cell))
-            levels[cz * w + cx] = LodAt(params, math.sqrt(dx * dx + dz * dz))
+            dz: f32 = max(low.y - camera.z, 0, camera.z - (low.y + params.cell))
+            lowest, highest: f32 = 0, 0
+            if params.range != nil { lowest, highest = params.range(params.range_user, low, low + params.cell) }
+            dy: f32 = max(lowest - camera.y, 0, camera.y - highest)
+            levels[cz * w + cx] = LodAt(params, math.sqrt(dx * dx + dy * dy + dz * dz))
         }
     }
     // 2. neighbours differ by at most one level: lod(c) = min(lod(c), lod(neighbour) + 1), a forward and a backward pass give the exact result of the four neighbour rule
