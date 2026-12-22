@@ -7,9 +7,6 @@ package demo_common
 
 import "base:runtime"
 import "core:fmt"
-import "core:image"
-import "core:image/png"
-import "core:math"
 import "core:time"
 import fb "../../file_browser"
 import ui "../../immediate_ui"
@@ -19,6 +16,7 @@ import kit "../../demo_kit"
 import mo ".."
 import mio "../mesh_io"
 import rcam "../../rendering/camera"
+import rsamples "../../rendering/samples"
 import rsoft "../../rendering/software"
 import rtex "../../rendering/texture"
 
@@ -97,9 +95,6 @@ State :: struct {
     lock_border, prune, regularize, permissive: bool,
     dirty: bool,                            // the chain has to run again
     view_dirty: [2]bool,
-    use_gpu: bool,                          // the views come from the GPU renderer of the framework (gpu_drawer), when it has one
-    gpu_stale: [2]bool,                     // the mesh of a view changed since it was uploaded
-    gpu_ready: [2]bool,                     // a view has its mesh on the GPU
     camera: rcam.Camera,
     style_view: rsoft.Style,
     color_mode: int,
@@ -147,13 +142,11 @@ init :: proc(ctx: ^kit.Context) {
     memory: bool = ctx.backend.headless || kit.DEMO_TEST
     if memory {
         fb.MemoryFsInit(&state.fs, state.fs_files[:], state.fs_storage[:])
-        torus_vertices, torus_indices := torus(context.temp_allocator)
+        torus_vertices, torus_indices := rsamples.TorusMake(rsamples.TORUS_MAJOR, rsamples.TORUS_MINOR, context.temp_allocator)
         fb.MemoryFsAdd(&state.fs, "/demo/models/torus.obj", mio.MeshSaveObj(torus_vertices, torus_indices, context.temp_allocator))
         fb.MemoryFsAdd(&state.fs, "/demo/models/notes.txt", []u8{'h', 'i'})
-        fb.MemoryFsAdd(&state.fs, "/demo/models/checker.glb", texturedTorus(context.temp_allocator))
-        fb.MemoryFsAdd(&state.fs, "/demo/models/bumpy.glb", bumpyTorus(context.temp_allocator))
-        fb.MemoryFsAdd(&state.fs, "/demo/models/leafy.glb", leafyTorus(context.temp_allocator))
-        fb.MemoryFsAdd(&state.fs, "/demo/models/glowing.glb", glowingTorus(context.temp_allocator))
+        fb.MemoryFsAdd(&state.fs, "/demo/models/checker.glb", sampleGlb(.Checker, context.temp_allocator))
+        fb.MemoryFsAdd(&state.fs, "/demo/models/bumpy.glb", sampleGlb(.Bumpy, context.temp_allocator))
         fb.MemoryFsDirectory(&state.fs, "/demo/saved")
         state.io = fb.IoMemory(&state.fs)
     } else {
@@ -163,14 +156,13 @@ init :: proc(ctx: ^kit.Context) {
     if memory { fb.FileBrowserSetDirectories(&state.browser, "/demo/models", "/demo/saved") }
 
     // something to look at from the start: a torus made here (40 thousand triangles, every vertex shared)
-    vertices, indices := torus(context.temp_allocator)
+    vertices, indices := rsamples.TorusMake(rsamples.TORUS_MAJOR, rsamples.TORUS_MINOR, context.temp_allocator)
     setModel("torus (generated)", vertices, indices)
     free_all(context.temp_allocator)
 }
 
 finit :: proc(ctx: ^kit.Context) {
     for texture in state.textures { kit.TextureUnload(ctx, texture) }
-    for i in 0 ..< 2 { if state.gpu_ready[i] { gpu_drawer.unload(i) } }
     delete(state.file_bytes)
     delete(state.save_bytes)
     dropImages()
@@ -188,129 +180,12 @@ finit :: proc(ctx: ^kit.Context) {
     state = nil
 }
 
-// A .glb with the torus and a checker board as its base color texture (a PNG made here), for the script that opens a textured model
-texturedTorus :: proc(allocator: runtime.Allocator) -> []u8 {
-    cells: [16 * 16][4]u8
-    for y in 0 ..< 16 {
-        for x in 0 ..< 16 {
-            even: bool = (x / 2 + y / 2) % 2 == 0
-            cells[y * 16 + x] = {230, 140, 40, 255} if even else {40, 90, 200, 255}
-        }
-    }
-    img, pixels_ok := image.pixels_to_image(cells[:], 16, 16)
-    assert(pixels_ok)
-    png_bytes: [dynamic]u8
-    defer delete(png_bytes)
-    assert(png.save_to_buffer(&png_bytes, &img) == nil)
-    vertices, indices := torus(allocator)
-    // the checker repeats: the uvs of the torus run 0..1 once around, so they are scaled to show the cells
-    for &v in vertices { v.uv *= {12, 6} }
-    parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}, image = 1}}
-    images: [1]mio.Image = {{mime_type = "image/png", data = png_bytes[:]}}
-    return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
-}
-
-// The textured torus with a normal map of stripes that tilt the normal to the two sides (the GPU and the software picture have to agree on it)
-bumpyTorus :: proc(allocator: runtime.Allocator) -> []u8 {
-    colors: [16 * 16][4]u8
-    bumps: [16 * 16][4]u8
-    for y in 0 ..< 16 {
-        for x in 0 ..< 16 {
-            even: bool = (x / 2 + y / 2) % 2 == 0
-            colors[y * 16 + x] = {230, 140, 40, 255} if even else {40, 90, 200, 255}
-            bumps[y * 16 + x] = {217, 128, 180, 255} if (x / 2) % 2 == 0 else {38, 128, 180, 255}
-        }
-    }
-    color_png: [dynamic]u8
-    bump_png: [dynamic]u8
-    defer delete(color_png)
-    defer delete(bump_png)
-    color_image, color_ok := image.pixels_to_image(colors[:], 16, 16)
-    bump_image, bump_ok := image.pixels_to_image(bumps[:], 16, 16)
-    assert(color_ok && bump_ok)
-    assert(png.save_to_buffer(&color_png, &color_image) == nil)
-    assert(png.save_to_buffer(&bump_png, &bump_image) == nil)
-    vertices, indices := torus(allocator)
-    for &v in vertices { v.uv *= {12, 6} }
-    parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}, image = 1}}
-    parts[0].maps[.Normal] = 2
-    images: [2]mio.Image = {{mime_type = "image/png", data = color_png[:]}, {mime_type = "image/png", data = bump_png[:]}}
-    return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
-}
-
-// The torus with a texture whose cells are opaque or clear and an alpha mode of Mask: a renderer that cuts the clear cells out shows the background through them
-leafyTorus :: proc(allocator: runtime.Allocator) -> []u8 {
-    colors: [16 * 16][4]u8
-    for y in 0 ..< 16 {
-        for x in 0 ..< 16 { colors[y * 16 + x] = {60, 180, 70, 255} if (x / 4 + y / 4) % 2 == 0 else {60, 180, 70, 0} }
-    }
-    color_png: [dynamic]u8
-    defer delete(color_png)
-    color_image, color_ok := image.pixels_to_image(colors[:], 16, 16)
-    assert(color_ok)
-    assert(png.save_to_buffer(&color_png, &color_image) == nil)
-    vertices, indices := torus(allocator)
-    for &v in vertices { v.uv *= {12, 6} }
-    parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}, image = 1, alpha_mode = .Mask, alpha_cutoff = 0.5}}
-    images: [1]mio.Image = {{mime_type = "image/png", data = color_png[:]}}
-    return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
-}
-
-// A dark torus whose stripes glow (an emissive map and factor) and whose other stripes are darker in the ambient light (an occlusion map)
-glowingTorus :: proc(allocator: runtime.Allocator) -> []u8 {
-    glow: [16 * 16][4]u8
-    occlusion: [16 * 16][4]u8
-    for y in 0 ..< 16 {
-        for x in 0 ..< 16 {
-            glow[y * 16 + x] = {0, 255, 120, 255} if (x / 4) % 2 == 0 else {0, 0, 0, 255}
-            occlusion[y * 16 + x] = {255, 255, 255, 255} if (y / 4) % 2 == 0 else {30, 30, 30, 255}
-        }
-    }
-    glow_png: [dynamic]u8
-    occlusion_png: [dynamic]u8
-    defer delete(glow_png)
-    defer delete(occlusion_png)
-    glow_image, glow_ok := image.pixels_to_image(glow[:], 16, 16)
-    occlusion_image, occlusion_ok := image.pixels_to_image(occlusion[:], 16, 16)
-    assert(glow_ok && occlusion_ok)
-    assert(png.save_to_buffer(&glow_png, &glow_image) == nil)
-    assert(png.save_to_buffer(&occlusion_png, &occlusion_image) == nil)
-    vertices, indices := torus(allocator)
-    for &v in vertices { v.uv *= {12, 6} }
-    parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {0.3, 0.3, 0.3, 1}, emissive = {1, 1, 1}, occlusion_strength = 1}}
-    parts[0].maps[.Emissive] = 1
-    parts[0].maps[.Occlusion] = 2
-    images: [2]mio.Image = {{mime_type = "image/png", data = glow_png[:]}, {mime_type = "image/png", data = occlusion_png[:]}}
-    return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
-}
-
-// A torus of 200 x 100 quads
-torus :: proc(allocator := context.allocator) -> (vertices: []mo.Vertex, indices: []u32) {
-    major, minor: int = 200, 100
-    vertices = make([]mo.Vertex, major * minor, allocator)
-    indices = make([]u32, major * minor * 6, allocator)
-    for i in 0 ..< major {
-        a: f32 = f32(i) / f32(major) * 2 * math.PI
-        for j in 0 ..< minor {
-            b: f32 = f32(j) / f32(minor) * 2 * math.PI
-            ring: f32 = 1 + 0.35 * math.cos(b)
-            vertices[i * minor + j] = {
-                position = {ring * math.cos(a), 0.35 * math.sin(b), ring * math.sin(a)},
-                normal = {math.cos(b) * math.cos(a), math.sin(b), math.cos(b) * math.sin(a)},
-                uv = {f32(i) / f32(major), f32(j) / f32(minor)},
-            }
-        }
-    }
-    at: int
-    for i in 0 ..< major {
-        for j in 0 ..< minor {
-            i1, j1: int = (i + 1) % major, (j + 1) % minor
-            v00, v01, v10, v11: u32 = u32(i * minor + j), u32(i * minor + j1), u32(i1 * minor + j), u32(i1 * minor + j1)
-            indices[at], indices[at + 1], indices[at + 2], indices[at + 3], indices[at + 4], indices[at + 5] = v00, v10, v01, v01, v10, v11
-            at += 6
-        }
-    }
-    return
+// A sample mesh of `rendering/samples` as a .glb file, for the script that opens a model with materials
+sampleGlb :: proc(kind: rsamples.SampleKind, allocator: runtime.Allocator) -> []u8 {
+    sample: rsamples.Sample = rsamples.SampleMake(kind, context.temp_allocator)
+    images: [dynamic]mio.Image
+    for data in sample.images { append(&images, mio.Image{mime_type = "image/png", data = data}) }
+    return mio.MeshSaveGlbModel(sample.vertices, sample.indices, sample.parts, images[:], allocator)
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -415,7 +290,6 @@ optimize :: proc() {
     if !ok { say("the chain refused this mesh (indices outside of the vertices?)") }
     state.runs += 1
     state.view_dirty = {true, true}
-    state.gpu_stale = {true, true}
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -541,23 +415,13 @@ controls :: proc(c: ^ui.Context, ctx: ^kit.Context, busy: bool) {
 
         ui.UiSeparator(c)
         ui.UiLabelDim(c, "View")
-        if gpu_drawer.upload != nil {
-            if ui.UiSwitch(c, "GPU renderer##gpu", &state.use_gpu) { state.view_dirty = {true, true} }
+        if ui.UiSegmented(c, "color", COLOR_MODES[:], &state.color_mode) {
+            state.style_view.color_mode = rsoft.ColorMode(state.color_mode)
+            state.view_dirty = {true, true}
         }
-        if state.use_gpu && gpu_drawer.upload != nil {
-            if gpu_drawer.normal_maps {
-                if ui.UiSwitch(c, "Normal maps##normalmaps", &state.style_view.normal_map) { state.view_dirty = {true, true} }
-            }
-            ui.UiLabelDim(c, "The GPU renderer shows lit surfaces with their colors and textures; triangle colors, normals and edges are the software renderer's." if gpu_drawer.normal_maps else "The GPU renderer shows lit surfaces with their colors and textures; triangle colors, normals, edges and normal maps are the software renderer's.", .WORDS)
-        } else {
-            if ui.UiSegmented(c, "color", COLOR_MODES[:], &state.color_mode) {
-                state.style_view.color_mode = rsoft.ColorMode(state.color_mode)
-                state.view_dirty = {true, true}
-            }
-            if ui.UiSwitch(c, "Edges##wire", &state.style_view.wireframe) { state.view_dirty = {true, true} }
-            if ui.UiSwitch(c, "Smooth normals##smooth", &state.style_view.smooth) { state.view_dirty = {true, true} }
-            if ui.UiSwitch(c, "Normal maps##normalmaps", &state.style_view.normal_map) { state.view_dirty = {true, true} }
-        }
+        if ui.UiSwitch(c, "Edges##wire", &state.style_view.wireframe) { state.view_dirty = {true, true} }
+        if ui.UiSwitch(c, "Smooth normals##smooth", &state.style_view.smooth) { state.view_dirty = {true, true} }
+        if ui.UiSwitch(c, "Normal maps##normalmaps", &state.style_view.normal_map) { state.view_dirty = {true, true} }
         if ui.UiSegmented(c, "layout", LAYOUTS[:], &state.layout) { state.view_rects = {} }
         if ui.UiButton(c, "Frame the model (F)##frame") { frame() }
         ui.UiLabelDim(c, "Left button turns, right or middle button moves, wheel zooms. The same camera drives both views.", .WORDS)
@@ -607,18 +471,7 @@ refreshViews :: proc(ctx: ^kit.Context) {
             indices = state.out_indices[:state.result.index_count]
             parts = state.out_parts[:state.out_part_count]
         }
-        if state.use_gpu && gpu_drawer.upload != nil {
-            if state.gpu_stale[i] || !state.gpu_ready[i] {
-                if state.gpu_ready[i] { gpu_drawer.unload(i) }
-                state.gpu_ready[i] = gpu_drawer.upload(i, vertices, indices, parts, state.image_textures)
-                state.gpu_stale[i] = false
-            }
-        }
-        if state.use_gpu && state.gpu_ready[i] {
-            gpu_drawer.pixels(i, state.camera, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4], state.style_view.normal_map)
-        } else {
-            rsoft.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected, state.image_textures, state.tangents)
-        }
+        rsoft.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected, state.image_textures, state.tangents)
         kit.TextureUnload(ctx, state.textures[i])
         state.textures[i] = kit.TextureFromPixels(ctx, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4])
     }
@@ -743,105 +596,13 @@ script: []kit.Step = {
     kit.Capture("meshoptimizer_viewer_textured"),
     kit.Wait(1),
 
-    // the GPU renderer of the framework, where it has one: the same textured model, lit and colored like the software picture
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        state.use_gpu = gpu_drawer.upload != nil
-        state.view_dirty = {true, true}
-        return true
-    }, "the GPU renderer is on where the framework has one"),
-    kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || (state.gpu_ready[0] && state.gpu_ready[1]) }, "both meshes are on the GPU"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuMatchesSoftware() }, "the GPU picture covers the same pixels as the software picture and is close in color"),
-    kit.Capture("meshoptimizer_viewer_gpu"),
-    kit.Wait(1),
-
-    // a model with a normal map, on the GPU where it can bend the normals, and as the software renderer draws it
+    // a model with a normal map: the chain keeps the map with its part, and the software renderer bends the normals with it
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         loads_before = state.loads
         return kit.DropPush(ctx.backend, "/demo/models/bumpy.glb")
     }, "a model with a normal map is dropped"),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before + 1 && len(state.images) == 2 && state.out_parts[0].maps[.Normal] == 2 }, "it is loaded with both images"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuMatchesSoftware() }, "the GPU picture agrees with the software picture with the normal map too"),
-    kit.Capture("meshoptimizer_viewer_bumpy"),
-    kit.Wait(1),
-
-    // a model with an alpha mask: the GPU renderer cuts the clear cells out (the software renderer ignores alpha, so it draws the whole torus)
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        loads_before = state.loads
-        return kit.DropPush(ctx.backend, "/demo/models/leafy.glb")
-    }, "a model with an alpha mask is dropped"),
-    kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before + 1 && state.out_parts[0].alpha_mode == .Mask }, "it is loaded as a mask"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuCutsHoles() }, "the GPU picture shows the background through the clear cells"),
-    kit.Capture("meshoptimizer_viewer_leafy"),
-    kit.Wait(1),
-
-    // a model with an emissive map and an occlusion map: the software picture shows the glow, and a GPU renderer that has the maps agrees with it
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        loads_before = state.loads
-        return kit.DropPush(ctx.backend, "/demo/models/glowing.glb")
-    }, "a model with an emissive and an occlusion map is dropped"),
-    kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before + 1 && len(state.images) == 2 && state.out_parts[0].maps[.Emissive] > 0 && state.out_parts[0].maps[.Occlusion] > 0 }, "it is loaded with both maps"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return glowShowsInSoftware() }, "the software picture shows the glow"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuMatchesSoftware() }, "the GPU picture agrees with the software picture"),
-    kit.Capture("meshoptimizer_viewer_glowing"),
-}
-
-// The software picture of the optimized mesh with the emissive and occlusion maps has more green than without them
-glowShowsInSoftware :: proc() -> bool {
-    width: int = state.targets[1].width
-    pixel_bytes, depth_bytes := rsoft.TargetBytes(width, VIEW_HEIGHT)
-    green: [2]int
-    for with, k in ([2]bool{false, true}) {
-        target: rsoft.Target = {width = width, height = VIEW_HEIGHT, pixels = make([]u8, pixel_bytes, context.temp_allocator), depth = make([]f32, depth_bytes / size_of(f32), context.temp_allocator)}
-        rsoft.RenderParts(&target, state.camera, {smooth = true, emissive_occlusion = with}, state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], state.out_parts[:state.out_part_count], state.projected, state.image_textures, state.tangents)
-        for i in 0 ..< width * VIEW_HEIGHT { green[k] += int(target.pixels[i * 4 + 1]) - int(target.pixels[i * 4]) }
-    }
-    return green[1] > green[0] + 100_000
-}
-
-// The optimized view from the GPU has clearly fewer drawn pixels than the software picture of the same mesh (which draws every triangle)
-gpuCutsHoles :: proc() -> bool {
-    width: int = state.targets[1].width
-    pixel_bytes, depth_bytes := rsoft.TargetBytes(width, VIEW_HEIGHT)
-    target: rsoft.Target = {width = width, height = VIEW_HEIGHT, pixels = make([]u8, pixel_bytes, context.temp_allocator), depth = make([]f32, depth_bytes / size_of(f32), context.temp_allocator)}
-    rsoft.RenderParts(&target, state.camera, {smooth = true}, state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], state.out_parts[:state.out_part_count], state.projected, state.image_textures, state.tangents)
-    gpu: []u8 = state.target_pixels[1]
-    background: [3]u8 = {rsoft.BACKGROUND.r, rsoft.BACKGROUND.g, rsoft.BACKGROUND.b}
-    gpu_drawn, software_drawn: int
-    for i in 0 ..< width * VIEW_HEIGHT {
-        a: [3]u8 = {gpu[i * 4], gpu[i * 4 + 1], gpu[i * 4 + 2]}
-        b: [3]u8 = {target.pixels[i * 4], target.pixels[i * 4 + 1], target.pixels[i * 4 + 2]}
-        if a != background { gpu_drawn += 1 }
-        if b != background { software_drawn += 1 }
-    }
-    return software_drawn > 1000 && gpu_drawn * 10 < software_drawn * 8
-}
-
-// The picture of the optimized view from the GPU against the software renderer for the same mesh and camera: the same silhouette, and about the same colors where both draw
-gpuMatchesSoftware :: proc() -> bool {
-    width: int = state.targets[1].width
-    pixel_bytes, depth_bytes := rsoft.TargetBytes(width, VIEW_HEIGHT)
-    target: rsoft.Target = {width = width, height = VIEW_HEIGHT, pixels = make([]u8, pixel_bytes, context.temp_allocator), depth = make([]f32, depth_bytes / size_of(f32), context.temp_allocator)}
-    style: rsoft.Style = {smooth = true, normal_map = state.style_view.normal_map && gpu_drawer.normal_maps, emissive_occlusion = gpu_drawer.material_maps}
-    rsoft.RenderParts(&target, state.camera, style, state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], state.out_parts[:state.out_part_count], state.projected, state.image_textures, state.tangents)
-    gpu: []u8 = state.target_pixels[1]
-    both, only_one, difference: int
-    for i in 0 ..< width * VIEW_HEIGHT {
-        a: [3]u8 = {gpu[i * 4], gpu[i * 4 + 1], gpu[i * 4 + 2]}
-        b: [3]u8 = {target.pixels[i * 4], target.pixels[i * 4 + 1], target.pixels[i * 4 + 2]}
-        a_drawn: bool = a != {rsoft.BACKGROUND.r, rsoft.BACKGROUND.g, rsoft.BACKGROUND.b}
-        b_drawn: bool = b != {rsoft.BACKGROUND.r, rsoft.BACKGROUND.g, rsoft.BACKGROUND.b}
-        if a_drawn && b_drawn {
-            both += 1
-            difference += abs(int(a.r) - int(b.r)) + abs(int(a.g) - int(b.g)) + abs(int(a.b) - int(b.b))
-        } else if a_drawn != b_drawn {
-            only_one += 1
-        }
-    }
-    return both > 1000 && only_one * 20 < both && difference < both * 3 * 6
 }
 
 loads_before: int
