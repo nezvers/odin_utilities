@@ -5,10 +5,12 @@ package impostor_karl2d
 // - with the surface atlas too: ONE instanced draw for all cards through the card mode of the layer's shader (`R3d_Material.card_grid`): the shader finds the three views of a card from
 //   the viewer in the plant's frame, blends them in linear light, takes the coverage of one view per pixel, lights the blended normal with the sun of the scene's environment and an
 //   ambient, and fades the card in by a dither where a quad has a hand over distance. The turn, hand over distance and dither phase ride in `R3d_Instance.params[2]`.
+// `Trees` draws the near plants as their real mesh with the fork's `mesh_dither` material (fades out by the mesh side of the hand over dither, lit like a card).
 // Karl2D has to be started with `depth_test = true` and `karl2d.r3d_init()` called once; `CardsDraw` goes between `r3d_begin_scene` and `r3d_end_scene`. Limits: no fog on cards, one sun.
 
 import "core:math"
 import k2 "../../../karl2d"
+import geo "../../geometry3d"
 import im ".."
 
 MAX_VIEWS :: 64
@@ -123,4 +125,57 @@ CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []
         for quad, i in run { scratch[i] = instanceOf(quad) }
         k2.r3d_draw(cards.meshes[frame], material, scratch[:len(run)])
     }
+}
+
+// The near plants as one mesh (flat colors, flat normals)
+Trees :: struct {
+    mesh: k2.R3d_Mesh,
+}
+
+TreesInit :: proc(trees: ^Trees, triangles: []geo.Triangle, colors: [][3]u8) -> bool {
+    count: int = len(triangles)
+    if count == 0 || len(colors) < count { return false }
+    vertices: []k2.R3d_Vertex = make([]k2.R3d_Vertex, count * 3, context.temp_allocator)
+    indices: []u32 = make([]u32, count * 3, context.temp_allocator)
+    for t, i in triangles {
+        corners: [3][3]f32 = {t.a, t.b, t.c}
+        n: [3]f32 = {
+            (t.b.y - t.a.y) * (t.c.z - t.a.z) - (t.b.z - t.a.z) * (t.c.y - t.a.y),
+            (t.b.z - t.a.z) * (t.c.x - t.a.x) - (t.b.x - t.a.x) * (t.c.z - t.a.z),
+            (t.b.x - t.a.x) * (t.c.y - t.a.y) - (t.b.y - t.a.y) * (t.c.x - t.a.x),
+        }
+        length: f32 = math.sqrt(n.x * n.x + n.y * n.y + n.z * n.z)
+        if length > 0 { n = n / length }
+        for k in 0 ..< 3 {
+            vertices[i * 3 + k] = {position = corners[k], normal = n, color = {colors[i].r, colors[i].g, colors[i].b, 255}}
+            indices[i * 3 + k] = u32(i * 3 + k)
+        }
+    }
+    mesh, ok := k2.r3d_mesh_create(vertices, indices)
+    if !ok { return false }
+    trees^ = {mesh = mesh}
+    return true
+}
+
+TreesUnload :: proc(trees: ^Trees) {
+    if trees.mesh != {} { k2.r3d_mesh_destroy(trees.mesh) }
+    trees^ = {}
+}
+
+// Draws the meshes of `instances` in one draw; `scratch` is as long as `instances`. The sun of the scene's environment lights them; `ambient` is the floor. Inside a scene.
+TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []k2.R3d_Instance, ambient: f32 = 0.45) {
+    if len(instances) == 0 { return }
+    assert(len(scratch) >= len(instances), "scratch is shorter than the instances")
+    for instance, i in instances {
+        m: k2.Mat4 = 1
+        for r in 0 ..< 3 { for c in 0 ..< 4 { m[r, c] = instance.rows[r * 4 + c] } }
+        scratch[i] = k2.r3d_instance_from_matrix(m)
+        scratch[i].params[2] = {instance.centre, instance.limit, instance.phase, 0}
+    }
+    material: k2.R3d_Material = k2.r3d_material_default()
+    material.use_vertex_color = true
+    material.double_sided = true
+    material.mesh_dither = true
+    material.card_ambient = ambient
+    k2.r3d_draw(trees.mesh, material, scratch[:len(instances)])
 }
