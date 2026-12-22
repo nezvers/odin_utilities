@@ -61,7 +61,7 @@ init :: proc(ctx: ^kit.Context) {
     count: int = treeBuild()
     params = {grid = im.GridMake(VIEWS), texels = TEXELS, samples = SAMPLES}
     card, baked = im.Bake(params, tree_triangles[:count], tree_colors[:count], {samples[:], valid[:]}, color_atlas[:], surface_atlas[:])
-    drawer_ready = baked && cards_drawer.init != nil && cards_drawer.init(params, color_atlas[:])
+    drawer_ready = baked && cards_drawer.init != nil && cards_drawer.init(params, color_atlas[:], surface_atlas[:])
     layer: fl.Layer = {seed = 21, cell = 16, per_cell = 14, min_distance = 9, scale_min = 1.4, scale_max = 2.4, slope_max = 0.5, height_min = -1, height_max = 1, variants = 1, height_pad = 16}
     ground: fl.Ground = {height = flatHeight, normal = flatNormal, world_low = 0, world_high = 0}
     list: [64]fl.Instance

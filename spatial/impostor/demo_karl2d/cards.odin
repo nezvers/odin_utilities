@@ -15,7 +15,7 @@ cardsInstall :: proc() {
     demo_common.cards_drawer = {name = "Karl2D 3D layer", init = cardsInit, unload = cardsUnload, pixels = cardsPixels}
 }
 
-cardsInit :: proc(params: im.BakeParams, color_atlas: []u8) -> bool {
+cardsInit :: proc(params: im.BakeParams, color_atlas, surface_atlas: []u8) -> bool {
     // a capture run has started the 3D layer already (demo_kit/glue_karl2d)
     when !kit.DEMO_CAPTURE { ensure(k2.r3d_init()) }
     return ik.CardsInit(&cards, params, color_atlas)

@@ -12,7 +12,7 @@ CardsView :: struct {
 
 CardsDrawer :: struct {
     name:   string,
-    init:   proc(params: im.BakeParams, color_atlas: []u8) -> bool,
+    init:   proc(params: im.BakeParams, color_atlas, surface_atlas: []u8) -> bool,
     unload: proc(),
     pixels: proc(view: CardsView, quads: []im.CardQuad, starts: []int, width, height: int, background: [4]u8, pixels: []u8),
 }
