@@ -6,8 +6,8 @@ package render_karl2d
 // Karl2D has to be started with `depth_test = true` and `karl2d.r3d_init()` called once.
 //
 // The normal map of a part bends the normal in the pixel shader of the layer (a tangent frame from the screen derivatives of the position and the uv: one frame per triangle).
-// Limits: Shaded only (no triangle colors, no normals as colors, no edges), a Mask part is cut out by the layer (`R3d_Material.cutout`), a Blend part is blended after the others, far to near by the center of the part (a part is one piece, so two blended parts that cross are not
-// ordered inside), both sides of every part are drawn, emissive, occlusion and metal are the layer's own (`R3d_Material.emissive`, `occlusion_map`, `metal`: a Blinn Phong highlight as in the CPU renderer), triangles outside of every part are not drawn.
+// Limits: Shaded only (no triangle colors, no normals as colors, no edges), a Mask part is cut out by the layer (`R3d_Material.cutout`), a Blend part is cut into pieces of 128 triangles and blended after the others, far to near by their centers (the pieces sort by center, so
+// triangles inside one piece are not ordered), both sides of every part are drawn, emissive, occlusion and metal are the layer's own (`R3d_Material.emissive`, `occlusion_map`, `metal`: a Blinn Phong highlight as in the CPU renderer), triangles outside of every part are not drawn.
 
 import "base:runtime"
 import "core:math"
@@ -17,6 +17,7 @@ import rmesh "../mesh"
 import rtex "../texture"
 
 NO_TEXTURE :: -1
+BLEND_CHUNK_TRIANGLES :: 128     // a blended part is cut into pieces that are ordered far to near; a part is one piece for the layer
 RAMP_SIZE :: 256
 
 // A part of a mesh on the GPU
@@ -82,7 +83,12 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
     default_part: [1]rmesh.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}}}
     ranges: []rmesh.Part = parts if len(parts) > 0 else default_part[:]
 
-    chunks, chunk_err := make([]Chunk, len(ranges), allocator)
+    chunk_count: int
+    for part in ranges {
+        triangles: int = min(part.index_count, len(indices) - part.index_offset) / 3
+        chunk_count += (triangles + BLEND_CHUNK_TRIANGLES - 1) / BLEND_CHUNK_TRIANGLES if part.alpha_mode == .Blend else 1
+    }
+    chunks, chunk_err := make([]Chunk, chunk_count, allocator)
     textures, texture_err := make([]k2.Texture, len(images), allocator)
     remap, remap_err := make([]u32, len(vertices), allocator)
     defer delete(remap, allocator)
@@ -130,8 +136,6 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
             for t := 0; t + 2 < count; t += 3 { local_indices[t + 1], local_indices[t + 2] = local_indices[t + 2], local_indices[t + 1] }
         }
 
-        mesh, ok := k2.r3d_mesh_create(local_vertices[:used], local_indices)
-        if !ok { continue }
         texture: int = NO_TEXTURE
         alpha: f32 = clamp(part.color.a, 0, 1)
         tint: [4]f32 = {clamp(part.color.r, 0, 1), clamp(part.color.g, 0, 1), clamp(part.color.b, 0, 1), alpha}
@@ -156,16 +160,38 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         if image := part.maps[.Emissive]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { emissive_map = image - 1 }
         if image := part.maps[.Occlusion]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { occlusion_map = image - 1 }
         if image := part.maps[.MetallicRoughness]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { metal_map = image - 1 }
-        low, high: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
-        for i in 0 ..< used {
-            position: [3]f32 = local_vertices[i].position
-            low = {min(low.x, position.x), min(low.y, position.y), min(low.z, position.z)}
-            high = {max(high.x, position.x), max(high.y, position.y), max(high.z, position.z)}
+        step: int = BLEND_CHUNK_TRIANGLES * 3 if part.alpha_mode == .Blend else count
+        piece_remap, piece_err := make([]u32, used, allocator)
+        piece_vertices, piece_vertex_err := make([]k2.R3d_Vertex, min(step, count), allocator)
+        defer delete(piece_remap, allocator)
+        defer delete(piece_vertices, allocator)
+        if piece_err != nil || piece_vertex_err != nil { return false }
+        for start := 0; start < count; start += step {
+            piece: []u32 = local_indices[start:min(start + step, count)]
+            piece_indices, piece_index_err := make([]u32, len(piece), allocator)
+            defer delete(piece_indices, allocator)
+            if piece_index_err != nil { return false }
+            for i in 0 ..< used { piece_remap[i] = max(u32) }
+            piece_used: int
+            low, high: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
+            for index, i in piece {
+                if piece_remap[index] == max(u32) {
+                    piece_remap[index] = u32(piece_used)
+                    piece_vertices[piece_used] = local_vertices[index]
+                    piece_used += 1
+                    position: [3]f32 = local_vertices[index].position
+                    low = {min(low.x, position.x), min(low.y, position.y), min(low.z, position.z)}
+                    high = {max(high.x, position.x), max(high.y, position.y), max(high.z, position.z)}
+                }
+                piece_indices[i] = piece_remap[index]
+            }
+            mesh, ok := k2.r3d_mesh_create(piece_vertices[:piece_used], piece_indices)
+            if !ok { continue }
+            model.chunks[made] = {mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, double_sided = true,
+                emissive = {srgb(part.emissive[0]), srgb(part.emissive[1]), srgb(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1,
+                metallic = part.metallic, roughness = part.roughness, metal_map = metal_map, center = (low + high) * 0.5}
+            made += 1
         }
-        model.chunks[made] = {mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, double_sided = true,
-            emissive = {srgb(part.emissive[0]), srgb(part.emissive[1]), srgb(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1,
-            metallic = part.metallic, roughness = part.roughness, metal_map = metal_map, center = (low + high) * 0.5}
-        made += 1
     }
     model.chunks = model.chunks[:made]
     return made > 0
