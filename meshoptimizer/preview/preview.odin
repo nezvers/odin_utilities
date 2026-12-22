@@ -137,7 +137,9 @@ partColor :: proc(part: mo.Part) -> [4]u8 {
 }
 
 // Render with the base color of the part that a triangle belongs to (`parts` empty: one color for all). Triangles outside of every part get the default color.
-RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, scratch: []Projected, textures: []Texture = nil) {
+// `tangents` (len(vertices) entries, optional) holds the tangent frame of every vertex for the normal maps: the frames of the triangles around a vertex are added up, so the
+// lighting is smooth across triangles; without it a normal map uses one frame per triangle (faint seams on a smooth surface).
+RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []mo.Vertex, indices: []u32, parts: []mo.Part, scratch: []Projected, textures: []Texture = nil, tangents: [][2]Vec3 = nil) {
     assert(len(scratch) >= len(vertices))
     Clear(target)
     if len(vertices) == 0 { return }
@@ -157,6 +159,21 @@ RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []m
     // the light comes from above the camera on the left, so a surface that faces the camera is still shaded
     light: Vec3 = normalize(basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35)
     part: int
+    // the frames of the vertices, only when a part has a normal map to draw
+    use_frames: bool
+    if style.normal_map && len(tangents) >= len(vertices) {
+        for part in parts {
+            if part.maps[.Normal] > 0 && part.maps[.Normal] <= len(textures) { use_frames = true }
+        }
+    }
+    if use_frames {
+        for i in 0 ..< len(vertices) { tangents[i] = {} }
+        for t := 0; t + 2 < len(indices); t += 3 {
+            tangent, bitangent, valid := triangleFrame(vertices[indices[t]], vertices[indices[t + 1]], vertices[indices[t + 2]])
+            if !valid { continue }
+            for k in 0 ..< 3 { tangents[indices[t + k]][0] += tangent; tangents[indices[t + k]][1] += bitangent }
+        }
+    }
     paint: PartPaint
     for t := 0; t + 2 < len(indices); t += 3 {
         // the parts are in index order, so the part of a triangle only moves forward
@@ -174,7 +191,7 @@ RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []m
         ia, ib, ic := indices[t], indices[t + 1], indices[t + 2]
         a, b, c := scratch[ia], scratch[ib], scratch[ic]
         if !(a.visible && b.visible && c.visible) { continue }
-        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), paint)
+        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), paint, tangents[ia:ia + 1] if use_frames else nil, tangents[ib:ib + 1] if use_frames else nil, tangents[ic:ic + 1] if use_frames else nil)
     }
 }
 
@@ -189,7 +206,7 @@ PartPaint :: struct {
 }
 
 @(private)
-triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: mo.Vertex, a, b, c: Projected, id: u32, paint: PartPaint) {
+triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: mo.Vertex, a, b, c: Projected, id: u32, paint: PartPaint, frame_a, frame_b, frame_c: [][2]Vec3) {
     texture: ^Texture = paint.texture
     factor: [4]f32 = paint.factor
     shaded_base: [4]u8 = paint.base
@@ -221,17 +238,9 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
     use_normal_map: bool = paint.normal_map != nil && style.color_mode == .Shaded
     if use_normal_map {
         normal_lod = triangleLod(paint.normal_map^, va.uv, vb.uv, vc.uv, area)
-        e1, e2: Vec3 = vb.position - va.position, vc.position - va.position
-        d1, d2: [2]f32 = vb.uv - va.uv, vc.uv - va.uv
-        det: f32 = d1.x * d2.y - d2.x * d1.y
-        if abs(det) < 1e-12 {
-            use_normal_map = false
-        } else {
-            r: f32 = 1 / det
-            tangent = (e1 * d2.y - e2 * d1.y) * r
-            bitangent = (e2 * d1.x - e1 * d2.x) * r * -1
-            use_normal_map = dot(tangent, tangent) > 1e-20
-        }
+        valid: bool
+        tangent, bitangent, valid = triangleFrame(va, vb, vc)
+        use_normal_map = valid || len(frame_a) > 0
     }
     for y in min_y ..= max_y {
         py: f32 = f32(y) + 0.5
@@ -259,7 +268,16 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
                 n = normalize(va.normal * w0 + vb.normal * w1 + vc.normal * w2)
                 if dot(n, forward) > 0 { n = n * -1 }
             }
-            if use_normal_map { n = bendNormal(n, tangent, bitangent, textureSampleLod(paint.normal_map^, va.uv * w0 + vb.uv * w1 + vc.uv * w2, normal_lod), paint.normal_scale) }
+            if use_normal_map {
+                pixel_tangent, pixel_bitangent: Vec3 = tangent, bitangent
+                if len(frame_a) > 0 {
+                    pixel_tangent = frame_a[0][0] * w0 + frame_b[0][0] * w1 + frame_c[0][0] * w2
+                    pixel_bitangent = frame_a[0][1] * w0 + frame_b[0][1] * w1 + frame_c[0][1] * w2
+                }
+                if dot(pixel_tangent, pixel_tangent) > 1e-20 {
+                    n = bendNormal(n, pixel_tangent, pixel_bitangent, textureSampleLod(paint.normal_map^, va.uv * w0 + vb.uv * w1 + vc.uv * w2, normal_lod), paint.normal_scale)
+                }
+            }
             #partial switch style.color_mode {
             case .Normals:
                 color = {u8((n.x * 0.5 + 0.5) * 255), u8((n.y * 0.5 + 0.5) * 255), u8((n.z * 0.5 + 0.5) * 255), 255}
@@ -276,6 +294,20 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
         line(target, b, c)
         line(target, c, a)
     }
+}
+
+// The tangent and bitangent of a triangle from its uvs, not normalized (their length is the weight when frames are added up). glTF has u to the right and v down and the
+// normal map has green up, so the bitangent points against v. False for a triangle whose uvs have no area.
+@(private)
+triangleFrame :: proc(va, vb, vc: mo.Vertex) -> (tangent: Vec3, bitangent: Vec3, ok: bool) {
+    e1, e2: Vec3 = vb.position - va.position, vc.position - va.position
+    d1, d2: [2]f32 = vb.uv - va.uv, vc.uv - va.uv
+    det: f32 = d1.x * d2.y - d2.x * d1.y
+    if abs(det) < 1e-12 { return }
+    r: f32 = 1 / det
+    tangent = (e1 * d2.y - e2 * d1.y) * r
+    bitangent = (e2 * d1.x - e1 * d2.x) * r * -1
+    return tangent, bitangent, dot(tangent, tangent) > 1e-20
 }
 
 // The normal `n` bent by a texel of a normal map (0..255 per channel, tangent space: x along the tangent, y along the bitangent, z along the normal)

@@ -84,6 +84,7 @@ State :: struct {
     compression: [2]mo.Compression,         // original, optimized
     meshlets: [2]mo.Meshlets,
     projected: []pv.Projected,
+    tangents: [][2]pv.Vec3,                 // the frames of the vertices for the normal maps (see pv.RenderParts)
 
     model_name: [128]u8,
     model_name_length: int,
@@ -124,6 +125,7 @@ init :: proc(ctx: ^kit.Context) {
     state.out_vertices = make([]mo.Vertex, MAX_VERTICES)
     state.out_indices = make([]u32, MAX_INDICES)
     state.projected = make([]pv.Projected, MAX_VERTICES)
+    state.tangents = make([][2]pv.Vec3, MAX_VERTICES)
     for i in 0 ..< 2 {
         pixel_bytes, depth_bytes := pv.TargetBytes(BIG_WIDTH, VIEW_HEIGHT)
         state.target_pixels[i] = make([]u8, pixel_bytes)
@@ -168,6 +170,7 @@ finit :: proc(ctx: ^kit.Context) {
     delete(state.out_vertices)
     delete(state.out_indices)
     delete(state.projected)
+    delete(state.tangents)
     for i in 0 ..< 2 {
         delete(state.target_pixels[i])
         delete(state.target_depth[i])
@@ -510,7 +513,7 @@ refreshViews :: proc(ctx: ^kit.Context) {
             indices = state.out_indices[:state.result.index_count]
             parts = state.out_parts[:state.out_part_count]
         }
-        pv.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected, state.image_textures)
+        pv.RenderParts(&state.targets[i], state.camera, state.style_view, vertices, indices, parts, state.projected, state.image_textures, state.tangents)
         kit.TextureUnload(ctx, state.textures[i])
         state.textures[i] = kit.TextureFromPixels(ctx, width, VIEW_HEIGHT, state.target_pixels[i][:width * VIEW_HEIGHT * 4])
     }
