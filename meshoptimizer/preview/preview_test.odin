@@ -167,3 +167,53 @@ TriangleLodTest :: proc(t: ^testing.T) {
     testing.expect(t, abs(small - 2) < 0.01)
     testing.expect_value(t, triangleLod(texture, {0, 0}, {0, 0}, {0, 0}, 100), 0)
 }
+@(test)
+NormalMapTest :: proc(t: ^testing.T) {
+    // a flat quad facing the camera; its normal map tilts the normal toward the light (the light comes from the left) on the left half and away on the right half
+    vertices: [4]mo.Vertex = {
+        {position = {-1, -1, 0}, normal = {0, 0, 1}, uv = {0, 1}}, {position = {1, -1, 0}, normal = {0, 0, 1}, uv = {1, 1}},
+        {position = {1, 1, 0}, normal = {0, 0, 1}, uv = {1, 0}}, {position = {-1, 1, 0}, normal = {0, 0, 1}, uv = {0, 0}},
+    }
+    indices: [6]u32 = {0, 1, 2, 0, 2, 3}
+    texels: [8 * 4]u8
+    for i in 0 ..< 8 {
+        // x = -0.7 on the left (r = 38), +0.7 on the right (r = 217), y = 0, z = 0.71 (b = 218)
+        texels[i * 4], texels[i * 4 + 1], texels[i * 4 + 2], texels[i * 4 + 3] = (38 if i < 4 else 217), 128, 218, 255
+    }
+    textures: [1]Texture = {{width = 8, height = 1, pixels = texels[:]}}
+    parts: [1]mo.Part = {{index_offset = 0, index_count = 6, color = {1, 1, 1, 1}}}
+    parts[0].maps[.Normal] = 1
+    pixels: [64 * 64 * 4]u8
+    depth: [64 * 64]f32
+    target: Target = {width = 64, height = 64, pixels = pixels[:], depth = depth[:]}
+    camera: Camera = CAMERA_DEFAULT
+    camera.yaw, camera.pitch = 0, 0
+    lo, hi := mo.MeshBounds(vertices[:])
+    CameraFrame(&camera, lo, hi)
+    scratch: [4]Projected
+    left: int = (32 * 64 + 24) * 4
+    right: int = (32 * 64 + 40) * 4
+
+    RenderParts(&target, camera, {smooth = true}, vertices[:], indices[:], parts[:], scratch[:], textures[:])
+    flat_left, flat_right := pixels[left], pixels[right]
+    testing.expect_value(t, flat_left, flat_right)
+
+    RenderParts(&target, camera, {smooth = true, normal_map = true}, vertices[:], indices[:], parts[:], scratch[:], textures[:])
+    testing.expect(t, pixels[left] > pixels[right] + 20, "the half tilted toward the light is brighter")
+}
+
+@(test)
+BendNormalTest :: proc(t: ^testing.T) {
+    n: Vec3 = {0, 0, 1}
+    // a flat texel (0.5, 0.5, 1) leaves the normal as it is
+    flat := bendNormal(n, {1, 0, 0}, {0, 1, 0}, {127.5, 127.5, 255}, 1)
+    testing.expect(t, abs(flat.z - 1) < 1e-3)
+    // green up bends toward the bitangent, red toward the tangent
+    up := bendNormal(n, {1, 0, 0}, {0, 1, 0}, {127.5, 255, 127.5}, 1)
+    testing.expect(t, up.y > 0.9)
+    right := bendNormal(n, {1, 0, 0}, {0, 1, 0}, {255, 127.5, 127.5}, 1)
+    testing.expect(t, right.x > 0.9)
+    // a mirrored bitangent keeps the side that the uvs give
+    mirrored := bendNormal(n, {1, 0, 0}, {0, -1, 0}, {127.5, 255, 127.5}, 1)
+    testing.expect(t, mirrored.y < -0.9)
+}

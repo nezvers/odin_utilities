@@ -4,7 +4,8 @@ package meshopt_preview
 // did), normals as colors, and the edges of the triangles. It draws into a pixel buffer that the caller owns (RGBA, 8 bits) so every framework shows it the same way, with a
 // texture made from the pixels; nothing here allocates. Written for inspecting a mesh, not for speed: a few hundred thousand triangles a frame in a release build.
 //
-// Limits: a triangle with a corner behind the camera is not drawn (no clipping), no textures, no transparency.
+// Textures: the base color texture and the normal map of a part (see texture.odin); the other maps are carried by the file format but not drawn.
+// Limits: a triangle with a corner behind the camera is not drawn (no clipping), no transparency, a normal map uses one tangent frame per triangle.
 
 import "core:math"
 import mo ".."
@@ -31,6 +32,7 @@ Style :: struct {
     color_mode: ColorMode,
     wireframe:  bool,
     smooth:     bool,    // light with the vertex normals, else with the normal of the triangle
+    normal_map: bool,    // bend the normal with the normal map of the part (Shaded only)
 }
 
 Target :: struct {
@@ -155,27 +157,42 @@ RenderParts :: proc(target: ^Target, camera: Camera, style: Style, vertices: []m
     // the light comes from above the camera on the left, so a surface that faces the camera is still shaded
     light: Vec3 = normalize(basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35)
     part: int
-    base: [4]u8 = DEFAULT_COLOR
-    texture: ^Texture
+    paint: PartPaint
     for t := 0; t + 2 < len(indices); t += 3 {
         // the parts are in index order, so the part of a triangle only moves forward
-        base = DEFAULT_COLOR
-        texture = nil
+        paint = {base = DEFAULT_COLOR, factor = {1, 1, 1, 1}}
         for part < len(parts) && t >= parts[part].index_offset + parts[part].index_count { part += 1 }
         if part < len(parts) && t >= parts[part].index_offset {
-            base = partColor(parts[part])
+            paint.base, paint.factor = partColor(parts[part]), parts[part].color
             // a texture that could not be decoded has an empty slot: the part keeps its color
-            if image := parts[part].image; image > 0 && image <= len(textures) && textures[image - 1].width > 0 { texture = &textures[image - 1] }
+            if image := parts[part].image; image > 0 && image <= len(textures) && textures[image - 1].width > 0 { paint.texture = &textures[image - 1] }
+            if image := parts[part].maps[.Normal]; style.normal_map && image > 0 && image <= len(textures) && textures[image - 1].width > 0 {
+                paint.normal_map = &textures[image - 1]
+                paint.normal_scale = parts[part].normal_scale if parts[part].normal_scale > 0 else 1
+            }
         }
         ia, ib, ic := indices[t], indices[t + 1], indices[t + 2]
         a, b, c := scratch[ia], scratch[ib], scratch[ic]
         if !(a.visible && b.visible && c.visible) { continue }
-        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), base, texture, parts[part].color if part < len(parts) else {1, 1, 1, 1})
+        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), paint)
     }
 }
 
+// What a part is painted with
 @(private)
-triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: mo.Vertex, a, b, c: Projected, id: u32, shaded_base: [4]u8, texture: ^Texture, factor: [4]f32) {
+PartPaint :: struct {
+    base:         [4]u8,
+    factor:       [4]f32,       // the base color factor (linear)
+    texture:      ^Texture,     // the base color texture or nil
+    normal_map:   ^Texture,     // the normal map or nil
+    normal_scale: f32,
+}
+
+@(private)
+triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: mo.Vertex, a, b, c: Projected, id: u32, paint: PartPaint) {
+    texture: ^Texture = paint.texture
+    factor: [4]f32 = paint.factor
+    shaded_base: [4]u8 = paint.base
     area: f32 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     if abs(area) < 1e-6 { return }
     min_x: int = max(int(math.floor(min(a.x, b.x, c.x))), 0)
@@ -197,8 +214,25 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
     }
     flat_light: f32 = 0.22 + 0.78 * max(dot(face, light), 0)
     inv_area: f32 = 1 / area
-    lod: f32
+    lod, normal_lod: f32
     if texture != nil && style.color_mode == .Shaded { lod = triangleLod(texture^, va.uv, vb.uv, vc.uv, area) }
+    // the tangent frame of the triangle from its uvs (glTF: u to the right, v down, the normal map has green up, so the bitangent points against v)
+    tangent, bitangent: Vec3
+    use_normal_map: bool = paint.normal_map != nil && style.color_mode == .Shaded
+    if use_normal_map {
+        normal_lod = triangleLod(paint.normal_map^, va.uv, vb.uv, vc.uv, area)
+        e1, e2: Vec3 = vb.position - va.position, vc.position - va.position
+        d1, d2: [2]f32 = vb.uv - va.uv, vc.uv - va.uv
+        det: f32 = d1.x * d2.y - d2.x * d1.y
+        if abs(det) < 1e-12 {
+            use_normal_map = false
+        } else {
+            r: f32 = 1 / det
+            tangent = (e1 * d2.y - e2 * d1.y) * r
+            bitangent = (e2 * d1.x - e1 * d2.x) * r * -1
+            use_normal_map = dot(tangent, tangent) > 1e-20
+        }
+    }
     for y in min_y ..= max_y {
         py: f32 = f32(y) + 0.5
         for x in min_x ..= max_x {
@@ -225,6 +259,7 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
                 n = normalize(va.normal * w0 + vb.normal * w1 + vc.normal * w2)
                 if dot(n, forward) > 0 { n = n * -1 }
             }
+            if use_normal_map { n = bendNormal(n, tangent, bitangent, textureSampleLod(paint.normal_map^, va.uv * w0 + vb.uv * w1 + vc.uv * w2, normal_lod), paint.normal_scale) }
             #partial switch style.color_mode {
             case .Normals:
                 color = {u8((n.x * 0.5 + 0.5) * 255), u8((n.y * 0.5 + 0.5) * 255), u8((n.z * 0.5 + 0.5) * 255), 255}
@@ -241,6 +276,20 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
         line(target, b, c)
         line(target, c, a)
     }
+}
+
+// The normal `n` bent by a texel of a normal map (0..255 per channel, tangent space: x along the tangent, y along the bitangent, z along the normal)
+@(private)
+bendNormal :: proc(n, tangent, bitangent: Vec3, texel: [3]f32, scale: f32) -> Vec3 {
+    local: Vec3 = {texel.r / 255 * 2 - 1, texel.g / 255 * 2 - 1, texel.b / 255 * 2 - 1}
+    local.x, local.y = local.x * scale, local.y * scale
+    // the frame is made orthogonal to the interpolated normal; the bitangent keeps the side the uvs give it (mirrored uvs)
+    t: Vec3 = normalize(tangent - n * dot(n, tangent))
+    b: Vec3 = cross(n, t)
+    if dot(b, bitangent) < 0 { b = b * -1 }
+    bent: Vec3 = t * local.x + b * local.y + n * local.z
+    if dot(bent, bent) < 1e-12 { return n }
+    return normalize(bent)
 }
 
 // A line with the depth test (a little in front of the surface it lies on, so the edge is not eaten by its own triangles)
