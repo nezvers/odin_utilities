@@ -526,7 +526,9 @@ statistics :: proc(c: ^ui.Context, stats: mo.Statistics, error: f32, millisecond
     ui.UiLabel(c, fmt.tprintf("ACMR %.3f  ATVR %.3f  overfetch %.3f  overdraw %.3f", stats.cache.acmr, stats.cache.atvr, stats.fetch.overfetch, stats.overdraw.overdraw))
     compression: mo.Compression = state.compression[side]
     ui.UiLabel(c, fmt.tprintf("raw %d KB, compressed %d KB%s; %d meshlets", compression.raw_bytes / 1024, (compression.vertex_bytes + compression.index_bytes) / 1024, "" if compression.round_trip else " (round trip failed)", state.meshlets[side].count))
-    if milliseconds > 0 { ui.UiLabelDim(c, fmt.tprintf("simplification error %.4f, the chain took %.1f ms", error, milliseconds)) }
+    // the time is left out of a scripted test: it changes with every run and would change the stored pictures
+    if milliseconds > 0 && !kit.DEMO_TEST { ui.UiLabelDim(c, fmt.tprintf("simplification error %.4f, the chain took %.1f ms", error, milliseconds)) }
+    else if milliseconds > 0 { ui.UiLabelDim(c, fmt.tprintf("simplification error %.4f", error)) }
 }
 
 // Hands the optimized mesh to the browser as a file: the bytes stay in `save_bytes` until the next save
