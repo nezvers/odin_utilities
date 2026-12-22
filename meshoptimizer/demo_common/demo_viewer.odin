@@ -152,6 +152,7 @@ init :: proc(ctx: ^kit.Context) {
         fb.MemoryFsAdd(&state.fs, "/demo/models/notes.txt", []u8{'h', 'i'})
         fb.MemoryFsAdd(&state.fs, "/demo/models/checker.glb", texturedTorus(context.temp_allocator))
         fb.MemoryFsAdd(&state.fs, "/demo/models/bumpy.glb", bumpyTorus(context.temp_allocator))
+        fb.MemoryFsAdd(&state.fs, "/demo/models/leafy.glb", leafyTorus(context.temp_allocator))
         fb.MemoryFsDirectory(&state.fs, "/demo/saved")
         state.io = fb.IoMemory(&state.fs)
     } else {
@@ -233,6 +234,24 @@ bumpyTorus :: proc(allocator: runtime.Allocator) -> []u8 {
     parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}, image = 1}}
     parts[0].maps[.Normal] = 2
     images: [2]mio.Image = {{mime_type = "image/png", data = color_png[:]}, {mime_type = "image/png", data = bump_png[:]}}
+    return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
+}
+
+// The torus with a texture whose cells are opaque or clear and an alpha mode of Mask: a renderer that cuts the clear cells out shows the background through them
+leafyTorus :: proc(allocator: runtime.Allocator) -> []u8 {
+    colors: [16 * 16][4]u8
+    for y in 0 ..< 16 {
+        for x in 0 ..< 16 { colors[y * 16 + x] = {60, 180, 70, 255} if (x / 4 + y / 4) % 2 == 0 else {60, 180, 70, 0} }
+    }
+    color_png: [dynamic]u8
+    defer delete(color_png)
+    color_image, color_ok := image.pixels_to_image(colors[:], 16, 16)
+    assert(color_ok)
+    assert(png.save_to_buffer(&color_png, &color_image) == nil)
+    vertices, indices := torus(allocator)
+    for &v in vertices { v.uv *= {12, 6} }
+    parts: [1]mo.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}, image = 1, alpha_mode = .Mask, alpha_cutoff = 0.5}}
+    images: [1]mio.Image = {{mime_type = "image/png", data = color_png[:]}}
     return mio.MeshSaveGlbModel(vertices, indices, parts[:], images[:], allocator)
 }
 
@@ -716,6 +735,35 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before + 1 && len(state.images) == 2 && state.out_parts[0].maps[.Normal] == 2 }, "it is loaded with both images"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuMatchesSoftware() }, "the GPU picture agrees with the software picture with the normal map too"),
     kit.Capture("meshoptimizer_viewer_bumpy"),
+    kit.Wait(1),
+
+    // a model with an alpha mask: the GPU renderer cuts the clear cells out (the software renderer ignores alpha, so it draws the whole torus)
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        loads_before = state.loads
+        return kit.DropPush(ctx.backend, "/demo/models/leafy.glb")
+    }, "a model with an alpha mask is dropped"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.loads == loads_before + 1 && state.out_parts[0].alpha_mode == .Mask }, "it is loaded as a mask"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.use_gpu || gpuCutsHoles() }, "the GPU picture shows the background through the clear cells"),
+    kit.Capture("meshoptimizer_viewer_leafy"),
+}
+
+// The optimized view from the GPU has clearly fewer drawn pixels than the software picture of the same mesh (which draws every triangle)
+gpuCutsHoles :: proc() -> bool {
+    width: int = state.targets[1].width
+    pixel_bytes, depth_bytes := rsoft.TargetBytes(width, VIEW_HEIGHT)
+    target: rsoft.Target = {width = width, height = VIEW_HEIGHT, pixels = make([]u8, pixel_bytes, context.temp_allocator), depth = make([]f32, depth_bytes / size_of(f32), context.temp_allocator)}
+    rsoft.RenderParts(&target, state.camera, {smooth = true}, state.out_vertices[:state.result.vertex_count], state.out_indices[:state.result.index_count], state.out_parts[:state.out_part_count], state.projected, state.image_textures, state.tangents)
+    gpu: []u8 = state.target_pixels[1]
+    background: [3]u8 = {rsoft.BACKGROUND.r, rsoft.BACKGROUND.g, rsoft.BACKGROUND.b}
+    gpu_drawn, software_drawn: int
+    for i in 0 ..< width * VIEW_HEIGHT {
+        a: [3]u8 = {gpu[i * 4], gpu[i * 4 + 1], gpu[i * 4 + 2]}
+        b: [3]u8 = {target.pixels[i * 4], target.pixels[i * 4 + 1], target.pixels[i * 4 + 2]}
+        if a != background { gpu_drawn += 1 }
+        if b != background { software_drawn += 1 }
+    }
+    return software_drawn > 1000 && gpu_drawn * 10 < software_drawn * 8
 }
 
 // The picture of the optimized view from the GPU against the software renderer for the same mesh and camera: the same silhouette, and about the same colors where both draw

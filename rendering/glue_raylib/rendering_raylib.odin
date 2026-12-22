@@ -7,8 +7,9 @@ package render_raylib
 // Raylib meshes take 16 bit indices, so a part is uploaded as chunks of triangles without an index buffer (a chunk is at most 65535 vertices). The GPU holds three
 // vertices per triangle: fine for looking at a model, not for a game level.
 // The normal map of a part bends the normal in the shader with the tangent frames of the vertices (`rmesh.VertexFrames`), as `render_software` does.
-// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no metallic, emissive or occlusion maps, no transparency (alpha mode is ignored),
-// triangles outside of every part are not drawn.
+// Transparency: a Mask part discards the pixels whose alpha (texture times the factor) is under its cutoff; a Blend part is drawn after the others, far chunk to near chunk
+// (a chunk is sorted by its center, the triangles inside of one are not: a part that has to look right from everywhere should be a Mask), without writing depth.
+// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no metallic, emissive or occlusion maps, triangles outside of every part are not drawn.
 
 import "base:runtime"
 import "core:math"
@@ -28,6 +29,9 @@ Chunk :: struct {
     texture: int,                 // the index in Model.textures or NO_TEXTURE
     normal_map: int,              // the index in Model.textures or NO_TEXTURE
     normal_scale: f32,
+    alpha_mode: rmesh.PartAlpha,
+    alpha_cutoff: f32,
+    center:  [3]f32,              // of the bounds of its triangles, to sort the blended chunks
 }
 
 // A mesh on the GPU, made by `ModelUpload`
@@ -44,6 +48,8 @@ Renderer :: struct {
     light_loc: i32,
     view_loc:  i32,
     use_normal_loc:   i32,
+    alpha_mode_loc:   i32,
+    alpha_cutoff_loc: i32,
     normal_scale_loc: i32,
     target:    rl.RenderTexture2D,
 }
@@ -77,6 +83,8 @@ uniform vec3 lightDirection;
 uniform vec3 viewDirection;
 uniform float useNormalMap;
 uniform float normalScale;
+uniform float alphaMode;
+uniform float alphaCutoff;
 void main() {
     vec3 n = normalize(normal);
     vec3 b0 = cross(n, tangent.xyz) * tangent.w;
@@ -91,7 +99,8 @@ void main() {
     }
     float shade = 0.22 + 0.78 * max(dot(n, lightDirection), 0.0);
     vec4 base = texture2D(texture0, uv) * colDiffuse;
-    gl_FragColor = vec4(base.rgb * shade, 1.0);
+    if (alphaMode > 0.5 && alphaMode < 1.5 && base.a < alphaCutoff) { discard; }
+    gl_FragColor = vec4(base.rgb * shade, alphaMode > 1.5 ? base.a : 1.0);
 }
 `
 } else {
@@ -122,6 +131,8 @@ uniform vec3 lightDirection;
 uniform vec3 viewDirection;
 uniform float useNormalMap;
 uniform float normalScale;
+uniform float alphaMode;
+uniform float alphaCutoff;
 out vec4 finalColor;
 void main() {
     vec3 n = normalize(normal);
@@ -137,7 +148,8 @@ void main() {
     }
     float shade = 0.22 + 0.78 * max(dot(n, lightDirection), 0.0);
     vec4 base = texture(texture0, uv) * colDiffuse;
-    finalColor = vec4(base.rgb * shade, 1.0);
+    if (alphaMode > 0.5 && alphaMode < 1.5 && base.a < alphaCutoff) { discard; }
+    finalColor = vec4(base.rgb * shade, alphaMode > 1.5 ? base.a : 1.0);
 }
 `
 }
@@ -153,6 +165,8 @@ RendererInit :: proc(renderer: ^Renderer) {
     renderer.view_loc = rl.GetShaderLocation(renderer.shader, "viewDirection")
     renderer.use_normal_loc = rl.GetShaderLocation(renderer.shader, "useNormalMap")
     renderer.normal_scale_loc = rl.GetShaderLocation(renderer.shader, "normalScale")
+    renderer.alpha_mode_loc = rl.GetShaderLocation(renderer.shader, "alphaMode")
+    renderer.alpha_cutoff_loc = rl.GetShaderLocation(renderer.shader, "alphaCutoff")
     renderer.material = rl.LoadMaterialDefault()
     renderer.material.shader = renderer.shader
 }
@@ -197,14 +211,16 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
     made: int
     for part in ranges {
         texture: int = NO_TEXTURE
-        color: rl.Color = {u8(clamp(part.color.r, 0, 1) * 255), u8(clamp(part.color.g, 0, 1) * 255), u8(clamp(part.color.b, 0, 1) * 255), 255}
+        alpha: u8 = u8(clamp(part.color.a, 0, 1) * 255)
+        color: rl.Color = {u8(clamp(part.color.r, 0, 1) * 255), u8(clamp(part.color.g, 0, 1) * 255), u8(clamp(part.color.b, 0, 1) * 255), alpha}
         if image := part.image; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 {
             texture = image - 1
         } else if len(parts) > 0 {
             // the color the CPU renderer shows for a part without a texture (the linear factor as an sRGB color)
-            color = {srgb(part.color.r), srgb(part.color.g), srgb(part.color.b), 255}
+            color = {srgb(part.color.r), srgb(part.color.g), srgb(part.color.b), alpha}
         } else {
             color = {190, 198, 210, 255}
+            alpha = 255
         }
         normal_map: int = NO_TEXTURE
         if image := part.maps[.Normal]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { normal_map = image - 1 }
@@ -212,12 +228,22 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         triangles: int = min(part.index_count, len(indices) - part.index_offset) / 3
         for start := 0; start < triangles; start += CHUNK_TRIANGLES {
             n: int = min(CHUNK_TRIANGLES, triangles - start)
-            model.chunks[made] = {mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1}
+            model.chunks[made] = {mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, center = triangleCenter(vertices, indices[(first + start) * 3:][:n * 3])}
             made += 1
         }
     }
     model.chunks = model.chunks[:made]
     return made > 0
+}
+
+@(private)
+triangleCenter :: proc(vertices: []rmesh.Vertex, indices: []u32) -> [3]f32 {
+    low, high: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
+    for index in indices {
+        low = {min(low.x, vertices[index].position.x), min(low.y, vertices[index].position.y), min(low.z, vertices[index].position.z)}
+        high = {max(high.x, vertices[index].position.x), max(high.y, vertices[index].position.y), max(high.z, vertices[index].position.z)}
+    }
+    return (low + high) * 0.5
 }
 
 @(private)
@@ -286,15 +312,38 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     rl.BeginMode3D(view)
     rlgl.DisableBackfaceCulling()
     default_texture: rl.Texture2D = {id = rlgl.GetTextureIdDefault(), width = 1, height = 1, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
-    for chunk in model.chunks {
-        renderer.material.maps[rl.MaterialMapIndex.ALBEDO].color = chunk.color
-        renderer.material.maps[rl.MaterialMapIndex.ALBEDO].texture = default_texture if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
-        use_map: f32 = 1 if normal_maps && chunk.normal_map != NO_TEXTURE else 0
-        scale: f32 = chunk.normal_scale
-        rl.SetShaderValue(renderer.shader, renderer.use_normal_loc, &use_map, .FLOAT)
-        rl.SetShaderValue(renderer.shader, renderer.normal_scale_loc, &scale, .FLOAT)
-        renderer.material.maps[rl.MaterialMapIndex.NORMAL].texture = default_texture if use_map == 0 else model.textures[chunk.normal_map]
-        rl.DrawMesh(chunk.mesh, renderer.material, 1)
+    // opaque and masked chunks first, with depth; then the blended ones from far to near without writing depth, over what is there
+    order: []int = make([]int, len(model.chunks), context.temp_allocator)
+    distances: []f32 = make([]f32, len(model.chunks), context.temp_allocator)
+    blended: int
+    for chunk, i in model.chunks {
+        if chunk.alpha_mode == .Blend {
+            order[blended] = i
+            offset: [3]f32 = chunk.center - basis.eye
+            distances[i] = offset.x * offset.x + offset.y * offset.y + offset.z * offset.z
+            blended += 1
+        } else {
+            drawChunk(renderer, model, chunk, default_texture, normal_maps)
+        }
+    }
+    if blended > 0 {
+        // the alpha of the picture stays as the background has it (a picture that is read back keeps its opacity)
+        rlgl.SetBlendFactorsSeparate(rlgl.SRC_ALPHA, rlgl.ONE_MINUS_SRC_ALPHA, rlgl.ZERO, rlgl.ONE, rlgl.FUNC_ADD, rlgl.FUNC_ADD)
+        rl.BeginBlendMode(.CUSTOM_SEPARATE)
+        rlgl.DisableDepthMask()
+        // insertion sort: a model has a handful of blended chunks
+        for i in 1 ..< blended {
+            held: int = order[i]
+            j: int = i
+            for j > 0 && distances[order[j - 1]] < distances[held] {
+                order[j] = order[j - 1]
+                j -= 1
+            }
+            order[j] = held
+        }
+        for i in order[:blended] { drawChunk(renderer, model, model.chunks[i], default_texture, normal_maps) }
+        rlgl.EnableDepthMask()
+        rl.EndBlendMode()
     }
     rlgl.EnableBackfaceCulling()
     rl.EndMode3D()
@@ -319,4 +368,20 @@ ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, widt
     row: int = width * 4
     // a render texture is upside down
     for y in 0 ..< height { copy(pixels[y * row:][:row], source[(height - 1 - y) * row:][:row]) }
+}
+
+@(private)
+drawChunk :: proc(renderer: ^Renderer, model: Model, chunk: Chunk, default_texture: rl.Texture2D, normal_maps: bool) {
+    renderer.material.maps[rl.MaterialMapIndex.ALBEDO].color = chunk.color
+    renderer.material.maps[rl.MaterialMapIndex.ALBEDO].texture = default_texture if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
+    use_map: f32 = 1 if normal_maps && chunk.normal_map != NO_TEXTURE else 0
+    scale: f32 = chunk.normal_scale
+    mode: f32 = f32(int(chunk.alpha_mode))
+    cutoff: f32 = chunk.alpha_cutoff
+    rl.SetShaderValue(renderer.shader, renderer.use_normal_loc, &use_map, .FLOAT)
+    rl.SetShaderValue(renderer.shader, renderer.normal_scale_loc, &scale, .FLOAT)
+    rl.SetShaderValue(renderer.shader, renderer.alpha_mode_loc, &mode, .FLOAT)
+    rl.SetShaderValue(renderer.shader, renderer.alpha_cutoff_loc, &cutoff, .FLOAT)
+    renderer.material.maps[rl.MaterialMapIndex.NORMAL].texture = default_texture if use_map == 0 else model.textures[chunk.normal_map]
+    rl.DrawMesh(chunk.mesh, renderer.material, 1)
 }
