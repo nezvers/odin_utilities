@@ -1,0 +1,47 @@
+package demo_karl2d
+
+import k2 "../../../karl2d"
+import kit "../../../demo_kit"
+import demo_common "../demo_common"
+import im ".."
+import ik "../glue_karl2d"
+
+cards: ik.Cards
+cards_target: k2.Render_Texture
+cards_size: [2]int
+cards_scratch: [demo_common.CARDS_MAX]k2.R3d_Instance
+
+cardsInstall :: proc() {
+    demo_common.cards_drawer = {name = "Karl2D 3D layer", init = cardsInit, unload = cardsUnload, pixels = cardsPixels}
+}
+
+cardsInit :: proc(params: im.BakeParams, color_atlas: []u8) -> bool {
+    // a capture run has started the 3D layer already (demo_kit/glue_karl2d)
+    when !kit.DEMO_CAPTURE { ensure(k2.r3d_init()) }
+    return ik.CardsInit(&cards, params, color_atlas)
+}
+
+cardsUnload :: proc() {
+    ik.CardsUnload(&cards)
+    if cards_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(cards_target) }
+    cards_target = {}
+}
+
+cardsPixels :: proc(view: demo_common.CardsView, quads: []im.CardQuad, starts: []int, width, height: int, background: [4]u8, pixels: []u8) {
+    if cards_target.render_target == k2.RENDER_TARGET_NONE || cards_size != {width, height} {
+        if cards_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(cards_target) }
+        cards_target = k2.create_render_texture(width, height)
+        cards_size = {width, height}
+    }
+    k2.set_render_texture(cards_target)
+    k2.clear({background.r, background.g, background.b, background.a})
+    camera: k2.R3d_Camera = {position = view.eye, target = view.target, up = {0, 1, 0}, fov_y_degrees = view.fov_degrees, near = view.near, far = view.far}
+    environment: k2.R3d_Environment = k2.r3d_environment_default()
+    environment.fog_density = 0
+    k2.r3d_begin_scene(camera, environment)
+    ik.CardsDraw(cards, quads, starts, cards_scratch[:])
+    k2.r3d_end_scene()
+    read, _, _, ok := k2.r3d_read_pixels(cards_target, context.temp_allocator)
+    k2.set_render_texture(nil)
+    if ok { copy(pixels[:width * height * 4], read) }
+}
