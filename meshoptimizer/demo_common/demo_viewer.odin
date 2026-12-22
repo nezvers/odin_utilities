@@ -307,7 +307,10 @@ update :: proc(ctx: ^kit.Context) {
             name_buffer: [fb.NAME_MAX]u8
             name: string = state.io.pick_name(state.io.user, name_buffer[:])
             count, err := state.io.pick_take(state.io.user, state.file_bytes)
-            if err == .NONE { loadModel(name, state.file_bytes[:count]) } else { say("%s: %s", name, fb.ErrorText(err)) }
+            if err == .NONE { loadModel(name, state.file_bytes[:count]) } else {
+                if state.io.pick_discard != nil { state.io.pick_discard(state.io.user) }
+                say("%s: %s", name, fb.ErrorText(err))
+            }
         }
     }
     if state.dirty { optimize() }

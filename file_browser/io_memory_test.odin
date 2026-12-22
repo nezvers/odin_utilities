@@ -133,5 +133,5 @@ test_the_imports_of_the_web_page_match_the_foreign_procs :: proc(t: ^testing.T) 
         names += 1
         testing.expectf(t, strings.contains(string(javascript), strings.concatenate({name, ": function"}, context.temp_allocator)), "file_browser.js has no import %s", name)
     }
-    testing.expect(t, names == 5, "five foreign procs")
+    testing.expect(t, names == 6, "six foreign procs")
 }

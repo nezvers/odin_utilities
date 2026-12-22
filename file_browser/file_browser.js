@@ -133,6 +133,11 @@ const fileBrowserJsImports = {
 			return bytes.length;
 		},
 
+		file_browser_pick_discard: function () {
+			fileBrowserPick.bytes = null;
+			fileBrowserPick.status = 0;
+		},
+
 		file_browser_download: function (namePointer, nameLength, dataPointer, dataLength) {
 			const name = fileBrowserString(namePointer, nameLength);
 			// a copy: the memory of the program changes after this call

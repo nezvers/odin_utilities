@@ -98,7 +98,8 @@ Io :: struct {
     pick_start: proc(user: rawptr, accept: string),                     // open the chooser, `accept` is ".png,.jpg" or ""
     pick_poll: proc(user: rawptr) -> PickStatus,
     pick_name: proc(user: rawptr, buffer: []u8) -> string,            // the name of the chosen file
-    pick_take: proc(user: rawptr, buffer: []u8) -> (count: int, err: Error),   // the bytes of it into `buffer`; TOO_BIG when they do not fit (the file stays for a bigger buffer)
+    pick_take: proc(user: rawptr, buffer: []u8) -> (count: int, err: Error),   // the bytes of it into `buffer`; TOO_BIG when they do not fit (the file stays for a bigger buffer or a `pick_discard`)
+    pick_discard: proc(user: rawptr),                                   // optional: forget a ready file that was not taken (one that did not fit), so `pick_poll` says pending again
     download: proc(user: rawptr, name: string, data: []u8) -> Error,  // hand a file to the person (the browser saves it in its downloads folder)
 }
 
