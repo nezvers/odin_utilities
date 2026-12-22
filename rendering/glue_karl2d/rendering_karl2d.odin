@@ -6,9 +6,8 @@ package render_karl2d
 // Karl2D has to be started with `depth_test = true` and `karl2d.r3d_init()` called once.
 //
 // The normal map of a part bends the normal in the pixel shader of the layer (a tangent frame from the screen derivatives of the position and the uv: one frame per triangle).
-// Limits: Shaded only (no triangle colors, no normals as colors, no edges), no metallic, emissive or occlusion maps, a Mask part is cut out by the layer (`R3d_Material.cutout`, the alpha of the texture times the factor under the cutoff is discarded); the layer has no blending, so a Blend part
-// is cut out at 0.5 when it has a texture and drawn opaque when it has none,
-// back faces are culled (a part is wound to face its vertex normals; the CPU renderer draws both sides, and a part that mixes windings shows holes here), triangles outside of every part are not drawn.
+// Limits: Shaded only (no triangle colors, no normals as colors, no edges), a Mask part is cut out by the layer (`R3d_Material.cutout`), a Blend part is blended after the others, far to near by the center of the part (a part is one piece, so two blended parts that cross are not
+// ordered inside), both sides of every part are drawn, emissive, occlusion and metal are the layer's own (`R3d_Material.emissive`, `occlusion_map`, `metal`: a Blinn Phong highlight as in the CPU renderer), triangles outside of every part are not drawn.
 
 import "base:runtime"
 import "core:math"
@@ -28,6 +27,15 @@ Chunk :: struct {
     normal_map: int,          // the index in Model.textures or NO_TEXTURE
     normal_scale: f32,
     cutout:  f32,                 // 0 for an opaque part
+    blend:   bool,
+    double_sided: bool,
+    emissive: [3]f32,             // display space, added after the shading
+    emissive_map: int,
+    occlusion_map: int,
+    occlusion_strength: f32,
+    metallic, roughness: f32,
+    metal_map: int,
+    center:  [3]f32,
 }
 
 // A mesh on the GPU, made by `ModelUpload`
@@ -140,11 +148,23 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         switch part.alpha_mode {
         case .Opaque:
         case .Mask: cutout = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5
-        case .Blend: cutout = 0.5 if texture != NO_TEXTURE else 0
+        case .Blend:
         }
         normal_map: int = NO_TEXTURE
         if image := part.maps[.Normal]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { normal_map = image - 1 }
-        model.chunks[made] = {mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout}
+        emissive_map, occlusion_map, metal_map: int = NO_TEXTURE, NO_TEXTURE, NO_TEXTURE
+        if image := part.maps[.Emissive]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { emissive_map = image - 1 }
+        if image := part.maps[.Occlusion]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { occlusion_map = image - 1 }
+        if image := part.maps[.MetallicRoughness]; image > 0 && image <= len(images) && model.textures[image - 1] != k2.TEXTURE_NONE { metal_map = image - 1 }
+        low, high: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
+        for i in 0 ..< used {
+            position: [3]f32 = local_vertices[i].position
+            low = {min(low.x, position.x), min(low.y, position.y), min(low.z, position.z)}
+            high = {max(high.x, position.x), max(high.y, position.y), max(high.z, position.z)}
+        }
+        model.chunks[made] = {mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, double_sided = true,
+            emissive = {srgb(part.emissive[0]), srgb(part.emissive[1]), srgb(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1,
+            metallic = part.metallic, roughness = part.roughness, metal_map = metal_map, center = (low + high) * 0.5}
         made += 1
     }
     model.chunks = model.chunks[:made]
@@ -180,7 +200,7 @@ ModelUnload :: proc(model: ^Model) {
 }
 
 // Draws the model into the target that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
-// `material_maps` is for the same calls as the raylib glue: the layer has no emissive color and no occlusion map, so it changes nothing here.
+// `material_maps` switches the emissive color and map, the occlusion map and the metal look.
 ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
@@ -203,16 +223,52 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     material.rim_color = {}
     material.outline_width = 0
     k2.r3d_begin_scene(view, environment)
-    for chunk in model.chunks {
+    order, order_err := make([]int, len(model.chunks), context.temp_allocator)
+    if order_err != nil { return }
+    opaque: int
+    for chunk, i in model.chunks { if !chunk.blend { order[opaque] = i; opaque += 1 } }
+    count: int = opaque
+    for chunk, i in model.chunks { if chunk.blend { order[count] = i; count += 1 } }
+    distance :: proc(model: Model, index: int, eye: [3]f32) -> f32 {
+        d: [3]f32 = model.chunks[index].center - eye
+        return d.x * d.x + d.y * d.y + d.z * d.z
+    }
+    for i in opaque + 1 ..< count {
+        held: int = order[i]
+        j: int = i
+        for j > opaque && distance(model, order[j - 1], basis.eye) < distance(model, held, basis.eye) {
+            order[j] = order[j - 1]
+            j -= 1
+        }
+        order[j] = held
+    }
+    for index in order[:count] {
+        chunk: Chunk = model.chunks[index]
         material.tint = chunk.tint
         material.albedo = k2.TEXTURE_NONE if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
         material.cutout = chunk.cutout
         // an opaque part ignores the alpha of its factor, as the others do
-        if chunk.cutout == 0 { material.tint.a = 1 }
+        if chunk.cutout == 0 && !chunk.blend { material.tint.a = 1 }
+        material.blend = chunk.blend
+        material.double_sided = chunk.double_sided
         material.normal_map = k2.TEXTURE_NONE
         if normal_maps && chunk.normal_map != NO_TEXTURE {
             material.normal_map = model.textures[chunk.normal_map]
             material.normal_scale = chunk.normal_scale
+        }
+        material.emissive, material.emissive_map, material.occlusion_map, material.metal, material.metal_map = {}, k2.TEXTURE_NONE, k2.TEXTURE_NONE, false, k2.TEXTURE_NONE
+        if material_maps {
+            material.emissive = chunk.emissive
+            if chunk.emissive_map != NO_TEXTURE { material.emissive_map = model.textures[chunk.emissive_map] }
+            if chunk.occlusion_map != NO_TEXTURE {
+                material.occlusion_map = model.textures[chunk.occlusion_map]
+                material.occlusion_strength = chunk.occlusion_strength
+            }
+            if chunk.metallic > 0 || chunk.metal_map != NO_TEXTURE {
+                material.metal = true
+                material.metallic, material.roughness = chunk.metallic, chunk.roughness
+                if chunk.metal_map != NO_TEXTURE { material.metal_map = model.textures[chunk.metal_map] }
+            }
         }
         k2.r3d_draw_one(chunk.mesh, material, 1)
     }
