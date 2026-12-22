@@ -17,7 +17,7 @@ The pieces for drawing meshes. Import only what you need; they build for the web
 | Piece | What it is | State |
 |---|---|---|
 | [mesh](mesh/README.md) | the shared types: `Vertex` and `Part` (a range of indices with its material) | done |
-| [texture](texture/README.md) | decode PNG and JPEG into RGBA, the chain of smaller levels, bilinear and trilinear sampling, the level of detail of a triangle | done |
+| [texture](texture/README.md) | decode PNG and JPEG into RGBA, the chain of smaller levels, bilinear and trilinear sampling, the level of detail of a pixel | done |
 | [camera](camera/README.md) | orbit camera: frame a box, orbit, zoom, pan, the screen directions | done |
 | [projected](projected/README.md) | a draw list of flat lit screen space triangles, lines, points and labels, sorted far to near, with a `demo_kit` glue (`projected/kit`); what `box3d_physics` draws with | done |
 | [software](software/README.md) | CPU rasterizer into a pixel buffer: depth buffer, flat or smooth shading, textures with mipmaps, normal maps, per part materials, edges | done |

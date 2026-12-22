@@ -186,6 +186,29 @@ clipNear :: proc(target: ^Target, style: Style, light: Vec3, basis: rcam.Basis, 
     if n == 4 { triangle(target, style, light, basis.forward, poly[0], poly[2], poly[3], poly_screen[0], poly_screen[2], poly_screen[3], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[2:3] if has_frames else nil, poly_frame[3:4] if has_frames else nil) }
 }
 
+// The uv of a pixel, perspective correct (the weights are divided by the depth of their corner: uv is not linear on the screen), and the level of detail of the pixel from the uv
+// one pixel to the right and one down
+@(private)
+pixelUv :: proc(texture: rtex.Texture, va, vb, vc: rmesh.Vertex, a, b, c: Projected, inv_area: f32, px, py: f32) -> (uv: [2]f32, lod: f32) {
+    uv = uvAt(va, vb, vc, a, b, c, inv_area, px, py)
+    lod = rtex.TextureFootprintLod(texture, uvAt(va, vb, vc, a, b, c, inv_area, px + 1, py) - uv, uvAt(va, vb, vc, a, b, c, inv_area, px, py + 1) - uv)
+    return
+}
+
+@(private)
+uvAt :: proc(va, vb, vc: rmesh.Vertex, a, b, c: Projected, inv_area: f32, px, py: f32) -> [2]f32 {
+    w0: f32 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) * inv_area
+    w1: f32 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) * inv_area
+    q0, q1, q2: f32 = w0 / a.z, w1 / b.z, (1 - w0 - w1) / c.z
+    return (va.uv * q0 + vb.uv * q1 + vc.uv * q2) / (q0 + q1 + q2)
+}
+
+@(private)
+normalTexel :: proc(texture: rtex.Texture, va, vb, vc: rmesh.Vertex, a, b, c: Projected, inv_area: f32, px, py: f32) -> [3]f32 {
+    uv, lod := pixelUv(texture, va, vb, vc, a, b, c, inv_area, px, py)
+    return rtex.TextureSampleLod(texture, uv, lod)
+}
+
 // What a part is painted with
 @(private)
 PartPaint :: struct {
@@ -222,13 +245,10 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
     }
     flat_light: f32 = 0.22 + 0.78 * max(dot(face, light), 0)
     inv_area: f32 = 1 / area
-    lod, normal_lod: f32
-    if texture != nil && style.color_mode == .Shaded { lod = rtex.TextureTriangleLod(texture^, va.uv, vb.uv, vc.uv, area) }
     // the tangent frame of the triangle from its uvs (glTF: u to the right, v down, the normal map has green up, so the bitangent points against v)
     tangent, bitangent: Vec3
     use_normal_map: bool = paint.normal_map != nil && style.color_mode == .Shaded
     if use_normal_map {
-        normal_lod = rtex.TextureTriangleLod(paint.normal_map^, va.uv, vb.uv, vc.uv, area)
         valid: bool
         tangent, bitangent, valid = triangleFrame(va, vb, vc)
         use_normal_map = valid || len(frame_a) > 0
@@ -250,13 +270,13 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
             pixel_base: [4]u8 = base
             // texture times the color factor (the glTF rule), as a base for the shading
             if texture != nil && style.color_mode == .Shaded {
-                uv: [2]f32 = va.uv * w0 + vb.uv * w1 + vc.uv * w2
+                uv, lod := pixelUv(texture^, va, vb, vc, a, b, c, inv_area, px, py)
                 texel: [3]f32 = rtex.TextureSampleLod(texture^, uv, lod)
                 pixel_base = {u8(texel.r * clamp(factor.r, 0, 1)), u8(texel.g * clamp(factor.g, 0, 1)), u8(texel.b * clamp(factor.b, 0, 1)), 255}
             }
             n: Vec3 = face
             if style.smooth {
-                n = normalize(va.normal * w0 + vb.normal * w1 + vc.normal * w2)
+                n = normalize((va.normal * (w0 / a.z) + vb.normal * (w1 / b.z) + vc.normal * (w2 / c.z)) * z)
                 if dot(n, forward) > 0 { n = n * -1 }
             }
             if use_normal_map {
@@ -266,7 +286,7 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
                     pixel_bitangent = frame_a[0][1] * w0 + frame_b[0][1] * w1 + frame_c[0][1] * w2
                 }
                 if dot(pixel_tangent, pixel_tangent) > 1e-20 {
-                    n = bendNormal(n, pixel_tangent, pixel_bitangent, rtex.TextureSampleLod(paint.normal_map^, va.uv * w0 + vb.uv * w1 + vc.uv * w2, normal_lod), paint.normal_scale)
+                    n = bendNormal(n, pixel_tangent, pixel_bitangent, normalTexel(paint.normal_map^, va, vb, vc, a, b, c, inv_area, px, py), paint.normal_scale)
                 }
             }
             #partial switch style.color_mode {

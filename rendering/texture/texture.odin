@@ -129,11 +129,13 @@ TextureSampleLod :: proc(texture: Texture, uv: [2]f32, lod: f32) -> [3]f32 {
     return near * (1 - blend) + far * blend
 }
 
-// The level of detail of a triangle: half the log2 of how many texels fall on one pixel (constant over the triangle, cheap and good enough for a preview)
-TextureTriangleLod :: proc(texture: Texture, uv_a, uv_b, uv_c: [2]f32, screen_area: f32) -> f32 {
-    uv_area: f32 = abs((uv_b.x - uv_a.x) * (uv_c.y - uv_a.y) - (uv_b.y - uv_a.y) * (uv_c.x - uv_a.x)) * 0.5
-    texels: f32 = uv_area * f32(texture.width) * f32(texture.height)
-    pixels: f32 = abs(screen_area) * 0.5
-    if texels <= 0 || pixels <= 0 { return 0 }
-    return max(0.5 * math.log2(texels / pixels), 0)
+// The level of detail of a pixel: the log2 of how many texels one pixel step covers, from how far the uv moves for a step right and a step down (the bigger of the two,
+// so a surface seen at a steep angle is blurred along its long side rather than aliased)
+TextureFootprintLod :: proc(texture: Texture, uv_dx, uv_dy: [2]f32) -> f32 {
+    size: [2]f32 = {f32(texture.width), f32(texture.height)}
+    along_x: [2]f32 = uv_dx * size
+    along_y: [2]f32 = uv_dy * size
+    texels: f32 = max(math.sqrt(along_x.x * along_x.x + along_x.y * along_x.y), math.sqrt(along_y.x * along_y.x + along_y.y * along_y.y))
+    if texels <= 1 { return 0 }
+    return math.log2(texels)
 }
