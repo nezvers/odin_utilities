@@ -307,3 +307,99 @@ test_quads_carry_the_hand_over_of_their_plant :: proc(t: ^testing.T) {
     CardsBucket(card, grid, instances[:], {0, 5, 0}, out[:], starts[:])
     for quad in out { testing.expect(t, quad.limit == 0) }
 }
+
+// ---- the textured bake
+
+// A quad of 2 x 2 metres standing on the ground, facing +z, uv 0..1 with v down
+texturedQuad :: proc(material: int, normal: vec3) -> [2]BakeTriangle {
+    a: vec3 = {-1, 0, 0}
+    b: vec3 = {1, 0, 0}
+    c: vec3 = {1, 2, 0}
+    d: vec3 = {-1, 2, 0}
+    return {
+        {corners = {a, b, c}, uv = {{0, 1}, {1, 1}, {1, 0}}, normals = {normal, normal, normal}, material = material},
+        {corners = {a, c, d}, uv = {{0, 1}, {1, 0}, {0, 0}}, normals = {normal, normal, normal}, material = material},
+    }
+}
+
+bakeQuad :: proc(triangles: []BakeTriangle, materials: []BakeMaterial, color, surface: []u8) -> (BakeParams, bool) {
+    params: BakeParams = {grid = GridMake(9), texels = 16, samples = 3}
+    samples: [16 * 3 * 16 * 3]BakeSample
+    valid: [9 * 16 * 16]u8
+    _, ok := BakeTextured(params, triangles, materials, {samples[:], valid[:]}, color, surface)
+    return params, ok
+}
+
+// the share of texels of a view that are drawn in the left and in the right half
+halves :: proc(params: BakeParams, color, surface: []u8, frame: int) -> (left, right: f32) {
+    for y in 0 ..< 16 {
+        for x in 0 ..< 16 {
+            texel: Texel = AtlasRead(params, color, surface, frame, (f32(x) + 0.5) / 16, (f32(y) + 0.5) / 16)
+            if texel.alpha == 0 { continue }
+            if x < 8 { left += 1 } else { right += 1 }
+        }
+    }
+    return left / 128, right / 128
+}
+
+@(test)
+test_a_leaf_texture_cuts_holes_where_its_alpha_is_low :: proc(t: ^testing.T) {
+    // 2 x 1 texels: transparent on the left, opaque red on the right; the mirrored one has them swapped
+    pixels: [8]u8 = {255, 0, 0, 0, 255, 0, 0, 255}
+    mirrored: [8]u8 = {255, 0, 0, 255, 255, 0, 0, 0}
+    color: [9 * 16 * 16 * 4]u8
+    surface: [9 * 16 * 16 * 4]u8
+    front: int
+    results: [2][2]f32
+    for variant in 0 ..< 2 {
+        materials: [1]BakeMaterial = {BakeMaterialMake(pixels[:] if variant == 0 else mirrored[:], 2, 1, 0.5, true)}
+        quad: [2]BakeTriangle = texturedQuad(0, {})
+        params, ok := bakeQuad(quad[:], materials[:], color[:], surface[:])
+        testing.expect(t, ok)
+        front = FrameOf(params.grid, {0, 0, 1})
+        results[variant][0], results[variant][1] = halves(params, color[:], surface[:], front)
+    }
+    // one half is a hole, the other is drawn, and the mirrored texture swaps them
+    testing.expectf(t, results[0][0] + results[0][1] > 0.6 && results[0][0] + results[0][1] < 0.8, "one half of the 70 percent tall quad drawn: %v", results[0])
+    testing.expectf(t, abs(results[0][0] - results[0][1]) > 0.6, "the halves differ: %v", results[0])
+    testing.expectf(t, near(results[0][0], results[1][1], 0.08) && near(results[0][1], results[1][0], 0.08), "mirrored: %v %v", results[0], results[1])
+}
+
+@(test)
+test_the_tint_multiplies_the_texture_and_a_texture_less_material_is_its_tint :: proc(t: ^testing.T) {
+    white: [4]u8 = {255, 255, 255, 255}
+    color: [9 * 16 * 16 * 4]u8
+    surface: [9 * 16 * 16 * 4]u8
+    materials: [2]BakeMaterial = {BakeMaterialMake(white[:], 1, 1, 0, true), BakeMaterialMake(nil, 0, 0, 0, true)}
+    materials[0].tint = {1, 0, 0, 1}
+    materials[1].tint = {0, 0, 1, 1}
+    for m in 0 ..< 2 {
+        quad: [2]BakeTriangle = texturedQuad(0, {})
+        params, ok := bakeQuad(quad[:], materials[m:][:1], color[:], surface[:])
+        testing.expect(t, ok)
+        centre: Texel = AtlasRead(params, color[:], surface[:], FrameOf(params.grid, {0, 0, 1}), 0.5, 0.5)
+        expected: [3]u8 = {255, 0, 0} if m == 0 else {0, 0, 255}
+        testing.expectf(t, centre.alpha == 255 && centre.color == expected, "material %d: %v alpha %d", m, centre.color, centre.alpha)
+    }
+}
+
+@(test)
+test_corner_normals_give_the_baked_normal_and_a_missing_one_the_face :: proc(t: ^testing.T) {
+    white: [4]u8 = {255, 255, 255, 255}
+    materials: [1]BakeMaterial = {BakeMaterialMake(white[:], 1, 1, 0, false)}
+    color: [9 * 16 * 16 * 4]u8
+    surface: [9 * 16 * 16 * 4]u8
+    quad: [2]BakeTriangle = texturedQuad(0, {0, 1, 0})
+    params, ok := bakeQuad(quad[:], materials[:], color[:], surface[:])
+    testing.expect(t, ok)
+    smooth: Texel = AtlasRead(params, color[:], surface[:], FrameOf(params.grid, {0, 0, 1}), 0.5, 0.5)
+    testing.expectf(t, nearVec(smooth.normal, {0, 1, 0}, 0.03), "smooth normal %v", smooth.normal)
+    quad = texturedQuad(0, {})
+    params, ok = bakeQuad(quad[:], materials[:], color[:], surface[:])
+    testing.expect(t, ok)
+    flat: Texel = AtlasRead(params, color[:], surface[:], FrameOf(params.grid, {0, 0, 1}), 0.5, 0.5)
+    testing.expectf(t, nearVec(flat.normal, {0, 0, 1}, 0.03), "face normal %v", flat.normal)
+    // one sided: the back of the quad is not drawn from behind
+    back: Texel = AtlasRead(params, color[:], surface[:], FrameOf(params.grid, {0, 0.001, -1}), 0.5, 0.5)
+    testing.expect(t, back.alpha == 0)
+}

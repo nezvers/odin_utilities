@@ -11,7 +11,8 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] The hand over fade (dither) in the card shader (raylib, `CardsBucket`'s `hand_over`)
 - [x] A shader hook in the Karl2D fork (card mode of the 3D layer shaders): cards blend, light and fade
 - [x] Select the cards with `foliage.Select` (frustum and range) and keep a mesh for the near ones, so the demo shows the hand over (`Trees` in both glues, `MeshInstance`)
-- (medium) Bake from glTF meshes with their textures and alpha cut out leaves (needs a texture sampler in the rasterizer), smooth normals
+- [x] Bake from glTF meshes with their textures and alpha cut out leaves, smooth normals (`BakeTextured`, `glue_gltf`, `tool/bake`)
+- (low) Normal maps, emissive and vertex colors in the textured bake
 - (medium) The top view's uv turn by the eye heading (null3D `topTurn`), so a camera high above reads the view straight up upright for any turn
 - (medium) A merged middle band: group far plants by cell and merge their meshes into one draw per cell (null3D `merge.ts`, mirrored copies flip the winding)
 - (low) Ambient occlusion in the bake with a BVH of the triangles, and a per plant mean roughness
