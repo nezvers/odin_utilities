@@ -188,7 +188,7 @@ drawHeightField :: proc(transform: b3.Transform, hf: ^b3.HeightFieldData, color:
 // Is the box of a shape (local bounds, scale, transform) possibly on the screen: its bounding sphere against the camera
 @(private="file")
 boundsInView :: proc(transform: b3.Transform, bounds: b3.AABB, scale: b3.Vec3) -> bool {
-    camera: ^Camera = draw_list.camera
+    camera: ^Camera = draw_camera
     if camera == nil { return false }
     low: b3.Vec3 = bounds.lowerBound * scale
     high: b3.Vec3 = bounds.upperBound * scale
