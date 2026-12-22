@@ -56,6 +56,17 @@ mesh_visible, card_visible := im.HandOverFade(distance, switch_at, card.reach)  
 
   The whole frame is select, the plants of the cells, the split into meshes and cards, and `CardsBucket`. The cache of these runs had 16 384 slots: the 2 400 m row thrashes it (warm is not much below cold), so give a cache about twice the cells in view. `CardsBucket` costs about 78 ns a plant (1 000 plants 74 us, 10 000 766 us, 40 000 3.1 ms, 100 000 7.9 ms), a little over twice one `Place` a plant (34 us, 356 us, 1.4 ms, 3.7 ms), the least any renderer does; the hand over fields add nothing measurable. So the grouping is not the limit: a 600 m forest of 1 260 plants is 0.2 ms of CPU before the GPU draws 25 instanced card draws and the near meshes, instead of 1 260 draws or a mesh each.
 
+- **What the GPU side costs** (the `forest` demo, key H cycles the modes: hand over, every tree a card, every tree its mesh; the demo script times the drawer's call, the render and the read back that waits for the GPU, over 112 frames per mode at one camera after a warm up pass; 4 711 trees in view, 640 x 360, a desktop GPU, `-o:speed`; `-define:TREE_SEGMENTS=32` makes the tree finer; milliseconds a frame):
+
+  | tree | framework | hand over | cards only | meshes only |
+  |---|---|---|---|---|
+  | 212 triangles | raylib | 1.1 to 3.6 | 1.1 to 2.1 | 3.2 to 3.5 |
+  | 212 triangles | Karl2D | 3.2 to 3.6 | 4.3 to 4.5 | 4.7 to 5.1 |
+  | 2 912 triangles | raylib | 1.2 to 1.4 | 1.8 to 3.2 | 6.7 to 7.3 |
+  | 2 912 triangles | Karl2D | 1.9 | 3.0 to 3.1 | 7.0 to 7.2 |
+
+  Read it as an order of magnitude, not a benchmark: the two runs of a row differ (the raylib rows by a factor of two or three, the Karl2D rows with the heavy tree by 0.1 ms), and the read back and the instance upload are a fixed cost of a few tenths of a millisecond to a few milliseconds that hides the difference for a light tree. With a tree of 2 912 triangles (6 x the demo's) drawing all 4 711 trees as meshes costs 7 ms, 2 to 4 times the cards (13.7 million triangles against 4 711 quads) and the hand over, with meshes only where they are near, 1.2 to 1.9 ms, 4 to 6 times less than all meshes. A tree of 212 triangles is cheap enough for the GPU that the cards save little (on raylib about 2 times, on Karl2D 10 percent), and the real gain is for trees with thousands of triangles and for the draw calls.
+
 Known limits: flat color and flat normal per triangle (no textures, no alpha cut out leaves, no smooth shading); no ambient occlusion or roughness in the bake; no parallax from the stored depth; no wind (a baked view is still); the view straight above reads upright only for the plant's +x axis (null3D rotates its uv by the eye heading); no merged middle band of cell meshes.
 
 The demos: `forest` scatters about 1 600 trees with `spatial/foliage` and draws each as a card through the glue of the framework (the numbers show the CPU cost of the grouping); `card`: a tree of a trunk and three blobs baked into 25 views; the mouse is the camera around it, the three blended views are outlined in the atlas and the card they give is drawn lit; W/S move the tree away and show the mesh and card visibility.
