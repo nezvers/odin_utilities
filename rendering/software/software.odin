@@ -139,7 +139,7 @@ RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices
         a, b, c := scratch[ia], scratch[ib], scratch[ic]
         if !(a.visible && b.visible && c.visible) {
             if a.visible || b.visible || c.visible {
-                clipNear(target, style, light, basis, near, focal, {cx, cy}, {vertices[ia], vertices[ib], vertices[ic]}, {a.visible, b.visible, c.visible}, u32(t / 3), paint)
+                clipNear(target, style, light, basis, near, focal, {cx, cy}, {vertices[ia], vertices[ib], vertices[ic]}, {a.visible, b.visible, c.visible}, u32(t / 3), paint, {tangents[ia], tangents[ib], tangents[ic]} if use_frames else nil)
             }
             continue
         }
@@ -147,10 +147,9 @@ RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices
     }
 }
 
-// A triangle with a corner closer than the near distance: cut at the near plane (position, normal and uv interpolated), drawn as a fan of 1 or 2 triangles. The per vertex tangent
-// frames are not carried to the new corners, so these triangles light a normal map with their own frame.
+// A triangle with a corner closer than the near distance: cut at the near plane (position, normal, uv and tangent frame interpolated), drawn as a fan of 1 or 2 triangles.
 @(private)
-clipNear :: proc(target: ^Target, style: Style, light: Vec3, basis: rcam.Basis, near: f32, focal: f32, center: [2]f32, corners: [3]rmesh.Vertex, inside: [3]bool, id: u32, paint: PartPaint) {
+clipNear :: proc(target: ^Target, style: Style, light: Vec3, basis: rcam.Basis, near: f32, focal: f32, center: [2]f32, corners: [3]rmesh.Vertex, inside: [3]bool, id: u32, paint: PartPaint, frames: Maybe([3][2]Vec3)) {
     depthOf :: proc(basis: rcam.Basis, v: rmesh.Vertex) -> f32 { return dot(v.position - basis.eye, basis.forward) }
     project :: proc(basis: rcam.Basis, focal: f32, center: [2]f32, v: rmesh.Vertex, z: f32) -> Projected {
         d: Vec3 = v.position - basis.eye
@@ -158,6 +157,8 @@ clipNear :: proc(target: ^Target, style: Style, light: Vec3, basis: rcam.Basis, 
     }
     poly: [4]rmesh.Vertex
     poly_screen: [4]Projected
+    poly_frame: [4][2]Vec3
+    corner_frames, has_frames := frames.?
     n: int
     for i in 0 ..< 3 {
         p: rmesh.Vertex = corners[i]
@@ -166,6 +167,7 @@ clipNear :: proc(target: ^Target, style: Style, light: Vec3, basis: rcam.Basis, 
         zq: f32 = depthOf(basis, q)
         if inside[i] {
             poly[n], poly_screen[n] = p, project(basis, focal, center, p, zp)
+            if has_frames { poly_frame[n] = corner_frames[i] }
             n += 1
         }
         if inside[i] != inside[(i + 1) % 3] {
@@ -176,11 +178,12 @@ clipNear :: proc(target: ^Target, style: Style, light: Vec3, basis: rcam.Basis, 
                 uv = p.uv + (q.uv - p.uv) * t,
             }
             poly[n], poly_screen[n] = cut, project(basis, focal, center, cut, near)
+            if has_frames { poly_frame[n] = corner_frames[i] + (corner_frames[(i + 1) % 3] - corner_frames[i]) * t }
             n += 1
         }
     }
-    if n >= 3 { triangle(target, style, light, basis.forward, poly[0], poly[1], poly[2], poly_screen[0], poly_screen[1], poly_screen[2], id, paint, nil, nil, nil) }
-    if n == 4 { triangle(target, style, light, basis.forward, poly[0], poly[2], poly[3], poly_screen[0], poly_screen[2], poly_screen[3], id, paint, nil, nil, nil) }
+    if n >= 3 { triangle(target, style, light, basis.forward, poly[0], poly[1], poly[2], poly_screen[0], poly_screen[1], poly_screen[2], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[1:2] if has_frames else nil, poly_frame[2:3] if has_frames else nil) }
+    if n == 4 { triangle(target, style, light, basis.forward, poly[0], poly[2], poly[3], poly_screen[0], poly_screen[2], poly_screen[3], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[2:3] if has_frames else nil, poly_frame[3:4] if has_frames else nil) }
 }
 
 // What a part is painted with
