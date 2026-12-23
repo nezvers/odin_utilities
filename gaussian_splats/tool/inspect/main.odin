@@ -114,6 +114,18 @@ chunkStage :: proc(all: []splats.Splat, budget: int) {
     started: time.Tick = time.tick_now()
     count: int = splats.ChunksBuild(all, chunks[:])
     fmt.printfln("%d splats in %d chunks, cut in %.0f ms", len(all), count, time.duration_milliseconds(time.tick_since(started)))
+    biggest: int = splats.ChunksBiggest(chunks[:count])
+    cover_keys: []u64 = make([]u64, splats.CoverageTableSize(biggest))
+    cover_clear: []f32 = make([]f32, len(cover_keys))
+    cover_sizes: []f32 = make([]f32, biggest)
+    cover_rows: [][splats.COVERAGE_STEPS]f32 = make([][splats.COVERAGE_STEPS]f32, count)
+    defer delete(cover_keys)
+    defer delete(cover_clear)
+    defer delete(cover_sizes)
+    defer delete(cover_rows)
+    cover_started: time.Tick = time.tick_now()
+    splats.ChunksCoverage(all, chunks[:count], {cover_keys, cover_clear, cover_sizes}, cover_rows)
+    fmt.printfln("coverage of %d chunks (biggest %d splats) measured in %.0f ms", count, biggest, time.duration_milliseconds(time.tick_since(cover_started)))
     view: splats.View = splats.ViewMake({0, 2, 12}, {0, 0, 0}, {0, 1, 0}, 640, 360, 50)
     candidates: [splats.CHUNKS_MAX]splats.Candidate
     chosen: [splats.CHUNKS_MAX]splats.Selected
@@ -136,5 +148,10 @@ chunkStage :: proc(all: []splats.Splat, budget: int) {
     splats.SplatsSort(projected[:visible], order, keys, &counts)
     done: time.Tick = time.tick_now()
     fmt.printfln("%d chunks in view, %d splats chosen of budget %d, %d on screen", selected, total, budget, visible)
+    grow_low, grow_high: f32 = 1e9, 0
+    for pick in chosen[:selected] {
+        grow_low, grow_high = min(grow_low, pick.grow), max(grow_high, pick.grow)
+    }
+    fmt.printfln("growth of the chosen prefixes %.2f .. %.2f", grow_low, grow_high)
     fmt.printfln("select %.2f ms, project %.2f ms, sort %.2f ms", time.duration_milliseconds(time.tick_diff(started, middle)), time.duration_milliseconds(time.tick_diff(middle, projected_at)), time.duration_milliseconds(time.tick_diff(projected_at, done)))
 }

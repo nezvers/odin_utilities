@@ -73,6 +73,8 @@ candidates: [splats.CHUNKS_MAX]splats.Candidate
 chosen: [splats.CHUNKS_MAX]splats.Selected
 chunks_drawn: int
 select_us: f32
+coverage_rows: [][splats.COVERAGE_STEPS]f32 // the measured coverage of each chunk (heap, made when a cloud is loaded)
+coverage_on: bool                            // ChunksSelect grows prefixes by the measured coverage (V switches to the area estimate)
 // spherical harmonics of the trainer file (key P): coefficients in file order, the frame that turns directions back into the file's
 sh: []f16
 sh_degree: int
@@ -97,6 +99,8 @@ init :: proc(ctx: ^kit.Context) {
 finit :: proc(ctx: ^kit.Context) {
     delete(cloud)
     cloud = nil
+    delete(coverage_rows)
+    coverage_rows = nil
     delete(sh)
     sh = nil
     if gpu_ready { splats_drawer.unload() }
@@ -131,6 +135,29 @@ loadCapture :: proc() -> bool {
     governor = splats.BudgetMake(TARGET_MS, 200, n, budget)
     distance = 11
     return true
+}
+
+// The coverage of every chunk (one time, a second or two for a million splats): sizes the scratch for the biggest chunk.
+measureCoverage :: proc() {
+    delete(coverage_rows)
+    biggest: int = splats.ChunksBiggest(chunks[:chunk_count])
+    keys: []u64 = make([]u64, splats.CoverageTableSize(biggest))
+    clear: []f32 = make([]f32, len(keys))
+    sizes: []f32 = make([]f32, biggest)
+    defer delete(keys)
+    defer delete(clear)
+    defer delete(sizes)
+    coverage_rows = make([][splats.COVERAGE_STEPS]f32, chunk_count)
+    splats.ChunksCoverage(cloud, chunks[:chunk_count], {keys, clear, sizes}, coverage_rows)
+    coverage_on = true
+}
+
+// V: the measured coverage or the area estimate decides how much a prefix grows
+switchCoverage :: proc() {
+    coverage_on = !coverage_on
+    for i in 0 ..< chunk_count {
+        chunks[i].coverage = coverage_rows[i][:] if coverage_on else nil
+    }
 }
 
 // A big capture for the chunk path: the same steps as loadCapture on the whole cloud, then the cut into chunks. The frame budget is
@@ -176,6 +203,7 @@ loadCloud :: proc(trainer_file: bool) -> bool {
     sh, sh_degree, sh_frame, sh_on = coefficients, degree, frame, degree > 0
     sh_gpu = degree > 0 && gpu_ready && splats_drawer.sh_set != nil && splats_drawer.sh_set(coefficients, degree, count)
     chunk_count = splats.ChunksBuild(cloud, chunks[:])
+    measureCoverage()
     chunk_mode = true
     scene_count = min(n, SPLATS_MAX)
     budget = min(scene_count, 60000 if gpu_ready else 3000)
@@ -199,11 +227,12 @@ update :: proc(ctx: ^kit.Context) {
     }
     if kit.KeyPressed(&ctx.input, .K) { using_capture = loadCloud(false) || using_capture }
     if kit.KeyPressed(&ctx.input, .P) { using_capture = loadCloud(true) || using_capture }
+    if kit.KeyPressed(&ctx.input, .V) && chunk_mode { switchCoverage() }
     if kit.KeyPressed(&ctx.input, .H) { sh_on = !sh_on && sh_degree > 0 }
 }
 
 draw :: proc(ctx: ^kit.Context) {
-    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, H on/off", {20, 10}, 20, kit.WHITE)
+    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, H on/off, V coverage", {20, 10}, 20, kit.WHITE)
     azimuth: f32 = (ctx.input.mouse_position.x / ctx.screen.x - 0.5) * 2 * math.PI
     elevation: f32 = math.clamp((1 - ctx.input.mouse_position.y / ctx.screen.y) * 1.4 - 0.1, 0.05, 1.3)
     target: [3]f32 = {0, 1.3, 0}
@@ -273,7 +302,7 @@ draw :: proc(ctx: ^kit.Context) {
     view_texture = kit.TextureFromPixels(ctx, VIEW_W, VIEW_H, pixels[:])
     kit.DrawTexture(ctx, view_texture, SHOWN)
     kit.DrawRectOutline(ctx, SHOWN, 1, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("%s: %d of %d splats%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, fmt.tprintf("%s%s", " (auto, aims at 33 ms)" if auto_budget else "", fmt.tprintf(", %d chunks of %d, select %.2f ms%s", chunks_drawn, chunk_count, select_us / 1000, fmt.tprintf(", harmonics degree %d %s", sh_degree, ("on, GPU" if sh_gpu && gpu_mode else "on, CPU") if sh_on else "off") if sh_degree > 0 else "") if chunk_mode else ""), visible, fmt.tprintf("GPU draw (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), {128, 630}, 18, kit.WHITE)
+    kit.DrawText(ctx, fmt.tprintf("%s: %d of %d splats%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, fmt.tprintf("%s%s", " (auto, aims at 33 ms)" if auto_budget else "", fmt.tprintf(", %d chunks of %d, select %.2f ms, growth by %s%s", chunks_drawn, chunk_count, select_us / 1000, "coverage" if coverage_on else "area", fmt.tprintf(", harmonics degree %d %s", sh_degree, ("on, GPU" if sh_gpu && gpu_mode else "on, CPU") if sh_on else "off") if sh_degree > 0 else "") if chunk_mode else ""), visible, fmt.tprintf("GPU draw (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), {128, 630}, 18, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("project %.2f ms   sort %.2f ms   draw %.1f ms%s", project_us / 1000, sort_us / 1000, draw_us / 1000, fmt.tprintf("   GPU against CPU reference: mean difference %.2f of 255", difference) if difference >= 0 else "   (G: GPU draw when the framework has one, C: compare it with the CPU reference)"), {128, 658}, 16, kit.LIGHT_GRAY)
 }
 

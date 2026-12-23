@@ -3,12 +3,12 @@ package splats
 // A big cloud cut into chunks and drawn by distance: the splats are grouped by a grid in space (a chunk holds nearby splats, so one
 // distance stands for all of them), each chunk keeps its splats most important first (a prefix is a coarser level), and every frame
 // ChunksSelect picks a prefix of each visible chunk, nearest chunks densest, within a budget. From null3D `packages/splats`
-// (chunks.ts, select-reference.ts), without its coverage measurement: a prefix of count / grow^2 splats is drawn with the axes grown by
-// `grow`, the square root of the share the prefix leaves out.
+// (chunks.ts, select-reference.ts, coverage.ts): a prefix is drawn with the axes grown by `grow`: the measured one of coverage.odin after
+// `ChunksCoverage`, else the area estimate sqrt(count / prefix).
 //
 // Limits: the grid has at most 16 cells an axis (4 096 chunks); the whole cloud sits in one array in memory (a cloud of 4 million
 // splats is 260 MB, no streaming yet); ChunksBuild sorts each chunk by importance with a comparison sort (seconds for millions);
-// `grow` is an area estimate, not a measured coverage.
+// the measured coverage is optional (a few seconds for millions of splats), without it `grow` is the area estimate.
 
 import "core:math"
 import "core:slice"
@@ -23,6 +23,9 @@ Chunk :: struct {
     count:  int,
     centre: [3]f32, // middle of the box of the splat centres
     radius: f32,    // reaches every splat's centre plus its 2 sigma extent
+    // from `ChunksCoverage` (coverage.odin): the share of the chunk's covered cells that each prefix covers, in storage the caller gave
+    // (a row of `shares`); nil = not measured. A slice, not an array, so a table of 4 096 chunks stays small.
+    coverage: []f32,
 }
 
 // Groups `splats` by a grid in space, in place, and writes the chunks (`chunks` needs CHUNKS_MAX entries; empty cells are left out).
@@ -189,7 +192,12 @@ ChunksSelect :: proc(chunks: []Chunk, view: View, budget: int, candidates: []Can
             continue
         }
         full: f32 = f32(chunks[out[k].chunk].count)
-        out[k].grow = math.sqrt(full / f32(out[k].count))
+        picked: Chunk = chunks[out[k].chunk]
+        if len(picked.coverage) > 0 {
+            out[k].grow = CoverageGrowth(picked.coverage, len(picked.coverage), picked.count, int(out[k].count))
+        } else {
+            out[k].grow = math.sqrt(full / f32(out[k].count))
+        }
         out[n] = out[k]
         total += int(out[k].count)
         n += 1
@@ -210,4 +218,24 @@ level_of :: proc(distance, cloud: f32) -> int {
         }
     }
     return LEVELS - 1
+}
+
+// Measures the coverage of every chunk (see coverage.odin), which `ChunksSelect` then uses for the growth of a prefix instead of the area
+// estimate. `scratch` is sized for the biggest chunk: CoverageTableSize(biggest) keys and clears, `biggest` sizes. `shares` is the storage
+// of the measures, one row a chunk (the chunks keep slices of it).
+ChunksCoverage :: proc(splats: []Splat, chunks: []Chunk, scratch: CoverageScratch, shares: [][COVERAGE_STEPS]f32) {
+    assert(len(shares) >= len(chunks))
+    for &c, i in chunks {
+        steps: int = ChunkCoverage(splats[c.start:][:c.count], c.centre, c.radius, scratch, shares[i][:])
+        c.coverage = shares[i][:steps]
+    }
+}
+
+// The biggest chunk's splat count (what to size the coverage scratch for).
+ChunksBiggest :: proc(chunks: []Chunk) -> int {
+    biggest: int = 0
+    for c in chunks {
+        biggest = max(biggest, c.count)
+    }
+    return biggest
 }
