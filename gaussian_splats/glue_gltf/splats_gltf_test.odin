@@ -2,6 +2,8 @@
 package splats_gltf
 
 import "core:fmt"
+import "core:math"
+import "core:math/linalg"
 import "core:mem"
 import "core:os"
 import "core:mem/virtual"
@@ -151,6 +153,56 @@ gltf_splats_refuse_what_they_cannot_read :: proc(t: ^testing.T) {
     if !testing.expect(t, other != nil) { return }
     _, ok = GltfSplatsCount(other)
     testing.expect(t, !ok, "a kernel this reader does not know is refused")
+}
+
+@(test)
+nodes_that_turn_splats_differently_keep_their_harmonics :: proc(t: ^testing.T) {
+    arena: virtual.Arena
+    if virtual.arena_init_growing(&arena) != nil { return }
+    defer virtual.arena_destroy(&arena)
+    allocator := virtual.arena_allocator(&arena)
+
+    // node 0 turns the mesh 90 degrees about z, its child turns it 60 degrees about x more: two primitives, two different world turns
+    half: f32 = 0.5235987755982988 // sin(30 degrees) is 0.5, cos is 0.866
+    node: string = fmt.tprintf(`{{"mesh":0,"rotation":[0,0,0.70710678,0.70710678],"children":[1]}},{{"mesh":0,"rotation":[%f,0,0,%f]}}`, math.sin(half), math.cos(half))
+    data: ^gltf2.Data = parseGlb(makeGlb(node, `{"kernel":"ellipse","colorSpace":"srgb_rec709_display"}`, allocator), allocator)
+    if !testing.expect(t, data != nil) { return }
+    count, ok := GltfSplatsCount(data)
+    testing.expect(t, ok)
+    testing.expect_value(t, count, 4)
+    degree: int = GltfSplatsShDegree(data)
+    testing.expect_value(t, degree, 1)
+    frame_turn, found := GltfSplatsRotation(data)
+    testing.expect(t, found && frame_turn == splats.ShFrameMake(), "the turns are baked in: the frame is the identity")
+
+    out: [4]splats.Splat
+    sh: [36]f16
+    n, decoded := GltfSplatsDecode(data, out[:], sh[:], degree)
+    testing.expect(t, decoded)
+    testing.expect_value(t, n, 4)
+
+    // splats 0 and 1 are turned by rz, splats 2 and 3 by rz * rx. The file's numbers are large (100 i + 10 k + c), so they are compared as numbers
+    // against the matrix of `ShRotationMake` for that turn (that the matrix reads the turned directions is tested in sh_test.odin)
+    rz: matrix[3, 3]f32 = linalg.matrix3_from_quaternion(linalg.quaternion_angle_axis_f32(linalg.PI / 2, {0, 0, 1}))
+    rx: matrix[3, 3]f32 = linalg.matrix3_from_quaternion(linalg.quaternion_angle_axis_f32(linalg.PI / 3, {1, 0, 0}))
+    turns: [2]matrix[3, 3]f32 = {rz, rz * rx}
+    worst: f32
+    differs: bool
+    for i in 0 ..< 4 {
+        m: splats.ShMatrix = splats.ShRotationMake(turns[i / 2], 1)
+        for c in 0 ..< 3 {
+            numbers: [3]f32
+            for k in 0 ..< 3 { numbers[k] = f32(100 * (i % 2) + 10 * k + c) }
+            plain: [3]f32 = numbers
+            splats.ShRotateChannel(&m, numbers[:], 1)
+            for k in 0 ..< 3 {
+                worst = max(worst, abs(numbers[k] - f32(sh[i * 9 + c * 3 + k])))
+                if abs(plain[k] - numbers[k]) > 1 { differs = true }
+            }
+        }
+    }
+    testing.expect(t, worst < 0.25, "each primitive's coefficients are turned by its own world rotation")
+    testing.expect(t, differs, "the turn changed the numbers")
 }
 
 @(test)

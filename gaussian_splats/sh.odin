@@ -63,6 +63,87 @@ shChannel :: proc(c: []f16, degree: int, d: [3]f32) -> f32 {
     return v
 }
 
+// What turns the coefficients of one channel (15 numbers, bands 1 to 3 in file order) when the directions are turned: block diagonal, 3, 5
+// and 7 wide.
+ShMatrix :: [15][15]f32
+
+// The matrix `m` with `SH(m * c, d) = SH(c, transpose(r) * d)` for every direction d: the coefficients of a splat that sits in a scene turned
+// by `r`, so that they read in the scene's own directions (a glTF whose nodes turn the splats differently bakes each primitive this way
+// instead of keeping one `ShFrame`). Found by sampling instead of a table of rotation formulas: a band is closed under rotation, so its basis
+// functions at turned sample directions are a linear map of the basis at the sample directions, solved by least squares (a band is at most 7
+// wide, 24 samples; the test compares the result with the harmonics read at turned directions).
+ShRotationMake :: proc(r: matrix[3, 3]f32, degree: int) -> (m: ShMatrix) {
+    SAMPLES :: 24
+    for l in 1 ..= min(degree, 3) {
+        n: int = 2 * l + 1
+        start: int = l * l - 1
+        a, b: [SAMPLES][7]f64
+        for i in 0 ..< SAMPLES {
+            // a Fibonacci sphere: evenly spread, the same every call
+            z: f32 = 1 - 2 * (f32(i) + 0.5) / SAMPLES
+            ring: f32 = math.sqrt(1 - z * z)
+            angle: f32 = f32(i) * 2.399963229728653
+            d: [3]f32 = {ring * math.cos(angle), ring * math.sin(angle), z}
+            turned: [3]f32 = linalg.transpose(r) * d
+            for k in 0 ..< n {
+                a[i][k] = f64(shBasis(start + k, d))
+                b[i][k] = f64(shBasis(start + k, turned))
+            }
+        }
+        // the normal equations (A^T A) D = A^T B, by Gauss-Jordan
+        g: [7][14]f64
+        for p in 0 ..< n {
+            for q in 0 ..< n {
+                for i in 0 ..< SAMPLES {
+                    g[p][q] += a[i][p] * a[i][q]
+                    g[p][n + q] += a[i][p] * b[i][q]
+                }
+            }
+        }
+        for col in 0 ..< n {
+            pivot: int = col
+            for row in col + 1 ..< n {
+                if abs(g[row][col]) > abs(g[pivot][col]) { pivot = row }
+            }
+            g[col], g[pivot] = g[pivot], g[col]
+            scale: f64 = g[col][col]
+            for j in 0 ..< 2 * n { g[col][j] /= scale }
+            for row in 0 ..< n {
+                if row == col { continue }
+                factor: f64 = g[row][col]
+                for j in 0 ..< 2 * n { g[row][j] -= factor * g[col][j] }
+            }
+        }
+        // c'_p = sum_q D[p][q] c_q: the solved block as it is
+        for p in 0 ..< n {
+            for q in 0 ..< n {
+                m[start + p][start + q] = f32(g[p][n + q])
+            }
+        }
+    }
+    return
+}
+
+// One basis function of the bands 1 to 3 (index 0 to 14 in file order) in a unit direction.
+@(private = "file")
+shBasis :: proc(index: int, d: [3]f32) -> f32 {
+    c: [15]f16
+    c[index] = 1
+    return shChannel(c[:], 3, d)
+}
+
+// Turns the numbers `c` of one channel (`degree` bands) by a matrix of `ShRotationMake`.
+ShRotateChannel :: proc(m: ^ShMatrix, c: []f32, degree: int) {
+    count: int = ShPerSplat(degree) / 3
+    out: [15]f32
+    for p in 0 ..< count {
+        for q in 0 ..< count {
+            out[p] += m[p][q] * c[q]
+        }
+    }
+    copy(c[:count], out[:count])
+}
+
 // The colour of a splat seen along `direction` (from the eye to the splat, in the file's frame, any length): the band 0 colour of `base` plus
 // the harmonics `sh` of this splat (`ShPerSplat(degree)` numbers). The opacity is kept.
 ShColor :: proc(base: [4]u8, sh: []f16, degree: int, direction: [3]f32) -> [4]u8 {

@@ -13,7 +13,8 @@ package splats_gltf
 //
 // Limits: kernel "ellipse" only (a primitive with another kernel makes the read fail, as the extension asks of a reader that does not know it);
 // colour spaces srgb_rec709_display and lin_rec709_display; accessors need a buffer view (no sparse ones); harmonics are returned only while no
-// node transform rotates the splats (a rotated cloud would need rotated coefficients) and as many bands as every primitive has; the draw order
+// node transform shears them and as many bands as every primitive has (nodes that turn splats differently get their coefficients turned into the
+// scene's directions, `ShRotationMake`; one common turn goes to the caller's `ShFrame`); the draw order
 // of several primitives is the order of the walk, not sorted by node.
 
 import "core:fmt"
@@ -28,6 +29,8 @@ import gltf2 "../../gltf_models/glTF2"
 Mat4 :: matrix[4, 4]f32
 @(private = "file")
 Mat3 :: matrix[3, 3]f32
+@(private = "file")
+ShMatrix :: splats.ShMatrix
 EXTENSION :: "KHR_gaussian_splatting"
 SH_C0 :: 0.28209479177387814
 @(private = "file")
@@ -41,7 +44,9 @@ Sink :: struct {
     sh_degree:  int, // what `sh` is written with
     written:    int,
     wanted:     int, // splats met, also when `out` is full
-    rotated:    bool, // a node mixes rotations or shears: no single frame for the harmonics
+    rotated:    bool, // the primitives were turned differently (or sheared): no single frame for the harmonics
+    sheared:    bool, // a node matrix is no rotation times a scale: nothing to turn the harmonics by
+    bake:       bool, // turn each primitive's coefficients by its own rotation (set by the decode when the turns differ)
     have_rotation: bool,
     rotation:   Mat3, // the rotation every splat primitive got from its nodes
     failed:     bool,
@@ -155,8 +160,9 @@ readPrimitive :: proc(sink: ^Sink, primitive: gltf2.Mesh_Primitive, world: Mat4)
     count: int = min(positions.count, rotations.count, scales.count, opacities.count, colors.count)
     first: int = sink.wanted
     sink.wanted += count
-    if rotation, is_rotation := rotationOf(world); !is_rotation {
-        sink.rotated = true
+    rotation, is_rotation := rotationOf(world)
+    if !is_rotation {
+        sink.rotated, sink.sheared = true, true
     } else if !sink.have_rotation {
         sink.rotation, sink.have_rotation = rotation, true
     } else {
@@ -187,6 +193,9 @@ readPrimitive :: proc(sink: ^Sink, primitive: gltf2.Mesh_Primitive, world: Mat4)
         per = 0
     }
 
+    // turned differently from the first primitive: read in the scene's own directions, so the frame stays the caller's
+    turn: ShMatrix
+    if sink.bake && per > 0 { turn = splats.ShRotationMake(rotation, sink.sh_degree) }
     a: Mat3 = Mat3{
         world[0, 0], world[0, 1], world[0, 2],
         world[1, 0], world[1, 1], world[1, 2],
@@ -224,11 +233,16 @@ readPrimitive :: proc(sink: ^Sink, primitive: gltf2.Mesh_Primitive, world: Mat4)
         if per > 0 {
             // channel after channel, each with the coefficients of band 1, 2, 3 in order (the order of the .ply)
             dimension: int = per / 3
+            channels: [3][15]f32
             for k in 0 ..< band_count {
                 coefficient: [3]f32
                 models3d.AccessorViewReadFloats(&band_views[k], i, coefficient[:])
-                for channel in 0 ..< 3 {
-                    sink.sh[(first + i) * per + channel * dimension + k] = f16(coefficient[channel])
+                for channel in 0 ..< 3 { channels[channel][k] = coefficient[channel] }
+            }
+            for channel in 0 ..< 3 {
+                if sink.bake { splats.ShRotateChannel(&turn, channels[channel][:], sink.sh_degree) }
+                for k in 0 ..< band_count {
+                    sink.sh[(first + i) * per + channel * dimension + k] = f16(channels[channel][k])
                 }
             }
         }
@@ -268,20 +282,22 @@ GltfSplatsCount :: proc(data: ^gltf2.Data) -> (count: int, ok: bool) {
 }
 
 // The rotation that the nodes gave the splats (all of them the same one: identity for an unrotated scene), for the harmonics: call
-// `splats.ShFrameRotate(&frame, rotation)` after the decode, as after `SplatsRotate`. Not ok when nodes turn splats differently or shear them.
+// `splats.ShFrameRotate(&frame, rotation)` after the decode, as after `SplatsRotate`. Identity when nodes turn splats differently (the decode turns the
+// coefficients itself then), not ok when a node shears them.
 GltfSplatsRotation :: proc(data: ^gltf2.Data) -> (rotation: matrix[3, 3]f32, ok: bool) {
     sink: Sink = {data = data}
     roots(&sink)
-    if sink.failed || sink.rotated { return }
-    if !sink.have_rotation { return Mat3(1), true }
+    if sink.failed || sink.sheared { return }
+    // turned differently: the decode baked every turn into the coefficients, nothing is left for the frame
+    if sink.rotated || !sink.have_rotation { return Mat3(1), true }
     return sink.rotation, true
 }
 
-// The bands (0 to 3) that `GltfSplatsDecode` can write: the ones every splat primitive carries, 0 when nodes turn the splats differently.
+// The bands (0 to 3) that `GltfSplatsDecode` can write: the ones every splat primitive carries, 0 when a node shears the splats.
 GltfSplatsShDegree :: proc(data: ^gltf2.Data) -> int {
     sink: Sink = {data = data}
     roots(&sink)
-    if sink.rotated || sink.failed { return 0 }
+    if sink.sheared || sink.failed { return 0 }
     degree: int = 3
     found: bool
     for mesh in data.meshes {
@@ -301,6 +317,12 @@ GltfSplatsShDegree :: proc(data: ^gltf2.Data) -> int {
 GltfSplatsDecode :: proc(data: ^gltf2.Data, out: []splats.Splat, sh: []f16 = nil, degree: int = 0) -> (n: int, ok: bool) {
     if len(out) == 0 { return 0, true }
     sink: Sink = {data = data, out = out, sh = sh, sh_degree = degree if len(sh) > 0 else 0}
+    if sink.sh_degree > 0 {
+        // a first walk tells whether the turns differ, before any primitive is written
+        probe: Sink = {data = data}
+        roots(&probe)
+        sink.bake = probe.rotated && !probe.sheared
+    }
     roots(&sink)
     return sink.written, !sink.failed && sink.written == sink.wanted
 }
