@@ -64,6 +64,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ Terrain level of detail (merged chunks, stitched edges) `odin run spatial/terrain_lod/demo_raylib`
 - ✅ Foliage (plants from a hash per cell, levels, brush, budgeted culling) `odin run spatial/foliage/demo_raylib`
 - ✅ Impostor (far plants as baked octahedral cards, blend of three views) `odin run spatial/impostor/demo_raylib`
+- ✅ Gaussian splats (import, projection, sort and a CPU reference draw of a procedural scene) `odin run gaussian_splats/demo_raylib`
 - ✅ Navmesh (bake a heightmap, path between clicks) `odin run spatial/navmesh/demo_raylib`
 - ❎ Geometry2D `odin run spatial/geometry2d/demo_raylib`
     - ✅ shapes [point, line, circle, rectangle, triangle, ray]
@@ -103,4 +104,4 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ Signal `odin run event_signals/demo_raylib`
 - ✅ Tween `odin run property_tween/demo_raylib`
 - ✅ Web build `odin run web_build/demo_raylib`
-- ✅ Libraries without a window, tested with `odin test <lib>`: `ai_messaging`, `browser_automation`, `browser_extension`, `cross_platform_development`, `demo_kit`, `openid_connect` (and its `blake3_hash`), `peer_to_peer`, `scratch_memory`, `gaussian_splats` (Gaussian splat import: the `.splat` stream, fit, order, level), `binary_serialization`, `simd_dispatch`, `spacetimedb`, `thread_lanes`, `terminal_ui` (terminal user interface for cmd, PowerShell and POSIX terminals), `unicode_data`, `timed_wait`, `web_file_server`; `godot_extension` builds with `odin check godot_extension -no-entry-point`
+- ✅ Libraries without a window, tested with `odin test <lib>`: `ai_messaging`, `browser_automation`, `browser_extension`, `cross_platform_development`, `demo_kit`, `openid_connect` (and its `blake3_hash`), `peer_to_peer`, `scratch_memory`, `binary_serialization`, `simd_dispatch`, `spacetimedb`, `thread_lanes`, `terminal_ui` (terminal user interface for cmd, PowerShell and POSIX terminals), `unicode_data`, `timed_wait`, `web_file_server`; `godot_extension` builds with `odin check godot_extension -no-entry-point`
