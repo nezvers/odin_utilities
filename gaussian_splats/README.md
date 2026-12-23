@@ -6,6 +6,9 @@ Run from this folder (`cd gaussian_splats`); the commands for checking the whole
 
 ```sh
 odin test . -strict-style -vet                                       # tests
+odin run demo_raylib                                                 # demo: a procedural scene drawn by the CPU reference (L loads the plush capture when it is there)
+odin run demo_karl2d                                                 # the same demo on Karl2D
+odin test demo_common -strict-style -vet                             # demo script, headless
 odin run tool/inspect -- ../assets/gaussian_splats/plush.splat       # import a capture and print what is left (add a number for the budget, --flip-y)
 ```
 
@@ -24,13 +27,13 @@ rotation, found := splats.SplatsLevel(all[:kept], sample, distances, 7)
 if found { splats.SplatsRotate(all[:kept], rotation) }
 ```
 
-`SplatsProject` turns splats into screen ellipses for a `View` (`ViewMake(eye, target, up, width, height, fov)`): centre, depth, two half axes, covariance, colour. `ProjectedAlpha` is the Gaussian falloff at a pixel. `SplatsSort(projected, order, keys, &counts)` gives the back to front order (counting sort on 1/z, 4 096 buckets, caller storage; exact within one bucket).
+`SplatsProject` turns splats into screen ellipses for a `View` (`ViewMake(eye, target, up, width, height, fov)`): centre, depth, two half axes, covariance, colour. `ProjectedAlpha` is the Gaussian falloff at a pixel. `SplatsDraw(projected, order, pixels, width, height)` blends them over an RGBA8 buffer (the reference picture a GPU draw must match). `SplatsSort(projected, order, keys, &counts)` gives the back to front order (counting sort on 1/z, 4 096 buckets, caller storage; exact within one bucket).
 
 A `Splat` is 64 bytes: position, colour and opacity, the covariance as a factor (`Sigma = M * Mt`, `axes[j]` is column j of M) and a lighting normal (the shortest axis scaled by how flat the splat is). The design comes from the analysis of a Dreamcast splat renderer: `rendering/docs/SPLATS_DCSPLAT.md`.
 
 Known limits:
 - Only the `.splat` stream is read (no `.ply`, SPZ or glTF `KHR_gaussian_splatting`).
 - Colour is the band 0 colour: no spherical harmonics.
-- No drawing yet: projection and sort exist, the draws do not (see `TODO.md`).
+- The only draw is the CPU reference (`SplatsDraw`: plain, no tiles, about 100 ms for 5 000 splats at 480 x 270); the GPU draws for raylib and Karl2D are not written (see `TODO.md`).
 - `SplatsLevel` finds a floor that holds at least 1 percent of the sample; a scene with a thin floor and a tall subject can fall under it (the identity rotation and `found = false` are returned).
 - The sample captures (`assets/gaussian_splats`) are git ignored; their licences are third party, mostly non commercial.

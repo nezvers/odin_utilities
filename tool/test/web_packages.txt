@@ -78,6 +78,8 @@ game_math
 game_math/demo_common
 game_math/demo_karl2d
 gaussian_splats
+gaussian_splats/demo_common
+gaussian_splats/demo_karl2d
 gaussian_splats/tool/inspect
 gltf_models
 gltf_models/demo_common
