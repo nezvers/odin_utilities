@@ -6,7 +6,7 @@
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
 //     odin run tool/test -- --check-goldens    what --update-goldens would change: draws the pages again and tells, for each stored picture, the share of pixels that differ; the stored pictures are kept
-//     odin run tool/test -- --captures-only    only the window captures of every library (raylib and Karl2D, about 11 minutes); with --update-goldens it writes them again
+//     odin run tool/test -- --captures-only    only the window captures of every library, or of the libraries named after it (`--captures-only gaussian_splats`, raylib and Karl2D, about 11 minutes for all); with --update-goldens it writes them again
 //     odin run tool/test -- immediate_ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
@@ -101,7 +101,7 @@ main :: proc() {
 
     if captures_only {
         // only the window captures (the long part of the golden run): --update-goldens beside it writes them
-        os.exit(0 if runCaptures(update = update_goldens) else 1)
+        os.exit(0 if runCaptures(update = update_goldens, libraries = explicit[:]) else 1)
     }
     if check_goldens {
         os.exit(checkGoldens())
@@ -841,11 +841,13 @@ GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_ef
 
 // Run the capture tool for every library with `kit.Capture` steps (stored in `<lib>/demo_common/captures/{raylib,karl2d}`) on raylib and Karl2D: false when a picture
 // changed, is new or a program failed (the lines say which; the current frame is saved as `<name>.actual.png`, git ignored, removed again here). `update` writes the
-// current frames as the stored pictures instead. The windows open on the display of demo_kit/monitor.txt, as they always do. The arena of `spacetimedb` needs the server
+// current frames as the stored pictures instead. `libraries` limits the run to those (the captures tool takes the folder names). The windows open on the display of demo_kit/monitor.txt, as they always do. The arena of `spacetimedb` needs the server
 // of `spacetimedb/tool/setup`.
-runCaptures :: proc(update: bool) -> bool {
+runCaptures :: proc(update: bool, libraries: []string = nil) -> bool {
     command: [dynamic]string
-    append(&command, "odin", "run", "demo_kit/tool/captures", "--", "--karl2d", "--all")
+    append(&command, "odin", "run", "demo_kit/tool/captures", "--", "--karl2d")
+    // named libraries only (`--captures-only gaussian_splats`), else every library with Capture steps
+    if len(libraries) > 0 { append(&command, ..libraries) } else { append(&command, "--all") }
     if update { append(&command, "--update", "--allow-new") }
     start: time.Tick = time.tick_now()
     state, stdout, stderr, err := os.process_exec({command = command[:]}, context.allocator)
