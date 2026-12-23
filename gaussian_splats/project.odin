@@ -58,6 +58,7 @@ Projected :: struct {
     covariance: [3]f32,    // A, B, C of [[A B] [B C]] in pixels squared, low pass included
     color:      [4]u8,
     source:     u32,       // index of the splat in the array that was projected
+    grow:       f32,       // the factor its axes were grown by (a GPU draw grows them the same way)
 }
 
 // Projects one splat. `grow` scales its axes (a coarse level of a chunk keeps a prefix of the splats and grows each by what the prefix
@@ -113,6 +114,7 @@ SplatProject :: proc(s: Splat, view: View, out: ^Projected, grow: f32 = 1) -> bo
         minor = {-direction.y, direction.x} * minor_length,
         covariance = {a, b, c},
         color = s.color,
+        grow = grow,
     }
     return true
 }

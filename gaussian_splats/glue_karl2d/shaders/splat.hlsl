@@ -1,0 +1,68 @@
+// Gaussian splats of `gaussian_splats` for the 3D layer of the Karl2D fork (HLSL, D3D11), a custom shader (`R3d_Shader_Source`): the same math as splat.glsl, see there. The backend compiles r3d_common_d3d11.hlsl followed by this file.
+
+struct SPLAT_OUT {
+	float4 clip : SV_Position;
+	float2 corner : TEXCOORD0;
+	nointerpolation float4 colour : TEXCOORD1;
+};
+
+SPLAT_OUT vs_main(VS_IN v) {
+	float4 r0 = fetch_instance(v.instance, 0);
+	float4 r1 = fetch_instance(v.instance, 1);
+	float4 r2 = fetch_instance(v.instance, 2);
+	float3 centre = float3(r0.w, r1.w, r2.w);
+	float3 axis0 = float3(r0.x, r1.x, r2.x);
+	float3 axis1 = float3(r0.y, r1.y, r2.y);
+	float3 axis2 = float3(r0.z, r1.z, r2.z);
+	float3 rot0 = material_user[0].xyz;
+	float3 rot1 = material_user[1].xyz;
+	float3 rot2 = material_user[2].xyz;
+	float2 focal = float2(material_user[0].w, material_user[1].w);
+	float2 size = float2(material_user[2].w, material_user[3].w);
+	float3 shift = material_user[3].xyz;
+
+	SPLAT_OUT o;
+	o.colour = fetch_instance(v.instance, 3);
+	o.corner = v.uv * 2.0 - 1.0;
+	o.clip = float4(2.0, 2.0, 2.0, 1.0);
+	float3 t = float3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
+
+	if (t.z < 1e-4) {
+		return o;
+	}
+
+	float2 limit = 1.3 * size * 0.5 / abs(focal);
+	float x = clamp(t.x / t.z, -limit.x, limit.x) * t.z;
+	float y = clamp(t.y / t.z, -limit.y, limit.y) * t.z;
+	float iz = 1.0 / t.z;
+	float3 row0 = float3(focal.x * iz, 0.0, -focal.x * x * iz * iz);
+	float3 row1 = float3(0.0, focal.y * iz, -focal.y * y * iz * iz);
+	float3 m0 = float3(dot(rot0, axis0), dot(rot1, axis0), dot(rot2, axis0));
+	float3 m1 = float3(dot(rot0, axis1), dot(rot1, axis1), dot(rot2, axis1));
+	float3 m2 = float3(dot(rot0, axis2), dot(rot1, axis2), dot(rot2, axis2));
+	float3 u = float3(dot(row0, m0), dot(row0, m1), dot(row0, m2));
+	float3 w = float3(dot(row1, m0), dot(row1, m1), dot(row1, m2));
+	float a = dot(u, u) + 0.3;
+	float b = dot(u, w);
+	float c = dot(w, w) + 0.3;
+	float mid = 0.5 * (a + c);
+	float radius = sqrt(0.25 * (a - c) * (a - c) + b * b);
+	float l1 = mid + radius;
+	float l2 = max(mid - radius, 1e-6);
+	float2 dir = abs(b) > 1e-12 ? normalize(float2(b, l1 - a)) : (a >= c ? float2(1.0, 0.0) : float2(0.0, 1.0));
+	float2 major = dir * 2.0 * sqrt(l1);
+	float2 minor = float2(-dir.y, dir.x) * 2.0 * sqrt(l2);
+	float2 px = size * 0.5 + focal * t.xy * iz + o.corner.x * major + o.corner.y * minor;
+	o.clip = float4(px.x / size.x * 2.0 - 1.0, 1.0 - px.y / size.y * 2.0, 0.0, 1.0);
+	return o;
+}
+
+static const float EDGE = 0.1353352832366127;
+
+float4 ps_main(SPLAT_OUT i) : SV_Target {
+	float r2 = dot(i.corner, i.corner);
+	if (r2 >= 1.0) discard;
+	float alpha = i.colour.a * (exp(-2.0 * r2) - EDGE) / (1.0 - EDGE);
+	if (alpha < 1.0 / 255.0) discard;
+	return float4(i.colour.rgb, alpha);
+}
