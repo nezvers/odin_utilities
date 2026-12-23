@@ -22,14 +22,61 @@ uniform vec3 rot1;
 uniform vec3 rot2;
 uniform vec3 shift;
 uniform vec4 lens;   // focal x, focal y (negative: screen y is down), width, height
+uniform sampler2D texture0; // the spherical harmonics (DrawerSetSh), 12 RGBA half float texels a splat
+uniform vec3 shRow0;        // the frame of the file (ShFrame), rows
+uniform vec3 shRow1;
+uniform vec3 shRow2;
+uniform vec3 shEye;
 out vec2 corner;
 flat out vec4 colour;
+
+float shChannel(float c[48], int o, vec3 d) {
+    float x = d.x;
+    float y = d.y;
+    float z = d.z;
+    float xx = x * x;
+    float yy = y * y;
+    float zz = z * z;
+    float xy = x * y;
+    float yz = y * z;
+    float xz = x * z;
+    float v = -0.4886025119029199 * y * c[o] + 0.4886025119029199 * z * c[o + 1] - 0.4886025119029199 * x * c[o + 2];
+    v += 1.0925484305920792 * xy * c[o + 3] - 1.0925484305920792 * yz * c[o + 4] + 0.31539156525252005 * (2.0 * zz - xx - yy) * c[o + 5] - 1.0925484305920792 * xz * c[o + 6] + 0.5462742152960396 * (xx - yy) * c[o + 7];
+    v += -0.5900435899266435 * y * (3.0 * xx - yy) * c[o + 8] + 2.890611442640554 * xy * z * c[o + 9] - 0.4570457994644658 * y * (4.0 * zz - xx - yy) * c[o + 10];
+    v += 0.3731763325901154 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * c[o + 11] - 0.4570457994644658 * x * (4.0 * zz - xx - yy) * c[o + 12] + 1.445305721320277 * z * (xx - yy) * c[o + 13] - 0.5900435899266435 * x * (xx - 3.0 * yy) * c[o + 14];
+    return v;
+}
+
+vec3 shOffset(vec3 d, int id) {
+    ivec2 at = ivec2((id & 1023) * 12, id >> 10);
+    float c[48];
+    for (int k = 0; k < 12; k++) {
+        vec4 texel = texelFetch(texture0, at + ivec2(k, 0), 0);
+        c[4 * k] = texel.x;
+        c[4 * k + 1] = texel.y;
+        c[4 * k + 2] = texel.z;
+        c[4 * k + 3] = texel.w;
+    }
+    return vec3(shChannel(c, 0, d), shChannel(c, 15, d), shChannel(c, 30, d));
+}
+
 void main() {
     vec3 axis0 = instanceTransform[0].xyz;
     vec3 axis1 = instanceTransform[1].xyz;
     vec3 axis2 = instanceTransform[2].xyz;
     vec3 centre = instanceTransform[3].xyz;
-    colour = vec4(instanceTransform[0].w, instanceTransform[1].w, instanceTransform[2].w, instanceTransform[3].w);
+    // the last column: red, green and blue as one number (r * 65536 + g * 256 + b, exact in a float), alpha, the splat id (negative: no harmonics)
+    float bundle = instanceTransform[0].w;
+    float red = floor(bundle / 65536.0);
+    float green = floor((bundle - red * 65536.0) / 256.0);
+    float blue = bundle - red * 65536.0 - green * 256.0;
+    colour = vec4(red, green, blue, 255.0 * instanceTransform[1].w) / 255.0;
+    float id = instanceTransform[2].w;
+    if (id >= 0.0) {
+        vec3 direction = centre - shEye;
+        vec3 toFile = vec3(dot(shRow0, direction), dot(shRow1, direction), dot(shRow2, direction));
+        colour.rgb = clamp(colour.rgb + shOffset(normalize(toFile), int(id + 0.5)), 0.0, 1.0);
+    }
     corner = vertexTexCoord * 2.0 - 1.0;
     vec3 t = vec3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
     if (t.z < 1e-4) {
@@ -84,6 +131,9 @@ Drawer :: struct {
     material: rl.Material,
     mesh:     rl.Mesh,
     rot:      [3]i32,
+    sh_rows:  [3]i32,
+    sh_eye:   i32,
+    sh_texture: rl.Texture2D,
     shift:    i32,
     lens:     i32,
 }
@@ -100,6 +150,8 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
     d.rot = {rl.GetShaderLocation(d.shader, "rot0"), rl.GetShaderLocation(d.shader, "rot1"), rl.GetShaderLocation(d.shader, "rot2")}
     d.shift = rl.GetShaderLocation(d.shader, "shift")
     d.lens = rl.GetShaderLocation(d.shader, "lens")
+    d.sh_rows = {rl.GetShaderLocation(d.shader, "shRow0"), rl.GetShaderLocation(d.shader, "shRow1"), rl.GetShaderLocation(d.shader, "shRow2")}
+    d.sh_eye = rl.GetShaderLocation(d.shader, "shEye")
     d.material = rl.LoadMaterialDefault()
     d.material.shader = d.shader
     mesh: rl.Mesh
@@ -123,6 +175,7 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
 }
 
 DrawerUnload :: proc(d: ^Drawer) {
+    DrawerClearSh(d)
     if d.shader.id != 0 {
         rl.UnloadMesh(d.mesh)
         // not UnloadMaterial: it would unload the shader a second time
@@ -134,27 +187,64 @@ DrawerUnload :: proc(d: ^Drawer) {
 
 // The instance of a splat: memory is the rows of the matrix (see impostor_raylib `matrixOf`), the position in the last column. Row r holds
 // the r components of the three axes (grown by `grow`) and the centre; the last row is the colour, the opacity in the corner.
+// Uploads the spherical harmonics of a cloud (file order, `splats.ShPerSplat(degree)` half floats a splat) as a half float texture the shader
+// reads by `Splat.id`: 96 bytes a splat on the GPU. False when the texture could not be made. `DrawerDraw` shades with it when given an `ShView`.
+DrawerSetSh :: proc(d: ^Drawer, sh: []f16, degree: int, splat_count: int) -> bool {
+    DrawerClearSh(d)
+    if degree <= 0 || splat_count <= 0 {
+        return false
+    }
+    height: int = splats.ShTextureHeight(splat_count)
+    id: u32 = rlgl.LoadTexture(nil, i32(splats.SH_TEXTURE_WIDTH), i32(height), i32(rl.PixelFormat.UNCOMPRESSED_R16G16B16A16), 1)
+    if id == 0 {
+        return false
+    }
+    texture: rl.Texture2D = {id = id, width = i32(splats.SH_TEXTURE_WIDTH), height = i32(height), mipmaps = 1, format = .UNCOMPRESSED_R16G16B16A16}
+    rl.SetTextureFilter(texture, .POINT)
+    packed: [splats.SH_ROW_SPLATS * splats.SH_TEXELS * 4]f16
+    for row in 0 ..< height {
+        first: int = row * splats.SH_ROW_SPLATS
+        count: int = min(splats.SH_ROW_SPLATS, splat_count - first)
+        splats.ShPackRow(sh, degree, first, count, packed[:])
+        rl.UpdateTextureRec(texture, {0, f32(row), f32(count * splats.SH_TEXELS), 1}, raw_data(packed[:]))
+    }
+    d.sh_texture = texture
+    d.material.maps[rl.MaterialMapIndex.ALBEDO].texture = texture
+    return true
+}
+
+DrawerClearSh :: proc(d: ^Drawer) {
+    if d.sh_texture.id != 0 {
+        rl.UnloadTexture(d.sh_texture)
+        if d.material.maps != nil {
+            d.material.maps[rl.MaterialMapIndex.ALBEDO].texture = {id = rlgl.GetTextureIdDefault(), width = 1, height = 1, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
+        }
+    }
+    d.sh_texture = {}
+}
+
 @(private)
-instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32) -> rl.Matrix {
+instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, shaded: bool) -> rl.Matrix {
     m: [16]f32 = {
         s.axes[0].x * grow, s.axes[1].x * grow, s.axes[2].x * grow, s.position.x,
         s.axes[0].y * grow, s.axes[1].y * grow, s.axes[2].y * grow, s.position.y,
         s.axes[0].z * grow, s.axes[1].z * grow, s.axes[2].z * grow, s.position.z,
-        f32(color.r) / 255, f32(color.g) / 255, f32(color.b) / 255, f32(color.a) / 255,
+        f32(u32(color.r) << 16 | u32(color.g) << 8 | u32(color.b)), f32(color.a) / 255, f32(s.id) if shaded else -1, 0,
     }
     return transmute(rl.Matrix)m
 }
 
 // Draws `order` (indices into `projected`, back to front, from SplatsSort) with the splats they point at (`projected[i].source`) into the
 // current render target, which is `view.size` pixels. `scratch` takes one matrix a splat.
-DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []rl.Matrix) {
+DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []rl.Matrix, sh: ^splats.ShView = nil) {
     if len(order) == 0 {
         return
     }
     assert(len(scratch) >= len(order))
+    shaded: bool = sh != nil && d.sh_texture.id != 0
     for index, k in order {
         p: splats.Projected = projected[index]
-        scratch[k] = instanceOf(all[p.source], p.color, p.grow)
+        scratch[k] = instanceOf(all[p.source], p.color, p.grow, shaded)
     }
     r: matrix[3, 3]f32 = view.rotation
     rows: [3][3]f32 = {{r[0, 0], r[0, 1], r[0, 2]}, {r[1, 0], r[1, 1], r[1, 2]}, {r[2, 0], r[2, 1], r[2, 2]}}
@@ -165,6 +255,15 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     }
     rl.SetShaderValue(d.shader, d.shift, &shift, .VEC3)
     rl.SetShaderValue(d.shader, d.lens, &lens, .VEC4)
+    if shaded {
+        frame: splats.ShFrame = sh.frame
+        eye: [3]f32 = sh.eye
+        for i in 0 ..< 3 {
+            row: [3]f32 = {frame[i, 0], frame[i, 1], frame[i, 2]}
+            rl.SetShaderValue(d.shader, d.sh_rows[i], &row, .VEC3)
+        }
+        rl.SetShaderValue(d.shader, d.sh_eye, &eye, .VEC3)
+    }
     rlgl.DisableBackfaceCulling()
     rlgl.DisableDepthTest()
     rl.BeginBlendMode(.ALPHA)
