@@ -24,3 +24,4 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] (medium) Spherical harmonics on the GPU (coefficient texture, evaluated in the vertex shader; raylib and Karl2D D3D11 checked against the CPU shading).
 - [x] Karl2D harmonics shader on its GLSL path: OpenGL ran and agrees with the CPU (2026-12-23, needed a flip of the target).
 - [x] The same GLSL on WebGL: the page of the demo plays its script in headless Chrome and the GPU check passes (2026-12-23).
+- [x] dcsplat's fireworks, aurora and jellyfish scenes (`demo_common/scene_more.odin`, demo key N cycles them with the garden). Its galaxy and orrery are not ported.
