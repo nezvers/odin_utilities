@@ -10,7 +10,10 @@ SplatsDrawer :: struct {
     unload: proc(),
     pixels: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView),
     // the harmonics of a cloud into a GPU texture (`DrawerSetSh` of the glue): nil where there is none
-    sh_set: proc(sh: []f16, degree: int, splat_count: int) -> bool,}
+    sh_set: proc(sh: []f16, degree: int, splat_count: int) -> bool,
+    // an empty texture for a streamed pool and the update of some of its splats (`sh` holds the pool's coefficients from its splat 0)
+    sh_alloc:  proc(splat_count: int) -> bool,
+    sh_update: proc(sh: []f16, degree: int, first, count: int),}
 
 // most splats the demo holds (the scratch of a glue is this long)
 SPLATS_MAX :: 150000

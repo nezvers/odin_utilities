@@ -75,12 +75,13 @@ ShColor :: proc(base: [4]u8, sh: []f16, degree: int, direction: [3]f32) -> [4]u8
 
 // Recolours the projected splats of a frame for an eye position (the camera in the current frame of the scene): the direction of each
 // splat from the eye is turned by `frame` into the file's and read through the harmonics of the splat's `id`.
-ShShade :: proc(projected: []Projected, all: []Splat, sh: []f16, degree: int, frame: ShFrame, eye: [3]f32) {
+ShShade :: proc(projected: []Projected, all: []Splat, sh: []f16, degree: int, frame: ShFrame, eye: [3]f32, by_source: bool = false) {
     if degree <= 0 { return }
     per: int = ShPerSplat(degree)
     for &p in projected {
         s: Splat = all[p.source]
-        p.color = ShColor(s.color, sh[int(s.id) * per:][:per], degree, frame * (s.position - eye))
+        at: int = int(p.source) if by_source else int(s.id)
+        p.color = ShColor(s.color, sh[at * per:][:per], degree, frame * (s.position - eye))
     }
 }
 
@@ -116,6 +117,7 @@ ShPackRow :: proc(sh: []f16, degree: int, first, count: int, out: []f16) {
 // What a GPU draw needs to shade the splats itself: the eye in the current frame of the scene and the frame that turns directions back
 // into the file's (`ShFrame`). A draw given nil keeps the colour of the splats as they are.
 ShView :: struct {
-    frame: ShFrame,
-    eye:   [3]f32,
+    frame:     ShFrame,
+    eye:       [3]f32,
+    by_source: bool, // the coefficients are indexed by the splat's place in the array that was projected (a streamed pool), not by `Splat.id`
 }

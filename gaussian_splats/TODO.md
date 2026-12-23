@@ -12,7 +12,7 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] (medium) Draw the chunk path in the demo (key for a capture from `assets/gaussian_splats`) so a big scene is seen, not only timed; needs a faster draw than the plain reference (tiles).
 - [x] (medium) Coverage measurement for `grow` (`coverage.odin`).
 - [x] (medium) Streaming of chunks (`chunkfile.odin`, `stream.odin`, `tool/chunkfile`, demo key U): the garden streams through a 26 MB pool, coverage stored in the file.
-- [ ] (medium) Harmonics in the chunked file and streamed with their chunks (the coefficient texture is per file now, 100 MB for the bonsai).
+- [x] (medium) Harmonics in the chunked file and streamed with their chunks (pool sized texture, 4 rows a block).
 - [ ] (low) A browser demo of the stream: HTTP range requests as the `read`, off the main thread; prefetch of chunks just outside the view.
 - [x] (medium) Reader for the trainer `.ply` (`ply.odin`, tested on a file made in memory).
 - [ ] (low) Readers for SPZ and glTF `KHR_gaussian_splatting`.

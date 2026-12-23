@@ -187,11 +187,11 @@ DrawerUnload :: proc(d: ^Drawer) {
 
 // The instance of a splat: memory is the rows of the matrix (see impostor_raylib `matrixOf`), the position in the last column. Row r holds
 // the r components of the three axes (grown by `grow`) and the centre; the last row is the colour, the opacity in the corner.
-// Uploads the spherical harmonics of a cloud (file order, `splats.ShPerSplat(degree)` half floats a splat) as a half float texture the shader
-// reads by `Splat.id`: 96 bytes a splat on the GPU. False when the texture could not be made. `DrawerDraw` shades with it when given an `ShView`.
-DrawerSetSh :: proc(d: ^Drawer, sh: []f16, degree: int, splat_count: int) -> bool {
+// Makes the harmonics texture for `splat_count` splats, empty (96 bytes a splat on the GPU, half floats; a streamed pool fills it block by block
+// with DrawerUpdateSh). False when the texture could not be made.
+DrawerAllocSh :: proc(d: ^Drawer, splat_count: int) -> bool {
     DrawerClearSh(d)
-    if degree <= 0 || splat_count <= 0 {
+    if splat_count <= 0 {
         return false
     }
     height: int = splats.ShTextureHeight(splat_count)
@@ -201,15 +201,35 @@ DrawerSetSh :: proc(d: ^Drawer, sh: []f16, degree: int, splat_count: int) -> boo
     }
     texture: rl.Texture2D = {id = id, width = i32(splats.SH_TEXTURE_WIDTH), height = i32(height), mipmaps = 1, format = .UNCOMPRESSED_R16G16B16A16}
     rl.SetTextureFilter(texture, .POINT)
-    packed: [splats.SH_ROW_SPLATS * splats.SH_TEXELS * 4]f16
-    for row in 0 ..< height {
-        first: int = row * splats.SH_ROW_SPLATS
-        count: int = min(splats.SH_ROW_SPLATS, splat_count - first)
-        splats.ShPackRow(sh, degree, first, count, packed[:])
-        rl.UpdateTextureRec(texture, {0, f32(row), f32(count * splats.SH_TEXELS), 1}, raw_data(packed[:]))
-    }
     d.sh_texture = texture
     d.material.maps[rl.MaterialMapIndex.ALBEDO].texture = texture
+    return true
+}
+
+// Copies the harmonics of splats `first` .. `first + count` (`sh` holds them from splat 0 on, `splats.ShPerSplat(degree)` half floats each) into
+// the texture. A block of the stream is STREAM_BLOCK = 4 rows of the texture, so a block is whole rows.
+DrawerUpdateSh :: proc(d: ^Drawer, sh: []f16, degree: int, first, count: int) {
+    packed: [splats.SH_ROW_SPLATS * splats.SH_TEXELS * 4]f16
+    done: int = 0
+    for done < count {
+        at: int = first + done
+        row: int = at / splats.SH_ROW_SPLATS
+        in_row: int = min(splats.SH_ROW_SPLATS - at % splats.SH_ROW_SPLATS, count - done)
+        splats.ShPackRow(sh, degree, at, in_row, packed[:])
+        rl.UpdateTextureRec(d.sh_texture, {f32(at % splats.SH_ROW_SPLATS * splats.SH_TEXELS), f32(row), f32(in_row * splats.SH_TEXELS), 1}, raw_data(packed[:]))
+        done += in_row
+    }
+}
+
+// Uploads the spherical harmonics of a cloud (file order, `splats.ShPerSplat(degree)` half floats a splat) as a half float texture the shader
+// reads by `Splat.id`. False when the texture could not be made. `DrawerDraw` shades with it when given an `ShView`.
+DrawerSetSh :: proc(d: ^Drawer, sh: []f16, degree: int, splat_count: int) -> bool {
+    if degree <= 0 || !DrawerAllocSh(d, splat_count) {
+        return false
+    }
+    for first := 0; first < splat_count; first += splats.SH_ROW_SPLATS {
+        DrawerUpdateSh(d, sh, degree, first, min(splats.SH_ROW_SPLATS, splat_count - first))
+    }
     return true
 }
 
@@ -224,12 +244,12 @@ DrawerClearSh :: proc(d: ^Drawer) {
 }
 
 @(private)
-instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, shaded: bool) -> rl.Matrix {
+instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, shaded: bool, id: u32) -> rl.Matrix {
     m: [16]f32 = {
         s.axes[0].x * grow, s.axes[1].x * grow, s.axes[2].x * grow, s.position.x,
         s.axes[0].y * grow, s.axes[1].y * grow, s.axes[2].y * grow, s.position.y,
         s.axes[0].z * grow, s.axes[1].z * grow, s.axes[2].z * grow, s.position.z,
-        f32(u32(color.r) << 16 | u32(color.g) << 8 | u32(color.b)), f32(color.a) / 255, f32(s.id) if shaded else -1, 0,
+        f32(u32(color.r) << 16 | u32(color.g) << 8 | u32(color.b)), f32(color.a) / 255, f32(id) if shaded else -1, 0,
     }
     return transmute(rl.Matrix)m
 }
@@ -244,7 +264,7 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     shaded: bool = sh != nil && d.sh_texture.id != 0
     for index, k in order {
         p: splats.Projected = projected[index]
-        scratch[k] = instanceOf(all[p.source], p.color, p.grow, shaded)
+        scratch[k] = instanceOf(all[p.source], p.color, p.grow, shaded, p.source if sh != nil && sh.by_source else all[p.source].id)
     }
     r: matrix[3, 3]f32 = view.rotation
     rows: [3][3]f32 = {{r[0, 0], r[0, 1], r[0, 2]}, {r[1, 0], r[1, 1], r[1, 2]}, {r[2, 0], r[2, 1], r[2, 2]}}

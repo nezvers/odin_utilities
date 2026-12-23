@@ -24,6 +24,11 @@ Stream :: struct {
     first, last: []i32,   // per chunk: its first and last block, -1 for none
     loaded:      []u32,   // per chunk: how many splats of its prefix are resident
     stamp:       []u32,   // per chunk: the frame it was asked for last
+    // harmonics (StreamEnableSh): the coefficients of the pool's splats, `sh_per` half floats each, laid out like the pool
+    sh_pool:     []f16,
+    sh_per:      int,
+    sh_offset:   u64,
+    dirty:       []bool,  // per block: its splats or harmonics changed since StreamTakeDirty looked (a GPU copy of them needs the update)
 }
 
 // Storage sizes the caller must give: a pool of whole blocks, `next` one entry a block, the others one entry a chunk.
@@ -38,6 +43,23 @@ StreamInit :: proc(s: ^Stream, chunks: []Chunk, data_offset: int, pool: []Splat,
     for i in 0 ..< len(chunks) {
         first[i], last[i], loaded[i], stamp[i] = -1, -1, 0, 0
     }
+}
+
+// Streams the harmonics along: the file has them from `sh_offset` on, `degree` bands, and `sh_pool` (STREAM_BLOCK * ShPerSplat(degree) half
+// floats a block) and `dirty` (one entry a block) are the caller's storage. Call right after StreamInit.
+StreamEnableSh :: proc(s: ^Stream, degree: int, sh_offset: int, sh_pool: []f16, dirty: []bool) {
+    s.sh_per = ShPerSplat(degree)
+    assert(len(sh_pool) >= len(s.pool) / STREAM_BLOCK * STREAM_BLOCK * s.sh_per && len(dirty) >= len(s.pool) / STREAM_BLOCK)
+    s.sh_pool, s.sh_offset, s.dirty = sh_pool, u64(sh_offset), dirty
+}
+
+// True once for a block whose resident splats or harmonics changed since the last call.
+StreamTakeDirty :: proc(s: ^Stream, block: int) -> bool {
+    if s.dirty == nil || !s.dirty[block] {
+        return false
+    }
+    s.dirty[block] = false
+    return true
 }
 
 StreamResident :: proc(s: Stream, chunk: int) -> int {
@@ -85,7 +107,7 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
     want: int = min(wanted, c.count)
     s.stamp[chunk] = frame
     have: int = int(s.loaded[chunk])
-    for have < want && budget^ >= size_of(Splat) {
+    for have < want && budget^ >= size_of(Splat) + s.sh_per * size_of(f16) {
         fill: int = have % STREAM_BLOCK
         block: i32
         if have == 0 || fill == 0 {
@@ -102,14 +124,28 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
         } else {
             block = s.last[chunk]
         }
-        n: int = min(STREAM_BLOCK - fill, want - have, budget^ / size_of(Splat))
+        per_splat: int = size_of(Splat) + s.sh_per * size_of(f16)
+        n: int = min(STREAM_BLOCK - fill, want - have, budget^ / per_splat)
+        if n <= 0 {
+            break
+        }
         destination: []Splat = s.pool[int(block) * STREAM_BLOCK + fill:][:n]
         bytes: []u8 = (cast([^]u8)raw_data(destination))[:n * size_of(Splat)]
         if !read(user, s.data_offset + u64(c.start + have) * size_of(Splat), bytes) {
             break
         }
+        if s.sh_per > 0 {
+            coefficients: []f16 = s.sh_pool[(int(block) * STREAM_BLOCK + fill) * s.sh_per:][:n * s.sh_per]
+            raw: []u8 = (cast([^]u8)raw_data(coefficients))[:len(coefficients) * size_of(f16)]
+            if !read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_per * size_of(f16)), raw) {
+                break
+            }
+        }
+        if s.dirty != nil {
+            s.dirty[block] = true
+        }
         have += n
-        budget^ -= n * size_of(Splat)
+        budget^ -= n * per_splat
         s.loaded[chunk] = u32(have)
     }
     return min(have, want)

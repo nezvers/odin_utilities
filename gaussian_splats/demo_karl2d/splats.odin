@@ -12,7 +12,7 @@ target_size: [2]int
 scratch: [demo_common.SPLATS_MAX]k2.R3d_Instance
 
 splatsInstall :: proc() {
-    demo_common.splats_drawer = {name = "Karl2D 3D layer, instanced quads", init = splatsInit, unload = splatsUnload, pixels = splatsPixels, sh_set = splatsSetSh}
+    demo_common.splats_drawer = {name = "Karl2D 3D layer, instanced quads", init = splatsInit, unload = splatsUnload, pixels = splatsPixels, sh_set = splatsSetSh, sh_alloc = splatsAllocSh, sh_update = splatsUpdateSh}
 }
 
 splatsInit :: proc() -> bool {
@@ -29,6 +29,14 @@ splatsUnload :: proc() {
 
 splatsSetSh :: proc(coefficients: []f16, degree: int, splat_count: int) -> bool {
     return sk.DrawerSetSh(&drawer, coefficients, degree, splat_count)
+}
+
+splatsAllocSh :: proc(splat_count: int) -> bool {
+    return sk.DrawerAllocSh(&drawer, splat_count)
+}
+
+splatsUpdateSh :: proc(coefficients: []f16, degree: int, first, count: int) {
+    _ = sk.DrawerUpdateSh(&drawer, coefficients, degree, first, count)
 }
 
 splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView) {

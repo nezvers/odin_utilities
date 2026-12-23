@@ -53,35 +53,56 @@ DrawerUnload :: proc(d: ^Drawer) {
     d^ = {}
 }
 
-// Uploads the spherical harmonics of a cloud (file order, `splats.ShPerSplat(degree)` half floats a splat) as a float texture the shader reads
-// by `Splat.id`: 192 bytes a splat on the GPU (RGBA 32 bit float, this framework has no 16 bit float format). False when the texture
-// could not be made. `DrawerDraw` shades with it when given an `ShView`.
-DrawerSetSh :: proc(d: ^Drawer, sh: []f16, degree: int, splat_count: int) -> bool {
+// Makes the harmonics texture for `splat_count` splats, empty (192 bytes a splat on the GPU: RGBA 32 bit float, this framework has no 16 bit
+// float format; a streamed pool fills it block by block with DrawerUpdateSh). False when the texture could not be made.
+DrawerAllocSh :: proc(d: ^Drawer, splat_count: int) -> bool {
     DrawerClearSh(d)
-    if degree <= 0 || splat_count <= 0 {
+    if splat_count <= 0 {
         return false
     }
-    height: int = splats.ShTextureHeight(splat_count)
-    texture, ok := k2.create_texture(splats.SH_TEXTURE_WIDTH, height, .RGBA_32_Float)
+    texture, ok := k2.create_texture(splats.SH_TEXTURE_WIDTH, splats.ShTextureHeight(splat_count), .RGBA_32_Float)
     if !ok {
         return false
     }
+    d.sh_texture = texture
+    return true
+}
+
+// Copies the harmonics of splats `first` .. `first + count` (`sh` holds them from splat 0 on, `splats.ShPerSplat(degree)` half floats each) into
+// the texture. False when the texture refused.
+DrawerUpdateSh :: proc(d: ^Drawer, sh: []f16, degree: int, first, count: int) -> bool {
     packed: [splats.SH_ROW_SPLATS * splats.SH_TEXELS * 4]f16
     floats: [splats.SH_ROW_SPLATS * splats.SH_TEXELS * 4]f32
-    for row in 0 ..< height {
-        first: int = row * splats.SH_ROW_SPLATS
-        count: int = min(splats.SH_ROW_SPLATS, splat_count - first)
-        splats.ShPackRow(sh, degree, first, count, packed[:])
-        for i in 0 ..< count * splats.SH_TEXELS * 4 {
+    done: int = 0
+    for done < count {
+        at: int = first + done
+        row: int = at / splats.SH_ROW_SPLATS
+        in_row: int = min(splats.SH_ROW_SPLATS - at % splats.SH_ROW_SPLATS, count - done)
+        splats.ShPackRow(sh, degree, at, in_row, packed[:])
+        for i in 0 ..< in_row * splats.SH_TEXELS * 4 {
             floats[i] = f32(packed[i])
         }
-        bytes: []u8 = (cast([^]u8)raw_data(floats[:]))[:count * splats.SH_TEXELS * 16]
-        if !k2.update_texture(texture, bytes, {0, f32(row), f32(count * splats.SH_TEXELS), 1}) {
-            k2.destroy_texture(texture)
+        bytes: []u8 = (cast([^]u8)raw_data(floats[:]))[:in_row * splats.SH_TEXELS * 16]
+        if !k2.update_texture(d.sh_texture, bytes, {f32(at % splats.SH_ROW_SPLATS * splats.SH_TEXELS), f32(row), f32(in_row * splats.SH_TEXELS), 1}) {
+            return false
+        }
+        done += in_row
+    }
+    return true
+}
+
+// Uploads the spherical harmonics of a cloud (file order, `splats.ShPerSplat(degree)` half floats a splat) as a float texture the shader reads
+// by `Splat.id`. False when the texture could not be made. `DrawerDraw` shades with it when given an `ShView`.
+DrawerSetSh :: proc(d: ^Drawer, sh: []f16, degree: int, splat_count: int) -> bool {
+    if degree <= 0 || !DrawerAllocSh(d, splat_count) {
+        return false
+    }
+    for first := 0; first < splat_count; first += splats.SH_ROW_SPLATS {
+        if !DrawerUpdateSh(d, sh, degree, first, min(splats.SH_ROW_SPLATS, splat_count - first)) {
+            DrawerClearSh(d)
             return false
         }
     }
-    d.sh_texture = texture
     return true
 }
 
@@ -93,7 +114,7 @@ DrawerClearSh :: proc(d: ^Drawer) {
 }
 
 @(private)
-instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, sh: ^splats.ShView) -> k2.R3d_Instance {
+instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, sh: ^splats.ShView, id: u32) -> k2.R3d_Instance {
     m: k2.Mat4 = 1
     for r in 0 ..< 3 {
         m[r, 0] = s.axes[0][r] * grow
@@ -106,7 +127,7 @@ instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, sh: ^splats.ShView)
     instance.params[2] = {0, 0, 0, -1}
     if sh != nil {
         direction: [3]f32 = sh.frame * (s.position - sh.eye)
-        instance.params[2] = {direction.x, direction.y, direction.z, f32(s.id)}
+        instance.params[2] = {direction.x, direction.y, direction.z, f32(id)}
     }
     return instance
 }
@@ -120,7 +141,7 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     assert(len(scratch) >= len(order))
     for index, k in order {
         p: splats.Projected = projected[index]
-        scratch[k] = instanceOf(all[p.source], p.color, p.grow, sh if d.sh_texture != k2.TEXTURE_NONE else nil)
+        scratch[k] = instanceOf(all[p.source], p.color, p.grow, sh if d.sh_texture != k2.TEXTURE_NONE else nil, p.source if sh != nil && sh.by_source else all[p.source].id)
     }
     r: matrix[3, 3]f32 = view.rotation
     shift: [3]f32 = -(view.rotation * view.eye)
