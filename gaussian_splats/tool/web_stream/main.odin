@@ -127,8 +127,9 @@ main :: proc() {
         os.exit(3)
     }
     // the page: the tool of demo_kit builds it and loads it once (its own check)
-    state, stdout, _, run_err := os.process_exec({command = {"odin", "run", "demo_kit/tool/web", "--", "gaussian_splats", "--check"}}, context.temp_allocator)
-    if run_err != nil || state.exit_code != 0 { fail(fmt.tprintf("the page did not build: %s", strings.trim_space(string(stdout)))) }
+    state, stdout, stderr, run_err := os.process_exec({command = {"odin", "run", "demo_kit/tool/web", "--", "gaussian_splats", "--check"}}, context.temp_allocator)
+    // the tool prints its reasons on either stream (a missing karl2d checkout was reported as an empty "did not build")
+    if run_err != nil || state.exit_code != 0 { fail(fmt.tprintf("the page did not build: %s %s", strings.trim_space(string(stdout)), strings.trim_space(string(stderr)))) }
     makeSite(measure_file)
 
     server: web_serve.Server
