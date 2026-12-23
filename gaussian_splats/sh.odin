@@ -83,3 +83,39 @@ ShShade :: proc(projected: []Projected, all: []Splat, sh: []f16, degree: int, fr
         p.color = ShColor(s.color, sh[int(s.id) * per:][:per], degree, frame * (s.position - eye))
     }
 }
+
+// The harmonics for a GPU draw: a texture of SH_TEXELS texels (RGBA, so 48 numbers) a splat, the splat `id` at x = (id % SH_ROW_SPLATS) * SH_TEXELS,
+// y = id / SH_ROW_SPLATS. Always the degree 3 layout (15 numbers a channel, red then green then blue, the rest of the 48 zero), so one shader
+// serves every degree and a lower degree just has zeros. `ShPackRow` writes the texels of the splats `first` .. `first + count` (count at most
+// SH_ROW_SPLATS, inside one texture row) into `out` (`count * SH_TEXELS * 4` half floats).
+SH_TEXELS :: 12
+SH_ROW_SPLATS :: 1024
+SH_TEXTURE_WIDTH :: SH_ROW_SPLATS * SH_TEXELS
+
+ShTextureHeight :: proc(splat_count: int) -> int {
+    return (splat_count + SH_ROW_SPLATS - 1) / SH_ROW_SPLATS
+}
+
+ShPackRow :: proc(sh: []f16, degree: int, first, count: int, out: []f16) {
+    assert(len(out) >= count * SH_TEXELS * 4)
+    per: int = ShPerSplat(degree)
+    per_channel: int = per / 3
+    for i in 0 ..< count {
+        record: []f16 = out[i * SH_TEXELS * 4:][:SH_TEXELS * 4]
+        for k in 0 ..< len(record) { record[k] = 0 }
+        if degree <= 0 { continue }
+        source: []f16 = sh[(first + i) * per:][:per]
+        for channel in 0 ..< 3 {
+            for k in 0 ..< per_channel {
+                record[channel * 15 + k] = source[channel * per_channel + k]
+            }
+        }
+    }
+}
+
+// What a GPU draw needs to shade the splats itself: the eye in the current frame of the scene and the frame that turns directions back
+// into the file's (`ShFrame`). A draw given nil keeps the colour of the splats as they are.
+ShView :: struct {
+    frame: ShFrame,
+    eye:   [3]f32,
+}

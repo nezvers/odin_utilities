@@ -10,7 +10,7 @@ target: rl.RenderTexture2D
 scratch: [demo_common.SPLATS_MAX]rl.Matrix
 
 splatsInstall :: proc() {
-    demo_common.splats_drawer = {name = "raylib instanced quads", init = splatsInit, unload = splatsUnload, pixels = splatsPixels}
+    demo_common.splats_drawer = {name = "raylib instanced quads", init = splatsInit, unload = splatsUnload, pixels = splatsPixels, sh_set = splatsSetSh}
 }
 
 splatsInit :: proc() -> bool {
@@ -23,14 +23,18 @@ splatsUnload :: proc() {
     target = {}
 }
 
-splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8) {
+splatsSetSh :: proc(coefficients: []f16, degree: int, splat_count: int) -> bool {
+    return sr.DrawerSetSh(&drawer, coefficients, degree, splat_count)
+}
+
+splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView) {
     if target.id == 0 || int(target.texture.width) != width || int(target.texture.height) != height {
         if target.id != 0 { rl.UnloadRenderTexture(target) }
         target = rl.LoadRenderTexture(i32(width), i32(height))
     }
     rl.BeginTextureMode(target)
     rl.ClearBackground({background.r, background.g, background.b, 255})
-    sr.DrawerDraw(drawer, all, projected, order, view, scratch[:])
+    sr.DrawerDraw(drawer, all, projected, order, view, scratch[:], sh)
     rl.EndTextureMode()
     image: rl.Image = rl.LoadImageFromTexture(target.texture)
     defer rl.UnloadImage(image)

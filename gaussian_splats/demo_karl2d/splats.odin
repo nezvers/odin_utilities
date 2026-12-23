@@ -12,7 +12,7 @@ target_size: [2]int
 scratch: [demo_common.SPLATS_MAX]k2.R3d_Instance
 
 splatsInstall :: proc() {
-    demo_common.splats_drawer = {name = "Karl2D 3D layer, instanced quads", init = splatsInit, unload = splatsUnload, pixels = splatsPixels}
+    demo_common.splats_drawer = {name = "Karl2D 3D layer, instanced quads", init = splatsInit, unload = splatsUnload, pixels = splatsPixels, sh_set = splatsSetSh}
 }
 
 splatsInit :: proc() -> bool {
@@ -27,7 +27,11 @@ splatsUnload :: proc() {
     target = {}
 }
 
-splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8) {
+splatsSetSh :: proc(coefficients: []f16, degree: int, splat_count: int) -> bool {
+    return sk.DrawerSetSh(&drawer, coefficients, degree, splat_count)
+}
+
+splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView) {
     if target.render_target == k2.RENDER_TARGET_NONE || target_size != {width, height} {
         if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
         target = k2.create_render_texture(width, height)
@@ -38,7 +42,7 @@ splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: 
     // the shader places every quad itself, in pixels of the view: any camera will do
     camera: k2.R3d_Camera = {position = {0, 0, 5}, target = {0, 0, 0}, up = {0, 1, 0}, fov_y_degrees = 60, near = 0.1, far = 100}
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
-    sk.DrawerDraw(drawer, all, projected, order, view, scratch[:])
+    sk.DrawerDraw(drawer, all, projected, order, view, scratch[:], sh)
     k2.r3d_end_scene()
     read, _, _, ok := k2.r3d_read_pixels(target, context.temp_allocator)
     k2.set_render_texture(nil)

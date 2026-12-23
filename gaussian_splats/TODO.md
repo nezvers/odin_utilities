@@ -14,4 +14,5 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] (medium) Reader for the trainer `.ply` (`ply.odin`, tested on a file made in memory).
 - [ ] (low) Readers for SPZ and glTF `KHR_gaussian_splatting`.
 - [x] (medium) Spherical harmonics on the CPU (`sh.odin`); see the next item for the GPU.
-- [ ] (medium) Spherical harmonics on the GPU (coefficients in a texture, evaluated in the vertex shader) so the 14 ms CPU shading of 60 000 splats goes away.
+- [x] (medium) Spherical harmonics on the GPU (coefficient texture, evaluated in the vertex shader; raylib and Karl2D D3D11 checked against the CPU shading).
+- [ ] (low) Run the Karl2D harmonics shader on its GLSL path (OpenGL, WebGL) too: only the D3D11 path was run.

@@ -1,10 +1,42 @@
 // Gaussian splats of `gaussian_splats` for the 3D layer of the Karl2D fork (GLSL, GL and WebGL2), a custom shader (`R3d_Shader_Source`), after null3D's splats.wgsl: the instance rows are the factored covariance (row r = the r components of the three axes, then the centre), the tint texel is the colour, the vertex stage repeats SplatProject (EWA: camera rotation, perspective Jacobian, 0.3 low pass, closed form ellipse) and spans the quad along the screen ellipse in pixels, the pixel stage is the falloff of ProjectedAlpha. The layer's own camera is not used: the picture is in pixels of the View.
-// Inputs: material_user[0] = (rotation row 0, focal x), [1] = (rotation row 1, focal y (negative: screen y is down)), [2] = (rotation row 2, width), [3] = (shift = -rotation * eye, height).
+// Per instance: texel 6 = (direction from the eye in the frame of the file, splat id or -1) for the spherical harmonics. Inputs: material_user[0] = (rotation row 0, focal x), [1] = (rotation row 1, focal y (negative: screen y is down)), [2] = (rotation row 2, width), [3] = (shift = -rotation * eye, height).
 
 VARYING vec2 v_corner;
 FLAT_VARYING vec4 v_colour;
 
 #ifdef R3D_VERTEX
+
+// Spherical harmonics (sh.odin): the coefficients of splat `id` are SH_TEXELS = 12 RGBA texels of the albedo texture (a float texture made by
+// DrawerSetSh, degree 3 layout: red 0..14, green 15..29, blue 30..44), `d` is the unit direction from the eye in the frame of the file.
+float sh_channel(float c[48], int o, vec3 d) {
+	float x = d.x;
+	float y = d.y;
+	float z = d.z;
+	float xx = x * x;
+	float yy = y * y;
+	float zz = z * z;
+	float xy = x * y;
+	float yz = y * z;
+	float xz = x * z;
+	float v = -0.4886025119029199 * y * c[o] + 0.4886025119029199 * z * c[o + 1] - 0.4886025119029199 * x * c[o + 2];
+	v += 1.0925484305920792 * xy * c[o + 3] - 1.0925484305920792 * yz * c[o + 4] + 0.31539156525252005 * (2.0 * zz - xx - yy) * c[o + 5] - 1.0925484305920792 * xz * c[o + 6] + 0.5462742152960396 * (xx - yy) * c[o + 7];
+	v += -0.5900435899266435 * y * (3.0 * xx - yy) * c[o + 8] + 2.890611442640554 * xy * z * c[o + 9] - 0.4570457994644658 * y * (4.0 * zz - xx - yy) * c[o + 10];
+	v += 0.3731763325901154 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * c[o + 11] - 0.4570457994644658 * x * (4.0 * zz - xx - yy) * c[o + 12] + 1.445305721320277 * z * (xx - yy) * c[o + 13] - 0.5900435899266435 * x * (xx - 3.0 * yy) * c[o + 14];
+	return v;
+}
+
+vec3 sh_offset(vec3 d, int id) {
+	ivec2 at = ivec2((id & 1023) * 12, id >> 10);
+	float c[48];
+	for (int k = 0; k < 12; k++) {
+		vec4 texel = texelFetch(albedo_tex, at + ivec2(k, 0), 0);
+		c[4 * k] = texel.x;
+		c[4 * k + 1] = texel.y;
+		c[4 * k + 2] = texel.z;
+		c[4 * k + 3] = texel.w;
+	}
+	return vec3(sh_channel(c, 0, d), sh_channel(c, 15, d), sh_channel(c, 30, d));
+}
 
 void main() {
 	vec4 r0 = fetch_instance(gl_InstanceID, 0);
@@ -21,6 +53,10 @@ void main() {
 	vec2 size = vec2(material_user[2].w, material_user[3].w);
 	vec3 shift = material_user[3].xyz;
 	v_colour = fetch_instance(gl_InstanceID, 3);
+	vec4 sh = fetch_instance(gl_InstanceID, 6); // direction in the file frame, splat id (negative: no harmonics)
+	if (sh.w >= 0.0) {
+		v_colour.rgb = clamp(v_colour.rgb + sh_offset(normalize(sh.xyz), int(sh.w + 0.5)), 0.0, 1.0);
+	}
 	v_corner = a_uv * 2.0 - 1.0;
 	vec3 t = vec3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
 

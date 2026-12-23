@@ -8,8 +8,9 @@ SplatsDrawer :: struct {
     name:   string,
     init:   proc() -> bool,
     unload: proc(),
-    pixels: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8),
-}
+    pixels: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView),
+    // the harmonics of a cloud into a GPU texture (`DrawerSetSh` of the glue): nil where there is none
+    sh_set: proc(sh: []f16, degree: int, splat_count: int) -> bool,}
 
 // most splats the demo holds (the scratch of a glue is this long)
 SPLATS_MAX :: 150000

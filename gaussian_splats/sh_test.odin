@@ -84,3 +84,20 @@ ids_follow_the_file_order_through_ordering :: proc(t: ^testing.T) {
     testing.expect_value(t, a[0].id, u32(1))
     testing.expect_value(t, a[0].position.x, f32(1))
 }
+
+@(test)
+sh_pack_row_uses_the_degree_three_layout :: proc(t: ^testing.T) {
+    // degree 1: 3 numbers a channel; they land at 0, 15 and 30 of the 48, the rest is zero
+    sh: [18]f16
+    for i in 0 ..< 18 { sh[i] = f16(i + 1) }
+    out: [2 * SH_TEXELS * 4]f16
+    ShPackRow(sh[:], 1, 0, 2, out[:])
+    testing.expect_value(t, out[0], f16(1))
+    testing.expect_value(t, out[2], f16(3))
+    testing.expect_value(t, out[3], f16(0))
+    testing.expect_value(t, out[15], f16(4))
+    testing.expect_value(t, out[30], f16(7))
+    testing.expect_value(t, out[47], f16(0))
+    testing.expect_value(t, out[48], f16(10)) // the second splat
+    testing.expect_value(t, ShTextureHeight(1025), 2)
+}

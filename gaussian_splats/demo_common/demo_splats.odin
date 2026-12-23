@@ -78,6 +78,7 @@ sh: []f16
 sh_degree: int
 sh_frame: splats.ShFrame
 sh_on: bool
+sh_gpu: bool            // the harmonics are in a GPU texture: the draw shades, the CPU does not
 
 init :: proc(ctx: ^kit.Context) {
     ctx.background = {20, 22, 28, 255}
@@ -173,6 +174,7 @@ loadCloud :: proc(trainer_file: bool) -> bool {
     delete(sh)
     cloud = fresh[:n]
     sh, sh_degree, sh_frame, sh_on = coefficients, degree, frame, degree > 0
+    sh_gpu = degree > 0 && gpu_ready && splats_drawer.sh_set != nil && splats_drawer.sh_set(coefficients, degree, count)
     chunk_count = splats.ChunksBuild(cloud, chunks[:])
     chunk_mode = true
     scene_count = min(n, SPLATS_MAX)
@@ -227,14 +229,16 @@ draw :: proc(ctx: ^kit.Context) {
     } else {
         visible = splats.SplatsProject(scene[:budget], view, projected[:])
     }
-    if chunk_mode && sh_on {
+    sh_view: splats.ShView = {frame = sh_frame, eye = eye}
+    gpu_shades: bool = gpu_mode && gpu_ready && sh_gpu
+    if chunk_mode && sh_on && !gpu_shades {
         splats.ShShade(projected[:visible], cloud, sh, sh_degree, sh_frame, eye)
     }
     project_done: time.Tick = time.tick_now()
     splats.SplatsSort(projected[:visible], order[:], keys[:], &counts)
     sort_done: time.Tick = time.tick_now()
     if gpu_mode && gpu_ready {
-        splats_drawer.pixels(all, projected[:visible], order[:visible], view, VIEW_W, VIEW_H, BACKGROUND, pixels[:])
+        splats_drawer.pixels(all, projected[:visible], order[:visible], view, VIEW_W, VIEW_H, BACKGROUND, pixels[:], &sh_view if chunk_mode && sh_on && gpu_shades else nil)
         blended = 0
     } else {
         blended = splats.SplatsDraw(projected[:visible], order[:visible], pixels[:], VIEW_W, VIEW_H)
@@ -246,6 +250,9 @@ draw :: proc(ctx: ^kit.Context) {
     if compare_pending && gpu_mode && gpu_ready {
         for i in 0 ..< VIEW_W * VIEW_H {
             cpu_pixels[i * 4], cpu_pixels[i * 4 + 1], cpu_pixels[i * 4 + 2], cpu_pixels[i * 4 + 3] = BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255
+        }
+        if chunk_mode && sh_on && gpu_shades {
+            splats.ShShade(projected[:visible], cloud, sh, sh_degree, sh_frame, eye)
         }
         splats.SplatsDraw(projected[:visible], order[:visible], cpu_pixels[:], VIEW_W, VIEW_H)
         total: int = 0
@@ -266,7 +273,7 @@ draw :: proc(ctx: ^kit.Context) {
     view_texture = kit.TextureFromPixels(ctx, VIEW_W, VIEW_H, pixels[:])
     kit.DrawTexture(ctx, view_texture, SHOWN)
     kit.DrawRectOutline(ctx, SHOWN, 1, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("%s: %d of %d splats%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, fmt.tprintf("%s%s", " (auto, aims at 33 ms)" if auto_budget else "", fmt.tprintf(", %d chunks of %d, select %.2f ms%s", chunks_drawn, chunk_count, select_us / 1000, fmt.tprintf(", harmonics degree %d %s", sh_degree, "on" if sh_on else "off") if sh_degree > 0 else "") if chunk_mode else ""), visible, fmt.tprintf("GPU draw (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), {128, 630}, 18, kit.WHITE)
+    kit.DrawText(ctx, fmt.tprintf("%s: %d of %d splats%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, fmt.tprintf("%s%s", " (auto, aims at 33 ms)" if auto_budget else "", fmt.tprintf(", %d chunks of %d, select %.2f ms%s", chunks_drawn, chunk_count, select_us / 1000, fmt.tprintf(", harmonics degree %d %s", sh_degree, ("on, GPU" if sh_gpu && gpu_mode else "on, CPU") if sh_on else "off") if sh_degree > 0 else "") if chunk_mode else ""), visible, fmt.tprintf("GPU draw (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), {128, 630}, 18, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("project %.2f ms   sort %.2f ms   draw %.1f ms%s", project_us / 1000, sort_us / 1000, draw_us / 1000, fmt.tprintf("   GPU against CPU reference: mean difference %.2f of 255", difference) if difference >= 0 else "   (G: GPU draw when the framework has one, C: compare it with the CPU reference)"), {128, 658}, 16, kit.LIGHT_GRAY)
 }
 

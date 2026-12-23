@@ -6,6 +6,37 @@ struct SPLAT_OUT {
 	nointerpolation float4 colour : TEXCOORD1;
 };
 
+// Spherical harmonics (sh.odin): see splat.glsl. The coefficients are 12 RGBA texels of the albedo texture a splat.
+float sh_channel(float c[48], int o, float3 d) {
+	float x = d.x;
+	float y = d.y;
+	float z = d.z;
+	float xx = x * x;
+	float yy = y * y;
+	float zz = z * z;
+	float xy = x * y;
+	float yz = y * z;
+	float xz = x * z;
+	float v = -0.4886025119029199 * y * c[o] + 0.4886025119029199 * z * c[o + 1] - 0.4886025119029199 * x * c[o + 2];
+	v += 1.0925484305920792 * xy * c[o + 3] - 1.0925484305920792 * yz * c[o + 4] + 0.31539156525252005 * (2.0 * zz - xx - yy) * c[o + 5] - 1.0925484305920792 * xz * c[o + 6] + 0.5462742152960396 * (xx - yy) * c[o + 7];
+	v += -0.5900435899266435 * y * (3.0 * xx - yy) * c[o + 8] + 2.890611442640554 * xy * z * c[o + 9] - 0.4570457994644658 * y * (4.0 * zz - xx - yy) * c[o + 10];
+	v += 0.3731763325901154 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * c[o + 11] - 0.4570457994644658 * x * (4.0 * zz - xx - yy) * c[o + 12] + 1.445305721320277 * z * (xx - yy) * c[o + 13] - 0.5900435899266435 * x * (xx - 3.0 * yy) * c[o + 14];
+	return v;
+}
+
+float3 sh_offset(float3 d, int id) {
+	int2 at = int2((id & 1023) * 12, id >> 10);
+	float c[48];
+	[unroll] for (int k = 0; k < 12; k++) {
+		float4 texel = albedo_tex.Load(int3(at.x + k, at.y, 0));
+		c[4 * k] = texel.x;
+		c[4 * k + 1] = texel.y;
+		c[4 * k + 2] = texel.z;
+		c[4 * k + 3] = texel.w;
+	}
+	return float3(sh_channel(c, 0, d), sh_channel(c, 15, d), sh_channel(c, 30, d));
+}
+
 SPLAT_OUT vs_main(VS_IN v) {
 	float4 r0 = fetch_instance(v.instance, 0);
 	float4 r1 = fetch_instance(v.instance, 1);
@@ -23,6 +54,10 @@ SPLAT_OUT vs_main(VS_IN v) {
 
 	SPLAT_OUT o;
 	o.colour = fetch_instance(v.instance, 3);
+	float4 sh = fetch_instance(v.instance, 6);
+	if (sh.w >= 0.0) {
+		o.colour.rgb = clamp(o.colour.rgb + sh_offset(normalize(sh.xyz), int(sh.w + 0.5)), 0.0, 1.0);
+	}
 	o.corner = v.uv * 2.0 - 1.0;
 	o.clip = float4(2.0, 2.0, 2.0, 1.0);
 	float3 t = float3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
