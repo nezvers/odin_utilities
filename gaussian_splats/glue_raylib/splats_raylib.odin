@@ -135,12 +135,12 @@ DrawerUnload :: proc(d: ^Drawer) {
 // The instance of a splat: memory is the rows of the matrix (see impostor_raylib `matrixOf`), the position in the last column. Row r holds
 // the r components of the three axes (grown by `grow`) and the centre; the last row is the colour, the opacity in the corner.
 @(private)
-instanceOf :: proc(s: splats.Splat, grow: f32) -> rl.Matrix {
+instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32) -> rl.Matrix {
     m: [16]f32 = {
         s.axes[0].x * grow, s.axes[1].x * grow, s.axes[2].x * grow, s.position.x,
         s.axes[0].y * grow, s.axes[1].y * grow, s.axes[2].y * grow, s.position.y,
         s.axes[0].z * grow, s.axes[1].z * grow, s.axes[2].z * grow, s.position.z,
-        f32(s.color.r) / 255, f32(s.color.g) / 255, f32(s.color.b) / 255, f32(s.color.a) / 255,
+        f32(color.r) / 255, f32(color.g) / 255, f32(color.b) / 255, f32(color.a) / 255,
     }
     return transmute(rl.Matrix)m
 }
@@ -154,7 +154,7 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     assert(len(scratch) >= len(order))
     for index, k in order {
         p: splats.Projected = projected[index]
-        scratch[k] = instanceOf(all[p.source], p.grow)
+        scratch[k] = instanceOf(all[p.source], p.color, p.grow)
     }
     r: matrix[3, 3]f32 = view.rotation
     rows: [3][3]f32 = {{r[0, 0], r[0, 1], r[0, 2]}, {r[1, 0], r[1, 1], r[1, 2]}, {r[2, 0], r[2, 1], r[2, 2]}}

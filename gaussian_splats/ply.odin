@@ -9,8 +9,10 @@ package splats
 import "core:math"
 import "core:mem"
 import "core:strconv"
+import "core:strings"
 
 PLY_PROPERTIES :: 96
+PLY_REST_MAX :: 45 // degree 3: 15 coefficients for each of 3 channels
 SH_C0 :: 0.28209479177387814 // band 0 of the spherical harmonics: colour = 0.5 + SH_C0 * f_dc
 
 PlyType :: enum u8 {
@@ -40,6 +42,8 @@ PlyLayout :: struct {
     opacity:       PlyProperty,
     dc:            [3]PlyProperty, // f_dc_0..2
     rgb:           [3]PlyProperty, // red green blue
+    rest:          [PLY_REST_MAX]PlyProperty, // f_rest_0..: the higher bands of the spherical harmonics, channel after channel
+    rest_count:    int,
 }
 
 @(private = "file")
@@ -143,6 +147,13 @@ PlyHeader :: proc(bytes: []u8) -> (layout: PlyLayout, ok: bool) {
             case "red":     layout.rgb[0] = property
             case "green":   layout.rgb[1] = property
             case "blue":    layout.rgb[2] = property
+            case:
+                if strings.has_prefix(words[2], "f_rest_") {
+                    index, parsed := strconv.parse_int(words[2][len("f_rest_"):])
+                    if !parsed || index < 0 || index >= PLY_REST_MAX { return }
+                    layout.rest[index] = property
+                    layout.rest_count = max(layout.rest_count, index + 1)
+                }
             }
         case "end_header":
             for i in 0 ..< 10 {
@@ -206,6 +217,38 @@ PlyDecode :: proc(bytes: []u8, out: []Splat) -> (n: int, ok: bool) {
         for k in 0 ..< 3 { color[k] = u8(math.clamp(rgb[k], 0, 1) * 255 + 0.5) }
         color[3] = u8(math.clamp(alpha, 0, 1) * 255 + 0.5)
         out[i] = SplatMake(position[:], scale[:], color, rotation)
+        out[i].id = u32(i)
     }
     return n, true
+}
+
+// The degree of the spherical harmonics a file holds: 0 (none), 1, 2 or 3, from the number of f_rest properties (9, 24, 45).
+// A count that is no degree gives 0.
+PlyShDegree :: proc(bytes: []u8) -> int {
+    layout, ok := PlyHeader(bytes)
+    if !ok { return 0 }
+    switch layout.rest_count {
+    case 9:  return 1
+    case 24: return 2
+    case 45: return 3
+    }
+    return 0
+}
+
+// Reads the f_rest values of every vertex as half floats into `sh`, `ShCount(degree)` numbers a splat, in file order (the `id` of a
+// splat is its place). Returns the degree, or 0 when the file has none or `sh` is too short.
+PlyDecodeSh :: proc(bytes: []u8, sh: []f16) -> (degree: int) {
+    layout, ok := PlyHeader(bytes)
+    if !ok { return 0 }
+    degree = PlyShDegree(bytes)
+    if degree == 0 { return 0 }
+    per: int = ShPerSplat(degree)
+    if len(sh) < layout.count * per { return 0 }
+    for i in 0 ..< layout.count {
+        record: []u8 = bytes[layout.start + i * layout.stride:][:layout.stride]
+        for k in 0 ..< per {
+            sh[i * per + k] = f16(plyRead(record, layout.rest[k]))
+        }
+    }
+    return degree
 }

@@ -4,7 +4,7 @@ package splats
 // rendering/docs/SPLATS_DCSPLAT.md and the import cleanups (drop, fit, crop, flip, level, order by importance).
 // Nothing allocates: the caller gives every buffer. Imports nothing but `core`.
 //
-// Limits: the `.splat` stream is read here and the trainer `.ply` in ply.odin (no SPZ or glTF), colour is the band 0 colour, no spherical harmonics.
+// Limits: the `.splat` stream is read here and the trainer `.ply` in ply.odin (no SPZ or glTF), colour is the band 0 colour (the harmonics are in sh.odin, outside `Splat`).
 
 import "core:math"
 import "core:math/linalg"
@@ -22,7 +22,8 @@ Splat :: struct {
     position: [3]f32,
     color:    [4]u8,       // rgb and opacity, not premultiplied
     axes:     [3][3]f32,
-    normal:   [3]f32,      // shortest axis, scaled by flatness (0 round .. 1 flat disc): relighting without spherical harmonics
+    id:       u32,         // the splat's number in the file: its spherical harmonics (sh.odin) stay in file order whatever order the splats are in now
+    normal:   [3]f16,      // shortest axis, scaled by flatness (0 round .. 1 flat disc): relighting; half floats make room for `id`
 }
 #assert(size_of(Splat) == 64)
 
@@ -53,6 +54,7 @@ SplatDecode :: proc(bytes: []u8, out: []Splat) -> int {
             rotation[k] = (f32(record[28 + k]) - 128) / 128
         }
         out[i] = SplatMake(floats[0:3], floats[3:6], {record[24], record[25], record[26], record[27]}, rotation)
+        out[i].id = u32(i)
     }
     return n
 }
@@ -95,7 +97,13 @@ SplatSetNormal :: proc(s: ^Splat) {
         return
     }
     flat: f32 = math.clamp(1 - sorted[0] / max(sorted[1], 1e-12), 0, 1)
-    s.normal = s.axes[shortest] / lengths[shortest] * flat
+    n: [3]f32 = s.axes[shortest] / lengths[shortest] * flat
+    s.normal = {f16(n.x), f16(n.y), f16(n.z)}
+}
+
+// The normal as floats (half float precision).
+SplatNormal :: proc(s: Splat) -> [3]f32 {
+    return {f32(s.normal.x), f32(s.normal.y), f32(s.normal.z)}
 }
 
 // Standard deviation along each of the three axes.
@@ -186,7 +194,8 @@ SplatsFlipY :: proc(splats: []Splat) {
 SplatsRotate :: proc(splats: []Splat, r: matrix[3, 3]f32) {
     for &s in splats {
         s.position = r * s.position
-        s.normal = r * s.normal
+        n: [3]f32 = r * SplatNormal(s)
+        s.normal = {f16(n.x), f16(n.y), f16(n.z)}
         for j in 0 ..< 3 {
             s.axes[j] = r * s.axes[j]
         }

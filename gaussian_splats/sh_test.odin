@@ -1,0 +1,86 @@
+#+build !js
+package splats
+
+import "core:math"
+import "core:testing"
+
+@(test)
+sh_degree_one_follows_the_direction :: proc(t: ^testing.T) {
+    // only the first coefficient of red: -C1 * y
+    sh: [9]f16
+    sh[0] = 1
+    base: [4]u8 = {128, 128, 128, 200}
+    up: [4]u8 = ShColor(base, sh[:], 1, {0, 5, 0})
+    testing.expect(t, up.r < 10 && up.g == 128 && up.b == 128 && up.a == 200, "looking along +y subtracts C1 from red")
+    down: [4]u8 = ShColor(base, sh[:], 1, {0, -2, 0})
+    testing.expect(t, down.r > 245, "looking along -y adds it")
+    side: [4]u8 = ShColor(base, sh[:], 1, {1, 0, 0})
+    testing.expect_value(t, side.r, u8(128))
+    testing.expect_value(t, ShColor(base, sh[:], 0, {0, 1, 0}), base)
+    testing.expect_value(t, ShPerSplat(3), 45)
+}
+
+@(test)
+sh_degree_three_is_unit_normalised :: proc(t: ^testing.T) {
+    // the harmonics are orthonormal: the mean of the squared basis over the sphere is 1 / (4 pi) of each band's weight, so a
+    // coefficient of 1 on one basis function has a root mean square of 1 / sqrt(4 pi) over the sphere
+    for basis in 0 ..< 15 {
+        sh: [45]f16
+        sh[basis] = 1
+        sum: f64 = 0
+        count: int = 0
+        steps: int = 120
+        for i in 0 ..< steps {
+            theta: f32 = (f32(i) + 0.5) / f32(steps) * math.PI
+            for j in 0 ..< 2 * steps {
+                phi: f32 = (f32(j) + 0.5) / f32(2 * steps) * 2 * math.PI
+                d: [3]f32 = {math.sin(theta) * math.cos(phi), math.cos(theta), math.sin(theta) * math.sin(phi)}
+                v: f32 = shChannel(sh[0:15], 3, d)
+                sum += f64(v * v) * f64(math.sin(theta))
+                count += 1
+            }
+        }
+        integral: f64 = sum * (math.PI / f64(steps)) * (2 * math.PI / f64(2 * steps))
+        testing.expect(t, abs(integral - 1) < 0.01, "each basis function has unit norm over the sphere")
+    }
+}
+
+@(test)
+sh_follows_the_scene_through_flip_and_rotation :: proc(t: ^testing.T) {
+    sh: [45]f16
+    for i in 0 ..< 45 { sh[i] = f16(math.sin(f32(i) * 1.7) * 0.3) }
+    original: [1]Splat = {SplatMake({1, 2, 3}, {0.1, 0.1, 0.1}, {100, 150, 200, 255}, {1, 0, 0, 0})}
+    eye: [3]f32 = {-2, 1, 8}
+    projected: [1]Projected
+    projected[0].source = 0
+    ShShade(projected[:], original[:], sh[:], 3, ShFrameMake(), eye)
+    expected: [4]u8 = projected[0].color
+
+    // the same scene flipped and turned: the eye goes with it and the frame is kept up to date
+    moved: [1]Splat = original
+    frame: ShFrame = ShFrameMake()
+    turn: matrix[3, 3]f32 = RotationOnto({0, 1, 0}, {0.3, 0.9, 0.3})
+    SplatsFlipY(moved[:])
+    ShFrameFlipY(&frame)
+    SplatsRotate(moved[:], turn)
+    ShFrameRotate(&frame, turn)
+    moved_eye: [3]f32 = turn * [3]f32{eye.x, -eye.y, eye.z}
+    ShShade(projected[:], moved[:], sh[:], 3, frame, moved_eye)
+    for k in 0 ..< 3 {
+        testing.expect(t, abs(int(projected[0].color[k]) - int(expected[k])) <= 1, "the colour does not depend on how the scene was turned")
+    }
+}
+
+@(test)
+ids_follow_the_file_order_through_ordering :: proc(t: ^testing.T) {
+    a: [3]Splat
+    for i in 0 ..< 3 {
+        scale: f32 = f32(3 - i) * 0.1 // the third is the smallest, so the order reverses nothing: make the middle one the biggest
+        a[i] = SplatMake({f32(i), 0, 0}, {scale, scale, scale}, {255, 255, 255, 255}, {1, 0, 0, 0})
+        a[i].id = u32(i)
+    }
+    a[1].axes[0] *= 10
+    SplatsOrder(a[:])
+    testing.expect_value(t, a[0].id, u32(1))
+    testing.expect_value(t, a[0].position.x, f32(1))
+}
