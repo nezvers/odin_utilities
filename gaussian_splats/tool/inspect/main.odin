@@ -1,15 +1,16 @@
 #+build !js
 package main
 
-// Reads a `.splat` file, runs the import (drop, fit, crop, order by importance, keep the first N, flip y, level) and prints what is
+// Reads a `.splat` or trainer `.ply` file, runs the import (drop, fit, crop, order by importance, keep the first N, flip y, level) and prints what is
 // left: counts, bounds, the plane that was found. The steps are the ones a renderer's loader will run; nothing is written.
 //
-//   odin run gaussian_splats/tool/inspect -- file.splat [max splats] [--flip-y] [--chunks [budget]]
+//   odin run gaussian_splats/tool/inspect -- file.splat|file.ply [max splats] [--flip-y] [--chunks [budget]]
 //
 // --chunks keeps every splat of the import (no cut to `max splats`), cuts the cloud into chunks and draws from one camera with a budget
 // (default 200 000): it prints what the cut and a frame of selection, projection and sort cost.
 
 import "core:fmt"
+import "core:strings"
 import "core:os"
 import "core:strconv"
 import "core:time"
@@ -44,12 +45,22 @@ main :: proc() {
         os.exit(1)
     }
     defer delete(bytes)
-    count: int = splats.SplatCount(bytes)
+    is_ply: bool = strings.has_suffix(os.args[1], ".ply")
+    count: int = splats.PlyCount(bytes) if is_ply else splats.SplatCount(bytes)
     all: []splats.Splat = make([]splats.Splat, count)
     scratch: []f32 = make([]f32, count)
     defer delete(all)
     defer delete(scratch)
-    fmt.printfln("%d splats in the file", splats.SplatDecode(bytes, all))
+    if is_ply {
+        n, ok := splats.PlyDecode(bytes, all)
+        if !ok {
+            fmt.println("not a binary little endian trainer .ply")
+            os.exit(1)
+        }
+        fmt.printfln("%d splats in the file", n)
+    } else {
+        fmt.printfln("%d splats in the file", splats.SplatDecode(bytes, all))
+    }
 
     kept: int = splats.SplatsImport(all, scratch)
     fmt.printfln("%d after the import (faint, giant and far splats dropped, scene fitted)", kept)

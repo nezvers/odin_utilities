@@ -4,7 +4,7 @@ package splats
 // rendering/docs/SPLATS_DCSPLAT.md and the import cleanups (drop, fit, crop, flip, level, order by importance).
 // Nothing allocates: the caller gives every buffer. Imports nothing but `core`.
 //
-// Limits: only the `.splat` stream is read (no `.ply`, SPZ or glTF), colour is the band 0 colour, no spherical harmonics.
+// Limits: the `.splat` stream is read here and the trainer `.ply` in ply.odin (no SPZ or glTF), colour is the band 0 colour, no spherical harmonics.
 
 import "core:math"
 import "core:math/linalg"
