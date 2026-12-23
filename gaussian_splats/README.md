@@ -34,6 +34,7 @@ A `Splat` is 64 bytes: position, colour and opacity, the covariance as a factor 
 Known limits:
 - Only the `.splat` stream is read (no `.ply`, SPZ or glTF `KHR_gaussian_splatting`).
 - Colour is the band 0 colour: no spherical harmonics.
+- Demo key K draws a big capture through the chunk path on the GPU (needs `assets/gaussian_splats/bicycle-7k-mini.splat`, not in the repository).
 - Chunks: at most 4 096 (16 cells an axis), the whole cloud in memory (4 million splats are 260 MB), `grow` is an area estimate.
 - The only draw is the CPU reference (`SplatsDraw`: plain, no tiles, about 50 ms for 9 000 splats at 480 x 270); the GPU draws are `glue_raylib` and `glue_karl2d` (`DrawerDraw`: one instanced quad draw, the vertex shader repeats `SplatProject`, the fragment shader the falloff; the CPU sorts back to front). Measured against the CPU reference in the demo (key G, then C): mean difference 0.06 of 255 on raylib, 0.23 on Karl2D (D3D11).
 - `SplatsLevel` finds a floor that holds at least 1 percent of the sample; a scene with a thin floor and a tall subject can fall under it (the identity rotation and `found = false` are returned).
