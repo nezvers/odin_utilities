@@ -32,7 +32,7 @@ CAPTURE_PATH :: "gaussian_splats/plush.splat"
 CLOUD_PATH :: "gaussian_splats/bicycle-7k-mini.splat"
 PLY_PATH :: "gaussian_splats/bonsai-7k.ply"
 GLTF_PATH :: "gaussian_splats/khr_lego/lego.gltf"
-STREAM_PATHS :: [?]string{"gaussian_splats/bonsai-7k.splatc", "gaussian_splats/garden-7k.splatc"} // the first one that is there (bonsai has harmonics)
+STREAM_PATHS :: [?]string{"gaussian_splats/bonsai-7k.splatc", "gaussian_splats/garden-7k.splatc", "gaussian_splats/khr_lego/lego.splatc"} // the first one that is there (bonsai has harmonics)
 STREAM_BLOCKS :: 100          // 410 000 splats (26 MB) resident at most
 STREAM_BYTES :: 8 * 1024 * 1024 // read per frame at most
 // the working folder is odin_utilities (odin run, the capture tool) or the library folder (VS Code)
@@ -178,37 +178,64 @@ streamRead :: proc(user: rawptr, offset: u64, out: []u8) -> bool {
     return readRange(user, offset, out)
 }
 
-// Opens a chunked file: only its header is read now, the splats come in as the view asks for them.
-loadStream :: proc() -> bool {
-    handle: rawptr
-    ok: bool
-    names: for name in STREAM_PATHS {
-        for root in ASSET_ROOTS {
-            handle, ok = openRange(fmt.tprintf("%s%s", root, name))
-            if ok { break names }
+StreamOpen :: enum { FAILED, PENDING, DONE }
+
+stream_wanted: bool        // U was pressed: the chunk file is being opened (on a page the header arrives some frames later)
+stream_candidate: int      // the next file of STREAM_PATHS and ASSET_ROOTS to try
+stream_probe: rawptr       // the file whose header is being read
+
+// Opens a chunked file: only its header is read now, the splats come in as the view asks for them. A page reads asynchronously, so a header that is
+// not there yet is PENDING: call again next frame (the candidate in work is remembered).
+loadStream :: proc() -> StreamOpen {
+    total: int = len(STREAM_PATHS) * len(ASSET_ROOTS)
+    for stream_candidate < total {
+        if stream_probe == nil {
+            roots, names := ASSET_ROOTS, STREAM_PATHS
+            path: string = fmt.tprintf("%s%s", roots[stream_candidate % len(roots)], names[stream_candidate / len(roots)])
+            handle, ok := openRange(path)
+            if !ok {
+                stream_candidate += 1
+                continue
+            }
+            stream_probe = handle
+        }
+        switch streamHeader(stream_probe) {
+        case .PENDING:
+            return .PENDING
+        case .DONE:
+            stream_probe, stream_candidate = nil, 0
+            return .DONE
+        case .FAILED:
+            closeRange(stream_probe)
+            stream_probe = nil
+            stream_candidate += 1
         }
     }
-    if !ok { return false }
+    stream_candidate = 0
+    return .FAILED
+}
+
+// Reads the header and the chunk table of an opened file and, when they are there, makes it the streamed cloud (DONE); the handle stays open then.
+streamHeader :: proc(handle: rawptr) -> StreamOpen {
     // the table of up to CHUNKS_MAX chunks is read whole
     header: []u8 = make([]u8, splats.ChunkFileDataOffset(splats.CHUNKS_MAX))
     defer delete(header)
     if !readRange(handle, 0, header[:splats.CHUNK_FILE_HEADER_BYTES]) {
-        closeRange(handle)
-        return false
+        return .PENDING if rangePending() else .FAILED
+    }
+    chunk_total: int = int((^u32)(&header[8])^)
+    if chunk_total <= 0 || chunk_total > splats.CHUNKS_MAX {
+        return .FAILED
+    }
+    if !readRange(handle, 0, header[:splats.ChunkFileDataOffset(chunk_total)]) {
+        return .PENDING if rangePending() else .FAILED
     }
     rows: [][splats.COVERAGE_STEPS]f32 = make([][splats.COVERAGE_STEPS]f32, splats.CHUNKS_MAX)
-    chunk_total: int = int((^u32)(&header[8])^)
-    if chunk_total <= 0 || chunk_total > splats.CHUNKS_MAX || !readRange(handle, 0, header[:splats.ChunkFileDataOffset(chunk_total)]) {
-        closeRange(handle)
-        delete(rows)
-        return false
-    }
     info, header_ok := splats.ChunkFileDecodeHeader(header, chunks[:], rows)
     count, file_splats, data_offset := info.chunk_count, info.splat_count, info.data_offset
     if !header_ok {
-        closeRange(handle)
         delete(rows)
-        return false
+        return .FAILED
     }
     streamClose()
     delete(cloud)
@@ -242,7 +269,7 @@ loadStream :: proc() -> bool {
     governor = splats.BudgetMake(TARGET_MS, 200, scene_count, budget)
     distance = 11
     gpu_mode = gpu_ready
-    return true
+    return .DONE
 }
 
 // The coverage of every chunk (one time, a second or two for a million splats): sizes the scratch for the biggest chunk.
@@ -382,13 +409,21 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .K) { using_capture = loadCloud(false) || using_capture }
     if kit.KeyPressed(&ctx.input, .P) { using_capture = loadCloud(true) || using_capture }
     if kit.KeyPressed(&ctx.input, .J) { using_capture = loadGltf() || using_capture }
-    if kit.KeyPressed(&ctx.input, .U) { using_capture = loadStream() || using_capture }
+    if kit.KeyPressed(&ctx.input, .U) { stream_wanted = true }
+    if stream_wanted {
+        switch loadStream() {
+        case .DONE: using_capture, stream_wanted = true, false
+        case .FAILED: stream_wanted = false
+        case .PENDING:
+        }
+    }
     if kit.KeyPressed(&ctx.input, .V) && chunk_mode { switchCoverage() }
     if kit.KeyPressed(&ctx.input, .H) { sh_on = !sh_on && sh_degree > 0 }
 }
 
 // What the chunk path adds to the status line.
 chunkText :: proc() -> string {
+    if stream_wanted { return ", opening the chunk file" }
     if !chunk_mode { return "" }
     text: string = fmt.tprintf(", %d chunks of %d, select %.2f ms, growth by %s", chunks_drawn, chunk_count, select_us / 1000, "coverage" if coverage_on else "area")
     if streaming {
@@ -494,7 +529,10 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawTexture(ctx, view_texture, SHOWN)
     kit.DrawRectOutline(ctx, SHOWN, 1, kit.GRAY)
     kit.DrawText(ctx, fmt.tprintf("%s: %d of %d splats%s%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, " (auto, aims at 33 ms)" if auto_budget else "", chunkText(), visible, fmt.tprintf("GPU draw (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), {128, 630}, 18, kit.WHITE)
-    kit.DrawText(ctx, fmt.tprintf("project %.2f ms   sort %.2f ms   draw %.1f ms%s", project_us / 1000, sort_us / 1000, draw_us / 1000, fmt.tprintf("   GPU against CPU reference: mean difference %.2f of 255", difference) if difference >= 0 else "   (G: GPU draw when the framework has one, C: compare it with the CPU reference)"), {128, 658}, 16, kit.LIGHT_GRAY)
+    timing: [3]f32 = {project_us, sort_us, draw_us}
+    // the times differ from run to run, and a stored picture must not hold them
+    when kit.DEMO_CAPTURE { timing = {} }
+    kit.DrawText(ctx, fmt.tprintf("project %.2f ms   sort %.2f ms   draw %.1f ms%s", timing[0] / 1000, timing[1] / 1000, timing[2] / 1000, fmt.tprintf("   GPU against CPU reference: mean difference %.2f of 255", difference) if difference >= 0 else "   (G: GPU draw when the framework has one, C: compare it with the CPU reference)"), {128, 658}, 16, kit.LIGHT_GRAY)
 }
 
 rules: []kit.Step = {

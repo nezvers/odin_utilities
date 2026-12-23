@@ -99,5 +99,5 @@ sh_pack_row_uses_the_degree_three_layout :: proc(t: ^testing.T) {
     testing.expect_value(t, out[30], f16(7))
     testing.expect_value(t, out[47], f16(0))
     testing.expect_value(t, out[48], f16(10)) // the second splat
-    testing.expect_value(t, ShTextureHeight(1025), 2)
+    testing.expect_value(t, ShTextureHeight(SH_ROW_SPLATS + 1), 2)
 }

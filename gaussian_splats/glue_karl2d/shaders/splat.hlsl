@@ -25,7 +25,7 @@ float sh_channel(float c[48], int o, float3 d) {
 }
 
 float3 sh_offset(float3 d, int id) {
-	int2 at = int2((id & 1023) * 12, id >> 10);
+	int2 at = int2((id & 255) * 12, id >> 8);
 	float c[48];
 	[unroll] for (int k = 0; k < 12; k++) {
 		float4 texel = albedo_tex.Load(int3(at.x + k, at.y, 0));

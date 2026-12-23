@@ -13,7 +13,8 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] (medium) Coverage measurement for `grow` (`coverage.odin`).
 - [x] (medium) Streaming of chunks (`chunkfile.odin`, `stream.odin`, `tool/chunkfile`, demo key U): the garden streams through a 26 MB pool, coverage stored in the file.
 - [x] (medium) Harmonics in the chunked file and streamed with their chunks (pool sized texture, 4 rows a block).
-- [ ] (low) A browser demo of the stream: HTTP range requests as the `read`, off the main thread; prefetch of chunks just outside the view.
+- [x] A browser demo of the stream: HTTP range requests as the `read` (2026-12-23, `splat_stream.js`).
+- [ ] (low) Streaming on a page: prefetch chunks just outside the view, and a kept browser check (needs a small chunk file made in the test, the real ones are git ignored assets).
 - [x] (medium) Reader for the trainer `.ply` (`ply.odin`, tested on a file made in memory).
 - [ ] (low) glTF reader: files whose nodes turn splats differently lose their harmonics (one `ShFrame` per cloud); a second real exporter file would show more. (SPZ versions 1 to 3 are done; version 4, zstd, is not.)
 - [x] (medium) Spherical harmonics on the CPU (`sh.odin`); see the next item for the GPU.
