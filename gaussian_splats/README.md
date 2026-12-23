@@ -32,7 +32,7 @@ if found { splats.SplatsRotate(all[:kept], rotation) }
 A `Splat` is 64 bytes: position, colour and opacity, the covariance as a factor (`Sigma = M * Mt`, `axes[j]` is column j of M) and a lighting normal (the shortest axis scaled by how flat the splat is). The design comes from the analysis of a Dreamcast splat renderer: `rendering/docs/SPLATS_DCSPLAT.md`.
 
 Known limits:
-- The `.splat` stream and the trainer `.ply` (`PlyDecode`: binary little endian, band 0 colour) are read; no SPZ or glTF `KHR_gaussian_splatting`.
+- The `.splat` stream and the trainer `.ply` (`PlyDecode`: binary little endian, band 0 colour) are read (tested on a real 1.16 million splat file when it is in `assets/gaussian_splats`); no SPZ or glTF `KHR_gaussian_splatting`.
 - Colour is the band 0 colour: no spherical harmonics.
 - Demo key K draws a big capture through the chunk path on the GPU (needs `assets/gaussian_splats/bicycle-7k-mini.splat`, not in the repository).
 - Chunks: at most 4 096 (16 cells an axis), the whole cloud in memory (4 million splats are 260 MB), `grow` is an area estimate.

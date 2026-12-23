@@ -12,5 +12,5 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] (medium) Draw the chunk path in the demo (key for a capture from `assets/gaussian_splats`) so a big scene is seen, not only timed; needs a faster draw than the plain reference (tiles).
 - [ ] (low) Coverage measurement for `grow` (null3D `coverage.ts`) instead of the area estimate, and streaming of chunks.
 - [x] (medium) Reader for the trainer `.ply` (`ply.odin`, tested on a file made in memory).
-- [ ] (low) Readers for SPZ and glTF `KHR_gaussian_splatting`; a real `.ply` capture in `assets/gaussian_splats` to test the reader on (none downloaded yet).
+- [ ] (low) Readers for SPZ and glTF `KHR_gaussian_splatting`.
 - [ ] (low) Spherical harmonics (view dependent colour): the stream formats read here carry band 0 only.

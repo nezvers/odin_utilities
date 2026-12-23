@@ -4,6 +4,7 @@ package splats
 import "core:fmt"
 import "core:math"
 import "core:mem"
+import "core:os"
 import "core:testing"
 
 // A trainer style file: two vertices with the usual properties and one higher band value that the reader skips.
@@ -57,4 +58,38 @@ ply_refuses_what_it_cannot_read :: proc(t: ^testing.T) {
     _, ok = PlyDecode(transmute([]u8)string("not a ply file\n"), out[:])
     testing.expect(t, !ok)
     testing.expect_value(t, PlyCount(transmute([]u8)string("ply\nformat binary_little_endian 1.0\nelement vertex 3\nend_header\n")), 0)
+}
+
+// A trainer file of the Hugging Face scene set (git ignored): every number has to be sane after the reader's transforms, and the import
+// has to keep most of the scene like it does for the `.splat` captures.
+@(test)
+real_ply_decodes_and_imports :: proc(t: ^testing.T) {
+    path: string = #directory + "../assets/gaussian_splats/bonsai-7k.ply"
+    bytes, err := os.read_entire_file(path, context.allocator)
+    if err != nil {
+        fmt.println("SKIPPED: assets/gaussian_splats/bonsai-7k.ply is not there (git ignored, see the README of the library)")
+        return
+    }
+    defer delete(bytes)
+    count: int = PlyCount(bytes)
+    testing.expect(t, count > 100000, fmt.tprint(count))
+    all: []Splat = make([]Splat, count)
+    scratch: []f32 = make([]f32, count)
+    defer delete(all)
+    defer delete(scratch)
+    n, ok := PlyDecode(bytes, all)
+    testing.expect(t, ok && n == count)
+    faint: int = 0
+    for s in all {
+        for k in 0 ..< 3 {
+            scales: [3]f32 = SplatScales(s)
+            testing.expect(t, scales[k] > 0 && scales[k] < 1e4)
+        }
+        testing.expect(t, !math.is_nan(s.position.x) && !math.is_inf(s.position.x))
+        if s.color.a < 16 { faint += 1 }
+    }
+    // a trained scene has a spread of opacities: some faint, most not
+    testing.expect(t, faint > 0 && faint < count / 2, fmt.tprint(faint, count))
+    kept: int = SplatsImport(all, scratch)
+    testing.expect(t, kept > count / 4 && kept <= count, fmt.tprint(kept, count))
 }
