@@ -64,7 +64,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ Terrain level of detail (merged chunks, stitched edges) `odin run spatial/terrain_lod/demo_raylib`
 - ✅ Foliage (plants from a hash per cell, levels, brush, budgeted culling) `odin run spatial/foliage/demo_raylib`
 - ✅ Impostor (far plants as baked octahedral cards, blend of three views) `odin run spatial/impostor/demo_raylib`
-- ✅ Gaussian splats (import, projection, sort and a CPU reference draw of a procedural scene) `odin run gaussian_splats/demo_raylib`
+- ✅ Gaussian splats (`.splat`, trainer `.ply` and SPZ readers, projection, sort, chunks with level of detail, streaming from a chunk file, spherical harmonics, GPU draws for raylib and Karl2D) `odin run gaussian_splats/demo_raylib`
 - ✅ Navmesh (bake a heightmap, path between clicks) `odin run spatial/navmesh/demo_raylib`
 - ❎ Geometry2D `odin run spatial/geometry2d/demo_raylib`
     - ✅ shapes [point, line, circle, rectangle, triangle, ray]
