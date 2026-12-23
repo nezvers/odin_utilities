@@ -100,6 +100,7 @@ sh: []f16
 sh_degree: int
 sh_frame: splats.ShFrame
 sh_on: bool
+scene_index: int       // which procedural scene the keys N cycles (scene_more.odin)
 sh_gpu: bool            // the harmonics are in a GPU texture: the draw shades, the CPU does not
 
 init :: proc(ctx: ^kit.Context) {
@@ -114,6 +115,18 @@ init :: proc(ctx: ^kit.Context) {
     chunk_mode = false
     gpu_ready = splats_drawer.init != nil && splats_drawer.init()
     difference = -1
+}
+
+// The procedural scene `index` on the plain (non chunked) path again
+selectScene :: proc(index: int) {
+    scene_index = index % SCENE_COUNT
+    streamClose()
+    scene_count = sceneByIndex(scene_index, scene[:])
+    budget = min(scene_count, 11000)
+    governor = splats.BudgetMake(TARGET_MS, 200, scene_count, budget)
+    distance = 9 if scene_index != 2 else 14
+    chunk_mode = false
+    using_capture = false
 }
 
 finit :: proc(ctx: ^kit.Context) {
@@ -411,6 +424,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .P) { using_capture = loadCloud(true) || using_capture }
     if kit.KeyPressed(&ctx.input, .J) { using_capture = loadGltf() || using_capture }
     if kit.KeyPressed(&ctx.input, .U) { stream_wanted = true }
+    if kit.KeyPressed(&ctx.input, .N) { selectScene(scene_index + 1) }
     if stream_wanted {
         switch loadStream() {
         case .DONE: using_capture, stream_wanted = true, false
@@ -438,7 +452,7 @@ chunkText :: proc() -> string {
 }
 
 draw :: proc(ctx: ^kit.Context) {
-    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, J glTF, H on/off, V coverage, U streamed", {20, 10}, 20, kit.WHITE)
+    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, J glTF, H on/off, V coverage, U streamed, N next scene", {20, 10}, 20, kit.WHITE)
     azimuth: f32 = (ctx.input.mouse_position.x / ctx.screen.x - 0.5) * 2 * math.PI
     elevation: f32 = math.clamp((1 - ctx.input.mouse_position.y / ctx.screen.y) * 1.4 - 0.1, 0.05, 1.3)
     target: [3]f32 = {0, 1.3, 0}
