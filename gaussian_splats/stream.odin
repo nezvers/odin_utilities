@@ -1,5 +1,8 @@
 package splats
 
+import "core:math"
+import "core:slice"
+
 // Streams a chunked cloud (chunkfile.odin) through a fixed pool of splat blocks. Only the prefixes that `ChunksSelect` asks for are in memory:
 // a chunk's resident splats are a prefix of its importance order, held in blocks of STREAM_BLOCK splats taken from the pool; asking for a
 // longer prefix reads the next range of the file into new blocks, and when the pool is full the least recently asked chunk that this frame
@@ -7,8 +10,8 @@ package splats
 // Per frame the caller limits the bytes read (`budget`), so a big view change takes a few frames to fill instead of one long one: a chunk
 // that is not fully there draws what it has.
 //
-// Limits: one reader, called synchronously (a thread or an async read belongs in the caller's `read`); eviction takes whole chunks; no
-// prefetching of chunks outside the view; the pool must hold at least the chunks one frame draws, else the farthest are drawn thinner.
+// Limits: one reader, called synchronously (a thread or an async read belongs in the caller's `read`); eviction takes whole chunks; reading
+// ahead (StreamPrefetch) uses free blocks only; the pool must hold at least the chunks one frame draws, else the farthest are drawn thinner.
 
 STREAM_BLOCK :: 4096 // splats a block holds (256 KB)
 
@@ -166,6 +169,49 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
         s.loaded[chunk] = u32(have)
     }
     return min(have, want)
+}
+
+// Spends what is left of this frame's byte budget on chunks just outside the view (inside it widened by `margin`, 1.3 = a third wider on every
+// side), nearest first, each with its coarsest prefix: a turn of the camera then finds something to draw instead of waiting for the reads.
+// It takes free blocks only, so it never throws out a chunk that was drawn lately; call it after the fetches of the visible chunks (those
+// stamp their chunks with `frame`). `candidates` needs one entry a chunk. Returns how many chunks it read from.
+StreamPrefetch :: proc(s: ^Stream, view: View, margin: f32, candidates: []Candidate, frame: u32, read: StreamRead, user: rawptr, budget: ^int) -> int {
+    assert(len(candidates) >= len(s.chunks) && margin >= 1)
+    wide: View = view
+    wide.focal /= margin
+    m: int = 0
+    for c, i in s.chunks {
+        if ChunkVisible(c, view) || !ChunkVisible(c, wide) {
+            continue
+        }
+        d: [3]f32 = c.centre - view.eye
+        candidates[m] = Candidate{chunk = u32(i), distance = max(math.sqrt(dot3(d, d)) - c.radius, 0)}
+        m += 1
+    }
+    slice.sort_by(candidates[:m], proc(a, b: Candidate) -> bool {
+        return a.distance < b.distance
+    })
+    touched: int = 0
+    for k in 0 ..< m {
+        chunk: int = int(candidates[k].chunk)
+        have: int = int(s.loaded[chunk])
+        want: int = prefix_of(s.chunks[chunk].count, LEVELS - 1)
+        room: int = (STREAM_BLOCK - have % STREAM_BLOCK) % STREAM_BLOCK // what the last block of the chunk still holds
+        blocks: int = (max(want - have - room, 0) + STREAM_BLOCK - 1) / STREAM_BLOCK
+        free: int = 0 // counted again for each chunk: the list is short and a read took blocks off it
+        for b := s.free_head; b >= 0; b = s.next[b] {
+            free += 1
+        }
+        if blocks > free {
+            continue
+        }
+        before: int = budget^
+        StreamFetch(s, chunk, want, frame, read, user, budget)
+        if budget^ < before {
+            touched += 1
+        }
+    }
+    return touched
 }
 
 // The growth of the first `count` splats of a chunk (measured coverage when the chunk has it, else the area estimate).
