@@ -26,4 +26,5 @@ box2d_physics: spatial box3d_physics
 box3d_physics: box2d_physics spatial
 spatial: tilemap box2d_physics
 meshoptimizer: gltf_models rendering box3d_physics spatial
-rendering: meshoptimizer box3d_physics spatial
+rendering: meshoptimizer box3d_physics spatial gaussian_splats
+gaussian_splats: rendering spatial

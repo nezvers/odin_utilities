@@ -77,6 +77,8 @@ freenet/tool/speed
 game_math
 game_math/demo_common
 game_math/demo_karl2d
+gaussian_splats
+gaussian_splats/tool/inspect
 gltf_models
 gltf_models/demo_common
 gltf_models/demo_karl2d
