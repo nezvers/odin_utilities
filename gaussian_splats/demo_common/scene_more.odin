@@ -4,11 +4,11 @@ import "core:math"
 import "core:math/rand"
 import splats ".."
 
-// The three procedural scenes of dcsplat that are not its garden (tools/procedural_scenes.py: fireworks over water, an aurora over a snowfield,
+// The procedural scenes of dcsplat that are not its garden (tools/procedural_scenes.py: fireworks over water, an aurora over a snowfield,
 // jellyfish in marine snow), made in code like the garden so they need no file and every run draws the same splats. Shapes follow its
 // helpers: a line is an ellipsoid long along a tangent, a disc is a flat pancake with a normal, a ball is round. dcsplat's weights (which
 // parts matter most when the budget is small) become the order `SplatsOrder` gives by alpha and size.
-SCENE_COUNT :: 4 // the garden and these three
+SCENE_COUNT :: 6 // the garden and these five
 
 SceneBuilder :: struct {
     out: []splats.Splat,
@@ -283,14 +283,151 @@ sceneJellyfish :: proc(out: []splats.Splat) -> int {
     return b.n
 }
 
-// Scene `index`: 0 the garden, 1 fireworks, 2 aurora, 3 jellyfish
+// The turn about x by `degrees` of a vector
+sbRotX :: proc(v: [3]f32, degrees: f32) -> [3]f32 {
+    c, s: f32 = math.cos(math.to_radians(degrees)), math.sin(math.to_radians(degrees))
+    return {v.x, c * v.y - s * v.z, s * v.y + c * v.z}
+}
+
+// A spiral galaxy: two arms of blue white stars with pink star forming knots, dark dust lanes on their inner edge, a warm core and
+// foreground stars, tilted 24 degrees so the camera sees the spiral.
+sceneGalaxy :: proc(out: []splats.Splat) -> int {
+    state: rand.Default_Random_State
+    b: SceneBuilder = sbBegin(out, &state, 19)
+    R0, PITCH :: 0.35, 1.9
+    armPoint :: proc(r: f32, arm: int, lag: f32) -> [3]f32 {
+        th: f32 = f32(arm) * math.PI + PITCH * math.ln(r / R0) - lag
+        return {r * math.cos(th), 0, r * math.sin(th)}
+    }
+    for _ in 0 ..< 7200 {
+        r: f32 = R0 + 3.9 * math.pow(sbUniform(&b, 0, 1), 1.25)
+        spread: f32 = 0.10 + 0.06 * r
+        p: [3]f32 = armPoint(r, rand.int_max(2, b.gen), 0) + {sbNormal(&b, 0, 1) * spread, sbNormal(&b, 0, 0.05), sbNormal(&b, 0, 1) * spread}
+        if sbUniform(&b, 0, 1) < 0.08 { // a pink knot of star formation
+            sbBall(&b, p, sbUniform(&b, 0.04, 0.08), sbRgb(0.94, 0.55, 1), sbUniform(&b, 0.35, 0.6))
+        } else {
+            sbBall(&b, p, sbUniform(&b, 0.012, 0.028), sbRgb(sbUniform(&b, 0.55, 0.66), sbUniform(&b, 0.05, 0.35), sbUniform(&b, 0.7, 1)), sbUniform(&b, 0.75, 1))
+        }
+    }
+    for _ in 0 ..< 1800 { // dust lanes: dark flat discs on the trailing edge of each arm
+        r: f32 = R0 + 0.3 + 3.4 * sbUniform(&b, 0, 1)
+        p: [3]f32 = armPoint(r, rand.int_max(2, b.gen), 0.32) + {sbNormal(&b, 0, 0.08), sbNormal(&b, 0, 0.02), sbNormal(&b, 0, 0.08)}
+        sbDisc(&b, p, {sbNormal(&b, 0, 0.1), 1 + sbNormal(&b, 0, 0.1), sbNormal(&b, 0, 0.1)}, sbUniform(&b, 0.07, 0.16), 0.01, [3]f32{0.10, 0.06, 0.05} * sbUniform(&b, 0.7, 1.2), sbUniform(&b, 0.35, 0.55))
+    }
+    for _ in 0 ..< 2400 { // the core: dense warm stars in a flattened ball
+        p: [3]f32 = {sbNormal(&b, 0, 0.42), sbNormal(&b, 0, 0.18), sbNormal(&b, 0, 0.42)}
+        sbBall(&b, p, sbUniform(&b, 0.014, 0.035), sbRgb(sbUniform(&b, 0.08, 0.13), sbUniform(&b, 0.25, 0.55), sbUniform(&b, 0.8, 1)), sbUniform(&b, 0.7, 1))
+    }
+    for _ in 0 ..< 40 { // its glow: a few big faint splats
+        p: [3]f32 = {sbNormal(&b, 0, 0.15), sbNormal(&b, 0, 0.15) * 0.4, sbNormal(&b, 0, 0.15)}
+        sbBall(&b, p, sbUniform(&b, 0.3, 0.75), sbRgb(0.1, 0.45, 1), sbUniform(&b, 0.05, 0.1))
+    }
+    for _ in 0 ..< 900 { // foreground stars all around
+        sbBall(&b, sbSphere(&b) * sbUniform(&b, 5, 8), sbUniform(&b, 0.012, 0.022), sbRgb(sbUniform(&b, 0, 1), 0.15, 1), sbUniform(&b, 0.6, 1))
+    }
+    for i in 0 ..< b.n { // the tilt and the lift of the whole galaxy
+        s: ^splats.Splat = &out[i]
+        s.position = sbRotX(s.position, 24) + {0, 1.6, 0}
+        for k in 0 ..< 3 {
+            s.axes[k] = sbRotX(s.axes[k], 24)
+        }
+        splats.SplatSetNormal(s)
+    }
+    splats.SplatsOrder(out[:b.n])
+    return b.n
+}
+
+// A brass clockwork solar system: a glowing sun on a stepped brass base, six planets on arms and posts, a ringed giant, dotted orbits.
+sceneOrrery :: proc(out: []splats.Splat) -> int {
+    state: rand.Default_Random_State
+    b: SceneBuilder = sbBegin(out, &state, 23)
+    hub: [3]f32 = {0, 1.5, 0}
+    brass :: proc(b: ^SceneBuilder, v: f32) -> [3]f32 {
+        return sbRgb(0.11, 0.6, v * sbUniform(b, 0.7, 1))
+    }
+    for _ in 0 ..< 900 { // the sun
+        d: [3]f32 = sbSphere(&b)
+        sbDisc(&b, hub + d * 0.32, d, 0.06, 0.01, sbRgb(sbUniform(&b, 0.09, 0.13), 0.6, 1), 0.95)
+    }
+    for _ in 0 ..< 24 { // its corona
+        sbBall(&b, hub + [3]f32{sbNormal(&b, 0, 0.05), sbNormal(&b, 0, 0.05), sbNormal(&b, 0, 0.05)}, sbUniform(&b, 0.4, 0.65), sbRgb(0.08, 0.7, 1), sbUniform(&b, 0.04, 0.07))
+    }
+    Step :: struct {
+        y, radius: f32,
+        count:     int,
+    }
+    for step in ([?]Step{{0, 1.1, 1500}, {0.18, 0.75, 900}, {0.36, 0.45, 500}}) { // a stepped brass drum
+        for _ in 0 ..< step.count {
+            rad: f32 = step.radius * math.sqrt(sbUniform(&b, 0, 1))
+            a: f32 = sbUniform(&b, 0, 2 * math.PI)
+            sbDisc(&b, {rad * math.cos(a), step.y + 0.18, rad * math.sin(a)}, {0, 1, 0}, 0.05, 0.005, brass(&b, 0.85) * (0.75 + 0.25 * math.cos(rad * 30)), 0.95)
+        }
+        for _ in 0 ..< step.count / 2 { // its rim
+            a: f32 = sbUniform(&b, 0, 2 * math.PI)
+            sbDisc(&b, {step.radius * math.cos(a), step.y + sbUniform(&b, 0, 0.18), step.radius * math.sin(a)}, {math.cos(a), 0, math.sin(a)}, 0.04, 0.005, brass(&b, 0.6), 0.95)
+        }
+    }
+    for _ in 0 ..< 300 { // the column up to the sun
+        sbLine(&b, {sbNormal(&b, 0, 0.02), sbUniform(&b, 0.54, 1.2), sbNormal(&b, 0, 0.02)}, {0, 1, 0}, 0.06, 0.035, brass(&b, 1), 0.95)
+    }
+    Planet :: struct {
+        orbit, radius, hue: f32,
+        banded:             bool,
+        angle:              f32,
+    }
+    planets: [6]Planet = {{0.75, 0.07, 0.07, false, 0.4}, {1.15, 0.1, 0.13, false, 2.2}, {1.6, 0.12, 0.58, false, 4.0}, {2.1, 0.09, 0.02, false, 5.3}, {2.75, 0.26, 0.08, true, 1.1}, {3.45, 0.2, 0.13, true, 3.0}}
+    for planet, k in planets {
+        arm_y: f32 = 1.0 - 0.07 * f32(k)
+        p: [3]f32 = {planet.orbit * math.cos(planet.angle), 1.5, planet.orbit * math.sin(planet.angle)}
+        for _ in 0 ..< int(500 + 2600 * planet.radius) {
+            d: [3]f32 = sbSphere(&b)
+            rgb: [3]f32
+            if planet.banded {
+                band: f32 = 0.5 + 0.5 * math.sin(d.y * 14 + 0.6 * math.sin(d.y * 5))
+                rgb = sbRgb(planet.hue + 0.03 * band, 0.45 + 0.2 * band, 0.6 + 0.4 * band)
+            } else {
+                rgb = sbRgb(planet.hue + sbNormal(&b, 0, 0.015), 0.55, sbUniform(&b, 0.75, 1))
+            }
+            sbDisc(&b, p + d * planet.radius, d, 0.11 * planet.radius + 0.012, 0.006, rgb, 0.95)
+        }
+        for _ in 0 ..< int(planet.orbit * 70) { // the arm out from the column
+            t: f32 = sbUniform(&b, 0.02, 1)
+            sbLine(&b, {p.x * t, arm_y, p.z * t}, {math.cos(planet.angle), 0, math.sin(planet.angle)}, 0.05, 0.012, brass(&b, 1), 0.95)
+        }
+        for _ in 0 ..< 40 { // the post up to the planet
+            sbLine(&b, {p.x, sbUniform(&b, arm_y, 1.5 - planet.radius), p.z}, {0, 1, 0}, 0.04, 0.01, brass(&b, 1), 0.95)
+        }
+        for _ in 0 ..< int(planet.orbit * 110) { // the dotted orbit
+            a: f32 = sbUniform(&b, 0, 2 * math.PI)
+            sbBall(&b, {planet.orbit * math.cos(a), 1.5, planet.orbit * math.sin(a)}, 0.01, sbRgb(0.6, 0.2, 0.8), 0.5)
+        }
+        if k == 4 { // the ringed giant, with a gap
+            for _ in 0 ..< 1800 {
+                rr: f32 = sbUniform(&b, planet.radius * 1.4, planet.radius * 2.3)
+                a: f32 = sbUniform(&b, 0, 2 * math.PI)
+                if abs(rr - planet.radius * 1.85) <= 0.08 * planet.radius {
+                    continue
+                }
+                sbBall(&b, sbRotX({rr * math.cos(a), 0, rr * math.sin(a)}, 26) + p, 0.014, sbRgb(0.1, 0.3, 0.6 + 0.4 * math.pow(math.sin(rr * 40), 2)), 0.8)
+            }
+        }
+    }
+    splats.SplatsOrder(out[:b.n])
+    return b.n
+}
+
+// Scene `index`: 0 the garden, 1 fireworks, 2 aurora, 3 jellyfish, 4 galaxy, 5 orrery
 sceneByIndex :: proc(index: int, out: []splats.Splat) -> int {
     switch index {
     case 1: return sceneFireworks(out)
     case 2: return sceneAurora(out)
     case 3: return sceneJellyfish(out)
+    case 4: return sceneGalaxy(out)
+    case 5: return sceneOrrery(out)
     }
     return sceneProcedural(out)
 }
 
-SCENE_NAMES :: [SCENE_COUNT]string{"garden", "fireworks", "aurora", "jellyfish"}
+SCENE_NAMES :: [SCENE_COUNT]string{"garden", "fireworks", "aurora", "jellyfish", "galaxy", "orrery"}
+// where the camera starts: the aurora's stars and the galaxy's are far out
+SCENE_DISTANCES :: [SCENE_COUNT]f32{9, 9, 14, 9, 12, 8}
