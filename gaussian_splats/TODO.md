@@ -10,7 +10,8 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] (medium) GPU draws for `glue_raylib` and `glue_karl2d` (instanced quads from `Projected` or a vertex stage that repeats `SplatProject`), checked against the reference picture; a demo mode with the capture at full speed.
 - [x] Chunks, level of detail select and a budget over chunks (`chunks.odin`), tested; measured on the 4 million splat garden capture with `tool/inspect --chunks`.
 - [x] (medium) Draw the chunk path in the demo (key for a capture from `assets/gaussian_splats`) so a big scene is seen, not only timed; needs a faster draw than the plain reference (tiles).
-- [ ] (low) Coverage measurement for `grow` (null3D `coverage.ts`) instead of the area estimate, and streaming of chunks.
+- [x] (medium) Coverage measurement for `grow` (`coverage.odin`).
+- [ ] (medium) Streaming of chunks: a chunked file the loader reads by chunk (the 4 million splat garden is 260 MB of splats in memory), the coverage stored in the file so it is not measured at every load (5 s for the garden).
 - [x] (medium) Reader for the trainer `.ply` (`ply.odin`, tested on a file made in memory).
 - [ ] (low) Readers for SPZ and glTF `KHR_gaussian_splatting`.
 - [x] (medium) Spherical harmonics on the CPU (`sh.odin`); see the next item for the GPU.
