@@ -59,6 +59,10 @@ counts: [splats.SORT_BUCKETS]u32
 pixels: [VIEW_W * VIEW_H * 4]u8
 view_texture: kit.Texture
 distance: f32
+// The camera turns by dragging with the left button: the angles are state, so a mouse that only moves does not throw the view around.
+azimuth: f32 = 0.6
+elevation: f32 = 0.3
+DRAG_TURN :: 0.006
 visible: int
 drawn_count: int           // the budget this frame was drawn with (the automatic budget changes `budget` after it)
 blended: int
@@ -110,6 +114,7 @@ init :: proc(ctx: ^kit.Context) {
     governor = splats.BudgetMake(TARGET_MS, 200, scene_count, budget)
     auto_budget = false
     distance = 9
+    azimuth, elevation = 0.6, 0.3
     using_capture = false
     gpu_mode = false
     chunk_mode = false
@@ -411,6 +416,10 @@ finishCloud :: proc(fresh: []splats.Splat, count_in: int, coefficients: []f16, d
 
 update :: proc(ctx: ^kit.Context) {
     dt: f32 = 1.0 / 60.0
+    if kit.MouseDown(&ctx.input) {
+        azimuth += ctx.input.mouse_delta.x * DRAG_TURN
+        elevation = math.clamp(elevation - ctx.input.mouse_delta.y * DRAG_TURN, 0.05, 1.3)
+    }
     if kit.KeyDown(&ctx.input, .W) { distance = max(distance - 6 * dt, 3) }
     if kit.KeyDown(&ctx.input, .S) { distance = min(distance + 6 * dt, 30) }
     if kit.KeyPressed(&ctx.input, .R) { budget = min(int(f32(budget) * 1.25) + 1, scene_count); governor.count = budget }
@@ -453,9 +462,7 @@ chunkText :: proc() -> string {
 }
 
 draw :: proc(ctx: ^kit.Context) {
-    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, J glTF, H on/off, V coverage, U streamed, N next scene", {20, 10}, 20, kit.WHITE)
-    azimuth: f32 = (ctx.input.mouse_position.x / ctx.screen.x - 0.5) * 2 * math.PI
-    elevation: f32 = math.clamp((1 - ctx.input.mouse_position.y / ctx.screen.y) * 1.4 - 0.1, 0.05, 1.3)
+    kit.DrawText(ctx, "splats: drag = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, J glTF, H on/off, V coverage, U streamed, N next scene", {20, 10}, 20, kit.WHITE)
     target: [3]f32 = {0, 1.3, 0}
     eye: [3]f32 = target + {math.cos(elevation) * math.cos(azimuth), math.sin(elevation), math.cos(elevation) * math.sin(azimuth)} * distance
     view: splats.View = splats.ViewMake(eye, target, {0, 1, 0}, VIEW_W, VIEW_H, 47)
@@ -561,7 +568,6 @@ rules: []kit.Step = {
 script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return scene_count > 5000 }, "the scene was made"),
-    kit.MoveTo({763, 514}),   // azimuth 0.6, elevation 0.3: the start camera of the dcsplat garden
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return visible > 1000 && blended > 20000 }, "the splats are in view and blended"),
     kit.Capture("splats_start"),
@@ -594,7 +600,11 @@ script: []kit.Step = {
     kit.Capture("splats_gpu"),
     kit.Wait(1),
     kit.Tap(.G),
-    kit.MoveTo({900, 200}),
+    kit.MoveTo({600, 400}),   // the press must start where the mouse already is, or the jump counts as a drag
+    kit.Wait(1),
+    kit.Drag({600, 400}, {700, 340}, 6),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return azimuth > 0.8 && elevation > 0.3 }, "dragging with the left button turns the camera"),
     kit.Hold(.W, 40),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return distance < 8 }, "W moves the camera closer"),
