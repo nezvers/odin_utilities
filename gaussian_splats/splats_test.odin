@@ -55,9 +55,9 @@ decode_reads_position_colour_and_the_rotated_axes :: proc(t: ^testing.T) {
 @(test)
 normal_is_the_shortest_axis_scaled_by_flatness :: proc(t: ^testing.T) {
     flat: Splat = SplatMake({0, 0, 0}, {1, 1, 0.01}, {255, 255, 255, 255}, {1, 0, 0, 0})
-    testing.expect(t, near(flat.normal, {0, 0, 0.99}, 1e-5), fmt.tprint(flat.normal))
+    testing.expect(t, near(SplatNormal(flat), {0, 0, 0.99}, 1e-3), fmt.tprint(flat.normal))
     round: Splat = SplatMake({0, 0, 0}, {1, 1, 1}, {255, 255, 255, 255}, {1, 0, 0, 0})
-    testing.expect(t, near(round.normal, {}, 1e-6))
+    testing.expect(t, near(SplatNormal(round), {}, 1e-6))
 }
 
 @(test)
@@ -104,7 +104,7 @@ flip_and_rotate_keep_the_shape :: proc(t: ^testing.T) {
     before: Splat = s[0]
     SplatsFlipY(s[:])
     testing.expect(t, near(s[0].position, {1, -2, 3}, 1e-6))
-    testing.expect(t, near(s[0].normal, {before.normal.x, -before.normal.y, before.normal.z}, 1e-6))
+    testing.expect(t, near(SplatNormal(s[0]), {f32(before.normal.x), -f32(before.normal.y), f32(before.normal.z)}, 1e-6))
     // A half turn about y: x and z change sign, lengths of the axes do not.
     SplatsRotate(s[:], matrix[3, 3]f32{-1, 0, 0, 0, 1, 0, 0, 0, -1})
     testing.expect(t, near(s[0].position, {-1, -2, -3}, 1e-6))

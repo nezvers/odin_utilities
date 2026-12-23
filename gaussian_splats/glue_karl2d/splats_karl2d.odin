@@ -52,7 +52,7 @@ DrawerUnload :: proc(d: ^Drawer) {
 }
 
 @(private)
-instanceOf :: proc(s: splats.Splat, grow: f32) -> k2.R3d_Instance {
+instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32) -> k2.R3d_Instance {
     m: k2.Mat4 = 1
     for r in 0 ..< 3 {
         m[r, 0] = s.axes[0][r] * grow
@@ -61,7 +61,7 @@ instanceOf :: proc(s: splats.Splat, grow: f32) -> k2.R3d_Instance {
         m[r, 3] = s.position[r]
     }
     instance: k2.R3d_Instance = k2.r3d_instance_from_matrix(m)
-    instance.tint = {f32(s.color.r) / 255, f32(s.color.g) / 255, f32(s.color.b) / 255, f32(s.color.a) / 255}
+    instance.tint = {f32(color.r) / 255, f32(color.g) / 255, f32(color.b) / 255, f32(color.a) / 255}
     return instance
 }
 
@@ -74,7 +74,7 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     assert(len(scratch) >= len(order))
     for index, k in order {
         p: splats.Projected = projected[index]
-        scratch[k] = instanceOf(all[p.source], p.grow)
+        scratch[k] = instanceOf(all[p.source], p.color, p.grow)
     }
     r: matrix[3, 3]f32 = view.rotation
     shift: [3]f32 = -(view.rotation * view.eye)

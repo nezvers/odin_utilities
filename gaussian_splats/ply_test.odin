@@ -29,6 +29,7 @@ ply_decodes_colour_opacity_scale_and_rotation :: proc(t: ^testing.T) {
     }
     bytes: []u8 = plyFile("binary_little_endian", vertices[:])
     testing.expect_value(t, PlyCount(bytes), 2)
+    testing.expect_value(t, PlyShDegree(bytes), 0) // one f_rest property is no band
     out: [4]Splat
     n, ok := PlyDecode(bytes, out[:])
     testing.expect(t, ok)
@@ -90,6 +91,15 @@ real_ply_decodes_and_imports :: proc(t: ^testing.T) {
     }
     // a trained scene has a spread of opacities: some faint, most not
     testing.expect(t, faint > 0 && faint < count / 2, fmt.tprint(faint, count))
+    // the harmonics: bands 1 to 3 for every splat, in file order, finite
+    testing.expect_value(t, PlyShDegree(bytes), 3)
+    coefficients: []f16 = make([]f16, count * ShPerSplat(3))
+    defer delete(coefficients)
+    testing.expect_value(t, PlyDecodeSh(bytes, coefficients), 3)
+    for i in 0 ..< len(coefficients) {
+        if i % 97 == 0 { testing.expect(t, !math.is_nan(f32(coefficients[i])) && !math.is_inf(f32(coefficients[i]))) }
+    }
+    testing.expect_value(t, all[count - 1].id, u32(count - 1))
     kept: int = SplatsImport(all, scratch)
     testing.expect(t, kept > count / 4 && kept <= count, fmt.tprint(kept, count))
 }

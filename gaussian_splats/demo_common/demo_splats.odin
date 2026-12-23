@@ -28,6 +28,7 @@ SHOWN :: kit.Rect{128, 40, 1024, 576}
 BACKGROUND :: [3]u8{30, 34, 40}
 CAPTURE_PATH :: "gaussian_splats/plush.splat"
 CLOUD_PATH :: "gaussian_splats/bicycle-7k-mini.splat"
+PLY_PATH :: "gaussian_splats/bonsai-7k.ply"
 // the working folder is odin_utilities (odin run, the capture tool) or the library folder (VS Code)
 ASSET_ROOTS :: [?]string{"assets/", "../assets/"}
 
@@ -72,6 +73,11 @@ candidates: [splats.CHUNKS_MAX]splats.Candidate
 chosen: [splats.CHUNKS_MAX]splats.Selected
 chunks_drawn: int
 select_us: f32
+// spherical harmonics of the trainer file (key P): coefficients in file order, the frame that turns directions back into the file's
+sh: []f16
+sh_degree: int
+sh_frame: splats.ShFrame
+sh_on: bool
 
 init :: proc(ctx: ^kit.Context) {
     ctx.background = {20, 22, 28, 255}
@@ -90,6 +96,8 @@ init :: proc(ctx: ^kit.Context) {
 finit :: proc(ctx: ^kit.Context) {
     delete(cloud)
     cloud = nil
+    delete(sh)
+    sh = nil
     if gpu_ready { splats_drawer.unload() }
     gpu_ready = false
     kit.TextureUnload(ctx, view_texture)
@@ -126,27 +134,45 @@ loadCapture :: proc() -> bool {
 
 // A big capture for the chunk path: the same steps as loadCapture on the whole cloud, then the cut into chunks. The frame budget is
 // limited by SPLATS_MAX (the scratch of the draws), not by the size of the cloud.
-loadCloud :: proc() -> bool {
-    bytes, ok := readAsset(CLOUD_PATH)
+loadCloud :: proc(trainer_file: bool) -> bool {
+    bytes, ok := readAsset(PLY_PATH if trainer_file else CLOUD_PATH)
     if !ok { return false }
     defer delete(bytes)
-    fresh: []splats.Splat = make([]splats.Splat, splats.SplatCount(bytes))
-    n: int = splats.SplatDecode(bytes, fresh)
+    count: int = splats.PlyCount(bytes) if trainer_file else splats.SplatCount(bytes)
+    fresh: []splats.Splat = make([]splats.Splat, count)
+    n: int = 0
+    degree: int = 0
+    coefficients: []f16
+    if trainer_file {
+        n, _ = splats.PlyDecode(bytes, fresh)
+        degree = splats.PlyShDegree(bytes)
+        if degree > 0 {
+            coefficients = make([]f16, count * splats.ShPerSplat(degree))
+            degree = splats.PlyDecodeSh(bytes, coefficients)
+        }
+    } else {
+        n = splats.SplatDecode(bytes, fresh)
+    }
+    frame: splats.ShFrame = splats.ShFrameMake()
     scratch: []f32 = make([]f32, n)
     defer delete(scratch)
     n = splats.SplatsImport(fresh[:n], scratch)
     splats.SplatsFlipY(fresh[:n])
+    splats.ShFrameFlipY(&frame)
     sample: [][3]f32 = make([][3]f32, min(n, 6000))
     distances: []f32 = make([]f32, len(sample))
     defer delete(sample)
     defer delete(distances)
     if rotation, found := splats.SplatsLevel(fresh[:n], sample, distances, 7); found {
         splats.SplatsRotate(fresh[:n], rotation)
+        splats.ShFrameRotate(&frame, rotation)
     }
     lo, hi := splats.SplatsBounds(fresh[:n])
     splats.SplatsTranslate(fresh[:n], {0, -(lo.y + hi.y) / 2 + 1.5, 0})
     delete(cloud)
+    delete(sh)
     cloud = fresh[:n]
+    sh, sh_degree, sh_frame, sh_on = coefficients, degree, frame, degree > 0
     chunk_count = splats.ChunksBuild(cloud, chunks[:])
     chunk_mode = true
     scene_count = min(n, SPLATS_MAX)
@@ -169,11 +195,13 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .L) {
         if loadCapture() { using_capture = true; chunk_mode = false }
     }
-    if kit.KeyPressed(&ctx.input, .K) { using_capture = loadCloud() || using_capture }
+    if kit.KeyPressed(&ctx.input, .K) { using_capture = loadCloud(false) || using_capture }
+    if kit.KeyPressed(&ctx.input, .P) { using_capture = loadCloud(true) || using_capture }
+    if kit.KeyPressed(&ctx.input, .H) { sh_on = !sh_on && sh_degree > 0 }
 }
 
 draw :: proc(ctx: ^kit.Context) {
-    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture", {20, 10}, 20, kit.WHITE)
+    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, H on/off", {20, 10}, 20, kit.WHITE)
     azimuth: f32 = (ctx.input.mouse_position.x / ctx.screen.x - 0.5) * 2 * math.PI
     elevation: f32 = math.clamp((1 - ctx.input.mouse_position.y / ctx.screen.y) * 1.4 - 0.1, 0.05, 1.3)
     target: [3]f32 = {0, 1.3, 0}
@@ -198,6 +226,9 @@ draw :: proc(ctx: ^kit.Context) {
         }
     } else {
         visible = splats.SplatsProject(scene[:budget], view, projected[:])
+    }
+    if chunk_mode && sh_on {
+        splats.ShShade(projected[:visible], cloud, sh, sh_degree, sh_frame, eye)
     }
     project_done: time.Tick = time.tick_now()
     splats.SplatsSort(projected[:visible], order[:], keys[:], &counts)
@@ -235,7 +266,7 @@ draw :: proc(ctx: ^kit.Context) {
     view_texture = kit.TextureFromPixels(ctx, VIEW_W, VIEW_H, pixels[:])
     kit.DrawTexture(ctx, view_texture, SHOWN)
     kit.DrawRectOutline(ctx, SHOWN, 1, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("%s: %d of %d splats%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, fmt.tprintf("%s%s", " (auto, aims at 33 ms)" if auto_budget else "", fmt.tprintf(", %d chunks of %d, select %.2f ms", chunks_drawn, chunk_count, select_us / 1000) if chunk_mode else ""), visible, fmt.tprintf("GPU draw (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), {128, 630}, 18, kit.WHITE)
+    kit.DrawText(ctx, fmt.tprintf("%s: %d of %d splats%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, fmt.tprintf("%s%s", " (auto, aims at 33 ms)" if auto_budget else "", fmt.tprintf(", %d chunks of %d, select %.2f ms%s", chunks_drawn, chunk_count, select_us / 1000, fmt.tprintf(", harmonics degree %d %s", sh_degree, "on" if sh_on else "off") if sh_degree > 0 else "") if chunk_mode else ""), visible, fmt.tprintf("GPU draw (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), {128, 630}, 18, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("project %.2f ms   sort %.2f ms   draw %.1f ms%s", project_us / 1000, sort_us / 1000, draw_us / 1000, fmt.tprintf("   GPU against CPU reference: mean difference %.2f of 255", difference) if difference >= 0 else "   (G: GPU draw when the framework has one, C: compare it with the CPU reference)"), {128, 658}, 16, kit.LIGHT_GRAY)
 }
 
