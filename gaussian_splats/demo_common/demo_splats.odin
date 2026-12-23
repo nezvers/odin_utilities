@@ -5,6 +5,8 @@ import "core:fmt"
 import "core:math"
 import "core:time"
 import splats ".."
+import splats_gltf "../glue_gltf"
+import gltf2 "../../gltf_models/glTF2"
 import kit "../../demo_kit"
 
 @(private = "package")
@@ -29,6 +31,7 @@ BACKGROUND :: [3]u8{30, 34, 40}
 CAPTURE_PATH :: "gaussian_splats/plush.splat"
 CLOUD_PATH :: "gaussian_splats/bicycle-7k-mini.splat"
 PLY_PATH :: "gaussian_splats/bonsai-7k.ply"
+GLTF_PATH :: "gaussian_splats/khr_lego/lego.gltf"
 STREAM_PATHS :: [?]string{"gaussian_splats/bonsai-7k.splatc", "gaussian_splats/garden-7k.splatc"} // the first one that is there (bonsai has harmonics)
 STREAM_BLOCKS :: 100          // 410 000 splats (26 MB) resident at most
 STREAM_BYTES :: 8 * 1024 * 1024 // read per frame at most
@@ -287,11 +290,58 @@ loadCloud :: proc(trainer_file: bool) -> bool {
         n = splats.SplatDecode(bytes, fresh)
     }
     frame: splats.ShFrame = splats.ShFrameMake()
+    finishCloud(fresh, n, coefficients, degree, frame, count, true)
+    return true
+}
+
+// J: a glTF file with KHR_gaussian_splatting (the Lego capture, node turned 45 degrees: its harmonics ride the frame)
+loadGltf :: proc() -> bool {
+    bytes: []u8
+    directory: string
+    ok: bool
+    for root in ASSET_ROOTS {
+        bytes, ok = readFile(fmt.tprintf("%s%s", root, GLTF_PATH), context.allocator)
+        if ok {
+            directory = fmt.tprintf("%sgaussian_splats/khr_lego", root)
+            break
+        }
+    }
+    if !ok { return false }
+    defer delete(bytes)
+    data, err := gltf2.parse(bytes, {gltf_dir = directory})
+    if err != nil { return false }
+    defer gltf2.unload(data)
+    count, readable := splats_gltf.GltfSplatsCount(data)
+    if !readable || count == 0 { return false }
+    fresh: []splats.Splat = make([]splats.Splat, count)
+    degree: int = splats_gltf.GltfSplatsShDegree(data)
+    coefficients: []f16
+    if degree > 0 { coefficients = make([]f16, count * splats.ShPerSplat(degree)) }
+    n, decoded := splats_gltf.GltfSplatsDecode(data, fresh, coefficients, degree)
+    if !decoded {
+        delete(fresh)
+        delete(coefficients)
+        return false
+    }
+    frame: splats.ShFrame = splats.ShFrameMake()
+    if rotation, found := splats_gltf.GltfSplatsRotation(data); found { splats.ShFrameRotate(&frame, rotation) }
+    splats.SplatsFlipZ(fresh[:n]) // glTF is right, up, back
+    splats.ShFrameFlipZ(&frame)
+    finishCloud(fresh, n, coefficients, degree, frame, count, false)
+    return true
+}
+
+// The steps every big capture shares: import, floor, chunks, coverage, GPU harmonics. Takes over `fresh` and `coefficients`.
+finishCloud :: proc(fresh: []splats.Splat, count_in: int, coefficients: []f16, degree: int, frame_in: splats.ShFrame, count: int, flip_y: bool) {
+    n: int = count_in
+    frame: splats.ShFrame = frame_in
     scratch: []f32 = make([]f32, n)
     defer delete(scratch)
     n = splats.SplatsImport(fresh[:n], scratch)
-    splats.SplatsFlipY(fresh[:n])
-    splats.ShFrameFlipY(&frame)
+    if flip_y {
+        splats.SplatsFlipY(fresh[:n]) // trainer captures are y down, glTF is y up
+        splats.ShFrameFlipY(&frame)
+    }
     sample: [][3]f32 = make([][3]f32, min(n, 6000))
     distances: []f32 = make([]f32, len(sample))
     defer delete(sample)
@@ -315,7 +365,6 @@ loadCloud :: proc(trainer_file: bool) -> bool {
     governor = splats.BudgetMake(TARGET_MS, 200, scene_count, budget)
     distance = 11
     gpu_mode = gpu_ready
-    return true
 }
 
 update :: proc(ctx: ^kit.Context) {
@@ -332,6 +381,7 @@ update :: proc(ctx: ^kit.Context) {
     }
     if kit.KeyPressed(&ctx.input, .K) { using_capture = loadCloud(false) || using_capture }
     if kit.KeyPressed(&ctx.input, .P) { using_capture = loadCloud(true) || using_capture }
+    if kit.KeyPressed(&ctx.input, .J) { using_capture = loadGltf() || using_capture }
     if kit.KeyPressed(&ctx.input, .U) { using_capture = loadStream() || using_capture }
     if kit.KeyPressed(&ctx.input, .V) && chunk_mode { switchCoverage() }
     if kit.KeyPressed(&ctx.input, .H) { sh_on = !sh_on && sh_degree > 0 }
@@ -352,7 +402,7 @@ chunkText :: proc() -> string {
 }
 
 draw :: proc(ctx: ^kit.Context) {
-    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, H on/off, V coverage, U streamed", {20, 10}, 20, kit.WHITE)
+    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, J glTF, H on/off, V coverage, U streamed", {20, 10}, 20, kit.WHITE)
     azimuth: f32 = (ctx.input.mouse_position.x / ctx.screen.x - 0.5) * 2 * math.PI
     elevation: f32 = math.clamp((1 - ctx.input.mouse_position.y / ctx.screen.y) * 1.4 - 0.1, 0.05, 1.3)
     target: [3]f32 = {0, 1.3, 0}
@@ -473,6 +523,12 @@ script: []kit.Step = {
     kit.Wait(10),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return auto_budget && budget >= governor.minimum && budget <= governor.maximum }, "the automatic budget stays inside its limits"),
     kit.Tap(.B),
+    // the automatic budget ends wherever the frame times of this machine put it: the pictures below need the same count every run
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        budget = 9500
+        governor.count = budget
+        return true
+    }, "the budget is fixed again for the pictures"),
     // the framework draw (raylib and Karl2D have one; the headless test has none): the same picture as the reference
     kit.Tap(.G),
     kit.Wait(3),
