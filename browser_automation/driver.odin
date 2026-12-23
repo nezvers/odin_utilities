@@ -64,6 +64,7 @@ Driver :: struct {
     config: DriverConfig,
     protocol: Protocol,
     process: os.Process,
+    job: uintptr,           // Windows: the job that owns the browser's whole process tree (driver_job_windows.odin)
     started: bool,
     port: int,
     profile: [PATH_CAPACITY]u8,
@@ -150,6 +151,7 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
     process, start_error := os.process_start({command = command[:]})
     if start_error != nil { return .START_FAILED }
     driver.process = process
+    driver.job = driverJobMake(process.handle)
     driver.started = true
 
     WebSocketInit(&driver.ws, driver.incoming[:], driver.message[:], driver.outgoing[:])
@@ -274,6 +276,8 @@ DriverStop :: proc(driver: ^Driver) {
         _ = os.process_kill(driver.process)
         _, _ = os.process_wait(driver.process, 2000 * time.Millisecond)
     }
+    driverJobEnd(driver.job) // the renderers and the GPU process too
+    driver.job = 0
     driver.started = false
     // the browser may still hold files of its profile for a moment
     for _ in 0 ..< 5 {

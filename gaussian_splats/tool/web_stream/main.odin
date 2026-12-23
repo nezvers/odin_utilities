@@ -29,7 +29,11 @@ Job :: struct {
     stop:   bool,
 }
 
+// the browser that is running, so that a failure (os.exit skips the defers) still closes it
+running: ^browser_drive.Driver
+
 fail :: proc(message: string) -> ! {
+    if running != nil { browser_drive.DriverStop(running) }
     fmt.println("FAIL", message)
     os.exit(1)
 }
@@ -144,6 +148,7 @@ main :: proc() {
         fail(fmt.tprintf("%s did not start: %v %s", browser_drive.BrowserName(browser), error, browser_drive.DriverLastError(driver)))
     }
     defer browser_drive.DriverStop(driver)
+    running = driver
     if measure_file != "" {
         // a server far away: every request of the page waits `delay_ms` (the local one answers at once), and the read ahead is the one asked for
         script: string = fmt.tprintf("window.splatStreamReadAhead = %d; const realFetch = window.fetch; window.fetch = (...a) => new Promise((r) => setTimeout(r, %d)).then(() => realFetch(...a));", ahead, delay_ms)
