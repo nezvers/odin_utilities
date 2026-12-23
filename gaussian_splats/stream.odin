@@ -78,6 +78,19 @@ StreamEvict :: proc(s: ^Stream, chunk: int) {
     s.first[chunk], s.last[chunk], s.loaded[chunk] = -1, -1, 0
 }
 
+// Undoes the linking of a block that was taken for a read that did not happen.
+@(private = "file")
+streamGiveBack :: proc(s: ^Stream, chunk: int, block: i32, before: i32) {
+    if before >= 0 {
+        s.next[before] = -1
+    } else {
+        s.first[chunk] = -1
+    }
+    s.last[chunk] = before
+    s.next[block] = s.free_head
+    s.free_head = block
+}
+
 @(private = "file")
 streamTakeBlock :: proc(s: ^Stream, frame: u32, keep: int) -> i32 {
     if s.free_head < 0 {
@@ -110,7 +123,9 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
     for have < want && budget^ >= size_of(Splat) + s.sh_per * size_of(f16) {
         fill: int = have % STREAM_BLOCK
         block: i32
-        if have == 0 || fill == 0 {
+        fresh: bool = have == 0 || fill == 0
+        before: i32 = s.last[chunk] // what to restore when the read fails (a page reads asynchronously: the data may not be there yet)
+        if fresh {
             block = streamTakeBlock(s, frame, chunk)
             if block < 0 {
                 break
@@ -132,12 +147,14 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
         destination: []Splat = s.pool[int(block) * STREAM_BLOCK + fill:][:n]
         bytes: []u8 = (cast([^]u8)raw_data(destination))[:n * size_of(Splat)]
         if !read(user, s.data_offset + u64(c.start + have) * size_of(Splat), bytes) {
+            if fresh { streamGiveBack(s, chunk, block, before) }
             break
         }
         if s.sh_per > 0 {
             coefficients: []f16 = s.sh_pool[(int(block) * STREAM_BLOCK + fill) * s.sh_per:][:n * s.sh_per]
             raw: []u8 = (cast([^]u8)raw_data(coefficients))[:len(coefficients) * size_of(f16)]
             if !read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_per * size_of(f16)), raw) {
+                if fresh { streamGiveBack(s, chunk, block, before) }
                 break
             }
         }

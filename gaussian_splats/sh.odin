@@ -95,7 +95,8 @@ ShShade :: proc(projected: []Projected, all: []Splat, sh: []f16, degree: int, fr
 // serves every degree and a lower degree just has zeros. `ShPackRow` writes the texels of the splats `first` .. `first + count` (count at most
 // SH_ROW_SPLATS, inside one texture row) into `out` (`count * SH_TEXELS * 4` half floats).
 SH_TEXELS :: 12
-SH_ROW_SPLATS :: 1024
+// 256 splats a row = 3 072 texels: a WebGL texture may be only 4 096 wide (1 024 splats made 12 288, which a browser refused)
+SH_ROW_SPLATS :: 256
 SH_TEXTURE_WIDTH :: SH_ROW_SPLATS * SH_TEXELS
 
 ShTextureHeight :: proc(splat_count: int) -> int {

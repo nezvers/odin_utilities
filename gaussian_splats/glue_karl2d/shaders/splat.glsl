@@ -26,7 +26,7 @@ float sh_channel(float c[48], int o, vec3 d) {
 }
 
 vec3 sh_offset(vec3 d, int id) {
-	ivec2 at = ivec2((id & 1023) * 12, id >> 10);
+	ivec2 at = ivec2((id & 255) * 12, id >> 8);
 	float c[48];
 	for (int k = 0; k < 12; k++) {
 		vec4 texel = texelFetch(albedo_tex, at + ivec2(k, 0), 0);

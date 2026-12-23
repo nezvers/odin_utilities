@@ -7,10 +7,15 @@ import "core:testing"
 MemoryFile :: struct {
     bytes: []u8,
     reads: int,
+    fail: int, // the next reads that answer "not yet" (a page reads asynchronously)
 }
 
 memoryRead :: proc(user: rawptr, offset: u64, out: []u8) -> bool {
     file: ^MemoryFile = cast(^MemoryFile)user
+    if file.fail > 0 {
+        file.fail -= 1
+        return false
+    }
     if int(offset) + len(out) > len(file.bytes) { return false }
     mem.copy(raw_data(out), &file.bytes[offset], len(out))
     file.reads += 1
@@ -147,4 +152,51 @@ stream_reads_prefixes_and_evicts_the_oldest :: proc(t: ^testing.T) {
     StreamFetch(&stream, 1, 10, 4, memoryRead, &file, &budget)
     StreamFetch(&stream, 2, 10, 4, memoryRead, &file, &budget)
     testing.expect_value(t, StreamFetch(&stream, 3, 10, 4, memoryRead, &file, &budget), 0)
+}
+
+@(test)
+stream_keeps_its_blocks_straight_when_a_read_comes_later :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    cloud: [dynamic]Splat = random_cloud(20000, 13)
+    original: [dynamic]Splat
+    chunks: [CHUNKS_MAX]Chunk
+    rows: [][COVERAGE_STEPS]f32 = make([][COVERAGE_STEPS]f32, CHUNKS_MAX)
+    file: MemoryFile
+    count, offset := streamFixture(&file, cloud[:], chunks[:], rows)
+    append(&original, ..cloud[:])
+    pool: []Splat = make([]Splat, 3 * STREAM_BLOCK)
+    next: []i32 = make([]i32, 3)
+    first, last: []i32 = make([]i32, count), make([]i32, count)
+    loaded, stamp: []u32 = make([]u32, count), make([]u32, count)
+    stream: Stream
+    StreamInit(&stream, chunks[:count], offset, pool, next, first, last, loaded, stamp)
+    budget: int = 1 << 30
+    // the first reads are not there yet: nothing becomes resident and no block stays linked
+    file.fail = 3
+    for _ in 0 ..< 3 {
+        testing.expect_value(t, StreamFetch(&stream, 0, 2 * STREAM_BLOCK + 10, 1, memoryRead, &file, &budget), 0)
+        testing.expect_value(t, first[0], -1)
+        testing.expect_value(t, last[0], -1)
+    }
+    // then they are: all three blocks are still free for this chunk, in an order that reads back the file
+    testing.expect_value(t, StreamFetch(&stream, 0, 2 * STREAM_BLOCK + 10, 1, memoryRead, &file, &budget), min(2 * STREAM_BLOCK + 10, chunks[0].count))
+    got: int = StreamResident(stream, 0)
+    view: View = ViewMake({0, 3, 60}, {0, 2, 0}, {0, 1, 0}, 640, 360, 80)
+    projected: []Projected = make([]Projected, got)
+    visible: int = StreamProject(stream, 0, got, view, projected, 1)
+    testing.expect(t, visible > 0)
+    b: i32 = first[0]
+    index: int = 0
+    for b >= 0 && index < got {
+        for k in 0 ..< min(STREAM_BLOCK, got - index) {
+            testing.expect_value(t, pool[int(b) * STREAM_BLOCK + k].position, original[chunks[0].start + index + k].position)
+        }
+        index += STREAM_BLOCK
+        b = next[b]
+    }
+    // a read that fails in the middle of a chunk keeps what is resident
+    file.fail = 1
+    resident: int = StreamResident(stream, 0)
+    testing.expect_value(t, StreamFetch(&stream, 0, got + 3 * STREAM_BLOCK, 2, memoryRead, &file, &budget), resident)
+    testing.expect_value(t, StreamResident(stream, 0), resident)
 }

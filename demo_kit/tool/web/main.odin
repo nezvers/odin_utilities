@@ -272,6 +272,7 @@ SCRIPTS :: [?]Script{
     {"file_browser", "file_browser/file_browser.js", "fileBrowserJsImports", "setFileBrowserWasmMemory"},
     {"meshoptimizer", "file_browser/file_browser.js", "fileBrowserJsImports", "setFileBrowserWasmMemory"},
     {"peer_to_peer", "peer_to_peer/p2p.js", "p2pJsImports", "setP2pWasmMemory"},
+    {"gaussian_splats", "gaussian_splats/splat_stream.js", "splatStreamJsImports", "setSplatStreamWasmMemory"},
 }
 
 // The files beside the main of demo_karl2d, as part of the host package. They are as deep as the host is, so only what points into the library changes.

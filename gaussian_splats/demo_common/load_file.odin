@@ -25,6 +25,11 @@ readRange :: proc(handle: rawptr, offset: u64, out: []u8) -> bool {
     return err == nil && n == len(out)
 }
 
+// A file is there or it is not: a read that fails never fails only for now (the page version does)
+rangePending :: proc() -> bool {
+    return false
+}
+
 closeRange :: proc(handle: rawptr) {
     os.close(cast(^os.File)handle)
 }

@@ -48,7 +48,7 @@ float shChannel(float c[48], int o, vec3 d) {
 }
 
 vec3 shOffset(vec3 d, int id) {
-    ivec2 at = ivec2((id & 1023) * 12, id >> 10);
+    ivec2 at = ivec2((id & 255) * 12, id >> 8);
     float c[48];
     for (int k = 0; k < 12; k++) {
         vec4 texel = texelFetch(texture0, at + ivec2(k, 0), 0);
@@ -207,7 +207,7 @@ DrawerAllocSh :: proc(d: ^Drawer, splat_count: int) -> bool {
 }
 
 // Copies the harmonics of splats `first` .. `first + count` (`sh` holds them from splat 0 on, `splats.ShPerSplat(degree)` half floats each) into
-// the texture. A block of the stream is STREAM_BLOCK = 4 rows of the texture, so a block is whole rows.
+// the texture. A block of the stream is STREAM_BLOCK = 16 rows of the texture, so a block is whole rows.
 DrawerUpdateSh :: proc(d: ^Drawer, sh: []f16, degree: int, first, count: int) {
     packed: [splats.SH_ROW_SPLATS * splats.SH_TEXELS * 4]f16
     done: int = 0

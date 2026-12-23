@@ -3,17 +3,39 @@ package demo_common
 
 import "base:runtime"
 
-// A page has no files (a file dropped on it is not seen either)
+// A page has no files (a file dropped on it is not seen either); a file of the server is read in ranges through splat_stream.js, which answers
+// "not yet" until the pages it needs have arrived (a fetch cannot be waited for inside a frame).
+foreign import splat_stream_js "splat_stream"
+
+@(default_calling_convention = "contextless")
+foreign splat_stream_js {
+    splat_stream_open :: proc(url: string) -> i32 ---
+    splat_stream_read :: proc(handle: i32, offset: f64, out: []u8) -> i32 --- // 1 copied, 0 not yet, -1 failed
+    splat_stream_close :: proc(handle: i32) ---
+}
+
 readFile :: proc(path: string, allocator: runtime.Allocator) -> (bytes: []u8, ok: bool) {
     return nil, false
 }
 
+// Nothing is asked of the server here: a file that is not there shows as a failed first read.
 openRange :: proc(path: string) -> (handle: rawptr, ok: bool) {
-    return nil, false
+    return rawptr(uintptr(splat_stream_open(path))), true
 }
+
+range_pending: bool
 
 readRange :: proc(handle: rawptr, offset: u64, out: []u8) -> bool {
-    return false
+    status: i32 = splat_stream_read(i32(uintptr(handle)), f64(offset), out)
+    range_pending = status == 0
+    return status == 1
 }
 
-closeRange :: proc(handle: rawptr) {}
+// True when the last readRange failed only because the data is not there yet
+rangePending :: proc() -> bool {
+    return range_pending
+}
+
+closeRange :: proc(handle: rawptr) {
+    splat_stream_close(i32(uintptr(handle)))
+}

@@ -15,6 +15,7 @@ package web_serve
 import "core:fmt"
 import "core:net"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -28,10 +29,12 @@ REQUEST_TIMEOUT :: 5 * time.Second
 
 Status :: enum {
     OK = 200,
+    PARTIAL_CONTENT = 206,
     BAD_REQUEST = 400,
     FORBIDDEN = 403,
     NOT_FOUND = 404,
     METHOD_NOT_ALLOWED = 405,
+    RANGE_NOT_SATISFIABLE = 416,
 }
 
 ServerConfig :: struct {
@@ -96,10 +99,12 @@ MimeType :: proc(path: string) -> string {
 StatusText :: proc(status: Status) -> string {
     switch status {
     case .OK: return "OK"
+    case .PARTIAL_CONTENT: return "Partial Content"
     case .BAD_REQUEST: return "Bad Request"
     case .FORBIDDEN: return "Forbidden"
     case .NOT_FOUND: return "Not Found"
     case .METHOD_NOT_ALLOWED: return "Method Not Allowed"
+    case .RANGE_NOT_SATISFIABLE: return "Range Not Satisfiable"
     }
     return ""
 }
@@ -257,12 +262,47 @@ SendAll :: proc(socket: net.TCP_Socket, data: []byte) -> bool {
 }
 
 @(private)
-SendHeader :: proc(server: ^Server, socket: net.TCP_Socket, status: Status, content_type: string, length: i64) -> bool {
+SendHeader :: proc(server: ^Server, socket: net.TCP_Socket, status: Status, content_type: string, length: i64, extra: string = "") -> bool {
     isolation: string = "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\n" if server.config.cross_origin_isolated else ""
     header: string = fmt.bprintf(server.header_buffer[:],
-        "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n%s\r\n",
-        int(status), StatusText(status), content_type, length, isolation)
+        "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n%s%s\r\n",
+        int(status), StatusText(status), content_type, length, isolation, extra)
     return SendAll(socket, transmute([]byte)header)
+}
+
+// The `Range: bytes=a-b` of a request (a-, -n too), clamped to the file: not ok when there is none or it is not one range, `satisfiable` false
+// when it starts behind the end. A client that streams a big file in pieces (a page reading a chunk file) asks like this.
+@(private)
+RangeParse :: proc(request: string, size: i64) -> (first, last: i64, present, satisfiable: bool) {
+    lines: string = request
+    for line in strings.split_lines_iterator(&lines) {
+        if len(line) < 13 || !strings.equal_fold(line[:12], "range: bytes") { continue }
+        value: string = strings.trim_space(line[12:])
+        if !strings.has_prefix(value, "=") || strings.contains(value, ",") { return }
+        value = value[1:]
+        dash: int = strings.index_byte(value, '-')
+        if dash < 0 { return }
+        from, until: string = strings.trim_space(value[:dash]), strings.trim_space(value[dash + 1:])
+        present = true
+        if from == "" {
+            // the last n bytes
+            n, n_ok := strconv.parse_i64(until)
+            if !n_ok || n <= 0 { present = false; return }
+            first, last = max(size - n, 0), size - 1
+        } else {
+            a, a_ok := strconv.parse_i64(from)
+            if !a_ok || a < 0 { present = false; return }
+            first, last = a, size - 1
+            if until != "" {
+                b, b_ok := strconv.parse_i64(until)
+                if !b_ok || b < a { present = false; return }
+                last = min(b, size - 1)
+            }
+        }
+        satisfiable = first < size && size > 0
+        return
+    }
+    return
 }
 
 @(private)
@@ -274,7 +314,7 @@ SendError :: proc(server: ^Server, socket: net.TCP_Socket, status: Status, head_
 }
 
 @(private)
-Respond :: proc(server: ^Server, socket: net.TCP_Socket, method: string, target: string, valid: bool) -> Status {
+Respond :: proc(server: ^Server, socket: net.TCP_Socket, method: string, target: string, valid: bool, request: string = "") -> Status {
     head_only: bool = method == "HEAD"
     status: Status
     if !valid {
@@ -305,19 +345,38 @@ Respond :: proc(server: ^Server, socket: net.TCP_Socket, method: string, target:
         return .NOT_FOUND
     }
 
-    if !SendHeader(server, socket, .OK, MimeType(path), size) || head_only {
-        return .OK
+    first, last, ranged, satisfiable := RangeParse(request, size)
+    if ranged && !satisfiable {
+        extra: string = fmt.bprintf(server.chunk[:64], "Content-Range: bytes */%d\r\n", size)
+        SendHeader(server, socket, .RANGE_NOT_SATISFIABLE, "text/plain; charset=utf-8", 0, extra)
+        return .RANGE_NOT_SATISFIABLE
     }
-    for {
-        count, read_error := os.read(file, server.chunk[:])
+    status = .OK
+    length: i64 = size
+    extra: string = "Accept-Ranges: bytes\r\n"
+    if ranged {
+        status, length = .PARTIAL_CONTENT, last - first + 1
+        extra = fmt.bprintf(server.chunk[:128], "Accept-Ranges: bytes\r\nContent-Range: bytes %d-%d/%d\r\n", first, last, size)
+        if _, seek_error := os.seek(file, first, .Start); seek_error != nil {
+            SendError(server, socket, .NOT_FOUND, head_only)
+            return .NOT_FOUND
+        }
+    }
+    if !SendHeader(server, socket, status, MimeType(path), length, extra) || head_only {
+        return status
+    }
+    remaining: i64 = length
+    for remaining > 0 {
+        count, read_error := os.read(file, server.chunk[:min(i64(len(server.chunk)), remaining)])
         if count <= 0 || read_error != nil {
             break
         }
         if !SendAll(socket, server.chunk[:count]) {
             break
         }
+        remaining -= i64(count)
     }
-    return .OK
+    return status
 }
 
 // Accept new connections and answer every request that has arrived completely. Never blocks. Returns the number of answered requests.
@@ -367,7 +426,7 @@ ServerPoll :: proc(server: ^Server) -> int {
         method, target, complete, ok := RequestParse(connection.request[:connection.received])
         if complete || connection.received >= REQUEST_CAPACITY {
             net.set_blocking(connection.socket, true)
-            status: Status = Respond(server, connection.socket, method, target, ok && complete)
+            status: Status = Respond(server, connection.socket, method, target, ok && complete, string(connection.request[:connection.received]))
             if server.config.log {
                 fmt.printfln("%s %s -> %d", method, target, int(status))
             }
@@ -650,4 +709,36 @@ test_url_and_run_stops :: proc(t: ^testing.T) {
 
     stop: bool = true
     ServerRun(&site.server, &stop)                                                          // returns at once when asked to stop
+}
+
+@(test)
+test_serves_byte_ranges :: proc(t: ^testing.T) {
+    site: TestSite
+    if !make_test_site(&site) { testing.fail_now(t, "could not start the server") }
+    defer remove_test_site(&site)
+
+    // a piece in the middle (the wasm test file is more than three chunks long: the piece crosses a chunk border)
+    first: int = CHUNK_CAPACITY - 10
+    header, body := split_response(fetch(&site, fmt.tprintf("GET /main.wasm HTTP/1.1\r\nRange: bytes=%d-%d\r\n\r\n", first, first + 99)))
+    testing.expect(t, strings.has_prefix(header, "HTTP/1.1 206 Partial Content"), header)
+    testing.expect(t, strings.contains(header, fmt.tprintf("Content-Range: bytes %d-%d/%d", first, first + 99, CHUNK_CAPACITY * 3 + 123)))
+    testing.expect(t, strings.contains(header, "Content-Length: 100"))
+    testing.expect_value(t, len(body), 100)
+    for value, i in body {
+        testing.expect_value(t, value, u8((first + i) * 7))
+    }
+    // from a place to the end, and the last bytes, a name the case of which does not matter
+    header, body = split_response(fetch(&site, "GET /index.html HTTP/1.1\r\nrange: bytes=12-\r\n\r\n"))
+    testing.expect(t, strings.has_prefix(header, "HTTP/1.1 206"))
+    testing.expect_value(t, string(body), "/html>")
+    header, body = split_response(fetch(&site, "GET /index.html HTTP/1.1\r\nRange: bytes=-4\r\n\r\n"))
+    testing.expect_value(t, string(body), "tml>")
+    // beyond the end, and a whole file still says it takes ranges
+    header, _ = split_response(fetch(&site, "GET /index.html HTTP/1.1\r\nRange: bytes=99-\r\n\r\n"))
+    testing.expect(t, strings.has_prefix(header, "HTTP/1.1 416"))
+    testing.expect(t, strings.contains(header, "Content-Range: bytes */18"))
+    header, body = split_response(fetch(&site, "GET /index.html HTTP/1.1\r\n\r\n"))
+    testing.expect(t, strings.has_prefix(header, "HTTP/1.1 200"))
+    testing.expect(t, strings.contains(header, "Accept-Ranges: bytes"))
+    testing.expect_value(t, len(body), 18)
 }
