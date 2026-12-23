@@ -33,6 +33,11 @@ ShFrameFlipY :: proc(frame: ^ShFrame) {
     frame^ = frame^ * ShFrame{1, 0, 0, 0, -1, 0, 0, 0, 1}
 }
 
+// After `SplatsFlipZ`.
+ShFrameFlipZ :: proc(frame: ^ShFrame) {
+    frame^ = frame^ * ShFrame{1, 0, 0, 0, 1, 0, 0, 0, -1}
+}
+
 // After `SplatsRotate(r)`: the scene was turned by r, so directions are turned back by r transposed.
 ShFrameRotate :: proc(frame: ^ShFrame, r: matrix[3, 3]f32) {
     frame^ = frame^ * linalg.transpose(r)

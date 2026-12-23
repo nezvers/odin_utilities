@@ -190,6 +190,17 @@ SplatsFlipY :: proc(splats: []Splat) {
     }
 }
 
+// Mirrors z (SPZ and glTF are right, up, back; the renderers here look along +z). Same rule as the y flip.
+SplatsFlipZ :: proc(splats: []Splat) {
+    for &s in splats {
+        s.position.z = -s.position.z
+        s.normal.z = -s.normal.z
+        for j in 0 ..< 3 {
+            s.axes[j].z = -s.axes[j].z
+        }
+    }
+}
+
 // Turns the scene about the origin: positions, axes and normals (Sigma becomes R Sigma Rt).
 SplatsRotate :: proc(splats: []Splat, r: matrix[3, 3]f32) {
     for &s in splats {

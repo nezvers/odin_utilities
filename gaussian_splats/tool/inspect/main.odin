@@ -1,14 +1,15 @@
 #+build !js
 package main
 
-// Reads a `.splat` or trainer `.ply` file, runs the import (drop, fit, crop, order by importance, keep the first N, flip y, level) and prints what is
+// Reads a `.splat`, trainer `.ply` or `.spz` file, runs the import (drop, fit, crop, order by importance, keep the first N, flip y, level) and prints what is
 // left: counts, bounds, the plane that was found. The steps are the ones a renderer's loader will run; nothing is written.
 //
-//   odin run gaussian_splats/tool/inspect -- file.splat|file.ply [max splats] [--flip-y] [--chunks [budget]]
+//   odin run gaussian_splats/tool/inspect -- file.splat|file.ply|file.spz [max splats] [--flip-y] [--chunks [budget]]
 //
 // --chunks keeps every splat of the import (no cut to `max splats`), cuts the cloud into chunks and draws from one camera with a budget
 // (default 200 000): it prints what the cut and a frame of selection, projection and sort cost.
 
+import "core:compress/deflate"
 import "core:fmt"
 import "core:strings"
 import "core:os"
@@ -39,27 +40,47 @@ main :: proc() {
             }
         }
     }
-    bytes, err := os.read_entire_file(os.args[1], context.allocator)
+    bytes_read, err := os.read_entire_file(os.args[1], context.allocator)
     if err != nil {
         fmt.println("cannot read", os.args[1])
         os.exit(1)
     }
-    defer delete(bytes)
+    defer delete(bytes_read)
     is_ply: bool = strings.has_suffix(os.args[1], ".ply")
-    count: int = splats.PlyCount(bytes) if is_ply else splats.SplatCount(bytes)
+    is_spz: bool = strings.has_suffix(os.args[1], ".spz")
+    // an SPZ file is a gzip stream: the library reads its plain bytes
+    plain: [dynamic]u8
+    defer delete(plain)
+    source: []u8 = bytes_read
+    if is_spz {
+        if deflate.decompress_gzip(&plain, bytes_read) != nil {
+            fmt.println("not a gzip stream:", os.args[1])
+            os.exit(1)
+        }
+        source = plain[:]
+    }
+    count: int = splats.PlyCount(source) if is_ply else (splats.SpzCount(source) if is_spz else splats.SplatCount(source))
     all: []splats.Splat = make([]splats.Splat, count)
     scratch: []f32 = make([]f32, count)
     defer delete(all)
     defer delete(scratch)
-    if is_ply {
-        n, ok := splats.PlyDecode(bytes, all)
+    if is_spz {
+        n, ok := splats.SpzDecode(source, all)
+        if !ok {
+            fmt.println("not an SPZ file of version 1 to 3")
+            os.exit(1)
+        }
+        splats.SplatsFlipZ(all[:n]) // SPZ is right, up, back
+        fmt.printfln("%d splats in the file", n)
+    } else if is_ply {
+        n, ok := splats.PlyDecode(source, all)
         if !ok {
             fmt.println("not a binary little endian trainer .ply")
             os.exit(1)
         }
         fmt.printfln("%d splats in the file", n)
     } else {
-        fmt.printfln("%d splats in the file", splats.SplatDecode(bytes, all))
+        fmt.printfln("%d splats in the file", splats.SplatDecode(source, all))
     }
 
     kept: int = splats.SplatsImport(all, scratch)
