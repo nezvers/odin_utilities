@@ -40,7 +40,7 @@ draw_blends_back_to_front_and_leaves_the_far_pixels :: proc(t: ^testing.T) {
 @(test)
 draw_clips_to_the_buffer_and_blends_by_opacity :: proc(t: ^testing.T) {
     view: View = ViewMake({0, 0, 10}, {0, 0, 0}, {0, 1, 0}, 64, 36, 60)
-    half: Splat = SplatMake({0, 0, 0}, {0.3, 0.3, 0.3}, {200, 200, 200, 128}, {1, 0, 0, 0})
+    half: Splat = SplatMake({0, 0, 0}, {3, 3, 3}, {200, 200, 200, 128}, {1, 0, 0, 0})
     edge: Splat = SplatMake({1.2, 0, 0}, {0.5, 0.5, 0.5}, {200, 0, 0, 255}, {1, 0, 0, 0})   // reaches over the right edge of the buffer
     scene: [2]Splat = {half, edge}
     projected: [2]Projected

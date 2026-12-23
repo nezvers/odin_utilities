@@ -6,7 +6,7 @@ Run from this folder (`cd gaussian_splats`); the commands for checking the whole
 
 ```sh
 odin test . -strict-style -vet                                       # tests
-odin run demo_raylib                                                 # demo: a procedural scene drawn by the CPU reference (L loads the plush capture when it is there)
+odin run demo_raylib                                                 # demo: the dcsplat splat garden made in code, drawn by the CPU reference (L loads the plush capture when it is there)
 odin run demo_karl2d                                                 # the same demo on Karl2D
 odin test demo_common -strict-style -vet                             # demo script, headless
 odin run tool/inspect -- ../assets/gaussian_splats/plush.splat       # import a capture and print what is left (add a number for the budget, --flip-y)
@@ -34,6 +34,6 @@ A `Splat` is 64 bytes: position, colour and opacity, the covariance as a factor 
 Known limits:
 - Only the `.splat` stream is read (no `.ply`, SPZ or glTF `KHR_gaussian_splatting`).
 - Colour is the band 0 colour: no spherical harmonics.
-- The only draw is the CPU reference (`SplatsDraw`: plain, no tiles, about 100 ms for 5 000 splats at 480 x 270); the GPU draws for raylib and Karl2D are not written (see `TODO.md`).
+- The only draw is the CPU reference (`SplatsDraw`: plain, no tiles, about 50 ms for 9 000 splats at 480 x 270); the GPU draws for raylib and Karl2D are not written (see `TODO.md`).
 - `SplatsLevel` finds a floor that holds at least 1 percent of the sample; a scene with a thin floor and a tall subject can fall under it (the identity rotation and `found = false` are returned).
 - The sample captures (`assets/gaussian_splats`) are git ignored; their licences are third party, mostly non commercial.

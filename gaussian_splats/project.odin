@@ -131,14 +131,26 @@ SplatsProject :: proc(splats: []Splat, view: View, out: []Projected) -> int {
     return n
 }
 
-// The opacity of a projected splat at a pixel: its colour opacity times the Gaussian falloff, which is 1 at the centre and
-// exp(-EXTENT_SIGMAS^2 / 2) at the edge of the quad.
+// The opacity of a projected splat at a pixel: its colour opacity times the Gaussian falloff, rescaled so it is 1 at the centre and
+// exactly 0 at the edge of the quad (a cut at exp(-EXTENT_SIGMAS^2 / 2) = 13 percent would show the outline of every quad; dcsplat
+// rescales its falloff texture the same way).
 ProjectedAlpha :: proc(p: Projected, x, y: f32) -> f32 {
     d: [2]f32 = {x - p.centre.x, y - p.centre.y}
     a: f32 = (d.x * p.major.x + d.y * p.major.y) / (p.major.x * p.major.x + p.major.y * p.major.y)
     b: f32 = (d.x * p.minor.x + d.y * p.minor.y) / (p.minor.x * p.minor.x + p.minor.y * p.minor.y)
-    return f32(p.color.a) / 255 * math.exp(-0.5 * EXTENT_SIGMAS * EXTENT_SIGMAS * (a * a + b * b))
+    return f32(p.color.a) / 255 * falloff(a * a + b * b)
 }
+
+// The falloff for a squared distance in units of the quad's half size (0 at the centre, 1 at the edge).
+falloff :: proc "contextless" (r2: f32) -> f32 {
+    if r2 >= 1 {
+        return 0
+    }
+    return (math.exp(-0.5 * EXTENT_SIGMAS * EXTENT_SIGMAS * r2) - EDGE) / (1 - EDGE)
+}
+
+@(private)
+EDGE :: 0.1353352832366127 // exp(-EXTENT_SIGMAS^2 / 2) for EXTENT_SIGMAS 2
 
 @(private)
 cross3 :: proc "contextless" (a, b: [3]f32) -> [3]f32 {

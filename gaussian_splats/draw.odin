@@ -24,9 +24,21 @@ SplatsDraw :: proc(projected: []Projected, order: []u32, pixels: []u8, width, he
         x1: int = min(int(math.ceil(p.centre.x + reach_x)), width - 1)
         y0: int = max(int(math.floor(p.centre.y - reach_y)), 0)
         y1: int = min(int(math.ceil(p.centre.y + reach_y)), height - 1)
+        // Per splat: the two axes as covectors, so a pixel needs two dot products (units of the quad's half size).
+        major_scale: f32 = 1 / (p.major.x * p.major.x + p.major.y * p.major.y)
+        minor_scale: f32 = 1 / (p.minor.x * p.minor.x + p.minor.y * p.minor.y)
+        opacity: f32 = f32(p.color.a) / 255
         for y in y0 ..= y1 {
+            dy: f32 = f32(y) + 0.5 - p.centre.y
             for x in x0 ..= x1 {
-                alpha: f32 = ProjectedAlpha(p, f32(x) + 0.5, f32(y) + 0.5)
+                dx: f32 = f32(x) + 0.5 - p.centre.x
+                a: f32 = (dx * p.major.x + dy * p.major.y) * major_scale
+                b: f32 = (dx * p.minor.x + dy * p.minor.y) * minor_scale
+                r2: f32 = a * a + b * b
+                if r2 >= 1 {
+                    continue
+                }
+                alpha: f32 = opacity * falloff(r2)
                 if alpha < ALPHA_FLOOR {
                     continue
                 }
