@@ -18,4 +18,5 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [ ] (low) glTF reader: files whose nodes turn splats differently lose their harmonics (one `ShFrame` per cloud); a second real exporter file would show more. (SPZ versions 1 to 3 are done; version 4, zstd, is not.)
 - [x] (medium) Spherical harmonics on the CPU (`sh.odin`); see the next item for the GPU.
 - [x] (medium) Spherical harmonics on the GPU (coefficient texture, evaluated in the vertex shader; raylib and Karl2D D3D11 checked against the CPU shading).
-- [ ] (low) Run the Karl2D harmonics shader on its GLSL path (OpenGL, WebGL) too: only the D3D11 path was run.
+- [x] Karl2D harmonics shader on its GLSL path: OpenGL ran and agrees with the CPU (2026-12-23, needed a flip of the target).
+- [ ] (low) Run the same GLSL on WebGL (browser): same shader and flip, never seen in a page.
