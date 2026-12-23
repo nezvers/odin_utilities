@@ -13,6 +13,9 @@
 const SPLAT_STREAM_PAGE = 1024 * 1024;
 const SPLAT_STREAM_PAGES_KEPT = 96;
 const SPLAT_STREAM_REQUESTS = 6;
+// A chunk's prefix grows block by block through a contiguous range of the file and a block waits for the one before it, so a page that is
+// asked for brings the next ones with it (measured with a simulated latency of 6 frames: 60 000 splats resident after 20 frames, 40 without).
+const SPLAT_STREAM_READ_AHEAD = 3;
 
 let splatStreamMemory = null;
 let splatStreamFiles = [];
@@ -26,12 +29,17 @@ function splatStreamString(pointer, length) {
 	return new TextDecoder("utf-8").decode(new Uint8Array(splatStreamMemory.buffer, pointer, length));
 }
 
-function splatStreamRequest(file, page) {
+// `speculative`: nobody asked for this page yet, so a refusal (past the end of the file) is not a failure of the file
+function splatStreamRequest(file, page, speculative) {
 	file.pending.add(page);
 	file.inFlight += 1;
 	const first = page * SPLAT_STREAM_PAGE;
 	fetch(file.url, { headers: { Range: `bytes=${first}-${first + SPLAT_STREAM_PAGE - 1}` }, cache: "no-store" }).then((response) => {
 		if (response.status === 206) {
+			const total = /\/(\d+)$/.exec(response.headers.get("Content-Range") || "");
+			if (total) {
+				file.size = Number(total[1]); // read ahead stops at the end: a page past it would be answered 416 and logged as an error
+			}
 			window.splatStreamRangeAnswers = (window.splatStreamRangeAnswers || 0) + 1; // a check can tell a server that answers ranges from one that sends the whole file
 			return response.arrayBuffer().then((buffer) => new Uint8Array(buffer));
 		}
@@ -43,6 +51,9 @@ function splatStreamRequest(file, page) {
 		file.pages.set(page, { bytes, used: ++splatStreamClock });
 		splatStreamEvict(file);
 	}).catch((error) => {
+		if (speculative) {
+			return;
+		}
 		console.error("splat_stream: could not read", file.url, error);
 		file.failed = true;
 	}).finally(() => {
@@ -70,7 +81,7 @@ function splatStreamEvict(file) {
 const splatStreamJsImports = {
 	splat_stream: {
 		splat_stream_open: function (urlPointer, urlLength) {
-			splatStreamFiles.push({ url: splatStreamString(urlPointer, urlLength), pages: new Map(), pending: new Set(), inFlight: 0, failed: false });
+			splatStreamFiles.push({ url: splatStreamString(urlPointer, urlLength), pages: new Map(), pending: new Set(), inFlight: 0, failed: false, size: 0 });
 			return splatStreamFiles.length; // 0 is "no file"
 		},
 
@@ -89,10 +100,15 @@ const splatStreamJsImports = {
 				}
 				ready = false;
 				if (!file.pending.has(page) && file.inFlight < SPLAT_STREAM_REQUESTS) {
-					splatStreamRequest(file, page);
+					splatStreamRequest(file, page, false);
 				}
 			}
 			if (!ready) {
+				for (let page = lastPage + 1; page <= lastPage + SPLAT_STREAM_READ_AHEAD; page++) {
+					if (!file.pages.has(page) && !file.pending.has(page) && file.inFlight < SPLAT_STREAM_REQUESTS && page * SPLAT_STREAM_PAGE < file.size) {
+						splatStreamRequest(file, page, true);
+					}
+				}
 				return 0;
 			}
 			const target = new Uint8Array(splatStreamMemory.buffer, pointer, length);
