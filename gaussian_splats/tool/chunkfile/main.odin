@@ -1,23 +1,26 @@
 #+build !js
 package main
 
-// Makes the chunked file the streaming loader reads (chunkfile.odin) from a `.splat`, trainer `.ply` or `.spz` file: the import (drop, fit, crop),
+// Makes the chunked file the streaming loader reads (chunkfile.odin) from a `.splat`, trainer `.ply`, `.spz` or glTF (`KHR_gaussian_splatting`) file: the import (drop, fit, crop),
 // flip, level, centre, the cut into chunks and the coverage of every chunk, then the header and the splats in chunk order.
 //
-//   odin run gaussian_splats/tool/chunkfile -- in.splat|in.ply|in.spz out.splatc [--flip-y]
+//   odin run gaussian_splats/tool/chunkfile -- in.splat|in.ply|in.spz|in.gltf|in.glb out.splatc [--flip-y]
 //
 // `--flip-y` is for the y down captures (the same flag as tool/inspect). A `.ply` with spherical harmonics keeps them: a second section in the same order as the splats (see chunkfile.odin).
 
 import "core:compress/deflate"
+import "core:path/filepath"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
 import splats "../.."
+import splats_gltf "../../glue_gltf"
+import gltf2 "../../../gltf_models/glTF2"
 
 main :: proc() {
     if len(os.args) < 3 {
-        fmt.println("usage: chunkfile in.splat|in.ply|in.spz out.splatc [--flip-y]")
+        fmt.println("usage: chunkfile in.splat|in.ply|in.spz|in.gltf|in.glb out.splatc [--flip-y]")
         os.exit(2)
     }
     flip: bool = false
@@ -43,7 +46,27 @@ main :: proc() {
         }
         source = plain[:]
     }
+    // a glTF file is parsed first: the count comes from the scene
+    is_gltf: bool = strings.has_suffix(os.args[1], ".gltf") || strings.has_suffix(os.args[1], ".glb")
+    gltf_data: ^gltf2.Data
+    if is_gltf {
+        directory: string = filepath.dir(os.args[1])
+        err_gltf: gltf2.Error
+        gltf_data, err_gltf = gltf2.parse(bytes_read, {is_glb = strings.has_suffix(os.args[1], ".glb"), gltf_dir = directory})
+        if err_gltf != nil {
+            fmt.println("cannot parse the glTF file", os.args[1])
+            os.exit(1)
+        }
+    }
     count: int = splats.PlyCount(source) if is_ply else (splats.SpzCount(source) if is_spz else splats.SplatCount(source))
+    if is_gltf {
+        gltf_ok: bool
+        count, gltf_ok = splats_gltf.GltfSplatsCount(gltf_data)
+        if !gltf_ok || count == 0 {
+            fmt.println("no KHR_gaussian_splatting splats (ellipse kernel) in the file")
+            os.exit(1)
+        }
+    }
     all: []splats.Splat = make([]splats.Splat, count)
     scratch: []f32 = make([]f32, count)
     defer delete(all)
@@ -53,7 +76,25 @@ main :: proc() {
     coefficients: []f16
     defer delete(coefficients)
     frame: splats.ShFrame = splats.ShFrameMake()
-    if is_spz {
+    if is_gltf {
+        ok: bool
+        n, ok = splats_gltf.GltfSplatsDecode(gltf_data, all)
+        if !ok {
+            fmt.println("the glTF splats could not be decoded")
+            os.exit(1)
+        }
+        degree = splats_gltf.GltfSplatsShDegree(gltf_data)
+        if degree > 0 {
+            coefficients = make([]f16, count * splats.ShPerSplat(degree))
+            n, ok = splats_gltf.GltfSplatsDecode(gltf_data, all, coefficients, degree)
+        }
+        // the nodes turned the splats: the harmonics are in the file frame, so the frame takes the same turn before the mirror
+        if rotation, found := splats_gltf.GltfSplatsRotation(gltf_data); found {
+            splats.ShFrameRotate(&frame, rotation)
+        }
+        splats.SplatsFlipZ(all[:n]) // glTF is right, up, back
+        splats.ShFrameFlipZ(&frame)
+    } else if is_spz {
         ok: bool
         n, ok = splats.SpzDecode(source, all)
         if !ok {

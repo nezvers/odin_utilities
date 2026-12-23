@@ -15,7 +15,7 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] (medium) Harmonics in the chunked file and streamed with their chunks (pool sized texture, 4 rows a block).
 - [ ] (low) A browser demo of the stream: HTTP range requests as the `read`, off the main thread; prefetch of chunks just outside the view.
 - [x] (medium) Reader for the trainer `.ply` (`ply.odin`, tested on a file made in memory).
-- [ ] (low) Test the glTF reader on a real `KHR_gaussian_splatting` file (only files built in memory so far) and rotate harmonics for rotated nodes. (SPZ versions 1 to 3 are done; version 4, zstd, is not.)
+- [ ] (low) glTF reader: files whose nodes turn splats differently lose their harmonics (one `ShFrame` per cloud); a second real exporter file would show more. (SPZ versions 1 to 3 are done; version 4, zstd, is not.)
 - [x] (medium) Spherical harmonics on the CPU (`sh.odin`); see the next item for the GPU.
 - [x] (medium) Spherical harmonics on the GPU (coefficient texture, evaluated in the vertex shader; raylib and Karl2D D3D11 checked against the CPU shading).
 - [ ] (low) Run the Karl2D harmonics shader on its GLSL path (OpenGL, WebGL) too: only the D3D11 path was run.
