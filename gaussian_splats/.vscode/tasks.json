@@ -110,6 +110,24 @@
             "type": "shell",
             "command": "odin run tool/chunkfile -strict-style -vet -- ../assets/gaussian_splats/bicycle-7k-mini.splat ../assets/gaussian_splats/bicycle-7k-mini.splatc --flip-y",
             "group": "test"
+        },
+        {
+            "label": "Build Web Stream",
+            "type": "shell",
+            "command": "odin build tool/web_stream -strict-style -vet -out:${config:project_name}_web_stream.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/web_stream -strict-style -vet -out:${config:project_name}_web_stream.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/web_stream -strict-style -vet -out:${config:project_name}_web_stream.bin -debug"
+            }
+        },
+        {
+            "label": "Run web_stream (the page streams a chunk file)",
+            "type": "shell",
+            "command": "odin run tool/web_stream -strict-style -vet",
+            "group": "test"
         }
     ]
 }

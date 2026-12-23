@@ -125,6 +125,23 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_chunkfile.bin"
             }
+        },
+        {
+            "name": "Run web_stream (the page streams a chunk file)",
+            "request": "launch",
+            "preLaunchTask": "Build Web Stream",
+            "args": [],
+            "cwd": "${workspaceFolder}/..",
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_web_stream.exe",
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_web_stream.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_web_stream.bin"
+            }
         }
     ]
 }

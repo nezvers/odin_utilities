@@ -945,6 +945,8 @@ BROWSER_CHECKS := [?]BrowserCheck{
     {"sound_effects chrome", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "chrome"}, "", {"sound_effects", "demo_kit", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font"}},
     {"sound_effects firefox", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "firefox"}, "", {"sound_effects", "demo_kit", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font"}},
     {"web_build page", {"odin", "run", "demo_karl2d/build_web", "--", "--check"}, "web_build", {"web_build", "web_file_server", "simd_dispatch", "vector_font", "demo_kit"}},
+    // the splat demo page streams a chunk file with harmonics over range requests (the file is made by the check)
+    {"gaussian_splats stream", {"odin", "run", "gaussian_splats/tool/web_stream"}, "", {"gaussian_splats", "demo_kit", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font"}},
     // the open button of the meshoptimizer page: the chooser of the browser is answered with a model, the page has to show it
     {"meshoptimizer page chrome", {"odin", "run", "demo_kit/tool/web", "--", "meshoptimizer", "--chooser", "--browser", "chrome"}, "", {"meshoptimizer", "rendering", "gltf_models", "demo_kit", "file_browser", "immediate_ui", "web_build", "web_file_server", "browser_automation", "vector_font", "simd_dispatch"}},
     // the first screen of a few demo pages against stored pictures (demo_kit/web_golden)

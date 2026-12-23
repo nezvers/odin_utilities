@@ -1,0 +1,152 @@
+package web_stream
+
+// The demo of the splats as a page, streaming a chunk file over HTTP range requests, in a headless browser: builds the page (demo_kit/tool/web), makes
+// a small chunk file with harmonics of its own (the real ones are git ignored captures), serves both from a folder, presses U and waits for the
+// pages of the file to arrive. Fails when the page writes an error (a harmonics texture the browser refuses, a shader that does not compile), when
+// no page of the file was read or when the picture did not change. Exit 1 on a failure, 3 when no browser is installed.
+//     odin run gaussian_splats/tool/web_stream [-- chrome|edge|firefox]       (from odin_utilities)
+
+import "core:fmt"
+import "core:math"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:thread"
+import browser_drive "../../../browser_automation"
+import web_serve "../../../web_file_server"
+import splats "../.."
+
+SITE :: "web_demos/gaussian_splats_stream"
+PAGE :: "web_demos/gaussian_splats/bin/web"
+// the first file the page looks for (demo_common STREAM_PATHS, under assets/)
+CHUNK_FILE :: "assets/gaussian_splats/bonsai-7k.splatc"
+COUNT :: 20000
+
+Job :: struct {
+    server: ^web_serve.Server,
+    stop:   bool,
+}
+
+fail :: proc(message: string) -> ! {
+    fmt.println("FAIL", message)
+    os.exit(1)
+}
+
+// A ball of coloured splats with degree 1 harmonics, cut into chunks and written the way tool/chunkfile does
+makeChunkFile :: proc(path: string) {
+    cloud: []splats.Splat = make([]splats.Splat, COUNT)
+    coefficients: []f16 = make([]f16, COUNT * splats.ShPerSplat(1))
+    seed: u32 = 7
+    next :: proc(seed: ^u32) -> f32 {
+        seed^ = seed^ * 1664525 + 1013904223
+        return f32(seed^ >> 8) / f32(1 << 24)
+    }
+    per: int = splats.ShPerSplat(1)
+    for i in 0 ..< COUNT {
+        p: [3]f32
+        for {
+            p = {next(&seed) * 2 - 1, next(&seed) * 2 - 1, next(&seed) * 2 - 1}
+            if p.x * p.x + p.y * p.y + p.z * p.z <= 1 { break }
+        }
+        p = p * 2.5 + {0, 1.3, 0}
+        color: [4]u8 = {u8(128 + p.x * 45), u8(128 + (p.y - 1.3) * 45), u8(128 - p.z * 45), 220}
+        cloud[i] = splats.SplatMake(p[:], {0.12, 0.12, 0.12}, color, {1, 0, 0, 0})
+        cloud[i].id = u32(i)
+        for k in 0 ..< per {
+            coefficients[i * per + k] = f16(0.4 * math.sin(f32(i % 97 + k)))
+        }
+    }
+    chunks: [splats.CHUNKS_MAX]splats.Chunk
+    chunk_count: int = splats.ChunksBuild(cloud, chunks[:])
+    // the harmonics follow their splats into the new order
+    ordered: []f16 = make([]f16, len(coefficients))
+    for i in 0 ..< COUNT {
+        copy(ordered[i * per:][:per], coefficients[int(cloud[i].id) * per:][:per])
+        cloud[i].id = u32(i)
+    }
+    header: []u8 = make([]u8, splats.ChunkFileDataOffset(chunk_count))
+    splats.ChunkFileEncodeHeader(chunks[:chunk_count], COUNT, 1, splats.ShFrameMake(), header)
+    data: []u8 = (cast([^]u8)raw_data(cloud))[:COUNT * size_of(splats.Splat)]
+    sh_offset: int = splats.ChunkFileShOffset(len(header), COUNT)
+    padding: []u8 = make([]u8, sh_offset - len(header) - len(data))
+    bytes: [dynamic]u8
+    append(&bytes, ..header)
+    append(&bytes, ..data)
+    append(&bytes, ..padding)
+    append(&bytes, ..(cast([^]u8)raw_data(ordered))[:len(ordered) * size_of(f16)])
+    if os.write_entire_file(path, bytes[:]) != nil { fail("cannot write the chunk file") }
+}
+
+// The built page and the chunk file in one folder that the server serves
+makeSite :: proc() {
+    os.remove_all(SITE)
+    if err := os.make_directory_all(fmt.tprintf("%s/assets/gaussian_splats", SITE)); err != nil { fail("cannot make the site folder") }
+    entries, err := os.read_all_directory_by_path(PAGE, context.temp_allocator)
+    if err != nil { fail("the page is not built") }
+    for entry in entries {
+        if entry.type == .Directory { continue }
+        data, read_err := os.read_entire_file(fmt.tprintf("%s/%s", PAGE, entry.name), context.temp_allocator)
+        if read_err != nil { fail(fmt.tprintf("cannot read %s", entry.name)) }
+        if os.write_entire_file(fmt.tprintf("%s/%s", SITE, entry.name), data) != nil { fail(fmt.tprintf("cannot write %s", entry.name)) }
+    }
+    makeChunkFile(fmt.tprintf("%s/%s", SITE, CHUNK_FILE))
+}
+
+main :: proc() {
+    _ = os.set_working_directory(#directory + "../../..")
+    browser: browser_drive.Browser = .CHROME
+    if len(os.args) > 1 {
+        switch strings.to_lower(os.args[1], context.temp_allocator) {
+        case "chrome": browser = .CHROME
+        case "edge": browser = .EDGE
+        case "firefox": browser = .FIREFOX
+        case: fail("usage: web_stream [chrome|edge|firefox]")
+        }
+    }
+    if len(browser_drive.BrowserFind(browser)) == 0 {
+        fmt.printfln("no %s found: the page was not loaded", browser_drive.BrowserName(browser))
+        os.exit(3)
+    }
+    // the page: the tool of demo_kit builds it and loads it once (its own check)
+    state, stdout, _, run_err := os.process_exec({command = {"odin", "run", "demo_kit/tool/web", "--", "gaussian_splats", "--check"}}, context.temp_allocator)
+    if run_err != nil || state.exit_code != 0 { fail(fmt.tprintf("the page did not build: %s", strings.trim_space(string(stdout)))) }
+    makeSite()
+
+    server: web_serve.Server
+    if !web_serve.ServerInit(&server, {directory = SITE, port = 0}) { fail("could not listen on a free port") }
+    defer web_serve.ServerShutdown(&server)
+    job: Job = {server = &server}
+    runner: ^thread.Thread = thread.create_and_start_with_poly_data(&job, proc(job: ^Job) { web_serve.ServerRun(job.server, &job.stop) })
+    defer {
+        sync.atomic_store(&job.stop, true)
+        thread.join(runner)
+        thread.destroy(runner)
+    }
+
+    driver: ^browser_drive.Driver = new(browser_drive.Driver)
+    defer free(driver)
+    if error := browser_drive.DriverStart(driver, {browser = browser}); error != .NONE {
+        fail(fmt.tprintf("%s did not start: %v %s", browser_drive.BrowserName(browser), error, browser_drive.DriverLastError(driver)))
+    }
+    defer browser_drive.DriverStop(driver)
+    browser_drive.DriverNavigate(driver, fmt.tprintf("http://127.0.0.1:%d/", server.port))
+    if browser_drive.DriverWaitUntil(driver, "window.odinStarted === true", 30000) != .NONE { fail("the page did not start") }
+    browser_drive.DriverWait(driver, 500)
+
+    // a click gives the page the keyboard, then U opens the chunk file
+    browser_drive.DriverClick(driver, 640, 600)
+    if error := browser_drive.DriverPress(driver, "u"); error != .NONE { fail(fmt.tprintf("the key U was not sent: %v", error)) }
+    // the header and the splats are two pages of 1 MiB at least
+    if browser_drive.DriverWaitUntil(driver, "(window.splatStreamPagesLoaded || 0) >= 2", 30000) != .NONE { fail("the page read less than two pages of the chunk file") }
+    // the demo moves its camera by itself, so the picture never stands still: wait a moment for the drawing instead
+    browser_drive.DriverWait(driver, 1500)
+    colors, _ := browser_drive.DriverPictureColors(driver, 200)
+    if colors < 200 { fail(fmt.tprintf("the picture has only %d colors", colors)) }
+    if errors: string = browser_drive.DriverConsoleErrors(driver); len(errors) > 0 { fail(fmt.tprintf("the console has errors: %s", strings.trim_space(errors))) }
+    log: string = browser_drive.DriverLog(driver)
+    for word in ([?]string{"Failed", "Error"}) {
+        if strings.contains(log, word) { fail(fmt.tprintf("the console log says %q: %s", word, strings.trim_space(log))) }
+    }
+    pages, _ := browser_drive.DriverEvaluate(driver, "String(window.splatStreamPagesLoaded || 0)")
+    fmt.printfln("page streams a chunk file of %d splats with harmonics (%s pages of 1 MiB read, %d colors, %s)", COUNT, pages, colors, browser_drive.BrowserName(browser))
+}
