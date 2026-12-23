@@ -124,7 +124,8 @@ selectScene :: proc(index: int) {
     scene_count = sceneByIndex(scene_index, scene[:])
     budget = min(scene_count, 11000)
     governor = splats.BudgetMake(TARGET_MS, 200, scene_count, budget)
-    distance = 9 if scene_index != 2 else 14
+    distances: [SCENE_COUNT]f32 = SCENE_DISTANCES
+    distance = distances[scene_index]
     chunk_mode = false
     using_capture = false
 }
