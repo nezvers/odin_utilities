@@ -2,6 +2,7 @@
 package splats
 
 import "core:math"
+import "core:math/linalg"
 import "core:testing"
 
 @(test)
@@ -100,4 +101,27 @@ sh_pack_row_uses_the_degree_three_layout :: proc(t: ^testing.T) {
     testing.expect_value(t, out[47], f16(0))
     testing.expect_value(t, out[48], f16(10)) // the second splat
     testing.expect_value(t, ShTextureHeight(SH_ROW_SPLATS + 1), 2)
+}
+
+@(test)
+sh_rotation_matrix_reads_the_turned_directions :: proc(t: ^testing.T) {
+    // coefficients of three bands, a turn about a skew axis, and directions that are not the ones the matrix was fitted on
+    c: [15]f32
+    for i in 0 ..< 15 { c[i] = f32((i * 7) % 11) / 5 - 1 }
+    turn: matrix[3, 3]f32 = linalg.matrix3_from_quaternion(linalg.quaternion_angle_axis_f32(1.1, linalg.normalize([3]f32{0.3, -0.8, 0.5})))
+    m: ShMatrix = ShRotationMake(turn, 3)
+    turned: [15]f32 = c
+    ShRotateChannel(&m, turned[:], 3)
+    original, baked: [15]f16
+    for i in 0 ..< 15 { original[i], baked[i] = f16(c[i]), f16(turned[i]) }
+    worst: f32
+    for i in 0 ..< 40 {
+        d: [3]f32 = linalg.normalize([3]f32{math.sin(f32(i) * 1.7) + 0.2, math.cos(f32(i) * 0.9), math.sin(f32(i) * 2.3 + 1)})
+        expected: f32 = shChannel(original[:], 3, linalg.transpose(turn) * d)
+        worst = max(worst, abs(shChannel(baked[:], 3, d) - expected))
+    }
+    testing.expect(t, worst < 2e-3, "the baked coefficients read the file's directions through the turn")
+    // no turn changes nothing
+    identity: ShMatrix = ShRotationMake(ShFrameMake(), 3)
+    for i in 0 ..< 15 { testing.expect(t, abs(identity[i][i] - 1) < 1e-4) }
 }
