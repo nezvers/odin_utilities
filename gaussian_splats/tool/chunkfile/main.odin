@@ -1,13 +1,14 @@
 #+build !js
 package main
 
-// Makes the chunked file the streaming loader reads (chunkfile.odin) from a `.splat` or trainer `.ply` file: the import (drop, fit, crop),
+// Makes the chunked file the streaming loader reads (chunkfile.odin) from a `.splat`, trainer `.ply` or `.spz` file: the import (drop, fit, crop),
 // flip, level, centre, the cut into chunks and the coverage of every chunk, then the header and the splats in chunk order.
 //
-//   odin run gaussian_splats/tool/chunkfile -- in.splat|in.ply out.splatc [--flip-y]
+//   odin run gaussian_splats/tool/chunkfile -- in.splat|in.ply|in.spz out.splatc [--flip-y]
 //
 // `--flip-y` is for the y down captures (the same flag as tool/inspect). A `.ply` with spherical harmonics keeps them: a second section in the same order as the splats (see chunkfile.odin).
 
+import "core:compress/deflate"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -16,21 +17,33 @@ import splats "../.."
 
 main :: proc() {
     if len(os.args) < 3 {
-        fmt.println("usage: chunkfile in.splat|in.ply out.splatc [--flip-y]")
+        fmt.println("usage: chunkfile in.splat|in.ply|in.spz out.splatc [--flip-y]")
         os.exit(2)
     }
     flip: bool = false
     for arg in os.args[3:] {
         if arg == "--flip-y" { flip = true }
     }
-    bytes, err := os.read_entire_file(os.args[1], context.allocator)
+    bytes_read, err := os.read_entire_file(os.args[1], context.allocator)
     if err != nil {
         fmt.println("cannot read", os.args[1])
         os.exit(1)
     }
-    defer delete(bytes)
+    defer delete(bytes_read)
     is_ply: bool = strings.has_suffix(os.args[1], ".ply")
-    count: int = splats.PlyCount(bytes) if is_ply else splats.SplatCount(bytes)
+    is_spz: bool = strings.has_suffix(os.args[1], ".spz")
+    // an SPZ file is a gzip stream: the library reads its plain bytes
+    plain: [dynamic]u8
+    defer delete(plain)
+    source: []u8 = bytes_read
+    if is_spz {
+        if deflate.decompress_gzip(&plain, bytes_read) != nil {
+            fmt.println("not a gzip stream:", os.args[1])
+            os.exit(1)
+        }
+        source = plain[:]
+    }
+    count: int = splats.PlyCount(source) if is_ply else (splats.SpzCount(source) if is_spz else splats.SplatCount(source))
     all: []splats.Splat = make([]splats.Splat, count)
     scratch: []f32 = make([]f32, count)
     defer delete(all)
@@ -39,23 +52,37 @@ main :: proc() {
     degree: int = 0
     coefficients: []f16
     defer delete(coefficients)
-    if is_ply {
+    frame: splats.ShFrame = splats.ShFrameMake()
+    if is_spz {
         ok: bool
-        n, ok = splats.PlyDecode(bytes, all)
+        n, ok = splats.SpzDecode(source, all)
+        if !ok {
+            fmt.println("not an SPZ file of version 1 to 3")
+            os.exit(1)
+        }
+        degree = splats.SpzShDegree(source)
+        if degree > 0 {
+            coefficients = make([]f16, count * splats.ShPerSplat(degree))
+            degree = splats.SpzDecodeSh(source, coefficients)
+        }
+        splats.SplatsFlipZ(all[:n]) // SPZ is right, up, back
+        splats.ShFrameFlipZ(&frame)
+    } else if is_ply {
+        ok: bool
+        n, ok = splats.PlyDecode(source, all)
         if !ok {
             fmt.println("not a binary little endian trainer .ply")
             os.exit(1)
         }
-        degree = splats.PlyShDegree(bytes)
+        degree = splats.PlyShDegree(source)
         if degree > 0 {
             coefficients = make([]f16, count * splats.ShPerSplat(degree))
-            degree = splats.PlyDecodeSh(bytes, coefficients)
+            degree = splats.PlyDecodeSh(source, coefficients)
         }
     } else {
-        n = splats.SplatDecode(bytes, all)
+        n = splats.SplatDecode(source, all)
     }
     n = splats.SplatsImport(all[:n], scratch)
-    frame: splats.ShFrame = splats.ShFrameMake()
     if flip {
         splats.SplatsFlipY(all[:n])
         splats.ShFrameFlipY(&frame)
