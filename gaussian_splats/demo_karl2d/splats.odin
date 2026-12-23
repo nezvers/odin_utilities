@@ -11,8 +11,9 @@ target: k2.Render_Texture
 target_size: [2]int
 scratch: [demo_common.SPLATS_MAX]k2.R3d_Instance
 
-splatsInstall :: proc() {
-    demo_common.splats_drawer = {name = "Karl2D 3D layer, instanced quads", init = splatsInit, unload = splatsUnload, pixels = splatsPixels, sh_set = splatsSetSh, sh_alloc = splatsAllocSh, sh_update = splatsUpdateSh}
+// A value, so that main assigns it in one line (the web page tool carries such lines over to its host)
+splatsDrawer :: proc() -> demo_common.SplatsDrawer {
+    return {name = "Karl2D 3D layer, instanced quads", init = splatsInit, unload = splatsUnload, pixels = splatsPixels, sh_set = splatsSetSh, sh_alloc = splatsAllocSh, sh_update = splatsUpdateSh}
 }
 
 splatsInit :: proc() -> bool {

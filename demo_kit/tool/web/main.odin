@@ -287,6 +287,7 @@ desktopFiles :: proc(library, directory: string) {
         text, _ = strings.replace(text, "package demo_karl2d", "package game", 1, context.temp_allocator)
         // `"../../x"` points beside the libraries from both places and stays; `"../x"` points into the library
         text, _ = strings.replace_all(text, `"../../`, `"<up>`, context.temp_allocator)
+        text, _ = strings.replace_all(text, `".."`, fmt.tprintf(`"../../%s"`, library), context.temp_allocator)
         text, _ = strings.replace_all(text, `"../"`, fmt.tprintf(`"../../%s"`, library), context.temp_allocator)
         text, _ = strings.replace_all(text, `"../`, fmt.tprintf(`"../../%s/`, library), context.temp_allocator)
         text, _ = strings.replace_all(text, `"<up>`, `"../../`, context.temp_allocator)
