@@ -9,6 +9,8 @@ package web_stream
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:strconv"
+import "core:time"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -78,7 +80,7 @@ makeChunkFile :: proc(path: string) {
 }
 
 // The built page and the chunk file in one folder that the server serves
-makeSite :: proc() {
+makeSite :: proc(real_file: string) {
     os.remove_all(SITE)
     if err := os.make_directory_all(fmt.tprintf("%s/assets/gaussian_splats", SITE)); err != nil { fail("cannot make the site folder") }
     entries, err := os.read_all_directory_by_path(PAGE, context.temp_allocator)
@@ -89,13 +91,26 @@ makeSite :: proc() {
         if read_err != nil { fail(fmt.tprintf("cannot read %s", entry.name)) }
         if os.write_entire_file(fmt.tprintf("%s/%s", SITE, entry.name), data) != nil { fail(fmt.tprintf("cannot write %s", entry.name)) }
     }
-    makeChunkFile(fmt.tprintf("%s/%s", SITE, CHUNK_FILE))
+    if real_file == "" {
+        makeChunkFile(fmt.tprintf("%s/%s", SITE, CHUNK_FILE))
+        return
+    }
+    data, read_err := os.read_entire_file(real_file, context.temp_allocator)
+    if read_err != nil { fail("cannot read the file to measure") }
+    if os.write_entire_file(fmt.tprintf("%s/%s", SITE, CHUNK_FILE), data) != nil { fail("cannot write the file to measure") }
 }
 
 main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     browser: browser_drive.Browser = .CHROME
-    if len(os.args) > 1 {
+    // `--measure <chunk file> <delay ms> <pages ahead>`: serves that file with every fetch of the page delayed, and prints when the pages arrive
+    measure_file: string
+    delay_ms, ahead: int
+    if len(os.args) == 5 && os.args[1] == "--measure" {
+        measure_file = os.args[2]
+        delay_ms, _ = strconv.parse_int(os.args[3])
+        ahead, _ = strconv.parse_int(os.args[4])
+    } else if len(os.args) > 1 {
         switch strings.to_lower(os.args[1], context.temp_allocator) {
         case "chrome": browser = .CHROME
         case "edge": browser = .EDGE
@@ -110,7 +125,7 @@ main :: proc() {
     // the page: the tool of demo_kit builds it and loads it once (its own check)
     state, stdout, _, run_err := os.process_exec({command = {"odin", "run", "demo_kit/tool/web", "--", "gaussian_splats", "--check"}}, context.temp_allocator)
     if run_err != nil || state.exit_code != 0 { fail(fmt.tprintf("the page did not build: %s", strings.trim_space(string(stdout)))) }
-    makeSite()
+    makeSite(measure_file)
 
     server: web_serve.Server
     if !web_serve.ServerInit(&server, {directory = SITE, port = 0}) { fail("could not listen on a free port") }
@@ -129,6 +144,11 @@ main :: proc() {
         fail(fmt.tprintf("%s did not start: %v %s", browser_drive.BrowserName(browser), error, browser_drive.DriverLastError(driver)))
     }
     defer browser_drive.DriverStop(driver)
+    if measure_file != "" {
+        // a server far away: every request of the page waits `delay_ms` (the local one answers at once), and the read ahead is the one asked for
+        script: string = fmt.tprintf("window.splatStreamReadAhead = %d; const realFetch = window.fetch; window.fetch = (...a) => new Promise((r) => setTimeout(r, %d)).then(() => realFetch(...a));", ahead, delay_ms)
+        browser_drive.DriverPreload(driver, script)
+    }
     browser_drive.DriverNavigate(driver, fmt.tprintf("http://127.0.0.1:%d/", server.port))
     if browser_drive.DriverWaitUntil(driver, "window.odinStarted === true", 30000) != .NONE { fail("the page did not start") }
     browser_drive.DriverWait(driver, 500)
@@ -136,6 +156,24 @@ main :: proc() {
     // a click gives the page the keyboard, then U opens the chunk file
     browser_drive.DriverClick(driver, 640, 600)
     if error := browser_drive.DriverPress(driver, "u"); error != .NONE { fail(fmt.tprintf("the key U was not sent: %v", error)) }
+    if measure_file != "" {
+        started: time.Tick = time.tick_now()
+        last_count: int = -1
+        last_change: f64
+        for time.duration_seconds(time.tick_since(started)) < 90 {
+            browser_drive.DriverWait(driver, 100)
+            value, _ := browser_drive.DriverEvaluate(driver, "String(window.splatStreamPagesLoaded || 0)")
+            now_count, _ := strconv.parse_int(value)
+            seconds: f64 = time.duration_seconds(time.tick_since(started))
+            if now_count != last_count {
+                last_count, last_change = now_count, seconds
+            } else if seconds - last_change > 3 {
+                break
+            }
+        }
+        fmt.printfln("delay %d ms, %d pages ahead: %d pages of 1 MiB, the last arrived %.1f s after the key", delay_ms, ahead, last_count, last_change)
+        return
+    }
     // the header and the splats are two pages of 1 MiB at least
     if browser_drive.DriverWaitUntil(driver, "(window.splatStreamPagesLoaded || 0) >= 2", 30000) != .NONE { fail("the page read less than two pages of the chunk file") }
     if browser_drive.DriverWaitUntil(driver, "(window.splatStreamRangeAnswers || 0) >= 1", 5000) != .NONE { fail("the server never answered a range with 206: the page downloads the whole file for every page") }

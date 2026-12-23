@@ -104,7 +104,7 @@ const splatStreamJsImports = {
 				}
 			}
 			if (!ready) {
-				for (let page = lastPage + 1; page <= lastPage + SPLAT_STREAM_READ_AHEAD; page++) {
+				for (let page = lastPage + 1; page <= lastPage + (window.splatStreamReadAhead ?? SPLAT_STREAM_READ_AHEAD); page++) {
 					if (!file.pages.has(page) && !file.pending.has(page) && file.inFlight < SPLAT_STREAM_REQUESTS && page * SPLAT_STREAM_PAGE < file.size) {
 						splatStreamRequest(file, page, true);
 					}

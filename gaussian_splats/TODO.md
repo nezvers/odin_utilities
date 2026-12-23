@@ -16,7 +16,7 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] A browser demo of the stream: HTTP range requests as the `read` (2026-12-23, `splat_stream.js`).
 - [x] A kept browser check of the stream: `tool/web_stream` makes a small chunk file with harmonics, serves it with the page and presses U in headless Chrome (2026-12-23, in `BROWSER_CHECKS`).
 - [x] The 12.6 % missing on a slow turn with page latency: serial reads of blocks, fixed by reading 3 pages ahead in `splat_stream.js` (simulated only; see AGENTS.md "StreamPrefetch").
-- [ ] (low) Measure the read ahead in a real browser with a delaying server (the simulation is frames, not milliseconds).
+- [x] The read ahead measured in headless Chrome with a delayed fetch (`web_stream --measure`): 3 pages ahead settles 1.8 times faster than none, 8 no better.
 - [x] Prefetch of chunks just outside the view: `StreamPrefetch` (2026-12-23, free blocks only, demo key U uses it with margin 1.4).
 - [x] (medium) Reader for the trainer `.ply` (`ply.odin`, tested on a file made in memory).
 - [ ] (low) glTF reader: files whose nodes turn splats differently lose their harmonics (one `ShFrame` per cloud); a second real exporter file would show more. (SPZ versions 1 to 3 are done; version 4, zstd, is not.)
