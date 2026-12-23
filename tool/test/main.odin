@@ -1012,11 +1012,16 @@ runBrowserCheck :: proc(name: string, command: []string, working_dir: string) ->
     note: string
     watch: Watch = {name = name, start = start}
     watcher: ^thread.Thread = thread.create_and_start_with_data(&watch, watchCheck)
-    state, stdout, stderr, err := os.process_exec({command = command, working_dir = working_dir}, context.allocator)
+    // The output goes to a file, not a pipe (see runPackage): a random play program started beside this check inherited the pipe and held its read open until it ended,
+    // so a check of 8 s was reported as 190 s.
+    flat, _ := strings.replace_all(name, " ", "_", context.temp_allocator)
+    log_name: string = fmt.tprintf("%s_browser_check.log", flat)
+    description: os.Process_Desc = {command = command, working_dir = working_dir}
+    exit_code, captured, err := runToFile(description, log_name)
     // A browser that did not come up in time (a loaded machine) says nothing about the page: once more. The drive programs print "<browser> did not start: <why>".
-    if err == nil && state.exit_code != 0 && state.exit_code != 3 && (strings.contains(string(stdout), " did not start: ") || strings.contains(string(stderr), " did not start: ")) {
+    if err == nil && exit_code != 0 && exit_code != 3 && strings.contains(captured, " did not start: ") {
         note = ", second try: the browser did not start the first time"
-        state, stdout, stderr, err = os.process_exec({command = command, working_dir = working_dir}, context.allocator)
+        exit_code, captured, err = runToFile(description, log_name)
     }
     sync.atomic_store(&watch.done, true)
     thread.join(watcher)
@@ -1027,11 +1032,11 @@ runBrowserCheck :: proc(name: string, command: []string, working_dir: string) ->
         return false
     }
     verdict: string
-    for line in strings.split_lines(strings.concatenate({string(stdout), "\n", string(stderr)}, context.temp_allocator), context.temp_allocator) {
+    for line in strings.split_lines(captured, context.temp_allocator) {
         text: string = strings.trim_space(line)
         if text != "" && !strings.has_prefix(text, "Done:") { verdict = text }
     }
-    switch state.exit_code {
+    switch exit_code {
     case 0: fmt.printfln("ok   browser %-21s %s (%.1f s%s)", name, verdict, seconds, note)
     case 3: fmt.printfln("skip browser %-21s %s", name, verdict)
     case:
