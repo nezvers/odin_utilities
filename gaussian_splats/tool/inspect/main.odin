@@ -9,6 +9,7 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strconv"
+import "core:time"
 
 import splats "../.."
 
@@ -60,4 +61,20 @@ main :: proc() {
     }
     lo, hi := splats.SplatsBounds(all[:kept])
     fmt.printfln("bounds %v .. %v", lo, hi)
+
+    // What a frame costs on the CPU: project every kept splat for a camera 12 units away, then sort them back to front.
+    view: splats.View = splats.ViewMake({0, 2, 12}, {0, 0, 0}, {0, 1, 0}, 640, 360, 50)
+    projected: []splats.Projected = make([]splats.Projected, kept)
+    order: []u32 = make([]u32, kept)
+    keys: []u16 = make([]u16, kept)
+    counts: [splats.SORT_BUCKETS]u32
+    defer delete(projected)
+    defer delete(order)
+    defer delete(keys)
+    started: time.Tick = time.tick_now()
+    visible: int = splats.SplatsProject(all[:kept], view, projected)
+    middle: time.Tick = time.tick_now()
+    splats.SplatsSort(projected[:visible], order, keys, &counts)
+    done: time.Tick = time.tick_now()
+    fmt.printfln("%d in view: project %.2f ms, sort %.2f ms", visible, time.duration_milliseconds(time.tick_diff(started, middle)), time.duration_milliseconds(time.tick_diff(middle, done)))
 }

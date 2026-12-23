@@ -3,7 +3,7 @@
 Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(low)`.
 
 - [x] `.splat` reader, importer cleanups (opacity, giants, crop, fit, flip, level, factor M, normal), order by importance, `tool/inspect`.
-- [ ] (medium) Counting sort on 1/z (4 096 buckets over the frame's own depth range, 16 bit keys) with caller storage, tested against an exact sort (`rendering/docs/SPLATS_DCSPLAT.md`).
+- [x] Counting sort on 1/z with caller storage (`sort.odin`), tested against an exact sort.
 - [x] EWA projection from the factored covariance (`project.odin`), tested against samples of the 3D Gaussian through the true perspective.
 - [ ] (medium) A prefix budget taken from a measured frame time (the splats are already ordered most important first).
 - [ ] (medium) A CPU reference draw (`rendering/software` style pixel buffer) and the draws for `glue_raylib` and `glue_karl2d`, with a demo of the captures in `assets/gaussian_splats`.

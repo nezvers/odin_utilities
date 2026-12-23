@@ -24,13 +24,13 @@ rotation, found := splats.SplatsLevel(all[:kept], sample, distances, 7)
 if found { splats.SplatsRotate(all[:kept], rotation) }
 ```
 
-`SplatsProject` turns splats into screen ellipses for a `View` (`ViewMake(eye, target, up, width, height, fov)`): centre, depth, two half axes, covariance, colour. `ProjectedAlpha` is the Gaussian falloff at a pixel.
+`SplatsProject` turns splats into screen ellipses for a `View` (`ViewMake(eye, target, up, width, height, fov)`): centre, depth, two half axes, covariance, colour. `ProjectedAlpha` is the Gaussian falloff at a pixel. `SplatsSort(projected, order, keys, &counts)` gives the back to front order (counting sort on 1/z, 4 096 buckets, caller storage; exact within one bucket).
 
 A `Splat` is 64 bytes: position, colour and opacity, the covariance as a factor (`Sigma = M * Mt`, `axes[j]` is column j of M) and a lighting normal (the shortest axis scaled by how flat the splat is). The design comes from the analysis of a Dreamcast splat renderer: `rendering/docs/SPLATS_DCSPLAT.md`.
 
 Known limits:
 - Only the `.splat` stream is read (no `.ply`, SPZ or glTF `KHR_gaussian_splatting`).
 - Colour is the band 0 colour: no spherical harmonics.
-- No drawing yet: projection exists, sort and glue do not (see `TODO.md`).
+- No drawing yet: projection and sort exist, the draws do not (see `TODO.md`).
 - `SplatsLevel` finds a floor that holds at least 1 percent of the sample; a scene with a thin floor and a tall subject can fall under it (the identity rotation and `found = false` are returned).
 - The sample captures (`assets/gaussian_splats`) are git ignored; their licences are third party, mostly non commercial.
