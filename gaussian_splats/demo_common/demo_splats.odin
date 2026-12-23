@@ -29,6 +29,9 @@ BACKGROUND :: [3]u8{30, 34, 40}
 CAPTURE_PATH :: "gaussian_splats/plush.splat"
 CLOUD_PATH :: "gaussian_splats/bicycle-7k-mini.splat"
 PLY_PATH :: "gaussian_splats/bonsai-7k.ply"
+STREAM_PATH :: "gaussian_splats/garden-7k.splatc"
+STREAM_BLOCKS :: 100          // 410 000 splats (26 MB) resident at most
+STREAM_BYTES :: 8 * 1024 * 1024 // read per frame at most
 // the working folder is odin_utilities (odin run, the capture tool) or the library folder (VS Code)
 ASSET_ROOTS :: [?]string{"assets/", "../assets/"}
 
@@ -74,6 +77,18 @@ chosen: [splats.CHUNKS_MAX]splats.Selected
 chunks_drawn: int
 select_us: f32
 coverage_rows: [][splats.COVERAGE_STEPS]f32 // the measured coverage of each chunk (heap, made when a cloud is loaded)
+// the streamed cloud (key U, a chunked file made by tool/chunkfile): the pool holds what the view needs, the file the rest
+streaming: bool
+stream: splats.Stream
+stream_file: rawptr
+stream_pool: []splats.Splat
+stream_next: []i32
+stream_first, stream_last: []i32
+stream_loaded, stream_stamp: []u32
+stream_frame: u32
+stream_read_bytes: int
+stream_resident: int
+stream_file_splats: int
 coverage_on: bool                            // ChunksSelect grows prefixes by the measured coverage (V switches to the area estimate)
 // spherical harmonics of the trainer file (key P): coefficients in file order, the frame that turns directions back into the file's
 sh: []f16
@@ -97,6 +112,7 @@ init :: proc(ctx: ^kit.Context) {
 }
 
 finit :: proc(ctx: ^kit.Context) {
+    streamClose()
     delete(cloud)
     cloud = nil
     delete(coverage_rows)
@@ -134,6 +150,79 @@ loadCapture :: proc() -> bool {
     budget = min(n, 6000)
     governor = splats.BudgetMake(TARGET_MS, 200, n, budget)
     distance = 11
+    return true
+}
+
+streamClose :: proc() {
+    if stream_file != nil { closeRange(stream_file) }
+    stream_file = nil
+    delete(stream_pool)
+    delete(stream_next)
+    delete(stream_first)
+    delete(stream_last)
+    delete(stream_loaded)
+    delete(stream_stamp)
+    stream_pool, stream_next, stream_first, stream_last, stream_loaded, stream_stamp = nil, nil, nil, nil, nil, nil
+    streaming = false
+}
+
+streamRead :: proc(user: rawptr, offset: u64, out: []u8) -> bool {
+    return readRange(user, offset, out)
+}
+
+// Opens a chunked file: only its header is read now, the splats come in as the view asks for them.
+loadStream :: proc() -> bool {
+    handle: rawptr
+    ok: bool
+    for root in ASSET_ROOTS {
+        handle, ok = openRange(fmt.tprintf("%s%s", root, STREAM_PATH))
+        if ok { break }
+    }
+    if !ok { return false }
+    // the table of up to CHUNKS_MAX chunks is read whole
+    header: []u8 = make([]u8, splats.ChunkFileDataOffset(splats.CHUNKS_MAX))
+    defer delete(header)
+    if !readRange(handle, 0, header[:splats.CHUNK_FILE_HEADER_BYTES]) {
+        closeRange(handle)
+        return false
+    }
+    rows: [][splats.COVERAGE_STEPS]f32 = make([][splats.COVERAGE_STEPS]f32, splats.CHUNKS_MAX)
+    chunk_total: int = int((^u32)(&header[8])^)
+    if chunk_total <= 0 || chunk_total > splats.CHUNKS_MAX || !readRange(handle, 0, header[:splats.ChunkFileDataOffset(chunk_total)]) {
+        closeRange(handle)
+        delete(rows)
+        return false
+    }
+    count, file_splats, data_offset, header_ok := splats.ChunkFileDecodeHeader(header, chunks[:], rows)
+    if !header_ok {
+        closeRange(handle)
+        delete(rows)
+        return false
+    }
+    streamClose()
+    delete(cloud)
+    cloud = nil
+    delete(sh)
+    sh, sh_degree, sh_on, sh_gpu = nil, 0, false, false
+    delete(coverage_rows)
+    coverage_rows = rows
+    coverage_on = true
+    chunk_count = count
+    stream_file = handle
+    stream_file_splats = file_splats
+    stream_pool = make([]splats.Splat, STREAM_BLOCKS * splats.STREAM_BLOCK)
+    stream_next = make([]i32, STREAM_BLOCKS)
+    stream_first, stream_last = make([]i32, count), make([]i32, count)
+    stream_loaded, stream_stamp = make([]u32, count), make([]u32, count)
+    splats.StreamInit(&stream, chunks[:count], data_offset, stream_pool, stream_next, stream_first, stream_last, stream_loaded, stream_stamp)
+    stream_frame = 0
+    streaming = true
+    chunk_mode = true
+    scene_count = min(file_splats, SPLATS_MAX)
+    budget = min(scene_count, 60000 if gpu_ready else 3000)
+    governor = splats.BudgetMake(TARGET_MS, 200, scene_count, budget)
+    distance = 11
+    gpu_mode = gpu_ready
     return true
 }
 
@@ -227,12 +316,26 @@ update :: proc(ctx: ^kit.Context) {
     }
     if kit.KeyPressed(&ctx.input, .K) { using_capture = loadCloud(false) || using_capture }
     if kit.KeyPressed(&ctx.input, .P) { using_capture = loadCloud(true) || using_capture }
+    if kit.KeyPressed(&ctx.input, .U) { using_capture = loadStream() || using_capture }
     if kit.KeyPressed(&ctx.input, .V) && chunk_mode { switchCoverage() }
     if kit.KeyPressed(&ctx.input, .H) { sh_on = !sh_on && sh_degree > 0 }
 }
 
+// What the chunk path adds to the status line.
+chunkText :: proc() -> string {
+    if !chunk_mode { return "" }
+    text: string = fmt.tprintf(", %d chunks of %d, select %.2f ms, growth by %s", chunks_drawn, chunk_count, select_us / 1000, "coverage" if coverage_on else "area")
+    if streaming {
+        return fmt.tprintf("%s, streamed: %d of %d splats resident, %.1f MB read this frame", text, stream_resident, stream_file_splats, f32(stream_read_bytes) / 1048576)
+    }
+    if sh_degree > 0 {
+        return fmt.tprintf("%s, harmonics degree %d %s", text, sh_degree, ("on, GPU" if sh_gpu && gpu_mode else "on, CPU") if sh_on else "off")
+    }
+    return text
+}
+
 draw :: proc(ctx: ^kit.Context) {
-    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, H on/off, V coverage", {20, 10}, 20, kit.WHITE)
+    kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, H on/off, V coverage, U streamed", {20, 10}, 20, kit.WHITE)
     azimuth: f32 = (ctx.input.mouse_position.x / ctx.screen.x - 0.5) * 2 * math.PI
     elevation: f32 = math.clamp((1 - ctx.input.mouse_position.y / ctx.screen.y) * 1.4 - 0.1, 0.05, 1.3)
     target: [3]f32 = {0, 1.3, 0}
@@ -251,9 +354,24 @@ draw :: proc(ctx: ^kit.Context) {
         chunks_drawn, chosen_total = splats.ChunksSelect(chunks[:chunk_count], view, budget, candidates[:], chosen[:])
         select_us = f32(time.duration_microseconds(time.tick_since(started)))
         visible = 0
-        for pick in chosen[:chunks_drawn] {
-            chunk: splats.Chunk = chunks[pick.chunk]
-            visible += splats.SplatsProject(cloud[chunk.start:][:pick.count], view, projected[visible:], chunk.start, pick.grow)
+        if streaming {
+            // read what the pick asks for, as far as this frame's byte budget goes; a chunk draws what is resident
+            all = stream.pool
+            stream_frame += 1
+            left: int = STREAM_BYTES
+            for pick in chosen[:chunks_drawn] {
+                have: int = splats.StreamFetch(&stream, int(pick.chunk), int(pick.count), stream_frame, streamRead, stream_file, &left)
+                if have == 0 { continue }
+                visible += splats.StreamProject(stream, int(pick.chunk), have, view, projected[visible:], splats.ChunkGrow(chunks[pick.chunk], have))
+            }
+            stream_read_bytes = STREAM_BYTES - left
+            stream_resident = 0
+            for i in 0 ..< chunk_count { stream_resident += int(stream_loaded[i]) }
+        } else {
+            for pick in chosen[:chunks_drawn] {
+                chunk: splats.Chunk = chunks[pick.chunk]
+                visible += splats.SplatsProject(cloud[chunk.start:][:pick.count], view, projected[visible:], chunk.start, pick.grow)
+            }
         }
     } else {
         visible = splats.SplatsProject(scene[:budget], view, projected[:])
@@ -302,7 +420,7 @@ draw :: proc(ctx: ^kit.Context) {
     view_texture = kit.TextureFromPixels(ctx, VIEW_W, VIEW_H, pixels[:])
     kit.DrawTexture(ctx, view_texture, SHOWN)
     kit.DrawRectOutline(ctx, SHOWN, 1, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("%s: %d of %d splats%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, fmt.tprintf("%s%s", " (auto, aims at 33 ms)" if auto_budget else "", fmt.tprintf(", %d chunks of %d, select %.2f ms, growth by %s%s", chunks_drawn, chunk_count, select_us / 1000, "coverage" if coverage_on else "area", fmt.tprintf(", harmonics degree %d %s", sh_degree, ("on, GPU" if sh_gpu && gpu_mode else "on, CPU") if sh_on else "off") if sh_degree > 0 else "") if chunk_mode else ""), visible, fmt.tprintf("GPU draw (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), {128, 630}, 18, kit.WHITE)
+    kit.DrawText(ctx, fmt.tprintf("%s: %d of %d splats%s%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, " (auto, aims at 33 ms)" if auto_budget else "", chunkText(), visible, fmt.tprintf("GPU draw (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), {128, 630}, 18, kit.WHITE)
     kit.DrawText(ctx, fmt.tprintf("project %.2f ms   sort %.2f ms   draw %.1f ms%s", project_us / 1000, sort_us / 1000, draw_us / 1000, fmt.tprintf("   GPU against CPU reference: mean difference %.2f of 255", difference) if difference >= 0 else "   (G: GPU draw when the framework has one, C: compare it with the CPU reference)"), {128, 658}, 16, kit.LIGHT_GRAY)
 }
 

@@ -191,13 +191,7 @@ ChunksSelect :: proc(chunks: []Chunk, view: View, budget: int, candidates: []Can
         if out[k].count == 0 {
             continue
         }
-        full: f32 = f32(chunks[out[k].chunk].count)
-        picked: Chunk = chunks[out[k].chunk]
-        if len(picked.coverage) > 0 {
-            out[k].grow = CoverageGrowth(picked.coverage, len(picked.coverage), picked.count, int(out[k].count))
-        } else {
-            out[k].grow = math.sqrt(full / f32(out[k].count))
-        }
+        out[k].grow = ChunkGrow(chunks[out[k].chunk], int(out[k].count))
         out[n] = out[k]
         total += int(out[k].count)
         n += 1
@@ -238,4 +232,15 @@ ChunksBiggest :: proc(chunks: []Chunk) -> int {
         biggest = max(biggest, c.count)
     }
     return biggest
+}
+
+// The growth of the first `count` splats of a chunk: the measured coverage when the chunk has it, else the area estimate sqrt(all / count).
+ChunkGrow :: proc(c: Chunk, count: int) -> f32 {
+    if count <= 0 {
+        return 1
+    }
+    if len(c.coverage) > 0 {
+        return CoverageGrowth(c.coverage, len(c.coverage), c.count, count)
+    }
+    return math.sqrt(f32(c.count) / f32(count))
 }
