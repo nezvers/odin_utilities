@@ -60,8 +60,9 @@ Projected :: struct {
     source:     u32,       // index of the splat in the array that was projected
 }
 
-// Projects one splat. False when it is behind the near plane or its ellipse lies fully outside the viewport.
-SplatProject :: proc(s: Splat, view: View, out: ^Projected) -> bool {
+// Projects one splat. `grow` scales its axes (a coarse level of a chunk keeps a prefix of the splats and grows each by what the prefix
+// leaves uncovered). False when it is behind the near plane or its ellipse lies fully outside the viewport.
+SplatProject :: proc(s: Splat, view: View, out: ^Projected, grow: f32 = 1) -> bool {
     t: [3]f32 = view.rotation * (s.position - view.eye)
     if t.z < view.near {
         return false
@@ -77,8 +78,8 @@ SplatProject :: proc(s: Splat, view: View, out: ^Projected) -> bool {
     a, b, c: f32
     for j in 0 ..< 3 {
         m: [3]f32 = view.rotation * s.axes[j]
-        u: f32 = dot3(row0, m)
-        v: f32 = dot3(row1, m)
+        u: f32 = dot3(row0, m) * grow
+        v: f32 = dot3(row1, m) * grow
         a += u * u
         b += u * v
         c += v * v
@@ -116,15 +117,16 @@ SplatProject :: proc(s: Splat, view: View, out: ^Projected) -> bool {
     return true
 }
 
-// Projects every splat that is in view into `out` (in the order of `splats`, `source` set) and returns how many fit. Stops when `out` is full.
-SplatsProject :: proc(splats: []Splat, view: View, out: []Projected) -> int {
+// Projects every splat that is in view into `out` (in the order of `splats`, `source` = `first` + its index, so a range of a bigger
+// array keeps the index of the whole) and returns how many fit. Stops when `out` is full.
+SplatsProject :: proc(splats: []Splat, view: View, out: []Projected, first: int = 0, grow: f32 = 1) -> int {
     n: int = 0
     for i in 0 ..< len(splats) {
         if n == len(out) {
             break
         }
-        if SplatProject(splats[i], view, &out[n]) {
-            out[n].source = u32(i)
+        if SplatProject(splats[i], view, &out[n], grow) {
+            out[n].source = u32(first + i)
             n += 1
         }
     }

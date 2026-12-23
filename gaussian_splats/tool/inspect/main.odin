@@ -4,7 +4,10 @@ package main
 // Reads a `.splat` file, runs the import (drop, fit, crop, order by importance, keep the first N, flip y, level) and prints what is
 // left: counts, bounds, the plane that was found. The steps are the ones a renderer's loader will run; nothing is written.
 //
-//   odin run gaussian_splats/tool/inspect -- file.splat [max splats] [--flip-y]
+//   odin run gaussian_splats/tool/inspect -- file.splat [max splats] [--flip-y] [--chunks [budget]]
+//
+// --chunks keeps every splat of the import (no cut to `max splats`), cuts the cloud into chunks and draws from one camera with a budget
+// (default 200 000): it prints what the cut and a frame of selection, projection and sort cost.
 
 import "core:fmt"
 import "core:os"
@@ -20,11 +23,19 @@ main :: proc() {
     }
     limit: int = 16000
     flip: bool = false
-    for arg in os.args[2:] {
+    chunk_mode: bool = false
+    budget: int = 200000
+    for arg, i in os.args[2:] {
         if arg == "--flip-y" {
             flip = true
+        } else if arg == "--chunks" {
+            chunk_mode = true
         } else if value, ok := strconv.parse_int(arg); ok {
-            limit = value
+            if chunk_mode && os.args[1 + i] == "--chunks" {
+                budget = value
+            } else {
+                limit = value
+            }
         }
     }
     bytes, err := os.read_entire_file(os.args[1], context.allocator)
@@ -42,6 +53,13 @@ main :: proc() {
 
     kept: int = splats.SplatsImport(all, scratch)
     fmt.printfln("%d after the import (faint, giant and far splats dropped, scene fitted)", kept)
+    if chunk_mode {
+        if flip {
+            splats.SplatsFlipY(all[:kept])
+        }
+        chunkStage(all[:kept], budget)
+        return
+    }
     splats.SplatsOrder(all[:kept])
     kept = min(kept, limit)
     fmt.printfln("%d kept, most important first (importance %.3f .. %.5f)", kept, splats.SplatImportance(all[0]), splats.SplatImportance(all[kept - 1]))
@@ -77,4 +95,35 @@ main :: proc() {
     splats.SplatsSort(projected[:visible], order, keys, &counts)
     done: time.Tick = time.tick_now()
     fmt.printfln("%d in view: project %.2f ms, sort %.2f ms", visible, time.duration_milliseconds(time.tick_diff(started, middle)), time.duration_milliseconds(time.tick_diff(middle, done)))
+}
+
+// The chunk path: cut the whole cloud, then one frame from a camera 12 units from the middle.
+chunkStage :: proc(all: []splats.Splat, budget: int) {
+    chunks: [splats.CHUNKS_MAX]splats.Chunk
+    started: time.Tick = time.tick_now()
+    count: int = splats.ChunksBuild(all, chunks[:])
+    fmt.printfln("%d splats in %d chunks, cut in %.0f ms", len(all), count, time.duration_milliseconds(time.tick_since(started)))
+    view: splats.View = splats.ViewMake({0, 2, 12}, {0, 0, 0}, {0, 1, 0}, 640, 360, 50)
+    candidates: [splats.CHUNKS_MAX]splats.Candidate
+    chosen: [splats.CHUNKS_MAX]splats.Selected
+    projected: []splats.Projected = make([]splats.Projected, budget)
+    order: []u32 = make([]u32, budget)
+    keys: []u16 = make([]u16, budget)
+    counts: [splats.SORT_BUCKETS]u32
+    defer delete(projected)
+    defer delete(order)
+    defer delete(keys)
+    started = time.tick_now()
+    selected, total := splats.ChunksSelect(chunks[:count], view, budget, candidates[:], chosen[:])
+    middle: time.Tick = time.tick_now()
+    visible: int = 0
+    for pick in chosen[:selected] {
+        chunk: splats.Chunk = chunks[pick.chunk]
+        visible += splats.SplatsProject(all[chunk.start:][:pick.count], view, projected[visible:], chunk.start, pick.grow)
+    }
+    projected_at: time.Tick = time.tick_now()
+    splats.SplatsSort(projected[:visible], order, keys, &counts)
+    done: time.Tick = time.tick_now()
+    fmt.printfln("%d chunks in view, %d splats chosen of budget %d, %d on screen", selected, total, budget, visible)
+    fmt.printfln("select %.2f ms, project %.2f ms, sort %.2f ms", time.duration_milliseconds(time.tick_diff(started, middle)), time.duration_milliseconds(time.tick_diff(middle, projected_at)), time.duration_milliseconds(time.tick_diff(projected_at, done)))
 }
