@@ -21,9 +21,18 @@ memoryRead :: proc(user: rawptr, offset: u64, out: []u8) -> bool {
 streamFixture :: proc(file: ^MemoryFile, cloud: []Splat, chunks: []Chunk, shares: [][COVERAGE_STEPS]f32) -> (count, offset: int) {
     count = ChunksBuild(cloud, chunks, 4000)
     offset = ChunkFileDataOffset(count)
-    file.bytes = make([]u8, offset + len(cloud) * size_of(Splat), context.temp_allocator)
-    ChunkFileEncodeHeader(chunks[:count], len(cloud), file.bytes)
+    // degree 1 harmonics: splat i has the numbers i, i + 1, ... (as half floats these stay exact below 2048, so the values are i % 1000 + k)
+    per: int = ShPerSplat(1)
+    sh_offset: int = ChunkFileShOffset(offset, len(cloud))
+    file.bytes = make([]u8, sh_offset + len(cloud) * per * size_of(f16), context.temp_allocator)
+    ChunkFileEncodeHeader(chunks[:count], len(cloud), 1, ShFrameMake(), file.bytes)
     mem.copy(&file.bytes[offset], raw_data(cloud), len(cloud) * size_of(Splat))
+    coefficients: []f16 = (cast([^]f16)&file.bytes[sh_offset])[:len(cloud) * per]
+    for i in 0 ..< len(cloud) {
+        for k in 0 ..< per {
+            coefficients[i * per + k] = f16(i % 1000 + k)
+        }
+    }
     return
 }
 
@@ -38,14 +47,20 @@ chunk_file_header_round_trips :: proc(t: ^testing.T) {
     rows: [][COVERAGE_STEPS]f32 = make([][COVERAGE_STEPS]f32, count)
     ChunksCoverage(cloud[:], chunks[:count], scratch, rows)
     header: []u8 = make([]u8, ChunkFileDataOffset(count))
-    testing.expect_value(t, ChunkFileEncodeHeader(chunks[:count], len(cloud), header), len(header))
     back: [CHUNKS_MAX]Chunk
     back_rows: [][COVERAGE_STEPS]f32 = make([][COVERAGE_STEPS]f32, CHUNKS_MAX)
-    n, splat_count, data_offset, ok := ChunkFileDecodeHeader(header, back[:], back_rows)
+    frame: ShFrame = ShFrameMake()
+    ShFrameFlipY(&frame)
+    testing.expect_value(t, ChunkFileEncodeHeader(chunks[:count], len(cloud), 3, frame, header), len(header))
+    info, ok := ChunkFileDecodeHeader(header, back[:], back_rows)
     testing.expect(t, ok)
+    n: int = info.chunk_count
     testing.expect_value(t, n, count)
-    testing.expect_value(t, splat_count, 9000)
-    testing.expect_value(t, data_offset, len(header))
+    testing.expect_value(t, info.splat_count, 9000)
+    testing.expect_value(t, info.data_offset, len(header))
+    testing.expect_value(t, info.sh_degree, 3)
+    testing.expect_value(t, info.sh_frame, frame)
+    testing.expect(t, info.sh_offset >= info.data_offset + 9000 * size_of(Splat) && info.sh_offset % 64 == 0)
     for i in 0 ..< count {
         testing.expect(t, back[i].start == chunks[i].start && back[i].count == chunks[i].count && back[i].centre == chunks[i].centre && back[i].radius == chunks[i].radius)
         testing.expect(t, len(back[i].coverage) == len(chunks[i].coverage) && len(back[i].coverage) > 1)
@@ -54,7 +69,7 @@ chunk_file_header_round_trips :: proc(t: ^testing.T) {
         }
     }
     header[0] = 'X'
-    _, _, _, ok = ChunkFileDecodeHeader(header, back[:], back_rows)
+    _, ok = ChunkFileDecodeHeader(header, back[:], back_rows)
     testing.expect(t, !ok, "another file is refused")
 }
 
@@ -76,12 +91,24 @@ stream_reads_prefixes_and_evicts_the_oldest :: proc(t: ^testing.T) {
     loaded, stamp: []u32 = make([]u32, count), make([]u32, count)
     stream: Stream
     StreamInit(&stream, chunks[:count], offset, pool, next, first, last, loaded, stamp)
+    sh_pool: []f16 = make([]f16, len(pool) * ShPerSplat(1))
+    dirty: []bool = make([]bool, 2)
+    StreamEnableSh(&stream, 1, ChunkFileShOffset(offset, len(cloud)), sh_pool, dirty)
 
     // a short prefix: only that much is read
     budget: int = 1 << 30
     got: int = StreamFetch(&stream, 0, 100, 1, memoryRead, &file, &budget)
     testing.expect_value(t, got, 100)
-    testing.expect_value(t, budget, (1 << 30) - 100 * size_of(Splat))
+    testing.expect_value(t, budget, (1 << 30) - 100 * (size_of(Splat) + ShPerSplat(1) * size_of(f16)))
+    // its harmonics came along, in the pool's layout, and the block is marked changed once
+    per: int = ShPerSplat(1)
+    for i in 0 ..< 100 {
+        for k in 0 ..< per {
+            testing.expect_value(t, sh_pool[i * per + k], f16((chunks[0].start + i) % 1000 + k))
+        }
+    }
+    testing.expect(t, StreamTakeDirty(&stream, 0))
+    testing.expect(t, !StreamTakeDirty(&stream, 0))
     // asking again for the same costs nothing, a longer one reads the rest of the range only
     reads: int = file.reads
     testing.expect_value(t, StreamFetch(&stream, 0, 100, 1, memoryRead, &file, &budget), 100)
@@ -101,7 +128,7 @@ stream_reads_prefixes_and_evicts_the_oldest :: proc(t: ^testing.T) {
     testing.expect_value(t, StreamResident(stream, 0), 700)
 
     // a budget stops the read in the middle of a request
-    small: int = 50 * size_of(Splat)
+    small: int = 50 * (size_of(Splat) + ShPerSplat(1) * size_of(f16))
     testing.expect(t, chunks[1].count > 1000 && chunks[0].count > 700)
     testing.expect_value(t, StreamFetch(&stream, 1, 1000, 1, memoryRead, &file, &small), 50)
     testing.expect_value(t, StreamResident(stream, 1), 50)

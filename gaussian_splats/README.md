@@ -9,7 +9,7 @@ odin test . -strict-style -vet                                       # tests
 odin run demo_raylib                                                 # demo: the dcsplat splat garden made in code, drawn by the CPU reference (L loads the plush capture when it is there)
 odin run demo_karl2d                                                 # the same demo on Karl2D
 odin test demo_common -strict-style -vet                             # demo script, headless
-odin run tool/chunkfile -- ../assets/gaussian_splats/bicycle-7k-mini.splat ../assets/gaussian_splats/bicycle-7k-mini.splatc --flip-y   # a chunked file for streaming (demo key U reads garden-7k.splatc)
+odin run tool/chunkfile -- ../assets/gaussian_splats/bicycle-7k-mini.splat ../assets/gaussian_splats/bicycle-7k-mini.splatc --flip-y   # a chunked file for streaming, harmonics of a .ply included (demo key U reads bonsai-7k.splatc or garden-7k.splatc)
 odin run tool/inspect -- ../assets/gaussian_splats/plush.splat       # import a capture and print what is left (add a number for the budget, --flip-y)
 ```
 

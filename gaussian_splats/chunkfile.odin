@@ -5,13 +5,17 @@ package splats
 // prefix is therefore one byte range, and a coarse level of a chunk is read without reading the rest of it. The library does no file work:
 // `ChunkFileEncodeHeader` makes the header bytes, `ChunkFileDecodeHeader` reads them, `stream.odin` asks the caller to read ranges.
 //
-// Limits: little endian machines only (the records are copied as they are in memory); no harmonics in the file (a streamed cloud has the
-// band 0 colour; `Splat.id` is the place in the file); the format has a version and is read only when it is the one written here.
+// With harmonics (`sh_degree` > 0) a second section follows the splats: the coefficients of splat i (`ShPerSplat(degree)` half floats, channel
+// after channel) in the same order, so a prefix of a chunk's harmonics is a byte range too. They are in the frame of the original file; the
+// header keeps the `ShFrame` that turns directions of the scene (flipped, levelled) back into it.
+//
+// Limits: little endian machines only (the records are copied as they are in memory); the format has a version and is read only when it is the
+// one written here.
 
 import "core:mem"
 
-CHUNK_FILE_VERSION :: 1
-CHUNK_FILE_HEADER_BYTES :: 16
+CHUNK_FILE_VERSION :: 2
+CHUNK_FILE_HEADER_BYTES :: 64
 
 @(private = "file")
 ChunkRecord :: struct {
@@ -30,15 +34,32 @@ ChunkFileDataOffset :: proc(chunk_count: int) -> int {
     return (CHUNK_FILE_HEADER_BYTES + chunk_count * size_of(ChunkRecord) + 63) / 64 * 64
 }
 
-// Writes the header for `chunks` (made by ChunksBuild, with their coverage if it was measured) of a cloud of `splat_count` splats into `out`
-// (ChunkFileDataOffset(len(chunks)) bytes) and returns how many bytes it is: the splats follow at that offset, in the order of the array.
-ChunkFileEncodeHeader :: proc(chunks: []Chunk, splat_count: int, out: []u8) -> int {
+// What the header says about the file besides the chunk table.
+ChunkFileInfo :: struct {
+    chunk_count: int,
+    splat_count: int,
+    data_offset: int, // of the first splat
+    sh_degree:   int, // 0 = no harmonics section
+    sh_offset:   int, // of the harmonics of splat 0
+    sh_frame:    ShFrame,
+}
+
+// The offset of the harmonics section: after the splats, on a cache line.
+ChunkFileShOffset :: proc(data_offset, splat_count: int) -> int {
+    return (data_offset + splat_count * size_of(Splat) + 63) / 64 * 64
+}
+
+// Writes the header for `chunks` (made by ChunksBuild, with their coverage if it was measured) into `out` (ChunkFileDataOffset(len(chunks)) bytes) and
+// returns how many bytes it is: the splats follow at that offset, in the order of the array, then (when `sh_degree` > 0) the harmonics.
+ChunkFileEncodeHeader :: proc(chunks: []Chunk, splat_count: int, sh_degree: int, sh_frame: ShFrame, out: []u8) -> int {
     size: int = ChunkFileDataOffset(len(chunks))
     assert(len(out) >= size)
     mem.zero(raw_data(out), size)
     out[0], out[1], out[2], out[3] = 'S', 'P', 'L', 'C'
-    fields: [3]u32 = {CHUNK_FILE_VERSION, u32(len(chunks)), u32(splat_count)}
-    mem.copy(&out[4], &fields, 12)
+    fields: [4]u32 = {CHUNK_FILE_VERSION, u32(len(chunks)), u32(splat_count), u32(sh_degree)}
+    mem.copy(&out[4], &fields, 16)
+    frame: ShFrame = sh_frame
+    mem.copy(&out[20], &frame, size_of(ShFrame))
     for c, i in chunks {
         record: ChunkRecord = {start = u32(c.start), count = u32(c.count), radius = c.radius, centre = c.centre}
         record.steps = u32(len(c.coverage))
@@ -50,27 +71,29 @@ ChunkFileEncodeHeader :: proc(chunks: []Chunk, splat_count: int, out: []u8) -> i
     return size
 }
 
-// Reads a header: fills `chunks` (CHUNKS_MAX entries) and the rows of `shares` they keep their coverage in, and gives the number of chunks,
-// of splats and the file offset of the first splat. Not ok for a file of another version or one cut short.
-ChunkFileDecodeHeader :: proc(bytes: []u8, chunks: []Chunk, shares: [][COVERAGE_STEPS]f32) -> (chunk_count, splat_count, data_offset: int, ok: bool) {
+// Reads a header: fills `chunks` (CHUNKS_MAX entries) and the rows of `shares` they keep their coverage in, and says what else the file has.
+// Not ok for a file of another version or one cut short.
+ChunkFileDecodeHeader :: proc(bytes: []u8, chunks: []Chunk, shares: [][COVERAGE_STEPS]f32) -> (info: ChunkFileInfo, ok: bool) {
     if len(bytes) < CHUNK_FILE_HEADER_BYTES || bytes[0] != 'S' || bytes[1] != 'P' || bytes[2] != 'L' || bytes[3] != 'C' {
         return
     }
-    fields: [3]u32
-    mem.copy(&fields, &bytes[4], 12)
-    if fields[0] != CHUNK_FILE_VERSION || int(fields[1]) > len(chunks) || int(fields[1]) > len(shares) {
+    fields: [4]u32
+    mem.copy(&fields, &bytes[4], 16)
+    if fields[0] != CHUNK_FILE_VERSION || int(fields[1]) > len(chunks) || int(fields[1]) > len(shares) || fields[3] > 3 {
         return
     }
-    chunk_count, splat_count = int(fields[1]), int(fields[2])
-    data_offset = ChunkFileDataOffset(chunk_count)
-    if len(bytes) < data_offset {
+    info.chunk_count, info.splat_count, info.sh_degree = int(fields[1]), int(fields[2]), int(fields[3])
+    mem.copy(&info.sh_frame, &bytes[20], size_of(ShFrame))
+    info.data_offset = ChunkFileDataOffset(info.chunk_count)
+    info.sh_offset = ChunkFileShOffset(info.data_offset, info.splat_count)
+    if len(bytes) < info.data_offset {
         return
     }
     total: int = 0
-    for i in 0 ..< chunk_count {
+    for i in 0 ..< info.chunk_count {
         record: ChunkRecord
         mem.copy(&record, &bytes[CHUNK_FILE_HEADER_BYTES + i * size_of(ChunkRecord)], size_of(ChunkRecord))
-        if int(record.start) + int(record.count) > splat_count || int(record.steps) > COVERAGE_STEPS {
+        if int(record.start) + int(record.count) > info.splat_count || int(record.steps) > COVERAGE_STEPS {
             return
         }
         shares[i] = record.shares
@@ -80,5 +103,5 @@ ChunkFileDecodeHeader :: proc(bytes: []u8, chunks: []Chunk, shares: [][COVERAGE_
         }
         total += int(record.count)
     }
-    return chunk_count, splat_count, data_offset, total == splat_count
+    return info, total == info.splat_count
 }

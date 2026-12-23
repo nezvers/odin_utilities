@@ -29,7 +29,7 @@ BACKGROUND :: [3]u8{30, 34, 40}
 CAPTURE_PATH :: "gaussian_splats/plush.splat"
 CLOUD_PATH :: "gaussian_splats/bicycle-7k-mini.splat"
 PLY_PATH :: "gaussian_splats/bonsai-7k.ply"
-STREAM_PATH :: "gaussian_splats/garden-7k.splatc"
+STREAM_PATHS :: [?]string{"gaussian_splats/bonsai-7k.splatc", "gaussian_splats/garden-7k.splatc"} // the first one that is there (bonsai has harmonics)
 STREAM_BLOCKS :: 100          // 410 000 splats (26 MB) resident at most
 STREAM_BYTES :: 8 * 1024 * 1024 // read per frame at most
 // the working folder is odin_utilities (odin run, the capture tool) or the library folder (VS Code)
@@ -86,6 +86,8 @@ stream_next: []i32
 stream_first, stream_last: []i32
 stream_loaded, stream_stamp: []u32
 stream_frame: u32
+stream_sh: []f16      // the harmonics of the pool (the same layout as the pool)
+stream_dirty: []bool
 stream_read_bytes: int
 stream_resident: int
 stream_file_splats: int
@@ -162,6 +164,9 @@ streamClose :: proc() {
     delete(stream_last)
     delete(stream_loaded)
     delete(stream_stamp)
+    delete(stream_sh)
+    delete(stream_dirty)
+    stream_sh, stream_dirty = nil, nil
     stream_pool, stream_next, stream_first, stream_last, stream_loaded, stream_stamp = nil, nil, nil, nil, nil, nil
     streaming = false
 }
@@ -174,9 +179,11 @@ streamRead :: proc(user: rawptr, offset: u64, out: []u8) -> bool {
 loadStream :: proc() -> bool {
     handle: rawptr
     ok: bool
-    for root in ASSET_ROOTS {
-        handle, ok = openRange(fmt.tprintf("%s%s", root, STREAM_PATH))
-        if ok { break }
+    names: for name in STREAM_PATHS {
+        for root in ASSET_ROOTS {
+            handle, ok = openRange(fmt.tprintf("%s%s", root, name))
+            if ok { break names }
+        }
     }
     if !ok { return false }
     // the table of up to CHUNKS_MAX chunks is read whole
@@ -193,7 +200,8 @@ loadStream :: proc() -> bool {
         delete(rows)
         return false
     }
-    count, file_splats, data_offset, header_ok := splats.ChunkFileDecodeHeader(header, chunks[:], rows)
+    info, header_ok := splats.ChunkFileDecodeHeader(header, chunks[:], rows)
+    count, file_splats, data_offset := info.chunk_count, info.splat_count, info.data_offset
     if !header_ok {
         closeRange(handle)
         delete(rows)
@@ -217,6 +225,14 @@ loadStream :: proc() -> bool {
     splats.StreamInit(&stream, chunks[:count], data_offset, stream_pool, stream_next, stream_first, stream_last, stream_loaded, stream_stamp)
     stream_frame = 0
     streaming = true
+    // harmonics: kept for the pool, in the file's frame; on the GPU as a texture of the pool, filled block by block
+    stream_dirty = make([]bool, STREAM_BLOCKS)
+    if info.sh_degree > 0 {
+        stream_sh = make([]f16, len(stream_pool) * splats.ShPerSplat(info.sh_degree))
+        splats.StreamEnableSh(&stream, info.sh_degree, info.sh_offset, stream_sh, stream_dirty)
+        sh_degree, sh_frame, sh_on = info.sh_degree, info.sh_frame, true
+        sh_gpu = gpu_ready && splats_drawer.sh_alloc != nil && splats_drawer.sh_alloc(len(stream_pool))
+    }
     chunk_mode = true
     scene_count = min(file_splats, SPLATS_MAX)
     budget = min(scene_count, 60000 if gpu_ready else 3000)
@@ -326,7 +342,8 @@ chunkText :: proc() -> string {
     if !chunk_mode { return "" }
     text: string = fmt.tprintf(", %d chunks of %d, select %.2f ms, growth by %s", chunks_drawn, chunk_count, select_us / 1000, "coverage" if coverage_on else "area")
     if streaming {
-        return fmt.tprintf("%s, streamed: %d of %d splats resident, %.1f MB read this frame", text, stream_resident, stream_file_splats, f32(stream_read_bytes) / 1048576)
+        harmonics: string = fmt.tprintf(", harmonics degree %d %s", sh_degree, ("on, GPU" if sh_gpu && gpu_mode else "on, CPU") if sh_on else "off") if sh_degree > 0 else ""
+        return fmt.tprintf("%s, streamed: %d of %d splats resident, %.1f MB read this frame%s", text, stream_resident, stream_file_splats, f32(stream_read_bytes) / 1048576, harmonics)
     }
     if sh_degree > 0 {
         return fmt.tprintf("%s, harmonics degree %d %s", text, sh_degree, ("on, GPU" if sh_gpu && gpu_mode else "on, CPU") if sh_on else "off")
@@ -365,6 +382,11 @@ draw :: proc(ctx: ^kit.Context) {
                 visible += splats.StreamProject(stream, int(pick.chunk), have, view, projected[visible:], splats.ChunkGrow(chunks[pick.chunk], have))
             }
             stream_read_bytes = STREAM_BYTES - left
+            for b in 0 ..< STREAM_BLOCKS {
+                if splats.StreamTakeDirty(&stream, b) && sh_gpu && splats_drawer.sh_update != nil {
+                    splats_drawer.sh_update(stream_sh, sh_degree, b * splats.STREAM_BLOCK, splats.STREAM_BLOCK)
+                }
+            }
             stream_resident = 0
             for i in 0 ..< chunk_count { stream_resident += int(stream_loaded[i]) }
         } else {
@@ -376,10 +398,11 @@ draw :: proc(ctx: ^kit.Context) {
     } else {
         visible = splats.SplatsProject(scene[:budget], view, projected[:])
     }
-    sh_view: splats.ShView = {frame = sh_frame, eye = eye}
+    sh_view: splats.ShView = {frame = sh_frame, eye = eye, by_source = streaming}
+    coefficients: []f16 = stream_sh if streaming else sh
     gpu_shades: bool = gpu_mode && gpu_ready && sh_gpu
     if chunk_mode && sh_on && !gpu_shades {
-        splats.ShShade(projected[:visible], cloud, sh, sh_degree, sh_frame, eye)
+        splats.ShShade(projected[:visible], all, coefficients, sh_degree, sh_frame, eye, streaming)
     }
     project_done: time.Tick = time.tick_now()
     splats.SplatsSort(projected[:visible], order[:], keys[:], &counts)
@@ -399,7 +422,7 @@ draw :: proc(ctx: ^kit.Context) {
             cpu_pixels[i * 4], cpu_pixels[i * 4 + 1], cpu_pixels[i * 4 + 2], cpu_pixels[i * 4 + 3] = BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255
         }
         if chunk_mode && sh_on && gpu_shades {
-            splats.ShShade(projected[:visible], cloud, sh, sh_degree, sh_frame, eye)
+            splats.ShShade(projected[:visible], all, coefficients, sh_degree, sh_frame, eye, streaming)
         }
         splats.SplatsDraw(projected[:visible], order[:visible], cpu_pixels[:], VIEW_W, VIEW_H)
         total: int = 0
