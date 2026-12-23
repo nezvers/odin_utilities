@@ -1,0 +1,17 @@
+package demo_common
+
+import splats ".."
+
+// What a framework gives the splat demo to draw with its glue (`glue_raylib`, `glue_karl2d` of this library): `init` once, then `pixels` every frame with the sorted splats; the
+// picture comes back as RGBA bytes and is shown through the demo kit like the CPU reference. Left nil where a framework has no glue (the web demo, the headless test).
+SplatsDrawer :: struct {
+    name:   string,
+    init:   proc() -> bool,
+    unload: proc(),
+    pixels: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8),
+}
+
+// most splats the demo holds (the scratch of a glue is this long)
+SPLATS_MAX :: 20000
+
+splats_drawer: SplatsDrawer

@@ -1,0 +1,43 @@
+package demo_raylib
+
+import rl "vendor:raylib"
+import splats ".."
+import demo_common "../demo_common"
+import sr "../glue_raylib"
+
+drawer: sr.Drawer
+target: rl.RenderTexture2D
+scratch: [demo_common.SPLATS_MAX]rl.Matrix
+
+splatsInstall :: proc() {
+    demo_common.splats_drawer = {name = "raylib instanced quads", init = splatsInit, unload = splatsUnload, pixels = splatsPixels}
+}
+
+splatsInit :: proc() -> bool {
+    return sr.DrawerInit(&drawer)
+}
+
+splatsUnload :: proc() {
+    sr.DrawerUnload(&drawer)
+    if target.id != 0 { rl.UnloadRenderTexture(target) }
+    target = {}
+}
+
+splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8) {
+    if target.id == 0 || int(target.texture.width) != width || int(target.texture.height) != height {
+        if target.id != 0 { rl.UnloadRenderTexture(target) }
+        target = rl.LoadRenderTexture(i32(width), i32(height))
+    }
+    rl.BeginTextureMode(target)
+    rl.ClearBackground({background.r, background.g, background.b, 255})
+    sr.DrawerDraw(drawer, all, projected, order, view, scratch[:])
+    rl.EndTextureMode()
+    image: rl.Image = rl.LoadImageFromTexture(target.texture)
+    defer rl.UnloadImage(image)
+    source: [^]u8 = cast([^]u8)image.data
+    row: int = width * 4
+    // a render texture is upside down
+    for y in 0 ..< height { copy(out[y * row:][:row], source[(height - 1 - y) * row:][:row]) }
+    // the blend leaves the alpha of the target as it came out: the picture is opaque
+    for i in 0 ..< width * height { out[i * 4 + 3] = 255 }
+}
