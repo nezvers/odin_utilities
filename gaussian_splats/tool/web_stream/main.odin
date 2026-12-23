@@ -138,6 +138,7 @@ main :: proc() {
     if error := browser_drive.DriverPress(driver, "u"); error != .NONE { fail(fmt.tprintf("the key U was not sent: %v", error)) }
     // the header and the splats are two pages of 1 MiB at least
     if browser_drive.DriverWaitUntil(driver, "(window.splatStreamPagesLoaded || 0) >= 2", 30000) != .NONE { fail("the page read less than two pages of the chunk file") }
+    if browser_drive.DriverWaitUntil(driver, "(window.splatStreamRangeAnswers || 0) >= 1", 5000) != .NONE { fail("the server never answered a range with 206: the page downloads the whole file for every page") }
     // the demo moves its camera by itself, so the picture never stands still: wait a moment for the drawing instead
     browser_drive.DriverWait(driver, 1500)
     colors, _ := browser_drive.DriverPictureColors(driver, 200)

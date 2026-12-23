@@ -32,6 +32,7 @@ function splatStreamRequest(file, page) {
 	const first = page * SPLAT_STREAM_PAGE;
 	fetch(file.url, { headers: { Range: `bytes=${first}-${first + SPLAT_STREAM_PAGE - 1}` }, cache: "no-store" }).then((response) => {
 		if (response.status === 206) {
+			window.splatStreamRangeAnswers = (window.splatStreamRangeAnswers || 0) + 1; // a check can tell a server that answers ranges from one that sends the whole file
 			return response.arrayBuffer().then((buffer) => new Uint8Array(buffer));
 		}
 		if (response.status === 200) {
