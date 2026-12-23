@@ -1,15 +1,16 @@
 #+build !js
 package main
 
-// Reads a `.splat`, trainer `.ply` or `.spz` file, runs the import (drop, fit, crop, order by importance, keep the first N, flip y, level) and prints what is
+// Reads a `.splat`, trainer `.ply`, `.spz` or glTF (`KHR_gaussian_splatting`) file, runs the import (drop, fit, crop, order by importance, keep the first N, flip y, level) and prints what is
 // left: counts, bounds, the plane that was found. The steps are the ones a renderer's loader will run; nothing is written.
 //
-//   odin run gaussian_splats/tool/inspect -- file.splat|file.ply|file.spz [max splats] [--flip-y] [--chunks [budget]]
+//   odin run gaussian_splats/tool/inspect -- file.splat|file.ply|file.spz|file.gltf|file.glb [max splats] [--flip-y] [--chunks [budget]]
 //
 // --chunks keeps every splat of the import (no cut to `max splats`), cuts the cloud into chunks and draws from one camera with a budget
 // (default 200 000): it prints what the cut and a frame of selection, projection and sort cost.
 
 import "core:compress/deflate"
+import "core:path/filepath"
 import "core:fmt"
 import "core:strings"
 import "core:os"
@@ -17,6 +18,8 @@ import "core:strconv"
 import "core:time"
 
 import splats "../.."
+import splats_gltf "../../glue_gltf"
+import gltf2 "../../../gltf_models/glTF2"
 
 main :: proc() {
     if len(os.args) < 2 {
@@ -59,12 +62,36 @@ main :: proc() {
         }
         source = plain[:]
     }
+    // a glTF file is parsed first: the count comes from the scene
+    is_gltf: bool = strings.has_suffix(os.args[1], ".gltf") || strings.has_suffix(os.args[1], ".glb")
+    gltf_data: ^gltf2.Data
+    if is_gltf {
+        directory: string = filepath.dir(os.args[1])
+        err_gltf: gltf2.Error
+        gltf_data, err_gltf = gltf2.parse(bytes_read, {is_glb = strings.has_suffix(os.args[1], ".glb"), gltf_dir = directory})
+        if err_gltf != nil {
+            fmt.println("cannot parse the glTF file", os.args[1])
+            os.exit(1)
+        }
+    }
     count: int = splats.PlyCount(source) if is_ply else (splats.SpzCount(source) if is_spz else splats.SplatCount(source))
+    if is_gltf {
+        gltf_ok: bool
+        count, gltf_ok = splats_gltf.GltfSplatsCount(gltf_data)
+        if !gltf_ok || count == 0 {
+            fmt.println("no KHR_gaussian_splatting splats (ellipse kernel) in the file")
+            os.exit(1)
+        }
+    }
     all: []splats.Splat = make([]splats.Splat, count)
     scratch: []f32 = make([]f32, count)
     defer delete(all)
     defer delete(scratch)
-    if is_spz {
+    if is_gltf {
+        n, _ := splats_gltf.GltfSplatsDecode(gltf_data, all)
+        splats.SplatsFlipZ(all[:n]) // glTF is right, up, back
+        fmt.printfln("%d splats in the file", n)
+    } else if is_spz {
         n, ok := splats.SpzDecode(source, all)
         if !ok {
             fmt.println("not an SPZ file of version 1 to 3")

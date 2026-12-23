@@ -41,7 +41,9 @@ Sink :: struct {
     sh_degree:  int, // what `sh` is written with
     written:    int,
     wanted:     int, // splats met, also when `out` is full
-    rotated:    bool,
+    rotated:    bool, // a node mixes rotations or shears: no single frame for the harmonics
+    have_rotation: bool,
+    rotation:   Mat3, // the rotation every splat primitive got from its nodes
     failed:     bool,
 }
 
@@ -97,15 +99,23 @@ nodeLocal :: proc(node: gltf2.Node) -> Mat4 {
     return linalg.matrix4_translate(translation) * linalg.matrix4_from_quaternion(rotation) * linalg.matrix4_scale(scale)
 }
 
-// True while the 3x3 part is a scale along the axes (no rotation), so harmonics stay valid.
+// The rotation of the 3x3 part when its columns are orthogonal (a scale along them is allowed), else not ok.
 @(private = "file")
-noRotation :: proc(m: Mat4) -> bool {
-    for i in 0 ..< 3 {
-        for j in 0 ..< 3 {
-            if i != j && abs(m[i, j]) > 1e-4 * max(abs(m[i, i]), 1e-12) { return false }
+rotationOf :: proc(m: Mat4) -> (r: Mat3, ok: bool) {
+    columns: [3][3]f32
+    for j in 0 ..< 3 {
+        columns[j] = {m[0, j], m[1, j], m[2, j]}
+        length: f32 = linalg.length(columns[j])
+        if length <= 1e-12 { return }
+        columns[j] /= length
+    }
+    if abs(linalg.dot(columns[0], columns[1])) > 1e-4 || abs(linalg.dot(columns[0], columns[2])) > 1e-4 || abs(linalg.dot(columns[1], columns[2])) > 1e-4 { return }
+    for j in 0 ..< 3 {
+        for i in 0 ..< 3 {
+            r[i, j] = columns[j][i]
         }
     }
-    return m[0, 0] > 0 && m[1, 1] > 0 && m[2, 2] > 0
+    return r, true
 }
 
 @(private = "file")
@@ -145,7 +155,17 @@ readPrimitive :: proc(sink: ^Sink, primitive: gltf2.Mesh_Primitive, world: Mat4)
     count: int = min(positions.count, rotations.count, scales.count, opacities.count, colors.count)
     first: int = sink.wanted
     sink.wanted += count
-    if !noRotation(world) { sink.rotated = true }
+    if rotation, is_rotation := rotationOf(world); !is_rotation {
+        sink.rotated = true
+    } else if !sink.have_rotation {
+        sink.rotation, sink.have_rotation = rotation, true
+    } else {
+        for i in 0 ..< 3 {
+            for j in 0 ..< 3 {
+                if abs(rotation[i, j] - sink.rotation[i, j]) > 1e-4 { sink.rotated = true }
+            }
+        }
+    }
     if sink.out == nil { return }
 
     // The bands this call writes: all of them or none, `sink.sh_degree` was fixed by the caller from every primitive.
@@ -247,7 +267,17 @@ GltfSplatsCount :: proc(data: ^gltf2.Data) -> (count: int, ok: bool) {
     return sink.wanted, !sink.failed
 }
 
-// The bands (0 to 3) that `GltfSplatsDecode` can write: the ones every splat primitive carries, 0 when a node turns the splats.
+// The rotation that the nodes gave the splats (all of them the same one: identity for an unrotated scene), for the harmonics: call
+// `splats.ShFrameRotate(&frame, rotation)` after the decode, as after `SplatsRotate`. Not ok when nodes turn splats differently or shear them.
+GltfSplatsRotation :: proc(data: ^gltf2.Data) -> (rotation: matrix[3, 3]f32, ok: bool) {
+    sink: Sink = {data = data}
+    roots(&sink)
+    if sink.failed || sink.rotated { return }
+    if !sink.have_rotation { return Mat3(1), true }
+    return sink.rotation, true
+}
+
+// The bands (0 to 3) that `GltfSplatsDecode` can write: the ones every splat primitive carries, 0 when nodes turn the splats differently.
 GltfSplatsShDegree :: proc(data: ^gltf2.Data) -> int {
     sink: Sink = {data = data}
     roots(&sink)

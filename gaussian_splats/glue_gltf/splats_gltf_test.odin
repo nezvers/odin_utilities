@@ -3,6 +3,7 @@ package splats_gltf
 
 import "core:fmt"
 import "core:mem"
+import "core:os"
 import "core:mem/virtual"
 import "core:strings"
 import "core:testing"
@@ -140,10 +141,46 @@ gltf_splats_refuse_what_they_cannot_read :: proc(t: ^testing.T) {
     count, ok := GltfSplatsCount(rotated)
     testing.expect(t, ok)
     testing.expect_value(t, count, 2)
-    testing.expect_value(t, GltfSplatsShDegree(rotated), 0)
+    // a turned node keeps its harmonics: the turn goes to the frame (90 degrees about z: x becomes y)
+    testing.expect_value(t, GltfSplatsShDegree(rotated), 1)
+    turn, turned := GltfSplatsRotation(rotated)
+    testing.expect(t, turned)
+    testing.expect(t, abs(turn[1, 0] - 1) < 1e-4 && abs(turn[0, 1] + 1) < 1e-4 && abs(turn[2, 2] - 1) < 1e-4, "the rotation matrix is the node's")
 
     other: ^gltf2.Data = parseGlb(makeGlb(`{"mesh":0}`, `{"kernel":"sphere","colorSpace":"srgb_rec709_display"}`, allocator), allocator)
     if !testing.expect(t, other != nil) { return }
     _, ok = GltfSplatsCount(other)
     testing.expect(t, !ok, "a kernel this reader does not know is refused")
+}
+
+@(test)
+real_gltf_splats_decode :: proc(t: ^testing.T) {
+    path :: #directory + "../../assets/gaussian_splats/khr_lego/lego.gltf"
+    if !os.exists(path) {
+        fmt.println("SKIPPED: assets/gaussian_splats/khr_lego/lego.gltf is not there (git ignored, see AGENTS.md)")
+        return
+    }
+    arena: virtual.Arena
+    if virtual.arena_init_growing(&arena) != nil { return }
+    defer virtual.arena_destroy(&arena)
+    allocator := virtual.arena_allocator(&arena)
+    data, err := gltf2.load_from_file(path)
+    defer if data != nil { gltf2.unload(data) }
+    if !testing.expect(t, err == nil, "the file parses") { return }
+    count, ok := GltfSplatsCount(data)
+    testing.expect(t, ok)
+    testing.expect_value(t, count, 242002)
+    testing.expect_value(t, GltfSplatsShDegree(data), 3)
+    // the node is turned 45 degrees about y
+    turn, turned := GltfSplatsRotation(data)
+    testing.expect(t, turned)
+    testing.expect(t, abs(turn[0, 0] - 0.70710678) < 1e-4 && abs(turn[0, 2] - 0.70710678) < 1e-4, "the node rotation")
+    out: []splats.Splat = make([]splats.Splat, count, allocator)
+    sh: []f16 = make([]f16, count * splats.ShPerSplat(3), allocator)
+    n, decoded := GltfSplatsDecode(data, out, sh, 3)
+    testing.expect(t, decoded)
+    testing.expect_value(t, n, count)
+    visible: int
+    for s in out { if s.color.a > 10 { visible += 1 } }
+    testing.expect(t, visible > count / 2, "most splats are not transparent")
 }
