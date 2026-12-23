@@ -15,6 +15,7 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] (medium) Harmonics in the chunked file and streamed with their chunks (pool sized texture, 4 rows a block).
 - [x] A browser demo of the stream: HTTP range requests as the `read` (2026-12-23, `splat_stream.js`).
 - [x] A kept browser check of the stream: `tool/web_stream` makes a small chunk file with harmonics, serves it with the page and presses U in headless Chrome (2026-12-23, in `BROWSER_CHECKS`).
+- [ ] (low) Prefetch also the next level of the chunks at the edge of the view, and read the pages the next frames will ask for (the missing share on a page is mostly refinement, not new chunks; see AGENTS.md "StreamPrefetch").
 - [x] Prefetch of chunks just outside the view: `StreamPrefetch` (2026-12-23, free blocks only, demo key U uses it with margin 1.4).
 - [x] (medium) Reader for the trainer `.ply` (`ply.odin`, tested on a file made in memory).
 - [ ] (low) glTF reader: files whose nodes turn splats differently lose their harmonics (one `ShFrame` per cloud); a second real exporter file would show more. (SPZ versions 1 to 3 are done; version 4, zstd, is not.)
