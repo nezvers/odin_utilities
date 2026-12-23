@@ -108,6 +108,9 @@ alpha_falls_off_as_a_gaussian :: proc(t: ^testing.T) {
     p: Projected
     testing.expect(t, SplatProject(s, view, &p))
     testing.expect(t, abs(ProjectedAlpha(p, p.centre.x, p.centre.y) - 0.8) < 1e-4)
-    edge: f32 = ProjectedAlpha(p, p.centre.x + p.major.x, p.centre.y + p.major.y)
-    testing.expect(t, abs(edge - 0.8 * math.exp(f32(-0.5) * EXTENT_SIGMAS * EXTENT_SIGMAS)) < 1e-4)
+    // Rescaled so the quad's edge is exactly 0 and half way is between: 0.8 * (exp(-0.5) ... at r = 0.5 of the half size
+    testing.expect(t, ProjectedAlpha(p, p.centre.x + p.major.x, p.centre.y + p.major.y) < 1e-6)
+    half: f32 = ProjectedAlpha(p, p.centre.x + p.major.x * 0.5, p.centre.y + p.major.y * 0.5)
+    want: f32 = 0.8 * (math.exp(f32(-0.5) * EXTENT_SIGMAS * EXTENT_SIGMAS * 0.25) - EDGE) / (1 - EDGE)
+    testing.expect(t, abs(half - want) < 1e-4)
 }

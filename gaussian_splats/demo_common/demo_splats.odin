@@ -52,7 +52,7 @@ frame_hash: u32
 init :: proc(ctx: ^kit.Context) {
     ctx.background = {20, 22, 28, 255}
     scene_count = sceneProcedural(scene[:])
-    budget = min(scene_count, 4000)
+    budget = min(scene_count, 11000)
     governor = splats.BudgetMake(TARGET_MS, 200, scene_count, budget)
     auto_budget = false
     distance = 9
@@ -106,9 +106,9 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, "splats: mouse = camera, W/S distance, R/F splats, B automatic budget, L the plush capture (when present)", {20, 10}, 20, kit.WHITE)
     azimuth: f32 = (ctx.input.mouse_position.x / ctx.screen.x - 0.5) * 2 * math.PI
     elevation: f32 = math.clamp((1 - ctx.input.mouse_position.y / ctx.screen.y) * 1.4 - 0.1, 0.05, 1.3)
-    target: [3]f32 = {0, 1.5, 0}
+    target: [3]f32 = {0, 1.3, 0}
     eye: [3]f32 = target + {math.cos(elevation) * math.cos(azimuth), math.sin(elevation), math.cos(elevation) * math.sin(azimuth)} * distance
-    view: splats.View = splats.ViewMake(eye, target, {0, 1, 0}, VIEW_W, VIEW_H, 50)
+    view: splats.View = splats.ViewMake(eye, target, {0, 1, 0}, VIEW_W, VIEW_H, 47)
 
     for i in 0 ..< VIEW_W * VIEW_H {
         pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255
@@ -144,20 +144,20 @@ rules: []kit.Step = {
 script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return scene_count > 5000 }, "the scene was made"),
-    kit.MoveTo({420, 300}),
+    kit.MoveTo({763, 514}),   // azimuth 0.6, elevation 0.3: the start camera of the dcsplat garden
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return visible > 1000 && blended > 20000 }, "the splats are in view and blended"),
     kit.Capture("splats_start"),
     kit.Tap(.F),
     kit.Tap(.F),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return budget < 4000 }, "fewer splats with F"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return budget < 9000 }, "fewer splats with F"),
     kit.Tap(.R),
     kit.Tap(.R),
     kit.Tap(.R),
     kit.Tap(.R),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return budget > 4000 }, "more splats with R"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return budget > 9000 }, "more splats with R"),
     kit.Tap(.B),
     kit.Wait(10),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return auto_budget && budget >= governor.minimum && budget <= governor.maximum }, "the automatic budget stays inside its limits"),
