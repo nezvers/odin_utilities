@@ -1,0 +1,34 @@
+# Gaussian splats
+
+## Build and run
+
+Run from this folder (`cd gaussian_splats`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet                                       # tests
+odin run tool/inspect -- ../assets/gaussian_splats/plush.splat       # import a capture and print what is left (add a number for the budget, --flip-y)
+```
+
+Gaussian splats on the CPU: reading the `.splat` stream (32 bytes a splat) and getting a capture ready to draw. No engine, no allocation: you give every buffer. Imports `core` only.
+
+```odin
+import splats "gaussian_splats"
+
+all := make([]splats.Splat, splats.SplatCount(bytes))
+scratch := make([]f32, len(all))
+splats.SplatDecode(bytes, all)
+kept := splats.SplatsImport(all, scratch)       // drop faint, giant and far splats, fit the scene to a size
+splats.SplatsOrder(all[:kept])                  // most important first: a prefix is the cheapest level of detail
+splats.SplatsFlipY(all[:kept])                  // most captures are y down
+rotation, found := splats.SplatsLevel(all[:kept], sample, distances, 7)
+if found { splats.SplatsRotate(all[:kept], rotation) }
+```
+
+A `Splat` is 64 bytes: position, colour and opacity, the covariance as a factor (`Sigma = M * Mt`, `axes[j]` is column j of M) and a lighting normal (the shortest axis scaled by how flat the splat is). The design comes from the analysis of a Dreamcast splat renderer: `rendering/docs/SPLATS_DCSPLAT.md`.
+
+Known limits:
+- Only the `.splat` stream is read (no `.ply`, SPZ or glTF `KHR_gaussian_splatting`).
+- Colour is the band 0 colour: no spherical harmonics.
+- No drawing yet: no projection, sort or glue (see `TODO.md`).
+- `SplatsLevel` finds a floor that holds at least 1 percent of the sample; a scene with a thin floor and a tall subject can fall under it (the identity rotation and `found = false` are returned).
+- The sample captures (`assets/gaussian_splats`) are git ignored; their licences are third party, mostly non commercial.
