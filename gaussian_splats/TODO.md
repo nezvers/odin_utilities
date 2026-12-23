@@ -9,7 +9,7 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] CPU reference draw (`draw.odin`) and a demo of a procedural scene (`demo_common`).
 - [x] (medium) GPU draws for `glue_raylib` and `glue_karl2d` (instanced quads from `Projected` or a vertex stage that repeats `SplatProject`), checked against the reference picture; a demo mode with the capture at full speed.
 - [x] Chunks, level of detail select and a budget over chunks (`chunks.odin`), tested; measured on the 4 million splat garden capture with `tool/inspect --chunks`.
-- [ ] (medium) Draw the chunk path in the demo (key for a capture from `assets/gaussian_splats`) so a big scene is seen, not only timed; needs a faster draw than the plain reference (tiles).
+- [x] (medium) Draw the chunk path in the demo (key for a capture from `assets/gaussian_splats`) so a big scene is seen, not only timed; needs a faster draw than the plain reference (tiles).
 - [ ] (low) Coverage measurement for `grow` (null3D `coverage.ts`) instead of the area estimate, and streaming of chunks.
 - [ ] (low) Readers for `.ply` (INRIA layout), SPZ and glTF `KHR_gaussian_splatting`.
 - [ ] (low) Spherical harmonics (view dependent colour): the stream formats read here carry band 0 only.

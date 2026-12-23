@@ -12,6 +12,6 @@ SplatsDrawer :: struct {
 }
 
 // most splats the demo holds (the scratch of a glue is this long)
-SPLATS_MAX :: 20000
+SPLATS_MAX :: 150000
 
 splats_drawer: SplatsDrawer
