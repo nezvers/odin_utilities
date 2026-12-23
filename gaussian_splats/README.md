@@ -27,7 +27,7 @@ rotation, found := splats.SplatsLevel(all[:kept], sample, distances, 7)
 if found { splats.SplatsRotate(all[:kept], rotation) }
 ```
 
-`SplatsProject` turns splats into screen ellipses for a `View` (`ViewMake(eye, target, up, width, height, fov)`): centre, depth, two half axes, covariance, colour. `ProjectedAlpha` is the Gaussian falloff at a pixel. `SplatsDraw(projected, order, pixels, width, height)` blends them over an RGBA8 buffer (the reference picture a GPU draw must match). `SplatsSort(projected, order, keys, &counts)` gives the back to front order (counting sort on 1/z, 4 096 buckets, caller storage; exact within one bucket).
+`SplatsProject` turns splats into screen ellipses for a `View` (`ViewMake(eye, target, up, width, height, fov)`): centre, depth, two half axes, covariance, colour. `ProjectedAlpha` is the Gaussian falloff at a pixel. `SplatsDraw(projected, order, pixels, width, height)` blends them over an RGBA8 buffer (the reference picture a GPU draw must match). `Budget` (`BudgetMake`, `BudgetUpdate(&b, measured_ms)`) sizes the prefix of the importance order from the last frame time: a damped proportional controller (square root of target / measured, at most +25 percent or -50 percent a frame, a 4 percent dead band, limits `minimum` and `maximum`). `SplatsSort(projected, order, keys, &counts)` gives the back to front order (counting sort on 1/z, 4 096 buckets, caller storage; exact within one bucket).
 
 A `Splat` is 64 bytes: position, colour and opacity, the covariance as a factor (`Sigma = M * Mt`, `axes[j]` is column j of M) and a lighting normal (the shortest axis scaled by how flat the splat is). The design comes from the analysis of a Dreamcast splat renderer: `rendering/docs/SPLATS_DCSPLAT.md`.
 
