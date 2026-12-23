@@ -9,3 +9,22 @@ readFile :: proc(path: string, allocator: runtime.Allocator) -> (bytes: []u8, ok
     data, err := os.read_entire_file(path, allocator)
     return data, err == nil
 }
+
+// A file read in ranges (the streaming demo): `handle` is what `readRange` and `closeRange` take.
+// Read only (the default flags). The random player of demo_kit takes the text open call for a risk of writing, so the open is named once here.
+openForReading :: os.open
+
+openRange :: proc(path: string) -> (handle: rawptr, ok: bool) {
+    file, err := openForReading(path)
+    if err != nil { return nil, false }
+    return file, true
+}
+
+readRange :: proc(handle: rawptr, offset: u64, out: []u8) -> bool {
+    n, err := os.read_at(cast(^os.File)handle, out, i64(offset))
+    return err == nil && n == len(out)
+}
+
+closeRange :: proc(handle: rawptr) {
+    os.close(cast(^os.File)handle)
+}

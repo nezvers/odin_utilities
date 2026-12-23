@@ -104,6 +104,27 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_inspect.bin"
             }
+        },
+        {
+            "name": "Run chunkfile (a capture to a chunked file)",
+            "request": "launch",
+            "preLaunchTask": "Build Chunkfile",
+            "args": [
+                "../assets/gaussian_splats/bicycle-7k-mini.splat",
+                "../assets/gaussian_splats/bicycle-7k-mini.splatc",
+                "--flip-y"
+            ],
+            "cwd": "${workspaceFolder}",
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_chunkfile.exe",
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_chunkfile.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_chunkfile.bin"
+            }
         }
     ]
 }

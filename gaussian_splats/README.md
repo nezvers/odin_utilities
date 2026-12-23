@@ -9,6 +9,7 @@ odin test . -strict-style -vet                                       # tests
 odin run demo_raylib                                                 # demo: the dcsplat splat garden made in code, drawn by the CPU reference (L loads the plush capture when it is there)
 odin run demo_karl2d                                                 # the same demo on Karl2D
 odin test demo_common -strict-style -vet                             # demo script, headless
+odin run tool/chunkfile -- ../assets/gaussian_splats/bicycle-7k-mini.splat ../assets/gaussian_splats/bicycle-7k-mini.splatc --flip-y   # a chunked file for streaming (demo key U reads garden-7k.splatc)
 odin run tool/inspect -- ../assets/gaussian_splats/plush.splat       # import a capture and print what is left (add a number for the budget, --flip-y)
 ```
 
@@ -35,7 +36,7 @@ Known limits:
 - The `.splat` stream and the trainer `.ply` (`PlyDecode`: binary little endian, band 0 colour) are read (tested on a real 1.16 million splat file when it is in `assets/gaussian_splats`); no SPZ or glTF `KHR_gaussian_splatting`.
 - Colour is the band 0 colour; spherical harmonics (bands 1 to 3, from a `.ply`) are evaluated on the CPU by `ShShade` (`sh.odin`, 15 half floats per channel in file order outside `Splat`, `Splat.id` points into them); the GPU draws shade themselves when `DrawerSetSh` gave them the coefficients as a texture and `DrawerDraw` an `ShView`, otherwise they take the colour `ShShade` wrote into `Projected`.
 - Demo key K draws a big capture through the chunk path on the GPU (needs `assets/gaussian_splats/bicycle-7k-mini.splat`, not in the repository).
-- Chunks: at most 4 096 (16 cells an axis), the whole cloud in memory (4 million splats are 260 MB), `grow` is the measured coverage after `ChunksCoverage` (one time, about 5 s for 4 million splats), else an area estimate.
+- Chunks: at most 4 096 (16 cells an axis), the whole cloud in memory unless it is streamed from a chunked file (`StreamFetch`: a pool of blocks, prefixes read within a byte budget, one synchronous reader), `grow` is the measured coverage after `ChunksCoverage` (one time, about 5 s for 4 million splats), else an area estimate.
 - The only draw is the CPU reference (`SplatsDraw`: plain, no tiles, about 50 ms for 9 000 splats at 480 x 270); the GPU draws are `glue_raylib` and `glue_karl2d` (`DrawerDraw`: one instanced quad draw, the vertex shader repeats `SplatProject`, the fragment shader the falloff; the CPU sorts back to front). Measured against the CPU reference in the demo (key G, then C): mean difference 0.06 of 255 on raylib, 0.23 on Karl2D (D3D11).
 - `SplatsLevel` finds a floor that holds at least 1 percent of the sample; a scene with a thin floor and a tall subject can fall under it (the identity rotation and `found = false` are returned).
 - The sample captures (`assets/gaussian_splats`) are git ignored; their licences are third party, mostly non commercial.

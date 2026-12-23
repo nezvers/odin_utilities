@@ -92,6 +92,24 @@
             "type": "shell",
             "command": "odin run tool/inspect -strict-style -vet -- ../assets/gaussian_splats/plush.splat",
             "group": "test"
+        },
+        {
+            "label": "Build Chunkfile",
+            "type": "shell",
+            "command": "odin build tool/chunkfile -strict-style -vet -out:${config:project_name}_chunkfile.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/chunkfile -strict-style -vet -out:${config:project_name}_chunkfile.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/chunkfile -strict-style -vet -out:${config:project_name}_chunkfile.bin -debug"
+            }
+        },
+        {
+            "label": "Run chunkfile (a capture to a chunked file)",
+            "type": "shell",
+            "command": "odin run tool/chunkfile -strict-style -vet -- ../assets/gaussian_splats/bicycle-7k-mini.splat ../assets/gaussian_splats/bicycle-7k-mini.splatc --flip-y",
+            "group": "test"
         }
     ]
 }
