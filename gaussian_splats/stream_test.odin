@@ -200,3 +200,60 @@ stream_keeps_its_blocks_straight_when_a_read_comes_later :: proc(t: ^testing.T) 
     testing.expect_value(t, StreamFetch(&stream, 0, got + 3 * STREAM_BLOCK, 2, memoryRead, &file, &budget), resident)
     testing.expect_value(t, StreamResident(stream, 0), resident)
 }
+
+@(test)
+prefetch_reads_chunks_beside_the_view_into_free_blocks_only :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    cloud: [dynamic]Splat = random_cloud(40000, 21)
+    chunks: [CHUNKS_MAX]Chunk
+    rows: [][COVERAGE_STEPS]f32 = make([][COVERAGE_STEPS]f32, CHUNKS_MAX)
+    file: MemoryFile
+    count, offset := streamFixture(&file, cloud[:], chunks[:], rows)
+    candidates: []Candidate = make([]Candidate, count)
+    // a narrow view of the middle: most chunks are outside it
+    view: View = ViewMake({0, 3, 60}, {0, 2, 0}, {0, 1, 0}, 640, 360, 20)
+    outside: int = 0
+    for c in chunks[:count] {
+        if !ChunkVisible(c, view) { outside += 1 }
+    }
+    testing.expect(t, outside > 0 && outside < count)
+    run :: proc(blocks: int, count: int, chunks: []Chunk, offset: int, file: ^MemoryFile, view: View, candidates: []Candidate, visible_first: bool) -> (stream: Stream, touched: int) {
+        pool: []Splat = make([]Splat, blocks * STREAM_BLOCK)
+        next: []i32 = make([]i32, blocks)
+        first, last: []i32 = make([]i32, count), make([]i32, count)
+        loaded, stamp: []u32 = make([]u32, count), make([]u32, count)
+        StreamInit(&stream, chunks[:count], offset, pool, next, first, last, loaded, stamp)
+        budget: int = 1 << 30
+        if visible_first {
+            for c, i in chunks[:count] {
+                if ChunkVisible(c, view) { StreamFetch(&stream, i, c.count, 1, memoryRead, file, &budget) }
+            }
+        }
+        touched = StreamPrefetch(&stream, view, 100, candidates, 1, memoryRead, file, &budget)
+        return
+    }
+    // a pool with room: chunks outside the view get their coarsest prefix, visible ones are left alone
+    stream, touched := run(3 * count, count, chunks[:], offset, &file, view, candidates, false)
+    testing.expect_value(t, touched, outside)
+    for c, i in chunks[:count] {
+        if ChunkVisible(c, view) {
+            testing.expect_value(t, StreamResident(stream, i), 0)
+        } else {
+            testing.expect(t, StreamResident(stream, i) > 0)
+            testing.expect(t, StreamResident(stream, i) <= (c.count + (1 << uint(LEVELS - 1)) - 1) >> uint(LEVELS - 1))
+        }
+    }
+    // a pool that the visible chunks fill: nothing is thrown out for a prefetch
+    visible_blocks: int = 0
+    for c in chunks[:count] {
+        if ChunkVisible(c, view) { visible_blocks += (c.count + STREAM_BLOCK - 1) / STREAM_BLOCK }
+    }
+    full, _ := run(visible_blocks, count, chunks[:], offset, &file, view, candidates, true)
+    for c, i in chunks[:count] {
+        if ChunkVisible(c, view) {
+            testing.expect_value(t, StreamResident(full, i), c.count)
+        } else {
+            testing.expect_value(t, StreamResident(full, i), 0)
+        }
+    }
+}

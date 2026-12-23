@@ -360,6 +360,7 @@ loadGltf :: proc() -> bool {
 
 // The steps every big capture shares: import, floor, chunks, coverage, GPU harmonics. Takes over `fresh` and `coefficients`.
 finishCloud :: proc(fresh: []splats.Splat, count_in: int, coefficients: []f16, degree: int, frame_in: splats.ShFrame, count: int, flip_y: bool) {
+    streamClose() // a stream keeps pointing at the chunk table that is about to be rebuilt
     n: int = count_in
     frame: splats.ShFrame = frame_in
     scratch: []f32 = make([]f32, n)
@@ -466,6 +467,8 @@ draw :: proc(ctx: ^kit.Context) {
                 if have == 0 { continue }
                 visible += splats.StreamProject(stream, int(pick.chunk), have, view, projected[visible:], splats.ChunkGrow(chunks[pick.chunk], have))
             }
+            // what is left of the byte budget reads ahead beside the view (a turn of the camera finds its chunks resident)
+            splats.StreamPrefetch(&stream, view, 1.4, candidates[:], stream_frame, streamRead, stream_file, &left)
             stream_read_bytes = STREAM_BYTES - left
             for b in 0 ..< STREAM_BLOCKS {
                 if splats.StreamTakeDirty(&stream, b) && sh_gpu && splats_drawer.sh_update != nil {
