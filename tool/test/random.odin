@@ -10,11 +10,15 @@ import "core:thread"
 // Building a demo takes seconds and playing it milliseconds, so it is played more than once; the seeds are fixed: a run fails or passes the same way every time
 SEEDS :: "8"
 FRAMES :: "3000"
+// The pre push hook (--direct) plays less (the full play is 110 to 190 s of every push); a run without --direct and CI play all 8 seeds of 3000 frames
+SHORT_SEEDS :: "2"
+SHORT_FRAMES :: "1000"
 BESIDE_JOBS :: "4"      // processes beside the packages: tests that wait for something should not be starved
 
 RandomRun :: struct {
     libraries: [dynamic]string,     // those with a demo_common that are tested: the tool itself leaves out the ones that are not safe to play
     verbose: bool,
+    short: bool,                    // --direct: fewer seeds and frames
     ok: bool,
     beside: bool,                   // it runs beside the packages
     output: strings.Builder,        // printed when it is done: it may run beside the packages
@@ -33,7 +37,7 @@ randomLibraries :: proc(run: ^RandomRun, packages: map[string]^Package, selected
 randomPlay :: proc(data: rawptr) {
     run: ^RandomRun = cast(^RandomRun)data
     command: [dynamic]string
-    append(&command, "odin", "run", "demo_kit/tool/random", "-strict-style", "-vet", "-out:random_play_test_run.exe", "--", "--seeds", SEEDS, "--frames", FRAMES)
+    append(&command, "odin", "run", "demo_kit/tool/random", "-strict-style", "-vet", "-out:random_play_test_run.exe", "--", "--seeds", SHORT_SEEDS if run.short else SEEDS, "--frames", SHORT_FRAMES if run.short else FRAMES)
     if run.beside { append(&command, "--jobs", BESIDE_JOBS) }
     append(&command, ..run.libraries[:])
     exit_code, output, err := runToFile({command = command[:]}, "random_play_test_run.log")

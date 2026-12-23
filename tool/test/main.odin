@@ -214,7 +214,7 @@ main :: proc() {
     browser_run: BrowserRun = {order = order[:], all = all}
     browser_thread: ^thread.Thread
     if browser && jobs > 1 { browser_thread = thread.create_and_start_with_data(&browser_run, runBrowserChecks) }
-    random_run: RandomRun = {verbose = verbose}
+    random_run: RandomRun = {verbose = verbose, short = direct}
     randomLibraries(&random_run, packages, selected, affected[:])
     random_thread: ^thread.Thread = randomStart(&random_run, jobs > 1)
     skips: int
