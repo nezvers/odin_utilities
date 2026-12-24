@@ -17,10 +17,7 @@ layout(location = 2) in vec4 r1;
 layout(location = 3) in vec4 r2;
 layout(location = 4) in vec4 r3;
 layout(location = 5) in vec4 r4;
-layout(location = 6) in vec4 frameInfo;  // bytes: frame count low, high, columns, flags
-layout(location = 7) in float frameRate;
-layout(location = 8) in vec4 colorStart; // bytes, normalized
-layout(location = 9) in vec4 colorEnd;
+layout(location = 6) in vec4 r5;
 uniform mat4 viewProj;
 uniform vec4 params;                     // system time, snap, atlas width, atlas height
 out vec2 fragUv;
@@ -29,10 +26,9 @@ out vec4 fragColour;
 
 VERTEX_MAIN :: `
 void main() {
-    vec4 frame = vec4(frameInfo.x + frameInfo.y * 256.0, frameInfo.z, frameRate, frameInfo.w);
     vec2 world;
     vec2 atlasPx;
-    if (!particle_vertex_2d(r0, r1, r2, r3, r4, frame, colorStart, colorEnd, params.x, corner, params.y, world, atlasPx, fragColour)) {
+    if (!particle_vertex_2d(r0, r1, r2, r3, r4, r5, params.x, corner, params.y, world, atlasPx, fragColour)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         fragUv = vec2(0.0);
         return;
@@ -88,19 +84,10 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     rlgl.EnableVertexAttribute(0)
     zeros: []gp.GpuParticle = make([]gp.GpuParticle, capacity, context.temp_allocator)
     d.instances = rlgl.LoadVertexBuffer(raw_data(zeros), i32(capacity * gp.PARTICLE_BYTES), true)
-    Attribute :: struct {
-        size:       i32,
-        type:       i32,
-        normalized: bool,
-        offset:     i32,
-    }
-    attributes: [9]Attribute = {
-        {4, rlgl.FLOAT, false, 0}, {4, rlgl.FLOAT, false, 16}, {4, rlgl.FLOAT, false, 32}, {4, rlgl.FLOAT, false, 48}, {4, rlgl.FLOAT, false, 64},
-        {4, rlgl.UNSIGNED_BYTE, false, 80}, {1, rlgl.FLOAT, false, 84}, {4, rlgl.UNSIGNED_BYTE, true, 88}, {4, rlgl.UNSIGNED_BYTE, true, 92},
-    }
-    for a, k in attributes {
+    // six rows of floats, one attribute each
+    for k in 0 ..< gp.PARTICLE_BYTES / 16 {
         index: u32 = u32(1 + k)
-        rlgl.SetVertexAttribute(index, a.size, a.type, a.normalized, gp.PARTICLE_BYTES, a.offset)
+        rlgl.SetVertexAttribute(index, 4, rlgl.FLOAT, false, gp.PARTICLE_BYTES, i32(k * 16))
         rlgl.EnableVertexAttribute(index)
         rlgl.SetVertexAttributeDivisor(index, 1)
     }

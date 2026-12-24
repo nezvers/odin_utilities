@@ -10,8 +10,13 @@ package gpu_particles_2d
 
 import "core:math"
 
-// Bytes of one particle on the GPU: six 16 byte rows (the colours are bytes)
+// Bytes of one particle on the GPU: six 16 byte rows of floats
 PARTICLE_BYTES :: 96
+
+// The frame rect, the strip and the tints are whole numbers packed into floats, each below 2^24 so a float holds it exactly: the record
+// reaches the shader through float textures as well (the Karl2D layer), where bit patterns of bytes (NaN, denormals) need not survive.
+// A frame rect is therefore whole pixels below ATLAS_LIMIT.
+ATLAS_LIMIT :: 4096
 
 // Every 4096 s of system time the times are moved back (`ParticleSystemUpdate`): a 32 bit float keeps half a millisecond there.
 REBASE_TIME :: 4096
@@ -32,13 +37,14 @@ GpuParticle :: struct {
     scale_end:     f32,    //        the scale at death is scale * scale_end, linear in between
     scale:         [2]f32, // row 3: frame size times this on the screen; negative flips that axis (as the CPU library)
     origin:        [2]f32, //        the pivot inside the frame, pixels of the frame from its top left (rotation and position are about it)
-    frame_rect:    [4]f32, // row 4: frame 0 in the atlas, pixels: x, y, width, height; frame n is n frames to the right, wrapping rows
-    frame_count:   u16,    // row 5: frames of the strip (1: a still picture)
-    frame_columns: u8,     //        frames per row of the strip
-    flags:         u8,     //        FLAG_FADE
-    frame_rate:    f32,    //        frames per second, looping; 0: the frames are spread over the lifetime (the CPU library's way)
-    color_start:   [4]u8,  //        tint at birth
-    color_end:     [4]u8,  //        tint at death, linear in between
+    frame_rate:    f32,    // row 4: frames per second, looping; 0: the frames are spread over the lifetime (the CPU library's way)
+    frame_at:      f32,    //        frame 0's top left in the atlas: x + y * ATLAS_LIMIT (pixels); frame n is n frames on, wrapping rows
+    frame_size:    f32,    //        width + height * ATLAS_LIMIT
+    frame_layout:  f32,    //        frame count + frames per row * 65536
+    color_start:   f32,    // row 5: tint at birth, r + g * 256 + b * 65536
+    color_end:     f32,    //        tint at death, linear in between
+    alphas:        f32,    //        alpha at birth + alpha at death * 256 + flags * 65536
+    reserved:      f32,
 }
 #assert(size_of(GpuParticle) == PARTICLE_BYTES)
 
@@ -117,6 +123,46 @@ ParticleSystem :: struct {
     dirty_first, dirty_count: int,
     rebased:    bool,
     rebases:    int,
+}
+
+// Writes the frame strip of a particle (rect in whole pixels below ATLAS_LIMIT, count 1..65535, columns 1..255).
+ParticleSetFrames :: proc(p: ^GpuParticle, rect: [4]f32, count, columns: int, rate: f32) {
+    assert(rect.x >= 0 && rect.y >= 0 && rect.z >= 1 && rect.w >= 1, "a frame rect lies in the atlas")
+    assert(rect.x + rect.z <= ATLAS_LIMIT && rect.y + rect.w <= ATLAS_LIMIT, "the atlas is at most ATLAS_LIMIT pixels")
+    assert(count >= 1 && count <= 65535 && columns >= 1 && columns <= 255)
+    r: [4]f32 = {math.round(rect.x), math.round(rect.y), math.round(rect.z), math.round(rect.w)}
+    p.frame_at = r.x + r.y * ATLAS_LIMIT
+    p.frame_size = r.z + r.w * ATLAS_LIMIT
+    p.frame_layout = f32(count + columns * 65536)
+    p.frame_rate = rate
+}
+
+// The frame strip of a particle as ParticleSetFrames was given it.
+ParticleFrames :: proc(p: GpuParticle) -> (rect: [4]f32, count, columns: int) {
+    y: f32 = math.floor(p.frame_at / ATLAS_LIMIT)
+    h: f32 = math.floor(p.frame_size / ATLAS_LIMIT)
+    rect = {p.frame_at - y * ATLAS_LIMIT, y, p.frame_size - h * ATLAS_LIMIT, h}
+    layout: int = int(p.frame_layout)
+    return rect, layout % 65536, layout / 65536
+}
+
+// Writes the tints and the flags (FLAG_FADE) of a particle.
+ParticleSetColors :: proc(p: ^GpuParticle, start, end: [4]u8, flags: u8) {
+    p.color_start = f32(int(start.r) + int(start.g) * 256 + int(start.b) * 65536)
+    p.color_end = f32(int(end.r) + int(end.g) * 256 + int(end.b) * 65536)
+    p.alphas = f32(int(start.a) + int(end.a) * 256 + int(flags) * 65536)
+}
+
+// The tints and flags of a particle as ParticleSetColors was given them.
+ParticleColors :: proc(p: GpuParticle) -> (start, end: [4]u8, flags: u8) {
+    unpack :: proc(v: f32) -> [3]u8 {
+        n: int = int(v)
+        return {u8(n % 256), u8(n / 256 % 256), u8(n / 65536)}
+    }
+    alphas: int = int(p.alphas)
+    s: [3]u8 = unpack(p.color_start)
+    e: [3]u8 = unpack(p.color_end)
+    return {s.r, s.g, s.b, u8(alphas % 256)}, {e.r, e.g, e.b, u8(alphas / 256 % 256)}, u8(alphas / 65536)
 }
 
 // The particle at one moment, the arithmetic of the vertex shader.
@@ -311,25 +357,27 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32) -> (state: ParticleState) {
         state.velocity = p.velocity + a * age
         state.position = p.position + p.velocity * age + a * (0.5 * age * age)
     }
-    start: [4]f32 = {f32(p.color_start.r), f32(p.color_start.g), f32(p.color_start.b), f32(p.color_start.a)} / 255
-    end: [4]f32 = {f32(p.color_end.r), f32(p.color_end.g), f32(p.color_end.b), f32(p.color_end.a)} / 255
+    start8, end8, flags := ParticleColors(p)
+    start: [4]f32 = {f32(start8.r), f32(start8.g), f32(start8.b), f32(start8.a)} / 255
+    end: [4]f32 = {f32(end8.r), f32(end8.g), f32(end8.b), f32(end8.a)} / 255
     state.color = start + (end - start) * state.t
-    if p.flags & FLAG_FADE != 0 {
+    if flags & FLAG_FADE != 0 {
         state.color.a *= clamp(4 * state.t * (1 - state.t), 0, 1)
     }
     state.scale = p.scale * (1 + (p.scale_end - 1) * state.t)
     state.rotation = p.rotation + p.spin * age
-    frames: f32 = max(f32(p.frame_count), 1)
+    rect, count, columns_n := ParticleFrames(p)
+    frames: f32 = max(f32(count), 1)
     frame: f32
     if p.frame_rate > 0 {
         frame = math.mod(math.floor(age * p.frame_rate), frames)
     } else {
         frame = min(math.floor(state.t * frames), frames - 1)
     }
-    columns: f32 = max(f32(p.frame_columns), 1)
+    columns: f32 = max(f32(columns_n), 1)
     row: f32 = math.floor(frame / columns)
     state.frame = int(frame)
-    state.rect = {p.frame_rect.x + (frame - row * columns) * p.frame_rect.z, p.frame_rect.y + row * p.frame_rect.w, p.frame_rect.z, p.frame_rect.w}
+    state.rect = {rect.x + (frame - row * columns) * rect.z, rect.y + row * rect.w, rect.z, rect.w}
     return
 }
 
@@ -442,8 +490,8 @@ particleMake :: proc(s: ^ParticleSystem, params: SpawnParams, born: f32) -> GpuP
     p.acceleration = params.acceleration
     p.drag = params.drag
     share: f32 = random01(s)
-    p.color_start = mixColor(params.color_start[0], params.color_start[1], share)
-    p.color_end = mixColor(params.color_end[0], params.color_end[1], share)
+    color_start: [4]u8 = mixColor(params.color_start[0], params.color_start[1], share)
+    color_end: [4]u8 = mixColor(params.color_end[0], params.color_end[1], share)
     scale: f32 = pick(s, params.scale)
     p.scale = {scale, scale}
     p.scale_end = params.scale_end if params.scale_end != 0 else 1
@@ -464,16 +512,15 @@ particleMake :: proc(s: ^ParticleSystem, params: SpawnParams, born: f32) -> GpuP
     sprite: Sprite = params.sprite
     frames: int = clamp(sprite.frame_count, 1, 65535)
     columns: int = clamp(sprite.columns if sprite.columns > 0 else frames, 1, 255)
-    p.frame_rect = sprite.rect
-    p.frame_count = u16(frames)
-    p.frame_columns = u8(columns)
-    p.frame_rate = sprite.frame_rate
     if sprite.random_frame && frames > 1 {
         frame: int = min(int(random01(s) * f32(frames)), frames - 1)
-        p.frame_rect.x += f32(frame % columns) * p.frame_rect.z
-        p.frame_rect.y += f32(frame / columns) * p.frame_rect.w
-        p.frame_count, p.frame_columns, p.frame_rate = 1, 1, 0
+        rect: [4]f32 = sprite.rect
+        rect.x += f32(frame % columns) * rect.z
+        rect.y += f32(frame / columns) * rect.w
+        ParticleSetFrames(&p, rect, 1, 1, 0)
+    } else {
+        ParticleSetFrames(&p, sprite.rect, frames, columns, sprite.frame_rate)
     }
-    p.flags = FLAG_FADE if params.fade else 0
+    ParticleSetColors(&p, color_start, color_end, FLAG_FADE if params.fade else 0)
     return p
 }

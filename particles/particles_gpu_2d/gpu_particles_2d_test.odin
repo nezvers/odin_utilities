@@ -25,13 +25,29 @@ LayoutTest :: proc(t: ^testing.T) {
     testing.expect_value(t, offset_of(GpuParticle, scale_end), 44)
     testing.expect_value(t, offset_of(GpuParticle, scale), 48)
     testing.expect_value(t, offset_of(GpuParticle, origin), 56)
-    testing.expect_value(t, offset_of(GpuParticle, frame_rect), 64)
-    testing.expect_value(t, offset_of(GpuParticle, frame_count), 80)
-    testing.expect_value(t, offset_of(GpuParticle, frame_columns), 82)
-    testing.expect_value(t, offset_of(GpuParticle, flags), 83)
-    testing.expect_value(t, offset_of(GpuParticle, frame_rate), 84)
-    testing.expect_value(t, offset_of(GpuParticle, color_start), 88)
-    testing.expect_value(t, offset_of(GpuParticle, color_end), 92)
+    testing.expect_value(t, offset_of(GpuParticle, frame_rate), 64)
+    testing.expect_value(t, offset_of(GpuParticle, frame_layout), 76)
+    testing.expect_value(t, offset_of(GpuParticle, color_start), 80)
+    testing.expect_value(t, offset_of(GpuParticle, alphas), 88)
+}
+
+// The packed whole numbers come back as they went in at their largest, and stay below 2^24 (exact in a float, the shaders' input).
+@(test)
+PackTest :: proc(t: ^testing.T) {
+    p: GpuParticle
+    ParticleSetFrames(&p, {4095 - 7, 4088, 7, 8}, 65535, 255, 12)
+    rect, count, columns := ParticleFrames(p)
+    testing.expect_value(t, rect, [4]f32{4088, 4088, 7, 8})
+    testing.expect_value(t, count, 65535)
+    testing.expect_value(t, columns, 255)
+    ParticleSetColors(&p, {255, 254, 253, 252}, {1, 0, 255, 255}, FLAG_FADE)
+    start, end, flags := ParticleColors(p)
+    testing.expect_value(t, start, [4]u8{255, 254, 253, 252})
+    testing.expect_value(t, end, [4]u8{1, 0, 255, 255})
+    testing.expect_value(t, flags, FLAG_FADE)
+    for v in ([]f32{p.frame_at, p.frame_size, p.frame_layout, p.color_start, p.color_end, p.alphas}) {
+        testing.expect(t, v < 1 << 24 && v == f32(int(v)), "a whole number a float holds exactly")
+    }
 }
 
 // The closed form motion against small steps of the equation it solves (dv/dt = a - drag * v), in f64.
@@ -59,11 +75,12 @@ MotionTest :: proc(t: ^testing.T) {
 // Tint and scale over the life; the fade of the CPU dust demo (0 at both ends, full in the middle).
 @(test)
 LookOverLifeTest :: proc(t: ^testing.T) {
-    p: GpuParticle = {lifetime = 2, color_start = {255, 255, 255, 255}, color_end = {0, 0, 255, 255}, scale = {2, -2}, scale_end = 3}
+    p: GpuParticle = {lifetime = 2, scale = {2, -2}, scale_end = 3}
+    ParticleSetColors(&p, {255, 255, 255, 255}, {0, 0, 255, 255}, 0)
     mid: ParticleState = ParticleEvaluate(p, 1)
     testing.expect_value(t, mid.color, [4]f32{0.5, 0.5, 1, 1})
     testing.expect_value(t, mid.scale, [2]f32{4, -4})
-    p.flags = FLAG_FADE
+    ParticleSetColors(&p, {255, 255, 255, 255}, {0, 0, 255, 255}, FLAG_FADE)
     testing.expect_value(t, ParticleEvaluate(p, 1).color.a, 1)
     testing.expect(t, ParticleEvaluate(p, 0.01).color.a < 0.05, "faded in")
     testing.expect(t, !ParticleEvaluate(p, 2).alive, "the end of the life is dead")
@@ -72,20 +89,23 @@ LookOverLifeTest :: proc(t: ^testing.T) {
 // The frame strip over the life, as UpdateFrames of the CPU library (frame = frame count * life share), and looping at a rate.
 @(test)
 FramesTest :: proc(t: ^testing.T) {
-    p: GpuParticle = {lifetime = 1, frame_rect = {0, 0, 2, 2}, frame_count = 4, frame_columns = 4, scale = 1, scale_end = 1}
+    p: GpuParticle = {lifetime = 1, scale = 1, scale_end = 1}
+    ParticleSetFrames(&p, {0, 0, 2, 2}, 4, 4, 0)
     testing.expect_value(t, ParticleEvaluate(p, 0.1).frame, 0)
     testing.expect_value(t, ParticleEvaluate(p, 0.3).frame, 1)
     testing.expect_value(t, ParticleEvaluate(p, 0.9).rect, [4]f32{6, 0, 2, 2})
-    p.frame_columns = 2
+    ParticleSetFrames(&p, {0, 0, 2, 2}, 4, 2, 0)
     testing.expect_value(t, ParticleEvaluate(p, 0.9).rect, [4]f32{2, 2, 2, 2})
-    p.frame_rate, p.lifetime = 10, 5
+    ParticleSetFrames(&p, {0, 0, 2, 2}, 4, 2, 10)
+    p.lifetime = 5
     testing.expect_value(t, ParticleEvaluate(p, 0.65).frame, 2)
 }
 
 // The quad as raylib's DrawTexturePro draws it for the CPU library: frame size times scale, about the origin, flips by a negative scale.
 @(test)
 CornerTest :: proc(t: ^testing.T) {
-    p: GpuParticle = {position = {100, 50}, lifetime = 1, frame_rect = {8, 0, 2, 2}, frame_count = 1, frame_columns = 1, scale = {4, 4}, scale_end = 1, origin = {1, 1}}
+    p: GpuParticle = {position = {100, 50}, lifetime = 1, scale = {4, 4}, scale_end = 1, origin = {1, 1}}
+    ParticleSetFrames(&p, {8, 0, 2, 2}, 1, 1, 0)
     state: ParticleState = ParticleEvaluate(p, 0)
     world, atlas := ParticleCorner(p, state, {0, 0})
     testing.expect_value(t, world, [2]f32{96, 46})
@@ -229,7 +249,8 @@ VarietyTest :: proc(t: ^testing.T) {
         testing.expect(t, -p.velocity.y / speed >= math.cos(f32(0.3)) - 1e-4, "inside the cone around up")
         quarter: f32 = p.rotation / (math.PI / 2)
         testing.expect(t, abs(quarter - math.round(quarter)) < 1e-5 && quarter < 3.5, "one of four steps")
-        testing.expect_value(t, p.frame_count, 1)
+        _, count, _ := ParticleFrames(p)
+        testing.expect_value(t, count, 1)
         if p.scale.x < 0 { flipped += 1 }
     }
     testing.expect(t, flipped > 60 && flipped < 140, "about half mirrored")
