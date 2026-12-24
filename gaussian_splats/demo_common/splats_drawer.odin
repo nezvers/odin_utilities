@@ -16,6 +16,6 @@ SplatsDrawer :: struct {
     sh_update: proc(sh: []f16, degree: int, first, count: int),}
 
 // most splats the demo holds (the scratch of a glue is this long)
-SPLATS_MAX :: 150000
+SPLATS_MAX :: 500000
 
 splats_drawer: SplatsDrawer
