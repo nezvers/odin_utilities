@@ -695,7 +695,12 @@ ControlRun :: proc(d: ^Daemon, slot: int, text: string, flags: int) -> bool {
         command: []string = words[range.first:range.first + range.count]
         c.more = i < count - 1
         c.message, c.copied, c.waiting, c.printed, c.shell_output = "", "", 0, false, false
-        ok: bool = CommandRunText(c, "") && CommandRun(c, command)
+        ok: bool
+        if c.read_only && !CommandReadOnly(command[0]) {
+            c.message = "client is read-only"            // a control client is checked command by command, as tmux's queue does
+        } else {
+            ok = CommandRunText(c, "") && CommandRun(c, command)
+        }
         message: string = c.message
         if !ok && !CommandKnown(command[0]) {
             message = fmt.tprintf("parse error: %s", message)

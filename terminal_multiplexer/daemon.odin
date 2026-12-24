@@ -408,6 +408,11 @@ DaemonLocks :: proc(d: ^Daemon) {
 // Every window gets the size that the terminals of the attached clients ask for. True when one changed.
 @(private)
 DaemonFit :: proc(d: ^Daemon) -> bool {
+    // read-only clients have no say while a writable one is attached (tmux's `CLIENT_IGNORESIZE`)
+    writable: bool
+    for client in d.clients {
+        writable = writable || (client != nil && client.attached && !client.leaving && !client.control && !client.ctx.read_only)
+    }
     for client, slot in d.clients {
         if client == nil || !client.attached || client.leaving {
             d.server.client_views[slot] = {}
@@ -417,6 +422,8 @@ DaemonFit :: proc(d: ^Daemon) -> bool {
             // it has no status line: its windows are as large as it says (`client_views` is of a terminal)
             status: int = StatusRows(client.ctx.home) if client.ctx.home != nil else 0
             d.server.client_views[slot] = {client.serial, client.ctx.columns, client.ctx.rows + status} if client.sized else {}
+        } else if writable && client.ctx.read_only {
+            d.server.client_views[slot] = {}
         } else {
             d.server.client_views[slot] = {client.serial, client.ctx.columns, client.ctx.rows}
         }

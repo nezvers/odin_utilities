@@ -58,20 +58,23 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key) -> bool {
         return c.quit
     }
     ClientSeen(c)                                        // for the formats of what the key runs
-    if c.popup.pane != nil {
-        PopupKey(c, key)
-        return c.quit
-    }
-    // an answered `command-prompt -N` leaves the key to be handled
-    if c.prompt.kind != .NONE && !PromptKey(c, key) {
-        return c.quit
-    }
-    if c.menu.open {
-        MenuKey(c, key)
-        return c.quit
-    }
-    if PaneNumbersKey(c, key) {
-        return c.quit
+    // what is drawn over the panes takes no key of a read-only client (tmux leaves its overlays and prompt out): only bindings are looked at
+    if !c.read_only {
+        if c.popup.pane != nil {
+            PopupKey(c, key)
+            return c.quit
+        }
+        // an answered `command-prompt -N` leaves the key to be handled
+        if c.prompt.kind != .NONE && !PromptKey(c, key) {
+            return c.quit
+        }
+        if c.menu.open {
+            MenuKey(c, key)
+            return c.quit
+        }
+        if PaneNumbersKey(c, key) {
+            return c.quit
+        }
     }
     ClientTick(c)
     pane: ^Pane = WindowActive(c.home.current)
@@ -95,11 +98,11 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key) -> bool {
             return false
         }
         // an open tree takes the keys that are not for another table, and any key ends a clock
-        if c.key_table_length == 0 && c.tree.open {
+        if c.key_table_length == 0 && c.tree.open && !c.read_only {
             TreeKey(c, key)
             return c.quit
         }
-        if c.key_table_length == 0 && pane.clock {
+        if c.key_table_length == 0 && pane.clock && !c.read_only {
             pane.clock = false
             return c.quit
         }
@@ -141,7 +144,7 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key) -> bool {
     if first != table && !was_repeating {
         return c.quit
     }
-    if pane.copy == nil {
+    if pane.copy == nil && !c.read_only {
         WindowKey(c.home.current, pane, key)
     }
     return c.quit
@@ -172,7 +175,10 @@ BoundRun :: proc(c: ^CommandContext, binding: ^Binding) {
     }
     ClientSeen(c)
     // a copy: the command may bind its own key anew
-    CommandRunText(c, strings.clone(BindingText(binding), context.temp_allocator))
+    text: string = strings.clone(BindingText(binding), context.temp_allocator)
+    if ReadOnlyAllows(c, text) {
+        CommandRunText(c, text)
+    }
 }
 
 // A notice of one line is for the status line (it is returned). What a command printed (`printed`), and anything longer, is shown over the active pane
@@ -190,7 +196,7 @@ ClientShow :: proc(c: ^CommandContext, message: string) -> string {
 
 // Text pasted at the client: into the open prompt, else to the active pane.
 ClientPaste :: proc(c: ^CommandContext, text: string) {
-    if c.home == nil {
+    if c.home == nil || c.read_only {
         return
     }
     if c.popup.pane != nil {
@@ -883,4 +889,70 @@ StatusLinesTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, "set -g status-position top"), c.message)
     testing.expect(t, strings.has_prefix(Row(s, &screen, 0), "[work] "), Row(s, &screen, 0))
     testing.expect_value(t, Row(s, &screen, 2), "work")
+}
+
+// A read-only client (`attach -r`): its bindings run only when all their commands may, its keys and paste reach no pane, it detaches and moves only itself.
+@(test)
+ReadOnlyClientTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings, attached = true, slot = 1}
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 60 -y 20 -s r"), c.message)
+    testing.expect(t, CommandRunText(&c, "attach-session -r -t r"), c.message)
+    testing.expect(t, c.read_only)
+    testing.expect(t, !CommandRunText(&c, "attach-session -d -t r"), "-d detaches others: not for a read-only client")
+    s: ^Session = sv.sessions[0]
+
+    Press :: proc(c: ^CommandContext, names: ..string) {
+        for name in names {
+            key, ok := KeyFromName(name)
+            assert(ok, name)
+            ClientKey(c, key)
+        }
+    }
+    // a binding with a command that changes something runs none of it
+    c.message = ""
+    Press(&c, "C-b", "c")
+    testing.expect_value(t, s.count, 1)
+    testing.expect_value(t, c.message, "client is read-only")
+    testing.expect(t, !ReadOnlyAllows(&c, "list-clients ; new-window"), "the whole list is looked at")
+    testing.expect(t, ReadOnlyAllows(&c, "list-clients ; detach-client"))
+    // what it may do: copy mode and moving in it (send-keys -X), detaching itself
+    p: ^Pane = WindowActive(s.current)
+    Press(&c, "C-b", "[")
+    testing.expect(t, p.copy != nil, "copy mode is for looking")
+    Press(&c, "q")
+    testing.expect(t, p.copy == nil, "q in copy mode is send-keys -X cancel")
+    testing.expect(t, !CommandRunText(&c, "send-keys -t r x"))
+    testing.expect_value(t, c.message, "client is read-only")
+    testing.expect(t, !CommandRunText(&c, "detach-client -a"))
+    testing.expect(t, !CommandRunText(&c, "detach-client -t client-0"))
+    testing.expect(t, !CommandRunText(&c, "switch-client -c client-0 -t r"))
+    // a popup or prompt opened for it takes none of its keys: only bindings are looked at
+    c.prompt.kind = .COMMAND
+    Press(&c, "x")
+    testing.expect_value(t, c.prompt.length, 0)
+    c.prompt = {}
+    ClientPaste(&c, "pasted")
+    testing.expect(t, !ClientMouse(&c, {x = 5, y = 5, button = .LEFT, kind = .PRESS}))
+    // `switch-client -r` makes it writable again, unless it is another user's
+    c.guest = true
+    testing.expect(t, !CommandRunText(&c, "switch-client -r -t r"))
+    testing.expect(t, c.read_only)
+    c.guest = false
+    testing.expect(t, CommandRunText(&c, "switch-client -r -t r"), c.message)
+    testing.expect(t, !c.read_only)
+    Press(&c, "C-b", "c")
+    testing.expect_value(t, s.count, 2)
+    Press(&c, "C-b", "d")
+    testing.expect(t, c.quit, "detaching itself")
 }

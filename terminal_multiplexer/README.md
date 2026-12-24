@@ -19,6 +19,8 @@ The parts of a terminal multiplexer (a tmux compatible one built on `terminal_ui
 
 `mux` starts a server when there is none and attaches to a new session; Ctrl+B then `d` leaves it running, `mux attach [-t name]` comes back, also after the terminal was closed. Several clients can attach, to the same session or to others; a session takes the size of one of them. Any other command line is sent to the server and its answer printed: `mux ls`, `mux split-window -t work:`, `mux set -g status off`. `mux kill-server` ends it, and so does the end of the last session.
 
+`mux attach -r` attaches read-only, as in tmux: the client watches. Its keys, paste and mouse reach no pane, and of its bindings only those made of `attach-session` (no `-d -x -c`), `copy-mode`, `detach-client` (itself), `list-clients`, `send-keys -X` (moving in copy mode) and `switch-client` (itself) run; any other says "client is read-only". While a writable client is attached its size does not count. `switch-client -r` toggles it.
+
 `-L name` picks another server (socket), `-f file` a configuration in tmux's language that runs when the server starts (else `~/.mux.conf`). Only the user who started a server can connect to it: a named pipe with an owner only access list on Windows (no remote machines), a Unix socket in a private folder (`/tmp/mux-<uid>`, or under `MUX_TMPDIR`) elsewhere. Windows Terminal or another console that knows escape sequences is needed.
 
 ### Copy mode and scrollback
