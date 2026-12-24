@@ -2,6 +2,8 @@
 //
 //     odin run tool/test                    the packages of the uncommitted changes (staged, unstaged, untracked) and the packages that import them
 //     odin run tool/test -- --since main    the changes since a commit or branch (committed ones too)
+//     odin run tool/test -- --since main --committed   only what the commits since then changed, not what is uncommitted in the checkout (the push hook: a push sends commits;
+//                                           someone else's work in progress in the same checkout is not part of it)
 //     odin run tool/test -- --direct        only the packages whose own files changed, not the ones that import them (quick: the push hook uses it; the full run stays the check before a commit)
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
@@ -69,7 +71,7 @@ main :: proc() {
     explicit: [dynamic]string
     since: string
     jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
-    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only, update_web, setup: bool
+    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only, update_web, setup, committed: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -80,6 +82,7 @@ main :: proc() {
         case "--cross": cross = true
         case "--browser": browser = true
         case "--direct": direct = true
+        case "--committed": committed = true
         case "--update-goldens": update_goldens = true
         case "--check-goldens": check_goldens = true
         case "--captures-only": captures_only = true
@@ -120,7 +123,7 @@ main :: proc() {
     // the rules for READMEs and .vscode files are checked on every run, also when only a README changed
     docs_bad: bool = !cross && !levels && !setup && docsProblems(tracked[:])
     // as are the added lines: they may hold nothing of one setup (local.odin)
-    local_bad: bool = !cross && !levels && !setup && localProblems(since)
+    local_bad: bool = !cross && !levels && !setup && localProblems(since, committed)
     packages: map[string]^Package
     for path in tracked {
         if skipped(path) { continue }
@@ -163,7 +166,7 @@ main :: proc() {
             append(&affected, dir)
         }
     case:
-        changed: map[string]bool = changedPackages(since, packages)
+        changed: map[string]bool = changedPackages(since, packages, committed)
         for dir in withDependents(packages, &changed, direct) {
             if dir in packages { append(&affected, dir) }
             if package_found, found := packages[dir]; found && (package_found.has_tests || cross) { selected[dir] = true }
@@ -361,12 +364,14 @@ resolve :: proc(dir: string, relative: string) -> string {
 }
 
 // The folders of the changed files that are packages (a changed file that is not Odin, a test asset or a golden picture, counts for the nearest package above it)
-changedPackages :: proc(since: string, packages: map[string]^Package) -> map[string]bool {
+changedPackages :: proc(since: string, packages: map[string]^Package, committed: bool = false) -> map[string]bool {
     files: [dynamic]string
     if since != "" {
-        for line in gitLines({"git", "diff", "--name-only", since}) { append(&files, line) }
+        // against HEAD when only the commits count; against the checkout (uncommitted changes too) otherwise
+        for line in gitLines({"git", "diff", "--name-only", since, "HEAD"} if committed else {"git", "diff", "--name-only", since}) { append(&files, line) }
     }
     for line in gitLines({"git", "status", "--porcelain", "-uall"}) {
+        if committed && since != "" { break }
         if len(line) < 4 { continue }
         path: string = line[3:]
         if arrow := strings.index(path, " -> "); arrow >= 0 { path = path[arrow + 4:] }       // a rename: the new name
