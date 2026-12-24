@@ -15,7 +15,7 @@ Package `gpu_particles_2d`. Coordinates are pixels of the 2D world, y down, as t
 
 ## How it works
 
-- **One record per particle** (`GpuParticle`, 96 bytes): where and when it started, its velocity, acceleration and drag, lifetime, rotation and spin, scale (negative flips), the scale at death, the origin, the frame strip in the atlas, the tints at birth and death. Every particle carries its whole look, so bursts with different properties are drawn in the same call: this is the "vertex buffer with variety".
+- **One record per particle** (`GpuParticle`, 96 bytes): where and when it started, its velocity, acceleration and drag, lifetime, rotation and spin, scale (negative flips), the scale at death, the origin, the frame strip in the atlas, the tints at birth and death. All floats (the strip and the tints as whole numbers packed below 2^24), so every framework reads the same bytes. Every particle carries its whole look, so bursts with different properties are drawn in the same call: this is the "vertex buffer with variety".
 - **Motion in closed form**: with constant acceleration and drag the position at any age is a formula, so the shader needs nothing from the frame before.
 - **A ring buffer** that you give (`ParticleSystemInit(&s, buffer[:])`): its length is the most particles alive at once. A spawn steps over slots that still live (or replaces them with `.REPLACE_OLDEST`); nothing allocates.
 - **Bursts**: a spawn call answers a `ParticleBurst` that you can move (`ParticleBurstMove`) or end (`ParticleBurstKill`) as one thing, which is how a chunk of particles follows a moving object.
@@ -50,7 +50,7 @@ gr.DrawerDraw(&drawer, &system, atlas, snap = 4)      // snap: positions rounded
 rl.EndMode2D()
 ```
 
-The Karl2D glue is the same with a mirror buffer you give (`[N]karl2d.R3d_Instance`, as long as the ring) and the `Camera` as an argument: `gk.DrawerDraw(&drawer, &system, atlas, camera, target_size)` between `r3d_begin_scene` and `r3d_end_scene`.
+The Karl2D glue is the same with the `Camera` as an argument (the ring goes to its 3D layer as it is, `r3d_draw_packed`): `gk.DrawerDraw(&drawer, &system, atlas, camera, target_size)` between `r3d_begin_scene` and `r3d_end_scene`.
 
 ## SpawnParams
 
@@ -84,5 +84,6 @@ The Karl2D glue is the same with a mirror buffer you give (`[N]karl2d.R3d_Instan
 ## Limits
 
 - Motion is closed form: constant acceleration and drag, no collisions, no forces that change over time.
-- The Karl2D glue goes through the fork's 3D layer: alpha over only, the drawn instances are copied every draw (the mirror widens only what changed), and `Camera.flip_y` is not followed.
+- The Karl2D glue goes through the fork's 3D layer: alpha over only, the drawn instances are copied every draw (not only the dirty runs), and `Camera.flip_y` is not followed.
 - Particles are drawn in slot order, not sorted.
+- Frame rects are whole pixels in an atlas of at most 4096 x 4096 (`ATLAS_LIMIT`), strips of at most 65 535 frames and 255 per row.

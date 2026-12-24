@@ -14,11 +14,11 @@ ParticlesDrawer :: struct {
     render: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, background: [3]u8) -> (native: rawptr, flipped: bool),
     // the last picture as RGBA, row 0 on top, for the checks of the script
     pixels: proc(width, height: int, out: []u8),
-    // bytes the last render copied to the GPU, and the CPU side work in bytes (Karl2D: the slots widened into its instances)
+    // bytes the last render copied to the GPU
     uploaded: proc() -> int,
 }
 
 particles_drawer: ParticlesDrawer
 
-// the length of the demo's ring (the Karl2D drawer keeps a copy of it as instances)
+// the length of the demo's ring
 CAPACITY :: 131072

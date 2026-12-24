@@ -1,4 +1,4 @@
-// gpu_particles_2d for the 3D layer of the Karl2D fork on D3D11: particle_2d_karl2d.glsl with `particle_vertex_2d` written out in HLSL (keep
+// gpu_particles_2d for the 3D layer of the Karl2D fork on D3D11 (instances of 6 texels: the ring as it is): particle_2d_karl2d.glsl with `particle_vertex_2d` written out in HLSL (keep
 // it the same as shaders/particle_2d.glsl of the core and ParticleEvaluate / ParticleCorner).
 
 struct V2P {
@@ -7,8 +7,19 @@ struct V2P {
 	float4 colour : TEXCOORD1;
 };
 
+float3 particle_unpack_rgb(float v) {
+	float b = floor(v / 65536.0);
+	float g = floor((v - b * 65536.0) / 256.0);
+	return float3(v - b * 65536.0 - g * 256.0, g, b);
+}
+
+float2 particle_unpack_pair(float v, float base) {
+	float hi = floor(v / base);
+	return float2(v - hi * base, hi);
+}
+
 // GLSL's mod (the operands here are never negative, so fmod is the same)
-bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, float4 frame, float4 c0, float4 c1, float now, float2 corner, float snap,
+bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, float4 r5, float now, float2 corner, float snap,
 		out float2 world, out float2 atlas_px, out float4 colour) {
 	float age = now - r1.w;
 	world = float2(0, 0);
@@ -28,28 +39,34 @@ bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, f
 	} else {
 		pos = r0.xy + r0.zw * age + a * (0.5 * age * age);
 	}
+	float3 alphas = particle_unpack_rgb(r5.z);
+	float4 c0 = float4(particle_unpack_rgb(r5.x), alphas.x) / 255.0;
+	float4 c1 = float4(particle_unpack_rgb(r5.y), alphas.y) / 255.0;
 	colour = lerp(c0, c1, life);
-	if (fmod(frame.w, 2.0) >= 1.0) {
+	if (fmod(alphas.z, 2.0) >= 1.0) {
 		colour.a *= clamp(4.0 * life * (1.0 - life), 0.0, 1.0);
 	}
 	float2 scale = r3.xy * (1.0 + (r2.w - 1.0) * life);
 	float rotation = r2.y + r2.z * age;
 
-	float frames = max(frame.x, 1.0);
-	float f = frame.z > 0 ? fmod(floor(age * frame.z), frames) : min(floor(life * frames), frames - 1.0);
-	float columns = max(frame.y, 1.0);
+	float2 strip = particle_unpack_pair(r4.w, 65536.0);
+	float2 frame_at = particle_unpack_pair(r4.y, 4096.0);
+	float2 frame_size = particle_unpack_pair(r4.z, 4096.0);
+	float frames = max(strip.x, 1.0);
+	float f = r4.x > 0 ? fmod(floor(age * r4.x), frames) : min(floor(life * frames), frames - 1.0);
+	float columns = max(strip.y, 1.0);
 	float row = floor(f / columns);
-	float2 origin = r4.xy + float2(f - row * columns, row) * r4.zw;
+	float2 origin = frame_at + float2(f - row * columns, row) * frame_size;
 
 	if (snap > 0) {
 		pos = floor(pos / snap + 0.5) * snap;
 	}
-	float2 local = (corner * r4.zw - r3.zw) * abs(scale);
+	float2 local = (corner * frame_size - r3.zw) * abs(scale);
 	float c = cos(rotation);
 	float s = sin(rotation);
 	world = pos + float2(local.x * c - local.y * s, local.x * s + local.y * c);
 	float2 sample_at = float2(scale.x < 0 ? 1.0 - corner.x : corner.x, scale.y < 0 ? 1.0 - corner.y : corner.y);
-	atlas_px = origin + sample_at * r4.zw;
+	atlas_px = origin + sample_at * frame_size;
 	return true;
 }
 
@@ -60,7 +77,7 @@ V2P vs_main(VS_IN v) {
 	float4 colour;
 	V2P o;
 	if (!particle_vertex_2d(fetch_instance(i, 0), fetch_instance(i, 1), fetch_instance(i, 2), fetch_instance(i, 3), fetch_instance(i, 4),
-			fetch_instance(i, 5), fetch_instance(i, 6), fetch_instance(i, 7), material_user[0].w, v.position.xy, material_user[1].w, world, atlas_px, colour)) {
+			fetch_instance(i, 5), material_user[0].w, v.position.xy, material_user[1].w, world, atlas_px, colour)) {
 		o.clip = float4(2, 2, 2, 1);
 		o.uv = float2(0, 0);
 		o.colour = float4(0, 0, 0, 0);

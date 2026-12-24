@@ -8,7 +8,6 @@ import demo_common "../demo_common"
 
 // The demo's drawer on the Karl2D fork: a render texture in pixels (a camera that changes nothing), the glue's one draw through the 3D layer.
 drawer: gk.Drawer
-mirror: [demo_common.CAPACITY]k2.R3d_Instance
 atlas: k2.Texture
 target: k2.Render_Texture
 target_size: [2]int
@@ -19,14 +18,13 @@ particlesInstall :: proc() {
 }
 
 particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
-    assert(capacity == len(mirror))
     // started once per process, whichever demo needs it first (demo_kit/glue_karl2d)
     if !kit_karl2d.R3dStart() { return false }
     texture, ok := k2.create_texture(width, height, .RGBA_8_Norm)
     if !ok { return false }
     atlas = texture
     _ = k2.update_texture(atlas, pixels, {0, 0, f32(width), f32(height)})
-    return gk.DrawerInit(&drawer, mirror[:])
+    return gk.DrawerInit(&drawer)
 }
 
 particlesUnload :: proc() {
@@ -47,7 +45,7 @@ particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, ba
     // the shader places the quads in pixels of the 2D camera: the 3D camera of the scene does not matter
     camera3d: k2.R3d_Camera = {position = {0, 0, 5}, target = {0, 0, 0}, up = {0, 1, 0}, fov_y_degrees = 60, near = 0.1, far = 100}
     k2.r3d_begin_scene(camera3d, k2.r3d_environment_default())
-    uploaded = gp.ParticleSystemDrawCount(s) * size_of(k2.R3d_Instance)   // the layer copies the drawn instances every draw
+    uploaded = gp.ParticleSystemDrawCount(s) * gp.PARTICLE_BYTES   // the layer copies the drawn instances every draw
     gk.DrawerDraw(&drawer, s, atlas, k2.Camera{}, {f32(width), f32(height)}, snap)
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
