@@ -2,9 +2,11 @@ package widgets
 
 import "core:testing"
 import tui ".."
+import vt "../../virtual_terminal"
 
 // A Ui on a memory terminal, for the tests of the widgets: push events, draw a frame, read the rows back. It allocates (the memory backend
-// grows): tests only. Keep it on the heap (`new(UiRig)`): it holds two screens.
+// grows): tests only. Keep it on the heap (`new(UiRig)`): it holds two screens. The bytes the renderer writes also go through an emulator of
+// `virtual_terminal` (`mirror`): `ScriptRun` compares its screen with every frame presented.
 
 RIG_COLUMNS_MAX :: 120
 RIG_ROWS_MAX :: 40
@@ -20,12 +22,14 @@ UiRig :: struct {
     clusters: [256]tui.Cluster,
     links: [64]tui.Link,
     row_text: [RIG_COLUMNS_MAX * 4]byte,
+    mirror: vt.VtMirror,
+    mirror_cells: [2 * RIG_COLUMNS_MAX * RIG_ROWS_MAX]tui.Cell,
 }
 
 UiRigInit :: proc(rig: ^UiRig, columns: int, rows: int) {
     assert(columns <= RIG_COLUMNS_MAX && rows <= RIG_ROWS_MAX)
     tui.MemoryBackendInit(&rig.memory, columns, rows)
-    _, ok := tui.TuiInit(&rig.screen, {backend = tui.TuiMemoryBackend(&rig.memory), options = tui.OPTIONS_DEFAULT, cells = rig.cells[:], output = rig.output[:], events = rig.events[:], paste = rig.paste[:], clusters = rig.clusters[:], links = rig.links[:]})
+    _, ok := tui.TuiInit(&rig.screen, {backend = vt.VtMirrorBackend(&rig.mirror, tui.TuiMemoryBackend(&rig.memory), rig.mirror_cells[:]), options = tui.OPTIONS_DEFAULT, cells = rig.cells[:], output = rig.output[:], events = rig.events[:], paste = rig.paste[:], clusters = rig.clusters[:], links = rig.links[:]})
     assert(ok)
     UiInit(&rig.ui, &rig.screen)
 }
