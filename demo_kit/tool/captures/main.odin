@@ -35,6 +35,7 @@ Result :: struct {
     skipped: int,
     failures: [dynamic]string,          // "capture imgui_modal: 8715 of 921600 pixels differ ..."
     unlisted: int,                      // failures that a demo counted and did not list (MAX_FAILURES)
+    checks: [dynamic]string,            // failed script checks: "frame 373: the GPU drew the dust" (kept apart from the pictures, else a changed picture hid them)
     error: string,                      // the program did not run, or ended without a report
     display: string,                    // where the window was: "<display name>, scale 1.00, window 1280 x 720"
 }
@@ -108,8 +109,11 @@ main :: proc() {
             for failure in result.failures {
                 fmt.printfln("    %s", failure)
             }
+            for check in result.checks {
+                fmt.printfln("    check failed on %s", check)
+            }
             if result.unlisted > 0 { fmt.printfln("    and %d more", result.unlisted) }
-            if len(result.failures) > 0 || result.error != "" { failed = true }
+            if len(result.failures) > 0 || len(result.checks) > 0 || result.error != "" { failed = true }
             if result.new_images > 0 && !update { created = true }
         }
     }
@@ -154,7 +158,19 @@ find_libraries :: proc(folder: string, deeper: int, libraries: ^[dynamic]string)
 run :: proc(library: string, backend: string, program: string, update: bool, vector_text: string) -> (result: Result) {
     result = {library = library, backend = backend}
     command: [dynamic]string
-    append(&command, "odin", "run", program, "-define:DEMO_TEST=true", "-define:DEMO_CAPTURE=true")
+    // every run builds to a file of its own: two runs at once (another agent, the push hook) wrote the same demo_raylib.exe into the
+    // checkout, and Windows refused the second build ("don't have access to write")
+    temp, temp_err := os.temp_dir(context.temp_allocator)
+    if temp_err != nil {
+        result.error = fmt.aprintf("no temporary folder: %v", temp_err)
+        return
+    }
+    out: string = fmt.tprintf("%s/captures_%d_%s.exe", temp, os.get_pid(), backend)
+    defer {
+        os.remove(out)
+        os.remove(fmt.tprintf("%s/captures_%d_%s.pdb", temp, os.get_pid(), backend))
+    }
+    append(&command, "odin", "run", program, fmt.tprintf("-out:%s", out), "-define:DEMO_TEST=true", "-define:DEMO_CAPTURE=true")
     if update { append(&command, "-define:DEMO_CAPTURE_UPDATE=true") }
     if vector_text != "" { append(&command, fmt.tprintf("-define:DEMO_VECTOR_TEXT=%s", vector_text)) }
     state, stdout, stderr, err := os.process_exec({command = command[:]}, context.allocator)
@@ -178,6 +194,8 @@ run :: proc(library: string, backend: string, program: string, update: bool, vec
             result.skipped += number_after(body, "), ")
         case strings.has_prefix(body, "failed on frame") && strings.contains(body, "capture "):
             append(&result.failures, strings.clone(body[strings.index(body, "capture "):]))
+        case strings.has_prefix(body, "failed on frame"):
+            append(&result.checks, strings.clone(body[len("failed on "):]))
         case strings.has_suffix(body, "more failures not listed"):
             result.unlisted += number_after(body, "and ")
         }
