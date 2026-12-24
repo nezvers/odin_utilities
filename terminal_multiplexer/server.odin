@@ -45,6 +45,9 @@ Server :: struct {
     access: [ACCESS_MAX]AccessEntry,                     // `server-access` (access.odin)
     access_count: int,
     access_serial: int,                                  // counts the changes: the daemon checks its clients and its listener again
+    client_who: [SERVER_CLIENTS_MAX]ClientWho,           // who each client is and its flags, for formats (`client_user`, `client_flags`); the daemon keeps it
+    client_seen: int,                                    // the slot + 1 of the client `ClientSeen` served last, for its formats outside of `list-clients`
+    socket_path: string,                                 // the pipe or socket the daemon listens on (`#{socket_path}`, what `mux -S` takes)
     lock: [SERVER_CLIENTS_MAX]bool,
     suspend: [SERVER_CLIENTS_MAX]bool,                   // `suspend-client`, as `lock`                      // `lock-client` and its kin: the daemon locks these (`lock.odin`)
     alerts: [ALERTS_MAX]Alert,                           // what `AlertsCheck` found for the clients

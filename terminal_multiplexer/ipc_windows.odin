@@ -168,6 +168,16 @@ IpcListenerAccessText :: proc(l: ^IpcListener) -> string {
     return text
 }
 
+// The whole name of the pipe (`\\.\pipe\mux-user-name`), what another user gives `mux -S`.
+IpcListenerPath :: proc(l: ^IpcListener, allocator := context.allocator) -> string {
+    length: int
+    for length < len(l.name) && l.name[length] != 0 {
+        length += 1
+    }
+    text, _ := windows.utf16_to_utf8(l.name[:length], allocator)
+    return text
+}
+
 IpcListenerClose :: proc(l: ^IpcListener) {
     if l.open {
         windows.CloseHandle(l.pending)

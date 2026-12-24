@@ -990,6 +990,33 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
     case "start_time":
         server: ^Server = s.server if s != nil else nil
         return fmt.tprintf("%d", server.started) if server != nil else "", true
+    case "uid":
+        return UserIdText(UserSelf()), true
+    case "user":
+        return UserGroupName(UserSelf(), false), true
+    case "socket_path":
+        return s.server.socket_path if s != nil && s.server != nil else "", true
+    case "client_uid", "client_user", "client_readonly", "client_flags":
+        // the client being listed, else the one being served; none: empty, as tmux
+        server: ^Server = s.server if s != nil else nil
+        slot: int = -1
+        if server != nil {
+            slot = server.listing_client - 1 if server.listing_client > 0 else server.client_seen - 1
+        }
+        if slot < 0 {
+            return "", true
+        }
+        who: ClientWho = server.client_who[slot]
+        switch name {
+        case "client_uid":
+            return UserIdText(who.user) if who.user.length > 0 else "", true
+        case "client_user":
+            return UserGroupName(who.user, false) if who.user.length > 0 else "", true
+        case "client_readonly":
+            return Flag(who.read_only), true
+        case:
+            return ClientFlagsText(who), true
+        }
     }
     if s != nil {
         switch name {

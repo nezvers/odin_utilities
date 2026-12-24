@@ -87,6 +87,7 @@ DaemonInit :: proc(d: ^Daemon, name: string, command: []string, history_lines: i
         return
     }
     ServerInit(&d.server, allocator)
+    d.server.socket_path = IpcListenerPath(&d.listener, allocator)
     d.server.command = command
     d.server.history_lines = history_lines
     base: CommandContext = {server = &d.server, bindings = &d.bindings}
@@ -112,6 +113,7 @@ DaemonDestroy :: proc(d: ^Daemon) {
         }
     }
     IpcListenerClose(&d.listener)
+    delete(d.server.socket_path, d.allocator)
     ServerDestroy(&d.server)
     strings.builder_destroy(&d.config_errors)
     ControlDestroy(&d.control)
@@ -121,6 +123,7 @@ DaemonDestroy :: proc(d: ^Daemon) {
 DaemonDrop :: proc(d: ^Daemon, slot: int) {
     client: ^DaemonClient = d.clients[slot]
     d.server.client_homes[slot] = nil
+    d.server.client_who[slot] = {}
     PopupClose(&client.ctx)
     ServerWaitsDrop(&d.server, slot)
     if client.attached && !client.control {
@@ -413,6 +416,9 @@ DaemonLocks :: proc(d: ^Daemon) {
 // Every window gets the size that the terminals of the attached clients ask for. True when one changed.
 @(private)
 DaemonFit :: proc(d: ^Daemon) -> bool {
+    for slot in 0 ..< len(d.clients) {
+        DaemonWho(d, slot)                               // what the commands of this round changed (`attach -r`)
+    }
     // read-only clients have no say while a writable one is attached (tmux's `CLIENT_IGNORESIZE`)
     writable: bool
     for client in d.clients {
@@ -660,7 +666,25 @@ DaemonAdmit :: proc(d: ^Daemon, slot: int) -> bool {
     client.admitted = true
     client.guest = !AccessOwner(client.peer.user)
     client.read_only = client.guest && entry.read_only
+    DaemonWho(d, slot)
     return true
+}
+
+// What formats tell of a client (`ClientWho`): called when it comes, before its messages are handled and once a round.
+@(private)
+DaemonWho :: proc(d: ^Daemon, slot: int) {
+    client: ^DaemonClient = d.clients[slot]
+    if client == nil {
+        d.server.client_who[slot] = {}
+        return
+    }
+    d.server.client_who[slot] = {
+        user = client.peer.user if client.peer.known else {},
+        attached = client.attached,
+        focused = client.attached && !client.unfocused,
+        control = client.control,
+        read_only = client.ctx.read_only if client.attached else client.read_only,
+    }
 }
 
 // The access list changed: a client that is no longer in it is sent away, a guest becomes read-only or writable as its entry says (tmux's
@@ -944,6 +968,7 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
             continue
         }
         WirePoll(&client.wire)
+        DaemonWho(d, slot)
         for !client.leaving {
             kind, payload, ok := WireNext(&client.wire)
             if !ok {
@@ -1267,6 +1292,15 @@ DaemonTest :: proc(t: ^testing.T) {
     defer strings.builder_destroy(&reply)
     WireSend(&other, .COMMAND, CommandPayload("list-sessions -F '#{session_name}:#{session_attached}'"))
     testing.expect(t, until(d, &other, &reply, "work:1"))      // `until` also writes what `other` still has to send
+    // the attached client as `list-clients` shows it, and the path another user would give `mux -S`
+    testing.expect(t, d.server.socket_path != "" && strings.has_suffix(d.server.socket_path, name), d.server.socket_path)
+    strings.builder_reset(&reply)
+    WireSend(&other, .COMMAND, CommandPayload("list-clients"))
+    testing.expect(t, until(d, &other, &reply, "(attached,focused,UTF-8)"), strings.to_string(reply))
+    testing.expect(t, !strings.contains(strings.to_string(reply), "[user "), "the server's own user is not named")
+    strings.builder_reset(&reply)
+    WireSend(&other, .COMMAND, CommandPayload("display -p '#{socket_path}'"))
+    testing.expect(t, until(d, &other, &reply, d.server.socket_path), strings.to_string(reply))
 
     // `set -g mouse on` from a shell reaches the client's terminal; its wheel scrolls back into copy mode
     WireSend(&other, .COMMAND, CommandPayload("set -g mouse on"))

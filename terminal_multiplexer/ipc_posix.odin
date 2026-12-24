@@ -137,6 +137,11 @@ IpcAccept :: proc(l: ^IpcListener) -> (conn: IpcConn, ok: bool) {
     return {fd, true, true}, true
 }
 
+// The path of the socket, what another user gives `mux -S`.
+IpcListenerPath :: proc(l: ^IpcListener, allocator := context.allocator) -> string {
+    return strings.clone(string(l.path[:l.path_length]), allocator)
+}
+
 IpcListenerClose :: proc(l: ^IpcListener) {
     if l.open {
         posix.close(l.fd)
