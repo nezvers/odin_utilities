@@ -70,7 +70,7 @@ makeChunkFile :: proc(path: string) {
         copy(ordered[i * per:][:per], coefficients[int(cloud[i].id) * per:][:per])
         cloud[i].id = u32(i)
     }
-    // the packed file (what the page streams in practice: 17 bytes a splat and one byte a coefficient); 60 000 of them are still two pages of 1 MiB
+    // the packed file (what the page streams in practice: 17 bytes a splat and one byte a coefficient); 60 000 of them are several pages of 256 KiB
     bytes: []u8 = make([]u8, splats.ChunkFilePackedSize(chunk_count, COUNT, 1))
     splats.ChunkFileEncodePacked(chunks[:chunk_count], cloud, ordered, 1, splats.ShFrameMake(), bytes)
     if os.write_entire_file(path, bytes) != nil { fail("cannot write the chunk file") }
@@ -100,13 +100,16 @@ makeSite :: proc(real_file: string) {
 main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     browser: browser_drive.Browser = .CHROME
-    // `--measure <chunk file> <delay ms> <pages ahead>`: serves that file with every fetch of the page delayed, and prints when the pages arrive
+    // `--measure <chunk file> <delay ms> <pages ahead> [kilobytes a second] [page KiB]`: serves that file with every fetch of the page delayed (and, with the last number, the
+    // download limited to that speed: Chrome's network emulation), and prints when the pages arrive
     measure_file: string
-    delay_ms, ahead: int
-    if len(os.args) == 5 && os.args[1] == "--measure" {
+    delay_ms, ahead, throttle, page_kb: int = 0, 0, 0, 256
+    if len(os.args) >= 5 && len(os.args) <= 7 && os.args[1] == "--measure" {
         measure_file = os.args[2]
         delay_ms, _ = strconv.parse_int(os.args[3])
         ahead, _ = strconv.parse_int(os.args[4])
+        if len(os.args) >= 6 { throttle, _ = strconv.parse_int(os.args[5]) }
+        if len(os.args) == 7 { page_kb, _ = strconv.parse_int(os.args[6]) }
     } else if len(os.args) > 1 {
         switch strings.to_lower(os.args[1], context.temp_allocator) {
         case "chrome": browser = .CHROME
@@ -145,8 +148,14 @@ main :: proc() {
     running = driver
     if measure_file != "" {
         // a server far away: every request of the page waits `delay_ms` (the local one answers at once), and the read ahead is the one asked for
-        script: string = fmt.tprintf("window.splatStreamReadAhead = %d; const realFetch = window.fetch; window.fetch = (...a) => new Promise((r) => setTimeout(r, %d)).then(() => realFetch(...a));", ahead, delay_ms)
+        script: string = fmt.tprintf("window.splatStreamPageBytes = %d; window.splatStreamReadAhead = %d; const realFetch = window.fetch; window.fetch = (...a) => new Promise((r) => setTimeout(r, %d)).then(() => realFetch(...a));", page_kb * 1024, ahead, delay_ms)
         browser_drive.DriverPreload(driver, script)
+        if throttle > 0 {
+            limit: int = throttle * 1024
+            _, _ = browser_drive.DriverCall(driver, "Network.enable")
+            _, throttle_error := browser_drive.DriverCall(driver, "Network.emulateNetworkConditions", fmt.tprintf(`{{"offline":false,"latency":0,"downloadThroughput":%d,"uploadThroughput":%d}}`, limit, limit))
+            if throttle_error != .NONE { fail(fmt.tprintf("the network could not be limited: %v", throttle_error)) }
+        }
     }
     browser_drive.DriverNavigate(driver, fmt.tprintf("http://127.0.0.1:%d/", server.port))
     if browser_drive.DriverWaitUntil(driver, "window.odinStarted === true", 30000) != .NONE { fail("the page did not start") }
@@ -159,21 +168,24 @@ main :: proc() {
         started: time.Tick = time.tick_now()
         last_count: int = -1
         last_change: f64
-        for time.duration_seconds(time.tick_since(started)) < 90 {
+        quiet: f64 = 12 if throttle > 0 else 3
+        for time.duration_seconds(time.tick_since(started)) < 150 {
             browser_drive.DriverWait(driver, 100)
             value, _ := browser_drive.DriverEvaluate(driver, "String(window.splatStreamPagesLoaded || 0)")
             now_count, _ := strconv.parse_int(value)
             seconds: f64 = time.duration_seconds(time.tick_since(started))
             if now_count != last_count {
                 last_count, last_change = now_count, seconds
-            } else if seconds - last_change > 3 {
+            } else if last_count > 0 && seconds - last_change > quiet { // not before the first page, and with a limit the requests in flight share the speed and arrive together
                 break
             }
         }
-        fmt.printfln("delay %d ms, %d pages ahead: %d pages of 1 MiB, the last arrived %.1f s after the key", delay_ms, ahead, last_count, last_change)
+        bytes_text, _ := browser_drive.DriverEvaluate(driver, "String(performance.getEntriesByType('resource').filter((e) => e.name.includes('splatc')).reduce((n, e) => n + e.encodedBodySize, 0))")
+        bytes, _ := strconv.parse_int(bytes_text)
+        fmt.printfln("delay %d ms, %s, %d pages ahead: %d pages of %d KiB (%.1f MB on the wire), the last arrived %.1f s after the key", delay_ms, fmt.tprintf("%d KB/s", throttle) if throttle > 0 else "no limit", ahead, last_count, page_kb, f64(bytes) / 1e6, last_change)
         return
     }
-    // the header and the splats are two pages of 1 MiB at least
+    // the header and the splats are two pages at least
     if browser_drive.DriverWaitUntil(driver, "(window.splatStreamPagesLoaded || 0) >= 2", 30000) != .NONE { fail("the page read less than two pages of the chunk file") }
     if browser_drive.DriverWaitUntil(driver, "(window.splatStreamRangeAnswers || 0) >= 1", 5000) != .NONE { fail("the server never answered a range with 206: the page downloads the whole file for every page") }
     // the demo moves its camera by itself, so the picture never stands still: wait a moment for the drawing instead
@@ -186,5 +198,5 @@ main :: proc() {
         if strings.contains(log, word) { fail(fmt.tprintf("the console log says %q: %s", word, strings.trim_space(log))) }
     }
     pages, _ := browser_drive.DriverEvaluate(driver, "String(window.splatStreamPagesLoaded || 0)")
-    fmt.printfln("page streams a chunk file of %d splats with harmonics (%s pages of 1 MiB read, %d colors, %s)", COUNT, pages, colors, browser_drive.BrowserName(browser))
+    fmt.printfln("page streams a chunk file of %d splats with harmonics (%s pages of 256 KiB read, %d colors, %s)", COUNT, pages, colors, browser_drive.BrowserName(browser))
 }
