@@ -8,6 +8,9 @@ import splats ".."
 import splats_gltf "../glue_gltf"
 import gltf2 "../../gltf_models/glTF2"
 import kit "../../demo_kit"
+import ui "../../immediate_ui"
+import ui_default "../../immediate_ui/default_style"
+import ui_kit "../../immediate_ui/kit"
 
 @(private = "package")
 demo_splats: kit.Demo = {
@@ -21,12 +24,14 @@ demo_splats: kit.Demo = {
 }
 
 // Gaussian splats drawn by the CPU reference: each frame the splats of the budget are projected to screen ellipses, sorted back to front
-// by 1/z and blended into a 480 x 270 picture that the kit shows. Mouse: the camera around the middle, W/S: distance, R/F: more or fewer
-// splats (they are ordered most important first, so the budget cuts the least visible ones), B: the count follows the frame time (splats.Budget), L: the plush capture of assets/gaussian_splats
-// when it is there (it is not in the repository), K: a big capture cut into chunks (ChunksSelect picks the splats of each frame by distance, then the GPU draws them). The numbers say what each stage costs on the CPU.
+// by 1/z and blended into a 480 x 270 picture. The controls are immediate_ui widgets in a panel beside the picture: the scene list (the procedural
+// scenes and what is made from files of assets/gaussian_splats, which are not in the repository), the camera (drag the picture, wheel, slider), how many
+// splats are drawn (the splats are ordered most important first, so the budget cuts the least visible ones; or the count follows the frame time, splats.Budget),
+// the graphics card draw, harmonics and coverage. Big captures are cut into chunks (ChunksSelect picks the splats of each frame by distance). The numbers under the picture say what each stage costs.
 VIEW_W :: 480
 VIEW_H :: 270
-SHOWN :: kit.Rect{128, 40, 1024, 576}
+SHOWN_W :: 944 // the picture in the window (16:9, beside the panel of controls)
+SHOWN_H :: 531
 BACKGROUND :: [3]u8{30, 34, 40}
 CAPTURE_PATH :: "gaussian_splats/plush.splat"
 CLOUD_PATH :: "gaussian_splats/bicycle-7k-mini.splat"
@@ -65,6 +70,7 @@ distance: f32
 azimuth: f32 = 0.6
 elevation: f32 = 0.3
 DRAG_TURN :: 0.006
+dragging: bool           // a press that began on the picture, not on a control, turns the camera until the button is up
 visible: int
 drawn_count: int           // the budget this frame was drawn with (the automatic budget changes `budget` after it)
 blended: int
@@ -108,11 +114,28 @@ sh: []f16
 sh_degree: int
 sh_frame: splats.ShFrame
 sh_on: bool
+gui: ^Gui               // the controls (immediate_ui over the kit)
+scene_choice: int       // the entry of the scene list that is shown
+scene_before_stream: int
+notice: string          // what went wrong with the last choice (a file that is not in assets), empty when all is fine
 scene_index: int       // which procedural scene the keys N cycles (scene_more.odin)
 sh_gpu: bool            // the harmonics are in a GPU texture: the draw shades, the CPU does not
 
+Gui :: struct {
+    storage: ui.Storage(512, 1024, 128, 8192),
+    ctx: ui.Context,
+    painter: ui_default.Painter,
+    style: ui.Style,
+}
+
 init :: proc(ctx: ^kit.Context) {
     ctx.background = {20, 22, 28, 255}
+    free(gui)
+    gui = new(Gui)
+    ui_kit.PainterInit(&gui.painter)
+    gui.style = ui_default.StyleMake()
+    ui.UiInit(&gui.ctx, &gui.storage, ui_default.Measure, &gui.painter)
+    scene_choice, notice, dragging = 0, "", false
     scene_count = sceneProcedural(scene[:])
     budget = min(scene_count, 11000)
     governor = splats.BudgetMake(TARGET_MS, 200, scene_count, budget)
@@ -140,6 +163,8 @@ selectScene :: proc(index: int) {
 }
 
 finit :: proc(ctx: ^kit.Context) {
+    free(gui)
+    gui = nil
     streamClose()
     delete(cloud)
     cloud = nil
@@ -425,36 +450,54 @@ finishCloud :: proc(fresh: []splats.Splat, count_in: int, coefficients: []f16, d
     gpu_mode = gpu_ready
 }
 
+// The scenes of the list: the procedural ones, then what is made from files of assets/gaussian_splats (they are not in the repository)
+SCENE_LIST :: [?]string{"Garden", "Fireworks", "Aurora", "Jellyfish", "Galaxy", "Orrery", "Plush capture", "Bicycle, in chunks", "Bonsai with harmonics", "Lego glTF", "Streamed chunk file"}
+SCENE_FILE_FIRST :: SCENE_COUNT // the first entry that needs a file
+
+// Makes the scene of an entry of SCENE_LIST the one that is shown. False (and a notice) when its file is not there; the streamed file answers later (stream_wanted).
+chooseScene :: proc(entry: int) -> bool {
+    notice = ""
+    ok: bool = true
+    switch entry {
+    case 0 ..< SCENE_COUNT:
+        selectScene(entry)
+    case SCENE_COUNT:
+        ok = loadCapture()
+        if ok { using_capture, chunk_mode = true, false }
+    case SCENE_COUNT + 1: ok = loadCloud(false)
+    case SCENE_COUNT + 2: ok = loadCloud(true)
+    case SCENE_COUNT + 3: ok = loadGltf()
+    case SCENE_COUNT + 4: stream_wanted = true
+    }
+    if !ok { notice = "That scene needs a file of assets/gaussian_splats that is not there." }
+    if ok && entry >= SCENE_FILE_FIRST && entry != SCENE_COUNT + 4 { using_capture = true }
+    return ok
+}
+
 update :: proc(ctx: ^kit.Context) {
-    dt: f32 = 1.0 / 60.0
-    if kit.MouseDown(&ctx.input) {
+    // a press on the picture starts a turn of the camera (the pointer is over no control), dragging down lifts the camera
+    over_ui: bool = ui.UiPointerOverUi(&gui.ctx)
+    if kit.MousePressed(&ctx.input) { dragging = !over_ui }
+    if !kit.MouseDown(&ctx.input) { dragging = false }
+    if dragging {
         azimuth += ctx.input.mouse_delta.x * DRAG_TURN
-        elevation = math.clamp(elevation - ctx.input.mouse_delta.y * DRAG_TURN, 0.05, 1.3)
+        elevation = math.clamp(elevation + ctx.input.mouse_delta.y * DRAG_TURN, 0.05, 1.3)
     }
-    if kit.KeyDown(&ctx.input, .W) { distance = max(distance - 6 * dt, 3) }
-    if kit.KeyDown(&ctx.input, .S) { distance = min(distance + 6 * dt, 30) }
-    if kit.KeyPressed(&ctx.input, .R) { budget = min(int(f32(budget) * 1.25) + 1, scene_count); governor.count = budget }
-    if kit.KeyPressed(&ctx.input, .F) { budget = max(int(f32(budget) / 1.25), 1); governor.count = max(budget, governor.minimum) }
-    if kit.KeyPressed(&ctx.input, .B) { auto_budget = !auto_budget }
-    if kit.KeyPressed(&ctx.input, .G) && gpu_ready { gpu_mode = !gpu_mode }
-    if kit.KeyPressed(&ctx.input, .C) { compare_pending = true }
-    if kit.KeyPressed(&ctx.input, .L) {
-        if loadCapture() { using_capture = true; chunk_mode = false }
+    if !over_ui && ctx.input.mouse_wheel != 0 { distance = math.clamp(distance - ctx.input.mouse_wheel, 3, 30) }
+    if streamRequested() {
+        scene_before_stream, scene_choice = scene_choice, SCENE_COUNT + 4
+        chooseScene(scene_choice)
     }
-    if kit.KeyPressed(&ctx.input, .K) { using_capture = loadCloud(false) || using_capture }
-    if kit.KeyPressed(&ctx.input, .P) { using_capture = loadCloud(true) || using_capture }
-    if kit.KeyPressed(&ctx.input, .J) { using_capture = loadGltf() || using_capture }
-    if kit.KeyPressed(&ctx.input, .U) { stream_wanted = true }
-    if kit.KeyPressed(&ctx.input, .N) { selectScene(scene_index + 1) }
     if stream_wanted {
         switch loadStream() {
         case .DONE: using_capture, stream_wanted = true, false
-        case .FAILED: stream_wanted = false
+        case .FAILED:
+            stream_wanted = false
+            scene_choice = scene_before_stream
+            notice = "No chunk file in assets/gaussian_splats (tool/chunkfile makes one)."
         case .PENDING:
         }
     }
-    if kit.KeyPressed(&ctx.input, .V) && chunk_mode { switchCoverage() }
-    if kit.KeyPressed(&ctx.input, .H) { sh_on = !sh_on && sh_degree > 0 }
 }
 
 // What the chunk path adds to the status line.
@@ -474,7 +517,6 @@ chunkText :: proc() -> string {
 }
 
 draw :: proc(ctx: ^kit.Context) {
-    kit.DrawText(ctx, "splats: drag = camera, W/S distance, R/F splats, B budget, G GPU, C compare, L capture, K chunked capture, P with spherical harmonics, J glTF, H on/off, V coverage, U streamed, N next scene", {20, 10}, 20, kit.WHITE)
     target: [3]f32 = {0, 1.3, 0}
     eye: [3]f32 = target + {math.cos(elevation) * math.cos(azimuth), math.sin(elevation), math.cos(elevation) * math.sin(azimuth)} * distance
     view: splats.View = splats.ViewMake(eye, target, {0, 1, 0}, VIEW_W, VIEW_H, 47)
@@ -572,13 +614,56 @@ draw :: proc(ctx: ^kit.Context) {
     }
     kit.TextureUnload(ctx, view_texture)
     view_texture = kit.TextureFromPixels(ctx, VIEW_W, VIEW_H, pixels[:])
-    kit.DrawTexture(ctx, view_texture, SHOWN)
-    kit.DrawRectOutline(ctx, SHOWN, 1, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("%s: %d of %d splats%s%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, " (auto, aims at 33 ms)" if auto_budget else "", chunkText(), visible, fmt.tprintf("GPU draw (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), {128, 630}, 18, kit.WHITE)
-    timing: [3]f32 = {project_us, sort_us, draw_us}
-    // the times differ from run to run, and a stored picture must not hold them
-    when kit.DEMO_CAPTURE { timing = {} }
-    kit.DrawText(ctx, fmt.tprintf("project %.2f ms   sort %.2f ms   draw %.1f ms%s", timing[0] / 1000, timing[1] / 1000, timing[2] / 1000, fmt.tprintf("   GPU against CPU reference: mean difference %.2f of 255", difference) if difference >= 0 else "   (G: GPU draw when the framework has one, C: compare it with the CPU reference)"), {128, 658}, 16, kit.LIGHT_GRAY)
+    guiFrame(ctx)
+}
+
+// The picture of the splats inside its place in the layout
+viewDraw :: proc(c: ^ui.Context, info: ^ui.DrawInfo) {
+    painter: ^ui_default.Painter = ui_default.PainterOf(c)
+    painter.fill_rect(painter, info.rect, {BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255})
+    if painter.draw_texture != nil { painter.draw_texture(painter, u32(view_texture), {}, info.rect, {255, 255, 255, 255}) }
+}
+
+// The controls and the numbers: a panel on the left, the picture and what it shows on the right.
+guiFrame :: proc(ctx: ^kit.Context) {
+    ui_kit.Begin(&gui.ctx, &gui.painter, &gui.style, ctx)
+    c: ^ui.Context = &gui.ctx
+    chunked: bool = chunk_mode && coverage_rows != nil
+    if ui.UiRow(c, {size = {ui.Grow(), ui.Grow()}, padding = ui.PaddingAll(12), gap = 12}) {
+        if ui.UiPanel(c, "controls", {size = {ui.Fixed(290), ui.Grow()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(14), gap = 8}) {
+            ui.UiTitle(c, "Gaussian splats")
+            ui.UiLabelDim(c, "Scene")
+            before: int = scene_choice
+            options: [len(SCENE_LIST)]string = SCENE_LIST
+            if ui.UiDropdown(c, "##scene", options[:], &scene_choice, {ui.Grow(), {}}) {
+                scene_before_stream = before
+                if !chooseScene(scene_choice) { scene_choice = before }
+            }
+            if notice != "" { ui.UiLabelDim(c, notice, .WORDS) }
+            ui.UiLabelDim(c, "Camera: drag the picture to turn it, wheel or slider to move closer", .WORDS)
+            ui.UiSlider(c, "##distance", &distance, 3, 30, {ui.Grow(), {}}, "%.1f")
+            ui.UiSeparator(c)
+            ui.UiLabelDim(c, "Splats drawn")
+            if ui.UiSliderInt(c, "##budget", &budget, 1, max(scene_count, 2), {ui.Grow(), {}}) { governor.count = max(budget, governor.minimum) }
+            ui.UiSwitch(c, "Follow the frame time (33 ms)##auto", &auto_budget)
+            ui.UiSeparator(c)
+            ui.UiSwitch(c, "Draw on the graphics card##gpu", &gpu_mode, {}, !gpu_ready)
+            if ui.UiButton(c, "Compare with the CPU reference##compare", {ui.Grow(), {}}, !gpu_ready || !gpu_mode) { compare_pending = true }
+            ui.UiSwitch(c, "Spherical harmonics##harmonics", &sh_on, {}, sh_degree == 0)
+            coverage: bool = coverage_on
+            if ui.UiSwitch(c, "Measured coverage for levels##coverage", &coverage, {}, !chunked) { switchCoverage() }
+        }
+        if ui.UiColumn(c, {size = {ui.Grow(), ui.Grow()}, gap = 8}) {
+            ui.UiCustom(c, "view", viewDraw, {ui.Fixed(SHOWN_W), ui.Fixed(SHOWN_H)})
+            ui.UiLabel(c, fmt.tprintf("%s: %d of %d splats%s%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, " (following the frame time)" if auto_budget else "", chunkText(), visible, fmt.tprintf("graphics card (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), .WORDS)
+            timing: [3]f32 = {project_us, sort_us, draw_us}
+            // the times differ from run to run, and a stored picture must not hold them
+            when kit.DEMO_CAPTURE { timing = {} }
+            ui.UiLabelDim(c, fmt.tprintf("project %.2f ms   sort %.2f ms   draw %.1f ms%s", timing[0] / 1000, timing[1] / 1000, timing[2] / 1000, fmt.tprintf("   graphics card against CPU reference: mean difference %.2f of 255", difference) if difference >= 0 else ""), .WORDS)
+        }
+    }
+    ui.UiEnd(c)
+    ui.UiRender(c)
 }
 
 rules: []kit.Step = {
@@ -586,26 +671,43 @@ rules: []kit.Step = {
     kit.Always(proc(ctx: ^kit.Context) -> bool { return blended >= 0 }, "the draw counts its pixels"),
 }
 
+target: ui.Vec2
+
+// Aims the next click at a control of the panel, at `along` (0 .. 1) of its width: a click on a slider sets the value there
+aim :: proc(name: string, along: f32 = 0.5) -> bool {
+    rect, found := ui.UiElementRect(&gui.ctx, ui.UiIdPath("controls", name))
+    if found { target = {rect.x + rect.z * along, rect.y + rect.w * 0.5} }
+    return found
+}
+
+// An option of the scene list (the list has to be open)
+aimScene :: proc(entry: u32) -> bool {
+    rect, found := ui.UiElementRect(&gui.ctx, ui.IdFromIndex(entry, ui.IdFromString("popup", ui.UiIdPath("controls", "##scene"))))
+    if found { target = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5} }
+    return found
+}
+
 script: []kit.Step = {
-    kit.Wait(2),
+    kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return scene_count > 5000 }, "the scene was made"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return visible > 1000 && blended > 20000 }, "the splats are in view and blended"),
     kit.Capture("splats_start"),
-    kit.Tap(.F),
-    kit.Tap(.F),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("##budget", 0.1) }, "the splat slider"),
+    kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return budget < 9000 }, "fewer splats with F"),
-    kit.Tap(.R),
-    kit.Tap(.R),
-    kit.Tap(.R),
-    kit.Tap(.R),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return budget < 9000 }, "a click at the left of the splat slider draws fewer"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("##budget", 0.9) }, "the splat slider again"),
+    kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return budget > 9000 }, "more splats with R"),
-    kit.Tap(.B),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return budget > 9000 }, "a click at the right of the splat slider draws more"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Follow the frame time (33 ms)##auto") }, "the switch that follows the frame time"),
+    kit.ClickAt(&target),
     kit.Wait(10),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return auto_budget && budget >= governor.minimum && budget <= governor.maximum }, "the automatic budget stays inside its limits"),
-    kit.Tap(.B),
+    kit.ClickAt(&target),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !auto_budget }, "the switch turns it off again"),
     // the automatic budget ends wherever the frame times of this machine put it: the pictures below need the same count every run
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         budget = 9500
@@ -613,22 +715,42 @@ script: []kit.Step = {
         return true
     }, "the budget is fixed again for the pictures"),
     // the framework draw (raylib and Karl2D have one; the headless test has none): the same picture as the reference
-    kit.Tap(.G),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Draw on the graphics card##gpu", 0.1) }, "the switch for the graphics card"),
+    kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Tap(.C),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Compare with the CPU reference##compare") }, "the compare button"),
+    kit.ClickAt(&target),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !gpu_ready || (difference >= 0 && difference < 3) }, "the GPU picture agrees with the CPU reference"),
     kit.Capture("splats_gpu"),
     kit.Wait(1),
-    kit.Tap(.G),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Draw on the graphics card##gpu", 0.1) }, "the switch for the graphics card again"),
+    kit.ClickAt(&target),
     kit.MoveTo({600, 400}),   // the press must start where the mouse already is, or the jump counts as a drag
     kit.Wait(1),
-    kit.Drag({600, 400}, {700, 340}, 6),
+    kit.Drag({600, 400}, {700, 460}, 6),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return azimuth > 0.8 && elevation > 0.3 }, "dragging with the left button turns the camera"),
-    kit.Hold(.W, 40),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return azimuth > 0.8 && elevation > 0.3 }, "dragging the picture turns the camera, down lifts it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("##distance", 0.1) }, "the distance slider"),
+    kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return distance < 8 }, "W moves the camera closer"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return distance < 8 }, "a click at the left of the distance slider moves the camera closer"),
     kit.Capture("splats_end"),
+    kit.Wait(1),
+    // the list of scenes: another procedural scene, then the garden again
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("##scene") }, "the scene list"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimScene(1) }, "the second entry of the scene list"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return scene_index == 1 && scene_choice == 1 }, "choosing an entry of the list shows that scene"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("##scene") }, "the scene list again"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimScene(0) }, "the first entry of the scene list"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return scene_index == 0 && scene_choice == 0 }, "and the garden again"),
     kit.Wait(1),
 }

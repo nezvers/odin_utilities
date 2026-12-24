@@ -6,3 +6,6 @@ package demo_common
 import kit "../../demo_kit"
 
 demos: []kit.Demo = {demo_splats}
+
+// The style of the controls can save and load its files (a store the demo never opens); random play may take it
+RANDOM_ALLOWS :: "immediate_ui/default_style"

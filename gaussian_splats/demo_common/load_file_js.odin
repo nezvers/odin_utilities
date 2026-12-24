@@ -12,6 +12,7 @@ foreign splat_stream_js {
     splat_stream_open :: proc(url: string) -> i32 ---
     splat_stream_read :: proc(handle: i32, offset: f64, out: []u8) -> i32 --- // 1 copied, 0 not yet, -1 failed
     splat_stream_close :: proc(handle: i32) ---
+    splat_stream_autostart :: proc() -> i32 --- // 1 once after the page asked for the streamed file
 }
 
 readFile :: proc(path: string, allocator: runtime.Allocator) -> (bytes: []u8, ok: bool) {
@@ -34,6 +35,11 @@ readRange :: proc(handle: rawptr, offset: u64, out: []u8) -> bool {
 // True when the last readRange failed only because the data is not there yet
 rangePending :: proc() -> bool {
     return range_pending
+}
+
+// True once when the page that hosts the demo asked for the streamed file (the scene list needs a pointer, a check of the page does not)
+streamRequested :: proc() -> bool {
+    return splat_stream_autostart() == 1
 }
 
 closeRange :: proc(handle: rawptr) {
