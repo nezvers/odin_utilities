@@ -5,6 +5,7 @@ package web_stream
 // pages of the file to arrive. Fails when the page writes an error (a harmonics texture the browser refuses, a shader that does not compile), when
 // no page of the file was read or when the picture did not change. Exit 1 on a failure, 3 when no browser is installed.
 //     odin run gaussian_splats/tool/web_stream [-- chrome|edge|firefox]       (from odin_utilities)
+//     odin run gaussian_splats/tool/web_stream -- [--gpu] --measure <chunk file> <delay ms> <pages ahead> [KB/s] [page KiB] [requests]   (times the first picture and the settled view)
 
 import "core:fmt"
 import "core:math"
@@ -100,20 +101,26 @@ makeSite :: proc(real_file: string) {
 main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     browser: browser_drive.Browser = .CHROME
+    // `--gpu` anywhere: Chrome renders with the graphics card instead of the software renderer (timings of a page want the card)
+    args: [dynamic]string
+    use_gpu: bool
+    for argument in os.args {
+        if argument == "--gpu" { use_gpu = true } else { append(&args, argument) }
+    }
     // `--measure <chunk file> <delay ms> <pages ahead> [kilobytes a second] [page KiB] [requests in flight]`: serves that file with every fetch of the page delayed (and, with the last number, the
     // download limited to that speed: Chrome's network emulation), and prints when the pages arrive
     measure_file: string
     delay_ms, ahead, throttle, page_kb: int = 0, 0, 0, 128
     requests: int = 24
-    if len(os.args) >= 5 && len(os.args) <= 8 && os.args[1] == "--measure" {
-        measure_file = os.args[2]
-        delay_ms, _ = strconv.parse_int(os.args[3])
-        ahead, _ = strconv.parse_int(os.args[4])
-        if len(os.args) >= 6 { throttle, _ = strconv.parse_int(os.args[5]) }
-        if len(os.args) >= 7 { page_kb, _ = strconv.parse_int(os.args[6]) }
-        if len(os.args) >= 8 { requests, _ = strconv.parse_int(os.args[7]) }
-    } else if len(os.args) > 1 {
-        switch strings.to_lower(os.args[1], context.temp_allocator) {
+    if len(args) >= 5 && len(args) <= 8 && args[1] == "--measure" {
+        measure_file = args[2]
+        delay_ms, _ = strconv.parse_int(args[3])
+        ahead, _ = strconv.parse_int(args[4])
+        if len(args) >= 6 { throttle, _ = strconv.parse_int(args[5]) }
+        if len(args) >= 7 { page_kb, _ = strconv.parse_int(args[6]) }
+        if len(args) >= 8 { requests, _ = strconv.parse_int(args[7]) }
+    } else if len(args) > 1 {
+        switch strings.to_lower(args[1], context.temp_allocator) {
         case "chrome": browser = .CHROME
         case "edge": browser = .EDGE
         case "firefox": browser = .FIREFOX
@@ -143,7 +150,7 @@ main :: proc() {
 
     driver: ^browser_drive.Driver = new(browser_drive.Driver)
     defer free(driver)
-    if error := browser_drive.DriverStart(driver, {browser = browser}); error != .NONE {
+    if error := browser_drive.DriverStart(driver, {browser = browser, gpu = use_gpu}); error != .NONE {
         fail(fmt.tprintf("%s did not start: %v %s", browser_drive.BrowserName(browser), error, browser_drive.DriverLastError(driver)))
     }
     defer browser_drive.DriverStop(driver)
