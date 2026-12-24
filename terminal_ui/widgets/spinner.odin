@@ -1,7 +1,9 @@
 package widgets
 
+import "core:fmt"
 import "core:testing"
 import "core:time"
+import "core:unicode/utf8"
 import tui ".."
 
 SpinnerKind :: enum u8 {
@@ -157,7 +159,27 @@ Spinner :: proc(ui: ^Ui, area: tui.Rect, elapsed: time.Duration, label: string =
     UiAccess(ui, {role = .STATUS, name = shown if shown != "" else "spinner", rect = area})
     frames: []string = SPINNER_FRAMES[options.kind]
     step: time.Duration = options.interval if options.interval > 0 else SPINNER_INTERVAL[options.kind]
-    frame: string = frames[int(max(elapsed, 0) / step) % len(frames)]
+    frame_index: int = int(max(elapsed, 0) / step) % len(frames)
+    frame: string = frames[frame_index]
+    // a font without braille (the classic Windows console) would show the dots as blocks that do not move: a turning line instead
+    turning: [64]u8
+    if ui.t.basic_glyphs {
+        length: int
+        cell: int
+        for character in frame {
+            shown: rune = character
+            if character >= '⠀' && character <= '⣿' {
+                shown = tui.BASIC_TURNING[(frame_index + cell) % len(tui.BASIC_TURNING)]
+            }
+            bytes, size := utf8.encode_rune(shown)
+            if length + size > len(turning) {
+                break
+            }
+            length += copy(turning[length:], bytes[:size])
+            cell += 1
+        }
+        frame = string(turning[:length])
+    }
     tui.TuiClip(ui.t, area)
     cells: int = tui.TuiText(ui.t, area.x, area.y, frame, StylePatch(ui.theme.accent, options.style)) - area.x
     tui.TuiClipEnd(ui.t)
@@ -294,4 +316,24 @@ SpinnerAgentTest :: proc(t: ^testing.T) {
     Spinner(&rig.ui, {0, 0, 30, 1}, 0, "", {kind = .WRITING})
     UiRigEnd(rig)
     testing.expect_value(t, UiRigRow(rig, 0), "█")
+}
+
+@(test)
+SpinnerBasicGlyphsTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 20, 2)
+    defer UiRigDestroy(rig)
+    rig.ui.t.basic_glyphs = true
+    // a braille frame would be a block that stays the same: the frames turn a line instead, one step a frame
+    shown: [3]string
+    for index in 0 ..< 3 {
+        UiRigBegin(rig)
+        Spinner(&rig.ui, {0, 0, 20, 1}, time.Duration(index) * 80 * time.Millisecond, "wait")
+        UiRigEnd(rig)
+        shown[index] = fmt.tprint(UiRigRow(rig, 0))
+    }
+    testing.expect_value(t, shown[0], "| wait")
+    testing.expect_value(t, shown[1], "/ wait")
+    testing.expect_value(t, shown[2], "- wait")
 }
