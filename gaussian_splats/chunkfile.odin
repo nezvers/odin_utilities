@@ -9,12 +9,16 @@ package splats
 // after channel) in the same order, so a prefix of a chunk's harmonics is a byte range too. They are in the frame of the original file; the
 // header keeps the `ShFrame` that turns directions of the scene (flipped, levelled) back into it.
 //
-// Limits: little endian machines only (the records are copied as they are in memory); the format has a version and is read only when it is the
-// one written here.
+// Version 3 is the packed file (packed.odin): 17 bytes a splat and one byte a coefficient, `ChunkFileEncodePacked` writes it whole; the header holds
+// the scale of the coefficient bytes (`sh_scale`). Version 2 stays readable.
+//
+// Limits: little endian machines only (the records are copied as they are in memory); the format has a version and is read only when it is one
+// of those written here.
 
 import "core:mem"
 
 CHUNK_FILE_VERSION :: 2
+CHUNK_FILE_VERSION_PACKED :: 3
 CHUNK_FILE_HEADER_BYTES :: 64
 
 @(private = "file")
@@ -42,24 +46,28 @@ ChunkFileInfo :: struct {
     sh_degree:   int, // 0 = no harmonics section
     sh_offset:   int, // of the harmonics of splat 0
     sh_frame:    ShFrame,
+    packed:      bool, // version 3: records of PACKED_SPLAT_BYTES, coefficients as bytes of `sh_scale`
+    sh_scale:    f32,
 }
 
 // The offset of the harmonics section: after the splats, on a cache line.
-ChunkFileShOffset :: proc(data_offset, splat_count: int) -> int {
-    return (data_offset + splat_count * size_of(Splat) + 63) / 64 * 64
+ChunkFileShOffset :: proc(data_offset, splat_count: int, record_bytes: int = size_of(Splat)) -> int {
+    return (data_offset + splat_count * record_bytes + 63) / 64 * 64
 }
 
 // Writes the header for `chunks` (made by ChunksBuild, with their coverage if it was measured) into `out` (ChunkFileDataOffset(len(chunks)) bytes) and
 // returns how many bytes it is: the splats follow at that offset, in the order of the array, then (when `sh_degree` > 0) the harmonics.
-ChunkFileEncodeHeader :: proc(chunks: []Chunk, splat_count: int, sh_degree: int, sh_frame: ShFrame, out: []u8) -> int {
+ChunkFileEncodeHeader :: proc(chunks: []Chunk, splat_count: int, sh_degree: int, sh_frame: ShFrame, out: []u8, packed: bool = false, sh_scale: f32 = 0) -> int {
     size: int = ChunkFileDataOffset(len(chunks))
     assert(len(out) >= size)
     mem.zero(raw_data(out), size)
     out[0], out[1], out[2], out[3] = 'S', 'P', 'L', 'C'
-    fields: [4]u32 = {CHUNK_FILE_VERSION, u32(len(chunks)), u32(splat_count), u32(sh_degree)}
+    fields: [4]u32 = {CHUNK_FILE_VERSION_PACKED if packed else CHUNK_FILE_VERSION, u32(len(chunks)), u32(splat_count), u32(sh_degree)}
     mem.copy(&out[4], &fields, 16)
     frame: ShFrame = sh_frame
     mem.copy(&out[20], &frame, size_of(ShFrame))
+    scale: f32 = sh_scale
+    mem.copy(&out[20 + size_of(ShFrame)], &scale, 4)
     for c, i in chunks {
         record: ChunkRecord = {start = u32(c.start), count = u32(c.count), radius = c.radius, centre = c.centre}
         record.steps = u32(len(c.coverage))
@@ -79,13 +87,15 @@ ChunkFileDecodeHeader :: proc(bytes: []u8, chunks: []Chunk, shares: [][COVERAGE_
     }
     fields: [4]u32
     mem.copy(&fields, &bytes[4], 16)
-    if fields[0] != CHUNK_FILE_VERSION || int(fields[1]) > len(chunks) || int(fields[1]) > len(shares) || fields[3] > 3 {
+    if (fields[0] != CHUNK_FILE_VERSION && fields[0] != CHUNK_FILE_VERSION_PACKED) || int(fields[1]) > len(chunks) || int(fields[1]) > len(shares) || fields[3] > 3 {
         return
     }
     info.chunk_count, info.splat_count, info.sh_degree = int(fields[1]), int(fields[2]), int(fields[3])
     mem.copy(&info.sh_frame, &bytes[20], size_of(ShFrame))
+    info.packed = fields[0] == CHUNK_FILE_VERSION_PACKED
+    if info.packed { mem.copy(&info.sh_scale, &bytes[20 + size_of(ShFrame)], 4) }
     info.data_offset = ChunkFileDataOffset(info.chunk_count)
-    info.sh_offset = ChunkFileShOffset(info.data_offset, info.splat_count)
+    info.sh_offset = ChunkFileShOffset(info.data_offset, info.splat_count, PACKED_SPLAT_BYTES if info.packed else size_of(Splat))
     if len(bytes) < info.data_offset {
         return
     }
@@ -104,4 +114,34 @@ ChunkFileDecodeHeader :: proc(bytes: []u8, chunks: []Chunk, shares: [][COVERAGE_
         total += int(record.count)
     }
     return info, total == info.splat_count
+}
+
+// The size of a packed file (version 3) of this many chunks and splats.
+ChunkFilePackedSize :: proc(chunk_count, splat_count, sh_degree: int) -> int {
+    data_offset: int = ChunkFileDataOffset(chunk_count)
+    if sh_degree <= 0 { return data_offset + splat_count * PACKED_SPLAT_BYTES }
+    return ChunkFileShOffset(data_offset, splat_count, PACKED_SPLAT_BYTES) + splat_count * ShPerSplat(sh_degree)
+}
+
+// Writes the whole packed file into `out` (`ChunkFilePackedSize` bytes) and returns how many: the header, the splats of `cloud` (in chunk order, as
+// `ChunksBuild` left them) packed relative to their chunk, then the coefficients `sh` (`ShPerSplat(sh_degree)` a splat, in the same order, nil
+// without harmonics) as bytes. `sh_scale` is chosen here from the largest coefficient.
+ChunkFileEncodePacked :: proc(chunks: []Chunk, cloud: []Splat, sh: []f16, sh_degree: int, sh_frame: ShFrame, out: []u8) -> int {
+    size: int = ChunkFilePackedSize(len(chunks), len(cloud), sh_degree if len(sh) > 0 else 0)
+    assert(len(out) >= size)
+    degree: int = sh_degree if len(sh) > 0 else 0
+    scale: f32 = ShPackScale(sh) if degree > 0 else 0
+    header_size: int = ChunkFileEncodeHeader(chunks, len(cloud), degree, sh_frame, out, true, scale)
+    mem.zero(&out[header_size], size - header_size)
+    for chunk in chunks {
+        for i in chunk.start ..< chunk.start + chunk.count {
+            SplatPack(cloud[i], chunk, out[header_size + i * PACKED_SPLAT_BYTES:][:PACKED_SPLAT_BYTES])
+        }
+    }
+    if degree > 0 {
+        per: int = ShPerSplat(degree)
+        sh_offset: int = ChunkFileShOffset(header_size, len(cloud), PACKED_SPLAT_BYTES)
+        ShPackBytes(sh[:len(cloud) * per], scale, out[sh_offset:][:len(cloud) * per])
+    }
+    return size
 }
