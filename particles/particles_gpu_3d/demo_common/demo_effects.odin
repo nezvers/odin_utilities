@@ -45,13 +45,25 @@ init :: proc(ctx: ^kit.Context) {
     fountain_carry, fire_carry, smoke_carry = 0, 0, 0
     next_firework, next_ripple = 0.5, 0
     bursts, dirty_bytes, alive, lit_pixels = 0, 0, 0, 0
-    // a glow on the ground that lives as long as the demo: one particle, GROUND facing, a chunk of its own
+    effects_on = {.FOUNTAIN = true, .FIRE = true, .RIPPLES = true, .FIREWORKS = true}
+    glow()
+}
+
+// a glow on the ground that lives as long as the demo: one particle, GROUND facing, a chunk of its own (spawns step over its slot)
+glow :: proc() {
     _ = gp.ParticleSystemSpawn(&system, {
         position = {0, 0.01, 0}, lifetime = {1e6, 1e6}, facing = .GROUND,
         color_start = {{0.15, 0.2, 0.35, 0.8}, {0.15, 0.2, 0.35, 0.8}}, color_end = {{0.15, 0.2, 0.35, 0.8}, {0.15, 0.2, 0.35, 0.8}},
         size_start = {18, 18}, sprite = {rect = DOT_RECT},
     }, 1)
 }
+
+// keys 1 to 4 turn these on and off
+Effect :: enum { FOUNTAIN, FIRE, RIPPLES, FIREWORKS }
+effect_keys := [Effect]kit.Key{.FOUNTAIN = .N1, .FIRE = .N2, .RIPPLES = .N3, .FIREWORKS = .N4}
+effect_names := [Effect]string{.FOUNTAIN = "fountain", .FIRE = "fire and smoke", .RIPPLES = "ripples", .FIREWORKS = "fireworks by themselves"}
+effects_on: [Effect]bool
+alive_after_clear: int
 
 finit :: proc(ctx: ^kit.Context) {
     kit.TextureUnload(ctx, view_texture)
@@ -117,14 +129,26 @@ firework :: proc() {
 update :: proc(ctx: ^kit.Context) {
     dt: f32 = ctx.delta_time
     gp.ParticleSystemUpdate(&system, dt)
-    _ = gp.ParticleSystemEmit(&system, FOUNTAIN, 450, dt, &fountain_carry)
-    _ = gp.ParticleSystemEmit(&system, FIRE, 140, dt, &fire_carry)
-    _ = gp.ParticleSystemEmit(&system, SMOKE, 22, dt, &smoke_carry)
-    if system.time >= next_ripple {
-        _ = gp.ParticleSystemSpawn(&system, RIPPLE, 1)
-        next_ripple += 0.45
+    keys: [Effect]kit.Key = effect_keys
+    for effect in Effect {
+        if kit.KeyPressed(&ctx.input, keys[effect]) { effects_on[effect] = !effects_on[effect] }
     }
-    if system.time >= next_firework || kit.KeyPressed(&ctx.input, .SPACE) {
+    // C ends every particle at once (the glow comes back); the streams go on if they are on
+    if kit.KeyPressed(&ctx.input, .C) {
+        gp.ParticleSystemClear(&system)
+        glow()
+        alive_after_clear = gp.ParticleSystemAlive(&system)
+    }
+    if effects_on[.FOUNTAIN] { _ = gp.ParticleSystemEmit(&system, FOUNTAIN, 450, dt, &fountain_carry) }
+    if effects_on[.FIRE] {
+        _ = gp.ParticleSystemEmit(&system, FIRE, 140, dt, &fire_carry)
+        _ = gp.ParticleSystemEmit(&system, SMOKE, 22, dt, &smoke_carry)
+    }
+    if effects_on[.RIPPLES] && system.time >= next_ripple {
+        _ = gp.ParticleSystemSpawn(&system, RIPPLE, 1)
+        next_ripple = system.time + 0.45
+    }
+    if (effects_on[.FIREWORKS] && system.time >= next_firework) || kit.KeyPressed(&ctx.input, .SPACE) {
         firework()
         next_firework = system.time + 1.3
     }
@@ -153,8 +177,15 @@ draw :: proc(ctx: ^kit.Context) {
     uploaded: int = particles_drawer.uploaded() if drawer_ready else 0
     kit.DrawText(ctx, fmt.tprintf("%d particles alive of %d, 1 draw call (%s). Spawned this frame: %d bytes; copied to the GPU: %.1f KB", alive, CAPACITY,
         particles_drawer.name if drawer_ready else "no GPU drawer", dirty_bytes, f32(uploaded) / 1024), {10, 10}, 18, kit.WHITE)
-    kit.DrawText(ctx, "fountain (VELOCITY facing), fire (8 frame flipbook, added light), smoke, fireworks (sparks + random shards), ripples (GROUND)", {10, 34}, 18, kit.GRAY)
-    kit.DrawText(ctx, "SPACE a firework, K ends the last one, M moves it, LEFT/RIGHT turn the camera", {10, 54}, 18, kit.GRAY)
+    names: [Effect]string = effect_names
+    toggles: string = fmt.tprintf("1 %s: %s   2 %s: %s   3 %s: %s   4 %s: %s", names[.FOUNTAIN], on_off(effects_on[.FOUNTAIN]), names[.FIRE], on_off(effects_on[.FIRE]),
+        names[.RIPPLES], on_off(effects_on[.RIPPLES]), names[.FIREWORKS], on_off(effects_on[.FIREWORKS]))
+    kit.DrawText(ctx, toggles, {10, 34}, 18, kit.GRAY)
+    kit.DrawText(ctx, "SPACE one firework now   K ends the last firework   M moves it   C clears every particle   LEFT/RIGHT turn the camera", {10, 54}, 18, kit.GRAY)
+}
+
+on_off :: proc(on: bool) -> string {
+    return "on" if on else "off"
 }
 
 read_lit :: proc(ctx: ^kit.Context) -> bool {
@@ -188,6 +219,22 @@ script: []kit.Step = {
     kit.Tap(.M),
     kit.Wait(60),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return system.refused == 0 }, "still nothing refused"),
+    // the keys: all four off, the ring empties down to the glow; one on, it fills again; C clears, the streams go on
+    kit.Tap(.N1), kit.Tap(.N2), kit.Tap(.N3), kit.Tap(.N4),
+    kit.Wait(300),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return alive == 1 }, "with every effect off only the glow is left"),
+    kit.Tap(.N1),
+    kit.Wait(60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return alive > 300 }, "1 starts the fountain again"),
+    kit.Tap(.N2), kit.Tap(.N3), kit.Tap(.N4),
+    kit.Wait(30),
+    kit.Tap(.C),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return alive_after_clear == 1 }, "C clears the particles, the glow comes back"),
+    // past a whole lap of the ring (about 20 s of spawns): the glow's slot must not stop the spawns
+    kit.Wait(1500),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return gp.ParticleSystemDrawCount(&system) == CAPACITY }, "the ring went round"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return alive > 800 && system.refused == 0 }, "after a lap the effects still spawn"),
     kit.Capture("particles_gpu_3d_effects"),
     kit.Wait(1),
 }

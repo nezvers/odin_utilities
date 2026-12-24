@@ -296,3 +296,31 @@ FacingTest :: proc(t: ^testing.T) {
     side: [3]f32 = ParticleCorner(state, {1, 0}, right, up, eye)
     testing.expect(t, abs(abs(side.y) - 1) < 1e-5 && abs(side.x) < 1e-5, "the width is across the line of sight")
 }
+
+// A particle that lives long (a glow, a decal) must not stop the ring when it comes round to its slot: spawns step over it (found in the
+// demo: its ground glow in slot 0 refused every spawn after the first lap).
+@(test)
+LongLivedTest :: proc(t: ^testing.T) {
+    buffer: [8]GpuParticle
+    s: ParticleSystem
+    ParticleSystemInit(&s, buffer[:], ATLAS)
+    params: SpawnParams = spark()
+    params.lifetime = {1e6, 1e6}
+    _ = ParticleSystemSpawn(&s, params, 1)
+    params.lifetime = {0.5, 0.5}
+    for _ in 0 ..< 20 {
+        ParticleSystemUpdate(&s, 1)
+        burst: ParticleBurst = ParticleSystemSpawn(&s, params, 5)
+        testing.expect_value(t, burst.count, 5)
+    }
+    testing.expect_value(t, s.refused, 0)
+    testing.expect(t, ParticleEvaluate(buffer[0], s.time).alive, "the long lived one lives on")
+    // a burst laid over the long lived slot covers one slot more than it has particles, and ending it leaves that one alone
+    s.next = 6
+    ParticleSystemUpdate(&s, 1)
+    burst: ParticleBurst = ParticleSystemSpawn(&s, params, 4)
+    testing.expect_value(t, burst.count, 4)
+    testing.expect_value(t, burst.span, 5)
+    ParticleBurstKill(&s, burst)
+    testing.expect_value(t, ParticleSystemAlive(&s), 1)
+}

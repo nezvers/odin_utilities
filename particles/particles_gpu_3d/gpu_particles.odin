@@ -95,13 +95,16 @@ SpawnParams :: struct {
 
 // What to do when the next slot of the ring still holds a living particle.
 WhenFull :: enum u8 {
-    REFUSE,         // the spawn stops there; `ParticleSystem.refused` counts what was not spawned (size the ring by rate * longest life)
-    REPLACE_OLDEST, // the living particle is ended and replaced, as most GPU particle systems do
+    REFUSE,         // the spawn steps over it to the next dead slot; with none left in the whole ring it stops, `ParticleSystem.refused` counts
+                    // what was not spawned (size the ring by rate * longest life). A long lived particle never blocks the ring.
+    REPLACE_OLDEST, // the living particle is ended and replaced, as most GPU particle systems do (a long lived one too: give those a
+                    // system of their own, or use REFUSE)
 }
 
 // A run of particles of one spawn call. Move or end it as one thing; a slot reused by a later spawn is left alone.
 ParticleBurst :: struct {
-    first, count:   int,
+    first, count:   int,     // the first slot and the particles spawned
+    span:           int,     // slots from `first` the particles lie in (more than `count` where living particles were stepped over)
     born_min, born_max: f32, // the spawn times of its particles lie in this window (a stream spreads them over a frame)
     rebases:        int,     // ParticleSystem.rebases when it was spawned: its window moves back with the system's times
 }
@@ -179,23 +182,43 @@ ParticleSystemSpawnAt :: proc(s: ^ParticleSystem, params: SpawnParams, count: in
     burst: ParticleBurst = {first = s.next, born_min = s.time - back - spread, born_max = s.time - back, rebases = s.rebases}
     capacity: int = len(s.particles)
     for i in 0 ..< count {
-        slot: ^GpuParticle = &s.particles[s.next]
-        if slot.spawn_time + slot.lifetime > s.time && slot.lifetime > 0 {
-            if s.when_full == .REFUSE {
-                s.refused += count - i
+        // the next dead slot: past living ones with REFUSE (one lap at most), the next slot whatever it holds with REPLACE_OLDEST
+        found: bool = false
+        for _ in 0 ..< capacity {
+            if !slotAlive(s, s.particles[s.next]) {
+                found = true
                 break
             }
-            s.replaced += 1
+            if s.when_full == .REPLACE_OLDEST {
+                s.replaced += 1
+                found = true
+                break
+            }
+            s.next = (s.next + 1) % capacity
         }
+        if !found {
+            s.refused += count - i
+            break
+        }
+        if burst.count == 0 {
+            burst.first = s.next
+        }
+        slot: ^GpuParticle = &s.particles[s.next]
         born: f32 = s.time - back - (spread * (f32(i) + 0.5) / f32(count) if spread > 0 else 0)
         slot^ = particleMake(s, params, born)
         s.last_death = max(s.last_death, born + slot.lifetime)
         markDirty(s, s.next)
         s.high_water = max(s.high_water, s.next + 1)
+        burst.span = (s.next - burst.first + capacity) % capacity + 1
         s.next = (s.next + 1) % capacity
         burst.count += 1
     }
     return burst
+}
+
+@(private)
+slotAlive :: proc(s: ^ParticleSystem, p: GpuParticle) -> bool {
+    return p.lifetime > 0 && s.time - p.spawn_time < p.lifetime
 }
 
 // For a stream: how many particles to spawn this frame at `rate` per second, keeping the fraction in `carry` between frames.
@@ -217,7 +240,7 @@ ParticleSystemEmit :: proc(s: ^ParticleSystem, params: SpawnParams, rate, delta_
 
 // Moves the living particles of a burst by `offset` (an effect carried by something that moved). Slots a later spawn took are left alone.
 ParticleBurstMove :: proc(s: ^ParticleSystem, burst: ParticleBurst, offset: [3]f32) {
-    for i in 0 ..< burst.count {
+    for i in 0 ..< burst.span {
         slot: int = (burst.first + i) % len(s.particles)
         p: ^GpuParticle = &s.particles[slot]
         if burstHolds(s, burst, p^) {
@@ -229,7 +252,7 @@ ParticleBurstMove :: proc(s: ^ParticleSystem, burst: ParticleBurst, offset: [3]f
 
 // Ends the living particles of a burst now (they vanish at once; let them fade with a short lifetime of their own instead when it shows).
 ParticleBurstKill :: proc(s: ^ParticleSystem, burst: ParticleBurst) {
-    for i in 0 ..< burst.count {
+    for i in 0 ..< burst.span {
         slot: int = (burst.first + i) % len(s.particles)
         p: ^GpuParticle = &s.particles[slot]
         if burstHolds(s, burst, p^) {
