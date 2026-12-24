@@ -286,8 +286,8 @@ streamHeader :: proc(handle: rawptr) -> StreamOpen {
     }
     if info.packed {
         // the bytes of a read are unpacked through this buffer
-        stream_scratch = make([]u8, splats.STREAM_BLOCK * (splats.PACKED_SPLAT_BYTES + splats.ShPerSplat(info.sh_degree)))
-        splats.StreamEnablePacked(&stream, stream_scratch, info.sh_scale)
+        stream_scratch = make([]u8, splats.STREAM_BLOCK * (splats.PACKED_SPLAT_BYTES + splats.ShPackedBytes(info.sh_degree)))
+        splats.StreamEnablePacked(&stream, stream_scratch, info.sh_scale, info.sh_scale_high)
     }
     chunk_mode = true
     scene_count = min(file_splats, SPLATS_MAX)

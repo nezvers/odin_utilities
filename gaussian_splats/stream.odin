@@ -39,6 +39,9 @@ Stream :: struct {
     packed:      bool,
     scratch:     []u8,
     sh_scale:    f32,
+    sh_scale_high: f32,
+    sh_degree:   int,
+    sh_bytes:    int, // bytes of a splat's coefficients in a packed file
 }
 
 // Storage sizes the caller must give: a pool of whole blocks, `next` one entry a block, the others one entry a chunk.
@@ -63,18 +66,23 @@ StreamEnableSh :: proc(s: ^Stream, degree: int, sh_offset: int, sh_pool: []f16, 
     s.sh_pool, s.sh_offset, s.dirty = sh_pool, u64(sh_offset), dirty
 }
 
-// The file is packed (version 3, packed.odin): the splats are read as PACKED_SPLAT_BYTES records and the coefficients as bytes of `sh_scale`, into
-// `scratch` (STREAM_BLOCK * (PACKED_SPLAT_BYTES + coefficients a splat) bytes) and unpacked into the pool. `data_offset` and `sh_offset` are the
+// The file is packed (version 4, packed.odin): the splats are read as PACKED_SPLAT_BYTES records and the coefficients as `ShPackedBytes`, into
+// `scratch` (STREAM_BLOCK * (PACKED_SPLAT_BYTES + ShPackedBytes(degree)) bytes) and unpacked into the pool. `data_offset` and `sh_offset` are the
 // ones of the header. Call right after StreamInit (and StreamEnableSh).
-StreamEnablePacked :: proc(s: ^Stream, scratch: []u8, sh_scale: f32) {
-    assert(len(scratch) >= STREAM_BLOCK * (PACKED_SPLAT_BYTES + s.sh_per))
-    s.packed, s.scratch, s.sh_scale = true, scratch, sh_scale
+StreamEnablePacked :: proc(s: ^Stream, scratch: []u8, sh_scale, sh_scale_high: f32) {
+    s.sh_degree = 0
+    for degree in 1 ..= 3 {
+        if ShPerSplat(degree) == s.sh_per { s.sh_degree = degree }
+    }
+    s.sh_bytes = ShPackedBytes(s.sh_degree)
+    assert(len(scratch) >= STREAM_BLOCK * (PACKED_SPLAT_BYTES + s.sh_bytes))
+    s.packed, s.scratch, s.sh_scale, s.sh_scale_high = true, scratch, sh_scale, sh_scale_high
 }
 
 // The bytes of file one splat costs (with its coefficients).
 @(private = "file")
 streamBytesPerSplat :: proc(s: Stream) -> int {
-    if s.packed { return PACKED_SPLAT_BYTES + s.sh_per }
+    if s.packed { return PACKED_SPLAT_BYTES + s.sh_bytes }
     return size_of(Splat) + s.sh_per * size_of(f16)
 }
 
@@ -178,8 +186,8 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
             }
             coefficients: []u8
             if s.sh_per > 0 {
-                coefficients = s.scratch[STREAM_BLOCK * PACKED_SPLAT_BYTES:][:n * s.sh_per]
-                if !read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_per), coefficients) {
+                coefficients = s.scratch[STREAM_BLOCK * PACKED_SPLAT_BYTES:][:n * s.sh_bytes]
+                if !read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_bytes), coefficients) {
                     if fresh { streamGiveBack(s, chunk, block, before) }
                     break
                 }
@@ -188,7 +196,9 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
                 destination[i] = SplatUnpack(records[i * PACKED_SPLAT_BYTES:][:PACKED_SPLAT_BYTES], c, u32(c.start + have + i))
             }
             if s.sh_per > 0 {
-                ShUnpackBytes(coefficients, s.sh_scale, s.sh_pool[(int(block) * STREAM_BLOCK + fill) * s.sh_per:][:n * s.sh_per])
+                for i in 0 ..< n {
+                    ShUnpackSplat(coefficients[i * s.sh_bytes:][:s.sh_bytes], s.sh_degree, s.sh_scale, s.sh_scale_high, s.sh_pool[(int(block) * STREAM_BLOCK + fill + i) * s.sh_per:][:s.sh_per])
+                }
             }
         } else {
             bytes: []u8 = (cast([^]u8)raw_data(destination))[:n * size_of(Splat)]

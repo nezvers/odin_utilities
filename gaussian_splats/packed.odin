@@ -1,13 +1,12 @@
 package splats
 
-// The packed chunk file (version 3 of chunkfile.odin): 17 bytes a splat instead of 64, so a page downloads about a quarter of what the plain file
+// The packed chunk file (version 4 of chunkfile.odin): 17 bytes a splat instead of 64, so a page downloads about a quarter of what the plain file
 // holds. Quantised like SPZ, relative to the chunk the splat is in (a chunk's file range is still one byte range, a prefix too):
 //   position  3 x u16: the offset from the chunk centre in steps of radius / 32767 (a chunk's radius covers every centre in it)
 //   scale     3 x u8:  exp(b / 16 - 10), a step of 6 percent (error at most 3.2 percent of a scale)
 //   rotation  u32:     the smallest three components of the quaternion in 10 bits each (range +-1/sqrt 2) and the index of the largest in 2 bits
 //   colour    4 x u8:  rgb and opacity as they are
-// The harmonics are one byte each (`c * 127 / sh_scale`, `sh_scale` = the largest magnitude of the file, kept in the header), a quarter of
-// the half floats of the plain file. A splat comes back with `id` = its place in the file and `normal` recomputed; its covariance is the one of
+// The harmonics are a byte each for band 1 and 4 bits each for bands 2 and 3 (`ShPackedBytes`), with the two scales in the header. A splat comes back with `id` = its place in the file and `normal` recomputed; its covariance is the one of
 // the original within the steps above (a reflection, which a flip makes, comes back as the rotation with one axis negated: the same ellipsoid).
 //
 // Limits: the scale range is exp(-10) .. exp(5.9), a splat outside is clamped; a rotation has 10 bits a component (about 0.1 percent).
@@ -106,26 +105,66 @@ SplatUnpack :: proc(bytes: []u8, chunk: Chunk, id: u32) -> (s: Splat) {
     return
 }
 
-// The largest magnitude of the coefficients: the `sh_scale` of a file (at least a small number, so a flat cloud does not divide by zero).
-ShPackScale :: proc(sh: []f16) -> f32 {
-    biggest: f32 = 1e-3
-    for c in sh {
-        biggest = max(biggest, abs(f32(c)))
-    }
-    return biggest
+// The harmonics of one splat in the packed file: the band 1 numbers (3 a channel, 9 in all) as a byte each (`c * 127 / scale_low`), the numbers of the
+// bands 2 and 3 as 4 bits each (`c * 7 / scale_high`, two to a byte, like SPZ does): 9, 17 and 27 bytes for degree 1, 2 and 3 instead of 18, 48 and 90 as
+// half floats. The two scales are the largest magnitudes of the file, kept in the header: the higher bands are much smaller than band 1, so they get a scale of
+// their own.
+ShPackedBytes :: proc(degree: int) -> int {
+    if degree <= 0 { return 0 }
+    return 9 + (ShPerSplat(degree) - 9 + 1) / 2
 }
 
-// Coefficients to bytes (and back): `scale` is what 127 stands for.
-ShPackBytes :: proc(sh: []f16, scale: f32, out: []u8) {
-    assert(len(out) >= len(sh))
-    for c, i in sh {
-        out[i] = u8(i8(math.clamp(math.round(f32(c) / scale * 127), -127, 127)))
+// The two scales of a file: `sh` holds `ShPerSplat(degree)` numbers a splat, channel after channel (the layout of sh.odin).
+ShPackScales :: proc(sh: []f16, degree: int) -> (low, high: f32) {
+    per: int = ShPerSplat(degree)
+    dimension: int = per / 3
+    low, high = 1e-3, 1e-3
+    for splat in 0 ..< len(sh) / per {
+        for channel in 0 ..< 3 {
+            for k in 0 ..< dimension {
+                magnitude: f32 = abs(f32(sh[splat * per + channel * dimension + k]))
+                if k < 3 { low = max(low, magnitude) } else { high = max(high, magnitude) }
+            }
+        }
+    }
+    return
+}
+
+// One splat's coefficients (`ShPerSplat(degree)`) into `out` (`ShPackedBytes(degree)`).
+ShPackSplat :: proc(c: []f16, degree: int, scale_low, scale_high: f32, out: []u8) {
+    per: int = ShPerSplat(degree)
+    dimension: int = per / 3
+    assert(len(c) >= per && len(out) >= ShPackedBytes(degree))
+    for channel in 0 ..< 3 {
+        for k in 0 ..< 3 {
+            out[channel * 3 + k] = u8(i8(math.clamp(math.round(f32(c[channel * dimension + k]) / scale_low * 127), -127, 127)))
+        }
+    }
+    for i in 9 ..< ShPackedBytes(degree) { out[i] = 0 }
+    j: int
+    for channel in 0 ..< 3 {
+        for k in 3 ..< dimension {
+            q: u8 = u8(i32(math.clamp(math.round(f32(c[channel * dimension + k]) / scale_high * 7), -7, 7)) + 8) // 1 .. 15
+            out[9 + j / 2] |= q << (4 * u32(j % 2))
+            j += 1
+        }
     }
 }
 
-ShUnpackBytes :: proc(bytes: []u8, scale: f32, out: []f16) {
-    assert(len(out) >= len(bytes))
-    for b, i in bytes {
-        out[i] = f16(f32(i8(b)) / 127 * scale)
+ShUnpackSplat :: proc(bytes: []u8, degree: int, scale_low, scale_high: f32, out: []f16) {
+    per: int = ShPerSplat(degree)
+    dimension: int = per / 3
+    for channel in 0 ..< 3 {
+        for k in 0 ..< 3 {
+            out[channel * dimension + k] = f16(f32(i8(bytes[channel * 3 + k])) / 127 * scale_low)
+        }
+    }
+    j: int
+    for channel in 0 ..< 3 {
+        for k in 3 ..< dimension {
+            q: i32 = i32((bytes[9 + j / 2] >> (4 * u32(j % 2))) & 15) - 8
+            out[channel * dimension + k] = f16(f32(q) / 7 * scale_high)
+            j += 1
+        }
     }
 }
