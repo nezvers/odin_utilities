@@ -1,7 +1,7 @@
 package web_stream
 
 // The demo of the splats as a page, streaming a chunk file over HTTP range requests, in a headless browser: builds the page (demo_kit/tool/web), makes
-// a small chunk file with harmonics of its own (the real ones are git ignored captures), serves both from a folder, presses U and waits for the
+// a small chunk file with harmonics of its own (the real ones are git ignored captures), serves both from a folder, asks the page for the chunk file and waits for the
 // pages of the file to arrive. Fails when the page writes an error (a harmonics texture the browser refuses, a shader that does not compile), when
 // no page of the file was read or when the picture did not change. Exit 1 on a failure, 3 when no browser is installed.
 //     odin run gaussian_splats/tool/web_stream [-- chrome|edge|firefox]       (from odin_utilities)
@@ -163,9 +163,8 @@ main :: proc() {
     if browser_drive.DriverWaitUntil(driver, "window.odinStarted === true", 30000) != .NONE { fail("the page did not start") }
     browser_drive.DriverWait(driver, 500)
 
-    // a click gives the page the keyboard, then U opens the chunk file
-    browser_drive.DriverClick(driver, 640, 600)
-    if error := browser_drive.DriverPress(driver, "u"); error != .NONE { fail(fmt.tprintf("the key U was not sent: %v", error)) }
+    // the page opens the chunk file when it is asked to (a person chooses it in the scene list)
+    if _, error := browser_drive.DriverEvaluate(driver, "window.splatStreamAutostart = true"); error != .NONE { fail(fmt.tprintf("the page was not asked for the chunk file: %v", error)) }
     if measure_file != "" {
         started: time.Tick = time.tick_now()
         last_count: int = -1

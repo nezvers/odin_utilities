@@ -131,6 +131,13 @@ const splatStreamJsImports = {
 			return done === length ? 1 : -1;
 		},
 
+		// A page that hosts the demo asks for the streamed file by setting `window.splatStreamAutostart = true` (the check of tool/web_stream does): read once.
+		splat_stream_autostart: function () {
+			const asked = window.splatStreamAutostart === true;
+			window.splatStreamAutostart = false;
+			return asked ? 1 : 0;
+		},
+
 		splat_stream_close: function (handle) {
 			splatStreamFiles[handle - 1] = null;
 		},

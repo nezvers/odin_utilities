@@ -30,6 +30,11 @@ rangePending :: proc() -> bool {
     return false
 }
 
+// A window program chooses the streamed file in the scene list
+streamRequested :: proc() -> bool {
+    return false
+}
+
 closeRange :: proc(handle: rawptr) {
     os.close(cast(^os.File)handle)
 }
