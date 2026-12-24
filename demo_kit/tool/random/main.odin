@@ -17,12 +17,14 @@
 // programs or use the network is left out and named: random keys and clicks could use that. A failure is a panic, an assertion, a bad index or a free of
 // what was not allocated; what a demo should show is not known to random input (that is what Always and Never in a script are for).
 //
-// It writes a small program per library into random_demos/ (git ignored), builds it once and runs its seeds beside each other: they have nothing to do with each
-// other, and a demo with much to draw takes a second for one.
+// It writes a small program per library into random_demos/ (git ignored; `--work <folder>` puts them elsewhere, so that two runs at once do not build over
+// each other's programs), builds it once and runs its seeds beside each other: they have nothing to do with each other, and a demo with much to draw takes a
+// second for one. The programs import through the collection `utilities` (odin_utilities), so they can be built in any folder.
 package random_demos_tool
 
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:path/slashpath"
 import "core:slice"
 import "core:strconv"
@@ -39,8 +41,8 @@ package main
 
 import "core:os"
 import "core:strconv"
-import demo_common "../../LIBRARY/demo_common"
-import kit "../../demo_kit"
+import demo_common "utilities:LIBRARY/demo_common"
+import kit "utilities:demo_kit"
 
 main :: proc() {
     seed, _ := strconv.parse_u64(os.args[1])
@@ -57,6 +59,7 @@ main :: proc() {
     frames: uint = 1200
     jobs: uint = uint(max(os.get_processor_core_count() - 2, 1))
     events: bool
+    work: string
     wanted: [dynamic]string
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
@@ -64,6 +67,11 @@ main :: proc() {
         switch arguments[i] {
         case "--events":
             events = true
+            continue
+        case "--work":
+            i += 1
+            if i >= len(arguments) { usage() }
+            work = arguments[i]
             continue
         case "--seeds": value = &seeds
         case "--frames": value = &frames
@@ -83,6 +91,10 @@ main :: proc() {
         number, ok := strconv.parse_uint(arguments[i] if i < len(arguments) else "")
         if !ok { usage() }
         value^ = number
+    }
+    if work != "" && !filepath.is_abs(work) {
+        started, _ := os.get_working_directory(context.allocator)
+        work, _ = filepath.join({started, work}, context.allocator)      // the folder is named from where the tool was started
     }
     if err := os.set_working_directory(#directory + "../../.."); err != nil {       // odin_utilities, wherever it was started
         fmt.println("cannot go to odin_utilities:", err)
@@ -112,7 +124,7 @@ main :: proc() {
         library.name = name
         append(&played, library)
     }
-    failed: int = playAll(played[:], first_seed, seeds, frames, max(jobs, 1), events)
+    failed: int = playAll(played[:], first_seed, seeds, frames, max(jobs, 1), events, work)
     if failed > 0 {
         fmt.printfln("FAILED: %d of %d libraries", failed, len(played))
         os.exit(1)
@@ -121,7 +133,7 @@ main :: proc() {
 }
 
 usage :: proc() -> ! {
-    fmt.println("usage: odin run tool/random -- [--seeds N] [--seed S] [--frames F] [--jobs J] [--events] [library...]")
+    fmt.println("usage: odin run tool/random -- [--seeds N] [--seed S] [--frames F] [--jobs J] [--events] [--work folder] [library...]")
     os.exit(1)
 }
 
@@ -226,9 +238,10 @@ Job :: struct {
 OPTIMIZE_FROM :: 4
 
 // Builds every host and runs its seeds, `jobs` processes at a time. Returns how many libraries failed.
-playAll :: proc(libraries: []^Library, first_seed: u64, seeds: uint, frames: uint, jobs: uint, events: bool) -> (failed: int) {
+playAll :: proc(libraries: []^Library, first_seed: u64, seeds: uint, frames: uint, jobs: uint, events: bool, work: string) -> (failed: int) {
     missed, known: int
     here, _ := os.get_working_directory(context.allocator)
+    hosts: string = work if work != "" else fmt.aprintf("%s/%s", here, HOSTS)
     waiting: [dynamic]Job
     running: [dynamic]Job
     for library in libraries { append(&waiting, Job{library = library, build = true}) }
@@ -236,7 +249,7 @@ playAll :: proc(libraries: []^Library, first_seed: u64, seeds: uint, frames: uin
         for len(running) < int(jobs) && len(waiting) > 0 {
             job: Job = pop_front(&waiting)
             if job.library.failed { continue }
-            if !start(&job, here, seeds, frames) {
+            if !start(&job, here, hosts, seeds, frames) {
                 job.library.failed = true
                 failed += 1
                 continue
@@ -306,7 +319,7 @@ traceSeed :: proc(job: Job, frames: uint) {
     // what was not written yet is the waiting after the last input: the failure comes during it
     text: string = strings.concatenate({string(data), "    kit.Wait(60),\n}\n"}, context.temp_allocator)
     if os.write_entire_file(path, text) == nil {
-        fmt.printfln("     its input as a script: %s/%s/seed_%d.odin.txt", HOSTS, library.name, job.seed)
+        fmt.printfln("     its input as a script: %s", path)
     }
 }
 
@@ -345,7 +358,7 @@ printMissed :: proc(library: ^Library) -> (missed: int) {
 }
 
 // Starts the process of a job, its output into a file of its own. The first one of a library writes the host program.
-start :: proc(job: ^Job, here: string, seeds: uint, frames: uint) -> bool {
+start :: proc(job: ^Job, here: string, hosts: string, seeds: uint, frames: uint) -> bool {
     library: ^Library = job.library
     command: []string
     optimize: string = "-o:minimal"
@@ -353,7 +366,7 @@ start :: proc(job: ^Job, here: string, seeds: uint, frames: uint) -> bool {
     if job.build {
         library.start = time.tick_now()
         flat, _ := strings.replace_all(library.name, "/", "_", context.allocator)
-        library.host = fmt.aprintf("%s/%s/%s", here, HOSTS, flat)
+        library.host = fmt.aprintf("%s/%s", hosts, flat)
         if err := os.make_directory_all(library.host); err != nil && !os.is_directory(library.host) {
             fmt.printfln("FAIL %-24s cannot make %s: %v", library.name, library.host, err)
             return false
@@ -365,7 +378,7 @@ start :: proc(job: ^Job, here: string, seeds: uint, frames: uint) -> bool {
             return false
         }
         if seeds >= OPTIMIZE_FROM { optimize = "-o:speed" }
-        command = {"odin", "build", library.host, optimize, fmt.tprintf("-out:%s/random.exe", library.host)}
+        command = {"odin", "build", library.host, optimize, fmt.tprintf("-collection:utilities=%s", here), fmt.tprintf("-out:%s/random.exe", library.host)}
         job.log = fmt.aprintf("%s/build.log", library.host)
     } else {
         count: string = "0" if job.script else "1"

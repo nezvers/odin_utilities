@@ -41,7 +41,7 @@ webBuild :: proc(dirs: []string) -> (check: ^WebCheck) {
         append(&workers, thread.create_and_start_with_data(check, webWorker))
     }
     for worker in workers { thread.join(worker); thread.destroy(worker) }
-    for i in 0 ..< len(dirs) { os.remove(fmt.tprintf("web_check_%d.log", i)) }       // see runAll: an inherited handle can keep one
+    for i in 0 ..< len(dirs) { os.remove(workPath(fmt.tprintf("web_check_%d.log", i))) }       // see runAll: an inherited handle can keep one
     return
 }
 
