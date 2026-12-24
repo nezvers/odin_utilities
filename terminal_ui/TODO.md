@@ -9,4 +9,4 @@
 - [ ] (low) The extras of the multiplexer plan: pictures kept inside their pane, sessions shared over `peer_to_peer`, an `ai_messaging` channel or an agent in a pane.
 - [x] (medium) `ConsoleFontsTest` (`glyphs.odin`) checks only single character literals: scan string literals too (the frames of spinners and loading bars, borders written as strings), so a symbol in a string that Consolas or Lucida Console lacks after `BasicGlyph` is caught.
 - [ ] (low) `virtual_terminal`: `VtKeepCells` takes one slice of copied cells; a second holder (another view drawn from a pane's history beside copy mode) needs a short list of them, else a full table renumbers under it.
-- [ ] (medium) `terminal_multiplexer`: a `DaemonTest` step with a popup (`display-popup`) and a menu over the pane, so the bytes sent for those are compared by the mirror too (today: panes, resize, copy mode with history, clusters and links).
+- [x] (medium) `terminal_multiplexer`: a `DaemonTest` step with a popup (`display-popup`) and a menu over the pane, so the bytes sent for those are compared by the mirror too (today: panes, resize, copy mode with history, clusters and links).

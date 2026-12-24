@@ -1270,6 +1270,64 @@ DaemonTest :: proc(t: ^testing.T) {
     }
     EventSend(&client, tui.Key{code = .CHARACTER, character = 'q'})
 
+    // a menu and a popup over the pane: their frames are drawn over the panes and compared by the mirror like any other (`MenuDraw`, `PopupDraw`).
+    // The text is looked for in the client's frame (the test's own terminal stayed 60 x 10 when the client became 40 x 8); a command run here on the
+    // client's context marks nothing to draw, so the step does.
+    shownWith :: proc(d: ^Daemon, client: ^Wire, attached: ^DaemonClient, text: string, frames: int) -> bool {
+        attached.dirty = true
+        started: time.Time = time.now()
+        for time.since(started) < 10 * time.Second {
+            DaemonStep(d, false)
+            WirePoll(client)
+            if attached.mirror_frames > frames && !attached.dirty {
+                line: strings.Builder = strings.builder_make(context.temp_allocator)
+                for cell in attached.screen.front[:attached.screen.columns * attached.screen.rows] {
+                    strings.write_rune(&line, cell.character)
+                }
+                if strings.contains(strings.to_string(line), text) {
+                    return true
+                }
+                attached.dirty = true                    // a pump may be needed first (the popup's program): draw again
+            }
+            IpcSleep(2)
+        }
+        return false
+    }
+    if attached != nil {
+        // the `q` above is still on its way: a menu open before it arrives takes it and closes
+        started = time.now()
+        for pane.copy != nil && time.since(started) < 10 * time.Second {
+            DaemonStep(d, false)
+            WirePoll(&client)
+            IpcSleep(2)
+        }
+        testing.expect(t, pane.copy == nil, "q leaves copy mode")
+        before_menu: int = attached.mirror_frames
+        testing.expect(t, CommandRunText(&attached.ctx, "display-menu -T Pick -x 0 -y 0 Alpha a 'display-message alpha' '' Beta b 'display-message beta'"), attached.ctx.message)
+        testing.expect(t, shownWith(d, &client, attached, "Alpha", before_menu), "a frame with the menu was compared")
+        testing.expect(t, attached.ctx.menu.open)
+        EventSend(&client, tui.Key{code = .ESCAPE})
+        started = time.now()
+        for attached.ctx.menu.open && time.since(started) < 10 * time.Second {
+            DaemonStep(d, false)
+            WirePoll(&client)
+            IpcSleep(2)
+        }
+        testing.expect(t, !attached.ctx.menu.open, "Escape closes the menu")
+
+        when ODIN_OS == .Windows {
+            POPPED :: "display-popup -T Pop -w 30 -h 5 'cmd /k echo popped'"
+        } else {
+            POPPED :: "display-popup -T Pop -w 30 -h 5 'echo popped; sleep 30'"
+        }
+        before_popup: int = attached.mirror_frames
+        testing.expect(t, CommandRunText(&attached.ctx, POPPED), attached.ctx.message)
+        testing.expect(t, shownWith(d, &client, attached, "popped", before_popup), "a frame with the popup was compared")
+        testing.expect(t, attached.ctx.popup.pane != nil)
+        testing.expect(t, CommandRunText(&attached.ctx, "display-popup -C"), attached.ctx.message)
+        testing.expect(t, attached.ctx.popup.pane == nil, "-C closes the popup")
+    }
+
     // the prefix and `d` detach, the session stays
     EventSend(&client, tui.Key{code = .CHARACTER, character = 'b', modifiers = {.CTRL}})
     EventSend(&client, tui.Key{code = .CHARACTER, character = 'd'})
