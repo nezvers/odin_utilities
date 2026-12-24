@@ -68,8 +68,6 @@ MAX_H :: 1440
 view_texture: kit.Texture
 // Opaque objects (objects.odin): spheres and a floor, rendered by rays into a buffer at most OBJECTS_W wide and shown under the splats, which fade where they meet
 // them. The same buffer feeds the CPU reference and the graphics card (as a depth texture), so the two pictures can be compared.
-// the fade on WebGL differs from the CPU reference by 10 to 15 of 255 (D3D11 and OpenGL under 1.0); cause not found, so the web page does not check it
-WEBGL_FADE_UNVERIFIED :: ODIN_OS == .JS
 OBJECTS_W :: 640
 objects_on: bool
 objects_soft: f32 = 0.5      // the fade distance, in the units of the scene
@@ -841,7 +839,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Compare with the CPU reference##compare") }, "the compare button with objects"),
     kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return objects_on && (!gpu_ready || WEBGL_FADE_UNVERIFIED || (difference >= 0 && difference < 3)) }, "the objects and the fade agree with the CPU reference"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return objects_on && (!gpu_ready || (difference >= 0 && difference < 3)) }, "the objects and the fade agree with the CPU reference"),
     kit.Capture("splats_objects"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Objects in the scene##objects", 0.1) }, "the switch for the objects again"),
