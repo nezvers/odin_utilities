@@ -108,3 +108,32 @@ projecting_a_range_keeps_the_index_of_the_whole_array_and_grow_widens :: proc(t:
     // Axes twice as long: the screen covariance (minus the low pass) is four times as big.
     testing.expect(t, abs((wide.covariance[0] - LOW_PASS) / (plain.covariance[0] - LOW_PASS) - 4) < 1e-3)
 }
+
+// A camera that orbits the cloud must not make a chunk jump to another density: with levels and nearest-first spending a chunk went from an eighth to all of
+// its splats when another chunk became the nearest, and sections of the picture popped in and out.
+@(test)
+select_changes_a_chunk_by_a_few_splats_when_the_camera_turns_a_degree :: proc(t: ^testing.T) {
+    cloud: [dynamic]Splat = random_cloud(8000, 9)
+    defer delete(cloud)
+    chunks: [CHUNKS_MAX]Chunk
+    n: int = ChunksBuild(cloud[:], chunks[:], 500)
+    candidates: [CHUNKS_MAX]Candidate
+    out: [CHUNKS_MAX]Selected
+    before: [CHUNKS_MAX]int
+    for degrees in 0 ..< 360 {
+        angle: f32 = math.to_radians(f32(degrees))
+        view: View = ViewMake({40 * math.cos(angle), 12, 40 * math.sin(angle)}, {0, 3, 0}, {0, 1, 0}, 640, 360, 60)
+        count, total := ChunksSelect(chunks[:n], view, 3000, candidates[:], out[:])
+        testing.expect(t, total <= 3000)
+        now: [CHUNKS_MAX]int
+        for k in 0 ..< count { now[out[k].chunk] = int(out[k].count) }
+        if degrees > 0 {
+            for i in 0 ..< n {
+                if before[i] > 0 && now[i] > 0 {
+                    testing.expectf(t, abs(now[i] - before[i]) * 4 <= chunks[i].count, "chunk %d went from %d to %d of %d splats in one degree", i, before[i], now[i], chunks[i].count)
+                }
+            }
+        }
+        before = now
+    }
+}
