@@ -5,7 +5,7 @@ package gpu_particles_2d_karl2d
 // pixels of a 2D `Camera` itself; the layer's 3D camera is not used. The ring lives in an instance buffer of the layer as it is (6 texel
 // instances, `r3d_instance_buffer_create`); a draw copies only the slots written since the last one into it, as the raylib glue does.
 //
-// Limits: alpha over only; `Camera.flip_y` is not followed. Call between `r3d_begin_scene` and `r3d_end_scene` (any 3D camera), with
+// Limits: `Camera.flip_y` is not followed. Call between `r3d_begin_scene` and `r3d_end_scene` (any 3D camera), with
 // `Init_Options.depth_test = true` and the layer started (`r3d_init`); the particles are in front of what was drawn before them.
 
 import k2 "../../../karl2d"
@@ -80,8 +80,9 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
 }
 
 // Uploads what changed and draws the system with `atlas` as seen by `camera` into the current target of `target_size` pixels. `snap` > 0 rounds every position to a
-// grid of that many world pixels. Nothing is drawn when nothing lives.
-DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, camera: k2.Camera, target_size: [2]f32, snap: f32 = 0, nearest: bool = true) {
+// grid of that many world pixels. `blend` as raylib's blend mode (`.Additive` for glowing systems, `.Premultiplied` with a premultiplied
+// atlas). Nothing is drawn when nothing lives.
+DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, camera: k2.Camera, target_size: [2]f32, snap: f32 = 0, nearest: bool = true, blend: k2.R3d_Blend_Mode = .Alpha) {
     DrawerUpload(d, s)
     count: int = gp.ParticleSystemDrawCount(s)
     if count == 0 {
@@ -93,6 +94,7 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, camera:
     material.shader = d.shader
     material.unlit = true
     material.blend = true
+    material.blend_mode = blend
     material.double_sided = true
     material.nearest = nearest
     material.albedo = atlas

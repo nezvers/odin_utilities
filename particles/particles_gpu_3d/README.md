@@ -70,13 +70,13 @@ Karl2D: `glue_karl2d` (`DrawerInit(&drawer, len(ring))`, `DrawerDraw(&drawer, &s
 | `size_start`, `size_end` | world units, linear over the life (`size_end` left zero: no change) |
 | `rotation`, `spin` | radians, radians per second (CAMERA and GROUND facing) |
 | `facing` | `CAMERA` billboard, `VELOCITY` (stretched along the motion by `stretch` seconds: sparks, rain), `GROUND` (flat: ripples, shock rings, decals) |
-| `additive` | 0 alpha over, 1 added light; raylib blends premultiplied so both live in the same draw (Karl2D's layer: alpha over only) |
+| `additive` | 0 alpha over, 1 added light; both glues blend premultiplied, so both live in the same draw |
 | `sprite` | pixel rect of frame 0 in the atlas, `frame_count`, `columns`, `frame_rate` (0: the frames over the life, else looping), `random_frame` |
 
 ## Making it fast
 
 - **One atlas for everything a system draws.** The texture is the one thing a particle cannot choose for itself: a system draws with one atlas in one call. Put every sprite of your effects (flames, smoke, sparks, debris, rings) into one sheet, with `atlas_packer` or by hand, and the whole set of effects is one draw call. A second texture means a second system and a second draw call.
-- **Few systems.** One system per atlas and per kind of blend you cannot mix (on Karl2D's layer: alpha over only, so glow and smoke differ only by colour there). Size each ring for what lives at once: the sum over effects of rate times the longest lifetime, plus bursts. `refused` says when it is too small.
+- **Few systems.** One system per atlas: glow (additive) and smoke (alpha) mix in one draw on both frameworks. Size each ring for what lives at once: the sum over effects of rate times the longest lifetime, plus bursts. `refused` says when it is too small.
 - **Variety is data, not draw calls.** Colours between two picks, size and spin ranges, `random_frame` (each piece of debris a different shard, no animation cost), different `SpawnParams` per spawn: all in the same draw. Make a table of `SpawnParams` constants and change the few fields that differ per spawn (`position`, a colour).
 - **Flipbooks instead of many particles.** An 8 frame flame puff animated over each particle's life reads as fire with a few dozen particles. `frame_rate` loops at a speed instead (a flickering sprite).
 - **Streams spread over the frame.** `ParticleSystemEmit` gives each particle of a frame its own birth time, so a stream has no clumps at low frame rates, and `carry` keeps the fraction between frames: keep one per emitter.

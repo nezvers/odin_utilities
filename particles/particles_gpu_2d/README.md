@@ -84,6 +84,6 @@ The Karl2D glue is the same with the `Camera` as an argument (`gk.DrawerInit(&dr
 ## Limits
 
 - Motion is closed form: constant acceleration and drag, no collisions, no forces that change over time.
-- The Karl2D glue goes through the fork's 3D layer: alpha over only (the ring lives in an instance buffer of the layer that takes the dirty runs, as raylib's), and `Camera.flip_y` is not followed.
+- The Karl2D glue goes through the fork's 3D layer (the ring lives in an instance buffer of the layer that takes the dirty runs, as raylib's; `blend` takes `.Alpha`, `.Premultiplied` or `.Additive`), and `Camera.flip_y` is not followed.
 - Particles are drawn in slot order, not sorted.
 - Frame rects are whole pixels in an atlas of at most 4096 x 4096 (`ATLAS_LIMIT`), strips of at most 65 535 frames and 255 per row.

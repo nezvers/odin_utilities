@@ -5,6 +5,7 @@ struct V2P {
 	float4 clip : SV_Position;
 	float2 uv : TEXCOORD0;
 	float4 colour : TEXCOORD1;
+	nointerpolation float additive : TEXCOORD2;
 };
 
 bool particle_vertex(float4 t0, float4 t1, float4 t2, float4 t3, float4 t4, float4 t5, float4 t6, float4 t7, float now, float2 corner,
@@ -81,19 +82,21 @@ V2P vs_main(VS_IN v) {
 		o.clip = float4(2, 2, 2, 1);
 		o.uv = float2(0, 0);
 		o.colour = float4(0, 0, 0, 0);
+		o.additive = 0;
 		return o;
 	}
 	o.clip = mul(view_proj, float4(world, 1));
 	o.uv = uv;
 	o.colour = colour;
+	o.additive = additive;
 	return o;
 }
 
-// the layer blends alpha over only: `additive` has no effect here
+// premultiplied output (the material's blend mode): an additive particle adds its light and covers nothing (alpha 0)
 float4 ps_main(V2P i) : SV_Target {
 	float4 c = SAMPLE_MATERIAL(albedo_tex, i.uv) * i.colour;
 	if (c.a < 1.0 / 255.0) {
 		discard;
 	}
-	return c;
+	return float4(c.rgb * c.a, c.a * (1.0 - i.additive));
 }
