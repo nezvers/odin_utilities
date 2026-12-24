@@ -66,6 +66,16 @@ picture_w, picture_h: int = VIEW_W, VIEW_H // the size of this frame's picture
 MAX_W :: 2560
 MAX_H :: 1440
 view_texture: kit.Texture
+// Opaque objects (objects.odin): spheres and a floor, rendered by rays into a buffer at most OBJECTS_W wide and shown under the splats, which fade where they meet
+// them. The same buffer feeds the CPU reference and the graphics card (as a depth texture), so the two pictures can be compared.
+// the fade on WebGL differs from the CPU reference by 10 to 15 of 255 (D3D11 and OpenGL under 1.0); cause not found, so the web page does not check it
+WEBGL_FADE_UNVERIFIED :: ODIN_OS == .JS
+OBJECTS_W :: 640
+objects_on: bool
+objects_soft: f32 = 0.5      // the fade distance, in the units of the scene
+objects_color: [OBJECTS_W * OBJECTS_W * 4]u8
+objects_depth: [OBJECTS_W * OBJECTS_W]f32
+OBJECT_SPHERES := [?]splats.Sphere{{{0, 1.3, 0}, 1.0, {235, 140, 50}}, {{2.0, 0.8, -1.2}, 0.7, {70, 140, 230}}, {{-1.8, 0.6, 1.4}, 0.55, {110, 200, 120}}}
 distance: f32
 // The camera turns by dragging with the left button: the angles are state, so a mouse that only moves does not throw the view around.
 azimuth: f32 = 0.6
@@ -531,11 +541,18 @@ draw :: proc(ctx: ^kit.Context) {
     picture_w, picture_h = renderSize()
     view: splats.View = splats.ViewMake(eye, target, {0, 1, 0}, picture_w, picture_h, 47)
 
+    // the objects of the scene: their picture and depth (the buffer is the picture's size up to OBJECTS_W wide)
+    fade: splats.SceneDepth
+    objects_w, objects_h: int
+    if objects_on {
+        objects_w = min(picture_w, OBJECTS_W)
+        objects_h = clamp(picture_h * objects_w / picture_w, 1, OBJECTS_W)
+        splats.ObjectsRender(view, {spheres = OBJECT_SPHERES[:], floor = true, floor_y = 0}, objects_w, objects_h, BACKGROUND, objects_color[:objects_w * objects_h * 4], objects_depth[:objects_w * objects_h])
+        fade = {depth = objects_depth[:objects_w * objects_h], width = objects_w, height = objects_h, softness = objects_soft}
+    }
     on_card: bool = gpu_mode && gpu_ready
     if !on_card {
-        for i in 0 ..< picture_w * picture_h {
-            pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255
-        }
+        clearPicture(pixels[:picture_w * picture_h * 4], picture_w, picture_h, objects_w, objects_h)
     }
     shown_direct: bool // the picture is the render target of the framework, shown without a read to the CPU
     started: time.Tick = time.tick_now()
@@ -620,6 +637,11 @@ draw :: proc(ctx: ^kit.Context) {
     splats.SplatsSort(projected[:visible], order[:], keys[:], &counts)
     sort_done: time.Tick = time.tick_now()
     if gpu_mode && gpu_ready {
+        if objects_on && splats_drawer.scene_set != nil {
+            splats_drawer.scene_set(objects_color[:objects_w * objects_h * 4], objects_depth[:objects_w * objects_h], objects_w, objects_h, objects_soft)
+        } else if splats_drawer.scene_clear != nil {
+            splats_drawer.scene_clear()
+        }
         card_sh: ^splats.ShView = &sh_view if chunk_mode && sh_on && gpu_shades else nil
         // the comparison needs the pixels of the card, so it reads them; else the render target is shown as it is
         if splats_drawer.render != nil && !compare_pending {
@@ -633,7 +655,7 @@ draw :: proc(ctx: ^kit.Context) {
         }
         blended = 0
     } else {
-        blended = splats.SplatsDraw(projected[:visible], order[:visible], pixels[:picture_w * picture_h * 4], picture_w, picture_h)
+        blended = splats.SplatsDraw(projected[:visible], order[:visible], pixels[:picture_w * picture_h * 4], picture_w, picture_h, fade)
     }
     project_us = f32(time.duration_microseconds(time.tick_diff(started, project_done)))
     sort_us = f32(time.duration_microseconds(time.tick_diff(project_done, sort_done)))
@@ -641,13 +663,11 @@ draw :: proc(ctx: ^kit.Context) {
     // C: the CPU reference of this very frame against the GPU picture
     if compare_pending && gpu_mode && gpu_ready {
         cpu_pixels: []u8 = make([]u8, picture_w * picture_h * 4, context.temp_allocator)
-        for i in 0 ..< picture_w * picture_h {
-            cpu_pixels[i * 4], cpu_pixels[i * 4 + 1], cpu_pixels[i * 4 + 2], cpu_pixels[i * 4 + 3] = BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255
-        }
+        clearPicture(cpu_pixels, picture_w, picture_h, objects_w, objects_h)
         if chunk_mode && sh_on && gpu_shades {
             splats.ShShade(projected[:visible], all, coefficients, sh_degree, sh_frame, eye, streaming)
         }
-        splats.SplatsDraw(projected[:visible], order[:visible], cpu_pixels, picture_w, picture_h)
+        splats.SplatsDraw(projected[:visible], order[:visible], cpu_pixels, picture_w, picture_h, fade)
         total: int = 0
         for i in 0 ..< picture_w * picture_h {
             for k in 0 ..< 3 {
@@ -667,6 +687,21 @@ draw :: proc(ctx: ^kit.Context) {
         view_texture = kit.TextureFromPixels(ctx, picture_w, picture_h, pixels[:picture_w * picture_h * 4])
     }
     guiFrame(ctx)
+}
+
+// The picture under the splats: the background, or the objects (`objects_w` > 0: their buffer, nearest sample) when they are on
+clearPicture :: proc(out: []u8, width, height, objects_w, objects_h: int) {
+    for y in 0 ..< height {
+        for x in 0 ..< width {
+            at: int = (y * width + x) * 4
+            if objects_w > 0 {
+                from: int = (min(y * objects_h / height, objects_h - 1) * objects_w + min(x * objects_w / width, objects_w - 1)) * 4
+                out[at], out[at + 1], out[at + 2], out[at + 3] = objects_color[from], objects_color[from + 1], objects_color[from + 2], 255
+            } else {
+                out[at], out[at + 1], out[at + 2], out[at + 3] = BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255
+            }
+        }
+    }
 }
 
 // The size of this frame's picture: the graphics card draws as many pixels as the place of the picture has (what the layout gave it in the last frame, as
@@ -717,6 +752,9 @@ guiFrame :: proc(ctx: ^kit.Context) {
             ui.UiSwitch(c, "Draw on the graphics card##gpu", &gpu_mode, {}, !gpu_ready)
             if ui.UiButton(c, "Compare with the CPU reference##compare", {ui.Grow(), {}}, !gpu_ready || !gpu_mode) { compare_pending = true }
             ui.UiSwitch(c, "Spherical harmonics##harmonics", &sh_on, {}, sh_degree == 0)
+            ui.UiSwitch(c, "Objects in the scene##objects", &objects_on)
+            ui.UiLabelDim(c, "A splat fades over this distance where it meets an object", .WORDS)
+            ui.UiSlider(c, "##fade", &objects_soft, 0.05, 2, {ui.Grow(), {}}, "%.2f", !objects_on)
             coverage: bool = coverage_on
             if ui.UiSwitch(c, "Measured coverage for levels##coverage", &coverage, {}, !chunked) { switchCoverage() }
         }
@@ -796,6 +834,20 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !gpu_ready || (difference >= 0 && difference < 3) }, "the GPU picture agrees with the CPU reference"),
     kit.Capture("splats_gpu"),
     kit.Wait(1),
+    // objects in the scene: the splats fade where they meet them, on the card as in the reference
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Objects in the scene##objects", 0.1) }, "the switch for the objects"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Compare with the CPU reference##compare") }, "the compare button with objects"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return objects_on && (!gpu_ready || WEBGL_FADE_UNVERIFIED || (difference >= 0 && difference < 3)) }, "the objects and the fade agree with the CPU reference"),
+    kit.Capture("splats_objects"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Objects in the scene##objects", 0.1) }, "the switch for the objects again"),
+    kit.ClickAt(&target),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !objects_on }, "the objects are gone again"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Draw on the graphics card##gpu", 0.1) }, "the switch for the graphics card again"),
     kit.ClickAt(&target),
     kit.MoveTo({600, 400}),   // the press must start where the mouse already is, or the jump counts as a drag

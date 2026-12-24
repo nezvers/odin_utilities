@@ -16,7 +16,12 @@ SplatsDrawer :: struct {
     sh_set: proc(sh: []f16, degree: int, splat_count: int) -> bool,
     // an empty texture for a streamed pool and the update of some of its splats (`sh` holds the pool's coefficients from its splat 0)
     sh_alloc:  proc(splat_count: int) -> bool,
-    sh_update: proc(sh: []f16, degree: int, first, count: int),}
+    sh_update: proc(sh: []f16, degree: int, first, count: int),
+    // the opaque objects of this frame (objects.odin): their picture (`color`, RGBA, drawn under the splats) and depth (`width` x `height`, row 0 on top) and the softness of
+    // the fade; the next `render` / `pixels` draw with them until `scene_clear`. nil where the glue has none.
+    scene_set:   proc(color: []u8, depth: []f32, width, height: int, softness: f32),
+    scene_clear: proc(),
+}
 
 // most splats the demo holds (the scratch of a glue is this long)
 SPLATS_MAX :: 500000

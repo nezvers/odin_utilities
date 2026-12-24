@@ -12,10 +12,12 @@ import "core:math"
 ALPHA_FLOOR :: 1.0 / 255.0
 
 // Blends the splats in `order` (indices into `projected`) over `pixels` (width * height * 4 bytes, RGBA, row 0 on top). Returns
-// the number of pixels that were blended, which is what the fill cost of a GPU would be.
-SplatsDraw :: proc(projected: []Projected, order: []u32, pixels: []u8, width, height: int) -> int {
+// the number of pixels that were blended, which is what the fill cost of a GPU would be. With `scene` (see objects.odin) a splat fades where it meets
+// the objects: the caller has drawn them into `pixels` already, this only lowers the alpha of the splats.
+SplatsDraw :: proc(projected: []Projected, order: []u32, pixels: []u8, width, height: int, scene: SceneDepth = {}) -> int {
     assert(len(pixels) >= width * height * 4)
     blended: int = 0
+    faded: bool = scene.softness > 0 && len(scene.depth) > 0
     for index in order {
         p: Projected = projected[index]
         reach_x: f32 = math.sqrt(p.major.x * p.major.x + p.minor.x * p.minor.x)
@@ -39,6 +41,9 @@ SplatsDraw :: proc(projected: []Projected, order: []u32, pixels: []u8, width, he
                     continue
                 }
                 alpha: f32 = opacity * falloff(r2)
+                if faded {
+                    alpha *= SceneFade(SceneDepthAt(scene, x, y, width, height), p.depth, scene.softness)
+                }
                 if alpha < ALPHA_FLOOR {
                     continue
                 }
