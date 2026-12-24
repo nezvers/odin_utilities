@@ -231,7 +231,7 @@ ServerAccessTest :: proc(t: ^testing.T) {
     guests: [ACCESS_MAX]UserId
     testing.expect_value(t, AccessGuests(&sv, guests[:]), 2)
     stranger: Peer = {known = true}
-    stranger.user = group_id                             // an id that is no listed user
+    stranger.user = {bytes = {0 = 0xee, 1 = 0xee, 2 = 0xee, 3 = 0xee}, length = 4}     // no account has it (a group's number can be a user's: nogroup and nobody)
     testing.expect(t, AccessCheck(&sv, &stranger) == nil, "neither its user nor a group is listed")
     stranger.groups[0], stranger.group_count = group_id, 1
     entry: ^AccessEntry = AccessCheck(&sv, &stranger)
