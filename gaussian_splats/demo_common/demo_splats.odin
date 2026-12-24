@@ -70,6 +70,7 @@ view_texture: kit.Texture
 // them. The same buffer feeds the CPU reference and the graphics card (as a depth texture), so the two pictures can be compared.
 OBJECTS_W :: 640
 objects_on: bool
+objects_mesh: bool          // the objects come from the software mesh renderer, not from the analytic spheres
 objects_soft: f32 = 0.5      // the fade distance, in the units of the scene
 objects_color: [OBJECTS_W * OBJECTS_W * 4]u8
 objects_depth: [OBJECTS_W * OBJECTS_W]f32
@@ -182,6 +183,7 @@ finit :: proc(ctx: ^kit.Context) {
     free(gui)
     gui = nil
     streamClose()
+    meshObjectsFree()
     delete(cloud)
     cloud = nil
     delete(coverage_rows)
@@ -546,7 +548,11 @@ draw :: proc(ctx: ^kit.Context) {
     if objects_on {
         objects_w = min(picture_w, OBJECTS_W)
         objects_h = clamp(picture_h * objects_w / picture_w, 1, OBJECTS_W)
-        splats.ObjectsRender(view, {spheres = OBJECT_SPHERES[:], floor = true, floor_y = 0}, objects_w, objects_h, BACKGROUND, objects_color[:objects_w * objects_h * 4], objects_depth[:objects_w * objects_h])
+        if objects_mesh {
+            meshObjectsRender(meshObjectsCamera(target, azimuth, elevation, distance, 47), objects_w, objects_h, BACKGROUND, objects_color[:objects_w * objects_h * 4], objects_depth[:objects_w * objects_h])
+        } else {
+            splats.ObjectsRender(view, {spheres = OBJECT_SPHERES[:], floor = true, floor_y = 0}, objects_w, objects_h, BACKGROUND, objects_color[:objects_w * objects_h * 4], objects_depth[:objects_w * objects_h])
+        }
         fade = {depth = objects_depth[:objects_w * objects_h], width = objects_w, height = objects_h, softness = objects_soft}
     }
     on_card: bool = gpu_mode && gpu_ready
@@ -760,6 +766,7 @@ guiFrame :: proc(ctx: ^kit.Context) {
             if ui.UiButton(c, "Compare with the CPU reference##compare", {ui.Grow(), {}}, !gpu_ready || !gpu_mode) { compare_pending = true }
             ui.UiSwitch(c, "Spherical harmonics##harmonics", &sh_on, {}, sh_degree == 0)
             ui.UiSwitch(c, "Objects in the scene##objects", &objects_on)
+            ui.UiSwitch(c, "Objects from a mesh renderer##meshobjs", &objects_mesh, {}, !objects_on)
             ui.UiLabelDim(c, "A splat fades over this distance where it meets an object", .WORDS)
             ui.UiSlider(c, "##fade", &objects_soft, 0.05, 2, {ui.Grow(), {}}, "%.2f", !objects_on)
             coverage: bool = coverage_on
@@ -851,6 +858,20 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return objects_on && (!gpu_ready || (difference >= 0 && difference < 3)) }, "the objects and the fade agree with the CPU reference"),
     kit.Capture("splats_objects"),
     kit.Wait(1),
+    // the same from a mesh renderer: its depth buffer feeds the fade
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Objects from a mesh renderer##meshobjs", 0.1) }, "the switch for the mesh objects"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Compare with the CPU reference##compare") }, "the compare button with mesh objects"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return objects_mesh && (!gpu_ready || (difference >= 0 && difference < 3)) }, "the mesh objects and the fade agree with the CPU reference"),
+    kit.Capture("splats_mesh"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Objects from a mesh renderer##meshobjs", 0.1) }, "the switch for the mesh objects again"),
+    kit.ClickAt(&target),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !objects_mesh }, "the mesh objects are off again"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("Objects in the scene##objects", 0.1) }, "the switch for the objects again"),
     kit.ClickAt(&target),
     kit.Wait(2),
