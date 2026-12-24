@@ -11,7 +11,7 @@ odin run demo_karl2d                                                 # the same 
 odin test demo_common -strict-style -vet                             # demo script, headless
 odin test glue_gltf -strict-style -vet                               # the glTF KHR_gaussian_splatting reader
 odin run tool/chunkfile -- ../assets/gaussian_splats/bicycle-7k-mini.splat ../assets/gaussian_splats/bicycle-7k-mini.splatc --flip-y [--packed]   # a chunked file for streaming, harmonics of a .ply included (demo key U reads bonsai-7k.splatc or garden-7k.splatc)
-odin run tool/web_stream -- --measure assets/gaussian_splats/bonsai-7k.splatc 150 3   # (a path from odin_utilities; when the page streams a real file: how fast its pages arrive with every fetch delayed 150 ms and 3 pages read ahead)
+odin run tool/web_stream -- --measure assets/gaussian_splats/bonsai-7k.splatc 150 3   # (a path from odin_utilities; when the page streams a real file: how fast its pages arrive with every fetch delayed 150 ms and 3 pages read ahead; it also prints when the first picture was drawn and when the view was complete)
 odin run tool/web_stream   # the page of the demo, in a headless browser, streams a small chunk file made on the spot (Chrome, Edge or Firefox)
 odin run tool/inspect -- ../assets/gaussian_splats/plush.splat       # import a capture and print what is left (add a number for the budget, --flip-y)
 ```

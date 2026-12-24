@@ -107,6 +107,7 @@ stream_read_bytes: int
 stream_resident: int
 stream_file_splats: int
 stream_scratch: []u8
+stream_settled: bool // every pick of the frame is resident in full (the status of the first picture is for a page check)
 stream_view_ready: bool // the first view (the nearest chunks) is resident, or the wait ran out: drawing starts
 coverage_on: bool                            // ChunksSelect grows prefixes by the measured coverage (V switches to the area estimate)
 // spherical harmonics of the trainer file (key P): coefficients in file order, the frame that turns directions back into the file's
@@ -310,6 +311,7 @@ streamHeader :: proc(handle: rawptr) -> StreamOpen {
     splats.StreamInit(&stream, chunks[:count], data_offset, stream_pool, stream_next, stream_first, stream_last, stream_loaded, stream_stamp)
     stream_frame = 0
     stream_view_ready = false
+    stream_settled = false
     streaming = true
     // harmonics: kept for the pool, in the file's frame; on the GPU as a texture of the pool, filled block by block
     stream_dirty = make([]bool, STREAM_BLOCKS)
@@ -551,12 +553,19 @@ draw :: proc(ctx: ^kit.Context) {
             stream_frame += 1
             left: int = STREAM_BYTES
             have_of: [splats.CHUNKS_MAX]int
-            for pick, i in chosen[:chunks_drawn] {
-                have_of[i] = splats.StreamFetch(&stream, int(pick.chunk), int(pick.count), stream_frame, streamRead, stream_file, &left)
+            // while the first picture waits only the nearest chunks are asked for: on a slow link the requests in flight share the speed, so asking for
+            // the others too made the nearest ones arrive about 6 times later (measured: 1 MB a second, 7.3 s to the first picture)
+            first_need: [splats.CHUNKS_MAX]int
+            asked: int = chunks_drawn if stream_view_ready else splats.StreamFirstViewCount(stream, chosen[:chunks_drawn], FIRST_VIEW_BYTES, first_need[:])
+            for pick, i in chosen[:asked] {
+                // a first view asks for the part of the chunk it needs (the nearest chunk can be a quarter of the cloud)
+                wanted: int = int(pick.count) if stream_view_ready else first_need[i]
+                have_of[i] = splats.StreamFetch(&stream, int(pick.chunk), wanted, stream_frame, streamRead, stream_file, &left)
             }
             // the first picture waits for the nearest chunks (about 1 MB of them), so a slow link shows the view at once instead of chunks popping in
             if !stream_view_ready && (splats.StreamFirstViewReady(stream, chosen[:chunks_drawn], FIRST_VIEW_BYTES) || stream_frame > FIRST_VIEW_FRAMES) {
                 stream_view_ready = true
+                streamFirstPicture()
             }
             if stream_view_ready {
                 for pick, i in chosen[:chunks_drawn] {
@@ -565,7 +574,19 @@ draw :: proc(ctx: ^kit.Context) {
                 }
             }
             // what is left of the byte budget reads ahead beside the view (a turn of the camera finds its chunks resident)
-            splats.StreamPrefetch(&stream, view, 1.4, candidates[:], stream_frame, streamRead, stream_file, &left)
+            if stream_view_ready && !stream_settled {
+                complete: bool = true
+                for pick, i in chosen[:chunks_drawn] {
+                    if have_of[i] < int(pick.count) { complete = false; break }
+                }
+                if complete {
+                    stream_settled = true
+                    streamSettled()
+                }
+            }
+            if stream_view_ready {
+                splats.StreamPrefetch(&stream, view, 1.4, candidates[:], stream_frame, streamRead, stream_file, &left)
+            }
             stream_read_bytes = STREAM_BYTES - left
             for b in 0 ..< STREAM_BLOCKS {
                 if splats.StreamTakeDirty(&stream, b) && sh_gpu && splats_drawer.sh_update != nil {
