@@ -46,6 +46,7 @@ Demo :: struct {
     about: bool,                                         // the About dialog is open
     about_ok: widgets.ButtonState,
     planet: widgets.ListState,
+    date: widgets.CalendarState,
 }
 
 COLORS := []string{"Red", "Green", "Blue", "Yellow"}
@@ -197,7 +198,7 @@ DemoRun :: proc(demo: ^Demo, action: Action) {
 
 // What the script does, by what the screen says and not by where it is: the tour, then the popups (select, menu, modal).
 DemoScript :: proc() -> []widgets.Step {
-    @(static) script: [22 + 41]widgets.Step
+    @(static) script: [22 + 47]widgets.Step
     tour := [22]widgets.Step{
         widgets.Wait(2),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .BUTTON, "Click me") }, "the button lists itself"),
@@ -222,7 +223,7 @@ DemoScript :: proc() -> []widgets.Step {
         widgets.Wait(1),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return !widgets.ThingShown(c, .MENU_ITEM, "New") && !(cast(^Demo)c.data).quit }, "Esc closes the menu and the demo goes on"),
     }
-    popups := [41]widgets.Step{
+    popups := [47]widgets.Step{
         // the select: a click opens its options over the rest, a click on one chooses it
         widgets.ClickOn(.COMBO_BOX, "Color"),
         widgets.Wait(1),
@@ -270,6 +271,13 @@ DemoScript :: proc() -> []widgets.Step {
         widgets.DragOn(.LIST, "Planets", 0, -12, 12),        // 8 planets, at least 1 row: 12 moves reach the top from anywhere
         widgets.Wait(1),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; return demo.planet.offset == 0 && demo.planet.selected == 0 && widgets.TextShown(c, 0, "on Mercury") }, "a drag above the list scrolls it back to the first"),
+        // the date picker: the release of the click that opens it chooses nothing; a drag over the days chooses where it is released
+        widgets.ClickOn(.COMBO_BOX, "pick a day"),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; return demo.date.open && !widgets.DateValid(demo.date.selected) && widgets.ThingShown(c, .TABLE, "") }, "a click opens the calendar and chooses nothing"),
+        widgets.DragOn(.TABLE, "", 3, 0, 3),             // from the middle of the third week (Thursday) one day to the right
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; text: [16]u8; return !demo.date.open && widgets.DateValid(demo.date.selected) && widgets.DateWeekday(demo.date.selected) == .Friday && widgets.TextShown(c, 0, widgets.DateString(text[:], demo.date.selected)) }, "the release on Friday chose it and closed the calendar"),
     }
     copy(script[:], tour[:])
     copy(script[len(tour):], popups[:])
@@ -364,6 +372,7 @@ Draw :: proc(ui: ^widgets.Ui, demo: ^Demo) {
         demo.clicks += 1
     }
     tui.TuiText(screen, left.x + 16, left.y + 11, fmt.tprintf("clicked %d times", demo.clicks), dim)
+    tui.TuiText(screen, left.x + 2, left.y + 12, "date:", dim)
     if demo.chosen != "" {
         tui.TuiText(screen, left.x + 2, left.y + 13, fmt.tprintf("menu: %s", demo.chosen), {})
     }
@@ -385,6 +394,8 @@ Draw :: proc(ui: ^widgets.Ui, demo: ^Demo) {
             tui.TuiPut(screen, demo.mouse_x, demo.mouse_y, tui.TuiCharacter(cell), cell.style)
         }
     }
+    // after the widgets its popup covers
+    widgets.DatePicker(ui, tui.TuiRect(left.x + 9, left.y + 12, 14, 1), &demo.date, {placeholder = "pick a day"})
     // last, so it is over everything and the widgets drawn before it get no events
     if demo.about {
         dialog: tui.Rect = tui.TuiRect(max((all.width - 44) / 2, 0), max((all.height - 7) / 2, 0), min(44, all.width), min(7, all.height))
