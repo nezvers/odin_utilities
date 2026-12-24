@@ -94,6 +94,15 @@ EachCell :: proc(v: ^Vt, visit: proc(cell: ^tui.Cell, data: rawptr), data: rawpt
     for &cell in v.history {
         visit(&cell, data)
     }
+    for &cell in v.kept {
+        visit(&cell, data)
+    }
+}
+
+// Cells copied out of the emulator that are still shown (the copy mode of `terminal_multiplexer`): when the cluster or link table is full the entries they use
+// stay and their indexes are renumbered with the others', else they would show another cluster or link. One slice at a time; nil when they are gone.
+VtKeepCells :: proc(v: ^Vt, cells: []tui.Cell) {
+    v.kept = cells
 }
 
 @(private)
@@ -205,6 +214,37 @@ ClusterVt :: struct {
 @(private)
 W :: proc(v: ^Vt, text: string) {
     VtWrite(v, transmute([]byte)text)
+}
+
+// A full table renumbers its entries: cells copied out keep theirs only when they were handed to `VtKeepCells`.
+@(test)
+KeptCellsTest :: proc(t: ^testing.T) {
+    s: ^ClusterVt = new(ClusterVt)
+    defer free(s)
+    clusters: [3]tui.Cluster
+    links: [3]tui.Link
+    testing.expect(t, VtInit(&s.v, {columns = 20, rows = 5, cells = s.cells[:], history = s.history[:], replies = s.replies[:], clusters = clusters[:], links = links[:]}))
+    v: ^Vt = &s.v
+    buffer: [64]byte
+    // three links and three clusters fill the tables; row 0 is copied out with the last of each
+    W(v, "\x1b]8;;a\x1b\\1\x1b]8;;b\x1b\\2\x1b]8;;\x1b\\e\u0301o\u0301\r\n\x1b]8;;c\x1b\\3\x1b]8;;\x1b\\u\u0301")
+    kept: [20]tui.Cell
+    copy(kept[:], VtRow(v, 1))
+    VtKeepCells(v, kept[:])
+    // the screen and history are cleared: only the kept copy still uses `c` and `ú`
+    W(v, "\x1b[2J\x1b[3J\x1b[H")
+    // a new link and cluster each need a place: the table is swept
+    W(v, "\x1b]8;;d\x1b\\4\x1b]8;;\x1b\\a\u0301")
+    testing.expect_value(t, VtLinkOf(v, VtCell(v, 0, 0)), "d")
+    testing.expect_value(t, VtCellText(v, VtCell(v, 1, 0), buffer[:]), "a\u0301")
+    testing.expect_value(t, VtLinkOf(v, kept[0]), "c")
+    testing.expect_value(t, VtCellText(v, kept[1], buffer[:]), "u\u0301")
+    testing.expect_value(t, v.link_count, 2)
+    testing.expect_value(t, v.cluster_count, 2)
+    // without it, the copy is not looked at: its entries go
+    VtKeepCells(v, nil)
+    W(v, "\x1b[2J\x1b[H\x1b]8;;e\x1b\\5\x1b]8;;f\x1b\\6\x1b]8;;g\x1b\\7\x1b]8;;\x1b\\")
+    testing.expect(t, VtLinkOf(v, kept[0]) != "c", "the copy was not kept")
 }
 
 @(test)

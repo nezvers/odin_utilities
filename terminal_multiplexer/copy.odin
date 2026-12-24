@@ -82,6 +82,7 @@ CopySnapshot :: proc(p: ^Pane, m: ^CopyMode) {
     m.history = 0 if v.in_alt else vt_lib.VtHistoryCount(v)
     m.lines = m.history + v.rows
     m.cells = make([]tui.Cell, m.lines * m.columns, p.allocator)
+    vt_lib.VtKeepCells(v, m.cells)                       // a full cluster or link table of the pane renumbers these too
     for line in 0 ..< m.lines {
         row: []tui.Cell = vt_lib.VtHistoryRow(v, line) if line < m.history else vt_lib.VtRow(v, line - m.history)
         copy(CopyRow(m, line), row)
@@ -91,6 +92,9 @@ CopySnapshot :: proc(p: ^Pane, m: ^CopyMode) {
 CopyModeLeave :: proc(p: ^Pane) {
     if p.copy == nil {
         return
+    }
+    if p.copy.vt == &p.vt {
+        vt_lib.VtKeepCells(&p.vt, nil)
     }
     delete(p.copy.cells, p.allocator)
     free(p.copy, p.allocator)
@@ -1480,4 +1484,40 @@ CopyColumnTest :: proc(t: ^testing.T) {
     Run(t, &c, p, "cursor-left", 0)
     Run(t, &c, p, "cursor-left", 10)                                 // up out of the view, from column 0
     Run(t, &c, p, "cursor-down", 0)
+}
+
+// The program goes on writing while copy mode shows a copy: when the pane's link and cluster tables fill up, the copy keeps what it showed.
+@(test)
+CopyKeepsLinksTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    c: CommandContext = {server = &sv}
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 30 -y 3"), c.message)
+    p: ^Pane = WindowActive(sv.sessions[0].current)
+    vt_lib.VtWrite(&p.vt, transmute([]byte)string("\e[H\e[2J\e]8;;https://example.com/kept\e\\kept\e]8;;\e\\ e\u0301"))
+    testing.expect(t, CommandRunText(&c, "copy-mode"), c.message)
+    m: ^CopyMode = p.copy
+    testing.expect(t, m != nil)
+    if m == nil {
+        return
+    }
+    row: []tui.Cell = CopyRow(m, m.history)
+    // more links and clusters than the tables hold, the screen and history cleared between, so the sweep frees what only the copy uses
+    buffer: [64]byte
+    for round in 0 ..< PANE_LINKS + 8 {
+        vt_lib.VtWrite(&p.vt, transmute([]byte)fmt.tprintf("\e[2J\e[3J\e[H\e]8;;https://example.com/%d\e\\x\e]8;;\e\\ %c\u0301", round, 'a' + rune(round % 20)))
+    }
+    testing.expect_value(t, vt_lib.VtLinkOf(&p.vt, row[0]), "https://example.com/kept")
+    testing.expect_value(t, vt_lib.VtCellText(&p.vt, row[5], buffer[:]), "e\u0301")
+    testing.expect_value(t, vt_lib.VtLinkOf(&p.vt, vt_lib.VtCell(&p.vt, 0, 0)), fmt.tprintf("https://example.com/%d", PANE_LINKS + 7))
+    // leaving lets them go
+    CopyModeLeave(p)
+    testing.expect(t, p.vt.kept == nil)
 }
