@@ -32,6 +32,33 @@ Peer :: struct {
     known: bool,
 }
 
+// What formats tell of a client (tmux's `client_uid`, `client_user`, `client_flags`), kept by the daemon in `Server.client_who`.
+ClientWho :: struct {
+    user: UserId,                                        // length 0: not known (no daemon, or the system could not name it)
+    attached, focused, control, read_only: bool,
+}
+
+// The flags of a client as tmux's `server_client_get_flags` names them; `ignore-size` goes with `read-only`, since a read-only client has no say on sizes
+// here (`DaemonFit`). temp memory.
+ClientFlagsText :: proc(who: ClientWho) -> string {
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    add :: proc(out: ^strings.Builder, on: bool, name: string) {
+        if on {
+            if strings.builder_len(out^) > 0 {
+                strings.write_byte(out, ',')
+            }
+            strings.write_string(out, name)
+        }
+    }
+    add(&out, who.attached, "attached")
+    add(&out, who.focused, "focused")
+    add(&out, who.control, "control-mode")
+    add(&out, who.read_only && !who.control, "ignore-size")
+    add(&out, who.read_only, "read-only")
+    add(&out, who.attached && !who.control, "UTF-8")       // the client's terminal_ui writes UTF-8
+    return strings.to_string(out)
+}
+
 AccessEntry :: struct {
     id: UserId,
     group: bool,

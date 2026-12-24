@@ -1,6 +1,7 @@
 #+build linux, darwin, freebsd, openbsd, netbsd
 package mux
 
+import "core:fmt"
 import "core:strings"
 import "core:sys/posix"
 
@@ -58,6 +59,11 @@ UserLookup :: proc(name: string, group: bool) -> (id: UserId, canonical: string,
         return
     }
     return NumberId(u32(entry.pw_uid)), strings.clone_from_cstring(entry.pw_name, context.temp_allocator), true
+}
+
+// The number of a uid or gid as text (`client_uid`), temp memory.
+UserIdText :: proc(id: UserId) -> string {
+    return fmt.tprintf("%d", IdNumber(id)) if id.length == 4 else ""
 }
 
 // The name of a user or group ("unknown" when the system does not know it), temp memory.

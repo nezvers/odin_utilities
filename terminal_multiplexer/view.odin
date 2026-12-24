@@ -48,6 +48,7 @@ ClientSeen :: proc(c: ^CommandContext) {
         c.home.server.client_bigger = c.columns > 0 && (c.columns < w.layout.sx || rows < w.layout.sy)
         c.home.server.client_size = {c.columns, c.rows}
         c.home.server.client_offset.x, c.home.server.client_offset.y = WindowOffset(w, c.columns, rows)
+        c.home.server.client_seen = c.slot + 1 if c.attached else 0
     }
 }
 

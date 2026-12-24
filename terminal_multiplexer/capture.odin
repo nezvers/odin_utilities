@@ -327,7 +327,8 @@ CmdClearHistory :: proc(c: ^CommandContext, args: []string) -> bool {
 
 // ---- clients ---------------------------------------------------------------------------------------------------------------------------------------------
 
-CLIENT_FORMAT :: "#{client_name}: #{session_name} [#{client_width}x#{client_height}]"
+// tmux's, without `client_termname` (the server never learns the terminal: clients send events): another user's client says `[user alice]`, flags follow.
+CLIENT_FORMAT :: "#{client_name}: #{session_name} [#{client_width}x#{client_height}] #{?#{!=:#{client_uid},#{uid}},[user #{?client_user,#{client_user},#{client_uid},}] ,}#{?client_flags,(,}#{client_flags}#{?client_flags,),}"
 
 // `list-clients [-F format] [-t session]`: a client is `client-N`, as `detach-client -t` takes it.
 @(private)
@@ -424,7 +425,26 @@ CaptureTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, "clear-history"), c.message)
     testing.expect_value(t, vt_lib.VtHistoryCount(&p.vt), 0)
 
+    // the server's own client, then another user's read-only one: tmux's template names the user and the flags
     sv.client_homes[2] = sv.sessions[0]
+    sv.client_who[2] = {user = UserSelf(), attached = true, focused = true}
     testing.expect(t, CommandRunText(&c, "list-clients"), c.message)
-    testing.expect_value(t, c.message, "client-2: a [10x4]")
+    testing.expect_value(t, c.message, "client-2: a [10x4] (attached,focused,UTF-8)")
+    when ODIN_OS == .Windows {
+        GUEST :: "NETWORK SERVICE"
+    } else {
+        GUEST :: "nobody"
+    }
+    guest, name, found := UserLookup(GUEST, false)
+    testing.expect(t, found)
+    sv.client_homes[3] = sv.sessions[0]
+    sv.client_who[3] = {user = guest, attached = true, read_only = true}
+    testing.expect(t, CommandRunText(&c, "list-clients -t a"), c.message)
+    testing.expect_value(t, c.message, fmt.tprintf("client-2: a [10x4] (attached,focused,UTF-8)\nclient-3: a [10x4] [user %s] (attached,ignore-size,read-only,UTF-8)", name))
+    testing.expect(t, CommandRunText(&c, "list-clients -F '#{client_user}:#{client_readonly}:#{==:#{client_uid},#{uid}}'"), c.message)
+    testing.expect_value(t, c.message, fmt.tprintf("%s:0:1\n%s:1:0", UserGroupName(UserSelf(), false), name))
+    // a client nobody could name: no user, as tmux leaves it empty
+    sv.client_who[3] = {attached = true}
+    testing.expect(t, CommandRunText(&c, "list-clients -F '[#{client_user}#{client_uid}]' -f '#{!=:#{client_uid},#{uid}}'"), c.message)
+    testing.expect_value(t, c.message, "[]")
 }
