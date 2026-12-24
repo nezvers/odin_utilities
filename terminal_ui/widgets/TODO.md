@@ -4,5 +4,5 @@
 - [x] Widgets that must list themselves in `UiAccess`: checked 2026-12-19 by file, every drawing widget lists itself; `Box` was the last (role `GROUP`, name = the title without markup, `MarkupPlain`). The rest (`edit`, `text`, `tween`, `chart` helpers, `fuzzy`, `keymap`, `theme`) draw nothing of their own.
 - [ ] (low) The file picker lists a directory into fixed buffers and cuts at its capacity (`truncated`); a very large directory needs paging.
 - [ ] (low) Mouse support inside the date picker popup is by cell; touch like drags (scroll by drag in lists) are not handled.
-- [ ] (low) The demo test checks the first screens only; a second script for popups (select, menu, modal) in a real console.
+- [x] The demo test plays the popups after the tour (select by click and keys, Esc, Help > About modal, a press outside, OK); passed 2026-12-24 in a Windows console and a Linux pty at 80x24.
 
