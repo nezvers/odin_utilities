@@ -7,6 +7,7 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 import tui ".."
+import vt "../../virtual_terminal"
 
 // Scripted input and checks for a program that uses the widgets, as `demo_kit` does for the windowed libraries: a script is a list of steps
 // (wait, press keys, type, click, drag, scroll, paste, resize, check, capture); a `Player` turns it into events that go into the `Tui` before a
@@ -415,11 +416,13 @@ PlayerCapture :: proc(player: ^Player, ui: ^Ui, step: Step) {
 
 // Plays a script against a program on the memory terminal of a rig: per frame the player pushes its events, `frame` draws the widgets between
 // `UiBegin` and `UiEnd` (the screen is blank at the start of it) and the frame is presented, so the renderer is part of the test. Time runs 16 ms
-// a frame. `max_frames` stops a script that waits for ever.
+// a frame. `max_frames` stops a script that waits for ever. After every frame the screen the bytes written give in an emulator must be the frame
+// (the first difference fails the run once).
 ScriptRun :: proc(rig: ^UiRig, script: []Step, frame: proc(ui: ^Ui, data: rawptr), data: rawptr = nil, max_frames: int = 10000) -> Report {
     player: Player
     PlayerStart(&player, script)
     rig.ui.now = time.tick_now()
+    mirror_failed: bool
     for !PlayerFinished(&player) && player.frame < max_frames {
         PlayerFrame(&player, &rig.ui, data)
         rig.ui.now = time.tick_add(rig.ui.now, 16 * time.Millisecond)
@@ -427,6 +430,10 @@ ScriptRun :: proc(rig: ^UiRig, script: []Step, frame: proc(ui: ^Ui, data: rawptr
         frame(&rig.ui, data)
         UiRigEnd(rig)
         tui.TuiPresent(&rig.screen)
+        if differ, x, y, shown, want, mirrored := vt.VtMirrorCompare(&rig.mirror, &rig.screen); mirrored && differ > 0 && !mirror_failed {
+            mirror_failed = true
+            PlayerFail(&player, fmt.tprintf("the renderer's bytes give another screen: %d cells differ, the first at %d,%d: %q %v %v, not %q %v %v", differ, x, y, tui.TuiCharacter(shown), shown.style.fg, shown.style.attrs, tui.TuiCharacter(want), want.style.fg, want.style.attrs))
+        }
     }
     // the checks after the last frame
     PlayerFrame(&player, &rig.ui, data)
@@ -483,4 +490,24 @@ ScriptTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, report.ok && report.finished)
     testing.expect_value(t, program.clicked, 1)
+}
+
+@(test)
+ScriptMirrorTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 20, 4)
+    defer UiRigDestroy(rig)
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        tui.TuiText(ui.t, 0, 0, "same every frame", {})
+    }
+    // a cell the renderer never sent (written into the emulator behind its back) stays there: the run fails, once
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { rig: ^UiRig = cast(^UiRig)c.data; vt.VtWrite(&rig.mirror.vt, transmute([]byte)string("\x1b[3;5HX")); return true }, "a stray cell"),
+        Wait(3),
+    }
+    report: Report = ScriptRun(rig, script, draw, rig)
+    testing.expect_value(t, report.failure_count, 1)
+    testing.expect(t, report.failure_count == 1 && strings.contains(report.failures[0].message, "renderer's bytes give another screen"))
 }
