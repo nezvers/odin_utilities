@@ -2,6 +2,7 @@ package mux
 
 import "core:encoding/base64"
 import "core:fmt"
+import "core:log"
 import "core:mem"
 import "core:os"
 import "core:slice"
@@ -12,6 +13,8 @@ import "core:time"
 import "core:unicode/utf8"
 import tui "../terminal_ui"
 import vt_lib "../virtual_terminal"
+
+_ :: log                                                 // used by test builds only (DaemonDraw)
 
 // The server: it owns the sessions and the programs in them, and draws for every client attached to it. One thread: it looks at the connections and the programs,
 // draws what changed, and sleeps a few milliseconds.
@@ -51,6 +54,9 @@ DaemonClient :: struct {
     drawn_at: i64,                                       // seconds since 1970: `status-interval` draws again after it, for the clock
     serial: int,                                         // `ClientView.serial`
     seen_home: ^Session,                                 // the session it looked at the round before
+    // test builds only: the bytes sent to the client also go through an emulator, every frame is compared with it (`DaemonDraw`)
+    mirror: ^vt_lib.VtMirror,
+    mirror_cells: []tui.Cell,
 }
 
 Daemon :: struct {
@@ -115,6 +121,10 @@ DaemonDrop :: proc(d: ^Daemon, slot: int) {
         tui.MemoryBackendDestroy(&client.memory)
     }
     delete(client.cells, d.allocator)
+    if client.mirror != nil {
+        delete(client.mirror_cells, d.allocator)
+        free(client.mirror, d.allocator)
+    }
     WireClose(&client.wire)
     delete(client.message, d.allocator)
     delete(client.folder, d.allocator)
@@ -457,8 +467,16 @@ DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte, control: bool = fal
     }
     client.cells = make([]tui.Cell, 2 * DAEMON_COLUMNS_MAX * DAEMON_ROWS_MAX, d.allocator)
     tui.MemoryBackendInit(&client.memory, client.ctx.columns, client.ctx.rows, d.allocator)
+    backend: tui.Backend = tui.TuiMemoryBackend(&client.memory)
+    when ODIN_TEST {
+        if client.mirror == nil {
+            client.mirror = new(vt_lib.VtMirror, d.allocator)
+            client.mirror_cells = make([]tui.Cell, 2 * DAEMON_COLUMNS_MAX * DAEMON_ROWS_MAX, d.allocator)
+        }
+        backend = vt_lib.VtMirrorBackend(client.mirror, backend, client.mirror_cells)
+    }
     reason, opened := tui.TuiInit(&client.screen, {
-        backend = tui.TuiMemoryBackend(&client.memory),
+        backend = backend,
         options = {.ALT_SCREEN, .SYNC_UPDATE},           // the client's terminal is set up by the client
         cells = client.cells,
         output = client.output[:],
@@ -781,6 +799,14 @@ DaemonDraw :: proc(client: ^DaemonClient) {
     ClientSeen(&client.ctx)
     SessionDraw(home, &client.screen, client.message, &client.ctx.prompt, &client.ctx.tree, &client.ctx.numbers, &client.ctx.menu, &client.ctx.popup)
     tui.TuiPresent(&client.screen)
+    when ODIN_TEST {
+        // what the client's terminal will show must be the frame: a difference fails the test that runs the daemon
+        if client.mirror != nil {
+            if differ, x, y, shown, want, mirrored := vt_lib.VtMirrorCompare(client.mirror, &client.screen); mirrored && differ > 0 {
+                log.errorf("mux: the bytes sent to a client give another screen: %d cells differ, the first at %d,%d: %q %v, not %q %v", differ, x, y, tui.TuiCharacter(shown), shown.style, tui.TuiCharacter(want), want.style)
+            }
+        }
+    }
     DaemonFlushScreen(client)
     DaemonTitle(client, home)
 }
