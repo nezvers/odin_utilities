@@ -1211,7 +1211,12 @@ DaemonTest :: proc(t: ^testing.T) {
     // a history to scroll through: 300 numbered lines (more than the 50 the test daemon keeps), written into the pane as a program would print them
     pane: ^Pane = WindowActive(d.server.sessions[0].current)
     for line in 1 ..= 300 {
-        vt_lib.VtWrite(&pane.vt, transmute([]byte)fmt.tprintf("history line %d\r\n", line))
+        // every fourth one with a cluster, a wide character and a link, so any page of the history shows some
+        if line % 4 == 0 {
+            vt_lib.VtWrite(&pane.vt, transmute([]byte)fmt.tprintf("history %d 字 🇱🇻 \x1b]8;;https://example.com/mux\x1b\\link\x1b]8;;\x1b\\\r\n", line))
+        } else {
+            vt_lib.VtWrite(&pane.vt, transmute([]byte)fmt.tprintf("history line %d\r\n", line))
+        }
     }
     // and the screen under it holds what goes through the cluster and link tables: wide characters, a flag, an emoji with a skin tone, a combining mark, a link
     vt_lib.VtWrite(&pane.vt, transmute([]byte)string("wide 漢字 flag 🇱🇻 tone 👍🏽 e\u0301\r\n\x1b]8;;https://example.com/mux\x1b\\link\x1b]8;;\x1b\\ \x1b[1;31mred\x1b[0m\r\n"))
@@ -1226,7 +1231,7 @@ DaemonTest :: proc(t: ^testing.T) {
             linked += 1 if tui.TuiLinkOf(&attached.screen, cell) == "https://example.com/mux" else 0
             wide += 1 if cell.part == .HEAD else 0
         }
-        testing.expectf(t, attached.mirror_frames > before_lines && clustered >= 3 && linked == 4 && wide >= 4, "frame with clusters %d, link cells %d, wide %d", clustered, linked, wide)
+        testing.expectf(t, attached.mirror_frames > before_lines && clustered >= 3 && linked >= 4 && linked % 4 == 0 && wide >= 4, "frame with clusters %d, link cells %d, wide %d", clustered, linked, wide)
     }
     before_copy: int = attached.mirror_frames if attached != nil else 0
     EventSend(&client, tui.Mouse{kind = .WHEEL_UP, x = 3, y = 2})
@@ -1255,6 +1260,13 @@ DaemonTest :: proc(t: ^testing.T) {
         }
         testing.expectf(t, pane.copy != nil && pane.copy.top <= top - 3 * 5, "three pages up from line %d: at %d", top, pane.copy.top if pane.copy != nil else -1)
         testing.expect(t, attached.mirror_frames > before_pages, "a frame of the history was compared")
+        // and it was drawn from the history with what the cluster and link tables hold (`VtDrawRow`)
+        clustered, linked: int
+        for cell in attached.screen.front[:attached.screen.columns * attached.screen.rows] {
+            clustered += 1 if cell.cluster != 0 else 0
+            linked += 1 if tui.TuiLinkOf(&attached.screen, cell) == "https://example.com/mux" else 0
+        }
+        testing.expectf(t, clustered >= 1 && linked >= 4 && linked % 4 == 0, "history page with clusters %d, link cells %d", clustered, linked)
     }
     EventSend(&client, tui.Key{code = .CHARACTER, character = 'q'})
 

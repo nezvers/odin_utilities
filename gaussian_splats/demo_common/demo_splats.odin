@@ -38,7 +38,7 @@ GLTF_PATH :: "gaussian_splats/khr_lego/lego.gltf"
 STREAM_PATHS :: [?]string{"gaussian_splats/bonsai-7k.splatc", "gaussian_splats/garden-7k.splatc", "gaussian_splats/khr_lego/lego.splatc"} // the first one that is there (bonsai has harmonics)
 STREAM_BLOCKS :: 100          // 410 000 splats (26 MB) resident at most
 STREAM_BYTES :: 8 * 1024 * 1024 // read per frame at most
-FIRST_VIEW_BYTES :: 1_000_000 // the first picture waits for the nearest chunks that fit in this many bytes of the file
+FIRST_VIEW_BYTES :: 250_000 // the first picture waits for the nearest chunks that fit in this many bytes of the file
 FIRST_VIEW_FRAMES :: 600     // and not longer than this (a chunk that cannot be read never arrives)
 // the working folder is odin_utilities (odin run, the capture tool) or the library folder (VS Code)
 ASSET_ROOTS :: [?]string{"assets/", "../assets/"}
