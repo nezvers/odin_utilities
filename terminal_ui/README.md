@@ -9,6 +9,8 @@ odin test . -strict-style -vet              # the library tests (parser, drawing
 odin check . -no-entry-point -strict-style -vet
 odin run tool/demo                          # a live tour: run it in a real terminal (cmd, PowerShell, Windows Terminal, Linux, macOS)
 odin run tool/demo -define:DEMO_TEST=true   # the same tour driven by a script (clicks by name, typed text): report on stderr, exit code 0 or 1; needs a real console, no real input is read
+odin run tool/showcase                      # every loading bar, spinner and text effect of widgets (the cli-kit set) moving; Left/Right change the page
+odin run tool/showcase -define:SHOWCASE_TEST=true   # visits every page by script: report on stderr, exit code 0 or 1
 ```
 
 A terminal user interface for Odin: a screen of cells, a renderer that writes only what changed, keys, mouse, paste and resize as events. First class on Windows (`cmd.exe`, PowerShell and Windows Terminal through the console API) and on Linux and macOS (raw terminal, escape sequences). No allocation: you give it the memory.

@@ -7,6 +7,7 @@ Immediate mode widgets on top of `terminal_ui` (package `widgets`, imports `tui 
 - `theme.odin`: `Theme` (every color a widget uses), `THEME_DEFAULT`, `StylePatch(base, over)` (a default color in `over` leaves `base` alone, attributes add up).
 - `text.odin`: `TextCluster` (grapheme walking), `TextCells`, `TextDraw`, the `Pen` (styled, wrapped, aligned text, `PenMarkup` reads `[b red]..[/]` tags), `MarkupWidth`.
 - `box.odin`: `Box`. `rig.odin`: `UiRig`, a Ui on a memory terminal for tests. `stubs.odin`: placeholders for state that toast, tooltip and modal keep inside the Ui (the writer of those files deletes its stub).
+- The cli-kit set (`progress_art.odin` and the files it names; `references/cli-kit`, git ignored checkout, MIT, its JavaScript read as the reference): shapes are built as `ArtRow`s of characters with an `ArtTone` (or braille `ArtDots`) and drawn with `ArtDraw`, all on the stack; the numbers (`ArtRound` rounds half up, `ArtHash`, 30 ticks a second) are the original's so the frames match its videos. Running git or ping is the program's (`tool/showcase` reads git once); the widgets only draw what they are given. Access names that a script reads in the next frame must not be temp memory (it is freed at the end of the frame).
 - One widget (or a few that belong together) per file, named after the widget, tests at the bottom of that file.
 
 ## How a widget is written
