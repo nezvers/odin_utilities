@@ -255,3 +255,28 @@ VarietyTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, flipped > 60 && flipped < 140, "about half mirrored")
 }
+
+// A y up world (Karl2D's Camera.flip_y): the frame's bottom left sits at the position with origin 0 and its top texels are higher up,
+// so the picture stays upright on the screen; a quarter turn is counter clockwise there (y up), as Karl2D turns a flipped camera's drawing.
+@(test)
+YUpCornerTest :: proc(t: ^testing.T) {
+    p: GpuParticle = {position = {100, 50}, lifetime = 1, scale = {4, 4}, scale_end = 1}
+    ParticleSetFrames(&p, {8, 0, 2, 2}, 1, 1, 0)
+    state: ParticleState = ParticleEvaluate(p, 0)
+    world, atlas := ParticleCorner(p, state, {0, 1}, y_up = true)
+    testing.expect_value(t, world, [2]f32{100, 50})
+    testing.expect_value(t, atlas, [2]f32{8, 2})
+    world, atlas = ParticleCorner(p, state, {0, 0}, y_up = true)
+    testing.expect_value(t, world, [2]f32{100, 58})
+    testing.expect_value(t, atlas, [2]f32{8, 0})
+    // a centred origin is the same picture either way up, mirrored in the world's y only
+    p.origin = {1, 1}
+    down, _ := ParticleCorner(p, ParticleEvaluate(p, 0), {1, 0})
+    up, _ := ParticleCorner(p, ParticleEvaluate(p, 0), {1, 0}, y_up = true)
+    testing.expect_value(t, down, [2]f32{104, 46})
+    testing.expect_value(t, up, [2]f32{104, 54})
+    // a quarter turn in a y up world: the top right corner (right of and above the centre) goes to the top left
+    p.rotation = math.PI / 2
+    up, _ = ParticleCorner(p, ParticleEvaluate(p, 0), {1, 0}, y_up = true)
+    testing.expect(t, abs(up.x - 96) < 1e-4 && abs(up.y - 54) < 1e-4, "counter clockwise with y up")
+}

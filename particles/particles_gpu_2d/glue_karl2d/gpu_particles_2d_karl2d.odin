@@ -5,7 +5,7 @@ package gpu_particles_2d_karl2d
 // pixels of a 2D `Camera` itself; the layer's 3D camera is not used. The ring lives in an instance buffer of the layer as it is (6 texel
 // instances, `r3d_instance_buffer_create`); a draw copies only the slots written since the last one into it, as the raylib glue does.
 //
-// Limits: `Camera.flip_y` is not followed. Call between `r3d_begin_scene` and `r3d_end_scene` (any 3D camera), with
+// `Camera.flip_y` is followed as Karl2D's 2D drawing does (a y up world; see `ParticleCorner`). Call between `r3d_begin_scene` and `r3d_end_scene` (any 3D camera), with
 // `Init_Options.depth_test = true` and the layer started (`r3d_init`); the particles are in front of what was drawn before them.
 
 import k2 "../../../karl2d"
@@ -101,5 +101,6 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, camera:
     material.user[0] = {view[0, 0], view[0, 1], view[0, 3], s.time}
     material.user[1] = {view[1, 0], view[1, 1], view[1, 3], snap}
     material.user[2] = {target_size.x, target_size.y, atlas_size.x, atlas_size.y}
+    material.user[3] = {1 if camera.flip_y else 0, 0, 0, 0}
     k2.r3d_draw_buffer(d.mesh, material, d.buffer, count)
 }

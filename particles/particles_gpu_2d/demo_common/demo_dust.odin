@@ -33,6 +33,10 @@ drawer_ready: bool
 view_texture: kit.Texture
 count_index: int
 rounded: bool
+y_up: bool                 // F: the world's y grows upwards (Karl2D's Camera.flip_y), bursts are placed and fall in that world
+last_burst_screen: [2]f32
+burst_centre: [2]f32
+orange_pixels: int
 carry: f32
 bursts: int
 last_burst: gp.ParticleBurst
@@ -51,6 +55,7 @@ DUST :: gp.SpawnParams{
 init :: proc(ctx: ^kit.Context) {
     ctx.background = kit.BLACK
     gp.ParticleSystemInit(&system, ring[:], seed = 4242)
+    y_up = false
     count_index, rounded, carry, bursts, alive, dirty_bytes, alive_after_clear, lit_pixels = 0, false, 0, 0, 0, 0, -1, 0
     drawer_ready = false
     if particles_drawer.init != nil {
@@ -78,16 +83,19 @@ dust_here :: proc() -> gp.SpawnParams {
     return params
 }
 
-// A burst of its own properties in the same draw: warm dust thrown up from a ring, falling, frames picked at random, mirrored at random
+// A burst of its own properties in the same draw: warm dust thrown up from a ring, falling, frames picked at random, mirrored at random.
+// `at` is a point of the picture (y down); in the y up world it is placed at the same spot of the screen and falls to the screen's bottom.
 burst :: proc(at: [2]f32) {
     params: gp.SpawnParams = DUST
-    params.position = at
+    last_burst_screen = at
+    up: f32 = 1 if y_up else -1
+    params.position = {at.x, VIEW_H - at.y} if y_up else at
     params.shape = .RING
     params.extent = {12, 0}
-    params.direction = {0, -1}
+    params.direction = {0, up}
     params.spread = 1.2
     params.speed = {150, 320}
-    params.acceleration = {0, 420}
+    params.acceleration = {0, -420 * up}
     params.drag = 0.6
     params.lifetime = {1, 1.8}
     params.color_start = {{255, 200, 90, 255}, {255, 120, 60, 255}}
@@ -108,6 +116,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .UP) { count_index = min(count_index + 1, len(counts) - 1) }
     if kit.KeyPressed(&ctx.input, .DOWN) { count_index = max(count_index - 1, 0) }
     if kit.KeyPressed(&ctx.input, .ENTER) { rounded = !rounded }
+    if kit.KeyPressed(&ctx.input, .F) { y_up = !y_up }
     if kit.KeyPressed(&ctx.input, .SPACE) { burst({VIEW_W / 2 + f32(bursts % 5 - 2) * 200, VIEW_H * 0.7}) }
     if .LEFT in ctx.input.mouse_pressed { burst(ctx.input.mouse_position) }
     if kit.KeyPressed(&ctx.input, .K) { gp.ParticleBurstKill(&system, last_burst) }
@@ -125,7 +134,7 @@ update :: proc(ctx: ^kit.Context) {
 
 draw :: proc(ctx: ^kit.Context) {
     if drawer_ready {
-        native, flipped := particles_drawer.render(&system, VIEW_W, VIEW_H, SCALE if rounded else 0, BACKGROUND)
+        native, flipped := particles_drawer.render(&system, VIEW_W, VIEW_H, SCALE if rounded else 0, BACKGROUND, y_up)
         kit.TextureUnload(ctx, view_texture)
         view_texture = kit.TextureWrap(ctx, native, flipped)
         kit.DrawTexture(ctx, view_texture, {0, 0, VIEW_W, VIEW_H})
@@ -134,7 +143,7 @@ draw :: proc(ctx: ^kit.Context) {
     uploaded: int = particles_drawer.uploaded() if drawer_ready else 0
     kit.DrawText(ctx, fmt.tprintf("dust on the GPU: %d alive (about %d wanted), 1 draw call (%s); spawned this frame %d bytes, copied to the GPU %.1f KB", alive, counts[count_index],
         particles_drawer.name if drawer_ready else "no GPU drawer", dirty_bytes, f32(uploaded) / 1024), {10, 10}, 18, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("UP/DOWN how much dust   ENTER rounded position: %s   SPACE or a click: a burst of its own colours   K ends the last burst   C clears", "on" if rounded else "off"), {10, 32}, 18, kit.GRAY)
+    kit.DrawText(ctx, fmt.tprintf("UP/DOWN how much dust   ENTER rounded position: %s   F world y: %s   SPACE or a click: a burst of its own colours   K ends the last burst   C clears", "on" if rounded else "off", "up (flip_y)" if y_up else "down"), {10, 32}, 18, kit.GRAY)
 }
 
 read_lit :: proc(ctx: ^kit.Context) -> bool {
@@ -148,6 +157,27 @@ read_lit :: proc(ctx: ^kit.Context) -> bool {
 }
 
 alive_before: int
+
+// Where the warm burst is on the picture: the centre of its orange pixels (the dust is grey). With y up the shader has to turn the world
+// upside down for it to land where it was asked for.
+find_burst :: proc(ctx: ^kit.Context) -> bool {
+    if !drawer_ready { return true }
+    particles_drawer.pixels(VIEW_W, VIEW_H, pixels[:])
+    sum: [2]f32
+    orange_pixels = 0
+    for y in 60 ..< VIEW_H {
+        for x in 0 ..< VIEW_W {
+            i: int = (y * VIEW_W + x) * 4
+            r, g, b: int = int(pixels[i]), int(pixels[i + 1]), int(pixels[i + 2])
+            if r > 150 && r - b > 90 && g < r - 20 {
+                sum += {f32(x), f32(y)}
+                orange_pixels += 1
+            }
+        }
+    }
+    if orange_pixels > 0 { burst_centre = sum / f32(orange_pixels) }
+    return true
+}
 
 script: []kit.Step = {
     kit.Wait(120),
@@ -183,5 +213,20 @@ script: []kit.Step = {
     kit.Tap(.ENTER),
     kit.Wait(20),
     kit.Capture("particles_gpu_2d_dust"),
+    kit.Wait(1),
+    kit.Tap(.F),
+    kit.Tap(.C),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return y_up }, "F turns the world y up"),
+    kit.Tap(.SPACE),
+    kit.Wait(3),
+    kit.Check(find_burst, "read the picture"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !drawer_ready { return true }
+        d: [2]f32 = burst_centre - last_burst_screen
+        return orange_pixels > 200 && abs(d.x) < 40 && abs(d.y) < 40
+    }, "with y up the burst is drawn where it was spawned on the screen"),
+    kit.Wait(20),
+    kit.Capture("particles_gpu_2d_dust_y_up"),
     kit.Wait(1),
 }

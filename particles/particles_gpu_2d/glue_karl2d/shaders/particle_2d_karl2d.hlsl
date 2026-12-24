@@ -19,7 +19,7 @@ float2 particle_unpack_pair(float v, float base) {
 }
 
 // GLSL's mod (the operands here are never negative, so fmod is the same)
-bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, float4 r5, float now, float2 corner, float snap,
+bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, float4 r5, float now, float2 corner, float snap, float y_up,
 		out float2 world, out float2 atlas_px, out float4 colour) {
 	float age = now - r1.w;
 	world = float2(0, 0);
@@ -61,7 +61,8 @@ bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, f
 	if (snap > 0) {
 		pos = floor(pos / snap + 0.5) * snap;
 	}
-	float2 local = (corner * frame_size - r3.zw) * abs(scale);
+	float2 frame_corner = y_up > 0.5 ? float2(corner.x, 1.0 - corner.y) : corner;
+	float2 local = (frame_corner * frame_size - r3.zw) * abs(scale);
 	float c = cos(rotation);
 	float s = sin(rotation);
 	world = pos + float2(local.x * c - local.y * s, local.x * s + local.y * c);
@@ -77,7 +78,7 @@ V2P vs_main(VS_IN v) {
 	float4 colour;
 	V2P o;
 	if (!particle_vertex_2d(fetch_instance(i, 0), fetch_instance(i, 1), fetch_instance(i, 2), fetch_instance(i, 3), fetch_instance(i, 4),
-			fetch_instance(i, 5), material_user[0].w, v.position.xy, material_user[1].w, world, atlas_px, colour)) {
+			fetch_instance(i, 5), material_user[0].w, v.position.xy, material_user[1].w, material_user[3].x, world, atlas_px, colour)) {
 		o.clip = float4(2, 2, 2, 1);
 		o.uv = float2(0, 0);
 		o.colour = float4(0, 0, 0, 0);
@@ -87,6 +88,7 @@ V2P vs_main(VS_IN v) {
 	float2 size = material_user[2].xy;
 	o.uv = atlas_px / material_user[2].zw;
 	o.colour = colour;
+	screen.y = material_user[3].x > 0.5 ? size.y - screen.y : screen.y;
 	o.clip = float4(screen.x / size.x * 2.0 - 1.0, 1.0 - screen.y / size.y * 2.0, 0.99, 1.0);
 	return o;
 }

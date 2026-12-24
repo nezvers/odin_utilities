@@ -386,14 +386,18 @@ PARTICLE_2D_GLSL :: #load("shaders/particle_2d.glsl", string)
 
 // Where corner (0..1, 0 = the frame's top left) of a living particle's quad is, and which atlas pixel it samples: the placement of the vertex
 // shader (raylib's DrawTexturePro with the CPU library's flips). `snap` > 0 rounds the position to a grid of that many pixels first.
-ParticleCorner :: proc(p: GpuParticle, state: ParticleState, corner: [2]f32, snap: f32 = 0) -> (world: [2]f32, atlas: [2]f32) {
+//
+// `y_up`: the world's y grows upwards (Karl2D's `Camera.flip_y`): the origin is measured from the frame's bottom left, so with origin 0 the
+// bottom left corner is at the position as Karl2D draws a texture, the picture stays upright and a rotation turns counter clockwise.
+ParticleCorner :: proc(p: GpuParticle, state: ParticleState, corner: [2]f32, snap: f32 = 0, y_up: bool = false) -> (world: [2]f32, atlas: [2]f32) {
     position: [2]f32 = state.position
     if snap > 0 {
         position = {math.floor(position.x / snap + 0.5), math.floor(position.y / snap + 0.5)} * snap
     }
     size: [2]f32 = {state.rect.z, state.rect.w}
     magnitude: [2]f32 = {abs(state.scale.x), abs(state.scale.y)}
-    local: [2]f32 = (corner * size - p.origin) * magnitude
+    frame_corner: [2]f32 = {corner.x, 1 - corner.y} if y_up else corner
+    local: [2]f32 = (frame_corner * size - p.origin) * magnitude
     c: f32 = math.cos(state.rotation)
     s: f32 = math.sin(state.rotation)
     world = position + {local.x * c - local.y * s, local.x * s + local.y * c}

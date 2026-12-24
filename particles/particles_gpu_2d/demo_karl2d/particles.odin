@@ -34,7 +34,7 @@ particlesUnload :: proc() {
     atlas, target, target_size = k2.TEXTURE_NONE, {}, {}
 }
 
-particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, background: [3]u8) -> (native: rawptr, flipped: bool) {
+particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, background: [3]u8, y_up: bool) -> (native: rawptr, flipped: bool) {
     if target.render_target == k2.RENDER_TARGET_NONE || target_size != {width, height} {
         if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
         target = k2.create_render_texture(width, height)
@@ -45,7 +45,7 @@ particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, ba
     // the shader places the quads in pixels of the 2D camera: the 3D camera of the scene does not matter
     camera3d: k2.R3d_Camera = {position = {0, 0, 5}, target = {0, 0, 0}, up = {0, 1, 0}, fov_y_degrees = 60, near = 0.1, far = 100}
     k2.r3d_begin_scene(camera3d, k2.r3d_environment_default())
-    gk.DrawerDraw(&drawer, s, atlas, k2.Camera{}, {f32(width), f32(height)}, snap)
+    gk.DrawerDraw(&drawer, s, atlas, k2.Camera{flip_y = y_up}, {f32(width), f32(height)}, snap)
     uploaded = drawer.uploaded
     k2.r3d_end_scene()
     k2.set_render_texture(nil)

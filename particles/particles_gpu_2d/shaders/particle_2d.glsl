@@ -2,7 +2,8 @@
 // `ParticleCorner` in gpu_particles_2d.odin are the same line by line, and the HLSL of glue_karl2d too: change all three together.
 // r0..r5 are the six rows of a GpuParticle (rows 4 and 5 hold whole numbers packed below 2^24: exact in a float, unpacked here by
 // divisions by powers of two, which are exact too); `corner` 0..1 with 0 at the frame's top left; `snap` > 0 rounds the position to that
-// grid. Answers false for a dead particle. Pixels, y down.
+// grid; `y_up` > 0.5: the world's y grows upwards (the origin is measured from the frame's bottom left). Answers false for a dead
+// particle. Pixels.
 
 vec3 particle_unpack_rgb(float v) {
 	float b = floor(v / 65536.0);
@@ -15,7 +16,7 @@ vec2 particle_unpack_pair(float v, float base) {
 	return vec2(v - hi * base, hi);
 }
 
-bool particle_vertex_2d(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, vec4 r5, float now, vec2 corner, float snap,
+bool particle_vertex_2d(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, vec4 r5, float now, vec2 corner, float snap, float y_up,
 		out vec2 world, out vec2 atlas_px, out vec4 colour) {
 	float age = now - r1.w;
 	world = vec2(0.0);
@@ -57,7 +58,8 @@ bool particle_vertex_2d(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, vec4 r5, fl
 	if (snap > 0.0) {
 		pos = floor(pos / snap + 0.5) * snap;
 	}
-	vec2 local = (corner * frame_size - r3.zw) * abs(scale);
+	vec2 frame_corner = y_up > 0.5 ? vec2(corner.x, 1.0 - corner.y) : corner;
+	vec2 local = (frame_corner * frame_size - r3.zw) * abs(scale);
 	float c = cos(rotation);
 	float s = sin(rotation);
 	world = pos + vec2(local.x * c - local.y * s, local.x * s + local.y * c);
