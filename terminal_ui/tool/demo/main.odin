@@ -343,7 +343,7 @@ DemoReport :: proc(player: ^widgets.Player) -> int {
         fmt.eprintfln("demo test FAILED: %d of %d steps, %d frames", report.steps, len(player.script), report.frames)
         for index in 0 ..< report.failure_count {
             failure: widgets.Failure = report.failures[index]
-            fmt.eprintfln("  step %d frame %d: %s", failure.step, failure.frame, failure.message)
+            fmt.eprintfln("  step %d frame %d: %s", failure.step, failure.frame, widgets.FailureMessage(&failure))
         }
         return 1
     }

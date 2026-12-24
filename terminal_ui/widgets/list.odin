@@ -906,7 +906,7 @@ ListScriptTest :: proc(t: ^testing.T) {
     report: Report = ScriptRun(rig, script, draw, program)
     for index in 0 ..< report.failure_count {
         failure: Failure = report.failures[index]
-        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, FailureMessage(&failure))
     }
     testing.expect(t, report.ok && report.finished)
 }
@@ -997,6 +997,6 @@ ListDragScriptTest :: proc(t: ^testing.T) {
     }
     report: Report = ScriptRun(rig, script, draw, &program)
     testing.expect_value(t, report.failure_count, 1)
-    testing.expect(t, report.failure_count == 1 && strings.contains(report.failures[0].message, "nothing to drag"))
+    testing.expect(t, report.failure_count == 1 && strings.contains(FailureMessage(&report.failures[0]), "nothing to drag"))
     testing.expect(t, report.finished)
 }

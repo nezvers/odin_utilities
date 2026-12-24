@@ -60,6 +60,7 @@ INSTALL_NAMES := [16]string{"react", "react-dom", "vite", "typescript", "eslint"
 
 Showcase :: struct {
     page: Page,
+    tab: int,                                            // the page as the header's `Tabs` select it (click, drag along it, wheel)
     page_start: time.Tick,                               // pages that play once (waves, border, cat) start over when shown
     quit: bool,
     commits: [40]widgets.SubwayCommit,
@@ -68,6 +69,7 @@ Showcase :: struct {
     // names that widgets list for the whole frame and the script reads in the next: kept for the run, not in temp memory
     bar_names: [widgets.LoadingBarKind]string,
     toy_names: [widgets.LoadingToyKind]string,
+    page_titles: [len(Page)]string,                      // by page number, for `Tabs`
     native: ^tui.NativeBackend,                          // the script compares the console with the frame (Windows)
     mirror: ^vt.VtMirror,                                //   and what the bytes written give in an emulator (any platform)
 }
@@ -95,6 +97,9 @@ Run :: proc() -> int {
     }
     for kind in widgets.LoadingToyKind {
         show.toy_names[kind] = strings.to_lower(fmt.tprintf("%v", kind))
+    }
+    for page in Page {
+        show.page_titles[int(page)] = fmt.aprintf("%c %s", PAGE_KEY[page], PAGE_NAME[page])
     }
 
     @(static) mirror: vt.VtMirror
@@ -174,7 +179,7 @@ Run :: proc() -> int {
         fmt.eprintfln("showcase test FAILED: %d of %d steps, %d frames", report.steps, len(player.script), report.frames)
         for index in 0 ..< report.failure_count {
             failure: widgets.Failure = report.failures[index]
-            fmt.eprintfln("  step %d frame %d: %s", failure.step, failure.frame, failure.message)
+            fmt.eprintfln("  step %d frame %d: %s", failure.step, failure.frame, widgets.FailureMessage(&failure))
         }
         return 1
     }
@@ -238,14 +243,15 @@ Draw :: proc(ui: ^widgets.Ui, show: ^Showcase, elapsed: time.Duration) {
     footer, body := tui.TuiRectCutBottom(rest, 1)
     dim: tui.Style = {attrs = {.DIM}}
 
-    // the page names, the current one marked
-    column: int = header.x + 1
-    for page in Page {
-        label: string = fmt.tprintf("%c %s", PAGE_KEY[page], PAGE_NAME[page])
-        style: tui.Style = ui.theme.tab_selected if page == show.page else ui.theme.tab
-        column = tui.TuiText(screen, column, header.y, label, style) + 2
+    // the page names, the current one marked: click one, drag along them or turn the wheel over them
+    show.tab = int(show.page)
+    if widgets.Tabs(ui, {header.x + 1, header.y, max(header.width - 1, 0), 1}, show.page_titles[:], &show.tab) {
+        ShowcaseGo(show, Page(show.tab))
     }
-    tui.TuiText(screen, footer.x + 1, footer.y, "Left/Right or Tab: page   the keys above jump   q or Esc quits   (a translation of cli-kit by Ben Gordon, MIT)", dim)
+    if ui.focus == &show.tab {
+        ui.focus = nil                                   // the page keys are the showcase's (they wrap around, Tab steps): the row never keeps them
+    }
+    tui.TuiText(screen, footer.x + 1, footer.y, "Left/Right or Tab: page   the keys above jump   click or drag the names   q or Esc quits   (a translation of cli-kit by Ben Gordon, MIT)", dim)
 
     t: f64 = time.duration_seconds(elapsed)
     since_page: f64 = time.duration_seconds(time.tick_since(show.page_start))
@@ -314,6 +320,7 @@ Draw :: proc(ui: ^widgets.Ui, show: ^Showcase, elapsed: time.Duration) {
         tui.TuiTitle(screen, fmt.tprintf("npm install — %d%%", int(ratio * 100 + 1e-9)))
         green: tui.Style = {fg = tui.COLOR_GREEN}
         tui.TuiText(screen, inside.x, inside.y, "npm install", {})
+        column: int
         if since_page >= 8 {
             column = tui.TuiText(screen, inside.x, inside.y + 2, "✔", green)
             tui.TuiText(screen, column, inside.y + 2, " added 212 packages", {})
@@ -392,7 +399,7 @@ ConsoleShowsFrame :: proc(c: ^widgets.ScriptContext) -> bool {
 
 // Visits every page and checks what it lists.
 ShowcaseScript :: proc() -> []widgets.Step {
-    @(static) script: [35]widgets.Step
+    @(static) script: [45]widgets.Step
     script = {
         widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { _, ok := widgets.UiAccessFind(c.ui, .GAUGE, "hearts"); return ok }, "the loading page lists its bars"),
@@ -419,6 +426,14 @@ ShowcaseScript :: proc() -> []widgets.Step {
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "Cat") && widgets.TextShown(c, 0, "$ cat") }, "the cat sits"),
         widgets.KeyChar('s'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "Subway map") }, "the subway map of this repository is drawn"),
+        // the page names take the mouse: a click, a drag along them that ends below the row, the wheel
+        widgets.ClickOn(.TAB, "2 animals"), widgets.Wait(3),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return (^Showcase)(c.data).page == .ANIMALS && widgets.ThingShown(c, .GAUGE, "crab") }, "a click on a page name shows it"),
+        widgets.DragOn(.TAB, "1 loading", 31, 3, 8), widgets.Wait(3),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return (^Showcase)(c.data).page == .TOYS && c.ui.active == nil && widgets.ThingShown(c, .GAUGE, "reindeer") }, "a drag along the names shows the page it ends at"),
+        widgets.Expect(ConsoleShowsFrame, "the console shows the frame after the drag"),
+        widgets.Scroll(37, 0, 1), widgets.Wait(3),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return (^Showcase)(c.data).page == .SPINNERS }, "the wheel over the names steps to the next page"),
     }
     return script[:]
 }
