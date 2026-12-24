@@ -67,6 +67,7 @@ Showcase :: struct {
     // names that widgets list for the whole frame and the script reads in the next: kept for the run, not in temp memory
     bar_names: [widgets.LoadingBarKind]string,
     toy_names: [widgets.LoadingToyKind]string,
+    native: ^tui.NativeBackend,                          // the script compares the console with the frame (Windows)
 }
 
 main :: proc() {
@@ -110,6 +111,7 @@ Run :: proc() -> int {
     }
     defer tui.TuiClose(&screen)
     widgets.UiInit(&ui, &screen)
+    show.native = &native
     start: time.Tick = time.tick_now()
     show.page_start = start
 
@@ -356,9 +358,23 @@ FontKept :: proc(c: ^widgets.ScriptContext) -> bool {
     return true
 }
 
+// The console against the frame presented last (a check runs before the next one is drawn): on Windows, where the console can be read.
+ConsoleShowsFrame :: proc(c: ^widgets.ScriptContext) -> bool {
+    when ODIN_OS == .Windows {
+        show: ^Showcase = cast(^Showcase)c.data
+        differ, x, y, shown, want, read := tui.TuiNativeCompare(show.native, c.ui.t)
+        if read && differ > 0 {
+            fmt.eprintfln("  %d cells differ, the first at row %d column %d: the console shows %q, the frame %q", differ, y, x, shown, want)
+        }
+        return read && differ == 0
+    } else {
+        return true
+    }
+}
+
 // Visits every page and checks what it lists.
 ShowcaseScript :: proc() -> []widgets.Step {
-    @(static) script: [32]widgets.Step
+    @(static) script: [35]widgets.Step
     script = {
         widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { _, ok := widgets.UiAccessFind(c.ui, .GAUGE, "hearts"); return ok }, "the loading page lists its bars"),
@@ -374,10 +390,13 @@ ShowcaseScript :: proc() -> []widgets.Step {
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { _, ok := widgets.UiAccessFind(c.ui, .TEXT, "hello, world"); return ok }, "the print page lists its lines"),
         widgets.KeyChar('7'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.TextShown(c, 0, "downloading") && widgets.ThingShown(c, .GAUGE, "Download") && FontKept(c) }, "the waves page downloads, in the font's characters"),
+        widgets.Wait(2),
+        widgets.Expect(ConsoleShowsFrame, "the console shows the last frame of the waves while they move"),
         widgets.KeyChar('8'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .GAUGE, "npm install") && widgets.TextShown(c, 0, "installing") }, "the border page installs"),
         widgets.KeyChar('9'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "1.1.1.1") && FontKept(c) }, "the monitor page shows the monitor, in the font's characters"),
+        widgets.Expect(ConsoleShowsFrame, "the console shows the last frame of the monitor"),
         widgets.KeyChar('0'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "Cat") && widgets.TextShown(c, 0, "$ cat") }, "the cat sits"),
         widgets.KeyChar('s'), widgets.Wait(3),
