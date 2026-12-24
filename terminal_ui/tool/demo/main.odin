@@ -140,11 +140,17 @@ Run :: proc() -> int {
 
     if DEMO_TEST {
         when ODIN_OS == .Windows {
-            shown_ok: bool = DemoConsoleMatches(&native, &screen)   // before the close gives the screen back
+            differ, x, y, shown, want, read := tui.TuiNativeCompare(&native, &screen)   // before the close gives the screen back
+            shown_ok: bool = read && differ == 0
         }
         tui.TuiClose(&screen)                            // so the report lands on a normal terminal
         when ODIN_OS == .Windows {
             fmt.eprintln("legacy console:", screen.legacy, "screen read back", "matches" if shown_ok else "DIFFERS")
+            if !read {
+                fmt.eprintln("  the console could not be read")
+            } else if differ > 0 {
+                fmt.eprintfln("  %d cells, the first at row %d column %d: the console shows %q, the frame %q", differ, y, x, shown, want)
+            }
             if screen.legacy != DEMO_LEGACY || !shown_ok {
                 return 1
             }
@@ -153,33 +159,6 @@ Run :: proc() -> int {
         return DemoReport(&player)
     }
     return 0
-}
-
-// What the console shows against the last frame: every single cell ASCII character must be there (wide and replaced characters are left
-// out, the console stores those its own way). Prints the first rows that differ.
-when ODIN_OS == .Windows {
-    DemoConsoleMatches :: proc(native: ^tui.NativeBackend, screen: ^tui.Tui) -> bool {
-        shown: [512]u16
-        differ: int
-        for y in 0 ..< screen.rows {
-            count: int = tui.TuiNativeRow(native, y, shown[:min(screen.columns, len(shown))])
-            if count == 0 {
-                fmt.eprintln("cannot read row", y)
-                return false
-            }
-            for x in 0 ..< min(count, screen.columns) {
-                cell: tui.Cell = tui.TuiCellAt(screen, x, y)
-                character: rune = tui.TuiCharacter(cell)
-                if cell.part != .TAIL && character > 0 && character < 0x7F && rune(shown[x]) != character {
-                    if differ < 5 {
-                        fmt.eprintfln("row %d column %d: the console shows %q, the frame %q", y, x, rune(shown[x]), character)
-                    }
-                    differ += 1
-                }
-            }
-        }
-        return differ == 0
-    }
 }
 
 // The items of a submenu are added first and sit together; `MenuRange` takes them for their parent.

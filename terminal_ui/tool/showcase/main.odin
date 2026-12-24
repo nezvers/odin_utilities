@@ -142,7 +142,17 @@ Run :: proc() -> int {
         tui.TuiPresent(&screen)
         free_all(context.temp_allocator)
     }
+    // the screen of the console against the last frame (the animated pages redraw most cells every frame): read before the close
+    when ODIN_OS == .Windows {
+        differ, x, y, shown, want, read := tui.TuiNativeCompare(&native, &screen)
+    }
     tui.TuiClose(&screen)
+    when ODIN_OS == .Windows {
+        if !read || differ > 0 {
+            fmt.eprintfln("showcase test FAILED: the console shows something else than the last frame (%d cells, the first at row %d column %d: %q, not %q; read %v)", differ, y, x, shown, want, read)
+            return 1
+        }
+    }
     report: widgets.Report = player.report
     if !(report.ok && report.finished && report.failure_count == 0) {
         fmt.eprintfln("showcase test FAILED: %d of %d steps, %d frames", report.steps, len(player.script), report.frames)
@@ -152,7 +162,7 @@ Run :: proc() -> int {
         }
         return 1
     }
-    fmt.eprintfln("showcase test ok: %d steps, %d frames%s", report.steps, report.frames, ", basic glyphs" if screen.basic_glyphs else "")
+    fmt.eprintfln("showcase test ok: %d steps, %d frames%s%s", report.steps, report.frames, ", basic glyphs" if screen.basic_glyphs else "", ", screen read back matches" when ODIN_OS == .Windows else "")
     return 0
 }
 
