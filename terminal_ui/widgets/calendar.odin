@@ -31,6 +31,9 @@ CalendarState :: struct {
     options: CalendarOptions,
     shown_today: Date,
     shown_text: [16]u8,                                  // DatePicker: the chosen day as the field lists it (the list points here)
+    // A press on a day: the cursor follows a drag over the days, the release on one chooses it. The grid stays the one of the press.
+    pressing: bool,
+    press_first: Date,
 }
 
 CalendarOptions :: struct {
@@ -52,8 +55,9 @@ CalendarOptions :: struct {
 //
 // Today is in the accent color, the chosen day in the selected style and marked days have a dot. While focused: Left Right (h l) move the cursor
 // a day, Up Down (k j) a week, PageUp PageDown a month, Shift with them a year, Home End to the first and last day of the month, t to today;
-// Enter or Space choose the day of the cursor. A click on a day chooses it, on ‹ or › (or the wheel) changes the month. A bigger area keeps the
-// grid at its top, centered. Returns true when `state.selected` changed.
+// Enter or Space choose the day of the cursor. A click on a day chooses it (on the release: a drag over the days moves the cursor, a release
+// off them chooses nothing), on ‹ or › (or the wheel) changes the month. A bigger area keeps the grid at its top, centered. Returns true when
+// `state.selected` changed.
 //
 //   if Calendar(&ui, area, &day, {marked = event_days}) { ... day.selected ... }
 Calendar :: proc(ui: ^Ui, area: tui.Rect, state: ^CalendarState, options: CalendarOptions = {}) -> (changed: bool) {
@@ -72,12 +76,18 @@ Calendar :: proc(ui: ^Ui, area: tui.Rect, state: ^CalendarState, options: Calend
         }
     }
     mouse_it: EventIter
-    for mouse, index in UiNextMouse(ui, nil, grid, &mouse_it) {
-        if mouse.kind == .PRESS && mouse.button == .LEFT {
+    for mouse, index in UiNextMouse(ui, state, grid, &mouse_it) {
+        if mouse.kind == .PRESS && mouse.button == .LEFT && tui.TuiRectContains(grid, mouse.x, mouse.y) {
             UiFocus(ui, state)
         }
         if CalendarMouse(state, mouse, grid, options.sunday_first) != .IGNORED {
             UiConsume(ui, index)
+        }
+        // a press on a day takes the pointer until its release, which may come from anywhere
+        if state.pressing {
+            ui.active = state
+        } else if ui.active == state {
+            ui.active = nil
         }
     }
 
@@ -144,6 +154,7 @@ DatePicker :: proc(ui: ^Ui, area: tui.Rect, state: ^CalendarState, options: Cale
         }
         if state.open && !was_open {
             state.cursor = state.selected if DateValid(state.selected) else today
+            state.pressing = false                       // the release of the press that opened it chooses nothing
         }
     }
 
@@ -391,6 +402,28 @@ CalendarKey :: proc(state: ^CalendarState, key: tui.Key, today: Date) -> Calenda
 
 @(private)
 CalendarMouse :: proc(state: ^CalendarState, mouse: tui.Mouse, grid: tui.Rect, sunday_first: bool) -> CalendarAction {
+    // the drag and the release of a press on a day count anywhere: off the days they choose nothing
+    #partial switch mouse.kind {
+    case .DRAG:
+        if !state.pressing {
+            return .IGNORED
+        }
+        // the cursor follows within the month shown only: a day of the next month would turn the page under the pointer
+        if date, on := CalendarDayAt(state.press_first, grid, mouse.x, mouse.y); on && date.month == state.cursor.month {
+            state.cursor = date
+        }
+        return .MOVED
+    case .RELEASE:
+        if !state.pressing {
+            return .IGNORED
+        }
+        state.pressing = false
+        if date, on := CalendarDayAt(state.press_first, grid, mouse.x, mouse.y); on {
+            state.cursor, state.selected = date, date
+            return .CHOSE
+        }
+        return .MOVED
+    }
     if !tui.TuiRectContains(grid, mouse.x, mouse.y) {
         return .IGNORED
     }
@@ -407,19 +440,34 @@ CalendarMouse :: proc(state: ^CalendarState, mouse: tui.Mouse, grid: tui.Rect, s
         }
         x: int = mouse.x - grid.x
         y: int = mouse.y - grid.y
+        first: Date = CalendarFirstShown(state.cursor, sunday_first)
         switch {
         case y == 0 && x < 2:
             state.cursor = DateAddMonths(state.cursor, -1)
         case y == 0 && x >= CALENDAR_WIDTH - 2:
             state.cursor = DateAddMonths(state.cursor, 1)
-        case y >= 2:
-            date: Date = DateAddDays(CalendarFirstShown(state.cursor, sunday_first), (y - 2) * 7 + x / 3)
-            state.cursor, state.selected = date, date
-            return .CHOSE
+        case:
+            if date, on := CalendarDayAt(first, grid, mouse.x, mouse.y); on {
+                state.pressing, state.press_first = true, first
+                if date.month == state.cursor.month {
+                    state.cursor = date
+                }
+            }
         }
         return .MOVED
     }
     return .IGNORED
+}
+
+// The day under a cell of the grid whose first day is `first`.
+@(private)
+CalendarDayAt :: proc(first: Date, grid: tui.Rect, x: int, y: int) -> (date: Date, on: bool) {
+    column: int = x - grid.x
+    row: int = y - grid.y - 2
+    if !tui.TuiRectContains(grid, x, y) || row < 0 || row >= 6 || column >= CALENDAR_WIDTH {
+        return
+    }
+    return DateAddDays(first, row * 7 + column / 3), true
 }
 
 // The first day of the grid of the month of `cursor`: the first day of the week on or before the 1st.
@@ -685,8 +733,29 @@ CalendarTest :: proc(t: ^testing.T) {
 
     // clicks: a day chooses it, the arrows and the wheel change the month, a click outside is not ours
     UiRigMouse(rig, .PRESS, 8, 5)
+    UiRigMouse(rig, .RELEASE, 8, 5)
     testing.expect(t, frame(rig, area, &state, options))
     testing.expect_value(t, state.selected, Date{2026, 12, 16})
+    testing.expect(t, rig.ui.active == nil)
+
+    // a press, a drag over the days: the cursor follows and nothing is chosen until the release; a release off the days chooses nothing
+    UiRigMouse(rig, .PRESS, 2, 4)
+    UiRigMouse(rig, .DRAG, 11, 6)
+    testing.expect(t, !frame(rig, area, &state, options))
+    testing.expect_value(t, state.cursor, Date{2026, 12, 24})
+    testing.expect(t, rig.ui.active == &state)
+    UiRigMouse(rig, .DRAG, 17, 6)
+    UiRigMouse(rig, .RELEASE, 17, 6)
+    testing.expect(t, frame(rig, area, &state, options))
+    testing.expect_value(t, state.selected, Date{2026, 12, 26})
+    UiRigMouse(rig, .PRESS, 2, 4)
+    UiRigMouse(rig, .DRAG, 30, 12)
+    UiRigMouse(rig, .RELEASE, 30, 12)
+    testing.expect(t, !frame(rig, area, &state, options))
+    testing.expect_value(t, state.selected, Date{2026, 12, 26})
+    testing.expect_value(t, state.cursor, Date{2026, 12, 7})
+    testing.expect(t, rig.ui.active == nil)
+    state.cursor = {2026, 12, 16}
     UiRigMouse(rig, .PRESS, 1, 1)
     frame(rig, area, &state, options)
     testing.expect_value(t, state.cursor, Date{2026, 11, 16})
@@ -696,7 +765,7 @@ CalendarTest :: proc(t: ^testing.T) {
     testing.expect_value(t, state.cursor, Date{2027, 1, 16})
     UiRigMouse(rig, .PRESS, 30, 10)
     testing.expect(t, !frame(rig, area, &state, options))
-    testing.expect_value(t, state.selected, Date{2026, 12, 16})
+    testing.expect_value(t, state.selected, Date{2026, 12, 26})
 
     // marked days get a dot after the number
     state.cursor = {2026, 12, 16}
@@ -771,8 +840,24 @@ DatePickerTest :: proc(t: ^testing.T) {
     frame(rig, field, &state, options)
     testing.expect(t, state.open)
     UiRigMouse(rig, .PRESS, 6, 5)
+    UiRigMouse(rig, .RELEASE, 6, 5)
     testing.expect(t, frame(rig, field, &state, options))
     testing.expect_value(t, state.selected, Date{2026, 12, 1})
+    testing.expect(t, !state.open)
+
+    // in the popup a drag over the days moves the cursor, the release chooses; the release of the click that opened it chooses nothing
+    UiRigMouse(rig, .PRESS, 4, 1)
+    frame(rig, field, &state, options)
+    UiRigMouse(rig, .RELEASE, 6, 5)
+    frame(rig, field, &state, options)
+    testing.expect(t, state.open)
+    UiRigMouse(rig, .PRESS, 6, 6)
+    UiRigMouse(rig, .DRAG, 9, 7)
+    testing.expect(t, !frame(rig, field, &state, options))
+    testing.expect_value(t, state.cursor, Date{2026, 12, 16})
+    UiRigMouse(rig, .RELEASE, 12, 7)
+    testing.expect(t, frame(rig, field, &state, options))
+    testing.expect_value(t, state.selected, Date{2026, 12, 17})
     testing.expect(t, !state.open)
 
     // a click outside closes it and is not used by anything else
