@@ -19,6 +19,8 @@ MeshObjects :: struct {
     indices:  []u32,
     parts:    []rmesh.Part,
     scratch:  []rsoft.Projected,
+    big_color: []u8,           // the picture at twice the size, before it is averaged down
+    big_depth: []f32,
 }
 
 mesh_objects: MeshObjects
@@ -75,6 +77,8 @@ meshObjectsFree :: proc() {
     delete(mesh_objects.indices)
     delete(mesh_objects.parts)
     delete(mesh_objects.scratch)
+    delete(mesh_objects.big_color)
+    delete(mesh_objects.big_depth)
     mesh_objects = {}
 }
 
@@ -83,13 +87,38 @@ meshObjectsCamera :: proc(target: [3]f32, azimuth_angle, elevation_angle, camera
     return {target = target, yaw = 0.5 * math.PI - azimuth_angle, pitch = elevation_angle, distance = camera_distance, fov = fov_degrees * math.PI / 180}
 }
 
-// Draws the mesh into `color` (RGBA, width * height) and `depth` (width * height) the way `splats.ObjectsRender` fills them
+// Draws the mesh into `color` (RGBA, width * height) and `depth` (width * height) the way `splats.ObjectsRender` fills them. The mesh is drawn at twice the size and
+// every pixel averages its 2 x 2 samples, so the edges of the objects are soft; the depth of an edge pixel is the nearest of its covered samples (the fade follows
+// the object that is there), the background samples count as the background colour in the average.
 meshObjectsRender :: proc(camera: rcam.Camera, width, height: int, background: [3]u8, color: []u8, depth: []f32) {
     assert(len(color) >= width * height * 4 && len(depth) >= width * height)
     meshObjectsMake()
-    target: rsoft.Target = {width = width, height = height, pixels = color[:width * height * 4], depth = depth[:width * height]}
+    big_w, big_h: int = width * 2, height * 2
+    if len(mesh_objects.big_color) < big_w * big_h * 4 {
+        delete(mesh_objects.big_color)
+        delete(mesh_objects.big_depth)
+        mesh_objects.big_color = make([]u8, big_w * big_h * 4)
+        mesh_objects.big_depth = make([]f32, big_w * big_h)
+    }
+    target: rsoft.Target = {width = big_w, height = big_h, pixels = mesh_objects.big_color[:big_w * big_h * 4], depth = mesh_objects.big_depth[:big_w * big_h]}
     rsoft.RenderParts(&target, camera, {color_mode = .Shaded, smooth = true}, mesh_objects.vertices, mesh_objects.indices, mesh_objects.parts, mesh_objects.scratch)
-    meshObjectsClean(color[:width * height * 4], depth[:width * height], background)
+    meshObjectsClean(target.pixels, target.depth, background)
+    for y in 0 ..< height {
+        for x in 0 ..< width {
+            sum: [3]int
+            nearest: f32 = splats.DEPTH_FAR
+            for dy in 0 ..< 2 {
+                for dx in 0 ..< 2 {
+                    at: int = (y * 2 + dy) * big_w + x * 2 + dx
+                    sum += {int(target.pixels[at * 4]), int(target.pixels[at * 4 + 1]), int(target.pixels[at * 4 + 2])}
+                    nearest = min(nearest, target.depth[at])
+                }
+            }
+            out: int = y * width + x
+            color[out * 4], color[out * 4 + 1], color[out * 4 + 2], color[out * 4 + 3] = u8((sum.x + 2) / 4), u8((sum.y + 2) / 4), u8((sum.z + 2) / 4), 255
+            depth[out] = nearest
+        }
+    }
 }
 
 // What the renderer did not cover becomes the demo's background at the far depth, so a splat is never faded by empty pixels
