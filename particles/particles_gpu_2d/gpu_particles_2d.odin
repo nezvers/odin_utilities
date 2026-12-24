@@ -1,0 +1,479 @@
+package gpu_particles_2d
+
+// 2D particles that live on the graphics card: what `particles_cpu_2d` does (a frame strip over the life, position, velocity, rotation,
+// scale with flips, origin, a tint) with the work moved into the vertex shader. The CPU writes a particle ONCE, when it is spawned; the shader
+// works out where it is and which frame it shows from its age alone, so a frame costs no CPU per particle, uploads only what was spawned, and
+// every particle of a system is ONE draw call however different the bursts in it are (each particle carries its own look).
+//
+// Coordinates are pixels of the 2D world, y down, as the 2D drawing of raylib and Karl2D. The ring, the bursts and the dirty runs work as in
+// `particles_gpu_3d` (keep the two the same: a fix in one belongs in the other). `ParticleEvaluate` is the shader's arithmetic on the CPU.
+
+import "core:math"
+
+// Bytes of one particle on the GPU: six 16 byte rows (the colours are bytes)
+PARTICLE_BYTES :: 96
+
+// Every 4096 s of system time the times are moved back (`ParticleSystemUpdate`): a 32 bit float keeps half a millisecond there.
+REBASE_TIME :: 4096
+
+// `GpuParticle.flags`
+FLAG_FADE :: 1 // the alpha rises and falls over the life (4t(1-t) times the tint's alpha), the curve of the CPU dust demo
+
+// One particle as the shader reads it. Written by `ParticleSystemSpawn`, read only after that.
+GpuParticle :: struct {
+    position:      [2]f32, // row 0: where it started, pixels
+    velocity:      [2]f32, //        pixels per second
+    acceleration:  [2]f32, // row 1: constant acceleration (gravity, wind)
+    drag:          f32,    //        velocity falls by e^(-drag * age) towards acceleration / drag (0: none)
+    spawn_time:    f32,    //        system time of the spawn
+    lifetime:      f32,    // row 2: seconds; age >= lifetime is dead (drawn as nothing)
+    rotation:      f32,    //        radians at birth, clockwise on the screen (y down)
+    spin:          f32,    //        radians per second
+    scale_end:     f32,    //        the scale at death is scale * scale_end, linear in between
+    scale:         [2]f32, // row 3: frame size times this on the screen; negative flips that axis (as the CPU library)
+    origin:        [2]f32, //        the pivot inside the frame, pixels of the frame from its top left (rotation and position are about it)
+    frame_rect:    [4]f32, // row 4: frame 0 in the atlas, pixels: x, y, width, height; frame n is n frames to the right, wrapping rows
+    frame_count:   u16,    // row 5: frames of the strip (1: a still picture)
+    frame_columns: u8,     //        frames per row of the strip
+    flags:         u8,     //        FLAG_FADE
+    frame_rate:    f32,    //        frames per second, looping; 0: the frames are spread over the lifetime (the CPU library's way)
+    color_start:   [4]u8,  //        tint at birth
+    color_end:     [4]u8,  //        tint at death, linear in between
+}
+#assert(size_of(GpuParticle) == PARTICLE_BYTES)
+
+// A value picked per particle, evenly between the two (equal: always that one).
+Range :: [2]f32
+
+// Where in a spawn the particles start.
+SpawnShape :: enum u8 {
+    POINT,
+    CIRCLE, // inside a circle of `extent.x`
+    RING,   // on a circle of `extent.x`
+    RECT,   // inside a rectangle of half sizes `extent`
+}
+
+// The frame strip a spawn uses, in pixels of the system's atlas (the CPU library's `tex_pos` as a strip). One atlas for every effect of a
+// system is what keeps them in one draw call.
+Sprite :: struct {
+    rect:         [4]f32, // frame 0: x, y, width, height in pixels
+    frame_count:  int,    // 0 or 1: a still picture
+    columns:      int,    // frames per row of the strip (0: all in one row)
+    frame_rate:   f32,    // frames per second, looping; 0: spread over the lifetime
+    random_frame: bool,   // each particle shows one frame picked at random, not an animation
+}
+
+// What one spawn call gives its particles: every particle picks its own values from the ranges, so two spawns with different params are two
+// different effects in the same draw call.
+SpawnParams :: struct {
+    position:       [2]f32,
+    shape:          SpawnShape,
+    extent:         [2]f32,
+    direction:      [2]f32,    // main direction of the start velocity (zero: every direction)
+    spread:         f32,       // half angle around `direction`, radians (PI: every direction)
+    speed:          Range,     // pixels per second
+    velocity_add:   [2]f32,    // added to every start velocity (what the emitter itself moves with)
+    acceleration:   [2]f32,
+    drag:           f32,
+    lifetime:       Range,
+    color_start:    [2][4]u8,  // the birth tint is picked between these two
+    color_end:      [2][4]u8,  // the death tint, with the same share as the birth tint
+    fade:           bool,      // FLAG_FADE: alpha 0 at both ends, the tint's alpha in the middle
+    scale:          Range,     // the same for both axes
+    scale_end:      f32,       // scale at death = scale * scale_end (0: no change)
+    flip_x, flip_y: bool,      // mirror the frame (a negative scale)
+    random_flip:    bool,      // each particle mirrors x and y at random (variety from one frame)
+    rotation:       Range,     // radians
+    rotation_steps: int,       // 0: any rotation of the range; N: one of N even steps of a turn (4: pixel art that only turns by 90 degrees)
+    spin:           Range,     // radians per second
+    origin:         [2]f32,    // pivot inside the frame, pixels of the frame
+    sprite:         Sprite,
+}
+
+// What to do when the next slot of the ring still holds a living particle.
+WhenFull :: enum u8 {
+    REFUSE,         // step over it to the next dead slot; with none in the whole ring the spawn stops (`refused` counts)
+    REPLACE_OLDEST, // the living particle is ended and replaced
+}
+
+// A run of particles of one spawn call. Move or end it as one thing; a slot reused by a later spawn is left alone.
+ParticleBurst :: struct {
+    first, count:       int,
+    span:               int,     // slots from `first` the particles lie in (more than `count` where living particles were stepped over)
+    born_min, born_max: f32,     // the spawn times of its particles lie in this window
+    rebases:            int,
+}
+
+ParticleSystem :: struct {
+    particles:  []GpuParticle, // the caller's ring, what the GPU draws
+    next:       int,
+    high_water: int,           // slots ever written: the instance count to draw
+    time:       f32,
+    rng:        u64,
+    when_full:  WhenFull,
+    refused:    int,
+    replaced:   int,
+    last_death: f32,
+    dirty_first, dirty_count: int,
+    rebased:    bool,
+    rebases:    int,
+}
+
+// The particle at one moment, the arithmetic of the vertex shader.
+ParticleState :: struct {
+    alive:    bool,
+    age, t:   f32,
+    position: [2]f32,
+    velocity: [2]f32,
+    color:    [4]f32, // 0..1
+    scale:    [2]f32,
+    rotation: f32,
+    frame:    int,
+    rect:     [4]f32, // the frame's rect in the atlas, pixels
+}
+
+// Gets a system ready on `buffer` (the ring: its length is the most particles alive at once); `seed` makes the random picks repeatable.
+ParticleSystemInit :: proc(s: ^ParticleSystem, buffer: []GpuParticle, seed: u64 = 1, when_full: WhenFull = .REFUSE) {
+    assert(len(buffer) > 0)
+    s^ = {particles = buffer, rng = seed if seed != 0 else 1, when_full = when_full}
+    for &p in buffer {
+        p = {}
+    }
+}
+
+// Advances the system time; every REBASE_TIME seconds the living particles' spawn times move back (all of them are written again).
+ParticleSystemUpdate :: proc(s: ^ParticleSystem, delta_time: f32) {
+    assert(delta_time >= 0)
+    s.time += delta_time
+    if s.time < REBASE_TIME {
+        return
+    }
+    s.time -= REBASE_TIME
+    s.last_death -= REBASE_TIME
+    for &p in s.particles[:s.high_water] {
+        p.spawn_time -= REBASE_TIME
+    }
+    s.dirty_first, s.dirty_count = 0, s.high_water
+    s.rebased = true
+    s.rebases += 1
+}
+
+ParticleSystemSpawn :: proc(s: ^ParticleSystem, params: SpawnParams, count: int) -> ParticleBurst {
+    return ParticleSystemSpawnAt(s, params, count, 0, 0)
+}
+
+// As ParticleSystemSpawn, the particles born `back` seconds ago and spread evenly over the `spread` seconds before that (a stream between
+// two frames, so it has no clumps at the frame rate).
+ParticleSystemSpawnAt :: proc(s: ^ParticleSystem, params: SpawnParams, count: int, back, spread: f32) -> ParticleBurst {
+    burst: ParticleBurst = {first = s.next, born_min = s.time - back - spread, born_max = s.time - back, rebases = s.rebases}
+    capacity: int = len(s.particles)
+    for i in 0 ..< count {
+        // the next dead slot: past living ones with REFUSE (one lap at most), the next slot whatever it holds with REPLACE_OLDEST
+        found: bool = false
+        for _ in 0 ..< capacity {
+            if !slotAlive(s, s.particles[s.next]) {
+                found = true
+                break
+            }
+            if s.when_full == .REPLACE_OLDEST {
+                s.replaced += 1
+                found = true
+                break
+            }
+            s.next = (s.next + 1) % capacity
+        }
+        if !found {
+            s.refused += count - i
+            break
+        }
+        if burst.count == 0 {
+            burst.first = s.next
+        }
+        slot: ^GpuParticle = &s.particles[s.next]
+        born: f32 = s.time - back - (spread * (f32(i) + 0.5) / f32(count) if spread > 0 else 0)
+        slot^ = particleMake(s, params, born)
+        s.last_death = max(s.last_death, born + slot.lifetime)
+        markDirty(s, s.next)
+        s.high_water = max(s.high_water, s.next + 1)
+        burst.span = (s.next - burst.first + capacity) % capacity + 1
+        s.next = (s.next + 1) % capacity
+        burst.count += 1
+    }
+    return burst
+}
+
+// For a stream: how many particles to spawn this frame at `rate` per second, keeping the fraction in `carry` between frames.
+ParticleEmitCount :: proc(rate, delta_time: f32, carry: ^f32) -> int {
+    carry^ += rate * delta_time
+    whole: f32 = math.floor(carry^)
+    carry^ -= whole
+    return int(whole)
+}
+
+// Spawns this frame's share of a stream of `rate` particles per second, spread over the frame; `carry` is the emitter's own.
+ParticleSystemEmit :: proc(s: ^ParticleSystem, params: SpawnParams, rate, delta_time: f32, carry: ^f32) -> ParticleBurst {
+    count: int = ParticleEmitCount(rate, delta_time, carry)
+    if count == 0 {
+        return {first = s.next, born_min = s.time, born_max = s.time, rebases = s.rebases}
+    }
+    return ParticleSystemSpawnAt(s, params, count, 0, delta_time)
+}
+
+// Moves the living particles of a burst by `offset`. Slots a later spawn took are left alone.
+ParticleBurstMove :: proc(s: ^ParticleSystem, burst: ParticleBurst, offset: [2]f32) {
+    for i in 0 ..< burst.span {
+        slot: int = (burst.first + i) % len(s.particles)
+        p: ^GpuParticle = &s.particles[slot]
+        if burstHolds(s, burst, p^) {
+            p.position += offset
+            markDirty(s, slot)
+        }
+    }
+}
+
+// Ends the living particles of a burst now.
+ParticleBurstKill :: proc(s: ^ParticleSystem, burst: ParticleBurst) {
+    for i in 0 ..< burst.span {
+        slot: int = (burst.first + i) % len(s.particles)
+        p: ^GpuParticle = &s.particles[slot]
+        if burstHolds(s, burst, p^) {
+            p.lifetime = max(s.time - p.spawn_time, 0)
+            markDirty(s, slot)
+        }
+    }
+}
+
+// Ends every particle. The whole ring is dirty.
+ParticleSystemClear :: proc(s: ^ParticleSystem) {
+    for &p in s.particles[:s.high_water] {
+        p.lifetime = 0
+    }
+    s.dirty_first, s.dirty_count = 0, s.high_water
+    s.last_death = s.time
+}
+
+// The slots written since the last ParticleSystemClean, as up to two runs of the ring (first, count).
+ParticleSystemDirty :: proc(s: ^ParticleSystem) -> (runs: [2][2]int, run_count: int) {
+    if s.dirty_count == 0 {
+        return
+    }
+    capacity: int = len(s.particles)
+    if s.dirty_first + s.dirty_count <= capacity {
+        return {{s.dirty_first, s.dirty_count}, {}}, 1
+    }
+    head: int = capacity - s.dirty_first
+    return {{s.dirty_first, head}, {0, s.dirty_count - head}}, 2
+}
+
+ParticleSystemDirtyBytes :: proc(s: ^ParticleSystem) -> int {
+    return s.dirty_count * PARTICLE_BYTES
+}
+
+// After the glue uploaded the dirty runs.
+ParticleSystemClean :: proc(s: ^ParticleSystem) {
+    s.dirty_first, s.dirty_count = s.next, 0
+    s.rebased = false
+}
+
+// How many instances a draw needs; 0: nothing living, skip the draw call.
+ParticleSystemDrawCount :: proc(s: ^ParticleSystem) -> int {
+    return s.high_water if s.time < s.last_death else 0
+}
+
+// Living particles, counted on the CPU (for a HUD or a test).
+ParticleSystemAlive :: proc(s: ^ParticleSystem) -> int {
+    alive: int = 0
+    for p in s.particles[:s.high_water] {
+        if slotAlive(s, p) {
+            alive += 1
+        }
+    }
+    return alive
+}
+
+// The particle at system time `time`: the vertex shader's arithmetic, kept the same line by line (shaders/particle_2d.glsl).
+ParticleEvaluate :: proc(p: GpuParticle, time: f32) -> (state: ParticleState) {
+    age: f32 = time - p.spawn_time
+    if age < 0 || age >= p.lifetime {
+        return
+    }
+    state.alive = true
+    state.age = age
+    state.t = age / p.lifetime
+    a: [2]f32 = p.acceleration
+    if p.drag > 0 {
+        k: f32 = p.drag
+        e: f32 = math.exp(-k * age)
+        terminal: [2]f32 = a / k
+        state.velocity = (p.velocity - terminal) * e + terminal
+        state.position = p.position + terminal * age + (p.velocity - terminal) * ((1 - e) / k)
+    } else {
+        state.velocity = p.velocity + a * age
+        state.position = p.position + p.velocity * age + a * (0.5 * age * age)
+    }
+    start: [4]f32 = {f32(p.color_start.r), f32(p.color_start.g), f32(p.color_start.b), f32(p.color_start.a)} / 255
+    end: [4]f32 = {f32(p.color_end.r), f32(p.color_end.g), f32(p.color_end.b), f32(p.color_end.a)} / 255
+    state.color = start + (end - start) * state.t
+    if p.flags & FLAG_FADE != 0 {
+        state.color.a *= clamp(4 * state.t * (1 - state.t), 0, 1)
+    }
+    state.scale = p.scale * (1 + (p.scale_end - 1) * state.t)
+    state.rotation = p.rotation + p.spin * age
+    frames: f32 = max(f32(p.frame_count), 1)
+    frame: f32
+    if p.frame_rate > 0 {
+        frame = math.mod(math.floor(age * p.frame_rate), frames)
+    } else {
+        frame = min(math.floor(state.t * frames), frames - 1)
+    }
+    columns: f32 = max(f32(p.frame_columns), 1)
+    row: f32 = math.floor(frame / columns)
+    state.frame = int(frame)
+    state.rect = {p.frame_rect.x + (frame - row * columns) * p.frame_rect.z, p.frame_rect.y + row * p.frame_rect.w, p.frame_rect.z, p.frame_rect.w}
+    return
+}
+
+// The GLSL of the vertex arithmetic (`particle_vertex_2d`), for a glue's shader to include
+PARTICLE_2D_GLSL :: #load("shaders/particle_2d.glsl", string)
+
+// Where corner (0..1, 0 = the frame's top left) of a living particle's quad is, and which atlas pixel it samples: the placement of the vertex
+// shader (raylib's DrawTexturePro with the CPU library's flips). `snap` > 0 rounds the position to a grid of that many pixels first.
+ParticleCorner :: proc(p: GpuParticle, state: ParticleState, corner: [2]f32, snap: f32 = 0) -> (world: [2]f32, atlas: [2]f32) {
+    position: [2]f32 = state.position
+    if snap > 0 {
+        position = {math.floor(position.x / snap + 0.5), math.floor(position.y / snap + 0.5)} * snap
+    }
+    size: [2]f32 = {state.rect.z, state.rect.w}
+    magnitude: [2]f32 = {abs(state.scale.x), abs(state.scale.y)}
+    local: [2]f32 = (corner * size - p.origin) * magnitude
+    c: f32 = math.cos(state.rotation)
+    s: f32 = math.sin(state.rotation)
+    world = position + {local.x * c - local.y * s, local.x * s + local.y * c}
+    sample: [2]f32 = {1 - corner.x if state.scale.x < 0 else corner.x, 1 - corner.y if state.scale.y < 0 else corner.y}
+    atlas = state.rect.xy + sample * size
+    return
+}
+
+@(private)
+slotAlive :: proc(s: ^ParticleSystem, p: GpuParticle) -> bool {
+    return p.lifetime > 0 && s.time - p.spawn_time < p.lifetime
+}
+
+@(private)
+markDirty :: proc(s: ^ParticleSystem, slot: int) {
+    capacity: int = len(s.particles)
+    if s.dirty_count == 0 {
+        s.dirty_first, s.dirty_count = slot, 1
+        return
+    }
+    // grow the run to take the slot in, the short way round the ring
+    end: int = (s.dirty_first + s.dirty_count) % capacity
+    after: int = (slot - s.dirty_first + capacity) % capacity
+    if after < s.dirty_count {
+        return
+    }
+    grow_end: int = (slot - end + capacity) % capacity + 1
+    grow_start: int = (s.dirty_first - slot + capacity) % capacity
+    if grow_end <= grow_start {
+        s.dirty_count += grow_end
+    } else {
+        s.dirty_first = slot
+        s.dirty_count += grow_start
+    }
+    s.dirty_count = min(s.dirty_count, capacity)
+}
+
+// The slot still holds a living particle of the burst: its spawn time is in the burst's window (moved by the rebases since).
+@(private)
+burstHolds :: proc(s: ^ParticleSystem, burst: ParticleBurst, p: GpuParticle) -> bool {
+    shift: f32 = f32(s.rebases - burst.rebases) * REBASE_TIME
+    return p.spawn_time >= burst.born_min - shift - 1e-3 && p.spawn_time <= burst.born_max - shift + 1e-3 && slotAlive(s, p)
+}
+
+@(private)
+random01 :: proc(s: ^ParticleSystem) -> f32 {
+    // xorshift64*: repeatable per system, no global state
+    s.rng ~= s.rng >> 12
+    s.rng ~= s.rng << 25
+    s.rng ~= s.rng >> 27
+    return f32((s.rng * 0x2545F4914F6CDD1D) >> 40) / f32(1 << 24)
+}
+
+@(private)
+pick :: proc(s: ^ParticleSystem, r: Range) -> f32 {
+    return r[0] + (r[1] - r[0]) * random01(s)
+}
+
+@(private)
+mixColor :: proc(a, b: [4]u8, share: f32) -> [4]u8 {
+    out: [4]u8
+    for k in 0 ..< 4 {
+        out[k] = u8(f32(a[k]) + (f32(b[k]) - f32(a[k])) * share + 0.5)
+    }
+    return out
+}
+
+@(private)
+particleMake :: proc(s: ^ParticleSystem, params: SpawnParams, born: f32) -> GpuParticle {
+    p: GpuParticle
+    offset: [2]f32
+    switch params.shape {
+    case .POINT:
+    case .CIRCLE:
+        angle: f32 = random01(s) * math.TAU
+        offset = {math.cos(angle), math.sin(angle)} * (params.extent.x * math.sqrt(random01(s)))
+    case .RING:
+        angle: f32 = random01(s) * math.TAU
+        offset = {math.cos(angle), math.sin(angle)} * params.extent.x
+    case .RECT:
+        offset = {(random01(s) * 2 - 1) * params.extent.x, (random01(s) * 2 - 1) * params.extent.y}
+    }
+    p.position = params.position + offset
+    p.spawn_time = born
+    // the start direction: a turn of the main direction by up to `spread` either way
+    heading: f32
+    if params.direction == {} {
+        heading = random01(s) * math.TAU
+    } else {
+        heading = math.atan2(params.direction.y, params.direction.x) + (random01(s) * 2 - 1) * clamp(params.spread, 0, math.PI)
+    }
+    p.velocity = [2]f32{math.cos(heading), math.sin(heading)} * pick(s, params.speed) + params.velocity_add
+    p.lifetime = max(pick(s, params.lifetime), 1e-4)
+    p.acceleration = params.acceleration
+    p.drag = params.drag
+    share: f32 = random01(s)
+    p.color_start = mixColor(params.color_start[0], params.color_start[1], share)
+    p.color_end = mixColor(params.color_end[0], params.color_end[1], share)
+    scale: f32 = pick(s, params.scale)
+    p.scale = {scale, scale}
+    p.scale_end = params.scale_end if params.scale_end != 0 else 1
+    flip_x, flip_y: bool = params.flip_x, params.flip_y
+    if params.random_flip {
+        flip_x = flip_x != (random01(s) < 0.5)
+        flip_y = flip_y != (random01(s) < 0.5)
+    }
+    if flip_x { p.scale.x = -p.scale.x }
+    if flip_y { p.scale.y = -p.scale.y }
+    p.rotation = pick(s, params.rotation)
+    if params.rotation_steps > 0 {
+        steps: int = params.rotation_steps
+        p.rotation = f32(min(int(random01(s) * f32(steps)), steps - 1)) * math.TAU / f32(steps)
+    }
+    p.spin = pick(s, params.spin)
+    p.origin = params.origin
+    sprite: Sprite = params.sprite
+    frames: int = clamp(sprite.frame_count, 1, 65535)
+    columns: int = clamp(sprite.columns if sprite.columns > 0 else frames, 1, 255)
+    p.frame_rect = sprite.rect
+    p.frame_count = u16(frames)
+    p.frame_columns = u8(columns)
+    p.frame_rate = sprite.frame_rate
+    if sprite.random_frame && frames > 1 {
+        frame: int = min(int(random01(s) * f32(frames)), frames - 1)
+        p.frame_rect.x += f32(frame % columns) * p.frame_rect.z
+        p.frame_rect.y += f32(frame / columns) * p.frame_rect.w
+        p.frame_count, p.frame_columns, p.frame_rate = 1, 1, 0
+    }
+    p.flags = FLAG_FADE if params.fade else 0
+    return p
+}

@@ -1,0 +1,236 @@
+#+build !js
+package gpu_particles_2d
+
+// Tests of gpu_particles_2d.odin (a file of their own: the package builds for the web, where core:testing does not).
+
+import "core:math"
+import "core:testing"
+
+@(private = "file")
+dust :: proc() -> SpawnParams {
+    return {
+        shape = .POINT, direction = {0, -1}, spread = 0.3, speed = {20, 40}, lifetime = {1, 1},
+        color_start = {{255, 255, 255, 255}, {255, 255, 255, 255}}, color_end = {{255, 0, 0, 0}, {255, 0, 0, 0}}, scale = {4, 4},
+        sprite = {rect = {0, 0, 2, 2}, frame_count = 4},
+    }
+}
+
+// The shaders read the particle field by field: the fields must sit where they say.
+@(test)
+LayoutTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, offset_of(GpuParticle, velocity), 8)
+    testing.expect_value(t, offset_of(GpuParticle, acceleration), 16)
+    testing.expect_value(t, offset_of(GpuParticle, spawn_time), 28)
+    testing.expect_value(t, offset_of(GpuParticle, lifetime), 32)
+    testing.expect_value(t, offset_of(GpuParticle, scale_end), 44)
+    testing.expect_value(t, offset_of(GpuParticle, scale), 48)
+    testing.expect_value(t, offset_of(GpuParticle, origin), 56)
+    testing.expect_value(t, offset_of(GpuParticle, frame_rect), 64)
+    testing.expect_value(t, offset_of(GpuParticle, frame_count), 80)
+    testing.expect_value(t, offset_of(GpuParticle, frame_columns), 82)
+    testing.expect_value(t, offset_of(GpuParticle, flags), 83)
+    testing.expect_value(t, offset_of(GpuParticle, frame_rate), 84)
+    testing.expect_value(t, offset_of(GpuParticle, color_start), 88)
+    testing.expect_value(t, offset_of(GpuParticle, color_end), 92)
+}
+
+// The closed form motion against small steps of the equation it solves (dv/dt = a - drag * v), in f64.
+@(test)
+MotionTest :: proc(t: ^testing.T) {
+    for drag in ([]f32{0, 0.8, 3}) {
+        p: GpuParticle = {position = {100, 200}, velocity = {40, -50}, acceleration = {0, 98}, drag = drag, lifetime = 10, scale = 1, scale_end = 1}
+        position: [2]f64 = {100, 200}
+        velocity: [2]f64 = {40, -50}
+        acceleration: [2]f64 = {0, 98}
+        k: f64 = f64(drag)
+        STEP :: 1e-4
+        for _ in 0 ..< 20000 {
+            velocity += (acceleration - velocity * k) * STEP * 0.5
+            position += velocity * STEP
+            velocity += (acceleration - velocity * k) * STEP * 0.5
+        }
+        state: ParticleState = ParticleEvaluate(p, 2)
+        for i in 0 ..< 2 {
+            testing.expectf(t, abs(f64(state.position[i]) - position[i]) < 1e-2, "drag %v axis %d: %v against %v", drag, i, state.position[i], position[i])
+        }
+    }
+}
+
+// Tint and scale over the life; the fade of the CPU dust demo (0 at both ends, full in the middle).
+@(test)
+LookOverLifeTest :: proc(t: ^testing.T) {
+    p: GpuParticle = {lifetime = 2, color_start = {255, 255, 255, 255}, color_end = {0, 0, 255, 255}, scale = {2, -2}, scale_end = 3}
+    mid: ParticleState = ParticleEvaluate(p, 1)
+    testing.expect_value(t, mid.color, [4]f32{0.5, 0.5, 1, 1})
+    testing.expect_value(t, mid.scale, [2]f32{4, -4})
+    p.flags = FLAG_FADE
+    testing.expect_value(t, ParticleEvaluate(p, 1).color.a, 1)
+    testing.expect(t, ParticleEvaluate(p, 0.01).color.a < 0.05, "faded in")
+    testing.expect(t, !ParticleEvaluate(p, 2).alive, "the end of the life is dead")
+}
+
+// The frame strip over the life, as UpdateFrames of the CPU library (frame = frame count * life share), and looping at a rate.
+@(test)
+FramesTest :: proc(t: ^testing.T) {
+    p: GpuParticle = {lifetime = 1, frame_rect = {0, 0, 2, 2}, frame_count = 4, frame_columns = 4, scale = 1, scale_end = 1}
+    testing.expect_value(t, ParticleEvaluate(p, 0.1).frame, 0)
+    testing.expect_value(t, ParticleEvaluate(p, 0.3).frame, 1)
+    testing.expect_value(t, ParticleEvaluate(p, 0.9).rect, [4]f32{6, 0, 2, 2})
+    p.frame_columns = 2
+    testing.expect_value(t, ParticleEvaluate(p, 0.9).rect, [4]f32{2, 2, 2, 2})
+    p.frame_rate, p.lifetime = 10, 5
+    testing.expect_value(t, ParticleEvaluate(p, 0.65).frame, 2)
+}
+
+// The quad as raylib's DrawTexturePro draws it for the CPU library: frame size times scale, about the origin, flips by a negative scale.
+@(test)
+CornerTest :: proc(t: ^testing.T) {
+    p: GpuParticle = {position = {100, 50}, lifetime = 1, frame_rect = {8, 0, 2, 2}, frame_count = 1, frame_columns = 1, scale = {4, 4}, scale_end = 1, origin = {1, 1}}
+    state: ParticleState = ParticleEvaluate(p, 0)
+    world, atlas := ParticleCorner(p, state, {0, 0})
+    testing.expect_value(t, world, [2]f32{96, 46})
+    testing.expect_value(t, atlas, [2]f32{8, 0})
+    world, atlas = ParticleCorner(p, state, {1, 1})
+    testing.expect_value(t, world, [2]f32{104, 54})
+    testing.expect_value(t, atlas, [2]f32{10, 2})
+    // flipped in x: the left corner samples the right edge of the frame, the place stays
+    p.scale.x = -4
+    world, atlas = ParticleCorner(p, ParticleEvaluate(p, 0), {0, 0})
+    testing.expect_value(t, world, [2]f32{96, 46})
+    testing.expect_value(t, atlas, [2]f32{10, 0})
+    // a quarter turn clockwise (y down) about the origin
+    p.scale.x, p.rotation = 4, math.PI / 2
+    world, _ = ParticleCorner(p, ParticleEvaluate(p, 0), {1, 0})
+    testing.expect(t, abs(world.x - 104) < 1e-4 && abs(world.y - 54) < 1e-4, "the top right corner goes to the bottom right")
+    // the CPU demo's rounding: the position on a grid of the scale
+    p.rotation, p.position = 0, {101.7, 50.9}
+    world, _ = ParticleCorner(p, ParticleEvaluate(p, 0), {0, 0}, snap = 4)
+    testing.expect_value(t, world, [2]f32{96, 48})
+}
+
+// A ring that is full refuses or replaces; a long lived particle is stepped over, never stops the ring.
+@(test)
+RingTest :: proc(t: ^testing.T) {
+    buffer: [8]GpuParticle
+    s: ParticleSystem
+    ParticleSystemInit(&s, buffer[:])
+    params: SpawnParams = dust()
+    params.lifetime = {10, 10}
+    testing.expect_value(t, ParticleSystemSpawn(&s, params, 5).count, 5)
+    testing.expect_value(t, ParticleSystemSpawn(&s, params, 5).count, 3)
+    testing.expect_value(t, s.refused, 2)
+    ParticleSystemUpdate(&s, 10)
+    testing.expect_value(t, ParticleSystemDrawCount(&s), 0)
+
+    ParticleSystemInit(&s, buffer[:])
+    params.lifetime = {1e6, 1e6}
+    _ = ParticleSystemSpawn(&s, params, 1)
+    params.lifetime = {0.5, 0.5}
+    for _ in 0 ..< 20 {
+        ParticleSystemUpdate(&s, 1)
+        testing.expect_value(t, ParticleSystemSpawn(&s, params, 5).count, 5)
+    }
+    testing.expect_value(t, s.refused, 0)
+
+    ParticleSystemInit(&s, buffer[:], when_full = .REPLACE_OLDEST)
+    _ = ParticleSystemSpawn(&s, params, 8)
+    testing.expect_value(t, ParticleSystemSpawn(&s, params, 3).count, 3)
+    testing.expect_value(t, s.replaced, 3)
+}
+
+// Uploads: only the slots written, one run or two when the ring wrapped.
+@(test)
+DirtyTest :: proc(t: ^testing.T) {
+    buffer: [8]GpuParticle
+    s: ParticleSystem
+    ParticleSystemInit(&s, buffer[:])
+    _ = ParticleSystemSpawn(&s, dust(), 6)
+    ParticleSystemClean(&s)
+    ParticleSystemUpdate(&s, 2)
+    _ = ParticleSystemSpawn(&s, dust(), 4)
+    runs, count := ParticleSystemDirty(&s)
+    testing.expect_value(t, count, 2)
+    testing.expect_value(t, runs[0], [2]int{6, 2})
+    testing.expect_value(t, runs[1], [2]int{0, 2})
+    testing.expect_value(t, ParticleSystemDirtyBytes(&s), 4 * PARTICLE_BYTES)
+}
+
+// Bursts: moved and ended as one thing, the other burst and later spawns into its slots left alone; a stream keeps its rate.
+@(test)
+BurstTest :: proc(t: ^testing.T) {
+    buffer: [256]GpuParticle
+    s: ParticleSystem
+    ParticleSystemInit(&s, buffer[:])
+    params: SpawnParams = dust()
+    params.lifetime = {5, 5}
+    a: ParticleBurst = ParticleSystemSpawn(&s, params, 4)
+    ParticleSystemUpdate(&s, 0.1)
+    _ = ParticleSystemSpawn(&s, params, 4)
+    before: [2]f32 = buffer[a.first].position
+    ParticleBurstMove(&s, a, {10, 0})
+    testing.expect_value(t, buffer[a.first].position, before + {10, 0})
+    ParticleBurstKill(&s, a)
+    testing.expect_value(t, ParticleSystemAlive(&s), 4)
+    s.next = a.first
+    _ = ParticleSystemSpawn(&s, params, 4)
+    ParticleBurstKill(&s, a)
+    testing.expect_value(t, ParticleSystemAlive(&s), 8)
+
+    ParticleSystemInit(&s, buffer[:])
+    carry: f32
+    for _ in 0 ..< 60 {
+        ParticleSystemUpdate(&s, 1.0 / 60)
+        _ = ParticleSystemEmit(&s, params, 90, 1.0 / 60, &carry)
+    }
+    testing.expectf(t, abs(ParticleSystemAlive(&s) - 90) <= 1, "%d alive", ParticleSystemAlive(&s))
+}
+
+// After hours the times move back: a particle stays where it was and its burst is still found.
+@(test)
+RebaseTest :: proc(t: ^testing.T) {
+    buffer: [16]GpuParticle
+    s: ParticleSystem
+    ParticleSystemInit(&s, buffer[:])
+    params: SpawnParams = dust()
+    params.lifetime = {20, 20}
+    ParticleSystemUpdate(&s, REBASE_TIME - 1)
+    burst: ParticleBurst = ParticleSystemSpawn(&s, params, 4)
+    at: [2]f32 = ParticleEvaluate(buffer[burst.first], s.time + 1.5).position
+    ParticleSystemUpdate(&s, 1.5)
+    testing.expect(t, s.rebased && s.time < 1)
+    moved: [2]f32 = ParticleEvaluate(buffer[burst.first], s.time).position
+    testing.expect(t, abs(moved.x - at.x) < 1e-2 && abs(moved.y - at.y) < 1e-2)
+    ParticleBurstKill(&s, burst)
+    testing.expect_value(t, ParticleSystemAlive(&s), 0)
+}
+
+// Shapes, the cone, steps of rotation (pixel art turned by 90 degrees), random flips and frames; repeatable by seed.
+@(test)
+VarietyTest :: proc(t: ^testing.T) {
+    buffer, again: [200]GpuParticle
+    s, s2: ParticleSystem
+    ParticleSystemInit(&s, buffer[:], seed = 5)
+    ParticleSystemInit(&s2, again[:], seed = 5)
+    params: SpawnParams = dust()
+    params.position = {50, 50}
+    params.shape = .RING
+    params.extent = {10, 0}
+    params.rotation_steps = 4
+    params.random_flip = true
+    params.sprite.random_frame = true
+    _ = ParticleSystemSpawn(&s, params, 200)
+    _ = ParticleSystemSpawn(&s2, params, 200)
+    testing.expect(t, buffer == again, "repeatable")
+    flipped: int
+    for p in buffer {
+        d: [2]f32 = p.position - params.position
+        testing.expect(t, abs(math.sqrt(d.x * d.x + d.y * d.y) - 10) < 1e-3, "on the ring")
+        speed: f32 = math.sqrt(p.velocity.x * p.velocity.x + p.velocity.y * p.velocity.y)
+        testing.expect(t, -p.velocity.y / speed >= math.cos(f32(0.3)) - 1e-4, "inside the cone around up")
+        quarter: f32 = p.rotation / (math.PI / 2)
+        testing.expect(t, abs(quarter - math.round(quarter)) < 1e-5 && quarter < 3.5, "one of four steps")
+        testing.expect_value(t, p.frame_count, 1)
+        if p.scale.x < 0 { flipped += 1 }
+    }
+    testing.expect(t, flipped > 60 && flipped < 140, "about half mirrored")
+}
