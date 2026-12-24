@@ -70,7 +70,7 @@ makeChunkFile :: proc(path: string) {
         copy(ordered[i * per:][:per], coefficients[int(cloud[i].id) * per:][:per])
         cloud[i].id = u32(i)
     }
-    // the packed file (what the page streams in practice: 17 bytes a splat and one byte a coefficient); 60 000 of them are several pages of 256 KiB
+    // the packed file (what the page streams in practice: 17 bytes a splat and one byte a coefficient); 60 000 of them are several pages of 128 KiB
     bytes: []u8 = make([]u8, splats.ChunkFilePackedSize(chunk_count, COUNT, 1))
     splats.ChunkFileEncodePacked(chunks[:chunk_count], cloud, ordered, 1, splats.ShFrameMake(), bytes)
     if os.write_entire_file(path, bytes) != nil { fail("cannot write the chunk file") }
@@ -100,16 +100,18 @@ makeSite :: proc(real_file: string) {
 main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     browser: browser_drive.Browser = .CHROME
-    // `--measure <chunk file> <delay ms> <pages ahead> [kilobytes a second] [page KiB]`: serves that file with every fetch of the page delayed (and, with the last number, the
+    // `--measure <chunk file> <delay ms> <pages ahead> [kilobytes a second] [page KiB] [requests in flight]`: serves that file with every fetch of the page delayed (and, with the last number, the
     // download limited to that speed: Chrome's network emulation), and prints when the pages arrive
     measure_file: string
-    delay_ms, ahead, throttle, page_kb: int = 0, 0, 0, 256
-    if len(os.args) >= 5 && len(os.args) <= 7 && os.args[1] == "--measure" {
+    delay_ms, ahead, throttle, page_kb: int = 0, 0, 0, 128
+    requests: int = 24
+    if len(os.args) >= 5 && len(os.args) <= 8 && os.args[1] == "--measure" {
         measure_file = os.args[2]
         delay_ms, _ = strconv.parse_int(os.args[3])
         ahead, _ = strconv.parse_int(os.args[4])
         if len(os.args) >= 6 { throttle, _ = strconv.parse_int(os.args[5]) }
-        if len(os.args) == 7 { page_kb, _ = strconv.parse_int(os.args[6]) }
+        if len(os.args) >= 7 { page_kb, _ = strconv.parse_int(os.args[6]) }
+        if len(os.args) >= 8 { requests, _ = strconv.parse_int(os.args[7]) }
     } else if len(os.args) > 1 {
         switch strings.to_lower(os.args[1], context.temp_allocator) {
         case "chrome": browser = .CHROME
@@ -148,7 +150,7 @@ main :: proc() {
     running = driver
     if measure_file != "" {
         // a server far away: every request of the page waits `delay_ms` (the local one answers at once), and the read ahead is the one asked for
-        script: string = fmt.tprintf("window.splatStreamPageBytes = %d; window.splatStreamReadAhead = %d; const realFetch = window.fetch; window.fetch = (...a) => new Promise((r) => setTimeout(r, %d)).then(() => realFetch(...a));", page_kb * 1024, ahead, delay_ms)
+        script: string = fmt.tprintf("window.splatStreamPageBytes = %d; window.splatStreamReadAhead = %d; window.splatStreamRequests = %d; const realFetch = window.fetch; window.fetch = (...a) => new Promise((r) => setTimeout(r, %d)).then(() => realFetch(...a));", page_kb * 1024, ahead, requests, delay_ms)
         browser_drive.DriverPreload(driver, script)
         if throttle > 0 {
             limit: int = throttle * 1024
@@ -198,5 +200,5 @@ main :: proc() {
         if strings.contains(log, word) { fail(fmt.tprintf("the console log says %q: %s", word, strings.trim_space(log))) }
     }
     pages, _ := browser_drive.DriverEvaluate(driver, "String(window.splatStreamPagesLoaded || 0)")
-    fmt.printfln("page streams a chunk file of %d splats with harmonics (%s pages of 256 KiB read, %d colors, %s)", COUNT, pages, colors, browser_drive.BrowserName(browser))
+    fmt.printfln("page streams a chunk file of %d splats with harmonics (%s pages of 128 KiB read, %d colors, %s)", COUNT, pages, colors, browser_drive.BrowserName(browser))
 }
