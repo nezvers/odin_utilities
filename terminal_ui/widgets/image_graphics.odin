@@ -281,8 +281,7 @@ ImageRawTest :: proc(t: ^testing.T) {
         if cover {
             tui.TuiText(&rig.screen, 3, 2, "popup", {})
         }
-        UiRigEnd(rig)
-        tui.TuiPresent(&rig.screen)
+        UiRigEnd(rig)                                    // presents
     }
     // the picture is encoded and sent once, however often the frame is drawn
     frame(rig, &image, options)
@@ -315,8 +314,7 @@ ImageAutoTest :: proc(t: ^testing.T) {
     frame :: proc(rig: ^UiRig, image: ^Image, options: ImageOptions) {
         UiRigBegin(rig)
         ImageDraw(&rig.ui, {2, 1, 6, 3}, image, options)
-        UiRigEnd(rig)
-        tui.TuiPresent(&rig.screen)
+        UiRigEnd(rig)                                    // presents
     }
     has :: proc(rig: ^UiRig, text: string) -> bool {
         data: string = string(rig.memory.written[:])
