@@ -4,7 +4,7 @@
         {
             "label": "Test All Pieces",
             "type": "shell",
-            "command": "odin test particles_cpu_2d -strict-style -vet && odin test particles_cpu_2d/demo_common -strict-style -vet && odin test particles_gpu_3d -strict-style -vet && odin test particles_gpu_3d/demo_common -strict-style -vet",
+            "command": "odin test particles_cpu_2d -strict-style -vet && odin test particles_cpu_2d/demo_common -strict-style -vet && odin test particles_gpu_3d -strict-style -vet && odin test particles_gpu_3d/demo_common -strict-style -vet && odin test particles_gpu_2d -strict-style -vet && odin test particles_gpu_2d/demo_common -strict-style -vet",
             "options": {
                 "cwd": "${workspaceFolder}"
             },
@@ -13,7 +13,7 @@
         {
             "label": "Check All Pieces",
             "type": "shell",
-            "command": "odin check particles_cpu_2d -no-entry-point -strict-style -vet && odin check particles_gpu_3d -no-entry-point -strict-style -vet",
+            "command": "odin check particles_cpu_2d -no-entry-point -strict-style -vet && odin check particles_gpu_3d -no-entry-point -strict-style -vet && odin check particles_gpu_2d -no-entry-point -strict-style -vet",
             "options": {
                 "cwd": "${workspaceFolder}"
             },
@@ -73,6 +73,36 @@
             },
             "osx": {
                 "command": "odin run particles_gpu_3d/demo_karl2d -strict-style -vet -out:particles_gpu_3d/demo.bin"
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run particles_gpu_2d/demo_raylib",
+            "type": "shell",
+            "command": "odin run particles_gpu_2d/demo_raylib -strict-style -vet -out:particles_gpu_2d/demo.exe",
+            "linux": {
+                "command": "odin run particles_gpu_2d/demo_raylib -strict-style -vet -out:particles_gpu_2d/demo.bin"
+            },
+            "osx": {
+                "command": "odin run particles_gpu_2d/demo_raylib -strict-style -vet -out:particles_gpu_2d/demo.bin"
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run particles_gpu_2d/demo_karl2d",
+            "type": "shell",
+            "command": "odin run particles_gpu_2d/demo_karl2d -strict-style -vet -out:particles_gpu_2d/demo.exe",
+            "linux": {
+                "command": "odin run particles_gpu_2d/demo_karl2d -strict-style -vet -out:particles_gpu_2d/demo.bin"
+            },
+            "osx": {
+                "command": "odin run particles_gpu_2d/demo_karl2d -strict-style -vet -out:particles_gpu_2d/demo.bin"
             },
             "options": {
                 "cwd": "${workspaceFolder}"

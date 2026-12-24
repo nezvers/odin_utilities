@@ -133,6 +133,11 @@ particles/particles_cpu_2d/demo_common
 particles/particles_cpu_2d/demo_karl2d
 particles/particles_cpu_2d/glue_karl2d
 particles/particles_cpu_2d/glue_raylib
+particles/particles_gpu_2d
+particles/particles_gpu_2d/demo_common
+particles/particles_gpu_2d/demo_karl2d
+particles/particles_gpu_2d/glue_karl2d
+particles/particles_gpu_2d/glue_raylib
 particles/particles_gpu_3d
 particles/particles_gpu_3d/demo_common
 particles/particles_gpu_3d/demo_karl2d

@@ -1,6 +1,6 @@
 # particles_gpu_3d: notes for agents
 
-Rules for every library: [../../AGENTS.md](../../AGENTS.md); the collection: [../AGENTS.md](../AGENTS.md). Package `gpu_particles`.
+Rules for every library: [../../AGENTS.md](../../AGENTS.md); the collection: [../AGENTS.md](../AGENTS.md). Package `gpu_particles`. `particles_gpu_2d` has a copy of the ring, bursts and dirty runs: a fix here belongs there too.
 
 - The vertex arithmetic exists three times and must stay the same: `ParticleEvaluate` + `ParticleCorner` (gpu_particles.odin, tested), `shaders/particle.glsl` (`particle_vertex`, used by the raylib glue and spliced into `glue_karl2d/shaders/particle_karl2d.glsl` at the `//PARTICLE_VERTEX` line), and `glue_karl2d/shaders/particle_karl2d.hlsl` (D3D11). Change all three together; the window captures of the demo are the check that the shaders agree with each other.
 - `GpuParticle` is 128 bytes on purpose: it is an `R3d_Instance` of the Karl2D layer as it is (the Karl2D glue reinterprets the ring, `#assert` there); `LayoutTest` pins the offsets the shaders read. `flags` = 4 * Facing + additive; `rotation` holds the stretch for VELOCITY facing.

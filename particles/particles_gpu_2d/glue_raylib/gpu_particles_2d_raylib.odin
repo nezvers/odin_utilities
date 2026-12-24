@@ -1,0 +1,164 @@
+package gpu_particles_2d_raylib
+
+// Draws a `gpu_particles_2d.ParticleSystem` with raylib in ONE instanced draw call: a vertex array of its own (six corners of a quad, then
+// the particles as per instance attributes of a buffer that lives on the GPU as long as the drawer). Only the slots written since the last
+// frame are copied into that buffer. It draws in the current 2D space: plain drawing, BeginMode2D (any Camera2D: the shader takes raylib's
+// current matrices) or a render texture. The vertex shader is `particle_vertex_2d` of the core.
+
+import rl "vendor:raylib"
+import rlgl "vendor:raylib/rlgl"
+import "core:strings"
+import gp ".."
+
+VERTEX_HEAD :: `#version 330
+layout(location = 0) in vec2 corner;
+layout(location = 1) in vec4 r0;
+layout(location = 2) in vec4 r1;
+layout(location = 3) in vec4 r2;
+layout(location = 4) in vec4 r3;
+layout(location = 5) in vec4 r4;
+layout(location = 6) in vec4 frameInfo;  // bytes: frame count low, high, columns, flags
+layout(location = 7) in float frameRate;
+layout(location = 8) in vec4 colorStart; // bytes, normalized
+layout(location = 9) in vec4 colorEnd;
+uniform mat4 viewProj;
+uniform vec4 params;                     // system time, snap, atlas width, atlas height
+out vec2 fragUv;
+out vec4 fragColour;
+`
+
+VERTEX_MAIN :: `
+void main() {
+    vec4 frame = vec4(frameInfo.x + frameInfo.y * 256.0, frameInfo.z, frameRate, frameInfo.w);
+    vec2 world;
+    vec2 atlasPx;
+    if (!particle_vertex_2d(r0, r1, r2, r3, r4, frame, colorStart, colorEnd, params.x, corner, params.y, world, atlasPx, fragColour)) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        fragUv = vec2(0.0);
+        return;
+    }
+    fragUv = atlasPx / params.zw;
+    gl_Position = viewProj * vec4(world, 0.0, 1.0);
+}
+`
+
+FRAGMENT :: `#version 330
+in vec2 fragUv;
+in vec4 fragColour;
+uniform sampler2D atlas;
+out vec4 finalColor;
+void main() {
+    vec4 c = texture(atlas, fragUv) * fragColour;
+    if (c.a < 1.0 / 255.0) discard;
+    finalColor = c;
+}
+`
+
+Drawer :: struct {
+    shader:    rl.Shader,
+    vao:       u32,
+    corners:   u32,
+    instances: u32,
+    capacity:  int,
+    view_proj, params, atlas: i32,
+    uploaded:  int, // bytes copied by the last DrawerUpload
+}
+
+// Makes the shader and the GPU buffer for a system of `capacity` particles (the length of its ring). False when the shader did not compile.
+DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
+    assert(capacity > 0)
+    d^ = {}
+    vertex: cstring = strings.clone_to_cstring(strings.concatenate({VERTEX_HEAD, gp.PARTICLE_2D_GLSL, VERTEX_MAIN}, context.temp_allocator), context.temp_allocator)
+    // raylib's own loader: the Windows library does not export rlLoadShaderCode
+    d.shader = rl.LoadShaderFromMemory(vertex, FRAGMENT)
+    if d.shader.id == 0 || d.shader.id == rlgl.GetShaderIdDefault() {
+        d^ = {}
+        return false
+    }
+    d.view_proj = rl.GetShaderLocation(d.shader, "viewProj")
+    d.params = rl.GetShaderLocation(d.shader, "params")
+    d.atlas = rl.GetShaderLocation(d.shader, "atlas")
+    d.capacity = capacity
+
+    corners: [12]f32 = {0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1}
+    d.vao = rlgl.LoadVertexArray()
+    rlgl.EnableVertexArray(d.vao)
+    d.corners = rlgl.LoadVertexBuffer(&corners, size_of(corners), false)
+    rlgl.SetVertexAttribute(0, 2, rlgl.FLOAT, false, 0, 0)
+    rlgl.EnableVertexAttribute(0)
+    zeros: []gp.GpuParticle = make([]gp.GpuParticle, capacity, context.temp_allocator)
+    d.instances = rlgl.LoadVertexBuffer(raw_data(zeros), i32(capacity * gp.PARTICLE_BYTES), true)
+    Attribute :: struct {
+        size:       i32,
+        type:       i32,
+        normalized: bool,
+        offset:     i32,
+    }
+    attributes: [9]Attribute = {
+        {4, rlgl.FLOAT, false, 0}, {4, rlgl.FLOAT, false, 16}, {4, rlgl.FLOAT, false, 32}, {4, rlgl.FLOAT, false, 48}, {4, rlgl.FLOAT, false, 64},
+        {4, rlgl.UNSIGNED_BYTE, false, 80}, {1, rlgl.FLOAT, false, 84}, {4, rlgl.UNSIGNED_BYTE, true, 88}, {4, rlgl.UNSIGNED_BYTE, true, 92},
+    }
+    for a, k in attributes {
+        index: u32 = u32(1 + k)
+        rlgl.SetVertexAttribute(index, a.size, a.type, a.normalized, gp.PARTICLE_BYTES, a.offset)
+        rlgl.EnableVertexAttribute(index)
+        rlgl.SetVertexAttributeDivisor(index, 1)
+    }
+    rlgl.DisableVertexArray()
+    return true
+}
+
+DrawerUnload :: proc(d: ^Drawer) {
+    if d.vao != 0 {
+        rlgl.UnloadVertexBuffer(d.corners)
+        rlgl.UnloadVertexBuffer(d.instances)
+        rlgl.UnloadVertexArray(d.vao)
+    }
+    if d.shader.id != 0 {
+        rl.UnloadShader(d.shader)
+    }
+    d^ = {}
+}
+
+// Copies what changed in the system's ring since the last call into the GPU buffer, and marks it clean.
+DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
+    assert(len(s.particles) == d.capacity, "the drawer was made for another ring size")
+    d.uploaded = 0
+    runs, count := gp.ParticleSystemDirty(s)
+    for run in runs[:count] {
+        bytes: int = run[1] * gp.PARTICLE_BYTES
+        rlgl.UpdateVertexBuffer(d.instances, &s.particles[run[0]], i32(bytes), i32(run[0] * gp.PARTICLE_BYTES))
+        d.uploaded += bytes
+    }
+    gp.ParticleSystemClean(s)
+}
+
+// Uploads what changed and draws the system with `atlas` in the current 2D space. `snap` > 0 rounds every position to a grid of that many
+// world pixels (pixel art scaled up: the scale). `blend` as raylib's BeginBlendMode. Nothing is drawn when nothing lives.
+DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, snap: f32 = 0, blend: rl.BlendMode = .ALPHA) {
+    DrawerUpload(d, s)
+    count: int = gp.ParticleSystemDrawCount(s)
+    if count == 0 {
+        return
+    }
+    rlgl.DrawRenderBatchActive()
+    view_proj: rl.Matrix = rlgl.GetMatrixProjection() * rlgl.GetMatrixModelview()
+    params: [4]f32 = {s.time, snap, f32(atlas.width), f32(atlas.height)}
+    rl.BeginBlendMode(blend)
+    rlgl.DisableBackfaceCulling()
+    rlgl.EnableShader(d.shader.id)
+    rlgl.SetUniformMatrix(d.view_proj, view_proj)
+    rlgl.SetUniform(d.params, &params, i32(rl.ShaderUniformDataType.VEC4), 1)
+    // unit 0 by hand: rlSetUniformSampler only binds at raylib's own batch draw, which this draw is not
+    unit: i32 = 0
+    rlgl.SetUniform(d.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)
+    rlgl.ActiveTextureSlot(0)
+    rlgl.EnableTexture(atlas.id)
+    rlgl.EnableVertexArray(d.vao)
+    rlgl.DrawVertexArrayInstanced(0, 6, i32(count))
+    rlgl.DisableVertexArray()
+    rlgl.DisableTexture()
+    rlgl.DisableShader()
+    rlgl.EnableBackfaceCulling()
+    rl.EndBlendMode()
+}
