@@ -50,7 +50,7 @@ gr.DrawerDraw(&drawer, &system, atlas, snap = 4)      // snap: positions rounded
 rl.EndMode2D()
 ```
 
-The Karl2D glue is the same with the `Camera` as an argument (the ring goes to its 3D layer as it is, `r3d_draw_packed`): `gk.DrawerDraw(&drawer, &system, atlas, camera, target_size)` between `r3d_begin_scene` and `r3d_end_scene`.
+The Karl2D glue is the same with the `Camera` as an argument (`gk.DrawerInit(&drawer, len(ring))` makes an instance buffer of the 3D layer that keeps the ring): `gk.DrawerDraw(&drawer, &system, atlas, camera, target_size)` between `r3d_begin_scene` and `r3d_end_scene`.
 
 ## SpawnParams
 
@@ -84,6 +84,6 @@ The Karl2D glue is the same with the `Camera` as an argument (the ring goes to i
 ## Limits
 
 - Motion is closed form: constant acceleration and drag, no collisions, no forces that change over time.
-- The Karl2D glue goes through the fork's 3D layer: alpha over only, the drawn instances are copied every draw (not only the dirty runs), and `Camera.flip_y` is not followed.
+- The Karl2D glue goes through the fork's 3D layer: alpha over only (the ring lives in an instance buffer of the layer that takes the dirty runs, as raylib's), and `Camera.flip_y` is not followed.
 - Particles are drawn in slot order, not sorted.
 - Frame rects are whole pixels in an atlas of at most 4096 x 4096 (`ATLAS_LIMIT`), strips of at most 65 535 frames and 255 per row.

@@ -53,7 +53,7 @@ gpr.DrawerDraw(&drawer, &system, atlas)                                    // up
 rl.EndMode3D()
 ```
 
-Karl2D: `glue_karl2d` (`DrawerInit`, `DrawerDraw(drawer, &system, atlas)` between `r3d_begin_scene` and `r3d_end_scene`; `Init_Options.depth_test = true` and `r3d_init` as for any use of the 3D layer).
+Karl2D: `glue_karl2d` (`DrawerInit(&drawer, len(ring))`, `DrawerDraw(&drawer, &system, atlas)` between `r3d_begin_scene` and `r3d_end_scene`; `Init_Options.depth_test = true` and `r3d_init` as for any use of the 3D layer).
 
 ## Spawn properties
 
@@ -81,7 +81,7 @@ Karl2D: `glue_karl2d` (`DrawerInit`, `DrawerDraw(drawer, &system, atlas)` betwee
 - **Flipbooks instead of many particles.** An 8 frame flame puff animated over each particle's life reads as fire with a few dozen particles. `frame_rate` loops at a speed instead (a flickering sprite).
 - **Streams spread over the frame.** `ParticleSystemEmit` gives each particle of a frame its own birth time, so a stream has no clumps at low frame rates, and `carry` keeps the fraction between frames: keep one per emitter.
 - **Nothing per particle per frame on the CPU.** Do not loop over the ring in a game (`ParticleSystemAlive` is for a HUD or a test). Anything that should follow a particle's path can call `ParticleEvaluate` for that one.
-- **Uploads.** The raylib glue copies only the dirty runs (in the demo about 1.4 KB a frame against 366 KB for the whole drawn ring, which is what the Karl2D layer copies every draw: it has no persistent instance buffer). `ParticleBurstMove`/`Kill` and `ParticleSystemClear` write slots and so upload them; moving a long lived burst every frame costs its size every frame.
+- **Uploads.** Both glues keep the ring on the GPU and copy only the dirty runs (in the demo about 1.4 KB a frame against 366 KB for the whole drawn ring; Karl2D through an instance buffer of its 3D layer). `ParticleBurstMove`/`Kill` and `ParticleSystemClear` write slots and so upload them; moving a long lived burst every frame costs its size every frame.
 - **Dead slots cost little.** The draw covers the slots ever written (`ParticleSystemDrawCount`); a dead one is four vertex shader runs and no pixels. A system with nothing alive skips its draw.
 - **Fill rate is the real limit.** Big soft sprites over each other (smoke) cost pixels, not vertices: fewer, larger smoke particles with a good sprite beat many small ones; keep additive sprites small and their alpha low.
 
