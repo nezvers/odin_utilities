@@ -35,9 +35,12 @@ SceneDepth :: struct {
     softness:      f32,
 }
 
-// The fade of a splat whose centre is `splat_depth` away, where the objects are `scene_depth` away
-SceneFade :: proc(scene_depth, splat_depth, softness: f32) -> f32 {
-    t: f32 = math.clamp((scene_depth - splat_depth) / softness, 0, 1)
+// The fade of a splat whose centre is `splat_depth` away and that reaches `splat_extent` either side of it along the view (`Projected.depth_extent`), where the objects
+// are `scene_depth` away. null3D fades by the centre alone; a splat that is deep along the view (a floor seen at a grazing angle) would then be whole or gone at one
+// pixel, so the soft edge starts at the splat's near face and is as long as the splat is thick plus the softness: gone when the object is at its near face, whole when
+// the object is behind its far face by the softness. A splat of no thickness fades as before.
+SceneFade :: proc(scene_depth, splat_depth, splat_extent, softness: f32) -> f32 {
+    t: f32 = math.clamp((scene_depth - (splat_depth - splat_extent)) / (softness + 2 * splat_extent), 0, 1)
     return t * t * (3 - 2 * t)
 }
 

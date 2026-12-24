@@ -42,7 +42,7 @@ SplatsDraw :: proc(projected: []Projected, order: []u32, pixels: []u8, width, he
                 }
                 alpha: f32 = opacity * falloff(r2)
                 if faded {
-                    alpha *= SceneFade(SceneDepthAt(scene, x, y, width, height), p.depth, scene.softness)
+                    alpha *= SceneFade(SceneDepthAt(scene, x, y, width, height), p.depth, p.depth_extent, scene.softness)
                 }
                 if alpha < ALPHA_FLOOR {
                     continue

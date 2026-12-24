@@ -53,6 +53,7 @@ ViewMake :: proc(eye, target, up: [3]f32, width, height: int, fov_y_degrees: f32
 Projected :: struct {
     centre:     [2]f32,    // pixels
     depth:      f32,       // distance along the view direction (sort key)
+    depth_extent: f32,     // half the thickness of the ellipsoid along the view direction (EXTENT_SIGMAS sigmas): the range of depths the splat covers is depth +- this
     major:      [2]f32,    // half axis along the long side, pixels
     minor:      [2]f32,    // half axis along the short side
     covariance: [3]f32,    // A, B, C of [[A B] [B C]] in pixels squared, low pass included
@@ -77,8 +78,10 @@ SplatProject :: proc(s: Splat, view: View, out: ^Projected, grow: f32 = 1) -> bo
     row1: [3]f32 = {0, view.focal.y * inv_z, -view.focal.y * y * inv_z * inv_z}
     // Row of J * (R M): for each axis j the camera space column m, then one number per screen axis.
     a, b, c: f32
+    zz: f32 // the same sum of squares along the view direction
     for j in 0 ..< 3 {
         m: [3]f32 = view.rotation * s.axes[j]
+        zz += m.z * m.z * grow * grow
         u: f32 = dot3(row0, m) * grow
         v: f32 = dot3(row1, m) * grow
         a += u * u
@@ -110,6 +113,7 @@ SplatProject :: proc(s: Splat, view: View, out: ^Projected, grow: f32 = 1) -> bo
     out^ = Projected{
         centre = centre,
         depth = t.z,
+        depth_extent = EXTENT_SIGMAS * math.sqrt(zz),
         major = direction * major_length,
         minor = {-direction.y, direction.x} * minor_length,
         covariance = {a, b, c},

@@ -5,6 +5,7 @@ struct SPLAT_OUT {
 	float2 corner : TEXCOORD0;
 	nointerpolation float4 colour : TEXCOORD1;
 	nointerpolation float depth : TEXCOORD2;
+	nointerpolation float extent : TEXCOORD3;
 };
 
 // Spherical harmonics (sh.odin): see splat.glsl. The coefficients are 12 RGBA texels of the albedo texture a splat.
@@ -62,8 +63,11 @@ SPLAT_OUT vs_main(VS_IN v) {
 	o.corner = v.uv * 2.0 - 1.0;
 	o.clip = float4(2.0, 2.0, 2.0, 1.0);
 	o.depth = 0.0;
+	o.extent = 0.0;
 	float3 t = float3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
 	o.depth = t.z;
+	// half the thickness of the ellipsoid along the view (z of the grown axes in camera space, 2 sigmas): the fade starts at its near face
+	o.extent = 2.0 * length(float3(dot(rot2, axis0), dot(rot2, axis1), dot(rot2, axis2)));
 
 	if (t.z < 1e-4) {
 		return o;
@@ -111,7 +115,7 @@ float4 ps_main(SPLAT_OUT i) : SV_Target {
 		int px = int(i.clip.x);
 		int py = int(i.clip.y);
 		int2 at = int2(min(px * int(size_x) / width, int(size_x) - 1), min(py * int(size_y) / height, int(size_y) - 1));
-		float fade = clamp((emissive_tex.Load(int3(at, 0)).r - i.depth) / emissive_params.x, 0.0, 1.0);
+		float fade = clamp((emissive_tex.Load(int3(at, 0)).r - (i.depth - i.extent)) / (emissive_params.x + 2.0 * i.extent), 0.0, 1.0);
 		alpha *= fade * fade * (3.0 - 2.0 * fade);
 	}
 	if (alpha < 1.0 / 255.0) discard;
