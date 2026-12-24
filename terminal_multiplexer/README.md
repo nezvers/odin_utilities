@@ -120,6 +120,8 @@ New panes run `default-command` when it is set, in `default-shell` when that is 
 
 With `allow-passthrough on` a program can send sequences straight to your terminal as under tmux (`ESC P tmux; ... ESC \\`, every ESC inside doubled), which is how pictures and some clipboard tools work; `all` does it also from panes you do not see. It is off by default: what is passed is not checked (with the server, not `mux1`). On Windows 10 the console layer between a program and `mux` drops these sequences, so it has no effect there.
 
+Links a program prints (OSC 8, as `ls --hyperlink` does) reach your terminal as under tmux 3.4 and later, up to 64 different ones on a pane's screen and history at once. The console layer of Windows 10 may drop them before `mux` sees them.
+
 A window that was not named is called after `automatic-rename-format` for its active pane: by default the program, `[tmux]` in copy mode and `[dead]` after a kept pane's program ended. `set -g automatic-rename-format '#{b:pane_current_path}'` names windows after their folder.
 
 `link-window -s session:window -t session:number` puts one window into a second session: the same panes and programs, with a number in each. `unlink-window` takes it out of one session again (`-k` also out of its only one, which ends it); `kill-window`, or the last pane ending, takes it out of all. Unlike tmux, a session has a window only once, and the activity, bell and silence flags are the window's, not each link's.
