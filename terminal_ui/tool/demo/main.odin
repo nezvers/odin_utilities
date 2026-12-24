@@ -5,6 +5,7 @@ import "core:os"
 import "core:time"
 import tui "../.."
 import widgets "../../widgets"
+import vt "../../../virtual_terminal"
 
 // A small tour of the library in a real terminal: a menu bar with submenus, a box, colors, wide characters, the last events, a button and a line you
 // can type in. Esc or Ctrl+C quits. Run it in cmd, PowerShell, Windows Terminal or any Linux/macOS terminal: `odin run tool/demo`.
@@ -70,8 +71,15 @@ Run :: proc() -> int {
     @(static) ui: widgets.Ui                             // it points into itself during a frame: keep it where it is
     @(static) native: tui.NativeBackend
     @(static) screen: tui.Tui
+    // a test also plays what it writes through an emulator, to compare with the last frame at the end (any platform)
+    @(static) mirror: vt.VtMirror
+    @(static) mirror_cells: [2 * MAX_COLUMNS * MAX_ROWS]tui.Cell
+    backend: tui.Backend = tui.TuiNativeBackend(&native)
+    if DEMO_TEST {
+        backend = vt.VtMirrorBackend(&mirror, backend, mirror_cells[:])
+    }
     reason, ok := tui.TuiInit(&screen, {
-        backend = tui.TuiNativeBackend(&native),
+        backend = backend,
         options = tui.OPTIONS_DEFAULT + {.MOUSE, .FOCUS} + ({.LEGACY_CONSOLE} if DEMO_LEGACY else {}),
         cells = cells[:],
         output = output[:],
@@ -139,6 +147,7 @@ Run :: proc() -> int {
     }
 
     if DEMO_TEST {
+        mirror_differ, mirror_x, mirror_y, mirror_shown, mirror_want, mirrored := vt.VtMirrorCompare(&mirror, &screen)
         when ODIN_OS == .Windows {
             differ, x, y, shown, want, read := tui.TuiNativeCompare(&native, &screen)   // before the close gives the screen back
             shown_ok: bool = read && differ == 0
@@ -154,6 +163,15 @@ Run :: proc() -> int {
             if screen.legacy != DEMO_LEGACY || !shown_ok {
                 return 1
             }
+        }
+        switch {
+        case !mirrored:
+            fmt.eprintln("emulator: not mirrored (a legacy console writes no bytes)")
+        case mirror_differ == 0:
+            fmt.eprintln("emulator: the bytes written give the last frame")
+        case:
+            fmt.eprintfln("emulator: %d cells differ from the last frame, the first at row %d column %d: %v, not %v", mirror_differ, mirror_y, mirror_x, mirror_shown, mirror_want)
+            return 1
         }
         fmt.eprintln("terminal:", terminal.answered, "sixel", terminal.sixel, "kitty graphics", terminal.kitty_graphics, "kitty keyboard", terminal.kitty_keyboard, "cell", terminal.cell_width, "x", terminal.cell_height, "name", tui.TerminalVersion(&terminal))
         return DemoReport(&player)
