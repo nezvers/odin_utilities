@@ -4,8 +4,9 @@ package main
 // Makes the chunked file the streaming loader reads (chunkfile.odin) from a `.splat`, trainer `.ply`, `.spz` or glTF (`KHR_gaussian_splatting`) file: the import (drop, fit, crop),
 // flip, level, centre, the cut into chunks and the coverage of every chunk, then the header and the splats in chunk order.
 //
-//   odin run gaussian_splats/tool/chunkfile -- in.splat|in.ply|in.spz|in.gltf|in.glb out.splatc [--flip-y]
+//   odin run gaussian_splats/tool/chunkfile -- in.splat|in.ply|in.spz|in.gltf|in.glb out.splatc [--flip-y] [--packed]
 //
+// `--packed` writes version 3 (packed.odin): 17 bytes a splat and one byte a coefficient, about 40 percent of the plain file with degree 3 harmonics and a quarter without; the quantisation error is printed.
 // `--flip-y` is for the y down captures (the same flag as tool/inspect). A `.ply` with spherical harmonics keeps them: a second section in the same order as the splats (see chunkfile.odin).
 
 import "core:compress/deflate"
@@ -20,12 +21,13 @@ import gltf2 "../../../gltf_models/glTF2"
 
 main :: proc() {
     if len(os.args) < 3 {
-        fmt.println("usage: chunkfile in.splat|in.ply|in.spz|in.gltf|in.glb out.splatc [--flip-y]")
+        fmt.println("usage: chunkfile in.splat|in.ply|in.spz|in.gltf|in.glb out.splatc [--flip-y] [--packed]")
         os.exit(2)
     }
-    flip: bool = false
+    flip, packed: bool
     for arg in os.args[3:] {
         if arg == "--flip-y" { flip = true }
+        if arg == "--packed" { packed = true }
     }
     bytes_read, err := os.read_entire_file(os.args[1], context.allocator)
     if err != nil {
@@ -167,6 +169,42 @@ main :: proc() {
     splats.ChunksCoverage(all[:n], chunks[:chunk_count], {keys, clear, sizes}, rows)
     fmt.printfln("%d splats in %d chunks, cut and measured in %.1f s", n, chunk_count, time.duration_seconds(time.tick_since(started)))
 
+    if packed {
+        size: int = splats.ChunkFilePackedSize(chunk_count, n, degree)
+        file_bytes: []u8 = make([]u8, size)
+        defer delete(file_bytes)
+        splats.ChunkFileEncodePacked(chunks[:chunk_count], all[:n], ordered, degree, frame, file_bytes)
+        // what the quantisation cost: the worst position error as a share of the chunk radius, and of Sigma as a share of its largest entry
+        worst_position, worst_sigma: f32
+        record: [splats.PACKED_SPLAT_BYTES]u8
+        for c in chunks[:chunk_count] {
+            for i in c.start ..< c.start + c.count {
+                splats.SplatPack(all[i], c, record[:])
+                back: splats.Splat = splats.SplatUnpack(record[:], c, 0)
+                for k in 0 ..< 3 { worst_position = max(worst_position, abs(back.position[k] - all[i].position[k]) / max(c.radius, 1e-9)) }
+                was, now: [3][3]f32
+                largest: f32
+                for a in 0 ..< 3 {
+                    for b in 0 ..< 3 {
+                        for j in 0 ..< 3 {
+                            was[a][b] += all[i].axes[j][a] * all[i].axes[j][b]
+                            now[a][b] += back.axes[j][a] * back.axes[j][b]
+                        }
+                    }
+                    largest = max(largest, was[a][a])
+                }
+                for a in 0 ..< 3 {
+                    for b in 0 ..< 3 { worst_sigma = max(worst_sigma, abs(was[a][b] - now[a][b]) / max(largest, 1e-12)) }
+                }
+            }
+        }
+        if os.write_entire_file(os.args[2], file_bytes) != nil {
+            fmt.println("cannot write", os.args[2])
+            os.exit(1)
+        }
+        fmt.printfln("wrote %s: packed, %d MB (the plain file would be %d MB), harmonics of degree %d; worst position error %.5f of a chunk radius, worst covariance error %.1f percent of its largest entry", os.args[2], size / 1000000, (splats.ChunkFileShOffset(splats.ChunkFileDataOffset(chunk_count), n) + len(ordered) * size_of(f16)) / 1000000, degree, worst_position, worst_sigma * 100)
+        return
+    }
     header: []u8 = make([]u8, splats.ChunkFileDataOffset(chunk_count))
     defer delete(header)
     splats.ChunkFileEncodeHeader(chunks[:chunk_count], n, degree, frame, header)

@@ -22,7 +22,7 @@ SITE :: "web_demos/gaussian_splats_stream"
 PAGE :: "web_demos/gaussian_splats/bin/web"
 // the first file the page looks for (demo_common STREAM_PATHS, under assets/)
 CHUNK_FILE :: "assets/gaussian_splats/bonsai-7k.splatc"
-COUNT :: 20000
+COUNT :: 60000
 
 Job :: struct {
     server: ^web_serve.Server,
@@ -70,17 +70,10 @@ makeChunkFile :: proc(path: string) {
         copy(ordered[i * per:][:per], coefficients[int(cloud[i].id) * per:][:per])
         cloud[i].id = u32(i)
     }
-    header: []u8 = make([]u8, splats.ChunkFileDataOffset(chunk_count))
-    splats.ChunkFileEncodeHeader(chunks[:chunk_count], COUNT, 1, splats.ShFrameMake(), header)
-    data: []u8 = (cast([^]u8)raw_data(cloud))[:COUNT * size_of(splats.Splat)]
-    sh_offset: int = splats.ChunkFileShOffset(len(header), COUNT)
-    padding: []u8 = make([]u8, sh_offset - len(header) - len(data))
-    bytes: [dynamic]u8
-    append(&bytes, ..header)
-    append(&bytes, ..data)
-    append(&bytes, ..padding)
-    append(&bytes, ..(cast([^]u8)raw_data(ordered))[:len(ordered) * size_of(f16)])
-    if os.write_entire_file(path, bytes[:]) != nil { fail("cannot write the chunk file") }
+    // the packed file (what the page streams in practice: 17 bytes a splat and one byte a coefficient); 60 000 of them are still two pages of 1 MiB
+    bytes: []u8 = make([]u8, splats.ChunkFilePackedSize(chunk_count, COUNT, 1))
+    splats.ChunkFileEncodePacked(chunks[:chunk_count], cloud, ordered, 1, splats.ShFrameMake(), bytes)
+    if os.write_entire_file(path, bytes) != nil { fail("cannot write the chunk file") }
 }
 
 // The built page and the chunk file in one folder that the server serves

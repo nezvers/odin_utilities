@@ -10,6 +10,9 @@ import "core:slice"
 // Per frame the caller limits the bytes read (`budget`), so a big view change takes a few frames to fill instead of one long one: a chunk
 // that is not fully there draws what it has.
 //
+// A packed file (StreamEnablePacked) is read through a scratch buffer and unpacked: the byte budget counts bytes of the file, so the same budget brings
+// about four times as many splats.
+//
 // Limits: one reader, called synchronously (a thread or an async read belongs in the caller's `read`); eviction takes whole chunks; reading
 // ahead (StreamPrefetch) uses free blocks only; the pool must hold at least the chunks one frame draws, else the farthest are drawn thinner.
 
@@ -32,6 +35,10 @@ Stream :: struct {
     sh_per:      int,
     sh_offset:   u64,
     dirty:       []bool,  // per block: its splats or harmonics changed since StreamTakeDirty looked (a GPU copy of them needs the update)
+    // packed file (StreamEnablePacked): the bytes of a read land in `scratch` and are unpacked into the pool
+    packed:      bool,
+    scratch:     []u8,
+    sh_scale:    f32,
 }
 
 // Storage sizes the caller must give: a pool of whole blocks, `next` one entry a block, the others one entry a chunk.
@@ -54,6 +61,21 @@ StreamEnableSh :: proc(s: ^Stream, degree: int, sh_offset: int, sh_pool: []f16, 
     s.sh_per = ShPerSplat(degree)
     assert(len(sh_pool) >= len(s.pool) / STREAM_BLOCK * STREAM_BLOCK * s.sh_per && len(dirty) >= len(s.pool) / STREAM_BLOCK)
     s.sh_pool, s.sh_offset, s.dirty = sh_pool, u64(sh_offset), dirty
+}
+
+// The file is packed (version 3, packed.odin): the splats are read as PACKED_SPLAT_BYTES records and the coefficients as bytes of `sh_scale`, into
+// `scratch` (STREAM_BLOCK * (PACKED_SPLAT_BYTES + coefficients a splat) bytes) and unpacked into the pool. `data_offset` and `sh_offset` are the
+// ones of the header. Call right after StreamInit (and StreamEnableSh).
+StreamEnablePacked :: proc(s: ^Stream, scratch: []u8, sh_scale: f32) {
+    assert(len(scratch) >= STREAM_BLOCK * (PACKED_SPLAT_BYTES + s.sh_per))
+    s.packed, s.scratch, s.sh_scale = true, scratch, sh_scale
+}
+
+// The bytes of file one splat costs (with its coefficients).
+@(private = "file")
+streamBytesPerSplat :: proc(s: Stream) -> int {
+    if s.packed { return PACKED_SPLAT_BYTES + s.sh_per }
+    return size_of(Splat) + s.sh_per * size_of(f16)
 }
 
 // True once for a block whose resident splats or harmonics changed since the last call.
@@ -123,7 +145,8 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
     want: int = min(wanted, c.count)
     s.stamp[chunk] = frame
     have: int = int(s.loaded[chunk])
-    for have < want && budget^ >= size_of(Splat) + s.sh_per * size_of(f16) {
+    per_splat: int = streamBytesPerSplat(s^)
+    for have < want && budget^ >= per_splat {
         fill: int = have % STREAM_BLOCK
         block: i32
         fresh: bool = have == 0 || fill == 0
@@ -142,23 +165,44 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
         } else {
             block = s.last[chunk]
         }
-        per_splat: int = size_of(Splat) + s.sh_per * size_of(f16)
         n: int = min(STREAM_BLOCK - fill, want - have, budget^ / per_splat)
         if n <= 0 {
             break
         }
         destination: []Splat = s.pool[int(block) * STREAM_BLOCK + fill:][:n]
-        bytes: []u8 = (cast([^]u8)raw_data(destination))[:n * size_of(Splat)]
-        if !read(user, s.data_offset + u64(c.start + have) * size_of(Splat), bytes) {
-            if fresh { streamGiveBack(s, chunk, block, before) }
-            break
-        }
-        if s.sh_per > 0 {
-            coefficients: []f16 = s.sh_pool[(int(block) * STREAM_BLOCK + fill) * s.sh_per:][:n * s.sh_per]
-            raw: []u8 = (cast([^]u8)raw_data(coefficients))[:len(coefficients) * size_of(f16)]
-            if !read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_per * size_of(f16)), raw) {
+        if s.packed {
+            records: []u8 = s.scratch[:n * PACKED_SPLAT_BYTES]
+            if !read(user, s.data_offset + u64(c.start + have) * PACKED_SPLAT_BYTES, records) {
                 if fresh { streamGiveBack(s, chunk, block, before) }
                 break
+            }
+            coefficients: []u8
+            if s.sh_per > 0 {
+                coefficients = s.scratch[STREAM_BLOCK * PACKED_SPLAT_BYTES:][:n * s.sh_per]
+                if !read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_per), coefficients) {
+                    if fresh { streamGiveBack(s, chunk, block, before) }
+                    break
+                }
+            }
+            for i in 0 ..< n {
+                destination[i] = SplatUnpack(records[i * PACKED_SPLAT_BYTES:][:PACKED_SPLAT_BYTES], c, u32(c.start + have + i))
+            }
+            if s.sh_per > 0 {
+                ShUnpackBytes(coefficients, s.sh_scale, s.sh_pool[(int(block) * STREAM_BLOCK + fill) * s.sh_per:][:n * s.sh_per])
+            }
+        } else {
+            bytes: []u8 = (cast([^]u8)raw_data(destination))[:n * size_of(Splat)]
+            if !read(user, s.data_offset + u64(c.start + have) * size_of(Splat), bytes) {
+                if fresh { streamGiveBack(s, chunk, block, before) }
+                break
+            }
+            if s.sh_per > 0 {
+                coefficients: []f16 = s.sh_pool[(int(block) * STREAM_BLOCK + fill) * s.sh_per:][:n * s.sh_per]
+                raw: []u8 = (cast([^]u8)raw_data(coefficients))[:len(coefficients) * size_of(f16)]
+                if !read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_per * size_of(f16)), raw) {
+                    if fresh { streamGiveBack(s, chunk, block, before) }
+                    break
+                }
             }
         }
         if s.dirty != nil {

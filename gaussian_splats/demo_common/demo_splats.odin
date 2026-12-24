@@ -98,6 +98,7 @@ stream_dirty: []bool
 stream_read_bytes: int
 stream_resident: int
 stream_file_splats: int
+stream_scratch: []u8
 coverage_on: bool                            // ChunksSelect grows prefixes by the measured coverage (V switches to the area estimate)
 // spherical harmonics of the trainer file (key P): coefficients in file order, the frame that turns directions back into the file's
 sh: []f16
@@ -188,7 +189,8 @@ streamClose :: proc() {
     delete(stream_stamp)
     delete(stream_sh)
     delete(stream_dirty)
-    stream_sh, stream_dirty = nil, nil
+    delete(stream_scratch)
+    stream_sh, stream_dirty, stream_scratch = nil, nil, nil
     stream_pool, stream_next, stream_first, stream_last, stream_loaded, stream_stamp = nil, nil, nil, nil, nil, nil
     streaming = false
 }
@@ -281,6 +283,11 @@ streamHeader :: proc(handle: rawptr) -> StreamOpen {
         splats.StreamEnableSh(&stream, info.sh_degree, info.sh_offset, stream_sh, stream_dirty)
         sh_degree, sh_frame, sh_on = info.sh_degree, info.sh_frame, true
         sh_gpu = gpu_ready && splats_drawer.sh_alloc != nil && splats_drawer.sh_alloc(len(stream_pool))
+    }
+    if info.packed {
+        // the bytes of a read are unpacked through this buffer
+        stream_scratch = make([]u8, splats.STREAM_BLOCK * (splats.PACKED_SPLAT_BYTES + splats.ShPerSplat(info.sh_degree)))
+        splats.StreamEnablePacked(&stream, stream_scratch, info.sh_scale)
     }
     chunk_mode = true
     scene_count = min(file_splats, SPLATS_MAX)
