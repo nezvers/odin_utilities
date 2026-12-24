@@ -183,42 +183,42 @@ BasicGlyphTest :: proc(t: ^testing.T) {
 // read from the fonts' character maps (Windows; the fonts are part of it).
 @(test)
 ConsoleFontsTest :: proc(t: ^testing.T) {
-    when ODIN_OS != .Windows {
-        fmt.println("SKIPPED: the console fonts are those of Windows")
-    } else {
-        fonts: string = fmt.tprintf("%s/Fonts", os.get_env("WINDIR", context.temp_allocator))
-        consolas, consolas_error := os.read_entire_file(fmt.tprintf("%s/consola.ttf", fonts), context.temp_allocator)
-        lucida, lucida_error := os.read_entire_file(fmt.tprintf("%s/lucon.ttf", fonts), context.temp_allocator)
-        if consolas_error != nil || lucida_error != nil {
-            fmt.println("SKIPPED: Consolas or Lucida Console is not in", fonts)
-            return
-        }
-        // the symbols: literals of the code (tests left out), the braille cells and spinner frames BasicGlyph handles by range
-        symbols: [dynamic]rune = make([dynamic]rune, context.temp_allocator)
-        for folder in ([]string{#directory, #directory + "/widgets"}) {
-            infos, error := os.read_all_directory_by_path(folder, context.temp_allocator)
-            testing.expect(t, error == nil, folder)
-            for info in infos {
-                if info.type != .Regular || len(info.name) < 5 || info.name[len(info.name) - 5:] != ".odin" {
-                    continue
-                }
-                text, _ := os.read_entire_file(info.fullpath, context.temp_allocator)
-                SourceSymbols(string(text), &symbols)
+    // the symbols: literals of the code (tests left out), the braille cells and spinner frames BasicGlyph handles by range
+    symbols: [dynamic]rune = make([dynamic]rune, context.temp_allocator)
+    for folder in ([]string{#directory, #directory + "/widgets"}) {
+        infos, error := os.read_all_directory_by_path(folder, context.temp_allocator)
+        testing.expect(t, error == nil, folder)
+        for info in infos {
+            if info.type != .Regular || len(info.name) < 5 || info.name[len(info.name) - 5:] != ".odin" {
+                continue
             }
+            text, _ := os.read_entire_file(info.fullpath, context.temp_allocator)
+            SourceSymbols(string(text), &symbols)
         }
-        testing.expect(t, len(symbols) > 20, "the literals were found")
-        for r in '⠀' ..= '⣿' {
-            append(&symbols, r)
-        }
-        for r in ([]rune{'◜', '◝', '◞', '◟', '◠', '◡', '◐', '◑', '◒', '◓', '◴', '◵', '◶', '◷'}) {
-            append(&symbols, r)
-        }
-        for symbol in symbols {
-            basic: rune = BasicGlyph(symbol)
-            narrow: rune = BasicGlyph(symbol, true)
-            testing.expectf(t, FontHas(consolas, basic), "Consolas has no %q (U+%04X, from %q): give BasicGlyph a line", basic, basic, symbol)
-            testing.expectf(t, FontHas(lucida, narrow), "Lucida Console has no %q (U+%04X, from %q): give NarrowGlyph a line", narrow, narrow, symbol)
-        }
+    }
+    testing.expect(t, len(symbols) > 20, "the literals were found")
+    for r in '⠀' ..= '⣿' {
+        append(&symbols, r)
+    }
+    for r in ([]rune{'◜', '◝', '◞', '◟', '◠', '◡', '◐', '◑', '◒', '◓', '◴', '◵', '◶', '◷'}) {
+        append(&symbols, r)
+    }
+    if ODIN_OS != .Windows {
+        fmt.println("SKIPPED: the console fonts are those of Windows")
+        return
+    }
+    fonts: string = fmt.tprintf("%s/Fonts", os.get_env("WINDIR", context.temp_allocator))
+    consolas, consolas_error := os.read_entire_file(fmt.tprintf("%s/consola.ttf", fonts), context.temp_allocator)
+    lucida, lucida_error := os.read_entire_file(fmt.tprintf("%s/lucon.ttf", fonts), context.temp_allocator)
+    if consolas_error != nil || lucida_error != nil {
+        fmt.println("SKIPPED: Consolas or Lucida Console is not in", fonts)
+        return
+    }
+    for symbol in symbols {
+        basic: rune = BasicGlyph(symbol)
+        narrow: rune = BasicGlyph(symbol, true)
+        testing.expectf(t, FontHas(consolas, basic), "Consolas has no %q (U+%04X, from %q): give BasicGlyph a line", basic, basic, symbol)
+        testing.expectf(t, FontHas(lucida, narrow), "Lucida Console has no %q (U+%04X, from %q): give NarrowGlyph a line", narrow, narrow, symbol)
     }
 }
 
