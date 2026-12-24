@@ -659,7 +659,11 @@ guiFrame :: proc(ctx: ^kit.Context) {
             timing: [3]f32 = {project_us, sort_us, draw_us}
             // the times differ from run to run, and a stored picture must not hold them
             when kit.DEMO_CAPTURE { timing = {} }
-            ui.UiLabelDim(c, fmt.tprintf("project %.2f ms   sort %.2f ms   draw %.1f ms%s", timing[0] / 1000, timing[1] / 1000, timing[2] / 1000, fmt.tprintf("   graphics card against CPU reference: mean difference %.2f of 255", difference) if difference >= 0 else ""), .WORDS)
+            // one line a number: the digits change every frame, and in one line the whole row jittered with them
+            ui.UiLabelDim(c, fmt.tprintf("Project: %.2f ms", timing[0] / 1000))
+            ui.UiLabelDim(c, fmt.tprintf("Sort: %.2f ms", timing[1] / 1000))
+            ui.UiLabelDim(c, fmt.tprintf("Draw: %.1f ms", timing[2] / 1000))
+            if difference >= 0 { ui.UiLabelDim(c, fmt.tprintf("Graphics card against CPU reference: mean difference %.2f of 255", difference), .WORDS) }
         }
     }
     ui.UiEnd(c)
@@ -693,6 +697,7 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return visible > 1000 && blended > 20000 }, "the splats are in view and blended"),
     kit.Capture("splats_start"),
+    kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aim("##budget", 0.1) }, "the splat slider"),
     kit.ClickAt(&target),
     kit.Wait(3),

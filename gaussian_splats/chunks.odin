@@ -167,25 +167,32 @@ ChunksSelect :: proc(chunks: []Chunk, view: View, budget: int, candidates: []Can
     slice.sort_by(candidates[:m], proc(a, b: Candidate) -> bool {
         return a.distance < b.distance
     })
+    // Pass one: the coarsest prefix of every visible chunk. When they do not fit all shrink by the same share, so no chunk is dropped
+    // (and none gets more than another at the cost of it).
+    coarse_total: int
+    for k in 0 ..< m {
+        coarse_total += prefix_of(chunks[candidates[k].chunk].count, LEVELS - 1)
+    }
+    share: f32 = 1 if coarse_total <= budget else f32(budget) / f32(coarse_total)
     left: int = budget
     for k in 0 ..< m {
-        count: int = chunks[candidates[k].chunk].count
-        chosen: int = min(prefix_of(count, LEVELS - 1), left)
+        chosen: int = int(f32(prefix_of(chunks[candidates[k].chunk].count, LEVELS - 1)) * share)
         out[k] = Selected{chunk = candidates[k].chunk, count = u32(chosen)}
         left -= chosen
     }
+    // Pass two: each chunk wants a count that falls smoothly with its distance; a budget that cannot pay all the wishes pays the same share of each.
+    // (Levels of 1, 1/2, 1/4, 1/8 with nearest-first spending made a whole chunk jump eight times denser when the camera turned and another chunk
+    // became the nearest: sections of the picture popped in and out.)
+    wished: f32
     for k in 0 ..< m {
-        if left <= 0 {
-            break
-        }
-        count: int = chunks[candidates[k].chunk].count
-        target: int = prefix_of(count, level_of(candidates[k].distance, cloud))
-        have: int = int(out[k].count)
-        if have < target {
-            more: int = min(target - have, left)
-            out[k].count = u32(have + more)
-            left -= more
-        }
+        wished += wish_of(chunks[candidates[k].chunk], candidates[k].distance, cloud, int(out[k].count))
+    }
+    paid: f32 = 1 if wished <= f32(left) else f32(left) / wished
+    for k in 0 ..< m {
+        c: Chunk = chunks[candidates[k].chunk]
+        more: int = min(int(wish_of(c, candidates[k].distance, cloud, int(out[k].count)) * paid), left)
+        out[k].count = u32(min(int(out[k].count) + more, c.count))
+        left -= more
     }
     for k in 0 ..< m {
         if out[k].count == 0 {
@@ -204,14 +211,12 @@ prefix_of :: proc(count, level: int) -> int {
     return (count + (1 << uint(level)) - 1) >> uint(level)
 }
 
+// How many more splats of a chunk are wanted at its distance: all of them within LEVEL_STEP cloud radii, then fewer in proportion to the distance, down to
+// the coarsest prefix. Continuous in the distance, so the picture changes by single splats.
 @(private)
-level_of :: proc(distance, cloud: f32) -> int {
-    for level in 0 ..< LEVELS - 1 {
-        if distance <= cloud * LEVEL_STEP * f32(int(1) << uint(level)) {
-            return level
-        }
-    }
-    return LEVELS - 1
+wish_of :: proc(c: Chunk, distance, cloud: f32, have: int) -> f32 {
+    keep: f32 = clamp(LEVEL_STEP * cloud / max(distance, 1e-6), 1 / f32(int(1) << uint(LEVELS - 1)), 1)
+    return max(f32(c.count) * keep - f32(have), 0)
 }
 
 // Measures the coverage of every chunk (see coverage.odin), which `ChunksSelect` then uses for the growth of a prefix instead of the area
