@@ -6,7 +6,7 @@ package main
 //
 //   odin run gaussian_splats/tool/chunkfile -- in.splat|in.ply|in.spz|in.gltf|in.glb out.splatc [--flip-y] [--packed]
 //
-// `--packed` writes version 3 (packed.odin): 17 bytes a splat and one byte a coefficient, about 40 percent of the plain file with degree 3 harmonics and a quarter without; the quantisation error is printed.
+// `--packed` writes version 4 (packed.odin): 17 bytes a splat, coefficients as bytes and nibbles, about a third of the plain file with degree 3 harmonics and a quarter without; the quantisation error is printed.
 // `--flip-y` is for the y down captures (the same flag as tool/inspect). A `.ply` with spherical harmonics keeps them: a second section in the same order as the splats (see chunkfile.odin).
 
 import "core:compress/deflate"
