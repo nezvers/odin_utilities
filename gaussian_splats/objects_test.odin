@@ -27,10 +27,37 @@ objects_give_the_distance_along_the_view :: proc(t: ^testing.T) {
 
 @(test)
 scene_fade_is_a_smooth_step_over_the_softness :: proc(t: ^testing.T) {
-    testing.expect_value(t, SceneFade(5, 6, 0.5), 0)            // behind the object
-    testing.expect_value(t, SceneFade(5, 4.5, 0.5), 1)          // the softness or more in front
-    testing.expect(t, abs(SceneFade(5, 4.75, 0.5) - 0.5) < 1e-6, "half way")
-    testing.expect(t, SceneFade(DEPTH_FAR, 4, 0.5) == 1, "nothing there")
+    testing.expect_value(t, SceneFade(5, 6, 0, 0.5), 0)            // behind the object
+    testing.expect_value(t, SceneFade(5, 4.5, 0, 0.5), 1)          // the softness or more in front
+    testing.expect(t, abs(SceneFade(5, 4.75, 0, 0.5) - 0.5) < 1e-6, "half way")
+    testing.expect(t, SceneFade(DEPTH_FAR, 4, 0, 0.5) == 1, "nothing there")
+}
+
+@(test)
+scene_fade_follows_the_thickness_of_the_splat :: proc(t: ^testing.T) {
+    // a splat 2 deep either side of 10: gone when the object is at its near face (8), whole when it is the softness behind the far face (12.5)
+    testing.expect_value(t, SceneFade(8, 10, 2, 0.5), 0)
+    testing.expect_value(t, SceneFade(7, 10, 2, 0.5), 0)
+    testing.expect_value(t, SceneFade(12.5, 10, 2, 0.5), 1)
+    testing.expect(t, abs(SceneFade(10.25, 10, 2, 0.5) - 0.5) < 1e-6, "half way through the splat")
+    // the centre alone (the old rule) would have kept all of this splat at an object just behind its centre
+    testing.expect(t, SceneFade(10.5, 10, 2, 0.5) < 0.6, "a deep splat is only part visible")
+}
+
+@(test)
+projected_depth_extent_is_the_thickness_along_the_view :: proc(t: ^testing.T) {
+    view: View = ViewMake({0, 0, 10}, {0, 0, 0}, {0, 1, 0}, 64, 36, 60)
+    // long along the view (z), thin across it
+    long: Splat = SplatMake({0, 0, 0}, {0.1, 0.1, 1.5}, {255, 255, 255, 255}, {1, 0, 0, 0})
+    flat: Splat = SplatMake({0, 0, 0}, {1.5, 1.5, 0.1}, {255, 255, 255, 255}, {1, 0, 0, 0})
+    p: [2]Projected
+    testing.expect(t, SplatProject(long, view, &p[0]))
+    testing.expect(t, SplatProject(flat, view, &p[1]))
+    testing.expect(t, abs(p[0].depth_extent - EXTENT_SIGMAS * 1.5) < 0.01, "three halves of a unit along the view, two sigmas")
+    testing.expect(t, abs(p[1].depth_extent - EXTENT_SIGMAS * 0.1) < 0.01, "a disc facing the camera is thin")
+    grown: Projected
+    testing.expect(t, SplatProject(long, view, &grown, 2))
+    testing.expect(t, abs(grown.depth_extent - 2 * p[0].depth_extent) < 0.01, "grow scales it like the axes")
 }
 
 @(test)
@@ -44,7 +71,7 @@ draw_fades_a_splat_where_it_meets_the_objects :: proc(t: ^testing.T) {
     middle: int = 18 * 64 + 32
     pixels: [64 * 36 * 4]u8
     results: [4]u8
-    for value, i in ([?]f32{9, 10.25, 12, DEPTH_FAR}) {
+    for value, i in ([?]f32{5, 10, 15, DEPTH_FAR}) {
         for k in 0 ..< len(depth) { depth[k] = value }
         clear_pixels(pixels[:], 0)
         SplatsDraw(projected[:], {0}, pixels[:], 64, 36, {depth = depth[:], width = 64, height = 36, softness = 0.5})
@@ -56,7 +83,7 @@ draw_fades_a_splat_where_it_meets_the_objects :: proc(t: ^testing.T) {
     testing.expect_value(t, results[3], results[2])
     // a depth buffer of another size is sampled by position
     small: [8 * 4]f32
-    for k in 0 ..< len(small) { small[k] = 9 }
+    for k in 0 ..< len(small) { small[k] = 5 }
     clear_pixels(pixels[:], 0)
     SplatsDraw(projected[:], {0}, pixels[:], 64, 36, {depth = small[:], width = 8, height = 4, softness = 0.5})
     testing.expect_value(t, pixels[middle * 4], 0)

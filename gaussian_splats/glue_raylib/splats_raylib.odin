@@ -30,6 +30,7 @@ uniform vec3 shEye;
 out vec2 corner;
 flat out vec4 colour;
 flat out float depthZ;
+flat out float depthExtent;
 
 float shChannel(float c[48], int o, vec3 d) {
     float x = d.x;
@@ -81,6 +82,9 @@ void main() {
     corner = vertexTexCoord * 2.0 - 1.0;
     vec3 t = vec3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
     depthZ = t.z;
+    // half the thickness of the ellipsoid along the view (the grown axes' z in camera space, 2 sigmas): the fade starts at its near face
+    vec3 zAxes = vec3(dot(rot2, axis0), dot(rot2, axis1), dot(rot2, axis2));
+    depthExtent = 2.0 * length(zAxes);
     if (t.z < 1e-4) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
@@ -118,6 +122,7 @@ FRAGMENT :: `#version 330
 in vec2 corner;
 flat in vec4 colour;
 flat in float depthZ;
+flat in float depthExtent;
 uniform vec4 lens;          // as in the vertex shader: the width and height of the picture are z and w
 uniform vec4 sceneInfo;     // x = the softness of the fade at the objects (0 = no objects), see objects.odin
 uniform sampler2D sceneDepth; // the distance of the objects along the view direction, one float a pixel, row 0 on top
@@ -133,7 +138,7 @@ void main() {
         int px = int(gl_FragCoord.x);
         int py = int(lens.w) - 1 - int(gl_FragCoord.y);
         ivec2 at = ivec2(min(px * size.x / int(lens.z), size.x - 1), min(py * size.y / int(lens.w), size.y - 1));
-        float fade = clamp((texelFetch(sceneDepth, at, 0).r - depthZ) / sceneInfo.x, 0.0, 1.0);
+        float fade = clamp((texelFetch(sceneDepth, at, 0).r - (depthZ - depthExtent)) / (sceneInfo.x + 2.0 * depthExtent), 0.0, 1.0);
         alpha *= fade * fade * (3.0 - 2.0 * fade);
     }
     if (alpha < 1.0 / 255.0) discard;

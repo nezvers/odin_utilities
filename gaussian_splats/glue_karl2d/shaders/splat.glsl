@@ -4,6 +4,7 @@
 VARYING vec2 v_corner;
 FLAT_VARYING vec4 v_colour;
 FLAT_VARYING float v_depth;
+FLAT_VARYING float v_extent;
 
 #ifdef R3D_VERTEX
 
@@ -62,6 +63,8 @@ void main() {
 	v_corner = a_uv * 2.0 - 1.0;
 	vec3 t = vec3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
 	v_depth = t.z;
+	// half the thickness of the ellipsoid along the view (z of the grown axes in camera space, 2 sigmas): the fade starts at its near face
+	v_extent = 2.0 * length(vec3(dot(rot2, axis0), dot(rot2, axis1), dot(rot2, axis2)));
 
 	if (t.z < 1e-4) {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -115,7 +118,7 @@ void main() {
 		// a render texture is stored upside down on GL (the vertex shader flips clip y then): its row r is the picture row r
 		int py = material_user[3].w < 0.0 ? int(gl_FragCoord.y) : height - 1 - int(gl_FragCoord.y);
 		ivec2 at = ivec2(min(px * size.x / width, size.x - 1), min(py * size.y / height, size.y - 1));
-		float fade = clamp((texelFetch(emissive_tex, at, 0).r - v_depth) / emissive_params.x, 0.0, 1.0);
+		float fade = clamp((texelFetch(emissive_tex, at, 0).r - (v_depth - v_extent)) / (emissive_params.x + 2.0 * v_extent), 0.0, 1.0);
 		alpha *= fade * fade * (3.0 - 2.0 * fade);
 	}
 	if (alpha < 1.0 / 255.0) discard;
