@@ -139,10 +139,23 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
         return
     }
     assert(len(scratch) >= len(order))
-    for index, k in order {
-        p: splats.Projected = projected[index]
-        scratch[k] = instanceOf(all[p.source], p.color, p.grow, sh if d.sh_texture != k2.TEXTURE_NONE else nil, p.source if sh != nil && sh.by_source else all[p.source].id)
+    // the gather from the cloud in sorted order is the biggest CPU cost of a frame at 200 000 splats: every record is independent
+    FillJob :: struct {
+        all: []splats.Splat,
+        projected: []splats.Projected,
+        order: []u32,
+        scratch: []k2.R3d_Instance,
+        sh: ^splats.ShView,
+        by_source: bool,
     }
+    job: FillJob = {all, projected, order, scratch, sh if d.sh_texture != k2.TEXTURE_NONE else nil, sh != nil && sh.by_source}
+    splats.ParallelRange(len(order), proc(first, last: int, user: rawptr) {
+        job: ^FillJob = (^FillJob)(user)
+        for k in first ..< last {
+            p: splats.Projected = job.projected[job.order[k]]
+            job.scratch[k] = instanceOf(job.all[p.source], p.color, p.grow, job.sh, p.source if job.by_source else job.all[p.source].id)
+        }
+    }, &job)
     r: matrix[3, 3]f32 = view.rotation
     shift: [3]f32 = -(view.rotation * view.eye)
     material: k2.R3d_Material = k2.r3d_material_default()
