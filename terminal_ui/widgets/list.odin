@@ -284,12 +284,16 @@ ListSelectRows :: proc(ui: ^Ui, id: rawptr, state: ^RowsState, rows: tui.Rect, h
     whole: tui.Rect = {rows.x, rows.y - header, rows.width, rows.height + header}
     mouse_it: EventIter
     for mouse, index in UiNextMouse(ui, id, whole, &mouse_it) {
+        switch result, row := RowsDrag(ui, id, mouse, index, whole, rows, count, &state.offset); result {
+        case .SKIP, .ENDED:
+            continue
+        case .MOVED:
+            state.selected = row
+            continue
+        case .NONE:
+        }
         #partial switch mouse.kind {
         case .PRESS:
-            if ui.active == id && !tui.TuiRectContains(whole, mouse.x, mouse.y) {
-                ui.active = nil                          // a press elsewhere after a release we never saw
-                continue
-            }
             UiFocus(ui, id)
             if (mouse.button == .LEFT || mouse.button == .RIGHT) && mouse.y >= rows.y {
                 if item := state.offset + mouse.y - rows.y; item < count {
@@ -297,43 +301,74 @@ ListSelectRows :: proc(ui: ^Ui, id: rawptr, state: ^RowsState, rows: tui.Rect, h
                     state.activated ||= mouse.button == .LEFT && mouse.clicks == 2
                 }
             }
-            if mouse.button == .LEFT {
-                ui.active = id                           // the drag that may follow is ours, also outside the rows
-            }
             // A right press selects the row and is left for a context menu drawn after.
             if mouse.button != .RIGHT {
                 UiConsume(ui, index)
             }
-        case .DRAG:
-            if ui.active != id || count == 0 {
-                continue
-            }
-            switch {
-            case mouse.y < rows.y:
-                state.offset = max(state.offset - 1, 0)
-                state.selected = state.offset
-            case mouse.y >= rows.y + height:
-                state.offset = min(state.offset + 1, top)
-                state.selected = min(state.offset + height - 1, last)
-            case:
-                state.selected = min(state.offset + mouse.y - rows.y, last)
-            }
-            UiConsume(ui, index)
-        case .RELEASE:
-            if ui.active != id {
-                continue
-            }
-            ui.active = nil
-            UiConsume(ui, index)
         case .WHEEL_UP, .WHEEL_DOWN:
-            if !tui.TuiRectContains(whole, mouse.x, mouse.y) {
-                continue                                 // the wheel over another widget while ours is held
-            }
             state.offset += LIST_WHEEL_STEP if mouse.kind == .WHEEL_DOWN else -LIST_WHEEL_STEP
             state.offset = clamp(state.offset, 0, top)
             UiConsume(ui, index)
         }
     }
+}
+
+RowsDragResult :: enum u8 {
+    NONE,                                                // not part of a drag: the caller handles the event (a press, the wheel)
+    SKIP,                                                // not the widget's: leave it
+    ENDED,                                               // the release: used
+    MOVED,                                               // a drag moved the selection to `row`: used
+}
+
+// The left drag that row widgets share (lists, tables, the tree): a left press takes the pointer (`ui.active`), so the drag stays the widget's
+// outside its area; the selection follows the pointer by row, above or below `rows` it scrolls one row a reported move (a terminal reports
+// moves only), the release ends it anywhere. Call for every event of `UiNextMouse(ui, id, area, ...)`; `row` is a position among the `count`
+// rows, `offset` the first one in view.
+RowsDrag :: proc(ui: ^Ui, id: rawptr, mouse: tui.Mouse, index: int, area: tui.Rect, rows: tui.Rect, count: int, offset: ^int) -> (result: RowsDragResult, row: int) {
+    inside: bool = tui.TuiRectContains(area, mouse.x, mouse.y)
+    #partial switch mouse.kind {
+    case .PRESS:
+        if ui.active == id && !inside {
+            ui.active = nil                              // a press elsewhere after a release we never saw
+            return .SKIP, 0
+        }
+        if mouse.button == .LEFT {
+            ui.active = id
+        }
+    case .DRAG:
+        if ui.active != id || count == 0 {
+            return .SKIP, 0
+        }
+        top: int = max(count - rows.height, 0)
+        switch {
+        case mouse.y < rows.y:
+            offset^ = max(offset^ - 1, 0)
+            row = offset^
+        case mouse.y >= rows.y + rows.height:
+            offset^ = min(offset^ + 1, top)
+            row = offset^ + rows.height - 1
+        case:
+            row = offset^ + mouse.y - rows.y
+        }
+        UiConsume(ui, index)
+        return .MOVED, clamp(row, 0, count - 1)
+    case .RELEASE:
+        if ui.active != id {
+            return .SKIP, 0
+        }
+        ui.active = nil
+        UiConsume(ui, index)
+        return .ENDED, 0
+    case .WHEEL_UP, .WHEEL_DOWN, .WHEEL_LEFT, .WHEEL_RIGHT:
+        if !inside {
+            return .SKIP, 0                              // the wheel over another widget while ours is held
+        }
+    case .MOVE:
+        if !inside {
+            return .SKIP, 0
+        }
+    }
+    return .NONE, 0
 }
 
 // `selected` if it is in `shown`, else the first match after it, else the last match (or `selected` when nothing matches).

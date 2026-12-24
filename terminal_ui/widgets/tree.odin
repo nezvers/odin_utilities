@@ -131,16 +131,19 @@ Tree :: proc(ui: ^Ui, area: tui.Rect, items: []TreeItem, state: ^TreeState, opti
 
     mouse_it: EventIter
     for mouse, index in UiNextMouse(ui, state, body, &mouse_it) {
+        // a drag moves the selection as in a list, without toggling a branch it passes
+        switch result, at := RowsDrag(ui, state, mouse, index, body, body, len(rows), &state.offset); result {
+        case .SKIP, .ENDED:
+            continue
+        case .MOVED:
+            state.selected = rows[at]
+            row = TreeSettle(items, rows, state, height)
+            continue
+        case .NONE:
+        }
         #partial switch mouse.kind {
         case .PRESS:
-            if ui.active == state && !tui.TuiRectContains(body, mouse.x, mouse.y) {
-                ui.active = nil                          // a press elsewhere after a release we never saw
-                continue
-            }
             UiFocus(ui, state)
-            if mouse.button == .LEFT {
-                ui.active = state                        // the drag that may follow is ours, also outside the rows
-            }
             if mouse.button == .LEFT || mouse.button == .RIGHT {
                 if clicked: int = state.offset + mouse.y - body.y; clicked >= 0 && clicked < len(rows) {
                     item: TreeItem = items[rows[clicked]]
@@ -160,36 +163,7 @@ Tree :: proc(ui: ^Ui, area: tui.Rect, items: []TreeItem, state: ^TreeState, opti
             if mouse.button != .RIGHT {
                 UiConsume(ui, index)
             }
-        case .DRAG:
-            // as in a list: the selection follows the pointer, above or below the rows it scrolls one row a reported move; no toggling
-            if ui.active != state || len(rows) == 0 {
-                continue
-            }
-            top: int = max(len(rows) - height, 0)
-            at: int
-            switch {
-            case mouse.y < body.y:
-                state.offset = max(state.offset - 1, 0)
-                at = state.offset
-            case mouse.y >= body.y + height:
-                state.offset = min(state.offset + 1, top)
-                at = state.offset + height - 1
-            case:
-                at = state.offset + mouse.y - body.y
-            }
-            state.selected = rows[clamp(at, 0, len(rows) - 1)]
-            row = TreeSettle(items, rows, state, height)
-            UiConsume(ui, index)
-        case .RELEASE:
-            if ui.active != state {
-                continue
-            }
-            ui.active = nil
-            UiConsume(ui, index)
         case .WHEEL_UP, .WHEEL_DOWN:
-            if !tui.TuiRectContains(body, mouse.x, mouse.y) {
-                continue                                 // the wheel over another widget while ours is held
-            }
             state.offset += LIST_WHEEL_STEP if mouse.kind == .WHEEL_DOWN else -LIST_WHEEL_STEP
             state.offset = clamp(state.offset, 0, max(len(rows) - height, 0))
             UiConsume(ui, index)
