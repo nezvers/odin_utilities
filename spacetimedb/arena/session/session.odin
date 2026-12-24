@@ -879,22 +879,23 @@ test_a_dash_costs_a_coin_and_jumps :: proc(t: ^testing.T) {
     testing.expect(t, found && me.score >= 1, "the player took a coin")
     if !found || me.score < 1 { return }
 
-    // walk away from the nearer side edge so that the jump is not cut by the wall, wait until the row shows the direction, then dash
-    // (and a direction without a wall in the way: the jump goes as far as the walls of `field` let it)
+    // The player keeps walking after the coin, so the room for the jump is judged where it stands just before the dash (judging it where the coin was taken
+    // left a wall in the way about one run in three): hold a direction, wait until the row shows it, and take the other one when a wall is close.
+    // 160 is the jump (120) plus what is walked before the dash arrives.
     direction: i8 = 1 if me.x < game_lib.FIELD_WIDTH / 2 else -1
+    x_before, y_before, score_before: f32
     for candidate in ([?]i8{direction, -direction}) {
-        // room for the jump (120) plus what the player walks before it (the row shows the direction a few steps later)
-        reached, _ := field.Move(me.x, me.y, f32(candidate) * 300, 0)
-        if abs(reached - me.x) >= 220 { direction = candidate; break }
+        game_lib.GameInput(game, candidate, 0)
+        for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+            game_lib.GamePoll(game)
+            time.sleep(time.Millisecond)
+            if mine, has := game_lib.GameMe(game); has && mine.dx == candidate && mine.dy == 0 { break }
+        }
+        if mine, has := game_lib.GameMe(game); has { x_before, y_before, score_before = mine.x, mine.y, f32(mine.score) }
+        reached, _ := field.Move(x_before, y_before, f32(candidate) * 300, 0)
+        direction = candidate
+        if abs(reached - x_before) >= 160 { break }
     }
-    game_lib.GameInput(game, direction, 0)
-    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
-        game_lib.GamePoll(game)
-        time.sleep(time.Millisecond)
-        if mine, has := game_lib.GameMe(game); has && mine.dx == direction { break }
-    }
-    before, _ := game_lib.GameMe(game)
-    x_before, score_before: f32 = before.x, f32(before.score)
     game_lib.GameDash(game)
     jumped: bool
     for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
