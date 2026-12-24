@@ -62,6 +62,81 @@ Run :: proc(count: int, work: proc(lane: ^Lane, user: rawptr), user: rawptr = ni
     }
 }
 
+// ---------------------------------------------------------------- Pool
+
+// A group of threads that stays alive between runs: `Run` starts and joins its threads on every call (about a millisecond for 8 on Windows),
+// which a per frame job cannot pay. The workers sleep on a semaphore, so an idle pool costs no CPU. One caller at a time: two threads that call
+// `PoolRun` on the same pool at once would share its group. Not a task queue, a run is still the SPMD call of `Run`.
+Pool :: struct {
+    group: Group,
+    lanes: [LANES_MAX]Lane,
+    threads: [LANES_MAX]^thread.Thread,
+    starts: [LANES_MAX]sync.Sema,       // post of worker i: a run has begun and worker i takes part
+    done: sync.Sema,                    // every worker that took part posts once when its lane has finished
+    size: int,                          // lanes available: the caller and size - 1 threads
+    quit: bool,
+}
+
+#assert(offset_of(Pool, group) == 0)
+
+// Starts the threads (`size` lanes in all, the caller is lane 0). The pool must not move afterwards: the threads hold its address.
+// False when a thread could not be made (the pool is then not usable and needs no PoolFinit).
+PoolInit :: proc(pool: ^Pool, size: int) -> bool {
+    assert(size >= 1 && size <= LANES_MAX)
+    pool^ = {}
+    pool.size = size
+    for i in 0 ..< size {
+        pool.lanes[i] = {index = i, group = &pool.group}
+    }
+    for i in 1 ..< size {
+        pool.threads[i] = thread.create_and_start_with_poly_data(&pool.lanes[i], proc(lane: ^Lane) {
+            pool: ^Pool = (^Pool)(lane.group)    // Group is the first field of Pool
+            for {
+                sync.sema_wait(&pool.starts[lane.index])
+                if pool.quit { return }
+                lane.group.work(lane, lane.group.user)
+                sync.sema_post(&pool.done)
+            }
+        })
+        if pool.threads[i] == nil {
+            pool.size = i
+            PoolFinit(pool)
+            return false
+        }
+    }
+    return true
+}
+
+// Ends the threads and waits for them. Not while a run is going.
+PoolFinit :: proc(pool: ^Pool) {
+    pool.quit = true
+    for i in 1 ..< pool.size {
+        sync.sema_post(&pool.starts[i])
+    }
+    for i in 1 ..< pool.size {
+        thread.join(pool.threads[i])
+        thread.destroy(pool.threads[i])
+    }
+    pool.size = 0
+}
+
+// `Run` on the threads of the pool: `count` lanes (at most `pool.size`, the caller is lane 0) run `work` and the call returns when all are done.
+PoolRun :: proc(pool: ^Pool, count: int, work: proc(lane: ^Lane, user: rawptr), user: rawptr = nil) {
+    assert(count >= 1 && count <= pool.size)
+    pool.group.count = count
+    pool.group.work = work
+    pool.group.user = user
+    sync.barrier_init(&pool.group.barrier, count)
+    // the semaphore posts publish the group fields to the workers, the waits on `done` publish their writes back
+    for i in 1 ..< count {
+        sync.sema_post(&pool.starts[i])
+    }
+    work(&pool.lanes[0], user)
+    for _ in 1 ..< count {
+        sync.sema_wait(&pool.done)
+    }
+}
+
 LaneIndex :: proc(lane: ^Lane) -> int {
     return lane.index
 }
@@ -155,4 +230,54 @@ test_many_syncs_and_one_lane :: proc(t: ^testing.T) {
         LaneRange(lane, 10)
     }, &ran)
     testing.expect_value(t, ran, 1)
+}
+
+@(test)
+test_a_pool_runs_many_times_on_the_same_threads :: proc(t: ^testing.T) {
+    pool: ^Pool = new(Pool)
+    defer free(pool)
+    if !testing.expect(t, PoolInit(pool, 5)) { return }
+    defer PoolFinit(pool)
+    Shared :: struct { items: [1000]int, ids: [LANES_MAX]u64 }
+    shared: ^Shared = new(Shared)
+    defer free(shared)
+    first_ids: [LANES_MAX]u64
+    for round in 0 ..< 50 {
+        // a run of fewer lanes than the pool has leaves the other workers asleep
+        count: int = 5 if round % 3 != 2 else 2
+        shared.items = {}
+        PoolRun(pool, count, proc(lane: ^Lane, user: rawptr) {
+            shared: ^Shared = (^Shared)(user)
+            range: Range = LaneRange(lane, len(shared.items))
+            for i in range.start ..< range.end { shared.items[i] += 1 }
+            shared.ids[lane.index] = u64(sync.current_thread_id())
+            LaneSync(lane)
+            total: int = 0
+            if lane.index == 0 { total = 7 }
+            LaneBroadcast(lane, &total, 0)
+            assert(total == 7)
+        }, shared)
+        for i in 0 ..< len(shared.items) {
+            if shared.items[i] != 1 {
+                testing.expectf(t, false, "round %d: item %d was visited %d times", round, i, shared.items[i])
+                return
+            }
+        }
+        if round == 0 { first_ids = shared.ids }
+        for lane in 0 ..< count {
+            testing.expectf(t, shared.ids[lane] == first_ids[lane], "round %d: lane %d ran on another thread than in round 0", round, lane)
+        }
+    }
+}
+
+@(test)
+test_a_pool_of_one_is_the_caller_alone :: proc(t: ^testing.T) {
+    pool: ^Pool = new(Pool)
+    defer free(pool)
+    testing.expect(t, PoolInit(pool, 1))
+    defer PoolFinit(pool)
+    ran: int
+    PoolRun(pool, 1, proc(lane: ^Lane, user: rawptr) { (^int)(user)^ += 1 }, &ran)
+    PoolRun(pool, 1, proc(lane: ^Lane, user: rawptr) { (^int)(user)^ += 1 }, &ran)
+    testing.expect_value(t, ran, 2)
 }

@@ -136,6 +136,7 @@ Drawer :: struct {
     sh_texture: rl.Texture2D,
     shift:    i32,
     lens:     i32,
+    pool:     ^splats.ParallelPool, // the threads of the instance fill, nil = on the caller
 }
 
 // Call after the window is open. False when the GPU refuses the shader.
@@ -171,11 +172,13 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
     }
     rl.UploadMesh(&mesh, false)
     d.mesh = mesh
+    d.pool = splats.ParallelStart()
     return true
 }
 
 DrawerUnload :: proc(d: ^Drawer) {
     DrawerClearSh(d)
+    splats.ParallelStop(d.pool)
     if d.shader.id != 0 {
         rl.UnloadMesh(d.mesh)
         // not UnloadMaterial: it would unload the shader a second time
@@ -271,7 +274,7 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
         shaded, by_source: bool,
     }
     job: FillJob = {all, projected, order, scratch, shaded, sh != nil && sh.by_source}
-    splats.ParallelRange(len(order), proc(first, last: int, user: rawptr) {
+    splats.ParallelRange(d.pool, len(order), proc(first, last: int, user: rawptr) {
         job: ^FillJob = (^FillJob)(user)
         for k in first ..< last {
             p: splats.Projected = job.projected[job.order[k]]

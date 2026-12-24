@@ -18,6 +18,7 @@ Drawer :: struct {
     shader:     k2.R3d_Shader,
     mesh:       k2.R3d_Mesh,
     sh_texture: k2.Texture, // the harmonics (DrawerSetSh), used as the albedo texture of the draw
+    pool:       ^splats.ParallelPool, // the threads of the instance fill, nil = on the caller
 }
 
 DrawerInit :: proc(d: ^Drawer) -> bool {
@@ -38,12 +39,13 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
         k2.r3d_shader_destroy(shader)
         return false
     }
-    d^ = {shader = shader, mesh = mesh}
+    d^ = {shader = shader, mesh = mesh, pool = splats.ParallelStart()}
     return true
 }
 
 DrawerUnload :: proc(d: ^Drawer) {
     DrawerClearSh(d)
+    splats.ParallelStop(d.pool)
     if d.mesh != {} {
         k2.r3d_mesh_destroy(d.mesh)
     }
@@ -149,7 +151,7 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
         by_source: bool,
     }
     job: FillJob = {all, projected, order, scratch, sh if d.sh_texture != k2.TEXTURE_NONE else nil, sh != nil && sh.by_source}
-    splats.ParallelRange(len(order), proc(first, last: int, user: rawptr) {
+    splats.ParallelRange(d.pool, len(order), proc(first, last: int, user: rawptr) {
         job: ^FillJob = (^FillJob)(user)
         for k in first ..< last {
             p: splats.Projected = job.projected[job.order[k]]
