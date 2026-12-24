@@ -1,6 +1,6 @@
 package particles_karl2d
 
-import "../../karl2d"
+import "../../../karl2d"
 Texture :: karl2d.Texture
 Color :: karl2d.Color
 Vec2 :: karl2d.Vec2

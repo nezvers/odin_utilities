@@ -79,7 +79,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ Localization `odin run localization/demo_raylib -out:localization/demo.exe`
 - ✅ MicMeter `odin run microphone_meter/demo_karl2d`
 - ✅ Microui (raylib, karl2d) `odin run microui_glue/demo_raylib`
-- ✅ Particles `odin run particles/demo_raylib -out:particles/demo.exe`
+- ✅ Particles (CPU 2D, and GPU 3D: one draw call per system) `odin run particles/particles_gpu_3d/demo_raylib -out:particles/particles_gpu_3d/demo.exe`
 - ✅ [Save file][save_file] `odin run save_file/demo_raylib`
 - ✅ Sound Effect `odin run sound_effects/demo_raylib -out:sound_effects/demo.exe`
 - ✅ Sprite `odin run sprite_animation/demo_raylib -out:sprite/demo.exe`

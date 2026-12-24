@@ -1,79 +1,83 @@
 {
     "version": "2.0.0",
-    "command": "",
-    "args": [],
     "tasks": [
         {
-            "label": "Build Debug",
+            "label": "Test All Pieces",
             "type": "shell",
-            "command": "odin build demo_raylib -strict-style -vet -out:${config:project_name}.exe -debug",
-            "group": "build",
-            "linux": {
-                "command": "odin build demo_raylib -strict-style -vet -out:${config:project_name}.bin -debug"
+            "command": "odin test particles_cpu_2d -strict-style -vet && odin test particles_cpu_2d/demo_common -strict-style -vet && odin test particles_gpu_3d -strict-style -vet && odin test particles_gpu_3d/demo_common -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
             },
-            "osx": {
-                "command": "odin build demo_raylib -strict-style -vet -out:${config:project_name}.bin -debug"
-            }
-        },
-        {
-            "label": "Build Release",
-            "type": "shell",
-            "command": "odin build demo_raylib -strict-style -vet -no-bounds-check -o:speed -subsystem:windows -out:${config:project_name}.exe",
-            "group": "build",
-            "linux": {
-                "command": "odin build demo_raylib -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"
-            },
-            "osx": {
-                "command": "odin build demo_raylib -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"
-            }
-        },
-        {
-            "label": "Build Debug Karl2D",
-            "type": "shell",
-            "command": "odin build demo_karl2d -strict-style -vet -out:${config:project_name}.exe -debug",
-            "group": "build",
-            "linux": {
-                "command": "odin build demo_karl2d -strict-style -vet -out:${config:project_name}.bin -debug"
-            },
-            "osx": {
-                "command": "odin build demo_karl2d -strict-style -vet -out:${config:project_name}.bin -debug"
-            }
-        },
-        {
-            "label": "Build Release Karl2D",
-            "type": "shell",
-            "command": "odin build demo_karl2d -strict-style -vet -no-bounds-check -o:speed -subsystem:windows -out:${config:project_name}.exe",
-            "group": "build",
-            "linux": {
-                "command": "odin build demo_karl2d -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"
-            },
-            "osx": {
-                "command": "odin build demo_karl2d -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"
-            }
-        },
-        {
-            "label": "Build Tests",
-            "type": "shell",
-            "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
-            "group": "build",
-            "linux": {
-                "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
-            },
-            "osx": {
-                "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
-            }
-        },
-        {
-            "label": "Test",
-            "type": "shell",
-            "command": "odin test . -strict-style -vet",
             "group": "test"
         },
         {
-            "label": "Check",
+            "label": "Check All Pieces",
             "type": "shell",
-            "command": "odin check . -no-entry-point -strict-style -vet",
-            "group": "test"
+            "command": "odin check particles_cpu_2d -no-entry-point -strict-style -vet && odin check particles_gpu_3d -no-entry-point -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "build"
+        },
+        {
+            "label": "Run particles_cpu_2d/demo_raylib",
+            "type": "shell",
+            "command": "odin run particles_cpu_2d/demo_raylib -strict-style -vet -out:particles_cpu_2d/demo.exe",
+            "linux": {
+                "command": "odin run particles_cpu_2d/demo_raylib -strict-style -vet -out:particles_cpu_2d/demo.bin"
+            },
+            "osx": {
+                "command": "odin run particles_cpu_2d/demo_raylib -strict-style -vet -out:particles_cpu_2d/demo.bin"
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run particles_cpu_2d/demo_karl2d",
+            "type": "shell",
+            "command": "odin run particles_cpu_2d/demo_karl2d -strict-style -vet -out:particles_cpu_2d/demo.exe",
+            "linux": {
+                "command": "odin run particles_cpu_2d/demo_karl2d -strict-style -vet -out:particles_cpu_2d/demo.bin"
+            },
+            "osx": {
+                "command": "odin run particles_cpu_2d/demo_karl2d -strict-style -vet -out:particles_cpu_2d/demo.bin"
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run particles_gpu_3d/demo_raylib",
+            "type": "shell",
+            "command": "odin run particles_gpu_3d/demo_raylib -strict-style -vet -out:particles_gpu_3d/demo.exe",
+            "linux": {
+                "command": "odin run particles_gpu_3d/demo_raylib -strict-style -vet -out:particles_gpu_3d/demo.bin"
+            },
+            "osx": {
+                "command": "odin run particles_gpu_3d/demo_raylib -strict-style -vet -out:particles_gpu_3d/demo.bin"
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run particles_gpu_3d/demo_karl2d",
+            "type": "shell",
+            "command": "odin run particles_gpu_3d/demo_karl2d -strict-style -vet -out:particles_gpu_3d/demo.exe",
+            "linux": {
+                "command": "odin run particles_gpu_3d/demo_karl2d -strict-style -vet -out:particles_gpu_3d/demo.bin"
+            },
+            "osx": {
+                "command": "odin run particles_gpu_3d/demo_karl2d -strict-style -vet -out:particles_gpu_3d/demo.bin"
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
         }
     ]
 }

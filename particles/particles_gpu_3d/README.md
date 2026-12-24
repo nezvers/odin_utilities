@@ -1,0 +1,94 @@
+# particles_gpu_3d
+
+## Build and run
+
+Run from this folder (`cd particles/particles_gpu_3d`); the commands for checking the whole repository are in the root [README](../../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests of the core (ring, motion, frames, bursts)
+odin run demo_raylib                      # the effects demo on raylib
+odin run demo_karl2d                      # the same on the 3D layer of the Karl2D fork (needs the fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo script, headless (particles live, nothing is drawn)
+```
+
+3D particles that live on the graphics card, package `gpu_particles`. The same idea as [particles_cpu_2d](../particles_cpu_2d/README.md) (a particle has a lifetime, a sprite strip and a look), but the CPU writes a particle **once**, when it is spawned, and never again: the vertex shader works out where it is and how it looks from its age alone. A frame costs no CPU per particle, uploads only what was spawned since the last frame, and draws **one draw call per system** however many effects are in it.
+
+![effects demo](demo_common/captures/raylib/particles_gpu_3d_effects.png)
+
+## How it works
+
+- A `GpuParticle` is 128 bytes (eight RGBA float texels): start position and spawn time, start velocity and lifetime, acceleration and drag, birth and death colours, birth and death sizes, rotation and spin, the sprite's first frame in the atlas, frame count, columns, frame rate, facing and additive share. That is everything the shader needs, so **every particle carries its own look**, the way a vertex carries its own colour and UV in a vertex buffer: one buffer, one draw, any variety.
+- The motion is closed form (constant acceleration with exponential drag): `position(age)` is exact for any frame rate, paused or not, and `ParticleEvaluate` computes the same on the CPU (tests, picking, a CPU fallback).
+- `ParticleSystem` is a ring over your buffer: a spawn takes the next slots. Its length is the most particles alive at once; nothing grows. When the next slot still holds a living particle the spawn is refused (`refused` counts it) or, with `WhenFull.REPLACE_OLDEST`, that particle ends early.
+- A **burst** (`ParticleBurst`, what a spawn answers) is a chunk: the particles of one spawn call, with the properties of that call. Move it (`ParticleBurstMove`: an effect carried by a moving thing) or end it (`ParticleBurstKill`); a slot a later spawn took is left alone.
+- `ParticleSystemDirty` gives the slots written since the last upload (one or two runs of the ring): the raylib glue copies only those into a GPU buffer that lives as long as the drawer.
+
+```odin
+import gp "particles/particles_gpu_3d"
+import gpr "particles/particles_gpu_3d/glue_raylib"
+
+ring: [16384]gp.GpuParticle            // yours: static, arena, wherever
+system: gp.ParticleSystem
+drawer: gpr.Drawer
+
+gp.ParticleSystemInit(&system, ring[:], {256, 64})      // atlas size in pixels
+gpr.DrawerInit(&drawer, len(ring))
+
+SPARKS :: gp.SpawnParams{
+    shape = .SHELL, extent = {0.1, 0, 0}, speed = {4, 6}, acceleration = {0, -3, 0}, drag = 1.2, lifetime = {1.2, 1.8},
+    color_start = {{1, 0.4, 0.3, 1}, {1, 1, 1, 1}}, color_end = {{1, 0.4, 0.3, 0}, {1, 1, 1, 0}},
+    size_start = {0.2, 0.2}, size_end = {0.05, 0.05}, additive = 1, sprite = {rect = {128, 32, 32, 32}},
+}
+
+// every frame
+gp.ParticleSystemUpdate(&system, dt)
+_ = gp.ParticleSystemEmit(&system, FOUNTAIN, 450, dt, &fountain_carry)    // a stream: rate per second, spread over the frame
+if exploded {
+    params: gp.SpawnParams = SPARKS
+    params.position = where                                                // delegate what differs to this spawn
+    burst := gp.ParticleSystemSpawn(&system, params, 260)
+}
+rl.BeginMode3D(camera)
+gpr.DrawerDraw(&drawer, &system, atlas)                                    // uploads the dirty runs, one instanced draw
+rl.EndMode3D()
+```
+
+Karl2D: `glue_karl2d` (`DrawerInit`, `DrawerDraw(drawer, &system, atlas)` between `r3d_begin_scene` and `r3d_end_scene`; `Init_Options.depth_test = true` and `r3d_init` as for any use of the 3D layer).
+
+## Spawn properties
+
+`SpawnParams` is what one spawn hands to its particles; each particle picks its own value from every `Range` (`{min, max}`):
+
+| Field | What |
+|---|---|
+| `position`, `shape`, `extent` | where they start: `POINT`, `SPHERE` (inside), `SHELL` (on the surface: fireworks), `BOX`, `DISC` (flat on the ground: rain, fog) |
+| `direction`, `spread`, `speed` | the start velocity: a cone of half angle `spread` around `direction` (zero direction: every way) |
+| `velocity_add` | added to every particle: the emitter's own velocity, so sparks of a moving car trail behind it |
+| `acceleration`, `drag` | gravity, wind, buoyancy; drag pulls the velocity towards `acceleration / drag` |
+| `lifetime` | seconds |
+| `color_start`, `color_end` | two colours each: a particle picks one share between the two and uses it for both ends, so its colour stays in the family |
+| `size_start`, `size_end` | world units, linear over the life (`size_end` left zero: no change) |
+| `rotation`, `spin` | radians, radians per second (CAMERA and GROUND facing) |
+| `facing` | `CAMERA` billboard, `VELOCITY` (stretched along the motion by `stretch` seconds: sparks, rain), `GROUND` (flat: ripples, shock rings, decals) |
+| `additive` | 0 alpha over, 1 added light; raylib blends premultiplied so both live in the same draw (Karl2D's layer: alpha over only) |
+| `sprite` | pixel rect of frame 0 in the atlas, `frame_count`, `columns`, `frame_rate` (0: the frames over the life, else looping), `random_frame` |
+
+## Making it fast
+
+- **One atlas for everything a system draws.** The texture is the one thing a particle cannot choose for itself: a system draws with one atlas in one call. Put every sprite of your effects (flames, smoke, sparks, debris, rings) into one sheet, with `atlas_packer` or by hand, and the whole set of effects is one draw call. A second texture means a second system and a second draw call.
+- **Few systems.** One system per atlas and per kind of blend you cannot mix (on Karl2D's layer: alpha over only, so glow and smoke differ only by colour there). Size each ring for what lives at once: the sum over effects of rate times the longest lifetime, plus bursts. `refused` says when it is too small.
+- **Variety is data, not draw calls.** Colours between two picks, size and spin ranges, `random_frame` (each piece of debris a different shard, no animation cost), different `SpawnParams` per spawn: all in the same draw. Make a table of `SpawnParams` constants and change the few fields that differ per spawn (`position`, a colour).
+- **Flipbooks instead of many particles.** An 8 frame flame puff animated over each particle's life reads as fire with a few dozen particles. `frame_rate` loops at a speed instead (a flickering sprite).
+- **Streams spread over the frame.** `ParticleSystemEmit` gives each particle of a frame its own birth time, so a stream has no clumps at low frame rates, and `carry` keeps the fraction between frames: keep one per emitter.
+- **Nothing per particle per frame on the CPU.** Do not loop over the ring in a game (`ParticleSystemAlive` is for a HUD or a test). Anything that should follow a particle's path can call `ParticleEvaluate` for that one.
+- **Uploads.** The raylib glue copies only the dirty runs (in the demo about 1.4 KB a frame against 366 KB for the whole drawn ring, which is what the Karl2D layer copies every draw: it has no persistent instance buffer). `ParticleBurstMove`/`Kill` and `ParticleSystemClear` write slots and so upload them; moving a long lived burst every frame costs its size every frame.
+- **Dead slots cost little.** The draw covers the slots ever written (`ParticleSystemDrawCount`); a dead one is four vertex shader runs and no pixels. A system with nothing alive skips its draw.
+- **Fill rate is the real limit.** Big soft sprites over each other (smoke) cost pixels, not vertices: fewer, larger smoke particles with a good sprite beat many small ones; keep additive sprites small and their alpha low.
+
+## Limits
+
+- Not sorted: particles are drawn in ring order. Added light does not care; soft alpha sprites rarely show it; a few big alpha sprites in front of each other can.
+- No collisions, no forces that depend on the scene (the motion is closed form). A particle that must bounce or follow a field belongs in a CPU system.
+- Depth is tested against the scene, not written. No soft fade at walls yet.
+- Times are moved back every 4096 s (`REBASE_TIME`): that frame uploads every living slot.
+- raylib glue: desktop OpenGL 3.3 (`#version 330`). Karl2D glue: GL, WebGL2 and D3D11 (`shaders/particle_karl2d.hlsl` repeats the arithmetic in HLSL).

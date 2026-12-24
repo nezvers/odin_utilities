@@ -1,0 +1,173 @@
+package gpu_particles_raylib
+
+// Draws a `gpu_particles.ParticleSystem` with raylib in ONE instanced draw call: a vertex array of its own (six corners of a quad, then the
+// particles as per instance attributes t0..t7 of a buffer that lives on the GPU as long as the drawer). Only what was spawned, moved or killed
+// since the last frame is copied into that buffer (`DrawerUpload`, the dirty runs of the ring), so a frame of a steady effect uploads a
+// few kilobytes whatever the number of particles. The vertex shader is `particle_vertex` of the core package.
+//
+// Blend: premultiplied alpha, so every particle chooses its own mix of alpha over and added light (`SpawnParams.additive`) in the same draw.
+// Depth: tested against the scene, not written. Unsorted: a soft sprite rarely shows it; additive light never does.
+
+import rl "vendor:raylib"
+import rlgl "vendor:raylib/rlgl"
+import "core:strings"
+import gp ".."
+
+VERTEX_HEAD :: `#version 330
+layout(location = 0) in vec2 corner;
+layout(location = 1) in vec4 t0;
+layout(location = 2) in vec4 t1;
+layout(location = 3) in vec4 t2;
+layout(location = 4) in vec4 t3;
+layout(location = 5) in vec4 t4;
+layout(location = 6) in vec4 t5;
+layout(location = 7) in vec4 t6;
+layout(location = 8) in vec4 t7;
+uniform mat4 viewProj;
+uniform vec4 timeNow;   // x = system time
+uniform vec3 camRight;
+uniform vec3 camUp;
+uniform vec3 camPos;
+out vec2 fragUv;
+out vec4 fragColour;
+flat out float fragAdditive;
+`
+
+VERTEX_MAIN :: `
+void main() {
+    vec3 world;
+    if (!particle_vertex(t0, t1, t2, t3, t4, t5, t6, t7, timeNow.x, corner, camRight, camUp, camPos, world, fragUv, fragColour, fragAdditive)) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    gl_Position = viewProj * vec4(world, 1.0);
+}
+`
+
+// premultiplied: rgb carries its own alpha, the alpha says how much of what is behind is covered (0 for pure added light)
+FRAGMENT :: `#version 330
+in vec2 fragUv;
+in vec4 fragColour;
+flat in float fragAdditive;
+uniform sampler2D atlas;
+out vec4 finalColor;
+void main() {
+    vec4 c = texture(atlas, fragUv) * fragColour;
+    if (c.a < 1.0 / 255.0) discard;
+    finalColor = vec4(c.rgb * c.a, c.a * (1.0 - fragAdditive));
+}
+`
+
+Drawer :: struct {
+    shader:       rl.Shader,
+    vao:          u32,
+    corners:      u32, // vertex buffer of the six corners
+    instances:    u32, // vertex buffer of the particles, `capacity` of them
+    capacity:     int,
+    view_proj, time_now, cam_right, cam_up, cam_pos, atlas: i32,
+    uploaded:     int, // bytes copied by the last DrawerUpload
+}
+
+// Makes the shader and the GPU buffer for a system of `capacity` particles (the length of its ring). False when the shader did not compile.
+DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
+    assert(capacity > 0)
+    d^ = {}
+    vertex: cstring = strings.clone_to_cstring(strings.concatenate({VERTEX_HEAD, gp.PARTICLE_GLSL, VERTEX_MAIN}, context.temp_allocator), context.temp_allocator)
+    // raylib's own loader: the Windows library does not export rlLoadShaderCode
+    d.shader = rl.LoadShaderFromMemory(vertex, FRAGMENT)
+    if d.shader.id == 0 || d.shader.id == rlgl.GetShaderIdDefault() {
+        d^ = {}
+        return false
+    }
+    d.view_proj = rl.GetShaderLocation(d.shader, "viewProj")
+    d.time_now = rl.GetShaderLocation(d.shader, "timeNow")
+    d.cam_right = rl.GetShaderLocation(d.shader, "camRight")
+    d.cam_up = rl.GetShaderLocation(d.shader, "camUp")
+    d.cam_pos = rl.GetShaderLocation(d.shader, "camPos")
+    d.atlas = rl.GetShaderLocation(d.shader, "atlas")
+    d.capacity = capacity
+
+    corners: [12]f32 = {-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1}
+    d.vao = rlgl.LoadVertexArray()
+    rlgl.EnableVertexArray(d.vao)
+    d.corners = rlgl.LoadVertexBuffer(&corners, size_of(corners), false)
+    rlgl.SetVertexAttribute(0, 2, rlgl.FLOAT, false, 0, 0)
+    rlgl.EnableVertexAttribute(0)
+    // the ring starts all dead (zero lifetime), uploaded as zeros once
+    zeros: []gp.GpuParticle = make([]gp.GpuParticle, capacity, context.temp_allocator)
+    d.instances = rlgl.LoadVertexBuffer(raw_data(zeros), i32(capacity * gp.PARTICLE_BYTES), true)
+    for k in 0 ..< 8 {
+        index: u32 = u32(1 + k)
+        rlgl.SetVertexAttribute(index, 4, rlgl.FLOAT, false, gp.PARTICLE_BYTES, i32(k * 16))
+        rlgl.EnableVertexAttribute(index)
+        rlgl.SetVertexAttributeDivisor(index, 1)
+    }
+    rlgl.DisableVertexArray()
+    return true
+}
+
+DrawerUnload :: proc(d: ^Drawer) {
+    if d.vao != 0 {
+        rlgl.UnloadVertexBuffer(d.corners)
+        rlgl.UnloadVertexBuffer(d.instances)
+        rlgl.UnloadVertexArray(d.vao)
+    }
+    if d.shader.id != 0 {
+        rl.UnloadShader(d.shader)
+    }
+    d^ = {}
+}
+
+// Copies what changed in the system's ring since the last call into the GPU buffer, and marks it clean.
+DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
+    assert(len(s.particles) == d.capacity, "the drawer was made for another ring size")
+    d.uploaded = 0
+    runs, count := gp.ParticleSystemDirty(s)
+    for run in runs[:count] {
+        bytes: int = run[1] * gp.PARTICLE_BYTES
+        rlgl.UpdateVertexBuffer(d.instances, &s.particles[run[0]], i32(bytes), i32(run[0] * gp.PARTICLE_BYTES))
+        d.uploaded += bytes
+    }
+    gp.ParticleSystemClean(s)
+}
+
+// Uploads what changed and draws the system with `atlas`, inside BeginMode3D (it takes raylib's camera from the current matrices).
+// Nothing is drawn when nothing lives.
+DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D) {
+    DrawerUpload(d, s)
+    count: int = gp.ParticleSystemDrawCount(s)
+    if count == 0 {
+        return
+    }
+    rlgl.DrawRenderBatchActive()
+    view: rl.Matrix = rlgl.GetMatrixModelview()
+    view_proj: rl.Matrix = rlgl.GetMatrixProjection() * view
+    right: [3]f32 = {view[0, 0], view[0, 1], view[0, 2]}
+    up: [3]f32 = {view[1, 0], view[1, 1], view[1, 2]}
+    back: [3]f32 = {view[2, 0], view[2, 1], view[2, 2]}
+    eye: [3]f32 = -(right * view[0, 3] + up * view[1, 3] + back * view[2, 3])
+    time_now: [4]f32 = {s.time, 0, 0, 0}
+
+    rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
+    rlgl.DisableDepthMask()
+    rlgl.DisableBackfaceCulling()
+    rlgl.EnableShader(d.shader.id)
+    rlgl.SetUniformMatrix(d.view_proj, view_proj)
+    rlgl.SetUniform(d.time_now, &time_now, i32(rl.ShaderUniformDataType.VEC4), 1)
+    rlgl.SetUniform(d.cam_right, &right, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.SetUniform(d.cam_up, &up, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.SetUniform(d.cam_pos, &eye, i32(rl.ShaderUniformDataType.VEC3), 1)
+    // unit 0 by hand: rlSetUniformSampler only binds at raylib's own batch draw, which this draw is not
+    unit: i32 = 0
+    rlgl.SetUniform(d.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)
+    rlgl.ActiveTextureSlot(0)
+    rlgl.EnableTexture(atlas.id)
+    rlgl.EnableVertexArray(d.vao)
+    rlgl.DrawVertexArrayInstanced(0, 6, i32(count))
+    rlgl.DisableVertexArray()
+    rlgl.DisableTexture()
+    rlgl.DisableShader()
+    rlgl.EnableBackfaceCulling()
+    rlgl.EnableDepthMask()
+    rl.EndBlendMode()
+}

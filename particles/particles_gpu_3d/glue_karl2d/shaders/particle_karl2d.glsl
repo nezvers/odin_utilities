@@ -1,0 +1,47 @@
+// gpu_particles for the 3D layer of the Karl2D fork (GL and WebGL2). The glue puts the core's `particle_vertex` (PARTICLE_GLSL) where the
+// marker line is. The quad's corners are the mesh positions (-1..1); the eight instance texels are the GpuParticle; material_user[0].x is the
+// system time. The camera's axes come from the layer's `view`.
+
+VARYING vec2 v_uv;
+VARYING vec4 v_colour;
+
+#ifdef R3D_VERTEX
+
+//PARTICLE_VERTEX
+
+void main() {
+	vec3 right = vec3(view[0][0], view[1][0], view[2][0]);
+	vec3 up = vec3(view[0][1], view[1][1], view[2][1]);
+	vec3 world;
+	vec2 uv;
+	vec4 colour;
+	float additive;
+	int i = gl_InstanceID;
+	if (!particle_vertex(fetch_instance(i, 0), fetch_instance(i, 1), fetch_instance(i, 2), fetch_instance(i, 3), fetch_instance(i, 4), fetch_instance(i, 5),
+			fetch_instance(i, 6), fetch_instance(i, 7), material_user[0].x, a_position.xy, right, up, camera_position.xyz, world, uv, colour, additive)) {
+		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+		v_uv = vec2(0.0);
+		v_colour = vec4(0.0);
+		return;
+	}
+	v_uv = uv;
+	v_colour = colour;
+	gl_Position = view_proj * vec4(world, 1.0);
+}
+
+#endif
+
+#ifdef R3D_FRAGMENT
+
+layout(location = 0) out vec4 frag_color;
+
+// the layer blends alpha over only: `additive` has no effect here
+void main() {
+	vec4 c = texture(albedo_tex, v_uv) * v_colour;
+	if (c.a < 1.0 / 255.0) {
+		discard;
+	}
+	frag_color = c;
+}
+
+#endif
