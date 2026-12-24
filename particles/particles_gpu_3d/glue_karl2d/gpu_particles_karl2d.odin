@@ -5,7 +5,7 @@ package gpu_particles_karl2d
 // drawer (`r3d_instance_buffer_create`); a draw copies only the slots written since the last one into it, as the raylib glue does. The quad
 // is a mesh of four corners, the vertex stage is `particle_vertex` of the core (`shaders/particle_karl2d.glsl`, `.hlsl` for D3D11).
 //
-// Limit of the layer: it blends alpha over only, so `SpawnParams.additive` does nothing here.
+// The material blends premultiplied (`R3d_Blend_Mode.Premultiplied`): additive and alpha particles mix in one draw, as with raylib.
 // Depth is tested, not written. Call between `r3d_begin_scene` and `r3d_end_scene`; the layer has to be started (`r3d_init`).
 
 import k2 "../../../karl2d"
@@ -92,6 +92,7 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, nearest
     material.shader = d.shader
     material.unlit = true
     material.blend = true
+    material.blend_mode = .Premultiplied
     material.double_sided = true
     material.nearest = nearest
     material.albedo = atlas

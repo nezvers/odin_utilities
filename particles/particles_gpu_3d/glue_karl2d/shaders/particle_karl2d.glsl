@@ -4,6 +4,7 @@
 
 VARYING vec2 v_uv;
 VARYING vec4 v_colour;
+FLAT_VARYING float v_additive;
 
 #ifdef R3D_VERTEX
 
@@ -22,10 +23,12 @@ void main() {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 		v_uv = vec2(0.0);
 		v_colour = vec4(0.0);
+		v_additive = 0.0;
 		return;
 	}
 	v_uv = uv;
 	v_colour = colour;
+	v_additive = additive;
 	gl_Position = view_proj * vec4(world, 1.0);
 }
 
@@ -35,13 +38,14 @@ void main() {
 
 layout(location = 0) out vec4 frag_color;
 
-// the layer blends alpha over only: `additive` has no effect here
+// premultiplied output (the material's blend mode): an additive particle adds its light and covers nothing (alpha 0), others cover by
+// their alpha; both in one draw, as the raylib glue
 void main() {
 	vec4 c = texture(albedo_tex, v_uv) * v_colour;
 	if (c.a < 1.0 / 255.0) {
 		discard;
 	}
-	frag_color = c;
+	frag_color = vec4(c.rgb * c.a, c.a * (1.0 - v_additive));
 }
 
 #endif
