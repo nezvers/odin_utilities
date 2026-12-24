@@ -3,7 +3,8 @@ package widgets
 import "core:testing"
 import tui ".."
 
-// A row of tab titles (markup) separated by "│". Left Right (h l) Home End switch while the row has the focus; a click on a title selects it.
+// A row of tab titles (markup) separated by "│". Left Right (h l) Home End switch while the row has the focus; a click on a title selects it, dragging
+// along the row selects the title under the pointer (also outside the row while the button is held), the wheel steps to the previous or next one.
 // `selected` is the identity for focus. Returns true when `selected^` changed.
 Tabs :: proc(ui: ^Ui, area: tui.Rect, titles: []string, selected: ^int) -> (changed: bool) {
     if area.width <= 0 || area.height <= 0 || len(titles) == 0 {
@@ -42,18 +43,45 @@ Tabs :: proc(ui: ^Ui, area: tui.Rect, titles: []string, selected: ^int) -> (chan
         }
     }
     mice: EventIter
-    for mouse, index in UiNextMouse(ui, nil, area, &mice) {
-        if mouse.kind != .PRESS || mouse.button != .LEFT {
-            continue
-        }
-        ui.focus = selected
-        x: int = area.x
-        for title, tab in titles {
-            next: int = x + TabsWidth(ui, title)
-            if mouse.x >= x && mouse.x < next {
-                selected^ = tab                          // the separator after a title belongs to no tab
+    for mouse, index in UiNextMouse(ui, selected, area, &mice) {
+        inside: bool = tui.TuiRectContains(area, mouse.x, mouse.y)
+        #partial switch mouse.kind {
+        case .PRESS:
+            if !inside {
+                ui.active = nil                          // a press elsewhere after a release we never saw
+                continue
             }
-            x = next + 1
+            if mouse.button != .LEFT {
+                continue
+            }
+            ui.focus, ui.active = selected, selected     // held: the drag goes on outside the row
+            if tab, on := TabsAt(ui, area, titles, mouse.x); on {
+                selected^ = tab
+            }
+        case .DRAG:
+            if ui.active != selected {
+                continue
+            }
+            if tab, on := TabsAt(ui, area, titles, mouse.x); on {
+                selected^ = tab                          // the row only says where along it: above or below it counts too
+            }
+        case .RELEASE:
+            if ui.active != selected {
+                continue
+            }
+            ui.active = nil
+        case .WHEEL_UP, .WHEEL_LEFT:
+            if !inside {
+                continue
+            }
+            selected^ -= 1
+        case .WHEEL_DOWN, .WHEEL_RIGHT:
+            if !inside {
+                continue
+            }
+            selected^ += 1
+        case:
+            continue
         }
         UiConsume(ui, index)
     }
@@ -85,6 +113,20 @@ Tabs :: proc(ui: ^Ui, area: tui.Rect, titles: []string, selected: ^int) -> (chan
         x += width + 1
     }
     return selected^ != old
+}
+
+// The title at column `x` of the row; the separator after a title belongs to no tab.
+@(private)
+TabsAt :: proc(ui: ^Ui, area: tui.Rect, titles: []string, x: int) -> (tab: int, on: bool) {
+    left: int = area.x
+    for title, index in titles {
+        next: int = left + TabsWidth(ui, title)
+        if x >= left && x < next {
+            return index, true
+        }
+        left = next + 1
+    }
+    return 0, false
 }
 
 // " title " in cells.
@@ -216,11 +258,26 @@ TabsScriptTest :: proc(t: ^testing.T) {
             files, _ := UiAccessFind(c.ui, .TAB, "Files")
             return files.selected && files.focused
         }, "Home goes to the first"),
+        // a drag from Files to the right, ending below the row: the title under the pointer, then still held outside
+        DragOn(.TAB, "Files", 9, 2, 7),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            return (cast(^Program)c.data).selected == 1 && c.ui.active == nil
+        }, "a drag selects the title it ends at, below the row too, and lets go on release"),
+        Scroll(3, 0, 1),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return (cast(^Program)c.data).selected == 2 }, "the wheel down steps to the next"),
+        Scroll(3, 0, -2),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return (cast(^Program)c.data).selected == 0 }, "the wheel up steps back"),
+        Scroll(3, 2, 1),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return (cast(^Program)c.data).selected == 0 }, "the wheel elsewhere does nothing"),
     }
     report: Report = ScriptRun(rig, script, draw, program)
     for index in 0 ..< report.failure_count {
         failure: Failure = report.failures[index]
-        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, FailureMessage(&failure))
     }
     testing.expect(t, report.ok && report.finished)
 }

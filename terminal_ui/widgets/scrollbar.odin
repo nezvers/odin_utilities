@@ -271,7 +271,7 @@ ScrollbarScriptTest :: proc(t: ^testing.T) {
     }
     report: Report = ScriptRun(rig, script, draw, program)
     for index in 0 ..< report.failure_count {
-        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, FailureMessage(&report.failures[index]))
     }
     testing.expect(t, report.ok && report.finished)
 }

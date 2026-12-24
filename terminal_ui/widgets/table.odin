@@ -477,7 +477,7 @@ TableScriptTest :: proc(t: ^testing.T) {
     report: Report = ScriptRun(rig, script, draw, program)
     for index in 0 ..< report.failure_count {
         failure: Failure = report.failures[index]
-        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, FailureMessage(&failure))
     }
     testing.expect(t, report.ok && report.finished)
 }

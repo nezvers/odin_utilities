@@ -186,10 +186,18 @@ IsFocused :: proc(script: ^ScriptContext, role: AccessRole, name: string) -> boo
 
 // ---- the player -----------------------------------------------------------------------------------------------------------------------------------------------
 
+// The text is kept in the failure: a message made with `fmt.tprintf` would be gone in a program that frees its temp memory every frame. Read it with `FailureMessage`.
 Failure :: struct {
     step: int,
     frame: int,
-    message: string,
+    text: [FAILURE_TEXT_MAX]u8,
+    length: int,
+}
+
+FAILURE_TEXT_MAX :: 200
+
+FailureMessage :: proc(failure: ^Failure) -> string {
+    return string(failure.text[:failure.length])
 }
 
 Report :: struct {
@@ -363,7 +371,9 @@ PlayerPush :: proc(ui: ^Ui, event: tui.Event) {
 PlayerFail :: proc(player: ^Player, message: string) {
     player.report.ok = false
     if player.report.failure_count < len(player.report.failures) {
-        player.report.failures[player.report.failure_count] = {step = player.index, frame = player.frame, message = message}
+        failure: ^Failure = &player.report.failures[player.report.failure_count]
+        failure^ = {step = player.index, frame = player.frame}
+        failure.length = copy(failure.text[:], message)    // a longer one is cut
         player.report.failure_count += 1
     }
 }
@@ -485,7 +495,7 @@ ScriptTest :: proc(t: ^testing.T) {
     report: Report = ScriptRun(rig, script, draw, program)
     for index in 0 ..< report.failure_count {
         failure: Failure = report.failures[index]
-        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, FailureMessage(&failure))
     }
     testing.expect(t, report.ok && report.finished)
     testing.expect_value(t, program.clicked, 1)
@@ -509,7 +519,7 @@ ScriptMirrorTest :: proc(t: ^testing.T) {
     }
     report: Report = ScriptRun(rig, script, draw, rig)
     testing.expect_value(t, report.failure_count, 1)
-    testing.expect(t, report.failure_count == 1 && strings.contains(report.failures[0].message, "renderer's bytes give another screen"))
+    testing.expect(t, report.failure_count == 1 && strings.contains(FailureMessage(&report.failures[0]), "renderer's bytes give another screen"))
 
     // a plain frame finds it too (UiRigEnd presents and compares); a frame that draws over the stray cell sends it and all is well again
     UiRigBegin(rig)
