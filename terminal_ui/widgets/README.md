@@ -42,7 +42,7 @@ Input and choosing:
 - `button.odin`: a button. `checkbox.odin`: checkbox, radio and toggle. `slider.odin`: slider and number field.
 - `text_input.odin`: one line field (mask, placeholder, undo). `text_area.odin`: multi line field with word wrap.
 - `select.odin`: a dropdown that opens over the rest. `menu.odin`: menu bar and context menus with submenus, mnemonics, shortcuts.
-- `tabs.odin`: a row of tabs (keys, a click, a drag along the row, the wheel). `stepper.odin`: the steps of a wizard. `form.odin`: validation of a group of fields.
+- `tabs.odin`: a row of tabs (keys, a click, a drag along the row, the wheel; titles wider than the row scroll the selected one into view, with ‹ › marks). `stepper.odin`: the steps of a wizard. `form.odin`: validation of a group of fields.
 - `calendar.odin`: a month to pick a day from, the `DatePicker` field and the date helpers.
 - `file_picker.odin`: a directory browser built on the list, any directory size in fixed memory, a page at a time (the one widget that uses `core:os`, not for the web).
 - `palette.odin`: a command palette, a modal fuzzy search over commands.
