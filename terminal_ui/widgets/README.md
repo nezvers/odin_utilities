@@ -54,7 +54,15 @@ Lists and data:
 Reading and showing:
 - `paragraph.odin`: wrapped markup text. `markdown.odin`: markdown drawn from its source. `code_view.odin`: read only code with line numbers, a small highlighter and diff colors. `log_view.odin`: a streaming log that follows the tail.
 - `gauge.odin`, `sparkline.odin`, `bar_chart.odin`, `graph.odin`, `heatmap.odin`: data displays (`chart.odin` is what they share). `canvas.odin`: a braille dot surface. `image.odin`: pixels as half blocks.
-- `spinner.odin`: an activity indicator. `status_bar.odin`: the one line bar of a screen. `key_hints.odin`: the `q quit · / search` bar and help page.
+- `spinner.odin`: an activity indicator, with the 23 agent spinners of cli-kit and their verbs (`●··· Searching`). `status_bar.odin`: the one line bar of a screen. `key_hints.odin`: the `q quit · / search` bar and help page.
+
+Loading art, a translation of [cli-kit](https://github.com/benjilx/cli-kit) by Ben Gordon (MIT; shapes and timings are his, `progress_art.odin` holds what they share). Every one draws at the time `elapsed` you give it, `ratio` is 0..1, `after` 0..1 is the moment after 100%:
+- `loading_bar.odin`: `LoadingBar`, one line: 24 loading states (hearts, battery, pacman, fuse ...), 10 animals and the 12 bars of tqdm's `ascii` strings (`LOADING_BAR_TQDM`).
+- `loading_toy.odin`: `LoadingToy`, two lines of braille: jingle bells, sleigh, toy train, trees, candy cane, snowfall, slinky, reindeer, fidget, presents.
+- `text_effect.odin`: `TextEffect`, twelve ways for a line to arrive (typewriter, flip, decode, slide, unfold, squeeze, wave, fade, highlight, shuffle, glitch, rain).
+- `download_waves.odin`: a download as water filling an area. `border_progress.odin`: the edge of an area is the bar (pair it with `tui.TuiTitle` for the percent on the tab).
+- `heart_monitor.odin`: ping replies as a heart monitor, `HeartMonitorReadPing` reads ping's lines. `cat.odin`: a cat that sits, purrs, sleeps, meows and brings kittens. `subway_map.odin`: `git log` as a subway map (`SubwayParseLog`; the program runs git).
+- `tool/showcase` shows them all moving.
 
 Over everything:
 - `modal.odin`: a dialog that dims the rest. `toast.odin`: messages that stack and expire. `tooltip.odin`: text that opens after the pointer rested.

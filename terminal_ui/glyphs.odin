@@ -7,12 +7,24 @@ import "core:testing"
 // says so) they are drawn as the nearest one the font has. A new symbol a widget draws that such a font lacks gets a line here.
 BasicGlyph :: proc(character: rune) -> rune {
     switch character {
-    case '✓':
+    case '✓', '✔':
         return '√'
-    case '✗':
+    case '✗', '✘':
         return '×'
-    case '◉':
-        return '●'
+    case '◉', '◕', '▰':
+        return '●' if character != '▰' else '█'
+    case '◌', '◎', '◔', '♡', '☆':
+        return '○'
+    case '★':
+        return '*'
+    case '▱':
+        return '░'
+    case '◀':
+        return '◄'
+    case '◆':
+        return '♦'
+    case '▔':
+        return '▀'
     case '▁', '▂':
         return '_'
     case '▃', '▅':
@@ -29,8 +41,8 @@ BasicGlyph :: proc(character: rune) -> rune {
         return '+'
     case '✳', '✻':
         return '*'
-    case '⠀' ..= '⣿', '◜' ..= '◡':
-        // the frames of the spinners (braille, arcs): a turning line, another one for most steps of the turn
+    case '⠀' ..= '⣿', '◜' ..= '◡', '◐' ..= '◓', '◴' ..= '◷':
+        // the frames of the spinners (braille, arcs, half circles, clock quarters): a turning line, another one for most steps of the turn
         turning: [4]rune = {'|', '/', '-', '\\'}
         return turning[int(character) % len(turning)]
     }
@@ -42,7 +54,12 @@ BasicGlyphTest :: proc(t: ^testing.T) {
     testing.expect_value(t, BasicGlyph('✓'), '√')
     testing.expect_value(t, BasicGlyph('a'), 'a')
     testing.expect_value(t, BasicGlyph('│'), '│')
-    testing.expect(t, BasicGlyph('⠋') < 128 && BasicGlyph('◜') < 128)
+    testing.expect(t, BasicGlyph('⠋') < 128 && BasicGlyph('◜') < 128 && BasicGlyph('◐') < 128 && BasicGlyph('◷') < 128)
+    // the symbols of the cli-kit set
+    testing.expect_value(t, BasicGlyph('✔'), '√')
+    testing.expect_value(t, BasicGlyph('▰'), '█')
+    testing.expect_value(t, BasicGlyph('◕'), '●')
+    testing.expect_value(t, BasicGlyph('☆'), '○')
     // the drawing uses it only where the backend asks for it
     cells: [2 * 4]Cell
     output: [64]byte

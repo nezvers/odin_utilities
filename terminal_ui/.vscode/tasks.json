@@ -40,6 +40,30 @@
             }
         },
         {
+            "label": "Build Showcase",
+            "type": "shell",
+            "command": "odin build tool/showcase -strict-style -vet -out:${config:project_name}_showcase.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/showcase -strict-style -vet -out:${config:project_name}_showcase.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/showcase -strict-style -vet -out:${config:project_name}_showcase.bin -debug"
+            }
+        },
+        {
+            "label": "Run showcase test",
+            "type": "shell",
+            "command": "odin run tool/showcase -strict-style -vet -define:SHOWCASE_TEST=true -out:${config:project_name}_showcase_test.exe",
+            "group": "test",
+            "linux": {
+                "command": "odin run tool/showcase -strict-style -vet -define:SHOWCASE_TEST=true -out:${config:project_name}_showcase_test.bin"
+            },
+            "osx": {
+                "command": "odin run tool/showcase -strict-style -vet -define:SHOWCASE_TEST=true -out:${config:project_name}_showcase_test.bin"
+            }
+        },
+        {
             "label": "Build Tests",
             "type": "shell",
             "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
