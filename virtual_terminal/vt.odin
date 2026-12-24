@@ -131,6 +131,7 @@ Vt :: struct {
     links: []tui.Link,
     link_count: int,
     link: u16,                                           // the link the pen writes with (OSC 8)
+    kept: []tui.Cell,                                    // cells the owner copied out (`VtKeepCells`): sweeping the tables keeps and renumbers their entries too
     grapheme: unicode.GraphemeState,                     // of the cluster being written
     run: [tui.CLUSTER_RUNES]rune,
     run_count: int,
@@ -171,7 +172,10 @@ VtReset :: proc(v: ^Vt) {
         cell = BLANK
     }
     v.in_alt = false
-    v.cluster_count, v.link_count, v.link, v.run_valid = 0, 0, 0, false
+    v.link, v.run_valid = 0, false
+    if v.kept == nil {
+        v.cluster_count, v.link_count = 0, 0             // else cells copied out still use entries: a full table is swept as usual
+    }
     v.history_head, v.history_count, v.history_pullable = 0, 0, 0
     v.cursor = {}
     v.saved = {}
