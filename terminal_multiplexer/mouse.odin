@@ -238,8 +238,8 @@ MouseSelectWindow :: proc(c: ^CommandContext, w: ^Window) {
 
 // A mouse event of a client. True when the screen may have changed.
 ClientMouse :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
-    if c.home == nil {
-        return false
+    if c.home == nil || c.read_only {
+        return false                                     // tmux drops a read-only client's mouse before its bindings
     }
     HooksEnter(c)
     defer HooksLeave(c)

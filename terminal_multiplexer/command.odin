@@ -312,6 +312,8 @@ CommandContext :: struct {
     home: ^Session,                                      // the session of the client: `session` goes back to it for every command (set by the first command, changed by switch-client and new-session)
     last_session: ^Session,                              // the one before (`switch-client -l`)
     attached: bool,                                      // a client is looking (tmux's `session_attached`)
+    read_only: bool,                                     // its keys, paste and mouse reach no pane and it runs only `CommandReadOnly` commands (`attach -r`, `server-access -r`)
+    guest: bool,                                         // a client of another user than the server's (`server-access`): it cannot make itself writable again
     server: ^Server,                                     // for a server that may have no session yet (`session` is nil then)
     slot: int,                                           // which client this is (`Server.client_homes`)
     columns, rows: int,                                  // the size of the client's terminal, 0 when it is not known
@@ -669,6 +671,38 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
         server.client_homes[c.slot] = c.home if c.attached else nil
     }
     return ok
+}
+
+// The commands a read-only client may run (tmux's `CMD_READONLY`): what looks, moves its own view or leaves. Each of them has more rules of its own for such
+// a client (attach without -d -x -c, detach only itself, switch only itself, send-keys only -X).
+CommandReadOnly :: proc(name: string) -> bool {
+    switch name {
+    case "attach-session", "attach", "copy-mode", "detach-client", "detach", "list-clients", "lsc", "send-keys", "send", "switch-client", "switchc":
+        return true
+    }
+    return false
+}
+
+// What a read-only client sends (a binding, a command line from a shell): tmux looks at the whole list first and runs none of it when one command may not
+// run. False with "client is read-only". A list that does not parse is let through, so the run reports why.
+ReadOnlyAllows :: proc(c: ^CommandContext, text: string) -> bool {
+    if !c.read_only {
+        return true
+    }
+    words: [COMMAND_WORDS_MAX]string
+    bytes: [COMMAND_BYTES_MAX]byte
+    commands: [COMMANDS_MAX]CommandRange
+    count, _, _, ok := CommandSplit(text, words[:], bytes[:], commands[:])   // no context: reading it must not set anything
+    if !ok {
+        return true
+    }
+    for range in commands[:count] {
+        if range.count > 0 && !CommandReadOnly(words[range.first]) {
+            c.message = "client is read-only"
+            return false
+        }
+    }
+    return true
 }
 
 // A command of `CommandRunOne`: what has no session to work on yet is told apart from what does not exist.
@@ -2199,6 +2233,10 @@ CmdSwitchClient :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = "no client"
         return false
     }
+    if c.read_only && a.present['c'] && a.value['c'] != fmt.tprintf("client-%d", c.slot) {
+        c.message = "client is read-only"            // it switches no other client
+        return false
+    }
     if a.present['T'] {                                  // the table of the next key, nothing else
         if _, known := KeyTableFind(c.bindings, a.value['T']); !known {
             c.message = fmt.tprintf("table %s doesn't exist", a.value['T'])
@@ -2229,6 +2267,14 @@ CmdSwitchClient :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = "no other session"
         return false
     }
+    if a.present['r'] {
+        // `-r` toggles; a guest that is read-only stays so (only the server's user may make a read-only client writable)
+        if c.read_only && c.guest {
+            c.message = "client is read-only"
+            return false
+        }
+        c.read_only = !c.read_only
+    }
     a.present['c'] = false                               // here `-c` names a client, not a folder
     SessionRefresh(c, &a, target)
     SwitchTo(c, target)
@@ -2243,10 +2289,21 @@ CmdAttachSession :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = reason
         return false
     }
+    if c.read_only && (a.present['d'] || a.present['x'] || a.present['c']) {
+        c.message = "client is read-only"                // it detaches nobody and changes no session
+        return false
+    }
     target: ^Session
     target, ok = TargetSession(c, a.value['t'])
     if !ok {
         return false
+    }
+    if a.present['r'] {
+        if c.read_only && c.guest {
+            c.message = "client is read-only"
+            return false
+        }
+        c.read_only = true
     }
     SessionRefresh(c, &a, target)
     SwitchTo(c, target)
@@ -2317,6 +2374,10 @@ CmdSendKeys :: proc(c: ^CommandContext, args: []string) -> bool {
     a, reason, ok := ArgsParse("FlXN:t:", args)
     if !ok {
         c.message = reason
+        return false
+    }
+    if c.read_only && !a.present['X'] {
+        c.message = "client is read-only"                // it moves in its copy mode, it types nothing
         return false
     }
     index: int

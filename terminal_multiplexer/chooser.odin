@@ -151,6 +151,10 @@ CmdDetachClient :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = reason
         return false
     }
+    if c.read_only && (a.present['s'] || a.present['a'] || (a.present['t'] && a.value['t'] != fmt.tprintf("client-%d", c.slot))) {
+        c.message = "client is read-only"                // it detaches only itself
+        return false
+    }
     if !a.present['t'] {
         c.quit = true
         return true
