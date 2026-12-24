@@ -224,7 +224,8 @@ DrawRows :: proc(ui: ^Ui, body: tui.Rect, items: []string, selected: int, offset
 
 // Keyboard and mouse handling shared by the list like widgets: `rows` is the area the items occupy (after any header), the `header` rows
 // above it are part of the widget but not selectable, `count` the number of items. `id` is the identity for focus (the widget's state).
-// Up Down k j PageUp PageDown Home End Enter, a click (selects, focuses, a double click activates), the wheel.
+// Up Down k j PageUp PageDown Home End Enter, a click (selects, focuses, a double click activates), the wheel, a left drag (the selection
+// follows the pointer; above or below the rows it scrolls one row for every move reported there, as the terminal reports moves only).
 ListSelectRows :: proc(ui: ^Ui, id: rawptr, state: ^RowsState, rows: tui.Rect, header: int, count: int) {
     height: int = rows.height
     page: int = max(height - 1, 1)
@@ -282,9 +283,13 @@ ListSelectRows :: proc(ui: ^Ui, id: rawptr, state: ^RowsState, rows: tui.Rect, h
 
     whole: tui.Rect = {rows.x, rows.y - header, rows.width, rows.height + header}
     mouse_it: EventIter
-    for mouse, index in UiNextMouse(ui, nil, whole, &mouse_it) {
+    for mouse, index in UiNextMouse(ui, id, whole, &mouse_it) {
         #partial switch mouse.kind {
         case .PRESS:
+            if ui.active == id && !tui.TuiRectContains(whole, mouse.x, mouse.y) {
+                ui.active = nil                          // a press elsewhere after a release we never saw
+                continue
+            }
             UiFocus(ui, id)
             if (mouse.button == .LEFT || mouse.button == .RIGHT) && mouse.y >= rows.y {
                 if item := state.offset + mouse.y - rows.y; item < count {
@@ -292,11 +297,38 @@ ListSelectRows :: proc(ui: ^Ui, id: rawptr, state: ^RowsState, rows: tui.Rect, h
                     state.activated ||= mouse.button == .LEFT && mouse.clicks == 2
                 }
             }
+            if mouse.button == .LEFT {
+                ui.active = id                           // the drag that may follow is ours, also outside the rows
+            }
             // A right press selects the row and is left for a context menu drawn after.
             if mouse.button != .RIGHT {
                 UiConsume(ui, index)
             }
+        case .DRAG:
+            if ui.active != id || count == 0 {
+                continue
+            }
+            switch {
+            case mouse.y < rows.y:
+                state.offset = max(state.offset - 1, 0)
+                state.selected = state.offset
+            case mouse.y >= rows.y + height:
+                state.offset = min(state.offset + 1, top)
+                state.selected = min(state.offset + height - 1, last)
+            case:
+                state.selected = min(state.offset + mouse.y - rows.y, last)
+            }
+            UiConsume(ui, index)
+        case .RELEASE:
+            if ui.active != id {
+                continue
+            }
+            ui.active = nil
+            UiConsume(ui, index)
         case .WHEEL_UP, .WHEEL_DOWN:
+            if !tui.TuiRectContains(whole, mouse.x, mouse.y) {
+                continue                                 // the wheel over another widget while ours is held
+            }
             state.offset += LIST_WHEEL_STEP if mouse.kind == .WHEEL_DOWN else -LIST_WHEEL_STEP
             state.offset = clamp(state.offset, 0, top)
             UiConsume(ui, index)
@@ -841,4 +873,67 @@ ListScriptTest :: proc(t: ^testing.T) {
         testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
     }
     testing.expect(t, report.ok && report.finished)
+}
+
+@(test)
+ListDragTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 10)
+    defer UiRigDestroy(rig)
+    items: []string = {"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"}
+    state: ListState
+    area: tui.Rect = {0, 2, 12, 3}
+    frame :: proc(rig: ^UiRig, area: tui.Rect, items: []string, state: ^ListState) {
+        UiRigBegin(rig)
+        List(&rig.ui, area, items, state)
+        UiRigEnd(rig)
+    }
+    frame(rig, area, items, &state)
+
+    // a press on a row, a drag down the rows: the selection follows the pointer
+    UiRigMouse(rig, .PRESS, 3, 2)
+    UiRigMouse(rig, .DRAG, 3, 3)
+    frame(rig, area, items, &state)
+    testing.expect_value(t, state.selected, 1)
+    testing.expect(t, rig.ui.active == &state)
+    UiRigMouse(rig, .DRAG, 20, 4)                        // beside the list: still ours, by row
+    frame(rig, area, items, &state)
+    testing.expect_value(t, state.selected, 2)
+
+    // below the rows every reported move scrolls one row, with the last row in view selected; it stops at the end
+    UiRigMouse(rig, .DRAG, 3, 6)
+    UiRigMouse(rig, .DRAG, 3, 7)
+    frame(rig, area, items, &state)
+    testing.expect_value(t, state.offset, 2)
+    testing.expect_value(t, state.selected, 4)
+    for _ in 0 ..< 5 {
+        UiRigMouse(rig, .DRAG, 3, 7)
+    }
+    frame(rig, area, items, &state)
+    testing.expect_value(t, state.offset, 4)
+    testing.expect_value(t, state.selected, 6)
+    testing.expect_value(t, UiRigRow(rig, 4), "› eta")
+
+    // above them it scrolls back, with the first row in view selected
+    UiRigMouse(rig, .DRAG, 3, 0)
+    frame(rig, area, items, &state)
+    testing.expect_value(t, state.offset, 3)
+    testing.expect_value(t, state.selected, 3)
+
+    // the release anywhere ends it; later moves and a wheel elsewhere are not the list's
+    UiRigMouse(rig, .RELEASE, 25, 9)
+    frame(rig, area, items, &state)
+    testing.expect(t, rig.ui.active == nil)
+    UiRigMouse(rig, .DRAG, 3, 7)
+    UiRigMouse(rig, .WHEEL_UP, 25, 9)
+    frame(rig, area, items, &state)
+    testing.expect_value(t, state.offset, 3)
+    testing.expect_value(t, state.selected, 3)
+
+    // a right press selects but starts no drag
+    UiRigMouse(rig, .PRESS, 3, 2, .RIGHT)
+    frame(rig, area, items, &state)
+    testing.expect_value(t, state.selected, 3)
+    testing.expect(t, rig.ui.active == nil)
 }

@@ -1254,6 +1254,17 @@ FilePickerPagingTest :: proc(t: ^testing.T) {
     testing.expect(t, ok)
     testing.expect_value(t, selected.name, seen[first_page - 1])
 
+    // a drag down onto the "↓" row turns the page as the keys do
+    UiRigMouse(rig, .PRESS, 4, 3)
+    UiRigMouse(rig, .DRAG, 4, first_page + 2)
+    frame(rig, picker)
+    frame(rig, picker)
+    testing.expect_value(t, picker.before, first_page)
+    UiRigMouse(rig, .RELEASE, 4, 5)
+    frame(rig, picker)
+    testing.expect(t, rig.ui.active == nil)
+    FilePickerOpen(picker, root)
+
     // a reload keeps the page; Backspace out of a directory on a later page shows the page that has it, with it selected
     FilePickerTurn(picker, .AFTER)
     before: int = picker.before
