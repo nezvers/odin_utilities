@@ -234,6 +234,31 @@ TuiNativeRow :: proc(b: ^NativeBackend, y: int, into: []u16) -> int {
     return read
 }
 
+// What the console shows against the cells of the last frame presented (`t.front`), for a test in a real console: every single cell ASCII
+// character must be on the screen. Wide characters (the console keeps the character in both halves) and replaced characters are left out.
+// Returns how many cells differ and the first of them; not `read` when the console could not be read.
+TuiNativeCompare :: proc(b: ^NativeBackend, t: ^Tui) -> (differ: int, x: int, y: int, shown: rune, want: rune, read: bool) {
+    row: [LEGACY_ROW_MAX]u16
+    for line in 0 ..< t.rows {
+        count: int = TuiNativeRow(b, line, row[:min(t.columns, len(row))])
+        if count == 0 {
+            return
+        }
+        for column in 0 ..< min(count, t.columns) {
+            cell: Cell = t.front[line * t.columns + column]
+            character: rune = TuiCharacter(cell)
+            if cell.part == .TAIL || character <= 0 || character >= 0x7F || rune(row[column]) == character {
+                continue
+            }
+            if differ == 0 {
+                x, y, shown, want = column, line, rune(row[column]), character
+            }
+            differ += 1
+        }
+    }
+    return differ, x, y, shown, want, true
+}
+
 // The cells that differ from the screen, row by row as character and attribute pairs; then the cursor and the title.
 @(private = "file")
 WindowsDraw :: proc(state: rawptr, t: ^Tui) -> bool {
