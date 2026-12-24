@@ -2,6 +2,7 @@
 package demo_common
 
 import "core:math/rand"
+import "core:math"
 import pa ".."
 import kit "../../demo_kit"
 
@@ -16,9 +17,11 @@ demo_dust: kit.Demo = {
 }
 
 Particle :: pa.Particle
+SCALE :: 4
 
 tex_pos: []pa.vec2 = {{0, 0}, {2, 0}, {4, 0}, {6, 0}}
 particle_texture: kit.Texture
+is_rounded_position: bool = false
 
 DUST_COUNT :: 100
 dust_particles: [DUST_COUNT]Particle
@@ -48,13 +51,17 @@ update :: proc(ctx: ^kit.Context) {
             spawn_dust_particle(ctx, particle)
         }
     }
+
+    if kit.KeyPressed(&ctx.input, .ENTER) {
+        is_rounded_position = !is_rounded_position
+    }
 }
 
 draw :: proc(ctx: ^kit.Context) {
     for &particle in dust_particles {
         draw_particle(ctx, &particle)
     }
-    kit.DrawText(ctx, "dust: 100 particles with a frame animation over their lifetime, respawned when they end", {10, 10}, 18, kit.GRAY)
+    kit.DrawText(ctx, "dust: 100 particles with a frame animation over their lifetime, respawned when they end.\nPress ENTER to toggle rounded position.", {10, 10}, 18, kit.GRAY)
 }
 
 spawn_dust_particle :: proc(ctx: ^kit.Context, particle: ^Particle) {
@@ -62,7 +69,7 @@ spawn_dust_particle :: proc(ctx: ^kit.Context, particle: ^Particle) {
     particle.tex_pos = tex_pos[:]
     particle.size = {2, 2}
     particle.origin = {0, 0}
-    particle.scale = {4, 4}
+    particle.scale = {SCALE, SCALE}
     particle.position = {
         50.0 + rand.float32() * (ctx.screen.x - 100.0),
         50.0 + rand.float32() * (ctx.screen.y - 100.0),
@@ -100,6 +107,10 @@ draw_particle :: proc(ctx: ^kit.Context, particle: ^Particle) {
         source.w *= -1
     }
     target.zw *= particle.scale
+    if is_rounded_position {
+        // Retro-ish position rounding
+        target.xy = {math.round(target.x / particle.scale.x), math.round(target.y / particle.scale.y)} * {math.round(particle.scale.x), math.round(particle.scale.y)}
+    }
     kit.DrawTextureRect(ctx, particle_texture, source, target, origin, particle.rotation, tint)
 }
 
