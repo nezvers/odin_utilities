@@ -138,7 +138,9 @@ void main() {
         int px = int(gl_FragCoord.x);
         int py = int(lens.w) - 1 - int(gl_FragCoord.y);
         ivec2 at = ivec2(min(px * size.x / int(lens.z), size.x - 1), min(py * size.y / int(lens.w), size.y - 1));
-        float fade = clamp((texelFetch(sceneDepth, at, 0).r - (depthZ - depthExtent)) / (sceneInfo.x + 2.0 * depthExtent), 0.0, 1.0);
+        // the chord of the ellipsoid along this pixel's ray: its half length falls to 0 at the quad's edge
+        float reach = depthExtent * sqrt(1.0 - r2);
+        float fade = clamp((texelFetch(sceneDepth, at, 0).r - (depthZ - reach)) / (sceneInfo.x + 2.0 * reach), 0.0, 1.0);
         alpha *= fade * fade * (3.0 - 2.0 * fade);
     }
     if (alpha < 1.0 / 255.0) discard;

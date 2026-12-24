@@ -115,7 +115,9 @@ float4 ps_main(SPLAT_OUT i) : SV_Target {
 		int px = int(i.clip.x);
 		int py = int(i.clip.y);
 		int2 at = int2(min(px * int(size_x) / width, int(size_x) - 1), min(py * int(size_y) / height, int(size_y) - 1));
-		float fade = clamp((emissive_tex.Load(int3(at, 0)).r - (i.depth - i.extent)) / (emissive_params.x + 2.0 * i.extent), 0.0, 1.0);
+		// the chord of the ellipsoid along this pixel's ray: its half length falls to 0 at the quad's edge
+		float reach = i.extent * sqrt(1.0 - r2);
+		float fade = clamp((emissive_tex.Load(int3(at, 0)).r - (i.depth - reach)) / (emissive_params.x + 2.0 * reach), 0.0, 1.0);
 		alpha *= fade * fade * (3.0 - 2.0 * fade);
 	}
 	if (alpha < 1.0 / 255.0) discard;
