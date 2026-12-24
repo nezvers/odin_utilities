@@ -48,6 +48,7 @@ foreign kernel32 {
     SetConsoleActiveScreenBuffer :: proc(output: windows.HANDLE) -> windows.BOOL ---
     SetConsoleTitleW :: proc(title: [^]u16) -> windows.BOOL ---
     GetConsoleTitleW :: proc(title: [^]u16, size: windows.DWORD) -> windows.DWORD ---
+    GetCurrentConsoleFontEx :: proc(output: windows.HANDLE, maximum_window: windows.BOOL, font: ^CONSOLE_FONT_INFOEX) -> windows.BOOL ---
 }
 
 // The window is closed, the user logs off: the console keeps the modes a program left in it, so they are given back first.
@@ -76,8 +77,8 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
         size = WindowsSize,
         read = WindowsRead,
         write = WindowsWrite,
-        basic_glyphs = proc(state: rawptr) -> bool {
-            return WindowsBasicGlyphs()
+        glyphs = proc(state: rawptr) -> GlyphSupport {
+            return WindowsGlyphs()
         },
         legacy = proc(state: rawptr) -> bool {
             return (cast(^NativeBackend)state).legacy
@@ -92,32 +93,64 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
 }
 
 // The window of the classic console (cmd.exe or PowerShell started on their own) is of the class "ConsoleWindowClass" and draws with one
-// font. Windows Terminal, VS Code and other hosts give a program a "PseudoConsoleWindow" and have fallback fonts. The variable TUI_GLYPHS
-// ("full" or "basic") overrides.
+// font: Consolas has the box lines and arrows (BASIC), Lucida Console and the raster fonts little more than code page 437 (NARROW). Windows
+// Terminal, VS Code and other hosts give a program a "PseudoConsoleWindow" and have fallback fonts. The variable TUI_GLYPHS ("full", "basic"
+// or "narrow") overrides.
 @(private = "file")
-WindowsBasicGlyphs :: proc() -> bool {
+WindowsGlyphs :: proc() -> GlyphSupport {
     switch os.get_env("TUI_GLYPHS", context.temp_allocator) {
     case "full":
-        return false
+        return .FULL
     case "basic":
-        return true
+        return .BASIC
+    case "narrow":
+        return .NARROW
     }
     name: [64]u16
     window: windows.HWND = windows.GetConsoleWindow()
     if window == nil {
-        return false
+        return .FULL
     }
     length: int = int(windows.GetClassNameW(window, raw_data(name[:]), len(name)))
-    class: string = "ConsoleWindowClass"
-    if length != len(class) {
+    if !WideIs(name[:length], "ConsoleWindowClass") {
+        return .FULL
+    }
+    font: CONSOLE_FONT_INFOEX = {size = size_of(CONSOLE_FONT_INFOEX)}
+    if !GetCurrentConsoleFontEx(windows.GetStdHandle(windows.STD_OUTPUT_HANDLE), false, &font) {
+        return .BASIC
+    }
+    face: []u16 = font.face[:]
+    for c, index in face {
+        if c == 0 {
+            face = face[:index]
+            break
+        }
+    }
+    return .BASIC if WideIs(face, "Consolas") else .NARROW
+}
+
+@(private = "file")
+WideIs :: proc(wide: []u16, text: string) -> bool {
+    if len(wide) != len(text) {
         return false
     }
-    for c, index in class {
-        if name[index] != u16(c) {
+    for c, index in transmute([]u8)text {
+        if wide[index] != u16(c) {
             return false
         }
     }
     return true
+}
+
+// Not in core:sys/windows.
+@(private = "file")
+CONSOLE_FONT_INFOEX :: struct {
+    size: windows.ULONG,
+    font: windows.DWORD,
+    font_size: windows.COORD,
+    family: windows.UINT,
+    weight: windows.UINT,
+    face: [32]u16,
 }
 
 @(private = "file")

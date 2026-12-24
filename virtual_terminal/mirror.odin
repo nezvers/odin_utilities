@@ -84,9 +84,9 @@ VtMirrorBackend :: proc(mirror: ^VtMirror, inner: tui.Backend, cells: []tui.Cell
             m: ^VtMirror = cast(^VtMirror)state
             m.inner.mouse(m.inner.state, on)
         },
-        basic_glyphs = proc(state: rawptr) -> bool {
+        glyphs = proc(state: rawptr) -> tui.GlyphSupport {
             m: ^VtMirror = cast(^VtMirror)state
-            return m.inner.basic_glyphs(m.inner.state)
+            return m.inner.glyphs(m.inner.state)
         },
     }
 }
