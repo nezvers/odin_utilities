@@ -2,6 +2,7 @@ package mux
 
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -206,7 +207,15 @@ PipeTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, fmt.tprintf(`send-keys -X copy-pipe-no-clear '%s > "%s"'`, copier, copied)), c.message)
     testing.expect_value(t, c.copied, "alpha")
     testing.expect(t, strings.contains(Wait(&sv, copied, "alpha"), "alpha"))
-    // without a command of its own: `copy-command`
+    // without a command of its own: `copy-command`. The first program may still hold the file (Windows: then it cannot be removed and the next `>` fails)
+    began: time.Tick = time.tick_now()
+    for slice.any_of_proc(sv.jobs[:], proc(job: Job) -> bool { return job.active }) && time.tick_since(began) < 10 * time.Second {
+        for {
+            job, _, _ := ServerJobEnded(&sv) or_break
+            JobDestroy(&sv, &job)
+        }
+        time.sleep(5 * time.Millisecond)
+    }
     os.remove(copied)
     c.copied = ""
     testing.expect(t, CommandRunText(&c, fmt.tprintf(`set -s copy-command '%s > "%s"' ; send-keys -X next-word-end ; send-keys -X pipe-and-cancel`, copier, copied)), c.message)

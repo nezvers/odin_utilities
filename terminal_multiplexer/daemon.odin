@@ -1213,6 +1213,21 @@ DaemonTest :: proc(t: ^testing.T) {
     for line in 1 ..= 300 {
         vt_lib.VtWrite(&pane.vt, transmute([]byte)fmt.tprintf("history line %d\r\n", line))
     }
+    // and the screen under it holds what goes through the cluster and link tables: wide characters, a flag, an emoji with a skin tone, a combining mark, a link
+    vt_lib.VtWrite(&pane.vt, transmute([]byte)string("wide 漢字 flag 🇱🇻 tone 👍🏽 e\u0301\r\n\x1b]8;;https://example.com/mux\x1b\\link\x1b]8;;\x1b\\ \x1b[1;31mred\x1b[0m\r\n"))
+    // drawn at once, before copy mode (the wheel scrolls back at once) and before a pump (ConPTY may repaint the pane over what was written into its Vt):
+    // the client's frame has them, and the mirror compared it
+    if attached != nil {
+        before_lines: int = attached.mirror_frames
+        DaemonDraw(attached)
+        clustered, linked, wide: int
+        for cell in attached.screen.front[:attached.screen.columns * attached.screen.rows] {
+            clustered += 1 if cell.cluster != 0 else 0
+            linked += 1 if tui.TuiLinkOf(&attached.screen, cell) == "https://example.com/mux" else 0
+            wide += 1 if cell.part == .HEAD else 0
+        }
+        testing.expectf(t, attached.mirror_frames > before_lines && clustered >= 3 && linked == 4 && wide >= 4, "frame with clusters %d, link cells %d, wide %d", clustered, linked, wide)
+    }
     before_copy: int = attached.mirror_frames if attached != nil else 0
     EventSend(&client, tui.Mouse{kind = .WHEEL_UP, x = 3, y = 2})
     started = time.now()

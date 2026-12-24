@@ -19,6 +19,7 @@ Pane :: struct {
     history: []tui.Cell,
     replies: []byte,
     clusters: []tui.Cluster,
+    links: []tui.Link,
     allocator: mem.Allocator,
     history_lines: int,
     active: bool,                                        // the pty is open
@@ -44,6 +45,7 @@ Pane :: struct {
 PANE_REPLIES :: 256
 PANE_PASSTHROUGH :: 1 << 20                              // what a pane can pass on in one round: pictures are large
 PANE_CLUSTERS :: 512                                     // different characters of several code points a pane can show at once
+PANE_LINKS :: 64                                         // different OSC 8 links a pane can show at once (as tmux, which passes them on since 3.4)
 
 // Opens the pane: the program in a pseudo terminal of the size: the one `start` names, else `command`, else
 // the shell.
@@ -54,7 +56,8 @@ PaneOpen :: proc(p: ^Pane, id: int, command: []string, columns: int, rows: int, 
     p.history = make([]tui.Cell, history_lines * columns, allocator)
     p.replies = make([]byte, PANE_REPLIES, allocator)
     p.clusters = make([]tui.Cluster, PANE_CLUSTERS, allocator)
-    ok: bool = vt_lib.VtInit(&p.vt, {columns = columns, rows = rows, cells = p.cells, history = p.history, replies = p.replies, clusters = p.clusters})
+    p.links = make([]tui.Link, PANE_LINKS, allocator)
+    ok: bool = vt_lib.VtInit(&p.vt, {columns = columns, rows = rows, cells = p.cells, history = p.history, replies = p.replies, clusters = p.clusters, links = p.links})
     argv: []string = start.command if len(start.command) > 0 || start.line != "" else command
     ok = ok && pty_lib.PtyOpen(&p.pty, {command = argv, line = start.line, shell = start.shell, columns = columns, rows = rows, folder = start.folder, environment = start.environment})
     if !ok {
@@ -77,10 +80,11 @@ PaneFree :: proc(p: ^Pane) {
     delete(p.history, p.allocator)
     delete(p.replies, p.allocator)
     delete(p.clusters, p.allocator)
+    delete(p.links, p.allocator)
     delete(p.folder, p.allocator)
     delete(p.name, p.allocator)
     p.folder, p.name = "", ""
-    p.cells, p.history, p.replies, p.clusters = nil, nil, nil, nil
+    p.cells, p.history, p.replies, p.clusters, p.links = nil, nil, nil, nil, nil
 }
 
 // The program of a line for the shell, as tmux's `parse_window_name` finds it: the first word, or what the first quotes hold.
