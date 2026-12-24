@@ -115,6 +115,7 @@ stream_read_bytes: int
 stream_resident: int
 stream_file_splats: int
 stream_scratch: []u8
+stream_whole: bool // every pick of this frame is resident in full (the planned number may be steered only then)
 stream_settled: bool // every pick of the frame is resident in full (the status of the first picture is for a page check)
 stream_view_ready: bool // the first view (the nearest chunks) is resident, or the wait ran out: drawing starts
 coverage_on: bool                            // ChunksSelect grows prefixes by the measured coverage (V switches to the area estimate)
@@ -588,6 +589,12 @@ draw :: proc(ctx: ^kit.Context) {
                     visible += splats.StreamProject(stream, int(pick.chunk), have_of[i], view, projected[visible:], pick.grow if have_of[i] == int(pick.count) else splats.ChunkGrow(chunks[pick.chunk], have_of[i]), splats.ThinOf(thinning, pick))
                 }
             }
+            // the planned number is steered by what is drawn: a view whose chunks are still arriving draws less than planned and must not push `fill` up (it asked
+            // for 8 times the budget, i.e. the whole Lego file, before the first part was there)
+            stream_whole = true
+            for pick, i in chosen[:chunks_drawn] {
+                if have_of[i] < int(pick.count) { stream_whole = false; break }
+            }
             // what is left of the byte budget reads ahead beside the view (a turn of the camera finds its chunks resident)
             if stream_view_ready && !stream_settled {
                 complete: bool = true
@@ -599,7 +606,9 @@ draw :: proc(ctx: ^kit.Context) {
                     streamSettled()
                 }
             }
-            if stream_view_ready {
+            // only once the view is complete: on a slow link a prefetch asked at once for every chunk beside the view (a read that is not there yet costs no budget),
+            // so the whole 31 MB Lego file was on the wire before the view was whole
+            if stream_settled {
                 splats.StreamPrefetch(&stream, view, 1.4, candidates[:], stream_frame, streamRead, stream_file, &left)
             }
             stream_read_bytes = STREAM_BYTES - left
@@ -620,7 +629,7 @@ draw :: proc(ctx: ^kit.Context) {
         visible = splats.SplatsProject(scene[:budget], view, projected[:])
     }
     // the thinning plans with the chunks' spheres: when the budget is what limits the picture, steer the planned number so that the drawn one comes to `budget`
-    if chunk_mode && visible > 0 && (!streaming || stream_view_ready) && f32(chosen_total) >= 0.9 * f32(min(int(f32(budget) * fill), SPLATS_MAX)) {
+    if chunk_mode && visible > 0 && (!streaming || stream_whole) && f32(chosen_total) >= 0.9 * f32(min(int(f32(budget) * fill), SPLATS_MAX)) {
         fill = math.clamp(fill * math.pow(f32(budget) / f32(visible), 0.3), 0.3, 8)
     }
     // the planned number is only about the budget (see `fill`): the budget stays a cap, and what is cut is the end of the list, the farthest chunk

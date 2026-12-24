@@ -202,9 +202,15 @@ main :: proc() {
         }
         bytes_text, _ := browser_drive.DriverEvaluate(driver, "String(performance.getEntriesByType('resource').filter((e) => e.name.includes('splatc')).reduce((n, e) => n + e.encodedBodySize, 0))")
         bytes, _ := strconv.parse_int(bytes_text)
-        settled_text, _ := browser_drive.DriverEvaluate(driver, "String(window.splatStreamSettledMs)")
-        settled_ms, _ := strconv.parse_f64(settled_text)
-        fmt.printfln("view complete %.1f s after the file was asked for (0 = not within the run)", settled_ms / 1000)
+        settled_text, _ := browser_drive.DriverEvaluate(driver, "String(window.splatStreamSettledMs) + ' ' + String(window.splatStreamSettledBytes)")
+        settled_parts: []string = strings.split(settled_text, " ", context.temp_allocator)
+        settled_ms: f64
+        settled_bytes: int
+        if len(settled_parts) == 2 {
+            settled_ms, _ = strconv.parse_f64(settled_parts[0])
+            settled_bytes, _ = strconv.parse_int(settled_parts[1])
+        }
+        fmt.printfln("view complete %.1f s after the file was asked for, %.1f MB had arrived (0 = not within the run)", settled_ms / 1000, f64(settled_bytes) / 1e6)
         fmt.printfln("first picture %.1f s after the file was asked for (%d pages, %.1f MB had arrived)", first_ms / 1000, first_pages, f64(first_bytes) / 1e6)
         fmt.printfln("delay %d ms, %s, %d pages ahead: %d pages of %d KiB (%.1f MB on the wire), the last arrived %.1f s after the key", delay_ms, fmt.tprintf("%d KB/s", throttle) if throttle > 0 else "no limit", ahead, last_count, page_kb, f64(bytes) / 1e6, last_change)
         return
