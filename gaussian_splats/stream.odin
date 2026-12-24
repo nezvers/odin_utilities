@@ -275,13 +275,16 @@ StreamGrow :: proc(c: Chunk, count: int) -> f32 {
 
 // Projects the first `count` resident splats of a chunk into `out` (`source` is an index into `s.pool`, which is what the draw takes as `all`)
 // and returns how many are in view.
-StreamProject :: proc(s: Stream, chunk: int, count: int, view: View, out: []Projected, grow: f32) -> int {
+StreamProject :: proc(s: Stream, chunk: int, count: int, view: View, out: []Projected, grow: f32, thin: Thin = {}) -> int {
     visible: int = 0
     remaining: int = min(count, int(s.loaded[chunk]))
+    count_total: int = remaining
     b: i32 = s.first[chunk]
     for remaining > 0 && b >= 0 {
         n: int = min(STREAM_BLOCK, remaining)
-        visible += SplatsProject(s.pool[int(b) * STREAM_BLOCK:][:n], view, out[visible:], int(b) * STREAM_BLOCK, grow)
+        block: Thin = thin
+        block.first = thin.first + (count_total - remaining)
+        visible += SplatsProject(s.pool[int(b) * STREAM_BLOCK:][:n], view, out[visible:], int(b) * STREAM_BLOCK, grow, block)
         remaining -= n
         b = s.next[b]
     }
