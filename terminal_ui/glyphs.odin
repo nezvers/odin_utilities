@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "core:unicode"
 import "core:unicode/utf8"
 
 // The classic Windows console draws with one font and has no fallback: a symbol its font lacks shows as a rectangle. Consolas and Lucida
@@ -45,6 +46,8 @@ ConsolasGlyph :: proc(character: rune) -> rune {
         return '█'
     case '▋', '▍', '▎', '▏':
         return '▌'
+    case '▕':
+        return '▐'
     case '⎿':
         return '└'
     case '∴':
@@ -66,7 +69,7 @@ ConsolasGlyph :: proc(character: rune) -> rune {
 @(private = "file")
 NarrowGlyph :: proc(character: rune) -> rune {
     switch character {
-    case '━':
+    case '━', '╍':
         return '─'
     case '┃':
         return '│'
@@ -94,6 +97,10 @@ NarrowGlyph :: proc(character: rune) -> rune {
         return '►'
     case '●':
         return '•'
+    case '▪':
+        return '■'
+    case '◦':
+        return '○'
     }
     return character
 }
@@ -179,13 +186,13 @@ BasicGlyphTest :: proc(t: ^testing.T) {
     testing.expect_value(t, TuiRowText(&screen, 0, buffer[:]), "[√┌ ")
 }
 
-// Every symbol this package and its widgets write as a character literal, after `BasicGlyph`, is in Consolas, and with `narrow` in Lucida Console:
+// Every symbol this package, its widgets and its programs (demo, showcase) write in a character or string literal, after `BasicGlyph`, is in Consolas, and with `narrow` in Lucida Console:
 // read from the fonts' character maps (Windows; the fonts are part of it).
 @(test)
 ConsoleFontsTest :: proc(t: ^testing.T) {
     // the symbols: literals of the code (tests left out), the braille cells and spinner frames BasicGlyph handles by range
     symbols: [dynamic]rune = make([dynamic]rune, context.temp_allocator)
-    for folder in ([]string{#directory, #directory + "/widgets"}) {
+    for folder in ([]string{#directory, #directory + "/widgets", #directory + "/tool/demo", #directory + "/tool/showcase"}) {
         infos, error := os.read_all_directory_by_path(folder, context.temp_allocator)
         testing.expect(t, error == nil, folder)
         for info in infos {
@@ -222,30 +229,44 @@ ConsoleFontsTest :: proc(t: ^testing.T) {
     }
 }
 
-// The non ASCII character literals ('x') of Odin source, comments and tests left out.
+// The non ASCII characters of the character and string literals ('x', "text", `raw`) of Odin source, comments and tests left out: what a widget can
+// draw. Left out, as the program's choice and not BasicGlyph's to replace: letters of any script (the demo shows Japanese on purpose), and what is
+// past the first plane (emoji, flags), which no classic console font can show.
 @(private = "file")
 SourceSymbols :: proc(text: string, symbols: ^[dynamic]rune) {
-    rest: string = text
-    for line in strings.split_lines_iterator(&rest) {
-        if len(line) >= 7 && line[:7] == "@(test)" {
-            return                                       // tests are at the bottom of a file
-        }
-        code: string = line
-        for index in 0 ..< len(code) - 1 {
-            if code[index] == '/' && code[index + 1] == '/' {
-                code = code[:index]
-                break
+    code: string = text
+    if end: int = strings.index(code, "\n@(test)"); end >= 0 {
+        code = code[:end]                                // tests are at the bottom of a file
+    }
+    index: int = 0
+    for index < len(code) {
+        switch {
+        case strings.has_prefix(code[index:], "//"):
+            next: int = strings.index_byte(code[index:], '\n')
+            index = len(code) if next < 0 else index + next
+        case strings.has_prefix(code[index:], "/*"):
+            next: int = strings.index(code[index + 2:], "*/")
+            index = len(code) if next < 0 else index + 2 + next + 2
+        case code[index] == '"' || code[index] == '\'' || code[index] == '`':
+            quote: u8 = code[index]
+            index += 1
+            for index < len(code) && code[index] != quote {
+                if quote != '`' && code[index] == '\\' {
+                    index += 2                           // an escape: ASCII, or a number for a character (\u2500), not read
+                    continue
+                }
+                if quote != '`' && code[index] == '\n' {
+                    break                                // not a literal after all
+                }
+                r, size := utf8.decode_rune_in_string(code[index:])
+                if r >= 128 && r <= 0xFFFF && !unicode.is_letter(r) {
+                    append(symbols, r)
+                }
+                index += size
             }
-        }
-        for index := 0; index < len(code); index += 1 {
-            if code[index] != '\'' {
-                continue
-            }
-            r, size := utf8.decode_rune_in_string(code[index + 1:])
-            if r >= 128 && index + 1 + size < len(code) && code[index + 1 + size] == '\'' {
-                append(symbols, r)
-                index += size + 1
-            }
+            index += 1
+        case:
+            index += 1
         }
     }
 }
