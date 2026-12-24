@@ -45,9 +45,11 @@ Demo :: struct {
     color: widgets.SelectState,
     about: bool,                                         // the About dialog is open
     about_ok: widgets.ButtonState,
+    planet: widgets.ListState,
 }
 
 COLORS := []string{"Red", "Green", "Blue", "Yellow"}
+PLANETS := []string{"Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"}
 
 main :: proc() {
     os.exit(Run())
@@ -195,7 +197,7 @@ DemoRun :: proc(demo: ^Demo, action: Action) {
 
 // What the script does, by what the screen says and not by where it is: the tour, then the popups (select, menu, modal).
 DemoScript :: proc() -> []widgets.Step {
-    @(static) script: [22 + 35]widgets.Step
+    @(static) script: [22 + 41]widgets.Step
     tour := [22]widgets.Step{
         widgets.Wait(2),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .BUTTON, "Click me") }, "the button lists itself"),
@@ -220,7 +222,7 @@ DemoScript :: proc() -> []widgets.Step {
         widgets.Wait(1),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return !widgets.ThingShown(c, .MENU_ITEM, "New") && !(cast(^Demo)c.data).quit }, "Esc closes the menu and the demo goes on"),
     }
-    popups := [35]widgets.Step{
+    popups := [41]widgets.Step{
         // the select: a click opens its options over the rest, a click on one chooses it
         widgets.ClickOn(.COMBO_BOX, "Color"),
         widgets.Wait(1),
@@ -261,6 +263,13 @@ DemoScript :: proc() -> []widgets.Step {
         widgets.ClickOn(.BUTTON, "OK"),
         widgets.Wait(2),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return !widgets.ThingShown(c, .DIALOG, "About") && !(cast(^Demo)c.data).quit }, "OK closes the dialog"),
+        // drag selection: down past the bottom of the planets scrolls them, up past the top back to the first
+        widgets.DragOn(.LIST, "Planets", 0, 6, 6),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; return demo.planet.offset > 0 && demo.planet.selected > 1 && widgets.TextShown(c, 0, fmt.tprintf("on %s", PLANETS[demo.planet.selected])) && c.ui.active == nil }, "a drag below the list scrolls it and the release ends the drag"),
+        widgets.DragOn(.LIST, "Planets", 0, -6, 6),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; return demo.planet.offset == 0 && demo.planet.selected == 0 && widgets.TextShown(c, 0, "on Mercury") }, "a drag above the list scrolls it back to the first"),
     }
     copy(script[:], tour[:])
     copy(script[len(tour):], popups[:])
@@ -358,10 +367,15 @@ Draw :: proc(ui: ^widgets.Ui, demo: ^Demo) {
     if demo.chosen != "" {
         tui.TuiText(screen, left.x + 2, left.y + 13, fmt.tprintf("menu: %s", demo.chosen), {})
     }
-    tui.TuiText(screen, left.x + 2, left.y + 15, "color:", dim)
-    widgets.Select(ui, tui.TuiRect(left.x + 9, left.y + 15, 12, 1), COLORS, &demo.color, {name = "Color"})
-    tui.TuiText(screen, left.x + 23, left.y + 15, fmt.tprintf("picked %s", COLORS[demo.color.selected]), dim)
+    tui.TuiText(screen, left.x + 2, left.y + 14, "color:", dim)
+    widgets.Select(ui, tui.TuiRect(left.x + 9, left.y + 14, 12, 1), COLORS, &demo.color, {name = "Color"})
+    tui.TuiText(screen, left.x + 23, left.y + 14, fmt.tprintf("picked %s", COLORS[demo.color.selected]), dim)
     prompt_y: int = left.y + left.height - 3
+    // a short list to drag through: past its bottom or top edge it scrolls
+    planet_height: int = clamp(prompt_y - 1 - (left.y + 16), 1, 4)
+    tui.TuiText(screen, left.x + 2, left.y + 16, "planet:", dim)
+    widgets.List(ui, tui.TuiRect(left.x + 10, left.y + 16, 12, planet_height), PLANETS, &demo.planet, {name = "Planets"})
+    tui.TuiText(screen, left.x + 23, left.y + 16, fmt.tprintf("on %s", PLANETS[demo.planet.selected]), dim)
     tui.TuiText(screen, left.x + 2, prompt_y, "type here:", dim)
     widgets.TextInput(ui, tui.TuiRect(left.x + 13, prompt_y, max(left.width - 15, 1), 1), &demo.input, {placeholder = "..."})
     if demo.mouse_x > 0 || demo.mouse_y > 0 {
