@@ -61,7 +61,10 @@ projected: [SPLATS_MAX]splats.Projected
 order: [SPLATS_MAX]u32
 keys: [SPLATS_MAX]u16
 counts: [splats.SORT_BUCKETS]u32
-pixels: [VIEW_W * VIEW_H * 4]u8
+pixels: []u8           // the picture (heap, MAX_W x MAX_H at most): the graphics card draw fills the place the layout gives, the CPU reference VIEW_W x VIEW_H
+picture_w, picture_h: int = VIEW_W, VIEW_H // the size of this frame's picture
+MAX_W :: 2560
+MAX_H :: 1440
 view_texture: kit.Texture
 distance: f32
 // The camera turns by dragging with the left button: the angles are state, so a mouse that only moves does not throw the view around.
@@ -79,7 +82,6 @@ gpu_ready: bool
 compare_pending: bool
 difference: f32 = -1      // mean absolute colour difference between the GPU picture and the CPU reference (0 .. 255), -1 before the first comparison
 gpu_us: f32
-cpu_pixels: [VIEW_W * VIEW_H * 4]u8
 // the chunk path: the whole cloud on the heap (a capture is millions of splats), its chunks, and what the last frame chose
 chunk_mode: bool
 cloud: []splats.Splat
@@ -133,6 +135,7 @@ init :: proc(ctx: ^kit.Context) {
     ctx.background = {20, 22, 28, 255}
     free(gui)
     gui = new(Gui)
+    if pixels == nil { pixels = make([]u8, MAX_W * MAX_H * 4) }
     ui_kit.PainterInit(&gui.painter)
     gui.style = ui_default.StyleMake()
     ui.UiInit(&gui.ctx, &gui.storage, ui_default.Measure, &gui.painter)
@@ -164,6 +167,8 @@ selectScene :: proc(index: int) {
 }
 
 finit :: proc(ctx: ^kit.Context) {
+    delete(pixels)
+    pixels = nil
     free(gui)
     gui = nil
     streamClose()
@@ -521,9 +526,10 @@ chunkText :: proc() -> string {
 draw :: proc(ctx: ^kit.Context) {
     target: [3]f32 = {0, 1.3, 0}
     eye: [3]f32 = target + {math.cos(elevation) * math.cos(azimuth), math.sin(elevation), math.cos(elevation) * math.sin(azimuth)} * distance
-    view: splats.View = splats.ViewMake(eye, target, {0, 1, 0}, VIEW_W, VIEW_H, 47)
+    picture_w, picture_h = renderSize()
+    view: splats.View = splats.ViewMake(eye, target, {0, 1, 0}, picture_w, picture_h, 47)
 
-    for i in 0 ..< VIEW_W * VIEW_H {
+    for i in 0 ..< picture_w * picture_h {
         pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255
     }
     started: time.Tick = time.tick_now()
@@ -589,30 +595,31 @@ draw :: proc(ctx: ^kit.Context) {
     splats.SplatsSort(projected[:visible], order[:], keys[:], &counts)
     sort_done: time.Tick = time.tick_now()
     if gpu_mode && gpu_ready {
-        splats_drawer.pixels(all, projected[:visible], order[:visible], view, VIEW_W, VIEW_H, BACKGROUND, pixels[:], &sh_view if chunk_mode && sh_on && gpu_shades else nil)
+        splats_drawer.pixels(all, projected[:visible], order[:visible], view, picture_w, picture_h, BACKGROUND, pixels[:picture_w * picture_h * 4], &sh_view if chunk_mode && sh_on && gpu_shades else nil)
         blended = 0
     } else {
-        blended = splats.SplatsDraw(projected[:visible], order[:visible], pixels[:], VIEW_W, VIEW_H)
+        blended = splats.SplatsDraw(projected[:visible], order[:visible], pixels[:picture_w * picture_h * 4], picture_w, picture_h)
     }
     project_us = f32(time.duration_microseconds(time.tick_diff(started, project_done)))
     sort_us = f32(time.duration_microseconds(time.tick_diff(project_done, sort_done)))
     draw_us = f32(time.duration_microseconds(time.tick_since(sort_done)))
     // C: the CPU reference of this very frame against the GPU picture
     if compare_pending && gpu_mode && gpu_ready {
-        for i in 0 ..< VIEW_W * VIEW_H {
+        cpu_pixels: []u8 = make([]u8, picture_w * picture_h * 4, context.temp_allocator)
+        for i in 0 ..< picture_w * picture_h {
             cpu_pixels[i * 4], cpu_pixels[i * 4 + 1], cpu_pixels[i * 4 + 2], cpu_pixels[i * 4 + 3] = BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255
         }
         if chunk_mode && sh_on && gpu_shades {
             splats.ShShade(projected[:visible], all, coefficients, sh_degree, sh_frame, eye, streaming)
         }
-        splats.SplatsDraw(projected[:visible], order[:visible], cpu_pixels[:], VIEW_W, VIEW_H)
+        splats.SplatsDraw(projected[:visible], order[:visible], cpu_pixels, picture_w, picture_h)
         total: int = 0
-        for i in 0 ..< VIEW_W * VIEW_H {
+        for i in 0 ..< picture_w * picture_h {
             for k in 0 ..< 3 {
                 total += abs(int(pixels[i * 4 + k]) - int(cpu_pixels[i * 4 + k]))
             }
         }
-        difference = f32(total) / f32(VIEW_W * VIEW_H * 3)
+        difference = f32(total) / f32(picture_w * picture_h * 3)
     }
     if gpu_mode { compare_pending = false }
 
@@ -621,16 +628,27 @@ draw :: proc(ctx: ^kit.Context) {
         budget = splats.BudgetUpdate(&governor, (project_us + sort_us + draw_us) / 1000)
     }
     kit.TextureUnload(ctx, view_texture)
-    view_texture = kit.TextureFromPixels(ctx, VIEW_W, VIEW_H, pixels[:])
+    view_texture = kit.TextureFromPixels(ctx, picture_w, picture_h, pixels[:picture_w * picture_h * 4])
     guiFrame(ctx)
+}
+
+// The size of this frame's picture: the graphics card draws as many pixels as the place of the picture has (what the layout gave it in the last frame, as
+// far as MAX_W x MAX_H), the CPU reference stays small, it takes about a second a million pixels.
+renderSize :: proc() -> (width, height: int) {
+    if !(gpu_mode && gpu_ready) { return VIEW_W, VIEW_H }
+    rect, found := ui.UiElementRect(&gui.ctx, ui.UiIdPath("view"))
+    if !found || rect.z < 16 || rect.w < 16 { return VIEW_W, VIEW_H }
+    scale: f32 = ui_default.PainterScale(&gui.painter)
+    shrink: f32 = min(1, f32(MAX_W) / (rect.z * scale), f32(MAX_H) / (rect.w * scale))
+    return max(int(rect.z * scale * shrink), 16), max(int(rect.w * scale * shrink), 16)
 }
 
 // The picture of the splats inside its place in the layout
 viewDraw :: proc(c: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^ui_default.Painter = ui_default.PainterOf(c)
     // the picture keeps its shape and takes the biggest size that fits the place the layout leaves (the window can be resized), at the top and in the middle
-    scale: f32 = min(info.rect.z / VIEW_W, info.rect.w / VIEW_H)
-    fitted: ui.Rect = {info.rect.x + (info.rect.z - VIEW_W * scale) / 2, info.rect.y, VIEW_W * scale, VIEW_H * scale}
+    scale: f32 = min(info.rect.z / f32(picture_w), info.rect.w / f32(picture_h))
+    fitted: ui.Rect = {info.rect.x + (info.rect.z - f32(picture_w) * scale) / 2, info.rect.y, f32(picture_w) * scale, f32(picture_h) * scale}
     if painter.draw_texture != nil { painter.draw_texture(painter, u32(view_texture), {}, fitted, {255, 255, 255, 255}) }
 }
 
