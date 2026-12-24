@@ -1,9 +1,9 @@
 #+build !js
 package widgets
 
+import "core:fmt"
 import "core:mem"
 import "core:os"
-import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
@@ -13,7 +13,10 @@ import "core:unicode/utf8"
 import tui ".."
 
 // A directory browser built on `List`: the path on the top row, then "../", the directories (with a trailing "/") and the files. The one widget
-// that reads the file system, so it is left out of the web build. Memory is yours and fixed: a listing that does not fit is cut (`truncated`).
+// that reads the file system, so it is left out of the web build. Memory is yours and fixed: a directory with more entries than the buffers
+// hold is shown a page at a time, in the same order, with a "↑ N more" and a "↓ N more" row that load the page before and after when the
+// selection reaches them. A page is read by one pass over the directory that keeps the entries of the page sorted in the buffers, so any size
+// works in fixed memory; the filter and the extensions narrow the page shown.
 
 FILE_PATH_MAX :: 1024                                    // bytes of the path of the directory shown (a longer one is refused)
 FILE_NAME_ERROR_MAX :: 64
@@ -44,11 +47,11 @@ FilePickerOptions :: struct {
 FilePickerBuffers :: struct {
     entries: []FileEntry,                                // the most files and directories of a listing
     names: []u8,                                         // their names (about 24 bytes an entry)
-    scratch: []u8,                                       // for the calls to the system, reset by every listing (about 256 bytes an entry)
-    rows: []int,                                         // one more than entries: what each row shows (-1 is the "../" row)
-    matches: []int,                                      // one more than entries: the rows the filter keeps
-    items: []string,                                     // one more than entries: the text of each row
-    hints: []string,                                     // one more than entries: the size and time of each row
+    scratch: []u8,                                       // for the calls to the system, reset by every listing (the path, links: 4 KiB is plenty)
+    rows: []int,                                         // three more than entries: what each row shows (FILE_ROW_UP, FILE_ROW_BEFORE, FILE_ROW_AFTER, or an entry)
+    matches: []int,                                      // three more than entries: the rows the filter keeps
+    items: []string,                                     // three more than entries: the text of each row
+    hints: []string,                                     // three more than entries: the size and time of each row
 }
 
 // All the buffers in one struct of fixed capacities:
@@ -60,10 +63,10 @@ FilePickerStorage :: struct($Entries: int, $Names: int, $Scratch: int) {
     entries: [Entries]FileEntry,
     names: [Names]u8,
     scratch: [Scratch]u8,
-    rows: [Entries + 1]int,
-    matches: [Entries + 1]int,
-    items: [Entries + 1]string,
-    hints: [Entries + 1]string,
+    rows: [Entries + 3]int,
+    matches: [Entries + 3]int,
+    items: [Entries + 3]string,
+    hints: [Entries + 3]string,
 }
 
 FilePickerBuffersOf :: proc(storage: ^FilePickerStorage($Entries, $Names, $Scratch)) -> FilePickerBuffers {
@@ -75,7 +78,11 @@ FilePickerState :: struct {
     dir: [FILE_PATH_MAX]u8,
     dir_length: int,
     show_hidden: bool,                                   // list the dotfiles too; Alt+H toggles it
-    truncated: bool,                                     // the directory has more entries than the buffers took
+    truncated: bool,                                     // the directory has more entries than the buffers hold: it is shown a page at a time
+    before: int,                                         // entries of the directory that sort before the page shown
+    after: int,                                          //   and after it (hidden files not counted unless shown)
+    more_text: [2][32]u8,                                // the texts of the "↑ N more" and "↓ N more" rows
+    more_length: [2]int,
     err: os.Error,                                       // why the last move failed (shown in place of the path until the next one)
     err_name: [FILE_NAME_ERROR_MAX]u8,
     err_name_length: int,
@@ -94,8 +101,9 @@ FilePickerState :: struct {
 
 // Takes the memory. The first `FilePicker` call lists the working directory unless `FilePickerOpen` picked another one.
 FilePickerInit :: proc(state: ^FilePickerState, buffers: FilePickerBuffers) {
-    assert(len(buffers.rows) > len(buffers.entries) && len(buffers.matches) > len(buffers.entries))
-    assert(len(buffers.items) > len(buffers.entries) && len(buffers.hints) > len(buffers.entries))
+    assert(len(buffers.entries) > 0)
+    assert(len(buffers.rows) >= len(buffers.entries) + 3 && len(buffers.matches) >= len(buffers.entries) + 3)
+    assert(len(buffers.items) >= len(buffers.entries) + 3 && len(buffers.hints) >= len(buffers.entries) + 3)
     state^ = {buffers = buffers}
     state.shown = buffers.matches
 }
@@ -144,12 +152,24 @@ FilePicker :: proc(ui: ^Ui, area: tui.Rect, state: ^FilePickerState, options: Fi
     }
 
     moved: bool
-    if state.activated && state.selected < count {
+    // the selection reached the edge of the page: the next page comes, with the entry beside the edge selected
+    if state.selected >= 0 && state.selected < count {
+        switch state.buffers.rows[state.selected] {
+        case FILE_ROW_BEFORE:
+            FilePickerTurn(state, .BEFORE)
+            moved = true
+        case FILE_ROW_AFTER:
+            FilePickerTurn(state, .AFTER)
+            moved = true
+        }
+    }
+    if !moved && state.activated && state.selected < count {
         index: int = state.buffers.rows[state.selected]
         switch {
-        case index < 0:
+        case index == FILE_ROW_UP:
             FilePickerUp(state)
             moved = true
+        case index < 0:
         case state.buffers.entries[index].is_dir:
             FilePickerEnter(state, state.buffers.entries[index].name)
             moved = true
@@ -173,8 +193,13 @@ FilePicker :: proc(ui: ^Ui, area: tui.Rect, state: ^FilePickerState, options: Fi
             case key.code == .BACKSPACE && key.modifiers == {}:
                 FilePickerUp(state)
             case key.code == .CHARACTER && key.modifiers == {.ALT} && (key.character == 'h' || key.character == 'H'):
+                // hidden files are left out while reading, so the pages fill with what is shown: read again from the top
                 state.show_hidden = !state.show_hidden
-                state.selected, state.offset = 0, 0
+                if FilePickerLoad(state, FilePickerDir(state), .START, {}) == nil {
+                    state.selected, state.offset = 0, 0
+                } else {
+                    state.show_hidden = !state.show_hidden
+                }
             case:
                 continue
             }
@@ -189,9 +214,9 @@ FilePicker :: proc(ui: ^Ui, area: tui.Rect, state: ^FilePickerState, options: Fi
 }
 
 // Shows `dir` (relative to the working directory, or absolute) from its top, with an empty filter. When it cannot be read the picker stays
-// where it was and the error is returned (and shown). A listing that does not fit the buffers is cut, `state.truncated` says so.
+// where it was and the error is returned (and shown). A directory that does not fit the buffers is shown a page at a time (`state.truncated`).
 FilePickerOpen :: proc(state: ^FilePickerState, dir: string) -> os.Error {
-    if err := FilePickerLoad(state, dir); err != nil {
+    if err := FilePickerLoad(state, dir, .START, {}); err != nil {
         state.err = err
         base: string = FilePickerBase(dir)
         state.err_name_length = min(len(base), FILE_NAME_ERROR_MAX)
@@ -199,6 +224,7 @@ FilePickerOpen :: proc(state: ^FilePickerState, dir: string) -> os.Error {
         return err
     }
     state.selected, state.offset = 0, 0
+    state.want_length = 0                                // a name a page turn wanted is not in this listing
     ListSetQuery(&state.list, "")
     return nil
 }
@@ -215,10 +241,15 @@ FilePickerReload :: proc(state: ^FilePickerState) -> os.Error {
         name_length = min(len(entry.name), len(name))
         copy(name[:], entry.name[:name_length])
     }
+    // the same page: from its first entry on (a new file before it moves it by one)
+    first: FileKey
+    if state.before > 0 && state.entry_count > 0 {
+        FileKeyCopy(&first, state.buffers.entries[0])
+    }
     dir: [FILE_PATH_MAX]u8
     dir_length: int = state.dir_length
     copy(dir[:], state.dir[:dir_length])
-    if err := FilePickerLoad(state, string(dir[:dir_length])); err != nil {
+    if err := FilePickerLoad(state, string(dir[:dir_length]), .FROM if first.length > 0 else .START, first); err != nil {
         state.err = err
         return err
     }
@@ -239,9 +270,53 @@ FilePickerSelected :: proc(state: ^FilePickerState) -> (entry: FileEntry, path: 
 
 // ---- listing --------------------------------------------------------------------------------------------------------------------------------------------------------
 
-// Replaces the entries with those of `dir`; on an error nothing changes.
+// What a row shows besides an entry.
+FILE_ROW_UP :: -1                                        // "../"
+FILE_ROW_BEFORE :: -2                                    // "↑ N more": the page before
+FILE_ROW_AFTER :: -3                                     // "↓ N more": the page after
+
+// Where a page starts, by the order of the listing.
 @(private)
-FilePickerLoad :: proc(state: ^FilePickerState, dir: string) -> os.Error {
+FileLoadMode :: enum u8 {
+    START,                                               // the first entries
+    FROM,                                                // from the key on
+    AFTER,                                               // after the key
+    BEFORE,                                              // the last entries before the key
+}
+
+// A name and its kind, copied out of the buffers that a listing rewrites.
+@(private)
+FileKey :: struct {
+    name: [256]u8,
+    length: int,
+    is_dir: bool,
+}
+
+@(private)
+FileKeyCopy :: proc(key: ^FileKey, entry: FileEntry) {
+    key.length = min(len(entry.name), len(key.name))
+    copy(key.name[:], entry.name[:key.length])
+    key.is_dir = entry.is_dir
+}
+
+// The order of the listing: directories first, then by name ignoring case, then by the bytes.
+@(private)
+FileOrder :: proc(a_dir: bool, a: string, b_dir: bool, b: string) -> int {
+    if a_dir != b_dir {
+        return -1 if a_dir else 1
+    }
+    if order: int = FileFoldCompare(a, b); order != 0 {
+        return order
+    }
+    return -1 if a < b else 1 if a > b else 0
+}
+
+// Replaces the entries with a page of `dir` chosen by `mode` and `key`; on an error nothing changes. One pass over the directory: every entry
+// is counted, the ones of the page are kept sorted in the buffers (the last one, or the first for BEFORE, is dropped when a better one comes
+// and the page is full), so memory stays what the buffers are whatever the size of the directory.
+@(private)
+FilePickerLoad :: proc(state: ^FilePickerState, dir: string, mode: FileLoadMode, key: FileKey) -> os.Error {
+    key: FileKey = key                                   // a copy: the caller's may point into what is rewritten
     arena: mem.Arena
     mem.arena_init(&arena, state.buffers.scratch)
     allocator: mem.Allocator = mem.arena_allocator(&arena)
@@ -249,15 +324,21 @@ FilePickerLoad :: proc(state: ^FilePickerState, dir: string) -> os.Error {
     if len(absolute) > FILE_PATH_MAX {
         return os.General_Error.Invalid_Path
     }
-    infos: []os.File_Info = os.read_all_directory_by_path(absolute, allocator) or_return
+    handle: ^os.File = os.open(absolute) or_return
+    defer os.close(handle)
+    iterator: os.Read_Directory_Iterator = os.read_directory_iterator_create(handle)
+    defer os.read_directory_iterator_destroy(&iterator)
+    if _, err := os.read_directory_iterator_error(&iterator); err != nil {
+        return err
+    }
 
-    state.entry_count, state.names_used, state.truncated = 0, 0, false
-    for info in infos {
-        entries: []FileEntry = state.buffers.entries
-        names: []u8 = state.buffers.names
-        if state.entry_count >= len(entries) || state.names_used + len(info.name) + 1 > len(names) {
-            state.truncated = true
-            break
+    bound: string = string(key.name[:key.length])
+    capacity: int = len(state.buffers.entries)
+    state.entry_count, state.names_used, state.before, state.after = 0, 0, 0, 0
+    kept: int = arena.offset
+    for info in os.read_directory_iterator(&iterator) {
+        if info.name == "" || info.name == "." || info.name == ".." || (!state.show_hidden && strings.has_prefix(info.name, ".")) {
+            continue
         }
         entry: FileEntry = {
             is_dir = info.type == .Directory,
@@ -269,32 +350,150 @@ FilePickerLoad :: proc(state: ^FilePickerState, dir: string) -> os.Error {
             if target, err := os.stat(info.fullpath, allocator); err == nil {
                 entry.is_dir, entry.size, entry.modified = target.type == .Directory, target.size, target.modification_time
             }
+            arena.offset = kept                          // what stat took is not needed after this entry
         }
-        start: int = state.names_used
-        copy(names[start:], info.name)
-        length: int = len(info.name)
-        if entry.is_dir {
-            names[start + length] = '/'
+        // outside the page: counted on its side
+        switch mode {
+        case .START:
+        case .FROM:
+            if FileOrder(entry.is_dir, info.name, key.is_dir, bound) < 0 {
+                state.before += 1
+                continue
+            }
+        case .AFTER:
+            if FileOrder(entry.is_dir, info.name, key.is_dir, bound) <= 0 {
+                state.before += 1
+                continue
+            }
+        case .BEFORE:
+            if FileOrder(entry.is_dir, info.name, key.is_dir, bound) >= 0 {
+                state.after += 1
+                continue
+            }
         }
-        entry.name = string(names[start:start + length])
-        entry.display = string(names[start:start + length + (1 if entry.is_dir else 0)])
-        state.names_used += length + 1
-        entries[state.entry_count] = entry
-        state.entry_count += 1
+        FilePickerKeep(state, entry, info.name, mode == .BEFORE, capacity)
     }
-    slice.sort_by(state.buffers.entries[:state.entry_count], proc(a: FileEntry, b: FileEntry) -> bool {
-        if a.is_dir != b.is_dir {
-            return a.is_dir
-        }
-        if order: int = FileFoldCompare(a.name, b.name); order != 0 {
-            return order < 0
-        }
-        return a.name < b.name
-    })
+    state.truncated = state.before + state.after > 0
     copy(state.dir[:], absolute)
     state.dir_length = len(absolute)
     state.err = nil
     return nil
+}
+
+// Puts an entry into the sorted page, or counts it on the side it falls off. `from_end`: the page is the last entries (BEFORE), so the first
+// ones fall off.
+@(private)
+FilePickerKeep :: proc(state: ^FilePickerState, entry: FileEntry, name: string, from_end: bool, capacity: int) {
+    entries: []FileEntry = state.buffers.entries
+    // where it goes, by binary search
+    low: int = 0
+    high: int = state.entry_count
+    for low < high {
+        middle: int = (low + high) / 2
+        if FileOrder(entries[middle].is_dir, entries[middle].name, entry.is_dir, name) < 0 {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    at: int = low
+    need: int = len(name) + 1
+    for state.entry_count >= capacity || state.names_used + need > len(state.buffers.names) {
+        if state.names_used + need > len(state.buffers.names) && state.entry_count < capacity && FilePickerCompact(state) && state.names_used + need <= len(state.buffers.names) {
+            break
+        }
+        if state.entry_count == 0 {
+            // a name longer than all the name bytes: it cannot be shown
+            if from_end { state.before += 1 } else { state.after += 1 }
+            return
+        }
+        // full: the entry at the far end goes, unless the new one is farther out still
+        if from_end {
+            if at == 0 {
+                state.before += 1
+                return
+            }
+            copy(entries[0:], entries[1:state.entry_count])
+            state.entry_count -= 1
+            at -= 1
+            state.before += 1
+        } else {
+            if at >= state.entry_count {
+                state.after += 1
+                return
+            }
+            state.entry_count -= 1
+            state.after += 1
+        }
+        if state.names_used + need > len(state.buffers.names) {
+            FilePickerCompact(state)
+        }
+    }
+    start: int = state.names_used
+    names: []u8 = state.buffers.names
+    copy(names[start:], name)
+    if entry.is_dir {
+        names[start + len(name)] = '/'
+    }
+    stored: FileEntry = entry
+    stored.name = string(names[start:start + len(name)])
+    stored.display = string(names[start:start + len(name) + (1 if entry.is_dir else 0)])
+    state.names_used += need
+    copy(entries[at + 1:], entries[at:state.entry_count])
+    entries[at] = stored
+    state.entry_count += 1
+}
+
+// Moves the names of the kept entries together at the start of the name bytes (dropped entries leave holes). True when it freed bytes.
+@(private)
+FilePickerCompact :: proc(state: ^FilePickerState) -> bool {
+    names: []u8 = state.buffers.names
+    base: uintptr = uintptr(raw_data(names))
+    order: []int = state.buffers.rows[:state.entry_count] // free until the rows of the next frame are built
+    for index in 0 ..< state.entry_count {
+        order[index] = index
+    }
+    // by where the names sit, so each one moves toward the start without running over one not moved yet
+    Offset :: proc(state: ^FilePickerState, index: int, base: uintptr) -> uintptr {
+        return uintptr(raw_data(state.buffers.entries[index].name)) - base
+    }
+    for index in 1 ..< len(order) {
+        moving: int = order[index]
+        place: int = index
+        for place > 0 && Offset(state, order[place - 1], base) > Offset(state, moving, base) {
+            order[place] = order[place - 1]
+            place -= 1
+        }
+        order[place] = moving
+    }
+    used: int = 0
+    for index in order {
+        entry: ^FileEntry = &state.buffers.entries[index]
+        length: int = len(entry.name)
+        from: int = int(Offset(state, index, base))
+        copy(names[used:], names[from:from + length + 1])
+        entry.name = string(names[used:used + length])
+        entry.display = string(names[used:used + length + (1 if entry.is_dir else 0)])
+        used += length + 1
+    }
+    freed: bool = used < state.names_used
+    state.names_used = used
+    return freed
+}
+
+// Loads the page before or after the one shown and selects the entry next to where the selection left.
+@(private)
+FilePickerTurn :: proc(state: ^FilePickerState, mode: FileLoadMode) {
+    if state.entry_count == 0 {
+        return
+    }
+    edge: FileKey
+    FileKeyCopy(&edge, state.buffers.entries[0] if mode == .BEFORE else state.buffers.entries[state.entry_count - 1])
+    if FilePickerLoad(state, FilePickerDir(state), mode, edge) != nil || state.entry_count == 0 {
+        return
+    }
+    ListSetQuery(&state.list, "")
+    FilePickerWant(state, state.buffers.entries[state.entry_count - 1 if mode == .BEFORE else 0].name)
 }
 
 // Compares ignoring case, rune by rune.
@@ -319,13 +518,14 @@ FileFoldCompare :: proc(a: string, b: string) -> int {
 FilePickerRows :: proc(state: ^FilePickerState, options: FilePickerOptions) -> int {
     count: int
     if !FilePickerIsRoot(FilePickerDir(state)) {
-        state.buffers.rows[0], state.buffers.items[0] = -1, "../"
+        state.buffers.rows[0], state.buffers.items[0] = FILE_ROW_UP, "../"
         count = 1
     }
+    if state.before > 0 {
+        state.buffers.rows[count], state.buffers.items[count] = FILE_ROW_BEFORE, FilePickerMore(state, 0, "↑", state.before)
+        count += 1
+    }
     outer: for entry, index in state.buffers.entries[:state.entry_count] {
-        if !state.show_hidden && strings.has_prefix(entry.name, ".") {
-            continue
-        }
         if !entry.is_dir && len(options.extensions) > 0 {
             matches: bool
             for extension in options.extensions {
@@ -341,8 +541,23 @@ FilePickerRows :: proc(state: ^FilePickerState, options: FilePickerOptions) -> i
         state.buffers.rows[count], state.buffers.items[count] = index, entry.display
         count += 1
     }
+    if state.after > 0 {
+        state.buffers.rows[count], state.buffers.items[count] = FILE_ROW_AFTER, FilePickerMore(state, 1, "↓", state.after)
+        count += 1
+    }
     state.row_count = count
     return count
+}
+
+@(private)
+FilePickerMore :: proc(state: ^FilePickerState, which: int, arrow: string, count: int) -> string {
+    text: []u8 = state.more_text[which][:]
+    length: int = copy(text, arrow)
+    length += copy(text[length:], " ")
+    length += len(strconv.write_int(text[length:], i64(count), 10))
+    length += copy(text[length:], " more")
+    state.more_length[which] = length
+    return string(text[:length])
 }
 
 // The size and time texts of the rows in and around the view (the others have none).
@@ -545,9 +760,16 @@ FilePickerUp :: proc(state: ^FilePickerState) {
     copy(from[:], name[:length])
     parent_copy: [FILE_PATH_MAX]u8
     copy(parent_copy[:], parent)
-    if FilePickerOpen(state, string(parent_copy[:len(parent)])) == nil {
-        FilePickerWant(state, string(from[:length]))
+    if FilePickerOpen(state, string(parent_copy[:len(parent)])) != nil {
+        return
     }
+    // a parent of more than one page: the page that has the directory it came from
+    if state.after > 0 {
+        child: FileKey = {length = length, is_dir = true}
+        copy(child.name[:], from[:length])
+        FilePickerLoad(state, string(parent_copy[:len(parent)]), .FROM, child)
+    }
+    FilePickerWant(state, string(from[:length]))
 }
 
 // The list and the rows in view, named by the file (`../` for the way up). The rows follow `List`: from `offset`, one cell high, while
@@ -561,7 +783,7 @@ FilePickerAccess :: proc(ui: ^Ui, body: tui.Rect, state: ^FilePickerState, items
     for position in state.offset ..< min(rows, state.offset + visible) {
         index: int = state.shown[position] if filtering else position
         row: int = state.buffers.rows[index]
-        name: string = "../"
+        name: string = items[index]                     // "../", "↑ 12 more", "↓ 300 more"
         if row >= 0 {
             name = state.buffers.entries[row].name
         }
@@ -679,7 +901,7 @@ FilePickerTest :: proc(t: ^testing.T) {
     defer free(picker)
     FilePickerInit(picker, FilePickerBuffersOf(storage))
     testing.expect_value(t, FilePickerOpen(picker, root), nil)
-    testing.expect_value(t, picker.entry_count, 6)
+    testing.expect_value(t, picker.entry_count, 5)        // the dotfile is not read while hidden files are hidden
     testing.expect(t, !picker.truncated)
 
     frame :: proc(rig: ^UiRig, picker: ^FilePickerState, options: FilePickerOptions = {}) -> (string, bool) {
@@ -923,4 +1145,134 @@ FilePickerScriptTest :: proc(t: ^testing.T) {
         testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
     }
     testing.expect(t, report.ok && report.finished)
+}
+
+@(test)
+FilePickerPagingTest :: proc(t: ^testing.T) {
+    temp, _ := os.temp_dir(context.allocator)
+    defer delete(temp)
+    root, _ := os.join_path({temp, "tui_widgets_file_picker_paging_test"}, context.allocator)
+    defer delete(root)
+    os.remove_all(root)
+    defer os.remove_all(root)
+    if os.make_directory_all(root) != nil && !os.exists(root) {
+        testing.fail_now(t, "cannot make the test folder")
+    }
+    // 12 directories and 25 files, made in an order that is not the listing's
+    name_buffer: [64]u8
+    for index in 0 ..< 25 {
+        name: string = fmt.bprintf(name_buffer[:], "file_%02d.txt", (index * 7) % 25)
+        path, _ := os.join_path({root, name}, context.allocator)
+        _ = os.write_entire_file(path, "x")
+        delete(path)
+    }
+    for index in 0 ..< 12 {
+        name: string = fmt.bprintf(name_buffer[:], "dir_%02d", 11 - index)
+        path, _ := os.join_path({root, name}, context.allocator)
+        os.make_directory_all(path)
+        delete(path)
+    }
+
+    // 8 entries a page, and name bytes for about 5 of these names: pages are cut by both and the holes of dropped names are reused
+    storage: ^FilePickerStorage(8, 64, 16384) = new(FilePickerStorage(8, 64, 16384))
+    defer free(storage)
+    picker: ^FilePickerState = new(FilePickerState)
+    defer free(picker)
+    FilePickerInit(picker, FilePickerBuffersOf(storage))
+    testing.expect_value(t, FilePickerOpen(picker, root), nil)
+    testing.expect(t, picker.truncated)
+    testing.expect_value(t, picker.before, 0)
+    testing.expect_value(t, picker.before + picker.entry_count + picker.after, 37)
+    testing.expect_value(t, picker.buffers.entries[0].name, "dir_00")
+
+    // every entry once, in order, when walking the pages forward; and back again
+    seen: [37]string
+    seen_text: [37][16]u8
+    count: int = 0
+    for {
+        testing.expect_value(t, picker.before, count)
+        for entry in picker.buffers.entries[:picker.entry_count] {
+            if count < len(seen) {
+                seen[count] = string(seen_text[count][:copy(seen_text[count][:], entry.name)])
+            }
+            count += 1
+        }
+        if picker.after == 0 {
+            break
+        }
+        FilePickerTurn(picker, .AFTER)
+    }
+    testing.expect_value(t, count, 37)
+    for index in 1 ..< len(seen) {
+        a_dir: bool = strings.has_prefix(seen[index - 1], "dir")
+        b_dir: bool = strings.has_prefix(seen[index], "dir")
+        testing.expectf(t, FileOrder(a_dir, seen[index - 1], b_dir, seen[index]) < 0, "%s before %s", seen[index - 1], seen[index])
+    }
+    testing.expect_value(t, seen[11], "dir_11")
+    testing.expect_value(t, seen[12], "file_00.txt")
+    back: int = 37 - picker.entry_count
+    for picker.before > 0 {
+        FilePickerTurn(picker, .BEFORE)
+        back -= picker.entry_count
+        testing.expect_value(t, picker.before, back)
+        testing.expect_value(t, picker.buffers.entries[0].name, seen[back])
+    }
+    testing.expect_value(t, back, 0)
+
+    // by keys: Down to the "↓" row loads the next page with its first entry selected; Up to the "↑" row the page before with its last
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 40, 16)
+    defer UiRigDestroy(rig)
+    frame :: proc(rig: ^UiRig, picker: ^FilePickerState) {
+        UiRigBegin(rig)
+        FilePicker(&rig.ui, {0, 0, 40, 14}, picker)
+        UiRigEnd(rig)
+    }
+    testing.expect_value(t, FilePickerOpen(picker, root), nil)
+    UiFocus(&rig.ui, picker)
+    frame(rig, picker)
+    first_page: int = picker.entry_count
+    testing.expect_value(t, UiRigRow(rig, 1), "› ../")
+    testing.expect_value(t, UiRigRow(rig, first_page + 2), fmt.tprintf("  ↓ %d more", picker.after))
+    testing.expect(t, ThingShown(&ScriptContext{ui = &rig.ui}, .LIST_ITEM, fmt.tprintf("↓ %d more", picker.after)))
+    UiRigKey(rig, .END)
+    frame(rig, picker)
+    frame(rig, picker)
+    testing.expect_value(t, picker.before, first_page)
+    selected, _, ok := FilePickerSelected(picker)
+    testing.expect(t, ok)
+    testing.expect_value(t, selected.name, seen[first_page])
+    testing.expect_value(t, UiRigRow(rig, 2), fmt.tprintf("  ↑ %d more", first_page))
+    UiRigKey(rig, .HOME)
+    frame(rig, picker)
+    UiRigKey(rig, .DOWN)
+    frame(rig, picker)
+    frame(rig, picker)
+    testing.expect_value(t, picker.before, 0)
+    selected, _, ok = FilePickerSelected(picker)
+    testing.expect(t, ok)
+    testing.expect_value(t, selected.name, seen[first_page - 1])
+
+    // a reload keeps the page; Backspace out of a directory on a later page shows the page that has it, with it selected
+    FilePickerTurn(picker, .AFTER)
+    before: int = picker.before
+    testing.expect_value(t, FilePickerReload(picker), nil)
+    testing.expect_value(t, picker.before, before)
+    child, _ := os.join_path({root, "dir_10"}, context.allocator)
+    defer delete(child)
+    testing.expect_value(t, FilePickerOpen(picker, child), nil)
+    UiRigKey(rig, .BACKSPACE)
+    frame(rig, picker)
+    frame(rig, picker)
+    testing.expect_value(t, FilePickerDir(picker), root)
+    testing.expect(t, picker.before > 0)
+    selected, _, ok = FilePickerSelected(picker)
+    testing.expect(t, ok && selected.name == "dir_10")
+
+    // Alt+H reads again from the top
+    UiRigKey(rig, .CHARACTER, 'h', {.ALT})
+    frame(rig, picker)
+    testing.expect_value(t, picker.before, 0)
+    testing.expect_value(t, picker.before + picker.entry_count + picker.after, 37)
 }

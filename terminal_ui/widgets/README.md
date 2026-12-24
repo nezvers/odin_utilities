@@ -44,7 +44,7 @@ Input and choosing:
 - `select.odin`: a dropdown that opens over the rest. `menu.odin`: menu bar and context menus with submenus, mnemonics, shortcuts.
 - `tabs.odin`: a row of tabs. `stepper.odin`: the steps of a wizard. `form.odin`: validation of a group of fields.
 - `calendar.odin`: a month to pick a day from, the `DatePicker` field and the date helpers.
-- `file_picker.odin`: a directory browser built on the list (the one widget that uses `core:os`, not for the web).
+- `file_picker.odin`: a directory browser built on the list, any directory size in fixed memory, a page at a time (the one widget that uses `core:os`, not for the web).
 - `palette.odin`: a command palette, a modal fuzzy search over commands.
 
 Lists and data:
