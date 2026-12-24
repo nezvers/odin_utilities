@@ -287,3 +287,26 @@ StreamProject :: proc(s: Stream, chunk: int, count: int, view: View, out: []Proj
     }
     return visible
 }
+
+// How many of the nearest picks (`picks` is nearest first, as `ChunksSelect` gives it) a first view waits for: the ones whose bytes in the file fit in
+// `limit_bytes`, and at least the nearest one (null3D `firstViewCount`). A cloud that is bigger keeps loading behind the frames that draw.
+StreamFirstViewCount :: proc(s: Stream, picks: []Selected, limit_bytes: int) -> int {
+    per_splat: int = streamBytesPerSplat(s)
+    taken, count: int
+    for count < len(picks) {
+        size: int = int(picks[count].count) * per_splat
+        if count > 0 && taken + size > limit_bytes { break }
+        taken += size
+        count += 1
+    }
+    return count
+}
+
+// True when every pick of the first view is resident in full. Until then a page that draws shows a few chunks that popped in first, which looks
+// like a broken cloud; the caller keeps fetching and draws nothing, and gives up waiting by its own clock (a chunk that cannot be read never arrives).
+StreamFirstViewReady :: proc(s: Stream, picks: []Selected, limit_bytes: int) -> bool {
+    for pick in picks[:StreamFirstViewCount(s, picks, limit_bytes)] {
+        if StreamResident(s, int(pick.chunk)) < min(int(pick.count), s.chunks[pick.chunk].count) { return false }
+    }
+    return true
+}

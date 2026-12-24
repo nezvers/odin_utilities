@@ -257,3 +257,38 @@ prefetch_reads_chunks_beside_the_view_into_free_blocks_only :: proc(t: ^testing.
         }
     }
 }
+
+@(test)
+first_view_waits_for_the_nearest_chunks_that_fit_the_limit :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    cloud: [dynamic]Splat = random_cloud(20000, 31)
+    chunks: [CHUNKS_MAX]Chunk
+    rows: [][COVERAGE_STEPS]f32 = make([][COVERAGE_STEPS]f32, CHUNKS_MAX)
+    file: MemoryFile
+    count, offset := streamFixture(&file, cloud[:], chunks[:], rows)
+    pool: []Splat = make([]Splat, 3 * count * STREAM_BLOCK)
+    next: []i32 = make([]i32, 3 * count)
+    first, last: []i32 = make([]i32, count), make([]i32, count)
+    loaded, stamp: []u32 = make([]u32, count), make([]u32, count)
+    stream: Stream
+    StreamInit(&stream, chunks[:count], offset, pool, next, first, last, loaded, stamp)
+    picks: [CHUNKS_MAX]Selected
+    for i in 0 ..< count { picks[i] = {chunk = u32(i), count = u32(chunks[i].count)} }
+    per: int = size_of(Splat)
+    // the limit takes the first chunks whole, at least one, and a limit of zero still takes the nearest
+    testing.expect_value(t, StreamFirstViewCount(stream, picks[:count], 0), 1)
+    testing.expect_value(t, StreamFirstViewCount(stream, picks[:count], chunks[0].count * per + chunks[1].count * per), 2)
+    testing.expect_value(t, StreamFirstViewCount(stream, picks[:count], 1 << 30), count)
+    testing.expect_value(t, StreamFirstViewCount(stream, picks[:0], 1 << 30), 0)
+    // nothing resident: not ready; the first view in full: ready, whatever the rest holds
+    limit: int = chunks[0].count * per + chunks[1].count * per
+    testing.expect(t, !StreamFirstViewReady(stream, picks[:count], limit))
+    budget: int = 1 << 30
+    StreamFetch(&stream, 0, chunks[0].count, 1, memoryRead, &file, &budget)
+    testing.expect(t, !StreamFirstViewReady(stream, picks[:count], limit))
+    StreamFetch(&stream, 1, chunks[1].count - 1, 1, memoryRead, &file, &budget)
+    testing.expect(t, !StreamFirstViewReady(stream, picks[:count], limit))
+    StreamFetch(&stream, 1, chunks[1].count, 1, memoryRead, &file, &budget)
+    testing.expect(t, StreamFirstViewReady(stream, picks[:count], limit))
+    testing.expect(t, StreamFirstViewReady(stream, picks[:0], limit))
+}
