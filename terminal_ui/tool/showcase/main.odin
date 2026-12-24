@@ -152,7 +152,7 @@ Run :: proc() -> int {
         }
         return 1
     }
-    fmt.eprintfln("showcase test ok: %d steps, %d frames", report.steps, report.frames)
+    fmt.eprintfln("showcase test ok: %d steps, %d frames%s", report.steps, report.frames, ", basic glyphs" if screen.basic_glyphs else "")
     return 0
 }
 
@@ -331,6 +331,21 @@ DrawBarRow :: proc(ui: ^widgets.Ui, show: ^Showcase, x: int, y: int, kind: widge
     tui.TuiText(ui.t, x + 36, y, fmt.tprintf("%3d%%", int(ratio * 100 + 1e-9)), {attrs = {.DIM}})
 }
 
+// In a basic font (the classic Windows console) no braille is left on the screen: the pictures are blocks there.
+FontKept :: proc(c: ^widgets.ScriptContext) -> bool {
+    if !c.ui.t.basic_glyphs {
+        return true
+    }
+    for y in 0 ..< c.ui.t.rows {
+        for x in 0 ..< c.ui.t.columns {
+            if character: rune = tui.TuiCharacter(tui.TuiCellAt(c.ui.t, x, y)); character >= '⠀' && character <= '⣿' {
+                return false
+            }
+        }
+    }
+    return true
+}
+
 // Visits every page and checks what it lists.
 ShowcaseScript :: proc() -> []widgets.Step {
     @(static) script: [32]widgets.Step
@@ -340,19 +355,19 @@ ShowcaseScript :: proc() -> []widgets.Step {
         widgets.KeyChar('2'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { _, ok := widgets.UiAccessFind(c.ui, .GAUGE, "crab"); return ok }, "the animals page lists the crab"),
         widgets.KeyChar('3'), widgets.Wait(3),
-        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.TextShown(c, 0, "ascii='☆★'") }, "the tqdm page shows the strings"),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.TextShown(c, 0, "ascii='○*'" if c.ui.t.basic_glyphs else "ascii='☆★'") }, "the tqdm page shows the strings (in a basic font as it has them)"),
         widgets.KeyChar('4'), widgets.Wait(3),
-        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { _, ok := widgets.UiAccessFind(c.ui, .GAUGE, "reindeer"); return ok }, "the toys page lists the reindeer"),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { _, ok := widgets.UiAccessFind(c.ui, .GAUGE, "reindeer"); return ok && FontKept(c) }, "the toys page lists the reindeer, in the font's characters"),
         widgets.KeyChar('5'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { _, ok := widgets.UiAccessFind(c.ui, .STATUS, "Finding the bug"); return ok }, "the spinners page lists the verbs"),
         widgets.KeyChar('6'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { _, ok := widgets.UiAccessFind(c.ui, .TEXT, "hello, world"); return ok }, "the print page lists its lines"),
         widgets.KeyChar('7'), widgets.Wait(3),
-        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.TextShown(c, 0, "downloading") && widgets.ThingShown(c, .GAUGE, "Download") }, "the waves page downloads"),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.TextShown(c, 0, "downloading") && widgets.ThingShown(c, .GAUGE, "Download") && FontKept(c) }, "the waves page downloads, in the font's characters"),
         widgets.KeyChar('8'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .GAUGE, "npm install") && widgets.TextShown(c, 0, "installing") }, "the border page installs"),
         widgets.KeyChar('9'), widgets.Wait(3),
-        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "1.1.1.1") }, "the monitor page shows the monitor"),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "1.1.1.1") && FontKept(c) }, "the monitor page shows the monitor, in the font's characters"),
         widgets.KeyChar('0'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "Cat") && widgets.TextShown(c, 0, "$ cat") }, "the cat sits"),
         widgets.KeyChar('s'), widgets.Wait(3),
