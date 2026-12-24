@@ -139,36 +139,50 @@ select_changes_a_chunk_by_a_few_splats_when_the_camera_turns_a_degree :: proc(t:
 }
 
 @(test)
-select_focus_moves_the_cuts_to_the_far_chunks :: proc(t: ^testing.T) {
+select_focus_moves_the_cuts_to_the_far_splats :: proc(t: ^testing.T) {
     cloud: [dynamic]Splat = random_cloud(8000, 9)
     defer delete(cloud)
     chunks: [CHUNKS_MAX]Chunk
     n: int = ChunksBuild(cloud[:], chunks[:], 500)
     candidates: [CHUNKS_MAX]Candidate
-    even, focused: [CHUNKS_MAX]Selected
     view: View = ViewMake({-25, 3, 0}, {0, 3, 0}, {0, 1, 0}, 640, 360, 60)
-    even_count, even_total := ChunksSelect(chunks[:n], view, 2000, candidates[:], even[:], 0)
-    focused_count, focused_total := ChunksSelect(chunks[:n], view, 2000, candidates[:], focused[:], 1)
-    testing.expect(t, even_total <= 2000 && focused_total <= 2000)
-    testing.expect(t, even_total > 1800 && focused_total > 1500, "the budget is used")
-    testing.expect(t, even_count >= 3)
-    // the nearest chunk keeps at least as much, the farthest at most as much
-    testing.expect(t, focused[0].count >= even[0].count, "near chunk keeps more with focus")
-    far_chunk: u32 = even[even_count - 1].chunk
-    far_focused: u32
-    for k in 0 ..< focused_count {
-        if focused[k].chunk == far_chunk { far_focused = focused[k].count }
-    }
-    testing.expect(t, far_focused <= even[even_count - 1].count, "far chunk keeps less with focus")
-    // without focus every chunk is thinned by the same share of what it wants: none is dropped
-    testing.expect_value(t, even_count, focused_count if focused_count > even_count else even_count)
-    // focus changes the picture continuously
-    previous: int = -1
-    for step in 0 ..= 100 {
+    projected: []Projected = make([]Projected, len(cloud))
+    defer delete(projected)
+    // what is drawn at a focus: how many splats, and how far from the eye they are on average and at most
+    drawn :: proc(focus: f32, chunks: []Chunk, cloud: []Splat, view: View, candidates: []Candidate, projected: []Projected) -> (count: int, mean, farthest: f32) {
         out: [CHUNKS_MAX]Selected
-        c, _ := ChunksSelect(chunks[:n], view, 2000, candidates[:], out[:], f32(step) / 100)
-        near: int = int(out[0].count) if c > 0 else 0
-        if previous >= 0 { testing.expectf(t, abs(near - previous) * 3 < chunks[out[0].chunk].count, "the nearest chunk went from %d to %d with one percent of focus", previous, near) }
-        previous = near
+        thinning: Thinning
+        picked, _ := ChunksSelect(chunks, view, 2000, candidates, out[:], focus, &thinning)
+        for pick in out[:picked] {
+            c: Chunk = chunks[pick.chunk]
+            first: int = count
+            count += SplatsProject(cloud[c.start:][:pick.count], view, projected[count:], c.start, pick.grow, ThinOf(thinning, pick))
+            for p in projected[first:count] {
+                d: [3]f32 = cloud[p.source].position - view.eye
+                distance: f32 = math.sqrt(dot3(d, d))
+                mean += distance
+                farthest = max(farthest, distance)
+            }
+        }
+        mean /= f32(max(count, 1))
+        return
+    }
+    count_even, mean_even, far_even := drawn(0, chunks[:n], cloud[:], view, candidates[:], projected)
+    count_half, mean_half, _ := drawn(0.5, chunks[:n], cloud[:], view, candidates[:], projected)
+    count_hard, mean_hard, far_hard := drawn(1, chunks[:n], cloud[:], view, candidates[:], projected)
+    // the budget is about met whatever the focus (the threshold comes from the chunks' spheres and the picture cuts off what is outside the view, so a caller that
+    // wants the number right adjusts the budget it gives)
+    for count in ([3]int{count_even, count_half, count_hard}) {
+        testing.expectf(t, count > 1000 && count < 2600, "drew %d splats for a budget of 2000", count)
+    }
+    // the more focus the nearer the splats that stay
+    testing.expectf(t, mean_half < mean_even && mean_hard < mean_half, "mean distance %v, %v, %v", mean_even, mean_half, mean_hard)
+    testing.expectf(t, far_hard < far_even, "the farthest splat at focus 1 (%v) is nearer than at focus 0 (%v)", far_hard, far_even)
+    // and the drawn number changes by little between neighbouring settings
+    previous: int = -1
+    for step in 0 ..= 50 {
+        c, _, _ := drawn(f32(step) / 50, chunks[:n], cloud[:], view, candidates[:], projected)
+        if previous >= 0 { testing.expectf(t, abs(c - previous) < 300, "the count went from %d to %d with two percent of focus", previous, c) }
+        previous = c
     }
 }

@@ -120,12 +120,16 @@ SplatProject :: proc(s: Splat, view: View, out: ^Projected, grow: f32 = 1) -> bo
 }
 
 // Projects every splat that is in view into `out` (in the order of `splats`, `source` = `first` + its index, so a range of a bigger
-// array keeps the index of the whole) and returns how many fit. Stops when `out` is full.
-SplatsProject :: proc(splats: []Splat, view: View, out: []Projected, first: int = 0, grow: f32 = 1) -> int {
+// array keeps the index of the whole) and returns how many fit. Stops when `out` is full. `thin` (from `ThinOf`) leaves out the splats that the thinning of
+// `ChunksSelect` does not keep.
+SplatsProject :: proc(splats: []Splat, view: View, out: []Projected, first: int = 0, grow: f32 = 1, thin: Thin = {}) -> int {
     n: int = 0
     for i in 0 ..< len(splats) {
         if n == len(out) {
             break
+        }
+        if thin.focus > 0 && !ThinKeeps(thin, i, splats[i].position) {
+            continue
         }
         if SplatProject(splats[i], view, &out[n], grow) {
             out[n].source = u32(first + i)

@@ -119,6 +119,8 @@ scene_choice: int       // the entry of the scene list that is shown
 scene_before_stream: int
 notice: string          // what went wrong with the last choice (a file that is not in assets), empty when all is fine
 scene_index: int       // which procedural scene the keys N cycles (scene_more.odin)
+thinning: splats.Thinning // what ChunksSelect decided about single splats (the projection applies it)
+fill: f32 = 1          // what the chosen budget is multiplied by so that the splats that are drawn come to `budget` (the thinning is planned on the chunks' spheres, the picture cuts what is off screen)
 focus: f32              // 0 thins every chunk by the same share, 1 cuts the far chunks first (ChunksSelect)
 sh_gpu: bool            // the harmonics are in a GPU texture: the draw shades, the CPU does not
 
@@ -458,6 +460,7 @@ SCENE_FILE_FIRST :: SCENE_COUNT // the first entry that needs a file
 // Makes the scene of an entry of SCENE_LIST the one that is shown. False (and a notice) when its file is not there; the streamed file answers later (stream_wanted).
 chooseScene :: proc(entry: int) -> bool {
     notice = ""
+    fill = 1
     ok: bool = true
     switch entry {
     case 0 ..< SCENE_COUNT:
@@ -528,10 +531,10 @@ draw :: proc(ctx: ^kit.Context) {
     started: time.Tick = time.tick_now()
     drawn_count = budget
     all: []splats.Splat = scene[:]
+    chosen_total: int
     if chunk_mode {
         all = cloud
-        chosen_total: int
-        chunks_drawn, chosen_total = splats.ChunksSelect(chunks[:chunk_count], view, budget, candidates[:], chosen[:], focus)
+        chunks_drawn, chosen_total = splats.ChunksSelect(chunks[:chunk_count], view, min(int(f32(budget) * fill), SPLATS_MAX), candidates[:], chosen[:], focus, &thinning)
         select_us = f32(time.duration_microseconds(time.tick_since(started)))
         visible = 0
         if streaming {
@@ -550,7 +553,7 @@ draw :: proc(ctx: ^kit.Context) {
             if stream_view_ready {
                 for pick, i in chosen[:chunks_drawn] {
                     if have_of[i] == 0 { continue }
-                    visible += splats.StreamProject(stream, int(pick.chunk), have_of[i], view, projected[visible:], splats.ChunkGrow(chunks[pick.chunk], have_of[i]))
+                    visible += splats.StreamProject(stream, int(pick.chunk), have_of[i], view, projected[visible:], pick.grow if have_of[i] == int(pick.count) else splats.ChunkGrow(chunks[pick.chunk], have_of[i]), splats.ThinOf(thinning, pick))
                 }
             }
             // what is left of the byte budget reads ahead beside the view (a turn of the camera finds its chunks resident)
@@ -566,7 +569,7 @@ draw :: proc(ctx: ^kit.Context) {
         } else {
             for pick in chosen[:chunks_drawn] {
                 chunk: splats.Chunk = chunks[pick.chunk]
-                visible += splats.SplatsProject(cloud[chunk.start:][:pick.count], view, projected[visible:], chunk.start, pick.grow)
+                visible += splats.SplatsProject(cloud[chunk.start:][:pick.count], view, projected[visible:], chunk.start, pick.grow, splats.ThinOf(thinning, pick))
             }
         }
     } else {
@@ -577,6 +580,10 @@ draw :: proc(ctx: ^kit.Context) {
     gpu_shades: bool = gpu_mode && gpu_ready && sh_gpu
     if chunk_mode && sh_on && !gpu_shades {
         splats.ShShade(projected[:visible], all, coefficients, sh_degree, sh_frame, eye, streaming)
+    }
+    // the thinning plans with the chunks' spheres: when the budget is what limits the picture, steer the planned number so that the drawn one comes to `budget`
+    if chunk_mode && visible > 0 && (!streaming || stream_view_ready) && f32(chosen_total) >= 0.9 * f32(min(int(f32(budget) * fill), SPLATS_MAX)) {
+        fill = math.clamp(fill * math.pow(f32(budget) / f32(visible), 0.3), 0.3, 8)
     }
     project_done: time.Tick = time.tick_now()
     splats.SplatsSort(projected[:visible], order[:], keys[:], &counts)

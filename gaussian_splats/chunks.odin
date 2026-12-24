@@ -16,7 +16,6 @@ import "core:slice"
 CHUNKS_MAX :: 4096
 CHUNK_SPLATS :: 25000
 LEVELS :: 4       // level k keeps count / 2^k of a chunk's splats
-FOCUS_SHARPNESS :: 24.0 // the exponent of the distance weight at focus 1 (a chunk twice as far gets about 1e-7 of the share of the nearest one)
 LEVEL_STEP :: 2.0 // a chunk nearer than this many cloud radii is drawn at level 0, twice as far at level 1, and so on
 
 Chunk :: struct {
@@ -127,18 +126,54 @@ Candidate :: struct {
     distance: f32, // to the nearest point of the chunk's sphere
 }
 
-// How much of one chunk to draw: the first `count` splats, their axes grown by `grow`.
+// How much of one chunk to draw: the first `count` splats (the prefix that holds every splat the thinning keeps; without a `Thinning` all of them are drawn),
+// their axes grown by `grow` (for the number of splats that are expected to stay). `wish` is the length the ranks of the chunk's splats are measured in.
 Selected :: struct {
     chunk: u32,
     count: u32,
     grow:  f32,
+    wish:  u32,
+}
+
+// What `ChunksSelect` decided about single splats: a splat of a chunk stays when its key (1 - focus) * rank + focus * distance * inv_scale is not over `threshold`
+// (rank = index in the chunk / `Selected.wish`). Without it the first `count` splats of a pick are all drawn.
+Thinning :: struct {
+    focus:     f32,
+    threshold: f32,
+    inv_scale: f32,
+    eye:       [3]f32,
+}
+
+// The thinning of one pick for a projection: `first` is the index within the chunk of the first splat that is projected (a block of a stream starts later).
+Thin :: struct {
+    using thinning: Thinning,
+    inv_wish:       f32,
+    first:          int,
+}
+
+// The thinning of `pick`, or none (focus 0 and the prefix of the pick already is the whole thinning).
+ThinOf :: proc(thinning: Thinning, pick: Selected, first: int = 0) -> Thin {
+    if thinning.focus <= 0 || pick.wish == 0 {
+        return {}
+    }
+    return {thinning = thinning, inv_wish = 1 / f32(pick.wish), first = first}
+}
+
+// True when splat number `index` of the projected range (at `position`) stays.
+ThinKeeps :: proc(thin: Thin, index: int, position: [3]f32) -> bool {
+    if thin.focus <= 0 {
+        return true
+    }
+    d: [3]f32 = position - thin.eye
+    key: f32 = (1 - thin.focus) * f32(thin.first + index) * thin.inv_wish + thin.focus * math.sqrt(dot3(d, d)) * thin.inv_scale
+    return key <= thin.threshold
 }
 
 // Chooses the prefix of every visible chunk for a view, at most `budget` splats in all, nearest chunks first in `out`. Each chunk wants a count that falls
 // with its distance and a budget that cannot pay them all pays them by one multiplier; `focus` (0 .. 1) moves the cuts to the far chunks: 0 thins every
 // chunk by the same share, 1 keeps the near chunks whole and cuts the far ones almost at an edge (see the comment in the body). `candidates` and `out` need
 // one entry per chunk. Returns how many chunks are drawn (`out[:n]`) and the number of splats.
-ChunksSelect :: proc(chunks: []Chunk, view: View, budget: int, candidates: []Candidate, out: []Selected, focus: f32 = 0) -> (n: int, total: int) {
+ChunksSelect :: proc(chunks: []Chunk, view: View, budget: int, candidates: []Candidate, out: []Selected, focus: f32 = 0, thinning: ^Thinning = nil) -> (n: int, total: int) {
     assert(len(candidates) >= len(chunks) && len(out) >= len(chunks))
     if len(chunks) == 0 {
         return
@@ -172,46 +207,60 @@ ChunksSelect :: proc(chunks: []Chunk, view: View, budget: int, candidates: []Can
         return
     }
     // Every chunk wants a count that falls smoothly with its distance (all of it within LEVEL_STEP cloud radii, then in proportion to 1 / distance, never
-    // under the coarsest prefix). A budget that cannot pay all the wishes pays them by one multiplier `lambda`, and `focus` decides who gets more of it:
-    // chunk i is paid min(wish, wish * lambda * weight_i) with weight_i = (nearest / distance_i) ^ (FOCUS_SHARPNESS * focus). Focus 0 is the same share of
-    // every wish (a uniform thinning); the higher it is the more the far chunks give up before the near ones lose a splat, up to a nearly hard edge: a cut
-    // at the distance where the budget ends. Everything is continuous in the view (and in `focus`), so nothing pops. Levels spent nearest first did pop: a
+    // under the coarsest prefix): its `wish`. The splats of a chunk are in order of importance, so splat j of a wish of w has the rank u = j / w (0 = most
+    // important). A budget that cannot pay the wishes keeps the splats whose key (1 - focus) * u + focus * (distance to the eye / the farthest distance of
+    // the view) is under a threshold: focus 0 keeps the first share of every chunk (the same thinning everywhere), focus 1 keeps everything nearer than a
+    // radius around the eye (a hard cut of the farthest), in between a far splat has to be more important to stay. The threshold is found here from the
+    // chunks' spheres (their splats taken as spread evenly in rank and in distance), the keys of the splats themselves are tested in the projection
+    // (`Thin`), so the cut is made on single splats, not on whole chunks. Nothing here jumps with the view or the slider; levels spent nearest first did: a
     // chunk went from an eighth to all of its splats when another chunk became the nearest.
-    sharpness: f32 = FOCUS_SHARPNESS * clamp(focus, 0, 1) * clamp(focus, 0, 1) // squared: the low end of a slider moves in small steps
-    nearest: f32 = max(candidates[0].distance, cloud * 0.02)
-    wished_total: f32
+    mix: f32 = clamp(thinning_focus(focus, thinning), 0, 1)
+    farthest: f32 = 1e-6
     for k in 0 ..< m {
         c: Chunk = chunks[candidates[k].chunk]
-        wished_total += wish_of(c, candidates[k].distance, cloud)
-        // the weight waits in `grow` until the counts are made
-        out[k] = Selected{chunk = candidates[k].chunk, grow = math.pow(nearest / max(candidates[k].distance, nearest), sharpness)}
+        d: [3]f32 = c.centre - view.eye
+        farthest = max(farthest, math.sqrt(dot3(d, d)) + c.radius)
     }
-    log_lambda: f32 = 60 // far above anything: every wish paid in full
-    if wished_total > f32(budget) {
-        low, high: f32 = -30, 60
-        for _ in 0 ..< 48 {
-            middle: f32 = (low + high) / 2
-            paid: f32
-            for k in 0 ..< m {
-                wish: f32 = wish_of(chunks[candidates[k].chunk], candidates[k].distance, cloud)
-                paid += min(wish, wish * math.exp(middle) * out[k].grow)
-            }
-            if paid > f32(budget) { high = middle } else { low = middle }
-        }
-        log_lambda = low
-    }
-    lambda: f32 = math.exp(log_lambda)
+    wished_total: f32
     for k in 0 ..< m {
-        wish: f32 = wish_of(chunks[candidates[k].chunk], candidates[k].distance, cloud)
-        out[k].count = u32(min(wish, wish * lambda * out[k].grow))
+        wished_total += wish_of(chunks[candidates[k].chunk], candidates[k].distance, cloud)
+    }
+    threshold: f32 = 1
+    if wished_total > f32(budget) {
+        low, high: f32 = 0, 1
+        for _ in 0 ..< 40 {
+            middle: f32 = (low + high) / 2
+            kept: f32
+            for k in 0 ..< m {
+                c: Chunk = chunks[candidates[k].chunk]
+                near, far: f32 = chunk_span(c, view, farthest)
+                kept += wish_of(c, candidates[k].distance, cloud) * thin_share(middle, mix, near, far)
+            }
+            if kept > f32(budget) { high = middle } else { low = middle }
+        }
+        threshold = low
+    }
+    if thinning != nil {
+        thinning^ = Thinning{focus = mix, threshold = threshold, inv_scale = 1 / farthest, eye = view.eye}
+    }
+    for k in 0 ..< m {
+        c: Chunk = chunks[candidates[k].chunk]
+        near, far: f32 = chunk_span(c, view, farthest)
+        wish: f32 = wish_of(c, candidates[k].distance, cloud)
+        // the prefix that holds every splat that can pass the key: rank under (threshold - focus * nearest distance) / (1 - focus)
+        reach: f32 = 1 if threshold >= 1 else (clamp((threshold - mix * near) / (1 - mix), 0, 1) if mix < 0.9999 else (1 if near <= threshold else 0))
+        kept: f32 = wish * thin_share(threshold, mix, near, far)
+        out[k] = Selected{chunk = candidates[k].chunk, count = u32(min(math.floor(wish * reach), f32(c.count))), wish = u32(max(wish, 1))}
+        out[k].grow = kept // waits here until the growth is made
     }
     for k in 0 ..< m {
         if out[k].count == 0 {
             continue
         }
-        out[k].grow = ChunkGrow(chunks[out[k].chunk], int(out[k].count))
+        kept: int = max(int(out[k].grow), 1)
+        out[k].grow = ChunkGrow(chunks[out[k].chunk], kept)
         out[n] = out[k]
-        total += int(out[k].count)
+        total += kept
         n += 1
     }
     return
@@ -220,6 +269,37 @@ ChunksSelect :: proc(chunks: []Chunk, view: View, budget: int, candidates: []Can
 @(private)
 prefix_of :: proc(count, level: int) -> int {
     return (count + (1 << uint(level)) - 1) >> uint(level)
+}
+
+// The distances (to the eye, over `farthest`) of the nearest and the farthest point of a chunk's sphere.
+@(private)
+chunk_span :: proc(c: Chunk, view: View, farthest: f32) -> (near, far: f32) {
+    d: [3]f32 = c.centre - view.eye
+    centre: f32 = math.sqrt(dot3(d, d))
+    return max(centre - c.radius, 0) / farthest, (centre + c.radius) / farthest
+}
+
+@(private)
+thinning_focus :: proc(focus: f32, thinning: ^Thinning) -> f32 {
+    return focus if thinning != nil else 0
+}
+
+// The share of a chunk's splats whose key (1 - focus) * rank + focus * distance is under `threshold`, rank and distance taken as independent and even in
+// 0 .. 1 and near .. far: the mean of clamp((threshold - focus * distance) / (1 - focus), 0, 1) over the distances, in closed form.
+@(private)
+thin_share :: proc(threshold, focus, near, far: f32) -> f32 {
+    span: f32 = max(1 - focus, 1e-4)
+    g :: proc(z, span: f32) -> f32 {
+        if z <= 0 { return 0 }
+        if z <= span { return z * z / (2 * span) }
+        return z - span / 2
+    }
+    low: f32 = focus * near
+    high: f32 = focus * far
+    if high - low < 1e-6 {
+        return clamp((threshold - low) / span, 0, 1)
+    }
+    return clamp((g(threshold - low, span) - g(threshold - high, span)) / (high - low), 0, 1)
 }
 
 // How many splats of a chunk are wanted at its distance: all of them within LEVEL_STEP cloud radii, then fewer in proportion to the distance, down to the
