@@ -19,6 +19,8 @@ VtMirror :: struct {
     vt: Vt,
     cells: []tui.Cell,                                   // twice the largest screen: the main and the alternate one
     replies: [256]byte,                                  // the emulator's answers to the program's questions (dropped: the real terminal answers)
+    clusters: [1024]tui.Cluster,                         // so characters of several code points and links are compared whole
+    links: [256]tui.Link,
     started: bool,
 }
 
@@ -33,7 +35,7 @@ VtMirrorBackend :: proc(mirror: ^VtMirror, inner: tui.Backend, cells: []tui.Cell
             reason, ok := m.inner.open(m.inner.state, options)
             if ok {
                 columns, rows := m.inner.size(m.inner.state)
-                m.started = VtInit(&m.vt, {columns = columns, rows = rows, cells = m.cells, replies = m.replies[:]})
+                m.started = VtInit(&m.vt, {columns = columns, rows = rows, cells = m.cells, replies = m.replies[:], clusters = m.clusters[:], links = m.links[:]})
             }
             return reason, ok
         },
@@ -89,8 +91,8 @@ VtMirrorBackend :: proc(mirror: ^VtMirror, inner: tui.Backend, cells: []tui.Cell
     }
 }
 
-// The emulator's screen against the last frame presented (`t.front`): the character (its first code point), the colors and the attributes
-// of every cell. Returns how many cells differ and the first of them; `mirrored` is false when nothing could be compared (a legacy console,
+// The emulator's screen against the last frame presented (`t.front`): the character (all code points of a cluster), the colors, the
+// attributes and the url of the link of every cell. Returns how many cells differ and the first of them; `mirrored` is false when nothing could be compared (a legacy console,
 // the emulator did not start, another size).
 VtMirrorCompare :: proc(mirror: ^VtMirror, t: ^tui.Tui) -> (differ: int, x: int, y: int, shown: tui.Cell, want: tui.Cell, mirrored: bool) {
     if !mirror.started || t.legacy || mirror.vt.columns != t.columns || mirror.vt.rows != t.rows {
@@ -100,7 +102,7 @@ VtMirrorCompare :: proc(mirror: ^VtMirror, t: ^tui.Tui) -> (differ: int, x: int,
         for column in 0 ..< t.columns {
             frame: tui.Cell = t.front[line * t.columns + column]
             screen: tui.Cell = VtCell(&mirror.vt, column, line)
-            if VtMirrorSame(frame, screen) {
+            if VtMirrorSame(mirror, t, frame, screen) {
                 continue
             }
             if differ == 0 {
@@ -112,25 +114,41 @@ VtMirrorCompare :: proc(mirror: ^VtMirror, t: ^tui.Tui) -> (differ: int, x: int,
     return differ, x, y, shown, want, true
 }
 
-// Character, colors and attributes; the cluster and link indexes belong to two different tables and are left out. A blank never written by
-// either side equals a space.
+// Character (with its cluster), colors, attributes and link url; the indexes themselves belong to two different tables. A blank never
+// written by either side equals a space.
 @(private)
-VtMirrorSame :: proc(frame: tui.Cell, screen: tui.Cell) -> bool {
+VtMirrorSame :: proc(mirror: ^VtMirror, t: ^tui.Tui, frame: tui.Cell, screen: tui.Cell) -> bool {
     if frame.part != screen.part {
         return false
     }
     if frame.part == .TAIL {
         return true                                      // the head says it all
     }
-    a: rune = tui.TuiCharacter(frame)
-    b: rune = tui.TuiCharacter(screen)
-    if a == 0 {
-        a = ' '
+    if frame.style.fg != screen.style.fg || frame.style.bg != screen.style.bg || frame.style.attrs != screen.style.attrs {
+        return false
     }
-    if b == 0 {
-        b = ' '
+    if tui.TuiLinkOf(t, frame) != VtLinkOf(&mirror.vt, screen) {
+        return false
     }
-    return a == b && frame.style.fg == screen.style.fg && frame.style.bg == screen.style.bg && frame.style.attrs == screen.style.attrs
+    want: [tui.CLUSTER_RUNES]rune
+    want_count: int = tui.TuiClusterRunes(t, frame, &want)
+    shown: [tui.CLUSTER_RUNES]rune
+    shown_count: int = 1
+    shown[0] = screen.character
+    if index: int = int(screen.cluster); index != 0 && index <= mirror.vt.cluster_count {
+        shown, shown_count = mirror.vt.clusters[index - 1].runes, int(mirror.vt.clusters[index - 1].count)
+    }
+    if want_count != shown_count {
+        return false
+    }
+    for index in 0 ..< want_count {
+        a: rune = ' ' if want[index] == 0 else want[index]
+        b: rune = ' ' if shown[index] == 0 else shown[index]
+        if a != b {
+            return false
+        }
+    }
+    return true
 }
 
 @(test)
@@ -159,6 +177,20 @@ VtMirrorTest :: proc(t: ^testing.T) {
         differ, x, y, shown, want, mirrored := VtMirrorCompare(&mirror, &screen)
         testing.expect(t, mirrored)
         testing.expectf(t, differ == 0, "frame %d: %d cells differ, first at %d,%d: %v, not %v", frame, differ, x, y, shown, want)
+    }
+
+    // characters of several code points and a link come through whole
+    clusters: [64]tui.Cluster
+    links: [8]tui.Link
+    screen.clusters, screen.links = clusters[:], links[:]
+    tui.TuiClear(&screen)
+    tui.TuiText(&screen, 1, 1, "flag 🇩🇪 thumb 👍🏽", {})
+    tui.TuiTextLink(&screen, 1, 3, "odin", "https://odin-lang.org", {attrs = {.UNDERLINE}})
+    tui.TuiPresent(&screen)
+    {
+        differ, x, y, shown, want, _ := VtMirrorCompare(&mirror, &screen)
+        testing.expectf(t, differ == 0, "clusters and links: %d cells differ, first at %d,%d: %v, not %v", differ, x, y, shown, want)
+        testing.expect_value(t, VtLinkOf(&mirror.vt, VtCell(&mirror.vt, 2, 3)), "https://odin-lang.org")
     }
 
     // a change the renderer did not send would be found: put a cell in the emulator that the frame does not have
