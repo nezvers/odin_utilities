@@ -214,6 +214,26 @@ WindowsLegacyClose :: proc(b: ^NativeBackend) {
     }
 }
 
+// The characters (UTF-16 units) the console shows on row `y` of the screen of the program, read back from the console: a test of what was
+// written. Returns how many it put into `into` (at most the screen's width); 0 when it cannot read.
+TuiNativeRow :: proc(b: ^NativeBackend, y: int, into: []u16) -> int {
+    count: int = min(len(into), len(b.chars))
+    if count == 0 {
+        return 0
+    }
+    left: i16 = i16(b.window_x)
+    top: i16 = i16(b.window_y + y)
+    region: windows.SMALL_RECT = {left, top, left + i16(count) - 1, top}
+    if !ReadConsoleOutputW(b.output, &b.chars[0], {i16(count), 1}, {0, 0}, &region) {
+        return 0
+    }
+    read: int = int(region.Right - region.Left) + 1
+    for index in 0 ..< read {
+        into[index] = b.chars[index].character
+    }
+    return read
+}
+
 // The cells that differ from the screen, row by row as character and attribute pairs; then the cursor and the title.
 @(private = "file")
 WindowsDraw :: proc(state: rawptr, t: ^Tui) -> bool {

@@ -15,6 +15,9 @@ import widgets "../../widgets"
 MAX_COLUMNS :: 400
 MAX_ROWS :: 120
 DEMO_TEST :: #config(DEMO_TEST, false)
+// The legacy console path (no escape sequences, cells written with WriteConsoleOutput) on any Windows console; with DEMO_TEST the report
+// also compares what the console shows with the cells of the last frame.
+DEMO_LEGACY :: #config(DEMO_LEGACY, false)
 
 LOG_LINES :: 8
 LOG_WIDTH :: 96
@@ -69,7 +72,7 @@ Run :: proc() -> int {
     @(static) screen: tui.Tui
     reason, ok := tui.TuiInit(&screen, {
         backend = tui.TuiNativeBackend(&native),
-        options = tui.OPTIONS_DEFAULT + {.MOUSE, .FOCUS},
+        options = tui.OPTIONS_DEFAULT + {.MOUSE, .FOCUS} + ({.LEGACY_CONSOLE} if DEMO_LEGACY else {}),
         cells = cells[:],
         output = output[:],
         events = events[:],
@@ -135,12 +138,51 @@ Run :: proc() -> int {
         free_all(context.temp_allocator)
     }
 
+    shown_ok: bool = true
+    when ODIN_OS == .Windows {
+        if DEMO_TEST && DEMO_LEGACY {
+            shown_ok = DemoConsoleMatches(&native, &screen)
+        }
+    }
     if DEMO_TEST {
         tui.TuiClose(&screen)                            // so the report lands on a normal terminal
+        if DEMO_LEGACY {
+            fmt.eprintln("legacy console:", screen.legacy, "screen read back", "matches" if shown_ok else "DIFFERS")
+            if !screen.legacy || !shown_ok {
+                return 1
+            }
+        }
         fmt.eprintln("terminal:", terminal.answered, "sixel", terminal.sixel, "kitty graphics", terminal.kitty_graphics, "kitty keyboard", terminal.kitty_keyboard, "cell", terminal.cell_width, "x", terminal.cell_height, "name", tui.TerminalVersion(&terminal))
         return DemoReport(&player)
     }
     return 0
+}
+
+// What the console shows against the last frame: every single cell ASCII character must be there (wide and replaced characters are left
+// out, the console stores those its own way). Prints the first rows that differ.
+when ODIN_OS == .Windows {
+    DemoConsoleMatches :: proc(native: ^tui.NativeBackend, screen: ^tui.Tui) -> bool {
+        shown: [512]u16
+        differ: int
+        for y in 0 ..< screen.rows {
+            count: int = tui.TuiNativeRow(native, y, shown[:min(screen.columns, len(shown))])
+            if count == 0 {
+                fmt.eprintln("cannot read row", y)
+                return false
+            }
+            for x in 0 ..< min(count, screen.columns) {
+                cell: tui.Cell = tui.TuiCellAt(screen, x, y)
+                character: rune = tui.TuiCharacter(cell)
+                if cell.part != .TAIL && character > 0 && character < 0x7F && rune(shown[x]) != character {
+                    if differ < 5 {
+                        fmt.eprintfln("row %d column %d: the console shows %q, the frame %q", y, x, rune(shown[x]), character)
+                    }
+                    differ += 1
+                }
+            }
+        }
+        return differ == 0
+    }
 }
 
 // The items of a submenu are added first and sit together; `MenuRange` takes them for their parent.

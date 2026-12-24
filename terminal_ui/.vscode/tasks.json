@@ -40,6 +40,12 @@
             }
         },
         {
+            "label": "Run demo test (legacy console)",
+            "type": "shell",
+            "command": "odin run tool/demo -strict-style -vet -define:DEMO_TEST=true -define:DEMO_LEGACY=true -out:${config:project_name}_tui_legacy_test.exe",
+            "group": "test"
+        },
+        {
             "label": "Build Showcase",
             "type": "shell",
             "command": "odin build tool/showcase -strict-style -vet -out:${config:project_name}_showcase.exe -debug",
