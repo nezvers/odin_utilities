@@ -42,7 +42,12 @@ Demo :: struct {
     undo: [1024]byte,
     mouse_x, mouse_y: int,
     frames: int,
+    color: widgets.SelectState,
+    about: bool,                                         // the About dialog is open
+    about_ok: widgets.ButtonState,
 }
+
+COLORS := []string{"Red", "Green", "Blue", "Yellow"}
 
 main :: proc() {
     os.exit(Run())
@@ -184,14 +189,14 @@ DemoRun :: proc(demo: ^Demo, action: Action) {
     case .CLEAR_EVENTS: demo.chosen, demo.log_count = "Edit > Clear events", 0
     case .RESET_CLICKS: demo.chosen, demo.clicks = "Edit > Reset clicks", 0
     case .PASTE:
-    case .ABOUT:        demo.chosen = "Help > About: the tui demo"
+    case .ABOUT:        demo.chosen, demo.about = "Help > About", true
     }
 }
 
-// What the script does, by what the screen says and not by where it is.
+// What the script does, by what the screen says and not by where it is: the tour, then the popups (select, menu, modal).
 DemoScript :: proc() -> []widgets.Step {
-    @(static) script: [22]widgets.Step
-    script = {
+    @(static) script: [22 + 35]widgets.Step
+    tour := [22]widgets.Step{
         widgets.Wait(2),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .BUTTON, "Click me") }, "the button lists itself"),
         widgets.ClickOn(.BUTTON, "Click me"),
@@ -215,6 +220,50 @@ DemoScript :: proc() -> []widgets.Step {
         widgets.Wait(1),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return !widgets.ThingShown(c, .MENU_ITEM, "New") && !(cast(^Demo)c.data).quit }, "Esc closes the menu and the demo goes on"),
     }
+    popups := [35]widgets.Step{
+        // the select: a click opens its options over the rest, a click on one chooses it
+        widgets.ClickOn(.COMBO_BOX, "Color"),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .OPTION, "Blue") && widgets.ThingShown(c, .OPTION, "Yellow") }, "the select shows its options"),
+        widgets.ClickOn(.OPTION, "Blue"),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.TextShown(c, 0, "picked Blue") && !widgets.ThingShown(c, .OPTION, "Red") }, "a click on an option chooses it and closes the options"),
+        // by keys: open, one down, Enter
+        widgets.ClickOn(.COMBO_BOX, "Color"),
+        widgets.Key(.DOWN),
+        widgets.Key(.ENTER),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.TextShown(c, 0, "picked Yellow") && !widgets.ThingShown(c, .OPTION, "Red") }, "Down and Enter choose the next option"),
+        // Esc closes the options without choosing, and does not quit the demo
+        widgets.ClickOn(.COMBO_BOX, "Color"),
+        widgets.Key(.UP),
+        widgets.Key(.ESCAPE),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return !widgets.ThingShown(c, .OPTION, "Red") && widgets.TextShown(c, 0, "picked Yellow") && !(cast(^Demo)c.data).quit }, "Esc closes the options, keeps the choice and the demo goes on"),
+        // the menu opens the About dialog; a press outside closes it and reaches nothing under it
+        widgets.ClickOn(.MENU, "Help"),
+        widgets.ClickOn(.MENU_ITEM, "About"),
+        widgets.Wait(2),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { node, ok := widgets.UiAccessFind(c.ui, .DIALOG, "About"); return ok && node.open && widgets.TextShown(c, 0, "terminal_ui") }, "Help > About opens the dialog"),
+        widgets.ClickOn(.MENU, "File"),                  // the top row: outside the dialog at any size
+        widgets.Wait(2),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return !widgets.ThingShown(c, .DIALOG, "About") && !widgets.ThingShown(c, .MENU_ITEM, "New") }, "a press outside closes the dialog and the menu under it does not open"),
+        // Esc closes it without quitting; its own button closes it too
+        widgets.ClickOn(.MENU, "Help"),
+        widgets.ClickOn(.MENU_ITEM, "About"),
+        widgets.Wait(2),
+        widgets.Key(.ESCAPE),
+        widgets.Wait(2),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return !widgets.ThingShown(c, .DIALOG, "About") && !(cast(^Demo)c.data).quit }, "Esc closes the dialog and the demo goes on"),
+        widgets.ClickOn(.MENU, "Help"),
+        widgets.ClickOn(.MENU_ITEM, "About"),
+        widgets.Wait(2),
+        widgets.ClickOn(.BUTTON, "OK"),
+        widgets.Wait(2),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return !widgets.ThingShown(c, .DIALOG, "About") && !(cast(^Demo)c.data).quit }, "OK closes the dialog"),
+    }
+    copy(script[:], tour[:])
+    copy(script[len(tour):], popups[:])
     return script[:]
 }
 
@@ -309,6 +358,9 @@ Draw :: proc(ui: ^widgets.Ui, demo: ^Demo) {
     if demo.chosen != "" {
         tui.TuiText(screen, left.x + 2, left.y + 13, fmt.tprintf("menu: %s", demo.chosen), {})
     }
+    tui.TuiText(screen, left.x + 2, left.y + 15, "color:", dim)
+    widgets.Select(ui, tui.TuiRect(left.x + 9, left.y + 15, 12, 1), COLORS, &demo.color, {name = "Color"})
+    tui.TuiText(screen, left.x + 23, left.y + 15, fmt.tprintf("picked %s", COLORS[demo.color.selected]), dim)
     prompt_y: int = left.y + left.height - 3
     tui.TuiText(screen, left.x + 2, prompt_y, "type here:", dim)
     widgets.TextInput(ui, tui.TuiRect(left.x + 13, prompt_y, max(left.width - 15, 1), 1), &demo.input, {placeholder = "..."})
@@ -317,6 +369,15 @@ Draw :: proc(ui: ^widgets.Ui, demo: ^Demo) {
             cell: tui.Cell = tui.TuiCellAt(screen, demo.mouse_x, demo.mouse_y)
             cell.style.attrs += {.REVERSE}
             tui.TuiPut(screen, demo.mouse_x, demo.mouse_y, tui.TuiCharacter(cell), cell.style)
+        }
+    }
+    // last, so it is over everything and the widgets drawn before it get no events
+    if demo.about {
+        dialog: tui.Rect = tui.TuiRect(max((all.width - 44) / 2, 0), max((all.height - 7) / 2, 0), min(44, all.width), min(7, all.height))
+        inside: tui.Rect = widgets.Modal(ui, dialog, &demo.about, "About")
+        tui.TuiText(screen, inside.x + 1, inside.y, "the terminal_ui demo: widgets, menus, popups", {})
+        if widgets.Button(ui, tui.TuiRect(inside.x + inside.width - 7, inside.y + inside.height - 1, 6, 1), "OK", &demo.about_ok) {
+            demo.about = false
         }
     }
 }
