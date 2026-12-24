@@ -1,6 +1,7 @@
 package widgets
 
 import "core:strconv"
+import "core:strings"
 import "core:testing"
 import "core:unicode/utf8"
 import tui ".."
@@ -971,4 +972,31 @@ ListDragTest :: proc(t: ^testing.T) {
     frame(rig, area, items, &state)
     testing.expect_value(t, state.selected, 3)
     testing.expect(t, rig.ui.active == nil)
+}
+
+@(test)
+ListDragScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        state: ListState,
+    }
+    program: Program
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        List(ui, {4, 3, 10, 2}, {"one", "two", "three", "four", "five", "six"}, &program.state, {name = "Numbers"})
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 20, 10)
+    defer UiRigDestroy(rig)
+    script := []Step{
+        Wait(1),
+        DragOn(.LIST, "Numbers", 0, 3, 4),               // from the second row to two below the list: three moves out there
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { program: ^Program = cast(^Program)c.data; return program.state.offset == 3 && program.state.selected == 4 && c.ui.active == nil }, "the drag scrolled three rows and ended"),
+        DragOn(.LIST, "Nothing", 0, 4),
+    }
+    report: Report = ScriptRun(rig, script, draw, &program)
+    testing.expect_value(t, report.failure_count, 1)
+    testing.expect(t, report.failure_count == 1 && strings.contains(report.failures[0].message, "nothing to drag"))
+    testing.expect(t, report.finished)
 }

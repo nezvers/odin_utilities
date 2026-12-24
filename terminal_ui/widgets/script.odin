@@ -52,7 +52,7 @@ Step :: struct {
     modifiers: tui.Modifiers,
     amount: int,                                         // SCROLL: wheel steps, negative is up
     role: AccessRole,
-    named: bool,                                         // CLICK and MOVE: the target is the thing `role`/`text`
+    named: bool,                                         // CLICK, MOVE and DRAG: the target is the thing `role`/`text` (a DRAG then moves by `to_x`, `to_y`)
     check: proc(script: ^ScriptContext) -> bool,
     file: string,                                        // the file of the script (where captures/ lives)
 }
@@ -117,6 +117,12 @@ ReleaseAt :: proc "contextless" (x: int, y: int, button: tui.MouseButton = .LEFT
 // Press at `from`, move to `to` over `frames` frames, release.
 Drag :: proc "contextless" (from_x: int, from_y: int, to_x: int, to_y: int, frames: u32 = 4, button: tui.MouseButton = .LEFT) -> Step {
     return {kind = .DRAG, x = from_x, y = from_y, to_x = to_x, to_y = to_y, frames = max(frames, 1), button = button}
+}
+
+// Presses in the middle of the first thing with this role and name that the last frame listed, moves by `by_x`, `by_y` cells over `frames`
+// frames, releases: a drag that holds at any screen size.
+DragOn :: proc "contextless" (role: AccessRole, name: string, by_x: int, by_y: int, frames: u32 = 4, button: tui.MouseButton = .LEFT) -> Step {
+    return {kind = .DRAG, role = role, text = name, named = true, to_x = by_x, to_y = by_y, frames = max(frames, 1), button = button}
 }
 
 // The wheel at a cell: positive steps down.
@@ -201,6 +207,8 @@ Player :: struct {
     frame: int,
     wait_left: u32,                                      // frames still to wait (WAIT, WAIT_UNTIL, the frames of a DRAG)
     drag_frame: u32,
+    drag_from: [2]int,                                   // where the DRAG under way started (a named one is found when it starts)
+    drag_to: [2]int,
     started: bool,                                       // the current step has begun (a multi frame one)
     report: Report,
 }
@@ -262,21 +270,32 @@ PlayerFrame :: proc(player: ^Player, ui: ^Ui, data: rawptr = nil) {
             return
         case .DRAG:
             if !player.started {
+                player.drag_from, player.drag_to = {step.x, step.y}, {step.to_x, step.to_y}
+                if step.named {
+                    node, found := UiAccessFind(ui, step.role, step.text)
+                    if !found {
+                        PlayerFail(player, fmt.tprintf("nothing to drag: %s %q", ACCESS_ROLE_NAMES[step.role], step.text))
+                        PlayerNext(player)
+                        continue
+                    }
+                    player.drag_from = {node.rect.x + node.rect.width / 2, node.rect.y + node.rect.height / 2}
+                    player.drag_to = player.drag_from + {step.to_x, step.to_y}
+                }
                 player.started = true
                 player.drag_frame = 0
-                PlayerPush(ui, tui.Mouse{kind = .MOVE, x = step.x, y = step.y})
-                PlayerPush(ui, tui.Mouse{kind = .PRESS, button = step.button, x = step.x, y = step.y})
+                PlayerPush(ui, tui.Mouse{kind = .MOVE, x = player.drag_from.x, y = player.drag_from.y})
+                PlayerPush(ui, tui.Mouse{kind = .PRESS, button = step.button, x = player.drag_from.x, y = player.drag_from.y})
                 return
             }
             player.drag_frame += 1
             if player.drag_frame >= step.frames {
-                PlayerPush(ui, tui.Mouse{kind = .DRAG, button = step.button, x = step.to_x, y = step.to_y})
-                PlayerPush(ui, tui.Mouse{kind = .RELEASE, button = step.button, x = step.to_x, y = step.to_y})
+                PlayerPush(ui, tui.Mouse{kind = .DRAG, button = step.button, x = player.drag_to.x, y = player.drag_to.y})
+                PlayerPush(ui, tui.Mouse{kind = .RELEASE, button = step.button, x = player.drag_to.x, y = player.drag_to.y})
                 PlayerNext(player)
                 return
             }
-            along_x: int = step.x + (step.to_x - step.x) * int(player.drag_frame) / int(step.frames)
-            along_y: int = step.y + (step.to_y - step.y) * int(player.drag_frame) / int(step.frames)
+            along_x: int = player.drag_from.x + (player.drag_to.x - player.drag_from.x) * int(player.drag_frame) / int(step.frames)
+            along_y: int = player.drag_from.y + (player.drag_to.y - player.drag_from.y) * int(player.drag_frame) / int(step.frames)
             PlayerPush(ui, tui.Mouse{kind = .DRAG, button = step.button, x = along_x, y = along_y})
             return
         case .KEY:
