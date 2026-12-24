@@ -57,6 +57,8 @@ DaemonClient :: struct {
     // test builds only: the bytes sent to the client also go through an emulator, every frame is compared with it (`DaemonDraw`)
     mirror: ^vt_lib.VtMirror,
     mirror_cells: []tui.Cell,
+    mirror_frames: int,                                  // frames compared, so a test can tell the check ran
+    mirror_size: [2]int,                                 //   and at which size the last one was
 }
 
 Daemon :: struct {
@@ -802,7 +804,12 @@ DaemonDraw :: proc(client: ^DaemonClient) {
     when ODIN_TEST {
         // what the client's terminal will show must be the frame: a difference fails the test that runs the daemon
         if client.mirror != nil {
-            if differ, x, y, shown, want, mirrored := vt_lib.VtMirrorCompare(client.mirror, &client.screen); mirrored && differ > 0 {
+            differ, x, y, shown, want, mirrored := vt_lib.VtMirrorCompare(client.mirror, &client.screen)
+            if mirrored {
+                client.mirror_frames += 1
+                client.mirror_size = {client.screen.columns, client.screen.rows}
+            }
+            if mirrored && differ > 0 {
                 log.errorf("mux: the bytes sent to a client give another screen: %d cells differ, the first at %d,%d: %q %v, not %q %v", differ, x, y, tui.TuiCharacter(shown), shown.style, tui.TuiCharacter(want), want.style)
             }
         }
@@ -1154,6 +1161,24 @@ DaemonTest :: proc(t: ^testing.T) {
     }
     testing.expect_value(t, d.server.sessions[0].rows, 19)
 
+    // smaller again: the client's screen is drawn anew at 40 x 8, and the bytes sent for it still give the frame (checked in DaemonDraw)
+    attached: ^DaemonClient
+    for slot_client in d.clients {
+        if slot_client != nil && slot_client.attached && !slot_client.control {
+            attached = slot_client
+        }
+    }
+    testing.expect(t, attached != nil && attached.mirror_frames > 0)
+    EventSend(&client, tui.Resize{40, 8})
+    started = time.now()
+    for (d.server.sessions[0].rows != 7 || attached == nil || attached.mirror_size != {40, 8}) && time.since(started) < 10 * time.Second {
+        DaemonStep(d, false)
+        WirePoll(&client)
+        IpcSleep(2)
+    }
+    testing.expect_value(t, d.server.sessions[0].rows, 7)
+    testing.expect(t, attached != nil && attached.mirror_size == {40, 8}, "a frame at 40 x 8 was compared")
+
     // a command from outside
     other: Wire
     conn, connected = IpcConnect(name)
@@ -1201,7 +1226,7 @@ DaemonTest :: proc(t: ^testing.T) {
     testing.expect_value(t, d.server.count, 1)
     testing.expect(t, !d.quit)
     // the hooks of the configuration saw the client come, change its size and leave
-    testing.expect_value(t, OptionText(&d.server.global, "@o"), "created,changed,resized,detached=work,")
+    testing.expect_value(t, OptionText(&d.server.global, "@o"), "created,changed,resized,resized,detached=work,")
 
     strings.builder_reset(&reply)
     WireSend(&other, .COMMAND, CommandPayload("kill-server"))
