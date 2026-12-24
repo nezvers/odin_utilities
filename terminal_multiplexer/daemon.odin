@@ -1208,9 +1208,13 @@ DaemonTest :: proc(t: ^testing.T) {
         IpcSleep(2)
     }
     testing.expect(t, mouse_on)
+    // a history to scroll through: 300 numbered lines (more than the 50 the test daemon keeps), written into the pane as a program would print them
+    pane: ^Pane = WindowActive(d.server.sessions[0].current)
+    for line in 1 ..= 300 {
+        vt_lib.VtWrite(&pane.vt, transmute([]byte)fmt.tprintf("history line %d\r\n", line))
+    }
     before_copy: int = attached.mirror_frames if attached != nil else 0
     EventSend(&client, tui.Mouse{kind = .WHEEL_UP, x = 3, y = 2})
-    pane: ^Pane = WindowActive(d.server.sessions[0].current)
     started = time.now()
     // until the pane is in copy mode and a frame of it went to the client (compared by the mirror: the history drawing path)
     for (pane.copy == nil || attached == nil || attached.mirror_frames <= before_copy || attached.dirty) && time.since(started) < 10 * time.Second {
@@ -1220,6 +1224,23 @@ DaemonTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, pane.copy != nil)
     testing.expect(t, attached != nil && attached.mirror_frames > before_copy, "a frame in copy mode was compared")
+    // three pages back into the history: the lines drawn from it are compared too
+    if pane.copy != nil {
+        testing.expectf(t, pane.copy.history >= d.server.history_lines, "the history is full (%d lines kept): %d", d.server.history_lines, pane.copy.history)
+        top: int = pane.copy.top
+        for _ in 0 ..< 3 {
+            EventSend(&client, tui.Key{code = .PAGE_UP})
+        }
+        before_pages: int = attached.mirror_frames
+        started = time.now()
+        for (pane.copy == nil || pane.copy.top > top - 3 * 5 || attached.mirror_frames <= before_pages || attached.dirty) && time.since(started) < 10 * time.Second {
+            DaemonStep(d, false)
+            WirePoll(&client)
+            IpcSleep(2)
+        }
+        testing.expectf(t, pane.copy != nil && pane.copy.top <= top - 3 * 5, "three pages up from line %d: at %d", top, pane.copy.top if pane.copy != nil else -1)
+        testing.expect(t, attached.mirror_frames > before_pages, "a frame of the history was compared")
+    }
     EventSend(&client, tui.Key{code = .CHARACTER, character = 'q'})
 
     // the prefix and `d` detach, the session stays
