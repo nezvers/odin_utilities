@@ -204,9 +204,8 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     material.user[0] = {r[0, 0], r[0, 1], r[0, 2], view.focal.x}
     material.user[1] = {r[1, 0], r[1, 1], r[1, 2], view.focal.y}
     material.user[2] = {r[2, 0], r[2, 1], r[2, 2], view.size.x}
-    // GL and WebGL store a render texture upside down and the layer flips its own projection for it; this shader writes clip positions itself,
-    // so the sign of the height tells it to do the same (the HLSL one never needs it)
-    flip_target: bool = k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == "webgl"
-    material.user[3] = {shift.x, shift.y, shift.z, -view.size.y if flip_target else view.size.y}
+    // the sign of the height is the "target is flipped" flag of the shader; no backend needs it now: the picture in the render texture is upright for the layer on all of them
+    // (shown by draw_texture it is right on D3D11, GL and WebGL; only r3d_read_pixels of GL and WebGL returns the rows bottom first, the demo turns them)
+    material.user[3] = {shift.x, shift.y, shift.z, view.size.y}
     k2.r3d_draw(d.mesh, material, scratch[:len(order)])
 }
