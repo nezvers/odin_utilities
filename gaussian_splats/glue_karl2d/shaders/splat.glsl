@@ -118,7 +118,9 @@ void main() {
 		// a render texture is stored upside down on GL (the vertex shader flips clip y then): its row r is the picture row r
 		int py = material_user[3].w < 0.0 ? int(gl_FragCoord.y) : height - 1 - int(gl_FragCoord.y);
 		ivec2 at = ivec2(min(px * size.x / width, size.x - 1), min(py * size.y / height, size.y - 1));
-		float fade = clamp((texelFetch(emissive_tex, at, 0).r - (v_depth - v_extent)) / (emissive_params.x + 2.0 * v_extent), 0.0, 1.0);
+		// the chord of the ellipsoid along this pixel's ray: its half length falls to 0 at the quad's edge
+		float reach = v_extent * sqrt(1.0 - r2);
+		float fade = clamp((texelFetch(emissive_tex, at, 0).r - (v_depth - reach)) / (emissive_params.x + 2.0 * reach), 0.0, 1.0);
 		alpha *= fade * fade * (3.0 - 2.0 * fade);
 	}
 	if (alpha < 1.0 / 255.0) discard;
