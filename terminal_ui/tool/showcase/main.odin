@@ -7,6 +7,7 @@ import "core:strings"
 import "core:time"
 import tui "../.."
 import widgets "../../widgets"
+import vt "../../../virtual_terminal"
 
 // Every loading state, spinner and effect of the cli-kit translation (widgets/progress_art.odin and the files it names), moving in a real
 // terminal, with the timings of cli-kit's own videos. Left/Right or Tab change the page, the keys of the page names jump to it, q or Esc quits.
@@ -68,6 +69,7 @@ Showcase :: struct {
     bar_names: [widgets.LoadingBarKind]string,
     toy_names: [widgets.LoadingToyKind]string,
     native: ^tui.NativeBackend,                          // the script compares the console with the frame (Windows)
+    mirror: ^vt.VtMirror,                                //   and what the bytes written give in an emulator (any platform)
 }
 
 main :: proc() {
@@ -95,8 +97,15 @@ Run :: proc() -> int {
         show.toy_names[kind] = strings.to_lower(fmt.tprintf("%v", kind))
     }
 
+    @(static) mirror: vt.VtMirror
+    @(static) mirror_cells: [2 * MAX_COLUMNS * MAX_ROWS]tui.Cell
+    backend: tui.Backend = tui.TuiNativeBackend(&native)
+    if SHOWCASE_TEST {
+        backend = vt.VtMirrorBackend(&mirror, backend, mirror_cells[:])
+    }
+    show.mirror = &mirror
     reason, ok := tui.TuiInit(&screen, {
-        backend = tui.TuiNativeBackend(&native),
+        backend = backend,
         options = tui.OPTIONS_DEFAULT,
         cells = cells[:],
         output = output[:],
@@ -145,6 +154,7 @@ Run :: proc() -> int {
         free_all(context.temp_allocator)
     }
     // the screen of the console against the last frame (the animated pages redraw most cells every frame): read before the close
+    mirror_differ, _, _, _, _, mirrored := vt.VtMirrorCompare(&mirror, &screen)
     when ODIN_OS == .Windows {
         differ, x, y, shown, want, read := tui.TuiNativeCompare(&native, &screen)
     }
@@ -155,6 +165,10 @@ Run :: proc() -> int {
             return 1
         }
     }
+    if !mirrored || mirror_differ > 0 {
+        fmt.eprintfln("showcase test FAILED: the bytes written give something else than the last frame in an emulator (%d cells; mirrored %v)", mirror_differ, mirrored)
+        return 1
+    }
     report: widgets.Report = player.report
     if !(report.ok && report.finished && report.failure_count == 0) {
         fmt.eprintfln("showcase test FAILED: %d of %d steps, %d frames", report.steps, len(player.script), report.frames)
@@ -164,7 +178,7 @@ Run :: proc() -> int {
         }
         return 1
     }
-    fmt.eprintfln("showcase test ok: %d steps, %d frames%s%s", report.steps, report.frames, ", basic glyphs" if screen.basic_glyphs else "", ", screen read back matches" when ODIN_OS == .Windows else "")
+    fmt.eprintfln("showcase test ok: %d steps, %d frames%s%s", report.steps, report.frames, ", basic glyphs" if screen.basic_glyphs else "", ", screen read back matches" when ODIN_OS == .Windows else ", emulator matches")
     return 0
 }
 
@@ -360,8 +374,12 @@ FontKept :: proc(c: ^widgets.ScriptContext) -> bool {
 
 // The console against the frame presented last (a check runs before the next one is drawn): on Windows, where the console can be read.
 ConsoleShowsFrame :: proc(c: ^widgets.ScriptContext) -> bool {
+    show: ^Showcase = cast(^Showcase)c.data
+    if differ, x, y, shown, want, mirrored := vt.VtMirrorCompare(show.mirror, c.ui.t); mirrored && differ > 0 {
+        fmt.eprintfln("  emulator: %d cells differ from the frame, the first at row %d column %d: %v, not %v", differ, x, y, shown, want)
+        return false
+    }
     when ODIN_OS == .Windows {
-        show: ^Showcase = cast(^Showcase)c.data
         differ, x, y, shown, want, read := tui.TuiNativeCompare(show.native, c.ui.t)
         if read && differ > 0 {
             fmt.eprintfln("  %d cells differ, the first at row %d column %d: the console shows %q, the frame %q", differ, y, x, shown, want)
