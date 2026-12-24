@@ -20,6 +20,7 @@ layout(location = 5) in vec4 r4;
 layout(location = 6) in vec4 r5;
 uniform mat4 viewProj;
 uniform vec4 params;                     // system time, snap, atlas width, atlas height
+uniform float yUp;
 out vec2 fragUv;
 out vec4 fragColour;
 `
@@ -28,7 +29,7 @@ VERTEX_MAIN :: `
 void main() {
     vec2 world;
     vec2 atlasPx;
-    if (!particle_vertex_2d(r0, r1, r2, r3, r4, r5, params.x, corner, params.y, world, atlasPx, fragColour)) {
+    if (!particle_vertex_2d(r0, r1, r2, r3, r4, r5, params.x, corner, params.y, yUp, world, atlasPx, fragColour)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         fragUv = vec2(0.0);
         return;
@@ -56,7 +57,7 @@ Drawer :: struct {
     corners:   u32,
     instances: u32,
     capacity:  int,
-    view_proj, params, atlas: i32,
+    view_proj, params, atlas, y_up: i32,
     uploaded:  int, // bytes copied by the last DrawerUpload
 }
 
@@ -74,6 +75,7 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     d.view_proj = rl.GetShaderLocation(d.shader, "viewProj")
     d.params = rl.GetShaderLocation(d.shader, "params")
     d.atlas = rl.GetShaderLocation(d.shader, "atlas")
+    d.y_up = rl.GetShaderLocation(d.shader, "yUp")
     d.capacity = capacity
 
     corners: [12]f32 = {0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1}
@@ -121,21 +123,26 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
 }
 
 // Uploads what changed and draws the system with `atlas` in the current 2D space. `snap` > 0 rounds every position to a grid of that many
-// world pixels (pixel art scaled up: the scale). `blend` as raylib's BeginBlendMode. Nothing is drawn when nothing lives.
-DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, snap: f32 = 0, blend: rl.BlendMode = .ALPHA) {
+// world pixels (pixel art scaled up: the scale). `blend` as raylib's BeginBlendMode. `y_up`: the current matrices make a world whose y
+// grows upwards (the frames stay upright, see `ParticleCorner`). Nothing is drawn when nothing lives.
+DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, snap: f32 = 0, blend: rl.BlendMode = .ALPHA, y_up: bool = false) {
     DrawerUpload(d, s)
     count: int = gp.ParticleSystemDrawCount(s)
     if count == 0 {
         return
     }
     rlgl.DrawRenderBatchActive()
-    view_proj: rl.Matrix = rlgl.GetMatrixProjection() * rlgl.GetMatrixModelview()
+    // rlPushMatrix / rlTranslatef / rlScalef go to rlgl's own transform (raylib applies it to vertices on the CPU), not to the modelview:
+    // taken in here too, so the particles follow them as raylib's own drawing does
+    view_proj: rl.Matrix = rlgl.GetMatrixProjection() * rlgl.GetMatrixModelview() * rlgl.GetMatrixTransform()
     params: [4]f32 = {s.time, snap, f32(atlas.width), f32(atlas.height)}
     rl.BeginBlendMode(blend)
     rlgl.DisableBackfaceCulling()
     rlgl.EnableShader(d.shader.id)
     rlgl.SetUniformMatrix(d.view_proj, view_proj)
     rlgl.SetUniform(d.params, &params, i32(rl.ShaderUniformDataType.VEC4), 1)
+    up: f32 = 1 if y_up else 0
+    rlgl.SetUniform(d.y_up, &up, i32(rl.ShaderUniformDataType.FLOAT), 1)
     // unit 0 by hand: rlSetUniformSampler only binds at raylib's own batch draw, which this draw is not
     unit: i32 = 0
     rlgl.SetUniform(d.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)

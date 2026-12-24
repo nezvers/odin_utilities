@@ -1,6 +1,7 @@
 package demo_raylib
 
 import rl "vendor:raylib"
+import rlgl "vendor:raylib/rlgl"
 import gp ".."
 import gr "../glue_raylib"
 import demo_common "../demo_common"
@@ -29,14 +30,21 @@ particlesUnload :: proc() {
 }
 
 // The picture in the render target, upside down (OpenGL)
-particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, background: [3]u8) -> (native: rawptr, flipped: bool) {
+particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, background: [3]u8, y_up: bool) -> (native: rawptr, flipped: bool) {
     if target.id == 0 || int(target.texture.width) != width || int(target.texture.height) != height {
         if target.id != 0 { rl.UnloadRenderTexture(target) }
         target = rl.LoadRenderTexture(i32(width), i32(height))
     }
     rl.BeginTextureMode(target)
     rl.ClearBackground({background.r, background.g, background.b, 255})
-    gr.DrawerDraw(&drawer, s, atlas, snap)
+    if y_up {
+        // a y up world from the bottom of the picture, what Karl2D's Camera.flip_y gives
+        rlgl.PushMatrix()
+        rlgl.Translatef(0, f32(height), 0)
+        rlgl.Scalef(1, -1, 1)
+    }
+    gr.DrawerDraw(&drawer, s, atlas, snap, y_up = y_up)
+    if y_up { rlgl.PopMatrix() }
     rl.EndTextureMode()
     return &target.texture, true
 }

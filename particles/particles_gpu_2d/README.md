@@ -11,7 +11,7 @@ odin run demo_karl2d
 
 What [particles_cpu_2d](../particles_cpu_2d/README.md) does (a frame strip over each particle's life, position, velocity, rotation, a scale that flips, an origin, a tint, positions rounded to the pixel art grid) with the work moved to the graphics card. A particle is written **once**, when it is spawned; the vertex shader works out where it is, how it is turned and which frame it shows from its age. A frame costs nothing per particle on the CPU, only what was spawned is copied to the GPU, and every particle of a system is **one draw call**, however different the effects in it are.
 
-Package `gpu_particles_2d`. Coordinates are pixels of the 2D world, y down, as the 2D drawing of raylib and Karl2D.
+Package `gpu_particles_2d`. Coordinates are pixels of the 2D world, y down, as the 2D drawing of raylib and Karl2D. A world with y up (Karl2D's `Camera.flip_y`, a physics world) works too: the Karl2D glue follows the camera's `flip_y`, the raylib glue takes `y_up = true` under a matrix that turns y up (`rlPushMatrix` / `rlScalef(1, -1, 1)` is followed). Frames stay upright, the origin is then measured from the frame's bottom left and rotation turns counter clockwise, as Karl2D draws textures under such a camera.
 
 ## How it works
 
@@ -84,6 +84,6 @@ The Karl2D glue is the same with the `Camera` as an argument (`gk.DrawerInit(&dr
 ## Limits
 
 - Motion is closed form: constant acceleration and drag, no collisions, no forces that change over time.
-- The Karl2D glue goes through the fork's 3D layer (the ring lives in an instance buffer of the layer that takes the dirty runs, as raylib's; `blend` takes `.Alpha`, `.Premultiplied` or `.Additive`), and `Camera.flip_y` is not followed.
+- The Karl2D glue goes through the fork's 3D layer (the ring lives in an instance buffer of the layer that takes the dirty runs, as raylib's; `blend` takes `.Alpha`, `.Premultiplied` or `.Additive`).
 - Particles are drawn in slot order, not sorted.
 - Frame rects are whole pixels in an atlas of at most 4096 x 4096 (`ATLAS_LIMIT`), strips of at most 65 535 frames and 255 per row.
