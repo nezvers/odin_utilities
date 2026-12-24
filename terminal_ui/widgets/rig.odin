@@ -1,12 +1,14 @@
 package widgets
 
+import "core:log"
 import "core:testing"
 import tui ".."
 import vt "../../virtual_terminal"
 
 // A Ui on a memory terminal, for the tests of the widgets: push events, draw a frame, read the rows back. It allocates (the memory backend
 // grows): tests only. Keep it on the heap (`new(UiRig)`): it holds two screens. The bytes the renderer writes also go through an emulator of
-// `virtual_terminal` (`mirror`): `ScriptRun` compares its screen with every frame presented.
+// `virtual_terminal` (`mirror`): `UiRigEnd` presents the frame and compares that screen with it; a difference is logged as an error, which
+// fails the test that drew it (once a rig), unless `mirror_quiet`. `mirror_differ` keeps the count of the last frame.
 
 RIG_COLUMNS_MAX :: 120
 RIG_ROWS_MAX :: 40
@@ -24,6 +26,9 @@ UiRig :: struct {
     row_text: [RIG_COLUMNS_MAX * 4]byte,
     mirror: vt.VtMirror,
     mirror_cells: [2 * RIG_COLUMNS_MAX * RIG_ROWS_MAX]tui.Cell,
+    mirror_differ: int,
+    mirror_quiet: bool,                                  // a test that makes a difference on purpose
+    mirror_logged: bool,
 }
 
 UiRigInit :: proc(rig: ^UiRig, columns: int, rows: int) {
@@ -44,8 +49,16 @@ UiRigBegin :: proc(rig: ^UiRig) {
     UiBegin(&rig.ui, rig.ui.now)
 }
 
+// Ends the frame and presents it, so the renderer runs in every test; the bytes it wrote must give the frame in the emulator.
 UiRigEnd :: proc(rig: ^UiRig) {
     UiEnd(&rig.ui)
+    tui.TuiPresent(&rig.screen)
+    differ, x, y, shown, want, mirrored := vt.VtMirrorCompare(&rig.mirror, &rig.screen)
+    rig.mirror_differ = differ if mirrored else 0
+    if rig.mirror_differ > 0 && !rig.mirror_quiet && !rig.mirror_logged {
+        rig.mirror_logged = true
+        log.errorf("the renderer's bytes give another screen: %d cells differ, the first at %d,%d: %q %v %v, not %q %v %v", differ, x, y, tui.TuiCharacter(shown), shown.style.fg, shown.style.attrs, tui.TuiCharacter(want), want.style.fg, want.style.attrs)
+    }
 }
 
 UiRigPush :: proc(rig: ^UiRig, event: tui.Event) {

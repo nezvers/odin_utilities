@@ -428,11 +428,10 @@ ScriptRun :: proc(rig: ^UiRig, script: []Step, frame: proc(ui: ^Ui, data: rawptr
         rig.ui.now = time.tick_add(rig.ui.now, 16 * time.Millisecond)
         UiRigBegin(rig)
         frame(&rig.ui, data)
-        UiRigEnd(rig)
-        tui.TuiPresent(&rig.screen)
-        if differ, x, y, shown, want, mirrored := vt.VtMirrorCompare(&rig.mirror, &rig.screen); mirrored && differ > 0 && !mirror_failed {
+        UiRigEnd(rig)                                    // presents; compares the emulator's screen
+        if rig.mirror_differ > 0 && !mirror_failed {
             mirror_failed = true
-            PlayerFail(&player, fmt.tprintf("the renderer's bytes give another screen: %d cells differ, the first at %d,%d: %q %v %v, not %q %v %v", differ, x, y, tui.TuiCharacter(shown), shown.style.fg, shown.style.attrs, tui.TuiCharacter(want), want.style.fg, want.style.attrs))
+            PlayerFail(&player, fmt.tprintf("the renderer's bytes give another screen: %d cells differ", rig.mirror_differ))
         }
     }
     // the checks after the last frame
@@ -502,6 +501,7 @@ ScriptMirrorTest :: proc(t: ^testing.T) {
         tui.TuiText(ui.t, 0, 0, "same every frame", {})
     }
     // a cell the renderer never sent (written into the emulator behind its back) stays there: the run fails, once
+    rig.mirror_quiet = true
     script := []Step{
         Wait(2),
         Expect(proc(c: ^ScriptContext) -> bool { rig: ^UiRig = cast(^UiRig)c.data; vt.VtWrite(&rig.mirror.vt, transmute([]byte)string("\x1b[3;5HX")); return true }, "a stray cell"),
@@ -510,4 +510,14 @@ ScriptMirrorTest :: proc(t: ^testing.T) {
     report: Report = ScriptRun(rig, script, draw, rig)
     testing.expect_value(t, report.failure_count, 1)
     testing.expect(t, report.failure_count == 1 && strings.contains(report.failures[0].message, "renderer's bytes give another screen"))
+
+    // a plain frame finds it too (UiRigEnd presents and compares); a frame that draws over the stray cell sends it and all is well again
+    UiRigBegin(rig)
+    draw(&rig.ui, nil)
+    UiRigEnd(rig)
+    testing.expect_value(t, rig.mirror_differ, 1)
+    UiRigBegin(rig)
+    tui.TuiText(rig.ui.t, 4, 2, "Y", {})
+    UiRigEnd(rig)
+    testing.expect_value(t, rig.mirror_differ, 0)
 }
