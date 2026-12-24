@@ -17,9 +17,11 @@
 const SPLAT_STREAM_PAGE = window.splatStreamPageBytes ?? 128 * 1024;
 const SPLAT_STREAM_PAGES_KEPT = Math.floor((96 * 1024 * 1024) / SPLAT_STREAM_PAGE);
 const SPLAT_STREAM_REQUESTS = window.splatStreamRequests ?? 24;
-// A chunk's prefix grows block by block through a contiguous range of the file and a block waits for the one before it, so a page that is
-// asked for brings the next ones with it (measured with a simulated latency of 6 frames: 60 000 splats resident after 20 frames, 40 without).
-const SPLAT_STREAM_READ_AHEAD = 3;
+// Pages read beyond the ones a read asks for. 0: with the graphics card (a headless browser in software GL draws too slowly to say anything) and a view that no
+// longer asks for more than it needs (demo `fill`), a read ahead only put bytes on the wire: bonsai view complete at 1 MB/s 6.0 s with 0, 8.5 with 1, 13.1 with 3
+// pages, at 4 MB/s 2.4 s against 4.0 s; only a very long delay (300 ms) gave 3 a small win on the Lego file (2.8 s against 3.2 s). A chunk's prefix grows block by block
+// through a contiguous range and a block waits for the one before it, which is what a read ahead was for (a simulated latency of 6 frames: 20 frames to 60 000 splats, 40 without).
+const SPLAT_STREAM_READ_AHEAD = 0;
 
 let splatStreamMemory = null;
 let splatStreamFiles = [];
@@ -236,6 +238,7 @@ const splatStreamJsImports = {
 		splat_stream_settled: function () {
 			if (window.splatStreamSettledMs === undefined) {
 				window.splatStreamSettledMs = performance.now() - (window.splatStreamOpenedAt || 0);
+				window.splatStreamSettledBytes = performance.getEntriesByType("resource").filter((e) => e.name.includes("splatc")).reduce((n, e) => n + e.encodedBodySize, 0);
 			}
 		},
 
