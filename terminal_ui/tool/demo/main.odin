@@ -15,8 +15,8 @@ import widgets "../../widgets"
 MAX_COLUMNS :: 400
 MAX_ROWS :: 120
 DEMO_TEST :: #config(DEMO_TEST, false)
-// The legacy console path (no escape sequences, cells written with WriteConsoleOutput) on any Windows console; with DEMO_TEST the report
-// also compares what the console shows with the cells of the last frame.
+// The legacy console path (no escape sequences, cells written with WriteConsoleOutput) on any Windows console. On Windows DEMO_TEST also
+// compares what the console shows with the cells of the last frame, on either path.
 DEMO_LEGACY :: #config(DEMO_LEGACY, false)
 
 LOG_LINES :: 8
@@ -138,17 +138,14 @@ Run :: proc() -> int {
         free_all(context.temp_allocator)
     }
 
-    shown_ok: bool = true
-    when ODIN_OS == .Windows {
-        if DEMO_TEST && DEMO_LEGACY {
-            shown_ok = DemoConsoleMatches(&native, &screen)
-        }
-    }
     if DEMO_TEST {
+        when ODIN_OS == .Windows {
+            shown_ok: bool = DemoConsoleMatches(&native, &screen)   // before the close gives the screen back
+        }
         tui.TuiClose(&screen)                            // so the report lands on a normal terminal
-        if DEMO_LEGACY {
+        when ODIN_OS == .Windows {
             fmt.eprintln("legacy console:", screen.legacy, "screen read back", "matches" if shown_ok else "DIFFERS")
-            if !screen.legacy || !shown_ok {
+            if screen.legacy != DEMO_LEGACY || !shown_ok {
                 return 1
             }
         }
