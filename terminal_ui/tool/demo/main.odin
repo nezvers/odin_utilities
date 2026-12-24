@@ -267,7 +267,7 @@ DemoScript :: proc() -> []widgets.Step {
         widgets.DragOn(.LIST, "Planets", 0, 6, 6),
         widgets.Wait(1),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; return demo.planet.offset > 0 && demo.planet.selected > 1 && widgets.TextShown(c, 0, fmt.tprintf("on %s", PLANETS[demo.planet.selected])) && c.ui.active == nil }, "a drag below the list scrolls it and the release ends the drag"),
-        widgets.DragOn(.LIST, "Planets", 0, -6, 6),
+        widgets.DragOn(.LIST, "Planets", 0, -12, 12),        // 8 planets, at least 1 row: 12 moves reach the top from anywhere
         widgets.Wait(1),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; return demo.planet.offset == 0 && demo.planet.selected == 0 && widgets.TextShown(c, 0, "on Mercury") }, "a drag above the list scrolls it back to the first"),
     }
