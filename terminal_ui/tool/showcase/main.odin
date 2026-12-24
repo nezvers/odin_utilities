@@ -183,7 +183,7 @@ Run :: proc() -> int {
         }
         return 1
     }
-    fmt.eprintfln("showcase test ok: %d steps, %d frames%s%s", report.steps, report.frames, ", basic glyphs" if screen.basic_glyphs else "", ", screen read back matches" when ODIN_OS == .Windows else ", emulator matches")
+    fmt.eprintfln("showcase test ok: %d steps, %d frames%s%s", report.steps, report.frames, (", narrow glyphs" if screen.narrow_glyphs else ", basic glyphs") if screen.basic_glyphs else "", ", screen read back matches" when ODIN_OS == .Windows else ", emulator matches")
     return 0
 }
 

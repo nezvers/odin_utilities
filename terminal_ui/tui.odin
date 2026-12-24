@@ -54,8 +54,16 @@ Backend :: struct #all_or_none {
     draw: proc(state: rawptr, t: ^Tui) -> bool,
     // The mouse reports are switched on or off while running (the console modes of a native console; escape sequences are the caller's, `TuiMouse`).
     mouse: proc(state: rawptr, on: bool),
-    // True when the terminal's font lacks many symbols and has no fallback (the classic Windows console): `BasicGlyph` replaces them.
-    basic_glyphs: proc(state: rawptr) -> bool,
+    // What the terminal's font has when it has no fallback (the classic Windows console): `BasicGlyph` replaces what it lacks.
+    glyphs: proc(state: rawptr) -> GlyphSupport,
+}
+
+// FULL: a terminal with fallback fonts. BASIC: one font with the box lines, blocks and arrows (Consolas). NARROW: one font with little more than
+// code page 437 (Lucida Console, the raster fonts): heavy and rounded lines, small triangles and the large dot are replaced too.
+GlyphSupport :: enum u8 {
+    FULL,
+    BASIC,
+    NARROW,
 }
 
 TuiConfig :: struct {
@@ -105,7 +113,8 @@ Tui :: struct {
     raw_shown_count: int,
     terminal: Terminal,
     legacy: bool,                                        // see `Backend.legacy`
-    basic_glyphs: bool,                                  // see `Backend.basic_glyphs`; a program may set it itself
+    basic_glyphs: bool,                                  // see `Backend.glyphs` (BASIC or NARROW); a program may set it itself
+    narrow_glyphs: bool,                                 //   NARROW (only read with `basic_glyphs`)
     links: []Link,
     link_count: int,
     title: [TITLE_MAX]u8,
@@ -138,7 +147,8 @@ TuiInit :: proc(t: ^Tui, config: TuiConfig) -> (reason: string, ok: bool) {
     }
     t.open = true
     t.legacy = t.backend.legacy(t.backend.state)
-    t.basic_glyphs = t.backend.basic_glyphs(t.backend.state)
+    glyphs: GlyphSupport = t.backend.glyphs(t.backend.state)
+    t.basic_glyphs, t.narrow_glyphs = glyphs != .FULL, glyphs == .NARROW
     TuiEnter(t)
     columns, rows := t.backend.size(t.backend.state)
     TuiResizeScreen(t, columns, rows)

@@ -67,6 +67,48 @@ function splatStreamRequest(file, page, speculative) {
 	});
 }
 
+// Until the first picture is drawn, a read shorter than a page (a small chunk of the nearest view, or the header) is served from granules of 16 KiB
+// instead of whole pages: the chunks of a view are many and small and scattered in the file, so a 128 KiB page for each of them put 4.8 MB on the wire
+// for 250 KB of splats (bonsai, 4 MB/s). The granules a read is missing are fetched as one range; the demo's reads change length with its byte budget,
+// so what is kept is whole granules, never an exact range.
+const SPLAT_STREAM_GRANULE = 16 * 1024;
+
+function splatStreamRequestSmall(file, first, last) {
+	for (let g = first; g <= last; g++) {
+		file.smallPending.add(g);
+	}
+	file.inFlight += 1;
+	const start = first * SPLAT_STREAM_GRANULE;
+	const end = (last + 1) * SPLAT_STREAM_GRANULE;
+	fetch(file.url, { headers: { Range: `bytes=${start}-${end - 1}` }, cache: "no-store" }).then((response) => {
+		if (response.status === 206) {
+			const total = /\/(\d+)$/.exec(response.headers.get("Content-Range") || "");
+			if (total) {
+				file.size = Number(total[1]);
+			}
+			window.splatStreamRangeAnswers = (window.splatStreamRangeAnswers || 0) + 1;
+			return response.arrayBuffer().then((buffer) => new Uint8Array(buffer));
+		}
+		if (response.status === 200) {
+			return response.arrayBuffer().then((buffer) => new Uint8Array(buffer).slice(start, end));
+		}
+		throw new Error(`status ${response.status}`);
+	}).then((bytes) => {
+		for (let g = first; g <= last; g++) {
+			file.small.set(g, bytes.subarray((g - first) * SPLAT_STREAM_GRANULE, (g - first + 1) * SPLAT_STREAM_GRANULE));
+		}
+	}).catch((error) => {
+		console.error("splat_stream: could not read", file.url, error);
+		file.failed = true;
+	}).finally(() => {
+		for (let g = first; g <= last; g++) {
+			file.smallPending.delete(g);
+		}
+		file.inFlight -= 1;
+		window.splatStreamPagesLoaded = (window.splatStreamPagesLoaded || 0) + 1;
+	});
+}
+
 // Gives up the least recently used pages beyond the limit
 function splatStreamEvict(file) {
 	while (file.pages.size > SPLAT_STREAM_PAGES_KEPT) {
@@ -88,7 +130,7 @@ const splatStreamJsImports = {
 			if (!window.splatStreamOpenedAt) {
 				window.splatStreamOpenedAt = performance.now(); // the clock of "the first picture" (tool/web_stream --measure)
 			}
-			splatStreamFiles.push({ url: splatStreamString(urlPointer, urlLength), pages: new Map(), pending: new Set(), inFlight: 0, failed: false, size: 0 });
+			splatStreamFiles.push({ url: splatStreamString(urlPointer, urlLength), pages: new Map(), pending: new Set(), small: new Map(), smallPending: new Set(), inFlight: 0, failed: false, size: 0 });
 			return splatStreamFiles.length; // 0 is "no file"
 		},
 
@@ -102,22 +144,56 @@ const splatStreamJsImports = {
 			const lastPage = Math.floor((offset + length - 1) / SPLAT_STREAM_PAGE);
 			let ready = true;
 			for (let page = firstPage; page <= lastPage; page++) {
-				if (file.pages.has(page)) {
-					continue;
+				if (!file.pages.has(page)) {
+					ready = false;
+					break;
 				}
-				ready = false;
-				if (!file.pending.has(page) && file.inFlight < SPLAT_STREAM_REQUESTS) {
+			}
+			if (!ready && length < SPLAT_STREAM_PAGE && window.splatStreamFirstPictureMs === undefined) {
+				const first = Math.floor(offset / SPLAT_STREAM_GRANULE);
+				const last = Math.floor((offset + length - 1) / SPLAT_STREAM_GRANULE);
+				let missingFirst = -1;
+				let missingLast = -1;
+				for (let g = first; g <= last; g++) {
+					if (!file.small.has(g) && !file.smallPending.has(g)) {
+						if (missingFirst < 0) {
+							missingFirst = g;
+						}
+						missingLast = g;
+					}
+				}
+				if (missingFirst >= 0 && file.inFlight < SPLAT_STREAM_REQUESTS) {
+					splatStreamRequestSmall(file, missingFirst, missingLast);
+				}
+				for (let g = first; g <= last; g++) {
+					if (!file.small.has(g)) {
+						return 0;
+					}
+				}
+				const target = new Uint8Array(splatStreamMemory.buffer, pointer, length);
+				let done = 0;
+				for (let g = first; g <= last; g++) {
+					const bytes = file.small.get(g);
+					const from = Math.max(offset, g * SPLAT_STREAM_GRANULE) - g * SPLAT_STREAM_GRANULE;
+					const count = Math.min(length - done, bytes.length - from);
+					if (count <= 0) {
+						return -1; // the file ends before the range does
+					}
+					target.set(bytes.subarray(from, from + count), done);
+					done += count;
+				}
+				return done === length ? 1 : -1;
+			}
+			if (window.splatStreamFirstPictureMs !== undefined && file.small.size > 0) {
+				file.small.clear(); // the first picture is out: pages from here on
+			}
+			for (let page = firstPage; page <= lastPage; page++) {
+				if (!file.pages.has(page) && !file.pending.has(page) && file.inFlight < SPLAT_STREAM_REQUESTS) {
 					splatStreamRequest(file, page, false);
 				}
 			}
-			// Until the first picture is drawn a read shorter than a page is a small chunk (or the header) of the nearest view, and its neighbours in the
-			// file are other chunks of that view: 3 pages of read ahead for each of them put 6.9 MB on the wire before the first picture (bonsai, 4 MB/s,
-			// 1.9 s), none made the rest of the view slow to complete (13 s against 7), one page is the compromise (4.9 MB, 1.4 s, complete in 8.9 s).
 			if (!ready) {
-				let ahead = window.splatStreamReadAhead ?? SPLAT_STREAM_READ_AHEAD;
-				if (length < SPLAT_STREAM_PAGE && window.splatStreamFirstPictureMs === undefined) {
-					ahead = Math.min(ahead, 1);
-				}
+				const ahead = window.splatStreamReadAhead ?? SPLAT_STREAM_READ_AHEAD;
 				for (let page = lastPage + 1; page <= lastPage + ahead; page++) {
 					if (!file.pages.has(page) && !file.pending.has(page) && file.inFlight < SPLAT_STREAM_REQUESTS && page * SPLAT_STREAM_PAGE < file.size) {
 						splatStreamRequest(file, page, true);
