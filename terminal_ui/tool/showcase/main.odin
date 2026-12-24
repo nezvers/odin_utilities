@@ -425,7 +425,7 @@ ShowcaseScript :: proc() -> []widgets.Step {
         widgets.KeyChar('0'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "Cat") && widgets.TextShown(c, 0, "$ cat") }, "the cat sits"),
         widgets.KeyChar('s'), widgets.Wait(3),
-        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "Subway map") }, "the subway map of this repository is drawn"),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "Subway map") && widgets.ThingShown(c, .TAB, "s subway") }, "the subway map of this repository is drawn, its name scrolled into view"),
         // the page names take the mouse: a click, a drag along them that ends below the row, the wheel
         widgets.ClickOn(.TAB, "2 animals"), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return (^Showcase)(c.data).page == .ANIMALS && widgets.ThingShown(c, .GAUGE, "crab") }, "a click on a page name shows it"),

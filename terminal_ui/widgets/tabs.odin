@@ -5,6 +5,7 @@ import tui ".."
 
 // A row of tab titles (markup) separated by "│". Left Right (h l) Home End switch while the row has the focus; a click on a title selects it, dragging
 // along the row selects the title under the pointer (also outside the row while the button is held), the wheel steps to the previous or next one.
+// Titles wider than the row scroll so the selected one is in view, with ‹ and › where titles are hidden (a click on one steps that way).
 // `selected` is the identity for focus. Returns true when `selected^` changed.
 Tabs :: proc(ui: ^Ui, area: tui.Rect, titles: []string, selected: ^int) -> (changed: bool) {
     if area.width <= 0 || area.height <= 0 || len(titles) == 0 {
@@ -42,6 +43,8 @@ Tabs :: proc(ui: ^Ui, area: tui.Rect, titles: []string, selected: ^int) -> (chan
             UiConsume(ui, index)
         }
     }
+    // where the titles were on the frame the pointer saw
+    view: TabsView = TabsLayout(ui, area, titles, clamp(selected^, 0, count - 1))
     mice: EventIter
     for mouse, index in UiNextMouse(ui, selected, area, &mice) {
         inside: bool = tui.TuiRectContains(area, mouse.x, mouse.y)
@@ -55,14 +58,14 @@ Tabs :: proc(ui: ^Ui, area: tui.Rect, titles: []string, selected: ^int) -> (chan
                 continue
             }
             ui.focus, ui.active = selected, selected     // held: the drag goes on outside the row
-            if tab, on := TabsAt(ui, area, titles, mouse.x); on {
+            if tab, on := TabsAt(ui, view, titles, selected^, mouse.x); on {
                 selected^ = tab
             }
         case .DRAG:
             if ui.active != selected {
                 continue
             }
-            if tab, on := TabsAt(ui, area, titles, mouse.x); on {
+            if tab, on := TabsAt(ui, view, titles, selected^, mouse.x); on {
                 selected^ = tab                          // the row only says where along it: above or below it counts too
             }
         case .RELEASE:
@@ -87,10 +90,18 @@ Tabs :: proc(ui: ^Ui, area: tui.Rect, titles: []string, selected: ^int) -> (chan
     }
     selected^ = clamp(selected^, 0, count - 1)
 
+    view = TabsLayout(ui, area, titles, selected^)
     pointer_x, _, hot := UiHover(ui, selected, area)
-    right: int = area.x + area.width
-    x: int = area.x
-    for title, tab in titles {
+    right: int = view.limit
+    if view.left_mark {
+        tui.TuiPut(ui.t, area.x, area.y, '‹', ui.theme.muted)
+    }
+    if view.right_mark {
+        tui.TuiPut(ui.t, area.x + area.width - 1, area.y, '›', ui.theme.muted)
+    }
+    x: int = view.start
+    for title, shown in titles[view.first:] {
+        tab: int = shown + view.first
         if x >= right {
             break
         }
@@ -115,14 +126,70 @@ Tabs :: proc(ui: ^Ui, area: tui.Rect, titles: []string, selected: ^int) -> (chan
     return selected^ != old
 }
 
-// The title at column `x` of the row; the separator after a title belongs to no tab.
+// Which titles show where. Worked out from the selection alone (no scroll state): the first title is the lowest one from which the selected
+// one still ends inside the row.
 @(private)
-TabsAt :: proc(ui: ^Ui, area: tui.Rect, titles: []string, x: int) -> (tab: int, on: bool) {
-    left: int = area.x
-    for title, index in titles {
-        next: int = left + TabsWidth(ui, title)
+TabsView :: struct {
+    first: int,                                          // the first title shown
+    start: int,                                          // its column
+    limit: int,                                          // the column where titles are cut
+    left_mark, right_mark: bool,                         // ‹ and ›: titles hidden on that side
+    area: tui.Rect,
+}
+
+@(private)
+TabsLayout :: proc(ui: ^Ui, area: tui.Rect, titles: []string, selected: int) -> (view: TabsView) {
+    right: int = area.x + area.width
+    view = {start = area.x, limit = right, area = area}
+    total: int = len(titles) - 1
+    for title in titles {
+        total += TabsWidth(ui, title)
+    }
+    if total <= area.width {
+        return
+    }
+    view.limit = right - 1                               // the cell of ›
+    for view.first < selected {
+        view.start = area.x + (1 if view.first > 0 else 0)  // the cell of ‹
+        end: int = view.start - 1
+        for title in titles[view.first:selected + 1] {
+            end += TabsWidth(ui, title) + 1
+        }
+        if end <= view.limit {
+            break
+        }
+        view.first += 1
+    }
+    view.start = area.x + (1 if view.first > 0 else 0)
+    view.left_mark = view.first > 0
+    end: int = view.start - 1
+    for title in titles[view.first:] {
+        end += TabsWidth(ui, title) + 1
+    }
+    view.right_mark = end > view.limit
+    if !view.right_mark {
+        view.limit = right
+    }
+    return
+}
+
+// The title at column `x` of the row as `view` shows it; the separator after a title belongs to no tab, ‹ and › step from `selected`.
+@(private)
+TabsAt :: proc(ui: ^Ui, view: TabsView, titles: []string, selected: int, x: int) -> (tab: int, on: bool) {
+    if view.left_mark && x == view.area.x {
+        return max(selected - 1, 0), true
+    }
+    if view.right_mark && x == view.area.x + view.area.width - 1 {
+        return min(selected + 1, len(titles) - 1), true
+    }
+    left: int = view.start
+    for title, index in titles[view.first:] {
+        if left >= view.limit {
+            break
+        }
+        next: int = min(left + TabsWidth(ui, title), view.limit)
         if x >= left && x < next {
-            return index, true
+            return index + view.first, true
         }
         left = next + 1
     }
@@ -210,8 +277,34 @@ TabsTest :: proc(t: ^testing.T) {
     testing.expect(t, !Tabs(&rig.ui, {0, 2, 0, 1}, titles[:], &selected))
     UiRigEnd(rig)
     testing.expect_value(t, selected, 0)
-    testing.expect_value(t, UiRigRow(rig, 1), " One │ Tw")
+    testing.expect_value(t, UiRigRow(rig, 1), " One │ T›")
     testing.expect_value(t, UiRigRow(rig, 2), "")
+
+    // the selected title scrolls into view: hidden titles leave ‹ or ›, which step that way when clicked
+    Frame :: proc(rig: ^UiRig, titles: []string, selected: ^int) {
+        UiRigBegin(rig)
+        Tabs(&rig.ui, {0, 1, 9, 1}, titles, selected)
+        UiRigEnd(rig)
+    }
+    selected = 2
+    Frame(rig, titles[:], &selected)
+    testing.expect_value(t, UiRigRow(rig, 1), "‹ 世界")
+    selected = 1
+    Frame(rig, titles[:], &selected)
+    testing.expect_value(t, UiRigRow(rig, 1), "‹ Two │ ›")
+    UiRigMouse(rig, .PRESS, 8, 1)
+    UiRigMouse(rig, .RELEASE, 8, 1)
+    Frame(rig, titles[:], &selected)
+    testing.expect_value(t, selected, 2)
+    UiRigMouse(rig, .PRESS, 0, 1)
+    UiRigMouse(rig, .RELEASE, 0, 1)
+    Frame(rig, titles[:], &selected)
+    testing.expect_value(t, selected, 1)
+    UiRigMouse(rig, .PRESS, 3, 1)                        // a title as shown, not as it would be unscrolled
+    UiRigMouse(rig, .RELEASE, 3, 1)
+    Frame(rig, titles[:], &selected)
+    testing.expect_value(t, selected, 1)
+    testing.expect_value(t, UiRigRow(rig, 1), "‹ Two │ ›")
 }
 
 @(test)
