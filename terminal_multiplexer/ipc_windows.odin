@@ -6,9 +6,9 @@ import "core:os"
 import "core:strings"
 import "core:sys/windows"
 
-// The local connection between the server and its clients, a named pipe. Only the owner (and the system) may open it, remote machines are refused, the first
-// instance must be ours (nobody else made a pipe of that name before), and a client lets a server that is not ours identify it but not act as it. All reads and
-// the server's writes return at once.
+// The local connection between the server and its clients, a named pipe. Only the owner (and the system) may open it, and the users of `server-access`
+// (`IpcListenerAllow`); remote machines are refused, the first instance must be ours (nobody else made a pipe of that name before), and a client lets a
+// server that is not ours identify it but not act as it. All reads and the server's writes return at once.
 
 @(private = "file")
 PIPE_ACCESS_DUPLEX :: 0x00000003
@@ -28,12 +28,19 @@ ERROR_NO_DATA :: 232
 ERROR_PIPE_CONNECTED :: 535
 @(private = "file")
 PIPE_BUFFER :: 64 * 1024
+// What a client asks for and a guest of `server-access` gets: read, and write data. Not GENERIC_WRITE: for a pipe that includes the right to make an instance
+// of it (FILE_APPEND_DATA), with which a guest could serve the pipe's name to other clients.
+@(private = "file")
+FILE_WRITE_DATA :: 0x0002
+@(private = "file")
+CLIENT_RIGHTS :: 0x00120089 | FILE_WRITE_DATA            // FILE_GENERIC_READ and FILE_WRITE_DATA
 
 foreign import advapi32 "system:Advapi32.lib"
 
 @(default_calling_convention = "system", private = "file")
 foreign advapi32 {
     ConvertStringSecurityDescriptorToSecurityDescriptorW :: proc(text: [^]u16, revision: windows.DWORD, descriptor: ^rawptr, size: ^windows.ULONG) -> windows.BOOL ---
+    ConvertSecurityDescriptorToStringSecurityDescriptorW :: proc(descriptor: rawptr, revision: windows.DWORD, information: windows.DWORD, text: ^[^]u16, length: ^windows.ULONG) -> windows.BOOL ---
 }
 
 IpcConn :: struct {
@@ -49,10 +56,11 @@ IpcListener :: struct {
     open: bool,
 }
 
+// A name is the server's (`default`) and the pipe is the user's, else it is the whole path of a pipe (`-S \\.\pipe\mux-other-default`).
 @(private = "file")
 PipeName :: proc(name: string, into: []u16) -> bool {
     owner: string = os.get_env("USERNAME", context.temp_allocator)
-    full: string = fmt.tprintf(`\\.\pipe\mux-%s-%s`, owner, name)
+    full: string = name if strings.has_prefix(name, `\\.\pipe\`) else fmt.tprintf(`\\.\pipe\mux-%s-%s`, owner, name)
     wide := windows.utf8_to_utf16(full, context.temp_allocator)
     if len(wide) >= len(into) {
         return false
@@ -74,11 +82,7 @@ IpcListen :: proc(l: ^IpcListener, name: string) -> (reason: string, ok: bool) {
     if !PipeName(name, l.name[:]) {
         return "the name is too long", false
     }
-    // protected list, the owner and the system have all rights, nobody else any
-    sddl := windows.utf8_to_utf16("D:P(A;;GA;;;OW)(A;;GA;;;SY)", context.temp_allocator)
-    terminated: []u16 = make([]u16, len(sddl) + 1, context.temp_allocator)
-    copy(terminated, sddl)
-    if !ConvertStringSecurityDescriptorToSecurityDescriptorW(raw_data(terminated), 1, &l.descriptor, nil) {
+    if !PipeDescriptor(l, nil) {
         return "cannot make the security descriptor", false
     }
     l.pending = PipeInstance(l, true)
@@ -113,6 +117,57 @@ IpcAccept :: proc(l: ^IpcListener) -> (conn: IpcConn, ok: bool) {
     return conn, true
 }
 
+// A protected list: the owner and the system have all rights, the `guests` (users and groups of `server-access`) read and write data, nobody else any.
+@(private = "file")
+PipeDescriptor :: proc(l: ^IpcListener, guests: []UserId) -> bool {
+    text: strings.Builder = strings.builder_make(context.temp_allocator)
+    strings.write_string(&text, "D:P(A;;GA;;;OW)(A;;GA;;;SY)")
+    for guest in guests {
+        sid: string = UserIdText(guest)
+        if sid != "" {
+            fmt.sbprintf(&text, "(A;;0x%x;;;%s)", CLIENT_RIGHTS, sid)
+        }
+    }
+    sddl := windows.utf8_to_utf16(strings.to_string(text), context.temp_allocator)
+    terminated: []u16 = make([]u16, len(sddl) + 1, context.temp_allocator)
+    copy(terminated, sddl)
+    descriptor: rawptr
+    if !ConvertStringSecurityDescriptorToSecurityDescriptorW(raw_data(terminated), 1, &descriptor, nil) {
+        return false
+    }
+    if l.descriptor != nil {
+        windows.LocalFree(l.descriptor)
+    }
+    l.descriptor = descriptor
+    return true
+}
+
+// Lets the users and groups of `server-access` open the pipe (none: the owner alone). The instance that waits was made with the list before: a new one
+// takes its place, made before the old one is closed so that the name is never free for somebody else's first instance.
+IpcListenerAllow :: proc(l: ^IpcListener, guests: []UserId) -> bool {
+    if !l.open || !PipeDescriptor(l, guests) {
+        return false
+    }
+    next: windows.HANDLE = PipeInstance(l, false)
+    if next == windows.INVALID_HANDLE_VALUE {
+        return false
+    }
+    windows.CloseHandle(l.pending)
+    l.pending = next
+    return true
+}
+
+// The access list of the pipe as SDDL text, for tests.
+IpcListenerAccessText :: proc(l: ^IpcListener) -> string {
+    wide: [^]u16
+    if l.descriptor == nil || !ConvertSecurityDescriptorToStringSecurityDescriptorW(l.descriptor, 1, 0x4, &wide, nil) {   // DACL_SECURITY_INFORMATION
+        return ""
+    }
+    defer windows.LocalFree(wide)
+    text, _ := windows.wstring_to_utf8(windows.wstring(wide), -1, context.temp_allocator)
+    return text
+}
+
 IpcListenerClose :: proc(l: ^IpcListener) {
     if l.open {
         windows.CloseHandle(l.pending)
@@ -127,7 +182,7 @@ IpcConnect :: proc(name: string) -> (conn: IpcConn, ok: bool) {
         return
     }
     for _ in 0 ..< 20 {
-        handle: windows.HANDLE = windows.CreateFileW(cstring16(&wide[0]), windows.GENERIC_READ | windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nil)
+        handle: windows.HANDLE = windows.CreateFileW(cstring16(&wide[0]), CLIENT_RIGHTS, 0, nil, windows.OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nil)
         if handle != windows.INVALID_HANDLE_VALUE {
             return {handle, true, false}, true
         }

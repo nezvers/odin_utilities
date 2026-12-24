@@ -42,6 +42,9 @@ Server :: struct {
     listing_buffer: int,                                 // the same for `list-buffers`: the index of the buffer + 1
     listing_client: int,                                 // the slot + 1 of the client `list-clients` expands its format for
     detach: [SERVER_CLIENTS_MAX]bool,                    // `detach-client -t`: the daemon sends these away
+    access: [ACCESS_MAX]AccessEntry,                     // `server-access` (access.odin)
+    access_count: int,
+    access_serial: int,                                  // counts the changes: the daemon checks its clients and its listener again
     lock: [SERVER_CLIENTS_MAX]bool,
     suspend: [SERVER_CLIENTS_MAX]bool,                   // `suspend-client`, as `lock`                      // `lock-client` and its kin: the daemon locks these (`lock.odin`)
     alerts: [ALERTS_MAX]Alert,                           // what `AlertsCheck` found for the clients
@@ -156,6 +159,7 @@ BuffersDestroy :: proc(sv: ^Server) {
 
 ServerInit :: proc(sv: ^Server, allocator: mem.Allocator) {
     sv^ = {allocator = allocator, started = Now()}
+    AccessInit(sv)
     OptionsInit(&sv.global, nil, allocator)
     sv.environment.allocator = allocator
 }

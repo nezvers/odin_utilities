@@ -6,7 +6,8 @@ import "core:os"
 import "core:strings"
 import "core:sys/posix"
 
-// The local connection between the server and its clients, a Unix socket in a folder only its owner can enter. All reads and the server's writes return at once.
+// The local connection between the server and its clients, a Unix socket in a folder only its owner can read (others may pass through it to the socket when
+// `server-access` lists them: `IpcListenerAllow`). All reads and the server's writes return at once.
 
 IpcConn :: struct {
     fd: posix.FD,
@@ -18,11 +19,16 @@ IpcListener :: struct {
     fd: posix.FD,
     path: [104]byte,                                     // the shortest `sun_path` of the systems
     path_length: int,
+    private: bool,                                       // in its own folder (a name, not a path given with `-S`): the folder's mode is ours to set
     open: bool,
 }
 
+// A name is the server's (`default`) in the user's private folder, a path (`-S /tmp/mux-1000/default`) is taken as it is.
 @(private = "file")
 SocketPath :: proc(name: string) -> (path: string, ok: bool) {
+    if strings.contains_rune(name, '/') {
+        return name, len(name) < 104
+    }
     base: string = os.get_env("MUX_TMPDIR", context.temp_allocator)
     if base == "" {
         base = "/tmp"
@@ -30,9 +36,9 @@ SocketPath :: proc(name: string) -> (path: string, ok: bool) {
     folder: string = fmt.tprintf("%s/mux-%d", base, posix.getuid())
     folder_c: cstring = strings.clone_to_cstring(folder, context.temp_allocator)
     posix.mkdir(folder_c, {.IRUSR, .IWUSR, .IXUSR})
-    // a folder somebody else made under this name is not used
+    // a folder somebody else made under this name is not used, nor one others can read or write (passing through is what `server-access` allows)
     info: posix.stat_t
-    if posix.lstat(folder_c, &info) != .OK || !posix.S_ISDIR(info.st_mode) || info.st_uid != posix.getuid() || info.st_mode & {.IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH} != {} {
+    if posix.lstat(folder_c, &info) != .OK || !posix.S_ISDIR(info.st_mode) || info.st_uid != posix.getuid() || info.st_mode & {.IRGRP, .IWGRP, .IROTH, .IWOTH} != {} {
         return "", false
     }
     path = fmt.tprintf("%s/%s", folder, name)
@@ -80,8 +86,43 @@ IpcListen :: proc(l: ^IpcListener, name: string) -> (reason: string, ok: bool) {
     }
     NonBlocking(l.fd)
     l.path_length = copy(l.path[:], path)
+    l.private = !strings.contains_rune(name, '/')
     l.open = true
     return "", true
+}
+
+// Lets the users of `server-access` reach the socket (none: the owner alone): its own folder may be passed through and the socket written by others. Who
+// may stay is decided by the server's list, as in tmux; a socket given with `-S` is left as its owner made it.
+IpcListenerAllow :: proc(l: ^IpcListener, guests: []UserId) -> bool {
+    if !l.open || !l.private {
+        return l.open
+    }
+    path: string = string(l.path[:l.path_length])
+    folder: string = path[:strings.last_index_byte(path, '/')]
+    open: bool = len(guests) > 0
+    folder_mode: posix.mode_t = {.IRUSR, .IWUSR, .IXUSR, .IXGRP, .IXOTH} if open else {.IRUSR, .IWUSR, .IXUSR}
+    socket_mode: posix.mode_t = {.IRUSR, .IWUSR, .IRGRP, .IWGRP, .IROTH, .IWOTH} if open else {.IRUSR, .IWUSR}
+    return posix.chmod(strings.clone_to_cstring(folder, context.temp_allocator), folder_mode) == .OK && posix.chmod(strings.clone_to_cstring(path, context.temp_allocator), socket_mode) == .OK
+}
+
+// The modes of the folder and the socket, for tests.
+IpcListenerAccessText :: proc(l: ^IpcListener) -> string {
+    path: string = string(l.path[:l.path_length])
+    folder: string = path[:max(strings.last_index_byte(path, '/'), 0)]
+    a, b: posix.stat_t
+    posix.stat(strings.clone_to_cstring(folder, context.temp_allocator), &a)
+    posix.stat(strings.clone_to_cstring(path, context.temp_allocator), &b)
+    return fmt.tprintf("%o %o", ModeBits(a.st_mode) & 0o777, ModeBits(b.st_mode) & 0o777)
+}
+
+// mode_t is 4 bytes on Linux, 2 on macOS.
+@(private = "file")
+ModeBits :: proc(mode: posix.mode_t) -> u32 {
+    when size_of(posix.mode_t) == 2 {
+        return u32(transmute(u16)mode)
+    } else {
+        return transmute(u32)mode
+    }
 }
 
 IpcAccept :: proc(l: ^IpcListener) -> (conn: IpcConn, ok: bool) {
