@@ -575,15 +575,17 @@ draw :: proc(ctx: ^kit.Context) {
     } else {
         visible = splats.SplatsProject(scene[:budget], view, projected[:])
     }
+    // the thinning plans with the chunks' spheres: when the budget is what limits the picture, steer the planned number so that the drawn one comes to `budget`
+    if chunk_mode && visible > 0 && (!streaming || stream_view_ready) && f32(chosen_total) >= 0.9 * f32(min(int(f32(budget) * fill), SPLATS_MAX)) {
+        fill = math.clamp(fill * math.pow(f32(budget) / f32(visible), 0.3), 0.3, 8)
+    }
+    // the planned number is only about the budget (see `fill`): the budget stays a cap, and what is cut is the end of the list, the farthest chunk
+    visible = min(visible, drawn_count)
     sh_view: splats.ShView = {frame = sh_frame, eye = eye, by_source = streaming}
     coefficients: []f16 = stream_sh if streaming else sh
     gpu_shades: bool = gpu_mode && gpu_ready && sh_gpu
     if chunk_mode && sh_on && !gpu_shades {
         splats.ShShade(projected[:visible], all, coefficients, sh_degree, sh_frame, eye, streaming)
-    }
-    // the thinning plans with the chunks' spheres: when the budget is what limits the picture, steer the planned number so that the drawn one comes to `budget`
-    if chunk_mode && visible > 0 && (!streaming || stream_view_ready) && f32(chosen_total) >= 0.9 * f32(min(int(f32(budget) * fill), SPLATS_MAX)) {
-        fill = math.clamp(fill * math.pow(f32(budget) / f32(visible), 0.3), 0.3, 8)
     }
     project_done: time.Tick = time.tick_now()
     splats.SplatsSort(projected[:visible], order[:], keys[:], &counts)
