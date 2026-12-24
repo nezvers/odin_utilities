@@ -399,7 +399,7 @@ ConsoleShowsFrame :: proc(c: ^widgets.ScriptContext) -> bool {
 
 // Visits every page and checks what it lists.
 ShowcaseScript :: proc() -> []widgets.Step {
-    @(static) script: [45]widgets.Step
+    @(static) script: [47]widgets.Step
     script = {
         widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { _, ok := widgets.UiAccessFind(c.ui, .GAUGE, "hearts"); return ok }, "the loading page lists its bars"),
@@ -426,7 +426,9 @@ ShowcaseScript :: proc() -> []widgets.Step {
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "Cat") && widgets.TextShown(c, 0, "$ cat") }, "the cat sits"),
         widgets.KeyChar('s'), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .CHART, "Subway map") && widgets.ThingShown(c, .TAB, "s subway") }, "the subway map of this repository is drawn, its name scrolled into view"),
-        // the page names take the mouse: a click, a drag along them that ends below the row, the wheel
+        // the page names take the mouse: a click, a drag along them that ends below the row, the wheel (from the first page: at 80 columns the
+        // row is scrolled to the subway's name now)
+        widgets.KeyChar('1'), widgets.Wait(3),
         widgets.ClickOn(.TAB, "2 animals"), widgets.Wait(3),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return (^Showcase)(c.data).page == .ANIMALS && widgets.ThingShown(c, .GAUGE, "crab") }, "a click on a page name shows it"),
         widgets.DragOn(.TAB, "1 loading", 31, 3, 8), widgets.Wait(3),
