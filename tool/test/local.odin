@@ -110,8 +110,9 @@ localDetail :: proc(line: string, facts: []LocalFact) -> string {
     return ""
 }
 
-// The lines the changes since `since` ("": the last commit) add, new files whole. True when one of them has a local detail.
-localProblems :: proc(since: string) -> bool {
+// The lines the changes since `since` ("": the last commit) add, new files whole. True when one of them has a local detail. `committed`:
+// only the lines of the commits since `since` (what a push sends), not what is uncommitted in the checkout.
+localProblems :: proc(since: string, committed: bool = false) -> bool {
     facts: [dynamic]LocalFact = localFacts()
     problems: bool
     Report :: proc(path: string, number: int, line: string, facts: []LocalFact, problems: ^bool) {
@@ -122,7 +123,9 @@ localProblems :: proc(since: string) -> bool {
     }
     path: string
     number: int
-    for line in gitLines({"git", "diff", "--no-color", "--no-ext-diff", "-U0", since if since != "" else "HEAD", "--"}) {
+    only_commits: bool = committed && since != ""
+    range: []string = {"git", "diff", "--no-color", "--no-ext-diff", "-U0", since, "HEAD", "--"} if only_commits else {"git", "diff", "--no-color", "--no-ext-diff", "-U0", since if since != "" else "HEAD", "--"}
+    for line in gitLines(range) {
         switch {
         case strings.has_prefix(line, "+++ "):
             path = strings.trim_prefix(line[4:], "b/")
@@ -139,6 +142,7 @@ localProblems :: proc(since: string) -> bool {
         }
     }
     for new_file in gitLines({"git", "ls-files", "--others", "--exclude-standard"}) {
+        if only_commits { break }
         data, error := os.read_entire_file(new_file, context.allocator)
         if error != nil || len(data) > 1 << 20 || strings.index_byte(string(data), 0) >= 0 { continue }
         text: string = string(data)
