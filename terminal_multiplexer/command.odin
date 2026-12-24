@@ -621,6 +621,13 @@ CommandPrints :: proc(words: []string) -> bool {
          "show-options", "show", "show-window-options", "showw", "show-buffer", "showb", "show-environment", "showenv", "show-hooks", "show-messages",
          "showmsgs", "show-prompt-history", "showphist":
         return true
+    case "server-access":
+        for word in words[1:] {
+            if strings.has_prefix(word, "-") && strings.contains_rune(word, 'l') {
+                return true                              // `-l` lists
+            }
+        }
+        return false
     case "list-keys", "lsk":
         for word in words[1:] {
             if strings.has_prefix(word, "-") && strings.contains_rune(word, '1') {
@@ -643,7 +650,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
     }
     if c.session == nil && c.server != nil {
         switch words[0] {
-        case "set-hook", "show-hooks", "new-session", "new", "start-server", "start", "show-prompt-history", "showphist", "clear-prompt-history", "clearphist", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv", "if-shell", "if", "run-shell", "run", "list-keys", "lsk", "wait-for", "wait":
+        case "set-hook", "show-hooks", "server-access", "new-session", "new", "start-server", "start", "show-prompt-history", "showphist", "clear-prompt-history", "clearphist", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv", "if-shell", "if", "run-shell", "run", "list-keys", "lsk", "wait-for", "wait":
         case:
             c.message = "no sessions" if CommandKnown(words[0]) else fmt.tprintf("unknown command: %s", words[0])
             return false
@@ -713,7 +720,7 @@ CommandKnown :: proc(name: string) -> bool {
         "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb load-buffer loadb save-buffer saveb capture-pane capturep pipe-pane pipep display-popup popup wait-for wait clear-history clearhist list-clients lsc list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client display-menu menu respawn-pane respawnp respawn-window respawnw find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
         "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew link-window linkw unlink-window unlinkw swap-window swapw send-prefix refresh-client refresh choose-tree customize-mode list-keys lsk display-panes displayp " +
-        "new-session new start-server start suspend-client suspendc show-prompt-history showphist clear-prompt-history clearphist kill-server lock-server lock lock-session locks lock-client lockc list-sessions ls bind-key bind unbind-key unbind source-file source set-option set set-window-option setw show-options show set-environment setenv show-environment showenv if-shell if run-shell run set-hook show-hooks "
+        "server-access new-session new start-server start suspend-client suspendc show-prompt-history showphist clear-prompt-history clearphist kill-server lock-server lock lock-session locks lock-client lockc list-sessions ls bind-key bind unbind-key unbind source-file source set-option set set-window-option setw show-options show set-environment setenv show-environment showenv if-shell if run-shell run set-hook show-hooks "
     return strings.contains(NAMES, strings.concatenate({" ", name, " "}, context.temp_allocator))
 }
 
@@ -886,6 +893,8 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdClearHistory(c, args)
     case "list-clients", "lsc":
         return CmdListClients(c, args)
+    case "server-access":
+        return CmdServerAccess(c, args)
     case "set-buffer", "setb", "show-buffer", "showb", "load-buffer", "loadb", "save-buffer", "saveb":
         return CmdBuffer(c, name, args)
     case "command-prompt":

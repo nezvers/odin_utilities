@@ -53,6 +53,10 @@ DaemonClient :: struct {
     dirty: bool,
     drawn_at: i64,                                       // seconds since 1970: `status-interval` draws again after it, for the clock
     serial: int,                                         // `ClientView.serial`
+    peer: Peer,                                          // who is on the other end, read with its first message (`DaemonAdmit`)
+    admitted: bool,
+    guest: bool,                                         // another user than the server's (`server-access`)
+    read_only: bool,                                     // what the access list says for a guest; it goes into `ctx` when the client attaches
     seen_home: ^Session,                                 // the session it looked at the round before
     // test builds only: the bytes sent to the client also go through an emulator, every frame is compared with it (`DaemonDraw`)
     mirror: ^vt_lib.VtMirror,
@@ -70,6 +74,7 @@ Daemon :: struct {
     had_session: bool,
     control: ControlState,
     quit: bool,
+    access_seen: int,                                    // the `Server.access_serial` the clients and the listener were checked against
     allocator: mem.Allocator,
 }
 
@@ -458,7 +463,11 @@ DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte, control: bool = fal
     for entry, i in info.environ {
         client.environ[i] = strings.clone(entry, d.allocator)
     }
-    client.ctx = {server = &d.server, bindings = &d.bindings, slot = slot, attached = true, folder = client.folder, environ = client.environ, outside = true}
+    client.ctx = {server = &d.server, bindings = &d.bindings, slot = slot, attached = true, folder = client.folder, environ = client.environ, outside = true, guest = client.guest, read_only = client.read_only}
+    if !ReadOnlyAllows(&client.ctx, text) {
+        DaemonLeave(d, slot, client.ctx.message)        // a read-only guest only attaches
+        return
+    }
     if control {
         client.control, client.unfocused = true, true
         client.ctx.flow = &client.flow
@@ -562,7 +571,12 @@ DaemonCommand :: proc(d: ^Daemon, slot: int, payload: []byte) {
         d.clients[slot].wire.dead = true
         return
     }
-    c: CommandContext = {server = &d.server, bindings = &d.bindings, slot = slot, folder = info.folder, environ = info.environ, input = info.input, outside = true}
+    client: ^DaemonClient = d.clients[slot]
+    c: CommandContext = {server = &d.server, bindings = &d.bindings, slot = slot, folder = info.folder, environ = info.environ, input = info.input, outside = true, guest = client.guest, read_only = client.read_only}
+    if !ReadOnlyAllows(&c, text) {
+        DaemonReply(d, slot, &c, false)
+        return
+    }
     ok: bool = CommandRunText(&c, text)
     d.had_session = d.had_session || d.server.count > 0
     d.quit = d.quit || c.kill_server
@@ -632,11 +646,62 @@ DaemonCopy :: proc(d: ^Daemon, client: ^DaemonClient) {
 
 CLIPBOARD_BYTES_MAX :: 100_000
 
+ACCESS_REFUSED :: "access not allowed"
+
+// Who sent the first message, and whether `server-access` lets it in (tmux's `server_acl_join`). A peer that cannot be named is refused.
+@(private)
+DaemonAdmit :: proc(d: ^Daemon, slot: int) -> bool {
+    client: ^DaemonClient = d.clients[slot]
+    PeerOf(&client.wire.conn, &client.peer)
+    entry: ^AccessEntry = AccessCheck(&d.server, &client.peer)
+    if entry == nil {
+        return false
+    }
+    client.admitted = true
+    client.guest = !AccessOwner(client.peer.user)
+    client.read_only = client.guest && entry.read_only
+    return true
+}
+
+// The access list changed: a client that is no longer in it is sent away, a guest becomes read-only or writable as its entry says (tmux's
+// `server_acl_update`; unlike it, the server's own clients keep an `attach -r`), and the pipe or socket lets in who is listed now.
+@(private)
+DaemonAccessUpdate :: proc(d: ^Daemon) {
+    d.access_seen = d.server.access_serial
+    for client, slot in d.clients {
+        if client == nil || !client.admitted || client.leaving {
+            continue
+        }
+        entry: ^AccessEntry = AccessCheck(&d.server, &client.peer)
+        if entry == nil {
+            DaemonLeave(d, slot, ACCESS_REFUSED)
+            continue
+        }
+        if client.guest {
+            client.read_only = entry.read_only
+            client.ctx.read_only = entry.read_only
+            client.dirty = true
+        }
+    }
+    guests: [ACCESS_MAX]UserId
+    IpcListenerAllow(&d.listener, guests[:AccessGuests(&d.server, guests[:])])
+}
+
 @(private)
 DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) {
     client: ^DaemonClient = d.clients[slot]
     #partial switch kind {
     case .ATTACH, .COMMAND, .CONTROL:
+        if !client.admitted && !DaemonAdmit(d, slot) {
+            if kind == .COMMAND {
+                reply: []byte = make([]byte, 1 + len(ACCESS_REFUSED), context.temp_allocator)
+                copy(reply[1:], ACCESS_REFUSED)
+                WireSend(&client.wire, .REPLY, reply)
+            } else {
+                DaemonLeave(d, slot, ACCESS_REFUSED)
+            }
+            return
+        }
         if len(payload) < 1 || payload[0] != PROTOCOL_VERSION {
             if kind != .COMMAND {
                 DaemonLeave(d, slot, PROTOCOL_MISMATCH)
@@ -907,6 +972,10 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         }
         d.server.detach[slot] = false
     }
+    if d.access_seen != d.server.access_serial {
+        DaemonAccessUpdate(d)
+        changed = true
+    }
     DaemonLocks(d)
     changed = DaemonFit(d) || changed
     if ControlClients(d) > 0 {
@@ -1176,6 +1245,8 @@ DaemonTest :: proc(t: ^testing.T) {
         }
     }
     testing.expect(t, attached != nil && attached.mirror_frames > 0)
+    // the kernel named the client's user: the server's own, so it came in through the access list and is no guest (`server-access`)
+    testing.expect(t, attached != nil && attached.admitted && attached.peer.known && !attached.guest && !attached.ctx.read_only)
     EventSend(&client, tui.Resize{40, 8})
     started = time.now()
     for (d.server.sessions[0].rows != 7 || attached == nil || attached.mirror_size != {40, 8}) && time.since(started) < 10 * time.Second {
@@ -1343,6 +1414,33 @@ DaemonTest :: proc(t: ^testing.T) {
     testing.expect(t, !d.quit)
     // the hooks of the configuration saw the client come, change its size and leave
     testing.expect_value(t, OptionText(&d.server.global, "@o"), "created,changed,resized,resized,detached=work,")
+
+    // `server-access`: a list without the server's own user turns every client away. The kernel names who connects, so this is as near to another user as a
+    // test of one user gets: the client that is in is sent away, a new one is refused; with the list back a new one is let in again
+    kept: [ACCESS_MAX]AccessEntry = d.server.access
+    kept_count: int = d.server.access_count
+    d.server.access_count = 0
+    d.server.access_serial += 1
+    strings.builder_reset(&reply)
+    testing.expect(t, until(d, &other, &reply, ACCESS_REFUSED), strings.to_string(reply))
+    refused: Wire
+    conn, connected = IpcConnect(name)
+    testing.expect(t, connected)
+    refused.conn = conn
+    answer: strings.Builder = strings.builder_make(context.temp_allocator)
+    WireSend(&refused, .COMMAND, CommandPayload("list-sessions"))
+    testing.expect(t, until(d, &refused, &answer, ACCESS_REFUSED), strings.to_string(answer))
+    WireClose(&refused)
+    d.server.access, d.server.access_count = kept, kept_count
+    d.server.access_serial += 1
+    WireClose(&other)
+    other = {}
+    conn, connected = IpcConnect(name)
+    testing.expect(t, connected)
+    other.conn = conn
+    strings.builder_reset(&reply)
+    WireSend(&other, .COMMAND, CommandPayload("server-access -l"))
+    testing.expect(t, until(d, &other, &reply, "(U,W)"), strings.to_string(reply))
 
     strings.builder_reset(&reply)
     WireSend(&other, .COMMAND, CommandPayload("kill-server"))

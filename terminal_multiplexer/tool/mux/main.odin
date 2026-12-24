@@ -18,6 +18,7 @@ import mux "../.."
 //     -C          control mode, for a program: commands are lines on standard input, answers and notifications lines on standard output (tmux's)
 //     -CC         the same for a terminal program (iTerm2): wrapped in `ESC P 1000 p` ... `ESC \\`, what is typed is not echoed
 //     -L name     which server (socket name, default "default")
+//     -S path     the server at this pipe or socket, another user's (`server-access`): \\.\pipe\mux-<user>-<name> on Windows, /tmp/mux-<uid>/<name> elsewhere
 //     -f file     a configuration (tmux's language) the server runs when it starts; without it `~/.mux.conf` when there is one
 
 HISTORY_LINES :: 2000
@@ -39,8 +40,8 @@ Run :: proc(arguments: []string) -> int {
         if args[0] == "-C" || args[0] == "-CC" {
             control = max(control, len(args[0]) - 1)
             args = args[1:]
-        } else if len(args) >= 2 && (args[0] == "-L" || args[0] == "-f") {
-            if args[0] == "-L" {
+        } else if len(args) >= 2 && (args[0] == "-L" || args[0] == "-S" || args[0] == "-f") {
+            if args[0] == "-L" || args[0] == "-S" {     // a path is a name too (`IpcConnect`)
                 name = args[1]
             } else {
                 config = args[1]
@@ -62,7 +63,7 @@ Run :: proc(arguments: []string) -> int {
         return Serve(name, config)
     }
     if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-        fmt.println("usage: mux [-C|-CC] [-L name] [-f config] [command [arguments]]\n  no command: a new session; attach [-t name]; ls; kill-server; any tmux command that is here")
+        fmt.println("usage: mux [-C|-CC] [-L name | -S path] [-f config] [command [arguments]]\n  no command: a new session; attach [-t name]; ls; kill-server; any tmux command that is here")
         return 0
     }
 
