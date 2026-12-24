@@ -12,7 +12,7 @@ Drive a real browser from Odin: load a page, click, type, read values out of the
 
 ```odin
 driver: ^browser_drive.Driver = new(browser_drive.Driver)            // about 17 MB of buffers, once
-switch browser_drive.DriverStart(driver, {browser = .FIREFOX}) {     // .CHROME, .EDGE, .FIREFOX; visible = true for a window
+switch browser_drive.DriverStart(driver, {browser = .FIREFOX}) {     // .CHROME, .EDGE, .FIREFOX; visible = true for a window, gpu = true for the graphics card (Chrome and Edge)
 case .NONE:
 case .NO_BROWSER: return                                             // not installed: skip, do not fail
 case: panic(browser_drive.DriverLastError(driver))

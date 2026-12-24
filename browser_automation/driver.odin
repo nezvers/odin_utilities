@@ -54,6 +54,7 @@ DriverConfig :: struct {
     width: int,             // the viewport, 0 - 1280
     height: int,            // 0 - 720
     visible: bool,          // a window instead of headless
+    gpu: bool,              // Chrome and Edge: the graphics card renders (WebGL, canvas) instead of the software renderer, which is the default (a test run is the same on every machine; a measurement of a page's speed wants the card). Firefox always uses what it finds
     sound: bool,            // let the page be heard: by default the browser is muted (the page still plays, its audio code runs), so a test run is quiet
     arguments: []string,    // more command line arguments of the browser (a host resolver rule to serve a page under another name, ...)
     extension: string,      // Chrome and Edge: an unpacked extension folder to load (absolute path); see DriverExtensionId
@@ -130,12 +131,14 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
     append(&command, executable)
     if driver.protocol == .CDP {
         // a profile of its own: a browser that is already open would take the request and exit
-        append(&command, "--disable-gpu", fmt.tprintf("--remote-debugging-port=%d", driver.port), fmt.tprintf("--user-data-dir=%s", profile), "--no-first-run",
+        if !config.gpu { append(&command, "--disable-gpu") }
+        append(&command, fmt.tprintf("--remote-debugging-port=%d", driver.port), fmt.tprintf("--user-data-dir=%s", profile), "--no-first-run",
             "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", fmt.tprintf("--window-size=%d,%d", driver.config.width, driver.config.height))
         // Chrome 137+ ignores --load-extension in the branded build; with this switch the browser endpoint takes Extensions.loadUnpacked instead (driverLoadExtension), also in Edge
         if len(config.extension) > 0 { append(&command, "--enable-unsafe-extension-debugging") }
         // without a GPU (a container, a VM) WebGL needs the software renderer, which Chrome no longer falls back to by itself. It is "unsafe" for pages of strangers: headless only
-        if !config.visible { append(&command, "--headless=new", "--enable-unsafe-swiftshader") }
+        if !config.visible { append(&command, "--headless=new") }
+        if !config.visible && !config.gpu { append(&command, "--enable-unsafe-swiftshader") }
         if !config.sound { append(&command, "--mute-audio") }
         // A CI runner (GitHub sets CI=true) is a container or a VM where the sandbox of Chrome cannot start (user namespaces are restricted).
         when ODIN_OS == .Linux {
@@ -1047,3 +1050,32 @@ test_edge_is_driven :: proc(t: ^testing.T) { drivePage(t, .EDGE) }
 
 @(test)
 test_firefox_is_driven :: proc(t: ^testing.T) { drivePage(t, .FIREFOX) }
+
+// The WebGL renderer a Chrome reports: the software one by default, the card with `gpu = true`
+webglRenderer :: proc(gpu: bool) -> (name: string, ok: bool) {
+    driver: ^Driver = new(Driver)
+    defer free(driver)
+    if DriverStart(driver, {browser = .CHROME, gpu = gpu}) != .NONE { return "", false }
+    defer DriverStop(driver)
+    value, error := DriverEvaluate(driver, "(() => { const gl = document.createElement('canvas').getContext('webgl2'); if (!gl) return 'none'; const e = gl.getExtension('WEBGL_debug_renderer_info'); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown' })()")
+    if error != .NONE { return "", false }
+    return strings.clone(value, context.temp_allocator), true
+}
+
+@(test)
+test_chrome_gpu_option_chooses_the_renderer :: proc(t: ^testing.T) {
+    if BrowserFind(.CHROME) == "" {
+        fmt.println("SKIPPED: Chrome is not installed")
+        return
+    }
+    software, software_ok := webglRenderer(false)
+    testing.expect(t, software_ok)
+    testing.expectf(t, strings.contains(software, "SwiftShader"), "the default is the software renderer, got %q", software)
+    card, card_ok := webglRenderer(true)
+    testing.expect(t, card_ok)
+    if card == "none" {
+        fmt.println("SKIPPED: no graphics card gives WebGL here (the option only stops forcing the software renderer)")
+        return
+    }
+    testing.expectf(t, !strings.contains(card, "SwiftShader"), "gpu = true uses the card, got %q", card)
+}
