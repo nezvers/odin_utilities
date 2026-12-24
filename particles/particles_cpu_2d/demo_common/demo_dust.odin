@@ -4,7 +4,7 @@ package demo_common
 import "core:math/rand"
 import "core:math"
 import pa ".."
-import kit "../../demo_kit"
+import kit "../../../demo_kit"
 
 @(private="package")
 demo_dust: kit.Demo = {
@@ -31,7 +31,7 @@ init :: proc(ctx: ^kit.Context) {
     // a window test compares pictures: the dust must be the same every run (a normal run stays random)
     when kit.DEMO_TEST { rand.reset(4242) }
     ctx.background = kit.BLACK
-    particle_texture = kit.TextureLoad(ctx, #load("../../assets/textures/dust_4_strip.png"))
+    particle_texture = kit.TextureLoad(ctx, #load("../../../assets/textures/dust_4_strip.png"))
     spawned = 0
     for i in 0 ..< len(dust_particles) {
         spawn_dust_particle(ctx, &dust_particles[i])

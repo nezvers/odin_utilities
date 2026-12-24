@@ -1,0 +1,11 @@
+# particles_gpu_3d: notes for agents
+
+Rules for every library: [../../AGENTS.md](../../AGENTS.md); the collection: [../AGENTS.md](../AGENTS.md). Package `gpu_particles`.
+
+- The vertex arithmetic exists three times and must stay the same: `ParticleEvaluate` + `ParticleCorner` (gpu_particles.odin, tested), `shaders/particle.glsl` (`particle_vertex`, used by the raylib glue and spliced into `glue_karl2d/shaders/particle_karl2d.glsl` at the `//PARTICLE_VERTEX` line), and `glue_karl2d/shaders/particle_karl2d.hlsl` (D3D11). Change all three together; the window captures of the demo are the check that the shaders agree with each other.
+- `GpuParticle` is 128 bytes on purpose: it is an `R3d_Instance` of the Karl2D layer as it is (the Karl2D glue reinterprets the ring, `#assert` there); `LayoutTest` pins the offsets the shaders read. `flags` = 4 * Facing + additive; `rotation` holds the stretch for VELOCITY facing.
+- Never written slots and killed ones have lifetime 0 (dead to `age >= lifetime`). The ring is zeroed by `ParticleSystemInit` and the raylib buffer starts as zeros.
+- Bursts are found by their spawn time window (`born_min`..`born_max`, moved by `REBASE_TIME` per rebase since), not by slot, so a slot reused by a later spawn is not touched.
+- raylib glue: its own VAO (corners at attribute 0, t0..t7 at 1..8 with divisor 1), a persistent dynamic VBO updated with the dirty runs, `BLEND_ALPHA_PREMULTIPLY`. Two traps found: the Windows raylib library does not export `rlLoadShaderCode` (use `rl.LoadShaderFromMemory`), and `rlSetUniformSampler` binds only at raylib's batch draw (bind unit 0 and set the sampler int yourself).
+- Karl2D glue: the layer blends alpha over only and uploads the drawn instances every draw; additive is ignored there (README Limits). A premultiplied blend mode in the fork's `R3d_Material` would lift both glues to the same look (TODO).
+- Demo: `demo_common/demo_effects.odin` draws through `ParticlesDrawer` (installed by `demo_raylib/particles.odin` / `demo_karl2d/particles.odin`), shown with `kit.TextureWrap`; headless (no drawer) the demo cleans the dirty runs itself. The atlas is made in code (`atlas.odin`). Captures: `odin run demo_kit/tool/captures -- --karl2d particles/particles_gpu_3d` from odin_utilities.

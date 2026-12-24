@@ -1,0 +1,99 @@
+// gpu_particles for the 3D layer of the Karl2D fork on D3D11: the same as particle_karl2d.glsl, with `particle_vertex` written out in HLSL
+// (keep it the same as shaders/particle.glsl of the core and ParticleEvaluate). material_user[0].x is the system time.
+
+struct V2P {
+	float4 clip : SV_Position;
+	float2 uv : TEXCOORD0;
+	float4 colour : TEXCOORD1;
+};
+
+bool particle_vertex(float4 t0, float4 t1, float4 t2, float4 t3, float4 t4, float4 t5, float4 t6, float4 t7, float now, float2 corner,
+		float3 cam_right, float3 cam_up, float3 cam_pos, out float3 world, out float2 uv, out float4 colour, out float additive) {
+	float age = now - t0.w;
+	world = float3(0, 0, 0);
+	uv = float2(0, 0);
+	colour = float4(0, 0, 0, 0);
+	additive = 0;
+	if (age < 0 || age >= t1.w) {
+		return false;
+	}
+	float life = age / t1.w;
+	float3 a = t2.xyz;
+	float k = t2.w;
+	float3 pos;
+	float3 vel;
+	if (k > 0) {
+		float e = exp(-k * age);
+		float3 terminal = a / k;
+		vel = (t1.xyz - terminal) * e + terminal;
+		pos = t0.xyz + terminal * age + (t1.xyz - terminal) * ((1 - e) / k);
+	} else {
+		vel = t1.xyz + a * age;
+		pos = t0.xyz + t1.xyz * age + a * (0.5 * age * age);
+	}
+	colour = lerp(t3, t4, life);
+	float size = lerp(t5.x, t5.y, life);
+	float facing = floor(t7.w / 4);
+	additive = t7.w - 4 * facing;
+
+	float frames = max(t7.x, 1);
+	// both operands are positive: fmod is GLSL's mod here
+	float frame = t7.z > 0 ? fmod(floor(age * t7.z), frames) : min(floor(life * frames), frames - 1);
+	float columns = max(t7.y, 1);
+	float row = floor(frame / columns);
+	float2 origin = t6.xy + float2(frame - row * columns, row) * t6.zw;
+	uv = origin + (corner * float2(0.5, -0.5) + 0.5) * t6.zw;
+
+	if (facing > 1.5) {
+		float r = t5.z + t5.w * age;
+		float3 right = float3(cos(r), 0, -sin(r));
+		float3 forward = float3(sin(r), 0, cos(r));
+		world = pos + (right * corner.x + forward * corner.y) * (size * 0.5);
+	} else if (facing > 0.5) {
+		float speed = length(vel);
+		float3 axis = speed > 1e-5 ? vel / speed : cam_up;
+		float3 side = cross(axis, pos - cam_pos);
+		float side_length = length(side);
+		side = side_length > 1e-6 ? side / side_length : cam_right;
+		float long_side = size + speed * t5.z;
+		world = pos + side * (corner.x * size * 0.5) + axis * (corner.y * long_side * 0.5);
+	} else {
+		float r = t5.z + t5.w * age;
+		float c = cos(r);
+		float s = sin(r);
+		float2 turned = float2(corner.x * c - corner.y * s, corner.x * s + corner.y * c);
+		world = pos + (cam_right * turned.x + cam_up * turned.y) * (size * 0.5);
+	}
+	return true;
+}
+
+V2P vs_main(VS_IN v) {
+	float3 right = view[0].xyz;
+	float3 up = view[1].xyz;
+	uint i = v.instance;
+	float3 world;
+	float2 uv;
+	float4 colour;
+	float additive;
+	V2P o;
+	if (!particle_vertex(fetch_instance(i, 0), fetch_instance(i, 1), fetch_instance(i, 2), fetch_instance(i, 3), fetch_instance(i, 4), fetch_instance(i, 5),
+			fetch_instance(i, 6), fetch_instance(i, 7), material_user[0].x, v.position.xy, right, up, camera_position.xyz, world, uv, colour, additive)) {
+		o.clip = float4(2, 2, 2, 1);
+		o.uv = float2(0, 0);
+		o.colour = float4(0, 0, 0, 0);
+		return o;
+	}
+	o.clip = mul(view_proj, float4(world, 1));
+	o.uv = uv;
+	o.colour = colour;
+	return o;
+}
+
+// the layer blends alpha over only: `additive` has no effect here
+float4 ps_main(V2P i) : SV_Target {
+	float4 c = SAMPLE_MATERIAL(albedo_tex, i.uv) * i.colour;
+	if (c.a < 1.0 / 255.0) {
+		discard;
+	}
+	return c;
+}

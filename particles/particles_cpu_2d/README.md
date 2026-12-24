@@ -1,8 +1,8 @@
-# Particles
+# particles_cpu_2d
 
 ## Build and run
 
-Run from this folder (`cd particles`); the commands for checking the whole repository are in the root [README](../README.md).
+Run from this folder (`cd particles/particles_cpu_2d`); the commands for checking the whole repository are in the root [README](../../README.md). The other piece of the collection is [particles_gpu_3d](../particles_gpu_3d/README.md).
 
 ```sh
 odin test . -strict-style -vet            # tests

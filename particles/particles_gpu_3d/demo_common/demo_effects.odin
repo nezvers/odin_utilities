@@ -1,0 +1,193 @@
+#+private file
+package demo_common
+
+import "core:fmt"
+import "core:math"
+import gp ".."
+import kit "../../../demo_kit"
+
+@(private = "package")
+demo_effects: kit.Demo = {
+    name = "effects",
+    init = init,
+    finit = finit,
+    update = update,
+    draw = draw,
+    script = script,
+}
+
+// One system, one atlas, one draw call: a fountain, fire with smoke, fireworks, ripples and a ground glow. Every spawn hands its own
+// properties to its particles (SpawnParams), so the effects differ only in data.
+CAPACITY :: 16384
+BACKGROUND :: [3]u8{12, 14, 22}
+VIEW_W :: 1280
+VIEW_H :: 720
+
+ring: [CAPACITY]gp.GpuParticle
+system: gp.ParticleSystem
+drawer_ready: bool
+view_texture: kit.Texture
+angle: f32
+fountain_carry, fire_carry, smoke_carry: f32
+next_firework, next_ripple: f32
+last_burst: gp.ParticleBurst
+bursts: int
+dirty_bytes: int          // what the core marked for upload in the last frame (raylib uploads that; Karl2D's layer the drawn part)
+alive: int
+pixels: [VIEW_W * VIEW_H * 4]u8
+lit_pixels: int           // pixels that differ from the background in the last read picture
+
+init :: proc(ctx: ^kit.Context) {
+    atlas_make()
+    gp.ParticleSystemInit(&system, ring[:], {ATLAS_W, ATLAS_H}, seed = 11)
+    drawer_ready = particles_drawer.init != nil && particles_drawer.init(atlas_pixels[:], ATLAS_W, ATLAS_H, CAPACITY)
+    angle = 0.6
+    fountain_carry, fire_carry, smoke_carry = 0, 0, 0
+    next_firework, next_ripple = 0.5, 0
+    bursts, dirty_bytes, alive, lit_pixels = 0, 0, 0, 0
+    // a glow on the ground that lives as long as the demo: one particle, GROUND facing, a chunk of its own
+    _ = gp.ParticleSystemSpawn(&system, {
+        position = {0, 0.01, 0}, lifetime = {1e6, 1e6}, facing = .GROUND,
+        color_start = {{0.15, 0.2, 0.35, 0.8}, {0.15, 0.2, 0.35, 0.8}}, color_end = {{0.15, 0.2, 0.35, 0.8}, {0.15, 0.2, 0.35, 0.8}},
+        size_start = {18, 18}, sprite = {rect = DOT_RECT},
+    }, 1)
+}
+
+finit :: proc(ctx: ^kit.Context) {
+    kit.TextureUnload(ctx, view_texture)
+    view_texture = kit.TEXTURE_NONE
+    if drawer_ready { particles_drawer.unload() }
+    drawer_ready = false
+}
+
+FOUNTAIN :: gp.SpawnParams{
+    position = {-3.5, 0.2, 0}, shape = .DISC, extent = {0.15, 0, 0}, direction = {0, 1, 0}, spread = 0.18, speed = {7, 8.5},
+    acceleration = {0, -9.8, 0}, lifetime = {1.5, 1.8},
+    color_start = {{0.55, 0.8, 1, 0.9}, {0.9, 0.97, 1, 0.9}}, color_end = {{0.3, 0.5, 1, 0}, {0.5, 0.7, 1, 0}},
+    size_start = {0.09, 0.12}, facing = .VELOCITY, stretch = 0.05, additive = 0.4, sprite = {rect = STREAK_RECT},
+}
+
+FIRE :: gp.SpawnParams{
+    position = {3.5, 0.3, 0}, shape = .SPHERE, extent = {0.35, 0, 0}, direction = {0, 1, 0}, spread = 0.5, speed = {0.4, 1.1},
+    acceleration = {0, 2.5, 0}, drag = 1, lifetime = {0.6, 1.0},
+    // added light piles up where flames overlap: a low alpha keeps the middle orange instead of white
+    color_start = {{1, 0.7, 0.3, 0.35}, {1, 0.5, 0.15, 0.35}}, color_end = {{0.9, 0.15, 0.02, 0}, {0.7, 0.1, 0, 0}},
+    size_start = {0.9, 1.2}, size_end = {0.3, 0.4}, rotation = {0, math.TAU}, spin = {-1.5, 1.5}, additive = 1,
+    sprite = {rect = FLAME_RECT, frame_count = 8, columns = 8},   // frame_rate 0: the 8 frames over each particle's life
+}
+
+SMOKE :: gp.SpawnParams{
+    position = {3.5, 1.3, 0}, shape = .SPHERE, extent = {0.3, 0, 0}, direction = {0, 1, 0}, spread = 0.4, speed = {0.4, 0.7},
+    acceleration = {0.35, 0.5, 0}, drag = 0.6, lifetime = {3, 4},
+    color_start = {{0.3, 0.3, 0.33, 0.55}, {0.4, 0.38, 0.36, 0.55}}, color_end = {{0.55, 0.55, 0.58, 0}, {0.5, 0.5, 0.5, 0}},
+    size_start = {0.6, 0.8}, size_end = {2.5, 3.2}, rotation = {0, math.TAU}, spin = {-0.3, 0.3}, sprite = {rect = SMOKE_RECT},
+}
+
+RIPPLE :: gp.SpawnParams{
+    position = {-3.5, 0.03, 0}, lifetime = {1.4, 1.4}, facing = .GROUND,
+    color_start = {{0.6, 0.85, 1, 0.7}, {0.6, 0.85, 1, 0.7}}, color_end = {{0.6, 0.85, 1, 0}, {0.6, 0.85, 1, 0}},
+    size_start = {0.4, 0.4}, size_end = {3.5, 3.5}, additive = 0.5, sprite = {rect = RING_RECT},
+}
+
+HUES :: [6][4]f32{{1, 0.35, 0.3, 1}, {0.4, 1, 0.45, 1}, {0.45, 0.6, 1, 1}, {1, 0.85, 0.3, 1}, {0.95, 0.4, 1, 1}, {0.4, 1, 1, 1}}
+
+// A firework: two spawns with their own colour picked for this burst, sparks on a shell and shards of random frames (delegated per spawn)
+firework :: proc() {
+    hues: [6][4]f32 = HUES
+    hue: [4]f32 = hues[bursts % 6]
+    at: [3]f32 = {f32(bursts % 5) * 2.6 - 5.2, 5 + f32(bursts % 3) * 0.8, f32(bursts % 4) * 1.2 - 1.8}
+    spark: gp.SpawnParams = {
+        position = at, shape = .SHELL, extent = {0.1, 0, 0}, speed = {4, 5.5}, acceleration = {0, -3, 0}, drag = 1.3, lifetime = {1.2, 1.8},
+        color_start = {hue, {1, 1, 1, 1}}, color_end = {{hue.r, hue.g, hue.b, 0}, {hue.r, hue.g, hue.b, 0}},
+        size_start = {0.18, 0.22}, size_end = {0.05, 0.05}, additive = 1, sprite = {rect = STAR_RECT},
+    }
+    last_burst = gp.ParticleSystemSpawn(&system, spark, 260)
+    shards: gp.SpawnParams = spark
+    shards.speed = {1.5, 3}
+    shards.acceleration = {0, -6, 0}
+    shards.drag = 0.4
+    shards.size_start, shards.size_end = {0.12, 0.2}, {}
+    shards.spin = {-8, 8}
+    shards.additive = 0
+    shards.sprite = {rect = SHARD_RECT, frame_count = 3, columns = 3, random_frame = true}
+    _ = gp.ParticleSystemSpawn(&system, shards, 40)
+    bursts += 1
+}
+
+update :: proc(ctx: ^kit.Context) {
+    dt: f32 = ctx.delta_time
+    gp.ParticleSystemUpdate(&system, dt)
+    _ = gp.ParticleSystemEmit(&system, FOUNTAIN, 450, dt, &fountain_carry)
+    _ = gp.ParticleSystemEmit(&system, FIRE, 140, dt, &fire_carry)
+    _ = gp.ParticleSystemEmit(&system, SMOKE, 22, dt, &smoke_carry)
+    if system.time >= next_ripple {
+        _ = gp.ParticleSystemSpawn(&system, RIPPLE, 1)
+        next_ripple += 0.45
+    }
+    if system.time >= next_firework || kit.KeyPressed(&ctx.input, .SPACE) {
+        firework()
+        next_firework = system.time + 1.3
+    }
+    // the last firework is a chunk: K ends it, M carries it sideways
+    if kit.KeyPressed(&ctx.input, .K) { gp.ParticleBurstKill(&system, last_burst) }
+    if kit.KeyPressed(&ctx.input, .M) { gp.ParticleBurstMove(&system, last_burst, {1.5, 0, 0}) }
+    if kit.KeyDown(&ctx.input, .LEFT) { angle -= dt }
+    if kit.KeyDown(&ctx.input, .RIGHT) { angle += dt }
+    angle += dt * 0.12
+    dirty_bytes = gp.ParticleSystemDirtyBytes(&system)
+    alive = gp.ParticleSystemAlive(&system)
+    // the drawer's upload marks the ring clean; without one (headless) nobody else would
+    if !drawer_ready { gp.ParticleSystemClean(&system) }
+}
+
+draw :: proc(ctx: ^kit.Context) {
+    if drawer_ready {
+        view: ParticlesView = {eye = {math.sin(angle) * 13, 4.5, math.cos(angle) * 13}, target = {0, 2.5, 0}, fov_degrees = 55, near = 0.1, far = 200}
+        native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND)
+        kit.TextureUnload(ctx, view_texture)
+        view_texture = kit.TextureWrap(ctx, native, flipped)
+        kit.DrawTexture(ctx, view_texture, {0, 0, VIEW_W, VIEW_H})
+    } else {
+        kit.DrawRect(ctx, {0, 0, VIEW_W, VIEW_H}, {BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255})
+    }
+    uploaded: int = particles_drawer.uploaded() if drawer_ready else 0
+    kit.DrawText(ctx, fmt.tprintf("%d particles alive of %d, 1 draw call (%s). Spawned this frame: %d bytes; copied to the GPU: %.1f KB", alive, CAPACITY,
+        particles_drawer.name if drawer_ready else "no GPU drawer", dirty_bytes, f32(uploaded) / 1024), {10, 10}, 18, kit.WHITE)
+    kit.DrawText(ctx, "fountain (VELOCITY facing), fire (8 frame flipbook, added light), smoke, fireworks (sparks + random shards), ripples (GROUND)", {10, 34}, 18, kit.GRAY)
+    kit.DrawText(ctx, "SPACE a firework, K ends the last one, M moves it, LEFT/RIGHT turn the camera", {10, 54}, 18, kit.GRAY)
+}
+
+read_lit :: proc(ctx: ^kit.Context) -> bool {
+    if !drawer_ready { return true }
+    particles_drawer.pixels(VIEW_W, VIEW_H, pixels[:])
+    lit_pixels = 0
+    for i in 0 ..< VIEW_W * VIEW_H {
+        at: int = i * 4
+        d: int = abs(int(pixels[at]) - int(BACKGROUND.r)) + abs(int(pixels[at + 1]) - int(BACKGROUND.g)) + abs(int(pixels[at + 2]) - int(BACKGROUND.b))
+        if d > 30 { lit_pixels += 1 }
+    }
+    return true
+}
+
+alive_before_kill: int
+
+script: []kit.Step = {
+    kit.Wait(120),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return alive > 800 }, "the effects fill the ring"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return system.refused == 0 }, "the ring is big enough for what lives"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return dirty_bytes < 64 * 1024 }, "a frame marks only what was spawned for upload, not the ring"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || particles_drawer.uploaded() > 0 }, "the drawer copied something to the GPU"),
+    kit.Check(read_lit, "read the picture"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || lit_pixels > 5000 }, "the GPU drew the particles"),
+    kit.Tap(.SPACE),
+    kit.Wait(10),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { alive_before_kill = alive; return bursts >= 3 }, "SPACE sends a firework"),
+    kit.Tap(.K),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return alive < alive_before_kill - 150 }, "K ends the sparks of the last firework at once"),
+    kit.Tap(.M),
+    kit.Wait(60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return system.refused == 0 }, "still nothing refused"),
+    kit.Capture("particles_gpu_3d_effects"),
+    kit.Wait(1),
+}
