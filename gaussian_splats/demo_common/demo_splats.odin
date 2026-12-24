@@ -35,6 +35,8 @@ GLTF_PATH :: "gaussian_splats/khr_lego/lego.gltf"
 STREAM_PATHS :: [?]string{"gaussian_splats/bonsai-7k.splatc", "gaussian_splats/garden-7k.splatc", "gaussian_splats/khr_lego/lego.splatc"} // the first one that is there (bonsai has harmonics)
 STREAM_BLOCKS :: 100          // 410 000 splats (26 MB) resident at most
 STREAM_BYTES :: 8 * 1024 * 1024 // read per frame at most
+FIRST_VIEW_BYTES :: 1_000_000 // the first picture waits for the nearest chunks that fit in this many bytes of the file
+FIRST_VIEW_FRAMES :: 600     // and not longer than this (a chunk that cannot be read never arrives)
 // the working folder is odin_utilities (odin run, the capture tool) or the library folder (VS Code)
 ASSET_ROOTS :: [?]string{"assets/", "../assets/"}
 
@@ -99,6 +101,7 @@ stream_read_bytes: int
 stream_resident: int
 stream_file_splats: int
 stream_scratch: []u8
+stream_view_ready: bool // the first view (the nearest chunks) is resident, or the wait ran out: drawing starts
 coverage_on: bool                            // ChunksSelect grows prefixes by the measured coverage (V switches to the area estimate)
 // spherical harmonics of the trainer file (key P): coefficients in file order, the frame that turns directions back into the file's
 sh: []f16
@@ -275,6 +278,7 @@ streamHeader :: proc(handle: rawptr) -> StreamOpen {
     stream_loaded, stream_stamp = make([]u32, count), make([]u32, count)
     splats.StreamInit(&stream, chunks[:count], data_offset, stream_pool, stream_next, stream_first, stream_last, stream_loaded, stream_stamp)
     stream_frame = 0
+    stream_view_ready = false
     streaming = true
     // harmonics: kept for the pool, in the file's frame; on the GPU as a texture of the pool, filled block by block
     stream_dirty = make([]bool, STREAM_BLOCKS)
@@ -460,6 +464,7 @@ chunkText :: proc() -> string {
     text: string = fmt.tprintf(", %d chunks of %d, select %.2f ms, growth by %s", chunks_drawn, chunk_count, select_us / 1000, "coverage" if coverage_on else "area")
     if streaming {
         harmonics: string = fmt.tprintf(", harmonics degree %d %s", sh_degree, ("on, GPU" if sh_gpu && gpu_mode else "on, CPU") if sh_on else "off") if sh_degree > 0 else ""
+        if !stream_view_ready { return fmt.tprintf("%s, waiting for the first view: %d of %d splats resident", text, stream_resident, stream_file_splats) }
         return fmt.tprintf("%s, streamed: %d of %d splats resident, %.1f MB read this frame%s", text, stream_resident, stream_file_splats, f32(stream_read_bytes) / 1048576, harmonics)
     }
     if sh_degree > 0 {
@@ -491,10 +496,19 @@ draw :: proc(ctx: ^kit.Context) {
             all = stream.pool
             stream_frame += 1
             left: int = STREAM_BYTES
-            for pick in chosen[:chunks_drawn] {
-                have: int = splats.StreamFetch(&stream, int(pick.chunk), int(pick.count), stream_frame, streamRead, stream_file, &left)
-                if have == 0 { continue }
-                visible += splats.StreamProject(stream, int(pick.chunk), have, view, projected[visible:], splats.ChunkGrow(chunks[pick.chunk], have))
+            have_of: [splats.CHUNKS_MAX]int
+            for pick, i in chosen[:chunks_drawn] {
+                have_of[i] = splats.StreamFetch(&stream, int(pick.chunk), int(pick.count), stream_frame, streamRead, stream_file, &left)
+            }
+            // the first picture waits for the nearest chunks (about 1 MB of them), so a slow link shows the view at once instead of chunks popping in
+            if !stream_view_ready && (splats.StreamFirstViewReady(stream, chosen[:chunks_drawn], FIRST_VIEW_BYTES) || stream_frame > FIRST_VIEW_FRAMES) {
+                stream_view_ready = true
+            }
+            if stream_view_ready {
+                for pick, i in chosen[:chunks_drawn] {
+                    if have_of[i] == 0 { continue }
+                    visible += splats.StreamProject(stream, int(pick.chunk), have_of[i], view, projected[visible:], splats.ChunkGrow(chunks[pick.chunk], have_of[i]))
+                }
             }
             // what is left of the byte budget reads ahead beside the view (a turn of the camera finds its chunks resident)
             splats.StreamPrefetch(&stream, view, 1.4, candidates[:], stream_frame, streamRead, stream_file, &left)
