@@ -30,8 +30,6 @@ demo_splats: kit.Demo = {
 // the graphics card draw, harmonics and coverage. Big captures are cut into chunks (ChunksSelect picks the splats of each frame by distance). The numbers under the picture say what each stage costs.
 VIEW_W :: 480
 VIEW_H :: 270
-SHOWN_W :: 944 // the picture in the window (16:9, beside the panel of controls)
-SHOWN_H :: 531
 BACKGROUND :: [3]u8{30, 34, 40}
 CAPTURE_PATH :: "gaussian_splats/plush.splat"
 CLOUD_PATH :: "gaussian_splats/bicycle-7k-mini.splat"
@@ -630,8 +628,10 @@ draw :: proc(ctx: ^kit.Context) {
 // The picture of the splats inside its place in the layout
 viewDraw :: proc(c: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^ui_default.Painter = ui_default.PainterOf(c)
-    painter.fill_rect(painter, info.rect, {BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255})
-    if painter.draw_texture != nil { painter.draw_texture(painter, u32(view_texture), {}, info.rect, {255, 255, 255, 255}) }
+    // the picture keeps its shape and takes the biggest size that fits the place the layout leaves (the window can be resized), at the top and in the middle
+    scale: f32 = min(info.rect.z / VIEW_W, info.rect.w / VIEW_H)
+    fitted: ui.Rect = {info.rect.x + (info.rect.z - VIEW_W * scale) / 2, info.rect.y, VIEW_W * scale, VIEW_H * scale}
+    if painter.draw_texture != nil { painter.draw_texture(painter, u32(view_texture), {}, fitted, {255, 255, 255, 255}) }
 }
 
 // The controls and the numbers: a panel on the left, the picture and what it shows on the right.
@@ -666,7 +666,7 @@ guiFrame :: proc(ctx: ^kit.Context) {
             if ui.UiSwitch(c, "Measured coverage for levels##coverage", &coverage, {}, !chunked) { switchCoverage() }
         }
         if ui.UiColumn(c, {size = {ui.Grow(), ui.Grow()}, gap = 8}) {
-            ui.UiCustom(c, "view", viewDraw, {ui.Fixed(SHOWN_W), ui.Fixed(SHOWN_H)})
+            ui.UiCustom(c, "view", viewDraw, {ui.Grow(), ui.Grow()})
             ui.UiLabel(c, fmt.tprintf("%s: %d of %d splats%s%s, %d in view, %s", "capture" if using_capture else "procedural", budget, scene_count, " (following the frame time)" if auto_budget else "", chunkText(), visible, fmt.tprintf("graphics card (%s)", splats_drawer.name) if gpu_mode && gpu_ready else fmt.tprintf("%d pixels blended by the CPU reference", blended)), .WORDS)
             timing: [3]f32 = {project_us, sort_us, draw_us}
             // the times differ from run to run, and a stored picture must not hold them
