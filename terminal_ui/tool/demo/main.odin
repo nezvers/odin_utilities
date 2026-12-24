@@ -234,7 +234,7 @@ DemoRun :: proc(demo: ^Demo, action: Action) {
 
 // What the script does, by what the screen says and not by where it is: the tour, then the popups (select, menu, modal).
 DemoScript :: proc() -> []widgets.Step {
-    @(static) script: [22 + 47]widgets.Step
+    @(static) script: [22 + 62]widgets.Step
     tour := [22]widgets.Step{
         widgets.Wait(2),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .BUTTON, "Click me") }, "the button lists itself"),
@@ -259,7 +259,7 @@ DemoScript :: proc() -> []widgets.Step {
         widgets.Wait(1),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return !widgets.ThingShown(c, .MENU_ITEM, "New") && !(cast(^Demo)c.data).quit }, "Esc closes the menu and the demo goes on"),
     }
-    popups := [47]widgets.Step{
+    popups := [62]widgets.Step{
         // the select: a click opens its options over the rest, a click on one chooses it
         widgets.ClickOn(.COMBO_BOX, "Color"),
         widgets.Wait(1),
@@ -314,6 +314,23 @@ DemoScript :: proc() -> []widgets.Step {
         widgets.DragOn(.TABLE, "", 3, 0, 3),             // from the middle of the third week (Thursday) one day to the right
         widgets.Wait(1),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; text: [16]u8; return !demo.date.open && widgets.DateValid(demo.date.selected) && widgets.DateWeekday(demo.date.selected) == .Friday && widgets.TextShown(c, 0, widgets.DateString(text[:], demo.date.selected)) }, "the release on Friday chose it and closed the calendar"),
+        // the keys of the popup: it opens on the chosen day; Right and Down move a day and a week, Enter chooses (the Saturday a week later)
+        widgets.ClickOn(.COMBO_BOX, "pick a day"),
+        widgets.Wait(1),
+        widgets.Key(.RIGHT),
+        widgets.Key(.DOWN),
+        widgets.Key(.ENTER),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; text: [16]u8; return !demo.date.open && widgets.DateWeekday(demo.date.selected) == .Saturday && widgets.TextShown(c, 0, widgets.DateString(text[:], demo.date.selected)) }, "Right, Down and Enter chose the Saturday a week later"),
+        // Enter on the focused field opens it again; PageDown shows the next month, Esc closes without a choice and does not quit
+        widgets.Key(.ENTER),
+        widgets.Wait(1),
+        widgets.Key(.PAGE_DOWN),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; return demo.date.open && demo.date.cursor.month != demo.date.selected.month }, "Enter opened it and PageDown went to the next month"),
+        widgets.Key(.ESCAPE),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { demo: ^Demo = cast(^Demo)c.data; return !demo.date.open && widgets.DateWeekday(demo.date.selected) == .Saturday && !demo.quit }, "Esc closed it, kept the Saturday and the demo goes on"),
     }
     copy(script[:], tour[:])
     copy(script[len(tour):], popups[:])
