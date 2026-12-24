@@ -8,6 +8,9 @@ SplatsDrawer :: struct {
     name:   string,
     init:   proc() -> bool,
     unload: proc(),
+    // draws into a render target of the framework and answers the pointer of its colour texture for `kit.TextureWrap` (valid until the next call or `unload`) and whether it is upside
+    // down: the picture is shown without a read to the CPU. nil where the glue cannot; `pixels` stays for the comparison with the CPU reference.
+    render: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, sh: ^splats.ShView) -> (native: rawptr, flipped: bool),
     pixels: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView),
     // the harmonics of a cloud into a GPU texture (`DrawerSetSh` of the glue): nil where there is none
     sh_set: proc(sh: []f16, degree: int, splat_count: int) -> bool,

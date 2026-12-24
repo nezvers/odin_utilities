@@ -1279,3 +1279,36 @@ DropQueueTest :: proc(t: ^testing.T) {
     testing.expect_value(t, DropTake(&ctx, buffer[:]), "/b/other.glb")
     testing.expect_value(t, DropTake(&ctx, buffer[:]), "")
 }
+
+@(test)
+test_a_wrapped_texture_takes_a_slot_and_is_not_the_kits_to_free :: proc(t: ^testing.T) {
+    state: ^HeadlessState = new(HeadlessState)
+    defer free(state)
+    backend: Backend
+    HeadlessInit(&backend, state)
+    ctx: Context = {backend = &backend}
+    native: int
+    // a backend without the call answers "no texture", so a program falls back to pixels
+    testing.expect_value(t, TextureWrap(&ctx, &native), TEXTURE_NONE)
+    // one with it: a fake that keeps the pointer, like the glue of a framework
+    Fake :: struct { used: [8]bool, count: u32, wrapped: [8]bool, unloaded: int }
+    fake: Fake
+    backend.state = &fake
+    backend.texture_wrap = proc(backend: ^Backend, native: rawptr, flipped: bool) -> Texture {
+        fake: ^Fake = cast(^Fake)backend.state
+        slot: u32 = TextureSlotTake(fake.used[:], &fake.count)
+        fake.wrapped[slot] = native != nil
+        return Texture(slot)
+    }
+    backend.texture_unload = proc(backend: ^Backend, texture: Texture) {
+        fake: ^Fake = cast(^Fake)backend.state
+        fake.used[texture] = false
+        if !fake.wrapped[texture] { fake.unloaded += 1 }
+    }
+    for _ in 0 ..< 20 {        // one picture a frame for a long time: the slots are reused
+        wrapped: Texture = TextureWrap(&ctx, &native, true)
+        testing.expect(t, wrapped != TEXTURE_NONE)
+        TextureUnload(&ctx, wrapped)
+    }
+    testing.expect_value(t, fake.unloaded, 0)
+}
