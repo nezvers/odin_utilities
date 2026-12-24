@@ -18,6 +18,7 @@ Drawer :: struct {
     shader:     k2.R3d_Shader,
     mesh:       k2.R3d_Mesh,
     sh_texture: k2.Texture, // the harmonics (DrawerSetSh), used as the albedo texture of the draw
+    scene_texture: k2.Texture, // the depth of the objects (DrawerSetScene), the emissive map of the draw
     pool:       ^splats.ParallelPool, // the threads of the instance fill, nil = on the caller
 }
 
@@ -45,6 +46,7 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
 
 DrawerUnload :: proc(d: ^Drawer) {
     DrawerClearSh(d)
+    DrawerClearScene(d)
     splats.ParallelStop(d.pool)
     if d.mesh != {} {
         k2.r3d_mesh_destroy(d.mesh)
@@ -108,6 +110,34 @@ DrawerSetSh :: proc(d: ^Drawer, sh: []f16, degree: int, splat_count: int) -> boo
     return true
 }
 
+// The depth of the opaque objects for the fade (objects.odin: `SceneDepth`), `width` x `height` floats, row 0 on top. Made again when the size
+// changes, updated in place otherwise. False when the texture could not be made. `DrawerDraw` fades with it when it is given a softness.
+DrawerSetScene :: proc(d: ^Drawer, depth: []f32, width, height: int) -> bool {
+    assert(len(depth) >= width * height)
+    if d.scene_texture != k2.TEXTURE_NONE {
+        size: k2.Vec2 = k2.get_texture_size(d.scene_texture)
+        if int(size.x) != width || int(size.y) != height {
+            DrawerClearScene(d)
+        }
+    }
+    if d.scene_texture == k2.TEXTURE_NONE {
+        texture, ok := k2.create_texture(width, height, .R_32_Float)
+        if !ok {
+            return false
+        }
+        d.scene_texture = texture
+    }
+    bytes: []u8 = (cast([^]u8)raw_data(depth))[:width * height * size_of(f32)]
+    return k2.update_texture(d.scene_texture, bytes, {0, 0, f32(width), f32(height)})
+}
+
+DrawerClearScene :: proc(d: ^Drawer) {
+    if d.scene_texture != k2.TEXTURE_NONE {
+        k2.destroy_texture(d.scene_texture)
+    }
+    d.scene_texture = k2.TEXTURE_NONE
+}
+
 DrawerClearSh :: proc(d: ^Drawer) {
     if d.sh_texture != k2.TEXTURE_NONE {
         k2.destroy_texture(d.sh_texture)
@@ -136,7 +166,7 @@ instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, sh: ^splats.ShView,
 
 // Draws `order` (indices into `projected`, back to front, from SplatsSort) with the splats they point at (`projected[i].source`) into the
 // current render texture of `view.size` pixels, inside a scene. `scratch` takes one instance a splat.
-DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []k2.R3d_Instance, sh: ^splats.ShView = nil) {
+DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []k2.R3d_Instance, sh: ^splats.ShView = nil, softness: f32 = 0) {
     if len(order) == 0 {
         return
     }
@@ -166,6 +196,11 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     material.blend = true
     material.double_sided = true
     material.albedo = d.sh_texture
+    // the objects' depth is the emissive map, the softness the x of the emissive colour (the layer passes both to the shader, see splat.hlsl)
+    if softness > 0 && d.scene_texture != k2.TEXTURE_NONE {
+        material.emissive_map = d.scene_texture
+        material.emissive = {softness, 0, 0}
+    }
     material.user[0] = {r[0, 0], r[0, 1], r[0, 2], view.focal.x}
     material.user[1] = {r[1, 0], r[1, 1], r[1, 2], view.focal.y}
     material.user[2] = {r[2, 0], r[2, 1], r[2, 2], view.size.x}

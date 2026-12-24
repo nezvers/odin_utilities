@@ -4,6 +4,7 @@ struct SPLAT_OUT {
 	float4 clip : SV_Position;
 	float2 corner : TEXCOORD0;
 	nointerpolation float4 colour : TEXCOORD1;
+	nointerpolation float depth : TEXCOORD2;
 };
 
 // Spherical harmonics (sh.odin): see splat.glsl. The coefficients are 12 RGBA texels of the albedo texture a splat.
@@ -60,7 +61,9 @@ SPLAT_OUT vs_main(VS_IN v) {
 	}
 	o.corner = v.uv * 2.0 - 1.0;
 	o.clip = float4(2.0, 2.0, 2.0, 1.0);
+	o.depth = 0.0;
 	float3 t = float3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
+	o.depth = t.z;
 
 	if (t.z < 1e-4) {
 		return o;
@@ -88,7 +91,8 @@ SPLAT_OUT vs_main(VS_IN v) {
 	float2 major = dir * 2.0 * sqrt(l1);
 	float2 minor = float2(-dir.y, dir.x) * 2.0 * sqrt(l2);
 	float2 px = size * 0.5 + focal * t.xy * iz + o.corner.x * major + o.corner.y * minor;
-	o.clip = float4(px.x / size.x * 2.0 - 1.0, 1.0 - px.y / size.y * 2.0, 0.0, 1.0);
+	// z = 1: the nearest depth (reversed Z), so a picture drawn under the splats with the 2D layer (the objects) does not hide them; the splats write no depth
+	o.clip = float4(px.x / size.x * 2.0 - 1.0, 1.0 - px.y / size.y * 2.0, 1.0, 1.0);
 	return o;
 }
 
@@ -98,6 +102,18 @@ float4 ps_main(SPLAT_OUT i) : SV_Target {
 	float r2 = dot(i.corner, i.corner);
 	if (r2 >= 1.0) discard;
 	float alpha = i.colour.a * (exp(-2.0 * r2) - EDGE) / (1.0 - EDGE);
+	// the fade at the objects (objects.odin): their depth is the emissive map (one float a pixel, row 0 on top), the softness is material.emissive.x
+	if (emissive_params.w > 0.5 && emissive_params.x > 0.0) {
+		uint size_x, size_y;
+		emissive_tex.GetDimensions(size_x, size_y);
+		int width = int(material_user[2].w);
+		int height = int(abs(material_user[3].w));
+		int px = int(i.clip.x);
+		int py = int(i.clip.y);
+		int2 at = int2(min(px * int(size_x) / width, int(size_x) - 1), min(py * int(size_y) / height, int(size_y) - 1));
+		float fade = clamp((emissive_tex.Load(int3(at, 0)).r - i.depth) / emissive_params.x, 0.0, 1.0);
+		alpha *= fade * fade * (3.0 - 2.0 * fade);
+	}
 	if (alpha < 1.0 / 255.0) discard;
 	return float4(i.colour.rgb, alpha);
 }

@@ -3,6 +3,7 @@
 
 VARYING vec2 v_corner;
 FLAT_VARYING vec4 v_colour;
+FLAT_VARYING float v_depth;
 
 #ifdef R3D_VERTEX
 
@@ -60,6 +61,7 @@ void main() {
 	}
 	v_corner = a_uv * 2.0 - 1.0;
 	vec3 t = vec3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
+	v_depth = t.z;
 
 	if (t.z < 1e-4) {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -88,7 +90,8 @@ void main() {
 	vec2 major = dir * 2.0 * sqrt(l1);
 	vec2 minor = vec2(-dir.y, dir.x) * 2.0 * sqrt(l2);
 	vec2 px = size * 0.5 + focal * t.xy * iz + v_corner.x * major + v_corner.y * minor;
-	gl_Position = vec4(px.x / size.x * 2.0 - 1.0, flip * (1.0 - px.y / size.y * 2.0), 0.0, 1.0);
+	// z = 1: the nearest depth (reversed Z), so a picture drawn under the splats with the 2D layer (the objects) does not hide them; the splats write no depth
+	gl_Position = vec4(px.x / size.x * 2.0 - 1.0, flip * (1.0 - px.y / size.y * 2.0), 1.0, 1.0);
 }
 
 #endif
@@ -103,6 +106,18 @@ void main() {
 	float r2 = dot(v_corner, v_corner);
 	if (r2 >= 1.0) discard;
 	float alpha = v_colour.a * (exp(-2.0 * r2) - EDGE) / (1.0 - EDGE);
+	// the fade at the objects (objects.odin): their depth is the emissive map (one float a pixel, row 0 on top), the softness is material.emissive.x
+	if (emissive_params.w > 0.5 && emissive_params.x > 0.0) {
+		ivec2 size = textureSize(emissive_tex, 0);
+		int width = int(material_user[2].w);
+		int height = int(abs(material_user[3].w));
+		int px = int(gl_FragCoord.x);
+		// a render texture is stored upside down on GL (the vertex shader flips clip y then): its row r is the picture row r
+		int py = material_user[3].w < 0.0 ? int(gl_FragCoord.y) : height - 1 - int(gl_FragCoord.y);
+		ivec2 at = ivec2(min(px * size.x / width, size.x - 1), min(py * size.y / height, size.y - 1));
+		float fade = clamp((texelFetch(emissive_tex, at, 0).r - v_depth) / emissive_params.x, 0.0, 1.0);
+		alpha *= fade * fade * (3.0 - 2.0 * fade);
+	}
 	if (alpha < 1.0 / 255.0) discard;
 	frag_color = vec4(v_colour.rgb, alpha);
 }

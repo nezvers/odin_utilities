@@ -29,6 +29,7 @@ uniform vec3 shRow2;
 uniform vec3 shEye;
 out vec2 corner;
 flat out vec4 colour;
+flat out float depthZ;
 
 float shChannel(float c[48], int o, vec3 d) {
     float x = d.x;
@@ -79,6 +80,7 @@ void main() {
     }
     corner = vertexTexCoord * 2.0 - 1.0;
     vec3 t = vec3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
+    depthZ = t.z;
     if (t.z < 1e-4) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
@@ -115,12 +117,25 @@ void main() {
 FRAGMENT :: `#version 330
 in vec2 corner;
 flat in vec4 colour;
+flat in float depthZ;
+uniform vec4 lens;          // as in the vertex shader: the width and height of the picture are z and w
+uniform vec4 sceneInfo;     // x = the softness of the fade at the objects (0 = no objects), see objects.odin
+uniform sampler2D sceneDepth; // the distance of the objects along the view direction, one float a pixel, row 0 on top
 out vec4 finalColor;
 const float EDGE = 0.1353352832366127;
 void main() {
     float r2 = dot(corner, corner);
     if (r2 >= 1.0) discard;
     float alpha = colour.a * (exp(-2.0 * r2) - EDGE) / (1.0 - EDGE);
+    if (sceneInfo.x > 0.0) {
+        // the render target is upside down: row 0 of the buffer is the top of the picture, the last row of the target
+        ivec2 size = textureSize(sceneDepth, 0);
+        int px = int(gl_FragCoord.x);
+        int py = int(lens.w) - 1 - int(gl_FragCoord.y);
+        ivec2 at = ivec2(min(px * size.x / int(lens.z), size.x - 1), min(py * size.y / int(lens.w), size.y - 1));
+        float fade = clamp((texelFetch(sceneDepth, at, 0).r - depthZ) / sceneInfo.x, 0.0, 1.0);
+        alpha *= fade * fade * (3.0 - 2.0 * fade);
+    }
     if (alpha < 1.0 / 255.0) discard;
     finalColor = vec4(colour.rgb, alpha);
 }
@@ -136,6 +151,8 @@ Drawer :: struct {
     sh_texture: rl.Texture2D,
     shift:    i32,
     lens:     i32,
+    scene_info: i32,          // uniform: the softness of the fade at the objects
+    scene_texture: rl.Texture2D, // the depth of the objects (DrawerSetScene), a float a pixel
     pool:     ^splats.ParallelPool, // the threads of the instance fill, nil = on the caller
 }
 
@@ -151,6 +168,9 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
     d.rot = {rl.GetShaderLocation(d.shader, "rot0"), rl.GetShaderLocation(d.shader, "rot1"), rl.GetShaderLocation(d.shader, "rot2")}
     d.shift = rl.GetShaderLocation(d.shader, "shift")
     d.lens = rl.GetShaderLocation(d.shader, "lens")
+    d.scene_info = rl.GetShaderLocation(d.shader, "sceneInfo")
+    // the depth of the objects is the second map of the material (raylib binds every map that has a texture and tells the sampler its unit)
+    d.shader.locs[rl.ShaderLocationIndex.MAP_METALNESS] = rl.GetShaderLocation(d.shader, "sceneDepth")
     d.sh_rows = {rl.GetShaderLocation(d.shader, "shRow0"), rl.GetShaderLocation(d.shader, "shRow1"), rl.GetShaderLocation(d.shader, "shRow2")}
     d.sh_eye = rl.GetShaderLocation(d.shader, "shEye")
     d.material = rl.LoadMaterialDefault()
@@ -178,6 +198,7 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
 
 DrawerUnload :: proc(d: ^Drawer) {
     DrawerClearSh(d)
+    DrawerClearScene(d)
     splats.ParallelStop(d.pool)
     if d.shader.id != 0 {
         rl.UnloadMesh(d.mesh)
@@ -236,6 +257,36 @@ DrawerSetSh :: proc(d: ^Drawer, sh: []f16, degree: int, splat_count: int) -> boo
     return true
 }
 
+// The depth of the opaque objects for the fade (objects.odin: `SceneDepth`), `width` x `height` floats, row 0 on top. Made again when the size
+// changes, updated in place otherwise. False when the texture could not be made. `DrawerDraw` fades with it when it is given a softness.
+DrawerSetScene :: proc(d: ^Drawer, depth: []f32, width, height: int) -> bool {
+    assert(len(depth) >= width * height)
+    if d.scene_texture.id != 0 && (int(d.scene_texture.width) != width || int(d.scene_texture.height) != height) {
+        DrawerClearScene(d)
+    }
+    if d.scene_texture.id == 0 {
+        image: rl.Image = {data = raw_data(depth), width = i32(width), height = i32(height), mipmaps = 1, format = .UNCOMPRESSED_R32}
+        d.scene_texture = rl.LoadTextureFromImage(image)
+        if d.scene_texture.id == 0 {
+            return false
+        }
+        rl.SetTextureFilter(d.scene_texture, .POINT)
+        return true
+    }
+    rl.UpdateTexture(d.scene_texture, raw_data(depth))
+    return true
+}
+
+DrawerClearScene :: proc(d: ^Drawer) {
+    if d.scene_texture.id != 0 {
+        rl.UnloadTexture(d.scene_texture)
+    }
+    d.scene_texture = {}
+    if d.material.maps != nil {
+        d.material.maps[rl.MaterialMapIndex.METALNESS].texture = {}
+    }
+}
+
 DrawerClearSh :: proc(d: ^Drawer) {
     if d.sh_texture.id != 0 {
         rl.UnloadTexture(d.sh_texture)
@@ -259,7 +310,7 @@ instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, shaded: bool, id: u
 
 // Draws `order` (indices into `projected`, back to front, from SplatsSort) with the splats they point at (`projected[i].source`) into the
 // current render target, which is `view.size` pixels. `scratch` takes one matrix a splat.
-DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []rl.Matrix, sh: ^splats.ShView = nil) {
+DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []rl.Matrix, sh: ^splats.ShView = nil, softness: f32 = 0) {
     if len(order) == 0 {
         return
     }
@@ -290,6 +341,11 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     }
     rl.SetShaderValue(d.shader, d.shift, &shift, .VEC3)
     rl.SetShaderValue(d.shader, d.lens, &lens, .VEC4)
+    // the fade at the objects: on only with a depth texture and a softness (DrawerSetScene)
+    scene_on: bool = softness > 0 && d.scene_texture.id != 0
+    scene_info: [4]f32 = {softness if scene_on else 0, 0, 0, 0}
+    rl.SetShaderValue(d.shader, d.scene_info, &scene_info, .VEC4)
+    d.material.maps[rl.MaterialMapIndex.METALNESS].texture = d.scene_texture if scene_on else {}
     if shaded {
         frame: splats.ShFrame = sh.frame
         eye: [3]f32 = sh.eye
