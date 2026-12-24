@@ -1,5 +1,5 @@
 // Gaussian splats of `gaussian_splats` for the 3D layer of the Karl2D fork (GLSL, GL and WebGL2), a custom shader (`R3d_Shader_Source`), after null3D's splats.wgsl: the instance rows are the factored covariance (row r = the r components of the three axes, then the centre), the tint texel is the colour, the vertex stage repeats SplatProject (EWA: camera rotation, perspective Jacobian, 0.3 low pass, closed form ellipse) and spans the quad along the screen ellipse in pixels, the pixel stage is the falloff of ProjectedAlpha. The layer's own camera is not used: the picture is in pixels of the View.
-// Per instance: texel 6 = (direction from the eye in the frame of the file, splat id or -1) for the spherical harmonics. Inputs: material_user[0] = (rotation row 0, focal x), [1] = (rotation row 1, focal y (negative: screen y is down)), [2] = (rotation row 2, width), [3] = (shift = -rotation * eye, height; negative when the target is flipped).
+// Per instance: texel 4 = (direction from the eye in the frame of the file, splat id or -1) for the spherical harmonics. Inputs: material_user[0] = (rotation row 0, focal x), [1] = (rotation row 1, focal y (negative: screen y is down)), [2] = (rotation row 2, width), [3] = (shift = -rotation * eye, height; negative when the target is flipped).
 
 VARYING vec2 v_corner;
 FLAT_VARYING vec4 v_colour;
@@ -55,7 +55,7 @@ void main() {
 	float flip = material_user[3].w < 0.0 ? -1.0 : 1.0; // a render texture is stored upside down on GL: the layer flips its projection, this shader flips its clip y
 	vec3 shift = material_user[3].xyz;
 	v_colour = fetch_instance(gl_InstanceID, 3);
-	vec4 sh = fetch_instance(gl_InstanceID, 6); // direction in the file frame, splat id (negative: no harmonics)
+	vec4 sh = fetch_instance(gl_InstanceID, 4); // direction in the file frame, splat id (negative: no harmonics)
 	if (sh.w >= 0.0) {
 		v_colour.rgb = clamp(v_colour.rgb + sh_offset(normalize(sh.xyz), int(sh.w + 0.5)), 0.0, 1.0);
 	}

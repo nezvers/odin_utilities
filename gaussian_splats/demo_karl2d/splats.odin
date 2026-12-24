@@ -9,7 +9,7 @@ import sk "../glue_karl2d"
 drawer: sk.Drawer
 target: k2.Render_Texture
 target_size: [2]int
-scratch: [demo_common.SPLATS_MAX]k2.R3d_Instance
+scratch: [demo_common.SPLATS_MAX]sk.SplatInstance
 scene_color: k2.Texture // the picture of the objects, drawn under the splats
 scene_size: [2]int
 scene_softness: f32     // 0: no objects this frame
