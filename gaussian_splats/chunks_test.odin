@@ -137,3 +137,38 @@ select_changes_a_chunk_by_a_few_splats_when_the_camera_turns_a_degree :: proc(t:
         before = now
     }
 }
+
+@(test)
+select_focus_moves_the_cuts_to_the_far_chunks :: proc(t: ^testing.T) {
+    cloud: [dynamic]Splat = random_cloud(8000, 9)
+    defer delete(cloud)
+    chunks: [CHUNKS_MAX]Chunk
+    n: int = ChunksBuild(cloud[:], chunks[:], 500)
+    candidates: [CHUNKS_MAX]Candidate
+    even, focused: [CHUNKS_MAX]Selected
+    view: View = ViewMake({-25, 3, 0}, {0, 3, 0}, {0, 1, 0}, 640, 360, 60)
+    even_count, even_total := ChunksSelect(chunks[:n], view, 2000, candidates[:], even[:], 0)
+    focused_count, focused_total := ChunksSelect(chunks[:n], view, 2000, candidates[:], focused[:], 1)
+    testing.expect(t, even_total <= 2000 && focused_total <= 2000)
+    testing.expect(t, even_total > 1800 && focused_total > 1500, "the budget is used")
+    testing.expect(t, even_count >= 3)
+    // the nearest chunk keeps at least as much, the farthest at most as much
+    testing.expect(t, focused[0].count >= even[0].count, "near chunk keeps more with focus")
+    far_chunk: u32 = even[even_count - 1].chunk
+    far_focused: u32
+    for k in 0 ..< focused_count {
+        if focused[k].chunk == far_chunk { far_focused = focused[k].count }
+    }
+    testing.expect(t, far_focused <= even[even_count - 1].count, "far chunk keeps less with focus")
+    // without focus every chunk is thinned by the same share of what it wants: none is dropped
+    testing.expect_value(t, even_count, focused_count if focused_count > even_count else even_count)
+    // focus changes the picture continuously
+    previous: int = -1
+    for step in 0 ..= 100 {
+        out: [CHUNKS_MAX]Selected
+        c, _ := ChunksSelect(chunks[:n], view, 2000, candidates[:], out[:], f32(step) / 100)
+        near: int = int(out[0].count) if c > 0 else 0
+        if previous >= 0 { testing.expectf(t, abs(near - previous) * 3 < chunks[out[0].chunk].count, "the nearest chunk went from %d to %d with one percent of focus", previous, near) }
+        previous = near
+    }
+}

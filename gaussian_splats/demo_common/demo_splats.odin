@@ -119,6 +119,7 @@ scene_choice: int       // the entry of the scene list that is shown
 scene_before_stream: int
 notice: string          // what went wrong with the last choice (a file that is not in assets), empty when all is fine
 scene_index: int       // which procedural scene the keys N cycles (scene_more.odin)
+focus: f32              // 0 thins every chunk by the same share, 1 cuts the far chunks first (ChunksSelect)
 sh_gpu: bool            // the harmonics are in a GPU texture: the draw shades, the CPU does not
 
 Gui :: struct {
@@ -135,7 +136,7 @@ init :: proc(ctx: ^kit.Context) {
     ui_kit.PainterInit(&gui.painter)
     gui.style = ui_default.StyleMake()
     ui.UiInit(&gui.ctx, &gui.storage, ui_default.Measure, &gui.painter)
-    scene_choice, notice, dragging = 0, "", false
+    scene_choice, notice, dragging, focus = 0, "", false, 0
     scene_count = sceneProcedural(scene[:])
     budget = min(scene_count, 11000)
     governor = splats.BudgetMake(TARGET_MS, 200, scene_count, budget)
@@ -530,7 +531,7 @@ draw :: proc(ctx: ^kit.Context) {
     if chunk_mode {
         all = cloud
         chosen_total: int
-        chunks_drawn, chosen_total = splats.ChunksSelect(chunks[:chunk_count], view, budget, candidates[:], chosen[:])
+        chunks_drawn, chosen_total = splats.ChunksSelect(chunks[:chunk_count], view, budget, candidates[:], chosen[:], focus)
         select_us = f32(time.duration_microseconds(time.tick_since(started)))
         visible = 0
         if streaming {
@@ -646,6 +647,8 @@ guiFrame :: proc(ctx: ^kit.Context) {
             ui.UiLabelDim(c, "Splats drawn")
             if ui.UiSliderInt(c, "##budget", &budget, 1, max(scene_count, 2), {ui.Grow(), {}}) { governor.count = max(budget, governor.minimum) }
             ui.UiSwitch(c, "Follow the frame time (33 ms)##auto", &auto_budget)
+            ui.UiLabelDim(c, "Which splats go first: all alike (left) or the farthest (right)", .WORDS)
+            ui.UiSlider(c, "##focus", &focus, 0, 1, {ui.Grow(), {}}, "%.2f", !chunk_mode)
             ui.UiSeparator(c)
             ui.UiSwitch(c, "Draw on the graphics card##gpu", &gpu_mode, {}, !gpu_ready)
             if ui.UiButton(c, "Compare with the CPU reference##compare", {ui.Grow(), {}}, !gpu_ready || !gpu_mode) { compare_pending = true }
