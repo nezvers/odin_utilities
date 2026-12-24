@@ -94,15 +94,44 @@ EachCell :: proc(v: ^Vt, visit: proc(cell: ^tui.Cell, data: rawptr), data: rawpt
     for &cell in v.history {
         visit(&cell, data)
     }
-    for &cell in v.kept {
-        visit(&cell, data)
+    for cells in v.kept[:v.kept_count] {
+        for &cell in cells {
+            visit(&cell, data)
+        }
     }
 }
 
-// Cells copied out of the emulator that are still shown (the copy mode of `terminal_multiplexer`): when the cluster or link table is full the entries they use
-// stay and their indexes are renumbered with the others', else they would show another cluster or link. One slice at a time; nil when they are gone.
-VtKeepCells :: proc(v: ^Vt, cells: []tui.Cell) {
-    v.kept = cells
+// Cells copied out of the emulator that are still shown (the copy mode of `terminal_multiplexer`, any other view of a pane's history): when the cluster or
+// link table is full the entries they use stay and their indexes are renumbered with the others', else they would show another cluster or link. Each holder
+// keeps its own slice and gives it back with `VtForgetCells` before freeing it. False when `VT_KEPT_MAX` slices are kept already: the copy would not be
+// renumbered, so the caller must not show it (fixed storage, no growing). An empty slice needs nothing and is not counted.
+VtKeepCells :: proc(v: ^Vt, cells: []tui.Cell) -> bool {
+    if len(cells) == 0 {
+        return true
+    }
+    for kept in v.kept[:v.kept_count] {
+        if raw_data(kept) == raw_data(cells) && len(kept) == len(cells) {
+            return true                                  // the same copy twice is one holder
+        }
+    }
+    if v.kept_count == VT_KEPT_MAX {
+        return false
+    }
+    v.kept[v.kept_count] = cells
+    v.kept_count += 1
+    return true
+}
+
+// The copy is no longer shown (it is freed next): its entries go at the next sweep. A slice that was not kept is ignored.
+VtForgetCells :: proc(v: ^Vt, cells: []tui.Cell) {
+    for index in 0 ..< v.kept_count {
+        if raw_data(v.kept[index]) == raw_data(cells) && len(v.kept[index]) == len(cells) {
+            v.kept_count -= 1
+            v.kept[index] = v.kept[v.kept_count]         // swap back: the order of holders does not matter
+            v.kept[v.kept_count] = nil
+            return
+        }
+    }
 }
 
 @(private)
@@ -230,7 +259,7 @@ KeptCellsTest :: proc(t: ^testing.T) {
     W(v, "\x1b]8;;a\x1b\\1\x1b]8;;b\x1b\\2\x1b]8;;\x1b\\e\u0301o\u0301\r\n\x1b]8;;c\x1b\\3\x1b]8;;\x1b\\u\u0301")
     kept: [20]tui.Cell
     copy(kept[:], VtRow(v, 1))
-    VtKeepCells(v, kept[:])
+    testing.expect(t, VtKeepCells(v, kept[:]))
     // the screen and history are cleared: only the kept copy still uses `c` and `ú`
     W(v, "\x1b[2J\x1b[3J\x1b[H")
     // a new link and cluster each need a place: the table is swept
@@ -242,9 +271,55 @@ KeptCellsTest :: proc(t: ^testing.T) {
     testing.expect_value(t, v.link_count, 2)
     testing.expect_value(t, v.cluster_count, 2)
     // without it, the copy is not looked at: its entries go
-    VtKeepCells(v, nil)
+    VtForgetCells(v, kept[:])
+    testing.expect_value(t, v.kept_count, 0)
     W(v, "\x1b[2J\x1b[H\x1b]8;;e\x1b\\5\x1b]8;;f\x1b\\6\x1b]8;;g\x1b\\7\x1b]8;;\x1b\\")
     testing.expect(t, VtLinkOf(v, kept[0]) != "c", "the copy was not kept")
+}
+
+// Two holders at once: each copy keeps its entries through a sweep, and one that is given back no longer holds the other's.
+@(test)
+KeptCellsTwoHoldersTest :: proc(t: ^testing.T) {
+    s: ^ClusterVt = new(ClusterVt)
+    defer free(s)
+    clusters: [3]tui.Cluster
+    links: [3]tui.Link
+    testing.expect(t, VtInit(&s.v, {columns = 20, rows = 5, cells = s.cells[:], history = s.history[:], replies = s.replies[:], clusters = clusters[:], links = links[:]}))
+    v: ^Vt = &s.v
+    buffer: [64]byte
+    first, second: [20]tui.Cell
+    W(v, "\x1b]8;;a\x1b\\1\x1b]8;;\x1b\\e\u0301")
+    copy(first[:], VtRow(v, 0))
+    testing.expect(t, VtKeepCells(v, first[:]))
+    testing.expect(t, VtKeepCells(v, first[:]), "the same copy again")
+    W(v, "\x1b[2J\x1b[3J\x1b[H\x1b]8;;b\x1b\\2\x1b]8;;\x1b\\o\u0301")
+    copy(second[:], VtRow(v, 0))
+    testing.expect(t, VtKeepCells(v, second[:]))
+    testing.expect_value(t, v.kept_count, 2)
+    // 3 places, 2 kept: one new link and cluster take the last, cleared away; the next ones make the tables sweep, and both copies are swept with the screen
+    W(v, "\x1b[2J\x1b[3J\x1b[H\x1b]8;;c\x1b\\3\x1b]8;;\x1b\\u\u0301\x1b[2J\x1b[3J\x1b[H\x1b]8;;d\x1b\\4\x1b]8;;\x1b\\i\u0301")
+    testing.expect_value(t, VtLinkOf(v, first[0]), "a")
+    testing.expect_value(t, VtCellText(v, first[1], buffer[:]), "e\u0301")
+    testing.expect_value(t, VtLinkOf(v, second[0]), "b")
+    testing.expect_value(t, VtCellText(v, second[1], buffer[:]), "o\u0301")
+    testing.expect_value(t, VtLinkOf(v, VtCell(v, 0, 0)), "d")
+    testing.expect_value(t, VtCellText(v, VtCell(v, 1, 0), buffer[:]), "i\u0301")
+    // the first goes: its entries are free at the next sweep, the second's stay
+    VtForgetCells(v, first[:])
+    testing.expect_value(t, v.kept_count, 1)
+    W(v, "\x1b[2J\x1b[3J\x1b[H\x1b]8;;e\x1b\\5\x1b]8;;f\x1b\\6\x1b]8;;\x1b\\")
+    testing.expect_value(t, VtLinkOf(v, second[0]), "b")
+    testing.expect_value(t, VtLinkOf(v, VtCell(v, 1, 0)), "f")
+    testing.expect(t, VtLinkOf(v, first[0]) != "a", "the copy given back was not kept")
+    VtForgetCells(v, first[:])                           // given back twice: nothing happens
+    testing.expect_value(t, v.kept_count, 1)
+    // the list is fixed: past VT_KEPT_MAX a copy is refused
+    more: [VT_KEPT_MAX][1]tui.Cell
+    for index in 0 ..< VT_KEPT_MAX - 1 {
+        testing.expect(t, VtKeepCells(v, more[index][:]))
+    }
+    testing.expect(t, !VtKeepCells(v, more[VT_KEPT_MAX - 1][:]), "full")
+    testing.expect(t, VtKeepCells(v, nil), "an empty copy needs no place")
 }
 
 @(test)

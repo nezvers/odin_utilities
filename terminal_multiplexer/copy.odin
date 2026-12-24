@@ -76,16 +76,24 @@ CopyModeEnter :: proc(p: ^Pane, exit_at_bottom: bool) {
 @(private)
 CopySnapshot :: proc(p: ^Pane, m: ^CopyMode) {
     v: ^vt_lib.Vt = &p.vt
+    if m.vt != nil {
+        vt_lib.VtForgetCells(m.vt, m.cells)              // the copy taken before (a resize takes the lines again)
+    }
     delete(m.cells, p.allocator)
     m.columns = v.columns
     m.vt = v
     m.history = 0 if v.in_alt else vt_lib.VtHistoryCount(v)
     m.lines = m.history + v.rows
     m.cells = make([]tui.Cell, m.lines * m.columns, p.allocator)
-    vt_lib.VtKeepCells(v, m.cells)                       // a full cluster or link table of the pane renumbers these too
     for line in 0 ..< m.lines {
         row: []tui.Cell = vt_lib.VtHistoryRow(v, line) if line < m.history else vt_lib.VtRow(v, line - m.history)
         copy(CopyRow(m, line), row)
+    }
+    if !vt_lib.VtKeepCells(v, m.cells) {
+        // every place is taken by other views of the pane: the copy shows plain characters rather than another cluster or link after a sweep
+        for &cell in m.cells {
+            cell.cluster, cell.link = 0, 0
+        }
     }
 }
 
@@ -93,8 +101,8 @@ CopyModeLeave :: proc(p: ^Pane) {
     if p.copy == nil {
         return
     }
-    if p.copy.vt == &p.vt {
-        vt_lib.VtKeepCells(&p.vt, nil)
+    if p.copy.vt != nil {
+        vt_lib.VtForgetCells(p.copy.vt, p.copy.cells)
     }
     delete(p.copy.cells, p.allocator)
     free(p.copy, p.allocator)
@@ -1519,5 +1527,5 @@ CopyKeepsLinksTest :: proc(t: ^testing.T) {
     testing.expect_value(t, vt_lib.VtLinkOf(&p.vt, vt_lib.VtCell(&p.vt, 0, 0)), fmt.tprintf("https://example.com/%d", PANE_LINKS + 7))
     // leaving lets them go
     CopyModeLeave(p)
-    testing.expect(t, p.vt.kept == nil)
+    testing.expect_value(t, p.vt.kept_count, 0)
 }

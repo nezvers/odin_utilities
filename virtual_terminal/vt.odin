@@ -13,6 +13,7 @@ import unicode "../unicode_data"
 PARAMS_MAX :: 24                                         // numbers in one sequence; the rest are dropped
 OSC_MAX :: 512                                           // bytes of an operating system command (a title); the rest is dropped
 CLIPBOARD_MAX :: 4096                                    // bytes of text a program can put on the clipboard
+VT_KEPT_MAX :: 8                                         // copies of cells kept at once (`VtKeepCells`): copy mode of a pane, other views of its history
 COLUMNS_MAX :: 1024                                      // tab stops are kept for this many columns
 
 Mode :: enum u8 {
@@ -131,7 +132,8 @@ Vt :: struct {
     links: []tui.Link,
     link_count: int,
     link: u16,                                           // the link the pen writes with (OSC 8)
-    kept: []tui.Cell,                                    // cells the owner copied out (`VtKeepCells`): sweeping the tables keeps and renumbers their entries too
+    kept: [VT_KEPT_MAX][]tui.Cell,                       // cells owners copied out (`VtKeepCells`): sweeping the tables keeps and renumbers their entries too
+    kept_count: int,
     grapheme: unicode.GraphemeState,                     // of the cluster being written
     run: [tui.CLUSTER_RUNES]rune,
     run_count: int,
@@ -173,7 +175,7 @@ VtReset :: proc(v: ^Vt) {
     }
     v.in_alt = false
     v.link, v.run_valid = 0, false
-    if v.kept == nil {
+    if v.kept_count == 0 {
         v.cluster_count, v.link_count = 0, 0             // else cells copied out still use entries: a full table is swept as usual
     }
     v.history_head, v.history_count, v.history_pullable = 0, 0, 0
