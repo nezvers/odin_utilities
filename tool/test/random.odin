@@ -2,7 +2,6 @@
 package main
 
 import "core:fmt"
-import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:thread"
@@ -37,11 +36,10 @@ randomLibraries :: proc(run: ^RandomRun, packages: map[string]^Package, selected
 randomPlay :: proc(data: rawptr) {
     run: ^RandomRun = cast(^RandomRun)data
     command: [dynamic]string
-    append(&command, "odin", "run", "demo_kit/tool/random", "-strict-style", "-vet", "-out:random_play_test_run.exe", "--", "--seeds", SHORT_SEEDS if run.short else SEEDS, "--frames", SHORT_FRAMES if run.short else FRAMES)
+    append(&command, "odin", "run", "demo_kit/tool/random", "-strict-style", "-vet", "--", "--work", workPath("random_demos", context.allocator), "--seeds", SHORT_SEEDS if run.short else SEEDS, "--frames", SHORT_FRAMES if run.short else FRAMES)
     if run.beside { append(&command, "--jobs", BESIDE_JOBS) }
     append(&command, ..run.libraries[:])
     exit_code, output, err := runToFile({command = command[:]}, "random_play_test_run.log")
-    os.remove("random_play_test_run.exe")
     run.ok = err == nil && exit_code == 0
     if err != nil {
         fmt.sbprintfln(&run.output, "FAIL random play: cannot start odin: %v", err)

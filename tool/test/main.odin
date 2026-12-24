@@ -102,20 +102,26 @@ main :: proc() {
         }
     }
 
+    workStart()
     if captures_only {
         // only the window captures (the long part of the golden run): --update-goldens beside it writes them
-        os.exit(0 if runCaptures(update = update_goldens, libraries = explicit[:]) else 1)
+        ok: bool = runCaptures(update = update_goldens, libraries = explicit[:])
+        workEnd(!ok)
+        os.exit(0 if ok else 1)
     }
     if check_goldens {
-        os.exit(checkGoldens())
+        code: int = checkGoldens()
+        workEnd(code != 0)
+        os.exit(code)
     }
+    defer workEnd(false)                                 // the returns below; an exit with a failure keeps the folder
     if update_goldens {
         failures: int
         for update in GOLDEN_UPDATES {
             if !runBrowserCheck(update.name, update.command, update.working_dir) { failures += 1 }
         }
         if !runCaptures(update = true) { failures += 1 }
-        if failures > 0 { os.exit(1) }
+        if failures > 0 { workEnd(true); os.exit(1) }
         fmt.println("golden pictures written: look at them (git status shows which changed), then commit them")
         return
     }
@@ -180,7 +186,7 @@ main :: proc() {
     slice.sort(order[:])
     if len(order) == 0 {
         fmt.println("nothing to test: no changed package has tests")
-        if docs_bad || web_bad || local_bad { os.exit(1) }
+        if docs_bad || web_bad || local_bad { workEnd(false); os.exit(1) }
         return
     }
     if list {
@@ -206,6 +212,7 @@ main :: proc() {
         seconds: f64 = time.duration_seconds(time.tick_since(start))
         if failures > 0 {
             fmt.printfln("FAILED: %d of %d packages do not build for Linux or macOS (%d unchecked, %.1f s)", failures, len(order), unchecked, seconds)
+            workEnd(false)
             os.exit(1)
         }
         fmt.printfln("%d packages check for Linux and macOS, %d are unchecked (%.1f s)", len(order) - unchecked, unchecked, seconds)
@@ -254,6 +261,7 @@ main :: proc() {
     seconds: f64 = time.duration_seconds(time.tick_since(start))
     if failures > 0 {
         fmt.printfln("FAILED: %d failures in %d packages and browser checks (%.1f s)", failures, len(order), seconds)
+        workEnd(true)
         os.exit(1)
     }
     if skips > 0 {
@@ -625,7 +633,7 @@ runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Ti
     // a log file stays open in a child that started while it was open (the handle is inherited), so its own remove could fail: all are removed here
     for dir in wanted {
         flat, _ := strings.replace_all(dir, "/", "_", context.temp_allocator)
-        os.remove(fmt.tprintf("%s_test_run.log", flat))
+        os.remove(workPath(fmt.tprintf("%s_test_run.log", flat)))
     }
     for result, i in job.results {
         if !result.ok { failures^ += 1 } else { known[dirs[i]] = result.seconds }
@@ -681,9 +689,12 @@ jobWorker :: proc(data: rawptr) {
 }
 
 // Runs a program with its stdout and stderr in one file; gives the exit code and what it wrote. The file is removed.
-runToFile :: proc(description: os.Process_Desc, log_name: string) -> (exit_code: int, output: string, err: os.Error) {
+// Both live in the folder of this run (`work.odin`), and an `odin run|build|test` gets its program built there.
+runToFile :: proc(description: os.Process_Desc, log_file_name: string) -> (exit_code: int, output: string, err: os.Error) {
+    log_name: string = workPath(log_file_name)
     log_file: ^os.File = os.open(log_name, {.Write, .Create, .Trunc, .Inheritable}, os.Permissions_Default_File) or_return
     description := description
+    description.command = withOwnOut(description.command)
     description.stdout, description.stderr = log_file, log_file
     process: os.Process = os.process_start(description) or_return
     state: os.Process_State = os.process_wait(process) or_return
@@ -701,15 +712,14 @@ runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder, skips: ^in
     }
     // a name of its own: `tool.exe` of immediate_ui/figma/tool is also the name of a tool that may be running (it could not be overwritten)
     flat, _ := strings.replace_all(dir, "/", "_", context.temp_allocator)
-    program: string = fmt.tprintf("%s_test_run.exe", flat)
+    program: string = workPath(fmt.tprintf("%s_test_run.exe", flat))
     description: os.Process_Desc = {command = {"odin", "test", "." if inside else dir, "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}, working_dir = dir if inside else ""}
     // the output goes to a file, not a pipe: on Windows a child started while another pipe is open inherits its handle, and the read of that pipe then ends only when this child ends too
     // (a fast package was reported as slow as the slowest one that ran beside it)
     log_name: string = fmt.tprintf("%s_test_run.log", flat)
     exit_code, captured, err := runToFile(description, log_name)
     seconds: f64 = time.duration_seconds(time.tick_since(start))
-    // `odin test <pkg>` leaves its program in the working directory
-    os.remove(fmt.tprintf("%s/%s", dir, program) if inside else program)
+    os.remove(program)
     if err != nil {
         fmt.sbprintfln(out, "FAIL %s: cannot start odin: %v", dir, err)
         return false
@@ -784,7 +794,7 @@ LEVELS :: [?]string{"scalar", "sse2", "sse4.2", "avx", "avx2", "avx512"}
 
 runLevels :: proc(dir: string, verbose: bool) -> bool {
     start: time.Tick = time.tick_now()
-    program: string = fmt.tprintf("%s_levels.exe", baseName(dir))
+    program: string = workPath(fmt.tprintf("%s_levels.exe", baseName(dir)))
     build, _, build_stderr, build_err := os.process_exec({command = {"odin", "build", dir, "-build-mode:test", "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}}, context.allocator)
     if build_err != nil || build.exit_code != 0 {
         fmt.printfln("FAIL %-28s levels: did not build", dir)
@@ -803,7 +813,7 @@ runLevels :: proc(dir: string, verbose: bool) -> bool {
     for level in LEVELS {
         resize(&environment, base)
         append(&environment, fmt.tprintf("SIMD_LEVEL=%s", level))
-        state, stdout, stderr, err := os.process_exec({command = {fmt.tprintf("./%s", program)}, env = environment[:]}, context.allocator)
+        state, stdout, stderr, err := os.process_exec({command = {program}, env = environment[:]}, context.allocator)
         output: string = strings.concatenate({string(stdout), "\n", string(stderr)})
         summary: string
         for line in strings.split_lines(output, context.temp_allocator) {
@@ -855,7 +865,7 @@ runCaptures :: proc(update: bool, libraries: []string = nil) -> bool {
     if len(libraries) > 0 { append(&command, ..libraries) } else { append(&command, "--all") }
     if update { append(&command, "--update", "--allow-new") }
     start: time.Tick = time.tick_now()
-    state, stdout, stderr, err := os.process_exec({command = command[:]}, context.allocator)
+    state, stdout, stderr, err := os.process_exec({command = withOwnOut(command[:])}, context.allocator)
     if err != nil {
         fmt.printfln("FAIL window captures: cannot start odin: %v", err)
         return false

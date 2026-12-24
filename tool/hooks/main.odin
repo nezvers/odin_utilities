@@ -12,7 +12,9 @@ import "core:os"
 import "core:strings"
 
 HOOK_PATH :: ".git/hooks/pre-push"
-HOOK_SCRIPT :: "#!/bin/sh\n# written by `odin run tool/hooks -- install`\nexec odin run tool/hooks -- pre-push \"$@\"\n"
+// The program of this tool is built under a name of its own (the shell's process id), so two pushes at once do not build over each other's; a
+// relative path, since Git Bash would rewrite an absolute one before Odin on Windows sees it.
+HOOK_SCRIPT :: "#!/bin/sh\n# written by `odin run tool/hooks -- install`\nprogram=\".git/hooks/pre-push-$$.exe\"\nodin run tool/hooks -out:\"$program\" -- pre-push \"$@\"\nstatus=$?\nrm -f \"$program\"\nexit $status\n"
 ZERO_SHA :: "0000000000000000000000000000000000000000"
 
 main :: proc() {
@@ -52,7 +54,15 @@ prePush :: proc() -> int {
 	}
 	if base == "" { return 0 }
 	fmt.printfln("pre-push: tests and browser checks of the packages the commits since %s change (not uncommitted work, not dependents) (git push --no-verify skips this)", base)
-	process, start_error := os.process_start({command = {"odin", "run", "tool/test", "--", "--since", base, "--committed", "--browser", "--direct", "--jobs", "4"}, stdout = os.stdout, stderr = os.stderr})
+	// tool/test is built in a folder of this push, not as test.exe in the checkout, where a run by hand (or another agent's) may be using it
+	temp, _ := os.temp_dir(context.temp_allocator)
+	folder: string = fmt.tprintf("%s/odin_utilities_hook_%d", temp, os.get_pid())
+	if !os.exists(folder) && os.make_directory_all(folder) != nil {
+		fmt.eprintln("pre-push: could not make", folder)
+		return 1
+	}
+	defer os.remove_all(folder)
+	process, start_error := os.process_start({command = {"odin", "run", "tool/test", fmt.tprintf("-out:%s/test.exe", folder), "--", "--since", base, "--committed", "--browser", "--direct", "--jobs", "4"}, stdout = os.stdout, stderr = os.stderr})
 	if start_error != nil {
 		fmt.eprintln("pre-push: could not start tool/test:", start_error)
 		return 1
