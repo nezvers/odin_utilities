@@ -1208,15 +1208,18 @@ DaemonTest :: proc(t: ^testing.T) {
         IpcSleep(2)
     }
     testing.expect(t, mouse_on)
+    before_copy: int = attached.mirror_frames if attached != nil else 0
     EventSend(&client, tui.Mouse{kind = .WHEEL_UP, x = 3, y = 2})
     pane: ^Pane = WindowActive(d.server.sessions[0].current)
     started = time.now()
-    for pane.copy == nil && time.since(started) < 10 * time.Second {
+    // until the pane is in copy mode and a frame of it went to the client (compared by the mirror: the history drawing path)
+    for (pane.copy == nil || attached == nil || attached.mirror_frames <= before_copy || attached.dirty) && time.since(started) < 10 * time.Second {
         DaemonStep(d, false)
         WirePoll(&client)
         IpcSleep(2)
     }
     testing.expect(t, pane.copy != nil)
+    testing.expect(t, attached != nil && attached.mirror_frames > before_copy, "a frame in copy mode was compared")
     EventSend(&client, tui.Key{code = .CHARACTER, character = 'q'})
 
     // the prefix and `d` detach, the session stays
