@@ -823,7 +823,14 @@ ControlFlowTest :: proc(t: ^testing.T) {
     clear(&client.wire.outbound)                         // it reads again: the old output is gone, the order holds
     ControlFlush(client)
     got: string = said(client)
-    testing.expect_value(t, got, "%window-add @1\n%extended-output %4 0 : new\n%pause %3\n")
+    // the age of the output (milliseconds) is whatever passed since it was queued: 0 on an idle machine, more under load
+    head: string = "%window-add @1\n%extended-output %4 "
+    tail: string = " : new\n%pause %3\n"
+    testing.expectf(t, strings.has_prefix(got, head) && strings.has_suffix(got, tail) && len(got) > len(head) + len(tail), "got %q", got)
+    if len(got) > len(head) + len(tail) {
+        age, age_ok := strconv.parse_int(got[len(head):len(got) - len(tail)])
+        testing.expectf(t, age_ok && age >= 0 && age < 1000, "the age %q is not the time since it was queued", got[len(head):len(got) - len(tail)])
+    }
     testing.expect_value(t, client.flow.waiting, 0)
 
     ControlPaneSet(&client.flow, 3, .PAUSED, false)
