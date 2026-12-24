@@ -24,7 +24,7 @@ Drawer :: struct {
 
 DrawerInit :: proc(d: ^Drawer) -> bool {
     d^ = {}
-    shader, shader_ok := k2.r3d_shader_create({glsl = SPLAT_GLSL, hlsl = SPLAT_HLSL})
+    shader, shader_ok := k2.r3d_shader_create({glsl = SPLAT_GLSL, hlsl = SPLAT_HLSL, instance_texels = INSTANCE_TEXELS})
     if !shader_ok {
         return false
     }
@@ -145,28 +145,35 @@ DrawerClearSh :: proc(d: ^Drawer) {
     d.sh_texture = k2.TEXTURE_NONE
 }
 
+// One splat for the shader: three texels of axes times grow (row r = axes[0][r], axes[1][r], axes[2][r], centre[r]), the colour, and the harmonics
+// direction with the splat id (id negative: none). 5 texels = 80 bytes, not the 128 of `k2.R3d_Instance`: the fill is the cost of a big frame, and
+// the shader reads only these.
+SplatInstance :: struct {
+    rows:   [3][4]f32,
+    colour: [4]f32,
+    sh:     [4]f32,
+}
+INSTANCE_TEXELS :: 5
+#assert(size_of(SplatInstance) == INSTANCE_TEXELS * 16)
+
 @(private)
-instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, sh: ^splats.ShView, id: u32) -> k2.R3d_Instance {
-    m: k2.Mat4 = 1
+instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, sh: ^splats.ShView, id: u32) -> SplatInstance {
+    instance: SplatInstance
     for r in 0 ..< 3 {
-        m[r, 0] = s.axes[0][r] * grow
-        m[r, 1] = s.axes[1][r] * grow
-        m[r, 2] = s.axes[2][r] * grow
-        m[r, 3] = s.position[r]
+        instance.rows[r] = {s.axes[0][r] * grow, s.axes[1][r] * grow, s.axes[2][r] * grow, s.position[r]}
     }
-    instance: k2.R3d_Instance = k2.r3d_instance_from_matrix(m)
-    instance.tint = {f32(color.r) / 255, f32(color.g) / 255, f32(color.b) / 255, f32(color.a) / 255}
-    instance.params[2] = {0, 0, 0, -1}
+    instance.colour = {f32(color.r) / 255, f32(color.g) / 255, f32(color.b) / 255, f32(color.a) / 255}
+    instance.sh = {0, 0, 0, -1}
     if sh != nil {
         direction: [3]f32 = sh.frame * (s.position - sh.eye)
-        instance.params[2] = {direction.x, direction.y, direction.z, f32(id)}
+        instance.sh = {direction.x, direction.y, direction.z, f32(id)}
     }
     return instance
 }
 
 // Draws `order` (indices into `projected`, back to front, from SplatsSort) with the splats they point at (`projected[i].source`) into the
 // current render texture of `view.size` pixels, inside a scene. `scratch` takes one instance a splat.
-DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []k2.R3d_Instance, sh: ^splats.ShView = nil, softness: f32 = 0) {
+DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []SplatInstance, sh: ^splats.ShView = nil, softness: f32 = 0) {
     if len(order) == 0 {
         return
     }
@@ -176,7 +183,7 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
         all: []splats.Splat,
         projected: []splats.Projected,
         order: []u32,
-        scratch: []k2.R3d_Instance,
+        scratch: []SplatInstance,
         sh: ^splats.ShView,
         by_source: bool,
     }
@@ -207,5 +214,5 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     // the sign of the height is the "target is flipped" flag of the shader; no backend needs it now: the picture in the render texture is upright for the layer on all of them
     // (shown by draw_texture it is right on D3D11, GL and WebGL; only r3d_read_pixels of GL and WebGL returns the rows bottom first, the demo turns them)
     material.user[3] = {shift.x, shift.y, shift.z, view.size.y}
-    k2.r3d_draw(d.mesh, material, scratch[:len(order)])
+    k2.r3d_draw_packed(d.mesh, material, raw_data(scratch), len(order), INSTANCE_TEXELS)
 }

@@ -55,7 +55,7 @@ SPLAT_OUT vs_main(VS_IN v) {
 
 	SPLAT_OUT o;
 	o.colour = fetch_instance(v.instance, 3);
-	float4 sh = fetch_instance(v.instance, 6);
+	float4 sh = fetch_instance(v.instance, 4);
 	if (sh.w >= 0.0) {
 		o.colour.rgb = clamp(o.colour.rgb + sh_offset(normalize(sh.xyz), int(sh.w + 0.5)), 0.0, 1.0);
 	}
