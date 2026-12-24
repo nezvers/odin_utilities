@@ -6,12 +6,15 @@
 //   setSplatStreamWasmMemory(exports.memory)           once the wasm memory exists
 //
 // A fetch cannot be waited for inside a frame, so the program polls: `splat_stream_read` answers 1 (the bytes were copied), 0 (not here yet, the
-// pages it needs are requested now) or -1 (the server has no such file or no ranges). The file is kept in pages of 1 MiB, the most recently used
+// pages it needs are requested now) or -1 (the server has no such file or no ranges). The file is kept in pages of 256 KiB, the most recently used
 // PAGES_KEPT of them, so the memory of the page stays bounded whatever the size of the file. A server that ignores the Range header sends the
 // whole file with status 200: the page slices what it needs out of that answer and the stream is then only as good as one download.
 
-const SPLAT_STREAM_PAGE = 1024 * 1024;
-const SPLAT_STREAM_PAGES_KEPT = 96;
+// A page is 256 KiB unless the page that hosts the module says another size before it loads (`window.splatStreamPageBytes`, what the measurements of
+// tool/web_stream use); the memory kept stays 96 MiB whatever the size. 1 MiB was too coarse for the packed file: with the read ahead a request pulled in
+// about a third of the whole file (measured on a 1 MB/s link: 33 s at 1 MiB, 17 s at 256 KiB, 13 s at 128 KiB).
+const SPLAT_STREAM_PAGE = window.splatStreamPageBytes ?? 256 * 1024;
+const SPLAT_STREAM_PAGES_KEPT = Math.floor((96 * 1024 * 1024) / SPLAT_STREAM_PAGE);
 const SPLAT_STREAM_REQUESTS = 6;
 // A chunk's prefix grows block by block through a contiguous range of the file and a block waits for the one before it, so a page that is
 // asked for brings the next ones with it (measured with a simulated latency of 6 frames: 60 000 splats resident after 20 frames, 40 without).
