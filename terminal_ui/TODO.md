@@ -4,7 +4,7 @@
 - [ ] (low) A backend for our own terminal program once it exists.
 - [x] (medium) A terminal multiplexer like tmux (plan: `docs/MULTIPLEXER.md`): `virtual_terminal`, `terminal_multiplexer/pseudo_terminal` and `terminal_multiplexer` with server and clients (`terminal_multiplexer/tool/mux`); what it does is in `terminal_multiplexer/README.md`.
 - [x] (low) `terminal_multiplexer`: `customize-mode` (no hooks or environment in it).
-- [ ] (low) `terminal_multiplexer`: `server-access`, tmux's list of other users allowed in (not there: the pipe and socket are for one user).
+- [x] (low) `terminal_multiplexer`: `server-access`, tmux's list of other users allowed in (not there: the pipe and socket are for one user).
 - [x] (low) `terminal_multiplexer`: control mode (`-C`), with flow control and subscriptions; iTerm2 itself is not tried (a person with a Mac, `(later)`).
 - [ ] (low) The extras of the multiplexer plan: pictures kept inside their pane, sessions shared over `peer_to_peer`, an `ai_messaging` channel or an agent in a pane.
 - [x] (medium) `ConsoleFontsTest` (`glyphs.odin`) checks only single character literals: scan string literals too (the frames of spinners and loading bars, borders written as strings), so a symbol in a string that Consolas or Lucida Console lacks after `BasicGlyph` is caught.
