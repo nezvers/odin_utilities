@@ -167,6 +167,8 @@ main :: proc() {
     if _, error := browser_drive.DriverEvaluate(driver, "window.splatStreamAutostart = true"); error != .NONE { fail(fmt.tprintf("the page was not asked for the chunk file: %v", error)) }
     if measure_file != "" {
         started: time.Tick = time.tick_now()
+        first_ms: f64 = -1
+        first_pages, first_bytes: int
         last_count: int = -1
         last_change: f64
         quiet: f64 = 12 if throttle > 0 else 3
@@ -174,6 +176,16 @@ main :: proc() {
             browser_drive.DriverWait(driver, 100)
             value, _ := browser_drive.DriverEvaluate(driver, "String(window.splatStreamPagesLoaded || 0)")
             now_count, _ := strconv.parse_int(value)
+            if first_ms < 0 {
+                // the demo says when its first picture of the file was ready (it waits for the nearest chunks)
+                first_text, _ := browser_drive.DriverEvaluate(driver, "window.splatStreamFirstPictureMs === undefined ? '' : [window.splatStreamFirstPictureMs, window.splatStreamFirstPicturePages, window.splatStreamFirstPictureBytes].join(' ')")
+                parts: []string = strings.split(first_text, " ", context.temp_allocator)
+                if len(parts) == 3 {
+                    first_ms, _ = strconv.parse_f64(parts[0])
+                    first_pages, _ = strconv.parse_int(parts[1])
+                    first_bytes, _ = strconv.parse_int(parts[2])
+                }
+            }
             seconds: f64 = time.duration_seconds(time.tick_since(started))
             if now_count != last_count {
                 last_count, last_change = now_count, seconds
@@ -183,6 +195,10 @@ main :: proc() {
         }
         bytes_text, _ := browser_drive.DriverEvaluate(driver, "String(performance.getEntriesByType('resource').filter((e) => e.name.includes('splatc')).reduce((n, e) => n + e.encodedBodySize, 0))")
         bytes, _ := strconv.parse_int(bytes_text)
+        settled_text, _ := browser_drive.DriverEvaluate(driver, "String(window.splatStreamSettledMs)")
+        settled_ms, _ := strconv.parse_f64(settled_text)
+        fmt.printfln("view complete %.1f s after the file was asked for (0 = not within the run)", settled_ms / 1000)
+        fmt.printfln("first picture %.1f s after the file was asked for (%d pages, %.1f MB had arrived)", first_ms / 1000, first_pages, f64(first_bytes) / 1e6)
         fmt.printfln("delay %d ms, %s, %d pages ahead: %d pages of %d KiB (%.1f MB on the wire), the last arrived %.1f s after the key", delay_ms, fmt.tprintf("%d KB/s", throttle) if throttle > 0 else "no limit", ahead, last_count, page_kb, f64(bytes) / 1e6, last_change)
         return
     }

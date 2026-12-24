@@ -85,6 +85,9 @@ function splatStreamEvict(file) {
 const splatStreamJsImports = {
 	splat_stream: {
 		splat_stream_open: function (urlPointer, urlLength) {
+			if (!window.splatStreamOpenedAt) {
+				window.splatStreamOpenedAt = performance.now(); // the clock of "the first picture" (tool/web_stream --measure)
+			}
 			splatStreamFiles.push({ url: splatStreamString(urlPointer, urlLength), pages: new Map(), pending: new Set(), inFlight: 0, failed: false, size: 0 });
 			return splatStreamFiles.length; // 0 is "no file"
 		},
@@ -107,8 +110,15 @@ const splatStreamJsImports = {
 					splatStreamRequest(file, page, false);
 				}
 			}
+			// Until the first picture is drawn a read shorter than a page is a small chunk (or the header) of the nearest view, and its neighbours in the
+			// file are other chunks of that view: 3 pages of read ahead for each of them put 6.9 MB on the wire before the first picture (bonsai, 4 MB/s,
+			// 1.9 s), none made the rest of the view slow to complete (13 s against 7), one page is the compromise (4.9 MB, 1.4 s, complete in 8.9 s).
 			if (!ready) {
-				for (let page = lastPage + 1; page <= lastPage + (window.splatStreamReadAhead ?? SPLAT_STREAM_READ_AHEAD); page++) {
+				let ahead = window.splatStreamReadAhead ?? SPLAT_STREAM_READ_AHEAD;
+				if (length < SPLAT_STREAM_PAGE && window.splatStreamFirstPictureMs === undefined) {
+					ahead = Math.min(ahead, 1);
+				}
+				for (let page = lastPage + 1; page <= lastPage + ahead; page++) {
 					if (!file.pages.has(page) && !file.pending.has(page) && file.inFlight < SPLAT_STREAM_REQUESTS && page * SPLAT_STREAM_PAGE < file.size) {
 						splatStreamRequest(file, page, true);
 					}
@@ -136,6 +146,21 @@ const splatStreamJsImports = {
 			const asked = window.splatStreamAutostart === true;
 			window.splatStreamAutostart = false;
 			return asked ? 1 : 0;
+		},
+
+		// The demo draws its first picture of the streamed file: when, and how many pages and bytes had arrived (tool/web_stream --measure reads them)
+		splat_stream_first_picture: function () {
+			if (window.splatStreamFirstPictureMs === undefined) {
+				window.splatStreamFirstPictureMs = performance.now() - (window.splatStreamOpenedAt || 0);
+				window.splatStreamFirstPicturePages = window.splatStreamPagesLoaded || 0;
+				window.splatStreamFirstPictureBytes = performance.getEntriesByType("resource").filter((e) => e.name.includes("splatc")).reduce((n, e) => n + e.encodedBodySize, 0);
+			}
+		},
+
+		splat_stream_settled: function () {
+			if (window.splatStreamSettledMs === undefined) {
+				window.splatStreamSettledMs = performance.now() - (window.splatStreamOpenedAt || 0);
+			}
 		},
 
 		splat_stream_close: function (handle) {

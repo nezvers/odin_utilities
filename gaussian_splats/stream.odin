@@ -180,17 +180,18 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
         destination: []Splat = s.pool[int(block) * STREAM_BLOCK + fill:][:n]
         if s.packed {
             records: []u8 = s.scratch[:n * PACKED_SPLAT_BYTES]
-            if !read(user, s.data_offset + u64(c.start + have) * PACKED_SPLAT_BYTES, records) {
-                if fresh { streamGiveBack(s, chunk, block, before) }
-                break
-            }
             coefficients: []u8
+            // both ranges are asked for before either is waited for: a read that is not there yet starts its transfer, so the two arrive together
+            // (one after the other it was two round trips and two frames for every block)
+            records_ok: bool = read(user, s.data_offset + u64(c.start + have) * PACKED_SPLAT_BYTES, records)
+            coefficients_ok: bool = true
             if s.sh_per > 0 {
                 coefficients = s.scratch[STREAM_BLOCK * PACKED_SPLAT_BYTES:][:n * s.sh_bytes]
-                if !read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_bytes), coefficients) {
-                    if fresh { streamGiveBack(s, chunk, block, before) }
-                    break
-                }
+                coefficients_ok = read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_bytes), coefficients)
+            }
+            if !records_ok || !coefficients_ok {
+                if fresh { streamGiveBack(s, chunk, block, before) }
+                break
             }
             for i in 0 ..< n {
                 destination[i] = SplatUnpack(records[i * PACKED_SPLAT_BYTES:][:PACKED_SPLAT_BYTES], c, u32(c.start + have + i))
@@ -202,17 +203,16 @@ StreamFetch :: proc(s: ^Stream, chunk: int, wanted: int, frame: u32, read: Strea
             }
         } else {
             bytes: []u8 = (cast([^]u8)raw_data(destination))[:n * size_of(Splat)]
-            if !read(user, s.data_offset + u64(c.start + have) * size_of(Splat), bytes) {
-                if fresh { streamGiveBack(s, chunk, block, before) }
-                break
-            }
+            bytes_ok: bool = read(user, s.data_offset + u64(c.start + have) * size_of(Splat), bytes)
+            raw_ok: bool = true
             if s.sh_per > 0 {
                 coefficients: []f16 = s.sh_pool[(int(block) * STREAM_BLOCK + fill) * s.sh_per:][:n * s.sh_per]
                 raw: []u8 = (cast([^]u8)raw_data(coefficients))[:len(coefficients) * size_of(f16)]
-                if !read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_per * size_of(f16)), raw) {
-                    if fresh { streamGiveBack(s, chunk, block, before) }
-                    break
-                }
+                raw_ok = read(user, s.sh_offset + u64(c.start + have) * u64(s.sh_per * size_of(f16)), raw)
+            }
+            if !bytes_ok || !raw_ok {
+                if fresh { streamGiveBack(s, chunk, block, before) }
+                break
             }
         }
         if s.dirty != nil {
@@ -291,25 +291,42 @@ StreamProject :: proc(s: Stream, chunk: int, count: int, view: View, out: []Proj
     return visible
 }
 
-// How many of the nearest picks (`picks` is nearest first, as `ChunksSelect` gives it) a first view waits for: the ones whose bytes in the file fit in
-// `limit_bytes`, and at least the nearest one (null3D `firstViewCount`). A cloud that is bigger keeps loading behind the frames that draw.
-StreamFirstViewCount :: proc(s: Stream, picks: []Selected, limit_bytes: int) -> int {
+// What a first view waits for: walking the picks nearest first (`picks` is as `ChunksSelect` gives it), each one needs its first `count` splats
+// resident as long as their bytes in the file fit in what is left of `limit_bytes`; the pick that does not fit whole needs the part that does
+// (a chunk is an importance prefix, so a part is a coarser version of it and the picture refines when the rest arrives) and ends the view. The
+// nearest pick needs at least a block even with nothing left. null3D `firstViewCount` took the nearest chunks whole, but a chunk can hold a
+// quarter of the cloud (the biggest of the bonsai file: 270 000 splats, 12 MB), which made the first picture wait for all of it.
+// Returns how many picks are in the first view; `need`, when given, gets the splats each one needs.
+StreamFirstViewCount :: proc(s: Stream, picks: []Selected, limit_bytes: int, need: []int = nil) -> int {
     per_splat: int = streamBytesPerSplat(s)
-    taken, count: int
+    left: int = limit_bytes
+    count: int
     for count < len(picks) {
-        size: int = int(picks[count].count) * per_splat
-        if count > 0 && taken + size > limit_bytes { break }
-        taken += size
+        want: int = int(picks[count].count)
+        take: int = min(want, left / per_splat)
+        if count == 0 { take = max(take, min(want, STREAM_BLOCK)) }
+        if take <= 0 { break }
+        if need != nil { need[count] = take }
+        left -= take * per_splat
         count += 1
+        if take < want { break }
     }
     return count
 }
 
-// True when every pick of the first view is resident in full. Until then a page that draws shows a few chunks that popped in first, which looks
+// True when every pick of the first view has what it needs resident. Until then a page that draws shows a few chunks that popped in first, which looks
 // like a broken cloud; the caller keeps fetching and draws nothing, and gives up waiting by its own clock (a chunk that cannot be read never arrives).
 StreamFirstViewReady :: proc(s: Stream, picks: []Selected, limit_bytes: int) -> bool {
-    for pick in picks[:StreamFirstViewCount(s, picks, limit_bytes)] {
-        if StreamResident(s, int(pick.chunk)) < min(int(pick.count), s.chunks[pick.chunk].count) { return false }
+    per_splat: int = streamBytesPerSplat(s)
+    left: int = limit_bytes
+    for pick, k in picks {
+        want: int = int(pick.count)
+        take: int = min(want, left / per_splat)
+        if k == 0 { take = max(take, min(want, STREAM_BLOCK)) }
+        if take <= 0 { break }
+        if StreamResident(s, int(pick.chunk)) < min(take, s.chunks[pick.chunk].count) { return false }
+        left -= take * per_splat
+        if take < want { break }
     }
     return true
 }

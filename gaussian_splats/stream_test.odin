@@ -292,3 +292,34 @@ first_view_waits_for_the_nearest_chunks_that_fit_the_limit :: proc(t: ^testing.T
     testing.expect(t, StreamFirstViewReady(stream, picks[:count], limit))
     testing.expect(t, StreamFirstViewReady(stream, picks[:0], limit))
 }
+
+@(test)
+first_view_takes_a_part_of_a_chunk_that_does_not_fit :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    cloud: [dynamic]Splat = random_cloud(20000, 31)
+    chunks: [CHUNKS_MAX]Chunk
+    rows: [][COVERAGE_STEPS]f32 = make([][COVERAGE_STEPS]f32, CHUNKS_MAX)
+    file: MemoryFile
+    count, offset := streamFixture(&file, cloud[:], chunks[:], rows)
+    pool: []Splat = make([]Splat, 3 * count * STREAM_BLOCK)
+    next: []i32 = make([]i32, 3 * count)
+    first, last: []i32 = make([]i32, count), make([]i32, count)
+    loaded, stamp: []u32 = make([]u32, count), make([]u32, count)
+    stream: Stream
+    StreamInit(&stream, chunks[:count], offset, pool, next, first, last, loaded, stamp)
+    picks: [CHUNKS_MAX]Selected
+    for i in 0 ..< count { picks[i] = {chunk = u32(i), count = u32(chunks[i].count)} }
+    per: int = size_of(Splat)
+    // a limit under the nearest chunk: the view is that chunk's first part and ends there (a bigger chunk would make a slow link wait for all of it)
+    part: int = max(chunks[0].count / 2, min(chunks[0].count, STREAM_BLOCK))
+    limit: int = part * per
+    need: [CHUNKS_MAX]int
+    testing.expect_value(t, StreamFirstViewCount(stream, picks[:count], limit, need[:]), 1)
+    testing.expect_value(t, need[0], part)
+    testing.expect(t, !StreamFirstViewReady(stream, picks[:count], limit))
+    budget: int = 1 << 30
+    StreamFetch(&stream, 0, part - 1, 1, memoryRead, &file, &budget)
+    testing.expect(t, !StreamFirstViewReady(stream, picks[:count], limit))
+    StreamFetch(&stream, 0, part, 1, memoryRead, &file, &budget)
+    testing.expect(t, StreamFirstViewReady(stream, picks[:count], limit))
+}

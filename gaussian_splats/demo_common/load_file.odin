@@ -35,6 +35,10 @@ streamRequested :: proc() -> bool {
     return false
 }
 
+streamFirstPicture :: proc() {}
+
+streamSettled :: proc() {}
+
 closeRange :: proc(handle: rawptr) {
     os.close(cast(^os.File)handle)
 }

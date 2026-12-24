@@ -13,6 +13,8 @@ foreign splat_stream_js {
     splat_stream_read :: proc(handle: i32, offset: f64, out: []u8) -> i32 --- // 1 copied, 0 not yet, -1 failed
     splat_stream_close :: proc(handle: i32) ---
     splat_stream_autostart :: proc() -> i32 --- // 1 once after the page asked for the streamed file
+    splat_stream_settled :: proc() ---
+    splat_stream_first_picture :: proc() ---    // the demo drew its first picture of the streamed file (a page check times it)
 }
 
 readFile :: proc(path: string, allocator: runtime.Allocator) -> (bytes: []u8, ok: bool) {
@@ -40,6 +42,16 @@ rangePending :: proc() -> bool {
 // True once when the page that hosts the demo asked for the streamed file (the scene list needs a pointer, a check of the page does not)
 streamRequested :: proc() -> bool {
     return splat_stream_autostart() == 1
+}
+
+// The first picture of the streamed file is ready: a page check reads when (nothing on a window program)
+streamFirstPicture :: proc() {
+    splat_stream_first_picture()
+}
+
+// Every chunk of the view is resident in full
+streamSettled :: proc() {
+    splat_stream_settled()
 }
 
 closeRange :: proc(handle: rawptr) {
