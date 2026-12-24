@@ -1,11 +1,11 @@
 package gpu_particles_karl2d
 
-// Draws a `gpu_particles.ParticleSystem` with the 3D layer of the Karl2D fork in ONE `r3d_draw` (the layer splits it per `r3d_init`
-// capacity): the particles ARE the layer's instances (a GpuParticle is the 128 bytes of an `R3d_Instance`, nothing is converted), the quad
+// Draws a `gpu_particles.ParticleSystem` with the 3D layer of the Karl2D fork in ONE draw: the particles ARE the layer's instances (a
+// GpuParticle is the 128 bytes of an `R3d_Instance`, nothing is converted). They live in an instance buffer of the layer as long as the
+// drawer (`r3d_instance_buffer_create`); a draw copies only the slots written since the last one into it, as the raylib glue does. The quad
 // is a mesh of four corners, the vertex stage is `particle_vertex` of the core (`shaders/particle_karl2d.glsl`, `.hlsl` for D3D11).
 //
-// Limits of the layer: it copies the instance data of every draw to the GPU (the drawn part of the ring, 128 bytes a slot, each frame;
-// raylib's glue keeps the buffer and copies only what changed), and it blends alpha over only, so `SpawnParams.additive` does nothing here.
+// Limit of the layer: it blends alpha over only, so `SpawnParams.additive` does nothing here.
 // Depth is tested, not written. Call between `r3d_begin_scene` and `r3d_end_scene`; the layer has to be started (`r3d_init`).
 
 import k2 "../../../karl2d"
@@ -18,12 +18,16 @@ PARTICLE_KARL2D_HLSL :: #load("shaders/particle_karl2d.hlsl", string)
 #assert(size_of(gp.GpuParticle) == size_of(k2.R3d_Instance))
 
 Drawer :: struct {
-    shader: k2.R3d_Shader,
-    mesh:   k2.R3d_Mesh,
+    shader:   k2.R3d_Shader,
+    mesh:     k2.R3d_Mesh,
+    buffer:   k2.R3d_Instance_Buffer,
+    capacity: int,
+    uploaded: int, // bytes the last draw copied to the GPU
 }
 
-// Makes the shader and the quad. False when the shader did not compile (or the layer was not started).
-DrawerInit :: proc(d: ^Drawer) -> bool {
+// Makes the shader, the quad and the instance buffer for a ring of `capacity` particles. False when the shader did not compile (or the layer
+// was not started).
+DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     d^ = {}
     glsl, _ := strings.replace(PARTICLE_KARL2D_GLSL, "//PARTICLE_VERTEX", gp.PARTICLE_GLSL, 1, context.temp_allocator)
     shader, shader_ok := k2.r3d_shader_create({glsl = glsl, hlsl = PARTICLE_KARL2D_HLSL})
@@ -42,11 +46,20 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
         k2.r3d_shader_destroy(shader)
         return false
     }
-    d^ = {shader = shader, mesh = mesh}
+    buffer, buffer_ok := k2.r3d_instance_buffer_create(capacity)
+    if !buffer_ok {
+        k2.r3d_mesh_destroy(mesh)
+        k2.r3d_shader_destroy(shader)
+        return false
+    }
+    d^ = {shader = shader, mesh = mesh, buffer = buffer, capacity = capacity}
     return true
 }
 
 DrawerUnload :: proc(d: ^Drawer) {
+    if d.buffer != {} {
+        k2.r3d_instance_buffer_destroy(d.buffer)
+    }
     if d.mesh != {} {
         k2.r3d_mesh_destroy(d.mesh)
     }
@@ -56,10 +69,21 @@ DrawerUnload :: proc(d: ^Drawer) {
     d^ = {}
 }
 
-// Draws the system with `atlas` (`nearest`: pixel art sprites keep hard edges). Nothing is drawn when nothing lives. The dirty runs of the
-// system are marked clean: this layer uploads the whole drawn part anyway.
-DrawerDraw :: proc(d: Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, nearest: bool = false) {
+// Copies what changed in the system's ring since the last call into the instance buffer, and marks it clean.
+DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
+    assert(len(s.particles) == d.capacity, "the drawer was made for another ring size")
+    d.uploaded = 0
+    runs, count := gp.ParticleSystemDirty(s)
+    for run in runs[:count] {
+        k2.r3d_instance_buffer_update(d.buffer, run[0], &s.particles[run[0]], run[1])
+        d.uploaded += run[1] * gp.PARTICLE_BYTES
+    }
     gp.ParticleSystemClean(s)
+}
+
+// Uploads what changed and draws the system with `atlas` (`nearest`: pixel art sprites keep hard edges). Nothing is drawn when nothing lives.
+DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, nearest: bool = false) {
+    DrawerUpload(d, s)
     count: int = gp.ParticleSystemDrawCount(s)
     if count == 0 {
         return
@@ -72,6 +96,5 @@ DrawerDraw :: proc(d: Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, nearest:
     material.nearest = nearest
     material.albedo = atlas
     material.user[0] = {s.time, 0, 0, 0}
-    instances: []k2.R3d_Instance = (cast([^]k2.R3d_Instance)raw_data(s.particles))[:count]
-    k2.r3d_draw(d.mesh, material, instances)
+    k2.r3d_draw_buffer(d.mesh, material, d.buffer, count)
 }

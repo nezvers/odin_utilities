@@ -14,7 +14,7 @@ target_size: [2]int
 uploaded: int
 
 particlesInstall :: proc() {
-    demo_common.particles_drawer = {name = "Karl2D through its 3D layer, the drawn ring copied each frame", init = particlesInit, unload = particlesUnload, render = particlesRender, pixels = particlesPixels, uploaded = particlesUploaded}
+    demo_common.particles_drawer = {name = "Karl2D through its 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, pixels = particlesPixels, uploaded = particlesUploaded}
 }
 
 particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
@@ -24,7 +24,7 @@ particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
     if !ok { return false }
     atlas = texture
     _ = k2.update_texture(atlas, pixels, {0, 0, f32(width), f32(height)})
-    return gk.DrawerInit(&drawer)
+    return gk.DrawerInit(&drawer, capacity)
 }
 
 particlesUnload :: proc() {
@@ -45,8 +45,8 @@ particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, ba
     // the shader places the quads in pixels of the 2D camera: the 3D camera of the scene does not matter
     camera3d: k2.R3d_Camera = {position = {0, 0, 5}, target = {0, 0, 0}, up = {0, 1, 0}, fov_y_degrees = 60, near = 0.1, far = 100}
     k2.r3d_begin_scene(camera3d, k2.r3d_environment_default())
-    uploaded = gp.ParticleSystemDrawCount(s) * gp.PARTICLE_BYTES   // the layer copies the drawn instances every draw
     gk.DrawerDraw(&drawer, s, atlas, k2.Camera{}, {f32(width), f32(height)}, snap)
+    uploaded = drawer.uploaded
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
     return &target.texture, false
