@@ -29,6 +29,8 @@ State :: struct {
     textures: [MAX_TEXTURES]rl.Texture2D,
     texture_count: u32,
     texture_used: [MAX_TEXTURES]bool,
+    texture_wrapped: [MAX_TEXTURES]bool,    // a texture of the program (a render target): shown, never unloaded here
+    texture_flipped: [MAX_TEXTURES]bool,    // upside down: drawn with a negative source height
     sounds: [MAX_SOUNDS]rl.Sound,
     sound_count: u32,
     fonts: [MAX_FONTS]rl.Font,
@@ -185,12 +187,21 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             state.textures[slot] = rl.LoadTextureFromImage(image)     // copies the pixels to the GPU
             return kit.Texture(slot)
         },
+        texture_wrap = proc(backend: ^kit.Backend, native: rawptr, flipped: bool) -> kit.Texture {
+            state: ^State = cast(^State)backend.state
+            slot: u32 = kit.TextureSlotTake(state.texture_used[:], &state.texture_count)
+            if slot == 0 { return kit.TEXTURE_NONE }
+            state.textures[slot] = (cast(^rl.Texture2D)native)^
+            state.texture_wrapped[slot], state.texture_flipped[slot] = true, flipped
+            return kit.Texture(slot)
+        },
         texture_unload = proc(backend: ^kit.Backend, texture: kit.Texture) {
             state: ^State = cast(^State)backend.state
             if u32(texture) == 0 || u32(texture) > state.texture_count { return }
-            rl.UnloadTexture(state.textures[texture])
+            if !state.texture_wrapped[texture] { rl.UnloadTexture(state.textures[texture]) }
             state.textures[texture] = {}
             state.texture_used[texture] = false
+            state.texture_wrapped[texture], state.texture_flipped[texture] = false, false
         },
         texture_size = proc(backend: ^kit.Backend, texture: kit.Texture) -> kit.Vec2 {
             state: ^State = cast(^State)backend.state
@@ -200,7 +211,9 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
         texture_draw = proc(backend: ^kit.Backend, texture: kit.Texture, source: kit.Rect, destination: kit.Rect, origin: kit.Vec2, rotation: f32, tint: kit.Color) {
             state: ^State = cast(^State)backend.state
             if u32(texture) == 0 || u32(texture) > state.texture_count { return }
-            rl.DrawTexturePro(state.textures[texture], transmute(rl.Rectangle)source, transmute(rl.Rectangle)destination, origin, rotation, rl.Color(tint))
+            area: rl.Rectangle = transmute(rl.Rectangle)source
+            if state.texture_flipped[texture] { area = {area.x, area.y + area.height, area.width, -area.height} }
+            rl.DrawTexturePro(state.textures[texture], area, transmute(rl.Rectangle)destination, origin, rotation, rl.Color(tint))
         },
         clipboard_get = proc(backend: ^kit.Backend, buffer: []u8) -> int {
             text: string = string(rl.GetClipboardText())

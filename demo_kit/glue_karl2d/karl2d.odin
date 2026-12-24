@@ -34,6 +34,8 @@ State :: struct {
     textures: [MAX_TEXTURES]karl2d.Texture,
     texture_count: u32,
     texture_used: [MAX_TEXTURES]bool,
+    texture_wrapped: [MAX_TEXTURES]bool,    // a texture of the program (a render target): shown, never destroyed here
+    texture_flipped: [MAX_TEXTURES]bool,    // upside down: drawn with a negative source height
     sounds: [MAX_SOUNDS]karl2d.Audio_Clip,
     sound_count: u32,
     fonts: [MAX_FONTS]karl2d.Font,
@@ -222,13 +224,22 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             state.textures[slot] = texture
             return kit.Texture(slot)
         },
+        texture_wrap = proc(backend: ^kit.Backend, native: rawptr, flipped: bool) -> kit.Texture {
+            state: ^State = cast(^State)backend.state
+            slot: u32 = kit.TextureSlotTake(state.texture_used[:], &state.texture_count)
+            if slot == 0 { return kit.TEXTURE_NONE }
+            state.textures[slot] = (cast(^karl2d.Texture)native)^
+            state.texture_wrapped[slot], state.texture_flipped[slot] = true, flipped
+            return kit.Texture(slot)
+        },
         texture_unload = proc(backend: ^kit.Backend, texture: kit.Texture) {
             state: ^State = cast(^State)backend.state
             if u32(texture) == 0 || u32(texture) > state.texture_count { return }
             if !state.texture_used[texture] { return }
-            karl2d.destroy_texture(state.textures[texture])
+            if !state.texture_wrapped[texture] { karl2d.destroy_texture(state.textures[texture]) }
             state.textures[texture] = {}
             state.texture_used[texture] = false
+            state.texture_wrapped[texture], state.texture_flipped[texture] = false, false
         },
         texture_size = proc(backend: ^kit.Backend, texture: kit.Texture) -> kit.Vec2 {
             state: ^State = cast(^State)backend.state
@@ -238,7 +249,9 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
         texture_draw = proc(backend: ^kit.Backend, texture: kit.Texture, source: kit.Rect, destination: kit.Rect, origin: kit.Vec2, rotation: f32, tint: kit.Color) {
             state: ^State = cast(^State)backend.state
             if u32(texture) == 0 || u32(texture) > state.texture_count { return }
-            karl2d.draw_texture_fit(state.textures[texture], transmute(karl2d.Rect)source, transmute(karl2d.Rect)destination, origin, rotation * (3.14159265 / 180), tint)
+            area: karl2d.Rect = transmute(karl2d.Rect)source
+            if state.texture_flipped[texture] { area = {area.x, area.y + area.h, area.w, -area.h} }
+            karl2d.draw_texture_fit(state.textures[texture], area, transmute(karl2d.Rect)destination, origin, rotation * (3.14159265 / 180), tint)
         },
         clipboard_get = proc(backend: ^kit.Backend, buffer: []u8) -> int { return systemClipboardGet(buffer) },
         clipboard_set = proc(backend: ^kit.Backend, text: string) { systemClipboardSet(text) },

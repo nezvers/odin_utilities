@@ -529,9 +529,13 @@ draw :: proc(ctx: ^kit.Context) {
     picture_w, picture_h = renderSize()
     view: splats.View = splats.ViewMake(eye, target, {0, 1, 0}, picture_w, picture_h, 47)
 
-    for i in 0 ..< picture_w * picture_h {
-        pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255
+    on_card: bool = gpu_mode && gpu_ready
+    if !on_card {
+        for i in 0 ..< picture_w * picture_h {
+            pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255
+        }
     }
+    shown_direct: bool // the picture is the render target of the framework, shown without a read to the CPU
     started: time.Tick = time.tick_now()
     drawn_count = budget
     all: []splats.Splat = scene[:]
@@ -595,7 +599,17 @@ draw :: proc(ctx: ^kit.Context) {
     splats.SplatsSort(projected[:visible], order[:], keys[:], &counts)
     sort_done: time.Tick = time.tick_now()
     if gpu_mode && gpu_ready {
-        splats_drawer.pixels(all, projected[:visible], order[:visible], view, picture_w, picture_h, BACKGROUND, pixels[:picture_w * picture_h * 4], &sh_view if chunk_mode && sh_on && gpu_shades else nil)
+        card_sh: ^splats.ShView = &sh_view if chunk_mode && sh_on && gpu_shades else nil
+        // the comparison needs the pixels of the card, so it reads them; else the render target is shown as it is
+        if splats_drawer.render != nil && !compare_pending {
+            native, flipped := splats_drawer.render(all, projected[:visible], order[:visible], view, picture_w, picture_h, BACKGROUND, card_sh)
+            kit.TextureUnload(ctx, view_texture)
+            view_texture = kit.TextureWrap(ctx, native, flipped)
+            shown_direct = view_texture != kit.TEXTURE_NONE
+        }
+        if !shown_direct {
+            splats_drawer.pixels(all, projected[:visible], order[:visible], view, picture_w, picture_h, BACKGROUND, pixels[:picture_w * picture_h * 4], card_sh)
+        }
         blended = 0
     } else {
         blended = splats.SplatsDraw(projected[:visible], order[:visible], pixels[:picture_w * picture_h * 4], picture_w, picture_h)
@@ -627,8 +641,10 @@ draw :: proc(ctx: ^kit.Context) {
     if auto_budget {
         budget = splats.BudgetUpdate(&governor, (project_us + sort_us + draw_us) / 1000)
     }
-    kit.TextureUnload(ctx, view_texture)
-    view_texture = kit.TextureFromPixels(ctx, picture_w, picture_h, pixels[:picture_w * picture_h * 4])
+    if !shown_direct {
+        kit.TextureUnload(ctx, view_texture)
+        view_texture = kit.TextureFromPixels(ctx, picture_w, picture_h, pixels[:picture_w * picture_h * 4])
+    }
     guiFrame(ctx)
 }
 

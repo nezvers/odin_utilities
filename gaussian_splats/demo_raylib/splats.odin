@@ -10,7 +10,7 @@ target: rl.RenderTexture2D
 scratch: [demo_common.SPLATS_MAX]rl.Matrix
 
 splatsInstall :: proc() {
-    demo_common.splats_drawer = {name = "raylib instanced quads", init = splatsInit, unload = splatsUnload, pixels = splatsPixels, sh_set = splatsSetSh, sh_alloc = splatsAllocSh, sh_update = splatsUpdateSh}
+    demo_common.splats_drawer = {name = "raylib instanced quads", init = splatsInit, unload = splatsUnload, render = splatsRender, pixels = splatsPixels, sh_set = splatsSetSh, sh_alloc = splatsAllocSh, sh_update = splatsUpdateSh}
 }
 
 splatsInit :: proc() -> bool {
@@ -35,7 +35,8 @@ splatsUpdateSh :: proc(coefficients: []f16, degree: int, first, count: int) {
     sr.DrawerUpdateSh(&drawer, coefficients, degree, first, count)
 }
 
-splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView) {
+// The picture in the render target, upside down (OpenGL), alpha still opaque
+splatsRender :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, sh: ^splats.ShView) -> (native: rawptr, flipped: bool) {
     if target.id == 0 || int(target.texture.width) != width || int(target.texture.height) != height {
         if target.id != 0 { rl.UnloadRenderTexture(target) }
         target = rl.LoadRenderTexture(i32(width), i32(height))
@@ -44,6 +45,11 @@ splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: 
     rl.ClearBackground({background.r, background.g, background.b, 255})
     sr.DrawerDraw(drawer, all, projected, order, view, scratch[:], sh)
     rl.EndTextureMode()
+    return &target.texture, true
+}
+
+splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView) {
+    _, _ = splatsRender(all, projected, order, view, width, height, background, sh)
     image: rl.Image = rl.LoadImageFromTexture(target.texture)
     defer rl.UnloadImage(image)
     source: [^]u8 = cast([^]u8)image.data

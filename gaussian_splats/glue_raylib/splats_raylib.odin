@@ -286,7 +286,9 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     }
     rlgl.DisableBackfaceCulling()
     rlgl.DisableDepthTest()
-    rl.BeginBlendMode(.ALPHA)
+    // alpha over for the colour, the alpha of the target stays as it was (opaque): the target can be shown as it is, without a read of its pixels
+    rlgl.SetBlendFactorsSeparate(0x0302, 0x0303, 0, 1, 0x8006, 0x8006) // SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ZERO, ONE, FUNC_ADD
+    rl.BeginBlendMode(.CUSTOM_SEPARATE)
     rl.DrawMeshInstanced(d.mesh, d.material, raw_data(scratch), i32(len(order)))
     rl.EndBlendMode()
     rlgl.EnableDepthTest()

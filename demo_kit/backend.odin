@@ -68,6 +68,10 @@ Backend :: struct {
     texture_load: proc(backend: ^Backend, bytes: []u8) -> Texture,
     // a texture from pixels made at run time (an atlas baked in memory): width * height * 4 bytes, RGBA, 8 bits each
     texture_from_pixels: proc(backend: ^Backend, width: int, height: int, rgba: []u8) -> Texture,
+    // optional (nil: not supported, `TextureWrap` answers TEXTURE_NONE): a texture the framework already has, shown like any other without a copy through the CPU: the
+    // colour texture of a render target that the program draws into (`native` is a pointer to the framework's texture value: `^rl.Texture2D`, `^karl2d.Texture`). The kit does not own
+    // it: `texture_unload` only forgets it, the program frees the target. `flipped` says that the picture is upside down in it (an OpenGL render target of raylib).
+    texture_wrap: proc(backend: ^Backend, native: rawptr, flipped: bool) -> Texture,
     texture_unload: proc(backend: ^Backend, texture: Texture),
     texture_size: proc(backend: ^Backend, texture: Texture) -> Vec2,
     // `source` of the texture on `destination` of the screen, turned around `origin` (a point of destination, from its top left)
@@ -224,6 +228,13 @@ TextureLoad :: proc(ctx: ^Context, bytes: []u8) -> Texture {
 TextureFromPixels :: proc(ctx: ^Context, width: int, height: int, rgba: []u8) -> Texture {
     assert(len(rgba) >= width * height * 4)
     return ctx.backend.texture_from_pixels(ctx.backend, width, height, rgba)
+}
+
+// A texture of the framework that the program made itself (see `texture_wrap` of the backend), TEXTURE_NONE when the backend cannot. Wrapping again each frame is cheap: it only takes a
+// slot of the texture table; `TextureUnload` frees the slot and leaves the native texture to the program.
+TextureWrap :: proc(ctx: ^Context, native: rawptr, flipped: bool = false) -> Texture {
+    if ctx.backend.texture_wrap == nil { return TEXTURE_NONE }
+    return ctx.backend.texture_wrap(ctx.backend, native, flipped)
 }
 
 TextureUnload :: proc(ctx: ^Context, texture: Texture) {
