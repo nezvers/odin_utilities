@@ -127,6 +127,26 @@
             }
         },
         {
+            "name": "Run spzconvert (an SPZ file as version 4)",
+            "request": "launch",
+            "preLaunchTask": "Build SpzConvert",
+            "args": [
+                "../assets/gaussian_splats/hornedlizard.spz",
+                "../assets/gaussian_splats/hornedlizard_v4.spz"
+            ],
+            "cwd": "${workspaceFolder}",
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_spzconvert.exe",
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_spzconvert.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_spzconvert.bin"
+            }
+        },
+        {
             "name": "Run web_stream (the page streams a chunk file)",
             "request": "launch",
             "preLaunchTask": "Build Web Stream",
