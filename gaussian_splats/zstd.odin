@@ -4,12 +4,15 @@ package splats
 // straight into a buffer that is the size of the frame's content, so the bytes already written are the window (no history buffer) and the library
 // allocates nothing: the caller gives the output and a `ZstdScratch` (the tables of one frame, 140 KB, made once and reused).
 //
+// The content size and the checksum (xxHash64, `XxHash64`) of the frame are checked when it has them: a damaged frame that still decodes is refused.
+//
 // Done: raw, RLE and compressed blocks, Huffman literals (one stream and four, the weights as FSE or as nibbles, treeless blocks), sequences with
 // predefined, RLE, FSE and repeated tables, repeat offsets, skippable frames in front of the data frame. Limits: no dictionaries (a frame with a
-// dictionary id is refused), the content checksum is skipped (not verified), one frame only (the bytes after it are ignored: SPZ appends its
+// dictionary id is refused), one frame only (the bytes after it are ignored: SPZ appends its
 // extension frames there), and the content has to fit `dst` exactly as a stream of known size does.
 
 import "base:intrinsics"
+import "core:math/bits"
 import "core:mem"
 
 ZSTD_MAGIC :: 0xFD2FB528
@@ -514,8 +517,12 @@ ZstdDecode :: proc(src: []u8, dst: []u8, scratch: ^ZstdScratch) -> (written: int
     single: bool = descriptor & 0x20 != 0
     if descriptor & 0x08 != 0 || descriptor & 3 != 0 { return } // a reserved bit, or a dictionary
     content_bytes: int = [4]int{1 if single else 0, 2, 4, 8}[descriptor >> 6]
-    at += (0 if single else 1) + content_bytes
-    if at > len(src) { return }
+    at += 0 if single else 1 // the window descriptor
+    if at + content_bytes > len(src) { return }
+    content_size: u64
+    for k in 0 ..< content_bytes { content_size |= u64(src[at + k]) << uint(8 * k) }
+    if content_bytes == 2 { content_size += 256 }
+    at += content_bytes
     scratch.huffman.max_bits = 0
     scratch.lengths.valid, scratch.offsets.valid, scratch.matches.valid = false, false, false
     repeats: [3]int = {1, 4, 8}
@@ -551,5 +558,83 @@ ZstdDecode :: proc(src: []u8, dst: []u8, scratch: ^ZstdScratch) -> (written: int
         }
         if last { break }
     }
+    if content_bytes > 0 && content_size != u64(written) { return 0, false } // the size the frame announces
+    if descriptor & 4 != 0 {
+        if at + 4 > len(src) { return 0, false }
+        stored: u32 = u32(src[at]) | u32(src[at + 1]) << 8 | u32(src[at + 2]) << 16 | u32(src[at + 3]) << 24
+        if stored != u32(XxHash64(dst[:written])) { return 0, false }
+    }
     return written, true
+}
+
+@(private = "file")
+XXH_PRIME_1 :: 0x9E3779B185EBCA87
+@(private = "file")
+XXH_PRIME_2 :: 0xC2B2AE3D27D4EB4F
+@(private = "file")
+XXH_PRIME_3 :: 0x165667B19E3779F9
+@(private = "file")
+XXH_PRIME_4 :: 0x85EBCA77C2B2AE63
+@(private = "file")
+XXH_PRIME_5 :: 0x27D4EB2F165667C5
+
+@(private = "file")
+xxhRound :: #force_inline proc(accumulator, input: u64) -> u64 {
+    return bits.rotate_left64(accumulator + input * XXH_PRIME_2, 31) * XXH_PRIME_1
+}
+
+@(private = "file")
+xxhMerge :: #force_inline proc(hash, value: u64) -> u64 {
+    return (hash ~ xxhRound(0, value)) * XXH_PRIME_1 + XXH_PRIME_4
+}
+
+@(private = "file")
+xxhRead64 :: #force_inline proc(data: []u8, at: int) -> u64 {
+    return (^u64)(raw_data(data[at:]))^ // little endian host (x86 and ARM)
+}
+
+// xxHash64 with seed 0: the checksum of a zstd frame is the low 32 bits of it over the whole content.
+XxHash64 :: proc(data: []u8) -> u64 {
+    at: int = 0
+    hash: u64
+    if len(data) >= 32 {
+        // sums that wrap are made from variables: a constant of more than 64 bits is an error
+        prime_1: u64 = XXH_PRIME_1
+        prime_2: u64 = XXH_PRIME_2
+        v1: u64 = prime_1 + prime_2
+        v2: u64 = prime_2
+        v3: u64 = 0
+        v4: u64 = 0 - prime_1
+        for at + 32 <= len(data) {
+            v1 = xxhRound(v1, xxhRead64(data, at))
+            v2 = xxhRound(v2, xxhRead64(data, at + 8))
+            v3 = xxhRound(v3, xxhRead64(data, at + 16))
+            v4 = xxhRound(v4, xxhRead64(data, at + 24))
+            at += 32
+        }
+        hash = bits.rotate_left64(v1, 1) + bits.rotate_left64(v2, 7) + bits.rotate_left64(v3, 12) + bits.rotate_left64(v4, 18)
+        hash = xxhMerge(hash, v1)
+        hash = xxhMerge(hash, v2)
+        hash = xxhMerge(hash, v3)
+        hash = xxhMerge(hash, v4)
+    } else {
+        hash = XXH_PRIME_5
+    }
+    hash += u64(len(data))
+    for at + 8 <= len(data) {
+        hash = bits.rotate_left64(hash ~ xxhRound(0, xxhRead64(data, at)), 27) * XXH_PRIME_1 + XXH_PRIME_4
+        at += 8
+    }
+    if at + 4 <= len(data) {
+        word: u64 = u64(data[at]) | u64(data[at + 1]) << 8 | u64(data[at + 2]) << 16 | u64(data[at + 3]) << 24
+        hash = bits.rotate_left64(hash ~ word * XXH_PRIME_1, 23) * XXH_PRIME_2 + XXH_PRIME_3
+        at += 4
+    }
+    for at < len(data) {
+        hash = bits.rotate_left64(hash ~ u64(data[at]) * XXH_PRIME_5, 11) * XXH_PRIME_1
+        at += 1
+    }
+    hash = (hash ~ (hash >> 33)) * XXH_PRIME_2
+    hash = (hash ~ (hash >> 29)) * XXH_PRIME_3
+    return hash ~ (hash >> 32)
 }
