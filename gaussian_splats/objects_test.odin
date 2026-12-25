@@ -120,3 +120,22 @@ draw_fades_the_edge_of_a_deep_splat_by_the_chord_of_its_ellipsoid :: proc(t: ^te
     testing.expect(t, in_middle < 0.9, "the middle of a deep splat is cut by the object behind its centre")
     testing.expect(t, at_rim > in_middle + 0.1, "the rim keeps more: its chord is short")
 }
+
+@(test)
+projected_depth_slope_follows_a_splat_that_lies_along_the_view :: proc(t: ^testing.T) {
+    // eye 3 above the ground looking at a point 10 ahead: a flat disc on the ground (thin in y, wide in x and z) runs away along the view, so along a ray through it
+    // it is thin, while its depth changes by a lot from the pixel row below its centre to the row above
+    view: View = ViewMake({0, 3, 10}, {0, 0, 0}, {0, 1, 0}, 64, 36, 60)
+    floor_disc: Splat = SplatMake({0, 0, 0}, {2, 0.05, 2}, {255, 255, 255, 255}, {1, 0, 0, 0})
+    p: Projected
+    testing.expect(t, SplatProject(floor_disc, view, &p))
+    marginal: f32 = EXTENT_SIGMAS * 2 * 0.95 // about what the thickness along the view alone says: the disc reaches 2 either side of its centre in the plane
+    testing.expect(t, p.depth_extent < 0.4 * marginal, "thin along a ray: the depth range given the pixel is short")
+    testing.expect(t, abs(p.depth_slope.y) > 0.02, "its depth runs down the screen")
+    testing.expect(t, abs(p.depth_slope.x) < 0.5 * abs(p.depth_slope.y), "and not across it")
+    // a round splat has no preferred direction: no slope, the whole thickness
+    ball: Splat = SplatMake({0, 0, 0}, {1, 1, 1}, {255, 255, 255, 255}, {1, 0, 0, 0})
+    q: Projected
+    testing.expect(t, SplatProject(ball, view, &q))
+    testing.expect(t, abs(q.depth_extent - EXTENT_SIGMAS) < 0.15, "a ball is as thick along a ray as it is wide")
+}
