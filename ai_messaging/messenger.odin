@@ -3236,6 +3236,69 @@ MessengerHostileSenderTest :: proc(t: ^testing.T) {
     }
 }
 
+// A receiver that claims it holds the start of a file it does not hold: an offset beyond the file, a hash of other bytes, a hash
+// of the wrong length. The sender checks the claimed start against its own file (`OutResume`) and stops, sending nothing more.
+@(test)
+MessengerHostileResumeTest :: proc(t: ^testing.T) {
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("hostile-resume-%x", random)
+    defer delete(channel)
+    folder: string = TempFolder("hostile_resume")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    // the host never answers the offers by itself (no auto_accept): the test writes the answers
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, lan = true, receive_dir = fmt.tprintf("%s/in", folder)})
+    guest: ^Node = NodeOpen({channel = channel, name = "guest", role = .GUEST, lan = true})
+    defer NodeClose(host)
+    defer NodeClose(guest)
+    nodes: []^Node = {host, guest}
+    ready := proc(nodes: []^Node) -> bool {
+        return nodes[0].joined == 1 && MessengerReady(nodes[1].m)
+    }
+    testing.expect(t, PumpUntil(nodes, ready))
+
+    source: string = fmt.tprintf("%s/data.bin", folder)
+    FillTestFile(source, 50_000)
+    buffer: [256]byte
+    for variant in 0 ..< 3 {
+        id, started := MessengerSendFile(guest.m, HOST_ID, source, p2p.LinkNow())
+        testing.expect(t, started)
+        context.user_index = variant + 1
+        offered := proc(nodes: []^Node) -> bool {
+            return len(nodes[0].offered) >= context.user_index
+        }
+        testing.expect(t, PumpUntil(nodes, offered))
+
+        writer: serial.Writer
+        FrameBegin(&writer, buffer[:], .FILE_ACCEPT, HOST_ID, guest.m.self_id)
+        serial.WriteU16(&writer, id)
+        switch variant {
+        case 0:
+            serial.WriteU64(&writer, 50_001)                         // more than the file holds
+            serial.WriteBytes(&writer, buffer[100:100 + HASH_SIZE])
+        case 1:
+            serial.WriteU64(&writer, 20_000)                         // inside the file, a hash of nothing in particular
+            serial.WriteBytes(&writer, buffer[100:100 + HASH_SIZE])
+        case 2:
+            serial.WriteU64(&writer, 20_000)                         // and a hash that is too short
+            serial.WriteBytes(&writer, buffer[100:110])
+        }
+        FrameSend(host.m, guest.m.self_id, serial.WriterBytes(&writer), p2p.LinkNow(), true)
+        stopped := proc(nodes: []^Node) -> bool {
+            return len(nodes[1].done) >= context.user_index
+        }
+        testing.expect(t, PumpUntil(nodes, stopped))
+        if len(guest.done) >= variant + 1 {
+            testing.expect(t, !guest.done[variant].ok)
+            testing.expect(t, guest.done[variant].done < 50_000)
+        }
+    }
+    for &out in guest.m.outs {
+        testing.expect(t, out.state == .FREE)
+    }
+}
+
 // Over a real public DERP relay, found by the channel name alone (no lan, no code), only when asked for: P2P_LIVE=1. The first member
 // finds nobody and becomes the host (it takes the channel key at the relay), the second finds it, text and a file travel, and with
 // derp_only everything really goes through the relay.
