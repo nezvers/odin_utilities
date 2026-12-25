@@ -28,7 +28,8 @@ void main() {
 	float additive;
 	float size;
 	float facing;
-	int i = gl_InstanceID;
+	// a ring draw covers one run of the ring, from slot material_user[2].y (gp.ParticleSystemDrawRanges)
+	int i = gl_InstanceID + int(material_user[2].y);
 	// a sorted draw reads the ring through the slots of the order texture (occlusion map, 1024 a row), back to front
 	if (material_user[2].x > 0.5) {
 		i = int(texelFetch(occlusion_tex, ivec2(gl_InstanceID % 1024, gl_InstanceID / 1024), 0).r);

@@ -106,7 +106,7 @@ fill :: proc(count: int, variant: Variant) {
         size_start = {size, size}, additive = 1, sprite = {rect = DOT_RECT},
     }
     if variant == .DEAD {
-        // dead before the first frame is drawn (update advances the time first); the last one lives, so the draw still covers every slot
+        // dead before the first frame is drawn (update advances the time first); the last one lives: before the draw ranges it kept every slot in the draw, now only its block (ParticleSystemDrawRanges)
         short: gp.SpawnParams = params
         short.lifetime = {1e-6, 1e-6}
         _ = gp.ParticleSystemSpawn(&system, short, count - 1)

@@ -100,7 +100,7 @@ bool particle_vertex(float4 t0, float4 t1, float4 t2, float4 t3, float4 t4, floa
 V2P vs_main(VS_IN v) {
 	float3 right = view[0].xyz;
 	float3 up = view[1].xyz;
-	uint i = v.instance;
+	uint i = v.instance + (uint)material_user[2].y;
 	if (material_user[2].x > 0.5) {
 		i = (uint)occlusion_tex.Load(int3(v.instance % 1024, v.instance / 1024, 0)).r;
 	}

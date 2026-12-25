@@ -594,3 +594,67 @@ BudgetTest :: proc(t: ^testing.T) {
     _, _ = simulate(&b, &ages, &carry, RATE / 10, 15)
     testing.expect_value(t, b.scale, f32(1))
 }
+
+// A draw covers every living slot and, after a peak, little else: one long lived particle keeps only its block, a later spawn far away
+// opens a second run, and a ring with living slots everywhere is one run up to the high water mark.
+@(test)
+DrawRangesTest :: proc(t: ^testing.T) {
+    CAPACITY :: 65536
+    buffer: []GpuParticle = make([]GpuParticle, CAPACITY)
+    defer delete(buffer)
+    s: ParticleSystem
+    ParticleSystemInit(&s, buffer, ATLAS)
+    covered :: proc(s: ^ParticleSystem) -> bool {
+        ranges, count := ParticleSystemDrawRanges(s)
+        for p, slot in s.particles[:s.high_water] {
+            if !slotAlive(s, p) { continue }
+            inside: bool = false
+            for r in ranges[:count] {
+                inside ||= slot >= r[0] && slot < r[0] + r[1]
+            }
+            if !inside { return false }
+        }
+        for r in 1 ..< count {
+            if ranges[r][0] < ranges[r - 1][0] + ranges[r - 1][1] { return false }
+        }
+        return true
+    }
+    _, none := ParticleSystemDrawRanges(&s)
+    testing.expect_value(t, none, 0)
+    short: SpawnParams = spark()
+    short.lifetime = {1, 1}
+    long: SpawnParams = short
+    long.lifetime = {100, 100}
+    _ = ParticleSystemSpawn(&s, long, 1)
+    _ = ParticleSystemSpawn(&s, short, 50000)
+    ranges, count := ParticleSystemDrawRanges(&s)
+    testing.expect_value(t, count, 1)
+    testing.expect_value(t, ranges[0], [2]int{0, 50001})
+    testing.expect(t, covered(&s), "every living slot is drawn")
+    // the peak is over: only the long lived particle's block is left
+    ParticleSystemUpdate(&s, 2)
+    ranges, count = ParticleSystemDrawRanges(&s)
+    testing.expect_value(t, count, 1)
+    testing.expect_value(t, ranges[0], [2]int{0, s.block_slots})
+    testing.expect(t, covered(&s), "the long lived particle is drawn")
+    // a spawn far from it is a run of its own
+    _ = ParticleSystemSpawn(&s, short, 100)
+    ranges, count = ParticleSystemDrawRanges(&s)
+    testing.expect_value(t, count, 2)
+    testing.expect_value(t, ranges[1][0], 50001 / s.block_slots * s.block_slots)
+    testing.expect(t, covered(&s), "both runs are drawn")
+    // many scattered runs are closed to DRAW_RANGES_MAX, the smallest gaps first, and still cover everything
+    for at in ([4]int{12000, 24000, 36000, 60000}) {
+        s.next = at
+        _ = ParticleSystemSpawn(&s, long, 1)
+    }
+    ranges, count = ParticleSystemDrawRanges(&s)
+    testing.expect_value(t, count, DRAW_RANGES_MAX)
+    testing.expect(t, covered(&s), "closed runs still cover every living slot")
+    // a rebase and a clear keep the blocks in step with the times
+    ParticleSystemUpdate(&s, REBASE_TIME)
+    testing.expect(t, covered(&s), "after a rebase")
+    ParticleSystemClear(&s)
+    _, count = ParticleSystemDrawRanges(&s)
+    testing.expect_value(t, count, 0)
+}

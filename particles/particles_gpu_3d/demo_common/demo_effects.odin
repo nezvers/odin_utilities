@@ -384,6 +384,17 @@ script: []kit.Step = {
     kit.Wait(1500),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return gp.ParticleSystemDrawCount(&system) == CAPACITY }, "the ring went round"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return alive > 800 && system.refused == 0 }, "after a lap the effects still spawn"),
+    // the capture below then shows draws that start past slot 0 (the offset of each glue) and leave dead blocks out
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        ranges, count := gp.ParticleSystemDrawRanges(&system)
+        drawn: int = 0
+        late: bool = false
+        for r in ranges[:count] {
+            drawn += r[1]
+            late ||= r[0] > 0
+        }
+        return late && drawn < CAPACITY
+    }, "the draw covers the living blocks only, from past slot 0"),
     kit.Capture("particles_gpu_3d_effects"),
     kit.Wait(1),
     kit.Check(check_depth, "read the depth texture"),
