@@ -43,6 +43,9 @@ ParticlesDrawer :: struct {
     uploaded: proc() -> int,
     // waits until the GPU has done everything sent so far (a read of a 1 x 1 render texture), for the measurement
     sync:     proc(),
+    // the GPU time of a recent particle draw alone (timer queries, read a few frames late, no wait), for the budget; nil where the
+    // framework has none: the budget then times sync + render + sync
+    gpu_ms:   proc() -> (ms: f32, ok: bool),
 }
 
 particles_drawer: ParticlesDrawer

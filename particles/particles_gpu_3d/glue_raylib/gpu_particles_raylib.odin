@@ -188,6 +188,13 @@ Drawer :: struct {
     order_view:   u32,
     capacity:     int,
     uploaded:     int,  // bytes copied by the last DrawerUpload
+    timer:        GpuTimer, // GPU time of the draws, see DrawerGpuMs
+}
+
+// The GPU time of a recent particle draw in ms (the newest whose result the driver has, a few frames old), without waiting for the GPU:
+// the number to give ParticleBudgetUpdate. False before the first result and where there are no timer queries (the web).
+DrawerGpuMs :: proc(d: ^Drawer) -> (ms: f32, ok: bool) {
+    return gpuTimerPoll(&d.timer)
 }
 
 // Makes the shader and the GPU buffer for a system of `capacity` particles (the length of its ring). False when the shader did not compile.
@@ -227,6 +234,8 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
         DrawerUnload(d)
         return false
     }
+    // after textureBuffersMake, which loads the GL procedures; without queries the drawer still draws, DrawerGpuMs answers false
+    _ = gpuTimerMake(&d.timer)
     return true
 }
 
@@ -240,6 +249,7 @@ DrawerUnload :: proc(d: ^Drawer) {
     }
     if d.ring_view != 0 {
         textureBuffersDelete(d.ring_view, d.order_view)
+        gpuTimerDelete(&d.timer)
     }
     for p in ([2]^ParticleProgram{&d.program, &d.sorted_program}) {
         if p.shader.id != 0 && p.shader.id != rlgl.GetShaderIdDefault() {
@@ -353,8 +363,11 @@ drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: rl.Texture2D, sc
     rlgl.ActiveTextureSlot(0)
     rlgl.EnableTexture(atlas.id)
     rlgl.EnableVertexArray(d.vao)
+    // only the draw itself is timed: raylib's batch was flushed above, so none of the scene is in it
+    timed: bool = gpuTimerBegin(&d.timer)
     // nil: the indices come from the element buffer of the vertex array (u16, as rlgl draws them)
     rlgl.DrawVertexArrayElementsInstanced(0, 6, nil, i32(count))
+    if timed { gpuTimerEnd(&d.timer) }
     rlgl.DisableVertexArray()
     rlgl.DisableTexture()
     if sorted {
