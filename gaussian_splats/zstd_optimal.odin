@@ -6,7 +6,6 @@ package splats
 // priced as the plain offset it is); they are applied when the chosen matches are written out, so a repeat can only make a block smaller.
 
 import "core:math"
-import "core:mem"
 
 // A match longer than this is taken at once; positions inside it are not searched.
 ZSTD_SUFFICIENT :: 128
@@ -70,12 +69,12 @@ zstdPriceMatch :: proc(e: ^ZstdEncoder, i, offset, low, length: int) {
     }
 }
 
-// The matches of `p` by the cheapest path; fills `e.sequences` and `e.literals` like `zstdFindSequences` and updates `reps`.
+// The matches of the block `p[base:]` by the cheapest path (they may reach back into `p[:base]`); fills `e.sequences` and `e.literals` like
+// `zstdFindSequences` and updates `reps`. Positions of the block are `i` here, `base + i` in `p`.
 @(private)
-zstdOptimalSequences :: proc(e: ^ZstdEncoder, p: []u8, reps: ^[3]int, first_count, first_literals: int) -> (found, literals: int) {
-    n: int = len(p)
+zstdOptimalSequences :: proc(e: ^ZstdEncoder, p: []u8, base: int, reps: ^[3]int, first_count, first_literals: int) -> (found, literals: int) {
+    n: int = len(p) - base
     zstdPrices(e, first_count, first_literals)
-    mem.zero(raw_data(e.head[:]), size_of(e.head))
     for i in 1 ..= n { e.price[i] = math.INF_F32 }
     e.price[0] = 0
     e.run[0] = 0
@@ -83,7 +82,8 @@ zstdOptimalSequences :: proc(e: ^ZstdEncoder, p: []u8, reps: ^[3]int, first_coun
     skip: int = 0 // positions below this are inside a long match: no search there
     for i in 0 ..< n {
         if e.price[i] == math.INF_F32 { continue } // cannot happen: a literal reaches every position
-        literal: f32 = e.price[i] + e.lit_price[p[i]]
+        at: int = base + i
+        literal: f32 = e.price[i] + e.lit_price[p[at]]
         if literal < e.price[i + 1] {
             e.price[i + 1] = literal
             e.run[i + 1] = e.run[i] + 1
@@ -91,15 +91,15 @@ zstdOptimalSequences :: proc(e: ^ZstdEncoder, p: []u8, reps: ^[3]int, first_coun
             e.rep_path[i + 1] = e.rep_path[i]
         }
         if i + 3 > n { continue }
-        hash: u32 = ((u32(p[i]) | u32(p[i + 1]) << 8 | u32(p[i + 2]) << 16) * 2654435761) >> (32 - ZSTD_HASH_BITS)
+        hash: u32 = ((u32(p[at]) | u32(p[at + 1]) << 8 | u32(p[at + 2]) << 16) * 2654435761) >> (32 - ZSTD_HASH_BITS)
         candidate: u32 = e.head[hash]
         longest: int = 2
         if i >= skip {
             // the repeat offsets of the best path to here
             for k in 0 ..< 3 {
                 offset: int = int(e.rep_path[i][k])
-                if offset > i { continue }
-                length: int = zstdMatchLength(p, i, offset)
+                if offset > at { continue }
+                length: int = zstdMatchLength(p, at, offset)
                 if length < 3 { continue }
                 zstdPriceMatch(e, i, offset, 3, length)
                 longest = max(longest, length)
@@ -108,10 +108,11 @@ zstdOptimalSequences :: proc(e: ^ZstdEncoder, p: []u8, reps: ^[3]int, first_coun
             for _ in 0 ..< ZSTD_OPTIMAL_DEPTH {
                 if candidate == 0 || skip > i { break }
                 position: int = int(candidate) - 1
-                if i + longest + 1 <= n && p[i + longest] == p[position + longest] {
-                    length: int = zstdMatchLength(p, i, i - position)
+                if at - position > ZSTD_WINDOW { break }
+                if i + longest + 1 <= n && p[at + longest] == p[position + longest] {
+                    length: int = zstdMatchLength(p, at, at - position)
                     if length > longest {
-                        zstdPriceMatch(e, i, i - position, longest + 1, length)
+                        zstdPriceMatch(e, i, at - position, longest + 1, length)
                         longest = length
                         if length >= ZSTD_SUFFICIENT {
                             skip = i + length
@@ -119,11 +120,11 @@ zstdOptimalSequences :: proc(e: ^ZstdEncoder, p: []u8, reps: ^[3]int, first_coun
                         }
                     }
                 }
-                candidate = e.chain[position]
+                candidate = zstdChainNext(e, position)
             }
         }
-        e.chain[i] = e.head[hash]
-        e.head[hash] = u32(i + 1)
+        e.chain[at & (ZSTD_WINDOW - 1)] = e.head[hash]
+        e.head[hash] = u32(at + 1)
     }
     // the path, from the end back to the start (`literals` holds the start of the match for now)
     j: int = n
@@ -147,11 +148,11 @@ zstdOptimalSequences :: proc(e: ^ZstdEncoder, p: []u8, reps: ^[3]int, first_coun
         value, next := zstdOffsetValue(int(s.offset), run, reps^)
         reps^ = next
         s.literals, s.value = u32(run), u32(value)
-        copy(e.literals[literals:][:run], p[cursor:][:run])
+        copy(e.literals[literals:][:run], p[base + cursor:][:run])
         literals += run
         cursor = start + int(s.length)
     }
-    copy(e.literals[literals:][:n - cursor], p[cursor:])
+    copy(e.literals[literals:][:n - cursor], p[base + cursor:])
     literals += n - cursor
     return found, literals
 }

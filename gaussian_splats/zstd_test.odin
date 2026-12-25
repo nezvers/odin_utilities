@@ -419,11 +419,11 @@ zstd_encoder_matches_decode_to_their_input :: proc(t: ^testing.T) {
         count, kind, period: int,
         most:                int, // the frame must be smaller than this share (percent) of the input
     }
-    // periods of 1, 2, 3 (a run, offsets that overlap the copy), a short one, one that is two blocks long (no match in a block), a match longer than
+    // periods of 1, 2, 3 (a run, offsets that overlap the copy), a short one, one that is two blocks long (a match reaches into the block before), one beyond the window (no match at all), a match longer than
     // the biggest length code needs (65 539 and more), more than 65 536 literals before a match
     cases: []Case = {
-        {1000, 2, 1, 12}, {5000, 2, 2, 10}, {5000, 2, 3, 10}, {30000, 2, 17, 25}, {200000, 2, 300, 30}, {300000, 2, 70000, 100}, {20000, 0, 0, 40},
-        {90000, 1, 0, 60}, {131072, 3, 1000, 30}, {250000, 3, 90000, 100}, {400000, 3, 130000, 100}, {100, 2, 4, 100}, {33, 0, 0, 200}, {200000, 3, 70000, 100},
+        {1000, 2, 1, 12}, {5000, 2, 2, 10}, {5000, 2, 3, 10}, {30000, 2, 17, 25}, {200000, 2, 300, 30}, {300000, 2, 70000, 45}, {20000, 0, 0, 40},
+        {90000, 1, 0, 60}, {131072, 3, 1000, 30}, {250000, 3, 90000, 45}, {400000, 3, 130000, 40}, {100, 2, 4, 100}, {33, 0, 0, 200}, {200000, 3, 70000, 40}, {700000, 3, 400000, 110},
     }
     Mode :: struct {
         fast, best: bool,
