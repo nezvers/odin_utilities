@@ -1,0 +1,51 @@
+package main
+
+import "core:fmt"
+import "core:strings"
+
+import ai "../.."
+import p2p "../../../peer_to_peer"
+
+// `--pair host` makes a short code and prints it, `--pair CODE` types the code of the other side. Both run the key exchange through the public
+// Freenet network (peer_to_peer PairRun); what comes out is a group name and a password made from the key, and the group is found over Freenet
+// as with --freenet. A code works once: a wrong one ends the pairing for both sides.
+PairStart :: proc(config: ^ai.MessengerConfig, text: string) {
+    code_buffer: [p2p.PAIR_CODE_MAX]byte
+    code: string
+    host: bool = text == "host"
+    if host {
+        code = p2p.PairHostCode(code_buffer[:])
+        Println("code:", code, "    (tell it to the other side, it works once)")
+    } else {
+        code = p2p.PairCodeClean(code_buffer[:], text)
+        if _, ok, bad := p2p.PairCodeParse(code); !ok {
+            suggestion_buffer: [p2p.PAIR_CODE_MAX]byte
+            if fixed, found := p2p.PairCodeSuggest(suggestion_buffer[:], code); found {
+                fmt.eprintfln("%q is not a code. Did you mean %s ?", bad, fixed)
+            } else {
+                fmt.eprintfln("%q is not a code: a number, then two words of the list (7-acorn-nest)", code)
+            }
+            Exit(2)
+        }
+    }
+    parts, _, _ := p2p.PairCodeParse(code)
+    Println("pairing: waiting for the other side through Freenet...")
+    secret: p2p.PairSecret
+    switch p2p.PairRun(parts, code, "amsg", &secret, proc(line: string) { Println(line) }) {
+    case .DONE:
+        Println("pairing: done, the code was right")
+        config.channel = strings.clone(fmt.tprintf("paired-%s", string(secret.room[:])))
+        config.password = strings.clone(string(secret.password[:]))
+        config.freenet = true
+        return
+    case .WRONG_CODE:
+        fmt.eprintln("pairing: the other side did not know this code (or somebody is in between). It is used up: make a new one.")
+    case .ROOM_FULL:
+        fmt.eprintln("pairing: that number is busy with other people. Try again.")
+    case .BROKEN:
+        fmt.eprintln("pairing: damaged notes in the room, or no Freenet.")
+    case .IDLE, .WAITING_MESSAGE, .WAITING_SEALED:
+        fmt.eprintln("pairing: nobody came within 5 minutes")
+    }
+    Exit(3)
+}

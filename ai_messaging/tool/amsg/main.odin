@@ -2,7 +2,7 @@
 // works for the person at the keyboard: this is the part that talks to the channel, to the person and to the agent.
 //
 //   amsg [<channel>] [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N]
-//                  [--json] [--exclude name]... [--include-git] [--keep-exec] [--derp [N]] [--derp-host name] [--freenet] [--derp-only] [--auto-reconnect]
+//                  [--json] [--exclude name]... [--include-git] [--keep-exec] [--derp [N]] [--derp-host name] [--freenet] [--pair host|CODE] [--derp-only] [--auto-reconnect]
 //                  [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--agent-dir folder]
 //                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
 //
@@ -160,6 +160,7 @@ main :: proc() {
     config.receive_dir = "received"
     include_git: bool
     use_derp: bool
+    pair_text: string                    // --pair host | the code of the other side
     get_config: bool                                         // print them as one line and end
     compact_flag, compact_off: bool                          // --compact, --no-compact
     get_config_shell: ai.LaunchShell = DefaultShell()
@@ -216,6 +217,13 @@ main :: proc() {
         case "--derp-only":
             use_derp = true
             config.link.derp_only = true
+        case "--pair":
+            i += 1
+            pair_text = arguments[i] if i < len(arguments) else ""
+            if pair_text == "" {
+                fmt.eprintln("--pair needs the word host (makes a code) or the code the other side gives you")
+                Exit(2)
+            }
         case "--get-config":
             get_config = true
             if i + 1 < len(arguments) {
@@ -439,6 +447,13 @@ main :: proc() {
             }
             config.channel = argument
         }
+    }
+    if pair_text != "" {
+        if config.channel != "" || config.password != "" {
+            fmt.eprintln("--pair makes the group and its password itself: leave out the group name and --password")
+            Exit(2)
+        }
+        PairStart(&config, pair_text)
     }
     if config.password == "" {
         // the environment keeps it out of the process list and the shell history
