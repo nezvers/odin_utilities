@@ -75,10 +75,11 @@ OptionsPage :: struct {
 OPTIONS_DIRECTORY :: "options"
 
 ExtensionOutputDirectory :: proc(config: ExtensionConfig, allocator := context.allocator) -> string {
+    // under the folder of WEB_BUILD_OUT when it is set, as the pages of web_build: two runs at once build apart
     if len(config.output_directory) > 0 {
-        return config.output_directory
+        return web_build.WebBuildOutDirectory(config.output_directory, "", allocator)
     }
-    return fmt.aprintf("%s/bin/extension", config.source_directory, allocator = allocator)
+    return web_build.WebBuildOutDirectory(config.source_directory, "bin/extension", allocator)
 }
 
 ExtensionTargetDirectory :: proc(config: ExtensionConfig, target: Target, allocator := context.allocator) -> string {
