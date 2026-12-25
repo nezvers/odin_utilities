@@ -1758,7 +1758,10 @@ NoteCount :: proc(node: ^Node, text: string) -> (count: int) {
 
 @(private)
 Pump :: proc(nodes: []^Node, milliseconds: int) {
-    for _ in 0 ..< milliseconds {
+    // Wall clock, not a count of 1 ms sleeps: a sleep of 1 ms lasts 15.6 ms on a Windows computer with the
+    // default timer, so 150 turns were 2.3 s there and a test that waited out a 400 ms turn found it over.
+    start: time.Tick = time.tick_now()
+    for time.tick_since(start) < time.Duration(milliseconds) * time.Millisecond {
         for node in nodes {
             NodeUpdate(node)
         }
