@@ -149,45 +149,11 @@ main :: proc() {
     os.exit(0 if received > 0 else 1)
 }
 
-// Runs the pairing (the shared `PairHost` / `PairRun`) and answers the secret room name made from the key; exits on failure.
+// Pairs (the shared `PairConsole`) and answers the secret room name made from the key; exits on failure.
 PairStage :: proc(is_host: bool, typed: string) -> string {
     secret: p2p.PairSecret
-    state: p2p.PairRoomState
-    log :: proc(text: string) { fmt.println(text) }
-    if is_host {
-        fmt.println("pairing: looking for a free number in Freenet...")
-        state = p2p.PairHost("peer_to_peer meet", &secret, log, proc(code: string) {
-            fmt.printfln("code: %s     (tell it to the other side: it works once)", code)
-        })
-    } else {
-        code_buffer: [p2p.PAIR_CODE_MAX]byte
-        code: string = p2p.PairCodeClean(code_buffer[:], typed)
-        if _, ok, bad := p2p.PairCodeParse(code); !ok {
-            suggestion_buffer: [p2p.PAIR_CODE_MAX]byte
-            if fixed, found := p2p.PairCodeSuggest(suggestion_buffer[:], code); found {
-                fmt.eprintfln("%q is not a code. Did you mean %s ?", bad, fixed)
-            } else {
-                fmt.eprintfln("%q is not a code: a number, then two words of the list (7-acorn-nest)", code)
-            }
-            os.exit(2)
-        }
-        parts, _, _ := p2p.PairCodeParse(code)
-        fmt.println("pairing: waiting for the other side through Freenet...")
-        state = p2p.PairRun(parts, code, "peer_to_peer meet", &secret, log)
+    if code: int = p2p.PairConsole(is_host, typed, "peer_to_peer meet", &secret); code != 0 {
+        os.exit(code)
     }
-    switch state {
-    case .DONE:
-        fmt.println("pairing: done, the code was right")
-        return fmt.aprintf("paired-%s", string(secret.room[:]))
-    case .WRONG_CODE:
-        fmt.eprintln("pairing: the other side did not know this code (or somebody is in between). It is used up: make a new one.")
-    case .ROOM_FULL, .TAKEN:
-        fmt.eprintln("pairing: that number is busy with other people. Try again.")
-    case .BROKEN:
-        fmt.eprintln("pairing: damaged notes in the room, or no Freenet.")
-    case .IDLE, .WAITING_MESSAGE, .WAITING_SEALED:
-        fmt.eprintln("pairing: nobody came within 5 minutes")
-        os.exit(1)
-    }
-    os.exit(3)
+    return fmt.aprintf("paired-%s", string(secret.room[:]))
 }
