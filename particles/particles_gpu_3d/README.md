@@ -97,6 +97,18 @@ gpk.DrawerDrawSorted(&drawer, &system, sort_buffers.order[:count], atlas, scene 
 
 Measured (`PARTICLES_MEASURE`, 8 threads, one desktop PC), 500 000 living particles: 0.6 to 0.7 ms of sort, 0.1 ms of CPU draw, 1.9 MB uploaded, and 0.72 ms of GPU on raylib, 1.7 ms on Karl2D (unsorted: 0.5 to 0.7 ms; the reads through the list are scattered). 100 000: 0.13 ms of sort, 0.2 to 0.35 ms of GPU. `ParticleSystemSort` (`ParticleSortBuffersMake(capacity)`) gives whole particles in that order instead, for a draw of your own (4 ms at 500 000: 61 MB to move). The pool gives the same order as one thread, byte for byte; a ring under `SORT_PARALLEL_MIN` (20 000) slots sorts on the caller. End the pool with `ParticleSortPoolStop`. The demo's **O** key sorts its whole system.
 
+### Frame time budget
+
+A scene of many fires can outgrow its frame time. `ParticleBudget` turns a measured time into a scale for the spawn rates: multiply every `rate` of `ParticleSystemEmit` (and burst counts) by it.
+
+```odin
+budget := gp.ParticleBudgetMake(target_ms = 2, interval = 0.8)          // once; interval about the life of what costs the most
+scale := gp.ParticleBudgetUpdate(&budget, measured_ms, delta_time)       // every frame, with the time you measured
+_ = gp.ParticleSystemEmit(&system, FIRE, 140 * scale, delta_time, &fire_carry)
+```
+
+A particle costs for its whole life, so the time follows a change only after that life: the budget averages the time over `interval` and corrects once per interval (by the square root of target / measured, at most +25 % and -50 %, nothing within 4 % of the target). Corrected every frame, a simulated scene swung between the minimum and 1 (`BudgetTest`). What goes in is your choice; a fixed part of it that is over the target (the scene, a sync) sends the scale to its minimum. The demo: **F** doubles the fires (up to 16), **B** switches the budget, fed with the time of its render and the GPU work it started (two syncs a frame while it is on), the slider sets the target; with Karl2D that render has about 3 ms that the particles cannot change, with raylib under 1 ms.
+
 ## Spawn properties
 
 `SpawnParams` is what one spawn hands to its particles; each particle picks its own value from every `Range` (`{min, max}`):

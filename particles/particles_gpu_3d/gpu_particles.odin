@@ -564,6 +564,59 @@ sortSerial :: proc(job: ^SortJob) {
     sortScatter(job, 0)
 }
 
+// Frame time budget, after gaussian_splats/budget.odin: a scale for the spawn rates of the emitters (multiply each `rate` of
+// ParticleSystemEmit and each burst count by it), so that a scene of many fires keeps its frame time. It sees only the time you give it,
+// one number a frame (the GPU time of the particle draws, or the whole frame): the caller decides what goes in. A fixed part of that
+// number that is already over the target (a scene the particles cannot make cheaper) sends the scale to `minimum`: feed it the
+// particles' share where you can, or a target above that part.
+//
+// A particle costs for its whole life, so the time follows a change of the scale only after the lifetime of what is spawned: a correction
+// every frame would keep shrinking while the old particles are still there, then overshoot back. The budget averages the time over
+// `interval` seconds and corrects once per interval, by the square root of target / measured (the time is about proportional to the
+// count), at most PARTICLE_BUDGET_GROW up and PARTICLE_BUDGET_SHRINK down, nothing inside PARTICLE_BUDGET_DEADBAND of the target.
+// Give it an interval near the lifetime of the particles that cost the most (BudgetTest: steady at a third of the lifetime and at the
+// whole of it; corrected every frame the same scene swung between the minimum and 1).
+PARTICLE_BUDGET_GROW :: 1.25
+PARTICLE_BUDGET_SHRINK :: 0.5
+PARTICLE_BUDGET_DEADBAND :: 0.04
+
+ParticleBudget :: struct {
+    scale:     f32, // the spawn scale for this frame, minimum ..= 1
+    minimum:   f32,
+    target_ms: f32,
+    interval:  f32, // seconds of measurements behind one correction
+    elapsed:   f32,
+    sum_ms:    f32,
+    frames:    int,
+}
+
+ParticleBudgetMake :: proc(target_ms: f32, interval: f32 = 0.5, minimum: f32 = 0.05) -> ParticleBudget {
+    assert(target_ms > 0 && interval > 0 && minimum > 0 && minimum <= 1)
+    return {scale = 1, minimum = minimum, target_ms = target_ms, interval = interval}
+}
+
+// Takes the time of the last frame (`measured_ms`, whatever the caller measures) and its length (`delta_time`, seconds) and answers the
+// spawn scale for the next one.
+ParticleBudgetUpdate :: proc(b: ^ParticleBudget, measured_ms: f32, delta_time: f32) -> f32 {
+    b.elapsed += delta_time
+    b.sum_ms += measured_ms
+    b.frames += 1
+    if b.elapsed < b.interval {
+        return b.scale
+    }
+    mean: f32 = b.sum_ms / f32(b.frames)
+    b.elapsed, b.sum_ms, b.frames = 0, 0, 0
+    if abs(mean / b.target_ms - 1) <= PARTICLE_BUDGET_DEADBAND {
+        return b.scale
+    }
+    ratio: f32 = PARTICLE_BUDGET_GROW
+    if mean > 1e-6 {
+        ratio = clamp(math.sqrt(b.target_ms / mean), PARTICLE_BUDGET_SHRINK, PARTICLE_BUDGET_GROW)
+    }
+    b.scale = clamp(b.scale * ratio, b.minimum, 1)
+    return b.scale
+}
+
 // The GLSL of the vertex arithmetic (`particle_vertex`), for a glue's shader to include
 PARTICLE_GLSL :: #load("shaders/particle.glsl", string)
 

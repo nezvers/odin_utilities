@@ -4,6 +4,7 @@ package demo_common
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:time"
 import gp ".."
 import kit "../../../demo_kit"
 
@@ -29,7 +30,15 @@ system: gp.ParticleSystem
 drawer_ready: bool
 view_texture: kit.Texture
 angle: f32
-fountain_carry, fire_carry, smoke_carry: f32
+fountain_carry: f32
+fire_carry, smoke_carry: [FIRES_MAX]f32  // one carry per fire: each is an emitter of its own
+fires: int                // F: how many fires burn (1, 2, 4 ... FIRES_MAX), a scene that can outgrow its frame time
+FIRES_MAX :: 16
+budget_on: bool           // B: the spawn rates follow ParticleBudget, fed with the time of the particle render and its GPU work
+budget: gp.ParticleBudget
+budget_target: f32 = 1    // the slider: the target of that time, ms. It holds the scene, the depth pass and the syncs too, so a target under
+                          // that fixed part (about 3 ms with Karl2D here, under 1 ms with raylib) sends the scale to its minimum
+render_ms: f32            // the last measured render, 0 while the budget is off (the measurement waits for the GPU)
 next_firework, next_ripple: f32
 last_burst: gp.ParticleBurst
 bursts: int
@@ -63,7 +72,10 @@ init :: proc(ctx: ^kit.Context) {
     gp.ParticleSystemInit(&system, ring[:], {ATLAS_W, ATLAS_H}, seed = 11)
     drawer_ready = particles_drawer.init != nil && particles_drawer.init(atlas_pixels[:], ATLAS_W, ATLAS_H, CAPACITY)
     angle = 0.6
-    fountain_carry, fire_carry, smoke_carry = 0, 0, 0
+    fountain_carry, fire_carry, smoke_carry = 0, {}, {}
+    fires, budget_on, render_ms, budget_target = 1, false, 0, 1
+    // the interval is about the life of a flame; the smoke lives longer but costs less a pixel
+    budget = gp.ParticleBudgetMake(budget_target, interval = 0.8)
     next_firework, next_ripple = 0.5, 0
     bursts, dirty_bytes, alive, lit_pixels = 0, 0, 0, 0
     soft = true
@@ -168,10 +180,26 @@ update :: proc(ctx: ^kit.Context) {
         glow()
         alive_after_clear = gp.ParticleSystemAlive(&system)
     }
-    if effects_on[.FOUNTAIN] { _ = gp.ParticleSystemEmit(&system, FOUNTAIN, 450, dt, &fountain_carry) }
+    if kit.KeyPressed(&ctx.input, .F) { fires = fires * 2 if fires < FIRES_MAX else 1 }
+    if kit.KeyPressed(&ctx.input, .B) {
+        budget_on = !budget_on
+        budget = gp.ParticleBudgetMake(budget_target, interval = 0.8)
+        render_ms = 0
+    }
+    // the spawn rates of every stream times the budget's scale (1 while it is off)
+    scale: f32 = gp.ParticleBudgetUpdate(&budget, render_ms, dt) if budget_on && drawer_ready else 1
+    if effects_on[.FOUNTAIN] { _ = gp.ParticleSystemEmit(&system, FOUNTAIN, 450 * scale, dt, &fountain_carry) }
     if effects_on[.FIRE] {
-        _ = gp.ParticleSystemEmit(&system, FIRE, 140, dt, &fire_carry)
-        _ = gp.ParticleSystemEmit(&system, SMOKE, 22, dt, &smoke_carry)
+        for i in 0 ..< fires {
+            fire: gp.SpawnParams = FIRE
+            smoke: gp.SpawnParams = SMOKE
+            // the first fire by the crate, the others in rows behind it
+            offset: [3]f32 = {-2 * f32((i - 1) % 4), 0, -2.5 * f32(1 + (i - 1) / 4)} if i > 0 else {}
+            fire.position += offset
+            smoke.position += offset
+            _ = gp.ParticleSystemEmit(&system, fire, 140 * scale, dt, &fire_carry[i])
+            _ = gp.ParticleSystemEmit(&system, smoke, 22 * scale, dt, &smoke_carry[i])
+        }
     }
     if effects_on[.RIPPLES] && system.time >= next_ripple {
         _ = gp.ParticleSystemSpawn(&system, RIPPLE, 1)
@@ -211,7 +239,15 @@ draw :: proc(ctx: ^kit.Context) {
             order = sort_order[:sorted_count]
         }
         spawned: int = gp.ParticleSystemDirtyBytes(&system)
+        // the budget's measurement: the render and the GPU work it started. A sync first empties the queue (else the time holds the
+        // last frame and its present, with vsync up to a refresh), a sync after waits for the work: two stalls, so only while it is on.
+        if budget_on { particles_drawer.sync() }
+        render_start: time.Tick = time.tick_now()
         native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, THICKNESS if thick else 0, sorted, order)
+        if budget_on {
+            particles_drawer.sync()
+            render_ms = f32(time.duration_milliseconds(time.tick_since(render_start)))
+        }
         if sort {
             sorted_upload = particles_drawer.uploaded()
             sorted_expected = sorted_count * gp.PARTICLE_BYTES if whole else spawned + sorted_count * size_of(f32)
@@ -237,6 +273,12 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, toggles, {10, 34}, 18, kit.GRAY)
     kit.DrawText(ctx, fmt.tprintf("SPACE one firework now   K ends the last firework   M moves it   C clears every particle   LEFT/RIGHT turn the camera"), {10, 54}, 18, kit.GRAY)
     kit.DrawText(ctx, fmt.tprintf("S soft particles: %s   T as thick as wide: %s   O back to front, %s copied each frame: %s", on_off(soft), on_off(thick), "every living particle" if !drawer_ready || particles_drawer.sort_output == .PARTICLES else "4 bytes a particle", on_off(sort)), {10, 74}, 18, kit.GRAY)
+    kit.DrawText(ctx, fmt.tprintf("F fires: %d   B frame time budget for the particle render: %s, render %.2f ms, spawn rates x %.2f", fires,
+        on_off(budget_on), render_ms, budget.scale if budget_on else 1), {10, 94}, 18, kit.GRAY)
+    kit.DrawRect(ctx, {6, 682, 368, 32}, {220, 220, 220, 230})
+    if kit.Slider(ctx, {10, 688, 360, 20}, fmt.tprintf("budget %.1f ms", budget_target), &budget_target, 0.5, 8) {
+        budget.target_ms = budget_target
+    }
 }
 
 on_off :: proc(on: bool) -> string {
@@ -343,4 +385,20 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !thick && soft }, "T turns the thickness off"),
     kit.Check(read_lit, "read the picture"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || lit_pixels > 5000 }, "flat cards draw"),
+    // F: sixteen fires; B: the budget measures the render and keeps the scale in its range
+    kit.Tap(.F), kit.Tap(.F), kit.Tap(.F), kit.Tap(.F),
+    kit.Wait(120),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return fires == FIRES_MAX && system.refused == 0 }, "F lights sixteen fires, the ring holds them"),
+    kit.Tap(.B),
+    kit.Wait(300),
+    // whatever the render costs on this machine: over the target the rates have gone down (a render under it keeps them, the target is
+    // only a little over what sixteen fires cost with raylib)
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        over: bool = render_ms > budget.target_ms * (1 + gp.PARTICLE_BUDGET_DEADBAND)
+        return budget_on && budget.scale >= budget.minimum && budget.scale <= 1 && (!drawer_ready || (render_ms > 0 && (!over || budget.scale < 1)))
+    }, "B turns the budget on: it measures the render and lowers the spawn rates over the target"),
+    kit.Tap(.B),
+    kit.Tap(.F),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !budget_on && fires == 1 && render_ms == 0 }, "B turns it off, F goes round to one fire"),
 }
