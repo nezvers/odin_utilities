@@ -15,7 +15,7 @@ depth_far: f32
 sync_target: rl.RenderTexture2D
 
 particlesInstall :: proc() {
-    demo_common.particles_drawer = {name = "raylib, a GPU buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync}
+    demo_common.particles_drawer = {name = "raylib, a GPU buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync, sort_output = .ORDER}
 }
 
 particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
@@ -70,8 +70,8 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     rl.BeginMode3D(camera)
     draw_scene()
     scene: gr.SceneDepth = {texture = depth_target.texture, far = view.far, softness = softness, thickness = thickness} if softness > 0 else {}
-    if sorted != nil {
-        gr.DrawerDrawSorted(&drawer, s, sorted, atlas, scene)
+    if order != nil {
+        gr.DrawerDrawSorted(&drawer, s, order, atlas, scene)
     } else {
         gr.DrawerDraw(&drawer, s, atlas, scene)
     }
