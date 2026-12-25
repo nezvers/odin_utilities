@@ -3371,6 +3371,64 @@ MessengerSameNameTest :: proc(t: ^testing.T) {
     testing.expect(t, found_old && found_one && found_two)
 }
 
+// The leftover part of an interrupted file meets a different file of the same name: the sender sees that the receiver's start is
+// not the start of its file, the transfer stops and the part is thrown away; sending again starts clean and arrives whole. A
+// leftover that IS the start of the file is continued (`MessengerResumeTest`).
+@(test)
+MessengerForeignPartTest :: proc(t: ^testing.T) {
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("foreignpart-%x", random)
+    defer delete(channel)
+    folder: string = TempFolder("foreign_part")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    receive: string = fmt.tprintf("%s/in", folder)
+    os.make_directory_all(receive)
+    leftover: []byte = make([]byte, 10_000)
+    defer delete(leftover)
+    for &b, i in leftover {
+        b = byte(i * 13 + 5)
+    }
+    part: string = fmt.tprintf("%s/same.bin.part", receive)
+    _ = os.write_entire_file(part, leftover)
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, lan = true, receive_dir = receive, auto_accept = true})
+    guest: ^Node = NodeOpen({channel = channel, name = "guest", role = .GUEST, lan = true})
+    defer NodeClose(host)
+    defer NodeClose(guest)
+    nodes: []^Node = {host, guest}
+    ready := proc(nodes: []^Node) -> bool {
+        return nodes[0].joined == 1 && MessengerReady(nodes[1].m)
+    }
+    testing.expect(t, PumpUntil(nodes, ready))
+
+    source: string = fmt.tprintf("%s/same.bin", folder)
+    FillTestFile(source, 120_000)
+    _, started := MessengerSendFile(guest.m, HOST_ID, source, p2p.LinkNow())
+    testing.expect(t, started)
+    stopped := proc(nodes: []^Node) -> bool {
+        return len(nodes[1].done) == 1 && len(nodes[0].done) == 1
+    }
+    testing.expect(t, PumpUntil(nodes, stopped))
+    if len(guest.done) == 1 && len(host.done) == 1 {
+        testing.expect(t, !guest.done[0].ok && !host.done[0].ok)
+    }
+    testing.expect(t, !os.exists(part))
+    testing.expect(t, !os.exists(fmt.tprintf("%s/same.bin", receive)))
+
+    _, started = MessengerSendFile(guest.m, HOST_ID, source, p2p.LinkNow())
+    testing.expect(t, started)
+    arrived := proc(nodes: []^Node) -> bool {
+        return len(nodes[1].done) == 2 && len(nodes[0].done) == 2
+    }
+    testing.expect(t, PumpUntil(nodes, arrived))
+    if len(guest.done) == 2 && len(host.done) == 2 {
+        testing.expect(t, guest.done[1].ok && host.done[1].ok)
+    }
+    testing.expect(t, SameFile(source, fmt.tprintf("%s/same.bin", receive)))
+    testing.expect(t, !os.exists(part))
+}
+
 // Over a real public DERP relay, found by the channel name alone (no lan, no code), only when asked for: P2P_LIVE=1. The first member
 // finds nobody and becomes the host (it takes the channel key at the relay), the second finds it, text and a file travel, and with
 // derp_only everything really goes through the relay.
