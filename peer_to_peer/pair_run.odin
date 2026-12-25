@@ -52,12 +52,16 @@ PairRun :: proc(parts: PairCodeParts, code: string, identity: string, secret: ^P
             last_note = now
             visible: int
             probe: [RENDEZVOUS_NOTE_MAX]byte
+            text: string = ""
             for {
-                _, found := light.LightFetch(node, visible, probe[:])
+                length, found := light.LightFetch(node, visible, probe[:])
                 if !found { break }
+                if length >= PAIR_NOTE_HEADER {
+                    text = fmt.tprintf("%s [type %d side %x len %d]", text, probe[0], GetU32BE(probe[1:]), length)
+                }
                 visible += 1
             }
-            log(fmt.tprintf("t %d s: freenet ready %v, %d note(s) in the room, pairing %v", (now - started) / 1000, light.LightReady(node), visible, room.state))
+            log(fmt.tprintf("t %d s: freenet ready %v, %d note(s) in the room%s, pairing %v", (now - started) / 1000, light.LightReady(node), visible, text, room.state))
         }
         state: PairRoomState = PairRoomUpdate(room, provider, now)
         #partial switch state {
@@ -65,6 +69,7 @@ PairRun :: proc(parts: PairCodeParts, code: string, identity: string, secret: ^P
             // a wrong code is found out by the other side through our note too: it has to get there
             for linger: i64 = LinkNow(); LinkNow() - linger < PAIR_LINGER_MS; {
                 light.LightUpdate(node, LinkNow())
+                PairRoomRefresh(room, provider, LinkNow())
                 time.sleep(10 * time.Millisecond)
             }
             if state == .DONE && secret != nil {
