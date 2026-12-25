@@ -6,8 +6,9 @@ package splats
 // the caller's: a renderer that has a depth buffer gives it, and the demo renders a few spheres and a floor with `ObjectsRender` (rays in the camera
 // space of the `View`, no triangles, so every framework shows the same objects and the tests can compare the pictures).
 //
-// Limits: the depth is the distance along the view direction at the splat's centre (a splat is a flat card in the camera plane), a nearest sample of a
-// buffer that may be smaller than the picture (the edges of an object are as sharp as the buffer), spheres and one floor only.
+// Limits: a splat is faded over the chord of its ellipsoid along each pixel's ray (`Projected.depth_slope`, `depth_extent`), taken at the splat's centre and as one
+// number for the whole chord (not an integral of alpha); the depth is the distance along the view direction, a nearest sample of a buffer that may be smaller than
+// the picture (`ObjectsRender` can average several rays a pixel for soft edges), and `ObjectsRender` makes spheres and one floor only.
 
 import "core:math"
 
