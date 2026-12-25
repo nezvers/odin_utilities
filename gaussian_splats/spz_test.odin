@@ -281,3 +281,48 @@ real_spz_version_4_writer_round_trips :: proc(t: ^testing.T) {
     // the sample was written by the spz library with 12 fractional bits as well: the positions come back exactly
     testing.expect(t, worst_position < 1.0 / 4096, fmt.tprint(worst_position))
 }
+
+@(test)
+real_spz_version_4_writer_compresses_with_huffman :: proc(t: ^testing.T) {
+    path: string = #directory + "../assets/gaussian_splats/hornedlizard.spz"
+    packed, err := os.read_entire_file(path, context.allocator)
+    if err != nil {
+        fmt.println("SKIPPED: assets/gaussian_splats/hornedlizard.spz is not there (git ignored)")
+        return
+    }
+    defer delete(packed)
+    unpacked: [dynamic]u8
+    defer delete(unpacked)
+    testing.expect(t, deflate.decompress_gzip(&unpacked, packed) == nil)
+    count: int = SpzCount(unpacked[:])
+    all: []Splat = make([]Splat, count)
+    defer delete(all)
+    SpzDecode(unpacked[:], all)
+    SplatsFlipZ(all)
+    sh: []f16 = make([]f16, count * ShPerSplat(3))
+    defer delete(sh)
+    SpzDecodeSh(unpacked[:], sh)
+    out_bytes, scratch_bytes, _ := SpzV4WriteSizes(count, 3)
+    scratch: []u8 = make([]u8, scratch_bytes)
+    defer delete(scratch)
+    stored: []u8 = make([]u8, out_bytes)
+    defer delete(stored)
+    coded: []u8 = make([]u8, out_bytes)
+    defer delete(coded)
+    encoder: ^ZstdEncoder = new(ZstdEncoder)
+    defer free(encoder)
+    stored_n, _ := SpzV4Write(all, sh, 3, 12, scratch, stored)
+    coded_n, coded_ok := SpzV4Write(all, sh, 3, 12, scratch, coded, encoder)
+    testing.expect(t, coded_ok)
+    // the harmonics (35 MB, most values near the middle of a byte) alone shrink to about a quarter
+    testing.expect(t, coded_n < stored_n * 6 / 10, fmt.tprint(coded_n, "of", stored_n))
+    plain_stored: []u8 = make([]u8, SpzV4PlainSize(stored[:stored_n]) or_else 0)
+    defer delete(plain_stored)
+    plain_coded: []u8 = make([]u8, len(plain_stored))
+    defer delete(plain_coded)
+    scratch_z: ^ZstdScratch = new(ZstdScratch)
+    defer free(scratch_z)
+    testing.expect(t, SpzV4Unpack(stored[:stored_n], plain_stored, scratch_z))
+    testing.expect(t, SpzV4Unpack(coded[:coded_n], plain_coded, scratch_z))
+    testing.expect(t, mem.compare(plain_stored, plain_coded) == 0)
+}

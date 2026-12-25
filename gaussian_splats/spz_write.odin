@@ -3,9 +3,9 @@ package splats
 // Writes a cloud as an SPZ version 4 file (the container `SpzV4Unpack` reads): the inverse of `SpzDecode` + `SplatsFlipZ` (and of `SpzDecodeSh` when
 // harmonics are given), so a cloud that was decoded and edited can go back out, and the files other tools (the spz library of Niantic) read.
 //
-// The caller gives all memory: `SpzV4WriteSizes` says how big `out` and `scratch` have to be. The zstd frames are STORED (raw blocks, with the content
-// size and the xxHash64 checksum of a real frame): any zstd reader takes them, but nothing is compressed, so the file is about as big as the plain
-// bytes (a version 3 file is gzip). A zstd encoder is not here; this keeps the writer exact and allocation free.
+// The caller gives all memory: `SpzV4WriteSizes` says how big `out` and `scratch` have to be (`out` for the worst case: the frames stored). With a
+// `ZstdEncoder` the zstd frames are Huffman coded (`zstd_encode.odin`: no match finding, only the order 0 entropy of the bytes), without one they are
+// stored (raw blocks, with the content size and the xxHash64 checksum of a real frame); any zstd reader takes both. The size returned is what was written.
 //
 // What is lost is what the format has: positions are 24 bit fixed point with `fractional_bits` fractional bits (12 gives 1/4096 up to 2048), scales a
 // byte of a log step (1/16), colours a byte, rotations the smallest three components in 10 bits. A splat whose position does not fit is an error,
@@ -16,15 +16,6 @@ package splats
 
 import "core:math"
 
-SPZ_V4_FRAME_HEADER :: 10 // magic, descriptor, window descriptor, 4 bytes of content size
-SPZ_V4_FRAME_TAIL :: 4 // the checksum
-
-@(private = "file")
-spzV4FrameBytes :: proc(content: int) -> int {
-    blocks: int = max(1, (content + ZSTD_BLOCK_MAX - 1) / ZSTD_BLOCK_MAX)
-    return SPZ_V4_FRAME_HEADER + blocks * 3 + content + SPZ_V4_FRAME_TAIL
-}
-
 // The bytes of the file for `count` splats and the bytes of scratch (the largest stream) the writer needs.
 SpzV4WriteSizes :: proc(count, sh_degree: int) -> (out_bytes, scratch_bytes: int, ok: bool) {
     dimension: int = spzDimension(sh_degree)
@@ -33,7 +24,7 @@ SpzV4WriteSizes :: proc(count, sh_degree: int) -> (out_bytes, scratch_bytes: int
     streams: int = 5 if dimension == 0 else 6
     out_bytes = SPZ_V4_HEADER_BYTES + streams * 16
     for k in 0 ..< streams {
-        out_bytes += spzV4FrameBytes(sizes[k])
+        out_bytes += ZstdEncodeBound(sizes[k])
         scratch_bytes = max(scratch_bytes, sizes[k])
     }
     return out_bytes, scratch_bytes, true
@@ -109,34 +100,9 @@ spzPackRotation :: proc(q: [4]f32) -> u32 {
     return word
 }
 
-// Writes one stored zstd frame of `data` at the start of `out`; returns its size.
-@(private = "file")
-spzWriteFrame :: proc(out: []u8, data: []u8) -> int {
-    size: u32 = u32(len(data))
-    header: [SPZ_V4_FRAME_HEADER]u8 = {0x28, 0xb5, 0x2f, 0xfd, 0x84, 0x38, u8(size), u8(size >> 8), u8(size >> 16), u8(size >> 24)}
-    // descriptor 0x84: a 4 byte content size and a checksum; window descriptor 0x38: a window of 128 KiB, the block size of the raw blocks
-    copy(out, header[:])
-    at: int = SPZ_V4_FRAME_HEADER
-    offset: int = 0
-    for {
-        piece: int = min(ZSTD_BLOCK_MAX, len(data) - offset)
-        last: bool = offset + piece == len(data)
-        block: u32 = u32(piece) << 3 | (1 if last else 0) // raw block (type 0)
-        out[at], out[at + 1], out[at + 2] = u8(block), u8(block >> 8), u8(block >> 16)
-        at += 3
-        copy(out[at:][:piece], data[offset:][:piece])
-        at += piece
-        offset += piece
-        if last { break }
-    }
-    checksum: u32 = u32(XxHash64(data))
-    out[at], out[at + 1], out[at + 2], out[at + 3] = u8(checksum), u8(checksum >> 8), u8(checksum >> 16), u8(checksum >> 24)
-    return at + 4
-}
-
 // Writes `splats` as an SPZ version 4 file into `out`; returns the bytes written. `sh` holds `ShPerSplat(sh_degree)` numbers a splat (indexed by
-// `Splat.id`, nil for degree 0). False when a buffer is too small, a position does not fit `fractional_bits`, or the harmonics are too few.
-SpzV4Write :: proc(splats: []Splat, sh: []f16, sh_degree, fractional_bits: int, scratch, out: []u8) -> (n: int, ok: bool) {
+// `Splat.id`, nil for degree 0); `encoder` nil stores the frames. False when a buffer is too small, a position does not fit `fractional_bits`, or the harmonics are too few.
+SpzV4Write :: proc(splats: []Splat, sh: []f16, sh_degree, fractional_bits: int, scratch, out: []u8, encoder: ^ZstdEncoder = nil) -> (n: int, ok: bool) {
     count: int = len(splats)
     out_bytes, scratch_bytes := SpzV4WriteSizes(count, sh_degree) or_return
     if len(out) < out_bytes || len(scratch) < scratch_bytes || fractional_bits < 0 || fractional_bits > 23 { return }
@@ -197,7 +163,7 @@ SpzV4Write :: proc(splats: []Splat, sh: []f16, sh_degree, fractional_bits: int, 
                 }
             }
         }
-        written: int = spzWriteFrame(out[at:], data)
+        written := ZstdEncodeFrame(out[at:], data, encoder) or_return
         entry: [2]u64 = {u64(written), u64(len(data))}
         copy(out[SPZ_V4_HEADER_BYTES + k * 16:][:16], (^[16]u8)(&entry)[:])
         at += written
