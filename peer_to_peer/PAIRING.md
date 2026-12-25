@@ -1,4 +1,4 @@
-# Pairing with a short code (design note, nothing built yet)
+# Pairing with a short code (design note; step 1, the key exchange, is built in `pair.odin`)
 
 Today two people pair by pasting an `Invite` (`code.odin`): a Crockford base32 text of about 100 to 150 characters that carries the addresses, the NAT facts and the 16 byte secret that seals every packet. It has to be pasted, scanned or sent by a program. A short spoken code such as `7-crossover-clockwork` would let two people pair by reading it aloud, as `wormhole send` does. The idea comes from a magic-wormhole compatible transfer tool written in Blood (read 2026-12-25: its `spake2`, `mailbox`, `transit` and `code` files); this note says what odin_utilities has already, what is missing and what the smallest useful step is.
 
@@ -19,7 +19,9 @@ Today two people pair by pasting an `Invite` (`code.odin`): a Crockford base32 t
 3. **Key confirmation.** After SPAKE2 both sides send an HMAC of the transcript under the shared key. A mismatch means a wrong code (or a man in the middle): stop, tell the person, do not retry silently, and count the attempt so that the room is closed after the first failure (the number is then used up, as in wormhole).
 4. **The payload.** Once the key is confirmed, each side seals its own `Invite` (or only its candidate list; the `secret` can then be derived from the PAKE key instead of being sent) with the key and posts it to the room. The existing `Link` then connects as before. The short code has no part in the packets.
 
-## The smallest step that is useful
+## The smallest step that is useful (done 2026-12-25)
+
+`pair.odin` has `PairStart` / `PairFinish` / `PairTag` / `PairTagOk` on ristretto255 (symmetric SPAKE2 with one hashed blind point `M`, key = sha256 over the code hash, the application identity, the two messages in sorted order and the shared point; the tag is an HMAC over the messages in sender then receiver order, so it cannot be sent back), tested in `pair_test.odin` (same code same key, a mistyped code or another application another key and a tag that fails, bad, short and reflected messages, one attempt per `Pair`). Not done: the room that carries the messages and the sealed invites, the word lists, the tools. The original plan of this step:
 
 A library function pair, no network: `PairStart(code, entropy) -> (message, state)` and `PairFinish(state, their_message) -> key` over ristretto255, with tests (same code gives the same key on both ends, a different code does not, a reflected message is refused, an element that is not in the group is refused). Then a `PairRoom` that runs it over a `Rendezvous` with the key confirmation and the sealed invite exchange, tested on `RendezvousBoard`. The tools (`tool/chat`, `amsg`) would take `--pair CODE` last.
 
