@@ -26,6 +26,11 @@ ZstdEncoder :: struct {
     matches:   ZstdFse,
     work:      [3]ZstdFse, // the tables a block describes itself: length, offset, match
     lookup:    [3]ZstdLookup,
+    prev:      [3]ZstdFse, // the tables of the last block with sequences that was written, for mode 3 (the same as before)
+    next:      [3]ZstdFse, // those of the block being tried
+    prev_counts: [3][ZSTD_ML_MAX + 1]i16,
+    next_counts: [3][ZSTD_ML_MAX + 1]i16,
+    prev_ok:   bool,
     ll_base:   [ZSTD_LL_MAX + 1]u32,
     ml_base:   [ZSTD_ML_MAX + 1]u32,
     ready:     bool,
@@ -370,6 +375,7 @@ ZstdEncodeFrame :: proc(out: []u8, src: []u8, encoder: ^ZstdEncoder) -> (n: int,
     copy(out, header[:])
     at: int = 10
     offset: int = 0
+    if encoder != nil { encoder.prev_ok = false } // a new frame has no tables to repeat
     reps: [3]int = {1, 4, 8} // the repeat offsets a frame starts with; blocks without sequences leave them
     for {
         piece: []u8 = src[offset:][:min(ZSTD_BLOCK_MAX, len(src) - offset)]
@@ -395,6 +401,7 @@ ZstdEncodeFrame :: proc(out: []u8, src: []u8, encoder: ^ZstdEncoder) -> (n: int,
             if sequences_ok && sequences_size < best {
                 kind, body = 2, encoder.alt[:sequences_size]
                 reps = next_reps
+                zstdCommitTables(encoder)
             }
         }
         block_size: int = len(piece) if kind == 1 else len(body)

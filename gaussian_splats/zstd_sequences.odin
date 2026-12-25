@@ -292,7 +292,24 @@ zstdNormalize :: proc(hist: []u32, total, log: int, counts: ^[ZSTD_ML_MAX + 1]i1
     }
 }
 
-// Decides how a block sends one of its three tables: predefined, one symbol, or described (mode 0, 1, 2). Writes the description into `out`.
+// What `which` table of a block is: remembered as the next block's "same as before", but only once the block is the one written (`zstdCommitTables`).
+@(private = "file")
+zstdKeepTable :: proc(e: ^ZstdEncoder, which: int, table: ^ZstdFse, counts: []i16) {
+    e.next[which] = table^
+    e.next_counts[which] = {}
+    copy(e.next_counts[which][:], counts)
+}
+
+// The tables of the block that was written are the ones the next block can repeat (mode 3).
+@(private)
+zstdCommitTables :: proc(e: ^ZstdEncoder) {
+    e.prev = e.next
+    e.prev_counts = e.next_counts
+    e.prev_ok = true
+}
+
+// Decides how a block sends one of its three tables, by the bits each way takes: predefined (mode 0), one symbol (1), described here (2), or the
+// table of the block before (3). Writes the description into `out`.
 @(private = "file")
 zstdChooseTable :: proc(e: ^ZstdEncoder, which: int, hist: []u32, total: int, out: []u8) -> (mode, used: int, table: ^ZstdFse, ok: bool) {
     predefined: ^ZstdFse = &e.lengths if which == 0 else &e.offsets if which == 1 else &e.matches
@@ -306,32 +323,75 @@ zstdChooseTable :: proc(e: ^ZstdEncoder, which: int, hist: []u32, total: int, ou
             top = s
         }
     }
+    best_bits: f64 = math.INF_F64
+    // the table of the block before: free when every symbol of this block has a share in it
+    if e.prev_ok {
+        reuse_bits: f64 = 0
+        size_before: f64 = f64(int(1) << uint(e.prev[which].log))
+        for s in 0 ..< len(hist) {
+            if hist[s] == 0 { continue }
+            share: i16 = e.prev_counts[which][s]
+            if share == 0 {
+                reuse_bits = math.INF_F64
+                break
+            }
+            reuse_bits += f64(hist[s]) * math.log2(size_before / f64(max(share, 1)))
+        }
+        if reuse_bits < best_bits {
+            best_bits, mode, table = reuse_bits, 3, &e.prev[which]
+            used = 0
+        }
+    }
     if present == 1 {
-        work.entries[0] = {baseline = 0, symbol = u8(top), nbits = 0}
-        work.log = 0
-        work.valid = true
-        out[0] = u8(top)
-        return 1, 1, work, true
+        // a table of one symbol costs a byte and no bits a sequence
+        if 8 < best_bits {
+            best_bits, mode, used = 8, 1, 1
+            work.entries[0] = {baseline = 0, symbol = u8(top), nbits = 0}
+            work.log = 0
+            work.valid = true
+            out[0] = u8(top)
+            table = work
+        }
+    } else {
+        predefined_bits: f64 = 0
+        size_predefined: f64 = f64(int(1) << uint(predefined.log))
+        for s in 0 ..< len(hist) {
+            if hist[s] == 0 { continue }
+            if s >= len(defaults) { predefined_bits = math.INF_F64; break }
+            predefined_bits += f64(hist[s]) * math.log2(size_predefined / f64(max(defaults[s], 1)))
+        }
+        if predefined_bits < best_bits {
+            best_bits, mode, used, table = predefined_bits, 0, 0, predefined
+        }
+        log: int = min(max_log, max(5, zstdHighBit(u32(present)) + 2, zstdHighBit(u32(total - 1)) - 1))
+        counts: [ZSTD_ML_MAX + 1]i16
+        zstdNormalize(hist, total, log, &counts)
+        custom_bits: f64 = 0
+        for s in 0 ..< len(hist) {
+            if hist[s] > 0 { custom_bits += f64(hist[s]) * math.log2(f64(int(1) << uint(log)) / f64(counts[s])) }
+        }
+        described, described_ok := zstdWriteCounts(out, counts[:], top + 1, log)
+        if described_ok && custom_bits + 8 * f64(described) < best_bits && zstdBuildFse(work, counts[:], top + 1, log) {
+            best_bits, mode, used, table = custom_bits, 2, described, work
+        }
     }
-    predefined_bits: f64 = 0
-    size_predefined: f64 = f64(int(1) << uint(predefined.log))
-    for s in 0 ..< len(hist) {
-        if hist[s] == 0 { continue }
-        if s >= len(defaults) { predefined_bits = math.INF_F64; break }
-        predefined_bits += f64(hist[s]) * math.log2(size_predefined / f64(max(defaults[s], 1)))
+    if table == nil { return }
+    switch mode {
+    case 0:
+        zstdKeepTable(e, which, table, defaults)
+    case 1:
+        one: [ZSTD_ML_MAX + 1]i16
+        one[top] = 1
+        zstdKeepTable(e, which, table, one[:])
+    case 2:
+        counts: [ZSTD_ML_MAX + 1]i16
+        zstdNormalize(hist, total, work.log, &counts)
+        zstdKeepTable(e, which, table, counts[:])
+    case 3:
+        e.next[which] = e.prev[which]
+        e.next_counts[which] = e.prev_counts[which]
     }
-    log: int = min(max_log, max(5, zstdHighBit(u32(present)) + 2, zstdHighBit(u32(total - 1)) - 1))
-    counts: [ZSTD_ML_MAX + 1]i16
-    zstdNormalize(hist, total, log, &counts)
-    custom_bits: f64 = 0
-    for s in 0 ..< len(hist) {
-        if hist[s] > 0 { custom_bits += f64(hist[s]) * math.log2(f64(int(1) << uint(log)) / f64(counts[s])) }
-    }
-    described, described_ok := zstdWriteCounts(out, counts[:], top + 1, log)
-    if described_ok && custom_bits + 8 * f64(described) < predefined_bits && zstdBuildFse(work, counts[:], top + 1, log) {
-        return 2, described, work, true
-    }
-    return 0, 0, predefined, true
+    return mode, used, table, true
 }
 
 // The sequences section for the first `count` of `e.sequences`, each of the three tables predefined, one symbol or described by the block. The bit
