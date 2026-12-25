@@ -425,15 +425,18 @@ zstd_encoder_matches_decode_to_their_input :: proc(t: ^testing.T) {
         {1000, 2, 1, 12}, {5000, 2, 2, 10}, {5000, 2, 3, 10}, {30000, 2, 17, 25}, {200000, 2, 300, 30}, {300000, 2, 70000, 100}, {20000, 0, 0, 40},
         {90000, 1, 0, 60}, {131072, 3, 1000, 30}, {250000, 3, 90000, 100}, {400000, 3, 130000, 100}, {100, 2, 4, 100}, {33, 0, 0, 200}, {200000, 3, 70000, 100},
     }
-    for c in cases {
-        data: []u8 = zstdRepeating(c.count, c.kind, c.period, u64(c.count + c.kind))
-        frame: []u8 = make([]u8, ZstdEncodeBound(len(data)), context.temp_allocator)
-        n, ok := ZstdEncodeFrame(frame, data, encoder)
-        testing.expect(t, ok && n <= len(frame), fmt.tprint("encode", c))
-        back: []u8 = make([]u8, len(data), context.temp_allocator)
-        written, decoded := ZstdDecode(frame[:n], back, scratch)
-        testing.expect(t, decoded && written == len(data) && mem.compare(back, data) == 0, fmt.tprint("decode", c, decoded, written))
-        testing.expect(t, n * 100 <= len(data) * c.most + 100, fmt.tprint("repeats shrink", c, n))
+    for fast in ([]bool{false, true}) {
+        encoder.fast = fast
+        for c in cases {
+            data: []u8 = zstdRepeating(c.count, c.kind, c.period, u64(c.count + c.kind))
+            frame: []u8 = make([]u8, ZstdEncodeBound(len(data)), context.temp_allocator)
+            n, ok := ZstdEncodeFrame(frame, data, encoder)
+            testing.expect(t, ok && n <= len(frame), fmt.tprint("encode", c, fast))
+            back: []u8 = make([]u8, len(data), context.temp_allocator)
+            written, decoded := ZstdDecode(frame[:n], back, scratch)
+            testing.expect(t, decoded && written == len(data) && mem.compare(back, data) == 0, fmt.tprint("decode", c, fast, decoded, written))
+            testing.expect(t, n * 100 <= len(data) * c.most + 100, fmt.tprint("repeats shrink", c, fast, n))
+        }
     }
 }
 

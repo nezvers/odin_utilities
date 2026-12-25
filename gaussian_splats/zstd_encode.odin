@@ -31,6 +31,7 @@ ZstdEncoder :: struct {
     prev_counts: [3][ZSTD_ML_MAX + 1]i16,
     next_counts: [3][ZSTD_ML_MAX + 1]i16,
     prev_ok:   bool,
+    fast:      bool, // set by the caller: a shallow chain search and no lazy matching, about twice as fast and a few percent bigger
     ll_base:   [ZSTD_LL_MAX + 1]u32,
     ml_base:   [ZSTD_ML_MAX + 1]u32,
     ready:     bool,
