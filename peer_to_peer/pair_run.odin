@@ -159,19 +159,20 @@ PairSecretCheck :: proc(secret: ^PairSecret) -> string {
 }
 
 // A new code for the host: a random number 1..9999 (or `number`, for a test that wants a busy one) and random words.
-PairHostCode :: proc(buffer: []byte, number: u32 = 0) -> string {
-    random: [4]byte
+// `words` is 2 to PAIR_CODE_WORDS_MAX: more words are a longer password (8 bits each) for a room that somebody watches.
+PairHostCode :: proc(buffer: []byte, number: u32 = 0, words: int = 2) -> string {
+    random: [2 + PAIR_CODE_WORDS_MAX]byte
     crypto.rand_bytes(random[:])
     chosen: u32 = number if number != 0 else (u32(random[0]) | u32(random[1]) << 8) % 9999 + 1
-    return PairCodeMake(buffer, chosen, random[2:])
+    return PairCodeMake(buffer, chosen, random[2:2 + clamp(words, 2, PAIR_CODE_WORDS_MAX)])
 }
 
 // The host side: makes a code, looks at the room, says the code (`announce`) only when the number is free, else takes another number
 // (up to PAIR_HOST_TRIES; TAKEN when all were). A ROOM_FULL after the code was said (two strangers came) is the end: the person is told.
-PairHost :: proc(identity: string, secret: ^PairSecret, log: proc(text: string), announce: proc(code: string), first_number: u32 = 0) -> PairRoomState {
+PairHost :: proc(identity: string, secret: ^PairSecret, log: proc(text: string), announce: proc(code: string), first_number: u32 = 0, words: int = 2) -> PairRoomState {
     buffer: [PAIR_CODE_MAX]byte
     for attempt in 0 ..< PAIR_HOST_TRIES {
-        code: string = PairHostCode(buffer[:], first_number if attempt == 0 else 0)
+        code: string = PairHostCode(buffer[:], first_number if attempt == 0 else 0, words)
         parts, _, _ := PairCodeParse(code)
         state: PairRoomState = PairRun(parts, code, identity, secret, log, announce)
         if state != .TAKEN {
@@ -185,14 +186,14 @@ PairHost :: proc(identity: string, secret: ^PairSecret, log: proc(text: string),
 // The whole pairing for a program with a plain console (stdout and stderr): the host prints its code, the guest's typed code is cleaned and
 // checked (a typo gets "Did you mean"), the outcome is said in words. Answers 0 when `secret` is filled, else the exit code the program ends with
 // (2: the typed code is no code, 3: wrong code, busy or damaged, 1: nobody came).
-PairConsole :: proc(is_host: bool, typed: string, identity: string, secret: ^PairSecret) -> int {
+PairConsole :: proc(is_host: bool, typed: string, identity: string, secret: ^PairSecret, words: int = 2) -> int {
     state: PairRoomState
     log :: proc(text: string) { fmt.println(text) }
     if is_host {
         fmt.println("pairing: looking for a free number in Freenet...")
         state = PairHost(identity, secret, log, proc(code: string) {
             fmt.printfln("code: %s     (tell it to the other side: it works once)", code)
-        })
+        }, 0, words)
     } else {
         code_buffer: [PAIR_CODE_MAX]byte
         code: string = PairCodeClean(code_buffer[:], typed)
@@ -249,4 +250,20 @@ PairSecretMakeTest :: proc(t: ^testing.T) {
     for c in a.room {
         testing.expect(t, (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'), "hex only")
     }
+}
+
+@(test)
+PairHostCodeWordsTest :: proc(t: ^testing.T) {
+    buffer: [PAIR_CODE_MAX]byte
+    for words in 2 ..= PAIR_CODE_WORDS_MAX {
+        code: string = PairHostCode(buffer[:], 0, words)
+        parts, ok, _ := PairCodeParse(code)
+        testing.expect(t, ok, "a made code reads back")
+        testing.expect_value(t, parts.count, words)
+    }
+    code: string = PairHostCode(buffer[:], 0, 99)
+    parts, _, _ := PairCodeParse(code)
+    testing.expect_value(t, parts.count, PAIR_CODE_WORDS_MAX)
+    code = PairHostCode(buffer[:], 4242, 2)
+    testing.expect(t, len(code) > 5 && code[:5] == "4242-", "a forced number is used")
 }
