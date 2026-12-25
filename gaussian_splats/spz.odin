@@ -12,7 +12,7 @@ package splats
 //
 // The frame is right, up, BACK (like glTF), ours is right, up, forward: mirror z (`SplatsFlipZ`, `ShFrameFlipZ`) before drawing.
 //
-// Limits: plain bytes of version 1 to 3 (version 4 through `SpzV4Unpack`, no extension frames); harmonics up to degree 3 (a degree 4 file decodes without them); the count is checked against the
+// Limits: plain bytes of version 1 to 3 (version 4 through `SpzV4Unpack`, no extension frames); harmonics up to degree 3 (a degree 4 file gives its bands 1 to 3 and its band 4 is left out); the count is checked against the
 // bytes, not against a size limit.
 
 import "core:math"
@@ -138,11 +138,12 @@ SpzCount :: proc(plain: []u8) -> int {
     return header.count if ok else 0
 }
 
-// The degree of the harmonics the file holds that `SpzDecodeSh` can read (0..3; a degree 4 file gives 0).
+// The degree of the harmonics of the file that `SpzDecodeSh` reads (0..3; a degree 4 file gives 3: the 15 coefficients of the bands 1 to 3 come first
+// in each channel's 24, the band 4 is left out).
 SpzShDegree :: proc(plain: []u8) -> int {
     header, ok := SpzReadHeader(plain)
-    if !ok || header.sh_degree > 3 { return 0 }
-    return header.sh_degree
+    if !ok || spzDimension(header.sh_degree) < 0 { return 0 }
+    return min(header.sh_degree, 3)
 }
 
 @(private = "file")
@@ -230,7 +231,7 @@ SpzDecode :: proc(plain: []u8, out: []Splat) -> (n: int, ok: bool) {
 
 // The harmonics of the file (bands 1 to `degree`) into `sh`, `ShPerSplat(degree)` half floats a splat in file order, channel after channel as
 // the `.ply` has them (the file stores them coefficient after coefficient, each with its three channels). Returns the degree, 0 when the file
-// has none, has degree 4 or `sh` is too short.
+// has none or `sh` is too short; a degree 4 file gives degree 3.
 SpzDecodeSh :: proc(plain: []u8, sh: []f16) -> int {
     header, ok := SpzReadHeader(plain)
     degree: int = SpzShDegree(plain)
@@ -240,11 +241,12 @@ SpzDecodeSh :: proc(plain: []u8, sh: []f16) -> int {
     count: int = header.count
     stored: []u8 = plain[SPZ_HEADER_BYTES + count * (position_bytes + 1 + 3 + 3 + rotation_bytes):]
     dimension: int = spzDimension(degree)
+    stride: int = spzDimension(header.sh_degree) // the file's coefficients a channel: more than `dimension` for degree 4
     per: int = ShPerSplat(degree)
     for i in 0 ..< count {
         for j in 0 ..< dimension {
             for channel in 0 ..< 3 {
-                value: f32 = (f32(stored[(i * dimension + j) * 3 + channel]) - 128) / 128
+                value: f32 = (f32(stored[(i * stride + j) * 3 + channel]) - 128) / 128
                 sh[i * per + channel * dimension + j] = f16(value)
             }
         }

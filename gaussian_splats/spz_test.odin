@@ -135,6 +135,33 @@ spzWriteScene :: proc(count: int, sh_degree: int) -> (splats: []Splat, sh: []f16
 }
 
 @(test)
+spz_degree_4_file_gives_its_first_three_bands :: proc(t: ^testing.T) {
+    COUNT :: 2
+    DIMENSION :: 24
+    // version 3 header, then positions, alphas, colours, scales, rotations and 24 coefficients of 3 channels a splat
+    plain: [dynamic]u8
+    defer delete(plain)
+    append(&plain, 0x4e, 0x47, 0x53, 0x50, 3, 0, 0, 0, COUNT, 0, 0, 0, 4, 12, 0, 0)
+    for _ in 0 ..< COUNT * (9 + 1 + 3 + 3 + 4) { append(&plain, 128) }
+    for i in 0 ..< COUNT {
+        for j in 0 ..< DIMENSION {
+            for channel in 0 ..< 3 { append(&plain, u8(128 + i * 40 + j * 3 + channel)) } // a byte that says which one it is
+        }
+    }
+    testing.expect_value(t, SpzShDegree(plain[:]), 3)
+    sh: [COUNT * 45]f16
+    testing.expect_value(t, SpzDecodeSh(plain[:], sh[:]), 3)
+    for i in 0 ..< COUNT {
+        for channel in 0 ..< 3 {
+            for j in 0 ..< 15 {
+                want: f32 = f32(i * 40 + j * 3 + channel) / 128
+                testing.expect_value(t, f32(sh[i * 45 + channel * 15 + j]), want)
+            }
+        }
+    }
+}
+
+@(test)
 spz_version_4_writer_reads_back_what_it_wrote :: proc(t: ^testing.T) {
     COUNT :: 400
     splats, sh := spzWriteScene(COUNT, 2)
