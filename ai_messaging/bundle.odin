@@ -658,6 +658,102 @@ BundleHostileTest :: proc(t: ^testing.T) {
     testing.expect(t, !BundleFeed(&reader, stream[:]))
 }
 
+// A damaged stream (every byte of a small folder's stream changed, fed whole and a byte at a time) never crashes the reader and
+// never writes beside its staging folder; a file that is also used as a folder is refused. Found in the archive tests of a
+// file transfer tool written in another language (its "a damaged archive is refused or unpacks, and never traps").
+@(test)
+BundleDamageTest :: proc(t: ^testing.T) {
+    folder: string = TempFolder("bundle_damage")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    source: string = fmt.tprintf("%s/project", folder)
+    os.make_directory_all(fmt.tprintf("%s/sub", source))
+    os.make_directory_all(fmt.tprintf("%s/empty_dir", source))
+    _ = os.write_entire_file(fmt.tprintf("%s/a.txt", source), "first file")
+    _ = os.write_entire_file(fmt.tprintf("%s/sub/c.txt", source), "second file")
+
+    bundle: Bundle
+    testing.expect(t, BundleScan(&bundle, source, {}, context.allocator))
+    defer BundleDestroy(&bundle)
+    stream: [dynamic]byte
+    defer delete(stream)
+    piece: [64]byte
+    for {
+        count: int = BundleRead(&bundle, piece[:])
+        append(&stream, ..piece[:max(count, 0)])
+        if count < len(piece) {
+            break
+        }
+    }
+
+    // the work folder holds the source and the stagings and nothing else: an escaped file would be a new name here
+    expected: int = 1
+    runs: int
+    for at in 0 ..< len(stream) {
+        for change in ([?]u8{0x01, 0x80, 0xFF, '.', '/'}) {
+            damaged: [dynamic]byte
+            defer delete(damaged)
+            append(&damaged, ..stream[:])
+            if damaged[at] == change {
+                continue
+            }
+            damaged[at] = change
+            for step in ([?]int{1, 1000}) {
+                runs += 1
+                stage: string = fmt.tprintf("%s/stage/s%d", folder, runs)
+                reader: BundleReader
+                BundleReaderInit(&reader, stage, false)
+                offset: int
+                for offset < len(damaged) {
+                    end: int = min(offset + step, len(damaged))
+                    if !BundleFeed(&reader, damaged[offset:end]) {
+                        break
+                    }
+                    offset = end
+                }
+                BundleReaderClose(&reader)
+            }
+        }
+    }
+    entries, _ := FolderNameCount(folder)
+    testing.expectf(t, entries == expected + 1, "%d entries in the work folder (project, stage)", entries)
+    testing.expect(t, runs > 100)
+
+    // a name used for a file and then as a folder
+    record :: proc(stream: ^[dynamic]byte, path: string, size: u64) {
+        append(stream, 1, u8(len(path)), u8(len(path) >> 8))
+        append(stream, ..transmute([]byte)path)
+        append(stream, 0)
+        for i in 0 ..< 8 {
+            append(stream, u8(size >> uint(8 * i)))
+        }
+    }
+    clash: [dynamic]byte
+    defer delete(clash)
+    record(&clash, "a", 1)
+    append(&clash, 'x')
+    record(&clash, "a/b", 1)
+    append(&clash, 'y', 0)
+    reader: BundleReader
+    BundleReaderInit(&reader, fmt.tprintf("%s/clash", folder), false)
+    testing.expect(t, !BundleFeed(&reader, clash[:]))
+    BundleReaderClose(&reader)
+}
+
+// How many names a folder holds (not counting what is below them).
+FolderNameCount :: proc(path: string) -> (count: int, ok: bool) {
+    handle, error := os.open(path)
+    if error != nil {
+        return
+    }
+    defer os.close(handle)
+    infos, read_error := os.read_dir(handle, -1, context.temp_allocator)
+    if read_error != nil {
+        return
+    }
+    return len(infos), true
+}
+
 // A folder cut off anywhere (inside a header, inside a file, between records) is picked up from its manifest and staging folder: the
 // reader says how much of the stream it holds and the hash of that prefix, and the rest of the stream finishes the same folder.
 @(test)
