@@ -65,6 +65,8 @@ main :: proc() {
     defer delete(cloud)
     sh: []f16
     defer delete(sh)
+    dc: [][3]f32
+    defer delete(dc)
     degree: int
     count: int
     if strings.has_suffix(os.args[1], ".ply") {
@@ -83,6 +85,8 @@ main :: proc() {
             sh = make([]f16, count * splats.ShPerSplat(degree))
             splats.PlyDecodeSh(file, sh)
         }
+        dc = make([][3]f32, count)
+        splats.PlyDecodeDc(file, dc) // the colours as the trainer has them: beyond 0 to 1 too
         splats.SplatsFromTrainerFrame(cloud, sh, degree)
     } else {
         if splats.SpzIsV4(file) {
@@ -129,7 +133,7 @@ main :: proc() {
     }
     defer free(encoder)
     started: time.Time = time.now()
-    n, ok := splats.SpzV4Write(cloud, sh, degree, fractional, scratch, out, encoder, sh1_bits, sh_rest_bits)
+    n, ok := splats.SpzV4Write(cloud, sh, degree, fractional, scratch, out, encoder, sh1_bits, sh_rest_bits, dc)
     if !ok {
         fmt.println("cannot write: a position does not fit 24 bit fixed point with", fractional, "fractional bits (try a smaller --fractional)")
         os.exit(1)

@@ -123,9 +123,9 @@ SplatsFromTrainerFrame :: proc(splats: []Splat, sh: []f16, sh_degree: int) {
     SplatsFlipZ(splats)
 }
 
-// Writes `splats` as an SPZ version 4 file into `out`; returns the bytes written. `sh1_bits` and `sh_rest_bits` (1 to 8, 8 = every bit, Niantic writes 5 and 4) round the harmonics of band 1 and of the higher bands to that many bits; `sh` holds `ShPerSplat(sh_degree)` numbers a splat (indexed by
+// Writes `splats` as an SPZ version 4 file into `out`; returns the bytes written. `sh1_bits` and `sh_rest_bits` (1 to 8, 8 = every bit, Niantic writes 5 and 4) round the harmonics of band 1 and of the higher bands to that many bits; `dc` (indexed by `Splat.id`, as `PlyDecodeDc` gives it) replaces the colour of the splats by their base colour coefficients, so a colour beyond 0 to 1 is not clipped; `sh` holds `ShPerSplat(sh_degree)` numbers a splat (indexed by
 // `Splat.id`, nil for degree 0); `encoder` nil stores the frames. False when a buffer is too small, a position does not fit `fractional_bits`, or the harmonics are too few.
-SpzV4Write :: proc(splats: []Splat, sh: []f16, sh_degree, fractional_bits: int, scratch, out: []u8, encoder: ^ZstdEncoder = nil, sh1_bits: int = 8, sh_rest_bits: int = 8) -> (n: int, ok: bool) {
+SpzV4Write :: proc(splats: []Splat, sh: []f16, sh_degree, fractional_bits: int, scratch, out: []u8, encoder: ^ZstdEncoder = nil, sh1_bits: int = 8, sh_rest_bits: int = 8, dc: [][3]f32 = nil) -> (n: int, ok: bool) {
     count: int = len(splats)
     out_bytes, scratch_bytes := SpzV4WriteSizes(count, sh_degree) or_return
     if len(out) < out_bytes || len(scratch) < scratch_bytes || fractional_bits < 0 || fractional_bits > 23 { return }
@@ -135,6 +135,9 @@ SpzV4Write :: proc(splats: []Splat, sh: []f16, sh_degree, fractional_bits: int, 
         for s in splats {
             if (int(s.id) + 1) * per > len(sh) { return }
         }
+    }
+    if dc != nil {
+        for s in splats { if int(s.id) >= len(dc) { return } }
     }
     streams: int = 5 if dimension == 0 else 6
     sizes: [6]int = {count * 9, count, count * 3, count * 3, count * 4, count * dimension * 3}
@@ -161,8 +164,9 @@ SpzV4Write :: proc(splats: []Splat, sh: []f16, sh_degree, fractional_bits: int, 
         case 2:
             for s, i in splats {
                 for j in 0 ..< 3 {
-                    dc: f32 = (f32(s.color[j]) / 255 - 0.5) / SH_C0
-                    data[i * 3 + j] = spzByte((dc * SPZ_COLOR_SCALE + 0.5) * 255)
+                    base: f32 = (f32(s.color[j]) / 255 - 0.5) / SH_C0
+                    if dc != nil { base = dc[s.id][j] }
+                    data[i * 3 + j] = spzByte((base * SPZ_COLOR_SCALE + 0.5) * 255)
                 }
             }
         case 3:

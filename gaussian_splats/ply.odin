@@ -252,3 +252,27 @@ PlyDecodeSh :: proc(bytes: []u8, sh: []f16) -> (degree: int) {
     }
     return degree
 }
+
+// The base colour coefficients (f_dc, or a file with red green blue bytes turned into them) of every vertex, as they are: a value beyond what colours
+// 0 to 1 give is kept, which `Splat.color` (a clamped byte) cannot do. `out` has one entry a vertex, indexed like `Splat.id`; returns how many were read.
+PlyDecodeDc :: proc(bytes: []u8, out: [][3]f32) -> (n: int) {
+    layout, ok := PlyHeader(bytes)
+    if !ok { return 0 }
+    has_dc: bool = layout.dc[0].type != .Invalid
+    has_rgb: bool = layout.rgb[0].type != .Invalid
+    n = min(layout.count, len(out))
+    for i in 0 ..< n {
+        record: []u8 = bytes[layout.start + i * layout.stride:][:layout.stride]
+        for k in 0 ..< 3 {
+            switch {
+            case has_dc:
+                out[i][k] = plyRead(record, layout.dc[k])
+            case has_rgb:
+                out[i][k] = (plyRead(record, layout.rgb[k]) / 255 - 0.5) / SH_C0
+            case:
+                out[i][k] = 0.5 / SH_C0
+            }
+        }
+    }
+    return
+}
