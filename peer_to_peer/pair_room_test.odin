@@ -84,3 +84,46 @@ PairRoomOtherNumberAndThirdSideTest :: proc(t: ^testing.T) {
     testing.expect_value(t, d.state, PairRoomState.ROOM_FULL)
     testing.expect_value(t, d.theirs.id, u32(0))
 }
+
+@(private = "file")
+LateProvider :: struct {
+    board: ^RendezvousBoard,
+    clock: ^i64,
+    ready_ms: i64,
+}
+
+@(private = "file")
+LatePost :: proc(user: rawptr, room: string, key: u32, data: []byte) -> bool {
+    late: ^LateProvider = cast(^LateProvider)user
+    return late.clock^ >= late.ready_ms && RendezvousBoardPost(late.board, room, key, data)
+}
+
+@(private = "file")
+LateFetch :: proc(user: rawptr, room: string, index: int, out: []byte) -> (length: int, ok: bool) {
+    late: ^LateProvider = cast(^LateProvider)user
+    return RendezvousBoardFetch(late.board, room, index, out)
+}
+
+// A provider that is not ready for a while (Freenet joins its room after a few seconds): the side that reads the other's message
+// before it could leave its own must still hand its message over (found live: the other side waited for ever).
+@(test)
+PairRoomSlowProviderTest :: proc(t: ^testing.T) {
+    board: ^RendezvousBoard = new(RendezvousBoard)
+    defer free(board)
+    a, b: ^PairRoom = new(PairRoom), new(PairRoom)
+    defer free(a)
+    defer free(b)
+    PairRoomMake(a, "7", "7-a-b", "Ann", 11)
+    PairRoomMake(b, "7", "7-a-b", "Bob", 12)
+    clock: i64
+    quick: LateProvider = {board, &clock, 0}
+    slow: LateProvider = {board, &clock, 3000}
+    provider_quick: Rendezvous = {user = &quick, post = LatePost, fetch = LateFetch}
+    provider_slow: Rendezvous = {user = &slow, post = LatePost, fetch = LateFetch}
+    for clock = 0; clock < 12000; clock += 100 {
+        PairRoomUpdate(a, provider_quick, clock)
+        PairRoomUpdate(b, provider_slow, clock)
+    }
+    testing.expect_value(t, a.state, PairRoomState.DONE)
+    testing.expect_value(t, b.state, PairRoomState.DONE)
+}
