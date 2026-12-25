@@ -9,7 +9,7 @@ import p2p "../../../peer_to_peer"
 // `--pair host` makes a short code and prints it, `--pair CODE` types the code of the other side. Both run the key exchange through the public
 // Freenet network (peer_to_peer PairRun); what comes out is a group name and a password made from the key, and the group is found over Freenet
 // as with --freenet. A code works once: a wrong one ends the pairing for both sides.
-PairStart :: proc(config: ^ai.MessengerConfig, text: string) {
+PairStart :: proc(config: ^ai.MessengerConfig, text: string, words: int) {
     secret: p2p.PairSecret
     state: p2p.PairRoomState
     log :: proc(line: string) { Println(line) }
@@ -17,7 +17,7 @@ PairStart :: proc(config: ^ai.MessengerConfig, text: string) {
         Println("pairing: looking for a free number in Freenet...")
         state = p2p.PairHost("amsg", &secret, log, proc(code: string) {
             Println("code:", code, "    (tell it to the other side, it works once)")
-        })
+        }, 0, words)
     } else {
         code_buffer: [p2p.PAIR_CODE_MAX]byte
         code: string = p2p.PairCodeClean(code_buffer[:], text)

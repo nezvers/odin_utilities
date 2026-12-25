@@ -161,6 +161,7 @@ main :: proc() {
     include_git: bool
     use_derp: bool
     pair_text: string                    // --pair host | the code of the other side
+    pair_words: int = 2                  // --pair-words N: words in the code of --pair host
     get_config: bool                                         // print them as one line and end
     compact_flag, compact_off: bool                          // --compact, --no-compact
     get_config_shell: ai.LaunchShell = DefaultShell()
@@ -217,6 +218,13 @@ main :: proc() {
         case "--derp-only":
             use_derp = true
             config.link.derp_only = true
+        case "--pair-words":
+            i += 1
+            pair_words, _ = strconv.parse_int(arguments[i] if i < len(arguments) else "")
+            if pair_words < 2 || pair_words > p2p.PAIR_CODE_WORDS_MAX {
+                fmt.eprintfln("--pair-words needs a number 2..%d (words in the code of --pair host)", p2p.PAIR_CODE_WORDS_MAX)
+                Exit(2)
+            }
         case "--pair":
             i += 1
             pair_text = arguments[i] if i < len(arguments) else ""
@@ -453,7 +461,7 @@ main :: proc() {
             fmt.eprintln("--pair makes the group and its password itself: leave out the group name and --password")
             Exit(2)
         }
-        PairStart(&config, pair_text)
+        PairStart(&config, pair_text, pair_words)
     }
     if config.password == "" {
         // the environment keeps it out of the process list and the shell history

@@ -77,6 +77,7 @@ main :: proc() {
     yes: bool
     turn: TurnOptions
     pair_word: string                // chat pair host | chat pair CODE
+    pair_words: int = 2
     for i := 1; i < len(os.args); i += 1 {
         argument: string = os.args[i]
         switch argument {
@@ -138,6 +139,13 @@ main :: proc() {
             turn.user = os.args[i + 2]
             turn.password = os.args[i + 3]
             i += 3
+        case "--words":
+            i += 1
+            pair_words, _ = strconv.parse_int(os.args[i] if i < len(os.args) else "")
+            if pair_words < 2 || pair_words > p2p.PAIR_CODE_WORDS_MAX {
+                fmt.eprintfln("--words needs a number 2..%d (words in a code made by `chat pair host`)", p2p.PAIR_CODE_WORDS_MAX)
+                os.exit(2)
+            }
         case "--port":
             i += 1
             value, ok := strconv.parse_int(os.args[i] if i < len(os.args) else "")
@@ -171,7 +179,7 @@ main :: proc() {
     if mode == "pair" {
         // a short code instead of pasted codes: the key exchange gives a secret room on Freenet and the chat connects through it
         secret: p2p.PairSecret
-        if code: int = p2p.PairConsole(pair_word == "host", pair_word, "peer_to_peer chat", &secret); code != 0 {
+        if code: int = p2p.PairConsole(pair_word == "host", pair_word, "peer_to_peer chat", &secret, pair_words); code != 0 {
             os.exit(code)
         }
         pair_room = fmt.aprintf("paired-%s", string(secret.room[:]))

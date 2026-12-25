@@ -38,7 +38,13 @@ main :: proc() {
     room: string = os.args[1]
     is_host: bool = os.args[2] == "host"
     if pairing {
-        room = PairStage(is_host, os.args[3] if !is_host else "")
+        words: int = 2                                   // --words N (2..6) makes a host's code longer
+        for i := 3; i + 1 < len(os.args); i += 1 {
+            if os.args[i] == "--words" {
+                words, _ = strconv.parse_int(os.args[i + 1])
+            }
+        }
+        room = PairStage(is_host, os.args[3] if !is_host else "", words)
     }
     first_option: int = 3 if !pairing || is_host else 4
     seconds: int = 120
@@ -150,9 +156,9 @@ main :: proc() {
 }
 
 // Pairs (the shared `PairConsole`) and answers the secret room name made from the key; exits on failure.
-PairStage :: proc(is_host: bool, typed: string) -> string {
+PairStage :: proc(is_host: bool, typed: string, words: int) -> string {
     secret: p2p.PairSecret
-    if code: int = p2p.PairConsole(is_host, typed, "peer_to_peer meet", &secret); code != 0 {
+    if code: int = p2p.PairConsole(is_host, typed, "peer_to_peer meet", &secret, words); code != 0 {
         os.exit(code)
     }
     return fmt.aprintf("paired-%s", string(secret.room[:]))
