@@ -22,7 +22,11 @@ void main() {
 layout(location = 0) out vec4 frag_color;
 
 void main() {
-	frag_color = vec4(particle_depth_pack(v_depth, material_user[0].x), 1.0);
+	if (material_user[0].y > 0.5) {
+		frag_color = vec4(v_depth / material_user[0].x, 0.0, 0.0, 1.0);
+	} else {
+		frag_color = vec4(particle_depth_pack(v_depth, material_user[0].x), 1.0);
+	}
 }
 
 #endif

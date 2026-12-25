@@ -120,7 +120,8 @@ V2P vs_main(VS_IN v) {
 float4 ps_main(V2P i) : SV_Target {
 	float4 c = SAMPLE_MATERIAL(albedo_tex, i.uv) * i.colour;
 	if (material_user[1].z > 0.5 && i.soft > 0.5) {
-		float scene = particle_depth_unpack(emissive_tex.Load(int3(int2(i.clip.xy), 0)).rgb, material_user[1].x);
+		float4 texel = emissive_tex.Load(int3(int2(i.clip.xy), 0));
+		float scene = material_user[1].z > 1.5 ? texel.r * material_user[1].x : particle_depth_unpack(texel.rgb, material_user[1].x);
 		c.a *= particle_soft_fade(scene, i.depth, particle_soft_reach(i.size, material_user[1].w, i.corner), material_user[1].y);
 	}
 	if (c.a < 1.0 / 255.0) {

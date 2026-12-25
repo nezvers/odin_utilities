@@ -17,5 +17,8 @@ V2P vs_main(VS_IN v) {
 }
 
 float4 ps_main(V2P i) : SV_Target {
+	if (material_user[0].y > 0.5) {
+		return float4(i.depth / material_user[0].x, 0, 0, 1);
+	}
 	return float4(particle_depth_pack(i.depth, material_user[0].x), 1);
 }
