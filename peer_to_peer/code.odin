@@ -287,31 +287,35 @@ TextEncode :: proc(data: []byte, out: []byte) -> int {
     return length
 }
 
+// The 5 bit value of a character of a code as people type it (any case, I/L as 1, O as 0), -1 for anything else.
+CodeValue :: proc(char: byte) -> int {
+    c: byte = char
+    switch c {
+    case 'o', 'O':
+        return 0
+    case 'i', 'I', 'l', 'L':
+        return 1
+    case 'a' ..= 'z':
+        c -= 'a' - 'A'
+    }
+    for j in 0 ..< len(CODE_ALPHABET) {
+        if CODE_ALPHABET[j] == c {
+            return j
+        }
+    }
+    return -1
+}
+
 // Text to bytes. Fails on a character that is not part of the alphabet.
 TextDecode :: proc(text: string, out: []byte) -> (length: int, ok: bool) {
     bits: u32
     bit_count: u32
     for i in 0 ..< len(text) {
-        c: byte = text[i]
-        value: int = -1
-        switch c {
+        switch text[i] {
         case '-', ' ', '\n', '\r', '\t':
             continue
-        case 'o', 'O':
-            value = 0
-        case 'i', 'I', 'l', 'L':
-            value = 1
-        case 'a' ..= 'z':
-            c -= 'a' - 'A'
-            fallthrough
-        case:
-            for j in 0 ..< len(CODE_ALPHABET) {
-                if CODE_ALPHABET[j] == c {
-                    value = j
-                    break
-                }
-            }
         }
+        value: int = CodeValue(text[i])
         if value < 0 {
             return
         }
@@ -327,4 +331,71 @@ TextDecode :: proc(text: string, out: []byte) -> (length: int, ok: bool) {
         }
     }
     return length, true
+}
+
+// A code that fails its checksum with ONE character wrong (a mistyped or misread letter): the code with that character
+// corrected, written into `out` (CODE_TEXT_MAX), and the place of the character among the code's characters (dashes and
+// spaces not counted). The checksum is 32 bits, so a correction that passes it is the sender's code, not a lucky
+// guess; nothing is suggested for a code that decodes already or that is wrong in two places.
+InviteSuggest :: proc(text: string, out: []byte) -> (fixed: string, place: int, ok: bool) {
+    symbols: [CODE_TEXT_MAX]byte
+    count: int
+    for i in 0 ..< len(text) {
+        switch text[i] {
+        case '-', ' ', '\n', '\r', '\t':
+            continue
+        }
+        value: int = CodeValue(text[i])
+        if value < 0 || count >= len(symbols) {
+            return
+        }
+        symbols[count] = byte(value)
+        count += 1
+    }
+    pack :: proc(symbols: []byte, binary: []byte) -> int {
+        length: int
+        bits: u32
+        bit_count: u32
+        for v in symbols {
+            bits = bits << 5 | u32(v)
+            bit_count += 5
+            if bit_count >= 8 {
+                if length >= len(binary) {
+                    return -1
+                }
+                binary[length] = byte(bits >> (bit_count - 8))
+                length += 1
+                bit_count -= 8
+            }
+        }
+        return length
+    }
+    binary: [CODE_BINARY_MAX + 8]byte
+    valid :: proc(binary: []byte) -> bool {
+        if len(binary) < 4 {
+            return false
+        }
+        reader: serial.Reader
+        serial.ReaderInit(&reader, binary[len(binary) - 4:])
+        return serial.ReadU32(&reader) == hash.crc32(binary[:len(binary) - 4])
+    }
+    length: int = pack(symbols[:count], binary[:])
+    if length < 0 || valid(binary[:length]) {
+        return
+    }
+    for at in 0 ..< count {
+        was: byte = symbols[at]
+        for v in 0 ..< 32 {
+            if byte(v) == was {
+                continue
+            }
+            symbols[at] = byte(v)
+            length = pack(symbols[:count], binary[:])
+            if length > 0 && valid(binary[:length]) {
+                return string(out[:TextEncode(binary[:length], out)]), at, true
+            }
+        }
+        symbols[at] = was
+    }
+    return
 }

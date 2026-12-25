@@ -354,6 +354,13 @@ Chat :: proc(is_host: bool, name: string, config: p2p.LinkConfig, use_stun: bool
                 fmt.println("commands: /code  /stats  /quit")
             case:
                 invite, is_code := p2p.InviteDecode(line)
+                if !is_code && len(line) > 20 {
+                    fixed_buffer: [p2p.CODE_TEXT_MAX]byte
+                    fixed, place, fixable := p2p.InviteSuggest(line, fixed_buffer[:])
+                    if fixable {
+                        fmt.printfln("That code does not check out: character %d looks wrong. Did you mean:\n%s", place + 1, fixed)
+                    }
+                }
                 if is_code {
                     if is_host && invite.kind == .REPLY {
                         _, accepted := p2p.LinkAcceptReply(link, invite, now)
