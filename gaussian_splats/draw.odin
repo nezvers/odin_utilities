@@ -5,17 +5,47 @@ package splats
 // "over" operator in the 8 bit colour space of the buffer (as 3D Gaussian splatting does it).
 //
 // Limits: no tile binning and no early out (a pixel that is already opaque is still visited), so it is for reference pictures and
-// a few thousand splats; a pixel below 1/255 of alpha is skipped.
+// a few thousand splats; a pixel below 1/255 of alpha is skipped. With a `ParallelPool` the rows are split into bands drawn on its threads (the same bytes).
 
 import "core:math"
+import "core:sync"
+
+// Under this many splats or rows the wake up of the threads costs more than the draw (a splat of the reference is a few thousand pixels)
+DRAW_PARALLEL_SPLATS :: 300
+DRAW_PARALLEL_ROWS :: 32
+
+@(private)
+DrawJob :: struct {
+    projected: []Projected,
+    order:     []u32,
+    pixels:    []u8,
+    width, height: int,
+    scene:     SceneDepth,
+    blended:   int,
+}
 
 ALPHA_FLOOR :: 1.0 / 255.0
 
 // Blends the splats in `order` (indices into `projected`) over `pixels` (width * height * 4 bytes, RGBA, row 0 on top). Returns
 // the number of pixels that were blended, which is what the fill cost of a GPU would be. With `scene` (see objects.odin) a splat fades where it meets
 // the objects: the caller has drawn them into `pixels` already, this only lowers the alpha of the splats.
-SplatsDraw :: proc(projected: []Projected, order: []u32, pixels: []u8, width, height: int, scene: SceneDepth = {}) -> int {
+SplatsDraw :: proc(projected: []Projected, order: []u32, pixels: []u8, width, height: int, scene: SceneDepth = {}, pool: ^ParallelPool = nil) -> int {
     assert(len(pixels) >= width * height * 4)
+    if pool == nil || len(order) < DRAW_PARALLEL_SPLATS {
+        return SplatsDrawRows(projected, order, pixels, width, height, scene, 0, height)
+    }
+    // Bands of rows: every pixel still gets its splats in the same order, so the picture is the same bytes as the serial one
+    job: DrawJob = {projected, order, pixels, width, height, scene, 0}
+    ParallelRangeMin(pool, height, DRAW_PARALLEL_ROWS, proc(first, last: int, user: rawptr) {
+        job: ^DrawJob = (^DrawJob)(user)
+        n: int = SplatsDrawRows(job.projected, job.order, job.pixels, job.width, job.height, job.scene, first, last)
+        sync.atomic_add(&job.blended, n)
+    }, &job)
+    return job.blended
+}
+
+// The rows `row_first` ..< `row_last` of SplatsDraw (a splat is clipped to them); the bands of a parallel draw are disjoint, so they need no lock
+SplatsDrawRows :: proc(projected: []Projected, order: []u32, pixels: []u8, width, height: int, scene: SceneDepth, row_first, row_last: int) -> int {
     blended: int = 0
     faded: bool = scene.softness > 0 && len(scene.depth) > 0
     for index in order {
@@ -24,8 +54,8 @@ SplatsDraw :: proc(projected: []Projected, order: []u32, pixels: []u8, width, he
         reach_y: f32 = math.sqrt(p.major.y * p.major.y + p.minor.y * p.minor.y)
         x0: int = max(int(math.floor(p.centre.x - reach_x)), 0)
         x1: int = min(int(math.ceil(p.centre.x + reach_x)), width - 1)
-        y0: int = max(int(math.floor(p.centre.y - reach_y)), 0)
-        y1: int = min(int(math.ceil(p.centre.y + reach_y)), height - 1)
+        y0: int = max(int(math.floor(p.centre.y - reach_y)), row_first)
+        y1: int = min(int(math.ceil(p.centre.y + reach_y)), min(height, row_last) - 1)
         // Per splat: the two axes as covectors, so a pixel needs two dot products (units of the quad's half size).
         major_scale: f32 = 1 / (p.major.x * p.major.x + p.major.y * p.major.y)
         minor_scale: f32 = 1 / (p.minor.x * p.minor.x + p.minor.y * p.minor.y)

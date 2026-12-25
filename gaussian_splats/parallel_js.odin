@@ -13,3 +13,7 @@ ParallelStop :: proc(pool: ^ParallelPool) {}
 ParallelRange :: proc(pool: ^ParallelPool, count: int, body: proc(first, last: int, user: rawptr), user: rawptr) {
     body(0, count, user)
 }
+
+ParallelRangeMin :: proc(pool: ^ParallelPool, count, minimum: int, body: proc(first, last: int, user: rawptr), user: rawptr) {
+    body(0, count, user)
+}
