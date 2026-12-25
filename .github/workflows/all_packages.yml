@@ -52,6 +52,12 @@ jobs:
           if need lld; then
             if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y lld; else brew install lld; fi
           fi
+      # box3d_physics links a C library of its own, git ignored on every system (Windows too): its build_lib clones Box3D at the pinned commit
+      # and compiles it (clang and llvm-ar on Windows, cc and ar elsewhere), and the web object where clang targets wasm and wasm-ld is there.
+      - name: Build the Box3D library
+        run: |
+          if [ -n "${{ inputs.packages }}" ] && ! odin run tool/test -- --setup ${{ inputs.packages }} | grep -qw box3d; then echo "not needed"; exit 0; fi
+          odin run box3d_physics/box3d/tool/build_lib
       - name: Get the Karl2D fork
         run: git clone --depth 1 --branch render3d https://github.com/nezvers/karl2d_fork.git karl2d
       - name: Test every package

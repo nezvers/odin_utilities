@@ -7,10 +7,11 @@ package main
 import "core:strings"
 import "core:testing"
 
-// "stb miniaudio box2d lld" (any of them), or "none". No `dirs`: every package.
+// "stb miniaudio box2d box3d lld" (any of them), or "none". No `dirs`: every package. box3d is the C library of box3d_physics (its
+// `tool/build_lib`, git ignored on every system: without it every package that imports the bindings stops at their #panic).
 setupNeeds :: proc(packages: map[string]^Package, dirs: []string) -> string {
     seen: map[string]bool
-    stb, miniaudio, box2d, lld: bool
+    stb, miniaudio, box2d, box3d, lld: bool
     waiting: [dynamic]string
     for dir in packages {
         if len(dirs) == 0 {
@@ -34,6 +35,7 @@ setupNeeds :: proc(packages: map[string]^Package, dirs: []string) -> string {
         }
         // wasm-ld: the tests of these link programs for the web
         lld ||= strings.has_prefix(dir, "web_build") || strings.has_prefix(dir, "browser_extension")
+        box3d ||= dir == BOX3D_BINDINGS
         found: ^Package = packages[dir] or_else nil
         if found == nil { continue }
         for library in found.vendor {
@@ -47,10 +49,13 @@ setupNeeds :: proc(packages: map[string]^Package, dirs: []string) -> string {
     if stb { append(&words, "stb") }
     if miniaudio { append(&words, "miniaudio") }
     if box2d { append(&words, "box2d") }
+    if box3d { append(&words, "box3d") }
     if lld { append(&words, "lld") }
     if len(words) == 0 { return "none" }
     return strings.join(words[:], " ")
 }
+
+BOX3D_BINDINGS :: "box3d_physics/box3d"
 
 @(test)
 SetupNeedsTest :: proc(t: ^testing.T) {
@@ -73,10 +78,13 @@ SetupNeedsTest :: proc(t: ^testing.T) {
     add(&packages, "web_build")
     add(&packages, "site", imports = {"web_build"})
     add(&packages, "sound", vendor = {"vendor:miniaudio"})
+    add(&packages, BOX3D_BINDINGS)
+    add(&packages, "box3d_physics/samples/stacking", imports = {BOX3D_BINDINGS})
     testing.expect_value(t, setupNeeds(packages, {"net"}), "none")                   // its demo is not built by its tests
     testing.expect_value(t, setupNeeds(packages, {"chat"}), "stb")                  // through its tool
     testing.expect_value(t, setupNeeds(packages, {"net", "physics", "sound"}), "miniaudio box2d")
     testing.expect_value(t, setupNeeds(packages, {"game"}), "stb miniaudio box2d")
     testing.expect_value(t, setupNeeds(packages, {"site"}), "lld")
-    testing.expect_value(t, setupNeeds(packages, {}), "stb miniaudio box2d lld")
+    testing.expect_value(t, setupNeeds(packages, {"box3d_physics/samples/stacking"}), "box3d")
+    testing.expect_value(t, setupNeeds(packages, {}), "stb miniaudio box2d box3d lld")
 }
