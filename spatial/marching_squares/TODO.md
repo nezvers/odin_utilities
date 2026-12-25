@@ -14,4 +14,4 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] A world store for `Scroll`: `chunk_store` + `MarchingSquaresWorldScroll` (generate and evict hooks, edited flag so only edited chunks are handed over)
 - [x] A file backed generate/evict pair as glue (`chunk_store/glue_files`, also a pack file)
 - [x] Join the lines of neighbouring chunks into one chain (`MarchingSquaresJoin`)
-- [ ] (medium) Karl2D window captures: only raylib pictures are stored; `captures --karl2d` writes new ones on every run. Look at them and commit `captures/karl2d/`.
+- [x] Karl2D window captures: only raylib pictures are stored; `captures --karl2d` writes new ones on every run. Look at them and commit `captures/karl2d/`.
