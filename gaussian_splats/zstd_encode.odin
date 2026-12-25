@@ -1,5 +1,7 @@
 package splats
 
+import "core:mem"
+
 // A Zstandard frame ENCODER. Every block is the smallest of: raw, RLE, Huffman coded literals with no sequences, and Huffman (or raw, or RLE)
 // literals with the sequences of a match finder (`zstd_sequences.odin`: hash chains inside the block, repeat offsets, the predefined FSE tables).
 // Any zstd reader takes the frames; `ZstdDecode` is the check, and libzstd (Python 3.14) decodes them too.
@@ -20,7 +22,8 @@ ZstdEncoder :: struct {
     literals:  [ZSTD_BLOCK_MAX]u8, // what the matches leave
     sequences: [ZSTD_SEQUENCES_MAX]ZstdSequence,
     head:      [1 << ZSTD_HASH_BITS]u32, // match finder: last position + 1 of each hash of 3 bytes
-    chain:     [ZSTD_BLOCK_MAX]u32, // the position + 1 before a position with the same hash
+    head_saved: [1 << ZSTD_HASH_BITS]u32,
+    chain:     [ZSTD_WINDOW]u32, // the position + 1 before a position with the same hash, a ring of the window
     lengths:   ZstdFse, // the predefined tables of the sequences, built on first use
     offsets:   ZstdFse,
     matches:   ZstdFse,
@@ -380,15 +383,20 @@ zstdEncodeLiterals :: proc(out: []u8, literals: []u8) -> (n: int, ok: bool) {
 ZstdEncodeFrame :: proc(out: []u8, src: []u8, encoder: ^ZstdEncoder) -> (n: int, ok: bool) {
     if len(out) < ZstdEncodeBound(len(src)) { return }
     size: u32 = u32(len(src))
-    // descriptor 0x84: a 4 byte content size and a checksum; window descriptor 0x38: a window of 128 KiB, the size of a block (a match looks back inside its block only)
-    header: [10]u8 = {0x28, 0xb5, 0x2f, 0xfd, 0x84, 0x38, u8(size), u8(size >> 8), u8(size >> 16), u8(size >> 24)}
+    // descriptor 0x84: a 4 byte content size and a checksum; window descriptor 0x50: a window of 1 MiB (`ZSTD_WINDOW`: a match may reach back that far, into earlier blocks too)
+    header: [10]u8 = {0x28, 0xb5, 0x2f, 0xfd, 0x84, 0x40, u8(size), u8(size >> 8), u8(size >> 16), u8(size >> 24)}
     copy(out, header[:])
     at: int = 10
     offset: int = 0
-    if encoder != nil { encoder.prev_ok = false } // a new frame has no tables to repeat
+    if encoder != nil {
+        encoder.prev_ok = false // a new frame has no tables to repeat
+        mem.zero(raw_data(encoder.head[:]), size_of(encoder.head)) // nor positions to match
+    }
     reps: [3]int = {1, 4, 8} // the repeat offsets a frame starts with; blocks without sequences leave them
     for {
+        block_start: int = offset
         piece: []u8 = src[offset:][:min(ZSTD_BLOCK_MAX, len(src) - offset)]
+        block_end: int = offset + len(piece)
         last: u32 = 1 if offset + len(piece) == len(src) else 0
         offset += len(piece)
         kind: u32 = 0
@@ -407,7 +415,7 @@ ZstdEncodeFrame :: proc(out: []u8, src: []u8, encoder: ^ZstdEncoder) -> (n: int,
                 kind, body = 2, encoder.block[:best]
             }
             next_reps: [3]int = reps
-            sequences_size, sequences_ok := zstdSequenceBlock(encoder, piece, &next_reps, encoder.alt[:])
+            sequences_size, sequences_ok := zstdSequenceBlock(encoder, src[:block_end], block_start, &next_reps, encoder.alt[:])
             if sequences_ok && sequences_size < best {
                 kind, body = 2, encoder.alt[:sequences_size]
                 reps = next_reps

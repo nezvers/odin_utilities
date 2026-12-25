@@ -4,9 +4,9 @@ package splats
 // the sequences section: each of the three FSE tables is the predefined one, a single symbol or described by the block, whichever is cheapest. A match reaches back inside its own block only.
 
 import "core:math"
-import "core:mem"
 
 ZSTD_HASH_BITS :: 16
+ZSTD_WINDOW :: 1 << 18 // how far back a match may reach (the window the frame declares) and the size of the chain ring
 ZSTD_SEQUENCES_MAX :: ZSTD_BLOCK_MAX / 3 + 1 // a match is 3 bytes at least
 
 // What the match finder looks at: candidates per position, and the bits it counts a literal and a sequence at. A match is taken when it saves bits.
@@ -87,6 +87,14 @@ zstdMatchLength :: #force_inline proc(p: []u8, at, offset: int) -> int {
     return length
 }
 
+// The position + 1 before `position` with the same hash, 0 at the end of the chain. The chain is a ring of `ZSTD_WINDOW` places: a place that was
+// written again by a later position holds a number that is not smaller than `position`, which ends the walk.
+@(private)
+zstdChainNext :: #force_inline proc(e: ^ZstdEncoder, position: int) -> u32 {
+    next: u32 = e.chain[position & (ZSTD_WINDOW - 1)]
+    return next if int(next) <= position else 0
+}
+
 @(private = "file")
 zstdConsider :: proc(p: []u8, at, offset, run: int, reps: [3]int, best_length, best_offset, best_gain: ^int) {
     length: int = zstdMatchLength(p, at, offset)
@@ -110,25 +118,25 @@ zstdBestMatch :: proc(e: ^ZstdEncoder, p: []u8, at, start: int, reps: [3]int) ->
     for _ in 0 ..< (ZSTD_CHAIN_DEPTH_FAST if e.fast else ZSTD_CHAIN_DEPTH) {
         if candidate == 0 { break }
         position: int = int(candidate) - 1
+        if at - position > ZSTD_WINDOW { break }
         if length == 0 || (at + length < len(p) && p[at + length] == p[position + length]) {
             zstdConsider(p, at, at - position, run, reps, &length, &offset, &gain)
         }
-        candidate = e.chain[position]
+        candidate = zstdChainNext(e, position)
     }
-    e.chain[at] = e.head[hash]
+    e.chain[at & (ZSTD_WINDOW - 1)] = e.head[hash]
     e.head[hash] = u32(at + 1)
     return
 }
 
-// Finds the matches of `piece`; the literals they leave go to `e.literals`. `reps` goes in as the repeat offsets of the frame and comes out as they
+// Finds the matches of the block `p[first:]` (they may reach back into `p[:first]`); the literals they leave go to `e.literals`. `reps` goes in as the repeat offsets of the frame and comes out as they
 // are after the last match. Returns the number of sequences and of literal bytes in all (the tail after the last match included). A match is
 // taken when it saves bits, unless the one at the next position saves clearly more (lazy matching: the byte in between stays a literal).
 @(private)
-zstdFindSequences :: proc(e: ^ZstdEncoder, p: []u8, reps: ^[3]int) -> (count, literals: int) {
+zstdFindSequences :: proc(e: ^ZstdEncoder, p: []u8, first: int, reps: ^[3]int) -> (count, literals: int) {
     n: int = len(p)
-    mem.zero(raw_data(e.head[:]), size_of(e.head))
-    at: int = 0
-    start: int = 0
+    at: int = first
+    start: int = first
     known: bool = false // the match at `at` was found while looking ahead from the position before
     best_length, best_offset, best_gain: int
     for at + 3 <= n {
@@ -160,7 +168,7 @@ zstdFindSequences :: proc(e: ^ZstdEncoder, p: []u8, reps: ^[3]int) -> (count, li
         end: int = at + best_length
         for j in inserted + 1 ..< min(end, n - 2) {
             h: u32 = ((u32(p[j]) | u32(p[j + 1]) << 8 | u32(p[j + 2]) << 16) * 2654435761) >> (32 - ZSTD_HASH_BITS)
-            e.chain[j] = e.head[h]
+            e.chain[j & (ZSTD_WINDOW - 1)] = e.head[h]
             e.head[h] = u32(j + 1)
         }
         at = end
@@ -473,19 +481,21 @@ zstdSequencesSection :: proc(e: ^ZstdEncoder, out: []u8, count: int) -> (n: int,
 // A compressed block of `piece` with matches: the literals section, then the sequences. Not ok when there is no match or it does not fit; `reps` is
 // changed only when it is ok (and the caller takes the block).
 @(private)
-zstdSequenceBlock :: proc(e: ^ZstdEncoder, piece: []u8, reps: ^[3]int, out: []u8) -> (n: int, ok: bool) {
+zstdSequenceBlock :: proc(e: ^ZstdEncoder, content: []u8, first: int, reps: ^[3]int, out: []u8) -> (n: int, ok: bool) {
     zstdPrepare(e) or_return
+    if e.best { e.head_saved = e.head } // every pass of the best mode starts from the hash table as the block found it
     after: [3]int = reps^
     first_fast: bool = e.fast
     if e.best { e.fast = true } // the first parse of the best mode only has to give the prices
-    count, literals := zstdFindSequences(e, piece, &after)
+    count, literals := zstdFindSequences(e, content, first, &after)
     e.fast = first_fast
     if count == 0 { return }
     if e.best {
-        after = reps^
-        count, literals = zstdOptimalSequences(e, piece, &after, count, literals)
-        after = reps^
-        count, literals = zstdOptimalSequences(e, piece, &after, count, literals)
+        for _ in 0 ..< 2 {
+            e.head = e.head_saved
+            after = reps^
+            count, literals = zstdOptimalSequences(e, content, first, &after, count, literals)
+        }
         if count == 0 { return }
     }
     at := zstdLiteralsSection(out, e.literals[:literals]) or_return
