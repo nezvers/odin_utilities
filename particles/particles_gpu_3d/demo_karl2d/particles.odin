@@ -21,7 +21,7 @@ uploaded: int
 sync_target: k2.Render_Texture
 
 particlesInstall :: proc() {
-    demo_common.particles_drawer = {name = "Karl2D 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync, sort_output = .ORDER}
+    demo_common.particles_drawer = {name = "Karl2D 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync, gpu_ms = particlesGpuMs, sort_output = .ORDER}
 }
 
 particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
@@ -127,6 +127,10 @@ particlesPixels :: proc(width, height: int, out: []u8) {
 
 particlesUploaded :: proc() -> int {
     return uploaded
+}
+
+particlesGpuMs :: proc() -> (f32, bool) {
+    return gk.DrawerGpuMs(&drawer)
 }
 
 // the GPU runs the commands in order, so the read of a clear after the frame's draws waits for them; one pixel keeps the read itself cheap

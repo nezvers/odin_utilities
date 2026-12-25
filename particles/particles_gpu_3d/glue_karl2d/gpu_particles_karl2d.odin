@@ -117,6 +117,13 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
     gp.ParticleSystemClean(s)
 }
 
+// The GPU time of a recent particle draw in ms (the newest whose result the driver has, a few frames old), without waiting for the GPU:
+// the number to give ParticleBudgetUpdate. The layer has one timer: another user of `r3d_timer_begin` in the same frames mixes in. False
+// before the first result and where the backend has no timer queries (WebGL).
+DrawerGpuMs :: proc(d: ^Drawer) -> (ms: f32, ok: bool) {
+    return k2.r3d_timer_read()
+}
+
 // Uploads what changed and draws the system with `atlas` (`nearest`: pixel art sprites keep hard edges). `scene`: soft particles against
 // that depth (see SceneDepth). Nothing is drawn when nothing lives.
 DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, nearest: bool = false, scene: SceneDepth = {}) {
@@ -163,7 +170,10 @@ drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: k2.Texture, near
         material.occlusion_map = d.order
         material.user[2] = {1, 0, 0, 0}
     }
+    // the layer sends a draw inside a scene at once, so the timer holds this draw alone (nothing is timed outside a scene)
+    timed: bool = k2.r3d_timer_begin()
     k2.r3d_draw_buffer(d.mesh, material, d.buffer, count)
+    if timed { k2.r3d_timer_end() }
 }
 
 // The depth shader of soft particles, for the materials of the opaque scene in its depth pass (`DepthMaterial`). Destroy it with
