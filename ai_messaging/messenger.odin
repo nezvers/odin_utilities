@@ -3299,6 +3299,78 @@ MessengerHostileResumeTest :: proc(t: ^testing.T) {
     }
 }
 
+// Two members send a file of the same name to one receiver at the same time, and the receiver already holds a third of that name:
+// all three are kept under different names, none overwrites another and each has its own content.
+@(test)
+MessengerSameNameTest :: proc(t: ^testing.T) {
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("samename-%x", random)
+    defer delete(channel)
+    folder: string = TempFolder("same_name")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    receive: string = fmt.tprintf("%s/in", folder)
+    os.make_directory_all(receive)
+    _ = os.write_entire_file(fmt.tprintf("%s/same.bin", receive), "already here")
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, lan = true, receive_dir = receive, auto_accept = true})
+    one: ^Node = NodeOpen({channel = channel, name = "one", role = .GUEST, lan = true})
+    two: ^Node = NodeOpen({channel = channel, name = "two", role = .GUEST, lan = true})
+    defer NodeClose(host)
+    defer NodeClose(one)
+    defer NodeClose(two)
+    nodes: []^Node = {host, one, two}
+    ready := proc(nodes: []^Node) -> bool {
+        return nodes[0].joined == 2 && MessengerReady(nodes[1].m) && MessengerReady(nodes[2].m)
+    }
+    testing.expect(t, PumpUntil(nodes, ready))
+
+    first: string = fmt.tprintf("%s/one/same.bin", folder)
+    second: string = fmt.tprintf("%s/two/same.bin", folder)
+    os.make_directory_all(fmt.tprintf("%s/one", folder))
+    os.make_directory_all(fmt.tprintf("%s/two", folder))
+    FillTestFile(first, 300_000)
+    data: []byte = make([]byte, 200_000)
+    defer delete(data)
+    for &b, i in data {
+        b = byte(i * 7 + 3)
+    }
+    _ = os.write_entire_file(second, data)
+    _, started_one := MessengerSendFile(one.m, HOST_ID, first, p2p.LinkNow())
+    _, started_two := MessengerSendFile(two.m, HOST_ID, second, p2p.LinkNow())
+    testing.expect(t, started_one && started_two)
+    finished := proc(nodes: []^Node) -> bool {
+        return len(nodes[0].done) == 2
+    }
+    testing.expect(t, PumpUntil(nodes, finished))
+    for done in host.done {
+        testing.expect(t, done.ok)
+    }
+    names: [dynamic]string
+    defer delete(names)
+    handle, _ := os.open(receive)
+    infos, _ := os.read_dir(handle, -1, context.temp_allocator)
+    os.close(handle)
+    for info in infos {
+        append(&names, info.name)
+    }
+    testing.expect_value(t, len(names), 3)
+    testing.expect(t, !strings.contains(fmt.tprint(names), ".part"))
+    found_old, found_one, found_two: bool
+    for info in infos {
+        bytes, _ := os.read_entire_file(info.fullpath, context.temp_allocator)
+        switch {
+        case string(bytes) == "already here":
+            found_old = true
+        case len(bytes) == 300_000 && SameFile(info.fullpath, first):
+            found_one = true
+        case len(bytes) == 200_000 && SameFile(info.fullpath, second):
+            found_two = true
+        }
+    }
+    testing.expect(t, found_old && found_one && found_two)
+}
+
 // Over a real public DERP relay, found by the channel name alone (no lan, no code), only when asked for: P2P_LIVE=1. The first member
 // finds nobody and becomes the host (it takes the channel key at the relay), the second finds it, text and a file travel, and with
 // derp_only everything really goes through the relay.
