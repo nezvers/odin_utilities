@@ -18,7 +18,8 @@ PAIR_ROOM_ENTROPY :: PAIR_ENTROPY_SIZE + 4 + BOX_NONCE_SIZE        // for the ex
 PAIR_NOTE_MESSAGE :: u8(1)
 PAIR_NOTE_SEALED :: u8(2)
 PAIR_NOTE_HEADER :: 1 + 4                                           // type, side id
-PAIR_SEALED_PLAIN_MAX :: PAIR_TAG_SIZE + CODE_BINARY_MAX
+PAIR_PAYLOAD_MAX :: 96                                              // opaque bytes that ride in the sealed note (a group name and password)
+PAIR_SEALED_PLAIN_MAX :: PAIR_TAG_SIZE + 1 + PAIR_PAYLOAD_MAX + CODE_BINARY_MAX
 #assert(PAIR_NOTE_HEADER + BOX_NONCE_SIZE + BOX_AUTH_SIZE + PAIR_SEALED_PLAIN_MAX <= RENDEZVOUS_NOTE_MAX)
 
 PairRoomState :: enum {
@@ -50,6 +51,20 @@ PairRoom :: struct {
     post_ms: i64,
     poll_ms: i64,
     theirs: Invite,
+    payload: [PAIR_PAYLOAD_MAX]byte,            // ours, set by PairRoomPayload before the first update
+    payload_length: int,
+    their_payload: [PAIR_PAYLOAD_MAX]byte,      // the other's, valid when the state is DONE
+    their_payload_length: int,
+}
+
+// Bytes the other side gets together with our invite, sealed with it (before the first PairRoomUpdate). False when they are too long.
+PairRoomPayload :: proc(room: ^PairRoom, payload: []byte) -> bool {
+    if len(payload) > PAIR_PAYLOAD_MAX {
+        return false
+    }
+    copy(room.payload[:], payload)
+    room.payload_length = len(payload)
+    return true
 }
 
 // `number` is the public part of the code, `code` the whole text ("7-crossover-clockwork"), `entropy` PAIR_ROOM_ENTROPY random bytes.
@@ -92,18 +107,21 @@ PairRoomBegin :: proc(room: ^PairRoom, number: string, code: string, identity: s
     return true
 }
 
-// Seals [tag][invite] under the key into `sealed_note`: [type][side][nonce][auth][ciphertext].
+// Seals [tag][payload length][payload][invite] under the key into `sealed_note`: [type][side][nonce][auth][ciphertext].
 @(private = "file")
 PairRoomSeal :: proc(room: ^PairRoom) {
     plain: [PAIR_SEALED_PLAIN_MAX]byte
     tag: [PAIR_TAG_SIZE]byte = PairTag(&room.pair, room.key)
     copy(plain[:], tag[:])
     invite_at: int = PAIR_NOTE_HEADER + BOX_NONCE_SIZE + BOX_AUTH_SIZE + PAIR_TAG_SIZE
-    copy(plain[PAIR_TAG_SIZE:], room.sealed_note[invite_at:invite_at + room.sealed_length])
+    plain[PAIR_TAG_SIZE] = u8(room.payload_length)
+    copy(plain[PAIR_TAG_SIZE + 1:], room.payload[:room.payload_length])
+    payload_end: int = PAIR_TAG_SIZE + 1 + room.payload_length
+    copy(plain[payload_end:], room.sealed_note[invite_at:invite_at + room.sealed_length])
     room.sealed_note[0] = PAIR_NOTE_SEALED
     PutU32BE(room.sealed_note[1:], room.side)
     copy(room.sealed_note[PAIR_NOTE_HEADER:], room.nonce[:])
-    total: int = PAIR_TAG_SIZE + room.sealed_length
+    total: int = payload_end + room.sealed_length
     BoxSeal(room.sealed_note[PAIR_NOTE_HEADER + BOX_NONCE_SIZE:], plain[:total], room.nonce, BoxKey(room.key))
     room.sealed_length = total + BOX_AUTH_SIZE + BOX_NONCE_SIZE        // now: what follows the header
 }
@@ -217,7 +235,14 @@ PairRoomUpdate :: proc(room: ^PairRoom, rendezvous: Rendezvous, now_ms: i64) -> 
                 room.state = .WRONG_CODE
                 return room.state
             }
-            invite, invite_ok := InviteFromBinary(plain[PAIR_TAG_SIZE:plain_length])
+            payload_length: int = int(plain[PAIR_TAG_SIZE]) if plain_length > PAIR_TAG_SIZE else PAIR_PAYLOAD_MAX + 1
+            if payload_length > PAIR_PAYLOAD_MAX || PAIR_TAG_SIZE + 1 + payload_length > plain_length {
+                room.state = .BROKEN
+                return room.state
+            }
+            copy(room.their_payload[:], plain[PAIR_TAG_SIZE + 1:PAIR_TAG_SIZE + 1 + payload_length])
+            room.their_payload_length = payload_length
+            invite, invite_ok := InviteFromBinary(plain[PAIR_TAG_SIZE + 1 + payload_length:plain_length])
             if !invite_ok {
                 room.state = .BROKEN
                 return room.state
