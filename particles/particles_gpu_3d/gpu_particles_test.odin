@@ -494,3 +494,40 @@ SortParallelTest :: proc(t: ^testing.T) {
         }
     }
 }
+
+// The budget on a simulated scene: every living particle costs the same, so the time follows the spawn scale only after the lifetime.
+// Starting at four times the target it settles within the dead band and holds still (no hunting), and it comes back up to 1 when the
+// load goes away. Steps the controller would take every frame instead of every interval made this scene swing between the limits.
+@(test)
+BudgetTest :: proc(t: ^testing.T) {
+    LIFETIME :: f32(1.5)
+    DT :: f32(1.0 / 60)
+    RATE :: f32(4000)    // particles a second at scale 1: 6 000 living
+    COST :: f32(0.001)   // ms a living particle
+    b: ParticleBudget = ParticleBudgetMake(target_ms = 1.5, interval = LIFETIME)
+    ages: [dynamic]f32
+    defer delete(ages)
+    carry: f32 = 0
+    simulate :: proc(b: ^ParticleBudget, ages: ^[dynamic]f32, carry: ^f32, rate: f32, seconds: f32) -> (lowest, highest: f32) {
+        lowest, highest = 1, 0
+        for _ in 0 ..< int(seconds / DT) {
+            #reverse for &age, i in ages {
+                age += DT
+                if age >= LIFETIME { unordered_remove(ages, i) }
+            }
+            carry^ += rate * b.scale * DT
+            for carry^ >= 1 { append(ages, 0); carry^ -= 1 }
+            scale: f32 = ParticleBudgetUpdate(b, 0.2 + f32(len(ages)) * COST, DT)
+            lowest, highest = min(lowest, scale), max(highest, scale)
+        }
+        return
+    }
+    _, _ = simulate(&b, &ages, &carry, RATE, 20)
+    lowest, highest := simulate(&b, &ages, &carry, RATE, 10)
+    cost: f32 = 0.2 + f32(len(ages)) * COST
+    testing.expectf(t, abs(cost / 1.5 - 1) < 0.1, "settles near the target: %v ms", cost)
+    testing.expectf(t, highest - lowest < 0.05, "holds still once settled: scale %v .. %v", lowest, highest)
+    // the load goes away (a tenth of the particles): the scale returns to 1
+    _, _ = simulate(&b, &ages, &carry, RATE / 10, 15)
+    testing.expect_value(t, b.scale, f32(1))
+}
