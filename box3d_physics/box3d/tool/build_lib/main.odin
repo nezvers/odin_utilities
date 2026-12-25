@@ -65,6 +65,9 @@ main :: proc() {
         append(&command, fmt.tprintf("-I%s/src", source))
         // the wide solver has an AVX2 kernel behind a run time check
         if info.name == "wide8.c" && ODIN_ARCH == .amd64 { append(&command, "-mavx2", "-mfma") }
+        // clang 20 with the MSVC headers (the GitHub Windows runner): rtmintrin.h defines _xend with a target attribute that intrin.h
+        // declared without, "multiversioning cannot be combined with always_inline"; Box3D uses no RTM, so its header stays out
+        when ODIN_OS == .Windows { append(&command, "-D__RTMINTRIN_H") }
         append(&command, info.fullpath, "-o", object)
         if !run(command[:]) { os.exit(1) }
         append(&objects, object)
@@ -85,11 +88,17 @@ main :: proc() {
 buildWasm :: proc(source: string, lib_dir: string, object_dir: string) {
     root_state, root_output, _, root_err := os.process_exec({command = {"odin", "root"}}, context.temp_allocator)
     shim: string = ""
+    // Odin ships a wasm-ld in its bin folder on Windows, used when none is in the PATH
+    linker: string = "wasm-ld"
     if root_err == nil && root_state.exit_code == 0 {
-        shim = fmt.tprintf("%s/vendor/libc-shim", strings.trim_space(string(root_output)))
+        root: string = strings.trim_space(string(root_output))
+        shim = fmt.tprintf("%s/vendor/libc-shim", root)
+        shipped: string = fmt.tprintf("%s/bin/wasm-ld", root)
+        when ODIN_OS == .Windows { shipped = fmt.tprintf("%s/bin/wasm-ld.exe", root) }
+        if !have(linker) && os.exists(shipped) { linker = shipped }
     }
-    if len(shim) == 0 || !os.exists(shim) || !have("wasm-ld") {
-        fmt.println("note: no web library (needs `odin root` with vendor/libc-shim, and wasm-ld of LLVM in the PATH)")
+    if len(shim) == 0 || !os.exists(shim) || !have(linker) {
+        fmt.println("note: no web library (needs `odin root` with vendor/libc-shim, and wasm-ld of LLVM in the PATH or in Odin's bin folder)")
         return
     }
     compat_h: string = fmt.tprintf("%s/wasm_compat.h", object_dir)
@@ -119,7 +128,7 @@ buildWasm :: proc(source: string, lib_dir: string, object_dir: string) {
     }
     library: string = fmt.tprintf("%s/box3d_js_wasm32.o", lib_dir)
     command: [dynamic]string
-    append(&command, "wasm-ld", "-r", "-o", library)
+    append(&command, linker, "-r", "-o", library)
     append(&command, ..objects[:])
     if run(command[:]) { fmt.println("built", library) }
     for object in objects { _ = os.remove(object) }
