@@ -31,6 +31,15 @@ ZstdEncoder :: struct {
     prev_counts: [3][ZSTD_ML_MAX + 1]i16,
     next_counts: [3][ZSTD_ML_MAX + 1]i16,
     prev_ok:   bool,
+    best:      bool, // set by the caller: an optimal parse (`zstd_optimal.odin`), slower again and smaller
+    price:     [ZSTD_BLOCK_MAX + 1]f32, // the optimal parse: bits to reach each position,
+    run:       [ZSTD_BLOCK_MAX + 1]u32, // the literals in a row that end there on that path,
+    back:      [ZSTD_BLOCK_MAX + 1]ZstdStep, // and how it was reached
+    rep_path:  [ZSTD_BLOCK_MAX + 1][3]u32, // the repeat offsets after the best path to each position
+    lit_price: [256]f32,
+    ll_price:  [ZSTD_BLOCK_MAX + 2]f32,
+    ml_price:  [ZSTD_BLOCK_MAX + 2]f32,
+    of_price:  [ZSTD_OF_MAX + 1]f32,
     fast:      bool, // set by the caller: a shallow chain search and no lazy matching, about twice as fast and a few percent bigger
     ll_base:   [ZSTD_LL_MAX + 1]u32,
     ml_base:   [ZSTD_ML_MAX + 1]u32,

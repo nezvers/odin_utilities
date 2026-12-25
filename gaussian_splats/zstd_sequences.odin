@@ -79,7 +79,7 @@ zstdPrepare :: proc(e: ^ZstdEncoder) -> bool {
     return true
 }
 
-@(private = "file")
+@(private)
 zstdMatchLength :: #force_inline proc(p: []u8, at, offset: int) -> int {
     length: int = 0
     limit: int = len(p) - at
@@ -123,7 +123,7 @@ zstdBestMatch :: proc(e: ^ZstdEncoder, p: []u8, at, start: int, reps: [3]int) ->
 // Finds the matches of `piece`; the literals they leave go to `e.literals`. `reps` goes in as the repeat offsets of the frame and comes out as they
 // are after the last match. Returns the number of sequences and of literal bytes in all (the tail after the last match included). A match is
 // taken when it saves bits, unless the one at the next position saves clearly more (lazy matching: the byte in between stays a literal).
-@(private = "file")
+@(private)
 zstdFindSequences :: proc(e: ^ZstdEncoder, p: []u8, reps: ^[3]int) -> (count, literals: int) {
     n: int = len(p)
     mem.zero(raw_data(e.head[:]), size_of(e.head))
@@ -204,7 +204,7 @@ zstdLiteralsSection :: proc(out: []u8, literals: []u8) -> (n: int, ok: bool) {
     return header + body, true
 }
 
-@(private = "file")
+@(private)
 zstdCodeOf :: #force_inline proc(base: []u32, value: u32) -> int {
     code: int = len(base) - 1
     for base[code] > value { code -= 1 }
@@ -476,8 +476,18 @@ zstdSequencesSection :: proc(e: ^ZstdEncoder, out: []u8, count: int) -> (n: int,
 zstdSequenceBlock :: proc(e: ^ZstdEncoder, piece: []u8, reps: ^[3]int, out: []u8) -> (n: int, ok: bool) {
     zstdPrepare(e) or_return
     after: [3]int = reps^
+    first_fast: bool = e.fast
+    if e.best { e.fast = true } // the first parse of the best mode only has to give the prices
     count, literals := zstdFindSequences(e, piece, &after)
+    e.fast = first_fast
     if count == 0 { return }
+    if e.best {
+        after = reps^
+        count, literals = zstdOptimalSequences(e, piece, &after, count, literals)
+        after = reps^
+        count, literals = zstdOptimalSequences(e, piece, &after, count, literals)
+        if count == 0 { return }
+    }
     at := zstdLiteralsSection(out, e.literals[:literals]) or_return
     size := zstdSequencesSection(e, out[at:], count) or_return
     reps^ = after

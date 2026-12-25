@@ -1,7 +1,7 @@
 package spzconvert
 
 // Rewrites an SPZ file (version 1 to 3, gzip, or version 4, zstd) as a version 4 file with this library's zstd encoder.
-//   odin run tool/spzconvert -- <in.spz> <out.spz> [--fast] [--stored] [--fractional N]
+//   odin run tool/spzconvert -- <in.spz> <out.spz> [--fast] [--best] [--stored] [--fractional N]
 // The splats are decoded and written again, so what the format quantises is quantised twice (a rotation or a colour of the source can move by a step).
 
 import "core:compress/deflate"
@@ -13,15 +13,17 @@ import splats "../.."
 
 main :: proc() {
     if len(os.args) < 3 {
-        fmt.println("usage: spzconvert <in.spz> <out.spz> [--fast] [--stored] [--fractional N]")
+        fmt.println("usage: spzconvert <in.spz> <out.spz> [--fast] [--best] [--stored] [--fractional N]")
         os.exit(2)
     }
-    fast, stored: bool
+    fast, best, stored: bool
     fractional: int = 12
     for i := 3; i < len(os.args); i += 1 {
         switch os.args[i] {
         case "--fast":
             fast = true
+        case "--best":
+            best = true
         case "--stored":
             stored = true
         case "--fractional":
@@ -86,7 +88,7 @@ main :: proc() {
     encoder: ^splats.ZstdEncoder
     if !stored {
         encoder = new(splats.ZstdEncoder)
-        encoder.fast = fast
+        encoder.fast, encoder.best = fast, best
     }
     defer free(encoder)
     started: time.Time = time.now()
