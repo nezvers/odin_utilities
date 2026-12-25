@@ -2,6 +2,7 @@
 package splats
 
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:os"
 import "core:strings"
@@ -297,4 +298,93 @@ zstd_checks_the_content_checksum :: proc(t: ^testing.T) {
     // a frame without the 4 bytes
     _, cut_ok := ZstdDecode(ZSTD_TEXT_FRAME_SUM[:len(ZSTD_TEXT_FRAME_SUM) - 4], out, scratch)
     testing.expect(t, !cut_ok)
+}
+
+// Bytes with a skewed alphabet: symbol j has the weight `skew` ^ j, from a generator that repeats.
+zstdSkewed :: proc(count, alphabet: int, skew: f32, seed: u64) -> []u8 {
+    weights: []f32 = make([]f32, alphabet, context.temp_allocator)
+    total: f32 = 0
+    for j in 0 ..< alphabet {
+        weights[j] = math.pow(skew, f32(j))
+        total += weights[j]
+    }
+    state: u64 = seed
+    data: []u8 = make([]u8, count, context.temp_allocator)
+    for i in 0 ..< count {
+        state = state * 6364136223846793005 + 1442695040888963407
+        pick: f32 = f32(state >> 40) / f32(1 << 24) * total
+        symbol: int = 0
+        for symbol < alphabet - 1 && pick > weights[symbol] {
+            pick -= weights[symbol]
+            symbol += 1
+        }
+        data[i] = u8(symbol)
+    }
+    return data
+}
+
+@(test)
+zstd_encoder_frames_decode_to_their_input :: proc(t: ^testing.T) {
+    encoder: ^ZstdEncoder = new(ZstdEncoder, context.temp_allocator)
+    scratch: ^ZstdScratch = zstdScratch()
+    Case :: struct {
+        count, alphabet: int,
+        skew:            f32,
+    }
+    // sizes around every limit of the literals header (255 / 256, 1 023 / 1 024, 16 383 / 16 384, a block of 131 072) and alphabets that need the
+    // FSE coded weights (more than 128 symbols), cliffs that make the tree deeper than 11 bits, two symbols only
+    cases: []Case = {
+        {0, 2, 1}, {1, 2, 1}, {31, 2, 1}, {32, 2, 0.5}, {100, 5, 0.5}, {255, 16, 0.7}, {256, 16, 0.7}, {257, 100, 0.9}, {1023, 200, 0.97},
+        {1024, 256, 0.99}, {1025, 256, 1}, {16383, 256, 0.95}, {16384, 129, 0.98}, {16385, 130, 0.5}, {70000, 256, 0.9}, {131071, 64, 0.8},
+        {131072, 256, 0.97}, {131073, 200, 0.5}, {300000, 256, 0.96}, {20000, 2, 0.001}, {40000, 40, 0.3}, {40000, 256, 0.55},
+    }
+    for c in cases {
+        data: []u8 = zstdSkewed(c.count, c.alphabet, c.skew, u64(c.count + c.alphabet))
+        frame: []u8 = make([]u8, ZstdEncodeBound(len(data)), context.temp_allocator)
+        n, ok := ZstdEncodeFrame(frame, data, encoder)
+        testing.expect(t, ok && n <= len(frame), fmt.tprint("encode", c))
+        back: []u8 = make([]u8, len(data), context.temp_allocator)
+        written, decoded := ZstdDecode(frame[:n], back, scratch)
+        testing.expect(t, decoded && written == len(data) && mem.compare(back, data) == 0, fmt.tprint("decode", c, decoded, written))
+        if c.count >= 1000 && c.alphabet <= 40 && c.skew < 0.9 {
+            testing.expect(t, n < len(data) / 2, fmt.tprint("a skewed alphabet shrinks", c, n)) // 40 symbols of skew 0.3: about 2 bits a byte
+        }
+    }
+    // what cannot be coded stays as it is: noise is stored, a run is one byte, a frame never grows beyond its bound
+    noise: []u8 = zstdSkewed(50000, 256, 1, 5)
+    frame: []u8 = make([]u8, ZstdEncodeBound(len(noise)), context.temp_allocator)
+    n, ok := ZstdEncodeFrame(frame, noise, encoder)
+    testing.expect(t, ok && n <= len(frame) && n >= len(noise))
+    run: []u8 = make([]u8, 300000, context.temp_allocator) // zeros
+    run_frame: []u8 = make([]u8, ZstdEncodeBound(len(run)), context.temp_allocator)
+    n, ok = ZstdEncodeFrame(run_frame, run, encoder)
+    testing.expect(t, ok && n < 60, fmt.tprint("a run of zeros takes one byte a block:", n))
+    _, short_ok := ZstdEncodeFrame(frame[:len(frame) - 1], noise, encoder)
+    testing.expect(t, !short_ok, "an output one byte short is refused")
+    // with no encoder the blocks are stored
+    stored, stored_ok := ZstdEncodeFrame(frame, noise, nil)
+    testing.expect(t, stored_ok && stored == ZstdEncodeBound(len(noise)))
+}
+
+@(test)
+spz_version_4_writer_compresses_with_an_encoder :: proc(t: ^testing.T) {
+    COUNT :: 2000
+    splats, sh := spzWriteScene(COUNT, 3)
+    out_bytes, scratch_bytes, _ := SpzV4WriteSizes(COUNT, 3)
+    scratch: []u8 = make([]u8, scratch_bytes, context.temp_allocator)
+    stored: []u8 = make([]u8, out_bytes, context.temp_allocator)
+    packed: []u8 = make([]u8, out_bytes, context.temp_allocator)
+    stored_n, stored_ok := SpzV4Write(splats, sh, 3, 12, scratch, stored)
+    packed_n, packed_ok := SpzV4Write(splats, sh, 3, 12, scratch, packed, new(ZstdEncoder, context.temp_allocator))
+    testing.expect(t, stored_ok && packed_ok)
+    // the scene has noise in every stream except the alphas, so the gain is small, but it must not be a loss
+    testing.expect(t, packed_n <= stored_n, fmt.tprint(packed_n, stored_n))
+    size, sized := SpzV4PlainSize(packed[:packed_n])
+    testing.expect(t, sized)
+    plain_a: []u8 = make([]u8, size, context.temp_allocator)
+    plain_b: []u8 = make([]u8, size, context.temp_allocator)
+    scratch_z: ^ZstdScratch = zstdScratch()
+    testing.expect(t, SpzV4Unpack(stored[:stored_n], plain_a, scratch_z))
+    testing.expect(t, SpzV4Unpack(packed[:packed_n], plain_b, scratch_z))
+    testing.expect(t, mem.compare(plain_a, plain_b) == 0, "stored and coded files hold the same bytes")
 }

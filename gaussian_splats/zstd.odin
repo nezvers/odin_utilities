@@ -67,7 +67,7 @@ ML_DEFAULT := [ZSTD_ML_MAX + 1]i16{1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 
 @(private = "file")
 OF_DEFAULT := [29]i16{1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1}
 
-@(private = "file")
+@(private)
 zstdHighBit :: #force_inline proc(x: u32) -> int {
     return 31 - int(intrinsics.count_leading_zeros(x))
 }
@@ -174,7 +174,7 @@ zstdReadCounts :: proc(src: []u8, counts: ^[256]i16, max_symbol, max_log: int) -
 }
 
 // The decoding table of normalized counts (RFC 8878 4.1.1, the same state spreading as the encoder).
-@(private = "file")
+@(private)
 zstdBuildFse :: proc(table: ^ZstdFse, counts: []i16, symbols, log: int) -> bool {
     size: int = 1 << uint(log)
     next: [256]u16
