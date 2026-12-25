@@ -70,7 +70,7 @@ draw_scene :: proc(depth: bool, far: f32) {
     }
 }
 
-particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8, softness: f32) -> (native: rawptr, flipped: bool) {
+particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8, softness: f32, sorted: []gp.GpuParticle = nil) -> (native: rawptr, flipped: bool) {
     if target.render_target == k2.RENDER_TARGET_NONE || target_size != {width, height} {
         if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
         if depth_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(depth_target) }
@@ -93,7 +93,11 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
     draw_scene(false, view.far)
     scene: gk.SceneDepth = {texture = depth_target.texture, far = view.far, softness = softness} if softness > 0 else {}
-    gk.DrawerDraw(&drawer, s, atlas, scene = scene)
+    if sorted != nil {
+        gk.DrawerDrawSorted(&drawer, s, sorted, atlas, scene = scene)
+    } else {
+        gk.DrawerDraw(&drawer, s, atlas, scene = scene)
+    }
     uploaded = drawer.uploaded
     k2.r3d_end_scene()
     k2.set_render_texture(nil)

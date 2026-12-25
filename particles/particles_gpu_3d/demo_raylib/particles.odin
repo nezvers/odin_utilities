@@ -45,7 +45,7 @@ draw_scene :: proc() {
 }
 
 // The picture in the render target, upside down (OpenGL)
-particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8, softness: f32) -> (native: rawptr, flipped: bool) {
+particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8, softness: f32, sorted: []gp.GpuParticle = nil) -> (native: rawptr, flipped: bool) {
     if target.id == 0 || int(target.texture.width) != width || int(target.texture.height) != height {
         if target.id != 0 { rl.UnloadRenderTexture(target) }
         if depth_target.id != 0 { rl.UnloadRenderTexture(depth_target) }
@@ -70,7 +70,11 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     rl.BeginMode3D(camera)
     draw_scene()
     scene: gr.SceneDepth = {texture = depth_target.texture, far = view.far, softness = softness} if softness > 0 else {}
-    gr.DrawerDraw(&drawer, s, atlas, scene)
+    if sorted != nil {
+        gr.DrawerDrawSorted(&drawer, s, sorted, atlas, scene)
+    } else {
+        gr.DrawerDraw(&drawer, s, atlas, scene)
+    }
     rl.EndMode3D()
     rl.EndTextureMode()
     return &target.texture, true

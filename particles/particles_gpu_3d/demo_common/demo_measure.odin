@@ -3,6 +3,7 @@ package demo_common
 
 import "core:fmt"
 import "core:math"
+import "core:math/linalg"
 import "core:slice"
 import "core:time"
 import gp ".."
@@ -14,7 +15,8 @@ import kit "../../../demo_kit"
 //
 // Each count runs four variants: DRAW (soft particles, sprites of a spark's size: about 8 pixels across at the middle of the cloud), HARD
 // (the same without the depth texture), TINY (sprites under a pixel: the vertex work without the fill) and UPLOAD (the whole ring marked
-// dirty every frame: the worst case of the copy, what a sorted draw would pay).
+// dirty every frame: the worst case of the copy), and SORTED (ParticleSystemSort on the CPU every frame, its own column, then the sorted
+// draw, which copies every living particle).
 @(private = "package")
 demo_measure: kit.Demo = {
     name = "measure",
@@ -33,7 +35,7 @@ VIEW_W :: 1280
 VIEW_H :: 720
 BACKGROUND :: [3]u8{12, 14, 22}
 
-Variant :: enum { DRAW, HARD, TINY, UPLOAD }
+Variant :: enum { DRAW, HARD, TINY, UPLOAD, SORTED }
 
 Stage :: struct {
     count:   int,
@@ -46,7 +48,8 @@ drawer_ready: bool
 view_texture: kit.Texture
 stages: [1 + len(COUNTS) * len(Variant)]Stage
 stage, frame: int
-render_times, sync_times: [FRAMES]f64
+render_times, sync_times, sort_times: [FRAMES]f64
+sort_buffers: gp.ParticleSortBuffers
 uploaded: int
 spawn_ns: f64
 baseline_sync: f64
@@ -55,6 +58,7 @@ done: bool
 init :: proc(ctx: ^kit.Context) {
     atlas_make()
     ring = make([]gp.GpuParticle, CAPACITY)
+    sort_buffers = gp.ParticleSortBuffersMake(CAPACITY)
     gp.ParticleSystemInit(&system, ring, {ATLAS_W, ATLAS_H}, seed = 5)
     drawer_ready = particles_drawer.init != nil && particles_drawer.init(atlas_pixels[:], ATLAS_W, ATLAS_H, CAPACITY)
     // the baseline: one particle, so the read of the picture is all the sync waits for
@@ -77,6 +81,7 @@ finit :: proc(ctx: ^kit.Context) {
     drawer_ready = false
     delete(ring)
     ring = nil
+    gp.ParticleSortBuffersDelete(&sort_buffers)
 }
 
 update :: proc(ctx: ^kit.Context) {
@@ -117,12 +122,20 @@ draw :: proc(ctx: ^kit.Context) {
     softness: f32 = 0 if current.variant == .HARD else 0.6
     // an empty queue first: else the timed sync also waits for the kit's last frame and its present (raylib moved 2.7 to 5.4 ms between launches)
     particles_drawer.sync()
+    sorted: []gp.GpuParticle = nil
+    sort_start: time.Tick = time.tick_now()
+    if current.variant == .SORTED {
+        count: int = gp.ParticleSystemSort(&system, view.eye, linalg.normalize(view.target - view.eye), &sort_buffers)
+        sorted = sort_buffers.sorted[:count]
+    }
+    sort_ms: f64 = time.duration_milliseconds(time.tick_since(sort_start))
     start: time.Tick = time.tick_now()
-    native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, softness)
+    native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, softness, sorted)
     rendered: time.Tick = time.tick_now()
     particles_drawer.sync()
     synced: time.Tick = time.tick_now()
     if frame >= WARM {
+        sort_times[frame - WARM] = sort_ms
         render_times[frame - WARM] = time.duration_milliseconds(time.tick_diff(start, rendered))
         sync_times[frame - WARM] = time.duration_milliseconds(time.tick_diff(rendered, synced))
         uploaded = particles_drawer.uploaded()
@@ -139,9 +152,9 @@ draw :: proc(ctx: ^kit.Context) {
     if stage == 0 {
         baseline_sync = sync_ms
         fmt.printfln("[MEASURE] %s, picture %d x %d, median of %d frames; the sync costs %.2f ms alone", particles_drawer.name, VIEW_W, VIEW_H, FRAMES, baseline_sync)
-        fmt.printfln("[MEASURE] %9s %-7s %10s %10s %10s %10s", "particles", "variant", "render ms", "GPU ms", "upload MB", "spawn ns")
+        fmt.printfln("[MEASURE] %9s %-7s %10s %10s %10s %10s %10s", "particles", "variant", "sort ms", "render ms", "GPU ms", "upload MB", "spawn ns")
     } else {
-        fmt.printfln("[MEASURE] %9d %-7v %10.2f %10.2f %10.2f %10.1f", current.count, current.variant, render_ms, max(sync_ms - baseline_sync, 0),
+        fmt.printfln("[MEASURE] %9d %-7v %10.2f %10.2f %10.2f %10.2f %10.1f", current.count, current.variant, median(sort_times[:]), render_ms, max(sync_ms - baseline_sync, 0),
             f64(uploaded) / (1024 * 1024), spawn_ns)
     }
     stage += 1

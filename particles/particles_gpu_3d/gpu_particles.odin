@@ -322,17 +322,7 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32) -> (state: ParticleState) {
     state.alive = true
     state.age = age
     state.t = age / p.lifetime
-    a: [3]f32 = p.acceleration
-    if p.drag > 0 {
-        k: f32 = p.drag
-        e: f32 = math.exp(-k * age)
-        terminal: [3]f32 = a / k
-        state.velocity = (p.velocity - terminal) * e + terminal
-        state.position = p.position + terminal * age + (p.velocity - terminal) * ((1 - e) / k)
-    } else {
-        state.velocity = p.velocity + a * age
-        state.position = p.position + p.velocity * age + a * (0.5 * age * age)
-    }
+    state.position, state.velocity = particleMotion(p, age)
     state.color = p.color_start + (p.color_end - p.color_start) * state.t
     state.size = p.size_start + (p.size_end - p.size_start) * state.t
     state.facing = Facing(int(p.flags / 4))
@@ -350,6 +340,104 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32) -> (state: ParticleState) {
     state.frame = int(frame)
     state.uv = {p.frame_rect.x + (frame - row * columns) * p.frame_rect.z, p.frame_rect.y + row * p.frame_rect.w, p.frame_rect.z, p.frame_rect.w}
     return
+}
+
+// Where a particle is `age` seconds after its spawn: the motion part of ParticleEvaluate, shared with the sort.
+@(private)
+particleMotion :: proc(p: GpuParticle, age: f32) -> (position, velocity: [3]f32) {
+    a: [3]f32 = p.acceleration
+    if p.drag > 0 {
+        k: f32 = p.drag
+        e: f32 = math.exp(-k * age)
+        terminal: [3]f32 = a / k
+        velocity = (p.velocity - terminal) * e + terminal
+        position = p.position + terminal * age + (p.velocity - terminal) * ((1 - e) / k)
+    } else {
+        velocity = p.velocity + a * age
+        position = p.position + p.velocity * age + a * (0.5 * age * age)
+    }
+    return
+}
+
+// Back to front order for big alpha sprites (smoke, dust), which show the order where they overlap; added light (fire, sparks) does not
+// need it. The ring is drawn as it is otherwise: sorting costs a pass over the ring and an upload of every living particle each frame,
+// so only a system that needs it pays (a second system for the smoke keeps the sparks in the cheap path).
+//
+// A counting sort, after gaussian_splats/sort.odin: O(n), stable, no comparisons, every buffer the caller's. The key is the depth along
+// the view, LINEAR over this frame's range of living particles in SORT_BUCKETS steps (the splats sort uses 1/z, even in screen space;
+// for particles a sprite near or behind the camera would then squeeze every other one into the first buckets). Two particles closer
+// than the range / 4 096 along the view may swap. Nothing is culled: a particle behind the camera sorts as the nearest and draws
+// nothing.
+SORT_BUCKETS :: 4096
+
+// What a sort needs, for a ring of `capacity` slots (ParticleSortBuffersMake), and its result: `sorted[:count]` farthest first.
+ParticleSortBuffers :: struct {
+    sorted: []GpuParticle, // the living particles in back to front order: what a glue's sorted draw uploads
+    slots:  []u32,         // the living slots of the ring
+    depth:  []f32,         // their depth along the view
+    keys:   []u16,
+    counts: [SORT_BUCKETS]u32,
+}
+
+ParticleSortBuffersMake :: proc(capacity: int, allocator := context.allocator) -> (b: ParticleSortBuffers) {
+    b.sorted = make([]GpuParticle, capacity, allocator)
+    b.slots = make([]u32, capacity, allocator)
+    b.depth = make([]f32, capacity, allocator)
+    b.keys = make([]u16, capacity, allocator)
+    return
+}
+
+ParticleSortBuffersDelete :: proc(b: ^ParticleSortBuffers, allocator := context.allocator) {
+    delete(b.sorted, allocator)
+    delete(b.slots, allocator)
+    delete(b.depth, allocator)
+    delete(b.keys, allocator)
+    b^ = {}
+}
+
+// Writes the living particles of `s` into `b.sorted`, farthest from `eye` along `forward` (the view direction, unit length) first, and
+// answers how many. The ring is not changed (its dirty runs stay for the unsorted path).
+ParticleSystemSort :: proc(s: ^ParticleSystem, eye, forward: [3]f32, b: ^ParticleSortBuffers) -> (count: int) {
+    assert(len(b.sorted) >= s.high_water && len(b.slots) >= s.high_water && len(b.depth) >= s.high_water && len(b.keys) >= s.high_water)
+    if s.time >= s.last_death {
+        return 0
+    }
+    near, far: f32 = math.F32_MAX, -math.F32_MAX
+    for slot in 0 ..< s.high_water {
+        p: ^GpuParticle = &s.particles[slot]
+        age: f32 = s.time - p.spawn_time
+        if age < 0 || age >= p.lifetime {
+            continue
+        }
+        position, _ := particleMotion(p^, age)
+        d: f32 = (position.x - eye.x) * forward.x + (position.y - eye.y) * forward.y + (position.z - eye.z) * forward.z
+        b.slots[count] = u32(slot)
+        b.depth[count] = d
+        near, far = min(near, d), max(far, d)
+        count += 1
+    }
+    if count == 0 {
+        return 0
+    }
+    // bucket 0 is the farthest, so the prefix sums hand out the first slots to it
+    scale: f32 = f32(SORT_BUCKETS - 1) / max(far - near, 1e-6)
+    b.counts = {}
+    for i in 0 ..< count {
+        key: u16 = u16((far - b.depth[i]) * scale)
+        b.keys[i] = key
+        b.counts[key] += 1
+    }
+    total: u32 = 0
+    for k in 0 ..< SORT_BUCKETS {
+        c: u32 = b.counts[k]
+        b.counts[k] = total
+        total += c
+    }
+    for i in 0 ..< count {
+        b.sorted[b.counts[b.keys[i]]] = s.particles[b.slots[i]]
+        b.counts[b.keys[i]] += 1
+    }
+    return count
 }
 
 // The GLSL of the vertex arithmetic (`particle_vertex`), for a glue's shader to include
