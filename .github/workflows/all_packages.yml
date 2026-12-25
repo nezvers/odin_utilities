@@ -1,14 +1,21 @@
-# Every package of odin_utilities on Linux, macOS arm64 and Windows (the tests; the browser checks of `tool/test --browser` are not run here): finds what only one platform compiles or runs. The Linux job also plays the web demo scripts and compares a few pages with their stored pictures.
-# Weekly (Monday) and manual: the whole run takes minutes, `gh workflow run all_packages.yml`, then `odin run tool/ci -- all_packages.yml --wait --log`.
+# The packages of odin_utilities on Linux, macOS arm64 and Windows (the tests; the browser checks of `tool/test --browser` are not run here): finds what only one platform compiles or runs. The Linux job also plays the web demo scripts and compares a few pages with their stored pictures.
+# Selective: the weekly run tests only what changed since the last green weekly run (the changed packages and those that import them, `tool/test --since`),
+# and starts no test job at all when nothing changed. Everything runs on the first of the month (new compiler, flakes), by hand with `all`, and when there is
+# no green weekly run to start from. By hand: `gh workflow run all_packages.yml` (selective), `-f all=true`, `-f packages="a b"`; then `odin run tool/ci -- all_packages.yml --wait --log`.
 name: all packages
 
 on:
   schedule:
-    - cron: "0 4 * * 1"          # Mondays 04:00 UTC: new flakes and platform regressions show up without a push waiting for the run
+    - cron: "0 4 * * 1"          # Mondays 04:00 UTC: what changed since the last green Monday
+    - cron: "0 4 1 * *"          # the first of the month: every package
   workflow_dispatch:
     inputs:
+      all:
+        description: "Every package, not only what changed since the last green weekly run"
+        type: boolean
+        default: false
       packages:
-        description: "Only these packages (space separated), empty is every package"
+        description: "Only these packages (space separated); empty is what changed (or everything with all)"
         required: false
         default: ""
       names:
@@ -21,7 +28,61 @@ on:
         default: ""
 
 jobs:
+  # What to test, decided once on Linux so that the three test jobs (macOS waits for a runner, sometimes 15 minutes) start only when there is something
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      since: ${{ steps.plan.outputs.since }}
+      needs: ${{ steps.plan.outputs.needs }}
+      web: ${{ steps.plan.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: laytan/setup-odin@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          full=false
+          if [ "${{ github.event.schedule }}" = "0 4 1 * *" ] || [ "${{ inputs.all }}" = "true" ]; then full=true; fi
+          since=""
+          if [ -n "${{ inputs.packages }}" ]; then
+            run=true; web=false
+            needs="$(odin run tool/test -- --setup ${{ inputs.packages }})"
+          else
+            if [ "$full" = "false" ]; then
+              # the newest green weekly run: a selective one tested everything that changed before it, so the chain holds; a red one is not a base
+              since="$(gh run list --workflow all_packages.yml --branch main --event schedule --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
+              if [ -z "$since" ] || ! git cat-file -e "$since^{commit}" 2>/dev/null; then echo "no green weekly run to start from: every package"; since=""; full=true; fi
+            fi
+            if [ "$full" = "true" ]; then
+              run=true; web=true; needs="stb miniaudio box2d box3d lld"
+            else
+              echo "changed since $since:"; git diff --name-only "$since" HEAD | head -50
+              needs="$(odin run tool/test -- --setup --since "$since" --committed)"
+              listed="$(odin run tool/test -- --since "$since" --committed --list)"
+              echo "$listed"
+              run=true
+              case "$listed" in "nothing to test"*) run=false ;; esac
+              # the web pages: when the kit, the Karl2D glue, the web tools or a demo changed
+              web=false
+              # (every page is built then, so every vendor library and wasm-ld are needed)
+              if git diff --name-only "$since" HEAD | grep -qE '^(demo_kit|web_build|web_file_server|browser_automation|vector_font|immediate_ui)/|/(demo_common|demo_karl2d|glue_karl2d)/'; then
+                web=true; run=true; needs="stb miniaudio box2d box3d lld"
+              fi
+            fi
+          fi
+          echo "run=$run since=$since needs=$needs web=$web"
+          { echo "run=$run"; echo "since=$since"; echo "needs=$needs"; echo "web=$web"; } >> "$GITHUB_OUTPUT"
+
   test:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -33,16 +94,17 @@ jobs:
         shell: bash          # the steps are written for bash (Git Bash on the Windows runner, not its PowerShell)
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # tool/test --since diffs against the base commit
       - uses: laytan/setup-odin@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
       # The vendor libraries of Odin that are C sources (not shipped compiled on Linux) and the Karl2D fork the glue packages import.
-      # A run of chosen packages builds only what they use (tool/test --setup); lld is wasm-ld, for web_build.
+      # Only what the packages under test use (tool/test --setup, in the plan); lld is wasm-ld, for web_build and the Box3D web object.
       - name: Build the vendor libraries
         if: runner.os != 'Windows'          # Odin ships them compiled there
         run: |
-          needs="stb miniaudio box2d lld"
-          if [ -n "${{ inputs.packages }}" ]; then needs="$(odin run tool/test -- --setup ${{ inputs.packages }})"; fi
+          needs="${{ needs.plan.outputs.needs }}"
           echo "needed: $needs"
           need() { case " $needs " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
           ODIN_ROOT="$(odin root)"
@@ -55,32 +117,34 @@ jobs:
       # box3d_physics links a C library of its own, git ignored on every system (Windows too): its build_lib clones Box3D at the pinned commit
       # and compiles it (clang and llvm-ar on Windows, cc and ar elsewhere), and the web object where clang targets wasm and wasm-ld is there.
       - name: Build the Box3D library
-        run: |
-          if [ -n "${{ inputs.packages }}" ] && ! odin run tool/test -- --setup ${{ inputs.packages }} | grep -qw box3d; then echo "not needed"; exit 0; fi
-          odin run box3d_physics/box3d/tool/build_lib
+        if: contains(needs.plan.outputs.needs, 'box3d') || needs.plan.outputs.web == 'true'
+        run: odin run box3d_physics/box3d/tool/build_lib
       - name: Get the Karl2D fork
         run: git clone --depth 1 --branch render3d https://github.com/nezvers/karl2d_fork.git karl2d
-      - name: Test every package
+      - name: Test the packages
         env:
           ODIN_TEST_THREADS: ${{ inputs.threads }}
           ODIN_TEST_NAMES: ${{ inputs.names }}
           # the runner has no session bus and its address is not valid: every browser call waits for dbus (25 s) before it goes on
           DBUS_SESSION_BUS_ADDRESS: "disabled:"
         run: |
+          since="${{ needs.plan.outputs.since }}"
           if [ -n "${{ inputs.packages }}" ]; then
             odin run tool/test -- --verbose ${{ inputs.packages }}
+          elif [ -n "$since" ]; then
+            odin run tool/test -- --since "$since" --committed
           else
             odin run tool/test -- --all --jobs 4
           fi
       # Every demo page plays its input script in a headless Chrome (demo_kit/tool/web). Linux only: the pages are the same wasm on every host.
       # It runs after a failed test step too, so that one failure does not hide what the pages do.
       - name: Web demo scripts
-        if: ${{ !cancelled() && runner.os == 'Linux' && inputs.packages == '' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && needs.plan.outputs.web == 'true' }}
         env:
           DBUS_SESSION_BUS_ADDRESS: "disabled:"
         run: odin run demo_kit/tool/web -- --all --scripts
       - name: Web demo pictures
-        if: ${{ !cancelled() && runner.os == 'Linux' && inputs.packages == '' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && needs.plan.outputs.web == 'true' }}
         env:
           DBUS_SESSION_BUS_ADDRESS: "disabled:"
         run: odin run demo_kit/tool/web -- --goldens
