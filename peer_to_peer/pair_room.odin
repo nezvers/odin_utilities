@@ -43,6 +43,7 @@ PairRoom :: struct {
     message_note: [PAIR_NOTE_HEADER + PAIR_MESSAGE_SIZE]byte,
     sealed_note: [RENDEZVOUS_NOTE_MAX]byte,
     sealed_length: int,
+    post_turn: bool,                            // which of the two notes is left next
     sealed_posted: bool,                        // our sealed note has been left once: only then is the other's read, else a program that
                                                 // finished first would leave without ever handing over its own invite
     post_ms: i64,
@@ -114,10 +115,17 @@ PairRoomUpdate :: proc(room: ^PairRoom, rendezvous: Rendezvous, now_ms: i64) -> 
     name: string = string(room.room[:room.room_length])
     if now_ms - room.post_ms >= RENDEZVOUS_POST_MS {
         room.post_ms = now_ms
-        note: []byte = room.message_note[:] if room.state == .WAITING_MESSAGE else room.sealed_note[:PAIR_NOTE_HEADER + room.sealed_length]
-        key: u32 = room.side if room.state == .WAITING_MESSAGE else room.side | 0x8000_0000
-        if rendezvous.post(rendezvous.user, name, key, note) && room.state == .WAITING_SEALED {
-            room.sealed_posted = true
+        // the message stays in the room while we wait for the sealed note: a provider that was not ready when we first posted has
+        // never held it (found live on Freenet: the side that read the other's message first moved on with its own message never
+        // posted, and the other side waited for ever)
+        // one note a time, taking turns: a provider on a network (Freenet) takes seconds for each and queues only a few
+        room.post_turn = !room.post_turn
+        if room.state == .WAITING_SEALED && room.post_turn {
+            if rendezvous.post(rendezvous.user, name, room.side | 0x8000_0000, room.sealed_note[:PAIR_NOTE_HEADER + room.sealed_length]) {
+                room.sealed_posted = true
+            }
+        } else {
+            rendezvous.post(rendezvous.user, name, room.side, room.message_note[:])
         }
     }
     if now_ms - room.poll_ms < RENDEZVOUS_POLL_MS {
