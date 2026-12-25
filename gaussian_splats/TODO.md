@@ -19,7 +19,7 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] The read ahead measured in headless Chrome with a delayed fetch (`web_stream --measure`): 3 pages ahead settles 1.8 times faster than none, 8 no better.
 - [x] Prefetch of chunks just outside the view: `StreamPrefetch` (2026-12-23, free blocks only, demo key U uses it with margin 1.4).
 - [x] (medium) Reader for the trainer `.ply` (`ply.odin`, tested on a file made in memory).
-- [x] (low) glTF reader: nodes that turn splats differently keep their harmonics (each primitive's coefficients are turned by its own rotation, `ShRotationMake`; 2026-12-24, tested on a synthetic file only). (SPZ versions 1 to 3 are done; version 4, zstd, is not.)
+- [x] (low) glTF reader: nodes that turn splats differently keep their harmonics (each primitive's coefficients are turned by its own rotation, `ShRotationMake`; 2026-12-24, tested on a synthetic file only). (SPZ versions 1 to 3 are done; version 4, zstd, since 2026-12-25: `zstd.odin`, `SpzV4Unpack`.)
 - [x] (medium) Spherical harmonics on the CPU (`sh.odin`); see the next item for the GPU.
 - [x] (medium) Spherical harmonics on the GPU (coefficient texture, evaluated in the vertex shader; raylib and Karl2D D3D11 checked against the CPU shading).
 - [x] Karl2D harmonics shader on its GLSL path: OpenGL ran and agrees with the CPU (2026-12-23, needed a flip of the target).

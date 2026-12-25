@@ -37,12 +37,22 @@ main :: proc() {
     defer delete(bytes_read)
     is_ply: bool = strings.has_suffix(os.args[1], ".ply")
     is_spz: bool = strings.has_suffix(os.args[1], ".spz")
-    // an SPZ file is a gzip stream: the library reads its plain bytes
+    // an SPZ file of version 1 to 3 is a gzip stream, version 4 has zstd frames: the library reads the plain bytes of both
     plain: [dynamic]u8
     defer delete(plain)
+    zstd_scratch: ^splats.ZstdScratch
+    defer free(zstd_scratch)
     source: []u8 = bytes_read
     if is_spz {
-        if deflate.decompress_gzip(&plain, bytes_read) != nil {
+        if splats.SpzIsV4(bytes_read) {
+            size, sized := splats.SpzV4PlainSize(bytes_read)
+            zstd_scratch = new(splats.ZstdScratch)
+            resize(&plain, size)
+            if !sized || !splats.SpzV4Unpack(bytes_read, plain[:], zstd_scratch) {
+                fmt.println("cannot read the SPZ version 4 file:", os.args[1])
+                os.exit(1)
+            }
+        } else if deflate.decompress_gzip(&plain, bytes_read) != nil {
             fmt.println("not a gzip stream:", os.args[1])
             os.exit(1)
         }
