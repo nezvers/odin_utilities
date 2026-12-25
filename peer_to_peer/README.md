@@ -7,7 +7,7 @@ Run from this folder (`cd peer_to_peer`); the commands for checking the whole re
 ```sh
 odin test . -strict-style -vet                          # tests
 odin run demo_karl2d                                    # the sample game (also demo_raylib); `-- <code or link>` joins at once
-odin run demo_karl2d/build_web -- --serve               # its web version on http://127.0.0.1:8000/
+odin run demo_karl2d/build_web -- --serve               # its web version on a free port (printed)
 odin run tool/bench -o:speed                            # message delay and throughput on a simulated line
 odin run tool/chat -- host Ann --derp
 odin run tool/derp

@@ -167,7 +167,7 @@ test_build_a_web_version :: proc(t: ^testing.T) {
     if temp_error != nil {
         testing.fail_now(t, "no temp directory")
     }
-    directory: string = fmt.tprintf("%s/odin_utilities_web_build_test", temp)
+    directory: string = fmt.tprintf("%s/odin_utilities_web_build_test_%d", temp, os.get_pid())
     os.remove_all(directory)
     os.make_directory_all(directory)
     defer os.remove_all(directory)

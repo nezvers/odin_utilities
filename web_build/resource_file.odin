@@ -19,7 +19,7 @@ test_load_from_disk_then_embedded_then_nothing :: proc(t: ^testing.T) {
     if temp_error != nil {
         testing.fail_now(t, "no temp directory")
     }
-    directory: string = fmt.tprintf("%s/odin_utilities_resource_test", temp)
+    directory: string = fmt.tprintf("%s/odin_utilities_resource_test_%d", temp, os.get_pid())
     os.make_directory_all(fmt.tprintf("%s/sub", directory))
     defer os.remove_all(directory)
     testing.expect_value(t, os.write_entire_file(fmt.tprintf("%s/sub/disk.txt", directory), "from disk"), nil)
