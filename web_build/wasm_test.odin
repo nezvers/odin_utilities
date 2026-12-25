@@ -38,7 +38,7 @@ test_a_wasm_binary_is_read_for_its_imports_and_exports :: proc(t: ^testing.T) {
 test_a_freestanding_module_is_built_and_checked :: proc(t: ^testing.T) {
     temp, temp_error := os.temp_directory(context.temp_allocator)
     if temp_error != nil { testing.fail_now(t, "no temp directory") }
-    directory: string = fmt.tprintf("%s/odin_utilities_wasm_build_test", temp)
+    directory: string = fmt.tprintf("%s/odin_utilities_wasm_build_test_%d", temp, os.get_pid())
     os.remove_all(directory)
     os.make_directory_all(directory)
     defer os.remove_all(directory)

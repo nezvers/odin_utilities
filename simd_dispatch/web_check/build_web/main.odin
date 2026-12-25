@@ -23,7 +23,8 @@ main :: proc() {
 	// the paths of this tool are relative to odin_utilities: it works from any folder (`odin run demo_web/build_web` inside the library too)
 	_ = os.set_working_directory(#directory + "../../..")
 	open_browser, build_only, headless: bool
-	port: int = 8000
+	// 0: a port the system says is free, so two runs at once never meet (the address is printed)
+	port: int = 0
 	arguments: []string = os.args[1:]
 	for i := 0; i < len(arguments); i += 1 {
 		switch arguments[i] {
@@ -58,7 +59,7 @@ main :: proc() {
 	if headless { os.exit(runHeadless()) }
 	server: web_serve.Server
 	if !web_serve.ServerInit(&server, {directory = SOURCE + "/bin/web", port = port, log = true}) {
-		fmt.eprintfln("Could not listen on port %d, is something else using it?", port)
+		if port != 0 { fmt.eprintfln("Could not listen on port %d, is something else using it?", port) } else { fmt.eprintln("Could not listen on a free port") }
 		os.exit(1)
 	}
 	defer web_serve.ServerShutdown(&server)

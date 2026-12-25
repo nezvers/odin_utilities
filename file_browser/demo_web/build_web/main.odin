@@ -30,7 +30,8 @@ main :: proc() {
 	drive_browser: Maybe(browser_drive.Browser)
 	screenshots: string
 	update_golden: bool
-	port: int = 8000
+	// 0: a port the system says is free, so two runs at once never meet (the address is printed)
+	port: int = 0
 	odin_arguments: [dynamic]string
 	arguments: []string = os.args[1:]
 	for i := 0; i < len(arguments); i += 1 {
@@ -102,7 +103,7 @@ main :: proc() {
 
 	server: web_serve.Server
 	if !web_serve.ServerInit(&server, {directory = SOURCE + "/bin/web", port = port, log = true}) {
-		fmt.eprintfln("Could not listen on port %d, is something else using it?", port)
+		if port != 0 { fmt.eprintfln("Could not listen on port %d, is something else using it?", port) } else { fmt.eprintln("Could not listen on a free port") }
 		os.exit(1)
 	}
 	defer web_serve.ServerShutdown(&server)

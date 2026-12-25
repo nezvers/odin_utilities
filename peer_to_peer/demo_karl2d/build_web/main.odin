@@ -1,7 +1,7 @@
 // Builds the web version of the sample game into demo_karl2d/web/bin/web.
 //
 //   odin run demo_karl2d/build_web                  build (from p2p; works from any folder)
-//   odin run demo_karl2d/build_web -- --serve       build, then serve it on http://127.0.0.1:8000/ until stopped
+//   odin run demo_karl2d/build_web -- --serve       build, then serve it on a free port (printed) until stopped
 //   odin run demo_karl2d/build_web -- --check       build, load it in a headless browser and report console errors (no network)
 //   odin run demo_karl2d/build_web -- --play        build, then both directions, meeting at a public relay (internet) and going direct: host here without a window, a headless
 //                                                   page joins by its link, a key held in the page moves its square here; then "Host a game" is clicked
@@ -102,8 +102,9 @@ main :: proc() {
     }
     if serve {
         server: ^Server = new(Server)
-        if !web_serve.ServerInit(&server.server, {directory = output, port = 8000}) {
-            fmt.eprintln("port 8000 is taken")
+        // a port the system says is free, so two runs at once never meet (the address is printed)
+        if !web_serve.ServerInit(&server.server, {directory = output, port = 0}) {
+            fmt.eprintln("could not listen on a free port")
             os.exit(1)
         }
         fmt.printfln("open http://127.0.0.1:%d/   (join a game: add #<code>)", server.server.port)
