@@ -21,7 +21,7 @@ uploaded: int
 sync_target: k2.Render_Texture
 
 particlesInstall :: proc() {
-    demo_common.particles_drawer = {name = "Karl2D 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync}
+    demo_common.particles_drawer = {name = "Karl2D 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync, sort_output = .ORDER}
 }
 
 particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
@@ -70,7 +70,7 @@ draw_scene :: proc(depth: bool, far: f32) {
     }
 }
 
-particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8, softness, thickness: f32, sorted: []gp.GpuParticle = nil) -> (native: rawptr, flipped: bool) {
+particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8, softness, thickness: f32, sorted: []gp.GpuParticle = nil, order: []f32 = nil) -> (native: rawptr, flipped: bool) {
     if target.render_target == k2.RENDER_TARGET_NONE || target_size != {width, height} {
         if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
         if depth_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(depth_target) }
@@ -93,8 +93,8 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
     draw_scene(false, view.far)
     scene: gk.SceneDepth = {texture = depth_target.texture, far = view.far, softness = softness, thickness = thickness} if softness > 0 else {}
-    if sorted != nil {
-        gk.DrawerDrawSorted(&drawer, s, sorted, atlas, scene = scene)
+    if order != nil {
+        gk.DrawerDrawSorted(&drawer, s, order, atlas, scene = scene)
     } else {
         gk.DrawerDraw(&drawer, s, atlas, scene = scene)
     }

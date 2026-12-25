@@ -16,7 +16,7 @@ import kit "../../../demo_kit"
 // Each count runs four variants: DRAW (soft particles, sprites of a spark's size: about 8 pixels across at the middle of the cloud), HARD
 // (the same without the depth texture), TINY (sprites under a pixel: the vertex work without the fill) and UPLOAD (the whole ring marked
 // dirty every frame: the worst case of the copy), and SORTED (ParticleSystemSort on the CPU every frame, its own column, then the sorted
-// draw, which copies every living particle), THREADS (the same sort on a ParticleSortPool).
+// draw, which copies every living particle on raylib and only the slots on Karl2D), THREADS (the same sort on a ParticleSortPool).
 @(private = "package")
 demo_measure: kit.Demo = {
     name = "measure",
@@ -59,7 +59,8 @@ done: bool
 init :: proc(ctx: ^kit.Context) {
     atlas_make()
     ring = make([]gp.GpuParticle, CAPACITY)
-    sort_buffers = gp.ParticleSortBuffersMake(CAPACITY)
+    // init runs after the framework's main installed the drawer, so the sort writes what its sorted draw takes
+    sort_buffers = gp.ParticleSortBuffersMake(CAPACITY, particles_drawer.sort_output)
     sort_pool = gp.ParticleSortPoolStart()
     gp.ParticleSystemInit(&system, ring, {ATLAS_W, ATLAS_H}, seed = 5)
     drawer_ready = particles_drawer.init != nil && particles_drawer.init(atlas_pixels[:], ATLAS_W, ATLAS_H, CAPACITY)
@@ -127,15 +128,22 @@ draw :: proc(ctx: ^kit.Context) {
     // an empty queue first: else the timed sync also waits for the kit's last frame and its present (raylib moved 2.7 to 5.4 ms between launches)
     particles_drawer.sync()
     sorted: []gp.GpuParticle = nil
+    order: []f32 = nil
     sort_start: time.Tick = time.tick_now()
     if current.variant == .SORTED || current.variant == .THREADS {
-        count: int = gp.ParticleSystemSort(&system, view.eye, linalg.normalize(view.target - view.eye), &sort_buffers,
-            sort_pool if current.variant == .THREADS else nil)
-        sorted = sort_buffers.sorted[:count]
+        pool: ^gp.ParticleSortPool = sort_pool if current.variant == .THREADS else nil
+        forward: [3]f32 = linalg.normalize(view.target - view.eye)
+        if particles_drawer.sort_output == .PARTICLES {
+            count: int = gp.ParticleSystemSort(&system, view.eye, forward, &sort_buffers, pool)
+            sorted = sort_buffers.sorted[:count]
+        } else {
+            count: int = gp.ParticleSystemSortOrder(&system, view.eye, forward, &sort_buffers, pool)
+            order = sort_buffers.order[:count]
+        }
     }
     sort_ms: f64 = time.duration_milliseconds(time.tick_since(sort_start))
     start: time.Tick = time.tick_now()
-    native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, softness, 1, sorted)
+    native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, softness, 1, sorted, order)
     rendered: time.Tick = time.tick_now()
     particles_drawer.sync()
     synced: time.Tick = time.tick_now()

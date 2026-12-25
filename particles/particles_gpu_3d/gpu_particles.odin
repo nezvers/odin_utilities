@@ -376,16 +376,26 @@ SORT_BUCKETS :: 4096
 SORT_LANES_MAX :: 8
 SORT_PARALLEL_MIN :: 20000
 
-// What a sort needs, for a ring of `capacity` slots (ParticleSortBuffersMake), and its result: `sorted[:count]` farthest first.
+// What a sort gives: whole particles (ParticleSystemSort, for a glue that draws a copy) or only their slots (ParticleSystemSortOrder, for a
+// glue whose shader reads the ring through them: 4 bytes a particle instead of 128 to move and upload)
+ParticleSortOutput :: enum { PARTICLES, ORDER }
+
+// What a sort needs, for a ring of `capacity` slots (ParticleSortBuffersMake), and its result: `sorted[:count]` or `order[:count]`,
+// farthest first.
 ParticleSortBuffers :: struct {
-    sorted: []GpuParticle, // the living particles in back to front order: what a glue's sorted draw uploads
+    sorted: []GpuParticle, // PARTICLES: the living particles in back to front order, what a glue's sorted draw uploads
+    order:  []f32,         // ORDER: their ring slots in back to front order, as floats (exact up to 16 777 216) for a float texture
     depth:  []f32,         // per ring slot: the depth along the view, +inf for a dead slot
     keys:   []u16,         // per ring slot: the bucket, SORT_DEAD for a dead slot
     counts: []u32,         // SORT_LANES_MAX * SORT_BUCKETS: each lane's bucket counts, then where its particles of a bucket go
 }
 
-ParticleSortBuffersMake :: proc(capacity: int, allocator := context.allocator) -> (b: ParticleSortBuffers) {
-    b.sorted = make([]GpuParticle, capacity, allocator)
+ParticleSortBuffersMake :: proc(capacity: int, output: ParticleSortOutput = .PARTICLES, allocator := context.allocator) -> (b: ParticleSortBuffers) {
+    assert(capacity <= 1 << 24, "a slot is kept as a float")
+    switch output {
+    case .PARTICLES: b.sorted = make([]GpuParticle, capacity, allocator)
+    case .ORDER:     b.order = make([]f32, capacity, allocator)
+    }
     b.depth = make([]f32, capacity, allocator)
     b.keys = make([]u16, capacity, allocator)
     b.counts = make([]u32, SORT_LANES_MAX * SORT_BUCKETS, allocator)
@@ -394,6 +404,7 @@ ParticleSortBuffersMake :: proc(capacity: int, allocator := context.allocator) -
 
 ParticleSortBuffersDelete :: proc(b: ^ParticleSortBuffers, allocator := context.allocator) {
     delete(b.sorted, allocator)
+    delete(b.order, allocator)
     delete(b.depth, allocator)
     delete(b.keys, allocator)
     delete(b.counts, allocator)
@@ -404,11 +415,25 @@ ParticleSortBuffersDelete :: proc(b: ^ParticleSortBuffers, allocator := context.
 // answers how many. The ring is not changed (its dirty runs stay for the unsorted path). `pool` (ParticleSortPoolStart) splits the work
 // over its threads; nil, on the web, or for a small ring it runs on the caller. The result is the same either way.
 ParticleSystemSort :: proc(s: ^ParticleSystem, eye, forward: [3]f32, b: ^ParticleSortBuffers, pool: ^ParticleSortPool = nil) -> (count: int) {
-    assert(len(b.sorted) >= s.high_water && len(b.depth) >= s.high_water && len(b.keys) >= s.high_water && len(b.counts) >= SORT_LANES_MAX * SORT_BUCKETS)
+    assert(len(b.sorted) >= s.high_water)
+    return sortStart(s, eye, forward, b, pool, false)
+}
+
+// The same order as ParticleSystemSort, but only the ring slots of the particles go into `b.order` (made with `.ORDER`): what a shader
+// that reads the ring through a list of slots needs (the Karl2D glue's DrawerDrawSorted). At 500 000 particles that is 2 MB to write and
+// upload instead of 61 MB, and the ring itself keeps uploading only its spawns.
+ParticleSystemSortOrder :: proc(s: ^ParticleSystem, eye, forward: [3]f32, b: ^ParticleSortBuffers, pool: ^ParticleSortPool = nil) -> (count: int) {
+    assert(len(b.order) >= s.high_water)
+    return sortStart(s, eye, forward, b, pool, true)
+}
+
+@(private)
+sortStart :: proc(s: ^ParticleSystem, eye, forward: [3]f32, b: ^ParticleSortBuffers, pool: ^ParticleSortPool, order: bool) -> int {
+    assert(len(b.depth) >= s.high_water && len(b.keys) >= s.high_water && len(b.counts) >= SORT_LANES_MAX * SORT_BUCKETS)
     if s.time >= s.last_death || s.high_water == 0 {
         return 0
     }
-    job: SortJob = {s = s, eye = eye, forward = forward, b = b, lanes = 1}
+    job: SortJob = {s = s, eye = eye, forward = forward, b = b, lanes = 1, order = order}
     sortRun(&job, pool)
     return job.count
 }
@@ -426,6 +451,7 @@ SortJob :: struct {
     lanes:       int,
     lane_near:   [SORT_LANES_MAX]f32,
     lane_far:    [SORT_LANES_MAX]f32,
+    order:       bool, // slots into b.order, else whole particles into b.sorted
     count:       int,
 }
 
@@ -511,6 +537,15 @@ sortScatter :: proc(job: ^SortJob, lane: int) {
     particles: []GpuParticle = job.s.particles
     offsets: []u32 = b.counts[lane * SORT_BUCKETS:][:SORT_BUCKETS]
     first, last := sortSlots(job, lane)
+    if job.order {
+        for slot in first ..< last {
+            key: u16 = b.keys[slot]
+            if key == SORT_DEAD { continue }
+            b.order[offsets[key]] = f32(slot)
+            offsets[key] += 1
+        }
+        return
+    }
     for slot in first ..< last {
         key: u16 = b.keys[slot]
         if key == SORT_DEAD { continue }
