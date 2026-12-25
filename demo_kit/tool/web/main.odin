@@ -133,14 +133,14 @@ main :: proc() {
             for entry in CHOOSERS {
                 if entry.library != library { continue }
                 found = true
-                code: int = chooserDrive(entry, fmt.tprintf("%s/bin/web", config.source_directory), browser.? or_else .CHROME)
+                code: int = chooserDrive(entry, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory, browser.? or_else .CHROME)
                 if code == 3 { unchecked += 1 } else if code != 0 { failures += 1 }
             }
             if !found { fail(fmt.tprintf("%s has no chooser check (CHOOSERS in chooser.odin)", library)) }
             continue
         }
         if !check {
-            fmt.printfln("ok   %-20s %s/bin/web", library, config.source_directory)
+            fmt.printfln("ok   %-20s %s", library, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory)
             continue
         }
         // writing a "golden" is how web_build saves what the page shows; nothing is compared
@@ -293,7 +293,7 @@ desktopFiles :: proc(library, directory: string) {
         text: string = string(data)
         text, _ = strings.replace(text, "package demo_karl2d", "package game", 1, context.temp_allocator)
         text = relocatePaths(text, library)
-        if write_err := os.write_entire_file(fmt.tprintf("%s/%s", directory, entry.name), transmute([]u8)text); write_err != nil { fail(fmt.tprintf("cannot write %s/%s: %v", directory, entry.name, write_err)) }
+        writeChanged(fmt.tprintf("%s/%s", directory, entry.name), text)
     }
 }
 
@@ -359,6 +359,14 @@ installs :: proc(statement: string) -> bool {
     return true
 }
 
+// A file of the host package, written only when it differs: two runs at once (tool/test of two agents) make the same text, and a rewrite could be read
+// half written by the compiler of the other run. What is served goes to a folder per run (web_build WEB_BUILD_OUT).
+writeChanged :: proc(path: string, text: string) {
+    now, _ := os.read_entire_file(path, context.temp_allocator)
+    if string(now) == text { return }
+    if err := os.write_entire_file(path, transmute([]u8)text); err != nil { fail(fmt.tprintf("cannot write %s: %v", path, err)) }
+}
+
 hostWrite :: proc(library: string, odin_arguments: []string) -> web_build.WebBuildConfig {
     // one level below OUTPUT whatever the library's depth is, so the imports of HOST are the same for all
     flat, _ := strings.replace_all(library, "/", "_")
@@ -369,7 +377,7 @@ hostWrite :: proc(library: string, odin_arguments: []string) -> web_build.WebBui
     setup, options := desktopSetup(library)
     desktopFiles(library, directory)
     source: string = fmt.aprintf(HOST, library, setup, options, SCRIPT_STEPS)
-    if err := os.write_entire_file(fmt.tprintf("%s/host.odin", directory), transmute([]u8)source); err != nil { fail(fmt.tprintf("cannot write the host of %s: %v", library, err)) }
+    writeChanged(fmt.tprintf("%s/host.odin", directory), source)
     // the sound of Karl2D needs its two scripts, also for a demo that plays nothing: the module imports them
     copy_files: [dynamic]string
     scripts: [dynamic]string

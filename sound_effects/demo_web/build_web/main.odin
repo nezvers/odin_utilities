@@ -57,9 +57,10 @@ main :: proc() {
 		odin_arguments = odin_arguments[:],
 	}
 	if !no_build && !web_build.WebBuild(config) { os.exit(1) }
-	fmt.printfln("Done: %s/bin/web", SOURCE)
+	output: string = web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory
+	fmt.printfln("Done: %s", output)
 	if browser, drive_it := drive_browser.?; drive_it {
-		os.exit(drive.DragSlider(SOURCE + "/bin/web", browser, update_golden))
+		os.exit(drive.DragSlider(output, browser, update_golden))
 	}
 	if check {
 		result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, min_colors = DRAWN_COLORS)

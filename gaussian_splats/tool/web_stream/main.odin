@@ -16,11 +16,14 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import browser_drive "../../../browser_automation"
+import web_build "../../../web_build"
 import web_serve "../../../web_file_server"
 import splats "../.."
 
-SITE :: "web_demos/gaussian_splats_stream"
-PAGE :: "web_demos/gaussian_splats/bin/web"
+// what demo_kit/tool/web builds, and the site beside it (both under the folder of WEB_BUILD_OUT when tool/test sets one, so two runs at once never share them)
+PAGE_SOURCE :: "web_demos/gaussian_splats"
+SITE: string
+PAGE: string
 // the first file the page looks for (demo_common STREAM_PATHS, under assets/)
 CHUNK_FILE :: "assets/gaussian_splats/bonsai-7k.splatc"
 COUNT :: 60000
@@ -100,6 +103,8 @@ makeSite :: proc(real_file: string) {
 
 main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
+    SITE = web_build.WebBuildOutDirectory("web_demos/gaussian_splats_stream", "")
+    PAGE = web_build.WebBuildGetPaths({source_directory = PAGE_SOURCE}).output_directory
     browser: browser_drive.Browser = .CHROME
     // `--gpu` anywhere: Chrome renders with the graphics card instead of the software renderer (timings of a page want the card)
     args: [dynamic]string
@@ -132,7 +137,11 @@ main :: proc() {
         os.exit(3)
     }
     // the page: the tool of demo_kit builds it and loads it once (its own check)
-    state, stdout, stderr, run_err := os.process_exec({command = {"odin", "run", "demo_kit/tool/web", "--", "gaussian_splats", "--check"}}, context.temp_allocator)
+    // its program goes to a temp file of this process: `odin run` without -out would write web.exe into the checkout, where another run builds it too
+    temp, _ := os.temp_directory(context.temp_allocator)
+    program: string = fmt.tprintf("%s/odin_utilities_web_stream_tool_%d.exe", temp, os.get_pid())
+    defer os.remove(program)
+    state, stdout, stderr, run_err := os.process_exec({command = {"odin", "run", "demo_kit/tool/web", fmt.tprintf("-out:%s", program), "--", "gaussian_splats", "--check"}}, context.temp_allocator)
     // the tool prints its reasons on either stream (a missing karl2d checkout was reported as an empty "did not build")
     if run_err != nil || state.exit_code != 0 { fail(fmt.tprintf("the page did not build: %s %s", strings.trim_space(string(stdout)), strings.trim_space(string(stderr)))) }
     makeSite(measure_file)

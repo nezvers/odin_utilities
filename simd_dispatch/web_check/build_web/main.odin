@@ -54,11 +54,12 @@ main :: proc() {
 		imports_js = "simdWebCheckImports",
 	}
 	if !web_build.WebBuild(config) { os.exit(1) }
-	fmt.printfln("Done: %s/bin/web", SOURCE)
+	output: string = web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory
+	fmt.printfln("Done: %s", output)
 	if build_only { return }
-	if headless { os.exit(runHeadless()) }
+	if headless { os.exit(runHeadless(output)) }
 	server: web_serve.Server
-	if !web_serve.ServerInit(&server, {directory = SOURCE + "/bin/web", port = port, log = true}) {
+	if !web_serve.ServerInit(&server, {directory = output, port = port, log = true}) {
 		if port != 0 { fmt.eprintfln("Could not listen on port %d, is something else using it?", port) } else { fmt.eprintln("Could not listen on a free port") }
 		os.exit(1)
 	}
@@ -77,9 +78,9 @@ ServeJob :: struct {
 
 // Serve the build and let every installed browser (Chrome, Edge, Firefox) load it, print what the title of the page says: the page runs the check in the start of its wasm and reports there.
 // Exit codes: 0 every browser passed, 1 one failed, 3 no browser is installed.
-runHeadless :: proc() -> int {
+runHeadless :: proc(output: string) -> int {
 	server: web_serve.Server
-	if !web_serve.ServerInit(&server, {directory = SOURCE + "/bin/web", port = 0}) {
+	if !web_serve.ServerInit(&server, {directory = output, port = 0}) {
 		fmt.eprintln("could not listen on a free port")
 		return 1
 	}

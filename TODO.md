@@ -9,4 +9,3 @@ Tick an item when it is done and verified (tests pass, committed). The ui items 
 - [x] `thread_lanes`: barrier, broadcast and index range for fan out of non realtime work
 
 ## Tools
-- [ ] (medium) `tool/test --browser`: two runs at once still build a web page into the same folder, `<source>/bin/web` of `web_build.WebBuild` (the page checks of `file_browser`, `sound_effects`, `simd_dispatch`, the demo pages): one run can serve a half written `.wasm` of the other. Ports, temp folders and the probe profile are per run since 2026-12-25. Fix: an output folder per run when the caller asks for one (the tools take it from `tool/test`), on every platform.

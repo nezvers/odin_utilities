@@ -36,11 +36,32 @@ WebBuildPaths :: struct {
     output_directory: string,   // what is served
 }
 
+// A folder in this environment variable takes what is served: `<folder>/<source, its separators as _>/bin/web`. Two runs at once (tool/test gives each
+// its own folder) then never build into one folder, where a server of one could hand out half of the other's main.wasm. The generated entry stays beside
+// the source, it imports the source by a relative path; it is written only when it differs, so a run never rewrites what another one is compiling.
+WEB_BUILD_OUT :: "WEB_BUILD_OUT"
+
 WebBuildGetPaths :: proc(config: WebBuildConfig, allocator := context.allocator) -> WebBuildPaths {
     return {
         build_directory = fmt.aprintf("%s/build/web", config.source_directory, allocator = allocator),
-        output_directory = fmt.aprintf("%s/bin/web", config.source_directory, allocator = allocator),
+        output_directory = WebBuildOutDirectory(config.source_directory, "bin/web", allocator),
     }
+}
+
+// `<source>/<below>`, or the same under the folder of WEB_BUILD_OUT when it is set (for the outputs of other builders too, browser_extension)
+WebBuildOutDirectory :: proc(source: string, below: string, allocator := context.allocator) -> string {
+    return webBuildOutUnder(os.get_env(WEB_BUILD_OUT, context.temp_allocator), source, below, allocator)
+}
+
+webBuildOutUnder :: proc(root: string, source: string, below: string, allocator := context.allocator) -> string {
+    if len(root) == 0 { return strings.clone(source, allocator) if below == "" else fmt.aprintf("%s/%s", source, below, allocator = allocator) }
+    flat: []u8 = transmute([]u8)strings.clone(strings.trim_right(source, "/\\"), context.temp_allocator)
+    for &c in flat {
+        if c == '/' || c == '\\' || c == ':' { c = '_' }
+    }
+    base: string = strings.trim_right(root, "/\\")
+    if below == "" { return fmt.aprintf("%s/%s", base, string(flat), allocator = allocator) }
+    return fmt.aprintf("%s/%s/%s", base, string(flat), below, allocator = allocator)
 }
 
 // index.html for the config, the template with its placeholders filled in
@@ -96,7 +117,9 @@ WebBuildTry :: proc(config: WebBuildConfig) -> WebBuildResult {
     }
 
     // the entry imports the source package, which is two folders up from build/web
-    if os.write_entire_file(fmt.tprintf("%s/web_entry.odin", paths.build_directory), WEB_ENTRY_TEMPLATE) != nil {
+    entry_path: string = fmt.tprintf("%s/web_entry.odin", paths.build_directory)
+    entry_now, _ := os.read_entire_file(entry_path, context.temp_allocator)
+    if string(entry_now) != string(WEB_ENTRY_TEMPLATE) && os.write_entire_file(entry_path, WEB_ENTRY_TEMPLATE) != nil {
         return {message = fmt.tprintf("web_build: could not write the entry")}
     }
     if os.write_entire_file(fmt.tprintf("%s/index.html", paths.output_directory), WebBuildIndexHtml(config, context.temp_allocator)) != nil {
@@ -159,6 +182,10 @@ test_paths :: proc(t: ^testing.T) {
     paths: WebBuildPaths = WebBuildGetPaths({source_directory = "game"}, context.temp_allocator)
     testing.expect_value(t, paths.build_directory, "game/build/web")
     testing.expect_value(t, paths.output_directory, "game/bin/web")
+    testing.expect_value(t, webBuildOutUnder("", "game", "bin/web", context.temp_allocator), "game/bin/web")
+    testing.expect_value(t, webBuildOutUnder("/tmp/run/", "web_demos/particles", "bin/web", context.temp_allocator), "/tmp/run/web_demos_particles/bin/web")
+    testing.expect_value(t, webBuildOutUnder("C:\\t", "a\\b/", "", context.temp_allocator), "C:\\t/a_b")
+    testing.expect_value(t, webBuildOutUnder("", "a/bin/extension", "", context.temp_allocator), "a/bin/extension")
 }
 
 @(test)
@@ -196,7 +223,7 @@ shutdown :: proc() {}
         testing.fail_now(t, "the web build failed")
     }
 
-    output: string = fmt.tprintf("%s/bin/web", directory)
+    output: string = WebBuildGetPaths(config, context.temp_allocator).output_directory
     wasm, wasm_error := os.read_entire_file(fmt.tprintf("%s/main.wasm", output), context.temp_allocator)
     testing.expect_value(t, wasm_error, nil)
     testing.expect(t, len(wasm) > 8 && wasm[0] == 0 && wasm[1] == 'a' && wasm[2] == 's' && wasm[3] == 'm', "a wasm binary")

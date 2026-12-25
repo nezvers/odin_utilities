@@ -48,7 +48,7 @@ main :: proc() {
 	if !web_build.WebBuild(config) {
 		os.exit(1)
 	}
-	fmt.println("Done: demo_karl2d/game/bin/web. Serve that folder, for example `python -m http.server` inside of it.")
+	fmt.printfln("Done: %s. Serve that folder, for example `python -m http.server` inside of it.", web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory)
 	if check {
 		result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, browser, min_colors = DRAWN_COLORS, golden = GOLDEN, update_golden = update_golden)
 		fmt.printfln("page check: %v %s", result.status, result.message)

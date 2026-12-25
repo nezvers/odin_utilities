@@ -87,10 +87,11 @@ main :: proc() {
 		odin_arguments = odin_arguments[:],
 	}
 	if !no_build && !web_build.WebBuild(config) { os.exit(1) }
-	fmt.printfln("Done: %s/bin/web", SOURCE)
+	output: string = web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory
+	fmt.printfln("Done: %s", output)
 	if browser, drive_it := drive_browser.?; drive_it {
 		// the click-through in a real browser (exit code 3 when it is not installed)
-		os.exit(drive.ClickThrough(SOURCE + "/bin/web", browser, screenshots, update_golden))
+		os.exit(drive.ClickThrough(output, browser, screenshots, update_golden))
 	}
 	if check {
 		// the page is loaded in a headless Chrome or Edge: what only a browser sees (a wrong import name, a 404) is reported
@@ -102,14 +103,14 @@ main :: proc() {
 	if !serve { return }
 
 	server: web_serve.Server
-	if !web_serve.ServerInit(&server, {directory = SOURCE + "/bin/web", port = port, log = true}) {
+	if !web_serve.ServerInit(&server, {directory = output, port = port, log = true}) {
 		if port != 0 { fmt.eprintfln("Could not listen on port %d, is something else using it?", port) } else { fmt.eprintln("Could not listen on a free port") }
 		os.exit(1)
 	}
 	defer web_serve.ServerShutdown(&server)
 	buffer: [64]u8
 	url: string = web_serve.ServerUrl(&server, buffer[:])
-	fmt.printfln("Serving %s at %s (Ctrl+C to stop)", SOURCE + "/bin/web", url)
+	fmt.printfln("Serving %s at %s (Ctrl+C to stop)", output, url)
 	if open_browser { web_serve.ServerOpenBrowser(url) }
 	web_serve.ServerRun(&server)
 }

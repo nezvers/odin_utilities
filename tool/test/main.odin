@@ -703,6 +703,18 @@ jobWorker :: proc(data: rawptr) {
 
 // Runs a program with its stdout and stderr in one file; gives the exit code and what it wrote. The file is removed.
 // Both live in the folder of this run (`work.odin`), and an `odin run|build|test` gets its program built there.
+// The environment of this process with one variable set (replaced when it is there)
+environmentWith :: proc(name: string, value: string) -> []string {
+    environment: [dynamic]string
+    current, environ_error := os.environ(context.allocator)
+    prefix: string = fmt.tprintf("%s=", name)
+    if environ_error == nil {
+        for entry in current { if !strings.has_prefix(entry, prefix) { append(&environment, entry) } }
+    }
+    append(&environment, fmt.aprintf("%s=%s", name, value))
+    return environment[:]
+}
+
 runToFile :: proc(description: os.Process_Desc, log_file_name: string) -> (exit_code: int, output: string, err: os.Error) {
     log_name: string = workPath(log_file_name)
     log_file: ^os.File = os.open(log_name, {.Write, .Create, .Trunc, .Inheritable}, os.Permissions_Default_File) or_return
@@ -1044,7 +1056,8 @@ runBrowserCheck :: proc(name: string, command: []string, working_dir: string) ->
     // so a check of 8 s was reported as 190 s.
     flat, _ := strings.replace_all(name, " ", "_", context.temp_allocator)
     log_name: string = fmt.tprintf("%s_browser_check.log", flat)
-    description: os.Process_Desc = {command = command, working_dir = working_dir}
+    // the pages and extensions it builds go into this run's folder (web_build WEB_BUILD_OUT), not beside their sources where another run builds the same
+    description: os.Process_Desc = {command = command, working_dir = working_dir, env = environmentWith("WEB_BUILD_OUT", workPath("web"))}
     exit_code, captured, err := runToFile(description, log_name)
     // A browser that did not come up in time (a loaded machine) says nothing about the page: once more. The drive programs print "<browser> did not start: <why>".
     if err == nil && exit_code != 0 && exit_code != 3 && strings.contains(captured, " did not start: ") {
