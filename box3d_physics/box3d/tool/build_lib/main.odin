@@ -94,9 +94,10 @@ buildWasm :: proc(source: string, lib_dir: string, object_dir: string) {
     }
     compat_h: string = fmt.tprintf("%s/wasm_compat.h", object_dir)
     compat_c: string = fmt.tprintf("%s/wasm_compat.c", object_dir)
-    // fscanf is declared by the shim headers but nothing links it: Box3D reads no files here
+    // fscanf is declared by the shim headers but nothing links it: Box3D reads no files here. puts is neither declared nor linked, and clang
+    // turns a printf of a constant line into it: without one the page fails to instantiate (`Import "env" "puts"`)
     _ = os.write_entire_file(compat_h, "#pragma once\n#include <stdio.h>\n#ifndef PRIx64\n#define PRIx64 \"llx\"\n#endif\n#ifndef PRIu64\n#define PRIu64 \"llu\"\n#endif\nint fscanf(FILE* restrict stream, const char* restrict format, ...);\n")
-    _ = os.write_entire_file(compat_c, "#include <stdio.h>\nint fscanf(FILE* restrict stream, const char* restrict format, ...) { (void)stream; (void)format; return -1; }\n")
+    _ = os.write_entire_file(compat_c, "#include <stdio.h>\nint fscanf(FILE* restrict stream, const char* restrict format, ...) { (void)stream; (void)format; return -1; }\nint puts(const char* text) { return fprintf(stdout, \"%s\\n\", text) < 0 ? -1 : 0; }\n")
     sources, err := os.read_all_directory_by_path(fmt.tprintf("%s/src", source), context.temp_allocator)
     if err != nil { return }
     objects: [dynamic]string
