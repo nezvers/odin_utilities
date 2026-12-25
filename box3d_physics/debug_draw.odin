@@ -23,6 +23,9 @@ DebugShapeKind :: enum u8 {
 
 DebugShapeSlot :: struct {
     kind: DebugShapeKind,
+    ground: bool,           // SetGroundShape: drawn with the procedural grid
+    body_type: b3.BodyType,
+    shape_id: b3.ShapeId,
     next_free: i32,
     sphere: b3.Sphere,
     capsule: b3.Capsule,
@@ -80,6 +83,9 @@ createDebugShape :: proc "c" (debug_shape: ^b3.DebugShape, user_context: rawptr)
     context = runtime.default_context()
     slot: ^DebugShapeSlot = allocSlot()
     if slot == nil { return nil }
+    slot.shape_id = debug_shape.shapeId
+    slot.body_type = b3.Body_GetType(b3.Shape_GetBody(debug_shape.shapeId))
+    slot.ground = string(b3.Shape_GetName(debug_shape.shapeId)) == GROUND_SHAPE_NAME
     switch debug_shape.type {
     case .sphereShape:
         slot.kind = .SPHERE
@@ -115,6 +121,27 @@ destroyDebugShape :: proc "c" (user_shape: rawptr, user_context: rawptr) {
     slot.next_free = debug_shapes.first_free
     debug_shapes.first_free = index + 1
 }
+
+GROUND_SHAPE_NAME :: "ground"    // BOX3D_GROUND_SHAPE_NAME of the C++ debug adapter
+
+// The ground of a sample: drawn with the procedural grid by a GPU drawer (SetGroundShape of the C++ debug adapter)
+SetGroundShape :: proc(shape_id: b3.ShapeId) {
+    if !b3.Shape_IsValid(shape_id) { return }
+    b3.Shape_SetName(shape_id, GROUND_SHAPE_NAME)
+    for &slot in debug_shapes.slots[:debug_shapes.used] {
+        if slot.kind != .FREE && slot.shape_id == shape_id { slot.ground = true }
+    }
+}
+
+// PBR of the C++ debug adapter: per body type (static, kinematic, dynamic), and the presets of the colour's high byte
+@(private="file")
+BODY_TYPE_METALLIC :: [3]f32{0, 0, 0}
+@(private="file")
+BODY_TYPE_ROUGHNESS :: [3]f32{0.70, 0.55, 0.40}
+@(private="file")
+PRESET_METALLIC :: [6]f32{0, 0, 0, 0, 0, 0.85}
+@(private="file")
+PRESET_ROUGHNESS :: [6]f32{0.50, 0.85, 0.65, 0.95, 0.30, 0.35}
 
 // Set the two callbacks of the world definition: do it before CreateWorld
 DebugShapesAttach :: proc(world_def: ^b3.WorldDef) {
@@ -233,6 +260,18 @@ drawShape :: proc "c" (user_shape: rawptr, transform: b3.WorldTransform, color: 
     slot: ^DebugShapeSlot = slotOf(user_shape)
     if slot == nil { return }
     rgba: Vec4 = MakeColor(color)
+    preset: u32 = u32(color) >> 24
+    type: int = clamp(int(slot.body_type), 0, 2)
+    if preset > 0 && preset < 6 {
+        metallic: [6]f32 = PRESET_METALLIC
+        roughness: [6]f32 = PRESET_ROUGHNESS
+        gpu_material = {metallic[preset], roughness[preset], slot.ground}
+    } else {
+        metallic: [3]f32 = BODY_TYPE_METALLIC
+        roughness: [3]f32 = BODY_TYPE_ROUGHNESS
+        gpu_material = {metallic[type], roughness[type], slot.ground}
+    }
+    defer gpu_material = {GPU_DEFAULT_METALLIC, GPU_DEFAULT_ROUGHNESS, false}
     switch slot.kind {
     case .FREE:
     case .SPHERE: DrawSolidSphere(transform, slot.sphere, rgba)

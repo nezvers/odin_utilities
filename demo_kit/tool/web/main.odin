@@ -47,8 +47,9 @@ GOLDEN_SHARE_PROPORTIONAL_TEXT :: 0.005
 // time a page gets to play its scripts, and how many frames of them it plays each time the browser asks for a frame
 SCRIPTS_MS :: 240_000
 // pages whose scripts take longer in the software renderer of a headless browser: particles_gpu_2d draws 100 000 living sprites with
-// WebGL on the CPU and took 492 s on a desktop PC (2026-12-25), so a runner gets almost twice that
-SLOW_SCRIPTS :: [?]struct { library: string, ms: int }{{"particles/particles_gpu_2d", 900_000}}
+// WebGL on the CPU and took 492 s on a desktop PC (2026-12-25), so a runner gets almost twice that; box3d_physics shades every pixel of its
+// GPU scene (PBR, AgX, ray traced spheres and capsules) the same way: 570 s for 9 565 frames (2026-12-26)
+SLOW_SCRIPTS :: [?]struct { library: string, ms: int }{{"particles/particles_gpu_2d", 900_000}, {"box3d_physics", 900_000}}
 SCRIPT_STEPS :: 4
 
 main :: proc() {

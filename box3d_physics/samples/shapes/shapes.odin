@@ -22,7 +22,7 @@ register_shapes :: proc "contextless" () {
     b3o.RegisterSample({category = "Shapes", name = "Single Buoyancy", create = single_buoyancy_create, controls = single_buoyancy_controls, step = single_buoyancy_step, render = single_buoyancy_render})
 }
 
-// not ported anywhere in this file: m_stepWhilePaused = false (the host has no such mode) and SetGroundShape (selection highlight)
+// not ported anywhere in this file: m_stepWhilePaused = false (the host has no such mode)
 
 // ------------------------------------------------------------------------------------------------
 // Inclined Plane
@@ -760,7 +760,7 @@ buoyancy_create :: proc(ctx: ^b3o.SampleContext) {
         half_height: f32 = 0.5 * BUOYANCY_HEIGHT
 
         floor: b3.BoxHull = b3.MakeOffsetBoxHull(outer, thickness, outer, {0, -thickness, 0})
-        _ = b3.CreateHullShape(ground_id, shape_def, &floor.base)
+        b3o.SetGroundShape(b3.CreateHullShape(ground_id, shape_def, &floor.base))
 
         wall: b3.BoxHull = b3.MakeOffsetBoxHull(thickness, half_height, outer, {outer, half_height, 0})
         _ = b3.CreateHullShape(ground_id, shape_def, &wall.base)

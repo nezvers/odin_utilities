@@ -190,7 +190,7 @@ overflow_create :: proc(ctx: ^b3o.SampleContext) {
     }
 
     overflow_data = shared.CreateOverflowColorPile(ctx.world)
-    // not ported: SetGroundShape (selection highlight of the ground shape)
+    b3o.SetGroundShape(overflow_data.ground_shape_id)
 }
 
 overflow_render :: proc(ctx: ^b3o.SampleContext) {

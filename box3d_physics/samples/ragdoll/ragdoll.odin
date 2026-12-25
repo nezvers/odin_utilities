@@ -213,8 +213,7 @@ buoyancy_create :: proc(ctx: ^b3o.SampleContext) {
         half_height: f32 = 0.5 * BUOYANCY_HEIGHT
 
         floor: b3.BoxHull = b3.MakeOffsetBoxHull(outer, thickness, outer, {0, -thickness, 0})
-        // not ported: SetGroundShape (selection highlight of the ground shape)
-        _ = b3.CreateHullShape(ground_id, shape_def, &floor.base)
+        b3o.SetGroundShape(b3.CreateHullShape(ground_id, shape_def, &floor.base))
 
         wall: b3.BoxHull = b3.MakeOffsetBoxHull(thickness, half_height, outer, {outer, half_height, 0})
         _ = b3.CreateHullShape(ground_id, shape_def, &wall.base)

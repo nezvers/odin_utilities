@@ -42,6 +42,7 @@ draw_sort: [3 * MAX_TRIANGLES]u32
 DrawBegin :: proc(camera: ^Camera) {
     if draw_list.tris == nil { rp.ListInit(&draw_list, draw_tris[:], draw_lines[:], draw_dots[:], draw_labels[:], draw_sort[:]) }
     draw_camera = camera
+    if gpu_scene.enabled { GpuSceneClear() }
     if camera == nil {
         rp.ListDisable(&draw_list)
         return
@@ -66,10 +67,19 @@ MakeColorAlpha :: proc "contextless" (hex: b3.HexColor, alpha: f32) -> Vec4 {
 
 // A triangle of the world, cut into pieces when it is long compared to its distance from the eye (a floor must not be sorted as one piece)
 DrawTriangleSolid :: proc(a, b, c: Vec3, color: Vec4, two_sided: bool = false) {
+    if gpu_scene.enabled {
+        GpuAppendTriangle(a, b, c, color)
+        return
+    }
     rp.TriangleSolid(&draw_list, a, b, c, color, two_sided)
 }
 
 DrawQuadSolid :: proc(a, b, c, d: Vec3, color: Vec4, two_sided: bool = false) {
+    if gpu_scene.enabled {
+        GpuAppendTriangle(a, b, c, color)
+        GpuAppendTriangle(a, c, d, color)
+        return
+    }
     rp.QuadSolid(&draw_list, a, b, c, d, color, two_sided)
 }
 
@@ -85,6 +95,10 @@ place :: proc "contextless" (transform: b3.Transform, point: Vec3) -> Vec3 {
 
 // Cube: `scale` is the full side length per axis
 DrawCube :: proc(transform: b3.Transform, scale: Vec3, color: Vec4) {
+    if gpu_scene.enabled {
+        GpuAppendCube(transform, scale, color)
+        return
+    }
     h: Vec3 = scale * 0.5
     p: [8]Vec3
     for i in 0 ..< 8 {
@@ -174,17 +188,33 @@ perpendicular :: proc "contextless" (v: Vec3) -> Vec3 {
 }
 
 DrawSphere :: proc(transform: b3.Transform, radius: f32, color: Vec4) {
+    if gpu_scene.enabled {
+        GpuAppendSphere(transform.p, transform.q, radius, color)
+        return
+    }
     rings, slices := levelOfDetail(transform.p, radius)
     drawRounded(transform, {}, {}, {0, 1, 0}, radius, color, rings, slices)
 }
 
 DrawSolidSphere :: proc(transform: b3.Transform, sphere: b3.Sphere, color: Vec4) {
+    if gpu_scene.enabled {
+        GpuAppendSphere(place(transform, sphere.center), transform.q, sphere.radius, color)
+        return
+    }
     rings, slices := levelOfDetail(place(transform, sphere.center), sphere.radius)
     drawRounded(transform, sphere.center, sphere.center, {0, 1, 0}, sphere.radius, color, rings, slices)
 }
 
 // A capsule between two points of the local frame
 DrawSolidCapsule :: proc(transform: b3.Transform, capsule: b3.Capsule, color: Vec4) {
+    if gpu_scene.enabled {
+        span: Vec3 = capsule.center2 - capsule.center1
+        length: f32 = Vec3Length(span)
+        local_axis: Vec3 = span / length if length > 1e-6 else {1, 0, 0}
+        q: b3.Quat = transform.q * GpuAxisRotation(local_axis)
+        GpuAppendCapsule(place(transform, (capsule.center1 + capsule.center2) * 0.5), q, length * 0.5, capsule.radius, color)
+        return
+    }
     axis: Vec3 = Vec3Normalize(capsule.center2 - capsule.center1)
     if Vec3Length(axis) < 0.5 { axis = {0, 1, 0} }
     middle: Vec3 = (capsule.center1 + capsule.center2) * 0.5
@@ -301,6 +331,7 @@ DrawWireCapsule :: proc(transform: b3.Transform, capsule: b3.Capsule, segments: 
 
 // Far to near order of the triangles in draw_list.order
 DrawSort :: proc() {
+    if gpu_scene.enabled && draw_camera != nil { GpuSceneFinish(draw_camera.eye) }
     rp.Sort(&draw_list)
 }
 

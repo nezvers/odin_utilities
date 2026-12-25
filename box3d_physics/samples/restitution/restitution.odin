@@ -20,9 +20,6 @@ register_restitution :: proc "contextless" () {
     b3o.RegisterSample({category = "Restitution", name = "Bounce Impulse", create = bounce_create, controls = bounce_controls, render = bounce_render})
 }
 
-// SetGroundShape of the C++ samples only tells the debug renderer which shape is the ground; the framework has no such mode.
-// not ported: SetGroundShape
-
 // The name of a body is copied by the world: a stack buffer is enough
 @(private="file")
 name_restitution :: proc(buffer: ^[32]byte, value: f32) -> cstring {
@@ -41,7 +38,7 @@ make_flat_ground :: proc(ctx: ^b3o.SampleContext) {
     shape_def.baseMaterial.friction = 0
     shape_def.baseMaterial.restitution = 0
     box: b3.BoxHull = b3.MakeBoxHull(40, 1, 40)
-    _ = b3.CreateHullShape(ground_id, shape_def, &box.base)
+    b3o.SetGroundShape(b3.CreateHullShape(ground_id, shape_def, &box.base))
 }
 
 @(private="file")
