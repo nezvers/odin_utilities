@@ -1429,7 +1429,7 @@ DaemonTest :: proc(t: ^testing.T) {
         testing.expect(t, !attached.ctx.menu.open, "Escape closes the menu")
 
         when ODIN_OS == .Windows {
-            POPPED :: "display-popup -T Pop -w 30 -h 5 'cmd /k echo popped'"
+            POPPED :: "display-popup -T Pop -w 38 -h 7 'cmd /k echo popped'"          // tall enough that the prompt, which wraps in a deep folder, leaves "popped" on screen
         } else {
             POPPED :: "display-popup -T Pop -w 30 -h 5 'echo popped; sleep 30'"
         }
