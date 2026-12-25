@@ -24,6 +24,7 @@
 //     odin run tool/test -- --browser       also run the checks that need a browser, when the package they belong to is selected: `simd_dispatch` runs its SIMD128 text kernels in every installed browser
 //                                           (simd_dispatch/web_check), and the web demos load their page in it and report console errors (`--check` of file_browser/demo_web and web_build/demo_karl2d:
 //                                           they build first, so it takes a while). A check runs when a package it depends on is selected. Without a browser on the machine it says so and does not fail
+//     odin run tool/test -- --setup --since <commit> --committed   the same for what changed since a commit (the selective GitHub run)
 //     odin run tool/test -- --setup ai_messaging   which vendor libraries a machine has to build before testing these packages (setup.odin; the GitHub workflow uses it)
 //     odin run tool/test -- --update-web    write the list of the packages that build for the web again (tool/test/web_packages.txt, see web.odin)
 //
@@ -148,6 +149,16 @@ main :: proc() {
         // one line, read by the workflow
         for dir in explicit {
             if dir not_in packages { fail(fmt.tprintf("no package %s", dir)) }
+        }
+        // with --since: what the changed packages and their dependents need (the selective GitHub run); "none" when nothing changed
+        if since != "" && len(explicit) == 0 {
+            changed: map[string]bool = changedPackages(since, packages, committed)
+            chosen: [dynamic]string
+            for dir in withDependents(packages, &changed, direct) {
+                if dir in packages { append(&chosen, dir) }
+            }
+            fmt.println(setupNeeds(packages, chosen[:]) if len(chosen) > 0 else "none")
+            return
         }
         fmt.println(setupNeeds(packages, explicit[:]))
         return
