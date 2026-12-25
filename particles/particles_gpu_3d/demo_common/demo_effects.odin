@@ -38,8 +38,8 @@ budget_on: bool           // B: the spawn rates follow ParticleBudget, fed with 
                           // with the time of the whole render and its GPU work (sync + render + sync)
 budget: gp.ParticleBudget
 BUDGET_SHARE :: 0.6       // B with timer queries: the target is this share of what the draw costs at that moment, so the budget has work on
-                          // any GPU and framework (sixteen fires: 0.3 to 0.6 ms on raylib, 1.8 to 2.7 ms on Karl2D, whose float render
-                          // textures blend four times the bytes). Part of the draw is not lowered by fewer spawns (the glow, ripples and
+                          // any GPU and framework (sixteen fires: 0.3 to 0.6 ms on raylib, 0.3 to 0.5 ms on Karl2D; 1.8 to 2.7 there while
+                          // its render textures were float, four times the bytes to blend). Part of the draw is not lowered by fewer spawns (the glow, ripples and
                           // fireworks are not scaled; the dead slots are about 0.015 ms, the DEAD row of the measurement): a target under
                           // that sends the scale to its minimum
 BUDGET_GPU_MS :: 0.25     // the target before the first reading

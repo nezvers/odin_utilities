@@ -74,8 +74,10 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     if target.render_target == k2.RENDER_TARGET_NONE || target_size != {width, height} {
         if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
         if depth_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(depth_target) }
-        target = k2.create_render_texture(width, height)
-        depth_target = k2.create_render_texture(width, height)
+        // 8 bits a channel: the picture needs no more, and the packed depth is 24 bits of rgb (a float target blended the big sprites at
+        // four times the bytes: sixteen fires 1.8 to 2.7 ms of GPU time against 0.3 to 0.6 on raylib)
+        target = k2.create_render_texture(width, height, format = .RGBA_8_Norm)
+        depth_target = k2.create_render_texture(width, height, format = .RGBA_8_Norm)
         target_size = {width, height}
     }
     camera: k2.R3d_Camera = {position = view.eye, target = view.target, up = {0, 1, 0}, fov_y_degrees = view.fov_degrees, near = view.near, far = view.far}
@@ -101,19 +103,15 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     uploaded = drawer.uploaded
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
-    // GL and WebGL: the 3D layer turns its projection upside down for a render texture, so the rows lie top first as on D3D11, but the
-    // texture is marked flip_y like a 2D one and Karl2D's draw turns it once more: flipped cancels that
-    return &target.texture, gl_family()
-}
-
-gl_family :: proc() -> bool {
-    return k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == "webgl"
+    // the 3D layer draws into a render texture as the 2D layer does on every backend (GL keeps its own row order and marks the texture),
+    // so Karl2D's draw shows it upright
+    return &target.texture, false
 }
 
 particlesDepth :: proc(x, y: int) -> f32 {
     read, width, _, ok := k2.r3d_read_pixels(depth_target, context.temp_allocator)
     if !ok { return -1 }
-    // the 3D layer's render textures lie top first on every backend (see particlesRender)
+    // r3d_read_pixels hands the rows top first on every backend
     at: int = (y * width + x) * 4
     return gp.ParticleDepthUnpack({read[at], read[at + 1], read[at + 2]}, depth_far)
 }
@@ -121,7 +119,7 @@ particlesDepth :: proc(x, y: int) -> f32 {
 particlesPixels :: proc(width, height: int, out: []u8) {
     read, _, _, ok := k2.r3d_read_pixels(target, context.temp_allocator)
     if !ok { return }
-    // the 3D layer's render textures lie top first on every backend (see particlesRender)
+    // r3d_read_pixels hands the rows top first on every backend
     copy(out[:width * height * 4], read)
 }
 

@@ -90,12 +90,8 @@ splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: 
     _, _ = splatsRender(all, projected, order, view, width, height, background, sh)
     read, _, _, ok := k2.r3d_read_pixels(target, context.temp_allocator)
     if ok {
-        // GL and WebGL hand the rows of a render texture bottom first
-        if k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == "webgl" {
-            for y in 0 ..< height { copy(out[y * width * 4:][:width * 4], read[(height - 1 - y) * width * 4:][:width * 4]) }
-        } else {
-            copy(out[:width * height * 4], read)
-        }
+        // r3d_read_pixels hands the rows top first on every backend
+        copy(out[:width * height * 4], read)
         for i in 0 ..< width * height { out[i * 4 + 3] = 255 }
     }
 }

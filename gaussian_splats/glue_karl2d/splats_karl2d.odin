@@ -212,7 +212,7 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     material.user[1] = {r[1, 0], r[1, 1], r[1, 2], view.focal.y}
     material.user[2] = {r[2, 0], r[2, 1], r[2, 2], view.size.x}
     // the sign of the height is the "target is flipped" flag of the shader; no backend needs it now: the picture in the render texture is upright for the layer on all of them
-    // (shown by draw_texture it is right on D3D11, GL and WebGL; only r3d_read_pixels of GL and WebGL returns the rows bottom first, the demo turns them)
+    // (shown by draw_texture it is right on D3D11, GL and WebGL, and r3d_read_pixels hands the rows top first on all of them)
     material.user[3] = {shift.x, shift.y, shift.z, view.size.y}
     k2.r3d_draw_packed(d.mesh, material, raw_data(scratch), len(order), INSTANCE_TEXELS)
 }
