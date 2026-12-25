@@ -353,7 +353,7 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32, curves: ParticleCurves = {})
         state.color *= ParticleCurveSample(curves, color_curve, state.t)
     }
     size_share: f32 = state.t
-    if size_curve > 0 {
+    if size_curve > 0 && size_curve <= len(curves.rows) {
         size_share = ParticleCurveSample(curves, size_curve, state.t).r
     }
     state.size = p.size_start + (p.size_end - p.size_start) * size_share
@@ -375,7 +375,7 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32, curves: ParticleCurves = {})
 }
 
 // The value of curve `id` at the share `life` (0..1) of the life: the two pixels around it mixed, as the shaders do with texelFetch (8 bit
-// values over 255). A curve that is not in `curves` is white (no change; a size curve then gives the whole end size).
+// values over 255). A curve that is not in `curves` is white.
 ParticleCurveSample :: proc(curves: ParticleCurves, id: int, life: f32) -> [4]f32 {
     if id < 1 || id > len(curves.rows) {
         return {1, 1, 1, 1}

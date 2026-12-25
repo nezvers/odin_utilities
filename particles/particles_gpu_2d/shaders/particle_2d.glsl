@@ -3,7 +3,7 @@
 // r0..r5 are the six rows of a GpuParticle (rows 4 and 5 hold whole numbers packed below 2^24: exact in a float, unpacked here by
 // divisions by powers of two, which are exact too); `corner` 0..1 with 0 at the frame's top left; `snap` > 0 rounds the position to that
 // grid; `y_up` > 0.5: the world's y grows upwards (the origin is measured from the frame's bottom left). Answers false for a dead
-// particle. Pixels.
+// particle. Pixels. `atlas` is the sprite texture, `curve_origin` the pixel of curve 1's row in it (ParticleCurves.origin).
 
 vec3 particle_unpack_rgb(float v) {
 	float b = floor(v / 65536.0);
@@ -16,8 +16,20 @@ vec2 particle_unpack_pair(float v, float base) {
 	return vec2(v - hi * base, hi);
 }
 
+// The value of a curve row at a share of the life: two texels mixed by hand, as ParticleCurveSample does on the CPU (no filtering, no mips)
+vec4 particle_curve(sampler2D atlas, vec2 origin, float id, float life) {
+	float x = clamp(life, 0.0, 1.0) * 31.0;
+	float i0 = floor(x);
+	float f = x - i0;
+	float i1 = min(i0 + 1.0, 31.0);
+	int row = int(origin.y + id - 1.0);
+	vec4 a = texelFetch(atlas, ivec2(int(origin.x + i0), row), 0);
+	vec4 b = texelFetch(atlas, ivec2(int(origin.x + i1), row), 0);
+	return mix(a, b, f);
+}
+
 bool particle_vertex_2d(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, vec4 r5, float now, vec2 corner, float snap, float y_up,
-		out vec2 world, out vec2 atlas_px, out vec4 colour) {
+		sampler2D atlas, vec2 curve_origin, out vec2 world, out vec2 atlas_px, out vec4 colour) {
 	float age = now - r1.w;
 	world = vec2(0.0);
 	atlas_px = vec2(0.0);
@@ -39,11 +51,18 @@ bool particle_vertex_2d(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, vec4 r5, fl
 	vec3 alphas = particle_unpack_rgb(r5.z);
 	vec4 c0 = vec4(particle_unpack_rgb(r5.x), alphas.x) / 255.0;
 	vec4 c1 = vec4(particle_unpack_rgb(r5.y), alphas.y) / 255.0;
+	// r5.w: colour curve + 16 * size curve
+	float size_curve = floor(r5.w / 16.0);
+	float colour_curve = r5.w - 16.0 * size_curve;
 	colour = mix(c0, c1, life);
+	if (colour_curve > 0.5) {
+		colour *= particle_curve(atlas, curve_origin, colour_curve, life);
+	}
 	if (mod(alphas.z, 2.0) >= 1.0) {
 		colour.a *= clamp(4.0 * life * (1.0 - life), 0.0, 1.0);
 	}
-	vec2 scale = r3.xy * (1.0 + (r2.w - 1.0) * life);
+	float size_share = size_curve > 0.5 ? particle_curve(atlas, curve_origin, size_curve, life).r : life;
+	vec2 scale = r3.xy * (1.0 + (r2.w - 1.0) * size_share);
 	float rotation = r2.y + r2.z * age;
 
 	vec2 strip = particle_unpack_pair(r4.w, 65536.0);

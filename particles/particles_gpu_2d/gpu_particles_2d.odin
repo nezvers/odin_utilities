@@ -44,9 +44,30 @@ GpuParticle :: struct {
     color_start:   f32,    // row 5: tint at birth, r + g * 256 + b * 65536
     color_end:     f32,    //        tint at death, linear in between
     alphas:        f32,    //        alpha at birth + alpha at death * 256 + flags * 65536
-    reserved:      f32,
+    curves:        f32,    //        colour curve + size curve * CURVES_MAX (0: linear; ParticleCurves)
 }
 #assert(size_of(GpuParticle) == PARTICLE_BYTES)
+
+// Curves over the life beyond linear (as particles_gpu_3d has them): a curve is a row of CURVE_WIDTH pixels in the system's atlas (still one
+// texture, one draw). The shader reads the two pixels around the life with texelFetch and mixes them itself, so the CPU (`ParticleEvaluate`)
+// does the same arithmetic on the same bytes. A colour curve multiplies the tint of `color_start`..`color_end` (before the fade of FLAG_FADE);
+// a size curve's red channel is the share from the scale to `scale * scale_end` (in place of the life). Curve 0 is linear; 1..CURVES_MAX-1
+// are the rows below `ParticleCurves.origin`.
+CURVE_WIDTH :: 32
+CURVES_MAX :: 16
+
+// The curve rows as they are in the atlas: row k-1 is curve k, at pixel (origin.x, origin.y + k - 1). The caller bakes them
+// (`ParticleCurveBake`), copies them into the atlas and hands the same bytes to the system (`ParticleSystem.curves`) and the glue (the origin).
+ParticleCurves :: struct {
+    origin: [2]f32,
+    rows:   [][CURVE_WIDTH][4]u8,
+}
+
+// A point of a curve: the value at a share of the life (0..1); between two keys the value goes linearly.
+CurveKey :: struct {
+    at:    f32,
+    value: [4]f32,
+}
 
 // A value picked per particle, evenly between the two (equal: always that one).
 Range :: [2]f32
@@ -94,6 +115,8 @@ SpawnParams :: struct {
     spin:           Range,     // radians per second
     origin:         [2]f32,    // pivot inside the frame, pixels of the frame
     sprite:         Sprite,
+    color_curve:    int,       // 0: linear; 1..CURVES_MAX-1: that row of ParticleSystem.curves multiplies the tint over the life
+    size_curve:     int,       // 0: linear; else the red channel of that row is the share from the scale to scale * scale_end
 }
 
 // What to do when the next slot of the ring still holds a living particle.
@@ -120,6 +143,7 @@ ParticleSystem :: struct {
     refused:    int,
     replaced:   int,
     last_death: f32,
+    curves:     ParticleCurves, // the curve rows of the atlas (SpawnParams.color_curve, size_curve), for ParticleEvaluate on the CPU
     dirty_first, dirty_count: int,
     rebased:    bool,
     rebases:    int,
@@ -338,7 +362,8 @@ ParticleSystemAlive :: proc(s: ^ParticleSystem) -> int {
 }
 
 // The particle at system time `time`: the vertex shader's arithmetic, kept the same line by line (shaders/particle_2d.glsl).
-ParticleEvaluate :: proc(p: GpuParticle, time: f32) -> (state: ParticleState) {
+// `curves`: the rows of the atlas a particle's curves are read from (`ParticleSystem.curves`); without them a particle with curves is linear here.
+ParticleEvaluate :: proc(p: GpuParticle, time: f32, curves: ParticleCurves = {}) -> (state: ParticleState) {
     age: f32 = time - p.spawn_time
     if age < 0 || age >= p.lifetime {
         return
@@ -360,11 +385,20 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32) -> (state: ParticleState) {
     start8, end8, flags := ParticleColors(p)
     start: [4]f32 = {f32(start8.r), f32(start8.g), f32(start8.b), f32(start8.a)} / 255
     end: [4]f32 = {f32(end8.r), f32(end8.g), f32(end8.b), f32(end8.a)} / 255
+    color_curve: int = int(p.curves) % CURVES_MAX
+    size_curve: int = int(p.curves) / CURVES_MAX
     state.color = start + (end - start) * state.t
+    if color_curve > 0 {
+        state.color *= ParticleCurveSample(curves, color_curve, state.t)
+    }
     if flags & FLAG_FADE != 0 {
         state.color.a *= clamp(4 * state.t * (1 - state.t), 0, 1)
     }
-    state.scale = p.scale * (1 + (p.scale_end - 1) * state.t)
+    size_share: f32 = state.t
+    if size_curve > 0 && size_curve <= len(curves.rows) {
+        size_share = ParticleCurveSample(curves, size_curve, state.t).r
+    }
+    state.scale = p.scale * (1 + (p.scale_end - 1) * size_share)
     state.rotation = p.rotation + p.spin * age
     rect, count, columns_n := ParticleFrames(p)
     frames: f32 = max(f32(count), 1)
@@ -379,6 +413,49 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32) -> (state: ParticleState) {
     state.frame = int(frame)
     state.rect = {rect.x + (frame - row * columns) * rect.z, rect.y + row * rect.w, rect.z, rect.w}
     return
+}
+
+// The value of curve `id` at the share `life` (0..1) of the life: the two pixels around it mixed, as the shaders do with texelFetch (8 bit
+// values over 255). A curve that is not in `curves` is white.
+ParticleCurveSample :: proc(curves: ParticleCurves, id: int, life: f32) -> [4]f32 {
+    if id < 1 || id > len(curves.rows) {
+        return {1, 1, 1, 1}
+    }
+    row: ^[CURVE_WIDTH][4]u8 = &curves.rows[id - 1]
+    x: f32 = clamp(life, 0, 1) * (CURVE_WIDTH - 1)
+    i0: f32 = math.floor(x)
+    f: f32 = x - i0
+    i1: f32 = min(i0 + 1, CURVE_WIDTH - 1)
+    a: [4]u8 = row[int(i0)]
+    b: [4]u8 = row[int(i1)]
+    va: [4]f32 = {f32(a.r), f32(a.g), f32(a.b), f32(a.a)} / 255
+    vb: [4]f32 = {f32(b.r), f32(b.g), f32(b.b), f32(b.a)} / 255
+    return va + (vb - va) * f
+}
+
+// Writes a curve row from its keys (sorted by `at`; before the first and after the last the value stays): pixel i is the value at
+// i / (CURVE_WIDTH - 1) of the life, rounded to 8 bits.
+ParticleCurveBake :: proc(row: ^[CURVE_WIDTH][4]u8, keys: []CurveKey) {
+    assert(len(keys) > 0)
+    for i in 0 ..< CURVE_WIDTH {
+        at: f32 = f32(i) / (CURVE_WIDTH - 1)
+        value: [4]f32 = keys[0].value
+        for k in 1 ..< len(keys) {
+            if at <= keys[k - 1].at {
+                break
+            }
+            if at >= keys[k].at {
+                value = keys[k].value
+                continue
+            }
+            share: f32 = (at - keys[k - 1].at) / max(keys[k].at - keys[k - 1].at, 1e-6)
+            value = keys[k - 1].value + (keys[k].value - keys[k - 1].value) * share
+            break
+        }
+        for c in 0 ..< 4 {
+            row[i][c] = u8(clamp(value[c], 0, 1) * 255 + 0.5)
+        }
+    }
 }
 
 // The GLSL of the vertex arithmetic (`particle_vertex_2d`), for a glue's shader to include
@@ -526,5 +603,7 @@ particleMake :: proc(s: ^ParticleSystem, params: SpawnParams, born: f32) -> GpuP
         ParticleSetFrames(&p, sprite.rect, frames, columns, sprite.frame_rate)
     }
     ParticleSetColors(&p, color_start, color_end, FLAG_FADE if params.fade else 0)
+    assert(params.color_curve >= 0 && params.color_curve < CURVES_MAX && params.size_curve >= 0 && params.size_curve < CURVES_MAX)
+    p.curves = f32(params.color_curve + CURVES_MAX * params.size_curve)
     return p
 }

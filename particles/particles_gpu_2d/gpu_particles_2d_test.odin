@@ -28,6 +28,7 @@ LayoutTest :: proc(t: ^testing.T) {
     testing.expect_value(t, offset_of(GpuParticle, frame_rate), 64)
     testing.expect_value(t, offset_of(GpuParticle, frame_layout), 76)
     testing.expect_value(t, offset_of(GpuParticle, color_start), 80)
+    testing.expect_value(t, offset_of(GpuParticle, curves), 92)
     testing.expect_value(t, offset_of(GpuParticle, alphas), 88)
 }
 
@@ -279,4 +280,41 @@ YUpCornerTest :: proc(t: ^testing.T) {
     p.rotation = math.PI / 2
     up, _ = ParticleCorner(p, ParticleEvaluate(p, 0), {1, 0}, y_up = true)
     testing.expect(t, abs(up.x - 96) < 1e-4 && abs(up.y - 54) < 1e-4, "counter clockwise with y up")
+}
+
+// A curve row is read back as the shaders read it: a colour curve multiplies the tint before the fade, a size curve replaces the life in
+// the scale, both ids come back from the record, and without the rows the particle stays linear.
+@(test)
+CurveTest :: proc(t: ^testing.T) {
+    rows: [2][CURVE_WIDTH][4]u8
+    ParticleCurveBake(&rows[0], {{0, {1, 1, 1, 1}}, {1, {0, 0.5, 1, 0}}})
+    ParticleCurveBake(&rows[1], {{0, {0, 0, 0, 0}}, {0.5, {0.9, 0, 0, 0}}, {1, {1, 0, 0, 0}}})
+    testing.expect_value(t, rows[0][31], [4]u8{0, 128, 255, 0})
+    curves: ParticleCurves = {origin = {0, 4}, rows = rows[:]}
+
+    s: ParticleSystem
+    ring: [4]GpuParticle
+    ParticleSystemInit(&s, ring[:])
+    s.curves = curves
+    params: SpawnParams = dust()
+    params.color_end = params.color_start
+    params.scale, params.scale_end = {2, 2}, 3
+    params.color_curve, params.size_curve = 1, 2
+    _ = ParticleSystemSpawn(&s, params, 1)
+    p: GpuParticle = ring[0]
+    testing.expect_value(t, p.curves, f32(1 + 2 * CURVES_MAX))
+    mid: ParticleState = ParticleEvaluate(p, 0.5, s.curves)
+    testing.expect_value(t, mid.color, ParticleCurveSample(curves, 1, 0.5))
+    share: f32 = ParticleCurveSample(curves, 2, 0.5).r
+    testing.expect_value(t, mid.scale, [2]f32{2, 2} * (1 + 2 * share))
+    // the key at 0.5 lies between pixels 15 and 16: within a pixel's step
+    testing.expect(t, abs(share - 0.9) < 0.03, "the size curve's key at half the life")
+    plain: ParticleState = ParticleEvaluate(p, 0.5)
+    testing.expect_value(t, plain.color, [4]f32{1, 1, 1, 1})
+    testing.expect_value(t, plain.scale, [2]f32{4, 4})
+    // the fade of FLAG_FADE comes after the curve
+    params.fade = true
+    _ = ParticleSystemSpawn(&s, params, 1)
+    faded: ParticleState = ParticleEvaluate(ring[1], 0.25, s.curves)
+    testing.expect(t, abs(faded.color.a - ParticleCurveSample(curves, 1, 0.25).a * 0.75) < 1e-6, "the fade multiplies the curve's alpha")
 }
