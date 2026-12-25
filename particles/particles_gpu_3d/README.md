@@ -74,10 +74,12 @@ rl.EndShaderMode()
 rl.EndMode3D()
 rl.EndTextureMode()
 // the picture
-gpr.DrawerDraw(&drawer, &system, atlas, {texture = depth_target.texture, far = FAR, softness = 0.6})
+gpr.DrawerDraw(&drawer, &system, atlas, {texture = depth_target.texture, far = FAR, softness = 0.3, thickness = 1})
 ```
 
-Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_texture` cleared with `gpk.DEPTH_CLEAR` with the materials of `gpk.DepthMaterial(shader, FAR)`, then `gpk.DrawerDraw(&drawer, &system, atlas, scene = {texture = depth_target.texture, far = FAR, softness = 0.6})`. GROUND facing particles are left out of the fade: a decal lies on the surface and would vanish. The demo's **S** key switches it (a ground, a crate by the fire and a plank in the smoke).
+Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_texture` cleared with `gpk.DEPTH_CLEAR` with the materials of `gpk.DepthMaterial(shader, FAR)`, then `gpk.DrawerDraw(&drawer, &system, atlas, scene = {texture = depth_target.texture, far = FAR, softness = 0.3, thickness = 1})`. GROUND facing particles are left out of the fade: a decal lies on the surface and would vanish. The demo's **S** key switches it (a ground, a crate by the fire and a plank in the smoke).
+
+`thickness` makes a sprite a puff, not a flat card: a ball `thickness` times half the sprite's size deep, thickest at the middle of the quad (`ParticleSoftReach`). The fade then starts at the puff's near face and runs over its depth plus `softness` (`ParticleSoftFade`), and the vertex shader moves the quad toward the eye, to the near face, along each corner's own ray, so it covers the same pixels and the depth test cuts where the fade is 0 (`ParticleSoftPush`). A big smoke puff is then cut by the part of it that is in front of a wall, its front still shows when its centre is behind the wall, and a small spark fades only by `softness`. 0 is the flat card that fades by its centre. The demo's **T** key switches it.
 
 ### Back to front
 

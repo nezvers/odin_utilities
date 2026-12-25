@@ -33,11 +33,14 @@ uniform vec4 timeNow;   // x = system time
 uniform vec3 camRight;
 uniform vec3 camUp;
 uniform vec3 camPos;
+uniform vec4 soft;          // as in the fragment shader: w = thickness, the quad goes to the puff's near face
 out vec2 fragUv;
 out vec4 fragColour;
 flat out float fragAdditive;
 out float fragDepth;        // along the view direction (clip w), for the soft fade
 flat out float fragSoft;    // 0 for GROUND facing: a decal lies on the surface and would fade away
+out vec2 fragCorner;        // the quad position and the sprite's size: the depth of its puff (particle_soft_reach)
+flat out float fragSize;
 `
 
 VERTEX_MAIN :: `
@@ -50,6 +53,12 @@ void main() {
     gl_Position = viewProj * vec4(world, 1.0);
     fragDepth = gl_Position.w;
     fragSoft = floor(t7.w / 4.0) > 1.5 ? 0.0 : 1.0;
+    fragSize = mix(t5.x, t5.y, (timeNow.x - t0.w) / t1.w);
+    fragCorner = corner;
+    if (soft.z > 0.5 && fragSoft > 0.5 && soft.w > 0.0) {
+        float push = particle_soft_push(fragDepth, soft.w * 0.5 * fragSize);
+        gl_Position = viewProj * vec4(camPos + (world - camPos) * push, 1.0);
+    }
 }
 `
 
@@ -60,9 +69,11 @@ in vec4 fragColour;
 flat in float fragAdditive;
 in float fragDepth;
 flat in float fragSoft;
+in vec2 fragCorner;
+flat in float fragSize;
 uniform sampler2D atlas;
 uniform sampler2D sceneDepth;
-uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth
+uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth, w = thickness
 out vec4 finalColor;
 `
 
@@ -71,7 +82,7 @@ void main() {
     vec4 c = texture(atlas, fragUv) * fragColour;
     if (soft.z > 0.5 && fragSoft > 0.5) {
         float scene = particle_depth_unpack(texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0).rgb, soft.x);
-        c.a *= particle_soft_fade(scene, fragDepth, soft.y);
+        c.a *= particle_soft_fade(scene, fragDepth, particle_soft_reach(fragSize, soft.w, fragCorner), soft.y);
     }
     if (c.a < 1.0 / 255.0) discard;
     finalColor = vec4(c.rgb * c.a, c.a * (1.0 - fragAdditive));
@@ -102,11 +113,13 @@ void main() {
 `
 
 // What the particles fade against: `texture` is a depth texture made with the depth shader (the size of the picture), `far` the range
-// that shader packed, `softness` how far in front of the scene (world units) a sprite starts to fade. A zero texture is no soft fade.
+// that shader packed, `softness` how far in front of the scene (world units) a sprite starts to fade, `thickness` how deep a sprite's puff
+// is as a share of its width (0 a flat card, 1 a ball: see gp.ParticleSoftFade). A zero texture is no soft fade.
 SceneDepth :: struct {
-    texture:  rl.Texture2D,
-    far:      f32,
-    softness: f32,
+    texture:   rl.Texture2D,
+    far:       f32,
+    softness:  f32,
+    thickness: f32,
 }
 
 DepthShader :: struct {
@@ -161,7 +174,7 @@ Drawer :: struct {
 DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     assert(capacity > 0)
     d^ = {}
-    vertex: cstring = strings.clone_to_cstring(strings.concatenate({VERTEX_HEAD, gp.PARTICLE_GLSL, VERTEX_MAIN}, context.temp_allocator), context.temp_allocator)
+    vertex: cstring = strings.clone_to_cstring(strings.concatenate({VERTEX_HEAD, gp.PARTICLE_GLSL, gp.PARTICLE_DEPTH_GLSL, VERTEX_MAIN}, context.temp_allocator), context.temp_allocator)
     // raylib's own loader: the Windows library does not export rlLoadShaderCode
     fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, gp.PARTICLE_DEPTH_GLSL, FRAGMENT_MAIN}, context.temp_allocator), context.temp_allocator)
     d.shader = rl.LoadShaderFromMemory(vertex, fragment)
@@ -284,7 +297,7 @@ drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: rl.Texture2D, sc
     // unit 0 by hand: rlSetUniformSampler only binds at raylib's own batch draw, which this draw is not
     unit: i32 = 0
     rlgl.SetUniform(d.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)
-    soft: [4]f32 = {max(scene.far, 1e-6), scene.softness, 1 if scene.texture.id != 0 else 0, 0}
+    soft: [4]f32 = {max(scene.far, 1e-6), scene.softness, 1 if scene.texture.id != 0 else 0, scene.thickness}
     rlgl.SetUniform(d.soft, &soft, i32(rl.ShaderUniformDataType.VEC4), 1)
     if scene.texture.id != 0 {
         depth_unit: i32 = 1

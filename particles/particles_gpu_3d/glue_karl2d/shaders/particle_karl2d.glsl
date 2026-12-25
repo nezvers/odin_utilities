@@ -1,7 +1,7 @@
 // gpu_particles for the 3D layer of the Karl2D fork (GL and WebGL2). The glue puts the core's `particle_vertex` (PARTICLE_GLSL) where the
 // marker line is. The quad's corners are the mesh positions (-1..1); the eight instance texels are the GpuParticle; material_user[0].x is the
 // system time. The camera's axes come from the layer's `view`. Soft particles: material_user[1] = (far, softness, 1 when there is a scene
-// depth), the depth texture is the material's emissive map (unit 7), read texel by texel at the fragment (the core's particle_depth.glsl
+// depth, thickness), the depth texture is the material's emissive map (unit 7), read texel by texel at the fragment (the core's particle_depth.glsl
 // goes in at the second marker line).
 
 VARYING vec2 v_uv;
@@ -9,6 +9,8 @@ VARYING vec4 v_colour;
 FLAT_VARYING float v_additive;
 VARYING float v_depth;
 FLAT_VARYING float v_soft;
+VARYING vec2 v_corner;
+FLAT_VARYING float v_size;
 
 //PARTICLE_DEPTH
 
@@ -32,6 +34,8 @@ void main() {
 		v_additive = 0.0;
 		v_depth = 0.0;
 		v_soft = 0.0;
+		v_corner = vec2(0.0);
+		v_size = 0.0;
 		return;
 	}
 	v_uv = uv;
@@ -41,6 +45,15 @@ void main() {
 	v_depth = gl_Position.w;
 	// GROUND facing lies on the surface: a decal would fade away
 	v_soft = floor(fetch_instance(i, 7).w / 4.0) > 1.5 ? 0.0 : 1.0;
+	// the sprite's size for the depth of its puff (particle_vertex keeps it to itself)
+	vec4 t0 = fetch_instance(i, 0);
+	vec4 t5 = fetch_instance(i, 5);
+	v_size = mix(t5.x, t5.y, (material_user[0].x - t0.w) / fetch_instance(i, 1).w);
+	v_corner = a_position.xy;
+	if (material_user[1].z > 0.5 && v_soft > 0.5 && material_user[1].w > 0.0) {
+		float push = particle_soft_push(v_depth, material_user[1].w * 0.5 * v_size);
+		gl_Position = view_proj * vec4(camera_position.xyz + (world - camera_position.xyz) * push, 1.0);
+	}
 }
 
 #endif
@@ -55,7 +68,7 @@ void main() {
 	vec4 c = texture(albedo_tex, v_uv) * v_colour;
 	if (material_user[1].z > 0.5 && v_soft > 0.5) {
 		float scene = particle_depth_unpack(texelFetch(emissive_tex, ivec2(gl_FragCoord.xy), 0).rgb, material_user[1].x);
-		c.a *= particle_soft_fade(scene, v_depth, material_user[1].y);
+		c.a *= particle_soft_fade(scene, v_depth, particle_soft_reach(v_size, material_user[1].w, v_corner), material_user[1].y);
 	}
 	if (c.a < 1.0 / 255.0) {
 		discard;

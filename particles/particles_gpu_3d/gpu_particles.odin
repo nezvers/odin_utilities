@@ -460,11 +460,29 @@ ParticleDepthUnpack :: proc(texel: [3]u8, far: f32) -> f32 {
     return (f32(texel.r) * 65536 + f32(texel.g) * 256 + f32(texel.b)) / 16777215 * far
 }
 
-// How much of a fragment at view depth `depth` is left where the scene is at `scene_depth`: 0 at the surface, 1 from `softness` in front.
-// A softness of 0 is off (the depth test alone, a hard edge). GROUND facing particles are left out by the shaders: they lie on the surface.
-ParticleSoftFade :: proc(scene_depth: f32, depth: f32, softness: f32) -> f32 {
+// How much of a fragment at view depth `depth` is left where the scene is at `scene_depth`. The sprite stands for a puff that reaches
+// `reach` in front of and behind its quad along the pixel's ray (`ParticleSoftReach`): the soft edge starts at the puff's near face and
+// is `softness + 2 * reach` long, so a big smoke puff is cut by the part of it in front of the scene, not by its centre, and a small spark
+// is hardly faded at all. A reach of 0 is the flat card (0 at the quad, 1 from `softness` in front). A softness of 0 is off (the depth test
+// alone, a hard edge). GROUND facing particles are left out by the shaders: they lie on the surface.
+ParticleSoftFade :: proc(scene_depth: f32, depth: f32, reach: f32, softness: f32) -> f32 {
     if softness <= 0 { return 1 }
-    return math.smoothstep(f32(0), softness, scene_depth - depth)
+    t: f32 = clamp((scene_depth - (depth - reach)) / (softness + 2 * reach), 0, 1)
+    return t * t * (3 - 2 * t)
+}
+
+// Half the depth of a sprite's puff along the ray through quad position `corner` (-1..1, the quad's corners are (+-1, +-1)): a ball whose
+// radius is `thickness` times half the sprite's `size`, so the chord is longest at the middle and 0 from the inscribed circle outward.
+// `thickness` 0 is a flat card; 1 a puff as deep as it is wide.
+ParticleSoftReach :: proc(size: f32, thickness: f32, corner: [2]f32) -> f32 {
+    return thickness * 0.5 * size * math.sqrt(max(1 - corner.x * corner.x - corner.y * corner.y, 0))
+}
+
+// The vertex shaders draw a thick sprite's quad at the near face of its puff: each vertex at view depth `w` is moved toward the eye by this
+// factor along its own ray, so the quad covers the same pixels, and the depth test cuts the puff where `ParticleSoftFade` is 0 (at its
+// centre the test would cut a puff that touches the scene at half strength: a hard edge). At most half way to the eye, for a camera inside.
+ParticleSoftPush :: proc(w: f32, radius: f32) -> f32 {
+    return max(w - radius, 0.5 * w) / max(w, 1e-6)
 }
 
 // Where corner (-1..1, y up) of a living particle's quad is in the world: the placement of the vertex shader. `cam_right` and `cam_up` are

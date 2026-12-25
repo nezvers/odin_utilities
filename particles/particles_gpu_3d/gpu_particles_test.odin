@@ -342,14 +342,49 @@ DepthPackTest :: proc(t: ^testing.T) {
 
 @(test)
 SoftFadeTest :: proc(t: ^testing.T) {
-    testing.expect_value(t, ParticleSoftFade(10, 9.9, 0), f32(1))
-    testing.expect_value(t, ParticleSoftFade(10, 10, 0.5), f32(0))
-    testing.expect_value(t, ParticleSoftFade(10, 10.2, 0.5), f32(0))
-    testing.expect_value(t, ParticleSoftFade(10, 9.5, 0.5), f32(1))
-    testing.expect_value(t, ParticleSoftFade(10, 9.75, 0.5), f32(0.5))
-    near: f32 = ParticleSoftFade(10, 9.9, 0.5)
-    far: f32 = ParticleSoftFade(10, 9.6, 0.5)
+    testing.expect_value(t, ParticleSoftFade(10, 9.9, 0, 0), f32(1))
+    testing.expect_value(t, ParticleSoftFade(10, 10, 0, 0.5), f32(0))
+    testing.expect_value(t, ParticleSoftFade(10, 10.2, 0, 0.5), f32(0))
+    testing.expect_value(t, ParticleSoftFade(10, 9.5, 0, 0.5), f32(1))
+    testing.expect_value(t, ParticleSoftFade(10, 9.75, 0, 0.5), f32(0.5))
+    near: f32 = ParticleSoftFade(10, 9.9, 0, 0.5)
+    far: f32 = ParticleSoftFade(10, 9.6, 0, 0.5)
     testing.expectf(t, 0 < near && near < far && far < 1, "the fade grows with the distance to the surface: %v, %v", near, far)
+}
+
+// A thick puff fades from its near face over its depth plus the softness: gone where the scene touches the near face, half at the
+// middle of that span, whole the softness behind the far face. A big puff whose centre is 1 in front of a wall is still cut where a flat
+// card of the same place would be whole; a spark hardly notices its thickness.
+@(test)
+SoftFadeThicknessTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, ParticleSoftFade(10, 11, 1, 0.5), f32(0))
+    testing.expect_value(t, ParticleSoftFade(10, 8.5, 1, 0.5), f32(1))
+    testing.expect_value(t, ParticleSoftFade(10, 9.75, 1, 0.5), f32(0.5))
+    testing.expect_value(t, ParticleSoftFade(10, 11, 1, 0), f32(1))
+    card: f32 = ParticleSoftFade(10, 10.5, 0, 0.5)
+    puff: f32 = ParticleSoftFade(10, 10.5, ParticleSoftReach(3, 1, {}), 0.5)
+    testing.expectf(t, card == 0 && puff > 0.1, "a 3 wide puff whose centre is behind the scene shows its front, the card is gone: %v, %v", card, puff)
+    near: f32 = ParticleSoftFade(10, 9, ParticleSoftReach(3, 1, {}), 0.5)
+    whole: f32 = ParticleSoftFade(10, 9, 0, 0.5)
+    testing.expectf(t, near < 0.9 && whole == 1, "a 3 wide puff whose centre is 1 in front of the scene is still cut, a card is whole: %v, %v", near, whole)
+    spark: f32 = ParticleSoftFade(10, 9.6, ParticleSoftReach(0.05, 1, {}), 0.5)
+    flat: f32 = ParticleSoftFade(10, 9.6, 0, 0.5)
+    testing.expectf(t, abs(spark - flat) < 0.05, "a spark fades almost as a card: %v, %v", spark, flat)
+    // the chord: whole radius at the middle, half the height of the ball at 0.6 of the way out, nothing from the inscribed circle on
+    testing.expect_value(t, ParticleSoftReach(2, 1, {}), f32(1))
+    testing.expect_value(t, ParticleSoftReach(2, 0.5, {}), f32(0.5))
+    testing.expect_value(t, ParticleSoftReach(2, 1, {0.6, 0}), f32(0.8))
+    testing.expect_value(t, ParticleSoftReach(2, 1, {1, 1}), f32(0))
+    testing.expect_value(t, ParticleSoftReach(2, 0, {0, 0}), f32(0))
+    // the quad goes to the near face, so the depth test cuts where the fade is 0: a vertex at the middle of a puff that touches the
+    // scene is tested at the depth where the fade starts
+    w: f32 = 10
+    radius: f32 = 1.5
+    pushed: f32 = w * ParticleSoftPush(w, radius)
+    testing.expect_value(t, pushed, w - radius)
+    testing.expect_value(t, ParticleSoftFade(pushed, w, radius, 0.5), f32(0))
+    testing.expect_value(t, ParticleSoftPush(1, 4), f32(0.5))
+    testing.expect_value(t, ParticleSoftPush(10, 0), f32(1))
 }
 
 // The sort hands out the living particles farthest first along the view, leaves the dead out and keeps the ring as it is.
