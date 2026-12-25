@@ -3115,6 +3115,127 @@ MessengerCancelTest :: proc(t: ^testing.T) {
     testing.expect(t, !MessengerCancel(guest.m, HOST_ID, transfer, p2p.LinkNow()))     // already gone
 }
 
+// A member that sends frames no honest program would (a path that climbs out, a chunk out of order, too much data, a wrong hash,
+// a file that ends short, a size beyond the limit): each transfer fails or is refused, no file appears outside the receive folder
+// and nothing half written stays behind. Same cases as the hostile sender of the file transfer tool written in Blood, which this
+// library took its tests from.
+@(test)
+MessengerHostileSenderTest :: proc(t: ^testing.T) {
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("hostile-%x", random)
+    defer delete(channel)
+    folder: string = TempFolder("hostile_sender")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    receive: string = fmt.tprintf("%s/in", folder)
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, lan = true, receive_dir = receive, auto_accept = true, max_file_size = 1000})
+    guest: ^Node = NodeOpen({channel = channel, name = "guest", role = .GUEST, lan = true})
+    defer NodeClose(host)
+    defer NodeClose(guest)
+    nodes: []^Node = {host, guest}
+    ready := proc(nodes: []^Node) -> bool {
+        return nodes[0].joined == 1 && MessengerReady(nodes[1].m)
+    }
+    testing.expect(t, PumpUntil(nodes, ready))
+
+    frame_buffer: [1024]byte
+    settle := proc(nodes: []^Node) {
+        for _ in 0 ..< 60 {
+            for node in nodes {
+                NodeUpdate(node)
+            }
+            time.sleep(2 * time.Millisecond)
+        }
+    }
+    self: u8 = guest.m.self_id
+
+    make_offer :: proc(guest: ^Node, buffer: []byte, self: u8, id: u16, size: u64, name: string) {
+        writer: serial.Writer
+        FrameBegin(&writer, buffer, .FILE_OFFER, self, HOST_ID)
+        serial.WriteU16(&writer, id)
+        serial.WriteU64(&writer, size)
+        serial.WriteU8(&writer, 0)
+        serial.WriteU32(&writer, 0)
+        serial.WriteString(&writer, name)
+        FrameSend(guest.m, HOST_ID, serial.WriterBytes(&writer), p2p.LinkNow(), true)
+    }
+    make_chunk :: proc(guest: ^Node, buffer: []byte, self: u8, id: u16, offset: u64, bytes: []byte) {
+        writer: serial.Writer
+        FrameBegin(&writer, buffer, .FILE_CHUNK, self, HOST_ID)
+        serial.WriteU16(&writer, id)
+        serial.WriteU64(&writer, offset)
+        serial.WriteBytes(&writer, bytes)
+        FrameSend(guest.m, HOST_ID, serial.WriterBytes(&writer), p2p.LinkNow(), true)
+    }
+    make_end :: proc(guest: ^Node, buffer: []byte, self: u8, id: u16, hash: []byte) {
+        writer: serial.Writer
+        FrameBegin(&writer, buffer, .FILE_END, self, HOST_ID)
+        serial.WriteU16(&writer, id)
+        serial.WriteBytes(&writer, hash)
+        FrameSend(guest.m, HOST_ID, serial.WriterBytes(&writer), p2p.LinkNow(), true)
+    }
+    failed := proc(nodes: []^Node) -> bool {
+        return len(nodes[0].done) >= context.user_index
+    }
+    digest :: proc(data: []byte) -> [HASH_SIZE]byte {
+        ctx: sha2.Context_256
+        sha2.init_256(&ctx)
+        sha2.update(&ctx, data)
+        out: [HASH_SIZE]byte
+        sha2.final(&ctx, out[:])
+        return out
+    }
+
+    // 1: a name that climbs out, then a chunk that does not start where the data ends
+    make_offer(guest, frame_buffer[:], self, 1, 10, "../../escaped.txt")
+    settle(nodes)
+    make_chunk(guest, frame_buffer[:], self, 1, 0, {'a', 'b', 'c', 'd'})
+    make_chunk(guest, frame_buffer[:], self, 1, 99, {'e'})
+    context.user_index = 1
+    testing.expect(t, PumpUntil(nodes, failed))
+    // 2: more data than it announced
+    make_offer(guest, frame_buffer[:], self, 2, 5, "toomuch.txt")
+    settle(nodes)
+    make_chunk(guest, frame_buffer[:], self, 2, 0, {1, 2, 3, 4, 5, 6, 7, 8})
+    context.user_index = 2
+    testing.expect(t, PumpUntil(nodes, failed))
+    // 3: the right size and a hash of something else
+    make_offer(guest, frame_buffer[:], self, 3, 5, "wronghash.txt")
+    settle(nodes)
+    make_chunk(guest, frame_buffer[:], self, 3, 0, {1, 2, 3, 4, 5})
+    wrong: [HASH_SIZE]byte = digest({9, 9, 9})
+    make_end(guest, frame_buffer[:], self, 3, wrong[:])
+    context.user_index = 3
+    testing.expect(t, PumpUntil(nodes, failed))
+    // 4: ends short, with the right hash of what it did send
+    make_offer(guest, frame_buffer[:], self, 4, 5, "short.txt")
+    settle(nodes)
+    make_chunk(guest, frame_buffer[:], self, 4, 0, {1, 2, 3})
+    short_hash: [HASH_SIZE]byte = digest({1, 2, 3})
+    make_end(guest, frame_buffer[:], self, 4, short_hash[:])
+    context.user_index = 4
+    testing.expect(t, PumpUntil(nodes, failed))
+    // 5: a size beyond the limit is refused before a byte is written
+    make_offer(guest, frame_buffer[:], self, 5, 1 << 40, "huge.bin")
+    settle(nodes)
+    make_chunk(guest, frame_buffer[:], self, 5, 0, {1})       // a chunk of a transfer that does not exist is dropped
+    settle(nodes)
+
+    for done in host.done {
+        testing.expect(t, !done.ok)
+    }
+    testing.expect_value(t, len(host.done), 4)
+    testing.expect(t, !os.exists(fmt.tprintf("%s/escaped.txt", folder)))
+    testing.expect(t, !os.exists(fmt.tprintf("%s/../escaped.txt", receive)))
+    // nothing was saved and nothing half written is left
+    names, _ := FolderNameCount(receive)
+    testing.expectf(t, names == 0, "%d names are left in the receive folder", names)
+    for &in_ in host.m.ins {
+        testing.expect(t, in_.state == .FREE)
+    }
+}
+
 // Over a real public DERP relay, found by the channel name alone (no lan, no code), only when asked for: P2P_LIVE=1. The first member
 // finds nobody and becomes the host (it takes the channel key at the relay), the second finds it, text and a file travel, and with
 // derp_only everything really goes through the relay.
