@@ -92,3 +92,31 @@ draw_fades_a_splat_where_it_meets_the_objects :: proc(t: ^testing.T) {
     SplatsDraw(projected[:], {0}, pixels[:], 64, 36, {depth = small[:], width = 8, height = 4, softness = 0})
     testing.expect_value(t, pixels[middle * 4], results[2])
 }
+
+@(test)
+draw_fades_the_edge_of_a_deep_splat_by_the_chord_of_its_ellipsoid :: proc(t: ^testing.T) {
+    view: View = ViewMake({0, 0, 10}, {0, 0, 0}, {0, 1, 0}, 64, 36, 60)
+    // a round splat 4 deep either side of its centre (10); the objects are 2 behind the centre. Through the middle the ray crosses the whole depth, so the near half is
+    // in front of the object and the splat is only partly there; near the rim the ray only grazes it, its chord is short and it lies in front of the object.
+    splat: Splat = SplatMake({0, 0, 0}, {2, 2, 2}, {255, 255, 255, 255}, {1, 0, 0, 0})
+    projected: [1]Projected
+    testing.expect_value(t, SplatsProject({splat}, view, projected[:]), 1)
+    p: Projected = projected[0]
+    centre: [2]int = {int(p.centre.x), int(p.centre.y)}
+    rim: [2]int = {centre.x + int(0.8 * p.major.x), centre.y + int(0.8 * p.major.y)}
+    depth: [64 * 36]f32
+    for k in 0 ..< len(depth) { depth[k] = 12 }
+    plain, faded: [64 * 36 * 4]u8
+    clear_pixels(plain[:], 0)
+    clear_pixels(faded[:], 0)
+    SplatsDraw(projected[:], {0}, plain[:], 64, 36)
+    SplatsDraw(projected[:], {0}, faded[:], 64, 36, {depth = depth[:], width = 64, height = 36, softness = 0.5})
+    kept :: proc(plain, faded: []u8, at: [2]int) -> f32 {
+        i: int = (at.y * 64 + at.x) * 4
+        return f32(faded[i]) / max(f32(plain[i]), 1)
+    }
+    in_middle: f32 = kept(plain[:], faded[:], centre)
+    at_rim: f32 = kept(plain[:], faded[:], rim)
+    testing.expect(t, in_middle < 0.9, "the middle of a deep splat is cut by the object behind its centre")
+    testing.expect(t, at_rim > in_middle + 0.1, "the rim keeps more: its chord is short")
+}
