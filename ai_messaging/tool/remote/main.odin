@@ -14,9 +14,13 @@ package main
 //   remote down                          leaves
 //
 //   --config FILE (or AMSG_REMOTE=FILE): lines `key = value`; `channel`, `password` and `device` (the member to drive) are needed, `name` (goblin), `derp` (a relay number),
-//   `inbox` (the --dir of the device, for put), `timeout` (the --remote-timeout of the device, 60), `amsg` (the program here). Keep it out of any repository: it has the password.
+//   `inbox` (the --dir of the device, for put), `timeout` (the --remote-timeout of the device, 60), `amsg` (the program here), `shell` (`sh`, the default, or `powershell`
+//   for a Windows device). Keep it out of any repository: it has the password.
 //
-// `job`, `wait`, `get`, `shot` and long commands need a POSIX shell on the device; `get` and `shot` also a Linux device whose amsg got the password from AMSG_PASSWORD.
+// With `shell = sh` (a POSIX device) `job`, `wait`, `get`, `shot` and long commands need a POSIX shell on the device; `get` and `shot` also a Linux device whose amsg got the
+// password from AMSG_PASSWORD. With `shell = powershell` every command is PowerShell code (`run 'Get-Date'`, any length: sent encoded, or as a file in the device's remote
+// folder when it is too long for one command, so the quoting of cmd never matters), `job` and `wait` run on PowerShell, `put` needs the `inbox` as a Windows path, `get` and `shot`
+// (a screenshot of the desktop of the logged in user) use a second amsg that starts on the device with the password of the config.
 
 import "core:encoding/base64"
 import "core:encoding/json"
@@ -34,6 +38,7 @@ STILL_RUNNING :: 124
 Config :: struct {
     channel, password, device, name, derp, inbox, amsg: string,
     timeout: int,
+    powershell: bool,       // the device is Windows: scripts are PowerShell
     state: string,          // folder of this session, beside the config file
 }
 
@@ -75,7 +80,7 @@ main :: proc() {
         os.exit(code)
     case "job":
         if len(rest) != 2 || !plainName(rest[0]) { usage() }
-        code, output := run(&config, jobScript(rest[0], rest[1]))
+        code, output := run(&config, jobScriptFor(&config, rest[0], rest[1]))
         if code != 0 { fail("could not start: %s", output) }
         fmt.printfln("started %s", rest[0])
     case "wait":
@@ -88,6 +93,10 @@ main :: proc() {
         get(&config, "", rest[0], rest[1])
     case "shot":
         if len(rest) != 1 { usage() }
+        if config.powershell {
+            get(&config, shotScriptPowerShell(), SHOT_PATH_POWERSHELL, rest[0])
+            return
+        }
         take: string = "kscreen-doctor --dpms on >/dev/null 2>&1; busctl --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver SimulateUserActivity >/dev/null 2>&1; sleep 2; f=/tmp/remote_shot.png; rm -f $f; spectacle -b -n -f -o $f >/dev/null 2>&1 || grim $f; sleep 2\n"
         get(&config, take, "/tmp/remote_shot.png", rest[0])
     case:
@@ -123,6 +132,12 @@ parseConfig :: proc(text: string) -> (config: Config, problem: string) {
         case "derp":     config.derp = value
         case "inbox":    config.inbox = value
         case "amsg":     config.amsg = value
+        case "shell":
+            switch value {
+            case "sh":         config.powershell = false
+            case "powershell": config.powershell = true
+            case: return config, "shell is sh or powershell"
+            }
         case "timeout":
             number, ok := strconv.parse_int(value)
             if !ok || number < 10 { return config, "timeout is a number of seconds, 10 or more" }
@@ -279,7 +294,8 @@ send :: proc(config: ^Config, command: string, seen: ^int, on_event: proc(config
 }
 
 // The commands that carry `script` over and run it: one when it fits, else its base64 in pieces and the run
-commands :: proc(script: string, id: string) -> (list: [dynamic]string) {
+commands :: proc(script: string, id: string, powershell := false) -> (list: [dynamic]string) {
+    if powershell { return powershellCommands(script, id) }
     list.allocator = context.temp_allocator
     if len(script) <= COMMAND_MAX && !strings.contains_any(script, "\r\n") {
         append(&list, script)
@@ -299,7 +315,7 @@ run :: proc(config: ^Config, script: string, on_event: proc(config: ^Config, eve
     ready(config)
     seen: int
     events(config, &seen)       // what was there before is not an answer
-    list := commands(script, fmt.tprintf("%d", os.get_pid()))
+    list := commands(script, fmt.tprintf("%d", os.get_pid()), config.powershell)
     for command, i in list {
         code, output = send(config, command, &seen, on_event, user)
         if code != 0 && i + 1 < len(list) { fail("could not carry the script over: %s", output) }
@@ -359,7 +375,7 @@ wait :: proc(config: ^Config, arguments: []string) -> int {
     if name == "" { usage() }
     step: int = max(2, config.timeout - 10)
     for left := timeout;; left -= step {
-        code, output := run(config, waitScript(name, text, tail, clamp(left, 0, step)))
+        code, output := run(config, waitScriptFor(config, name, text, tail, clamp(left, 0, step)))
         if code != 0 {
             fmt.println(output)
             return 1
@@ -392,7 +408,7 @@ remotePath :: proc(path: string) -> string {
 }
 
 put :: proc(config: ^Config, local, remote: string) {
-    if ODIN_OS == .Windows && rewritten(remote) { fail("%s is a path of this computer: in Git Bash put MSYS_NO_PATHCONV=1 before the command, or write ~/...", remote) }
+    if ODIN_OS == .Windows && !config.powershell && rewritten(remote) { fail("%s is a path of this computer: in Git Bash put MSYS_NO_PATHCONV=1 before the command, or write ~/...", remote) }
     if config.inbox == "" { fail("put needs `inbox` (the --dir of the device) in the config") }
     path, path_error := os.get_absolute_path(local, context.temp_allocator)
     if path_error != nil || !os.exists(path) { fail("no file %s (with MSYS_NO_PATHCONV=1 a path of this computer is written C:/..., not /c/...)", local) }
@@ -412,6 +428,11 @@ put :: proc(config: ^Config, local, remote: string) {
         time.sleep(100 * time.Millisecond)
     }
     base: string = path[strings.last_index_any(path, "/\\") + 1:]
+    if config.powershell {
+        code, output := run(config, putScriptPowerShell(config.inbox, base, remote))
+        if code != 0 { fail("%s", output) }
+        return
+    }
     code, output := run(config, fmt.tprintf("i=0; f=%s/%s; while [ ! -e \"$f\" ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done; mv \"$f\" %s", config.inbox, quoted(base), remotePath(remote)))
     if code != 0 { fail("%s", output) }
 }
@@ -423,9 +444,9 @@ Fetch :: struct {
 
 // A second member on the device sends the file, for the channel of amsg is the only way back that takes more than 3800 bytes
 get :: proc(config: ^Config, before, remote, local: string) {
-    if ODIN_OS == .Windows && rewritten(remote) { fail("%s is a path of this computer: in Git Bash put MSYS_NO_PATHCONV=1 before the command, or write ~/...", remote) }
+    if ODIN_OS == .Windows && !config.powershell && rewritten(remote) { fail("%s is a path of this computer: in Git Bash put MSYS_NO_PATHCONV=1 before the command, or write ~/...", remote) }
     derp: string = fmt.tprintf("--derp %s", config.derp) if config.derp != "" else ""
-    script: string = fmt.tprintf(
+    script: string = getScriptPowerShell(config, before, remote) if config.powershell else fmt.tprintf(
         `%sf=%s; [ -f "$f" ] || {{ echo "no file $f"; exit 3; }}
 p=$PPID; while [ $p -gt 1 ]; do a=$(readlink /proc/$p/exe); case $a in *amsg*) break;; esac; p=$(sed -n 's/^PPid:[^0-9]*//p' /proc/$p/status); done
 pw=$(tr '\0' '\n' < /proc/$p/environ | sed -n 's/^AMSG_PASSWORD=//p'); [ -n "$pw" ] || {{ echo "the amsg of the device has no AMSG_PASSWORD"; exit 4; }}
@@ -465,6 +486,98 @@ echo --quit >&3; wait $m; rm -rf $t; exit $e
     fmt.printfln("%s (%d bytes)", local, len(data))
 }
 
+// ---- a Windows device (`shell = powershell`) ----
+// amsg runs a command through cmd on Windows, so the quoting of cmd (quotes, | and % inside a string) would decide what a PowerShell command means. Every script is
+// PowerShell code instead and travels as lines of base64 that cmd appends to a file in the remote folder of the device (the working folder of a command), which certutil
+// decodes and PowerShell runs with -File (two round trips for a short script). -EncodedCommand would save one for the shortest scripts, but its stderr is CLIXML.
+
+SHOT_PATH_POWERSHELL :: "remote_shot.png"
+
+// The script with what a command needs around it: UTF-8 output, and the exit code of the last native command or 1 after an error
+psWrap :: proc(script: string, cleanup: string = "") -> string {
+    return fmt.tprintf("$ProgressPreference=0;[Console]::OutputEncoding=[Text.Encoding]::UTF8;%s\n$ok=$?;$e=$LASTEXITCODE;if(!$e-and!$ok){{$e=1}};%sexit [int]$e", script, cleanup)
+}
+
+powershellCommands :: proc(script: string, id: string) -> (list: [dynamic]string) {
+    list.allocator = context.temp_allocator
+    file: string = fmt.tprintf("remote_%s", id)
+    clean: string = fmt.tprintf("Remove-Item -Force -ErrorAction SilentlyContinue '%s.b64','%s.ps1';", file, file)
+    // a byte order mark: Windows PowerShell reads a file without one as the ANSI code page
+    body: string = fmt.tprintf("\xef\xbb\xbf%s", psWrap(script, clean))
+    unix, _ := strings.replace_all(body, "\r\n", "\n", context.temp_allocator)
+    encoded: string = base64.encode(transmute([]u8)unix, allocator = context.temp_allocator)
+    for at := 0; at < len(encoded); at += CHUNK {
+        append(&list, fmt.tprintf("echo %s%s%s.b64", encoded[at:min(at + CHUNK, len(encoded))], ">" if at == 0 else ">>", file))
+    }
+    append(&list, fmt.tprintf("certutil -f -decode %s.b64 %s.ps1 >nul && powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File %s.ps1", file, file, file))
+    return
+}
+
+// For a PowerShell string in single quotes
+psq :: proc(text: string) -> string {
+    inner, _ := strings.replace_all(text, "'", "''", context.temp_allocator)
+    return fmt.tprintf("'%s'", inner)
+}
+
+jobScriptFor :: proc(config: ^Config, name, command: string) -> string {
+    if !config.powershell { return jobScript(name, command) }
+    // the command in a file of its own, run by a hidden PowerShell that records the end in `name.exit`
+    return fmt.tprintf(
+        "$d = Join-Path $env:USERPROFILE '.remote_jobs'; New-Item -ItemType Directory -Force $d | Out-Null; Remove-Item -Force -ErrorAction SilentlyContinue \"$d\\%s.exit\"\n" +
+        "Set-Content -Encoding UTF8 -Path \"$d\\%s.ps1\" -Value @'\n%s\n'@\n" +
+        "Set-Content -Encoding UTF8 -Path \"$d\\%s.run.ps1\" -Value @'\n$global:LASTEXITCODE = 0\n& \"$env:USERPROFILE\\.remote_jobs\\%s.ps1\" *>&1 | Out-File -Encoding UTF8 \"$env:USERPROFILE\\.remote_jobs\\%s.log\"\n$ok = $?; $e = $LASTEXITCODE; if (-not $e -and -not $ok) {{ $e = 1 }}\nSet-Content \"$env:USERPROFILE\\.remote_jobs\\%s.exit\" ([int]$e)\n'@\n" +
+        "Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',\"$d\\%s.run.ps1\"\n",
+        name, name, command, name, name, name, name, name,
+    )
+}
+
+waitScriptFor :: proc(config: ^Config, name, text: string, tail, seconds: int) -> string {
+    if !config.powershell { return waitScript(name, text, tail, seconds) }
+    found: string = fmt.tprintf("if (Select-String -Path $log -SimpleMatch -Pattern %s -Quiet) {{ break }}; ", psq(text)) if text != "" else ""
+    return fmt.tprintf(
+        "$d = Join-Path $env:USERPROFILE '.remote_jobs'; $log = \"$d\\%s.log\"; $end = \"$d\\%s.exit\"\n" +
+        "if (-not (Test-Path \"$d\\%s.ps1\")) {{ 'no such job'; exit 3 }}\n" +
+        "$i = 0; while ($i -lt %d) {{ if (Test-Path $end) {{ break }}; if (Test-Path $log) {{ %s}}; Start-Sleep 2; $i += 2 }}\n" +
+        "if (Test-Path $end) {{ 'ended ' + (Get-Content $end) }} else {{ 'running' }}\n" +
+        "if (Test-Path $log) {{ Get-Content $log -Tail %d }}\n",
+        name, name, name, seconds, found, tail,
+    )
+}
+
+// The file arrives in the `--dir` of the device (the inbox), then moves to its place; a path starting with ~/ is the home folder
+putScriptPowerShell :: proc(inbox, base, remote: string) -> string {
+    place: string = fmt.tprintf("Join-Path $HOME %s", psq(remote[2:])) if strings.has_prefix(remote, "~/") else psq(remote)
+    return fmt.tprintf("$f = Join-Path %s %s; $i = 0; while (-not (Test-Path $f) -and $i -lt 20) {{ Start-Sleep 1; $i++ }}; Move-Item -Force $f (%s)\n", psq(inbox), psq(base), place)
+}
+
+shotScriptPowerShell :: proc() -> string {
+    return fmt.tprintf(
+        "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.SystemInformation]::VirtualScreen; $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height; " +
+        "$g = [Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $bmp.Save((Join-Path (Get-Location) '%s'), [Drawing.Imaging.ImageFormat]::Png)\n",
+        SHOT_PATH_POWERSHELL,
+    )
+}
+
+// A second member on the device sends the file: a second amsg of the same program, with the password of the config, its input fed through a pipe of .NET and its output in a file
+getScriptPowerShell :: proc(config: ^Config, before, remote: string) -> string {
+    derp: string = fmt.tprintf(" --derp %s", config.derp) if config.derp != "" else ""
+    return fmt.tprintf(
+        "%s$f = %s; if (-not (Test-Path $f)) {{ \"no file $f\"; exit 3 }}; $f = (Resolve-Path $f).Path\n" +
+        "$exe = (Get-CimInstance Win32_Process -Filter \"Name like '%%amsg%%'\" | Where-Object {{ $_.CommandLine -like '*%s *' -and $_.CommandLine -notlike '*remote_get*' }} | Select-Object -First 1).ExecutablePath\n" +
+        "if (-not $exe) {{ 'the amsg of the device is not found by its channel'; exit 4 }}\n" +
+        "$t = Join-Path $env:TEMP ('remote_get_' + [guid]::NewGuid().ToString('N').Substring(0, 8)); New-Item -ItemType Directory $t | Out-Null; $out = \"$t\\out.txt\"; New-Item -ItemType File $out | Out-Null\n" +
+        "$psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', ('/c \"\"' + $exe + '\" %s%s --name remote_get --guest --json > \"' + $out + '\" 2>&1\"')\n" +
+        "$psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.CreateNoWindow = $true\n" +
+        "$psi.EnvironmentVariables['AMSG_PASSWORD'] = %s; $psi.EnvironmentVariables['AMSG_CONFIG_DIR'] = $t\n" +
+        "$p = [Diagnostics.Process]::Start($psi)\n" +
+        "function Wait-Out($pattern, $seconds) {{ $i = 0; while ($i -lt $seconds) {{ if (Select-String -Path $out -Pattern $pattern -Quiet) {{ return $true }}; Start-Sleep 1; $i++ }}; return $false }}\n" +
+        "$e = 0; if (Wait-Out 'gave you remote|\"%s\"' 30) {{ Start-Sleep 2; $p.StandardInput.WriteLine('--send %s ' + $f); if (-not ((Wait-Out 'offering the file' 15) -and (Wait-Out '\"file_done\"' %d))) {{ $e = 1 }} }} else {{ $e = 1 }}\n" +
+        "if ($e) {{ Get-Content $out -Tail 3 }}\n" +
+        "$p.StandardInput.WriteLine('--quit'); if (-not $p.WaitForExit(10000)) {{ $p.Kill() }}; Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue; exit $e\n",
+        before, psq(remote), config.channel, config.channel, derp, psq(config.password), config.name, config.name, max(30, config.timeout - 90),
+    )
+}
+
 @(test)
 test_the_config_and_the_answers :: proc(t: ^testing.T) {
     config, problem := parseConfig("# a device\nchannel = c\npassword= p = q \ndevice=deck\ntimeout = 900\n")
@@ -499,4 +612,32 @@ test_a_long_script_is_carried_in_pieces_that_fit :: proc(t: ^testing.T) {
     testing.expect(t, plainName("all-tests_1") && !plainName("a b") && !plainName("../x"))
     testing.expect_value(t, remotePath("~/a b"), `"$HOME"/'a b'`)
     testing.expect(t, rewritten("C:/Users/x") && !rewritten("/tmp/x") && !rewritten("~/x"))
+}
+
+@(test)
+test_a_powershell_script_is_encoded_or_carried_as_a_file :: proc(t: ^testing.T) {
+    short := commands("Get-Date", "1", true)
+    testing.expect_value(t, len(short), 2)
+    // nothing of cmd's quoting is left in what travels: only base64
+    quoted_script := commands("'a | b' + \"%x%\"", "1", true)
+    for command in quoted_script[:len(quoted_script) - 1] { testing.expect(t, !strings.contains_any(command[len("echo "):strings.index_any(command, ">")], "|\"%'")) }
+    script: string = strings.repeat("Write-Output 'a line of it'\n", 40, context.temp_allocator)
+    list := commands(script, "9", true)
+    testing.expect(t, len(list) > 3)
+    for command in list { testing.expect(t, len(command) <= COMMAND_MAX) }
+    testing.expect(t, strings.has_prefix(list[0], "echo ") && strings.has_suffix(list[0], ">remote_9.b64"))
+    testing.expect(t, strings.has_suffix(list[1], ">>remote_9.b64"))
+    testing.expect(t, strings.contains(list[len(list) - 1], "certutil -f -decode remote_9.b64 remote_9.ps1"))
+    encoded: strings.Builder = strings.builder_make(context.temp_allocator)
+    for command in list[:len(list) - 1] {
+        strings.write_string(&encoded, command[len("echo "):strings.index_any(command, ">")])
+    }
+    decoded, _ := base64.decode(strings.to_string(encoded), allocator = context.temp_allocator)
+    testing.expect(t, strings.has_prefix(string(decoded), "\xef\xbb\xbf"))
+    testing.expect(t, strings.contains(string(decoded), script))
+    testing.expect(t, strings.contains(string(decoded), "Remove-Item -Force -ErrorAction SilentlyContinue 'remote_9.b64','remote_9.ps1';"))
+    config, problem := parseConfig("channel = c\npassword = p\ndevice = d\nshell = powershell\n")
+    testing.expect(t, problem == "" && config.powershell)
+    _, problem = parseConfig("channel = c\npassword = p\ndevice = d\nshell = fish\n")
+    testing.expect(t, problem != "")
 }

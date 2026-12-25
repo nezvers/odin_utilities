@@ -613,7 +613,8 @@ The PC (the device) runs amsg without a keyboard; the person who controls it use
 channel = deck-test
 password = secret
 device = deck
-# optional: derp = 22, timeout = 900 (the device's --remote-timeout), inbox = ~/files (its --dir, for put), amsg = path/to/amsg
+# optional: derp = 22, timeout = 900 (the device's --remote-timeout), inbox = ~/files (its --dir, for put), amsg = path/to/amsg,
+#           shell = powershell (a Windows device; the default is sh)
 ```
 
 ```sh
@@ -629,6 +630,8 @@ export AMSG_REMOTE=deck.txt
 ```
 
 `job`, `wait`, `get`, `shot` and long commands need a POSIX shell on the device; `get` and `shot` a Linux device whose amsg got the password from `AMSG_PASSWORD`. In Git Bash write `~/...` for a path of the device (or set `MSYS_NO_PATHCONV=1`).
+
+With `shell = powershell` (a Windows device) every command is PowerShell code of any length, with no quoting rules of cmd to mind (amsg runs a command through cmd, so `|`, `%` and quotes in a string used to change its meaning): `run 'Get-ChildItem | Select-Object -First 3'`, `job`, `wait`, `put` (`inbox` is a Windows path; `~/x` is the home folder) and `get` work as on Linux, the exit code is that of the last native command or 1 after an error, and `shot` takes a picture of the desktop of the logged in user (`System.Drawing`, needs the amsg of the device to run in that session). A script travels as base64 lines that cmd appends to a file in the remote folder of the device, then `certutil` decodes it and PowerShell runs it (two round trips for a short script), and `get` starts a second amsg of the same program there with the password of the config (a Windows process cannot read it from the first).
 
 ### E. A new machine or a new agent gets a whole project
 `--send carol my_project` (the folder arrives all or nothing, without `.git` unless `--include-git`), then `--spawn carol haiku` so carol's agent starts and can work in it (its folder is `--agent-dir`).
