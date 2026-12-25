@@ -107,27 +107,43 @@ PairRoomSeal :: proc(room: ^PairRoom) {
     room.sealed_length = total + BOX_AUTH_SIZE + BOX_NONCE_SIZE        // now: what follows the header
 }
 
+// Leaves our notes in the room, one at a time and in turns (see the comments inside). The sealed note goes first until it was left once: a
+// side that had to wait for its turn held the other side up (a stall seen live between two networks).
+PairRoomPost :: proc(room: ^PairRoom, rendezvous: Rendezvous, now_ms: i64) {
+    name: string = string(room.room[:room.room_length])
+    if now_ms - room.post_ms < RENDEZVOUS_POST_MS {
+        return
+    }
+    room.post_ms = now_ms
+    // the message stays in the room while we wait for the sealed note: a provider that was not ready when we first posted has
+    // never held it (found live on Freenet: the side that read the other's message first moved on with its own message never
+    // posted, and the other side waited for ever)
+    // one note a time, taking turns: a provider on a network (Freenet) takes seconds for each and queues only a few
+    room.post_turn = !room.post_turn
+    sealed_state: bool = room.state == .WAITING_SEALED || room.state == .DONE
+    if sealed_state && (room.post_turn || !room.sealed_posted) {
+        if rendezvous.post(rendezvous.user, name, room.side | 0x8000_0000, room.sealed_note[:PAIR_NOTE_HEADER + room.sealed_length]) {
+            room.sealed_posted = true
+        }
+    } else {
+        rendezvous.post(rendezvous.user, name, room.side, room.message_note[:])
+    }
+}
+
+// After DONE: renews our notes, so that a slow other side can still read them before they age out of the room.
+PairRoomRefresh :: proc(room: ^PairRoom, rendezvous: Rendezvous, now_ms: i64) {
+    if room.state == .DONE {
+        PairRoomPost(room, rendezvous, now_ms)
+    }
+}
+
 // Call it every frame (the board is polled every RENDEZVOUS_POLL_MS, our notes are left again every RENDEZVOUS_POST_MS).
 PairRoomUpdate :: proc(room: ^PairRoom, rendezvous: Rendezvous, now_ms: i64) -> PairRoomState {
     if room.state != .WAITING_MESSAGE && room.state != .WAITING_SEALED {
         return room.state
     }
     name: string = string(room.room[:room.room_length])
-    if now_ms - room.post_ms >= RENDEZVOUS_POST_MS {
-        room.post_ms = now_ms
-        // the message stays in the room while we wait for the sealed note: a provider that was not ready when we first posted has
-        // never held it (found live on Freenet: the side that read the other's message first moved on with its own message never
-        // posted, and the other side waited for ever)
-        // one note a time, taking turns: a provider on a network (Freenet) takes seconds for each and queues only a few
-        room.post_turn = !room.post_turn
-        if room.state == .WAITING_SEALED && room.post_turn {
-            if rendezvous.post(rendezvous.user, name, room.side | 0x8000_0000, room.sealed_note[:PAIR_NOTE_HEADER + room.sealed_length]) {
-                room.sealed_posted = true
-            }
-        } else {
-            rendezvous.post(rendezvous.user, name, room.side, room.message_note[:])
-        }
-    }
+    PairRoomPost(room, rendezvous, now_ms)
     if now_ms - room.poll_ms < RENDEZVOUS_POLL_MS {
         return room.state
     }
