@@ -328,7 +328,9 @@ scanFile :: proc(package_found: ^Package, path: string) {
         if open < 0 || close <= open { continue }
         target: string = trimmed[open + 1:close]
         if strings.has_prefix(target, "vendor:") { append(&package_found.vendor, target) }
-        if !strings.has_prefix(target, ".") { continue }
+        // a path without a collection is relative, with or without a leading dot (`import b3 "box3d"` in box3d_physics: with only the
+        // dotted ones a change of the bindings did not select the library, and --setup did not see that it needs the C library)
+        if strings.contains_rune(target, ':') { continue }
         append(&package_found.imports, resolve(package_found.dir, target))
     }
 }
