@@ -314,23 +314,28 @@ test_the_second_level_costs_little_on_a_huge_map :: proc(t: ^testing.T) {
     b = a
     HeightmapSetBlocks(&a, one_level, 8)
     HeightmapSetBlocks(&b, two_levels, 8, 8)
-    state: rand.Default_Random_State = rand.create(9)
-    gen: rand.Generator = rand.default_random_generator(&state)
     RAYS :: 500
     sink: f32
-    start: time.Time = time.now()
-    for _ in 0 ..< RAYS {
-        h, ok := HeightmapRaycast(&a, {{-10, 37, rand.float32_range(0, 4000, gen)}, {1, 0, 0}})
-        sink += h.t if ok else 1
+    // The best of a few runs of each: one run on a loaded or slow computer can be several times its quiet time
+    // and the test compares two such times.
+    one, two: time.Duration = max(time.Duration), max(time.Duration)
+    for _ in 0 ..< 3 {
+        state: rand.Default_Random_State = rand.create(9)
+        gen: rand.Generator = rand.default_random_generator(&state)
+        start: time.Time = time.now()
+        for _ in 0 ..< RAYS {
+            h, ok := HeightmapRaycast(&a, {{-10, 37, rand.float32_range(0, 4000, gen)}, {1, 0, 0}})
+            sink += h.t if ok else 1
+        }
+        one = min(one, time.since(start))
+        state = rand.create(9)
+        start = time.now()
+        for _ in 0 ..< RAYS {
+            h, ok := HeightmapRaycast(&b, {{-10, 37, rand.float32_range(0, 4000, gen)}, {1, 0, 0}})
+            sink += h.t if ok else 1
+        }
+        two = min(two, time.since(start))
     }
-    one: time.Duration = time.since(start)
-    state = rand.create(9)
-    start = time.now()
-    for _ in 0 ..< RAYS {
-        h, ok := HeightmapRaycast(&b, {{-10, 37, rand.float32_range(0, 4000, gen)}, {1, 0, 0}})
-        sink += h.t if ok else 1
-    }
-    two: time.Duration = time.since(start)
     _ = sink
     log.infof("%v rays across 4 km (over most blocks): %v with one block level, %v with two", RAYS, one, two)
     testing.expect(t, two < one * 2)
