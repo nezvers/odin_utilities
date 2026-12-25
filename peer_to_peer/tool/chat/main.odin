@@ -29,6 +29,7 @@ import "core:thread"
 import "core:time"
 import "core:net"
 import p2p "../.."
+import light "../../../freenet/light"
 
 TurnOptions :: struct {
     host: string,
@@ -75,6 +76,7 @@ main :: proc() {
     use_wireguard: bool
     yes: bool
     turn: TurnOptions
+    pair_word: string                // chat pair host | chat pair CODE
     for i := 1; i < len(os.args); i += 1 {
         argument: string = os.args[i]
         switch argument {
@@ -145,7 +147,9 @@ main :: proc() {
             }
             config.port = u16(value)
         case:
-            if mode == "" {
+            if mode == "pair" && pair_word == "" {
+                pair_word = argument
+            } else if mode == "" {
                 mode = argument
             } else {
                 name = argument
@@ -155,9 +159,23 @@ main :: proc() {
     if mode == "selftest" {
         os.exit(SelfTest(use_stun, use_portmap, derp))
     }
-    if mode != "host" && mode != "join" {
-        fmt.eprintln("usage: chat host|join [name] [--no-stun] [--loopback] [--port N]   or   chat selftest")
+    if mode == "pair" && pair_word == "" {
+        fmt.eprintln("usage: chat pair host [name]   or   chat pair CODE [name]")
         os.exit(2)
+    }
+    if mode != "host" && mode != "join" && mode != "pair" {
+        fmt.eprintln("usage: chat host|join [name] [--no-stun] [--loopback] [--port N]   or   chat pair host|CODE [name]   or   chat selftest")
+        os.exit(2)
+    }
+    pair_room: string
+    if mode == "pair" {
+        // a short code instead of pasted codes: the key exchange gives a secret room on Freenet and the chat connects through it
+        secret: p2p.PairSecret
+        if code: int = p2p.PairConsole(pair_word == "host", pair_word, "peer_to_peer chat", &secret); code != 0 {
+            os.exit(code)
+        }
+        pair_room = fmt.aprintf("paired-%s", string(secret.room[:]))
+        mode = "host" if pair_word == "host" else "join"
     }
     if name == "" {
         name = "host" if mode == "host" else "guest"
@@ -170,10 +188,10 @@ main :: proc() {
     }
     config.derp_only = derp.only
     short_codes = derp.short
-    Chat(mode == "host", name, config, use_stun, use_portmap, turn, derp)
+    Chat(mode == "host", name, config, use_stun, use_portmap, turn, derp, pair_room)
 }
 
-Chat :: proc(is_host: bool, name: string, config: p2p.LinkConfig, use_stun: bool, use_portmap: bool, turn: TurnOptions, derp: DerpOptions) {
+Chat :: proc(is_host: bool, name: string, config: p2p.LinkConfig, use_stun: bool, use_portmap: bool, turn: TurnOptions, derp: DerpOptions, pair_room: string = "") {
     link: ^p2p.Link = new(p2p.Link)
     if !p2p.LinkInit(link, config) {
         fmt.eprintln("cannot open the UDP socket (port in use?)")
@@ -238,7 +256,28 @@ Chat :: proc(is_host: bool, name: string, config: p2p.LinkConfig, use_stun: bool
     thread.create_and_start(ReadLines, context)
     code_text: [p2p.CODE_TEXT_MAX]byte
     code: string
-    if is_host {
+    // paired: the other side is found in the secret room on Freenet, no code is pasted (the mailbox carries the text when no direct path opens)
+    node: ^light.Light
+    provider: p2p.Rendezvous
+    rendezvous: p2p.RendezvousState
+    mailbox: ^p2p.Mailbox
+    mailbox_room: p2p.FreenetMailbox
+    if pair_room != "" {
+        node = new(light.Light)
+        gateways: []light.Gateway = p2p.FreenetGatewaysCurrent()
+        if !light.LightOpen(node, pair_room, {gateways = gateways}) {
+            fmt.eprintln("freenet:", node.error)
+            os.exit(1)
+        }
+        provider = p2p.RendezvousFreenet(node)
+        mailbox = new(p2p.Mailbox)
+        p2p.FreenetMailboxBegin(&mailbox_room, mailbox, link, pair_room, {gateways = gateways})
+        p2p.RendezvousBegin(&rendezvous, pair_room)
+        if is_host {
+            p2p.LinkHost(link, name)
+        }
+        fmt.println("Paired. Looking for the other side through Freenet (a few seconds)...")
+    } else if is_host {
         p2p.LinkHost(link, name)
         code = ShowCode(link, code_text[:], "Send this code to your friend. Then paste their reply code here.")
     } else {
@@ -259,6 +298,11 @@ Chat :: proc(is_host: bool, name: string, config: p2p.LinkConfig, use_stun: bool
             PrintStats(link, now, true)
         }
         p2p.LinkUpdate(link, now)
+        if node != nil {
+            light.LightUpdate(node, now)
+            p2p.LinkRendezvousUpdate(link, provider, &rendezvous, name, now)
+            p2p.FreenetMailboxUpdate(&mailbox_room, mailbox, link, now)
+        }
         link = TunnelUpdate(link, is_host, now)
         if has_pending && link.derp.state != .CONNECTING {
             has_pending = false

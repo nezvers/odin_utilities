@@ -151,6 +151,50 @@ PairHost :: proc(identity: string, secret: ^PairSecret, log: proc(text: string),
     return .TAKEN
 }
 
+// The whole pairing for a program with a plain console (stdout and stderr): the host prints its code, the guest's typed code is cleaned and
+// checked (a typo gets "Did you mean"), the outcome is said in words. Answers 0 when `secret` is filled, else the exit code the program ends with
+// (2: the typed code is no code, 3: wrong code, busy or damaged, 1: nobody came).
+PairConsole :: proc(is_host: bool, typed: string, identity: string, secret: ^PairSecret) -> int {
+    state: PairRoomState
+    log :: proc(text: string) { fmt.println(text) }
+    if is_host {
+        fmt.println("pairing: looking for a free number in Freenet...")
+        state = PairHost(identity, secret, log, proc(code: string) {
+            fmt.printfln("code: %s     (tell it to the other side: it works once)", code)
+        })
+    } else {
+        code_buffer: [PAIR_CODE_MAX]byte
+        code: string = PairCodeClean(code_buffer[:], typed)
+        if _, ok, bad := PairCodeParse(code); !ok {
+            suggestion_buffer: [PAIR_CODE_MAX]byte
+            if fixed, found := PairCodeSuggest(suggestion_buffer[:], code); found {
+                fmt.eprintfln("%q is not a code. Did you mean %s ?", bad, fixed)
+            } else {
+                fmt.eprintfln("%q is not a code: a number, then two words of the list (7-acorn-nest)", code)
+            }
+            return 2
+        }
+        parts, _, _ := PairCodeParse(code)
+        fmt.println("pairing: waiting for the other side through Freenet...")
+        state = PairRun(parts, code, identity, secret, log)
+    }
+    switch state {
+    case .DONE:
+        fmt.println("pairing: done, the code was right")
+        return 0
+    case .WRONG_CODE:
+        fmt.eprintln("pairing: the other side did not know this code (or somebody is in between). It is used up: make a new one.")
+    case .ROOM_FULL, .TAKEN:
+        fmt.eprintln("pairing: that number is busy with other people. Try again.")
+    case .BROKEN:
+        fmt.eprintln("pairing: damaged notes in the room, or no Freenet.")
+    case .IDLE, .WAITING_MESSAGE, .WAITING_SEALED:
+        fmt.eprintln("pairing: nobody came within 5 minutes")
+        return 1
+    }
+    return 3
+}
+
 @(test)
 PairSecretMakeTest :: proc(t: ^testing.T) {
     key_a: [32]byte
