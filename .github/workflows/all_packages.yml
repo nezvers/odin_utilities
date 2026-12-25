@@ -1,23 +1,29 @@
 # The packages of odin_utilities on Linux, macOS arm64 and Windows (the tests; the browser checks of `tool/test --browser` are not run here): finds what only one platform compiles or runs. The Linux job also plays the web demo scripts and compares a few pages with their stored pictures.
-# Selective: the weekly run tests only what changed since the last green weekly run (the changed packages and those that import them, `tool/test --since`),
-# and starts no test job at all when nothing changed. Everything runs on the first of the month (new compiler, flakes), by hand with `all`, and when there is
-# no green weekly run to start from. By hand: `gh workflow run all_packages.yml` (selective), `-f all=true`, `-f packages="a b"`; then `odin run tool/ci -- all_packages.yml --wait --log`.
+# By hand only, and only when a platform that cannot be reached locally may behave differently: no schedule, every run says what it tests.
+# `gh workflow run all_packages.yml -f packages="a b"` (those packages), `-f since=<commit>` (what changed since then and what imports it, `tool/test --since`),
+# `-f all=true` (every package); `-f web=true` adds the web demo pages (they also run when a `since` range touched the kit, a web tool or a demo).
+# Then `odin run tool/ci -- all_packages.yml --wait --log`.
 name: all packages
 
 on:
-  schedule:
-    - cron: "0 4 * * 1"          # Mondays 04:00 UTC: what changed since the last green Monday
-    - cron: "0 4 1 * *"          # the first of the month: every package
   workflow_dispatch:
     inputs:
-      all:
-        description: "Every package, not only what changed since the last green weekly run"
-        type: boolean
-        default: false
       packages:
-        description: "Only these packages (space separated); empty is what changed (or everything with all)"
+        description: "Only these packages (space separated)"
         required: false
         default: ""
+      since:
+        description: "Or: what changed since this commit and the packages that import it"
+        required: false
+        default: ""
+      all:
+        description: "Or: every package"
+        type: boolean
+        default: false
+      web:
+        description: "Also the web demo pages (Linux)"
+        type: boolean
+        default: false
       names:
         description: "ODIN_TEST_NAMES: only these tests (package.test_name, comma separated)"
         required: false
@@ -45,37 +51,31 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
       - id: plan
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          full=false
-          if [ "${{ github.event.schedule }}" = "0 4 1 * *" ] || [ "${{ inputs.all }}" = "true" ]; then full=true; fi
-          since=""
+          full="${{ inputs.all }}"
+          since="${{ inputs.since }}"
+          web="${{ inputs.web }}"
+          ALL_NEEDS="stb miniaudio box2d box3d lld"
           if [ -n "${{ inputs.packages }}" ]; then
-            run=true; web=false
+            run=true; since=""
             needs="$(odin run tool/test -- --setup ${{ inputs.packages }})"
+            if [ "$web" = "true" ]; then needs="$ALL_NEEDS"; fi
+          elif [ "$full" = "true" ]; then
+            run=true; since=""; needs="$ALL_NEEDS"
+          elif [ -z "$since" ]; then
+            echo "::error::say what to test: packages, since or all"; exit 1
           else
-            if [ "$full" = "false" ]; then
-              # the newest green weekly run: a selective one tested everything that changed before it, so the chain holds; a red one is not a base
-              since="$(gh run list --workflow all_packages.yml --branch main --event schedule --status success --limit 1 --json headSha --jq '.[0].headSha // ""')"
-              if [ -z "$since" ] || ! git cat-file -e "$since^{commit}" 2>/dev/null; then echo "no green weekly run to start from: every package"; since=""; full=true; fi
-            fi
-            if [ "$full" = "true" ]; then
-              run=true; web=true; needs="stb miniaudio box2d box3d lld"
-            else
-              echo "changed since $since:"; git diff --name-only "$since" HEAD | head -50
-              needs="$(odin run tool/test -- --setup --since "$since" --committed)"
-              listed="$(odin run tool/test -- --since "$since" --committed --list)"
-              echo "$listed"
-              run=true
-              case "$listed" in "nothing to test"*) run=false ;; esac
-              # the web pages: when the kit, the Karl2D glue, the web tools or a demo changed
-              web=false
-              # (every page is built then, so every vendor library and wasm-ld are needed)
-              if git diff --name-only "$since" HEAD | grep -qE '^(demo_kit|web_build|web_file_server|browser_automation|vector_font|immediate_ui)/|/(demo_common|demo_karl2d|glue_karl2d)/'; then
-                web=true; run=true; needs="stb miniaudio box2d box3d lld"
-              fi
-            fi
+            if ! git cat-file -e "$since^{commit}" 2>/dev/null; then echo "::error::unknown commit $since"; exit 1; fi
+            echo "changed since $since:"; git diff --name-only "$since" HEAD | head -50
+            needs="$(odin run tool/test -- --setup --since "$since" --committed)"
+            listed="$(odin run tool/test -- --since "$since" --committed --list)"
+            echo "$listed"
+            run=true
+            case "$listed" in "nothing to test"*) run=false ;; esac
+            # the web pages: when the kit, the Karl2D glue, the web tools or a demo changed
+            # (every page is built then, so every vendor library and wasm-ld are needed)
+            if git diff --name-only "$since" HEAD | grep -qE '^(demo_kit|web_build|web_file_server|browser_automation|vector_font|immediate_ui)/|/(demo_common|demo_karl2d|glue_karl2d)/'; then web=true; fi
+            if [ "$web" = "true" ]; then run=true; needs="$ALL_NEEDS"; fi
           fi
           echo "run=$run since=$since needs=$needs web=$web"
           { echo "run=$run"; echo "since=$since"; echo "needs=$needs"; echo "web=$web"; } >> "$GITHUB_OUTPUT"
