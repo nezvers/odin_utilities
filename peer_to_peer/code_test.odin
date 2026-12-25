@@ -76,6 +76,43 @@ InviteRejectsDamageTest :: proc(t: ^testing.T) {
     testing.expect(t, !empty_ok)
 }
 
+// One wrong character is found and named; two wrong ones, a code that is fine and rubbish get no suggestion.
+@(test)
+InviteSuggestFixesOneCharacterTest :: proc(t: ^testing.T) {
+    invite: Invite = {kind = .INVITE, session = 7, id = 9}
+    InviteAddCandidate(&invite, {address = net.IP4_Address{10, 0, 0, 1}, port = 1000})
+    buffer: [CODE_TEXT_MAX]byte
+    text, _ := InviteEncode(invite, buffer[:])
+
+    out: [CODE_TEXT_MAX]byte
+    _, _, same := InviteSuggest(text, out[:])
+    testing.expect(t, !same)
+
+    // every place of the code, a mistyped letter each: the sender's code comes back, dashes where they were
+    damaged: [CODE_TEXT_MAX]byte
+    for at in 0 ..< len(text) {
+        if text[at] == '-' {
+            continue
+        }
+        copy(damaged[:], text)
+        damaged[at] = 'Z' if damaged[at] != 'Z' else 'Y'
+        fixed, place, ok := InviteSuggest(string(damaged[:len(text)]), out[:])
+        testing.expect(t, ok)
+        testing.expect_value(t, fixed, text)
+        _, back_ok := InviteDecode(fixed)
+        testing.expect(t, back_ok)
+        testing.expect(t, place >= 0 && place <= at)
+    }
+
+    copy(damaged[:], text)
+    damaged[0] = 'Z' if damaged[0] != 'Z' else 'Y'
+    damaged[3] = 'Z' if damaged[3] != 'Z' else 'Y'
+    _, _, two := InviteSuggest(string(damaged[:len(text)]), out[:])
+    testing.expect(t, !two)
+    _, _, rubbish := InviteSuggest("hello world!", out[:])
+    testing.expect(t, !rubbish)
+}
+
 // The relay fields and the short form: a code with no addresses is accepted only when it names a relay and a key there.
 @(test)
 InviteDerpTest :: proc(t: ^testing.T) {
