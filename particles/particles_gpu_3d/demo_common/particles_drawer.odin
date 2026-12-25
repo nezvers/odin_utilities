@@ -33,7 +33,7 @@ ParticlesDrawer :: struct {
     // the depth of a sprite's puff (share of its width); `sorted` (ParticleSystemSort's answer) or `order` (ParticleSystemSortOrder's, as
     // `sort_output` asks) is drawn back to front instead of the ring when it is not nil
     render: proc(s: ^gp.ParticleSystem, view: ParticlesView, width, height: int, background: [3]u8, softness, thickness: f32, sorted: []gp.GpuParticle = nil, order: []f32 = nil) -> (native: rawptr, flipped: bool),
-    // what the glue's sorted draw takes: whole particles (raylib: instances are vertex attributes) or the slots (Karl2D reads the ring through them)
+    // what the glue's sorted draw takes: the slots (both glues of this library read the ring through them) or whole particles (a drawer that draws a copy)
     sort_output: gp.ParticleSortOutput,
     // the view depth that the last render packed into its depth texture at pixel (x, y) of the picture (row 0 on top), for the checks
     depth:  proc(x, y: int) -> f32,

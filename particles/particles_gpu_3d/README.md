@@ -83,24 +83,19 @@ Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_te
 
 ### Back to front
 
-Big alpha sprites in front of each other (smoke, dust) show the order they are drawn in. The sort hands the living particles out farthest first into buffers you give, and the glue's `DrawerDrawSorted` draws them instead of the ring. The two glues take different things:
+Big alpha sprites in front of each other (smoke, dust) show the order they are drawn in. `ParticleSystemSortOrder` writes the slots of the living particles, farthest first, into buffers you give, and the glue's `DrawerDrawSorted` draws the ring through them: only the slots are uploaded (4 bytes a particle), the ring keeps uploading only its spawns, and switching between sorted and unsorted costs nothing:
 
 ```odin
 sort_pool := gp.ParticleSortPoolStart()                                   // once: threads for the sort (nil on the web or one core)
 forward := linalg.normalize(target - eye)                                 // the view direction, unit length
 
-// Karl2D: only the slots (4 bytes a particle); the shader reads the ring through them, the ring keeps uploading only its spawns
-order_buffers := gp.ParticleSortBuffersMake(capacity, .ORDER)
-count := gp.ParticleSystemSortOrder(&system, eye, forward, &order_buffers, sort_pool)
-gpk.DrawerDrawSorted(&drawer, &system, order_buffers.order[:count], atlas, scene = scene)
-
-// raylib: whole particles (its instances are vertex attributes, which cannot be read through a list), copied every frame
-sort_buffers := gp.ParticleSortBuffersMake(capacity)
-count := gp.ParticleSystemSort(&system, eye, forward, &sort_buffers, sort_pool)
-gpr.DrawerDrawSorted(&drawer, &system, sort_buffers.sorted[:count], atlas, scene)
+sort_buffers := gp.ParticleSortBuffersMake(capacity, .ORDER)
+count := gp.ParticleSystemSortOrder(&system, eye, forward, &sort_buffers, sort_pool)
+gpr.DrawerDrawSorted(&drawer, &system, sort_buffers.order[:count], atlas, scene)          // raylib
+gpk.DrawerDrawSorted(&drawer, &system, sort_buffers.order[:count], atlas, scene = scene)  // Karl2D
 ```
 
-Measured (`PARTICLES_MEASURE`, 8 threads, one desktop PC), 500 000 living particles: on Karl2D 0.6 ms of sort, 0.1 ms of CPU draw, 1.9 MB uploaded and 1.7 ms of GPU (an unsorted draw: 0.7 ms, the reads through the list are scattered); on raylib 4 ms of sort and 61 MB copied every frame (2.7 ms CPU, 3 ms GPU). 100 000: Karl2D 0.14 ms of sort and 0.34 ms of GPU, raylib 0.2 ms and 12 MB. So on raylib keep the sorted effects in a system of their own (with a drawer of its own) and the rest in the cheap ring path. The pool gives the same order as one thread, byte for byte; a ring under `SORT_PARALLEL_MIN` (20 000) slots sorts on the caller. End the pool with `ParticleSortPoolStop`. The demo's **O** key sorts its whole system.
+Measured (`PARTICLES_MEASURE`, 8 threads, one desktop PC), 500 000 living particles: 0.6 to 0.7 ms of sort, 0.1 ms of CPU draw, 1.9 MB uploaded, and 0.72 ms of GPU on raylib, 1.7 ms on Karl2D (unsorted: 0.5 to 0.7 ms; the reads through the list are scattered). 100 000: 0.13 ms of sort, 0.2 to 0.35 ms of GPU. `ParticleSystemSort` (`ParticleSortBuffersMake(capacity)`) gives whole particles in that order instead, for a draw of your own (4 ms at 500 000: 61 MB to move). The pool gives the same order as one thread, byte for byte; a ring under `SORT_PARALLEL_MIN` (20 000) slots sorts on the caller. End the pool with `ParticleSortPoolStop`. The demo's **O** key sorts its whole system.
 
 ## Spawn properties
 
