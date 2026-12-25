@@ -16,7 +16,7 @@ What is not obvious from the code of this library. The rules that hold for every
 
 ## Scripted runtime tests
 - A demo's `script` is a `[]kit.Step` (Wait, Tap, Hold, Click, Drag, MoveTo, Scroll, LookBy, Type, Check(proc, message)); a Player turns it into input. Constructors are contextless so a script can be a global.
-- `odin test <lib>/demo_common` runs it headless; `odin run <lib>/demo_raylib -define:DEMO_TEST=true` plays it in the window (exit 1 on a failed check). No script = 60 frame smoke test. `-define:DEMO_VSYNC=false` opens the window without vsync (both glues), for a measurement whose GPU sync would otherwise wait for the refresh (`particles/particles_gpu_3d` `PARTICLES_MEASURE`).
+- `odin test <lib>/demo_common` runs it headless; `odin run <lib>/demo_raylib -define:DEMO_TEST=true` plays it in the window (exit 1 on a failed check). No script = 60 frame smoke test. `-define:DEMO_VSYNC=false` opens the window without vsync and without the pacing to 60 frames a second (both glues), for a measurement whose GPU sync would otherwise wait for the refresh (`particles/particles_gpu_3d` `PARTICLES_MEASURE`).
 
 - Events (`events.odin`): `Emit(ctx, name, value)` / `Forward(ctx, &signal, name)` in the demo, `Await(On(..), When(..))`, `AwaitAny`, `Within`, `Never`, `Always`, `RandomInput` in the script. Prefer an Await to a `Wait` + `Check` for anything the demo does, and an event to a counter the demo keeps for its test. The mark an Await looks from moves when a step presses something and when an Await is done. Name the event after what happened in the game (`land`), not after the test.
 

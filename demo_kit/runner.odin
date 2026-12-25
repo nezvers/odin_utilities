@@ -397,7 +397,7 @@ runnerCloseRecorder :: proc(runner: ^Runner) {
 // Waits for the next sixtieth of a second, on a display that draws faster
 @(private)
 runnerPace :: proc(runner: ^Runner) {
-    when ODIN_OS != .JS {
+    when ODIN_OS != .JS && DEMO_VSYNC {
         now: time.Tick = time.tick_now()
         left: time.Duration = time.tick_diff(now, runner.next_frame)
         if left > 0 { time.accurate_sleep(left) }
@@ -490,8 +490,9 @@ DEMO_SILENT :: (DEMO_TEST || DEMO_CAPTURE) && !DEMO_SOUND
 // in the window (so you see them), prints the report and exits with 1 when a check failed
 DEMO_TEST :: #config(DEMO_TEST, false)
 
-// `-define:DEMO_VSYNC=false`: the window does not wait for the refresh of the display, for a measurement whose GPU sync would otherwise
-// wait for it (particles_gpu_3d measured 16.6 ms for an empty sync on Karl2D GL at 60 Hz)
+// `-define:DEMO_VSYNC=false`: the window does not wait for the refresh of the display and frames are not paced to 60 a second, for a
+// measurement whose GPU sync would otherwise wait for the refresh (particles_gpu_3d measured 16.6 ms for an empty sync on Karl2D GL at
+// 60 Hz) or whose GPU idles between paced frames
 DEMO_VSYNC :: #config(DEMO_VSYNC, true)
 
 // `-define:DEMO_VECTOR_TEXT=slug` (or `scanline`): the text of the demos is drawn from the outlines of the font by the font library (odin_utilities/font) with that method instead of by the

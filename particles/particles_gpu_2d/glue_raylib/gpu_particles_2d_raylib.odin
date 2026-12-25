@@ -1,6 +1,7 @@
 package gpu_particles_2d_raylib
 
-// Draws a `gpu_particles_2d.ParticleSystem` with raylib in ONE instanced draw call: a vertex array of its own (six corners of a quad, then
+// Draws a `gpu_particles_2d.ParticleSystem` with raylib in ONE instanced draw call: a vertex array of its own (four corners of a quad and six
+// indices: a particle runs the vertex shader four times, not six, 0.76 against 0.52 ms at 500 000 in particles_gpu_3d; then
 // the particles as per instance attributes of a buffer that lives on the GPU as long as the drawer). Only the slots written since the last
 // frame are copied into that buffer. It draws in the current 2D space: plain drawing, BeginMode2D (any Camera2D: the shader takes raylib's
 // current matrices) or a render texture. The vertex shader is `particle_vertex_2d` of the core.
@@ -55,6 +56,7 @@ Drawer :: struct {
     shader:    rl.Shader,
     vao:       u32,
     corners:   u32,
+    indices:   u32,
     instances: u32,
     capacity:  int,
     view_proj, params, atlas, y_up: i32,
@@ -78,10 +80,13 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     d.y_up = rl.GetShaderLocation(d.shader, "yUp")
     d.capacity = capacity
 
-    corners: [12]f32 = {0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1}
+    corners: [8]f32 = {0, 0, 1, 0, 1, 1, 0, 1}
+    indices: [6]u16 = {0, 1, 2, 0, 2, 3}
     d.vao = rlgl.LoadVertexArray()
     rlgl.EnableVertexArray(d.vao)
     d.corners = rlgl.LoadVertexBuffer(&corners, size_of(corners), false)
+    // bound while the vertex array is, so it belongs to it
+    d.indices = rlgl.LoadVertexBufferElement(&indices, size_of(indices), false)
     rlgl.SetVertexAttribute(0, 2, rlgl.FLOAT, false, 0, 0)
     rlgl.EnableVertexAttribute(0)
     zeros: []gp.GpuParticle = make([]gp.GpuParticle, capacity, context.temp_allocator)
@@ -100,6 +105,7 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
 DrawerUnload :: proc(d: ^Drawer) {
     if d.vao != 0 {
         rlgl.UnloadVertexBuffer(d.corners)
+        rlgl.UnloadVertexBuffer(d.indices)
         rlgl.UnloadVertexBuffer(d.instances)
         rlgl.UnloadVertexArray(d.vao)
     }
@@ -149,7 +155,8 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, snap:
     rlgl.ActiveTextureSlot(0)
     rlgl.EnableTexture(atlas.id)
     rlgl.EnableVertexArray(d.vao)
-    rlgl.DrawVertexArrayInstanced(0, 6, i32(count))
+    // nil: the indices come from the element buffer of the vertex array (u16, as rlgl draws them)
+    rlgl.DrawVertexArrayElementsInstanced(0, 6, nil, i32(count))
     rlgl.DisableVertexArray()
     rlgl.DisableTexture()
     rlgl.DisableShader()

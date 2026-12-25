@@ -1,6 +1,7 @@
 package gpu_particles_raylib
 
-// Draws a `gpu_particles.ParticleSystem` with raylib in ONE instanced draw call: a vertex array of its own (six corners of a quad, then the
+// Draws a `gpu_particles.ParticleSystem` with raylib in ONE instanced draw call: a vertex array of its own (four corners of a quad and six
+// indices, so a particle runs the vertex shader four times, not six; then the
 // particles as per instance attributes t0..t7 of a buffer that lives on the GPU as long as the drawer). Only what was spawned, moved or killed
 // since the last frame is copied into that buffer (`DrawerUpload`, the dirty runs of the ring), so a frame of a steady effect uploads a
 // few kilobytes whatever the number of particles. The vertex shader is `particle_vertex` of the core package.
@@ -146,7 +147,8 @@ DEPTH_CLEAR :: rl.Color{255, 255, 255, 255}
 Drawer :: struct {
     shader:       rl.Shader,
     vao:          u32,
-    corners:      u32, // vertex buffer of the six corners
+    corners:      u32, // vertex buffer of the four corners
+    indices:      u32, // the two triangles of the quad
     instances:    u32, // vertex buffer of the particles, `capacity` of them
     capacity:     int,
     view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft: i32,
@@ -175,10 +177,13 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     d.soft = rl.GetShaderLocation(d.shader, "soft")
     d.capacity = capacity
 
-    corners: [12]f32 = {-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1}
+    corners: [8]f32 = {-1, -1, 1, -1, 1, 1, -1, 1}
+    indices: [6]u16 = {0, 1, 2, 0, 2, 3}
     d.vao = rlgl.LoadVertexArray()
     rlgl.EnableVertexArray(d.vao)
     d.corners = rlgl.LoadVertexBuffer(&corners, size_of(corners), false)
+    // bound while the vertex array is, so it belongs to it
+    d.indices = rlgl.LoadVertexBufferElement(&indices, size_of(indices), false)
     rlgl.SetVertexAttribute(0, 2, rlgl.FLOAT, false, 0, 0)
     rlgl.EnableVertexAttribute(0)
     // the ring starts all dead (zero lifetime), uploaded as zeros once
@@ -197,6 +202,7 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
 DrawerUnload :: proc(d: ^Drawer) {
     if d.vao != 0 {
         rlgl.UnloadVertexBuffer(d.corners)
+        rlgl.UnloadVertexBuffer(d.indices)
         rlgl.UnloadVertexBuffer(d.instances)
         rlgl.UnloadVertexArray(d.vao)
     }
@@ -259,7 +265,8 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, scene
     rlgl.ActiveTextureSlot(0)
     rlgl.EnableTexture(atlas.id)
     rlgl.EnableVertexArray(d.vao)
-    rlgl.DrawVertexArrayInstanced(0, 6, i32(count))
+    // nil: the indices come from the element buffer of the vertex array (u16, as rlgl draws them)
+    rlgl.DrawVertexArrayElementsInstanced(0, 6, nil, i32(count))
     rlgl.DisableVertexArray()
     rlgl.DisableTexture()
     if scene.texture.id != 0 {

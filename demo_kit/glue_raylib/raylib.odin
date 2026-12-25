@@ -79,7 +79,7 @@ Run :: proc(title: string, demos: []kit.Demo, width: i32 = 1280, height: i32 = 7
     }
     rl.InitAudioDevice()
     when kit.DEMO_SILENT { rl.SetMasterVolume(0) }
-    rl.SetTargetFPS(60)
+    rl.SetTargetFPS(60 if kit.DEMO_VSYNC else 0)
     rl.SetExitKey(.KEY_NULL)        // the runner closes on escape, like with the other backends
 
     // on the heap: a State holds a parsed font (34 KB) for every font the demos load, far more than a stack has room for

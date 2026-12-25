@@ -115,6 +115,8 @@ draw :: proc(ctx: ^kit.Context) {
     }
     view: ParticlesView = {eye = {math.sin(f32(0.6)) * 13, 4.5, math.cos(f32(0.6)) * 13}, target = {0, 2.5, 0}, fov_degrees = 55, near = 0.1, far = 200}
     softness: f32 = 0 if current.variant == .HARD else 0.6
+    // an empty queue first: else the timed sync also waits for the kit's last frame and its present (raylib moved 2.7 to 5.4 ms between launches)
+    particles_drawer.sync()
     start: time.Tick = time.tick_now()
     native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, softness)
     rendered: time.Tick = time.tick_now()
