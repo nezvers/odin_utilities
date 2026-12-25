@@ -12,7 +12,7 @@ package splats
 //
 // The frame is right, up, BACK (like glTF), ours is right, up, forward: mirror z (`SplatsFlipZ`, `ShFrameFlipZ`) before drawing.
 //
-// Limits: plain bytes of version 1 to 3 (version 4 through `SpzV4Unpack`, no extension frames, no checksum); harmonics up to degree 3 (a degree 4 file decodes without them); the count is checked against the
+// Limits: plain bytes of version 1 to 3 (version 4 through `SpzV4Unpack`, no extension frames); harmonics up to degree 3 (a degree 4 file decodes without them); the count is checked against the
 // bytes, not against a size limit.
 
 import "core:math"
