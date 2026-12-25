@@ -50,3 +50,61 @@ textureBuffersBind :: proc(ring_view, order_view: u32) {
     gl.BindTexture(gl.TEXTURE_BUFFER, order_view)
     gl.ActiveTexture(gl.TEXTURE0)
 }
+
+// GPU time of the particle draws: GL_TIME_ELAPSED queries (core since 3.3) in a ring of GPU_TIMER_QUERIES, each read when the driver says
+// its result is there (a few frames later) so the CPU never waits on the GPU. One query is active at a time (GL allows no nesting of
+// TIME_ELAPSED): a draw is not timed while the oldest query of the ring is still unread.
+GPU_TIMER_QUERIES :: 4
+
+GpuTimer :: struct {
+    queries: [GPU_TIMER_QUERIES]u32,
+    pending: [GPU_TIMER_QUERIES]bool, // ended, result not read yet
+    next:    int,                     // the query the next draw uses
+    oldest:  int,                     // the first pending one, in the order they were ended
+    last_ms: f32,
+    ready:   bool,                    // last_ms holds a measured draw
+}
+
+@(private)
+gpuTimerMake :: proc(t: ^GpuTimer) -> bool {
+    t^ = {}
+    gl.GenQueries(GPU_TIMER_QUERIES, &t.queries[0])
+    return t.queries[0] != 0
+}
+
+@(private)
+gpuTimerDelete :: proc(t: ^GpuTimer) {
+    if t.queries[0] != 0 { gl.DeleteQueries(GPU_TIMER_QUERIES, &t.queries[0]) }
+    t^ = {}
+}
+
+// False when the draw is not timed (the ring is full of unread queries)
+@(private)
+gpuTimerBegin :: proc(t: ^GpuTimer) -> bool {
+    if t.queries[0] == 0 || t.pending[t.next] { return false }
+    gl.BeginQuery(gl.TIME_ELAPSED, t.queries[t.next])
+    return true
+}
+
+@(private)
+gpuTimerEnd :: proc(t: ^GpuTimer) {
+    gl.EndQuery(gl.TIME_ELAPSED)
+    t.pending[t.next] = true
+    t.next = (t.next + 1) % GPU_TIMER_QUERIES
+}
+
+// Reads every finished query in order; answers the newest measured time
+@(private)
+gpuTimerPoll :: proc(t: ^GpuTimer) -> (ms: f32, ok: bool) {
+    for t.pending[t.oldest] {
+        available: i32
+        gl.GetQueryObjectiv(t.queries[t.oldest], gl.QUERY_RESULT_AVAILABLE, &available)
+        if available == 0 { break }
+        nanoseconds: u64
+        gl.GetQueryObjectui64v(t.queries[t.oldest], gl.QUERY_RESULT, &nanoseconds)
+        t.last_ms, t.ready = f32(f64(nanoseconds) / 1e6), true
+        t.pending[t.oldest] = false
+        t.oldest = (t.oldest + 1) % GPU_TIMER_QUERIES
+    }
+    return t.last_ms, t.ready
+}

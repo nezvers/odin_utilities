@@ -34,11 +34,17 @@ fountain_carry: f32
 fire_carry, smoke_carry: [FIRES_MAX]f32  // one carry per fire: each is an emitter of its own
 fires: int                // F: how many fires burn (1, 2, 4 ... FIRES_MAX), a scene that can outgrow its frame time
 FIRES_MAX :: 16
-budget_on: bool           // B: the spawn rates follow ParticleBudget, fed with the time of the particle render and its GPU work
+budget_on: bool           // B: the spawn rates follow ParticleBudget, fed with the GPU time of the particle draw (the drawer's gpu_ms), else
+                          // with the time of the whole render and its GPU work (sync + render + sync)
 budget: gp.ParticleBudget
-budget_target: f32 = 1    // the slider: the target of that time, ms. It holds the scene, the depth pass and the syncs too, so a target under
-                          // that fixed part (about 3 ms with Karl2D here, under 1 ms with raylib) sends the scale to its minimum
-render_ms: f32            // the last measured render, 0 while the budget is off (the measurement waits for the GPU)
+BUDGET_GPU_MS :: 0.25     // the starting targets. The draw alone of sixteen fires took 0.18 to 0.33 ms of GPU time with raylib here, of it
+                          // 0.15 to 0.3 that fewer spawns do not lower (the vertex shader of every slot up to the ring's high water mark,
+                          // the ground glow's fill): a target under that sends the scale to its minimum
+BUDGET_RENDER_MS :: 1.0
+budget_target: f32 = 1    // the slider: the target of that time, ms. The whole render holds the scene, the depth pass and the syncs too
+                          // (about 3 ms with Karl2D here), and a target under that fixed part sends the scale to its minimum
+render_ms: f32            // the last measured time, 0 while the budget is off (the whole render waits for the GPU)
+budget_gpu: bool          // render_ms is the particle draw alone (timer queries)
 next_firework, next_ripple: f32
 last_burst: gp.ParticleBurst
 bursts: int
@@ -73,7 +79,8 @@ init :: proc(ctx: ^kit.Context) {
     drawer_ready = particles_drawer.init != nil && particles_drawer.init(atlas_pixels[:], ATLAS_W, ATLAS_H, CAPACITY)
     angle = 0.6
     fountain_carry, fire_carry, smoke_carry = 0, {}, {}
-    fires, budget_on, render_ms, budget_target = 1, false, 0, 1
+    fires, budget_on, render_ms = 1, false, 0
+    budget_target = BUDGET_GPU_MS if particles_drawer.gpu_ms != nil else BUDGET_RENDER_MS
     // the interval is about the life of a flame; the smoke lives longer but costs less a pixel
     budget = gp.ParticleBudgetMake(budget_target, interval = 0.8)
     next_firework, next_ripple = 0.5, 0
@@ -241,10 +248,14 @@ draw :: proc(ctx: ^kit.Context) {
         spawned: int = gp.ParticleSystemDirtyBytes(&system)
         // the budget's measurement: the render and the GPU work it started. A sync first empties the queue (else the time holds the
         // last frame and its present, with vsync up to a refresh), a sync after waits for the work: two stalls, so only while it is on.
-        if budget_on { particles_drawer.sync() }
+        // With timer queries none of that: the draw's own GPU time, a few frames late.
+        budget_gpu = particles_drawer.gpu_ms != nil
+        if budget_on && !budget_gpu { particles_drawer.sync() }
         render_start: time.Tick = time.tick_now()
         native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, THICKNESS if thick else 0, sorted, order)
-        if budget_on {
+        if budget_on && budget_gpu {
+            if ms, ok := particles_drawer.gpu_ms(); ok { render_ms = ms }
+        } else if budget_on {
             particles_drawer.sync()
             render_ms = f32(time.duration_milliseconds(time.tick_since(render_start)))
         }
@@ -273,10 +284,10 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, toggles, {10, 34}, 18, kit.GRAY)
     kit.DrawText(ctx, fmt.tprintf("SPACE one firework now   K ends the last firework   M moves it   C clears every particle   LEFT/RIGHT turn the camera"), {10, 54}, 18, kit.GRAY)
     kit.DrawText(ctx, fmt.tprintf("S soft particles: %s   T as thick as wide: %s   O back to front, %s copied each frame: %s", on_off(soft), on_off(thick), "every living particle" if !drawer_ready || particles_drawer.sort_output == .PARTICLES else "4 bytes a particle", on_off(sort)), {10, 74}, 18, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("F fires: %d   B frame time budget for the particle render: %s, render %.2f ms, spawn rates x %.2f", fires,
-        on_off(budget_on), render_ms, budget.scale if budget_on else 1), {10, 94}, 18, kit.GRAY)
+    kit.DrawText(ctx, fmt.tprintf("F fires: %d   B frame time budget: %s, %s %.2f ms, spawn rates x %.2f", fires, on_off(budget_on),
+        "GPU time of the particle draw" if budget_gpu else "whole render with two syncs", budget.mean_ms if budget_on else 0, budget.scale if budget_on else 1), {10, 94}, 18, kit.GRAY)
     kit.DrawRect(ctx, {6, 682, 368, 32}, {220, 220, 220, 230})
-    if kit.Slider(ctx, {10, 688, 360, 20}, fmt.tprintf("budget %.1f ms", budget_target), &budget_target, 0.5, 8) {
+    if kit.Slider(ctx, {10, 688, 360, 20}, fmt.tprintf("budget %.2f ms", budget_target), &budget_target, 0.05, 4) {
         budget.target_ms = budget_target
     }
 }
@@ -391,12 +402,13 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return fires == FIRES_MAX && system.refused == 0 }, "F lights sixteen fires, the ring holds them"),
     kit.Tap(.B),
     kit.Wait(300),
-    // whatever the render costs on this machine: over the target the rates have gone down (a render under it keeps them, the target is
-    // only a little over what sixteen fires cost with raylib)
+    // what sixteen fires cost depends on the machine, so not whether the rates went down but that the measured time reached the budget and
+    // a mean over the target lowered them
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        over: bool = render_ms > budget.target_ms * (1 + gp.PARTICLE_BUDGET_DEADBAND)
-        return budget_on && budget.scale >= budget.minimum && budget.scale <= 1 && (!drawer_ready || (render_ms > 0 && (!over || budget.scale < 1)))
-    }, "B turns the budget on: it measures the render and lowers the spawn rates over the target"),
+        over: bool = budget.mean_ms > budget.target_ms * (1 + gp.PARTICLE_BUDGET_DEADBAND)
+        measured: bool = render_ms > 0 && budget.mean_ms > 0
+        return budget_on && budget.scale >= budget.minimum && budget.scale <= 1 && (!drawer_ready || (measured && (!over || budget.scale < 1)))
+    }, "B turns the budget on: it measures and lowers the spawn rates over the target"),
     kit.Tap(.B),
     kit.Tap(.F),
     kit.Wait(1),

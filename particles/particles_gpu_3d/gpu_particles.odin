@@ -588,6 +588,7 @@ ParticleBudget :: struct {
     elapsed:   f32,
     sum_ms:    f32,
     frames:    int,
+    mean_ms:   f32, // the mean time of the last full interval (0 before the first), what the last correction was made from
 }
 
 ParticleBudgetMake :: proc(target_ms: f32, interval: f32 = 0.5, minimum: f32 = 0.05) -> ParticleBudget {
@@ -605,7 +606,7 @@ ParticleBudgetUpdate :: proc(b: ^ParticleBudget, measured_ms: f32, delta_time: f
         return b.scale
     }
     mean: f32 = b.sum_ms / f32(b.frames)
-    b.elapsed, b.sum_ms, b.frames = 0, 0, 0
+    b.elapsed, b.sum_ms, b.frames, b.mean_ms = 0, 0, 0, mean
     if abs(mean / b.target_ms - 1) <= PARTICLE_BUDGET_DEADBAND {
         return b.scale
     }
