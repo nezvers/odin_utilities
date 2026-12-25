@@ -19,8 +19,19 @@ float2 particle_unpack_pair(float v, float base) {
 }
 
 // GLSL's mod (the operands here are never negative, so fmod is the same)
+float4 particle_curve(Texture2D atlas, float2 origin, float id, float life) {
+	float x = clamp(life, 0, 1) * 31;
+	float i0 = floor(x);
+	float f = x - i0;
+	float i1 = min(i0 + 1, 31);
+	int row = (int)(origin.y + id - 1);
+	float4 a = atlas.Load(int3((int)(origin.x + i0), row, 0));
+	float4 b = atlas.Load(int3((int)(origin.x + i1), row, 0));
+	return lerp(a, b, f);
+}
+
 bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, float4 r5, float now, float2 corner, float snap, float y_up,
-		out float2 world, out float2 atlas_px, out float4 colour) {
+		Texture2D atlas, float2 curve_origin, out float2 world, out float2 atlas_px, out float4 colour) {
 	float age = now - r1.w;
 	world = float2(0, 0);
 	atlas_px = float2(0, 0);
@@ -42,11 +53,17 @@ bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, f
 	float3 alphas = particle_unpack_rgb(r5.z);
 	float4 c0 = float4(particle_unpack_rgb(r5.x), alphas.x) / 255.0;
 	float4 c1 = float4(particle_unpack_rgb(r5.y), alphas.y) / 255.0;
+	float size_curve = floor(r5.w / 16.0);
+	float colour_curve = r5.w - 16.0 * size_curve;
 	colour = lerp(c0, c1, life);
+	if (colour_curve > 0.5) {
+		colour *= particle_curve(atlas, curve_origin, colour_curve, life);
+	}
 	if (fmod(alphas.z, 2.0) >= 1.0) {
 		colour.a *= clamp(4.0 * life * (1.0 - life), 0.0, 1.0);
 	}
-	float2 scale = r3.xy * (1.0 + (r2.w - 1.0) * life);
+	float size_share = size_curve > 0.5 ? particle_curve(atlas, curve_origin, size_curve, life).r : life;
+	float2 scale = r3.xy * (1.0 + (r2.w - 1.0) * size_share);
 	float rotation = r2.y + r2.z * age;
 
 	float2 strip = particle_unpack_pair(r4.w, 65536.0);
@@ -78,7 +95,8 @@ V2P vs_main(VS_IN v) {
 	float4 colour;
 	V2P o;
 	if (!particle_vertex_2d(fetch_instance(i, 0), fetch_instance(i, 1), fetch_instance(i, 2), fetch_instance(i, 3), fetch_instance(i, 4),
-			fetch_instance(i, 5), material_user[0].w, v.position.xy, material_user[1].w, material_user[3].x, world, atlas_px, colour)) {
+			fetch_instance(i, 5), material_user[0].w, v.position.xy, material_user[1].w, material_user[3].x, albedo_tex, material_user[3].yz,
+			world, atlas_px, colour)) {
 		o.clip = float4(2, 2, 2, 1);
 		o.uv = float2(0, 0);
 		o.colour = float4(0, 0, 0, 0);

@@ -46,6 +46,16 @@ alive_after_clear: int
 pixels: [VIEW_W * VIEW_H * 4]u8
 lit_pixels: int
 
+// The atlas the drawer gets: the dust strip on top, two clear rows (a sprite's edge may be sampled half a texel below it), then the curves
+// over the life of the warm burst (gp.SpawnParams.color_curve / size_curve), read by the vertex shader
+CURVE_EMBER :: 1        // the burst's colour: as thrown, then cooler and darker, fading out at the end
+CURVE_EMBER_SIZE :: 2   // the burst's scale: stays near the start, shrinks fast at the end (a spark that burns out)
+CURVE_COUNT :: 2
+ATLAS_MAX_W :: 64
+ATLAS_MAX_H :: 16
+curve_rows: [CURVE_COUNT][gp.CURVE_WIDTH][4]u8
+atlas: [ATLAS_MAX_W * ATLAS_MAX_H * 4]u8
+
 DUST :: gp.SpawnParams{
     shape = .RECT, extent = {(VIEW_W - 100) / 2, (VIEW_H - 100) / 2}, speed = {0, 28}, lifetime = {0.5, 3.5},
     color_start = {{255, 255, 255, 255}, {255, 255, 255, 255}}, color_end = {{255, 255, 255, 255}, {255, 255, 255, 255}}, fade = true,
@@ -55,19 +65,42 @@ DUST :: gp.SpawnParams{
 init :: proc(ctx: ^kit.Context) {
     ctx.background = kit.BLACK
     gp.ParticleSystemInit(&system, ring[:], seed = 4242)
+    gp.ParticleCurveBake(&curve_rows[CURVE_EMBER - 1], {{0, {1, 1, 1, 1}}, {0.5, {1, 0.85, 0.7, 1}}, {0.8, {0.8, 0.5, 0.35, 0.8}}, {1, {0.5, 0.25, 0.15, 0}}})
+    gp.ParticleCurveBake(&curve_rows[CURVE_EMBER_SIZE - 1], {{0, {0, 0, 0, 1}}, {0.6, {0.15, 0, 0, 1}}, {1, {1, 0, 0, 1}}})
     y_up = false
     count_index, rounded, carry, bursts, alive, dirty_bytes, alive_after_clear, lit_pixels = 0, false, 0, 0, 0, 0, -1, 0
     drawer_ready = false
     if particles_drawer.init != nil {
         img, err := png.load_from_bytes(#load("../../../assets/textures/dust_4_strip.png"), {.alpha_add_if_missing}, context.temp_allocator)
         if err == nil {
-            drawer_ready = particles_drawer.init(img.pixels[:], img.width, img.height, CAPACITY)
+            width, height, curves_y := atlas_make(img.pixels[:], img.width, img.height)
+            system.curves = {origin = {0, f32(curves_y)}, rows = curve_rows[:]}
+            drawer_ready = particles_drawer.init(atlas[:width * height * 4], width, height, CAPACITY)
         }
         image.destroy(img, context.temp_allocator)
     }
     // the CPU demo starts full: the first particles are born up to a life ago, as if the stream had always run
     counts: [4]int = COUNTS
     _ = gp.ParticleSystemSpawnAt(&system, dust_here(), counts[count_index], 0, MEAN_LIFE)
+}
+
+// The strip's pixels with the curve rows under them, in `atlas`
+atlas_make :: proc(strip: []u8, strip_w, strip_h: int) -> (width, height, curves_y: int) {
+    width = max(strip_w, gp.CURVE_WIDTH)
+    curves_y = strip_h + 2
+    height = curves_y + CURVE_COUNT
+    assert(width <= ATLAS_MAX_W && height <= ATLAS_MAX_H)
+    for &v in atlas { v = 0 }
+    for y in 0 ..< strip_h {
+        copy(atlas[y * width * 4:][:strip_w * 4], strip[y * strip_w * 4:][:strip_w * 4])
+    }
+    for row, r in curve_rows {
+        for pixel, x in row {
+            at: int = ((curves_y + r) * width + x) * 4
+            atlas[at], atlas[at + 1], atlas[at + 2], atlas[at + 3] = pixel.r, pixel.g, pixel.b, pixel.a
+        }
+    }
+    return
 }
 
 finit :: proc(ctx: ^kit.Context) {
@@ -105,6 +138,7 @@ burst :: proc(at: [2]f32) {
     params.random_flip = true
     params.spin = {-6, 6}
     params.sprite.random_frame = true
+    params.color_curve, params.size_curve = CURVE_EMBER, CURVE_EMBER_SIZE
     last_burst = gp.ParticleSystemSpawn(&system, params, 400)
     bursts += 1
 }

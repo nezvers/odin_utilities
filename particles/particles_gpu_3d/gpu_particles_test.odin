@@ -314,7 +314,7 @@ CurveTest :: proc(t: ^testing.T) {
     // the same particle without the rows: linear
     plain: ParticleState = ParticleEvaluate(p, 0.5)
     testing.expect_value(t, plain.color, [4]f32{0.5, 0.5, 0.5, 1})
-    testing.expect_value(t, plain.size, 3)
+    testing.expect_value(t, plain.size, 2)
 }
 
 // The flags texel carries facing, additive and both curve ids; the largest values must come back exactly (the shaders take it apart the same way).

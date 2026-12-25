@@ -101,6 +101,6 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, camera:
     material.user[0] = {view[0, 0], view[0, 1], view[0, 3], s.time}
     material.user[1] = {view[1, 0], view[1, 1], view[1, 3], snap}
     material.user[2] = {target_size.x, target_size.y, atlas_size.x, atlas_size.y}
-    material.user[3] = {1 if camera.flip_y else 0, 0, 0, 0}
+    material.user[3] = {1 if camera.flip_y else 0, s.curves.origin.x, s.curves.origin.y, 0}
     k2.r3d_draw_buffer(d.mesh, material, d.buffer, count)
 }
