@@ -131,7 +131,7 @@ DrawerGpuMs :: proc(d: ^Drawer) -> (ms: f32, ok: bool) {
 // that depth (see SceneDepth). Nothing is drawn when nothing lives.
 DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, nearest: bool = false, scene: SceneDepth = {}) {
     DrawerUpload(d, s)
-    drawInstances(d, s.time, gp.ParticleSystemDrawCount(s), atlas, nearest, scene, false)
+    drawInstances(d, s, gp.ParticleSystemDrawCount(s), atlas, nearest, scene, false)
 }
 
 // Draws the ring back to front: `order` is `b.order[:count]` after `ParticleSystemSortOrder(s, ...)`, the slots farthest first. Only
@@ -148,11 +148,11 @@ DrawerDrawSorted :: proc(d: ^Drawer, s: ^gp.ParticleSystem, order: []f32, atlas:
         k2.update_texture(d.order, slice.to_bytes(order[rows * ORDER_WIDTH:]), {0, f32(rows), f32(rest), 1})
     }
     d.uploaded += len(order) * size_of(f32)
-    drawInstances(d, s.time, len(order), atlas, nearest, scene, true)
+    drawInstances(d, s, len(order), atlas, nearest, scene, true)
 }
 
 @(private)
-drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: k2.Texture, nearest: bool, scene: SceneDepth, sorted: bool) {
+drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, count: int, atlas: k2.Texture, nearest: bool, scene: SceneDepth, sorted: bool) {
     if count == 0 {
         return
     }
@@ -164,7 +164,9 @@ drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: k2.Texture, near
     material.double_sided = true
     material.nearest = nearest
     material.albedo = atlas
-    material.user[0] = {time, 0, 0, 0}
+    material.user[0] = {s.time, 0, 0, 0}
+    // the curve rows of the atlas (read in the vertex shader)
+    material.user[3] = {s.curves.origin.x, s.curves.origin.y, 0, 0}
     if scene.texture != k2.TEXTURE_NONE {
         material.emissive_map = scene.texture
         material.user[1] = {max(scene.far, 1e-6), scene.softness, 2 if scene.float else 1, scene.thickness}

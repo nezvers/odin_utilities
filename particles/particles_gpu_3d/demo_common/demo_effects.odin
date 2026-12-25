@@ -81,6 +81,7 @@ sorted_expected: int          // the worst relative miss of the depth texture ag
 init :: proc(ctx: ^kit.Context) {
     atlas_make()
     gp.ParticleSystemInit(&system, ring[:], {ATLAS_W, ATLAS_H}, seed = 11)
+    system.curves = atlas_curves()
     drawer_ready = particles_drawer.init != nil && particles_drawer.init(atlas_pixels[:], ATLAS_W, ATLAS_H, CAPACITY)
     angle = 0.6
     fountain_carry, fire_carry, smoke_carry = 0, {}, {}
@@ -138,17 +139,21 @@ FOUNTAIN :: gp.SpawnParams{
 FIRE :: gp.SpawnParams{
     position = {3.5, 0.3, 0}, shape = .SPHERE, extent = {0.35, 0, 0}, direction = {0, 1, 0}, spread = 0.5, speed = {0.4, 1.1},
     acceleration = {0, 2.5, 0}, drag = 1, lifetime = {0.6, 1.0},
-    // added light piles up where flames overlap: a low alpha keeps the middle orange instead of white
-    color_start = {{1, 0.7, 0.3, 0.35}, {1, 0.5, 0.15, 0.35}}, color_end = {{0.9, 0.15, 0.02, 0}, {0.7, 0.1, 0, 0}},
+    // added light piles up where flames overlap: a low alpha keeps the middle orange instead of white. The colour over the life is the
+    // curve (white hot, yellow, orange, dark red; in at once, out at the end), the tint only varies it per particle
+    color_start = {{1, 0.85, 0.6, 0.35}, {1, 0.7, 0.45, 0.35}}, color_end = {{1, 0.85, 0.6, 0.35}, {1, 0.7, 0.45, 0.35}},
     size_start = {0.9, 1.2}, size_end = {0.3, 0.4}, rotation = {0, math.TAU}, spin = {-1.5, 1.5}, additive = 1,
     sprite = {rect = FLAME_RECT, frame_count = 8, columns = 8},   // frame_rate 0: the 8 frames over each particle's life
+    color_curve = CURVE_FLAME,
 }
 
 SMOKE :: gp.SpawnParams{
     position = {3.5, 1.3, 0}, shape = .SPHERE, extent = {0.3, 0, 0}, direction = {0, 1, 0}, spread = 0.4, speed = {0.4, 0.7},
     acceleration = {0.35, 0.5, 0}, drag = 0.6, lifetime = {3, 4},
-    color_start = {{0.3, 0.3, 0.33, 0.55}, {0.4, 0.38, 0.36, 0.55}}, color_end = {{0.55, 0.55, 0.58, 0}, {0.5, 0.5, 0.5, 0}},
+    // alpha from the curve: fades in over a fifth of the life (no pop at the top of the fire), then out; grows fast, then settles
+    color_start = {{0.3, 0.3, 0.33, 0.55}, {0.4, 0.38, 0.36, 0.55}}, color_end = {{0.55, 0.55, 0.58, 0.55}, {0.5, 0.5, 0.5, 0.55}},
     size_start = {0.6, 0.8}, size_end = {2.5, 3.2}, rotation = {0, math.TAU}, spin = {-0.3, 0.3}, sprite = {rect = SMOKE_RECT},
+    color_curve = CURVE_SMOKE, size_curve = CURVE_SMOKE_SIZE,
 }
 
 RIPPLE :: gp.SpawnParams{

@@ -1,6 +1,6 @@
 // gpu_particles for the 3D layer of the Karl2D fork on D3D11: the same as particle_karl2d.glsl, with `particle_vertex` written out in HLSL
 // (keep it the same as shaders/particle.glsl of the core and ParticleEvaluate). material_user[0].x is the system time, material_user[1]
-// the soft particles (as in the GLSL), the scene depth the emissive map.
+// the soft particles (as in the GLSL), the scene depth the emissive map, material_user[3].xy the pixel of the first curve row in the atlas.
 
 //PARTICLE_DEPTH
 
@@ -15,13 +15,27 @@ struct V2P {
 	nointerpolation float size : TEXCOORD6;
 };
 
+float4 particle_curve(Texture2D atlas, float2 origin, float id, float life) {
+	float x = clamp(life, 0, 1) * 31;
+	float i0 = floor(x);
+	float f = x - i0;
+	float i1 = min(i0 + 1, 31);
+	int row = (int)(origin.y + id - 1);
+	float4 a = atlas.Load(int3((int)(origin.x + i0), row, 0));
+	float4 b = atlas.Load(int3((int)(origin.x + i1), row, 0));
+	return lerp(a, b, f);
+}
+
 bool particle_vertex(float4 t0, float4 t1, float4 t2, float4 t3, float4 t4, float4 t5, float4 t6, float4 t7, float now, float2 corner,
-		float3 cam_right, float3 cam_up, float3 cam_pos, out float3 world, out float2 uv, out float4 colour, out float additive) {
+		float3 cam_right, float3 cam_up, float3 cam_pos, Texture2D atlas, float4 curves,
+		out float3 world, out float2 uv, out float4 colour, out float additive, out float size, out float facing) {
 	float age = now - t0.w;
 	world = float3(0, 0, 0);
 	uv = float2(0, 0);
 	colour = float4(0, 0, 0, 0);
 	additive = 0;
+	size = 0;
+	facing = 0;
 	if (age < 0 || age >= t1.w) {
 		return false;
 	}
@@ -39,10 +53,18 @@ bool particle_vertex(float4 t0, float4 t1, float4 t2, float4 t3, float4 t4, floa
 		vel = t1.xyz + a * age;
 		pos = t0.xyz + t1.xyz * age + a * (0.5 * age * age);
 	}
+	float curve_bits = floor(t7.w / 16);
+	float rest = t7.w - 16 * curve_bits;
+	facing = floor(rest / 4);
+	additive = rest - 4 * facing;
+	float size_curve = floor(curve_bits / 16);
+	float colour_curve = curve_bits - 16 * size_curve;
 	colour = lerp(t3, t4, life);
-	float size = lerp(t5.x, t5.y, life);
-	float facing = floor(t7.w / 4);
-	additive = t7.w - 4 * facing;
+	if (colour_curve > 0.5) {
+		colour *= particle_curve(atlas, curves.xy, colour_curve, life);
+	}
+	float size_share = size_curve > 0.5 ? particle_curve(atlas, curves.xy, size_curve, life).r : life;
+	size = lerp(t5.x, t5.y, size_share);
 
 	float frames = max(t7.x, 1);
 	// both operands are positive: fmod is GLSL's mod here
@@ -86,9 +108,12 @@ V2P vs_main(VS_IN v) {
 	float2 uv;
 	float4 colour;
 	float additive;
+	float size;
+	float facing;
 	V2P o;
 	if (!particle_vertex(fetch_instance(i, 0), fetch_instance(i, 1), fetch_instance(i, 2), fetch_instance(i, 3), fetch_instance(i, 4), fetch_instance(i, 5),
-			fetch_instance(i, 6), fetch_instance(i, 7), material_user[0].x, v.position.xy, right, up, camera_position.xyz, world, uv, colour, additive)) {
+			fetch_instance(i, 6), fetch_instance(i, 7), material_user[0].x, v.position.xy, right, up, camera_position.xyz, albedo_tex, material_user[3],
+			world, uv, colour, additive, size, facing)) {
 		o.clip = float4(2, 2, 2, 1);
 		o.uv = float2(0, 0);
 		o.colour = float4(0, 0, 0, 0);
@@ -104,10 +129,8 @@ V2P vs_main(VS_IN v) {
 	o.colour = colour;
 	o.additive = additive;
 	o.depth = o.clip.w;
-	o.soft = floor(fetch_instance(i, 7).w / 4) > 1.5 ? 0 : 1;
-	float4 t0 = fetch_instance(i, 0);
-	float4 t5 = fetch_instance(i, 5);
-	o.size = lerp(t5.x, t5.y, (material_user[0].x - t0.w) / fetch_instance(i, 1).w);
+	o.soft = facing > 1.5 ? 0 : 1;
+	o.size = size;
 	o.corner = v.position.xy;
 	if (material_user[1].z > 0.5 && o.soft > 0.5 && material_user[1].w > 0) {
 		float push = particle_soft_push(o.depth, material_user[1].w * 0.5 * o.size);

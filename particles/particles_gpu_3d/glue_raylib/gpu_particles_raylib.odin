@@ -39,6 +39,8 @@ uniform vec3 camRight;
 uniform vec3 camUp;
 uniform vec3 camPos;
 uniform vec4 soft;          // as in the fragment shader: w = thickness, the quad goes to the puff's near face
+uniform sampler2D atlas;    // also read here: the curve rows (texelFetch)
+uniform vec4 curves;        // xy = the pixel of the first curve row in the atlas
 out vec2 fragUv;
 out vec4 fragColour;
 flat out float fragAdditive;
@@ -57,14 +59,16 @@ void main() {
     t4 = texelFetch(ring, base + 4); t5 = texelFetch(ring, base + 5); t6 = texelFetch(ring, base + 6); t7 = texelFetch(ring, base + 7);
 #endif
     vec3 world;
-    if (!particle_vertex(t0, t1, t2, t3, t4, t5, t6, t7, timeNow.x, corner, camRight, camUp, camPos, world, fragUv, fragColour, fragAdditive)) {
+    float size;
+    float facing;
+    if (!particle_vertex(t0, t1, t2, t3, t4, t5, t6, t7, timeNow.x, corner, camRight, camUp, camPos, atlas, curves, world, fragUv, fragColour, fragAdditive, size, facing)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
     gl_Position = viewProj * vec4(world, 1.0);
     fragDepth = gl_Position.w;
-    fragSoft = floor(t7.w / 4.0) > 1.5 ? 0.0 : 1.0;
-    fragSize = mix(t5.x, t5.y, (timeNow.x - t0.w) / t1.w);
+    fragSoft = facing > 1.5 ? 0.0 : 1.0;
+    fragSize = size;
     fragCorner = corner;
     if (soft.z > 0.5 && fragSoft > 0.5 && soft.w > 0.0) {
         float push = particle_soft_push(fragDepth, soft.w * 0.5 * fragSize);
@@ -173,7 +177,7 @@ DEPTH_CLEAR :: rl.Color{255, 255, 255, 255}
 // shader 0.12 ms at 500 000 (TINY row of PARTICLES_MEASURE, 0.46 to 0.58 ms) although it was never taken.
 ParticleProgram :: struct {
     shader: rl.Shader,
-    view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft, ring, order_sampler: i32,
+    view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft, ring, order_sampler, curves: i32,
 }
 
 Drawer :: struct {
@@ -280,6 +284,7 @@ programLoad :: proc(p: ^ParticleProgram, sorted: bool) -> bool {
     p.atlas = rl.GetShaderLocation(p.shader, "atlas")
     p.scene_depth = rl.GetShaderLocation(p.shader, "sceneDepth")
     p.soft = rl.GetShaderLocation(p.shader, "soft")
+    p.curves = rl.GetShaderLocation(p.shader, "curves")
     p.ring = rl.GetShaderLocation(p.shader, "ring")
     p.order_sampler = rl.GetShaderLocation(p.shader, "order")
     return true
@@ -302,7 +307,7 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
 // `scene`: soft particles against that depth (see SceneDepth). Nothing is drawn when nothing lives.
 DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, scene: SceneDepth = {}) {
     DrawerUpload(d, s)
-    drawInstances(d, s.time, gp.ParticleSystemDrawCount(s), atlas, scene, false)
+    drawInstances(d, s, gp.ParticleSystemDrawCount(s), atlas, scene, false)
 }
 
 // Draws the ring back to front: `order` is `b.order[:count]` after `ParticleSystemSortOrder(s, ...)`, the slots farthest first. Only
@@ -316,11 +321,11 @@ DrawerDrawSorted :: proc(d: ^Drawer, s: ^gp.ParticleSystem, order: []f32, atlas:
         rlgl.UpdateVertexBuffer(d.order, &order[0], i32(bytes), 0)
         d.uploaded += bytes
     }
-    drawInstances(d, s.time, len(order), atlas, scene, true)
+    drawInstances(d, s, len(order), atlas, scene, true)
 }
 
 @(private)
-drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: rl.Texture2D, scene: SceneDepth, sorted: bool) {
+drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, count: int, atlas: rl.Texture2D, scene: SceneDepth, sorted: bool) {
     if count == 0 {
         return
     }
@@ -331,7 +336,8 @@ drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: rl.Texture2D, sc
     up: [3]f32 = {view[1, 0], view[1, 1], view[1, 2]}
     back: [3]f32 = {view[2, 0], view[2, 1], view[2, 2]}
     eye: [3]f32 = -(right * view[0, 3] + up * view[1, 3] + back * view[2, 3])
-    time_now: [4]f32 = {time, 0, 0, 0}
+    time_now: [4]f32 = {s.time, 0, 0, 0}
+    curves: [4]f32 = {s.curves.origin.x, s.curves.origin.y, 0, 0}
 
     rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
     rlgl.DisableDepthMask()
@@ -348,6 +354,7 @@ drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: rl.Texture2D, sc
     rlgl.SetUniform(p.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)
     soft: [4]f32 = {max(scene.far, 1e-6), scene.softness, 1 if scene.texture.id != 0 else 0, scene.thickness}
     rlgl.SetUniform(p.soft, &soft, i32(rl.ShaderUniformDataType.VEC4), 1)
+    rlgl.SetUniform(p.curves, &curves, i32(rl.ShaderUniformDataType.VEC4), 1)
     if scene.texture.id != 0 {
         depth_unit: i32 = 1
         rlgl.SetUniform(p.scene_depth, &depth_unit, i32(rl.ShaderUniformDataType.INT), 1)

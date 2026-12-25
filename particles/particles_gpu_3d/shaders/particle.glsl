@@ -1,15 +1,31 @@
 // gpu_particles: the vertex arithmetic of a particle (GLSL 3.30 / ES 3.00), shared by the glues. `ParticleEvaluate` in gpu_particles.odin is
 // the same line by line, and the HLSL of glue_karl2d too: change all three together.
 // t0..t7 are the eight texels of a GpuParticle, `corner` is the quad corner (-1..1, y up). Answers false for a dead particle (the caller
-// puts the vertex outside of the picture).
+// puts the vertex outside of the picture). `atlas` is the sprite texture, `curves.xy` the pixel of curve 1's row in it (ParticleCurves.origin);
+// `size` and `facing` are handed out for the soft fade of the glue.
+
+// The value of a curve row at a share of the life: two texels mixed by hand, as ParticleCurveSample does on the CPU (no filtering, no mips)
+vec4 particle_curve(sampler2D atlas, vec2 origin, float id, float life) {
+	float x = clamp(life, 0.0, 1.0) * 31.0;
+	float i0 = floor(x);
+	float f = x - i0;
+	float i1 = min(i0 + 1.0, 31.0);
+	int row = int(origin.y + id - 1.0);
+	vec4 a = texelFetch(atlas, ivec2(int(origin.x + i0), row), 0);
+	vec4 b = texelFetch(atlas, ivec2(int(origin.x + i1), row), 0);
+	return mix(a, b, f);
+}
 
 bool particle_vertex(vec4 t0, vec4 t1, vec4 t2, vec4 t3, vec4 t4, vec4 t5, vec4 t6, vec4 t7, float now, vec2 corner,
-		vec3 cam_right, vec3 cam_up, vec3 cam_pos, out vec3 world, out vec2 uv, out vec4 colour, out float additive) {
+		vec3 cam_right, vec3 cam_up, vec3 cam_pos, sampler2D atlas, vec4 curves,
+		out vec3 world, out vec2 uv, out vec4 colour, out float additive, out float size, out float facing) {
 	float age = now - t0.w;
 	world = vec3(0.0);
 	uv = vec2(0.0);
 	colour = vec4(0.0);
 	additive = 0.0;
+	size = 0.0;
+	facing = 0.0;
 	if (age < 0.0 || age >= t1.w) {
 		return false;
 	}
@@ -27,10 +43,19 @@ bool particle_vertex(vec4 t0, vec4 t1, vec4 t2, vec4 t3, vec4 t4, vec4 t5, vec4 
 		vel = t1.xyz + a * age;
 		pos = t0.xyz + t1.xyz * age + a * (0.5 * age * age);
 	}
+	// flags: 16 * (colour curve + 16 * size curve) + 4 * facing + additive
+	float curve_bits = floor(t7.w / 16.0);
+	float rest = t7.w - 16.0 * curve_bits;
+	facing = floor(rest / 4.0);
+	additive = rest - 4.0 * facing;
+	float size_curve = floor(curve_bits / 16.0);
+	float colour_curve = curve_bits - 16.0 * size_curve;
 	colour = mix(t3, t4, life);
-	float size = mix(t5.x, t5.y, life);
-	float facing = floor(t7.w / 4.0);
-	additive = t7.w - 4.0 * facing;
+	if (colour_curve > 0.5) {
+		colour *= particle_curve(atlas, curves.xy, colour_curve, life);
+	}
+	float size_share = size_curve > 0.5 ? particle_curve(atlas, curves.xy, size_curve, life).r : life;
+	size = mix(t5.x, t5.y, size_share);
 
 	// the frame of the sprite
 	float frames = max(t7.x, 1.0);

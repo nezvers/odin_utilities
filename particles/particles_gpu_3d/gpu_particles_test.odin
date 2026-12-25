@@ -276,6 +276,69 @@ VarietyTest :: proc(t: ^testing.T) {
     testing.expect(t, seen == {true, true, true, true}, "every frame is picked")
 }
 
+// A curve row is baked from its keys and read back as the shaders read it: the keys land on their pixels, between two pixels the value is
+// mixed, a colour curve multiplies the linear tint and a size curve replaces the life in the size; a particle without curves stays linear.
+@(test)
+CurveTest :: proc(t: ^testing.T) {
+    rows: [2][CURVE_WIDTH][4]u8
+    // pixel 31 is the end of the life, so a key at 1/31 is exactly pixel 1
+    ParticleCurveBake(&rows[0], {{0, {1, 1, 1, 0}}, {1.0 / 31, {1, 0.5, 0, 1}}, {1, {0, 0, 0, 1}}})
+    ParticleCurveBake(&rows[1], {{0, {0, 0, 0, 0}}, {0.5, {0.9, 0, 0, 0}}, {1, {1, 0, 0, 0}}})
+    testing.expect_value(t, rows[0][0], [4]u8{255, 255, 255, 0})
+    testing.expect_value(t, rows[0][1], [4]u8{255, 128, 0, 255})
+    testing.expect_value(t, rows[0][31], [4]u8{0, 0, 0, 255})
+    curves: ParticleCurves = {origin = {0, 66}, rows = rows[:]}
+    half: [4]f32 = ParticleCurveSample(curves, 1, 0.5 / 31)
+    testing.expect(t, abs(half.a - 127.5 / 255) < 1e-6 && abs(half.g - (255 + 128) / 510.0) < 1e-6, "half way between pixel 0 and 1 is their mean")
+    testing.expect_value(t, ParticleCurveSample(curves, 5, 0.3), [4]f32{1, 1, 1, 1})
+
+    s: ParticleSystem
+    ring: [4]GpuParticle
+    ParticleSystemInit(&s, ring[:], ATLAS)
+    s.curves = curves
+    params: SpawnParams = spark()
+    params.color_start, params.color_end = {{1, 1, 1, 1}, {1, 1, 1, 1}}, {{0, 0, 0, 1}, {0, 0, 0, 1}}
+    params.size_start, params.size_end = {1, 1}, {3, 3}
+    params.color_curve, params.size_curve, params.facing, params.additive = 1, 2, .GROUND, 0.25
+    _ = ParticleSystemSpawn(&s, params, 1)
+    p: GpuParticle = ring[0]
+    // at half the life: pixel 15.5 of the colour curve, black at the end, times the tint (1 - 0.5)
+    mid: ParticleState = ParticleEvaluate(p, 0.5, s.curves)
+    expected: [4]f32 = ParticleCurveSample(curves, 1, 0.5) * [4]f32{0.5, 0.5, 0.5, 1}
+    testing.expect_value(t, mid.color, expected)
+    testing.expect(t, abs(mid.size - (1 + 2 * ParticleCurveSample(curves, 2, 0.5).r)) < 1e-6, "the size follows the size curve")
+    // the key at 0.5 lies between pixels 15 and 16, whose mix rounds its corner off: within a pixel's step of the curve (0.06 of the size share a pixel at most)
+    testing.expect(t, abs(mid.size - (1 + 2 * 0.9)) < 0.03, "the size curve's key at half the life")
+    testing.expect_value(t, mid.facing, Facing.GROUND)
+    testing.expect_value(t, mid.additive, 0.25)
+    // the same particle without the rows: linear
+    plain: ParticleState = ParticleEvaluate(p, 0.5)
+    testing.expect_value(t, plain.color, [4]f32{0.5, 0.5, 0.5, 1})
+    testing.expect_value(t, plain.size, 3)
+}
+
+// The flags texel carries facing, additive and both curve ids; the largest values must come back exactly (the shaders take it apart the same way).
+@(test)
+FlagsTest :: proc(t: ^testing.T) {
+    for facing in Facing {
+        for additive in ([?]f32{0, 0.5, 1}) {
+            for curves in ([?][2]int{{0, 0}, {1, 0}, {0, 1}, {CURVES_MAX - 1, CURVES_MAX - 1}}) {
+                s: ParticleSystem
+                ring: [1]GpuParticle
+                ParticleSystemInit(&s, ring[:], ATLAS)
+                params: SpawnParams = spark()
+                params.facing, params.additive, params.color_curve, params.size_curve = facing, additive, curves[0], curves[1]
+                _ = ParticleSystemSpawn(&s, params, 1)
+                got_facing, got_additive, colour_curve, size_curve := particleFlags(ring[0].flags)
+                testing.expect_value(t, got_facing, facing)
+                testing.expect(t, abs(got_additive - additive) < 1e-3, "the additive share comes back")
+                testing.expect_value(t, colour_curve, curves[0])
+                testing.expect_value(t, size_curve, curves[1])
+            }
+        }
+    }
+}
+
 // The three ways a quad is turned.
 @(test)
 FacingTest :: proc(t: ^testing.T) {

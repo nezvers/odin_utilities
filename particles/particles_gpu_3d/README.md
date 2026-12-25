@@ -109,6 +109,22 @@ _ = gp.ParticleSystemEmit(&system, FIRE, 140 * scale, delta_time, &fire_carry)
 
 A particle costs for its whole life, so the time follows a change only after that life: the budget averages the time over `interval` and corrects once per interval (by the square root of target / measured, at most +25 % and -50 %, nothing within 4 % of the target). Corrected every frame, a simulated scene swung between the minimum and 1 (`BudgetTest`). What goes in is your choice; a fixed part of it that is over the target (the scene, a sync) sends the scale to its minimum. What to measure: both glues time their own draw on the GPU, `DrawerGpuMs(&drawer)` (timer queries read a few frames late, so nothing waits; Karl2D through the fork's `r3d_timer_begin/end/read`; false on the web), which is the number to give the budget; read it every frame. Without such a time, measure the frame. Even the draw alone has a part that the scale does not lower: whatever is spawned outside the scaled emitters (the demo's ground glow, ripples and fireworks), and a dead slot up to the ring's high water mark costs as much as a living sprite under a pixel (it is skipped in the vertex shader, but its 128 bytes are still read: 0.46 ms on raylib and 0.31 on Karl2D for 500 000 slots with one alive, the DEAD row of the measurement). A target under that part sends the scale to its minimum. The demo: **F** doubles the fires (up to 16), **B** switches the budget with a target of 60 % of what the draw costs at that moment, the slider changes the target. Sixteen fires cost 0.3 to 0.6 ms of GPU time on raylib and 0.3 to 0.5 ms on Karl2D with an RGBA8 render texture (the demo asks for one: with the fork's default RGBA32F they cost 1.8 to 2.7 ms, blending writes four times the bytes).
 
+### Curves over the life
+
+Colour and size go linearly from start to end unless a spawn names a curve. A curve is a row of `CURVE_WIDTH` (32) pixels in the system's atlas, so it costs no second texture and no second draw: bake it from keys, copy the row into the atlas, and give the same rows to the system (for `ParticleEvaluate`) and their place to the glues.
+
+```odin
+rows: [2][gp.CURVE_WIDTH][4]u8
+gp.ParticleCurveBake(&rows[0], {{0, {1, 1, 1, 0}}, {0.08, {1, 0.95, 0.8, 1}}, {0.6, {1, 0.4, 0.15, 0.45}}, {1, {0.5, 0.1, 0.05, 0}}})
+gp.ParticleCurveBake(&rows[1], {{0, {0, 0, 0, 1}}, {0.25, {0.65, 0, 0, 1}}, {1, {1, 0, 0, 1}}})
+// copy rows[0] and rows[1] into the atlas pixels at (0, 66) and (0, 67), then:
+system.curves = {origin = {0, 66}, rows = rows[:]}
+FIRE.color_curve = 1   // the row multiplies the tint over the life (colour and alpha)
+SMOKE.size_curve = 2   // red is the share from size_start to size_end, in place of the life
+```
+
+Curve `k` is the row `k - 1` below `origin` (up to `CURVES_MAX - 1` = 15 of each kind). The vertex shader reads the two pixels around the life with `texelFetch` and mixes them itself, so no filtering or mip level changes a curve, and the CPU gets the same numbers from the same bytes. Leave a clear pixel row between the sprites and the curves: a sprite's bottom edge is sampled half a texel into the row under it. The demo's fire fades in at once and turns from white hot to a dark red, and its smoke fades in and grows fast at first.
+
 ## Spawn properties
 
 `SpawnParams` is what one spawn hands to its particles; each particle picks its own value from every `Range` (`{min, max}`):
@@ -126,6 +142,7 @@ A particle costs for its whole life, so the time follows a change only after tha
 | `facing` | `CAMERA` billboard, `VELOCITY` (stretched along the motion by `stretch` seconds: sparks, rain), `GROUND` (flat: ripples, shock rings, decals) |
 | `additive` | 0 alpha over, 1 added light; both glues blend premultiplied, so both live in the same draw |
 | `sprite` | pixel rect of frame 0 in the atlas, `frame_count`, `columns`, `frame_rate` (0: the frames over the life, else looping), `random_frame` |
+| `color_curve`, `size_curve` | 0 linear, else a row of `ParticleSystem.curves` (above) |
 
 ## Making it fast
 

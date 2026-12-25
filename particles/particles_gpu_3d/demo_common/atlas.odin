@@ -1,14 +1,24 @@
 package demo_common
 
 import "core:math"
+import gp ".."
 
 // The one atlas every effect of the demo draws from (made here so the demo needs no file): one texture is what lets fire, smoke, water and
 // fireworks share a draw call. 8 x 2 cells of 32 pixels, white shapes with alpha, tinted by each particle.
 //   row 0: a flame puff in 8 frames, shrinking and fading (a flipbook)
 //   row 1: dot, streak, smoke, ring, star, and three debris shards (picked at random per particle)
+//   below: two clear pixel rows (a sprite's bottom edge is sampled half a texel into the row under it), then the curve rows over the life
 ATLAS_W :: 256
-ATLAS_H :: 64
+ATLAS_H :: 72
 CELL :: 32
+CURVES_Y :: 2 * CELL + 2
+
+// The curves of the effects (gp.SpawnParams.color_curve / size_curve): rows of the atlas, read by the vertex shader
+CURVE_FLAME :: 1        // the flame's colour: fades in at once, white hot, then yellow, orange and a dark red as it fades out
+CURVE_SMOKE :: 2        // the smoke's colour: fades in over a fifth of its life, then out
+CURVE_SMOKE_SIZE :: 3   // the smoke's growth: fast at first, then slower (a puff that spreads and settles)
+CURVE_COUNT :: 3
+curve_rows: [CURVE_COUNT][gp.CURVE_WIDTH][4]u8
 
 atlas_pixels: [ATLAS_W * ATLAS_H * 4]u8
 
@@ -22,7 +32,7 @@ STAR_RECT :: [4]f32{4 * CELL, CELL, CELL, CELL}
 SHARD_RECT :: [4]f32{5 * CELL, CELL, CELL, CELL}
 
 atlas_make :: proc() {
-    for y in 0 ..< ATLAS_H {
+    for y in 0 ..< 2 * CELL {
         for x in 0 ..< ATLAS_W {
             cell: int = x / CELL
             row: int = y / CELL
@@ -67,6 +77,25 @@ atlas_make :: proc() {
             atlas_pixels[at], atlas_pixels[at + 1], atlas_pixels[at + 2], atlas_pixels[at + 3] = grey, grey, grey, u8(alpha * 255)
         }
     }
+    for i in 2 * CELL * ATLAS_W * 4 ..< len(atlas_pixels) {
+        atlas_pixels[i] = 0
+    }
+    gp.ParticleCurveBake(&curve_rows[CURVE_FLAME - 1], {
+        {0, {1, 1, 1, 0}}, {0.08, {1, 0.95, 0.8, 1}}, {0.3, {1, 0.7, 0.35, 0.75}}, {0.6, {1, 0.4, 0.15, 0.45}}, {1, {0.5, 0.1, 0.05, 0}},
+    })
+    gp.ParticleCurveBake(&curve_rows[CURVE_SMOKE - 1], {{0, {1, 1, 1, 0}}, {0.2, {1, 1, 1, 1}}, {1, {1, 1, 1, 0}}})
+    gp.ParticleCurveBake(&curve_rows[CURVE_SMOKE_SIZE - 1], {{0, {0, 0, 0, 1}}, {0.25, {0.65, 0, 0, 1}}, {1, {1, 0, 0, 1}}})
+    for row, r in curve_rows {
+        for pixel, x in row {
+            at: int = ((CURVES_Y + r) * ATLAS_W + x) * 4
+            atlas_pixels[at], atlas_pixels[at + 1], atlas_pixels[at + 2], atlas_pixels[at + 3] = pixel.r, pixel.g, pixel.b, pixel.a
+        }
+    }
+}
+
+// What the system needs to evaluate the curves on the CPU, and the glues to find them (the origin)
+atlas_curves :: proc() -> gp.ParticleCurves {
+    return {origin = {0, CURVES_Y}, rows = curve_rows[:]}
 }
 
 // 1 inside `inner`, 0 from `outer` on (outer may be larger or smaller than inner), smooth in between
