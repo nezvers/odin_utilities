@@ -100,9 +100,32 @@ spzPackRotation :: proc(q: [4]f32) -> u32 {
     return word
 }
 
-// Writes `splats` as an SPZ version 4 file into `out`; returns the bytes written. `sh` holds `ShPerSplat(sh_degree)` numbers a splat (indexed by
+// Turns a cloud read from a trainer `.ply` (right, down, forward) into the frame `SpzV4Write` takes (right, up, forward: the file's right, up, back
+// with z mirrored), harmonics included. Half a turn about x makes the file's frame, so positions, axes and the coefficients (`ShRotationMake`, the
+// coefficients stay in the file's frame) turn with it; the mirror of z follows for the splats only. `sh` is as `PlyDecodeSh` gives it, indexed by `Splat.id`.
+SplatsFromTrainerFrame :: proc(splats: []Splat, sh: []f16, sh_degree: int) {
+    turn: matrix[3, 3]f32 = {1, 0, 0, 0, -1, 0, 0, 0, -1}
+    SplatsRotate(splats, turn)
+    if sh_degree > 0 {
+        rotation: ShMatrix = ShRotationMake(turn, sh_degree)
+        per: int = ShPerSplat(sh_degree)
+        width: int = per / 3
+        for i in 0 ..< len(sh) / per {
+            for channel in 0 ..< 3 {
+                numbers: []f16 = sh[i * per + channel * width:][:width]
+                values: [15]f32
+                for k in 0 ..< width { values[k] = f32(numbers[k]) }
+                ShRotateChannel(&rotation, values[:width], sh_degree)
+                for k in 0 ..< width { numbers[k] = f16(values[k]) }
+            }
+        }
+    }
+    SplatsFlipZ(splats)
+}
+
+// Writes `splats` as an SPZ version 4 file into `out`; returns the bytes written. `sh1_bits` and `sh_rest_bits` (1 to 8, 8 = every bit, Niantic writes 5 and 4) round the harmonics of band 1 and of the higher bands to that many bits; `sh` holds `ShPerSplat(sh_degree)` numbers a splat (indexed by
 // `Splat.id`, nil for degree 0); `encoder` nil stores the frames. False when a buffer is too small, a position does not fit `fractional_bits`, or the harmonics are too few.
-SpzV4Write :: proc(splats: []Splat, sh: []f16, sh_degree, fractional_bits: int, scratch, out: []u8, encoder: ^ZstdEncoder = nil) -> (n: int, ok: bool) {
+SpzV4Write :: proc(splats: []Splat, sh: []f16, sh_degree, fractional_bits: int, scratch, out: []u8, encoder: ^ZstdEncoder = nil, sh1_bits: int = 8, sh_rest_bits: int = 8) -> (n: int, ok: bool) {
     count: int = len(splats)
     out_bytes, scratch_bytes := SpzV4WriteSizes(count, sh_degree) or_return
     if len(out) < out_bytes || len(scratch) < scratch_bytes || fractional_bits < 0 || fractional_bits > 23 { return }
@@ -158,7 +181,11 @@ SpzV4Write :: proc(splats: []Splat, sh: []f16, sh_degree, fractional_bits: int, 
                 for j in 0 ..< dimension {
                     for channel in 0 ..< 3 {
                         value: f32 = f32(sh[int(s.id) * per + channel * dimension + j])
-                        data[(i * dimension + j) * 3 + channel] = spzByte(value * 128 + 128)
+                        // the first three coefficients (band 1) and the others keep this many of their 8 bits; fewer bits make a file that compresses better
+                        bits: int = sh1_bits if j < 3 else sh_rest_bits
+                        bucket: int = 1 << uint(8 - bits)
+                        q: int = (int(math.round(value * 128)) + 128 + bucket / 2) / bucket * bucket
+                        data[(i * dimension + j) * 3 + channel] = u8(clamp(q, 0, 255))
                     }
                 }
             }
