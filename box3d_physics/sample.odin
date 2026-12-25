@@ -108,11 +108,26 @@ SampleRegistry :: struct {
 
 registry: SampleRegistry
 
-// Usually called from an @(init) proc of a sample file
+// Usually called from an @(init) proc of a sample file. Kept sorted by category, then name, as SortSamples of the C++ main.cpp does:
+// the @(init) procs run in the package order of the compiler, which moves when an import changes somewhere else (rendering/model_io did
+// that on 2026-12-22). Some samples change settings that stay for the next ones (an issue sets 50 hertz, robustness 16 sub-steps), so the
+// order changed what every later sample did, and the stored pictures with it.
 RegisterSample :: proc "contextless" (sample: Sample) {
     if registry.count >= MAX_SAMPLES { return }
-    registry.samples[registry.count] = sample
+    at: int = registry.count
+    for at > 0 && sampleBefore(sample, registry.samples[at - 1]) {
+        registry.samples[at] = registry.samples[at - 1]
+        at -= 1
+    }
+    registry.samples[at] = sample
     registry.count += 1
+}
+
+// strcmp order of the C++ CompareSamples: category, then name, byte by byte
+@(private="file")
+sampleBefore :: proc "contextless" (a: Sample, b: Sample) -> bool {
+    if a.category != b.category { return a.category < b.category }
+    return a.name < b.name
 }
 
 SampleCount :: proc() -> int {
