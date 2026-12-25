@@ -10,14 +10,17 @@ import p2p "../../../peer_to_peer"
 // Freenet network (peer_to_peer PairRun); what comes out is a group name and a password made from the key, and the group is found over Freenet
 // as with --freenet. A code works once: a wrong one ends the pairing for both sides.
 PairStart :: proc(config: ^ai.MessengerConfig, text: string) {
-    code_buffer: [p2p.PAIR_CODE_MAX]byte
-    code: string
-    host: bool = text == "host"
-    if host {
-        code = p2p.PairHostCode(code_buffer[:])
-        Println("code:", code, "    (tell it to the other side, it works once)")
+    secret: p2p.PairSecret
+    state: p2p.PairRoomState
+    log :: proc(line: string) { Println(line) }
+    if text == "host" {
+        Println("pairing: looking for a free number in Freenet...")
+        state = p2p.PairHost("amsg", &secret, log, proc(code: string) {
+            Println("code:", code, "    (tell it to the other side, it works once)")
+        })
     } else {
-        code = p2p.PairCodeClean(code_buffer[:], text)
+        code_buffer: [p2p.PAIR_CODE_MAX]byte
+        code: string = p2p.PairCodeClean(code_buffer[:], text)
         if _, ok, bad := p2p.PairCodeParse(code); !ok {
             suggestion_buffer: [p2p.PAIR_CODE_MAX]byte
             if fixed, found := p2p.PairCodeSuggest(suggestion_buffer[:], code); found {
@@ -27,11 +30,11 @@ PairStart :: proc(config: ^ai.MessengerConfig, text: string) {
             }
             Exit(2)
         }
+        parts, _, _ := p2p.PairCodeParse(code)
+        Println("pairing: waiting for the other side through Freenet...")
+        state = p2p.PairRun(parts, code, "amsg", &secret, log)
     }
-    parts, _, _ := p2p.PairCodeParse(code)
-    Println("pairing: waiting for the other side through Freenet...")
-    secret: p2p.PairSecret
-    switch p2p.PairRun(parts, code, "amsg", &secret, proc(line: string) { Println(line) }) {
+    switch state {
     case .DONE:
         Println("pairing: done, the code was right")
         config.channel = strings.clone(fmt.tprintf("paired-%s", string(secret.room[:])))
@@ -40,7 +43,7 @@ PairStart :: proc(config: ^ai.MessengerConfig, text: string) {
         return
     case .WRONG_CODE:
         fmt.eprintln("pairing: the other side did not know this code (or somebody is in between). It is used up: make a new one.")
-    case .ROOM_FULL:
+    case .ROOM_FULL, .TAKEN:
         fmt.eprintln("pairing: that number is busy with other people. Try again.")
     case .BROKEN:
         fmt.eprintln("pairing: damaged notes in the room, or no Freenet.")
