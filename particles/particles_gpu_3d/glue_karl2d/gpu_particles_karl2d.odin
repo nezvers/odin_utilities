@@ -23,11 +23,13 @@ DEPTH_KARL2D_GLSL :: #load("shaders/depth_karl2d.glsl", string)
 DEPTH_KARL2D_HLSL :: #load("shaders/depth_karl2d.hlsl", string)
 
 // What the particles fade against: `texture` a depth texture made with `DepthMaterial` (the size of the picture), `far` the range given
-// to it, `softness` how far in front of the scene (world units) a sprite starts to fade. TEXTURE_NONE is no soft fade.
+// to it, `softness` how far in front of the scene (world units) a sprite starts to fade, `thickness` how deep a sprite's puff is as a share
+// of its width (0 a flat card, 1 a ball: see gp.ParticleSoftFade). TEXTURE_NONE is no soft fade.
 SceneDepth :: struct {
-    texture:  k2.Texture,
-    far:      f32,
-    softness: f32,
+    texture:   k2.Texture,
+    far:       f32,
+    softness:  f32,
+    thickness: f32,
 }
 
 // The clear of a depth texture: white is `far`, nothing in front
@@ -149,7 +151,7 @@ drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: k2.Texture, near
     material.user[0] = {time, 0, 0, 0}
     if scene.texture != k2.TEXTURE_NONE {
         material.emissive_map = scene.texture
-        material.user[1] = {max(scene.far, 1e-6), scene.softness, 1, 0}
+        material.user[1] = {max(scene.far, 1e-6), scene.softness, 1, scene.thickness}
     }
     k2.r3d_draw_buffer(d.mesh, material, d.buffer, count)
 }

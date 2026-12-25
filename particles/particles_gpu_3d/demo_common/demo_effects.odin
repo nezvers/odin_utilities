@@ -38,7 +38,9 @@ alive: int
 pixels: [VIEW_W * VIEW_H * 4]u8
 lit_pixels: int           // pixels that differ from the background in the last read picture
 soft: bool                // S: soft particles against the scene's depth, else the hard edge of the depth test
-SOFTNESS :: 0.6           // how far in front of the ground and the crate (world units) a sprite starts to fade
+SOFTNESS :: 0.3           // how far in front of the ground and the crate (world units) a sprite starts to fade
+thick: bool               // T: a sprite fades as a puff as deep as it is wide (from its near face), else as a flat card
+THICKNESS :: 1.0
 view: ParticlesView
 depth_error: f32
 sort: bool                // O: back to front every frame (ParticleSystemSort), else the ring as it is
@@ -61,6 +63,7 @@ init :: proc(ctx: ^kit.Context) {
     next_firework, next_ripple = 0.5, 0
     bursts, dirty_bytes, alive, lit_pixels = 0, 0, 0, 0
     soft = true
+    thick = true
     sort, was_sorted = false, false
     sorted_count, after_sort_upload, after_sort_expected = 0, 0, 0
     sort_buffers = {sorted = sort_sorted[:], slots = sort_slots[:], depth = sort_depth[:], keys = sort_keys[:]}
@@ -176,6 +179,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .M) { gp.ParticleBurstMove(&system, last_burst, {1.5, 0, 0}) }
     if kit.KeyPressed(&ctx.input, .S) { soft = !soft }
     if kit.KeyPressed(&ctx.input, .O) { sort = !sort }
+    if kit.KeyPressed(&ctx.input, .T) { thick = !thick }
     if kit.KeyDown(&ctx.input, .LEFT) { angle -= dt }
     if kit.KeyDown(&ctx.input, .RIGHT) { angle += dt }
     angle += dt * 0.12
@@ -193,7 +197,7 @@ draw :: proc(ctx: ^kit.Context) {
             sorted_count = gp.ParticleSystemSort(&system, view.eye, linalg.normalize(view.target - view.eye), &sort_buffers)
             sorted = sort_sorted[:sorted_count]
         }
-        native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, sorted)
+        native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, THICKNESS if thick else 0, sorted)
         if was_sorted && !sort {
             after_sort_upload = particles_drawer.uploaded()
             after_sort_expected = gp.ParticleSystemDrawCount(&system) * gp.PARTICLE_BYTES
@@ -213,7 +217,7 @@ draw :: proc(ctx: ^kit.Context) {
         names[.RIPPLES], on_off(effects_on[.RIPPLES]), names[.FIREWORKS], on_off(effects_on[.FIREWORKS]))
     kit.DrawText(ctx, toggles, {10, 34}, 18, kit.GRAY)
     kit.DrawText(ctx, fmt.tprintf("SPACE one firework now   K ends the last firework   M moves it   C clears every particle   LEFT/RIGHT turn the camera"), {10, 54}, 18, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("S soft particles: %s   O back to front, every living particle copied each frame: %s", on_off(soft), on_off(sort)), {10, 74}, 18, kit.GRAY)
+    kit.DrawText(ctx, fmt.tprintf("S soft particles: %s   T as thick as wide: %s   O back to front, every living particle copied each frame: %s", on_off(soft), on_off(thick), on_off(sort)), {10, 74}, 18, kit.GRAY)
 }
 
 on_off :: proc(on: bool) -> string {
@@ -314,4 +318,10 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || particles_drawer.uploaded() < 64 * 1024 }, "then only the spawns again"),
     kit.Check(read_lit, "read the picture"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || lit_pixels > 5000 }, "the ring draws again"),
+    // T: flat cards again (the fade by the sprite's centre alone), the picture still draws
+    kit.Tap(.T),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !thick && soft }, "T turns the thickness off"),
+    kit.Check(read_lit, "read the picture"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || lit_pixels > 5000 }, "flat cards draw"),
 }

@@ -11,6 +11,8 @@ struct V2P {
 	nointerpolation float additive : TEXCOORD2;
 	float depth : TEXCOORD3;
 	nointerpolation float soft : TEXCOORD4;
+	float2 corner : TEXCOORD5;
+	nointerpolation float size : TEXCOORD6;
 };
 
 bool particle_vertex(float4 t0, float4 t1, float4 t2, float4 t3, float4 t4, float4 t5, float4 t6, float4 t7, float now, float2 corner,
@@ -90,6 +92,8 @@ V2P vs_main(VS_IN v) {
 		o.additive = 0;
 		o.depth = 0;
 		o.soft = 0;
+		o.corner = float2(0, 0);
+		o.size = 0;
 		return o;
 	}
 	o.clip = mul(view_proj, float4(world, 1));
@@ -98,6 +102,14 @@ V2P vs_main(VS_IN v) {
 	o.additive = additive;
 	o.depth = o.clip.w;
 	o.soft = floor(fetch_instance(i, 7).w / 4) > 1.5 ? 0 : 1;
+	float4 t0 = fetch_instance(i, 0);
+	float4 t5 = fetch_instance(i, 5);
+	o.size = lerp(t5.x, t5.y, (material_user[0].x - t0.w) / fetch_instance(i, 1).w);
+	o.corner = v.position.xy;
+	if (material_user[1].z > 0.5 && o.soft > 0.5 && material_user[1].w > 0) {
+		float push = particle_soft_push(o.depth, material_user[1].w * 0.5 * o.size);
+		o.clip = mul(view_proj, float4(camera_position.xyz + (world - camera_position.xyz) * push, 1));
+	}
 	return o;
 }
 
@@ -106,7 +118,7 @@ float4 ps_main(V2P i) : SV_Target {
 	float4 c = SAMPLE_MATERIAL(albedo_tex, i.uv) * i.colour;
 	if (material_user[1].z > 0.5 && i.soft > 0.5) {
 		float scene = particle_depth_unpack(emissive_tex.Load(int3(int2(i.clip.xy), 0)).rgb, material_user[1].x);
-		c.a *= particle_soft_fade(scene, i.depth, material_user[1].y);
+		c.a *= particle_soft_fade(scene, i.depth, particle_soft_reach(i.size, material_user[1].w, i.corner), material_user[1].y);
 	}
 	if (c.a < 1.0 / 255.0) {
 		discard;

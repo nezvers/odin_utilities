@@ -1,5 +1,5 @@
 // gpu_particles soft particles on D3D11: shaders/particle_depth.glsl of the core written out in HLSL (keep the three the same, with
-// ParticleDepthPack, ParticleDepthUnpack and ParticleSoftFade). Spliced into particle_karl2d.hlsl and depth_karl2d.hlsl at their marker line.
+// ParticleDepthPack, ParticleDepthUnpack, ParticleSoftFade, ParticleSoftReach and ParticleSoftPush). Spliced into particle_karl2d.hlsl and depth_karl2d.hlsl at their marker line.
 
 float3 particle_depth_pack(float depth, float far) {
 	float v = floor(clamp(depth / far, 0, 1) * 16777215.0);
@@ -14,9 +14,18 @@ float particle_depth_unpack(float3 texel, float far) {
 	return (bytes.r * 65536.0 + bytes.g * 256.0 + bytes.b) / 16777215.0 * far;
 }
 
-float particle_soft_fade(float scene_depth, float depth, float softness) {
+float particle_soft_fade(float scene_depth, float depth, float reach, float softness) {
 	if (softness <= 0) {
 		return 1;
 	}
-	return smoothstep(0, softness, scene_depth - depth);
+	float t = saturate((scene_depth - (depth - reach)) / (softness + 2.0 * reach));
+	return t * t * (3.0 - 2.0 * t);
+}
+
+float particle_soft_reach(float size, float thickness, float2 corner) {
+	return thickness * 0.5 * size * sqrt(max(1.0 - dot(corner, corner), 0.0));
+}
+
+float particle_soft_push(float w, float radius) {
+	return max(w - radius, 0.5 * w) / max(w, 1e-6);
 }

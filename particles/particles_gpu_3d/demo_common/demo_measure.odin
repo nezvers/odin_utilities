@@ -130,7 +130,7 @@ draw :: proc(ctx: ^kit.Context) {
     }
     sort_ms: f64 = time.duration_milliseconds(time.tick_since(sort_start))
     start: time.Tick = time.tick_now()
-    native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, softness, sorted)
+    native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, softness, 1, sorted)
     rendered: time.Tick = time.tick_now()
     particles_drawer.sync()
     synced: time.Tick = time.tick_now()
