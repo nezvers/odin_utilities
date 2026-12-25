@@ -70,6 +70,7 @@ view_texture: kit.Texture
 // them. The same buffer feeds the CPU reference and the graphics card (as a depth texture), so the two pictures can be compared.
 OBJECTS_W :: 640
 objects_on: bool
+draw_pool: ^splats.ParallelPool   // the threads of the CPU reference draw (nil: one thread, always on the web)
 objects_mesh: bool          // the objects come from the software mesh renderer, not from the analytic spheres
 objects_soft: f32 = 0.5      // the fade distance, in the units of the scene
 objects_color: [OBJECTS_W * OBJECTS_W * 4]u8
@@ -162,6 +163,7 @@ init :: proc(ctx: ^kit.Context) {
     chunk_mode = false
     gpu_ready = splats_drawer.init != nil && splats_drawer.init()
     difference = -1
+    if draw_pool == nil { draw_pool = splats.ParallelStart() }
 }
 
 // The procedural scene `index` on the plain (non chunked) path again
@@ -184,6 +186,8 @@ finit :: proc(ctx: ^kit.Context) {
     gui = nil
     streamClose()
     meshObjectsFree()
+    splats.ParallelStop(draw_pool)
+    draw_pool = nil
     delete(cloud)
     cloud = nil
     delete(coverage_rows)
@@ -668,7 +672,7 @@ draw :: proc(ctx: ^kit.Context) {
         }
         blended = 0
     } else {
-        blended = splats.SplatsDraw(projected[:visible], order[:visible], pixels[:picture_w * picture_h * 4], picture_w, picture_h, fade)
+        blended = splats.SplatsDraw(projected[:visible], order[:visible], pixels[:picture_w * picture_h * 4], picture_w, picture_h, fade, draw_pool)
     }
     project_us = f32(time.duration_microseconds(time.tick_diff(started, project_done)))
     sort_us = f32(time.duration_microseconds(time.tick_diff(project_done, sort_done)))
@@ -680,7 +684,7 @@ draw :: proc(ctx: ^kit.Context) {
         if chunk_mode && sh_on && gpu_shades {
             splats.ShShade(projected[:visible], all, coefficients, sh_degree, sh_frame, eye, streaming)
         }
-        splats.SplatsDraw(projected[:visible], order[:visible], cpu_pixels, picture_w, picture_h, fade)
+        splats.SplatsDraw(projected[:visible], order[:visible], cpu_pixels, picture_w, picture_h, fade, draw_pool)
         total: int = 0
         for i in 0 ..< picture_w * picture_h {
             for k in 0 ..< 3 {

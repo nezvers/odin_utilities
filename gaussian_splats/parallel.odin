@@ -50,7 +50,12 @@ ParallelStop :: proc(pool: ^ParallelPool) {
 // Calls `body(first, last, user)` for contiguous ranges that together are 0 ..< count, on the pool's threads when `count` is large (a nil pool
 // or a small count runs on the caller). The ranges are disjoint, so a body that writes only its own range needs no lock. One caller at a time.
 ParallelRange :: proc(pool: ^ParallelPool, count: int, body: proc(first, last: int, user: rawptr), user: rawptr) {
-    if pool == nil || count < PARALLEL_MIN {
+    ParallelRangeMin(pool, count, PARALLEL_MIN, body, user)
+}
+
+// The same with the smallest count that is worth the threads given by the caller (a few hundred rows of pixels cost far more each than an instance record)
+ParallelRangeMin :: proc(pool: ^ParallelPool, count, minimum: int, body: proc(first, last: int, user: rawptr), user: rawptr) {
+    if pool == nil || count < minimum {
         body(0, count, user)
         return
     }

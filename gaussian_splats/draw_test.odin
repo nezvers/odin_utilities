@@ -1,6 +1,7 @@
 #+build !js
 package splats
 
+import "core:fmt"
 import "core:testing"
 
 clear_pixels :: proc(pixels: []u8, grey: u8) {
@@ -52,4 +53,44 @@ draw_clips_to_the_buffer_and_blends_by_opacity :: proc(t: ^testing.T) {
     middle: int = (18 * 64 + 32) * 4
     // About half of 200 at the centre of a half opaque splat (the falloff is 1 there).
     testing.expect(t, abs(int(pixels[middle]) - 100) <= 3, "half opacity gives half the colour")
+}
+
+@(test)
+draw_on_a_pool_gives_the_same_bytes_as_one_thread :: proc(t: ^testing.T) {
+    pool: ^ParallelPool = ParallelStart()
+    defer ParallelStop(pool)
+    if pool == nil {
+        fmt.println("SKIPPED: one core, no pool")
+        return
+    }
+    W, H :: 160, 90
+    view: View = ViewMake({0, 1, 9}, {0, 0, 0}, {0, 1, 0}, W, H, 60)
+    // a few hundred splats of every size, drawn with and without the fade at objects
+    seed: u32 = 12345
+    next :: proc(seed: ^u32) -> f32 {
+        seed^ = seed^ * 1664525 + 1013904223
+        return f32(seed^ >> 8) / f32(1 << 24)
+    }
+    cloud: [600]Splat
+    for &s in cloud {
+        s = SplatMake({next(&seed) * 8 - 4, next(&seed) * 3 - 0.5, next(&seed) * 8 - 4}, {0.05 + next(&seed) * 0.6, 0.05 + next(&seed) * 0.6, 0.05 + next(&seed) * 0.6}, {u8(next(&seed) * 255), u8(next(&seed) * 255), u8(next(&seed) * 255), u8(60 + next(&seed) * 195)}, {1, 0, 0, 0})
+    }
+    projected: [600]Projected
+    count: int = SplatsProject(cloud[:], view, projected[:])
+    order: [600]u32
+    keys: [600]u16
+    counts: [SORT_BUCKETS]u32
+    SplatsSort(projected[:count], order[:count], keys[:count], &counts)
+    depth: [W * H]f32
+    for i in 0 ..< len(depth) { depth[i] = 6 + f32(i % W) * 0.05 }
+    for scene in ([2]SceneDepth{{}, {depth = depth[:], width = W, height = H, softness = 0.5}}) {
+        serial, threaded: [W * H * 4]u8
+        clear_pixels(serial[:], 20)
+        clear_pixels(threaded[:], 20)
+        blended_serial: int = SplatsDraw(projected[:count], order[:count], serial[:], W, H, scene)
+        blended_threaded: int = SplatsDraw(projected[:count], order[:count], threaded[:], W, H, scene, pool)
+        testing.expect(t, count >= DRAW_PARALLEL_SPLATS, "enough splats to use the pool")
+        testing.expect_value(t, blended_threaded, blended_serial)
+        testing.expect(t, serial == threaded, "the threaded picture is the same bytes")
+    }
 }
