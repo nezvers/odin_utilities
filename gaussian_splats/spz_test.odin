@@ -182,6 +182,57 @@ spz_version_4_writer_reads_back_what_it_wrote :: proc(t: ^testing.T) {
 }
 
 @(test)
+spz_version_4_writer_can_keep_fewer_bits_of_the_harmonics :: proc(t: ^testing.T) {
+    COUNT :: 300
+    splats, sh := spzWriteScene(COUNT, 3)
+    out_bytes, scratch_bytes, _ := SpzV4WriteSizes(COUNT, 3)
+    out: []u8 = make([]u8, out_bytes, context.temp_allocator)
+    scratch: []u8 = make([]u8, scratch_bytes, context.temp_allocator)
+    n, ok := SpzV4Write(splats, sh, 3, 12, scratch, out, nil, 5, 4)
+    testing.expect(t, ok)
+    plain: []u8 = make([]u8, SpzV4PlainSize(out[:n]) or_else 0, context.temp_allocator)
+    testing.expect(t, SpzV4Unpack(out[:n], plain, zstdScratch()))
+    back: []f16 = make([]f16, COUNT * ShPerSplat(3), context.temp_allocator)
+    testing.expect_value(t, SpzDecodeSh(plain, back), 3)
+    per: int = ShPerSplat(3)
+    for i in 0 ..< COUNT {
+        for channel in 0 ..< 3 {
+            for j in 0 ..< 15 {
+                k: int = i * per + channel * 15 + j
+                // the bytes are multiples of 8 (band 1: 5 bits) or 16 (the rest: 4 bits), so the value is a multiple of 1/16 or 1/8 and within half a bucket
+                bucket: f32 = 8.0 / 128 if j < 3 else 16.0 / 128
+                testing.expect(t, abs(f32(sh[k]) - f32(back[k])) <= bucket / 2 + 1.0 / 128 + 1e-3, fmt.tprint("sh", i, channel, j, sh[k], back[k]))
+                testing.expect(t, math.mod(f32(back[k]) * 128 + 128, bucket * 128) == 0, fmt.tprint("not on a bucket", i, channel, j, back[k]))
+            }
+        }
+    }
+}
+
+@(test)
+trainer_frame_matches_the_file_frame_for_positions_and_harmonics :: proc(t: ^testing.T) {
+    // a point at (1, 2, 3) in the trainer's frame (y down, z forward) is at (1, -2, 3) in ours (y up, z forward); the coefficients, in the file's
+    // frame (y up, z back), give the same colour in the same direction: the direction (x, y, z) of the trainer is (x, -y, -z) there
+    splats, sh := spzWriteScene(5, 3)
+    original: []f16 = make([]f16, len(sh), context.temp_allocator)
+    copy(original, sh)
+    splats[0].position = {1, 2, 3}
+    SplatsFromTrainerFrame(splats, sh, 3)
+    testing.expect(t, abs(splats[0].position.x - 1) < 1e-5 && abs(splats[0].position.y + 2) < 1e-5 && abs(splats[0].position.z - 3) < 1e-5, fmt.tprint(splats[0].position))
+    per: int = ShPerSplat(3)
+    for i in 0 ..< 5 {
+        for channel in 0 ..< 3 {
+            for d in ([][3]f32{{0, 0, 1}, {0.6, 0.0, 0.8}, {-0.48, 0.6, -0.64}, {0.3, -0.9, 0.3}}) {
+                length: f32 = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+                unit: [3]f32 = d / length
+                before: f32 = shChannel(original[i * per + channel * 15:][:15], 3, unit)
+                after: f32 = shChannel(sh[i * per + channel * 15:][:15], 3, {unit.x, -unit.y, -unit.z})
+                testing.expect(t, abs(before - after) < 0.01, fmt.tprint("colour", i, channel, d, before, after))
+            }
+        }
+    }
+}
+
+@(test)
 spz_version_4_writer_checks_its_buffers_and_positions :: proc(t: ^testing.T) {
     splats, sh := spzWriteScene(10, 0)
     out_bytes, scratch_bytes, _ := SpzV4WriteSizes(10, 0)
