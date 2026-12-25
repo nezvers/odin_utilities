@@ -139,3 +139,24 @@ projected_depth_slope_follows_a_splat_that_lies_along_the_view :: proc(t: ^testi
     testing.expect(t, SplatProject(ball, view, &q))
     testing.expect(t, abs(q.depth_extent - EXTENT_SIGMAS) < 0.15, "a ball is as thick along a ray as it is wide")
 }
+
+@(test)
+objects_average_their_rays_at_an_edge :: proc(t: ^testing.T) {
+    view: View = ViewMake({0, 0, 10}, {0, 0, 0}, {0, 1, 0}, 64, 36, 60)
+    spheres: [1]Sphere = {{{0, 0, 0}, 2, {255, 255, 255}}}
+    plain, soft: [64 * 36 * 4]u8
+    plain_depth, soft_depth: [64 * 36]f32
+    ObjectsRender(view, {spheres = spheres[:]}, 64, 36, {0, 0, 0}, plain[:], plain_depth[:])
+    ObjectsRender(view, {spheres = spheres[:]}, 64, 36, {0, 0, 0}, soft[:], soft_depth[:], 4)
+    // along the middle row, find a pixel the sphere's edge cuts: the single ray is fully in or out, the average is in between, and its depth is the sphere's
+    edge_pixels: int
+    for x in 0 ..< 64 {
+        i: int = 18 * 64 + x
+        if soft[i * 4] > 8 && soft[i * 4] < 70 { // the sphere is never darker than 0.3 of white (its shading), so this is a mix with the background
+            edge_pixels += 1
+            testing.expect(t, soft_depth[i] < DEPTH_FAR, "an edge pixel is faded by the object that covers part of it")
+            testing.expect(t, plain[i * 4] == 0 || plain[i * 4] >= 76, "one ray has no grey")
+        }
+    }
+    testing.expect(t, edge_pixels >= 2, "both sides of the sphere have a soft edge pixel")
+}

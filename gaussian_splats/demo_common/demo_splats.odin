@@ -551,7 +551,7 @@ draw :: proc(ctx: ^kit.Context) {
         if objects_mesh {
             meshObjectsRender(meshObjectsCamera(target, azimuth, elevation, distance, 47), objects_w, objects_h, BACKGROUND, objects_color[:objects_w * objects_h * 4], objects_depth[:objects_w * objects_h])
         } else {
-            splats.ObjectsRender(view, {spheres = OBJECT_SPHERES[:], floor = true, floor_y = 0}, objects_w, objects_h, BACKGROUND, objects_color[:objects_w * objects_h * 4], objects_depth[:objects_w * objects_h])
+            splats.ObjectsRender(view, {spheres = OBJECT_SPHERES[:], floor = true, floor_y = 0}, objects_w, objects_h, BACKGROUND, objects_color[:objects_w * objects_h * 4], objects_depth[:objects_w * objects_h], 2)
         }
         fade = {depth = objects_depth[:objects_w * objects_h], width = objects_w, height = objects_h, softness = objects_soft}
     }
