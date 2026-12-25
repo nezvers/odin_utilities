@@ -4,7 +4,7 @@ package splats
 // the other: positions, alphas, colours, scales, rotations, then the harmonics. This reads the PLAIN bytes (the caller gunzips: `core:compress/gzip`
 // allocates, so it stays out of the library, see tool/inspect); the library allocates nothing. Versions 1 to 3 read as they are. Version 4 is a
 // 32 byte header, a table of contents and one zstd frame a stream (positions, alphas, colours, scales, rotations, harmonics): `SpzV4Unpack` decodes
-// the frames (`zstd.odin`) into the plain layout of version 3, which every reader below takes.
+// the frames (`zstd.odin`) into the plain layout of version 3, which every reader below takes; `SpzV4Write` (`spz_write.odin`) goes the other way.
 //
 // Values: positions 24 bit fixed point (version 1: half floats), alpha and colour bytes (colour = 0.5 + SH_C0 * dc, dc from the byte with the
 // 0.15 scale, kept as the encoded value like `PlyDecode`), scales exp(byte / 16 - 10), rotations three components with w from the unit length
@@ -31,7 +31,7 @@ SpzHeader :: struct {
 }
 
 // Coefficients per channel of a degree (the stored one: degree 4 has 24).
-@(private = "file")
+@(private)
 spzDimension :: proc(degree: int) -> int {
     switch degree {
     case 0: return 0
