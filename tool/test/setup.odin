@@ -35,7 +35,8 @@ setupNeeds :: proc(packages: map[string]^Package, dirs: []string) -> string {
         }
         // wasm-ld: the tests of these link programs for the web
         lld ||= strings.has_prefix(dir, "web_build") || strings.has_prefix(dir, "browser_extension")
-        box3d ||= dir == BOX3D_BINDINGS
+        // its web object needs wasm-ld, and the web guard of tool/test builds the bindings for js_wasm32
+        if dir == BOX3D_BINDINGS { box3d, lld = true, true }
         found: ^Package = packages[dir] or_else nil
         if found == nil { continue }
         for library in found.vendor {
@@ -85,6 +86,6 @@ SetupNeedsTest :: proc(t: ^testing.T) {
     testing.expect_value(t, setupNeeds(packages, {"net", "physics", "sound"}), "miniaudio box2d")
     testing.expect_value(t, setupNeeds(packages, {"game"}), "stb miniaudio box2d")
     testing.expect_value(t, setupNeeds(packages, {"site"}), "lld")
-    testing.expect_value(t, setupNeeds(packages, {"box3d_physics/samples/stacking"}), "box3d")
+    testing.expect_value(t, setupNeeds(packages, {"box3d_physics/samples/stacking"}), "box3d lld")
     testing.expect_value(t, setupNeeds(packages, {}), "stb miniaudio box2d box3d lld")
 }
