@@ -366,6 +366,77 @@ zstd_encoder_frames_decode_to_their_input :: proc(t: ^testing.T) {
     testing.expect(t, stored_ok && stored == ZstdEncodeBound(len(noise)))
 }
 
+// Bytes made of repeats: `kind` 0 words of a small dictionary in random order (text), 1 records of 9 bytes with some bytes that change and the rest
+// that does not, 2 a random block of `period` bytes repeated with a few damaged bytes, 3 a random start and then the same bytes again far behind.
+zstdRepeating :: proc(count, kind, period: int, seed: u64) -> []u8 {
+    state: u64 = seed
+    next := proc(state: ^u64) -> int {
+        state^ = state^ * 6364136223846793005 + 1442695040888963407
+        return int(state^ >> 33)
+    }
+    data: []u8 = make([]u8, count, context.temp_allocator)
+    switch kind {
+    case 0:
+        words: []string = {"splat ", "gaussian ", "the ", "of ", "cloud ", "position ", "rotation ", "zstd ", "a ", "frame\n"}
+        at: int = 0
+        for at < count {
+            word: string = words[next(&state) % len(words)]
+            for c in transmute([]u8)word {
+                if at < count { data[at] = c; at += 1 }
+            }
+        }
+    case 1:
+        for i in 0 ..< count {
+            column: int = i % 9
+            switch {
+            case column < 3:
+                data[i] = u8(next(&state)) // changes
+            case column == 3:
+                data[i] = u8((i / 9) / 64) // slow ramp
+            case:
+                data[i] = u8(column * 17) // constant
+            }
+        }
+    case 2:
+        for i in 0 ..< min(period, count) { data[i] = u8(next(&state)) }
+        for i in period ..< count {
+            data[i] = data[i - period]
+            if next(&state) % 50 == 0 { data[i] = u8(next(&state)) }
+        }
+    case:
+        for i in 0 ..< count { data[i] = u8(next(&state)) }
+        // the second part is a copy of the first, so a match reaches back by about `period`
+        for i in period ..< count { data[i] = data[i - period] }
+    }
+    return data
+}
+
+@(test)
+zstd_encoder_matches_decode_to_their_input :: proc(t: ^testing.T) {
+    encoder: ^ZstdEncoder = new(ZstdEncoder, context.temp_allocator)
+    scratch: ^ZstdScratch = zstdScratch()
+    Case :: struct {
+        count, kind, period: int,
+        most:                int, // the frame must be smaller than this share (percent) of the input
+    }
+    // periods of 1, 2, 3 (a run, offsets that overlap the copy), a short one, one that is two blocks long (no match in a block), a match longer than
+    // the biggest length code needs (65 539 and more), more than 65 536 literals before a match
+    cases: []Case = {
+        {1000, 2, 1, 12}, {5000, 2, 2, 10}, {5000, 2, 3, 10}, {30000, 2, 17, 25}, {200000, 2, 300, 30}, {300000, 2, 70000, 100}, {20000, 0, 0, 40},
+        {90000, 1, 0, 60}, {131072, 3, 1000, 30}, {250000, 3, 90000, 100}, {400000, 3, 130000, 100}, {100, 2, 4, 100}, {33, 0, 0, 200}, {200000, 3, 70000, 100},
+    }
+    for c in cases {
+        data: []u8 = zstdRepeating(c.count, c.kind, c.period, u64(c.count + c.kind))
+        frame: []u8 = make([]u8, ZstdEncodeBound(len(data)), context.temp_allocator)
+        n, ok := ZstdEncodeFrame(frame, data, encoder)
+        testing.expect(t, ok && n <= len(frame), fmt.tprint("encode", c))
+        back: []u8 = make([]u8, len(data), context.temp_allocator)
+        written, decoded := ZstdDecode(frame[:n], back, scratch)
+        testing.expect(t, decoded && written == len(data) && mem.compare(back, data) == 0, fmt.tprint("decode", c, decoded, written))
+        testing.expect(t, n * 100 <= len(data) * c.most + 100, fmt.tprint("repeats shrink", c, n))
+    }
+}
+
 @(test)
 spz_version_4_writer_compresses_with_an_encoder :: proc(t: ^testing.T) {
     COUNT :: 2000

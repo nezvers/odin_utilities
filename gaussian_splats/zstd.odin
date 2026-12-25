@@ -19,11 +19,11 @@ ZSTD_MAGIC :: 0xFD2FB528
 ZSTD_BLOCK_MAX :: 128 * 1024
 ZSTD_HUFFMAN_BITS :: 11
 
-@(private = "file")
+@(private)
 ZSTD_LL_MAX :: 35
-@(private = "file")
+@(private)
 ZSTD_ML_MAX :: 52
-@(private = "file")
+@(private)
 ZSTD_OF_MAX :: 31
 
 ZstdEntry :: struct {
@@ -55,16 +55,16 @@ ZstdScratch :: struct {
     matches:  ZstdFse,
 }
 
-@(private = "file")
+@(private)
 LL_BITS := [ZSTD_LL_MAX + 1]u8{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
-@(private = "file")
+@(private)
 ML_BITS := [ZSTD_ML_MAX + 1]u8{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 
-@(private = "file")
+@(private)
 LL_DEFAULT := [ZSTD_LL_MAX + 1]i16{4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1}
-@(private = "file")
+@(private)
 ML_DEFAULT := [ZSTD_ML_MAX + 1]i16{1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1}
-@(private = "file")
+@(private)
 OF_DEFAULT := [29]i16{1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1}
 
 @(private)
