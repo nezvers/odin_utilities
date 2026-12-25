@@ -1388,7 +1388,8 @@ DaemonTest :: proc(t: ^testing.T) {
     shownWith :: proc(d: ^Daemon, client: ^Wire, attached: ^DaemonClient, text: string, frames: int) -> bool {
         attached.dirty = true
         started: time.Time = time.now()
-        for time.since(started) < 10 * time.Second {
+        // the popup's program (cmd /k) has to start first: 10 s was not enough on a slow computer under load, a pass returns at once
+        for time.since(started) < 30 * time.Second {
             DaemonStep(d, false)
             WirePoll(client)
             if attached.mirror_frames > frames && !attached.dirty {
