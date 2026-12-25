@@ -130,7 +130,7 @@ Memory: no allocation after the `Link` exists (the interface lists read at setup
 `Transport` (two procs) can replace the sockets, which is how the tests run a simulated network.
 
 ## Looking for a relay (`chat --find-relay`)
-`chat pair host` prints a short code (`4633-olive-palace`) and `chat pair CODE` types it: a password authenticated key exchange over Freenet (see PAIRING.md) replaces the pasted codes, then both connect through a secret room made from the key. A code works once; a mistyped word gets a "Did you mean" before any network use.
+`chat pair host` prints a short code (`4633-olive-palace`) and `chat pair CODE` types it: a password authenticated key exchange over Freenet (see PAIRING.md) replaces the pasted codes, then both connect through a secret room made from the key. A code works once; a mistyped word gets a "Did you mean" before any network use. Four check words are printed after pairing: read them to each other, they must match.
 
 `RelayFind` sends one credential-less Allocate request to the known TURN servers and reports who answers. `chat host|join --find-relay` prints the
 alive ones with the page where their free tier is made, and lets you type `host:port username password` for one you have an account at (the same as

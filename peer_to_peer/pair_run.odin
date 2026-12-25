@@ -19,7 +19,12 @@ PAIR_HOST_TRIES :: 8                    // numbers a host tries before it gives 
 PairSecret :: struct {
     room:     [32]byte,                 // hex of the first 16 bytes of sha256(label "room" || key)
     password: [32]byte,                 // hex of the first 16 bytes of sha256(label "password" || key)
+    check:    [PAIR_CHECK_MAX]byte,     // four words of the list that both people can read aloud, see PairSecretCheck
+    check_length: int,
 }
+
+PAIR_CHECK_WORDS :: 4                   // 32 bits: somebody in between has one chance in four billion of showing the same words to both
+PAIR_CHECK_MAX :: PAIR_CHECK_WORDS * 12
 
 // Runs the whole pairing over the public Freenet network, blocking: opens a light node on `pair:<number>`, runs the PairRoom until it ends and keeps
 // the node a while so the other side can finish. `log` gets a status line about every 10 s (nil: none). Answers the end state (DONE gives `secret`).
@@ -125,6 +130,32 @@ PairSecretMake :: proc(secret: ^PairSecret, key: []byte) {
             target[j * 2 + 1] = DIGITS[b & 15]
         }
     }
+    // words to compare aloud: each side got its key from its own run of the exchange, so a man in the middle (who made a different key with
+    // each) shows different words to the two people
+    label: string = "peer_to_peer pair check v1"
+    digest: [32]byte
+    state: sha2.Context_256
+    sha2.init_256(&state)
+    sha2.update(&state, transmute([]byte)label)
+    sha2.update(&state, key)
+    sha2.final(&state, digest[:])
+    length: int
+    for i in 0 ..< PAIR_CHECK_WORDS {
+        words: [256]string = PAIR_WORDS
+        word: string = words[digest[i]]
+        if i > 0 {
+            secret.check[length] = ' '
+            length += 1
+        }
+        copy(secret.check[length:], word)
+        length += len(word)
+    }
+    secret.check_length = length
+}
+
+// The words of a finished pairing as text (they point into the secret).
+PairSecretCheck :: proc(secret: ^PairSecret) -> string {
+    return string(secret.check[:secret.check_length])
 }
 
 // A new code for the host: a random number 1..9999 (or `number`, for a test that wants a busy one) and random words.
@@ -181,6 +212,7 @@ PairConsole :: proc(is_host: bool, typed: string, identity: string, secret: ^Pai
     switch state {
     case .DONE:
         fmt.println("pairing: done, the code was right")
+        fmt.printfln("check words: %s   (read them to each other: they must be the same on both sides)", PairSecretCheck(secret))
         return 0
     case .WRONG_CODE:
         fmt.eprintln("pairing: the other side did not know this code (or somebody is in between). It is used up: make a new one.")
@@ -207,6 +239,13 @@ PairSecretMakeTest :: proc(t: ^testing.T) {
     testing.expect(t, a == a_again, "the same key gives the same room and password")
     testing.expect(t, a.room != b.room && a.password != b.password, "another key gives another room and password")
     testing.expect(t, a.room != a.password, "the room name does not give the password")
+    testing.expect(t, PairSecretCheck(&a) == PairSecretCheck(&a_again), "the same key shows the same words")
+    testing.expect(t, PairSecretCheck(&a) != PairSecretCheck(&b), "another key shows other words")
+    words: int = 1
+    for c in PairSecretCheck(&a) {
+        words += 1 if c == ' ' else 0
+    }
+    testing.expect_value(t, words, PAIR_CHECK_WORDS)
     for c in a.room {
         testing.expect(t, (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'), "hex only")
     }
