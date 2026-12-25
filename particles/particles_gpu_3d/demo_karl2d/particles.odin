@@ -54,12 +54,17 @@ particlesUnload :: proc() {
 }
 
 // the scene's boxes, with `depth` the depth shader's material (for soft particles), else in their flat colours
+// The depth target is a float texture with the distance in r as a share of far; `-define:PARTICLES_DEPTH_PACKED=true` makes it RGBA8 with
+// the distance packed in 24 bits of rgb, the form raylib uses. Both cost the same: sixteen fires 0.33 to 0.35 ms of particle draw on
+// D3D11 either way, 0.32 packed and 0.33 float on GL (2026-12-25, two launches each).
+DEPTH_FLOAT :: !#config(PARTICLES_DEPTH_PACKED, false)
+
 draw_scene :: proc(depth: bool, far: f32) {
     boxes: [3]demo_common.SceneBox = demo_common.SCENE_BOXES
     for box in boxes {
         material: k2.R3d_Material
         if depth {
-            material = gk.DepthMaterial(depth_shader, far)
+            material = gk.DepthMaterial(depth_shader, far, DEPTH_FLOAT)
         } else {
             material = k2.r3d_material_default()
             material.unlit = true
@@ -74,10 +79,10 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     if target.render_target == k2.RENDER_TARGET_NONE || target_size != {width, height} {
         if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
         if depth_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(depth_target) }
-        // 8 bits a channel: the picture needs no more, and the packed depth is 24 bits of rgb (a float target blended the big sprites at
-        // four times the bytes: sixteen fires 1.8 to 2.7 ms of GPU time against 0.3 to 0.6 on raylib)
+        // 8 bits a channel: the picture needs no more (a float target blended the big sprites at four times the bytes: sixteen fires 1.8 to
+        // 2.7 ms of GPU time against 0.3 to 0.6 on raylib). The depth target is not blended, so float costs nothing there.
         target = k2.create_render_texture(width, height, format = .RGBA_8_Norm)
-        depth_target = k2.create_render_texture(width, height, format = .RGBA_8_Norm)
+        depth_target = k2.create_render_texture(width, height, format = .RGBA_32_Float if DEPTH_FLOAT else .RGBA_8_Norm)
         target_size = {width, height}
     }
     camera: k2.R3d_Camera = {position = view.eye, target = view.target, up = {0, 1, 0}, fov_y_degrees = view.fov_degrees, near = view.near, far = view.far}
@@ -94,7 +99,7 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     k2.clear({background.r, background.g, background.b, 255})
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
     draw_scene(false, view.far)
-    scene: gk.SceneDepth = {texture = depth_target.texture, far = view.far, softness = softness, thickness = thickness} if softness > 0 else {}
+    scene: gk.SceneDepth = {texture = depth_target.texture, far = view.far, softness = softness, thickness = thickness, float = DEPTH_FLOAT} if softness > 0 else {}
     if order != nil {
         gk.DrawerDrawSorted(&drawer, s, order, atlas, scene = scene)
     } else {
@@ -109,9 +114,14 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
 }
 
 particlesDepth :: proc(x, y: int) -> f32 {
+    // both readers hand the rows top first on every backend
+    when DEPTH_FLOAT {
+        values, value_width, _, float_ok := k2.r3d_read_pixels_float(depth_target, context.temp_allocator)
+        if !float_ok { return -1 }
+        return values[(y * value_width + x) * 4] * depth_far
+    }
     read, width, _, ok := k2.r3d_read_pixels(depth_target, context.temp_allocator)
     if !ok { return -1 }
-    // r3d_read_pixels hands the rows top first on every backend
     at: int = (y * width + x) * 4
     return gp.ParticleDepthUnpack({read[at], read[at + 1], read[at + 2]}, depth_far)
 }

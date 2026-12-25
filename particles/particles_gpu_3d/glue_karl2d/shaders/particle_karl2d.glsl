@@ -72,7 +72,8 @@ layout(location = 0) out vec4 frag_color;
 void main() {
 	vec4 c = texture(albedo_tex, v_uv) * v_colour;
 	if (material_user[1].z > 0.5 && v_soft > 0.5) {
-		float scene = particle_depth_unpack(texelFetch(emissive_tex, ivec2(gl_FragCoord.xy), 0).rgb, material_user[1].x);
+		vec4 texel = texelFetch(emissive_tex, ivec2(gl_FragCoord.xy), 0);
+		float scene = material_user[1].z > 1.5 ? texel.r * material_user[1].x : particle_depth_unpack(texel.rgb, material_user[1].x);
 		c.a *= particle_soft_fade(scene, v_depth, particle_soft_reach(v_size, material_user[1].w, v_corner), material_user[1].y);
 	}
 	if (c.a < 1.0 / 255.0) {

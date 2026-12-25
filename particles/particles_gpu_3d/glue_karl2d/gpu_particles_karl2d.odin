@@ -10,7 +10,7 @@ package gpu_particles_karl2d
 //
 // Soft particles: give `DrawerDraw` a `SceneDepth`, the opaque scene drawn a second time into a render texture of the picture's size,
 // cleared white, with the materials of `DepthMaterial` (the depth shader of this glue). The layer cannot hand out its depth buffer, so the
-// depth goes through colour, the same on GL, WebGL and D3D11.
+// depth goes through colour, the same on GL, WebGL and D3D11: in r of a float render texture, or packed in 24 bits of an RGBA8 one.
 
 import k2 "../../../karl2d"
 import "core:slice"
@@ -26,11 +26,14 @@ DEPTH_KARL2D_HLSL :: #load("shaders/depth_karl2d.hlsl", string)
 // What the particles fade against: `texture` a depth texture made with `DepthMaterial` (the size of the picture), `far` the range given
 // to it, `softness` how far in front of the scene (world units) a sprite starts to fade, `thickness` how deep a sprite's puff is as a share
 // of its width (0 a flat card, 1 a ball: see gp.ParticleSoftFade). TEXTURE_NONE is no soft fade.
+// `float` says the texture is a float render texture (`.RGBA_32_Float`) whose materials were made with `DepthMaterial(..., float = true)`:
+// the depth is stored in r as a share of `far`, not packed in 24 bits of rgb.
 SceneDepth :: struct {
     texture:   k2.Texture,
     far:       f32,
     softness:  f32,
     thickness: f32,
+    float:     bool,
 }
 
 // The clear of a depth texture: white is `far`, nothing in front
@@ -164,7 +167,7 @@ drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: k2.Texture, near
     material.user[0] = {time, 0, 0, 0}
     if scene.texture != k2.TEXTURE_NONE {
         material.emissive_map = scene.texture
-        material.user[1] = {max(scene.far, 1e-6), scene.softness, 1, scene.thickness}
+        material.user[1] = {max(scene.far, 1e-6), scene.softness, 2 if scene.float else 1, scene.thickness}
     }
     if sorted {
         material.occlusion_map = d.order
@@ -184,11 +187,12 @@ DepthShaderCreate :: proc() -> (k2.R3d_Shader, bool) {
     return k2.r3d_shader_create({glsl = glsl, hlsl = hlsl})
 }
 
-// A material that writes the depth along the view direction, packed in the range `far`, for drawing the opaque scene into a depth texture
-DepthMaterial :: proc(shader: k2.R3d_Shader, far: f32) -> k2.R3d_Material {
+// A material that writes the depth along the view direction, packed in the range `far`, for drawing the opaque scene into a depth texture;
+// with `float` into r of a float texture as a share of `far` (the clear, white, is `far` either way)
+DepthMaterial :: proc(shader: k2.R3d_Shader, far: f32, float: bool = false) -> k2.R3d_Material {
     material: k2.R3d_Material = k2.r3d_material_default()
     material.shader = shader
     material.unlit = true
-    material.user[0] = {far, 0, 0, 0}
+    material.user[0] = {far, 1 if float else 0, 0, 0}
     return material
 }
