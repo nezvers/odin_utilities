@@ -11,6 +11,7 @@ ZSTD_SEQUENCES_MAX :: ZSTD_BLOCK_MAX / 3 + 1 // a match is 3 bytes at least
 
 // What the match finder looks at: candidates per position, and the bits it counts a literal and a sequence at. A match is taken when it saves bits.
 ZSTD_CHAIN_DEPTH :: 64
+ZSTD_CHAIN_DEPTH_FAST :: 12
 ZSTD_LITERAL_BITS :: 6
 ZSTD_SEQUENCE_BITS :: 12
 ZSTD_LAZY_LIMIT :: 48 // a match this long is taken at once
@@ -106,7 +107,7 @@ zstdBestMatch :: proc(e: ^ZstdEncoder, p: []u8, at, start: int, reps: [3]int) ->
     }
     hash: u32 = ((u32(p[at]) | u32(p[at + 1]) << 8 | u32(p[at + 2]) << 16) * 2654435761) >> (32 - ZSTD_HASH_BITS)
     candidate: u32 = e.head[hash]
-    for _ in 0 ..< ZSTD_CHAIN_DEPTH {
+    for _ in 0 ..< (ZSTD_CHAIN_DEPTH_FAST if e.fast else ZSTD_CHAIN_DEPTH) {
         if candidate == 0 { break }
         position: int = int(candidate) - 1
         if length == 0 || (at + length < len(p) && p[at + length] == p[position + length]) {
@@ -138,7 +139,7 @@ zstdFindSequences :: proc(e: ^ZstdEncoder, p: []u8, reps: ^[3]int) -> (count, li
             continue
         }
         inserted: int = at // the last position that is in the chain
-        if best_length < ZSTD_LAZY_LIMIT && at + 4 <= n {
+        if !e.fast && best_length < ZSTD_LAZY_LIMIT && at + 4 <= n {
             length, offset, gain := zstdBestMatch(e, p, at + 1, start, reps^)
             inserted = at + 1
             if gain > best_gain + ZSTD_LAZY_BITS {
