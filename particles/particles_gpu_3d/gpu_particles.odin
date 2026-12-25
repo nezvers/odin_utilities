@@ -355,6 +355,30 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32) -> (state: ParticleState) {
 // The GLSL of the vertex arithmetic (`particle_vertex`), for a glue's shader to include
 PARTICLE_GLSL :: #load("shaders/particle.glsl", string)
 
+// Soft particles: the depth packing and the fade of the fragment shaders (shaders/particle_depth.glsl, the same line by line below)
+PARTICLE_DEPTH_GLSL :: #load("shaders/particle_depth.glsl", string)
+
+// Depth along the view direction as the 24 bits of rgb that the depth shaders of the glues write (`far` is 1, cleared white)
+ParticleDepthPack :: proc(depth: f32, far: f32) -> [3]u8 {
+    assert(far > 0)
+    v: f32 = math.floor(clamp(depth / far, 0, 1) * 16777215)
+    r: f32 = math.floor(v / 65536)
+    g: f32 = math.floor((v - r * 65536) / 256)
+    b: f32 = v - r * 65536 - g * 256
+    return {u8(r), u8(g), u8(b)}
+}
+
+ParticleDepthUnpack :: proc(texel: [3]u8, far: f32) -> f32 {
+    return (f32(texel.r) * 65536 + f32(texel.g) * 256 + f32(texel.b)) / 16777215 * far
+}
+
+// How much of a fragment at view depth `depth` is left where the scene is at `scene_depth`: 0 at the surface, 1 from `softness` in front.
+// A softness of 0 is off (the depth test alone, a hard edge). GROUND facing particles are left out by the shaders: they lie on the surface.
+ParticleSoftFade :: proc(scene_depth: f32, depth: f32, softness: f32) -> f32 {
+    if softness <= 0 { return 1 }
+    return math.smoothstep(f32(0), softness, scene_depth - depth)
+}
+
 // Where corner (-1..1, y up) of a living particle's quad is in the world: the placement of the vertex shader. `cam_right` and `cam_up` are
 // the camera's unit axes, `cam_pos` its position.
 ParticleCorner :: proc(state: ParticleState, corner: [2]f32, cam_right, cam_up, cam_pos: [3]f32) -> [3]f32 {

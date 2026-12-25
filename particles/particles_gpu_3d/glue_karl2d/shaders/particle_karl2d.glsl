@@ -1,10 +1,16 @@
 // gpu_particles for the 3D layer of the Karl2D fork (GL and WebGL2). The glue puts the core's `particle_vertex` (PARTICLE_GLSL) where the
 // marker line is. The quad's corners are the mesh positions (-1..1); the eight instance texels are the GpuParticle; material_user[0].x is the
-// system time. The camera's axes come from the layer's `view`.
+// system time. The camera's axes come from the layer's `view`. Soft particles: material_user[1] = (far, softness, 1 when there is a scene
+// depth), the depth texture is the material's emissive map (unit 7), read texel by texel at the fragment (the core's particle_depth.glsl
+// goes in at the second marker line).
 
 VARYING vec2 v_uv;
 VARYING vec4 v_colour;
 FLAT_VARYING float v_additive;
+VARYING float v_depth;
+FLAT_VARYING float v_soft;
+
+//PARTICLE_DEPTH
 
 #ifdef R3D_VERTEX
 
@@ -24,12 +30,17 @@ void main() {
 		v_uv = vec2(0.0);
 		v_colour = vec4(0.0);
 		v_additive = 0.0;
+		v_depth = 0.0;
+		v_soft = 0.0;
 		return;
 	}
 	v_uv = uv;
 	v_colour = colour;
 	v_additive = additive;
 	gl_Position = view_proj * vec4(world, 1.0);
+	v_depth = gl_Position.w;
+	// GROUND facing lies on the surface: a decal would fade away
+	v_soft = floor(fetch_instance(i, 7).w / 4.0) > 1.5 ? 0.0 : 1.0;
 }
 
 #endif
@@ -42,6 +53,10 @@ layout(location = 0) out vec4 frag_color;
 // their alpha; both in one draw, as the raylib glue
 void main() {
 	vec4 c = texture(albedo_tex, v_uv) * v_colour;
+	if (material_user[1].z > 0.5 && v_soft > 0.5) {
+		float scene = particle_depth_unpack(texelFetch(emissive_tex, ivec2(gl_FragCoord.xy), 0).rgb, material_user[1].x);
+		c.a *= particle_soft_fade(scene, v_depth, material_user[1].y);
+	}
 	if (c.a < 1.0 / 255.0) {
 		discard;
 	}

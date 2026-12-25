@@ -10,13 +10,29 @@ ParticlesView :: struct {
     near, far:   f32,
 }
 
+// The opaque scene of the demo: a ground, a crate by the fire and a plank the smoke rises through (where a hard edge shows most). Each drawer draws it before the particles, and for soft particles a second
+// time into its depth texture with the glue's depth shader. Flat colours (unlit) so both frameworks show the same.
+SceneBox :: struct {
+    center, size: [3]f32,
+    color:        [3]u8,
+}
+
+SCENE_BOXES :: [3]SceneBox{
+    {center = {0, -0.05, 0}, size = {30, 0.1, 30}, color = {34, 38, 48}},
+    {center = {2.75, 0.45, 0.45}, size = {0.8, 0.9, 0.8}, color = {120, 84, 52}},
+    {center = {3.9, 2.5, 0}, size = {1.6, 0.2, 1.8}, color = {96, 70, 46}},
+}
+
 ParticlesDrawer :: struct {
     name:   string,
     // the atlas (RGBA, row 0 on top) and the ring length; false when the shader did not compile
     init:   proc(atlas: []u8, atlas_width, atlas_height: int, capacity: int) -> bool,
     unload: proc(),
-    // draws the system into a render target of the framework and answers its colour texture for `kit.TextureWrap` (valid until the next call)
-    render: proc(s: ^gp.ParticleSystem, view: ParticlesView, width, height: int, background: [3]u8) -> (native: rawptr, flipped: bool),
+    // draws the scene and the system into a render target of the framework and answers its colour texture for `kit.TextureWrap` (valid
+    // until the next call); `softness` > 0: soft particles against the scene's depth texture, 0: the hard edge of the depth test
+    render: proc(s: ^gp.ParticleSystem, view: ParticlesView, width, height: int, background: [3]u8, softness: f32) -> (native: rawptr, flipped: bool),
+    // the view depth that the last render packed into its depth texture at pixel (x, y) of the picture (row 0 on top), for the checks
+    depth:  proc(x, y: int) -> f32,
     // the last picture as RGBA, row 0 on top, for the checks of the script
     pixels: proc(width, height: int, out: []u8),
     // bytes the last render copied to the GPU

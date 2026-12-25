@@ -181,6 +181,8 @@ find_burst :: proc(ctx: ^kit.Context) -> bool {
 
 script: []kit.Step = {
     kit.Wait(120),
+    // a window installs a drawer; the other checks skip without one, so a shader that does not compile would pass them all
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return particles_drawer.init == nil || drawer_ready }, "the GPU drawer started (its shaders compiled)"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return alive >= 70 && alive <= 130 }, "about 100 dust particles, as the CPU demo"),
     kit.Check(read_lit, "read the picture"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || lit_pixels > 300 }, "the GPU drew the dust"),

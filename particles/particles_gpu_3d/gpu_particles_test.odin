@@ -324,3 +324,30 @@ LongLivedTest :: proc(t: ^testing.T) {
     ParticleBurstKill(&s, burst)
     testing.expect_value(t, ParticleSystemAlive(&s), 1)
 }
+
+// The depth of the scene goes through 8 bit channels: what comes back is within one step of 24 bits of `far`, and far is all ones
+@(test)
+DepthPackTest :: proc(t: ^testing.T) {
+    far: f32 = 200
+    for depth in ([]f32{0, 0.1, 1, 7.25, 13, 99.9, 150.5}) {
+        back: f32 = ParticleDepthUnpack(ParticleDepthPack(depth, far), far)
+        testing.expectf(t, abs(back - depth) <= far / 16777215 * 2, "%v came back as %v", depth, back)
+    }
+    testing.expect_value(t, ParticleDepthPack(far, far), [3]u8{255, 255, 255})
+    testing.expect_value(t, ParticleDepthPack(far * 3, far), [3]u8{255, 255, 255})
+    testing.expect_value(t, ParticleDepthPack(-1, far), [3]u8{0, 0, 0})
+    // a white clear is "nothing in front"
+    testing.expect_value(t, ParticleDepthUnpack({255, 255, 255}, far), far)
+}
+
+@(test)
+SoftFadeTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, ParticleSoftFade(10, 9.9, 0), f32(1))
+    testing.expect_value(t, ParticleSoftFade(10, 10, 0.5), f32(0))
+    testing.expect_value(t, ParticleSoftFade(10, 10.2, 0.5), f32(0))
+    testing.expect_value(t, ParticleSoftFade(10, 9.5, 0.5), f32(1))
+    testing.expect_value(t, ParticleSoftFade(10, 9.75, 0.5), f32(0.5))
+    near: f32 = ParticleSoftFade(10, 9.9, 0.5)
+    far: f32 = ParticleSoftFade(10, 9.6, 0.5)
+    testing.expectf(t, 0 < near && near < far && far < 1, "the fade grows with the distance to the surface: %v, %v", near, far)
+}

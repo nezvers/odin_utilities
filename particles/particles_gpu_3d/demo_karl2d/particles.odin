@@ -1,20 +1,26 @@
 package demo_karl2d
 
+import "core:math/linalg"
 import k2 "../../../karl2d"
 import gp ".."
 import gk "../glue_karl2d"
 import kit_karl2d "../../../demo_kit/glue_karl2d"
 import demo_common "../demo_common"
 
-// The demo's drawer on the 3D layer of the Karl2D fork: a render texture, the layer's camera, the glue's one draw.
+// The demo's drawer on the 3D layer of the Karl2D fork: render textures for the picture and the scene's depth, the layer's camera, the
+// glue's one draw.
 drawer: gk.Drawer
+depth_shader: k2.R3d_Shader
+cube: k2.R3d_Mesh
 atlas: k2.Texture
 target: k2.Render_Texture
+depth_target: k2.Render_Texture
 target_size: [2]int
+depth_far: f32
 uploaded: int
 
 particlesInstall :: proc() {
-    demo_common.particles_drawer = {name = "Karl2D 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, pixels = particlesPixels, uploaded = particlesUploaded}
+    demo_common.particles_drawer = {name = "Karl2D 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded}
 }
 
 particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
@@ -24,42 +30,93 @@ particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
     if !ok { return false }
     atlas = texture
     _ = k2.update_texture(atlas, pixels, {0, 0, f32(width), f32(height)})
-    return gk.DrawerInit(&drawer, capacity)
+    shader_ok: bool
+    depth_shader, shader_ok = gk.DepthShaderCreate()
+    if !shader_ok { return false }
+    data: k2.R3d_Mesh_Data = k2.r3d_mesh_data_cube({1, 1, 1})
+    defer k2.r3d_mesh_data_destroy(&data)
+    mesh_ok: bool
+    cube, mesh_ok = k2.r3d_mesh_create_from_data(data)
+    return mesh_ok && gk.DrawerInit(&drawer, capacity)
 }
 
 particlesUnload :: proc() {
     gk.DrawerUnload(&drawer)
+    if depth_shader != {} { k2.r3d_shader_destroy(depth_shader) }
+    if cube != {} { k2.r3d_mesh_destroy(cube) }
     if atlas != k2.TEXTURE_NONE { k2.destroy_texture(atlas) }
     if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
-    atlas, target, target_size = k2.TEXTURE_NONE, {}, {}
+    if depth_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(depth_target) }
+    depth_shader, cube = {}, {}
+    atlas, target, depth_target, target_size = k2.TEXTURE_NONE, {}, {}, {}
 }
 
-particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8) -> (native: rawptr, flipped: bool) {
+// the scene's boxes, with `depth` the depth shader's material (for soft particles), else in their flat colours
+draw_scene :: proc(depth: bool, far: f32) {
+    boxes: [3]demo_common.SceneBox = demo_common.SCENE_BOXES
+    for box in boxes {
+        material: k2.R3d_Material
+        if depth {
+            material = gk.DepthMaterial(depth_shader, far)
+        } else {
+            material = k2.r3d_material_default()
+            material.unlit = true
+            material.tint = {f32(box.color.r) / 255, f32(box.color.g) / 255, f32(box.color.b) / 255, 1}
+        }
+        transform: k2.Mat4 = linalg.matrix4_translate_f32(box.center) * linalg.matrix4_scale_f32(box.size)
+        k2.r3d_draw_one(cube, material, transform)
+    }
+}
+
+particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8, softness: f32) -> (native: rawptr, flipped: bool) {
     if target.render_target == k2.RENDER_TARGET_NONE || target_size != {width, height} {
         if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
+        if depth_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(depth_target) }
         target = k2.create_render_texture(width, height)
+        depth_target = k2.create_render_texture(width, height)
         target_size = {width, height}
     }
+    camera: k2.R3d_Camera = {position = view.eye, target = view.target, up = {0, 1, 0}, fov_y_degrees = view.fov_degrees, near = view.near, far = view.far}
+    depth_far = view.far
+
+    // the scene's depth, for soft particles
+    k2.set_render_texture(depth_target)
+    k2.clear(gk.DEPTH_CLEAR)
+    k2.r3d_begin_scene(camera, k2.r3d_environment_default())
+    draw_scene(true, view.far)
+    k2.r3d_end_scene()
+
     k2.set_render_texture(target)
     k2.clear({background.r, background.g, background.b, 255})
-    camera: k2.R3d_Camera = {position = view.eye, target = view.target, up = {0, 1, 0}, fov_y_degrees = view.fov_degrees, near = view.near, far = view.far}
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
-    gk.DrawerDraw(&drawer, s, atlas)
+    draw_scene(false, view.far)
+    scene: gk.SceneDepth = {texture = depth_target.texture, far = view.far, softness = softness} if softness > 0 else {}
+    gk.DrawerDraw(&drawer, s, atlas, scene = scene)
     uploaded = drawer.uploaded
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
-    return &target.texture, false
+    // GL and WebGL: the 3D layer turns its projection upside down for a render texture, so the rows lie top first as on D3D11, but the
+    // texture is marked flip_y like a 2D one and Karl2D's draw turns it once more: flipped cancels that
+    return &target.texture, gl_family()
+}
+
+gl_family :: proc() -> bool {
+    return k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == "webgl"
+}
+
+particlesDepth :: proc(x, y: int) -> f32 {
+    read, width, _, ok := k2.r3d_read_pixels(depth_target, context.temp_allocator)
+    if !ok { return -1 }
+    // the 3D layer's render textures lie top first on every backend (see particlesRender)
+    at: int = (y * width + x) * 4
+    return gp.ParticleDepthUnpack({read[at], read[at + 1], read[at + 2]}, depth_far)
 }
 
 particlesPixels :: proc(width, height: int, out: []u8) {
     read, _, _, ok := k2.r3d_read_pixels(target, context.temp_allocator)
     if !ok { return }
-    // GL and WebGL hand the rows of a render texture bottom first
-    if k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == "webgl" {
-        for y in 0 ..< height { copy(out[y * width * 4:][:width * 4], read[(height - 1 - y) * width * 4:][:width * 4]) }
-    } else {
-        copy(out[:width * height * 4], read)
-    }
+    // the 3D layer's render textures lie top first on every backend (see particlesRender)
+    copy(out[:width * height * 4], read)
 }
 
 particlesUploaded :: proc() -> int {
