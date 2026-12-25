@@ -191,7 +191,9 @@ AddGroundBox :: proc(ctx: ^SampleContext, extent: f32) -> b3.BodyId {
     ground: b3.BodyId = b3.CreateBody(ctx.world, body_def)
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     hull: b3.BoxHull = b3.MakeBoxHull(extent, 1, extent)
-    _ = b3.CreateHullShape(ground, shape_def, &hull.base)
+    shape: b3.ShapeId = b3.CreateHullShape(ground, shape_def, &hull.base)
+    // drawn with the procedural grid material
+    SetGroundShape(shape)
     return ground
 }
 

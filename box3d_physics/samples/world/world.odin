@@ -64,8 +64,7 @@ far_stack_build :: proc(ctx: ^b3o.SampleContext) {
 
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     ground_hull: b3.BoxHull = b3.MakeBoxHull(12, 1, 12)
-    // not ported: SetGroundShape (selection highlight of the ground shape)
-    _ = b3.CreateHullShape(ground_id, shape_def, &ground_hull.base)
+    b3o.SetGroundShape(b3.CreateHullShape(ground_id, shape_def, &ground_hull.base))
 
     box: b3.BoxHull = b3.MakeBoxHull(0.5, 0.5, 0.5)
     box_def: b3.BodyDef = b3.DefaultBodyDef()
@@ -249,8 +248,7 @@ far_pyramid_create :: proc(ctx: ^b3o.SampleContext) {
 
     shape_def: b3.ShapeDef = b3.DefaultShapeDef()
     ground_hull: b3.BoxHull = b3.MakeBoxHull(400, 1, 400)
-    // not ported: SetGroundShape (selection highlight of the ground shape)
-    _ = b3.CreateHullShape(ground_id, shape_def, &ground_hull.base)
+    b3o.SetGroundShape(b3.CreateHullShape(ground_id, shape_def, &ground_hull.base))
 
     h: f32 = 0.5
     shift: f32 = h

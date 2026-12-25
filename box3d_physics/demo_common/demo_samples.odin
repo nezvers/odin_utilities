@@ -46,6 +46,9 @@ demo_samples: kit.Demo = {
 }
 
 host: ^b3_odin.SampleHost
+drawer_ready: bool          // the framework's GPU drawer started: solid shapes go to the GPU scene
+scene_texture: kit.Texture  // this frame's wrap of the drawer's picture
+BACKGROUND :: [4]u8{28, 30, 38, 255}
 ctx_now: ^kit.Context       // the Backend procs have no context of their own
 
 keys: [b3_odin.Key]kit.Key = #partial {
@@ -82,9 +85,16 @@ init :: proc(ctx: ^kit.Context) {
     b3_odin.HostInit(host, backend, ctx.screen)
     host.margin_top = 80
     b3_odin.HostSelect(host, host.selected)
+    drawer_ready = scene_drawer.init != nil && scene_drawer.init()
+    b3_odin.GpuSceneEnable(drawer_ready)
 }
 
 finit :: proc(ctx: ^kit.Context) {
+    kit.TextureUnload(ctx, scene_texture)
+    scene_texture = kit.TEXTURE_NONE
+    if drawer_ready { scene_drawer.unload() }
+    drawer_ready = false
+    b3_odin.GpuSceneEnable(false)
     b3_odin.HostShutdown(host)
     free(host)
     host = nil
@@ -115,7 +125,15 @@ draw :: proc(ctx: ^kit.Context) {
     host.screen = ctx.screen
     read_input(&host.input, &ctx.input)
     b3_odin.HostFrame(host, ctx.delta_time)
-    kit.DrawRect(ctx, {0, 0, ctx.screen.x, ctx.screen.y}, {28, 30, 38, 255})
+    background: [4]u8 = BACKGROUND
+    kit.DrawRect(ctx, {0, 0, ctx.screen.x, ctx.screen.y}, kit.Color(background))
+    if drawer_ready {
+        // the solid shapes with a depth buffer; the lines, points and labels of the software list over them
+        native, flipped := scene_drawer.render(b3_odin.GpuFrameOf(&host.ctx.camera), int(ctx.screen.x), int(ctx.screen.y), background)
+        kit.TextureUnload(ctx, scene_texture)
+        scene_texture = kit.TextureWrap(ctx, native, flipped)
+        kit.DrawTexture(ctx, scene_texture, {0, 0, ctx.screen.x, ctx.screen.y})
+    }
     b3_kit.Draw(ctx)
     b3_odin.HostPanels(host)
 }
@@ -125,7 +143,9 @@ script_head: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return b3.World_IsValid(host.ctx.world) && b3_odin.SampleCount() > 1 }, "a sample world is running and the library has samples"),
     kit.Wait(60),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.step_count > 30 }, "the world is stepped every frame"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return b3_odin.draw_list.tri_count > 0 }, "the world is drawn"),
+    // a shader that does not compile would fall back to the software list unseen
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return scene_drawer.init == nil || drawer_ready }, "an installed GPU drawer started (its shaders compiled)"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return b3_odin.draw_list.tri_count + b3_odin.GpuSceneCount() > 0 }, "the world is drawn (software triangles, or GPU instances with a drawer)"),
     kit.Tap(.RIGHT_BRACKET),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return host.selected == 1 && b3.World_IsValid(host.ctx.world) }, "the right bracket selects the next sample and makes its world"),

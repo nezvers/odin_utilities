@@ -1,0 +1,24 @@
+package demo_raylib
+
+import b3_odin ".."
+import br "../glue_raylib"
+import demo_common "../demo_common"
+
+// The GPU drawer on raylib: the glue's renderer, its render texture handed to the kit
+renderer: br.Renderer
+
+sceneInstall :: proc() {
+    demo_common.scene_drawer = {name = "raylib", init = sceneInit, unload = sceneUnload, render = sceneRender}
+}
+
+sceneInit :: proc() -> bool {
+    return br.RendererInit(&renderer)
+}
+
+sceneUnload :: proc() {
+    br.RendererUnload(&renderer)
+}
+
+sceneRender :: proc(frame: b3_odin.GpuFrame, width, height: int, background: [4]u8) -> (native: rawptr, flipped: bool) {
+    return br.RendererDraw(&renderer, frame, width, height, {background.r, background.g, background.b, background.a}), true
+}

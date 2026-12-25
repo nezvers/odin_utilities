@@ -1,7 +1,7 @@
 // Port of box3d/samples/sample_benchmark.cpp
 //
 // The scenes live in shared/benchmarks.odin; with BENCHMARK_DEBUG (the default, see there) they are the small debug sizes of the C++ benchmarks.
-// not ported in this file: SetGroundShape (the ground grid of the C++ renderer), m_shadowSplitFar, GuiDraw forceScale, the step while paused flag
+// not ported in this file: m_shadowSplitFar, GuiDraw forceScale, the step while paused flag
 // of Explosion; the `#if 0` Large World class (a copy of Rain) is dead code in C++.
 package box3d_sample_benchmark
 
@@ -48,6 +48,7 @@ large_pyramid_create :: proc(ctx: ^b3o.SampleContext) {
         b3o.SetView(ctx, 40, -10, 110, {0, 40, 0})
     }
     shared.CreateLargePyramid(ctx.world)
+    b3o.SetGroundShape(shared.GetGroundShapeId())
 }
 
 wide_pyramid_create :: proc(ctx: ^b3o.SampleContext) {
@@ -55,6 +56,7 @@ wide_pyramid_create :: proc(ctx: ^b3o.SampleContext) {
         b3o.SetView(ctx, 0, 5, 80, {0, 18, 0})
     }
     shared.CreateWidePyramid(ctx.world)
+    b3o.SetGroundShape(shared.GetGroundShapeId())
 }
 
 many_pyramids_create :: proc(ctx: ^b3o.SampleContext) {
@@ -62,6 +64,7 @@ many_pyramids_create :: proc(ctx: ^b3o.SampleContext) {
         b3o.SetView(ctx, -10, 10, 120, {0, 5, 0})
     }
     shared.CreateManyPyramids(ctx.world)
+    b3o.SetGroundShape(shared.GetGroundShapeId())
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -811,6 +814,7 @@ washer_create :: proc(ctx: ^b3o.SampleContext) {
     b3o.SampleCreateWorld(ctx, &capacity)
 
     shared.CreateWasher(ctx.world)
+    b3o.SetGroundShape(shared.GetGroundShapeId())
 }
 
 large_world_create :: proc(ctx: ^b3o.SampleContext) {
@@ -1154,6 +1158,7 @@ junkyard_create :: proc(ctx: ^b3o.SampleContext) {
     b3o.SampleCreateWorld(ctx, &capacity)
 
     shared.CreateJunkyard(ctx.world)
+    b3o.SetGroundShape(shared.GetGroundShapeId())
 }
 
 junkyard_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
@@ -1172,6 +1177,7 @@ convex_pile_create :: proc(ctx: ^b3o.SampleContext) {
     b3o.SampleCreateWorld(ctx, &capacity)
 
     shared.CreateConvexPile(ctx.world)
+    b3o.SetGroundShape(shared.GetGroundShapeId())
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1208,6 +1214,7 @@ sleep_create :: proc(ctx: ^b3o.SampleContext) {
     b3o.SampleCreateWorld(ctx, &capacity)
 
     shared.CreateSleep(ctx.world)
+    b3o.SetGroundShape(shared.GetGroundShapeId())
 }
 
 sleep_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
@@ -1226,6 +1233,7 @@ buoyancy_create :: proc(ctx: ^b3o.SampleContext) {
     b3o.SampleCreateWorld(ctx, &capacity)
 
     shared.CreateBuoyancy(ctx.world)
+    b3o.SetGroundShape(shared.GetGroundShapeId())
 }
 
 buoyancy_step :: proc(ctx: ^b3o.SampleContext, dt: f32) {
