@@ -3,7 +3,10 @@ package gpu_particles
 
 // Tests of gpu_particles.odin (a file of their own: the package builds for the web, where core:testing does not).
 
+import "core:fmt"
 import "core:math"
+import "core:mem"
+import "core:slice"
 import "core:testing"
 
 ATLAS :: [2]f32{256, 64}
@@ -445,5 +448,36 @@ SortTest :: proc(t: ^testing.T) {
         da: f32 = a.x * forward.x + a.y * forward.y + a.z * forward.z
         dc: f32 = c.x * forward.x + c.y * forward.y + c.z * forward.z
         if !testing.expectf(t, dc <= da + step, "particle %d at depth %v comes after one at %v", i, dc, da) { break }
+    }
+}
+
+// The sort on threads gives the same bytes as on the caller: a ring above SORT_PARALLEL_MIN with dead slots between the living, at a
+// few views. A lane that kept its own slot order but not the lane order, or summed one lane's counts twice, fails it.
+@(test)
+SortParallelTest :: proc(t: ^testing.T) {
+    N :: 3 * SORT_PARALLEL_MIN + 17
+    ring: []GpuParticle = make([]GpuParticle, N)
+    defer delete(ring)
+    s: ParticleSystem
+    ParticleSystemInit(&s, ring, ATLAS, seed = 21)
+    cloud: SpawnParams = {position = {0, 0, -20}, shape = .BOX, extent = {8, 8, 8}, lifetime = {0.2, 2}, size_start = {0.1, 0.1}}
+    _ = ParticleSystemSpawn(&s, cloud, N)
+    ParticleSystemUpdate(&s, 0.8)
+
+    pool: ^ParticleSortPool = ParticleSortPoolStart()
+    defer ParticleSortPoolStop(pool)
+    one: ParticleSortBuffers = ParticleSortBuffersMake(N)
+    defer ParticleSortBuffersDelete(&one)
+    many: ParticleSortBuffers = ParticleSortBuffersMake(N)
+    defer ParticleSortBuffersDelete(&many)
+    if pool == nil { fmt.println("SKIPPED: one core, the sort has no threads to compare") }
+    views: [3][2][3]f32 = {{{0, 0, 0}, {0, 0, -1}}, {{0, 0, -11}, {0, 0, 1}}, {{3, 2, 0}, {0.6, 0, -0.8}}}
+    for v in views {
+        serial: int = ParticleSystemSort(&s, v[0], v[1], &one)
+        threaded: int = ParticleSystemSort(&s, v[0], v[1], &many, pool)
+        testing.expectf(t, serial > SORT_PARALLEL_MIN && serial < N, "some died, most live: %d of %d", serial, N)
+        testing.expect_value(t, threaded, serial)
+        same: bool = mem.compare(slice.to_bytes(one.sorted[:serial]), slice.to_bytes(many.sorted[:serial])) == 0
+        testing.expectf(t, same, "the threaded sort gives the bytes of the serial one, view %v", v)
     }
 }

@@ -16,7 +16,7 @@ import kit "../../../demo_kit"
 // Each count runs four variants: DRAW (soft particles, sprites of a spark's size: about 8 pixels across at the middle of the cloud), HARD
 // (the same without the depth texture), TINY (sprites under a pixel: the vertex work without the fill) and UPLOAD (the whole ring marked
 // dirty every frame: the worst case of the copy), and SORTED (ParticleSystemSort on the CPU every frame, its own column, then the sorted
-// draw, which copies every living particle).
+// draw, which copies every living particle), THREADS (the same sort on a ParticleSortPool).
 @(private = "package")
 demo_measure: kit.Demo = {
     name = "measure",
@@ -35,7 +35,7 @@ VIEW_W :: 1280
 VIEW_H :: 720
 BACKGROUND :: [3]u8{12, 14, 22}
 
-Variant :: enum { DRAW, HARD, TINY, UPLOAD, SORTED }
+Variant :: enum { DRAW, HARD, TINY, UPLOAD, SORTED, THREADS }
 
 Stage :: struct {
     count:   int,
@@ -50,6 +50,7 @@ stages: [1 + len(COUNTS) * len(Variant)]Stage
 stage, frame: int
 render_times, sync_times, sort_times: [FRAMES]f64
 sort_buffers: gp.ParticleSortBuffers
+sort_pool: ^gp.ParticleSortPool
 uploaded: int
 spawn_ns: f64
 baseline_sync: f64
@@ -59,6 +60,7 @@ init :: proc(ctx: ^kit.Context) {
     atlas_make()
     ring = make([]gp.GpuParticle, CAPACITY)
     sort_buffers = gp.ParticleSortBuffersMake(CAPACITY)
+    sort_pool = gp.ParticleSortPoolStart()
     gp.ParticleSystemInit(&system, ring, {ATLAS_W, ATLAS_H}, seed = 5)
     drawer_ready = particles_drawer.init != nil && particles_drawer.init(atlas_pixels[:], ATLAS_W, ATLAS_H, CAPACITY)
     // the baseline: one particle, so the read of the picture is all the sync waits for
@@ -82,6 +84,8 @@ finit :: proc(ctx: ^kit.Context) {
     delete(ring)
     ring = nil
     gp.ParticleSortBuffersDelete(&sort_buffers)
+    gp.ParticleSortPoolStop(sort_pool)
+    sort_pool = nil
 }
 
 update :: proc(ctx: ^kit.Context) {
@@ -124,8 +128,9 @@ draw :: proc(ctx: ^kit.Context) {
     particles_drawer.sync()
     sorted: []gp.GpuParticle = nil
     sort_start: time.Tick = time.tick_now()
-    if current.variant == .SORTED {
-        count: int = gp.ParticleSystemSort(&system, view.eye, linalg.normalize(view.target - view.eye), &sort_buffers)
+    if current.variant == .SORTED || current.variant == .THREADS {
+        count: int = gp.ParticleSystemSort(&system, view.eye, linalg.normalize(view.target - view.eye), &sort_buffers,
+            sort_pool if current.variant == .THREADS else nil)
         sorted = sort_buffers.sorted[:count]
     }
     sort_ms: f64 = time.duration_milliseconds(time.tick_since(sort_start))

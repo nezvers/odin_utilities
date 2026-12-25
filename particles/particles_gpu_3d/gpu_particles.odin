@@ -370,74 +370,163 @@ particleMotion :: proc(p: GpuParticle, age: f32) -> (position, velocity: [3]f32)
 // nothing.
 SORT_BUCKETS :: 4096
 
+// The sort runs in lanes (ParticleSortPoolStart, on threads where there are any): each lane takes a run of ring slots and counts its own
+// buckets, so the order is the same as on one thread, byte for byte. Under SORT_PARALLEL_MIN slots one lane does it all: waking the
+// threads costs more than it saves.
+SORT_LANES_MAX :: 8
+SORT_PARALLEL_MIN :: 20000
+
 // What a sort needs, for a ring of `capacity` slots (ParticleSortBuffersMake), and its result: `sorted[:count]` farthest first.
 ParticleSortBuffers :: struct {
     sorted: []GpuParticle, // the living particles in back to front order: what a glue's sorted draw uploads
-    slots:  []u32,         // the living slots of the ring
-    depth:  []f32,         // their depth along the view
-    keys:   []u16,
-    counts: [SORT_BUCKETS]u32,
+    depth:  []f32,         // per ring slot: the depth along the view, +inf for a dead slot
+    keys:   []u16,         // per ring slot: the bucket, SORT_DEAD for a dead slot
+    counts: []u32,         // SORT_LANES_MAX * SORT_BUCKETS: each lane's bucket counts, then where its particles of a bucket go
 }
 
 ParticleSortBuffersMake :: proc(capacity: int, allocator := context.allocator) -> (b: ParticleSortBuffers) {
     b.sorted = make([]GpuParticle, capacity, allocator)
-    b.slots = make([]u32, capacity, allocator)
     b.depth = make([]f32, capacity, allocator)
     b.keys = make([]u16, capacity, allocator)
+    b.counts = make([]u32, SORT_LANES_MAX * SORT_BUCKETS, allocator)
     return
 }
 
 ParticleSortBuffersDelete :: proc(b: ^ParticleSortBuffers, allocator := context.allocator) {
     delete(b.sorted, allocator)
-    delete(b.slots, allocator)
     delete(b.depth, allocator)
     delete(b.keys, allocator)
+    delete(b.counts, allocator)
     b^ = {}
 }
 
 // Writes the living particles of `s` into `b.sorted`, farthest from `eye` along `forward` (the view direction, unit length) first, and
-// answers how many. The ring is not changed (its dirty runs stay for the unsorted path).
-ParticleSystemSort :: proc(s: ^ParticleSystem, eye, forward: [3]f32, b: ^ParticleSortBuffers) -> (count: int) {
-    assert(len(b.sorted) >= s.high_water && len(b.slots) >= s.high_water && len(b.depth) >= s.high_water && len(b.keys) >= s.high_water)
-    if s.time >= s.last_death {
+// answers how many. The ring is not changed (its dirty runs stay for the unsorted path). `pool` (ParticleSortPoolStart) splits the work
+// over its threads; nil, on the web, or for a small ring it runs on the caller. The result is the same either way.
+ParticleSystemSort :: proc(s: ^ParticleSystem, eye, forward: [3]f32, b: ^ParticleSortBuffers, pool: ^ParticleSortPool = nil) -> (count: int) {
+    assert(len(b.sorted) >= s.high_water && len(b.depth) >= s.high_water && len(b.keys) >= s.high_water && len(b.counts) >= SORT_LANES_MAX * SORT_BUCKETS)
+    if s.time >= s.last_death || s.high_water == 0 {
         return 0
     }
+    job: SortJob = {s = s, eye = eye, forward = forward, b = b, lanes = 1}
+    sortRun(&job, pool)
+    return job.count
+}
+
+SORT_DEAD :: max(u16)
+
+// One sort, shared by its lanes: each lane writes only its own slots, its own row of `b.counts` and its own entry of near/far, so the
+// steps need no lock, only a barrier between them (sortRun)
+@(private)
+SortJob :: struct {
+    s:           ^ParticleSystem,
+    eye:         [3]f32,
+    forward:     [3]f32,
+    b:           ^ParticleSortBuffers,
+    lanes:       int,
+    lane_near:   [SORT_LANES_MAX]f32,
+    lane_far:    [SORT_LANES_MAX]f32,
+    count:       int,
+}
+
+// The slots of lane `lane`: contiguous runs in lane order, so counting per lane keeps the slot order within a bucket
+@(private)
+sortSlots :: proc(job: ^SortJob, lane: int) -> (first, last: int) {
+    n: int = job.s.high_water
+    base: int = n / job.lanes
+    extra: int = n % job.lanes
+    first = lane * base + min(lane, extra)
+    last = first + base + (1 if lane < extra else 0)
+    return
+}
+
+// Step 1: the depth of every living particle of the lane's slots, and the lane's range
+@(private)
+sortDepths :: proc(job: ^SortJob, lane: int) {
+    s: ^ParticleSystem = job.s
+    b: ^ParticleSortBuffers = job.b
+    eye: [3]f32 = job.eye
+    forward: [3]f32 = job.forward
     near, far: f32 = math.F32_MAX, -math.F32_MAX
-    for slot in 0 ..< s.high_water {
+    first, last := sortSlots(job, lane)
+    for slot in first ..< last {
         p: ^GpuParticle = &s.particles[slot]
         age: f32 = s.time - p.spawn_time
         if age < 0 || age >= p.lifetime {
+            b.depth[slot] = math.INF_F32
             continue
         }
         position, _ := particleMotion(p^, age)
         d: f32 = (position.x - eye.x) * forward.x + (position.y - eye.y) * forward.y + (position.z - eye.z) * forward.z
-        b.slots[count] = u32(slot)
-        b.depth[count] = d
+        b.depth[slot] = d
         near, far = min(near, d), max(far, d)
-        count += 1
     }
-    if count == 0 {
-        return 0
+    job.lane_near[lane], job.lane_far[lane] = near, far
+}
+
+// Step 2 (after every lane's step 1): the keys of the lane's slots and its bucket counts; bucket 0 is the farthest, so the prefix sums
+// hand out the first places to it
+@(private)
+sortKeys :: proc(job: ^SortJob, lane: int) {
+    b: ^ParticleSortBuffers = job.b
+    near, far: f32 = math.F32_MAX, -math.F32_MAX
+    for l in 0 ..< job.lanes {
+        near, far = min(near, job.lane_near[l]), max(far, job.lane_far[l])
     }
-    // bucket 0 is the farthest, so the prefix sums hand out the first slots to it
     scale: f32 = f32(SORT_BUCKETS - 1) / max(far - near, 1e-6)
-    b.counts = {}
-    for i in 0 ..< count {
-        key: u16 = u16((far - b.depth[i]) * scale)
-        b.keys[i] = key
-        b.counts[key] += 1
+    counts: []u32 = b.counts[lane * SORT_BUCKETS:][:SORT_BUCKETS]
+    for &c in counts { c = 0 }
+    first, last := sortSlots(job, lane)
+    for slot in first ..< last {
+        d: f32 = b.depth[slot]
+        if d == math.INF_F32 {
+            b.keys[slot] = SORT_DEAD
+            continue
+        }
+        key: u16 = u16((far - d) * scale)
+        b.keys[slot] = key
+        counts[key] += 1
     }
+}
+
+// Step 3 (one lane, after every lane's step 2): where each lane's particles of a bucket start, bucket after bucket, lane after lane
+@(private)
+sortOffsets :: proc(job: ^SortJob) {
+    b: ^ParticleSortBuffers = job.b
     total: u32 = 0
     for k in 0 ..< SORT_BUCKETS {
-        c: u32 = b.counts[k]
-        b.counts[k] = total
-        total += c
+        for l in 0 ..< job.lanes {
+            c: u32 = b.counts[l * SORT_BUCKETS + k]
+            b.counts[l * SORT_BUCKETS + k] = total
+            total += c
+        }
     }
-    for i in 0 ..< count {
-        b.sorted[b.counts[b.keys[i]]] = s.particles[b.slots[i]]
-        b.counts[b.keys[i]] += 1
+    job.count = int(total)
+}
+
+// Step 4 (after step 3): every living particle of the lane's slots to its place
+@(private)
+sortScatter :: proc(job: ^SortJob, lane: int) {
+    b: ^ParticleSortBuffers = job.b
+    particles: []GpuParticle = job.s.particles
+    offsets: []u32 = b.counts[lane * SORT_BUCKETS:][:SORT_BUCKETS]
+    first, last := sortSlots(job, lane)
+    for slot in first ..< last {
+        key: u16 = b.keys[slot]
+        if key == SORT_DEAD { continue }
+        b.sorted[offsets[key]] = particles[slot]
+        offsets[key] += 1
     }
-    return count
+}
+
+// The four steps on the caller, as one lane
+@(private)
+sortSerial :: proc(job: ^SortJob) {
+    job.lanes = 1
+    sortDepths(job, 0)
+    sortKeys(job, 0)
+    sortOffsets(job)
+    sortScatter(job, 0)
 }
 
 // The GLSL of the vertex arithmetic (`particle_vertex`), for a glue's shader to include
