@@ -13,10 +13,11 @@ import kit "../../../demo_kit"
 // upload of the dirty runs, submit), and what the GPU needs beyond it, seen through the drawer's sync (a read of a 1 x 1 render texture; its own
 // cost is the baseline stage, subtracted). Medians of the frames, as one slow frame of the system moves a mean. Listed instead of the effects with `-define:PARTICLES_MEASURE=true` (with `-define:DEMO_VSYNC=false`, else a sync can wait for the refresh); prints `[MEASURE]` lines.
 //
-// Each count runs four variants: DRAW (soft particles, sprites of a spark's size: about 8 pixels across at the middle of the cloud), HARD
+// Each count runs these variants: DRAW (soft particles, sprites of a spark's size: about 8 pixels across at the middle of the cloud), HARD
 // (the same without the depth texture), TINY (sprites under a pixel: the vertex work without the fill) and UPLOAD (the whole ring marked
 // dirty every frame: the worst case of the copy), and SORTED (ParticleSystemSort on the CPU every frame, its own column, then the sorted
-// draw, which copies every living particle on raylib and only the slots on Karl2D), THREADS (the same sort on a ParticleSortPool).
+// draw, which copies every living particle on raylib and only the slots on Karl2D), THREADS (the same sort on a ParticleSortPool), DEAD
+// (all but one slot dead: what the slots up to the high water mark cost a draw when nothing is there to see).
 @(private = "package")
 demo_measure: kit.Demo = {
     name = "measure",
@@ -35,7 +36,7 @@ VIEW_W :: 1280
 VIEW_H :: 720
 BACKGROUND :: [3]u8{12, 14, 22}
 
-Variant :: enum { DRAW, HARD, TINY, UPLOAD, SORTED, THREADS }
+Variant :: enum { DRAW, HARD, TINY, UPLOAD, SORTED, THREADS, DEAD }
 
 Stage :: struct {
     count:   int,
@@ -103,6 +104,15 @@ fill :: proc(count: int, variant: Variant) {
         position = {0, 2.5, 0}, shape = .SPHERE, extent = {6, 0, 0}, lifetime = {1e6, 1e6},
         color_start = {{1, 0.7, 0.3, 0.25}, {0.4, 0.7, 1, 0.25}}, color_end = {{1, 0.7, 0.3, 0.25}, {0.4, 0.7, 1, 0.25}},
         size_start = {size, size}, additive = 1, sprite = {rect = DOT_RECT},
+    }
+    if variant == .DEAD {
+        // dead before the first frame is drawn (update advances the time first); the last one lives, so the draw still covers every slot
+        short: gp.SpawnParams = params
+        short.lifetime = {1e-6, 1e-6}
+        _ = gp.ParticleSystemSpawn(&system, short, count - 1)
+        _ = gp.ParticleSystemSpawn(&system, params, 1)
+        spawn_ns = 0
+        return
     }
     start: time.Tick = time.tick_now()
     _ = gp.ParticleSystemSpawn(&system, params, count)
