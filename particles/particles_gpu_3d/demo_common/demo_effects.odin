@@ -37,9 +37,12 @@ FIRES_MAX :: 16
 budget_on: bool           // B: the spawn rates follow ParticleBudget, fed with the GPU time of the particle draw (the drawer's gpu_ms), else
                           // with the time of the whole render and its GPU work (sync + render + sync)
 budget: gp.ParticleBudget
-BUDGET_GPU_MS :: 0.25     // the starting targets. The draw alone of sixteen fires took 0.18 to 0.33 ms of GPU time with raylib here, of it
-                          // 0.15 to 0.3 that fewer spawns do not lower (the glow, ripples and fireworks are not scaled; the dead slots are
-                          // about 0.015 ms, the DEAD row of the measurement): a target under that sends the scale to its minimum
+BUDGET_SHARE :: 0.6       // B with timer queries: the target is this share of what the draw costs at that moment, so the budget has work on
+                          // any GPU and framework (sixteen fires: 0.3 to 0.6 ms on raylib, 1.8 to 2.7 ms on Karl2D, whose float render
+                          // textures blend four times the bytes). Part of the draw is not lowered by fewer spawns (the glow, ripples and
+                          // fireworks are not scaled; the dead slots are about 0.015 ms, the DEAD row of the measurement): a target under
+                          // that sends the scale to its minimum
+BUDGET_GPU_MS :: 0.25     // the target before the first reading
 BUDGET_RENDER_MS :: 1.0
 budget_target: f32 = 1    // the slider: the target of that time, ms. The whole render holds the scene, the depth pass and the syncs too
                           // (about 3 ms with Karl2D here), and a target under that fixed part sends the scale to its minimum
@@ -190,8 +193,9 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .F) { fires = fires * 2 if fires < FIRES_MAX else 1 }
     if kit.KeyPressed(&ctx.input, .B) {
         budget_on = !budget_on
+        if budget_on && budget_gpu && render_ms > 0 { budget_target = max(render_ms * BUDGET_SHARE, 0.05) }
         budget = gp.ParticleBudgetMake(budget_target, interval = 0.8)
-        render_ms = 0
+        if !budget_gpu { render_ms = 0 }
     }
     // the spawn rates of every stream times the budget's scale (1 while it is off)
     scale: f32 = gp.ParticleBudgetUpdate(&budget, render_ms, dt) if budget_on && drawer_ready else 1
@@ -253,7 +257,8 @@ draw :: proc(ctx: ^kit.Context) {
         if budget_on && !budget_gpu { particles_drawer.sync() }
         render_start: time.Tick = time.tick_now()
         native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, THICKNESS if thick else 0, sorted, order)
-        if budget_on && budget_gpu {
+        // read every frame, budget or not: unread queries fill the timer's ring and hold the first frames' times
+        if budget_gpu {
             if ms, ok := particles_drawer.gpu_ms(); ok { render_ms = ms }
         } else if budget_on {
             particles_drawer.sync()
@@ -285,7 +290,7 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, fmt.tprintf("SPACE one firework now   K ends the last firework   M moves it   C clears every particle   LEFT/RIGHT turn the camera"), {10, 54}, 18, kit.GRAY)
     kit.DrawText(ctx, fmt.tprintf("S soft particles: %s   T as thick as wide: %s   O back to front, %s copied each frame: %s", on_off(soft), on_off(thick), "every living particle" if !drawer_ready || particles_drawer.sort_output == .PARTICLES else "4 bytes a particle", on_off(sort)), {10, 74}, 18, kit.GRAY)
     kit.DrawText(ctx, fmt.tprintf("F fires: %d   B frame time budget: %s, %s %.2f ms, spawn rates x %.2f", fires, on_off(budget_on),
-        "GPU time of the particle draw" if budget_gpu else "whole render with two syncs", budget.mean_ms if budget_on else 0, budget.scale if budget_on else 1), {10, 94}, 18, kit.GRAY)
+        "GPU time of the particle draw" if budget_gpu else "whole render with two syncs", budget.mean_ms if budget_on else render_ms, budget.scale if budget_on else 1), {10, 94}, 18, kit.GRAY)
     kit.DrawRect(ctx, {6, 682, 368, 32}, {220, 220, 220, 230})
     if kit.Slider(ctx, {10, 688, 360, 20}, fmt.tprintf("budget %.2f ms", budget_target), &budget_target, 0.05, 4) {
         budget.target_ms = budget_target
@@ -412,5 +417,5 @@ script: []kit.Step = {
     kit.Tap(.B),
     kit.Tap(.F),
     kit.Wait(1),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !budget_on && fires == 1 && render_ms == 0 }, "B turns it off, F goes round to one fire"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !budget_on && fires == 1 && (budget_gpu || render_ms == 0) }, "B turns it off, F goes round to one fire"),
 }
