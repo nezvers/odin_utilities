@@ -55,50 +55,61 @@ LIGHT :: [3]f32{-0.4, 0.8, 0.45}
 
 // Renders the objects seen through `view` into `color` (RGBA8, `background` where nothing is hit) and `depth`, both `width` x `height` (the picture of
 // the view scaled to that size). The ray of a pixel has z = 1 in camera space, so the parameter of a hit is its depth along the view direction.
-ObjectsRender :: proc(view: View, objects: Objects, width, height: int, background: [3]u8, color: []u8, depth: []f32) {
-    assert(len(color) >= width * height * 4 && len(depth) >= width * height)
+// `samples` rays an axis per pixel (1 = one ray at the centre) are averaged for soft edges; the depth of a pixel is the nearest of its rays, so the fade follows
+// the object that is there.
+ObjectsRender :: proc(view: View, objects: Objects, width, height: int, background: [3]u8, color: []u8, depth: []f32, samples: int = 1) {
+    assert(len(color) >= width * height * 4 && len(depth) >= width * height && samples >= 1)
     light: [3]f32 = LIGHT / math.sqrt(dot3(LIGHT, LIGHT))
     r: matrix[3, 3]f32 = view.rotation // rows: right, up, forward
     right: [3]f32 = {r[0, 0], r[0, 1], r[0, 2]}
     up: [3]f32 = {r[1, 0], r[1, 1], r[1, 2]}
     forward: [3]f32 = {r[2, 0], r[2, 1], r[2, 2]}
     for y in 0 ..< height {
-        py: f32 = (f32(y) + 0.5) * view.size.y / f32(height)
         for x in 0 ..< width {
-            px: f32 = (f32(x) + 0.5) * view.size.x / f32(width)
-            ray: [3]f32 = right * ((px - view.centre.x) / view.focal.x) + up * ((py - view.centre.y) / view.focal.y) + forward
-            best: f32 = DEPTH_FAR
-            rgb: [3]f32 = {f32(background.r), f32(background.g), f32(background.b)}
-            for sphere in objects.spheres {
-                away: [3]f32 = view.eye - sphere.centre
-                a: f32 = dot3(ray, ray)
-                b: f32 = dot3(ray, away)
-                c: f32 = dot3(away, away) - sphere.radius * sphere.radius
-                disc: f32 = b * b - a * c
-                if disc < 0 {
-                    continue
+            sum: [3]f32
+            nearest: f32 = DEPTH_FAR
+            for sy in 0 ..< samples {
+                for sx in 0 ..< samples {
+                    py: f32 = (f32(y) + (f32(sy) + 0.5) / f32(samples)) * view.size.y / f32(height)
+                    px: f32 = (f32(x) + (f32(sx) + 0.5) / f32(samples)) * view.size.x / f32(width)
+                    ray: [3]f32 = right * ((px - view.centre.x) / view.focal.x) + up * ((py - view.centre.y) / view.focal.y) + forward
+                    best: f32 = DEPTH_FAR
+                    rgb: [3]f32 = {f32(background.r), f32(background.g), f32(background.b)}
+                    for sphere in objects.spheres {
+                        away: [3]f32 = view.eye - sphere.centre
+                        a: f32 = dot3(ray, ray)
+                        b: f32 = dot3(ray, away)
+                        c: f32 = dot3(away, away) - sphere.radius * sphere.radius
+                        disc: f32 = b * b - a * c
+                        if disc < 0 {
+                            continue
+                        }
+                        s: f32 = (-b - math.sqrt(disc)) / a
+                        if s < view.near || s >= best {
+                            continue
+                        }
+                        best = s
+                        normal: [3]f32 = (away + ray * s) / sphere.radius
+                        shade: f32 = 0.3 + 0.7 * max(dot3(normal, light), 0)
+                        rgb = {f32(sphere.color.r), f32(sphere.color.g), f32(sphere.color.b)} * shade
+                    }
+                    if objects.floor && ray.y < -1e-6 {
+                        s: f32 = (objects.floor_y - view.eye.y) / ray.y
+                        if s >= view.near && s < best {
+                            best = s
+                            at: [3]f32 = view.eye + ray * s
+                            cell: int = int(math.floor(at.x)) + int(math.floor(at.z))
+                            grey: f32 = 120 if cell & 1 == 0 else 84
+                            rgb = {grey, grey * 1.04, grey * 1.1} * (0.55 + 0.45 * light.y)
+                        }
+                    }
+                    sum += rgb
+                    nearest = min(nearest, best)
                 }
-                s: f32 = (-b - math.sqrt(disc)) / a
-                if s < view.near || s >= best {
-                    continue
-                }
-                best = s
-                normal: [3]f32 = (away + ray * s) / sphere.radius
-                shade: f32 = 0.3 + 0.7 * max(dot3(normal, light), 0)
-                rgb = {f32(sphere.color.r), f32(sphere.color.g), f32(sphere.color.b)} * shade
             }
-            if objects.floor && ray.y < -1e-6 {
-                s: f32 = (objects.floor_y - view.eye.y) / ray.y
-                if s >= view.near && s < best {
-                    best = s
-                    at: [3]f32 = view.eye + ray * s
-                    cell: int = int(math.floor(at.x)) + int(math.floor(at.z))
-                    grey: f32 = 120 if cell & 1 == 0 else 84
-                    rgb = {grey, grey * 1.04, grey * 1.1} * (0.55 + 0.45 * light.y)
-                }
-            }
+            rgb: [3]f32 = sum / f32(samples * samples)
             index: int = y * width + x
-            depth[index] = best
+            depth[index] = nearest
             color[index * 4], color[index * 4 + 1], color[index * 4 + 2], color[index * 4 + 3] = u8(clamp(rgb.r, 0, 255) + 0.5), u8(clamp(rgb.g, 0, 255) + 0.5), u8(clamp(rgb.b, 0, 255) + 0.5), 255
         }
     }
