@@ -37,6 +37,7 @@ PairStart :: proc(config: ^ai.MessengerConfig, text: string) {
     switch state {
     case .DONE:
         Println("pairing: done, the code was right")
+        Println("check words:", p2p.PairSecretCheck(&secret), "  (read them to each other: they must be the same on both sides)")
         config.channel = strings.clone(fmt.tprintf("paired-%s", string(secret.room[:])))
         config.password = strings.clone(string(secret.password[:]))
         config.freenet = true
