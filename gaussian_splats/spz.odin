@@ -2,8 +2,9 @@ package splats
 
 // Niantic's SPZ (null3D `spz.ts`, the spz library): a gzip stream whose plain bytes are a 16 byte header and the arrays of every splat one after
 // the other: positions, alphas, colours, scales, rotations, then the harmonics. This reads the PLAIN bytes (the caller gunzips: `core:compress/gzip`
-// allocates, so it stays out of the library, see tool/inspect); the library allocates nothing. Versions 1 to 3 (version 4 is a zstd container, which
-// Odin has no decoder for).
+// allocates, so it stays out of the library, see tool/inspect); the library allocates nothing. Versions 1 to 3 read as they are. Version 4 is a
+// 32 byte header, a table of contents and one zstd frame a stream (positions, alphas, colours, scales, rotations, harmonics): `SpzV4Unpack` decodes
+// the frames (`zstd.odin`) into the plain layout of version 3, which every reader below takes.
 //
 // Values: positions 24 bit fixed point (version 1: half floats), alpha and colour bytes (colour = 0.5 + SH_C0 * dc, dc from the byte with the
 // 0.15 scale, kept as the encoded value like `PlyDecode`), scales exp(byte / 16 - 10), rotations three components with w from the unit length
@@ -11,7 +12,7 @@ package splats
 //
 // The frame is right, up, BACK (like glTF), ours is right, up, forward: mirror z (`SplatsFlipZ`, `ShFrameFlipZ`) before drawing.
 //
-// Limits: plain bytes of version 1 to 3 only; harmonics up to degree 3 (a degree 4 file decodes without them); the count is checked against the
+// Limits: plain bytes of version 1 to 3 (version 4 through `SpzV4Unpack`, no extension frames, no checksum); harmonics up to degree 3 (a degree 4 file decodes without them); the count is checked against the
 // bytes, not against a size limit.
 
 import "core:math"
@@ -40,6 +41,76 @@ spzDimension :: proc(degree: int) -> int {
     case 4: return 24
     }
     return -1
+}
+
+SPZ_V4_HEADER_BYTES :: 32
+SPZ_V4_MAX_COUNT :: 1 << 28
+
+// Whether `file` is an SPZ version 4 container (zstd streams) and not plain bytes of version 1 to 3.
+SpzIsV4 :: proc(file: []u8) -> bool {
+    if len(file) < SPZ_V4_HEADER_BYTES { return false }
+    fields: [2]u32
+    mem.copy(&fields, raw_data(file), 8)
+    return fields[0] == SPZ_MAGIC && fields[1] == 4
+}
+
+@(private = "file")
+SpzV4Layout :: struct {
+    count:        int,
+    sh_degree:    int,
+    fixed_bits:   int,
+    flags:        int,
+    streams:      int,
+    toc:          int,
+    stream_sizes: [6]int, // what each stream holds once decoded
+}
+
+@(private = "file")
+spzV4Layout :: proc(file: []u8) -> (layout: SpzV4Layout, ok: bool) {
+    if !SpzIsV4(file) { return }
+    fields: [5]u32
+    mem.copy(&fields, raw_data(file), 20)
+    layout = {count = int(fields[2]), sh_degree = int(file[12]), fixed_bits = int(file[13]), flags = int(file[14]), streams = int(file[15]), toc = int(fields[4])}
+    dimension: int = spzDimension(layout.sh_degree)
+    if dimension < 0 || layout.count > SPZ_V4_MAX_COUNT { return {}, false }
+    count: int = layout.count
+    layout.stream_sizes = {count * 9, count, count * 3, count * 3, count * 4, count * dimension * 3}
+    expected: int = 5 if dimension == 0 else 6
+    if layout.streams != expected || layout.toc < SPZ_V4_HEADER_BYTES || layout.toc + expected * 16 > len(file) { return {}, false }
+    return layout, true
+}
+
+// The bytes `SpzV4Unpack` writes for `file` (0 when it is not a version 4 container this reader takes): the caller makes a buffer of that size.
+SpzV4PlainSize :: proc(file: []u8) -> (size: int, ok: bool) {
+    layout := spzV4Layout(file) or_return
+    size = SPZ_HEADER_BYTES
+    for k in 0 ..< layout.streams { size += layout.stream_sizes[k] }
+    return size, true
+}
+
+// Decodes the zstd streams of a version 4 file into `plain` (`SpzV4PlainSize` bytes) in the layout of version 3: 16 byte header, then the arrays. The
+// plain bytes go to `SpzDecode`, `SpzDecodeSh` and the other readers. `scratch` is the decoder's tables, made once and reused. False for a file that is
+// cut, whose table of contents disagrees with its header, or whose frames do not decode to the sizes it announces.
+SpzV4Unpack :: proc(file: []u8, plain: []u8, scratch: ^ZstdScratch) -> bool {
+    layout := spzV4Layout(file) or_return
+    total: int = SpzV4PlainSize(file) or_return
+    if len(plain) < total { return false }
+    header: [4]u32 = {SPZ_MAGIC, 3, u32(layout.count), 0}
+    mem.copy(raw_data(plain), &header, 12)
+    plain[12], plain[13], plain[14], plain[15] = u8(layout.sh_degree), u8(layout.fixed_bits), u8(layout.flags), 0
+    offset: int = layout.toc + layout.streams * 16 // the first frame follows the table
+    at: int = SPZ_HEADER_BYTES
+    for k in 0 ..< layout.streams {
+        entry: [2]u64
+        mem.copy(&entry, raw_data(file[layout.toc + k * 16:]), 16)
+        compressed, decoded: int = int(entry[0]), int(entry[1])
+        if decoded != layout.stream_sizes[k] || compressed < 0 || compressed > len(file) - offset { return false }
+        written, ok := ZstdDecode(file[offset:][:compressed], plain[at:][:decoded], scratch)
+        if !ok || written != decoded { return false }
+        offset += compressed
+        at += decoded
+    }
+    return true
 }
 
 // Reads the header of plain SPZ bytes; not ok for another file, another version, or one cut short.
