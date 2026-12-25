@@ -43,6 +43,7 @@ Lines you type (only a line that starts with "--" and a letter is a command; a s
   --send bob path               a file or a whole folder to bob (--send all path: everybody); the receiver accepts or declines
   --yes 3 / --no 3              answer the offer number 3        --cancel 3      stop transfer 3
   --who  --code  --reconnect  --version  --quit
+  --invite                      a short code that lets a new member join this group (they start amsg with --pair CODE; the group must be on Freenet)
   Tab                           completes a "--" command and its arguments (members, values, files); Tab again or Up/Down goes through the list, Shift+Tab back, Enter takes the marked one, Esc closes it
   @na then Tab                  the handle of a member's agent (@name-agent) in a message: that agent gets it
   --compact / --no-compact      output for an agent that reads it: a question without a box, no fragments of an answer (on by itself under Claude Code)

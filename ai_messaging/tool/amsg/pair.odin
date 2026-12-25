@@ -40,6 +40,14 @@ PairStart :: proc(config: ^ai.MessengerConfig, text: string, words: int) {
         Println("check words:", p2p.PairSecretCheck(&secret), "  (read them to each other: they must be the same on both sides)")
         config.channel = strings.clone(fmt.tprintf("paired-%s", string(secret.room[:])))
         config.password = strings.clone(string(secret.password[:]))
+        if secret.payload_length > 0 {
+            // an invitation (`--invite` of a running member): the group of that member, sent sealed with the key
+            if channel, password, ok := InvitePayloadParse(secret.payload[:secret.payload_length]); ok {
+                config.channel = strings.clone(channel)
+                config.password = strings.clone(password)
+                Println("joining the group of the member who invited you")
+            }
+        }
         config.freenet = true
         return
     case .WRONG_CODE:

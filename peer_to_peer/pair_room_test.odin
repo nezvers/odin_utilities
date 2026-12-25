@@ -127,3 +127,24 @@ PairRoomSlowProviderTest :: proc(t: ^testing.T) {
     testing.expect_value(t, a.state, PairRoomState.DONE)
     testing.expect_value(t, b.state, PairRoomState.DONE)
 }
+
+@(test)
+PairRoomPayloadTest :: proc(t: ^testing.T) {
+    board: ^RendezvousBoard = new(RendezvousBoard)
+    defer free(board)
+    a, b: ^PairRoom = new(PairRoom), new(PairRoom)
+    defer free(a)
+    defer free(b)
+    PairRoomMake(a, "7", "7-crossover-clockwork", "Ann", 11)
+    PairRoomMake(b, "7", "7-crossover-clockwork", "Bob", 12)
+    group: string = "paired-0123456789abcdef0123456789abcdef\nsecret password"
+    testing.expect(t, PairRoomPayload(a, transmute([]byte)group))
+    longest: [PAIR_PAYLOAD_MAX + 1]byte
+    testing.expect(t, !PairRoomPayload(b, longest[:]), "a payload over the limit is refused")
+    PairRoomRun({a, b}, board, 5000)
+    testing.expect_value(t, a.state, PairRoomState.DONE)
+    testing.expect_value(t, b.state, PairRoomState.DONE)
+    testing.expect_value(t, string(b.their_payload[:b.their_payload_length]), group)
+    testing.expect_value(t, a.their_payload_length, 0)
+    testing.expect_value(t, InviteName(&b.theirs), "Ann")          // the invite still follows the payload
+}

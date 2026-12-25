@@ -1016,6 +1016,7 @@ Loop :: proc(m: ^ai.Messenger) {
                 Info("the host is gone: rejoining the channel by itself in a moment (whoever is first takes over as the host)")
             }
         }
+        InvitePoll()
         if idle {
             m.config.name = current.name                 // the status line of a program with no group shows it
         }
@@ -1539,6 +1540,8 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         ShowCode(m, "your code")
     case line == "--reconnect":
         reopen_requested = true
+    case line == "--invite":
+        InviteStart(current.channel if !idle else "", current.password, current.freenet)
     case line == "--tour":
         if scr.active {
             TourStart()

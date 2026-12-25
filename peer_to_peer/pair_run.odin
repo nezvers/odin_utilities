@@ -21,6 +21,8 @@ PairSecret :: struct {
     password: [32]byte,                 // hex of the first 16 bytes of sha256(label "password" || key)
     check:    [PAIR_CHECK_MAX]byte,     // four words of the list that both people can read aloud, see PairSecretCheck
     check_length: int,
+    payload: [PAIR_PAYLOAD_MAX]byte,    // what the other side sent along (a host's group), payload_length bytes
+    payload_length: int,
 }
 
 PAIR_CHECK_WORDS :: 4                   // 32 bits: somebody in between has one chance in four billion of showing the same words to both
@@ -30,7 +32,7 @@ PAIR_CHECK_MAX :: PAIR_CHECK_WORDS * 12
 // the node a while so the other side can finish. `log` gets a status line about every 10 s (nil: none). Answers the end state (DONE gives `secret`).
 // `announce` (a host): the code is not said before the room was seen empty (PAIR_PEEK_MS after the network is ready); a room with notes of
 // somebody else answers TAKEN at once and nothing was said, so the host can try another number (PairHost).
-PairRun :: proc(parts: PairCodeParts, code: string, identity: string, secret: ^PairSecret, log: proc(text: string), announce: proc(code: string) = nil) -> PairRoomState {
+PairRun :: proc(parts: PairCodeParts, code: string, identity: string, secret: ^PairSecret, log: proc(text: string), announce: proc(code: string) = nil, payload: []byte = nil) -> PairRoomState {
     node: ^light.Light = new(light.Light)
     defer free(node)
     name: string = fmt.tprintf("pair:%s", parts.number)
@@ -47,7 +49,7 @@ PairRun :: proc(parts: PairCodeParts, code: string, identity: string, secret: ^P
     // documentation range, nobody connects to it)
     placeholder: Invite = {kind = .INVITE}
     InviteAddCandidate(&placeholder, {address = net.IP4_Address{192, 0, 2, 1}, port = 9})
-    if !PairRoomBegin(room, parts.number, code, identity, entropy[:], placeholder) {
+    if !PairRoomBegin(room, parts.number, code, identity, entropy[:], placeholder) || !PairRoomPayload(room, payload) {
         light.LightClose(node)
         return .BROKEN
     }
@@ -101,6 +103,8 @@ PairRun :: proc(parts: PairCodeParts, code: string, identity: string, secret: ^P
             }
             if state == .DONE && secret != nil {
                 PairSecretMake(secret, room.key[:])
+                copy(secret.payload[:], room.their_payload[:room.their_payload_length])
+                secret.payload_length = room.their_payload_length
             }
             result = state
         case .ROOM_FULL, .BROKEN:
@@ -169,12 +173,12 @@ PairHostCode :: proc(buffer: []byte, number: u32 = 0, words: int = 2) -> string 
 
 // The host side: makes a code, looks at the room, says the code (`announce`) only when the number is free, else takes another number
 // (up to PAIR_HOST_TRIES; TAKEN when all were). A ROOM_FULL after the code was said (two strangers came) is the end: the person is told.
-PairHost :: proc(identity: string, secret: ^PairSecret, log: proc(text: string), announce: proc(code: string), first_number: u32 = 0, words: int = 2) -> PairRoomState {
+PairHost :: proc(identity: string, secret: ^PairSecret, log: proc(text: string), announce: proc(code: string), first_number: u32 = 0, words: int = 2, payload: []byte = nil) -> PairRoomState {
     buffer: [PAIR_CODE_MAX]byte
     for attempt in 0 ..< PAIR_HOST_TRIES {
         code: string = PairHostCode(buffer[:], first_number if attempt == 0 else 0, words)
         parts, _, _ := PairCodeParse(code)
-        state: PairRoomState = PairRun(parts, code, identity, secret, log, announce)
+        state: PairRoomState = PairRun(parts, code, identity, secret, log, announce, payload)
         if state != .TAKEN {
             return state
         }
