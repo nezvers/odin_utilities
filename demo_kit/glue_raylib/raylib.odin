@@ -65,7 +65,7 @@ Run :: proc(title: string, demos: []kit.Demo, width: i32 = 1280, height: i32 = 7
     } else {
         _ = previous_focus
     }
-    rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
+    rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT} if kit.DEMO_VSYNC else {.WINDOW_RESIZABLE})
     rl.InitWindow(width, height, strings.clone_to_cstring(title, context.temp_allocator))
     when kit.DEMO_TEST { kit.PassiveWindowEnd(previous_focus) }
     // DEMO_MONITOR names the display the window goes to; a test run also makes sure that the size of the picture is the wanted one

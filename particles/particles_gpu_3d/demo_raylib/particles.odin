@@ -12,9 +12,10 @@ atlas: rl.Texture2D
 target: rl.RenderTexture2D
 depth_target: rl.RenderTexture2D
 depth_far: f32
+sync_target: rl.RenderTexture2D
 
 particlesInstall :: proc() {
-    demo_common.particles_drawer = {name = "raylib, a GPU buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded}
+    demo_common.particles_drawer = {name = "raylib, a GPU buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync}
 }
 
 particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
@@ -32,7 +33,8 @@ particlesUnload :: proc() {
     if atlas.id != 0 { rl.UnloadTexture(atlas) }
     if target.id != 0 { rl.UnloadRenderTexture(target) }
     if depth_target.id != 0 { rl.UnloadRenderTexture(depth_target) }
-    atlas, target, depth_target = {}, {}, {}
+    if sync_target.id != 0 { rl.UnloadRenderTexture(sync_target) }
+    atlas, target, depth_target, sync_target = {}, {}, {}, {}
 }
 
 draw_scene :: proc() {
@@ -94,4 +96,14 @@ particlesPixels :: proc(width, height: int, out: []u8) {
 
 particlesUploaded :: proc() -> int {
     return drawer.uploaded
+}
+
+// the GPU runs the commands in order, so the read of a clear after the frame's draws waits for them; one pixel keeps the read itself cheap
+particlesSync :: proc() {
+    if sync_target.id == 0 { sync_target = rl.LoadRenderTexture(1, 1) }
+    rl.BeginTextureMode(sync_target)
+    rl.ClearBackground(rl.BLACK)
+    rl.EndTextureMode()
+    image: rl.Image = rl.LoadImageFromTexture(sync_target.texture)
+    rl.UnloadImage(image)
 }

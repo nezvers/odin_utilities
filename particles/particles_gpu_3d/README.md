@@ -9,6 +9,7 @@ odin test . -strict-style -vet            # tests of the core (ring, motion, fra
 odin run demo_raylib                      # the effects demo on raylib
 odin run demo_karl2d                      # the same on the 3D layer of the Karl2D fork (needs the fork next to the libraries)
 odin test demo_common -strict-style -vet  # demo script, headless (particles live, nothing is drawn)
+odin run demo_karl2d -o:speed -define:PARTICLES_MEASURE=true -define:DEMO_TEST=true -define:DEMO_VSYNC=false   # the cost of a frame at 10 000 to 500 000 particles (also demo_raylib)
 ```
 
 3D particles that live on the graphics card, package `gpu_particles`. The same idea as [particles_cpu_2d](../particles_cpu_2d/README.md) (a particle has a lifetime, a sprite strip and a look), but the CPU writes a particle **once**, when it is spawned, and never again: the vertex shader works out where it is and how it looks from its age alone. A frame costs no CPU per particle, uploads only what was spawned since the last frame, and draws **one draw call per system** however many effects are in it.
@@ -112,6 +113,7 @@ Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_te
 
 - Not sorted: particles are drawn in ring order. Added light does not care; soft alpha sprites rarely show it; a few big alpha sprites in front of each other can.
 - No collisions, no forces that depend on the scene (the motion is closed form). A particle that must bounce or follow a field belongs in a CPU system.
+- What a frame costs (`PARTICLES_MEASURE` above, 1280 x 720, a cloud of spark sized sprites, Karl2D D3D11): 500 000 living particles take 0.01 ms of the CPU and about 0.7 ms of the GPU (0.35 ms of it without the fill), 100 000 about 0.15 ms; a spawn costs 36 ns a particle. Uploading the whole ring every frame (what a sorted draw would do) costs 2.4 ms of CPU and 4.6 ms of GPU at 500 000 (61 MB). raylib draws the same 5 to 7 times slower (3 to 7 ms of GPU at 500 000, and 9.3 ms of CPU for a whole ring upload).
 - Depth is tested against the scene, not written. Soft particles cost a second draw of the opaque scene (depth only, no textures) and one texel read per fragment; the depth texture has to be the size of the picture (it is read by pixel, not filtered).
 - Times are moved back every 4096 s (`REBASE_TIME`): that frame uploads every living slot.
 - raylib glue: desktop OpenGL 3.3 (`#version 330`). Karl2D glue: GL, WebGL2 and D3D11 (`shaders/particle_karl2d.hlsl` repeats the arithmetic in HLSL).
