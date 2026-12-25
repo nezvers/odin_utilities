@@ -6,6 +6,7 @@ struct SPLAT_OUT {
 	nointerpolation float4 colour : TEXCOORD1;
 	nointerpolation float depth : TEXCOORD2;
 	nointerpolation float extent : TEXCOORD3;
+	nointerpolation float2 slope : TEXCOORD4;
 };
 
 // Spherical harmonics (sh.odin): see splat.glsl. The coefficients are 12 RGBA texels of the albedo texture a splat.
@@ -64,10 +65,9 @@ SPLAT_OUT vs_main(VS_IN v) {
 	o.clip = float4(2.0, 2.0, 2.0, 1.0);
 	o.depth = 0.0;
 	o.extent = 0.0;
+	o.slope = float2(0.0, 0.0);
 	float3 t = float3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
 	o.depth = t.z;
-	// half the thickness of the ellipsoid along the view (z of the grown axes in camera space, 2 sigmas): the fade starts at its near face
-	o.extent = 2.0 * length(float3(dot(rot2, axis0), dot(rot2, axis1), dot(rot2, axis2)));
 
 	if (t.z < 1e-4) {
 		return o;
@@ -94,6 +94,13 @@ SPLAT_OUT vs_main(VS_IN v) {
 	float2 dir = abs(b) > 1e-12 ? normalize(float2(b, l1 - a)) : (a >= c ? float2(1.0, 0.0) : float2(0.0, 1.0));
 	float2 major = dir * 2.0 * sqrt(l1);
 	float2 minor = float2(-dir.y, dir.x) * 2.0 * sqrt(l2);
+	// the depth given the pixel (project.odin): its mean moves along the quad by the slope, its spread is what the screen position leaves of the thickness
+	float3 z_axes = float3(dot(rot2, axis0), dot(rot2, axis1), dot(rot2, axis2));
+	float2 sz = float2(dot(z_axes, u), dot(z_axes, w));
+	float det = max(a * c - b * b, 1e-12);
+	float2 slope = float2(c * sz.x - b * sz.y, a * sz.y - b * sz.x) / det;
+	o.extent = 2.0 * sqrt(max(dot(z_axes, z_axes) - dot(sz, slope), 0.0));
+	o.slope = float2(dot(slope, major), dot(slope, minor));
 	float2 px = size * 0.5 + focal * t.xy * iz + o.corner.x * major + o.corner.y * minor;
 	// z = 1: the nearest depth (reversed Z), so a picture drawn under the splats with the 2D layer (the objects) does not hide them; the splats write no depth
 	o.clip = float4(px.x / size.x * 2.0 - 1.0, 1.0 - px.y / size.y * 2.0, 1.0, 1.0);
@@ -117,7 +124,8 @@ float4 ps_main(SPLAT_OUT i) : SV_Target {
 		int2 at = int2(min(px * int(size_x) / width, int(size_x) - 1), min(py * int(size_y) / height, int(size_y) - 1));
 		// the chord of the ellipsoid along this pixel's ray: its half length falls to 0 at the quad's edge
 		float reach = i.extent * sqrt(1.0 - r2);
-		float fade = clamp((emissive_tex.Load(int3(at, 0)).r - (i.depth - reach)) / (emissive_params.x + 2.0 * reach), 0.0, 1.0);
+		float middle = i.depth + dot(i.slope, i.corner);
+		float fade = clamp((emissive_tex.Load(int3(at, 0)).r - (middle - reach)) / (emissive_params.x + 2.0 * reach), 0.0, 1.0);
 		alpha *= fade * fade * (3.0 - 2.0 * fade);
 	}
 	if (alpha < 1.0 / 255.0) discard;

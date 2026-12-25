@@ -5,6 +5,7 @@ VARYING vec2 v_corner;
 FLAT_VARYING vec4 v_colour;
 FLAT_VARYING float v_depth;
 FLAT_VARYING float v_extent;
+FLAT_VARYING vec2 v_slope;
 
 #ifdef R3D_VERTEX
 
@@ -63,8 +64,6 @@ void main() {
 	v_corner = a_uv * 2.0 - 1.0;
 	vec3 t = vec3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
 	v_depth = t.z;
-	// half the thickness of the ellipsoid along the view (z of the grown axes in camera space, 2 sigmas): the fade starts at its near face
-	v_extent = 2.0 * length(vec3(dot(rot2, axis0), dot(rot2, axis1), dot(rot2, axis2)));
 
 	if (t.z < 1e-4) {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -92,6 +91,13 @@ void main() {
 	vec2 dir = abs(b) > 1e-12 ? normalize(vec2(b, l1 - a)) : (a >= c ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
 	vec2 major = dir * 2.0 * sqrt(l1);
 	vec2 minor = vec2(-dir.y, dir.x) * 2.0 * sqrt(l2);
+	// the depth given the pixel (project.odin): its mean moves along the quad by the slope, its spread is what the screen position leaves of the thickness
+	vec3 zAxes = vec3(dot(rot2, axis0), dot(rot2, axis1), dot(rot2, axis2));
+	vec2 sz = vec2(dot(zAxes, u), dot(zAxes, v));
+	float det = max(a * c - b * b, 1e-12);
+	vec2 slope = vec2(c * sz.x - b * sz.y, a * sz.y - b * sz.x) / det;
+	v_extent = 2.0 * sqrt(max(dot(zAxes, zAxes) - dot(sz, slope), 0.0));
+	v_slope = vec2(dot(slope, major), dot(slope, minor));
 	vec2 px = size * 0.5 + focal * t.xy * iz + v_corner.x * major + v_corner.y * minor;
 	// z = 1: the nearest depth (reversed Z), so a picture drawn under the splats with the 2D layer (the objects) does not hide them; the splats write no depth
 	gl_Position = vec4(px.x / size.x * 2.0 - 1.0, flip * (1.0 - px.y / size.y * 2.0), 1.0, 1.0);
@@ -120,7 +126,8 @@ void main() {
 		ivec2 at = ivec2(min(px * size.x / width, size.x - 1), min(py * size.y / height, size.y - 1));
 		// the chord of the ellipsoid along this pixel's ray: its half length falls to 0 at the quad's edge
 		float reach = v_extent * sqrt(1.0 - r2);
-		float fade = clamp((texelFetch(emissive_tex, at, 0).r - (v_depth - reach)) / (emissive_params.x + 2.0 * reach), 0.0, 1.0);
+		float middle = v_depth + dot(v_slope, v_corner);
+		float fade = clamp((texelFetch(emissive_tex, at, 0).r - (middle - reach)) / (emissive_params.x + 2.0 * reach), 0.0, 1.0);
 		alpha *= fade * fade * (3.0 - 2.0 * fade);
 	}
 	if (alpha < 1.0 / 255.0) discard;

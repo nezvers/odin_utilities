@@ -53,7 +53,8 @@ ViewMake :: proc(eye, target, up: [3]f32, width, height: int, fov_y_degrees: f32
 Projected :: struct {
     centre:     [2]f32,    // pixels
     depth:      f32,       // distance along the view direction (sort key)
-    depth_extent: f32,     // half the thickness of the ellipsoid along the view direction (EXTENT_SIGMAS sigmas): the range of depths the splat covers is depth +- this
+    depth_extent: f32,     // half the thickness of the ellipsoid along one ray through its centre (EXTENT_SIGMAS sigmas of the depth given the pixel): at a pixel the splat covers depth + depth_slope . (pixel - centre) +- this * sqrt(1 - r2)
+    depth_slope: [2]f32,   // how the middle of that range moves with the pixel (depth per pixel in x and y): a floor seen at a grazing angle is thin along each ray but its depth runs along the screen
     major:      [2]f32,    // half axis along the long side, pixels
     minor:      [2]f32,    // half axis along the short side
     covariance: [3]f32,    // A, B, C of [[A B] [B C]] in pixels squared, low pass included
@@ -79,17 +80,24 @@ SplatProject :: proc(s: Splat, view: View, out: ^Projected, grow: f32 = 1) -> bo
     // Row of J * (R M): for each axis j the camera space column m, then one number per screen axis.
     a, b, c: f32
     zz: f32 // the same sum of squares along the view direction
+    sz: [2]f32 // covariance of the depth with the screen position (pixels)
     for j in 0 ..< 3 {
         m: [3]f32 = view.rotation * s.axes[j]
         zz += m.z * m.z * grow * grow
         u: f32 = dot3(row0, m) * grow
         v: f32 = dot3(row1, m) * grow
+        sz += {m.z * grow * u, m.z * grow * v}
         a += u * u
         b += u * v
         c += v * v
     }
     a += LOW_PASS
     c += LOW_PASS
+    // The depth given the screen position is Gaussian too: its mean moves with the pixel by `slope`, and its variance is what the position leaves of zz (the low pass keeps the
+    // 2 x 2 matrix invertible for a splat that is flat on the screen).
+    det: f32 = max(a * c - b * b, 1e-12)
+    slope: [2]f32 = {(c * sz.x - b * sz.y) / det, (a * sz.y - b * sz.x) / det}
+    depth_variance: f32 = max(zz - (sz.x * slope.x + sz.y * slope.y), 0)
     // Closed form eigen decomposition of [[a b] [b c]].
     mid: f32 = (a + c) / 2
     radius: f32 = math.sqrt(((a - c) / 2) * ((a - c) / 2) + b * b)
@@ -113,7 +121,8 @@ SplatProject :: proc(s: Splat, view: View, out: ^Projected, grow: f32 = 1) -> bo
     out^ = Projected{
         centre = centre,
         depth = t.z,
-        depth_extent = EXTENT_SIGMAS * math.sqrt(zz),
+        depth_extent = EXTENT_SIGMAS * math.sqrt(depth_variance),
+        depth_slope = slope,
         major = direction * major_length,
         minor = {-direction.y, direction.x} * minor_length,
         covariance = {a, b, c},

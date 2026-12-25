@@ -31,6 +31,7 @@ out vec2 corner;
 flat out vec4 colour;
 flat out float depthZ;
 flat out float depthExtent;
+flat out vec2 depthSlope;
 
 float shChannel(float c[48], int o, vec3 d) {
     float x = d.x;
@@ -82,9 +83,6 @@ void main() {
     corner = vertexTexCoord * 2.0 - 1.0;
     vec3 t = vec3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
     depthZ = t.z;
-    // half the thickness of the ellipsoid along the view (the grown axes' z in camera space, 2 sigmas): the fade starts at its near face
-    vec3 zAxes = vec3(dot(rot2, axis0), dot(rot2, axis1), dot(rot2, axis2));
-    depthExtent = 2.0 * length(zAxes);
     if (t.z < 1e-4) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
@@ -112,6 +110,13 @@ void main() {
     vec2 dir = abs(b) > 1e-12 ? normalize(vec2(b, l1 - a)) : (a >= c ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
     vec2 major = dir * 2.0 * sqrt(l1);
     vec2 minor = vec2(-dir.y, dir.x) * 2.0 * sqrt(l2);
+    // the depth given the pixel (project.odin): its mean moves along the quad by the slope, its spread is what the screen position leaves of the thickness
+    vec3 zAxes = vec3(dot(rot2, axis0), dot(rot2, axis1), dot(rot2, axis2));
+    vec2 sz = vec2(dot(zAxes, u), dot(zAxes, v));
+    float det = max(a * c - b * b, 1e-12);
+    vec2 slope = vec2(c * sz.x - b * sz.y, a * sz.y - b * sz.x) / det;
+    depthExtent = 2.0 * sqrt(max(dot(zAxes, zAxes) - dot(sz, slope), 0.0));
+    depthSlope = vec2(dot(slope, major), dot(slope, minor));
     vec2 px = size * 0.5 + focal * t.xy * iz + corner.x * major + corner.y * minor;
     gl_Position = vec4(px.x / size.x * 2.0 - 1.0, 1.0 - px.y / size.y * 2.0, 0.0, 1.0);
 }
@@ -123,6 +128,7 @@ in vec2 corner;
 flat in vec4 colour;
 flat in float depthZ;
 flat in float depthExtent;
+flat in vec2 depthSlope;
 uniform vec4 lens;          // as in the vertex shader: the width and height of the picture are z and w
 uniform vec4 sceneInfo;     // x = the softness of the fade at the objects (0 = no objects), see objects.odin
 uniform sampler2D sceneDepth; // the distance of the objects along the view direction, one float a pixel, row 0 on top
@@ -140,7 +146,8 @@ void main() {
         ivec2 at = ivec2(min(px * size.x / int(lens.z), size.x - 1), min(py * size.y / int(lens.w), size.y - 1));
         // the chord of the ellipsoid along this pixel's ray: its half length falls to 0 at the quad's edge
         float reach = depthExtent * sqrt(1.0 - r2);
-        float fade = clamp((texelFetch(sceneDepth, at, 0).r - (depthZ - reach)) / (sceneInfo.x + 2.0 * reach), 0.0, 1.0);
+        float middle = depthZ + dot(depthSlope, corner);
+        float fade = clamp((texelFetch(sceneDepth, at, 0).r - (middle - reach)) / (sceneInfo.x + 2.0 * reach), 0.0, 1.0);
         alpha *= fade * fade * (3.0 - 2.0 * fade);
     }
     if (alpha < 1.0 / 255.0) discard;
