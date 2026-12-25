@@ -1,11 +1,16 @@
 // gpu_particles for the 3D layer of the Karl2D fork on D3D11: the same as particle_karl2d.glsl, with `particle_vertex` written out in HLSL
-// (keep it the same as shaders/particle.glsl of the core and ParticleEvaluate). material_user[0].x is the system time.
+// (keep it the same as shaders/particle.glsl of the core and ParticleEvaluate). material_user[0].x is the system time, material_user[1]
+// the soft particles (as in the GLSL), the scene depth the emissive map.
+
+//PARTICLE_DEPTH
 
 struct V2P {
 	float4 clip : SV_Position;
 	float2 uv : TEXCOORD0;
 	float4 colour : TEXCOORD1;
 	nointerpolation float additive : TEXCOORD2;
+	float depth : TEXCOORD3;
+	nointerpolation float soft : TEXCOORD4;
 };
 
 bool particle_vertex(float4 t0, float4 t1, float4 t2, float4 t3, float4 t4, float4 t5, float4 t6, float4 t7, float now, float2 corner,
@@ -83,18 +88,26 @@ V2P vs_main(VS_IN v) {
 		o.uv = float2(0, 0);
 		o.colour = float4(0, 0, 0, 0);
 		o.additive = 0;
+		o.depth = 0;
+		o.soft = 0;
 		return o;
 	}
 	o.clip = mul(view_proj, float4(world, 1));
 	o.uv = uv;
 	o.colour = colour;
 	o.additive = additive;
+	o.depth = o.clip.w;
+	o.soft = floor(fetch_instance(i, 7).w / 4) > 1.5 ? 0 : 1;
 	return o;
 }
 
 // premultiplied output (the material's blend mode): an additive particle adds its light and covers nothing (alpha 0)
 float4 ps_main(V2P i) : SV_Target {
 	float4 c = SAMPLE_MATERIAL(albedo_tex, i.uv) * i.colour;
+	if (material_user[1].z > 0.5 && i.soft > 0.5) {
+		float scene = particle_depth_unpack(emissive_tex.Load(int3(int2(i.clip.xy), 0)).rgb, material_user[1].x);
+		c.a *= particle_soft_fade(scene, i.depth, material_user[1].y);
+	}
 	if (c.a < 1.0 / 255.0) {
 		discard;
 	}

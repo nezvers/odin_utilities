@@ -250,7 +250,9 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             state: ^State = cast(^State)backend.state
             if u32(texture) == 0 || u32(texture) > state.texture_count { return }
             area: karl2d.Rect = transmute(karl2d.Rect)source
-            if state.texture_flipped[texture] { area = {area.x, area.y + area.h, area.w, -area.h} }
+            // Karl2D flips a source of negative height in place (y stays the top row), unlike raylib's y + h; a render texture of the
+            // 3D layer on GL needs it (its rows lie top first while the texture is marked flip_y)
+            if state.texture_flipped[texture] { area = {area.x, area.y, area.w, -area.h} }
             karl2d.draw_texture_fit(state.textures[texture], area, transmute(karl2d.Rect)destination, origin, rotation * (3.14159265 / 180), tint)
         },
         clipboard_get = proc(backend: ^kit.Backend, buffer: []u8) -> int { return systemClipboardGet(buffer) },

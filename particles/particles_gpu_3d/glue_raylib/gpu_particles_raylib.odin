@@ -7,6 +7,9 @@ package gpu_particles_raylib
 //
 // Blend: premultiplied alpha, so every particle chooses its own mix of alpha over and added light (`SpawnParams.additive`) in the same draw.
 // Depth: tested against the scene, not written. Unsorted: a soft sprite rarely shows it; additive light never does.
+// Soft particles: give `DrawerDraw` a `SceneDepth`, the opaque scene drawn a second time into a render texture of the picture's size with
+// the depth shader of this glue (`DepthShaderLoad`, `DepthShaderBegin` for raylib's shapes or `.shader` on a model's materials); a sprite
+// then fades out where it comes near that scene instead of being cut by it.
 
 import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
@@ -31,6 +34,8 @@ uniform vec3 camPos;
 out vec2 fragUv;
 out vec4 fragColour;
 flat out float fragAdditive;
+out float fragDepth;        // along the view direction (clip w), for the soft fade
+flat out float fragSoft;    // 0 for GROUND facing: a decal lies on the surface and would fade away
 `
 
 VERTEX_MAIN :: `
@@ -41,22 +46,102 @@ void main() {
         return;
     }
     gl_Position = viewProj * vec4(world, 1.0);
+    fragDepth = gl_Position.w;
+    fragSoft = floor(t7.w / 4.0) > 1.5 ? 0.0 : 1.0;
 }
 `
 
 // premultiplied: rgb carries its own alpha, the alpha says how much of what is behind is covered (0 for pure added light)
-FRAGMENT :: `#version 330
+FRAGMENT_HEAD :: `#version 330
 in vec2 fragUv;
 in vec4 fragColour;
 flat in float fragAdditive;
+in float fragDepth;
+flat in float fragSoft;
 uniform sampler2D atlas;
+uniform sampler2D sceneDepth;
+uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth
 out vec4 finalColor;
+`
+
+FRAGMENT_MAIN :: `
 void main() {
     vec4 c = texture(atlas, fragUv) * fragColour;
+    if (soft.z > 0.5 && fragSoft > 0.5) {
+        float scene = particle_depth_unpack(texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0).rgb, soft.x);
+        c.a *= particle_soft_fade(scene, fragDepth, soft.y);
+    }
     if (c.a < 1.0 / 255.0) discard;
     finalColor = vec4(c.rgb * c.a, c.a * (1.0 - fragAdditive));
 }
 `
+
+// The opaque scene's depth for soft particles: draw what hides particles with it into a render texture cleared white (`DepthClear`)
+DEPTH_VERTEX :: `#version 330
+in vec3 vertexPosition;
+uniform mat4 mvp;
+out float depth;
+void main() {
+    gl_Position = mvp * vec4(vertexPosition, 1.0);
+    depth = gl_Position.w;
+}
+`
+
+DEPTH_FRAGMENT_HEAD :: `#version 330
+in float depth;
+uniform float far;
+out vec4 finalColor;
+`
+
+DEPTH_FRAGMENT_MAIN :: `
+void main() {
+    finalColor = vec4(particle_depth_pack(depth, far), 1.0);
+}
+`
+
+// What the particles fade against: `texture` is a depth texture made with the depth shader (the size of the picture), `far` the range
+// that shader packed, `softness` how far in front of the scene (world units) a sprite starts to fade. A zero texture is no soft fade.
+SceneDepth :: struct {
+    texture:  rl.Texture2D,
+    far:      f32,
+    softness: f32,
+}
+
+DepthShader :: struct {
+    shader: rl.Shader,
+    far:    i32,
+}
+
+// Compiles the depth shader. False when it did not compile.
+DepthShaderLoad :: proc() -> (d: DepthShader, ok: bool) {
+    fragment: cstring = strings.clone_to_cstring(strings.concatenate({DEPTH_FRAGMENT_HEAD, gp.PARTICLE_DEPTH_GLSL, DEPTH_FRAGMENT_MAIN}, context.temp_allocator), context.temp_allocator)
+    d.shader = rl.LoadShaderFromMemory(DEPTH_VERTEX, fragment)
+    if d.shader.id == 0 || d.shader.id == rlgl.GetShaderIdDefault() {
+        return {}, false
+    }
+    d.far = rl.GetShaderLocation(d.shader, "far")
+    return d, true
+}
+
+DepthShaderUnload :: proc(d: ^DepthShader) {
+    if d.shader.id != 0 { rl.UnloadShader(d.shader) }
+    d^ = {}
+}
+
+// Sets the range and starts raylib's shader mode, for its shapes (DrawCube, DrawPlane ...); a model takes `d.shader` on its materials and
+// `DepthShaderSetFar`. End with rl.EndShaderMode.
+DepthShaderBegin :: proc(d: DepthShader, far: f32) {
+    DepthShaderSetFar(d, far)
+    rl.BeginShaderMode(d.shader)
+}
+
+DepthShaderSetFar :: proc(d: DepthShader, far: f32) {
+    far_value: f32 = far
+    rl.SetShaderValue(d.shader, d.far, &far_value, .FLOAT)
+}
+
+// The clear of a depth texture: white is `far`, nothing in front
+DEPTH_CLEAR :: rl.Color{255, 255, 255, 255}
 
 Drawer :: struct {
     shader:       rl.Shader,
@@ -64,7 +149,7 @@ Drawer :: struct {
     corners:      u32, // vertex buffer of the six corners
     instances:    u32, // vertex buffer of the particles, `capacity` of them
     capacity:     int,
-    view_proj, time_now, cam_right, cam_up, cam_pos, atlas: i32,
+    view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft: i32,
     uploaded:     int, // bytes copied by the last DrawerUpload
 }
 
@@ -74,7 +159,8 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     d^ = {}
     vertex: cstring = strings.clone_to_cstring(strings.concatenate({VERTEX_HEAD, gp.PARTICLE_GLSL, VERTEX_MAIN}, context.temp_allocator), context.temp_allocator)
     // raylib's own loader: the Windows library does not export rlLoadShaderCode
-    d.shader = rl.LoadShaderFromMemory(vertex, FRAGMENT)
+    fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, gp.PARTICLE_DEPTH_GLSL, FRAGMENT_MAIN}, context.temp_allocator), context.temp_allocator)
+    d.shader = rl.LoadShaderFromMemory(vertex, fragment)
     if d.shader.id == 0 || d.shader.id == rlgl.GetShaderIdDefault() {
         d^ = {}
         return false
@@ -85,6 +171,8 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     d.cam_up = rl.GetShaderLocation(d.shader, "camUp")
     d.cam_pos = rl.GetShaderLocation(d.shader, "camPos")
     d.atlas = rl.GetShaderLocation(d.shader, "atlas")
+    d.scene_depth = rl.GetShaderLocation(d.shader, "sceneDepth")
+    d.soft = rl.GetShaderLocation(d.shader, "soft")
     d.capacity = capacity
 
     corners: [12]f32 = {-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1}
@@ -132,8 +220,8 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
 }
 
 // Uploads what changed and draws the system with `atlas`, inside BeginMode3D (it takes raylib's camera from the current matrices).
-// Nothing is drawn when nothing lives.
-DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D) {
+// `scene`: soft particles against that depth (see SceneDepth). Nothing is drawn when nothing lives.
+DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, scene: SceneDepth = {}) {
     DrawerUpload(d, s)
     count: int = gp.ParticleSystemDrawCount(s)
     if count == 0 {
@@ -160,12 +248,25 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D) {
     // unit 0 by hand: rlSetUniformSampler only binds at raylib's own batch draw, which this draw is not
     unit: i32 = 0
     rlgl.SetUniform(d.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)
+    soft: [4]f32 = {max(scene.far, 1e-6), scene.softness, 1 if scene.texture.id != 0 else 0, 0}
+    rlgl.SetUniform(d.soft, &soft, i32(rl.ShaderUniformDataType.VEC4), 1)
+    if scene.texture.id != 0 {
+        depth_unit: i32 = 1
+        rlgl.SetUniform(d.scene_depth, &depth_unit, i32(rl.ShaderUniformDataType.INT), 1)
+        rlgl.ActiveTextureSlot(1)
+        rlgl.EnableTexture(scene.texture.id)
+    }
     rlgl.ActiveTextureSlot(0)
     rlgl.EnableTexture(atlas.id)
     rlgl.EnableVertexArray(d.vao)
     rlgl.DrawVertexArrayInstanced(0, 6, i32(count))
     rlgl.DisableVertexArray()
     rlgl.DisableTexture()
+    if scene.texture.id != 0 {
+        rlgl.ActiveTextureSlot(1)
+        rlgl.DisableTexture()
+        rlgl.ActiveTextureSlot(0)
+    }
     rlgl.DisableShader()
     rlgl.EnableBackfaceCulling()
     rlgl.EnableDepthMask()

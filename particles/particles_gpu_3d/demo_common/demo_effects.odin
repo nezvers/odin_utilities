@@ -3,6 +3,7 @@ package demo_common
 
 import "core:fmt"
 import "core:math"
+import "core:math/linalg"
 import gp ".."
 import kit "../../../demo_kit"
 
@@ -36,6 +37,10 @@ dirty_bytes: int          // what the core marked for upload in the last frame (
 alive: int
 pixels: [VIEW_W * VIEW_H * 4]u8
 lit_pixels: int           // pixels that differ from the background in the last read picture
+soft: bool                // S: soft particles against the scene's depth, else the hard edge of the depth test
+SOFTNESS :: 0.6           // how far in front of the ground and the crate (world units) a sprite starts to fade
+view: ParticlesView
+depth_error: f32          // the worst relative miss of the depth texture against the ground at a few pixels
 
 init :: proc(ctx: ^kit.Context) {
     atlas_make()
@@ -45,6 +50,7 @@ init :: proc(ctx: ^kit.Context) {
     fountain_carry, fire_carry, smoke_carry = 0, 0, 0
     next_firework, next_ripple = 0.5, 0
     bursts, dirty_bytes, alive, lit_pixels = 0, 0, 0, 0
+    soft = true
     effects_on = {.FOUNTAIN = true, .FIRE = true, .RIPPLES = true, .FIREWORKS = true}
     glow()
 }
@@ -155,6 +161,7 @@ update :: proc(ctx: ^kit.Context) {
     // the last firework is a chunk: K ends it, M carries it sideways
     if kit.KeyPressed(&ctx.input, .K) { gp.ParticleBurstKill(&system, last_burst) }
     if kit.KeyPressed(&ctx.input, .M) { gp.ParticleBurstMove(&system, last_burst, {1.5, 0, 0}) }
+    if kit.KeyPressed(&ctx.input, .S) { soft = !soft }
     if kit.KeyDown(&ctx.input, .LEFT) { angle -= dt }
     if kit.KeyDown(&ctx.input, .RIGHT) { angle += dt }
     angle += dt * 0.12
@@ -166,8 +173,8 @@ update :: proc(ctx: ^kit.Context) {
 
 draw :: proc(ctx: ^kit.Context) {
     if drawer_ready {
-        view: ParticlesView = {eye = {math.sin(angle) * 13, 4.5, math.cos(angle) * 13}, target = {0, 2.5, 0}, fov_degrees = 55, near = 0.1, far = 200}
-        native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND)
+        view = {eye = {math.sin(angle) * 13, 4.5, math.cos(angle) * 13}, target = {0, 2.5, 0}, fov_degrees = 55, near = 0.1, far = 200}
+        native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0)
         kit.TextureUnload(ctx, view_texture)
         view_texture = kit.TextureWrap(ctx, native, flipped)
         kit.DrawTexture(ctx, view_texture, {0, 0, VIEW_W, VIEW_H})
@@ -181,7 +188,7 @@ draw :: proc(ctx: ^kit.Context) {
     toggles: string = fmt.tprintf("1 %s: %s   2 %s: %s   3 %s: %s   4 %s: %s", names[.FOUNTAIN], on_off(effects_on[.FOUNTAIN]), names[.FIRE], on_off(effects_on[.FIRE]),
         names[.RIPPLES], on_off(effects_on[.RIPPLES]), names[.FIREWORKS], on_off(effects_on[.FIREWORKS]))
     kit.DrawText(ctx, toggles, {10, 34}, 18, kit.GRAY)
-    kit.DrawText(ctx, "SPACE one firework now   K ends the last firework   M moves it   C clears every particle   LEFT/RIGHT turn the camera", {10, 54}, 18, kit.GRAY)
+    kit.DrawText(ctx, fmt.tprintf("SPACE one firework now   K ends the last firework   M moves it   C clears every particle   LEFT/RIGHT turn the camera   S soft particles: %s", on_off(soft)), {10, 54}, 18, kit.GRAY)
 }
 
 on_off :: proc(on: bool) -> string {
@@ -202,8 +209,30 @@ read_lit :: proc(ctx: ^kit.Context) -> bool {
 
 alive_before_kill: int
 
+// The depth that the drawer packed for soft particles, against the distance along the view to the ground (y = 0) through the same pixel,
+// computed here from the camera: at the bottom of the picture, where only the ground is
+check_depth :: proc(ctx: ^kit.Context) -> bool {
+    if !drawer_ready { return true }
+    forward: [3]f32 = linalg.normalize(view.target - view.eye)
+    right: [3]f32 = linalg.normalize(linalg.cross(forward, [3]f32{0, 1, 0}))
+    up: [3]f32 = linalg.cross(right, forward)
+    half: f32 = math.tan(view.fov_degrees * math.RAD_PER_DEG / 2)
+    depth_error = 0
+    for x in ([]int{200, 640, 1080}) {
+        y: int = 700
+        ndc: [2]f32 = {(f32(x) + 0.5) / VIEW_W * 2 - 1, 1 - (f32(y) + 0.5) / VIEW_H * 2}
+        direction: [3]f32 = forward + right * (ndc.x * half * VIEW_W / VIEW_H) + up * (ndc.y * half)
+        expected: f32 = -view.eye.y / direction.y   // the forward part of `direction` is 1: this is the depth along the view
+        got: f32 = particles_drawer.depth(x, y)
+        depth_error = max(depth_error, abs(got - expected) / expected)
+    }
+    return true
+}
+
 script: []kit.Step = {
     kit.Wait(120),
+    // a window installs a drawer; the other checks skip without one, so a shader that does not compile would pass them all
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return particles_drawer.init == nil || drawer_ready }, "the GPU drawer started (its shaders compiled)"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return alive > 800 }, "the effects fill the ring"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return system.refused == 0 }, "the ring is big enough for what lives"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return dirty_bytes < 64 * 1024 }, "a frame marks only what was spawned for upload, not the ring"),
@@ -236,5 +265,12 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return gp.ParticleSystemDrawCount(&system) == CAPACITY }, "the ring went round"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return alive > 800 && system.refused == 0 }, "after a lap the effects still spawn"),
     kit.Capture("particles_gpu_3d_effects"),
+    kit.Wait(1),
+    kit.Check(check_depth, "read the depth texture"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return depth_error < 0.01 }, "the depth texture holds the distance to the ground along the view"),
+    kit.Tap(.S),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !soft }, "S turns soft particles off"),
+    kit.Capture("particles_gpu_3d_effects_hard"),
     kit.Wait(1),
 }

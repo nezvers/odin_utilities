@@ -55,6 +55,29 @@ rl.EndMode3D()
 
 Karl2D: `glue_karl2d` (`DrawerInit(&drawer, len(ring))`, `DrawerDraw(&drawer, &system, atlas)` between `r3d_begin_scene` and `r3d_end_scene`; `Init_Options.depth_test = true` and `r3d_init` as for any use of the 3D layer).
 
+### Soft particles
+
+Without them a sprite that crosses a wall or the ground is cut along a hard line. With them it fades out over `softness` world units in front of the scene. The glue needs the scene's depth for that: draw the opaque scene a second time, before the particles, into a render texture of the picture's size, cleared with `DEPTH_CLEAR`, with the glue's depth shader; then hand that texture to `DrawerDraw`. The depth goes through the colour of an ordinary RGBA8 texture (24 bits of the distance along the view, packed in `[0, far]`), so it reads the same on GL, WebGL and D3D11.
+
+```odin
+// raylib: once
+depth_shader, _ := gpr.DepthShaderLoad()
+depth_target := rl.LoadRenderTexture(width, height)
+// every frame, before the picture
+rl.BeginTextureMode(depth_target)
+rl.ClearBackground(gpr.DEPTH_CLEAR)
+rl.BeginMode3D(camera)
+gpr.DepthShaderBegin(depth_shader, FAR)                                     // raylib's shapes; a model: depth_shader.shader on its materials
+draw_opaque_scene()
+rl.EndShaderMode()
+rl.EndMode3D()
+rl.EndTextureMode()
+// the picture
+gpr.DrawerDraw(&drawer, &system, atlas, {texture = depth_target.texture, far = FAR, softness = 0.6})
+```
+
+Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_texture` cleared with `gpk.DEPTH_CLEAR` with the materials of `gpk.DepthMaterial(shader, FAR)`, then `gpk.DrawerDraw(&drawer, &system, atlas, scene = {texture = depth_target.texture, far = FAR, softness = 0.6})`. GROUND facing particles are left out of the fade: a decal lies on the surface and would vanish. The demo's **S** key switches it (a ground, a crate by the fire and a plank in the smoke).
+
 ## Spawn properties
 
 `SpawnParams` is what one spawn hands to its particles; each particle picks its own value from every `Range` (`{min, max}`):
@@ -89,6 +112,6 @@ Karl2D: `glue_karl2d` (`DrawerInit(&drawer, len(ring))`, `DrawerDraw(&drawer, &s
 
 - Not sorted: particles are drawn in ring order. Added light does not care; soft alpha sprites rarely show it; a few big alpha sprites in front of each other can.
 - No collisions, no forces that depend on the scene (the motion is closed form). A particle that must bounce or follow a field belongs in a CPU system.
-- Depth is tested against the scene, not written. No soft fade at walls yet.
+- Depth is tested against the scene, not written. Soft particles cost a second draw of the opaque scene (depth only, no textures) and one texel read per fragment; the depth texture has to be the size of the picture (it is read by pixel, not filtered).
 - Times are moved back every 4096 s (`REBASE_TIME`): that frame uploads every living slot.
 - raylib glue: desktop OpenGL 3.3 (`#version 330`). Karl2D glue: GL, WebGL2 and D3D11 (`shaders/particle_karl2d.hlsl` repeats the arithmetic in HLSL).
