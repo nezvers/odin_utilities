@@ -1,7 +1,8 @@
 // gpu_particles for the 3D layer of the Karl2D fork (GL and WebGL2). The glue puts the core's `particle_vertex` (PARTICLE_GLSL) where the
 // marker line is. The quad's corners are the mesh positions (-1..1); the eight instance texels are the GpuParticle; material_user[0].x is the
 // system time. The camera's axes come from the layer's `view`. Soft particles: material_user[1] = (far, softness, 1 when there is a scene
-// depth, thickness), the depth texture is the material's emissive map (unit 7), read texel by texel at the fragment (the core's particle_depth.glsl
+// depth, thickness); material_user[2].x = 1: a sorted draw, the instance is the slot at
+// gl_InstanceID of the order texture (the occlusion map), the depth texture is the material's emissive map (unit 7), read texel by texel at the fragment (the core's particle_depth.glsl
 // goes in at the second marker line).
 
 VARYING vec2 v_uv;
@@ -26,6 +27,10 @@ void main() {
 	vec4 colour;
 	float additive;
 	int i = gl_InstanceID;
+	// a sorted draw reads the ring through the slots of the order texture (occlusion map, 1024 a row), back to front
+	if (material_user[2].x > 0.5) {
+		i = int(texelFetch(occlusion_tex, ivec2(gl_InstanceID % 1024, gl_InstanceID / 1024), 0).r);
+	}
 	if (!particle_vertex(fetch_instance(i, 0), fetch_instance(i, 1), fetch_instance(i, 2), fetch_instance(i, 3), fetch_instance(i, 4), fetch_instance(i, 5),
 			fetch_instance(i, 6), fetch_instance(i, 7), material_user[0].x, a_position.xy, right, up, camera_position.xyz, world, uv, colour, additive)) {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

@@ -79,6 +79,9 @@ V2P vs_main(VS_IN v) {
 	float3 right = view[0].xyz;
 	float3 up = view[1].xyz;
 	uint i = v.instance;
+	if (material_user[2].x > 0.5) {
+		i = (uint)occlusion_tex.Load(int3(v.instance % 1024, v.instance / 1024, 0)).r;
+	}
 	float3 world;
 	float2 uv;
 	float4 colour;

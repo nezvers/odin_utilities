@@ -470,6 +470,8 @@ SortParallelTest :: proc(t: ^testing.T) {
     defer ParticleSortBuffersDelete(&one)
     many: ParticleSortBuffers = ParticleSortBuffersMake(N)
     defer ParticleSortBuffersDelete(&many)
+    slots: ParticleSortBuffers = ParticleSortBuffersMake(N, .ORDER)
+    defer ParticleSortBuffersDelete(&slots)
     if pool == nil { fmt.println("SKIPPED: one core, the sort has no threads to compare") }
     views: [3][2][3]f32 = {{{0, 0, 0}, {0, 0, -1}}, {{0, 0, -11}, {0, 0, 1}}, {{3, 2, 0}, {0.6, 0, -0.8}}}
     for v in views {
@@ -479,5 +481,16 @@ SortParallelTest :: proc(t: ^testing.T) {
         testing.expect_value(t, threaded, serial)
         same: bool = mem.compare(slice.to_bytes(one.sorted[:serial]), slice.to_bytes(many.sorted[:serial])) == 0
         testing.expectf(t, same, "the threaded sort gives the bytes of the serial one, view %v", v)
+        // the slots only, on the pool and on the caller: the ring read through them is the sorted copy
+        for p in ([2]^ParticleSortPool{pool, nil}) {
+            ordered: int = ParticleSystemSortOrder(&s, v[0], v[1], &slots, p)
+            testing.expect_value(t, ordered, serial)
+            for i in 0 ..< ordered {
+                if ring[int(slots.order[i])] != one.sorted[i] {
+                    testing.expectf(t, false, "slot %d of the order (%v) is not the sorted particle, view %v", i, slots.order[i], v)
+                    break
+                }
+            }
+        }
     }
 }

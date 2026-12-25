@@ -83,15 +83,24 @@ Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_te
 
 ### Back to front
 
-Big alpha sprites in front of each other (smoke, dust) show the order they are drawn in. `ParticleSystemSort` writes the living particles farthest first into buffers you give (`ParticleSortBuffersMake(capacity)`), and the glue's `DrawerDrawSorted` draws them instead of the ring:
+Big alpha sprites in front of each other (smoke, dust) show the order they are drawn in. The sort hands the living particles out farthest first into buffers you give, and the glue's `DrawerDrawSorted` draws them instead of the ring. The two glues take different things:
 
 ```odin
 sort_pool := gp.ParticleSortPoolStart()                                   // once: threads for the sort (nil on the web or one core)
-count := gp.ParticleSystemSort(&system, eye, forward, &sort_buffers, sort_pool)     // forward: the view direction, unit length
+forward := linalg.normalize(target - eye)                                 // the view direction, unit length
+
+// Karl2D: only the slots (4 bytes a particle); the shader reads the ring through them, the ring keeps uploading only its spawns
+order_buffers := gp.ParticleSortBuffersMake(capacity, .ORDER)
+count := gp.ParticleSystemSortOrder(&system, eye, forward, &order_buffers, sort_pool)
+gpk.DrawerDrawSorted(&drawer, &system, order_buffers.order[:count], atlas, scene = scene)
+
+// raylib: whole particles (its instances are vertex attributes, which cannot be read through a list), copied every frame
+sort_buffers := gp.ParticleSortBuffersMake(capacity)
+count := gp.ParticleSystemSort(&system, eye, forward, &sort_buffers, sort_pool)
 gpr.DrawerDrawSorted(&drawer, &system, sort_buffers.sorted[:count], atlas, scene)
 ```
 
-A sorted draw copies every living particle to the GPU each frame instead of only the spawns, so keep the sorted effects in a system of their own (with a drawer of its own) and the rest in the cheap ring path. Measured (`PARTICLES_MEASURE`, on 8 threads, one desktop PC): 10 000 particles sort in 0.05 ms and copy 1.2 MB, 100 000 in 0.2 ms (12 MB; 0.9 ms on one thread), 500 000 in 4 ms (61 MB; 9 ms on one thread). The pool gives the same order as one thread, byte for byte; a ring under `SORT_PARALLEL_MIN` (20 000) slots sorts on the caller. End the pool with `ParticleSortPoolStop`. The demo's **O** key sorts its whole system.
+Measured (`PARTICLES_MEASURE`, 8 threads, one desktop PC), 500 000 living particles: on Karl2D 0.6 ms of sort, 0.1 ms of CPU draw, 1.9 MB uploaded and 1.7 ms of GPU (an unsorted draw: 0.7 ms, the reads through the list are scattered); on raylib 4 ms of sort and 61 MB copied every frame (2.7 ms CPU, 3 ms GPU). 100 000: Karl2D 0.14 ms of sort and 0.34 ms of GPU, raylib 0.2 ms and 12 MB. So on raylib keep the sorted effects in a system of their own (with a drawer of its own) and the rest in the cheap ring path. The pool gives the same order as one thread, byte for byte; a ring under `SORT_PARALLEL_MIN` (20 000) slots sorts on the caller. End the pool with `ParticleSortPoolStop`. The demo's **O** key sorts its whole system.
 
 ## Spawn properties
 
@@ -127,7 +136,7 @@ A sorted draw copies every living particle to the GPU each frame instead of only
 
 - Drawn in ring order unless sorted (above). The sort's key is the depth along the view in 4 096 steps over the frame's own range: two particles closer than that may swap. Nothing is culled by it.
 - No collisions, no forces that depend on the scene (the motion is closed form). A particle that must bounce or follow a field belongs in a CPU system.
-- What a frame costs (`PARTICLES_MEASURE` above, 1280 x 720, a cloud of spark sized sprites): 500 000 living particles take 0.02 ms of the CPU and about 0.5 ms of the GPU on raylib, 0.7 ms on Karl2D (D3D11 and GL alike), 100 000 under 0.15 ms; a spawn costs 36 ns a particle. Uploading the whole ring every frame (what a sorted draw would do, 61 MB at 500 000) costs about 2.5 ms of CPU and 3.4 (raylib) to 4.8 ms (Karl2D) of GPU.
+- What a frame costs (`PARTICLES_MEASURE` above, 1280 x 720, a cloud of spark sized sprites): 500 000 living particles take 0.02 ms of the CPU and about 0.5 ms of the GPU on raylib, 0.7 ms on Karl2D (D3D11 and GL alike), 100 000 under 0.15 ms; a spawn costs 36 ns a particle. Uploading the whole ring every frame (what a sorted draw would do, 61 MB at 500 000) costs about 2.5 ms of CPU and 3.4 (raylib) to 4.8 ms (Karl2D) of GPU; the Karl2D sorted draw avoids it (above).
 - Depth is tested against the scene, not written. Soft particles cost a second draw of the opaque scene (depth only, no textures) and one texel read per fragment; the depth texture has to be the size of the picture (it is read by pixel, not filtered).
 - Times are moved back every 4096 s (`REBASE_TIME`): that frame uploads every living slot.
 - raylib glue: desktop OpenGL 3.3 (`#version 330`). Karl2D glue: GL, WebGL2 and D3D11 (`shaders/particle_karl2d.hlsl` repeats the arithmetic in HLSL).

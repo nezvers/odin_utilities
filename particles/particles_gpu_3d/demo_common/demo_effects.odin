@@ -43,8 +43,9 @@ thick: bool               // T: a sprite fades as a puff as deep as it is wide (
 THICKNESS :: 1.0
 view: ParticlesView
 depth_error: f32
-sort: bool                // O: back to front every frame (ParticleSystemSort), else the ring as it is
+sort: bool                // O: back to front every frame (ParticleSystemSort or ParticleSystemSortOrder, as the drawer takes it), else the ring as it is
 sort_sorted: [CAPACITY]gp.GpuParticle
+sort_order: [CAPACITY]f32
 sort_depth: [CAPACITY]f32
 sort_keys: [CAPACITY]u16
 sort_counts: [gp.SORT_LANES_MAX * gp.SORT_BUCKETS]u32
@@ -52,8 +53,10 @@ sort_buffers: gp.ParticleSortBuffers
 sort_pool: ^gp.ParticleSortPool  // threads for the sort (nil on the web)
 sorted_count: int
 was_sorted: bool          // the last drawn frame was sorted
-after_sort_upload: int    // bytes the first ring frame after a sorted one copied (the whole ring) and the ring's draw count then
-after_sort_expected: int          // the worst relative miss of the depth texture against the ground at a few pixels
+after_sort_upload: int    // bytes the first ring frame after a sorted one copied, and what it should have copied
+after_sort_expected: int
+sorted_upload: int        // bytes the last sorted frame copied, and what it should have: every living particle, or the spawns and the slots
+sorted_expected: int          // the worst relative miss of the depth texture against the ground at a few pixels
 
 init :: proc(ctx: ^kit.Context) {
     atlas_make()
@@ -66,8 +69,8 @@ init :: proc(ctx: ^kit.Context) {
     soft = true
     thick = true
     sort, was_sorted = false, false
-    sorted_count, after_sort_upload, after_sort_expected = 0, 0, 0
-    sort_buffers = {sorted = sort_sorted[:], depth = sort_depth[:], keys = sort_keys[:], counts = sort_counts[:]}
+    sorted_count, after_sort_upload, after_sort_expected, sorted_upload, sorted_expected = 0, 0, 0, 0, 0
+    sort_buffers = {sorted = sort_sorted[:], order = sort_order[:], depth = sort_depth[:], keys = sort_keys[:], counts = sort_counts[:]}
     sort_pool = gp.ParticleSortPoolStart()
     effects_on = {.FOUNTAIN = true, .FIRE = true, .RIPPLES = true, .FIREWORKS = true}
     glow()
@@ -197,14 +200,26 @@ draw :: proc(ctx: ^kit.Context) {
     if drawer_ready {
         view = {eye = {math.sin(angle) * 13, 4.5, math.cos(angle) * 13}, target = {0, 2.5, 0}, fov_degrees = 55, near = 0.1, far = 200}
         sorted: []gp.GpuParticle = nil
-        if sort {
-            sorted_count = gp.ParticleSystemSort(&system, view.eye, linalg.normalize(view.target - view.eye), &sort_buffers, sort_pool)
+        order: []f32 = nil
+        whole: bool = particles_drawer.sort_output == .PARTICLES
+        forward: [3]f32 = linalg.normalize(view.target - view.eye)
+        if sort && whole {
+            sorted_count = gp.ParticleSystemSort(&system, view.eye, forward, &sort_buffers, sort_pool)
             sorted = sort_sorted[:sorted_count]
+        } else if sort {
+            sorted_count = gp.ParticleSystemSortOrder(&system, view.eye, forward, &sort_buffers, sort_pool)
+            order = sort_order[:sorted_count]
         }
-        native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, THICKNESS if thick else 0, sorted)
+        spawned: int = gp.ParticleSystemDirtyBytes(&system)
+        native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, THICKNESS if thick else 0, sorted, order)
+        if sort {
+            sorted_upload = particles_drawer.uploaded()
+            sorted_expected = sorted_count * gp.PARTICLE_BYTES if whole else spawned + sorted_count * size_of(f32)
+        }
         if was_sorted && !sort {
+            // the whole-particle draw overwrote the buffer, so the ring goes up once more; the slot draw left the ring as it was
             after_sort_upload = particles_drawer.uploaded()
-            after_sort_expected = gp.ParticleSystemDrawCount(&system) * gp.PARTICLE_BYTES
+            after_sort_expected = gp.ParticleSystemDrawCount(&system) * gp.PARTICLE_BYTES if whole else spawned
         }
         was_sorted = sort
         kit.TextureUnload(ctx, view_texture)
@@ -221,7 +236,7 @@ draw :: proc(ctx: ^kit.Context) {
         names[.RIPPLES], on_off(effects_on[.RIPPLES]), names[.FIREWORKS], on_off(effects_on[.FIREWORKS]))
     kit.DrawText(ctx, toggles, {10, 34}, 18, kit.GRAY)
     kit.DrawText(ctx, fmt.tprintf("SPACE one firework now   K ends the last firework   M moves it   C clears every particle   LEFT/RIGHT turn the camera"), {10, 54}, 18, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("S soft particles: %s   T as thick as wide: %s   O back to front, every living particle copied each frame: %s", on_off(soft), on_off(thick), on_off(sort)), {10, 74}, 18, kit.GRAY)
+    kit.DrawText(ctx, fmt.tprintf("S soft particles: %s   T as thick as wide: %s   O back to front, %s copied each frame: %s", on_off(soft), on_off(thick), "every living particle" if !drawer_ready || particles_drawer.sort_output == .PARTICLES else "4 bytes a particle", on_off(sort)), {10, 74}, 18, kit.GRAY)
 }
 
 on_off :: proc(on: bool) -> string {
@@ -306,18 +321,18 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !soft }, "S turns soft particles off"),
     kit.Capture("particles_gpu_3d_effects_hard"),
     kit.Wait(1),
-    // O: the living particles back to front, copied whole every frame (the smoke over the fire shows the order most)
+    // O: the living particles back to front, copied whole every frame or (Karl2D) only their slots (the smoke over the fire shows the order most)
     kit.Tap(.S),
     kit.Tap(.O),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return sort && soft }, "O turns the sort on"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || (sorted_count > 800 && particles_drawer.uploaded() == sorted_count * gp.PARTICLE_BYTES) }, "a sorted frame copies every living particle"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || (sorted_count > 800 && sorted_upload == sorted_expected) }, "a sorted frame copies every living particle, or the spawns and the slots"),
     kit.Capture("particles_gpu_3d_effects_sorted"),
     kit.Wait(1),
-    // back to the ring: the first frame copies the whole ring once (the buffer held the sorted copy), then the spawns again
+    // back to the ring: the first frame copies the whole ring once where the buffer held the sorted copy, then the spawns again
     kit.Tap(.O),
     kit.Wait(1),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || (after_sort_upload > 0 && after_sort_upload == after_sort_expected) }, "the ring is copied whole after a sorted frame"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || (after_sort_upload > 0 && after_sort_upload == after_sort_expected) }, "the first ring frame after a sorted one copies what it should"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || particles_drawer.uploaded() < 64 * 1024 }, "then only the spawns again"),
     kit.Check(read_lit, "read the picture"),

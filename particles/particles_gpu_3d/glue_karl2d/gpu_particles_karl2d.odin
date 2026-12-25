@@ -13,6 +13,7 @@ package gpu_particles_karl2d
 // depth goes through colour, the same on GL, WebGL and D3D11.
 
 import k2 "../../../karl2d"
+import "core:slice"
 import "core:strings"
 import gp ".."
 
@@ -41,10 +42,12 @@ Drawer :: struct {
     shader:   k2.R3d_Shader,
     mesh:     k2.R3d_Mesh,
     buffer:   k2.R3d_Instance_Buffer,
+    order:    k2.Texture, // the slots of a sorted draw, back to front: R32F, ORDER_WIDTH a row (the material's occlusion map)
     capacity: int,
     uploaded: int,  // bytes the last draw copied to the GPU
-    stale:    bool, // a sorted draw used the buffer: it no longer holds the ring, the next ring draw copies all of it
 }
+
+ORDER_WIDTH :: 1024
 
 // Makes the shader, the quad and the instance buffer for a ring of `capacity` particles. False when the shader did not compile (or the layer
 // was not started).
@@ -75,11 +78,21 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
         k2.r3d_shader_destroy(shader)
         return false
     }
-    d^ = {shader = shader, mesh = mesh, buffer = buffer, capacity = capacity}
+    order, order_ok := k2.create_texture(ORDER_WIDTH, (capacity + ORDER_WIDTH - 1) / ORDER_WIDTH, .R_32_Float)
+    if !order_ok {
+        k2.r3d_instance_buffer_destroy(buffer)
+        k2.r3d_mesh_destroy(mesh)
+        k2.r3d_shader_destroy(shader)
+        return false
+    }
+    d^ = {shader = shader, mesh = mesh, buffer = buffer, order = order, capacity = capacity}
     return true
 }
 
 DrawerUnload :: proc(d: ^Drawer) {
+    if d.order != k2.TEXTURE_NONE {
+        k2.destroy_texture(d.order)
+    }
     if d.buffer != {} {
         k2.r3d_instance_buffer_destroy(d.buffer)
     }
@@ -96,15 +109,6 @@ DrawerUnload :: proc(d: ^Drawer) {
 DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
     assert(len(s.particles) == d.capacity, "the drawer was made for another ring size")
     d.uploaded = 0
-    if d.stale {
-        d.stale = false
-        if s.high_water > 0 {
-            k2.r3d_instance_buffer_update(d.buffer, 0, &s.particles[0], s.high_water)
-            d.uploaded = s.high_water * gp.PARTICLE_BYTES
-        }
-        gp.ParticleSystemClean(s)
-        return
-    }
     runs, count := gp.ParticleSystemDirty(s)
     for run in runs[:count] {
         k2.r3d_instance_buffer_update(d.buffer, run[0], &s.particles[run[0]], run[1])
@@ -117,26 +121,28 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
 // that depth (see SceneDepth). Nothing is drawn when nothing lives.
 DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, nearest: bool = false, scene: SceneDepth = {}) {
     DrawerUpload(d, s)
-    drawInstances(d, s.time, gp.ParticleSystemDrawCount(s), atlas, nearest, scene)
+    drawInstances(d, s.time, gp.ParticleSystemDrawCount(s), atlas, nearest, scene, false)
 }
 
-// Draws `sorted` (`b.sorted[:count]` after `ParticleSystemSort(s, ...)`, back to front) instead of the ring: they are copied into the
-// buffer from its first slot every frame, so the cost grows with what lives (61 MB of copy at 500 000; a few thousand smoke sprites are
-// cheap). The ring's dirty runs are dropped; a later DrawerDraw of the ring copies the whole ring once.
-DrawerDrawSorted :: proc(d: ^Drawer, s: ^gp.ParticleSystem, sorted: []gp.GpuParticle, atlas: k2.Texture, nearest: bool = false, scene: SceneDepth = {}) {
-    assert(len(sorted) <= d.capacity)
-    d.uploaded = 0
-    if len(sorted) > 0 {
-        k2.r3d_instance_buffer_update(d.buffer, 0, &sorted[0], len(sorted))
-        d.uploaded = len(sorted) * gp.PARTICLE_BYTES
+// Draws the ring back to front: `order` is `b.order[:count]` after `ParticleSystemSortOrder(s, ...)`, the slots farthest first. Only
+// they are copied (4 bytes a particle: 2 MB at 500 000) into the order texture, and the vertex shader reads the ring through them; the
+// ring uploads its spawns as in DrawerDraw, so switching between sorted and unsorted draws costs nothing.
+DrawerDrawSorted :: proc(d: ^Drawer, s: ^gp.ParticleSystem, order: []f32, atlas: k2.Texture, nearest: bool = false, scene: SceneDepth = {}) {
+    assert(len(order) <= d.capacity)
+    DrawerUpload(d, s)
+    rows: int = len(order) / ORDER_WIDTH
+    if rows > 0 {
+        k2.update_texture(d.order, slice.to_bytes(order[:rows * ORDER_WIDTH]), {0, 0, ORDER_WIDTH, f32(rows)})
     }
-    gp.ParticleSystemClean(s)
-    d.stale = true
-    drawInstances(d, s.time, len(sorted), atlas, nearest, scene)
+    if rest := len(order) - rows * ORDER_WIDTH; rest > 0 {
+        k2.update_texture(d.order, slice.to_bytes(order[rows * ORDER_WIDTH:]), {0, f32(rows), f32(rest), 1})
+    }
+    d.uploaded += len(order) * size_of(f32)
+    drawInstances(d, s.time, len(order), atlas, nearest, scene, true)
 }
 
 @(private)
-drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: k2.Texture, nearest: bool, scene: SceneDepth) {
+drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: k2.Texture, nearest: bool, scene: SceneDepth, sorted: bool) {
     if count == 0 {
         return
     }
@@ -152,6 +158,10 @@ drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: k2.Texture, near
     if scene.texture != k2.TEXTURE_NONE {
         material.emissive_map = scene.texture
         material.user[1] = {max(scene.far, 1e-6), scene.softness, 1, scene.thickness}
+    }
+    if sorted {
+        material.occlusion_map = d.order
+        material.user[2] = {1, 0, 0, 0}
     }
     k2.r3d_draw_buffer(d.mesh, material, d.buffer, count)
 }
