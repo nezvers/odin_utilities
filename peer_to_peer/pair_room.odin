@@ -28,6 +28,7 @@ PairRoomState :: enum {
     DONE,                   // room.theirs is the other's invite
     WRONG_CODE,             // the other's note did not open or its tag was wrong: another code, or somebody in between
     ROOM_FULL,              // more than two sides left a message
+    TAKEN,                  // a host found notes of others in the room before it said its code: PairHost tries another number
     BROKEN,                 // a note that makes no sense (damaged, an invite that does not read)
 }
 
@@ -224,7 +225,7 @@ PairRoomUpdate :: proc(room: ^PairRoom, rendezvous: Rendezvous, now_ms: i64) -> 
             room.theirs = invite
             room.state = .DONE
             return room.state
-        case .IDLE, .DONE, .WRONG_CODE, .ROOM_FULL, .BROKEN:
+        case .IDLE, .DONE, .WRONG_CODE, .ROOM_FULL, .TAKEN, .BROKEN:
         }
     }
     return room.state

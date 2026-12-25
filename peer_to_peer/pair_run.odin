@@ -12,6 +12,8 @@ import light "../freenet/light"
 
 PAIR_TIMEOUT_MS :: 300_000
 PAIR_LINGER_MS :: 15_000                // our sealed note must reach the network before the node closes
+PAIR_PEEK_MS :: 4_000                   // a host looks this long at the room before it says its code: a room with notes is taken
+PAIR_HOST_TRIES :: 8                    // numbers a host tries before it gives up
 
 // What a finished pairing gives to the program that goes on: a room name and a password, both made from the key (the key itself never leaves).
 PairSecret :: struct {
@@ -21,7 +23,9 @@ PairSecret :: struct {
 
 // Runs the whole pairing over the public Freenet network, blocking: opens a light node on `pair:<number>`, runs the PairRoom until it ends and keeps
 // the node a while so the other side can finish. `log` gets a status line about every 10 s (nil: none). Answers the end state (DONE gives `secret`).
-PairRun :: proc(parts: PairCodeParts, code: string, identity: string, secret: ^PairSecret, log: proc(text: string)) -> PairRoomState {
+// `announce` (a host): the code is not said before the room was seen empty (PAIR_PEEK_MS after the network is ready); a room with notes of
+// somebody else answers TAKEN at once and nothing was said, so the host can try another number (PairHost).
+PairRun :: proc(parts: PairCodeParts, code: string, identity: string, secret: ^PairSecret, log: proc(text: string), announce: proc(code: string) = nil) -> PairRoomState {
     node: ^light.Light = new(light.Light)
     defer free(node)
     name: string = fmt.tprintf("pair:%s", parts.number)
@@ -45,9 +49,27 @@ PairRun :: proc(parts: PairCodeParts, code: string, identity: string, secret: ^P
     started: i64 = LinkNow()
     last_note: i64
     result: PairRoomState = .WAITING_MESSAGE
+    announced: bool = announce == nil
+    ready_at: i64
     for LinkNow() - started < PAIR_TIMEOUT_MS {
         now: i64 = LinkNow()
         light.LightUpdate(node, now)
+        if !announced {
+            if light.LightReady(node) && ready_at == 0 {
+                ready_at = now
+            }
+            if ready_at != 0 && now - ready_at >= PAIR_PEEK_MS {
+                probe: [RENDEZVOUS_NOTE_MAX]byte
+                if _, found := light.LightFetch(node, 0, probe[:]); found {
+                    light.LightClose(node)
+                    return .TAKEN
+                }
+                announce(code)
+                announced = true
+            }
+            time.sleep(10 * time.Millisecond)
+            continue
+        }
         if log != nil && now - last_note >= 10_000 {
             last_note = now
             visible: int
@@ -105,12 +127,28 @@ PairSecretMake :: proc(secret: ^PairSecret, key: []byte) {
     }
 }
 
-// A new code for the host: a random number 1..9999 and random words. A busy number is answered with ROOM_FULL, the host makes another.
-PairHostCode :: proc(buffer: []byte) -> string {
+// A new code for the host: a random number 1..9999 (or `number`, for a test that wants a busy one) and random words.
+PairHostCode :: proc(buffer: []byte, number: u32 = 0) -> string {
     random: [4]byte
     crypto.rand_bytes(random[:])
-    number: u32 = (u32(random[0]) | u32(random[1]) << 8) % 9999 + 1
-    return PairCodeMake(buffer, number, random[2:])
+    chosen: u32 = number if number != 0 else (u32(random[0]) | u32(random[1]) << 8) % 9999 + 1
+    return PairCodeMake(buffer, chosen, random[2:])
+}
+
+// The host side: makes a code, looks at the room, says the code (`announce`) only when the number is free, else takes another number
+// (up to PAIR_HOST_TRIES; TAKEN when all were). A ROOM_FULL after the code was said (two strangers came) is the end: the person is told.
+PairHost :: proc(identity: string, secret: ^PairSecret, log: proc(text: string), announce: proc(code: string), first_number: u32 = 0) -> PairRoomState {
+    buffer: [PAIR_CODE_MAX]byte
+    for attempt in 0 ..< PAIR_HOST_TRIES {
+        code: string = PairHostCode(buffer[:], first_number if attempt == 0 else 0)
+        parts, _, _ := PairCodeParse(code)
+        state: PairRoomState = PairRun(parts, code, identity, secret, log, announce)
+        if state != .TAKEN {
+            return state
+        }
+        if log != nil { log("that number is taken, trying another") }
+    }
+    return .TAKEN
 }
 
 @(test)
