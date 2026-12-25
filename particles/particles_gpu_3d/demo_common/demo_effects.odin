@@ -38,8 +38,8 @@ budget_on: bool           // B: the spawn rates follow ParticleBudget, fed with 
                           // with the time of the whole render and its GPU work (sync + render + sync)
 budget: gp.ParticleBudget
 BUDGET_GPU_MS :: 0.25     // the starting targets. The draw alone of sixteen fires took 0.18 to 0.33 ms of GPU time with raylib here, of it
-                          // 0.15 to 0.3 that fewer spawns do not lower (the vertex shader of every slot up to the ring's high water mark,
-                          // the ground glow's fill): a target under that sends the scale to its minimum
+                          // 0.15 to 0.3 that fewer spawns do not lower (the glow, ripples and fireworks are not scaled; the dead slots are
+                          // about 0.015 ms, the DEAD row of the measurement): a target under that sends the scale to its minimum
 BUDGET_RENDER_MS :: 1.0
 budget_target: f32 = 1    // the slider: the target of that time, ms. The whole render holds the scene, the depth pass and the syncs too
                           // (about 3 ms with Karl2D here), and a target under that fixed part sends the scale to its minimum
