@@ -40,7 +40,8 @@ Drawer :: struct {
     mesh:     k2.R3d_Mesh,
     buffer:   k2.R3d_Instance_Buffer,
     capacity: int,
-    uploaded: int, // bytes the last draw copied to the GPU
+    uploaded: int,  // bytes the last draw copied to the GPU
+    stale:    bool, // a sorted draw used the buffer: it no longer holds the ring, the next ring draw copies all of it
 }
 
 // Makes the shader, the quad and the instance buffer for a ring of `capacity` particles. False when the shader did not compile (or the layer
@@ -93,6 +94,15 @@ DrawerUnload :: proc(d: ^Drawer) {
 DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
     assert(len(s.particles) == d.capacity, "the drawer was made for another ring size")
     d.uploaded = 0
+    if d.stale {
+        d.stale = false
+        if s.high_water > 0 {
+            k2.r3d_instance_buffer_update(d.buffer, 0, &s.particles[0], s.high_water)
+            d.uploaded = s.high_water * gp.PARTICLE_BYTES
+        }
+        gp.ParticleSystemClean(s)
+        return
+    }
     runs, count := gp.ParticleSystemDirty(s)
     for run in runs[:count] {
         k2.r3d_instance_buffer_update(d.buffer, run[0], &s.particles[run[0]], run[1])
@@ -105,7 +115,26 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
 // that depth (see SceneDepth). Nothing is drawn when nothing lives.
 DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, nearest: bool = false, scene: SceneDepth = {}) {
     DrawerUpload(d, s)
-    count: int = gp.ParticleSystemDrawCount(s)
+    drawInstances(d, s.time, gp.ParticleSystemDrawCount(s), atlas, nearest, scene)
+}
+
+// Draws `sorted` (`b.sorted[:count]` after `ParticleSystemSort(s, ...)`, back to front) instead of the ring: they are copied into the
+// buffer from its first slot every frame, so the cost grows with what lives (61 MB of copy at 500 000; a few thousand smoke sprites are
+// cheap). The ring's dirty runs are dropped; a later DrawerDraw of the ring copies the whole ring once.
+DrawerDrawSorted :: proc(d: ^Drawer, s: ^gp.ParticleSystem, sorted: []gp.GpuParticle, atlas: k2.Texture, nearest: bool = false, scene: SceneDepth = {}) {
+    assert(len(sorted) <= d.capacity)
+    d.uploaded = 0
+    if len(sorted) > 0 {
+        k2.r3d_instance_buffer_update(d.buffer, 0, &sorted[0], len(sorted))
+        d.uploaded = len(sorted) * gp.PARTICLE_BYTES
+    }
+    gp.ParticleSystemClean(s)
+    d.stale = true
+    drawInstances(d, s.time, len(sorted), atlas, nearest, scene)
+}
+
+@(private)
+drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: k2.Texture, nearest: bool, scene: SceneDepth) {
     if count == 0 {
         return
     }
@@ -117,7 +146,7 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, nearest
     material.double_sided = true
     material.nearest = nearest
     material.albedo = atlas
-    material.user[0] = {s.time, 0, 0, 0}
+    material.user[0] = {time, 0, 0, 0}
     if scene.texture != k2.TEXTURE_NONE {
         material.emissive_map = scene.texture
         material.user[1] = {max(scene.far, 1e-6), scene.softness, 1, 0}

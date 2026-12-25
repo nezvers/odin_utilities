@@ -7,7 +7,8 @@ package gpu_particles_raylib
 // few kilobytes whatever the number of particles. The vertex shader is `particle_vertex` of the core package.
 //
 // Blend: premultiplied alpha, so every particle chooses its own mix of alpha over and added light (`SpawnParams.additive`) in the same draw.
-// Depth: tested against the scene, not written. Unsorted: a soft sprite rarely shows it; additive light never does.
+// Depth: tested against the scene, not written. Ring order unless sorted (DrawerDrawSorted): a soft sprite rarely
+// shows the order; additive light never does.
 // Soft particles: give `DrawerDraw` a `SceneDepth`, the opaque scene drawn a second time into a render texture of the picture's size with
 // the depth shader of this glue (`DepthShaderLoad`, `DepthShaderBegin` for raylib's shapes or `.shader` on a model's materials); a sprite
 // then fades out where it comes near that scene instead of being cut by it.
@@ -152,7 +153,8 @@ Drawer :: struct {
     instances:    u32, // vertex buffer of the particles, `capacity` of them
     capacity:     int,
     view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft: i32,
-    uploaded:     int, // bytes copied by the last DrawerUpload
+    uploaded:     int,  // bytes copied by the last DrawerUpload
+    stale:        bool, // a sorted draw used the buffer: it no longer holds the ring, the next ring draw copies all of it
 }
 
 // Makes the shader and the GPU buffer for a system of `capacity` particles (the length of its ring). False when the shader did not compile.
@@ -216,6 +218,15 @@ DrawerUnload :: proc(d: ^Drawer) {
 DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
     assert(len(s.particles) == d.capacity, "the drawer was made for another ring size")
     d.uploaded = 0
+    if d.stale {
+        d.stale = false
+        if s.high_water > 0 {
+            d.uploaded = s.high_water * gp.PARTICLE_BYTES
+            rlgl.UpdateVertexBuffer(d.instances, &s.particles[0], i32(d.uploaded), 0)
+        }
+        gp.ParticleSystemClean(s)
+        return
+    }
     runs, count := gp.ParticleSystemDirty(s)
     for run in runs[:count] {
         bytes: int = run[1] * gp.PARTICLE_BYTES
@@ -229,7 +240,26 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
 // `scene`: soft particles against that depth (see SceneDepth). Nothing is drawn when nothing lives.
 DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, scene: SceneDepth = {}) {
     DrawerUpload(d, s)
-    count: int = gp.ParticleSystemDrawCount(s)
+    drawInstances(d, s.time, gp.ParticleSystemDrawCount(s), atlas, scene)
+}
+
+// Draws `sorted` (`b.sorted[:count]` after `ParticleSystemSort(s, ...)`, back to front) instead of the ring: they are copied into the
+// buffer from its first slot every frame, so the cost grows with what lives (61 MB of copy at 500 000; a few thousand smoke sprites are
+// cheap). The ring's dirty runs are dropped; a later DrawerDraw of the ring copies the whole ring once.
+DrawerDrawSorted :: proc(d: ^Drawer, s: ^gp.ParticleSystem, sorted: []gp.GpuParticle, atlas: rl.Texture2D, scene: SceneDepth = {}) {
+    assert(len(sorted) <= d.capacity)
+    d.uploaded = 0
+    if len(sorted) > 0 {
+        d.uploaded = len(sorted) * gp.PARTICLE_BYTES
+        rlgl.UpdateVertexBuffer(d.instances, &sorted[0], i32(d.uploaded), 0)
+    }
+    gp.ParticleSystemClean(s)
+    d.stale = true
+    drawInstances(d, s.time, len(sorted), atlas, scene)
+}
+
+@(private)
+drawInstances :: proc(d: ^Drawer, time: f32, count: int, atlas: rl.Texture2D, scene: SceneDepth) {
     if count == 0 {
         return
     }
@@ -240,7 +270,7 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, scene
     up: [3]f32 = {view[1, 0], view[1, 1], view[1, 2]}
     back: [3]f32 = {view[2, 0], view[2, 1], view[2, 2]}
     eye: [3]f32 = -(right * view[0, 3] + up * view[1, 3] + back * view[2, 3])
-    time_now: [4]f32 = {s.time, 0, 0, 0}
+    time_now: [4]f32 = {time, 0, 0, 0}
 
     rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
     rlgl.DisableDepthMask()

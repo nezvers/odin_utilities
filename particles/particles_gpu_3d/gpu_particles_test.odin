@@ -351,3 +351,64 @@ SoftFadeTest :: proc(t: ^testing.T) {
     far: f32 = ParticleSoftFade(10, 9.6, 0.5)
     testing.expectf(t, 0 < near && near < far && far < 1, "the fade grows with the distance to the surface: %v, %v", near, far)
 }
+
+// The sort hands out the living particles farthest first along the view, leaves the dead out and keeps the ring as it is.
+@(test)
+SortTest :: proc(t: ^testing.T) {
+    ring: [64]GpuParticle
+    s: ParticleSystem
+    ParticleSystemInit(&s, ring[:], ATLAS, seed = 3)
+    still: SpawnParams = spark()
+    still.speed = {0, 0}
+    still.lifetime = {5, 5}
+    // ten particles at depths 1..10 along -z in a shuffled spawn order, then one that dies before the sort
+    order: [10]int = {4, 9, 1, 7, 0, 3, 8, 2, 6, 5}
+    for k in order {
+        still.position = {f32(k % 3) - 1, 0, -f32(k + 1)}
+        _ = ParticleSystemSpawn(&s, still, 1)
+    }
+    short: SpawnParams = still
+    short.lifetime = {0.1, 0.1}
+    short.position = {0, 0, -20}
+    _ = ParticleSystemSpawn(&s, short, 1)
+    ParticleSystemUpdate(&s, 0.5)
+    dirty_before: int = s.dirty_count
+
+    b: ParticleSortBuffers = ParticleSortBuffersMake(len(ring))
+    defer ParticleSortBuffersDelete(&b)
+    count: int = ParticleSystemSort(&s, {0, 0, 0}, {0, 0, -1}, &b)
+    testing.expect_value(t, count, 10)
+    for i in 0 ..< count {
+        // farthest first: depth 10, 9, ... 1
+        testing.expect_value(t, -b.sorted[i].position.z, f32(10 - i))
+    }
+    testing.expect_value(t, s.dirty_count, dirty_before)
+
+    // turned around, the order turns around; a particle behind the camera sorts as the nearest
+    count = ParticleSystemSort(&s, {0, 0, -11}, {0, 0, 1}, &b)
+    testing.expect_value(t, count, 10)
+    testing.expect_value(t, -b.sorted[0].position.z, f32(1))
+    testing.expect_value(t, -b.sorted[9].position.z, f32(10))
+
+    // the order is the depth's, also for many particles at random places (one bucket is far finer than their spacing here)
+    big: [2048]GpuParticle
+    ParticleSystemInit(&s, big[:], ATLAS, seed = 9)
+    cloud: SpawnParams = still
+    cloud.position = {0, 0, -20}
+    cloud.shape = .BOX
+    cloud.extent = {8, 8, 8}
+    _ = ParticleSystemSpawn(&s, cloud, len(big))
+    many: ParticleSortBuffers = ParticleSortBuffersMake(len(big))
+    defer ParticleSortBuffersDelete(&many)
+    forward: [3]f32 = {0.6, 0, -0.8}
+    count = ParticleSystemSort(&s, {0, 0, 0}, forward, &many)
+    testing.expect_value(t, count, len(big))
+    step: f32 = 16 * 1.42 / SORT_BUCKETS   // the range of this cloud along `forward`, one bucket
+    for i in 1 ..< count {
+        a: [3]f32 = many.sorted[i - 1].position
+        c: [3]f32 = many.sorted[i].position
+        da: f32 = a.x * forward.x + a.y * forward.y + a.z * forward.z
+        dc: f32 = c.x * forward.x + c.y * forward.y + c.z * forward.z
+        if !testing.expectf(t, dc <= da + step, "particle %d at depth %v comes after one at %v", i, dc, da) { break }
+    }
+}

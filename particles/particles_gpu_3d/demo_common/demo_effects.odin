@@ -40,7 +40,17 @@ lit_pixels: int           // pixels that differ from the background in the last 
 soft: bool                // S: soft particles against the scene's depth, else the hard edge of the depth test
 SOFTNESS :: 0.6           // how far in front of the ground and the crate (world units) a sprite starts to fade
 view: ParticlesView
-depth_error: f32          // the worst relative miss of the depth texture against the ground at a few pixels
+depth_error: f32
+sort: bool                // O: back to front every frame (ParticleSystemSort), else the ring as it is
+sort_sorted: [CAPACITY]gp.GpuParticle
+sort_slots: [CAPACITY]u32
+sort_depth: [CAPACITY]f32
+sort_keys: [CAPACITY]u16
+sort_buffers: gp.ParticleSortBuffers
+sorted_count: int
+was_sorted: bool          // the last drawn frame was sorted
+after_sort_upload: int    // bytes the first ring frame after a sorted one copied (the whole ring) and the ring's draw count then
+after_sort_expected: int          // the worst relative miss of the depth texture against the ground at a few pixels
 
 init :: proc(ctx: ^kit.Context) {
     atlas_make()
@@ -51,6 +61,9 @@ init :: proc(ctx: ^kit.Context) {
     next_firework, next_ripple = 0.5, 0
     bursts, dirty_bytes, alive, lit_pixels = 0, 0, 0, 0
     soft = true
+    sort, was_sorted = false, false
+    sorted_count, after_sort_upload, after_sort_expected = 0, 0, 0
+    sort_buffers = {sorted = sort_sorted[:], slots = sort_slots[:], depth = sort_depth[:], keys = sort_keys[:]}
     effects_on = {.FOUNTAIN = true, .FIRE = true, .RIPPLES = true, .FIREWORKS = true}
     glow()
 }
@@ -162,6 +175,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .K) { gp.ParticleBurstKill(&system, last_burst) }
     if kit.KeyPressed(&ctx.input, .M) { gp.ParticleBurstMove(&system, last_burst, {1.5, 0, 0}) }
     if kit.KeyPressed(&ctx.input, .S) { soft = !soft }
+    if kit.KeyPressed(&ctx.input, .O) { sort = !sort }
     if kit.KeyDown(&ctx.input, .LEFT) { angle -= dt }
     if kit.KeyDown(&ctx.input, .RIGHT) { angle += dt }
     angle += dt * 0.12
@@ -174,7 +188,17 @@ update :: proc(ctx: ^kit.Context) {
 draw :: proc(ctx: ^kit.Context) {
     if drawer_ready {
         view = {eye = {math.sin(angle) * 13, 4.5, math.cos(angle) * 13}, target = {0, 2.5, 0}, fov_degrees = 55, near = 0.1, far = 200}
-        native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0)
+        sorted: []gp.GpuParticle = nil
+        if sort {
+            sorted_count = gp.ParticleSystemSort(&system, view.eye, linalg.normalize(view.target - view.eye), &sort_buffers)
+            sorted = sort_sorted[:sorted_count]
+        }
+        native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, sorted)
+        if was_sorted && !sort {
+            after_sort_upload = particles_drawer.uploaded()
+            after_sort_expected = gp.ParticleSystemDrawCount(&system) * gp.PARTICLE_BYTES
+        }
+        was_sorted = sort
         kit.TextureUnload(ctx, view_texture)
         view_texture = kit.TextureWrap(ctx, native, flipped)
         kit.DrawTexture(ctx, view_texture, {0, 0, VIEW_W, VIEW_H})
@@ -188,7 +212,8 @@ draw :: proc(ctx: ^kit.Context) {
     toggles: string = fmt.tprintf("1 %s: %s   2 %s: %s   3 %s: %s   4 %s: %s", names[.FOUNTAIN], on_off(effects_on[.FOUNTAIN]), names[.FIRE], on_off(effects_on[.FIRE]),
         names[.RIPPLES], on_off(effects_on[.RIPPLES]), names[.FIREWORKS], on_off(effects_on[.FIREWORKS]))
     kit.DrawText(ctx, toggles, {10, 34}, 18, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("SPACE one firework now   K ends the last firework   M moves it   C clears every particle   LEFT/RIGHT turn the camera   S soft particles: %s", on_off(soft)), {10, 54}, 18, kit.GRAY)
+    kit.DrawText(ctx, fmt.tprintf("SPACE one firework now   K ends the last firework   M moves it   C clears every particle   LEFT/RIGHT turn the camera"), {10, 54}, 18, kit.GRAY)
+    kit.DrawText(ctx, fmt.tprintf("S soft particles: %s   O back to front, every living particle copied each frame: %s", on_off(soft), on_off(sort)), {10, 74}, 18, kit.GRAY)
 }
 
 on_off :: proc(on: bool) -> string {
@@ -273,4 +298,20 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !soft }, "S turns soft particles off"),
     kit.Capture("particles_gpu_3d_effects_hard"),
     kit.Wait(1),
+    // O: the living particles back to front, copied whole every frame (the smoke over the fire shows the order most)
+    kit.Tap(.S),
+    kit.Tap(.O),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return sort && soft }, "O turns the sort on"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || (sorted_count > 800 && particles_drawer.uploaded() == sorted_count * gp.PARTICLE_BYTES) }, "a sorted frame copies every living particle"),
+    kit.Capture("particles_gpu_3d_effects_sorted"),
+    kit.Wait(1),
+    // back to the ring: the first frame copies the whole ring once (the buffer held the sorted copy), then the spawns again
+    kit.Tap(.O),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || (after_sort_upload > 0 && after_sort_upload == after_sort_expected) }, "the ring is copied whole after a sorted frame"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || particles_drawer.uploaded() < 64 * 1024 }, "then only the spawns again"),
+    kit.Check(read_lit, "read the picture"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || lit_pixels > 5000 }, "the ring draws again"),
 }

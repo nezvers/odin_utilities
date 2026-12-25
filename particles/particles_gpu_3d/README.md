@@ -79,6 +79,17 @@ gpr.DrawerDraw(&drawer, &system, atlas, {texture = depth_target.texture, far = F
 
 Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_texture` cleared with `gpk.DEPTH_CLEAR` with the materials of `gpk.DepthMaterial(shader, FAR)`, then `gpk.DrawerDraw(&drawer, &system, atlas, scene = {texture = depth_target.texture, far = FAR, softness = 0.6})`. GROUND facing particles are left out of the fade: a decal lies on the surface and would vanish. The demo's **S** key switches it (a ground, a crate by the fire and a plank in the smoke).
 
+### Back to front
+
+Big alpha sprites in front of each other (smoke, dust) show the order they are drawn in. `ParticleSystemSort` writes the living particles farthest first into buffers you give (`ParticleSortBuffersMake(capacity)`), and the glue's `DrawerDrawSorted` draws them instead of the ring:
+
+```odin
+count := gp.ParticleSystemSort(&system, eye, forward, &sort_buffers)     // forward: the view direction, unit length
+gpr.DrawerDrawSorted(&drawer, &system, sort_buffers.sorted[:count], atlas, scene)
+```
+
+A sorted draw copies every living particle to the GPU each frame instead of only the spawns, so keep the sorted effects in a system of their own (with a drawer of its own) and the rest in the cheap ring path. Measured (`PARTICLES_MEASURE`): 10 000 particles sort in 0.05 ms and copy 1.2 MB, 100 000 in about 1 ms (12 MB), 500 000 in 9 ms. The demo's **O** key sorts its whole system.
+
 ## Spawn properties
 
 `SpawnParams` is what one spawn hands to its particles; each particle picks its own value from every `Range` (`{min, max}`):
@@ -111,7 +122,7 @@ Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_te
 
 ## Limits
 
-- Not sorted: particles are drawn in ring order. Added light does not care; soft alpha sprites rarely show it; a few big alpha sprites in front of each other can.
+- Drawn in ring order unless sorted (above). The sort's key is the depth along the view in 4 096 steps over the frame's own range: two particles closer than that may swap. Nothing is culled by it.
 - No collisions, no forces that depend on the scene (the motion is closed form). A particle that must bounce or follow a field belongs in a CPU system.
 - What a frame costs (`PARTICLES_MEASURE` above, 1280 x 720, a cloud of spark sized sprites): 500 000 living particles take 0.02 ms of the CPU and about 0.5 ms of the GPU on raylib, 0.7 ms on Karl2D (D3D11 and GL alike), 100 000 under 0.15 ms; a spawn costs 36 ns a particle. Uploading the whole ring every frame (what a sorted draw would do, 61 MB at 500 000) costs about 2.5 ms of CPU and 3.4 (raylib) to 4.8 ms (Karl2D) of GPU.
 - Depth is tested against the scene, not written. Soft particles cost a second draw of the opaque scene (depth only, no textures) and one texel read per fragment; the depth texture has to be the size of the picture (it is read by pixel, not filtered).
