@@ -56,6 +56,7 @@ Run :: proc(title: string, demos: []kit.Demo, width: int = 1280, height: int = 7
     run_options: karl2d.Init_Options = options
     // reading the screen back is a function of the 3D layer of the fork, which needs the depth buffer
     when kit.DEMO_CAPTURE { run_options.depth_test = true }
+    when !kit.DEMO_VSYNC { run_options.disable_vsync = true }
     // a test window does not keep the focus and does not take clicks (see passive_windows.odin)
     previous_focus: rawptr
     when kit.DEMO_TEST {

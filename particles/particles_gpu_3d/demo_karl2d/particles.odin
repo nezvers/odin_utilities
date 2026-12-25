@@ -18,9 +18,10 @@ depth_target: k2.Render_Texture
 target_size: [2]int
 depth_far: f32
 uploaded: int
+sync_target: k2.Render_Texture
 
 particlesInstall :: proc() {
-    demo_common.particles_drawer = {name = "Karl2D 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded}
+    demo_common.particles_drawer = {name = "Karl2D 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync}
 }
 
 particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
@@ -47,8 +48,9 @@ particlesUnload :: proc() {
     if atlas != k2.TEXTURE_NONE { k2.destroy_texture(atlas) }
     if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
     if depth_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(depth_target) }
+    if sync_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(sync_target) }
     depth_shader, cube = {}, {}
-    atlas, target, depth_target, target_size = k2.TEXTURE_NONE, {}, {}, {}
+    atlas, target, depth_target, sync_target, target_size = k2.TEXTURE_NONE, {}, {}, {}, {}
 }
 
 // the scene's boxes, with `depth` the depth shader's material (for soft particles), else in their flat colours
@@ -121,4 +123,13 @@ particlesPixels :: proc(width, height: int, out: []u8) {
 
 particlesUploaded :: proc() -> int {
     return uploaded
+}
+
+// the GPU runs the commands in order, so the read of a clear after the frame's draws waits for them; one pixel keeps the read itself cheap
+particlesSync :: proc() {
+    if sync_target.render_target == k2.RENDER_TARGET_NONE { sync_target = k2.create_render_texture(1, 1) }
+    k2.set_render_texture(sync_target)
+    k2.clear(k2.BLACK)
+    _, _, _, _ = k2.r3d_read_pixels(sync_target, context.temp_allocator)
+    k2.set_render_texture(nil)
 }

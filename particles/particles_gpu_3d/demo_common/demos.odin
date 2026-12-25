@@ -5,4 +5,11 @@ package demo_common
 
 import kit "../../../demo_kit"
 
-demos: []kit.Demo = {demo_effects}
+// `-define:PARTICLES_MEASURE=true`: the measurement of a frame at high counts instead (demo_measure.odin)
+PARTICLES_MEASURE :: #config(PARTICLES_MEASURE, false)
+
+when PARTICLES_MEASURE {
+    demos: []kit.Demo = {demo_measure}
+} else {
+    demos: []kit.Demo = {demo_effects}
+}
