@@ -22,9 +22,11 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:path/slashpath"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import "core:testing"
 import kit "../.."
 import browser_drive "../../../browser_automation"
 import web_build "../../../web_build"
@@ -44,6 +46,9 @@ GOLDEN_SHARE :: 0.001
 GOLDEN_SHARE_PROPORTIONAL_TEXT :: 0.005
 // time a page gets to play its scripts, and how many frames of them it plays each time the browser asks for a frame
 SCRIPTS_MS :: 240_000
+// pages whose scripts take longer in the software renderer of a headless browser: particles_gpu_2d draws 100 000 living sprites with
+// WebGL on the CPU and took 492 s on a desktop PC (2026-12-25), so a runner gets almost twice that
+SLOW_SCRIPTS :: [?]struct { library: string, ms: int }{{"particles/particles_gpu_2d", 900_000}}
 SCRIPT_STEPS :: 4
 
 main :: proc() {
@@ -146,7 +151,7 @@ main :: proc() {
             picture, write_picture = fmt.tprintf("%s/%s.png", GOLDEN_DIRECTORY, flat), update_golden
             if write_picture && !os.exists(GOLDEN_DIRECTORY) && os.make_directory_all(GOLDEN_DIRECTORY) != nil { fail(fmt.tprintf("cannot make %s", GOLDEN_DIRECTORY)) }
         }
-        result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, browser = browser, min_colors = DRAWN_COLORS, golden = picture, update_golden = write_picture, golden_share = GOLDEN_SHARE_PROPORTIONAL_TEXT if library == "reports" else GOLDEN_SHARE, until_log = kit.TEST_QUEUE_DONE if scripts else "", until_ms = SCRIPTS_MS)
+        result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, browser = browser, min_colors = DRAWN_COLORS, golden = picture, update_golden = write_picture, golden_share = GOLDEN_SHARE_PROPORTIONAL_TEXT if library == "reports" else GOLDEN_SHARE, until_log = kit.TEST_QUEUE_DONE if scripts else "", until_ms = scriptsMs(library))
         passed: bool = result.status == .PASSED && (!scripts || scriptsPassed(result.log))
         switch {
         case result.status == .NO_BROWSER: fmt.printfln("skip %-20s %s", library, result.message); unchecked += 1
@@ -275,7 +280,8 @@ SCRIPTS :: [?]Script{
     {"gaussian_splats", "gaussian_splats/splat_stream.js", "splatStreamJsImports", "setSplatStreamWasmMemory"},
 }
 
-// The files beside the main of demo_karl2d, as part of the host package. They are as deep as the host is, so only what points into the library changes.
+// The files beside the main of demo_karl2d, as part of the host package (`OUTPUT/<flat>`, two folders below the root whatever the library's depth).
+// Every relative path in them is re-pointed (`relocatePaths`), so imports and #load paths keep their target.
 desktopFiles :: proc(library, directory: string) {
     source: string = fmt.tprintf("%s/demo_karl2d", library)
     entries, err := os.read_all_directory_by_path(source, context.temp_allocator)
@@ -286,14 +292,32 @@ desktopFiles :: proc(library, directory: string) {
         if read_err != nil { fail(fmt.tprintf("cannot read %s/%s: %v", source, entry.name, read_err)) }
         text: string = string(data)
         text, _ = strings.replace(text, "package demo_karl2d", "package game", 1, context.temp_allocator)
-        // `"../../x"` points beside the libraries from both places and stays; `"../x"` points into the library
-        text, _ = strings.replace_all(text, `"../../`, `"<up>`, context.temp_allocator)
-        text, _ = strings.replace_all(text, `".."`, fmt.tprintf(`"../../%s"`, library), context.temp_allocator)
-        text, _ = strings.replace_all(text, `"../"`, fmt.tprintf(`"../../%s"`, library), context.temp_allocator)
-        text, _ = strings.replace_all(text, `"../`, fmt.tprintf(`"../../%s/`, library), context.temp_allocator)
-        text, _ = strings.replace_all(text, `"<up>`, `"../../`, context.temp_allocator)
+        text = relocatePaths(text, library)
         if write_err := os.write_entire_file(fmt.tprintf("%s/%s", directory, entry.name), transmute([]u8)text); write_err != nil { fail(fmt.tprintf("cannot write %s/%s: %v", directory, entry.name, write_err)) }
     }
+}
+
+// Every string literal that is a relative path (`".."`, `"../..."`) in a file of `<library>/demo_karl2d`, written again from a folder two levels
+// below the root: resolved against the demo's folder, then `../../` in front. Replacing the `../` prefixes did it for a library one folder
+// deep only: `particles/particles_gpu_2d` kept a `..` too many in `"../../../karl2d"`.
+relocatePaths :: proc(text, library: string, allocator := context.temp_allocator) -> string {
+    out: strings.Builder = strings.builder_make(allocator)
+    rest: string = text
+    for {
+        at: int = strings.index(rest, `"..`)
+        if at < 0 { break }
+        strings.write_string(&out, rest[:at + 1])
+        rest = rest[at + 1:]
+        end: int = strings.index_byte(rest, '"')
+        literal: string = rest[:end] if end >= 0 else ""
+        if end < 0 || (literal != ".." && !strings.has_prefix(literal, "../")) { continue }
+        resolved: string = slashpath.join({library, "demo_karl2d", literal}, context.temp_allocator)
+        trailing: string = "/" if strings.has_suffix(literal, "/") else ""
+        fmt.sbprintf(&out, "../../%s%s", resolved, trailing)
+        rest = rest[end:]
+    }
+    strings.write_string(&out, rest)
+    return strings.to_string(out)
 }
 
 // The statements at the top level of the desktop main that give demo_common something, and whether it asks for a depth buffer
@@ -311,9 +335,28 @@ desktopSetup :: proc(library: string) -> (setup: string, options: string) {
         if strings.has_prefix(statement, "\t") || strings.has_prefix(statement, " ") { continue }
         assigns: bool = strings.has_prefix(statement, "demo_common.") && strings.contains(statement, " = ")
         chooses: bool = strings.has_prefix(statement, "when ") && strings.contains(statement, "{ demo_common.")
-        if assigns || chooses { fmt.sbprintfln(&lines, "    %s", statement) }
+        if assigns || chooses || installs(statement) { fmt.sbprintfln(&lines, "    %s", statement) }
     }
     return strings.to_string(lines), options
+}
+
+scriptsMs :: proc(library: string) -> int {
+    for slow in SLOW_SCRIPTS {
+        if slow.library == library { return slow.ms }
+    }
+    return SCRIPTS_MS
+}
+
+// A call of a proc of the desktop package without arguments (`particlesInstall()`): the proc is in the copied files, and it is where a demo
+// that sets several hooks installs them. Before it was taken over, the particle pages ran their scripts without the GPU drawer.
+installs :: proc(statement: string) -> bool {
+    if !strings.has_suffix(statement, "()") { return false }
+    name: string = statement[:len(statement) - 2]
+    if len(name) == 0 { return false }
+    for c in name {
+        if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { return false }
+    }
+    return true
 }
 
 hostWrite :: proc(library: string, odin_arguments: []string) -> web_build.WebBuildConfig {
@@ -350,4 +393,24 @@ hostWrite :: proc(library: string, odin_arguments: []string) -> web_build.WebBui
         start_js = start,
         odin_arguments = odin_arguments,
     }
+}
+
+@(test)
+relocate_paths_keeps_the_targets_at_any_depth :: proc(t: ^testing.T) {
+    one: string = `import gp ".."` + "\n" + `import k2 "../../karl2d"` + "\n" + `import gk "../glue_karl2d"` + "\n" + `data :: #load("../../assets/a.png")`
+    testing.expect_value(t, relocatePaths(one, "tilemap"),
+        `import gp "../../tilemap"` + "\n" + `import k2 "../../karl2d"` + "\n" + `import gk "../../tilemap/glue_karl2d"` + "\n" + `data :: #load("../../assets/a.png")`)
+    two: string = `import gp ".."` + "\n" + `import k2 "../../../karl2d"` + "\n" + `import demo_common "../demo_common"` + "\n" + `path :: "../"`
+    testing.expect_value(t, relocatePaths(two, "particles/particles_gpu_2d"),
+        `import gp "../../particles/particles_gpu_2d"` + "\n" + `import k2 "../../karl2d"` + "\n" + `import demo_common "../../particles/particles_gpu_2d/demo_common"` + "\n" + `path :: "../../particles/particles_gpu_2d/"`)
+    // a string that only starts with dots is no path, and text without paths stays as it was
+    testing.expect_value(t, relocatePaths(`s := "...and more"`, "tilemap"), `s := "...and more"`)
+}
+
+@(test)
+installs_takes_a_bare_call_only :: proc(t: ^testing.T) {
+    testing.expect(t, installs("particlesInstall()"))
+    testing.expect(t, !installs("kit_karl2d.Run(\"x\", demo_common.demos[:])"))
+    testing.expect(t, !installs("setup(arguments)"))
+    testing.expect(t, !installs("()"))
 }

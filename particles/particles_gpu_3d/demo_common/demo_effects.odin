@@ -42,12 +42,14 @@ BUDGET_SHARE :: 0.6       // B with timer queries: the target is this share of w
                           // its render textures were float, four times the bytes to blend). Part of the draw is not lowered by fewer spawns (the glow, ripples and
                           // fireworks are not scaled; the dead slots are about 0.015 ms, the DEAD row of the measurement): a target under
                           // that sends the scale to its minimum
-BUDGET_GPU_MS :: 0.25     // the target before the first reading
 BUDGET_RENDER_MS :: 1.0
 budget_target: f32 = 1    // the slider: the target of that time, ms. The whole render holds the scene, the depth pass and the syncs too
                           // (about 3 ms with Karl2D here), and a target under that fixed part sends the scale to its minimum
 render_ms: f32            // the last measured time, 0 while the budget is off (the whole render waits for the GPU)
-budget_gpu: bool          // render_ms is the particle draw alone (timer queries)
+budget_gpu: bool          // render_ms is the particle draw alone (timer queries): the drawer has a timer AND it has given a time (WebGL
+                          // has the hook but no queries, the page then measures with the syncs)
+gpu_ms_last: f32          // the timer's newest time, read every frame
+gpu_ms_seen: bool
 next_firework, next_ripple: f32
 last_burst: gp.ParticleBurst
 bursts: int
@@ -83,7 +85,10 @@ init :: proc(ctx: ^kit.Context) {
     angle = 0.6
     fountain_carry, fire_carry, smoke_carry = 0, {}, {}
     fires, budget_on, render_ms = 1, false, 0
-    budget_target = BUDGET_GPU_MS if particles_drawer.gpu_ms != nil else BUDGET_RENDER_MS
+    gpu_ms_last, gpu_ms_seen, budget_gpu = 0, false, false
+    // the whole render's target: whether the drawer's timer gives times is known only after a few frames (WebGL has the hook but no
+    // queries), and B with a timer sets its own target
+    budget_target = BUDGET_RENDER_MS
     // the interval is about the life of a flame; the smoke lives longer but costs less a pixel
     budget = gp.ParticleBudgetMake(budget_target, interval = 0.8)
     next_firework, next_ripple = 0.5, 0
@@ -253,13 +258,17 @@ draw :: proc(ctx: ^kit.Context) {
         // the budget's measurement: the render and the GPU work it started. A sync first empties the queue (else the time holds the
         // last frame and its present, with vsync up to a refresh), a sync after waits for the work: two stalls, so only while it is on.
         // With timer queries none of that: the draw's own GPU time, a few frames late.
-        budget_gpu = particles_drawer.gpu_ms != nil
         if budget_on && !budget_gpu { particles_drawer.sync() }
         render_start: time.Tick = time.tick_now()
         native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, THICKNESS if thick else 0, sorted, order)
         // read every frame, budget or not: unread queries fill the timer's ring and hold the first frames' times
+        if particles_drawer.gpu_ms != nil {
+            if ms, ok := particles_drawer.gpu_ms(); ok { gpu_ms_last, gpu_ms_seen = ms, true }
+        }
+        // the source changes only while the budget is off: a switch inside an interval would mix the two times in its mean
+        if !budget_on { budget_gpu = gpu_ms_seen }
         if budget_gpu {
-            if ms, ok := particles_drawer.gpu_ms(); ok { render_ms = ms }
+            render_ms = gpu_ms_last
         } else if budget_on {
             particles_drawer.sync()
             render_ms = f32(time.duration_milliseconds(time.tick_since(render_start)))
