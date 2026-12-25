@@ -45,10 +45,11 @@ view: ParticlesView
 depth_error: f32
 sort: bool                // O: back to front every frame (ParticleSystemSort), else the ring as it is
 sort_sorted: [CAPACITY]gp.GpuParticle
-sort_slots: [CAPACITY]u32
 sort_depth: [CAPACITY]f32
 sort_keys: [CAPACITY]u16
+sort_counts: [gp.SORT_LANES_MAX * gp.SORT_BUCKETS]u32
 sort_buffers: gp.ParticleSortBuffers
+sort_pool: ^gp.ParticleSortPool  // threads for the sort (nil on the web)
 sorted_count: int
 was_sorted: bool          // the last drawn frame was sorted
 after_sort_upload: int    // bytes the first ring frame after a sorted one copied (the whole ring) and the ring's draw count then
@@ -66,7 +67,8 @@ init :: proc(ctx: ^kit.Context) {
     thick = true
     sort, was_sorted = false, false
     sorted_count, after_sort_upload, after_sort_expected = 0, 0, 0
-    sort_buffers = {sorted = sort_sorted[:], slots = sort_slots[:], depth = sort_depth[:], keys = sort_keys[:]}
+    sort_buffers = {sorted = sort_sorted[:], depth = sort_depth[:], keys = sort_keys[:], counts = sort_counts[:]}
+    sort_pool = gp.ParticleSortPoolStart()
     effects_on = {.FOUNTAIN = true, .FIRE = true, .RIPPLES = true, .FIREWORKS = true}
     glow()
 }
@@ -92,6 +94,8 @@ finit :: proc(ctx: ^kit.Context) {
     view_texture = kit.TEXTURE_NONE
     if drawer_ready { particles_drawer.unload() }
     drawer_ready = false
+    gp.ParticleSortPoolStop(sort_pool)
+    sort_pool = nil
 }
 
 FOUNTAIN :: gp.SpawnParams{
@@ -194,7 +198,7 @@ draw :: proc(ctx: ^kit.Context) {
         view = {eye = {math.sin(angle) * 13, 4.5, math.cos(angle) * 13}, target = {0, 2.5, 0}, fov_degrees = 55, near = 0.1, far = 200}
         sorted: []gp.GpuParticle = nil
         if sort {
-            sorted_count = gp.ParticleSystemSort(&system, view.eye, linalg.normalize(view.target - view.eye), &sort_buffers)
+            sorted_count = gp.ParticleSystemSort(&system, view.eye, linalg.normalize(view.target - view.eye), &sort_buffers, sort_pool)
             sorted = sort_sorted[:sorted_count]
         }
         native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, THICKNESS if thick else 0, sorted)

@@ -86,11 +86,12 @@ Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_te
 Big alpha sprites in front of each other (smoke, dust) show the order they are drawn in. `ParticleSystemSort` writes the living particles farthest first into buffers you give (`ParticleSortBuffersMake(capacity)`), and the glue's `DrawerDrawSorted` draws them instead of the ring:
 
 ```odin
-count := gp.ParticleSystemSort(&system, eye, forward, &sort_buffers)     // forward: the view direction, unit length
+sort_pool := gp.ParticleSortPoolStart()                                   // once: threads for the sort (nil on the web or one core)
+count := gp.ParticleSystemSort(&system, eye, forward, &sort_buffers, sort_pool)     // forward: the view direction, unit length
 gpr.DrawerDrawSorted(&drawer, &system, sort_buffers.sorted[:count], atlas, scene)
 ```
 
-A sorted draw copies every living particle to the GPU each frame instead of only the spawns, so keep the sorted effects in a system of their own (with a drawer of its own) and the rest in the cheap ring path. Measured (`PARTICLES_MEASURE`): 10 000 particles sort in 0.05 ms and copy 1.2 MB, 100 000 in about 1 ms (12 MB), 500 000 in 9 ms. The demo's **O** key sorts its whole system.
+A sorted draw copies every living particle to the GPU each frame instead of only the spawns, so keep the sorted effects in a system of their own (with a drawer of its own) and the rest in the cheap ring path. Measured (`PARTICLES_MEASURE`, on 8 threads, one desktop PC): 10 000 particles sort in 0.05 ms and copy 1.2 MB, 100 000 in 0.2 ms (12 MB; 0.9 ms on one thread), 500 000 in 4 ms (61 MB; 9 ms on one thread). The pool gives the same order as one thread, byte for byte; a ring under `SORT_PARALLEL_MIN` (20 000) slots sorts on the caller. End the pool with `ParticleSortPoolStop`. The demo's **O** key sorts its whole system.
 
 ## Spawn properties
 
