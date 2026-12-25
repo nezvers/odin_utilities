@@ -48,6 +48,22 @@ ply_decodes_colour_opacity_scale_and_rotation :: proc(t: ^testing.T) {
 }
 
 @(test)
+ply_dc_keeps_a_coefficient_that_the_colour_clips :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    vertices: [2][12]f32 = {
+        {1, 2, 3, 0, 0, 0, 0, 0.5, 0.25, 0.125, 7, 0},
+        {-1, 0, 4, 3.5, -3.5, 0.25, 4.6, 1, 1, 1, 7, 0},
+    }
+    bytes: []u8 = plyFile("binary_little_endian", vertices[:])
+    dc: [3][3]f32
+    testing.expect_value(t, PlyDecodeDc(bytes, dc[:]), 2) // never more than the file has
+    testing.expect_value(t, dc[1], [3]f32{3.5, -3.5, 0.25})
+    out: [2]Splat
+    PlyDecode(bytes, out[:])
+    testing.expect(t, out[1].color.r == 255 && out[1].color.g == 0) // the byte colour has lost it
+}
+
+@(test)
 ply_refuses_what_it_cannot_read :: proc(t: ^testing.T) {
     context.allocator = context.temp_allocator
     vertices: [1][12]f32 = {{0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0}}

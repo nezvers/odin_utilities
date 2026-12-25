@@ -233,6 +233,30 @@ trainer_frame_matches_the_file_frame_for_positions_and_harmonics :: proc(t: ^tes
 }
 
 @(test)
+spz_version_4_writer_keeps_a_colour_beyond_the_range_when_given_the_coefficients :: proc(t: ^testing.T) {
+    COUNT :: 4
+    splats, _ := spzWriteScene(COUNT, 0)
+    dc: [COUNT][3]f32 = {{0, 0, 0}, {1.5, -1.5, 3}, {-3, 2, 0.4}, {3.3, -3.3, 0}}
+    out_bytes, scratch_bytes, _ := SpzV4WriteSizes(COUNT, 0)
+    out: []u8 = make([]u8, out_bytes, context.temp_allocator)
+    scratch: []u8 = make([]u8, scratch_bytes, context.temp_allocator)
+    n, ok := SpzV4Write(splats, nil, 0, 12, scratch, out, nil, 8, 8, dc[:])
+    testing.expect(t, ok)
+    plain: []u8 = make([]u8, SpzV4PlainSize(out[:n]) or_else 0, context.temp_allocator)
+    testing.expect(t, SpzV4Unpack(out[:n], plain, zstdScratch()))
+    colours: []u8 = plain[16 + COUNT * 9 + COUNT:][:COUNT * 3] // after the header, the positions and the alphas
+    for i in 0 ..< COUNT {
+        for k in 0 ..< 3 {
+            // the byte is the coefficient times 0.15 plus a half: 3.3 reaches the top (255), -3.3 the bottom
+            want: f32 = math.clamp(math.round((dc[i][k] * 0.15 + 0.5) * 255), 0, 255)
+            testing.expect_value(t, f32(colours[i * 3 + k]), want)
+        }
+    }
+    // what the clamped colour of the splat cannot say: 1.5 and 3 are different bytes
+    testing.expect(t, colours[1 * 3] != colours[1 * 3 + 2])
+}
+
+@(test)
 spz_version_4_writer_checks_its_buffers_and_positions :: proc(t: ^testing.T) {
     splats, sh := spzWriteScene(10, 0)
     out_bytes, scratch_bytes, _ := SpzV4WriteSizes(10, 0)
