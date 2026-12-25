@@ -112,6 +112,24 @@
             "group": "test"
         },
         {
+            "label": "Build SpzConvert",
+            "type": "shell",
+            "command": "odin build tool/spzconvert -strict-style -vet -out:${config:project_name}_spzconvert.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/spzconvert -strict-style -vet -out:${config:project_name}_spzconvert.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/spzconvert -strict-style -vet -out:${config:project_name}_spzconvert.bin -debug"
+            }
+        },
+        {
+            "label": "Run spzconvert (an SPZ file as version 4)",
+            "type": "shell",
+            "command": "odin run tool/spzconvert -strict-style -vet -- ../assets/gaussian_splats/hornedlizard.spz ../assets/gaussian_splats/hornedlizard_v4.spz",
+            "group": "test"
+        },
+        {
             "label": "Build Web Stream",
             "type": "shell",
             "command": "odin build tool/web_stream -strict-style -vet -out:${config:project_name}_web_stream.exe -debug",

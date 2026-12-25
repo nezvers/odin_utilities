@@ -13,6 +13,7 @@ odin test glue_gltf -strict-style -vet                               # the glTF 
 odin run tool/chunkfile -- ../assets/gaussian_splats/bicycle-7k-mini.splat ../assets/gaussian_splats/bicycle-7k-mini.splatc --flip-y [--packed]   # a chunked file for streaming, harmonics of a .ply included (demo key U reads bonsai-7k.splatc or garden-7k.splatc)
 odin run tool/web_stream -- --measure assets/gaussian_splats/bonsai-7k.splatc 150 3   # (a path from odin_utilities; when the page streams a real file: how fast its pages arrive with every fetch delayed 150 ms and 3 pages read ahead; it also prints when the first picture was drawn and when the view was complete)
 odin run tool/web_stream   # the page of the demo, in a headless browser, streams a small chunk file made on the spot (Chrome, Edge or Firefox)
+odin run tool/spzconvert -- in.spz out.spz [--fast] [--stored] [--fractional N]   # an SPZ file (version 1 to 4) as version 4 with the library's own zstd encoder (the sample: 18.1 MB gzip file to 18.9 MB, 19.4 MB with --fast)
 odin run tool/inspect -- ../assets/gaussian_splats/plush.splat       # import a capture and print what is left (add a number for the budget, --flip-y)
 ```
 
