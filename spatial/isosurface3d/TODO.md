@@ -15,4 +15,4 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Marching cubes (`IsoSurfaceCubes`) with a table built from a face rule, not typed in; about a third of the triangles of the tetrahedra
 - [x] Level of detail for far chunks (`Lod` map: exact seams for tetrahedra and cubes, stride plus skirts for surface nets)
 - [x] Exact seams between levels of detail, and a level of detail for the other two meshers (nets: skirts only, an exact seam needs a different mesher)
-- [ ] (medium) Karl2D window captures: only raylib pictures are stored; `captures --karl2d` writes four new ones on every run. Look at them and commit `captures/karl2d/`.
+- [x] Karl2D window captures: only raylib pictures are stored; `captures --karl2d` writes four new ones on every run. Look at them and commit `captures/karl2d/`.
