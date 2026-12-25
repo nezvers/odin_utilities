@@ -84,7 +84,7 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
 // atlas). Nothing is drawn when nothing lives.
 DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, camera: k2.Camera, target_size: [2]f32, snap: f32 = 0, nearest: bool = true, blend: k2.R3d_Blend_Mode = .Alpha) {
     DrawerUpload(d, s)
-    count: int = gp.ParticleSystemDrawCount(s)
+    ranges, count := gp.ParticleSystemDrawRanges(s)
     if count == 0 {
         return
     }
@@ -102,5 +102,9 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, camera:
     material.user[1] = {view[1, 0], view[1, 1], view[1, 3], snap}
     material.user[2] = {target_size.x, target_size.y, atlas_size.x, atlas_size.y}
     material.user[3] = {1 if camera.flip_y else 0, s.curves.origin.x, s.curves.origin.y, 0}
-    k2.r3d_draw_buffer(d.mesh, material, d.buffer, count)
+    // one draw per run of the ring that can hold a living particle, its first slot in user[3].w
+    for r in ranges[:count] {
+        material.user[3].w = f32(r[0])
+        k2.r3d_draw_buffer(d.mesh, material, d.buffer, r[1])
+    }
 }

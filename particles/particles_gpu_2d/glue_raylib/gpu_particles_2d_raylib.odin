@@ -95,9 +95,9 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     zeros: []gp.GpuParticle = make([]gp.GpuParticle, capacity, context.temp_allocator)
     d.instances = rlgl.LoadVertexBuffer(raw_data(zeros), i32(capacity * gp.PARTICLE_BYTES), true)
     // six rows of floats, one attribute each
+    pointInstances(d, 0)
     for k in 0 ..< gp.PARTICLE_BYTES / 16 {
         index: u32 = u32(1 + k)
-        rlgl.SetVertexAttribute(index, 4, rlgl.FLOAT, false, gp.PARTICLE_BYTES, i32(k * 16))
         rlgl.EnableVertexAttribute(index)
         rlgl.SetVertexAttributeDivisor(index, 1)
     }
@@ -131,12 +131,22 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
     gp.ParticleSystemClean(s)
 }
 
+// Points the instance attributes (the six rows, locations 1..6) of the bound vertex array at slot `first` of the ring: a draw of a run
+// starts there (GL ES and WebGL have no base instance). Back at 0 after a draw, so no attribute reaches past the buffer.
+@(private)
+pointInstances :: proc(d: ^Drawer, first: int) {
+    rlgl.EnableVertexBuffer(d.instances)
+    for k in 0 ..< gp.PARTICLE_BYTES / 16 {
+        rlgl.SetVertexAttribute(u32(1 + k), 4, rlgl.FLOAT, false, gp.PARTICLE_BYTES, i32(first * gp.PARTICLE_BYTES + k * 16))
+    }
+}
+
 // Uploads what changed and draws the system with `atlas` in the current 2D space. `snap` > 0 rounds every position to a grid of that many
 // world pixels (pixel art scaled up: the scale). `blend` as raylib's BeginBlendMode. `y_up`: the current matrices make a world whose y
 // grows upwards (the frames stay upright, see `ParticleCorner`). Nothing is drawn when nothing lives.
 DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, snap: f32 = 0, blend: rl.BlendMode = .ALPHA, y_up: bool = false) {
     DrawerUpload(d, s)
-    count: int = gp.ParticleSystemDrawCount(s)
+    ranges, count := gp.ParticleSystemDrawRanges(s)
     if count == 0 {
         return
     }
@@ -160,8 +170,13 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, snap:
     rlgl.ActiveTextureSlot(0)
     rlgl.EnableTexture(atlas.id)
     rlgl.EnableVertexArray(d.vao)
-    // nil: the indices come from the element buffer of the vertex array (u16, as rlgl draws them)
-    rlgl.DrawVertexArrayElementsInstanced(0, 6, nil, i32(count))
+    // one draw per run of the ring that can hold a living particle
+    for r in ranges[:count] {
+        pointInstances(d, r[0])
+        // nil: the indices come from the element buffer of the vertex array (u16, as rlgl draws them)
+        rlgl.DrawVertexArrayElementsInstanced(0, 6, nil, i32(r[1]))
+    }
+    pointInstances(d, 0)
     rlgl.DisableVertexArray()
     rlgl.DisableTexture()
     rlgl.DisableShader()

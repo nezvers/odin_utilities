@@ -89,7 +89,7 @@ bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, f
 }
 
 V2P vs_main(VS_IN v) {
-	uint i = v.instance;
+	uint i = v.instance + (uint)material_user[3].w;
 	float2 world;
 	float2 atlas_px;
 	float4 colour;

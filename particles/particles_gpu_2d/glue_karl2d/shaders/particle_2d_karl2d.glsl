@@ -3,7 +3,7 @@
 // Instances of 6 texels (`instance_texels = 6`): the ring as it is, drawn with r3d_draw_packed.
 // material_user[0] = (view row 0: x, y, translation, system time), [1] = (view row 1, snap), [2] = (target width, height, atlas width, height),
 // [3].x = 1 for a camera with flip_y (screen y counted from the bottom, as Karl2D's 2D drawing does), [3].yz the pixel of the first curve row
-// in the atlas (read in the vertex shader).
+// in the atlas (read in the vertex shader), [3].w the first slot of the run of the ring this draw covers (gp.ParticleSystemDrawRanges).
 
 VARYING vec2 v_uv;
 VARYING vec4 v_colour;
@@ -13,7 +13,7 @@ VARYING vec4 v_colour;
 //PARTICLE_VERTEX_2D
 
 void main() {
-	int i = gl_InstanceID;
+	int i = gl_InstanceID + int(material_user[3].w);
 	vec2 world;
 	vec2 atlas_px;
 	vec4 colour;

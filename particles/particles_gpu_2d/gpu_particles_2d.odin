@@ -21,6 +21,15 @@ ATLAS_LIMIT :: 4096
 // Every 4096 s of system time the times are moved back (`ParticleSystemUpdate`): a 32 bit float keeps half a millisecond there.
 REBASE_TIME :: 4096
 
+// The ring is cut into PARTICLE_BLOCKS blocks, each keeps the latest death of what was written into it: a draw covers only the blocks that
+// can still hold a living particle (`ParticleSystemDrawRanges`), so a ring that stays mostly dead after a peak (a battle, an explosion)
+// costs what lives, not what once lived. A long lived particle keeps only its own block in the draw. Fixed: no buffer from the caller.
+PARTICLE_BLOCKS :: 256
+// At most this many draws a frame; dead stretches shorter than DRAW_GAP_MIN slots are drawn through (a dead slot costs about 0.6 ns on the
+// GPU, a draw call more than a few thousand of them)
+DRAW_RANGES_MAX :: 4
+DRAW_GAP_MIN :: 8192
+
 // `GpuParticle.flags`
 FLAG_FADE :: 1 // the alpha rises and falls over the life (4t(1-t) times the tint's alpha), the curve of the CPU dust demo
 
@@ -143,6 +152,8 @@ ParticleSystem :: struct {
     refused:    int,
     replaced:   int,
     last_death: f32,
+    block_slots: int,          // slots a block covers (the ring over PARTICLE_BLOCKS, rounded up)
+    block_death: [PARTICLE_BLOCKS]f32, // the latest death of a particle written into each block: past it the block holds nothing living
     curves:     ParticleCurves, // the curve rows of the atlas (SpawnParams.color_curve, size_curve), for ParticleEvaluate on the CPU
     dirty_first, dirty_count: int,
     rebased:    bool,
@@ -206,6 +217,7 @@ ParticleState :: struct {
 ParticleSystemInit :: proc(s: ^ParticleSystem, buffer: []GpuParticle, seed: u64 = 1, when_full: WhenFull = .REFUSE) {
     assert(len(buffer) > 0)
     s^ = {particles = buffer, rng = seed if seed != 0 else 1, when_full = when_full}
+    s.block_slots = (len(buffer) + PARTICLE_BLOCKS - 1) / PARTICLE_BLOCKS
     for &p in buffer {
         p = {}
     }
@@ -220,6 +232,9 @@ ParticleSystemUpdate :: proc(s: ^ParticleSystem, delta_time: f32) {
     }
     s.time -= REBASE_TIME
     s.last_death -= REBASE_TIME
+    for &death in s.block_death {
+        death -= REBASE_TIME
+    }
     for &p in s.particles[:s.high_water] {
         p.spawn_time -= REBASE_TIME
     }
@@ -263,6 +278,8 @@ ParticleSystemSpawnAt :: proc(s: ^ParticleSystem, params: SpawnParams, count: in
         born: f32 = s.time - back - (spread * (f32(i) + 0.5) / f32(count) if spread > 0 else 0)
         slot^ = particleMake(s, params, born)
         s.last_death = max(s.last_death, born + slot.lifetime)
+        block: ^f32 = &s.block_death[s.next / s.block_slots]
+        block^ = max(block^, born + slot.lifetime)
         markDirty(s, s.next)
         s.high_water = max(s.high_water, s.next + 1)
         burst.span = (s.next - burst.first + capacity) % capacity + 1
@@ -320,6 +337,9 @@ ParticleSystemClear :: proc(s: ^ParticleSystem) {
     }
     s.dirty_first, s.dirty_count = 0, s.high_water
     s.last_death = s.time
+    for &death in s.block_death {
+        death = s.time
+    }
 }
 
 // The slots written since the last ParticleSystemClean, as up to two runs of the ring (first, count).
@@ -348,6 +368,47 @@ ParticleSystemClean :: proc(s: ^ParticleSystem) {
 // How many instances a draw needs; 0: nothing living, skip the draw call.
 ParticleSystemDrawCount :: proc(s: ^ParticleSystem) -> int {
     return s.high_water if s.time < s.last_death else 0
+}
+
+// The runs of slots a draw needs, (first, count) in slot order: the blocks that can still hold a living particle, dead stretches shorter
+// than DRAW_GAP_MIN drawn through, at most DRAW_RANGES_MAX runs (the smallest gaps are closed first). Every living slot is in one; the dead
+// ones inside cost four vertex shader runs each and no pixels. A glue draws each run with the ring offset by `first`. None: skip the draw.
+ParticleSystemDrawRanges :: proc(s: ^ParticleSystem) -> (ranges: [DRAW_RANGES_MAX][2]int, count: int) {
+    if s.time >= s.last_death || s.high_water == 0 {
+        return
+    }
+    // runs of living blocks, as [first, end) in slots
+    runs: [PARTICLE_BLOCKS][2]int
+    run_count: int = 0
+    blocks: int = (s.high_water + s.block_slots - 1) / s.block_slots
+    for b in 0 ..< blocks {
+        if s.time >= s.block_death[b] {
+            continue
+        }
+        first: int = b * s.block_slots
+        end: int = min(first + s.block_slots, s.high_water)
+        if run_count > 0 && first - runs[run_count - 1][1] < DRAW_GAP_MIN {
+            runs[run_count - 1][1] = end
+        } else {
+            runs[run_count] = {first, end}
+            run_count += 1
+        }
+    }
+    for run_count > DRAW_RANGES_MAX {
+        smallest: int = 1
+        for r in 2 ..< run_count {
+            if runs[r][0] - runs[r - 1][1] < runs[smallest][0] - runs[smallest - 1][1] {
+                smallest = r
+            }
+        }
+        runs[smallest - 1][1] = runs[smallest][1]
+        copy(runs[smallest:run_count - 1], runs[smallest + 1:run_count])
+        run_count -= 1
+    }
+    for r in 0 ..< run_count {
+        ranges[r] = {runs[r][0], runs[r][1] - runs[r][0]}
+    }
+    return ranges, run_count
 }
 
 // Living particles, counted on the CPU (for a HUD or a test).

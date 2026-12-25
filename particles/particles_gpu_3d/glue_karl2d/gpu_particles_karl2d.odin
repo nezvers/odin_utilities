@@ -131,7 +131,8 @@ DrawerGpuMs :: proc(d: ^Drawer) -> (ms: f32, ok: bool) {
 // that depth (see SceneDepth). Nothing is drawn when nothing lives.
 DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: k2.Texture, nearest: bool = false, scene: SceneDepth = {}) {
     DrawerUpload(d, s)
-    drawInstances(d, s, gp.ParticleSystemDrawCount(s), atlas, nearest, scene, false)
+    ranges, count := gp.ParticleSystemDrawRanges(s)
+    drawInstances(d, s, ranges[:count], atlas, nearest, scene, false)
 }
 
 // Draws the ring back to front: `order` is `b.order[:count]` after `ParticleSystemSortOrder(s, ...)`, the slots farthest first. Only
@@ -148,12 +149,13 @@ DrawerDrawSorted :: proc(d: ^Drawer, s: ^gp.ParticleSystem, order: []f32, atlas:
         k2.update_texture(d.order, slice.to_bytes(order[rows * ORDER_WIDTH:]), {0, f32(rows), f32(rest), 1})
     }
     d.uploaded += len(order) * size_of(f32)
-    drawInstances(d, s, len(order), atlas, nearest, scene, true)
+    drawInstances(d, s, {{0, len(order)}}, atlas, nearest, scene, true)
 }
 
+// `ranges`: runs of the ring (first, count), one draw each with the first slot in material.user[2].y; sorted: one run of the order.
 @(private)
-drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, count: int, atlas: k2.Texture, nearest: bool, scene: SceneDepth, sorted: bool) {
-    if count == 0 {
+drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas: k2.Texture, nearest: bool, scene: SceneDepth, sorted: bool) {
+    if len(ranges) == 0 || ranges[0][1] == 0 {
         return
     }
     material: k2.R3d_Material = k2.r3d_material_default()
@@ -175,9 +177,14 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, count: int, atlas: k2.T
         material.occlusion_map = d.order
         material.user[2] = {1, 0, 0, 0}
     }
-    // the layer sends a draw inside a scene at once, so the timer holds this draw alone (nothing is timed outside a scene)
+    // the layer sends a draw inside a scene at once, so the timer holds these draws alone (nothing is timed outside a scene)
     timed: bool = k2.r3d_timer_begin()
-    k2.r3d_draw_buffer(d.mesh, material, d.buffer, count)
+    for r in ranges {
+        if !sorted {
+            material.user[2].y = f32(r[0])
+        }
+        k2.r3d_draw_buffer(d.mesh, material, d.buffer, r[1])
+    }
     if timed { k2.r3d_timer_end() }
 }
 
