@@ -1,22 +1,34 @@
 package splats
 
-// A Zstandard frame ENCODER that entropy codes bytes with Huffman and does nothing else: every block is a literals section (Huffman coded, the
-// table sent with the block) followed by zero sequences, or a raw block, or an RLE block, whichever is smallest. There is no search for repeated
-// strings, so it gains what the order 0 entropy of the bytes allows (SPZ streams: positions and rotations hardly, alphas, scales and harmonics
-// well) and nothing from repeats. Any zstd reader takes the frames; `ZstdDecode` is the check, and libzstd (Python 3.14) decodes them too.
+// A Zstandard frame ENCODER. Every block is the smallest of: raw, RLE, Huffman coded literals with no sequences, and Huffman (or raw, or RLE)
+// literals with the sequences of a match finder (`zstd_sequences.odin`: hash chains inside the block, repeat offsets, the predefined FSE tables).
+// Any zstd reader takes the frames; `ZstdDecode` is the check, and libzstd (Python 3.14) decodes them too.
 //
-// Memory: the caller gives the output (`ZstdEncodeBound` is its size in the worst case: stored blocks) and a `ZstdEncoder` (one block of scratch,
-// 129 KB). Nothing allocates.
+// Memory: the caller gives the output (`ZstdEncodeBound` is its size in the worst case: stored blocks) and a `ZstdEncoder` (about 2 MB of scratch:
+// two blocks, the literals, the sequences and the match finder tables). Nothing allocates.
 //
 // What is in it: Huffman codes of at most 11 bits (a skewed histogram is flattened until the tree is that deep: slightly longer codes than the
 // optimum, always a complete code), the weights of the table written as 4 bit nibbles (128 symbols or fewer) or FSE coded (two states, accuracy 6),
-// one stream or four. What is not: sequences (so no match finding), tables shared between blocks (every block sends its own), dictionaries.
-
+// one stream or four. What is not: tables of the sequences of its own (only the predefined ones), matches that reach into an earlier block, tables
+// shared between blocks (every block sends its own), dictionaries.
 
 ZSTD_ENCODER_BLOCK :: ZSTD_BLOCK_MAX + 1024
 
 ZstdEncoder :: struct {
-    block: [ZSTD_ENCODER_BLOCK]u8, // a compressed block before it is known to be smaller than the raw one
+    block:     [ZSTD_ENCODER_BLOCK]u8, // a compressed block before it is known to be smaller than the raw one: literals only
+    alt:       [ZSTD_ENCODER_BLOCK]u8, // the same with sequences, so the smaller of the two can be taken
+    literals:  [ZSTD_BLOCK_MAX]u8, // what the matches leave
+    sequences: [ZSTD_SEQUENCES_MAX]ZstdSequence,
+    head:      [1 << ZSTD_HASH_BITS]u32, // match finder: last position + 1 of each hash of 3 bytes
+    chain:     [ZSTD_BLOCK_MAX]u32, // the position + 1 before a position with the same hash
+    lengths:   ZstdFse, // the predefined tables of the sequences, built on first use
+    offsets:   ZstdFse,
+    matches:   ZstdFse,
+    work:      [3]ZstdFse, // the tables a block describes itself: length, offset, match
+    lookup:    [3]ZstdLookup,
+    ll_base:   [ZSTD_LL_MAX + 1]u32,
+    ml_base:   [ZSTD_ML_MAX + 1]u32,
+    ready:     bool,
 }
 
 // The size of a frame of `content` bytes at most: stored blocks.
@@ -26,7 +38,7 @@ ZstdEncodeBound :: proc(content: int) -> int {
 }
 
 // Bits that are packed lowest first into bytes: the order a forward reader (the table description) and, read from the end, a backward stream have.
-@(private = "file")
+@(private)
 ZstdBitWriter :: struct {
     data:     []u8,
     at:       int,
@@ -35,7 +47,7 @@ ZstdBitWriter :: struct {
     overflow: bool,
 }
 
-@(private = "file")
+@(private)
 zstdPut :: proc(w: ^ZstdBitWriter, value: u64, n: int) {
     w.pending |= value << uint(w.count)
     w.count += n
@@ -52,7 +64,7 @@ zstdPut :: proc(w: ^ZstdBitWriter, value: u64, n: int) {
 }
 
 // The last partial byte of a forward description.
-@(private = "file")
+@(private)
 zstdFlush :: proc(w: ^ZstdBitWriter) -> int {
     if w.count > 0 {
         if w.at >= len(w.data) {
@@ -67,7 +79,7 @@ zstdFlush :: proc(w: ^ZstdBitWriter) -> int {
 }
 
 // A backward stream ends with a marker bit above its data.
-@(private = "file")
+@(private)
 zstdCloseBackward :: proc(w: ^ZstdBitWriter) -> int {
     zstdPut(w, 1, 1)
     return zstdFlush(w)
@@ -132,7 +144,7 @@ zstdHuffmanLengths :: proc(freq: ^[256]u32, length: ^[256]u8) -> (max_length: in
 }
 
 // The description of a table of normalized counts (the inverse of `zstdReadCounts`): `counts[0 ..< symbols]` are not negative and add up to 1 << log.
-@(private = "file")
+@(private)
 zstdWriteCounts :: proc(out: []u8, counts: []i16, symbols, log: int) -> (n: int, ok: bool) {
     w: ZstdBitWriter = {data = out}
     zstdPut(&w, u64(log - 5), 4)
@@ -287,7 +299,7 @@ zstdHuffmanStreamEncode :: proc(out: []u8, symbols: []u8, code: ^[256]u16, lengt
 
 // A Huffman coded literals section for `literals` (at least 2 different bytes) into `out`; returns its size, not ok when it does not fit or no table can
 // be written.
-@(private = "file")
+@(private)
 zstdEncodeLiterals :: proc(out: []u8, literals: []u8) -> (n: int, ok: bool) {
     freq: [256]u32
     for b in literals { freq[b] += 1 }
@@ -353,11 +365,12 @@ zstdEncodeLiterals :: proc(out: []u8, literals: []u8) -> (n: int, ok: bool) {
 ZstdEncodeFrame :: proc(out: []u8, src: []u8, encoder: ^ZstdEncoder) -> (n: int, ok: bool) {
     if len(out) < ZstdEncodeBound(len(src)) { return }
     size: u32 = u32(len(src))
-    // descriptor 0x84: a 4 byte content size and a checksum; window descriptor 0x38: a window of 128 KiB, the size of a block (no block looks back)
+    // descriptor 0x84: a 4 byte content size and a checksum; window descriptor 0x38: a window of 128 KiB, the size of a block (a match looks back inside its block only)
     header: [10]u8 = {0x28, 0xb5, 0x2f, 0xfd, 0x84, 0x38, u8(size), u8(size >> 8), u8(size >> 16), u8(size >> 24)}
     copy(out, header[:])
     at: int = 10
     offset: int = 0
+    reps: [3]int = {1, 4, 8} // the repeat offsets a frame starts with; blocks without sequences leave them
     for {
         piece: []u8 = src[offset:][:min(ZSTD_BLOCK_MAX, len(src) - offset)]
         last: u32 = 1 if offset + len(piece) == len(src) else 0
@@ -369,11 +382,19 @@ ZstdEncodeFrame :: proc(out: []u8, src: []u8, encoder: ^ZstdEncoder) -> (n: int,
         if all_same {
             kind, body = 1, piece[:1] // one byte, repeated: the block size is the length of the run
         } else if encoder != nil && len(piece) >= 32 {
+            best: int = len(piece)
             literals_size, literals_ok := zstdEncodeLiterals(encoder.block[:], piece)
             // after the literals: no sequences
-            if literals_ok && literals_size + 1 < len(piece) {
+            if literals_ok && literals_size + 1 < best {
                 encoder.block[literals_size] = 0
-                kind, body = 2, encoder.block[:literals_size + 1]
+                best = literals_size + 1
+                kind, body = 2, encoder.block[:best]
+            }
+            next_reps: [3]int = reps
+            sequences_size, sequences_ok := zstdSequenceBlock(encoder, piece, &next_reps, encoder.alt[:])
+            if sequences_ok && sequences_size < best {
+                kind, body = 2, encoder.alt[:sequences_size]
+                reps = next_reps
             }
         }
         block_size: int = len(piece) if kind == 1 else len(body)

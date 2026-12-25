@@ -4,7 +4,7 @@ package splats
 // harmonics are given), so a cloud that was decoded and edited can go back out, and the files other tools (the spz library of Niantic) read.
 //
 // The caller gives all memory: `SpzV4WriteSizes` says how big `out` and `scratch` have to be (`out` for the worst case: the frames stored). With a
-// `ZstdEncoder` the zstd frames are Huffman coded (`zstd_encode.odin`: no match finding, only the order 0 entropy of the bytes), without one they are
+// `ZstdEncoder` the zstd frames are compressed (`zstd_encode.odin`, `zstd_sequences.odin`: a match finder and Huffman coded literals), without one they are
 // stored (raw blocks, with the content size and the xxHash64 checksum of a real frame); any zstd reader takes both. The size returned is what was written.
 //
 // What is lost is what the format has: positions are 24 bit fixed point with `fractional_bits` fractional bits (12 gives 1/4096 up to 2048), scales a

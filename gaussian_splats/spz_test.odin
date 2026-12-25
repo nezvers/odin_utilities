@@ -315,7 +315,7 @@ real_spz_version_4_writer_compresses_with_huffman :: proc(t: ^testing.T) {
     coded_n, coded_ok := SpzV4Write(all, sh, 3, 12, scratch, coded, encoder)
     testing.expect(t, coded_ok)
     // the harmonics (35 MB, most values near the middle of a byte) alone shrink to about a quarter
-    testing.expect(t, coded_n < stored_n * 6 / 10, fmt.tprint(coded_n, "of", stored_n))
+    testing.expect(t, coded_n < stored_n * 45 / 100, fmt.tprint(coded_n, "of", stored_n))
     plain_stored: []u8 = make([]u8, SpzV4PlainSize(stored[:stored_n]) or_else 0)
     defer delete(plain_stored)
     plain_coded: []u8 = make([]u8, len(plain_stored))
