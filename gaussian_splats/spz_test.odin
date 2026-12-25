@@ -111,3 +111,173 @@ real_spz_decodes :: proc(t: ^testing.T) {
         testing.expect_value(t, SpzDecodeSh(plain, sh), degree)
     }
 }
+
+// A few hundred splats from a generator that repeats: any position, size, colour, turn and harmonics the file can hold.
+spzWriteScene :: proc(count: int, sh_degree: int) -> (splats: []Splat, sh: []f16) {
+    state: u64 = 777
+    next :: proc(state: ^u64) -> f32 {
+        state^ = state^ * 6364136223846793005 + 1442695040888963407
+        return f32(state^ >> 40) / f32(1 << 24)
+    }
+    splats = make([]Splat, count, context.temp_allocator)
+    per: int = ShPerSplat(sh_degree) if sh_degree > 0 else 0
+    sh = make([]f16, count * per, context.temp_allocator)
+    for i in 0 ..< count {
+        position: [3]f32 = {(next(&state) - 0.5) * 400, (next(&state) - 0.5) * 400, (next(&state) - 0.5) * 400}
+        scale: [3]f32 = {math.exp(next(&state) * 8 - 6), math.exp(next(&state) * 8 - 6), math.exp(next(&state) * 8 - 6)}
+        color: [4]u8 = {u8(next(&state) * 255), u8(next(&state) * 255), u8(next(&state) * 255), u8(next(&state) * 255)}
+        rotation: [4]f32 = {next(&state) - 0.5, next(&state) - 0.5, next(&state) - 0.5, next(&state) - 0.5}
+        splats[i] = SplatMake(position[:], scale[:], color, rotation)
+        splats[i].id = u32(i)
+        for k in 0 ..< per { sh[i * per + k] = f16((next(&state) - 0.5) * 1.6) }
+    }
+    return
+}
+
+@(test)
+spz_version_4_writer_reads_back_what_it_wrote :: proc(t: ^testing.T) {
+    COUNT :: 400
+    splats, sh := spzWriteScene(COUNT, 2)
+    out_bytes, scratch_bytes, sized := SpzV4WriteSizes(COUNT, 2)
+    testing.expect(t, sized)
+    out: []u8 = make([]u8, out_bytes, context.temp_allocator)
+    scratch: []u8 = make([]u8, scratch_bytes, context.temp_allocator)
+    n, ok := SpzV4Write(splats, sh, 2, 12, scratch, out)
+    testing.expect(t, ok && n == out_bytes, fmt.tprint(ok, n, out_bytes))
+    testing.expect(t, SpzIsV4(out))
+    plain_bytes, plain_sized := SpzV4PlainSize(out)
+    testing.expect(t, plain_sized)
+    plain: []u8 = make([]u8, plain_bytes, context.temp_allocator)
+    testing.expect(t, SpzV4Unpack(out, plain, zstdScratch()))
+    back: []Splat = make([]Splat, COUNT, context.temp_allocator)
+    read, decoded := SpzDecode(plain, back)
+    testing.expect(t, decoded && read == COUNT)
+    SplatsFlipZ(back) // the reader's caller does it: the file's frame is right, up, back
+    back_sh: []f16 = make([]f16, COUNT * ShPerSplat(2), context.temp_allocator)
+    testing.expect_value(t, SpzDecodeSh(plain, back_sh), 2)
+    for i in 0 ..< COUNT {
+        a, b: Splat = splats[i], back[i]
+        for k in 0 ..< 3 { testing.expect(t, abs(a.position[k] - b.position[k]) <= 1.0 / 8192 + 1e-4, fmt.tprint("position", i, k, a.position, b.position)) }
+        testing.expect_value(t, b.color.a, a.color.a)
+        for k in 0 ..< 3 {
+            // the colour goes through a byte of the 0.15 scaled coefficient: about 2 steps of 255
+            testing.expect(t, abs(int(a.color[k]) - int(b.color[k])) <= 2, fmt.tprint("colour", i, k, a.color, b.color))
+        }
+        scales_a, scales_b: [3]f32 = SplatScales(a), SplatScales(b)
+        for k in 0 ..< 3 {
+            // a byte of 1/16 of a log step: within 3.2 percent either way, the clamp at the ends of the byte aside
+            ratio: f32 = scales_b[k] / scales_a[k]
+            testing.expect(t, ratio > 0.96 && ratio < 1.04, fmt.tprint("scale", i, k, scales_a, scales_b))
+        }
+        // the same ellipsoid: each unit axis of the written splat points where the original did (a mirror may turn an axis around)
+        for k in 0 ..< 3 {
+            da: [3]f32 = a.axes[k] / scales_a[k]
+            db: [3]f32 = b.axes[k] / scales_b[k]
+            testing.expect(t, abs(da.x * db.x + da.y * db.y + da.z * db.z) > 0.995, fmt.tprint("axis", i, k))
+        }
+        for k in 0 ..< ShPerSplat(2) {
+            testing.expect(t, abs(f32(sh[i * ShPerSplat(2) + k]) - f32(back_sh[i * ShPerSplat(2) + k])) <= 1.0 / 128 + 1e-3, fmt.tprint("sh", i, k))
+        }
+    }
+}
+
+@(test)
+spz_version_4_writer_checks_its_buffers_and_positions :: proc(t: ^testing.T) {
+    splats, sh := spzWriteScene(10, 0)
+    out_bytes, scratch_bytes, _ := SpzV4WriteSizes(10, 0)
+    out: []u8 = make([]u8, out_bytes, context.temp_allocator)
+    scratch: []u8 = make([]u8, scratch_bytes, context.temp_allocator)
+    _, ok := SpzV4Write(splats, nil, 0, 12, scratch, out)
+    testing.expect(t, ok)
+    _, ok = SpzV4Write(splats, nil, 0, 12, scratch, out[:out_bytes - 1])
+    testing.expect(t, !ok, "an output that is one byte short")
+    _, ok = SpzV4Write(splats, nil, 0, 12, scratch[:scratch_bytes - 1], out)
+    testing.expect(t, !ok, "a scratch that is one byte short")
+    _, ok = SpzV4Write(splats, nil, 0, 24, scratch, out)
+    testing.expect(t, !ok, "more fractional bits than a 24 bit position holds")
+    far: []Splat = make([]Splat, 1, context.temp_allocator)
+    far[0] = splats[0]
+    far[0].position.x = 3000 // 3000 * 4096 does not fit 24 bits
+    _, ok = SpzV4Write(far, nil, 0, 12, scratch, out)
+    testing.expect(t, !ok, "a position that does not fit")
+    far[0].position.x = math.nan_f32()
+    _, ok = SpzV4Write(far, nil, 0, 12, scratch, out)
+    testing.expect(t, !ok, "a position that is not a number")
+    // harmonics of degree 1 asked for but too few given
+    more, more_sh := spzWriteScene(4, 1)
+    big_out, big_scratch, _ := SpzV4WriteSizes(4, 1)
+    out_1: []u8 = make([]u8, big_out, context.temp_allocator)
+    scratch_1: []u8 = make([]u8, big_scratch, context.temp_allocator)
+    _, ok = SpzV4Write(more, more_sh[:len(more_sh) - 1], 1, 12, scratch_1, out_1)
+    testing.expect(t, !ok, "harmonics that are one number short")
+    _, ok = SpzV4Write(more, more_sh, 1, 12, scratch_1, out_1)
+    testing.expect(t, ok)
+    _, _, sized := SpzV4WriteSizes(4, 4)
+    testing.expect(t, !sized, "degree 4 is not written")
+    _ = sh
+}
+
+@(test)
+spz_version_4_writer_makes_a_big_file_in_blocks :: proc(t: ^testing.T) {
+    // 20 000 splats: the positions stream is 180 KB, two blocks of a frame
+    COUNT :: 20000
+    splats, _ := spzWriteScene(COUNT, 0)
+    out_bytes, scratch_bytes, _ := SpzV4WriteSizes(COUNT, 0)
+    out: []u8 = make([]u8, out_bytes, context.temp_allocator)
+    scratch: []u8 = make([]u8, scratch_bytes, context.temp_allocator)
+    n, ok := SpzV4Write(splats, nil, 0, 12, scratch, out)
+    testing.expect(t, ok && n == out_bytes)
+    plain: []u8 = make([]u8, SpzV4PlainSize(out) or_else 0, context.temp_allocator)
+    testing.expect(t, SpzV4Unpack(out, plain, zstdScratch()))
+    testing.expect_value(t, SpzCount(plain), COUNT)
+}
+
+@(test)
+real_spz_version_4_writer_round_trips :: proc(t: ^testing.T) {
+    path: string = #directory + "../assets/gaussian_splats/hornedlizard.spz"
+    packed, err := os.read_entire_file(path, context.allocator)
+    if err != nil {
+        fmt.println("SKIPPED: assets/gaussian_splats/hornedlizard.spz is not there (git ignored)")
+        return
+    }
+    defer delete(packed)
+    unpacked: [dynamic]u8
+    defer delete(unpacked)
+    testing.expect(t, deflate.decompress_gzip(&unpacked, packed) == nil)
+    count: int = SpzCount(unpacked[:])
+    all: []Splat = make([]Splat, count)
+    defer delete(all)
+    n, ok := SpzDecode(unpacked[:], all)
+    testing.expect(t, ok && n == count)
+    SplatsFlipZ(all)
+    sh: []f16 = make([]f16, count * ShPerSplat(3))
+    defer delete(sh)
+    testing.expect_value(t, SpzDecodeSh(unpacked[:], sh), 3)
+    out_bytes, scratch_bytes, _ := SpzV4WriteSizes(count, 3)
+    out: []u8 = make([]u8, out_bytes)
+    defer delete(out)
+    scratch: []u8 = make([]u8, scratch_bytes)
+    defer delete(scratch)
+    written, wrote := SpzV4Write(all, sh, 3, 12, scratch, out)
+    testing.expect(t, wrote && written == out_bytes)
+    plain: []u8 = make([]u8, SpzV4PlainSize(out) or_else 0)
+    defer delete(plain)
+    scratch_z: ^ZstdScratch = new(ZstdScratch)
+    defer free(scratch_z)
+    testing.expect(t, SpzV4Unpack(out, plain, scratch_z))
+    back: []Splat = make([]Splat, count)
+    defer delete(back)
+    read, decoded := SpzDecode(plain, back)
+    testing.expect(t, decoded && read == count)
+    SplatsFlipZ(back)
+    worst_position: f32 = 0
+    for i in 0 ..< count {
+        for k in 0 ..< 3 { worst_position = max(worst_position, abs(all[i].position[k] - back[i].position[k])) }
+        if all[i].color.a != back[i].color.a {
+            testing.expect(t, false, "alpha changed")
+            return
+        }
+    }
+    // the sample was written by the spz library with 12 fractional bits as well: the positions come back exactly
+    testing.expect(t, worst_position < 1.0 / 4096, fmt.tprint(worst_position))
+}
