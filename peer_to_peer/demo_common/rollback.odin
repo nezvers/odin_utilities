@@ -359,6 +359,19 @@ rollback_next_host :: proc(game: ^Rollback) -> int {
     return -1
 }
 
+// The `turn`-th player in line to host (0 is `rollback_next_host`): a successor that does not answer is passed over by the next one. The last in line stays last.
+rollback_nth_host :: proc(game: ^Rollback, turn: int) -> int {
+    found: int = -1
+    seen: int
+    for player in 0 ..< ROLLBACK_PLAYERS {
+        if player == game.host_player || game.sync.active & u32(1 << uint(player)) == 0 { continue }
+        found = player
+        if seen == turn { return found }
+        seen += 1
+    }
+    return found
+}
+
 // The elected guest: the old host leaves the match at its confirmed tick and `link` (a new Link, hosting) is the middle of the star from now on. Guests that connect to it report
 // with MESSAGE_HELLO and get the world. false: no checkpoint of the confirmed tick yet (try again).
 rollback_become_host :: proc(game: ^Rollback, link: ^p2p.Link) -> bool {
