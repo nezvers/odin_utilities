@@ -9,9 +9,10 @@ package relay
 // Limits: no TLS (put a TLS terminating proxy in front), no WebSocket framing (the browsers' transport is a separate step), one thread, polling instead of a readiness wait.
 
 import "core:net"
+import "core:strings"
 
 FRAME_MAX :: 1500
-IN_SIZE :: 2 + FRAME_MAX + 2                  // a whole frame and a little more
+IN_SIZE :: 4096                               // a whole frame, or the headers of a WebSocket opening request
 OUT_SIZE :: 16 * 1024
 AUTH_TIMEOUT_MS :: 10_000
 RATE :: #config(RELAY_RATE, 262_144)          // bytes a second one connection may send, sustained
@@ -28,9 +29,17 @@ Ban :: struct {
     until:        i64,
 }
 
+Mode :: enum u8 {
+    UNKNOWN,                                  // nothing read yet
+    RAW,                                      // [length u16 LE][payload]
+    WEBSOCKET,                                // one message per binary frame, after the handshake (websocket.odin)
+}
+
 Slot :: struct {
     used:      bool,
     closing:   bool,                          // flush what is queued, then close
+    mode:      Mode,
+    handshaken: bool,
     socket:    net.TCP_Socket,
     id:        u32,
     since:     i64,
@@ -123,18 +132,66 @@ slot_read :: proc(server: ^TcpServer, slot: ^Slot) {
             slot.closing = true
             return
         }
-        for slot.in_length >= 2 {
-            length: int = int(slot.input[0]) | int(slot.input[1]) << 8
-            if length == 0 || length > FRAME_MAX { slot.closing = true; return }
-            if slot.in_length < 2 + length { break }
-            failures: u64 = server.relay.failures
-            RelayReceive(&server.relay, slot.id, slot.input[2:2 + length], server.now)
-            if server.relay.failures != failures { note_failure(server, slot.address, server.now) }
-            copy(slot.input[:], slot.input[2 + length:slot.in_length])
-            slot.in_length -= 2 + length
-            // the relay may have put this connection out while it handled the frame
-            if slot.closing { return }
+        slot_process(server, slot)
+        if slot.closing { return }
+    }
+}
+
+// Takes the whole messages out of the input
+@(private)
+slot_process :: proc(server: ^TcpServer, slot: ^Slot) {
+    for slot.in_length >= 2 && !slot.closing {
+        input: []u8 = slot.input[:slot.in_length]
+        if slot.mode == .UNKNOWN {
+            // "GE" read as a length is above FRAME_MAX, so the two ways to start cannot be mixed up
+            if input[0] == 'G' && input[1] == 'E' {
+                if slot.in_length < 4 { return }
+                slot.mode = .WEBSOCKET if string(input[:4]) == "GET " else .RAW
+            } else {
+                slot.mode = .RAW
+            }
         }
+        consumed: int
+        message: []u8
+        switch slot.mode {
+        case .RAW, .UNKNOWN:
+            length: int = int(input[0]) | int(input[1]) << 8
+            if length == 0 || length > FRAME_MAX { slot.closing = true; return }
+            if slot.in_length < 2 + length { return }
+            message, consumed = input[2:2 + length], 2 + length
+        case .WEBSOCKET:
+            if slot.handshaken {
+                opcode, payload, used, state := WsRead(input)
+                if state == .NEED_MORE { return }
+                if state == .BAD { slot.closing = true; return }
+                consumed = used
+                #partial switch opcode {
+                case .BINARY: message = payload
+                case .PING: slot_queue(slot, .PONG, payload)
+                case .CLOSE: slot.closing = true
+                }
+            } else {
+                end: int = strings.index(string(input), "\r\n\r\n")
+                if end < 0 {
+                    if slot.in_length >= IN_SIZE { slot.closing = true }
+                    return
+                }
+                answer: [256]u8
+                n: int = WsHandshake(string(input[:end]), answer[:])
+                if n == 0 || slot.out_length + n > OUT_SIZE { slot.closing = true; return }
+                copy(slot.output[slot.out_length:], answer[:n])
+                slot.out_length += n
+                slot.handshaken = true
+                consumed = end + 4
+            }
+        }
+        if len(message) > 0 {
+            failures: u64 = server.relay.failures
+            RelayReceive(&server.relay, slot.id, message, server.now)
+            if server.relay.failures != failures { note_failure(server, slot.address, server.now) }
+        }
+        copy(slot.input[:], slot.input[consumed:slot.in_length])
+        slot.in_length -= consumed
     }
 }
 
@@ -159,13 +216,27 @@ tcp_send :: proc(user: rawptr, connection: u32, data: []byte) {
     server: ^TcpServer = cast(^TcpServer)user
     slot: ^Slot = &server.slots[connection & 0xFFFF]
     if !slot.used || slot.id != connection || slot.closing { return }
-    if len(data) == 0 || len(data) > FRAME_MAX || slot.out_length + 2 + len(data) > OUT_SIZE {
+    slot_queue(slot, .BINARY, data)
+}
+
+// Queues one message in the framing of the connection; a queue that is full ends the connection
+@(private)
+slot_queue :: proc(slot: ^Slot, opcode: WsOpcode, data: []byte) {
+    header: [4]u8
+    n: int
+    if slot.mode == .WEBSOCKET {
+        n = WsFrameHeader(header[:], opcode, len(data))
+    } else {
+        header[0], header[1] = u8(len(data)), u8(len(data) >> 8)
+        n = 2
+    }
+    if len(data) == 0 || len(data) > FRAME_MAX || slot.out_length + n + len(data) > OUT_SIZE {
         slot.closing = true                   // it cannot keep up: a reliable queue that is full ends the connection
         return
     }
-    slot.output[slot.out_length], slot.output[slot.out_length + 1] = u8(len(data)), u8(len(data) >> 8)
-    copy(slot.output[slot.out_length + 2:], data)
-    slot.out_length += 2 + len(data)
+    copy(slot.output[slot.out_length:], header[:n])
+    copy(slot.output[slot.out_length + n:], data)
+    slot.out_length += n + len(data)
 }
 
 @(private)

@@ -117,7 +117,7 @@ Pieces, with what each means here:
 3. **Forwarding**: host to one player, players to the host; counters for metrics. Pipe mode (connection to connection) is a second table entry.
 4. **HTTP API** for create, join, migration claim and authorize, status, drain, retire, ping. Needs an HTTP/1.1 server (we have a static file server only: request parsing,
    JSON bodies, keep alive, size limits) and TLS in front of it (a reverse proxy; a TLS server in Odin is not needed first, `tls13.odin` is a client).
-5. **WebSocket server** (RFC 6455: handshake, masking, ping/pong, fragmentation, limits) for browsers and proxies. We have the client side in the page (`p2p.js`, the browser's own WebSocket) and the
+5. (done 2026-12-26 in `relay/websocket.odin`, tested without a real browser) **WebSocket server** (RFC 6455: handshake, masking, ping/pong, fragmentation, limits) for browsers and proxies. We have the client side in the page (`p2p.js`, the browser's own WebSocket) and the
    HTTP upgrade of the DERP client; the server side is new. Could share the HTTP server's listener (an upgrade).
 6. **WebRTC for browsers**: `webrtc/` already is the answering side (ICE-lite, DTLS, SCTP) for one peer on a shared UDP socket, which is the role PurrRelay's Go gateway has. Needed:
    many peers on one socket (a peer table keyed by the remote address and the ICE user name), SCTP with several messages in flight and ordered/reliable channels in addition to our
