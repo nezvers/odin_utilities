@@ -202,6 +202,26 @@
             }
         },
         {
+            "name": "Run repair_live host",
+            "request": "launch",
+            "preLaunchTask": "Build Repair live",
+            "args": ["--host", "--repairs", "--loss", "10"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_repair_live.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_repair_live.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_repair_live.bin"
+            }
+        },
+        {
             "name": "Run meet host (Freenet room)",
             "request": "launch",
             "preLaunchTask": "Build Meet",
