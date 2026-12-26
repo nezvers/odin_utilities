@@ -3,6 +3,16 @@
  Libraries are bite sized and data only and avoiding allocations if possible.    
  Each one comes with demo example and if needed glue code at least for Raylib.    
 
+## Run a library demo
+Every library with a window has two thin demo programs that share one set of demos: `demo_raylib/` (raylib) and `demo_karl2d/` (Karl2D). Run them from this folder, and put the executable in the library's own folder with `-out:`, so every demo has its executable beside its assets and none overwrites another:
+
+```sh
+odin run tilemap/demo_raylib -out:tilemap/demo.exe     # raylib, writes tilemap/demo.exe (git ignored)
+odin run tilemap/demo_karl2d -out:tilemap/demo.exe     # the same demos on Karl2D
+```
+
+Libraries without a window (`binary_serialization`, `peer_to_peer`, ...) have no demo; run their tests with `odin test <library> -strict-style -vet`. A library's own `README.md` starts with its exact commands (`## Build and run`).
+
 ## Overview
 Left: what you want to make. Middle: the libraries for it, one folder each. Right: where it runs.
 
