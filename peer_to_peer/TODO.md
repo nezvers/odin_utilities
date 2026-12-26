@@ -24,7 +24,7 @@ Tick an item when it is done and verified (tests pass, committed).
 - [ ] (medium) Host migration for a star group: a room key from the pairing exchange, the first member that claims it hosts, the old host is probed 3 s first.
 - [ ] (medium) A refusal reason sent back for a wrong `INVITE_VERSION` or game hash (fixed offsets in the hello).
 - [ ] (low) Forward error correction on the reliable channel (GF(256) repair packets in proportion to the reported loss): measure with `tool/bench` on a lossy line first.
-- [ ] (low) Late join checkpoint (every 300 ticks) with a hash chain, a returning member claims its verified checkpoint.
+- [x] (low) Late join checkpoint (every `CHAIN_EVERY` = 300 ticks) with a hash chain: `SyncJoinOffer`, `SyncChainHead`, `SyncJoin` (verifies the donor's world against the head the other members report), `SyncJoinInputs`, `SyncJoinCatchUp`; tested with a lying donor (`SyncLateJoinTest`). Not done: carrying the offer and the head over the Link (messages), a returning member claiming its own old checkpoint (use `block_sync` against it), a signed head (the chain is 64 bit FNV).
 
 ## Low priority
 - [ ] Test the Kerberos login (the Negotiate scheme of an HTTP proxy, `proxy_sspi_windows.odin`) against a real Kerberos realm. Until then only the NTLM fallback was exercised (the computer

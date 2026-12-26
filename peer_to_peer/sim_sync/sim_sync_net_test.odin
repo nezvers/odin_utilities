@@ -290,3 +290,47 @@ SyncNetAdviseCostTest :: proc(t: ^testing.T) {
     for _ in 0 ..< ADVISE_EVERY * 2 { delay = SyncNetAdvise(&net, delay, 1, 12, 3, 8) }
     testing.expect_value(t, delay, 5)
 }
+
+// A third computer joins late: the world of a checkpoint from one member, its trust from the chain head another member reports, then the inputs since
+@(test)
+SyncLateJoinTest :: proc(t: ^testing.T) {
+    a := new(TestSync32)
+    b := new(TestSync32)
+    c := new(TestSync32)
+    defer { free(a); free(b); free(c) }
+    SyncInit(a, TestWorld{random = 12345}, TestStep)
+    SyncInit(b, TestWorld{random = 12345}, TestStep)
+    SyncInit(c, TestWorld{}, TestStep)
+    net_a, net_b: SyncNet
+    SyncNetInit(&net_a, 0b101, 0b010)
+    SyncNetInit(&net_b, 0b010, 0b101)
+    TestPlay(t, a, b, &net_a, &net_b, 700)
+    testing.expect(t, a.chain_count >= 2 && b.chain_count >= 2, "two checkpoints were closed")
+
+    world: TestWorld
+    info, ok := SyncJoinOffer(a, &world)
+    testing.expect(t, ok)
+    tick_b, head_b, ok_b := SyncChainHead(b)
+    testing.expect(t, ok_b && tick_b == info.tick, "the other member names the same checkpoint")
+
+    // a donor that lies about the world, or a head nobody agrees on, is refused and nothing changes
+    liar := world
+    liar.score[1] += 1
+    testing.expect(t, !SyncJoin(c, info, &liar, head_b), "a changed world")
+    forged := info
+    forged.head ~= 1
+    testing.expect(t, !SyncJoin(c, forged, &world, head_b), "a head that the others do not report")
+    testing.expect(t, !SyncJoin(c, info, &world, head_b ~ 1), "the others report another head")
+    testing.expect_value(t, c.tick, 0)
+
+    testing.expect(t, SyncJoin(c, info, &world, head_b), "the honest donor")
+    inputs: [400][3]TestInput
+    count := SyncJoinInputs(a, info.tick, inputs[:])
+    testing.expect(t, count > 20, "the donor has inputs after the checkpoint")
+    SyncJoinCatchUp(c, info.tick, inputs[:count])
+    last := info.tick + count
+    hash_a, ok_a := SyncHash(a, last)
+    hash_c, ok_c := SyncHash(c, last)
+    testing.expect(t, ok_a && ok_c, "hashes in the rings")
+    testing.expect_value(t, hash_c, hash_a)
+}
