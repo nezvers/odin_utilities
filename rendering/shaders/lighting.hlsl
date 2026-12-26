@@ -153,3 +153,79 @@ float r_shadow_pcf(float2 uv, float ref, float scale, int c, int size) {
 	return sum / 2704.0;
 }
 #endif
+
+#ifdef R_IBL_TEXEL
+// Image based light (pbrEvaluateIbl) from the atlas of rendering/lighting `EnvironmentBake`; the drawer defines R_IBL_TEXEL(int2)
+static const int R_IBL_WIDTH = 256;
+static const int R_IBL_SIZE = 128;
+static const int R_IBL_SH_ROW = 128;
+static const int R_IBL_LUT_ROW = 129;
+static const int R_IBL_LUT_SIZE = 32;
+static const float R_IBL_MAX_LOD = 6.0;
+
+float2 r_octa_encode(float3 n) {
+	float2 p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+	if (n.z < 0.0) {
+		p = (1.0 - abs(p.yx)) * float2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+	}
+	return p * 0.5 + 0.5;
+}
+
+float3 r_ibl_level(float3 dir, int level) {
+	int size = R_IBL_SIZE >> level;
+	int x0 = R_IBL_WIDTH - 2 * size;
+	float2 p = clamp(r_octa_encode(dir) * float(size) - 0.5, 0.0, float(size - 1));
+	int2 i = int2(p);
+	int2 j = min(i + 1, size - 1);
+	float2 w = p - float2(i);
+	float3 a = R_IBL_TEXEL(int2(x0 + i.x, i.y)).rgb;
+	float3 b = R_IBL_TEXEL(int2(x0 + j.x, i.y)).rgb;
+	float3 c = R_IBL_TEXEL(int2(x0 + i.x, j.y)).rgb;
+	float3 d = R_IBL_TEXEL(int2(x0 + j.x, j.y)).rgb;
+	return lerp(lerp(a, b, w.x), lerp(c, d, w.x), w.y);
+}
+
+float3 r_ibl_specular(float3 r, float lod) {
+	float l0 = floor(lod);
+	int i0 = int(l0);
+	int i1 = min(i0 + 1, int(R_IBL_MAX_LOD));
+	return lerp(r_ibl_level(r, i0), r_ibl_level(r, i1), lod - l0);
+}
+
+float3 r_ibl_irradiance(float3 N) {
+	float basis[9] = { 0.282094791773878, -0.488602511902919 * N.y, 0.488602511902919 * N.z, -0.488602511902919 * N.x,
+		1.092548430592079 * N.x * N.y, -1.092548430592079 * N.y * N.z, 0.315391565252520 * (3.0 * N.z * N.z - 1.0),
+		-1.092548430592079 * N.x * N.z, 0.546274215296039 * (N.x * N.x - N.y * N.y) };
+	float3 e = float3(0.0, 0.0, 0.0);
+	[unroll] for (int i = 0; i < 9; i++) {
+		e += R_IBL_TEXEL(int2(i, R_IBL_SH_ROW)).rgb * basis[i];
+	}
+	return e;
+}
+
+float2 r_ibl_brdf(float n_dot_v, float roughness) {
+	float2 p = clamp(float2(n_dot_v, roughness) * float(R_IBL_LUT_SIZE) - 0.5, 0.0, float(R_IBL_LUT_SIZE - 1));
+	int2 i = int2(p);
+	int2 j = min(i + 1, R_IBL_LUT_SIZE - 1);
+	float2 w = p - float2(i);
+	float2 a = R_IBL_TEXEL(int2(i.x, R_IBL_LUT_ROW + i.y)).rg;
+	float2 b = R_IBL_TEXEL(int2(j.x, R_IBL_LUT_ROW + i.y)).rg;
+	float2 c = R_IBL_TEXEL(int2(i.x, R_IBL_LUT_ROW + j.y)).rg;
+	float2 d = R_IBL_TEXEL(int2(j.x, R_IBL_LUT_ROW + j.y)).rg;
+	return lerp(lerp(a, b, w.x), lerp(c, d, w.x), w.y);
+}
+
+float3 r_ibl(float3 N, float3 V, float3 base_color, float metallic, float roughness) {
+	float n_dot_v = clamp(dot(N, V), 1e-4, 1.0);
+	float3 R = reflect(-V, N);
+	float3 F0 = lerp(float3(0.04, 0.04, 0.04), base_color, metallic);
+	float3 F0m = max(1.0 - roughness, F0);
+	float3 F = F0 + (F0m - F0) * pow(max(0.0, 1.0 - n_dot_v), 5.0);
+	float3 kD = (1.0 - F) * (1.0 - metallic);
+	float3 irradiance = max(r_ibl_irradiance(N), 0.0);
+	float3 diffuse = kD * base_color * irradiance / PBR_PI;
+	float3 prefiltered = r_ibl_specular(R, roughness * R_IBL_MAX_LOD);
+	float2 brdf = r_ibl_brdf(n_dot_v, roughness);
+	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
+}
+#endif

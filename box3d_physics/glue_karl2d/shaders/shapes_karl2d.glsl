@@ -63,7 +63,7 @@ void main() {
 
 layout(location = 0) out vec4 frag_color;
 
-#define B3_IBL_TEXEL(p) texelFetch(albedo_tex, p, 0)
+#define R_IBL_TEXEL(p) texelFetch(albedo_tex, p, 0)
 #define B3_SUN_SHADOW_HOOK b3_layer_shadow
 #define R_SHADOW_TAP b3_layer_tap
 

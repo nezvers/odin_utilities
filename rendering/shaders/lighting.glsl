@@ -186,3 +186,85 @@ float r_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size) {
 	return sum / 2704.0;
 }
 #endif
+
+#ifdef R_IBL_TEXEL
+// Image based light (pbrEvaluateIbl) from the atlas of rendering/lighting `EnvironmentBake` (the layout is described there): the drawer
+// defines R_IBL_TEXEL(ivec2) as a texel fetch of it, which turns this part on
+const int R_IBL_WIDTH = 256;
+const int R_IBL_SIZE = 128;
+const int R_IBL_SH_ROW = 128;
+const int R_IBL_LUT_ROW = 129;
+const int R_IBL_LUT_SIZE = 32;
+const float R_IBL_MAX_LOD = 6.0;
+
+vec2 r_octa_encode(vec3 n) {
+	vec2 p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+	if (n.z < 0.0) {
+		p = (1.0 - abs(p.yx)) * vec2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+	}
+	return p * 0.5 + 0.5;
+}
+
+// Bilinear read of an octahedral level, clamped at its border (EnvironmentLevelSample)
+vec3 r_ibl_level(vec3 dir, int level) {
+	int size = R_IBL_SIZE >> level;
+	int x0 = R_IBL_WIDTH - 2 * size;
+	vec2 p = clamp(r_octa_encode(dir) * float(size) - 0.5, vec2(0.0), vec2(float(size - 1)));
+	ivec2 i = ivec2(p);
+	ivec2 j = min(i + 1, ivec2(size - 1));
+	vec2 w = p - vec2(i);
+	vec3 a = R_IBL_TEXEL(ivec2(x0 + i.x, i.y)).rgb;
+	vec3 b = R_IBL_TEXEL(ivec2(x0 + j.x, i.y)).rgb;
+	vec3 c = R_IBL_TEXEL(ivec2(x0 + i.x, j.y)).rgb;
+	vec3 d = R_IBL_TEXEL(ivec2(x0 + j.x, j.y)).rgb;
+	return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+// textureLod of the prefiltered cube: two levels mixed by hand
+vec3 r_ibl_specular(vec3 r, float lod) {
+	float l0 = floor(lod);
+	int i0 = int(l0);
+	int i1 = min(i0 + 1, int(R_IBL_MAX_LOD));
+	return mix(r_ibl_level(r, i0), r_ibl_level(r, i1), lod - l0);
+}
+
+// pbrEvaluateShIrradiance: the nine coefficients of the atlas against the basis
+vec3 r_ibl_irradiance(vec3 N) {
+	float basis[9] = float[9](0.282094791773878, -0.488602511902919 * N.y, 0.488602511902919 * N.z, -0.488602511902919 * N.x,
+		1.092548430592079 * N.x * N.y, -1.092548430592079 * N.y * N.z, 0.315391565252520 * (3.0 * N.z * N.z - 1.0),
+		-1.092548430592079 * N.x * N.z, 0.546274215296039 * (N.x * N.x - N.y * N.y));
+	vec3 e = vec3(0.0);
+	for (int i = 0; i < 9; i++) {
+		e += R_IBL_TEXEL(ivec2(i, R_IBL_SH_ROW)).rgb * basis[i];
+	}
+	return e;
+}
+
+// The BRDF table at (n_dot_v, roughness), bilinear as the official LUT sampler
+vec2 r_ibl_brdf(float n_dot_v, float roughness) {
+	vec2 p = clamp(vec2(n_dot_v, roughness) * float(R_IBL_LUT_SIZE) - 0.5, vec2(0.0), vec2(float(R_IBL_LUT_SIZE - 1)));
+	ivec2 i = ivec2(p);
+	ivec2 j = min(i + 1, ivec2(R_IBL_LUT_SIZE - 1));
+	vec2 w = p - vec2(i);
+	vec2 a = R_IBL_TEXEL(ivec2(i.x, R_IBL_LUT_ROW + i.y)).rg;
+	vec2 b = R_IBL_TEXEL(ivec2(j.x, R_IBL_LUT_ROW + i.y)).rg;
+	vec2 c = R_IBL_TEXEL(ivec2(i.x, R_IBL_LUT_ROW + j.y)).rg;
+	vec2 d = R_IBL_TEXEL(ivec2(j.x, R_IBL_LUT_ROW + j.y)).rg;
+	return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+// pbrEvaluateIbl: SH diffuse plus the split sum specular, Fresnel-roughness on the diffuse share (Lagarde 2014)
+vec3 r_ibl(vec3 N, vec3 V, vec3 base_color, float metallic, float roughness) {
+	float n_dot_v = clamp(dot(N, V), 1e-4, 1.0);
+	vec3 R = reflect(-V, N);
+	vec3 F0 = mix(vec3(0.04), base_color, metallic);
+	vec3 F0m = max(vec3(1.0 - roughness), F0);
+	vec3 F = F0 + (F0m - F0) * pow(max(0.0, 1.0 - n_dot_v), 5.0);
+	vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+	vec3 irradiance = max(r_ibl_irradiance(N), vec3(0.0));
+	vec3 diffuse = kD * base_color * irradiance / PBR_PI;
+	vec3 prefiltered = r_ibl_specular(R, roughness * R_IBL_MAX_LOD);
+	vec2 brdf = r_ibl_brdf(n_dot_v, roughness);
+	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
+}
+#endif

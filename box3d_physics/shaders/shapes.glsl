@@ -3,7 +3,7 @@
 // its mains, the Karl2D glue splices it into glue_karl2d/shaders/shapes_karl2d.glsl, and glue_karl2d/shaders/shapes_karl2d.hlsl repeats it
 // in HLSL (change both). The lighting they share with every drawer (PBR, AgX, the Preetham sky, the shadow kernel) is rendering's
 // (rendering/shaders/lighting.glsl), put in front of this text (`GPU_SHAPES_GLSL`). Every instance is six vec4 (`GpuInstance` in scene_gpu.odin). Lighting is the official sun plus the image based
-// ambient (pbrEvaluateIbl, read from the atlas of scene_ibl.odin: the framework defines B3_IBL_TEXEL(ivec2) as a texel fetch of it), the
+// ambient (pbrEvaluateIbl, rendering's `r_ibl`, read from the atlas of scene_ibl.odin: the framework defines R_IBL_TEXEL(ivec2) as a texel fetch of it), the
 // sky is common/preetham.glsl; shadows and GTAO come later (TODO.md). AgX runs at the end of each fragment instead of a pass over an
 // RGBA16F target: the same for opaque surfaces, transparent ones blend after the curve.
 
@@ -28,92 +28,13 @@ vec3 proceduralGrid(vec2 line_xz, vec2 axis_xz, vec3 base_color, float cell_size
 	return result;
 }
 
-// The atlas of scene_ibl.odin (see there for the layout)
-const int B3_IBL_WIDTH = 256;
-const int B3_IBL_SIZE = 128;
-const int B3_IBL_SH_ROW = 128;
-const int B3_IBL_LUT_ROW = 129;
-const int B3_IBL_LUT_SIZE = 32;
-const float B3_IBL_MAX_LOD = 6.0;
-
-vec2 b3_octa_encode(vec3 n) {
-	vec2 p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
-	if (n.z < 0.0) {
-		p = (1.0 - abs(p.yx)) * vec2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
-	}
-	return p * 0.5 + 0.5;
-}
-
-// Bilinear read of an octahedral level, clamped at its border (GpuIblLevelSample)
-vec3 b3_ibl_level(vec3 dir, int level) {
-	int size = B3_IBL_SIZE >> level;
-	int x0 = B3_IBL_WIDTH - 2 * size;
-	vec2 p = clamp(b3_octa_encode(dir) * float(size) - 0.5, vec2(0.0), vec2(float(size - 1)));
-	ivec2 i = ivec2(p);
-	ivec2 j = min(i + 1, ivec2(size - 1));
-	vec2 w = p - vec2(i);
-	vec3 a = B3_IBL_TEXEL(ivec2(x0 + i.x, i.y)).rgb;
-	vec3 b = B3_IBL_TEXEL(ivec2(x0 + j.x, i.y)).rgb;
-	vec3 c = B3_IBL_TEXEL(ivec2(x0 + i.x, j.y)).rgb;
-	vec3 d = B3_IBL_TEXEL(ivec2(x0 + j.x, j.y)).rgb;
-	return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
-}
-
-// textureLod of the prefiltered cube: two levels mixed by hand
-vec3 b3_ibl_specular(vec3 r, float lod) {
-	float l0 = floor(lod);
-	int i0 = int(l0);
-	int i1 = min(i0 + 1, int(B3_IBL_MAX_LOD));
-	return mix(b3_ibl_level(r, i0), b3_ibl_level(r, i1), lod - l0);
-}
-
-// pbrEvaluateShIrradiance: the nine coefficients of the atlas against the basis
-vec3 b3_ibl_irradiance(vec3 N) {
-	float basis[9] = float[9](0.282094791773878, -0.488602511902919 * N.y, 0.488602511902919 * N.z, -0.488602511902919 * N.x,
-		1.092548430592079 * N.x * N.y, -1.092548430592079 * N.y * N.z, 0.315391565252520 * (3.0 * N.z * N.z - 1.0),
-		-1.092548430592079 * N.x * N.z, 0.546274215296039 * (N.x * N.x - N.y * N.y));
-	vec3 e = vec3(0.0);
-	for (int i = 0; i < 9; i++) {
-		e += B3_IBL_TEXEL(ivec2(i, B3_IBL_SH_ROW)).rgb * basis[i];
-	}
-	return e;
-}
-
-// The BRDF table at (n_dot_v, roughness), bilinear as the official LUT sampler
-vec2 b3_ibl_brdf(float n_dot_v, float roughness) {
-	vec2 p = clamp(vec2(n_dot_v, roughness) * float(B3_IBL_LUT_SIZE) - 0.5, vec2(0.0), vec2(float(B3_IBL_LUT_SIZE - 1)));
-	ivec2 i = ivec2(p);
-	ivec2 j = min(i + 1, ivec2(B3_IBL_LUT_SIZE - 1));
-	vec2 w = p - vec2(i);
-	vec2 a = B3_IBL_TEXEL(ivec2(i.x, B3_IBL_LUT_ROW + i.y)).rg;
-	vec2 b = B3_IBL_TEXEL(ivec2(j.x, B3_IBL_LUT_ROW + i.y)).rg;
-	vec2 c = B3_IBL_TEXEL(ivec2(i.x, B3_IBL_LUT_ROW + j.y)).rg;
-	vec2 d = B3_IBL_TEXEL(ivec2(j.x, B3_IBL_LUT_ROW + j.y)).rg;
-	return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
-}
-
-// pbrEvaluateIbl: SH diffuse plus the split sum specular, Fresnel-roughness on the diffuse share (Lagarde 2014)
-vec3 b3_ibl(vec3 N, vec3 V, vec3 base_color, float metallic, float roughness) {
-	float n_dot_v = clamp(dot(N, V), 1e-4, 1.0);
-	vec3 R = reflect(-V, N);
-	vec3 F0 = mix(vec3(0.04), base_color, metallic);
-	vec3 F0m = max(vec3(1.0 - roughness), F0);
-	vec3 F = F0 + (F0m - F0) * pow(max(0.0, 1.0 - n_dot_v), 5.0);
-	vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
-	vec3 irradiance = max(b3_ibl_irradiance(N), vec3(0.0));
-	vec3 diffuse = kD * base_color * irradiance / PBR_PI;
-	vec3 prefiltered = b3_ibl_specular(R, roughness * B3_IBL_MAX_LOD);
-	vec2 brdf = b3_ibl_brdf(n_dot_v, roughness);
-	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
-}
-
 // Sun shadows (scene_shadow.odin). The framework defines R_SHADOW_TAP (rendering/shaders/lighting.glsl): one hardware compare in the
 // cascade's quadrant, half a texel inside it. raylib reads its own depth texture, Karl2D the layer's sun shadow (its hook
 // answers before any of this). The values of the frame are a row of the atlas.
 const int B3_SHADOW_ROW = 161;
 
 vec4 b3_shadow_value(int i) {
-	return B3_IBL_TEXEL(ivec2(i, B3_SHADOW_ROW));
+	return R_IBL_TEXEL(ivec2(i, B3_SHADOW_ROW));
 }
 
 // sampleCascade of shapes/cube.glsl: the lookup moved along the normal (so contact shadows stay welded), then the kernel; `pcf` false is
@@ -189,7 +110,7 @@ vec4 b3_shade(vec3 N, vec3 V, vec3 L, vec4 sun, vec3 base, vec4 material, float 
 	float n_dot_l = max(dot(N, L), 0.0);
 	float shadow = n_dot_l > 0.0 ? b3_shadow(world, eye, N, n_dot_l) : 1.0;
 	vec3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
-	vec3 ambient = b3_ibl(N, V, base, material.x, material.y);
+	vec3 ambient = r_ibl(N, V, base, material.x, material.y);
 	return vec4(r_tonemap(direct + ambient, tone) * alpha, alpha);
 }
 

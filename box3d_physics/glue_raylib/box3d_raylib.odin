@@ -37,7 +37,7 @@ uniform vec4 u_grid;
 uniform vec2 u_sky;
 uniform sampler2D u_ibl;
 uniform sampler2DShadow u_shadow;
-#define B3_IBL_TEXEL(p) texelFetch(u_ibl, p, 0)
+#define R_IBL_TEXEL(p) texelFetch(u_ibl, p, 0)
 #define R_SHADOW_TAP b3_hardware_tap
 out vec4 out_color;
 float b3_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {

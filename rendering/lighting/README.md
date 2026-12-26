@@ -8,6 +8,9 @@ odin test . -strict-style -vet   # from rendering/lighting
 
 Framework agnostic lighting arithmetic for the GPU drawers. Sun shadows: `ShadowFitCascades` (one map or up to four PSSM cascades between two view distances, `ShadowSettings`), `ShadowFitSlice` (one slice of the view), `ShadowSplit`, `ShadowSliceSphere`, `ShadowProject` (a world point into a fit's light space) and `ShadowQuadrant` (where cascade c lies in the map). A `ShadowFit` has the light rows, the snapped centre, one texel in world units and the depth bias. The fit is the one of the official Box3D samples and of the Karl2D 3D layer: slice spheres, centres snapped to whole texels so still edges do not crawl, a caster margin toward the sun.
 
+
+Image based light of a sky: `EnvironmentBake` (the Preetham sky of the official Box3D samples) or `EnvironmentBakeWith` (any radiance) writes one RGBA32F atlas of the caller, `ENVIRONMENT_WIDTH` x `ENVIRONMENT_HEIGHT` (256 x 161): the sky as octahedral maps prefiltered with GGX for seven roughness levels, nine SH coefficients of its irradiance and the split sum BRDF table, for shaders that read it with texel fetches; `EnvironmentUpdate` bakes again only when the sun or the turbidity moved (`Environment.version` tells an uploader). The pieces: `PreethamSkyScaled`, `SkyFade`, `OctaEncode` / `OctaDecode`, `EnvironmentLevelSample`, `ShProject` / `ShIrradiance`, `BrdfIntegrate`. About 70 ms optimized: bake once, not per frame.
+
 ```odin
 view: rlight.ShadowView = {eye = eye, look = look, right = right, up = up, tan_half_fov = math.tan(fov * 0.5), aspect = width / height}
 fits, count := rlight.ShadowFitCascades(view, sun_direction, {cascades = 4, size = 2048, near = 10, far = 50})
