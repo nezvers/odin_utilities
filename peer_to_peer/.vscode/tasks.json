@@ -124,6 +124,18 @@
             }
         },
         {
+            "label": "Build Repair live",
+            "type": "shell",
+            "command": "odin build tool/repair_live -strict-style -vet -out:${config:project_name}_repair_live.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/repair_live -strict-style -vet -out:${config:project_name}_repair_live.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/repair_live -strict-style -vet -out:${config:project_name}_repair_live.bin -debug"
+            }
+        },
+        {
             "label": "Build Meet",
             "type": "shell",
             "command": "odin build tool/meet -strict-style -vet -out:${config:project_name}_meet.exe -debug",
