@@ -13,7 +13,7 @@ package relay_link
 //   guest: ClientOpenGuest(client, link, address, port, room, client_secret, config); the same
 //
 // Datagrams that do not fit the output buffer are dropped (the Link resends what matters), as a UDP socket would. A relay connection that ends is a silent peer for the Link: the peer
-// is lost after SILENCE_MS, there is no reconnecting (the room's host handoff, `Relay claim`, is the HTTP side).
+// is lost after SILENCE_MS unless the client reconnects first (ClientUpdate dials again every RECONNECT_MS; a guest says KIND_RESUME and its slot).
 //
 // Limits: IPv4 relay address, a blocking connect, the first guest message of a slot is its invite reply (a program that sends datagrams before it has been greeted loses them),
 // at most p2p.MAX_PEERS guests, the relay's FRAME_MAX bounds a datagram (the Link keeps them under 1200 bytes).
@@ -23,8 +23,11 @@ import p2p "../"
 import relay "../relay"
 
 KIND_INVITE :: u8(1)                          // [KIND_INVITE][slot u8][invite text]: host to guest "you are slot n, this is my code"; guest to host: [KIND_INVITE][0][reply text]
+KIND_RESUME :: u8(3)                          // [KIND_RESUME][slot u8]: a guest that came back on a new relay connection says which slot it was (the host rebinds it)
 KIND_DATAGRAM :: u8(2)                        // [KIND_DATAGRAM][bytes of a Link datagram]
 INBOX :: 64                                   // datagrams waiting for the Link
+RECONNECT_MS :: 1000                          // between two tries to reach the relay again
+DETACHED_MS :: 60_000                         // host: a guest slot whose relay connection is gone is kept this long for a return
 OUT_SIZE :: 64 * 1024
 IN_SIZE :: 4096
 
@@ -39,6 +42,8 @@ Slot :: struct {
     relay_id: u32,
     greeted:  bool,                           // got the host's invite
     linked:   bool,                           // its reply was handed to the Link
+    attached: bool,                           // relay_id is a live connection (a linked slot may be detached for a while)
+    detached_ms: i64,
 }
 
 Client :: struct {
@@ -47,6 +52,15 @@ Client :: struct {
     open:          bool,
     authenticated: bool,
     closed:        bool,                      // the relay ended the connection
+    stopped:       bool,                      // ClientClose: no more reconnecting
+    reconnects:    int,                       // how many times the relay connection was made again
+    now_ms:        i64,
+    next_try_ms:   i64,
+    address:       net.IP4_Address,
+    port:          int,
+    room:          [relay.NAME_MAX]u8,
+    room_length:   int,
+    secret:        relay.Secret,
     in_length:     int,
     out_length:    int,
     slots:         [p2p.MAX_PEERS]Slot,
@@ -90,32 +104,62 @@ ClientOpenGuest :: proc(client: ^Client, link: ^p2p.Link, address: net.IP4_Addre
 
 ClientClose :: proc(client: ^Client) {
     if client.open { net.close(client.socket) }
-    client.open = false
+    client.open, client.stopped = false, true
 }
 
 @(private)
 connect :: proc(client: ^Client, link: ^p2p.Link, address: net.IP4_Address, port: int, room: string, secret: relay.Secret, config: p2p.LinkConfig, is_host: bool) -> bool {
     client^ = {}
-    socket, error := net.dial_tcp_from_endpoint({address = address, port = port})
-    if error != nil { return false }
-    net.set_blocking(socket, false)
-    client.socket, client.open, client.is_host = socket, true, is_host
+    client.address, client.port, client.is_host, client.secret = address, port, is_host, secret
+    client.room_length = copy(client.room[:], room)
+    if !dial(client) { return false }
     transport: p2p.Transport = {user = client, send = transport_send, receive = transport_receive}
     p2p.LinkInitTransport(link, transport, 7000 if is_host else 7001, config)
     if !is_host { p2p.LinkAddCandidate(link, GuestEndpoint(0)) }       // replaced when the host says which slot this is
-    message: [2 + relay.NAME_MAX + relay.SECRET_LENGTH]u8
-    message[0], message[1] = relay.AUTH, u8(len(room))
-    copy(message[2:], room)
-    secret: relay.Secret = secret
-    copy(message[2 + len(room):], secret[:])
-    queue(client, message[:2 + len(room) + relay.SECRET_LENGTH])
     return true
+}
+
+// Opens the connection and queues the login; also the reconnect
+@(private)
+dial :: proc(client: ^Client) -> bool {
+    socket, error := net.dial_tcp_from_endpoint({address = client.address, port = client.port})
+    if error != nil { return false }
+    net.set_blocking(socket, false)
+    client.socket, client.open, client.closed, client.authenticated = socket, true, false, false
+    client.in_length, client.out_length = 0, 0
+    message: [2 + relay.NAME_MAX + relay.SECRET_LENGTH]u8
+    message[0], message[1] = relay.AUTH, u8(client.room_length)
+    copy(message[2:], client.room[:client.room_length])
+    secret: relay.Secret = client.secret
+    copy(message[2 + client.room_length:], secret[:])
+    queue(client, message[:2 + client.room_length + relay.SECRET_LENGTH])
+    return true
+}
+
+// The relay connection is gone: forget it, and for a host keep what a return needs. The Link sees silence meanwhile and resends what matters.
+@(private)
+connection_lost :: proc(client: ^Client) {
+    net.close(client.socket)
+    client.open, client.authenticated = false, false
+    client.next_try_ms = client.now_ms + RECONNECT_MS
+    if !client.is_host { return }
+    for &slot in client.slots {
+        if !slot.used { continue }
+        if !slot.linked { slot = {}; continue }
+        slot.attached, slot.detached_ms = false, client.now_ms
+    }
 }
 
 // Read what the relay said, write what is queued, and take the steps of the connecting: the host sends its code to a new guest and gives the Link the replies, the guest joins the
 // host's code and answers. Call it every frame before `LinkUpdate`.
 ClientUpdate :: proc(client: ^Client, link: ^p2p.Link, now_ms: i64) {
-    if !client.open { return }
+    client.now_ms = now_ms
+    if client.stopped { return }
+    if client.open && client.closed { connection_lost(client) }
+    if !client.open {
+        if now_ms < client.next_try_ms { return }
+        if dial(client) { client.reconnects += 1 } else { client.next_try_ms = now_ms + RECONNECT_MS; return }
+    }
     for client.in_length < IN_SIZE && !client.closed {
         count, error := net.recv_tcp(client.socket, client.input[client.in_length:])
         if error != nil || count == 0 {
@@ -162,23 +206,27 @@ handle :: proc(client: ^Client, message: []u8) {
     #partial switch relay.Server(message[0]) {
     case .CLIENT_CONNECTED:
         for &slot in client.slots {
-            if slot.used && slot.relay_id == id { return }
+            if slot.used && slot.relay_id == id {       // the same guest announced again (the host came back)
+                slot.attached = true
+                return
+            }
         }
         for &slot in client.slots {
             if !slot.used {
-                slot = {used = true, relay_id = id}
+                slot = {used = true, relay_id = id, attached = true}
                 return
             }
         }
         // no slot left: the guest is not answered and the Link never meets it; kicking it is the relay's job (MAX_GUESTS)
     case .CLIENT_DISCONNECTED:
         for &slot in client.slots {
-            if slot.used && slot.relay_id == id { slot = {} }
+            if !slot.used || slot.relay_id != id { continue }
+            if slot.linked { slot.attached, slot.detached_ms = false, client.now_ms } else { slot = {} }     // a linked guest may come back (KIND_RESUME)
         }
     case .CLIENT_DATA:
         slot_index: int = -1
         for slot, i in client.slots {
-            if slot.used && slot.relay_id == id { slot_index = i }
+            if slot.used && slot.attached && slot.relay_id == id { slot_index = i }
         }
         if slot_index < 0 || len(message) < 7 { return }
         switch message[5] {
@@ -186,6 +234,12 @@ handle :: proc(client: ^Client, message: []u8) {
             text: []u8 = message[7:]
             if len(text) <= p2p.CODE_TEXT_MAX {
                 client.reply_length[slot_index] = copy(client.reply[slot_index][:], text)
+            }
+        case KIND_RESUME:
+            old: int = int(message[6])
+            if old < p2p.MAX_PEERS && old != slot_index && client.slots[old].used && client.slots[old].linked && !client.slots[old].attached && !client.slots[slot_index].linked {
+                client.slots[old].relay_id, client.slots[old].attached = id, true
+                client.slots[slot_index] = {}
             }
         case KIND_DATAGRAM:
             inbox_push(client, u8(slot_index), message[6:])
@@ -197,7 +251,9 @@ handle :: proc(client: ^Client, message: []u8) {
 guest_message :: proc(client: ^Client, message: []u8) {
     switch message[0] {
     case KIND_INVITE:
-        if len(message) >= 3 && len(message) - 2 <= p2p.CODE_TEXT_MAX && client.hello_length == 0 {
+        if client.hello_length > 0 {                 // greeted again: the relay connection is new, say who we are
+            queue(client, {KIND_RESUME, u8(client.my_slot)})
+        } else if len(message) >= 3 && len(message) - 2 <= p2p.CODE_TEXT_MAX {
             client.my_slot = int(message[1])
             client.hello_length = copy(client.hello[:], message[2:])
         }
@@ -218,6 +274,7 @@ inbox_push :: proc(client: ^Client, slot: u8, data: []u8) {
 @(private)
 host_steps :: proc(client: ^Client, link: ^p2p.Link, now_ms: i64) {
     for &slot, i in client.slots {
+        if slot.used && slot.linked && !slot.attached && now_ms - slot.detached_ms > DETACHED_MS { slot = {} }
         if !slot.used || !client.authenticated { continue }
         if !slot.greeted && client.invite_length > 0 {
             message: [3 + p2p.CODE_TEXT_MAX]u8
@@ -289,7 +346,7 @@ transport_send :: proc(user: rawptr, to: net.Endpoint, data: []byte) {
         for i in 0 ..< p2p.MAX_PEERS {
             if client.slots[i].used && GuestEndpoint(i) == to { slot = i }
         }
-        if slot < 0 || !client.slots[slot].linked { return }
+        if slot < 0 || !client.slots[slot].linked || !client.slots[slot].attached { return }
         message[0] = u8(relay.Host.SEND_ONE)
         put_u32(message[1:], client.slots[slot].relay_id)
         message[5] = KIND_DATAGRAM
