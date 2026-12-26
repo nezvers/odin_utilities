@@ -26,37 +26,116 @@ odin run tool/todo                       # what is left to do
 odin run tool/ci                         # the newest GitHub workflow runs
 ```
 
-[app_state]: ## "Simple showcase how to manage multi state application. Uses struct with callback functions."
-[atlas_packer]: ## "Runtime 2D asset packing"
-[save_file]: ## "Simple save file system to store structs as POD or byte array"
-[task]: ## "Functionality for system automatization, like custom project build system. Clone, extract archive, download files, call processes"
-[tilemap]: ## "Purely data driven Tile map system, with capability and demo to create in-game level editors."
-[fps_controller]: ## "Camera rotation, camera animation, strafe jump velocity"
-[input]: ## "Helper functions for rebinding and gamepad axis as buttons functionality"
-[reports]: ## "Reports of measurements, checks and findings (benchmarks, test runs, budgets, reviews): build or import them, save as JSON, read as Markdown, text, XML or a short digest, compare two, show them with the ui library. Command line for scripts and agents."
+## Libraries
+Names that look like links are not links: hover one to read what the library is for (the text is a tooltip; it points nowhere).
+Commands run from this folder. A library with a window has a demo, the others are tested with `odin test <lib>`.
 
-- ✅ 3D models (glTF/GLB, skinning, raylib) `odin run gltf_models/demo_raylib`
+[ai_messaging]: ## "A channel where people and AI agents talk to each other directly, with no server: text, files and whole folders."
+[app_state]: ## "Simple showcase how to manage multi state application. Uses struct with callback functions."
+[atlas_packer]: ## "Runtime 2D asset packing: bake sprites, tiles and fonts into one texture."
+[binary_serialization]: ## "Binary files for level editors and saves: a small writer and reader, chunks and a file frame. Builds for the web."
+[box2d_physics]: ## "Helpers and ported samples for Box2D (vendor:box2d), with a debug draw."
+[box3d_physics]: ## "Odin bindings for Box3D and all of its samples ported to Odin, in a framework agnostic sample browser."
+[browser_automation]: ## "Drive a real browser from Odin: load a page, click, type, read values, take screenshots, collect console errors."
+[browser_extension]: ## "Browser extensions whose logic is Odin compiled to wasm: one source for Chrome, Edge, Opera and Firefox."
+[cross_platform_development]: ## "Tools to try code on other systems and processors (Linux, ARM64 under QEMU) and on boards without an operating system."
+[demo_kit]: ## "Write a demo once and run it on raylib, Karl2D and in the browser, with scripted input for headless tests."
+[drag_drop]: ## "Drag and drop of rectangles, with a data driven handler."
+[event_signals]: ## "Godot style signals with bound values and fewer parameters, generic over the payload, no allocations."
+[file_browser]: ## "Open and save dialog for desktop and web, made of immediate_ui, with filters and remembered folders."
+[first_person_controller]: ## "First person movement and camera animation: strafe jumping, head bob, lean, recoil. Framework agnostic."
+[freenet]: ## "A client of a local Freenet node and a room of small notes by key, usable as a meeting place for connecting."
+[game_math]: ## "Math games keep needing: lerps, vectors, jump arcs, springs, FABRIK inverse kinematics, viewport scaling."
+[gaussian_splats]: ## "Gaussian splats: .splat, .ply and SPZ readers, projection, sort, level of detail, streaming and GPU draws."
+[gltf_models]: ## "glTF 2.0 / GLB loading, skeletal animation and skinning, with raylib and Karl2D glue."
+[godot_extension]: ## "Godot 4 GDExtensions written in Odin without a C++ wrapper."
+[grid_pathfinding]: ## "A* on a grid: 4-way Manhattan and 8-way Euclidean."
+[hot_reload]: ## "Reload a game DLL while the host executable keeps running."
+[icon_font]: ## "The Lucide icon set as a font, built in Odin from the SVG sprite, drawn like letters."
+[immediate_ui]: ## "Immediate mode UI for release applications and test tools, with a style callback for every widget."
+[input_binding]: ## "Helper functions for rebinding and for reading gamepad axes as buttons."
+[localization]: ## "Translation from CSV files with the most used game texts."
+[meshoptimizer]: ## "Bindings for meshoptimizer (vertex cache, overdraw, simplification), a command line tool and a model viewer."
+[microphone_meter]: ## "Microphone peak meter on miniaudio."
+[microui_glue]: ## "Glue for vendor:microui with raylib and Karl2D; all state lives in one struct."
+[noise]: ## "Node based noise: a port of FastNoise2 (Perlin, Simplex, Cellular, fractals, blends, domain warps)."
+[openfx]: ## "The OpenFX plug-in API in Odin: image effects for video hosts such as Natron, Nuke and DaVinci Resolve."
+[openid_connect]: ## "Sign a person in with any OpenID Connect provider, check the token and renew it."
+[particles]: ## "Particles and small visual effects: CPU 2D, GPU 2D and GPU 3D pieces, import only the one you need."
+[peer_to_peer]: ## "Connect programs over the internet with no server of your own: hole punching, relays, rollback netcode, late join."
+[project_automation]: ## "Project automation: call processes, download files, extract TAR and ZIP, clone git repositories."
+[property_tween]: ## "Property animation like Godot Tween, without allocations."
+[quadtree]: ## "A quadtree for 2D queries of what is near or inside."
+[rendering]: ## "The base for drawing meshes: mesh types, textures, camera, lighting, shadows, a CPU rasterizer and GPU renderers for raylib and Karl2D."
+[reports]: ## "Reports of measurements, checks and findings: build or import, save as JSON, read as Markdown or text, compare two."
+[save_file]: ## "Simple binary save and load of structs as plain data or a byte array."
+[scene_prefabs]: ## "Scenes and prefabs as data, with loading that stays out of the way."
+[scratch_memory]: ## "Thread local scratch arenas with the conflict rule of the RAD Debugger."
+[simd_dispatch]: ## "Which vector instructions this machine runs and which kernel each library may use."
+[sound_effects]: ## "Sound effect playback with retrigger timing, so the same sound does not stack louder."
+[spacetimedb]: ## "SpacetimeDB from Odin: set it up, run a server, publish modules, connect clients."
+[spatial]: ## "Everything that answers what is near, inside or hit in space: geometry, trees, grids, meshes, terrain."
+[sprite_animation]: ## "Plays sequential rectangle sections of a texture."
+[task]: ## "Functionality for system automatization, like custom project build system. Clone, extract archive, download files, call processes"
+[terminal_multiplexer]: ## "The parts of a tmux compatible terminal multiplexer: window layout tree, panes, commands, control mode."
+[terminal_ui]: ## "A terminal user interface: a screen of cells, a renderer that writes only changes, keys, mouse, paste and resize events."
+[thread_lanes]: ## "SPMD fan out for non realtime work: the same procedure on several lanes, each taking its share."
+[tilemap]: ## "Purely data driven Tile map system, with capability and demo to create in-game level editors."
+[timed_wait]: ## "Waiting in real time for something on another clock, with a limit that a slower device can stretch."
+[timer]: ## "Single and looping timers with callbacks, no allocations."
+[unicode_data]: ## "What a text program needs to know about a code point (cell width, class), generated from the Unicode Character Database."
+[vector_font]: ## "Vector fonts drawn from their outlines at any size: two GPU methods and an exact CPU rasterizer."
+[virtual_lan]: ## "Play LAN co-op games over the internet without a VPN driver: one player hosts, friends join with a pasted code."
+[virtual_terminal]: ## "A terminal emulator core: the screen and history of a pseudo terminal drawn into a terminal_ui buffer."
+[web_build]: ## "Make a web build (js_wasm32) of a program and load resources so the same code works on desktop and in the browser."
+[web_file_server]: ## "A small static file server to try a web build in a browser."
+
+### With a demo
+- ✅ [3D models][gltf_models] (glTF/GLB, skinning, raylib) `odin run gltf_models/demo_raylib`
 - ✅ [App state][app_state] `odin run state_machine/demo_raylib`
-- ✅ Grid pathfinding (A*) `odin run spatial/grid_pathfinding/demo_raylib`
-- ✅ Marching squares (outline and fill of a scalar field) `odin run spatial/marching_squares/demo_raylib`
-- ✅ Isosurface 3D (editable 3D terrain) `odin run spatial/isosurface3d/demo_raylib`
-    - ✅ grid 2D (4-way Manhattan, 8-way Euclidian)
 - ✅ [Atlas Packer][atlas_packer] `odin run atlas_packer/demo_raylib -out:atlas_packer/demo.exe`
-- ✅ Box2d Odin `odin run box2d_physics/demo_raylib`
-- ✅ Box3d Odin `odin run box3d_physics/demo_raylib`
-- ✅ rendering: the pieces for drawing meshes (mesh types, test meshes, textures with mipmaps, orbit camera, CPU rasterizer with normal maps, GPU renderers for raylib and Karl2D with sun shadows, the shared shadow fit, a demo that compares them) `cd rendering && odin test software`
-- ✅ meshoptimizer: bindings, command line tool and a model viewer `odin run meshoptimizer/demo_raylib`
-- ✅ Game math `odin run game_math/demo_raylib`
-- ✅ Noise `odin run noise/demo_raylib`
-    - ❎ cool math (lerps, vectors, jump arcs)
-    - ✅ springs
-    - ✅ FABRIK inverse kinematics
-    - ✅ viewport scaling
-- ✅ Drag'n'Drop `odin run drag_drop/demo_raylib`
-- ✅ [FPS Controller][fps_controller] `odin run first_person_controller/demo_raylib -out:fps_controller/demo.exe`
+- ✅ [Box2d Odin][box2d_physics] `odin run box2d_physics/demo_raylib`
+- ✅ [Box3d Odin][box3d_physics] `odin run box3d_physics/demo_raylib`
+- ✅ [Drag'n'Drop][drag_drop] `odin run drag_drop/demo_raylib`
+- ✅ [Fake LAN][virtual_lan] (play LAN games over the internet, forwards the game ports over p2p) `odin run virtual_lan/demo_raylib`
+- ✅ [File browser][file_browser] (open/save dialog, desktop and web) `odin run file_browser/demo_raylib`
+- ✅ [Font][vector_font] (vector fonts from outlines) `odin run vector_font/demo_raylib`
+- ✅ [FPS Controller][first_person_controller] `odin run first_person_controller/demo_raylib -out:fps_controller/demo.exe`
+- ✅ [Game math][game_math] (lerps, vectors, jump arcs, springs, FABRIK inverse kinematics, viewport scaling) `odin run game_math/demo_raylib`
+- ✅ [Gaussian splats][gaussian_splats] `odin run gaussian_splats/demo_raylib`
+- ✅ [Hot reload][hot_reload] `odin run hot_reload/demo_raylib`
+- ✅ [Icons][icon_font] (Lucide set as a font, SVG path data, stroke to outline, TrueType writer) `odin test icon_font`, `odin run icon_font/tool/build`
+- ✅ [Immediate UI][immediate_ui] `odin run immediate_ui/demo_raylib`
+- ✅ [Input][input_binding] `odin run input_binding/demo_raylib`
+- ✅ [Localization][localization] `odin run localization/demo_raylib -out:localization/demo.exe`
+- ✅ [Meshoptimizer][meshoptimizer] (bindings, command line tool and a model viewer) `odin run meshoptimizer/demo_raylib`
+- ✅ [MicMeter][microphone_meter] `odin run microphone_meter/demo_karl2d`
+- ✅ [Microui][microui_glue] (raylib, karl2d) `odin run microui_glue/demo_raylib`
+- ✅ [Noise][noise] `odin run noise/demo_raylib`
+- ✅ [OpenFX][openfx] (video effect plug-ins, NTSC) `odin run openfx/demo_raylib`
+- ✅ [Particles][particles] (CPU 2D, and GPU 3D: one draw call per system) `odin run particles/particles_gpu_3d/demo_raylib -out:particles/particles_gpu_3d/demo.exe`
+- ✅ [Quadtree][quadtree] `odin run spatial/quadtree/demo_raylib`
+- ✅ [Rendering][rendering] (mesh types, test meshes, textures with mipmaps, orbit camera, CPU rasterizer with normal maps, GPU renderers for raylib and Karl2D with sun shadows, a demo that compares them) `cd rendering && odin test software`
+- ✅ [Reports][reports] `odin run reports/demo_raylib`
+- ✅ [Save file][save_file] `odin run save_file/demo_raylib`
+- ✅ [Scene][scene_prefabs] `odin run scene_prefabs/demo_karl2d`
+- ✅ [Signal][event_signals] `odin run event_signals/demo_raylib`
+- ✅ [Sound Effect][sound_effects] `odin run sound_effects/demo_raylib -out:sound_effects/demo.exe`
+- ✅ [Sprite][sprite_animation] `odin run sprite_animation/demo_raylib -out:sprite/demo.exe`
+- ✅ [Task][task] (call process with arguments, download file, extract TAR and ZIP, clone git repository) `odin run project_automation/demo`
+- ✅ [Tilemap][tilemap] `odin run tilemap/demo_raylib -out:tilemap/demo.exe`
+- ✅ [Timer][timer] `odin run timer/demo_raylib -out:timer/demo.exe`
+- ✅ [Tween][property_tween] `odin run property_tween/demo_raylib`
+- ✅ [Web build][web_build] `odin run web_build/demo_raylib`
+
+### Spatial (pieces of [spatial][spatial], each with a demo)
 - ✅ Geometry3D `odin run spatial/geometry3d/demo_raylib`
 - ✅ Octree `odin run spatial/octree/demo_raylib`
+- ✅ Grid collision 2D `odin run spatial/grid_collision2d/demo_raylib`
 - ✅ Grid collision 3D `odin run spatial/grid_collision3d/demo_raylib`
+- ✅ [Grid pathfinding][grid_pathfinding] (A*) `odin run spatial/grid_pathfinding/demo_raylib`
+- ✅ Marching squares (outline and fill of a scalar field) `odin run spatial/marching_squares/demo_raylib`
+- ✅ Isosurface 3D (editable 3D terrain) `odin run spatial/isosurface3d/demo_raylib`
 - ✅ BSP 2D `odin run spatial/bsp2d/demo_raylib`
 - ✅ BSP 3D `odin run spatial/bsp3d/demo_raylib`
 - ✅ CSG 3D `odin run spatial/csg3d/demo_raylib`
@@ -64,7 +143,6 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ Terrain level of detail (merged chunks, stitched edges) `odin run spatial/terrain_lod/demo_raylib`
 - ✅ Foliage (plants from a hash per cell, levels, brush, budgeted culling) `odin run spatial/foliage/demo_raylib`
 - ✅ Impostor (far plants as baked octahedral cards, blend of three views) `odin run spatial/impostor/demo_raylib`
-- ✅ Gaussian splats (`.splat`, trainer `.ply` and SPZ readers, projection, sort, chunks with level of detail, streaming from a chunk file, spherical harmonics, GPU draws for raylib and Karl2D) `odin run gaussian_splats/demo_raylib`
 - ✅ Navmesh (bake a heightmap, path between clicks) `odin run spatial/navmesh/demo_raylib`
 - ❎ Geometry2D `odin run spatial/geometry2d/demo_raylib`
     - ✅ shapes [point, line, circle, rectangle, triangle, ray]
@@ -74,34 +152,25 @@ odin run tool/ci                         # the newest GitHub workflow runs
     - ❎ closest
     - ❎ project
     - ❎ envelope
-- ✅ Icons (the Lucide set as a font, built in Odin from the SVG sprite; SVG path data, stroke to outline, TrueType writer) `odin test icon_font`, `odin run icon_font/tool/build`
-- ✅ [Input][input] `odin run input_binding/demo_raylib`
-- ✅ Localization `odin run localization/demo_raylib -out:localization/demo.exe`
-- ✅ MicMeter `odin run microphone_meter/demo_karl2d`
-- ✅ Microui (raylib, karl2d) `odin run microui_glue/demo_raylib`
-- ✅ Particles (CPU 2D, and GPU 3D: one draw call per system) `odin run particles/particles_gpu_3d/demo_raylib -out:particles/particles_gpu_3d/demo.exe`
-- ✅ [Save file][save_file] `odin run save_file/demo_raylib`
-- ✅ Sound Effect `odin run sound_effects/demo_raylib -out:sound_effects/demo.exe`
-- ✅ Sprite `odin run sprite_animation/demo_raylib -out:sprite/demo.exe`
-- ✅ [Task][task] `odin run project_automation/demo`
-    - Call process with arguments
-    - Download file
-    - Extract TAR & ZIP
-    - Clone git repository
-- ✅ [Tilemap][tilemap] `odin run tilemap/demo_raylib -out:tilemap/demo.exe`
-- ✅ Timer `odin run timer/demo_raylib -out:timer/demo.exe`
 
-## More libraries (commands from this folder)
-- ✅ Fake LAN (play LAN games over the internet, forwards the game ports over p2p) `odin run virtual_lan/demo_raylib`
-- ✅ File browser (open/save dialog, desktop and web) `odin run file_browser/demo_raylib`
-- ✅ Font (vector fonts from outlines) `odin run vector_font/demo_raylib`
-- ✅ Grid collision 2D `odin run spatial/grid_collision2d/demo_raylib`
-- ✅ Hot reload `odin run hot_reload/demo_raylib`
-- ✅ OpenFX (video effect plug-ins, NTSC) `odin run openfx/demo_raylib`
-- ✅ Quadtree `odin run spatial/quadtree/demo_raylib`
-- ✅ Reports `odin run reports/demo_raylib`
-- ✅ Scene `odin run scene_prefabs/demo_karl2d`
-- ✅ Signal `odin run event_signals/demo_raylib`
-- ✅ Tween `odin run property_tween/demo_raylib`
-- ✅ Web build `odin run web_build/demo_raylib`
-- ✅ Libraries without a window, tested with `odin test <lib>`: `ai_messaging`, `browser_automation`, `browser_extension`, `cross_platform_development`, `demo_kit`, `openid_connect` (and its `blake3_hash`), `peer_to_peer`, `scratch_memory`, `binary_serialization`, `simd_dispatch`, `spacetimedb`, `thread_lanes`, `terminal_ui` (terminal user interface for cmd, PowerShell and POSIX terminals), `unicode_data`, `timed_wait`, `web_file_server`; `godot_extension` builds with `odin check godot_extension -no-entry-point`
+### Without a window (tested with `odin test <lib>`)
+- ✅ [ai_messaging][ai_messaging]
+- ✅ [binary_serialization][binary_serialization]
+- ✅ [browser_automation][browser_automation]
+- ✅ [browser_extension][browser_extension]
+- ✅ [cross_platform_development][cross_platform_development]
+- ✅ [demo_kit][demo_kit]
+- ✅ [freenet][freenet]
+- ✅ [openid_connect][openid_connect] (and its `blake3_hash`)
+- ✅ [peer_to_peer][peer_to_peer]
+- ✅ [scratch_memory][scratch_memory]
+- ✅ [simd_dispatch][simd_dispatch]
+- ✅ [spacetimedb][spacetimedb]
+- ✅ [terminal_multiplexer][terminal_multiplexer]
+- ✅ [terminal_ui][terminal_ui] (cmd, PowerShell and POSIX terminals)
+- ✅ [thread_lanes][thread_lanes]
+- ✅ [timed_wait][timed_wait]
+- ✅ [unicode_data][unicode_data]
+- ✅ [virtual_terminal][virtual_terminal]
+- ✅ [web_file_server][web_file_server]
+- ✅ [godot_extension][godot_extension] builds with `odin check godot_extension -no-entry-point`
