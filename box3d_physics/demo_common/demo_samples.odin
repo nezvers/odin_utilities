@@ -203,6 +203,16 @@ script_head: []kit.Step = {
     kit.Capture("box3d_physics_render_cascaded"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || b3_odin.gpu_ibl.version > 1 }, "a new sun bakes the IBL again"),
+    // ambient occlusion: on by default as in the official samples (where the drawer has it), off with its checkbox
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.GPU_RENDER_DEFAULT.ao || scene_drawer.occlusion()
+    }, "the ambient occlusion is made by default"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        b3_odin.gpu_render.ao = false
+        return true
+    }, "the ambient occlusion is switched off"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || scene_drawer.occlusion == nil || !scene_drawer.occlusion() }, "no ambient occlusion is made when it is off"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         b3_odin.HostRenderReset(host)
         return true
@@ -266,7 +276,10 @@ buildScript :: proc "contextless" () {
             webNoteKinds()
             return !drawer_ready || web_kinds_drawn >= {.SPHERE, .CAPSULE, .TRIANGLE}
         }, "spheres, capsules and triangles were drawn on the GPU (their shaders ran in the browser)")
-        count += 1
+        script_buffer[count + 1] = kit.Check(proc(ctx: ^kit.Context) -> bool {
+            return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.GPU_RENDER_DEFAULT.ao || scene_drawer.occlusion()
+        }, "the ambient occlusion is made in the browser (its passes compiled)")
+        count += 2
         demo_samples.script = script_buffer[:count]
         demos = {demo_samples}
         return

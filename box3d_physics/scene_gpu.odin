@@ -8,6 +8,7 @@ package box3d_odin
 
 import "core:math"
 import b3 "box3d"
+import rlight "../rendering/lighting"
 import rshaders "../rendering/shaders"
 
 GPU_SHAPES_GLSL :: rshaders.LIGHTING_GLSL + #load("shaders/shapes.glsl", string)
@@ -35,9 +36,13 @@ GpuRenderSettings :: struct {
     saturation:   f32,
     turbidity:    f32,
     ibl:          bool,     // false: the flat ambient GPU_FLAT_AMBIENT
+    // ground truth ambient occlusion of the ambient light (gfx/gtao.c, rendering's GtaoSettings): drawers that have it make a depth prepass of
+    // the opaque shapes and the passes of rendering, the shading multiplies its ambient by the result
+    ao:           bool,
+    ao_quality:   rlight.GtaoQuality,
 }
 
-GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true}
+GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High}
 
 gpu_render: GpuRenderSettings = GPU_RENDER_DEFAULT
 
@@ -246,6 +251,8 @@ GpuFrame :: struct {
     tan_half_fov: f32,                  // vertical
     tone:         [2]f32,               // AgX exposure EV, saturation
     grid_offset:  [4]f32,               // geom.glsl: the grid's origin (0 here: the draw origin of the samples is the world origin)
+    ao:           bool,                 // the drawer runs the ambient occlusion passes with `gtao`
+    gtao:         rlight.GtaoSettings,
 }
 
 GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
@@ -268,6 +275,9 @@ GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
     radiance: Vec3 = GPU_SUN_COLOR * (settings.sun_strength * math.PI)
     frame.sun = {radiance.x, radiance.y, radiance.z, 0 if settings.ibl else GPU_FLAT_AMBIENT}
     frame.tone = {settings.exposure, settings.saturation}
+    frame.ao = settings.ao
+    frame.gtao = rlight.GTAO_DEFAULT
+    frame.gtao.quality = settings.ao_quality
     GpuIblUpdate(frame.sun_dir, settings.turbidity)
     frame.sky = {settings.turbidity, GpuSkyFade(frame.sun_dir)}
     frame.ibl_version = gpu_ibl.version

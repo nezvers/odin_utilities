@@ -64,6 +64,14 @@ void main() {
 layout(location = 0) out vec4 frag_color;
 
 #define R_IBL_TEXEL(p) texelFetch(albedo_tex, p, 0)
+// the visibility of the ambient occlusion, in the occlusion map when material_user[2].z is 1
+#define B3_AO_TERM (material_user[2].z > 0.5 ? texelFetch(occlusion_tex, ivec2(gl_FragCoord.xy), 0).r : 1.0)
+// the prepass of the ambient occlusion writes the linear view depth instead of the shade
+#if defined(B3_DEPTH_ONLY)
+#define B3_OUT(world, shaded) frag_color = vec4(-(view * vec4(world, 1.0)).z)
+#else
+#define B3_OUT(world, shaded) frag_color = (shaded)
+#endif
 #define B3_SUN_SHADOW_HOOK b3_layer_shadow
 #define R_SHADOW_TAP b3_layer_tap
 
@@ -171,10 +179,10 @@ void main() {
 		n = -n;
 	}
 	vec3 base = b3_ground(v_world, n, v_color.rgb, v_material, material_user[3]);
-	frag_color = b3_shade(n, normalize(eye - v_world), sun_dir, sun, base, v_material, v_color.a, tone, v_world, eye);
+	B3_OUT(v_world, b3_shade(n, normalize(eye - v_world), sun_dir, sun, base, v_material, v_color.a, tone, v_world, eye));
 #elif defined(KIND_CUBE)
 	vec3 n = b3_flat_normal(v_world, eye);
-	frag_color = b3_shade(n, normalize(eye - v_world), sun_dir, sun, v_color.rgb, v_material, v_color.a, tone, v_world, eye);
+	B3_OUT(v_world, b3_shade(n, normalize(eye - v_world), sun_dir, sun, v_color.rgb, v_material, v_color.a, tone, v_world, eye));
 #else
 	vec3 rd = normalize(v_world - eye);
 	float t;
@@ -195,7 +203,7 @@ void main() {
 	vec3 world = eye + t * rd;
 	vec4 clip = view_proj * vec4(world, 1.0);
 	gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
-	frag_color = b3_shade(n, -rd, sun_dir, sun, surface, v_material, v_color.a * coverage, tone, world, eye);
+	B3_OUT(world, b3_shade(n, -rd, sun_dir, sun, surface, v_material, v_color.a * coverage, tone, world, eye));
 #endif
 }
 #endif

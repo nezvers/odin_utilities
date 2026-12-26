@@ -13,6 +13,8 @@ SceneDrawer :: struct {
     // draws the recorded scene into a render target of `width` x `height` over `background` and answers its colour texture for
     // `kit.TextureWrap` (valid until the next call)
     render: proc(frame: b3_odin.GpuFrame, width, height: int, background: [4]u8) -> (native: rawptr, flipped: bool),
+    // the last render made the ambient occlusion (GTAO); nil for a drawer without it
+    occlusion: proc() -> bool,
 }
 
 scene_drawer: SceneDrawer

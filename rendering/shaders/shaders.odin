@@ -6,3 +6,6 @@ package render_shaders
 
 LIGHTING_GLSL :: #load("lighting.glsl", string)
 LIGHTING_HLSL :: #load("lighting.hlsl", string)
+// Ground truth ambient occlusion as full screen passes (`r_gtao_prefilter`, `r_gtao_main`, `r_gtao_denoise`; the drawer defines the reads, see the file)
+AMBIENT_OCCLUSION_GLSL :: #load("ambient_occlusion.glsl", string)
+AMBIENT_OCCLUSION_HLSL :: #load("ambient_occlusion.hlsl", string)

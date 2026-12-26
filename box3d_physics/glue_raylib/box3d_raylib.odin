@@ -26,6 +26,16 @@ layout(location = 6) in vec4 i_material;
 uniform mat4 u_view_proj;
 `
 
+// after the program's defines: the prepass of the ambient occlusion writes the linear view depth instead of the shade (which it never computes)
+@(private)
+FRAGMENT_OUT :: `
+#ifdef B3_DEPTH_ONLY
+#define B3_OUT(world, shaded) out_color = vec4(dot((world) - u_eye, u_look))
+#else
+#define B3_OUT(world, shaded) out_color = (shaded)
+#endif
+`
+
 @(private)
 FRAGMENT_HEAD :: `#version 330
 uniform mat4 u_view_proj;
@@ -37,7 +47,11 @@ uniform vec4 u_grid;
 uniform vec2 u_sky;
 uniform sampler2D u_ibl;
 uniform sampler2DShadow u_shadow;
+uniform sampler2D u_ao;
+uniform float u_ao_on;
+uniform vec3 u_look;
 #define R_IBL_TEXEL(p) texelFetch(u_ibl, p, 0)
+#define B3_AO_TERM (u_ao_on > 0.5 ? texelFetch(u_ao, ivec2(gl_FragCoord.xy), 0).r : 1.0)
 #define R_SHADOW_TAP b3_hardware_tap
 out vec4 out_color;
 float b3_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
@@ -70,7 +84,7 @@ flat in vec4 v_material;
 void main() {
 	vec3 n = b3_flat_normal(v_world, u_eye);
 	vec3 v = normalize(u_eye - v_world);
-	out_color = b3_shade(n, v, u_sun_dir, u_sun, v_color.rgb, v_material, v_color.a, u_tone, v_world, u_eye);
+	B3_OUT(v_world, b3_shade(n, v, u_sun_dir, u_sun, v_color.rgb, v_material, v_color.a, u_tone, v_world, u_eye));
 }
 `
 
@@ -139,7 +153,7 @@ void main() {
 	vec3 world = ro + t * rd;
 	vec4 clip = u_view_proj * vec4(world, 1.0);
 	gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
-	out_color = b3_shade(n, -rd, u_sun_dir, u_sun, surface, v_material, v_color.a * coverage, u_tone, world, u_eye);
+	B3_OUT(world, b3_shade(n, -rd, u_sun_dir, u_sun, surface, v_material, v_color.a * coverage, u_tone, world, u_eye));
 }
 `
 
@@ -193,7 +207,7 @@ void main() {
 		n = -n;
 	}
 	vec3 base = b3_ground(v_world, n, v_color.rgb, v_material, u_grid);
-	out_color = b3_shade(n, normalize(u_eye - v_world), u_sun_dir, u_sun, base, v_material, v_color.a, u_tone, v_world, u_eye);
+	B3_OUT(v_world, b3_shade(n, normalize(u_eye - v_world), u_sun_dir, u_sun, base, v_material, v_color.a, u_tone, v_world, u_eye));
 }
 `
 
@@ -265,13 +279,16 @@ KIND_DEFINES := [b3o.GpuKind]string{.CUBE = "#define CUBE\n", .SPHERE = "#define
 
 Program :: struct {
     shader: rl.Shader,
-    view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, shadow, corners, light: i32,
+    view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, shadow, corners, light, ao, ao_on, look: i32,
 }
 
 Renderer :: struct {
     programs:  [b3o.GpuKind]Program,
     sky:       Program,
     casters:   [b3o.GpuKind]Program,
+    depths:    [b3o.GpuKind]Program,        // the prepass of the ambient occlusion: the shape programs with B3_DEPTH_ONLY
+    ao:        rr.AmbientOcclusion,
+    ao_ok:     bool,                        // its passes compiled (not on the web)
     shadow:    rr.ShadowMap,            // the light depth of scene_shadow.odin, cascades in quadrants (1 x 1 while shadows are off)
     ibl:       u32,                     // the atlas of scene_ibl.odin, RGBA32F
     ibl_version: int,
@@ -285,7 +302,7 @@ Renderer :: struct {
 @(private)
 programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: string) -> bool {
     vertex: cstring = strings.clone_to_cstring(strings.concatenate({VERTEX_HEAD, define, vertex_main}, context.temp_allocator), context.temp_allocator)
-    fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, define, b3o.GPU_SHAPES_GLSL, fragment_main}, context.temp_allocator), context.temp_allocator)
+    fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, define, FRAGMENT_OUT, b3o.GPU_SHAPES_GLSL, fragment_main}, context.temp_allocator), context.temp_allocator)
     p.shader = rl.LoadShaderFromMemory(vertex, fragment)
     if !rl.IsShaderValid(p.shader) { return false }
     p.view_proj = rl.GetShaderLocation(p.shader, "u_view_proj")
@@ -299,6 +316,9 @@ programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: str
     p.corners = rl.GetShaderLocation(p.shader, "u_corners")
     p.shadow = rl.GetShaderLocation(p.shader, "u_shadow")
     p.light = rl.GetShaderLocation(p.shader, "u_light")
+    p.ao = rl.GetShaderLocation(p.shader, "u_ao")
+    p.ao_on = rl.GetShaderLocation(p.shader, "u_ao_on")
+    p.look = rl.GetShaderLocation(p.shader, "u_look")
     return true
 }
 
@@ -313,6 +333,12 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     for kind in b3o.GpuKind {
         if !programLoad(&r.casters[kind], CASTER_VERTEX, CASTER_FRAGMENT, KIND_DEFINES[kind]) { return false }
     }
+    ok = programLoad(&r.depths[.CUBE], CUBE_VERTEX, CUBE_FRAGMENT, "#define B3_DEPTH_ONLY\n") &&
+        programLoad(&r.depths[.SPHERE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "#define B3_DEPTH_ONLY\n") &&
+        programLoad(&r.depths[.CAPSULE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "#define B3_DEPTH_ONLY\n#define CAPSULE\n") &&
+        programLoad(&r.depths[.TRIANGLE], TRIANGLE_VERTEX, TRIANGLE_FRAGMENT, "#define B3_DEPTH_ONLY\n")
+    if !ok { return false }
+    r.ao_ok = rr.AO_AVAILABLE && rr.AoLoad(&r.ao)
     if !rr.ShadowMapResize(&r.shadow, 1) { return false }
     if !rr.InstanceBufferLoad(&r.instances, b3o.GPU_TRIANGLE_CAPACITY, size_of(b3o.GpuInstance), 6) { return false }
     corners: [8][3]f32 = b3o.GPU_CUBE_CORNERS
@@ -331,6 +357,10 @@ RendererUnload :: proc(r: ^Renderer) {
     for p in r.casters {
         if p.shader.id != 0 { rl.UnloadShader(p.shader) }
     }
+    for p in r.depths {
+        if p.shader.id != 0 { rl.UnloadShader(p.shader) }
+    }
+    rr.AoUnload(&r.ao)
     rr.ShadowMapUnload(&r.shadow)
     if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
     rr.InstanceShapeUnload(&r.cube)
@@ -365,6 +395,15 @@ programUse :: proc(r: ^Renderer, p: ^Program, frame: b3o.GpuFrame, view_proj: rl
     rlgl.EnableTexture(r.shadow.texture)
     shadow_unit: i32 = 1
     rlgl.SetUniform(p.shadow, &shadow_unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
+    // the visibility of this frame; without it the atlas keeps the sampler on a float texture and the shader reads 1
+    ao_on: f32 = 1 if r.ao.result != 0 && frame.ao else 0
+    rlgl.ActiveTextureSlot(2)
+    rlgl.EnableTexture(r.ao.result if ao_on > 0 else r.ibl)
+    ao_unit: i32 = 2
+    rlgl.SetUniform(p.ao, &ao_unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
+    rlgl.SetUniform(p.ao_on, &ao_on, i32(rl.ShaderUniformDataType.FLOAT), 1)
+    look: [3]f32 = frame.look
+    rlgl.SetUniform(p.look, &look, i32(rl.ShaderUniformDataType.VEC3), 1)
     rlgl.ActiveTextureSlot(0)
     sky: [2]f32 = frame.sky
     rlgl.SetUniform(p.sky, &sky, i32(rl.ShaderUniformDataType.VEC2), 1)
@@ -435,6 +474,29 @@ drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow) {
     rr.ShadowMapEnd(&r.shadow)
 }
 
+// The last `RendererDraw` made the ambient occlusion
+RendererOcclusion :: proc(r: ^Renderer) -> bool {
+    return r.ao.result != 0
+}
+
+// gfx/gtao.c: the linear depth of the opaque shapes, then rendering's passes; the shapes read `r.ao.result` (programUse)
+@(private)
+drawOcclusion :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
+    rr.AoDepthBegin(&r.ao)
+    for kind in b3o.GpuKind {
+        opaque, _ := b3o.GpuSceneInstances(kind)
+        if len(opaque) == 0 { continue }
+        count: int = uploadKind(r, opaque)
+        programUse(r, &r.depths[kind], frame, view_proj)
+        if kind == .CUBE { rlgl.EnableBackfaceCulling() } else { rlgl.DisableBackfaceCulling() }
+        drawInstances(r, kind, count)
+        rlgl.DisableShader()
+    }
+    rlgl.EnableBackfaceCulling()
+    rr.AoDepthEnd(&r.ao)
+    rr.AoRun(&r.ao, frame.gtao, frame.fov_degrees)
+}
+
 // After the opaque shapes, before the transparent ones (DrawScene): no depth write
 @(private)
 drawSky :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix, aspect: f32) {
@@ -469,6 +531,8 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     rlgl.UpdateTexture(r.ibl, 0, b3o.GPU_SHADOW_ROW, b3o.GPU_SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
     if shadow.count > 0 { drawShadows(r, shadow) }
     view_proj: rl.Matrix = rl.Matrix(perspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
+    r.ao.result = 0
+    if frame.ao && r.ao_ok && rr.AoFit(&r.ao, width, height) { drawOcclusion(r, frame, view_proj) }
     rl.BeginTextureMode(r.target.texture)
     rl.ClearBackground(background)
     rlgl.DrawRenderBatchActive()
