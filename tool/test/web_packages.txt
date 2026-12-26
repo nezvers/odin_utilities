@@ -157,6 +157,7 @@ rendering/demo_common
 rendering/demo_karl2d
 rendering/glue_karl2d
 rendering/glue_raylib
+rendering/lighting
 rendering/mesh
 rendering/model_io
 rendering/projected
