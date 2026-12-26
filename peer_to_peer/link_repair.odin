@@ -82,6 +82,13 @@ PeerRepairSend :: proc(link: ^Link, peer: ^Peer, now_ms: i64, fresh: int) {
             loss: f32 = LinkPeerStats(link, index, now_ms).loss_out
             peer.repair_rate = 0 if bulk else f32(repair.RepairsPerPacket(f64(max(loss, 0)), f64(peer.repair_interval_ms)))
         }
+        // A queue that is filling (the round trip is well above the best seen) is a line that is full: loss there is the queue's, and a repair is one more packet for it, lost
+        // with the rest of the run. Repairs rest for REPAIR_HOLD_MS after each such sign (a queue that overflows does it again and again); the resend is the way out then.
+        if peer.rtt_ms > 0 && peer.rtt_ms > peer.rtt_best_ms + max(peer.rtt_best_ms * 0.5, 40) { peer.repair_hold_ms = now_ms + REPAIR_HOLD_MS }
+        if now_ms < peer.repair_hold_ms {
+            peer.repair_credit = 0
+            return
+        }
         peer.repair_credit = min(4, peer.repair_credit + peer.repair_rate * f32(fresh))
         for peer.repair_credit >= 1 {
             peer.repair_credit -= 1
