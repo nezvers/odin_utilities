@@ -287,6 +287,12 @@ fail :: proc(message: string) {
     os.exit(2)
 }
 
+// A Markdown file (README, AGENTS, TODO, notes): no program reads it, so it selects no package. The rules for READMEs are checked on every run anyway (`docsProblems`).
+// Pictures are not in this list: a stored capture is read by tests of its package.
+isDocumentation :: proc(path: string) -> bool {
+    return strings.has_suffix(path, ".md") || strings.has_suffix(path, ".MD")
+}
+
 skipped :: proc(path: string) -> bool {
     for prefix in SKIP_PREFIXES {
         if strings.has_prefix(path, prefix) { return true }
@@ -384,7 +390,7 @@ resolve :: proc(dir: string, relative: string) -> string {
     return strings.join(parts[:], "/")
 }
 
-// The folders of the changed files that are packages (a changed file that is not Odin, a test asset or a golden picture, counts for the nearest package above it)
+// The folders of the changed files that are packages (Markdown files select nothing; a changed file that is not Odin, a test asset or a golden picture, counts for the nearest package above it)
 changedPackages :: proc(since: string, packages: map[string]^Package, committed: bool = false) -> map[string]bool {
     files: [dynamic]string
     if since != "" {
@@ -400,7 +406,7 @@ changedPackages :: proc(since: string, packages: map[string]^Package, committed:
     }
     changed: map[string]bool
     for path in files {
-        if skipped(path) { continue }
+        if skipped(path) || isDocumentation(path) { continue }
         dir: string = directoryOf(path)
         for {
             if dir in packages { changed[dir] = true; break }
@@ -1086,6 +1092,16 @@ runBrowserCheck :: proc(name: string, command: []string, working_dir: string) ->
         return false
     }
     return true
+}
+
+@(test)
+test_markdown_selects_no_package :: proc(t: ^testing.T) {
+    testing.expect(t, isDocumentation("tilemap/README.md"))
+    testing.expect(t, isDocumentation("tilemap/README.MD"))
+    testing.expect(t, isDocumentation("AGENTS.md"))
+    testing.expect(t, !isDocumentation("tilemap/tilemap.odin"))
+    testing.expect(t, !isDocumentation("tilemap/demo_common/captures/karl2d/a.png"))
+    testing.expect(t, !isDocumentation("tilemap/notes.md.odin"))
 }
 
 @(test)
