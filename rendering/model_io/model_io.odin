@@ -163,6 +163,13 @@ gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator, directory: string) -
     model, loaded := models3d.ModelLoadGltfBytesIn(bytes, directory, context.temp_allocator)
     if !loaded { return }
     models3d.ModelUpdateNodes(&model)
+    return MeshFromGltf(&model, allocator)
+}
+
+// A glTF model that `gltf_models` loaded, as one mesh with a part per primitive (the node matrices of its current pose applied, skins
+// ignored) and the image files of its materials; what `MeshLoadModel` gives for the file. `GltfPose` later gives the vertices of a new pose
+// in the same order. Results in `allocator`, a little scratch in the temporary allocator.
+MeshFromGltf :: proc(model: ^models3d.Model, allocator: runtime.Allocator) -> (result: Model, ok: bool) {
     vertex_total, index_total, primitive_total: int
     for node in model.nodes {
         if node.mesh == models3d.NONE { continue }
@@ -205,11 +212,11 @@ gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator, directory: string) -
             if primitive.material != models3d.NONE {
                 material: models3d.Material = model.materials[primitive.material]
                 color = material.base_color
-                slot = takeImage(model, material.base_color_image, slots, &images, allocator)
-                maps[.Normal] = takeImage(model, material.normal_image, slots, &images, allocator)
-                maps[.MetallicRoughness] = takeImage(model, material.metallic_roughness_image, slots, &images, allocator)
-                maps[.Emissive] = takeImage(model, material.emissive_image, slots, &images, allocator)
-                maps[.Occlusion] = takeImage(model, material.occlusion_image, slots, &images, allocator)
+                slot = takeImage(model^, material.base_color_image, slots, &images, allocator)
+                maps[.Normal] = takeImage(model^, material.normal_image, slots, &images, allocator)
+                maps[.MetallicRoughness] = takeImage(model^, material.metallic_roughness_image, slots, &images, allocator)
+                maps[.Emissive] = takeImage(model^, material.emissive_image, slots, &images, allocator)
+                maps[.Occlusion] = takeImage(model^, material.occlusion_image, slots, &images, allocator)
             }
             out_parts[part_at] = {index_offset = index_at, index_count = len(primitive.indices), color = color, image = slot, metallic = 1, roughness = 1, alpha_cutoff = 0.5}
             out_parts[part_at].maps = maps

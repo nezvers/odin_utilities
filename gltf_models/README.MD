@@ -11,32 +11,33 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-Engine and framework agnostic glTF 2.0 / GLB loading, skeletal animation and skinning, plus a raylib glue and demo. `gltf.odin` converts the glTF file into plain Odin structs (vertices, indices, nodes, skins, animations, materials), a glue package draws them with your engine.    
+Engine and framework agnostic glTF 2.0 / GLB loading, skeletal animation and skinning, plus raylib and Karl2D glues (they draw through the GPU renderers of [rendering](../rendering/README.md)) and a demo. `gltf.odin` converts the glTF file into plain Odin structs (vertices, indices, nodes, skins, animations, materials), a glue package draws them with your engine.    
 
 `odin run demo_raylib` / `odin test .`    
 Demo: Adventurer.glb (skinned character with many animations), left mouse drag orbits, wheel zooms, SPACE pause, LEFT/RIGHT or buttons select the animation.    
 
 ```odin
-import m3d "3d_models"
+import m3d "gltf_models"
 import glue "gltf_models/glue_raylib"
 
 model, ok := m3d.ModelLoadGltf("../assets/gltf/Adventurer.glb", arena_allocator)   // .gltf or .glb (a .gltf reads its .bin and images from its folder; `ModelLoadGltfBytesIn` does the same for bytes you read yourself)
-textures := make([]rl.Texture2D, len(model.images), arena_allocator)
-glue.LoadTextures(&model, textures)
+drawer: glue.Drawer
+glue.DrawerSet(&drawer, &model)                     // converted and uploaded once (rendering's ModelUpload)
 
 // every frame
 m3d.ModelAnimate(&model, animation_index, time)     // poses nodes, updates world matrices
-glue.DrawModel(&model, textures)                    // CPU skinning, immediate mode drawing
+glue.DrawerDraw(&drawer, camera)                    // skinned on the CPU, positions and normals written to the GPU, rendering's ModelDraw (a rendering/camera orbit camera)
+glue.DrawerUnload(&drawer)                          // at the end
 ```
 
 ## Parts
 - `gltf.odin` (package `models3d`) - `Model` with `Mesh/Primitive/Vertex`, `Material`, `Image`, `Node`, `Skin`, `Animation`. `ModelLoadGltf`, `ModelLoadGltfBytes` (for `#load`), `ModelUpdateNodes`, `ModelAnimate` (linear, step and cubic spline, looping), `ModelSkinMatrices` + `VertexSkinPosition/Normal` for skinning, `ModelComputeBounds`. Missing normals are computed.
 - `glTF2/` - glTF2 parser by Pawel82S (MIT, see `glTF2/LICENSE`, copied from `third_party/gltf` and patched for the current `core:os`/`core:encoding/base64`). `vendor:cgltf` can't be used together with raylib on Windows, because raylib already contains the same symbols.
-- `glue_raylib/models3d_raylib.odin` - `LoadTextures`, `UnloadTextures`, `DrawModel` (Lambert shading, CPU skinning, double sided materials), `ModelBoundingBox`.
+- `glue_raylib/models3d_raylib.odin`, `glue_karl2d/models3d_karl2d.odin` - `Drawer`, `DrawerSet`, `DrawerDraw` (with `shadows` and `light_direction` as rendering takes them), `DrawerUnload`: the model as `rendering/model_io` converts it (`MeshFromGltf`), posed by `GltfPose` and `ModelPose`, drawn by `ModelDraw` of `rendering/glue_raylib` or `rendering/glue_karl2d`, so it has rendering's lighting, materials, normal maps and sun shadows.
 - `assets/gltf/` (shared assets folder) - Adventurer.glb by Quaternius (CC0) from poly.pizza, also used by the glTF example.
 
 ## Memory
-All slices and strings of a `Model` are allocated with the allocator you pass, so a `mem.Arena` per scene works well, `arena_free_all` releases everything (the demo does this). Without an arena call `ModelDestroy`. The parser needs temporary memory from `context.allocator` while loading and frees it before returning. Animation, skinning and drawing don't allocate.    
+All slices and strings of a `Model` are allocated with the allocator you pass, so a `mem.Arena` per scene works well, `arena_free_all` releases everything (the demo does this). Without an arena call `ModelDestroy`. The parser needs temporary memory from `context.allocator` while loading and frees it before returning. Animation and skinning don't allocate; `DrawerSet` allocates the converted mesh with the allocator it gets, and a draw uses temporary memory for the copies it uploads.    
 
 ## Limits
 No morph targets (weights channels are ignored), no sparse accessors, only triangle lists/indexed triangles, interleaved buffers are supported (byte stride). Textures are loaded from embedded image bytes (GLB), images referenced by uri are only reported in `Image.uri`.
