@@ -181,3 +181,9 @@ SyncNetResetDesync :: proc(net: ^SyncNet) {
     net.desync_tick = -1
     net.remote_hash_tick = -1
 }
+
+// After a late join (`SyncJoin` + `SyncJoinCatchUp` up to `tick`): everything of this peer's players up to `tick` is held, the ticks before the checkpoint are not in the window
+// and never will be, so the acknowledgement starts there
+SyncNetJoined :: proc(net: ^SyncNet, tick: int) {
+    net.we_have = max(net.we_have, tick)
+}
