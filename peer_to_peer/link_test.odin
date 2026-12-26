@@ -705,12 +705,12 @@ LinkResendBacksOffTest :: proc(t: ^testing.T) {
 
 // 400 reliable messages, one every 10 ms, over a line that loses 10 percent each way: delivered in order and once, and how much the sender had to resend
 @(private = "file")
-RepairRun :: proc(t: ^testing.T, repairs: bool) -> (resent: u64, repairs_sent: u64, repairs_used: u64, delivered: int) {
+RepairRun :: proc(t: ^testing.T, repairs: bool, limit: int = 0) -> (resent: u64, repairs_sent: u64, repairs_used: u64, delivered: int) {
     host := new(Link)
     defer free(host)
     guest := new(Link)
     defer free(guest)
-    testing.expect(t, LinkInit(host, {include_loopback = true, repairs = repairs}))
+    testing.expect(t, LinkInit(host, {include_loopback = true, repairs = repairs, repair_limit = limit}))
     testing.expect(t, LinkInit(guest, {include_loopback = true, repairs = repairs}))
     defer LinkClose(host)
     defer LinkClose(guest)
@@ -756,6 +756,19 @@ LinkRepairsRecoverLostMessagesTest :: proc(t: ^testing.T) {
     testing.expect(t, sent > 0, "repairs went out")
     testing.expect(t, used > 0, "a message came back through a repair")
     testing.expectf(t, resent < plain_resent, "fewer resends with repairs: %d against %d", resent, plain_resent)
+}
+
+// The limit of the whole Link: 2 kB/s over about 4 s of play is under 10 kB of repairs (the bucket starts at half a second of it), and the messages still all arrive
+@(test)
+LinkRepairLimitHoldsTest :: proc(t: ^testing.T) {
+    if !REPAIRS {
+        fmt.println("SKIPPED: built without repairs (P2P_REPAIRS=false)")
+        return
+    }
+    _, free_sent, _, _ := RepairRun(t, true)
+    _, limited_sent, _, delivered := RepairRun(t, true, 2000)
+    testing.expect_value(t, delivered, 400)
+    testing.expectf(t, limited_sent > 0 && limited_sent * 3 < free_sent, "the limit holds repairs back: %d against %d", limited_sent, free_sent)
 }
 
 // A peer that does not switch repairs on is never sent any, and still gets everything
