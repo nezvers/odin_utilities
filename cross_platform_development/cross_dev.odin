@@ -248,8 +248,8 @@ linux_command :: proc(script: string) -> []string {
     command: [dynamic]string
     command.allocator = context.temp_allocator
     when ODIN_OS == .Windows {
-        // --exec: without it a shell of the distribution reads the line first and expands the variables of the script
-        append(&command, "wsl", "-d", LinuxDistro(), "--exec", "bash", "-c", script)
+        // --cd ~: the shell never starts on a Windows path (WSL warns about slow file access there); --exec: without it a shell of the distribution reads the line first and expands the variables of the script
+        append(&command, "wsl", "-d", LinuxDistro(), "--cd", "~", "--exec", "bash", "-c", script)
     } else {
         append(&command, "bash", "-c", script)
     }

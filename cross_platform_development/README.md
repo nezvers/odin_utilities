@@ -33,6 +33,12 @@ A compiler that is older than the pinned one is kept, and setup offers the newer
 At every step you can type the folder where you already have the tool (it is remembered), skip it, or quit; the next run starts at what is still missing. In Git Bash's own window add `--interactive`, it does not look like a
 terminal to programs.
 
+## ARM64 tools without administrator rights
+
+`odin run tool/cross_dev -- linux-arm-root [folder]` (default `~/cross_dev_arm_root` of the Linux side, WSL on Windows) fetches the packages of `qemu-user`, the aarch64 cross compiler and what they need that
+the system lacks with `apt-get download`, on package lists of its own in that folder (the system's lists may be stale and cannot be updated without rights), unpacks them with `dpkg -x` and remembers the folder
+for `linux-test`. Nothing outside the folder is written; Debian and Ubuntu; about 65 MB the first time. `linux-test --verbose` prints the output of a passing test too (its hashes, for example).
+
 ## Window programs on Linux
 
 `desktop` looks for the window, input, graphics and sound libraries (by loading them), the programs that compile and link, and the C libraries of Odin's vendor collection (a compiler built from

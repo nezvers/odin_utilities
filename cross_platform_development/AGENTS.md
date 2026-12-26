@@ -8,6 +8,7 @@ What is not obvious from the code of this library. The rules that hold for every
 - A person's licence or administrator rights are never taken over: such steps are shown, waited for and checked.
 - Setup gets input and output through `Setup_Options`, so the tests play a person; without `interactive` it must not read anything.
 - WSL: commands go with `wsl --exec`; without it a shell of the distribution expands the script's variables first.
+- `linux-arm-root` (`LinuxArmRootMake`): the ARM64 tools without rights, in a folder; `apt-get ... update` with `-o Dir::State::lists=<folder>/apt/lists` because the system lists go stale (404 for a replaced version) and `apt-get update` needs root. Tried on Ubuntu 26.04 in WSL (2026-12-26): `linux-test` of two packages on ARM64 ran in about 15 s. Linux side commands start with `wsl --cd ~` (WSL warns about slow file access when the shell starts on a Windows path).
 - Other projects copy this package: nothing in it may be about one project. What a project needs (its environment variable names, startup code, linker scripts) is passed in, or appended to `Tool.variables`.
 - `Run` sends output to a log file, not a pipe: a pipe handle is inherited by a child started meanwhile (the emulator) and the read ends only when that ends.
 - The emulator is started by `start_detached` (machine_windows.odin): it gets its log and NUL and no other handle, otherwise it holds the caller's output pipe open until it ends.

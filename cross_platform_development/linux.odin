@@ -56,12 +56,35 @@ LinuxScript :: proc(script_path, script: string, arguments: []string, options :=
     command: [dynamic]string
     command.allocator = context.temp_allocator
     when ODIN_OS == .Windows {
-        append(&command, "wsl", "-d", LinuxDistro(), "--exec", "bash", LinuxPath(absolute))
+        append(&command, "wsl", "-d", LinuxDistro(), "--cd", "~", "--exec", "bash", LinuxPath(absolute))
     } else {
         append(&command, "bash", absolute)
     }
     append(&command, ..arguments)
     return Run(command[:], options, allocator)
+}
+
+// The ARM64 tools without administrator rights: the packages (qemu-user, the aarch64 cross compiler and what they need that the system lacks) are downloaded with `apt-get download`
+// (no rights, no change of the system) and unpacked with `dpkg -x` into `root`, a folder of the Linux side (`~` is the home). `LinuxPrelude` uses such a root first. Debian and Ubuntu
+// only; nothing outside `root` is written. Takes a minute or two (about 100 MB downloaded the first time).
+LinuxArmRootMake :: proc(script_path, root: string, allocator := context.temp_allocator) -> Ran {
+    if strings.contains_any(root, "\"`$\n'") { return {code = -1, text = "the folder name has a character that is not allowed"} }
+    script: string = `set -e
+R="$1"; R="${R/#\~/$HOME}"
+mkdir -p "$R/debs" "$R/apt/lists/partial" "$R/apt/cache/archives/partial"; cd "$R/debs"
+# the package lists of the system may be stale (a 404 for a replaced version) and cannot be updated without rights: own lists in the folder
+A="-o Dir::State::lists=$R/apt/lists -o Dir::Cache=$R/apt/cache -o Debug::NoLocking=1"
+apt-get $A update -qq
+all=$(apt-cache $A depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances qemu-user gcc-aarch64-linux-gnu libc6-dev-arm64-cross | grep '^[a-z0-9]' | sort -u)
+need=""
+for p in $all; do dpkg -s "$p" >/dev/null 2>&1 || need="$need $p"; done
+[ -n "$need" ] && apt-get $A download -qq $need
+for f in *.deb; do dpkg -x "$f" "$R"; done
+test -x "$R/usr/bin/qemu-aarch64"
+test -x "$R/usr/bin/aarch64-linux-gnu-gcc"
+echo "ARM64 tools unpacked into $R"
+`
+    return LinuxScript(script_path, script, {root}, {timeout = 15 * time.Minute}, allocator)
 }
 
 Linux_Test :: struct {
@@ -134,6 +157,12 @@ TestSummary :: proc(text: string) -> string {
 }
 
 // -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+@(test)
+test_arm_root_refuses_odd_folder_names :: proc(t: ^testing.T) {
+    testing.expect_value(t, LinuxArmRootMake("unused.sh", "a`b").code, -1)
+    testing.expect_value(t, LinuxArmRootMake("unused.sh", "a$b").code, -1)
+}
 
 @(test)
 test_paths_preludes_and_summaries :: proc(t: ^testing.T) {

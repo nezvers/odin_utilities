@@ -65,6 +65,15 @@ main :: proc() {
         os.exit(0 if cross.DesktopSetup(&computer, &options, check_only) else 1)
     case "linux-test":
         os.exit(linux_test(os.args[2:], dir))
+    case "linux-arm-root":
+        // the ARM64 tools without administrator rights: unpacked into a folder of the Linux side, remembered for linux-test
+        root: string = os.args[2] if len(os.args) > 2 else "~/cross_dev_arm_root"
+        if !os.exists(dir) && os.make_directory_all(dir) != nil { os.exit(1) }
+        ran: cross.Ran = cross.LinuxArmRootMake(fmt.tprintf("%s/arm_root.sh", dir), root)
+        fmt.println(ran.text)
+        if ran.code != 0 { os.exit(1) }
+        cross.Remember(dir, "linux_arm64", root)
+        os.exit(0)
     case "vm":
         os.exit(machine(os.args[2:], tools, dir))
     case "flash":
@@ -77,7 +86,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | desktop [--check] | linux-test <package> ... | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | desktop [--check] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -96,8 +105,11 @@ need :: proc(tools: []cross.Tool, id, dir: string) -> string {
 linux_test :: proc(arguments: []string, dir: string) -> int {
     arch: cross.Linux_Arch = .ARM64
     packages: [dynamic]string
+    verbose: bool
     for i := 0; i < len(arguments); i += 1 {
-        if arguments[i] == "--arch" && i + 1 < len(arguments) {
+        if arguments[i] == "--verbose" {
+            verbose = true
+        } else if arguments[i] == "--arch" && i + 1 < len(arguments) {
             i += 1
             switch arguments[i] {
             case "amd64": arch = .AMD64
@@ -119,6 +131,8 @@ linux_test :: proc(arguments: []string, dir: string) -> int {
         fmt.printfln("%s  %s  %s", "ok  " if result.ok else "FAIL", package_, result.summary if result.summary != "" else ("did not finish" if result.built else "does not build"))
         if !result.ok {
             failed += 1
+            fmt.println(result.text)
+        } else if verbose {
             fmt.println(result.text)
         }
     }
