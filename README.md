@@ -90,6 +90,22 @@ Commands run from this folder. A library with a window has a demo, the others ar
 [web_build]: ## "Make a web build (js_wasm32) of a program and load resources so the same code works on desktop and in the browser."
 [web_file_server]: ## "A small static file server to try a web build in a browser."
 
+[geometry3d]: ## "3D shapes with overlap, containment and intersection tests."
+[octree]: ## "An octree for 3D queries of what is near or inside."
+[grid_collision2d]: ## "Collision on a 2D grid of cells."
+[grid_collision3d]: ## "Collision on a 3D grid of cells."
+[marching_squares]: ## "Outline and fill of a scalar field on a 2D grid."
+[isosurface3d]: ## "Meshes from a 3D scalar field: editable terrain."
+[bsp2d]: ## "Binary space partition of 2D line segments."
+[bsp3d]: ## "Binary space partition of 3D polygons."
+[csg3d]: ## "Union, difference and intersection of 3D solids."
+[heightmap]: ## "Heightmaps with biomes from noise."
+[terrain_lod]: ## "Terrain in merged chunks with stitched edges between levels."
+[foliage]: ## "Plants placed from a hash per cell, with levels, brush and budgeted culling."
+[impostor]: ## "Far plants as baked octahedral cards, blending three views."
+[navmesh]: ## "Bake a navigation mesh from a heightmap and find paths on it."
+[geometry2d]: ## "2D shapes (point, line, circle, rectangle, triangle, ray) with overlap, contains and intersect tests."
+
 ### With a demo
 - ✅ [3D models][gltf_models] (glTF/GLB, skinning, raylib) `odin run gltf_models/demo_raylib`
 - ✅ [App state][app_state] `odin run state_machine/demo_raylib`
@@ -130,23 +146,23 @@ Commands run from this folder. A library with a window has a demo, the others ar
 - ✅ [Tween][property_tween] `odin run property_tween/demo_raylib`
 - ✅ [Web build][web_build] `odin run web_build/demo_raylib`
 - ✅ [Spatial][spatial]
-    - ✅ Geometry3D `odin run spatial/geometry3d/demo_raylib`
+    - ✅ [Geometry3D][geometry3d] `odin run spatial/geometry3d/demo_raylib`
     - ✅ [Quadtree][quadtree] `odin run spatial/quadtree/demo_raylib`
-    - ✅ Octree `odin run spatial/octree/demo_raylib`
-    - ✅ Grid collision 2D `odin run spatial/grid_collision2d/demo_raylib`
-    - ✅ Grid collision 3D `odin run spatial/grid_collision3d/demo_raylib`
+    - ✅ [Octree][octree] `odin run spatial/octree/demo_raylib`
+    - ✅ [Grid collision 2D][grid_collision2d] `odin run spatial/grid_collision2d/demo_raylib`
+    - ✅ [Grid collision 3D][grid_collision3d] `odin run spatial/grid_collision3d/demo_raylib`
     - ✅ [Grid pathfinding][grid_pathfinding] (A*) `odin run spatial/grid_pathfinding/demo_raylib`
     - ✅ Marching squares (outline and fill of a scalar field) `odin run spatial/marching_squares/demo_raylib`
     - ✅ Isosurface 3D (editable 3D terrain) `odin run spatial/isosurface3d/demo_raylib`
-    - ✅ BSP 2D `odin run spatial/bsp2d/demo_raylib`
-    - ✅ BSP 3D `odin run spatial/bsp3d/demo_raylib`
-    - ✅ CSG 3D `odin run spatial/csg3d/demo_raylib`
+    - ✅ [BSP 2D][bsp2d] `odin run spatial/bsp2d/demo_raylib`
+    - ✅ [BSP 3D][bsp3d] `odin run spatial/bsp3d/demo_raylib`
+    - ✅ [CSG 3D][csg3d] `odin run spatial/csg3d/demo_raylib`
     - ✅ Heightmap (biomes from noise) `odin run spatial/heightmap/demo_raylib`
     - ✅ Terrain level of detail (merged chunks, stitched edges) `odin run spatial/terrain_lod/demo_raylib`
     - ✅ Foliage (plants from a hash per cell, levels, brush, budgeted culling) `odin run spatial/foliage/demo_raylib`
     - ✅ Impostor (far plants as baked octahedral cards, blend of three views) `odin run spatial/impostor/demo_raylib`
     - ✅ Navmesh (bake a heightmap, path between clicks) `odin run spatial/navmesh/demo_raylib`
-    - ❎ Geometry2D `odin run spatial/geometry2d/demo_raylib`
+    - ❎ [Geometry2D][geometry2d] `odin run spatial/geometry2d/demo_raylib`
         - ✅ shapes [point, line, circle, rectangle, triangle, ray]
         - ✅ overlap
         - ✅ contains
