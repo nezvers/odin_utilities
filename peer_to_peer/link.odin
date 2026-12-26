@@ -37,6 +37,7 @@ REPAIR_SHARE :: f32(0.1)            // repair bytes allowed per byte of reliable
 REPAIR_ALLOWANCE_PER_MS :: f32(12) // ... plus this many bytes a millisecond (12 kB/s: a game's small messages), banked up to REPAIR_ALLOWANCE_BYTES
 REPAIR_ALLOWANCE_BYTES :: f32(8 * 1024)
 REPAIR_SMALL_BYTES :: 300           // messages that average more than this are bulk data: no repairs
+REPAIR_HOLD_MS :: 1500              // repairs rest this long after the round trip showed a queue filling (a full line)
 REPAIR_LOSS_MS :: 500               // how often the loss towards a peer is looked at for the repair rate
 MAX_PAYLOAD :: 1000                 // bytes of one message, keeps a datagram under the usual 1200 byte safe size
 WINDOW :: #config(P2P_WINDOW, 256)                       // reliable messages in flight per peer, a power of two (sequence numbers wrap on it). Each costs a MAX_PAYLOAD buffer per peer in both directions (`-define:P2P_WINDOW=512` for lines above 2 MB/s with loss: the rate of a lossy line is bound by this window, 512 doubles it and doubles the memory of a Link)
@@ -308,6 +309,7 @@ Peer :: struct {
     repair_count: int,              // reliable messages sent since the rate was last looked at
     repair_bucket: f32,             // bytes the repairs may cost now (see PeerRepairSend)
     repair_bucket_ms: i64,
+    repair_hold_ms: i64,            // no repairs before this time (the line is full)
     repairs_sent: u64,
     repairs_used: u64,              // messages that came back through a repair
     repair: PeerRepair,

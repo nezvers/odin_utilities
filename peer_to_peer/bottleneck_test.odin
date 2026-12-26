@@ -24,7 +24,7 @@ line_pump :: proc(a, b: ^Link, now: ^i64, steps: int) {
 // Two Links on real loopback sockets with a narrow line between them (bottleneck.odin): 400 reliable messages of 200 bytes, one every 10 ms of simulated time, a line of `rate`
 // and a queue of 3 kB, `rate` bytes a second and a neighbour that fills the line for a while now and then. The loss is whatever the queue does.
 @(private = "file")
-BottleneckRun :: proc(t: ^testing.T, repairs: bool, rate: int, cross_rate: int, cross_burst_ms: int, cross_every_ms: int) -> (result: BottleneckResult) {
+BottleneckRun :: proc(t: ^testing.T, repairs: bool, rate: int, queue_bytes: int, cross_rate: int, cross_burst_ms: int, cross_every_ms: int) -> (result: BottleneckResult) {
     host := new(Link)
     defer free(host)
     guest := new(Link)
@@ -35,7 +35,10 @@ BottleneckRun :: proc(t: ^testing.T, repairs: bool, rate: int, cross_rate: int, 
     testing.expect(t, LinkInit(guest, {include_loopback = true, repairs = repairs}))
     defer LinkClose(host)
     defer LinkClose(guest)
-    testing.expect(t, BottleneckOpen(line, {address = net.IP4_Loopback, port = host.local_port}, rate, 3000, 20))
+    // the repairs need the loss measured by the probes: both runs probe, so that what differs is the repairs
+    LinkProbeSet(host, PROBE_DEFAULT_MS)
+    LinkProbeSet(guest, PROBE_DEFAULT_MS)
+    testing.expect(t, BottleneckOpen(line, {address = net.IP4_Loopback, port = host.local_port}, rate, queue_bytes, 20))
     defer BottleneckClose(line)
     line.cross_rate, line.cross_burst_ms, line.cross_every_ms = cross_rate, cross_burst_ms, cross_every_ms
 
@@ -96,21 +99,35 @@ BottleneckRun :: proc(t: ^testing.T, repairs: bool, rate: int, cross_rate: int, 
 }
 
 // The queue loses packets and the Link still delivers every message once, in order, with and without repairs; the numbers are printed to compare.
-// A line that is too slow for the traffic (the game sends about 27 kB/s) and a line with room that a neighbour blocks in bursts are the two ways a queue loses.
+// Three lines: one too slow for the traffic (the game sends about 27 kB/s) and one that a neighbour blocks in long bursts are full lines, where the queue grows (the round trip with
+// it) and repairs would only be more packets for it: they must rest, and the loss must be no worse than without them. One with room and a small queue, which a neighbour overflows for
+// a moment now and then, is the loss repairs are for: they go out there.
 @(test)
 LinkDeliversOverALineThatLosesByItselfTest :: proc(t: ^testing.T) {
-    Scenario :: struct { name: string, rate, cross_rate, cross_burst_ms, cross_every_ms: int }
-    for scenario in ([?]Scenario{{"too slow", 20_000, 0, 0, 0}, {"blocked in bursts", 40_000, 100_000, 120, 400}}) {
-        plain := BottleneckRun(t, false, scenario.rate, scenario.cross_rate, scenario.cross_burst_ms, scenario.cross_every_ms)
+    Scenario :: struct { name: string, rate, queue_bytes, cross_rate, cross_burst_ms, cross_every_ms: int, repairs_expected: bool }
+    for scenario in ([?]Scenario{
+        {"too slow", 20_000, 3000, 0, 0, 0, false},
+        {"blocked in long bursts", 40_000, 3000, 100_000, 120, 400, false},
+        {"short overflows, room to spare", 80_000, 700, 400_000, 20, 250, true},
+    }) {
+        plain := BottleneckRun(t, false, scenario.rate, scenario.queue_bytes, scenario.cross_rate, scenario.cross_burst_ms, scenario.cross_every_ms)
         testing.expect_value(t, plain.delivered, 400)
         testing.expect(t, plain.lost_to_host + plain.lost_to_guest > 0, "the queue of the line lost packets")
         fmt.printfln("%s, no repairs: %d lost by the queue (%d forwarded), %d resends", scenario.name, plain.lost_to_host + plain.lost_to_guest, plain.forwarded, plain.resent)
         if !REPAIRS { continue }
-        repaired := BottleneckRun(t, true, scenario.rate, scenario.cross_rate, scenario.cross_burst_ms, scenario.cross_every_ms)
+        repaired := BottleneckRun(t, true, scenario.rate, scenario.queue_bytes, scenario.cross_rate, scenario.cross_burst_ms, scenario.cross_every_ms)
         testing.expect_value(t, repaired.delivered, 400)
-        testing.expect(t, repaired.lost_to_host + repaired.lost_to_guest > 0, "the queue of the line lost packets")
-        testing.expect(t, repaired.repairs_sent > 0, "repairs went out")
-        fmt.printfln("%s, repairs: %d lost by the queue (%d forwarded), %d resends, %d repairs sent, %d messages came back through one", scenario.name, repaired.lost_to_host + repaired.lost_to_guest, repaired.forwarded, repaired.resent, repaired.repairs_sent, repaired.repairs_used)
+        lost, lost_plain := repaired.lost_to_host + repaired.lost_to_guest, plain.lost_to_host + plain.lost_to_guest
+        fmt.printfln("%s, repairs: %d lost by the queue (%d forwarded), %d resends, %d repairs sent, %d messages came back through one", scenario.name, lost, repaired.forwarded, repaired.resent, repaired.repairs_sent, repaired.repairs_used)
+        if scenario.repairs_expected {
+            testing.expect(t, repaired.repairs_sent > 0, "repairs went out")
+            testing.expect(t, repaired.repairs_used > 0, "a message came back through a repair")
+            testing.expectf(t, repaired.resent < plain.resent, "fewer resends with repairs: %d against %d", repaired.resent, plain.resent)
+        } else {
+            // a full line: the repairs rest, and what the queue loses is what it lost without them
+            testing.expectf(t, repaired.repairs_sent <= 20, "repairs on a full line: %d", repaired.repairs_sent)
+            testing.expectf(t, lost <= lost_plain + lost_plain / 4, "repairs made the queue lose more: %d against %d", lost, lost_plain)
+        }
     }
     if !REPAIRS { fmt.println("SKIPPED: the runs with repairs, built without them (P2P_REPAIRS=false)") }
 }
