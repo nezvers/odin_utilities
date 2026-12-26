@@ -29,7 +29,16 @@ Rollback :: struct {
     sync:     RollbackSync,
     nets:     [p2p.MAX_PEERS]sim.SyncNet,   // by the link's peer index; a guest has one (the host), the host one per guest
     link:     ^p2p.Link,
-    me:       int,                  // 0 the host, 1.. the guests in the order they connected
+    me:       int,                  // the player: 0 the first host, 1.. the guests in the order they connected
+    is_host:  bool,                 // this computer is the middle of the star (player 0 at the start; after a handoff a guest)
+    host_player: int,               // the player that hosts now
+    following: bool,                // guest: the host is gone, waiting for the new one (rollback_follow)
+    hello_sent: bool,               // guest: told the new host which player it is
+    hello:    [p2p.MAX_PEERS]int,   // new host: the player a connected peer said it is, plus one (0: nothing said)
+    handoff:  bool,                 // new host: guests are still reporting (rollback_become_host)
+    handoff_tick: int,
+    handoff_leaver: int,
+    handoff_world: Match,
     count:    int,                  // players in the match
     peer:     int,                  // the link's index of the host (guest) or of the first guest (host): what the panel shows
     pending:  f32,                  // time not yet turned into ticks
@@ -52,12 +61,15 @@ Rollback :: struct {
 // it is the common start), the world with the new player in it
 MESSAGE_WANT_PLAY :: u8('Q')
 MESSAGE_ADMIT :: u8('A')
+MESSAGE_HELLO :: u8('H')         // guest to its new host after a handoff, reliable: the player it is
+MESSAGE_MIGRATE :: u8('M')       // the new host to a guest, reliable: the player that left (the old host) u8, the player that hosts now u8, tick i32, the world after it without the leaver
 MESSAGE_LEAVE :: u8('D')         // host to everybody, reliable: player u8, tick i32, the world after that tick without the player
 
 @(private)
 rollback_admit :: struct {
     pending: bool,
     leaving: bool,          // MESSAGE_LEAVE: the player goes, the world is the one without it
+    migrating: bool,        // MESSAGE_MIGRATE: a leave that also changes who hosts
     player:  int,
     id:      u32,
     tick:    int,
@@ -139,6 +151,7 @@ rollback_start_host :: proc(game: ^Rollback, link: ^p2p.Link, seed: u32, roster:
     }
     if count < 2 { return 0 }
     rollback_begin(game, link, 0, count, seed)
+    game.is_host = true
     active: u32 = game.sync.active
     for player, peer in roster {
         if player == 0 { continue }
@@ -177,12 +190,17 @@ rollback_welcome :: proc(game: ^Rollback, now_ms: i64) {
 rollback_other :: proc(user: rawptr, peer: int, message: []byte) {
     game := cast(^Rollback)user
     if len(message) == 0 { return }
-    if message[0] == MESSAGE_WANT_PLAY && game.me == 0 {
+    if message[0] == MESSAGE_WANT_PLAY && game.is_host {
         game.want_peer = peer
-    } else if message[0] == MESSAGE_ADMIT && game.me != 0 && peer == game.peer && len(message) == 10 + size_of(Match) && !game.admit.pending {
+    } else if message[0] == MESSAGE_HELLO && game.is_host && game.handoff && len(message) == 2 {
+        game.hello[peer] = int(message[1]) + 1
+    } else if message[0] == MESSAGE_MIGRATE && !game.is_host && game.following && len(message) == 10 + size_of(Match) && !game.admit.pending {
+        game.admit = {pending = true, leaving = true, migrating = true, player = int(message[1]), id = u32(message[2]), tick = int(i32(endian.unchecked_get_u32le(message[6:])))}
+        mem.copy(&game.admit_world, &message[10], size_of(Match))
+    } else if message[0] == MESSAGE_ADMIT && !game.is_host && peer == game.peer && len(message) == 10 + size_of(Match) && !game.admit.pending {
         game.admit = {pending = true, leaving = false, player = int(message[1]), id = endian.unchecked_get_u32le(message[2:]), tick = int(i32(endian.unchecked_get_u32le(message[6:])))}
         mem.copy(&game.admit_world, &message[10], size_of(Match))
-    } else if message[0] == MESSAGE_LEAVE && game.me != 0 && peer == game.peer && len(message) == 10 + size_of(Match) && !game.admit.pending {
+    } else if message[0] == MESSAGE_LEAVE && !game.is_host && peer == game.peer && len(message) == 10 + size_of(Match) && !game.admit.pending {
         game.admit = {pending = true, leaving = true, player = int(message[1]), tick = int(i32(endian.unchecked_get_u32le(message[6:])))}
         mem.copy(&game.admit_world, &message[10], size_of(Match))
     }
@@ -196,7 +214,7 @@ rollback_apply :: proc(game: ^Rollback, player: int, id: u32, tick: int, world: 
     sim.SyncAdmit(&game.sync, tick, world, player)
     game.count += 1
     active := game.sync.active
-    if game.me == 0 {
+    if game.is_host {
         for i in 0 ..< p2p.MAX_PEERS {
             net := &game.nets[i]
             if game.link.peers[i].state == .CONNECTED && game.link.peers[i].id == id {
@@ -227,7 +245,7 @@ rollback_apply_leave :: proc(game: ^Rollback, player: int, tick: int, world: ^Ma
     sim.SyncRelease(&game.sync, tick, world, player)
     game.count -= 1
     active := game.sync.active
-    if game.me == 0 {
+    if game.is_host {
         for i in 0 ..< p2p.MAX_PEERS {
             net := &game.nets[i]
             if net.their_mask & bit != 0 {
@@ -323,6 +341,113 @@ rollback_admit_host :: proc(game: ^Rollback, now_ms: i64) {
     rollback_apply(game, player, id, tick, &world)
 }
 
+// ---- handoff: the host is gone for good (the relay room hands over, see relay_link: a guest claims it). The elected guest becomes the middle of a new star on a NEW Link, the others
+// follow it onto theirs; everybody continues from one world, the one after the new host's confirmed tick without the player that left. Each guest says which player it is
+// (MESSAGE_HELLO), the new host answers with MESSAGE_MIGRATE and from then on the packets flow as in a match that started with this host.
+
+// Guest: the host's peer is not connected any more (silence, a goodbye, a lost relay)
+rollback_host_lost :: proc(game: ^Rollback) -> bool {
+    if game.is_host || game.me < 0 || game.peer < 0 || game.following { return false }
+    return game.link.peers[game.peer].state != .CONNECTED
+}
+
+// The player that hosts next: the lowest one that plays and is not the host that went (every guest works it out alone, the same answer)
+rollback_next_host :: proc(game: ^Rollback) -> int {
+    for player in 0 ..< ROLLBACK_PLAYERS {
+        if player != game.host_player && game.sync.active & u32(1 << uint(player)) != 0 { return player }
+    }
+    return -1
+}
+
+// The elected guest: the old host leaves the match at its confirmed tick and `link` (a new Link, hosting) is the middle of the star from now on. Guests that connect to it report
+// with MESSAGE_HELLO and get the world. false: no checkpoint of the confirmed tick yet (try again).
+rollback_become_host :: proc(game: ^Rollback, link: ^p2p.Link) -> bool {
+    if game.is_host || game.me < 0 { return false }
+    tick := sim.SyncConfirmedTick(&game.sync)
+    world: Match
+    if tick < 0 || !sim.SyncCheckpoint(&game.sync, tick, &world) { return false }
+    leaver := game.host_player
+    match_leave(&world, leaver)
+    sim.SyncRelease(&game.sync, tick, &world, leaver)
+    game.count -= 1
+    game.link, game.is_host, game.host_player = link, true, game.me
+    game.following, game.handoff = false, true
+    game.handoff_tick, game.handoff_world, game.handoff_leaver = tick, world, leaver
+    game.peer, game.want_peer, game.hello, game.known = -1, -1, {}, {}
+    game.admit = {}
+    for &net in game.nets { sim.SyncNetInit(&net, 0, 0) }
+    sim_link.JoinInit(&game.join, &game.join_world, game.join_scratch[:])
+    return true
+}
+
+// A guest that is not the new host: `link` is a new Link (joining the new host). Nothing is sent or waited for until the new host's MESSAGE_MIGRATE has been applied.
+rollback_follow :: proc(game: ^Rollback, link: ^p2p.Link) -> bool {
+    if game.is_host || game.me < 0 { return false }
+    game.link, game.following, game.hello_sent = link, true, false
+    game.peer, game.admit = -1, {}
+    for &net in game.nets { sim.SyncNetInit(&net, 0, 0) }
+    sim_link.JoinInit(&game.join, &game.join_world, game.join_scratch[:])
+    return true
+}
+
+// Guest, each tick while following: tell the new host who we are as soon as it is connected
+@(private)
+rollback_follow_step :: proc(game: ^Rollback, now_ms: i64) {
+    if game.hello_sent { return }
+    for i in 0 ..< p2p.MAX_PEERS {
+        if game.link.peers[i].state != .CONNECTED { continue }
+        game.peer = i
+        game.hello_sent = true
+        p2p.LinkSend(game.link, i, {MESSAGE_HELLO, u8(game.me)}, true, now_ms)
+        return
+    }
+}
+
+// New host, each tick while guests are still reporting: the world goes to each that said who it is, and its packets start
+@(private)
+rollback_handoff_host :: proc(game: ^Rollback, now_ms: i64) {
+    active := game.sync.active
+    reported: int
+    for i in 0 ..< p2p.MAX_PEERS {
+        player := game.hello[i] - 1
+        if player < 0 { continue }
+        reported += 1
+        if game.known[i] || game.link.peers[i].state != .CONNECTED { continue }
+        if player >= ROLLBACK_PLAYERS || active & u32(1 << uint(player)) == 0 || player == game.me { continue }
+        bit := u32(1 << uint(player))
+        sim.SyncNetInit(&game.nets[i], active & ~bit, bit)
+        sim.SyncNetAdmitted(&game.nets[i], game.handoff_tick, active & ~bit, bit)
+        game.known[i] = true
+        if game.peer < 0 { game.peer = i }
+        message: [10 + size_of(Match)]byte
+        message[0], message[1], message[2] = MESSAGE_MIGRATE, u8(game.handoff_leaver), u8(game.me)
+        endian.unchecked_put_u32le(message[6:], u32(i32(game.handoff_tick)))
+        mem.copy(&message[10], &game.handoff_world, size_of(Match))
+        p2p.LinkSend(game.link, i, message[:], true, now_ms)
+    }
+    // every other player has reported: the star is whole, later arrivals are spectators again
+    others: int
+    for player in 0 ..< ROLLBACK_PLAYERS {
+        if active & u32(1 << uint(player)) != 0 && player != game.me { others += 1 }
+    }
+    if reported >= others { game.handoff = false }
+}
+
+// Guest, at the same moment as the new host: the old host leaves with the world of MESSAGE_MIGRATE, the masks of the packets to the new host follow
+@(private)
+rollback_apply_migrate :: proc(game: ^Rollback, leaver: int, new_host: int, tick: int, world: ^Match) {
+    sim.SyncRelease(&game.sync, tick, world, leaver)
+    game.count -= 1
+    game.host_player = new_host
+    game.following = false
+    active := game.sync.active
+    bit := u32(1 << uint(game.me))
+    if game.peer < 0 { return }
+    net := &game.nets[game.peer]
+    sim.SyncNetInit(net, bit, active & ~bit)
+    sim.SyncNetAdmitted(net, tick, bit, active & ~bit)
+}
+
 // Call once a frame after the link's own LinkUpdate: runs the ticks the time holds with these buttons, each followed by the packet exchange.
 rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i64) {
     game.pending += min(delta, 0.25)
@@ -343,7 +468,9 @@ rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i
         } else if !watching {
             game.stalled += 1
         }
-        if game.me == 0 { rollback_welcome(game, now_ms) }
+        if game.is_host && game.handoff { rollback_handoff_host(game, now_ms) }
+        if game.following { rollback_follow_step(game, now_ms) }
+        if game.is_host && !game.handoff { rollback_welcome(game, now_ms) }
         if watching && game.join.state == .FAILED {
             if game.rejoin_at == 0 { game.rejoin_at = now_ms + 1000 }
             if now_ms >= game.rejoin_at {
@@ -356,7 +483,9 @@ rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i
         if game.admit.pending {
             game.admit.pending = false
             if game.me >= 0 || game.join.state == .DONE {
-                if game.admit.leaving {
+                if game.admit.migrating {
+                    rollback_apply_migrate(game, game.admit.player, int(game.admit.id), game.admit.tick, &game.admit_world)
+                } else if game.admit.leaving {
                     rollback_apply_leave(game, game.admit.player, game.admit.tick, &game.admit_world)
                 } else {
                     rollback_apply(game, game.admit.player, game.admit.id, game.admit.tick, &game.admit_world)
@@ -365,7 +494,7 @@ rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i
                 rollback_note_event(game)
             }
         }
-        if game.me == 0 {
+        if game.is_host && !game.handoff {
             rollback_release_host(game, now_ms)
             rollback_admit_host(game, now_ms)
         }

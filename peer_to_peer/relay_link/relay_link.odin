@@ -53,6 +53,7 @@ Client :: struct {
     authenticated: bool,
     closed:        bool,                      // the relay ended the connection
     stopped:       bool,                      // ClientClose: no more reconnecting
+    auth_failed:   bool,                      // the relay refused the secret (the room was handed over): no new tries until ClientSetSecret
     reconnects:    int,                       // how many times the relay connection was made again
     now_ms:        i64,
     next_try_ms:   i64,
@@ -100,6 +101,24 @@ ClientOpenHost :: proc(client: ^Client, link: ^p2p.Link, address: net.IP4_Addres
 // The client of a room as a guest. The Link joins when the host's code arrives (`ClientUpdate`).
 ClientOpenGuest :: proc(client: ^Client, link: ^p2p.Link, address: net.IP4_Address, port: int, room: string, client_secret: relay.Secret, config: p2p.LinkConfig = {}) -> bool {
     return connect(client, link, address, port, room, client_secret, config, false)
+}
+
+// A guest whose host is gone for good and that stays in the room: its relay connection keeps (the relay holds it as a waiting guest until a new host logs in), `link` is a NEW Link
+// that will meet the new host (its greeting arrives as the first one again) and `client_secret` the room's secret after the handoff (`HttpJoin` or the claim's answer) for a
+// later reconnect.
+ClientAttach :: proc(client: ^Client, link: ^p2p.Link, client_secret: relay.Secret, config: p2p.LinkConfig = {}) {
+    assert(!client.is_host)
+    transport: p2p.Transport = {user = client, send = transport_send, receive = transport_receive}
+    p2p.LinkInitTransport(link, transport, 7001, config)
+    p2p.LinkAddCandidate(link, GuestEndpoint(0))
+    client.secret = client_secret
+    client.hello_length, client.my_slot = 0, 0
+    client.inbox_head, client.inbox_count = 0, 0
+}
+
+// The room's secret changed (a handoff): `HttpJoin` gives the new one for a guest. The next reconnect uses it.
+ClientSetSecret :: proc(client: ^Client, secret: relay.Secret) {
+    client.secret, client.auth_failed = secret, false
 }
 
 ClientClose :: proc(client: ^Client) {
@@ -157,7 +176,7 @@ ClientUpdate :: proc(client: ^Client, link: ^p2p.Link, now_ms: i64) {
     if client.stopped { return }
     if client.open && client.closed { connection_lost(client) }
     if !client.open {
-        if now_ms < client.next_try_ms { return }
+        if now_ms < client.next_try_ms || client.auth_failed { return }
         if dial(client) { client.reconnects += 1 } else { client.next_try_ms = now_ms + RECONNECT_MS; return }
     }
     for client.in_length < IN_SIZE && !client.closed {
@@ -190,7 +209,7 @@ handle :: proc(client: ^Client, message: []u8) {
     if !client.authenticated {
         switch relay.Server(message[0]) {
         case .AUTHENTICATED: client.authenticated = true
-        case .AUTHENTICATION_FAILED: client.closed = true
+        case .AUTHENTICATION_FAILED: client.closed, client.auth_failed = true, true
         case .CLIENT_CONNECTED, .CLIENT_DISCONNECTED, .CLIENT_DATA:
         }
         // a host may be told of guests in the same read as its own authentication

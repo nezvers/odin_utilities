@@ -142,8 +142,8 @@ creation; 5 and 6 for browsers; 10 and 11 before it faces the internet; 7 and 8 
 - `peer_to_peer/repair`: the GF(256) repair codec, tested (one repair replaces a lost packet, k losses need k repairs, wrap around, late packets cancel out of waiting repairs, hostile
   input, a lossy stream: 168 of 209 lost packets back with 2 repairs per 16 packets at 5% loss). Not in `Link` yet.
 - The room rules that a relay needs and our `Link` based rooms do not state: waiting clients do not keep a room alive, a host that reconnects replaces its old connection,
-  an authorization from the host for a handoff and a generation that fences racing claims. They are in `TODO.md` for the rollback game's host handling (the host in the star is a
-  single point; today a lost host ends the match).
+  an authorization from the host for a handoff and a generation that fences racing claims. The rollback game uses them (2026-12-26, `relay_link`): a guest takes the room and
+  the match goes on with it as the host (`TODO.md`).
 - The "pipe" mode (no rooms, connection to connection) is what DERP does for us; no change.
 
 ## 6. License and compatibility
