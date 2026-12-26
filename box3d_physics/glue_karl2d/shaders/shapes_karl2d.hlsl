@@ -262,7 +262,11 @@ float b3_shadow_cascade(int c, float3 world, float3 N, float n_dot_l, bool pcf) 
 	return b3_shadow_pcf(light_uv.xy, ref, scale, origin, size);
 }
 
+// the layer's own sun shadow (the SIMPLE mode through `r3d_shadow_begin`, one hardware compare) while it is on, else the map of scene_shadow.odin
 float b3_shadow(float3 world, float3 eye, float3 N, float n_dot_l) {
+	if (sun_shadow_info.x > 0.5) {
+		return r3d_sun_shadow(world, N, n_dot_l, -mul(view, float4(world, 1.0)).z);
+	}
 	int mode = int(b3_shadow_value(15).x + 0.5);
 	if (mode == 0) {
 		return 1.0;
@@ -547,7 +551,40 @@ struct SHAPE_PIXEL {
 };
 #endif
 
-#if defined(B3_CASTER)
+#if defined(B3_LAYER_CASTER)
+// the caster of the layer's sun shadow pass: the light's view_proj, only the depth counts; spheres and capsules traced along the sun
+#if defined(KIND_CUBE) || defined(KIND_TRIANGLE)
+float4 ps_main(SHAPE_OUT i) : SV_Target {
+	return float4(0.0, 0.0, 0.0, 0.0);
+}
+#else
+SHAPE_PIXEL ps_main(SHAPE_OUT i) {
+	float3 rd = -sun_direction.xyz;
+#if defined(KIND_CAPSULE)
+	float extent = i.params.x + i.params.y;
+#else
+	float extent = i.params.x;
+#endif
+	float3 ro = i.world - rd * (4.0 * extent);
+	float t;
+	float coverage;
+#if defined(KIND_CAPSULE)
+	float3 n;
+	bool hit = b3_capsule_hit(ro, rd, i.center, float3(i.row0.x, i.row1.x, i.row2.x), i.params.x, i.params.y, t, n, coverage);
+#else
+	bool hit = b3_sphere_hit(ro, rd, i.center, i.params.x, t, coverage);
+#endif
+	if (!hit || coverage < 0.5) {
+		discard;
+	}
+	float4 clip = mul(view_proj, float4(ro + t * rd, 1.0));
+	SHAPE_PIXEL o;
+	o.depth = clip.z / clip.w;
+	o.color = float4(0.0, 0.0, 0.0, 0.0);
+	return o;
+}
+#endif
+#elif defined(B3_CASTER)
 // the shadow caster (shaders/shapes.glsl); the layer has no viewport, so a shape larger than its cascade is cut here
 void b3_caster_clip(float3 world) {
 	float4 w = float4(world, 1.0);

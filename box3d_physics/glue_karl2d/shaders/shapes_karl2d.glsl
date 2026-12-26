@@ -6,7 +6,9 @@
 // w of [0] .. [3] turbidity, fade, exposure, saturation. The layer's projection is reverse-Z with GL's clip range: an impostor writes
 // ndc z * 0.5 + 0.5, the sky the far plane (0). The emissive map is the shadow map of scene_shadow.odin (texel fetches). `B3_CASTER` in
 // front makes the shadow caster of the kind: material_user [0..2] the light rows of the cascade, [3] its offset.xy and scale in the map;
-// the camera is not used.
+// the camera is not used. `B3_LAYER_CASTER` in front makes the caster for the layer's own sun shadow pass (`r3d_shadow_begin`, the SIMPLE
+// mode): the light's view_proj, only the depth counts, spheres and capsules are traced along the sun; the shapes then read that map
+// through `r3d_sun_shadow` (B3_SUN_SHADOW_HOOK) while the layer's shadow is on.
 
 VARYING vec3 v_world;
 FLAT_VARYING vec3 v_center;
@@ -72,9 +74,46 @@ layout(location = 0) out vec4 frag_color;
 #define B3_SHADOW_TEXEL(p) texelFetch(emissive_tex, p, 0)
 #define B3_SHADOW_FLIP_Y 0
 #define B3_CASTER_REVERSE_Z 1
+#define B3_SUN_SHADOW_HOOK b3_layer_shadow
+bool b3_layer_shadow(vec3 world, vec3 N, float n_dot_l, out float value) {
+	value = 1.0;
+	if (sun_shadow_info.x < 0.5) {
+		return false;
+	}
+	value = r3d_sun_shadow(world, N, n_dot_l, -(view * vec4(world, 1.0)).z);
+	return true;
+}
 //B3_SHAPES
 
-#if defined(B3_CASTER)
+#if defined(B3_LAYER_CASTER)
+void main() {
+#if defined(KIND_SPHERE) || defined(KIND_CAPSULE)
+	vec3 rd = -sun_direction.xyz;
+#if defined(KIND_CAPSULE)
+	float extent = v_params.x + v_params.y;
+#else
+	float extent = v_params.x;
+#endif
+	// from outside of the proxy box: without culling its back faces are drawn too
+	vec3 ro = v_world - rd * (4.0 * extent);
+	float t;
+	float coverage;
+#if defined(KIND_CAPSULE)
+	vec3 n;
+	bool hit = b3_capsule_hit(ro, rd, v_center, vec3(v_row0.x, v_row1.x, v_row2.x), v_params.x, v_params.y, t, n, coverage);
+#else
+	bool hit = b3_sphere_hit(ro, rd, v_center, v_params.x, t, coverage);
+#endif
+	if (!hit || coverage < 0.5) {
+		discard;
+	}
+	vec4 clip = view_proj * vec4(ro + t * rd, 1.0);
+	gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
+#endif
+	frag_color = vec4(0.0);
+}
+#elif defined(B3_CASTER)
+
 // the layer has no viewport: a shape larger than its cascade would reach into the next quadrant of the map
 void main() {
 	vec4 w = vec4(v_world, 1.0);

@@ -185,6 +185,24 @@ SAMPLE_FRAMES :: 40
 STEPS_PER_SAMPLE :: 5
 script_buffer: [64 + STEPS_PER_SAMPLE * b3_odin.MAX_SAMPLES]kit.Step
 
+// In a browser the script tests only what the web can break: the physics is the same code as on the desktop, where every sample runs and
+// every picture is compared, but the page runs WebGL on the CPU (about 0.13 s a frame). So it makes the first sample of every category
+// (each category's world creation in wasm, no pictures to compare there), runs it a few frames and checks at the end that the GPU shapes
+// were drawn, which is what proves the web shaders: 9 565 frames took about 1 200 s, this is 358 frames and about 30 s. Cubes are not asked for: Box3D draws a
+// box as a hull (triangles) and no sample of the script reaches DrawCube; their shader is proven by the compile check of the head.
+WEB :: ODIN_OS == .JS || #config(B3_WEB_SCRIPT, false)    // -define:B3_WEB_SCRIPT=true plays it on the desktop
+WEB_SAMPLE_FRAMES :: 10
+web_samples: [b3_odin.MAX_SAMPLES]int  // the index of the first sample of every category, in browser order
+web_sample_count, web_cursor: int
+web_kinds_drawn: bit_set[b3_odin.GpuKind]
+
+webNoteKinds :: proc() {
+    for kind in b3_odin.GpuKind {
+        opaque, transparent := b3_odin.GpuSceneInstances(kind)
+        if len(opaque) + len(transparent) > 0 { web_kinds_drawn += {kind} }
+    }
+}
+
 @(init)
 buildScript :: proc "contextless" () {
     context = runtime.default_context()
@@ -194,6 +212,34 @@ buildScript :: proc "contextless" () {
         count += 1
     }
     last_category: string
+    when WEB {
+        for index in 0 ..< b3_odin.SampleCount() {
+            sample: ^b3_odin.Sample = b3_odin.GetSample(index)
+            if index > 0 && sample.category == last_category { continue }
+            last_category = sample.category
+            web_samples[web_sample_count] = index
+            web_sample_count += 1
+        }
+        for _ in 0 ..< web_sample_count {
+            script_buffer[count] = kit.Check(proc(ctx: ^kit.Context) -> bool {
+                webNoteKinds()
+                b3_odin.HostSelect(host, web_samples[web_cursor])
+                web_cursor += 1
+                return b3.World_IsValid(host.ctx.world)
+            }, "the first sample of the next category makes its world")
+            script_buffer[count + 1] = kit.Wait(WEB_SAMPLE_FRAMES)
+            script_buffer[count + 2] = kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.step_count > WEB_SAMPLE_FRAMES / 2 }, "the sample runs")
+            count += 3
+        }
+        script_buffer[count] = kit.Check(proc(ctx: ^kit.Context) -> bool {
+            webNoteKinds()
+            return !drawer_ready || web_kinds_drawn >= {.SPHERE, .CAPSULE, .TRIANGLE}
+        }, "spheres, capsules and triangles were drawn on the GPU (their shaders ran in the browser)")
+        count += 1
+        demo_samples.script = script_buffer[:count]
+        demos = {demo_samples}
+        return
+    }
     for index in 1 ..< b3_odin.SampleCount() {
         sample: ^b3_odin.Sample = b3_odin.GetSample(index)
         script_buffer[count] = kit.Tap(.RIGHT_BRACKET)

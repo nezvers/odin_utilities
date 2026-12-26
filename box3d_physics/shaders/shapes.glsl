@@ -315,8 +315,15 @@ float b3_caster_window_depth(float d) {
 #endif
 }
 
-// sampleShadowCascaded: the cascade of the view distance, the last 10 % of a cascade blended into the next
+// sampleShadowCascaded: the cascade of the view distance, the last 10 % of a cascade blended into the next. A framework with a shadow map
+// of its own (the Karl2D layer's sun shadow, one hardware compare) defines B3_SUN_SHADOW_HOOK: when it answers true its value is used.
 float b3_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
+#ifdef B3_SUN_SHADOW_HOOK
+	float framework_shadow;
+	if (B3_SUN_SHADOW_HOOK(world, N, n_dot_l, framework_shadow)) {
+		return framework_shadow;
+	}
+#endif
 	int mode = int(b3_shadow_value(15).x + 0.5);
 	if (mode == 0) {
 		return 1.0;
