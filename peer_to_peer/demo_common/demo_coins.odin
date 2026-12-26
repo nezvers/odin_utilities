@@ -66,6 +66,7 @@ demo_coins: kit.Demo = {name = "coin grab", init = init, finit = finit, update =
 
 script: []kit.Step = {
     kit.Wait(5),
+    kit.Capture("menu"),                // in a window the menu has the relay fields (the program installed the driver); headless it has not
     kit.Click({640, 468}),              // the mode of a hosted game
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return game.rollback }, "the mode button switches to rollback"),
@@ -81,6 +82,7 @@ script: []kit.Step = {
         start: f32 = ARENA.x * 0.15
         return game.session.match.players[0].position.x > start + SPEED * 0.4
     }, "half a second to the right moves the square"),
+    kit.Capture("playing"),
     kit.Click({PANEL_X + 120, 624}),    // leave
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return game.screen == .MENU }, "back in the menu"),
