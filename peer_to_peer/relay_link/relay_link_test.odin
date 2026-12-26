@@ -320,6 +320,104 @@ handoff_match :: proc(t: ^testing.T, room: string, first_blocked: bool) {
     testing.expect(t, demo.rollback_in_step(games[1]) && demo.rollback_in_step(games[2]), "no desync reported")
 }
 
+// The host is lost, then the guest that took over is lost too: four players, two handoffs in one match. The second one reuses the Links the first one left as spares (the old
+// guest Link of the player that hosts now, the old host Link of the one that follows), and the two that remain play on in the same world.
+@(test)
+test_the_match_survives_two_lost_hosts :: proc(t: ^testing.T) {
+    server: Server
+    server.tcp, server.http = new(relay.TcpServer), new(relay.HttpServer)
+    defer { free(server.tcp); free(server.http) }
+    port, tcp_ok := relay.TcpServerInit(server.tcp, net.IP4_Loopback, 0)
+    http_port, http_ok := relay.HttpServerInit(server.http, &server.tcp.relay, net.IP4_Loopback, 0, "")
+    testing.expect(t, tcp_ok && http_ok)
+    if !tcp_ok || !http_ok { return }
+    defer relay.TcpServerClose(server.tcp)
+    defer relay.HttpServerClose(server.http)
+    worker: ^thread.Thread = thread.create_and_start_with_data(&server, server_run)
+    defer { sync.atomic_store(&server.stop, true); thread.join(worker); thread.destroy(worker) }
+
+    PLAYERS :: 4
+    matches: [PLAYERS]RelayMatch
+    games: [PLAYERS]^demo.Rollback
+    for i in 0 ..< PLAYERS { games[i] = new(demo.Rollback) }
+    defer { for i in 0 ..< PLAYERS { RelayMatchClose(&matches[i]); free(games[i]) } }
+    testing.expect(t, RelayMatchHost(&matches[0], games[0], net.IP4_Loopback, port, http_port, "match8"))
+    now: i64 = 1000
+    alive: [PLAYERS]bool = true
+    step :: proc(matches: ^[PLAYERS]RelayMatch, alive: [PLAYERS]bool, now: ^i64) {
+        now^ += 16
+        for i in 0 ..< PLAYERS {
+            if alive[i] && matches[i].client != nil { RelayMatchUpdate(&matches[i], now^) }
+        }
+        time.sleep(time.Millisecond)
+    }
+    for guest in 1 ..< PLAYERS {
+        testing.expect(t, RelayMatchGuest(&matches[guest], games[guest], net.IP4_Loopback, port, http_port, "match8"))
+        for _ in 0 ..< 600 {
+            step(&matches, alive, &now)
+            if p2p.LinkPeerCount(matches[0].link) == guest && p2p.LinkPeerCount(matches[guest].link) == 1 { break }
+        }
+    }
+    roster: [p2p.MAX_PEERS]int
+    testing.expect_value(t, demo.rollback_start_host(games[0], matches[0].link, 5, &roster), PLAYERS)
+    for player in roster {
+        if player == 0 { continue }
+        testing.expect(t, demo.rollback_start_guest(games[player], matches[player].link, 5, player, PLAYERS))
+    }
+    play :: proc(games: [PLAYERS]^demo.Rollback, alive: [PLAYERS]bool, frame: int, now: i64) {
+        pattern := [?]demo.Buttons{demo.RIGHT, demo.DOWN, demo.LEFT, demo.UP, demo.RIGHT | demo.DOWN, demo.LEFT | demo.UP}
+        for game, i in games {
+            if alive[i] { demo.rollback_update(game, pattern[(frame / (30 + 7 * i) + i) % len(pattern)], 0.016, now) }
+        }
+    }
+    frame: int
+    for ; frame < 300; frame += 1 {
+        step(&matches, alive, &now)
+        play(games, alive, frame, now)
+    }
+    // first loss: the host
+    ClientClose(matches[0].client)
+    alive[0] = false
+    for ; frame < 3500; frame += 1 {
+        step(&matches, alive, &now)
+        play(games, alive, frame, now)
+        if frame > 600 && games[1].is_host && !matches[1].claimed && !games[2].following && !games[3].following && matches[2].handoffs == 1 && matches[3].handoffs == 1 { break }
+    }
+    testing.expect(t, games[1].is_host, "the first handoff happened")
+    for _ in 0 ..< 300 {
+        step(&matches, alive, &now)
+        play(games, alive, frame, now)
+        frame += 1
+    }
+    // second loss: the new host
+    ClientClose(matches[1].client)
+    alive[1] = false
+    for ; frame < 8000; frame += 1 {
+        step(&matches, alive, &now)
+        play(games, alive, frame, now)
+        if games[2].is_host && !matches[2].claimed && !games[3].following && matches[3].handoffs == 2 && matches[2].handoffs == 2 && frame > 300 { break }
+    }
+    for _ in 0 ..< 600 {
+        step(&matches, alive, &now)
+        play(games, alive, frame, now)
+        frame += 1
+    }
+    testing.expect(t, games[2].is_host && !games[3].is_host)
+    testing.expect_value(t, matches[2].handoffs, 2)
+    testing.expect_value(t, matches[3].handoffs, 2)
+    testing.expect_value(t, matches[2].generation, 2)
+    a, b := &games[2].sync, &games[3].sync
+    testing.expect_value(t, a.active, u32(0b1100))
+    testing.expect_value(t, b.active, u32(0b1100))
+    confirmed: int = min(sim.SyncConfirmedTick(a), sim.SyncConfirmedTick(b))
+    testing.expect(t, confirmed > 1000, "the match went on after the second handoff")
+    hash_a, ok_a := sim.SyncHash(a, confirmed)
+    hash_b, ok_b := sim.SyncHash(b, confirmed)
+    testing.expect(t, ok_a && ok_b, "hashes in the ring")
+    testing.expect_value(t, hash_a, hash_b)
+    testing.expect(t, demo.rollback_in_step(games[2]) && demo.rollback_in_step(games[3]), "no desync reported")
+}
+
 @(private = "file")
 HttpRun :: struct {
     http: ^relay.HttpServer,
