@@ -26,6 +26,7 @@ package render_raylib
 import "base:runtime"
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:strings"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
@@ -64,6 +65,7 @@ Chunk :: struct {
     metallic, roughness: f32,
     metal_map: int,
     center:  [3]f32,              // of the bounds of its triangles, to sort the blended chunks
+    sources: []u32,               // the vertex of `ModelUpload` behind each vertex of the chunk, for `ModelPose`
 }
 
 // A mesh on the GPU, made by `ModelUpload`
@@ -101,7 +103,7 @@ Renderer :: struct {
     shadow_biases_loc: i32,
     shadow_splits_loc: i32,
     eye_loc:          i32,
-    target:    rl.RenderTexture2D,
+    target:    RenderTarget,
     // the shadow pass: a depth only shader and the map it draws into (made at once at its full size, the unit of the map is bound even when shadows are off)
     depth_shader:     rl.Shader,
     depth_material:   rl.Material,
@@ -414,7 +416,7 @@ RendererInit :: proc(renderer: ^Renderer) {
 }
 
 RendererUnload :: proc(renderer: ^Renderer) {
-    if renderer.target.id != 0 { rl.UnloadRenderTexture(renderer.target) }
+    TargetUnload(&renderer.target)
     // not UnloadMaterial: it would unload the textures of the model and the shader a second time
     rl.MemFree(renderer.material.maps)
     rl.UnloadShader(renderer.shader)
@@ -494,7 +496,9 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         triangles: int = min(part.index_count, len(indices) - part.index_offset) / 3
         for start := 0; start < triangles; start += CHUNK_TRIANGLES {
             n: int = min(CHUNK_TRIANGLES, triangles - start)
-            model.chunks[made] = {mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, emissive = {srgbFloat(part.emissive[0]), srgbFloat(part.emissive[1]), srgbFloat(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, metal_map = metal_map, metallic = part.metallic, roughness = part.roughness, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1, center = triangleCenter(vertices, indices[(first + start) * 3:][:n * 3])}
+            sources, sources_err := slice.clone(indices[(first + start) * 3:][:n * 3], allocator)
+            if sources_err != nil { break }
+            model.chunks[made] = {sources = sources, mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, emissive = {srgbFloat(part.emissive[0]), srgbFloat(part.emissive[1]), srgbFloat(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, metal_map = metal_map, metallic = part.metallic, roughness = part.roughness, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1, center = triangleCenter(vertices, indices[(first + start) * 3:][:n * 3])}
             made += 1
         }
     }
@@ -558,8 +562,41 @@ chunkMesh :: proc(vertices: []rmesh.Vertex, indices: []u32, frames: [][2][3]f32)
     return mesh
 }
 
+// Moves the model to a new pose: `vertices` are the vertices of `ModelUpload` in the same order with new places and normals (an animated glTF
+// model through `model_io.GltfPose`); the uv and the rest stay as uploaded. The positions and normals of every chunk are written again on the GPU
+// (temporary memory for the copies), the bounds for the shadow map and the blend order follow. A normal map keeps the tangents of the upload.
+ModelPose :: proc(model: ^Model, vertices: []rmesh.Vertex) {
+    if len(vertices) == 0 { return }
+    low, high: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
+    for &chunk in model.chunks {
+        count: int = len(chunk.sources)
+        positions: [][3]f32 = make([][3]f32, count, context.temp_allocator)
+        normals: [][3]f32 = make([][3]f32, count, context.temp_allocator)
+        chunk_low, chunk_high: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
+        for source, i in chunk.sources {
+            assert(int(source) < len(vertices))
+            v: rmesh.Vertex = vertices[source]
+            positions[i], normals[i] = v.position, v.normal
+            chunk_low = {min(chunk_low.x, v.position.x), min(chunk_low.y, v.position.y), min(chunk_low.z, v.position.z)}
+            chunk_high = {max(chunk_high.x, v.position.x), max(chunk_high.y, v.position.y), max(chunk_high.z, v.position.z)}
+        }
+        // raylib's mesh buffers: 0 the positions, 2 the normals
+        rl.UpdateMeshBuffer(chunk.mesh, 0, raw_data(positions), i32(count * size_of([3]f32)), 0)
+        rl.UpdateMeshBuffer(chunk.mesh, 2, raw_data(normals), i32(count * size_of([3]f32)), 0)
+        chunk.center = (chunk_low + chunk_high) * 0.5
+        low = {min(low.x, chunk_low.x), min(low.y, chunk_low.y), min(low.z, chunk_low.z)}
+        high = {max(high.x, chunk_high.x), max(high.y, chunk_high.y), max(high.z, chunk_high.z)}
+    }
+    model.center = (low + high) * 0.5
+    model.radius = 0
+    for v in vertices {
+        d: [3]f32 = v.position - model.center
+        model.radius = max(model.radius, math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z))
+    }
+}
+
 ModelUnload :: proc(model: ^Model) {
-    for chunk in model.chunks { rl.UnloadMesh(chunk.mesh) }
+    for chunk in model.chunks { rl.UnloadMesh(chunk.mesh); delete(chunk.sources, model.allocator) }
     for texture in model.textures { if texture.id != 0 { rl.UnloadTexture(texture) } }
     delete(model.chunks, model.allocator)
     delete(model.textures, model.allocator)
@@ -741,20 +778,12 @@ drawShadowMap :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, li
 // places that want pixels (a texture of the demo kit, a test).
 ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil) {
     assert(len(pixels) >= width * height * 4)
-    if renderer.target.id == 0 || int(renderer.target.texture.width) != width || int(renderer.target.texture.height) != height {
-        if renderer.target.id != 0 { rl.UnloadRenderTexture(renderer.target) }
-        renderer.target = rl.LoadRenderTexture(i32(width), i32(height))
-    }
-    rl.BeginTextureMode(renderer.target)
+    if !TargetFit(&renderer.target, width, height) { return }
+    rl.BeginTextureMode(renderer.target.texture)
     rl.ClearBackground({background.r, background.g, background.b, background.a})
     ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction, environment_pixels)
     rl.EndTextureMode()
-    image: rl.Image = rl.LoadImageFromTexture(renderer.target.texture)
-    defer rl.UnloadImage(image)
-    source: [^]u8 = cast([^]u8)image.data
-    row: int = width * 4
-    // a render texture is upside down
-    for y in 0 ..< height { copy(pixels[y * row:][:row], source[(height - 1 - y) * row:][:row]) }
+    TargetRead(&renderer.target, pixels)
 }
 
 @(private)

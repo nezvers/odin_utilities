@@ -1,7 +1,9 @@
 #+build !js
 package render_raylib
 
-// The few GL calls the shadow map needs and rlgl does not offer: a depth texture of a chosen format with a compare mode, a framebuffer without a color buffer, and the
+import "vendor:raylib/rlgl"
+
+// The few GL calls the shadow map and the render target read need and rlgl does not offer: a depth texture of a chosen format with a compare mode, a framebuffer without a color buffer, and the
 // framebuffer and viewport of the caller to put back. All are OpenGL 1.1 entry points, exported by the system GL library itself, so no loader is needed.
 
 when ODIN_OS == .Windows {
@@ -31,6 +33,17 @@ GL_LEQUAL :: 0x0203
 GL_NONE :: 0
 GL_FRAMEBUFFER_BINDING :: 0x8CA6
 GL_VIEWPORT :: 0x0BA2
+GL_RGBA :: 0x1908
+GL_UNSIGNED_BYTE :: 0x1401
+
+// Reads the RGBA8 pixels of a rectangle of `framebuffer` (x, y from the bottom; bottom row first, as GL hands them) into `pixels`
+@(private)
+framebufferRead :: proc(framebuffer: u32, x, y, width, height: int, pixels: []u8) -> bool {
+    rlgl.EnableFramebuffer(framebuffer)
+    glReadPixels(i32(x), i32(y), i32(width), i32(height), GL_RGBA, GL_UNSIGNED_BYTE, raw_data(pixels))
+    rlgl.DisableFramebuffer()
+    return true
+}
 
 @(default_calling_convention = "system")
 foreign gl {
@@ -42,6 +55,8 @@ foreign gl {
     glDrawBuffer :: proc(mode: u32) ---
     glReadBuffer :: proc(mode: u32) ---
     glGetIntegerv :: proc(name: u32, data: [^]i32) ---
+    // for `TargetRead` (render_target.odin): the pixels of the bound framebuffer straight into the caller's buffer
+    glReadPixels :: proc(x, y, width, height: i32, format: u32, type: u32, pixels: rawptr) ---
 }
 
 // A depth texture that a `sampler2DShadow` reads with a hardware compare (less or equal: 1 where the surface is not behind what the light saw), filtered, so one

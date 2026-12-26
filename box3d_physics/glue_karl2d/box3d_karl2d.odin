@@ -12,6 +12,7 @@ import "core:slice"
 import "core:strings"
 import k2 "../../karl2d"
 import b3o ".."
+import rk "../../rendering/glue_karl2d"
 import rshaders "../../rendering/shaders"
 
 @(private)
@@ -36,8 +37,7 @@ Renderer :: struct {
     ibl_version: int,
     cube:        k2.R3d_Mesh,
     triangle:    k2.R3d_Mesh,
-    target:      k2.Render_Texture,
-    target_size: [2]int,
+    target:      rk.RenderTarget,
 }
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
@@ -102,7 +102,7 @@ RendererUnload :: proc(r: ^Renderer) {
     if r.ibl != {} { k2.destroy_texture(r.ibl) }
     if r.cube != {} { k2.r3d_mesh_destroy(r.cube) }
     if r.triangle != {} { k2.r3d_mesh_destroy(r.triangle) }
-    if r.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(r.target) }
+    rk.TargetUnload(&r.target)
     r^ = {}
 }
 
@@ -171,11 +171,7 @@ drawSky :: proc(r: ^Renderer, frame: b3o.GpuFrame, aspect: f32) {
 // Draws the recorded scene into the renderer's render texture of `width` x `height` (made again when the size changes) over `background`
 // and answers its texture (row 0 on top).
 RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, background: k2.Color) -> ^k2.Texture {
-    if r.target.render_target == k2.RENDER_TARGET_NONE || r.target_size != {width, height} {
-        if r.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(r.target) }
-        r.target = k2.create_render_texture(width, height, format = .RGBA_8_Norm)
-        r.target_size = {width, height}
-    }
+    rk.TargetFit(&r.target, width, height, .RGBA_8_Norm)
     if r.ibl == {} || r.ibl_version != frame.ibl_version {
         if r.ibl == {} { r.ibl = k2.create_texture(b3o.GPU_IBL_WIDTH, b3o.GPU_IBL_HEIGHT, .RGBA_32_Float) }
         k2.update_texture(r.ibl, slice.to_bytes(b3o.GpuIblPixels()), {0, 0, b3o.GPU_IBL_WIDTH, b3o.GPU_IBL_HEIGHT})
@@ -195,7 +191,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
             split_near = b3o.GPU_SHADOW_SPLIT_NEAR, split_lambda = b3o.GPU_SHADOW_LAMBDA,
         }
     }
-    k2.set_render_texture(r.target)
+    k2.set_render_texture(r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target
     if environment.shadow.mode != .Off && !drawShadows(r, camera, environment) { environment.shadow = {} }
     k2.clear(background)
@@ -211,5 +207,5 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     }
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
-    return &r.target.texture
+    return &r.target.texture.texture
 }

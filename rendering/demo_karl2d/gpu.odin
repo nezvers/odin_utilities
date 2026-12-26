@@ -15,7 +15,7 @@ renderer_ready: bool
 model: rk.Model
 
 gpuInstall :: proc() {
-    demo_common.gpu_drawer = {name = "Karl2D 3D layer", upload = gpuUpload, unload = gpuUnload, pixels = gpuPixels, normal_maps = true, material_maps = true, blends = true, shadows = true, soft_shadows = true, sky_light = true}
+    demo_common.gpu_drawer = {name = "Karl2D 3D layer", upload = gpuUpload, unload = gpuUnload, pose = gpuPose, pixels = gpuPixels, normal_maps = true, material_maps = true, blends = true, shadows = true, soft_shadows = true, sky_light = true}
 }
 
 gpuUpload :: proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool {
@@ -26,6 +26,10 @@ gpuUpload :: proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part,
         renderer_ready = true
     }
     return rk.ModelUpload(&model, vertices, indices, parts, images, context.allocator)
+}
+
+gpuPose :: proc(vertices: []rmesh.Vertex) {
+    rk.ModelPose(&model, vertices)
 }
 
 gpuUnload :: proc() {

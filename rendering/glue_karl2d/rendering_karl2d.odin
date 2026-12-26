@@ -50,6 +50,7 @@ Chunk :: struct {
     metallic, roughness: f32,
     metal_map: int,
     center:  [3]f32,
+    sources: []u32,           // the vertex of `ModelUpload` behind each vertex of the mesh, for `ModelPose`
 }
 
 // A mesh on the GPU, made by `ModelUpload`
@@ -68,8 +69,7 @@ LIGHTING_MARKER :: "//R_LIGHTING"
 // The light ramp, the picture the model is drawn into when it is read back, and the sky light (its shader, the atlas texture and what it was baked for)
 Renderer :: struct {
     ramp:   k2.Texture,
-    target: k2.Render_Texture,
-    size:   [2]int,
+    target: RenderTarget,
     sky_shader:   k2.R3d_Shader,
     sky_atlas:    k2.Texture,
     sky:          rlight.Environment,
@@ -103,7 +103,7 @@ RendererInit :: proc(renderer: ^Renderer) {
 }
 
 RendererUnload :: proc(renderer: ^Renderer) {
-    if renderer.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(renderer.target) }
+    TargetUnload(&renderer.target)
     if renderer.ramp != k2.TEXTURE_NONE { k2.destroy_texture(renderer.ramp) }
     if renderer.sky_atlas != k2.TEXTURE_NONE { k2.destroy_texture(renderer.sky_atlas) }
     if renderer.sky_shader != {} { k2.r3d_shader_destroy(renderer.sky_shader) }
@@ -152,15 +152,18 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         if count < 3 { continue }
         local_indices, index_err := make([]u32, count, allocator)
         local_vertices, vertex_err := make([]k2.R3d_Vertex, count, allocator)     // a part has at most one new vertex per index
+        local_sources, local_sources_err := make([]u32, count, allocator)
         defer delete(local_indices, allocator)
         defer delete(local_vertices, allocator)
-        if index_err != nil || vertex_err != nil { return false }
+        defer delete(local_sources, allocator)
+        if index_err != nil || vertex_err != nil || local_sources_err != nil { return false }
         used: int
         for i in 0 ..< count {
             source: u32 = indices[part.index_offset + i]
             if remap[source] == max(u32) {
                 v: rmesh.Vertex = vertices[source]
                 local_vertices[used] = {position = v.position, normal = v.normal, uv = v.uv, color = {255, 255, 255, 255}}
+                local_sources[used] = source
                 remap[source] = u32(used)
                 used += 1
             }
@@ -212,9 +215,11 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         step: int = BLEND_CHUNK_TRIANGLES * 3 if part.alpha_mode == .Blend else count
         piece_remap, piece_err := make([]u32, used, allocator)
         piece_vertices, piece_vertex_err := make([]k2.R3d_Vertex, min(step, count), allocator)
+        piece_sources, piece_sources_err := make([]u32, min(step, count), allocator)
         defer delete(piece_remap, allocator)
         defer delete(piece_vertices, allocator)
-        if piece_err != nil || piece_vertex_err != nil { return false }
+        defer delete(piece_sources, allocator)
+        if piece_err != nil || piece_vertex_err != nil || piece_sources_err != nil { return false }
         for start := 0; start < count; start += step {
             piece: []u32 = local_indices[start:min(start + step, count)]
             piece_indices, piece_index_err := make([]u32, len(piece), allocator)
@@ -227,6 +232,7 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
                 if piece_remap[index] == max(u32) {
                     piece_remap[index] = u32(piece_used)
                     piece_vertices[piece_used] = local_vertices[index]
+                    piece_sources[piece_used] = local_sources[index]
                     piece_used += 1
                     position: [3]f32 = local_vertices[index].position
                     low = {min(low.x, position.x), min(low.y, position.y), min(low.z, position.z)}
@@ -236,7 +242,9 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
             }
             mesh, ok := k2.r3d_mesh_create(piece_vertices[:piece_used], piece_indices)
             if !ok { continue }
-            model.chunks[made] = {mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, double_sided = true, nearest = nearest,
+            sources, sources_err := slice.clone(piece_sources[:piece_used], allocator)
+            if sources_err != nil { k2.r3d_mesh_destroy(mesh); continue }
+            model.chunks[made] = {sources = sources, mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, double_sided = true, nearest = nearest,
                 emissive = {srgb(part.emissive[0]), srgb(part.emissive[1]), srgb(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1,
                 metallic = part.metallic, roughness = part.roughness, metal_map = metal_map, center = (low + high) * 0.5}
             made += 1
@@ -267,8 +275,37 @@ textureUpload :: proc(image: rtex.Texture) -> k2.Texture {
     return texture
 }
 
+// Moves the model to a new pose: `vertices` are the vertices of `ModelUpload` in the same order with new places and normals (an animated glTF
+// model through `model_io.GltfPose`). Every chunk's mesh takes its vertices again (the fork's `r3d_mesh_update_vertices`, the copies in temporary
+// memory); the bounds for the shadow map and the blend order follow. The winding chosen at the upload stays.
+ModelPose :: proc(model: ^Model, vertices: []rmesh.Vertex) {
+    if len(vertices) == 0 { return }
+    low, high: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
+    for &chunk in model.chunks {
+        posed: []k2.R3d_Vertex = make([]k2.R3d_Vertex, len(chunk.sources), context.temp_allocator)
+        chunk_low, chunk_high: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
+        for source, i in chunk.sources {
+            assert(int(source) < len(vertices))
+            v: rmesh.Vertex = vertices[source]
+            posed[i] = {position = v.position, normal = v.normal, uv = v.uv, color = {255, 255, 255, 255}}
+            chunk_low = {min(chunk_low.x, v.position.x), min(chunk_low.y, v.position.y), min(chunk_low.z, v.position.z)}
+            chunk_high = {max(chunk_high.x, v.position.x), max(chunk_high.y, v.position.y), max(chunk_high.z, v.position.z)}
+        }
+        k2.r3d_mesh_update_vertices(chunk.mesh, 0, posed)
+        chunk.center = (chunk_low + chunk_high) * 0.5
+        low = {min(low.x, chunk_low.x), min(low.y, chunk_low.y), min(low.z, chunk_low.z)}
+        high = {max(high.x, chunk_high.x), max(high.y, chunk_high.y), max(high.z, chunk_high.z)}
+    }
+    model.center = (low + high) * 0.5
+    model.radius = 0
+    for v in vertices {
+        d: [3]f32 = v.position - model.center
+        model.radius = max(model.radius, math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z))
+    }
+}
+
 ModelUnload :: proc(model: ^Model) {
-    for chunk in model.chunks { k2.r3d_mesh_destroy(chunk.mesh) }
+    for chunk in model.chunks { k2.r3d_mesh_destroy(chunk.mesh); delete(chunk.sources, model.allocator) }
     for texture in model.textures { if texture != k2.TEXTURE_NONE { k2.destroy_texture(texture) } }
     delete(model.chunks, model.allocator)
     delete(model.textures, model.allocator)
@@ -398,18 +435,13 @@ chunkMaterial :: proc(material: ^k2.R3d_Material, model: Model, chunk: Chunk, no
 }
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
-// places that want pixels (a texture of the demo kit, a test). The read back uses temporary memory.
+// places that want pixels (a texture of the demo kit, a test).
 ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil) {
     assert(len(pixels) >= width * height * 4)
-    if renderer.target.render_target == k2.RENDER_TARGET_NONE || renderer.size != {width, height} {
-        if renderer.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(renderer.target) }
-        renderer.target = k2.create_render_texture(width, height)
-        renderer.size = {width, height}
-    }
-    k2.set_render_texture(renderer.target)
+    if !TargetFit(&renderer.target, width, height) { return }
+    k2.set_render_texture(renderer.target.texture)
     k2.clear({background.r, background.g, background.b, background.a})
     ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction, environment_pixels)
-    read, _, _, ok := k2.r3d_read_pixels(renderer.target, context.temp_allocator)
+    TargetRead(&renderer.target, pixels)
     k2.set_render_texture(nil)
-    if ok { copy(pixels[:width * height * 4], read) }
 }

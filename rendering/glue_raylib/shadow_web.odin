@@ -16,3 +16,7 @@ shadowNoColor :: proc() {}
 
 @(private)
 currentTarget :: proc() -> (framebuffer: u32, viewport: [4]i32) { return }
+
+// no GL entry points of our own on the web: `TargetRead` takes raylib's read, which allocates
+@(private)
+framebufferRead :: proc(framebuffer: u32, x, y, width, height: int, pixels: []u8) -> bool { return false }

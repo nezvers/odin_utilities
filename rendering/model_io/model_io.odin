@@ -115,6 +115,49 @@ MeshLoadModel :: proc(bytes: []u8, format: Format, allocator: runtime.Allocator,
     return
 }
 
+// The vertices of a glTF model in its current pose (after `models3d.ModelAnimate` or `ModelUpdateNodes`), in the order `MeshLoadModel` gives
+// them for the same file: node after node, primitive after primitive. A skinned node is placed by its joints, any other by its world matrix.
+// Feed them to `ModelPose` of a glue to draw the pose with the shared lighting. Answers the count written (0 when `out` is too short).
+GltfPose :: proc(model: ^models3d.Model, out: []rmesh.Vertex) -> int {
+    total: int
+    for node in model.nodes {
+        if node.mesh == models3d.NONE { continue }
+        for primitive in model.meshes[node.mesh].primitives { total += len(primitive.vertices) }
+    }
+    if len(out) < total { return 0 }
+    joints: [models3d.MAX_JOINTS]matrix[4, 4]f32
+    at: int
+    for &node in model.nodes {
+        if node.mesh == models3d.NONE { continue }
+        joint_count: int
+        if node.skin != models3d.NONE { joint_count = models3d.ModelSkinMatrices(model, node.skin, joints[:]) }
+        world: matrix[4, 4]f32 = node.world
+        upper: matrix[3, 3]f32 = matrix[3, 3]f32{
+            world[0, 0], world[0, 1], world[0, 2],
+            world[1, 0], world[1, 1], world[1, 2],
+            world[2, 0], world[2, 1], world[2, 2],
+        }
+        normal_matrix: matrix[3, 3]f32 = linalg.transpose(linalg.inverse(upper))
+        for &primitive in model.meshes[node.mesh].primitives {
+            for &v, i in primitive.vertices {
+                p, n: [3]f32
+                if joint_count > 0 {
+                    // skinned vertices are placed by the joint matrices only, the node's own transform is ignored (glTF)
+                    p = models3d.VertexSkinPosition(&v, joints[:joint_count])
+                    n = models3d.VertexSkinNormal(&v, joints[:joint_count])
+                } else {
+                    p = (world * [4]f32{v.position.x, v.position.y, v.position.z, 1}).xyz
+                    n = normal_matrix * v.normal
+                }
+                if n != {} { n = linalg.normalize(n) }
+                out[at + i] = {position = p, normal = n, uv = v.uv}
+            }
+            at += len(primitive.vertices)
+        }
+    }
+    return total
+}
+
 @(private)
 gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator, directory: string) -> (result: Model, ok: bool) {
     model, loaded := models3d.ModelLoadGltfBytesIn(bytes, directory, context.temp_allocator)

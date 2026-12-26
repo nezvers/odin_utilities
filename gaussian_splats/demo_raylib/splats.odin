@@ -4,9 +4,10 @@ import rl "vendor:raylib"
 import splats ".."
 import demo_common "../demo_common"
 import sr "../glue_raylib"
+import rr "../../rendering/glue_raylib"
 
 drawer: sr.Drawer
-target: rl.RenderTexture2D
+target: rr.RenderTarget
 scratch: [demo_common.SPLATS_MAX]rl.Matrix
 scene_color: rl.Texture2D // the picture of the objects, drawn under the splats
 scene_softness: f32       // 0: no objects this frame
@@ -21,8 +22,7 @@ splatsInit :: proc() -> bool {
 
 splatsUnload :: proc() {
     sr.DrawerUnload(&drawer)
-    if target.id != 0 { rl.UnloadRenderTexture(target) }
-    target = {}
+    rr.TargetUnload(&target)
     if scene_color.id != 0 { rl.UnloadTexture(scene_color) }
     scene_color = {}
 }
@@ -60,28 +60,19 @@ splatsUpdateSh :: proc(coefficients: []f16, degree: int, first, count: int) {
 
 // The picture in the render target, upside down (OpenGL), alpha still opaque
 splatsRender :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, sh: ^splats.ShView) -> (native: rawptr, flipped: bool) {
-    if target.id == 0 || int(target.texture.width) != width || int(target.texture.height) != height {
-        if target.id != 0 { rl.UnloadRenderTexture(target) }
-        target = rl.LoadRenderTexture(i32(width), i32(height))
-    }
-    rl.BeginTextureMode(target)
+    if !rr.TargetFit(&target, width, height) { return nil, false }
+    rl.BeginTextureMode(target.texture)
     rl.ClearBackground({background.r, background.g, background.b, 255})
     if scene_softness > 0 {
         rl.DrawTexturePro(scene_color, {0, 0, f32(scene_color.width), f32(scene_color.height)}, {0, 0, f32(width), f32(height)}, {0, 0}, 0, rl.WHITE)
     }
     sr.DrawerDraw(&drawer, all, projected, order, view, scratch[:], sh, scene_softness)
     rl.EndTextureMode()
-    return &target.texture, true
+    return &target.texture.texture, true
 }
 
 splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView) {
     _, _ = splatsRender(all, projected, order, view, width, height, background, sh)
-    image: rl.Image = rl.LoadImageFromTexture(target.texture)
-    defer rl.UnloadImage(image)
-    source: [^]u8 = cast([^]u8)image.data
-    row: int = width * 4
-    // a render texture is upside down
-    for y in 0 ..< height { copy(out[y * row:][:row], source[(height - 1 - y) * row:][:row]) }
     // the blend leaves the alpha of the target as it came out: the picture is opaque
-    for i in 0 ..< width * height { out[i * 4 + 3] = 255 }
+    rr.TargetRead(&target, out, opaque = true)
 }

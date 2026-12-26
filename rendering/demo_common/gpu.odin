@@ -11,6 +11,8 @@ GpuDrawer :: struct {
     name:    string,
     upload:  proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool,
     unload:  proc(),
+    // the uploaded mesh in a new pose: the vertices of `upload` in the same order with new places and normals (an animated glTF model); nil: no posing
+    pose:    proc(vertices: []rmesh.Vertex),
     // RGBA 8 bits, the top row first, over the background of the software renderer; `light` toward a fixed sun, zero for the light of the software renderer;
     // `sky` the atlas of the sky light (rlight.EnvironmentBake), nil for the flat ambient
     pixels:  proc(camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps, material_maps: bool, shadows: rlight.ShadowQuality, light: [3]f32, sky: [][4]f32),

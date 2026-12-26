@@ -12,6 +12,7 @@ import rcam "../camera"
 import rlight "../lighting"
 import rmesh "../mesh"
 import mio "../model_io"
+import models3d "../../gltf_models"
 import rsamples "../samples"
 import rsoft "../software"
 import rtex "../texture"
@@ -66,6 +67,10 @@ State :: struct {
     drawn:     [2]int,                   // pixels that differ from the background, per picture
     dragging:  bool,
     loads:     int,
+    animated:  models3d.Model,           // the dropped glTF file as gltf_models reads it, for its animation; loaded only when it has one
+    has_animation: bool,
+    walk:      bool,                     // the animation plays: both views draw the pose of every frame
+    walk_time: f32,
 }
 
 state: ^State
@@ -97,6 +102,8 @@ finit :: proc(ctx: ^kit.Context) {
 unloadSample :: proc() {
     if state.gpu_ready { gpu_drawer.unload() }
     state.gpu_ready = false
+    if state.has_animation { models3d.ModelDestroy(&state.animated) }
+    state.has_animation, state.walk, state.walk_time = false, false, 0
     for &texture in state.textures { rtex.TextureDestroy(&texture, context.allocator) }
     delete(state.textures)
     state.textures = nil
@@ -149,6 +156,14 @@ loadFile :: proc(path: string) {
     delete(model.images, context.allocator)
     state.sample = sample
     state.from_file = true
+    if format == .Gltf || format == .Glb {
+        animated, animated_ok := models3d.ModelLoadGltfBytesIn(bytes, directoryOf(path))
+        if animated_ok && len(animated.animations) > 0 {
+            state.animated, state.has_animation = animated, true
+        } else if animated_ok {
+            models3d.ModelDestroy(&animated)
+        }
+    }
     state.name_length = copy(state.name[:], baseName(path))
     state.notice_length = 0
     adopt()
@@ -195,6 +210,17 @@ nearestShows :: proc() -> bool {
     return difference > 300_000
 }
 
+// One frame of the animation: a fixed step (the pictures of a script do not depend on the frame time), the pose written over the
+// vertices of the sample so the software view draws it, and handed to the GPU renderer
+walkStep :: proc() {
+    if !state.has_animation { return }
+    state.walk_time += 1.0 / 60
+    models3d.ModelAnimate(&state.animated, 0, state.walk_time)
+    if mio.GltfPose(&state.animated, state.sample.vertices) == 0 { return }
+    if state.gpu_ready && gpu_drawer.pose != nil { gpu_drawer.pose(state.sample.vertices) }
+    state.view_dirty = true
+}
+
 // What a new mesh in `state.sample` needs: its images decoded, the GPU copy, the camera on it
 adopt :: proc() {
     state.textures = make([]rtex.Texture, len(state.sample.images))
@@ -217,6 +243,7 @@ update :: proc(ctx: ^kit.Context) {
         if len(path) == 0 { break }
         loadFile(path)
     }
+    if state.walk { walkStep() }
     input: ^kit.Input = &ctx.input
     mouse: kit.Vec2 = input.mouse_position
     over: bool
@@ -276,6 +303,7 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, "Software (CPU)", {SOFTWARE_X, VIEW_Y - 22}, 18, kit.BLACK)
     gpu_title: string = fmt.tprintf("GPU: %s", gpu_drawer.name) if state.gpu_ready else "GPU: none here, the software picture again"
     kit.DrawText(ctx, gpu_title, {GPU_X, VIEW_Y - 22}, 18, kit.BLACK)
+    if state.has_animation { kit.Toggle(ctx, {GPU_X + VIEW_WIDTH - 150, VIEW_Y - 30, 150, 26}, "Play animation", &state.walk) }
     for x, i in ([2]f32{SOFTWARE_X, GPU_X}) {
         rect: kit.Rect = {x, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT}
         if state.views[i] != kit.TEXTURE_NONE { kit.DrawTexture(ctx, state.views[i], rect) }
@@ -441,6 +469,7 @@ glowShows :: proc() -> bool {
 
 ADVENTURER :: #directory + "../../assets/gltf/Adventurer.glb"
 loads_before: int
+rest_picture: [VIEW_WIDTH * VIEW_HEIGHT * 4]u8
 
 script: []kit.Step = {
     kit.Wait(3),
@@ -503,6 +532,26 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture"),
     kit.Capture("renderers_model"),
     kit.Wait(1),
+    // its walk: both views draw the pose of each frame (gltf_models animates, model_io poses, the glue takes the new vertices) and still agree
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if ODIN_OS == .JS { return true }
+        copy(rest_picture[:], state.pixels[0][:len(rest_picture)])
+        state.walk = true
+        return state.has_animation
+    }, "the animation of the model plays"),
+    kit.Wait(20),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if ODIN_OS == .JS { return true }
+        moved: int
+        for i := 0; i < len(rest_picture); i += 4 {
+            if abs(int(rest_picture[i]) - int(state.pixels[0][i])) > 24 { moved += 1 }
+        }
+        return moved > 2_000
+    }, "the software view shows a new pose"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ODIN_OS == .JS || agrees() }, "the GPU picture agrees in the new pose"),
+    kit.Capture("renderers_walk"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.walk = false; return true }, "the animation stops"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         loads_before = state.loads
         return kit.DropPush(ctx.backend, ADVENTURER + ".missing")

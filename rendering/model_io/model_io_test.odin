@@ -4,8 +4,10 @@ package render_model_io
 import "core:encoding/base64"
 import "core:fmt"
 import "core:os"
+import "core:math/linalg"
 import "core:testing"
 import rmesh "../mesh"
+import models3d "../../gltf_models"
 
 @(test)
 FormatOfTest :: proc(t: ^testing.T) {
@@ -62,6 +64,34 @@ LoadAdventurerTest :: proc(t: ^testing.T) {
     defer { delete(vertices); delete(indices) }
     testing.expect(t, ok)
     testing.expect(t, len(indices) > 3000 && len(indices) % 3 == 0)
+}
+
+@(test)
+GltfPoseFollowsTheAnimationTest :: proc(t: ^testing.T) {
+    path: string = #directory + "../../assets/gltf/Adventurer.glb"
+    vertices, indices, ok := MeshLoadFile(path, context.allocator)
+    defer { delete(vertices); delete(indices) }
+    if !testing.expect(t, ok) { return }
+    model, loaded := models3d.ModelLoadGltf(path)
+    defer models3d.ModelDestroy(&model)
+    if !testing.expect(t, loaded) || !testing.expect(t, len(model.animations) > 0) { return }
+    first: []rmesh.Vertex = make([]rmesh.Vertex, len(vertices))
+    later: []rmesh.Vertex = make([]rmesh.Vertex, len(vertices))
+    defer { delete(first); delete(later) }
+    testing.expect_value(t, GltfPose(&model, first[:len(first) - 1]), 0)
+    models3d.ModelAnimate(&model, 0, 0)
+    testing.expect_value(t, GltfPose(&model, first), len(vertices))
+    models3d.ModelAnimate(&model, 0, 0.4)
+    GltfPose(&model, later)
+    moved: int
+    for v, i in first {
+        // the uv stays and the normals stay unit length, the places move with the animation
+        testing.expect_value(t, later[i].uv, vertices[i].uv)
+        length: f32 = linalg.length(later[i].normal)
+        if length > 0 { testing.expect(t, abs(length - 1) < 1e-3) }
+        if linalg.length(later[i].position - v.position) > 1e-3 { moved += 1 }
+    }
+    testing.expect(t, moved > len(vertices) / 10, "a walk moves a good share of the vertices")
 }
 
 @(test)

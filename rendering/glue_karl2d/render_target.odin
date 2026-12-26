@@ -1,0 +1,46 @@
+package render_karl2d
+
+// A render texture that a drawer keeps and draws into: made again only when the size changes, read back into the caller's buffer top row first
+// on every backend (the fork's `r3d_read_pixels_into`, no allocation). The same calls as glue_raylib's `RenderTarget`.
+//
+//     target: RenderTarget
+//     if TargetFit(&target, width, height) {
+//         k2.set_render_texture(target.texture) ; ... ; k2.set_render_texture(nil)
+//         TargetRead(&target, pixels)
+//     }
+
+import k2 "../../karl2d"
+
+RenderTarget :: struct {
+    texture: k2.Render_Texture,
+    size:    [2]int,
+    format:  k2.Pixel_Format,
+}
+
+// Makes the render texture when there is none or its size or format differ. Karl2D's default format is float (four times the bytes of
+// `.RGBA_8_Norm`, which is enough for a picture that is shown). False when the layer gave none.
+TargetFit :: proc(t: ^RenderTarget, width, height: int, format: k2.Pixel_Format = .RGBA_32_Float) -> bool {
+    assert(width > 0 && height > 0)
+    if t.texture.render_target != k2.RENDER_TARGET_NONE && t.size == {width, height} && t.format == format { return true }
+    TargetUnload(t)
+    texture, ok := k2.create_render_texture(width, height, format = format)
+    if !ok || texture.render_target == k2.RENDER_TARGET_NONE { return false }
+    t^ = {texture = texture, size = {width, height}, format = format}
+    return true
+}
+
+TargetUnload :: proc(t: ^RenderTarget) {
+    if t.texture.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(t.texture) }
+    t^ = {}
+}
+
+// Copies the picture (RGBA 8 bits, top row first, width * height * 4) into `pixels`; `opaque` sets every alpha to 255. Call after
+// `k2.set_render_texture(nil)` or before it, the layer draws what is batched first. False without a texture or with a short buffer.
+TargetRead :: proc(t: ^RenderTarget, pixels: []u8, opaque: bool = false) -> bool {
+    if t.texture.render_target == k2.RENDER_TARGET_NONE || len(pixels) < t.size.x * t.size.y * 4 { return false }
+    _, _, ok := k2.r3d_read_pixels_into(t.texture, pixels)
+    if ok && opaque {
+        for i in 0 ..< t.size.x * t.size.y { pixels[i * 4 + 3] = 255 }
+    }
+    return ok
+}

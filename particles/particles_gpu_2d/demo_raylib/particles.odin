@@ -5,11 +5,12 @@ import rlgl "vendor:raylib/rlgl"
 import gp ".."
 import gr "../glue_raylib"
 import demo_common "../demo_common"
+import rr "../../../rendering/glue_raylib"
 
 // The demo's drawer on raylib: a render texture in pixels (no camera), the glue's one instanced draw.
 drawer: gr.Drawer
 atlas: rl.Texture2D
-target: rl.RenderTexture2D
+target: rr.RenderTarget
 
 particlesInstall :: proc() {
     demo_common.particles_drawer = {name = "raylib, a GPU buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, pixels = particlesPixels, uploaded = particlesUploaded}
@@ -25,17 +26,14 @@ particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
 particlesUnload :: proc() {
     gr.DrawerUnload(&drawer)
     if atlas.id != 0 { rl.UnloadTexture(atlas) }
-    if target.id != 0 { rl.UnloadRenderTexture(target) }
-    atlas, target = {}, {}
+    rr.TargetUnload(&target)
+    atlas = {}
 }
 
 // The picture in the render target, upside down (OpenGL)
 particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, background: [3]u8, y_up: bool) -> (native: rawptr, flipped: bool) {
-    if target.id == 0 || int(target.texture.width) != width || int(target.texture.height) != height {
-        if target.id != 0 { rl.UnloadRenderTexture(target) }
-        target = rl.LoadRenderTexture(i32(width), i32(height))
-    }
-    rl.BeginTextureMode(target)
+    if !rr.TargetFit(&target, width, height) { return nil, false }
+    rl.BeginTextureMode(target.texture)
     rl.ClearBackground({background.r, background.g, background.b, 255})
     if y_up {
         // a y up world from the bottom of the picture, what Karl2D's Camera.flip_y gives
@@ -46,15 +44,11 @@ particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, ba
     gr.DrawerDraw(&drawer, s, atlas, snap, y_up = y_up)
     if y_up { rlgl.PopMatrix() }
     rl.EndTextureMode()
-    return &target.texture, true
+    return &target.texture.texture, true
 }
 
 particlesPixels :: proc(width, height: int, out: []u8) {
-    image: rl.Image = rl.LoadImageFromTexture(target.texture)
-    defer rl.UnloadImage(image)
-    source: [^]u8 = cast([^]u8)image.data
-    row: int = width * 4
-    for y in 0 ..< height { copy(out[y * row:][:row], source[(height - 1 - y) * row:][:row]) }
+    rr.TargetRead(&target, out)
 }
 
 particlesUploaded :: proc() -> int {

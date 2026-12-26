@@ -5,10 +5,10 @@ import kit_karl2d "../../demo_kit/glue_karl2d"
 import splats ".."
 import demo_common "../demo_common"
 import sk "../glue_karl2d"
+import rk "../../rendering/glue_karl2d"
 
 drawer: sk.Drawer
-target: k2.Render_Texture
-target_size: [2]int
+target: rk.RenderTarget
 scratch: [demo_common.SPLATS_MAX]sk.SplatInstance
 scene_color: k2.Texture // the picture of the objects, drawn under the splats
 scene_size: [2]int
@@ -27,8 +27,7 @@ splatsInit :: proc() -> bool {
 
 splatsUnload :: proc() {
     sk.DrawerUnload(&drawer)
-    if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
-    target = {}
+    rk.TargetUnload(&target)
     if scene_color != k2.TEXTURE_NONE { k2.destroy_texture(scene_color) }
     scene_color = k2.TEXTURE_NONE
 }
@@ -67,12 +66,8 @@ splatsUpdateSh :: proc(coefficients: []f16, degree: int, first, count: int) {
 
 // The picture in the render target (the blend leaves the alpha of the target opaque)
 splatsRender :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, sh: ^splats.ShView) -> (native: rawptr, flipped: bool) {
-    if target.render_target == k2.RENDER_TARGET_NONE || target_size != {width, height} {
-        if target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(target) }
-        target = k2.create_render_texture(width, height)
-        target_size = {width, height}
-    }
-    k2.set_render_texture(target)
+    if !rk.TargetFit(&target, width, height) { return nil, false }
+    k2.set_render_texture(target.texture)
     k2.clear({background.r, background.g, background.b, 255})
     // the shader places every quad itself, in pixels of the view: any camera will do
     camera: k2.R3d_Camera = {position = {0, 0, 5}, target = {0, 0, 0}, up = {0, 1, 0}, fov_y_degrees = 60, near = 0.1, far = 100}
@@ -83,15 +78,10 @@ splatsRender :: proc(all: []splats.Splat, projected: []splats.Projected, order: 
     sk.DrawerDraw(drawer, all, projected, order, view, scratch[:], sh, scene_softness)
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
-    return &target.texture, false
+    return &target.texture.texture, false
 }
 
 splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView) {
     _, _ = splatsRender(all, projected, order, view, width, height, background, sh)
-    read, _, _, ok := k2.r3d_read_pixels(target, context.temp_allocator)
-    if ok {
-        // r3d_read_pixels hands the rows top first on every backend
-        copy(out[:width * height * 4], read)
-        for i in 0 ..< width * height { out[i * 4 + 3] = 255 }
-    }
+    rk.TargetRead(&target, out, opaque = true)
 }

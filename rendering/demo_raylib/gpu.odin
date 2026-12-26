@@ -14,7 +14,7 @@ renderer_ready: bool
 model: rr.Model
 
 gpuInstall :: proc() {
-    demo_common.gpu_drawer = {name = "raylib", upload = gpuUpload, unload = gpuUnload, pixels = gpuPixels, normal_maps = true, material_maps = true, blends = true, shadows = rr.SHADOWS_AVAILABLE, sky_light = rr.SHADOWS_AVAILABLE, soft_shadows = rr.SHADOWS_AVAILABLE}
+    demo_common.gpu_drawer = {name = "raylib", upload = gpuUpload, unload = gpuUnload, pose = gpuPose, pixels = gpuPixels, normal_maps = true, material_maps = true, blends = true, shadows = rr.SHADOWS_AVAILABLE, sky_light = rr.SHADOWS_AVAILABLE, soft_shadows = rr.SHADOWS_AVAILABLE}
 }
 
 gpuUpload :: proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool {
@@ -23,6 +23,10 @@ gpuUpload :: proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part,
         renderer_ready = true
     }
     return rr.ModelUpload(&model, vertices, indices, parts, images, context.allocator)
+}
+
+gpuPose :: proc(vertices: []rmesh.Vertex) {
+    rr.ModelPose(&model, vertices)
 }
 
 gpuUnload :: proc() {

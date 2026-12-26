@@ -279,7 +279,7 @@ Renderer :: struct {
     instances: rr.InstanceBuffer,
     cube:      rr.InstanceShape,
     triangle:  rr.InstanceShape,
-    target:    rl.RenderTexture2D,
+    target:    rr.RenderTarget,
 }
 
 @(private)
@@ -336,7 +336,7 @@ RendererUnload :: proc(r: ^Renderer) {
     rr.InstanceShapeUnload(&r.cube)
     rr.InstanceShapeUnload(&r.triangle)
     rr.InstanceBufferUnload(&r.instances)
-    if r.target.id != 0 { rl.UnloadRenderTexture(r.target) }
+    rr.TargetUnload(&r.target)
     r^ = {}
 }
 
@@ -452,10 +452,7 @@ drawSky :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix, aspect:
 // Draws the recorded scene into the renderer's render texture of `width` x `height` (made again when the size changes) over `background`.
 // Answers the texture, upside down as OpenGL render textures are.
 RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, background: rl.Color) -> ^rl.Texture2D {
-    if r.target.id == 0 || int(r.target.texture.width) != width || int(r.target.texture.height) != height {
-        if r.target.id != 0 { rl.UnloadRenderTexture(r.target) }
-        r.target = rl.LoadRenderTexture(i32(width), i32(height))
-    }
+    rr.TargetFit(&r.target, width, height)
     if r.ibl == 0 || r.ibl_version != frame.ibl_version {
         pixels: [][4]f32 = b3o.GpuIblPixels()
         format: i32 = i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32)
@@ -472,7 +469,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     rlgl.UpdateTexture(r.ibl, 0, b3o.GPU_SHADOW_ROW, b3o.GPU_SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
     if shadow.count > 0 { drawShadows(r, shadow) }
     view_proj: rl.Matrix = rl.Matrix(perspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
-    rl.BeginTextureMode(r.target)
+    rl.BeginTextureMode(r.target.texture)
     rl.ClearBackground(background)
     rlgl.DrawRenderBatchActive()
     rlgl.EnableDepthTest()
@@ -492,5 +489,5 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     rlgl.EnableBackfaceCulling()
     rlgl.DisableDepthTest()
     rl.EndTextureMode()
-    return &r.target.texture
+    return &r.target.texture.texture
 }

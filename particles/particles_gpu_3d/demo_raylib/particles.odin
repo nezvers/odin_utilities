@@ -4,15 +4,16 @@ import rl "vendor:raylib"
 import gp ".."
 import gr "../glue_raylib"
 import demo_common "../demo_common"
+import rr "../../../rendering/glue_raylib"
 
 // The demo's drawer on raylib: render textures for the picture and the scene's depth, the scene's camera, the glue's one instanced draw.
 drawer: gr.Drawer
 depth_shader: gr.DepthShader
 atlas: rl.Texture2D
-target: rl.RenderTexture2D
-depth_target: rl.RenderTexture2D
+target: rr.RenderTarget
+depth_target: rr.RenderTarget
 depth_far: f32
-sync_target: rl.RenderTexture2D
+sync_target: rr.RenderTarget
 
 particlesInstall :: proc() {
     demo_common.particles_drawer = {name = "raylib, a GPU buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync, gpu_ms = particlesGpuMs, sort_output = .ORDER}
@@ -31,10 +32,10 @@ particlesUnload :: proc() {
     gr.DrawerUnload(&drawer)
     gr.DepthShaderUnload(&depth_shader)
     if atlas.id != 0 { rl.UnloadTexture(atlas) }
-    if target.id != 0 { rl.UnloadRenderTexture(target) }
-    if depth_target.id != 0 { rl.UnloadRenderTexture(depth_target) }
-    if sync_target.id != 0 { rl.UnloadRenderTexture(sync_target) }
-    atlas, target, depth_target, sync_target = {}, {}, {}, {}
+    rr.TargetUnload(&target)
+    rr.TargetUnload(&depth_target)
+    rr.TargetUnload(&sync_target)
+    atlas = {}
 }
 
 draw_scene :: proc() {
@@ -46,17 +47,12 @@ draw_scene :: proc() {
 
 // The picture in the render target, upside down (OpenGL)
 particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8, softness, thickness: f32, sorted: []gp.GpuParticle = nil, order: []f32 = nil) -> (native: rawptr, flipped: bool) {
-    if target.id == 0 || int(target.texture.width) != width || int(target.texture.height) != height {
-        if target.id != 0 { rl.UnloadRenderTexture(target) }
-        if depth_target.id != 0 { rl.UnloadRenderTexture(depth_target) }
-        target = rl.LoadRenderTexture(i32(width), i32(height))
-        depth_target = rl.LoadRenderTexture(i32(width), i32(height))
-    }
+    if !rr.TargetFit(&target, width, height) || !rr.TargetFit(&depth_target, width, height) { return nil, false }
     camera: rl.Camera3D = {position = view.eye, target = view.target, up = {0, 1, 0}, fovy = view.fov_degrees, projection = .PERSPECTIVE}
     depth_far = view.far
 
     // the scene's depth, for soft particles
-    rl.BeginTextureMode(depth_target)
+    rl.BeginTextureMode(depth_target.texture)
     rl.ClearBackground(gr.DEPTH_CLEAR)
     rl.BeginMode3D(camera)
     gr.DepthShaderBegin(depth_shader, view.far)
@@ -65,11 +61,11 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     rl.EndMode3D()
     rl.EndTextureMode()
 
-    rl.BeginTextureMode(target)
+    rl.BeginTextureMode(target.texture)
     rl.ClearBackground({background.r, background.g, background.b, 255})
     rl.BeginMode3D(camera)
     draw_scene()
-    scene: gr.SceneDepth = {texture = depth_target.texture, far = view.far, softness = softness, thickness = thickness} if softness > 0 else {}
+    scene: gr.SceneDepth = {texture = depth_target.texture.texture, far = view.far, softness = softness, thickness = thickness} if softness > 0 else {}
     if order != nil {
         gr.DrawerDrawSorted(&drawer, s, order, atlas, scene)
     } else {
@@ -77,25 +73,17 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     }
     rl.EndMode3D()
     rl.EndTextureMode()
-    return &target.texture, true
+    return &target.texture.texture, true
 }
 
 particlesDepth :: proc(x, y: int) -> f32 {
-    image: rl.Image = rl.LoadImageFromTexture(depth_target.texture)
-    defer rl.UnloadImage(image)
-    source: [^]u8 = cast([^]u8)image.data
-    // a render texture is upside down
-    at: int = ((int(image.height) - 1 - y) * int(image.width) + x) * 4
-    return gp.ParticleDepthUnpack({source[at], source[at + 1], source[at + 2]}, depth_far)
+    pixel, ok := rr.TargetReadPixel(&depth_target, x, y)
+    if !ok { return -1 }
+    return gp.ParticleDepthUnpack({pixel[0], pixel[1], pixel[2]}, depth_far)
 }
 
 particlesPixels :: proc(width, height: int, out: []u8) {
-    image: rl.Image = rl.LoadImageFromTexture(target.texture)
-    defer rl.UnloadImage(image)
-    source: [^]u8 = cast([^]u8)image.data
-    row: int = width * 4
-    // a render texture is upside down
-    for y in 0 ..< height { copy(out[y * row:][:row], source[(height - 1 - y) * row:][:row]) }
+    rr.TargetRead(&target, out)
 }
 
 particlesUploaded :: proc() -> int {
@@ -108,10 +96,10 @@ particlesGpuMs :: proc() -> (f32, bool) {
 
 // the GPU runs the commands in order, so the read of a clear after the frame's draws waits for them; one pixel keeps the read itself cheap
 particlesSync :: proc() {
-    if sync_target.id == 0 { sync_target = rl.LoadRenderTexture(1, 1) }
-    rl.BeginTextureMode(sync_target)
+    if !rr.TargetFit(&sync_target, 1, 1) { return }
+    rl.BeginTextureMode(sync_target.texture)
     rl.ClearBackground(rl.BLACK)
     rl.EndTextureMode()
-    image: rl.Image = rl.LoadImageFromTexture(sync_target.texture)
-    rl.UnloadImage(image)
+    pixel: [4]u8
+    rr.TargetRead(&sync_target, pixel[:])
 }

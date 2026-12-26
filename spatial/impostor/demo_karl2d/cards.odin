@@ -6,11 +6,11 @@ import kit_karl2d "../../../demo_kit/glue_karl2d"
 import demo_common "../demo_common"
 import im ".."
 import ik "../glue_karl2d"
+import rk "../../../rendering/glue_karl2d"
 
 cards: ik.Cards
 trees: ik.Trees
-cards_target: k2.Render_Texture
-cards_size: [2]int
+cards_target: rk.RenderTarget
 cards_scratch: [demo_common.CARDS_MAX]k2.R3d_Instance
 trees_scratch: [demo_common.MESHES_MAX]k2.R3d_Instance
 
@@ -27,17 +27,12 @@ cardsInit :: proc(params: im.BakeParams, color_atlas, surface_atlas: []u8, trian
 cardsUnload :: proc() {
     ik.CardsUnload(&cards)
     ik.TreesUnload(&trees)
-    if cards_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(cards_target) }
-    cards_target = {}
+    rk.TargetUnload(&cards_target)
 }
 
 cardsPixels :: proc(view: demo_common.CardsView, quads: []im.CardQuad, starts: []int, meshes: []im.MeshInstance, width, height: int, background: [4]u8, pixels: []u8) {
-    if cards_target.render_target == k2.RENDER_TARGET_NONE || cards_size != {width, height} {
-        if cards_target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(cards_target) }
-        cards_target = k2.create_render_texture(width, height)
-        cards_size = {width, height}
-    }
-    k2.set_render_texture(cards_target)
+    if !rk.TargetFit(&cards_target, width, height) { return }
+    k2.set_render_texture(cards_target.texture)
     k2.clear({background.r, background.g, background.b, background.a})
     camera: k2.R3d_Camera = {position = view.eye, target = view.target, up = {0, 1, 0}, fov_y_degrees = view.fov_degrees, near = view.near, far = view.far}
     environment: k2.R3d_Environment = k2.r3d_environment_default()
@@ -49,7 +44,6 @@ cardsPixels :: proc(view: demo_common.CardsView, quads: []im.CardQuad, starts: [
     ik.TreesDraw(trees, meshes, trees_scratch[:])
     ik.CardsDraw(cards, quads, starts, cards_scratch[:])
     k2.r3d_end_scene()
-    read, _, _, ok := k2.r3d_read_pixels(cards_target, context.temp_allocator)
+    rk.TargetRead(&cards_target, pixels)
     k2.set_render_texture(nil)
-    if ok { copy(pixels[:width * height * 4], read) }
 }
