@@ -6,6 +6,8 @@
 //   add --rollback (host and guest) to play the no-referee mode (demo_common/rollback.odin): the buttons are a fixed pattern of the tick, and each end prints the hash of
 //   the match at tick ROLLBACK_AT once confirmed: equal lines on the two computers mean they played the same game.
 //
+//   --relay IP[:port[:http]] --room NAME (with --rollback; --host, or no --join for a guest) plays through the relay buttons of the menu: the same code the windows use, so a
+//   handoff can be tried headless: `--die-at-tick N` ends a host's process abruptly, `--leave-at-tick N` is the Leave button (the host names a successor).
 // A guest can also be a person: start the game itself with the printed code. Exit code 0: a match was played to the end.
 package main
 
@@ -15,6 +17,7 @@ import "core:strconv"
 import "core:time"
 import p2p "../.."
 import demo_common "../../demo_common"
+import relay_link "../../relay_link"
 import sim "../../sim_sync"
 
 WAIT_SECONDS :: 90              // for the other side to show up
@@ -31,6 +34,8 @@ Measured :: struct {
 
 main :: proc() {
     hosting, rollback: bool
+    relay: string
+    room: string
     code: string
     seconds: int = 60
     for i := 1; i < len(os.args); i += 1 {
@@ -41,6 +46,21 @@ main :: proc() {
         case "--join":
             code = value
             i += 1
+        case "--relay":
+            relay = value
+            i += 1
+        case "--room":
+            room = value
+            i += 1
+        case "--players":
+            Players = strconv.parse_int(value) or_else 2
+            i += 1
+        case "--die-at-tick":
+            DieAt = strconv.parse_int(value) or_else 0
+            i += 1
+        case "--leave-at-tick":
+            LeaveAt = strconv.parse_int(value) or_else 0
+            i += 1
         case "--seconds":
             seconds = strconv.parse_int(value) or_else seconds
             i += 1
@@ -49,7 +69,11 @@ main :: proc() {
             os.exit(2)
         }
     }
-    if hosting == (code != "") {
+    if relay != "" || room != "" {
+        if relay == "" || room == "" || !rollback { fmt.eprintln("--relay IP and --room NAME go together, with --rollback"); os.exit(2) }
+        relay_link.RelayDriverFromArgs({"--relay", relay, "--room", room})
+        if !demo_common.relay_available() { fmt.eprintln("bad --relay address"); os.exit(2) }
+    } else if hosting == (code != "") {
         fmt.eprintln("one of --host or --join <code>")
         os.exit(2)
     }
@@ -189,6 +213,8 @@ play :: proc(hosting: bool, code: string, seconds: f64) -> int {
     return 0 if elapsed >= min(seconds, 5) else 1
 }
 
+Players: int = 2             // the host starts the match when this many are there
+DieAt, LeaveAt: int          // a relay host ends (abruptly, or by naming a successor) at this tick of the match
 ROLLBACK_AT :: 900              // the tick whose hash is printed
 
 // The rollback mode of the sample game: the host's code, the guest joins, the host starts the match when the guest is there. The buttons are a function of the tick, so a run is
@@ -196,7 +222,10 @@ ROLLBACK_AT :: 900              // the tick whose hash is printed
 play_rollback :: proc(hosting: bool, code: string, seconds: f64) -> int {
     game := &demo_common.game
     game.rollback = true
-    if hosting { demo_common.host() } else { demo_common.join(code) }
+    if demo_common.relay_available() {
+        if hosting { demo_common.relay_host() } else { demo_common.relay_join() }
+        if game.screen == .MENU { fmt.println(string(game.notice[:game.notice_length])); return 1 }
+    } else if hosting { demo_common.host() } else { demo_common.join(code) }
     defer demo_common.leave()
     pattern := [?]demo_common.Buttons{demo_common.RIGHT, demo_common.DOWN, demo_common.LEFT, demo_common.UP, demo_common.RIGHT | demo_common.DOWN, demo_common.LEFT | demo_common.UP}
     opened: time.Tick = time.tick_now()
@@ -221,7 +250,7 @@ play_rollback :: proc(hosting: bool, code: string, seconds: f64) -> int {
             fmt.println("CODE:", string(game.code[:game.code_length]))
             os.flush(os.stdout)
         }
-        if hosting && game.rb == nil && game.screen == .PLAYING && p2p.LinkPeerCount(game.link) > 0 { demo_common.rollback_begin_host() }
+        if hosting && game.rb == nil && game.screen == .PLAYING && p2p.LinkPeerCount(game.link) >= Players - 1 { demo_common.rollback_begin_host() }
         if !hosting && game.rb == nil && game.screen == .PLAYING {
             // the referee session is what reads the host's word that the match is played the other way
             demo_common.session_update(&game.session, 0, delta, p2p.LinkNow())
@@ -229,6 +258,14 @@ play_rollback :: proc(hosting: bool, code: string, seconds: f64) -> int {
         }
         rb: ^demo_common.Rollback = game.rb
         if rb != nil {
+            if hosting && rb.is_host && DieAt > 0 && rb.sync.tick >= DieAt {
+                fmt.println("the host dies at tick", rb.sync.tick)
+                os.exit(3)
+            }
+            if hosting && rb.is_host && LeaveAt > 0 && rb.sync.tick >= LeaveAt && game.leave_at_ms == 0 {
+                fmt.println("the host leaves at tick", rb.sync.tick)
+                demo_common.relay_leave()
+            }
             if !playing {
                 playing, began = true, now
                 fmt.printfln("playing as player %d of %d after %.1f s", rb.me, rb.count, time.duration_seconds(time.tick_diff(opened, now)))
@@ -249,6 +286,10 @@ play_rollback :: proc(hosting: bool, code: string, seconds: f64) -> int {
         }
         free_all(context.temp_allocator)
         time.sleep(time.Millisecond)
+    }
+    if hosting && LeaveAt > 0 && playing {
+        fmt.println("the host left the match")
+        return 0
     }
     if !playing || !have_hash {
         fmt.println("the match did not get to tick", ROLLBACK_AT)
