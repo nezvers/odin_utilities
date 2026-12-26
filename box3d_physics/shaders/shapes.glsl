@@ -1,8 +1,9 @@
 // box3d_physics: the arithmetic of the official samples' shape shaders (box3d/samples/shaders: common/pbr.glsl, shapes/cube.glsl,
 // sphere.glsl, capsule.glsl, geom.glsl, post/tonemap.glsl), GLSL 3.30 / ES 3.00, shared by the glues: the raylib glue puts it in front of
 // its mains, the Karl2D glue splices it into glue_karl2d/shaders/shapes_karl2d.glsl, and glue_karl2d/shaders/shapes_karl2d.hlsl repeats it
-// in HLSL (change both). Every instance is six vec4 (`GpuInstance` in scene_gpu.odin). Lighting is the official sun plus its flat ambient
-// (`ibl_params.y = 0`); shadows, IBL and GTAO come later (TODO.md). AgX runs at the end of each shape's fragment instead of a pass over an
+// in HLSL (change both). Every instance is six vec4 (`GpuInstance` in scene_gpu.odin). Lighting is the official sun plus the image based
+// ambient (pbrEvaluateIbl, read from the atlas of scene_ibl.odin: the framework defines B3_IBL_TEXEL(ivec2) as a texel fetch of it), the
+// sky is common/preetham.glsl; shadows and GTAO come later (TODO.md). AgX runs at the end of each fragment instead of a pass over an
 // RGBA16F target: the same for opaque surfaces, transparent ones blend after the curve.
 
 const float PBR_PI = 3.14159265358979323846;
@@ -100,11 +101,153 @@ vec3 b3_tonemap(vec3 hdr, vec2 tone) {
 	return clamp(agxOutset(agxLook(agx(hdr), tone.y)), 0.0, 1.0);
 }
 
-// The sun and the flat ambient of the official shaders (`sun` = radiance rgb, ambient strength in a), tone mapped and premultiplied
+// The atlas of scene_ibl.odin (see there for the layout)
+const int B3_IBL_WIDTH = 256;
+const int B3_IBL_SIZE = 128;
+const int B3_IBL_SH_ROW = 128;
+const int B3_IBL_LUT_ROW = 129;
+const int B3_IBL_LUT_SIZE = 32;
+const float B3_IBL_MAX_LOD = 6.0;
+
+vec2 b3_octa_encode(vec3 n) {
+	vec2 p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+	if (n.z < 0.0) {
+		p = (1.0 - abs(p.yx)) * vec2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+	}
+	return p * 0.5 + 0.5;
+}
+
+// Bilinear read of an octahedral level, clamped at its border (GpuIblLevelSample)
+vec3 b3_ibl_level(vec3 dir, int level) {
+	int size = B3_IBL_SIZE >> level;
+	int x0 = B3_IBL_WIDTH - 2 * size;
+	vec2 p = clamp(b3_octa_encode(dir) * float(size) - 0.5, vec2(0.0), vec2(float(size - 1)));
+	ivec2 i = ivec2(p);
+	ivec2 j = min(i + 1, ivec2(size - 1));
+	vec2 w = p - vec2(i);
+	vec3 a = B3_IBL_TEXEL(ivec2(x0 + i.x, i.y)).rgb;
+	vec3 b = B3_IBL_TEXEL(ivec2(x0 + j.x, i.y)).rgb;
+	vec3 c = B3_IBL_TEXEL(ivec2(x0 + i.x, j.y)).rgb;
+	vec3 d = B3_IBL_TEXEL(ivec2(x0 + j.x, j.y)).rgb;
+	return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+// textureLod of the prefiltered cube: two levels mixed by hand
+vec3 b3_ibl_specular(vec3 r, float lod) {
+	float l0 = floor(lod);
+	int i0 = int(l0);
+	int i1 = min(i0 + 1, int(B3_IBL_MAX_LOD));
+	return mix(b3_ibl_level(r, i0), b3_ibl_level(r, i1), lod - l0);
+}
+
+// pbrEvaluateShIrradiance: the nine coefficients of the atlas against the basis
+vec3 b3_ibl_irradiance(vec3 N) {
+	float basis[9] = float[9](0.282094791773878, -0.488602511902919 * N.y, 0.488602511902919 * N.z, -0.488602511902919 * N.x,
+		1.092548430592079 * N.x * N.y, -1.092548430592079 * N.y * N.z, 0.315391565252520 * (3.0 * N.z * N.z - 1.0),
+		-1.092548430592079 * N.x * N.z, 0.546274215296039 * (N.x * N.x - N.y * N.y));
+	vec3 e = vec3(0.0);
+	for (int i = 0; i < 9; i++) {
+		e += B3_IBL_TEXEL(ivec2(i, B3_IBL_SH_ROW)).rgb * basis[i];
+	}
+	return e;
+}
+
+// The BRDF table at (n_dot_v, roughness), bilinear as the official LUT sampler
+vec2 b3_ibl_brdf(float n_dot_v, float roughness) {
+	vec2 p = clamp(vec2(n_dot_v, roughness) * float(B3_IBL_LUT_SIZE) - 0.5, vec2(0.0), vec2(float(B3_IBL_LUT_SIZE - 1)));
+	ivec2 i = ivec2(p);
+	ivec2 j = min(i + 1, ivec2(B3_IBL_LUT_SIZE - 1));
+	vec2 w = p - vec2(i);
+	vec2 a = B3_IBL_TEXEL(ivec2(i.x, B3_IBL_LUT_ROW + i.y)).rg;
+	vec2 b = B3_IBL_TEXEL(ivec2(j.x, B3_IBL_LUT_ROW + i.y)).rg;
+	vec2 c = B3_IBL_TEXEL(ivec2(i.x, B3_IBL_LUT_ROW + j.y)).rg;
+	vec2 d = B3_IBL_TEXEL(ivec2(j.x, B3_IBL_LUT_ROW + j.y)).rg;
+	return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+// pbrEvaluateIbl: SH diffuse plus the split sum specular, Fresnel-roughness on the diffuse share (Lagarde 2014)
+vec3 b3_ibl(vec3 N, vec3 V, vec3 base_color, float metallic, float roughness) {
+	float n_dot_v = clamp(dot(N, V), 1e-4, 1.0);
+	vec3 R = reflect(-V, N);
+	vec3 F0 = mix(vec3(0.04), base_color, metallic);
+	vec3 F0m = max(vec3(1.0 - roughness), F0);
+	vec3 F = F0 + (F0m - F0) * pow(max(0.0, 1.0 - n_dot_v), 5.0);
+	vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+	vec3 irradiance = max(b3_ibl_irradiance(N), vec3(0.0));
+	vec3 diffuse = kD * base_color * irradiance / PBR_PI;
+	vec3 prefiltered = b3_ibl_specular(R, roughness * B3_IBL_MAX_LOD);
+	vec2 brdf = b3_ibl_brdf(n_dot_v, roughness);
+	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
+}
+
+// The sun (`sun.rgb` = radiance) and the image based ambient of the official shaders, tone mapped and premultiplied
 vec4 b3_shade(vec3 N, vec3 V, vec3 L, vec4 sun, vec3 base, vec4 material, float alpha, vec2 tone) {
 	vec3 direct = brdf_evaluate(N, V, L, sun.rgb, base, material.x, material.y);
-	vec3 ambient = base * sun.a;
+	vec3 ambient = b3_ibl(N, V, base, material.x, material.y);
 	return vec4(b3_tonemap(direct + ambient, tone) * alpha, alpha);
+}
+
+// common/preetham.glsl (Preetham, Shirley, Smits 1999): linear sRGB radiance of the daylight sky, Y up
+float preethamPerez(float cos_theta, float cos_gamma, float gamma, float A, float B, float C, float D, float E) {
+	float term1 = 1.0 + A * exp(B / max(cos_theta, 0.01));
+	float term2 = 1.0 + C * exp(D * gamma) + E * cos_gamma * cos_gamma;
+	return term1 * term2;
+}
+
+vec3 preethamSky(vec3 view_dir, vec3 sun_dir, float turbidity) {
+	float sun_y = clamp(sun_dir.y, 0.0, 1.0);
+	vec3 view_clamped = normalize(vec3(view_dir.x, max(view_dir.y, 0.0) + 0.01, view_dir.z));
+	float cos_theta = max(view_clamped.y, 0.0);
+	float cos_gamma = clamp(dot(sun_dir, view_clamped), -1.0, 1.0);
+	float gamma = acos(cos_gamma);
+	float sun_theta = acos(sun_y);
+	float T = max(turbidity, 1.0);
+	float T2 = T * T;
+	float A_Y = 0.1787 * T - 1.4630;
+	float B_Y = -0.3554 * T + 0.4275;
+	float C_Y = -0.0227 * T + 5.3251;
+	float D_Y = 0.1206 * T - 2.5771;
+	float E_Y = -0.0670 * T + 0.3703;
+	float A_x = -0.0193 * T - 0.2592;
+	float B_x = -0.0665 * T + 0.0008;
+	float C_x = -0.0004 * T + 0.2125;
+	float D_x = -0.0641 * T - 0.8989;
+	float E_x = -0.0033 * T + 0.0452;
+	float A_y = -0.0167 * T - 0.2608;
+	float B_y = -0.0950 * T + 0.0092;
+	float C_y = -0.0079 * T + 0.2102;
+	float D_y = -0.0441 * T - 1.6537;
+	float E_y = -0.0109 * T + 0.0529;
+	float ts = sun_theta;
+	float ts2 = ts * ts;
+	float ts3 = ts2 * ts;
+	float x_z = (0.00166 * ts3 - 0.00375 * ts2 + 0.00209 * ts) * T2 + (-0.02903 * ts3 + 0.06377 * ts2 - 0.03202 * ts + 0.00394) * T +
+		(0.11693 * ts3 - 0.21196 * ts2 + 0.06052 * ts + 0.25886);
+	float y_z = (0.00275 * ts3 - 0.00610 * ts2 + 0.00317 * ts) * T2 + (-0.04214 * ts3 + 0.08970 * ts2 - 0.04153 * ts + 0.00516) * T +
+		(0.15346 * ts3 - 0.26756 * ts2 + 0.06670 * ts + 0.26688);
+	float chi = (4.0 / 9.0 - T / 120.0) * (PBR_PI - 2.0 * sun_theta);
+	float Y_z = (4.0453 * T - 4.9710) * tan(chi) - 0.2155 * T + 2.4192;
+	float cos_zen_gamma = sun_y;
+	float pY_v = preethamPerez(cos_theta, cos_gamma, gamma, A_Y, B_Y, C_Y, D_Y, E_Y);
+	float px_v = preethamPerez(cos_theta, cos_gamma, gamma, A_x, B_x, C_x, D_x, E_x);
+	float py_v = preethamPerez(cos_theta, cos_gamma, gamma, A_y, B_y, C_y, D_y, E_y);
+	float pY_z = preethamPerez(1.0, cos_zen_gamma, sun_theta, A_Y, B_Y, C_Y, D_Y, E_Y);
+	float px_z = preethamPerez(1.0, cos_zen_gamma, sun_theta, A_x, B_x, C_x, D_x, E_x);
+	float py_z = preethamPerez(1.0, cos_zen_gamma, sun_theta, A_y, B_y, C_y, D_y, E_y);
+	float Y = max(Y_z * pY_v / max(pY_z, 1.0e-5), 0.0);
+	float x = x_z * px_v / max(px_z, 1.0e-5);
+	float y = y_z * py_v / max(py_z, 1.0e-5);
+	float yy = max(y, 1.0e-5);
+	vec3 XYZ = vec3(Y * x / yy, Y, Y * (1.0 - x - y) / yy);
+	vec3 rgb = vec3(dot(XYZ, vec3(3.2404542, -1.5371385, -0.4985314)), dot(XYZ, vec3(-0.9692660, 1.8760108, 0.0415560)),
+		dot(XYZ, vec3(0.0556434, -0.2040259, 1.0572252)));
+	return max(rgb, vec3(0.0));
+}
+
+// sky.glsl: the backdrop, scaled (PREETHAM_LUMINANCE_SCALE) and faded below the horizon (`sky` = turbidity, fade), tone mapped
+vec4 b3_sky(vec3 view_dir, vec3 sun_dir, vec2 sky, vec2 tone) {
+	vec3 rgb = preethamSky(normalize(view_dir), sun_dir, sky.x) * 0.06 * sky.y;
+	return vec4(b3_tonemap(rgb, tone), 1.0);
 }
 
 // sphere.glsl: the ray from the eye through the proxy box against the sphere. `coverage` is the analytic silhouette coverage (it needs

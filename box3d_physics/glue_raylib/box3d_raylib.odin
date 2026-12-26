@@ -31,6 +31,9 @@ uniform vec3 u_sun_dir;
 uniform vec4 u_sun;
 uniform vec2 u_tone;
 uniform vec4 u_grid;
+uniform vec2 u_sky;
+uniform sampler2D u_ibl;
+#define B3_IBL_TEXEL(p) texelFetch(u_ibl, p, 0)
 out vec4 out_color;
 `
 
@@ -130,6 +133,28 @@ void main() {
 }
 `
 
+// sky.glsl: one triangle at infinity over the view (GpuSkyCorners), on the far plane: depth 1 and a test of less or equal pass only where no
+// opaque shape is
+@(private)
+SKY_VERTEX :: `
+uniform vec3 u_corners[3];
+out vec3 v_dir;
+void main() {
+	v_dir = u_corners[0] * in_pos.x + u_corners[1] * in_pos.y + u_corners[2] * in_pos.z;
+	gl_Position = u_view_proj * vec4(v_dir, 0.0);
+	gl_Position.z = 0.0;
+}
+`
+
+@(private)
+SKY_FRAGMENT :: `
+in vec3 v_dir;
+void main() {
+	out_color = b3_sky(v_dir, u_sun_dir, u_sky, u_tone);
+	gl_FragDepth = 1.0;
+}
+`
+
 // geom.glsl on a world space triangle: the corner picked by the weights of in_pos, the face normal turned toward the eye
 @(private)
 TRIANGLE_VERTEX :: `
@@ -164,11 +189,14 @@ void main() {
 
 Program :: struct {
     shader: rl.Shader,
-    view_proj, eye, sun_dir, sun, tone, grid: i32,
+    view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, corners: i32,
 }
 
 Renderer :: struct {
     programs:  [b3o.GpuKind]Program,
+    sky:       Program,
+    ibl:       u32,                     // the atlas of scene_ibl.odin, RGBA32F
+    ibl_version: int,
     cube_vao, cube_corners, cube_indices: u32,
     triangle_vao, triangle_corners: u32,
     instances: u32,
@@ -188,6 +216,9 @@ programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: str
     p.sun = rl.GetShaderLocation(p.shader, "u_sun")
     p.tone = rl.GetShaderLocation(p.shader, "u_tone")
     p.grid = rl.GetShaderLocation(p.shader, "u_grid")
+    p.sky = rl.GetShaderLocation(p.shader, "u_sky")
+    p.ibl = rl.GetShaderLocation(p.shader, "u_ibl")
+    p.corners = rl.GetShaderLocation(p.shader, "u_corners")
     return true
 }
 
@@ -208,7 +239,8 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     ok: bool = programLoad(&r.programs[.CUBE], CUBE_VERTEX, CUBE_FRAGMENT, "") &&
         programLoad(&r.programs[.SPHERE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "") &&
         programLoad(&r.programs[.CAPSULE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "#define CAPSULE\n") &&
-        programLoad(&r.programs[.TRIANGLE], TRIANGLE_VERTEX, TRIANGLE_FRAGMENT, "")
+        programLoad(&r.programs[.TRIANGLE], TRIANGLE_VERTEX, TRIANGLE_FRAGMENT, "") &&
+        programLoad(&r.sky, SKY_VERTEX, SKY_FRAGMENT, "")
     if !ok { return false }
     r.capacity = b3o.GPU_TRIANGLE_CAPACITY
     r.instances = rlgl.LoadVertexBuffer(nil, i32(r.capacity * size_of(b3o.GpuInstance)), true)
@@ -239,6 +271,8 @@ RendererUnload :: proc(r: ^Renderer) {
     for p in r.programs {
         if p.shader.id != 0 { rl.UnloadShader(p.shader) }
     }
+    if r.sky.shader.id != 0 { rl.UnloadShader(r.sky.shader) }
+    if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
     if r.cube_vao != 0 { rlgl.UnloadVertexArray(r.cube_vao) }
     if r.triangle_vao != 0 { rlgl.UnloadVertexArray(r.triangle_vao) }
     for buffer in ([4]u32{r.cube_corners, r.cube_indices, r.triangle_corners, r.instances}) {
@@ -260,13 +294,16 @@ perspective :: proc(fov_degrees, aspect, near, far: f32) -> matrix[4, 4]f32 {
     }
 }
 
+// The uniforms every program takes, and the atlas at unit 0 (rlgl's sampler uniform binds only at its batch draw: bound here by hand)
 @(private)
-drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
-    if len(instances) == 0 { return }
-    count: int = min(len(instances), r.capacity)
-    rlgl.UpdateVertexBuffer(r.instances, raw_data(instances), i32(count * size_of(b3o.GpuInstance)), 0)
-    p: ^Program = &r.programs[kind]
+programUse :: proc(r: ^Renderer, p: ^Program, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
     rlgl.EnableShader(p.shader.id)
+    rlgl.ActiveTextureSlot(0)
+    rlgl.EnableTexture(r.ibl)
+    unit: i32 = 0
+    rlgl.SetUniform(p.ibl, &unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
+    sky: [2]f32 = frame.sky
+    rlgl.SetUniform(p.sky, &sky, i32(rl.ShaderUniformDataType.VEC2), 1)
     rlgl.SetUniformMatrix(p.view_proj, view_proj)
     eye: [3]f32 = frame.eye
     sun_dir: [3]f32 = frame.sun_dir
@@ -278,6 +315,14 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
     rlgl.SetUniform(p.sun, &sun, i32(rl.ShaderUniformDataType.VEC4), 1)
     rlgl.SetUniform(p.tone, &tone, i32(rl.ShaderUniformDataType.VEC2), 1)
     rlgl.SetUniform(p.grid, &grid, i32(rl.ShaderUniformDataType.VEC4), 1)
+}
+
+@(private)
+drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
+    if len(instances) == 0 { return }
+    count: int = min(len(instances), r.capacity)
+    rlgl.UpdateVertexBuffer(r.instances, raw_data(instances), i32(count * size_of(b3o.GpuInstance)), 0)
+    programUse(r, &r.programs[kind], frame, view_proj)
     if kind == .CUBE {
         rlgl.EnableBackfaceCulling()
     } else {
@@ -295,6 +340,21 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
     rlgl.DisableShader()
 }
 
+// After the opaque shapes, before the transparent ones (DrawScene): no depth write
+@(private)
+drawSky :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix, aspect: f32) {
+    programUse(r, &r.sky, frame, view_proj)
+    corners: [3]b3o.Vec3 = b3o.GpuSkyCorners(frame, aspect)
+    rlgl.SetUniform(r.sky.corners, &corners, i32(rl.ShaderUniformDataType.VEC3), 3)
+    rlgl.DisableBackfaceCulling()
+    rlgl.DisableDepthMask()
+    rlgl.EnableVertexArray(r.triangle_vao)
+    rlgl.DrawVertexArrayInstanced(0, 3, 1)
+    rlgl.DisableVertexArray()
+    rlgl.EnableDepthMask()
+    rlgl.DisableShader()
+}
+
 // Draws the recorded scene into the renderer's render texture of `width` x `height` (made again when the size changes) over `background`.
 // Answers the texture, upside down as OpenGL render textures are.
 RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, background: rl.Color) -> ^rl.Texture2D {
@@ -302,7 +362,18 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         if r.target.id != 0 { rl.UnloadRenderTexture(r.target) }
         r.target = rl.LoadRenderTexture(i32(width), i32(height))
     }
-    view_proj: rl.Matrix = rl.Matrix(perspective(frame.fov_degrees, f32(width) / f32(max(height, 1)), frame.near, frame.far) * frame.view)
+    if r.ibl == 0 || r.ibl_version != frame.ibl_version {
+        pixels: [][4]f32 = b3o.GpuIblPixels()
+        format: i32 = i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32)
+        if r.ibl == 0 {
+            r.ibl = rlgl.LoadTexture(raw_data(pixels), b3o.GPU_IBL_WIDTH, b3o.GPU_IBL_HEIGHT, format, 1)
+        } else {
+            rlgl.UpdateTexture(r.ibl, 0, 0, b3o.GPU_IBL_WIDTH, b3o.GPU_IBL_HEIGHT, format, raw_data(pixels))
+        }
+        r.ibl_version = frame.ibl_version
+    }
+    aspect: f32 = f32(width) / f32(max(height, 1))
+    view_proj: rl.Matrix = rl.Matrix(perspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
     rl.BeginTextureMode(r.target)
     rl.ClearBackground(background)
     rlgl.DrawRenderBatchActive()
@@ -311,6 +382,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         opaque, _ := b3o.GpuSceneInstances(kind)
         drawKind(r, kind, opaque, frame, view_proj)
     }
+    drawSky(r, frame, view_proj, aspect)
     rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
     rlgl.DisableDepthMask()
     for kind in b3o.GpuKind {

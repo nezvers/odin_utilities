@@ -14,11 +14,11 @@ GPU_SHAPES_GLSL :: #load("shaders/shapes.glsl", string)
 GPU_SHAPE_CAPACITY :: 1 << 15
 GPU_TRIANGLE_CAPACITY :: 1 << 18
 
-// The official look (InitRenderer of box3d/samples/gfx/renderer.c): the sun, its flat ambient, AgX exposure and saturation
+// The official look (InitRenderer of box3d/samples/gfx/renderer.c): the sun, AgX exposure and saturation (the sky and its light:
+// scene_ibl.odin)
 GPU_SUN_DIRECTION :: Vec3{0.5, 0.8, 0.4}
 GPU_SUN_COLOR :: Vec3{8.0, 7.6, 6.8}
 GPU_SUN_STRENGTH :: 0.8
-GPU_AMBIENT :: 0.10
 GPU_EXPOSURE_EV :: -2.5
 GPU_SATURATION :: 1.4
 GPU_GRID_CELL :: 1.0                 // BOX3D_GROUND_GRID_CELL_SIZE
@@ -208,7 +208,11 @@ GpuFrame :: struct {
     near, far:    f32,
     view:         matrix[4, 4]f32,      // world to view (the camera looks along -z), as rlgl and the Karl2D layer build it
     sun_dir:      Vec3,                 // toward the sun
-    sun:          [4]f32,               // radiance rgb (colour * strength * pi, as DrawScene), flat ambient in a
+    sun:          [4]f32,               // radiance rgb (colour * strength * pi, as DrawScene), a unused
+    sky:          [2]f32,               // Preetham turbidity, the below horizon fade
+    ibl_version:  int,                  // of the atlas in gpu_ibl: a drawer uploads GpuIblPixels when its copy is older
+    right, look:  Vec3,                 // the camera's right and viewing direction, for GpuSkyCorners
+    tan_half_fov: f32,                  // vertical
     tone:         [2]f32,               // AgX exposure EV, saturation
     grid_offset:  [4]f32,               // geom.glsl: the grid's origin (0 here: the draw origin of the samples is the world origin)
 }
@@ -230,9 +234,24 @@ GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
     }
     frame.sun_dir = Vec3Normalize(GPU_SUN_DIRECTION)
     radiance: Vec3 = GPU_SUN_COLOR * (GPU_SUN_STRENGTH * math.PI)
-    frame.sun = {radiance.x, radiance.y, radiance.z, GPU_AMBIENT}
+    frame.sun = {radiance.x, radiance.y, radiance.z, 0}
     frame.tone = {GPU_EXPOSURE_EV, GPU_SATURATION}
+    GpuIblUpdate(frame.sun_dir, GPU_TURBIDITY)
+    frame.sky = {GPU_TURBIDITY, GpuSkyFade(frame.sun_dir)}
+    frame.ibl_version = gpu_ibl.version
+    frame.right = camera.right
+    frame.look = -camera.forward
+    frame.tan_half_fov = math.tan(camera.fov * 0.5)
     return
+}
+
+// The sky is one triangle at infinity over the whole view (sky.glsl draws the full screen triangle of ndc (-1, -1), (3, -1), (-1, 3)): the
+// world directions of its corners. A drawer projects them with w = 0 (on the screen whatever the backend's row order) and puts them on
+// the far plane.
+GpuSkyCorners :: proc "contextless" (frame: GpuFrame, aspect: f32) -> [3]Vec3 {
+    x: Vec3 = frame.right * (frame.tan_half_fov * aspect)
+    y: Vec3 = frame.up * frame.tan_half_fov
+    return {frame.look - x - y, frame.look + 3 * x - y, frame.look - x + 3 * y}
 }
 
 // The unit cube the cubes and the impostor proxies are drawn with: corners at +-0.5, outward counter clockwise faces

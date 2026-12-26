@@ -1,5 +1,6 @@
 // The GPU scene of box3d_odin for the 3D layer of the Karl2D fork (HLSL, D3D11): the same arithmetic as shaders/shapes.glsl and the mains of
-// shapes_karl2d.glsl, see there (change all three together). D3D11's clip range is 0..1, so an impostor writes ndc z as its depth.
+// shapes_karl2d.glsl, see there (change all three together): the shape arithmetic, the image based light (the albedo map is the atlas of
+// scene_ibl.odin, read with Load), the Preetham sky. D3D11's clip range is 0..1, so an impostor writes ndc z as its depth, the sky 0.
 
 static const float PBR_PI = 3.14159265358979323846;
 
@@ -93,10 +94,145 @@ float3 b3_tonemap(float3 hdr, float2 tone) {
 	return saturate(agxOutset(agxLook(agx(hdr), tone.y)));
 }
 
+#define B3_IBL_TEXEL(p) albedo_tex.Load(int3(p, 0))
+static const int B3_IBL_WIDTH = 256;
+static const int B3_IBL_SIZE = 128;
+static const int B3_IBL_SH_ROW = 128;
+static const int B3_IBL_LUT_ROW = 129;
+static const int B3_IBL_LUT_SIZE = 32;
+static const float B3_IBL_MAX_LOD = 6.0;
+
+float2 b3_octa_encode(float3 n) {
+	float2 p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+	if (n.z < 0.0) {
+		p = (1.0 - abs(p.yx)) * float2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+	}
+	return p * 0.5 + 0.5;
+}
+
+float3 b3_ibl_level(float3 dir, int level) {
+	int size = B3_IBL_SIZE >> level;
+	int x0 = B3_IBL_WIDTH - 2 * size;
+	float2 p = clamp(b3_octa_encode(dir) * float(size) - 0.5, 0.0, float(size - 1));
+	int2 i = int2(p);
+	int2 j = min(i + 1, size - 1);
+	float2 w = p - float2(i);
+	float3 a = B3_IBL_TEXEL(int2(x0 + i.x, i.y)).rgb;
+	float3 b = B3_IBL_TEXEL(int2(x0 + j.x, i.y)).rgb;
+	float3 c = B3_IBL_TEXEL(int2(x0 + i.x, j.y)).rgb;
+	float3 d = B3_IBL_TEXEL(int2(x0 + j.x, j.y)).rgb;
+	return lerp(lerp(a, b, w.x), lerp(c, d, w.x), w.y);
+}
+
+float3 b3_ibl_specular(float3 r, float lod) {
+	float l0 = floor(lod);
+	int i0 = int(l0);
+	int i1 = min(i0 + 1, int(B3_IBL_MAX_LOD));
+	return lerp(b3_ibl_level(r, i0), b3_ibl_level(r, i1), lod - l0);
+}
+
+float3 b3_ibl_irradiance(float3 N) {
+	float basis[9] = { 0.282094791773878, -0.488602511902919 * N.y, 0.488602511902919 * N.z, -0.488602511902919 * N.x,
+		1.092548430592079 * N.x * N.y, -1.092548430592079 * N.y * N.z, 0.315391565252520 * (3.0 * N.z * N.z - 1.0),
+		-1.092548430592079 * N.x * N.z, 0.546274215296039 * (N.x * N.x - N.y * N.y) };
+	float3 e = float3(0.0, 0.0, 0.0);
+	[unroll] for (int i = 0; i < 9; i++) {
+		e += B3_IBL_TEXEL(int2(i, B3_IBL_SH_ROW)).rgb * basis[i];
+	}
+	return e;
+}
+
+float2 b3_ibl_brdf(float n_dot_v, float roughness) {
+	float2 p = clamp(float2(n_dot_v, roughness) * float(B3_IBL_LUT_SIZE) - 0.5, 0.0, float(B3_IBL_LUT_SIZE - 1));
+	int2 i = int2(p);
+	int2 j = min(i + 1, B3_IBL_LUT_SIZE - 1);
+	float2 w = p - float2(i);
+	float2 a = B3_IBL_TEXEL(int2(i.x, B3_IBL_LUT_ROW + i.y)).rg;
+	float2 b = B3_IBL_TEXEL(int2(j.x, B3_IBL_LUT_ROW + i.y)).rg;
+	float2 c = B3_IBL_TEXEL(int2(i.x, B3_IBL_LUT_ROW + j.y)).rg;
+	float2 d = B3_IBL_TEXEL(int2(j.x, B3_IBL_LUT_ROW + j.y)).rg;
+	return lerp(lerp(a, b, w.x), lerp(c, d, w.x), w.y);
+}
+
+float3 b3_ibl(float3 N, float3 V, float3 base_color, float metallic, float roughness) {
+	float n_dot_v = clamp(dot(N, V), 1e-4, 1.0);
+	float3 R = reflect(-V, N);
+	float3 F0 = lerp(float3(0.04, 0.04, 0.04), base_color, metallic);
+	float3 F0m = max(1.0 - roughness, F0);
+	float3 F = F0 + (F0m - F0) * pow(max(0.0, 1.0 - n_dot_v), 5.0);
+	float3 kD = (1.0 - F) * (1.0 - metallic);
+	float3 irradiance = max(b3_ibl_irradiance(N), 0.0);
+	float3 diffuse = kD * base_color * irradiance / PBR_PI;
+	float3 prefiltered = b3_ibl_specular(R, roughness * B3_IBL_MAX_LOD);
+	float2 brdf = b3_ibl_brdf(n_dot_v, roughness);
+	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
+}
+
 float4 b3_shade(float3 N, float3 V, float3 L, float4 sun, float3 base, float4 material, float alpha, float2 tone) {
 	float3 direct = brdf_evaluate(N, V, L, sun.rgb, base, material.x, material.y);
-	float3 ambient = base * sun.a;
+	float3 ambient = b3_ibl(N, V, base, material.x, material.y);
 	return float4(b3_tonemap(direct + ambient, tone) * alpha, alpha);
+}
+
+float preethamPerez(float cos_theta, float cos_gamma, float gamma, float A, float B, float C, float D, float E) {
+	float term1 = 1.0 + A * exp(B / max(cos_theta, 0.01));
+	float term2 = 1.0 + C * exp(D * gamma) + E * cos_gamma * cos_gamma;
+	return term1 * term2;
+}
+
+float3 preethamSky(float3 view_dir, float3 sun_dir, float turbidity) {
+	float sun_y = saturate(sun_dir.y);
+	float3 view_clamped = normalize(float3(view_dir.x, max(view_dir.y, 0.0) + 0.01, view_dir.z));
+	float cos_theta = max(view_clamped.y, 0.0);
+	float cos_gamma = clamp(dot(sun_dir, view_clamped), -1.0, 1.0);
+	float gamma = acos(cos_gamma);
+	float sun_theta = acos(sun_y);
+	float T = max(turbidity, 1.0);
+	float T2 = T * T;
+	float A_Y = 0.1787 * T - 1.4630;
+	float B_Y = -0.3554 * T + 0.4275;
+	float C_Y = -0.0227 * T + 5.3251;
+	float D_Y = 0.1206 * T - 2.5771;
+	float E_Y = -0.0670 * T + 0.3703;
+	float A_x = -0.0193 * T - 0.2592;
+	float B_x = -0.0665 * T + 0.0008;
+	float C_x = -0.0004 * T + 0.2125;
+	float D_x = -0.0641 * T - 0.8989;
+	float E_x = -0.0033 * T + 0.0452;
+	float A_y = -0.0167 * T - 0.2608;
+	float B_y = -0.0950 * T + 0.0092;
+	float C_y = -0.0079 * T + 0.2102;
+	float D_y = -0.0441 * T - 1.6537;
+	float E_y = -0.0109 * T + 0.0529;
+	float ts = sun_theta;
+	float ts2 = ts * ts;
+	float ts3 = ts2 * ts;
+	float x_z = (0.00166 * ts3 - 0.00375 * ts2 + 0.00209 * ts) * T2 + (-0.02903 * ts3 + 0.06377 * ts2 - 0.03202 * ts + 0.00394) * T +
+		(0.11693 * ts3 - 0.21196 * ts2 + 0.06052 * ts + 0.25886);
+	float y_z = (0.00275 * ts3 - 0.00610 * ts2 + 0.00317 * ts) * T2 + (-0.04214 * ts3 + 0.08970 * ts2 - 0.04153 * ts + 0.00516) * T +
+		(0.15346 * ts3 - 0.26756 * ts2 + 0.06670 * ts + 0.26688);
+	float chi = (4.0 / 9.0 - T / 120.0) * (PBR_PI - 2.0 * sun_theta);
+	float Y_z = (4.0453 * T - 4.9710) * tan(chi) - 0.2155 * T + 2.4192;
+	float cos_zen_gamma = sun_y;
+	float pY_v = preethamPerez(cos_theta, cos_gamma, gamma, A_Y, B_Y, C_Y, D_Y, E_Y);
+	float px_v = preethamPerez(cos_theta, cos_gamma, gamma, A_x, B_x, C_x, D_x, E_x);
+	float py_v = preethamPerez(cos_theta, cos_gamma, gamma, A_y, B_y, C_y, D_y, E_y);
+	float pY_z = preethamPerez(1.0, cos_zen_gamma, sun_theta, A_Y, B_Y, C_Y, D_Y, E_Y);
+	float px_z = preethamPerez(1.0, cos_zen_gamma, sun_theta, A_x, B_x, C_x, D_x, E_x);
+	float py_z = preethamPerez(1.0, cos_zen_gamma, sun_theta, A_y, B_y, C_y, D_y, E_y);
+	float Y = max(Y_z * pY_v / max(pY_z, 1.0e-5), 0.0);
+	float x = x_z * px_v / max(px_z, 1.0e-5);
+	float y = y_z * py_v / max(py_z, 1.0e-5);
+	float yy = max(y, 1.0e-5);
+	float3 XYZ = float3(Y * x / yy, Y, Y * (1.0 - x - y) / yy);
+	float3 rgb = float3(dot(XYZ, float3(3.2404542, -1.5371385, -0.4985314)), dot(XYZ, float3(-0.9692660, 1.8760108, 0.0415560)),
+		dot(XYZ, float3(0.0556434, -0.2040259, 1.0572252)));
+	return max(rgb, 0.0);
+}
+
+float4 b3_sky(float3 view_dir, float3 sun_dir, float2 sky, float2 tone) {
+	float3 rgb = preethamSky(normalize(view_dir), sun_dir, sky.x) * 0.06 * sky.y;
+	return float4(b3_tonemap(rgb, tone), 1.0);
 }
 
 bool b3_sphere_hit(float3 ro, float3 rd, float3 center, float radius, out float t, out float coverage) {
@@ -211,6 +347,13 @@ struct SHAPE_OUT {
 };
 
 SHAPE_OUT vs_main(VS_IN v) {
+#if defined(KIND_SKY)
+	SHAPE_OUT s = (SHAPE_OUT)0;
+	s.world = material_user[0].xyz * v.position.x + material_user[1].xyz * v.position.y + material_user[2].xyz * v.position.z;
+	s.clip = mul(view_proj, float4(s.world, 0.0));
+	s.clip.z = 0.0;
+	return s;
+#else
 	float4 r0 = fetch_instance(v.instance, 0);
 	float4 r1 = fetch_instance(v.instance, 1);
 	float4 r2 = fetch_instance(v.instance, 2);
@@ -241,13 +384,25 @@ SHAPE_OUT vs_main(VS_IN v) {
 	o.color = fetch_instance(v.instance, 3);
 	o.material = fetch_instance(v.instance, 5);
 	return o;
+#endif
 }
 
-#if defined(KIND_SPHERE) || defined(KIND_CAPSULE)
+#if defined(KIND_SPHERE) || defined(KIND_CAPSULE) || defined(KIND_SKY)
 struct SHAPE_PIXEL {
 	float4 color : SV_Target;
 	float depth : SV_Depth;
 };
+#endif
+
+#if defined(KIND_SKY)
+// on the far plane of the reverse-Z depth (0): the test (greater or equal) passes only where no opaque shape is
+SHAPE_PIXEL ps_main(SHAPE_OUT i) {
+	SHAPE_PIXEL o;
+	o.color = b3_sky(i.world, material_user[3].xyz, float2(material_user[0].w, material_user[1].w), float2(material_user[2].w, material_user[3].w));
+	o.depth = 0.0;
+	return o;
+}
+#elif defined(KIND_SPHERE) || defined(KIND_CAPSULE)
 
 SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 	float3 eye = camera_position.xyz;
