@@ -34,7 +34,15 @@ Rollback :: struct {
     delay:    int,                  // ticks between a press and its effect, now
     stalled:  int,                  // ticks that waited for the others' buttons
     ignored:  int,                  // messages that were not for this
+    // late join (sim_sync_link/join.odin): the host is every newcomer's donor, a newcomer watches (me = -1) until it is in step
+    join:         sim_link.Join,
+    join_world:   Match,
+    join_scratch: [64]byte,
+    known:        [p2p.MAX_PEERS]bool,  // host: the peers that were told what they are (player or spectator)
+    rejoin_at:    i64,              // spectator: when to ask again after a refusal (the host has no checkpoint in the first 300 ticks)
 }
+
+ROLLBACK_SPECTATOR :: 255       // the "player" of MESSAGE_ROLLBACK for a guest that came after the start
 
 // A world hash of the fields: the structs have padding, whose bytes nothing keeps equal on two computers
 @(private)
@@ -75,10 +83,25 @@ rollback_begin :: proc(game: ^Rollback, link: ^p2p.Link, me: int, count: int, se
     game.sync.max_ahead = ROLLBACK_AHEAD
     game.sync.active = u32(1 << uint(count)) - 1
     for &net in game.nets { sim.SyncNetInit(&net, 0, 0) }
-    // the ticks before the first button can reach the others: nobody pressed anything
+    sim_link.JoinInit(&game.join, &game.join_world, game.join_scratch[:])
+    // the ticks before the first button can reach the others: nobody pressed anything (a spectator takes everything from its donor)
+    if me < 0 { return }
     for tick in 0 ..< ROLLBACK_DELAY {
         for player in 0 ..< count { sim.SyncInput(&game.sync, player, tick, {}) }
     }
+}
+
+// A guest that came after the start: no player, takes the host's checkpoint and the inputs since, then watches. `count` players are in the match.
+rollback_start_spectator :: proc(game: ^Rollback, link: ^p2p.Link, seed: u32, count: int) -> bool {
+    if count < 2 || count > ROLLBACK_PLAYERS { return false }
+    rollback_begin(game, link, -1, count, seed)
+    for &peer, i in link.peers {
+        if peer.state == .CONNECTED { game.peer = i }
+    }
+    if game.peer < 0 { return false }
+    sim.SyncNetInit(&game.nets[game.peer], 0, game.sync.active)
+    sim_link.JoinStart(&game.join, game.peer, 0)
+    return true
 }
 
 // The host: every guest connected to `link` plays, in the order of the link's peer list (the guest of the first peer is player 1). Returns the number of players, 0: no guest
@@ -100,6 +123,7 @@ rollback_start_host :: proc(game: ^Rollback, link: ^p2p.Link, seed: u32, roster:
         if game.peer < 0 { game.peer = peer }
         // this guest sends its own buttons; the host sends its own and forwards the other guests'
         sim.SyncNetInit(&game.nets[peer], active & ~u32(1 << uint(player)), u32(1 << uint(player)))
+        game.known[peer] = true
     }
     return count
 }
@@ -116,6 +140,17 @@ rollback_start_guest :: proc(game: ^Rollback, link: ^p2p.Link, seed: u32, me: in
     return true
 }
 
+// The host: a guest that connected after Start is told to watch, and the packets for it carry every player's buttons
+@(private)
+rollback_welcome :: proc(game: ^Rollback, now_ms: i64) {
+    for i in 0 ..< p2p.MAX_PEERS {
+        if game.link.peers[i].state != .CONNECTED || game.known[i] { continue }
+        game.known[i] = true
+        sim.SyncNetInit(&game.nets[i], game.sync.active, 0)
+        p2p.LinkSend(game.link, i, {MESSAGE_ROLLBACK, ROLLBACK_SPECTATOR, u8(game.count)}, true, now_ms)
+    }
+}
+
 // Call once a frame after the link's own LinkUpdate: runs the ticks the time holds with these buttons, each followed by the packet exchange.
 rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i64) {
     game.pending += min(delta, 0.25)
@@ -129,13 +164,22 @@ rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i
             wanted = max(wanted, sim.SyncNetAdvise(&net, game.delay, 1, ROLLBACK_DELAY_MAX, depth, ROLLBACK_BUDGET))
         }
         game.delay = wanted
-        if sim.SyncCanAdvance(&game.sync) {
-            sim.SyncInputLocal(&game.sync, game.me, buttons, game.delay)
+        watching := game.me < 0
+        if sim.SyncCanAdvance(&game.sync) && (!watching || game.join.state == .DONE) {
+            if !watching { sim.SyncInputLocal(&game.sync, game.me, buttons, game.delay) }
             sim.SyncAdvance(&game.sync)
-        } else {
+        } else if !watching {
             game.stalled += 1
         }
-        pump := sim_link.SyncLinkPump(&game.sync, game.link, game.nets[:], now_ms)
+        if game.me == 0 { rollback_welcome(game, now_ms) }
+        if watching && game.join.state == .FAILED {
+            if game.rejoin_at == 0 { game.rejoin_at = now_ms + 1000 }
+            if now_ms >= game.rejoin_at {
+                sim_link.JoinStart(&game.join, game.peer, 0)
+                game.rejoin_at = 0
+            }
+        }
+        pump := sim_link.SyncLinkPump(&game.sync, game.link, game.nets[:], now_ms, &game.join)
         game.ignored += pump.ignored
     }
 }

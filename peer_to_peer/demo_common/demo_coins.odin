@@ -265,7 +265,13 @@ update :: proc(ctx: ^kit.Context) {
     // a guest starts in the referee mode and switches when the host says it plays the other way
     if game.rb == nil && game.session.mode == .GUEST && game.session.rollback_asked {
         game.rb = new(Rollback)
-        if rollback_start_guest(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_me, game.session.rollback_count) {
+        started: bool
+        if game.session.rollback_me == ROLLBACK_SPECTATOR {
+            started = rollback_start_spectator(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_count)
+        } else {
+            started = rollback_start_guest(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_me, game.session.rollback_count)
+        }
+        if started {
             game.session = {}
         } else {
             free(game.rb)
