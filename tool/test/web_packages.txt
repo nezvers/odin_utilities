@@ -16,6 +16,8 @@ box3d_physics
 box3d_physics/box3d
 box3d_physics/demo_common
 box3d_physics/demo_karl2d
+box3d_physics/glue_karl2d
+box3d_physics/glue_raylib
 box3d_physics/kit
 box3d_physics/samples/benchmark
 box3d_physics/samples/bodies
@@ -80,6 +82,10 @@ game_math/demo_karl2d
 gaussian_splats
 gaussian_splats/demo_common
 gaussian_splats/demo_karl2d
+gaussian_splats/glue_gltf
+gaussian_splats/glue_karl2d
+gaussian_splats/glue_raylib
+gaussian_splats/tool/chunkfile
 gaussian_splats/tool/inspect
 gltf_models
 gltf_models/demo_common
@@ -144,9 +150,12 @@ particles/particles_gpu_3d/demo_karl2d
 particles/particles_gpu_3d/glue_karl2d
 particles/particles_gpu_3d/glue_raylib
 peer_to_peer
+peer_to_peer/block_sync
 peer_to_peer/demo_common
 peer_to_peer/demo_karl2d/web
 peer_to_peer/demo_web/game
+peer_to_peer/sim_sync
+peer_to_peer/sim_sync_link
 peer_to_peer/tool/bench
 peer_to_peer/webrtc
 property_tween
