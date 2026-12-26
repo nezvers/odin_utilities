@@ -7,8 +7,12 @@ package main
 //   odin run tool/fetch                      every file below that is missing or differs
 //   odin run tool/fetch -- plush garden      only the named ones (a name is the file name without folder, or its source: `huggingface_dylanebert`)
 //   odin run tool/fetch -- --list            what is listed: size, source, licence, and whether it is there
+//   odin run tool/fetch -- --no-chunk       only the downloads, not the chunked files
 //   odin run tool/fetch -- --into DIR       another folder than assets/gaussian_splats (a fresh copy to prove the list)
 //   odin run tool/fetch -- --check           changes nothing, checks what is there against the list (exit 1 when something is missing or differs)
+//
+// After the downloads it makes the chunked files the demo streams (`.splatc`, `DERIVED` below) with tool/chunkfile, the same bytes every time (their SHA-256 is listed too, so a changed
+// chunk format shows up here); `--no-chunk` leaves that out.
 //
 // The captures are third party data under their own terms, mostly research and non commercial: README.md ("Captures and licences") says which, `--list` prints the same notes. They are
 // never committed. The derived files (`.splatc`, `.spz` version 4) are made from these with tool/chunkfile and tool/spzconvert (README.md).
@@ -75,6 +79,23 @@ CAPTURES :: [?]Capture{
     {path = "khr_lego/lego.bin", url = "https://media.githubusercontent.com/media/McNopper/OpenGL/main/Binaries/lego.bin", size = 57112472, sha256 = "375a72ced8eaec10bd47507ab24fa3a0b896d5307e53006ef2cb65bd20d5e4f1", source = "mcnopper"},
 }
 
+// What the demo streams, made from a capture above by tool/chunkfile (`odin run tool/chunkfile -- <from> <path> <flags>`): the commands that made these files, reproduced byte for byte
+Derived :: struct {
+    path:   string,                           // below the capture folder
+    from:   string,                           // a capture of `CAPTURES`
+    flags:  []string,
+    size:   int,
+    sha256: string,
+}
+
+DERIVED :: [?]Derived{
+    // the trainer's .ply with harmonics, a y down capture
+    {path = "bonsai-7k.splatc", from = "bonsai-7k.ply", flags = {"--flip-y"}, size = 169378854, sha256 = "22354d26412688d98836fa85639f0b2e1ac351a60681a0cb1608df0fe2a19400"},
+    {path = "garden-7k.splatc", from = "garden-7k.splat", flags = {"--flip-y"}, size = 260993472, sha256 = "f27ace76e642f8e37cb89d8c212a4d7edc2e831df91184c22a11de4120f3830a"},
+    // glTF is y up already
+    {path = "khr_lego/lego.splatc", from = "khr_lego/lego.gltf", flags = {}, size = 31270002, sha256 = "06d78e3347169de756ab072f88d1533d91ad2f2616e99e8a06bf3ab6a0ec91a0"},
+}
+
 Status :: enum {
     OK,                                       // there and as listed
     MISSING,
@@ -89,7 +110,7 @@ folder: string = FOLDER
 main :: proc() {
     // the paths are relative to odin_utilities
     os.set_working_directory(#directory + "../../..")
-    list_only, check_only: bool
+    list_only, check_only, no_chunk: bool
     wanted: [dynamic]string
     defer delete(wanted)
     skip: bool
@@ -101,6 +122,7 @@ main :: proc() {
             folder, skip = os.args[i + 2], true
         case "--list": list_only = true
         case "--check": check_only = true
+        case "--no-chunk": no_chunk = true
         case:
             if strings.has_prefix(argument, "-") {
                 fmt.println("usage: odin run tool/fetch [-- --list | --check | <name or source> ...]")
@@ -135,9 +157,52 @@ main :: proc() {
             failed += 1
         }
     }
+    derived := DERIVED
+    builder_path: string
+    for item in derived {
+        if no_chunk || !(len(wanted) == 0 || selected_name(item.path, wanted[:])) { continue }
+        status := file_status(item.path, item.size, item.sha256)
+        if list_only {
+            fmt.printfln("%-22s %10.1f MB  %-12s %s", item.path, f64(item.size) / 1e6, "chunkfile", "there" if status == .OK else "not there" if status == .MISSING else "DIFFERS")
+            fmt.printfln("%sbuilt from %s %s, same terms", strings.repeat(" ", 24, context.temp_allocator), item.from, strings.join(item.flags, " ", context.temp_allocator))
+            continue
+        }
+        if status == .OK {
+            fmt.printfln("have   %s", item.path)
+            continue
+        }
+        if check_only {
+            fmt.printfln("%s %s", "MISSING" if status == .MISSING else "DIFFERS", item.path)
+            failed += 1
+            continue
+        }
+        if file_status(item.from, -1, "") == .MISSING {
+            fmt.printfln("skip   %s: %s is not there (fetch it first)", item.path, item.from)
+            failed += 1
+            continue
+        }
+        if builder_path == "" {
+            builder_path = BuildChunkfile()
+            if builder_path == "" { fmt.println("FAILED: tool/chunkfile did not build"); os.exit(1) }
+        }
+        fmt.printfln("chunk  %s  <- %s", item.path, item.from)
+        if !Chunk(builder_path, item) {
+            fmt.printfln("FAILED %s: not built, or not the listed bytes (size or SHA-256): did the chunk file format change? then list the new hash in DERIVED", item.path)
+            failed += 1
+        }
+    }
+    if builder_path != "" { os.remove(builder_path) }
     if list_only { return }
     if failed > 0 { os.exit(1) }
     fmt.printfln("captures in %s; the terms of each source: `odin run tool/fetch -- --list` and README.md", folder)
+}
+
+@(private)
+selected_name :: proc(path: string, wanted: []string) -> bool {
+    for name in wanted {
+        if strings.contains(path, name) { return true }
+    }
+    return false
 }
 
 @(private)
@@ -163,13 +228,47 @@ CapturePath :: proc(capture: Capture, allocator := context.temp_allocator) -> st
 }
 
 CaptureStatus :: proc(capture: Capture) -> Status {
-    path := CapturePath(capture)
+    return file_status(capture.path, capture.size, capture.sha256)
+}
+
+// A file below the capture folder against a size and hash (size -1: only whether it is there)
+file_status :: proc(relative: string, size: int, sha256: string) -> Status {
+    path := fmt.tprintf("%s/%s", folder, relative)
     info, error := os.stat(path, context.temp_allocator)
     if error != nil { return .MISSING }
-    if int(info.size) != capture.size { return .DIFFERS }
+    if size < 0 { return .OK }
+    if int(info.size) != size { return .DIFFERS }
     hex, ok := FileSha256(path)
-    if !ok || hex != capture.sha256 { return .DIFFERS }
+    if !ok || hex != sha256 { return .DIFFERS }
     return .OK
+}
+
+// The chunk tool as a program in the temp folder (built with optimisation: a 300 MB capture takes a while); "" when it did not build
+BuildChunkfile :: proc() -> string {
+    temp, _ := os.temp_directory(context.temp_allocator)
+    exe := fmt.aprintf("%s/gaussian_splats_fetch_chunkfile_%d%s", temp, os.get_pid(), ".exe" when ODIN_OS == .Windows else ".bin")
+    state, _, stderr, error := os.process_exec({command = {"odin", "build", "gaussian_splats/tool/chunkfile", "-o:speed", fmt.tprintf("-out:%s", exe)}}, context.temp_allocator)
+    if error != nil || state.exit_code != 0 {
+        fmt.println(string(stderr))
+        return ""
+    }
+    return exe
+}
+
+// Runs the chunk tool on a capture; the output is put in place only when it is the listed file
+Chunk :: proc(exe: string, item: Derived) -> bool {
+    path := fmt.tprintf("%s/%s", folder, item.path)
+    part := fmt.tprintf("%s.part", path)
+    command: [dynamic]string
+    append(&command, exe, fmt.tprintf("%s/%s", folder, item.from), part)
+    for flag in item.flags { append(&command, flag) }
+    state, _, _, error := os.process_exec({command = command[:]}, context.temp_allocator)
+    if error != nil || state.exit_code != 0 { os.remove(part); return false }
+    info, stat_error := os.stat(part, context.temp_allocator)
+    hex, hashed := FileSha256(part)
+    if stat_error != nil || int(info.size) != item.size || !hashed || hex != item.sha256 { os.remove(part); return false }
+    os.remove(path)
+    return os.rename(part, path) == nil
 }
 
 // Downloads to a `.part` file, checks size and hash, and only then puts it in place
@@ -223,6 +322,20 @@ test_the_list_is_well_formed :: proc(t: ^testing.T) {
         for other in captures[i + 1:] {
             testing.expectf(t, other.path != capture.path, "%s is listed twice", capture.path)
         }
+    }
+}
+
+@(test)
+test_the_derived_files_come_from_listed_captures :: proc(t: ^testing.T) {
+    captures := CAPTURES
+    derived := DERIVED
+    for item in derived {
+        found: bool
+        for capture in captures {
+            if capture.path == item.from { found = true }
+        }
+        testing.expectf(t, found, "%s is made from %s, which is not a listed capture", item.path, item.from)
+        testing.expectf(t, len(item.sha256) == 64 && item.size > 0, "%s: size and SHA-256", item.path)
     }
 }
 
