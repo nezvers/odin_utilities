@@ -6,8 +6,9 @@ package render_karl2d
 // Karl2D has to be started with `depth_test = true` and `karl2d.r3d_init()` called once.
 //
 // The normal map of a part bends the normal in the pixel shader of the layer (a tangent frame from the screen derivatives of the position and the uv: one frame per triangle).
-// Shadows (`ModelDraw(..., shadows = true)`): the model casts on itself through the sun shadow of the layer (`r3d_shadow_begin`, one depth map with a hardware compare,
-// fitted to the view from the near plane to the far side of the model); in shadow the light ramp reads its floor, the ambient 0.22, and the highlight goes.
+// Shadows (`ModelDraw(..., shadows = .Hard)`): the model casts on itself through the sun shadow of the layer (`r3d_shadow_begin`, fitted to the view from the near plane to
+// the far side of the model, hardware compares); in shadow the light ramp reads its floor, the ambient 0.22, and the highlight goes. Hard: the layer's Simple mode, one
+// map; Cascaded: its Cascaded mode, four cascades; Soft is Hard here until the layer reads its map with a kernel (rendering/TODO.md).
 // Limits: Shaded only (no triangle colors, no normals as colors, no edges), a Mask part is cut out by the layer (`R3d_Material.cutout`), a Blend part is cut into pieces of 128 triangles and blended after the others, far to near by their centers (the pieces sort by center, so
 // triangles inside one piece are not ordered), both sides of every part are drawn, emissive, occlusion and metal are the layer's own (`R3d_Material.emissive`, `occlusion_map`, `metal`: a Blinn Phong highlight as in the CPU renderer), triangles outside of every part are not drawn.
 
@@ -15,6 +16,7 @@ import "base:runtime"
 import "core:math"
 import k2 "../../karl2d"
 import rcam "../camera"
+import rlight "../lighting"
 import rmesh "../mesh"
 import rtex "../texture"
 
@@ -246,9 +248,9 @@ ModelUnload :: proc(model: ^Model) {
 }
 
 // Draws the model into the target that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
-// `material_maps` switches the emissive color and map, the occlusion map and the metal look; `shadows` lets the model cast on itself. `light_direction`: toward the
+// `material_maps` switches the emissive color and map, the occlusion map and the metal look; `shadows`: how the model casts on itself. `light_direction`: toward the
 // light in world space, a sun that stays while the camera turns (zero: the light above the camera on the left, as the software renderer has it).
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: bool = false, light_direction: [3]f32 = {}) {
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
     if light_direction != {} { light = light_direction }
@@ -270,14 +272,22 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     material.shade_floor = 0.22
     material.rim_color = {}
     material.outline_width = 0
-    if shadows && model.radius > 0 {
+    if shadows != .Off && model.radius > 0 {
         to_center: [3]f32 = model.center - basis.eye
-        environment.shadow = {mode = .Simple, distance = math.sqrt(to_center.x * to_center.x + to_center.y * to_center.y + to_center.z * to_center.z) + model.radius * 1.05}
+        distance: f32 = math.sqrt(to_center.x * to_center.x + to_center.y * to_center.y + to_center.z * to_center.z) + model.radius * 1.05
+        if shadows == .Cascaded {
+            environment.shadow = {mode = .Cascaded, distance = distance, size = 4096, cascades = rlight.SHADOW_CASCADES_MAX, split_near = view.near}
+        } else {
+            environment.shadow = {mode = .Simple, distance = distance}
+        }
         if k2.r3d_shadow_begin(view, environment) {
-            // the layer leaves the blended materials out of the map itself
-            for chunk in model.chunks {
-                chunkMaterial(&material, model, chunk, false, false)
-                k2.r3d_draw_one(chunk.mesh, material, 1)
+            for c in 0 ..< k2.r3d_shadow_cascades() {
+                k2.r3d_shadow_cascade(c)
+                // the layer leaves the blended materials out of the map itself
+                for chunk in model.chunks {
+                    chunkMaterial(&material, model, chunk, false, false)
+                    k2.r3d_draw_one(chunk.mesh, material, 1)
+                }
             }
             k2.r3d_shadow_end()
         }
@@ -343,7 +353,7 @@ chunkMaterial :: proc(material: ^k2.R3d_Material, model: Model, chunk: Chunk, no
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test). The read back uses temporary memory.
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: bool = false, light_direction: [3]f32 = {}) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}) {
     assert(len(pixels) >= width * height * 4)
     if renderer.target.render_target == k2.RENDER_TARGET_NONE || renderer.size != {width, height} {
         if renderer.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(renderer.target) }

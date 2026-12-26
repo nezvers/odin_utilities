@@ -1,6 +1,7 @@
 package demo_common
 
 import rcam "../camera"
+import rlight "../lighting"
 import rmesh "../mesh"
 import rtex "../texture"
 
@@ -11,11 +12,12 @@ GpuDrawer :: struct {
     upload:  proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool,
     unload:  proc(),
     // RGBA 8 bits, the top row first, over the background of the software renderer; `light` toward a fixed sun, zero for the light of the software renderer
-    pixels:  proc(camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps, material_maps, shadows: bool, light: [3]f32),
+    pixels:  proc(camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps, material_maps: bool, shadows: rlight.ShadowQuality, light: [3]f32),
     normal_maps:   bool,    // the GPU renderer bends the normals with the normal maps of the parts
     material_maps: bool,    // it adds the emissive color of the parts and darkens the ambient light with their occlusion maps
     blends:        bool,    // it blends the parts whose alpha mode is Blend (else they are cut out or drawn opaque)
     shadows:       bool,    // the model can cast on itself under a fixed sun (the software renderer has neither: with them on, the pictures differ)
+    soft_shadows:  bool,    // Soft reads the map with the 16 tap kernel (else it looks as Hard)
 }
 
 gpu_drawer: GpuDrawer

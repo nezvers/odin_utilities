@@ -3,6 +3,7 @@ package demo_karl2d
 import kit_karl2d "../../demo_kit/glue_karl2d"
 import demo_common "../demo_common"
 import rcam "../camera"
+import rlight "../lighting"
 import rmesh "../mesh"
 import rk "../glue_karl2d"
 import rsoft "../software"
@@ -31,6 +32,6 @@ gpuUnload :: proc() {
     rk.ModelUnload(&model)
 }
 
-gpuPixels :: proc(camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps, material_maps, shadows: bool, light: [3]f32) {
+gpuPixels :: proc(camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps, material_maps: bool, shadows: rlight.ShadowQuality, light: [3]f32) {
     rk.ModelPixels(&renderer, model, camera, width, height, rsoft.BACKGROUND, pixels, normal_maps, material_maps, shadows, light)
 }

@@ -25,7 +25,8 @@ ShadowMap :: struct {
     saved_viewport:    [4]i32,
 }
 
-// Makes the texture at `size` (nothing when it has that size). False when the framebuffer is not complete or shadows are not available.
+// Makes the texture at `size` (nothing when it has that size); the framebuffer that was bound stays bound (a drawer may be inside of BeginTextureMode). False when the
+// framebuffer is not complete or shadows are not available.
 ShadowMapResize :: proc(m: ^ShadowMap, size: int) -> bool {
     assert(size > 0)
     when !SHADOWS_AVAILABLE {
@@ -38,6 +39,8 @@ ShadowMapResize :: proc(m: ^ShadowMap, size: int) -> bool {
 @(private)
 shadowMapMake :: proc(m: ^ShadowMap, size: int) -> bool {
     if m.size == size && m.framebuffer != 0 { return true }
+    rlgl.DrawRenderBatchActive()
+    bound, _ := currentTarget()
     shadowTextureFree(m.texture)
     m.texture = shadowTextureMake(size)
     m.size = size
@@ -46,7 +49,7 @@ shadowMapMake :: proc(m: ^ShadowMap, size: int) -> bool {
     rlgl.EnableFramebuffer(m.framebuffer)
     shadowNoColor()
     complete: bool = rlgl.FramebufferComplete(m.framebuffer)
-    rlgl.DisableFramebuffer()
+    if bound == 0 { rlgl.DisableFramebuffer() } else { rlgl.EnableFramebuffer(bound) }
     if !complete {
         rlgl.UnloadFramebuffer(m.framebuffer)
         m.framebuffer = 0

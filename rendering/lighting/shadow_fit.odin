@@ -14,6 +14,11 @@ import "core:math"
 
 Vec3 :: [3]f32
 
+// How a drawer's model casts on itself: Hard one map around the model read with one 2x2 compare per pixel (the fastest), Soft the same map read with
+// the 16 tap 7x7 kernel (`r_shadow_pcf` of rendering/shaders), Cascaded four maps fitted to slices of the view and read with the kernel (a model
+// larger than the view, a level or a terrain, where one map around it is too coarse near the camera)
+ShadowQuality :: enum u8 { Off, Hard, Soft, Cascaded }
+
 SHADOW_CASCADES_MAX :: 4
 SHADOW_CASTER_MARGIN :: 50.0             // metres the light's near plane lies behind a slice's sphere (CASTER_MARGIN_M)
 SHADOW_DEPTH_BIAS_TEXELS :: 0.5          // DEPTH_BIAS_TEXELS

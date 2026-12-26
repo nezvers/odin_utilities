@@ -10,22 +10,36 @@ package render_raylib
 // Transparency: a Mask part discards the pixels whose alpha (texture times the factor) is under its cutoff; a Blend part is drawn after the others, far chunk to near chunk
 // (a chunk is sorted by its center, the triangles inside of one are not: a part that has to look right from everywhere should be a Mask), without writing depth.
 // The emissive color of a part (factor times map) is added after the shading and its occlusion map takes away from the ambient 0.22, as `render_software` does with `Style.emissive_occlusion`.
-// Shadows (`ModelDraw(..., shadows = true)`, desktop GL only): the model casts on itself from the light. One depth map of SHADOW_SIZE texels fitted to the bounding sphere of
-// the model, drawn before the picture and read with one hardware compare per pixel (a 2x2 filter); the light is lowered to the ambient where the map says shadow and the
-// highlight goes (the map is a `ShadowMap` of shadow_map.odin with one cascade). Bias: half a texel of depth and a normal offset of 1.5 texels that grows with the angle to the light. Blend parts cast no shadow, Mask parts cast with their holes.
+// Shadows (`ModelDraw(..., shadows = .Hard)`, desktop GL only): the model casts on itself from the light, drawn into a `ShadowMap` (shadow_map.odin) before the picture;
+// the light is lowered to the ambient where the map says shadow and the highlight goes. `rlight.ShadowQuality`: Hard one map of SHADOW_SIZE texels around the bounding
+// sphere read with one hardware compare per pixel (a 2x2 filter), normal offset 1.5 texels; Soft a map of SHADOW_SOFT_SIZE read with the 16 tap kernel of rendering/shaders; Cascaded
+// four cascades of SHADOW_CASCADED_SIZE / 2 texels fitted to the view between the near plane and the far side of the model (`rlight.ShadowFitCascades`), read with the
+// kernel, the last 10 % of a cascade blended into the next. Bias: half a texel of depth, the normal offset grows with the angle to the light. Blend parts cast no
+// shadow, Mask parts cast with their holes.
 // Limits: Shaded only (no triangle colors, no normals as colors, no edges), the metallic roughness map is a Blinn Phong highlight, no reflections, triangles outside of every part are not drawn.
 
 import "base:runtime"
+import "core:fmt"
 import "core:math"
+import "core:strings"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 import rcam "../camera"
+import rlight "../lighting"
 import rmesh "../mesh"
+import rshaders "../shaders"
 import rtex "../texture"
+
+// the web build has no shadows and no shared lighting: these are used by the desktop only
+_ :: fmt
+_ :: strings
+_ :: rshaders
 
 CHUNK_TRIANGLES :: 21845          // 3 * 21845 = 65535 vertices
 NO_TEXTURE :: -1
 SHADOW_SIZE :: 2048
+SHADOW_SOFT_SIZE :: 1024         // the kernel spans 7 texels: on a map around one model, coarser texels make a penumbra that shows (and cost less)
+SHADOW_CASCADED_SIZE :: 4096     // four cascades of 2048 in its quadrants
 SHADOW_BIAS_TEXELS :: 0.5
 SHADOW_NORMAL_OFFSET_TEXELS :: 1.5
 
@@ -73,8 +87,12 @@ Renderer :: struct {
     use_metal_map_loc: i32,
     metal_factors_loc: i32,
     normal_scale_loc: i32,
-    light_matrix_loc: i32,
+    light_matrix_locs: [rlight.SHADOW_CASCADES_MAX]i32,
     shadow_info_loc:  i32,
+    shadow_texels_loc: i32,
+    shadow_biases_loc: i32,
+    shadow_splits_loc: i32,
+    eye_loc:          i32,
     target:    rl.RenderTexture2D,
     // the shadow pass: a depth only shader and the map it draws into (made at once at its full size, the unit of the map is bound even when shadows are off)
     depth_shader:     rl.Shader,
@@ -183,8 +201,12 @@ in vec3 normal;
 in vec4 tangent;
 in vec3 world;
 uniform sampler2DShadow shadowMap;
-uniform mat4 lightMatrix;
-uniform vec4 shadowInfo;
+uniform mat4 lightMatrices[4];
+uniform vec4 shadowInfo;     // cascades (0: off), the kernel (1) or one tap (0), texels of a cascade, texels of the map
+uniform vec4 shadowTexels;   // one texel in world units, per cascade
+uniform vec4 shadowBiases;   // depth bias, per cascade
+uniform vec4 shadowSplits;   // far view distance, per cascade
+uniform vec3 eyePosition;
 uniform sampler2D texture0;
 uniform sampler2D normalMap;
 uniform vec4 colDiffuse;
@@ -205,14 +227,49 @@ uniform vec2 metalFactors;
 uniform float useMetal;
 uniform float useMetalMap;
 out vec4 finalColor;
-// 1 lit, 0 in shadow: the point moved along the surface normal (more where the light grazes), into the light's clip space, one filtered compare
-float sunShadow(vec3 surface, float ndl) {
-    if (shadowInfo.x < 0.5 || ndl <= 0.0) return 1.0;
+// one compare tap of the kernel in the cascade's quadrant, half a texel inside it
+float modelTap(vec2 uv, float ref, ivec2 origin, int size) {
+    float edge = 0.5 / float(size);
+    return texture(shadowMap, vec3((clamp(uv, edge, 1.0 - edge) * float(size) + vec2(origin)) / shadowInfo.w, ref));
+}
+#define R_SHADOW_TAP modelTap
+`
+    // the rest of the fragment shader, after rendering/shaders/lighting.glsl
+    FRAGMENT_BODY :: `
+// 1 lit, 0 in shadow from cascade c: the point moved along the surface normal (more where the light grazes, more for the wider kernel), into the light's clip
+// space, one filtered compare or the kernel (smaller in the far cascades, so the blur stays the same in the world)
+float cascadeShadow(int c, vec3 surface, float ndl) {
+    int count = int(shadowInfo.x + 0.5);
+    int size = int(shadowInfo.z + 0.5);
+    bool soft = shadowInfo.y > 0.5;
+    float texel = shadowTexels[c];
+    float scale = soft ? clamp(shadowTexels.x / texel, 0.25, 1.0) : 1.0;
+    float offset = soft ? (3.0 * scale + 0.5) * 1.41421 : 1.5;
     float sine = sqrt(max(1.0 - ndl * ndl, 0.0));
-    vec4 c = lightMatrix * vec4(world + surface * (shadowInfo.y * sine), 1.0);
-    vec3 p = c.xyz / c.w * 0.5 + 0.5;
+    vec4 l = lightMatrices[c] * vec4(world + surface * (offset * texel * sine), 1.0);
+    vec3 p = l.xyz / l.w * 0.5 + 0.5;
     if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-    return texture(shadowMap, vec3(p.xy, p.z - shadowInfo.z));
+    float ref = p.z - shadowBiases[c];
+    ivec2 origin = r_shadow_origin(c, count, size);
+    if (!soft) return modelTap(p.xy, ref, origin, size);
+    return r_shadow_pcf(p.xy, ref, scale, origin, size);
+}
+// the cascade of the view distance, the last 10 % of a cascade blended into the next; past the last one lit
+float sunShadow(vec3 surface, float ndl) {
+    int count = int(shadowInfo.x + 0.5);
+    if (count == 0 || ndl <= 0.0) return 1.0;
+    if (count == 1) return cascadeShadow(0, surface, ndl);
+    float depth = dot(world - eyePosition, viewDirection);
+    if (depth > shadowSplits[count - 1]) return 1.0;
+    int c = 0;
+    for (int i = 0; i < 3; i++) { if (i < count - 1 && depth > shadowSplits[i]) c = i + 1; }
+    float s = cascadeShadow(c, surface, ndl);
+    float start = c > 0 ? shadowSplits[max(c - 1, 0)] : 0.0;
+    float band = (shadowSplits[c] - start) * 0.1;
+    if (c < count - 1 && depth > shadowSplits[c] - band) {
+        s = mix(s, cascadeShadow(min(c + 1, 3), surface, ndl), (depth - (shadowSplits[c] - band)) / band);
+    }
+    return s;
 }
 void main() {
     vec3 n = normalize(normal);
@@ -275,7 +332,12 @@ void main() {
 
 // The shader and the material. Call once after the window is open.
 RendererInit :: proc(renderer: ^Renderer) {
-    renderer.shader = rl.LoadShaderFromMemory(VERTEX_SOURCE, FRAGMENT_SOURCE)
+    when ODIN_OS == .JS {
+        renderer.shader = rl.LoadShaderFromMemory(VERTEX_SOURCE, FRAGMENT_SOURCE)
+    } else {
+        fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_SOURCE, rshaders.LIGHTING_GLSL, FRAGMENT_BODY}, context.temp_allocator), context.temp_allocator)
+        renderer.shader = rl.LoadShaderFromMemory(VERTEX_SOURCE, fragment)
+    }
     renderer.shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(renderer.shader, "mvp")
     renderer.shader.locs[rl.ShaderLocationIndex.COLOR_DIFFUSE] = rl.GetShaderLocation(renderer.shader, "colDiffuse")
     renderer.shader.locs[rl.ShaderLocationIndex.MAP_ALBEDO] = rl.GetShaderLocation(renderer.shader, "texture0")
@@ -301,8 +363,14 @@ RendererInit :: proc(renderer: ^Renderer) {
     when SHADOWS_AVAILABLE {
         // the map sits in the slot of the height map, which this shader does not use: DrawMesh binds slot i to texture unit i
         renderer.shader.locs[rl.ShaderLocationIndex.MAP_HEIGHT] = rl.GetShaderLocation(renderer.shader, "shadowMap")
-        renderer.light_matrix_loc = rl.GetShaderLocation(renderer.shader, "lightMatrix")
+        for c in 0 ..< rlight.SHADOW_CASCADES_MAX {
+            renderer.light_matrix_locs[c] = rl.GetShaderLocation(renderer.shader, fmt.ctprintf("lightMatrices[%d]", c))
+        }
         renderer.shadow_info_loc = rl.GetShaderLocation(renderer.shader, "shadowInfo")
+        renderer.shadow_texels_loc = rl.GetShaderLocation(renderer.shader, "shadowTexels")
+        renderer.shadow_biases_loc = rl.GetShaderLocation(renderer.shader, "shadowBiases")
+        renderer.shadow_splits_loc = rl.GetShaderLocation(renderer.shader, "shadowSplits")
+        renderer.eye_loc = rl.GetShaderLocation(renderer.shader, "eyePosition")
         renderer.depth_shader = rl.LoadShaderFromMemory(DEPTH_VERTEX_SOURCE, DEPTH_FRAGMENT_SOURCE)
         renderer.depth_shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(renderer.depth_shader, "mvp")
         renderer.depth_shader.locs[rl.ShaderLocationIndex.COLOR_DIFFUSE] = rl.GetShaderLocation(renderer.depth_shader, "colDiffuse")
@@ -468,9 +536,9 @@ ModelUnload :: proc(model: ^Model) {
 }
 
 // Draws the model into the framebuffer that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
-// `shadows`: the model casts on itself (desktop GL; ignored on the web). `light_direction`: toward the light in world space, a sun that stays where it is while the camera
+// `shadows`: how the model casts on itself (`rlight.ShadowQuality`; desktop GL, ignored on the web). `light_direction`: toward the light in world space, a sun that stays where it is while the camera
 // turns (zero: the light above the camera on the left, as the software renderer has it; what it lights is what the camera sees, so its shadows are mostly hidden).
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: bool = false, light_direction: [3]f32 = {}) {
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
     if light_direction != {} { light = light_direction }
@@ -481,9 +549,11 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     rl.SetShaderValue(renderer.shader, renderer.view_loc, &view_value, .VEC3)
     shadow_info: [4]f32
     when SHADOWS_AVAILABLE {
-        if shadows && renderer.shadow_map.framebuffer != 0 && model.radius > 0 { shadow_info = drawShadowMap(renderer, model, light) }
+        if shadows != .Off && renderer.shadow_map.framebuffer != 0 && model.radius > 0 { shadow_info = drawShadowMap(renderer, model, camera, light, shadows) }
     }
     rl.SetShaderValue(renderer.shader, renderer.shadow_info_loc, &shadow_info, .VEC4)
+    eye_value: [3]f32 = basis.eye
+    rl.SetShaderValue(renderer.shader, renderer.eye_loc, &eye_value, .VEC3)
 
     near, far: f64 = rlgl.GetCullDistanceNear(), rlgl.GetCullDistanceFar()
     // the same near distance as the CPU renderer
@@ -530,50 +600,92 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     rlgl.SetClipPlanes(near, far)
 }
 
-// The depth of the model seen from the light into the shadow map: an orthographic view around the bounding sphere of the model, from the side of the light. Sets the
-// light matrix of the shader and gives what the shader reads in `shadowInfo` (on, normal offset in world units, depth bias, unused). The framebuffer, viewport and
-// matrices of the caller are put back.
+// The depth of the model seen from the light into the shadow map, its cascades, and the shadow uniforms of the shader. Hard and Soft: an orthographic view around
+// the bounding sphere of the model, from the side of the light. Cascaded: `rlight.ShadowFitCascades` over the view from the near plane to the far side of the model,
+// the caster margin the model's diameter (nothing else casts). Gives what the shader reads in `shadowInfo`. The framebuffer, viewport and matrices of the caller are
+// put back.
 @(private)
-drawShadowMap :: proc(renderer: ^Renderer, model: Model, light: [3]f32) -> [4]f32 {
+drawShadowMap :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, light: [3]f32, quality: rlight.ShadowQuality) -> [4]f32 {
+    cascaded: bool = quality == .Cascaded
+    size: int = SHADOW_CASCADED_SIZE if cascaded else (SHADOW_SOFT_SIZE if quality == .Soft else SHADOW_SIZE)
+    if !ShadowMapResize(&renderer.shadow_map, size) { return {} }
+    // a new texture when the size changed: the material slot follows
+    renderer.material.maps[rl.MaterialMapIndex.HEIGHT].texture = {id = renderer.shadow_map.texture, width = i32(size), height = i32(size), mipmaps = 1}
     if !ShadowMapBegin(&renderer.shadow_map) { return {} }
     saved_projection: rl.Matrix = rlgl.GetMatrixProjection()
     saved_view: rl.Matrix = rlgl.GetMatrixModelview()
 
-    // a little larger than the sphere, so its rim does not touch the edge of the map
-    radius: f32 = model.radius * 1.02
-    up: rl.Vector3 = {0, 0, 1} if abs(light.y) > 0.999 else {0, 1, 0}
-    eye: rl.Vector3 = model.center + light * (radius * 2)
-    view: rl.Matrix = rl.MatrixLookAt(eye, model.center, up)
-    projection: rl.Matrix = rl.MatrixOrtho(-radius, radius, -radius, radius, radius, radius * 3)
-    // as the mvp of DrawMesh (the model transform is the identity); raymath matrices act on column vectors
-    light_matrix: rl.Matrix = projection * view
-    rl.SetShaderValueMatrix(renderer.shader, renderer.light_matrix_loc, light_matrix)
+    matrices: [rlight.SHADOW_CASCADES_MAX]rl.Matrix
+    texels, biases, splits: [4]f32
+    count: int = 1
+    if cascaded {
+        basis: rcam.Basis = rcam.CameraBasis(camera)
+        viewport: [4]i32 = renderer.shadow_map.saved_viewport
+        view: rlight.ShadowView = {
+            eye = basis.eye, look = basis.forward, right = basis.right, up = basis.up,
+            tan_half_fov = math.tan(camera.fov * 0.5), aspect = f32(max(viewport[2], 1)) / f32(max(viewport[3], 1)),
+        }
+        near: f32 = camera.distance * 0.01
+        to_center: [3]f32 = model.center - basis.eye
+        far: f32 = max(to_center.x * basis.forward.x + to_center.y * basis.forward.y + to_center.z * basis.forward.z + model.radius, near * 4)
+        fits: [rlight.SHADOW_CASCADES_MAX]rlight.ShadowFit
+        fits, count = rlight.ShadowFitCascades(view, light, {cascades = rlight.SHADOW_CASCADES_MAX, size = size / 2, near = near, far = far, margin = 2 * model.radius})
+        for c in 0 ..< count {
+            // clip = (rows 0 and 1, 2 * depth - 1): GL's depth range of the window is the light depth again
+            r: [3][4]f32 = fits[c].rows
+            matrices[c] = {
+                r[0].x, r[0].y, r[0].z, r[0].w,
+                r[1].x, r[1].y, r[1].z, r[1].w,
+                2 * r[2].x, 2 * r[2].y, 2 * r[2].z, 2 * r[2].w - 1,
+                0, 0, 0, 1,
+            }
+            texels[c], biases[c], splits[c] = fits[c].texel_world, fits[c].depth_bias, fits[c].far
+        }
+    } else {
+        // a little larger than the sphere, so its rim does not touch the edge of the map
+        radius: f32 = model.radius * 1.02
+        up: rl.Vector3 = {0, 0, 1} if abs(light.y) > 0.999 else {0, 1, 0}
+        eye: rl.Vector3 = model.center + light * (radius * 2)
+        view: rl.Matrix = rl.MatrixLookAt(eye, model.center, up)
+        projection: rl.Matrix = rl.MatrixOrtho(-radius, radius, -radius, radius, radius, radius * 3)
+        // as the mvp of DrawMesh (the model transform is the identity); raymath matrices act on column vectors
+        matrices[0] = projection * view
+        texels[0] = 2 * radius / f32(size)
+        // the depth of the map runs over 2 * radius of world: half a texel of it
+        biases[0] = SHADOW_BIAS_TEXELS * texels[0] / (2 * radius)
+        splits[0] = math.F32_MAX
+    }
 
-    rlgl.SetMatrixProjection(projection)
-    rlgl.SetMatrixModelview(view)
     // both faces cast: an open mesh or a thin part may show the light its back first
     rlgl.DisableBackfaceCulling()
     default_texture: rl.Texture2D = {id = rlgl.GetTextureIdDefault(), width = 1, height = 1, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
-    for chunk in model.chunks {
-        if chunk.alpha_mode == .Blend { continue }
-        cutoff: f32 = chunk.alpha_cutoff if chunk.alpha_mode == .Mask else 0
-        rl.SetShaderValue(renderer.depth_shader, renderer.depth_cutoff_loc, &cutoff, .FLOAT)
-        renderer.depth_material.maps[rl.MaterialMapIndex.ALBEDO].color = chunk.color
-        renderer.depth_material.maps[rl.MaterialMapIndex.ALBEDO].texture = default_texture if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
-        rl.DrawMesh(chunk.mesh, renderer.depth_material, 1)
+    for c in 0 ..< count {
+        ShadowMapCascade(&renderer.shadow_map, c, count)
+        rlgl.SetMatrixProjection(matrices[c])
+        rlgl.SetMatrixModelview(rl.Matrix(1))
+        rl.SetShaderValueMatrix(renderer.shader, renderer.light_matrix_locs[c], matrices[c])
+        for chunk in model.chunks {
+            if chunk.alpha_mode == .Blend { continue }
+            cutoff: f32 = chunk.alpha_cutoff if chunk.alpha_mode == .Mask else 0
+            rl.SetShaderValue(renderer.depth_shader, renderer.depth_cutoff_loc, &cutoff, .FLOAT)
+            renderer.depth_material.maps[rl.MaterialMapIndex.ALBEDO].color = chunk.color
+            renderer.depth_material.maps[rl.MaterialMapIndex.ALBEDO].texture = default_texture if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
+            rl.DrawMesh(chunk.mesh, renderer.depth_material, 1)
+        }
     }
     rlgl.EnableBackfaceCulling()
     ShadowMapEnd(&renderer.shadow_map)
     rlgl.SetMatrixProjection(saved_projection)
     rlgl.SetMatrixModelview(saved_view)
-    texel: f32 = 2 * radius / SHADOW_SIZE
-    // the depth of the map runs over 2 * radius of world: half a texel of it
-    return {1, texel * SHADOW_NORMAL_OFFSET_TEXELS, SHADOW_BIAS_TEXELS * texel / (2 * radius), 0}
+    rl.SetShaderValue(renderer.shader, renderer.shadow_texels_loc, &texels, .VEC4)
+    rl.SetShaderValue(renderer.shader, renderer.shadow_biases_loc, &biases, .VEC4)
+    rl.SetShaderValue(renderer.shader, renderer.shadow_splits_loc, &splits, .VEC4)
+    return {f32(count), 1 if quality != .Hard else 0, f32(size / 2 if cascaded else size), f32(size)}
 }
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test).
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: bool = false, light_direction: [3]f32 = {}) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}) {
     assert(len(pixels) >= width * height * 4)
     if renderer.target.id == 0 || int(renderer.target.texture.width) != width || int(renderer.target.texture.height) != height {
         if renderer.target.id != 0 { rl.UnloadRenderTexture(renderer.target) }
