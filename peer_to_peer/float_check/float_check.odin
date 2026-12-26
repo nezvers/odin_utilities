@@ -8,7 +8,7 @@ import "core:fmt"
 import "core:math"
 import "core:testing"
 
-FLOAT_GROUPS :: 7
+FLOAT_GROUPS :: 5 + 11 + 6
 
 FloatGroup :: struct {
     name: string,
@@ -100,35 +100,58 @@ FloatChecks :: proc() -> [FLOAT_GROUPS]FloatGroup {
     }
     result[3] = {"conversions, rounding, min/max", hash}
 
-    // 5. library functions in f32: the ones a game uses
-    hash = 0xcbf29ce484222325
-    for _ in 0 ..< 5000 {
-        a, b: f32 = Pick32(&state), Pick32(&state)
-        Mix(&hash, u64(transmute(u32)math.sin(a)))
-        Mix(&hash, u64(transmute(u32)math.cos(a)))
-        Mix(&hash, u64(transmute(u32)math.tan(a * 0.1)))
-        Mix(&hash, u64(transmute(u32)math.atan2(a, b)))
-        Mix(&hash, u64(transmute(u32)math.atan(a)))
-        Mix(&hash, u64(transmute(u32)math.asin(a * 0.125)))
-        Mix(&hash, u64(transmute(u32)math.exp(a)))
-        Mix(&hash, u64(transmute(u32)math.ln(abs(a) + 0.001)))
-        Mix(&hash, u64(transmute(u32)math.pow(abs(a) + 0.001, b * 0.25)))
-        Mix(&hash, u64(transmute(u32)math.mod(a * 10, abs(b) + 0.5)))
+    // 5. library functions in f32, one hash each: the functions that are the system's math library differ between systems
+    F32Function :: struct {
+        name:   string,
+        single: proc(a: f32) -> f32,
+        double: proc(a, b: f32) -> f32,
     }
-    result[4] = {"f32 sin cos tan atan2 exp ln pow mod", hash}
+    f32_functions := [?]F32Function{
+        {"sin", proc(a: f32) -> f32 { return math.sin(a) }, nil},
+        {"cos", proc(a: f32) -> f32 { return math.cos(a) }, nil},
+        {"tan", proc(a: f32) -> f32 { return math.tan(a * 0.1) }, nil},
+        {"atan", proc(a: f32) -> f32 { return math.atan(a) }, nil},
+        {"asin", proc(a: f32) -> f32 { return math.asin(a * 0.125) }, nil},
+        {"exp", proc(a: f32) -> f32 { return math.exp(a) }, nil},
+        {"ln", proc(a: f32) -> f32 { return math.ln(abs(a) + 0.001) }, nil},
+        {"sqrt", proc(a: f32) -> f32 { return math.sqrt(abs(a)) }, nil},
+        {"atan2", nil, proc(a, b: f32) -> f32 { return math.atan2(a, b) }},
+        {"pow", nil, proc(a, b: f32) -> f32 { return math.pow(abs(a) + 0.001, b * 0.25) }},
+        {"mod", nil, proc(a, b: f32) -> f32 { return math.mod(a * 10, abs(b) + 0.5) }},
+    }
+    for function, index in f32_functions {
+        hash = 0xcbf29ce484222325
+        for _ in 0 ..< 5000 {
+            a, b: f32 = Pick32(&state), Pick32(&state)
+            value: f32 = function.single(a) if function.single != nil else function.double(a, b)
+            Mix(&hash, u64(transmute(u32)value))
+        }
+        result[5 + index] = {fmt.tprintf("f32 %s", function.name), hash}
+    }
 
-    // 6. the same functions in f64
-    hash = 0xcbf29ce484222325
-    for _ in 0 ..< 5000 {
-        a, b: f64 = Pick64(&state), Pick64(&state)
-        Mix(&hash, transmute(u64)math.sin(a))
-        Mix(&hash, transmute(u64)math.cos(a))
-        Mix(&hash, transmute(u64)math.atan2(a, b))
-        Mix(&hash, transmute(u64)math.exp(a))
-        Mix(&hash, transmute(u64)math.ln(abs(a) + 0.001))
-        Mix(&hash, transmute(u64)math.pow(abs(a) + 0.001, b * 0.25))
+    // 6. the same in f64
+    F64Function :: struct {
+        name:   string,
+        single: proc(a: f64) -> f64,
+        double: proc(a, b: f64) -> f64,
     }
-    result[5] = {"f64 sin cos atan2 exp ln pow", hash}
+    f64_functions := [?]F64Function{
+        {"sin", proc(a: f64) -> f64 { return math.sin(a) }, nil},
+        {"cos", proc(a: f64) -> f64 { return math.cos(a) }, nil},
+        {"exp", proc(a: f64) -> f64 { return math.exp(a) }, nil},
+        {"ln", proc(a: f64) -> f64 { return math.ln(abs(a) + 0.001) }, nil},
+        {"atan2", nil, proc(a, b: f64) -> f64 { return math.atan2(a, b) }},
+        {"pow", nil, proc(a, b: f64) -> f64 { return math.pow(abs(a) + 0.001, b * 0.25) }},
+    }
+    for function, index in f64_functions {
+        hash = 0xcbf29ce484222325
+        for _ in 0 ..< 5000 {
+            a, b: f64 = Pick64(&state), Pick64(&state)
+            value: f64 = function.single(a) if function.single != nil else function.double(a, b)
+            Mix(&hash, transmute(u64)value)
+        }
+        result[5 + len(f32_functions) + index] = {fmt.tprintf("f64 %s", function.name), hash}
+    }
 
     // 7. a vector step: normalise, dot, cross, a rotation (what movement code does)
     hash = 0xcbf29ce484222325
@@ -145,7 +168,7 @@ FloatChecks :: proc() -> [FLOAT_GROUPS]FloatGroup {
         Mix(&hash, u64(transmute(u32)py))
         Mix(&hash, u64(transmute(u32)pz))
     }
-    result[6] = {"f32 vector step", hash}
+    result[4] = {"f32 vector step", hash}
     return result
 }
 
