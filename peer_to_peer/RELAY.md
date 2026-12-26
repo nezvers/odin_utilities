@@ -111,7 +111,7 @@ Pieces, with what each means here:
 1. **Connection table**: `connId`, transport kind, room, role, last seen, bounded outgoing buffer per connection (drop unreliable when full, disconnect when a reliable queue
    cannot be kept). `Link` has `MAX_PEERS = 8` and a half megabyte per peer: a relay needs thousands of connections, so either many small connections (a leaner peer record
    without 256 payload buffers each) or one `Link` per room (a room of 8 is a Link: a thousand rooms are a thousand Links of 4.4 MB, too much; make `WINDOW` and the
-   peer count build settings per use, see `P2P_WINDOW`). This is the main design question.
+   peer count build settings per use, see `P2P_WINDOW`). This is the main design question. Answered 2026-12-26: stream clients over TCP (`relay/tcp_server.odin`, 18 kB a slot, TCP does order and repair); UDP clients with `Link` stay for a few rooms only.
 2. **Authentication and rooms**: the JSON of 1.1 is not required; our own is a binary frame with the room name and a secret. Secrets from `core:crypto` random bytes, compared
    in constant time. A registry (name to room) with a lock or a single owning thread; room states: registering, open, empty since, migrating.
 3. **Forwarding**: host to one player, players to the host; counters for metrics. Pipe mode (connection to connection) is a second table entry.

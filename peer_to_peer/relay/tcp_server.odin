@@ -1,0 +1,154 @@
+#+build !js
+package relay
+
+// The transport of the relay for stream clients: one TCP connection per client, a frame is [length u16 LE][payload] (payload 1 to FRAME_MAX bytes, the messages of relay.odin).
+// This is the lean peer record the relay needs (peer_to_peer/RELAY.md, 1): a `Link` keeps half a megabyte per peer, a slot here is about 18 kB and the order and the repair of
+// lost packets are TCP's job. A connection that does not send its authentication within AUTH_TIMEOUT_MS is closed, so does one whose output queue is full (the relay cannot
+// keep a reliable queue for it). One thread calls `TcpServerUpdate`; the sockets are non blocking and nothing waits.
+//
+// Limits: no TLS (put a TLS terminating proxy in front), no WebSocket framing (the browsers' transport is a separate step), one thread, polling instead of a readiness wait.
+
+import "core:net"
+
+FRAME_MAX :: 1500
+IN_SIZE :: 2 + FRAME_MAX + 2                  // a whole frame and a little more
+OUT_SIZE :: 16 * 1024
+AUTH_TIMEOUT_MS :: 10_000
+
+Slot :: struct {
+    used:      bool,
+    closing:   bool,                          // flush what is queued, then close
+    socket:    net.TCP_Socket,
+    id:        u32,
+    since:     i64,
+    in_length: int,
+    out_length: int,
+    input:     [IN_SIZE]u8,
+    output:    [OUT_SIZE]u8,
+}
+
+TcpServer :: struct {
+    relay:    Relay,
+    listener: net.TCP_Socket,
+    open:     bool,
+    slots:    [MAX_CONNECTIONS]Slot,
+    now:      i64,
+}
+
+// `port` 0: the system picks one; the port in use is returned. Heap allocate the server (about 18 MB with the default capacities).
+TcpServerInit :: proc(server: ^TcpServer, address: net.Address, port: int) -> (bound: int, ok: bool) {
+    server.relay = {}
+    RelayInit(&server.relay, server, tcp_send, tcp_kick)
+    listener, error := net.listen_tcp({address = address, port = port})
+    if error != nil { return 0, false }
+    endpoint, endpoint_error := net.bound_endpoint(listener)
+    if endpoint_error != nil { net.close(listener); return 0, false }
+    net.set_blocking(listener, false)
+    server.listener, server.open = listener, true
+    return endpoint.port, true
+}
+
+TcpServerClose :: proc(server: ^TcpServer) {
+    for &slot in server.slots {
+        if slot.used { net.close(slot.socket); slot = {} }
+    }
+    if server.open { net.close(server.listener); server.open = false }
+}
+
+// Accepts, reads, hands the frames to the relay, writes what it queued. Call every few milliseconds.
+TcpServerUpdate :: proc(server: ^TcpServer, now_ms: i64) {
+    server.now = now_ms
+    for {
+        client, _, error := net.accept_tcp(server.listener)
+        if error != nil { break }
+        net.set_blocking(client, false)
+        id: u32 = RelayConnected(&server.relay)
+        if id == 0 { net.close(client); continue }
+        slot: ^Slot = &server.slots[id & 0xFFFF]
+        slot^ = {used = true, socket = client, id = id, since = now_ms}
+    }
+    for &slot in server.slots {
+        if !slot.used { continue }
+        if !slot.closing { slot_read(server, &slot) }
+        if !slot.closing {
+            connection: ^Connection = connection_get(&server.relay, slot.id)
+            if connection != nil && connection.room < 0 && now_ms - slot.since >= AUTH_TIMEOUT_MS { slot.closing = true }
+        }
+        slot_flush(&slot)
+        if slot.closing {
+            id: u32 = slot.id
+            net.close(slot.socket)
+            slot = {}
+            RelayDisconnected(&server.relay, id, now_ms)
+        }
+    }
+}
+
+@(private)
+slot_read :: proc(server: ^TcpServer, slot: ^Slot) {
+    for slot.in_length < IN_SIZE {
+        count, error := net.recv_tcp(slot.socket, slot.input[slot.in_length:])
+        if error != nil || count == 0 {
+            // nothing to read now is not an end; anything else is
+            if error != nil && (error == net.TCP_Recv_Error.Would_Block || error == net.TCP_Recv_Error.Timeout) { break }
+            slot.closing = true
+            return
+        }
+        slot.in_length += count
+        for slot.in_length >= 2 {
+            length: int = int(slot.input[0]) | int(slot.input[1]) << 8
+            if length == 0 || length > FRAME_MAX { slot.closing = true; return }
+            if slot.in_length < 2 + length { break }
+            RelayReceive(&server.relay, slot.id, slot.input[2:2 + length], server.now)
+            copy(slot.input[:], slot.input[2 + length:slot.in_length])
+            slot.in_length -= 2 + length
+            // the relay may have put this connection out while it handled the frame
+            if slot.closing { return }
+        }
+    }
+}
+
+@(private)
+slot_flush :: proc(slot: ^Slot) {
+    for slot.out_length > 0 {
+        count, error := net.send_tcp(slot.socket, slot.output[:slot.out_length])
+        if error != nil || count <= 0 {
+            if error != net.TCP_Send_Error.None && error != nil && error != net.TCP_Send_Error.Would_Block {
+                // a hard error: nothing more can be said to this client
+                slot.out_length, slot.closing = 0, true
+            }
+            return
+        }
+        copy(slot.output[:], slot.output[count:slot.out_length])
+        slot.out_length -= count
+    }
+}
+
+@(private)
+tcp_send :: proc(user: rawptr, connection: u32, data: []byte) {
+    server: ^TcpServer = cast(^TcpServer)user
+    slot: ^Slot = &server.slots[connection & 0xFFFF]
+    if !slot.used || slot.id != connection || slot.closing { return }
+    if len(data) == 0 || len(data) > FRAME_MAX || slot.out_length + 2 + len(data) > OUT_SIZE {
+        slot.closing = true                   // it cannot keep up: a reliable queue that is full ends the connection
+        return
+    }
+    slot.output[slot.out_length], slot.output[slot.out_length + 1] = u8(len(data)), u8(len(data) >> 8)
+    copy(slot.output[slot.out_length + 2:], data)
+    slot.out_length += 2 + len(data)
+}
+
+@(private)
+tcp_kick :: proc(user: rawptr, connection: u32) {
+    server: ^TcpServer = cast(^TcpServer)user
+    slot: ^Slot = &server.slots[connection & 0xFFFF]
+    if slot.used && slot.id == connection { slot.closing = true }
+}
+
+// One frame for a client to write: [length u16 LE][data]; returns the bytes used
+FrameWrite :: proc(out: []u8, data: []u8) -> int {
+    assert(len(data) > 0 && len(data) <= FRAME_MAX && len(out) >= 2 + len(data))
+    out[0], out[1] = u8(len(data)), u8(len(data) >> 8)
+    copy(out[2:], data)
+    return 2 + len(data)
+}

@@ -326,6 +326,7 @@ RelayReceive :: proc(relay: ^Relay, id: u32, data: []u8, now_ms: i64) {
 authenticate :: proc(relay: ^Relay, connection: ^Connection, data: []u8, now_ms: i64) {
     fail :: proc(relay: ^Relay, id: u32) {
         relay.send(relay.user, id, {u8(Server.AUTHENTICATION_FAILED)})
+        relay.kick(relay.user, id)
     }
     if data[0] != AUTH || len(data) < 2 { fail(relay, connection.id); return }
     name_length: int = int(data[1])
