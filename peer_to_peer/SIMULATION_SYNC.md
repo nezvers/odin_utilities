@@ -44,5 +44,17 @@ Other libraries:
 
 Not taken: shards, chunks, ghost regions and interest management (for worlds of thousands of entities), ranked passes (they need a server), the scripting compilers, Cheetah's relay (we have DERP, Freenet and the mailbox).
 
+## Status of the ideas (2026-12-26)
+1. Inputs plus hash per tick, repeated inputs, nothing reliable: DONE (`sim_sync_net.odin`). Differs from Cheetah: every packet repeats all inputs the peer has not confirmed (a confirmation tick, not a bit mask), so a bandwidth saving by a loss driven copy count is not done (the packet grows with round trip time + delay, 6 bytes a tick in the sample).
+2. Input wait feedback, adaptive delay: DONE (`late` byte, `SyncNetAdvise`, `Sync.max_ahead`; the delay also grows when a rollback replays more than a budget of ticks).
+3. Rollback budget: PARTLY. A correct guess already costs nothing (a rollback happens only for an input that differs), the cost shows in `SyncRollbackDepth`; a time budget per frame and replaying the middle ticks on a scratch world are not done (the sample world is tiny).
+4. Hash mismatch repair by blocks: DONE (`block_sync`, `SyncCheckpoint`/`SyncRestore`, `SyncNetRepairTest`); XOR with a stride and zero run coding of changed blocks is not (a block goes whole), `binary_serialization` has `DeltaWrite` for a base both sides hold.
+5. Late join through checkpoints and a hash chain: DONE as a library (`SyncJoin*`, `SyncLateJoinTest`); the messages that carry the offer and the heads over the Link, a signed head and a returning member's claim of its own checkpoint are not.
+6. Hello with a refusal reason: DONE for pasted codes (`InviteExplain` tells another version, damaged, not a code, at once); a refusal that travels in a packet is not possible (every packet is sealed with the secret of the code, so a program of another version cannot read or answer it) and a game hash is the application's `LinkConfig.key`.
+7. `ai_messaging` files: an interrupted transfer already resumes (the `.part` file is hashed and the sender checks the start); what `block_sync` would add is updating a stale but complete copy of a changed file by its changed blocks: NOT done (needs new frames in the 4500 line `messenger.odin` and a per block sha256).
+8. Forward error correction on the reliable channel: NOT done, measure with `tool/bench` first: small messages already ride along with newer ones until acknowledged (no round trip), so FEC would only help bulk data on a lossy radio link.
+9. Host migration: ALREADY covered in practice by `amsg`: an `.AUTO` member races for the host role (the lower link id stays), guests search again after a lost host; what Cheetah adds (probe the old host for 3 s, a room that answers "ended") is a refinement, not done.
+10. `binary_serialization` byte delta: DONE (`DeltaWrite`/`DeltaRead`, `WriteVarint`/`ReadVarint`).
+
 ## Where the two meet
 Cheetah's "consensus" (a relay that orders inputs, every client holds the whole world, a late joiner gets a verified checkpoint) is the closest to a group of 2 to 8 members without a trusted host. In our star the host can play the relay: it orders the inputs of a tick, signs the hash chain, and any member can become the host (idea 9).
