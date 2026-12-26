@@ -1,8 +1,10 @@
 // The GPU scene of box3d_odin for the 3D layer of the Karl2D fork (GLSL, GL and WebGL2), a custom shader per kind: the glue puts
-// `#define KIND_CUBE`, `KIND_SPHERE`, `KIND_CAPSULE` or `KIND_TRIANGLE` in front, and the arithmetic of shaders/shapes.glsl goes in at the
-// marker line in the fragment part. Instances are six texels (scene_gpu.odin GpuInstance). material_user: [0].xyz the direction toward
-// the sun, [1] the sun's radiance and the flat ambient, [2].xy AgX exposure and saturation, [3] the grid offset. The layer's projection is
-// reverse-Z with GL's clip range: an impostor writes ndc z * 0.5 + 0.5.
+// `#define KIND_CUBE`, `KIND_SPHERE`, `KIND_CAPSULE`, `KIND_TRIANGLE` or `KIND_SKY` in front, and the arithmetic of shaders/shapes.glsl goes
+// in at the marker line in the fragment part. Instances are six texels (scene_gpu.odin GpuInstance). The albedo map is the IBL atlas of
+// scene_ibl.odin (texel fetches). material_user of the shapes: [0].xyz the direction toward the sun, [1].rgb the sun's radiance, [2].xy AgX
+// exposure and saturation, [3] the grid offset; of the sky: [0..2].xyz the corners of the sky triangle (GpuSkyCorners), [3].xyz the sun,
+// w of [0] .. [3] turbidity, fade, exposure, saturation. The layer's projection is reverse-Z with GL's clip range: an impostor writes
+// ndc z * 0.5 + 0.5, the sky the far plane (0).
 
 VARYING vec3 v_world;
 FLAT_VARYING vec3 v_center;
@@ -16,6 +18,12 @@ FLAT_VARYING vec4 v_material;
 #ifdef R3D_VERTEX
 
 void main() {
+#if defined(KIND_SKY)
+	v_world = material_user[0].xyz * a_position.x + material_user[1].xyz * a_position.y + material_user[2].xyz * a_position.z;
+	gl_Position = view_proj * vec4(v_world, 0.0);
+	gl_Position.z = 0.0;
+	return;
+#endif
 	vec4 r0 = fetch_instance(gl_InstanceID, 0);
 	vec4 r1 = fetch_instance(gl_InstanceID, 1);
 	vec4 r2 = fetch_instance(gl_InstanceID, 2);
@@ -52,6 +60,7 @@ void main() {
 
 layout(location = 0) out vec4 frag_color;
 
+#define B3_IBL_TEXEL(p) texelFetch(albedo_tex, p, 0)
 //B3_SHAPES
 
 void main() {
@@ -59,7 +68,10 @@ void main() {
 	vec3 sun_dir = material_user[0].xyz;
 	vec4 sun = material_user[1];
 	vec2 tone = material_user[2].xy;
-#if defined(KIND_TRIANGLE)
+#if defined(KIND_SKY)
+	frag_color = b3_sky(v_world, material_user[3].xyz, vec2(material_user[0].w, material_user[1].w), vec2(material_user[2].w, material_user[3].w));
+	gl_FragDepth = 0.0;
+#elif defined(KIND_TRIANGLE)
 	vec3 n = normalize(v_params.xyz);
 	if (dot(n, eye - v_world) < 0.0) {
 		n = -n;
