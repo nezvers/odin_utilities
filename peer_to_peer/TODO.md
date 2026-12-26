@@ -10,6 +10,16 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] (medium) `TestRouterUdp` (portmap.odin) failed on the Windows runner of GitHub: its stand in router runs on a new thread, which a loaded runner does not start in time. The test waits for it now, and says what the router saw if it fails again.
 - [x] (low) A larger send window: 256 messages and 256 KB instead of 64 (`INVITE_VERSION` 8). In fake_lan one connection went from 2.8 to 10 MB/s at 20 ms ping and from 0.7 to 2.5 MB/s at 80 ms.
 
+## Deterministic sync (from the Cheetah review, see SIMULATION_SYNC.md)
+- [ ] (high) A small library on top of `Link` for a deterministic simulation: one `World` of fixed pools (no ECS), a snapshot ring (one preallocated block), a hash per fixed block, input delay + prediction + rollback, per tick message = last inputs + world hash + a mask of the ticks held. First check that `f32` arithmetic is bit identical on every shipped target, else fixed point.
+- [ ] (medium) A debug mode that runs each tick twice from the same snapshot and compares the hashes (finds non deterministic code at once).
+- [ ] (medium) Resync of a stale world by block hashes ("needs": the receiver says which blocks it lacks, only those are sent as XOR + zero runs); the same exchange resumes an interrupted file or bundle transfer in `ai_messaging`.
+- [ ] (medium) Input wait feedback for the clock (the host says how early or late each input arrived, the client keeps one frame of margin), input delay that grows when rollbacks cost too much.
+- [ ] (medium) Host migration for a star group: a room key from the pairing exchange, the first member that claims it hosts, the old host is probed 3 s first.
+- [ ] (medium) A refusal reason sent back for a wrong `INVITE_VERSION` or game hash (fixed offsets in the hello).
+- [ ] (low) Forward error correction on the reliable channel (GF(256) repair packets in proportion to the reported loss): measure with `tool/bench` on a lossy line first.
+- [ ] (low) Late join checkpoint (every 300 ticks) with a hash chain, a returning member claims its verified checkpoint.
+
 ## Low priority
 - [ ] Test the Kerberos login (the Negotiate scheme of an HTTP proxy, `proxy_sspi_windows.odin`) against a real Kerberos realm. Until then only the NTLM fallback was exercised (the computer
       the tests run on is not in a domain, so SSPI picks NTLM). A free way, scripted:
