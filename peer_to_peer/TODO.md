@@ -12,7 +12,7 @@ Tick an item when it is done and verified (tests pass, committed).
 
 ## Deterministic sync (from the Cheetah review, see SIMULATION_SYNC.md)
 - [x] (high) The rollback core `sim_sync`: `Sync(World, Input, Players, Ring)` with a snapshot ring, guesses = the player's last input, rollback and resimulation on a different late input, a world hash per tick, `SyncConfirmedTick`, double run debug mode. No network, no block hash.
-- [x] (high) The packet of `sim_sync` (`sim_sync_net.odin`): unredundant-free design: every tick one unreliable packet with all unconfirmed inputs, a confirmation tick and the hash of the newest confirmed tick; input delay, `SyncCanAdvance`, desync detection; tested over a line with 25% loss, duplicates, delay.
+- [x] (high) The packet of `sim_sync` (`sim_sync_net.odin`): nothing reliable: every tick one unreliable packet with all unconfirmed inputs, a confirmation tick and the hash of the newest confirmed tick; input delay, `SyncCanAdvance`, desync detection; tested over a line with 25% loss, duplicates, delay.
 - [ ] (high) `sim_sync` on a real `Link` (more than two peers, host forwarding) and the sample (coin grab on it); join in progress needs the checkpoint below. Checked (SIMULATION_SYNC.md): f32 arithmetic is bit identical on Windows and Linux x86_64; `math.sincos/atan2/ln` are Odin code and agree, `det_math` adds exp and pow (done); still to compare: ARM64, wasm.
 - [x] (medium) A debug mode that runs each tick twice from the same snapshot and compares the hashes (`Sync.debug_double`).
 - [ ] (medium) Resync of a stale world by block hashes ("needs": the receiver says which blocks it lacks, only those are sent as XOR + zero runs); the same exchange resumes an interrupted file or bundle transfer in `ai_messaging`.
