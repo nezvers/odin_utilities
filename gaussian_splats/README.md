@@ -5,7 +5,7 @@
 Run from this folder (`cd gaussian_splats`); the commands for checking the whole repository are in the root [README](../README.md).
 
 ```sh
-odin run tool/fetch                                                  # download every capture the demos, tests and tools use into ../assets/gaussian_splats (size and SHA-256 checked, what is there is kept); `-- --list` shows size, source and licence, `-- --check` only compares, `-- plush garden` picks some
+odin run tool/fetch                                                  # download every capture the demos, tests and tools use into ../assets/gaussian_splats (size and SHA-256 checked, what is there is kept) and make the chunked files the demo streams from them (bonsai, garden, lego; `-- --no-chunk` skips that); `-- --list` shows size, source and licence, `-- --check` only compares, `-- plush garden` picks some
 odin run demo_raylib                                                 # demo: the dcsplat splat garden made in code, drawn by the CPU reference (L loads the plush capture when it is there)
 odin run demo_karl2d                                                 # the same demo on Karl2D
 odin test . -strict-style -vet                                       # tests
@@ -61,4 +61,4 @@ The code of this library is under the repository's licence. The captures are **n
 | `hornedlizard.spz` | [nianticlabs/spz](https://github.com/nianticlabs/spz) `samples/` | the repository is MIT (Niantic Labs) |
 | `khr_lego/lego.gltf`, `khr_lego/lego.bin` | [McNopper/OpenGL](https://github.com/McNopper/OpenGL) `Binaries/` | the repository is MIT (Norbert Nopper); the scene looks like the NeRF synthetic "lego" (a Blender model, CC BY 3.0 there): keep the credit when it is shown |
 
-Treat the splat captures as research use only: check each source's terms before distributing anything built from them (a video, a build with the files inside, a web page that serves them). Files made from them (`.splatc` by `tool/chunkfile`, `.spz` version 4 by `tool/spzconvert`) carry the same terms. The original 3D Gaussian Splatting work is Kerbl et al., *3D Gaussian Splatting for Real-Time Radiance Field Rendering* (SIGGRAPH 2023); the `.splat` format is from [antimatter15/splat](https://github.com/antimatter15/splat).
+Treat the splat captures as research use only: check each source's terms before distributing anything built from them (a video, a build with the files inside, a web page that serves them). Files made from them (`.splatc`, made by `tool/fetch` itself with `tool/chunkfile`, `.spz` version 4 by `tool/spzconvert`) carry the same terms. The original 3D Gaussian Splatting work is Kerbl et al., *3D Gaussian Splatting for Real-Time Radiance Field Rendering* (SIGGRAPH 2023); the `.splat` format is from [antimatter15/splat](https://github.com/antimatter15/splat).
