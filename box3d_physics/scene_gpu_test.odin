@@ -95,3 +95,27 @@ test_shadow_row_layout :: proc(t: ^testing.T) {
     testing.expect_value(t, texels[5], s.fits[1].rows[2])
     testing.expect_value(t, texels[12], [4]f32{s.fits[0].far, s.fits[1].far, s.fits[2].far, s.fits[3].far})
 }
+
+// The Render settings reach the frame: the flat ambient replaces the IBL in sun.a, exposure and saturation the tone, the sun strength its
+// radiance; the panel's angles give the direction back
+@(test)
+test_render_settings_reach_the_frame :: proc(t: ^testing.T) {
+    camera: Camera = {pivot = {0, 1, 0}, yaw = 0.3, pitch = 0.4, radius = 10, fov = 0.8, near = 0.1, far = 100, size = {1280, 720}}
+    CameraUpdate(&camera)
+    defer gpu_render = GPU_RENDER_DEFAULT
+    gpu_render = GPU_RENDER_DEFAULT
+    standard: GpuFrame = GpuFrameOf(&camera)
+    testing.expect_value(t, standard.sun.a, 0)
+    testing.expect_value(t, standard.tone, [2]f32{GPU_EXPOSURE_EV, GPU_SATURATION})
+    gpu_render.ibl = false
+    gpu_render.exposure = -1
+    gpu_render.saturation = 1
+    gpu_render.sun_strength = 0.4
+    changed: GpuFrame = GpuFrameOf(&camera)
+    testing.expect_value(t, changed.sun.a, GPU_FLAT_AMBIENT)
+    testing.expect_value(t, changed.tone, [2]f32{-1, 1})
+    testing.expect(t, abs(changed.sun.r - standard.sun.r * 0.5) < 1e-4, "half the sun strength halves the radiance")
+    azimuth, elevation: f32 = GpuSunAngles(GPU_SUN_DIRECTION)
+    back: Vec3 = GpuSunDirection(azimuth, elevation)
+    testing.expect(t, Vec3Length(back - Vec3Normalize(GPU_SUN_DIRECTION)) < 1e-5, "the angles give the direction back")
+}

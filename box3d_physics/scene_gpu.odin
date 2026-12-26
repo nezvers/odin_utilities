@@ -23,6 +23,36 @@ GPU_SUN_STRENGTH :: 0.8
 GPU_EXPOSURE_EV :: -2.5
 GPU_SATURATION :: 1.4
 GPU_GRID_CELL :: 1.0                 // BOX3D_GROUND_GRID_CELL_SIZE
+GPU_FLAT_AMBIENT :: 0.10            // sun.ambient: the flat ambient of the official shaders when the IBL is off
+
+// The Render Settings (the official samples' Render menu and the sun of InitRenderer): read by GpuFrameOf every frame, set by the host's
+// panel. A new sun direction or turbidity bakes the IBL atlas again (GpuIblUpdate, about 70 ms optimised), so the sliders show it after a
+// moment. Global, as in the official samples: a sample switch keeps them.
+GpuRenderSettings :: struct {
+    sun_dir:      Vec3,     // toward the sun, any length
+    sun_strength: f32,
+    exposure:     f32,      // AgX EV
+    saturation:   f32,
+    turbidity:    f32,
+    ibl:          bool,     // false: the flat ambient GPU_FLAT_AMBIENT
+}
+
+GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true}
+
+gpu_render: GpuRenderSettings = GPU_RENDER_DEFAULT
+
+// The direction toward the sun as the panel shows it: degrees from +x toward +z, degrees above the horizon
+GpuSunAngles :: proc "contextless" (sun_dir: Vec3) -> (azimuth, elevation: f32) {
+    d: Vec3 = Vec3Normalize(sun_dir)
+    return math.atan2(d.z, d.x) * math.DEG_PER_RAD, math.asin(clamp(d.y, -1, 1)) * math.DEG_PER_RAD
+}
+
+GpuSunDirection :: proc "contextless" (azimuth, elevation: f32) -> Vec3 {
+    a: f32 = azimuth * math.RAD_PER_DEG
+    e: f32 = elevation * math.RAD_PER_DEG
+    return {math.cos(e) * math.cos(a), math.sin(e), math.cos(e) * math.sin(a)}
+}
+
 GPU_DEFAULT_METALLIC :: 0.0
 GPU_DEFAULT_ROUGHNESS :: 0.5
 
@@ -209,7 +239,7 @@ GpuFrame :: struct {
     near, far:    f32,
     view:         matrix[4, 4]f32,      // world to view (the camera looks along -z), as rlgl and the Karl2D layer build it
     sun_dir:      Vec3,                 // toward the sun
-    sun:          [4]f32,               // radiance rgb (colour * strength * pi, as DrawScene), a unused
+    sun:          [4]f32,               // radiance rgb (colour * strength * pi, as DrawScene), a: 0 for the IBL, else the flat ambient
     sky:          [2]f32,               // Preetham turbidity, the below horizon fade
     ibl_version:  int,                  // of the atlas in gpu_ibl: a drawer uploads GpuIblPixels when its copy is older
     right, look:  Vec3,                 // the camera's right and viewing direction, for GpuSkyCorners
@@ -233,12 +263,13 @@ GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
         f.x, f.y, f.z, -Vec3Dot(f, camera.eye),
         0, 0, 0, 1,
     }
-    frame.sun_dir = Vec3Normalize(GPU_SUN_DIRECTION)
-    radiance: Vec3 = GPU_SUN_COLOR * (GPU_SUN_STRENGTH * math.PI)
-    frame.sun = {radiance.x, radiance.y, radiance.z, 0}
-    frame.tone = {GPU_EXPOSURE_EV, GPU_SATURATION}
-    GpuIblUpdate(frame.sun_dir, GPU_TURBIDITY)
-    frame.sky = {GPU_TURBIDITY, GpuSkyFade(frame.sun_dir)}
+    settings: GpuRenderSettings = gpu_render
+    frame.sun_dir = Vec3Normalize(settings.sun_dir)
+    radiance: Vec3 = GPU_SUN_COLOR * (settings.sun_strength * math.PI)
+    frame.sun = {radiance.x, radiance.y, radiance.z, 0 if settings.ibl else GPU_FLAT_AMBIENT}
+    frame.tone = {settings.exposure, settings.saturation}
+    GpuIblUpdate(frame.sun_dir, settings.turbidity)
+    frame.sky = {settings.turbidity, GpuSkyFade(frame.sun_dir)}
     frame.ibl_version = gpu_ibl.version
     frame.right = camera.right
     frame.look = -camera.forward

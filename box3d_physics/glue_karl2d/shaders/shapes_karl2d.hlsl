@@ -84,7 +84,9 @@ float4 b3_shade(float3 N, float3 V, float3 L, float4 sun, float3 base, float4 ma
 	float n_dot_l = max(dot(N, L), 0.0);
 	float shadow = n_dot_l > 0.0 ? b3_shadow(world, eye, N, n_dot_l) : 1.0;
 	float3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
-	float3 ambient = r_ibl(N, V, base, material.x, material.y);
+	// `sun.a` > 0: the IBL is switched off, the flat ambient of pbrEvaluateAmbient
+	float3 ambient = base * sun.a;
+	if (sun.a <= 0.0) { ambient = r_ibl(N, V, base, material.x, material.y); }
 	return float4(r_tonemap(direct + ambient, tone) * alpha, alpha);
 }
 

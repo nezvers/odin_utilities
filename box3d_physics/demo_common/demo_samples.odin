@@ -177,6 +177,26 @@ script_head: []kit.Step = {
     kit.Capture("box3d_physics_selected_body"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { host.ctx.selected_body = {}; return true }, "the selection is cleared"),
+    // the Render settings: open, flat ambient, simple shadows, a low sun (a bake) and less exposure, in one picture, then back to the defaults
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        host.render.open = true
+        host.render.shadow = i32(b3_odin.GpuShadowMode.SIMPLE)
+        b3_odin.gpu_shadow_mode = .SIMPLE
+        b3_odin.gpu_render.ibl = false
+        b3_odin.gpu_render.exposure = -3
+        host.render.sun_elevation = 25
+        b3_odin.gpu_render.sun_dir = b3_odin.GpuSunDirection(host.render.sun_azimuth, host.render.sun_elevation)
+        return true
+    }, "the render settings open and change"),
+    kit.Wait(3),
+    kit.Capture("box3d_physics_render_settings"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || b3_odin.gpu_ibl.version > 1 }, "a new sun bakes the IBL again"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        b3_odin.HostRenderReset(host)
+        return true
+    }, "the render settings go back to the defaults"),
+    kit.Wait(2),
 }
 
 // After the head the script visits every sample of the library: the next one and a run of simulation (a bug that only shows while a sample runs). The first sample of

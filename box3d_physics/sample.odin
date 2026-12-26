@@ -338,6 +338,7 @@ MeasureEnergy :: proc(world: b3.WorldId, bodies: []b3.BodyId) -> MechanicalEnerg
 
 BROWSER_WIDTH :: 230
 CONTROLS_WIDTH :: 260
+RENDER_PANEL_HEIGHT :: 316      // the Render settings panel, left of the controls when open
 
 SampleHost :: struct {
     backend: Backend,
@@ -351,6 +352,17 @@ SampleHost :: struct {
     show_ui: bool,
     show_text: bool,
     draw_options: DrawPanelOptions,
+    render: RenderPanel,
+}
+
+// The Render settings panel (the GPU scene only), opened from the controls. The sun and the turbidity are edited here and given to
+// `gpu_render` when the slider is let go: each new value bakes the IBL again (GpuIblUpdate, about 70 ms).
+RenderPanel :: struct {
+    open:          bool,
+    shadow:        i32,         // GpuShadowMode
+    sun_azimuth:   f32,         // degrees from +x toward +z
+    sun_elevation: f32,         // degrees above the horizon
+    turbidity:     f32,
 }
 
 DrawPanelOptions :: struct {
@@ -366,6 +378,7 @@ HostInit :: proc(host: ^SampleHost, backend: Backend, screen: Vec2, selected: in
     host.show_text = true
     host.selected = selected
     UiInit(&host.ui, &host.backend, &host.input)
+    HostRenderReset(host)
 
     ctx: ^SampleContext = &host.ctx
     ctx.input = &host.input
@@ -452,6 +465,7 @@ HostFrame :: proc(host: ^SampleHost, dt: f32) {
     ctx.text_count = 0
 
     over_ui: bool = host.show_ui && (input.mouse.x < BROWSER_WIDTH || input.mouse.x > host.screen.x - CONTROLS_WIDTH)
+    if host.show_ui && host.render.open && gpu_scene.enabled && RectContains(hostRenderRect(host), input.mouse) { over_ui = true }
 
     hostInput(host, sample, over_ui)
     // the input may have selected another sample (a key): the rest of the frame is for the new one
@@ -779,10 +793,59 @@ hostUi :: proc(host: ^SampleHost, sample: ^Sample) {
     UiCheckbox(ui, "Contact points", &ctx.debug_draw.drawContacts)
     UiCheckbox(ui, "Contact normals", &ctx.debug_draw.drawContactNormals)
     UiCheckbox(ui, "Mass", &ctx.debug_draw.drawMass)
+    if gpu_scene.enabled {
+        UiCheckbox(ui, "Render settings", &host.render.open)
+    }
     UiSpace(ui)
     UiLabel(ui, "RMB orbit, MMB pan, wheel zoom, F home")
     UiLabel(ui, "LMB grab, shift+LMB shoot, R restart")
     UiLabel(ui, "Tab hide UI")
+    if gpu_scene.enabled && host.render.open {
+        hostRenderUi(host)
+    }
+}
+
+@(private="file")
+hostRenderRect :: proc(host: ^SampleHost) -> Rect {
+    return {host.screen.x - 2 * CONTROLS_WIDTH - 4, host.margin_top, CONTROLS_WIDTH, RENDER_PANEL_HEIGHT}
+}
+
+// The official samples' Render menu: shadows, IBL, exposure, sun strength, plus the Render Settings of their renderer (saturation,
+// turbidity, the sun direction)
+@(private="file")
+hostRenderUi :: proc(host: ^SampleHost) {
+    ui: ^Ui = &host.ui
+    panel: ^RenderPanel = &host.render
+    // a list (UiCombo) would close itself here: a press outside the controls panel closes its open list
+    UiBegin(ui, hostRenderRect(host), "Render settings")
+    if UiSelect(ui, {"No shadow", "Simple", "Cascaded"}, &panel.shadow) {
+        gpu_shadow_mode = GpuShadowMode(panel.shadow)
+    }
+    UiCheckbox(ui, "IBL", &gpu_render.ibl)
+    UiSlider(ui, "Exposure", &gpu_render.exposure, -8, 4)
+    UiSlider(ui, "Sun", &gpu_render.sun_strength, 0, 1)
+    UiSlider(ui, "Saturation", &gpu_render.saturation, 0, 2)
+    _ = UiSlider(ui, "Sun azimuth", &panel.sun_azimuth, -180, 180)
+    _ = UiSlider(ui, "Sun elevation", &panel.sun_elevation, 1, 90)
+    if UiSliderReleased(ui, &panel.sun_azimuth) || UiSliderReleased(ui, &panel.sun_elevation) {
+        gpu_render.sun_dir = GpuSunDirection(panel.sun_azimuth, panel.sun_elevation)
+    }
+    _ = UiSlider(ui, "Turbidity", &panel.turbidity, 2, 10)
+    if UiSliderReleased(ui, &panel.turbidity) {
+        gpu_render.turbidity = panel.turbidity
+    }
+    if UiButton(ui, "Reset render settings") {
+        HostRenderReset(host)
+        panel.open = true
+    }
+}
+
+// The render settings back to their start values (the panel closed)
+HostRenderReset :: proc(host: ^SampleHost) {
+    gpu_render = GPU_RENDER_DEFAULT
+    gpu_shadow_mode = GPU_SHADOW_DEFAULT
+    host.render = {shadow = i32(gpu_shadow_mode), turbidity = gpu_render.turbidity}
+    host.render.sun_azimuth, host.render.sun_elevation = GpuSunAngles(gpu_render.sun_dir)
 }
 
 @(private="file")
