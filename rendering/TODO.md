@@ -1,6 +1,8 @@
 # rendering TODO
 
-Nothing is open here. The splat work lives in `gaussian_splats/TODO.md`.
+The splat work lives in `gaussian_splats/TODO.md`.
+
+- [ ] (high) Sun shadows for the general 3D drawing (asked 2026-12-26: "simpler shadows that is as fast as possible"): the Karl2D 3D layer (fork, `R3d_Environment`) and the raylib renderer have none. Start with the fast mode of box3d_physics (`scene_shadow.odin` SIMPLE: one map fitted to the near view, texel snapped, one 2x2 compare per fragment, normal offset), with off and a cascaded mode as options; in the layer itself a depth texture with a compare sampler where the backend has one (D3D11, GL; WebGL2 too), so one hardware tap replaces the four fetches box3d_physics needs.
 
 The notes below are decided limits, kept so nobody picks them up as tasks.
 

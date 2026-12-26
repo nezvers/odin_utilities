@@ -180,9 +180,176 @@ vec3 b3_ibl(vec3 N, vec3 V, vec3 base_color, float metallic, float roughness) {
 	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
 }
 
-// The sun (`sun.rgb` = radiance) and the image based ambient of the official shaders, tone mapped and premultiplied
-vec4 b3_shade(vec3 N, vec3 V, vec3 L, vec4 sun, vec3 base, vec4 material, float alpha, vec2 tone) {
-	vec3 direct = brdf_evaluate(N, V, L, sun.rgb, base, material.x, material.y);
+// Sun shadows (scene_shadow.odin). The framework defines B3_SHADOW_TEXEL(ivec2), a texel fetch of the shadow map, and B3_SHADOW_FLIP_Y as
+// 1 where row 0 of a render texture is the top of its clip space (D3D11) or 0 (GL). The values of the frame are a row of the atlas.
+const int B3_SHADOW_ROW = 161;
+
+// Light depth in [0, 1) in 24 bits of an RGBA8 texel: r and g keep whole steps of 1/255, so the store rounds nothing that counts
+vec3 b3_shadow_pack(float d) {
+	vec3 enc = fract(clamp(d, 0.0, 0.99999) * vec3(1.0, 255.0, 65025.0));
+	return enc - enc.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+}
+
+float b3_shadow_unpack(vec3 c) {
+	return dot(c, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
+}
+
+vec4 b3_shadow_value(int i) {
+	return B3_IBL_TEXEL(ivec2(i, B3_SHADOW_ROW));
+}
+
+// The first texel of cascade `c` in the map: quadrants left to right, bottom to top in clip space (GpuShadowQuadrant)
+ivec2 b3_shadow_origin(int c, int count, int size) {
+	if (count == 1) {
+		return ivec2(0);
+	}
+	int qy = c / 2;
+#if B3_SHADOW_FLIP_Y
+	qy = 1 - qy;
+#endif
+	return ivec2(c - 2 * (c / 2), qy) * size;
+}
+
+// One texel compared: 1 lit, 0 in shadow; outside the cascade lit (the white border of the official comparison sampler)
+float b3_shadow_compare(ivec2 t, float ref, ivec2 origin, int size) {
+	if (t.x < 0 || t.y < 0 || t.x >= size || t.y >= size) {
+		return 1.0;
+	}
+#if B3_SHADOW_FLIP_Y
+	t.y = size - 1 - t.y;
+#endif
+	return ref <= b3_shadow_unpack(B3_SHADOW_TEXEL(origin + t).rgb) ? 1.0 : 0.0;
+}
+
+// What one tap of a comparison sampler with linear filtering gives: the 2x2 compares around `uv` (cascade [0, 1]^2, y up) mixed bilinearly
+float b3_shadow_tap(vec2 uv, float ref, ivec2 origin, int size) {
+	vec2 p = uv * float(size) - 0.5;
+	vec2 f = p - floor(p);
+	ivec2 i = ivec2(floor(p));
+	float a = b3_shadow_compare(i, ref, origin, size);
+	float b = b3_shadow_compare(i + ivec2(1, 0), ref, origin, size);
+	float c = b3_shadow_compare(i + ivec2(0, 1), ref, origin, size);
+	float d = b3_shadow_compare(i + ivec2(1, 1), ref, origin, size);
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// sampleShadowPCF of common/shadow_pcf.glsl: the 7x7 kernel from 16 bilinear compare taps (The Witness, via MJP)
+float b3_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size) {
+	float inv_size = 1.0 / float(size);
+	vec2 tuv = uv * float(size);
+	vec2 base = floor(tuv + 0.5);
+	float s = tuv.x + 0.5 - base.x;
+	float t = tuv.y + 0.5 - base.y;
+	base = (base - 0.5) * inv_size;
+	float step = inv_size * scale;
+	float uw0 = 5.0 * s - 6.0;
+	float uw1 = 11.0 * s - 28.0;
+	float uw2 = -(11.0 * s + 17.0);
+	float uw3 = -(5.0 * s + 1.0);
+	float u0 = (4.0 * s - 5.0) / uw0 - 3.0;
+	float u1 = (4.0 * s - 16.0) / uw1 - 1.0;
+	float u2 = -(7.0 * s + 5.0) / uw2 + 1.0;
+	float u3 = -s / uw3 + 3.0;
+	float vw0 = 5.0 * t - 6.0;
+	float vw1 = 11.0 * t - 28.0;
+	float vw2 = -(11.0 * t + 17.0);
+	float vw3 = -(5.0 * t + 1.0);
+	float v0 = (4.0 * t - 5.0) / vw0 - 3.0;
+	float v1 = (4.0 * t - 16.0) / vw1 - 1.0;
+	float v2 = -(7.0 * t + 5.0) / vw2 + 1.0;
+	float v3 = -t / vw3 + 3.0;
+	vec4 uw = vec4(uw0, uw1, uw2, uw3);
+	vec4 uo = vec4(u0, u1, u2, u3);
+	vec4 vw = vec4(vw0, vw1, vw2, vw3);
+	vec4 vo = vec4(v0, v1, v2, v3);
+	float sum = 0.0;
+	for (int y = 0; y < 4; y++) {
+		for (int x = 0; x < 4; x++) {
+			sum += uw[x] * vw[y] * b3_shadow_tap(base + vec2(uo[x], vo[y]) * step, ref, origin, size);
+		}
+	}
+	return sum / 2704.0;
+}
+
+// sampleCascade of shapes/cube.glsl: the lookup moved along the normal (so contact shadows stay welded), then the kernel; `pcf` false is
+// the SIMPLE mode's single tap, whose 2x2 footprint reaches one texel: the offset clears that (half a texel left streaks on curved walls)
+float b3_shadow_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
+	vec4 info = b3_shadow_value(15);
+	int count = int(info.y + 0.5);
+	int size = int(info.z + 0.5);
+	vec4 texels = b3_shadow_value(13);
+	float texel_world = texels[c];
+	float depth_bias = b3_shadow_value(14)[c];
+	float scale = pcf ? clamp(texels.x / texel_world, 0.25, 1.0) : 1.0;
+	float sin_theta = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
+	float radius = pcf ? 3.0 * scale : 1.0;
+	float offset = (radius + 0.5) * 1.41421 * sin_theta * texel_world;
+	vec4 p = vec4(world + N * offset, 1.0);
+	vec3 l = vec3(dot(b3_shadow_value(3 * c), p), dot(b3_shadow_value(3 * c + 1), p), dot(b3_shadow_value(3 * c + 2), p));
+	vec3 light_uv = vec3(l.xy * 0.5 + 0.5, l.z);
+	if (light_uv.z < 0.0 || light_uv.z > 1.0) {
+		return 1.0;
+	}
+	float reach = (radius + 1.0) / float(size);
+	if (any(lessThan(light_uv.xy, vec2(-reach))) || any(greaterThan(light_uv.xy, vec2(1.0 + reach)))) {
+		return 1.0;
+	}
+	ivec2 origin = b3_shadow_origin(c, count, size);
+	float ref = light_uv.z - depth_bias;
+	if (!pcf) {
+		return b3_shadow_tap(light_uv.xy, ref, origin, size);
+	}
+	return b3_shadow_pcf(light_uv.xy, ref, scale, origin, size);
+}
+
+// Shadow casters (the shadow_caster_*.glsl of the official samples). The glue draws every opaque shape once per cascade with the light rows
+// of GpuShadow.rows and (offset.xy, scale) of GpuShadowQuadrant, ignoring the camera: clip = (l.xy * scale + offset, z(l.z), 1), and
+// writes b3_shadow_pack of the light depth l.z. B3_CASTER_REVERSE_Z: the framework's depth test keeps the greater depth (cleared to 0,
+// z = 1 - 2 l.z on GL, 1 - l.z on D3D11), else the smaller (cleared to 1, z = 2 l.z - 1).
+// The window depth of light depth `d` (what gl_FragDepth takes for the clip z of b3_caster_clip)
+float b3_caster_window_depth(float d) {
+#if B3_CASTER_REVERSE_Z
+	return 1.0 - d;
+#else
+	return d;
+#endif
+}
+
+// sampleShadowCascaded: the cascade of the view distance, the last 10 % of a cascade blended into the next
+float b3_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
+	int mode = int(b3_shadow_value(15).x + 0.5);
+	if (mode == 0) {
+		return 1.0;
+	}
+	if (mode == 1) {
+		return b3_shadow_cascade(0, world, N, n_dot_l, false);
+	}
+	float view_z = dot(world - eye, b3_shadow_value(16).xyz);
+	vec4 far_z = b3_shadow_value(12);
+	int c = 3;
+	for (int i = 0; i < 3; i++) {
+		if (view_z < far_z[i]) {
+			c = i;
+			break;
+		}
+	}
+	float shadow = b3_shadow_cascade(c, world, N, n_dot_l, true);
+	if (c < 3) {
+		float near_z = c == 0 ? 0.0 : far_z[c - 1];
+		float blend_start = mix(far_z[c], near_z, 0.1);
+		if (view_z > blend_start) {
+			shadow = mix(shadow, b3_shadow_cascade(c + 1, world, N, n_dot_l, true), (view_z - blend_start) / (far_z[c] - blend_start));
+		}
+	}
+	return shadow;
+}
+
+// The sun (`sun.rgb` = radiance) shadowed, and the image based ambient of the official shaders, tone mapped and premultiplied. A surface
+// turned away from the sun gets no direct light, so it skips the shadow lookup.
+vec4 b3_shade(vec3 N, vec3 V, vec3 L, vec4 sun, vec3 base, vec4 material, float alpha, vec2 tone, vec3 world, vec3 eye) {
+	float n_dot_l = max(dot(N, L), 0.0);
+	float shadow = n_dot_l > 0.0 ? b3_shadow(world, eye, N, n_dot_l) : 1.0;
+	vec3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
 	vec3 ambient = b3_ibl(N, V, base, material.x, material.y);
 	return vec4(b3_tonemap(direct + ambient, tone) * alpha, alpha);
 }
@@ -358,4 +525,22 @@ vec3 b3_ground(vec3 world_pos, vec3 n, vec3 base_color, vec4 material, vec4 grid
 	}
 	vec3 grid_color = proceduralGrid(world_pos.xz + grid_offset.xy, world_pos.xz + grid_offset.zw, base_color, material.w);
 	return mix(base_color, grid_color, pow(clamp(n.y, 0.0, 1.0), 8.0));
+}
+
+// An impostor caster: the ray along the light through the proxy box fragment `proxy` against the sphere (capsule: `axis`, `half_length`
+// > 0); false: discard. Answers the light depth of the hit. The ray starts behind the proxy toward the sun so it meets the near side.
+bool b3_caster_hit(vec3 proxy, vec4 r2, vec3 center, vec3 axis, float half_length, float radius, bool capsule, out float depth) {
+	vec3 rd = normalize(r2.xyz);
+	vec3 ro = proxy - rd * 4.0 * (half_length + radius);
+	float t;
+	float coverage;
+	bool hit;
+	if (capsule) {
+		vec3 n;
+		hit = b3_capsule_hit(ro, rd, center, axis, half_length, radius, t, n, coverage) && t > 0.0;
+	} else {
+		hit = b3_sphere_hit(ro, rd, center, radius, t, coverage);
+	}
+	depth = dot(r2, vec4(ro + t * rd, 1.0));
+	return hit;
 }

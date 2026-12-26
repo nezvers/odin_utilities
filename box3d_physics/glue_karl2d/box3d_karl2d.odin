@@ -4,7 +4,8 @@ package box3d_karl2d
 // shape shaders: a custom shader per kind (shaders/shapes_karl2d.glsl with shaders/shapes.glsl spliced in, shaders/shapes_karl2d.hlsl
 // for D3D11), instances of six texels drawn with `r3d_draw_packed` (the layer cuts them into its own batches), the unit cube for cubes and
 // impostor proxies, three corners for the triangles. Opaque first, then the transparent instances far to near, blended premultiplied
-// (depth tested, not written), as the official renderer.
+// (depth tested, not written), as the official renderer. Before them the opaque shapes are drawn once per cascade into the shadow map of
+// scene_shadow.odin (RGBA8, the light depth packed), which the shapes read as their emissive map.
 
 import "core:slice"
 import "core:strings"
@@ -26,6 +27,9 @@ KIND_DEFINES := [b3o.GpuKind]string{.CUBE = "#define KIND_CUBE\n", .SPHERE = "#d
 Renderer :: struct {
     shaders:     [b3o.GpuKind]k2.R3d_Shader,
     sky:         k2.R3d_Shader,
+    casters:     [b3o.GpuKind]k2.R3d_Shader,
+    shadow:      k2.Render_Texture,
+    shadow_size: int,
     ibl:         k2.Texture,             // the atlas of scene_ibl.odin, RGBA32F, read with texel fetches as the albedo map
     ibl_version: int,
     cube:        k2.R3d_Mesh,
@@ -55,6 +59,11 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     sky_ok: bool
     r.sky, sky_ok = shader("#define KIND_SKY\n", glsl_body)
     if !sky_ok { return false }
+    for kind in b3o.GpuKind {
+        ok: bool
+        r.casters[kind], ok = shader(strings.concatenate({"#define B3_CASTER\n", KIND_DEFINES[kind]}, context.temp_allocator), glsl_body)
+        if !ok { return false }
+    }
     corners: [8][3]f32 = b3o.GPU_CUBE_CORNERS
     indices16: [36]u16 = b3o.GPU_CUBE_INDICES
     vertices: [8]k2.R3d_Vertex
@@ -80,6 +89,10 @@ RendererUnload :: proc(r: ^Renderer) {
         if shader != {} { k2.r3d_shader_destroy(shader) }
     }
     if r.sky != {} { k2.r3d_shader_destroy(r.sky) }
+    for shader in r.casters {
+        if shader != {} { k2.r3d_shader_destroy(shader) }
+    }
+    if r.shadow.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(r.shadow) }
     if r.ibl != {} { k2.destroy_texture(r.ibl) }
     if r.cube != {} { k2.r3d_mesh_destroy(r.cube) }
     if r.triangle != {} { k2.r3d_mesh_destroy(r.triangle) }
@@ -96,6 +109,7 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
     // the atlas is read with texel fetches; a NEAREST sampler also keeps the float texture complete in WebGL without float filtering
     material.albedo = r.ibl
     material.nearest = true
+    if r.shadow_size > 0 { material.emissive_map = r.shadow.texture }
     // impostor boxes from the inside too (the eye may sit in one), mesh triangles from both sides; the cubes too, so their winding does
     // not have to match the layer's front face
     material.double_sided = true
@@ -107,6 +121,37 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
     material.user[3] = frame.grid_offset
     mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
     k2.r3d_draw_packed(mesh, material, raw_data(instances), len(instances), INSTANCE_TEXELS)
+}
+
+// The shadow map: every opaque shape once per cascade into its quadrant (both faces; the casters cut what reaches past their cascade)
+@(private)
+drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow, camera: k2.R3d_Camera) {
+    if r.shadow_size != s.map_size {
+        if r.shadow.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(r.shadow) }
+        r.shadow = k2.create_render_texture(s.map_size, s.map_size, format = .RGBA_8_Norm)
+        r.shadow_size = s.map_size
+    }
+    k2.set_render_texture(r.shadow)
+    k2.clear(k2.WHITE)
+    k2.r3d_begin_scene(camera, k2.r3d_environment_default())
+    for kind in b3o.GpuKind {
+        opaque, _ := b3o.GpuSceneInstances(kind)
+        if len(opaque) == 0 { continue }
+        material: k2.R3d_Material = k2.r3d_material_default()
+        material.shader = r.casters[kind]
+        material.unlit = true
+        material.double_sided = true
+        mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
+        for c in 0 ..< s.count {
+            offset, scale := b3o.GpuShadowQuadrant(s, c)
+            material.user[0] = s.rows[c][0]
+            material.user[1] = s.rows[c][1]
+            material.user[2] = s.rows[c][2]
+            material.user[3] = {offset.x, offset.y, scale, 0}
+            k2.r3d_draw_packed(mesh, material, raw_data(opaque), len(opaque), INSTANCE_TEXELS)
+        }
+    }
+    k2.r3d_end_scene()
 }
 
 // sky.glsl, after the opaque shapes and before the transparent ones: one dummy instance, the triangle's corners in the material
@@ -141,6 +186,17 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         r.ibl_version = frame.ibl_version
     }
     camera: k2.R3d_Camera = {position = frame.eye, target = frame.target, up = frame.up, fov_y_degrees = frame.fov_degrees, near = frame.near, far = frame.far}
+    shadow: b3o.GpuShadow = b3o.GpuShadowFit(frame, f32(width) / f32(max(height, 1)), b3o.gpu_shadow_mode)
+    texels: [b3o.GPU_SHADOW_TEXELS][4]f32 = b3o.GpuShadowTexels(shadow, frame)
+    k2.update_texture(r.ibl, slice.to_bytes(texels[:]), {0, b3o.GPU_SHADOW_ROW, b3o.GPU_SHADOW_TEXELS, 1})
+    if shadow.count > 0 {
+        drawShadows(r, shadow, camera)
+    } else if r.shadow_size > 0 {
+        // a map that is no longer drawn must not stay bound with old depths (the shader reads none with shadows off; this frees it)
+        k2.destroy_render_texture(r.shadow)
+        r.shadow = {}
+        r.shadow_size = 0
+    }
     k2.set_render_texture(r.target)
     k2.clear(background)
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())

@@ -8,6 +8,7 @@ package box3d_odin
 //   rows 0 .. 127   the sky as octahedral maps, level k is (128 >> k) square at x = 256 - 2 * (128 >> k), prefiltered at roughness k / 6
 //   row 128         the nine SH coefficients (x 0 .. 8), Funk-Hecke weights applied: E(N) = sum(c[i] * Y_i(N))
 //   rows 129 .. 160 the BRDF table (32 x 32): x = n_dot_v, y = roughness, rg = scale and bias of F0
+//   row 161         the shadow values of the frame (GPU_SHADOW_ROW), written by the drawers every frame, not by the bake
 // The octahedral map is coarser than the official 256 texel cube faces: it matters only for a mirror (roughness under about 0.17), and
 // the presets of the samples start at 0.30.
 
@@ -15,7 +16,7 @@ import "base:intrinsics"
 import "core:math"
 
 GPU_IBL_WIDTH :: 256
-GPU_IBL_HEIGHT :: 161
+GPU_IBL_HEIGHT :: 162                    // the last row holds the per frame shadow values (scene_shadow.odin)
 GPU_IBL_LEVELS :: 7                      // GFX_IBL_CUBE_MIPS
 GPU_IBL_SIZE :: 128                      // level 0
 GPU_IBL_SH_ROW :: 128

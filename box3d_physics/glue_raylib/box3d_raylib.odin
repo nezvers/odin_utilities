@@ -33,7 +33,11 @@ uniform vec2 u_tone;
 uniform vec4 u_grid;
 uniform vec2 u_sky;
 uniform sampler2D u_ibl;
+uniform sampler2D u_shadow;
 #define B3_IBL_TEXEL(p) texelFetch(u_ibl, p, 0)
+#define B3_SHADOW_TEXEL(p) texelFetch(u_shadow, p, 0)
+#define B3_SHADOW_FLIP_Y 0
+#define B3_CASTER_REVERSE_Z 0
 out vec4 out_color;
 `
 
@@ -60,7 +64,7 @@ flat in vec4 v_material;
 void main() {
 	vec3 n = b3_flat_normal(v_world, u_eye);
 	vec3 v = normalize(u_eye - v_world);
-	out_color = b3_shade(n, v, u_sun_dir, u_sun, v_color.rgb, v_material, v_color.a, u_tone);
+	out_color = b3_shade(n, v, u_sun_dir, u_sun, v_color.rgb, v_material, v_color.a, u_tone, v_world, u_eye);
 }
 `
 
@@ -129,7 +133,7 @@ void main() {
 	vec3 world = ro + t * rd;
 	vec4 clip = u_view_proj * vec4(world, 1.0);
 	gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
-	out_color = b3_shade(n, -rd, u_sun_dir, u_sun, surface, v_material, v_color.a * coverage, u_tone);
+	out_color = b3_shade(n, -rd, u_sun_dir, u_sun, surface, v_material, v_color.a * coverage, u_tone, world, u_eye);
 }
 `
 
@@ -183,18 +187,86 @@ void main() {
 		n = -n;
 	}
 	vec3 base = b3_ground(v_world, n, v_color.rgb, v_material, u_grid);
-	out_color = b3_shade(n, normalize(u_eye - v_world), u_sun_dir, u_sun, base, v_material, v_color.a, u_tone);
+	out_color = b3_shade(n, normalize(u_eye - v_world), u_sun_dir, u_sun, base, v_material, v_color.a, u_tone, v_world, u_eye);
 }
 `
 
+// The shadow casters of every kind (CUBE, SPHERE, CAPSULE or TRIANGLE defined): placed by the light rows u_light[0..2] into the cascade's
+// part of the map (u_light[3]: offset.xy, scale), impostors traced along the light, the light depth packed into the colour
+@(private)
+CASTER_VERTEX :: `
+uniform vec4 u_light[4];
+out vec3 v_world;
+flat out vec3 v_center;
+flat out vec3 v_axis;
+flat out vec4 v_params;
+void main() {
+	vec3 world;
+#if defined(TRIANGLE)
+	world = i_row0.xyz * in_pos.x + i_row1.xyz * in_pos.y + i_row2.xyz * in_pos.z;
+#elif defined(CUBE)
+	vec4 p = vec4(in_pos, 1.0);
+	world = vec3(dot(i_row0, p), dot(i_row1, p), dot(i_row2, p));
+#else
+	vec3 center = vec3(i_row0.w, i_row1.w, i_row2.w);
+#ifdef CAPSULE
+	vec3 obj = vec3(in_pos.x * 2.0 * (i_params.x + i_params.y), in_pos.y * 2.0 * i_params.y, in_pos.z * 2.0 * i_params.y);
+#else
+	vec3 obj = in_pos * 2.0 * i_params.x;
+#endif
+	world = center + vec3(dot(i_row0.xyz, obj), dot(i_row1.xyz, obj), dot(i_row2.xyz, obj));
+#endif
+	v_world = world;
+	v_center = vec3(i_row0.w, i_row1.w, i_row2.w);
+	v_axis = vec3(i_row0.x, i_row1.x, i_row2.x);
+	v_params = i_params;
+	vec4 w = vec4(world, 1.0);
+	vec3 l = vec3(dot(u_light[0], w), dot(u_light[1], w), dot(u_light[2], w));
+	gl_Position = vec4(l.xy * u_light[3].z + u_light[3].xy, 2.0 * l.z - 1.0, 1.0);
+}
+`
+
+@(private)
+CASTER_FRAGMENT :: `
+uniform vec4 u_light[4];
+in vec3 v_world;
+flat in vec3 v_center;
+flat in vec3 v_axis;
+flat in vec4 v_params;
+void main() {
+	float d;
+#if defined(CUBE) || defined(TRIANGLE)
+	// from the rasterizer: an interpolated world point drifts by millimetres across a mesh triangle of 100 m, more than the bias of a near
+	// cascade
+	d = b3_caster_window_depth(gl_FragCoord.z);
+#elif defined(CAPSULE)
+	if (!b3_caster_hit(v_world, u_light[2], v_center, v_axis, v_params.x, v_params.y, true, d)) {
+		discard;
+	}
+	gl_FragDepth = b3_caster_window_depth(d);
+#else
+	if (!b3_caster_hit(v_world, u_light[2], v_center, v_axis, 0.0, v_params.x, false, d)) {
+		discard;
+	}
+	gl_FragDepth = b3_caster_window_depth(d);
+#endif
+	out_color = vec4(b3_shadow_pack(d), 1.0);
+}
+`
+
+@(private)
+KIND_DEFINES := [b3o.GpuKind]string{.CUBE = "#define CUBE\n", .SPHERE = "#define SPHERE\n", .CAPSULE = "#define CAPSULE\n", .TRIANGLE = "#define TRIANGLE\n"}
+
 Program :: struct {
     shader: rl.Shader,
-    view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, corners: i32,
+    view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, shadow, corners, light: i32,
 }
 
 Renderer :: struct {
     programs:  [b3o.GpuKind]Program,
     sky:       Program,
+    casters:   [b3o.GpuKind]Program,
+    shadow:    rl.RenderTexture2D,      // the light depth of scene_shadow.odin packed into RGBA8, cascades in quadrants
     ibl:       u32,                     // the atlas of scene_ibl.odin, RGBA32F
     ibl_version: int,
     cube_vao, cube_corners, cube_indices: u32,
@@ -219,6 +291,8 @@ programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: str
     p.sky = rl.GetShaderLocation(p.shader, "u_sky")
     p.ibl = rl.GetShaderLocation(p.shader, "u_ibl")
     p.corners = rl.GetShaderLocation(p.shader, "u_corners")
+    p.shadow = rl.GetShaderLocation(p.shader, "u_shadow")
+    p.light = rl.GetShaderLocation(p.shader, "u_light")
     return true
 }
 
@@ -242,6 +316,9 @@ RendererInit :: proc(r: ^Renderer) -> bool {
         programLoad(&r.programs[.TRIANGLE], TRIANGLE_VERTEX, TRIANGLE_FRAGMENT, "") &&
         programLoad(&r.sky, SKY_VERTEX, SKY_FRAGMENT, "")
     if !ok { return false }
+    for kind in b3o.GpuKind {
+        if !programLoad(&r.casters[kind], CASTER_VERTEX, CASTER_FRAGMENT, KIND_DEFINES[kind]) { return false }
+    }
     r.capacity = b3o.GPU_TRIANGLE_CAPACITY
     r.instances = rlgl.LoadVertexBuffer(nil, i32(r.capacity * size_of(b3o.GpuInstance)), true)
 
@@ -272,6 +349,10 @@ RendererUnload :: proc(r: ^Renderer) {
         if p.shader.id != 0 { rl.UnloadShader(p.shader) }
     }
     if r.sky.shader.id != 0 { rl.UnloadShader(r.sky.shader) }
+    for p in r.casters {
+        if p.shader.id != 0 { rl.UnloadShader(p.shader) }
+    }
+    if r.shadow.id != 0 { rl.UnloadRenderTexture(r.shadow) }
     if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
     if r.cube_vao != 0 { rlgl.UnloadVertexArray(r.cube_vao) }
     if r.triangle_vao != 0 { rlgl.UnloadVertexArray(r.triangle_vao) }
@@ -302,6 +383,12 @@ programUse :: proc(r: ^Renderer, p: ^Program, frame: b3o.GpuFrame, view_proj: rl
     rlgl.EnableTexture(r.ibl)
     unit: i32 = 0
     rlgl.SetUniform(p.ibl, &unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
+    // with shadows off the shader reads nothing from it, any texture keeps the sampler valid
+    rlgl.ActiveTextureSlot(1)
+    rlgl.EnableTexture(r.shadow.id != 0 ? r.shadow.texture.id : r.ibl)
+    shadow_unit: i32 = 1
+    rlgl.SetUniform(p.shadow, &shadow_unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
+    rlgl.ActiveTextureSlot(0)
     sky: [2]f32 = frame.sky
     rlgl.SetUniform(p.sky, &sky, i32(rl.ShaderUniformDataType.VEC2), 1)
     rlgl.SetUniformMatrix(p.view_proj, view_proj)
@@ -317,11 +404,18 @@ programUse :: proc(r: ^Renderer, p: ^Program, frame: b3o.GpuFrame, view_proj: rl
     rlgl.SetUniform(p.grid, &grid, i32(rl.ShaderUniformDataType.VEC4), 1)
 }
 
+// The instances into the instance buffer (as many as it holds); answers the count
+@(private)
+uploadKind :: proc(r: ^Renderer, instances: []b3o.GpuInstance) -> int {
+    count: int = min(len(instances), r.capacity)
+    if count > 0 { rlgl.UpdateVertexBuffer(r.instances, raw_data(instances), i32(count * size_of(b3o.GpuInstance)), 0) }
+    return count
+}
+
 @(private)
 drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
     if len(instances) == 0 { return }
-    count: int = min(len(instances), r.capacity)
-    rlgl.UpdateVertexBuffer(r.instances, raw_data(instances), i32(count * size_of(b3o.GpuInstance)), 0)
+    count: int = uploadKind(r, instances)
     programUse(r, &r.programs[kind], frame, view_proj)
     if kind == .CUBE {
         rlgl.EnableBackfaceCulling()
@@ -329,6 +423,12 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
         // impostor boxes from the inside too (the eye may sit in one), triangles of meshes from both sides
         rlgl.DisableBackfaceCulling()
     }
+    drawInstances(r, kind, count)
+    rlgl.DisableShader()
+}
+
+@(private)
+drawInstances :: proc(r: ^Renderer, kind: b3o.GpuKind, count: int) {
     if kind == .TRIANGLE {
         rlgl.EnableVertexArray(r.triangle_vao)
         rlgl.DrawVertexArrayInstanced(0, 3, i32(count))
@@ -337,7 +437,39 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
         rlgl.DrawVertexArrayElementsInstanced(0, 36, nil, i32(count))
     }
     rlgl.DisableVertexArray()
-    rlgl.DisableShader()
+}
+
+// The shadow map of scene_shadow.odin: every opaque shape once per cascade (both faces: a caster's back may be what the light sees first
+// at a grazing angle, and a mesh has no inside)
+@(private)
+drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow) {
+    if r.shadow.id == 0 || int(r.shadow.texture.width) != s.map_size {
+        if r.shadow.id != 0 { rl.UnloadRenderTexture(r.shadow) }
+        r.shadow = rl.LoadRenderTexture(i32(s.map_size), i32(s.map_size))
+    }
+    rl.BeginTextureMode(r.shadow)
+    rl.ClearBackground(rl.WHITE)
+    rlgl.DrawRenderBatchActive()
+    rlgl.EnableDepthTest()
+    rlgl.DisableBackfaceCulling()
+    for kind in b3o.GpuKind {
+        opaque, _ := b3o.GpuSceneInstances(kind)
+        count: int = uploadKind(r, opaque)
+        if count == 0 { continue }
+        p: ^Program = &r.casters[kind]
+        rlgl.EnableShader(p.shader.id)
+        for c in 0 ..< s.count {
+            // a viewport per cascade: a shape larger than its cascade must not reach into the next quadrant
+            rlgl.Viewport(i32((c % 2) * s.size), i32((c / 2) * s.size), i32(s.size), i32(s.size))
+            light: [4][4]f32 = {s.rows[c][0], s.rows[c][1], s.rows[c][2], {0, 0, 1, 0}}
+            rlgl.SetUniform(p.light, &light, i32(rl.ShaderUniformDataType.VEC4), 4)
+            drawInstances(r, kind, count)
+        }
+        rlgl.DisableShader()
+    }
+    rlgl.EnableBackfaceCulling()
+    rlgl.DisableDepthTest()
+    rl.EndTextureMode()
 }
 
 // After the opaque shapes, before the transparent ones (DrawScene): no depth write
@@ -373,6 +505,10 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         r.ibl_version = frame.ibl_version
     }
     aspect: f32 = f32(width) / f32(max(height, 1))
+    shadow: b3o.GpuShadow = b3o.GpuShadowFit(frame, aspect, b3o.gpu_shadow_mode)
+    texels: [b3o.GPU_SHADOW_TEXELS][4]f32 = b3o.GpuShadowTexels(shadow, frame)
+    rlgl.UpdateTexture(r.ibl, 0, b3o.GPU_SHADOW_ROW, b3o.GPU_SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
+    if shadow.count > 0 { drawShadows(r, shadow) }
     view_proj: rl.Matrix = rl.Matrix(perspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
     rl.BeginTextureMode(r.target)
     rl.ClearBackground(background)

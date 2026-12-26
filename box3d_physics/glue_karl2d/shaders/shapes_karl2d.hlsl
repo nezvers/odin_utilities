@@ -1,6 +1,7 @@
 // The GPU scene of box3d_odin for the 3D layer of the Karl2D fork (HLSL, D3D11): the same arithmetic as shaders/shapes.glsl and the mains of
 // shapes_karl2d.glsl, see there (change all three together): the shape arithmetic, the image based light (the albedo map is the atlas of
-// scene_ibl.odin, read with Load), the Preetham sky. D3D11's clip range is 0..1, so an impostor writes ndc z as its depth, the sky 0.
+// scene_ibl.odin, read with Load), the Preetham sky, the sun shadows and their casters (`B3_CASTER`). D3D11's clip range is 0..1, so an
+// impostor writes ndc z as its depth, the sky 0.
 
 static const float PBR_PI = 3.14159265358979323846;
 
@@ -168,8 +169,135 @@ float3 b3_ibl(float3 N, float3 V, float3 base_color, float metallic, float rough
 	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
 }
 
-float4 b3_shade(float3 N, float3 V, float3 L, float4 sun, float3 base, float4 material, float alpha, float2 tone) {
-	float3 direct = brdf_evaluate(N, V, L, sun.rgb, base, material.x, material.y);
+// Sun shadows, as shaders/shapes.glsl: the shadow map is the emissive map, row 0 its top in clip space
+#define B3_SHADOW_TEXEL(p) emissive_tex.Load(int3(p, 0))
+static const int B3_SHADOW_ROW = 161;
+
+float3 b3_shadow_pack(float d) {
+	float3 enc = frac(clamp(d, 0.0, 0.99999) * float3(1.0, 255.0, 65025.0));
+	return enc - enc.yzz * float3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+}
+
+float b3_shadow_unpack(float3 c) {
+	return dot(c, float3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
+}
+
+float4 b3_shadow_value(int i) {
+	return B3_IBL_TEXEL(int2(i, B3_SHADOW_ROW));
+}
+
+int2 b3_shadow_origin(int c, int count, int size) {
+	if (count == 1) {
+		return int2(0, 0);
+	}
+	return int2(c % 2, 1 - c / 2) * size;
+}
+
+float b3_shadow_compare(int2 t, float ref, int2 origin, int size) {
+	if (t.x < 0 || t.y < 0 || t.x >= size || t.y >= size) {
+		return 1.0;
+	}
+	t.y = size - 1 - t.y;
+	return ref <= b3_shadow_unpack(B3_SHADOW_TEXEL(origin + t).rgb) ? 1.0 : 0.0;
+}
+
+float b3_shadow_tap(float2 uv, float ref, int2 origin, int size) {
+	float2 p = uv * float(size) - 0.5;
+	float2 f = p - floor(p);
+	int2 i = int2(floor(p));
+	float a = b3_shadow_compare(i, ref, origin, size);
+	float b = b3_shadow_compare(i + int2(1, 0), ref, origin, size);
+	float c = b3_shadow_compare(i + int2(0, 1), ref, origin, size);
+	float d = b3_shadow_compare(i + int2(1, 1), ref, origin, size);
+	return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+float b3_shadow_pcf(float2 uv, float ref, float scale, int2 origin, int size) {
+	float inv_size = 1.0 / float(size);
+	float2 tuv = uv * float(size);
+	float2 base = floor(tuv + 0.5);
+	float s = tuv.x + 0.5 - base.x;
+	float t = tuv.y + 0.5 - base.y;
+	base = (base - 0.5) * inv_size;
+	float step = inv_size * scale;
+	float4 uw = float4(5.0 * s - 6.0, 11.0 * s - 28.0, -(11.0 * s + 17.0), -(5.0 * s + 1.0));
+	float4 uo = float4((4.0 * s - 5.0) / uw.x - 3.0, (4.0 * s - 16.0) / uw.y - 1.0, -(7.0 * s + 5.0) / uw.z + 1.0, -s / uw.w + 3.0);
+	float4 vw = float4(5.0 * t - 6.0, 11.0 * t - 28.0, -(11.0 * t + 17.0), -(5.0 * t + 1.0));
+	float4 vo = float4((4.0 * t - 5.0) / vw.x - 3.0, (4.0 * t - 16.0) / vw.y - 1.0, -(7.0 * t + 5.0) / vw.z + 1.0, -t / vw.w + 3.0);
+	float sum = 0.0;
+	[unroll] for (int y = 0; y < 4; y++) {
+		[unroll] for (int x = 0; x < 4; x++) {
+			sum += uw[x] * vw[y] * b3_shadow_tap(base + float2(uo[x], vo[y]) * step, ref, origin, size);
+		}
+	}
+	return sum / 2704.0;
+}
+
+float b3_shadow_cascade(int c, float3 world, float3 N, float n_dot_l, bool pcf) {
+	float4 info = b3_shadow_value(15);
+	int count = int(info.y + 0.5);
+	int size = int(info.z + 0.5);
+	float4 texels = b3_shadow_value(13);
+	float texel_world = texels[c];
+	float depth_bias = b3_shadow_value(14)[c];
+	float scale = pcf ? clamp(texels.x / texel_world, 0.25, 1.0) : 1.0;
+	float sin_theta = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
+	float radius = pcf ? 3.0 * scale : 1.0;
+	float offset = (radius + 0.5) * 1.41421 * sin_theta * texel_world;
+	float4 p = float4(world + N * offset, 1.0);
+	float3 l = float3(dot(b3_shadow_value(3 * c), p), dot(b3_shadow_value(3 * c + 1), p), dot(b3_shadow_value(3 * c + 2), p));
+	float3 light_uv = float3(l.xy * 0.5 + 0.5, l.z);
+	if (light_uv.z < 0.0 || light_uv.z > 1.0) {
+		return 1.0;
+	}
+	float reach = (radius + 1.0) / float(size);
+	if (any(light_uv.xy < -reach) || any(light_uv.xy > 1.0 + reach)) {
+		return 1.0;
+	}
+	int2 origin = b3_shadow_origin(c, count, size);
+	float ref = light_uv.z - depth_bias;
+	if (!pcf) {
+		return b3_shadow_tap(light_uv.xy, ref, origin, size);
+	}
+	return b3_shadow_pcf(light_uv.xy, ref, scale, origin, size);
+}
+
+float b3_shadow(float3 world, float3 eye, float3 N, float n_dot_l) {
+	int mode = int(b3_shadow_value(15).x + 0.5);
+	if (mode == 0) {
+		return 1.0;
+	}
+	if (mode == 1) {
+		return b3_shadow_cascade(0, world, N, n_dot_l, false);
+	}
+	float view_z = dot(world - eye, b3_shadow_value(16).xyz);
+	float4 far_z = b3_shadow_value(12);
+	int c = 3;
+	[unroll] for (int i = 2; i >= 0; i--) {
+		if (view_z < far_z[i]) {
+			c = i;
+		}
+	}
+	float shadow = b3_shadow_cascade(c, world, N, n_dot_l, true);
+	if (c < 3) {
+		float near_z = c == 0 ? 0.0 : far_z[c - 1];
+		float blend_start = lerp(far_z[c], near_z, 0.1);
+		if (view_z > blend_start) {
+			shadow = lerp(shadow, b3_shadow_cascade(c + 1, world, N, n_dot_l, true), (view_z - blend_start) / (far_z[c] - blend_start));
+		}
+	}
+	return shadow;
+}
+
+// D3D11 keeps the greater depth (cleared to 0): a caster's clip z is 1 - l.z, so is its window depth
+float b3_caster_window_depth(float d) {
+	return 1.0 - d;
+}
+
+float4 b3_shade(float3 N, float3 V, float3 L, float4 sun, float3 base, float4 material, float alpha, float2 tone, float3 world, float3 eye) {
+	float n_dot_l = max(dot(N, L), 0.0);
+	float shadow = n_dot_l > 0.0 ? b3_shadow(world, eye, N, n_dot_l) : 1.0;
+	float3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
 	float3 ambient = b3_ibl(N, V, base, material.x, material.y);
 	return float4(b3_tonemap(direct + ambient, tone) * alpha, alpha);
 }
@@ -317,6 +445,22 @@ float3 b3_ring_surface(float3 n_obj, float3 base_color, float rings_x) {
 	return lerp(base, base * 0.35, lines);
 }
 
+bool b3_caster_hit(float3 proxy, float4 r2, float3 center, float3 axis, float half_length, float radius, bool capsule, out float depth) {
+	float3 rd = normalize(r2.xyz);
+	float3 ro = proxy - rd * 4.0 * (half_length + radius);
+	float t;
+	float coverage;
+	bool hit;
+	if (capsule) {
+		float3 n;
+		hit = b3_capsule_hit(ro, rd, center, axis, half_length, radius, t, n, coverage) && t > 0.0;
+	} else {
+		hit = b3_sphere_hit(ro, rd, center, radius, t, coverage);
+	}
+	depth = dot(r2, float4(ro + t * rd, 1.0));
+	return hit;
+}
+
 float3 b3_to_object(float3 n, float3 row0, float3 row1, float3 row2) {
 	return float3(row0.x * n.x + row1.x * n.y + row2.x * n.z, row0.y * n.x + row1.y * n.y + row2.y * n.z, row0.z * n.x + row1.z * n.y + row2.z * n.z);
 }
@@ -374,7 +518,13 @@ SHAPE_OUT vs_main(VS_IN v) {
 	world = center + float3(dot(r0.xyz, obj), dot(r1.xyz, obj), dot(r2.xyz, obj));
 #endif
 	SHAPE_OUT o;
+#if defined(B3_CASTER)
+	float4 w = float4(world, 1.0);
+	float3 l = float3(dot(material_user[0], w), dot(material_user[1], w), dot(material_user[2], w));
+	o.clip = float4(l.xy * material_user[3].z + material_user[3].xy, 1.0 - l.z, 1.0);
+#else
 	o.clip = mul(view_proj, float4(world, 1.0));
+#endif
 	o.world = world;
 	o.center = float3(r0.w, r1.w, r2.w);
 	o.params = params;
@@ -388,13 +538,47 @@ SHAPE_OUT vs_main(VS_IN v) {
 }
 
 #if defined(KIND_SPHERE) || defined(KIND_CAPSULE) || defined(KIND_SKY)
+#define B3_SHAPE_PIXEL
+#endif
+#if defined(B3_SHAPE_PIXEL)
 struct SHAPE_PIXEL {
 	float4 color : SV_Target;
 	float depth : SV_Depth;
 };
 #endif
 
-#if defined(KIND_SKY)
+#if defined(B3_CASTER)
+// the shadow caster (shaders/shapes.glsl); the layer has no viewport, so a shape larger than its cascade is cut here
+void b3_caster_clip(float3 world) {
+	float4 w = float4(world, 1.0);
+	if (abs(dot(material_user[0], w)) > 1.0 || abs(dot(material_user[1], w)) > 1.0) {
+		discard;
+	}
+}
+#if defined(KIND_CUBE) || defined(KIND_TRIANGLE)
+float4 ps_main(SHAPE_OUT i) : SV_Target {
+	b3_caster_clip(i.world);
+	return float4(b3_shadow_pack(b3_caster_window_depth(i.clip.z)), 1.0);
+}
+#else
+SHAPE_PIXEL ps_main(SHAPE_OUT i) {
+	b3_caster_clip(i.world);
+	float d;
+#if defined(KIND_CAPSULE)
+	bool hit = b3_caster_hit(i.world, material_user[2], i.center, float3(i.row0.x, i.row1.x, i.row2.x), i.params.x, i.params.y, true, d);
+#else
+	bool hit = b3_caster_hit(i.world, material_user[2], i.center, float3(0.0, 0.0, 0.0), 0.0, i.params.x, false, d);
+#endif
+	if (!hit) {
+		discard;
+	}
+	SHAPE_PIXEL o;
+	o.depth = b3_caster_window_depth(d);
+	o.color = float4(b3_shadow_pack(d), 1.0);
+	return o;
+}
+#endif
+#elif defined(KIND_SKY)
 // on the far plane of the reverse-Z depth (0): the test (greater or equal) passes only where no opaque shape is
 SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 	SHAPE_PIXEL o;
@@ -422,10 +606,11 @@ SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 	if (!hit) {
 		discard;
 	}
-	float4 clip = mul(view_proj, float4(eye + t * rd, 1.0));
+	float3 world = eye + t * rd;
+	float4 clip = mul(view_proj, float4(world, 1.0));
 	SHAPE_PIXEL o;
 	o.depth = clip.z / clip.w;
-	o.color = b3_shade(n, -rd, material_user[0].xyz, material_user[1], surface, i.material, i.color.a * coverage, material_user[2].xy);
+	o.color = b3_shade(n, -rd, material_user[0].xyz, material_user[1], surface, i.material, i.color.a * coverage, material_user[2].xy, world, eye);
 	return o;
 }
 #else
@@ -441,6 +626,6 @@ float4 ps_main(SHAPE_OUT i) : SV_Target {
 	float3 n = b3_flat_normal(i.world, eye);
 	float3 base = i.color.rgb;
 #endif
-	return b3_shade(n, normalize(eye - i.world), material_user[0].xyz, material_user[1], base, i.material, i.color.a, material_user[2].xy);
+	return b3_shade(n, normalize(eye - i.world), material_user[0].xyz, material_user[1], base, i.material, i.color.a, material_user[2].xy, i.world, eye);
 }
 #endif
