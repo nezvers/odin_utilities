@@ -36,12 +36,13 @@ float b3_shadow_tap(float2 uv, float ref, int c, int size) {
 	return shadow_map.SampleCmpLevelZero(shadow_smp, (clamp(uv, edge, 1.0 - edge) + quadrant) * sun_shadow_info.z, ref);
 }
 
-float b3_shadow_cascade(int c, float3 world, float3 N, float n_dot_l) {
+// `pcf` false is SIMPLE's single tap with its offset of one texel
+float b3_shadow_cascade(int c, float3 world, float3 N, float n_dot_l, bool pcf) {
 	int size = int(sun_shadow_info.z / sun_shadow_info.y + 0.5);
 	float texel_world = sun_shadow_texels[c];
-	float scale = clamp(sun_shadow_texels.x / texel_world, 0.25, 1.0);
+	float scale = pcf ? clamp(sun_shadow_texels.x / texel_world, 0.25, 1.0) : 1.0;
 	float sin_theta = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
-	float radius = 3.0 * scale;
+	float radius = pcf ? 3.0 * scale : 1.0;
 	float4 clip = mul(sun_shadow_matrices[c], float4(world + N * ((radius + 0.5) * 1.41421 * sin_theta * texel_world), 1.0));
 	float3 ndc = clip.xyz / clip.w;
 	float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
@@ -53,10 +54,13 @@ float b3_shadow_cascade(int c, float3 world, float3 N, float n_dot_l) {
 	if (any(uv < -reach) || any(uv > 1.0 + reach)) {
 		return 1.0;
 	}
+	if (!pcf) {
+		return b3_shadow_tap(uv, depth + sun_shadow_biases[c], c, size);
+	}
 	return r_shadow_pcf(uv, depth + sun_shadow_biases[c], scale, c, size);
 }
 
-// SIMPLE: the layer's own lookup (one compare); CASCADED: the cascade of the view distance with the official 16 tap kernel, the last 10 % of
+// SIMPLE: box3d's single tap on the layer's one map (raylib's arithmetic); CASCADED: the cascade of the view distance with the official 16 tap kernel, the last 10 % of
 // a cascade blended into the next
 float b3_shadow(float3 world, float3 eye, float3 N, float n_dot_l) {
 	int count = int(sun_shadow_info.x + 0.5);
@@ -65,16 +69,16 @@ float b3_shadow(float3 world, float3 eye, float3 N, float n_dot_l) {
 	}
 	float view_z = -mul(view, float4(world, 1.0)).z;
 	if (count == 1) {
-		return r3d_sun_shadow(world, N, n_dot_l, view_z);
+		return b3_shadow_cascade(0, world, N, n_dot_l, false);
 	}
 	int c = r3d_sun_shadow_cascade(view_z);
-	float shadow = b3_shadow_cascade(c, world, N, n_dot_l);
+	float shadow = b3_shadow_cascade(c, world, N, n_dot_l, true);
 	if (c < count - 1) {
 		float far_z = sun_shadow_splits[c];
 		float near_z = c == 0 ? 0.0 : sun_shadow_splits[max(c - 1, 0)];
 		float blend_start = lerp(far_z, near_z, 0.1);
 		if (view_z > blend_start) {
-			shadow = lerp(shadow, b3_shadow_cascade(min(c + 1, 3), world, N, n_dot_l), (view_z - blend_start) / (far_z - blend_start));
+			shadow = lerp(shadow, b3_shadow_cascade(min(c + 1, 3), world, N, n_dot_l, true), (view_z - blend_start) / (far_z - blend_start));
 		}
 	}
 	return shadow;

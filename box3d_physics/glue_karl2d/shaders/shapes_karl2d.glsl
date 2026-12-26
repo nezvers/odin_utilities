@@ -6,7 +6,7 @@
 // w of [0] .. [3] turbidity, fade, exposure, saturation. The layer's projection is reverse-Z with GL's clip range: an impostor writes
 // ndc z * 0.5 + 0.5, the sky the far plane (0). Shadows are the layer's sun shadow (`r3d_shadow_begin`, SIMPLE one map, CASCADED one per
 // quadrant): `B3_LAYER_CASTER` in front makes the caster of the kind (the light's view_proj of the cascade, only the depth counts, spheres
-// and capsules traced along the sun), and the shapes read the map through B3_SUN_SHADOW_HOOK: SIMPLE with `r3d_sun_shadow`, CASCADED with
+// and capsules traced along the sun), and the shapes read the map through B3_SUN_SHADOW_HOOK: SIMPLE with the single tap of shapes.glsl, CASCADED with
 // the official kernel of shapes.glsl whose taps are one hardware compare each (R_SHADOW_TAP).
 
 VARYING vec3 v_world;
@@ -76,13 +76,13 @@ float b3_layer_tap(vec2 uv, float ref, ivec2 origin, int size) {
 
 float r_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size);
 
-// b3_shadow_cascade of shapes.glsl on the layer's cascade c
-float b3_layer_cascade(int c, vec3 world, vec3 N, float n_dot_l) {
+// b3_shadow_cascade of shapes.glsl on the layer's cascade c: `pcf` false is SIMPLE's single tap with its offset of one texel
+float b3_layer_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
 	int size = int(sun_shadow_info.z / sun_shadow_info.y + 0.5);
 	float texel_world = sun_shadow_texels[c];
-	float scale = clamp(sun_shadow_texels.x / texel_world, 0.25, 1.0);
+	float scale = pcf ? clamp(sun_shadow_texels.x / texel_world, 0.25, 1.0) : 1.0;
 	float sin_theta = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
-	float radius = 3.0 * scale;
+	float radius = pcf ? 3.0 * scale : 1.0;
 	vec4 clip = sun_shadow_matrices[c] * vec4(world + N * ((radius + 0.5) * 1.41421 * sin_theta * texel_world), 1.0);
 	vec3 ndc = clip.xyz / clip.w;
 	vec2 uv = ndc.xy * 0.5 + 0.5;
@@ -94,10 +94,14 @@ float b3_layer_cascade(int c, vec3 world, vec3 N, float n_dot_l) {
 	if (any(lessThan(uv, vec2(-reach))) || any(greaterThan(uv, vec2(1.0 + reach)))) {
 		return 1.0;
 	}
+	if (!pcf) {
+		return b3_layer_tap(uv, depth + sun_shadow_biases[c], ivec2(c, 0), size);
+	}
 	return r_shadow_pcf(uv, depth + sun_shadow_biases[c], scale, ivec2(c, 0), size);
 }
 
-// SIMPLE: the layer's own lookup (one compare); CASCADED: the cascade of the view distance with the official kernel, the last 10 % of a
+// SIMPLE: box3d's single tap on the layer's one map (raylib's arithmetic; the layer's own `r3d_sun_shadow` darkened lit walls under a low
+// sun); CASCADED: the cascade of the view distance with the official kernel, the last 10 % of a
 // cascade blended into the next (b3_shadow of shapes.glsl)
 // it always answers: the packed map of shapes.glsl is raylib's
 bool b3_layer_shadow(vec3 world, vec3 N, float n_dot_l, out float value) {
@@ -108,17 +112,17 @@ bool b3_layer_shadow(vec3 world, vec3 N, float n_dot_l, out float value) {
 	}
 	float view_z = -(view * vec4(world, 1.0)).z;
 	if (count == 1) {
-		value = r3d_sun_shadow(world, N, n_dot_l, view_z);
+		value = b3_layer_cascade(0, world, N, n_dot_l, false);
 		return true;
 	}
 	int c = r3d_sun_shadow_cascade(view_z);
-	value = b3_layer_cascade(c, world, N, n_dot_l);
+	value = b3_layer_cascade(c, world, N, n_dot_l, true);
 	if (c < count - 1) {
 		float far_z = sun_shadow_splits[c];
 		float near_z = c == 0 ? 0.0 : sun_shadow_splits[max(c - 1, 0)];
 		float blend_start = mix(far_z, near_z, 0.1);
 		if (view_z > blend_start) {
-			value = mix(value, b3_layer_cascade(min(c + 1, 3), world, N, n_dot_l), (view_z - blend_start) / (far_z - blend_start));
+			value = mix(value, b3_layer_cascade(min(c + 1, 3), world, N, n_dot_l, true), (view_z - blend_start) / (far_z - blend_start));
 		}
 	}
 	return true;

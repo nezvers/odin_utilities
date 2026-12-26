@@ -191,6 +191,15 @@ script_head: []kit.Step = {
     kit.Wait(3),
     kit.Capture("box3d_physics_render_settings"),
     kit.Wait(1),
+    // the same low sun with the official cascades: the reference for SIMPLE on both frameworks
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        host.render.shadow = i32(b3_odin.GpuShadowMode.CASCADED)
+        b3_odin.gpu_shadow_mode = .CASCADED
+        return true
+    }, "the shadow mode changes to cascaded"),
+    kit.Wait(2),
+    kit.Capture("box3d_physics_render_cascaded"),
+    kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || b3_odin.gpu_ibl.version > 1 }, "a new sun bakes the IBL again"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         b3_odin.HostRenderReset(host)
