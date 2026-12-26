@@ -50,7 +50,7 @@ What it does, and what a game of yours can take from it (`session.odin`):
 To put it on a site: `odin run demo_karl2d/build_web` and upload `demo_karl2d/web/bin/web`; `-define:RELAY=N` (through `--relay N`) picks a relay near your players.
 Web players leave the relay for a direct channel by themselves.
 `--play` tests it for real, with headless browsers and a live relay.
-With a relay running (`odin run tool/relay -- serve`), `odin run demo_raylib -- --relay 127.0.0.1 --room NAME` (and `demo_karl2d`) adds "Host room on the relay" and "Join the room" to the menu: a rollback match in which a guest takes the room over when the host leaves or is lost, and the game goes on. `odin run tool/coinbot -- --rollback --relay 127.0.0.1 --room NAME --players 3 --host --leave-at-tick 300` (plus two guests without `--host`) plays the same menu code without windows.
+With a relay running (`odin run tool/relay -- serve`), the menu of `odin run demo_raylib` (and `demo_karl2d`) has a relay address field and a room name field with "Host room on the relay" and "Join the room" (`-- --relay 127.0.0.1 --room NAME` fills them in): a rollback match in which a guest takes the room over when the host leaves or is lost, and the game goes on. `odin run tool/coinbot -- --rollback --relay 127.0.0.1 --room NAME --players 3 --host --leave-at-tick 300` (plus two guests without `--host`) plays the same menu code without windows.
 
 To try two computers without anybody at the keys, `odin run tool/coinbot -- --host` on one and `-- --join <code>` on the other play a match with bots and print ping, loss and corrections.
 

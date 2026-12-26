@@ -72,7 +72,6 @@ main :: proc() {
     if relay != "" || room != "" {
         if relay == "" || room == "" || !rollback { fmt.eprintln("--relay IP and --room NAME go together, with --rollback"); os.exit(2) }
         relay_link.RelayDriverFromArgs({"--relay", relay, "--room", room})
-        if !demo_common.relay_available() { fmt.eprintln("bad --relay address"); os.exit(2) }
     } else if hosting == (code != "") {
         fmt.eprintln("one of --host or --join <code>")
         os.exit(2)
