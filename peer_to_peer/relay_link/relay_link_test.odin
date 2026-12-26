@@ -227,6 +227,17 @@ server_run :: proc(data: rawptr) {
 // first player, the same world on both. The game's side of it is `RelayMatch` (match.odin): the test only plays and stops the host.
 @(test)
 test_the_match_goes_on_with_a_guest_as_the_new_host :: proc(t: ^testing.T) {
+    handoff_match(t, "match6", false)
+}
+
+// The player first in line cannot reach the relay's HTTP side: after SUCCESSOR_MS the next one takes the room, and the first follows once it can call again.
+@(test)
+test_a_silent_successor_is_passed_over :: proc(t: ^testing.T) {
+    handoff_match(t, "match7", true)
+}
+
+@(private = "file")
+handoff_match :: proc(t: ^testing.T, room: string, first_blocked: bool) {
     server: Server
     server.tcp, server.http = new(relay.TcpServer), new(relay.HttpServer)
     defer { free(server.tcp); free(server.http) }
@@ -243,7 +254,7 @@ test_the_match_goes_on_with_a_guest_as_the_new_host :: proc(t: ^testing.T) {
     games: [3]^demo.Rollback
     for i in 0 ..< 3 { games[i] = new(demo.Rollback) }
     defer { for i in 0 ..< 3 { RelayMatchClose(&matches[i]); free(games[i]) } }
-    testing.expect(t, RelayMatchHost(&matches[0], games[0], net.IP4_Loopback, port, http_port, "match6"))
+    testing.expect(t, RelayMatchHost(&matches[0], games[0], net.IP4_Loopback, port, http_port, room))
     now: i64 = 1000
     step :: proc(matches: ^[3]RelayMatch, alive: [3]bool, now: ^i64) {
         now^ += 16
@@ -254,7 +265,7 @@ test_the_match_goes_on_with_a_guest_as_the_new_host :: proc(t: ^testing.T) {
     }
     alive: [3]bool = {true, true, true}
     for guest in 1 ..= 2 {
-        testing.expect(t, RelayMatchGuest(&matches[guest], games[guest], net.IP4_Loopback, port, http_port, "match6"))
+        testing.expect(t, RelayMatchGuest(&matches[guest], games[guest], net.IP4_Loopback, port, http_port, room))
         for _ in 0 ..< 600 {
             step(&matches, alive, &now)
             if p2p.LinkPeerCount(matches[0].link) == guest && p2p.LinkPeerCount(matches[guest].link) == 1 { break }
@@ -279,20 +290,23 @@ test_the_match_goes_on_with_a_guest_as_the_new_host :: proc(t: ^testing.T) {
     // the host's computer is gone: its relay connection ends, its Link goes silent
     ClientClose(matches[0].client)
     alive[0] = false
+    matches[1].http_blocked = first_blocked
+    taker: int = 2 if first_blocked else 1
     for frame in 300 ..< 3500 {
         step(&matches, alive, &now)
         play(games, alive, frame, now)
-        if matches[1].handoffs >= 1 && matches[2].handoffs >= 1 && !matches[1].claimed && games[2].link == matches[2].link && !games[2].following && frame > 600 { break }
+        if first_blocked && matches[2].handoffs == 1 { matches[1].http_blocked = false }
+        if matches[1].handoffs >= 1 && matches[2].handoffs >= 1 && !matches[1].claimed && !matches[2].claimed && games[1].link == matches[1].link && games[2].link == matches[2].link && !games[1].following && !games[2].following && frame > 600 { break }
     }
     testing.expect_value(t, matches[1].handoffs, 1)
     testing.expect_value(t, matches[2].handoffs, 1)
-    testing.expect_value(t, matches[1].generation, 1)
+    testing.expect_value(t, matches[taker].generation, 1)
     for frame in 0 ..< 600 {
         step(&matches, alive, &now)
         play(games, alive, 3500 + frame, now)
     }
     a, b := &games[1].sync, &games[2].sync
-    testing.expect(t, games[1].is_host && !games[2].is_host)
+    testing.expect(t, games[taker].is_host && !games[3 - taker].is_host)
     testing.expect_value(t, games[1].count, 2)
     testing.expect_value(t, games[2].count, 2)
     testing.expect_value(t, a.active, u32(0b110))
