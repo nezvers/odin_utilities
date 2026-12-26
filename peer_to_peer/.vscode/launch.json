@@ -162,6 +162,26 @@
             }
         },
         {
+            "name": "Run relay_match host (3 players, host dies)",
+            "request": "launch",
+            "preLaunchTask": "Build Relay match",
+            "args": ["--host", "room", "--players", "3", "--die-at-tick", "300"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_relay_match.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_relay_match.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_relay_match.bin"
+            }
+        },
+        {
             "name": "Run pair_windows (rollback in 3 windows)",
             "request": "launch",
             "preLaunchTask": "Build Pair windows",
