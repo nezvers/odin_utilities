@@ -22,7 +22,7 @@ Odin bindings for Box3D (Erin Catto, MIT, <https://github.com/erincatto/box3d>) 
 - `samples/<name>/`: one package per `sample_<name>.cpp`, registers with `@(init)`; `demo_common` imports them all.
 
 ## Controls
-RMB orbit, MMB (or Shift+RMB) pan, wheel zoom, LMB grab a body, Shift+LMB shoot, `[` `]` previous or next sample, R restart, P pause, `.` single step, F or Home reset the view, Tab hides the panels.
+RMB orbit, MMB (or Shift+RMB) pan, wheel zoom, LMB grab a body, Shift+LMB shoot, `[` `]` previous or next sample, R restart, P pause, `.` single step, F or Home reset the view, Tab hides the panels. With a GPU drawer the "Render settings" checkbox of the controls opens the official Render settings: shadow mode (none, simple, cascaded), image based light on or off, exposure, sun strength, saturation, sun direction and sky turbidity.
 
 ## Known limits
 - Without a GPU drawer (headless tests) the renderer is software projected: a scene of ten thousand bodies is slow in the debug build, big benchmarks use their debug sizes (`-define:BOX3D_BENCHMARK_FULL=true` for the full ones).

@@ -104,13 +104,15 @@ float b3_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
 	return shadow;
 }
 
-// The sun (`sun.rgb` = radiance) shadowed, and the image based ambient of the official shaders, tone mapped and premultiplied. A surface
+// The sun (`sun.rgb` = radiance) shadowed, and the image based ambient of the official shaders (`sun.a` 0), or with the IBL switched off
+// the flat ambient `base * sun.a` (pbrEvaluateAmbient), tone mapped and premultiplied. A surface
 // turned away from the sun gets no direct light, so it skips the shadow lookup.
 vec4 b3_shade(vec3 N, vec3 V, vec3 L, vec4 sun, vec3 base, vec4 material, float alpha, vec2 tone, vec3 world, vec3 eye) {
 	float n_dot_l = max(dot(N, L), 0.0);
 	float shadow = n_dot_l > 0.0 ? b3_shadow(world, eye, N, n_dot_l) : 1.0;
 	vec3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
-	vec3 ambient = r_ibl(N, V, base, material.x, material.y);
+	vec3 ambient = base * sun.a;
+	if (sun.a <= 0.0) { ambient = r_ibl(N, V, base, material.x, material.y); }
 	return vec4(r_tonemap(direct + ambient, tone) * alpha, alpha);
 }
 
