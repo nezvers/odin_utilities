@@ -134,81 +134,20 @@ test_shadow_frame :: proc(eye: Vec3, yaw: f32) -> (frame: GpuFrame) {
     return
 }
 
-// The cascades split the view as PSSM, and every point of a cascade's slice of the view lands inside its map and its depth range
+// The modes: SIMPLE one map over the near part of the view, CASCADED four from the official split distances, OFF none
 @(test)
-test_shadow_cascades_cover_their_slices :: proc(t: ^testing.T) {
-    testing.expect(t, abs(GpuShadowSplit(0, 4, 10, 50) - 10) < 1e-4, "the first split is the near distance")
-    testing.expect(t, abs(GpuShadowSplit(4, 4, 10, 50) - 50) < 1e-3, "the last split is the far distance")
-    aspect: f32 = 16.0 / 9.0
+test_shadow_modes :: proc(t: ^testing.T) {
     frame: GpuFrame = test_shadow_frame({3, 6, 12}, 0.4)
-    for mode in ([2]GpuShadowMode{.SIMPLE, .CASCADED}) {
-        s: GpuShadow = GpuShadowFit(frame, aspect, mode)
-        testing.expect_value(t, s.count, mode == .SIMPLE ? 1 : GPU_SHADOW_CASCADES)
-        for c in 0 ..< s.count {
-            near: f32 = mode == .SIMPLE ? frame.near : GpuShadowSplit(c, 4, GPU_SHADOW_SPLIT_NEAR, GPU_SHADOW_SPLIT_FAR)
-            far: f32 = s.far_view_z[c]
-            if c > 0 { testing.expect(t, far > s.far_view_z[c - 1], "splits grow") }
-            for i in 0 ..= 4 {
-                for sx in ([3]f32{-1, 0, 1}) {
-                    for sy in ([3]f32{-1, 0, 1}) {
-                        d: f32 = near + (far - near) * f32(i) / 4
-                        h: f32 = d * frame.tan_half_fov
-                        p: Vec3 = frame.eye + frame.look * d + frame.right * (sx * h * aspect) + frame.up * (sy * h)
-                        l: Vec3 = GpuShadowProject(s, c, p)
-                        if abs(l.x) > 1.0001 || abs(l.y) > 1.0001 || l.z < 0 || l.z > 1 {
-                            testing.expectf(t, false, "%v cascade %d: %v of the view at %v lands at %v", mode, c, p, d, l)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    s: GpuShadow = GpuShadowFit(frame, aspect, .CASCADED)
-    p: Vec3 = frame.eye + frame.look * 12
-    testing.expect(t, GpuShadowProject(s, 0, p + frame.sun_dir).z < GpuShadowProject(s, 0, p).z, "nearer the sun is a smaller depth")
-    off: GpuShadow = GpuShadowFit(frame, aspect, .OFF)
+    simple: GpuShadow = GpuShadowFit(frame, 1.5, .SIMPLE)
+    testing.expect_value(t, simple.count, 1)
+    testing.expect_value(t, simple.map_size, GPU_SHADOW_SIMPLE_SIZE)
+    testing.expect_value(t, simple.fits[0].far, GPU_SHADOW_SIMPLE_FAR)
+    cascaded: GpuShadow = GpuShadowFit(frame, 1.5, .CASCADED)
+    testing.expect_value(t, cascaded.count, GPU_SHADOW_CASCADES)
+    testing.expect_value(t, cascaded.map_size, 2 * GPU_SHADOW_CASCADE_SIZE)
+    testing.expect(t, abs(cascaded.fits[0].near - GPU_SHADOW_SPLIT_NEAR) < 1e-4 && abs(cascaded.fits[3].far - GPU_SHADOW_SPLIT_FAR) < 1e-3, "the official split distances")
+    off: GpuShadow = GpuShadowFit(frame, 1.5, .OFF)
     testing.expect_value(t, off.count, 0)
-}
-
-// FitCascade's texel snap: turning the camera about its eye moves a cascade by whole texels only, so a still shadow edge does not crawl
-@(test)
-test_shadow_cascades_move_by_whole_texels :: proc(t: ^testing.T) {
-    aspect: f32 = 16.0 / 9.0
-    p: Vec3 = {1.3, 0.2, -4.1}
-    a: GpuShadow = GpuShadowFit(test_shadow_frame({0, 4, 8}, 0), aspect, .CASCADED)
-    b: GpuShadow = GpuShadowFit(test_shadow_frame({0, 4, 8}, 0.05), aspect, .CASCADED)
-    for c in 0 ..< GPU_SHADOW_CASCADES {
-        la: Vec3 = GpuShadowProject(a, c, p)
-        lb: Vec3 = GpuShadowProject(b, c, p)
-        half: f32 = f32(a.size) / 2
-        for k in 0 ..< 2 {
-            moved: f32 = (la[k] - lb[k]) * half
-            if abs(moved - math.round(moved)) > 0.02 {
-                testing.expectf(t, false, "cascade %d axis %d moved by %v texels", c, k, moved)
-            }
-        }
-    }
-}
-
-// b3_shadow_pack / b3_shadow_unpack of shaders/shapes.glsl (the arithmetic copied): 24 bits survive the RGBA8 store, the white clear
-// reads as farther than any depth
-@(test)
-test_shadow_depth_survives_rgba8 :: proc(t: ^testing.T) {
-    pack :: proc(d: f32) -> [3]f32 {
-        enc: [3]f32 = clamp(d, 0, 0.99999) * [3]f32{1, 255, 65025}
-        enc -= {math.floor(enc.x), math.floor(enc.y), math.floor(enc.z)}
-        return enc - [3]f32{enc.y, enc.z, enc.z} * [3]f32{1.0 / 255, 1.0 / 255, 0}
-    }
-    unpack :: proc(c: [3]f32) -> f32 { return c.x + c.y / 255 + c.z / 65025 }
-    worst: f32
-    for i in 0 ..< 10000 {
-        d: f32 = f32(i) / 10000 + 0.0000371
-        c: [3]f32 = pack(d)
-        stored: [3]f32 = {math.round(c.x * 255) / 255, math.round(c.y * 255) / 255, math.round(c.z * 255) / 255}
-        worst = max(worst, abs(unpack(stored) - d))
-    }
-    testing.expectf(t, worst < 1.0 / (1 << 22), "worst error %v", worst)
-    testing.expect(t, unpack({1, 1, 1}) > 1, "the white clear is lit")
 }
 
 // The shadow row of the atlas: its own row after the BRDF table, the mode, count and sizes where the shaders read them
@@ -220,9 +159,6 @@ test_shadow_row_layout :: proc(t: ^testing.T) {
     s: GpuShadow = GpuShadowFit(frame, 1.5, .CASCADED)
     texels: [GPU_SHADOW_TEXELS][4]f32 = GpuShadowTexels(s, frame)
     testing.expect_value(t, texels[15], [4]f32{f32(GpuShadowMode.CASCADED), 4, GPU_SHADOW_CASCADE_SIZE, 2 * GPU_SHADOW_CASCADE_SIZE})
-    testing.expect_value(t, texels[5], s.rows[1][2])
-    testing.expect_value(t, texels[12], s.far_view_z)
-    offset, scale := GpuShadowQuadrant(s, 3)
-    testing.expect_value(t, offset, [2]f32{0.5, 0.5})
-    testing.expect_value(t, scale, 0.5)
+    testing.expect_value(t, texels[5], s.fits[1].rows[2])
+    testing.expect_value(t, texels[12], [4]f32{s.fits[0].far, s.fits[1].far, s.fits[2].far, s.fits[3].far})
 }

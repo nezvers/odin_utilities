@@ -8,9 +8,10 @@ package box3d_odin
 // The official renderer keeps depth in a depth texture array read with a comparison sampler. Here it is one depth texture with the
 // cascades in its four quadrants, read with a comparison sampler too (one hardware compare per tap, `B3_SHADOW_TAP` of
 // shaders/shapes.glsl): on raylib the `ShadowMap` of rendering/glue_raylib, on Karl2D the layer's sun shadow with these splits. The light matrices map a world point to (x, y) in [-1, 1] of the cascade and its depth from the sun's side in [0, 1]
-// (orthographic: three rows).
+// (orthographic: three rows). The fit itself (splits, slice spheres, texel snap, rows, biases) is rendering's (`rendering/lighting`, the same
+// as the Karl2D layer's); this file keeps box3d's choices of mode, distances and sizes and the atlas row the shaders read.
 
-import "core:math"
+import rlight "../rendering/lighting"
 
 GpuShadowMode :: enum u8 { OFF, SIMPLE, CASCADED }
 
@@ -20,9 +21,7 @@ GPU_SHADOW_SIMPLE_SIZE :: 2048
 GPU_SHADOW_SPLIT_NEAR :: 10.0            // SHADOW_SPLIT_NEAR, view distances
 GPU_SHADOW_SPLIT_FAR :: 50.0             // SHADOW_SPLIT_FAR
 GPU_SHADOW_SIMPLE_FAR :: 30.0            // the one map of SIMPLE covers the view up to here
-GPU_SHADOW_LAMBDA :: 0.5                 // PSSM_LAMBDA
-GPU_SHADOW_CASTER_MARGIN :: 50.0         // CASTER_MARGIN_M
-GPU_SHADOW_DEPTH_BIAS_TEXELS :: 0.5      // DEPTH_BIAS_TEXELS
+GPU_SHADOW_LAMBDA :: rlight.SHADOW_SPLIT_LAMBDA
 // The row of the scene data texture (the IBL atlas, scene_ibl.odin) the shaders read the shadow values from, and its texels:
 //   0 .. 11  cascade c: its three matrix rows at 3c .. 3c + 2
 //   12       far view distance of each cascade   13  one texel in world units   14  depth bias in light depth units
@@ -49,121 +48,47 @@ when B3_SHADOW == "off" {
 gpu_shadow_mode: GpuShadowMode = GPU_SHADOW_DEFAULT
 
 GpuShadow :: struct {
-    mode:         GpuShadowMode,
-    count:        int,                    // cascades drawn: 0, 1 or 4
-    size:         int,                    // texels of one cascade
-    map_size:     int,                    // texels of the render texture (4 cascades: 2 x 2 quadrants)
-    rows:         [GPU_SHADOW_CASCADES][3][4]f32,
-    far_view_z:   [GPU_SHADOW_CASCADES]f32,
-    texel_world:  [GPU_SHADOW_CASCADES]f32,
-    depth_bias:   [GPU_SHADOW_CASCADES]f32,
+    mode:     GpuShadowMode,
+    count:    int,                    // cascades drawn: 0, 1 or 4
+    size:     int,                    // texels of one cascade
+    map_size: int,                    // texels of the depth map (4 cascades: 2 x 2 quadrants)
+    fits:     [GPU_SHADOW_CASCADES]rlight.ShadowFit,
 }
 
-// ComputeSplitDistance: PSSM, uniform and logarithmic blended
-GpuShadowSplit :: proc "contextless" (i, count: int, near, far: f32) -> f32 {
-    fi: f32 = f32(i) / f32(count)
-    u: f32 = near + (far - near) * fi
-    l: f32 = near * math.pow(far / near, fi)
-    return GPU_SHADOW_LAMBDA * l + (1 - GPU_SHADOW_LAMBDA) * u
-}
-
-// SliceBoundingSphere: the centroid of the eight corners of the view slice [near, far] and the largest distance to one (the same for any
-// turn of the camera about its eye, which keeps the texel snap steady)
-@(private="file")
-sliceSphere :: proc "contextless" (frame: GpuFrame, aspect, near, far: f32) -> (center: Vec3, radius: f32) {
-    corners: [8]Vec3
-    for d, s in ([2]f32{near, far}) {
-        h: f32 = d * frame.tan_half_fov
-        w: f32 = h * aspect
-        c: Vec3 = frame.eye + frame.look * d
-        for j in 0 ..< 4 {
-            sx: f32 = (j & 1) != 0 ? w : -w
-            sy: f32 = (j & 2) != 0 ? h : -h
-            corners[s * 4 + j] = c + frame.right * sx + frame.up * sy
-        }
+// The settings of a mode (count 0: none)
+GpuShadowSettings :: proc "contextless" (frame: GpuFrame, mode: GpuShadowMode) -> rlight.ShadowSettings {
+    switch mode {
+    case .OFF:
+        return {}
+    case .SIMPLE:
+        return {cascades = 1, size = GPU_SHADOW_SIMPLE_SIZE, near = frame.near, far = GPU_SHADOW_SIMPLE_FAR}
+    case .CASCADED:
+        return {cascades = GPU_SHADOW_CASCADES, size = GPU_SHADOW_CASCADE_SIZE, near = GPU_SHADOW_SPLIT_NEAR, far = GPU_SHADOW_SPLIT_FAR, lambda = GPU_SHADOW_LAMBDA}
     }
-    for c in corners { center += c }
-    center /= 8
-    for c in corners { radius = max(radius, Vec3Length(c - center)) }
-    return center, max(radius, 0.01)
-}
-
-// FitCascade: an orthographic light frustum around the slice's sphere, its centre snapped to a lattice of whole texels on the light's own
-// axes, the near plane pulled toward the sun by the caster margin
-@(private="file")
-fitCascade :: proc "contextless" (frame: GpuFrame, aspect, near, far: f32, size: int) -> (rows: [3][4]f32, radius: f32) {
-    center: Vec3
-    center, radius = sliceSphere(frame, aspect, near, far)
-    sun: Vec3 = frame.sun_dir
-    up: Vec3 = abs(sun.y) > 0.999 ? {0, 0, 1} : {0, 1, 0}
-    forward: Vec3 = -sun
-    right: Vec3 = Vec3Normalize(Vec3Cross(forward, up))
-    light_up: Vec3 = Vec3Cross(right, forward)
-    step: f32 = 2 * radius / f32(size)
-    ax: f32 = Vec3Dot(right, center)
-    ay: f32 = Vec3Dot(light_up, center)
-    center += right * (math.round(ax / step) * step - ax) + light_up * (math.round(ay / step) * step - ay)
-    eye: Vec3 = center + sun * (radius + GPU_SHADOW_CASTER_MARGIN)
-    depth_range: f32 = 2 * radius + GPU_SHADOW_CASTER_MARGIN
-    rows[0] = {right.x / radius, right.y / radius, right.z / radius, -Vec3Dot(right, center) / radius}
-    rows[1] = {light_up.x / radius, light_up.y / radius, light_up.z / radius, -Vec3Dot(light_up, center) / radius}
-    rows[2] = {forward.x / depth_range, forward.y / depth_range, forward.z / depth_range, -Vec3Dot(forward, eye) / depth_range}
-    return
+    return {}
 }
 
 // FitShadows for the mode in use (`aspect` of the picture)
 GpuShadowFit :: proc "contextless" (frame: GpuFrame, aspect: f32, mode: GpuShadowMode) -> (s: GpuShadow) {
     s.mode = mode
-    switch mode {
-    case .OFF:
-        return
-    case .SIMPLE:
-        s.count, s.size, s.map_size = 1, GPU_SHADOW_SIMPLE_SIZE, GPU_SHADOW_SIMPLE_SIZE
-        radius: f32
-        s.rows[0], radius = fitCascade(frame, aspect, frame.near, GPU_SHADOW_SIMPLE_FAR, s.size)
-        s.far_view_z[0] = GPU_SHADOW_SIMPLE_FAR
-        s.texel_world[0] = 2 * radius / f32(s.size)
-        s.depth_bias[0] = GPU_SHADOW_DEPTH_BIAS_TEXELS * s.texel_world[0] / (2 * radius + GPU_SHADOW_CASTER_MARGIN)
-    case .CASCADED:
-        s.count, s.size, s.map_size = GPU_SHADOW_CASCADES, GPU_SHADOW_CASCADE_SIZE, 2 * GPU_SHADOW_CASCADE_SIZE
-        for i in 0 ..< GPU_SHADOW_CASCADES {
-            near: f32 = GpuShadowSplit(i, GPU_SHADOW_CASCADES, GPU_SHADOW_SPLIT_NEAR, GPU_SHADOW_SPLIT_FAR)
-            far: f32 = GpuShadowSplit(i + 1, GPU_SHADOW_CASCADES, GPU_SHADOW_SPLIT_NEAR, GPU_SHADOW_SPLIT_FAR)
-            radius: f32
-            s.rows[i], radius = fitCascade(frame, aspect, near, far, s.size)
-            s.far_view_z[i] = far
-            s.texel_world[i] = 2 * radius / f32(s.size)
-            s.depth_bias[i] = GPU_SHADOW_DEPTH_BIAS_TEXELS * s.texel_world[i] / (2 * radius + GPU_SHADOW_CASTER_MARGIN)
-        }
-    }
+    settings: rlight.ShadowSettings = GpuShadowSettings(frame, mode)
+    view: rlight.ShadowView = {eye = frame.eye, look = frame.look, right = frame.right, up = frame.up, tan_half_fov = frame.tan_half_fov, aspect = aspect}
+    s.fits, s.count = rlight.ShadowFitCascades(view, frame.sun_dir, settings)
+    s.size = settings.size
+    s.map_size = s.count > 1 ? 2 * settings.size : settings.size
     return
-}
-
-// Where cascade `c` lies in the map, in the map's clip space: casters draw at clip.xy * scale + offset (a quadrant of four, or all of it)
-GpuShadowQuadrant :: proc "contextless" (s: GpuShadow, c: int) -> (offset: [2]f32, scale: f32) {
-    if s.count == 1 { return {0, 0}, 1 }
-    return {(c % 2) == 0 ? -0.5 : 0.5, (c / 2) == 0 ? -0.5 : 0.5}, 0.5
 }
 
 // The texels of GPU_SHADOW_ROW
 GpuShadowTexels :: proc "contextless" (s: GpuShadow, frame: GpuFrame) -> (texels: [GPU_SHADOW_TEXELS][4]f32) {
     for c in 0 ..< GPU_SHADOW_CASCADES {
-        for k in 0 ..< 3 { texels[3 * c + k] = s.rows[c][k] }
+        f: rlight.ShadowFit = s.fits[c]
+        for k in 0 ..< 3 { texels[3 * c + k] = f.rows[k] }
+        texels[12][c] = f.far
+        texels[13][c] = f.texel_world
+        texels[14][c] = f.depth_bias
     }
-    texels[12] = s.far_view_z
-    texels[13] = s.texel_world
-    texels[14] = s.depth_bias
     texels[15] = {f32(s.mode), f32(s.count), f32(s.size), f32(s.map_size)}
     texels[16] = {frame.look.x, frame.look.y, frame.look.z, 0}
     return
-}
-
-// Light space of cascade `c` for a world point: (x, y) in [-1, 1], depth in [0, 1] from the sun's side
-GpuShadowProject :: proc "contextless" (s: GpuShadow, c: int, p: Vec3) -> Vec3 {
-    r: [3][4]f32 = s.rows[c]
-    return {
-        r[0].x * p.x + r[0].y * p.y + r[0].z * p.z + r[0].w,
-        r[1].x * p.x + r[1].y * p.y + r[1].z * p.z + r[1].w,
-        r[2].x * p.x + r[2].y * p.y + r[2].z * p.z + r[2].w,
-    }
 }

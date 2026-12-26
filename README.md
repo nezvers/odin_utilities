@@ -44,7 +44,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ [Atlas Packer][atlas_packer] `odin run atlas_packer/demo_raylib -out:atlas_packer/demo.exe`
 - ✅ Box2d Odin `odin run box2d_physics/demo_raylib`
 - ✅ Box3d Odin `odin run box3d_physics/demo_raylib`
-- ✅ rendering: the pieces for drawing meshes (mesh types, test meshes, textures with mipmaps, orbit camera, CPU rasterizer with normal maps, GPU renderers for raylib and Karl2D, a demo that compares them) `cd rendering && odin test software`
+- ✅ rendering: the pieces for drawing meshes (mesh types, test meshes, textures with mipmaps, orbit camera, CPU rasterizer with normal maps, GPU renderers for raylib and Karl2D with sun shadows, the shared shadow fit, a demo that compares them) `cd rendering && odin test software`
 - ✅ meshoptimizer: bindings, command line tool and a model viewer `odin run meshoptimizer/demo_raylib`
 - ✅ Game math `odin run game_math/demo_raylib`
 - ✅ Noise `odin run noise/demo_raylib`

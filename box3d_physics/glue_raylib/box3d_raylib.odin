@@ -461,7 +461,7 @@ drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow) {
         for c in 0 ..< s.count {
             // a viewport per cascade: a shape larger than its cascade must not reach into the next quadrant
             rr.ShadowMapCascade(&r.shadow, c, s.count)
-            light: [4][4]f32 = {s.rows[c][0], s.rows[c][1], s.rows[c][2], {0, 0, 1, 0}}
+            light: [4][4]f32 = {s.fits[c].rows[0], s.fits[c].rows[1], s.fits[c].rows[2], {0, 0, 1, 0}}
             rlgl.SetUniform(p.light, &light, i32(rl.ShaderUniformDataType.VEC4), 4)
             drawInstances(r, kind, count)
         }
