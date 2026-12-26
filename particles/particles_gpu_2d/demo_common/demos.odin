@@ -5,4 +5,5 @@ package demo_common
 
 import kit "../../../demo_kit"
 
-demos: []kit.Demo = {demo_dust}
+// Filled by buildScript (demo_dust.odin): the script is chosen at start (desktop or browser)
+demos: [1]kit.Demo

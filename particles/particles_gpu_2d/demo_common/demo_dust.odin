@@ -14,7 +14,7 @@ demo_dust: kit.Demo = {
     finit = finit,
     update = update,
     draw = draw,
-    script = script,
+    script = nil,   // buildScript: the desktop or the browser middle between script_head and script_tail
 }
 
 // The dust of `particles_cpu_2d` on the graphics card: the same 4 frame strip over each particle's life, fade in and out, turns of 90 degrees,
@@ -213,7 +213,7 @@ find_burst :: proc(ctx: ^kit.Context) -> bool {
     return true
 }
 
-script: []kit.Step = {
+script_head: []kit.Step = {
     kit.Wait(120),
     // a window installs a drawer; the other checks skip without one, so a shader that does not compile would pass them all
     kit.Check(proc(ctx: ^kit.Context) -> bool { return particles_drawer.init == nil || drawer_ready }, "the GPU drawer started (its shaders compiled)"),
@@ -223,6 +223,10 @@ script: []kit.Step = {
     kit.Tap(.ENTER),
     kit.Wait(5),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rounded }, "ENTER rounds the positions"),
+}
+
+// On the desktop the stream ramps up to 100 000 and down again (about 480 frames of many sprites)
+script_desktop: []kit.Step = {
     kit.Tap(.UP), kit.Tap(.UP), kit.Tap(.UP),
     kit.Wait(240),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return alive > 70000 && system.refused == 0 }, "UP takes it to about 100 000, the ring holds them"),
@@ -234,6 +238,27 @@ script: []kit.Step = {
     kit.Tap(.DOWN), kit.Tap(.DOWN), kit.Tap(.DOWN),
     kit.Wait(240),
     kit.Check(proc(ctx: ^kit.Context) -> bool { alive_before = alive; return alive < 200 }, "DOWN brings it back to about 100"),
+}
+
+// A headless browser draws WebGL on the CPU: those 480 frames were most of about 500 s. What the web can break is the GPU side, the upload
+// of a nearly full ring into the instance texture and the draw of 100 000 sprites, so the page spawns them at once, draws two frames and
+// clears; the stream, the ring's refusals and the dirty share of a ramp are the same code on the desktop. -define:PARTICLES_WEB_SCRIPT=true
+// plays it on the desktop.
+WEB :: ODIN_OS == .JS || #config(PARTICLES_WEB_SCRIPT, false)
+script_web: []kit.Step = {
+    kit.Check(proc(ctx: ^kit.Context) -> bool { _ = gp.ParticleSystemSpawn(&system, dust_here(), 100_000 - alive); return true }, "spawn up to 100 000 at once"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return alive > 99000 && system.refused == 0 }, "the ring holds 100 000"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return dirty_bytes < CAPACITY * gp.PARTICLE_BYTES / 20 }, "the frame after the spawn writes only the stream"),
+    kit.Check(read_lit, "read the picture"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || lit_pixels > 100000 }, "the GPU drew 100 000 dust particles"),
+    kit.Tap(.C),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { alive_before = alive; return alive < 200 }, "C takes it back under 200"),
+}
+
+script_tail: []kit.Step = {
     kit.Tap(.SPACE),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return alive >= alive_before + 380 }, "SPACE throws a burst of 400"),
@@ -265,4 +290,20 @@ script: []kit.Step = {
     kit.Wait(20),
     kit.Capture("particles_gpu_2d_dust_y_up"),
     kit.Wait(1),
+}
+
+script_buffer: [128]kit.Step
+
+@(init)
+buildScript :: proc "contextless" () {
+    count: int
+    middle: []kit.Step = script_web if WEB else script_desktop
+    for part in ([3][]kit.Step{script_head, middle, script_tail}) {
+        for step in part {
+            script_buffer[count] = step
+            count += 1
+        }
+    }
+    demo_dust.script = script_buffer[:count]
+    demos = {demo_dust}
 }
