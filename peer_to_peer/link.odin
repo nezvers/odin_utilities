@@ -193,6 +193,7 @@ LinkConfig :: struct {
     // Offer only the DERP relay (no addresses): everything goes through it. For privacy and for testing the relay end to end.
     derp_only: bool,
     pack: bool,                     // LinkSend only collects; LinkFlush (call it after the sends of a frame) puts them into as few datagrams as fit. LinkUpdate flushes too, a frame later.
+    repair_limit: int,              // bytes a second all peers together may be sent in repair packets, 0 = no limit beyond each peer's own share (a host with many peers: eight peers at their own allowance are 96 kB/s)
     repairs: bool,                  // send and decode repair packets when the peer does too (see REPAIRS); switches the probes on, the loss they measure sets the rate
     no_repeat: bool,                // do not send copies of unacknowledged reliable messages along with new ones (see REPEAT_MESSAGES): less traffic, a loss costs a round trip
     derp_no_failover: bool,         // stay on the relay that was chosen however long it is down (a relay in the list is otherwise replaced after DERP_FAILOVER_MS)
@@ -373,6 +374,8 @@ Link :: struct {
     // test hook: drop this percent of the received datagrams (pseudo random, so a pattern cannot line up with the resends)
     drop_percent: int,
     drop_state: u32,
+    repair_bucket: f32,             // what is left of config.repair_limit
+    repair_bucket_ms: i64,
     probe_interval_ms: int,         // 0: no probes are sent, see LinkProbeSet
     datagram: [max(PACKET_HEADER + PACKET_CRYPTO + PACKET_EXTRA + MAX_PAYLOAD + TURN_OVERHEAD + 16, 1500)]byte,
 }

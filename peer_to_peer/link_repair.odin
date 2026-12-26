@@ -85,14 +85,14 @@ PeerRepairSend :: proc(link: ^Link, peer: ^Peer, now_ms: i64, fresh: int) {
         peer.repair_credit = min(4, peer.repair_credit + peer.repair_rate * f32(fresh))
         for peer.repair_credit >= 1 {
             peer.repair_credit -= 1
-            if !PeerRepairWrite(link, peer) { break }
+            if !PeerRepairWrite(link, peer, now_ms) { break }
         }
     }
 }
 
 // One repair over the newest messages that are not acknowledged yet (at most COVER_MAX, all within 64 sequences of the newest)
 @(private)
-PeerRepairWrite :: proc(link: ^Link, peer: ^Peer) -> bool {
+PeerRepairWrite :: proc(link: ^Link, peer: ^Peer, now_ms: i64) -> bool {
     when REPAIRS {
         sources: [repair.COVER_MAX]repair.Source
         count: int
@@ -113,6 +113,18 @@ PeerRepairWrite :: proc(link: ^Link, peer: ^Peer) -> bool {
         peer.repair_seed += 1
         length, ok := repair.RepairWrite(out[:], peer.repair_seed, sources[:count])
         if !ok || peer.repair_bucket < f32(length + 40) { return false }
+        if link.config.repair_limit > 0 {
+            // one bucket for the whole Link: half a second of the limit at most, so a quiet moment does not bank a flood
+            limit: f32 = f32(link.config.repair_limit)
+            if link.repair_bucket_ms == 0 {
+                link.repair_bucket = limit / 2
+            } else {
+                link.repair_bucket = min(limit / 2, link.repair_bucket + limit * f32(now_ms - link.repair_bucket_ms) / 1000)
+            }
+            link.repair_bucket_ms = now_ms
+            if link.repair_bucket < f32(length + 40) { return false }
+            link.repair_bucket -= f32(length + 40)
+        }
         peer.repair_bucket -= f32(length + 40)
         LinkSendPacket(link, peer, peer.endpoint, .REPAIR, out[:length], nil, peer.via_relay)
         peer.tx_packets += 1
