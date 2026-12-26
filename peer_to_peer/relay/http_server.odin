@@ -214,8 +214,8 @@ handle :: proc(server: ^HttpServer, slot: ^HttpSlot, head: string, now_ms: i64) 
     case path == "/status":
         if method != "GET" { respond(slot, 405, "{\"error\":\"METHOD\"}"); return }
         stats: Stats = RelayStats(relay)
-        respond(slot, 200, fmt.bprintf(body[:], "{{\"rooms\":%d,\"players\":%d,\"connections\":%d,\"joins\":%d,\"draining\":%v}}",
-            stats.rooms, stats.players, stats.connections, stats.joins, relay.draining))
+        respond(slot, 200, fmt.bprintf(body[:], "{{\"rooms\":%d,\"players\":%d,\"connections\":%d,\"joins\":%d,\"failures\":%d,\"refused\":%d,\"rate_limited\":%d,\"room_full\":%d,\"draining\":%v}}",
+            stats.rooms, stats.players, stats.connections, stats.joins, stats.failures, stats.refused, stats.rate_limited, stats.room_full, relay.draining))
     case path == "/drain" || path == "/retire":
         if method != "POST" { respond(slot, 405, "{\"error\":\"METHOD\"}"); return }
         key: string = header_value(headers, "X-Admin-Key")

@@ -71,7 +71,7 @@ serve :: proc(address: net.IP4_Address, port: int, http_port: int, key: string) 
         if now - last_update >= 30_000 { relay.RelayUpdate(&tcp.relay, now); last_update = now }
         if now - last_report >= 60_000 {
             stats: relay.Stats = relay.RelayStats(&tcp.relay)
-            fmt.printfln("relay: %d rooms, %d players, %d connections, %d joins, %d bytes relayed", stats.rooms, stats.players, stats.connections, stats.joins, stats.relayed)
+            fmt.printfln("relay: %d rooms, %d players, %d connections, %d joins, %d bytes relayed; refused %d, failed logins %d, rate limited %d, rooms full %d", stats.rooms, stats.players, stats.connections, stats.joins, stats.relayed, stats.refused, stats.failures, stats.rate_limited, stats.room_full)
             last_report = now
         }
         if tcp.relay.retired && relay.RelayEmpty(&tcp.relay) { break }

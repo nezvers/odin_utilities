@@ -350,3 +350,24 @@ test_a_full_table_refuses :: proc(t: ^testing.T) {
     _, fault := RelayCreateRoom(relay, "one more", 0)
     testing.expect_value(t, fault, Fault.FULL)
 }
+
+@(test)
+test_a_room_takes_at_most_max_guests :: proc(t: ^testing.T) {
+    log: Log
+    relay: ^Relay = make_relay(&log)
+    defer free(relay)
+    host_secret, _ := RelayCreateRoom(relay, "room", 0)
+    guest_secret, _ := RelayJoin(relay, "room")
+    host: u32 = RelayConnected(relay)
+    auth(relay, host, "room", host_secret)
+    last: u32
+    for _ in 0 ..< MAX_GUESTS + 1 {
+        last = RelayConnected(relay)
+        auth(relay, last, "room", guest_secret)
+    }
+    testing.expect_value(t, count_to(&log, last, .AUTHENTICATED), 0)
+    testing.expect(t, was_kicked(&log, last))
+    stats: Stats = RelayStats(relay)
+    testing.expect_value(t, stats.room_full, u64(1))
+    testing.expect_value(t, stats.players, MAX_GUESTS + 1)
+}

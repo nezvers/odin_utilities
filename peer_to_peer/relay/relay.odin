@@ -29,6 +29,7 @@ NAME_MAX :: 64
 SECRET_LENGTH :: 32                           // hex characters of 16 random bytes
 EMPTY_TIMEOUT_MS :: 300_000
 AUTHORIZATION_MS :: 60_000
+MAX_GUESTS :: #config(RELAY_GUESTS, 64)       // admitted and waiting guests of one room
 
 // The first byte of the first message of a connection: AUTH, [name length u8][name][secret]
 AUTH :: u8(0xA0)
@@ -96,6 +97,10 @@ Stats :: struct {
     joins:      int,
     received:   u64,                          // bytes from connections
     relayed:    u64,                          // bytes handed on
+    failures:   u64,                          // authentications that failed (wrong secret, no room, bad frame)
+    room_full:  u64,                          // guests refused because the room had MAX_GUESTS
+    refused:    u64,                          // connections the transport refused (banned address, no slot)
+    rate_limited: u64,                        // connections the transport closed for sending too much
 }
 
 Relay :: struct {
@@ -108,6 +113,10 @@ Relay :: struct {
     joins:       int,
     received:    u64,
     relayed:     u64,
+    failures:    u64,
+    room_full:   u64,
+    refused:     u64,                         // set by the transport
+    rate_limited: u64,                        // set by the transport
     user:        rawptr,
     send:        proc(user: rawptr, connection: u32, data: []byte),
     kick:        proc(user: rawptr, connection: u32),
@@ -144,6 +153,7 @@ RelayStats :: proc(relay: ^Relay) -> (stats: Stats) {
     }
     for &connection in relay.connections { if connection.used { stats.connections += 1 } }
     stats.joins, stats.received, stats.relayed = relay.joins, relay.received, relay.relayed
+    stats.failures, stats.room_full, stats.refused, stats.rate_limited = relay.failures, relay.room_full, relay.refused, relay.rate_limited
     return
 }
 
@@ -325,6 +335,7 @@ RelayReceive :: proc(relay: ^Relay, id: u32, data: []u8, now_ms: i64) {
 @(private)
 authenticate :: proc(relay: ^Relay, connection: ^Connection, data: []u8, now_ms: i64) {
     fail :: proc(relay: ^Relay, id: u32) {
+        relay.failures += 1
         relay.send(relay.user, id, {u8(Server.AUTHENTICATION_FAILED)})
         relay.kick(relay.user, id)
     }
@@ -339,6 +350,12 @@ authenticate :: proc(relay: ^Relay, connection: ^Connection, data: []u8, now_ms:
     room: ^Room = &relay.rooms[index]
     id: u32 = connection.id
     if equal(room.client_secret, secret) {
+        if room.guests + room.waiting >= MAX_GUESTS {
+            relay.room_full += 1
+            relay.send(relay.user, id, {u8(Server.AUTHENTICATION_FAILED)})
+            relay.kick(relay.user, id)
+            return
+        }
         connection.room = index
         relay.joins += 1
         if room.host == 0 {

@@ -14,6 +14,19 @@ FRAME_MAX :: 1500
 IN_SIZE :: 2 + FRAME_MAX + 2                  // a whole frame and a little more
 OUT_SIZE :: 16 * 1024
 AUTH_TIMEOUT_MS :: 10_000
+RATE :: #config(RELAY_RATE, 262_144)          // bytes a second one connection may send, sustained
+BURST :: RATE * 2
+FAILURES_MAX :: 5                             // failed authentications of one address within FAILURE_WINDOW_MS ...
+FAILURE_WINDOW_MS :: 60_000
+BAN_MS :: 60_000                              // ... and its connections are refused for this long
+BANS :: 256
+
+Ban :: struct {
+    address:      u32,                        // 0: free
+    failures:     int,
+    window_start: i64,
+    until:        i64,
+}
 
 Slot :: struct {
     used:      bool,
@@ -21,6 +34,9 @@ Slot :: struct {
     socket:    net.TCP_Socket,
     id:        u32,
     since:     i64,
+    address:   u32,                           // IPv4 of the client, 0 when it has none
+    tokens:    i64,                           // bytes it may still send now
+    refilled:  i64,
     in_length: int,
     out_length: int,
     input:     [IN_SIZE]u8,
@@ -31,6 +47,7 @@ TcpServer :: struct {
     relay:    Relay,
     listener: net.TCP_Socket,
     open:     bool,
+    bans:     [BANS]Ban,
     slots:    [MAX_CONNECTIONS]Slot,
     now:      i64,
 }
@@ -59,13 +76,15 @@ TcpServerClose :: proc(server: ^TcpServer) {
 TcpServerUpdate :: proc(server: ^TcpServer, now_ms: i64) {
     server.now = now_ms
     for {
-        client, _, error := net.accept_tcp(server.listener)
+        client, source, error := net.accept_tcp(server.listener)
         if error != nil { break }
         net.set_blocking(client, false)
-        id: u32 = RelayConnected(&server.relay)
-        if id == 0 { net.close(client); continue }
+        address: u32 = address_of(source.address)
+        id: u32 = 0
+        if !banned(server, address, now_ms) { id = RelayConnected(&server.relay) }
+        if id == 0 { server.relay.refused += 1; net.close(client); continue }
         slot: ^Slot = &server.slots[id & 0xFFFF]
-        slot^ = {used = true, socket = client, id = id, since = now_ms}
+        slot^ = {used = true, socket = client, id = id, since = now_ms, address = address, tokens = BURST, refilled = now_ms}
     }
     for &slot in server.slots {
         if !slot.used { continue }
@@ -87,6 +106,9 @@ TcpServerUpdate :: proc(server: ^TcpServer, now_ms: i64) {
 @(private)
 slot_read :: proc(server: ^TcpServer, slot: ^Slot) {
     for slot.in_length < IN_SIZE {
+        // a token bucket: RATE bytes a second, BURST at most; a connection that spends more than it has is closed
+        slot.tokens = min(BURST, slot.tokens + (server.now - slot.refilled) * RATE / 1000)
+        slot.refilled = server.now
         count, error := net.recv_tcp(slot.socket, slot.input[slot.in_length:])
         if error != nil || count == 0 {
             // nothing to read now is not an end; anything else is
@@ -95,11 +117,19 @@ slot_read :: proc(server: ^TcpServer, slot: ^Slot) {
             return
         }
         slot.in_length += count
+        slot.tokens -= i64(count)
+        if slot.tokens < 0 {
+            server.relay.rate_limited += 1
+            slot.closing = true
+            return
+        }
         for slot.in_length >= 2 {
             length: int = int(slot.input[0]) | int(slot.input[1]) << 8
             if length == 0 || length > FRAME_MAX { slot.closing = true; return }
             if slot.in_length < 2 + length { break }
+            failures: u64 = server.relay.failures
             RelayReceive(&server.relay, slot.id, slot.input[2:2 + length], server.now)
+            if server.relay.failures != failures { note_failure(server, slot.address, server.now) }
             copy(slot.input[:], slot.input[2 + length:slot.in_length])
             slot.in_length -= 2 + length
             // the relay may have put this connection out while it handled the frame
@@ -151,4 +181,42 @@ FrameWrite :: proc(out: []u8, data: []u8) -> int {
     out[0], out[1] = u8(len(data)), u8(len(data) >> 8)
     copy(out[2:], data)
     return 2 + len(data)
+}
+
+// ---- failed authentications: an address that fails FAILURES_MAX times in a minute is refused for a minute
+
+address_of :: proc(address: net.Address) -> u32 {
+    ip4, ok := address.(net.IP4_Address)
+    if !ok { return 0 }
+    return u32(ip4[0]) << 24 | u32(ip4[1]) << 16 | u32(ip4[2]) << 8 | u32(ip4[3])
+}
+
+@(private)
+banned :: proc(server: ^TcpServer, address: u32, now_ms: i64) -> bool {
+    if address == 0 { return false }
+    for &ban in server.bans {
+        if ban.address == address { return now_ms < ban.until }
+    }
+    return false
+}
+
+@(private)
+note_failure :: proc(server: ^TcpServer, address: u32, now_ms: i64) {
+    if address == 0 { return }
+    entry: ^Ban
+    for &ban in server.bans {
+        if ban.address == address { entry = &ban; break }
+    }
+    if entry == nil {
+        // a free entry, else the one that is of least use: not banned, oldest window
+        for &ban in server.bans {
+            if ban.address == 0 { entry = &ban; break }
+            if now_ms >= ban.until && (entry == nil || ban.window_start < entry.window_start) { entry = &ban }
+        }
+        if entry == nil { return }             // all banned: nothing to add
+        entry^ = {address = address, window_start = now_ms}
+    }
+    if now_ms - entry.window_start >= FAILURE_WINDOW_MS { entry.failures, entry.window_start = 0, now_ms }
+    entry.failures += 1
+    if entry.failures >= FAILURES_MAX { entry.until, entry.failures = now_ms + BAN_MS, 0 }
 }

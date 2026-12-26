@@ -167,3 +167,73 @@ test_a_silent_connection_is_closed_after_the_timeout :: proc(t: ^testing.T) {
     TcpServerUpdate(server, now + AUTH_TIMEOUT_MS)
     testing.expect_value(t, RelayStats(&server.relay).connections, 0)
 }
+
+@(test)
+test_an_address_with_many_failed_logins_is_refused_for_a_while :: proc(t: ^testing.T) {
+    server: ^TcpServer = new(TcpServer)
+    defer free(server)
+    port, ok := TcpServerInit(server, net.IP4_Loopback, 0)
+    if !testing.expect(t, ok) { return }
+    defer TcpServerClose(server)
+    now: i64
+    out: [64]u8
+    for _ in 0 ..< FAILURES_MAX {
+        client, _ := client_open(port)
+        client_auth(&client, "none", Secret{})
+        wait_frame(server, &client, out[:], &now)
+        net.close(client.socket)
+    }
+    testing.expect_value(t, RelayStats(&server.relay).failures, u64(FAILURES_MAX))
+    refused, _ := client_open(port)
+    defer net.close(refused.socket)
+    wait_frame(server, &refused, out[:], &now)
+    testing.expect(t, refused.closed)
+    testing.expect_value(t, RelayStats(&server.relay).refused, u64(1))
+
+    // after the ban the address may connect again
+    now += BAN_MS
+    host_secret, _ := RelayCreateRoom(&server.relay, "room", now)
+    later, _ := client_open(port)
+    defer net.close(later.socket)
+    client_auth(&later, "room", host_secret)
+    size, got := wait_frame(server, &later, out[:], &now)
+    testing.expect(t, got && size == 1 && out[0] == u8(Server.AUTHENTICATED))
+}
+
+@(test)
+test_a_connection_that_sends_too_much_is_closed :: proc(t: ^testing.T) {
+    server: ^TcpServer = new(TcpServer)
+    defer free(server)
+    port, ok := TcpServerInit(server, net.IP4_Loopback, 0)
+    if !testing.expect(t, ok) { return }
+    defer TcpServerClose(server)
+    now: i64
+    out: [64]u8
+    host_secret, _ := RelayCreateRoom(&server.relay, "room", now)
+    host, _ := client_open(port)
+    defer net.close(host.socket)
+    client_auth(&host, "room", host_secret)
+    wait_frame(server, &host, out[:], &now)
+
+    // keep alive frames padded to the largest size; the clock stands still, so the bucket only empties
+    padded: [FRAME_MAX]u8
+    padded[0] = u8(Host.KEEPALIVE)
+    sent: int
+    for _ in 0 ..< 2000 {
+        frame: [2 + FRAME_MAX]u8
+        n: int = FrameWrite(frame[:], padded[:])
+        count, error := net.send_tcp(host.socket, frame[:n])
+        if error != nil { break }
+        sent += count
+        TcpServerUpdate(server, now)
+        if RelayStats(&server.relay).rate_limited > 0 { break }
+    }
+    for _ in 0 ..< 200 {
+        TcpServerUpdate(server, now)
+        if RelayStats(&server.relay).rate_limited > 0 { break }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect_value(t, RelayStats(&server.relay).rate_limited, u64(1))
+    testing.expect(t, sent >= BURST)
+    testing.expect_value(t, RelayStats(&server.relay).connections, 0)
+}
