@@ -12,7 +12,7 @@ odin run tool/bench -o:speed                # build time and queries against a l
 odin test demo_common -strict-style -vet    # demo script, headless
 ```
 
-![BSP demo: rays stopping at the first surface of the level (Karl2D).](demo_common/captures/karl2d/bsp3d_sight_end.png)
+<img src="demo_common/captures/karl2d/bsp3d_sight_end.png" alt="BSP demo: rays stopping at the first surface of the level (Karl2D)." width="480">
 
 A solid leaf BSP tree for 3D triangle meshes, no allocations: [bsp2d](../bsp2d/README.md) with planes. The space is cut by the planes of the triangles until every cell is empty or solid. Build it once from a list of triangles (a level) and ask: is this point inside a solid, what does this ray hit first, can A see B, and walk the triangles near to far from a viewpoint.
 

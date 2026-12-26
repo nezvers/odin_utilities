@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![Drag and drop demo: items moved between inventory slots (Karl2D).](demo_common/captures/karl2d/drag_drop_slots_end.png)
+<img src="demo_common/captures/karl2d/drag_drop_slots_end.png" alt="Drag and drop demo: items moved between inventory slots (Karl2D)." width="480">
 
 - Simple rectangle dragging    
 - Slot snapping

@@ -9,7 +9,7 @@ odin run demo_raylib
 odin run demo_karl2d
 ```
 
-![Dust and a burst of orange particles drawn in one draw call on the GPU (Karl2D).](demo_common/captures/karl2d/particles_gpu_2d_dust.png)
+<img src="demo_common/captures/karl2d/particles_gpu_2d_dust.png" alt="Dust and a burst of orange particles drawn in one draw call on the GPU (Karl2D)." width="480">
 
 What [particles_cpu_2d](../particles_cpu_2d/README.md) does (a frame strip over each particle's life, position, velocity, rotation, a scale that flips, an origin, a tint, positions rounded to the pixel art grid) with the work moved to the graphics card. A particle is written **once**, when it is spawned; the vertex shader works out where it is, how it is turned and which frame it shows from its age. A frame costs nothing per particle on the CPU, only what was spawned is copied to the GPU, and every particle of a system is **one draw call**, however different the effects in it are.
 

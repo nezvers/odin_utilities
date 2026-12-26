@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![Box2D sample: a card house of triangles standing on the ground (Karl2D).](demo_common/captures/karl2d/box2d_odin_stacking_card_house.png)
+<img src="demo_common/captures/karl2d/box2d_odin_stacking_card_house.png" alt="Box2D sample: a card house of triangles standing on the ground (Karl2D)." width="480">
 
 Abstraction and example functions for using Box2D (`vendor:box2d`), including the samples from the Box2D repository ported to Odin.    
 `odin run demo_raylib` / `odin run demo_karl2d` / `odin test samples`    

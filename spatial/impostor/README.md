@@ -12,7 +12,7 @@ odin test demo_common -strict-style -vet  # demo script, headless
 odin run tool/bench -o:speed              # what the CPU side of a forest costs (add -- --quick for a short run)
 ```
 
-![Forest demo: thousands of trees drawn as impostor cards that hand over to meshes near the camera (Karl2D).](demo_common/captures/karl2d/forest_cards.png)
+<img src="demo_common/captures/karl2d/forest_cards.png" alt="Forest demo: thousands of trees drawn as impostor cards that hand over to meshes near the camera (Karl2D)." width="480">
 
 A far tree drawn as one picture (a card) instead of thousands of triangles. The picture is chosen from a grid of views baked ahead of time: the views fill a square atlas by a hemi octahedral fold of the upper hemisphere, the three nearest views are blended, and the card faces the camera. No engine, no allocation: the bake runs on your triangles and your buffers, and the draw side is pure functions that a shader or a software renderer can copy. Imports `../geometry3d` for the triangle type only.
 

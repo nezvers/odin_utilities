@@ -12,7 +12,7 @@ odin test demo_common -strict-style -vet  # demo script, headless
 odin run tool/bench -o:speed              # what it costs
 ```
 
-![Foliage demo: a meadow with plants and trees in three detail levels (Karl2D).](demo_common/captures/karl2d/meadow_end.png)
+<img src="demo_common/captures/karl2d/meadow_end.png" alt="Foliage demo: a meadow with plants and trees in three detail levels (Karl2D)." width="480">
 
 Millions of grass blades, bushes and trees that cost no memory until they are near. Nothing is stored per plant: a cell of the world makes its plants from a hash of its own coordinates, so a cell always gives the same plants, a painted density only changes the cells under the brush, and the ground may change below a cell without the cell moving. You give the memory: the output slices, the cache slots, the density mask. Imports `../geometry3d` for the frustum.
 

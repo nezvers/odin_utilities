@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![Fractal demo: a Mandelbrot view with its control panel (Karl2D).](demo_common/captures/karl2d/fractal_panel.png)
+<img src="demo_common/captures/karl2d/fractal_panel.png" alt="Fractal demo: a Mandelbrot view with its control panel (Karl2D)." width="480">
 
 Math that games keep needing, one package (`import "odin_utilities/game_math"`):
 

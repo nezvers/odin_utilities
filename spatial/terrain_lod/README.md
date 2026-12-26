@@ -11,9 +11,9 @@ odin run demo_karl2d                      # the same demo on Karl2D (needs the K
 odin test demo_common -strict-style -vet  # demo script, headless
 ```
 
-![Terrain LOD demo: chunks of different detail around the camera (Karl2D).](demo_common/captures/karl2d/chunks_end.png)
+<img src="demo_common/captures/karl2d/chunks_end.png" alt="Terrain LOD demo: chunks of different detail around the camera (Karl2D)." width="480">
 
-![Terrain LOD demo: a clipmap of rings around the camera (Karl2D).](demo_common/captures/karl2d/clipmap_end.png)
+<img src="demo_common/captures/karl2d/clipmap_end.png" alt="Terrain LOD demo: a clipmap of rings around the camera (Karl2D)." width="480">
 
 The chunks of a big terrain to draw around a camera, with no engine and no allocation. The terrain is a grid of equal square cells; every cell gets a level of detail from its distance, neighbours are held to one level apart, and aligned squares of cells at one level are merged into one chunk (2, 4, 8 ... cells a side), so a far field is a few big draw calls. A chunk with a coarser neighbour carries a flag for that side, and `ChunkIndices` writes a chunk mesh whose flagged edge has the coarser neighbour's vertices, so seams have no cracks and need no skirts. The level and the culling use heights through one proc (`range`, the heightmap's `HeightmapRegionBounds`); imports `../geometry3d` for the frustum helper only.
 

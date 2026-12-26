@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![Event signals demo: a health signal with connected listeners and a log (Karl2D).](demo_common/captures/karl2d/signal_health_end.png)
+<img src="demo_common/captures/karl2d/signal_health_end.png" alt="Event signals demo: a health signal with connected listeners and a log (Karl2D)." width="480">
 
 Godot style signals with the `Callable` features (bound values, fewer parameters). Generic over the payload type, the number of
 connections, the size of the deferred queue and the size of the bound value. No allocations: connections live in a

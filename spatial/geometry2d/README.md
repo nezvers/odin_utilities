@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![Geometry 2D demo: the closest point of two lines (Karl2D).](demo_common/captures/karl2d/geometry2d_closest_end.png)
+<img src="demo_common/captures/karl2d/geometry2d_closest_end.png" alt="Geometry 2D demo: the closest point of two lines (Karl2D)." width="480">
 
 Package for geometric shape interaction
 

@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demo on Karl2D (needs the K
 odin test demo_common -strict-style -vet  # demo script, headless
 ```
 
-![Heightmap demo: a generated terrain with biomes and a line of sight profile (Karl2D).](demo_common/captures/karl2d/biomes.png)
+<img src="demo_common/captures/karl2d/biomes.png" alt="Heightmap demo: a generated terrain with biomes and a line of sight profile (Karl2D)." width="480">
 
 A height field for terrain: a grid of heights over the x/z plane (y is up) that answers height, normal, slope, ray casts, line of sight, sphere contact and region bounds, and can be eroded. No allocations: you give the heights. Imports `../geometry3d` for rays and triangles.
 

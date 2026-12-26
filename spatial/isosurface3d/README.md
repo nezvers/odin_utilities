@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demo on Karl2D (needs the K
 odin test demo_common -strict-style -vet  # demo script, headless
 ```
 
-![Isosurface demo: editable voxel terrain meshed in chunks (Karl2D).](demo_common/captures/karl2d/isosurface3d_terrain_edited.png)
+<img src="demo_common/captures/karl2d/isosurface3d_terrain_edited.png" alt="Isosurface demo: editable voxel terrain meshed in chunks (Karl2D)." width="480">
 
 Editable 3D terrain, the 3D counterpart of [marching_squares](../marching_squares/README.md): the surface of a scalar field on a 3D grid as triangles, a ball brush that
 builds and digs, chunks that are meshed again only when an edit touched them, and point queries. Caves, overhangs, tunnels and floating islands work, which a height

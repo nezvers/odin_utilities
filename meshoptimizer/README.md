@@ -14,7 +14,7 @@ odin run tool/meshoptimizer_cli -- model.glb -o small.glb --ratio 0.25      # th
 odin test demo_common -strict-style -vet             # demo script, headless
 ```
 
-![Viewer: the original and the optimized mesh side by side with the statistics (Karl2D).](demo_common/captures/karl2d/meshoptimizer_viewer_textured.png)
+<img src="demo_common/captures/karl2d/meshoptimizer_viewer_textured.png" alt="Viewer: the original and the optimized mesh side by side with the statistics (Karl2D)." width="480">
 
 Odin bindings for [meshoptimizer](https://github.com/zeux/meshoptimizer) (Arseny Kapoulkine, MIT) 1.3, a library to make triangle meshes faster to render and smaller to store: vertex remap and welding, vertex cache, overdraw and vertex fetch ordering, simplification (with attributes, sloppy, pruning, points), index, vertex and meshlet compression, meshlets and cluster bounds, tangent and normal generation, spatial sort. Plus what makes it usable in a program: one call that runs the usual chain, readers and writers for OBJ and glTF, a software renderer, a command line tool and a viewer.
 
