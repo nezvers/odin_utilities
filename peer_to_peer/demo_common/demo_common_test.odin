@@ -281,3 +281,40 @@ test_rollback_peers_play_the_same_match_over_a_bad_line :: proc(t: ^testing.T) {
     start: [2]f32 = rollback_match(games[0]).players[0].position
     testing.expect(t, start != {} && rollback_match(games[0]).players[1].position != rollback_match(games[0]).players[0].position, "the squares moved")
 }
+
+@(test)
+test_a_guest_learns_that_the_host_plays_rollback :: proc(t: ^testing.T) {
+    line: ^Line = new(Line)
+    defer free(line)
+    line.delay_ms = 20
+    links: [2]^p2p.Link = {new(p2p.Link), new(p2p.Link)}
+    defer { free(links[0]); free(links[1]) }
+    for &end, i in line.ends {
+        end.line = line
+        end.endpoint = {address = net.IP4_Address{10, 0, 0, u8(i + 1)}, port = 4000 + i}
+        end.other = &line.ends[1 - i]
+        p2p.LinkInitTransport(links[i], {user = &end, send = line_send, receive = line_receive}, 4000 + i)
+        p2p.LinkAddCandidate(links[i], end.endpoint)
+    }
+    p2p.LinkHost(links[0], "host")
+    testing.expect(t, p2p.LinkJoin(links[1], p2p.LinkMakeInvite(links[0]), "guest", line.now))
+    _, accepted := p2p.LinkAcceptReply(links[0], p2p.LinkMakeInvite(links[1]), line.now)
+    testing.expect(t, accepted)
+    guest: ^Session = new(Session)
+    defer free(guest)
+    session_start(guest, .GUEST, links[1], 1)
+    for _ in 0 ..< 60 {
+        line.now += 16
+        p2p.LinkUpdate(links[0], line.now)
+        p2p.LinkUpdate(links[1], line.now)
+    }
+    testing.expect(t, !guest.rollback_asked)
+    testing.expect(t, p2p.LinkSend(links[0], 0, {MESSAGE_ROLLBACK}, true, line.now))
+    for _ in 0 ..< 30 {
+        line.now += 16
+        p2p.LinkUpdate(links[0], line.now)
+        p2p.LinkUpdate(links[1], line.now)
+        session_update(guest, {}, 0.016, line.now)
+    }
+    testing.expect(t, guest.rollback_asked, "the hello of the host switches the guest")
+}

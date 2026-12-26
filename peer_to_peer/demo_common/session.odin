@@ -19,6 +19,7 @@ BURST :: 16                     // host: how many ticks of a guest may be made u
 BEHIND :: f32(6)                // ticks the others are drawn in the past: three snapshots, so a late one does not stop them
 
 MESSAGE_INPUT :: u8('I')        // newest tick u32, count u8, buttons of the ticks ending there (oldest first)
+MESSAGE_ROLLBACK :: u8('R')     // host to guest, reliable: this game is played in the rollback mode (rollback.odin), switch
 MESSAGE_SNAPSHOT :: u8('S')     // host tick u32, your index u8, last of your ticks applied u32, coins, players
 
 Mode :: enum {
@@ -62,6 +63,7 @@ Session :: struct {
     newest: u32,                        // host tick of the newest snapshot
     shown: f32,                         // host tick the others are drawn at
     snapshots: int,                     // received
+    rollback_asked: bool,               // the host said it plays in the rollback mode
     correction: f32,                    // how far the last snapshot moved my square from where I had drawn it: 0 when prediction was right
 }
 
@@ -224,6 +226,8 @@ session_receive :: proc(session: ^Session) {
         kind: u8 = serial.ReadU8(&reader)
         if kind == MESSAGE_INPUT && session.mode == .HOST {
             input_read(&session.remotes[peer], &reader)
+        } else if kind == MESSAGE_ROLLBACK && session.mode == .GUEST {
+            session.rollback_asked = true
         } else if kind == MESSAGE_SNAPSHOT && session.mode == .GUEST {
             snapshot_read(session, &reader)
         }

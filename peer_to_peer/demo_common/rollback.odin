@@ -13,6 +13,7 @@ import sim_link "../sim_sync_link"
 
 ROLLBACK_PLAYERS :: 2
 ROLLBACK_RING :: 64             // ticks that can be rolled back to: about a second
+ROLLBACK_SEED :: u32(7)         // both start from the same coins
 ROLLBACK_DELAY :: 3             // ticks between a key press and its effect on both screens: hides 50 ms of the way, the rest is rolled back
 
 RollbackSync :: sim.Sync(Match, Buttons, ROLLBACK_PLAYERS, ROLLBACK_RING)

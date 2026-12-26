@@ -27,6 +27,7 @@ PANEL_X :: f32(1008)
 HOST_BUTTON :: kit.Rect{440, 220, 400, 56}
 JOIN_BUTTON :: kit.Rect{440, 296, 400, 56}
 SOLO_BUTTON :: kit.Rect{440, 372, 400, 56}
+MODE_BUTTON :: kit.Rect{440, 448, 400, 40}
 LEAVE_BUTTON :: kit.Rect{PANEL_X, 604, 240, 40}
 COPY_BUTTON :: kit.Rect{PANEL_X, 556, 240, 40}
 
@@ -40,6 +41,8 @@ Game :: struct {
     session: Session,
     link: ^p2p.Link,                    // made once, used again for every game
     hosting: bool,
+    rollback: bool,                     // the host's choice for its next game: no referee, both run the match (rollback.odin)
+    rb: ^Rollback,                      // the running rollback game, nil in the referee mode
     announced: bool,                    // the host has its code, or the guest asked to join
     invite: p2p.Invite,                 // guest: the host's
     pending: [p2p.CODE_TEXT_MAX]byte,   // of the link, until the person joins
@@ -56,6 +59,12 @@ demo_coins: kit.Demo = {name = "coin grab", init = init, finit = finit, update =
 
 script: []kit.Step = {
     kit.Wait(5),
+    kit.Click({640, 468}),              // the mode of a hosted game
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return game.rollback }, "the mode button switches to rollback"),
+    kit.Click({640, 468}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !game.rollback }, "and back to the referee"),
     kit.Click({640, 400}),              // play alone
     kit.Wait(5),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return game.screen == .PLAYING && game.session.mode == .SOLO }, "playing alone"),
@@ -76,6 +85,7 @@ say :: proc(text: string) {
 
 init :: proc(ctx: ^kit.Context) {
     link: ^p2p.Link = game.link
+    if game.rb != nil { free(game.rb) }
     game = {link = link}
     text: [p2p.CODE_TEXT_MAX]byte
     if code := p2p.PageCode(text[:]); code != "" {
@@ -100,6 +110,7 @@ leave :: proc() {
         p2p.LinkClose(game.link)        // tells the others
     }
     game.session = {}
+    if game.rb != nil { free(game.rb); game.rb = nil }
     game.screen = .MENU
     p2p.PageShare("")
 }
@@ -196,7 +207,8 @@ network :: proc() {
             when !WEB {
                 fmt.println("the code of this game:", code)
             }
-            session_start(&game.session, .HOST, link, u32(now))
+            // in the rollback mode the match starts when the guest is there: both need the same start
+            if !game.rollback { session_start(&game.session, .HOST, link, u32(now)) }
             game.screen = .PLAYING
         }
     }
@@ -205,6 +217,15 @@ network :: proc() {
         if !ok { break }
         #partial switch event.kind {
         case .PEER_CONNECTED:
+            if game.hosting && game.rollback && game.rb == nil {
+                game.rb = new(Rollback)
+                if rollback_start(game.rb, link, true, ROLLBACK_SEED) {
+                    p2p.LinkSend(link, event.peer, {MESSAGE_ROLLBACK}, true, now)       // the guest learns the mode
+                } else {
+                    free(game.rb)
+                    game.rb = nil
+                }
+            }
             if !game.hosting {
                 session_start(&game.session, .GUEST, link, 1)
                 game.screen = .PLAYING
@@ -228,6 +249,17 @@ network :: proc() {
 update :: proc(ctx: ^kit.Context) {
     network()
     if game.screen != .PLAYING { return }
+    // a guest starts in the referee mode and switches when the host says it plays the other way
+    if game.rb == nil && game.session.mode == .GUEST && game.session.rollback_asked {
+        game.rb = new(Rollback)
+        if rollback_start(game.rb, game.link, false, ROLLBACK_SEED) {
+            game.session = {}
+        } else {
+            free(game.rb)
+            game.rb = nil
+            game.session.rollback_asked = false
+        }
+    }
     buttons: Buttons
     keys := &ctx.input
     if !ctx.ui_focus {
@@ -235,6 +267,10 @@ update :: proc(ctx: ^kit.Context) {
         if kit.KeyDown(keys, .S) || kit.KeyDown(keys, .DOWN) { buttons |= DOWN }
         if kit.KeyDown(keys, .A) || kit.KeyDown(keys, .LEFT) { buttons |= LEFT }
         if kit.KeyDown(keys, .D) || kit.KeyDown(keys, .RIGHT) { buttons |= RIGHT }
+    }
+    if game.rb != nil {
+        rollback_update(game.rb, buttons, ctx.delta_time, p2p.LinkNow())
+        return
     }
     session_update(&game.session, buttons, ctx.delta_time, p2p.LinkNow())
 }
@@ -260,8 +296,9 @@ draw :: proc(ctx: ^kit.Context) {
             kit.Label(ctx, {JOIN_BUTTON.x, JOIN_BUTTON.y + 18}, "To join, open the link the host sends you.")
         }
         if kit.Button(ctx, SOLO_BUTTON, "Play alone") { solo() }
-        kit.Label(ctx, {440, 460}, "Move with WASD or the arrow keys.")
-        if notice != "" { kit.Label(ctx, {440, 492}, notice, {200, 40, 40, 255}) }
+        if kit.Button(ctx, MODE_BUTTON, "A hosted game: rollback, no referee" if game.rollback else "A hosted game: the host is the referee") { game.rollback = !game.rollback }
+        kit.Label(ctx, {440, 508}, "Move with WASD or the arrow keys.")
+        if notice != "" { kit.Label(ctx, {440, 540}, notice, {200, 40, 40, 255}) }
     case .INVITED:
         kit.Label(ctx, {440, 220}, "You have a link to somebody's game.")
         kit.Label(ctx, {440, 250}, "Players who join can see each other's IP address.")
@@ -283,6 +320,20 @@ draw_arena :: proc(ctx: ^kit.Context) {
     colors := COLORS
     kit.DrawRect(ctx, {ARENA_AT.x, ARENA_AT.y, ARENA.x, ARENA.y}, {235, 235, 238, 255})
     kit.DrawRectOutline(ctx, {ARENA_AT.x, ARENA_AT.y, ARENA.x, ARENA.y}, 2, {90, 90, 100, 255})
+    if game.rb != nil {
+        match: ^Match = rollback_match(game.rb)
+        for coin in match.coins { kit.DrawCircle(ctx, ARENA_AT + coin, COIN_SIZE / 2, {250, 190, 20, 255}) }
+        for player, i in match.players[:ROLLBACK_PLAYERS] {
+            at: [2]f32 = ARENA_AT + player.position - {PLAYER_SIZE / 2, PLAYER_SIZE / 2}
+            kit.DrawRect(ctx, {at.x, at.y, PLAYER_SIZE, PLAYER_SIZE}, colors[i])
+            if i == game.rb.me { kit.DrawRectOutline(ctx, {at.x - 3, at.y - 3, PLAYER_SIZE + 6, PLAYER_SIZE + 6}, 2, kit.BLACK) }
+        }
+        return
+    }
+    if game.hosting && game.rollback && game.session.mode == .OFF {
+        kit.Label(ctx, ARENA_AT + {ARENA.x / 2 - 90, ARENA.y / 2}, "waiting for the guest...")
+        return
+    }
     if game.session.me < 0 {
         kit.Label(ctx, ARENA_AT + {ARENA.x / 2 - 90, ARENA.y / 2}, "waiting for the host...")
         return
@@ -303,6 +354,29 @@ draw_arena :: proc(ctx: ^kit.Context) {
 draw_panel :: proc(ctx: ^kit.Context) {
     colors := COLORS
     y: f32 = 96
+    if game.rb != nil {
+        match: ^Match = rollback_match(game.rb)
+        for player, i in match.players[:ROLLBACK_PLAYERS] {
+            kit.DrawRect(ctx, {PANEL_X, y, 16, 16}, colors[i])
+            kit.Label(ctx, {PANEL_X + 24, y}, fmt.tprintf("%scoins %d%s", "host  " if i == 0 else "", player.score, "  (you)" if i == game.rb.me else ""))
+            y += 24
+        }
+        y = 340
+        stats: p2p.PeerStats = p2p.LinkPeerStats(game.link, game.rb.peer, p2p.LinkNow())
+        for text in ([?]string{
+            fmt.tprintf("ping %s", ping_text(stats)),
+            fmt.tprintf("route: %s", path_text(p2p.LinkPeerPath(game.link, game.rb.peer))),
+            fmt.tprintf("rollbacks %d", game.rb.sync.rollbacks),
+            fmt.tprintf("ticks played again %d", game.rb.sync.resimulated),
+            fmt.tprintf("ticks waited %d", game.rb.stalled),
+            "same game as the other: yes" if rollback_in_step(game.rb) else "same game as the other: NO",
+        }) {
+            kit.Label(ctx, {PANEL_X, y}, text, {70, 70, 80, 255})
+            y += 22
+        }
+        if kit.Button(ctx, LEAVE_BUTTON, "Leave") { leave() }
+        return
+    }
     for player, i in game.session.match.players {
         if !player.present { continue }
         kit.DrawRect(ctx, {PANEL_X, y, 16, 16}, colors[i])
@@ -333,7 +407,7 @@ draw_panel :: proc(ctx: ^kit.Context) {
     case .SOLO:
         line(ctx, &y, "alone, no network")
     }
-    if game.session.mode == .HOST && game.code_length > 0 {
+    if game.hosting && game.code_length > 0 && (game.session.mode == .HOST || game.rollback) {
         if kit.Button(ctx, COPY_BUTTON, "Copy the link" if WEB else "Copy the code") {
             code: string = string(game.code[:game.code_length])
             kit.ClipboardSet(ctx, code)
