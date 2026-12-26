@@ -4,10 +4,20 @@
  Each one comes with demo example and if needed glue code at least for Raylib.    
 
 ## Run a library demo
-Every library with a window has two thin demo programs that share one set of demos: `demo_raylib/` (raylib) and `demo_karl2d/` (Karl2D). Run them from this folder, and put the executable in the library's own folder with `-out:`, so every demo has its executable beside its assets and none overwrites another:
+Every library with a window has two thin demo programs that share one set of demos: `demo_raylib/` (raylib, comes with Odin's `vendor:raylib`) and `demo_karl2d/` (Karl2D).
+
+**Setup, once on a fresh clone.** The Karl2D demos and the `glue_karl2d` packages import a `karl2d/` folder next to the libraries: [nezvers/karl2d_fork](https://github.com/nezvers/karl2d_fork) (branch `render3d`: Karl2D plus the 3D layer these libraries use), not the upstream Karl2D. One command clones it when it is missing and, on Linux, also gets the system libraries and compilers a window program needs; running it again changes nothing that is already there:
 
 ```sh
-odin run tilemap/demo_raylib -out:tilemap/demo.exe     # raylib, writes tilemap/demo.exe (git ignored)
+odin run tool/setup                                  # the Karl2D fork and what a window program needs
+odin run tool/setup -- --check                       # changes nothing, says what is missing
+odin run tool/setup -- tilemap/demo_karl2d           # the same, then runs that demo
+```
+
+**Run a demo** from this folder. `-out:` puts the executable in the library's own folder, beside its assets, so no demo overwrites another (the executables are git ignored):
+
+```sh
+odin run tilemap/demo_raylib -out:tilemap/demo.exe     # raylib, writes tilemap/demo.exe
 odin run tilemap/demo_karl2d -out:tilemap/demo.exe     # the same demos on Karl2D
 ```
 
