@@ -64,9 +64,6 @@ void main() {
 layout(location = 0) out vec4 frag_color;
 
 #define B3_IBL_TEXEL(p) texelFetch(albedo_tex, p, 0)
-#define B3_SHADOW_TEXEL(p) texelFetch(emissive_tex, p, 0)
-#define B3_SHADOW_FLIP_Y 0
-#define B3_CASTER_REVERSE_Z 1
 #define B3_SUN_SHADOW_HOOK b3_layer_shadow
 #define B3_SHADOW_TAP b3_layer_tap
 

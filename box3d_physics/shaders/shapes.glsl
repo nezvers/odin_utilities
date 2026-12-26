@@ -180,64 +180,25 @@ vec3 b3_ibl(vec3 N, vec3 V, vec3 base_color, float metallic, float roughness) {
 	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
 }
 
-// Sun shadows (scene_shadow.odin). The framework defines B3_SHADOW_TEXEL(ivec2), a texel fetch of the shadow map, and B3_SHADOW_FLIP_Y as
-// 1 where row 0 of a render texture is the top of its clip space (D3D11) or 0 (GL). The values of the frame are a row of the atlas.
+// Sun shadows (scene_shadow.odin). The framework defines B3_SHADOW_TAP(uv, ref, origin, size): one tap of a depth texture with a linear
+// comparison sampler (a 2x2 percentage closer filter, 1 lit, 0 in shadow) at `uv` of a cascade ([0, 1]^2, y up) whose first texel is
+// `origin`, `size` texels a side, kept half a texel inside it. raylib reads its own depth texture, Karl2D the layer's sun shadow (its hook
+// answers before any of this). The values of the frame are a row of the atlas.
 const int B3_SHADOW_ROW = 161;
-
-// Light depth in [0, 1) in 24 bits of an RGBA8 texel: r and g keep whole steps of 1/255, so the store rounds nothing that counts
-vec3 b3_shadow_pack(float d) {
-	vec3 enc = fract(clamp(d, 0.0, 0.99999) * vec3(1.0, 255.0, 65025.0));
-	return enc - enc.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0);
-}
-
-float b3_shadow_unpack(vec3 c) {
-	return dot(c, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
-}
 
 vec4 b3_shadow_value(int i) {
 	return B3_IBL_TEXEL(ivec2(i, B3_SHADOW_ROW));
 }
 
-// The first texel of cascade `c` in the map: quadrants left to right, bottom to top in clip space (GpuShadowQuadrant)
+// The first texel of cascade `c` in the map: quadrants left to right, bottom to top (GL's viewports and texture rows)
 ivec2 b3_shadow_origin(int c, int count, int size) {
 	if (count == 1) {
 		return ivec2(0);
 	}
-	int qy = c / 2;
-#if B3_SHADOW_FLIP_Y
-	qy = 1 - qy;
-#endif
-	return ivec2(c - 2 * (c / 2), qy) * size;
+	return ivec2(c - 2 * (c / 2), c / 2) * size;
 }
 
-// One texel compared: 1 lit, 0 in shadow; outside the cascade lit (the white border of the official comparison sampler)
-float b3_shadow_compare(ivec2 t, float ref, ivec2 origin, int size) {
-	if (t.x < 0 || t.y < 0 || t.x >= size || t.y >= size) {
-		return 1.0;
-	}
-#if B3_SHADOW_FLIP_Y
-	t.y = size - 1 - t.y;
-#endif
-	return ref <= b3_shadow_unpack(B3_SHADOW_TEXEL(origin + t).rgb) ? 1.0 : 0.0;
-}
-
-// What one tap of a comparison sampler with linear filtering gives: the 2x2 compares around `uv` (cascade [0, 1]^2, y up) mixed bilinearly
-float b3_shadow_tap(vec2 uv, float ref, ivec2 origin, int size) {
-	vec2 p = uv * float(size) - 0.5;
-	vec2 f = p - floor(p);
-	ivec2 i = ivec2(floor(p));
-	float a = b3_shadow_compare(i, ref, origin, size);
-	float b = b3_shadow_compare(i + ivec2(1, 0), ref, origin, size);
-	float c = b3_shadow_compare(i + ivec2(0, 1), ref, origin, size);
-	float d = b3_shadow_compare(i + ivec2(1, 1), ref, origin, size);
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-// sampleShadowPCF of common/shadow_pcf.glsl: the 7x7 kernel from 16 bilinear compare taps (The Witness, via MJP). A framework with a
-// depth texture and a compare sampler of its own (the Karl2D layer) defines B3_SHADOW_TAP: one hardware compare per tap.
-#ifndef B3_SHADOW_TAP
-#define B3_SHADOW_TAP b3_shadow_tap
-#endif
+// sampleShadowPCF of common/shadow_pcf.glsl: the 7x7 kernel from 16 bilinear compare taps (The Witness, via MJP)
 float b3_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size) {
 	float inv_size = 1.0 / float(size);
 	vec2 tuv = uv * float(size);
@@ -301,22 +262,9 @@ float b3_shadow_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
 	ivec2 origin = b3_shadow_origin(c, count, size);
 	float ref = light_uv.z - depth_bias;
 	if (!pcf) {
-		return b3_shadow_tap(light_uv.xy, ref, origin, size);
+		return B3_SHADOW_TAP(light_uv.xy, ref, origin, size);
 	}
 	return b3_shadow_pcf(light_uv.xy, ref, scale, origin, size);
-}
-
-// Shadow casters (the shadow_caster_*.glsl of the official samples). The glue draws every opaque shape once per cascade with the light rows
-// of GpuShadow.rows and (offset.xy, scale) of GpuShadowQuadrant, ignoring the camera: clip = (l.xy * scale + offset, z(l.z), 1), and
-// writes b3_shadow_pack of the light depth l.z. B3_CASTER_REVERSE_Z: the framework's depth test keeps the greater depth (cleared to 0,
-// z = 1 - 2 l.z on GL, 1 - l.z on D3D11), else the smaller (cleared to 1, z = 2 l.z - 1).
-// The window depth of light depth `d` (what gl_FragDepth takes for the clip z of b3_caster_clip)
-float b3_caster_window_depth(float d) {
-#if B3_CASTER_REVERSE_Z
-	return 1.0 - d;
-#else
-	return d;
-#endif
 }
 
 // sampleShadowCascaded: the cascade of the view distance, the last 10 % of a cascade blended into the next. A framework with a shadow map

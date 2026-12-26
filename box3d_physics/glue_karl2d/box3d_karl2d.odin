@@ -6,7 +6,7 @@ package box3d_karl2d
 // impostor proxies, three corners for the triangles. Opaque first, then the transparent instances far to near, blended premultiplied
 // (depth tested, not written), as the official renderer. Before them the shadow casters, into the layer's sun shadow (`r3d_shadow_begin`, a
 // depth texture read with hardware compares; `B3_LAYER_CASTER` shaders): SIMPLE one map, CASCADED the four cascades of scene_shadow.odin
-// (same splits and fit) in its quadrants, every opaque shape once per cascade. The packed RGBA8 map of scene_shadow.odin is raylib's only.
+// (same splits and fit) in its quadrants, every opaque shape once per cascade.
 
 import "core:slice"
 import "core:strings"

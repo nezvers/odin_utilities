@@ -2,13 +2,12 @@ package box3d_odin
 
 // Sun shadows of the GPU scene, in three modes:
 //   OFF       no shadow map, nothing drawn or read
-//   SIMPLE    the fastest that still looks right: one map fitted to the near part of the view, one 2x2 compare per fragment (four fetches)
+//   SIMPLE    the fastest that still looks right: one map fitted to the near part of the view, one 2x2 compare per fragment (one hardware compare)
 //   CASCADED  the official samples' shadows (gfx/shadow.c, shaders/common/shadow_*.glsl): four cascades with PSSM splits, texel snapped
 //             so edges do not crawl, normal offset lookups, the 7x7 kernel of 16 bilinear compare taps, a blend between cascades
-// The official renderer keeps depth in a depth texture array read with a comparison sampler. The Karl2D layer has neither (and WebGL
-// float render targets need an extension), so the casters write their light space depth packed into 24 bits of an RGBA8 render texture,
-// cascades in its four quadrants, and the shaders compare by hand (`b3_shadow*` in shaders/shapes.glsl): one hardware compare tap is four
-// fetches here. The light matrices map a world point to (x, y) in [-1, 1] of the cascade and its depth from the sun's side in [0, 1]
+// The official renderer keeps depth in a depth texture array read with a comparison sampler. Here it is one depth texture with the
+// cascades in its four quadrants, read with a comparison sampler too (one hardware compare per tap, `B3_SHADOW_TAP` of
+// shaders/shapes.glsl): raylib's own (glue_raylib/shadow_gl.odin), on Karl2D the layer's sun shadow with these splits. The light matrices map a world point to (x, y) in [-1, 1] of the cascade and its depth from the sun's side in [0, 1]
 // (orthographic: three rows).
 
 import "core:math"
@@ -16,7 +15,7 @@ import "core:math"
 GpuShadowMode :: enum u8 { OFF, SIMPLE, CASCADED }
 
 GPU_SHADOW_CASCADES :: 4                 // SHADOW_CASCADE_COUNT
-GPU_SHADOW_CASCADE_SIZE :: 2048          // texels of one cascade (the official 4096 in a depth array; here four quadrants of a 4096 RGBA8 map)
+GPU_SHADOW_CASCADE_SIZE :: 2048          // texels of one cascade (the official 4096 in a depth array; here four quadrants of a 4096 depth map)
 GPU_SHADOW_SIMPLE_SIZE :: 2048
 GPU_SHADOW_SPLIT_NEAR :: 10.0            // SHADOW_SPLIT_NEAR, view distances
 GPU_SHADOW_SPLIT_FAR :: 50.0             // SHADOW_SPLIT_FAR
