@@ -1,6 +1,8 @@
 #+build !js
 package block_sync
 
+import "core:fmt"
+import "core:os"
 import "core:testing"
 
 // Tests
@@ -109,4 +111,64 @@ ResyncRefusesOtherLengthsAndDamageTest :: proc(t: ^testing.T) {
         ResyncSendInit(&sender, source, 16, scratch)
         for length in 0 ..< len(garbage) { ResyncSendRead(&sender, garbage[:length]) }
     }
+}
+
+@(private)
+FileRead :: proc(user: rawptr, offset: int, out: []byte) -> bool {
+    n, error := os.read_at((cast(^os.File)user), out, i64(offset))
+    return error == nil && n == len(out)
+}
+
+@(private)
+FileWrite :: proc(user: rawptr, offset: int, data: []byte) -> bool {
+    n, error := os.write_at((cast(^os.File)user), data, i64(offset))
+    return error == nil && n == len(data)
+}
+
+// The same exchange over two files: nothing is held in memory but one block, and the stale file is changed in place
+@(test)
+ResyncUpdatesAFileInPlaceTest :: proc(t: ^testing.T) {
+    SIZE :: 300007
+    source := make([]byte, SIZE)
+    stale := make([]byte, SIZE)
+    defer { delete(source); delete(stale) }
+    TestFill(source, 11)
+    copy(stale, source)
+    stale[1] ~= 1
+    stale[150000] ~= 1
+    stale[SIZE - 2] ~= 1
+    folder, _ := os.temp_dir(context.temp_allocator)
+    pid := os.get_pid()
+    source_path := fmt.tprintf("%s/block_sync_source_%d.bin", folder, pid)
+    stale_path := fmt.tprintf("%s/block_sync_stale_%d.bin", folder, pid)
+    defer { os.remove(source_path); os.remove(stale_path) }
+    testing.expect(t, os.write_entire_file(source_path, source) == nil)
+    testing.expect(t, os.write_entire_file(stale_path, stale) == nil)
+    source_file, source_error := os.open(source_path, {.Read})
+    stale_file, stale_error := os.open(stale_path, {.Read, .Write})
+    if !testing.expect(t, source_error == nil && stale_error == nil) { return }
+    defer { os.close(source_file); os.close(stale_file) }
+    BLOCK :: 512
+    count := ResyncBlocks(SIZE, BLOCK)
+    sender_scratch := make([]byte, count)
+    receiver_scratch := make([]byte, count)
+    defer { delete(sender_scratch); delete(receiver_scratch) }
+    sender: ResyncSender
+    receiver: ResyncReceiver
+    ResyncSendInitAccess(&sender, {user = source_file, length = SIZE, read = FileRead}, BLOCK, sender_scratch)
+    ResyncRecvInitAccess(&receiver, {user = stale_file, length = SIZE, read = FileRead, write = FileWrite}, BLOCK, receiver_scratch)
+    out: [1000]byte
+    reply: [64]byte
+    for _ in 0 ..< 100000 {
+        length := ResyncSendNext(&sender, out[:])
+        if length == 0 { break }
+        answer, ok := ResyncRecvRead(&receiver, out[:length], reply[:])
+        testing.expect(t, ok)
+        if answer > 0 { testing.expect(t, ResyncSendRead(&sender, reply[:answer])) }
+    }
+    done, good := ResyncRecvDone(&receiver)
+    testing.expect(t, done && good, "the stale file is the source file now")
+    testing.expect_value(t, sender.sent_blocks, 3)
+    after, error := os.read_entire_file(stale_path, context.temp_allocator)
+    testing.expect(t, error == nil && string(after) == string(source))
 }

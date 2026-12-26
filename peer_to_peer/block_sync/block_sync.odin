@@ -6,7 +6,8 @@
 // Memory: nothing is allocated; the caller gives the buffers and a scratch of one byte per block (`ResyncBlocks`).
 // Messages, all little endian: 1 HEADER u32 length, u16 block, u64 hash of everything | 2 HASHES u32 first, u8 count, count * u64 | 3 NEEDS u32 first, u8 count, bitmap |
 // 4 BLOCK u32 index, bytes. At most BLOCK_MAX bytes per block, HASH_CHUNK hashes per message, so every message fits a Link message (1000 bytes).
-// Limits: a block is hashed with FNV-1a 64 (fast, not a security hash: the final hash only catches accidents, a hostile peer needs its own authentication); a buffer of
+// A buffer in memory or, with the `...Access` procs, a file or anything read and written at an offset (a sender or receiver made by `...Init` points into itself: do not copy it).
+// Limits: lengths up to 4 GiB (u32 in the header); a block is hashed with FNV-1a 64 (fast, not a security hash: the final hash only catches accidents, a hostile peer needs its own authentication); a buffer of
 // equal length on both sides (a growing file is the caller's business: send the new length first and resize).
 package block_sync
 
@@ -22,20 +23,63 @@ WINDOW     :: 4         // hash messages sent before the answers are in
 @(private) MSG_NEEDS  :: 3
 @(private) MSG_BLOCK  :: 4
 
+// Where the bytes are: a buffer in memory (the `...Init` procs) or anything that reads and writes at an offset, such as a file (the `...InitAccess` procs): a file of any size is
+// walked block by block, nothing is loaded whole. `read` fills `out` from `offset` (all of it, false on an error), `write` stores `data` at `offset`.
+Access :: struct {
+    user:   rawptr,
+    length: int,
+    read:   proc(user: rawptr, offset: int, out: []byte) -> bool,
+    write:  proc(user: rawptr, offset: int, data: []byte) -> bool,
+}
+
+@(private)
+MemoryRead :: proc(user: rawptr, offset: int, out: []byte) -> bool {
+    data := (cast(^[]byte)user)^
+    if offset < 0 || offset + len(out) > len(data) { return false }
+    copy(out, data[offset:])
+    return true
+}
+
+@(private)
+MemoryWrite :: proc(user: rawptr, offset: int, bytes: []byte) -> bool {
+    data := (cast(^[]byte)user)^
+    if offset < 0 || offset + len(bytes) > len(data) { return false }
+    copy(data[offset:], bytes)
+    return true
+}
+
 // The number of blocks of a buffer of `length` bytes (the scratch of both sides is that many bytes)
 ResyncBlocks :: proc(length: int, block: int) -> int {
     return (length + block - 1) / block
 }
 
+// The hash of one block; 0 and `failed` when it cannot be read
 @(private)
-ResyncBlockHash :: proc(data: []byte, index: int, block: int) -> u64 {
+ResyncBlockHash :: proc(access: Access, index: int, block: int, failed: ^bool) -> u64 {
+    bytes: [BLOCK_MAX]byte
     from := index * block
-    return hash.fnv64a(data[from:min(len(data), from + block)])
+    count := min(access.length - from, block)
+    if !access.read(access.user, from, bytes[:count]) { failed^ = true; return 0 }
+    return hash.fnv64a(bytes[:count])
+}
+
+// The hash of everything, block by block (FNV-1a runs on from the hash of the part before)
+@(private)
+ResyncWholeHash :: proc(access: Access, failed: ^bool) -> u64 {
+    bytes: [BLOCK_MAX]byte
+    result: u64 = 0xcbf29ce484222325
+    for from := 0; from < access.length; from += BLOCK_MAX {
+        count := min(access.length - from, BLOCK_MAX)
+        if !access.read(access.user, from, bytes[:count]) { failed^ = true; return 0 }
+        result = hash.fnv64a(bytes[:count], result)
+    }
+    return result
 }
 
 // Sender: holds the current data.
 ResyncSender :: struct {
-    data:        []byte,
+    access:      Access,
+    memory:      []byte,        // the buffer of `ResyncSendInit`, `access.user` points here
     block:       int,
     pending:     []byte,        // scratch, one flag per block: 1 = the receiver needs it and it was not sent yet
     header_sent: bool,
@@ -47,8 +91,15 @@ ResyncSender :: struct {
 }
 
 ResyncSendInit :: proc(sender: ^ResyncSender, data: []byte, block: int, pending: []byte) {
-    assert(block > 0 && block <= BLOCK_MAX && len(pending) >= ResyncBlocks(len(data), block))
-    sender^ = {data = data, block = block, pending = pending[:ResyncBlocks(len(data), block)]}
+    ResyncSendInitAccess(sender, {length = len(data), read = MemoryRead, write = MemoryWrite}, block, pending)
+    sender.memory = data
+    sender.access.user = &sender.memory
+}
+
+// The same over anything that reads (a file); `access.write` is not used by a sender. A read that fails ends the transfer (`sender.failed`).
+ResyncSendInitAccess :: proc(sender: ^ResyncSender, access: Access, block: int, pending: []byte) {
+    assert(block > 0 && block <= BLOCK_MAX && len(pending) >= ResyncBlocks(access.length, block))
+    sender^ = {access = access, block = block, pending = pending[:ResyncBlocks(access.length, block)]}
     for &flag in sender.pending { flag = 0 }
 }
 
@@ -60,13 +111,14 @@ ResyncChunks :: proc(blocks: int) -> int {
 // The next message to send into `out` (at least 1 + 4 + 1 + HASH_CHUNK * 8, or 5 + BLOCK_MAX bytes), its length; 0: nothing to send until the receiver's answers come.
 ResyncSendNext :: proc(sender: ^ResyncSender, out: []byte) -> int {
     assert(len(out) >= 6 + HASH_CHUNK * 8 && len(out) >= 5 + BLOCK_MAX)
+    if sender.failed { return 0 }
     blocks := len(sender.pending)
     if !sender.header_sent {
         sender.header_sent = true
         out[0] = MSG_HEADER
-        endian.unchecked_put_u32le(out[1:], u32(len(sender.data)))
+        endian.unchecked_put_u32le(out[1:], u32(sender.access.length))
         endian.unchecked_put_u16le(out[5:], u16(sender.block))
-        endian.unchecked_put_u64le(out[7:], hash.fnv64a(sender.data))
+        endian.unchecked_put_u64le(out[7:], ResyncWholeHash(sender.access, &sender.failed))
         return 15
     }
     // blocks the receiver asked for first: the answers come while more hashes go out
@@ -77,7 +129,8 @@ ResyncSendNext :: proc(sender: ^ResyncSender, out: []byte) -> int {
         out[0] = MSG_BLOCK
         endian.unchecked_put_u32le(out[1:], u32(index))
         from := index * sender.block
-        count := copy(out[5:], sender.data[from:min(len(sender.data), from + sender.block)])
+        count := min(sender.access.length - from, sender.block)
+        if !sender.access.read(sender.access.user, from, out[5:5 + count]) { sender.failed = true; return 0 }
         sender.sent_blocks += 1
         return 5 + count
     }
@@ -88,7 +141,7 @@ ResyncSendNext :: proc(sender: ^ResyncSender, out: []byte) -> int {
         endian.unchecked_put_u32le(out[1:], u32(first))
         out[5] = u8(count)
         for i in 0 ..< count {
-            endian.unchecked_put_u64le(out[6 + i * 8:], ResyncBlockHash(sender.data, first + i, sender.block))
+            endian.unchecked_put_u64le(out[6 + i * 8:], ResyncBlockHash(sender.access, first + i, sender.block, &sender.failed))
         }
         sender.chunk += 1
         return 6 + count * 8
@@ -115,14 +168,15 @@ ResyncSendRead :: proc(sender: ^ResyncSender, message: []byte) -> bool {
 
 // Everything the receiver needs has been sent
 ResyncSendDone :: proc(sender: ^ResyncSender) -> bool {
-    if !sender.header_sent || sender.replies < ResyncChunks(len(sender.pending)) { return false }
+    if sender.failed || !sender.header_sent || sender.replies < ResyncChunks(len(sender.pending)) { return false }
     for flag in sender.pending { if flag != 0 { return false } }
     return true
 }
 
 // Receiver: holds the stale copy and updates it in place.
 ResyncReceiver :: struct {
-    data:       []byte,
+    access:     Access,
+    memory:     []byte,
     block:      int,
     have:       []byte,         // scratch, one flag per block: 1 = needed and still missing
     header:     bool,
@@ -135,8 +189,15 @@ ResyncReceiver :: struct {
 }
 
 ResyncRecvInit :: proc(receiver: ^ResyncReceiver, data: []byte, block: int, scratch: []byte) {
-    assert(block > 0 && block <= BLOCK_MAX && len(scratch) >= ResyncBlocks(len(data), block))
-    receiver^ = {data = data, block = block, have = scratch[:ResyncBlocks(len(data), block)]}
+    ResyncRecvInitAccess(receiver, {length = len(data), read = MemoryRead, write = MemoryWrite}, block, scratch)
+    receiver.memory = data
+    receiver.access.user = &receiver.memory
+}
+
+// The same over a stale copy that can be read and written at an offset (a file of the length the sender announces, made that long first)
+ResyncRecvInitAccess :: proc(receiver: ^ResyncReceiver, access: Access, block: int, scratch: []byte) {
+    assert(block > 0 && block <= BLOCK_MAX && len(scratch) >= ResyncBlocks(access.length, block))
+    receiver^ = {access = access, block = block, have = scratch[:ResyncBlocks(access.length, block)]}
     for &flag in receiver.have { flag = 0 }
 }
 
@@ -151,7 +212,7 @@ ResyncRecvRead :: proc(receiver: ^ResyncReceiver, message: []byte, reply: []byte
     switch message[0] {
     case MSG_HEADER:
         if receiver.header || len(message) != 15 { return fail(receiver) }
-        if int(endian.unchecked_get_u32le(message[1:])) != len(receiver.data) || int(endian.unchecked_get_u16le(message[5:])) != receiver.block { return fail(receiver) }
+        if int(endian.unchecked_get_u32le(message[1:])) != receiver.access.length || int(endian.unchecked_get_u16le(message[5:])) != receiver.block { return fail(receiver) }
         receiver.header = true
         receiver.total_hash = endian.unchecked_get_u64le(message[7:])
         return 0, true
@@ -166,7 +227,7 @@ ResyncRecvRead :: proc(receiver: ^ResyncReceiver, message: []byte, reply: []byte
         for i in 0 ..< (count + 7) / 8 { reply[6 + i] = 0 }
         for i in 0 ..< count {
             theirs := endian.unchecked_get_u64le(message[6 + i * 8:])
-            if ResyncBlockHash(receiver.data, first + i, receiver.block) != theirs {
+            if ResyncBlockHash(receiver.access, first + i, receiver.block, &receiver.failed) != theirs {
                 reply[6 + i / 8] |= 1 << uint(i % 8)
                 receiver.have[first + i] = 1
                 receiver.needed += 1
@@ -178,8 +239,8 @@ ResyncRecvRead :: proc(receiver: ^ResyncReceiver, message: []byte, reply: []byte
         if !receiver.header || len(message) < 5 { return fail(receiver) }
         index := int(endian.unchecked_get_u32le(message[1:]))
         from := index * receiver.block
-        if index >= len(receiver.have) || receiver.have[index] != 1 || len(message) != 5 + min(receiver.block, len(receiver.data) - from) { return fail(receiver) }
-        copy(receiver.data[from:], message[5:])
+        if index >= len(receiver.have) || receiver.have[index] != 1 || len(message) != 5 + min(receiver.block, receiver.access.length - from) { return fail(receiver) }
+        if !receiver.access.write(receiver.access.user, from, message[5:]) { return fail(receiver) }
         receiver.have[index] = 0
         receiver.arrived += 1
         return 0, true
@@ -192,6 +253,6 @@ ResyncRecvRead :: proc(receiver: ^ResyncReceiver, message: []byte, reply: []byte
 ResyncRecvDone :: proc(receiver: ^ResyncReceiver) -> (done: bool, ok: bool) {
     if receiver.failed { return true, false }
     if !receiver.header || receiver.chunks < ResyncChunks(len(receiver.have)) || receiver.arrived < receiver.needed { return false, false }
-    receiver.verified = hash.fnv64a(receiver.data) == receiver.total_hash
+    receiver.verified = ResyncWholeHash(receiver.access, &receiver.failed) == receiver.total_hash && !receiver.failed
     return true, receiver.verified
 }
