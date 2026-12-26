@@ -462,12 +462,15 @@ skyShows :: proc() -> bool {
     if count < 1000 { return false }
     shift: f64 = (blue_sky - blue_plain) / f64(count)
     ratio: f64 = light_sky / max(light_plain, 1)
-    fmt.printfln("sky light: blue shift %.1f of 255, brightness %.2f of the flat ambient's", shift, ratio)
+    fmt.printfln("[DEMO TEST] sky light: blue shift %.1f of 255, brightness %.2f of the flat ambient's", shift, ratio)
     return shift > 1.5 && ratio > 0.7 && ratio < 1.5
 }
 
 agrees :: proc() -> bool {
-    return !state.gpu_ready || (state.parity.both > 1000 && state.parity.only_one * 20 < state.parity.both && state.parity.mean < 6)
+    ok: bool = !state.gpu_ready || (state.parity.both > 1000 && state.parity.only_one * 20 < state.parity.both && state.parity.mean < 6)
+    // a failed check says by how much (a page shows no picture to look at)
+    if !ok { fmt.printfln("[DEMO TEST] parity of %s: mean %.2f of 255 over %d pixels, %d only in one", string(state.name[:state.name_length]), state.parity.mean, state.parity.both, state.parity.only_one) }
+    return ok
 }
 
 // The software picture of the metal sample differs from the one without the metal look (a highlight and a darker diffuse part)
@@ -557,7 +560,8 @@ script: []kit.Step = {
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ODIN_OS == .JS || (state.loads == loads_before + 1 && state.from_file && len(state.sample.vertices) > 10_000 && len(state.sample.parts) > 1) }, "it is loaded with its materials (a page has no files to read)"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.drawn[0] > 5_000 }, "the software view draws it"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture"),
+    // a page keeps the Glassy sample, which is meant to differ
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ODIN_OS == .JS || agrees() }, "the GPU picture agrees with the software picture"),
     kit.Capture("renderers_model"),
     kit.Wait(1),
     // its walk: both views draw the pose of each frame (gltf_models animates, model_io poses, the glue takes the new vertices) and still agree
