@@ -205,6 +205,9 @@ play_rollback :: proc(hosting: bool, code: string, seconds: f64) -> int {
     printed_code, playing: bool
     hash: u64
     have_hash: bool
+    stats: p2p.PeerStats
+    stalled: int
+    path: p2p.PeerPath
     for {
         demo_common.network()
         if game.screen == .MENU {
@@ -233,6 +236,10 @@ play_rollback :: proc(hosting: bool, code: string, seconds: f64) -> int {
             demo_common.rollback_update(rb, pattern[(rb.sync.tick / (25 + 7 * rb.me) + rb.me) % len(pattern)], delta, p2p.LinkNow())
             if !have_hash && sim.SyncConfirmedTick(&rb.sync) >= ROLLBACK_AT {
                 hash, have_hash = sim.SyncHash(&rb.sync, ROLLBACK_AT)
+                // read now: the host stays on for 10 s and the guest has left by the end, which showed as waiting ticks, no ping and no path
+                stats = p2p.LinkPeerStats(game.link, rb.peer, p2p.LinkNow())
+                stalled = rb.stalled
+                path = p2p.LinkPeerPath(game.link, rb.peer)
             }
             // the host stays a little longer so that the guest is not left without inputs
             if have_hash && time.duration_seconds(time.tick_diff(began, now)) >= seconds + (10 if hosting else 0) { break }
@@ -248,9 +255,8 @@ play_rollback :: proc(hosting: bool, code: string, seconds: f64) -> int {
         return 1
     }
     rb: ^demo_common.Rollback = game.rb
-    stats: p2p.PeerStats = p2p.LinkPeerStats(game.link, rb.peer, p2p.LinkNow())
     fmt.printfln("RESULT rollback tick %d hash %016x", ROLLBACK_AT, hash)
     fmt.printfln("RESULT in step %v, rollbacks %d, ticks played again %d, ticks waited %d, delay %d, ping %.0f ms, path %v", demo_common.rollback_in_step(rb), rb.sync.rollbacks,
-        rb.sync.resimulated, rb.stalled, rb.delay, stats.rtt_ms, p2p.LinkPeerPath(game.link, rb.peer))
+        rb.sync.resimulated, stalled, rb.delay, stats.rtt_ms, path)
     return 0 if demo_common.rollback_in_step(rb) else 1
 }
