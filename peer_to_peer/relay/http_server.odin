@@ -12,7 +12,7 @@ package relay
 //   GET  /status                                -> 200 {"rooms","players","connections","joins","draining"}
 //   POST /drain, POST /retire                   header X-Admin-Key (the key given to `HttpServerInit`; no key set: refused)
 //
-// Errors: 400 bad request or name, 403 wrong secret or key, 404 no such room, 409 the room exists or has a host or the generation moved on, 503 draining, retired or full.
+// A page of another site may call it: every answer allows any origin and `OPTIONS` is answered (relay_client.js). Errors: 400 bad request or name, 403 wrong secret or key, 404 no such room, 409 the room exists or has a host or the generation moved on, 503 draining, retired or full.
 // Limits: an address that gets FAILED_MAX answers of 403 or makes CREATED_MAX rooms in a minute gets 429 for a minute (`failures`, `creations`); no TLS (put a TLS terminating proxy in front), no keep alive, no body, headers up to REQUEST_MAX bytes, a request that is not complete in REQUEST_MS is dropped.
 
 import "core:fmt"
@@ -22,7 +22,7 @@ import "core:strings"
 
 HTTP_SLOTS :: 64
 REQUEST_MAX :: 4096
-RESPONSE_MAX :: 1024
+RESPONSE_MAX :: 1280
 REQUEST_MS :: 5000
 FAILED_MAX :: 10                              // 403 answers to one address within a minute ...
 CREATED_MAX :: 30                             // ... or rooms made by it ...
@@ -153,7 +153,7 @@ respond :: proc(slot: ^HttpSlot, status: int, body: string) {
     case 431: reason = "Request Header Fields Too Large"
     case: reason = "Service Unavailable"
     }
-    text: string = fmt.bprintf(slot.output[:], "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", status, reason, len(body), body)
+    text: string = fmt.bprintf(slot.output[:], "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: X-Secret, X-Admin-Key\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", status, reason, len(body), body)
     slot.out_length, slot.answered, slot.status = len(text), true, status
 }
 
@@ -225,6 +225,8 @@ handle :: proc(server: ^HttpServer, slot: ^HttpSlot, head: string, now_ms: i64) 
     if !strings.has_prefix(parts[2], "HTTP/1.") || len(target) == 0 || target[0] != '/' { respond(slot, 400, "{\"error\":\"BAD_REQUEST\"}"); return }
     path, query: string = target, ""
     if mark := strings.index_byte(target, '?'); mark >= 0 { path, query = target[:mark], target[mark + 1:] }
+    // the preflight of a page of another site (the secrets travel in headers a page may not send without it)
+    if method == "OPTIONS" { respond(slot, 200, "{}"); return }
     secret_text: string = header_value(headers, "X-Secret")
     body: [RESPONSE_MAX / 2]u8
 
