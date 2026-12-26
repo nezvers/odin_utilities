@@ -3,6 +3,58 @@
  Libraries are bite sized and data only and avoiding allocations if possible.    
  Each one comes with demo example and if needed glue code at least for Raylib.    
 
+## Overview
+### As a picture
+[![Map of the libraries by what you want to make: 3D and 2D games, gameplay, worlds, UI and text, terminal, online, web, plug-ins, dev tools and low level, with pictures of the demos](assets/overview/overview.webp)](assets/overview/overview.webp)
+
+### As a diagram
+Left: what you want to make. Middle: the libraries for it, one folder each. Right: where it runs.
+
+```mermaid
+---
+config:
+  flowchart:
+    wrappingWidth: 480
+    nodeSpacing: 12
+    rankSpacing: 32
+---
+flowchart LR
+    G2["<b>2D games</b>"] --> G2L["tilemap · sprite_animation · atlas_packer<br/>box2d_physics · particles"]
+    G3["<b>3D games</b>"] --> G3L["rendering · gltf_models · gaussian_splats<br/>meshoptimizer · box3d_physics<br/>first_person_controller"]
+    GW["<b>Worlds</b>"] --> GWL["noise · spatial (collision, trees, navmesh,<br/>pathfinding, terrain, foliage, BSP, CSG)"]
+    GP["<b>Gameplay</b>"] --> GPL["state_machine · scene_prefabs · event_signals<br/>property_tween · timer · game_math<br/>input_binding · save_file · localization<br/>sound_effects · microphone_meter"]
+    UI["<b>UI and text</b>"] --> UIL["immediate_ui · microui_glue · file_browser<br/>drag_drop · vector_font · icon_font<br/>unicode_data"]
+    NET["<b>Online</b>"] --> NETL["peer_to_peer · virtual_lan · freenet<br/>spacetimedb · openid_connect · ai_messaging"]
+    WEB["<b>Web</b>"] --> WEBL["web_build · web_file_server<br/>browser_extension · browser_automation"]
+    TERM["<b>Terminal</b>"] --> TERML["terminal_ui · virtual_terminal<br/>terminal_multiplexer"]
+    PLUG["<b>Plug-ins</b>"] --> PLUGL["godot_extension · openfx"]
+    DEV["<b>Dev tools</b>"] --> DEVL["hot_reload · project_automation · demo_kit<br/>reports · cross_platform_development"]
+    LOW["<b>Low level</b>"] --> LOWL["scratch_memory · thread_lanes · simd_dispatch<br/>timed_wait · binary_serialization"]
+
+    G2L & G3L & GWL & GPL & UIL --> FRAME(["<b>raylib</b> or <b>Karl2D</b><br/>on the desktop,<br/>Karl2D in the browser"])
+    NETL --> PEERS(["direct, by relay or<br/>SpacetimeDB server"])
+    WEBL --> BROWSER(["Chrome, Edge,<br/>Firefox, Opera"])
+    TERML --> CONSOLE(["cmd, PowerShell,<br/>POSIX terminals"])
+    PLUGL --> HOST(["Godot 4, Natron,<br/>Nuke, DaVinci Resolve"])
+    DEVL & LOWL --> ANY(["any Odin program"])
+
+    classDef game fill:#dbeafe,stroke:#2563eb,color:#0b1f44
+    classDef app fill:#dcfce7,stroke:#16a34a,color:#0b2e17
+    classDef plug fill:#fef3c7,stroke:#d97706,color:#3b2203
+    classDef base fill:#ede9fe,stroke:#7c3aed,color:#23104d
+    classDef target fill:#f3f4f6,stroke:#6b7280,color:#111827
+    class G2,G2L,G3,G3L,GW,GWL,GP,GPL game
+    class UI,UIL,NET,NETL,WEB,WEBL,TERM,TERML app
+    class PLUG,PLUGL plug
+    class DEV,DEVL,LOW,LOWL base
+    class FRAME,PEERS,BROWSER,CONSOLE,HOST,ANY target
+```
+
+### In short
+- **Take what you need:** a folder is one library; it needs only the libraries it imports.
+- **Desktop and browser:** demos run on raylib or Karl2D on the desktop, most of them also in a browser through Karl2D.
+- **What each library does** and the command to run it: [Libraries](#libraries).
+
 ## Coding agents
 `AGENTS.md` has the layout and style rules; `.claude/skills/` has the memory management strategy these libraries follow. Claude Code picks both up from a clone with nothing to install.
 

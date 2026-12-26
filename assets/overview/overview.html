@@ -1,0 +1,116 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>odin_utilities overview</title>
+<!--
+Source of overview.webp, the picture in the root README. A new library: add its folder name to a card below, then from odin_utilities:
+
+chromium --headless --allow-file-access-from-files --hide-scrollbars --window-size=1660,2315 --screenshot=assets/overview/overview.webp assets/overview/overview.html
+
+The pictures are the stored captures of the demos, terminal_ui.png is a page of terminal_ui/tool/showcase.
+A picture is cropped by --x --y (top left, in pixels of the 1280 wide capture) and --s (scale).
+-->
+<style>
+@font-face { font-family: Inter; font-weight: 400; src: url("../fonts/inter/Inter-Regular.ttf"); }
+@font-face { font-family: Inter; font-weight: 600; src: url("../fonts/inter/Inter-SemiBold.ttf"); }
+@font-face { font-family: Inter; font-weight: 700; src: url("../fonts/inter/Inter-Bold.ttf"); }
+@font-face { font-family: Mono; src: url("../fonts/jetbrains_mono/JetBrainsMono-Regular.ttf"); }
+* { box-sizing: border-box; margin: 0; }
+body { width: 1660px; padding: 52px 48px 48px; background: #11161f; color: #e8edf5; font: 24px/1.4 Inter; }
+header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 36px; }
+h1 { font: 700 60px/1 Inter; letter-spacing: -1.5px; }
+header p { font-size: 28px; color: #a9b6c9; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+.card { background: #1b2331; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+.wide { grid-column: span 2; }
+.pics { display: flex; gap: 4px; flex: 1; min-height: 240px; }
+.pic { flex: 1; position: relative; background: #0d1117 var(--src) no-repeat; background-size: calc(var(--w, 1280px) * var(--s)); background-position: calc(var(--x) * var(--s) * -1px) calc(var(--y) * var(--s) * -1px); }
+.pic span { position: absolute; left: 0; bottom: 0; padding: 3px 12px 4px; background: #1b2331; color: #d3dceb; font: 18px/1.4 Mono; border-top-right-radius: 8px; }
+.text { padding: 18px 24px 22px; }
+.head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+h2 { font: 700 31px/1.25 Inter; letter-spacing: -.4px; color: var(--c); }
+.on { font-size: 20px; color: #97a5ba; white-space: nowrap; }
+.libs { font: 22px/1.5 Mono; display: flex; flex-wrap: wrap; column-gap: 26px; }
+.libs b { font-weight: 400; } .libs i { font-style: normal; color: #97a5ba; }
+.game { --c: #7db7ff; } .app { --c: #7fdca4; } .plug { --c: #ffc46b; } .base { --c: #c4adff; }
+.how { margin-top: 24px; display: grid; grid-template-columns: 1fr 44px 1fr 44px 1.5fr; align-items: center; }
+.how div { border: 2px solid #37445a; border-radius: 14px; padding: 18px 24px; height: 100%; }
+.how b { font-weight: 600; font-size: 25px; display: block; margin-bottom: 2px; }
+.how p { font-size: 22px; color: #a9b6c9; }
+.how svg { justify-self: center; }
+</style>
+<header>
+  <h1>odin_utilities</h1>
+  <p>Small Odin libraries for games and apps. Take only the folders you need.</p>
+</header>
+<main class="grid">
+  <section class="card wide game">
+    <div class="pics">
+      <div class="pic" style="--src:url(../../gaussian_splats/demo_common/captures/raylib/splats_end.png);--s:.6;--x:345;--y:30"><span>gaussian_splats</span></div>
+      <div class="pic" style="--src:url(../../box3d_physics/demo_common/captures/raylib/box3d_physics_ghost_conveyor_circuit.png);--s:.66;--x:240;--y:110"><span>box3d_physics</span></div>
+    </div>
+    <div class="text"><div class="head"><h2>3D games</h2><span class="on">raylib, Karl2D</span></div>
+      <div class="libs"><b>rendering</b><b>gltf_models</b><b>gaussian_splats</b><b>meshoptimizer</b><b>box3d_physics</b><b>first_person_controller</b></div></div>
+  </section>
+  <section class="card game">
+    <div class="pics">
+      <div class="pic" style="--src:url(../../sprite_animation/demo_common/captures/raylib/sprite_sheet_end.png);--s:1;--x:195;--y:98"><span>sprite_animation</span></div>
+      <div class="pic" style="--src:url(../../particles/particles_gpu_2d/demo_common/captures/raylib/particles_gpu_2d_dust.png);--s:1;--x:312;--y:345"><span>particles</span></div>
+    </div>
+    <div class="text"><div class="head"><h2>2D games</h2><span class="on">raylib, Karl2D</span></div>
+      <div class="libs"><b>tilemap</b><b>sprite_animation</b><b>atlas_packer</b><b>box2d_physics</b><b>particles</b></div></div>
+  </section>
+  <section class="card game">
+    <div class="pics"><div class="pic" style="--src:url(../../property_tween/demo_common/captures/raylib/tween_ease_end.png);--s:.5;--x:0;--y:56"><span>property_tween</span></div></div>
+    <div class="text"><div class="head"><h2>Gameplay</h2><span class="on">raylib, Karl2D</span></div>
+      <div class="libs"><b>state_machine</b><b>scene_prefabs</b><b>event_signals</b><b>property_tween</b><b>timer</b><b>game_math</b><b>input_binding</b><b>save_file</b><b>localization</b><b>sound_effects</b><b>microphone_meter</b></div></div>
+  </section>
+  <section class="card wide game">
+    <div class="pics">
+      <div class="pic" style="--src:url(../../spatial/impostor/demo_common/captures/raylib/forest_start.png);--s:.6;--x:160;--y:150"><span>spatial/impostor</span></div>
+      <div class="pic" style="--src:url(../../spatial/isosurface3d/demo_common/captures/raylib/isosurface3d_terrain_edited.png);--s:.55;--x:180;--y:140"><span>spatial/isosurface3d</span></div>
+    </div>
+    <div class="text"><div class="head"><h2>Worlds</h2><span class="on">raylib, Karl2D</span></div>
+      <div class="libs"><b>noise</b><b>spatial</b><i>collision, quadtree and octree, pathfinding, navmesh, heightmap, terrain, foliage, marching squares, BSP, CSG</i></div></div>
+  </section>
+  <section class="card wide app">
+    <div class="pics">
+      <div class="pic" style="--src:url(../../immediate_ui/demo_common/captures/raylib/nota_arrangement.png);--s:.46;--x:50;--y:50"><span>immediate_ui</span></div>
+      <div class="pic" style="--src:url(../../immediate_ui/demo_common/captures/raylib/gallery_dark.png);--s:.6;--x:10;--y:70"><span>immediate_ui</span></div>
+    </div>
+    <div class="text"><div class="head"><h2>UI and text</h2><span class="on">raylib, Karl2D</span></div>
+      <div class="libs"><b>immediate_ui</b><b>microui_glue</b><b>file_browser</b><b>drag_drop</b><b>vector_font</b><b>icon_font</b><b>unicode_data</b></div></div>
+  </section>
+  <section class="card app">
+    <div class="pics"><div class="pic" style="--src:url(terminal_ui.png);--w:520px;--s:.9;--x:0;--y:0"><span>terminal_ui</span></div></div>
+    <div class="text"><div class="head"><h2>Terminal</h2><span class="on">cmd, PowerShell, POSIX</span></div>
+      <div class="libs"><b>terminal_ui</b><b>virtual_terminal</b><b>terminal_multiplexer</b></div></div>
+  </section>
+  <section class="card app">
+    <div class="pics"><div class="pic" style="--src:url(../../spacetimedb/arena/demo_common/captures/raylib/host_with_friend.png);--s:1;--x:758;--y:212;background-color:#181c26"><span>spacetimedb</span></div></div>
+    <div class="text"><div class="head"><h2>Online</h2><span class="on">direct, relay, server</span></div>
+      <div class="libs"><b>peer_to_peer</b><b>virtual_lan</b><b>freenet</b><b>spacetimedb</b><b>openid_connect</b><b>ai_messaging</b></div></div>
+  </section>
+  <section class="card app">
+    <div class="pics"><div class="pic" style="--src:url(../../file_browser/demo_web/golden/inverted.png);--s:.6;--x:0;--y:0"><span>file_browser on a web page</span></div></div>
+    <div class="text"><div class="head"><h2>Web</h2><span class="on">Chrome, Edge, Firefox, Opera</span></div>
+      <div class="libs"><b>web_build</b><b>web_file_server</b><b>browser_extension</b><b>browser_automation</b></div></div>
+  </section>
+  <section class="card plug">
+    <div class="pics"><div class="pic" style="--src:url(../../openfx/demo_common/captures/raylib/ntsc_editor_royale.png);--s:.62;--x:10;--y:140"><span>openfx</span></div></div>
+    <div class="text"><div class="head"><h2>Plug-ins</h2><span class="on">Godot, Natron, Nuke, Resolve</span></div>
+      <div class="libs"><b>godot_extension</b><b>openfx</b></div></div>
+  </section>
+</main>
+<div class="grid" style="grid-template-columns:1fr 1fr;margin-top:24px">
+  <section class="card base"><div class="text"><div class="head"><h2>Dev tools</h2><span class="on">any Odin program</span></div>
+    <div class="libs"><b>hot_reload</b><b>project_automation</b><b>demo_kit</b><b>reports</b><b>cross_platform_development</b></div></div></section>
+  <section class="card base"><div class="text"><div class="head"><h2>Low level</h2><span class="on">any Odin program</span></div>
+    <div class="libs"><b>scratch_memory</b><b>thread_lanes</b><b>simd_dispatch</b><b>timed_wait</b><b>binary_serialization</b></div></div></section>
+</div>
+<div class="how">
+  <div><b>Core</b><p>data and logic, no framework</p></div>
+  <svg width="28" height="24" fill="none" stroke="#97a5ba" stroke-width="3"><path d="M2 12h22M15 3l9 9-9 9"/></svg>
+  <div><b>Glue</b><p>drawing for raylib or Karl2D</p></div>
+  <svg width="28" height="24" fill="none" stroke="#97a5ba" stroke-width="3"><path d="M2 12h22M15 3l9 9-9 9"/></svg>
+  <div><b>One demo, written once</b><p>runs on desktop, in the browser, headless as a test</p></div>
+</div>
