@@ -33,6 +33,7 @@ SyncNet :: struct {
     late_report:      int,      // what the last window said: sent to the peer
     their_late:       int,      // what the peer says of our inputs
     advise_wait:      int,
+    deepest:          int,      // the deepest rollback seen by `SyncNetAdvise` in this window
 }
 
 LATE_WINDOW :: 30               // packets between two reports
@@ -158,12 +159,25 @@ SyncNetCheck :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), net: ^Sync
 }
 
 // The input delay to use next, from what the peer says about how late our inputs reach it: a delay that is too short makes it roll back (they came more than a tick late),
-// one that is too long only makes the game answer later (they came more than three ticks early). Call once a tick; it changes the delay at most once in ADVISE_EVERY ticks.
-SyncNetAdvise :: proc(net: ^SyncNet, delay: int, lowest: int, highest: int) -> int {
+// one that is too long only makes the game answer later (they came more than three ticks early). `depth` is `SyncRollbackDepth` and `budget` the ticks a rollback may cost
+// (0: ignore the cost). Call once a tick; it changes the delay at most once in ADVISE_EVERY ticks.
+SyncNetAdvise :: proc(net: ^SyncNet, delay: int, lowest: int, highest: int, depth: int = 0, budget: int = 0) -> int {
     net.advise_wait -= 1
+    net.deepest = max(net.deepest, depth)
     if net.advise_wait > 0 { return delay }
+    // a rollback that played more ticks again than the budget costs more than a longer delay: one more tick of delay (Cheetah does this by time, we count ticks so that the
+    // answer is the same on every machine and in every test)
+    expensive := budget > 0 && net.deepest > budget
+    net.deepest = 0
+    if expensive && net.their_late <= 1 { return min(highest, delay + 1) }
     net.advise_wait = ADVISE_EVERY
     if net.their_late > 1 { return min(highest, delay + net.their_late - 1) }
     if net.their_late < -3 { return max(lowest, delay - 1) }
     return delay
+}
+
+// After a repair (`SyncRestore`): forget the difference and the hash it was found by, the next confirmed tick tells whether the two are in step now
+SyncNetResetDesync :: proc(net: ^SyncNet) {
+    net.desync_tick = -1
+    net.remote_hash_tick = -1
 }

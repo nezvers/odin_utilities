@@ -16,6 +16,7 @@ ROLLBACK_RING :: 64             // ticks that can be rolled back to: about a sec
 ROLLBACK_SEED :: u32(7)         // both start from the same coins
 ROLLBACK_DELAY :: 3             // ticks between a key press and its effect on both screens at the start, then the peer says how late the buttons come and it follows (1 to ROLLBACK_DELAY_MAX)
 ROLLBACK_DELAY_MAX :: 12        // 200 ms
+ROLLBACK_BUDGET :: 8            // ticks one rollback may play again before the delay grows
 ROLLBACK_AHEAD :: 10            // ticks the match may run ahead of the confirmed ones: the faster computer waits, so the clocks stay together
 
 RollbackSync :: sim.Sync(Match, Buttons, ROLLBACK_PLAYERS, ROLLBACK_RING)
@@ -88,7 +89,7 @@ rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i
     game.pending += min(delta, 0.25)
     for game.pending >= 1.0 / TICK {
         game.pending -= 1.0 / TICK
-        game.delay = sim.SyncNetAdvise(&game.nets[game.peer], game.delay, 1, ROLLBACK_DELAY_MAX)
+        game.delay = sim.SyncNetAdvise(&game.nets[game.peer], game.delay, 1, ROLLBACK_DELAY_MAX, sim.SyncRollbackDepth(&game.sync), ROLLBACK_BUDGET)
         if sim.SyncCanAdvance(&game.sync) {
             sim.SyncInputLocal(&game.sync, game.me, buttons, game.delay)
             sim.SyncAdvance(&game.sync)

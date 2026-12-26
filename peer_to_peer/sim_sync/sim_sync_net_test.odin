@@ -1,7 +1,9 @@
 #+build !js
 package sim_sync
 
+import "core:mem"
 import "core:testing"
+import "../block_sync"
 
 // Tests over a simulated line with loss, duplicates and delay.
 
@@ -219,4 +221,72 @@ SyncNetAdaptiveDelayTest :: proc(t: ^testing.T) {
     testing.expect_value(t, hash_a, hash_b)
     testing.expect_value(t, net_a.desync_tick, -1)
     testing.expect_value(t, net_b.desync_tick, -1)
+}
+
+// A world that went wrong on one peer (a bug, a flipped bit) is found by the hash and repaired from the other peer's by sending only the blocks that differ
+@(test)
+SyncNetRepairTest :: proc(t: ^testing.T) {
+    a := new(TestSync32)
+    b := new(TestSync32)
+    defer { free(a); free(b) }
+    SyncInit(a, TestWorld{random = 12345}, TestStep)
+    SyncInit(b, TestWorld{random = 12345}, TestStep)
+    net_a, net_b: SyncNet
+    SyncNetInit(&net_a, 0b101, 0b010)
+    SyncNetInit(&net_b, 0b010, 0b101)
+    TestPlay(t, a, b, &net_a, &net_b, 100)
+    b.world.score[0] += 7
+    TestPlay(t, a, b, &net_a, &net_b, 160)
+    testing.expect(t, net_a.desync_tick >= 0 && net_b.desync_tick >= 0, "the hash exchange finds the difference")
+
+    // both name the same tick, the one in the right sends its world after it
+    tick := min(SyncConfirmedTick(a), SyncConfirmedTick(b))
+    from_a, stale_b: TestWorld
+    testing.expect(t, SyncCheckpoint(a, tick, &from_a) && SyncCheckpoint(b, tick, &stale_b), "both still hold that world")
+    source := mem.ptr_to_bytes(&from_a)
+    target := mem.ptr_to_bytes(&stale_b)
+    scratch_a, scratch_b: [16]byte
+    sender: block_sync.ResyncSender
+    receiver: block_sync.ResyncReceiver
+    block_sync.ResyncSendInit(&sender, source, 8, scratch_a[:])
+    block_sync.ResyncRecvInit(&receiver, target, 8, scratch_b[:])
+    out: [1000]byte
+    reply: [64]byte
+    for {
+        length := block_sync.ResyncSendNext(&sender, out[:])
+        if length == 0 { break }
+        answer, ok := block_sync.ResyncRecvRead(&receiver, out[:length], reply[:])
+        testing.expect(t, ok)
+        if answer > 0 { block_sync.ResyncSendRead(&sender, reply[:answer]) }
+    }
+    done, good := block_sync.ResyncRecvDone(&receiver)
+    testing.expect(t, done && good, "the repaired world is the sender's")
+    testing.expectf(t, sender.sent_blocks <= 2, "only the blocks that differ travelled: %d", sender.sent_blocks)
+    SyncRestore(b, tick, &stale_b)
+    SyncNetResetDesync(&net_a)
+    SyncNetResetDesync(&net_b)
+
+    TestPlay(t, a, b, &net_a, &net_b, 300)
+    confirmed := min(SyncConfirmedTick(a), SyncConfirmedTick(b))
+    hash_a, ok_a := SyncHash(a, confirmed)
+    hash_b, ok_b := SyncHash(b, confirmed)
+    testing.expect(t, confirmed > 200 && ok_a && ok_b, "played on after the repair")
+    testing.expect_value(t, hash_a, hash_b)
+    testing.expect_value(t, net_a.desync_tick, -1)
+    testing.expect_value(t, net_b.desync_tick, -1)
+}
+
+@(test)
+SyncNetAdviseCostTest :: proc(t: ^testing.T) {
+    net: SyncNet
+    SyncNetInit(&net, 1, 2)
+    delay := 4
+    // no lateness, but one rollback played 12 ticks again: over a budget of 8, so the delay grows by one, once per window
+    for tick in 0 ..< ADVISE_EVERY * 2 {
+        delay = SyncNetAdvise(&net, delay, 1, 12, 12 if tick == 5 else 0, 8)
+    }
+    testing.expect_value(t, delay, 5)
+    // cheap rollbacks change nothing
+    for _ in 0 ..< ADVISE_EVERY * 2 { delay = SyncNetAdvise(&net, delay, 1, 12, 3, 8) }
+    testing.expect_value(t, delay, 5)
 }

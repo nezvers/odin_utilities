@@ -34,10 +34,12 @@ Sync :: struct($World: typeid, $Input: typeid, $Players: int, $Ring: int) {
     hashes:         [Ring]u64,                      // hashes[t % Ring] is the world hash after tick t was simulated
     hash_tick:      [Ring]int,
     slots:          [2 * Ring]Slot(Input, Players), // inputs of ticks in a window of Ring behind and ahead
+    floor:          int,                            // no rollback below this tick (after a restore there are no snapshots before it)
     rollback_from:  int,                            // the oldest tick whose guess was wrong, NO_TICK when none
     max_ahead:      int,                            // `SyncCanAdvance` stops when this many ticks are unconfirmed (0: Ring - 2): the peer that runs ahead waits, which is the clock sync
     debug_double:   bool,                           // simulate every tick twice and compare (finds a `step` that is not deterministic)
     mismatches:     int,                            // ticks where the second run gave another hash (debug_double)
+    depth_max:      int,                            // the deepest rollback since `SyncRollbackDepth` was asked
     rollbacks:      int,                            // statistics: rollbacks done, and ticks simulated again because of them
     resimulated:    int,
 }
@@ -79,7 +81,7 @@ SyncInput :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), player: int, 
     if slot.known[player] { return true }
     slot.known[player] = true
     slot.value[player] = input
-    if tick < sync.tick && slot.used[player] != input {
+    if tick < sync.tick && tick >= sync.floor && slot.used[player] != input {
         if sync.rollback_from == NO_TICK || tick < sync.rollback_from { sync.rollback_from = tick }
     }
     return true
@@ -127,6 +129,7 @@ SyncAdvance :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring)) {
         sync.world = sync.snapshots[from % Ring]
         sync.tick = from
         sync.rollbacks += 1
+        sync.depth_max = max(sync.depth_max, target - from)
         for sync.tick < target {
             SyncSimulate(sync)
             sync.resimulated += 1
@@ -185,4 +188,44 @@ SyncInputLocal :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), player: 
         if !SyncInput(sync, player, tick, input) { ok = false }
     }
     return ok
+}
+
+// Repair of a world that differs from the other peer's (SyncNet.desync_tick): the two agree on a confirmed tick `tick` (the newest both have confirmed, sent in a small message
+// of the caller), each copies its world after that tick with `SyncCheckpoint`, the peer that is right sends its copy through `block_sync` (only the blocks that differ travel,
+// the receiver's own copy is the stale base), and the receiver continues from it with `SyncRestore`. The inputs both have stay: the ticks after `tick` are played again.
+
+// Copies the world as it was after `tick` into `out`. false: that world is gone from the ring (tick too old, or not simulated yet).
+SyncCheckpoint :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), tick: int, out: ^World) -> bool {
+    next := tick + 1
+    if tick < 0 || next > sync.tick { return false }
+    if next == sync.tick {
+        out^ = sync.world
+        return true
+    }
+    if sync.snapshot_tick[next % Ring] != next { return false }
+    out^ = sync.snapshots[next % Ring]
+    return true
+}
+
+// Continues from `world` as the world after `tick`: everything simulated after it is dropped (the inputs stay and play again), the hashes and snapshots from before it are
+// no longer true for this peer and are forgotten, so `SyncHash` of those ticks says "not known".
+SyncRestore :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), tick: int, world: ^World) {
+    sync.world = world^
+    sync.tick = tick + 1
+    sync.rollback_from = NO_TICK
+    for i in 0 ..< Ring {
+        sync.snapshot_tick[i] = NO_TICK
+        sync.hash_tick[i] = NO_TICK
+    }
+    sync.hashes[tick % Ring] = SyncHashOf(sync, &sync.world)
+    sync.hash_tick[tick % Ring] = tick
+    // the ticks before it have no snapshot now: their inputs are still taken, but must not mark a rollback (the restored world already holds their effect)
+    sync.floor = tick + 1
+}
+
+// The ticks played again by the deepest rollback since the last call (then forgotten): what a rollback cost lately, to give to `SyncNetAdvise`
+SyncRollbackDepth :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring)) -> int {
+    depth := sync.depth_max
+    sync.depth_max = 0
+    return depth
 }
