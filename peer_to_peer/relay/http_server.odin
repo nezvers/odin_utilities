@@ -13,7 +13,7 @@ package relay
 //   POST /drain, POST /retire                   header X-Admin-Key (the key given to `HttpServerInit`; no key set: refused)
 //
 // Errors: 400 bad request or name, 403 wrong secret or key, 404 no such room, 409 the room exists or has a host or the generation moved on, 503 draining, retired or full.
-// Limits: no TLS (put a TLS terminating proxy in front), no keep alive, no body, headers up to REQUEST_MAX bytes, a request that is not complete in REQUEST_MS is dropped.
+// Limits: an address that gets FAILED_MAX answers of 403 or makes CREATED_MAX rooms in a minute gets 429 for a minute (`failures`, `creations`); no TLS (put a TLS terminating proxy in front), no keep alive, no body, headers up to REQUEST_MAX bytes, a request that is not complete in REQUEST_MS is dropped.
 
 import "core:fmt"
 import "core:net"
@@ -24,11 +24,17 @@ HTTP_SLOTS :: 64
 REQUEST_MAX :: 4096
 RESPONSE_MAX :: 1024
 REQUEST_MS :: 5000
+FAILED_MAX :: 10                              // 403 answers to one address within a minute ...
+CREATED_MAX :: 30                             // ... or rooms made by it ...
+LIMIT_WINDOW_MS :: 60_000
+LIMIT_BAN_MS :: 60_000                        // ... and its requests get 429 for this long
 
 HttpSlot :: struct {
     used:      bool,
     socket:    net.TCP_Socket,
     since:     i64,
+    address:   u32,
+    status:    int,
     in_length: int,
     out_length: int,
     sent:      int,
@@ -43,6 +49,8 @@ HttpServer :: struct {
     open:      bool,
     admin_key: [64]u8,
     admin_length: int,
+    failures:  Limiter,
+    creations: Limiter,
     slots:     [HTTP_SLOTS]HttpSlot,
 }
 
@@ -50,6 +58,8 @@ HttpServer :: struct {
 HttpServerInit :: proc(server: ^HttpServer, relay: ^Relay, address: net.Address, port: int, admin_key: string) -> (bound: int, ok: bool) {
     if len(admin_key) > len(server.admin_key) { return 0, false }
     server.relay = relay
+    LimiterInit(&server.failures, FAILED_MAX, LIMIT_WINDOW_MS, LIMIT_BAN_MS)
+    LimiterInit(&server.creations, CREATED_MAX, LIMIT_WINDOW_MS, LIMIT_BAN_MS)
     server.admin_length = copy(server.admin_key[:], admin_key)
     listener, error := net.listen_tcp({address = address, port = port})
     if error != nil { return 0, false }
@@ -69,13 +79,13 @@ HttpServerClose :: proc(server: ^HttpServer) {
 
 HttpServerUpdate :: proc(server: ^HttpServer, now_ms: i64) {
     for {
-        client, _, error := net.accept_tcp(server.listener)
+        client, source, error := net.accept_tcp(server.listener)
         if error != nil { break }
         net.set_blocking(client, false)
         index: int = -1
         for &slot, i in server.slots { if !slot.used { index = i; break } }
         if index < 0 { net.close(client); continue }
-        server.slots[index] = {used = true, socket = client, since = now_ms}
+        server.slots[index] = {used = true, socket = client, since = now_ms, address = AddressOf(source.address)}
     }
     for &slot in server.slots {
         if !slot.used { continue }
@@ -118,7 +128,14 @@ http_read :: proc(server: ^HttpServer, slot: ^HttpSlot, now_ms: i64) -> bool {
         if slot.in_length >= REQUEST_MAX { respond(slot, 431, "request too large") }
         return true
     }
+    if LimiterBanned(&server.failures, slot.address, now_ms) || LimiterBanned(&server.creations, slot.address, now_ms) {
+        server.relay.refused += 1
+        respond(slot, 429, "{\"error\":\"TOO_MANY_REQUESTS\"}")
+        return true
+    }
     handle(server, slot, request[:end], now_ms)
+    // a wrong secret or key counts against the address, so does every room it makes
+    if slot.status == 403 { LimiterNote(&server.failures, slot.address, now_ms) }
     return true
 }
 
@@ -132,11 +149,12 @@ respond :: proc(slot: ^HttpSlot, status: int, body: string) {
     case 404: reason = "Not Found"
     case 405: reason = "Method Not Allowed"
     case 409: reason = "Conflict"
+    case 429: reason = "Too Many Requests"
     case 431: reason = "Request Header Fields Too Large"
     case: reason = "Service Unavailable"
     }
     text: string = fmt.bprintf(slot.output[:], "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", status, reason, len(body), body)
-    slot.out_length, slot.answered = len(text), true
+    slot.out_length, slot.answered, slot.status = len(text), true, status
 }
 
 @(private)
@@ -233,6 +251,7 @@ handle :: proc(server: ^HttpServer, slot: ^HttpSlot, head: string, now_ms: i64) 
         if !found || !name_ok(name) { fault_response(slot, .BAD_NAME); return }
         host_secret, fault := RelayCreateRoom(relay, name, now_ms)
         if fault != .NONE { fault_response(slot, fault); return }
+        LimiterNote(&server.creations, slot.address, now_ms)
         respond(slot, 200, fmt.bprintf(body[:], "{{\"host_secret\":\"%s\"}}", string(host_secret[:])))
     case strings.has_prefix(path, "/rooms/"):
         tail: string = path[len("/rooms/"):]

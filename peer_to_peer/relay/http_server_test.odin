@@ -152,3 +152,40 @@ test_a_request_that_never_ends_is_dropped_and_no_key_means_no_operator :: proc(t
     for &slot in http.slots { if slot.used { open += 1 } }
     testing.expect_value(t, open, 0)
 }
+
+@(test)
+test_an_address_with_many_wrong_secrets_or_new_rooms_gets_429 :: proc(t: ^testing.T) {
+    relay: ^Relay = new(Relay)
+    defer free(relay)
+    RelayInit(relay, nil, proc(user: rawptr, connection: u32, data: []byte) {}, proc(user: rawptr, connection: u32) {})
+    http: ^HttpServer = new(HttpServer)
+    defer free(http)
+    port, ok := HttpServerInit(http, relay, net.IP4_Loopback, 0, "operator")
+    if !testing.expect(t, ok) { return }
+    defer HttpServerClose(http)
+    now: i64
+    buffer: [1024]u8
+
+    for _ in 0 ..< FAILED_MAX {
+        response: string = request(http, port, "POST /drain HTTP/1.1\r\nX-Admin-Key: guess\r\n\r\n", &now, buffer[:])
+        testing.expect(t, strings.has_prefix(response, "HTTP/1.1 403"))
+    }
+    // even the right key is answered 429 now; the limit ends with the ban
+    response: string = request(http, port, "POST /drain HTTP/1.1\r\nX-Admin-Key: operator\r\n\r\n", &now, buffer[:])
+    testing.expect(t, strings.has_prefix(response, "HTTP/1.1 429") && !relay.draining)
+    now += LIMIT_BAN_MS
+    response = request(http, port, "POST /drain HTTP/1.1\r\nX-Admin-Key: operator\r\n\r\n", &now, buffer[:])
+    testing.expect(t, strings.has_prefix(response, "HTTP/1.1 200") && relay.draining)
+
+    // room making: a fresh relay state
+    relay.draining = false
+    now += LIMIT_WINDOW_MS
+    for i in 0 ..< CREATED_MAX {
+        text: string = fmt.tprintf("POST /rooms?name=r%d HTTP/1.1\r\n\r\n", i)
+        response = request(http, port, text, &now, buffer[:])
+        testing.expect(t, strings.has_prefix(response, "HTTP/1.1 200"))
+    }
+    response = request(http, port, "POST /rooms?name=more HTTP/1.1\r\n\r\n", &now, buffer[:])
+    testing.expect(t, strings.has_prefix(response, "HTTP/1.1 429"))
+    testing.expect(t, RelayStats(relay).refused >= 2)
+}

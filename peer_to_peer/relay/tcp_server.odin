@@ -20,14 +20,6 @@ BURST :: RATE * 2
 FAILURES_MAX :: 5                             // failed authentications of one address within FAILURE_WINDOW_MS ...
 FAILURE_WINDOW_MS :: 60_000
 BAN_MS :: 60_000                              // ... and its connections are refused for this long
-BANS :: 256
-
-Ban :: struct {
-    address:      u32,                        // 0: free
-    failures:     int,
-    window_start: i64,
-    until:        i64,
-}
 
 Mode :: enum u8 {
     UNKNOWN,                                  // nothing read yet
@@ -56,7 +48,7 @@ TcpServer :: struct {
     relay:    Relay,
     listener: net.TCP_Socket,
     open:     bool,
-    bans:     [BANS]Ban,
+    limiter:  Limiter,
     slots:    [MAX_CONNECTIONS]Slot,
     now:      i64,
 }
@@ -64,6 +56,7 @@ TcpServer :: struct {
 // `port` 0: the system picks one; the port in use is returned. Heap allocate the server (about 18 MB with the default capacities).
 TcpServerInit :: proc(server: ^TcpServer, address: net.Address, port: int) -> (bound: int, ok: bool) {
     server.relay = {}
+    LimiterInit(&server.limiter, FAILURES_MAX, FAILURE_WINDOW_MS, BAN_MS)
     RelayInit(&server.relay, server, tcp_send, tcp_kick)
     listener, error := net.listen_tcp({address = address, port = port})
     if error != nil { return 0, false }
@@ -88,9 +81,9 @@ TcpServerUpdate :: proc(server: ^TcpServer, now_ms: i64) {
         client, source, error := net.accept_tcp(server.listener)
         if error != nil { break }
         net.set_blocking(client, false)
-        address: u32 = address_of(source.address)
+        address: u32 = AddressOf(source.address)
         id: u32 = 0
-        if !banned(server, address, now_ms) { id = RelayConnected(&server.relay) }
+        if !LimiterBanned(&server.limiter, address, now_ms) { id = RelayConnected(&server.relay) }
         if id == 0 { server.relay.refused += 1; net.close(client); continue }
         slot: ^Slot = &server.slots[id & 0xFFFF]
         slot^ = {used = true, socket = client, id = id, since = now_ms, address = address, tokens = BURST, refilled = now_ms}
@@ -188,7 +181,7 @@ slot_process :: proc(server: ^TcpServer, slot: ^Slot) {
         if len(message) > 0 {
             failures: u64 = server.relay.failures
             RelayReceive(&server.relay, slot.id, message, server.now)
-            if server.relay.failures != failures { note_failure(server, slot.address, server.now) }
+            if server.relay.failures != failures { LimiterNote(&server.limiter, slot.address, server.now) }
         }
         copy(slot.input[:], slot.input[consumed:slot.in_length])
         slot.in_length -= consumed
@@ -252,42 +245,4 @@ FrameWrite :: proc(out: []u8, data: []u8) -> int {
     out[0], out[1] = u8(len(data)), u8(len(data) >> 8)
     copy(out[2:], data)
     return 2 + len(data)
-}
-
-// ---- failed authentications: an address that fails FAILURES_MAX times in a minute is refused for a minute
-
-address_of :: proc(address: net.Address) -> u32 {
-    ip4, ok := address.(net.IP4_Address)
-    if !ok { return 0 }
-    return u32(ip4[0]) << 24 | u32(ip4[1]) << 16 | u32(ip4[2]) << 8 | u32(ip4[3])
-}
-
-@(private)
-banned :: proc(server: ^TcpServer, address: u32, now_ms: i64) -> bool {
-    if address == 0 { return false }
-    for &ban in server.bans {
-        if ban.address == address { return now_ms < ban.until }
-    }
-    return false
-}
-
-@(private)
-note_failure :: proc(server: ^TcpServer, address: u32, now_ms: i64) {
-    if address == 0 { return }
-    entry: ^Ban
-    for &ban in server.bans {
-        if ban.address == address { entry = &ban; break }
-    }
-    if entry == nil {
-        // a free entry, else the one that is of least use: not banned, oldest window
-        for &ban in server.bans {
-            if ban.address == 0 { entry = &ban; break }
-            if now_ms >= ban.until && (entry == nil || ban.window_start < entry.window_start) { entry = &ban }
-        }
-        if entry == nil { return }             // all banned: nothing to add
-        entry^ = {address = address, window_start = now_ms}
-    }
-    if now_ms - entry.window_start >= FAILURE_WINDOW_MS { entry.failures, entry.window_start = 0, now_ms }
-    entry.failures += 1
-    if entry.failures >= FAILURES_MAX { entry.until, entry.failures = now_ms + BAN_MS, 0 }
 }
