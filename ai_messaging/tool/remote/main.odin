@@ -341,7 +341,7 @@ quoted :: proc(text: string) -> string {
 
 jobScript :: proc(name, command: string) -> string {
     return fmt.tprintf(
-        "d=$HOME/.remote_jobs; mkdir -p $d; rm -f $d/%s.exit\ncat > $d/%s.sh <<'REMOTE_EOF'\n%s\nREMOTE_EOF\nsetsid nohup sh -c \"sh $d/%s.sh > $d/%s.log 2>&1; echo \\$? > $d/%s.exit\" >/dev/null 2>&1 </dev/null &\n",
+        "d=${{XDG_CACHE_HOME:-$HOME/.cache}}/amsg/jobs; mkdir -p $d; find $d -type f -mtime +1 -delete 2>/dev/null; rm -f $d/%s.exit\ncat > $d/%s.sh <<'REMOTE_EOF'\n%s\nREMOTE_EOF\nsetsid nohup sh -c \"sh $d/%s.sh > $d/%s.log 2>&1; echo \\$? > $d/%s.exit\" >/dev/null 2>&1 </dev/null &\n",
         name, name, command, name, name, name,
     )
 }
@@ -350,7 +350,7 @@ jobScript :: proc(name, command: string) -> string {
 waitScript :: proc(name, text: string, tail, seconds: int) -> string {
     found: string = fmt.tprintf("grep -q -F -- %s $d/%s.log && break; ", quoted(text), name) if text != "" else ""
     return fmt.tprintf(
-        "d=$HOME/.remote_jobs; [ -f $d/%s.sh ] || {{ echo 'no such job'; exit 3; }}\ni=0; while [ $i -lt %d ]; do [ -f $d/%s.exit ] && break; %ssleep 2; i=$((i+2)); done\nif [ -f $d/%s.exit ]; then echo \"ended $(cat $d/%s.exit)\"; else echo running; fi\ntail -n %d $d/%s.log\n",
+        "d=${{XDG_CACHE_HOME:-$HOME/.cache}}/amsg/jobs; [ -f $d/%s.sh ] || {{ echo 'no such job'; exit 3; }}\ni=0; while [ $i -lt %d ]; do [ -f $d/%s.exit ] && break; %ssleep 2; i=$((i+2)); done\nif [ -f $d/%s.exit ]; then echo \"ended $(cat $d/%s.exit)\"; else echo running; fi\ntail -n %d $d/%s.log\n",
         name, seconds, name, found, name, name, tail, name,
     )
 }
@@ -523,9 +523,9 @@ jobScriptFor :: proc(config: ^Config, name, command: string) -> string {
     if !config.powershell { return jobScript(name, command) }
     // the command in a file of its own, run by a hidden PowerShell that records the end in `name.exit`
     return fmt.tprintf(
-        "$d = Join-Path $env:USERPROFILE '.remote_jobs'; New-Item -ItemType Directory -Force $d | Out-Null; Remove-Item -Force -ErrorAction SilentlyContinue \"$d\\%s.exit\"\n" +
+        "$d = Join-Path $env:LOCALAPPDATA 'amsg\\jobs'; New-Item -ItemType Directory -Force $d | Out-Null; Get-ChildItem $d -File | Where-Object {{ $_.LastWriteTime -lt (Get-Date).AddDays(-2) }} | Remove-Item -Force -ErrorAction SilentlyContinue; Remove-Item -Force -ErrorAction SilentlyContinue \"$d\\%s.exit\"\n" +
         "Set-Content -Encoding UTF8 -Path \"$d\\%s.ps1\" -Value @'\n%s\n'@\n" +
-        "Set-Content -Encoding UTF8 -Path \"$d\\%s.run.ps1\" -Value @'\n$global:LASTEXITCODE = 0\n& \"$env:USERPROFILE\\.remote_jobs\\%s.ps1\" *>&1 | Out-File -Encoding UTF8 \"$env:USERPROFILE\\.remote_jobs\\%s.log\"\n$ok = $?; $e = $LASTEXITCODE; if (-not $e -and -not $ok) {{ $e = 1 }}\nSet-Content \"$env:USERPROFILE\\.remote_jobs\\%s.exit\" ([int]$e)\n'@\n" +
+        "Set-Content -Encoding UTF8 -Path \"$d\\%s.run.ps1\" -Value @'\n$global:LASTEXITCODE = 0\n& \"$env:LOCALAPPDATA\\amsg\\jobs\\%s.ps1\" *>&1 | Out-File -Encoding UTF8 \"$env:LOCALAPPDATA\\amsg\\jobs\\%s.log\"\n$ok = $?; $e = $LASTEXITCODE; if (-not $e -and -not $ok) {{ $e = 1 }}\nSet-Content \"$env:LOCALAPPDATA\\amsg\\jobs\\%s.exit\" ([int]$e)\n'@\n" +
         "Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',\"$d\\%s.run.ps1\"\n",
         name, name, command, name, name, name, name, name,
     )
@@ -535,7 +535,7 @@ waitScriptFor :: proc(config: ^Config, name, text: string, tail, seconds: int) -
     if !config.powershell { return waitScript(name, text, tail, seconds) }
     found: string = fmt.tprintf("if (Select-String -Path $log -SimpleMatch -Pattern %s -Quiet) {{ break }}; ", psq(text)) if text != "" else ""
     return fmt.tprintf(
-        "$d = Join-Path $env:USERPROFILE '.remote_jobs'; $log = \"$d\\%s.log\"; $end = \"$d\\%s.exit\"\n" +
+        "$d = Join-Path $env:LOCALAPPDATA 'amsg\\jobs'; $log = \"$d\\%s.log\"; $end = \"$d\\%s.exit\"\n" +
         "if (-not (Test-Path \"$d\\%s.ps1\")) {{ 'no such job'; exit 3 }}\n" +
         "$i = 0; while ($i -lt %d) {{ if (Test-Path $end) {{ break }}; if (Test-Path $log) {{ %s}}; Start-Sleep 2; $i += 2 }}\n" +
         "if (Test-Path $end) {{ 'ended ' + (Get-Content $end) }} else {{ 'running' }}\n" +
