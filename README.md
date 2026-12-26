@@ -113,8 +113,10 @@ Commands run from this folder. A library with a window has a demo, the others ar
 - ✅ [Microui][microui_glue] (raylib, karl2d) `odin run microui_glue/demo_raylib`
 - ✅ [Noise][noise] `odin run noise/demo_raylib`
 - ✅ [OpenFX][openfx] (video effect plug-ins, NTSC) `odin run openfx/demo_raylib`
-- ✅ [Particles][particles] (CPU 2D, and GPU 3D: one draw call per system) `odin run particles/particles_gpu_3d/demo_raylib -out:particles/particles_gpu_3d/demo.exe`
-- ✅ [Quadtree][quadtree] `odin run spatial/quadtree/demo_raylib`
+- ✅ [Particles][particles]
+    - ✅ CPU 2D `odin run particles/particles_cpu_2d/demo_raylib`
+    - ✅ GPU 2D `odin run particles/particles_gpu_2d/demo_raylib`
+    - ✅ GPU 3D (one draw call per system) `odin run particles/particles_gpu_3d/demo_raylib -out:particles/particles_gpu_3d/demo.exe`
 - ✅ [Rendering][rendering] (mesh types, test meshes, textures with mipmaps, orbit camera, CPU rasterizer with normal maps, GPU renderers for raylib and Karl2D with sun shadows, a demo that compares them) `cd rendering && odin test software`
 - ✅ [Reports][reports] `odin run reports/demo_raylib`
 - ✅ [Save file][save_file] `odin run save_file/demo_raylib`
@@ -128,30 +130,31 @@ Commands run from this folder. A library with a window has a demo, the others ar
 - ✅ [Tween][property_tween] `odin run property_tween/demo_raylib`
 - ✅ [Web build][web_build] `odin run web_build/demo_raylib`
 
-### Spatial (pieces of [spatial][spatial], each with a demo)
-- ✅ Geometry3D `odin run spatial/geometry3d/demo_raylib`
-- ✅ Octree `odin run spatial/octree/demo_raylib`
-- ✅ Grid collision 2D `odin run spatial/grid_collision2d/demo_raylib`
-- ✅ Grid collision 3D `odin run spatial/grid_collision3d/demo_raylib`
-- ✅ [Grid pathfinding][grid_pathfinding] (A*) `odin run spatial/grid_pathfinding/demo_raylib`
-- ✅ Marching squares (outline and fill of a scalar field) `odin run spatial/marching_squares/demo_raylib`
-- ✅ Isosurface 3D (editable 3D terrain) `odin run spatial/isosurface3d/demo_raylib`
-- ✅ BSP 2D `odin run spatial/bsp2d/demo_raylib`
-- ✅ BSP 3D `odin run spatial/bsp3d/demo_raylib`
-- ✅ CSG 3D `odin run spatial/csg3d/demo_raylib`
-- ✅ Heightmap (biomes from noise) `odin run spatial/heightmap/demo_raylib`
-- ✅ Terrain level of detail (merged chunks, stitched edges) `odin run spatial/terrain_lod/demo_raylib`
-- ✅ Foliage (plants from a hash per cell, levels, brush, budgeted culling) `odin run spatial/foliage/demo_raylib`
-- ✅ Impostor (far plants as baked octahedral cards, blend of three views) `odin run spatial/impostor/demo_raylib`
-- ✅ Navmesh (bake a heightmap, path between clicks) `odin run spatial/navmesh/demo_raylib`
-- ❎ Geometry2D `odin run spatial/geometry2d/demo_raylib`
-    - ✅ shapes [point, line, circle, rectangle, triangle, ray]
-    - ✅ overlap
-    - ✅ contains
-    - ✅ intersect
-    - ❎ closest
-    - ❎ project
-    - ❎ envelope
+- ✅ [Spatial][spatial]
+    - ✅ Geometry3D `odin run spatial/geometry3d/demo_raylib`
+    - ✅ [Quadtree][quadtree] `odin run spatial/quadtree/demo_raylib`
+    - ✅ Octree `odin run spatial/octree/demo_raylib`
+    - ✅ Grid collision 2D `odin run spatial/grid_collision2d/demo_raylib`
+    - ✅ Grid collision 3D `odin run spatial/grid_collision3d/demo_raylib`
+    - ✅ [Grid pathfinding][grid_pathfinding] (A*) `odin run spatial/grid_pathfinding/demo_raylib`
+    - ✅ Marching squares (outline and fill of a scalar field) `odin run spatial/marching_squares/demo_raylib`
+    - ✅ Isosurface 3D (editable 3D terrain) `odin run spatial/isosurface3d/demo_raylib`
+    - ✅ BSP 2D `odin run spatial/bsp2d/demo_raylib`
+    - ✅ BSP 3D `odin run spatial/bsp3d/demo_raylib`
+    - ✅ CSG 3D `odin run spatial/csg3d/demo_raylib`
+    - ✅ Heightmap (biomes from noise) `odin run spatial/heightmap/demo_raylib`
+    - ✅ Terrain level of detail (merged chunks, stitched edges) `odin run spatial/terrain_lod/demo_raylib`
+    - ✅ Foliage (plants from a hash per cell, levels, brush, budgeted culling) `odin run spatial/foliage/demo_raylib`
+    - ✅ Impostor (far plants as baked octahedral cards, blend of three views) `odin run spatial/impostor/demo_raylib`
+    - ✅ Navmesh (bake a heightmap, path between clicks) `odin run spatial/navmesh/demo_raylib`
+    - ❎ Geometry2D `odin run spatial/geometry2d/demo_raylib`
+        - ✅ shapes [point, line, circle, rectangle, triangle, ray]
+        - ✅ overlap
+        - ✅ contains
+        - ✅ intersect
+        - ❎ closest
+        - ❎ project
+        - ❎ envelope
 
 ### Without a window (tested with `odin test <lib>`)
 - ✅ [ai_messaging][ai_messaging]
