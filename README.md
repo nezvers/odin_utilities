@@ -4,10 +4,6 @@
  Each one comes with demo example and if needed glue code at least for Raylib.    
 
 ## Overview
-### As a picture
-[![Map of the libraries by what you want to make: 3D and 2D games, gameplay, worlds, UI and text, terminal, online, web, plug-ins, dev tools and low level, with pictures of the demos](assets/overview/overview.webp)](assets/overview/overview.webp)
-
-### As a diagram
 Left: what you want to make. Middle: the libraries for it, one folder each. Right: where it runs.
 
 ```mermaid
@@ -49,11 +45,6 @@ flowchart LR
     class DEV,DEVL,LOW,LOWL base
     class FRAME,PEERS,BROWSER,CONSOLE,HOST,ANY target
 ```
-
-### In short
-- **Take what you need:** a folder is one library; it needs only the libraries it imports.
-- **Desktop and browser:** demos run on raylib or Karl2D on the desktop, most of them also in a browser through Karl2D.
-- **What each library does** and the command to run it: [Libraries](#libraries).
 
 ## Coding agents
 `AGENTS.md` has the layout and style rules; `.claude/skills/` has the memory management strategy these libraries follow. Claude Code picks both up from a clone with nothing to install.
