@@ -18,6 +18,7 @@ import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 import "core:strings"
 import gp ".."
+import rr "../../../rendering/glue_raylib"
 
 VERTEX_HEAD :: `#version 330
 layout(location = 0) in vec2 corner;
@@ -183,10 +184,8 @@ ParticleProgram :: struct {
 Drawer :: struct {
     program:        ParticleProgram, // the ring in slot order, its particles as vertex attributes
     sorted_program: ParticleProgram, // SORTED: the ring read through the order
-    vao:          u32,
-    corners:      u32, // vertex buffer of the four corners
-    indices:      u32, // the two triangles of the quad
-    instances:    u32, // vertex buffer of the particles, `capacity` of them
+    quad:         rr.InstanceShape,  // the four corners and two triangles, t0..t7 of the ring at locations 1..8 (rendering's instanced drawing)
+    instances:    rr.InstanceBuffer, // the particles, `capacity` of them
     order:        u32, // vertex buffer of the slots of a sorted draw (f32), `capacity` of them
     ring_view:    u32, // texture buffer views of `instances` (RGBA32F) and `order` (R32F), for the sorted draw's texelFetch
     order_view:   u32,
@@ -213,27 +212,16 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
 
     corners: [8]f32 = {-1, -1, 1, -1, 1, 1, -1, 1}
     indices: [6]u16 = {0, 1, 2, 0, 2, 3}
-    d.vao = rlgl.LoadVertexArray()
-    rlgl.EnableVertexArray(d.vao)
-    d.corners = rlgl.LoadVertexBuffer(&corners, size_of(corners), false)
-    // bound while the vertex array is, so it belongs to it
-    d.indices = rlgl.LoadVertexBufferElement(&indices, size_of(indices), false)
-    rlgl.SetVertexAttribute(0, 2, rlgl.FLOAT, false, 0, 0)
-    rlgl.EnableVertexAttribute(0)
     // the ring starts all dead (zero lifetime), uploaded as zeros once
     zeros: []gp.GpuParticle = make([]gp.GpuParticle, capacity, context.temp_allocator)
-    d.instances = rlgl.LoadVertexBuffer(raw_data(zeros), i32(capacity * gp.PARTICLE_BYTES), true)
-    pointInstances(d, 0)
-    for k in 0 ..< 8 {
-        index: u32 = u32(1 + k)
-        rlgl.EnableVertexAttribute(index)
-        rlgl.SetVertexAttributeDivisor(index, 1)
+    if !rr.InstanceBufferLoad(&d.instances, capacity, gp.PARTICLE_BYTES, 8, raw_data(zeros)) || !rr.InstanceShapeLoad(&d.quad, &d.instances, corners[:], 2, indices[:]) {
+        DrawerUnload(d)
+        return false
     }
-    rlgl.DisableVertexArray()
     d.order = rlgl.LoadVertexBuffer(nil, i32(capacity * size_of(f32)), true)
 
     views_ok: bool
-    d.ring_view, d.order_view, views_ok = textureBuffersMake(d.instances, d.order, capacity)
+    d.ring_view, d.order_view, views_ok = textureBuffersMake(d.instances.buffer, d.order, capacity)
     if !views_ok {
         DrawerUnload(d)
         return false
@@ -244,13 +232,9 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
 }
 
 DrawerUnload :: proc(d: ^Drawer) {
-    if d.vao != 0 {
-        rlgl.UnloadVertexBuffer(d.corners)
-        rlgl.UnloadVertexBuffer(d.indices)
-        rlgl.UnloadVertexBuffer(d.instances)
-        rlgl.UnloadVertexBuffer(d.order)
-        rlgl.UnloadVertexArray(d.vao)
-    }
+    rr.InstanceShapeUnload(&d.quad)
+    rr.InstanceBufferUnload(&d.instances)
+    if d.order != 0 { rlgl.UnloadVertexBuffer(d.order) }
     if d.ring_view != 0 {
         textureBuffersDelete(d.ring_view, d.order_view)
         gpuTimerDelete(&d.timer)
@@ -297,7 +281,7 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
     runs, count := gp.ParticleSystemDirty(s)
     for run in runs[:count] {
         bytes: int = run[1] * gp.PARTICLE_BYTES
-        rlgl.UpdateVertexBuffer(d.instances, &s.particles[run[0]], i32(bytes), i32(run[0] * gp.PARTICLE_BYTES))
+        rr.InstanceBufferUpdate(&d.instances, &s.particles[run[0]], run[0], run[1])
         d.uploaded += bytes
     }
     gp.ParticleSystemClean(s)
@@ -323,16 +307,6 @@ DrawerDrawSorted :: proc(d: ^Drawer, s: ^gp.ParticleSystem, order: []f32, atlas:
         d.uploaded += bytes
     }
     drawInstances(d, s, {{0, len(order)}}, atlas, scene, true)
-}
-
-// Points the instance attributes (t0..t7, locations 1..8) of the bound vertex array at slot `first` of the ring: a draw of a run starts
-// there (GL ES and WebGL have no base instance). Back at 0 after a draw, so no attribute reaches past the buffer.
-@(private)
-pointInstances :: proc(d: ^Drawer, first: int) {
-    rlgl.EnableVertexBuffer(d.instances)
-    for k in 0 ..< 8 {
-        rlgl.SetVertexAttribute(u32(1 + k), 4, rlgl.FLOAT, false, gp.PARTICLE_BYTES, i32(first * gp.PARTICLE_BYTES + k * 16))
-    }
 }
 
 // `ranges`: runs of the ring (first, count), one draw each with the instance attributes pointed at the first slot; sorted: one run of the order.
@@ -381,17 +355,11 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     }
     rlgl.ActiveTextureSlot(0)
     rlgl.EnableTexture(atlas.id)
-    rlgl.EnableVertexArray(d.vao)
     // only the draw itself is timed: raylib's batch was flushed above, so none of the scene is in it
     timed: bool = gpuTimerBegin(&d.timer)
-    for r in ranges {
-        pointInstances(d, r[0])
-        // nil: the indices come from the element buffer of the vertex array (u16, as rlgl draws them)
-        rlgl.DrawVertexArrayElementsInstanced(0, 6, nil, i32(r[1]))
-    }
+    // one draw per run, its rows pointed at the run's first slot (GL ES and WebGL have no base instance)
+    for r in ranges { rr.InstanceShapeDraw(&d.quad, r[0], r[1]) }
     if timed { gpuTimerEnd(&d.timer) }
-    pointInstances(d, 0)
-    rlgl.DisableVertexArray()
     rlgl.DisableTexture()
     if sorted {
         textureBuffersBind(0, 0)

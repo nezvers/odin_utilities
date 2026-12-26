@@ -36,8 +36,8 @@ cardsPixels :: proc(view: demo_common.CardsView, quads: []im.CardQuad, starts: [
     rl.ClearBackground({background.r, background.g, background.b, background.a})
     camera: rl.Camera3D = {position = view.eye, target = view.target, up = {0, 1, 0}, fovy = view.fov_degrees, projection = .PERSPECTIVE}
     rl.BeginMode3D(camera)
-    ir.TreesDraw(trees, meshes, trees_scratch[:], view.eye)
-    ir.CardsDraw(cards, quads, starts, cards_scratch[:], view.eye)
+    ir.TreesDraw(&trees, meshes, trees_scratch[:], view.eye)
+    ir.CardsDraw(&cards, quads, starts, cards_scratch[:], view.eye)
     rl.EndMode3D()
     rl.EndTextureMode()
     image: rl.Image = rl.LoadImageFromTexture(cards_target.texture)

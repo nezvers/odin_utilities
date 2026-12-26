@@ -7,15 +7,16 @@ package splats_raylib
 // culling, then hands over `Splat`s in order. The picture goes into the current target in pixels of the `View` (y down), no raylib camera.
 //
 // Limits: one blend (alpha over, no depth test), the picture must be drawn into a target of the View's size; instance data is uploaded
-// every frame (64 bytes a splat).
+// every frame (64 bytes a splat) into one buffer of rendering's instanced drawing (`rr.InstanceBuffer`, made at the first draw for the length of
+// the caller's `scratch`, so nothing is made or freed per frame, as raylib's `DrawMeshInstanced` did).
 
 import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 import splats "../"
+import rr "../../rendering/glue_raylib"
 
 VERTEX :: `#version 330
-in vec3 vertexPosition;
-in vec2 vertexTexCoord;
+in vec2 vertexPosition;
 in mat4 instanceTransform;
 uniform vec3 rot0;
 uniform vec3 rot1;
@@ -80,7 +81,7 @@ void main() {
         vec3 toFile = vec3(dot(shRow0, direction), dot(shRow1, direction), dot(shRow2, direction));
         colour.rgb = clamp(colour.rgb + shOffset(normalize(toFile), int(id + 0.5)), 0.0, 1.0);
     }
-    corner = vertexTexCoord * 2.0 - 1.0;
+    corner = vertexPosition.xy;
     vec3 t = vec3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
     depthZ = t.z;
     if (t.z < 1e-4) {
@@ -158,7 +159,11 @@ void main() {
 Drawer :: struct {
     shader:   rl.Shader,
     material: rl.Material,
-    mesh:     rl.Mesh,
+    quad:     rr.InstanceShape,    // the corners -1..1, the instance matrix as four rows at the location of `instanceTransform`
+    instances: rr.InstanceBuffer,
+    instance_at: u32,              // that location
+    texture0: i32,                 // sampler uniforms: the harmonics (unit 0), the depth of the objects (unit 1)
+    scene_sampler: i32,
     rot:      [3]i32,
     sh_rows:  [3]i32,
     sh_eye:   i32,
@@ -189,23 +194,9 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
     d.sh_eye = rl.GetShaderLocation(d.shader, "shEye")
     d.material = rl.LoadMaterialDefault()
     d.material.shader = d.shader
-    mesh: rl.Mesh
-    mesh.vertexCount = 4
-    mesh.triangleCount = 2
-    mesh.vertices = cast([^]f32)rl.MemAlloc(4 * 3 * size_of(f32))
-    mesh.texcoords = cast([^]f32)rl.MemAlloc(4 * 2 * size_of(f32))
-    mesh.indices = cast([^]u16)rl.MemAlloc(6 * size_of(u16))
-    uvs: [4][2]f32 = {{0, 0}, {1, 0}, {1, 1}, {0, 1}}
-    for i in 0 ..< 4 {
-        mesh.vertices[i * 3], mesh.vertices[i * 3 + 1], mesh.vertices[i * 3 + 2] = uvs[i].x * 2 - 1, uvs[i].y * 2 - 1, 0
-        mesh.texcoords[i * 2], mesh.texcoords[i * 2 + 1] = uvs[i].x, uvs[i].y
-    }
-    triangles: [6]u16 = {0, 1, 2, 0, 2, 3}
-    for i in 0 ..< 6 {
-        mesh.indices[i] = triangles[i]
-    }
-    rl.UploadMesh(&mesh, false)
-    d.mesh = mesh
+    d.instance_at = u32(rl.GetShaderLocationAttrib(d.shader, "instanceTransform"))
+    d.texture0 = rl.GetShaderLocation(d.shader, "texture0")
+    d.scene_sampler = rl.GetShaderLocation(d.shader, "sceneDepth")
     d.pool = splats.ParallelStart()
     return true
 }
@@ -214,8 +205,9 @@ DrawerUnload :: proc(d: ^Drawer) {
     DrawerClearSh(d)
     DrawerClearScene(d)
     splats.ParallelStop(d.pool)
+    rr.InstanceShapeUnload(&d.quad)
+    rr.InstanceBufferUnload(&d.instances)
     if d.shader.id != 0 {
-        rl.UnloadMesh(d.mesh)
         // not UnloadMaterial: it would unload the shader a second time
         rl.MemFree(d.material.maps)
         rl.UnloadShader(d.shader)
@@ -223,8 +215,9 @@ DrawerUnload :: proc(d: ^Drawer) {
     d^ = {}
 }
 
-// The instance of a splat: memory is the rows of the matrix (see impostor_raylib `matrixOf`), the position in the last column. Row r holds
-// the r components of the three axes (grown by `grow`) and the centre; the last row is the colour, the opacity in the corner.
+// The instance of a splat as the shader reads it, four vec4 one after the other (column j of `instanceTransform`): the three axes (grown by `grow`)
+// with the packed colour, the opacity and the id in w, then the centre. raylib's DrawMeshInstanced turned its matrices (rows in memory) into
+// these columns on the way; the shared buffer takes the bytes as they are.
 // Makes the harmonics texture for `splat_count` splats, empty (96 bytes a splat on the GPU, half floats; a streamed pool fills it block by block
 // with DrawerUpdateSh). False when the texture could not be made.
 DrawerAllocSh :: proc(d: ^Drawer, splat_count: int) -> bool {
@@ -314,21 +307,33 @@ DrawerClearSh :: proc(d: ^Drawer) {
 @(private)
 instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, shaded: bool, id: u32) -> rl.Matrix {
     m: [16]f32 = {
-        s.axes[0].x * grow, s.axes[1].x * grow, s.axes[2].x * grow, s.position.x,
-        s.axes[0].y * grow, s.axes[1].y * grow, s.axes[2].y * grow, s.position.y,
-        s.axes[0].z * grow, s.axes[1].z * grow, s.axes[2].z * grow, s.position.z,
-        f32(u32(color.r) << 16 | u32(color.g) << 8 | u32(color.b)), f32(color.a) / 255, f32(id) if shaded else -1, 0,
+        s.axes[0].x * grow, s.axes[0].y * grow, s.axes[0].z * grow, f32(u32(color.r) << 16 | u32(color.g) << 8 | u32(color.b)),
+        s.axes[1].x * grow, s.axes[1].y * grow, s.axes[1].z * grow, f32(color.a) / 255,
+        s.axes[2].x * grow, s.axes[2].y * grow, s.axes[2].z * grow, f32(id) if shaded else -1,
+        s.position.x, s.position.y, s.position.z, 0,
     }
     return transmute(rl.Matrix)m
 }
 
 // Draws `order` (indices into `projected`, back to front, from SplatsSort) with the splats they point at (`projected[i].source`) into the
 // current render target, which is `view.size` pixels. `scratch` takes one matrix a splat.
-DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []rl.Matrix, sh: ^splats.ShView = nil, softness: f32 = 0) {
+DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []rl.Matrix, sh: ^splats.ShView = nil, softness: f32 = 0) {
     if len(order) == 0 {
         return
     }
     assert(len(scratch) >= len(order))
+    // the instance buffer is made at the first draw for the length of `scratch`, and again only when a longer one comes
+    if d.instances.capacity < len(scratch) {
+        rr.InstanceShapeUnload(&d.quad)
+        rr.InstanceBufferUnload(&d.instances)
+        corners: [8]f32 = {-1, -1, 1, -1, 1, 1, -1, 1}
+        indices: [6]u16 = {0, 1, 2, 0, 2, 3}
+        if !rr.InstanceBufferLoad(&d.instances, len(scratch), size_of(rl.Matrix), 4) || !rr.InstanceShapeLoad(&d.quad, &d.instances, corners[:], 2, indices[:], d.instance_at) {
+            rr.InstanceShapeUnload(&d.quad)
+            rr.InstanceBufferUnload(&d.instances)
+            return
+        }
+    }
     shaded: bool = sh != nil && d.sh_texture.id != 0
     // the gather from the cloud in sorted order is the biggest CPU cost of a frame at 200 000 splats: every record is independent
     FillJob :: struct {
@@ -374,7 +379,26 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     // alpha over for the colour, the alpha of the target stays as it was (opaque): the target can be shown as it is, without a read of its pixels
     rlgl.SetBlendFactorsSeparate(0x0302, 0x0303, 0, 1, 0x8006, 0x8006) // SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ZERO, ONE, FUNC_ADD
     rl.BeginBlendMode(.CUSTOM_SEPARATE)
-    rl.DrawMeshInstanced(d.mesh, d.material, raw_data(scratch), i32(len(order)))
+    rr.InstanceBufferUpdate(&d.instances, raw_data(scratch), 0, len(order))
+    rlgl.EnableShader(d.shader.id)
+    // the units by hand, as DrawMeshInstanced bound the material's maps: the harmonics (or white) at 0, the depth of the objects at 1
+    units: [2]i32 = {0, 1}
+    rlgl.SetUniform(d.texture0, &units[0], i32(rl.ShaderUniformDataType.INT), 1)
+    rlgl.SetUniform(d.scene_sampler, &units[1], i32(rl.ShaderUniformDataType.INT), 1)
+    if scene_on {
+        rlgl.ActiveTextureSlot(1)
+        rlgl.EnableTexture(d.scene_texture.id)
+    }
+    rlgl.ActiveTextureSlot(0)
+    rlgl.EnableTexture(d.material.maps[rl.MaterialMapIndex.ALBEDO].texture.id)
+    rr.InstanceShapeDraw(&d.quad, 0, len(order))
+    rlgl.DisableTexture()
+    if scene_on {
+        rlgl.ActiveTextureSlot(1)
+        rlgl.DisableTexture()
+        rlgl.ActiveTextureSlot(0)
+    }
+    rlgl.DisableShader()
     rl.EndBlendMode()
     rlgl.EnableDepthTest()
     rlgl.EnableBackfaceCulling()

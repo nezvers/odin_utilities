@@ -1,19 +1,24 @@
 package impostor_raylib
 
 // Draws the cards of `impostor` with raylib and a shader of our own, from the quads of `impostor.CardsBucket`. Two modes, chosen by `CardsInit`:
-// - with only the color atlas: one `DrawMeshInstanced` per view of the atlas, each with a quad whose uv is that view's cell; a card reads ONE view (the nearest), unlit, cut out at 0.5.
+// - with only the color atlas: one instanced draw per view of the atlas, each with a quad whose uv is that view's cell; a card reads ONE view (the nearest), unlit, cut out at 0.5.
 // - with the surface atlas too: ONE instanced draw for all cards. The shader finds the three views of a card itself (the viewer in the plant's frame, the fold, the barycentric weights:
 //   the same math as `BlendAt`, in the vertex stage; the turn of the plant rides in the unused fourth row of the instance matrix), blends their colors in linear light, takes the
 //   coverage of one view by interleaved gradient noise (`AlphaPick`), and lights the blended normal of the surface atlas (turned by the plant's turn) with one sun and an ambient.
 // `Trees` draws the near plants as their real mesh (one instanced draw a material, vertex colors or the material's texture with its alpha cut out, the same sun and ambient as the cards) with the mesh side of the dither, so a card takes over without a
 // jump. A quad with a hand over distance (`CardsBucket`'s `hand_over`) fades in by a dither as the mesh of its plant fades out. Call `CardsDraw` inside `BeginMode3D`. Limits: the fade is
 // in the blend mode only, one sun, no shadows.
+// The draws are rendering's instanced drawing (`rr.InstanceShape` over one `rr.InstanceBuffer` per Cards or Trees, made at the first draw for the
+// length of the caller's `scratch`): nothing is made or freed per frame, as raylib's `DrawMeshInstanced` did. An instance is the matrix as GL reads
+// a mat4, its columns one after the other (`columnsOf`: what DrawMeshInstanced made of a `rl.Matrix`, whose memory is its rows).
 
+import "base:intrinsics"
 import "core:math"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 import geo "../../geometry3d"
 import im ".."
+import rr "../../../rendering/glue_raylib"
 
 MAX_VIEWS :: 64
 
@@ -183,10 +188,19 @@ Cards :: struct {
     blend:    bool,
     texture:  rl.Texture2D,
     surface:  rl.Texture2D,
-    meshes:   [MAX_VIEWS]rl.Mesh,
+    quads:    [MAX_VIEWS]rr.InstanceShape, // one per view with that cell's uv (single view mode) or one unit quad (blend mode)
+    instances: rr.InstanceBuffer,
     material: rl.Material,
     shader:   rl.Shader,
+    instance_at: u32,                  // the location of `instanceTransform`
+    mvp_loc, texture_loc, surface_loc: i32,
     eye_loc, grid_loc, light_loc, ambient_loc: i32,
+}
+
+@(private)
+QuadVertex :: struct {
+    position: [3]f32,
+    uv:       [2]f32,
 }
 
 @(private)
@@ -202,22 +216,44 @@ textureOf :: proc(params: im.BakeParams, pixels: []u8) -> rl.Texture2D {
     return texture
 }
 
+// The shape of a quad whose uv is `uv`, on the instance buffer of the cards
 @(private)
-quadMesh :: proc(uv: [4]f32) -> rl.Mesh {
-    mesh: rl.Mesh = {vertexCount = 4, triangleCount = 2}
-    mesh.vertices = cast([^]f32)rl.MemAlloc(4 * 3 * size_of(f32))
-    mesh.texcoords = cast([^]f32)rl.MemAlloc(4 * 2 * size_of(f32))
-    mesh.indices = cast([^]u16)rl.MemAlloc(6 * size_of(u16))
+quadShape :: proc(cards: ^Cards, quad: ^rr.InstanceShape, uv: [4]f32) -> bool {
     corners: [4][3]f32 = {{-1, 1, 0}, {1, 1, 0}, {1, -1, 0}, {-1, -1, 0}}
     coords: [4][2]f32 = {{uv[0], uv[1]}, {uv[2], uv[1]}, {uv[2], uv[3]}, {uv[0], uv[3]}}
-    for i in 0 ..< 4 {
-        for k in 0 ..< 3 { mesh.vertices[i * 3 + k] = corners[i][k] }
-        for k in 0 ..< 2 { mesh.texcoords[i * 2 + k] = coords[i][k] }
-    }
+    vertices: [4]QuadVertex
+    for i in 0 ..< 4 { vertices[i] = {corners[i], coords[i]} }
     triangles: [6]u16 = {0, 1, 2, 0, 2, 3}
-    for i in 0 ..< 6 { mesh.indices[i] = triangles[i] }
-    rl.UploadMesh(&mesh, false)
-    return mesh
+    // raylib's names: vertexPosition at 0, vertexTexCoord at 1
+    attributes: [2]rr.VertexAttribute = {{location = 0, components = 3, type = rlgl.FLOAT}, {location = 1, components = 2, type = rlgl.FLOAT, offset = 12}}
+    return rr.InstanceShapeLoadVertices(quad, &cards.instances, &vertices, 4, size_of(QuadVertex), attributes[:], triangles[:], cards.instance_at)
+}
+
+// Makes a bigger instance buffer when `capacity` quads do not fit and moves the shapes `quads[:count]` onto it
+@(private)
+instancesReserve :: proc(instances: ^rr.InstanceBuffer, quads: []rr.InstanceShape, capacity: int) -> bool {
+    if instances.capacity >= capacity { return true }
+    bigger: rr.InstanceBuffer
+    if !rr.InstanceBufferLoad(&bigger, capacity, size_of(rl.Matrix), 4) { return false }
+    for &shape in quads { rr.InstanceShapeAttach(&shape, &bigger) }
+    rr.InstanceBufferUnload(instances)
+    instances^ = bigger
+    return true
+}
+
+// The instance as GL reads a mat4 (column after column): the transpose of `m`'s memory, as DrawMeshInstanced uploaded it
+@(private)
+columnsOf :: proc(m: rl.Matrix) -> rl.Matrix {
+    return intrinsics.transpose(m)
+}
+
+// Binds `texture` at `unit` and tells the sampler `location`
+@(private)
+bindTexture :: proc(location: i32, unit: i32, texture: u32) {
+    value: i32 = unit
+    rlgl.SetUniform(location, &value, i32(rl.ShaderUniformDataType.INT), 1)
+    rlgl.ActiveTextureSlot(unit)
+    rlgl.EnableTexture(texture)
 }
 
 // Uploads the atlases of `Bake` (`AtlasSize(params)` pixels, RGBA8) and makes the quads and the shader. Call after the window is open. With `surface_atlas` the cards blend three
@@ -231,33 +267,32 @@ CardsInit :: proc(cards: ^Cards, params: im.BakeParams, color_atlas: []u8, surfa
     if cards.texture.id == 0 { return false }
     if blend { cards.surface = textureOf(params, surface_atlas) }
     cards.shader = rl.LoadShaderFromMemory(BLEND_VERTEX if blend else SINGLE_VERTEX, BLEND_FRAGMENT if blend else SINGLE_FRAGMENT)
-    cards.shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(cards.shader, "mvp")
-    cards.shader.locs[rl.ShaderLocationIndex.MATRIX_MODEL] = rl.GetShaderLocationAttrib(cards.shader, "instanceTransform")
-    cards.shader.locs[rl.ShaderLocationIndex.MAP_ALBEDO] = rl.GetShaderLocation(cards.shader, "texture0")
-    cards.material = rl.LoadMaterialDefault()
-    cards.material.shader = cards.shader
-    cards.material.maps[rl.MaterialMapIndex.ALBEDO].texture = cards.texture
+    if cards.shader.id == 0 { return false }
+    // a buffer of one slot to make the shapes on; the first draw makes it as long as its `scratch`
+    if !rr.InstanceBufferLoad(&cards.instances, 1, size_of(rl.Matrix), 4) { return false }
+    cards.mvp_loc = rl.GetShaderLocation(cards.shader, "mvp")
+    cards.instance_at = u32(rl.GetShaderLocationAttrib(cards.shader, "instanceTransform"))
+    cards.texture_loc = rl.GetShaderLocation(cards.shader, "texture0")
     if blend {
-        cards.shader.locs[rl.ShaderLocationIndex.MAP_NORMAL] = rl.GetShaderLocation(cards.shader, "surfaceMap")
-        cards.material.maps[rl.MaterialMapIndex.NORMAL].texture = cards.surface
+        cards.surface_loc = rl.GetShaderLocation(cards.shader, "surfaceMap")
         cards.eye_loc = rl.GetShaderLocation(cards.shader, "eye")
         cards.grid_loc = rl.GetShaderLocation(cards.shader, "grid")
         cards.light_loc = rl.GetShaderLocation(cards.shader, "lightDirection")
         cards.ambient_loc = rl.GetShaderLocation(cards.shader, "ambient")
-        cards.meshes[0] = quadMesh({0, 0, 1, 1})
-        return true
+        return quadShape(cards, &cards.quads[0], {0, 0, 1, 1})
     }
-    for frame in 0 ..< views { cards.meshes[frame] = quadMesh(im.FrameUv(params.grid, frame)) }
+    for frame in 0 ..< views {
+        if !quadShape(cards, &cards.quads[frame], im.FrameUv(params.grid, frame)) { return false }
+    }
     return true
 }
 
 CardsUnload :: proc(cards: ^Cards) {
     count: int = 1 if cards.blend else im.GridViews(cards.grid)
-    for frame in 0 ..< count { rl.UnloadMesh(cards.meshes[frame]) }
+    for frame in 0 ..< count { rr.InstanceShapeUnload(&cards.quads[frame]) }
+    rr.InstanceBufferUnload(&cards.instances)
+    if cards.shader.id != 0 { rl.UnloadShader(cards.shader) }
     if cards.texture.id != 0 {
-        // not UnloadMaterial: it would unload the textures and the shader a second time
-        rl.MemFree(cards.material.maps)
-        rl.UnloadShader(cards.shader)
         rl.UnloadTexture(cards.texture)
         if cards.surface.id != 0 { rl.UnloadTexture(cards.surface) }
     }
@@ -282,33 +317,46 @@ matrixOf :: proc(quad: im.CardQuad) -> rl.Matrix {
 
 // The cards of `quads` (grouped by `CardsBucket`; `starts` is its run table). `scratch` takes the transforms: at least the biggest run in the single view mode, all quads in the
 // blend mode. `eye` is the camera position and `light` the direction toward the sun (blend mode only). Inside `BeginMode3D`.
-CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []rl.Matrix, eye: [3]f32 = {}, light: [3]f32 = {0.4, 0.8, 0.45}, ambient: f32 = 0.45) {
+CardsDraw :: proc(cards: ^Cards, quads: []im.CardQuad, starts: []int, scratch: []rl.Matrix, eye: [3]f32 = {}, light: [3]f32 = {0.4, 0.8, 0.45}, ambient: f32 = 0.45) {
     rlgl.DisableBackfaceCulling()
     defer rlgl.EnableBackfaceCulling()
     views: int = im.GridViews(cards.grid)
+    if !instancesReserve(&cards.instances, cards.quads[:1 if cards.blend else views], len(scratch)) { return }
+    rlgl.EnableShader(cards.shader.id)
+    defer rlgl.DisableShader()
+    mvp: rlgl.Matrix = rr.InstanceMvp()
+    rlgl.SetUniformMatrix(cards.mvp_loc, mvp)
+    bindTexture(cards.texture_loc, 0, cards.texture.id)
+    defer rlgl.DisableTexture()
     if cards.blend {
         total: int = starts[views]
         if total == 0 { return }
         assert(len(scratch) >= total, "scratch is shorter than the quads")
-        for quad, i in quads[:total] { scratch[i] = matrixOf(quad) }
+        for quad, i in quads[:total] { scratch[i] = columnsOf(matrixOf(quad)) }
         eye_value: [3]f32 = eye
         grid: [2]f32 = {f32(cards.grid.cols), f32(cards.grid.rows)}
         length: f32 = math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
         light_value: [3]f32 = light / length
         ambient_value: f32 = ambient
-        rl.SetShaderValue(cards.shader, cards.eye_loc, &eye_value, .VEC3)
-        rl.SetShaderValue(cards.shader, cards.grid_loc, &grid, .VEC2)
-        rl.SetShaderValue(cards.shader, cards.light_loc, &light_value, .VEC3)
-        rl.SetShaderValue(cards.shader, cards.ambient_loc, &ambient_value, .FLOAT)
-        rl.DrawMeshInstanced(cards.meshes[0], cards.material, raw_data(scratch), i32(total))
+        rlgl.SetUniform(cards.eye_loc, &eye_value, i32(rl.ShaderUniformDataType.VEC3), 1)
+        rlgl.SetUniform(cards.grid_loc, &grid, i32(rl.ShaderUniformDataType.VEC2), 1)
+        rlgl.SetUniform(cards.light_loc, &light_value, i32(rl.ShaderUniformDataType.VEC3), 1)
+        rlgl.SetUniform(cards.ambient_loc, &ambient_value, i32(rl.ShaderUniformDataType.FLOAT), 1)
+        bindTexture(cards.surface_loc, 1, cards.surface.id)
+        rr.InstanceBufferUpdate(&cards.instances, raw_data(scratch), 0, total)
+        rr.InstanceShapeDraw(&cards.quads[0], 0, total)
+        rlgl.DisableTexture()
+        rlgl.ActiveTextureSlot(0)
         return
     }
     for frame in 0 ..< views {
         run: []im.CardQuad = quads[starts[frame]:starts[frame + 1]]
         if len(run) == 0 { continue }
         assert(len(scratch) >= len(run), "scratch is shorter than a view's run of quads")
-        for quad, i in run { scratch[i] = matrixOf(quad) }
-        rl.DrawMeshInstanced(cards.meshes[frame], cards.material, raw_data(scratch), i32(len(run)))
+        // each run from slot 0 of the buffer, as `scratch` is only as long as the biggest run
+        for quad, i in run { scratch[i] = columnsOf(matrixOf(quad)) }
+        rr.InstanceBufferUpdate(&cards.instances, raw_data(scratch), 0, len(run))
+        rr.InstanceShapeDraw(&cards.quads[frame], 0, len(run))
     }
 }
 
@@ -386,8 +434,8 @@ TREE_PARTS :: 8
 
 // The triangles of one material: its mesh, texture (none: the default white one), tint (sRGB), cutoff of the alpha and sidedness
 TreePart :: struct {
-    mesh:         rl.Mesh,
-    material:     rl.Material,
+    shape:        rr.InstanceShape,
+    texture:      rl.Texture2D, // none: raylib's white one
     tint:         [4]f32,
     cutoff:       f32,
     double_sided: bool,
@@ -397,15 +445,21 @@ TreePart :: struct {
 Trees :: struct {
     parts:   [TREE_PARTS]TreePart,
     count:   int,
+    instances: rr.InstanceBuffer,
     shader:  rl.Shader,
+    instance_at: u32,
+    mvp_loc, texture_loc: i32,
     eye_loc, light_loc, ambient_loc, tint_loc, cutoff_loc, sided_loc: i32,
 }
 
 @(private)
 treesShader :: proc(trees: ^Trees) {
     trees.shader = rl.LoadShaderFromMemory(TREE_VERTEX, TREE_FRAGMENT)
-    trees.shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(trees.shader, "mvp")
-    trees.shader.locs[rl.ShaderLocationIndex.MATRIX_MODEL] = rl.GetShaderLocationAttrib(trees.shader, "instanceTransform")
+    trees.mvp_loc = rl.GetShaderLocation(trees.shader, "mvp")
+    trees.instance_at = u32(rl.GetShaderLocationAttrib(trees.shader, "instanceTransform"))
+    // a buffer of one slot to make the parts on; the first draw makes it as long as its `scratch`
+    rr.InstanceBufferLoad(&trees.instances, 1, size_of(rl.Matrix), 4)
+    trees.texture_loc = rl.GetShaderLocation(trees.shader, "texture0")
     trees.eye_loc = rl.GetShaderLocation(trees.shader, "eye")
     trees.light_loc = rl.GetShaderLocation(trees.shader, "lightDirection")
     trees.ambient_loc = rl.GetShaderLocation(trees.shader, "ambient")
@@ -414,14 +468,19 @@ treesShader :: proc(trees: ^Trees) {
     trees.sided_loc = rl.GetShaderLocation(trees.shader, "doubleSided")
 }
 
+@(private)
+TreeVertex :: struct {
+    position: [3]f32,
+    normal:   [3]f32,
+    uv:       [2]f32,
+    color:    [4]u8,
+}
+
 // One mesh from `count` triangles given as corners, normals (zero: the face normal), uv and a color each
 @(private)
 treesPart :: proc(trees: ^Trees, count: int, fill: proc(user: rawptr, i: int) -> (corners: [3][3]f32, normals: [3][3]f32, uv: [3][2]f32, color: [3]u8), user: rawptr) {
-    mesh: rl.Mesh = {vertexCount = i32(count * 3), triangleCount = i32(count)}
-    mesh.vertices = cast([^]f32)rl.MemAlloc(u32(count * 3 * 3 * size_of(f32)))
-    mesh.normals = cast([^]f32)rl.MemAlloc(u32(count * 3 * 3 * size_of(f32)))
-    mesh.texcoords = cast([^]f32)rl.MemAlloc(u32(count * 3 * 2 * size_of(f32)))
-    mesh.colors = cast([^]u8)rl.MemAlloc(u32(count * 3 * 4))
+    // the interleaved vertices only for the upload, in temporary memory
+    vertices: []TreeVertex = make([]TreeVertex, count * 3, context.temp_allocator)
     for i in 0 ..< count {
         corners, normals, uv, color := fill(user, i)
         n: [3]f32 = {
@@ -434,21 +493,20 @@ treesPart :: proc(trees: ^Trees, count: int, fill: proc(user: rawptr, i: int) ->
         for k in 0 ..< 3 {
             v: int = i * 3 + k
             vn: [3]f32 = normals[k] if normals[k] != {} else n
-            for a in 0 ..< 3 {
-                mesh.vertices[v * 3 + a] = corners[k][a]
-                mesh.normals[v * 3 + a] = vn[a]
-            }
-            mesh.texcoords[v * 2 + 0], mesh.texcoords[v * 2 + 1] = uv[k][0], uv[k][1]
-            mesh.colors[v * 4 + 0], mesh.colors[v * 4 + 1], mesh.colors[v * 4 + 2], mesh.colors[v * 4 + 3] = color.r, color.g, color.b, 255
+            vertices[v] = {corners[k], vn, uv[k], {color.r, color.g, color.b, 255}}
         }
     }
-    rl.UploadMesh(&mesh, false)
     part: ^TreePart = &trees.parts[trees.count]
     trees.count += 1
-    part.mesh = mesh
     part.tint = {1, 1, 1, 1}
-    part.material = rl.LoadMaterialDefault()
-    part.material.shader = trees.shader
+    // raylib's names: vertexPosition 0, vertexTexCoord 1, vertexNormal 2, vertexColor 3
+    attributes: [4]rr.VertexAttribute = {
+        {location = 0, components = 3, type = rlgl.FLOAT, offset = int(offset_of(TreeVertex, position))},
+        {location = 1, components = 2, type = rlgl.FLOAT, offset = int(offset_of(TreeVertex, uv))},
+        {location = 2, components = 3, type = rlgl.FLOAT, offset = int(offset_of(TreeVertex, normal))},
+        {location = 3, components = 4, type = rlgl.UNSIGNED_BYTE, normalized = true, offset = int(offset_of(TreeVertex, color))},
+    }
+    rr.InstanceShapeLoadVertices(&part.shape, &trees.instances, raw_data(vertices), len(vertices), size_of(TreeVertex), attributes[:], nil, trees.instance_at)
 }
 
 @(private)
@@ -509,7 +567,7 @@ TreesInitTextured :: proc(trees: ^Trees, triangles: []im.BakeTriangle, materials
             image: rl.Image = {data = raw_data(material.pixels), width = i32(material.width), height = i32(material.height), mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
             texture: rl.Texture2D = rl.LoadTextureFromImage(image)
             rl.SetTextureWrap(texture, .REPEAT)
-            rl.SetMaterialTexture(&part.material, .ALBEDO, texture)
+            part.texture = texture
             part.own_texture = true
         }
     }
@@ -520,11 +578,10 @@ TreesUnload :: proc(trees: ^Trees) {
     if trees.shader.id == 0 { return }
     for i in 0 ..< trees.count {
         part: ^TreePart = &trees.parts[i]
-        rl.UnloadMesh(part.mesh)
-        // the default white texture belongs to raylib, a texture of ours does not
-        if part.own_texture { rl.UnloadTexture(part.material.maps[rl.MaterialMapIndex.ALBEDO].texture) }
-        rl.MemFree(part.material.maps)
+        rr.InstanceShapeUnload(&part.shape)
+        if part.own_texture { rl.UnloadTexture(part.texture) }
     }
+    rr.InstanceBufferUnload(&trees.instances)
     rl.UnloadShader(trees.shader)
     trees^ = {}
 }
@@ -543,27 +600,38 @@ treeMatrix :: proc(instance: im.MeshInstance) -> rl.Matrix {
 }
 
 // Draws the meshes of `instances` (one instanced draw a material); `scratch` is as long as `instances`. Inside `BeginMode3D`.
-TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []rl.Matrix, eye: [3]f32, light: [3]f32 = {0.4, 0.8, 0.45}, ambient: f32 = 0.45) {
+TreesDraw :: proc(trees: ^Trees, instances: []im.MeshInstance, scratch: []rl.Matrix, eye: [3]f32, light: [3]f32 = {0.4, 0.8, 0.45}, ambient: f32 = 0.45) {
     if len(instances) == 0 { return }
     assert(len(scratch) >= len(instances), "scratch is shorter than the instances")
-    for instance, i in instances { scratch[i] = treeMatrix(instance) }
+    shapes: [TREE_PARTS]rr.InstanceShape
+    for i in 0 ..< trees.count { shapes[i] = trees.parts[i].shape }
+    if !instancesReserve(&trees.instances, shapes[:trees.count], len(scratch)) { return }
+    for i in 0 ..< trees.count { trees.parts[i].shape = shapes[i] }
+    for instance, i in instances { scratch[i] = columnsOf(treeMatrix(instance)) }
+    rr.InstanceBufferUpdate(&trees.instances, raw_data(scratch), 0, len(instances))
+    rlgl.EnableShader(trees.shader.id)
+    defer rlgl.DisableShader()
+    mvp: rlgl.Matrix = rr.InstanceMvp()
+    rlgl.SetUniformMatrix(trees.mvp_loc, mvp)
+    defer rlgl.DisableTexture()
     eye_value: [3]f32 = eye
     length: f32 = math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
     light_value: [3]f32 = light / length
     ambient_value: f32 = ambient
-    rl.SetShaderValue(trees.shader, trees.eye_loc, &eye_value, .VEC3)
-    rl.SetShaderValue(trees.shader, trees.light_loc, &light_value, .VEC3)
-    rl.SetShaderValue(trees.shader, trees.ambient_loc, &ambient_value, .FLOAT)
+    rlgl.SetUniform(trees.eye_loc, &eye_value, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.SetUniform(trees.light_loc, &light_value, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.SetUniform(trees.ambient_loc, &ambient_value, i32(rl.ShaderUniformDataType.FLOAT), 1)
     for i in 0 ..< trees.count {
         part: TreePart = trees.parts[i]
         tint: [4]f32 = part.tint
         cutoff: f32 = part.cutoff
         sided: f32 = 1 if part.double_sided else 0
-        rl.SetShaderValue(trees.shader, trees.tint_loc, &tint, .VEC4)
-        rl.SetShaderValue(trees.shader, trees.cutoff_loc, &cutoff, .FLOAT)
-        rl.SetShaderValue(trees.shader, trees.sided_loc, &sided, .FLOAT)
+        rlgl.SetUniform(trees.tint_loc, &tint, i32(rl.ShaderUniformDataType.VEC4), 1)
+        rlgl.SetUniform(trees.cutoff_loc, &cutoff, i32(rl.ShaderUniformDataType.FLOAT), 1)
+        rlgl.SetUniform(trees.sided_loc, &sided, i32(rl.ShaderUniformDataType.FLOAT), 1)
         if part.double_sided { rlgl.DisableBackfaceCulling() }
-        rl.DrawMeshInstanced(part.mesh, part.material, raw_data(scratch), i32(len(instances)))
+        bindTexture(trees.texture_loc, 0, part.texture.id if part.texture.id != 0 else rlgl.GetTextureIdDefault())
+        rr.InstanceShapeDraw(&part.shape, 0, len(instances))
         if part.double_sided { rlgl.EnableBackfaceCulling() }
     }
 }

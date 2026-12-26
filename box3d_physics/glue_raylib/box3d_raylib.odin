@@ -275,10 +275,10 @@ Renderer :: struct {
     shadow:    rr.ShadowMap,            // the light depth of scene_shadow.odin, cascades in quadrants (1 x 1 while shadows are off)
     ibl:       u32,                     // the atlas of scene_ibl.odin, RGBA32F
     ibl_version: int,
-    cube_vao, cube_corners, cube_indices: u32,
-    triangle_vao, triangle_corners: u32,
-    instances: u32,
-    capacity:  int,
+    // rendering's instanced drawing: one buffer of GpuInstance rows, the unit cube (impostor boxes too) and the triangle read it
+    instances: rr.InstanceBuffer,
+    cube:      rr.InstanceShape,
+    triangle:  rr.InstanceShape,
     target:    rl.RenderTexture2D,
 }
 
@@ -302,18 +302,6 @@ programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: str
     return true
 }
 
-// The six instance attributes of the bound vertex array, reading the instance buffer from its start
-@(private)
-instanceAttributes :: proc(r: ^Renderer) {
-    rlgl.EnableVertexBuffer(r.instances)
-    for k in 0 ..< 6 {
-        index: u32 = u32(1 + k)
-        rlgl.SetVertexAttribute(index, 4, rlgl.FLOAT, false, size_of(b3o.GpuInstance), i32(k * 16))
-        rlgl.EnableVertexAttribute(index)
-        rlgl.SetVertexAttributeDivisor(index, 1)
-    }
-}
-
 // After InitWindow. False when a shader did not compile.
 RendererInit :: proc(r: ^Renderer) -> bool {
     ok: bool = programLoad(&r.programs[.CUBE], CUBE_VERTEX, CUBE_FRAGMENT, "") &&
@@ -326,29 +314,13 @@ RendererInit :: proc(r: ^Renderer) -> bool {
         if !programLoad(&r.casters[kind], CASTER_VERTEX, CASTER_FRAGMENT, KIND_DEFINES[kind]) { return false }
     }
     if !rr.ShadowMapResize(&r.shadow, 1) { return false }
-    r.capacity = b3o.GPU_TRIANGLE_CAPACITY
-    r.instances = rlgl.LoadVertexBuffer(nil, i32(r.capacity * size_of(b3o.GpuInstance)), true)
-
+    if !rr.InstanceBufferLoad(&r.instances, b3o.GPU_TRIANGLE_CAPACITY, size_of(b3o.GpuInstance), 6) { return false }
     corners: [8][3]f32 = b3o.GPU_CUBE_CORNERS
     indices: [36]u16 = b3o.GPU_CUBE_INDICES
-    r.cube_vao = rlgl.LoadVertexArray()
-    rlgl.EnableVertexArray(r.cube_vao)
-    r.cube_corners = rlgl.LoadVertexBuffer(&corners, size_of(corners), false)
-    r.cube_indices = rlgl.LoadVertexBufferElement(&indices, size_of(indices), false)
-    rlgl.SetVertexAttribute(0, 3, rlgl.FLOAT, false, 0, 0)
-    rlgl.EnableVertexAttribute(0)
-    instanceAttributes(r)
-    rlgl.DisableVertexArray()
-
     weights: [3][3]f32 = b3o.GPU_TRIANGLE_CORNERS
-    r.triangle_vao = rlgl.LoadVertexArray()
-    rlgl.EnableVertexArray(r.triangle_vao)
-    r.triangle_corners = rlgl.LoadVertexBuffer(&weights, size_of(weights), false)
-    rlgl.SetVertexAttribute(0, 3, rlgl.FLOAT, false, 0, 0)
-    rlgl.EnableVertexAttribute(0)
-    instanceAttributes(r)
-    rlgl.DisableVertexArray()
-    return true
+    corner_floats: []f32 = ([^]f32)(&corners)[:8 * 3]
+    weight_floats: []f32 = ([^]f32)(&weights)[:3 * 3]
+    return rr.InstanceShapeLoad(&r.cube, &r.instances, corner_floats, 3, indices[:]) && rr.InstanceShapeLoad(&r.triangle, &r.instances, weight_floats, 3)
 }
 
 RendererUnload :: proc(r: ^Renderer) {
@@ -361,11 +333,9 @@ RendererUnload :: proc(r: ^Renderer) {
     }
     rr.ShadowMapUnload(&r.shadow)
     if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
-    if r.cube_vao != 0 { rlgl.UnloadVertexArray(r.cube_vao) }
-    if r.triangle_vao != 0 { rlgl.UnloadVertexArray(r.triangle_vao) }
-    for buffer in ([4]u32{r.cube_corners, r.cube_indices, r.triangle_corners, r.instances}) {
-        if buffer != 0 { rlgl.UnloadVertexBuffer(buffer) }
-    }
+    rr.InstanceShapeUnload(&r.cube)
+    rr.InstanceShapeUnload(&r.triangle)
+    rr.InstanceBufferUnload(&r.instances)
     if r.target.id != 0 { rl.UnloadRenderTexture(r.target) }
     r^ = {}
 }
@@ -414,8 +384,8 @@ programUse :: proc(r: ^Renderer, p: ^Program, frame: b3o.GpuFrame, view_proj: rl
 // The instances into the instance buffer (as many as it holds); answers the count
 @(private)
 uploadKind :: proc(r: ^Renderer, instances: []b3o.GpuInstance) -> int {
-    count: int = min(len(instances), r.capacity)
-    if count > 0 { rlgl.UpdateVertexBuffer(r.instances, raw_data(instances), i32(count * size_of(b3o.GpuInstance)), 0) }
+    count: int = min(len(instances), r.instances.capacity)
+    rr.InstanceBufferUpdate(&r.instances, raw_data(instances), 0, count)
     return count
 }
 
@@ -436,14 +406,7 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
 
 @(private)
 drawInstances :: proc(r: ^Renderer, kind: b3o.GpuKind, count: int) {
-    if kind == .TRIANGLE {
-        rlgl.EnableVertexArray(r.triangle_vao)
-        rlgl.DrawVertexArrayInstanced(0, 3, i32(count))
-    } else {
-        rlgl.EnableVertexArray(r.cube_vao)
-        rlgl.DrawVertexArrayElementsInstanced(0, 36, nil, i32(count))
-    }
-    rlgl.DisableVertexArray()
+    rr.InstanceShapeDraw(&r.triangle if kind == .TRIANGLE else &r.cube, 0, count)
 }
 
 // The shadow map of scene_shadow.odin: every opaque shape once per cascade (both faces: a caster's back may be what the light sees first
@@ -480,9 +443,8 @@ drawSky :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix, aspect:
     rlgl.SetUniform(r.sky.corners, &corners, i32(rl.ShaderUniformDataType.VEC3), 3)
     rlgl.DisableBackfaceCulling()
     rlgl.DisableDepthMask()
-    rlgl.EnableVertexArray(r.triangle_vao)
-    rlgl.DrawVertexArrayInstanced(0, 3, 1)
-    rlgl.DisableVertexArray()
+    // one instance of the triangle, whatever row 0 of the buffer holds: the sky's vertex shader reads only the corner weights
+    rr.InstanceShapeDraw(&r.triangle, 0, 1)
     rlgl.EnableDepthMask()
     rlgl.DisableShader()
 }

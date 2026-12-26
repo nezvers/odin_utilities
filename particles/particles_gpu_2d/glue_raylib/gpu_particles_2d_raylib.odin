@@ -10,6 +10,7 @@ import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 import "core:strings"
 import gp ".."
+import rr "../../../rendering/glue_raylib"
 
 VERTEX_HEAD :: `#version 330
 layout(location = 0) in vec2 corner;
@@ -56,10 +57,8 @@ void main() {
 
 Drawer :: struct {
     shader:    rl.Shader,
-    vao:       u32,
-    corners:   u32,
-    indices:   u32,
-    instances: u32,
+    quad:      rr.InstanceShape,   // rendering's instanced drawing: the quad, the six rows of the ring at locations 1..6
+    instances: rr.InstanceBuffer,
     capacity:  int,
     view_proj, params, atlas, y_up, curves: i32,
     uploaded:  int, // bytes copied by the last DrawerUpload
@@ -85,33 +84,18 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
 
     corners: [8]f32 = {0, 0, 1, 0, 1, 1, 0, 1}
     indices: [6]u16 = {0, 1, 2, 0, 2, 3}
-    d.vao = rlgl.LoadVertexArray()
-    rlgl.EnableVertexArray(d.vao)
-    d.corners = rlgl.LoadVertexBuffer(&corners, size_of(corners), false)
-    // bound while the vertex array is, so it belongs to it
-    d.indices = rlgl.LoadVertexBufferElement(&indices, size_of(indices), false)
-    rlgl.SetVertexAttribute(0, 2, rlgl.FLOAT, false, 0, 0)
-    rlgl.EnableVertexAttribute(0)
     zeros: []gp.GpuParticle = make([]gp.GpuParticle, capacity, context.temp_allocator)
-    d.instances = rlgl.LoadVertexBuffer(raw_data(zeros), i32(capacity * gp.PARTICLE_BYTES), true)
     // six rows of floats, one attribute each
-    pointInstances(d, 0)
-    for k in 0 ..< gp.PARTICLE_BYTES / 16 {
-        index: u32 = u32(1 + k)
-        rlgl.EnableVertexAttribute(index)
-        rlgl.SetVertexAttributeDivisor(index, 1)
+    if !rr.InstanceBufferLoad(&d.instances, capacity, gp.PARTICLE_BYTES, gp.PARTICLE_BYTES / 16, raw_data(zeros)) || !rr.InstanceShapeLoad(&d.quad, &d.instances, corners[:], 2, indices[:]) {
+        DrawerUnload(d)
+        return false
     }
-    rlgl.DisableVertexArray()
     return true
 }
 
 DrawerUnload :: proc(d: ^Drawer) {
-    if d.vao != 0 {
-        rlgl.UnloadVertexBuffer(d.corners)
-        rlgl.UnloadVertexBuffer(d.indices)
-        rlgl.UnloadVertexBuffer(d.instances)
-        rlgl.UnloadVertexArray(d.vao)
-    }
+    rr.InstanceShapeUnload(&d.quad)
+    rr.InstanceBufferUnload(&d.instances)
     if d.shader.id != 0 {
         rl.UnloadShader(d.shader)
     }
@@ -125,20 +109,10 @@ DrawerUpload :: proc(d: ^Drawer, s: ^gp.ParticleSystem) {
     runs, count := gp.ParticleSystemDirty(s)
     for run in runs[:count] {
         bytes: int = run[1] * gp.PARTICLE_BYTES
-        rlgl.UpdateVertexBuffer(d.instances, &s.particles[run[0]], i32(bytes), i32(run[0] * gp.PARTICLE_BYTES))
+        rr.InstanceBufferUpdate(&d.instances, &s.particles[run[0]], run[0], run[1])
         d.uploaded += bytes
     }
     gp.ParticleSystemClean(s)
-}
-
-// Points the instance attributes (the six rows, locations 1..6) of the bound vertex array at slot `first` of the ring: a draw of a run
-// starts there (GL ES and WebGL have no base instance). Back at 0 after a draw, so no attribute reaches past the buffer.
-@(private)
-pointInstances :: proc(d: ^Drawer, first: int) {
-    rlgl.EnableVertexBuffer(d.instances)
-    for k in 0 ..< gp.PARTICLE_BYTES / 16 {
-        rlgl.SetVertexAttribute(u32(1 + k), 4, rlgl.FLOAT, false, gp.PARTICLE_BYTES, i32(first * gp.PARTICLE_BYTES + k * 16))
-    }
 }
 
 // Uploads what changed and draws the system with `atlas` in the current 2D space. `snap` > 0 rounds every position to a grid of that many
@@ -169,15 +143,8 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, snap:
     rlgl.SetUniform(d.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)
     rlgl.ActiveTextureSlot(0)
     rlgl.EnableTexture(atlas.id)
-    rlgl.EnableVertexArray(d.vao)
-    // one draw per run of the ring that can hold a living particle
-    for r in ranges[:count] {
-        pointInstances(d, r[0])
-        // nil: the indices come from the element buffer of the vertex array (u16, as rlgl draws them)
-        rlgl.DrawVertexArrayElementsInstanced(0, 6, nil, i32(r[1]))
-    }
-    pointInstances(d, 0)
-    rlgl.DisableVertexArray()
+    // one draw per run of the ring that can hold a living particle, its rows pointed at the run's first slot (GL ES and WebGL have no base instance)
+    for r in ranges[:count] { rr.InstanceShapeDraw(&d.quad, r[0], r[1]) }
     rlgl.DisableTexture()
     rlgl.DisableShader()
     rlgl.EnableBackfaceCulling()

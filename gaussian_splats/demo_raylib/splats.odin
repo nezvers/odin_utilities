@@ -69,7 +69,7 @@ splatsRender :: proc(all: []splats.Splat, projected: []splats.Projected, order: 
     if scene_softness > 0 {
         rl.DrawTexturePro(scene_color, {0, 0, f32(scene_color.width), f32(scene_color.height)}, {0, 0, f32(width), f32(height)}, {0, 0}, 0, rl.WHITE)
     }
-    sr.DrawerDraw(drawer, all, projected, order, view, scratch[:], sh, scene_softness)
+    sr.DrawerDraw(&drawer, all, projected, order, view, scratch[:], sh, scene_softness)
     rl.EndTextureMode()
     return &target.texture, true
 }
