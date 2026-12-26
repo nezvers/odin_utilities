@@ -181,7 +181,6 @@ TestInput :: struct {
 TestSync :: Sync(TestWorld, TestInput, 3, 16)
 
 // Fixed rules, integer only: the point is that the same inputs give the same bits, not the game
-@(private)
 TestStep :: proc(world: ^TestWorld, inputs: ^[3]TestInput) {
     for player in 0 ..< 3 {
         world.random = world.random * 6364136223846793005 + 1442695040888963407
@@ -192,7 +191,6 @@ TestStep :: proc(world: ^TestWorld, inputs: ^[3]TestInput) {
 }
 
 // What player p presses at tick t: a pattern that changes often, so guesses are wrong
-@(private)
 TestPress :: proc(player, tick: int) -> TestInput {
     seed := u32(player * 7919 + tick * 104729)
     seed = (seed ~ (seed >> 13)) * 0x5bd1e995
@@ -200,7 +198,6 @@ TestPress :: proc(player, tick: int) -> TestInput {
 }
 
 // The same world played with every input known in time: what both peers must end up with
-@(private)
 TestReference :: proc(ticks: int) -> u64 {
     world: TestWorld = {random = 12345}
     for tick in 0 ..< ticks {
