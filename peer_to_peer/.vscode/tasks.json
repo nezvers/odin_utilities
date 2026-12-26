@@ -100,6 +100,18 @@
             }
         },
         {
+            "label": "Build Relay match",
+            "type": "shell",
+            "command": "odin build tool/relay_match -strict-style -vet -out:${config:project_name}_relay_match.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/relay_match -strict-style -vet -out:${config:project_name}_relay_match.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/relay_match -strict-style -vet -out:${config:project_name}_relay_match.bin -debug"
+            }
+        },
+        {
             "label": "Build Pair windows",
             "type": "shell",
             "command": "odin build tool/pair_windows -strict-style -vet -out:${config:project_name}_pair_windows.exe -debug",
