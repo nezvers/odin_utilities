@@ -29,6 +29,8 @@ JOIN_BUTTON :: kit.Rect{440, 296, 400, 56}
 SOLO_BUTTON :: kit.Rect{440, 372, 400, 56}
 MODE_BUTTON :: kit.Rect{440, 448, 400, 40}
 START_BUTTON :: kit.Rect{440, 372, 400, 56}
+RELAY_HOST_BUTTON :: kit.Rect{440, 560, 196, 40}
+RELAY_JOIN_BUTTON :: kit.Rect{644, 560, 196, 40}
 LEAVE_BUTTON :: kit.Rect{PANEL_X, 604, 240, 40}
 COPY_BUTTON :: kit.Rect{PANEL_X, 556, 240, 40}
 
@@ -44,6 +46,8 @@ Game :: struct {
     hosting: bool,
     rollback: bool,                     // the host's choice for its next game: no referee, both run the match (rollback.odin)
     rb: ^Rollback,                      // the running rollback game, nil in the referee mode
+    relay: bool,                        // the game runs through the relay driver (relay_driver.odin): its Link changes at a handoff
+    leave_at_ms: i64,                   // a relay host that named its successor goes then
     announced: bool,                    // the host has its code, or the guest asked to join
     invite: p2p.Invite,                 // guest: the host's
     pending: [p2p.CODE_TEXT_MAX]byte,   // of the link, until the person joins
@@ -122,7 +126,10 @@ rollback_begin_host :: proc() {
 }
 
 leave :: proc() {
-    if game.link != nil {
+    if game.relay {
+        relay_driver.close()
+        game.link, game.relay, game.leave_at_ms = nil, false, 0
+    } else if game.link != nil {
         p2p.LinkClose(game.link)        // tells the others
     }
     game.session = {}
@@ -206,7 +213,16 @@ network :: proc() {
     link: ^p2p.Link = game.link
     if link == nil || !link.open { return }
     now: i64 = p2p.LinkNow()
-    p2p.LinkUpdate(link, now)
+    if game.relay {
+        relay_driver.update(game.rb, now)
+        game.link, link = relay_driver.link(), relay_driver.link()
+        if game.leave_at_ms != 0 && now >= game.leave_at_ms {
+            leave()
+            return
+        }
+    } else {
+        p2p.LinkUpdate(link, now)
+    }
     if !game.announced && p2p.LinkGathered(link) {
         game.announced = true
         // the library has tried a few times by now; a game is made and joined through the relay, so there is nothing without it
@@ -239,18 +255,19 @@ network :: proc() {
         if !ok { break }
         #partial switch event.kind {
         case .PEER_CONNECTED:
-            if !game.hosting {
+            if !game.hosting && game.rb == nil && game.session.mode == .OFF {
                 session_start(&game.session, .GUEST, link, 1)
                 game.screen = .PLAYING
             }
         case .PEER_FAILED:
-            if !game.hosting {
+            if !game.hosting && !(game.relay && game.rb != nil) {
                 say("nobody answered: the code may be of a game that has ended")
                 leave()
                 return
             }
         case .PEER_LOST:
-            if !game.hosting {
+            // in a relay match the loss of the host is the driver's to handle (a guest takes the room over)
+            if !game.hosting && !(game.relay && game.rb != nil) {
                 say("the host left or went silent")
                 leave()
                 return
@@ -320,6 +337,11 @@ draw :: proc(ctx: ^kit.Context) {
         if kit.Button(ctx, SOLO_BUTTON, "Play alone") { solo() }
         if kit.Button(ctx, MODE_BUTTON, "A hosted game: rollback, no referee" if game.rollback else "A hosted game: the host is the referee") { game.rollback = !game.rollback }
         kit.Label(ctx, {440, 508}, "Move with WASD or the arrow keys.")
+        if relay_available() {
+            if kit.Button(ctx, RELAY_HOST_BUTTON, "Host room on the relay") { relay_host() }
+            if kit.Button(ctx, RELAY_JOIN_BUTTON, "Join the room") { relay_join() }
+            kit.Label(ctx, {440, 610}, fmt.tprintf("relay room: %s (rollback, a guest takes over when the host leaves)", RelayRoom))
+        }
         if notice != "" { kit.Label(ctx, {440, 540}, notice, {200, 40, 40, 255}) }
     case .INVITED:
         kit.Label(ctx, {440, 220}, "You have a link to somebody's game.")
@@ -406,7 +428,7 @@ draw_panel :: proc(ctx: ^kit.Context) {
             kit.Label(ctx, {PANEL_X, y}, text, {70, 70, 80, 255})
             y += 22
         }
-        if kit.Button(ctx, LEAVE_BUTTON, "Leave") { leave() }
+        if kit.Button(ctx, LEAVE_BUTTON, "Leave") { relay_leave() }
         return
     }
     for player, i in game.session.match.players {
@@ -446,7 +468,7 @@ draw_panel :: proc(ctx: ^kit.Context) {
             p2p.PageShare(code)             // a page may copy only right after a click
         }
     }
-    if kit.Button(ctx, LEAVE_BUTTON, "Leave") { leave() }
+    if kit.Button(ctx, LEAVE_BUTTON, "Leave") { relay_leave() }
 }
 
 ping_text :: proc(stats: p2p.PeerStats) -> string {
