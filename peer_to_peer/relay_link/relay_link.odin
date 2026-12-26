@@ -111,7 +111,7 @@ ClientAttach :: proc(client: ^Client, link: ^p2p.Link, client_secret: relay.Secr
     transport: p2p.Transport = {user = client, send = transport_send, receive = transport_receive}
     p2p.LinkInitTransport(link, transport, 7001, config)
     p2p.LinkAddCandidate(link, GuestEndpoint(0))
-    client.secret = client_secret
+    client.secret, client.auth_failed = client_secret, false
     client.hello_length, client.my_slot = 0, 0
     client.inbox_head, client.inbox_count = 0, 0
 }
