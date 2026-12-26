@@ -182,6 +182,26 @@
             }
         },
         {
+            "name": "Run relay serve",
+            "request": "launch",
+            "preLaunchTask": "Build Relay",
+            "args": ["serve", "--admin-key", "dev"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_relay.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_relay.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_relay.bin"
+            }
+        },
+        {
             "name": "Run meet host (Freenet room)",
             "request": "launch",
             "preLaunchTask": "Build Meet",

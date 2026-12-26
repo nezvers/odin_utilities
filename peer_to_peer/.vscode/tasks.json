@@ -112,6 +112,18 @@
             }
         },
         {
+            "label": "Build Relay",
+            "type": "shell",
+            "command": "odin build tool/relay -strict-style -vet -out:${config:project_name}_relay.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/relay -strict-style -vet -out:${config:project_name}_relay.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/relay -strict-style -vet -out:${config:project_name}_relay.bin -debug"
+            }
+        },
+        {
             "label": "Build Meet",
             "type": "shell",
             "command": "odin build tool/meet -strict-style -vet -out:${config:project_name}_meet.exe -debug",

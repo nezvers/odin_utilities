@@ -222,7 +222,7 @@ handle :: proc(server: ^HttpServer, slot: ^HttpSlot, head: string, now_ms: i64) 
         if server.admin_length == 0 || !constant_time_equal(key, string(server.admin_key[:server.admin_length])) { fault_response(slot, .INVALID_SECRET); return }
         if path == "/drain" {
             RelayDrain(relay)
-        } else if !RelayRetire(relay) {
+        } else if RelayUpdate(relay, now_ms); !RelayRetire(relay) {
             respond(slot, 409, "{\"error\":\"NOT_EMPTY\"}")
             return
         }

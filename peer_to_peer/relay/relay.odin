@@ -405,7 +405,8 @@ room_check_empty :: proc(relay: ^Relay, index: int, now_ms: i64) {
 RelayUpdate :: proc(relay: ^Relay, now_ms: i64) {
     for &room, i in relay.rooms {
         if !room.used || room.empty_since < 0 || room.host != 0 || room.guests > 0 { continue }
-        if now_ms - room.empty_since >= relay.empty_timeout_ms { room_remove(relay, i) }
+        // a draining relay does not wait for a room nobody is in: it is what retiring needs
+        if relay.draining || now_ms - room.empty_since >= relay.empty_timeout_ms { room_remove(relay, i) }
     }
 }
 

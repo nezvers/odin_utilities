@@ -311,7 +311,7 @@ test_a_draining_relay_makes_no_rooms_and_a_retired_one_takes_nobody :: proc(t: ^
     testing.expect_value(t, fault, Fault.DRAINING)
     testing.expect(t, !RelayRetire(relay))          // still holds a room
     RelayDisconnected(relay, host, 1)
-    RelayUpdate(relay, 1 + EMPTY_TIMEOUT_MS)
+    RelayUpdate(relay, 2)                           // draining: the empty room goes at once
     testing.expect(t, RelayRetire(relay))
     testing.expect_value(t, RelayConnected(relay), u32(0))
 }
