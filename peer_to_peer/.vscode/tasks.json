@@ -184,6 +184,18 @@
             }
         },
         {
+            "label": "Build Float Check",
+            "type": "shell",
+            "command": "odin build tool/float_check -strict-style -vet -out:${config:project_name}_tool_float_check.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/float_check -strict-style -vet -out:${config:project_name}_tool_float_check.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/float_check -strict-style -vet -out:${config:project_name}_tool_float_check.bin -debug"
+            }
+        },
+        {
             "label": "Build Probe",
             "type": "shell",
             "command": "odin build tool/probe -strict-style -vet -out:${config:project_name}_tool_probe.exe -debug",

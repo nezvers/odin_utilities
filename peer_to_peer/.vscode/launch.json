@@ -342,6 +342,26 @@
             }
         },
         {
+            "name": "Run float check",
+            "request": "launch",
+            "preLaunchTask": "Build Float Check",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_float_check.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_float_check.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_float_check.bin"
+            }
+        },
+        {
             "name": "Run probe",
             "request": "launch",
             "preLaunchTask": "Build Probe",
