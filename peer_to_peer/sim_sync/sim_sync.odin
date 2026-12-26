@@ -132,19 +132,37 @@ SyncHash :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), tick: int) -> 
     return sync.hashes[tick % Ring], true
 }
 
-// The newest tick (counted from 0, -1 when none) for which the inputs of every player are known, and so whose hash can no longer change... as long as it was simulated
-// after those inputs came: `SyncHash` of a tick below this value is final once `SyncAdvance` has run its rollback.
+// The newest tick (-1 when none) for which the inputs of every player are known and whose world was simulated with them, so its hash is final (the ticks from a pending
+// rollback on are not). Peers compare the hashes of this tick. Counted from the oldest tick the window still holds.
 SyncConfirmedTick :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring)) -> int {
     confirmed := -1
     for tick := max(0, sync.tick - Ring + 1); tick < sync.tick; tick += 1 {
-        slot := &sync.slots[tick % (2 * Ring)]
-        if slot.tick != tick { break }
-        all := true
-        for player in 0 ..< Players { if !slot.known[player] { all = false } }
-        if !all { break }
+        if sync.rollback_from != NO_TICK && tick >= sync.rollback_from { break }
+        if !SyncKnown(sync, tick, (1 << uint(Players)) - 1) { break }
         confirmed = tick
     }
     return confirmed
+}
+
+// Whether the real inputs of all players of `mask` (bit i = player i) are known for `tick`
+SyncKnown :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), tick: int, mask: u32) -> bool {
+    slot := &sync.slots[tick % (2 * Ring)]
+    if tick < 0 || slot.tick != tick { return false }
+    for player in 0 ..< Players {
+        if mask & (1 << uint(player)) != 0 && !slot.known[player] { return false }
+    }
+    return true
+}
+
+// False when the simulation is too far ahead of the confirmed ticks: one more tick could not be rolled back to. The caller waits (the frame is not simulated) until
+// inputs of the others arrive.
+SyncCanAdvance :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring)) -> bool {
+    return sync.tick - (SyncConfirmedTick(sync) + 1) <= Ring - 2
+}
+
+// The local input for the tick `delay` ticks ahead (input delay hides the latency: the other side has `delay` frames to receive it before it is needed)
+SyncInputLocal :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), player: int, input: Input, delay: int) -> bool {
+    return SyncInput(sync, player, sync.tick + delay, input)
 }
 
 // Tests: a small world with players that move, an own random state, and a rule that mixes it in.
