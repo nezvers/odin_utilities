@@ -156,6 +156,8 @@ peer_to_peer/demo_karl2d/web
 peer_to_peer/demo_web/game
 peer_to_peer/det_math
 peer_to_peer/float_check
+peer_to_peer/float_check/web_check/game
+peer_to_peer/repair
 peer_to_peer/sim_sync
 peer_to_peer/sim_sync_link
 peer_to_peer/tool/bench

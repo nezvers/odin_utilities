@@ -28,6 +28,10 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] (low) Late join checkpoint (every `CHAIN_EVERY` = 300 ticks) with a hash chain: `SyncJoinOffer`, `SyncChainHead`, `SyncJoin` (verifies the donor's world against the head the other members report), `SyncJoinInputs`, `SyncJoinCatchUp`; tested with a lying donor (`SyncLateJoinTest`). Carried over the Link by `sim_sync_link/join.odin` (`Join`, `JoinStart`, tested on real sockets: `LateJoinOverLinkTest`). Not done: a referee in a star (a guest reaches only the host, so the head is not cross checked there; needs members that are connected to each other), a returning member claiming its own old checkpoint (use `block_sync` against it), a signed head (the chain is 64 bit FNV).
 - [x] (medium) Sample game: make a watching late guest a player at an agreed tick (`Sync.active` changes on every end at the same tick, the host announces it with the tick, the host's forwarding masks change with it).
 
+- [ ] (medium) A relay of our own (`RELAY.md`, section 4): start with the connection table and rooms over `Link` clients in the simulated line, then the HTTP API; the first design question is a leaner peer record (a `Link` is 4.4 MB for 8 peers).
+- [ ] (low) Repairs in the reliable channel of `Link` (`repair/`: negotiate in the handshake, rate by `RepairsPerPacket` from the loss estimate, a decoder per peer): when a relay (many peers, one server) shows the tail of an ordered stream under loss; measure with `tool/bench` first.
+- [ ] (low) Rollback game host: waiting clients that do not keep a match alive, a host that reconnects replaces its old connection, an authorization from the host for a handoff with a generation number that fences racing claims (PurrRelay `Rooms.cs`, `RELAY.md` 1.2). Today a lost host ends the match.
+
 ## Low priority
 - [ ] Test the Kerberos login (the Negotiate scheme of an HTTP proxy, `proxy_sspi_windows.odin`) against a real Kerberos realm. Until then only the NTLM fallback was exercised (the computer
       the tests run on is not in a domain, so SSPI picks NTLM). A free way, scripted:
