@@ -5,18 +5,22 @@
 Run from this folder (`cd gaussian_splats`); the commands for checking the whole repository are in the root [README](../README.md).
 
 ```sh
-odin test . -strict-style -vet                                       # tests
+odin run tool/fetch                                                  # download every capture the demos, tests and tools use into ../assets/gaussian_splats (size and SHA-256 checked, what is there is kept); `-- --list` shows size, source and licence, `-- --check` only compares, `-- plush garden` picks some
 odin run demo_raylib                                                 # demo: the dcsplat splat garden made in code, drawn by the CPU reference (L loads the plush capture when it is there)
 odin run demo_karl2d                                                 # the same demo on Karl2D
+odin test . -strict-style -vet                                       # tests
 odin test demo_common -strict-style -vet                             # demo script, headless
 odin test glue_gltf -strict-style -vet                               # the glTF KHR_gaussian_splatting reader
-odin run tool/fetch                                                 # download every capture the demos, tests and tools use into ../assets/gaussian_splats (size and SHA-256 checked, what is there is kept); `-- --list` shows size, source and licence, `-- --check` only compares, `-- plush garden` picks some
 odin run tool/chunkfile -- ../assets/gaussian_splats/bicycle-7k-mini.splat ../assets/gaussian_splats/bicycle-7k-mini.splatc --flip-y [--packed]   # a chunked file for streaming, harmonics of a .ply included (demo key U reads bonsai-7k.splatc or garden-7k.splatc)
 odin run tool/web_stream -- --measure assets/gaussian_splats/bonsai-7k.splatc 150 3   # (a path from odin_utilities; when the page streams a real file: how fast its pages arrive with every fetch delayed 150 ms and 3 pages read ahead; it also prints when the first picture was drawn and when the view was complete)
 odin run tool/web_stream   # the page of the demo, in a headless browser, streams a small chunk file made on the spot (Chrome, Edge or Firefox)
 odin run tool/spzconvert -- in.spz|in.ply out.spz [--fast|--best] [--stored] [--sh-bits 5 4] [--fractional N]   # an SPZ file (version 1 to 4) as version 4 with the library's own zstd encoder (the sample: 18.1 MB gzip file to 18.9 MB, 19.4 MB with --fast)
 odin run tool/inspect -- ../assets/gaussian_splats/plush.splat       # import a capture and print what is left (add a number for the budget, --flip-y)
 ```
+
+![Gaussian splats demo: the splat garden drawn from a camera (Karl2D).](demo_common/captures/karl2d/splats_end.png)
+
+![Gaussian splats demo: splats blended with solid objects in the scene (Karl2D).](demo_common/captures/karl2d/splats_objects.png)
 
 Gaussian splats on the CPU: reading the `.splat` stream (32 bytes a splat) and getting a capture ready to draw. No engine, no allocation: you give every buffer. Imports `core` only.
 

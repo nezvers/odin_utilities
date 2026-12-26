@@ -11,6 +11,8 @@ odin run demo_karl2d                        # the same demo on Karl2D (needs the
 odin test demo_common -strict-style -vet    # demo script, headless
 ```
 
+![Grid collision demo: a box sliding along walls (Karl2D).](demo_common/captures/karl2d/grid_collision3d_slide_end.png)
+
 A uniform grid broad phase with a simple box narrow phase for 3D collisions, no allocations: the 3D counterpart of [grid_collision2d](../grid_collision2d/README.md), on the `Box` and `Ray` of [geometry3d](../geometry3d/README.md). Colliders live in a static handle map (a stable `Handle` each), every cell holds a fixed list of the handles that touch it. `GridMap($X, $Y, $Z, $N, $C)`: cells along each axis, handles per cell, colliders (usable capacity is C - 1). Boxes outside of the grid are clamped into the border cells.
 
 ```odin

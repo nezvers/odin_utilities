@@ -11,6 +11,8 @@ odin run demo_karl2d                        # the same demo on Karl2D (needs the
 odin test demo_common -strict-style -vet    # demo script, headless
 ```
 
+![CSG tree demo: a block and a ball with a bore, carved by a drill, with a ray hit and its normal (Karl2D).](demo_common/captures/karl2d/csg3d_carve_end.png)
+
 Constructive solid geometry in two forms, no allocations. First the tree of primitives, which never builds a surface: a tree of convex primitives (sphere, box, turned box, capsule, half space) joined by union, intersection and subtraction. Build the tree in a buffer you give (`CsgInit`), then ask whether a point is inside, where a ray enters the solid (with the surface normal, also on the walls of a hole that was cut), and for a box around it. Changing the tree is cheap (a few node writes), so a drill that follows the mouse is rebuilt every frame. Shapes come from [geometry3d](../geometry3d/README.md).
 
 ```odin

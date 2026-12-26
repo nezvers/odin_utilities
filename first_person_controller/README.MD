@@ -11,6 +11,8 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![First person controller on Box3D: a capsule mover walking up to a wall of crates (Karl2D).](demo_common/captures/karl2d/fps_controller_box3d_end.png)
+
 First person movement and camera animation: strafe jumping, boomer shooter velocity, head bob, lean and recoil. Framework agnostic: the library reads no
 device and draws nothing, it moves a `Player` and gives a `View` (position, target, up, field of view) for any renderer.
 

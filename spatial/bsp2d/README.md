@@ -12,6 +12,8 @@ odin run tool/bench -o:speed                # build time and queries against a l
 odin test demo_common -strict-style -vet    # demo script, headless
 ```
 
+![BSP 2D demo: rays from the mouse stop at the first wall (Karl2D).](demo_common/captures/karl2d/bsp2d_sight_end.png)
+
 A solid leaf BSP tree for 2D walls, no allocations. The space is cut by the lines of the walls until every cell is empty or solid. Build it once from a list of walls (a level) and ask: is this point inside a solid, what does this ray hit first, can A see B, and walk the walls near to far from a viewpoint.
 
 A wall is a segment `a` to `b`. Its front is the right hand side of the direction `a` to `b` and is empty, the back is solid. Walls that bound a box in the order (x0,y0) (x1,y0) (x1,y1) (x0,y1) have their fronts outward: an obstacle. The same walls the other way round are a room you stand in. Solids must not overlap each other. `Bsp2($S, $N)` is a fixed struct (S wall pieces, N nodes); building needs a scratch slice of `BspScratchSize(count)` walls.

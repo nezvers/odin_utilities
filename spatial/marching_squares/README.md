@@ -11,6 +11,8 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![Marching squares demo: editable terrain with its outline and collider points (Karl2D).](demo_common/captures/karl2d/marching_squares_terrain_edited.png)
+
 Editable terrain: the ground is a scalar field on a grid, a brush builds and digs it, and the outline and the fill are made again for the chunks the brush touched.
 The same pieces do metaballs, liquids, cave and fog shapes. The field is your slice with one sample per grid point; a sample is inside when it is >= the level. Every result
 goes into a slice of yours and nothing is allocated; a buffer that is too small makes the call return `ok = false` with the count it needed.

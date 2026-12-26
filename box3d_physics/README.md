@@ -6,12 +6,16 @@ Run from this folder (`cd box3d_physics`); the commands for checking the whole r
 
 ```sh
 odin run box3d/tool/build_lib                        # once, from odin_utilities: clones the Box3D sources into box3d/source (git needed), builds the static library into box3d/lib (clang and llvm-ar on Windows, cc and ar elsewhere)
-odin test box3d -strict-style -vet                   # bindings: struct layout against the C headers, a falling sphere
-odin test samples/stacking -strict-style -vet        # one sample package (every samples/<name> has a smoke test)
 odin run demo_raylib                                 # the samples browser on raylib
 odin run demo_karl2d                                 # the same on Karl2D (needs the Karl2D fork next to the libraries)
+odin test box3d -strict-style -vet                   # bindings: struct layout against the C headers, a falling sphere
+odin test samples/stacking -strict-style -vet        # one sample package (every samples/<name> has a smoke test)
 odin test demo_common -strict-style -vet             # demo script, headless
 ```
+
+![Box3D samples browser: the Arch sample, stone blocks standing on each other (Karl2D).](demo_common/captures/karl2d/box3d_physics_stacking_arch.png)
+
+![Box3D samples browser: a ragdoll standing on the ground with shadows and shading (Karl2D).](demo_common/captures/karl2d/box3d_physics_ragdoll_box.png)
 
 Odin bindings for Box3D (Erin Catto, MIT, <https://github.com/erincatto/box3d>) and all samples of its repository ported to Odin, in a framework agnostic sample browser. The library is not in the repository: until `tool/build_lib` has run, compiling stops with the exact command (like Odin's vendor packages). It fetches the sources itself; `BOX3D_SOURCE=<checkout>` uses sources you already have. The bindings are our own, not `vendor:box3d`: Odin's vendor copy is the Box3D of 29 July 2026 and lacks the mover, pogo and tire joints, motion lock joint, buoyancy, mesh collide functions, `Hull2D` and more that the samples of December 2026 use (and its binding has layout bugs); these bindings follow commit 804557e of 15 December 2026.
 

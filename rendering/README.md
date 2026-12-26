@@ -18,6 +18,8 @@ odin run demo_raylib          # the renderers side by side
 odin run demo_karl2d          # needs the Karl2D fork
 ```
 
+![Software and GPU renderers drawing the same glTF model (Karl2D).](demo_common/captures/karl2d/renderers_model.png)
+
 The pieces for drawing meshes (Gaussian splats are not meshes: they live in [../gaussian_splats](../gaussian_splats/README.md) with their own GPU draw, glTF animation and skinning in [../gltf_models](../gltf_models/README.MD)). Import only what you need; they build for the web (`js_wasm32`) and take no allocator of their own: the caller gives the buffers.
 
 | Piece | What it is | State |

@@ -11,6 +11,8 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![Atlas packer demo: sprites, tiles and a baked font packed into one texture (Karl2D).](demo_common/captures/karl2d/atlas_packer_baking_end.png)
+
 Bake sprites, tiles and fonts into a single texture for draw call optimization.    
 Use case: for each scene collect relevant textures, sprites, fonts, pack them once, free everything when the scene ends.    
 Current limitation is one-shot packing - pre-allocate rectangle capacity for one texture, can't overflow to multiple textures.    

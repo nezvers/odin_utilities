@@ -11,6 +11,8 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![Property tween demo: the same move with different easing curves (Karl2D).](demo_common/captures/karl2d/tween_ease_end.png)
+
 Property animation like Godot `Tween`, without allocations. Everything lives in fixed arrays, so a `Tween` can be a field in your own struct or be taken from a `TweenSystem` pool.    
 
 `odin run demo_raylib` / `odin run demo_karl2d` / `odin test .`    

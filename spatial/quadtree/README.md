@@ -12,6 +12,8 @@ odin run tool/bench -o:speed
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![Quadtree demo: bouncing balls tested only against near neighbours (Karl2D).](demo_common/captures/karl2d/balls_running.png)
+
 Immediate mode broad phase for 2D rectangles, without allocations: the tree is rebuilt every frame (clear, insert everything, query). Nothing is kept between frames, so there is no remove, no move and no handle to keep valid, and your own arrays stay the owner of the objects.
 The size of the tree is given by compile time parameters, all memory is inside of the `Quadtree` value (put it in a global or in your own struct). Functions fail (return false) instead of growing.
 

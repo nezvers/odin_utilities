@@ -11,6 +11,8 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![glTF demo: a skinned character with its animation list (Karl2D).](demo_common/captures/karl2d/3d_models_model_start.png)
+
 Engine and framework agnostic glTF 2.0 / GLB loading, skeletal animation and skinning, plus raylib and Karl2D glues (they draw through the GPU renderers of [rendering](../rendering/README.md)) and a demo. `gltf.odin` converts the glTF file into plain Odin structs (vertices, indices, nodes, skins, animations, materials), a glue package draws them with your engine.    
 
 `odin run demo_raylib` / `odin test .`    

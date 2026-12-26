@@ -12,6 +12,8 @@ odin run demo_web/build_web -- --open
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![File browser demo: a picture and a sound opened through the dialog (Karl2D).](demo_common/captures/karl2d/files_loaded.png)
+
 Open and save files from an Odin program on the desktop and in a web page, with a dialog made of the `immediate_ui` library, extension filters and remembered folders. Framework agnostic, no hidden allocations: the caller gives the entry list, the name storage and the buffer a file is read into.
 
 ## Use
