@@ -11,7 +11,7 @@ package demo_kit
 //
 // - The first run (no golden yet) writes the golden image and says so. Look at it, commit it.
 // - Later runs compare: a pixel differs when a channel is off by more than CAPTURE_TOLERANCE, the test fails when more than
-//   CAPTURE_MAX_BAD (a part, 0.002 = 0.2 percent) of the pixels differ. The frame is saved as `<name>.actual.png` next to the golden.
+//   CAPTURE_MAX_BAD (a part, 0.002 = 0.2 percent; `Demo.capture_max_bad` sets another) of the pixels differ. The frame is saved as `<name>.actual.png` next to the golden.
 // - `-define:DEMO_CAPTURE_UPDATE=true` replaces the golden images with what is drawn now.
 // - Capturing is on only with `-define:DEMO_CAPTURE=true` (a window is needed: `odin run <lib>/demo_raylib -define:DEMO_TEST=true
 //   -define:DEMO_CAPTURE=true`). Without it, and on the headless backend, a Capture step is skipped, so `odin test` is not affected.
@@ -28,7 +28,6 @@ import "core:path/filepath"
 DEMO_CAPTURE :: #config(DEMO_CAPTURE, false)
 DEMO_CAPTURE_UPDATE :: #config(DEMO_CAPTURE_UPDATE, false)
 CAPTURE_TOLERANCE :: #config(DEMO_CAPTURE_TOLERANCE, 8)
-CAPTURE_MAX_BAD :: f32(0.002)
 
 // What came of one capture
 CaptureResult :: enum u8 {
@@ -85,7 +84,7 @@ CaptureMask :: proc(rgba: []u8, width: int, height: int, frames: []Rect, allocat
 
 // Takes the frame and compares it with the golden image (or writes it). Used by the runner, a demo may call it too. With `frames` only the pixels inside of them count: the picture is masked
 // first, and not one pixel of them may differ by more than the tolerance (a frame is a small region: the part of bad pixels that a whole picture may have would hide a corner).
-CaptureCompare :: proc(ctx: ^Context, script_file: string, name: string, frames: []Rect = nil) -> (result: CaptureResult, message: string) {
+CaptureCompare :: proc(ctx: ^Context, script_file: string, name: string, frames: []Rect = nil, max_bad: f32 = CAPTURE_MAX_BAD) -> (result: CaptureResult, message: string) {
     when !DEMO_CAPTURE {
         return .SKIPPED, ""
     }
@@ -110,7 +109,7 @@ CaptureCompare :: proc(ctx: ^Context, script_file: string, name: string, frames:
         return .SIZE_CHANGED, fmt.aprintf("capture %s: the screen is %dx%d, the golden image %dx%d", name, width, height, golden_width, golden_height)
     }
     different, biggest := ImageDifference(rgba, golden)
-    if f32(different) > f32(width * height) * CAPTURE_MAX_BAD || (len(frames) > 0 && different > 0) {
+    if f32(different) > f32(width * height) * max_bad || (len(frames) > 0 && different > 0) {
         actual_path: string = CapturePath(script_file, ctx.backend.name, name, ".actual")
         PngWrite(actual_path, width, height, full)
         return .DIFFERENT, fmt.aprintf("capture %s: %d of %d pixels differ (up to %d in a channel), see %s", name, different, width * height, biggest, actual_path)
