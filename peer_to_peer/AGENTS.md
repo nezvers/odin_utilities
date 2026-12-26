@@ -35,6 +35,7 @@ What is not obvious from the code of this library. The rules that hold for every
 - Page and shared code, reviewed 2026-12-08: only a `discoverable` host answers `WHO` (its answer holds the secret); a relay named in a code is `RelayNameOk`; `int` is 32 bits on wasm, so index with unsigned values from the network; the page's WebSocket queue is bounded.
 - Also held: DTLS replay window, unencrypted alerts ignored, the server's handshake messages only in their order, SCTP set up only by our cookie. The sample asks before a link joins.
 - Known and left: members of one session can derive each other's pair keys, so a channel does not prove which member is at the other end.
+- `LinkEvent.goodbye` (on `PEER_LOST`): the peer sent `CLOSE`; a silence or stalled line is lost without it (`LinkSilenceIsNotAGoodbyeTest`).
 - `LinkClose` sends the goodbyes before it closes the relay and channels (it did not, and relayed peers waited 8 s).
 - Changes here: `odin run peer_to_peer/demo_karl2d/build_web -- --play [--browser a --guest b]` is the test with real browsers.
 

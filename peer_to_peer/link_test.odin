@@ -245,6 +245,41 @@ LinkPunchAndChatTest :: proc(t: ^testing.T) {
     LinkDisconnect(guest, 0)
     TestPump(host, guest, &now, 5)
     testing.expect_value(t, LinkPeerCount(host), 0)
+    lost: LinkEvent
+    for {
+        event, has_event := LinkPollEvent(host)
+        if !has_event { break }
+        if event.kind == .PEER_LOST { lost = event }
+    }
+    testing.expect_value(t, lost.kind, LinkEventKind.PEER_LOST)
+    testing.expect(t, lost.goodbye, "a peer that closes says goodbye")
+}
+
+// A silence is lost too, but it is not a goodbye: the peer may be back
+@(test)
+LinkSilenceIsNotAGoodbyeTest :: proc(t: ^testing.T) {
+    host := new(Link)
+    defer free(host)
+    guest := new(Link)
+    defer free(guest)
+    testing.expect(t, LinkInit(host, {include_loopback = true}))
+    testing.expect(t, LinkInit(guest, {include_loopback = true}))
+    defer LinkClose(host)
+    defer LinkClose(guest)
+    now: i64
+    if !TestConnect(t, host, guest, &now) { return }
+    for _ in 0 ..< SILENCE_MS / 100 + 5 {
+        now += 100
+        LinkUpdate(host, now)             // the guest says nothing any more
+    }
+    lost: LinkEvent
+    for {
+        event, has_event := LinkPollEvent(host)
+        if !has_event { break }
+        if event.kind == .PEER_LOST { lost = event }
+    }
+    testing.expect_value(t, lost.kind, LinkEventKind.PEER_LOST)
+    testing.expect(t, !lost.goodbye, "a silence is not a goodbye")
 }
 
 @(test)

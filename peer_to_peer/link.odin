@@ -147,6 +147,7 @@ LinkEventKind :: enum {
 LinkEvent :: struct {
     kind: LinkEventKind,
     peer: int,
+    goodbye: bool,                  // PEER_LOST: the peer said it is leaving (LinkClose, LinkDisconnect), not a silence or a stalled line: it will not be back by itself
 }
 
 LinkConfig :: struct {
@@ -1428,7 +1429,7 @@ LinkHandleDatagram :: proc(link: ^Link, from: net.Endpoint, data: []byte, now_ms
         PeerProbeAnswered(peer, body, now_ms)
     case .CLOSE:
         peer.state = .LOST
-        LinkPushEvent(link, {kind = .PEER_LOST, peer = peer_index})
+        LinkPushEvent(link, {kind = .PEER_LOST, peer = peer_index, goodbye = true})
     }
 }
 
