@@ -7,6 +7,7 @@ import "core:sync"
 import "core:testing"
 import kit "../../demo_kit"
 import p2p ".."
+import sim "../sim_sync"
 import serial "../../binary_serialization"
 
 // The scripts play the one game of the program, and tests run side by side
@@ -228,4 +229,55 @@ test_messages_of_the_other_side_are_checked :: proc(t: ^testing.T) {
         snapshot_read(guest, &reader)
         testing.expect_value(t, guest.snapshots, 0)
     }
+}
+
+@(test)
+test_rollback_peers_play_the_same_match_over_a_bad_line :: proc(t: ^testing.T) {
+    line: ^Line = new(Line)
+    defer free(line)
+    line.delay_ms = 80
+    links: [2]^p2p.Link = {new(p2p.Link), new(p2p.Link)}
+    defer { free(links[0]); free(links[1]) }
+    for &end, i in line.ends {
+        end.line = line
+        end.endpoint = {address = net.IP4_Address{10, 0, 0, u8(i + 1)}, port = 4000 + i}
+        end.other = &line.ends[1 - i]
+        p2p.LinkInitTransport(links[i], {user = &end, send = line_send, receive = line_receive}, 4000 + i)
+        p2p.LinkAddCandidate(links[i], end.endpoint)
+    }
+    p2p.LinkHost(links[0], "host")
+    testing.expect(t, p2p.LinkJoin(links[1], p2p.LinkMakeInvite(links[0]), "guest", line.now))
+    _, accepted := p2p.LinkAcceptReply(links[0], p2p.LinkMakeInvite(links[1]), line.now)
+    testing.expect(t, accepted)
+    for _ in 0 ..< 60 {
+        line.now += 16
+        p2p.LinkUpdate(links[0], line.now)
+        p2p.LinkUpdate(links[1], line.now)
+    }
+    games: [2]^Rollback = {new(Rollback), new(Rollback)}
+    defer { free(games[0]); free(games[1]) }
+    testing.expect(t, rollback_start(games[0], links[0], true, 99))
+    testing.expect(t, rollback_start(games[1], links[1], false, 99))
+    line.loss_percent = 10
+    // each side presses something else, changing every half second, so the guesses are often wrong
+    pattern := [?]Buttons{RIGHT, DOWN, LEFT, UP, RIGHT | DOWN, LEFT | UP}
+    for frame in 0 ..< 900 {
+        line.now += 16
+        p2p.LinkUpdate(links[0], line.now)
+        p2p.LinkUpdate(links[1], line.now)
+        rollback_update(games[0], pattern[(frame / 30) % len(pattern)], 0.016, line.now)
+        rollback_update(games[1], pattern[(frame / 37 + 2) % len(pattern)], 0.016, line.now)
+    }
+    a, b := &games[0].sync, &games[1].sync
+    confirmed: int = min(sim.SyncConfirmedTick(a), sim.SyncConfirmedTick(b))
+    testing.expect(t, confirmed > 500, "most of the match is confirmed on both")
+    hash_a, ok_a := sim.SyncHash(a, confirmed)
+    hash_b, ok_b := sim.SyncHash(b, confirmed)
+    testing.expect(t, ok_a && ok_b, "hashes in the ring")
+    testing.expect_value(t, hash_a, hash_b)
+    testing.expect(t, rollback_in_step(games[0]) && rollback_in_step(games[1]), "no desync reported")
+    testing.expect(t, a.rollbacks > 0, "wrong guesses were rolled back")
+    testing.expect_value(t, games[0].ignored + games[1].ignored, 0)
+    start: [2]f32 = rollback_match(games[0]).players[0].position
+    testing.expect(t, start != {} && rollback_match(games[0]).players[1].position != rollback_match(games[0]).players[0].position, "the squares moved")
 }

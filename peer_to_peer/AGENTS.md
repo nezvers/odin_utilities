@@ -38,6 +38,7 @@ What is not obvious from the code of this library. The rules that hold for every
 - Changes here: `odin run peer_to_peer/demo_karl2d/build_web -- --play [--browser a --guest b]` is the test with real browsers.
 
 ## Sample game
+- `demo_common/rollback.odin`: coin grab on `sim_sync` for two peers (host = player 0, guest = 1, one agreed seed, no referee; `rollback_start/update`, `Match` is the world with a field hash because of its padding); not on a screen yet, tested by `test_rollback_peers_play_the_same_match_over_a_bad_line`.
 - `demo_common/`: `match.odin` (rules, no network; `move` runs on both ends and must stay one arithmetic), `session.odin` (host authoritative netcode, prediction, interpolation), `demo_coins.odin` (screens and connecting). The headless test runs a host and a guest over a lossy, delayed line and requires zero corrections; the script plays solo.
 - `demo_karl2d/web` is the page (join by `#code`), `demo_karl2d/build_web` builds it: `--check` (page starts, offline; part of `tool/test --browser`), `--play` (internet: page joins a headless host and a held key moves it; a page hosts after a click and the game's join connects; page and desktop and two pages must leave the relay; two desktop ends must not use the relay). Run `--play` after changing the game, p2p.js or the relay code.
 

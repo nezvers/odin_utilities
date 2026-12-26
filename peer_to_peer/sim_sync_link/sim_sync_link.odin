@@ -1,4 +1,3 @@
-#+build !js
 // `sim_sync` on a `p2p.Link`: one packet per tick to every connected peer over the unreliable path (a lost one is repaired by the next, see sim_sync_net.odin), and every
 // message the link received goes to the `SyncNet` of its sender. The Link is for the simulation: a message that is not a sim_sync packet counts in `ignored` and is dropped.
 // Mesh: every peer connects to every other and owns its own players; a star host that forwards the inputs of the others is not done.
