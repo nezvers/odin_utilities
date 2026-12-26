@@ -9,6 +9,7 @@
 // the text buffer, the decoded Invite is plain data.
 package p2p
 
+import "core:fmt"
 import "core:hash"
 import "core:net"
 import serial "../binary_serialization"
@@ -165,6 +166,44 @@ InviteDecode :: proc(text: string) -> (invite: Invite, ok: bool) {
     binary: [CODE_BINARY_MAX + 8]byte
     length: int = TextDecode(text, binary[:]) or_return
     return InviteFromBinary(binary[:length])
+}
+
+// Why a pasted text is not a code: the program says it at once and in words instead of timing out (the idea of a hello with a fixed version offset, Cheetah). A code of
+// another version still has the same envelope (text, checksum, version byte first), so its version can be read: the person learns that one side needs an update.
+InviteFault :: enum {
+    NONE,
+    NOT_A_CODE,         // the text has characters no code has, or is too short
+    DAMAGED,            // the checksum does not match: a character was mistyped or cut (`InviteSuggest` may find it)
+    OTHER_VERSION,      // a code of a program with another INVITE_VERSION
+    INVALID,            // the checksum is right and the version too, but the content is not an invitation
+}
+
+InviteExplain :: proc(text: string) -> (fault: InviteFault, version: u8) {
+    binary: [CODE_BINARY_MAX + 8]byte
+    length, decoded := TextDecode(text, binary[:])
+    if !decoded || length < 5 { return .NOT_A_CODE, 0 }
+    check: u32
+    {
+        reader: serial.Reader
+        serial.ReaderInit(&reader, binary[length - 4:length])
+        check = serial.ReadU32(&reader)
+    }
+    if check != hash.crc32(binary[:length - 4]) { return .DAMAGED, 0 }
+    if binary[0] != INVITE_VERSION { return .OTHER_VERSION, binary[0] }
+    if _, ok := InviteFromBinary(binary[:length]); !ok { return .INVALID, binary[0] }
+    return .NONE, binary[0]
+}
+
+// A sentence for the person, empty for a good code
+InviteFaultText :: proc(fault: InviteFault, version: u8, allocator := context.temp_allocator) -> string {
+    switch fault {
+    case .NONE: return ""
+    case .NOT_A_CODE: return "that is not a code"
+    case .DAMAGED: return "that code does not check out: a character is wrong or missing"
+    case .OTHER_VERSION: return fmt.aprintf("that code is of another version of the program (%d, this one is %d): one side needs an update", version, INVITE_VERSION, allocator = allocator)
+    case .INVALID: return "that code is damaged inside"
+    }
+    return ""
 }
 
 InviteFromBinary :: proc(binary: []byte) -> (invite: Invite, ok: bool) {

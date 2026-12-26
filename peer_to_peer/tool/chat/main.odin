@@ -407,6 +407,9 @@ Chat :: proc(is_host: bool, name: string, config: p2p.LinkConfig, use_stun: bool
             case:
                 invite, is_code := p2p.InviteDecode(line)
                 if !is_code && len(line) > 20 {
+                    if fault, version := p2p.InviteExplain(line); fault == .OTHER_VERSION {
+                        fmt.println(p2p.InviteFaultText(fault, version))
+                    }
                     fixed_buffer: [p2p.CODE_TEXT_MAX]byte
                     fixed, place, fixable := p2p.InviteSuggest(line, fixed_buffer[:])
                     if fixable {

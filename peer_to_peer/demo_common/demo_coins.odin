@@ -152,8 +152,14 @@ join :: proc(text: string) {
         code = code[mark + 1:]
     }
     invite, ok := p2p.InviteDecode(code)
-    if !ok || invite.kind != .INVITE {
-        say("that is not a host's code (or it is of another version)")
+    if !ok {
+        // the version byte of a code is readable whatever the version: say what is wrong instead of a guess
+        fault, version := p2p.InviteExplain(code)
+        say(p2p.InviteFaultText(fault, version))
+        return
+    }
+    if invite.kind != .INVITE {
+        say("that is not a host's code")
         return
     }
     // joining starts at once when a link is opened, and this game only ever hosts on the listed relays

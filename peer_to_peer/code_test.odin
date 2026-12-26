@@ -1,6 +1,8 @@
 #+build !js
 package p2p
 
+import "core:hash"
+import serial "../binary_serialization"
 import "core:net"
 import "core:testing"
 
@@ -160,4 +162,40 @@ InviteDerpTest :: proc(t: ^testing.T) {
     binary[5] ~= 1
     _, again_ok = InviteFromBinary(binary[:length])
     testing.expect(t, !again_ok)
+}
+
+@(test)
+InviteExplainTest :: proc(t: ^testing.T) {
+    invite: Invite = {kind = .INVITE, session = 5, id = 9}
+    InviteAddCandidate(&invite, {address = net.IP4_Address{203, 0, 113, 9}, port = 1234})
+    text_buffer: [CODE_TEXT_MAX]byte
+    text, _ := InviteEncode(invite, text_buffer[:])
+    fault, _ := InviteExplain(text)
+    testing.expect_value(t, fault, InviteFault.NONE)
+    fault, _ = InviteExplain("!!! no code ???")
+    testing.expect_value(t, fault, InviteFault.NOT_A_CODE)
+    // one character changed: the checksum says
+    changed: [CODE_TEXT_MAX]byte
+    copy(changed[:], text)
+    changed[3] = 'A' if changed[3] != 'A' else 'B'
+    fault, _ = InviteExplain(string(changed[:len(text)]))
+    testing.expect_value(t, fault, InviteFault.DAMAGED)
+    // the same code written by a program of another version: the envelope is the same, only the first byte and the checksum differ
+    binary: [CODE_BINARY_MAX]byte
+    length := InviteToBinary(invite, binary[:])
+    binary[0] = INVITE_VERSION + 1
+    body := binary[:length - 4]
+    check := hash.crc32(body)
+    {
+        writer: serial.Writer
+        serial.WriterInit(&writer, binary[length - 4:length])
+        serial.WriteU32(&writer, check)
+    }
+    other: [CODE_TEXT_MAX]byte
+    other_text := string(other[:TextEncode(binary[:length], other[:])])
+    version: u8
+    fault, version = InviteExplain(other_text)
+    testing.expect_value(t, fault, InviteFault.OTHER_VERSION)
+    testing.expect_value(t, version, INVITE_VERSION + 1)
+    testing.expect(t, len(InviteFaultText(fault, version)) > 10, "a sentence")
 }
