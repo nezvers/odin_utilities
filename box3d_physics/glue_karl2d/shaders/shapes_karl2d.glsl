@@ -4,11 +4,10 @@
 // scene_ibl.odin (texel fetches). material_user of the shapes: [0].xyz the direction toward the sun, [1].rgb the sun's radiance, [2].xy AgX
 // exposure and saturation, [3] the grid offset; of the sky: [0..2].xyz the corners of the sky triangle (GpuSkyCorners), [3].xyz the sun,
 // w of [0] .. [3] turbidity, fade, exposure, saturation. The layer's projection is reverse-Z with GL's clip range: an impostor writes
-// ndc z * 0.5 + 0.5, the sky the far plane (0). The emissive map is the shadow map of scene_shadow.odin (texel fetches). `B3_CASTER` in
-// front makes the shadow caster of the kind: material_user [0..2] the light rows of the cascade, [3] its offset.xy and scale in the map;
-// the camera is not used. `B3_LAYER_CASTER` in front makes the caster for the layer's own sun shadow pass (`r3d_shadow_begin`, the SIMPLE
-// mode): the light's view_proj, only the depth counts, spheres and capsules are traced along the sun; the shapes then read that map
-// through `r3d_sun_shadow` (B3_SUN_SHADOW_HOOK) while the layer's shadow is on.
+// ndc z * 0.5 + 0.5, the sky the far plane (0). Shadows are the layer's sun shadow (`r3d_shadow_begin`, SIMPLE one map, CASCADED one per
+// quadrant): `B3_LAYER_CASTER` in front makes the caster of the kind (the light's view_proj of the cascade, only the depth counts, spheres
+// and capsules traced along the sun), and the shapes read the map through B3_SUN_SHADOW_HOOK: SIMPLE with `r3d_sun_shadow`, CASCADED with
+// the official kernel of shapes.glsl whose taps are one hardware compare each (B3_SHADOW_TAP).
 
 VARYING vec3 v_world;
 FLAT_VARYING vec3 v_center;
@@ -55,13 +54,7 @@ void main() {
 	v_row2 = r2.xyz;
 	v_color = fetch_instance(gl_InstanceID, 3);
 	v_material = fetch_instance(gl_InstanceID, 5);
-#if defined(B3_CASTER)
-	vec4 w = vec4(world, 1.0);
-	vec3 l = vec3(dot(material_user[0], w), dot(material_user[1], w), dot(material_user[2], w));
-	gl_Position = vec4(l.xy * material_user[3].z + material_user[3].xy, 1.0 - 2.0 * l.z, 1.0);
-#else
 	gl_Position = view_proj * vec4(world, 1.0);
-#endif
 }
 
 #endif
@@ -75,12 +68,62 @@ layout(location = 0) out vec4 frag_color;
 #define B3_SHADOW_FLIP_Y 0
 #define B3_CASTER_REVERSE_Z 1
 #define B3_SUN_SHADOW_HOOK b3_layer_shadow
+#define B3_SHADOW_TAP b3_layer_tap
+
+// a tap of the kernel on the layer's map: origin.x is the cascade, its quadrant; the tap stays half a texel inside it
+float b3_layer_tap(vec2 uv, float ref, ivec2 origin, int size) {
+	float edge = 0.5 / float(size);
+	vec2 quadrant = vec2(float(origin.x % 2), float(origin.x / 2));
+	return textureLod(shadow_map, vec3((clamp(uv, edge, 1.0 - edge) + quadrant) * sun_shadow_info.z, ref), 0.0);
+}
+
+float b3_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size);
+
+// b3_shadow_cascade of shapes.glsl on the layer's cascade c
+float b3_layer_cascade(int c, vec3 world, vec3 N, float n_dot_l) {
+	int size = int(sun_shadow_info.z / sun_shadow_info.y + 0.5);
+	float texel_world = sun_shadow_texels[c];
+	float scale = clamp(sun_shadow_texels.x / texel_world, 0.25, 1.0);
+	float sin_theta = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
+	float radius = 3.0 * scale;
+	vec4 clip = sun_shadow_matrices[c] * vec4(world + N * ((radius + 0.5) * 1.41421 * sin_theta * texel_world), 1.0);
+	vec3 ndc = clip.xyz / clip.w;
+	vec2 uv = ndc.xy * 0.5 + 0.5;
+	float depth = (ndc.z - sun_shadow_params.x) / (sun_shadow_params.y - sun_shadow_params.x);
+	if (depth < 0.0 || depth > 1.0) {
+		return 1.0;
+	}
+	float reach = (radius + 1.0) / float(size);
+	if (any(lessThan(uv, vec2(-reach))) || any(greaterThan(uv, vec2(1.0 + reach)))) {
+		return 1.0;
+	}
+	return b3_shadow_pcf(uv, depth + sun_shadow_biases[c], scale, ivec2(c, 0), size);
+}
+
+// SIMPLE: the layer's own lookup (one compare); CASCADED: the cascade of the view distance with the official kernel, the last 10 % of a
+// cascade blended into the next (b3_shadow of shapes.glsl)
+// it always answers: the packed map of shapes.glsl is raylib's
 bool b3_layer_shadow(vec3 world, vec3 N, float n_dot_l, out float value) {
 	value = 1.0;
-	if (sun_shadow_info.x < 0.5) {
-		return false;
+	int count = int(sun_shadow_info.x + 0.5);
+	if (count == 0) {
+		return true;
 	}
-	value = r3d_sun_shadow(world, N, n_dot_l, -(view * vec4(world, 1.0)).z);
+	float view_z = -(view * vec4(world, 1.0)).z;
+	if (count == 1) {
+		value = r3d_sun_shadow(world, N, n_dot_l, view_z);
+		return true;
+	}
+	int c = r3d_sun_shadow_cascade(view_z);
+	value = b3_layer_cascade(c, world, N, n_dot_l);
+	if (c < count - 1) {
+		float far_z = sun_shadow_splits[c];
+		float near_z = c == 0 ? 0.0 : sun_shadow_splits[max(c - 1, 0)];
+		float blend_start = mix(far_z, near_z, 0.1);
+		if (view_z > blend_start) {
+			value = mix(value, b3_layer_cascade(min(c + 1, 3), world, N, n_dot_l), (view_z - blend_start) / (far_z - blend_start));
+		}
+	}
 	return true;
 }
 //B3_SHAPES
@@ -111,30 +154,6 @@ void main() {
 	gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
 #endif
 	frag_color = vec4(0.0);
-}
-#elif defined(B3_CASTER)
-
-// the layer has no viewport: a shape larger than its cascade would reach into the next quadrant of the map
-void main() {
-	vec4 w = vec4(v_world, 1.0);
-	if (abs(dot(material_user[0], w)) > 1.0 || abs(dot(material_user[1], w)) > 1.0) {
-		discard;
-	}
-	float d;
-#if defined(KIND_CUBE) || defined(KIND_TRIANGLE)
-	d = b3_caster_window_depth(gl_FragCoord.z);
-#elif defined(KIND_CAPSULE)
-	if (!b3_caster_hit(v_world, material_user[2], v_center, vec3(v_row0.x, v_row1.x, v_row2.x), v_params.x, v_params.y, true, d)) {
-		discard;
-	}
-	gl_FragDepth = b3_caster_window_depth(d);
-#else
-	if (!b3_caster_hit(v_world, material_user[2], v_center, vec3(0.0), 0.0, v_params.x, false, d)) {
-		discard;
-	}
-	gl_FragDepth = b3_caster_window_depth(d);
-#endif
-	frag_color = vec4(b3_shadow_pack(d), 1.0);
 }
 #else
 void main() {

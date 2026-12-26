@@ -6,7 +6,7 @@ The splat work lives in `gaussian_splats/TODO.md`.
 - [x] Sun shadows for the raylib renderer (2026-12-26): `glue_raylib` and `glue_karl2d` take `shadows` and `light_direction` (a fixed sun) in `ModelDraw`; one depth map with a hardware compare in both; the demo has a "Sun and shadows" switch, a check and the `renderers_shadows` pictures.
 - [ ] (medium) Shadows in the `software` renderer (a depth map from the light with its own rasterizer, one bilinear compare per pixel), so the demo can compare the shadowed pictures too; today they are GPU only and the comparison runs with them off.
 - [ ] (medium) Shadows of the raylib glue on the web: raylib draws WebGL 1 there (GLSL 100, no depth compare); a depth packed into RGBA8 as box3d_physics does, with four fetches, would bring them.
-- [ ] (medium) A cascaded mode in the Karl2D layer (`R3d_Shadow_Mode.Cascaded`): split the view as box3d_physics does (PSSM, quadrants of one map, a viewport per cascade in the backend), for large outdoor views where one map of 30 m is too short.
+- Cascaded mode in the Karl2D layer done (2026-12-26): `R3d_Shadow_Mode.Cascaded` (PSSM, up to four quadrants of one map, a viewport per cascade, `r3d_shadow_cascades/cascade`, a 10 % blend band), see RENDER3D.md "Sun shadows"; box3d_physics CASCADED uses it. The rendering glue keeps `.Simple` (one model).
 
 The notes below are decided limits, kept so nobody picks them up as tasks.
 

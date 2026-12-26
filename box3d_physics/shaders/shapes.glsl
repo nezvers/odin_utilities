@@ -233,7 +233,11 @@ float b3_shadow_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// sampleShadowPCF of common/shadow_pcf.glsl: the 7x7 kernel from 16 bilinear compare taps (The Witness, via MJP)
+// sampleShadowPCF of common/shadow_pcf.glsl: the 7x7 kernel from 16 bilinear compare taps (The Witness, via MJP). A framework with a
+// depth texture and a compare sampler of its own (the Karl2D layer) defines B3_SHADOW_TAP: one hardware compare per tap.
+#ifndef B3_SHADOW_TAP
+#define B3_SHADOW_TAP b3_shadow_tap
+#endif
 float b3_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size) {
 	float inv_size = 1.0 / float(size);
 	vec2 tuv = uv * float(size);
@@ -265,7 +269,7 @@ float b3_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size) {
 	float sum = 0.0;
 	for (int y = 0; y < 4; y++) {
 		for (int x = 0; x < 4; x++) {
-			sum += uw[x] * vw[y] * b3_shadow_tap(base + vec2(uo[x], vo[y]) * step, ref, origin, size);
+			sum += uw[x] * vw[y] * B3_SHADOW_TAP(base + vec2(uo[x], vo[y]) * step, ref, origin, size);
 		}
 	}
 	return sum / 2704.0;
@@ -316,7 +320,7 @@ float b3_caster_window_depth(float d) {
 }
 
 // sampleShadowCascaded: the cascade of the view distance, the last 10 % of a cascade blended into the next. A framework with a shadow map
-// of its own (the Karl2D layer's sun shadow, one hardware compare) defines B3_SUN_SHADOW_HOOK: when it answers true its value is used.
+// of its own (the Karl2D layer's sun shadow) defines B3_SUN_SHADOW_HOOK: when it answers true its value is used.
 float b3_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
 #ifdef B3_SUN_SHADOW_HOOK
 	float framework_shadow;
