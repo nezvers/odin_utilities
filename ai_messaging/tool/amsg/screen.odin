@@ -1320,7 +1320,7 @@ SettingsState :: struct {
     lan, stun, relay, freenet, accept, rejoin, verbose: bool,
     filled: bool,                                        // the fields hold what was filled in (`source` says from what)
     source: u64,
-    buttons: [4]widgets.ButtonState,
+    buttons: [5]widgets.ButtonState,
     warn_open: bool,                                     // the popup "no password on the group" is shown instead of the page
     warn_buttons: [2]widgets.ButtonState,
     warned: bool,                                        // the person chose to connect anyway: the next apply does not ask again
@@ -1976,7 +1976,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
     }
     y = inner.y + inner.height - 3
     TourMark(.SETTINGS_BUTTONS, {inner.x, y, inner.width, 1})
-    labels: [4]string = {" Connect " if idle else " Apply ", " Leave group ", " Close ", " Copy config "}  // in a group nothing is connected anew unless it has to be
+    labels: [5]string = {" Connect " if idle else " Apply ", " Leave group ", " Close ", " Copy config ", " Invite someone "}  // in a group nothing is connected anew unless it has to be
     x: int = inner.x
     for label, index in labels {
         button_width: int = len(label) + 2
@@ -1999,6 +1999,10 @@ ScreenSettings :: proc(screen: tui.Rect) {
                     s.message_length = copy(s.message[:], "the terminal does not take a copy: select the line in the log")
                 }
                 PrintConfigLine(DefaultShell(), &filled, session)
+                scr.settings_open = false
+            case 4:
+                // the same as typing --invite: the code is printed in the log by the main loop (it knows whether the group can be invited to)
+                invite_requested = true
                 scr.settings_open = false
             }
         }
@@ -2906,7 +2910,7 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.page))          // the tabs come before the first field
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB, modifiers = {.SHIFT}})
     frame()
-    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.buttons[3]))     // back from the first to the last
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.buttons[4]))     // back from the first to the last
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     frame()
@@ -2963,6 +2967,15 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     y, x = row_of("Leave group")
     click(x, y)
     testing.expect(t, leave_requested && !scr.settings_open)
+    leave_requested, reopen_requested = false, false
+    SettingsOpen()
+    frame()
+    y, x = row_of("Invite someone")
+    click(x, y)
+    testing.expect(t, invite_requested && !scr.settings_open)
+    invite_requested = false
+    SettingsOpen()
+    frame()
     // the second page: control of this device needs a password on the group, and the page stays until it is given
     current.password = ""
     SettingsOpen()

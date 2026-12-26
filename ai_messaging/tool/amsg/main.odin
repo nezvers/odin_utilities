@@ -88,6 +88,7 @@ relay_wanted: bool                       // find the others over the internet th
 current: ai.MessengerConfig              // what the channel is opened with now; `--name`, `--group` and `--password` typed change it
 idle: bool                               // no group: the program runs, the messenger is not open (started without a group, or `--leave`)
 leave_requested: bool
+invite_requested: bool                   // the settings page's "Invite someone" button: handled like the typed --invite
 excludes: [MAX_EXCLUDES]string
 exclude_count: int
 own_prompts: ^ai.Prompts
@@ -1017,6 +1018,10 @@ Loop :: proc(m: ^ai.Messenger) {
             }
         }
         InvitePoll()
+        if invite_requested {
+            invite_requested = false
+            InviteStart(current.channel if !idle else "", current.password, current.freenet)
+        }
         if idle {
             m.config.name = current.name                 // the status line of a program with no group shows it
         }
