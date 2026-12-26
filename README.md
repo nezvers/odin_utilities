@@ -129,7 +129,6 @@ Commands run from this folder. A library with a window has a demo, the others ar
 - ✅ [Timer][timer] `odin run timer/demo_raylib -out:timer/demo.exe`
 - ✅ [Tween][property_tween] `odin run property_tween/demo_raylib`
 - ✅ [Web build][web_build] `odin run web_build/demo_raylib`
-
 - ✅ [Spatial][spatial]
     - ✅ Geometry3D `odin run spatial/geometry3d/demo_raylib`
     - ✅ [Quadtree][quadtree] `odin run spatial/quadtree/demo_raylib`
