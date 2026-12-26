@@ -4,14 +4,15 @@ package box3d_raylib
 // (shaders/shapes.glsl): a program per kind, the unit cube for cubes and the impostor proxies, three corners for the triangles, the six
 // vec4 of an instance as attributes 1..6 with divisor 1, uploaded kind by kind into one dynamic buffer. Opaque first, then the
 // transparent instances far to near with premultiplied blending and no depth write, as the official renderer. Before them the shadow
-// casters of scene_shadow.odin into a depth texture (shadow_gl.odin), cascades in its quadrants with a viewport each, read by the shapes
-// with one hardware compare per tap of the kernel (B3_SHADOW_TAP).
+// casters of scene_shadow.odin into the `ShadowMap` of rendering's raylib glue (a depth texture, cascades in its quadrants with a viewport
+// each), read by the shapes with one hardware compare per tap of the kernel (B3_SHADOW_TAP).
 
 import "core:math"
 import "core:strings"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 import b3o ".."
+import rr "../../rendering/glue_raylib"
 
 @(private)
 VERTEX_HEAD :: `#version 330
@@ -271,9 +272,7 @@ Renderer :: struct {
     programs:  [b3o.GpuKind]Program,
     sky:       Program,
     casters:   [b3o.GpuKind]Program,
-    shadow:    u32,                     // the depth texture of scene_shadow.odin, cascades in quadrants (1 x 1 while shadows are off)
-    shadow_size: int,
-    shadow_framebuffer: u32,
+    shadow:    rr.ShadowMap,            // the light depth of scene_shadow.odin, cascades in quadrants (1 x 1 while shadows are off)
     ibl:       u32,                     // the atlas of scene_ibl.odin, RGBA32F
     ibl_version: int,
     cube_vao, cube_corners, cube_indices: u32,
@@ -326,7 +325,7 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     for kind in b3o.GpuKind {
         if !programLoad(&r.casters[kind], CASTER_VERTEX, CASTER_FRAGMENT, KIND_DEFINES[kind]) { return false }
     }
-    if !shadowResize(r, 1) { return false }
+    if !rr.ShadowMapResize(&r.shadow, 1) { return false }
     r.capacity = b3o.GPU_TRIANGLE_CAPACITY
     r.instances = rlgl.LoadVertexBuffer(nil, i32(r.capacity * size_of(b3o.GpuInstance)), true)
 
@@ -360,8 +359,7 @@ RendererUnload :: proc(r: ^Renderer) {
     for p in r.casters {
         if p.shader.id != 0 { rl.UnloadShader(p.shader) }
     }
-    if r.shadow_framebuffer != 0 { rlgl.UnloadFramebuffer(r.shadow_framebuffer) }
-    shadowTextureFree(r.shadow)
+    rr.ShadowMapUnload(&r.shadow)
     if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
     if r.cube_vao != 0 { rlgl.UnloadVertexArray(r.cube_vao) }
     if r.triangle_vao != 0 { rlgl.UnloadVertexArray(r.triangle_vao) }
@@ -394,7 +392,7 @@ programUse :: proc(r: ^Renderer, p: ^Program, frame: b3o.GpuFrame, view_proj: rl
     rlgl.SetUniform(p.ibl, &unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
     // with shadows off the shader reads nothing from it: the 1 x 1 map keeps the shadow sampler on a depth texture
     rlgl.ActiveTextureSlot(1)
-    rlgl.EnableTexture(r.shadow)
+    rlgl.EnableTexture(r.shadow.texture)
     shadow_unit: i32 = 1
     rlgl.SetUniform(p.shadow, &shadow_unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
     rlgl.ActiveTextureSlot(0)
@@ -448,32 +446,11 @@ drawInstances :: proc(r: ^Renderer, kind: b3o.GpuKind, count: int) {
     rlgl.DisableVertexArray()
 }
 
-// The depth texture at `size` and its framebuffer (depth only)
-@(private)
-shadowResize :: proc(r: ^Renderer, size: int) -> bool {
-    shadowTextureFree(r.shadow)
-    r.shadow = shadowTextureMake(size)
-    r.shadow_size = size
-    if r.shadow_framebuffer == 0 { r.shadow_framebuffer = rlgl.LoadFramebuffer() }
-    rlgl.FramebufferAttach(r.shadow_framebuffer, r.shadow, i32(rlgl.FramebufferAttachType.DEPTH), i32(rlgl.FramebufferAttachTextureType.TEXTURE2D), 0)
-    rlgl.EnableFramebuffer(r.shadow_framebuffer)
-    shadowNoColor()
-    complete: bool = rlgl.FramebufferComplete(r.shadow_framebuffer)
-    rlgl.DisableFramebuffer()
-    return complete
-}
-
 // The shadow map of scene_shadow.odin: every opaque shape once per cascade (both faces: a caster's back may be what the light sees first
 // at a grazing angle, and a mesh has no inside)
 @(private)
 drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow) {
-    rlgl.DrawRenderBatchActive()
-    if r.shadow_size != s.map_size && !shadowResize(r, s.map_size) { return }
-    rlgl.EnableFramebuffer(r.shadow_framebuffer)
-    rlgl.Viewport(0, 0, i32(s.map_size), i32(s.map_size))
-    rlgl.EnableDepthMask()
-    rlgl.ClearScreenBuffers()
-    rlgl.EnableDepthTest()
+    if !rr.ShadowMapResize(&r.shadow, s.map_size) || !rr.ShadowMapBegin(&r.shadow) { return }
     rlgl.DisableBackfaceCulling()
     for kind in b3o.GpuKind {
         opaque, _ := b3o.GpuSceneInstances(kind)
@@ -483,7 +460,7 @@ drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow) {
         rlgl.EnableShader(p.shader.id)
         for c in 0 ..< s.count {
             // a viewport per cascade: a shape larger than its cascade must not reach into the next quadrant
-            rlgl.Viewport(i32((c % 2) * s.size), i32((c / 2) * s.size), i32(s.size), i32(s.size))
+            rr.ShadowMapCascade(&r.shadow, c, s.count)
             light: [4][4]f32 = {s.rows[c][0], s.rows[c][1], s.rows[c][2], {0, 0, 1, 0}}
             rlgl.SetUniform(p.light, &light, i32(rl.ShaderUniformDataType.VEC4), 4)
             drawInstances(r, kind, count)
@@ -492,7 +469,7 @@ drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow) {
     }
     rlgl.EnableBackfaceCulling()
     rlgl.DisableDepthTest()
-    rlgl.DisableFramebuffer()
+    rr.ShadowMapEnd(&r.shadow)
 }
 
 // After the opaque shapes, before the transparent ones (DrawScene): no depth write

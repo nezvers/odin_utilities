@@ -7,7 +7,7 @@ package box3d_odin
 //             so edges do not crawl, normal offset lookups, the 7x7 kernel of 16 bilinear compare taps, a blend between cascades
 // The official renderer keeps depth in a depth texture array read with a comparison sampler. Here it is one depth texture with the
 // cascades in its four quadrants, read with a comparison sampler too (one hardware compare per tap, `B3_SHADOW_TAP` of
-// shaders/shapes.glsl): raylib's own (glue_raylib/shadow_gl.odin), on Karl2D the layer's sun shadow with these splits. The light matrices map a world point to (x, y) in [-1, 1] of the cascade and its depth from the sun's side in [0, 1]
+// shaders/shapes.glsl): on raylib the `ShadowMap` of rendering/glue_raylib, on Karl2D the layer's sun shadow with these splits. The light matrices map a world point to (x, y) in [-1, 1] of the cascade and its depth from the sun's side in [0, 1]
 // (orthographic: three rows).
 
 import "core:math"
