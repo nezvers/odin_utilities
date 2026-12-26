@@ -218,6 +218,12 @@
             "osx": {
                 "command": "odin build tool/turn -strict-style -vet -out:${config:project_name}_tool_turn.bin -debug"
             }
+        },
+        {
+            "label": "Run float_check/web_check/build_web",
+            "type": "shell",
+            "command": "odin run float_check/web_check/build_web -- --headless",
+            "group": "build"
         }
     ]
 }

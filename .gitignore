@@ -47,6 +47,8 @@ providers.local.txt
 /sound_effects/demo_web/game/build/
 /simd_dispatch/web_check/game/bin/
 /simd_dispatch/web_check/game/build/
+/peer_to_peer/float_check/web_check/game/bin/
+/peer_to_peer/float_check/web_check/game/build/
 # measured by tool/test (a hint for the order of a --jobs run)
 /.test_times
 /*_test_run.log

@@ -6,7 +6,6 @@ package float_check
 
 import "core:fmt"
 import "core:math"
-import "core:testing"
 
 FLOAT_GROUPS :: 5 + 11 + 6
 
@@ -170,14 +169,4 @@ FloatChecks :: proc() -> [FLOAT_GROUPS]FloatGroup {
     }
     result[4] = {"f32 vector step", hash}
     return result
-}
-
-@(test)
-FloatCheckTest :: proc(t: ^testing.T) {
-    groups := FloatChecks()
-    again := FloatChecks()
-    for group, index in groups {
-        fmt.printfln("FLOAT %-40s %016x", group.name, group.hash)
-        testing.expect(t, group.hash == again[index].hash, "the same run twice gives the same bits")
-    }
 }

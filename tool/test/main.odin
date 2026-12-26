@@ -978,6 +978,7 @@ BrowserCheck :: struct {
 
 BROWSER_CHECKS := [?]BrowserCheck{
     {"simd kernels", {"odin", "run", "simd_dispatch/web_check/build_web", "--", "--headless"}, "", {"simd_dispatch"}},
+    {"float bits in wasm", {"odin", "run", "peer_to_peer/float_check/web_check/build_web", "--", "--headless"}, "", {"peer_to_peer/float_check", "peer_to_peer/det_math"}},
     {"file_browser page", {"odin", "run", "file_browser/demo_web/build_web", "--", "--check"}, "", {"file_browser", "immediate_ui", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font", "demo_kit"}},
     // the click-through of the page (open, play, save, invert) in a real browser; they use the build of the check above
     {"file_browser chrome", {"odin", "run", "file_browser/demo_web/build_web", "--", "--no-build", "--drive", "chrome"}, "", {"file_browser", "immediate_ui", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font", "demo_kit"}},

@@ -154,9 +154,12 @@ peer_to_peer/block_sync
 peer_to_peer/demo_common
 peer_to_peer/demo_karl2d/web
 peer_to_peer/demo_web/game
+peer_to_peer/det_math
+peer_to_peer/float_check
 peer_to_peer/sim_sync
 peer_to_peer/sim_sync_link
 peer_to_peer/tool/bench
+peer_to_peer/tool/float_check
 peer_to_peer/webrtc
 property_tween
 property_tween/demo_common
