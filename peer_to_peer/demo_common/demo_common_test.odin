@@ -256,8 +256,9 @@ test_rollback_peers_play_the_same_match_over_a_bad_line :: proc(t: ^testing.T) {
     }
     games: [2]^Rollback = {new(Rollback), new(Rollback)}
     defer { free(games[0]); free(games[1]) }
-    testing.expect(t, rollback_start(games[0], links[0], true, 99))
-    testing.expect(t, rollback_start(games[1], links[1], false, 99))
+    roster: [p2p.MAX_PEERS]int
+    testing.expect_value(t, rollback_start_host(games[0], links[0], 99, &roster), 2)
+    testing.expect(t, rollback_start_guest(games[1], links[1], 99, 1, 2))
     line.loss_percent = 10
     // each side presses something else, changing every half second, so the guesses are often wrong
     pattern := [?]Buttons{RIGHT, DOWN, LEFT, UP, RIGHT | DOWN, LEFT | UP}
@@ -309,7 +310,7 @@ test_a_guest_learns_that_the_host_plays_rollback :: proc(t: ^testing.T) {
         p2p.LinkUpdate(links[1], line.now)
     }
     testing.expect(t, !guest.rollback_asked)
-    testing.expect(t, p2p.LinkSend(links[0], 0, {MESSAGE_ROLLBACK}, true, line.now))
+    testing.expect(t, p2p.LinkSend(links[0], 0, {MESSAGE_ROLLBACK, 1, 2}, true, line.now))
     for _ in 0 ..< 30 {
         line.now += 16
         p2p.LinkUpdate(links[0], line.now)
@@ -317,4 +318,112 @@ test_a_guest_learns_that_the_host_plays_rollback :: proc(t: ^testing.T) {
         session_update(guest, {}, 0.016, line.now)
     }
     testing.expect(t, guest.rollback_asked, "the hello of the host switches the guest")
+    testing.expect_value(t, guest.rollback_me, 1)
+    testing.expect_value(t, guest.rollback_count, 2)
+}
+
+// Three players in a star: a host and two guests that each talk to the host only, over their own bad lines
+Net3 :: struct {
+    now: i64,
+    delay_ms, loss_percent: int,
+    state: u32,
+    ends: [3]Net3End,
+}
+
+Net3End :: struct {
+    world: ^Net3,
+    endpoint: net.Endpoint,
+    queue: [256]Net3Datagram,
+    count: int,
+}
+
+Net3Datagram :: struct {
+    arrives_ms: i64,
+    length: int,
+    from: net.Endpoint,
+    data: [1400]byte,
+}
+
+net3_send :: proc(user: rawptr, to: net.Endpoint, data: []byte) {
+    from: ^Net3End = cast(^Net3End)user
+    world: ^Net3 = from.world
+    world.state = world.state * 1664525 + 1013904223
+    for &end in world.ends {
+        if end.endpoint != to { continue }
+        if int(world.state >> 16) % 100 < world.loss_percent || end.count >= len(end.queue) { return }
+        slot: ^Net3Datagram = &end.queue[end.count]
+        end.count += 1
+        slot.from = from.endpoint
+        slot.arrives_ms = world.now + i64(world.delay_ms + int(world.state >> 8) % 20)
+        slot.length = copy(slot.data[:], data)
+        return
+    }
+}
+
+net3_receive :: proc(user: rawptr, buffer: []byte) -> (length: int, from: net.Endpoint, ok: bool) {
+    end: ^Net3End = cast(^Net3End)user
+    for i in 0 ..< end.count {
+        if end.queue[i].arrives_ms > end.world.now { continue }
+        length = copy(buffer, end.queue[i].data[:end.queue[i].length])
+        from = end.queue[i].from
+        end.count -= 1
+        end.queue[i] = end.queue[end.count]
+        return length, from, true
+    }
+    return
+}
+
+@(test)
+test_rollback_three_players_play_the_same_match :: proc(t: ^testing.T) {
+    world: ^Net3 = new(Net3)
+    defer free(world)
+    world.delay_ms = 60
+    links: [3]^p2p.Link = {new(p2p.Link), new(p2p.Link), new(p2p.Link)}
+    defer { free(links[0]); free(links[1]); free(links[2]) }
+    for &end, i in world.ends {
+        end.world = world
+        end.endpoint = {address = net.IP4_Address{10, 0, 0, u8(i + 1)}, port = 4000 + i}
+        p2p.LinkInitTransport(links[i], {user = &end, send = net3_send, receive = net3_receive}, 4000 + i)
+        p2p.LinkAddCandidate(links[i], end.endpoint)
+    }
+    p2p.LinkHost(links[0], "host")
+    for guest in 1 ..= 2 {
+        testing.expect(t, p2p.LinkJoin(links[guest], p2p.LinkMakeInvite(links[0]), "guest", world.now))
+        _, accepted := p2p.LinkAcceptReply(links[0], p2p.LinkMakeInvite(links[guest]), world.now)
+        testing.expect(t, accepted)
+    }
+    for _ in 0 ..< 120 {
+        world.now += 16
+        for link in links { p2p.LinkUpdate(link, world.now) }
+    }
+    games: [3]^Rollback = {new(Rollback), new(Rollback), new(Rollback)}
+    defer { for game in games { free(game) } }
+    roster: [p2p.MAX_PEERS]int
+    testing.expect_value(t, rollback_start_host(games[0], links[0], 5, &roster), 3)
+    // the guests learn their number from the host, as on the screen
+    for player in roster {
+        if player == 0 { continue }
+        testing.expect(t, rollback_start_guest(games[player], links[player], 5, player, 3))
+    }
+    world.loss_percent = 8
+    pattern := [?]Buttons{RIGHT, DOWN, LEFT, UP, RIGHT | DOWN, LEFT | UP}
+    for frame in 0 ..< 1200 {
+        world.now += 16
+        for link in links { p2p.LinkUpdate(link, world.now) }
+        for game, i in games { rollback_update(game, pattern[(frame / (25 + 7 * i) + i) % len(pattern)], 0.016, world.now) }
+    }
+    confirmed: int = 1 << 30
+    for game in games { confirmed = min(confirmed, sim.SyncConfirmedTick(&game.sync)) }
+    testing.expect(t, confirmed > 300, "most of the match is confirmed on all three")
+    first, ok_first := sim.SyncHash(&games[0].sync, confirmed)
+    testing.expect(t, ok_first, "the host holds the hash")
+    for game in games[1:] {
+        hash, ok := sim.SyncHash(&game.sync, confirmed)
+        testing.expect(t, ok, "a guest holds the hash")
+        testing.expect_value(t, hash, first)
+    }
+    for game in games { testing.expect(t, rollback_in_step(game), "no desync reported") }
+    // all three squares moved and the guests' buttons reached everybody
+    positions := rollback_match(games[0]).players
+    testing.expect(t, positions[0].position != positions[1].position && positions[1].position != positions[2].position, "the squares moved apart")
 }

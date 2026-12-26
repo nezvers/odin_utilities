@@ -39,6 +39,7 @@ Sync :: struct($World: typeid, $Input: typeid, $Players: int, $Ring: int) {
     slots:          [2 * Ring]Slot(Input, Players), // inputs of ticks in a window of Ring behind and ahead
     floor:          int,                            // no rollback below this tick (after a restore there are no snapshots before it)
     rollback_from:  int,                            // the oldest tick whose guess was wrong, NO_TICK when none
+    active:         u32,                            // bit i: player i takes part (0: all of them): a match with fewer players than the capacity
     max_ahead:      int,                            // `SyncCanAdvance` stops when this many ticks are unconfirmed (0: Ring - 2): the peer that runs ahead waits, which is the clock sync
     debug_double:   bool,                           // simulate every tick twice and compare (finds a `step` that is not deterministic)
     mismatches:     int,                            // ticks where the second run gave another hash (debug_double)
@@ -170,10 +171,15 @@ SyncConfirmedTick :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring)) -> in
 SyncInputsKnownTick :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring)) -> int {
     known := -1
     for tick := max(0, sync.tick - Ring + 1); tick < sync.tick; tick += 1 {
-        if !SyncKnown(sync, tick, (1 << uint(Players)) - 1) { break }
+        if !SyncKnown(sync, tick, SyncActive(sync)) { break }
         known = tick
     }
     return known
+}
+
+// The players that take part (`Sync.active`, all when it is 0)
+SyncActive :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring)) -> u32 {
+    return sync.active if sync.active != 0 else u32((1 << uint(Players)) - 1)
 }
 
 // Whether the real inputs of all players of `mask` (bit i = player i) are known for `tick`

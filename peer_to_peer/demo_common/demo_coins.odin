@@ -28,6 +28,7 @@ HOST_BUTTON :: kit.Rect{440, 220, 400, 56}
 JOIN_BUTTON :: kit.Rect{440, 296, 400, 56}
 SOLO_BUTTON :: kit.Rect{440, 372, 400, 56}
 MODE_BUTTON :: kit.Rect{440, 448, 400, 40}
+START_BUTTON :: kit.Rect{440, 372, 400, 56}
 LEAVE_BUTTON :: kit.Rect{PANEL_X, 604, 240, 40}
 COPY_BUTTON :: kit.Rect{PANEL_X, 556, 240, 40}
 
@@ -103,6 +104,21 @@ invited :: proc(code: string) {
 
 finit :: proc(ctx: ^kit.Context) {
     leave()
+}
+
+// The host presses Start: everybody connected plays, each guest is told its player and the number of players
+rollback_begin_host :: proc() {
+    game.rb = new(Rollback)
+    roster: [p2p.MAX_PEERS]int
+    count: int = rollback_start_host(game.rb, game.link, ROLLBACK_SEED, &roster)
+    if count == 0 {
+        free(game.rb)
+        game.rb = nil
+        return
+    }
+    for player, peer in roster {
+        if player > 0 { p2p.LinkSend(game.link, peer, {MESSAGE_ROLLBACK, u8(player), u8(count)}, true, p2p.LinkNow()) }
+    }
 }
 
 leave :: proc() {
@@ -223,15 +239,6 @@ network :: proc() {
         if !ok { break }
         #partial switch event.kind {
         case .PEER_CONNECTED:
-            if game.hosting && game.rollback && game.rb == nil {
-                game.rb = new(Rollback)
-                if rollback_start(game.rb, link, true, ROLLBACK_SEED) {
-                    p2p.LinkSend(link, event.peer, {MESSAGE_ROLLBACK}, true, now)       // the guest learns the mode
-                } else {
-                    free(game.rb)
-                    game.rb = nil
-                }
-            }
             if !game.hosting {
                 session_start(&game.session, .GUEST, link, 1)
                 game.screen = .PLAYING
@@ -258,7 +265,7 @@ update :: proc(ctx: ^kit.Context) {
     // a guest starts in the referee mode and switches when the host says it plays the other way
     if game.rb == nil && game.session.mode == .GUEST && game.session.rollback_asked {
         game.rb = new(Rollback)
-        if rollback_start(game.rb, game.link, false, ROLLBACK_SEED) {
+        if rollback_start_guest(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_me, game.session.rollback_count) {
             game.session = {}
         } else {
             free(game.rb)
@@ -330,6 +337,7 @@ draw_arena :: proc(ctx: ^kit.Context) {
         match: ^Match = rollback_match(game.rb)
         for coin in match.coins { kit.DrawCircle(ctx, ARENA_AT + coin, COIN_SIZE / 2, {250, 190, 20, 255}) }
         for player, i in match.players[:ROLLBACK_PLAYERS] {
+            if !player.present { continue }
             at: [2]f32 = ARENA_AT + player.position - {PLAYER_SIZE / 2, PLAYER_SIZE / 2}
             kit.DrawRect(ctx, {at.x, at.y, PLAYER_SIZE, PLAYER_SIZE}, colors[i])
             if i == game.rb.me { kit.DrawRectOutline(ctx, {at.x - 3, at.y - 3, PLAYER_SIZE + 6, PLAYER_SIZE + 6}, 2, kit.BLACK) }
@@ -337,7 +345,14 @@ draw_arena :: proc(ctx: ^kit.Context) {
         return
     }
     if game.hosting && game.rollback && game.session.mode == .OFF {
-        kit.Label(ctx, ARENA_AT + {ARENA.x / 2 - 90, ARENA.y / 2}, "waiting for the guest...")
+        guests: int
+        for &peer in game.link.peers { if peer.state == .CONNECTED { guests += 1 } }
+        if guests == 0 {
+            kit.Label(ctx, ARENA_AT + {ARENA.x / 2 - 90, ARENA.y / 2}, "waiting for the guests...")
+        } else {
+            kit.Label(ctx, ARENA_AT + {ARENA.x / 2 - 150, ARENA.y / 2 - 60}, fmt.tprintf("%d guest%s here. Others can still join before you start.", guests, "" if guests == 1 else "s"))
+            if kit.Button(ctx, {ARENA_AT.x + ARENA.x / 2 - 130, ARENA_AT.y + ARENA.y / 2 - 20, 260, 48}, "Start the match") { rollback_begin_host() }
+        }
         return
     }
     if game.session.me < 0 {
@@ -363,6 +378,7 @@ draw_panel :: proc(ctx: ^kit.Context) {
     if game.rb != nil {
         match: ^Match = rollback_match(game.rb)
         for player, i in match.players[:ROLLBACK_PLAYERS] {
+            if !player.present { continue }
             kit.DrawRect(ctx, {PANEL_X, y, 16, 16}, colors[i])
             kit.Label(ctx, {PANEL_X + 24, y}, fmt.tprintf("%scoins %d%s", "host  " if i == 0 else "", player.score, "  (you)" if i == game.rb.me else ""))
             y += 24
