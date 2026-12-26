@@ -1,1 +1,2 @@
 # particles_gpu_2d: to do
+- [ ] (medium) The web page plays its script in about 500 s (100 000 living sprites with WebGL on the CPU of a headless browser, `SLOW_SCRIPTS` of demo_kit/tool/web gives it 900 s): give it a browser script of what the web can break (a few hundred frames: the shaders draw, the instance upload and the living range work), as box3d_physics has (`WEB` in its demo_samples.odin), and leave the counts and pictures to the desktop runs; then drop it from `SLOW_SCRIPTS`.
