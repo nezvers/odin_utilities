@@ -12,6 +12,7 @@ import "core:slice"
 import "core:strings"
 import k2 "../../karl2d"
 import b3o ".."
+import rshaders "../../rendering/shaders"
 
 @(private)
 SHAPES_GLSL :: #load("shaders/shapes_karl2d.glsl", string)
@@ -19,6 +20,8 @@ SHAPES_GLSL :: #load("shaders/shapes_karl2d.glsl", string)
 SHAPES_HLSL :: #load("shaders/shapes_karl2d.hlsl", string)
 @(private)
 MARKER :: "//B3_SHAPES"
+@(private)
+LIGHTING_MARKER :: "//R_LIGHTING"
 @(private)
 INSTANCE_TEXELS :: size_of(b3o.GpuInstance) / 16
 
@@ -43,24 +46,29 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     at: int = strings.index(text, MARKER)
     assert(at >= 0)
     glsl_body: string = strings.concatenate({text[:at], b3o.GPU_SHAPES_GLSL, text[at + len(MARKER):]}, context.temp_allocator)
-    shader :: proc(define, glsl_body: string) -> (k2.R3d_Shader, bool) {
+    // rendering's shared lighting in HLSL, at its marker (the GLSL has it in front of GPU_SHAPES_GLSL)
+    hlsl: string = SHAPES_HLSL
+    hlsl_at: int = strings.index(hlsl, LIGHTING_MARKER)
+    assert(hlsl_at >= 0)
+    hlsl_body: string = strings.concatenate({hlsl[:hlsl_at], rshaders.LIGHTING_HLSL, hlsl[hlsl_at + len(LIGHTING_MARKER):]}, context.temp_allocator)
+    shader :: proc(define, glsl_body, hlsl_body: string) -> (k2.R3d_Shader, bool) {
         return k2.r3d_shader_create({
             glsl = strings.concatenate({define, glsl_body}, context.temp_allocator),
-            hlsl = strings.concatenate({define, SHAPES_HLSL}, context.temp_allocator),
+            hlsl = strings.concatenate({define, hlsl_body}, context.temp_allocator),
             instance_texels = INSTANCE_TEXELS,
         })
     }
     for kind in b3o.GpuKind {
         ok: bool
-        r.shaders[kind], ok = shader(KIND_DEFINES[kind], glsl_body)
+        r.shaders[kind], ok = shader(KIND_DEFINES[kind], glsl_body, hlsl_body)
         if !ok { return false }
     }
     sky_ok: bool
-    r.sky, sky_ok = shader("#define KIND_SKY\n", glsl_body)
+    r.sky, sky_ok = shader("#define KIND_SKY\n", glsl_body, hlsl_body)
     if !sky_ok { return false }
     for kind in b3o.GpuKind {
         ok: bool
-        r.casters[kind], ok = shader(strings.concatenate({"#define B3_LAYER_CASTER\n", KIND_DEFINES[kind]}, context.temp_allocator), glsl_body)
+        r.casters[kind], ok = shader(strings.concatenate({"#define B3_LAYER_CASTER\n", KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
         if !ok { return false }
     }
     corners: [8][3]f32 = b3o.GPU_CUBE_CORNERS

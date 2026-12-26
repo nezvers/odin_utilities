@@ -7,7 +7,7 @@
 // ndc z * 0.5 + 0.5, the sky the far plane (0). Shadows are the layer's sun shadow (`r3d_shadow_begin`, SIMPLE one map, CASCADED one per
 // quadrant): `B3_LAYER_CASTER` in front makes the caster of the kind (the light's view_proj of the cascade, only the depth counts, spheres
 // and capsules traced along the sun), and the shapes read the map through B3_SUN_SHADOW_HOOK: SIMPLE with `r3d_sun_shadow`, CASCADED with
-// the official kernel of shapes.glsl whose taps are one hardware compare each (B3_SHADOW_TAP).
+// the official kernel of shapes.glsl whose taps are one hardware compare each (R_SHADOW_TAP).
 
 VARYING vec3 v_world;
 FLAT_VARYING vec3 v_center;
@@ -65,7 +65,7 @@ layout(location = 0) out vec4 frag_color;
 
 #define B3_IBL_TEXEL(p) texelFetch(albedo_tex, p, 0)
 #define B3_SUN_SHADOW_HOOK b3_layer_shadow
-#define B3_SHADOW_TAP b3_layer_tap
+#define R_SHADOW_TAP b3_layer_tap
 
 // a tap of the kernel on the layer's map: origin.x is the cascade, its quadrant; the tap stays half a texel inside it
 float b3_layer_tap(vec2 uv, float ref, ivec2 origin, int size) {
@@ -74,7 +74,7 @@ float b3_layer_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	return textureLod(shadow_map, vec3((clamp(uv, edge, 1.0 - edge) + quadrant) * sun_shadow_info.z, ref), 0.0);
 }
 
-float b3_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size);
+float r_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size);
 
 // b3_shadow_cascade of shapes.glsl on the layer's cascade c
 float b3_layer_cascade(int c, vec3 world, vec3 N, float n_dot_l) {
@@ -94,7 +94,7 @@ float b3_layer_cascade(int c, vec3 world, vec3 N, float n_dot_l) {
 	if (any(lessThan(uv, vec2(-reach))) || any(greaterThan(uv, vec2(1.0 + reach)))) {
 		return 1.0;
 	}
-	return b3_shadow_pcf(uv, depth + sun_shadow_biases[c], scale, ivec2(c, 0), size);
+	return r_shadow_pcf(uv, depth + sun_shadow_biases[c], scale, ivec2(c, 0), size);
 }
 
 // SIMPLE: the layer's own lookup (one compare); CASCADED: the cascade of the view distance with the official kernel, the last 10 % of a

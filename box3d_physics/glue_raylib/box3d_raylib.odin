@@ -5,7 +5,7 @@ package box3d_raylib
 // vec4 of an instance as attributes 1..6 with divisor 1, uploaded kind by kind into one dynamic buffer. Opaque first, then the
 // transparent instances far to near with premultiplied blending and no depth write, as the official renderer. Before them the shadow
 // casters of scene_shadow.odin into the `ShadowMap` of rendering's raylib glue (a depth texture, cascades in its quadrants with a viewport
-// each), read by the shapes with one hardware compare per tap of the kernel (B3_SHADOW_TAP).
+// each), read by the shapes with one hardware compare per tap of the kernel (R_SHADOW_TAP).
 
 import "core:math"
 import "core:strings"
@@ -38,7 +38,7 @@ uniform vec2 u_sky;
 uniform sampler2D u_ibl;
 uniform sampler2DShadow u_shadow;
 #define B3_IBL_TEXEL(p) texelFetch(u_ibl, p, 0)
-#define B3_SHADOW_TAP b3_hardware_tap
+#define R_SHADOW_TAP b3_hardware_tap
 out vec4 out_color;
 float b3_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	float edge = 0.5 / float(size);

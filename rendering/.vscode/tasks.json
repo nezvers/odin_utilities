@@ -61,7 +61,7 @@
         {
             "label": "Check All Pieces",
             "type": "shell",
-            "command": "odin check mesh -no-entry-point -strict-style -vet && odin check samples -no-entry-point -strict-style -vet && odin check model_io -no-entry-point -strict-style -vet && odin check texture -no-entry-point -strict-style -vet && odin check camera -no-entry-point -strict-style -vet && odin check lighting -no-entry-point -strict-style -vet && odin check software -no-entry-point -strict-style -vet && odin check projected -no-entry-point -strict-style -vet && odin check projected/kit -no-entry-point -strict-style -vet && odin check glue_raylib -no-entry-point -strict-style -vet && odin check glue_karl2d -no-entry-point -strict-style -vet",
+            "command": "odin check mesh -no-entry-point -strict-style -vet && odin check samples -no-entry-point -strict-style -vet && odin check model_io -no-entry-point -strict-style -vet && odin check texture -no-entry-point -strict-style -vet && odin check camera -no-entry-point -strict-style -vet && odin check lighting -no-entry-point -strict-style -vet && odin check shaders -no-entry-point -strict-style -vet && odin check software -no-entry-point -strict-style -vet && odin check projected -no-entry-point -strict-style -vet && odin check projected/kit -no-entry-point -strict-style -vet && odin check glue_raylib -no-entry-point -strict-style -vet && odin check glue_karl2d -no-entry-point -strict-style -vet",
             "options": {
                 "cwd": "${workspaceFolder}"
             },

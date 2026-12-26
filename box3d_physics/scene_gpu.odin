@@ -8,8 +8,9 @@ package box3d_odin
 
 import "core:math"
 import b3 "box3d"
+import rshaders "../rendering/shaders"
 
-GPU_SHAPES_GLSL :: #load("shaders/shapes.glsl", string)
+GPU_SHAPES_GLSL :: rshaders.LIGHTING_GLSL + #load("shaders/shapes.glsl", string)
 
 GPU_SHAPE_CAPACITY :: 1 << 15
 GPU_TRIANGLE_CAPACITY :: 1 << 18

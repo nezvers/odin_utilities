@@ -1,48 +1,11 @@
 // box3d_physics: the arithmetic of the official samples' shape shaders (box3d/samples/shaders: common/pbr.glsl, shapes/cube.glsl,
 // sphere.glsl, capsule.glsl, geom.glsl, post/tonemap.glsl), GLSL 3.30 / ES 3.00, shared by the glues: the raylib glue puts it in front of
 // its mains, the Karl2D glue splices it into glue_karl2d/shaders/shapes_karl2d.glsl, and glue_karl2d/shaders/shapes_karl2d.hlsl repeats it
-// in HLSL (change both). Every instance is six vec4 (`GpuInstance` in scene_gpu.odin). Lighting is the official sun plus the image based
+// in HLSL (change both). The lighting they share with every drawer (PBR, AgX, the Preetham sky, the shadow kernel) is rendering's
+// (rendering/shaders/lighting.glsl), put in front of this text (`GPU_SHAPES_GLSL`). Every instance is six vec4 (`GpuInstance` in scene_gpu.odin). Lighting is the official sun plus the image based
 // ambient (pbrEvaluateIbl, read from the atlas of scene_ibl.odin: the framework defines B3_IBL_TEXEL(ivec2) as a texel fetch of it), the
 // sky is common/preetham.glsl; shadows and GTAO come later (TODO.md). AgX runs at the end of each fragment instead of a pass over an
 // RGBA16F target: the same for opaque surfaces, transparent ones blend after the curve.
-
-const float PBR_PI = 3.14159265358979323846;
-
-float pbrDistributionGGX(float n_dot_h, float alpha) {
-	float a2 = alpha * alpha;
-	float d = (n_dot_h * n_dot_h) * (a2 - 1.0) + 1.0;
-	return a2 / (PBR_PI * d * d);
-}
-
-float pbrVisibilitySmithCorrelated(float n_dot_v, float n_dot_l, float alpha) {
-	float a2 = alpha * alpha;
-	float vv = n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - a2) + a2);
-	float vl = n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - a2) + a2);
-	return 0.5 / (vv + vl + 1e-5);
-}
-
-vec3 pbrFresnelSchlick(float v_dot_h, vec3 f0) {
-	float t = 1.0 - v_dot_h;
-	float t2 = t * t;
-	return f0 + (vec3(1.0) - f0) * (t2 * t2 * t);
-}
-
-vec3 brdf_evaluate(vec3 N, vec3 V, vec3 L, vec3 sun_radiance, vec3 base_color, float metallic, float roughness) {
-	float n_dot_l = max(dot(N, L), 0.0);
-	float n_dot_v = max(dot(N, V), 1e-4);
-	vec3 H = normalize(V + L);
-	float n_dot_h = max(dot(N, H), 0.0);
-	float v_dot_h = max(dot(V, H), 0.0);
-	float perc = max(roughness, 0.045);
-	float alpha = perc * perc;
-	vec3 f0 = mix(vec3(0.04), base_color, metallic);
-	float D = pbrDistributionGGX(n_dot_h, alpha);
-	float Vis = pbrVisibilitySmithCorrelated(n_dot_v, n_dot_l, alpha);
-	vec3 F = pbrFresnelSchlick(v_dot_h, f0);
-	vec3 specular = D * Vis * F;
-	vec3 diffuse = (vec3(1.0) - F) * (1.0 - metallic) * base_color / PBR_PI;
-	return (diffuse + specular) * sun_radiance * n_dot_l;
-}
 
 vec3 proceduralGrid(vec2 line_xz, vec2 axis_xz, vec3 base_color, float cell_size) {
 	vec2 coord_minor = line_xz / cell_size;
@@ -63,42 +26,6 @@ vec3 proceduralGrid(vec2 line_xz, vec2 axis_xz, vec3 base_color, float cell_size
 	result = mix(result, vec3(1.0, 0.0, 0.0), axis_x);
 	result = mix(result, vec3(0.0, 0.0, 1.0), axis_z);
 	return result;
-}
-
-vec3 agxDefaultContrastApprox(vec3 x) {
-	vec3 x2 = x * x;
-	vec3 x4 = x2 * x2;
-	return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
-}
-
-vec3 agx(vec3 v) {
-	const mat3 inset = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772,
-		0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104);
-	const float MIN_EV = -12.47393;
-	const float MAX_EV = 4.026069;
-	v = inset * v;
-	v = max(v, vec3(1.0e-10));
-	v = clamp(log2(v), MIN_EV, MAX_EV);
-	v = (v - MIN_EV) / (MAX_EV - MIN_EV);
-	return agxDefaultContrastApprox(v);
-}
-
-vec3 agxOutset(vec3 v) {
-	const mat3 outset = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417,
-		-0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
-	return outset * v;
-}
-
-vec3 agxLook(vec3 v, float saturation) {
-	const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-	float luma = dot(v, LUMA);
-	return luma + saturation * (v - luma);
-}
-
-// tonemap.glsl's main on one colour: `tone` = (exposure EV, saturation)
-vec3 b3_tonemap(vec3 hdr, vec2 tone) {
-	hdr *= exp2(tone.x);
-	return clamp(agxOutset(agxLook(agx(hdr), tone.y)), 0.0, 1.0);
 }
 
 // The atlas of scene_ibl.odin (see there for the layout)
@@ -180,60 +107,13 @@ vec3 b3_ibl(vec3 N, vec3 V, vec3 base_color, float metallic, float roughness) {
 	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
 }
 
-// Sun shadows (scene_shadow.odin). The framework defines B3_SHADOW_TAP(uv, ref, origin, size): one tap of a depth texture with a linear
-// comparison sampler (a 2x2 percentage closer filter, 1 lit, 0 in shadow) at `uv` of a cascade ([0, 1]^2, y up) whose first texel is
-// `origin`, `size` texels a side, kept half a texel inside it. raylib reads its own depth texture, Karl2D the layer's sun shadow (its hook
+// Sun shadows (scene_shadow.odin). The framework defines R_SHADOW_TAP (rendering/shaders/lighting.glsl): one hardware compare in the
+// cascade's quadrant, half a texel inside it. raylib reads its own depth texture, Karl2D the layer's sun shadow (its hook
 // answers before any of this). The values of the frame are a row of the atlas.
 const int B3_SHADOW_ROW = 161;
 
 vec4 b3_shadow_value(int i) {
 	return B3_IBL_TEXEL(ivec2(i, B3_SHADOW_ROW));
-}
-
-// The first texel of cascade `c` in the map: quadrants left to right, bottom to top (GL's viewports and texture rows)
-ivec2 b3_shadow_origin(int c, int count, int size) {
-	if (count == 1) {
-		return ivec2(0);
-	}
-	return ivec2(c - 2 * (c / 2), c / 2) * size;
-}
-
-// sampleShadowPCF of common/shadow_pcf.glsl: the 7x7 kernel from 16 bilinear compare taps (The Witness, via MJP)
-float b3_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size) {
-	float inv_size = 1.0 / float(size);
-	vec2 tuv = uv * float(size);
-	vec2 base = floor(tuv + 0.5);
-	float s = tuv.x + 0.5 - base.x;
-	float t = tuv.y + 0.5 - base.y;
-	base = (base - 0.5) * inv_size;
-	float step = inv_size * scale;
-	float uw0 = 5.0 * s - 6.0;
-	float uw1 = 11.0 * s - 28.0;
-	float uw2 = -(11.0 * s + 17.0);
-	float uw3 = -(5.0 * s + 1.0);
-	float u0 = (4.0 * s - 5.0) / uw0 - 3.0;
-	float u1 = (4.0 * s - 16.0) / uw1 - 1.0;
-	float u2 = -(7.0 * s + 5.0) / uw2 + 1.0;
-	float u3 = -s / uw3 + 3.0;
-	float vw0 = 5.0 * t - 6.0;
-	float vw1 = 11.0 * t - 28.0;
-	float vw2 = -(11.0 * t + 17.0);
-	float vw3 = -(5.0 * t + 1.0);
-	float v0 = (4.0 * t - 5.0) / vw0 - 3.0;
-	float v1 = (4.0 * t - 16.0) / vw1 - 1.0;
-	float v2 = -(7.0 * t + 5.0) / vw2 + 1.0;
-	float v3 = -t / vw3 + 3.0;
-	vec4 uw = vec4(uw0, uw1, uw2, uw3);
-	vec4 uo = vec4(u0, u1, u2, u3);
-	vec4 vw = vec4(vw0, vw1, vw2, vw3);
-	vec4 vo = vec4(v0, v1, v2, v3);
-	float sum = 0.0;
-	for (int y = 0; y < 4; y++) {
-		for (int x = 0; x < 4; x++) {
-			sum += uw[x] * vw[y] * B3_SHADOW_TAP(base + vec2(uo[x], vo[y]) * step, ref, origin, size);
-		}
-	}
-	return sum / 2704.0;
 }
 
 // sampleCascade of shapes/cube.glsl: the lookup moved along the normal (so contact shadows stay welded), then the kernel; `pcf` false is
@@ -259,12 +139,12 @@ float b3_shadow_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
 	if (any(lessThan(light_uv.xy, vec2(-reach))) || any(greaterThan(light_uv.xy, vec2(1.0 + reach)))) {
 		return 1.0;
 	}
-	ivec2 origin = b3_shadow_origin(c, count, size);
+	ivec2 origin = r_shadow_origin(c, count, size);
 	float ref = light_uv.z - depth_bias;
 	if (!pcf) {
-		return B3_SHADOW_TAP(light_uv.xy, ref, origin, size);
+		return R_SHADOW_TAP(light_uv.xy, ref, origin, size);
 	}
-	return b3_shadow_pcf(light_uv.xy, ref, scale, origin, size);
+	return r_shadow_pcf(light_uv.xy, ref, scale, origin, size);
 }
 
 // sampleShadowCascaded: the cascade of the view distance, the last 10 % of a cascade blended into the next. A framework with a shadow map
@@ -310,70 +190,13 @@ vec4 b3_shade(vec3 N, vec3 V, vec3 L, vec4 sun, vec3 base, vec4 material, float 
 	float shadow = n_dot_l > 0.0 ? b3_shadow(world, eye, N, n_dot_l) : 1.0;
 	vec3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
 	vec3 ambient = b3_ibl(N, V, base, material.x, material.y);
-	return vec4(b3_tonemap(direct + ambient, tone) * alpha, alpha);
-}
-
-// common/preetham.glsl (Preetham, Shirley, Smits 1999): linear sRGB radiance of the daylight sky, Y up
-float preethamPerez(float cos_theta, float cos_gamma, float gamma, float A, float B, float C, float D, float E) {
-	float term1 = 1.0 + A * exp(B / max(cos_theta, 0.01));
-	float term2 = 1.0 + C * exp(D * gamma) + E * cos_gamma * cos_gamma;
-	return term1 * term2;
-}
-
-vec3 preethamSky(vec3 view_dir, vec3 sun_dir, float turbidity) {
-	float sun_y = clamp(sun_dir.y, 0.0, 1.0);
-	vec3 view_clamped = normalize(vec3(view_dir.x, max(view_dir.y, 0.0) + 0.01, view_dir.z));
-	float cos_theta = max(view_clamped.y, 0.0);
-	float cos_gamma = clamp(dot(sun_dir, view_clamped), -1.0, 1.0);
-	float gamma = acos(cos_gamma);
-	float sun_theta = acos(sun_y);
-	float T = max(turbidity, 1.0);
-	float T2 = T * T;
-	float A_Y = 0.1787 * T - 1.4630;
-	float B_Y = -0.3554 * T + 0.4275;
-	float C_Y = -0.0227 * T + 5.3251;
-	float D_Y = 0.1206 * T - 2.5771;
-	float E_Y = -0.0670 * T + 0.3703;
-	float A_x = -0.0193 * T - 0.2592;
-	float B_x = -0.0665 * T + 0.0008;
-	float C_x = -0.0004 * T + 0.2125;
-	float D_x = -0.0641 * T - 0.8989;
-	float E_x = -0.0033 * T + 0.0452;
-	float A_y = -0.0167 * T - 0.2608;
-	float B_y = -0.0950 * T + 0.0092;
-	float C_y = -0.0079 * T + 0.2102;
-	float D_y = -0.0441 * T - 1.6537;
-	float E_y = -0.0109 * T + 0.0529;
-	float ts = sun_theta;
-	float ts2 = ts * ts;
-	float ts3 = ts2 * ts;
-	float x_z = (0.00166 * ts3 - 0.00375 * ts2 + 0.00209 * ts) * T2 + (-0.02903 * ts3 + 0.06377 * ts2 - 0.03202 * ts + 0.00394) * T +
-		(0.11693 * ts3 - 0.21196 * ts2 + 0.06052 * ts + 0.25886);
-	float y_z = (0.00275 * ts3 - 0.00610 * ts2 + 0.00317 * ts) * T2 + (-0.04214 * ts3 + 0.08970 * ts2 - 0.04153 * ts + 0.00516) * T +
-		(0.15346 * ts3 - 0.26756 * ts2 + 0.06670 * ts + 0.26688);
-	float chi = (4.0 / 9.0 - T / 120.0) * (PBR_PI - 2.0 * sun_theta);
-	float Y_z = (4.0453 * T - 4.9710) * tan(chi) - 0.2155 * T + 2.4192;
-	float cos_zen_gamma = sun_y;
-	float pY_v = preethamPerez(cos_theta, cos_gamma, gamma, A_Y, B_Y, C_Y, D_Y, E_Y);
-	float px_v = preethamPerez(cos_theta, cos_gamma, gamma, A_x, B_x, C_x, D_x, E_x);
-	float py_v = preethamPerez(cos_theta, cos_gamma, gamma, A_y, B_y, C_y, D_y, E_y);
-	float pY_z = preethamPerez(1.0, cos_zen_gamma, sun_theta, A_Y, B_Y, C_Y, D_Y, E_Y);
-	float px_z = preethamPerez(1.0, cos_zen_gamma, sun_theta, A_x, B_x, C_x, D_x, E_x);
-	float py_z = preethamPerez(1.0, cos_zen_gamma, sun_theta, A_y, B_y, C_y, D_y, E_y);
-	float Y = max(Y_z * pY_v / max(pY_z, 1.0e-5), 0.0);
-	float x = x_z * px_v / max(px_z, 1.0e-5);
-	float y = y_z * py_v / max(py_z, 1.0e-5);
-	float yy = max(y, 1.0e-5);
-	vec3 XYZ = vec3(Y * x / yy, Y, Y * (1.0 - x - y) / yy);
-	vec3 rgb = vec3(dot(XYZ, vec3(3.2404542, -1.5371385, -0.4985314)), dot(XYZ, vec3(-0.9692660, 1.8760108, 0.0415560)),
-		dot(XYZ, vec3(0.0556434, -0.2040259, 1.0572252)));
-	return max(rgb, vec3(0.0));
+	return vec4(r_tonemap(direct + ambient, tone) * alpha, alpha);
 }
 
 // sky.glsl: the backdrop, scaled (PREETHAM_LUMINANCE_SCALE) and faded below the horizon (`sky` = turbidity, fade), tone mapped
 vec4 b3_sky(vec3 view_dir, vec3 sun_dir, vec2 sky, vec2 tone) {
 	vec3 rgb = preethamSky(normalize(view_dir), sun_dir, sky.x) * 0.06 * sky.y;
-	return vec4(b3_tonemap(rgb, tone), 1.0);
+	return vec4(r_tonemap(rgb, tone), 1.0);
 }
 
 // sphere.glsl: the ray from the eye through the proxy box against the sphere. `coverage` is the analytic silhouette coverage (it needs
