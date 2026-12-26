@@ -12,6 +12,7 @@ package box3d_odin
 import "core:fmt"
 import "core:math"
 import b3 "box3d"
+import rlight "../rendering/lighting"
 
 MAX_SAMPLES :: 256
 SCREEN_TEXT_LINES :: 48
@@ -338,7 +339,7 @@ MeasureEnergy :: proc(world: b3.WorldId, bodies: []b3.BodyId) -> MechanicalEnerg
 
 BROWSER_WIDTH :: 230
 CONTROLS_WIDTH :: 260
-RENDER_PANEL_HEIGHT :: 316      // the Render settings panel, left of the controls when open
+RENDER_PANEL_HEIGHT :: 372      // the Render settings panel, left of the controls when open
 
 SampleHost :: struct {
     backend: Backend,
@@ -363,6 +364,7 @@ RenderPanel :: struct {
     sun_azimuth:   f32,         // degrees from +x toward +z
     sun_elevation: f32,         // degrees above the horizon
     turbidity:     f32,
+    ao_quality:    i32,         // rlight.GtaoQuality
 }
 
 DrawPanelOptions :: struct {
@@ -822,6 +824,10 @@ hostRenderUi :: proc(host: ^SampleHost) {
         gpu_shadow_mode = GpuShadowMode(panel.shadow)
     }
     UiCheckbox(ui, "IBL", &gpu_render.ibl)
+    UiCheckbox(ui, "Ambient occlusion", &gpu_render.ao)
+    if UiSelect(ui, {"Medium", "High", "Ultra"}, &panel.ao_quality) {
+        gpu_render.ao_quality = rlight.GtaoQuality(panel.ao_quality)
+    }
     UiSlider(ui, "Exposure", &gpu_render.exposure, -8, 4)
     UiSlider(ui, "Sun", &gpu_render.sun_strength, 0, 1)
     UiSlider(ui, "Saturation", &gpu_render.saturation, 0, 2)
@@ -844,7 +850,7 @@ hostRenderUi :: proc(host: ^SampleHost) {
 HostRenderReset :: proc(host: ^SampleHost) {
     gpu_render = GPU_RENDER_DEFAULT
     gpu_shadow_mode = GPU_SHADOW_DEFAULT
-    host.render = {shadow = i32(gpu_shadow_mode), turbidity = gpu_render.turbidity}
+    host.render = {shadow = i32(gpu_shadow_mode), turbidity = gpu_render.turbidity, ao_quality = i32(gpu_render.ao_quality)}
     host.render.sun_azimuth, host.render.sun_elevation = GpuSunAngles(gpu_render.sun_dir)
 }
 

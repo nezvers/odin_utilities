@@ -35,6 +35,9 @@ Renderer :: struct {
     shaders:     [b3o.GpuKind]k2.R3d_Shader,
     sky:         k2.R3d_Shader,
     casters:     [b3o.GpuKind]k2.R3d_Shader,
+    depths:      [b3o.GpuKind]k2.R3d_Shader,   // the prepass of the ambient occlusion: the shape shaders with B3_DEPTH_ONLY
+    ao:          rk.AmbientOcclusion,
+    ao_ok:       bool,
     ibl:         k2.Texture,             // the atlas of scene_ibl.odin, RGBA32F, read with texel fetches as the albedo map
     ibl_version: int,
     cube:        k2.R3d_Mesh,
@@ -73,7 +76,10 @@ RendererInit :: proc(r: ^Renderer) -> bool {
         ok: bool
         r.casters[kind], ok = shader(strings.concatenate({"#define B3_LAYER_CASTER\n", KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
         if !ok { return false }
+        r.depths[kind], ok = shader(strings.concatenate({"#define B3_DEPTH_ONLY\n", KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
+        if !ok { return false }
     }
+    r.ao_ok = rk.AoLoad(&r.ao)
     corners: [8][3]f32 = b3o.GPU_CUBE_CORNERS
     indices16: [36]u16 = b3o.GPU_CUBE_INDICES
     vertices: [8]k2.R3d_Vertex
@@ -107,6 +113,10 @@ RendererUnload :: proc(r: ^Renderer) {
     for shader in r.casters {
         if shader != {} { k2.r3d_shader_destroy(shader) }
     }
+    for shader in r.depths {
+        if shader != {} { k2.r3d_shader_destroy(shader) }
+    }
+    rk.AoUnload(&r.ao)
     if r.ibl != {} { k2.destroy_texture(r.ibl) }
     if r.cube != {} { k2.r3d_mesh_destroy(r.cube) }
     if r.triangle != {} { k2.r3d_mesh_destroy(r.triangle) }
@@ -134,7 +144,9 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
     material.blend_mode = .Premultiplied
     material.user[0] = {frame.sun_dir.x, frame.sun_dir.y, frame.sun_dir.z, 0}
     material.user[1] = frame.sun
-    material.user[2] = {frame.tone.x, frame.tone.y, 0, 0}
+    ao: bool = frame.ao && r.ao.result != {}
+    material.user[2] = {frame.tone.x, frame.tone.y, 1 if ao else 0, 0}
+    if ao { material.occlusion_map = r.ao.result }
     material.user[3] = frame.grid_offset
     mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
     if blend {
@@ -164,6 +176,29 @@ drawShadows :: proc(r: ^Renderer, camera: k2.R3d_Camera, environment: k2.R3d_Env
     }
     k2.r3d_shadow_end()
     return true
+}
+
+// The last `RendererDraw` made the ambient occlusion
+RendererOcclusion :: proc(r: ^Renderer) -> bool {
+    return r.ao.result != {}
+}
+
+// gfx/gtao.c: the linear depth of the opaque shapes into rendering's prepass target, then its passes; the shapes read `r.ao.result`
+@(private)
+drawOcclusion :: proc(r: ^Renderer, frame: b3o.GpuFrame, camera: k2.R3d_Camera) {
+    rk.AoDepthBegin(&r.ao)
+    k2.r3d_begin_scene(camera, k2.r3d_environment_default())
+    for kind in b3o.GpuKind {
+        opaque, _ := b3o.GpuSceneInstances(kind)
+        if len(opaque) == 0 { continue }
+        material: k2.R3d_Material = k2.r3d_material_default()
+        material.shader = r.depths[kind]
+        material.unlit = true
+        material.double_sided = true
+        k2.r3d_draw_buffer(r.triangle if kind == .TRIANGLE else r.cube, material, r.opaque[kind], len(opaque))
+    }
+    k2.r3d_end_scene()
+    rk.AoRun(&r.ao, frame.gtao, frame.fov_degrees, camera)
 }
 
 // sky.glsl, after the opaque shapes and before the transparent ones: one dummy instance, the triangle's corners in the material
@@ -212,6 +247,8 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         opaque, _ := b3o.GpuSceneInstances(kind)
         if len(opaque) > 0 { k2.r3d_instance_buffer_update(r.opaque[kind], 0, raw_data(opaque), len(opaque)) }
     }
+    r.ao.result = {}
+    if frame.ao && r.ao_ok && rk.AoFit(&r.ao, width, height) { drawOcclusion(r, frame, camera) }
     k2.set_render_texture(r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target
     if environment.shadow.mode != .Off && !drawShadows(r, camera, environment) { environment.shadow = {} }

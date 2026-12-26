@@ -4,7 +4,7 @@
 // in HLSL (change both). The lighting they share with every drawer (PBR, AgX, the Preetham sky, the shadow kernel) is rendering's
 // (rendering/shaders/lighting.glsl), put in front of this text (`GPU_SHAPES_GLSL`). Every instance is six vec4 (`GpuInstance` in scene_gpu.odin). Lighting is the official sun plus the image based
 // ambient (pbrEvaluateIbl, rendering's `r_ibl`, read from the atlas of scene_ibl.odin: the framework defines R_IBL_TEXEL(ivec2) as a texel fetch of it), the
-// sky is common/preetham.glsl; shadows and GTAO come later (TODO.md). AgX runs at the end of each fragment instead of a pass over an
+// sky is common/preetham.glsl. A framework with ambient occlusion defines B3_AO_TERM as the visibility of the fragment's pixel. AgX runs at the end of each fragment instead of a pass over an
 // RGBA16F target: the same for opaque surfaces, transparent ones blend after the curve.
 
 vec3 proceduralGrid(vec2 line_xz, vec2 axis_xz, vec3 base_color, float cell_size) {
@@ -104,15 +104,20 @@ float b3_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
 	return shadow;
 }
 
+#ifndef B3_AO_TERM
+#define B3_AO_TERM 1.0
+#endif
+
 // The sun (`sun.rgb` = radiance) shadowed, and the image based ambient of the official shaders (`sun.a` 0), or with the IBL switched off
 // the flat ambient `base * sun.a` (pbrEvaluateAmbient), tone mapped and premultiplied. A surface
-// turned away from the sun gets no direct light, so it skips the shadow lookup.
+// turned away from the sun gets no direct light, so it skips the shadow lookup. Ambient occlusion darkens only the ambient part, as XeGTAO.
 vec4 b3_shade(vec3 N, vec3 V, vec3 L, vec4 sun, vec3 base, vec4 material, float alpha, vec2 tone, vec3 world, vec3 eye) {
 	float n_dot_l = max(dot(N, L), 0.0);
 	float shadow = n_dot_l > 0.0 ? b3_shadow(world, eye, N, n_dot_l) : 1.0;
 	vec3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
 	vec3 ambient = base * sun.a;
 	if (sun.a <= 0.0) { ambient = r_ibl(N, V, base, material.x, material.y); }
+	ambient *= B3_AO_TERM;
 	return vec4(r_tonemap(direct + ambient, tone) * alpha, alpha);
 }
 

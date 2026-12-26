@@ -9,11 +9,15 @@ import demo_common "../demo_common"
 renderer: bk.Renderer
 
 sceneInstall :: proc() {
-    demo_common.scene_drawer = {name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender}
+    demo_common.scene_drawer = {name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender, occlusion = sceneOcclusion}
 }
 
 sceneInit :: proc() -> bool {
     return kit_karl2d.R3dStart() && bk.RendererInit(&renderer)
+}
+
+sceneOcclusion :: proc() -> bool {
+    return bk.RendererOcclusion(&renderer)
 }
 
 sceneUnload :: proc() {

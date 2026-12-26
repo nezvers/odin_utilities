@@ -7,6 +7,8 @@
 #define R_SHADOW_TAP b3_shadow_tap
 #define R_IBL_TEXEL(p) albedo_tex.Load(int3(p, 0))
 float b3_shadow_tap(float2 uv, float ref, int c, int size);
+// the pixel of the fragment, set by every ps_main: the ambient occlusion (the occlusion map, material_user[2].z 1) is read there
+static float2 b3_pixel;
 //R_LIGHTING
 
 float3 proceduralGrid(float2 line_xz, float2 axis_xz, float3 base_color, float cell_size) {
@@ -91,6 +93,7 @@ float4 b3_shade(float3 N, float3 V, float3 L, float4 sun, float3 base, float4 ma
 	// `sun.a` > 0: the IBL is switched off, the flat ambient of pbrEvaluateAmbient
 	float3 ambient = base * sun.a;
 	if (sun.a <= 0.0) { ambient = r_ibl(N, V, base, material.x, material.y); }
+	if (material_user[2].z > 0.5) { ambient *= occlusion_tex.Load(int3(int2(b3_pixel), 0)).r; }
 	return float4(r_tonemap(direct + ambient, tone) * alpha, alpha);
 }
 
@@ -305,6 +308,7 @@ SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 #elif defined(KIND_SPHERE) || defined(KIND_CAPSULE)
 
 SHAPE_PIXEL ps_main(SHAPE_OUT i) {
+	b3_pixel = i.clip.xy;
 	float3 eye = camera_position.xyz;
 	float3 rd = normalize(i.world - eye);
 	float t;
@@ -326,12 +330,20 @@ SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 	float4 clip = mul(view_proj, float4(world, 1.0));
 	SHAPE_PIXEL o;
 	o.depth = clip.z / clip.w;
+#if defined(B3_DEPTH_ONLY)
+	o.color = (-mul(view, float4(world, 1.0)).z).xxxx;
+#else
 	o.color = b3_shade(n, -rd, material_user[0].xyz, material_user[1], surface, i.material, i.color.a * coverage, material_user[2].xy, world, eye);
+#endif
 	return o;
 }
 #else
 float4 ps_main(SHAPE_OUT i) : SV_Target {
+	b3_pixel = i.clip.xy;
 	float3 eye = camera_position.xyz;
+#if defined(B3_DEPTH_ONLY)
+	return (-mul(view, float4(i.world, 1.0)).z).xxxx;
+#endif
 #if defined(KIND_TRIANGLE)
 	float3 n = normalize(i.params.xyz);
 	if (dot(n, eye - i.world) < 0.0) {
