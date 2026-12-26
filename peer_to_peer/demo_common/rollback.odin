@@ -195,6 +195,13 @@ rollback_other :: proc(user: rawptr, peer: int, message: []byte) {
     if len(message) == 0 { return }
     if message[0] == MESSAGE_WANT_PLAY && game.is_host {
         game.want_peer = peer
+    } else if message[0] == MESSAGE_ROLLBACK && game.following && game.me < 0 && len(message) == 4 && message[1] == ROLLBACK_SPECTATOR {
+        // a watcher whose host changed: the new host welcomes it like any newcomer, it takes the world again
+        game.following, game.peer = false, peer
+        game.count = int(message[2])
+        game.sync.active = u32(message[3])
+        sim.SyncNetInit(&game.nets[peer], 0, game.sync.active)
+        sim_link.JoinStart(&game.join, peer, 0)
     } else if message[0] == MESSAGE_HELLO && game.is_host && game.handoff && len(message) == 2 {
         game.hello[peer] = int(message[1]) + 1
     } else if message[0] == MESSAGE_HANDOVER && !game.is_host && peer == game.peer && len(message) == 2 + 32 && int(message[1]) < ROLLBACK_PLAYERS {
@@ -353,7 +360,7 @@ rollback_admit_host :: proc(game: ^Rollback, now_ms: i64) {
 
 // Guest: the host's peer is not connected any more (silence, a goodbye, a lost relay)
 rollback_host_lost :: proc(game: ^Rollback) -> bool {
-    if game.is_host || game.me < 0 || game.peer < 0 || game.following { return false }
+    if game.is_host || game.peer < 0 || game.following { return false }
     return game.link.peers[game.peer].state != .CONNECTED
 }
 
@@ -414,9 +421,9 @@ rollback_handover :: proc(game: ^Rollback, player: int, token: []u8, now_ms: i64
 
 // A guest that is not the new host: `link` is a new Link (joining the new host). Nothing is sent or waited for until the new host's MESSAGE_MIGRATE has been applied.
 rollback_follow :: proc(game: ^Rollback, link: ^p2p.Link) -> bool {
-    if game.is_host || game.me < 0 { return false }
+    if game.is_host { return false }
     game.link, game.following, game.hello_sent = link, true, false
-    game.peer, game.admit = -1, {}
+    game.peer, game.admit, game.asked = -1, {}, false
     for &net in game.nets { sim.SyncNetInit(&net, 0, 0) }
     sim_link.JoinInit(&game.join, &game.join_world, game.join_scratch[:])
     return true
@@ -425,7 +432,7 @@ rollback_follow :: proc(game: ^Rollback, link: ^p2p.Link) -> bool {
 // Guest, each tick while following: tell the new host who we are as soon as it is connected
 @(private)
 rollback_follow_step :: proc(game: ^Rollback, now_ms: i64) {
-    if game.hello_sent { return }
+    if game.hello_sent || game.me < 0 { return }       // a spectator waits to be welcomed instead (rollback_other)
     for i in 0 ..< p2p.MAX_PEERS {
         if game.link.peers[i].state != .CONNECTED { continue }
         game.peer = i

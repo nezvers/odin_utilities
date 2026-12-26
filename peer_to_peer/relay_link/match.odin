@@ -116,7 +116,7 @@ RelayMatchUpdate :: proc(match: ^RelayMatch, now_ms: i64) {
     turn: int = int((now_ms - match.lost_since_ms) / SUCCESSOR_MS)
     named: bool = game.successor > 0 && turn == 0           // the host said who is next: that player first, the others after SUCCESSOR_MS as before
     successor: int = game.successor - 1 if named else demo.rollback_nth_host(game, turn)
-    if successor == game.me {
+    if game.me >= 0 && successor == game.me {       // a watcher is never in line, it only follows
         secret: relay.Secret = match.client_secret
         if named { secret = relay.Secret(game.successor_token) }
         host_secret, client_secret, generation, status := HttpClaim(match.address, match.http_port, room, secret, u32(game.me), match.generation)
