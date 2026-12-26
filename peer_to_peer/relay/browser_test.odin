@@ -72,7 +72,13 @@ run_in_browsers :: proc(t: ^testing.T, expected: string, make_script: proc(port:
         worker: ^thread.Thread = thread.create_and_start_with_poly_data(&pump, pump_thread)
 
         driver: ^ba.Driver = new(ba.Driver)
+        // a browser that is slow to start under load is given a second try (as the checks of browser_automation do)
         started: bool = ba.DriverStart(driver, {browser = browser, arguments = LOOPBACK_ARGUMENTS}) == nil
+        if !started {
+            ba.DriverStop(driver)
+            driver^ = {}
+            started = ba.DriverStart(driver, {browser = browser, arguments = LOOPBACK_ARGUMENTS}) == nil
+        }
         if testing.expectf(t, started, "%s did not start", ba.BrowserName(browser)) {
             ba.DriverNavigate(driver, "data:text/html,<title>relay</title>")
             value, error := ba.DriverEvaluate(driver, make_script(port, http_port, host_secret, guest_secret))

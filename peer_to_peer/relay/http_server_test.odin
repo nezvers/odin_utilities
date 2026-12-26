@@ -183,7 +183,7 @@ test_an_address_with_many_wrong_secrets_or_new_rooms_gets_429 :: proc(t: ^testin
     for i in 0 ..< CREATED_MAX {
         text: string = fmt.tprintf("POST /rooms?name=r%d HTTP/1.1\r\n\r\n", i)
         response = request(http, port, text, &now, buffer[:])
-        testing.expect(t, strings.has_prefix(response, "HTTP/1.1 200"))
+        testing.expectf(t, strings.has_prefix(response, "HTTP/1.1 200"), "room %d: %q", i, response)
     }
     response = request(http, port, "POST /rooms?name=more HTTP/1.1\r\n\r\n", &now, buffer[:])
     testing.expect(t, strings.has_prefix(response, "HTTP/1.1 429"))
