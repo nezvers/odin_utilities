@@ -164,6 +164,7 @@ JoinHandle :: proc(join: ^Join, sync: ^$S/sim.Sync($World, $Input, $Players, $Ri
             if length > 0 { JoinQueue(join, link, peer, KIND_SYNC, length, now_ms) }
         }
     case KIND_INPUTS:
+        JoinTryAccept(join, sync, link, now_ms)
         ROW :: size_of([Players]Input)
         ROWS :: (p2p.MAX_PAYLOAD - 8) / ROW
         #assert(ROWS > 0, "one row of inputs must fit a message")
@@ -179,6 +180,7 @@ JoinHandle :: proc(join: ^Join, sync: ^$S/sim.Sync($World, $Input, $Players, $Ri
         sim.SyncJoinCatchUp(sync, first - 1, rows[:count])
         join.inputs_after = first - 1 + count
     case KIND_DONE:
+        JoinTryAccept(join, sync, link, now_ms)
         if join.state != .CATCHING || peer != join.peer || len(body) != 4 { return }
         if int(i32(endian.unchecked_get_u32le(body))) != join.inputs_after {
             JoinFail(join, link, .ORDER, now_ms)
@@ -191,6 +193,26 @@ JoinHandle :: proc(join: ^Join, sync: ^$S/sim.Sync($World, $Input, $Players, $Ri
     case KIND_CANCEL:
         if join.serving && peer == join.peer { join.serving, join.outbox_len = false, 0 }
     }
+}
+
+// The joiner: the world is whole and the referees agree, so the inputs after it may be taken. Also called before an INPUTS or DONE message is read: the last block of the world and the first inputs can arrive in one frame, before the update ran, and a message read while still RECEIVING was dropped for good (found under load by the watcher test of relay_link)
+@(private)
+JoinTryAccept :: proc(join: ^Join, sync: ^$S/sim.Sync($World, $Input, $Players, $Ring), link: ^p2p.Link, now_ms: i64) {
+    if join.state != .RECEIVING { return }
+    done, good := bs.ResyncRecvDone(&join.receiver)
+    if !done { return }
+    if !good { JoinFail(join, link, .WORLD, now_ms); return }
+    if join.heads_in & join.referees != join.referees { return }
+    agreed: u64 = join.info.head          // no referee reachable (a star): the donor is trusted, only its own chain is checked
+    first := true
+    for peer in 0 ..< p2p.MAX_PEERS {
+        if join.referees & (u32(1) << uint(peer)) == 0 { continue }
+        if join.head_tick[peer] != join.info.tick { JoinFail(join, link, .MOVED, now_ms); return }
+        if first { agreed, first = join.head[peer], false } else if join.head[peer] != agreed { JoinFail(join, link, .DISAGREE, now_ms); return }
+    }
+    if !sim.SyncJoin(sync, join.info, (^World)(raw_data(join.world)), agreed) { JoinFail(join, link, .DISAGREE, now_ms); return }
+    join.inputs_after = join.info.tick
+    join.state = .CATCHING
 }
 
 // Once per frame (`SyncLinkPump` calls it): the joiner's asks and the check of the world, the donor's stream
@@ -242,20 +264,6 @@ JoinUpdate :: proc(join: ^Join, sync: ^$S/sim.Sync($World, $Input, $Players, $Ri
                 if join.referees & bit != 0 && join.heads_in & bit == 0 { JoinSendSmall(link, peer, KIND_HEADQ, nil, now_ms) }
             }
         }
-        if join.state != .RECEIVING { return }
-        done, good := bs.ResyncRecvDone(&join.receiver)
-        if !done { return }
-        if !good { JoinFail(join, link, .WORLD, now_ms); return }
-        if join.heads_in & join.referees != join.referees { return }
-        agreed: u64 = join.info.head          // no referee reachable (a star): the donor is trusted, only its own chain is checked
-        first := true
-        for peer in 0 ..< p2p.MAX_PEERS {
-            if join.referees & (u32(1) << uint(peer)) == 0 { continue }
-            if join.head_tick[peer] != join.info.tick { JoinFail(join, link, .MOVED, now_ms); return }
-            if first { agreed, first = join.head[peer], false } else if join.head[peer] != agreed { JoinFail(join, link, .DISAGREE, now_ms); return }
-        }
-        if !sim.SyncJoin(sync, join.info, (^World)(raw_data(join.world)), agreed) { JoinFail(join, link, .DISAGREE, now_ms); return }
-        join.inputs_after = join.info.tick
-        join.state = .CATCHING
+        JoinTryAccept(join, sync, link, now_ms)
     }
 }

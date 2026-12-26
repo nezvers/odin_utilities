@@ -501,10 +501,12 @@ test_a_watcher_follows_the_match_to_the_new_host :: proc(t: ^testing.T) {
     }
     testing.expect(t, demo.rollback_start_spectator(games[3], matches[3].link, 5, 3))
     games[3].asked = true            // it never asks to play: it stays a watcher
-    for _ in 0 ..< 400 {
+    // the checkpoint comes over real sockets while the clock is made up: a loaded computer needs more frames, so wait for the state, not for a frame count
+    for _ in 0 ..< 4000 {
         step(&matches, alive, &now)
         play(games, alive, frame, now)
         frame += 1
+        if games[3].join.state == .DONE && frame > 1300 { break }
     }
     testing.expect_value(t, games[3].join.state, sim_link.JoinState.DONE)
     // the host is lost
@@ -515,10 +517,14 @@ test_a_watcher_follows_the_match_to_the_new_host :: proc(t: ^testing.T) {
         play(games, alive, frame, now)
         if frame > 1500 && matches[1].handoffs == 1 && matches[2].handoffs == 1 && matches[3].handoffs == 1 && games[3].join.state == .DONE && !games[3].following { break }
     }
-    for _ in 0 ..< 600 {
+    // the watcher asks the new host to play: wait for the admission (a state, not a frame count: real sockets, made up clock), then some frames in step
+    settled: int
+    for _ in 0 ..< 4000 {
         step(&matches, alive, &now)
         play(games, alive, frame, now)
         frame += 1
+        if games[3].me == 0 && games[3].join.state == .DONE { settled += 1 }
+        if settled >= 300 && min(sim.SyncConfirmedTick(&games[1].sync), sim.SyncConfirmedTick(&games[2].sync), sim.SyncConfirmedTick(&games[3].sync)) > 1300 { break }
     }
     testing.expect_value(t, matches[3].handoffs, 1)
     testing.expect(t, games[1].is_host)
