@@ -326,12 +326,18 @@ harvest :: proc(decoder: ^Decoder) {
         for &row in decoder.rows {
             if !row.used { continue }
             count: int
-            for slot in 0 ..< WINDOW {
-                if row.coefficients[slot] != 0 { count += 1 }
+            slot: int
+            for candidate in 0 ..< WINDOW {
+                if row.coefficients[candidate] != 0 { count += 1; slot = candidate }
                 if count > 1 { break }
             }
             if count != 1 { continue }
-            slot: int = row.pivot
+            // the one packet that is left, whatever the row's pivot says: a row that other rows were subtracted from may have lost its pivot (its coefficient there is 0) and holds
+            // the packet in another slot, and not with the coefficient 1
+            if row.coefficients[slot] != 1 {
+                gf_scale(row.symbol[:row.length], GfInverse(row.coefficients[slot]))
+                row.coefficients[slot] = 1
+            }
             length: int = int(row.symbol[0]) | int(row.symbol[1]) << 8
             row.used = false
             if length + 2 > row.length || length > PACKET_MAX { continue }

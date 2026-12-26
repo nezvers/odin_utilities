@@ -214,3 +214,85 @@ test_repairs_per_packet_follow_the_loss :: proc(t: ^testing.T) {
     testing.expect(t, low > 0 && high > low && high <= 4)
     testing.expect(t, RepairsPerPacket(0.2, 2) < RepairsPerPacket(0.2, 100) || RepairsPerPacket(0.2, 2) <= 4, "a fast stream spreads its repairs")
 }
+
+// A stream over a line that loses in runs and delivers late: whatever a repair gives back is the packet that was sent. The sender covers its newest packets that the receiver has not
+// acknowledged (the acknowledgement comes a few steps late); the lost ones arrive again later (the resend), the others a little late, the receiver delivers in order and moves the
+// floor, as the Link does. A packet that arrives after a repair that covers it, or after it came back, must leave the decoder right.
+@(test)
+test_bursts_never_give_back_a_wrong_packet :: proc(t: ^testing.T) {
+    decoder: ^Decoder = new(Decoder)
+    defer free(decoder)
+    originals: ^[600][PACKET_MAX]u8 = new([600][PACKET_MAX]u8)
+    defer free(originals)
+    lengths: [600]int
+    for seed in 1 ..= 100 {
+        DecoderInit(decoder)
+        state: u32 = u32(seed) * 2654435761
+        random :: proc(state: ^u32) -> u32 {
+            state^ = state^ * 1664525 + 1013904223
+            return state^ >> 8
+        }
+        TOTAL :: 600
+        have: [TOTAL]bool                   // the receiver has it (arrived or came back)
+        arrives: [TOTAL]int                 // the step at which the packet reaches the receiver
+        known_at: [TOTAL]int                // the step from which the sender knows it arrived
+        for i in 0 ..< TOTAL { known_at[i] = 1 << 30 }
+        floor: int
+        burst: int
+        wrong, recovered: int
+        for step in 0 ..< TOTAL + 60 {
+            if step < TOTAL {
+                lengths[step] = len(make_packet(u16(step), originals[step][:]))
+                if burst > 0 {
+                    burst -= 1
+                } else if random(&state) % 100 < 4 {
+                    burst = 1 + int(random(&state) % 25)
+                }
+                // lost: the resend arrives 15 to 25 steps later; else it arrives 0 to 3 steps late
+                arrives[step] = step + (15 + int(random(&state) % 11) if burst > 0 else int(random(&state) % 4))
+                if burst == 0 { known_at[step] = arrives[step] + 3 }
+            }
+            // arrivals of this step
+            for sequence in 0 ..< min(step + 1, TOTAL) {
+                if arrives[sequence] != step || have[sequence] { continue }
+                have[sequence] = true
+                DecoderPacket(decoder, u16(sequence), originals[sequence][:lengths[sequence]])
+                known_at[sequence] = min(known_at[sequence], step + 3)
+            }
+            for floor < TOTAL - 1 && have[floor] { floor += 1 }
+            DecoderFloor(decoder, u16(floor))
+            // a repair after every packet over the newest ones the sender does not know to be there
+            sources: [COVER_MAX]Source
+            count: int
+            for k in 0 ..< 64 {
+                sequence: int = min(step, TOTAL - 1) - k
+                if sequence < 0 { break }
+                if known_at[sequence] <= step { continue }
+                sources[count] = {u16(sequence), originals[sequence][:lengths[sequence]]}
+                count += 1
+                if count == COVER_MAX { break }
+            }
+            if count == 0 { continue }
+            repair: [REPAIR_MAX]u8
+            length, ok := RepairWrite(repair[:], u16(step * 7 + seed), sources[:count])
+            testing.expect(t, ok)
+            if random(&state) % 100 < 15 { continue }       // the repair itself may be lost
+            DecoderRepair(decoder, repair[:length])
+            out: [PACKET_MAX]u8
+            for {
+                sequence, n, taken := DecoderTake(decoder, out[:])
+                if !taken { break }
+                recovered += 1
+                if int(sequence) >= TOTAL || n != lengths[sequence] || string(out[:n]) != string(originals[sequence][:n]) {
+                    wrong += 1
+                } else {
+                    have[sequence] = true
+                    known_at[sequence] = min(known_at[sequence], step + 3)
+                }
+            }
+            for floor < TOTAL - 1 && have[floor] { floor += 1 }
+            DecoderFloor(decoder, u16(floor))
+        }
+        testing.expectf(t, wrong == 0, "seed %d: %d of %d recovered packets were wrong", seed, wrong, recovered)
+    }
+}
