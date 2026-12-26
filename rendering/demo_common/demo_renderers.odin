@@ -71,6 +71,7 @@ State :: struct {
     has_animation: bool,
     walk:      bool,                     // the animation plays: both views draw the pose of every frame
     walk_time: f32,
+    shadow:    rsoft.ShadowMap,         // the sun's depth map of the software renderer, made at the first use of the switch
 }
 
 state: ^State
@@ -94,6 +95,7 @@ finit :: proc(ctx: ^kit.Context) {
     delete(state.projected)
     delete(state.tangents)
     delete(state.depth)
+    delete(state.shadow.depth)
     for pixels in state.pixels { delete(pixels) }
     free(state)
     state = nil
@@ -288,8 +290,8 @@ draw :: proc(ctx: ^kit.Context) {
         refilter()
         changed = true
     }
+    changed |= kit.Toggle(ctx, {20, 580, BUTTON_WIDTH, 32}, "Sun and shadows", &state.shadows)
     if gpu_drawer.shadows {
-        changed |= kit.Toggle(ctx, {20, 580, BUTTON_WIDTH, 32}, "Sun and shadows (GPU)", &state.shadows)
         if state.shadows && kit.Button(ctx, {20, 620, BUTTON_WIDTH, 32}, fmt.tprintf("Shadows: %v", state.shadow_quality)) {
             state.shadow_quality = state.shadow_quality == .Cascaded ? .Hard : rlight.ShadowQuality(int(state.shadow_quality) + 1)
             changed = true
@@ -327,7 +329,15 @@ refresh :: proc(ctx: ^kit.Context) {
     target: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = state.pixels[0], depth = state.depth}
     style: rsoft.Style = {smooth = state.smooth, normal_map = state.normal_maps, emissive_occlusion = state.material_maps, metallic_roughness = state.material_maps}
     sample: ^rsamples.Sample = &state.sample
-    rsoft.RenderParts(&target, state.camera, style, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents)
+    // the sun with the software renderer's shadow (its one map, the Hard shadow of the GPU glues)
+    shadow: ^rsoft.ShadowMap
+    if state.shadows {
+        if state.shadow.depth == nil { state.shadow = {size = rsoft.SHADOW_MAP_SIZE, depth = make([]f32, rsoft.SHADOW_MAP_SIZE * rsoft.SHADOW_MAP_SIZE)} }
+        rsoft.ShadowMapRender(&state.shadow, SUN, sample.vertices, sample.indices, sample.parts)
+        shadow = &state.shadow
+        style.light = SUN
+    }
+    rsoft.RenderParts(&target, state.camera, style, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents, shadow)
     state.drawn[0] = drawnPixels(state.pixels[0])
     if state.gpu_ready {
         normal_maps, material_maps: bool = state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps
@@ -336,7 +346,9 @@ refresh :: proc(ctx: ^kit.Context) {
         gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[1], normal_maps, material_maps, shadows, SUN if shadows != .Off || sky else {}, sky_atlas[:] if sky else nil)
         // what the software renderer draws with the same features, to compare with
         reference: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
-        rsoft.RenderParts(&reference, state.camera, {smooth = state.smooth, normal_map = normal_maps, emissive_occlusion = material_maps, metallic_roughness = material_maps}, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents)
+        // under the GPU's sun, with the software shadow when the GPU draws one (Soft and Cascaded are compared with the Hard map)
+        reference_style: rsoft.Style = {smooth = state.smooth, normal_map = normal_maps, emissive_occlusion = material_maps, metallic_roughness = material_maps, light = SUN if shadows != .Off || sky else {}}
+        rsoft.RenderParts(&reference, state.camera, reference_style, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents, shadow if shadows != .Off else nil)
         state.parity = compare(state.pixels[1], reference.pixels)
         free_all(context.temp_allocator)
     } else {
@@ -381,6 +393,22 @@ compare :: proc(a, b: []u8) -> (result: Comparison) {
 // The sun of the shadows switch: from the front left of the first view and lower than the camera, so the near side of the torus throws its shadow on the inside that
 // the camera sees
 SUN :: [3]f32{-0.4, 0.3, 0.87}
+
+// The software picture with its shadow against the same picture under the same sun without, as `shadowShows` for the GPU
+softwareShadowShows :: proc() -> bool {
+    plain: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
+    defer free_all(context.temp_allocator)
+    style: rsoft.Style = {smooth = state.smooth, normal_map = state.normal_maps, emissive_occlusion = state.material_maps, metallic_roughness = state.material_maps, light = SUN}
+    rsoft.RenderParts(&plain, state.camera, style, state.sample.vertices, state.sample.indices, state.sample.parts, state.projected, state.textures, state.tangents)
+    darker, lighter: int
+    for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT {
+        lit: int = int(plain.pixels[i * 4]) + int(plain.pixels[i * 4 + 1]) + int(plain.pixels[i * 4 + 2])
+        now: int = int(state.pixels[0][i * 4]) + int(state.pixels[0][i * 4 + 1]) + int(state.pixels[0][i * 4 + 2])
+        if now < lit - 60 { darker += 1 }
+        if now > lit + 24 { lighter += 1 }
+    }
+    return darker > 1_000 && lighter < 50
+}
 
 // The GPU picture with shadows against the same picture under the same sun without: shadow only darkens, so many pixels get darker and none clearly lighter
 shadowShows :: proc() -> bool {
@@ -579,6 +607,8 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Torus); state.nearest = false; refilter(); state.shadows = true; state.view_dirty = true; return true }, "the shadows switch is turned on"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || !gpu_drawer.shadows || shadowShows() }, "the GPU picture is darker where the torus hides the light"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return softwareShadowShows() }, "the software picture is darker there too"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !gpu_drawer.shadows || agrees() }, "the GPU picture agrees with the software picture, shadow and all"),
     kit.Capture("renderers_shadows"),
     kit.Wait(1),
     // the same with the 16 tap kernel: still shadow, edges spread over more pixels than the one 2x2 compare gives

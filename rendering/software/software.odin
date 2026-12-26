@@ -5,7 +5,7 @@ package render_software
 // texture made from the pixels; nothing here allocates. Written for inspecting a mesh, not for speed: a few hundred thousand triangles a frame in a release build.
 //
 // Textures: the base color texture and the normal map of a part (see texture.odin); the other maps are carried by the file format but not drawn.
-// Limits: a triangle with a corner behind the camera is not drawn (no clipping), no transparency, a normal map uses one tangent frame per triangle.
+// Limits: no transparency (a Mask part is not cut out, in its shadow either); a sun with the Hard shadow of the GPU glues is in shadow.odin.
 
 import "core:math"
 import rcam "../camera"
@@ -27,6 +27,7 @@ Style :: struct {
     normal_map: bool,    // bend the normal with the normal map of the part (Shaded only)
     metallic_roughness: bool,   // a metal part is darker in the diffuse light and has a highlight tinted by its color, a smooth one a narrow highlight (a preview: Blinn Phong from the camera direction, no reflections; Shaded only)
     emissive_occlusion: bool,   // add the emissive color of the part (factor times map) and darken the ambient light with its occlusion map (Shaded only)
+    light: Vec3,                // toward the light, a sun that stays while the camera turns (the `light_direction` of the GPU glues); zero: above the camera on the left
 }
 
 Target :: struct {
@@ -88,7 +89,8 @@ partColor :: proc(part: rmesh.Part) -> [4]u8 {
 // Render with the base color of the part that a triangle belongs to (`parts` empty: one color for all). Triangles outside of every part get the default color.
 // `tangents` (len(vertices) entries, optional) holds the tangent frame of every vertex for the normal maps: the frames of the triangles around a vertex are added up, so the
 // lighting is smooth across triangles; without it a normal map uses one frame per triangle (faint seams on a smooth surface).
-RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, scratch: []Projected, textures: []rtex.Texture = nil, tangents: [][2]Vec3 = nil) {
+// `shadow` (optional, made by `ShadowMapRender` under the same light as `style.light`) darkens the direct light where the mesh hides the sun.
+RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, scratch: []Projected, textures: []rtex.Texture = nil, tangents: [][2]Vec3 = nil, shadow: ^ShadowMap = nil) {
     assert(len(scratch) >= len(vertices))
     Clear(target)
     if len(vertices) == 0 { return }
@@ -107,6 +109,7 @@ RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices
     }
     // the light comes from above the camera on the left, so a surface that faces the camera is still shaded
     light: Vec3 = normalize(basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35)
+    if style.light != {} { light = normalize(style.light) }
     part: int
     // the frames of the vertices, only when a part has a normal map to draw
     use_frames: bool
@@ -151,17 +154,17 @@ RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices
         a, b, c := scratch[ia], scratch[ib], scratch[ic]
         if !(a.visible && b.visible && c.visible) {
             if a.visible || b.visible || c.visible {
-                clipNear(target, style, light, basis, near, focal, {cx, cy}, {vertices[ia], vertices[ib], vertices[ic]}, {a.visible, b.visible, c.visible}, u32(t / 3), paint, {tangents[ia], tangents[ib], tangents[ic]} if use_frames else nil)
+                clipNear(target, style, light, basis, near, focal, {cx, cy}, {vertices[ia], vertices[ib], vertices[ic]}, {a.visible, b.visible, c.visible}, u32(t / 3), paint, {tangents[ia], tangents[ib], tangents[ic]} if use_frames else nil, shadow)
             }
             continue
         }
-        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), paint, tangents[ia:ia + 1] if use_frames else nil, tangents[ib:ib + 1] if use_frames else nil, tangents[ic:ic + 1] if use_frames else nil)
+        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), paint, tangents[ia:ia + 1] if use_frames else nil, tangents[ib:ib + 1] if use_frames else nil, tangents[ic:ic + 1] if use_frames else nil, shadow)
     }
 }
 
 // A triangle with a corner closer than the near distance: cut at the near plane (position, normal, uv and tangent frame interpolated), drawn as a fan of 1 or 2 triangles.
 @(private)
-clipNear :: proc(target: ^Target, style: Style, light: Vec3, basis: rcam.Basis, near: f32, focal: f32, center: [2]f32, corners: [3]rmesh.Vertex, inside: [3]bool, id: u32, paint: PartPaint, frames: Maybe([3][2]Vec3)) {
+clipNear :: proc(target: ^Target, style: Style, light: Vec3, basis: rcam.Basis, near: f32, focal: f32, center: [2]f32, corners: [3]rmesh.Vertex, inside: [3]bool, id: u32, paint: PartPaint, frames: Maybe([3][2]Vec3), shadow: ^ShadowMap) {
     depthOf :: proc(basis: rcam.Basis, v: rmesh.Vertex) -> f32 { return dot(v.position - basis.eye, basis.forward) }
     project :: proc(basis: rcam.Basis, focal: f32, center: [2]f32, v: rmesh.Vertex, z: f32) -> Projected {
         d: Vec3 = v.position - basis.eye
@@ -194,8 +197,8 @@ clipNear :: proc(target: ^Target, style: Style, light: Vec3, basis: rcam.Basis, 
             n += 1
         }
     }
-    if n >= 3 { triangle(target, style, light, basis.forward, poly[0], poly[1], poly[2], poly_screen[0], poly_screen[1], poly_screen[2], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[1:2] if has_frames else nil, poly_frame[2:3] if has_frames else nil) }
-    if n == 4 { triangle(target, style, light, basis.forward, poly[0], poly[2], poly[3], poly_screen[0], poly_screen[2], poly_screen[3], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[2:3] if has_frames else nil, poly_frame[3:4] if has_frames else nil) }
+    if n >= 3 { triangle(target, style, light, basis.forward, poly[0], poly[1], poly[2], poly_screen[0], poly_screen[1], poly_screen[2], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[1:2] if has_frames else nil, poly_frame[2:3] if has_frames else nil, shadow) }
+    if n == 4 { triangle(target, style, light, basis.forward, poly[0], poly[2], poly[3], poly_screen[0], poly_screen[2], poly_screen[3], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[2:3] if has_frames else nil, poly_frame[3:4] if has_frames else nil, shadow) }
 }
 
 // The uv of a pixel, perspective correct (the weights are divided by the depth of their corner: uv is not linear on the screen), and the level of detail of the pixel from the uv
@@ -244,7 +247,7 @@ srgbFloat :: proc(value: f32) -> f32 {
 }
 
 @(private)
-triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: rmesh.Vertex, a, b, c: Projected, id: u32, paint: PartPaint, frame_a, frame_b, frame_c: [][2]Vec3) {
+triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: rmesh.Vertex, a, b, c: Projected, id: u32, paint: PartPaint, frame_a, frame_b, frame_c: [][2]Vec3, shadow: ^ShadowMap) {
     texture: ^rtex.Texture = paint.texture
     factor: [4]f32 = paint.factor
     shaded_base: [4]u8 = paint.base
@@ -303,6 +306,12 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
                 n = normalize((va.normal * (w0 / a.z) + vb.normal * (w1 / b.z) + vc.normal * (w2 / c.z)) * z)
                 if dot(n, forward) > 0 { n = n * -1 }
             }
+            // the sun's share at this pixel, from the surface before its normal map bends it (as the GPU glues take it)
+            lit: f32 = 1
+            if shadow != nil && style.color_mode != .Normals {
+                world: Vec3 = (va.position * (w0 / a.z) + vb.position * (w1 / b.z) + vc.position * (w2 / c.z)) * z
+                lit = ShadowLight(shadow, world, n, dot(n, light))
+            }
             if use_normal_map {
                 pixel_tangent, pixel_bitangent: Vec3 = tangent, bitangent
                 if len(frame_a) > 0 {
@@ -318,7 +327,8 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
                 color = {u8((n.x * 0.5 + 0.5) * 255), u8((n.y * 0.5 + 0.5) * 255), u8((n.z * 0.5 + 0.5) * 255), 255}
             case:
                 shade: f32 = flat_light
-                if style.smooth { shade = 0.22 + 0.78 * max(dot(n, light), 0) }
+                if shadow != nil { shade = 0.22 + 0.78 * max(dot(face, light), 0) * lit }
+                if style.smooth { shade = 0.22 + 0.78 * max(dot(n, light), 0) * lit }
                 add: [3]f32
                 if style.color_mode == .Shaded && style.emissive_occlusion {
                     if paint.occlusion_map != nil {
@@ -343,7 +353,7 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
                     metallic, roughness = clamp(metallic, 0, 1), clamp(roughness, 0, 1)
                     half: Vec3 = normalize(light - forward)
                     shininess: f32 = 4 + 252 * (1 - roughness) * (1 - roughness)
-                    spec: f32 = math.pow(max(dot(n, half), 0), shininess) if dot(n, light) > 0 else 0
+                    spec: f32 = math.pow(max(dot(n, half), 0), shininess) * lit if dot(n, light) > 0 else 0
                     // dielectrics reflect 4 % white, metals their color
                     base: [3]f32 = {f32(pixel_base.r), f32(pixel_base.g), f32(pixel_base.b)}
                     add += (0.04 * (1 - metallic) * 255 + base * metallic) * spec

@@ -220,3 +220,43 @@ PerspectiveUvTest :: proc(t: ^testing.T) {
     uv := uvAt(va, vb, vc, a, b, c, 1.0 / 100, 5, 0)
     testing.expect(t, abs(uv.x - 0.25) < 1e-4 && abs(uv.y) < 1e-4)
 }
+
+// A floor of 4 x 4 and a square of 1 x 1 floating 1 above its middle, the sun straight above: the floor is dark under the square and lit beside it, the square
+// itself is lit (no self shadow from the bias and the normal offset), and the picture with the map is darker only where the square hides the sun
+@(test)
+ShadowTest :: proc(t: ^testing.T) {
+    up: Vec3 = {0, 1, 0}
+    vertices: [8]rmesh.Vertex = {
+        {position = {-2, 0, -2}, normal = up}, {position = {2, 0, -2}, normal = up}, {position = {2, 0, 2}, normal = up}, {position = {-2, 0, 2}, normal = up},
+        {position = {-0.5, 1, -0.5}, normal = up}, {position = {0.5, 1, -0.5}, normal = up}, {position = {0.5, 1, 0.5}, normal = up}, {position = {-0.5, 1, 0.5}, normal = up},
+    }
+    indices: [12]u32 = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7}
+    shadow: ShadowMap = {size = 256, depth = make([]f32, 256 * 256)}
+    defer delete(shadow.depth)
+    sun: Vec3 = {0, 1, 0}
+    ShadowMapRender(&shadow, sun, vertices[:], indices[:])
+    testing.expect(t, ShadowLight(&shadow, {0, 0, 0}, up, 1) < 0.01, "the floor under the square is in shadow")
+    testing.expect(t, ShadowLight(&shadow, {1.5, 0, 1.5}, up, 1) > 0.99, "the floor beside it is lit")
+    testing.expect(t, ShadowLight(&shadow, {0, 1, 0}, up, 1) > 0.99, "the square is not shadowed by itself")
+    testing.expect(t, ShadowLight(&shadow, {0.2, 1, -0.3}, up, 1) > 0.99)
+    // across the shadow's edge the filtered compare gives a share between 0 and 1
+    edge: f32 = ShadowLight(&shadow, {0.5 + shadow.texel * 0.25, 0, 0}, up, 1)
+    testing.expect(t, edge > 0.05 && edge < 0.95, "the edge is filtered")
+    testing.expect_value(t, ShadowLight(&shadow, {0, 0, 0}, -up, -1), 1)
+
+    pixels, plain_pixels: [96 * 96 * 4]u8
+    depth: [96 * 96]f32
+    camera: rcam.Camera = {target = {0, 0.3, 0}, yaw = 0.5, pitch = 0.9, distance = 7, fov = 0.8}
+    scratch: [8]Projected
+    plain: Target = {width = 96, height = 96, pixels = plain_pixels[:], depth = depth[:]}
+    RenderParts(&plain, camera, {smooth = true, light = sun}, vertices[:], indices[:], nil, scratch[:])
+    target: Target = {width = 96, height = 96, pixels = pixels[:], depth = depth[:]}
+    RenderParts(&target, camera, {smooth = true, light = sun}, vertices[:], indices[:], nil, scratch[:], shadow = &shadow)
+    darker, lighter: int
+    for i in 0 ..< 96 * 96 {
+        if int(pixels[i * 4]) < int(plain_pixels[i * 4]) - 40 { darker += 1 }
+        if pixels[i * 4] > plain_pixels[i * 4] { lighter += 1 }
+    }
+    testing.expect(t, darker > 100, "the shadow shows in the picture")
+    testing.expect_value(t, lighter, 0)
+}
