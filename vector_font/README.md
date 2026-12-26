@@ -15,7 +15,7 @@ odin run tool/preview_karl2d
 odin test demo_common -strict-style -vet                                                        # demo scripts, headless
 ```
 
-![Rich text demo: styles, colors and animated effects (Karl2D).](demo_common/captures/karl2d/rich_later.png)
+<img src="demo_common/captures/karl2d/rich_later.png" alt="Rich text demo: styles, colors and animated effects (Karl2D)." width="480">
 
 Vector fonts drawn from their outlines at any size. Two GPU methods that you pick per atlas, and an exact CPU rasterizer that is also the reference the GPU methods are tested against.
 

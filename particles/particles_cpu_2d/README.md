@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![Dust demo: 100 animated particles (Karl2D).](demo_common/captures/karl2d/particles_dust_end.png)
+<img src="demo_common/captures/karl2d/particles_dust_end.png" alt="Dust demo: 100 animated particles (Karl2D)." width="480">
 
 Simple CPU particle/ VFX example    
     

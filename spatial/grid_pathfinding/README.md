@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![Grid pathfinding demo: an A* path between two cells on a grid with walls (Karl2D).](demo_common/captures/karl2d/grid_pathfinding_grid2d_euclidian_end.png)
+<img src="demo_common/captures/karl2d/grid_pathfinding_grid2d_euclidian_end.png" alt="Grid pathfinding demo: an A* path between two cells on a grid with walls (Karl2D)." width="480">
 
 A* on a grid of cells, 4 way (manhattan) or 8 way (diagonals, no corner cutting between two walls). The package is `astar`.
 Nothing is allocated by a search and nothing grows: the costs are your slice, the working memory is one `GridSearch` made once (or a

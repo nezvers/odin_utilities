@@ -13,9 +13,9 @@ odin test samples/stacking -strict-style -vet        # one sample package (every
 odin test demo_common -strict-style -vet             # demo script, headless
 ```
 
-![Box3D samples browser: the Arch sample, stone blocks standing on each other (Karl2D).](demo_common/captures/karl2d/box3d_physics_stacking_arch.png)
+<img src="demo_common/captures/karl2d/box3d_physics_stacking_arch.png" alt="Box3D samples browser: the Arch sample, stone blocks standing on each other (Karl2D)." width="480">
 
-![Box3D samples browser: a ragdoll standing on the ground with shadows and shading (Karl2D).](demo_common/captures/karl2d/box3d_physics_ragdoll_box.png)
+<img src="demo_common/captures/karl2d/box3d_physics_ragdoll_box.png" alt="Box3D samples browser: a ragdoll standing on the ground with shadows and shading (Karl2D)." width="480">
 
 Odin bindings for Box3D (Erin Catto, MIT, <https://github.com/erincatto/box3d>) and all samples of its repository ported to Odin, in a framework agnostic sample browser. The library is not in the repository: until `tool/build_lib` has run, compiling stops with the exact command (like Odin's vendor packages). It fetches the sources itself; `BOX3D_SOURCE=<checkout>` uses sources you already have. The bindings are our own, not `vendor:box3d`: Odin's vendor copy is the Box3D of 29 July 2026 and lacks the mover, pogo and tire joints, motion lock joint, buoyancy, mesh collide functions, `Hull2D` and more that the samples of December 2026 use (and its binding has layout bugs); these bindings follow commit 804557e of 15 December 2026.
 

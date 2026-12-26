@@ -12,11 +12,11 @@ odin test demo_common -strict-style -vet  # demo script, headless (particles liv
 odin run demo_karl2d -o:speed -define:PARTICLES_MEASURE=true -define:DEMO_TEST=true -define:DEMO_VSYNC=false   # the cost of a frame at 10 000 to 500 000 particles (also demo_raylib)
 ```
 
-![GPU particles demo: fountain, fire and smoke, ripples and fireworks in one draw call (Karl2D).](demo_common/captures/karl2d/particles_gpu_3d_effects.png)
+<img src="demo_common/captures/karl2d/particles_gpu_3d_effects.png" alt="GPU particles demo: fountain, fire and smoke, ripples and fireworks in one draw call (Karl2D)." width="480">
 
 3D particles that live on the graphics card, package `gpu_particles`. The same idea as [particles_cpu_2d](../particles_cpu_2d/README.md) (a particle has a lifetime, a sprite strip and a look), but the CPU writes a particle **once**, when it is spawned, and never again: the vertex shader works out where it is and how it looks from its age alone. A frame costs no CPU per particle, uploads only what was spawned since the last frame, and draws **one draw call per system** however many effects are in it.
 
-![effects demo](demo_common/captures/raylib/particles_gpu_3d_effects.png)
+<img src="demo_common/captures/raylib/particles_gpu_3d_effects.png" alt="effects demo" width="480">
 
 ## How it works
 

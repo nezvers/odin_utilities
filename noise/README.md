@@ -12,9 +12,9 @@ odin run demo_karl2d                         # the same, the GPU side drawn by t
 odin run tool/gpu_check                      # CPU against GPU on every preset (hidden window)
 ```
 
-![Noise demo: terrain built from a 3D noise grid (Karl2D).](demo_common/captures/karl2d/terrain.png)
+<img src="demo_common/captures/karl2d/terrain.png" alt="Noise demo: terrain built from a 3D noise grid (Karl2D)." width="480">
 
-![Noise graph editor: nodes with a live preview of the output (Karl2D).](demo_common/captures/karl2d/graph.png)
+<img src="demo_common/captures/karl2d/graph.png" alt="Noise graph editor: nodes with a live preview of the output (Karl2D)." width="480">
 
 Node based noise: a port of [FastNoise2](https://github.com/Auburn/FastNoise2) (Jordan Peck, MIT licence) to Odin. A tree of nodes (Perlin, Simplex, Cellular, fractals, blends, domain warps, ...)
 is evaluated over many positions at once, the values staying in SIMD registers (`#simd[4]f32`, or 8 lanes with `-define:NOISE_LANES=8`). Results are the reference's to within float rounding.

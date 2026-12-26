@@ -12,9 +12,9 @@ odin test demo_common -strict-style -vet    # demo script, headless
 odin run tool/bench -o:speed                # against a loop over all boxes
 ```
 
-![Octree query demo: 600 boxes, the boxes found by the query box in orange (Karl2D).](demo_common/captures/karl2d/octree_query_end.png)
+<img src="demo_common/captures/karl2d/octree_query_end.png" alt="Octree query demo: 600 boxes, the boxes found by the query box in orange (Karl2D)." width="480">
 
-![Retained octree demo: boxes inside a camera view volume in orange (Karl2D).](demo_common/captures/karl2d/octree_frustum_end.png)
+<img src="demo_common/captures/karl2d/octree_frustum_end.png" alt="Retained octree demo: boxes inside a camera view volume in orange (Karl2D)." width="480">
 
 A broad phase for 3D boxes: which of many boxes touch a box, a point or a sphere, what a ray hits first, which are nearest. The 3D counterpart of the [quadtree](../quadtree/README.md), built on [geometry3d](../geometry3d/README.md) (`Box`, `Sphere`, `Ray`). Two trees with the same queries: the immediate `Octree($E, $N)` (clear and insert everything every frame, no remove, no move, no handles) and the retained `OctreeRetained($E, $N)` (boxes stay between frames, each with a stable `Handle`: add, move, remove). No allocation: both are fixed arrays, E elements and N nodes.
 

@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![MicroUI demo: a demo window, a log window and a style window (Karl2D).](demo_common/captures/karl2d/microui_microui_end.png)
+<img src="demo_common/captures/karl2d/microui_microui_end.png" alt="MicroUI demo: a demo window, a log window and a style window (Karl2D)." width="480">
 
 Glue code for `vendor:microui` (immediate mode UI) with raylib and karl2d. The library doesn't allocate: everything lives in a `MuiState` struct that you place in a global or your own struct.    
 

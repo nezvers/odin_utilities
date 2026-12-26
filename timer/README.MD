@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![Timer demo: a countdown timer with a progress bar (Karl2D).](demo_common/captures/karl2d/timer_loop_timer_end.png)
+<img src="demo_common/captures/karl2d/timer_loop_timer_end.png" alt="Timer demo: a countdown timer with a progress bar (Karl2D)." width="480">
 
 Timer utility for Single/Loop functionality. Uses callback slice that will be called when hitting zero.
 

@@ -12,7 +12,7 @@ odin run tool/bench -o:speed                # build time and queries against a l
 odin test demo_common -strict-style -vet    # demo script, headless
 ```
 
-![BSP 2D demo: rays from the mouse stop at the first wall (Karl2D).](demo_common/captures/karl2d/bsp2d_sight_end.png)
+<img src="demo_common/captures/karl2d/bsp2d_sight_end.png" alt="BSP 2D demo: rays from the mouse stop at the first wall (Karl2D)." width="480">
 
 A solid leaf BSP tree for 2D walls, no allocations. The space is cut by the lines of the walls until every cell is empty or solid. Build it once from a list of walls (a level) and ask: is this point inside a solid, what does this ray hit first, can A see B, and walk the walls near to far from a viewpoint.
 

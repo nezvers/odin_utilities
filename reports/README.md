@@ -12,7 +12,7 @@ odin run tool/reports -- help
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![Report viewer: a benchmark report with its section list and a table (Karl2D).](demo_common/captures/karl2d/numbers_convolution.png)
+<img src="demo_common/captures/karl2d/numbers_convolution.png" alt="Report viewer: a benchmark report with its section list and a table (Karl2D)." width="480">
 
 A report is a title, some facts, and sections made of blocks: paragraphs, tables, lists of facts, checks (pass / fail), findings (issues with a severity), charts and code. It is for anything that is
 measured, checked or found: benchmark results, test runs, time and size budgets, the comparison of two versions, the progress of a task, the findings of a review, the history of a measurement.

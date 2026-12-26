@@ -11,7 +11,7 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-![Sprite demo: an animated sprite and a flipped copy with transform sliders (Karl2D).](demo_common/captures/karl2d/sprite_sprite_end.png)
+<img src="demo_common/captures/karl2d/sprite_sprite_end.png" alt="Sprite demo: an animated sprite and a flipped copy with transform sliders (Karl2D)." width="480">
 
 - Playing sequential rectangle sections from texture.
 - frame rate, origin point, scale, rotation

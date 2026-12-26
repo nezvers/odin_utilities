@@ -18,9 +18,9 @@ odin run tool/spzconvert -- in.spz|in.ply out.spz [--fast|--best] [--stored] [--
 odin run tool/inspect -- ../assets/gaussian_splats/plush.splat       # import a capture and print what is left (add a number for the budget, --flip-y)
 ```
 
-![Gaussian splats demo: the splat garden drawn from a camera (Karl2D).](demo_common/captures/karl2d/splats_end.png)
+<img src="demo_common/captures/karl2d/splats_end.png" alt="Gaussian splats demo: the splat garden drawn from a camera (Karl2D)." width="480">
 
-![Gaussian splats demo: splats blended with solid objects in the scene (Karl2D).](demo_common/captures/karl2d/splats_objects.png)
+<img src="demo_common/captures/karl2d/splats_objects.png" alt="Gaussian splats demo: splats blended with solid objects in the scene (Karl2D)." width="480">
 
 Gaussian splats on the CPU: reading the `.splat` stream (32 bytes a splat) and getting a capture ready to draw. No engine, no allocation: you give every buffer. Imports `core` only.
 

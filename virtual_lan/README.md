@@ -13,7 +13,7 @@ odin run tool/speed                       # download rate and added delay on a s
 odin run tool/check -- host               # real network check, host side (prints a code); the guest: odin run tool/check -- join <code>
 ```
 
-![Fake LAN room demo: the host page with the Terraria preset (Karl2D).](demo_common/captures/karl2d/terraria.png)
+<img src="demo_common/captures/karl2d/terraria.png" alt="Fake LAN room demo: the host page with the Terraria preset (Karl2D)." width="480">
 
 Play LAN co-op games over the internet without a VPN driver or administrator rights. One player hosts a room and picks the game; friends join with a pasted code (p2p hole punching, relays as fallback). On every friend's computer the game's ports are opened and forwarded to the host's game, and the host's "game found on the LAN" announcements are repeated on their network, so the game's LAN list shows the host.
 
