@@ -10,6 +10,7 @@ import p2p "../"
 import demo "../demo_common"
 import relay "../relay"
 import sim "../sim_sync"
+import sim_link "../sim_sync_link"
 
 // The rollback match of the demos, played by a host and a guest that only know a relay on this computer: the same hashes at both ends is the proof that the Link works over it
 @(test)
@@ -434,6 +435,104 @@ test_the_match_survives_two_lost_hosts :: proc(t: ^testing.T) {
     testing.expect(t, ok_a && ok_b, "hashes in the ring")
     testing.expect_value(t, hash_a, hash_b)
     testing.expect(t, demo.rollback_in_step(games[2]) && demo.rollback_in_step(games[3]), "no desync reported")
+}
+
+// A watcher is in the room when the host is lost: it follows the room to the new host, is welcomed again, takes the world again and plays on, in the same match.
+@(test)
+test_a_watcher_follows_the_match_to_the_new_host :: proc(t: ^testing.T) {
+    server: Server
+    server.tcp, server.http = new(relay.TcpServer), new(relay.HttpServer)
+    defer { free(server.tcp); free(server.http) }
+    port, tcp_ok := relay.TcpServerInit(server.tcp, net.IP4_Loopback, 0)
+    http_port, http_ok := relay.HttpServerInit(server.http, &server.tcp.relay, net.IP4_Loopback, 0, "")
+    testing.expect(t, tcp_ok && http_ok)
+    if !tcp_ok || !http_ok { return }
+    defer relay.TcpServerClose(server.tcp)
+    defer relay.HttpServerClose(server.http)
+    worker: ^thread.Thread = thread.create_and_start_with_data(&server, server_run)
+    defer { sync.atomic_store(&server.stop, true); thread.join(worker); thread.destroy(worker) }
+
+    PLAYERS :: 4
+    matches: [PLAYERS]RelayMatch
+    games: [PLAYERS]^demo.Rollback
+    for i in 0 ..< PLAYERS { games[i] = new(demo.Rollback) }
+    defer { for i in 0 ..< PLAYERS { RelayMatchClose(&matches[i]); free(games[i]) } }
+    testing.expect(t, RelayMatchHost(&matches[0], games[0], net.IP4_Loopback, port, http_port, "match10"))
+    now: i64 = 1000
+    alive: [PLAYERS]bool = true
+    step :: proc(matches: ^[PLAYERS]RelayMatch, alive: [PLAYERS]bool, now: ^i64) {
+        now^ += 16
+        for i in 0 ..< PLAYERS {
+            if alive[i] && matches[i].client != nil { RelayMatchUpdate(&matches[i], now^) }
+        }
+        time.sleep(time.Millisecond)
+    }
+    play :: proc(games: [PLAYERS]^demo.Rollback, alive: [PLAYERS]bool, frame: int, now: i64) {
+        pattern := [?]demo.Buttons{demo.RIGHT, demo.DOWN, demo.LEFT, demo.UP, demo.RIGHT | demo.DOWN, demo.LEFT | demo.UP}
+        for game, i in games {
+            if alive[i] && game.link != nil { demo.rollback_update(game, pattern[(frame / (30 + 7 * i) + i) % len(pattern)] if game.me >= 0 else demo.Buttons(0), 0.016, now) }
+        }
+    }
+    for guest in 1 ..= 2 {
+        testing.expect(t, RelayMatchGuest(&matches[guest], games[guest], net.IP4_Loopback, port, http_port, "match10"))
+        for _ in 0 ..< 600 {
+            step(&matches, alive, &now)
+            if p2p.LinkPeerCount(matches[0].link) == guest && p2p.LinkPeerCount(matches[guest].link) == 1 { break }
+        }
+    }
+    roster: [p2p.MAX_PEERS]int
+    testing.expect_value(t, demo.rollback_start_host(games[0], matches[0].link, 5, &roster), 3)
+    for player in roster {
+        if player == 0 { continue }
+        testing.expect(t, demo.rollback_start_guest(games[player], matches[player].link, 5, player, 3))
+    }
+    frame: int
+    for ; frame < 900; frame += 1 {
+        step(&matches, alive, &now)
+        play(games, alive, frame, now)
+    }
+    // the watcher comes in
+    testing.expect(t, RelayMatchGuest(&matches[3], games[3], net.IP4_Loopback, port, http_port, "match10"))
+    for _ in 0 ..< 600 {
+        step(&matches, alive, &now)
+        play(games, alive, frame, now)
+        frame += 1
+        if p2p.LinkPeerCount(matches[3].link) == 1 { break }
+    }
+    testing.expect(t, demo.rollback_start_spectator(games[3], matches[3].link, 5, 3))
+    games[3].asked = true            // it never asks to play: it stays a watcher
+    for _ in 0 ..< 400 {
+        step(&matches, alive, &now)
+        play(games, alive, frame, now)
+        frame += 1
+    }
+    testing.expect_value(t, games[3].join.state, sim_link.JoinState.DONE)
+    // the host is lost
+    ClientClose(matches[0].client)
+    alive[0] = false
+    for ; frame < 6000; frame += 1 {
+        step(&matches, alive, &now)
+        play(games, alive, frame, now)
+        if frame > 1500 && matches[1].handoffs == 1 && matches[2].handoffs == 1 && matches[3].handoffs == 1 && games[3].join.state == .DONE && !games[3].following { break }
+    }
+    for _ in 0 ..< 600 {
+        step(&matches, alive, &now)
+        play(games, alive, frame, now)
+        frame += 1
+    }
+    testing.expect_value(t, matches[3].handoffs, 1)
+    testing.expect(t, games[1].is_host)
+    testing.expect_value(t, games[3].me, 0)        // welcomed again, in step, it asked to play and the new host admitted it into the lowest free slot (the old host's)
+    testing.expect_value(t, games[3].join.state, sim_link.JoinState.DONE)
+    confirmed: int = min(sim.SyncConfirmedTick(&games[1].sync), sim.SyncConfirmedTick(&games[2].sync), sim.SyncConfirmedTick(&games[3].sync))
+    testing.expect(t, confirmed > 1300, "the watcher is as far as the players")
+    first, ok_first := sim.SyncHash(&games[1].sync, confirmed)
+    testing.expect(t, ok_first)
+    for game in games[2:] {
+        hash, ok := sim.SyncHash(&game.sync, confirmed)
+        testing.expect(t, ok)
+        testing.expect_value(t, hash, first)
+    }
 }
 
 @(private = "file")
