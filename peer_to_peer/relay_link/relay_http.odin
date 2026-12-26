@@ -13,6 +13,14 @@ import relay "../relay"
 
 HTTP_TIMEOUT_MS :: 5000
 
+// POST /rooms?name=N: makes the room, returns the secret of its host (409: the name is taken)
+HttpCreateRoom :: proc(address: net.IP4_Address, port: int, room: string) -> (host_secret: relay.Secret, status: int) {
+    body, code := request(address, port, fmt.tprintf("POST /rooms?name=%s HTTP/1.1\r\nHost: relay\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", room))
+    if code != 200 { return {}, code }
+    secret, ok := json_secret(body, "host_secret")
+    return secret, 200 if ok else 0
+}
+
 // GET /rooms/N/join: the secret a guest logs in with
 HttpJoin :: proc(address: net.IP4_Address, port: int, room: string) -> (client_secret: relay.Secret, ok: bool) {
     body, status := request(address, port, fmt.tprintf("GET /rooms/%s/join HTTP/1.1\r\nHost: relay\r\nConnection: close\r\n\r\n", room))

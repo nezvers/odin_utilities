@@ -1,0 +1,107 @@
+#+build !js
+package relay_link
+
+// What a game does to play a rollback match through the relay and to survive the loss of its host: one `RelayMatch` per computer. `RelayMatchUpdate` every frame (before
+// `rollback_update`) runs the relay client and the Link and, when the host is gone for good, the handoff:
+//
+//   - every guest sees `rollback_host_lost` and works out the same successor (`rollback_next_host`);
+//   - the successor claims the room with the guests' secret and the generation it knows (`HttpClaim`), logs in as the host on a spare Link and calls `rollback_become_host`;
+//   - the other guests ask the relay for the room's current secret every HANDOFF_POLL_MS (`HttpJoin`): a new secret means the room was handed over, so they move their relay
+//     connection to a spare Link (`ClientAttach`) and call `rollback_follow`; the new host greets them through the relay as it did the first guests.
+//
+// A claim that is refused (409 someone else was faster or the generation moved on, 403 the room still has its host: the host is cut off but not gone) is tried again after
+// HANDOFF_POLL_MS, as long as the host stays lost. The Links are big (4.4 MB each): both are allocated at the start, the spare one waits for the handoff.
+
+import "core:net"
+import p2p ".."
+import demo "../demo_common"
+import relay "../relay"
+
+HANDOFF_POLL_MS :: 500
+
+RelayMatch :: struct {
+    game:         ^demo.Rollback,
+    address:      net.IP4_Address,
+    port:         int,                            // the relay's TCP port
+    http_port:    int,
+    room:         [relay.NAME_MAX]u8,
+    room_length:  int,
+    client_secret: relay.Secret,                  // the room's guest secret as far as this computer knows
+    generation:   int,                            // the generation of the room as far as it knows
+    client:       ^Client,
+    link:         ^p2p.Link,
+    spare_client: ^Client,
+    spare_link:   ^p2p.Link,
+    next_try_ms:  i64,
+    claimed:      bool,                           // this computer claimed the room and has `rollback_become_host` still to do
+    handoffs:     int,                            // how often the host changed under this match
+}
+
+// A host: makes the room over HTTP and logs in. `game` is started by the caller once a guest is connected (`rollback_start_host`). false: no room (taken or no relay).
+RelayMatchHost :: proc(match: ^RelayMatch, game: ^demo.Rollback, address: net.IP4_Address, port: int, http_port: int, room: string, config: p2p.LinkConfig = {}) -> bool {
+    host_secret, status := HttpCreateRoom(address, http_port, room)
+    if status != 200 { return false }
+    guest_secret, joined := HttpJoin(address, http_port, room)
+    if !joined { return false }
+    open(match, game, address, port, http_port, room, guest_secret)
+    return ClientOpenHost(match.client, match.link, address, port, room, host_secret, config)
+}
+
+// A guest of an existing room
+RelayMatchGuest :: proc(match: ^RelayMatch, game: ^demo.Rollback, address: net.IP4_Address, port: int, http_port: int, room: string, config: p2p.LinkConfig = {}) -> bool {
+    guest_secret, joined := HttpJoin(address, http_port, room)
+    if !joined { return false }
+    open(match, game, address, port, http_port, room, guest_secret)
+    return ClientOpenGuest(match.client, match.link, address, port, room, guest_secret, config)
+}
+
+@(private)
+open :: proc(match: ^RelayMatch, game: ^demo.Rollback, address: net.IP4_Address, port: int, http_port: int, room: string, guest_secret: relay.Secret) {
+    match^ = {game = game, address = address, port = port, http_port = http_port, client_secret = guest_secret}
+    match.room_length = copy(match.room[:], room)
+    match.client, match.link = new(Client), new(p2p.Link)
+    match.spare_client, match.spare_link = new(Client), new(p2p.Link)
+}
+
+RelayMatchClose :: proc(match: ^RelayMatch) {
+    if match.client != nil { ClientClose(match.client) }
+    if match.spare_client != nil { ClientClose(match.spare_client) }
+    free(match.client); free(match.link); free(match.spare_client); free(match.spare_link)
+    match^ = {}
+}
+
+// Every frame: the relay client and the Link, and the handoff when the host is lost
+RelayMatchUpdate :: proc(match: ^RelayMatch, now_ms: i64) {
+    ClientUpdate(match.client, match.link, now_ms)
+    p2p.LinkUpdate(match.link, now_ms)
+    game: ^demo.Rollback = match.game
+    if game == nil || game.sync.tick == 0 { return }
+    if match.claimed {
+        // the room is ours; the old host leaves the match as soon as a checkpoint exists
+        if demo.rollback_become_host(game, match.link) { match.claimed = false }
+        return
+    }
+    if !demo.rollback_host_lost(game) || now_ms < match.next_try_ms { return }
+    match.next_try_ms = now_ms + HANDOFF_POLL_MS
+    room: string = string(match.room[:match.room_length])
+    if demo.rollback_next_host(game) == game.me {
+        host_secret, client_secret, generation, status := HttpClaim(match.address, match.http_port, room, match.client_secret, u32(game.me), match.generation)
+        if status != 200 { return }                       // somebody else was faster, or the host is still on the relay: asked again
+        match.client_secret, match.generation = client_secret, generation
+        ClientClose(match.client)
+        match.client, match.spare_client = match.spare_client, match.client
+        match.link, match.spare_link = match.spare_link, match.link
+        if !ClientOpenHost(match.client, match.link, match.address, match.port, room, host_secret) { return }
+        match.claimed, match.handoffs = true, match.handoffs + 1
+        if demo.rollback_become_host(game, match.link) { match.claimed = false }
+        return
+    }
+    // not the successor: has the room been handed over?
+    current, ok := HttpJoin(match.address, match.http_port, room)
+    if !ok || current == match.client_secret { return }
+    match.client_secret, match.generation = current, match.generation + 1
+    ClientAttach(match.client, match.spare_link, current)
+    match.link, match.spare_link = match.spare_link, match.link
+    demo.rollback_follow(game, match.link)
+    match.handoffs += 1
+}

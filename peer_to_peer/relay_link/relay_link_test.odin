@@ -203,58 +203,68 @@ test_the_match_survives_lost_relay_connections :: proc(t: ^testing.T) {
     for game in games { testing.expect(t, demo.rollback_in_step(game), "no desync reported") }
 }
 
-// The host disappears for good. The relay keeps the room (its guests wait), the elected guest claims it (generation 1), hosts on a new Link, the other guest follows onto
-// a new Link, and the match goes on without the first player, the same world on both.
+@(private = "file")
+Server :: struct {
+    tcp:  ^relay.TcpServer,
+    http: ^relay.HttpServer,
+    stop: bool,
+}
+
+// The relay's thread: TCP and HTTP side on one thread, as the program does (the clients call HTTP and block, so the relay must run while they wait)
+@(private = "file")
+server_run :: proc(data: rawptr) {
+    server: ^Server = cast(^Server)data
+    start: time.Tick = time.tick_now()
+    for !sync.atomic_load(&server.stop) {
+        now: i64 = i64(time.duration_milliseconds(time.tick_since(start))) + 1000
+        relay.TcpServerUpdate(server.tcp, now)
+        relay.HttpServerUpdate(server.http, now)
+        time.sleep(time.Millisecond)
+    }
+}
+
+// The host disappears for good. The elected guest claims the room (generation 1), hosts on a new Link, the other guest follows onto a new Link, and the match goes on without the
+// first player, the same world on both. The game's side of it is `RelayMatch` (match.odin): the test only plays and stops the host.
 @(test)
 test_the_match_goes_on_with_a_guest_as_the_new_host :: proc(t: ^testing.T) {
-    server: ^relay.TcpServer = new(relay.TcpServer)
-    defer free(server)
-    port, bound := relay.TcpServerInit(server, net.IP4_Loopback, 0)
-    testing.expect(t, bound)
-    if !bound { return }
-    defer relay.TcpServerClose(server)
+    server: Server
+    server.tcp, server.http = new(relay.TcpServer), new(relay.HttpServer)
+    defer { free(server.tcp); free(server.http) }
+    port, tcp_ok := relay.TcpServerInit(server.tcp, net.IP4_Loopback, 0)
+    http_port, http_ok := relay.HttpServerInit(server.http, &server.tcp.relay, net.IP4_Loopback, 0, "")
+    testing.expect(t, tcp_ok && http_ok)
+    if !tcp_ok || !http_ok { return }
+    defer relay.TcpServerClose(server.tcp)
+    defer relay.HttpServerClose(server.http)
+    worker: ^thread.Thread = thread.create_and_start_with_data(&server, server_run)
+    defer { sync.atomic_store(&server.stop, true); thread.join(worker); thread.destroy(worker) }
+
+    matches: [3]RelayMatch
+    games: [3]^demo.Rollback
+    for i in 0 ..< 3 { games[i] = new(demo.Rollback) }
+    defer { for i in 0 ..< 3 { RelayMatchClose(&matches[i]); free(games[i]) } }
+    testing.expect(t, RelayMatchHost(&matches[0], games[0], net.IP4_Loopback, port, http_port, "match6"))
     now: i64 = 1000
-    host_secret, _ := relay.RelayCreateRoom(&server.relay, "match6", now)
-    client_secret, _ := relay.RelayJoin(&server.relay, "match6")
-    clients: [3]^Client
-    links: [3]^p2p.Link
-    spare_clients: [3]^Client                          // the clients and Links of the handoff
-    spare_links: [3]^p2p.Link
-    for i in 0 ..< 3 {
-        clients[i], links[i] = new(Client), new(p2p.Link)
-        spare_clients[i], spare_links[i] = new(Client), new(p2p.Link)
-    }
-    // `clients` and `links` change places with the spare ones at the handoff: free what was allocated
-    owned_clients, owned_links := clients, links
-    defer { for i in 0 ..< 3 { ClientClose(owned_clients[i]); ClientClose(spare_clients[i]); free(owned_clients[i]); free(owned_links[i]); free(spare_clients[i]); free(spare_links[i]) } }
-    testing.expect(t, ClientOpenHost(clients[0], links[0], net.IP4_Loopback, port, "match6", host_secret))
-    alive: [3]bool = {true, true, true}
-    step :: proc(server: ^relay.TcpServer, clients: ^[3]^Client, links: ^[3]^p2p.Link, alive: ^[3]bool, now: ^i64) {
+    step :: proc(matches: ^[3]RelayMatch, alive: [3]bool, now: ^i64) {
         now^ += 16
-        relay.TcpServerUpdate(server, now^)
         for i in 0 ..< 3 {
-            if alive[i] && clients[i].room_length > 0 && !clients[i].stopped {
-                ClientUpdate(clients[i], links[i], now^)
-                p2p.LinkUpdate(links[i], now^)
-            }
+            if alive[i] && matches[i].client != nil { RelayMatchUpdate(&matches[i], now^) }
         }
         time.sleep(time.Millisecond)
     }
+    alive: [3]bool = {true, true, true}
     for guest in 1 ..= 2 {
-        testing.expect(t, ClientOpenGuest(clients[guest], links[guest], net.IP4_Loopback, port, "match6", client_secret))
-        for _ in 0 ..< 300 {
-            step(server, &clients, &links, &alive, &now)
-            if p2p.LinkPeerCount(links[0]) == guest && p2p.LinkPeerCount(links[guest]) == 1 { break }
+        testing.expect(t, RelayMatchGuest(&matches[guest], games[guest], net.IP4_Loopback, port, http_port, "match6"))
+        for _ in 0 ..< 600 {
+            step(&matches, alive, &now)
+            if p2p.LinkPeerCount(matches[0].link) == guest && p2p.LinkPeerCount(matches[guest].link) == 1 { break }
         }
     }
-    games: [3]^demo.Rollback
-    for i in 0 ..< 3 { games[i] = new(demo.Rollback) }
-    defer { for game in games { free(game) } }
     roster: [p2p.MAX_PEERS]int
-    testing.expect_value(t, demo.rollback_start_host(games[0], links[0], 5, &roster), 3)
+    testing.expect_value(t, demo.rollback_start_host(games[0], matches[0].link, 5, &roster), 3)
     for player in roster {
         if player == 0 { continue }
-        testing.expect(t, demo.rollback_start_guest(games[player], links[player], 5, player, 3))
+        testing.expect(t, demo.rollback_start_guest(games[player], matches[player].link, 5, player, 3))
     }
     play :: proc(games: [3]^demo.Rollback, alive: [3]bool, frame: int, now: i64) {
         pattern := [?]demo.Buttons{demo.RIGHT, demo.DOWN, demo.LEFT, demo.UP, demo.RIGHT | demo.DOWN, demo.LEFT | demo.UP}
@@ -263,48 +273,23 @@ test_the_match_goes_on_with_a_guest_as_the_new_host :: proc(t: ^testing.T) {
         }
     }
     for frame in 0 ..< 300 {
-        step(server, &clients, &links, &alive, &now)
+        step(&matches, alive, &now)
         play(games, alive, frame, now)
     }
     // the host's computer is gone: its relay connection ends, its Link goes silent
-    ClientClose(clients[0])
+    ClientClose(matches[0].client)
     alive[0] = false
-    migrated: [3]bool
-    new_client_secret: relay.Secret
-    generation: int = -1
-    for frame in 300 ..< 2500 {
-        step(server, &clients, &links, &alive, &now)
+    for frame in 300 ..< 3500 {
+        step(&matches, alive, &now)
         play(games, alive, frame, now)
-        for guest in 1 ..= 2 {
-            if migrated[guest] || !demo.rollback_host_lost(games[guest]) { continue }
-            if demo.rollback_next_host(games[guest]) == guest {
-                // the elected guest: claim the room, host on a new Link
-                new_host_secret, new_secret, claimed_generation, fault := relay.RelayClaim(&server.relay, "match6", client_secret, u32(guest), 0, now)
-                testing.expect_value(t, fault, relay.Fault.NONE)
-                testing.expect_value(t, claimed_generation, 1)
-                new_client_secret, generation = new_secret, claimed_generation
-                ClientClose(clients[guest])
-                testing.expect(t, ClientOpenHost(spare_clients[guest], spare_links[guest], net.IP4_Loopback, port, "match6", new_host_secret))
-                clients[guest], links[guest] = spare_clients[guest], spare_links[guest]
-                if !demo.rollback_become_host(games[guest], links[guest]) {
-                    testing.expect(t, false, "no checkpoint to hand over")
-                    return
-                }
-                migrated[guest] = true
-            } else if generation >= 0 {
-                // the others, once the room is handed over: a new Link for the new host
-                ClientAttach(clients[guest], spare_links[guest], new_client_secret)
-                links[guest] = spare_links[guest]
-                testing.expect(t, demo.rollback_follow(games[guest], links[guest]))
-                migrated[guest] = true
-            }
-        }
-        if migrated[1] && migrated[2] && frame > 1500 { break }
+        if matches[1].handoffs >= 1 && matches[2].handoffs >= 1 && !matches[1].claimed && games[2].link == matches[2].link && !games[2].following && frame > 600 { break }
     }
-    testing.expect(t, migrated[1] && migrated[2], "both guests switched")
+    testing.expect_value(t, matches[1].handoffs, 1)
+    testing.expect_value(t, matches[2].handoffs, 1)
+    testing.expect_value(t, matches[1].generation, 1)
     for frame in 0 ..< 600 {
-        step(server, &clients, &links, &alive, &now)
-        play(games, alive, 2500 + frame, now)
+        step(&matches, alive, &now)
+        play(games, alive, 3500 + frame, now)
     }
     a, b := &games[1].sync, &games[2].sync
     testing.expect(t, games[1].is_host && !games[2].is_host)
