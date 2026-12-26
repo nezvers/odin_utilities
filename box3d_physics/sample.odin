@@ -350,7 +350,7 @@ SampleHost :: struct {
     browser_scroll: f32,
     margin_top: f32,        // keeps the controls panel below demo buttons
     show_ui: bool,
-    show_text: bool,
+    show_text: bool,        // the sample's text lines (DrawTextLine); the status line stays
     draw_options: DrawPanelOptions,
     render: RenderPanel,
 }
@@ -854,6 +854,7 @@ hostText :: proc(host: ^SampleHost) {
     x: f32 = (BROWSER_WIDTH + 8) if host.show_ui else 8
     y: f32 = 6
     for i in 0 ..< ctx.text_count {
+        if !host.show_text { break }
         host.backend.text(string(ctx.text[i][:ctx.text_length[i]]), {x, y}, 16, {255, 255, 255, 255})
         y += 19
     }

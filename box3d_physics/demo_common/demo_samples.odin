@@ -42,6 +42,8 @@ demo_samples: kit.Demo = {
     finit = finit,
     update = update,
     draw = draw,
+    // the pictures repeat pixel for pixel (a fixed step, no clock): 46 pixels catch a lost shadow, which 0.2 % (1 843) let pass
+    capture_max_bad = 0.00005,
     script = nil,           // built by buildScript: a picture for the first sample of every category, a run of all the others
 }
 
@@ -273,7 +275,11 @@ buildScript :: proc "contextless" () {
         sample: ^b3_odin.Sample = b3_odin.GetSample(index)
         script_buffer[count] = kit.Tap(.RIGHT_BRACKET)
         script_buffer[count + 1] = kit.Wait(SAMPLE_FRAMES)
-        script_buffer[count + 2] = kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.step_count > SAMPLE_FRAMES / 2 }, "the next sample runs")
+        // the Tree samples print times they measure with the clock: their text is off for the picture (a capture in the frame of this check)
+        script_buffer[count + 2] = kit.Check(proc(ctx: ^kit.Context) -> bool {
+            host.show_text = b3_odin.GetSample(host.selected).category != "Tree"
+            return host.ctx.step_count > SAMPLE_FRAMES / 2
+        }, "the next sample runs")
         if sample.category != last_category {
             last_category = sample.category
             name: string = fmt.aprintf("box3d_physics_%s_%s", pictureName(sample.category), pictureName(sample.name))

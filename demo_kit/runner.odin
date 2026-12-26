@@ -22,9 +22,11 @@ Demo :: struct {
     script: []Step,             // what a test plays into the input, and the checks that say it is right
     rules: []Step,              // Always and Never steps that hold whatever the input is: in force during the script, the smoke test and random play
     fit: Rect,                  // optional: the part of the picture that has to stay visible. In a smaller window (a tiling window manager) the demo is drawn shrunk to fit and the mouse mapped back
+    capture_max_bad: f32,       // optional: the part of the pixels a Capture may have off (0: CAPTURE_MAX_BAD). A demo that draws the same picture every run takes less, so a small change (a lost shadow) fails
 }
 
 MENU_WIDTH :: 170
+CAPTURE_MAX_BAD :: f32(0.002)   // the part of the pixels a Capture may have off, unless the demo sets its own (capture.odin)
 MENU_BUTTON_HEIGHT :: 24
 MENU_MARGIN :: 8
 SMOKE_TEST_FRAMES :: 60         // a demo without a script is run this long, to see that it starts, updates and draws
@@ -368,7 +370,8 @@ TestAll :: proc(demos: []Demo, backend: ^Backend, max_frames: int = 36000) -> (t
 @(private)
 runnerCapture :: proc(runner: ^Runner) {
     player: ^Player = &runner.player
-    result, message := CaptureCompare(&runner.ctx, player.capture_file, player.capture_name, player.capture_frames[:player.capture_frame_count])
+    max_bad: f32 = runner.demos[runner.current].capture_max_bad
+    result, message := CaptureCompare(&runner.ctx, player.capture_file, player.capture_name, player.capture_frames[:player.capture_frame_count], max_bad if max_bad > 0 else CAPTURE_MAX_BAD)
     Logf(player.log, &runner.ctx, .REACTION, "capture %q %v%s%s", player.capture_name, result, ": " if message != "" else "", message)
     #partial switch result {
     case .SKIPPED: player.report.captures_skipped += 1
