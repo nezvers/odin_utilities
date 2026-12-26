@@ -189,3 +189,49 @@ test_an_address_with_many_wrong_secrets_or_new_rooms_gets_429 :: proc(t: ^testin
     testing.expect(t, strings.has_prefix(response, "HTTP/1.1 429"))
     testing.expect(t, RelayStats(relay).refused >= 2)
 }
+
+@(test)
+test_behind_a_proxy_the_limit_follows_the_forwarded_address :: proc(t: ^testing.T) {
+    relay: ^Relay = new(Relay)
+    defer free(relay)
+    RelayInit(relay, nil, proc(user: rawptr, connection: u32, data: []byte) {}, proc(user: rawptr, connection: u32) {})
+    http: ^HttpServer = new(HttpServer)
+    defer free(http)
+    port, ok := HttpServerInit(http, relay, net.IP4_Loopback, 0, "operator")
+    if !testing.expect(t, ok) { return }
+    defer HttpServerClose(http)
+    http.trust_proxy = true
+    now: i64
+    buffer: [1024]u8
+    for _ in 0 ..< FAILED_MAX {
+        request(http, port, "POST /drain HTTP/1.1\r\nX-Forwarded-For: 203.0.113.5\r\nX-Admin-Key: guess\r\n\r\n", &now, buffer[:])
+    }
+    response: string = request(http, port, "GET /status HTTP/1.1\r\nX-Forwarded-For: 203.0.113.5\r\n\r\n", &now, buffer[:])
+    testing.expect(t, strings.has_prefix(response, "HTTP/1.1 429"))
+    // another client behind the same proxy is not affected, nor is the proxy itself
+    response = request(http, port, "GET /status HTTP/1.1\r\nX-Forwarded-For: 203.0.113.6\r\n\r\n", &now, buffer[:])
+    testing.expect(t, strings.has_prefix(response, "HTTP/1.1 200"))
+    response = request(http, port, "GET /status HTTP/1.1\r\n\r\n", &now, buffer[:])
+    testing.expect(t, strings.has_prefix(response, "HTTP/1.1 200"))
+}
+
+@(test)
+test_without_trust_the_forwarded_header_is_ignored :: proc(t: ^testing.T) {
+    relay: ^Relay = new(Relay)
+    defer free(relay)
+    RelayInit(relay, nil, proc(user: rawptr, connection: u32, data: []byte) {}, proc(user: rawptr, connection: u32) {})
+    http: ^HttpServer = new(HttpServer)
+    defer free(http)
+    port, ok := HttpServerInit(http, relay, net.IP4_Loopback, 0, "operator")
+    if !testing.expect(t, ok) { return }
+    defer HttpServerClose(http)
+    now: i64
+    buffer: [1024]u8
+    for i in 0 ..< FAILED_MAX {
+        text: string = fmt.tprintf("POST /drain HTTP/1.1\r\nX-Forwarded-For: 203.0.113.%d\r\nX-Admin-Key: guess\r\n\r\n", i)
+        request(http, port, text, &now, buffer[:])
+    }
+    // every try came from the real address, so a fresh forged address does not help
+    response: string = request(http, port, "GET /status HTTP/1.1\r\nX-Forwarded-For: 198.51.100.1\r\n\r\n", &now, buffer[:])
+    testing.expect(t, strings.has_prefix(response, "HTTP/1.1 429"))
+}

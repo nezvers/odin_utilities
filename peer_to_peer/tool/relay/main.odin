@@ -1,11 +1,14 @@
-// relay: the standalone relay of peer_to_peer/RELAY.md as a program (rooms, TCP clients, HTTP API) and a check that plays host and guest against a running one.
+// relay: the standalone relay of peer_to_peer/RELAY.md as a program (rooms, TCP and WebSocket clients, HTTP API), a check that plays host and guest against a running one, and the
+// drain that ends one without dropping a game. The deployment (TLS proxy, service) is relay/DEPLOY.md.
 //
-//   odin run tool/relay -- serve [--address 127.0.0.1] [--port 7777] [--http-port 7778] [--admin-key KEY]
+//   odin run tool/relay -- serve [--config FILE] [--address 127.0.0.1] [--port 7777] [--http-port 7778] [--admin-key KEY] [--trust-proxy]
 //   odin run tool/relay -- check [--address 127.0.0.1] [--port 7777] [--http-port 7778]
+//   odin run tool/relay -- drain [--config FILE] [--address 127.0.0.1] [--http-port 7778] [--admin-key KEY] [--wait 60]
 //
-// `serve` also reads the key from RELAY_ADMIN_KEY. It runs until it is drained and retired (`POST /drain` then `POST /retire` with the key, see relay/http_server.odin) and says
-// each minute how many rooms and players it holds. `check` makes a room through the HTTP API, connects a host and a guest over TCP, sends a message each way and exits 0 when
-// it came through. No TLS: put a TLS terminating proxy in front of a public relay.
+// Settings come from, last wins: the environment (RELAY_ADMIN_KEY), the config file (lines `name = value`, `#` starts a comment; names as the flags without `--`, `trust-proxy = true`),
+// the flags. `serve` runs until it is drained and retired and says each minute how many rooms and players it holds. `drain` stops new rooms, waits for the running games to end
+// (up to --wait seconds), then retires the relay (it exits by itself); exit 0 when it retired. `check` makes a room through the HTTP API, connects a host and a guest over TCP,
+// sends a message each way and exits 0 when it came through. No TLS: put a TLS terminating proxy in front of a public relay.
 package main
 
 import "core:fmt"
@@ -19,36 +22,81 @@ import relay "../../relay"
 DEFAULT_PORT :: 7777
 DEFAULT_HTTP_PORT :: 7778
 
-main :: proc() {
-    arguments: []string = os.args[1:]
-    if len(arguments) == 0 || (arguments[0] != "serve" && arguments[0] != "check") {
-        fmt.println("usage: relay serve|check [--address A] [--port P] [--http-port P] [--admin-key K]")
-        os.exit(2)
-    }
-    address: string = "127.0.0.1"
-    port, http_port: int = DEFAULT_PORT, DEFAULT_HTTP_PORT
-    key: string = os.get_env("RELAY_ADMIN_KEY", context.allocator)
-    for index := 1; index + 1 < len(arguments); index += 2 {
-        value: string = arguments[index + 1]
-        switch arguments[index] {
-        case "--address": address = value
-        case "--port": port, _ = strconv.parse_int(value, 10)
-        case "--http-port": http_port, _ = strconv.parse_int(value, 10)
-        case "--admin-key": key = value
-        case:
-            fmt.println("unknown option", arguments[index])
-            os.exit(2)
-        }
-    }
-    parsed, ok := net.parse_ip4_address(address)
-    if !ok {
-        fmt.println("not an IPv4 address:", address)
-        os.exit(2)
-    }
-    if arguments[0] == "serve" { serve(parsed, port, http_port, key) } else { check(parsed, port, http_port) }
+Settings :: struct {
+    address:     string,
+    port:        int,
+    http_port:   int,
+    admin_key:   string,
+    trust_proxy: bool,
+    wait:        int,                         // drain: seconds
 }
 
-serve :: proc(address: net.IP4_Address, port: int, http_port: int, key: string) {
+// One setting by its name; false when the name is unknown
+apply :: proc(settings: ^Settings, name: string, value: string) -> bool {
+    switch name {
+    case "address": settings.address = value
+    case "port": settings.port, _ = strconv.parse_int(value, 10)
+    case "http-port": settings.http_port, _ = strconv.parse_int(value, 10)
+    case "admin-key": settings.admin_key = value
+    case "trust-proxy": settings.trust_proxy = value == "true" || value == "1" || value == "yes"
+    case "wait": settings.wait, _ = strconv.parse_int(value, 10)
+    case: return false
+    }
+    return true
+}
+
+main :: proc() {
+    arguments: []string = os.args[1:]
+    if len(arguments) == 0 || (arguments[0] != "serve" && arguments[0] != "check" && arguments[0] != "drain") {
+        fmt.println("usage: relay serve|check|drain [--config FILE] [--address A] [--port P] [--http-port P] [--admin-key K] [--trust-proxy] [--wait SECONDS]")
+        os.exit(2)
+    }
+    settings: Settings = {address = "127.0.0.1", port = DEFAULT_PORT, http_port = DEFAULT_HTTP_PORT, admin_key = os.get_env("RELAY_ADMIN_KEY", context.allocator), wait = 60}
+    for index := 1; index + 1 < len(arguments); index += 1 {
+        if arguments[index] == "--config" {
+            data, error := os.read_entire_file(arguments[index + 1], context.allocator)
+            if error != nil {
+                fmt.println("cannot read", arguments[index + 1])
+                os.exit(2)
+            }
+            text: string = string(data)
+            for raw in strings.split_lines_iterator(&text) {
+                line: string = strings.trim_space(raw)
+                if len(line) == 0 || line[0] == '#' { continue }
+                equals: int = strings.index_byte(line, '=')
+                if equals < 0 || !apply(&settings, strings.trim_space(line[:equals]), strings.trim_space(line[equals + 1:])) {
+                    fmt.println("not understood in the config file:", line)
+                    os.exit(2)
+                }
+            }
+        }
+    }
+    for index := 1; index < len(arguments); index += 1 {
+        flag: string = arguments[index]
+        if flag == "--config" { index += 1; continue }
+        if flag == "--trust-proxy" { settings.trust_proxy = true; continue }
+        if !strings.has_prefix(flag, "--") || index + 1 >= len(arguments) || !apply(&settings, flag[2:], arguments[index + 1]) {
+            fmt.println("unknown option or missing value:", flag)
+            os.exit(2)
+        }
+        index += 1
+    }
+    parsed, ok := net.parse_ip4_address(settings.address)
+    if !ok {
+        fmt.println("not an IPv4 address:", settings.address)
+        os.exit(2)
+    }
+    switch arguments[0] {
+    case "serve": serve(parsed, settings)
+    case "drain": drain(parsed, settings)
+    case: check(parsed, settings.port, settings.http_port)
+    }
+}
+
+serve :: proc(address: net.IP4_Address, settings: Settings) {
+    port: int = settings.port
+    http_port: int = settings.http_port
+    key: string = settings.admin_key
     tcp: ^relay.TcpServer = new(relay.TcpServer)
     http: ^relay.HttpServer = new(relay.HttpServer)
     bound, ok := relay.TcpServerInit(tcp, address, port)
@@ -56,12 +104,13 @@ serve :: proc(address: net.IP4_Address, port: int, http_port: int, key: string) 
         fmt.println("cannot listen on port", port)
         os.exit(1)
     }
+    tcp.trust_proxy, http.trust_proxy = settings.trust_proxy, settings.trust_proxy
     http_bound, http_ok := relay.HttpServerInit(http, &tcp.relay, address, http_port, key)
     if !http_ok {
         fmt.println("cannot listen on port", http_port)
         os.exit(1)
     }
-    fmt.printfln("relay: clients on %d, HTTP on %d%s", bound, http_bound, "" if len(key) > 0 else " (no admin key: drain and retire are off)")
+    fmt.printfln("relay: clients on %d, HTTP on %d%s%s", bound, http_bound, "" if len(key) > 0 else " (no admin key: drain and retire are off)", " (client addresses from X-Forwarded-For)" if settings.trust_proxy else "")
     start: time.Tick = time.tick_now()
     last_update, last_report: i64
     for {
@@ -178,4 +227,28 @@ check :: proc(address: net.IP4_Address, port: int, http_port: int) {
     n = frame_take(guest, out[:])
     if n != 2 || out[0] != 7 || out[1] != 9 { fail("host data did not reach the guest") }
     fmt.println("RESULT relay check passed")
+}
+
+// ---- drain
+
+// POST with the admin key; the status line of the answer
+admin_call :: proc(address: net.IP4_Address, port: int, path: string, key: string) -> string {
+    return http_call(address, port, fmt.tprintf("POST %s HTTP/1.1\r\nHost: relay\r\nX-Admin-Key: %s\r\n\r\n", path, key))
+}
+
+drain :: proc(address: net.IP4_Address, settings: Settings) {
+    if len(settings.admin_key) == 0 { fail("no admin key (--admin-key, the config file or RELAY_ADMIN_KEY)") }
+    drained: string = admin_call(address, settings.http_port, "/drain", settings.admin_key)
+    if !strings.has_prefix(drained, "HTTP/1.1 200") { fail(fmt.tprintf("drain refused: %s", drained)) }
+    fmt.println("relay: draining, no new rooms")
+    deadline: time.Time = time.time_add(time.now(), time.Duration(settings.wait) * time.Second)
+    for {
+        retired: string = admin_call(address, settings.http_port, "/retire", settings.admin_key)
+        if strings.has_prefix(retired, "HTTP/1.1 200") {
+            fmt.println("relay: retired")
+            return
+        }
+        if time.diff(time.now(), deadline) <= 0 { fail("still holds players after the wait") }
+        time.sleep(500 * time.Millisecond)
+    }
 }

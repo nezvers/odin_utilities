@@ -156,3 +156,27 @@ test_a_page_that_sends_an_unmasked_frame_is_dropped :: proc(t: ^testing.T) {
     for _ in 0 ..< 100 { TcpServerUpdate(server, now) }
     testing.expect_value(t, RelayStats(&server.relay).connections, 0)
 }
+
+@(test)
+test_a_page_behind_a_proxy_is_refused_by_its_forwarded_address :: proc(t: ^testing.T) {
+    server: ^TcpServer = new(TcpServer)
+    defer free(server)
+    port, ok := TcpServerInit(server, net.IP4_Loopback, 0)
+    if !testing.expect(t, ok) { return }
+    defer TcpServerClose(server)
+    server.trust_proxy = true
+    now: i64
+    // the address 203.0.113.5 failed too often; the proxy's own address is not banned
+    for _ in 0 ..< FAILURES_MAX { LimiterNote(&server.limiter, 203 << 24 | 113 << 8 | 5, now) }
+    request := "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nX-Forwarded-For: 203.0.113.5\r\n\r\n"
+    banned_client, _ := client_open(port)
+    defer net.close(banned_client.socket)
+    net.send_tcp(banned_client.socket, transmute([]u8)request)
+    out: [64]u8
+    wait_frame(server, &banned_client, out[:], &now)
+    testing.expect(t, banned_client.closed)
+
+    other, other_ok := ws_open(server, port, &now)
+    testing.expect(t, other_ok)
+    net.close(other.socket)
+}

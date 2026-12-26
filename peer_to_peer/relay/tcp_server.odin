@@ -49,6 +49,7 @@ TcpServer :: struct {
     listener: net.TCP_Socket,
     open:     bool,
     limiter:  Limiter,
+    trust_proxy: bool,                        // a proxy on this computer passes the client's address in X-Forwarded-For (set before the first update)
     slots:    [MAX_CONNECTIONS]Slot,
     now:      i64,
 }
@@ -83,7 +84,7 @@ TcpServerUpdate :: proc(server: ^TcpServer, now_ms: i64) {
         net.set_blocking(client, false)
         address: u32 = AddressOf(source.address)
         id: u32 = 0
-        if !LimiterBanned(&server.limiter, address, now_ms) { id = RelayConnected(&server.relay) }
+        if (server.trust_proxy && address == LOOPBACK) || !LimiterBanned(&server.limiter, address, now_ms) { id = RelayConnected(&server.relay) }
         if id == 0 { server.relay.refused += 1; net.close(client); continue }
         slot: ^Slot = &server.slots[id & 0xFFFF]
         slot^ = {used = true, socket = client, id = id, since = now_ms, address = address, tokens = BURST, refilled = now_ms}
@@ -168,6 +169,14 @@ slot_process :: proc(server: ^TcpServer, slot: ^Slot) {
                 if end < 0 {
                     if slot.in_length >= IN_SIZE { slot.closing = true }
                     return
+                }
+                if server.trust_proxy && slot.address == LOOPBACK {
+                    if forwarded: u32 = ForwardedAddress(string(input[:end])); forwarded != 0 { slot.address = forwarded }
+                    if LimiterBanned(&server.limiter, slot.address, server.now) {
+                        server.relay.refused += 1
+                        slot.closing = true
+                        return
+                    }
                 }
                 answer: [256]u8
                 n: int = WsHandshake(string(input[:end]), answer[:])

@@ -5,6 +5,7 @@ package relay
 // addresses that are not banned, the one with the oldest window is taken over; when all are banned nothing is added. One thread owns it (the server that holds it).
 
 import "core:net"
+import "core:strings"
 import "core:testing"
 
 BANS :: 256
@@ -32,6 +33,23 @@ AddressOf :: proc(address: net.Address) -> u32 {
     ip4, ok := address.(net.IP4_Address)
     if !ok { return 0 }
     return u32(ip4[0]) << 24 | u32(ip4[1]) << 16 | u32(ip4[2]) << 8 | u32(ip4[3])
+}
+
+LOOPBACK :: u32(0x7F000001)
+
+// The address a proxy on this computer saw, from the last entry of `X-Forwarded-For` (the entry the proxy added; the ones before it came from the client). 0 when there is none.
+// Only a connection from the loopback address may be believed (`trust_proxy` of the servers): anyone else could write the header.
+ForwardedAddress :: proc(head: string) -> u32 {
+    rest: string = head
+    for line in strings.split_lines_iterator(&rest) {
+        colon: int = strings.index_byte(line, ':')
+        if colon < 0 || !strings.equal_fold(line[:colon], "X-Forwarded-For") { continue }
+        value: string = strings.trim_space(line[colon + 1:])
+        if comma := strings.last_index_byte(value, ','); comma >= 0 { value = strings.trim_space(value[comma + 1:]) }
+        address, ok := net.parse_ip4_address(value)
+        return AddressOf(address) if ok else 0
+    }
+    return 0
 }
 
 LimiterBanned :: proc(limiter: ^Limiter, address: u32, now_ms: i64) -> bool {
@@ -79,4 +97,12 @@ test_an_address_is_banned_after_max_events_in_the_window :: proc(t: ^testing.T) 
     // events spread over more than the window never add up
     for i in 0 ..< 10 { testing.expect(t, !LimiterNote(&limiter, 9, i64(i) * 1000)) }
     testing.expect(t, !LimiterBanned(&limiter, 9, 10_000))
+}
+
+@(test)
+test_the_forwarded_address_is_the_last_entry :: proc(t: ^testing.T) {
+    testing.expect_value(t, ForwardedAddress("GET / HTTP/1.1\r\nX-Forwarded-For: 203.0.113.9\r\n"), u32(203 << 24 | 0 << 16 | 113 << 8 | 9))
+    testing.expect_value(t, ForwardedAddress("GET / HTTP/1.1\r\nx-forwarded-for: 1.1.1.1, 10.0.0.2\r\n"), u32(10 << 24 | 2))
+    testing.expect_value(t, ForwardedAddress("GET / HTTP/1.1\r\nX-Forwarded-For: not an address\r\n"), u32(0))
+    testing.expect_value(t, ForwardedAddress("GET / HTTP/1.1\r\nHost: x\r\n"), u32(0))
 }

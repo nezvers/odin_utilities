@@ -49,6 +49,7 @@ HttpServer :: struct {
     open:      bool,
     admin_key: [64]u8,
     admin_length: int,
+    trust_proxy: bool,                        // as TcpServer.trust_proxy
     failures:  Limiter,
     creations: Limiter,
     slots:     [HTTP_SLOTS]HttpSlot,
@@ -127,6 +128,9 @@ http_read :: proc(server: ^HttpServer, slot: ^HttpSlot, now_ms: i64) -> bool {
     if end < 0 {
         if slot.in_length >= REQUEST_MAX { respond(slot, 431, "request too large") }
         return true
+    }
+    if server.trust_proxy && slot.address == LOOPBACK {
+        if forwarded: u32 = ForwardedAddress(request[:end]); forwarded != 0 { slot.address = forwarded }
     }
     if LimiterBanned(&server.failures, slot.address, now_ms) || LimiterBanned(&server.creations, slot.address, now_ms) {
         server.relay.refused += 1
