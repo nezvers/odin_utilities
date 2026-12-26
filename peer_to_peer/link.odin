@@ -27,7 +27,7 @@ import "core:time"
 
 MAX_PEERS :: 8
 MAX_PAYLOAD :: 1000                 // bytes of one message, keeps a datagram under the usual 1200 byte safe size
-WINDOW :: 256                       // reliable messages in flight per peer, a power of two (sequence numbers wrap on it). Each costs a MAX_PAYLOAD buffer per peer in both directions
+WINDOW :: #config(P2P_WINDOW, 256)                       // reliable messages in flight per peer, a power of two (sequence numbers wrap on it). Each costs a MAX_PAYLOAD buffer per peer in both directions (`-define:P2P_WINDOW=512` for lines above 2 MB/s with loss: the rate of a lossy line is bound by this window, 512 doubles it and doubles the memory of a Link)
 MASK_BYTES_MAX :: (WINDOW + 6) / 8  // a bit for each message of the window beyond the next one expected
 ACK_MAX :: 2 + 1 + MASK_BYTES_MAX   // next sequence expected, how many mask bytes follow (none when nothing is missing before something that arrived), the mask
 PACKET_EXTRA :: 2 + ACK_MAX + 2     // the most a kind puts before its message: sequence, acknowledgement, `after`
