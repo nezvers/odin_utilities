@@ -49,6 +49,7 @@ Every library below has its own `AGENTS.md` (`CLAUDE.md` there only imports it) 
 - Libraries import karl2d by relative path, e.g. `import "../../karl2d"` from tilemap/glue_karl2d.
 
 ## Library style (see tilemap as reference)
+- 3D drawing features live in `rendering` (decided 2026-12-26): lighting, sky and image based light, sun shadows (fit, cascades, kernels), tone mapping, colour spaces, PBR shading, shader helpers, instance buffers and render targets per framework. A library that draws (`box3d_physics`, `particles`, `gaussian_splats`, `gltf_models`, `spatial/impostor`) imports them and adds only what is its own (its shapes, its instance layout) through hooks or overrides; a feature it needs that is general goes into `rendering` first. Plan and order: `rendering/TODO.md`, "Rendering as the base".
 - Libraries are framework agnostic. Framework specific drawing lives in sub packages (`glue_raylib/`, `glue_karl2d/`) named `<lib>_<framework>.odin`.
 - No hidden allocations: user provides buffers/slices (`TilemapInit(position, size, tile_size, buffer)`). Per frame work uses fixed storage or temp memory; fail instead of growing.
 - Performance comes first: allocate once at the top level.
