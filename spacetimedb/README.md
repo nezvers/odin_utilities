@@ -5,15 +5,15 @@
 Run from this folder (`cd spacetimedb`); the commands for checking the whole repository are in the root [README](../README.md).
 
 ```sh
-odin test . -strict-style -vet                                                                                                       # tests
+odin run tool/setup   # once: clones the references (untracked), downloads the server of the release, builds the test module
 odin run arena/demo_karl2d
 odin run arena/demo_raylib
+odin test . -strict-style -vet                                                                                                       # tests
 odin run arena/tool/schema
 odin run tool/auth_live
 odin run tool/build_module -- path/to/package out.wasm
 odin run tool/generate -- --server 127.0.0.1:3000 --database chat --package game_data --library ../spacetimedb --out game/data.odin
 odin run tool/session
-odin run tool/setup
 ```
 
 SpacetimeDB (https://github.com/clockworklabs/SpacetimeDB) from Odin: set it up, run a server of your own, publish modules, connect clients, in a form a game or an application can adopt. SpacetimeDB is a

@@ -12,6 +12,8 @@ odin run demo_karl2d                      # the same demo on Karl2D (needs the K
 odin test demo_common -strict-style -vet  # demo script, headless
 ```
 
+![Ray queries against boxes, spheres and a triangle, hit points and normals (Karl2D).](demo_common/captures/karl2d/geometry3d_rays_end.png)
+
 Shapes and queries in 3D, on plain `[3]f32` vectors (`vec3`) and `core:math/linalg`, nothing allocated, builds for the web. The counterpart of [geometry2d](../geometry2d/README.md); the same procedure names (`Contains...`, `Overlaps...`, `Closest...`) with the shapes of 3D.
 
 ## Shapes

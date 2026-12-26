@@ -6,13 +6,15 @@ Run from this folder (`cd meshoptimizer`); the commands for checking the whole r
 
 ```sh
 odin run tool/build_lib                              # once: clones the meshoptimizer sources into source/ (git needed) and builds the static library into lib/ (clang++ and llvm-ar on Windows, c++ and ar elsewhere)
+odin run demo_raylib                                 # the viewer on raylib
+odin run demo_karl2d                                 # the same on Karl2D (needs the Karl2D fork next to the libraries)
 odin test . -strict-style -vet                       # bindings: struct layout, remap, simplify, codecs, meshlets, the optimization chain
 odin test ../rendering/software -strict-style -vet      # the software renderer of the viewer (see ../rendering)
 odin run tool/meshoptimizer_cli -- model.glb -o small.glb --ratio 0.25      # the command line tool, `--help` lists the options
-odin run demo_raylib                                 # the viewer on raylib
-odin run demo_karl2d                                 # the same on Karl2D (needs the Karl2D fork next to the libraries)
 odin test demo_common -strict-style -vet             # demo script, headless
 ```
+
+![Viewer: the original and the optimized mesh side by side with the statistics (Karl2D).](demo_common/captures/karl2d/meshoptimizer_viewer_textured.png)
 
 Odin bindings for [meshoptimizer](https://github.com/zeux/meshoptimizer) (Arseny Kapoulkine, MIT) 1.3, a library to make triangle meshes faster to render and smaller to store: vertex remap and welding, vertex cache, overdraw and vertex fetch ordering, simplification (with attributes, sloppy, pruning, points), index, vertex and meshlet compression, meshlets and cluster bounds, tangent and normal generation, spatial sort. Plus what makes it usable in a program: one call that runs the usual chain, readers and writers for OBJ and glTF, a software renderer, a command line tool and a viewer.
 

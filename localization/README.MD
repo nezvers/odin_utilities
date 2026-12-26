@@ -11,6 +11,8 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![Localization demo: the same game texts in another language (Karl2D).](demo_common/captures/karl2d/localization_localization_end.png)
+
 - Translation CSV with most used game texts
 - Load CSV with translation data    
 

@@ -16,6 +16,8 @@ odin run tool/vector_text
 odin test demo_common -strict-style -vet                                               # demo scripts, headless
 ```
 
+![Gallery demo: buttons, inputs, choices, tags, a tree and a table in the dark theme (Karl2D).](demo_common/captures/karl2d/gallery_dark.png)
+
 An immediate mode ui for release applications and for test harness tools, with a style callback for every widget.
 The layout is a port of [Clay](https://github.com/nicbarker/clay) (MIT, Nic Barker):
 sizing fit / grow / fixed / percent with min and max, padding, child gap, alignment, floating elements (popups, tooltips, windows), clipping and

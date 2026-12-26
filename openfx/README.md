@@ -17,6 +17,8 @@ odin run tool/natron
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![OpenFX demo: the NTSC plug-in with its controls applied to a test card (Karl2D).](demo_common/captures/karl2d/ntsc_editor_royale.png)
+
 The [OpenFX](https://openfx.readthedocs.io) plug-in API (image effects for video hosts such as Natron, Nuke, DaVinci Resolve) in Odin. A translation of the C headers: the structs have the layout of the C ones and the callbacks use the C calling convention, so a plug-in made with it is a normal OFX binary.
 
 ```odin

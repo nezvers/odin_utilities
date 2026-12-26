@@ -10,6 +10,8 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![Input binding demo: rebindable actions moving a square (Karl2D).](demo_common/captures/karl2d/input_action_end.png)
+
 Helper functions to implement input rebinding and reading axis inputs as button state (pressed, released, held).    
 `UpdateAxis()` - call at update loop beginning to enable axis as button states    
 `GetAxisState(device: i32, id: i32)` - used internally but can be used to read if axis is in either polarity end    

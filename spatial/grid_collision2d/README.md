@@ -11,6 +11,8 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+![Grid collision map demo: a player box and painted walls on the grid (Karl2D).](demo_common/captures/karl2d/grid_collision2d_collision_end.png)
+
 Uniform grid broad phase and simple AABB narrow phase for 2D. Designed to not allocate: size of the grid, boxes per cell and collider count are compile time parameters, all memory is inside of the `GridMap` value (put it in a global or your own struct).    
 
 `odin run demo_raylib` / `odin run demo_karl2d` / `odin test .`    

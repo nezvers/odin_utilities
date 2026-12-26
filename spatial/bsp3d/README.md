@@ -12,6 +12,8 @@ odin run tool/bench -o:speed                # build time and queries against a l
 odin test demo_common -strict-style -vet    # demo script, headless
 ```
 
+![BSP demo: rays stopping at the first surface of the level (Karl2D).](demo_common/captures/karl2d/bsp3d_sight_end.png)
+
 A solid leaf BSP tree for 3D triangle meshes, no allocations: [bsp2d](../bsp2d/README.md) with planes. The space is cut by the planes of the triangles until every cell is empty or solid. Build it once from a list of triangles (a level) and ask: is this point inside a solid, what does this ray hit first, can A see B, and walk the triangles near to far from a viewpoint.
 
 A triangle's front is the side its normal `(b - a) x (c - a)` points to and is empty, the back is solid: a closed mesh with outward normals is an obstacle, with inward normals a room you stand in. Solids must not overlap. Triangles that cross a cutting plane are split into up to three pieces. `Bsp3($S, $N)` is a fixed struct (S triangle pieces, N nodes); building needs a scratch slice of `BspScratchSize(count)` triangles. Types come from [geometry3d](../geometry3d/README.md) (`Triangle`, `Hit`).
