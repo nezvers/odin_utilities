@@ -19,6 +19,7 @@ chunk = tag (4 letters) + version + length + payload
 - **Memory**: the writer fills a buffer you provide (`WriterInitCounting` runs the same code to tell the size to provide), the reader works on a byte slice you loaded. Strings and byte runs that are read are views into that slice.
 - **Safe on untrusted data**: every read is bounds checked, a failed read sets a sticky flag and gives zeros, counts are checked against limits and against the data left (`ReadCount`) before anything is sized from them. `FileOpen` refuses another kind of file, a newer format, a wrong size and any changed byte (crc32). Check `ReaderOk` when you are done reading, not after every value.
 - **`RleWrite` / `RleRead`**: run length encoding for bytes that repeat (tile ids).
+- **`DeltaWrite` / `DeltaRead`**: a buffer as the difference to a base both sides hold (a snapshot after the last confirmed one, a checkpoint): runs of equal bytes are skipped, changed stretches are literal; equal buffers cost 6 bytes. `WriteVarint` / `ReadVarint` are the 7 bits a byte integers it uses.
 
 ```odin
 writer: serial.Writer

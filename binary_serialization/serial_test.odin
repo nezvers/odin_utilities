@@ -426,3 +426,82 @@ test_garbage_never_crashes_the_reader :: proc(t: ^testing.T) {
     }
     testing.expect(t, true, "reached the end without a crash")
 }
+
+@(test)
+DeltaRoundTripTest :: proc(t: ^testing.T) {
+    base: [2000]byte
+    current: [2000]byte
+    state: u32 = 12345
+    for &b in base { b = u8(xorshift(&state)) }
+    current = base
+    // a few stretches changed: single bytes, a short gap, a long run, the last byte
+    current[3] ~= 1
+    current[100] ~= 0xFF
+    current[102] ~= 0xFF
+    for i in 500 ..< 560 { current[i] = u8(xorshift(&state)) }
+    current[1999] ~= 7
+    buffer: [3000]byte
+    writer: Writer
+    WriterInit(&writer, buffer[:])
+    DeltaWrite(&writer, base[:], current[:])
+    testing.expect(t, WriterOk(&writer))
+    bytes: []byte = WriterBytes(&writer)
+    testing.expectf(t, len(bytes) < 120, "a few changed stretches stay small: %d bytes", len(bytes))
+    out: [2000]byte
+    reader: Reader
+    ReaderInit(&reader, bytes)
+    testing.expect(t, DeltaRead(&reader, base[:], out[:]))
+    testing.expect(t, out == current, "rebuilt")
+    testing.expect_value(t, ReaderRemaining(&reader), 0)
+
+    // equal buffers: only the length and one pair
+    writer = {}
+    WriterInit(&writer, buffer[:])
+    DeltaWrite(&writer, base[:], base[:])
+    testing.expect(t, len(WriterBytes(&writer)) <= 8, "equal buffers cost nothing")
+
+    // everything different still round trips
+    for &b in current { b = u8(xorshift(&state)) }
+    writer = {}
+    WriterInit(&writer, buffer[:])
+    DeltaWrite(&writer, base[:], current[:])
+    ReaderInit(&reader, WriterBytes(&writer))
+    testing.expect(t, DeltaRead(&reader, base[:], out[:]))
+    testing.expect(t, out == current, "rebuilt")
+}
+
+@(test)
+DeltaGarbageTest :: proc(t: ^testing.T) {
+    base: [64]byte
+    out: [64]byte
+    state: u32 = 99
+    for _ in 0 ..< 5000 {
+        garbage: [40]byte
+        for &b in garbage { b = u8(xorshift(&state)) }
+        garbage[0], garbage[1], garbage[2], garbage[3] = 64, 0, 0, 0
+        reader: Reader
+        ReaderInit(&reader, garbage[:1 + int(xorshift(&state)) % 39])
+        DeltaRead(&reader, base[:], out[:])
+        // another length is refused
+        ReaderInit(&reader, garbage[:])
+        testing.expect(t, !DeltaRead(&reader, base[:32], out[:32]))
+    }
+}
+
+@(test)
+VarintTest :: proc(t: ^testing.T) {
+    buffer: [64]byte
+    writer: Writer
+    WriterInit(&writer, buffer[:])
+    values := [?]u32{0, 1, 127, 128, 300, 16383, 16384, 1 << 21, 1 << 28, max(u32)}
+    for v in values { WriteVarint(&writer, v) }
+    reader: Reader
+    ReaderInit(&reader, WriterBytes(&writer))
+    for v in values { testing.expect_value(t, ReadVarint(&reader), v) }
+    testing.expect(t, ReaderOk(&reader))
+    // too long
+    long: [6]byte = {0x80, 0x80, 0x80, 0x80, 0x80, 0x01}
+    ReaderInit(&reader, long[:])
+    ReadVarint(&reader)
+    testing.expect(t, !ReaderOk(&reader))
+}

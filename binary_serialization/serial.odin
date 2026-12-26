@@ -187,6 +187,43 @@ RleWrite :: proc(writer: ^Writer, bytes: []byte) {
     }
 }
 
+// A snapshot as the difference to a base both sides hold (the last confirmed snapshot, a checkpoint): the length, then pairs of (how many bytes are the same as in the base,
+// how many differ, those bytes), both counts as varints. Equal buffers cost 6 bytes whatever their size. `base` and `bytes` have the same length (the caller checks).
+// Not done: a stride for arrays of structs (XOR plus run lengths of the zero bytes would shrink changed floats whose high bytes stay).
+DeltaWrite :: proc(writer: ^Writer, base: []byte, bytes: []byte) {
+    assert(len(base) == len(bytes))
+    WriteU32(writer, u32(len(bytes)))
+    i: int
+    for i < len(bytes) {
+        same: int
+        for i + same < len(bytes) && bytes[i + same] == base[i + same] { same += 1 }
+        i += same
+        differ: int
+        // a gap of one or two equal bytes inside a changed stretch costs more as a new pair than as literal bytes
+        for i + differ < len(bytes) {
+            if bytes[i + differ] != base[i + differ] { differ += 1; continue }
+            gap: int
+            for i + differ + gap < len(bytes) && gap < 3 && bytes[i + differ + gap] == base[i + differ + gap] { gap += 1 }
+            if gap >= 3 || i + differ + gap >= len(bytes) { break }
+            differ += gap
+        }
+        WriteVarint(writer, u32(same))
+        WriteVarint(writer, u32(differ))
+        WriteBytes(writer, bytes[i:i + differ])
+        i += differ
+    }
+}
+
+// What a LEB128 style integer takes: 7 bits a byte, the high bit says that more follow
+WriteVarint :: proc(writer: ^Writer, value: u32) {
+    rest: u32 = value
+    for rest >= 0x80 {
+        WriteU8(writer, u8(rest & 0x7F) | 0x80)
+        rest >>= 7
+    }
+    WriteU8(writer, u8(rest))
+}
+
 // ============================================================ Reader
 
 Reader :: struct {
@@ -302,6 +339,44 @@ RleRead :: proc(reader: ^Reader, destination: []byte) -> bool {
         }
         for i in 0 ..< run { destination[filled + i] = value }
         filled += run
+    }
+    return !reader.failed
+}
+
+// Reads a varint, fails the reader for one that is longer than 5 bytes
+ReadVarint :: proc(reader: ^Reader) -> u32 {
+    value: u32
+    for shift in 0 ..< 5 {
+        byte: u8 = ReadU8(reader)
+        value |= u32(byte & 0x7F) << u32(7 * shift)
+        if byte & 0x80 == 0 { return value }
+    }
+    reader.failed = true
+    return 0
+}
+
+// Rebuilds what DeltaWrite wrote into `destination` from the same base. Fails (and returns false) for another length or a stream that does not fit.
+DeltaRead :: proc(reader: ^Reader, base: []byte, destination: []byte) -> bool {
+    total: int = int(ReadU32(reader))
+    if total != len(destination) || total != len(base) {
+        reader.failed = true
+        return false
+    }
+    at: int
+    for at < total && !reader.failed {
+        same: int = int(ReadVarint(reader))
+        differ: int = int(ReadVarint(reader))
+        // the sum is checked in a way that cannot overflow
+        if same > total - at || differ > total - at - same || (same == 0 && differ == 0) {
+            reader.failed = true
+            return false
+        }
+        copy(destination[at:at + same], base[at:at + same])
+        at += same
+        literal: []byte = Take(reader, differ)
+        if literal == nil && differ > 0 { return false }
+        copy(destination[at:at + differ], literal)
+        at += differ
     }
     return !reader.failed
 }
