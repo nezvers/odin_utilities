@@ -14,7 +14,9 @@ import sim_link "../sim_sync_link"
 ROLLBACK_PLAYERS :: 2
 ROLLBACK_RING :: 64             // ticks that can be rolled back to: about a second
 ROLLBACK_SEED :: u32(7)         // both start from the same coins
-ROLLBACK_DELAY :: 3             // ticks between a key press and its effect on both screens: hides 50 ms of the way, the rest is rolled back
+ROLLBACK_DELAY :: 3             // ticks between a key press and its effect on both screens at the start, then the peer says how late the buttons come and it follows (1 to ROLLBACK_DELAY_MAX)
+ROLLBACK_DELAY_MAX :: 12        // 200 ms
+ROLLBACK_AHEAD :: 10            // ticks the match may run ahead of the confirmed ones: the faster computer waits, so the clocks stay together
 
 RollbackSync :: sim.Sync(Match, Buttons, ROLLBACK_PLAYERS, ROLLBACK_RING)
 
@@ -25,6 +27,7 @@ Rollback :: struct {
     me:       int,                  // 0 the host, 1 the guest
     peer:     int,                  // the link's index of the other
     pending:  f32,                  // time not yet turned into ticks
+    delay:    int,                  // ticks between a press and its effect, now
     stalled:  int,                  // ticks that waited for the other's buttons
     ignored:  int,                  // messages that were not for this
 }
@@ -60,7 +63,7 @@ rollback_step :: proc(match: ^Match, buttons: ^[ROLLBACK_PLAYERS]Buttons) {
 // `link` is connected to exactly one other computer. `host`: this is player 0. Both pass the same `seed`.
 // The Rollback is big: allocate it (heap or global), never on the stack.
 rollback_start :: proc(game: ^Rollback, link: ^p2p.Link, host: bool, seed: u32) -> bool {
-    game^ = {link = link, me = 0 if host else 1, peer = -1}
+    game^ = {link = link, me = 0 if host else 1, peer = -1, delay = ROLLBACK_DELAY}
     for &peer, i in link.peers {
         if peer.state == .CONNECTED { game.peer = i }
     }
@@ -70,6 +73,7 @@ rollback_start :: proc(game: ^Rollback, link: ^p2p.Link, host: bool, seed: u32) 
     for i in 0 ..< ROLLBACK_PLAYERS { match_join(&match, i) }
     sim.SyncInit(&game.sync, match, rollback_step)
     game.sync.hash = rollback_hash
+    game.sync.max_ahead = ROLLBACK_AHEAD
     for &net in game.nets { sim.SyncNetInit(&net, 0, 0) }
     sim.SyncNetInit(&game.nets[game.peer], 1 << uint(game.me), 1 << uint(1 - game.me))
     // the ticks before the first button can reach the other computer: nobody pressed anything
@@ -84,8 +88,9 @@ rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i
     game.pending += min(delta, 0.25)
     for game.pending >= 1.0 / TICK {
         game.pending -= 1.0 / TICK
+        game.delay = sim.SyncNetAdvise(&game.nets[game.peer], game.delay, 1, ROLLBACK_DELAY_MAX)
         if sim.SyncCanAdvance(&game.sync) {
-            sim.SyncInputLocal(&game.sync, game.me, buttons, ROLLBACK_DELAY)
+            sim.SyncInputLocal(&game.sync, game.me, buttons, game.delay)
             sim.SyncAdvance(&game.sync)
         } else {
             game.stalled += 1

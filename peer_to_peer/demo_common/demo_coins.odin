@@ -366,6 +366,7 @@ draw_panel :: proc(ctx: ^kit.Context) {
         for text in ([?]string{
             fmt.tprintf("ping %s", ping_text(stats)),
             fmt.tprintf("route: %s", path_text(p2p.LinkPeerPath(game.link, game.rb.peer))),
+            fmt.tprintf("input delay %d ticks", game.rb.delay),
             fmt.tprintf("rollbacks %d", game.rb.sync.rollbacks),
             fmt.tprintf("ticks played again %d", game.rb.sync.resimulated),
             fmt.tprintf("ticks waited %d", game.rb.stalled),

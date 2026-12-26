@@ -35,6 +35,7 @@ Sync :: struct($World: typeid, $Input: typeid, $Players: int, $Ring: int) {
     hash_tick:      [Ring]int,
     slots:          [2 * Ring]Slot(Input, Players), // inputs of ticks in a window of Ring behind and ahead
     rollback_from:  int,                            // the oldest tick whose guess was wrong, NO_TICK when none
+    max_ahead:      int,                            // `SyncCanAdvance` stops when this many ticks are unconfirmed (0: Ring - 2): the peer that runs ahead waits, which is the clock sync
     debug_double:   bool,                           // simulate every tick twice and compare (finds a `step` that is not deterministic)
     mismatches:     int,                            // ticks where the second run gave another hash (debug_double)
     rollbacks:      int,                            // statistics: rollbacks done, and ticks simulated again because of them
@@ -143,13 +144,19 @@ SyncHash :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), tick: int) -> 
 // The newest tick (-1 when none) for which the inputs of every player are known and whose world was simulated with them, so its hash is final (the ticks from a pending
 // rollback on are not). Peers compare the hashes of this tick. Counted from the oldest tick the window still holds.
 SyncConfirmedTick :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring)) -> int {
-    confirmed := -1
-    for tick := max(0, sync.tick - Ring + 1); tick < sync.tick; tick += 1 {
-        if sync.rollback_from != NO_TICK && tick >= sync.rollback_from { break }
-        if !SyncKnown(sync, tick, (1 << uint(Players)) - 1) { break }
-        confirmed = tick
-    }
+    confirmed := SyncInputsKnownTick(sync)
+    if sync.rollback_from != NO_TICK { confirmed = min(confirmed, sync.rollback_from - 1) }
     return confirmed
+}
+
+// The newest tick (-1 when none) from the oldest of the window on for which the inputs of every player are known, whatever the simulation did with them
+SyncInputsKnownTick :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring)) -> int {
+    known := -1
+    for tick := max(0, sync.tick - Ring + 1); tick < sync.tick; tick += 1 {
+        if !SyncKnown(sync, tick, (1 << uint(Players)) - 1) { break }
+        known = tick
+    }
+    return known
 }
 
 // Whether the real inputs of all players of `mask` (bit i = player i) are known for `tick`
@@ -162,13 +169,20 @@ SyncKnown :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), tick: int, ma
     return true
 }
 
-// False when the simulation is too far ahead of the confirmed ticks: one more tick could not be rolled back to. The caller waits (the frame is not simulated) until
-// inputs of the others arrive.
+// False when the simulation is too far ahead of the confirmed ticks: one more tick could not be rolled back to, or (with `max_ahead`) more rollback than wanted. The caller waits
+// (the frame is not simulated) until inputs of the others arrive; this is also what keeps two clocks that drift apart together: the faster one waits for the slower.
 SyncCanAdvance :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring)) -> bool {
-    return sync.tick - (SyncConfirmedTick(sync) + 1) <= Ring - 2
+    limit: int = sync.max_ahead if sync.max_ahead > 0 else Ring - 2
+    // a pending rollback does not count: it is done inside `SyncAdvance`, and waiting for it would never end
+    return sync.tick - (SyncInputsKnownTick(sync) + 1) <= min(limit, Ring - 2)
 }
 
-// The local input for the tick `delay` ticks ahead (input delay hides the latency: the other side has `delay` frames to receive it before it is needed)
+// The local input of `player` for the next `delay` ticks and the one after: a tick that has an input already keeps it, so a delay that grows fills the gap with this
+// input and one that shrinks takes effect as the older inputs run out. Input delay hides the latency: the other side has `delay` ticks to receive the input before it needs it.
 SyncInputLocal :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), player: int, input: Input, delay: int) -> bool {
-    return SyncInput(sync, player, sync.tick + delay, input)
+    ok := true
+    for tick in sync.tick ..= sync.tick + delay {
+        if !SyncInput(sync, player, tick, input) { ok = false }
+    }
+    return ok
 }

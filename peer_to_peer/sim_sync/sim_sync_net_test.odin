@@ -8,10 +8,11 @@ import "core:testing"
 @(private)
 TestLine :: struct {
     due:    [256]int,       // the frame a packet arrives at
-    data:   [256][64]u8,
+    data:   [256][256]u8,
     length: [256]int,
     used:   [256]bool,
     random: u64,
+    base:   int,            // frames every packet is late besides the 1 to 4 of the jitter
 }
 
 @(private)
@@ -29,7 +30,7 @@ LineSend :: proc(line: ^TestLine, packet: []byte, frame: int) {
         for slot in 0 ..< len(line.used) {
             if !line.used[slot] {
                 line.used[slot] = true
-                line.due[slot] = frame + 1 + int(LineRandom(line) % 4)
+                line.due[slot] = frame + 1 + line.base + int(LineRandom(line) % 4)
                 line.length[slot] = len(packet)
                 copy(line.data[slot][:], packet)
                 break
@@ -58,7 +59,7 @@ TestPlay :: proc(t: ^testing.T, a, b: ^TestSync32, net_a, net_b: ^SyncNet, until
         }
     }
     local_tick_a, local_tick_b := a.tick + DELAY, b.tick + DELAY
-    buffer: [64]u8
+    buffer: [256]u8
     for frame in 0 ..< 5000 {
         if SyncConfirmedTick(a) >= until && SyncConfirmedTick(b) >= until { return frame }
         // the local inputs of the tick that will be needed DELAY ticks from now
@@ -89,7 +90,7 @@ TestPlay :: proc(t: ^testing.T, a, b: ^TestSync32, net_a, net_b: ^SyncNet, until
         SyncNetCheck(a, net_a)
         SyncNetCheck(b, net_b)
     }
-    testing.expect(t, false, "the peers did not confirm the ticks")
+    testing.expectf(t, false, "the peers did not confirm the ticks: tick %d %d confirmed %d %d bad %d %d in %d %d have %d %d we %d %d rb %d %d", a.tick, b.tick, SyncConfirmedTick(a), SyncConfirmedTick(b), net_a.packets_bad, net_b.packets_bad, net_a.packets_in, net_b.packets_in, net_a.they_have, net_b.they_have, net_a.we_have, net_b.we_have, a.rollback_from, b.rollback_from)
     return -1
 }
 
@@ -152,11 +153,70 @@ SyncNetBadPacketTest :: proc(t: ^testing.T) {
     testing.expect(t, !SyncNetRead(a, &net, {}), "empty")
     short: [10]u8 = {PACKET_MAGIC, 0, 0, 0, 0, 0, 0, 0, 0, 0}
     testing.expect(t, !SyncNetRead(a, &net, short[:]), "short")
-    wrong: [22]u8
+    wrong: [23]u8
     testing.expect(t, !SyncNetRead(a, &net, wrong[:]), "no magic")
-    cut: [22 + 3]u8
+    cut: [23 + 3]u8
     cut[0] = PACKET_MAGIC
-    cut[21] = 3
+    cut[22] = 3
     testing.expect(t, !SyncNetRead(a, &net, cut[:]), "length does not fit the count")
     testing.expect_value(t, net.packets_bad, 4)
+}
+
+// One way takes 6 to 10 ticks: a delay of 1 rolls back all the time, so the peers raise it until their inputs arrive in time, and the rollbacks stop
+@(test)
+SyncNetAdaptiveDelayTest :: proc(t: ^testing.T) {
+    a := new(TestSync32)
+    b := new(TestSync32)
+    line_ab := new(TestLine)
+    line_ba := new(TestLine)
+    defer { free(a); free(b); free(line_ab); free(line_ba) }
+    SyncInit(a, TestWorld{random = 12345}, TestStep)
+    SyncInit(b, TestWorld{random = 12345}, TestStep)
+    a.max_ahead = 8
+    b.max_ahead = 8
+    net_a, net_b: SyncNet
+    SyncNetInit(&net_a, 0b101, 0b010)
+    SyncNetInit(&net_b, 0b010, 0b101)
+    line_ab.random, line_ba.random = 1, 2
+    line_ab.base, line_ba.base = 6, 6
+    delay_a, delay_b := 1, 1
+    buffer: [256]u8
+    rollbacks_early, rollbacks_late: int
+    for frame in 0 ..< 1500 {
+        if frame == 500 { rollbacks_early = a.rollbacks + b.rollbacks }
+        delay_a = SyncNetAdvise(&net_a, delay_a, 1, 12)
+        delay_b = SyncNetAdvise(&net_b, delay_b, 1, 12)
+        if SyncCanAdvance(a) {
+            SyncInputLocal(a, 0, TestPress(0, a.tick), delay_a); SyncInputLocal(a, 2, TestPress(2, a.tick), delay_a)
+            SyncAdvance(a)
+        }
+        if SyncCanAdvance(b) {
+            SyncInputLocal(b, 1, TestPress(1, b.tick), delay_b)
+            SyncAdvance(b)
+        }
+        length := SyncNetWrite(a, &net_a, buffer[:])
+        LineSend(line_ab, buffer[:length], frame)
+        length = SyncNetWrite(b, &net_b, buffer[:])
+        LineSend(line_ba, buffer[:length], frame)
+        for slot in 0 ..< len(line_ab.used) {
+            if line_ab.used[slot] && line_ab.due[slot] <= frame {
+                line_ab.used[slot] = false
+                SyncNetRead(b, &net_b, line_ab.data[slot][:line_ab.length[slot]])
+            }
+            if line_ba.used[slot] && line_ba.due[slot] <= frame {
+                line_ba.used[slot] = false
+                SyncNetRead(a, &net_a, line_ba.data[slot][:line_ba.length[slot]])
+            }
+        }
+    }
+    rollbacks_late = a.rollbacks + b.rollbacks - rollbacks_early
+    testing.expectf(t, delay_a >= 5 && delay_b >= 5, "the delays grew to the latency: %d %d", delay_a, delay_b)
+    testing.expectf(t, rollbacks_late * 3 < rollbacks_early, "the rollbacks of the last 1000 frames (%d) are far fewer than of the first 500 (%d)", rollbacks_late, rollbacks_early)
+    confirmed := min(SyncConfirmedTick(a), SyncConfirmedTick(b))
+    hash_a, ok_a := SyncHash(a, confirmed)
+    hash_b, ok_b := SyncHash(b, confirmed)
+    testing.expectf(t, confirmed > 500 && ok_a && ok_b, "confirmed far into the game: %d, ticks %d %d, delay %d %d, late %d %d", confirmed, a.tick, b.tick, delay_a, delay_b, net_a.their_late, net_b.their_late)
+    testing.expect_value(t, hash_a, hash_b)
+    testing.expect_value(t, net_a.desync_tick, -1)
+    testing.expect_value(t, net_b.desync_tick, -1)
 }
