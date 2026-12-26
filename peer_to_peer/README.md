@@ -287,6 +287,13 @@ Bulk data on the same simulated line, 40 ms one way and the program updating eve
 loopback sockets between two Links in one program: 97 MB/s updating every millisecond, 7 MB/s updating every 16.7 ms. The rate is at most the unacknowledged bytes per round trip, and a
 round trip includes the waits for the next `LinkUpdate` at both ends, so update often while data flows.
 
+### Repair packets (`LinkConfig.repairs`)
+Switch it on at both ends and the sender adds REPAIR packets: each is a random linear combination (over GF(256), `repair/`) of the newest messages that are not acknowledged yet, so a
+lost message is rebuilt from the next repair instead of waiting for a resend. The rate follows the loss measured towards the peer (the probes of `LinkProbeSet` are switched on by it) and
+the time between messages. Measured with `odin run tool/bench` (simulated line, 40 ms, a message every 16 ms): at 10% loss the 99th percentile of the delay is 64 ms instead of 216 and the
+worst 128 instead of 448; the cost is about 1.7 times the traffic (small messages: 19 to 33 kB/s). Bulk data (messages averaging over 300 bytes) gets none: repairs cost a full line
+more than they gave. A peer that does not switch it on is never sent one (the PUNCH says who decodes); each peer costs about 0.5 MB more (`-define:P2P_REPAIRS=false` takes it out).
+
 ### Lanes
 `LinkSend(link, peer, data, true, now, lane)` with `lane` 0 to 3: messages arrive in the order of sending **within their lane**. A lost message holds back only later ones of its lane.
 Keep the game on lane 0 and put bulk data elsewhere: lanes other than 0 may fill only 240 of the 256 slots, and lane 0 may go 4 KB past the limit of unacknowledged bytes.

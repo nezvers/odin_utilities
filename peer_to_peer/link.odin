@@ -24,8 +24,20 @@ import "core:crypto/sha2"
 import "core:mem"
 import "core:net"
 import "core:time"
+import "repair"
 
 MAX_PEERS :: 8
+// Repair packets (repair/): a random linear combination of the newest unacknowledged reliable messages, sent in proportion to the loss measured towards the peer, so a lost message
+// comes back with the next repair and not after a resend timer. Needs both ends to switch `LinkConfig.repairs` on (the PUNCH says so) and costs a decoder (about 0.45 MB) in each peer:
+// `-define:P2P_REPAIRS=false` takes it out of the build.
+REPAIRS :: #config(P2P_REPAIRS, true)
+REPAIR_COVER :: repair.COVER_MAX     // messages one repair covers (also what keeps the import in a build without repairs)
+PUNCH_REPAIRS :: u8(1)              // the first byte of the body of a PUNCH and PUNCH_ACK: this end decodes repairs
+REPAIR_SHARE :: f32(0.1)            // repair bytes allowed per byte of reliable data sent ...
+REPAIR_ALLOWANCE_PER_MS :: f32(12) // ... plus this many bytes a millisecond (12 kB/s: a game's small messages), banked up to REPAIR_ALLOWANCE_BYTES
+REPAIR_ALLOWANCE_BYTES :: f32(8 * 1024)
+REPAIR_SMALL_BYTES :: 300           // messages that average more than this are bulk data: no repairs
+REPAIR_LOSS_MS :: 500               // how often the loss towards a peer is looked at for the repair rate
 MAX_PAYLOAD :: 1000                 // bytes of one message, keeps a datagram under the usual 1200 byte safe size
 WINDOW :: #config(P2P_WINDOW, 256)                       // reliable messages in flight per peer, a power of two (sequence numbers wrap on it). Each costs a MAX_PAYLOAD buffer per peer in both directions (`-define:P2P_WINDOW=512` for lines above 2 MB/s with loss: the rate of a lossy line is bound by this window, 512 doubles it and doubles the memory of a Link)
 MASK_BYTES_MAX :: (WINDOW + 6) / 8  // a bit for each message of the window beyond the next one expected
@@ -82,6 +94,7 @@ PacketKind :: enum u8 {
     DATA_REPEATED,                  // acknowledgement, then reliable messages, each: seq u16, after u16, length u16, bytes
     DATA_PACKED,                    // unreliable messages, each: length u16, bytes
     RTC,                            // a piece of a direct channel's description, through the relay (rtc.odin); ignored without a driver
+    REPAIR,                         // a repair of reliable messages (repair/): ignored by a peer that does not know it
 }
 
 // How the NAT chooses the public port of a socket (RFC 4787 mapping behavior), measured by asking several STUN servers.
@@ -180,6 +193,7 @@ LinkConfig :: struct {
     // Offer only the DERP relay (no addresses): everything goes through it. For privacy and for testing the relay end to end.
     derp_only: bool,
     pack: bool,                     // LinkSend only collects; LinkFlush (call it after the sends of a frame) puts them into as few datagrams as fit. LinkUpdate flushes too, a frame later.
+    repairs: bool,                  // send and decode repair packets when the peer does too (see REPAIRS); switches the probes on, the loss they measure sets the rate
     no_repeat: bool,                // do not send copies of unacknowledged reliable messages along with new ones (see REPEAT_MESSAGES): less traffic, a loss costs a round trip
     derp_no_failover: bool,         // stay on the relay that was chosen however long it is down (a relay in the list is otherwise replaced after DERP_FAILOVER_MS)
 }
@@ -202,6 +216,15 @@ Message :: struct {
     peer: u8,
     length: u16,
     data: [MAX_PAYLOAD]byte,
+}
+
+when REPAIRS {
+    PeerRepair :: struct {
+        decoder: repair.Decoder,
+        scratch: [repair.COVER_MAX][2 + MAX_PAYLOAD]byte,       // the symbols of the messages a repair covers
+    }
+} else {
+    PeerRepair :: struct {}
 }
 
 Peer :: struct {
@@ -274,6 +297,19 @@ Peer :: struct {
     recv_any: bool,
     rejected: u64,                  // packets that did not open: forged, damaged or sealed for another session
     meter: PeerMeter,               // ping and loss figures, see netstats.odin
+    repair_ok: bool,                // both ends decode repairs: they are sent and used
+    repair_credit: f32,             // repairs owed for the messages sent
+    repair_rate: f32,               // repairs per message, from the loss
+    repair_rate_ms: i64,
+    repair_seed: u16,
+    repair_interval_ms: f32,        // average time between reliable messages
+    repair_bytes: int,              // and their bytes
+    repair_count: int,              // reliable messages sent since the rate was last looked at
+    repair_bucket: f32,             // bytes the repairs may cost now (see PeerRepairSend)
+    repair_bucket_ms: i64,
+    repairs_sent: u64,
+    repairs_used: u64,              // messages that came back through a repair
+    repair: PeerRepair,
 }
 
 Link :: struct {
@@ -860,6 +896,14 @@ PeerStart :: proc(link: ^Link, slot: int, invite: Invite, now_ms: i64) {
     }
 }
 
+// What goes in the body of a PUNCH: whether this end decodes repairs
+@(private)
+PunchBody :: proc(link: ^Link) -> []byte {
+    @(static) plain: [1]byte = {0}
+    @(static) with_repairs: [1]byte = {PUNCH_REPAIRS}
+    return with_repairs[:] if link.config.repairs && REPAIRS else plain[:]
+}
+
 // How the packets of a connected peer travel right now.
 PeerPath :: enum {
     NONE,                           // not connected
@@ -1231,6 +1275,7 @@ PeerFlushReliable :: proc(link: ^Link, peer: ^Peer, now_ms: i64) {
     }
     entries: [MAX_PAYLOAD + PACKET_EXTRA - ACK_MAX]byte
     length, count: int
+    fresh: int = peer.send_unsent
     first: u16 = peer.send_next - u16(peer.send_unsent)
     only: u16                   // the message, when there is just one
     for k in 0 ..< peer.send_unsent {
@@ -1271,6 +1316,7 @@ PeerFlushReliable :: proc(link: ^Link, peer: ^Peer, now_ms: i64) {
         PeerSendEntries(link, peer, entries[:length], count + copies, only)
     }
     peer.send_unsent = 0
+    PeerRepairSend(link, peer, now_ms, fresh)
 }
 
 @(private)
@@ -1347,9 +1393,12 @@ LinkHandleDatagram :: proc(link: ^Link, from: net.Endpoint, data: []byte, now_ms
         if link.rx_socket > 0 && peer.state == .CONNECTED {
             LinkBirthdayAdopt(link, peer_index, from)         // the answer below goes out through the same socket
         }
+        if link.config.repairs && !peer.repair_ok && len(body) >= 1 && body[0] & PUNCH_REPAIRS != 0 {
+            PeerRepairStart(peer)
+        }
         if kind == .PUNCH {
             // always answer, the peer may still be punching because our earlier answer was lost
-            LinkSendPacket(link, peer, from, .PUNCH_ACK, nil, nil, relay)
+            LinkSendPacket(link, peer, from, .PUNCH_ACK, PunchBody(link), nil, relay)
         } else if peer.state == .CONNECTED && peer.via_relay && !relay {
             // our direct punch was answered: the direct path works both ways, leave the relay
             peer.endpoint = from
@@ -1418,6 +1467,8 @@ LinkHandleDatagram :: proc(link: ^Link, from: net.Endpoint, data: []byte, now_ms
         if next, mask, _, ok := GetAck(body); ok {
             LinkHandleAck(peer, next, mask, now_ms)
         }
+    case .REPAIR:
+        PeerRepairReceive(link, peer_index, peer, body)
     case .RTC:
         // descriptions travel by the relay; one from the channel itself could close that channel while it is being read
         if _, through_channel := RtcEndpointSlot(from); !through_channel {
@@ -1460,8 +1511,10 @@ LinkReceiveReliable :: proc(link: ^Link, peer_index: int, peer: ^Peer, sequence:
         peer.recv_after[slot] = after
         peer.recv_length[slot] = u16(len(message))
         copy(peer.recv_data[slot][:len(message)], message)
+        PeerRepairNote(peer, sequence, after, message)
     }
     PeerDeliver(link, peer_index, peer)
+    PeerRepairFloor(peer)
 }
 
 // Hands over the buffered messages whose turn has come: those whose predecessor on the same lane was handed over. A full inbox leaves
@@ -1644,6 +1697,7 @@ LinkDropped :: proc(link: ^Link) -> bool {
 // Call every frame (or at least every 50 ms): reads the socket, finishes the gathering, punches, resends, keeps alive.
 LinkUpdate :: proc(link: ^Link, now_ms: i64) {
     assert(link.open)
+    if link.config.repairs && link.probe_interval_ms == 0 { link.probe_interval_ms = PROBE_DEFAULT_MS }      // the loss they measure sets the repair rate
     LinkMailboxDrain(link, now_ms)
     LinkBirthdayUpdate(link, now_ms)
     for _ in 0 ..< DATAGRAMS_PER_UPDATE {
@@ -1712,10 +1766,10 @@ LinkUpdate :: proc(link: ^Link, now_ms: i64) {
                         // notes are slow and few: one punch a second is plenty, and a mailbox only we lack is not used at all
                         if mailbox_due && link.mailbox.send != nil {
                             peer.mailbox_ms = now_ms
-                            LinkSendPacket(link, peer, peer.candidates[c], .PUNCH, nil)
+                            LinkSendPacket(link, peer, peer.candidates[c], .PUNCH, PunchBody(link))
                         }
                     } else if peer.candidates[c] != spray_base {
-                        LinkSendPacket(link, peer, peer.candidates[c], .PUNCH, nil)
+                        LinkSendPacket(link, peer, peer.candidates[c], .PUNCH, PunchBody(link))
                     }
                 }
             }
@@ -1746,7 +1800,7 @@ LinkSpray :: proc(link: ^Link, peer: ^Peer) -> (base: net.Endpoint) {
     for k in 1 ..= SPRAY_PORTS {
         port: int = peer.last_port + peer.port_delta * k
         if port > 0 && port < 65536 {
-            LinkSendPacket(link, peer, {address = address, port = port}, .PUNCH, nil)
+            LinkSendPacket(link, peer, {address = address, port = port}, .PUNCH, PunchBody(link))
         }
     }
     return
@@ -1800,7 +1854,7 @@ LinkUpdatePeer :: proc(link: ^Link, index: int, peer: ^Peer, now_ms: i64) {
         peer.upgrade_ms = now_ms
         for c in 0 ..< peer.candidate_count {
             if _, is_derp := DerpEndpointSlot(peer.candidates[c]); !is_derp && !IsMailboxEndpoint(peer.candidates[c]) {
-                LinkSendPacket(link, peer, peer.candidates[c], .PUNCH, nil)
+                LinkSendPacket(link, peer, peer.candidates[c], .PUNCH, PunchBody(link))
             }
         }
     }
