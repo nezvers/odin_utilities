@@ -249,6 +249,22 @@ rollback_apply_leave :: proc(game: ^Rollback, player: int, tick: int, world: ^Ma
     sim.SyncNetAdmitted(net, tick, net.our_mask, net.their_mask & ~bit)
 }
 
+// A watcher that has not taken the host's checkpoint yet: the host offers it only from a tick after the event (it drops the older one), so the world it gets holds the event already.
+// What it has to follow itself is who takes part: the players and the masks of its packets.
+@(private)
+rollback_note_event :: proc(game: ^Rollback) {
+    bit := u32(1 << uint(game.admit.player))
+    if game.admit.leaving {
+        game.sync.active &= ~bit
+        game.count -= 1
+    } else {
+        game.sync.active |= bit
+        game.count += 1
+    }
+    net := &game.nets[game.peer]
+    net.their_mask = game.sync.active
+}
+
 // The host: a guest that is no longer connected leaves the match. The world after the confirmed tick loses its player and goes to everybody, then the host applies it too.
 @(private)
 rollback_release_host :: proc(game: ^Rollback, now_ms: i64) {
@@ -345,6 +361,8 @@ rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i
                 } else {
                     rollback_apply(game, game.admit.player, game.admit.id, game.admit.tick, &game.admit_world)
                 }
+            } else {
+                rollback_note_event(game)
             }
         }
         if game.me == 0 {

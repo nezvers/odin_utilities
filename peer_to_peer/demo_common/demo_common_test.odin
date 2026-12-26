@@ -328,7 +328,7 @@ Net3 :: struct {
     now: i64,
     delay_ms, loss_percent: int,
     state: u32,
-    ends: [3]Net3End,
+    ends: [4]Net3End,
 }
 
 Net3End :: struct {
@@ -381,7 +381,7 @@ test_rollback_three_players_play_the_same_match :: proc(t: ^testing.T) {
     world.delay_ms = 60
     links: [3]^p2p.Link = {new(p2p.Link), new(p2p.Link), new(p2p.Link)}
     defer { free(links[0]); free(links[1]); free(links[2]) }
-    for &end, i in world.ends {
+    for &end, i in world.ends[:len(links)] {
         end.world = world
         end.endpoint = {address = net.IP4_Address{10, 0, 0, u8(i + 1)}, port = 4000 + i}
         p2p.LinkInitTransport(links[i], {user = &end, send = net3_send, receive = net3_receive}, 4000 + i)
@@ -437,7 +437,7 @@ test_rollback_a_late_guest_watches_then_plays :: proc(t: ^testing.T) {
     world.delay_ms = 40
     links: [3]^p2p.Link = {new(p2p.Link), new(p2p.Link), new(p2p.Link)}
     defer { free(links[0]); free(links[1]); free(links[2]) }
-    for &end, i in world.ends {
+    for &end, i in world.ends[:len(links)] {
         end.world = world
         end.endpoint = {address = net.IP4_Address{10, 0, 0, u8(i + 1)}, port = 4000 + i}
         p2p.LinkInitTransport(links[i], {user = &end, send = net3_send, receive = net3_receive}, 4000 + i)
@@ -507,7 +507,7 @@ test_rollback_a_player_leaves_and_a_newcomer_takes_the_slot :: proc(t: ^testing.
     world.delay_ms = 40
     links: [3]^p2p.Link = {new(p2p.Link), new(p2p.Link), new(p2p.Link)}
     defer { free(links[0]); free(links[1]); free(links[2]) }
-    for &end, i in world.ends {
+    for &end, i in world.ends[:len(links)] {
         end.world = world
         end.endpoint = {address = net.IP4_Address{10, 0, 0, u8(i + 1)}, port = 4000 + i}
         p2p.LinkInitTransport(links[i], {user = &end, send = net3_send, receive = net3_receive}, 4000 + i)
@@ -582,6 +582,70 @@ test_rollback_a_player_leaves_and_a_newcomer_takes_the_slot :: proc(t: ^testing.
         hash, ok := sim.SyncHash(&game.sync, confirmed)
         testing.expect(t, ok)
         testing.expect_value(t, hash, first)
+    }
+    for game in games { testing.expect(t, rollback_in_step(game), "no desync reported") }
+}
+
+// Two computers want to watch and play while the match runs, one is served first: the second asks while the first is admitted, and ends as a player too
+@(test)
+test_rollback_two_newcomers_one_after_the_other :: proc(t: ^testing.T) {
+    world: ^Net3 = new(Net3)
+    defer free(world)
+    world.delay_ms = 40
+    links: [4]^p2p.Link = {new(p2p.Link), new(p2p.Link), new(p2p.Link), new(p2p.Link)}
+    defer { for link in links { free(link) } }
+    for &end, i in world.ends[:len(links)] {
+        end.world = world
+        end.endpoint = {address = net.IP4_Address{10, 0, 0, u8(i + 1)}, port = 4000 + i}
+        p2p.LinkInitTransport(links[i], {user = &end, send = net3_send, receive = net3_receive}, 4000 + i)
+        p2p.LinkAddCandidate(links[i], end.endpoint)
+    }
+    pump :: proc(world: ^Net3, links: [4]^p2p.Link) {
+        world.now += 16
+        for link in links { p2p.LinkUpdate(link, world.now) }
+    }
+    connect :: proc(t: ^testing.T, world: ^Net3, links: [4]^p2p.Link, i: int) {
+        testing.expect(t, p2p.LinkJoin(links[i], p2p.LinkMakeInvite(links[0]), "guest", world.now))
+        _, accepted := p2p.LinkAcceptReply(links[0], p2p.LinkMakeInvite(links[i]), world.now)
+        testing.expect(t, accepted)
+    }
+    p2p.LinkHost(links[0], "host")
+    connect(t, world, links, 1)
+    for _ in 0 ..< 120 { pump(world, links) }
+    games: [4]^Rollback = {new(Rollback), new(Rollback), new(Rollback), new(Rollback)}
+    defer { for game in games { free(game) } }
+    roster: [p2p.MAX_PEERS]int
+    testing.expect_value(t, rollback_start_host(games[0], links[0], 5, &roster), 2)
+    testing.expect(t, rollback_start_guest(games[1], links[1], 5, 1, 2))
+    world.loss_percent = 5
+    pattern := [?]Buttons{RIGHT, DOWN, LEFT, UP, RIGHT | DOWN, LEFT | UP}
+    play :: proc(world: ^Net3, links: [4]^p2p.Link, games: [4]^Rollback, frames: int, from: int, pattern: []Buttons) {
+        for frame in from ..< from + frames {
+            pump(world, links)
+            for game, i in games {
+                if game.link == nil { continue }
+                rollback_update(game, pattern[(frame / (25 + 7 * i) + i) % len(pattern)] if game.me >= 0 else Buttons(0), 0.016, world.now)
+            }
+        }
+    }
+    play(world, links, games, 60, 0, pattern[:])
+    // both come while the host has no checkpoint yet, so both ask again and again
+    connect(t, world, links, 2)
+    connect(t, world, links, 3)
+    for _ in 0 ..< 120 { pump(world, links) }
+    testing.expect(t, rollback_start_spectator(games[2], links[2], 5, 2))
+    testing.expect(t, rollback_start_spectator(games[3], links[3], 5, 2))
+    play(world, links, games, 3000, 60, pattern[:])
+    for game in games { testing.expect_value(t, game.count, 4) }
+    testing.expect(t, games[2].me >= 2 && games[3].me >= 2 && games[2].me != games[3].me, "each got a slot of its own")
+    confirmed: int = min(sim.SyncConfirmedTick(&games[0].sync), sim.SyncConfirmedTick(&games[1].sync), sim.SyncConfirmedTick(&games[2].sync), sim.SyncConfirmedTick(&games[3].sync))
+    first, ok_first := sim.SyncHash(&games[0].sync, confirmed)
+    testing.expect(t, ok_first)
+    for game in games[1:] {
+        hash, ok := sim.SyncHash(&game.sync, confirmed)
+        testing.expect(t, ok)
+        testing.expect_value(t, hash, first)
+        testing.expect_value(t, game.sync.active, games[0].sync.active)
     }
     for game in games { testing.expect(t, rollback_in_step(game), "no desync reported") }
 }
