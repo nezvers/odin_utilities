@@ -2,11 +2,13 @@ package box3d_karl2d
 
 // The GPU scene of box3d_odin (scene_gpu.odin) drawn by the 3D layer of the Karl2D fork with its depth buffer and the official samples'
 // shape shaders: a custom shader per kind (shaders/shapes_karl2d.glsl with shaders/shapes.glsl spliced in, shaders/shapes_karl2d.hlsl
-// for D3D11), instances of six texels drawn with `r3d_draw_packed` (the layer cuts them into its own batches), the unit cube for cubes and
+// for D3D11), instances of six texels, the unit cube for cubes and
 // impostor proxies, three corners for the triangles. Opaque first, then the transparent instances far to near, blended premultiplied
 // (depth tested, not written), as the official renderer. Before them the shadow casters, into the layer's sun shadow (`r3d_shadow_begin`, a
 // depth texture read with hardware compares; `B3_LAYER_CASTER` shaders): SIMPLE one map, CASCADED the four cascades of scene_shadow.odin
-// (same splits and fit) in its quadrants, every opaque shape once per cascade.
+// (same splits and fit) in its quadrants, every opaque shape once per cascade. The opaque instances are written once a frame into an instance
+// buffer per kind that lives as long as the renderer, and the cascades and the scene draw from it (`r3d_draw_buffer`); the transparent ones,
+// sorted and drawn once, go through `r3d_draw_packed` (the layer cuts them into its own batches).
 
 import "core:slice"
 import "core:strings"
@@ -38,6 +40,7 @@ Renderer :: struct {
     cube:        k2.R3d_Mesh,
     triangle:    k2.R3d_Mesh,
     target:      rk.RenderTarget,
+    opaque:      [b3o.GpuKind]k2.R3d_Instance_Buffer,   // the opaque instances of this frame, at the capacity of the scene
 }
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
@@ -88,7 +91,12 @@ RendererInit :: proc(r: ^Renderer) -> bool {
         corner_vertices[i] = {position = w, normal = {0, 1, 0}, color = {255, 255, 255, 255}}
     }
     r.triangle, ok = k2.r3d_mesh_create(corner_vertices[:], {0, 1, 2})
-    return ok
+    if !ok { return false }
+    for kind in b3o.GpuKind {
+        r.opaque[kind], ok = k2.r3d_instance_buffer_create(b3o.GPU_TRIANGLE_CAPACITY if kind == .TRIANGLE else b3o.GPU_SHAPE_CAPACITY, INSTANCE_TEXELS)
+        if !ok { return false }
+    }
+    return true
 }
 
 RendererUnload :: proc(r: ^Renderer) {
@@ -102,10 +110,14 @@ RendererUnload :: proc(r: ^Renderer) {
     if r.ibl != {} { k2.destroy_texture(r.ibl) }
     if r.cube != {} { k2.r3d_mesh_destroy(r.cube) }
     if r.triangle != {} { k2.r3d_mesh_destroy(r.triangle) }
+    for buffer in r.opaque {
+        if buffer != {} { k2.r3d_instance_buffer_destroy(buffer) }
+    }
     rk.TargetUnload(&r.target)
     r^ = {}
 }
 
+// `blend` false: the opaque instances of the kind, from its buffer; true: `instances`, the transparent ones
 @(private)
 drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, frame: b3o.GpuFrame, blend: bool) {
     if len(instances) == 0 { return }
@@ -125,7 +137,11 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
     material.user[2] = {frame.tone.x, frame.tone.y, 0, 0}
     material.user[3] = frame.grid_offset
     mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
-    k2.r3d_draw_packed(mesh, material, raw_data(instances), len(instances), INSTANCE_TEXELS)
+    if blend {
+        k2.r3d_draw_packed(mesh, material, raw_data(instances), len(instances), INSTANCE_TEXELS)
+    } else {
+        k2.r3d_draw_buffer(mesh, material, r.opaque[kind], len(instances))
+    }
 }
 
 // The casters into the layer's sun shadow, every opaque shape once per cascade (the layer gives each its quadrant's viewport), which
@@ -143,7 +159,7 @@ drawShadows :: proc(r: ^Renderer, camera: k2.R3d_Camera, environment: k2.R3d_Env
             material.unlit = true
             material.double_sided = true
             mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
-            k2.r3d_draw_packed(mesh, material, raw_data(opaque), len(opaque), INSTANCE_TEXELS)
+            k2.r3d_draw_buffer(mesh, material, r.opaque[kind], len(opaque))
         }
     }
     k2.r3d_shadow_end()
@@ -190,6 +206,11 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
             mode = .Cascaded, distance = b3o.GPU_SHADOW_SPLIT_FAR, size = 2 * b3o.GPU_SHADOW_CASCADE_SIZE, cascades = b3o.GPU_SHADOW_CASCADES,
             split_near = b3o.GPU_SHADOW_SPLIT_NEAR, split_lambda = b3o.GPU_SHADOW_LAMBDA,
         }
+    }
+    // the opaque instances once, for the cascades and the scene (outside of a scene: the layer flushes its batch first)
+    for kind in b3o.GpuKind {
+        opaque, _ := b3o.GpuSceneInstances(kind)
+        if len(opaque) > 0 { k2.r3d_instance_buffer_update(r.opaque[kind], 0, raw_data(opaque), len(opaque)) }
     }
     k2.set_render_texture(r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target
