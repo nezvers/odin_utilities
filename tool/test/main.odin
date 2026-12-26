@@ -23,7 +23,8 @@
 //                                           a level above the CPU runs its best), so the kernels of the lower levels run on a machine that has more
 //     odin run tool/test -- --browser       also run the checks that need a browser, when the package they belong to is selected: `simd_dispatch` runs its SIMD128 text kernels in every installed browser
 //                                           (simd_dispatch/web_check), and the web demos load their page in it and report console errors (`--check` of file_browser/demo_web and web_build/demo_karl2d:
-//                                           they build first, so it takes a while). A check runs when a package it depends on is selected. Without a browser on the machine it says so and does not fail
+//                                           they build first, so it takes a while). A check runs when a package it depends on is selected. Without a browser on the machine it says so and does not fail.
+//                                           It also plays the demo scripts in the page of each changed library (page_scripts.odin; every page with --all)
 //     odin run tool/test -- --setup --since <commit> --committed   the same for what changed since a commit (the selective GitHub run)
 //     odin run tool/test -- --setup ai_messaging   which vendor libraries a machine has to build before testing these packages (setup.odin; the GitHub workflow uses it)
 //     odin run tool/test -- --update-web    write the list of the packages that build for the web again (tool/test/web_packages.txt, see web.odin)
@@ -170,6 +171,7 @@ main :: proc() {
 
     selected: map[string]bool
     affected: [dynamic]string        // what the web guard looks at: with or without tests
+    changed_dirs: [dynamic]string    // the packages named or changed themselves, without the ones that import them (page_scripts.odin)
     switch {
     case all:
         for dir, package_found in packages {
@@ -181,9 +183,11 @@ main :: proc() {
             if dir not_in packages { fail(fmt.tprintf("no package %s", dir)) }
             selected[dir] = true
             append(&affected, dir)
+            append(&changed_dirs, dir)
         }
     case:
         changed: map[string]bool = changedPackages(since, packages, committed)
+        for dir in changed { append(&changed_dirs, dir) }
         for dir in withDependents(packages, &changed, direct) {
             if dir in packages { append(&affected, dir) }
             if package_found, found := packages[dir]; found && (package_found.has_tests || cross) { selected[dir] = true }
@@ -232,7 +236,7 @@ main :: proc() {
     timings: [dynamic]Timing
     if jobs == 0 { jobs = 4 if all || len(order) >= PARALLEL_FROM else 1 }
     // the browser checks need a browser and a page, not a test slot: in a parallel run they go beside the packages (one after the other, each has its own port and profile)
-    browser_run: BrowserRun = {order = order[:], all = all}
+    browser_run: BrowserRun = {order = order[:], changed = changed_dirs[:], all = all}
     browser_thread: ^thread.Thread
     if browser && jobs > 1 { browser_thread = thread.create_and_start_with_data(&browser_run, runBrowserChecks) }
     random_run: RandomRun = {verbose = verbose, short = direct}
@@ -1017,6 +1021,7 @@ BROWSER_CHECKS := [?]BrowserCheck{
 // A check that runs in a browser: the program prints its verdict and exits 0 (passed), 1 (failed) or 3 (no browser on this machine: not a failure)
 BrowserRun :: struct {
     order: []string,
+    changed: []string,
     all: bool,
     failures: int,
 }
@@ -1032,6 +1037,7 @@ runBrowserChecks :: proc(data: rawptr) {
         }
         if run && !runBrowserCheck(check.name, check.command, check.working_dir) { run_all.failures += 1 }
     }
+    runPageScripts(run_all)
 }
 
 // A check that builds and loads a page is long and prints nothing while it runs: a thread says "still running" every QUIET_SECONDS
@@ -1089,6 +1095,11 @@ runBrowserCheck :: proc(name: string, command: []string, working_dir: string) ->
     case 3: fmt.printfln("skip browser %-21s %s", name, verdict)
     case:
         fmt.printfln("FAIL browser %-21s %s (%.1f s%s)", name, verdict if verdict != "" else "did not build or run", seconds, note)
+        // the verdict is the last line; what failed is above it (a page that did not build, the report of a failed script)
+        for line in strings.split_lines(captured, context.temp_allocator) {
+            text: string = strings.trim_space(line)
+            if text != verdict && (strings.has_prefix(text, "FAIL") || strings.contains(text, "[DEMO TEST]")) { fmt.printfln("     %s", text) }
+        }
         return false
     }
     return true
