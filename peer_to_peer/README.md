@@ -18,6 +18,8 @@ odin run tool/turn -- host:port user pass --relay-test
 odin run tool/webcheck                                  # a web page and this program play together (internet, a browser)
 ```
 
+<img src="demo_common/captures/karl2d/menu.png" alt="The sample game's menu: host, join with a code, or a room on a relay (typed address and room name)" width="480">
+
 Connect two (up to eight) programs over the internet with **no server of your own, no account and no port forwarding**: one person
 copies a short code, the other pastes it, the answer goes back the same way. Then the programs talk over UDP: unreliable messages
 and reliable ordered ones (resent until acknowledged, only the lost ones).
