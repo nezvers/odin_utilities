@@ -236,8 +236,14 @@ test_a_silent_successor_is_passed_over :: proc(t: ^testing.T) {
     handoff_match(t, "match7", true)
 }
 
+// The host leaves on purpose and names the second guest, not the lowest player: it takes the room long before a silent host would be given up (SUCCESSOR_MS).
+@(test)
+test_a_host_hands_the_match_to_a_named_guest :: proc(t: ^testing.T) {
+    handoff_match(t, "match9", false, 2)
+}
+
 @(private = "file")
-handoff_match :: proc(t: ^testing.T, room: string, first_blocked: bool) {
+handoff_match :: proc(t: ^testing.T, room: string, first_blocked: bool, named: int = 0) {
     server: Server
     server.tcp, server.http = new(relay.TcpServer), new(relay.HttpServer)
     defer { free(server.tcp); free(server.http) }
@@ -287,24 +293,36 @@ handoff_match :: proc(t: ^testing.T, room: string, first_blocked: bool) {
         step(&matches, alive, &now)
         play(games, alive, frame, now)
     }
+    handed_at: i64 = now
+    if named > 0 {
+        testing.expect(t, RelayMatchHandOver(&matches[0], named, now))
+        // the host stays on while the message goes out and the named guest takes the room, which ends the host's connection
+        for frame in 300 ..< 330 {
+            step(&matches, alive, &now)
+            play(games, alive, frame, now)
+        }
+    }
     // the host's computer is gone: its relay connection ends, its Link goes silent
     ClientClose(matches[0].client)
     alive[0] = false
     matches[1].http_blocked = first_blocked
-    taker: int = 2 if first_blocked else 1
-    for frame in 300 ..< 3500 {
+    taker: int = named if named > 0 else (2 if first_blocked else 1)
+    done_at: i64
+    for frame in 330 ..< 3500 {
         step(&matches, alive, &now)
         play(games, alive, frame, now)
+        if done_at == 0 && matches[taker].handoffs == 1 && !matches[taker].claimed { done_at = now }
         if first_blocked && matches[2].handoffs == 1 { matches[1].http_blocked = false }
         if matches[1].handoffs >= 1 && matches[2].handoffs >= 1 && !matches[1].claimed && !matches[2].claimed && games[1].link == matches[1].link && games[2].link == matches[2].link && !games[1].following && !games[2].following && frame > 600 { break }
     }
-    testing.expect_value(t, matches[1].handoffs, 1)
     testing.expect_value(t, matches[2].handoffs, 1)
     testing.expect_value(t, matches[taker].generation, 1)
+    if named > 0 { testing.expect(t, done_at - handed_at < SUCCESSOR_MS, "the named guest did not wait for a silence") }
     for frame in 0 ..< 600 {
         step(&matches, alive, &now)
         play(games, alive, 3500 + frame, now)
     }
+    testing.expect_value(t, matches[1].handoffs, 1)
     a, b := &games[1].sync, &games[2].sync
     testing.expect(t, games[taker].is_host && !games[3 - taker].is_host)
     testing.expect_value(t, games[1].count, 2)
