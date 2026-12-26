@@ -94,6 +94,24 @@
             "group": "test"
         },
         {
+            "label": "Build Fetch",
+            "type": "shell",
+            "command": "odin build tool/fetch -strict-style -vet -out:${config:project_name}_fetch.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/fetch -strict-style -vet -out:${config:project_name}_fetch.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/fetch -strict-style -vet -out:${config:project_name}_fetch.bin -debug"
+            }
+        },
+        {
+            "label": "Run fetch (download the captures)",
+            "type": "shell",
+            "command": "odin run tool/fetch -strict-style -vet",
+            "group": "test"
+        },
+        {
             "label": "Build Chunkfile",
             "type": "shell",
             "command": "odin build tool/chunkfile -strict-style -vet -out:${config:project_name}_chunkfile.exe -debug",
