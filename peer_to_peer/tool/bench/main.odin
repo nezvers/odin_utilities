@@ -88,6 +88,7 @@ Case :: struct {
     delay_ms, jitter_ms, loss_percent, size, frame_ms: int,
     reliable: bool,
     no_repeat: bool,
+    repairs: bool,
 }
 
 Result :: struct {
@@ -127,7 +128,7 @@ run :: proc(test: Case) -> (result: Result, ok: bool) {
     line_reset(test.delay_ms, test.jitter_ms)
     a, b: ^p2p.Link = new(p2p.Link), new(p2p.Link)
     defer { free(a); free(b) }
-    connect(a, b, {no_repeat = test.no_repeat}) or_return       // without loss: only the traffic is measured
+    connect(a, b, {no_repeat = test.no_repeat, repairs = test.repairs}) or_return       // without loss: only the traffic is measured
     line.loss_percent = test.loss_percent
     for &end in line.ends { end.packets, end.bytes = 0, 0 }
 
@@ -177,11 +178,11 @@ run :: proc(test: Case) -> (result: Result, ok: bool) {
 // One side sends full size reliable messages as fast as the Link takes them (a file transfer).
 SMALL_EVERY_MS :: 500
 
-bulk :: proc(delay_ms, loss_percent, bytes_per_ms: int, update_ms: i64 = 16, size: int = p2p.MAX_PAYLOAD) {
+bulk :: proc(delay_ms, loss_percent, bytes_per_ms: int, update_ms: i64 = 16, size: int = p2p.MAX_PAYLOAD, repairs: bool = false) {
     line_reset(delay_ms, 5)
     a, b: ^p2p.Link = new(p2p.Link), new(p2p.Link)
     defer { free(a); free(b) }
-    if !connect(a, b, {}) { return }
+    if !connect(a, b, {repairs = repairs}) { return }
     line.loss_percent, line.bytes_per_ms = loss_percent, bytes_per_ms
     for &end in line.ends { end.packets, end.bytes = 0, 0 }
     message, received: [p2p.MAX_PAYLOAD]byte
@@ -217,8 +218,8 @@ bulk :: proc(delay_ms, loss_percent, bytes_per_ms: int, update_ms: i64 = 16, siz
     slice.sort(delays[:count])
     // one still on the way at the end counts too: else a stuck one would not show
     worst: int = max(delays[count - 1] if count > 0 else 0, int(line.now - asked_at) if waiting else 0)
-    fmt.printfln("bulk  %3d ms, %d%% loss, line %-9s, %4d byte, update %2d ms | arrived %6.1f kB/s | sent %6.1f kB/s | small message %4d ms median, %5d worst | resent %d%s", delay_ms, loss_percent, limit, size, update_ms, f32(delivered) / BULK_MS,
-        f32(line.ends[0].bytes) / BULK_MS, delays[count / 2], worst, a.peers[0].resent, "" if a.peers[0].state == .CONNECTED else " | CONNECTION LOST")
+    fmt.printfln("bulk  %3d ms, %d%% loss, line %-9s, %4d byte, update %2d ms | arrived %6.1f kB/s | sent %6.1f kB/s | small message %4d ms median, %5d worst | resent %d, repairs %d%s%s", delay_ms, loss_percent, limit, size, update_ms, f32(delivered) / BULK_MS,
+        f32(line.ends[0].bytes) / BULK_MS, delays[count / 2], worst, a.peers[0].resent, a.peers[0].repairs_sent, " (repairs on)" if repairs else "", "" if a.peers[0].state == .CONNECTED else " | CONNECTION LOST")
 }
 
 main :: proc() {
@@ -238,6 +239,11 @@ main :: proc() {
         {delay_ms = 40, jitter_ms = 5, loss_percent = 5, size = 100, frame_ms = 16, reliable = true, no_repeat = true},
         {delay_ms = 100, jitter_ms = 10, loss_percent = 2, size = 100, frame_ms = 16, reliable = true, no_repeat = true},
         {delay_ms = 40, jitter_ms = 5, loss_percent = 5, size = 100, frame_ms = 1, reliable = true},
+        {delay_ms = 40, jitter_ms = 5, loss_percent = 2, size = 100, frame_ms = 16, reliable = true, repairs = true},
+        {delay_ms = 40, jitter_ms = 5, loss_percent = 5, size = 100, frame_ms = 16, reliable = true, repairs = true},
+        {delay_ms = 40, jitter_ms = 5, loss_percent = 10, size = 100, frame_ms = 16, reliable = true, repairs = true},
+        {delay_ms = 100, jitter_ms = 10, loss_percent = 2, size = 100, frame_ms = 16, reliable = true, repairs = true},
+        {delay_ms = 40, jitter_ms = 5, loss_percent = 5, size = 100, frame_ms = 1, reliable = true, repairs = true},
         {delay_ms = 40, jitter_ms = 5, loss_percent = 0, size = 20, frame_ms = 16},
         {delay_ms = 40, jitter_ms = 5, loss_percent = 5, size = 20, frame_ms = 16},
     }
@@ -247,17 +253,23 @@ main :: proc() {
             fmt.println("no connection")
             continue
         }
-        fmt.printfln("%-10s  %3d+%-2d ms, %2d%% loss      %5d %5d | %8.1f%% %5d %5d %5d %5d | %9.0f %5.1f", "no copies" if test.no_repeat else "reliable" if test.reliable else "unreliable", test.delay_ms, test.jitter_ms,
+        fmt.printfln("%-10s  %3d+%-2d ms, %2d%% loss      %5d %5d | %8.1f%% %5d %5d %5d %5d | %9.0f %5.1f", "repairs" if test.repairs else "no copies" if test.no_repeat else "reliable" if test.reliable else "unreliable", test.delay_ms, test.jitter_ms,
             test.loss_percent, test.size, test.frame_ms, f32(result.delivered) * 100 / f32(result.wanted), result.p50, result.p95, result.p99, result.worst, result.packets_per_second,
             result.kilobytes_per_second)
         free_all(context.temp_allocator)
     }
     bulk(40, 0, 0)
     bulk(40, 2, 0)
+    bulk(40, 2, 0, repairs = true)
+    bulk(40, 5, 0)
+    bulk(40, 5, 0, repairs = true)
     bulk(40, 0, 1000)
     bulk(40, 0, 200)
     bulk(40, 0, 50)
     bulk(100, 2, 200)
+    bulk(100, 2, 200, repairs = true)
+    bulk(40, 5, 1000)
+    bulk(40, 5, 1000, repairs = true)
     // a fast program with small chunks on a slow line: where a stale round trip once let the sender bury the line
     bulk(40, 0, 50, update_ms = 5, size = 830)
 }

@@ -1,6 +1,7 @@
 #+build !js
 package p2p
 
+import "core:fmt"
 import "core:net"
 import "core:slice"
 import "core:testing"
@@ -700,4 +701,84 @@ LinkResendBacksOffTest :: proc(t: ^testing.T) {
     peer.send_count, peer.send_last_ms[0] = 1, 2900
     LinkHandleAck(peer, 1, nil, 3000)
     testing.expect(t, PeerResendMs(peer, 0) <= usual * 2 && peer.resend_backoff == 0)
+}
+
+// 400 reliable messages, one every 10 ms, over a line that loses 10 percent each way: delivered in order and once, and how much the sender had to resend
+@(private = "file")
+RepairRun :: proc(t: ^testing.T, repairs: bool) -> (resent: u64, repairs_sent: u64, repairs_used: u64, delivered: int) {
+    host := new(Link)
+    defer free(host)
+    guest := new(Link)
+    defer free(guest)
+    testing.expect(t, LinkInit(host, {include_loopback = true, repairs = repairs}))
+    testing.expect(t, LinkInit(guest, {include_loopback = true, repairs = repairs}))
+    defer LinkClose(host)
+    defer LinkClose(guest)
+    now: i64
+    if !TestConnect(t, host, guest, &now) { return }
+    host.drop_percent = 10
+    guest.drop_percent = 10
+    TOTAL :: 400
+    sent: int
+    buffer: [MAX_PAYLOAD]byte
+    for _ in 0 ..< 3000 {
+        if sent < TOTAL {
+            message: [200]byte
+            message[0], message[1] = byte(sent), byte(sent >> 8)
+            for i in 2 ..< len(message) { message[i] = byte(sent * 7 + i) }
+            if LinkSend(host, 0, message[:], true, now) { sent += 1 }
+        }
+        TestPump(host, guest, &now, 1)
+        for {
+            _, length, ok := LinkReceive(guest, buffer[:])
+            if !ok { break }
+            testing.expect_value(t, length, 200)
+            testing.expect_value(t, int(buffer[0]) | int(buffer[1]) << 8, delivered)
+            testing.expect_value(t, buffer[100], byte(delivered * 7 + 100))
+            delivered += 1
+        }
+        if delivered == TOTAL { break }
+    }
+    return host.peers[0].resent, host.peers[0].repairs_sent, guest.peers[0].repairs_used, delivered
+}
+
+@(test)
+LinkRepairsRecoverLostMessagesTest :: proc(t: ^testing.T) {
+    if !REPAIRS {
+        fmt.println("SKIPPED: built without repairs (P2P_REPAIRS=false)")
+        return
+    }
+    plain_resent, plain_sent, _, plain_delivered := RepairRun(t, false)
+    resent, sent, used, delivered := RepairRun(t, true)
+    testing.expect_value(t, plain_delivered, 400)
+    testing.expect_value(t, delivered, 400)
+    testing.expect_value(t, plain_sent, u64(0))
+    testing.expect(t, sent > 0, "repairs went out")
+    testing.expect(t, used > 0, "a message came back through a repair")
+    testing.expectf(t, resent < plain_resent, "fewer resends with repairs: %d against %d", resent, plain_resent)
+}
+
+// A peer that does not switch repairs on is never sent any, and still gets everything
+@(test)
+LinkRepairsNeedBothEndsTest :: proc(t: ^testing.T) {
+    host := new(Link)
+    defer free(host)
+    guest := new(Link)
+    defer free(guest)
+    testing.expect(t, LinkInit(host, {include_loopback = true, repairs = true}))
+    testing.expect(t, LinkInit(guest, {include_loopback = true}))
+    defer LinkClose(host)
+    defer LinkClose(guest)
+    now: i64
+    if !TestConnect(t, host, guest, &now) { return }
+    host.drop_percent = 10
+    guest.drop_percent = 10
+    for i in 0 ..< 200 {
+        message: [4]byte = {byte(i), 0, 0, 0}
+        LinkSend(host, 0, message[:], true, now)
+        TestPump(host, guest, &now, 1)
+    }
+    TestPump(host, guest, &now, 300)
+    testing.expect(t, !host.peers[0].repair_ok && !guest.peers[0].repair_ok)
+    testing.expect_value(t, host.peers[0].repairs_sent, u64(0))
 }
