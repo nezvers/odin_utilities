@@ -259,26 +259,29 @@ network :: proc() {
     }
 }
 
+// A guest starts in the referee mode and switches when the host says it plays the other way
+rollback_guest_switch :: proc() {
+    if game.rb != nil || game.session.mode != .GUEST || !game.session.rollback_asked { return }
+    game.rb = new(Rollback)
+    started: bool
+    if game.session.rollback_me == ROLLBACK_SPECTATOR {
+        started = rollback_start_spectator(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_count)
+    } else {
+        started = rollback_start_guest(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_me, game.session.rollback_count)
+    }
+    if started {
+        game.session = {}
+    } else {
+        free(game.rb)
+        game.rb = nil
+        game.session.rollback_asked = false
+    }
+}
+
 update :: proc(ctx: ^kit.Context) {
     network()
     if game.screen != .PLAYING { return }
-    // a guest starts in the referee mode and switches when the host says it plays the other way
-    if game.rb == nil && game.session.mode == .GUEST && game.session.rollback_asked {
-        game.rb = new(Rollback)
-        started: bool
-        if game.session.rollback_me == ROLLBACK_SPECTATOR {
-            started = rollback_start_spectator(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_count)
-        } else {
-            started = rollback_start_guest(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_me, game.session.rollback_count)
-        }
-        if started {
-            game.session = {}
-        } else {
-            free(game.rb)
-            game.rb = nil
-            game.session.rollback_asked = false
-        }
-    }
+    rollback_guest_switch()
     buttons: Buttons
     keys := &ctx.input
     if !ctx.ui_focus {

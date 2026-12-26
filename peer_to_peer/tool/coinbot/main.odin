@@ -3,6 +3,8 @@
 //
 //   odin run tool/coinbot -- --host [--seconds 60]      prints the code, waits for a guest, plays        (from p2p)
 //   odin run tool/coinbot -- --join <code> [--seconds 60]
+//   add --rollback (host and guest) to play the no-referee mode (demo_common/rollback.odin): the buttons are a fixed pattern of the tick, and each end prints the hash of
+//   the match at tick ROLLBACK_AT once confirmed: equal lines on the two computers mean they played the same game.
 //
 // A guest can also be a person: start the game itself with the printed code. Exit code 0: a match was played to the end.
 package main
@@ -13,6 +15,7 @@ import "core:strconv"
 import "core:time"
 import p2p "../.."
 import demo_common "../../demo_common"
+import sim "../../sim_sync"
 
 WAIT_SECONDS :: 90              // for the other side to show up
 REPORT_EVERY :: 10              // seconds
@@ -27,13 +30,14 @@ Measured :: struct {
 }
 
 main :: proc() {
-    hosting: bool
+    hosting, rollback: bool
     code: string
     seconds: int = 60
     for i := 1; i < len(os.args); i += 1 {
         value: string = os.args[i + 1] if i + 1 < len(os.args) else ""
         switch os.args[i] {
         case "--host": hosting = true
+        case "--rollback": rollback = true
         case "--join":
             code = value
             i += 1
@@ -49,6 +53,7 @@ main :: proc() {
         fmt.eprintln("one of --host or --join <code>")
         os.exit(2)
     }
+    if rollback { os.exit(play_rollback(hosting, code, f64(seconds))) }
     os.exit(play(hosting, code, f64(seconds)))
 }
 
@@ -182,4 +187,70 @@ play :: proc(hosting: bool, code: string, seconds: f64) -> int {
             f64(snapshots) / elapsed, measured.quiet_worst * 1000, measured.corrected, measured.correction_worst)
     }
     return 0 if elapsed >= min(seconds, 5) else 1
+}
+
+ROLLBACK_AT :: 900              // the tick whose hash is printed
+
+// The rollback mode of the sample game: the host's code, the guest joins, the host starts the match when the guest is there. The buttons are a function of the tick, so a run is
+// the same every time; each end prints the hash of the world at tick ROLLBACK_AT (the first confirmed tick at or after it must be this one: it is read as soon as it is confirmed).
+play_rollback :: proc(hosting: bool, code: string, seconds: f64) -> int {
+    game := &demo_common.game
+    game.rollback = true
+    if hosting { demo_common.host() } else { demo_common.join(code) }
+    defer demo_common.leave()
+    pattern := [?]demo_common.Buttons{demo_common.RIGHT, demo_common.DOWN, demo_common.LEFT, demo_common.UP, demo_common.RIGHT | demo_common.DOWN, demo_common.LEFT | demo_common.UP}
+    opened: time.Tick = time.tick_now()
+    last: time.Tick = opened
+    began: time.Tick
+    printed_code, playing: bool
+    hash: u64
+    have_hash: bool
+    for {
+        demo_common.network()
+        if game.screen == .MENU {
+            break
+        }
+        now: time.Tick = time.tick_now()
+        delta: f32 = f32(time.duration_seconds(time.tick_diff(last, now)))
+        last = now
+        if hosting && !printed_code && game.code_length > 0 {
+            printed_code = true
+            fmt.println("CODE:", string(game.code[:game.code_length]))
+            os.flush(os.stdout)
+        }
+        if hosting && game.rb == nil && game.screen == .PLAYING && p2p.LinkPeerCount(game.link) > 0 { demo_common.rollback_begin_host() }
+        if !hosting && game.rb == nil && game.screen == .PLAYING {
+            // the referee session is what reads the host's word that the match is played the other way
+            demo_common.session_update(&game.session, 0, delta, p2p.LinkNow())
+            demo_common.rollback_guest_switch()
+        }
+        rb: ^demo_common.Rollback = game.rb
+        if rb != nil {
+            if !playing {
+                playing, began = true, now
+                fmt.printfln("playing as player %d of %d after %.1f s", rb.me, rb.count, time.duration_seconds(time.tick_diff(opened, now)))
+            }
+            demo_common.rollback_update(rb, pattern[(rb.sync.tick / (25 + 7 * rb.me) + rb.me) % len(pattern)], delta, p2p.LinkNow())
+            if !have_hash && sim.SyncConfirmedTick(&rb.sync) >= ROLLBACK_AT {
+                hash, have_hash = sim.SyncHash(&rb.sync, ROLLBACK_AT)
+            }
+            // the host stays a little longer so that the guest is not left without inputs
+            if have_hash && time.duration_seconds(time.tick_diff(began, now)) >= seconds + (10 if hosting else 0) { break }
+        } else if time.duration_seconds(time.tick_diff(opened, now)) > WAIT_SECONDS {
+            fmt.println("nobody came")
+            return 1
+        }
+        free_all(context.temp_allocator)
+        time.sleep(time.Millisecond)
+    }
+    if !playing || !have_hash {
+        fmt.println("the match did not get to tick", ROLLBACK_AT)
+        return 1
+    }
+    rb: ^demo_common.Rollback = game.rb
+    stats: p2p.PeerStats = p2p.LinkPeerStats(game.link, rb.peer, p2p.LinkNow())
+    fmt.printfln("RESULT rollback tick %d hash %016x", ROLLBACK_AT, hash)
+    fmt.printfln("RESULT in step %v, rollbacks %d, ticks played again %d, ticks waited %d, delay %d, ping %.0f ms, path %v", demo_common.rollback_in_step(rb), rb.sync.rollbacks,
+        rb.sync.resimulated, rb.stalled, rb.delay, stats.rtt_ms, p2p.LinkPeerPath(game.link, rb.peer))
+    return 0 if demo_common.rollback_in_step(rb) else 1
 }
