@@ -8,7 +8,7 @@ package render_karl2d
 // The normal map of a part bends the normal in the pixel shader of the layer (a tangent frame from the screen derivatives of the position and the uv: one frame per triangle).
 // Shadows (`ModelDraw(..., shadows = .Hard)`): the model casts on itself through the sun shadow of the layer (`r3d_shadow_begin`, fitted to the view from the near plane to
 // the far side of the model, hardware compares); in shadow the light ramp reads its floor, the ambient 0.22, and the highlight goes. Hard: the layer's Simple mode, one
-// map; Cascaded: its Cascaded mode, four cascades; Soft is Hard here until the layer reads its map with a kernel (rendering/TODO.md).
+// map, one compare; Soft: the same read with the layer's 16 tap kernel (`R3d_Shadow.soft`); Cascaded: its Cascaded mode, four cascades, with the kernel.
 // Limits: Shaded only (no triangle colors, no normals as colors, no edges), a Mask part is cut out by the layer (`R3d_Material.cutout`), a Blend part is cut into pieces of 128 triangles and blended after the others, far to near by their centers (the pieces sort by center, so
 // triangles inside one piece are not ordered), both sides of every part are drawn, emissive, occlusion and metal are the layer's own (`R3d_Material.emissive`, `occlusion_map`, `metal`: a Blinn Phong highlight as in the CPU renderer), triangles outside of every part are not drawn.
 
@@ -276,9 +276,10 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
         to_center: [3]f32 = model.center - basis.eye
         distance: f32 = math.sqrt(to_center.x * to_center.x + to_center.y * to_center.y + to_center.z * to_center.z) + model.radius * 1.05
         if shadows == .Cascaded {
-            environment.shadow = {mode = .Cascaded, distance = distance, size = 4096, cascades = rlight.SHADOW_CASCADES_MAX, split_near = view.near}
+            environment.shadow = {mode = .Cascaded, distance = distance, size = 4096, cascades = rlight.SHADOW_CASCADES_MAX, split_near = view.near, soft = true}
         } else {
-            environment.shadow = {mode = .Simple, distance = distance}
+            // Soft on a coarser map, as on raylib: a 7 texel kernel on 2048 texels around one model blurs under a pixel
+            environment.shadow = {mode = .Simple, distance = distance, size = 1024 if shadows == .Soft else 0, soft = shadows == .Soft}
         }
         if k2.r3d_shadow_begin(view, environment) {
             for c in 0 ..< k2.r3d_shadow_cascades() {

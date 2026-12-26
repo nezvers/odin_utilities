@@ -502,7 +502,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || !gpu_drawer.shadows || shadowShows() }, "the GPU picture is darker where the torus hides the light"),
     kit.Capture("renderers_shadows"),
     kit.Wait(1),
-    // the same with the 16 tap kernel: still shadow, edges spread over more pixels than the one 2x2 compare gives (Karl2D: as Hard until the layer has a kernel)
+    // the same with the 16 tap kernel: still shadow, edges spread over more pixels than the one 2x2 compare gives
     kit.Check(proc(ctx: ^kit.Context) -> bool { copy(shadow_hard[:], state.pixels[1]); state.shadow_quality = .Soft; state.view_dirty = true; return true }, "Soft shadows"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || !gpu_drawer.shadows || (shadowShows() && (!gpu_drawer.soft_shadows || softShows())) }, "the soft shadow still darkens and its edges are softer"),
