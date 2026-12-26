@@ -28,6 +28,14 @@ HttpJoin :: proc(address: net.IP4_Address, port: int, room: string) -> (client_s
     return json_secret(body, "client_secret")
 }
 
+// POST /rooms/N/authorize?player=P (the host): a one time token, valid for a minute, with which player P (0: any) can take the room over while the host is still there
+HttpAuthorize :: proc(address: net.IP4_Address, port: int, room: string, host_secret: relay.Secret, player: u32) -> (token: relay.Secret, ok: bool) {
+    host_secret: relay.Secret = host_secret
+    body, status := request(address, port, fmt.tprintf("POST /rooms/%s/authorize?player=%d HTTP/1.1\r\nHost: relay\r\nX-Secret: %s\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", room, player, string(host_secret[:])))
+    if status != 200 { return {}, false }
+    return json_secret(body, "token")
+}
+
 // POST /rooms/N/claim: the room is handed over to whoever calls this with a secret that may take it (the host's, a one time token, or the guests' secret once the host is gone).
 // `generation` < 0: any; else the generation the caller saw, so that two guests racing for the room do not both win (the loser gets `.GENERATION_MISMATCH`: HTTP 409).
 // The answer holds the new secrets of the room and its new generation: the caller logs in as the host with `host_secret`, the guests with the new `client_secret`.

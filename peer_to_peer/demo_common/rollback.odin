@@ -33,6 +33,8 @@ Rollback :: struct {
     is_host:  bool,                 // this computer is the middle of the star (player 0 at the start; after a handoff a guest)
     host_player: int,               // the player that hosts now
     following: bool,                // guest: the host is gone, waiting for the new one (rollback_follow)
+    successor: int,                 // guest: the player the host named to take over when it leaves, plus one (0: none named)
+    successor_token: [32]u8,        // the one time token for that (relay_link/match.odin claims with it)
     hello_sent: bool,               // guest: told the new host which player it is
     hello:    [p2p.MAX_PEERS]int,   // new host: the player a connected peer said it is, plus one (0: nothing said)
     handoff:  bool,                 // new host: guests are still reporting (rollback_become_host)
@@ -63,6 +65,7 @@ MESSAGE_WANT_PLAY :: u8('Q')
 MESSAGE_ADMIT :: u8('A')
 MESSAGE_HELLO :: u8('H')         // guest to its new host after a handoff, reliable: the player it is
 MESSAGE_MIGRATE :: u8('M')       // the new host to a guest, reliable: the player that left (the old host) u8, the player that hosts now u8, tick i32, the world after it without the leaver
+MESSAGE_HANDOVER :: u8('O')      // host to everybody, reliable, before it leaves on purpose: the player that hosts next u8, the relay's one time token for it (32 bytes)
 MESSAGE_LEAVE :: u8('D')         // host to everybody, reliable: player u8, tick i32, the world after that tick without the player
 
 @(private)
@@ -194,6 +197,9 @@ rollback_other :: proc(user: rawptr, peer: int, message: []byte) {
         game.want_peer = peer
     } else if message[0] == MESSAGE_HELLO && game.is_host && game.handoff && len(message) == 2 {
         game.hello[peer] = int(message[1]) + 1
+    } else if message[0] == MESSAGE_HANDOVER && !game.is_host && peer == game.peer && len(message) == 2 + 32 && int(message[1]) < ROLLBACK_PLAYERS {
+        game.successor = int(message[1]) + 1
+        mem.copy(&game.successor_token, &message[2], 32)
     } else if message[0] == MESSAGE_MIGRATE && !game.is_host && game.following && len(message) == 10 + size_of(Match) && !game.admit.pending {
         game.admit = {pending = true, leaving = true, migrating = true, player = int(message[1]), id = u32(message[2]), tick = int(i32(endian.unchecked_get_u32le(message[6:])))}
         mem.copy(&game.admit_world, &message[10], size_of(Match))
@@ -390,6 +396,19 @@ rollback_become_host :: proc(game: ^Rollback, link: ^p2p.Link) -> bool {
     game.admit = {}
     for &net in game.nets { sim.SyncNetInit(&net, 0, 0) }
     sim_link.JoinInit(&game.join, &game.join_world, game.join_scratch[:])
+    return true
+}
+
+// The host names who hosts after it (a graceful leave): `token` is the relay's one time authorization for that player. Everybody learns it before the host goes, so the guests
+// do not elect anybody else and the named one does not wait for a silence. false: not the host, or a player that does not play.
+rollback_handover :: proc(game: ^Rollback, player: int, token: []u8, now_ms: i64) -> bool {
+    if !game.is_host || len(token) != 32 || player < 1 || player >= ROLLBACK_PLAYERS || game.sync.active & u32(1 << uint(player)) == 0 { return false }
+    message: [34]u8
+    message[0], message[1] = MESSAGE_HANDOVER, u8(player)
+    copy(message[2:], token)
+    for i in 0 ..< p2p.MAX_PEERS {
+        if game.link.peers[i].state == .CONNECTED { p2p.LinkSend(game.link, i, message[:], true, now_ms) }
+    }
     return true
 }
 

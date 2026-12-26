@@ -114,6 +114,12 @@ ClientAttach :: proc(client: ^Client, link: ^p2p.Link, client_secret: relay.Secr
     client.secret, client.auth_failed = client_secret, false
     client.hello_length, client.my_slot = 0, 0
     client.inbox_head, client.inbox_count = 0, 0
+    // A connection that is still open (the room changed hands while the host was there, so the relay never cut it) is dialled again: the new host's greeting for it was
+    // sent before this Link existed, a new login makes the relay announce the guest again.
+    if client.open {
+        connection_lost(client)
+        client.next_try_ms = client.now_ms
+    }
 }
 
 // The room's secret changed (a handoff): `HttpJoin` gives the new one for a guest. The next reconnect uses it.

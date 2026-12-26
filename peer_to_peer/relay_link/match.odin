@@ -27,6 +27,7 @@ RelayMatch :: struct {
     http_port:    int,
     room:         [relay.NAME_MAX]u8,
     room_length:  int,
+    host_secret:  relay.Secret,                   // the room's host secret while this computer hosts
     client_secret: relay.Secret,                  // the room's guest secret as far as this computer knows
     generation:   int,                            // the generation of the room as far as it knows
     client:       ^Client,
@@ -36,6 +37,7 @@ RelayMatch :: struct {
     next_try_ms:  i64,
     lost_since_ms: i64,                           // when this computer first saw the host gone (0: not lost)
     http_blocked: bool,                           // test hook: the HTTP calls do not go out (a computer that cannot reach the relay's HTTP side)
+    handover_ms:  i64,                            // host: when a named successor was told (the host stays on until it has taken the room)
     claimed:      bool,                           // this computer claimed the room and has `rollback_become_host` still to do
     handoffs:     int,                            // how often the host changed under this match
 }
@@ -47,7 +49,21 @@ RelayMatchHost :: proc(match: ^RelayMatch, game: ^demo.Rollback, address: net.IP
     guest_secret, joined := HttpJoin(address, http_port, room)
     if !joined { return false }
     open(match, game, address, port, http_port, room, guest_secret)
+    match.host_secret = host_secret
     return ClientOpenHost(match.client, match.link, address, port, room, host_secret, config)
+}
+
+// A graceful leave: the host names `player` (1 and up) as the next host. The relay gives a one time token for it, every guest is told (`rollback_handover`) and `player` claims
+// the room by it as soon as it has the message: the old host's relay connection ends then, so call this some frames before the program closes. false: not hosting, no relay.
+RelayMatchHandOver :: proc(match: ^RelayMatch, player: int, now_ms: i64) -> bool {
+    game: ^demo.Rollback = match.game
+    if game == nil || !game.is_host { return false }
+    token, ok := HttpAuthorize(match.address, match.http_port, string(match.room[:match.room_length]), match.host_secret, u32(player))
+    if !ok { return false }
+    token_copy: relay.Secret = token
+    if !demo.rollback_handover(game, player, token_copy[:], now_ms) { return false }
+    match.handover_ms = now_ms
+    return true
 }
 
 // A guest of an existing room
@@ -84,7 +100,10 @@ RelayMatchUpdate :: proc(match: ^RelayMatch, now_ms: i64) {
         if demo.rollback_become_host(game, match.link) { match.claimed = false }
         return
     }
-    if !demo.rollback_host_lost(game) {
+    // the named successor does not wait for the loss: its token takes the room from the host that is still there
+    // (the other guests ask the relay for the new secret from then on: their connection is not cut when the room changes hands, only the old host's)
+    handed: bool = game.successor > 0 && !game.is_host && !game.following
+    if !demo.rollback_host_lost(game) && !handed {
         match.lost_since_ms = 0
         return
     }
@@ -95,13 +114,18 @@ RelayMatchUpdate :: proc(match: ^RelayMatch, now_ms: i64) {
     // the first player in line has SUCCESSOR_MS, then the second, and so on; everybody counts from when it saw the loss, so the turns agree to within the detection delay.
     // A player whose turn has come may also find the room taken (409): it then follows like the others.
     turn: int = int((now_ms - match.lost_since_ms) / SUCCESSOR_MS)
-    if demo.rollback_nth_host(game, turn) == game.me {
-        host_secret, client_secret, generation, status := HttpClaim(match.address, match.http_port, room, match.client_secret, u32(game.me), match.generation)
+    named: bool = game.successor > 0 && turn == 0           // the host said who is next: that player first, the others after SUCCESSOR_MS as before
+    successor: int = game.successor - 1 if named else demo.rollback_nth_host(game, turn)
+    if successor == game.me {
+        secret: relay.Secret = match.client_secret
+        if named { secret = relay.Secret(game.successor_token) }
+        host_secret, client_secret, generation, status := HttpClaim(match.address, match.http_port, room, secret, u32(game.me), match.generation)
         if status != 200 {
             if status == 409 { follow(match, room) }      // somebody else was faster
             return                                        // else the host is still on the relay: asked again
         }
-        match.client_secret, match.generation = client_secret, generation
+        match.client_secret, match.host_secret, match.generation = client_secret, host_secret, generation
+        game.successor = 0
         ClientClose(match.client)
         match.client, match.spare_client = match.spare_client, match.client
         match.link, match.spare_link = match.spare_link, match.link
@@ -122,6 +146,7 @@ follow :: proc(match: ^RelayMatch, room: string) {
     match.client_secret, match.generation = current, match.generation + 1
     ClientAttach(match.client, match.spare_link, current)
     match.link, match.spare_link = match.spare_link, match.link
+    game.successor = 0
     demo.rollback_follow(game, match.link)
     match.handoffs += 1
 }
