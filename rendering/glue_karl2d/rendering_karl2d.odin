@@ -9,15 +9,23 @@ package render_karl2d
 // Shadows (`ModelDraw(..., shadows = .Hard)`): the model casts on itself through the sun shadow of the layer (`r3d_shadow_begin`, fitted to the view from the near plane to
 // the far side of the model, hardware compares); in shadow the light ramp reads its floor, the ambient 0.22, and the highlight goes. Hard: the layer's Simple mode, one
 // map, one compare; Soft: the same read with the layer's 16 tap kernel (`R3d_Shadow.soft`); Cascaded: its Cascaded mode, four cascades, with the kernel.
+// Sky light (`ModelDraw(..., environment = pixels)`, pixels of `rlight.ENVIRONMENT_WIDTH * rlight.ENVIRONMENT_HEIGHT`): the image based light of a Preetham sky
+// (`rlight.EnvironmentBake`, baked into the caller's pixels when the light moved, uploaded as an RGBA32F texture) in place of the flat ambient, through a
+// custom shader of the layer (shaders/model_sky.glsl and .hlsl, rendering/shaders `r_ibl`; the layer's built-in shader is toon shaded), scaled to the flat
+// ambient as on raylib (`rlight.EnvironmentAmbientScale`, in `material.user[0].x`); give a fixed
+// `light_direction` with it, a light that follows the camera bakes again every frame (about 70 ms). The same light as the raylib glue's.
 // Limits: Shaded only (no triangle colors, no normals as colors, no edges), a Mask part is cut out by the layer (`R3d_Material.cutout`), a Blend part is cut into pieces of 128 triangles and blended after the others, far to near by their centers (the pieces sort by center, so
 // triangles inside one piece are not ordered), both sides of every part are drawn, emissive, occlusion and metal are the layer's own (`R3d_Material.emissive`, `occlusion_map`, `metal`: a Blinn Phong highlight as in the CPU renderer), triangles outside of every part are not drawn.
 
 import "base:runtime"
 import "core:math"
+import "core:slice"
+import "core:strings"
 import k2 "../../karl2d"
 import rcam "../camera"
 import rlight "../lighting"
 import rmesh "../mesh"
+import rshaders "../shaders"
 import rtex "../texture"
 
 NO_TEXTURE :: -1
@@ -53,11 +61,20 @@ Model :: struct {
     allocator: runtime.Allocator,
 }
 
-// The light ramp and the picture the model is drawn into when it is read back
+SKY_GLSL :: #load("shaders/model_sky.glsl", string)
+SKY_HLSL :: #load("shaders/model_sky.hlsl", string)
+LIGHTING_MARKER :: "//R_LIGHTING"
+
+// The light ramp, the picture the model is drawn into when it is read back, and the sky light (its shader, the atlas texture and what it was baked for)
 Renderer :: struct {
     ramp:   k2.Texture,
     target: k2.Render_Texture,
     size:   [2]int,
+    sky_shader:   k2.R3d_Shader,
+    sky_atlas:    k2.Texture,
+    sky:          rlight.Environment,
+    sky_uploaded: int,
+    sky_scale:    f32,
 }
 
 // The ramp that turns the half Lambert of the layer (`n . l * 0.5 + 0.5`) into `max(n . l, 0)`. Call once after the window is open.
@@ -74,11 +91,22 @@ RendererInit :: proc(renderer: ^Renderer) {
     renderer.ramp = k2.create_texture(RAMP_SIZE, 1, .RGBA_8_Norm)
     k2.update_texture(renderer.ramp, pixels[:], {0, 0, RAMP_SIZE, 1})
     k2.set_texture_filter(renderer.ramp, .Linear)
+    // the sky light's shader: rendering's lighting text at its marker of both languages; without it a sky light draws as the plain look
+    splice :: proc(text, lighting: string) -> string {
+        at: int = strings.index(text, LIGHTING_MARKER)
+        assert(at >= 0)
+        return strings.concatenate({text[:at], lighting, text[at + len(LIGHTING_MARKER):]}, context.temp_allocator)
+    }
+    ok: bool
+    renderer.sky_shader, ok = k2.r3d_shader_create({glsl = splice(SKY_GLSL, rshaders.LIGHTING_GLSL), hlsl = splice(SKY_HLSL, rshaders.LIGHTING_HLSL)})
+    if !ok { renderer.sky_shader = {} }
 }
 
 RendererUnload :: proc(renderer: ^Renderer) {
     if renderer.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(renderer.target) }
     if renderer.ramp != k2.TEXTURE_NONE { k2.destroy_texture(renderer.ramp) }
+    if renderer.sky_atlas != k2.TEXTURE_NONE { k2.destroy_texture(renderer.sky_atlas) }
+    if renderer.sky_shader != {} { k2.r3d_shader_destroy(renderer.sky_shader) }
     renderer^ = {}
 }
 
@@ -250,7 +278,7 @@ ModelUnload :: proc(model: ^Model) {
 // Draws the model into the target that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
 // `material_maps` switches the emissive color and map, the occlusion map and the metal look; `shadows`: how the model casts on itself. `light_direction`: toward the
 // light in world space, a sun that stays while the camera turns (zero: the light above the camera on the left, as the software renderer has it).
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}) {
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
     if light_direction != {} { light = light_direction }
@@ -272,6 +300,18 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     material.shade_floor = 0.22
     material.rim_color = {}
     material.outline_width = 0
+    sky: bool = environment_pixels != nil && renderer.sky_shader != {}
+    if sky {
+        rlight.EnvironmentUpdate(&renderer.sky, environment_pixels, light, rlight.SKY_TURBIDITY)
+        if renderer.sky_atlas == k2.TEXTURE_NONE {
+            renderer.sky_atlas = k2.create_texture(rlight.ENVIRONMENT_WIDTH, rlight.ENVIRONMENT_HEIGHT, .RGBA_32_Float)
+        }
+        if renderer.sky_uploaded != renderer.sky.version {
+            k2.update_texture(renderer.sky_atlas, slice.to_bytes(environment_pixels[:rlight.ENVIRONMENT_WIDTH * rlight.ENVIRONMENT_HEIGHT]), {0, 0, rlight.ENVIRONMENT_WIDTH, rlight.ENVIRONMENT_HEIGHT})
+            renderer.sky_uploaded = renderer.sky.version
+            renderer.sky_scale = rlight.EnvironmentAmbientScale(environment_pixels, 0.22)
+        }
+    }
     if shadows != .Off && model.radius > 0 {
         to_center: [3]f32 = model.center - basis.eye
         distance: f32 = math.sqrt(to_center.x * to_center.x + to_center.y * to_center.y + to_center.z * to_center.z) + model.radius * 1.05
@@ -312,6 +352,11 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
             j -= 1
         }
         order[j] = held
+    }
+    if sky {
+        material.shader = renderer.sky_shader
+        material.ramp = renderer.sky_atlas
+        material.user[0].x = renderer.sky_scale
     }
     for index in order[:count] {
         chunkMaterial(&material, model, model.chunks[index], normal_maps, material_maps)
@@ -354,7 +399,7 @@ chunkMaterial :: proc(material: ^k2.R3d_Material, model: Model, chunk: Chunk, no
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test). The read back uses temporary memory.
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil) {
     assert(len(pixels) >= width * height * 4)
     if renderer.target.render_target == k2.RENDER_TARGET_NONE || renderer.size != {width, height} {
         if renderer.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(renderer.target) }
@@ -363,7 +408,7 @@ ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, widt
     }
     k2.set_render_texture(renderer.target)
     k2.clear({background.r, background.g, background.b, background.a})
-    ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction)
+    ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction, environment_pixels)
     read, _, _, ok := k2.r3d_read_pixels(renderer.target, context.temp_allocator)
     k2.set_render_texture(nil)
     if ok { copy(pixels[:width * height * 4], read) }

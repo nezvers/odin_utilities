@@ -16,6 +16,11 @@ package render_raylib
 // four cascades of SHADOW_CASCADED_SIZE / 2 texels fitted to the view between the near plane and the far side of the model (`rlight.ShadowFitCascades`), read with the
 // kernel, the last 10 % of a cascade blended into the next. Bias: half a texel of depth, the normal offset grows with the angle to the light. Blend parts cast no
 // shadow, Mask parts cast with their holes.
+// Sky light (`ModelDraw(..., environment_pixels = pixels)`, desktop GL only, pixels of `rlight.ENVIRONMENT_WIDTH * rlight.ENVIRONMENT_HEIGHT`): the image based
+// light of a Preetham sky (`rlight.EnvironmentBake`, baked into the caller's pixels when the light moved, an RGBA32F texture in the material slot of the BRDF
+// table, rendering/shaders `r_ibl`) in place of the flat 0.22 ambient, scaled so that a surface facing up gets the same brightness (`rlight.EnvironmentAmbientScale`:
+// no tone mapping here, the sky changes the colour of the ambient light), darkened by the occlusion map; the sun term, the metal highlight and the emissive colour
+// stay. Give a fixed `light_direction` with it: a light that follows the camera bakes again every frame (about 70 ms).
 // Limits: Shaded only (no triangle colors, no normals as colors, no edges), the metallic roughness map is a Blinn Phong highlight, no reflections, triangles outside of every part are not drawn.
 
 import "base:runtime"
@@ -70,6 +75,9 @@ Model :: struct {
     allocator: runtime.Allocator,
 }
 
+// The flat ambient light of the plain look; the sky light is scaled to it (rlight.EnvironmentAmbientScale)
+AMBIENT :: 0.22
+
 // The shader, a material and the picture the model is drawn into when it is read back
 Renderer :: struct {
     shader:    rl.Shader,
@@ -99,6 +107,13 @@ Renderer :: struct {
     depth_material:   rl.Material,
     depth_cutoff_loc: i32,
     shadow_map:       ShadowMap,
+    // the sky light: its atlas texture, what it was baked for and which bake the texture holds
+    use_environment_loc: i32,
+    sky_scale_loc: i32,
+    sky_scale:    f32,
+    sky_texture:  u32,
+    sky:          rlight.Environment,
+    sky_uploaded: int,
 }
 
 when ODIN_OS == .JS {
@@ -233,6 +248,10 @@ float modelTap(vec2 uv, float ref, ivec2 origin, int size) {
     return texture(shadowMap, vec3((clamp(uv, edge, 1.0 - edge) * float(size) + vec2(origin)) / shadowInfo.w, ref));
 }
 #define R_SHADOW_TAP modelTap
+uniform sampler2D environmentMap;
+uniform float useEnvironment;
+uniform float skyScale;
+#define R_IBL_TEXEL(p) texelFetch(environmentMap, p, 0)
 `
     // the rest of the fragment shader, after rendering/shaders/lighting.glsl
     FRAGMENT_BODY :: `
@@ -284,15 +303,19 @@ void main() {
         vec3 bent = t * (local.x * normalScale) + b * (local.y * normalScale) + n * local.z;
         if (dot(bent, bent) > 1e-12) { n = normalize(bent); }
     }
-    float shade = 0.22 + 0.78 * max(dot(n, lightDirection), 0.0) * shadow;
-    if (useOcclusionMap > 0.5) { shade -= 0.22 * occlusionStrength * (1.0 - texture(occlusionMap, uv).r); }
+    float direct = 0.78 * max(dot(n, lightDirection), 0.0) * shadow;
+    float shade = 0.22 + direct;
+    float ao = 1.0;
+    if (useOcclusionMap > 0.5) { ao -= occlusionStrength * (1.0 - texture(occlusionMap, uv).r); shade -= 0.22 * (1.0 - ao); }
     vec3 emit = emissiveColor;
     if (useEmissiveMap > 0.5) { emit *= texture(emissiveMap, uv).rgb; }
     vec4 base = texture(texture0, uv) * colDiffuse;
     vec3 spec = vec3(0.0);
+    float metallic = 0.0;
+    float roughness = 1.0;
     if (useMetal > 0.5) {
-        float metallic = metalFactors.x;
-        float roughness = metalFactors.y;
+        metallic = metalFactors.x;
+        roughness = metalFactors.y;
         if (useMetalMap > 0.5) { vec3 mr = texture(metalMap, uv).rgb; roughness *= mr.g; metallic *= mr.b; }
         metallic = clamp(metallic, 0.0, 1.0);
         roughness = clamp(roughness, 0.0, 1.0);
@@ -303,7 +326,10 @@ void main() {
         shade *= 1.0 - 0.65 * metallic;
     }
     if (alphaMode > 0.5 && alphaMode < 1.5 && base.a < alphaCutoff) { discard; }
-    finalColor = vec4(base.rgb * shade + spec + emit, alphaMode > 1.5 ? base.a : 1.0);
+    vec3 color = base.rgb * shade;
+    // the sky light in place of the flat ambient (model_sky.glsl of the Karl2D glue is the same)
+    if (useEnvironment > 0.5) { color = base.rgb * direct * (1.0 - 0.65 * metallic) + r_ibl(n, normalize(eyePosition - world), base.rgb, metallic, roughness) * (skyScale * ao); }
+    finalColor = vec4(color + spec + emit, alphaMode > 1.5 ? base.a : 1.0);
 }
 `
     // the shadow pass: depth only, a Mask part cut out by its cutoff (0: opaque)
@@ -371,6 +397,10 @@ RendererInit :: proc(renderer: ^Renderer) {
         renderer.shadow_biases_loc = rl.GetShaderLocation(renderer.shader, "shadowBiases")
         renderer.shadow_splits_loc = rl.GetShaderLocation(renderer.shader, "shadowSplits")
         renderer.eye_loc = rl.GetShaderLocation(renderer.shader, "eyePosition")
+        // the sky atlas in the slot of the BRDF table, a 2D slot this shader does not use otherwise
+        renderer.shader.locs[rl.ShaderLocationIndex.MAP_BRDF] = rl.GetShaderLocation(renderer.shader, "environmentMap")
+        renderer.use_environment_loc = rl.GetShaderLocation(renderer.shader, "useEnvironment")
+        renderer.sky_scale_loc = rl.GetShaderLocation(renderer.shader, "skyScale")
         renderer.depth_shader = rl.LoadShaderFromMemory(DEPTH_VERTEX_SOURCE, DEPTH_FRAGMENT_SOURCE)
         renderer.depth_shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(renderer.depth_shader, "mvp")
         renderer.depth_shader.locs[rl.ShaderLocationIndex.COLOR_DIFFUSE] = rl.GetShaderLocation(renderer.depth_shader, "colDiffuse")
@@ -392,6 +422,7 @@ RendererUnload :: proc(renderer: ^Renderer) {
         rl.MemFree(renderer.depth_material.maps)
         rl.UnloadShader(renderer.depth_shader)
         ShadowMapUnload(&renderer.shadow_map)
+        if renderer.sky_texture != 0 { rlgl.UnloadTexture(renderer.sky_texture) }
     }
     renderer^ = {}
 }
@@ -538,7 +569,7 @@ ModelUnload :: proc(model: ^Model) {
 // Draws the model into the framebuffer that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
 // `shadows`: how the model casts on itself (`rlight.ShadowQuality`; desktop GL, ignored on the web). `light_direction`: toward the light in world space, a sun that stays where it is while the camera
 // turns (zero: the light above the camera on the left, as the software renderer has it; what it lights is what the camera sees, so its shadows are mostly hidden).
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}) {
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
     if light_direction != {} { light = light_direction }
@@ -554,6 +585,29 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     rl.SetShaderValue(renderer.shader, renderer.shadow_info_loc, &shadow_info, .VEC4)
     eye_value: [3]f32 = basis.eye
     rl.SetShaderValue(renderer.shader, renderer.eye_loc, &eye_value, .VEC3)
+    use_environment: f32 = 0
+    when SHADOWS_AVAILABLE {
+        if environment_pixels != nil {
+            rlight.EnvironmentUpdate(&renderer.sky, environment_pixels, light, rlight.SKY_TURBIDITY)
+            if renderer.sky_uploaded != renderer.sky.version {
+                data: rawptr = raw_data(environment_pixels)
+                if renderer.sky_texture == 0 {
+                    renderer.sky_texture = rlgl.LoadTexture(data, rlight.ENVIRONMENT_WIDTH, rlight.ENVIRONMENT_HEIGHT, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), 1)
+                    // texelFetch only, but a float texture with a linear filter may be incomplete
+                    rlgl.TextureParameters(renderer.sky_texture, rlgl.TEXTURE_MIN_FILTER, rlgl.TEXTURE_FILTER_NEAREST)
+                    rlgl.TextureParameters(renderer.sky_texture, rlgl.TEXTURE_MAG_FILTER, rlgl.TEXTURE_FILTER_NEAREST)
+                } else {
+                    rlgl.UpdateTexture(renderer.sky_texture, 0, 0, rlight.ENVIRONMENT_WIDTH, rlight.ENVIRONMENT_HEIGHT, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), data)
+                }
+                renderer.sky_uploaded = renderer.sky.version
+                renderer.sky_scale = rlight.EnvironmentAmbientScale(environment_pixels, AMBIENT)
+            }
+            use_environment = 1
+        }
+    }
+    renderer.material.maps[rl.MaterialMapIndex.BRDF].texture = {id = renderer.sky_texture, width = rlight.ENVIRONMENT_WIDTH, height = rlight.ENVIRONMENT_HEIGHT, mipmaps = 1, format = .UNCOMPRESSED_R32G32B32A32}
+    rl.SetShaderValue(renderer.shader, renderer.use_environment_loc, &use_environment, .FLOAT)
+    rl.SetShaderValue(renderer.shader, renderer.sky_scale_loc, &renderer.sky_scale, .FLOAT)
 
     near, far: f64 = rlgl.GetCullDistanceNear(), rlgl.GetCullDistanceFar()
     // the same near distance as the CPU renderer
@@ -685,7 +739,7 @@ drawShadowMap :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, li
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test).
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil) {
     assert(len(pixels) >= width * height * 4)
     if renderer.target.id == 0 || int(renderer.target.texture.width) != width || int(renderer.target.texture.height) != height {
         if renderer.target.id != 0 { rl.UnloadRenderTexture(renderer.target) }
@@ -693,7 +747,7 @@ ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, widt
     }
     rl.BeginTextureMode(renderer.target)
     rl.ClearBackground({background.r, background.g, background.b, background.a})
-    ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction)
+    ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction, environment_pixels)
     rl.EndTextureMode()
     image: rl.Image = rl.LoadImageFromTexture(renderer.target.texture)
     defer rl.UnloadImage(image)

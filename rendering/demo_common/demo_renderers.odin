@@ -55,7 +55,7 @@ State :: struct {
     projected: []rsoft.Projected,
     tangents:  [][2]rcam.Vec3,
     camera:    rcam.Camera,
-    normal_maps, material_maps, smooth, nearest, shadows: bool,
+    normal_maps, material_maps, smooth, nearest, shadows, sky: bool,
     shadow_quality: rlight.ShadowQuality,    // with the switch on: Hard, Soft or Cascaded
     view_dirty: bool,
     gpu_ready:  bool,                     // the sample is on the GPU
@@ -268,6 +268,9 @@ draw :: proc(ctx: ^kit.Context) {
             changed = true
         }
     }
+    if gpu_drawer.sky_light {
+        changed |= kit.Toggle(ctx, {20, 660, BUTTON_WIDTH, 32}, "Sky light (GPU)", &state.sky)
+    }
     if changed { state.view_dirty = true }
 
     kit.DrawText(ctx, "Software (CPU)", {SOFTWARE_X, VIEW_Y - 22}, 18, kit.BLACK)
@@ -301,7 +304,8 @@ refresh :: proc(ctx: ^kit.Context) {
     if state.gpu_ready {
         normal_maps, material_maps: bool = state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps
         shadows: rlight.ShadowQuality = state.shadow_quality if state.shadows && gpu_drawer.shadows else .Off
-        gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[1], normal_maps, material_maps, shadows, SUN if shadows != .Off else {})
+        sky: bool = state.sky && gpu_drawer.sky_light
+        gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[1], normal_maps, material_maps, shadows, SUN if shadows != .Off || sky else {}, sky_atlas[:] if sky else nil)
         // what the software renderer draws with the same features, to compare with
         reference: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
         rsoft.RenderParts(&reference, state.camera, {smooth = state.smooth, normal_map = normal_maps, emissive_occlusion = material_maps, metallic_roughness = material_maps}, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents)
@@ -354,7 +358,7 @@ SUN :: [3]f32{-0.4, 0.3, 0.87}
 shadowShows :: proc() -> bool {
     plain: []u8 = make([]u8, len(state.pixels[1]), context.temp_allocator)
     defer free_all(context.temp_allocator)
-    gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, plain, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, .Off, SUN)
+    gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, plain, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, .Off, SUN, nil)
     darker, lighter: int
     for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT {
         lit: int = int(plain[i * 4]) + int(plain[i * 4 + 1]) + int(plain[i * 4 + 2])
@@ -378,6 +382,32 @@ softShows :: proc() -> bool {
     }
     // the torus's one shadow edge: about 170 pixels on raylib
     return changed > 100
+}
+
+// The atlas of the sky light switch (rlight.EnvironmentBake under SUN), baked by the drawer when the sun moved
+sky_atlas: [rlight.ENVIRONMENT_WIDTH * rlight.ENVIRONMENT_HEIGHT][4]f32
+
+// Lit by the sky instead of the flat grey ambient, the torus under the same sun turns bluer (the sky is blue) and keeps about its brightness (the sky light is
+// scaled to the flat ambient for a surface that faces up; the horizon is brighter than the zenith, so the sides get more: 1.3 times, blue 2.7 of 255 on both)
+skyShows :: proc() -> bool {
+    plain: []u8 = make([]u8, len(state.pixels[1]), context.temp_allocator)
+    defer free_all(context.temp_allocator)
+    gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, plain, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, .Off, SUN, nil)
+    blue_plain, blue_sky, light_plain, light_sky: f64
+    count: int
+    for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT {
+        if plain[i * 4] == rsoft.BACKGROUND.r && plain[i * 4 + 1] == rsoft.BACKGROUND.g && plain[i * 4 + 2] == rsoft.BACKGROUND.b { continue }
+        blue_plain += f64(plain[i * 4 + 2]) - f64(plain[i * 4])
+        blue_sky += f64(state.pixels[1][i * 4 + 2]) - f64(state.pixels[1][i * 4])
+        light_plain += f64(plain[i * 4]) + f64(plain[i * 4 + 1]) + f64(plain[i * 4 + 2])
+        light_sky += f64(state.pixels[1][i * 4]) + f64(state.pixels[1][i * 4 + 1]) + f64(state.pixels[1][i * 4 + 2])
+        count += 1
+    }
+    if count < 1000 { return false }
+    shift: f64 = (blue_sky - blue_plain) / f64(count)
+    ratio: f64 = light_sky / max(light_plain, 1)
+    fmt.printfln("sky light: blue shift %.1f of 255, brightness %.2f of the flat ambient's", shift, ratio)
+    return shift > 1.5 && ratio > 0.7 && ratio < 1.5
 }
 
 agrees :: proc() -> bool {
@@ -515,6 +545,14 @@ script: []kit.Step = {
     kit.Capture("renderers_shadows_cascaded"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.shadows = false; state.shadow_quality = .Hard; state.view_dirty = true; return true }, "it is turned off again"),
+    kit.Wait(2),
+    // lit by the sky: the image based light of rendering/lighting in place of the flat ambient
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.sky = true; state.view_dirty = true; return true }, "the sky light switch is turned on"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || !gpu_drawer.sky_light || skyShows() }, "the GPU picture turns bluer under the sky and keeps its brightness"),
+    kit.Capture("renderers_sky"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.sky = false; state.view_dirty = true; return true }, "it is turned off again"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture again"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Checker); state.nearest = true; refilter(); return true }, "the Checker with nearest texels is back"),

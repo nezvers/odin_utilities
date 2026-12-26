@@ -46,6 +46,18 @@ test_ibl_of_a_constant_sky :: proc(t: ^testing.T) {
     testing.expectf(t, head_on.x > 0.95 && head_on.y < 0.05, "a smooth surface head on: %v", head_on)
 }
 
+// A constant sky of luminance L is brought to the ambient asked for
+@(test)
+test_ambient_scale_of_a_constant_sky :: proc(t: ^testing.T) {
+    pixels: []([4]f32) = make([][4]f32, ENVIRONMENT_WIDTH * ENVIRONMENT_HEIGHT)
+    defer delete(pixels)
+    coef: [9]Vec3 = ShProject(constantSky, nil)
+    for c, i in coef { pixels[ENVIRONMENT_SH_ROW * ENVIRONMENT_WIDTH + i] = {c.x, c.y, c.z, 0} }
+    l: f32 = 0.5 * 0.2126 + 1 * 0.7152 + 2 * 0.0722
+    scale: f32 = EnvironmentAmbientScale(pixels, 0.22)
+    testing.expectf(t, abs(scale * l - 0.22) < 0.01, "scale %v brings luminance %v to %v", scale, l, scale * l)
+}
+
 @(test)
 test_octahedral_map_round_trip :: proc(t: ^testing.T) {
     for d in ([?]Vec3{{0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {0, 0, 1}, {0, 0, -1}, normalize({1, 2, -3}), normalize({-0.3, -0.2, -0.9})}) {

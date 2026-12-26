@@ -49,6 +49,17 @@ EnvironmentUpdate :: proc(env: ^Environment, pixels: [][4]f32, sun_dir: Vec3, tu
     return true
 }
 
+// The factor that brings the sky light of `pixels` to `ambient` (the brightness of a flat ambient light, 0..1) on a surface that faces straight up: the
+// irradiance of the SH row toward +y over pi, as luminance. A drawer without tone mapping (an LDR look with a flat ambient) multiplies `r_ibl` by it, so
+// that the sky light changes the colour of the ambient light, not its strength.
+EnvironmentAmbientScale :: proc "contextless" (pixels: [][4]f32, ambient: f32) -> f32 {
+    coef: [9]Vec3
+    for i in 0 ..< 9 { coef[i] = pixels[ENVIRONMENT_SH_ROW * ENVIRONMENT_WIDTH + i].xyz }
+    e: Vec3 = ShIrradiance(coef, {0, 1, 0}) / math.PI
+    luminance: f32 = e.x * 0.2126 + e.y * 0.7152 + e.z * 0.0722
+    return luminance > 1e-6 ? ambient / luminance : 0
+}
+
 // SkySunFadeWeight: 1 above 5 degrees of elevation, 0 under 2
 SkyFade :: proc "contextless" (sun_dir: Vec3) -> f32 {
     t: f32 = clamp((sun_dir.y - SKY_FADE_START_SIN) / (SKY_FADE_END_SIN - SKY_FADE_START_SIN), 0, 1)
