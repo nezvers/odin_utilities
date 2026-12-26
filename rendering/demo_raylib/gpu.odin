@@ -13,7 +13,7 @@ renderer_ready: bool
 model: rr.Model
 
 gpuInstall :: proc() {
-    demo_common.gpu_drawer = {name = "raylib", upload = gpuUpload, unload = gpuUnload, pixels = gpuPixels, normal_maps = true, material_maps = true, blends = true}
+    demo_common.gpu_drawer = {name = "raylib", upload = gpuUpload, unload = gpuUnload, pixels = gpuPixels, normal_maps = true, material_maps = true, blends = true, shadows = rr.SHADOWS_AVAILABLE}
 }
 
 gpuUpload :: proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool {
@@ -28,6 +28,6 @@ gpuUnload :: proc() {
     rr.ModelUnload(&model)
 }
 
-gpuPixels :: proc(camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps, material_maps: bool) {
-    rr.ModelPixels(&renderer, model, camera, width, height, rsoft.BACKGROUND, pixels, normal_maps, material_maps)
+gpuPixels :: proc(camera: rcam.Camera, width, height: int, pixels: []u8, normal_maps, material_maps, shadows: bool, light: [3]f32) {
+    rr.ModelPixels(&renderer, model, camera, width, height, rsoft.BACKGROUND, pixels, normal_maps, material_maps, shadows, light)
 }

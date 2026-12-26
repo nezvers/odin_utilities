@@ -6,6 +6,8 @@ package render_karl2d
 // Karl2D has to be started with `depth_test = true` and `karl2d.r3d_init()` called once.
 //
 // The normal map of a part bends the normal in the pixel shader of the layer (a tangent frame from the screen derivatives of the position and the uv: one frame per triangle).
+// Shadows (`ModelDraw(..., shadows = true)`): the model casts on itself through the sun shadow of the layer (`r3d_shadow_begin`, one depth map with a hardware compare,
+// fitted to the view from the near plane to the far side of the model); in shadow the light ramp reads its floor, the ambient 0.22, and the highlight goes.
 // Limits: Shaded only (no triangle colors, no normals as colors, no edges), a Mask part is cut out by the layer (`R3d_Material.cutout`), a Blend part is cut into pieces of 128 triangles and blended after the others, far to near by their centers (the pieces sort by center, so
 // triangles inside one piece are not ordered), both sides of every part are drawn, emissive, occlusion and metal are the layer's own (`R3d_Material.emissive`, `occlusion_map`, `metal`: a Blinn Phong highlight as in the CPU renderer), triangles outside of every part are not drawn.
 
@@ -44,6 +46,8 @@ Chunk :: struct {
 Model :: struct {
     chunks:    []Chunk,
     textures:  []k2.Texture,  // one per image, TEXTURE_NONE where the image could not be read
+    center:    [3]f32,        // the bounding sphere of the vertices: the shadow map reaches to its far side
+    radius:    f32,
     allocator: runtime.Allocator,
 }
 
@@ -81,6 +85,16 @@ RendererUnload :: proc(renderer: ^Renderer) {
 ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture, allocator: runtime.Allocator) -> bool {
     model.allocator = allocator
     if len(vertices) == 0 || len(indices) < 3 { return false }
+    bounds_low, bounds_high: [3]f32 = vertices[0].position, vertices[0].position
+    for v in vertices {
+        bounds_low = {min(bounds_low.x, v.position.x), min(bounds_low.y, v.position.y), min(bounds_low.z, v.position.z)}
+        bounds_high = {max(bounds_high.x, v.position.x), max(bounds_high.y, v.position.y), max(bounds_high.z, v.position.z)}
+    }
+    model.center = (bounds_low + bounds_high) * 0.5
+    for v in vertices {
+        d: [3]f32 = v.position - model.center
+        model.radius = max(model.radius, math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z))
+    }
     default_part: [1]rmesh.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}}}
     ranges: []rmesh.Part = parts if len(parts) > 0 else default_part[:]
 
@@ -232,10 +246,12 @@ ModelUnload :: proc(model: ^Model) {
 }
 
 // Draws the model into the target that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
-// `material_maps` switches the emissive color and map, the occlusion map and the metal look.
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true) {
+// `material_maps` switches the emissive color and map, the occlusion map and the metal look; `shadows` lets the model cast on itself. `light_direction`: toward the
+// light in world space, a sun that stays while the camera turns (zero: the light above the camera on the left, as the software renderer has it).
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: bool = false, light_direction: [3]f32 = {}) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
+    if light_direction != {} { light = light_direction }
     light = light / math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
     view: k2.R3d_Camera = {
         position = basis.eye, target = camera.target, up = {0, 1, 0},
@@ -254,6 +270,18 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     material.shade_floor = 0.22
     material.rim_color = {}
     material.outline_width = 0
+    if shadows && model.radius > 0 {
+        to_center: [3]f32 = model.center - basis.eye
+        environment.shadow = {mode = .Simple, distance = math.sqrt(to_center.x * to_center.x + to_center.y * to_center.y + to_center.z * to_center.z) + model.radius * 1.05}
+        if k2.r3d_shadow_begin(view, environment) {
+            // the layer leaves the blended materials out of the map itself
+            for chunk in model.chunks {
+                chunkMaterial(&material, model, chunk, false, false)
+                k2.r3d_draw_one(chunk.mesh, material, 1)
+            }
+            k2.r3d_shadow_end()
+        }
+    }
     k2.r3d_begin_scene(view, environment)
     order, order_err := make([]int, len(model.chunks), context.temp_allocator)
     if order_err != nil { return }
@@ -275,42 +303,47 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
         order[j] = held
     }
     for index in order[:count] {
-        chunk: Chunk = model.chunks[index]
-        material.tint = chunk.tint
-        material.albedo = k2.TEXTURE_NONE if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
-        material.cutout = chunk.cutout
-        // an opaque part ignores the alpha of its factor, as the others do
-        if chunk.cutout == 0 && !chunk.blend { material.tint.a = 1 }
-        material.blend = chunk.blend
-        material.double_sided = chunk.double_sided
-        material.nearest = chunk.nearest
-        material.normal_map = k2.TEXTURE_NONE
-        if normal_maps && chunk.normal_map != NO_TEXTURE {
-            material.normal_map = model.textures[chunk.normal_map]
-            material.normal_scale = chunk.normal_scale
-        }
-        material.emissive, material.emissive_map, material.occlusion_map, material.metal, material.metal_map = {}, k2.TEXTURE_NONE, k2.TEXTURE_NONE, false, k2.TEXTURE_NONE
-        if material_maps {
-            material.emissive = chunk.emissive
-            if chunk.emissive_map != NO_TEXTURE { material.emissive_map = model.textures[chunk.emissive_map] }
-            if chunk.occlusion_map != NO_TEXTURE {
-                material.occlusion_map = model.textures[chunk.occlusion_map]
-                material.occlusion_strength = chunk.occlusion_strength
-            }
-            if chunk.metallic > 0 || chunk.metal_map != NO_TEXTURE {
-                material.metal = true
-                material.metallic, material.roughness = chunk.metallic, chunk.roughness
-                if chunk.metal_map != NO_TEXTURE { material.metal_map = model.textures[chunk.metal_map] }
-            }
-        }
-        k2.r3d_draw_one(chunk.mesh, material, 1)
+        chunkMaterial(&material, model, model.chunks[index], normal_maps, material_maps)
+        k2.r3d_draw_one(model.chunks[index].mesh, material, 1)
     }
     k2.r3d_end_scene()
 }
 
+// The material of a part: its color and texture, cutout or blend, and the maps that are switched on
+@(private)
+chunkMaterial :: proc(material: ^k2.R3d_Material, model: Model, chunk: Chunk, normal_maps, material_maps: bool) {
+    material.tint = chunk.tint
+    material.albedo = k2.TEXTURE_NONE if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
+    material.cutout = chunk.cutout
+    // an opaque part ignores the alpha of its factor, as the others do
+    if chunk.cutout == 0 && !chunk.blend { material.tint.a = 1 }
+    material.blend = chunk.blend
+    material.double_sided = chunk.double_sided
+    material.nearest = chunk.nearest
+    material.normal_map = k2.TEXTURE_NONE
+    if normal_maps && chunk.normal_map != NO_TEXTURE {
+        material.normal_map = model.textures[chunk.normal_map]
+        material.normal_scale = chunk.normal_scale
+    }
+    material.emissive, material.emissive_map, material.occlusion_map, material.metal, material.metal_map = {}, k2.TEXTURE_NONE, k2.TEXTURE_NONE, false, k2.TEXTURE_NONE
+    if material_maps {
+        material.emissive = chunk.emissive
+        if chunk.emissive_map != NO_TEXTURE { material.emissive_map = model.textures[chunk.emissive_map] }
+        if chunk.occlusion_map != NO_TEXTURE {
+            material.occlusion_map = model.textures[chunk.occlusion_map]
+            material.occlusion_strength = chunk.occlusion_strength
+        }
+        if chunk.metallic > 0 || chunk.metal_map != NO_TEXTURE {
+            material.metal = true
+            material.metallic, material.roughness = chunk.metallic, chunk.roughness
+            if chunk.metal_map != NO_TEXTURE { material.metal_map = model.textures[chunk.metal_map] }
+        }
+    }
+}
+
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test). The read back uses temporary memory.
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: bool = false, light_direction: [3]f32 = {}) {
     assert(len(pixels) >= width * height * 4)
     if renderer.target.render_target == k2.RENDER_TARGET_NONE || renderer.size != {width, height} {
         if renderer.target.render_target != k2.RENDER_TARGET_NONE { k2.destroy_render_texture(renderer.target) }
@@ -319,7 +352,7 @@ ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, widt
     }
     k2.set_render_texture(renderer.target)
     k2.clear({background.r, background.g, background.b, background.a})
-    ModelDraw(renderer, model, camera, normal_maps, material_maps)
+    ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction)
     read, _, _, ok := k2.r3d_read_pixels(renderer.target, context.temp_allocator)
     k2.set_render_texture(nil)
     if ok { copy(pixels[:width * height * 4], read) }

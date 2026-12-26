@@ -54,7 +54,7 @@ State :: struct {
     projected: []rsoft.Projected,
     tangents:  [][2]rcam.Vec3,
     camera:    rcam.Camera,
-    normal_maps, material_maps, smooth, nearest: bool,
+    normal_maps, material_maps, smooth, nearest, shadows: bool,
     view_dirty: bool,
     gpu_ready:  bool,                     // the sample is on the GPU
     pixels:    [2][]u8,                  // 0 software, 1 GPU (RGBA 8 bits)
@@ -241,10 +241,10 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, "Renderers: software and GPU", {20, 16}, 24, kit.BLACK)
     kit.DrawText(ctx, fmt.tprintf("%s: %d vertices, %d triangles. Left button turns, right or middle button moves, wheel zooms.", string(state.name[:state.name_length]), len(state.sample.vertices), len(state.sample.indices) / 3), {SOFTWARE_X, 56}, 16, kit.DARK_GRAY)
     if kit.DropSupported(ctx.backend) {
-        kit.DrawText(ctx, "Drop a model file here:", {20, 590}, 14, kit.DARK_GRAY)
-        kit.DrawText(ctx, ".obj, .gltf or .glb", {20, 608}, 14, kit.DARK_GRAY)
+        kit.DrawText(ctx, "Drop a model file here:", {20, 626}, 14, kit.DARK_GRAY)
+        kit.DrawText(ctx, ".obj, .gltf or .glb", {20, 644}, 14, kit.DARK_GRAY)
     }
-    if state.notice_length > 0 { kit.DrawText(ctx, string(state.notice[:state.notice_length]), {20, 634}, 14, kit.RED) }
+    if state.notice_length > 0 { kit.DrawText(ctx, string(state.notice[:state.notice_length]), {20, 670}, 14, kit.RED) }
     for kind in rsamples.SampleKind {
         rect: kit.Rect = {20, 100 + f32(int(kind)) * 44, BUTTON_WIDTH, 36}
         selected: bool = !state.from_file && state.kind == kind
@@ -258,6 +258,7 @@ draw :: proc(ctx: ^kit.Context) {
         refilter()
         changed = true
     }
+    if gpu_drawer.shadows { changed |= kit.Toggle(ctx, {20, 580, BUTTON_WIDTH, 32}, "Sun and shadows (GPU)", &state.shadows) }
     if changed { state.view_dirty = true }
 
     kit.DrawText(ctx, "Software (CPU)", {SOFTWARE_X, VIEW_Y - 22}, 18, kit.BLACK)
@@ -271,7 +272,7 @@ draw :: proc(ctx: ^kit.Context) {
     if state.gpu_ready {
         both: int = max(state.parity.both, 1)
         kit.DrawText(ctx, fmt.tprintf("The GPU picture against the software picture: mean difference %.2f of 255 over %d pixels, %.1f %% of the drawn pixels only in one of them", state.parity.mean, state.parity.both, f32(state.parity.only_one) * 100 / f32(both)), {SOFTWARE_X, VIEW_Y + VIEW_HEIGHT + 12}, 16, kit.BLACK)
-        kit.DrawText(ctx, fmt.tprintf("%s: normal maps %s, emissive, occlusion and metal %s, blending %s", gpu_drawer.name, yes(gpu_drawer.normal_maps), yes(gpu_drawer.material_maps), yes(gpu_drawer.blends)), {SOFTWARE_X, VIEW_Y + VIEW_HEIGHT + 36}, 16, kit.DARK_GRAY)
+        kit.DrawText(ctx, fmt.tprintf("%s: normal maps %s, emissive, occlusion and metal %s, blending %s, shadows %s", gpu_drawer.name, yes(gpu_drawer.normal_maps), yes(gpu_drawer.material_maps), yes(gpu_drawer.blends), yes(gpu_drawer.shadows)), {SOFTWARE_X, VIEW_Y + VIEW_HEIGHT + 36}, 16, kit.DARK_GRAY)
     }
 }
 
@@ -290,7 +291,8 @@ refresh :: proc(ctx: ^kit.Context) {
     state.drawn[0] = drawnPixels(state.pixels[0])
     if state.gpu_ready {
         normal_maps, material_maps: bool = state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps
-        gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[1], normal_maps, material_maps)
+        shadows: bool = state.shadows && gpu_drawer.shadows
+        gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[1], normal_maps, material_maps, shadows, SUN if shadows else {})
         // what the software renderer draws with the same features, to compare with
         reference: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
         rsoft.RenderParts(&reference, state.camera, {smooth = state.smooth, normal_map = normal_maps, emissive_occlusion = material_maps, metallic_roughness = material_maps}, sample.vertices, sample.indices, sample.parts, state.projected, state.textures, state.tangents)
@@ -335,6 +337,25 @@ compare :: proc(a, b: []u8) -> (result: Comparison) {
 }
 
 // The GPU picture covers the same pixels as the software one and is close in color
+// The sun of the shadows switch: from the front left of the first view and lower than the camera, so the near side of the torus throws its shadow on the inside that
+// the camera sees
+SUN :: [3]f32{-0.4, 0.3, 0.87}
+
+// The GPU picture with shadows against the same picture under the same sun without: shadow only darkens, so many pixels get darker and none clearly lighter
+shadowShows :: proc() -> bool {
+    plain: []u8 = make([]u8, len(state.pixels[1]), context.temp_allocator)
+    defer free_all(context.temp_allocator)
+    gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, plain, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, false, SUN)
+    darker, lighter: int
+    for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT {
+        lit: int = int(plain[i * 4]) + int(plain[i * 4 + 1]) + int(plain[i * 4 + 2])
+        now: int = int(state.pixels[1][i * 4]) + int(state.pixels[1][i * 4 + 1]) + int(state.pixels[1][i * 4 + 2])
+        if now < lit - 60 { darker += 1 }
+        if now > lit + 24 { lighter += 1 }
+    }
+    return darker > 1_000 && lighter < 50
+}
+
 agrees :: proc() -> bool {
     return !state.gpu_ready || (state.parity.both > 1000 && state.parity.only_one * 20 < state.parity.both && state.parity.mean < 6)
 }
@@ -449,6 +470,18 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return nearestShows() }, "the software picture has crisp texels"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees"),
     kit.Capture("renderers_nearest"),
+    kit.Wait(1),
+
+    // a fixed sun with shadows: the GPU picture of the torus gets darker where its ring hides the sun, and nowhere lighter; off again, it agrees with the software picture
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Torus); state.nearest = false; refilter(); state.shadows = true; state.view_dirty = true; return true }, "the shadows switch is turned on"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || !gpu_drawer.shadows || shadowShows() }, "the GPU picture is darker where the torus hides the light"),
+    kit.Capture("renderers_shadows"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.shadows = false; state.view_dirty = true; return true }, "it is turned off again"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture again"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Checker); state.nearest = true; refilter(); return true }, "the Checker with nearest texels is back"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.nearest = false; refilter(); return true }, "it is turned off again"),
     kit.Wait(2),

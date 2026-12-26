@@ -1,0 +1,85 @@
+#+build !js
+package render_raylib
+
+// The few GL calls the shadow map needs and rlgl does not offer: a depth texture of a chosen format with a compare mode, a framebuffer without a color buffer, and the
+// framebuffer and viewport of the caller to put back. All are OpenGL 1.1 entry points, exported by the system GL library itself, so no loader is needed.
+
+when ODIN_OS == .Windows {
+    foreign import gl "system:opengl32.lib"
+} else when ODIN_OS == .Darwin {
+    foreign import gl "system:OpenGL.framework"
+} else {
+    foreign import gl "system:GL"
+}
+
+SHADOWS_AVAILABLE :: true
+
+GL_TEXTURE_2D :: 0x0DE1
+GL_DEPTH_COMPONENT :: 0x1902
+GL_DEPTH_COMPONENT32F :: 0x8CAC
+GL_FLOAT :: 0x1406
+GL_TEXTURE_MIN_FILTER :: 0x2801
+GL_TEXTURE_MAG_FILTER :: 0x2800
+GL_TEXTURE_WRAP_S :: 0x2802
+GL_TEXTURE_WRAP_T :: 0x2803
+GL_LINEAR :: 0x2601
+GL_CLAMP_TO_EDGE :: 0x812F
+GL_TEXTURE_COMPARE_MODE :: 0x884C
+GL_TEXTURE_COMPARE_FUNC :: 0x884D
+GL_COMPARE_REF_TO_TEXTURE :: 0x884E
+GL_LEQUAL :: 0x0203
+GL_NONE :: 0
+GL_FRAMEBUFFER_BINDING :: 0x8CA6
+GL_VIEWPORT :: 0x0BA2
+
+@(default_calling_convention = "system")
+foreign gl {
+    glGenTextures :: proc(n: i32, textures: [^]u32) ---
+    glDeleteTextures :: proc(n: i32, textures: [^]u32) ---
+    glBindTexture :: proc(target: u32, texture: u32) ---
+    glTexImage2D :: proc(target: u32, level: i32, internal_format: i32, width, height: i32, border: i32, format: u32, type: u32, pixels: rawptr) ---
+    glTexParameteri :: proc(target: u32, name: u32, value: i32) ---
+    glDrawBuffer :: proc(mode: u32) ---
+    glReadBuffer :: proc(mode: u32) ---
+    glGetIntegerv :: proc(name: u32, data: [^]i32) ---
+}
+
+// A depth texture that a `sampler2DShadow` reads with a hardware compare (less or equal: 1 where the surface is not behind what the light saw), filtered, so one
+// fetch is a 2x2 percentage closer filter
+@(private)
+shadowTextureMake :: proc(size: int) -> u32 {
+    id: u32
+    glGenTextures(1, &id)
+    glBindTexture(GL_TEXTURE_2D, id)
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, i32(size), i32(size), 0, GL_DEPTH_COMPONENT, GL_FLOAT, nil)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL)
+    glBindTexture(GL_TEXTURE_2D, 0)
+    return id
+}
+
+@(private)
+shadowTextureFree :: proc(id: u32) {
+    id := id
+    if id != 0 { glDeleteTextures(1, &id) }
+}
+
+// The framebuffer that is bound has no color buffer: GL 3.3 calls it incomplete unless it draws and reads none
+@(private)
+shadowNoColor :: proc() {
+    glDrawBuffer(GL_NONE)
+    glReadBuffer(GL_NONE)
+}
+
+// The framebuffer and the viewport that are current, to put back after the shadow pass (ModelDraw is called inside of BeginTextureMode too)
+@(private)
+currentTarget :: proc() -> (framebuffer: u32, viewport: [4]i32) {
+    binding: i32
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &binding)
+    glGetIntegerv(GL_VIEWPORT, &viewport[0])
+    return u32(binding), viewport
+}

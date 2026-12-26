@@ -3,7 +3,9 @@
 The splat work lives in `gaussian_splats/TODO.md`.
 
 - [x] Sun shadows in the Karl2D 3D layer (2026-12-26, fork commit "RENDER3D: sun shadows"): `R3d_Environment.shadow` (Off, Simple), `r3d_shadow_begin/end` around the caster draws, a depth texture with a compare sampler on D3D11, GL and WebGL2 (one hardware tap), `r3d_sun_shadow` for custom shaders; the fork's RENDER3D.md "Sun shadows" has the details.
-- [ ] (high) Sun shadows for the raylib renderer (the rest of the request of 2026-12-26, "simpler shadows that is as fast as possible"): `rendering/glue_raylib` has none. The same design as the layer: one depth texture (GL 3.3 `GL_DEPTH_COMPONENT32F` with `GL_COMPARE_REF_TO_TEXTURE`, through rlgl), the map fitted to the near view and texel snapped, normal offset, off by default.
+- [x] Sun shadows for the raylib renderer (2026-12-26): `glue_raylib` and `glue_karl2d` take `shadows` and `light_direction` (a fixed sun) in `ModelDraw`; one depth map with a hardware compare in both; the demo has a "Sun and shadows" switch, a check and the `renderers_shadows` pictures.
+- [ ] (medium) Shadows in the `software` renderer (a depth map from the light with its own rasterizer, one bilinear compare per pixel), so the demo can compare the shadowed pictures too; today they are GPU only and the comparison runs with them off.
+- [ ] (medium) Shadows of the raylib glue on the web: raylib draws WebGL 1 there (GLSL 100, no depth compare); a depth packed into RGBA8 as box3d_physics does, with four fetches, would bring them.
 - [ ] (medium) A cascaded mode in the Karl2D layer (`R3d_Shadow_Mode.Cascaded`): split the view as box3d_physics does (PSSM, quadrants of one map, a viewport per cascade in the backend), for large outdoor views where one map of 30 m is too short.
 
 The notes below are decided limits, kept so nobody picks them up as tasks.
