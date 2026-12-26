@@ -67,6 +67,53 @@ test_a_link_asks_before_it_joins :: proc(t: ^testing.T) {
     }
 }
 
+@(private="file")
+asked_address, asked_room: [64]u8
+@(private="file")
+asked_lengths: [2]int
+
+// The relay's two fields in the menu: what is typed reaches the driver, and the driver's reason is the notice. (A fake driver: relay_link tests the real one.)
+@(test)
+test_the_menu_types_the_relay_address_and_room :: proc(t: ^testing.T) {
+    sync.guard(&one_game)
+    state: kit.HeadlessState
+    backend: kit.Backend
+    kit.HeadlessInit(&backend, &state)
+    relay_driver = {open_host = proc(address: string, room: string) -> (^p2p.Link, string) {
+        asked_lengths = {copy(asked_address[:], address), copy(asked_room[:], room)}
+        return nil, "fake: no relay here"
+    }}
+    defer { relay_driver = {}; relay_fields_set("", "") }
+    relay_fields_set("", "")
+    demo: kit.Demo = demo_coins
+    demo.script = {
+        kit.Wait(3),
+        kit.Click({RELAY_HOST_BUTTON.x + 10, RELAY_HOST_BUTTON.y + 10}),
+        kit.Wait(2),
+        kit.Check(proc(ctx: ^kit.Context) -> bool { return string(game.notice[:game.notice_length]) == "type a room name first" }, "no room name: asked for one"),
+        kit.Click({RELAY_ADDRESS_FIELD.x + 20, RELAY_ADDRESS_FIELD.y + 10}),
+        kit.Wait(2),
+        kit.Type("10.1.2.3:7000"),
+        kit.Wait(20),
+        kit.Click({RELAY_ROOM_FIELD.x + 20, RELAY_ROOM_FIELD.y + 10}),
+        kit.Wait(2),
+        kit.Type("lobby"),
+        kit.Wait(10),
+        kit.Wait(2),
+        kit.Click({RELAY_HOST_BUTTON.x + 10, RELAY_HOST_BUTTON.y + 10}),
+        kit.Wait(2),
+        kit.Check(proc(ctx: ^kit.Context) -> bool {
+            return string(asked_address[:asked_lengths[0]]) == "10.1.2.3:7000" && string(asked_room[:asked_lengths[1]]) == "lobby"
+        }, "the driver got what was typed"),
+        kit.Check(proc(ctx: ^kit.Context) -> bool { return string(game.notice[:game.notice_length]) == "fake: no relay here" && game.screen == .MENU }, "the driver's reason is shown"),
+    }
+    report: kit.Report = kit.TestDemo(demo, &backend)
+    for failure in report.failures[:min(report.failed, kit.MAX_FAILURES)] {
+        testing.expectf(t, false, "frame %d: %s", failure.frame, failure.message)
+    }
+    testing.expect(t, report.finished)
+}
+
 // A line between two links with delay and loss, on simulated time.
 Datagram :: struct {
     arrives_ms: i64,

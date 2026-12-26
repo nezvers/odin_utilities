@@ -29,8 +29,10 @@ JOIN_BUTTON :: kit.Rect{440, 296, 400, 56}
 SOLO_BUTTON :: kit.Rect{440, 372, 400, 56}
 MODE_BUTTON :: kit.Rect{440, 448, 400, 40}
 START_BUTTON :: kit.Rect{440, 372, 400, 56}
-RELAY_HOST_BUTTON :: kit.Rect{440, 560, 196, 40}
-RELAY_JOIN_BUTTON :: kit.Rect{644, 560, 196, 40}
+RELAY_ADDRESS_FIELD :: kit.Rect{440, 524, 400, 28}
+RELAY_ROOM_FIELD :: kit.Rect{440, 558, 400, 28}
+RELAY_HOST_BUTTON :: kit.Rect{440, 594, 196, 40}
+RELAY_JOIN_BUTTON :: kit.Rect{644, 594, 196, 40}
 LEAVE_BUTTON :: kit.Rect{PANEL_X, 604, 240, 40}
 COPY_BUTTON :: kit.Rect{PANEL_X, 556, 240, 40}
 
@@ -336,13 +338,15 @@ draw :: proc(ctx: ^kit.Context) {
         }
         if kit.Button(ctx, SOLO_BUTTON, "Play alone") { solo() }
         if kit.Button(ctx, MODE_BUTTON, "A hosted game: rollback, no referee" if game.rollback else "A hosted game: the host is the referee") { game.rollback = !game.rollback }
-        kit.Label(ctx, {440, 508}, "Move with WASD or the arrow keys.")
+        kit.Label(ctx, {440, 498 if relay_available() else 508}, "Move with WASD or the arrow keys.")
         if relay_available() {
+            // a room on a relay: a rollback match in which a guest takes over when the host leaves
+            kit.TextField(ctx, RELAY_ADDRESS_FIELD, RelayAddress[:], &RelayAddressLength, &relay_address_focus, "relay address, e.g. 127.0.0.1")
+            if kit.TextField(ctx, RELAY_ROOM_FIELD, RelayRoom[:], &RelayRoomLength, &relay_room_focus, "room name") { relay_join() }
             if kit.Button(ctx, RELAY_HOST_BUTTON, "Host room on the relay") { relay_host() }
             if kit.Button(ctx, RELAY_JOIN_BUTTON, "Join the room") { relay_join() }
-            kit.Label(ctx, {440, 610}, fmt.tprintf("relay room: %s (rollback, a guest takes over when the host leaves)", RelayRoom))
         }
-        if notice != "" { kit.Label(ctx, {440, 540}, notice, {200, 40, 40, 255}) }
+        if notice != "" { kit.Label(ctx, {440, 640 if relay_available() else 540}, notice, {200, 40, 40, 255}) }
     case .INVITED:
         kit.Label(ctx, {440, 220}, "You have a link to somebody's game.")
         kit.Label(ctx, {440, 250}, "Players who join can see each other's IP address.")
