@@ -374,6 +374,10 @@ Link :: struct {
     // test hook: drop this percent of the received datagrams (pseudo random, so a pattern cannot line up with the resends)
     drop_percent: int,
     drop_state: u32,
+    // test hook: damage this percent of the received datagrams (a flipped byte, a flipped bit in the header, a cut, or delivered twice); `corrupted` counts them
+    corrupt_percent: int,
+    corrupt_state: u32,
+    corrupted: u64,
     repair_bucket: f32,             // what is left of config.repair_limit
     repair_bucket_ms: i64,
     probe_interval_ms: int,         // 0: no probes are sent, see LinkProbeSet
@@ -1697,6 +1701,29 @@ LinkDropped :: proc(link: ^Link) -> bool {
     return int(link.drop_state >> 16) % 100 < link.drop_percent
 }
 
+// The test hook of corrupt_percent: damages `data` in place (or says to deliver it twice) and returns what is left of it. Everything sealed must be refused or
+// ignored by the checks of the packet (the tag, the replay window), never reach the program as a message.
+@(private)
+LinkCorrupt :: proc(link: ^Link, data: []byte) -> (out: []byte, twice: bool) {
+    if link.corrupt_percent <= 0 || len(data) < 2 {
+        return data, false
+    }
+    link.corrupt_state = link.corrupt_state * 1664525 + 1013904223
+    if int(link.corrupt_state >> 16) % 100 >= link.corrupt_percent {
+        return data, false
+    }
+    link.corrupted += 1
+    link.corrupt_state = link.corrupt_state * 1664525 + 1013904223
+    pick: u32 = link.corrupt_state >> 16
+    switch pick % 4 {
+    case 0: data[int(pick >> 2) % len(data)] ~= byte(pick >> 8) | 1       // one byte anywhere
+    case 1: data[int(pick >> 2) % min(len(data), 12)] ~= 1 << (pick >> 8) % 8   // a bit of the header
+    case 2: return data[:1 + int(pick >> 2) % (len(data) - 1)], false       // cut short
+    case 3: return data, true                                               // a copy of a good packet again: the replay window
+    }
+    return data, false
+}
+
 // Call every frame (or at least every 50 ms): reads the socket, finishes the gathering, punches, resends, keeps alive.
 LinkUpdate :: proc(link: ^Link, now_ms: i64) {
     assert(link.open)
@@ -1729,7 +1756,11 @@ LinkUpdate :: proc(link: ^Link, now_ms: i64) {
         if LinkDropped(link) {
             continue
         }
-        LinkHandleDatagram(link, from, data, now_ms)
+        damaged, twice := LinkCorrupt(link, data)
+        LinkHandleDatagram(link, from, damaged, now_ms)
+        if twice {
+            LinkHandleDatagram(link, from, damaged, now_ms)
+        }
     }
 
     LinkFilterUpdate(link, now_ms)

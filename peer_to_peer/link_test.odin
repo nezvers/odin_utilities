@@ -705,7 +705,7 @@ LinkResendBacksOffTest :: proc(t: ^testing.T) {
 
 // 400 reliable messages, one every 10 ms, over a line that loses 10 percent each way: delivered in order and once, and how much the sender had to resend
 @(private = "file")
-RepairRun :: proc(t: ^testing.T, repairs: bool, limit: int = 0) -> (resent: u64, repairs_sent: u64, repairs_used: u64, delivered: int) {
+RepairRun :: proc(t: ^testing.T, repairs: bool, limit: int = 0, corrupt: int = 0, drop: int = 10) -> (resent: u64, repairs_sent: u64, repairs_used: u64, delivered: int, corrupted: u64) {
     host := new(Link)
     defer free(host)
     guest := new(Link)
@@ -716,8 +716,8 @@ RepairRun :: proc(t: ^testing.T, repairs: bool, limit: int = 0) -> (resent: u64,
     defer LinkClose(guest)
     now: i64
     if !TestConnect(t, host, guest, &now) { return }
-    host.drop_percent = 10
-    guest.drop_percent = 10
+    host.drop_percent, guest.drop_percent = drop, drop
+    host.corrupt_percent, guest.corrupt_percent = corrupt, corrupt
     TOTAL :: 400
     sent: int
     buffer: [MAX_PAYLOAD]byte
@@ -739,7 +739,7 @@ RepairRun :: proc(t: ^testing.T, repairs: bool, limit: int = 0) -> (resent: u64,
         }
         if delivered == TOTAL { break }
     }
-    return host.peers[0].resent, host.peers[0].repairs_sent, guest.peers[0].repairs_used, delivered
+    return host.peers[0].resent, host.peers[0].repairs_sent, guest.peers[0].repairs_used, delivered, host.corrupted + guest.corrupted
 }
 
 @(test)
@@ -748,8 +748,8 @@ LinkRepairsRecoverLostMessagesTest :: proc(t: ^testing.T) {
         fmt.println("SKIPPED: built without repairs (P2P_REPAIRS=false)")
         return
     }
-    plain_resent, plain_sent, _, plain_delivered := RepairRun(t, false)
-    resent, sent, used, delivered := RepairRun(t, true)
+    plain_resent, plain_sent, _, plain_delivered, _ := RepairRun(t, false)
+    resent, sent, used, delivered, _ := RepairRun(t, true)
     testing.expect_value(t, plain_delivered, 400)
     testing.expect_value(t, delivered, 400)
     testing.expect_value(t, plain_sent, u64(0))
@@ -765,10 +765,60 @@ LinkRepairLimitHoldsTest :: proc(t: ^testing.T) {
         fmt.println("SKIPPED: built without repairs (P2P_REPAIRS=false)")
         return
     }
-    _, free_sent, _, _ := RepairRun(t, true)
-    _, limited_sent, _, delivered := RepairRun(t, true, 2000)
+    _, free_sent, _, _, _ := RepairRun(t, true)
+    _, limited_sent, _, delivered, _ := RepairRun(t, true, 2000)
     testing.expect_value(t, delivered, 400)
     testing.expectf(t, limited_sent > 0 && limited_sent * 3 < free_sent, "the limit holds repairs back: %d against %d", limited_sent, free_sent)
+}
+
+// Damaged packets (a flipped byte, a flipped header bit, a cut, a copy delivered twice) are refused by the seal and the replay window: every message still comes once, in order,
+// with its own bytes (RepairRun checks that for each one), with and without repairs, on a line that also loses packets, and a damaged repair packet does not poison the decoder.
+@(test)
+LinkDamagedPacketsNeverBecomeMessagesTest :: proc(t: ^testing.T) {
+    for repairs in ([?]bool{false, true}) {
+        if repairs && !REPAIRS { continue }
+        for case_ in ([?][2]int{{0, 15}, {10, 10}, {20, 25}}) {
+            _, _, _, delivered, corrupted := RepairRun(t, repairs, 0, case_[1], case_[0])
+            testing.expectf(t, delivered == 400, "repairs %v, loss %d%%, damage %d%%: %d of 400 arrived", repairs, case_[0], case_[1], delivered)
+            testing.expectf(t, corrupted > 50, "the line damaged packets (%d)", corrupted)
+        }
+    }
+}
+
+// The connecting itself over a line that damages packets (the punches and answers are resent)
+@(test)
+LinkConnectsOverADamagingLineTest :: proc(t: ^testing.T) {
+    host := new(Link)
+    defer free(host)
+    guest := new(Link)
+    defer free(guest)
+    testing.expect(t, LinkInit(host, {include_loopback = true}))
+    testing.expect(t, LinkInit(guest, {include_loopback = true}))
+    defer LinkClose(host)
+    defer LinkClose(guest)
+    host.corrupt_percent, guest.corrupt_percent = 30, 30
+    now: i64
+    LinkGatherBegin(host, nil, now)
+    LinkGatherBegin(guest, nil, now)
+    TestPump(host, guest, &now, 2)
+    LinkHost(host, "Host")
+    text: [CODE_TEXT_MAX]byte
+    invite_text, ok := InviteEncode(LinkMakeInvite(host), text[:])
+    testing.expect(t, ok)
+    invite, invite_ok := InviteDecode(invite_text)
+    testing.expect(t, invite_ok)
+    testing.expect(t, LinkJoin(guest, invite, "Guest", now))
+    reply_text: [CODE_TEXT_MAX]byte
+    reply_code, reply_ok := InviteEncode(LinkMakeInvite(guest), reply_text[:])
+    testing.expect(t, reply_ok)
+    reply, reply_decoded := InviteDecode(reply_code)
+    testing.expect(t, reply_decoded)
+    _, accepted := LinkAcceptReply(host, reply, now)
+    testing.expect(t, accepted)
+    TestPump(host, guest, &now, 400)
+    testing.expect_value(t, LinkPeerCount(host), 1)
+    testing.expect_value(t, LinkPeerCount(guest), 1)
+    testing.expect(t, host.corrupted + guest.corrupted > 0)
 }
 
 // A peer that does not switch repairs on is never sent any, and still gets everything
