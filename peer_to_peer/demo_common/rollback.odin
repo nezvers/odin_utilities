@@ -9,6 +9,8 @@ package demo_common
 // middle of a star: each guest talks to the host only, and the host forwards what it knows of the others as if it were its own buttons (the masks of its `SyncNet` for that
 // guest hold every other player). That makes the host wait for the slowest guest before it sends a tick on, which is the price of a star.
 
+import "core:encoding/endian"
+import "core:mem"
 import p2p ".."
 import sim "../sim_sync"
 import sim_link "../sim_sync_link"
@@ -40,6 +42,23 @@ Rollback :: struct {
     join_scratch: [64]byte,
     known:        [p2p.MAX_PEERS]bool,  // host: the peers that were told what they are (player or spectator)
     rejoin_at:    i64,              // spectator: when to ask again after a refusal (the host has no checkpoint in the first 300 ticks)
+    asked:        bool,             // spectator: the request to play was sent
+    want_peer:    int,              // host: the spectator that asked to play (a link peer index), -1: none
+    admit:        rollback_admit,   // guest: the host's ADMIT that is waiting to be applied after the pump
+    admit_world:  Match,
+}
+
+// The reliable messages of a spectator that wants to play: WANT_PLAY (to the host); ADMIT (host to everybody): player u8, link id of the admitted u32, tick i32 (the world after
+// it is the common start), the world with the new player in it
+MESSAGE_WANT_PLAY :: u8('Q')
+MESSAGE_ADMIT :: u8('A')
+
+@(private)
+rollback_admit :: struct {
+    pending: bool,
+    player:  int,
+    id:      u32,
+    tick:    int,
 }
 
 ROLLBACK_SPECTATOR :: 255       // the "player" of MESSAGE_ROLLBACK for a guest that came after the start
@@ -74,7 +93,7 @@ rollback_step :: proc(match: ^Match, buttons: ^[ROLLBACK_PLAYERS]Buttons) {
 
 @(private)
 rollback_begin :: proc(game: ^Rollback, link: ^p2p.Link, me: int, count: int, seed: u32) {
-    game^ = {link = link, me = me, count = count, peer = -1, delay = ROLLBACK_DELAY}
+    game^ = {link = link, me = me, count = count, peer = -1, delay = ROLLBACK_DELAY, want_peer = -1}
     match: Match
     match_init(&match, seed)
     for i in 0 ..< count { match_join(&match, i) }
@@ -151,6 +170,75 @@ rollback_welcome :: proc(game: ^Rollback, now_ms: i64) {
     }
 }
 
+@(private)
+rollback_other :: proc(user: rawptr, peer: int, message: []byte) {
+    game := cast(^Rollback)user
+    if len(message) == 0 { return }
+    if message[0] == MESSAGE_WANT_PLAY && game.me == 0 {
+        game.want_peer = peer
+    } else if message[0] == MESSAGE_ADMIT && game.me != 0 && peer == game.peer && len(message) == 10 + size_of(Match) && !game.admit.pending {
+        game.admit = {pending = true, player = int(message[1]), id = endian.unchecked_get_u32le(message[2:]), tick = int(i32(endian.unchecked_get_u32le(message[6:])))}
+        mem.copy(&game.admit_world, &message[10], size_of(Match))
+    }
+}
+
+// Every end, at the same moment of the match: the world after `tick` with `player` in it is the new start, the players are one more, and the masks of the packets follow. `id` is
+// the link id of the computer that plays it now (it was watching).
+@(private)
+rollback_apply :: proc(game: ^Rollback, player: int, id: u32, tick: int, world: ^Match) {
+    bit := u32(1 << uint(player))
+    sim.SyncAdmit(&game.sync, tick, world, player)
+    game.count += 1
+    active := game.sync.active
+    if game.me == 0 {
+        for i in 0 ..< p2p.MAX_PEERS {
+            net := &game.nets[i]
+            if game.link.peers[i].state == .CONNECTED && game.link.peers[i].id == id {
+                sim.SyncNetAdmitted(net, tick, active & ~bit, bit)
+            } else if net.their_mask != 0 {
+                sim.SyncNetAdmitted(net, tick, net.our_mask | bit, net.their_mask)
+            } else if net.our_mask != 0 {
+                sim.SyncNetAdmitted(net, tick, active, 0)
+            }
+        }
+        return
+    }
+    net := &game.nets[game.peer]
+    if game.me < 0 && id == game.link.id {
+        game.me = player
+        sim.SyncNetAdmitted(net, tick, bit, active & ~bit)
+        // the inputs of the ticks before the first it presses are nothing: the others wait for them
+        for t in tick + 1 ..= tick + game.delay { sim.SyncInput(&game.sync, player, t, {}) }
+    } else {
+        sim.SyncNetAdmitted(net, tick, net.our_mask, net.their_mask | bit)
+    }
+}
+
+// The host: a spectator asked to play. The world after the confirmed tick gets the new player and goes to everybody, then the host applies it too.
+@(private)
+rollback_admit_host :: proc(game: ^Rollback, now_ms: i64) {
+    peer := game.want_peer
+    if peer < 0 { return }
+    if game.join.serving { return }                  // a newcomer is still taking the checkpoint: its replay would miss the admission, ask again later
+    game.want_peer = -1
+    if game.count >= ROLLBACK_PLAYERS || game.nets[peer].their_mask != 0 || game.link.peers[peer].state != .CONNECTED { return }
+    tick := sim.SyncConfirmedTick(&game.sync)
+    world: Match
+    if tick < 0 || !sim.SyncCheckpoint(&game.sync, tick, &world) { game.want_peer = peer; return }
+    player := game.count
+    match_join(&world, player)
+    message: [10 + size_of(Match)]byte
+    message[0], message[1] = MESSAGE_ADMIT, u8(player)
+    id := game.link.peers[peer].id
+    endian.unchecked_put_u32le(message[2:], id)
+    endian.unchecked_put_u32le(message[6:], u32(i32(tick)))
+    mem.copy(&message[10], &world, size_of(Match))
+    for i in 0 ..< p2p.MAX_PEERS {
+        if game.link.peers[i].state == .CONNECTED { p2p.LinkSend(game.link, i, message[:], true, now_ms) }
+    }
+    rollback_apply(game, player, id, tick, &world)
+}
+
 // Call once a frame after the link's own LinkUpdate: runs the ticks the time holds with these buttons, each followed by the packet exchange.
 rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i64) {
     game.pending += min(delta, 0.25)
@@ -179,8 +267,17 @@ rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i
                 game.rejoin_at = 0
             }
         }
-        pump := sim_link.SyncLinkPump(&game.sync, game.link, game.nets[:], now_ms, &game.join)
+        pump := sim_link.SyncLinkPump(&game.sync, game.link, game.nets[:], now_ms, &game.join, rollback_other, game)
         game.ignored += pump.ignored
+        if game.admit.pending {
+            game.admit.pending = false
+            if game.me >= 0 || game.join.state == .DONE { rollback_apply(game, game.admit.player, game.admit.id, game.admit.tick, &game.admit_world) }
+        }
+        if game.me == 0 { rollback_admit_host(game, now_ms) }
+        if watching && !game.asked && game.join.state == .DONE {
+            game.asked = true
+            p2p.LinkSend(game.link, game.peer, {MESSAGE_WANT_PLAY}, true, now_ms)
+        }
     }
 }
 

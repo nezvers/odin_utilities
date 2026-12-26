@@ -3,7 +3,7 @@
 // one), the number of the newest tick the sender has all inputs of the receiver's players for (the confirmation), and the world hash of its newest confirmed tick (desync
 // detection). The sender owns some players (`SyncNet.our_mask`), the receiver the others it knows from `their_mask`; the inputs are the raw bytes of `Input` (fixed size, no
 // pointers, little endian machines like every target here), the header is little endian.
-//   byte 0: PACKET_MAGIC | i8 late (how late the receiver's inputs came to the sender, in ticks; negative: early) | i32 ack (-1: nothing) | i32 hash_tick (-1: none) | u64 hash | i32 first | u8 count | count * owned players * size_of(Input)
+//   byte 0: PACKET_MAGIC | i8 late (how late the receiver's inputs came to the sender, in ticks; negative: early) | i32 ack (-1: nothing) | i32 hash_tick (-1: none) | u64 hash | i32 first | u8 count | u8 epoch (admissions seen: a packet of another is dropped) | count * owned players * size_of(Input)
 // On a `Link`: `LinkSend(link, peer, packet[:n], false, now)` each tick, `SyncNetRead` for each message `LinkReceive` gives. Several peers: one `SyncNet` per remote peer, every
 // peer sends the inputs of its own players to all others (a star host forwards, or a mesh). Limits: at most INPUTS_MAX ticks of inputs per packet (a peer further behind waits for the
 // ring to move on: `SyncCanAdvance` stops the simulation first), at most 32 players.
@@ -14,7 +14,7 @@ import "core:mem"
 
 _, _ :: endian, mem
 
-PACKET_MAGIC :: 0xA8        // 0xA7 had no lateness byte
+PACKET_MAGIC :: 0xAA        // 0xA7 had no lateness byte, 0xA8 no epoch; 0xA9 is the join messages
 INPUTS_MAX   :: 32
 
 // What this side knows about one remote peer
@@ -34,6 +34,8 @@ SyncNet :: struct {
     their_late:       int,      // what the peer says of our inputs
     advise_wait:      int,
     deepest:          int,      // the deepest rollback seen by `SyncNetAdvise` in this window
+    epoch:            u8,       // admissions applied on this end: packets carry it, and only those of the same epoch are read
+    hash_floor:       int,      // hashes of ticks up to this one are not taken (a player was admitted there: older hashes come from a world without it)
 }
 
 LATE_WINDOW :: 30               // packets between two reports
@@ -42,7 +44,7 @@ LATE_UNSET :: -1000
 
 SyncNetInit :: proc(net: ^SyncNet, our_mask: u32, their_mask: u32) {
     assert(our_mask & their_mask == 0)
-    net^ = {our_mask = our_mask, their_mask = their_mask, they_have = -1, we_have = -1, remote_hash_tick = -1, desync_tick = -1, late_max = LATE_UNSET, advise_wait = ADVISE_EVERY}
+    net^ = {our_mask = our_mask, their_mask = their_mask, they_have = -1, we_have = -1, remote_hash_tick = -1, desync_tick = -1, late_max = LATE_UNSET, advise_wait = ADVISE_EVERY, hash_floor = -1}
 }
 
 @(private)
@@ -58,7 +60,7 @@ get_i32 :: proc(data: []byte, at: int) -> int {
 // Writes the packet for the peer into `out`, returns its length (0: `out` too small). Sends the inputs of our players from the tick after the peer's confirmation on, as many
 // consecutive ticks as are known (the local input delay makes the newest ones come from the future) and fit.
 SyncNetWrite :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), net: ^SyncNet, out: []byte) -> int {
-    HEADER :: 1 + 1 + 4 + 4 + 8 + 4 + 1
+    HEADER :: 1 + 1 + 4 + 4 + 8 + 4 + 1 + 1
     owned: int = 0
     for player in 0 ..< Players { if net.our_mask & (1 << uint(player)) != 0 { owned += 1 } }
     per_tick: int = owned * size_of(Input)
@@ -99,13 +101,14 @@ SyncNetWrite :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), net: ^Sync
         count += 1
     }
     out[22] = u8(count)
+    out[23] = net.epoch
     return at
 }
 
 // Takes a packet of the peer: its inputs go into the simulation, its confirmation and hash are remembered, and the hash is compared with ours when that tick is confirmed here.
 // false: the packet was refused (damaged, or not for this setup).
 SyncNetRead :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), net: ^SyncNet, data: []byte) -> bool {
-    HEADER :: 1 + 1 + 4 + 4 + 8 + 4 + 1
+    HEADER :: 1 + 1 + 4 + 4 + 8 + 4 + 1 + 1
     owned: int = 0
     for player in 0 ..< Players { if net.their_mask & (1 << uint(player)) != 0 { owned += 1 } }
     per_tick: int = owned * size_of(Input)
@@ -114,6 +117,11 @@ SyncNetRead :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), net: ^SyncN
         return false
     }
     count: int = int(data[22])
+    if data[23] != net.epoch {
+        // from before (or after) an admission that this end has not seen (or already passed): its acknowledgements and inputs mean another split of the players
+        net.packets_bad += 1
+        return false
+    }
     if count > INPUTS_MAX || len(data) != HEADER + count * per_tick {
         net.packets_bad += 1
         return false
@@ -123,7 +131,7 @@ SyncNetRead :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), net: ^SyncN
     ack: int = get_i32(data, 2)
     net.they_have = max(net.they_have, ack)
     hash_tick: int = get_i32(data, 6)
-    if hash_tick > net.remote_hash_tick {
+    if hash_tick > net.remote_hash_tick && hash_tick > net.hash_floor {
         net.remote_hash_tick = hash_tick
         net.remote_hash = endian.unchecked_get_u64le(data[10:])
     }
@@ -186,4 +194,16 @@ SyncNetResetDesync :: proc(net: ^SyncNet) {
 // and never will be, so the acknowledgement starts there
 SyncNetJoined :: proc(net: ^SyncNet, tick: int) {
     net.we_have = max(net.we_have, tick)
+}
+
+// A player was admitted at `tick` (`SyncAdmit`) on this end: the masks change to the new split of the players, a hash of the world before it is no use, and the difference found
+// so far is forgotten
+SyncNetAdmitted :: proc(net: ^SyncNet, tick: int, our_mask: u32, their_mask: u32) {
+    assert(our_mask & their_mask == 0)
+    net.our_mask, net.their_mask = our_mask, their_mask
+    net.hash_floor = tick
+    net.epoch += 1
+    // everything of the ticks up to `tick` is moot now (the world after it is shared), so nothing of them is waited for or sent
+    net.they_have, net.we_have = tick, tick
+    SyncNetResetDesync(net)
 }

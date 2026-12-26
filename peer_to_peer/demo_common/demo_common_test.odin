@@ -431,7 +431,7 @@ test_rollback_three_players_play_the_same_match :: proc(t: ^testing.T) {
 
 // A third computer comes after the match began: the host tells it to watch, sends its checkpoint and the buttons since, and it ends in step with the two players
 @(test)
-test_rollback_a_late_guest_watches_the_running_match :: proc(t: ^testing.T) {
+test_rollback_a_late_guest_watches_then_plays :: proc(t: ^testing.T) {
     world: ^Net3 = new(Net3)
     defer free(world)
     world.delay_ms = 40
@@ -477,9 +477,13 @@ test_rollback_a_late_guest_watches_the_running_match :: proc(t: ^testing.T) {
     testing.expect(t, accepted)
     for _ in 0 ..< 120 { pump(world, links) }
     testing.expect(t, rollback_start_spectator(games[2], links[2], 5, 2))
-    play(world, links, games, 900, 800, pattern[:])
-
+    play(world, links, games, 300, 800, pattern[:])
     testing.expect_value(t, games[2].join.state, sim_link.JoinState.DONE)
+    // it asked to play when it was in step: from now on it is player 2 on every computer
+    play(world, links, games, 900, 1100, pattern[:])
+    for game in games { testing.expect_value(t, game.count, 3) }
+    testing.expect_value(t, games[2].me, 2)
+    testing.expect(t, rollback_match(games[0]).players[2].present, "the new player is in the match")
     confirmed: int = min(sim.SyncConfirmedTick(&games[0].sync), sim.SyncConfirmedTick(&games[1].sync), sim.SyncConfirmedTick(&games[2].sync))
     testing.expect(t, confirmed > 900, "the newcomer is as far as the players")
     first, ok_first := sim.SyncHash(&games[0].sync, confirmed)
@@ -490,4 +494,7 @@ test_rollback_a_late_guest_watches_the_running_match :: proc(t: ^testing.T) {
         testing.expect_value(t, hash, first)
     }
     for game in games { testing.expect(t, rollback_in_step(game), "no desync reported") }
+    start := rollback_match(games[0]).players[2].position
+    testing.expect(t, start != rollback_match(games[0]).players[1].position, "the new square is somewhere of its own")
+    testing.expect(t, rollback_match(games[2]).players[2].position == start, "the newcomer sees it where the host does")
 }
