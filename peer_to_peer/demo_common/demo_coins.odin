@@ -265,7 +265,7 @@ rollback_guest_switch :: proc() {
     game.rb = new(Rollback)
     started: bool
     if game.session.rollback_me == ROLLBACK_SPECTATOR {
-        started = rollback_start_spectator(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_count)
+        started = rollback_start_spectator(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_count, game.session.rollback_active)
     } else {
         started = rollback_start_guest(game.rb, game.link, ROLLBACK_SEED, game.session.rollback_me, game.session.rollback_count)
     }

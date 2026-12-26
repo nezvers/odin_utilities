@@ -52,10 +52,12 @@ Rollback :: struct {
 // it is the common start), the world with the new player in it
 MESSAGE_WANT_PLAY :: u8('Q')
 MESSAGE_ADMIT :: u8('A')
+MESSAGE_LEAVE :: u8('D')         // host to everybody, reliable: player u8, tick i32, the world after that tick without the player
 
 @(private)
 rollback_admit :: struct {
     pending: bool,
+    leaving: bool,          // MESSAGE_LEAVE: the player goes, the world is the one without it
     player:  int,
     id:      u32,
     tick:    int,
@@ -111,9 +113,10 @@ rollback_begin :: proc(game: ^Rollback, link: ^p2p.Link, me: int, count: int, se
 }
 
 // A guest that came after the start: no player, takes the host's checkpoint and the inputs since, then watches. `count` players are in the match.
-rollback_start_spectator :: proc(game: ^Rollback, link: ^p2p.Link, seed: u32, count: int) -> bool {
-    if count < 2 || count > ROLLBACK_PLAYERS { return false }
+rollback_start_spectator :: proc(game: ^Rollback, link: ^p2p.Link, seed: u32, count: int, active: u32 = 0) -> bool {
+    if count < 1 || count > ROLLBACK_PLAYERS { return false }
     rollback_begin(game, link, -1, count, seed)
+    if active != 0 { game.sync.active = active }       // players that left leave gaps
     for &peer, i in link.peers {
         if peer.state == .CONNECTED { game.peer = i }
     }
@@ -166,7 +169,7 @@ rollback_welcome :: proc(game: ^Rollback, now_ms: i64) {
         if game.link.peers[i].state != .CONNECTED || game.known[i] { continue }
         game.known[i] = true
         sim.SyncNetInit(&game.nets[i], game.sync.active, 0)
-        p2p.LinkSend(game.link, i, {MESSAGE_ROLLBACK, ROLLBACK_SPECTATOR, u8(game.count)}, true, now_ms)
+        p2p.LinkSend(game.link, i, {MESSAGE_ROLLBACK, ROLLBACK_SPECTATOR, u8(game.count), u8(game.sync.active)}, true, now_ms)
     }
 }
 
@@ -177,7 +180,10 @@ rollback_other :: proc(user: rawptr, peer: int, message: []byte) {
     if message[0] == MESSAGE_WANT_PLAY && game.me == 0 {
         game.want_peer = peer
     } else if message[0] == MESSAGE_ADMIT && game.me != 0 && peer == game.peer && len(message) == 10 + size_of(Match) && !game.admit.pending {
-        game.admit = {pending = true, player = int(message[1]), id = endian.unchecked_get_u32le(message[2:]), tick = int(i32(endian.unchecked_get_u32le(message[6:])))}
+        game.admit = {pending = true, leaving = false, player = int(message[1]), id = endian.unchecked_get_u32le(message[2:]), tick = int(i32(endian.unchecked_get_u32le(message[6:])))}
+        mem.copy(&game.admit_world, &message[10], size_of(Match))
+    } else if message[0] == MESSAGE_LEAVE && game.me != 0 && peer == game.peer && len(message) == 10 + size_of(Match) && !game.admit.pending {
+        game.admit = {pending = true, leaving = true, player = int(message[1]), tick = int(i32(endian.unchecked_get_u32le(message[6:])))}
         mem.copy(&game.admit_world, &message[10], size_of(Match))
     }
 }
@@ -214,6 +220,67 @@ rollback_apply :: proc(game: ^Rollback, player: int, id: u32, tick: int, world: 
     }
 }
 
+// Every end, at the same moment of the match: `player` is gone, the world after `tick` without it is the new start, and the masks of the packets follow.
+@(private)
+rollback_apply_leave :: proc(game: ^Rollback, player: int, tick: int, world: ^Match) {
+    bit := u32(1 << uint(player))
+    sim.SyncRelease(&game.sync, tick, world, player)
+    game.count -= 1
+    active := game.sync.active
+    if game.me == 0 {
+        for i in 0 ..< p2p.MAX_PEERS {
+            net := &game.nets[i]
+            if net.their_mask & bit != 0 {
+                sim.SyncNetInit(net, 0, 0)       // the leaver: nothing is sent to it any more
+            } else if net.their_mask != 0 {
+                sim.SyncNetAdmitted(net, tick, net.our_mask & ~bit, net.their_mask)
+            } else if net.our_mask != 0 {
+                sim.SyncNetAdmitted(net, tick, active, 0)
+            }
+        }
+        if game.nets[game.peer].their_mask == 0 {        // what the panel shows: the first guest that still plays
+            for i in 0 ..< p2p.MAX_PEERS {
+                if game.nets[i].their_mask != 0 { game.peer = i; break }
+            }
+        }
+        return
+    }
+    net := &game.nets[game.peer]
+    sim.SyncNetAdmitted(net, tick, net.our_mask, net.their_mask & ~bit)
+}
+
+// The host: a guest that is no longer connected leaves the match. The world after the confirmed tick loses its player and goes to everybody, then the host applies it too.
+@(private)
+rollback_release_host :: proc(game: ^Rollback, now_ms: i64) {
+    for i in 0 ..< p2p.MAX_PEERS {
+        if !game.known[i] || game.link.peers[i].state == .CONNECTED { continue }
+        if game.nets[i].their_mask == 0 {
+            // a watcher, or one that never played: forget it, the index may be a newcomer's later
+            game.known[i] = false
+            sim.SyncNetInit(&game.nets[i], 0, 0)
+            if game.want_peer == i { game.want_peer = -1 }
+            continue
+        }
+        if game.join.serving { return }                  // the same rule as for an admission: a newcomer's replay would miss it
+        tick := sim.SyncConfirmedTick(&game.sync)
+        world: Match
+        if tick < 0 || !sim.SyncCheckpoint(&game.sync, tick, &world) { return }
+        player := 0
+        for game.nets[i].their_mask & u32(1 << uint(player)) == 0 { player += 1 }
+        match_leave(&world, player)
+        message: [10 + size_of(Match)]byte
+        message[0], message[1] = MESSAGE_LEAVE, u8(player)
+        endian.unchecked_put_u32le(message[6:], u32(i32(tick)))
+        mem.copy(&message[10], &world, size_of(Match))
+        for j in 0 ..< p2p.MAX_PEERS {
+            if game.link.peers[j].state == .CONNECTED { p2p.LinkSend(game.link, j, message[:], true, now_ms) }
+        }
+        rollback_apply_leave(game, player, tick, &world)
+        game.known[i] = false
+        return                                           // one at a time: the next call takes the next
+    }
+}
+
 // The host: a spectator asked to play. The world after the confirmed tick gets the new player and goes to everybody, then the host applies it too.
 @(private)
 rollback_admit_host :: proc(game: ^Rollback, now_ms: i64) {
@@ -225,7 +292,8 @@ rollback_admit_host :: proc(game: ^Rollback, now_ms: i64) {
     tick := sim.SyncConfirmedTick(&game.sync)
     world: Match
     if tick < 0 || !sim.SyncCheckpoint(&game.sync, tick, &world) { game.want_peer = peer; return }
-    player := game.count
+    player := 0
+    for game.sync.active & u32(1 << uint(player)) != 0 { player += 1 }      // the lowest free slot: players that left made gaps
     match_join(&world, player)
     message: [10 + size_of(Match)]byte
     message[0], message[1] = MESSAGE_ADMIT, u8(player)
@@ -271,9 +339,18 @@ rollback_update :: proc(game: ^Rollback, buttons: Buttons, delta: f32, now_ms: i
         game.ignored += pump.ignored
         if game.admit.pending {
             game.admit.pending = false
-            if game.me >= 0 || game.join.state == .DONE { rollback_apply(game, game.admit.player, game.admit.id, game.admit.tick, &game.admit_world) }
+            if game.me >= 0 || game.join.state == .DONE {
+                if game.admit.leaving {
+                    rollback_apply_leave(game, game.admit.player, game.admit.tick, &game.admit_world)
+                } else {
+                    rollback_apply(game, game.admit.player, game.admit.id, game.admit.tick, &game.admit_world)
+                }
+            }
         }
-        if game.me == 0 { rollback_admit_host(game, now_ms) }
+        if game.me == 0 {
+            rollback_release_host(game, now_ms)
+            rollback_admit_host(game, now_ms)
+        }
         if watching && !game.asked && game.join.state == .DONE {
             game.asked = true
             p2p.LinkSend(game.link, game.peer, {MESSAGE_WANT_PLAY}, true, now_ms)

@@ -67,6 +67,11 @@ match_join :: proc(match: ^Match, index: int) {
     match.players[index] = {present = true, position = {ARENA.x * (0.15 + 0.7 * f32(index * 4 % MAX_PLAYERS) / f32(MAX_PLAYERS - 1)), ARENA.y * (0.25 if index % 2 == 0 else 0.75)}}
 }
 
+// The player is gone: its square leaves the arena (a player who takes the slot later starts at zero coins)
+match_leave :: proc(match: ^Match, index: int) {
+    match.players[index] = {}
+}
+
 match_collect :: proc(match: ^Match) {
     reach: f32 = (PLAYER_SIZE + COIN_SIZE) / 2
     for &player in match.players {

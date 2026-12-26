@@ -342,17 +342,43 @@ SyncJoinCatchUp :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), after: 
     for sync.tick <= after + len(inputs) { SyncAdvance(sync) }
 }
 
+// The window of ticks up to `tick` has a slot each, all marked known: a computer that took its world from a checkpoint (a newcomer) has no slot for ticks it never saw, and a tick
+// without a slot is "not known" for ever, so it would wait for inputs that nobody sends.
+@(private)
+SyncSettle :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), tick: int) {
+    for t in max(0, tick - Ring + 1) ..= tick {
+        slot := SyncSlot(sync, t)
+        for p in 0 ..< Players { slot.known[p] = true }
+    }
+}
+
 // A player takes part from now on, on every end at the same tick: all ends continue from the same `world` (the world after `tick` with the player added, made by the one that
 // decides) and `player` joins `Sync.active`; the inputs everybody has stay and play again from `tick + 1`, the new player's inputs for those ticks come from it. The offered
 // checkpoint of the late join is dropped when it is older than `tick`: a joiner that replayed from it would miss the admission. The caller changes the `SyncNet` masks
 // (`SyncNetAdmitted`).
 SyncAdmit :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), tick: int, world: ^World, player: int) {
     SyncRestore(sync, tick, world)
+    SyncSettle(sync, tick)
     sync.active = SyncActive(sync) | u32(1 << uint(player))
     // the ticks up to `tick` are settled by the shared world: nobody waits for an input of them any more (the later ticks come from the players); the new player had none there
     for &slot in sync.slots {
         if slot.tick < 0 || slot.tick > tick { continue }
         slot.value[player], slot.used[player] = {}, {}
+        for p in 0 ..< Players { slot.known[p] = true }
+    }
+    if sync.checkpoint_tick != NO_TICK && sync.checkpoint_tick < tick { sync.checkpoint_tick = NO_TICK }
+}
+
+// A player leaves at `tick`, on every end the same: all ends continue from the same `world` (the world after `tick` without the player, made by the one that decides), the player
+// leaves `Sync.active` and nothing of its inputs counts any more (a later player in that slot starts clean). Like `SyncAdmit`: the offered checkpoint older than `tick` is dropped.
+// The caller changes the `SyncNet` masks (`SyncNetAdmitted`).
+SyncRelease :: proc(sync: ^$S/Sync($World, $Input, $Players, $Ring), tick: int, world: ^World, player: int) {
+    SyncRestore(sync, tick, world)
+    SyncSettle(sync, tick)
+    sync.active = SyncActive(sync) &~ u32(1 << uint(player))
+    for &slot in sync.slots {
+        slot.value[player], slot.used[player], slot.known[player] = {}, {}, false
+        if slot.tick < 0 || slot.tick > tick { continue }
         for p in 0 ..< Players { slot.known[p] = true }
     }
     if sync.checkpoint_tick != NO_TICK && sync.checkpoint_tick < tick { sync.checkpoint_tick = NO_TICK }

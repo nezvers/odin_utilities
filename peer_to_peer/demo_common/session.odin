@@ -66,6 +66,7 @@ Session :: struct {
     rollback_asked: bool,               // the host said it plays in the rollback mode
     rollback_me: int,                   // and which player this guest is, of how many
     rollback_count: int,
+    rollback_active: u32,               // the players of the match as a mask (a watcher: not always the first ones), 0: the first `rollback_count`
     correction: f32,                    // how far the last snapshot moved my square from where I had drawn it: 0 when prediction was right
 }
 
@@ -232,6 +233,8 @@ session_receive :: proc(session: ^Session) {
             session.rollback_me = int(serial.ReadU8(&reader))
             session.rollback_count = int(serial.ReadU8(&reader))
             session.rollback_asked = serial.ReaderOk(&reader)
+            active: u32 = u32(serial.ReadU8(&reader))
+            session.rollback_active = active if serial.ReaderOk(&reader) else 0
         } else if kind == MESSAGE_SNAPSHOT && session.mode == .GUEST {
             snapshot_read(session, &reader)
         }
