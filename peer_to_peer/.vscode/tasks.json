@@ -100,6 +100,18 @@
             }
         },
         {
+            "label": "Build Pair windows",
+            "type": "shell",
+            "command": "odin build tool/pair_windows -strict-style -vet -out:${config:project_name}_pair_windows.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/pair_windows -strict-style -vet -out:${config:project_name}_pair_windows.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/pair_windows -strict-style -vet -out:${config:project_name}_pair_windows.bin -debug"
+            }
+        },
+        {
             "label": "Build Meet",
             "type": "shell",
             "command": "odin build tool/meet -strict-style -vet -out:${config:project_name}_meet.exe -debug",

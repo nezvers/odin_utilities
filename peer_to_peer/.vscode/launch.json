@@ -162,6 +162,26 @@
             }
         },
         {
+            "name": "Run pair_windows (rollback in 3 windows)",
+            "request": "launch",
+            "preLaunchTask": "Build Pair windows",
+            "args": ["3"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_pair_windows.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_pair_windows.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_pair_windows.bin"
+            }
+        },
+        {
             "name": "Run meet host (Freenet room)",
             "request": "launch",
             "preLaunchTask": "Build Meet",
