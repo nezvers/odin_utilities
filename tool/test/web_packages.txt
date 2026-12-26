@@ -163,6 +163,7 @@ rendering/model_io
 rendering/projected
 rendering/projected/kit
 rendering/samples
+rendering/shaders
 rendering/software
 rendering/texture
 reports
