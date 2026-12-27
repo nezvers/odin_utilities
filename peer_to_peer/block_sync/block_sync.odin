@@ -22,7 +22,7 @@ import "core:hash"
 
 BLOCK_MAX  :: 512
 HASH_CHUNK :: 100       // hashes per message
-WINDOW     :: 4         // hash messages sent before the answers are in
+WINDOW     :: 128       // hash messages sent before the answers are in (about 100 KB: with 4 a 64 MB file took 8 s of hashes on a link of 25 ms, the transport has its own window)
 
 @(private) MSG_HEADER :: 1
 @(private) MSG_HASHES :: 2
@@ -234,6 +234,7 @@ SeekBuffers :: struct {
     next:   []u32,              // the next block (index + 1) with the same slot
     have:   []byte,             // as the positional mode: 1 = asked for and not here yet
     window: []byte,
+    output: []byte,             // found blocks that follow each other are written in one call (a write per block took half of the time on a slow disk)
     filter: []u64,              // a bit per hashed checksum (16 bits per block): most positions of an unrelated old copy end here, without a look at the table
 }
 
@@ -242,11 +243,11 @@ ResyncSeekBuffers :: proc(blocks: int, allocator := context.allocator) -> SeekBu
     for slots < blocks * 2 { slots *= 2 }
     bits := 1024
     for bits < blocks * 16 { bits *= 2 }
-    return {hashes = make([]u64, blocks, allocator), table = make([]u32, slots, allocator), next = make([]u32, blocks, allocator), have = make([]byte, blocks, allocator), window = make([]byte, SEEK_WINDOW, allocator), filter = make([]u64, bits / 64, allocator)}
+    return {hashes = make([]u64, blocks, allocator), table = make([]u32, slots, allocator), next = make([]u32, blocks, allocator), have = make([]byte, blocks, allocator), window = make([]byte, SEEK_WINDOW, allocator), output = make([]byte, SEEK_WINDOW, allocator), filter = make([]u64, bits / 64, allocator)}
 }
 
 ResyncSeekBuffersFree :: proc(buffers: ^SeekBuffers) {
-    delete(buffers.hashes); delete(buffers.table); delete(buffers.next); delete(buffers.have); delete(buffers.window); delete(buffers.filter)
+    delete(buffers.hashes); delete(buffers.table); delete(buffers.next); delete(buffers.have); delete(buffers.window); delete(buffers.output); delete(buffers.filter)
     buffers^ = {}
 }
 
@@ -263,6 +264,8 @@ Seek :: struct {
     start:       int,           // offset of window[0] in the old copy
     filled:      int,           // bytes of `window` that hold the old copy
     found:       int,           // blocks taken from the old copy
+    out_first:   int,           // the first block of the run waiting in `buffers.output`
+    out_count:   int,           // blocks in it
     found_full:  int,           // of those, blocks of the full size (found by the window)
     needs_sent:  int,           // NEEDS messages made
     full_blocks: int,           // blocks of exactly one block size (the last one may be short)
@@ -278,7 +281,7 @@ ResyncRecvInit :: proc(receiver: ^ResyncReceiver, data: []byte, block: int, scra
 // Seek mode: `access` is the NEW buffer (read and written, of the length the sender announces), `old` the stale copy of any length that is only read. `seek` and `buffers` live as long as the receiver.
 ResyncRecvInitSeek :: proc(receiver: ^ResyncReceiver, seek: ^Seek, access: Access, old: Access, block: int, buffers: SeekBuffers) {
     count := ResyncBlocks(access.length, block)
-    assert(block > 0 && block <= BLOCK_MAX && len(buffers.hashes) >= count && len(buffers.next) >= count && len(buffers.have) >= count && len(buffers.window) >= block * 2 && len(buffers.table) >= 16 && len(buffers.filter) >= 16)
+    assert(block > 0 && block <= BLOCK_MAX && len(buffers.hashes) >= count && len(buffers.next) >= count && len(buffers.have) >= count && len(buffers.window) >= block * 2 && len(buffers.output) >= block && len(buffers.table) >= 16 && len(buffers.filter) >= 16)
     seek^ = {old = old, buffers = buffers, full_blocks = access.length / block}
     receiver^ = {access = access, block = block, have = buffers.have[:count], seek = seek}
     for &flag in receiver.have { flag = 0 }
@@ -389,11 +392,30 @@ seekSlot :: proc(seek: ^Seek, weak: u32) -> int {
     return int(weak) & (len(seek.buffers.table) - 1)
 }
 
-// Takes the block `index` out of `bytes` (a match): written into the new buffer
+// Writes the run of found blocks that waits in the output buffer
+@(private)
+seekFlush :: proc(receiver: ^ResyncReceiver) {
+    seek := receiver.seek
+    if seek.out_count == 0 { return }
+    if !receiver.access.write(receiver.access.user, seek.out_first * receiver.block, seek.buffers.output[:seek.out_count * receiver.block]) { receiver.failed = true }
+    seek.out_count = 0
+}
+
+// Takes the block `index` out of `bytes` (a match): it goes into the new buffer, a block after the one before it joins the run that is written together
 @(private)
 seekTake :: proc(receiver: ^ResyncReceiver, index: int, bytes: []byte) {
-    if !receiver.access.write(receiver.access.user, index * receiver.block, bytes) { receiver.failed = true; return }
-    receiver.seek.found += 1
+    seek := receiver.seek
+    seek.found += 1
+    if len(bytes) != receiver.block {              // the short last block
+        if !receiver.access.write(receiver.access.user, index * receiver.block, bytes) { receiver.failed = true }
+        return
+    }
+    if seek.out_count > 0 && (index != seek.out_first + seek.out_count || (seek.out_count + 1) * receiver.block > len(seek.buffers.output)) {
+        seekFlush(receiver)
+    }
+    if seek.out_count == 0 { seek.out_first = index }
+    copy(seek.buffers.output[seek.out_count * receiver.block:], bytes)
+    seek.out_count += 1
 }
 
 // The old copy from `offset` into `out`; false: cannot be read
@@ -536,6 +558,8 @@ ResyncRecvStep :: proc(receiver: ^ResyncReceiver, budget: int) {
         seek.pos += 1
         left -= 1
     }
+    seekFlush(receiver)                         // whatever happens next (blocks that arrive, the check of the whole) sees every found block in the file
+    if receiver.failed { return }
     if seek.pos + block > seek.old.length || seek.found_full >= seek.full_blocks {
         seek.scan_done = true
         receiver.needed = 0

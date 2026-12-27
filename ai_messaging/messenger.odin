@@ -2579,7 +2579,7 @@ InAccept :: proc(m: ^Messenger, in_: ^InTransfer, now_ms: i64) {
     serial.WriteU16(&writer, in_.id)
     if in_.sync != nil {
         serial.WriteU8(&writer, 1)                  // a copy of the file is here: the sender compares blocks instead of sending chunks
-        EventPush(m, .ERROR, in_.from, fmt.tprintf("updating the copy of %s: only the blocks that differ are sent", string(in_.name[:in_.name_length])))
+        EventPush(m, .ERROR, in_.from, fmt.tprintf("updating the copy of %s: only the blocks that are not in it are sent", string(in_.name[:in_.name_length])))
     } else if in_.received > 0 {
         prefix: sha2.Context_256 = in_.hash
         digest: [HASH_SIZE]byte
