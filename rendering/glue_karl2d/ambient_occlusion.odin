@@ -154,6 +154,9 @@ aoPass :: proc(ao: ^AmbientOcclusion, index: int, shader: k2.R3d_Shader, target:
     material.nearest = true
     slots: [5]^k2.Texture = {&material.albedo, &material.normal_map, &material.emissive_map, &material.occlusion_map, &material.metal_map}
     for texture, i in textures { slots[i]^ = texture }
+    // GL and WebGL read the rows as plain uniforms of the program (a draw runs at once, so the prefilter's four levels each get theirs);
+    // D3D11 answers false and reads the instance texels
+    k2.r3d_shader_set_uniforms(shader, rows[:])
     k2.r3d_draw_buffer(ao.triangle, material, ao.passes[index], 1)
     k2.r3d_end_scene()
 }
