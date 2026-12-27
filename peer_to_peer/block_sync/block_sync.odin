@@ -108,6 +108,11 @@ ResyncChunks :: proc(blocks: int) -> int {
     return (blocks + HASH_CHUNK - 1) / HASH_CHUNK
 }
 
+// Is this message one that the receiver writes (a NEEDS answer)? A transport that carries both directions in one kind of frame routes by it.
+ResyncFromReceiver :: proc(message: []byte) -> bool {
+    return len(message) > 0 && message[0] == MSG_NEEDS
+}
+
 // The next message to send into `out` (at least 1 + 4 + 1 + HASH_CHUNK * 8, or 5 + BLOCK_MAX bytes), its length; 0: nothing to send until the receiver's answers come.
 ResyncSendNext :: proc(sender: ^ResyncSender, out: []byte) -> int {
     assert(len(out) >= 6 + HASH_CHUNK * 8 && len(out) >= 5 + BLOCK_MAX)
