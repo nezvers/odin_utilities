@@ -114,7 +114,7 @@ MessengerConfig :: struct {
     auto_accept: bool,                   // accept offers without asking (else a FILE_OFFERED event, then MessengerFileAnswer)
     max_file_size: u64,                  // 0 = DEFAULT_MAX_FILE (a folder counts its whole stream)
     keep_executable: bool,               // folders: set the executable bit on files that had it (off: received files never run by themselves)
-    update_existing: bool,               // a file offered under the name of a file in `receive_dir` that has the same size is updated block by block (only what differs is sent) and replaces it, instead of arriving as "name (1)"; needs a sender of this version and a direct path
+    update_existing: bool,               // a file offered under the name of a file in `receive_dir` is updated block by block (only what differs is sent) and replaces it, instead of arriving as "name (1)"; needs a sender of this version and a direct path
     link: p2p.LinkConfig,
 }
 
@@ -2348,7 +2348,7 @@ SyncReadOut :: proc(user: rawptr, offset: int, out: []byte) -> bool {
     return error == nil && count == len(out)
 }
 
-// The offer names a file that is here with the size of the offered one and the program allows updates: the old file is copied to a part file
+// The offer names a file that is here (any size) and the program allows updates: the old file is copied to a part file
 // (a cancelled update leaves the old file as it was) and that copy is what the blocks are compared with. Returns the part path.
 @(private)
 InSyncOpen :: proc(m: ^Messenger, in_: ^InTransfer) -> (part: string, ok: bool) {
@@ -2362,18 +2362,21 @@ InSyncOpen :: proc(m: ^Messenger, in_: ^InTransfer) -> (part: string, ok: bool) 
     }
     defer os.close(old)
     old_size, size_error := os.file_size(old)
-    if size_error != nil || u64(old_size) != in_.size {
-        return                                       // blocks are compared position by position: another length is sent whole
+    if size_error != nil || old_size <= 0 {
+        return
     }
     path: string = FileUniquePath(m.config.receive_dir, string(in_.name[:in_.name_length]), ".part")
     file, error := os.open(path, {.Read, .Write, .Create, .Trunc})
     if error != nil {
         return
     }
+    // Blocks are compared position by position, so a copy of another length is cut or padded with zeros to the offered length: a file that grew at its end
+    // or lost its tail keeps every block before the change (an insertion in the middle moves what follows and sends that again).
+    keep: u64 = min(u64(old_size), in_.size)
     buffer: [64 * 1024]byte
     copied: u64
-    for copied < in_.size {
-        count: int = int(min(u64(len(buffer)), in_.size - copied))
+    for copied < keep {
+        count: int = int(min(u64(len(buffer)), keep - copied))
         read, read_error := os.read_at(old, buffer[:count], i64(copied))
         if read_error != nil || read != count {
             os.close(file)
@@ -2386,6 +2389,11 @@ InSyncOpen :: proc(m: ^Messenger, in_: ^InTransfer) -> (part: string, ok: bool) 
             return
         }
         copied += u64(count)
+    }
+    if keep < in_.size && os.truncate(file, i64(in_.size)) != nil {
+        os.close(file)
+        os.remove(path)
+        return
     }
     in_.file = file
     in_.replace = true
@@ -4115,8 +4123,8 @@ MessengerResumeTest :: proc(t: ^testing.T) {
     testing.expect(t, SameFile(source, fmt.tprintf("%s/big.bin", receive)))
 }
 
-// A receiver that holds an old copy of the same size gets only the blocks that differ (FILE_SYNC), and the copy is replaced by the new file; a copy of
-// another size is not touched and the file arrives whole under a new name.
+// A receiver that holds an old copy gets only the blocks that differ (FILE_SYNC), and the copy is replaced by the new file; a copy of another size is cut or
+// padded to the new length first.
 @(test)
 MessengerUpdateCopyTest :: proc(t: ^testing.T) {
     random: [4]byte
@@ -4203,7 +4211,7 @@ MessengerUpdateCopyTest :: proc(t: ^testing.T) {
     testing.expect(t, fell_back)
     before = sender.m.synced_blocks
 
-    // an old copy of another size is not a base: the file comes whole, the old one stays
+    // an old copy that lacks the end of the file (it grew by appending): the blocks before it are kept, only the new end is sent
     os.remove(target)
     short, short_ok := os.read_entire_file(source, context.allocator)
     testing.expect(t, short_ok == nil)
@@ -4214,11 +4222,25 @@ MessengerUpdateCopyTest :: proc(t: ^testing.T) {
     testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
         return len(nodes[1].done) == 4 && len(nodes[0].done) == 4
     }, 20000))
-    testing.expect(t, sender.done[3].ok)
+    testing.expect(t, sender.done[3].ok && host.done[3].ok)
+    testing.expect(t, SameFile(source, target))
+    testing.expect(t, sender.m.synced_blocks > before && sender.m.synced_blocks <= before + 4)
+    before = sender.m.synced_blocks
+
+    // an old copy with garbage after the end (the file shrank): cut to the offered length, the blocks before it are kept
+    longer: []byte = make([]byte, SIZE + 3000)
+    defer delete(longer)
+    copy(longer, short)
+    for i in SIZE ..< len(longer) { longer[i] = 0x7E }
+    testing.expect(t, os.write_entire_file(target, longer) == nil)
+    _, started = MessengerSendFile(sender.m, 0, source, p2p.LinkNow())
+    testing.expect(t, started)
+    testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
+        return len(nodes[1].done) == 5 && len(nodes[0].done) == 5
+    }, 20000))
+    testing.expect(t, sender.done[4].ok && host.done[4].ok)
+    testing.expect(t, SameFile(source, target))
     testing.expect_value(t, sender.m.synced_blocks, before)
-    testing.expect(t, !SameFile(source, target))
-    size, size_ok := PathSize(target)
-    testing.expect(t, size_ok && size == SIZE - 1000)
 }
 
 // An update from guest to guest goes through the host like any file frame: the credits of the receiver keep the host's queue within its window.
