@@ -160,9 +160,18 @@ AmbientOcclusion :: struct {
     result: u32,                                     // the visibility of the last `AoRun`
     result_half: bool,                               // it was made at half resolution
     prefilter, main, main_half, denoise, upsample: Pass,
+    baked: [rlight.GTAO_BAKED_PROGRAMS]BakedPass,    // main passes with the settings as constants (`aoBakedMain`)
     vertex_array: u32,
     caller_framebuffer: u32,
     caller_viewport: [4]i32,
+}
+
+// A main pass with the settings as constants: `state` 0 free, 1 made for `key`, -1 failed to compile for `key` (not tried again)
+@(private = "file")
+BakedPass :: struct {
+    key:   rlight.GtaoBakedKey,
+    pass:  Pass,
+    state: int,
 }
 
 @(private = "file")
@@ -327,6 +336,31 @@ passDraw :: proc(ao: ^AmbientOcclusion, textures: int) {
     rlgl.DisableShader()
 }
 
+// The main pass with the settings of `rows` as constants: the one made for them, else made now in a free slot; nil when the slots are full
+// or it did not compile (the caller draws with the pass that reads the rows)
+@(private = "file")
+aoBakedMain :: proc(ao: ^AmbientOcclusion, rows: rlight.GtaoUniforms, half: bool) -> ^Pass {
+    key: rlight.GtaoBakedKey = rlight.GtaoBakedKeyOf(rows, half)
+    for &b in ao.baked {
+        if b.state != 0 && b.key == key { return &b.pass if b.state == 1 else nil }
+    }
+    for &b in ao.baked {
+        if b.state != 0 { continue }
+        buffer: [rshaders.AO_SETTINGS_HEAD_SIZE]u8
+        head: string = rshaders.AmbientOcclusionSettingsHead(buffer[:], key.row2, key.row3, false)
+        if head == "" { return nil }
+        top: string = "#define R_GTAO_TOP_LEVEL 3\n" if half else ""
+        b.key = key
+        b.state = -1
+        if passLoad(&b.pass, strings.concatenate({top, head, MAIN_FRAGMENT}, context.temp_allocator), {"u_depth0", "u_depth1", "u_depth2", "u_depth3", "u_depth4"}) {
+            b.state = 1
+            return &b.pass
+        }
+        return nil
+    }
+    return nil
+}
+
 // The depth levels, the main pass and the denoise passes of a view of `fov_y_degrees`; the visibility is then `ao.result`
 AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degrees: f32) {
     if ao.width == 0 { return }
@@ -357,7 +391,8 @@ AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degree
         passDraw(ao, 1)
     }
     // the depth of the view the main pass runs at is level 0 of its reads: level 1 on the half view, whose deepest read is level 3 (4 of the view)
-    main: ^Pass = &ao.main_half if half else &ao.main
+    main: ^Pass = aoBakedMain(ao, pass, half)
+    if main == nil { main = &ao.main_half if half else &ao.main }
     passBegin(ao, main, ao.work, pass_w, pass_h, &pass)
     shift: int = 1 if half else 0
     for level in 0 ..< rlight.GTAO_DEPTH_LEVELS {
@@ -394,6 +429,9 @@ AoUnload :: proc(ao: ^AmbientOcclusion) {
     targetsFree(ao)
     for p in ([]^Pass{&ao.prefilter, &ao.main, &ao.main_half, &ao.denoise, &ao.upsample}) {
         if p.shader.id != 0 { rl.UnloadShader(p.shader) }
+    }
+    for &b in ao.baked {
+        if b.state == 1 { rl.UnloadShader(b.pass.shader) }
     }
     if ao.vertex_array != 0 { rlgl.UnloadVertexArray(ao.vertex_array) }
     ao^ = {}

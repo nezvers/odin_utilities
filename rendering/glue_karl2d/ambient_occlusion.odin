@@ -36,21 +36,30 @@ AmbientOcclusion :: struct {
     result: k2.Texture,                                  // the visibility of the last `AoRun`
     result_half: bool,                                   // it was made at half resolution
     prefilter, main, main_half, denoise, upsample: k2.R3d_Shader,
+    baked: [rlight.GTAO_BAKED_PROGRAMS]BakedShader,     // main passes with the settings as constants (`aoBakedMain`)
     triangle: k2.R3d_Mesh,
     passes: [AO_PASSES]k2.R3d_Instance_Buffer,   // one instance each, the rows of the pass
     written: [AO_PASSES][AO_TEXELS][4]f32,       // what `passes` holds (all zero: not written yet)
 }
 
+// A main pass with the settings as constants: `state` 0 free, 1 made for `key`, -1 failed to compile for `key` (not tried again)
 @(private = "file")
-aoShader :: proc(define: string) -> (k2.R3d_Shader, bool) {
+BakedShader :: struct {
+    key:    rlight.GtaoBakedKey,
+    shader: k2.R3d_Shader,
+    state:  int,
+}
+
+@(private = "file")
+aoShader :: proc(define: string, glsl_head: string = "", hlsl_head: string = "") -> (k2.R3d_Shader, bool) {
     glsl: string = AO_GLSL
     hlsl: string = AO_HLSL
     at: int = strings.index(glsl, AO_MARKER)
     hlsl_at: int = strings.index(hlsl, AO_MARKER)
     assert(at >= 0 && hlsl_at >= 0)
     return k2.r3d_shader_create({
-        glsl = strings.concatenate({define, glsl[:at], rshaders.AMBIENT_OCCLUSION_GLSL, glsl[at + len(AO_MARKER):]}, context.temp_allocator),
-        hlsl = strings.concatenate({define, hlsl[:hlsl_at], rshaders.AMBIENT_OCCLUSION_HLSL, hlsl[hlsl_at + len(AO_MARKER):]}, context.temp_allocator),
+        glsl = strings.concatenate({define, glsl_head, glsl[:at], rshaders.AMBIENT_OCCLUSION_GLSL, glsl[at + len(AO_MARKER):]}, context.temp_allocator),
+        hlsl = strings.concatenate({define, hlsl_head, hlsl[:hlsl_at], rshaders.AMBIENT_OCCLUSION_HLSL, hlsl[hlsl_at + len(AO_MARKER):]}, context.temp_allocator),
         instance_texels = AO_TEXELS,
     })
 }
@@ -82,6 +91,9 @@ AoUnload :: proc(ao: ^AmbientOcclusion) {
     aoTargetsFree(ao)
     for shader in ([]k2.R3d_Shader{ao.prefilter, ao.main, ao.main_half, ao.denoise, ao.upsample}) {
         if shader != {} { k2.r3d_shader_destroy(shader) }
+    }
+    for b in ao.baked {
+        if b.state == 1 { k2.r3d_shader_destroy(b.shader) }
     }
     if ao.triangle != {} { k2.r3d_mesh_destroy(ao.triangle) }
     for pass in ao.passes {
@@ -146,6 +158,34 @@ aoPass :: proc(ao: ^AmbientOcclusion, index: int, shader: k2.R3d_Shader, target:
     k2.r3d_end_scene()
 }
 
+// The main pass with the settings of `rows` as constants: the one made for them, else made now in a free slot; false when the slots are full
+// or it did not compile (the caller draws with the pass that reads the rows)
+@(private = "file")
+aoBakedMain :: proc(ao: ^AmbientOcclusion, rows: rlight.GtaoUniforms, half: bool) -> (k2.R3d_Shader, bool) {
+    key: rlight.GtaoBakedKey = rlight.GtaoBakedKeyOf(rows, half)
+    for b in ao.baked {
+        if b.state != 0 && b.key == key { return b.shader, b.state == 1 }
+    }
+    for &b in ao.baked {
+        if b.state != 0 { continue }
+        glsl, hlsl: [rshaders.AO_SETTINGS_HEAD_SIZE]u8
+        glsl_head: string = rshaders.AmbientOcclusionSettingsHead(glsl[:], key.row2, key.row3, false)
+        hlsl_head: string = rshaders.AmbientOcclusionSettingsHead(hlsl[:], key.row2, key.row3, true)
+        if glsl_head == "" || hlsl_head == "" { return {}, false }
+        b.key = key
+        b.state = -1
+        ok: bool
+        b.shader, ok = aoShader("#define R_GTAO_MAIN\n#define R_GTAO_TOP_LEVEL 3\n" if half else "#define R_GTAO_MAIN\n", glsl_head, hlsl_head)
+        if !ok {
+            b.shader = {}
+            return {}, false
+        }
+        b.state = 1
+        return b.shader, true
+    }
+    return {}, false
+}
+
 // The depth levels, the main pass and the denoise passes of a view of `fov_y_degrees` (`camera` only starts the layer's scenes); leaves no
 // render texture set. The visibility is then `ao.result`.
 AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degrees: f32, camera: k2.R3d_Camera) {
@@ -176,7 +216,9 @@ AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degree
     }
     for row, i in pass { rows[i] = row }
     rows[5] = {}
-    aoPass(ao, rlight.GTAO_DEPTH_LEVELS - 1, ao.main_half if half else ao.main, &ao.work, &rows, levels[:], camera)
+    main, baked := aoBakedMain(ao, pass, half)
+    if !baked { main = ao.main_half if half else ao.main }
+    aoPass(ao, rlight.GTAO_DEPTH_LEVELS - 1, main, &ao.work, &rows, levels[:], camera)
     passes: int = rlight.GtaoDenoisePasses(settings)
     source: k2.Texture = ao.work.texture.texture
     for i in 0 ..< passes {
