@@ -30,6 +30,14 @@ GL_RGBA32F :: 0x8814
 @(private = "file")
 GL_RED :: 0x1903
 @(private = "file")
+GL_R8 :: 0x8229
+@(private = "file")
+GL_RG8 :: 0x822B
+@(private = "file")
+GL_RG :: 0x8227
+@(private = "file")
+GL_UNSIGNED_BYTE :: 0x1401
+@(private = "file")
 GL_NEAREST :: 0x2600
 @(private = "file")
 GL_COLOR_BUFFER_BIT :: 0x00004000
@@ -129,8 +137,9 @@ AmbientOcclusion :: struct {
     depth: Surface,                                  // level 0, the prepass, with a depth renderbuffer
     depth_buffer: u32,
     levels: [rlight.GTAO_DEPTH_LEVELS]Surface,       // 1 .. 4 (0 unused)
-    work: Surface,                                   // RGBA32F: the noisy term, the packed edges
-    terms: [2]Surface,                               // the denoise passes, back and forth
+    work: Surface,                                   // RG8: the noisy term, the packed edges (0..1 and 4 x 2 bits: 8 bits hold them, as XeGTAO stores them)
+    terms: [2]Surface,                               // R8: the denoise passes before the last, back and forth
+    final: Surface,                                  // R32F: the last denoise pass, scaled by GTAO_OCCLUSION_SCALE (up to 1.5, as the official samples keep it)
     result: u32,                                     // the visibility of the last `AoRun`
     prefilter, main, denoise: Pass,
     vertex_array: u32,
@@ -163,10 +172,10 @@ AoLoad :: proc(ao: ^AmbientOcclusion) -> bool {
 }
 
 @(private = "file")
-surfaceMake :: proc(s: ^Surface, width, height: int, internal_format: i32, format: u32) -> bool {
+surfaceMake :: proc(s: ^Surface, width, height: int, internal_format: i32, format: u32, type: u32 = GL_FLOAT) -> bool {
     glGenTextures(1, &s.texture)
     glBindTexture(GL_TEXTURE_2D, s.texture)
-    glTexImage2D(GL_TEXTURE_2D, 0, internal_format, i32(width), i32(height), 0, format, GL_FLOAT, nil)
+    glTexImage2D(GL_TEXTURE_2D, 0, internal_format, i32(width), i32(height), 0, format, type, nil)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
@@ -192,6 +201,7 @@ targetsFree :: proc(ao: ^AmbientOcclusion) {
     for &s in ao.levels { surfaceFree(&s) }
     surfaceFree(&ao.work)
     for &s in ao.terms { surfaceFree(&s) }
+    surfaceFree(&ao.final)
     ao.width, ao.height, ao.result = 0, 0, 0
 }
 
@@ -208,9 +218,10 @@ AoFit :: proc(ao: ^AmbientOcclusion, width, height: int) -> bool {
         w, h := rlight.GtaoLevelSize(width, height, level)
         surfaceMake(&ao.levels[level], w, h, GL_R32F, GL_RED)
     }
-    surfaceMake(&ao.work, width, height, GL_RGBA32F, GL_RGBA)
-    for &s in ao.terms { surfaceMake(&s, width, height, GL_R32F, GL_RED) }
-    complete: bool = rlgl.FramebufferComplete(ao.depth.framebuffer) && rlgl.FramebufferComplete(ao.work.framebuffer) && rlgl.FramebufferComplete(ao.terms[0].framebuffer)
+    surfaceMake(&ao.work, width, height, GL_RG8, GL_RG, GL_UNSIGNED_BYTE)
+    for &s in ao.terms { surfaceMake(&s, width, height, GL_R8, GL_RED, GL_UNSIGNED_BYTE) }
+    surfaceMake(&ao.final, width, height, GL_R32F, GL_RED)
+    complete: bool = rlgl.FramebufferComplete(ao.depth.framebuffer) && rlgl.FramebufferComplete(ao.work.framebuffer) && rlgl.FramebufferComplete(ao.terms[0].framebuffer) && rlgl.FramebufferComplete(ao.final.framebuffer)
     rlgl.DisableFramebuffer()
     if !complete {
         targetsFree(ao)
@@ -296,7 +307,7 @@ AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degree
     passes: int = rlight.GtaoDenoisePasses(settings)
     source: u32 = ao.work.texture
     for i in 0 ..< passes {
-        target: Surface = ao.terms[i % 2]
+        target: Surface = ao.final if i == passes - 1 else ao.terms[i % 2]
         passBegin(ao, &ao.denoise, target, ao.width, ao.height, &u)
         final: i32 = 1 if i == passes - 1 else 0
         rlgl.SetUniform(ao.denoise.final, &final, i32(rl.ShaderUniformDataType.INT), 1)
