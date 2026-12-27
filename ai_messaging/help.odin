@@ -19,7 +19,7 @@ HelpUser :: proc() -> string {
 
   --get-config [sh|powershell]  one line that starts amsg as it is set now, passwords included (typed here, or added to a start line)
   amsg --version [--check]      which build this is (version, commit, date); --check asks GitHub if it is the newest (exit code 0: up to date)
-  amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--compact] [--verbose] [--password P]
+  amsg <channel> [--name N] [--dir received] [--auto-accept] [--update-files] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--compact] [--verbose] [--password P]
                  [--exclude name]... [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect]
                  [--agent [model]] [--model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--folder dir]
                  [--listen mentions|all|none] [--trust ask|members|name,name] [--ask-remote-agent]

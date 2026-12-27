@@ -1,7 +1,7 @@
 // amsg: a terminal member of an ai_messaging channel. Humans type in it, and each terminal can have a private AI agent (Claude Code) that
 // works for the person at the keyboard: this is the part that talks to the channel, to the person and to the agent.
 //
-//   amsg [<channel>] [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N]
+//   amsg [<channel>] [--name N] [--dir received] [--auto-accept] [--update-files] [--host | --guest] [--no-lan] [--stun] [--max-mb N]
 //                  [--json] [--exclude name]... [--include-git] [--keep-exec] [--derp [N]] [--derp-host name] [--freenet] [--pair host|CODE] [--derp-only] [--auto-reconnect]
 //                  [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--agent-dir folder]
 //                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
@@ -187,6 +187,8 @@ main :: proc() {
             config.receive_dir = arguments[i] if i < len(arguments) else "received"
         case "--auto-accept":
             config.auto_accept = true
+        case "--update-files":
+            config.update_existing = true
         case "--host":
             config.role = .HOST
         case "--guest":
@@ -549,7 +551,7 @@ main :: proc() {
         headless = true                                      // one line in, the answer out: the standard input is nobody's
     }
     if config.channel == "" && (headless || ask_text != "") {
-        fmt.eprintln("amsg --help lists everything. usage: amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--exclude name] [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect] [--password P] [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-dir folder] [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]")
+        fmt.eprintln("amsg --help lists everything. usage: amsg <channel> [--name N] [--dir received] [--auto-accept] [--update-files] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--exclude name] [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect] [--password P] [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-dir folder] [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]")
         Exit(2)
     }
     if include_git {
