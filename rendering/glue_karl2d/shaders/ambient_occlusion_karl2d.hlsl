@@ -44,7 +44,11 @@ float r_gtao_level(int level, int2 p) {
 #else
 #define R_GTAO_DEPTH(level, p) r_gtao_level(level, p)
 #endif
+#if defined(R_GTAO_UPSAMPLE)
+#define R_GTAO_TERM(p) emissive_tex.Load(int3(p, 0)).r
+#else
 #define R_GTAO_TERM(p) albedo_tex.Load(int3(p, 0)).r
+#endif
 #define R_GTAO_EDGES(p) normal_tex.Load(int3(p, 0)).g
 //R_GTAO
 
@@ -59,6 +63,8 @@ float4 ps_main(V2P i) : SV_Target {
 	return float4(r_gtao_prefilter(p, int(i.u5.x + 0.5)).xxxx);
 #elif defined(R_GTAO_MAIN)
 	return float4(r_gtao_main(p), 0.0, 1.0);
+#elif defined(R_GTAO_UPSAMPLE)
+	return float4(r_gtao_upsample(p).xxxx);
 #else
 	return float4(r_gtao_denoise(p, i.u5.y > 0.5).xxxx);
 #endif

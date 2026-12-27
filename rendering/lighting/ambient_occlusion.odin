@@ -8,6 +8,8 @@ package render_lighting
 //   2. GTAO_DEPTH_LEVELS - 1 passes make the smaller depth levels (`r_gtao_prefilter`, each half the size of the one before; level 0 is the prepass),
 //   3. the main pass (`r_gtao_main`) writes the noisy visibility term and the packed edges,
 //   4. `denoise_passes` passes of `r_gtao_denoise` blur along the edges, the last one scales by GTAO_OCCLUSION_SCALE.
+//   5. with `half_resolution`, steps 3 and 4 run on a view half the size whose depth is level 1 (the levels shift by one, the main pass
+//      reads up to level 3 of it: `R_GTAO_TOP_LEVEL 3`), and `r_gtao_upsample` brings the visibility back to the full view, weighted by depth.
 //
 // The shading multiplies only the ambient (image based) light by the result, read at the fragment's own pixel, as XeGTAO does.
 
@@ -37,6 +39,7 @@ GtaoSettings :: struct {
     mip_offset:      f32,     // log2 of the step length in pixels where the depth levels start to be used
     quality:         GtaoQuality,
     denoise_passes:  int,
+    half_resolution: bool,    // main and denoise passes on a quarter of the pixels, then a depth aware upsample
 }
 
 // The knobs of gfx/gtao.c (XeGTAO_Types.esh defaults, quality High)
@@ -84,6 +87,11 @@ GtaoConstants :: proc(settings: GtaoSettings, fov_y_degrees: f32, width, height:
 // The size of depth level `level` of a `width` x `height` prepass (as a mip chain: halved, at least 1)
 GtaoLevelSize :: proc(width, height, level: int) -> (w: int, h: int) {
     return max(width >> uint(level), 1), max(height >> uint(level), 1)
+}
+
+// The size the main and denoise passes run at: the view, or depth level 1 with `half_resolution`; GtaoConstants takes it
+GtaoPassSize :: proc(settings: GtaoSettings, width, height: int) -> (w: int, h: int) {
+    return GtaoLevelSize(width, height, 1 if settings.half_resolution else 0)
 }
 
 // The number of denoise passes that run (1 ..= GTAO_MAX_DENOISE_PASSES)

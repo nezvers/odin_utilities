@@ -190,6 +190,11 @@ RendererOcclusion :: proc(r: ^Renderer) -> bool {
     return r.ao.result != {}
 }
 
+// The last ambient occlusion was made at half resolution (`gpu_render.ao_half`)
+RendererOcclusionHalf :: proc(r: ^Renderer) -> bool {
+    return r.ao.result != {} && r.ao.result_half
+}
+
 // gfx/gtao.c: the linear depth of the opaque shapes into rendering's prepass target, then its passes; the shapes read `r.ao.result`
 @(private)
 drawOcclusion :: proc(r: ^Renderer, frame: b3o.GpuFrame, camera: k2.R3d_Camera) {

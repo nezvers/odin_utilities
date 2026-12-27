@@ -211,6 +211,17 @@ script_head: []kit.Step = {
         return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.GPU_RENDER_DEFAULT.ao || scene_drawer.occlusion()
     }, "the ambient occlusion is made by default"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return !drawer_ready || scene_drawer.occlusion_half == nil || !scene_drawer.occlusion_half()
+    }, "the default ambient occlusion is made at full resolution"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        b3_odin.gpu_render.ao_half = true
+        return true
+    }, "half resolution ambient occlusion is switched on"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return !drawer_ready || scene_drawer.occlusion_half == nil || scene_drawer.occlusion_half()
+    }, "the ambient occlusion is made at half resolution"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
         b3_odin.gpu_render.ao = false
         return true
     }, "the ambient occlusion is switched off"),
