@@ -29,8 +29,9 @@ AmbientOcclusion :: struct {
     width, height: int,
     depth: RenderTarget,                                 // level 0, the prepass
     levels: [rlight.GTAO_DEPTH_LEVELS]RenderTarget,      // 1 .. 4 (0 unused)
-    work: RenderTarget,                                  // the noisy term, the packed edges
-    terms: [2]RenderTarget,                              // the denoise passes, back and forth
+    work: RenderTarget,                                  // RGBA8: the noisy term, the packed edges (0..1 and 4 x 2 bits: 8 bits hold them, as XeGTAO stores them)
+    terms: [2]RenderTarget,                              // RGBA8: the denoise passes before the last, back and forth
+    final: RenderTarget,                                 // float: the last denoise pass, scaled by GTAO_OCCLUSION_SCALE (up to 1.5, as the official samples keep it)
     result: k2.Texture,                                  // the visibility of the last `AoRun`
     prefilter, main, denoise: k2.R3d_Shader,
     triangle: k2.R3d_Mesh,
@@ -89,6 +90,7 @@ aoTargetsFree :: proc(ao: ^AmbientOcclusion) {
     for &t in ao.levels { TargetUnload(&t) }
     TargetUnload(&ao.work)
     for &t in ao.terms { TargetUnload(&t) }
+    TargetUnload(&ao.final)
     ao.width, ao.height, ao.result = 0, 0, {}
 }
 
@@ -97,7 +99,8 @@ AoFit :: proc(ao: ^AmbientOcclusion, width, height: int) -> bool {
     if width == ao.width && height == ao.height && ao.depth.texture.render_target != k2.RENDER_TARGET_NONE { return true }
     aoTargetsFree(ao)
     if width <= 0 || height <= 0 { return false }
-    ok: bool = TargetFit(&ao.depth, width, height) && TargetFit(&ao.work, width, height) && TargetFit(&ao.terms[0], width, height) && TargetFit(&ao.terms[1], width, height)
+    ok: bool = TargetFit(&ao.depth, width, height) && TargetFit(&ao.work, width, height, .RGBA_8_Norm) && TargetFit(&ao.terms[0], width, height, .RGBA_8_Norm) &&
+        TargetFit(&ao.terms[1], width, height, .RGBA_8_Norm) && TargetFit(&ao.final, width, height)
     for level in 1 ..< rlight.GTAO_DEPTH_LEVELS {
         w, h := rlight.GtaoLevelSize(width, height, level)
         ok = ok && TargetFit(&ao.levels[level], w, h)
@@ -156,7 +159,7 @@ AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degree
     source: k2.Texture = ao.work.texture.texture
     for i in 0 ..< passes {
         rows[5] = {0, 1 if i == passes - 1 else 0, 0, 0}
-        target: ^RenderTarget = &ao.terms[i % 2]
+        target: ^RenderTarget = &ao.final if i == passes - 1 else &ao.terms[i % 2]
         aoPass(ao, rlight.GTAO_DEPTH_LEVELS + i, ao.denoise, target, &rows, {source, ao.work.texture.texture}, camera)
         source = target.texture.texture
     }
