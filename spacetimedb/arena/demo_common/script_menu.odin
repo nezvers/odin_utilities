@@ -1,6 +1,7 @@
 #+build !js
 package demo_common
 
+import "core:os"
 import "core:strings"
 import kit "../../../demo_kit"
 import p2p "../../../peer_to_peer"
@@ -11,6 +12,8 @@ import "../session"
 // puts it. A text that is not a code brings the menu back with a message, Paste and Copy use the clipboard, solo and host start a game, and Escape leaves it. The headless run has no real time,
 // so the demo sleeps in every frame (`config.sleep_ms`).
 target: kit.Vec2
+
+README_FOLDER :: #directory + "../docs"
 
 aimPlaySolo :: proc(ctx: ^kit.Context) -> bool { return aim(&target, "menu", "Play solo") }
 aimHost :: proc(ctx: ^kit.Context) -> bool { return aim(&target, "menu", "Host a game") }
@@ -101,6 +104,17 @@ menu_script: []kit.Step = {
     kit.Check(aimPlaySolo, "the Play solo button is on the screen"),
     kit.ClickAt(&target),
     kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return state.phase == .PLAYING && state.game != nil && state.game.phase == .PLAYING && state.game.player_count == 1 && state.game.coin_count > 0 }, "Play solo starts the game", 60),
+    // The picture of the README: the field is different in every run (the coins and the start place are the server's choice), so it is no golden image. It is written only
+    // when ARENA_README_PICTURE is set, in a window run with the captures on: `ARENA_README_PICTURE=1 odin run demo_kit/tool/captures -- --karl2d --monitor <name> spacetimedb/arena`.
+    kit.Wait(20),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if os.get_env("ARENA_README_PICTURE", context.temp_allocator) == "" { return true }
+        rgba, width, height, ok := kit.CaptureFrame(ctx, context.temp_allocator)
+        if !ok { return true }                                  // a headless run has nothing to read back
+        if !os.exists(README_FOLDER) { os.make_directory(README_FOLDER) }
+        return kit.PngWrite(README_FOLDER + "/solo_field.png", width, height, rgba)
+    }, "the picture for the README was written"),
+    kit.Wait(1),
     kit.Tap(.ESCAPE),
     kit.Wait(10),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.phase == .MENU && state.host == nil && state.game != nil }, "Escape stops the server and shows the start screen again"),
