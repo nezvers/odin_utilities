@@ -58,6 +58,7 @@ SYNC_MAX_SIZE :: 1 << 30                 // one byte of scratch per block on eac
 SYNC_CAPABLE :: u8(1)                    // the capability byte at the end of FILE_OFFER: this sender can update a copy block by block
 SYNC_MESSAGE_MAX :: 6 + blocks.HASH_CHUNK * 8
 SYNC_TEST_BREAK: ^Messenger                // tests only: the next update that this receiver finishes fails its check, to run the fallback
+SYNC_SCAN_BUDGET :: 4 * 1024 * 1024      // bytes of the old copy one pump searches at most
 SYNC_BURST :: 64                         // sync messages one pump sends at most
 SLOW_SECRET :: 32                          // hex characters (128 bits) of the secret of a file that goes through Freenet
 SLOW_VERDICT_MS :: 120000                // the verdict of the receiver comes by the mailbox
@@ -230,10 +231,14 @@ SyncSend :: struct {
     length: int,                         // the message built and not yet taken by the link
 }
 
-// The same for a receiver: the old copy is copied to the part file and updated there, so a cancelled update leaves the old file as it was.
+// The same for a receiver: the old file stays open and untouched, the new file is made in the part file from blocks found anywhere in the old one and blocks that
+// arrive (so a cancelled update leaves the old file as it was, and bytes inserted in the middle cost only the blocks around them).
 SyncRecv :: struct {
-    receiver: blocks.ResyncReceiver,
-    scratch: []byte,
+    receiver: blocks.ResyncReceiver,     // points into this struct: never copied
+    seek: blocks.Seek,
+    buffers: blocks.SeekBuffers,
+    old: ^os.File,
+    busy_ms: i64,                        // the last sign of life sent while the search runs
 }
 
 InState :: enum {
@@ -2156,7 +2161,7 @@ SyncReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
         serial.WriteBytes(&writer, reply[:length])
         FrameSend(m, in_.from, serial.WriterBytes(&writer), now_ms, true)
     }
-    in_.received = min(in_.size, u64(in_.sync.receiver.arrived) * SYNC_BLOCK)
+    in_.received = min(in_.size, u64(in_.sync.receiver.arrived + blocks.ResyncRecvFound(&in_.sync.receiver)) * SYNC_BLOCK)
     in_.synced += u64(len(message))
     if in_.synced - in_.credited >= CREDIT_EVERY {
         in_.credited = in_.synced
@@ -2348,8 +2353,8 @@ SyncReadOut :: proc(user: rawptr, offset: int, out: []byte) -> bool {
     return error == nil && count == len(out)
 }
 
-// The offer names a file that is here (any size) and the program allows updates: the old file is copied to a part file
-// (a cancelled update leaves the old file as it was) and that copy is what the blocks are compared with. Returns the part path.
+// The offer names a file that is here (any size) and the program allows updates: the old file stays as it is and is searched for the blocks of the new one wherever they
+// moved; the part file gets them and what the sender still has to send. Returns the part path.
 @(private)
 InSyncOpen :: proc(m: ^Messenger, in_: ^InTransfer) -> (part: string, ok: bool) {
     if !m.config.update_existing || !in_.sync_offered || in_.folder || in_.secret_length > 0 || in_.size < SYNC_MIN_SIZE || in_.size > SYNC_MAX_SIZE {
@@ -2360,53 +2365,83 @@ InSyncOpen :: proc(m: ^Messenger, in_: ^InTransfer) -> (part: string, ok: bool) 
     if open_error != nil {
         return
     }
-    defer os.close(old)
     old_size, size_error := os.file_size(old)
     if size_error != nil || old_size <= 0 {
+        os.close(old)
         return
     }
     path: string = FileUniquePath(m.config.receive_dir, string(in_.name[:in_.name_length]), ".part")
     file, error := os.open(path, {.Read, .Write, .Create, .Trunc})
     if error != nil {
+        os.close(old)
         return
     }
-    // Blocks are compared position by position, so a copy of another length is cut or padded with zeros to the offered length: a file that grew at its end
-    // or lost its tail keeps every block before the change (an insertion in the middle moves what follows and sends that again).
-    keep: u64 = min(u64(old_size), in_.size)
-    buffer: [64 * 1024]byte
-    copied: u64
-    for copied < keep {
-        count: int = int(min(u64(len(buffer)), keep - copied))
-        read, read_error := os.read_at(old, buffer[:count], i64(copied))
-        if read_error != nil || read != count {
-            os.close(file)
-            os.remove(path)
-            return
-        }
-        if _, write_error := os.write(file, buffer[:count]); write_error != nil {
-            os.close(file)
-            os.remove(path)
-            return
-        }
-        copied += u64(count)
-    }
-    if keep < in_.size && os.truncate(file, i64(in_.size)) != nil {
+    if os.truncate(file, i64(in_.size)) != nil {         // the new file has its length from the start: blocks are written where they belong
         os.close(file)
+        os.close(old)
         os.remove(path)
         return
     }
     in_.file = file
     in_.replace = true
     in_.sync = new(SyncRecv)
-    in_.sync.scratch = make([]byte, blocks.ResyncBlocks(int(in_.size), SYNC_BLOCK))
-    blocks.ResyncRecvInitAccess(&in_.sync.receiver, {user = in_, length = int(in_.size), read = SyncReadIn, write = SyncWriteIn}, SYNC_BLOCK, in_.sync.scratch)
+    in_.sync.old = old
+    in_.sync.buffers = blocks.ResyncSeekBuffers(blocks.ResyncBlocks(int(in_.size), SYNC_BLOCK))
+    blocks.ResyncRecvInitSeek(&in_.sync.receiver, &in_.sync.seek, {user = in_, length = int(in_.size), read = SyncReadIn, write = SyncWriteIn}, {user = in_.sync, length = int(old_size), read = SyncReadOld}, SYNC_BLOCK, in_.sync.buffers)
     return path, true
+}
+
+@(private)
+SyncReadOld :: proc(user: rawptr, offset: int, out: []byte) -> bool {
+    sync: ^SyncRecv = cast(^SyncRecv)user
+    count, error := os.read_at(sync.old, out, i64(offset))
+    return error == nil && count == len(out)
+}
+
+// The search over the old copy goes on a slice at a time, the receiver tells the sender that it is alive meanwhile, and when it is over the NEEDS go out.
+@(private)
+InSyncPump :: proc(m: ^Messenger, in_: ^InTransfer, now_ms: i64) {
+    receiver: ^blocks.ResyncReceiver = &in_.sync.receiver
+    if blocks.ResyncRecvSearching(receiver) {
+        blocks.ResyncRecvStep(receiver, SYNC_SCAN_BUDGET)
+        in_.active_ms = now_ms
+        if receiver.failed {
+            InSyncFallback(m, in_, "cannot read the old copy", now_ms)
+            return
+        }
+        if blocks.ResyncRecvSearching(receiver) && now_ms - in_.sync.busy_ms >= 2000 {
+            in_.sync.busy_ms = now_ms
+            busy: [1]byte
+            InSyncAnswer(m, in_, busy[:blocks.ResyncRecvBusy(busy[:])], now_ms)
+        }
+    }
+    for _ in 0 ..< SYNC_BURST {
+        message: [24]byte
+        length: int = blocks.ResyncRecvNext(receiver, message[:])
+        if length == 0 {
+            break
+        }
+        InSyncAnswer(m, in_, message[:length], now_ms)
+    }
+    in_.received = min(in_.size, u64(receiver.arrived + blocks.ResyncRecvFound(receiver)) * SYNC_BLOCK)
+}
+
+@(private)
+InSyncAnswer :: proc(m: ^Messenger, in_: ^InTransfer, message: []byte, now_ms: i64) {
+    writer: serial.Writer
+    FrameBegin(&writer, m.scratch[:], .FILE_SYNC, m.self_id, in_.from)
+    serial.WriteU16(&writer, in_.id)
+    serial.WriteBytes(&writer, message)
+    FrameSend(m, in_.from, serial.WriterBytes(&writer), now_ms, true)
 }
 
 @(private)
 SyncFree :: proc(sync: ^SyncRecv) {
     if sync != nil {
-        delete(sync.scratch)
+        if sync.old != nil {
+            os.close(sync.old)
+        }
+        blocks.ResyncSeekBuffersFree(&sync.buffers)
         free(sync)
     }
 }
@@ -2688,6 +2723,8 @@ InReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
                 return
             }
             in_.received = in_.size
+            os.close(in_.sync.old)                  // the old file is replaced below: a file that is open cannot be renamed over on Windows
+            in_.sync.old = nil
         }
         if in_.restarted && in_.received != in_.size {
             return                              // the FILE_END of the failed update, on its way while the restart was asked
@@ -2780,6 +2817,9 @@ TransfersPump :: proc(m: ^Messenger, now_ms: i64) {
         }
     }
     for &in_ in m.ins {
+        if in_.state == .RECEIVING && in_.sync != nil {
+            InSyncPump(m, &in_, now_ms)
+        }
         if in_.state == .PENDING && now_ms - in_.active_ms > OFFER_TIMEOUT_MS * 2 {
             OfferReject(m, in_.from, in_.id, "nobody answered the offer in time", now_ms)
             in_ = {}
@@ -4123,8 +4163,8 @@ MessengerResumeTest :: proc(t: ^testing.T) {
     testing.expect(t, SameFile(source, fmt.tprintf("%s/big.bin", receive)))
 }
 
-// A receiver that holds an old copy gets only the blocks that differ (FILE_SYNC), and the copy is replaced by the new file; a copy of another size is cut or
-// padded to the new length first.
+// A receiver that holds an old copy gets only the blocks it cannot find in it (FILE_SYNC, found at any offset: bytes inserted or removed in the middle move the rest), and the
+// copy is replaced by the new file.
 @(test)
 MessengerUpdateCopyTest :: proc(t: ^testing.T) {
     random: [4]byte
@@ -4241,6 +4281,23 @@ MessengerUpdateCopyTest :: proc(t: ^testing.T) {
     testing.expect(t, sender.done[4].ok && host.done[4].ok)
     testing.expect(t, SameFile(source, target))
     testing.expect_value(t, sender.m.synced_blocks, before)
+
+    // bytes inserted in the middle of the new file (the old copy lacks 1000 bytes there): everything after moved by 1000 and is found in the old copy by its checksum, only the
+    // blocks around the insertion are sent
+    gap: [dynamic]byte = make([dynamic]byte, 0, SIZE - 1000)
+    defer delete(gap)
+    append(&gap, ..short[:1_000_000])
+    append(&gap, ..short[1_001_000:])
+    testing.expect(t, os.write_entire_file(target, gap[:]) == nil)
+    before = sender.m.synced_blocks
+    _, started = MessengerSendFile(sender.m, 0, source, p2p.LinkNow())
+    testing.expect(t, started)
+    testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
+        return len(nodes[1].done) == 6 && len(nodes[0].done) == 6
+    }, 30000))
+    testing.expect(t, sender.done[5].ok && host.done[5].ok)
+    testing.expect(t, SameFile(source, target))
+    testing.expect(t, sender.m.synced_blocks > before && sender.m.synced_blocks <= before + 6)
 }
 
 // An update from guest to guest goes through the host like any file frame: the credits of the receiver keep the host's queue within its window.

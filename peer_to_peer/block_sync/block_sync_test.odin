@@ -172,3 +172,130 @@ ResyncUpdatesAFileInPlaceTest :: proc(t: ^testing.T) {
     after, error := os.read_entire_file(stale_path, context.temp_allocator)
     testing.expect(t, error == nil && string(after) == string(source))
 }
+
+// Seek mode: `old` is read only and may be any length, the new buffer is made here and has to become `source`
+@(private)
+TestSeekRun :: proc(t: ^testing.T, source, old: []byte, block: int) -> (blocks_sent: int, found: int, ok: bool) {
+    count := ResyncBlocks(len(source), block)
+    sender_scratch := make([]byte, count)
+    defer delete(sender_scratch)
+    target := make([]byte, len(source))
+    defer delete(target)
+    old_view := old
+    target_view := target
+    buffers := ResyncSeekBuffers(count)
+    defer ResyncSeekBuffersFree(&buffers)
+    sender: ResyncSender
+    receiver: ResyncReceiver
+    seek: Seek
+    ResyncSendInit(&sender, source, block, sender_scratch)
+    ResyncRecvInitSeek(&receiver, &seek, {user = &target_view, length = len(target), read = MemoryRead, write = MemoryWrite}, {user = &old_view, length = len(old), read = MemoryRead}, block, buffers)
+    out: [1000]byte
+    reply: [64]byte
+    for _ in 0 ..< 1000000 {
+        length := ResyncSendNext(&sender, out[:])
+        if length > 0 {
+            answer, read_ok := ResyncRecvRead(&receiver, out[:length], reply[:])
+            if !read_ok { return sender.sent_blocks, 0, false }
+            if answer > 0 && !ResyncSendRead(&sender, reply[:answer]) { return sender.sent_blocks, 0, false }
+            continue
+        }
+        // the sender waits: the receiver searches, then answers with its needs
+        for ResyncRecvSearching(&receiver) { ResyncRecvStep(&receiver, 1000) }
+        needs := ResyncRecvNext(&receiver, reply[:])
+        if needs > 0 {
+            if !ResyncSendRead(&sender, reply[:needs]) { return sender.sent_blocks, 0, false }
+            continue
+        }
+        done, good := ResyncRecvDone(&receiver)
+        testing.expect(t, done && ResyncSendDone(&sender))
+        testing.expect(t, string(target) == string(source), "the new buffer is the source")
+        return sender.sent_blocks, ResyncRecvFound(&receiver), good
+    }
+    testing.expect(t, false, "the exchange did not end")
+    return
+}
+
+@(test)
+ResyncSeekFindsBlocksAfterAnInsertionTest :: proc(t: ^testing.T) {
+    old := make([]byte, 100003)
+    defer delete(old)
+    TestFill(old, 21)
+    extra := make([]byte, 1000)
+    defer delete(extra)
+    TestFill(extra, 99)
+    source: [dynamic]byte = make([dynamic]byte, 0, len(old) + len(extra))
+    defer delete(source)
+    append(&source, ..old[:40000])
+    append(&source, ..extra)
+    append(&source, ..old[40000:])
+    sent, found, ok := TestSeekRun(t, source[:], old, 256)
+    testing.expect(t, ok)
+    // the inserted bytes cover 4 blocks and the two around the cut: everything else moved and is found in the old copy
+    testing.expect(t, sent <= 7, "only the blocks around the insertion are sent")
+    testing.expect(t, found >= ResyncBlocks(len(source), 256) - 8)
+}
+
+@(test)
+ResyncSeekFindsBlocksAfterARemovalTest :: proc(t: ^testing.T) {
+    old := make([]byte, 90001)
+    defer delete(old)
+    TestFill(old, 5)
+    source: [dynamic]byte = make([dynamic]byte, 0, len(old))
+    defer delete(source)
+    append(&source, ..old[:20000])
+    append(&source, ..old[20700:])
+    sent, _, ok := TestSeekRun(t, source[:], old, 512)
+    testing.expect(t, ok)
+    testing.expect(t, sent <= 2, "a cut between two blocks costs at most the block it lands in")
+}
+
+@(test)
+ResyncSeekEqualDifferentLengthAndUnrelatedTest :: proc(t: ^testing.T) {
+    source := make([]byte, 5000)
+    defer delete(source)
+    TestFill(source, 3)
+    copy_of := make([]byte, 5000)
+    defer delete(copy_of)
+    copy(copy_of, source)
+    sent, found, ok := TestSeekRun(t, source, copy_of, 128)       // 5000 is not a multiple of 128: the short last block is found at its place
+    testing.expect(t, ok)
+    testing.expect_value(t, sent, 0)
+    testing.expect_value(t, found, ResyncBlocks(5000, 128))
+    // an old copy that lacks the end (the file grew by appending), and one that is longer
+    sent, _, ok = TestSeekRun(t, source, copy_of[:3000], 128)
+    testing.expect(t, ok)
+    testing.expect(t, sent <= ResyncBlocks(5000 - 3000, 128) + 1)
+    sent, _, ok = TestSeekRun(t, source[:3000], copy_of, 128)
+    testing.expect(t, ok)
+    testing.expect_value(t, sent, 0)
+    // nothing in common, and an old copy shorter than a block
+    unrelated := make([]byte, 7000)
+    defer delete(unrelated)
+    TestFill(unrelated, 1234)
+    sent, _, ok = TestSeekRun(t, source, unrelated, 128)
+    testing.expect(t, ok)
+    testing.expect_value(t, sent, ResyncBlocks(5000, 128))
+    sent, _, ok = TestSeekRun(t, source, copy_of[:50], 128)
+    testing.expect(t, ok)
+    testing.expect_value(t, sent, ResyncBlocks(5000, 128))
+}
+
+// An old copy of several windows (SEEK_WINDOW): the window is refilled many times, a block may straddle a refill, and the insertion is far from the start
+@(test)
+ResyncSeekOverManyWindowsTest :: proc(t: ^testing.T) {
+    old := make([]byte, 5 * SEEK_WINDOW + 777)
+    defer delete(old)
+    TestFill(old, 77)
+    extra := make([]byte, 333)
+    defer delete(extra)
+    TestFill(extra, 4)
+    source: [dynamic]byte = make([dynamic]byte, 0, len(old) + len(extra))
+    defer delete(source)
+    append(&source, ..old[:3 * SEEK_WINDOW + 100])
+    append(&source, ..extra)
+    append(&source, ..old[3 * SEEK_WINDOW + 100:])
+    sent, _, ok := TestSeekRun(t, source[:], old, 512)
+    testing.expect(t, ok)
+    testing.expect(t, sent <= 3, "only the blocks around the insertion are sent")
+}
