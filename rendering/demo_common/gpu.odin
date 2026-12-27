@@ -26,6 +26,8 @@ GpuDrawer :: struct {
     // how the resolution of that ambient occlusion is chosen from the next draw on, and whether the last draw made it at half resolution; nil: not offered
     occlusion_resolution: proc(resolution: rlight.GtaoResolution),
     occlusion_half:       proc() -> bool,
+    // what Auto measured: decided, at half resolution, the median of its timed draws in milliseconds
+    occlusion_auto:       proc() -> (decided: bool, half: bool, ms: f32),
 }
 
 gpu_drawer: GpuDrawer

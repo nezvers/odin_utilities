@@ -15,7 +15,7 @@ renderer_ready: bool
 model: rk.Model
 
 gpuInstall :: proc() {
-    demo_common.gpu_drawer = {name = "Karl2D 3D layer", upload = gpuUpload, unload = gpuUnload, pose = gpuPose, pixels = gpuPixels, normal_maps = true, material_maps = true, blends = true, shadows = true, soft_shadows = true, sky_light = true, occlusion_resolution = gpuOcclusionResolution, occlusion_half = gpuOcclusionHalf, ambient_occlusion = true}
+    demo_common.gpu_drawer = {name = "Karl2D 3D layer", upload = gpuUpload, unload = gpuUnload, pose = gpuPose, pixels = gpuPixels, normal_maps = true, material_maps = true, blends = true, shadows = true, soft_shadows = true, sky_light = true, occlusion_resolution = gpuOcclusionResolution, occlusion_half = gpuOcclusionHalf, occlusion_auto = gpuOcclusionAuto, ambient_occlusion = true}
 }
 
 gpuUpload :: proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool {
@@ -47,4 +47,8 @@ gpuOcclusionResolution :: proc(resolution: rlight.GtaoResolution) {
 gpuOcclusionHalf :: proc() -> bool {
     _, half := rk.ModelOcclusion(&renderer)
     return half
+}
+
+gpuOcclusionAuto :: proc() -> (decided: bool, half: bool, ms: f32) {
+    return renderer.ao_auto.decided, renderer.ao_auto.half, rlight.GtaoAutoMedian(renderer.ao_auto)
 }
