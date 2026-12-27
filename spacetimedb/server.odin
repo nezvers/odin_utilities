@@ -81,11 +81,24 @@ SERVER_LAN_HOST :: "0.0.0.0"
 
 // Starts the server and waits until `GET /v1/ping` is answered. False when the program is not there (run setup), the process cannot be made, or it does not answer in time (run it with `show_output` to see why).
 ServerStart :: proc(server: ^Server, options: ServerOptions) -> bool {
+    if options.port != PORT_FREE {
+        ok, _ := serverStartAt(server, options, options.port if options.port > 0 else 3000)
+        return ok
+    }
+    // a free port that something took before the server came to bind it: the program ends at once, so the next try takes another port
+    for _ in 0 ..< 3 {
+        ok, exited := serverStartAt(server, options, ServerFreePort())
+        if ok || !exited { return ok }
+    }
+    return false
+}
+
+// One start on `port`. `exited`: the program ended before it answered (a port in use, a broken installation), so another port is worth a try.
+@(private)
+serverStartAt :: proc(server: ^Server, options: ServerOptions, port: int) -> (ok: bool, exited: bool) {
     server^ = {}
     cli: string = options.cli if options.cli != "" else ServerCliPath()
-    if !os.exists(cli) { return false }
-    port: int = options.port if options.port > 0 else 3000
-    if options.port == PORT_FREE { port = ServerFreePort() }
+    if !os.exists(cli) { return false, false }
     os.make_directory_all(options.root)
     data: string = fmt.tprintf("%s/data", options.root)
     command: [dynamic]string
@@ -110,7 +123,7 @@ ServerStart :: proc(server: ^Server, options: ServerOptions) -> bool {
             }
             append(&line, ..transmute([]u8)fmt.tprintf(" > \"%s\" 2>&1\r\n", options.log_file))
             script: string = fmt.tprintf("%s/start_server.cmd", options.root)
-            if os.write_entire_file(script, line[:]) != nil { return false }
+            if os.write_entire_file(script, line[:]) != nil { return false, false }
             clear(&command)
             backslashed: []u8 = make([]u8, len(script), context.temp_allocator)       // cmd reads a slash as a switch
             for character, i in transmute([]u8)script { backslashed[i] = '\\' if character == '/' else character }
@@ -118,24 +131,28 @@ ServerStart :: proc(server: ^Server, options: ServerOptions) -> bool {
             append(&command, "cmd", "/c", windows_script)
         } else {
             file, file_error := os.create(options.log_file)
-            if file_error != nil { return false }
+            if file_error != nil { return false, false }
             log = file
             output, error_output = file, file
         }
     }
     process, start_error := os.process_start({command = command[:], stdout = output, stderr = error_output})
-    if start_error != nil { return false }
+    if start_error != nil { return false, false }
     server.process, server.running, server.root, server.lan = process, true, options.root, options.lan
     server.log_length = copy(server.log_path[:], options.log_file)
     server.endpoint = {host = SERVER_HOST, port = port}
     wait: time.Duration = options.wait if options.wait > 0 else Scaled(30 * time.Second)
     start: time.Tick = time.tick_now()
     for time.tick_since(start) < wait {
-        if ServerPing(server.endpoint) { return true }
+        if ServerPing(server.endpoint) { return true, false }
+        if _, wait_error := os.process_wait(server.process, 0); wait_error == nil {
+            server.running = false                  // it ended by itself: nothing to kill, and its files are free
+            return false, true
+        }
         time.sleep(100 * time.Millisecond)
     }
     ServerStop(server)
-    return false
+    return false, false
 }
 
 // The address that other machines connect to when the server was started with `lan`: `local_address` is the address of this machine on the network (the caller knows it: an invitation, a
