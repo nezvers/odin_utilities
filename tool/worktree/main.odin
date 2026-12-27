@@ -256,6 +256,8 @@ worktreeRemove :: proc(name: string, force: bool) -> int {
                 fmt.eprintfln("cannot take the link %s away (%v): nothing removed", target, error)
                 return 1
             }
+            // git expects the empty folder of a submodule that was never initialised: without it the worktree counts as modified and cannot be removed
+            if slice.contains(SUBMODULES, entry) { os.make_directory(target) }
         }
     }
     arguments: []string = {"worktree", "remove", "--force", path} if force else {"worktree", "remove", path}
