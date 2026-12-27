@@ -14,6 +14,7 @@ package worktree
 
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
@@ -36,6 +37,12 @@ SHARED :: []string{
     "godot_extension/godot_api",
     "openfx/testdata/images",
     "openfx/testdata/video",
+}
+
+// A git submodule that the main checkout has populated (usually a link to a checkout kept elsewhere: one copy for every worktree). git keeps the
+// folder as an empty one in a worktree: the link replaces it. `ignore = all` in .gitmodules keeps the pinned commit from showing as uncommitted work.
+SUBMODULES :: []string{
+    "karl2d",
 }
 
 main :: proc() {
@@ -142,6 +149,20 @@ worktreeNew :: proc(name: string) -> int {
         }
         fmt.printfln("linked %s", entry)
     }
+    for entry in SUBMODULES {
+        source: string = fmt.tprintf("%s/%s", main_checkout, entry)
+        target: string = fmt.tprintf("%s/%s", path, entry)
+        if !os.exists(fmt.tprintf("%s/.git", source)) { continue }
+        if os.exists(target) && os.remove(target) != nil {
+            fmt.eprintfln("not linked: %s is not an empty folder", entry)
+            continue
+        }
+        if problem: string = linkMake(source, target); problem != "" {
+            fmt.eprintfln("not linked: %s (%s)", entry, problem)
+            continue
+        }
+        fmt.printfln("linked %s", entry)
+    }
     fmt.printfln("%s on branch %s%s from origin/main\nwork and commit there; then: odin run tool/worktree -- sync, the tests, git push -u origin %s%s, gh pr create, gh pr merge N --merge, odin run tool/worktree -- remove %s",
         path, BRANCH_PREFIX, name, BRANCH_PREFIX, name, name)
     return 0
@@ -228,7 +249,7 @@ worktreeRemove :: proc(name: string, force: bool) -> int {
         }
     }
     // the links go first: what git removes must never be reached through them
-    for entry in SHARED {
+    for entry in slice.concatenate([][]string{SHARED, SUBMODULES}, context.temp_allocator) {
         target: string = fmt.tprintf("%s/%s", path, entry)
         if linkIs(target) {
             if error: os.Error = os.remove(target); error != nil {
@@ -294,7 +315,7 @@ test_names_and_places :: proc(t: ^testing.T) {
     testing.expect(t, nameValid("box3d-ao_2") && !nameValid("") && !nameValid("a b") && !nameValid("../x") && !nameValid("a/b"))
     testing.expect(t, !nameValid(strings.repeat("x", NAME_MAX + 1, context.temp_allocator)))
     testing.expect_value(t, worktreeFolder("/home/me/odin_utilities/"), "/home/me/odin_utilities.worktrees")
-    for entry in SHARED {
+    for entry in slice.concatenate([][]string{SHARED, SUBMODULES}, context.temp_allocator) {
         testing.expect(t, entry != "" && !strings.contains(entry, "..") && !strings.has_prefix(entry, "/") && !strings.contains(entry, "\\"), entry)
     }
 }

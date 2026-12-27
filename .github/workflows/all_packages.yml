@@ -96,10 +96,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0     # tool/test --since diffs against the base commit
+          submodules: true   # karl2d: the pinned commit of the Karl2D fork the glue packages import
       - uses: laytan/setup-odin@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-      # The vendor libraries of Odin that are C sources (not shipped compiled on Linux) and the Karl2D fork the glue packages import.
+      # The vendor libraries of Odin that are C sources (not shipped compiled on Linux).
       # Only what the packages under test use (tool/test --setup, in the plan); lld is wasm-ld, for web_build and the Box3D web object.
       - name: Build the vendor libraries
         if: runner.os != 'Windows'          # Odin ships them compiled there
@@ -119,8 +120,6 @@ jobs:
       - name: Build the Box3D library
         if: contains(needs.plan.outputs.needs, 'box3d') || needs.plan.outputs.web == 'true'
         run: odin run box3d_physics/box3d/tool/build_lib
-      - name: Get the Karl2D fork
-        run: git clone --depth 1 --branch render3d https://github.com/nezvers/karl2d_fork.git karl2d
       - name: Test the packages
         env:
           ODIN_TEST_THREADS: ${{ inputs.threads }}

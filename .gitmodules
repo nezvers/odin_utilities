@@ -1,0 +1,5 @@
+[submodule "karl2d"]
+	path = karl2d
+	url = https://github.com/nezvers/karl2d_fork.git
+	branch = render3d
+	ignore = all
