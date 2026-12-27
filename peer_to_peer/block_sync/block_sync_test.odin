@@ -4,6 +4,7 @@ package block_sync
 import "core:fmt"
 import "core:os"
 import "core:testing"
+import "core:time"
 
 // Tests
 
@@ -298,4 +299,36 @@ ResyncSeekOverManyWindowsTest :: proc(t: ^testing.T) {
     sent, _, ok := TestSeekRun(t, source[:], old, 512)
     testing.expect(t, ok)
     testing.expect(t, sent <= 3, "only the blocks around the insertion are sent")
+}
+
+// The search over an old copy that has nothing in common with the new file (every byte is a lookup that misses): the table of a 512 MiB file (1M blocks) with a 64 MiB old copy.
+// It prints the speed; the claim is only that it is above a floor that a plain table lookup per byte stays under on any machine of the last 15 years.
+@(test)
+ResyncSeekSpeedTest :: proc(t: ^testing.T) {
+    BLOCKS :: 1 << 20
+    OLD :: 64 * 1024 * 1024
+    old := make([]byte, OLD)
+    defer delete(old)
+    TestFill(old, 31337)
+    buffers := ResyncSeekBuffers(BLOCKS)
+    defer ResyncSeekBuffersFree(&buffers)
+    state: u64 = 88172645463325252
+    for &value in buffers.hashes {
+        state ~= state << 13; state ~= state >> 7; state ~= state << 17
+        value = state
+    }
+    target_length := BLOCKS * 512
+    old_view := old
+    receiver: ResyncReceiver
+    seek: Seek
+    ResyncRecvInitSeek(&receiver, &seek, {length = target_length, read = MemoryRead, write = MemoryWrite}, {user = &old_view, length = OLD, read = MemoryRead}, 512, buffers)
+    receiver.header = true
+    receiver.chunks = ResyncChunks(BLOCKS)
+    seek.hashes_read = BLOCKS
+    started := time.tick_now()
+    for ResyncRecvSearching(&receiver) { ResyncRecvStep(&receiver, 4 * 1024 * 1024) }
+    seconds := time.duration_seconds(time.tick_since(started))
+    testing.expect(t, !receiver.failed && seek.found == 0)
+    fmt.printfln("seek speed: %.0f MB/s (%d MiB of old copy, %d hashes)", f64(OLD) / 1e6 / seconds, OLD >> 20, BLOCKS)
+    testing.expect(t, f64(OLD) / 1e6 / seconds > 20, "the search does not crawl")
 }
