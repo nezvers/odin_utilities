@@ -198,9 +198,14 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return current_state == &state_title }, "starts on the title"),
     kit.Await(kit.On("title ready")),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return title_position_time == 1 && title_color == kit.BLACK }, "the title falls into place and the colors change"),
+    kit.Wait(2),
+    kit.Capture("app_state_game_states_title"),
+    kit.Wait(1),                            // a capture uses no frame: the tap would be in the picture
     kit.Tap(.SPACE),
     kit.Await(kit.On("gameplay")),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return current_state == &state_gameplay && game_score == 0 }, "space starts the game: the title state exited, the gameplay state entered"),
+    kit.Wait(25),
+    kit.Capture("app_state_game_states_play"),
     // jump when the first obstacle is close
     kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return obstacle_rect.x < 330 })),
     kit.Tap(.SPACE),
@@ -213,8 +218,6 @@ script: []kit.Step = {
     kit.Tap(.SPACE),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return current_state == &state_title && changes == 3 }, "space goes back to the title"),
-    kit.Wait(2),
-    kit.Capture("app_state_game_states_end"),
     kit.Wait(1),
 }
 
