@@ -172,7 +172,7 @@ test_an_address_with_many_wrong_secrets_or_new_rooms_gets_429 :: proc(t: ^testin
     }
     // even the right key is answered 429 now; the limit ends with the ban
     response: string = request(http, port, "POST /drain HTTP/1.1\r\nX-Admin-Key: operator\r\n\r\n", &now, buffer[:])
-    testing.expect(t, strings.has_prefix(response, "HTTP/1.1 429") && !relay.draining)
+    testing.expectf(t, strings.has_prefix(response, "HTTP/1.1 429") && !relay.draining, "response [%s] draining %v", response, relay.draining)
     now += LIMIT_BAN_MS
     response = request(http, port, "POST /drain HTTP/1.1\r\nX-Admin-Key: operator\r\n\r\n", &now, buffer[:])
     testing.expect(t, strings.has_prefix(response, "HTTP/1.1 200") && relay.draining)

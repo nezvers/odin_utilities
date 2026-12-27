@@ -219,10 +219,16 @@ test_a_connection_that_sends_too_much_is_closed :: proc(t: ^testing.T) {
     padded: [FRAME_MAX]u8
     padded[0] = u8(Host.KEEPALIVE)
     sent: int
-    for _ in 0 ..< 2000 {
+    for _ in 0 ..< 20000 {
         frame: [2 + FRAME_MAX]u8
         n: int = FrameWrite(frame[:], padded[:])
         count, error := net.send_tcp(host.socket, frame[:n])
+        if error == net.TCP_Send_Error.Would_Block {
+            // the send buffer is full while the server has not read yet (a busy computer): let it read, then go on
+            TcpServerUpdate(server, now)
+            time.sleep(time.Millisecond)
+            continue
+        }
         if error != nil { break }
         sent += count
         TcpServerUpdate(server, now)
