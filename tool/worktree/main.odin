@@ -6,7 +6,8 @@
 //     odin run tool/worktree -- sync             in a worktree: fetch, then rebase its branch on origin/main
 //     odin run tool/worktree -- list             every worktree: branch, commits ahead and behind origin/main, uncommitted changes
 //     odin run tool/worktree -- remove <name>    takes the links away, removes the worktree and its branch; refuses while there is uncommitted work or
-//                                                commits that origin/main does not have (`--force` removes it anyway)
+//                                                commits that origin/main does not have (`--force` removes it anyway); then brings the main checkout up
+//                                                to date (`git fetch origin`, `git pull --ff-only origin main`) when it is on main and clean, else says why not
 //
 // The flow (root AGENTS.md): new, work and commit there, sync, tool/test, push the branch, `gh pr create`, `gh pr merge N --merge`, remove.
 package worktree
@@ -247,12 +248,45 @@ worktreeRemove :: proc(name: string, force: bool) -> int {
     }
     if code, out := git(main_checkout, "branch", "-D" if force else "-d", branch); code != 0 { fmt.eprintln(out) }
     fmt.printfln("removed %s and %s", path, branch)
+    mainCheckoutUpdate(main_checkout)
     return 0
+}
+
+// Why the main checkout is left as it is ("" : it can be fast forwarded): it is the person's checkout, so only a clean one on main is touched
+mainSkipReason :: proc(branch: string, status: string) -> string {
+    if branch != "main" { return fmt.tprintf("it is on %s, not on main", branch) }
+    if status != "" { return "it has uncommitted changes" }
+    return ""
+}
+
+// The task is done: the person finds its commits in the main checkout without asking (a failure is reported and does not fail the removal)
+mainCheckoutUpdate :: proc(main_checkout: string) {
+    code, branch := git(main_checkout, "rev-parse", "--abbrev-ref", "HEAD")
+    if code != 0 { fmt.eprintfln("main checkout not updated: %s", branch); return }
+    _, status := git(main_checkout, "status", "--porcelain")
+    if reason: string = mainSkipReason(strings.trim_space(branch), strings.trim_space(status)); reason != "" {
+        fmt.printfln("main checkout left as it is: %s", reason)
+        return
+    }
+    if fetch_code, out := git(main_checkout, "fetch", "--quiet", "origin"); fetch_code != 0 { fmt.eprintfln("main checkout not updated (fetch): %s", out); return }
+    if pull_code, out := git(main_checkout, "pull", "--ff-only", "origin", "main"); pull_code != 0 {
+        fmt.eprintfln("main checkout not updated (pull --ff-only origin main): %s", out)
+        return
+    }
+    _, head := git(main_checkout, "log", "--oneline", "-1")
+    fmt.printfln("main checkout is at %s", strings.trim_space(head))
 }
 
 linkIs :: proc(path: string) -> bool {
     info, error := os.lstat(path, context.temp_allocator)
     return error == nil && info.type == .Symlink
+}
+
+@(test)
+test_main_checkout_is_updated_only_when_it_is_main_and_clean :: proc(t: ^testing.T) {
+    testing.expect_value(t, mainSkipReason("main", ""), "")
+    testing.expect(t, mainSkipReason("feature", "") != "")
+    testing.expect(t, mainSkipReason("main", " M a.odin") != "")
 }
 
 @(test)
