@@ -2,7 +2,8 @@
 // version header, R3D_VERTEX or R3D_FRAGMENT and the layer's r3d_common.glsl in front). The glue splices rendering/shaders/lighting.glsl at the
 // R_LIGHTING line. The same light as the raylib glue's shader with its environment on: the sun term of the plain look (0.78 * n.l, in shadow
 // none), the image based light of the atlas (`r_ibl`, scaled by `material_user[0].x` to the brightness of the flat 0.22 ambient) in place of it, darkened by the occlusion map, the metal highlight and
-// the emissive colour on top. The atlas is bound as the ramp texture (the built-in toon light is not used here). model_sky.hlsl is the D3D11 twin.
+// the emissive colour on top. The atlas is bound as the ramp texture (the built-in toon light is not used here). With `ambient_occlusion` the occlusion slot
+// holds the visibility of the ambient occlusion passes instead of the part's map (material_user[0].y). model_sky.hlsl is the D3D11 twin.
 
 VARYING vec3 v_world_pos;
 VARYING vec3 v_normal;
@@ -74,8 +75,12 @@ void main() {
 	float ndl = dot(n, l);
 	float shadowed = r3d_sun_shadow(v_world_pos, surface_n, dot(surface_n, l), v_view_depth);
 	float direct = 0.78 * max(ndl, 0.0) * shadowed;
+	// material_user[0].y: the occlusion slot holds the visibility of the ambient occlusion passes (read at the pixel) in place of the part's map,
+	// kept under 1 (XeGTAO's goes up to its occlusion scale, 1.5) so it only takes light away
 	float ao = 1.0;
-	if (surface_params.x > 0.0) {
+	if (material_user[0].y > 0.5) {
+		ao = min(texelFetch(occlusion_tex, ivec2(gl_FragCoord.xy), 0).r, 1.0);
+	} else if (surface_params.x > 0.0) {
 		ao -= surface_params.x * (1.0 - texture(occlusion_tex, v_uv).r);
 	}
 	float metallic = 0.0;

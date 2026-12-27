@@ -64,9 +64,12 @@ Model :: struct {
 
 SKY_GLSL :: #load("shaders/model_sky.glsl", string)
 SKY_HLSL :: #load("shaders/model_sky.hlsl", string)
+DEPTH_GLSL :: #load("shaders/model_depth.glsl", string)
+DEPTH_HLSL :: #load("shaders/model_depth.hlsl", string)
 LIGHTING_MARKER :: "//R_LIGHTING"
 
-// The light ramp, the picture the model is drawn into when it is read back, and the sky light (its shader, the atlas texture and what it was baked for)
+// The light ramp, the picture the model is drawn into when it is read back, the sky light (its shader, the atlas texture and what it was baked for)
+// and its ambient occlusion (the passes and the prepass shader, made at the first draw that asks: `ao_state` 1 ready, -1 failed)
 Renderer :: struct {
     ramp:   k2.Texture,
     target: RenderTarget,
@@ -75,6 +78,9 @@ Renderer :: struct {
     sky:          rlight.Environment,
     sky_uploaded: int,
     sky_scale:    f32,
+    ao:           AmbientOcclusion,
+    ao_state:     int,
+    ao_depth:     k2.R3d_Shader,
 }
 
 // The ramp that turns the half Lambert of the layer (`n . l * 0.5 + 0.5`) into `max(n . l, 0)`. Call once after the window is open.
@@ -107,6 +113,8 @@ RendererUnload :: proc(renderer: ^Renderer) {
     if renderer.ramp != k2.TEXTURE_NONE { k2.destroy_texture(renderer.ramp) }
     if renderer.sky_atlas != k2.TEXTURE_NONE { k2.destroy_texture(renderer.sky_atlas) }
     if renderer.sky_shader != {} { k2.r3d_shader_destroy(renderer.sky_shader) }
+    AoUnload(&renderer.ao)
+    if renderer.ao_depth != {} { k2.r3d_shader_destroy(renderer.ao_depth) }
     renderer^ = {}
 }
 
@@ -315,7 +323,10 @@ ModelUnload :: proc(model: ^Model) {
 // Draws the model into the target that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
 // `material_maps` switches the emissive color and map, the occlusion map and the metal look; `shadows`: how the model casts on itself. `light_direction`: toward the
 // light in world space, a sun that stays while the camera turns (zero: the light above the camera on the left, as the software renderer has it).
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil) {
+// `ambient_occlusion` (with `environment_pixels`): the sky light is darkened where the model hides it from itself, by the ground truth ambient occlusion
+// of rendering/lighting (`AmbientOcclusion`, a depth prepass of the opaque and masked parts, `rlight.GtaoModelSettings` of the model's radius); its passes
+// draw into targets of their own, so `target` names the render target the model is drawn into (nil: the window), which is set again after them.
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil, ambient_occlusion: bool = false, target: ^RenderTarget = nil) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
     if light_direction != {} { light = light_direction }
@@ -370,6 +381,7 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
             k2.r3d_shadow_end()
         }
     }
+    occlusion: bool = sky && ambient_occlusion && drawOcclusion(renderer, model, camera, view, target)
     k2.r3d_begin_scene(view, environment)
     order, order_err := make([]int, len(model.chunks), context.temp_allocator)
     if order_err != nil { return }
@@ -397,9 +409,46 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     }
     for index in order[:count] {
         chunkMaterial(&material, model, model.chunks[index], normal_maps, material_maps)
+        // a blended part is not in the prepass and keeps its light
+        material.user[0].y = 0
+        if occlusion && !model.chunks[index].blend {
+            material.user[0].y = 1
+            material.occlusion_map = renderer.ao.result
+        }
         k2.r3d_draw_one(model.chunks[index].mesh, material, 1)
     }
     k2.r3d_end_scene()
+}
+
+// The ambient occlusion of the model for the view: the linear depth of its opaque and masked parts into the prepass target (the size of `target`, else of
+// the window), then the passes, and `target` set again; the visibility is `renderer.ao.result`. The passes and the prepass shader are made at the first
+// call. False when they could not be made.
+@(private)
+drawOcclusion :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, view: k2.R3d_Camera, target: ^RenderTarget) -> bool {
+    if renderer.ao_state == 0 {
+        renderer.ao_state = -1
+        ok: bool
+        renderer.ao_depth, ok = k2.r3d_shader_create({glsl = DEPTH_GLSL, hlsl = DEPTH_HLSL})
+        if !ok { renderer.ao_depth = {} }
+        if ok && AoLoad(&renderer.ao) { renderer.ao_state = 1 }
+    }
+    if renderer.ao_state != 1 || model.radius <= 0 { return false }
+    size: [2]int = target.size if target != nil else {k2.get_screen_width(), k2.get_screen_height()}
+    if !AoFit(&renderer.ao, size.x, size.y) { return false }
+    AoDepthBegin(&renderer.ao)
+    k2.r3d_begin_scene(view, k2.r3d_environment_default())
+    material: k2.R3d_Material = k2.r3d_material_default()
+    for chunk in model.chunks {
+        if chunk.blend { continue }
+        chunkMaterial(&material, model, chunk, false, false)
+        material.shader = renderer.ao_depth
+        material.unlit = true
+        k2.r3d_draw_one(chunk.mesh, material, 1)
+    }
+    k2.r3d_end_scene()
+    AoRun(&renderer.ao, rlight.GtaoModelSettings(model.radius), camera.fov * 180 / math.PI, view)
+    if target != nil { k2.set_render_texture(target.texture) }
+    return renderer.ao.result != {}
 }
 
 // The material of a part: its color and texture, cutout or blend, and the maps that are switched on
@@ -436,12 +485,12 @@ chunkMaterial :: proc(material: ^k2.R3d_Material, model: Model, chunk: Chunk, no
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test).
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil, ambient_occlusion: bool = false) {
     assert(len(pixels) >= width * height * 4)
     if !TargetFit(&renderer.target, width, height) { return }
     k2.set_render_texture(renderer.target.texture)
     k2.clear({background.r, background.g, background.b, background.a})
-    ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction, environment_pixels)
+    ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction, environment_pixels, ambient_occlusion, &renderer.target)
     TargetRead(&renderer.target, pixels)
     k2.set_render_texture(nil)
 }

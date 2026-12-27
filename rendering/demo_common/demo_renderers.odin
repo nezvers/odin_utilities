@@ -56,7 +56,7 @@ State :: struct {
     projected: []rsoft.Projected,
     tangents:  [][2]rcam.Vec3,
     camera:    rcam.Camera,
-    normal_maps, material_maps, smooth, nearest, shadows, sky: bool,
+    normal_maps, material_maps, smooth, nearest, shadows, sky, occlusion: bool,
     shadow_quality: rlight.ShadowQuality,    // with the switch on: Hard, Soft or Cascaded
     view_dirty: bool,
     gpu_ready:  bool,                     // the sample is on the GPU
@@ -306,6 +306,8 @@ draw :: proc(ctx: ^kit.Context) {
     gpu_title: string = fmt.tprintf("GPU: %s", gpu_drawer.name) if state.gpu_ready else "GPU: none here, the software picture again"
     kit.DrawText(ctx, gpu_title, {GPU_X, VIEW_Y - 22}, 18, kit.BLACK)
     if state.has_animation { kit.Toggle(ctx, {GPU_X + VIEW_WIDTH - 150, VIEW_Y - 30, 150, 26}, "Play animation", &state.walk) }
+    // over the GPU view, only with the sky light it darkens (the left column is full)
+    if state.sky && gpu_drawer.sky_light && gpu_drawer.ambient_occlusion && kit.Toggle(ctx, {GPU_X + 180, VIEW_Y - 30, 150, 26}, "Ambient occlusion", &state.occlusion) { state.view_dirty = true }
     for x, i in ([2]f32{SOFTWARE_X, GPU_X}) {
         rect: kit.Rect = {x, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT}
         if state.views[i] != kit.TEXTURE_NONE { kit.DrawTexture(ctx, state.views[i], rect) }
@@ -343,7 +345,8 @@ refresh :: proc(ctx: ^kit.Context) {
         normal_maps, material_maps: bool = state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps
         shadows: rlight.ShadowQuality = state.shadow_quality if state.shadows && gpu_drawer.shadows else .Off
         sky: bool = state.sky && gpu_drawer.sky_light
-        gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[1], normal_maps, material_maps, shadows, SUN if shadows != .Off || sky else {}, sky_atlas[:] if sky else nil)
+        occlusion: bool = sky && state.occlusion && gpu_drawer.ambient_occlusion
+        gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[1], normal_maps, material_maps, shadows, SUN if shadows != .Off || sky else {}, sky_atlas[:] if sky else nil, occlusion)
         // what the software renderer draws with the same features, to compare with
         reference: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
         // under the GPU's sun, with the software shadow when the GPU draws one (Soft and Cascaded are compared with the Hard map)
@@ -414,7 +417,7 @@ softwareShadowShows :: proc() -> bool {
 shadowShows :: proc() -> bool {
     plain: []u8 = make([]u8, len(state.pixels[1]), context.temp_allocator)
     defer free_all(context.temp_allocator)
-    gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, plain, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, .Off, SUN, nil)
+    gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, plain, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, .Off, SUN, nil, false)
     darker, lighter: int
     for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT {
         lit: int = int(plain[i * 4]) + int(plain[i * 4 + 1]) + int(plain[i * 4 + 2])
@@ -448,7 +451,7 @@ sky_atlas: [rlight.ENVIRONMENT_WIDTH * rlight.ENVIRONMENT_HEIGHT][4]f32
 skyShows :: proc() -> bool {
     plain: []u8 = make([]u8, len(state.pixels[1]), context.temp_allocator)
     defer free_all(context.temp_allocator)
-    gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, plain, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, .Off, SUN, nil)
+    gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, plain, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, .Off, SUN, nil, false)
     blue_plain, blue_sky, light_plain, light_sky: f64
     count: int
     for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT {
@@ -464,6 +467,23 @@ skyShows :: proc() -> bool {
     ratio: f64 = light_sky / max(light_plain, 1)
     fmt.printfln("[DEMO TEST] sky light: blue shift %.1f of 255, brightness %.2f of the flat ambient's", shift, ratio)
     return shift > 1.5 && ratio > 0.7 && ratio < 1.5
+}
+
+// The ambient occlusion only takes sky light away: against the same picture without it, the inside of the torus and where it meets itself in the view
+// get darker, nothing clearly lighter (no software reference has it)
+occlusionShows :: proc() -> bool {
+    plain: []u8 = make([]u8, len(state.pixels[1]), context.temp_allocator)
+    defer free_all(context.temp_allocator)
+    gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, plain, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, .Off, SUN, sky_atlas[:], false)
+    darker, lighter: int
+    for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT {
+        open: int = int(plain[i * 4]) + int(plain[i * 4 + 1]) + int(plain[i * 4 + 2])
+        now: int = int(state.pixels[1][i * 4]) + int(state.pixels[1][i * 4 + 1]) + int(state.pixels[1][i * 4 + 2])
+        if now < open - 9 { darker += 1 }
+        if now > open + 9 { lighter += 1 }
+    }
+    fmt.printfln("[DEMO TEST] ambient occlusion: %d pixels darker, %d lighter", darker, lighter)
+    return darker > 1_000 && lighter < 50
 }
 
 agrees :: proc() -> bool {
@@ -635,7 +655,13 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || !gpu_drawer.sky_light || skyShows() }, "the GPU picture turns bluer under the sky and keeps its brightness"),
     kit.Capture("renderers_sky"),
     kit.Wait(1),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { state.sky = false; state.view_dirty = true; return true }, "it is turned off again"),
+    // the sky light darkened by the ambient occlusion of the model (rendering/lighting's passes over a prepass of its parts)
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.occlusion = true; state.view_dirty = true; return true }, "the ambient occlusion switch is turned on"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || !gpu_drawer.sky_light || !gpu_drawer.ambient_occlusion || occlusionShows() }, "the ambient occlusion darkens the inside of the torus and lightens nothing"),
+    kit.Capture("renderers_ambient_occlusion"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.sky = false; state.occlusion = false; state.view_dirty = true; return true }, "both are turned off again"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture again"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Checker); state.nearest = true; refilter(); return true }, "the Checker with nearest texels is back"),

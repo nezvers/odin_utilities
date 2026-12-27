@@ -116,6 +116,15 @@ Renderer :: struct {
     sky_texture:  u32,
     sky:          rlight.Environment,
     sky_uploaded: int,
+    // the ambient occlusion of the sky light: the passes (loaded at the first draw that asks, `ao_state` 1 ready, -1 failed) and the prepass shader
+    use_ao_loc:   i32,
+    ao:           AmbientOcclusion,
+    ao_state:     int,
+    ao_depth_shader:     rl.Shader,
+    ao_depth_material:   rl.Material,
+    ao_depth_cutoff_loc: i32,
+    ao_depth_eye_loc:    i32,
+    ao_depth_view_loc:   i32,
 }
 
 when ODIN_OS == .JS {
@@ -253,6 +262,8 @@ float modelTap(vec2 uv, float ref, ivec2 origin, int size) {
 uniform sampler2D environmentMap;
 uniform float useEnvironment;
 uniform float skyScale;
+uniform sampler2D aoMap;     // the visibility of the ambient occlusion passes, the size of the view
+uniform float useAo;
 #define R_IBL_TEXEL(p) texelFetch(environmentMap, p, 0)
 `
     // the rest of the fragment shader, after rendering/shaders/lighting.glsl
@@ -330,7 +341,12 @@ void main() {
     if (alphaMode > 0.5 && alphaMode < 1.5 && base.a < alphaCutoff) { discard; }
     vec3 color = base.rgb * shade;
     // the sky light in place of the flat ambient (model_sky.glsl of the Karl2D glue is the same)
-    if (useEnvironment > 0.5) { color = base.rgb * direct * (1.0 - 0.65 * metallic) + r_ibl(n, normalize(eyePosition - world), base.rgb, metallic, roughness) * (skyScale * ao); }
+    // the ambient occlusion darkens only the sky light, at the fragment's own pixel; a blended part is not in its prepass and keeps its light.
+    // XeGTAO's visibility goes up to its occlusion scale (1.5): kept under 1, it only takes light away from the sky scaled to the flat ambient.
+    if (useEnvironment > 0.5) {
+        float gtao = useAo > 0.5 && alphaMode < 1.5 ? min(texelFetch(aoMap, ivec2(gl_FragCoord.xy), 0).r, 1.0) : 1.0;
+        color = base.rgb * direct * (1.0 - 0.65 * metallic) + r_ibl(n, normalize(eyePosition - world), base.rgb, metallic, roughness) * (skyScale * ao * gtao);
+    }
     finalColor = vec4(color + spec + emit, alphaMode > 1.5 ? base.a : 1.0);
 }
 `
@@ -354,6 +370,33 @@ out vec4 finalColor;
 void main() {
     if (alphaCutoff > 0.0 && (texture(texture0, uv) * colDiffuse).a < alphaCutoff) { discard; }
     finalColor = vec4(1.0);
+}
+`
+    // the prepass of the ambient occlusion: the positive linear view depth of the opaque and masked parts
+    AO_DEPTH_VERTEX_SOURCE :: `#version 330
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+uniform mat4 mvp;
+uniform vec3 eyePosition;
+uniform vec3 viewDirection;
+out vec2 uv;
+out float viewDepth;
+void main() {
+    uv = vertexTexCoord;
+    viewDepth = dot(vertexPosition - eyePosition, viewDirection);
+    gl_Position = mvp * vec4(vertexPosition, 1.0);
+}
+`
+    AO_DEPTH_FRAGMENT_SOURCE :: `#version 330
+in vec2 uv;
+in float viewDepth;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+uniform float alphaCutoff;
+out vec4 finalColor;
+void main() {
+    if (alphaCutoff > 0.0 && (texture(texture0, uv) * colDiffuse).a < alphaCutoff) { discard; }
+    finalColor = vec4(viewDepth);
 }
 `
 }
@@ -403,6 +446,9 @@ RendererInit :: proc(renderer: ^Renderer) {
         renderer.shader.locs[rl.ShaderLocationIndex.MAP_BRDF] = rl.GetShaderLocation(renderer.shader, "environmentMap")
         renderer.use_environment_loc = rl.GetShaderLocation(renderer.shader, "useEnvironment")
         renderer.sky_scale_loc = rl.GetShaderLocation(renderer.shader, "skyScale")
+        // the visibility of the ambient occlusion in the slot of the roughness map, which this shader does not use (the metal map carries it)
+        renderer.shader.locs[rl.ShaderLocationIndex.MAP_ROUGHNESS] = rl.GetShaderLocation(renderer.shader, "aoMap")
+        renderer.use_ao_loc = rl.GetShaderLocation(renderer.shader, "useAo")
         renderer.depth_shader = rl.LoadShaderFromMemory(DEPTH_VERTEX_SOURCE, DEPTH_FRAGMENT_SOURCE)
         renderer.depth_shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(renderer.depth_shader, "mvp")
         renderer.depth_shader.locs[rl.ShaderLocationIndex.COLOR_DIFFUSE] = rl.GetShaderLocation(renderer.depth_shader, "colDiffuse")
@@ -425,6 +471,11 @@ RendererUnload :: proc(renderer: ^Renderer) {
         rl.UnloadShader(renderer.depth_shader)
         ShadowMapUnload(&renderer.shadow_map)
         if renderer.sky_texture != 0 { rlgl.UnloadTexture(renderer.sky_texture) }
+        AoUnload(&renderer.ao)
+        if renderer.ao_depth_shader.id != 0 {
+            rl.MemFree(renderer.ao_depth_material.maps)
+            rl.UnloadShader(renderer.ao_depth_shader)
+        }
     }
     renderer^ = {}
 }
@@ -606,7 +657,9 @@ ModelUnload :: proc(model: ^Model) {
 // Draws the model into the framebuffer that is current (the window, or a render texture) from the orbit camera, in the whole of it. The caller clears first.
 // `shadows`: how the model casts on itself (`rlight.ShadowQuality`; desktop GL, ignored on the web). `light_direction`: toward the light in world space, a sun that stays where it is while the camera
 // turns (zero: the light above the camera on the left, as the software renderer has it; what it lights is what the camera sees, so its shadows are mostly hidden).
-ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil) {
+// `ambient_occlusion` (desktop GL, with `environment_pixels`): the sky light is darkened where the model hides it from itself, by the ground truth ambient
+// occlusion of rendering/lighting (`AmbientOcclusion`, a depth prepass of the opaque and masked parts, `rlight.GtaoModelSettings` of the model's radius).
+ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil, ambient_occlusion: bool = false) {
     basis: rcam.Basis = rcam.CameraBasis(camera)
     light: rcam.Vec3 = basis.forward * -1 + basis.up * 0.5 + basis.right * -0.35
     if light_direction != {} { light = light_direction }
@@ -650,6 +703,15 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     // the same near distance as the CPU renderer
     rlgl.SetClipPlanes(f64(camera.distance) * 0.01, f64(camera.distance) * 100)
     view: rl.Camera3D = {position = basis.eye, target = camera.target, up = {0, 1, 0}, fovy = camera.fov * 180 / math.PI, projection = .PERSPECTIVE}
+    use_ao: f32 = 0
+    renderer.material.maps[rl.MaterialMapIndex.ROUGHNESS].texture = {}
+    when SHADOWS_AVAILABLE {
+        if ambient_occlusion && use_environment > 0 && drawOcclusion(renderer, model, camera, view, basis) {
+            use_ao = 1
+            renderer.material.maps[rl.MaterialMapIndex.ROUGHNESS].texture = {id = renderer.ao.result, width = i32(renderer.ao.width), height = i32(renderer.ao.height), mipmaps = 1, format = .UNCOMPRESSED_R32}
+        }
+    }
+    rl.SetShaderValue(renderer.shader, renderer.use_ao_loc, &use_ao, .FLOAT)
     rl.BeginMode3D(view)
     rlgl.DisableBackfaceCulling()
     default_texture: rl.Texture2D = {id = rlgl.GetTextureIdDefault(), width = 1, height = 1, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
@@ -774,14 +836,65 @@ drawShadowMap :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, li
     return {f32(count), 1 if quality != .Hard else 0, f32(size / 2 if cascaded else size), f32(size)}
 }
 
+when SHADOWS_AVAILABLE {
+    // The ambient occlusion of the model for the view that is current: the linear depth of its opaque and masked parts into the prepass target
+    // (the size of the caller's viewport, the clip planes and camera of the picture), then the passes; the visibility is `renderer.ao.result`.
+    // The passes and the prepass shader are made at the first call. False when they could not be made.
+    @(private)
+    drawOcclusion :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, view: rl.Camera3D, basis: rcam.Basis) -> bool {
+        if renderer.ao_state == 0 {
+            renderer.ao_state = -1
+            if AoLoad(&renderer.ao) {
+                renderer.ao_depth_shader = rl.LoadShaderFromMemory(AO_DEPTH_VERTEX_SOURCE, AO_DEPTH_FRAGMENT_SOURCE)
+                if rl.IsShaderValid(renderer.ao_depth_shader) {
+                    s: ^rl.Shader = &renderer.ao_depth_shader
+                    s.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(s^, "mvp")
+                    s.locs[rl.ShaderLocationIndex.COLOR_DIFFUSE] = rl.GetShaderLocation(s^, "colDiffuse")
+                    s.locs[rl.ShaderLocationIndex.MAP_ALBEDO] = rl.GetShaderLocation(s^, "texture0")
+                    renderer.ao_depth_cutoff_loc = rl.GetShaderLocation(s^, "alphaCutoff")
+                    renderer.ao_depth_eye_loc = rl.GetShaderLocation(s^, "eyePosition")
+                    renderer.ao_depth_view_loc = rl.GetShaderLocation(s^, "viewDirection")
+                    renderer.ao_depth_material = rl.LoadMaterialDefault()
+                    renderer.ao_depth_material.shader = s^
+                    renderer.ao_state = 1
+                }
+            }
+        }
+        if renderer.ao_state != 1 || model.radius <= 0 { return false }
+        _, viewport := currentTarget()
+        if !AoFit(&renderer.ao, int(viewport[2]), int(viewport[3])) { return false }
+        eye: [3]f32 = basis.eye
+        forward: [3]f32 = basis.forward
+        rl.SetShaderValue(renderer.ao_depth_shader, renderer.ao_depth_eye_loc, &eye, .VEC3)
+        rl.SetShaderValue(renderer.ao_depth_shader, renderer.ao_depth_view_loc, &forward, .VEC3)
+        default_texture: rl.Texture2D = {id = rlgl.GetTextureIdDefault(), width = 1, height = 1, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
+        AoDepthBegin(&renderer.ao)
+        rl.BeginMode3D(view)
+        rlgl.DisableBackfaceCulling()
+        for chunk in model.chunks {
+            if chunk.alpha_mode == .Blend { continue }
+            cutoff: f32 = chunk.alpha_cutoff if chunk.alpha_mode == .Mask else 0
+            rl.SetShaderValue(renderer.ao_depth_shader, renderer.ao_depth_cutoff_loc, &cutoff, .FLOAT)
+            renderer.ao_depth_material.maps[rl.MaterialMapIndex.ALBEDO].color = chunk.color
+            renderer.ao_depth_material.maps[rl.MaterialMapIndex.ALBEDO].texture = default_texture if chunk.texture == NO_TEXTURE else model.textures[chunk.texture]
+            rl.DrawMesh(chunk.mesh, renderer.ao_depth_material, 1)
+        }
+        rlgl.EnableBackfaceCulling()
+        rl.EndMode3D()
+        AoDepthEnd(&renderer.ao)
+        AoRun(&renderer.ao, rlight.GtaoModelSettings(model.radius), camera.fov * 180 / math.PI)
+        return renderer.ao.result != 0
+    }
+}
+
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the
 // places that want pixels (a texture of the demo kit, a test).
-ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil) {
+ModelPixels :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, width, height: int, background: [4]u8, pixels: []u8, normal_maps: bool = true, material_maps: bool = true, shadows: rlight.ShadowQuality = .Off, light_direction: [3]f32 = {}, environment_pixels: [][4]f32 = nil, ambient_occlusion: bool = false) {
     assert(len(pixels) >= width * height * 4)
     if !TargetFit(&renderer.target, width, height) { return }
     rl.BeginTextureMode(renderer.target.texture)
     rl.ClearBackground({background.r, background.g, background.b, background.a})
-    ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction, environment_pixels)
+    ModelDraw(renderer, model, camera, normal_maps, material_maps, shadows, light_direction, environment_pixels, ambient_occlusion)
     rl.EndTextureMode()
     TargetRead(&renderer.target, pixels)
 }
