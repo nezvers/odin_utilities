@@ -211,12 +211,20 @@ script_head: []kit.Step = {
         return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.GPU_RENDER_DEFAULT.ao || scene_drawer.occlusion()
     }, "the ambient occlusion is made by default"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return !drawer_ready || scene_drawer.occlusion_half == nil || !scene_drawer.occlusion_half()
-    }, "the default ambient occlusion is made at full resolution"),
+        return !drawer_ready || scene_drawer.occlusion == nil || b3_odin.gpu_ao_auto.decided
+    }, "the automatic AO resolution has measured the passes and decided"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        b3_odin.gpu_render.ao_half = true
+        b3_odin.gpu_render.ao_resolution = .FULL
         return true
-    }, "half resolution ambient occlusion is switched on"),
+    }, "full resolution ambient occlusion is chosen"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return !drawer_ready || scene_drawer.occlusion_half == nil || (scene_drawer.occlusion() && !scene_drawer.occlusion_half())
+    }, "the ambient occlusion is made at full resolution"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        b3_odin.gpu_render.ao_resolution = .HALF
+        return true
+    }, "half resolution ambient occlusion is chosen"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion_half == nil || scene_drawer.occlusion_half()

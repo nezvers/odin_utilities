@@ -339,7 +339,7 @@ MeasureEnergy :: proc(world: b3.WorldId, bodies: []b3.BodyId) -> MechanicalEnerg
 
 BROWSER_WIDTH :: 230
 CONTROLS_WIDTH :: 260
-RENDER_PANEL_HEIGHT :: 398      // the Render settings panel, left of the controls when open
+RENDER_PANEL_HEIGHT :: 450      // the Render settings panel, left of the controls when open
 
 SampleHost :: struct {
     backend: Backend,
@@ -365,6 +365,7 @@ RenderPanel :: struct {
     sun_elevation: f32,         // degrees above the horizon
     turbidity:     f32,
     ao_quality:    i32,         // rlight.GtaoQuality
+    ao_resolution: i32,         // GpuAoResolution
 }
 
 DrawPanelOptions :: struct {
@@ -828,7 +829,9 @@ hostRenderUi :: proc(host: ^SampleHost) {
     if UiSelect(ui, {"Medium", "High", "Ultra"}, &panel.ao_quality) {
         gpu_render.ao_quality = rlight.GtaoQuality(panel.ao_quality)
     }
-    UiCheckbox(ui, "Half resolution AO", &gpu_render.ao_half)
+    if UiSelect(ui, {"AO resolution: auto", "Full resolution", "Half resolution"}, &panel.ao_resolution) {
+        gpu_render.ao_resolution = GpuAoResolution(panel.ao_resolution)
+    }
     UiSlider(ui, "Exposure", &gpu_render.exposure, -8, 4)
     UiSlider(ui, "Sun", &gpu_render.sun_strength, 0, 1)
     UiSlider(ui, "Saturation", &gpu_render.saturation, 0, 2)
@@ -851,7 +854,7 @@ hostRenderUi :: proc(host: ^SampleHost) {
 HostRenderReset :: proc(host: ^SampleHost) {
     gpu_render = GPU_RENDER_DEFAULT
     gpu_shadow_mode = GPU_SHADOW_DEFAULT
-    host.render = {shadow = i32(gpu_shadow_mode), turbidity = gpu_render.turbidity, ao_quality = i32(gpu_render.ao_quality)}
+    host.render = {shadow = i32(gpu_shadow_mode), turbidity = gpu_render.turbidity, ao_quality = i32(gpu_render.ao_quality), ao_resolution = i32(gpu_render.ao_resolution)}
     host.render.sun_azimuth, host.render.sun_elevation = GpuSunAngles(gpu_render.sun_dir)
 }
 
