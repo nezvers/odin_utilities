@@ -3280,11 +3280,11 @@ MessengerPasswordTest :: proc(t: ^testing.T) {
 MessengerFreenetTest :: proc(t: ^testing.T) {
     gateway := new(light.FakeGateway)
     defer free(gateway)
-    if !light.FakeGatewayStart(gateway, 3293) {
+    if !light.FakeGatewayStart(gateway, 0) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
-    list: [1]light.Gateway = {{"127.0.0.1:3293", string(gateway.public_hex[:])}}
+    list: [1]light.Gateway = {{light.FakeGatewayAddress(gateway), string(gateway.public_hex[:])}}
     random: [4]byte
     crypto.rand_bytes(random[:])
     channel: string = fmt.aprintf("freenet-%x", random)
@@ -4541,11 +4541,11 @@ TwoHostsTest :: proc(t: ^testing.T) {
 TwoHostsFreenetTest :: proc(t: ^testing.T) {
     gateway := new(light.FakeGateway)
     defer free(gateway)
-    if !light.FakeGatewayStart(gateway, 3292) {
+    if !light.FakeGatewayStart(gateway, 0) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
-    list: [1]light.Gateway = {{"127.0.0.1:3292", string(gateway.public_hex[:])}}
+    list: [1]light.Gateway = {{light.FakeGatewayAddress(gateway), string(gateway.public_hex[:])}}
     random: [6]byte
     crypto.rand_bytes(random[:])
     channel: string = fmt.aprintf("freenet-rivals-%x", random)
@@ -4650,11 +4650,11 @@ NameProblemTest :: proc(t: ^testing.T) {
 MessengerFreenetMailboxTest :: proc(t: ^testing.T) {
     gateway := new(light.FakeGateway)
     defer free(gateway)
-    if !light.FakeGatewayStart(gateway, 3291) {
+    if !light.FakeGatewayStart(gateway, 0) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
-    list: [1]light.Gateway = {{"127.0.0.1:3291", string(gateway.public_hex[:])}}
+    list: [1]light.Gateway = {{light.FakeGatewayAddress(gateway), string(gateway.public_hex[:])}}
     random: [4]byte
     crypto.rand_bytes(random[:])
     channel: string = fmt.aprintf("freenet-mail-%x", random)
@@ -4705,11 +4705,11 @@ MessengerFreenetMailboxTest :: proc(t: ^testing.T) {
 MessengerFreenetMailboxThreeTest :: proc(t: ^testing.T) {
     gateway := new(light.FakeGateway)
     defer free(gateway)
-    if !light.FakeGatewayStart(gateway, 3296) {
+    if !light.FakeGatewayStart(gateway, 0) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
-    list: [1]light.Gateway = {{"127.0.0.1:3296", string(gateway.public_hex[:])}}
+    list: [1]light.Gateway = {{light.FakeGatewayAddress(gateway), string(gateway.public_hex[:])}}
     random: [4]byte
     crypto.rand_bytes(random[:])
     channel: string = fmt.aprintf("freenet-mail3-%x", random)
@@ -4756,13 +4756,13 @@ MessengerFreenetMailboxThreeTest :: proc(t: ^testing.T) {
 MessengerFreenetFileTest :: proc(t: ^testing.T) {
     gateway := new(light.FakeGateway)
     defer free(gateway)
-    if !light.FakeGatewayStart(gateway, 3289) {
+    if !light.FakeGatewayStart(gateway, 0) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
     contract: []byte = fnet.CHUNK_CONTRACT
     light.FakeGatewayBlobs(gateway, contract)
-    list: [1]light.Gateway = {{"127.0.0.1:3289", string(gateway.public_hex[:])}}
+    list: [1]light.Gateway = {{light.FakeGatewayAddress(gateway), string(gateway.public_hex[:])}}
     random: [4]byte
     crypto.rand_bytes(random[:])
     channel: string = fmt.aprintf("freenet-file-fake-%x", random)
@@ -4891,13 +4891,13 @@ MessengerFreenetFileTest :: proc(t: ^testing.T) {
 MessengerFreenetSwitchTest :: proc(t: ^testing.T) {
     gateway := new(light.FakeGateway)
     defer free(gateway)
-    if !light.FakeGatewayStart(gateway, 3287) {
+    if !light.FakeGatewayStart(gateway, 0) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
     contract: []byte = fnet.CHUNK_CONTRACT
     light.FakeGatewayBlobs(gateway, contract)
-    list: [1]light.Gateway = {{"127.0.0.1:3287", string(gateway.public_hex[:])}}
+    list: [1]light.Gateway = {{light.FakeGatewayAddress(gateway), string(gateway.public_hex[:])}}
     random: [4]byte
     crypto.rand_bytes(random[:])
     channel: string = fmt.aprintf("freenet-switch-%x", random)
@@ -5012,11 +5012,11 @@ MessengerFreenetMailboxCrowdTest :: proc(t: ^testing.T) {
     GUESTS :: 4
     gateway := new(light.FakeGateway)
     defer free(gateway)
-    if !light.FakeGatewayStart(gateway, 3297) {
+    if !light.FakeGatewayStart(gateway, 0) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
-    list: [1]light.Gateway = {{"127.0.0.1:3297", string(gateway.public_hex[:])}}
+    list: [1]light.Gateway = {{light.FakeGatewayAddress(gateway), string(gateway.public_hex[:])}}
     random: [4]byte
     crypto.rand_bytes(random[:])
     channel: string = fmt.aprintf("freenet-crowd-%x", random)

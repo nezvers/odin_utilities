@@ -792,26 +792,26 @@ testSink :: proc(user: rawptr, offset: u64, data: []u8) -> bool {
 // resends are part of the run): the bytes arrive equal, the contracts are wiped at the end.
 @(test)
 TransferFakeGatewayTest :: proc(t: ^testing.T) {
-    transferThroughFake(t, 3290, 0)
+    transferThroughFake(t, 0)
 }
 
 // The head of the file (two chunks) arrived another way: the contracts carry the rest, the receiver's file is whole.
 @(test)
 TransferFromStartTest :: proc(t: ^testing.T) {
-    transferThroughFake(t, 3288, 2 * TRANSFER_CHUNK)
+    transferThroughFake(t, 2 * TRANSFER_CHUNK)
 }
 
 @(private = "file")
-transferThroughFake :: proc(t: ^testing.T, port: int, start: u64) {
+transferThroughFake :: proc(t: ^testing.T, start: u64) {
     gateway := new(FakeGateway)
     defer free(gateway)
-    if !FakeGatewayStart(gateway, port) {
+    if !FakeGatewayStart(gateway, 0) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
     contract: []u8 = fn.CHUNK_CONTRACT
     FakeGatewayBlobs(gateway, contract)
-    list: [1]Gateway = {{fmt.tprintf("127.0.0.1:%d", port), string(gateway.public_hex[:])}}
+    list: [1]Gateway = {{FakeGatewayAddress(gateway), string(gateway.public_hex[:])}}
     original: []u8 = make([]u8, 300 * 1024 + 123)
     copied: []u8 = make([]u8, len(original))
     defer delete(original)
@@ -857,13 +857,13 @@ transferThroughFake :: proc(t: ^testing.T, port: int, start: u64) {
 TransferWipeTest :: proc(t: ^testing.T) {
     gateway := new(FakeGateway)
     defer free(gateway)
-    if !FakeGatewayStart(gateway, 3286) {
+    if !FakeGatewayStart(gateway, 0) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
     contract: []u8 = fn.CHUNK_CONTRACT
     FakeGatewayBlobs(gateway, contract)
-    list: [1]Gateway = {{"127.0.0.1:3286", string(gateway.public_hex[:])}}
+    list: [1]Gateway = {{FakeGatewayAddress(gateway), string(gateway.public_hex[:])}}
     original: []u8 = make([]u8, 900 * 1024)
     copied: []u8 = make([]u8, len(original))
     defer delete(original)

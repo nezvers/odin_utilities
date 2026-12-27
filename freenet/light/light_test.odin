@@ -15,8 +15,6 @@ import "core:time"
 
 import fn ".."
 
-FAKE_PORT :: 3295           // fixed port of this file (tool/test checks that no two files share one)
-SECOND_PORT :: 3294         // the second fake gateway (tests run side by side)
 DEAD_PORT :: 3298           // nobody listens here
 
 nowMs :: proc(start: time.Tick) -> i64 {
@@ -57,11 +55,11 @@ TwoLightsExchangeNotesThroughAFakeGatewayTest :: proc(t: ^testing.T) {
     defer free(gateway)
     defer free(a)
     defer free(b)
-    if !FakeGatewayStart(gateway, FAKE_PORT) {
+    if !FakeGatewayStart(gateway, 0) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
-    list: [1]Gateway = {{"127.0.0.1:3295", string(gateway.public_hex[:])}}
+    list: [1]Gateway = {{FakeGatewayAddress(gateway), string(gateway.public_hex[:])}}
     options: LightOptions = {gateways = list[:], poll_ms = 100}
     testing.expect(t, LightOpen(a, "a room for the test", options))
     testing.expect(t, LightOpen(b, "a room for the test", options))
@@ -118,14 +116,14 @@ ASilentAndARefusingGatewayAreSkippedTest :: proc(t: ^testing.T) {
     light := new(Light)
     defer free(gateway)
     defer free(light)
-    if !FakeGatewayStart(gateway, SECOND_PORT, 1) {
+    if !FakeGatewayStart(gateway, 0, 1) {
         testing.fail_now(t, "the fake gateway could not bind")
     }
     defer net.close(gateway.socket)
     list: [3]Gateway = {
         {"127.0.0.1:3298", "00000000000000000000000000000000000000000000000000000000000000ff"},
-        {"127.0.0.1:3294", string(gateway.public_hex[:])},
-        {"127.0.0.1:3294", string(gateway.public_hex[:])},
+        {FakeGatewayAddress(gateway), string(gateway.public_hex[:])},
+        {FakeGatewayAddress(gateway), string(gateway.public_hex[:])},
     }
     // The first gateway never answers, the second refuses once (the ack says Err) and then takes us. Two tries each.
     options: LightOptions = {gateways = list[:], poll_ms = 100, give_up_ms = 400}
