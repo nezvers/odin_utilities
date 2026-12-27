@@ -39,7 +39,7 @@ The program's own log and pictures need no system tool, no permission and no scr
 | Which network | `ip -4 -o addr show scope global`, `ip route show default` | yes |
 | Sound | `wpctl status` (sinks and volume), `pw-record` for what is played | `wpctl` only |
 | Load, heat, battery | `/proc/loadavg`, `free -m`, `/sys/class/thermal`, `/sys/class/power_supply` | yes |
-| All of it from another computer | `ai_messaging/tool/remote` (`run`, `job`, `get`, `shot`) | yes |
+| All of it from another computer | a remote control program (`run`, `job`, `get`, `shot`) | yes |
 
 ## Linux without a desktop (WSL, virtual machine, CI)
 WSL Ubuntu had no `/dev/input`, no DRM screens, no sound, no heat or battery files: processes, ports, logs and load read as above (tried). Input and pictures have to come from

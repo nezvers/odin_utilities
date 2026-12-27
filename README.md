@@ -40,7 +40,7 @@ flowchart LR
     GW["<b>Worlds</b>"] --> GWL["noise · spatial (collision, trees, navmesh,<br/>pathfinding, terrain, foliage, BSP, CSG)"]
     GP["<b>Gameplay</b>"] --> GPL["state_machine · scene_prefabs · event_signals<br/>property_tween · timer · game_math<br/>input_binding · save_file · localization<br/>sound_effects · microphone_meter"]
     UI["<b>UI and text</b>"] --> UIL["immediate_ui · microui_glue · file_browser<br/>drag_drop · vector_font · icon_font<br/>unicode_data"]
-    NET["<b>Online</b>"] --> NETL["peer_to_peer · virtual_lan · freenet<br/>spacetimedb · openid_connect · ai_messaging"]
+    NET["<b>Online</b>"] --> NETL["peer_to_peer · virtual_lan · freenet<br/>spacetimedb · openid_connect"]
     WEB["<b>Web</b>"] --> WEBL["web_build · web_file_server<br/>browser_extension · browser_automation"]
     TERM["<b>Terminal</b>"] --> TERML["terminal_ui · virtual_terminal<br/>terminal_multiplexer"]
     PLUG["<b>Plug-ins</b>"] --> PLUGL["godot_extension · openfx"]

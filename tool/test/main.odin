@@ -26,7 +26,7 @@
 //                                           they build first, so it takes a while). A check runs when a package it depends on is selected. Without a browser on the machine it says so and does not fail.
 //                                           It also plays the demo scripts in the page of each changed library (page_scripts.odin; every page with --all)
 //     odin run tool/test -- --setup --since <commit> --committed   the same for what changed since a commit (the selective GitHub run)
-//     odin run tool/test -- --setup ai_messaging   which vendor libraries a machine has to build before testing these packages (setup.odin; the GitHub workflow uses it)
+//     odin run tool/test -- --setup peer_to_peer   which vendor libraries a machine has to build before testing these packages (setup.odin; the GitHub workflow uses it)
 //     odin run tool/test -- --update-web    write the list of the packages that build for the web again (tool/test/web_packages.txt, see web.odin)
 //
 // Every run also checks the README and .vscode rules of the libraries (docsProblems below), that no added line says something of one setup only

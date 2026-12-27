@@ -326,7 +326,7 @@ Freenet (`RendezvousFreenet`, the mailbox, `freenet/light`) is the meeting place
 - **Meeting:** two programs that know only a room name find each other and punch a direct UDP path, usually in a few seconds. This is what Freenet is good at.
 - **Delay:** a write is stored in 50 ms to 2 s; the other side sees it at its next poll (100 to 200 ms in the mailbox), so one way is about 0.3 to 2 s. There is no push for a client that is not a ring peer, so it cannot get below the poll interval.
 - **Rate:** one room takes about 7 updates a second, a few kB/s of small notes; notes that arrive in a burst are mostly dropped and a lost update is never sent again. Blob contracts (files) carry 50 to 300 kB/s over 8 lanes, and the public network is slower at some hours (75 and even 15 kB/s were seen).
-- **Fits:** lobbies, matchmaking, chat, turn based moves, saves, maps and mods (a file of a few MB in seconds to a minute, `ai_messaging` uses it when no direct path exists).
+- **Fits:** lobbies, matchmaking, chat, turn based moves, saves, maps and mods (a file of a few MB in seconds to a minute, a private messaging program uses it when no direct path exists).
 - **Does not fit:** anything real time (movement or shooting at 20 to 60 updates a second). A player with no direct path (both ends behind NATs that cannot be punched) plays only with a relay (DERP, off by default, or TURN); over the mailbox the connection stays and text goes, the game is not playable.
 - The numbers: `freenet/tool/speed` (room notes), `freenet/tool/chunk` (one blob), `freenet/tool/file` (a whole file), details in `freenet/AGENTS.md`.
 

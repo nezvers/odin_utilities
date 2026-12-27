@@ -2,7 +2,7 @@
 
 What is not obvious from the code of this library. The rules that hold for every library, the commands and the map of the libraries are in [../AGENTS.md](../AGENTS.md); the user facing description is in README.md.
 
-Terminal user interface: cells, a diff renderer, an input parser, backends. Built for `ai_messaging/tool/amsg` first (its typed line, output above it, a status line) and for a terminal program of our own later. Written from scratch; `references/hnoss`, `references/wncurses` and `references/PDCurses` (git ignored checkouts) were read for ideas, nothing is copied.
+Terminal user interface: cells, a diff renderer, an input parser, backends. Built for a terminal chat program first (its typed line, output above it, a status line) and for a terminal program of our own later. Written from scratch; `references/hnoss`, `references/wncurses` and `references/PDCurses` (git ignored checkouts) were read for ideas, nothing is copied.
 
 ## Shape (like the platform interface of Karl2D)
 - `tui.odin`: `Tui` (all state, caller owned memory: `TuiConfig` takes the cells, the output buffer, the event ring, the paste buffer; nothing allocates), `Backend` (a table of procedures `#all_or_none`, `state` is the backend's own struct), `TuiInit/TuiClose/TuiPoll/TuiNextEvent/TuiPushEvent/TuiResizeScreen`.

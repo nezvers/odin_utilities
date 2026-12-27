@@ -2,7 +2,7 @@
 package light
 
 // A gateway of our own on loopback UDP, written from the same wire facts as the client (the other end of the session). It is a test double,
-// kept in the package so that the tests of programs that use the light node (ai_messaging) can run against it without the internet. It keeps
+// kept in the package so that the tests of programs that use the light node (a private messaging program) can run against it without the internet. It keeps
 // rooms (the merge of the room contract through freenet.RoomNotesMerge), answers Connect, Get, Put by hash (NeedCode until it has seen the
 // code), Put as a stream and Update, sends big states as a stream of fragments and drops the first copy of some client packets, so
 // retransmission is part of every run. Not for any use but tests: it has no limits worth the name and trusts every client.

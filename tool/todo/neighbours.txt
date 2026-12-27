@@ -7,9 +7,8 @@ atlas_packer: vector_font sprite_animation tilemap
 demo_kit: immediate_ui reports input_binding
 reports: immediate_ui demo_kit
 input_binding: immediate_ui demo_kit first_person_controller
-peer_to_peer: ai_messaging web_file_server virtual_lan
-virtual_lan: peer_to_peer ai_messaging
-ai_messaging: peer_to_peer web_file_server
+peer_to_peer: web_file_server virtual_lan
+virtual_lan: peer_to_peer
 web_file_server: web_build peer_to_peer browser_extension
 web_build: web_file_server browser_extension
 browser_extension: web_build web_file_server

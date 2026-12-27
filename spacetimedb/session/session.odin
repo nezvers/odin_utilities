@@ -217,7 +217,7 @@ relayList :: proc(list: string, out: ^[RELAY_MAX]string) -> (count: int, ok: boo
 
 // The fastest relay, of the game's own when it names some, else of a few public ones, connected before the invite is made (the invite then carries it); the connection takes a moment, so the
 // gathering waits for it. The host is also the key of a room at that relay (`DerpChannelKey` of the room name): a guest that knows the name and the relay number asks the relay who is there and
-// gets the invite from the host, as in ai_messaging (channels).
+// gets the invite from the host, as in a private messaging program (channels).
 @(private)
 derpBegin :: proc(link: ^p2p.Link, host: ^Host) -> bool {
     own: [RELAY_MAX]string
@@ -322,7 +322,7 @@ HostAcceptReply :: proc(host: ^Host, reply_text: string) -> bool {
     return accepted
 }
 
-// Reading the events of the link, as ai_messaging does: a relay that failed or moved, a friend who came or went. The last one is kept as a notice for the window.
+// Reading the events of the link, as a private messaging program does: a relay that failed or moved, a friend who came or went. The last one is kept as a notice for the window.
 @(private)
 linkEvents :: proc(link: ^p2p.Link, notice: []u8, notice_length: ^int, guest: bool) -> (peer_failed: bool, host_found: bool) {
     say :: proc(notice: []u8, notice_length: ^int, text: string) {

@@ -31,6 +31,6 @@ or `wait_for.Until(20, poll)`, where `poll(user)` does a turn of the work and sa
 ## Used by
 - `demo_kit`: `kit.WaitUntil(check, message, seconds)` waits in real time and multiplies by `TimeScale`, which the test programs take from `Scale()`.
 - The timeouts of `spacetimedb` (a request, the handshake of a websocket, the start of a server, a wait for a message), `openid_connect` (a request) and the stages of the arena session are multiplied by their `TimeScale`, set from `Scale()` when the program starts: run the arena with `ODIN_SLOW=3` on a slow computer.
-- The tests of the libraries that talk to servers, sockets or threads (`spacetimedb`, `ai_messaging`, `openid_connect`, `scene_prefabs`) poll with deadlines, not with counts of turns.
+- The tests of the libraries that talk to servers, sockets or threads (`spacetimedb`, `openid_connect`, `scene_prefabs`) poll with deadlines, not with counts of turns.
 
 Tests: `odin test .` (also `ODIN_SLOW=3 odin test .`).

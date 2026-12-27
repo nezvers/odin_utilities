@@ -96,7 +96,7 @@ lost datagram stalls an ordered stream for a round trip, which is the case that 
 | Rooms with a host and guests, a star | yes, as `Link` roles and the `Rendezvous` rooms | `link.odin`, `rendezvous.odin` |
 | A room directory and an unauthenticated mailbox over Freenet | yes | `rendezvous_freenet.odin`, `mailbox*.odin` |
 | Random secrets | `core:crypto` | |
-| Host migration by a race on a name | yes (amsg `.AUTO`, `after_host_loss`, goodbye) | `ai_messaging` |
+| Host migration by a race on a name | yes (amsg `.AUTO`, `after_host_loss`, goodbye) | a private messaging program |
 | Fixed capacity threads, lanes | yes | `thread_lanes` |
 | Metrics, OpenTelemetry | no | |
 
