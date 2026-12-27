@@ -152,9 +152,9 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
   - bob: `* folder transfer 1 from alice done, 1830211 bytes, saved as received/my_project`
   - alice: `* folder transfer 1 to bob done, 1830211 bytes`
 - Where files land: the `received` folder in the current folder (change with `--dir other_folder`). An existing name is never overwritten:
-  a second `my_project` arrives as `my_project (1)`. With `--update-files` a file that has the name and the size of one already there is updated
+  a second `my_project` arrives as `my_project (1)`. With `--update-files` a file that has the name of one already there (of any size) is updated
   instead: the sender and you compare the file in blocks of 512 bytes, only the blocks that differ travel, and the new file replaces the old one
-  (a cancelled update leaves the old file untouched). A file of another size, a folder and a path through the host to a third member arrive whole as before.
+  (a cancelled update leaves the old file untouched). A folder and a path through the host to a third member arrive whole as before.
 - Skip the question with `--auto-accept` (start bob as `amsg my-team --name bob --auto-accept`). Do that only for members you trust.
 - Folders:
   - Arrive as one new folder, all or nothing: built as `my_project.part` and renamed when the sha256 of the whole stream matched.
@@ -484,7 +484,7 @@ and could try passwords against them offline: use a long random one. A typed `--
 | `--host` / `--guest` | force the role (default: the first to start hosts, the others find it) |
 | `--dir DIR` | where received files and folders land (default `received`) |
 | `--auto-accept` | accept every offered file or folder without asking (only for members you trust) |
-| `--update-files` | a file with the name and size of one in `--dir` is updated block by block and replaces it (a sender of this version; the host or a path to it) |
+| `--update-files` | a file with the name of one in `--dir` is updated block by block and replaces it (a sender of this version; the host or a path to it) |
 | `--max-mb N` | the largest transfer you accept, in MB (default 1024; 0 means the default) |
 | `--exclude name` / `--include-git` / `--keep-exec` | what a folder you send leaves out (repeatable, `*.ext` works; `.git`, `node_modules`, `__pycache__`, `.DS_Store` by default), keep `.git`, restore executable bits of received files |
 | `--verbose` | show everything, not only what members say and what needs you (section 2, "What it prints") |
