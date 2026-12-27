@@ -17,6 +17,7 @@
 package block_sync
 
 import "core:encoding/endian"
+import "base:intrinsics"
 import "core:hash"
 
 BLOCK_MAX  :: 512
@@ -226,23 +227,26 @@ ResyncReceiver :: struct {
     seek:       ^Seek,          // seek mode: the search over the old copy (nil: blocks are compared by position)
 }
 
-// Seek mode: the buffers it needs, from the caller (`ResyncSeekBuffers`): about 20 bytes per block and `SEEK_WINDOW`
+// Seek mode: the buffers it needs, from the caller (`ResyncSeekBuffers`): about 22 bytes per block and `SEEK_WINDOW`
 SeekBuffers :: struct {
     hashes: []u64,              // what the sender said of each block
     table:  []u32,              // rolling checksum -> first block (index + 1) with it, a power of two long
     next:   []u32,              // the next block (index + 1) with the same slot
     have:   []byte,             // as the positional mode: 1 = asked for and not here yet
     window: []byte,
+    filter: []u64,              // a bit per hashed checksum (16 bits per block): most positions of an unrelated old copy end here, without a look at the table
 }
 
 ResyncSeekBuffers :: proc(blocks: int, allocator := context.allocator) -> SeekBuffers {
     slots := 16
     for slots < blocks * 2 { slots *= 2 }
-    return {hashes = make([]u64, blocks, allocator), table = make([]u32, slots, allocator), next = make([]u32, blocks, allocator), have = make([]byte, blocks, allocator), window = make([]byte, SEEK_WINDOW, allocator)}
+    bits := 1024
+    for bits < blocks * 16 { bits *= 2 }
+    return {hashes = make([]u64, blocks, allocator), table = make([]u32, slots, allocator), next = make([]u32, blocks, allocator), have = make([]byte, blocks, allocator), window = make([]byte, SEEK_WINDOW, allocator), filter = make([]u64, bits / 64, allocator)}
 }
 
 ResyncSeekBuffersFree :: proc(buffers: ^SeekBuffers) {
-    delete(buffers.hashes); delete(buffers.table); delete(buffers.next); delete(buffers.have); delete(buffers.window)
+    delete(buffers.hashes); delete(buffers.table); delete(buffers.next); delete(buffers.have); delete(buffers.window); delete(buffers.filter)
     buffers^ = {}
 }
 
@@ -274,11 +278,12 @@ ResyncRecvInit :: proc(receiver: ^ResyncReceiver, data: []byte, block: int, scra
 // Seek mode: `access` is the NEW buffer (read and written, of the length the sender announces), `old` the stale copy of any length that is only read. `seek` and `buffers` live as long as the receiver.
 ResyncRecvInitSeek :: proc(receiver: ^ResyncReceiver, seek: ^Seek, access: Access, old: Access, block: int, buffers: SeekBuffers) {
     count := ResyncBlocks(access.length, block)
-    assert(block > 0 && block <= BLOCK_MAX && len(buffers.hashes) >= count && len(buffers.next) >= count && len(buffers.have) >= count && len(buffers.window) >= block * 2 && len(buffers.table) >= 16)
+    assert(block > 0 && block <= BLOCK_MAX && len(buffers.hashes) >= count && len(buffers.next) >= count && len(buffers.have) >= count && len(buffers.window) >= block * 2 && len(buffers.table) >= 16 && len(buffers.filter) >= 16)
     seek^ = {old = old, buffers = buffers, full_blocks = access.length / block}
     receiver^ = {access = access, block = block, have = buffers.have[:count], seek = seek}
     for &flag in receiver.have { flag = 0 }
     for &slot in buffers.table { slot = 0 }
+    for &word in buffers.filter { word = 0 }
 }
 
 ResyncRecvInitAccess :: proc(receiver: ^ResyncReceiver, access: Access, block: int, scratch: []byte) {
@@ -372,6 +377,13 @@ ResyncRecvFound :: proc(receiver: ^ResyncReceiver) -> int {
     return receiver.seek.found if receiver.seek != nil else 0
 }
 
+// The bit of a checksum in the filter: a multiplicative hash, so it does not repeat the low bits that the table slot uses
+@(private)
+seekBit :: proc(seek: ^Seek, weak: u32) -> u32 {
+    bits := u32(len(seek.buffers.filter) * 64)
+    return (weak * 0x9E3779B1) >> (32 - u32(intrinsics.count_trailing_zeros(bits)))
+}
+
 @(private)
 seekSlot :: proc(seek: ^Seek, weak: u32) -> int {
     return int(weak) & (len(seek.buffers.table) - 1)
@@ -399,6 +411,8 @@ seekBegin :: proc(receiver: ^ResyncReceiver) {
         slot := seekSlot(seek, u32(seek.buffers.hashes[j]))
         seek.buffers.next[j] = seek.buffers.table[slot]
         seek.buffers.table[slot] = u32(j + 1)
+        bit := seekBit(seek, u32(seek.buffers.hashes[j]))
+        seek.buffers.filter[bit >> 6] |= 1 << (bit & 63)
     }
     for &flag in receiver.have { flag = 1 }
     if full < len(receiver.have) {
@@ -450,36 +464,66 @@ ResyncRecvStep :: proc(receiver: ^ResyncReceiver, budget: int) {
     block := receiver.block
     left := budget
     for left > 0 && seek.pos + block <= seek.old.length && seek.found_full < seek.full_blocks {
-        if !seekFill(receiver, block + 1 if seek.pos + block < seek.old.length else block) { receiver.failed = true; return }
+        // the window of the old copy must hold this position and the byte that comes in when it moves: a check that is nearly always true, the call is the exception
+        need := block + 1 if seek.pos + block < seek.old.length else block
+        if seek.pos < seek.start || seek.pos + need > seek.start + seek.filled {
+            if !seekFill(receiver, need) { receiver.failed = true; return }
+        }
         window := seek.buffers.window[seek.pos - seek.start:]
         if !seek.weak_valid {
             seek.weak_a, seek.weak_b = weakSum(window[:block])
             seek.weak_valid = true
         }
-        weak := seek.weak_a | seek.weak_b << 16
-        slot := seekSlot(seek, weak)
-        matched := false
-        previous: u32 = 0
-        for index := seek.buffers.table[slot]; index != 0; {
-            j := int(index - 1)
-            theirs := seek.buffers.hashes[j]
-            if u32(theirs) == weak && u32(theirs >> 32) == hash.fnv32a(window[:block]) {
-                seekTake(receiver, j, window[:block])
-                if receiver.failed { return }
-                receiver.have[j] = 0
-                seek.found_full += 1
-                if previous == 0 { seek.buffers.table[slot] = seek.buffers.next[j] } else { seek.buffers.next[int(previous - 1)] = seek.buffers.next[j] }
-                matched = true
-                break
+        // the fast path: roll along the window while the filter says that no block has this checksum; the state is in locals so that it stays in registers
+        {
+            filter := seek.buffers.filter
+            shift := 32 - u32(intrinsics.count_trailing_zeros(u32(len(filter) * 64)))
+            all := seek.buffers.window
+            pos := seek.pos - seek.start
+            last := min(seek.filled - block - 1, seek.old.length - block - 1 - seek.start)       // the last window position that can still roll on inside of the buffer
+            a, b := seek.weak_a, seek.weak_b
+            rolled := 0
+            for pos <= last && rolled < left {
+                bit := ((a | b << 16) * 0x9E3779B1) >> shift
+                if filter[bit >> 6] & (1 << (bit & 63)) != 0 { break }
+                gone := u32(all[pos])
+                a = (a - gone + u32(all[pos + block])) & 0xFFFF
+                b = (b - u32(block) * gone + a) & 0xFFFF
+                pos += 1
+                rolled += 1
             }
-            previous = index
-            index = seek.buffers.next[j]
+            seek.weak_a, seek.weak_b = a, b
+            seek.pos += rolled
+            left -= rolled
+            if rolled > 0 { continue }          // the window may need a refill for the new place: from the top
         }
-        if matched {
-            seek.pos += block
-            seek.weak_valid = false
-            left -= block
-            continue
+        weak := seek.weak_a | seek.weak_b << 16
+        bit := seekBit(seek, weak)
+        if seek.buffers.filter[bit >> 6] & (1 << (bit & 63)) != 0 {
+            slot := seekSlot(seek, weak)
+            matched := false
+            previous: u32 = 0
+            for index := seek.buffers.table[slot]; index != 0; {
+                j := int(index - 1)
+                theirs := seek.buffers.hashes[j]
+                if u32(theirs) == weak && u32(theirs >> 32) == hash.fnv32a(window[:block]) {
+                    seekTake(receiver, j, window[:block])
+                    if receiver.failed { return }
+                    receiver.have[j] = 0
+                    seek.found_full += 1
+                    if previous == 0 { seek.buffers.table[slot] = seek.buffers.next[j] } else { seek.buffers.next[int(previous - 1)] = seek.buffers.next[j] }
+                    matched = true
+                    break
+                }
+                previous = index
+                index = seek.buffers.next[j]
+            }
+            if matched {
+                seek.pos += block
+                seek.weak_valid = false
+                left -= block
+                continue
+            }
         }
         if seek.pos + block < seek.old.length {
             gone := u32(window[0])
