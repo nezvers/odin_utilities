@@ -23,6 +23,9 @@ GpuDrawer :: struct {
     soft_shadows:  bool,    // Soft reads the map with the 16 tap kernel (else it looks as Hard)
     sky_light:     bool,    // the model can be lit by the image based light of a sky in place of the flat ambient
     ambient_occlusion: bool, // that sky light can be darkened by the ambient occlusion of the model
+    // how the resolution of that ambient occlusion is chosen from the next draw on, and whether the last draw made it at half resolution; nil: not offered
+    occlusion_resolution: proc(resolution: rlight.GtaoResolution),
+    occlusion_half:       proc() -> bool,
 }
 
 gpu_drawer: GpuDrawer

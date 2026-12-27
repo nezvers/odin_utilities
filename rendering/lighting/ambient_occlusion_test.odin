@@ -70,3 +70,27 @@ test_gtao_auto_decides_by_the_median :: proc(t: ^testing.T) {
     testing.expect(t, !GtaoAutoBegin(&slow, GTAO_DEFAULT, 800, 600))
     testing.expect(t, !GtaoAutoHalf(slow))
 }
+
+// Full and Half force the setting and never time; Auto times while it decides and then follows the decision
+@(test)
+test_gtao_resolve_follows_the_choice :: proc(t: ^testing.T) {
+    a: GtaoAuto
+    settings: GtaoSettings = GTAO_DEFAULT
+    settings.half_resolution = true
+    testing.expect(t, !GtaoResolve(&a, .Full, &settings, 1280, 720))
+    testing.expect(t, !settings.half_resolution)
+    testing.expect(t, !GtaoResolve(&a, .Half, &settings, 1280, 720))
+    testing.expect(t, settings.half_resolution)
+    testing.expect_value(t, a.frames, 0)
+    timed: int
+    for _ in 0 ..< GTAO_AUTO_WARM + GTAO_AUTO_SAMPLES {
+        if GtaoResolve(&a, .Auto, &settings, 1280, 720) {
+            testing.expect(t, !settings.half_resolution)
+            GtaoAutoAdd(&a, 4)
+            timed += 1
+        }
+    }
+    testing.expect_value(t, timed, GTAO_AUTO_SAMPLES)
+    testing.expect(t, !GtaoResolve(&a, .Auto, &settings, 1280, 720))
+    testing.expect(t, settings.half_resolution)
+}

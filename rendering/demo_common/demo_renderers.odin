@@ -57,6 +57,8 @@ State :: struct {
     tangents:  [][2]rcam.Vec3,
     camera:    rcam.Camera,
     normal_maps, material_maps, smooth, nearest, shadows, sky, occlusion: bool,
+    occlusion_half: bool,                 // the ambient occlusion forced to half resolution (else the renderer measures and picks)
+    occlusion_drawn_half: bool,           // the GPU view has it at half resolution
     shadow_quality: rlight.ShadowQuality,    // with the switch on: Hard, Soft or Cascaded
     view_dirty: bool,
     gpu_ready:  bool,                     // the sample is on the GPU
@@ -308,6 +310,11 @@ draw :: proc(ctx: ^kit.Context) {
     if state.has_animation { kit.Toggle(ctx, {GPU_X + VIEW_WIDTH - 150, VIEW_Y - 30, 150, 26}, "Play animation", &state.walk) }
     // over the GPU view, only with the sky light it darkens (the left column is full)
     if state.sky && gpu_drawer.sky_light && gpu_drawer.ambient_occlusion && kit.Toggle(ctx, {GPU_X + 180, VIEW_Y - 30, 150, 26}, "Ambient occlusion", &state.occlusion) { state.view_dirty = true }
+    // the resolution of the ambient occlusion, above the GPU view: what the renderer drew it at, and a switch that forces half
+    if state.sky && state.occlusion && gpu_drawer.ambient_occlusion && gpu_drawer.occlusion_half != nil {
+        kit.DrawText(ctx, fmt.tprintf("Occlusion drawn at %s (%s)", "half" if state.occlusion_drawn_half else "full", "forced" if state.occlusion_half else "Auto"), {GPU_X, 26}, 16, kit.DARK_GRAY)
+        if kit.Toggle(ctx, {GPU_X + VIEW_WIDTH - 150, 20, 150, 26}, "Half resolution", &state.occlusion_half) { state.view_dirty = true }
+    }
     for x, i in ([2]f32{SOFTWARE_X, GPU_X}) {
         rect: kit.Rect = {x, VIEW_Y, VIEW_WIDTH, VIEW_HEIGHT}
         if state.views[i] != kit.TEXTURE_NONE { kit.DrawTexture(ctx, state.views[i], rect) }
@@ -346,7 +353,9 @@ refresh :: proc(ctx: ^kit.Context) {
         shadows: rlight.ShadowQuality = state.shadow_quality if state.shadows && gpu_drawer.shadows else .Off
         sky: bool = state.sky && gpu_drawer.sky_light
         occlusion: bool = sky && state.occlusion && gpu_drawer.ambient_occlusion
+        if gpu_drawer.occlusion_resolution != nil { gpu_drawer.occlusion_resolution(.Half if state.occlusion_half else .Auto) }
         gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, state.pixels[1], normal_maps, material_maps, shadows, SUN if shadows != .Off || sky else {}, sky_atlas[:] if sky else nil, occlusion)
+        state.occlusion_drawn_half = occlusion && gpu_drawer.occlusion_half != nil && gpu_drawer.occlusion_half()
         // what the software renderer draws with the same features, to compare with
         reference: rsoft.Target = {width = VIEW_WIDTH, height = VIEW_HEIGHT, pixels = make([]u8, len(state.pixels[0]), context.temp_allocator), depth = make([]f32, len(state.depth), context.temp_allocator)}
         // under the GPU's sun, with the software shadow when the GPU draws one (Soft and Cascaded are compared with the Hard map)
@@ -661,6 +670,14 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || !gpu_drawer.sky_light || !gpu_drawer.ambient_occlusion || occlusionShows() }, "the ambient occlusion darkens the inside of the torus and lightens nothing"),
     kit.Capture("renderers_ambient_occlusion"),
     kit.Wait(1),
+    // at half resolution (what a slow GPU gets by itself): the passes on targets of half the size, the visibility brought up to the view
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.occlusion_half = true; state.view_dirty = true; return true }, "the half resolution switch is turned on"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || gpu_drawer.occlusion_half == nil || state.occlusion_drawn_half }, "the renderer drew the ambient occlusion at half resolution"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || !gpu_drawer.sky_light || !gpu_drawer.ambient_occlusion || occlusionShows() }, "at half resolution it darkens the inside of the torus too and lightens nothing"),
+    kit.Capture("renderers_ambient_occlusion_half"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.occlusion_half = false; state.view_dirty = true; return true }, "the half resolution switch is turned off"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.sky = false; state.occlusion = false; state.view_dirty = true; return true }, "both are turned off again"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture again"),

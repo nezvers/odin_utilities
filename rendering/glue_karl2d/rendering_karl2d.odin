@@ -21,6 +21,7 @@ import "base:runtime"
 import "core:math"
 import "core:slice"
 import "core:strings"
+import "core:time"
 import k2 "../../karl2d"
 import rcam "../camera"
 import rlight "../lighting"
@@ -81,6 +82,13 @@ Renderer :: struct {
     ao:           AmbientOcclusion,
     ao_state:     int,
     ao_depth:     k2.R3d_Shader,
+    // the quality (High from RendererInit), how the resolution is chosen (Auto: measured by `ao_auto` between two waits on `ao_probe`), and
+    // whether the last `ModelDraw` darkened the sky light by it
+    ao_quality:    rlight.GtaoQuality,
+    ao_resolution: rlight.GtaoResolution,
+    ao_auto:       rlight.GtaoAuto,
+    ao_probe:      RenderTarget,
+    ao_drawn:      bool,
 }
 
 // The ramp that turns the half Lambert of the layer (`n . l * 0.5 + 0.5`) into `max(n . l, 0)`. Call once after the window is open.
@@ -97,6 +105,7 @@ RendererInit :: proc(renderer: ^Renderer) {
     renderer.ramp = k2.create_texture(RAMP_SIZE, 1, .RGBA_8_Norm)
     k2.update_texture(renderer.ramp, pixels[:], {0, 0, RAMP_SIZE, 1})
     k2.set_texture_filter(renderer.ramp, .Linear)
+    renderer.ao_quality = rlight.GTAO_DEFAULT.quality
     // the sky light's shader: rendering's lighting text at its marker of both languages; without it a sky light draws as the plain look
     splice :: proc(text, lighting: string) -> string {
         at: int = strings.index(text, LIGHTING_MARKER)
@@ -114,6 +123,7 @@ RendererUnload :: proc(renderer: ^Renderer) {
     if renderer.sky_atlas != k2.TEXTURE_NONE { k2.destroy_texture(renderer.sky_atlas) }
     if renderer.sky_shader != {} { k2.r3d_shader_destroy(renderer.sky_shader) }
     AoUnload(&renderer.ao)
+    TargetUnload(&renderer.ao_probe)
     if renderer.ao_depth != {} { k2.r3d_shader_destroy(renderer.ao_depth) }
     renderer^ = {}
 }
@@ -382,6 +392,7 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
         }
     }
     occlusion: bool = sky && ambient_occlusion && drawOcclusion(renderer, model, camera, view, target)
+    renderer.ao_drawn = occlusion
     k2.r3d_begin_scene(view, environment)
     order, order_err := make([]int, len(model.chunks), context.temp_allocator)
     if order_err != nil { return }
@@ -435,6 +446,15 @@ drawOcclusion :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, vi
     if renderer.ao_state != 1 || model.radius <= 0 { return false }
     size: [2]int = target.size if target != nil else {k2.get_screen_width(), k2.get_screen_height()}
     if !AoFit(&renderer.ao, size.x, size.y) { return false }
+    settings: rlight.GtaoSettings = rlight.GtaoModelSettings(model.radius)
+    settings.quality = renderer.ao_quality
+    // Auto times the prepass and the passes at full resolution on a few draws, between two waits for the GPU
+    time_it: bool = rlight.GtaoResolve(&renderer.ao_auto, renderer.ao_resolution, &settings, size.x, size.y)
+    start: time.Tick
+    if time_it {
+        time_it = GpuWait(&renderer.ao_probe)
+        start = time.tick_now()
+    }
     AoDepthBegin(&renderer.ao)
     k2.r3d_begin_scene(view, k2.r3d_environment_default())
     material: k2.R3d_Material = k2.r3d_material_default()
@@ -446,9 +466,18 @@ drawOcclusion :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, vi
         k2.r3d_draw_one(chunk.mesh, material, 1)
     }
     k2.r3d_end_scene()
-    AoRun(&renderer.ao, rlight.GtaoModelSettings(model.radius), camera.fov * 180 / math.PI, view)
+    AoRun(&renderer.ao, settings, camera.fov * 180 / math.PI, view)
+    if time_it && GpuWait(&renderer.ao_probe) {
+        rlight.GtaoAutoAdd(&renderer.ao_auto, f32(time.duration_milliseconds(time.tick_since(start))))
+    }
     if target != nil { k2.set_render_texture(target.texture) }
     return renderer.ao.result != {}
+}
+
+// The last `ModelDraw` darkened the sky light by the ambient occlusion, and whether it was made at half resolution (`renderer.ao_resolution` Half,
+// or Auto that decided so)
+ModelOcclusion :: proc(renderer: ^Renderer) -> (drawn: bool, half: bool) {
+    return renderer.ao_drawn, renderer.ao_drawn && renderer.ao.result_half
 }
 
 // The material of a part: its color and texture, cutout or blend, and the maps that are switched on
