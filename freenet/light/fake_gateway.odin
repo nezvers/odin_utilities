@@ -11,7 +11,7 @@ package light
 // the whole state comes back for a Get (a stream of fragments paced over several pumps, the first one shorter above 64 kB as the public network
 // does it). Any contract whose code hash is not the blob's stays a room.
 //
-// FakeGatewayStart opens it on a loopback port, `public_hex` is the key for `Gateway.key_hex`; FakeGatewayPump (every loop of the test) serves it.
+// FakeGatewayStart opens it on a loopback port (0: one the system picks, see FakeGatewayAddress), `public_hex` is the key for `Gateway.key_hex`; FakeGatewayPump (every loop of the test) serves it.
 
 import "core:crypto"
 import "core:crypto/aes"
@@ -66,6 +66,8 @@ FakeGateway :: struct {
     socket: net.UDP_Socket,
     secret: [32]u8,
     public_hex: [64]u8,
+    address: [24]u8,                 // "127.0.0.1:port" of the bound socket (FakeGatewayAddress)
+    address_length: int,
     sessions: [32]FakeSession,
     rooms: [4]FakeRoom,
     blobs: [16]FakeBlob,
@@ -193,6 +195,11 @@ fakePaceAnswer :: proc(gateway: ^FakeGateway, session: ^FakeSession) {
     }
 }
 
+// Where the gateway listens: start it on port 0 and the system picks a free one, so test programs run side by side never clash on a fixed port.
+FakeGatewayAddress :: proc(gateway: ^FakeGateway) -> string {
+    return string(gateway.address[:gateway.address_length])
+}
+
 FakeGatewayStart :: proc(gateway: ^FakeGateway, port: int, refuse: int = 0) -> bool {
     socket, error := net.make_bound_udp_socket(net.IP4_Loopback, port)
     if error != nil {
@@ -201,6 +208,12 @@ FakeGatewayStart :: proc(gateway: ^FakeGateway, port: int, refuse: int = 0) -> b
     }
     net.set_blocking(socket, false)
     gateway.socket = socket
+    bound, bound_error := net.bound_endpoint(socket)
+    if bound_error != nil {
+        net.close(socket)
+        return false
+    }
+    gateway.address_length = len(fmt.bprintf(gateway.address[:], "127.0.0.1:%d", bound.port))
     gateway.refuse_intros = refuse
     public: [32]u8
     crypto.rand_bytes(gateway.secret[:])
