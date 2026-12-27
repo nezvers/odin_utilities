@@ -30,13 +30,13 @@ MeasureCase :: struct {
     name:    string,
     ao:      bool,
     quality: rlight.GtaoQuality,
-    half:    bool,
+    resolution: b3_odin.GpuAoResolution,
 }
 
 @(private)
 MEASURE_CASES :: [?]MeasureCase{
-    {"AO off", false, .High, false}, {"AO Medium", true, .Medium, false}, {"AO High", true, .High, false}, {"AO Ultra", true, .Ultra, false},
-    {"AO Medium half", true, .Medium, true}, {"AO High half", true, .High, true},
+    {"AO off", false, .High, .FULL}, {"AO Medium", true, .Medium, .FULL}, {"AO High", true, .High, .FULL}, {"AO Ultra", true, .Ultra, .FULL},
+    {"AO Medium half", true, .Medium, .HALF}, {"AO High half", true, .High, .HALF},
 }
 
 @(private)
@@ -75,6 +75,9 @@ measureScript :: proc(steps: []kit.Step) -> int {
     add(steps, &count, kit.Wait(MEASURE_WARM))
     add(steps, &count, kit.Check(proc(ctx: ^kit.Context) -> bool {
         measure_host.ctx.pause = true
+        // the warm frames ran with the default resolution, AUTO: what it chose on this machine
+        a: rlight.GtaoAuto = b3_odin.gpu_ao_auto
+        fmt.printfln("[MEASURE] AO resolution auto: %s (full resolution passes %.3f ms, budget %.1f)", "half" if rlight.GtaoAutoHalf(a) else "full" if a.decided else "not decided", rlight.GtaoAutoMedian(a), rlight.GTAO_AUTO_BUDGET_MS)
         return true
     }, "the sample is paused: every case draws the same scene"))
     for _ in 0 ..< MEASURE_ROUNDS * len(MEASURE_CASES) {
@@ -83,7 +86,7 @@ measureScript :: proc(steps: []kit.Step) -> int {
             c: MeasureCase = cases[measure_cursor % len(cases)]
             b3_odin.gpu_render.ao = c.ao
             b3_odin.gpu_render.ao_quality = c.quality
-            b3_odin.gpu_render.ao_half = c.half
+            b3_odin.gpu_render.ao_resolution = c.resolution
             return true
         }, "the next case is set"))
         add(steps, &count, kit.Wait(MEASURE_SETTLE))

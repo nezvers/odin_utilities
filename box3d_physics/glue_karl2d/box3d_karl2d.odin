@@ -12,6 +12,7 @@ package box3d_karl2d
 
 import "core:slice"
 import "core:strings"
+import "core:time"
 import k2 "../../karl2d"
 import b3o ".."
 import rk "../../rendering/glue_karl2d"
@@ -190,7 +191,7 @@ RendererOcclusion :: proc(r: ^Renderer) -> bool {
     return r.ao.result != {}
 }
 
-// The last ambient occlusion was made at half resolution (`gpu_render.ao_half`)
+// The last ambient occlusion was made at half resolution (`gpu_render.ao_resolution`)
 RendererOcclusionHalf :: proc(r: ^Renderer) -> bool {
     return r.ao.result != {} && r.ao.result_half
 }
@@ -260,7 +261,19 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         if len(opaque) > 0 { k2.r3d_instance_buffer_update(r.opaque[kind], 0, raw_data(opaque), len(opaque)) }
     }
     r.ao.result = {}
-    if frame.ao && r.ao_ok && rk.AoFit(&r.ao, width, height) { drawOcclusion(r, frame, camera) }
+    if frame.ao && r.ao_ok && rk.AoFit(&r.ao, width, height) {
+        ao_frame: b3o.GpuFrame = frame
+        if b3o.GpuAoResolve(&ao_frame, width, height) {
+            // the automatic resolution times the passes (the depth prepass included) between two waits, on a few frames only
+            rk.GpuWait(&r.probe)
+            start: time.Tick = time.tick_now()
+            drawOcclusion(r, ao_frame, camera)
+            rk.GpuWait(&r.probe)
+            b3o.GpuAoTimed(f32(time.duration_milliseconds(time.tick_since(start))))
+        } else {
+            drawOcclusion(r, ao_frame, camera)
+        }
+    }
     k2.set_render_texture(r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target
     if environment.shadow.mode != .Off && !drawShadows(r, camera, environment) { environment.shadow = {} }

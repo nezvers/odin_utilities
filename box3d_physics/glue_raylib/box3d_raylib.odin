@@ -9,6 +9,7 @@ package box3d_raylib
 
 import "core:math"
 import "core:strings"
+import "core:time"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 import b3o ".."
@@ -484,7 +485,7 @@ RendererOcclusion :: proc(r: ^Renderer) -> bool {
     return r.ao.result != 0
 }
 
-// The last ambient occlusion was made at half resolution (`gpu_render.ao_half`)
+// The last ambient occlusion was made at half resolution (`gpu_render.ao_resolution`)
 RendererOcclusionHalf :: proc(r: ^Renderer) -> bool {
     return r.ao.result != 0 && r.ao.result_half
 }
@@ -542,7 +543,19 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     if shadow.count > 0 { drawShadows(r, shadow) }
     view_proj: rl.Matrix = rl.Matrix(perspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
     r.ao.result = 0
-    if frame.ao && r.ao_ok && rr.AoFit(&r.ao, width, height) { drawOcclusion(r, frame, view_proj) }
+    if frame.ao && r.ao_ok && rr.AoFit(&r.ao, width, height) {
+        ao_frame: b3o.GpuFrame = frame
+        if b3o.GpuAoResolve(&ao_frame, width, height) {
+            // the automatic resolution times the passes (the depth prepass included) between two waits, on a few frames only
+            rr.GpuWait()
+            start: time.Tick = time.tick_now()
+            drawOcclusion(r, ao_frame, view_proj)
+            rr.GpuWait()
+            b3o.GpuAoTimed(f32(time.duration_milliseconds(time.tick_since(start))))
+        } else {
+            drawOcclusion(r, ao_frame, view_proj)
+        }
+    }
     rl.BeginTextureMode(r.target.texture)
     rl.ClearBackground(background)
     rlgl.DrawRenderBatchActive()
