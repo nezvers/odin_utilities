@@ -11,6 +11,9 @@ odin run demo_karl2d                      # the same demos on Karl2D (needs the 
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+<img src="demo_common/captures/karl2d/app_state_game_states_title.png" alt="The title state: the title has fallen into place and the colors have changed" width="480">
+<img src="demo_common/captures/karl2d/app_state_game_states_play.png" alt="The gameplay state: the player waits for the obstacle, SPACE jumps" width="480">
+
 A state machine of procs: `AppState{enter, exit, update, draw, name}` and `AppStateChange(&current, &new_state)`, which exits the state being left and enters the new one. Any proc may be nil. Plain data, no allocations.
 Tests: `odin test . -strict-style -vet`.
 
