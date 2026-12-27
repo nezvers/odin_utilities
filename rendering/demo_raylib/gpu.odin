@@ -14,7 +14,7 @@ renderer_ready: bool
 model: rr.Model
 
 gpuInstall :: proc() {
-    demo_common.gpu_drawer = {name = "raylib", upload = gpuUpload, unload = gpuUnload, pose = gpuPose, pixels = gpuPixels, normal_maps = true, material_maps = true, blends = true, shadows = rr.SHADOWS_AVAILABLE, sky_light = rr.SHADOWS_AVAILABLE, soft_shadows = rr.SHADOWS_AVAILABLE, occlusion_resolution = gpuOcclusionResolution, occlusion_half = gpuOcclusionHalf, ambient_occlusion = rr.AO_AVAILABLE}
+    demo_common.gpu_drawer = {name = "raylib", upload = gpuUpload, unload = gpuUnload, pose = gpuPose, pixels = gpuPixels, normal_maps = true, material_maps = true, blends = true, shadows = rr.SHADOWS_AVAILABLE, sky_light = rr.SHADOWS_AVAILABLE, soft_shadows = rr.SHADOWS_AVAILABLE, occlusion_resolution = gpuOcclusionResolution, occlusion_half = gpuOcclusionHalf, occlusion_auto = gpuOcclusionAuto, ambient_occlusion = rr.AO_AVAILABLE}
 }
 
 gpuUpload :: proc(vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture) -> bool {
@@ -44,4 +44,8 @@ gpuOcclusionResolution :: proc(resolution: rlight.GtaoResolution) {
 gpuOcclusionHalf :: proc() -> bool {
     _, half := rr.ModelOcclusion(&renderer)
     return half
+}
+
+gpuOcclusionAuto :: proc() -> (decided: bool, half: bool, ms: f32) {
+    return renderer.ao_auto.decided, renderer.ao_auto.half, rlight.GtaoAutoMedian(renderer.ao_auto)
 }

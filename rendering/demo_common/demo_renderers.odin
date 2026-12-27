@@ -495,6 +495,26 @@ occlusionShows :: proc() -> bool {
     return darker > 1_000 && lighter < 50
 }
 
+// Draws with the ambient occlusion on Auto until the renderer decided, at the view's size and at 1280 x 720 (the size a game would ask for), and
+// prints what it measured; false when it never decided
+occlusionAutoDecides :: proc() -> bool {
+    defer free_all(context.temp_allocator)
+    gpu_drawer.occlusion_resolution(.Auto)
+    for size in ([2][2]int{{VIEW_WIDTH, VIEW_HEIGHT}, {1280, 720}}) {
+        pixels: []u8 = make([]u8, size.x * size.y * 4, context.temp_allocator)
+        decided, half: bool
+        ms: f32
+        for _ in 0 ..< rlight.GTAO_AUTO_WARM + rlight.GTAO_AUTO_SAMPLES + 2 {
+            gpu_drawer.pixels(state.camera, size.x, size.y, pixels, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, .Off, SUN, sky_atlas[:], true)
+            decided, half, ms = gpu_drawer.occlusion_auto()
+            if decided { break }
+        }
+        fmt.printfln("[DEMO TEST] ambient occlusion Auto at %d x %d: %s (prepass and passes %.2f ms at full resolution, budget %.1f)", size.x, size.y, "half" if half else "full" if decided else "undecided", ms, rlight.GTAO_AUTO_BUDGET_MS)
+        if !decided { return false }
+    }
+    return true
+}
+
 agrees :: proc() -> bool {
     ok: bool = !state.gpu_ready || (state.parity.both > 1000 && state.parity.only_one * 20 < state.parity.both && state.parity.mean < 6)
     // a failed check says by how much (a page shows no picture to look at)
@@ -678,6 +698,8 @@ script: []kit.Step = {
     kit.Capture("renderers_ambient_occlusion_half"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.occlusion_half = false; state.view_dirty = true; return true }, "the half resolution switch is turned off"),
+    // Auto: the renderer times its passes and picks the resolution by itself (full on a fast GPU, half on a slow one: both pass, the numbers are printed)
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || gpu_drawer.occlusion_auto == nil || occlusionAutoDecides() }, "the renderer decides the resolution of the ambient occlusion by itself"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.sky = false; state.occlusion = false; state.view_dirty = true; return true }, "both are turned off again"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture again"),
