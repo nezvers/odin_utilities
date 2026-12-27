@@ -6,6 +6,7 @@ Shared assets: `assets/` (textures, fonts, sounds, gltf). `references/` is git i
 Stale build outputs in a library folder (`demo.exe`, `*.pdb`, `log.txt`) are git ignored.
 
 ## Agent protocol (token economy)
+- **Machine load (hard rule, since 2026-12-27):** other agents and the user work on the same computer, and two emergency reboots followed a stress run of 36 CPU burners plus 50 test programs. Everything an agent starts together (parallel test jobs, repeated copies of a test, load makers) stays within a quarter of the logical processors (`nproc`, or the processor count of the system; never more than 8 processes at once) and leaves the rest free for the others; no process that only burns CPU, no unbounded loop of starts, every started program under a `timeout`; memory use stays small too (a test program that needs more than 2 GB is run alone). To reproduce a flake that appears under load, use a few copies and a slowed clock or an artificial delay in the test (a sleep in the code under test), never a saturated machine. A stress run says what it starts before it starts, and is stopped by process id when done.
 - Start from this file, then only the `AGENTS.md` of the library in work; the library `README.md` is for users, read it only for its public API.
 - Search before reading: `grep` a name, read the lines around it. Read a source file whole only when editing most of it.
 - Facts live in one place: a library fact in its `AGENTS.md`, a cross library fact here. Keep a note short (what is not obvious from code, why), no history, no copies of code.
