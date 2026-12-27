@@ -57,7 +57,7 @@ SYNC_MIN_SIZE :: 64 * 1024               // below this a whole transfer costs le
 SYNC_MAX_SIZE :: 1 << 30                 // one byte of scratch per block on each side, and the length is a u32 in block_sync
 SYNC_CAPABLE :: u8(1)                    // the capability byte at the end of FILE_OFFER: this sender can update a copy block by block
 SYNC_MESSAGE_MAX :: 6 + blocks.HASH_CHUNK * 8
-SYNC_TEST_BREAK := false                 // tests only: the next update fails its check at the end, to run the fallback
+SYNC_TEST_BREAK: ^Messenger                // tests only: the next update that this receiver finishes fails its check, to run the fallback
 SYNC_BURST :: 64                         // sync messages one pump sends at most
 SLOW_SECRET :: 32                          // hex characters (128 bits) of the secret of a file that goes through Freenet
 SLOW_VERDICT_MS :: 120000                // the verdict of the receiver comes by the mailbox
@@ -266,6 +266,7 @@ InTransfer :: struct {
     sync_offered: bool,                  // the sender can update a copy (SYNC_CAPABLE)
     sync: ^SyncRecv,                     // this transfer updates a copy of the old file in the part file
     replace: bool,                       // the file takes the place of the old one (an update, also after it fell back to a whole transfer)
+    synced: u64,                         // bytes of FILE_SYNC messages received (what the credits count in an update)
     restarted: bool,                     // the update failed: the file comes whole now, a FILE_END of the failed run is ignored
 }
 
@@ -1651,8 +1652,7 @@ MessengerSendFile :: proc(m: ^Messenger, to: u8, path: string, now_ms: i64) -> (
     if MessengerPath(m, to) == .MAILBOX {
         SlowSecretMake(slot)
     }
-    // the blocks of an update are answered one by one: that is a direct path to the host or from it, never one the host forwards
-    slot.sync_offered = slot.secret_length == 0 && (m.is_host || to == HOST_ID) && slot.size >= SYNC_MIN_SIZE && slot.size <= SYNC_MAX_SIZE
+    slot.sync_offered = slot.secret_length == 0 && slot.size >= SYNC_MIN_SIZE && slot.size <= SYNC_MAX_SIZE
     if !OutOffer(m, slot, path, false, 0, now_ms) {
         os.close(file)
         slot^ = {}
@@ -2054,6 +2054,9 @@ SyncOutPump :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64) {
     sync: ^SyncSend = out.sync
     for _ in 0 ..< SYNC_BURST {
         if sync.length == 0 {
+            if !OutRoom(m, out) {
+                break                                // the window of this path is full: the receiver's credits open it
+            }
             sync.length = blocks.ResyncSendNext(&sync.sender, sync.message[:])
             if sync.sender.failed {
                 OutSyncFail(m, out, "cannot read the file (changed while sending?)", now_ms)
@@ -2070,6 +2073,7 @@ SyncOutPump :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64) {
         if !FrameSend(m, out.to, serial.WriterBytes(&writer), now_ms, false) {
             return                                   // the message waits in `sync.message`
         }
+        out.sent += u64(sync.length)                 // the bytes of the messages on the way, as chunks are in a plain transfer
         sync.length = 0
     }
     if sync.length == 0 && blocks.ResyncSendDone(&sync.sender) {
@@ -2153,6 +2157,15 @@ SyncReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
         FrameSend(m, in_.from, serial.WriterBytes(&writer), now_ms, true)
     }
     in_.received = min(in_.size, u64(in_.sync.receiver.arrived) * SYNC_BLOCK)
+    in_.synced += u64(len(message))
+    if in_.synced - in_.credited >= CREDIT_EVERY {
+        in_.credited = in_.synced
+        credit: serial.Writer
+        FrameBegin(&credit, m.scratch[:], .FILE_CREDIT, m.self_id, in_.from)
+        serial.WriteU16(&credit, in_.id)
+        serial.WriteU64(&credit, in_.synced)
+        FrameSend(m, in_.from, serial.WriterBytes(&credit), now_ms, true)
+    }
     Progress(m, in_.from, in_.id, true, in_.received, in_.size, &in_.progress_ms, now_ms)
 }
 
@@ -2404,6 +2417,7 @@ InSyncFallback :: proc(m: ^Messenger, in_: ^InTransfer, reason: string, now_ms: 
     }
     in_.received = 0
     in_.credited = 0
+    in_.synced = 0
     sha2.init_256(&in_.hash)
     EventPush(m, .ERROR, in_.from, fmt.tprintf("the update of %s failed (%s): the file is sent whole", string(in_.name[:in_.name_length]), reason))
     writer: serial.Writer
@@ -2656,8 +2670,8 @@ InReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
         if in_.sync != nil {
             // the copy was updated in place: every block asked for is there, the whole file is hashed as it stands now
             done, verified := blocks.ResyncRecvDone(&in_.sync.receiver)
-            if SYNC_TEST_BREAK {
-                SYNC_TEST_BREAK = false
+            if SYNC_TEST_BREAK == m {
+                SYNC_TEST_BREAK = nil
                 verified = false
             }
             sha2.init_256(&in_.hash)
@@ -4172,14 +4186,14 @@ MessengerUpdateCopyTest :: proc(t: ^testing.T) {
     // an update whose check fails at the end: the file is sent whole and still replaces the old one
     stale[5000] ~= 0x33
     testing.expect(t, os.write_entire_file(target, stale) == nil)
-    SYNC_TEST_BREAK = true
+    SYNC_TEST_BREAK = host.m
     _, started = MessengerSendFile(sender.m, 0, source, p2p.LinkNow())
     testing.expect(t, started)
     testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
         return len(nodes[1].done) == 3 && len(nodes[0].done) == 3
     }, 20000))
     testing.expect(t, sender.done[2].ok && host.done[2].ok)
-    testing.expect(t, !SYNC_TEST_BREAK)
+    testing.expect(t, SYNC_TEST_BREAK == nil)
     testing.expect(t, SameFile(source, target))
     testing.expect(t, !os.exists(fmt.tprintf("%s/big.bin.part", receive)))
     fell_back: bool
@@ -4205,6 +4219,59 @@ MessengerUpdateCopyTest :: proc(t: ^testing.T) {
     testing.expect(t, !SameFile(source, target))
     size, size_ok := PathSize(target)
     testing.expect(t, size_ok && size == SIZE - 1000)
+}
+
+// An update from guest to guest goes through the host like any file frame: the credits of the receiver keep the host's queue within its window.
+@(test)
+MessengerUpdateCopyForwardedTest :: proc(t: ^testing.T) {
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("update-fwd-%x", random)
+    defer delete(channel)
+    folder: string = TempFolder("update_fwd")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    receive: string = fmt.aprintf("%s/b_in", folder)
+    defer delete(receive)
+    source: string = fmt.aprintf("%s/big.bin", folder)
+    defer delete(source)
+    target: string = fmt.aprintf("%s/big.bin", receive)
+    defer delete(target)
+    SIZE :: 3_000_000
+    FillTestFile(source, SIZE)
+    os.make_directory_all(receive)
+    stale, read_error := os.read_entire_file(source, context.allocator)
+    testing.expect(t, read_error == nil)
+    defer delete(stale)
+    for at in ([?]int{10, 1_000_000, 1_000_600, 2_345_678, SIZE - 1}) {
+        stale[at] ~= 0x5A
+    }
+    testing.expect(t, os.write_entire_file(target, stale) == nil)
+
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, lan = true})
+    a: ^Node = NodeOpen({channel = channel, name = "alice", role = .GUEST, lan = true})
+    b: ^Node = NodeOpen({channel = channel, name = "bob", role = .GUEST, lan = true, receive_dir = receive, auto_accept = true, update_existing = true})
+    testing.expect(t, host != nil && a != nil && b != nil)
+    defer NodeClose(host)
+    defer NodeClose(a)
+    defer NodeClose(b)
+    nodes: []^Node = {host, a, b}
+    testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].joined == 2 && nodes[1].connected && nodes[2].connected && nodes[1].joined >= 1 && nodes[2].joined >= 1
+    }))
+    to: u8 = MessengerFindMember(a.m, "bob")
+    testing.expect(t, to != UNKNOWN_ID)
+    _, started := MessengerSendFile(a.m, to, source, p2p.LinkNow())
+    testing.expect(t, started)
+    testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
+        return len(nodes[1].done) == 1 && len(nodes[2].done) == 1
+    }, 30000))
+    testing.expect(t, a.done[0].ok && b.done[0].ok)
+    testing.expect(t, SameFile(source, target))
+    testing.expect(t, !os.exists(fmt.tprintf("%s/big.bin.part", receive)))
+    testing.expect_value(t, a.m.synced_total, u64(blocks.ResyncBlocks(SIZE, SYNC_BLOCK)))
+    testing.expect(t, a.m.synced_blocks >= 1 && a.m.synced_blocks <= 5)
+    testing.expect(t, len(host.errors) == 0)                         // the host dropped no frame
 }
 
 // A folder cut off in the middle (the sender closes) is kept as a staging folder with its manifest; sending the same folder again continues
