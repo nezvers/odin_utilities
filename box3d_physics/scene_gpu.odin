@@ -40,6 +40,7 @@ GpuRenderSettings :: struct {
     // the opaque shapes and the passes of rendering, the shading multiplies its ambient by the result
     ao:           bool,
     ao_quality:   rlight.GtaoQuality,
+    ao_half:      bool,     // the main and denoise passes of the AO at half resolution, then a depth aware upsample
 }
 
 GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High}
@@ -278,6 +279,7 @@ GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
     frame.ao = settings.ao
     frame.gtao = rlight.GTAO_DEFAULT
     frame.gtao.quality = settings.ao_quality
+    frame.gtao.half_resolution = settings.ao_half
     GpuIblUpdate(frame.sun_dir, settings.turbidity)
     frame.sky = {settings.turbidity, GpuSkyFade(frame.sun_dir)}
     frame.ibl_version = gpu_ibl.version

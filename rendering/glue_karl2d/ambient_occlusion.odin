@@ -23,7 +23,7 @@ AO_MARKER :: "//R_GTAO"
 @(private = "file")
 AO_TEXELS :: 6
 @(private = "file")
-AO_PASSES :: rlight.GTAO_DEPTH_LEVELS - 1 + 1 + rlight.GTAO_MAX_DENOISE_PASSES   // the levels, the main pass, the denoise passes
+AO_PASSES :: rlight.GTAO_DEPTH_LEVELS - 1 + 1 + rlight.GTAO_MAX_DENOISE_PASSES + 1   // the levels, the main pass, the denoise passes, the upsample
 
 AmbientOcclusion :: struct {
     width, height: int,
@@ -31,9 +31,11 @@ AmbientOcclusion :: struct {
     levels: [rlight.GTAO_DEPTH_LEVELS]RenderTarget,      // 1 .. 4 (0 unused)
     work: RenderTarget,                                  // RGBA8: the noisy term, the packed edges (0..1 and 4 x 2 bits: 8 bits hold them, as XeGTAO stores them)
     terms: [2]RenderTarget,                              // RGBA8: the denoise passes before the last, back and forth
+    upsampled: RenderTarget,                             // R32F, the size of the view: the half resolution visibility brought back (`half_resolution`)
     final: RenderTarget,                                 // float: the last denoise pass, scaled by GTAO_OCCLUSION_SCALE (up to 1.5, as the official samples keep it)
     result: k2.Texture,                                  // the visibility of the last `AoRun`
-    prefilter, main, denoise: k2.R3d_Shader,
+    result_half: bool,                                   // it was made at half resolution
+    prefilter, main, main_half, denoise, upsample: k2.R3d_Shader,
     triangle: k2.R3d_Mesh,
     passes: [AO_PASSES]k2.R3d_Instance_Buffer,   // one instance each, the rows of the pass
     written: [AO_PASSES][AO_TEXELS][4]f32,       // what `passes` holds (all zero: not written yet)
@@ -62,6 +64,10 @@ AoLoad :: proc(ao: ^AmbientOcclusion) -> bool {
     if !ok { return false }
     ao.denoise, ok = aoShader("#define R_GTAO_DENOISE\n")
     if !ok { return false }
+    ao.main_half, ok = aoShader("#define R_GTAO_MAIN\n#define R_GTAO_TOP_LEVEL 3\n")
+    if !ok { return false }
+    ao.upsample, ok = aoShader("#define R_GTAO_UPSAMPLE\n")
+    if !ok { return false }
     corners: [3]k2.R3d_Vertex = {{position = {1, 0, 0}}, {position = {0, 1, 0}}, {position = {0, 0, 1}}}
     ao.triangle, ok = k2.r3d_mesh_create(corners[:], {0, 1, 2})
     if !ok { return false }
@@ -74,7 +80,7 @@ AoLoad :: proc(ao: ^AmbientOcclusion) -> bool {
 
 AoUnload :: proc(ao: ^AmbientOcclusion) {
     aoTargetsFree(ao)
-    for shader in ([]k2.R3d_Shader{ao.prefilter, ao.main, ao.denoise}) {
+    for shader in ([]k2.R3d_Shader{ao.prefilter, ao.main, ao.main_half, ao.denoise, ao.upsample}) {
         if shader != {} { k2.r3d_shader_destroy(shader) }
     }
     if ao.triangle != {} { k2.r3d_mesh_destroy(ao.triangle) }
@@ -91,6 +97,7 @@ aoTargetsFree :: proc(ao: ^AmbientOcclusion) {
     TargetUnload(&ao.work)
     for &t in ao.terms { TargetUnload(&t) }
     TargetUnload(&ao.final)
+    TargetUnload(&ao.upsampled)
     ao.width, ao.height, ao.result = 0, 0, {}
 }
 
@@ -143,18 +150,33 @@ aoPass :: proc(ao: ^AmbientOcclusion, index: int, shader: k2.R3d_Shader, target:
 // render texture set. The visibility is then `ao.result`.
 AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degrees: f32, camera: k2.R3d_Camera) {
     if ao.width == 0 { return }
-    u: rlight.GtaoUniforms = rlight.GtaoConstants(settings, fov_y_degrees, ao.width, ao.height)
+    half: bool = settings.half_resolution
+    pass_w, pass_h := rlight.GtaoPassSize(settings, ao.width, ao.height)
+    // the main and denoise targets follow the size the passes run at, made again only when it changed (a switch of `half_resolution`)
+    fitted: bool = TargetFit(&ao.work, pass_w, pass_h, .RGBA_8_Norm) && TargetFit(&ao.terms[0], pass_w, pass_h, .RGBA_8_Norm) &&
+        TargetFit(&ao.terms[1], pass_w, pass_h, .RGBA_8_Norm) && TargetFit(&ao.final, pass_w, pass_h)
+    if half { fitted = fitted && TargetFit(&ao.upsampled, ao.width, ao.height, .R_32_Float) }
+    if !fitted { return }
     rows: [AO_TEXELS][4]f32
-    for row, i in u { rows[i] = row }
+    // the prefilter and the upsample work on the levels of the view, the main and denoise passes on the view they run at
+    full: rlight.GtaoUniforms = rlight.GtaoConstants(settings, fov_y_degrees, ao.width, ao.height)
+    pass: rlight.GtaoUniforms = rlight.GtaoConstants(settings, fov_y_degrees, pass_w, pass_h)
+    for row, i in full { rows[i] = row }
     for level in 1 ..< rlight.GTAO_DEPTH_LEVELS {
         rows[5] = {f32(level), 0, 0, 0}
         source: k2.Texture = ao.depth.texture.texture if level == 1 else ao.levels[level - 1].texture.texture
         aoPass(ao, level - 1, ao.prefilter, &ao.levels[level], &rows, {source}, camera)
     }
+    // the depth of the view the main pass runs at is level 0 of its reads: level 1 on the half view, whose deepest read is level 3 (4 of the view)
     levels: [rlight.GTAO_DEPTH_LEVELS]k2.Texture
-    levels[0] = ao.depth.texture.texture
-    for level in 1 ..< rlight.GTAO_DEPTH_LEVELS { levels[level] = ao.levels[level].texture.texture }
-    aoPass(ao, rlight.GTAO_DEPTH_LEVELS - 1, ao.main, &ao.work, &rows, levels[:], camera)
+    shift: int = 1 if half else 0
+    for level in 0 ..< rlight.GTAO_DEPTH_LEVELS {
+        from: int = min(level + shift, rlight.GTAO_DEPTH_LEVELS - 1)
+        levels[level] = ao.depth.texture.texture if from == 0 else ao.levels[from].texture.texture
+    }
+    for row, i in pass { rows[i] = row }
+    rows[5] = {}
+    aoPass(ao, rlight.GTAO_DEPTH_LEVELS - 1, ao.main_half if half else ao.main, &ao.work, &rows, levels[:], camera)
     passes: int = rlight.GtaoDenoisePasses(settings)
     source: k2.Texture = ao.work.texture.texture
     for i in 0 ..< passes {
@@ -163,6 +185,13 @@ AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degree
         aoPass(ao, rlight.GTAO_DEPTH_LEVELS + i, ao.denoise, target, &rows, {source, ao.work.texture.texture}, camera)
         source = target.texture.texture
     }
+    if half {
+        for row, i in full { rows[i] = row }
+        rows[5] = {}
+        aoPass(ao, AO_PASSES - 1, ao.upsample, &ao.upsampled, &rows, {ao.depth.texture.texture, ao.levels[1].texture.texture, source}, camera)
+        source = ao.upsampled.texture.texture
+    }
     k2.set_render_texture(nil)
     ao.result = source
+    ao.result_half = half
 }

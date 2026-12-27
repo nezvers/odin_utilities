@@ -3,7 +3,8 @@
 // R_GTAO_DENOISE in front. One instance of six texels draws a triangle over the target (the vertices are the weights (1, 0, 0), (0, 1, 0),
 // (0, 0, 1)): texels 0 to 4 are the rows of `GtaoUniforms`, texel 5 x the depth level a prefilter pass makes, y 1 for the last denoise pass.
 // Textures (the layer's material maps, all nearest): the prefilter reads the level before in albedo; the main pass the levels 0 to 4 in
-// albedo, normal, emissive, occlusion and metal; a denoise pass the term in albedo (red) and the main pass output in normal (green: edges).
+// albedo, normal, emissive, occlusion and metal; a denoise pass the term in albedo (red) and the main pass output in normal (green: edges);
+// the upsample (half resolution) depth levels 0 and 1 in albedo and normal and the half term in emissive.
 // The prepass target is cleared to 0 (the layer clears to a colour of bytes), which a read turns into the sky depth.
 
 FLAT_VARYING vec4 v_u0;
@@ -58,7 +59,11 @@ float r_gtao_level(int level, ivec2 p) {
 #else
 #define R_GTAO_DEPTH(level, p) r_gtao_level(level, p)
 #endif
+#if defined(R_GTAO_UPSAMPLE)
+#define R_GTAO_TERM(p) texelFetch(emissive_tex, p, 0).r
+#else
 #define R_GTAO_TERM(p) texelFetch(albedo_tex, p, 0).r
+#endif
 #define R_GTAO_EDGES(p) texelFetch(normal_tex, p, 0).g
 //R_GTAO
 
@@ -68,6 +73,8 @@ void main() {
 	frag_color = vec4(r_gtao_prefilter(p, int(v_u5.x + 0.5)));
 #elif defined(R_GTAO_MAIN)
 	frag_color = vec4(r_gtao_main(p), 0.0, 1.0);
+#elif defined(R_GTAO_UPSAMPLE)
+	frag_color = vec4(r_gtao_upsample(p));
 #else
 	frag_color = vec4(r_gtao_denoise(p, v_u5.y > 0.5));
 #endif
