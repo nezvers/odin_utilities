@@ -58,7 +58,7 @@ test_a_view_an_event_table_and_a_scheduled_reducer_reach_the_cache :: proc(t: ^t
     root: string = "spacetimedb_test_server_shapes"
     defer ServerRemove(root)
     server: Server
-    testing.expect(t, ServerStart(&server, {root = root, port = 3255, in_memory = true}), "the server starts")
+    testing.expect(t, ServerStart(&server, {root = root, port = PORT_FREE, in_memory = true}), "the server starts")
     defer ServerStop(&server)
 
     response: [8192]u8

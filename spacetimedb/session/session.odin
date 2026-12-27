@@ -30,7 +30,7 @@ PING_INTERVAL_MS :: 500         // how often the other side is probed for the pi
 
 HostOptions :: struct {
     root: string,               // the folder of the server (its data and keys)
-    port: int,                  // of the server on this machine (0: SERVER_PORT)
+    port: int,                  // of the server on this machine (0: SERVER_PORT; st.PORT_FREE: a free one)
     module_path: string,        // the built game module (a .wasm file): published into the database of the server
     server_folder: string,      // where `spacetimedb-cli` and `spacetimedb-standalone` are ("": where `tool/setup` put them), for a game that ships them
     database: string,           // the name of the database the module is published as: the game client connects to it
@@ -127,6 +127,7 @@ HostBegin :: proc(host: ^Host, options: HostOptions) -> bool {
     }
     defer delete(module)
     port: int = options.port if options.port > 0 else SERVER_PORT
+    if options.port == st.PORT_FREE { port = st.ServerFreePort() }
     log_file: string = fmt.tprintf("%s/server.log", options.root)
     os.make_directory_all(options.root)
     if !st.ServerStart(&host.server, {cli = cli, root = options.root, port = port, log_file = log_file, wait = st.Scaled(60 * time.Second)}) {
@@ -717,7 +718,7 @@ test_a_host_and_a_guest_meet_on_a_relay_given_by_name :: proc(t: ^testing.T) {
     guest := new(Guest)
     defer free(host)
     defer free(guest)
-    if !testing.expect(t, HostStart(host, {root = root, port = 3261, module_path = module, database = "basic", name = "Ada", derp = true, relays = relays}), host.error) { return }
+    if !testing.expect(t, HostStart(host, {root = root, port = st.PORT_FREE, module_path = module, database = "basic", name = "Ada", derp = true, relays = relays}), host.error) { return }
     defer HostStop(host)
     testing.expect(t, host.relay_used)
     testing.expect(t, strings.has_suffix(HostRoom(host), "-102"), HostRoom(host))       // the second of the list
