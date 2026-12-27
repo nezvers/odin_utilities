@@ -38,6 +38,7 @@ Renderer :: struct {
     depths:      [b3o.GpuKind]k2.R3d_Shader,   // the prepass of the ambient occlusion: the shape shaders with B3_DEPTH_ONLY
     ao:          rk.AmbientOcclusion,
     ao_ok:       bool,
+    probe:       rk.RenderTarget,              // 1x1, read back by `RendererWait`
     ibl:         k2.Texture,             // the atlas of scene_ibl.odin, RGBA32F, read with texel fetches as the albedo map
     ibl_version: int,
     cube:        k2.R3d_Mesh,
@@ -117,6 +118,7 @@ RendererUnload :: proc(r: ^Renderer) {
         if shader != {} { k2.r3d_shader_destroy(shader) }
     }
     rk.AoUnload(&r.ao)
+    rk.TargetUnload(&r.probe)
     if r.ibl != {} { k2.destroy_texture(r.ibl) }
     if r.cube != {} { k2.r3d_mesh_destroy(r.cube) }
     if r.triangle != {} { k2.r3d_mesh_destroy(r.triangle) }
@@ -176,6 +178,11 @@ drawShadows :: proc(r: ^Renderer, camera: k2.R3d_Camera, environment: k2.R3d_Env
     }
     k2.r3d_shadow_end()
     return true
+}
+
+// Waits until the GPU finished the frame sent before (for timing, `-define:B3_MEASURE` of the demo)
+RendererWait :: proc(r: ^Renderer) {
+    rk.GpuWait(&r.probe)
 }
 
 // The last `RendererDraw` made the ambient occlusion

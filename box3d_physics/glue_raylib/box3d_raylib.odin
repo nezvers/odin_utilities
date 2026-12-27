@@ -474,6 +474,11 @@ drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow) {
     rr.ShadowMapEnd(&r.shadow)
 }
 
+// Waits until the GPU finished the frame sent before (for timing, `-define:B3_MEASURE` of the demo)
+RendererWait :: proc(r: ^Renderer) {
+    rr.GpuWait()
+}
+
 // The last `RendererDraw` made the ambient occlusion
 RendererOcclusion :: proc(r: ^Renderer) -> bool {
     return r.ao.result != 0

@@ -8,7 +8,7 @@ import demo_common "../demo_common"
 renderer: br.Renderer
 
 sceneInstall :: proc() {
-    demo_common.scene_drawer = {name = "raylib", init = sceneInit, unload = sceneUnload, render = sceneRender, occlusion = sceneOcclusion}
+    demo_common.scene_drawer = {name = "raylib", init = sceneInit, unload = sceneUnload, render = sceneRender, occlusion = sceneOcclusion, wait = sceneWait}
 }
 
 sceneInit :: proc() -> bool {
@@ -17,6 +17,10 @@ sceneInit :: proc() -> bool {
 
 sceneOcclusion :: proc() -> bool {
     return br.RendererOcclusion(&renderer)
+}
+
+sceneWait :: proc() {
+    br.RendererWait(&renderer)
 }
 
 sceneUnload :: proc() {

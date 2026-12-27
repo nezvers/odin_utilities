@@ -5,6 +5,9 @@ package render_raylib
 
 SHADOWS_AVAILABLE :: false
 
+// no glFinish through raylib on the web: returns at once
+GpuWait :: proc() {}
+
 @(private)
 shadowTextureMake :: proc(size: int) -> u32 { return 0 }
 
