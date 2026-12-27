@@ -28,6 +28,7 @@ import "core:fmt"
 import "core:math"
 import "core:slice"
 import "core:strings"
+import "core:time"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 import rcam "../camera"
@@ -40,6 +41,7 @@ import rtex "../texture"
 _ :: fmt
 _ :: strings
 _ :: rshaders
+_ :: time
 
 CHUNK_TRIANGLES :: 21845          // 3 * 21845 = 65535 vertices
 NO_TEXTURE :: -1
@@ -116,7 +118,12 @@ Renderer :: struct {
     sky_texture:  u32,
     sky:          rlight.Environment,
     sky_uploaded: int,
-    // the ambient occlusion of the sky light: the passes (loaded at the first draw that asks, `ao_state` 1 ready, -1 failed) and the prepass shader
+    // the ambient occlusion of the sky light: its quality (High from RendererInit), how its resolution is chosen (Auto: measured by `ao_auto`),
+    // the passes (loaded at the first draw that asks, `ao_state` 1 ready, -1 failed) and the prepass shader
+    ao_quality:    rlight.GtaoQuality,
+    ao_resolution: rlight.GtaoResolution,
+    ao_auto:       rlight.GtaoAuto,
+    ao_drawn:      bool,        // the last `ModelDraw` darkened the sky light by it
     use_ao_loc:   i32,
     ao:           AmbientOcclusion,
     ao_state:     int,
@@ -431,6 +438,7 @@ RendererInit :: proc(renderer: ^Renderer) {
     renderer.metal_factors_loc = rl.GetShaderLocation(renderer.shader, "metalFactors")
     renderer.material = rl.LoadMaterialDefault()
     renderer.material.shader = renderer.shader
+    renderer.ao_quality = rlight.GTAO_DEFAULT.quality
     when SHADOWS_AVAILABLE {
         // the map sits in the slot of the height map, which this shader does not use: DrawMesh binds slot i to texture unit i
         renderer.shader.locs[rl.ShaderLocationIndex.MAP_HEIGHT] = rl.GetShaderLocation(renderer.shader, "shadowMap")
@@ -712,6 +720,7 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
         }
     }
     rl.SetShaderValue(renderer.shader, renderer.use_ao_loc, &use_ao, .FLOAT)
+    renderer.ao_drawn = use_ao > 0
     rl.BeginMode3D(view)
     rlgl.DisableBackfaceCulling()
     default_texture: rl.Texture2D = {id = rlgl.GetTextureIdDefault(), width = 1, height = 1, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
@@ -863,6 +872,16 @@ when SHADOWS_AVAILABLE {
         if renderer.ao_state != 1 || model.radius <= 0 { return false }
         _, viewport := currentTarget()
         if !AoFit(&renderer.ao, int(viewport[2]), int(viewport[3])) { return false }
+        settings: rlight.GtaoSettings = rlight.GtaoModelSettings(model.radius)
+        settings.quality = renderer.ao_quality
+        // Auto times the prepass and the passes at full resolution on a few draws, between two waits for the GPU
+        time_it: bool = rlight.GtaoResolve(&renderer.ao_auto, renderer.ao_resolution, &settings, renderer.ao.width, renderer.ao.height)
+        start: time.Tick
+        if time_it {
+            rlgl.DrawRenderBatchActive()
+            GpuWait()
+            start = time.tick_now()
+        }
         eye: [3]f32 = basis.eye
         forward: [3]f32 = basis.forward
         rl.SetShaderValue(renderer.ao_depth_shader, renderer.ao_depth_eye_loc, &eye, .VEC3)
@@ -882,9 +901,19 @@ when SHADOWS_AVAILABLE {
         rlgl.EnableBackfaceCulling()
         rl.EndMode3D()
         AoDepthEnd(&renderer.ao)
-        AoRun(&renderer.ao, rlight.GtaoModelSettings(model.radius), camera.fov * 180 / math.PI)
+        AoRun(&renderer.ao, settings, camera.fov * 180 / math.PI)
+        if time_it {
+            GpuWait()
+            rlight.GtaoAutoAdd(&renderer.ao_auto, f32(time.duration_milliseconds(time.tick_since(start))))
+        }
         return renderer.ao.result != 0
     }
+}
+
+// The last `ModelDraw` darkened the sky light by the ambient occlusion, and whether it was made at half resolution (`renderer.ao_resolution` Half,
+// or Auto that decided so)
+ModelOcclusion :: proc(renderer: ^Renderer) -> (drawn: bool, half: bool) {
+    return renderer.ao_drawn, renderer.ao_drawn && renderer.ao.result_half
 }
 
 // Draws the model into a render texture of this size and copies it to `pixels` (RGBA 8 bits, top row first, width * height * 4) over `background`: a picture for the

@@ -109,6 +109,9 @@ GTAO_AUTO_BUDGET_MS :: 1.5      // a tenth of a 60 Hz frame; a desktop GPU needs
 GTAO_AUTO_WARM :: 30            // frames before the timing: shaders compiled, targets made, the GPU clocked up
 GTAO_AUTO_SAMPLES :: 9
 
+// How a drawer picks `half_resolution`: Auto measures (`GtaoAuto*`, full until decided), Full and Half force it
+GtaoResolution :: enum u8 { Auto, Full, Half }
+
 GtaoAuto :: struct {
     width, height: int,         // what the decision is for
     quality: GtaoQuality,
@@ -153,6 +156,19 @@ GtaoAutoMedian :: proc(a: GtaoAuto) -> f32 {
 // Whether the passes run at half resolution now (full until decided)
 GtaoAutoHalf :: proc(a: GtaoAuto) -> bool {
     return a.decided && a.half
+}
+
+// `half_resolution` of `settings` from a resolution choice, for a frame of `width` x `height`; true when the caller times this frame's passes
+// (between two GPU waits) and gives the milliseconds to `GtaoAutoAdd`. Auto runs at full resolution until it decided.
+GtaoResolve :: proc(a: ^GtaoAuto, resolution: GtaoResolution, settings: ^GtaoSettings, width, height: int) -> (time_it: bool) {
+    switch resolution {
+    case .Full: settings.half_resolution = false
+    case .Half: settings.half_resolution = true
+    case .Auto:
+        time_it = GtaoAutoBegin(a, settings^, width, height)
+        settings.half_resolution = GtaoAutoHalf(a^)
+    }
+    return
 }
 
 // The size the main and denoise passes run at: the view, or depth level 1 with `half_resolution`; GtaoConstants takes it
