@@ -89,6 +89,7 @@ init :: proc(ctx: ^kit.Context) {
     b3_odin.HostSelect(host, host.selected)
     drawer_ready = scene_drawer.init != nil && scene_drawer.init()
     b3_odin.GpuSceneEnable(drawer_ready)
+    when B3_MEASURE != "" { measure_host = host if drawer_ready && scene_drawer.wait != nil else nil }
 }
 
 finit :: proc(ctx: ^kit.Context) {
@@ -131,7 +132,9 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawRect(ctx, {0, 0, ctx.screen.x, ctx.screen.y}, kit.Color(background))
     if drawer_ready {
         // the solid shapes with a depth buffer; the lines, points and labels of the software list over them
+        when B3_MEASURE != "" { measureBegin() }
         native, flipped := scene_drawer.render(b3_odin.GpuFrameOf(&host.ctx.camera), int(ctx.screen.x), int(ctx.screen.y), background)
+        when B3_MEASURE != "" { measureEnd(int(ctx.screen.x), int(ctx.screen.y)) }
         kit.TextureUnload(ctx, scene_texture)
         scene_texture = kit.TextureWrap(ctx, native, flipped)
         kit.DrawTexture(ctx, scene_texture, {0, 0, ctx.screen.x, ctx.screen.y})
@@ -251,6 +254,11 @@ buildScript :: proc "contextless" () {
     for step in script_head {
         script_buffer[count] = step
         count += 1
+    }
+    when B3_MEASURE != "" {
+        demo_samples.script = script_buffer[:measureScript(script_buffer[:])]
+        demos = {demo_samples}
+        return
     }
     last_category: string
     when WEB {

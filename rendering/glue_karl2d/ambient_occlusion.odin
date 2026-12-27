@@ -5,7 +5,9 @@ package render_karl2d
 // `AoDepthBegin`, inside its own r3d_begin_scene / r3d_end_scene) with a shader that writes the positive linear view depth to its colour; the
 // target is RGBA32F (the layer's render textures are RGBA32F or RGBA8) and cleared to 0, which the passes read as the sky. `AoRun` then makes the
 // visibility in `ao.result`, which the caller's shading reads with a texel fetch at its fragment's pixel (a nearest material map, so WebGL
-// keeps the float texture complete). Each pass is one instance of a triangle over its target (shaders/ambient_occlusion_karl2d.*).
+// keeps the float texture complete). Each pass is one instance of a triangle over its target (shaders/ambient_occlusion_karl2d.*), drawn from
+// an instance buffer of its own that is written only when its rows change (a new size, field of view or setting): `r3d_draw_packed` filled
+// the layer's shared instance texture (2 MB, mapped with discard) once a pass, which made the passes cost 2.0 ms on D3D11 against 0.75 on GL.
 
 import "core:strings"
 import k2 "../../karl2d"
@@ -20,6 +22,8 @@ AO_HLSL :: #load("shaders/ambient_occlusion_karl2d.hlsl", string)
 AO_MARKER :: "//R_GTAO"
 @(private = "file")
 AO_TEXELS :: 6
+@(private = "file")
+AO_PASSES :: rlight.GTAO_DEPTH_LEVELS - 1 + 1 + rlight.GTAO_MAX_DENOISE_PASSES   // the levels, the main pass, the denoise passes
 
 AmbientOcclusion :: struct {
     width, height: int,
@@ -30,6 +34,8 @@ AmbientOcclusion :: struct {
     result: k2.Texture,                                  // the visibility of the last `AoRun`
     prefilter, main, denoise: k2.R3d_Shader,
     triangle: k2.R3d_Mesh,
+    passes: [AO_PASSES]k2.R3d_Instance_Buffer,   // one instance each, the rows of the pass
+    written: [AO_PASSES][AO_TEXELS][4]f32,       // what `passes` holds (all zero: not written yet)
 }
 
 @(private = "file")
@@ -57,7 +63,12 @@ AoLoad :: proc(ao: ^AmbientOcclusion) -> bool {
     if !ok { return false }
     corners: [3]k2.R3d_Vertex = {{position = {1, 0, 0}}, {position = {0, 1, 0}}, {position = {0, 0, 1}}}
     ao.triangle, ok = k2.r3d_mesh_create(corners[:], {0, 1, 2})
-    return ok
+    if !ok { return false }
+    for &pass in ao.passes {
+        pass, ok = k2.r3d_instance_buffer_create(1, AO_TEXELS)
+        if !ok { return false }
+    }
+    return true
 }
 
 AoUnload :: proc(ao: ^AmbientOcclusion) {
@@ -66,6 +77,9 @@ AoUnload :: proc(ao: ^AmbientOcclusion) {
         if shader != {} { k2.r3d_shader_destroy(shader) }
     }
     if ao.triangle != {} { k2.r3d_mesh_destroy(ao.triangle) }
+    for pass in ao.passes {
+        if pass != {} { k2.r3d_instance_buffer_destroy(pass) }
+    }
     ao^ = {}
 }
 
@@ -103,7 +117,11 @@ AoDepthBegin :: proc(ao: ^AmbientOcclusion) {
 }
 
 @(private = "file")
-aoPass :: proc(ao: ^AmbientOcclusion, shader: k2.R3d_Shader, target: ^RenderTarget, rows: ^[AO_TEXELS][4]f32, textures: []k2.Texture, camera: k2.R3d_Camera) {
+aoPass :: proc(ao: ^AmbientOcclusion, index: int, shader: k2.R3d_Shader, target: ^RenderTarget, rows: ^[AO_TEXELS][4]f32, textures: []k2.Texture, camera: k2.R3d_Camera) {
+    if ao.written[index] != rows^ {
+        k2.r3d_instance_buffer_update(ao.passes[index], 0, rows, 1)
+        ao.written[index] = rows^
+    }
     k2.set_render_texture(target.texture)
     k2.clear({0, 0, 0, 0})
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
@@ -114,7 +132,7 @@ aoPass :: proc(ao: ^AmbientOcclusion, shader: k2.R3d_Shader, target: ^RenderTarg
     material.nearest = true
     slots: [5]^k2.Texture = {&material.albedo, &material.normal_map, &material.emissive_map, &material.occlusion_map, &material.metal_map}
     for texture, i in textures { slots[i]^ = texture }
-    k2.r3d_draw_packed(ao.triangle, material, rows, 1, AO_TEXELS)
+    k2.r3d_draw_buffer(ao.triangle, material, ao.passes[index], 1)
     k2.r3d_end_scene()
 }
 
@@ -128,18 +146,18 @@ AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degree
     for level in 1 ..< rlight.GTAO_DEPTH_LEVELS {
         rows[5] = {f32(level), 0, 0, 0}
         source: k2.Texture = ao.depth.texture.texture if level == 1 else ao.levels[level - 1].texture.texture
-        aoPass(ao, ao.prefilter, &ao.levels[level], &rows, {source}, camera)
+        aoPass(ao, level - 1, ao.prefilter, &ao.levels[level], &rows, {source}, camera)
     }
     levels: [rlight.GTAO_DEPTH_LEVELS]k2.Texture
     levels[0] = ao.depth.texture.texture
     for level in 1 ..< rlight.GTAO_DEPTH_LEVELS { levels[level] = ao.levels[level].texture.texture }
-    aoPass(ao, ao.main, &ao.work, &rows, levels[:], camera)
+    aoPass(ao, rlight.GTAO_DEPTH_LEVELS - 1, ao.main, &ao.work, &rows, levels[:], camera)
     passes: int = rlight.GtaoDenoisePasses(settings)
     source: k2.Texture = ao.work.texture.texture
     for i in 0 ..< passes {
         rows[5] = {0, 1 if i == passes - 1 else 0, 0, 0}
         target: ^RenderTarget = &ao.terms[i % 2]
-        aoPass(ao, ao.denoise, target, &rows, {source, ao.work.texture.texture}, camera)
+        aoPass(ao, rlight.GTAO_DEPTH_LEVELS + i, ao.denoise, target, &rows, {source, ao.work.texture.texture}, camera)
         source = target.texture.texture
     }
     k2.set_render_texture(nil)

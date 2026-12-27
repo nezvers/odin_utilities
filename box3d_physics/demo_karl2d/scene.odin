@@ -9,7 +9,7 @@ import demo_common "../demo_common"
 renderer: bk.Renderer
 
 sceneInstall :: proc() {
-    demo_common.scene_drawer = {name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender, occlusion = sceneOcclusion}
+    demo_common.scene_drawer = {name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender, occlusion = sceneOcclusion, wait = sceneWait}
 }
 
 sceneInit :: proc() -> bool {
@@ -18,6 +18,10 @@ sceneInit :: proc() -> bool {
 
 sceneOcclusion :: proc() -> bool {
     return bk.RendererOcclusion(&renderer)
+}
+
+sceneWait :: proc() {
+    bk.RendererWait(&renderer)
 }
 
 sceneUnload :: proc() {

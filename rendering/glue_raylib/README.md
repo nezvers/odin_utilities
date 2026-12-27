@@ -29,3 +29,5 @@ Instanced drawing (instances.odin), shared by box3d_physics, the GPU particles, 
 Known limits: shaded only (no triangle colors, normals as colors or edges), the metallic roughness look is a Blinn Phong highlight from the camera direction (no reflections; a part with no metal factor and no map keeps the plain look), triangles outside every part are not drawn. Builds for the web (the shader has a GLSL ES 1.00 version), not tried in a browser.
 
 Ambient occlusion (`ambient_occlusion.odin`, desktop; `AO_AVAILABLE` is false on the web): `AoLoad`, then every frame `AoFit(&ao, width, height)`, `AoDepthBegin`, your opaque draws with a shader that writes the positive linear view depth to its red channel, `AoDepthEnd`, `AoRun(&ao, settings, fov_y_degrees)`; the visibility is `ao.result` (an R32F texture), read with `texelFetch` at `gl_FragCoord` and multiplied into the ambient light. The passes are rendering/shaders' XeGTAO in full screen triangles; the caller's framebuffer and viewport are put back. box3d_physics uses it.
+
+`GpuWait()` waits until the GPU finished what was sent before (glFinish; nothing on the web), for timing a draw.

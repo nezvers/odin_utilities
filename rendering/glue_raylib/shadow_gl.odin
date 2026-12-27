@@ -45,8 +45,15 @@ framebufferRead :: proc(framebuffer: u32, x, y, width, height: int, pixels: []u8
     return true
 }
 
+// Waits until the GPU finished every command sent before (glFinish): for timing a draw, never in a frame that ships
+GpuWait :: proc() {
+    rlgl.DrawRenderBatchActive()
+    glFinish()
+}
+
 @(default_calling_convention = "system")
 foreign gl {
+    glFinish :: proc() ---
     glGenTextures :: proc(n: i32, textures: [^]u32) ---
     glDeleteTextures :: proc(n: i32, textures: [^]u32) ---
     glBindTexture :: proc(target: u32, texture: u32) ---

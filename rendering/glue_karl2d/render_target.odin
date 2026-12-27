@@ -44,3 +44,15 @@ TargetRead :: proc(t: ^RenderTarget, pixels: []u8, opaque: bool = false) -> bool
     }
     return ok
 }
+
+// Waits until the GPU finished the work sent before: the layer has no finish call, so `probe` (a 1x1 target the caller keeps) is cleared and
+// read back, which waits for everything queued ahead of it. For timing a draw, never in a frame that ships; leaves no render texture set.
+GpuWait :: proc(probe: ^RenderTarget) -> bool {
+    if !TargetFit(probe, 1, 1, .RGBA_8_Norm) { return false }
+    k2.set_render_texture(probe.texture)
+    k2.clear({0, 0, 0, 0})
+    pixel: [4]u8
+    ok: bool = TargetRead(probe, pixel[:])
+    k2.set_render_texture(nil)
+    return ok
+}
