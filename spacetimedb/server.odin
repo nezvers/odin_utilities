@@ -10,11 +10,13 @@ package spacetimedb
 //         ServerStop(&server)
 //     }
 
+import "core:crypto"
 import "core:fmt"
 import "core:net"
 import "core:os"
 import "core:time"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 
 ServerOptions :: struct {
@@ -42,14 +44,39 @@ Server :: struct {
 SERVER_HOST :: "127.0.0.1"
 PORT_FREE :: -1             // `ServerOptions.port`: take a free port
 
-// A loopback TCP port nobody listens on right now (bound with port 0 and closed again: the server takes it a moment later, a clash is possible but far less likely than with a fixed number).
+// A loopback TCP port that nobody listens on right now, from 20000 up to 29999: below the range the system gives to outgoing connections and to sockets bound with port 0 (49152 up
+// on Windows, 32768 up on Linux). The first version bound port 0 and closed it again, and the ports freed that way were taken by the many processes that a test run starts at once
+// before the server came to bind its port: 3 to 4 of 14 servers did not start. A port this process gave out before is not given out again, one that is in use is skipped.
+@(private) free_ports_given: [512]int
+@(private) free_ports_count: int
+@(private) free_ports_lock: sync.Mutex
+FREE_PORT_FIRST :: 20000
+FREE_PORT_COUNT :: 10000
+
 ServerFreePort :: proc() -> int {
-    socket, error := net.listen_tcp({address = net.IP4_Loopback, port = 0})
-    if error != nil { return 3000 }
-    defer net.close(socket)
-    bound, bound_error := net.bound_endpoint(socket)
-    return bound.port if bound_error == nil else 3000
+    sync.mutex_lock(&free_ports_lock)
+    defer sync.mutex_unlock(&free_ports_lock)
+    for _ in 0 ..< 200 {
+        random: [4]byte
+        crypto.rand_bytes(random[:])
+        port: int = FREE_PORT_FIRST + int(transmute(u32)random) % FREE_PORT_COUNT
+        taken: bool
+        for given in free_ports_given[:free_ports_count] {
+            taken ||= given == port
+        }
+        if taken { continue }
+        socket, error := net.listen_tcp({address = net.IP4_Loopback, port = port})
+        if error != nil { continue }
+        net.close(socket)
+        if free_ports_count < len(free_ports_given) {
+            free_ports_given[free_ports_count] = port
+            free_ports_count += 1
+        }
+        return port
+    }
+    return 3000
 }
+
 SERVER_LAN_HOST :: "0.0.0.0"
 
 // Starts the server and waits until `GET /v1/ping` is answered. False when the program is not there (run setup), the process cannot be made, or it does not answer in time (run it with `show_output` to see why).
