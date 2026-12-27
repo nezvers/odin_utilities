@@ -922,8 +922,8 @@ ShowEvent :: proc(m: ^ai.Messenger, event: ^ai.Event) {
                 return                           // nothing to answer: the line that it arrived follows
             }
         case .FILE_DONE:
-            if event.ok && !event.incoming {
-                return
+            if event.ok && !event.incoming && scr.active {
+                return                           // a person at the terminal sees the upload leave; a script that reads the output has no other sign that it ended
             }
         }
     }

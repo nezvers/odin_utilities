@@ -86,7 +86,7 @@ several lines is written as `base64:...`. Not in the line: `--subscribe_idle` an
 - Pick any channel name. Everybody who uses the same name meets in the same channel. Here it is `my-team`.
 - Terminal 1 (the first member hosts the channel):
   - `amsg my-team --name alice`
-  - It stays silent: amsg is quiet and shows what members say to you, not its own doings. Start with `--verbose` (or type it) to see `* connected as alice (member 0), hosting`.
+  - It stays silent: amsg is quiet and shows what members say to you, not its own doings. Start with `--verbose` (or type it) to see `* connected as alice (member 0), hosting`. A finished upload (`* file transfer 1 to bob done, N bytes`) is shown without it when the output is not a terminal screen (a pipe or a file: a script needs it to know the transfer ended); at a terminal only a failed one is.
 - Terminal 2 (finds the host by the channel name, nothing to copy):
   - `amsg my-team --name bob`
   - `--who` shows who is there (with `--verbose` both terminals also print `* bob joined` / `* alice joined`).
