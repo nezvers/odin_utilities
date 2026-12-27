@@ -19,7 +19,8 @@ package main
 // of the command. The device runs one command of each member at the same time, so they do not wait for each other; the name also keeps apart what
 // this side keeps (`<config>.<name>.state`) and the jobs on the device (`jobs/<name>/`). Work that must have the device to itself takes a named lock
 // (`--lock gpu` for timing on the GPU, `--lock display` for a window on the screen, `--lock device` for timing the whole machine): it waits until
-// nobody else holds that lock, and the job's log says who it waits for. Without `--as` the name is the `name` of the config.
+// nobody else holds that lock, and the job's log says who it waits for. Without `--as` the name is the `name` of the config. A name that is taken on
+// the device is refused (`up` ends and says so): the host would have made it `name2`.
 //
 //   --config FILE (or AMSG_REMOTE=FILE): lines `key = value`; `channel`, `password` and `device` (the member to drive) are needed, `name` (goblin), `derp` (a relay number),
 //   `inbox` (the --dir of the device, for put), `timeout` (the --remote-timeout of the device, 60), `amsg` (the program here), `shell` (`sh`, the default, or `powershell`
@@ -195,6 +196,7 @@ serve :: proc(config: ^Config) -> int {
     if !os.exists(config.state) && os.make_directory_all(config.state) != nil { fail("cannot make %s", config.state) }
     if connected(config) { fail("already up") }
     os.remove(statePath(config, "down"))
+    os.remove(statePath(config, "refused"))
     if os.write_entire_file(statePath(config, "in.txt"), "") != nil { fail("cannot write in %s", config.state) }
     out, out_error := os.open(statePath(config, "out.txt"), {.Write, .Create, .Trunc, .Inheritable}, os.Permissions_Default_File)
     if out_error != nil { fail("cannot write in %s", config.state) }
@@ -210,8 +212,20 @@ serve :: proc(config: ^Config) -> int {
     os.close(out)
     if start_error != nil { fail("cannot start %s: %v", config.amsg, start_error) }
     fmt.println("joining; `remote down` ends this")
-    sent: int
+    sent, watched: int
+    refused: string
     for {
+        // the host gives a taken name a number ("goblin2"): then two agents would share the job folder on the device, and `get` would send to the other one
+        for event in events(config, &watched) {
+            if given, renamed := renamedBy(event, config.name); renamed {
+                refused = fmt.tprintf("the name %s is taken on the device (this member became %s): pick another, `remote --as NAME up`", config.name, given)
+            }
+        }
+        if refused != "" {
+            fmt.eprintln(refused)
+            _ = os.write_entire_file(statePath(config, "refused"), refused)
+            break
+        }
         data, _ := os.read_entire_file(statePath(config, "in.txt"), context.temp_allocator)
         // whole lines only: a command may be half written
         end: int = strings.last_index_byte(string(data), '\n') + 1
@@ -237,7 +251,13 @@ serve :: proc(config: ^Config) -> int {
     _ = os.process_kill(process)
     os.remove(statePath(config, "alive"))
     os.remove(statePath(config, "down"))
-    return 0
+    return 1 if refused != "" else 0
+}
+
+// The `connected` event names the member as the host registered it; another name than the one asked for means it was taken.
+renamedBy :: proc(event: Event, wanted: string) -> (given: string, renamed: bool) {
+    if event.event != "connected" || event.name == "" || strings.equal_fold(event.name, wanted) { return }
+    return event.name, true
 }
 
 connected :: proc(config: ^Config) -> bool {
@@ -254,13 +274,20 @@ connected :: proc(config: ^Config) -> bool {
 }
 
 // The events after `seen` bytes of the output of amsg; `seen` moves past the whole lines
+// Reads only what came after `seen`: `up` asks this every 100 ms of a session whose output keeps growing.
 events :: proc(config: ^Config, seen: ^int) -> (list: [dynamic]Event) {
     list.allocator = context.temp_allocator
-    data, _ := os.read_entire_file(statePath(config, "out.txt"), context.temp_allocator)
-    end: int = strings.last_index_byte(string(data), '\n') + 1
-    if end <= seen^ { return }
-    text: string = string(data[seen^:end])
-    seen^ = end
+    file, open_error := os.open(statePath(config, "out.txt"), {.Read})
+    if open_error != nil { return }
+    defer os.close(file)
+    size, _ := os.file_size(file)
+    if size <= i64(seen^) { return }
+    data: []byte = make([]byte, int(size) - seen^, context.temp_allocator)
+    count, _ := os.read_at(file, data, i64(seen^))
+    end: int = strings.last_index_byte(string(data[:count]), '\n') + 1
+    if end == 0 { return }
+    text: string = string(data[:end])
+    seen^ += end
     for line in strings.split_lines_iterator(&text) {
         event: Event
         if json.unmarshal_string(line, &event, allocator = context.temp_allocator) == nil { append(&list, event) }
@@ -272,6 +299,7 @@ events :: proc(config: ^Config, seen: ^int) -> (list: [dynamic]Event) {
 ready :: proc(config: ^Config) {
     start: time.Tick = time.tick_now()
     for time.tick_since(start) < 60 * time.Second {
+        if refused, error := os.read_entire_file(statePath(config, "refused"), context.temp_allocator); error == nil { fail("%s", string(refused)) }
         if connected(config) {
             data, _ := os.read_entire_file(statePath(config, "out.txt"), context.temp_allocator)
             if strings.contains(string(data), "gave you remote control") { return }
@@ -716,6 +744,16 @@ test_a_powershell_script_is_encoded_or_carried_as_a_file :: proc(t: ^testing.T) 
     testing.expect(t, problem == "" && config.powershell)
     _, problem = parseConfig("channel = c\npassword = p\ndevice = d\nshell = fish\n")
     testing.expect(t, problem != "")
+}
+
+@(test)
+test_a_renamed_member_is_noticed :: proc(t: ^testing.T) {
+    given, renamed := renamedBy({event = "connected", name = "goblin2"}, "goblin")
+    testing.expect(t, renamed && given == "goblin2")
+    _, renamed = renamedBy({event = "connected", name = "Goblin"}, "goblin")
+    testing.expect(t, !renamed, "the host compares names without case")
+    _, renamed = renamedBy({event = "joined", name = "goblin2"}, "goblin")
+    testing.expect(t, !renamed, "another member that joined")
 }
 
 @(test)
