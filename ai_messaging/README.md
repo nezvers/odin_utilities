@@ -153,7 +153,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
   - alice: `* folder transfer 1 to bob done, 1830211 bytes`
 - Where files land: the `received` folder in the current folder (change with `--dir other_folder`). An existing name is never overwritten:
   a second `my_project` arrives as `my_project (1)`. With `--update-files` a file that has the name of one already there (of any size) is updated
-  instead: the sender and you compare the file in blocks of 512 bytes, only the blocks that differ travel, and the new file replaces the old one
+  instead: the sender and you compare the file in blocks of 512 bytes, only the blocks it cannot find in the old file travel (also after bytes were inserted or removed in the middle), and the new file replaces the old one
   (a cancelled update leaves the old file untouched). A folder and a path through the host to a third member arrive whole as before.
 - Skip the question with `--auto-accept` (start bob as `amsg my-team --name bob --auto-accept`). Do that only for members you trust.
 - Folders:

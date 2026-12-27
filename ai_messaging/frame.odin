@@ -42,7 +42,7 @@ Kind :: enum u8 {
     REMOTE_OUT,                         // [job u32][done bool][exit i32][text]: output of the command of that job, in pieces; the last one has done = true and the exit code
     EMBED,                              // [type u8][job u32][size u32][offset u32][bytes]: a piece of a message between an agent and the device it works on (embed.odin)
     FILE_SWITCH,                        // [transfer u16][secret][start u64]: a file that goes on over Freenet (the direct path broke); the sender names the secret, the receiver answers with an empty one and the start (a multiple of the chunk it still needs)
-    FILE_SYNC,                          // [transfer u16][block_sync message]: the receiver holds an old copy (cut or padded to the new length) and the sender sends only the blocks that differ (FILE_OFFER ends with a capability byte, FILE_ACCEPT with one byte 1 answers it)
+    FILE_SYNC,                          // [transfer u16][block_sync message]: the receiver holds an old copy (blocks are found anywhere in it) and the sender sends only the blocks that differ (FILE_OFFER ends with a capability byte, FILE_ACCEPT with one byte 1 answers it)
 }
 
 ModerationAction :: enum u8 {
