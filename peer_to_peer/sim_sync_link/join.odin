@@ -66,6 +66,8 @@ Join :: struct {
     outbox_len:   int,
     outbox_peer:  int,
     next_ms:      i64,
+    attempt:      u8,                           // joiner: counts its starts; every ask carries it
+    served:       u8,                           // donor: the attempt of the joiner it serves
 }
 
 // `world` is a buffer of the simulation's world type (the donor's copy of its checkpoint, the joiner's destination); `scratch` one byte per `JOIN_BLOCK` bytes of it.
@@ -81,6 +83,7 @@ JoinStart :: proc(join: ^Join, donor: int, referees: u32) {
     join.state, join.fault, join.serving = .ASKING, .NONE, false
     join.peer, join.referees, join.heads_in, join.offered, join.outbox_len = donor, referees, 0, false, 0
     join.next_ms = 0
+    join.attempt += 1
 }
 
 // True while live packets must not be read
@@ -124,6 +127,9 @@ JoinHandle :: proc(join: ^Join, sync: ^$S/sim.Sync($World, $Input, $Players, $Ri
     switch message[1] {
     case KIND_ASK:
         // the donor: one joiner at a time; a repeated ask of the same one is answered by the update that sends the offer
+        // an ask with another attempt number from the joiner being served: it started again and left our stream behind (a watcher that followed a handoff), so the old one ends. The same number is a repeat of the ask
+        attempt: u8 = body[0] if len(body) > 0 else 0
+        if join.serving && peer == join.peer && attempt != join.served { join.serving, join.outbox_len = false, 0 }
         if join.serving || JoinBusy(join) { return }
         world := (^World)(raw_data(join.world))
         info, ok := sim.SyncJoinOffer(sync, world)
@@ -132,6 +138,7 @@ JoinHandle :: proc(join: ^Join, sync: ^$S/sim.Sync($World, $Input, $Players, $Ri
             return
         }
         join.info, join.peer, join.serving, join.offered, join.closing, join.inputs_after = info, peer, true, false, false, info.tick
+        join.served = attempt
         bs.ResyncSendInit(&join.sender, join.world, JOIN_BLOCK, join.scratch)
     case KIND_HEADQ:
         tick, head, ok := sim.SyncChainHead(sync)
@@ -258,7 +265,7 @@ JoinUpdate :: proc(join: ^Join, sync: ^$S/sim.Sync($World, $Input, $Players, $Ri
     case .ASKING, .RECEIVING:
         if now_ms >= join.next_ms {
             join.next_ms = now_ms + JOIN_RETRY_MS
-            if join.state == .ASKING { JoinSendSmall(link, join.peer, KIND_ASK, nil, now_ms) }
+            if join.state == .ASKING { JoinSendSmall(link, join.peer, KIND_ASK, {join.attempt}, now_ms) }
             for peer in 0 ..< p2p.MAX_PEERS {
                 bit := u32(1) << uint(peer)
                 if join.referees & bit != 0 && join.heads_in & bit == 0 { JoinSendSmall(link, peer, KIND_HEADQ, nil, now_ms) }
