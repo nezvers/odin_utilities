@@ -889,6 +889,12 @@ GOLDEN_UPDATES := [?]BrowserCheck{
 // The stored pictures the updates above write
 GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_effects/demo_web/golden/dragged.png", "web_build/demo_karl2d/golden/page.png", "browser_extension/youtube_shorts/golden/options_start.png", "browser_extension/youtube_shorts/golden/options_changed.png", "demo_kit/web_golden/vector_font.png", "demo_kit/web_golden/first_person_controller.png", "demo_kit/web_golden/reports.png", "demo_kit/web_golden/tilemap.png"}
 
+// Git lists a linked folder of a worktree (the `karl2d` junction, seen as a link) for the pattern `*.actual.png` too: removing that
+// line deleted the link of every worktree after a captures run, so only a real picture path is removed.
+isActualPicture :: proc(path: string) -> bool {
+    return strings.has_suffix(path, ".actual.png")
+}
+
 // Run the capture tool for every library with `kit.Capture` steps (stored in `<lib>/demo_common/captures/{raylib,karl2d}`) on raylib and Karl2D: false when a picture
 // changed, is new or a program failed (the lines say which; the current frame is saved as `<name>.actual.png`, git ignored, removed again here). `update` writes the
 // current frames as the stored pictures instead. `libraries` limits the run to those (the captures tool takes the folder names). The windows open on the display of demo_kit/monitor.txt, as they always do. The arena of `spacetimedb` needs the server
@@ -915,7 +921,7 @@ runCaptures :: proc(update: bool, libraries: []string = nil) -> bool {
         }
     }
     for path in gitLines({"git", "ls-files", "--others", "--ignored", "--exclude-standard", "--", "*.actual.png"}) {
-        os.remove(path)
+        if isActualPicture(path) { os.remove(path) }
     }
     seconds: f64 = time.duration_seconds(time.tick_since(start))
     if clean {
@@ -1150,4 +1156,11 @@ test_skipped_tests_are_told :: proc(t: ^testing.T) {
     text: string = strings.to_string(out)
     testing.expect(t, strings.contains(text, "no godot (2 times)\n"))
     testing.expect(t, strings.has_suffix(text, "set LIVE=1\n"))
+}
+
+@(test)
+test_the_capture_cleanup_keeps_a_linked_folder :: proc(t: ^testing.T) {
+    testing.expect(t, isActualPicture("tilemap/demo_common/captures/karl2d/a.actual.png"))
+    testing.expect(t, !isActualPicture("karl2d/"))
+    testing.expect(t, !isActualPicture("karl2d"))
 }
