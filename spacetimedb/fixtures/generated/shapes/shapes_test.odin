@@ -49,7 +49,7 @@ test_generated_views_and_procedures_work_against_a_server :: proc(t: ^testing.T)
     root: string = "spacetimedb_test_server_generated_shapes"
     defer st.ServerRemove(root)
     server: st.Server
-    testing.expect(t, st.ServerStart(&server, {root = root, port = 3256, in_memory = true}), "the server starts")
+    testing.expect(t, st.ServerStart(&server, {root = root, port = st.PORT_FREE, in_memory = true}), "the server starts")
     defer st.ServerStop(&server)
 
     response: [8192]u8

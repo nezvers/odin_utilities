@@ -152,7 +152,7 @@ test_a_publish_may_break_clients_when_asked_to :: proc(t: ^testing.T) {
     root: string = "spacetimedb_test_server_rekeyed"
     defer ServerRemove(root)
     server: Server
-    testing.expect(t, ServerStart(&server, {root = root, port = 3259, in_memory = true}), "the server starts")
+    testing.expect(t, ServerStart(&server, {root = root, port = PORT_FREE, in_memory = true}), "the server starts")
     defer ServerStop(&server)
     response: [8192]u8
     _, token_view, made := IdentityCreate(server.endpoint, response[:])

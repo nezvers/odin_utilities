@@ -11,6 +11,7 @@ package spacetimedb
 //     }
 
 import "core:fmt"
+import "core:net"
 import "core:os"
 import "core:time"
 import "core:strings"
@@ -19,7 +20,7 @@ import "core:testing"
 ServerOptions :: struct {
     cli: string,                // the spacetimedb-cli executable: "" is the one of setup.odin (`ServerCliPath`). The server cannot be started without the CLI: the CLI makes the keys that sign the identities (in `root`) and starts the standalone server as a child, which is why a stop kills the whole tree
     root: string,               // the folder for everything the server makes: data/, config, keys (made when it is missing)
-    port: int,                  // on 127.0.0.1 (0: 3000)
+    port: int,                  // on 127.0.0.1 (0: 3000; PORT_FREE: a free one picked by the system, read it from `Server.endpoint`: tests that run side by side never share a port)
     in_memory: bool,            // nothing is kept after the process ends (a test)
     show_output: bool,          // the output of the server goes to the output of this program (else it is thrown away unless `log_file` is set; the log of what a module writes is `DatabaseLogs`)
     log_file: string,           // the output of the server goes to this file (on Windows through a batch file with a redirection: a handle made by os.create is not inherited by a child there)
@@ -39,6 +40,16 @@ Server :: struct {
 }
 
 SERVER_HOST :: "127.0.0.1"
+PORT_FREE :: -1             // `ServerOptions.port`: take a free port
+
+// A loopback TCP port nobody listens on right now (bound with port 0 and closed again: the server takes it a moment later, a clash is possible but far less likely than with a fixed number).
+ServerFreePort :: proc() -> int {
+    socket, error := net.listen_tcp({address = net.IP4_Loopback, port = 0})
+    if error != nil { return 3000 }
+    defer net.close(socket)
+    bound, bound_error := net.bound_endpoint(socket)
+    return bound.port if bound_error == nil else 3000
+}
 SERVER_LAN_HOST :: "0.0.0.0"
 
 // Starts the server and waits until `GET /v1/ping` is answered. False when the program is not there (run setup), the process cannot be made, or it does not answer in time (run it with `show_output` to see why).
@@ -47,6 +58,7 @@ ServerStart :: proc(server: ^Server, options: ServerOptions) -> bool {
     cli: string = options.cli if options.cli != "" else ServerCliPath()
     if !os.exists(cli) { return false }
     port: int = options.port if options.port > 0 else 3000
+    if options.port == PORT_FREE { port = ServerFreePort() }
     os.make_directory_all(options.root)
     data: string = fmt.tprintf("%s/data", options.root)
     command: [dynamic]string
@@ -103,6 +115,21 @@ ServerStart :: proc(server: ^Server, options: ServerOptions) -> bool {
 // discovery message of p2p), the port is the one of the server.
 LanEndpoint :: proc(server: ^Server, local_address: string) -> Endpoint {
     return {host = local_address, port = server.endpoint.port}
+}
+
+@(test)
+test_a_free_port_can_be_listened_on :: proc(t: ^testing.T) {
+    // another program may take the port between the two calls (the window every free port picker has): a few tries, as a caller that sees ServerStart fail would
+    for _ in 0 ..< 5 {
+        port: int = ServerFreePort()
+        testing.expect(t, port > 1023, "a port above the system ones")
+        socket, error := net.listen_tcp({address = net.IP4_Loopback, port = port})
+        if error == nil {
+            net.close(socket)
+            return
+        }
+    }
+    testing.expect(t, false, "nobody held any of five free ports")
 }
 
 // Stops it (the process is killed: the data of a server that keeps data is safe, the database commits as it goes)
@@ -164,9 +191,9 @@ test_a_server_writes_its_log_to_a_file_and_listens_on_the_network :: proc(t: ^te
     os.make_directory_all(root)
     defer ServerRemove(root)
     server: Server
-    testing.expect(t, ServerStart(&server, {root = root, port = 3196, in_memory = true, log_file = log, lan = true}), "the server starts on every interface")
+    testing.expect(t, ServerStart(&server, {root = root, port = PORT_FREE, in_memory = true, log_file = log, lan = true}), "the server starts on every interface")
     testing.expect(t, ServerPing(server.endpoint), "and answers on the loopback")
-    testing.expect_value(t, LanEndpoint(&server, "192.168.1.5"), Endpoint{host = "192.168.1.5", port = 3196})
+    testing.expect_value(t, LanEndpoint(&server, "192.168.1.5"), Endpoint{host = "192.168.1.5", port = server.endpoint.port})
     ServerStop(&server)
     text, error := os.read_entire_file(log, context.temp_allocator)
     testing.expect(t, error == nil && len(text) > 0, "the output of the server is in the log file")
@@ -199,7 +226,7 @@ test_identities_tokens_and_the_public_key :: proc(t: ^testing.T) {
     root: string = "spacetimedb_test_server_auth"
     defer ServerRemove(root)
     server: Server
-    testing.expect(t, ServerStart(&server, {root = root, port = 3195, in_memory = true}), "the server starts")
+    testing.expect(t, ServerStart(&server, {root = root, port = PORT_FREE, in_memory = true}), "the server starts")
     defer ServerStop(&server)
     response: [4096]u8
     identity_view, token_view, made := IdentityCreate(server.endpoint, response[:])

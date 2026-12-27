@@ -4,6 +4,7 @@ package demo_common
 import "core:strings"
 import kit "../../../demo_kit"
 import p2p "../../../peer_to_peer"
+import st "../.."
 import "../session"
 
 // The test of the screens made with the ui library: a widget is found by its name (`aim`, from the layout of the last frame) and clicked, so the script does not depend on where the layout
@@ -167,7 +168,7 @@ menu_script: []kit.Step = {
     // join the game of another host in this process: the steps of the connection are shown, the reply is accepted, the game starts through the tunnel
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         test_host = new(session.Host)
-        if !session.HostStart(test_host, {root = "arena_test_menu_host", port = 3147, loopback = true, name = "Friend"}) { return false }
+        if !session.HostStart(test_host, {root = "arena_test_menu_host", port = st.PORT_FREE, loopback = true, name = "Friend"}) { return false }
         frame_hook = proc() { if test_host != nil { session.HostUpdate(test_host) } }
         config.idle_host = test_host
         state.code_length = 0

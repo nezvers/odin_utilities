@@ -90,7 +90,7 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     root: string = "spacetimedb_test_server_rich"
     defer ServerRemove(root)
     server: Server
-    testing.expect(t, ServerStart(&server, {root = root, port = 3197, in_memory = true}), "the server starts")
+    testing.expect(t, ServerStart(&server, {root = root, port = PORT_FREE, in_memory = true}), "the server starts")
     defer ServerStop(&server)
 
     response: [8192]u8
@@ -319,7 +319,7 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
         dated = ReadBool(&value)
         return status, length, dated, strings.clone(ReadString(&value), context.temp_allocator)
     }
-    refused_status, _, _, refusal := fetched(t, &pump, "http://127.0.0.1:3197/v1/ping")
+    refused_status, _, _, refusal := fetched(t, &pump, fmt.tprintf("http://127.0.0.1:%d/v1/ping", server.endpoint.port))
     testing.expectf(t, refused_status == 0 && strings.contains(refusal, "private"), "a request to the server's own machine: %d %s", refused_status, refusal)
     if os.get_env("SPACETIMEDB_LIVE", context.temp_allocator) == "1" {
         status, _, dated, problem := fetched(t, &pump, "https://maincloud.spacetimedb.com/v1/ping")
