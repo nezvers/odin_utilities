@@ -19,6 +19,12 @@ const float R_GTAO_PI = 3.1415926535897932384626433832795;
 const float R_GTAO_PI_HALF = 1.5707963267948966192313216916398;
 const float R_GTAO_OCCLUSION_SCALE = 1.5;
 const float R_GTAO_LEVELS = 5.0;
+// the deepest level the main pass reads: 3 on the half view, whose level 0 is depth level 1
+#ifndef R_GTAO_TOP_LEVEL
+#define R_GTAO_TOP_LEVEL 4
+#endif
+// how fast the upsample lets a half texel go as its depth parts from the pixel's: exp(-(relative difference)^2 * this), 1 / 0.03^2
+const float R_GTAO_UPSAMPLE_SHARPNESS = 1111.0;
 
 ivec2 r_gtao_viewport() {
 	return ivec2(R_GTAO_U(4).zw + 0.5);
@@ -129,7 +135,7 @@ float r_gtao_prefilter(ivec2 p, int level) {
 
 // A depth level read as the samples' point sampler with nearest mips does: the level of the rounded lod, the texel under the position
 float r_gtao_depth_lod(vec2 screen_pos, float lod) {
-	int level = clamp(int(floor(lod + 0.5)), 0, int(R_GTAO_LEVELS) - 1);
+	int level = clamp(int(floor(lod + 0.5)), 0, R_GTAO_TOP_LEVEL);
 	ivec2 size = r_gtao_level_size(level);
 	return r_gtao_depth_at(level, ivec2(floor(screen_pos * vec2(size))));
 }
@@ -253,4 +259,27 @@ float r_gtao_denoise(ivec2 p, bool final_apply) {
 	sum += weight_br * r_gtao_term_at(p + ivec2(1, 1));
 	sum_weight += dot(edges_c, vec4(1.0)) + weight_tl + weight_tr + weight_bl + weight_br;
 	return sum / sum_weight * (final_apply ? R_GTAO_OCCLUSION_SCALE : 1.0);
+}
+
+// The half resolution path: the visibility of the last denoise pass, made on a view half the size (depth level 1 is its depth), brought to
+// pixel p of the full view. The four nearest half texels are weighted bilinearly and by how close their depth is to the pixel's own, so a
+// near edge does not lend its occlusion to the far side; the small floor keeps a pixel whose four neighbours all lie elsewhere defined.
+float r_gtao_upsample(ivec2 p) {
+	ivec2 half_size = r_gtao_level_size(1);
+	float z = r_gtao_depth_at(0, p);
+	vec2 h = (vec2(p) + 0.5) * 0.5 - 0.5;
+	ivec2 base = ivec2(floor(h));
+	vec2 f = h - vec2(base);
+	float sum = 0.0;
+	float weight_sum = 0.0;
+	for (int i = 0; i < 4; i++) {
+		ivec2 o = ivec2(i & 1, i >> 1);
+		ivec2 q = clamp(base + o, ivec2(0), half_size - 1);
+		float relative = abs(r_gtao_depth_at(1, q) - z) / max(z, 1.0e-4);
+		float bilinear = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+		float weight = (bilinear + 1.0e-3) * (exp(-relative * relative * R_GTAO_UPSAMPLE_SHARPNESS) + 1.0e-4);
+		sum += weight * R_GTAO_TERM(q);
+		weight_sum += weight;
+	}
+	return sum / weight_sum;
 }

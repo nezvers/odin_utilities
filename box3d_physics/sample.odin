@@ -339,7 +339,7 @@ MeasureEnergy :: proc(world: b3.WorldId, bodies: []b3.BodyId) -> MechanicalEnerg
 
 BROWSER_WIDTH :: 230
 CONTROLS_WIDTH :: 260
-RENDER_PANEL_HEIGHT :: 372      // the Render settings panel, left of the controls when open
+RENDER_PANEL_HEIGHT :: 398      // the Render settings panel, left of the controls when open
 
 SampleHost :: struct {
     backend: Backend,
@@ -828,6 +828,7 @@ hostRenderUi :: proc(host: ^SampleHost) {
     if UiSelect(ui, {"Medium", "High", "Ultra"}, &panel.ao_quality) {
         gpu_render.ao_quality = rlight.GtaoQuality(panel.ao_quality)
     }
+    UiCheckbox(ui, "Half resolution AO", &gpu_render.ao_half)
     UiSlider(ui, "Exposure", &gpu_render.exposure, -8, 4)
     UiSlider(ui, "Sun", &gpu_render.sun_strength, 0, 1)
     UiSlider(ui, "Saturation", &gpu_render.saturation, 0, 2)
