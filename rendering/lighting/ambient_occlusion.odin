@@ -56,6 +56,19 @@ GTAO_DEFAULT :: GtaoSettings{
 //   4: steps per slice, blur beta, viewport width, height
 GtaoUniforms :: [GTAO_UNIFORM_ROWS][4]f32
 
+// The share of a model's bounding radius that the occlusion reaches in `ModelDraw` of the glues: across the model (the hole of a torus, the
+// space between a figure's legs), so a model of any scale gets the same look; a quarter or a half of it left the demo's torus almost open
+// (20 pixels darker at a half)
+GTAO_MODEL_RADIUS_SHARE :: f32(1.0)
+
+// The settings of the ambient occlusion of one model (`ModelDraw(..., ambient_occlusion = true)` of both glues): GTAO_DEFAULT with the radius
+// scaled to the model's bounding sphere
+GtaoModelSettings :: proc(model_radius: f32) -> GtaoSettings {
+    settings: GtaoSettings = GTAO_DEFAULT
+    settings.radius = max(model_radius * GTAO_MODEL_RADIUS_SHARE, 1e-4)
+    return settings
+}
+
 GtaoSlices :: proc(quality: GtaoQuality) -> (slices: int, steps: int) {
     switch quality {
     case .Medium: return 2, 2
