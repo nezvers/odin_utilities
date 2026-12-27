@@ -933,9 +933,11 @@ test_generator_lookups_do_not_clash_with_their_columns :: proc(t: ^testing.T) {
 test_generated_packages_build_and_work :: proc(t: ^testing.T) {
     check, _, check_errors, check_error := os.process_exec({command = {"odin", "check", FIXTURES + "generated/basic", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
     testing.expectf(t, check_error == nil && check.exit_code == 0, "the generated basic package compiles: %s", string(check_errors))
-    run, run_output, run_errors, run_error := os.process_exec({command = {"odin", "test", FIXTURES + "generated/rich", "-strict-style", "-vet", "-out:" + "generated_rich_test.exe"}}, context.temp_allocator)
+    // the program is built in the temp folder under the process id: a fixed name in the checkout is shared by every agent that runs this test
+    program: string = fmt.tprintf("%s/generated_rich_test_%d.exe", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
+    run, run_output, run_errors, run_error := os.process_exec({command = {"odin", "test", FIXTURES + "generated/rich", "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}}, context.temp_allocator)
     testing.expectf(t, run_error == nil && run.exit_code == 0, "the generated rich package passes its tests: %s %s", string(run_output), string(run_errors))
-    os.remove("generated_rich_test.exe")
+    os.remove(program)
     // only checked: its tests start a server, `tool/test` runs them as a package of their own (twice at once they would share a port)
     shapes, _, shapes_errors, shapes_error := os.process_exec({command = {"odin", "check", FIXTURES + "generated/shapes", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
     testing.expectf(t, shapes_error == nil && shapes.exit_code == 0, "the generated shapes package compiles: %s", string(shapes_errors))
