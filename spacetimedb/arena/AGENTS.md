@@ -6,7 +6,7 @@ What is not obvious from the code. The rules for every library are in [../../AGE
 - Build the module with `odin run spacetimedb/tool/build_module -- spacetimedb/arena/module spacetimedb/bin/arena-odin.wasm` (the setup does it too: `SetupOdinModule` looks in `module/example/<name>` and in `<name>/module`).
 - The blocking calls of the client (HTTP, the websocket handshake) through a tunnel need the same thread to step the tunnel: `session.SetIdle` sets `spacetimedb.StreamIdle`. A host process steps itself in its frame loop. If a join hangs, look there first.
 - A host keeps its database in `<root>` and the owner identity in `<root>/owner.token`: without the token a second start cannot update the database ("not authorized").
-- Tests start servers on ports 3143 to 3145 (and 3144 live); the folders are removed with `spacetimedb.ServerRemove` (the database files are locked for a moment after the kill).
+- Tests start servers on a free port (`st.PORT_FREE`, picked by the system; the test programs of different agents run side by side); the folders are removed with `spacetimedb.ServerRemove` (the database files are locked for a moment after the kill).
 - `Host`/`Guest` structs go on the heap in tests: `SetIdle` keeps pointers to them (the compiler warns about stack addresses).
 - The demo reads `os.args` once (`parseArguments`); a test sets `config` itself (`parsed = true`) and `sleep_ms` because a headless run has no real time for the network.
 - A test that is killed leaves `spacetimedb-standalone.exe` running on its port; the next run then talks to the old server ("not authorized"): kill the orphans (`taskkill /F /IM spacetimedb-standalone.exe /IM spacetimedb-cli.exe`).
