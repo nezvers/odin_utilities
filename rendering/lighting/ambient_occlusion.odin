@@ -89,6 +89,59 @@ GtaoLevelSize :: proc(width, height, level: int) -> (w: int, h: int) {
     return max(width >> uint(level), 1), max(height >> uint(level), 1)
 }
 
+// Half resolution chosen by measuring (`GtaoAuto*`): the full resolution passes are timed on a few frames, and when their median costs more
+// than the budget the AO runs at half resolution. A GPU that is fast enough keeps the sharper term; a Steam Deck (about 4 ms at High) and a
+// browser drawing WebGL on the CPU get half. Measured again when the view size or the quality changes, never while it runs otherwise.
+GTAO_AUTO_BUDGET_MS :: 1.5      // a tenth of a 60 Hz frame; a desktop GPU needs about 0.5 ms at High on 1280 x 720
+GTAO_AUTO_WARM :: 30            // frames before the timing: shaders compiled, targets made, the GPU clocked up
+GTAO_AUTO_SAMPLES :: 9
+
+GtaoAuto :: struct {
+    width, height: int,         // what the decision is for
+    quality: GtaoQuality,
+    frames: int,
+    count: int,
+    samples: [GTAO_AUTO_SAMPLES]f32,
+    decided: bool,
+    half: bool,
+}
+
+// Called once a frame before the passes: true when this frame's passes are to be timed (at full resolution) and given to `GtaoAutoAdd`
+GtaoAutoBegin :: proc(a: ^GtaoAuto, settings: GtaoSettings, width, height: int) -> (time_it: bool) {
+    if a.width != width || a.height != height || a.quality != settings.quality {
+        a^ = {width = width, height = height, quality = settings.quality}
+    }
+    if a.decided { return false }
+    a.frames += 1
+    return a.frames > GTAO_AUTO_WARM
+}
+
+// The milliseconds the full resolution passes took on a frame that `GtaoAutoBegin` asked to time
+GtaoAutoAdd :: proc(a: ^GtaoAuto, ms: f32) {
+    if a.decided || a.count >= GTAO_AUTO_SAMPLES { return }
+    a.samples[a.count] = ms
+    a.count += 1
+    if a.count < GTAO_AUTO_SAMPLES { return }
+    // the median: a frame the system interrupted must not decide
+    a.half = GtaoAutoMedian(a^) > GTAO_AUTO_BUDGET_MS
+    a.decided = true
+}
+
+// The median of the timed frames in milliseconds (0 before all were timed)
+GtaoAutoMedian :: proc(a: GtaoAuto) -> f32 {
+    if a.count < GTAO_AUTO_SAMPLES { return 0 }
+    sorted: [GTAO_AUTO_SAMPLES]f32 = a.samples
+    for i in 1 ..< GTAO_AUTO_SAMPLES {
+        for j := i; j > 0 && sorted[j] < sorted[j - 1]; j -= 1 { sorted[j], sorted[j - 1] = sorted[j - 1], sorted[j] }
+    }
+    return sorted[GTAO_AUTO_SAMPLES / 2]
+}
+
+// Whether the passes run at half resolution now (full until decided)
+GtaoAutoHalf :: proc(a: GtaoAuto) -> bool {
+    return a.decided && a.half
+}
+
 // The size the main and denoise passes run at: the view, or depth level 1 with `half_resolution`; GtaoConstants takes it
 GtaoPassSize :: proc(settings: GtaoSettings, width, height: int) -> (w: int, h: int) {
     return GtaoLevelSize(width, height, 1 if settings.half_resolution else 0)
