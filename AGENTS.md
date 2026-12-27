@@ -2,7 +2,7 @@
 
 A collection of Odin libraries.
 One library per directory, all with the same structure so any of them is a reference and a template (`templates/library`).
-Shared assets: `assets/` (textures, fonts, sounds, gltf). `references/` is git ignored space for local checkouts of projects a library was ported from or follows (Clay, Dear ImGui). `karl2d/` is the Karl2D checkout that the `glue_karl2d` packages import by relative path (a directory junction or a clone, see Repository map).
+Shared assets: `assets/` (textures, fonts, sounds, gltf). `references/` is git ignored space for local checkouts of projects a library was ported from or follows (Clay, Dear ImGui). `karl2d/` is the Karl2D git submodule (the fork, branch render3d, at the commit pinned in the index) that the `glue_karl2d` packages import by relative path; a checkout kept elsewhere may be linked into it (a directory junction or symbolic link; `ignore = all` in `.gitmodules` keeps git status quiet about a link that stands on another commit). Moving the pin: check out the wanted commit in the checkout, `git add karl2d`, commit, and run the tests of the packages that import it. Before the fork's branch is force pushed (a rebase on upstream Karl2D), tag the old tip in the fork and push the tag, so older pins stay fetchable.
 Stale build outputs in a library folder (`demo.exe`, `*.pdb`, `log.txt`) are git ignored.
 
 ## Agent protocol (token economy)
@@ -48,7 +48,7 @@ Every library below has its own `AGENTS.md` (`CLAUDE.md` there only imports it) 
 ## Repository map
 - A folder name says what the library is; its package, import name and procedure prefixes stay the short ones (`package vt` in `virtual_terminal/`, imported as `import vt "../virtual_terminal"`). Programs keep their names too (`amsg`, `mux`, `cross_dev`).
 - `<lib>/` - one library per directory (tilemap, input, tween, timer, ui, sprite, ...).
-- karl2d - a checkout of a Karl2D fork (upstream plus the embed commits and the 3D layer, branch render3d), not part of these libraries; it has its own rules. `odin run tool/setup` clones it when missing, and gets what a window program needs from the computer (Linux libraries, compilers, Odin's vendor libraries); `-- <package>` then runs that package.
+- karl2d - a git submodule: a Karl2D fork (upstream plus the embed commits and the 3D layer, branch render3d), not part of these libraries; it has its own rules. `odin run tool/setup` initialises it when missing (`git submodule update --init karl2d`; a worktree gets a link to the main checkout's copy from `tool/worktree new`), and gets what a window program needs from the computer (Linux libraries, compilers, Odin's vendor libraries); `-- <package>` then runs that package.
 - `tool/steam` builds each library's demo and adds it to Steam as a non-Steam game (Linux; in a container the entry starts it there). A demo reads files relative to its library folder: the entry starts it in that folder.
 - Libraries import karl2d by relative path, e.g. `import "../../karl2d"` from tilemap/glue_karl2d.
 

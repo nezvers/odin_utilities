@@ -6,7 +6,7 @@
 ## Run a library demo
 Every library with a window has two thin demo programs that share one set of demos: `demo_raylib/` (raylib, comes with Odin's `vendor:raylib`) and `demo_karl2d/` (Karl2D).
 
-**Setup, once on a fresh clone.** The Karl2D demos and the `glue_karl2d` packages import a `karl2d/` folder next to the libraries: [nezvers/karl2d_fork](https://github.com/nezvers/karl2d_fork) (branch `render3d`: Karl2D plus the 3D layer these libraries use), not the upstream Karl2D. One command clones it when it is missing and, on Linux, also gets the system libraries and compilers a window program needs; running it again changes nothing that is already there:
+**Setup, once on a fresh clone.** The Karl2D demos and the `glue_karl2d` packages import a `karl2d/` folder next to the libraries: a git submodule, [nezvers/karl2d_fork](https://github.com/nezvers/karl2d_fork) (branch `render3d`: Karl2D plus the 3D layer these libraries use), not the upstream Karl2D, pinned to the commit these libraries were tested with (`git clone --recurse-submodules` gets it with the clone). One command gets it when it is missing and, on Linux, also gets the system libraries and compilers a window program needs; running it again changes nothing that is already there:
 
 ```sh
 odin run tool/setup                                  # the Karl2D fork and what a window program needs
@@ -74,7 +74,7 @@ flowchart LR
 Every command below runs from `odin_utilities`. To work on one library `cd` into its folder instead: its README starts with the build commands for that folder.
 
 ```sh
-odin run tool/setup                      # once on a fresh clone: the Karl2D checkout, on Linux also the libraries and tools the demos need (install clang first: Odin links with it)
+odin run tool/setup                      # once on a fresh clone: the Karl2D submodule, on Linux also the libraries and tools the demos need (install clang first: Odin links with it)
 odin run tool/steam                      # Steam Deck: builds the demos and adds them to Steam as non-Steam games (`-- --start <library>` starts one)
 odin run tool/test                       # tests of the packages with uncommitted changes and of what imports them
 odin run tool/test -- --all              # every package (ends with "all N packages passed")

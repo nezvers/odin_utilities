@@ -46,16 +46,21 @@ main :: proc() {
     os.exit(state.exit_code)
 }
 
-// `karl2d/`: a clone, or a link to a checkout kept elsewhere
+// `karl2d/`: the git submodule (the commit these libraries were tested with), or a link to a checkout kept elsewhere
 karl2d :: proc(check_only: bool) -> bool {
     if os.exists("karl2d/karl2d.odin") { return true }
     fmt.println("missing: the Karl2D checkout in karl2d/")
     if check_only { return false }
-    process, start_error := os.process_start({command = {"git", "clone", "--branch", KARL2D_BRANCH, KARL2D_URL, "karl2d"}, stdout = os.stdout, stderr = os.stderr})
-    if start_error == nil {
-        state, _ := os.process_wait(process)
-        if state.exit_code == 0 { return true }
-    }
-    fmt.printfln("  git could not clone it: git clone --branch %s %s karl2d", KARL2D_BRANCH, KARL2D_URL)
+    if os.exists(".gitmodules") && run({"git", "submodule", "update", "--init", "--depth", "1", "karl2d"}) && os.exists("karl2d/karl2d.odin") { return true }
+    // a download without git history has no submodule to initialise: the branch tip is the best that is left
+    if run({"git", "clone", "--branch", KARL2D_BRANCH, KARL2D_URL, "karl2d"}) { return true }
+    fmt.printfln("  git could not get it: git submodule update --init karl2d (or git clone --branch %s %s karl2d)", KARL2D_BRANCH, KARL2D_URL)
     return false
+}
+
+run :: proc(command: []string) -> bool {
+    process, start_error := os.process_start({command = command, stdout = os.stdout, stderr = os.stderr})
+    if start_error != nil { return false }
+    state, _ := os.process_wait(process)
+    return state.exit_code == 0
 }
