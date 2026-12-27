@@ -42,3 +42,31 @@ test_gtao_tiers_and_levels :: proc(t: ^testing.T) {
     settings.denoise_passes = 9
     testing.expect_value(t, GtaoDenoisePasses(settings), GTAO_MAX_DENOISE_PASSES)
 }
+
+// Auto: full resolution while warming up and timing, then half only when the median of the timed frames is over the budget
+@(test)
+test_gtao_auto_decides_by_the_median :: proc(t: ^testing.T) {
+    feed :: proc(a: ^GtaoAuto, values: []f32) -> (timed: int) {
+        for frame in 0 ..< GTAO_AUTO_WARM + 2 * GTAO_AUTO_SAMPLES {
+            if GtaoAutoBegin(a, GTAO_DEFAULT, 1280, 720) {
+                GtaoAutoAdd(a, values[timed % len(values)])
+                timed += 1
+            } else if frame >= GTAO_AUTO_WARM && !a.decided {
+                return -1
+            }
+        }
+        return
+    }
+    slow: GtaoAuto
+    // one quick frame in the middle does not decide
+    testing.expect_value(t, feed(&slow, {4, 4, 0.2, 4}), GTAO_AUTO_SAMPLES)
+    testing.expect(t, GtaoAutoHalf(slow))
+    fast: GtaoAuto
+    testing.expect(t, !GtaoAutoHalf(fast))
+    // nor does a hitch
+    testing.expect_value(t, feed(&fast, {0.5, 9, 0.5}), GTAO_AUTO_SAMPLES)
+    testing.expect(t, fast.decided && !GtaoAutoHalf(fast))
+    // another size measures again, full resolution meanwhile
+    testing.expect(t, !GtaoAutoBegin(&slow, GTAO_DEFAULT, 800, 600))
+    testing.expect(t, !GtaoAutoHalf(slow))
+}

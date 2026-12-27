@@ -40,7 +40,7 @@ GpuRenderSettings :: struct {
     // the opaque shapes and the passes of rendering, the shading multiplies its ambient by the result
     ao:           bool,
     ao_quality:   rlight.GtaoQuality,
-    ao_half:      bool,     // the main and denoise passes of the AO at half resolution, then a depth aware upsample
+    ao_resolution: GpuAoResolution,
 }
 
 GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High}
@@ -253,7 +253,32 @@ GpuFrame :: struct {
     tone:         [2]f32,               // AgX exposure EV, saturation
     grid_offset:  [4]f32,               // geom.glsl: the grid's origin (0 here: the draw origin of the samples is the world origin)
     ao:           bool,                 // the drawer runs the ambient occlusion passes with `gtao`
+    ao_resolution: GpuAoResolution,     // AUTO: the drawer asks `GpuAoResolve`
     gtao:         rlight.GtaoSettings,
+}
+
+// The resolution of the AO main and denoise passes: AUTO (the default) measures them and takes half when full costs more than rendering's
+// GTAO_AUTO_BUDGET_MS (`gpu_ao_auto`, decided once per view size and quality, kept across a reset of the settings)
+GpuAoResolution :: enum {
+    AUTO,
+    FULL,
+    HALF,
+}
+
+gpu_ao_auto: rlight.GtaoAuto
+
+// For a drawer before its AO passes on a target of `width` x `height`: sets `frame.gtao.half_resolution` for AUTO, and answers whether
+// this frame's passes are to be timed (between two GPU waits, then `GpuAoTimed`)
+GpuAoResolve :: proc(frame: ^GpuFrame, width, height: int) -> (time_it: bool) {
+    if frame.ao_resolution != .AUTO { return false }
+    time_it = rlight.GtaoAutoBegin(&gpu_ao_auto, frame.gtao, width, height)
+    frame.gtao.half_resolution = !time_it && rlight.GtaoAutoHalf(gpu_ao_auto)
+    return
+}
+
+// The milliseconds of the AO passes on a frame `GpuAoResolve` asked to time
+GpuAoTimed :: proc(ms: f32) {
+    rlight.GtaoAutoAdd(&gpu_ao_auto, ms)
 }
 
 GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
@@ -279,7 +304,8 @@ GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
     frame.ao = settings.ao
     frame.gtao = rlight.GTAO_DEFAULT
     frame.gtao.quality = settings.ao_quality
-    frame.gtao.half_resolution = settings.ao_half
+    frame.ao_resolution = settings.ao_resolution
+    frame.gtao.half_resolution = settings.ao_resolution == .HALF
     GpuIblUpdate(frame.sun_dir, settings.turbidity)
     frame.sky = {settings.turbidity, GpuSkyFade(frame.sun_dir)}
     frame.ibl_version = gpu_ibl.version
