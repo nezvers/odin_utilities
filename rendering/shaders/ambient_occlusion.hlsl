@@ -5,6 +5,15 @@ static const float R_GTAO_PI = 3.1415926535897932384626433832795;
 static const float R_GTAO_PI_HALF = 1.5707963267948966192313216916398;
 static const float R_GTAO_OCCLUSION_SCALE = 1.5;
 static const float R_GTAO_LEVELS = 5.0;
+// the settings rows (2, and 3 without the slice count): constants of the program when the drawer put `AmbientOcclusionSettingsHead` in front
+// (R_GTAO_SETTINGS, R_GTAO_S2, R_GTAO_S3), else read like the other rows
+#ifdef R_GTAO_SETTINGS
+#define R_GTAO_SET2 R_GTAO_S2
+#define R_GTAO_SET3 R_GTAO_S3
+#else
+#define R_GTAO_SET2 R_GTAO_U(2)
+#define R_GTAO_SET3 R_GTAO_U(3)
+#endif
 #ifndef R_GTAO_TOP_LEVEL
 #define R_GTAO_TOP_LEVEL 4
 #endif
@@ -95,9 +104,9 @@ float2 r_gtao_noise(int2 p) {
 
 float r_gtao_depth_filter(float d0, float d1, float d2, float d3) {
 	float max_depth = max(max(d0, d1), max(d2, d3));
-	float effect_radius = 0.75 * R_GTAO_U(2).x * R_GTAO_U(2).z;
-	float falloff_range = R_GTAO_U(2).y * effect_radius;
-	float falloff_from = effect_radius * (1.0 - R_GTAO_U(2).y);
+	float effect_radius = 0.75 * R_GTAO_SET2.x * R_GTAO_SET2.z;
+	float falloff_range = R_GTAO_SET2.y * effect_radius;
+	float falloff_from = effect_radius * (1.0 - R_GTAO_SET2.y);
 	float falloff_mul = -1.0 / falloff_range;
 	float falloff_add = falloff_from / falloff_range + 1.0;
 	float w0 = saturate((max_depth - d0) * falloff_mul + falloff_add);
@@ -138,13 +147,13 @@ float2 r_gtao_main(int2 p) {
 	float3 view_vec = normalize(-center);
 	float slice_count = R_GTAO_U(3).w;
 	float steps_per_slice = R_GTAO_U(4).x;
-	float effect_radius = R_GTAO_U(2).x * R_GTAO_U(2).z;
-	float falloff_range = R_GTAO_U(2).y * effect_radius;
-	float falloff_from = effect_radius * (1.0 - R_GTAO_U(2).y);
+	float effect_radius = R_GTAO_SET2.x * R_GTAO_SET2.z;
+	float falloff_range = R_GTAO_SET2.y * effect_radius;
+	float falloff_from = effect_radius * (1.0 - R_GTAO_SET2.y);
 	float falloff_mul = -1.0 / falloff_range;
 	float falloff_add = falloff_from / falloff_range + 1.0;
-	float sample_power = R_GTAO_U(3).x;
-	float thin = R_GTAO_U(3).y;
+	float sample_power = R_GTAO_SET3.x;
+	float thin = R_GTAO_SET3.y;
 
 	float pixel_view_size = view_z * R_GTAO_U(1).z;
 	float screen_radius = effect_radius / pixel_view_size;
@@ -173,7 +182,7 @@ float2 r_gtao_main(int2 p) {
 			float s = (step_index + step_noise) / steps_per_slice;
 			s = pow(max(0.0, s), sample_power) + min_s;
 			float2 offset = s * omega;
-			float lod = clamp(log2(length(offset)) - R_GTAO_U(3).z, 0.0, R_GTAO_LEVELS);
+			float lod = clamp(log2(length(offset)) - R_GTAO_SET3.z, 0.0, R_GTAO_LEVELS);
 			offset = floor(offset + 0.5) * pixel_size;
 			float2 pos0 = screen_pos + offset;
 			float2 pos1 = screen_pos - offset;
@@ -194,7 +203,7 @@ float2 r_gtao_main(int2 p) {
 		visibility += projected_length * (arc0 + arc1);
 	}
 	visibility /= slice_count;
-	visibility = max(0.03, pow(max(0.0, visibility), R_GTAO_U(2).w));
+	visibility = max(0.03, pow(max(0.0, visibility), R_GTAO_SET2.w));
 	return float2(saturate(visibility / R_GTAO_OCCLUSION_SCALE), r_gtao_pack_edges(edges));
 }
 

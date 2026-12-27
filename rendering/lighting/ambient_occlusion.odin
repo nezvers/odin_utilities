@@ -56,6 +56,23 @@ GTAO_DEFAULT :: GtaoSettings{
 //   4: steps per slice, blur beta, viewport width, height
 GtaoUniforms :: [GTAO_UNIFORM_ROWS][4]f32
 
+// How many main pass programs with the settings as constants a glue keeps (rendering/shaders `AmbientOcclusionSettingsHead`, 0.19 ms
+// less a frame on a Steam Deck): one per setting in use, made at its first frame. A setting that finds the slots full draws with the program
+// that reads the rows, so many settings (a `ModelDraw` radius per model) never compile again and again.
+GTAO_BAKED_PROGRAMS :: 4
+
+// What a main pass program with the settings as constants is made for: rows 2 and 3 (without the slice count) of the rows the pass gets,
+// and whether it runs on the half view (its program reads one level less)
+GtaoBakedKey :: struct {
+    row2: [4]f32,
+    row3: [4]f32,
+    half: bool,
+}
+
+GtaoBakedKeyOf :: proc(rows: GtaoUniforms, half: bool) -> GtaoBakedKey {
+    return {row2 = rows[2], row3 = {rows[3][0], rows[3][1], rows[3][2], 0}, half = half}
+}
+
 // The share of a model's bounding radius that the occlusion reaches in `ModelDraw` of the glues: across the model (the hole of a torus, the
 // space between a figure's legs), so a model of any scale gets the same look; a quarter or a half of it left the demo's torus almost open
 // (20 pixels darker at a half)

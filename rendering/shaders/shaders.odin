@@ -1,5 +1,7 @@
 package render_shaders
 
+import "core:fmt"
+
 // The shader text every GPU drawer of the repository shares, as constants to put in front of a drawer's own code (or splice in at a marker of its file):
 // the lighting arithmetic of the official Box3D samples (Cook-Torrance sun term, AgX tone map, Preetham sky, the 16 tap 7x7 shadow kernel). GLSL 3.30 /
 // ES 3.00 for raylib, Karl2D's GL and WebGL 2 backends; HLSL for Karl2D's D3D11 backend. Imports nothing.
@@ -9,3 +11,24 @@ LIGHTING_HLSL :: #load("lighting.hlsl", string)
 // Ground truth ambient occlusion as full screen passes (`r_gtao_prefilter`, `r_gtao_main`, `r_gtao_denoise`; the drawer defines the reads, see the file)
 AMBIENT_OCCLUSION_GLSL :: #load("ambient_occlusion.glsl", string)
 AMBIENT_OCCLUSION_HLSL :: #load("ambient_occlusion.hlsl", string)
+
+// Room for `AmbientOcclusionSettingsHead`: two rows of four numbers in %.9e and the words around them
+AO_SETTINGS_HEAD_SIZE :: 512
+
+// The settings rows of the ambient occlusion (`GtaoUniforms` rows 2 and 3 of rendering/lighting) as constants of a program, to put in front
+// of the main pass: its arithmetic then folds them (0.19 ms less of 2.9 on a Steam Deck at 1280 x 720, both GL drawers). Row 3's slice
+// count stays a read of the rows: a constant one unrolls the loop and was slower. Written into `buffer` (AO_SETTINGS_HEAD_SIZE); "" when it
+// does not fit.
+AmbientOcclusionSettingsHead :: proc(buffer: []u8, row2, row3: [4]f32, hlsl: bool) -> string {
+    head: string
+    if hlsl {
+        head = fmt.bprintf(buffer, "#define R_GTAO_SETTINGS\nstatic const float4 R_GTAO_S2 = float4(%.9e, %.9e, %.9e, %.9e);\nstatic const float4 R_GTAO_S3 = float4(%.9e, %.9e, %.9e, 0.0);\n",
+            row2[0], row2[1], row2[2], row2[3], row3[0], row3[1], row3[2])
+    } else {
+        head = fmt.bprintf(buffer, "#define R_GTAO_SETTINGS\nconst vec4 R_GTAO_S2 = vec4(%.9e, %.9e, %.9e, %.9e);\nconst vec4 R_GTAO_S3 = vec4(%.9e, %.9e, %.9e, 0.0);\n",
+            row2[0], row2[1], row2[2], row2[3], row3[0], row3[1], row3[2])
+    }
+    // bprintf stops at the end of the buffer: a cut head would not compile
+    if len(head) >= len(buffer) { return "" }
+    return head
+}
