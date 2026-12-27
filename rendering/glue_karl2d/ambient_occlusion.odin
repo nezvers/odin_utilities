@@ -3,7 +3,7 @@ package render_karl2d
 // Ground truth ambient occlusion (rendering/lighting ambient_occlusion.odin, the shader text of rendering/shaders) on the Karl2D layer: the
 // targets and the full screen passes, the same steps as glue_raylib's. The caller draws its opaque surfaces into `ao.depth` (after
 // `AoDepthBegin`, inside its own r3d_begin_scene / r3d_end_scene) with a shader that writes the positive linear view depth to its colour; the
-// target is RGBA32F (the layer's render textures are RGBA32F or RGBA8) and cleared to 0, which the passes read as the sky. `AoRun` then makes the
+// target is R32F, as the depth levels (R16F where GLES renders only to half floats), and cleared to 0, which the passes read as the sky. `AoRun` then makes the
 // visibility in `ao.result`, which the caller's shading reads with a texel fetch at its fragment's pixel (a nearest material map, so WebGL
 // keeps the float texture complete). Each pass is one instance of a triangle over its target (shaders/ambient_occlusion_karl2d.*), drawn from
 // an instance buffer of its own that is written only when its rows change (a new size, field of view or setting): `r3d_draw_packed` filled
@@ -99,11 +99,11 @@ AoFit :: proc(ao: ^AmbientOcclusion, width, height: int) -> bool {
     if width == ao.width && height == ao.height && ao.depth.texture.render_target != k2.RENDER_TARGET_NONE { return true }
     aoTargetsFree(ao)
     if width <= 0 || height <= 0 { return false }
-    ok: bool = TargetFit(&ao.depth, width, height) && TargetFit(&ao.work, width, height, .RGBA_8_Norm) && TargetFit(&ao.terms[0], width, height, .RGBA_8_Norm) &&
+    ok: bool = TargetFit(&ao.depth, width, height, .R_32_Float) && TargetFit(&ao.work, width, height, .RGBA_8_Norm) && TargetFit(&ao.terms[0], width, height, .RGBA_8_Norm) &&
         TargetFit(&ao.terms[1], width, height, .RGBA_8_Norm) && TargetFit(&ao.final, width, height)
     for level in 1 ..< rlight.GTAO_DEPTH_LEVELS {
         w, h := rlight.GtaoLevelSize(width, height, level)
-        ok = ok && TargetFit(&ao.levels[level], w, h)
+        ok = ok && TargetFit(&ao.levels[level], w, h, .R_32_Float)
     }
     if !ok {
         aoTargetsFree(ao)
