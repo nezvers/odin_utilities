@@ -834,7 +834,7 @@ FakeIgd :: struct {
 FakeIgdRun :: proc(igd: ^FakeIgd) {
     buffer: [4096]byte
     start: i64 = LinkNow()
-    for !igd.done && LinkNow() - start < 8000 {
+    for !igd.done && LinkNow() - start < 120_000 {      // a bound only against a test that never ends: a loaded machine must not make the router vanish mid test
         client, _, accept_error := net.accept_tcp(igd.listener)
         if accept_error != nil {
             time.sleep(time.Millisecond)
@@ -882,6 +882,10 @@ PortMapUpnpRouterTest :: proc(t: ^testing.T) {
     igd: FakeIgd = {listener = listener, port = endpoint.port, conflicts = 2}
     worker: ^thread.Thread = thread.create_and_start_with_poly_data(&igd, FakeIgdRun)
     defer thread.destroy(worker)
+    defer {                                  // also when an expectation fails early: the router thread ends before its data goes away
+        igd.done = true
+        thread.join(worker)
+    }
 
     state: ^PortMapState = new(PortMapState)
     defer free(state)
@@ -895,6 +899,4 @@ PortMapUpnpRouterTest :: proc(t: ^testing.T) {
     PortMapClose(state, 2000)
     testing.expect(t, igd.deleted)
     testing.expect_value(t, state.protocol, PortMapProtocol.NONE)
-    igd.done = true
-    thread.join(worker)
 }
