@@ -294,34 +294,35 @@ handoff_match :: proc(t: ^testing.T, room: string, first_blocked: bool, named: i
         step(&matches, alive, &now)
         play(games, alive, frame, now)
     }
-    handed_at: i64 = now
     if named > 0 {
         testing.expect(t, RelayMatchHandOver(&matches[0], named, now))
         // the host stays on while the message goes out and the named guest takes the room, which ends the host's connection
-        for frame in 300 ..< 330 {
+        // (a made up clock over real sockets: a loaded computer needs more frames, so stay until the named guest has the room)
+        for frame in 300 ..< 2000 {
             step(&matches, alive, &now)
             play(games, alive, frame, now)
+            if frame >= 330 && matches[named].handoffs >= 1 { break }
         }
+        testing.expect(t, matches[named].handoffs >= 1, "the named guest took the room while the host was still there, without waiting for a silence")
     }
     // the host's computer is gone: its relay connection ends, its Link goes silent
     ClientClose(matches[0].client)
     alive[0] = false
     matches[1].http_blocked = first_blocked
     taker: int = named if named > 0 else (2 if first_blocked else 1)
-    done_at: i64
     for frame in 330 ..< 3500 {
         step(&matches, alive, &now)
         play(games, alive, frame, now)
-        if done_at == 0 && matches[taker].handoffs == 1 && !matches[taker].claimed { done_at = now }
         if first_blocked && matches[2].handoffs == 1 { matches[1].http_blocked = false }
         if matches[1].handoffs >= 1 && matches[2].handoffs >= 1 && !matches[1].claimed && !matches[2].claimed && games[1].link == matches[1].link && games[2].link == matches[2].link && !games[1].following && !games[2].following && frame > 600 { break }
     }
     testing.expect_value(t, matches[2].handoffs, 1)
     testing.expect_value(t, matches[taker].generation, 1)
-    if named > 0 { testing.expect(t, done_at - handed_at < SUCCESSOR_MS, "the named guest did not wait for a silence") }
-    for frame in 0 ..< 600 {
+    // real sockets and a made up clock: a loaded computer needs more frames for the same ticks, so wait for the progress, not for a frame count
+    for frame in 0 ..< 6000 {
         step(&matches, alive, &now)
         play(games, alive, 3500 + frame, now)
+        if frame >= 600 && min(sim.SyncConfirmedTick(&games[1].sync), sim.SyncConfirmedTick(&games[2].sync)) > 600 { break }
     }
     testing.expect_value(t, matches[1].handoffs, 1)
     a, b := &games[1].sync, &games[2].sync
@@ -416,10 +417,11 @@ test_the_match_survives_two_lost_hosts :: proc(t: ^testing.T) {
         play(games, alive, frame, now)
         if games[2].is_host && !matches[2].claimed && !games[3].following && matches[3].handoffs == 2 && matches[2].handoffs == 2 && frame > 300 { break }
     }
-    for _ in 0 ..< 600 {
+    for settle in 0 ..< 6000 {
         step(&matches, alive, &now)
         play(games, alive, frame, now)
         frame += 1
+        if settle >= 600 && min(sim.SyncConfirmedTick(&games[2].sync), sim.SyncConfirmedTick(&games[3].sync)) > 1000 { break }
     }
     testing.expect(t, games[2].is_host && !games[3].is_host)
     testing.expect_value(t, matches[2].handoffs, 2)
@@ -512,14 +514,14 @@ test_a_watcher_follows_the_match_to_the_new_host :: proc(t: ^testing.T) {
     // the host is lost
     ClientClose(matches[0].client)
     alive[0] = false
-    for ; frame < 6000; frame += 1 {
+    for ; frame < 20000; frame += 1 {
         step(&matches, alive, &now)
         play(games, alive, frame, now)
         if frame > 1500 && matches[1].handoffs == 1 && matches[2].handoffs == 1 && matches[3].handoffs == 1 && games[3].join.state == .DONE && !games[3].following { break }
     }
     // the watcher asks the new host to play: wait for the admission (a state, not a frame count: real sockets, made up clock), then some frames in step
     settled: int
-    for _ in 0 ..< 4000 {
+    for _ in 0 ..< 10000 {
         step(&matches, alive, &now)
         play(games, alive, frame, now)
         frame += 1
