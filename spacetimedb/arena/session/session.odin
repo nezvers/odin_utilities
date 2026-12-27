@@ -113,7 +113,7 @@ test_two_players_play_through_a_p2p_tunnel :: proc(t: ^testing.T) {
     defer st.ServerRemove(root)
     host := new(Host)                    // on the heap: SetIdle keeps pointers to them
     defer free(host)
-    if !HostStart(host, {root = root, port = 3143, loopback = true, name = "Ada"}) {
+    if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Ada"}) {
         testing.fail_now(t, host.error)
     }
     defer HostStop(host)
@@ -209,7 +209,7 @@ test_a_guest_joins_through_a_derp_relay_without_a_reply_code :: proc(t: ^testing
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3144, internet = true, derp = true, name = "Ada"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, internet = true, derp = true, name = "Ada"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
     guest := new(Guest)
     defer free(guest)
@@ -240,7 +240,7 @@ test_a_guest_joins_a_room_by_its_name :: proc(t: ^testing.T) {
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3148, internet = true, derp = true, name = "Ada"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, internet = true, derp = true, name = "Ada"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
     room: string = HostRoom(host)
     testing.expect(t, room != "" && strings.count(room, "-") == 2, "the host has a room name and the number of its relay")
@@ -276,7 +276,7 @@ test_a_player_who_comes_back_is_not_removed_by_the_old_connection :: proc(t: ^te
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3150, name = "Host"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, name = "Host"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
 
     // one identity for both connections: a token that the server made
@@ -357,7 +357,7 @@ test_a_guest_can_join_again_after_the_first_one_was_closed_without_goodbye :: pr
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3151, loopback = true, name = "Host"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Host"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
 
     first := new(Guest)
@@ -421,7 +421,7 @@ test_how_the_host_frame_rate_changes_the_time_to_the_field :: proc(t: ^testing.T
         defer st.ServerRemove(root)
         host := new(Host)
         defer free(host)
-        if !HostStart(host, {root = root, port = 3154 + round, loopback = true, name = "Ada"}) { testing.fail_now(t, host.error) }
+        if !HostStart(host, {root = root, port = st.PORT_FREE + round, loopback = true, name = "Ada"}) { testing.fail_now(t, host.error) }
         defer HostStop(host)
         guest := new(Guest)
         defer free(guest)
@@ -549,7 +549,7 @@ test_three_guests_play_through_one_host :: proc(t: ^testing.T) {
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3156, loopback = true, name = "Ada"}) {
+    if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Ada"}) {
         testing.fail_now(t, host.error)
     }
     defer HostStop(host)
@@ -656,7 +656,7 @@ test_a_person_keeps_a_record_over_sessions :: proc(t: ^testing.T) {
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3157, name = "Host"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, name = "Host"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
     response := make([]u8, 4096)
     defer delete(response)
@@ -739,7 +739,7 @@ test_a_round_ends_with_a_winner_and_only_the_owner_sets_its_length :: proc(t: ^t
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3158, name = "Host"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, name = "Host"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
     owner_token, token_error := os.read_entire_file(fmt.tprintf("%s/owner.token", root), context.temp_allocator)
     testing.expect(t, token_error == nil)
@@ -828,7 +828,7 @@ test_a_dash_costs_a_coin_and_jumps :: proc(t: ^testing.T) {
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3159, name = "Host"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, name = "Host"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
     game := new(game_lib.Game)
     defer free(game)
@@ -921,7 +921,7 @@ test_players_do_not_walk_through_walls :: proc(t: ^testing.T) {
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3161, loopback = true, name = "Ada"}) {
+    if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Ada"}) {
         testing.fail_now(t, host.error)
     }
     defer HostStop(host)
@@ -970,7 +970,7 @@ test_a_boost_is_taken_and_ends_by_itself :: proc(t: ^testing.T) {
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3162, loopback = true, name = "Ada"}) {
+    if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Ada"}) {
         testing.fail_now(t, host.error)
     }
     defer HostStop(host)
@@ -1027,7 +1027,7 @@ test_a_guest_that_leaves_is_not_a_ghost_on_the_field :: proc(t: ^testing.T) {
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = 3163, loopback = true, name = "Ada"}) {
+    if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Ada"}) {
         testing.fail_now(t, host.error)
     }
     defer HostStop(host)

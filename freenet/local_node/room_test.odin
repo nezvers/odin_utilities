@@ -163,13 +163,14 @@ fakeNodeServe :: proc(node: ^FakeNode) {
 RoomSendsTheTokenAsBearerHeaderTest :: proc(t: ^testing.T) {
     node := new(FakeNode)
     defer free(node)
-    listener, listen_error := net.listen_tcp({address = net.IP4_Loopback, port = 3270})
+    listener, listen_error := net.listen_tcp({address = net.IP4_Loopback, port = 0})
     if !testing.expectf(t, listen_error == nil, "listen: %v", listen_error) { return }
+    bound, _ := net.bound_endpoint(listener)         // a port the system picks: runs side by side never clash
     node.socket = listener
     server: ^thread.Thread = thread.create_and_start_with_poly_data(node, fakeNodeServe)
     room := new(Room)
     defer free(room)
-    opened: bool = RoomOpen(room, "a room", st.Endpoint{host = "127.0.0.1", port = 3270}, "secret-token")
+    opened: bool = RoomOpen(room, "a room", st.Endpoint{host = "127.0.0.1", port = bound.port}, "secret-token")
     thread.join(server)
     thread.destroy(server)
     net.close(listener)
@@ -179,13 +180,14 @@ RoomSendsTheTokenAsBearerHeaderTest :: proc(t: ^testing.T) {
     testing.expect(t, strings.contains(request, "Authorization: Bearer secret-token\r\n"), "the token is sent")
 
     // without a token no Authorization header goes out
-    listener2, listen_error2 := net.listen_tcp({address = net.IP4_Loopback, port = 3270})
+    listener2, listen_error2 := net.listen_tcp({address = net.IP4_Loopback, port = 0})
     if !testing.expectf(t, listen_error2 == nil, "listen again: %v", listen_error2) { return }
+    bound2, _ := net.bound_endpoint(listener2)
     node.socket = listener2
     node.length = 0
     defer net.close(listener2)
     server = thread.create_and_start_with_poly_data(node, fakeNodeServe)
-    _ = RoomOpen(room, "a room", st.Endpoint{host = "127.0.0.1", port = 3270})
+    _ = RoomOpen(room, "a room", st.Endpoint{host = "127.0.0.1", port = bound2.port})
     thread.join(server)
     thread.destroy(server)
     testing.expect(t, node.length > 0 && !strings.contains(string(node.request[:node.length]), "Authorization"), "no token, no header")

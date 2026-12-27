@@ -226,7 +226,7 @@ test_a_module_lets_in_the_players_of_the_provider_it_trusts :: proc(t: ^testing.
     root: string = "spacetimedb_test_server_auth_login"
     defer ServerRemove(root)
     server: Server
-    testing.expect(t, ServerStart(&server, {root = root, port = 3190, in_memory = true}), "the server starts")
+    testing.expect(t, ServerStart(&server, {root = root, port = PORT_FREE, in_memory = true}), "the server starts")
     defer ServerStop(&server)
 
     first_login: ^oidc.Login = new(oidc.Login)
@@ -458,7 +458,7 @@ test_a_service_connects_as_itself_with_the_client_credentials_grant :: proc(t: ^
     root: string = "spacetimedb_test_server_auth_service"
     defer ServerRemove(root)
     server: Server
-    testing.expect(t, ServerStart(&server, {root = root, port = 3192, in_memory = true}), "the server starts")
+    testing.expect(t, ServerStart(&server, {root = root, port = PORT_FREE, in_memory = true}), "the server starts")
     defer ServerStop(&server)
 
     pair: AuthPair = {provider = new(mock.Provider)}

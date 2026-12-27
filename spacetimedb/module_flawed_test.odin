@@ -17,7 +17,7 @@ test_a_flawed_module_is_refused_with_what_is_wrong :: proc(t: ^testing.T) {
     root: string = "spacetimedb_test_server_flawed"
     defer ServerRemove(root)
     server: Server
-    testing.expect(t, ServerStart(&server, {root = root, port = 3258, in_memory = true}), "the server starts")
+    testing.expect(t, ServerStart(&server, {root = root, port = PORT_FREE, in_memory = true}), "the server starts")
     defer ServerStop(&server)
     response: [8192]u8
     _, token_view, made := IdentityCreate(server.endpoint, response[:])
