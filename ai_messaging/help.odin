@@ -90,6 +90,7 @@ Other members' agents (they decide, you only ask):
   --yes agent / --no agent      what you answer when somebody asks that of you
 Remote control of a device (this one to a member, or theirs to you):
   --remote bob                  bob may run commands on THIS device (with your rights) and give orders to its agent; bob is told
+  --remote all                  every member may (several agents on one device; each runs one command at a time, 8 members at once)
   --remote_disable [bob]        take it back from bob (from everybody); they are told and a running command is stopped
   --run bob <command>           run one command on bob's device when bob gave you remote control (output comes back, 60 s at most)
   amsg <channel> --headless --password P --remote bob ...   a device without a keyboard: bob is trusted whenever he joins (--remote-dir, --remote-timeout)

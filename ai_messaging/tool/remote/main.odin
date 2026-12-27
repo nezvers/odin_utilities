@@ -4,14 +4,22 @@ package main
 // `amsg <channel> --name <device> --headless --host --remote <name> ...`; this side keeps one amsg joined (`up`, in the background) and the other commands talk through it.
 //
 //   remote up                            joins and stays (run it in the background)
-//   remote run '<command>'               the output of the command, exit code of the command; a long or multi line one is sent as a script (POSIX device)
-//   remote job <name> '<command>'        starts it on the device and returns at once; its output goes to a log there
+//   remote run [--lock L] '<command>'    the output of the command, exit code of the command; a long or multi line one is sent as a script (POSIX device)
+//   remote job [--lock L] <name> '<command>'
+//                                        starts it on the device and returns at once; its output goes to a log there
 //   remote wait <name> [--for text] [--tail 20] [--timeout 540]
 //                                        until the job ends (or the log has the text): prints the end of the log, exit code of the job, 124 still running
 //   remote put <local> <remote>          a file to the device
 //   remote get <remote> <local>          a file from the device
 //   remote shot <local.png>              wakes the screen and takes a picture of it (Linux desktop: spectacle or grim)
+//   remote who                           the jobs that run on the device, by agent, and who holds which lock
 //   remote down                          leaves
+//
+// Several agents on one device (it trusts every member: `--remote all`): each joins under its own name, `--as NAME` (or AMSG_REMOTE_NAME=NAME) in front
+// of the command. The device runs one command of each member at the same time, so they do not wait for each other; the name also keeps apart what
+// this side keeps (`<config>.<name>.state`) and the jobs on the device (`jobs/<name>/`). Work that must have the device to itself takes a named lock
+// (`--lock gpu` for timing on the GPU, `--lock display` for a window on the screen, `--lock device` for timing the whole machine): it waits until
+// nobody else holds that lock, and the job's log says who it waits for. Without `--as` the name is the `name` of the config.
 //
 //   --config FILE (or AMSG_REMOTE=FILE): lines `key = value`; `channel`, `password` and `device` (the member to drive) are needed, `name` (goblin), `derp` (a relay number),
 //   `inbox` (the --dir of the device, for put), `timeout` (the --remote-timeout of the device, 60), `amsg` (the program here), `shell` (`sh`, the default, or `powershell`
@@ -40,7 +48,10 @@ Config :: struct {
     timeout: int,
     powershell: bool,       // the device is Windows: scripts are PowerShell
     state: string,          // folder of this session, beside the config file
+    lock: string,           // the named lock the command runs under ("" = none)
 }
+
+NAME_MAX :: 20              // of `--as`: room for `_get` within amsg's 24 bytes
 
 Event :: struct {
     event, text, name, from, path: string,
@@ -51,10 +62,15 @@ Event :: struct {
 main :: proc() {
     arguments: [dynamic]string
     config_path: string = os.get_env("AMSG_REMOTE", context.allocator)
+    as_name: string = os.get_env("AMSG_REMOTE_NAME", context.allocator)
+    named: bool = as_name != ""
     for i := 1; i < len(os.args); i += 1 {
         if os.args[i] == "--config" && i + 1 < len(os.args) {
             i += 1
             config_path = os.args[i]
+        } else if os.args[i] == "--as" && i + 1 < len(os.args) {
+            i += 1
+            as_name, named = os.args[i], true
         } else {
             append(&arguments, os.args[i])
         }
@@ -65,9 +81,18 @@ main :: proc() {
     if read_error != nil { fail("cannot read %s", config_path) }
     config, problem := parseConfig(string(data))
     if problem != "" { fail("%s: %s", config_path, problem) }
-    config.state = fmt.aprintf("%s.state", config_path)
+    if named {
+        if !plainName(as_name) || len(as_name) > NAME_MAX { fail("--as takes a name of letters, digits, - and _, %d at most", NAME_MAX) }
+        config.name = as_name
+    }
+    config.state = statePlace(config_path, config.name if named else "")
 
     rest: []string = arguments[1:]
+    if len(rest) >= 2 && rest[0] == "--lock" && (arguments[0] == "run" || arguments[0] == "job") {
+        if !plainName(rest[1]) { fail("--lock takes a name of letters, digits, - and _") }
+        config.lock = rest[1]
+        rest = rest[2:]
+    }
     switch arguments[0] {
     case "up":
         os.exit(serve(&config))
@@ -75,12 +100,17 @@ main :: proc() {
         _ = os.write_entire_file(statePath(&config, "down"), "")
     case "run":
         if len(rest) != 1 { usage() }
-        code, output := run(&config, rest[0])
+        code, output := run(&config, lockedFor(&config, "run", rest[0]))
+        if output != "" { fmt.println(output) }
+        os.exit(code)
+    case "who":
+        if len(rest) != 0 { usage() }
+        code, output := run(&config, whoScriptFor(&config))
         if output != "" { fmt.println(output) }
         os.exit(code)
     case "job":
         if len(rest) != 2 || !plainName(rest[0]) { usage() }
-        code, output := run(&config, jobScriptFor(&config, rest[0], rest[1]))
+        code, output := run(&config, jobScriptFor(&config, rest[0], lockedFor(&config, rest[0], rest[1])))
         if code != 0 { fail("could not start: %s", output) }
         fmt.printfln("started %s", rest[0])
     case "wait":
@@ -105,7 +135,7 @@ main :: proc() {
 }
 
 usage :: proc() -> ! {
-    fmt.eprintln("usage: remote [--config FILE] up | run <command> | job <name> <command> | wait <name> [--for text] [--tail N] [--timeout s] | put <local> <remote> | get <remote> <local> | shot <png> | down")
+    fmt.eprintln("usage: remote [--config FILE] [--as NAME] up | run [--lock L] <command> | job [--lock L] <name> <command> | wait <name> [--for text] [--tail N] [--timeout s] | put <local> <remote> | get <remote> <local> | shot <png> | who | down")
     os.exit(2)
 }
 
@@ -148,6 +178,12 @@ parseConfig :: proc(text: string) -> (config: Config, problem: string) {
     }
     if config.channel == "" || config.password == "" || config.device == "" { return config, "channel, password and device are needed" }
     return
+}
+
+// The folder of what this side keeps: one per agent name, so two agents never share the input and output of their amsg. Without a name the
+// folder of the time before names (one agent per config).
+statePlace :: proc(config_path, name: string) -> string {
+    return fmt.aprintf("%s.%s.state", config_path, name) if name != "" else fmt.aprintf("%s.state", config_path)
 }
 
 statePath :: proc(config: ^Config, file: string) -> string {
@@ -339,19 +375,59 @@ quoted :: proc(text: string) -> string {
     return fmt.tprintf("'%s'", inner)
 }
 
-jobScript :: proc(name, command: string) -> string {
+// The jobs of one agent: a folder of their own, so two agents' jobs of the same name never meet. The sweep goes over all of them.
+JOBS_SH :: "${{XDG_CACHE_HOME:-$HOME/.cache}}/amsg/jobs"
+LOCKS_SH :: "${{XDG_CACHE_HOME:-$HOME/.cache}}/amsg/locks"
+
+jobScript :: proc(owner, name, command: string) -> string {
     return fmt.tprintf(
-        "d=${{XDG_CACHE_HOME:-$HOME/.cache}}/amsg/jobs; mkdir -p $d; find $d -type f -mtime +1 -delete 2>/dev/null; rm -f $d/%s.exit\ncat > $d/%s.sh <<'REMOTE_EOF'\n%s\nREMOTE_EOF\nsetsid nohup sh -c \"sh $d/%s.sh > $d/%s.log 2>&1; echo \\$? > $d/%s.exit\" >/dev/null 2>&1 </dev/null &\n",
-        name, name, command, name, name, name,
+        "r=" + JOBS_SH + "; d=$r/%s; mkdir -p $d; find $r -type f -mtime +1 -delete 2>/dev/null; rm -f $d/%s.exit\ncat > $d/%s.sh <<'REMOTE_EOF'\n%s\nREMOTE_EOF\nsetsid nohup sh -c \"sh $d/%s.sh > $d/%s.log 2>&1; echo \\$? > $d/%s.exit\" >/dev/null 2>&1 </dev/null &\n",
+        owner, name, name, command, name, name, name,
     )
 }
 
+// The command under a named lock of the device: it waits while another agent holds it and says for whom. The lock is the file's flock (POSIX) or
+// a file opened without sharing (Windows), so it ends with the process that held it, also a killed one; the holder file only names who has it.
+lockedFor :: proc(config: ^Config, job, command: string) -> string {
+    if config.lock == "" { return command }
+    if config.powershell {
+        return fmt.tprintf(
+            "$L = Join-Path $env:LOCALAPPDATA 'amsg\\locks'; New-Item -ItemType Directory -Force $L | Out-Null; $said = $false\n" +
+            "while ($true) {{ try {{ $lock = [IO.File]::Open(\"$L\\%s.lock\", 'OpenOrCreate', 'ReadWrite', 'None'); break }} catch {{ if (-not $said) {{ 'waiting for lock %s held by ' + (Get-Content \"$L\\%s.holder\" -ErrorAction SilentlyContinue); $said = $true }}; Start-Sleep 2 }} }}\n" +
+            "Set-Content \"$L\\%s.holder\" ('%s %s ' + (Get-Date -Format HH:mm:ss))\n" +
+            "try {{\n%s\n}} finally {{ Remove-Item -Force -ErrorAction SilentlyContinue \"$L\\%s.holder\"; $lock.Close() }}",
+            config.lock, config.lock, config.lock, config.lock, config.name, job, command, config.lock,
+        )
+    }
+    return fmt.tprintf(
+        "L=" + LOCKS_SH + "; mkdir -p $L; exec 9>$L/%s.lock\n" +
+        "flock -n 9 || {{ echo \"waiting for lock %s held by $(cat $L/%s.holder 2>/dev/null)\"; flock 9; }}\n" +
+        "echo \"%s %s $(date +%%H:%%M:%%S)\" > $L/%s.holder\n" +
+        "(\n%s\n) 9>&-; e=$?; rm -f $L/%s.holder; exit $e",
+        config.lock, config.lock, config.lock, config.name, job, config.lock, command, config.lock,
+    )
+}
+
+// What runs on the device: the jobs without an end, by agent, and the locks that are held.
+whoScriptFor :: proc(config: ^Config) -> string {
+    if config.powershell {
+        return "$r = Join-Path $env:LOCALAPPDATA 'amsg'; 'jobs:'\n" +
+            "Get-ChildItem \"$r\\jobs\\*\\*.ps1\" -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.run.ps1' } | ForEach-Object { $n = $_.FullName -replace '\\.ps1$', ''; if (-not (Test-Path \"$n.exit\")) { '  ' + $_.Directory.Name + ' ' + $_.BaseName + ' since ' + $_.LastWriteTime.ToString('HH:mm:ss') } }\n" +
+            "'locks:'\n" +
+            "Get-ChildItem \"$r\\locks\\*.lock\" -ErrorAction SilentlyContinue | ForEach-Object { $f = $_; try { $s = [IO.File]::Open($f.FullName, 'Open', 'ReadWrite', 'None'); $s.Close() } catch { '  ' + $f.BaseName + ': ' + (Get-Content ($f.FullName -replace '\\.lock$', '.holder') -ErrorAction SilentlyContinue) } }\n"
+    }
+    return "r=${XDG_CACHE_HOME:-$HOME/.cache}/amsg; echo jobs:\n" +
+        "for f in $r/jobs/*/*.sh; do [ -f \"$f\" ] || continue; n=${f%.sh}; [ -f $n.exit ] && continue; echo \"  $(basename $(dirname $f)) $(basename $n) since $(date -r $f +%H:%M:%S)\"; done\n" +
+        "echo locks:\n" +
+        "for l in $r/locks/*.lock; do [ -f \"$l\" ] || continue; flock -n $l true && continue; echo \"  $(basename $l .lock): $(cat ${l%.lock}.holder 2>/dev/null)\"; done\n"
+}
+
 // The waiting is done on the device, in one command of at most its time limit: no chatter in between
-waitScript :: proc(name, text: string, tail, seconds: int) -> string {
+waitScript :: proc(owner, name, text: string, tail, seconds: int) -> string {
     found: string = fmt.tprintf("grep -q -F -- %s $d/%s.log && break; ", quoted(text), name) if text != "" else ""
     return fmt.tprintf(
-        "d=${{XDG_CACHE_HOME:-$HOME/.cache}}/amsg/jobs; [ -f $d/%s.sh ] || {{ echo 'no such job'; exit 3; }}\ni=0; while [ $i -lt %d ]; do [ -f $d/%s.exit ] && break; %ssleep 2; i=$((i+2)); done\nif [ -f $d/%s.exit ]; then echo \"ended $(cat $d/%s.exit)\"; else echo running; fi\ntail -n %d $d/%s.log\n",
-        name, seconds, name, found, name, name, tail, name,
+        "d=" + JOBS_SH + "/%s; [ -f $d/%s.sh ] || {{ echo 'no such job'; exit 3; }}\ni=0; while [ $i -lt %d ]; do [ -f $d/%s.exit ] && break; %ssleep 2; i=$((i+2)); done\nif [ -f $d/%s.exit ]; then echo \"ended $(cat $d/%s.exit)\"; else echo running; fi\ntail -n %d $d/%s.log\n",
+        owner, name, seconds, name, found, name, name, tail, name,
     )
 }
 
@@ -450,7 +526,7 @@ get :: proc(config: ^Config, before, remote, local: string) {
         `%sf=%s; [ -f "$f" ] || {{ echo "no file $f"; exit 3; }}
 p=$PPID; while [ $p -gt 1 ]; do a=$(readlink /proc/$p/exe); case $a in *amsg*) break;; esac; p=$(sed -n 's/^PPid:[^0-9]*//p' /proc/$p/status); done
 pw=$(tr '\0' '\n' < /proc/$p/environ | sed -n 's/^AMSG_PASSWORD=//p'); [ -n "$pw" ] || {{ echo "the amsg of the device has no AMSG_PASSWORD"; exit 4; }}
-t=$(mktemp -d); mkfifo $t/in; AMSG_PASSWORD=$pw AMSG_CONFIG_DIR=$t "$a" %s --name remote_get --guest --json %s < $t/in > $t/out 2>&1 &
+t=$(mktemp -d); mkfifo $t/in; AMSG_PASSWORD=$pw AMSG_CONFIG_DIR=$t "$a" %s --name %s_get --guest --json %s < $t/in > $t/out 2>&1 &
 m=$!; exec 3>$t/in
 w() {{ i=0; while [ $i -lt $2 ] && ! grep -q "$1" $t/out; do sleep 1; i=$((i+1)); done; grep -q "$1" $t/out; }}
 w 'gave you remote\|"%s"' 30; sleep 2; echo "--send %s $(realpath "$f")" >&3
@@ -458,12 +534,12 @@ w 'offering the file' 15 && w '"file_done"' %d; e=$?
 [ $e = 0 ] || tail -n 3 $t/out
 echo --quit >&3; wait $m; rm -rf $t; exit $e
 `,
-        before, remotePath(remote), config.channel, derp, config.name, config.name, max(30, config.timeout - 90),
+        before, remotePath(remote), config.channel, config.name, derp, config.name, config.name, max(30, config.timeout - 90),
     )
     fetch: Fetch
     code, output := run(config, script, proc(config: ^Config, event: Event, user: rawptr) {
         fetch: ^Fetch = (^Fetch)(user)
-        if event.event == "file_offered" && event.from == "remote_get" && !fetch.accepted {
+        if event.event == "file_offered" && event.from == fmt.tprintf("%s_get", config.name) && !fetch.accepted {
             say(config, fmt.tprintf("--yes %d", event.transfer))
             fetch.accepted = true
         }
@@ -520,27 +596,27 @@ psq :: proc(text: string) -> string {
 }
 
 jobScriptFor :: proc(config: ^Config, name, command: string) -> string {
-    if !config.powershell { return jobScript(name, command) }
+    if !config.powershell { return jobScript(config.name, name, command) }
     // the command in a file of its own, run by a hidden PowerShell that records the end in `name.exit`
     return fmt.tprintf(
-        "$d = Join-Path $env:LOCALAPPDATA 'amsg\\jobs'; New-Item -ItemType Directory -Force $d | Out-Null; Get-ChildItem $d -File | Where-Object {{ $_.LastWriteTime -lt (Get-Date).AddDays(-2) }} | Remove-Item -Force -ErrorAction SilentlyContinue; Remove-Item -Force -ErrorAction SilentlyContinue \"$d\\%s.exit\"\n" +
+        "$r = Join-Path $env:LOCALAPPDATA 'amsg\\jobs'; $d = Join-Path $r %s; New-Item -ItemType Directory -Force $d | Out-Null; Get-ChildItem $r -File -Recurse | Where-Object {{ $_.LastWriteTime -lt (Get-Date).AddDays(-2) }} | Remove-Item -Force -ErrorAction SilentlyContinue; Remove-Item -Force -ErrorAction SilentlyContinue \"$d\\%s.exit\"\n" +
         "Set-Content -Encoding UTF8 -Path \"$d\\%s.ps1\" -Value @'\n%s\n'@\n" +
-        "Set-Content -Encoding UTF8 -Path \"$d\\%s.run.ps1\" -Value @'\n$global:LASTEXITCODE = 0\n& \"$env:LOCALAPPDATA\\amsg\\jobs\\%s.ps1\" *>&1 | Out-File -Encoding UTF8 \"$env:LOCALAPPDATA\\amsg\\jobs\\%s.log\"\n$ok = $?; $e = $LASTEXITCODE; if (-not $e -and -not $ok) {{ $e = 1 }}\nSet-Content \"$env:LOCALAPPDATA\\amsg\\jobs\\%s.exit\" ([int]$e)\n'@\n" +
+        "Set-Content -Encoding UTF8 -Path \"$d\\%s.run.ps1\" -Value @'\n$global:LASTEXITCODE = 0\n& \"$env:LOCALAPPDATA\\amsg\\jobs\\%s\\%s.ps1\" *>&1 | Out-File -Encoding UTF8 \"$env:LOCALAPPDATA\\amsg\\jobs\\%s\\%s.log\"\n$ok = $?; $e = $LASTEXITCODE; if (-not $e -and -not $ok) {{ $e = 1 }}\nSet-Content \"$env:LOCALAPPDATA\\amsg\\jobs\\%s\\%s.exit\" ([int]$e)\n'@\n" +
         "Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',\"$d\\%s.run.ps1\"\n",
-        name, name, command, name, name, name, name, name,
+        config.name, name, name, command, name, config.name, name, config.name, name, config.name, name, name,
     )
 }
 
 waitScriptFor :: proc(config: ^Config, name, text: string, tail, seconds: int) -> string {
-    if !config.powershell { return waitScript(name, text, tail, seconds) }
+    if !config.powershell { return waitScript(config.name, name, text, tail, seconds) }
     found: string = fmt.tprintf("if (Select-String -Path $log -SimpleMatch -Pattern %s -Quiet) {{ break }}; ", psq(text)) if text != "" else ""
     return fmt.tprintf(
-        "$d = Join-Path $env:LOCALAPPDATA 'amsg\\jobs'; $log = \"$d\\%s.log\"; $end = \"$d\\%s.exit\"\n" +
+        "$d = Join-Path $env:LOCALAPPDATA ('amsg\\jobs\\' + %s); $log = \"$d\\%s.log\"; $end = \"$d\\%s.exit\"\n" +
         "if (-not (Test-Path \"$d\\%s.ps1\")) {{ 'no such job'; exit 3 }}\n" +
         "$i = 0; while ($i -lt %d) {{ if (Test-Path $end) {{ break }}; if (Test-Path $log) {{ %s}}; Start-Sleep 2; $i += 2 }}\n" +
         "if (Test-Path $end) {{ 'ended ' + (Get-Content $end) }} else {{ 'running' }}\n" +
         "if (Test-Path $log) {{ Get-Content $log -Tail %d }}\n",
-        name, name, name, seconds, found, tail,
+        psq(config.name), name, name, name, seconds, found, tail,
     )
 }
 
@@ -563,10 +639,10 @@ getScriptPowerShell :: proc(config: ^Config, before, remote: string) -> string {
     derp: string = fmt.tprintf(" --derp %s", config.derp) if config.derp != "" else ""
     return fmt.tprintf(
         "%s$f = %s; if (-not (Test-Path $f)) {{ \"no file $f\"; exit 3 }}; $f = (Resolve-Path $f).Path\n" +
-        "$exe = (Get-CimInstance Win32_Process -Filter \"Name like '%%amsg%%'\" | Where-Object {{ $_.CommandLine -like '*%s *' -and $_.CommandLine -notlike '*remote_get*' }} | Select-Object -First 1).ExecutablePath\n" +
+        "$exe = (Get-CimInstance Win32_Process -Filter \"Name like '%%amsg%%'\" | Where-Object {{ $_.CommandLine -like '*%s *' -and $_.CommandLine -notlike '*--guest*' }} | Select-Object -First 1).ExecutablePath\n" +
         "if (-not $exe) {{ 'the amsg of the device is not found by its channel'; exit 4 }}\n" +
         "$t = Join-Path $env:TEMP ('remote_get_' + [guid]::NewGuid().ToString('N').Substring(0, 8)); New-Item -ItemType Directory $t | Out-Null; $out = \"$t\\out.txt\"; New-Item -ItemType File $out | Out-Null\n" +
-        "$psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', ('/c \"\"' + $exe + '\" %s%s --name remote_get --guest --json > \"' + $out + '\" 2>&1\"')\n" +
+        "$psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', ('/c \"\"' + $exe + '\" %s%s --name %s_get --guest --json > \"' + $out + '\" 2>&1\"')\n" +
         "$psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.CreateNoWindow = $true\n" +
         "$psi.EnvironmentVariables['AMSG_PASSWORD'] = %s; $psi.EnvironmentVariables['AMSG_CONFIG_DIR'] = $t\n" +
         "$p = [Diagnostics.Process]::Start($psi)\n" +
@@ -574,7 +650,7 @@ getScriptPowerShell :: proc(config: ^Config, before, remote: string) -> string {
         "$e = 0; if (Wait-Out 'gave you remote|\"%s\"' 30) {{ Start-Sleep 2; $p.StandardInput.WriteLine('--send %s ' + $f); if (-not ((Wait-Out 'offering the file' 15) -and (Wait-Out '\"file_done\"' %d))) {{ $e = 1 }} }} else {{ $e = 1 }}\n" +
         "if ($e) {{ Get-Content $out -Tail 3 }}\n" +
         "$p.StandardInput.WriteLine('--quit'); if (-not $p.WaitForExit(10000)) {{ $p.Kill() }}; Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue; exit $e\n",
-        before, psq(remote), config.channel, config.channel, derp, psq(config.password), config.name, config.name, max(30, config.timeout - 90),
+        before, psq(remote), config.channel, config.channel, derp, config.name, psq(config.password), config.name, config.name, max(30, config.timeout - 90),
     )
 }
 
@@ -640,4 +716,31 @@ test_a_powershell_script_is_encoded_or_carried_as_a_file :: proc(t: ^testing.T) 
     testing.expect(t, problem == "" && config.powershell)
     _, problem = parseConfig("channel = c\npassword = p\ndevice = d\nshell = fish\n")
     testing.expect(t, problem != "")
+}
+
+@(test)
+test_agents_keep_their_jobs_apart_and_locks_name_the_holder :: proc(t: ^testing.T) {
+    bad :: proc(text: string) -> bool { return strings.contains(text, "%!") }
+    for powershell in ([]bool{false, true}) {
+        config: Config = {name = "builder", powershell = powershell, lock = "gpu", channel = "c", password = "p", device = "d", timeout = 60}
+        job: string = jobScriptFor(&config, "bench", lockedFor(&config, "bench", "echo hi"))
+        testing.expect(t, !bad(job), job)
+        testing.expect(t, strings.contains(job, "builder"), job)
+        testing.expect(t, strings.contains(job, "gpu.lock") && strings.contains(job, "waiting for lock gpu held by"), job)
+        wait: string = waitScriptFor(&config, "bench", "done", 20, 60)
+        testing.expect(t, !bad(wait) && strings.contains(wait, "builder"), wait)
+        who: string = whoScriptFor(&config)
+        testing.expect(t, !bad(who) && strings.contains(who, "locks:"), who)
+        config.lock = ""
+        testing.expect_value(t, lockedFor(&config, "run", "echo hi"), "echo hi")
+    }
+    config: Config = {name = "builder", powershell = true, channel = "c", password = "p", device = "d", timeout = 120}
+    get: string = getScriptPowerShell(&config, "", "C:/x.txt")
+    testing.expect(t, !bad(get) && strings.contains(get, "--name builder_get"), get)
+    plain: string = statePlace("remote.txt", "")
+    defer delete(plain)
+    named: string = statePlace("remote.txt", "builder")
+    defer delete(named)
+    testing.expect_value(t, plain, "remote.txt.state")
+    testing.expect_value(t, named, "remote.txt.builder.state")
 }

@@ -111,7 +111,7 @@ SPECS := []Spec{
     {"--join", "see and type to a member's shared agent", {{members = true}}},
     {"--subscribe", "with a member: their agent's report when it goes idle; alone: be told when an agent starts or ends", {{members = true, optional = true}}},
     {"--unsubscribe", "stop that (with the member, or alone)", {{members = true, optional = true}}},
-    {"--remote", "a member may run commands on this device", {{members = true}}},
+    {"--remote", "a member may run commands on this device (all: every member)", {{members = true, all = true}}},
     {"--remote_disable", "take remote control back", {{members = true, optional = true}}},
     {"--run", "a command on a member's device: --run bob command", {{members = true}}},
     {"--stop", "stop the terminal command that runs", {}},

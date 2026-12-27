@@ -406,7 +406,7 @@ main :: proc() {
         case "--remote":
             i += 1
             if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
-                fmt.eprintln("--remote needs the name of the member that may control this device")
+                fmt.eprintln("--remote needs the name of the member that may control this device (all: every member)")
                 Exit(2)
             }
             append(&remote_names, arguments[i])
@@ -472,7 +472,7 @@ main :: proc() {
     if len(remote_names) > 0 {
         // a name alone is no proof of who is behind it; the password of the channel is what keeps a stranger from taking the name
         if config.password == "" {
-            fmt.eprintln("--remote NAME gives the member of that name control of this device whenever they join: that needs a --password (or AMSG_PASSWORD) on the channel")
+            fmt.eprintln("--remote NAME (or all) gives the member of that name (every member) control of this device whenever they join: that needs a --password (or AMSG_PASSWORD) on the channel")
             Exit(2)
         }
         session_config.remote_names = strings.join(remote_names[:], ",")

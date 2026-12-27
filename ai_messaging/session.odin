@@ -2540,7 +2540,7 @@ RemoteControlTest :: proc(t: ^testing.T) {
     testing.expect(t, PumpUntil(both, proc(nodes: []^Node) -> bool {
         return NoteHas(nodes[1], "stopped: it ran longer than 1 s")
     }, 6000))
-    testing.expect(t, !device.session.remote.job.active)
+    testing.expect(t, RemoteJobOf(device.session, 1) < 0)
     device.session.config.remote_timeout_ms = 0
 
     // output is cleaned of what a terminal would obey
@@ -2641,6 +2641,94 @@ RemoteNamesTest :: proc(t: ^testing.T) {
     message, ok = RemoteDisable(device.session, "", p2p.LinkNow())
     testing.expect(t, ok, message)
     testing.expect_value(t, device.session.remote.name_count, 0)
+}
+
+// `--remote all` on the command line: every member that joins may control the device, and the commands of two members run at the same time (two
+// agents on one device); a member's second command waits for its first, and a member that leaves has its command stopped.
+@(test)
+RemoteAllTest :: proc(t: ^testing.T) {
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("remoteall-%x", random)
+    defer delete(channel)
+    folder: string = TempFolder("remoteall")
+    defer os.remove_all(folder)
+    defer delete(folder)
+
+    names: [3]string = {"alice", "bob", "carol"}
+    nodes: [3]^Node
+    for name, i in names {
+        directory: string = fmt.aprintf("%s/%s", folder, name)
+        defer delete(directory)
+        receive: string = fmt.aprintf("%s/in", directory)
+        defer delete(receive)
+        nodes[i] = NodeOpen({channel = channel, password = "remote-all-test", name = name, role = .HOST if i == 0 else .GUEST, lan = true, receive_dir = receive})
+        testing.expect(t, nodes[i] != nil)
+        nodes[i].session = new(Session)
+        testing.expect(t, SessionInit(nodes[i].session, nodes[i].m, {remote_names = "All" if i == 0 else ""}))
+    }
+    device, bob, carol := nodes[0], nodes[1], nodes[2]
+    defer {
+        for node in nodes {
+            SessionClose(node.session, p2p.LinkNow())
+            free(node.session)
+            NodeClose(node)
+        }
+    }
+    all: []^Node = nodes[:]
+    testing.expect(t, PumpUntil(all, proc(nodes: []^Node) -> bool {
+        return nodes[0].joined == 2 && nodes[1].connected && nodes[2].connected
+    }))
+    testing.expect(t, Until(all, proc(nodes: []^Node) -> bool {
+        return nodes[1].session.remote.given[0] && nodes[2].session.remote.given[0]
+    }))
+
+    when ODIN_OS == .Windows {
+        slow :: "ping -n 30 127.0.0.1 > nul"
+    } else {
+        slow :: "sleep 30"
+    }
+    _, ok := RemoteRun(bob.session, "alice", slow, false, p2p.LinkNow())
+    testing.expect(t, ok)
+    testing.expect(t, Until(all, proc(nodes: []^Node) -> bool {
+        return RemoteJobOf(nodes[0].session, MessengerFindMember(nodes[0].m, "bob")) >= 0
+    }))
+    // carol is not held up by bob's long command
+    _, ok = RemoteRun(carol.session, "alice", "echo carol-runs", false, p2p.LinkNow())
+    testing.expect(t, ok)
+    testing.expect(t, Until(all, proc(nodes: []^Node) -> bool {
+        return NoteHas(nodes[2], "[run alice] exit 0:\ncarol-runs")
+    }))
+    // bob's second command waits for his first
+    _, ok = RemoteRun(bob.session, "alice", "echo second", false, p2p.LinkNow())
+    testing.expect(t, ok)
+    testing.expect(t, Until(all, proc(nodes: []^Node) -> bool {
+        return NoteHas(nodes[1], "your previous command is still running")
+    }))
+    // a member that leaves takes its command along
+    bob_id: u8 = MessengerFindMember(device.m, "bob")
+    RemoteOnLeft(device.session, bob_id)
+    testing.expect(t, RemoteJobOf(device.session, bob_id) < 0)
+    testing.expect(t, !device.session.remote.allowed[bob_id])
+
+    // a full device names who holds the places
+    carol_id: u8 = MessengerFindMember(device.m, "carol")
+    for &job, slot in device.session.remote.jobs {
+        job.active, job.member = true, bob_id if slot % 2 == 0 else carol_id
+    }
+    testing.expect_value(t, RemoteJobFree(device.session), -1)
+    testing.expect(t, strings.contains(RemoteJobHolders(device.session), "carol"), RemoteJobHolders(device.session))
+    for &job in device.session.remote.jobs {
+        job.active = false
+    }
+
+    // typed on a device without a password it is refused
+    kept: string = device.m.config.password
+    device.m.config.password = ""
+    message: string
+    message, ok = RemoteGrant(device.session, "all", p2p.LinkNow())
+    testing.expect(t, !ok && strings.contains(message, "needs a group with a password"), message)
+    device.m.config.password = kept
 }
 
 @(test)
