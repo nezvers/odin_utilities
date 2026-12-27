@@ -57,6 +57,7 @@ SYNC_MIN_SIZE :: 64 * 1024               // below this a whole transfer costs le
 SYNC_MAX_SIZE :: 1 << 30                 // one byte of scratch per block on each side, and the length is a u32 in block_sync
 SYNC_CAPABLE :: u8(1)                    // the capability byte at the end of FILE_OFFER: this sender can update a copy block by block
 SYNC_MESSAGE_MAX :: 6 + blocks.HASH_CHUNK * 8
+SYNC_TEST_BREAK := false                 // tests only: the next update fails its check at the end, to run the fallback
 SYNC_BURST :: 64                         // sync messages one pump sends at most
 SLOW_SECRET :: 32                          // hex characters (128 bits) of the secret of a file that goes through Freenet
 SLOW_VERDICT_MS :: 120000                // the verdict of the receiver comes by the mailbox
@@ -218,6 +219,7 @@ OutTransfer :: struct {
     switching: bool,                     // the direct path broke while this file went: FILE_SWITCH is out, the receiver's answer (the start) is awaited
     sync_offered: bool,                  // the offer says this sender can update a copy (SYNC_CAPABLE)
     sync: ^SyncSend,                     // the receiver answered with a copy of its own: only the blocks that differ go
+    restarted: bool,                     // the update failed and the file goes whole from the start (once)
 }
 
 // What a sender keeps while it updates the copy of a receiver (heap, made when the receiver says it holds one).
@@ -263,6 +265,8 @@ InTransfer :: struct {
     secret_length: int,
     sync_offered: bool,                  // the sender can update a copy (SYNC_CAPABLE)
     sync: ^SyncRecv,                     // this transfer updates a copy of the old file in the part file
+    replace: bool,                       // the file takes the place of the old one (an update, also after it fell back to a whole transfer)
+    restarted: bool,                     // the update failed: the file comes whole now, a FILE_END of the failed run is ignored
 }
 
 Forward :: struct {
@@ -2094,7 +2098,24 @@ SyncOutPump :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64) {
 SyncReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
     id: u16 = serial.ReadU16(&frame.body)
     message: []byte = serial.ReadBytes(&frame.body, serial.ReaderRemaining(&frame.body))
-    if !serial.ReaderOk(&frame.body) || len(message) == 0 {
+    if !serial.ReaderOk(&frame.body) {
+        return
+    }
+    if len(message) == 0 {
+        // the receiver's update failed: from the start, chunk by chunk, once
+        out: ^OutTransfer = OutFind(m, frame.from, id)
+        if out == nil || !out.sync_offered || out.restarted || out.file == nil || out.bundle != nil || (out.state != .SENDING && out.state != .FINISHING) {
+            return
+        }
+        SyncSendFree(out)
+        out.restarted = true
+        out.state = .SENDING
+        out.end_sent = false
+        out.sent = 0
+        out.credited = 0
+        out.pending_length = 0
+        out.active_ms = now_ms
+        sha2.init_256(&out.hash)
         return
     }
     if blocks.ResyncFromReceiver(message) {
@@ -2121,7 +2142,7 @@ SyncReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
     reply: [24]byte
     length, ok := blocks.ResyncRecvRead(&in_.sync.receiver, message, reply[:])
     if !ok {
-        InFail(m, in_, "the update of the copy failed (the file differs in size or block size)", now_ms)
+        InSyncFallback(m, in_, "the blocks do not fit the copy", now_ms)
         return
     }
     if length > 0 {
@@ -2354,6 +2375,7 @@ InSyncOpen :: proc(m: ^Messenger, in_: ^InTransfer) -> (part: string, ok: bool) 
         copied += u64(count)
     }
     in_.file = file
+    in_.replace = true
     in_.sync = new(SyncRecv)
     in_.sync.scratch = make([]byte, blocks.ResyncBlocks(int(in_.size), SYNC_BLOCK))
     blocks.ResyncRecvInitAccess(&in_.sync.receiver, {user = in_, length = int(in_.size), read = SyncReadIn, write = SyncWriteIn}, SYNC_BLOCK, in_.sync.scratch)
@@ -2366,6 +2388,28 @@ SyncFree :: proc(sync: ^SyncRecv) {
         delete(sync.scratch)
         free(sync)
     }
+}
+
+// The update did not work out (blocks that do not fit, a whole file hash that differs): the part file starts empty and the sender is asked
+// to send the file whole. An empty FILE_SYNC says so; what the failed run still has on its way is ignored.
+@(private)
+InSyncFallback :: proc(m: ^Messenger, in_: ^InTransfer, reason: string, now_ms: i64) {
+    SyncFree(in_.sync)
+    in_.sync = nil
+    in_.restarted = true
+    _, seek_error := os.seek(in_.file, 0, .Start)
+    if seek_error != nil || os.truncate(in_.file, 0) != nil {
+        InFail(m, in_, "cannot start the file again after a failed update", now_ms)
+        return
+    }
+    in_.received = 0
+    in_.credited = 0
+    sha2.init_256(&in_.hash)
+    EventPush(m, .ERROR, in_.from, fmt.tprintf("the update of %s failed (%s): the file is sent whole", string(in_.name[:in_.name_length]), reason))
+    writer: serial.Writer
+    FrameBegin(&writer, m.scratch[:], .FILE_SYNC, m.self_id, in_.from)
+    serial.WriteU16(&writer, in_.id)
+    FrameSend(m, in_.from, serial.WriterBytes(&writer), now_ms, true)
 }
 
 // Is another transfer already writing to this part file?
@@ -2612,16 +2656,19 @@ InReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
         if in_.sync != nil {
             // the copy was updated in place: every block asked for is there, the whole file is hashed as it stands now
             done, verified := blocks.ResyncRecvDone(&in_.sync.receiver)
-            if !done || !verified {
-                InFail(m, in_, "the updated copy does not match the sender's file", now_ms)
-                return
+            if SYNC_TEST_BREAK {
+                SYNC_TEST_BREAK = false
+                verified = false
             }
             sha2.init_256(&in_.hash)
-            if !PartHash(in_.file, in_.size, &in_.hash) {
-                InFail(m, in_, "cannot read the updated copy", now_ms)
+            if !done || !verified || !PartHash(in_.file, in_.size, &in_.hash) {
+                InSyncFallback(m, in_, "the updated copy does not match the sender's file", now_ms)
                 return
             }
             in_.received = in_.size
+        }
+        if in_.restarted && in_.received != in_.size {
+            return                              // the FILE_END of the failed update, on its way while the restart was asked
         }
         actual: [HASH_SIZE]byte
         sha2.final(&in_.hash, actual[:])
@@ -2635,7 +2682,7 @@ InReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
         }
         BundleReaderClose(&in_.reader)
         final: string = FileUniquePath(m.config.receive_dir, string(in_.name[:in_.name_length]))
-        if in_.sync != nil {
+        if in_.replace {
             final = fmt.tprintf("%s/%s", m.config.receive_dir, string(in_.name[:in_.name_length]))      // the updated copy takes the place of the old file
         }
         part: string = string(in_.part_path[:in_.part_length])
@@ -4122,6 +4169,26 @@ MessengerUpdateCopyTest :: proc(t: ^testing.T) {
     testing.expect_value(t, sender.m.synced_total, 2 * u64(blocks.ResyncBlocks(SIZE, SYNC_BLOCK)))
     before: u64 = sender.m.synced_blocks
 
+    // an update whose check fails at the end: the file is sent whole and still replaces the old one
+    stale[5000] ~= 0x33
+    testing.expect(t, os.write_entire_file(target, stale) == nil)
+    SYNC_TEST_BREAK = true
+    _, started = MessengerSendFile(sender.m, 0, source, p2p.LinkNow())
+    testing.expect(t, started)
+    testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
+        return len(nodes[1].done) == 3 && len(nodes[0].done) == 3
+    }, 20000))
+    testing.expect(t, sender.done[2].ok && host.done[2].ok)
+    testing.expect(t, !SYNC_TEST_BREAK)
+    testing.expect(t, SameFile(source, target))
+    testing.expect(t, !os.exists(fmt.tprintf("%s/big.bin.part", receive)))
+    fell_back: bool
+    for line in host.errors {
+        fell_back ||= strings.contains(line, "the file is sent whole")
+    }
+    testing.expect(t, fell_back)
+    before = sender.m.synced_blocks
+
     // an old copy of another size is not a base: the file comes whole, the old one stays
     os.remove(target)
     short, short_ok := os.read_entire_file(source, context.allocator)
@@ -4131,9 +4198,9 @@ MessengerUpdateCopyTest :: proc(t: ^testing.T) {
     _, started = MessengerSendFile(sender.m, 0, source, p2p.LinkNow())
     testing.expect(t, started)
     testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
-        return len(nodes[1].done) == 3 && len(nodes[0].done) == 3
+        return len(nodes[1].done) == 4 && len(nodes[0].done) == 4
     }, 20000))
-    testing.expect(t, sender.done[2].ok)
+    testing.expect(t, sender.done[3].ok)
     testing.expect_value(t, sender.m.synced_blocks, before)
     testing.expect(t, !SameFile(source, target))
     size, size_ok := PathSize(target)
