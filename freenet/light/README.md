@@ -2,7 +2,7 @@
 
 ## Build and run
 ```
-odin test freenet/light -strict-style -vet                 # from odin_utilities: golden bytes, a fake gateway on loopback UDP (ports 3294, 3295)
+odin test freenet/light -strict-style -vet                 # from odin_utilities: golden bytes, a fake gateway on loopback UDP (a port the system picks)
 FREENET_LIVE=1 odin test freenet/light -strict-style -vet  # the same plus a test against the real public gateways (about 10 s, polite: one session at a time)
 odin check freenet/light -no-entry-point -strict-style -vet
 ```
