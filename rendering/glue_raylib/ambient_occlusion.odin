@@ -117,6 +117,21 @@ void main() {
 }
 `
 
+// the half resolution path: the visibility of the half view brought back to the full one (rendering/shaders `r_gtao_upsample`)
+@(private = "file")
+UPSAMPLE_FRAGMENT :: `
+uniform sampler2D u_depth0;
+uniform sampler2D u_depth1;
+uniform sampler2D u_term;
+#define R_GTAO_DEPTH(level, p) ((level) == 0 ? texelFetch(u_depth0, p, 0).r : texelFetch(u_depth1, p, 0).r)
+#define R_GTAO_TERM(p) texelFetch(u_term, p, 0).r
+#define R_GTAO_EDGES(p) 0.0
+//R_GTAO
+void main() {
+	out_color = vec4(r_gtao_upsample(ivec2(gl_FragCoord.xy)));
+}
+`
+
 @(private = "file")
 Pass :: struct {
     shader: rl.Shader,
@@ -139,9 +154,12 @@ AmbientOcclusion :: struct {
     levels: [rlight.GTAO_DEPTH_LEVELS]Surface,       // 1 .. 4 (0 unused)
     work: Surface,                                   // RG8: the noisy term, the packed edges (0..1 and 4 x 2 bits: 8 bits hold them, as XeGTAO stores them)
     terms: [2]Surface,                               // R8: the denoise passes before the last, back and forth
+    pass_size: [2]int,                               // what work, terms and final are made for: the view, or level 1 with `half_resolution`
+    upsampled: Surface,                              // R32F, the size of the view: the half resolution visibility brought back (made at its first use)
     final: Surface,                                  // R32F: the last denoise pass, scaled by GTAO_OCCLUSION_SCALE (up to 1.5, as the official samples keep it)
     result: u32,                                     // the visibility of the last `AoRun`
-    prefilter, main, denoise: Pass,
+    result_half: bool,                               // it was made at half resolution
+    prefilter, main, main_half, denoise, upsample: Pass,
     vertex_array: u32,
     caller_framebuffer: u32,
     caller_viewport: [4]i32,
@@ -165,7 +183,9 @@ passLoad :: proc(p: ^Pass, fragment: string, samplers: []cstring) -> bool {
 AoLoad :: proc(ao: ^AmbientOcclusion) -> bool {
     ok: bool = passLoad(&ao.prefilter, PREFILTER_FRAGMENT, {"u_src"}) &&
         passLoad(&ao.main, MAIN_FRAGMENT, {"u_depth0", "u_depth1", "u_depth2", "u_depth3", "u_depth4"}) &&
-        passLoad(&ao.denoise, DENOISE_FRAGMENT, {"u_term", "u_work"})
+        passLoad(&ao.denoise, DENOISE_FRAGMENT, {"u_term", "u_work"}) &&
+        passLoad(&ao.main_half, strings.concatenate({"#define R_GTAO_TOP_LEVEL 3\n", MAIN_FRAGMENT}, context.temp_allocator), {"u_depth0", "u_depth1", "u_depth2", "u_depth3", "u_depth4"}) &&
+        passLoad(&ao.upsample, UPSAMPLE_FRAGMENT, {"u_depth0", "u_depth1", "u_term"})
     if !ok { return false }
     ao.vertex_array = rlgl.LoadVertexArray()
     return ao.vertex_array != 0
@@ -199,10 +219,34 @@ targetsFree :: proc(ao: ^AmbientOcclusion) {
     // UnloadFramebuffer of the depth surface deleted its renderbuffer
     ao.depth_buffer = 0
     for &s in ao.levels { surfaceFree(&s) }
+    passTargetsFree(ao)
+    surfaceFree(&ao.upsampled)
+    ao.width, ao.height, ao.result = 0, 0, 0
+}
+
+@(private = "file")
+passTargetsFree :: proc(ao: ^AmbientOcclusion) {
     surfaceFree(&ao.work)
     for &s in ao.terms { surfaceFree(&s) }
     surfaceFree(&ao.final)
-    ao.width, ao.height, ao.result = 0, 0, 0
+    ao.pass_size = {}
+}
+
+// The targets of the main and denoise passes at the size they run at, made again only when it changed (a switch of `half_resolution`)
+@(private = "file")
+passTargetsFit :: proc(ao: ^AmbientOcclusion, width, height: int) -> bool {
+    if ao.pass_size == {width, height} { return true }
+    passTargetsFree(ao)
+    surfaceMake(&ao.work, width, height, GL_RG8, GL_RG, GL_UNSIGNED_BYTE)
+    for &s in ao.terms { surfaceMake(&s, width, height, GL_R8, GL_RED, GL_UNSIGNED_BYTE) }
+    surfaceMake(&ao.final, width, height, GL_R32F, GL_RED)
+    complete: bool = rlgl.FramebufferComplete(ao.work.framebuffer) && rlgl.FramebufferComplete(ao.terms[0].framebuffer) && rlgl.FramebufferComplete(ao.final.framebuffer)
+    if !complete {
+        passTargetsFree(ao)
+        return false
+    }
+    ao.pass_size = {width, height}
+    return true
 }
 
 // The targets for a view of `width` x `height`, made again only when the size changed
@@ -218,10 +262,7 @@ AoFit :: proc(ao: ^AmbientOcclusion, width, height: int) -> bool {
         w, h := rlight.GtaoLevelSize(width, height, level)
         surfaceMake(&ao.levels[level], w, h, GL_R32F, GL_RED)
     }
-    surfaceMake(&ao.work, width, height, GL_RG8, GL_RG, GL_UNSIGNED_BYTE)
-    for &s in ao.terms { surfaceMake(&s, width, height, GL_R8, GL_RED, GL_UNSIGNED_BYTE) }
-    surfaceMake(&ao.final, width, height, GL_R32F, GL_RED)
-    complete: bool = rlgl.FramebufferComplete(ao.depth.framebuffer) && rlgl.FramebufferComplete(ao.work.framebuffer) && rlgl.FramebufferComplete(ao.terms[0].framebuffer) && rlgl.FramebufferComplete(ao.final.framebuffer)
+    complete: bool = rlgl.FramebufferComplete(ao.depth.framebuffer) && passTargetsFit(ao, width, height)
     rlgl.DisableFramebuffer()
     if !complete {
         targetsFree(ao)
@@ -291,7 +332,20 @@ AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degree
     ao.caller_framebuffer, ao.caller_viewport = currentTarget()
     rlgl.DisableColorBlend()
     rlgl.DisableDepthTest()
+    half: bool = settings.half_resolution
+    pass_w, pass_h := rlight.GtaoPassSize(settings, ao.width, ao.height)
+    fitted: bool = passTargetsFit(ao, pass_w, pass_h)
+    if half && fitted && ao.upsampled.framebuffer == 0 {
+        surfaceMake(&ao.upsampled, ao.width, ao.height, GL_R32F, GL_RED)
+        fitted = rlgl.FramebufferComplete(ao.upsampled.framebuffer)
+    }
+    if !fitted {
+        callerRestore(ao)
+        return
+    }
+    // the prefilter and the upsample work on the levels of the view, the main and denoise passes on the view they run at
     u: rlight.GtaoUniforms = rlight.GtaoConstants(settings, fov_y_degrees, ao.width, ao.height)
+    pass: rlight.GtaoUniforms = rlight.GtaoConstants(settings, fov_y_degrees, pass_w, pass_h)
     for level in 1 ..< rlight.GTAO_DEPTH_LEVELS {
         w, h := rlight.GtaoLevelSize(ao.width, ao.height, level)
         passBegin(ao, &ao.prefilter, ao.levels[level], w, h, &u)
@@ -300,15 +354,20 @@ AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degree
         passTexture(&ao.prefilter, 0, ao.depth.texture if level == 1 else ao.levels[level - 1].texture)
         passDraw(ao, 1)
     }
-    passBegin(ao, &ao.main, ao.work, ao.width, ao.height, &u)
-    passTexture(&ao.main, 0, ao.depth.texture)
-    for level in 1 ..< rlight.GTAO_DEPTH_LEVELS { passTexture(&ao.main, level, ao.levels[level].texture) }
+    // the depth of the view the main pass runs at is level 0 of its reads: level 1 on the half view, whose deepest read is level 3 (4 of the view)
+    main: ^Pass = &ao.main_half if half else &ao.main
+    passBegin(ao, main, ao.work, pass_w, pass_h, &pass)
+    shift: int = 1 if half else 0
+    for level in 0 ..< rlight.GTAO_DEPTH_LEVELS {
+        from: int = min(level + shift, rlight.GTAO_DEPTH_LEVELS - 1)
+        passTexture(main, level, ao.depth.texture if from == 0 else ao.levels[from].texture)
+    }
     passDraw(ao, rlight.GTAO_DEPTH_LEVELS)
     passes: int = rlight.GtaoDenoisePasses(settings)
     source: u32 = ao.work.texture
     for i in 0 ..< passes {
         target: Surface = ao.final if i == passes - 1 else ao.terms[i % 2]
-        passBegin(ao, &ao.denoise, target, ao.width, ao.height, &u)
+        passBegin(ao, &ao.denoise, target, pass_w, pass_h, &pass)
         final: i32 = 1 if i == passes - 1 else 0
         rlgl.SetUniform(ao.denoise.final, &final, i32(rl.ShaderUniformDataType.INT), 1)
         passTexture(&ao.denoise, 0, source)
@@ -316,13 +375,22 @@ AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degree
         passDraw(ao, 2)
         source = target.texture
     }
+    if half {
+        passBegin(ao, &ao.upsample, ao.upsampled, ao.width, ao.height, &u)
+        passTexture(&ao.upsample, 0, ao.depth.texture)
+        passTexture(&ao.upsample, 1, ao.levels[1].texture)
+        passTexture(&ao.upsample, 2, source)
+        passDraw(ao, 3)
+        source = ao.upsampled.texture
+    }
     ao.result = source
+    ao.result_half = half
     callerRestore(ao)
 }
 
 AoUnload :: proc(ao: ^AmbientOcclusion) {
     targetsFree(ao)
-    for p in ([]^Pass{&ao.prefilter, &ao.main, &ao.denoise}) {
+    for p in ([]^Pass{&ao.prefilter, &ao.main, &ao.main_half, &ao.denoise, &ao.upsample}) {
         if p.shader.id != 0 { rl.UnloadShader(p.shader) }
     }
     if ao.vertex_array != 0 { rlgl.UnloadVertexArray(ao.vertex_array) }

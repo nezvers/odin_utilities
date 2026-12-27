@@ -30,10 +30,14 @@ MeasureCase :: struct {
     name:    string,
     ao:      bool,
     quality: rlight.GtaoQuality,
+    half:    bool,
 }
 
 @(private)
-MEASURE_CASES :: [?]MeasureCase{{"AO off", false, .High}, {"AO Medium", true, .Medium}, {"AO High", true, .High}, {"AO Ultra", true, .Ultra}}
+MEASURE_CASES :: [?]MeasureCase{
+    {"AO off", false, .High, false}, {"AO Medium", true, .Medium, false}, {"AO High", true, .High, false}, {"AO Ultra", true, .Ultra, false},
+    {"AO Medium half", true, .Medium, true}, {"AO High half", true, .High, true},
+}
 
 @(private)
 measure_host: ^b3_odin.SampleHost   // set by the samples demo when its drawer started and can wait
@@ -79,6 +83,7 @@ measureScript :: proc(steps: []kit.Step) -> int {
             c: MeasureCase = cases[measure_cursor % len(cases)]
             b3_odin.gpu_render.ao = c.ao
             b3_odin.gpu_render.ao_quality = c.quality
+            b3_odin.gpu_render.ao_half = c.half
             return true
         }, "the next case is set"))
         add(steps, &count, kit.Wait(MEASURE_SETTLE))

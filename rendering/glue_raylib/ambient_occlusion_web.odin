@@ -10,6 +10,7 @@ AO_AVAILABLE :: false
 AmbientOcclusion :: struct {
     width, height: int,
     result: u32,
+    result_half: bool,
 }
 
 AoLoad :: proc(ao: ^AmbientOcclusion) -> bool { return false }
