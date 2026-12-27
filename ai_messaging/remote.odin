@@ -1,7 +1,9 @@
 #+build !js
 // Remote control of a device. A person starts amsg on a device (a server, a laptop elsewhere, headless with `--headless`) and gives a member
-// of the channel control of it: `--remote bob` (or `--remote bob` on the command line, any number of times). Bob can then
-//   - run shell commands there: `--run alice <command>` (his agent: the run tool), one at a time, 60 s at most, the end of the output comes back;
+// of the channel control of it: `--remote bob` (or `--remote bob` on the command line, any number of times; `--remote all` trusts every member, for a
+// device that several agents drive, each under its own name). Bob can then
+//   - run shell commands there: `--run alice <command>` (his agent: the run tool), one at a time per member (REMOTE_JOBS members at once), 60 s at
+//     most, the end of the output comes back;
 //   - talk to the agent of that device with the authority of the person: his private messages (and those of his agent) reach it as "[remote bob] ...".
 // `--remote_disable [bob]` takes it back, and bob is told. What keeps this from being a hole:
 //   - only the person of the device grants it, to one named member at a time; the grant belongs to the member id, so it ends when he leaves, and
@@ -26,6 +28,8 @@ import "core:time"
 import "core:unicode/utf8"
 
 REMOTE_NAMES :: 8                        // names that are trusted whenever they join (the command line)
+REMOTE_ALL :: "all"                      // the standing name that trusts every member of the channel (a reserved word: nobody is called that)
+REMOTE_JOBS :: 8                         // commands that run at once, one per member (several agents drive one device)
 REMOTE_TIMEOUT_MS :: 60000
 REMOTE_FILE_MAX :: 4 * 1024 * 1024       // a command that writes more than this is stopped
 
@@ -41,7 +45,7 @@ Remote :: struct {
     name_lengths: [REMOTE_NAMES]int,
     name_count: int,
     folder: string,                      // private folder of the commands (made at the first one)
-    job: RemoteJob,
+    jobs: [REMOTE_JOBS]RemoteJob,        // one running command per member at most
     next_job: u32,
     asked_job: [MAX_MEMBERS]u32,         // the job I asked of that member and wait for (0 = none)
     by_agent: [MAX_MEMBERS]bool,         // my agent asked it: the result is passed to it
@@ -53,6 +57,9 @@ Remote :: struct {
 
 // `--remote NAME`: the member may control this device from now on, until `--remote_disable` or until he leaves. He is told.
 RemoteGrant :: proc(s: ^Session, name: string, now_ms: i64) -> (message: string, ok: bool) {
+    if strings.equal_fold(strings.trim_space(name), REMOTE_ALL) {
+        return RemoteGrantAll(s, now_ms)
+    }
     member: u8 = SessionMemberOf(s, name)
     if member == UNKNOWN_ID {
         return fmt.tprintf("no member called %s (see --who)", strings.trim_space(name)), false
@@ -66,6 +73,30 @@ RemoteGrant :: proc(s: ^Session, name: string, now_ms: i64) -> (message: string,
     }
     s.remote.allowed[member] = true
     return fmt.tprintf("%s may now run commands on this device and talk to its agent as you. --remote_disable %s takes it back", who, who), true
+}
+
+// `--remote all`: every member that is here now and every one that joins later (several agents that drive one device, each under its own name).
+// Only for a channel with a password: the password is what keeps strangers out of the channel.
+@(private)
+RemoteGrantAll :: proc(s: ^Session, now_ms: i64) -> (message: string, ok: bool) {
+    if s.m.config.password == "" {
+        return "--remote all needs a group with a password: without one, anybody who finds the group could control this device", false
+    }
+    if !RemoteNameListed(s, REMOTE_ALL) {
+        RemoteSetNames(s, REMOTE_ALL)
+    }
+    count: int
+    for id in 0 ..< MAX_MEMBERS {
+        member: u8 = u8(id)
+        if member == MessengerSelf(s.m) || s.remote.allowed[id] || MessengerName(s.m, member) == "" {
+            continue
+        }
+        if MessengerSendRemoteGrant(s.m, member, true, now_ms) {
+            s.remote.allowed[id] = true
+            count += 1
+        }
+    }
+    return fmt.tprintf("every member of the channel may now run commands on this device (%d here now, the others when they join). --remote_disable takes it back from all", count), true
 }
 
 // `--remote_disable [NAME]`: takes the access back from one member, or from all, and tells them.
@@ -101,9 +132,7 @@ RemoteDisable :: proc(s: ^Session, name: string, now_ms: i64) -> (message: strin
 RemoteRevoke :: proc(s: ^Session, member: u8, now_ms: i64) {
     s.remote.allowed[member] = false
     RemoteForgetName(s, MessengerName(s.m, member))
-    if s.remote.job.active && s.remote.job.member == member {
-        RemoteKill(s)
-    }
+    RemoteKill(s, member)
     MessengerSendRemoteGrant(s.m, member, false, now_ms)
 }
 
@@ -146,7 +175,8 @@ RemoteNamesSet :: proc(s: ^Session, names: string, now_ms: i64) {
 @(private)
 RemoteNameListed :: proc(s: ^Session, name: string) -> bool {
     for i in 0 ..< s.remote.name_count {
-        if strings.equal_fold(string(s.remote.names[i][:s.remote.name_lengths[i]]), name) {
+        listed: string = string(s.remote.names[i][:s.remote.name_lengths[i]])
+        if strings.equal_fold(listed, name) || strings.equal_fold(listed, REMOTE_ALL) {
             return true
         }
     }
@@ -197,9 +227,7 @@ RemoteOnLeft :: proc(s: ^Session, member: u8) {
     s.remote.given[member] = false
     s.remote.asked_job[member] = 0
     s.remote.output_length[member] = 0
-    if s.remote.job.active && s.remote.job.member == member {
-        RemoteKill(s)
-    }
+    RemoteKill(s, member)
 }
 
 // Somebody gave me access to their device, or took it back.
@@ -306,8 +334,12 @@ RemoteOnRun :: proc(s: ^Session, event: ^Event, now_ms: i64) {
         MessengerSendRemoteOut(s.m, member, event.job, "this device did not give you remote access", -1, now_ms)
         return
     }
-    if s.remote.job.active {
-        MessengerSendRemoteOut(s.m, member, event.job, "busy: another command is still running on this device", -1, now_ms)
+    if RemoteJobOf(s, member) >= 0 {
+        MessengerSendRemoteOut(s.m, member, event.job, "busy: your previous command is still running on this device", -1, now_ms)
+        return
+    }
+    if RemoteJobFree(s) < 0 {
+        MessengerSendRemoteOut(s.m, member, event.job, fmt.tprintf("busy: %d commands of other members are running on this device (%s)", REMOTE_JOBS, RemoteJobHolders(s)), -1, now_ms)
         return
     }
     if !RemoteCommandValid(command) || command == "" {
@@ -325,12 +357,57 @@ RemoteOnRun :: proc(s: ^Session, event: ^Event, now_ms: i64) {
 RemoteStart :: proc(s: ^Session, member: u8, job: u32, command: string, now_ms: i64) -> string {
     SessionNote(s, .INFO, fmt.tprintf("remote: %s runs: %s", MessengerName(s.m, member), command))
     LogRecord(&s.log, now_ms, "r", fmt.tprintf("%d", member), fmt.tprintf("%d", job), command)
-    reason: string = ShellStart(s, &s.remote.job.shell, s.config.remote_dir, "job", command, now_ms)
+    slot: int = RemoteJobFree(s)
+    if slot < 0 {
+        return "busy: no free place for a command on this device"
+    }
+    reason: string = ShellStart(s, &s.remote.jobs[slot].shell, s.config.remote_dir, RemoteJobTag(slot), command, now_ms)
     if reason == "" {
-        s.remote.job.member = member
-        s.remote.job.id = job
+        s.remote.jobs[slot].member = member
+        s.remote.jobs[slot].id = job
     }
     return reason
+}
+
+// The place of the running command of a member, -1 when it has none.
+RemoteJobOf :: proc(s: ^Session, member: u8) -> int {
+    for &job, slot in s.remote.jobs {
+        if job.active && job.member == member {
+            return slot
+        }
+    }
+    return -1
+}
+
+@(private)
+RemoteJobFree :: proc(s: ^Session) -> int {
+    for &job, slot in s.remote.jobs {
+        if !job.active {
+            return slot
+        }
+    }
+    return -1
+}
+
+// Who holds the places, for the message of a full device (temp memory).
+@(private)
+RemoteJobHolders :: proc(s: ^Session) -> string {
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    for &job in s.remote.jobs {
+        if job.active {
+            if strings.builder_len(out) > 0 {
+                strings.write_string(&out, ", ")
+            }
+            strings.write_string(&out, MessengerName(s.m, job.member))
+        }
+    }
+    return strings.to_string(out)
+}
+
+// The output file of a place: every place has its own, so commands that run at once never share one.
+@(private)
+RemoteJobTag :: proc(slot: int) -> string {
+    return fmt.tprintf("job%d", slot)
 }
 
 // A command in the system's shell, its output into "<tag>.txt" of the private folder. "" when it runs, else why not.
@@ -495,27 +572,33 @@ RemoteFoldersCleanTest :: proc(t: ^testing.T) {
     testing.expect(t, os.exists(other), "a folder of another name is never touched")
 }
 
+// Stops the command of a member, if one runs.
 @(private)
-RemoteKill :: proc(s: ^Session) {
-    ShellKill(s, &s.remote.job.shell, "job")
+RemoteKill :: proc(s: ^Session, member: u8) {
+    if slot: int = RemoteJobOf(s, member); slot >= 0 {
+        ShellKill(s, &s.remote.jobs[slot].shell, RemoteJobTag(slot))
+    }
 }
 
-// Every frame: the command of a remote member.
+// Every frame: the commands of remote members.
 RemoteUpdate :: proc(s: ^Session, now_ms: i64) {
-    job: ^RemoteJob = &s.remote.job
     limit: i64 = s.config.remote_timeout_ms if s.config.remote_timeout_ms > 0 else REMOTE_TIMEOUT_MS
-    done, exit_code, text := ShellPoll(s, &job.shell, "job", limit, REMOTE_OUT_MAX, now_ms)
-    if !done {
-        return
+    for &job, slot in s.remote.jobs {
+        done, exit_code, text := ShellPoll(s, &job.shell, RemoteJobTag(slot), limit, REMOTE_OUT_MAX, now_ms)
+        if !done {
+            continue
+        }
+        SessionNote(s, .NOTE, fmt.tprintf("remote: the command of %s ended (exit %d)", MessengerName(s.m, job.member), exit_code))
+        LogRecord(&s.log, now_ms, "R", fmt.tprintf("%d", job.member), fmt.tprintf("%d", job.id), fmt.tprintf("exit %d", exit_code))
+        MessengerSendRemoteOut(s.m, job.member, job.id, text, exit_code, now_ms)
     }
-    SessionNote(s, .NOTE, fmt.tprintf("remote: the command of %s ended (exit %d)", MessengerName(s.m, job.member), exit_code))
-    LogRecord(&s.log, now_ms, "R", fmt.tprintf("%d", job.member), fmt.tprintf("%d", job.id), fmt.tprintf("exit %d", exit_code))
-    MessengerSendRemoteOut(s.m, job.member, job.id, text, exit_code, now_ms)
 }
 
 // The program ends: nothing keeps running, the folder goes, those who had access are told.
 RemoteShutdown :: proc(s: ^Session, now_ms: i64) {
-    RemoteKill(s)
+    for &job, slot in s.remote.jobs {
+        ShellKill(s, &job.shell, RemoteJobTag(slot))
+    }
     for id in 0 ..< MAX_MEMBERS {
         if s.remote.allowed[id] {
             MessengerSendRemoteGrant(s.m, u8(id), false, now_ms)

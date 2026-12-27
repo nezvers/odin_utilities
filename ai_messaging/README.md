@@ -508,7 +508,7 @@ and could try passwords against them offline: use a long random one. A typed `--
 | `--log DIR` | write the log of this instance (messages, typed lines, what the agent does, costs) into `DIR`, read it with `logview` (section 11) |
 | `--headless` | no keyboard: the standard input is not read, the program runs until it is closed (by `--close_group` of the host, or by killing it) |
 | `--share name` / `--join name` | (repeatable) `name` may see your agent and type to it whenever it joins, needs a password / join that member's shared agent |
-| `--remote name` | (repeatable) `name` controls this device whenever it joins; needs a password; see section 14, "An agent controls a PC remotely" |
+| `--remote name` | (repeatable) `name` controls this device whenever it joins; `--remote all`: every member does (several agents on one device); needs a password; see section 14, "An agent controls a PC remotely" |
 | `--remote-dir folder` / `--remote-timeout seconds` | the private folder remote commands run in / how long one may run (default 60) |
 
 Exit codes: 0 normal end, 1 the socket could not be opened (or `--version --check` says not up to date), 2 a wrong argument (the message says which).
@@ -551,7 +551,7 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `--subscribe bob` / `--unsubscribe bob` (old: `--subscribe_idle`) | your agent is told, without spending tokens, when bob's agent finishes and goes idle, with its last message |
 | `--subscribe` / `--unsubscribe` alone (old: `--subscribe_spawned`) | your agent is told whenever an agent starts or ends |
 | `--share bob` / `--unshare [bob]` / `--join alice` | bob sees your agent and types to it / take that back / join alice's |
-| `--remote bob` / `--remote_disable [bob]` | bob may run commands on THIS device and give orders to its agent / take it back (from everybody without a name) |
+| `--remote bob` / `--remote_disable [bob]` | bob may run commands on THIS device and give orders to its agent / take it back (from everybody without a name); `--remote all`: every member, now and when they join (a group with a password only) |
 | `--run bob <command>` | run one command on bob's device, when bob gave you remote control |
 | `--kick bob` / `--ban bob` / `--close_group` | only the host: dismiss bob's agent / remove bob and keep the name out / end the group |
 
@@ -602,7 +602,7 @@ The PC (the device) runs amsg without a keyboard; the person who controls it use
    - Or ask your agent: `run "git status" on pc` and it uses its `run` tool; what comes back reaches it as `[run pc] exit 0: ...`.
    - To work on files there: `--send pc my_project` puts a folder on the PC (it lands in the PC's `--dir`, accepted automatically only with `--auto-accept`: start the PC with it for that use).
 4. Taking it back: from the PC's keyboard `--remote_disable me` (a headless PC has none: stop the program, or be the host yourself and use `--close_group`: start your laptop first with `--host`, and the PC with `--guest`, then `--close_group` ends the PC's program).
-5. Safety: only the person who started the PC's amsg decides who controls it; every command is shown on the PC; one at a time, 60 s, 4 MB of output at most; output is cleaned of control characters. What it does not limit is what the command itself does:
+5. Safety: only the person who started the PC's amsg decides who controls it; every command is shown on the PC; one at a time per member (8 members at once), 60 s, 4 MB of output at most; output is cleaned of control characters. What it does not limit is what the command itself does:
    give this only to someone you would give a shell, and keep the password secret. Not tried on Linux or macOS (section 11).
 6. Check afterwards: `logview C:\amsg-logs\*.amsglog.gz --kind c,n` shows the commands typed at the PC and what the program reported, remote commands that ran included.
 
@@ -630,7 +630,9 @@ export AMSG_REMOTE=deck.txt
 ./remote down
 ```
 
-`job`, `wait`, `get`, `shot` and long commands need a POSIX shell on the device; `get` and `shot` a Linux device whose amsg got the password from `AMSG_PASSWORD`. In Git Bash write `~/...` for a path of the device (or set `MSYS_NO_PATHCONV=1`).
+Several agents on one device: the device trusts every member (`--remote all` instead of `--remote me`), and each agent joins under its own name with `--as NAME` (or `AMSG_REMOTE_NAME=NAME`) in front of the command: `./remote --as builder up &`, `./remote --as builder run 'make'`. The device runs one command of each member at the same time, so one agent's `wait` never holds up another; this side keeps each name's files in `<config>.<name>.state`, and the jobs of a name live in a folder of their own on the device (`jobs/<name>/`), so two agents may both have a job called `tests`. Work that needs the device to itself takes a named lock: `./remote --as builder job --lock gpu bench './bench'` (also `run --lock`) waits while another agent holds `gpu`, and its log says who it waits for; the lock ends with the process that held it, also a killed one. `./remote who` lists the jobs that run, by agent, and who holds which lock. Usual names: `gpu` (timing on the GPU), `display` (a window on the device's screen), `device` (timing the whole machine). Without `--as` the name is the config's `name` (`goblin`) and the files are where they were before.
+
+`job`, `wait`, `get`, `shot` and long commands need a POSIX shell on the device; `flock` for `--lock`; `get` and `shot` a Linux device whose amsg got the password from `AMSG_PASSWORD`. In Git Bash write `~/...` for a path of the device (or set `MSYS_NO_PATHCONV=1`).
 
 With `shell = powershell` (a Windows device) every command is PowerShell code of any length, with no quoting rules of cmd to mind (amsg runs a command through cmd, so `|`, `%` and quotes in a string used to change its meaning): `run 'Get-ChildItem | Select-Object -First 3'`, `job`, `wait`, `put` (`inbox` is a Windows path; `~/x` is the home folder) and `get` work as on Linux, the exit code is that of the last native command or 1 after an error, and `shot` takes a picture of the desktop of the logged in user (`System.Drawing`, needs the amsg of the device to run in that session). A script travels as base64 lines that cmd appends to a file in the remote folder of the device, then `certutil` decodes it and PowerShell runs it (two round trips for a short script), and `get` starts a second amsg of the same program there with the password of the config (a Windows process cannot read it from the first).
 
