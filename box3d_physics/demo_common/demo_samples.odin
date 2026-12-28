@@ -10,6 +10,7 @@ import "core:strings"
 import b3 "../box3d"
 import b3_odin ".."
 import b3_kit "../kit"
+import rlight "../../rendering/lighting"
 import _ "../samples/benchmark"
 import _ "../samples/bodies"
 import _ "../samples/character"
@@ -171,6 +172,12 @@ script_head: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return host.ctx.show_profile && host.ctx.profile.count > 5 }, "I shows the profile panel and the world steps are recorded"),
     kit.Tap(.I),
     kit.Wait(1),
+    // the pictures are made at full resolution: Auto chooses by the time the GPU takes, which depends on what else runs on the machine
+    // (on a busy GPU some stored pictures came out at half resolution and differed at every depth edge); the AO steps below test Auto
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        b3_odin.gpu_render.ao_resolution = .FULL
+        return true
+    }, "the ambient occlusion of the pictures is at full resolution"),
     // select what is in the middle of the view the way a click does, the outline is in the picture of this step
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         origin, direction := b3_odin.CameraPickRay(&host.ctx.camera, {640, 360})
@@ -211,6 +218,11 @@ script_head: []kit.Step = {
         return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.GPU_RENDER_DEFAULT.ao || scene_drawer.occlusion()
     }, "the ambient occlusion is made by default"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
+        b3_odin.gpu_render.ao_resolution = .AUTO
+        return true
+    }, "the automatic AO resolution is chosen"),
+    kit.Wait(rlight.GTAO_AUTO_WARM + rlight.GTAO_AUTO_SAMPLES + 5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion == nil || b3_odin.gpu_ao_auto.decided
     }, "the automatic AO resolution has measured the passes and decided"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
@@ -239,6 +251,10 @@ script_head: []kit.Step = {
         b3_odin.HostRenderReset(host)
         return true
     }, "the render settings go back to the defaults"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        b3_odin.gpu_render.ao_resolution = .FULL
+        return true
+    }, "the pictures of the samples keep full resolution ambient occlusion"),
     kit.Wait(2),
 }
 
