@@ -199,7 +199,7 @@ AoLoad :: proc(ao: ^AmbientOcclusion) -> bool {
     return ao.vertex_array != 0
 }
 
-@(private = "file")
+@(private)
 surfaceMake :: proc(s: ^Surface, width, height: int, internal_format: i32, format: u32, type: u32 = GL_FLOAT) -> bool {
     glGenTextures(1, &s.texture)
     glBindTexture(GL_TEXTURE_2D, s.texture)
@@ -214,7 +214,7 @@ surfaceMake :: proc(s: ^Surface, width, height: int, internal_format: i32, forma
     return true
 }
 
-@(private = "file")
+@(private)
 surfaceFree :: proc(s: ^Surface) {
     if s.framebuffer != 0 { rlgl.UnloadFramebuffer(s.framebuffer) }
     if s.texture != 0 { glDeleteTextures(1, &s.texture) }

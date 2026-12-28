@@ -309,6 +309,9 @@ Renderer :: struct {
     overlays:  rr.Overlays,             // lines and points against the prepass depth (b3o.gpu_overlays; desktop GL, as the occlusion)
     highlight: rr.Highlight,            // the selected body's outline against the prepass depth (b3o.gpu_outline)
     text:      rr.WorldText,            // the labels in the scene with a halo (b3o.gpu_text; desktop GL, as the overlays)
+    tone:      rr.ToneMap,              // the float scene target and the tone map pass (desktop GL); without it the shapes tone map per fragment
+    tone_ok:   bool,
+    tone_used: bool,                    // the last RendererDraw went through it
 }
 
 @(private)
@@ -355,6 +358,7 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     b3o.gpu_overlays = r.ao_ok && rr.OverlaysLoad(&r.overlays, b3o.GPU_OVERLAY_CAPACITY)
     b3o.gpu_outline = r.ao_ok && rr.HighlightLoad(&r.highlight)
     b3o.gpu_text = rr.WorldTextLoad(&r.text, TEXT_FONT, text_glyphs[:])
+    r.tone_ok = rr.ToneMapLoad(&r.tone)
     if !rr.ShadowMapResize(&r.shadow, 1) { return false }
     if !rr.InstanceBufferLoad(&r.instances, b3o.GPU_TRIANGLE_CAPACITY, size_of(b3o.GpuInstance), 6) { return false }
     corners: [8][3]f32 = b3o.GPU_CUBE_CORNERS
@@ -382,6 +386,7 @@ RendererUnload :: proc(r: ^Renderer) {
     rr.HighlightUnload(&r.highlight)
     b3o.gpu_outline = false
     rr.WorldTextUnload(&r.text)
+    rr.ToneMapUnload(&r.tone)
     b3o.gpu_text = false
     rr.ShadowMapUnload(&r.shadow)
     if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
@@ -511,6 +516,11 @@ RendererOcclusionHalf :: proc(r: ^Renderer) -> bool {
     return r.ao.result != 0 && r.ao.result_half
 }
 
+// The last `RendererDraw` drew the scene into the float target and tone mapped it once
+RendererToneMapped :: proc(r: ^Renderer) -> bool {
+    return r.tone_used
+}
+
 // gfx/gtao.c: the linear depth of the opaque shapes, then rendering's passes; the shapes read `r.ao.result` (programUse)
 @(private)
 drawOcclusion :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
@@ -610,23 +620,36 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     if highlight { drawHighlightDepth(r, frame, view_proj) }
     rl.BeginTextureMode(r.target.texture)
     rl.ClearBackground(background)
+    // the official renderer's order: the scene (transparent shapes blended in linear light) into a float target, tone mapped once; a
+    // negative saturation makes the shapes' r_tonemap hand out linear light
+    hdr: bool = r.tone_ok && rr.ToneMapFit(&r.tone, width, height)
+    r.tone_used = hdr
+    scene: b3o.GpuFrame = frame
+    if hdr {
+        scene.tone.y = -1
+        rr.ToneMapBegin(&r.tone)
+    }
     rlgl.DrawRenderBatchActive()
     rlgl.EnableDepthTest()
     for kind in b3o.GpuKind {
         opaque, _ := b3o.GpuSceneInstances(kind)
-        drawKind(r, kind, opaque, frame, view_proj)
+        drawKind(r, kind, opaque, scene, view_proj)
     }
-    drawSky(r, frame, view_proj, aspect)
+    drawSky(r, scene, view_proj, aspect)
     rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
     rlgl.DisableDepthMask()
     for kind in b3o.GpuKind {
         _, clear := b3o.GpuSceneInstances(kind)
-        drawKind(r, kind, clear, frame, view_proj)
+        drawKind(r, kind, clear, scene, view_proj)
     }
     rlgl.EnableDepthMask()
     rl.EndBlendMode()
     rlgl.EnableBackfaceCulling()
     rlgl.DisableDepthTest()
+    if hdr {
+        rr.ToneMapEnd(&r.tone)
+        rr.ToneMapDraw(&r.tone, frame.tone)
+    }
     if highlight { rr.HighlightDraw(&r.highlight, rr.HIGHLIGHT_SELECT_COLOR, rr.HIGHLIGHT_SELECT_THICKNESS) }
     if depth_ok { rr.OverlaysDraw(&r.overlays, overlays, view_proj, rl.Matrix(frame.view), frame.fov_degrees, width, height, r.ao.depth.texture) }
     if b3o.gpu_text {
