@@ -101,7 +101,10 @@ relaunchElevated :: proc(arguments: []string) -> int {
     out_path: string = fmt.tprintf("%s/firewall_%d.txt", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
     _ = os.remove(out_path)
     quoted: [dynamic]string
-    for argument in arguments { append(&quoted, fmt.tprintf("'%s'", strings.replace_all(argument, "'", "''", context.temp_allocator))) }
+    for argument in arguments {
+        doubled, _ := strings.replace_all(argument, "'", "''", context.temp_allocator)
+        append(&quoted, fmt.tprintf("'%s'", doubled))
+    }
     append(&quoted, "'--out'", fmt.tprintf("'%s'", out_path))
     script: string = fmt.tprintf("Start-Process -FilePath '%s' -ArgumentList %s -Verb RunAs -Wait", os.args[0], strings.join(quoted[:], ",", context.temp_allocator))
     state, _, stderr, err := pc.Exec({command = {"powershell", "-NoProfile", "-Command", script}}, context.temp_allocator)
