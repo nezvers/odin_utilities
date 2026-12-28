@@ -216,13 +216,15 @@ PortMapAsk :: proc(socket: net.UDP_Socket, to: net.Endpoint, request: []byte, re
     }
 }
 
+// A router on this computer (a test) needs no more than the loopback address; a socket on all interfaces makes Windows ask the person about the firewall.
 @(private)
-PortMapSocket :: proc() -> (socket: net.UDP_Socket, ok: bool) {
+PortMapSocket :: proc(toward: net.IP4_Address) -> (socket: net.UDP_Socket, ok: bool) {
+    address: net.IP4_Address = net.IP4_Loopback if toward == net.IP4_Loopback else net.IP4_Any
     made, make_error := net.make_unbound_udp_socket(.IP4)
     if make_error != nil {
         return
     }
-    if net.bind(made, {address = net.IP4_Any, port = 0}) != nil || net.set_blocking(made, false) != nil {
+    if net.bind(made, {address = address, port = 0}) != nil || net.set_blocking(made, false) != nil {
         net.close(made)
         return
     }
@@ -231,7 +233,8 @@ PortMapSocket :: proc() -> (socket: net.UDP_Socket, ok: bool) {
 
 // PCP, then NAT-PMP, at `gateway` (the port is a parameter so a test can run a router on loopback).
 PortMapTryUdp :: proc(state: ^PortMapState, gateway: net.Endpoint, internal: net.IP4_Address, internal_port: int, timeout_ms: i64) -> bool {
-    socket, ok := PortMapSocket()
+    gateway4, _ := gateway.address.(net.IP4_Address)
+    socket, ok := PortMapSocket(gateway4)
     if !ok {
         return false
     }
@@ -279,7 +282,7 @@ PortMapSet :: proc(state: ^PortMapState, protocol: PortMapProtocol, gateway: net
 // Finds the router's description URL by SSDP: a multicast search and the same search sent straight to the gateway (many
 // routers ignore multicast on a busy network but answer a unicast one). The URL is copied into `url`.
 PortMapSsdpSearch :: proc(gateway: net.IP4_Address, url: []byte, timeout_ms: i64) -> (length: int) {
-    socket, ok := PortMapSocket()
+    socket, ok := PortMapSocket(gateway)
     if !ok {
         return
     }
@@ -531,7 +534,7 @@ PortMapClose :: proc(state: ^PortMapState, timeout_ms: i64 = 1500) {
     switch protocol {
     case .NONE:
     case .PCP, .NAT_PMP:
-        socket, ok := PortMapSocket()
+        socket, ok := PortMapSocket(state.gateway)
         if !ok {
             return
         }
