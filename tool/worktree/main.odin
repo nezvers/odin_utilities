@@ -153,6 +153,7 @@ worktreeNew :: proc(name: string) -> int {
         source: string = fmt.tprintf("%s/%s", main_checkout, entry)
         target: string = fmt.tprintf("%s/%s", path, entry)
         if !os.exists(fmt.tprintf("%s/.git", source)) { continue }
+        gitdirMakeAbsolute(source)
         if os.exists(target) && os.remove(target) != nil {
             fmt.eprintfln("not linked: %s is not an empty folder", entry)
             continue
@@ -166,6 +167,38 @@ worktreeNew :: proc(name: string) -> int {
     fmt.printfln("%s on branch %s%s from origin/main\nwork and commit there; then: odin run tool/worktree -- sync, the tests, git push -u origin %s%s, gh pr create, gh pr merge N --merge, odin run tool/worktree -- remove %s",
         path, BRANCH_PREFIX, name, BRANCH_PREFIX, name, name)
     return 0
+}
+
+// A submodule checkout keeps a `.git` file with a path relative to itself ("gitdir: ../.git/modules/karl2d"). Reached through a link from a worktree
+// that path leads to the worktree's own `.git` (a file), and every `git add -A` there fails with "not a git repository: karl2d/../.git/modules/karl2d".
+// An absolute path is found from anywhere; git leaves the file alone when the submodule is updated.
+gitdirAbsolute :: proc(content: string, source: string, allocator := context.temp_allocator) -> string {
+    prefix :: "gitdir:"
+    line: string = strings.trim_space(content)
+    if !strings.has_prefix(line, prefix) { return "" }
+    target: string = strings.trim_space(line[len(prefix):])
+    if target == "" || strings.has_prefix(target, "/") || (len(target) > 1 && target[1] == ':') { return "" }
+    folder: string = source
+    for strings.has_prefix(target, "../") {
+        target = target[3:]
+        cut: int = strings.last_index_byte(folder, '/')
+        if cut <= 0 { return "" }
+        folder = folder[:cut]
+    }
+    return fmt.aprintf("gitdir: %s/%s\n", folder, target, allocator = allocator)
+}
+
+gitdirMakeAbsolute :: proc(source: string) {
+    path: string = fmt.tprintf("%s/.git", source)
+    data, error := os.read_entire_file(path, context.temp_allocator)
+    if error != nil { return }
+    changed: string = gitdirAbsolute(string(data), strings.trim_right(source, "/"))
+    if changed == "" { return }
+    // not os.write_entire_file: it creates the file anew, which Windows refuses for the hidden `.git` file; opening the existing one and truncating works
+    file, open_error := os.open(path, {.Write, .Trunc})
+    if open_error != nil { fmt.eprintfln("cannot rewrite %s: %v", path, open_error); return }
+    defer os.close(file)
+    if _, write_error := os.write_string(file, changed); write_error != nil { fmt.eprintfln("cannot rewrite %s: %v", path, write_error) }
 }
 
 // A folder link: a junction on Windows (a symbolic link needs rights a normal user may not have), a symbolic link elsewhere. "" when it was made.
@@ -310,6 +343,14 @@ test_main_checkout_is_updated_only_when_it_is_main_and_clean :: proc(t: ^testing
     testing.expect_value(t, mainSkipReason("main", ""), "")
     testing.expect(t, mainSkipReason("feature", "") != "")
     testing.expect(t, mainSkipReason("main", " M a.odin") != "")
+}
+
+@(test)
+test_a_relative_gitdir_becomes_absolute :: proc(t: ^testing.T) {
+    testing.expect_value(t, gitdirAbsolute("gitdir: ../.git/modules/karl2d\n", "/a/main/karl2d"), "gitdir: /a/main/.git/modules/karl2d\n")
+    testing.expect_value(t, gitdirAbsolute("gitdir: /x/.git/modules/k\n", "/a/main/karl2d"), "")
+    testing.expect_value(t, gitdirAbsolute("gitdir: C:/x/.git\n", "/a/main/karl2d"), "")
+    testing.expect_value(t, gitdirAbsolute("not a gitdir file", "/a/main/karl2d"), "")
 }
 
 @(test)
