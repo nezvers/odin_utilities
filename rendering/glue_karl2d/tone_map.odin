@@ -4,8 +4,9 @@ package render_karl2d
 // tone_map.odin: the caller draws its scene with shaders that call `r_tonemap` with a negative saturation (linear light out,
 // rendering/shaders) into `scene`, then, in the display target's r3d_begin_scene / r3d_end_scene, `ToneMapDraw` writes exposure, AgX and
 // saturation over every pixel (one full screen triangle, shaders/tone_map_karl2d.*); what is drawn after it (outlines, overlays, labels) is in
-// display colours. The layer has no half float target, so `scene` is RGBA32F. Not in a browser: WebGL 2 blends into a float32 target only
-// with EXT_float_blend, so `ToneMapFit` fails there and the caller tone maps per fragment.
+// display colours. `scene` is RGBA16F: half the bytes of RGBA32F (on a Steam Deck the RGBA32F target cost 0.35 ms a frame, the half float
+// one as little as raylib's), and WebGL 2 blends into it with EXT_color_buffer_float alone (a float32 target also needs EXT_float_blend). A
+// browser without that extension fails `ToneMapFit`, and the caller tone maps per fragment.
 //
 //     tone: ToneMap
 //     ToneMapLoad(&tone)
@@ -24,19 +25,15 @@ TONE_HLSL :: #load("shaders/tone_map_karl2d.hlsl", string)
 @(private = "file")
 TONE_MARKER :: "//R_LIGHTING"
 
-// No float blending in WebGL 2 without an extension
-TONE_MAP_AVAILABLE :: ODIN_ARCH != .wasm32 && ODIN_ARCH != .wasm64p32
-
 ToneMap :: struct {
-    scene:    RenderTarget,                 // RGBA32F, the linear light of the scene, with the layer's depth buffer
+    scene:    RenderTarget,                 // RGBA16F, the linear light of the scene, with the layer's depth buffer
     shader:   k2.R3d_Shader,
     triangle: k2.R3d_Mesh,
     instance: k2.R3d_Instance_Buffer,       // one instance that the shader does not read
 }
 
-// After the layer started (`r3d_init`). False when the shader did not compile or there is no float blending.
+// After the layer started (`r3d_init`). False when the shader did not compile.
 ToneMapLoad :: proc(t: ^ToneMap) -> bool {
-    when !TONE_MAP_AVAILABLE { return false }
     glsl: string = TONE_GLSL
     hlsl: string = TONE_HLSL
     glsl_at: int = strings.index(glsl, TONE_MARKER)
@@ -71,7 +68,7 @@ ToneMapUnload :: proc(t: ^ToneMap) {
 // before then.
 ToneMapFit :: proc(t: ^ToneMap, width, height: int) -> bool {
     if t.shader == {} || width <= 0 || height <= 0 { return false }
-    return TargetFit(&t.scene, width, height, .RGBA_32_Float)
+    return TargetFit(&t.scene, width, height, .RGBA_16_Float)
 }
 
 // Writes the tone mapped scene over every pixel of the target that is drawn (of the size given to `ToneMapFit`), inside its

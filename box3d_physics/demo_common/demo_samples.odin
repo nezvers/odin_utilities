@@ -346,7 +346,11 @@ buildScript :: proc "contextless" () {
         script_buffer[count + 3] = kit.Check(proc(ctx: ^kit.Context) -> bool {
             return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_text && b3_odin.GpuTextList().text_gpu)
         }, "the labels are drawn in the browser (the text program compiled, the atlas baked)")
-        count += 4
+        // Karl2D's half float scene target needs only EXT_color_buffer_float, which the test browsers have
+        script_buffer[count + 4] = kit.Check(proc(ctx: ^kit.Context) -> bool {
+            return !drawer_ready || scene_drawer.tone_mapped == nil || scene_drawer.tone_mapped()
+        }, "the scene is tone mapped once from a float target in the browser")
+        count += 5
         demo_samples.script = script_buffer[:count]
         demos = {demo_samples}
         return
