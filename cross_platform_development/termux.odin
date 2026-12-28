@@ -171,13 +171,22 @@ TERMUX_BOOT_FILE :: "termux-boot-v0.8.1.apk"
 // The boot script: a wake lock so the phone's CPU keeps running with the screen off, sshd for this tool, then the program the device runs (a start script of the person's
 // choosing under ~/.local/share/amsg is started when it is there). One line per job; a failing line must not stop the next.
 TermuxBootScript :: proc() -> string {
+    // Termux:Boot starts it with an empty environment (no PATH: `sshd` was not found at the first try), so the variables of a Termux shell are set here
     return `#!/data/data/com.termux/files/usr/bin/sh
-termux-wake-lock
-sshd
+export PREFIX=/data/data/com.termux/files/usr
+export HOME=/data/data/com.termux/files/home
+export PATH="$PREFIX/bin"
+export TMPDIR="$PREFIX/tmp"
 state="$HOME/.local/state/amsg"
 mkdir -p "$state"
+exec >> "$state/boot.log" 2>&1
+date
+set -x
+termux-wake-lock
+sshd
 if [ -f "$HOME/.local/share/amsg/amsg_start.sh" ]; then
     sh "$HOME/.local/share/amsg/amsg_start.sh" >> "$state/start.log" 2>&1 &
+    sleep 3
 fi
 `
 }
@@ -188,6 +197,14 @@ TermuxBootSetup :: proc(link: Termux_Link, device: Android_Device, say: proc(lin
     if !strings.contains(packages, "package:com.termux.boot") {
         say("installing Termux:Boot")
         if problem := AndroidInstallFile(link.adb, device, link.dir, "termux", TERMUX_BOOT_FILE, TERMUX_BOOT_URL, TERMUX_BOOT_SHA256); problem != "" { return problem }
+    }
+    // Android 11 refuses to start Termux's service from a boot message of an app that battery saving may stop: both apps are taken out of it, may run in the background and
+    // draw over other apps (what Termux:Boot's own page asks the person to tick), all things the shell of adb may set
+    for package_ in ([?]string{"com.termux", "com.termux.boot"}) {
+        AndroidRun(link.adb, link.serial, "shell", "dumpsys", "deviceidle", "whitelist", fmt.tprintf("+%s", package_))
+        for operation in ([?]string{"RUN_IN_BACKGROUND", "RUN_ANY_IN_BACKGROUND", "SYSTEM_ALERT_WINDOW"}) {
+            AndroidRun(link.adb, link.serial, "shell", "cmd", "appops", "set", package_, operation, "allow")
+        }
     }
     // opened once: before that Android keeps the app in its stopped state and sends it no boot message
     AndroidRun(link.adb, link.serial, "shell", "am", "start", "-n", "com.termux.boot/.BootActivity")

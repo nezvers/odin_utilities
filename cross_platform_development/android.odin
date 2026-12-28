@@ -113,7 +113,21 @@ AndroidRun :: proc(adb, serial: string, arguments: ..string) -> (output: string,
 AndroidList :: proc(adb: string) -> []Android_Device {
     text, ok := AndroidRun(adb, "", "devices", "-l")
     if !ok { return nil }
-    return AndroidParseDevices(text)
+    devices: []Android_Device = AndroidParseDevices(text)
+    // after a restart of the phone the adb server of this computer can keep showing nothing though the cable is fine: it is started once more (it only is our own helper)
+    if AndroidPhones(devices) == 0 {
+        AndroidRun(adb, "", "kill-server")
+        again, again_ok := AndroidRun(adb, "", "devices", "-l")
+        if again_ok { devices = AndroidParseDevices(again) }
+    }
+    return devices
+}
+
+// How many of the listed devices are phones (the emulators something else runs do not count)
+AndroidPhones :: proc(devices: []Android_Device) -> int {
+    count: int
+    for device in devices { if !strings.has_prefix(device.serial, "emulator-") { count += 1 } }
+    return count
 }
 
 // The properties of a phone that answers (`getprop` of its own shell) and whether Termux is on it
