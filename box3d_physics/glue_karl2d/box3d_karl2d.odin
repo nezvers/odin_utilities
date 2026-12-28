@@ -65,6 +65,8 @@ Renderer :: struct {
     highlight:   rk.Highlight,                          // the selected body's outline against the prepass depth (b3o.gpu_outline)
     text:        rk.WorldText,                          // the labels in the scene with a halo (b3o.gpu_text)
     selected:    [b3o.GpuKind]k2.R3d_Instance_Buffer,   // its instances, written once a frame
+    tone:        rk.ToneMap,                            // the float scene target and the tone map pass (not in a browser: per fragment there)
+    tone_used:   bool,                                  // the last RendererDraw went through it
 }
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
@@ -138,6 +140,8 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     }
     b3o.gpu_outline = outline_ok
     b3o.gpu_text = rk.WorldTextLoad(&r.text, TEXT_FONT, text_glyphs[:])
+    // without it the shapes tone map per fragment, as before
+    _ = rk.ToneMapLoad(&r.tone)
     return true
 }
 
@@ -162,6 +166,7 @@ RendererUnload :: proc(r: ^Renderer) {
     b3o.gpu_outline = false
     rk.WorldTextUnload(&r.text)
     b3o.gpu_text = false
+    rk.ToneMapUnload(&r.tone)
     rk.TargetUnload(&r.probe)
     if r.ibl != {} { k2.destroy_texture(r.ibl) }
     if r.cube != {} { k2.r3d_mesh_destroy(r.cube) }
@@ -246,6 +251,11 @@ RendererOcclusion :: proc(r: ^Renderer) -> bool {
 // The last ambient occlusion was made at half resolution (`gpu_render.ao_resolution`)
 RendererOcclusionHalf :: proc(r: ^Renderer) -> bool {
     return r.ao.result != {} && r.ao.result_half
+}
+
+// The last `RendererDraw` drew the scene into the float target and tone mapped it once (not in a browser)
+RendererToneMapped :: proc(r: ^Renderer) -> bool {
+    return r.tone_used
 }
 
 // gfx/gtao.c: the linear depth of the opaque shapes into rendering's prepass target, then its passes; the shapes read `r.ao.result`
@@ -366,19 +376,32 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     }
     highlight = highlight && rk.HighlightFit(&r.highlight, width, height)
     if highlight { drawHighlightDepth(r, camera) }
-    k2.set_render_texture(r.target.texture)
-    // after the target is set: the layer fits the map to the aspect of the target
+    // the official renderer's order: the scene (transparent shapes blended in linear light) into a float target, tone mapped once; a
+    // negative saturation makes the shapes' r_tonemap hand out linear light
+    hdr: bool = rk.ToneMapFit(&r.tone, width, height)
+    r.tone_used = hdr
+    scene: b3o.GpuFrame = frame
+    if hdr { scene.tone.y = -1 }
+    k2.set_render_texture(r.tone.scene.texture if hdr else r.target.texture)
+    // after the target is set: the layer fits the map to the aspect of the target (both are the size of the view)
     if environment.shadow.mode != .Off && !drawShadows(r, camera, environment) { environment.shadow = {} }
     k2.clear(background)
     k2.r3d_begin_scene(camera, environment)
     for kind in b3o.GpuKind {
         opaque, _ := b3o.GpuSceneInstances(kind)
-        drawKind(r, kind, opaque, frame, false)
+        drawKind(r, kind, opaque, scene, false)
     }
-    drawSky(r, frame, f32(width) / f32(max(height, 1)))
+    drawSky(r, scene, f32(width) / f32(max(height, 1)))
     for kind in b3o.GpuKind {
         _, clear := b3o.GpuSceneInstances(kind)
-        drawKind(r, kind, clear, frame, true)
+        drawKind(r, kind, clear, scene, true)
+    }
+    if hdr {
+        k2.r3d_end_scene()
+        k2.set_render_texture(r.target.texture)
+        k2.clear(background)
+        k2.r3d_begin_scene(camera, k2.r3d_environment_default())
+        rk.ToneMapDraw(&r.tone, frame.tone)
     }
     if highlight { rk.HighlightDraw(&r.highlight, rk.HIGHLIGHT_SELECT_COLOR, rk.HIGHLIGHT_SELECT_THICKNESS) }
     if depth_ok { rk.OverlaysDraw(&r.overlays, overlays, frame.fov_degrees, r.ao.depth.texture.texture) }

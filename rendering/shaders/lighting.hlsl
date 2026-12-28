@@ -70,6 +70,7 @@ float3 agxLook(float3 v, float saturation) {
 }
 
 float3 r_tonemap(float3 hdr, float2 tone) {
+	if (tone.y < 0.0) return hdr;
 	hdr *= exp2(tone.x);
 	return saturate(agxOutset(agxLook(agx(hdr), tone.y)));
 }

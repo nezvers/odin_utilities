@@ -76,8 +76,10 @@ vec3 agxLook(vec3 v, float saturation) {
 	return luma + saturation * (v - luma);
 }
 
-// AgX of post/tonemap.glsl on one colour (instead of a pass over an RGBA16F target: the same for opaque surfaces): `tone` = (exposure EV, saturation)
+// AgX of post/tonemap.glsl on one colour: `tone` = (exposure EV, saturation). A negative saturation returns the linear light unchanged:
+// the scene is then drawn into a float target and tone mapped once by a full screen pass (after the transparent shapes, as the official renderer)
 vec3 r_tonemap(vec3 hdr, vec2 tone) {
+	if (tone.y < 0.0) return hdr;
 	hdr *= exp2(tone.x);
 	return clamp(agxOutset(agxLook(agx(hdr), tone.y)), 0.0, 1.0);
 }
