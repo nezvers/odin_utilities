@@ -4,14 +4,21 @@ package box3d_odin
 // A test file of its own: box3d_odin builds for the web, where core:testing does not compile
 
 import "core:math"
+import "core:sync"
 import "core:testing"
 import b3 "box3d"
 import rlight "../rendering/lighting"
+
+// The GPU scene is global and the test runner is multi threaded: the tests that switch it on take turns
+@(private="file")
+gpu_scene_test_lock: sync.Mutex
 
 // The GPU scene: solid draws go to it instead of the software list while it is on, opaque and transparent apart, the transparent far to near,
 // colours in linear light, the ground material on what SetGroundShape marked
 @(test)
 test_gpu_scene_records_solid_shapes_apart_from_the_software_list :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_scene_test_lock)
+    defer sync.mutex_unlock(&gpu_scene_test_lock)
     GpuSceneEnable(true)
     defer GpuSceneEnable(false)
     draw_list.tri_count = 0
@@ -118,4 +125,26 @@ test_render_settings_reach_the_frame :: proc(t: ^testing.T) {
     azimuth, elevation: f32 = GpuSunAngles(GPU_SUN_DIRECTION)
     back: Vec3 = GpuSunDirection(azimuth, elevation)
     testing.expect(t, Vec3Length(back - Vec3Normalize(GPU_SUN_DIRECTION)) < 1e-5, "the angles give the direction back")
+}
+
+// The selected body's shapes are copied for the outline, opaque or transparent, and only while a shape of it is being drawn
+@(test)
+test_gpu_scene_copies_the_selected_bodys_instances_for_the_outline :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_scene_test_lock)
+    defer sync.mutex_unlock(&gpu_scene_test_lock)
+    GpuSceneEnable(true)
+    defer GpuSceneEnable(false)
+
+    DrawSolidSphere({p = {0, 0, 0}, q = b3.Quat(1)}, {radius = 1}, {1, 1, 1, 1})
+    testing.expect(t, !GpuHighlightAny(), "nothing is highlighted without a selected shape")
+    gpu_material.highlight = true
+    DrawSolidSphere({p = {0, 0, 1}, q = b3.Quat(1)}, {radius = 1}, {1, 1, 1, 1})
+    DrawSolidSphere({p = {0, 0, 2}, q = b3.Quat(1)}, {radius = 1}, {1, 1, 1, 0.5})
+    gpu_material = {}
+    testing.expect_value(t, GpuSceneCount(), 3)
+    testing.expect_value(t, len(GpuHighlightInstances(.SPHERE)), 2)
+    testing.expect_value(t, len(GpuHighlightInstances(.CUBE)), 0)
+    testing.expect(t, GpuHighlightAny(), "the selected shapes are kept")
+    GpuSceneClear()
+    testing.expect(t, !GpuHighlightAny(), "a new frame starts without them")
 }

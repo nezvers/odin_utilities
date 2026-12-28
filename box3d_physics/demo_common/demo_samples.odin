@@ -186,6 +186,10 @@ script_head: []kit.Step = {
         return result.hit
     }, "a ray through the middle of the view hits a body, which is selected"),
     kit.Wait(2),
+    // where the drawer has the occlusion it rings the selection on the GPU (the official highlight outline), else the bounds are boxed
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_outline && b3_odin.GpuHighlightAny())
+    }, "the selected body's shapes are ringed by the GPU outline"),
     kit.Capture("box3d_physics_selected_body"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { host.ctx.selected_body = {}; return true }, "the selection is cleared"),

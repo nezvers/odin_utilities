@@ -557,14 +557,14 @@ SampleStep :: proc(ctx: ^SampleContext) {
         }
     }
 
+    if b3.IS_NON_NULL(ctx.selected_body) && !b3.Body_IsValid(ctx.selected_body) { ctx.selected_body = {} }
+    // the drawer rings the selected body's shapes as the official samples (their highlight outline); without one its bounds are boxed
+    gpu_selected_body = ctx.selected_body
     ctx.debug_draw.drawingBounds = {{-1e9, -1e9, -1e9}, {1e9, 1e9, 1e9}}
     b3.World_Draw(ctx.world, &ctx.debug_draw, b3.DEFAULT_MASK_BITS)
-    if b3.IS_NON_NULL(ctx.selected_body) {
-        if b3.Body_IsValid(ctx.selected_body) {
-            DrawBounds(b3.Body_ComputeAABB(ctx.selected_body), 0.02, MakeColor(.Orange))
-        } else {
-            ctx.selected_body = {}
-        }
+    gpu_selected_body = {}
+    if b3.IS_NON_NULL(ctx.selected_body) && !(gpu_scene.enabled && gpu_outline) {
+        DrawBounds(b3.Body_ComputeAABB(ctx.selected_body), 0.02, MakeColor(.Orange))
     }
 }
 

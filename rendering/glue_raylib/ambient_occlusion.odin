@@ -141,7 +141,6 @@ Pass :: struct {
 }
 
 // A float texture and the framebuffer that draws into it
-@(private = "file")
 Surface :: struct {
     framebuffer: u32,
     texture: u32,
@@ -222,11 +221,48 @@ surfaceFree :: proc(s: ^Surface) {
     s^ = {}
 }
 
+// A linear view depth target: R32F with a depth renderbuffer (the AO prepass, the highlighted shapes of `Highlight`)
+@(private)
+depthTargetMake :: proc(s: ^Surface, depth_buffer: ^u32, width, height: int) -> bool {
+    surfaceMake(s, width, height, GL_R32F, GL_RED)
+    depth_buffer^ = rlgl.LoadTextureDepth(i32(width), i32(height), true)
+    rlgl.FramebufferAttach(s.framebuffer, depth_buffer^, i32(rlgl.FramebufferAttachType.DEPTH), i32(rlgl.FramebufferAttachTextureType.RENDERBUFFER), 0)
+    return rlgl.FramebufferComplete(s.framebuffer)
+}
+
+@(private)
+depthTargetFree :: proc(s: ^Surface, depth_buffer: ^u32) {
+    surfaceFree(s)
+    // UnloadFramebuffer of the surface deleted its renderbuffer
+    depth_buffer^ = 0
+}
+
+// Binds a depth target of `width` x `height`, cleared to GTAO_SKY_DEPTH and depth 1, depth test on, blending off; answers the caller's
+// framebuffer and viewport for `depthTargetEnd`
+@(private)
+depthTargetBegin :: proc(s: Surface, width, height: int) -> (caller: u32, viewport: [4]i32) {
+    rlgl.DrawRenderBatchActive()
+    caller, viewport = currentTarget()
+    rlgl.EnableFramebuffer(s.framebuffer)
+    rlgl.Viewport(0, 0, i32(width), i32(height))
+    glClearColor(rlight.GTAO_SKY_DEPTH, 0, 0, 0)
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+    rlgl.DisableColorBlend()
+    rlgl.EnableDepthTest()
+    return
+}
+
+@(private)
+depthTargetEnd :: proc(caller: u32, viewport: [4]i32) {
+    rlgl.DisableDepthTest()
+    rlgl.EnableColorBlend()
+    rlgl.EnableFramebuffer(caller)
+    rlgl.Viewport(viewport[0], viewport[1], viewport[2], viewport[3])
+}
+
 @(private = "file")
 targetsFree :: proc(ao: ^AmbientOcclusion) {
-    surfaceFree(&ao.depth)
-    // UnloadFramebuffer of the depth surface deleted its renderbuffer
-    ao.depth_buffer = 0
+    depthTargetFree(&ao.depth, &ao.depth_buffer)
     for &s in ao.levels { surfaceFree(&s) }
     passTargetsFree(ao)
     surfaceFree(&ao.upsampled)
@@ -268,14 +304,12 @@ AoFit :: proc(ao: ^AmbientOcclusion, width, height: int) -> bool {
     defer rlgl.EnableFramebuffer(caller)
     targetsFree(ao)
     if width <= 0 || height <= 0 { return false }
-    surfaceMake(&ao.depth, width, height, GL_R32F, GL_RED)
-    ao.depth_buffer = rlgl.LoadTextureDepth(i32(width), i32(height), true)
-    rlgl.FramebufferAttach(ao.depth.framebuffer, ao.depth_buffer, i32(rlgl.FramebufferAttachType.DEPTH), i32(rlgl.FramebufferAttachTextureType.RENDERBUFFER), 0)
+    depth_ok: bool = depthTargetMake(&ao.depth, &ao.depth_buffer, width, height)
     for level in 1 ..< rlight.GTAO_DEPTH_LEVELS {
         w, h := rlight.GtaoLevelSize(width, height, level)
         surfaceMake(&ao.levels[level], w, h, GL_R32F, GL_RED)
     }
-    complete: bool = rlgl.FramebufferComplete(ao.depth.framebuffer) && passTargetsFit(ao, width, height)
+    complete: bool = depth_ok && passTargetsFit(ao, width, height)
     if !complete {
         targetsFree(ao)
         return false
@@ -286,14 +320,7 @@ AoFit :: proc(ao: ^AmbientOcclusion, width, height: int) -> bool {
 
 // Binds the prepass target (cleared to GTAO_SKY_DEPTH, depth 1, depth test on, blending off); the caller then draws its opaque surfaces
 AoDepthBegin :: proc(ao: ^AmbientOcclusion) {
-    rlgl.DrawRenderBatchActive()
-    ao.caller_framebuffer, ao.caller_viewport = currentTarget()
-    rlgl.EnableFramebuffer(ao.depth.framebuffer)
-    rlgl.Viewport(0, 0, i32(ao.width), i32(ao.height))
-    glClearColor(rlight.GTAO_SKY_DEPTH, 0, 0, 0)
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
-    rlgl.DisableColorBlend()
-    rlgl.EnableDepthTest()
+    ao.caller_framebuffer, ao.caller_viewport = depthTargetBegin(ao.depth, ao.width, ao.height)
 }
 
 @(private = "file")
@@ -305,8 +332,7 @@ callerRestore :: proc(ao: ^AmbientOcclusion) {
 }
 
 AoDepthEnd :: proc(ao: ^AmbientOcclusion) {
-    rlgl.DisableDepthTest()
-    callerRestore(ao)
+    depthTargetEnd(ao.caller_framebuffer, ao.caller_viewport)
 }
 
 @(private = "file")
