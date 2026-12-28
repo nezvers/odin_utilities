@@ -16,7 +16,7 @@ MAX_TRIANGLES :: 1 << 18
 MAX_LINES :: 1 << 16
 MAX_POINTS :: 1 << 13
 MAX_LABELS :: 256
-MAX_EDGES :: 1 << 17       // shape edges of a frame (debug_draw.odin), on top of the lines and points so the edges never take their room
+MAX_EDGES :: 1 << 17       // shape edges of a frame (debug_draw.odin), in storage of their own: a GPU drawer draws them before the transparent shapes
 LABEL_LENGTH :: rp.LABEL_LENGTH
 
 DrawTri :: rp.Tri
@@ -38,7 +38,9 @@ draw_dots: [MAX_POINTS]rp.Dot
 @(private="file")
 draw_labels: [MAX_LABELS]rp.Label
 @(private="file")
-draw_overlays: [MAX_LINES + MAX_POINTS + MAX_EDGES]rp.Overlay
+draw_overlays: [MAX_LINES + MAX_POINTS]rp.Overlay
+@(private="file")
+draw_edges: [MAX_EDGES]rp.Overlay
 @(private="file")
 draw_sort: [3 * MAX_TRIANGLES]u32
 @(private="file")
@@ -280,20 +282,28 @@ DrawLineEx :: proc(a, b: Vec3, color: Vec4, thickness: f32, unit: OverlayUnit = 
     rp.LineEx(&draw_list, a, b, color, thickness, unit, occlusion)
 }
 
-// An edge of a shape (the overlay of gfx/edges.c): only where a drawer keeps overlays, since it must hide behind the scene; MAX_EDGES a frame
+// An edge of a shape (the overlay of gfx/edges.c): only where a drawer keeps overlays, since it must hide behind the scene; MAX_EDGES a frame.
+// The colour is linear light: the official renderer draws the edges into its HDR target before the tone map (GpuEdges)
 DrawEdge :: proc(a, b: Vec3, color: Vec4) {
-    if !draw_list.world { return }
+    if !draw_list.world || !draw_list.active { return }
     if draw_edge_count >= MAX_EDGES {
         draw_list.dropped += 1
         return
     }
+    draw_edges[draw_edge_count] = rp.OverlayMake(a, b, EDGE_THICKNESS, color, false, .Pixels, .Hide)
     draw_edge_count += 1
-    rp.LineEx(&draw_list, a, b, color, EDGE_THICKNESS, .Pixels, .Hide)
 }
 
 // The shape edges of the frame so far (a script asks whether the overlay drew any)
 DrawEdgeCount :: proc() -> int {
     return draw_edge_count
+}
+
+// The shape edges of the frame for a GPU drawer, in linear light: into the float scene target after the opaque shapes, before the transparent
+// ones (Box3D's debug shapes are opaque, so every edge is one of `gfx/edges.c`'s opaque arena); without the target, over the tone mapped scene
+GpuEdges :: proc() -> []rp.Overlay {
+    if !draw_list.world { return nil }
+    return draw_edges[:draw_edge_count]
 }
 
 // Are edges drawn this frame: the debug draw asks once per shape instead of walking its edges for nothing

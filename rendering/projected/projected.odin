@@ -128,12 +128,17 @@ overlayAdd :: proc(list: ^List, a, b: Vec3, size: f32, color: Color, point: bool
         list.dropped += 1
         return
     }
-    list.overlays[list.overlay_count] = {
+    list.overlays[list.overlay_count] = OverlayMake(a, b, size, color, point, unit, occlusion)
+    list.overlay_count += 1
+}
+
+// One overlay instance, for a caller that keeps a set of its own (box3d draws its shape edges at another point of the frame than the lines)
+OverlayMake :: proc "contextless" (a, b: Vec3, size: f32, color: Color, point: bool, unit: OverlayUnit, occlusion: OverlayOcclusion) -> Overlay {
+    return {
         a = {a.x, a.y, a.z, size}, b = {b.x, b.y, b.z, 1 if point else 0},
         color = {color.r * color.a, color.g * color.a, color.b * color.a, color.a},
         flags = {f32(unit), f32(occlusion), 0, 0},
     }
-    list.overlay_count += 1
 }
 
 // Calls do nothing until the next `Begin`

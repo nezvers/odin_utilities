@@ -62,6 +62,7 @@ Renderer :: struct {
     transparent: [b3o.GpuKind]k2.R3d_Instance_Buffer,   // the first TRANSPARENT_CAPACITY transparent instances of this frame
     sky_buffer:  k2.R3d_Instance_Buffer,                // the sky's one instance (zeros: the shader reads the material)
     overlays:    rk.Overlays,                           // lines and points against the prepass depth (b3o.gpu_overlays)
+    edges:       rk.Overlays,                           // the shape edges, over the overlay program with a buffer of their own
     highlight:   rk.Highlight,                          // the selected body's outline against the prepass depth (b3o.gpu_outline)
     text:        rk.WorldText,                          // the labels in the scene with a halo (b3o.gpu_text)
     selected:    [b3o.GpuKind]k2.R3d_Instance_Buffer,   // its instances, written once a frame
@@ -132,7 +133,7 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     dummy: b3o.GpuInstance
     k2.r3d_instance_buffer_update(r.sky_buffer, 0, &dummy, 1)
     // the overlays test against the occlusion's depth prepass, so they need its passes
-    b3o.gpu_overlays = r.ao_ok && rk.OverlaysLoad(&r.overlays, b3o.GPU_OVERLAY_CAPACITY)
+    b3o.gpu_overlays = r.ao_ok && rk.OverlaysLoad(&r.overlays, b3o.GPU_OVERLAY_CAPACITY) && rk.OverlaysLoadSharing(&r.edges, &r.overlays, b3o.GPU_EDGE_CAPACITY)
     outline_ok: bool = r.ao_ok && rk.HighlightLoad(&r.highlight)
     for kind in b3o.GpuKind {
         if !outline_ok { break }
@@ -157,6 +158,7 @@ RendererUnload :: proc(r: ^Renderer) {
         if shader != {} { k2.r3d_shader_destroy(shader) }
     }
     rk.AoUnload(&r.ao)
+    rk.OverlaysUnload(&r.edges)
     rk.OverlaysUnload(&r.overlays)
     b3o.gpu_overlays = false
     rk.HighlightUnload(&r.highlight)
@@ -346,7 +348,9 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         if len(clear) > 0 { k2.r3d_instance_buffer_update(r.transparent[kind], 0, raw_data(clear), min(len(clear), TRANSPARENT_CAPACITY)) }
     }
     overlays: []rp.Overlay = b3o.GpuOverlays()
+    edges: []rp.Overlay = b3o.GpuEdges()
     rk.OverlaysUpload(&r.overlays, overlays)
+    rk.OverlaysUpload(&r.edges, edges)
     text_count: int = rp.TextGlyphs(b3o.GpuTextList(), &r.text.atlas, r.text.glyphs) if b3o.gpu_text else 0
     rk.WorldTextUpload(&r.text, r.text.glyphs[:text_count])
     highlight: bool = b3o.gpu_outline && b3o.GpuHighlightAny()
@@ -358,7 +362,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     }
     r.ao.result = {}
     depth_ok: bool = false
-    if (frame.ao || len(overlays) > 0) && r.ao_ok && rk.AoFit(&r.ao, width, height) {
+    if (frame.ao || len(overlays) > 0 || len(edges) > 0) && r.ao_ok && rk.AoFit(&r.ao, width, height) {
         depth_ok = true
         ao_frame: b3o.GpuFrame = frame
         if !frame.ao {
@@ -392,6 +396,9 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         drawKind(r, kind, opaque, scene, false)
     }
     drawSky(r, scene, f32(width) / f32(max(height, 1)))
+    // the edges of the opaque shapes in linear light, under the transparent shapes, as `RenderEdgesInMSAA` of the official renderer (a blended
+    // material writes no depth, so the transparent shapes still test against the opaque ones)
+    if hdr && depth_ok { rk.OverlaysDraw(&r.edges, edges, frame.fov_degrees, r.ao.depth.texture.texture) }
     for kind in b3o.GpuKind {
         _, clear := b3o.GpuSceneInstances(kind)
         drawKind(r, kind, clear, scene, true)
@@ -404,6 +411,8 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         rk.ToneMapDraw(&r.tone, frame.tone)
     }
     if highlight { rk.HighlightDraw(&r.highlight, rk.HIGHLIGHT_SELECT_COLOR, rk.HIGHLIGHT_SELECT_THICKNESS) }
+    // without the float target the edges go over the tone mapped scene (their linear colours read as display colours there)
+    if depth_ok && !hdr { rk.OverlaysDraw(&r.edges, edges, frame.fov_degrees, r.ao.depth.texture.texture) }
     if depth_ok { rk.OverlaysDraw(&r.overlays, overlays, frame.fov_degrees, r.ao.depth.texture.texture) }
     rk.WorldTextDraw(&r.text, r.text.glyphs[:text_count])
     k2.r3d_end_scene()
