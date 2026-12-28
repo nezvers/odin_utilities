@@ -217,6 +217,10 @@ script_head: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.GPU_RENDER_DEFAULT.ao || scene_drawer.occlusion()
     }, "the ambient occlusion is made by default"),
+    // depth aware lines and points: where the drawer has the occlusion it has the overlays (they read its prepass); this sample draws lines
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_overlays && len(b3_odin.GpuOverlays()) > 0)
+    }, "the lines and points are drawn by the GPU against the scene's depth"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         b3_odin.gpu_render.ao_resolution = .AUTO
         return true
@@ -322,7 +326,10 @@ buildScript :: proc "contextless" () {
         script_buffer[count + 1] = kit.Check(proc(ctx: ^kit.Context) -> bool {
             return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.GPU_RENDER_DEFAULT.ao || scene_drawer.occlusion()
         }, "the ambient occlusion is made in the browser (its passes compiled)")
-        count += 2
+        script_buffer[count + 2] = kit.Check(proc(ctx: ^kit.Context) -> bool {
+            return !drawer_ready || scene_drawer.occlusion == nil || b3_odin.gpu_overlays
+        }, "the depth aware lines and points are drawn in the browser (their program compiled)")
+        count += 3
         demo_samples.script = script_buffer[:count]
         demos = {demo_samples}
         return

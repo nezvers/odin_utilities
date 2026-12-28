@@ -7,8 +7,14 @@ import rlight "../lighting"
 
 AO_AVAILABLE :: false
 
+Surface :: struct {
+    framebuffer: u32,
+    texture: u32,
+}
+
 AmbientOcclusion :: struct {
     width, height: int,
+    depth: Surface,
     result: u32,
     result_half: bool,
 }

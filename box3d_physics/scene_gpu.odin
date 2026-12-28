@@ -15,6 +15,7 @@ GPU_SHAPES_GLSL :: rshaders.LIGHTING_GLSL + #load("shaders/shapes.glsl", string)
 
 GPU_SHAPE_CAPACITY :: 1 << 15
 GPU_TRIANGLE_CAPACITY :: 1 << 18
+GPU_OVERLAY_CAPACITY :: 1 << 14     // lines and points a drawer keeps in one buffer (more are drawn in runs)
 
 // The official look (InitRenderer of box3d/samples/gfx/renderer.c): the sun, AgX exposure and saturation (the sky and its light:
 // scene_ibl.odin)
@@ -92,6 +93,8 @@ GpuMaterial :: struct {
 }
 
 gpu_scene: GpuScene
+// The drawer sets it once its overlay program loaded: lines and points then go to GpuOverlays in world space (depth aware), not the screen list
+gpu_overlays: bool
 gpu_material: GpuMaterial = {GPU_DEFAULT_METALLIC, GPU_DEFAULT_ROUGHNESS, false}
 
 @(private="file")

@@ -5,6 +5,8 @@ package render_projected
 // triangles far to near (painter's algorithm), and the lines, points and labels over them. The GPU fills the triangles, so thousands of boxes cost little.
 // Big flat faces are cut into smaller triangles near the eye, so the sorting by depth keeps a floor behind the things that stand on it.
 // Limits: no transparency sorting, no per pixel depth (a long triangle that pierces another is drawn wrong), flat shading with one sun.
+// A list with `overlays` storage (`ListOverlays`) keeps its lines and points in world space instead, for a GPU drawer that has a depth buffer of the
+// scene (rendering/shaders overlay.glsl: hidden, dimmed or dashed behind it, as the official Box3D samples draw them); labels stay on the screen.
 
 import "core:fmt"
 import "core:math"
@@ -61,6 +63,21 @@ Label :: struct {
     color:    [4]u8,
 }
 
+// The size of a line or a point: pixels on the screen or units of the world (thinner with the distance)
+OverlayUnit :: enum u8 { Pixels, World }
+
+// What a line or a point does where the scene is nearer: not drawn, drawn at a quarter, or dashed (a point dims)
+OverlayOcclusion :: enum u8 { Hide, Dim, Dashed }
+
+// A line or a point in world space, the instance of rendering/shaders overlay.glsl (64 bytes, four vec4): `a` the point A and the thickness or
+// size in `unit`, `b` the point B and 1 for a point, the colour premultiplied by its alpha, `flags` x the unit, y the occlusion
+Overlay :: struct {
+    a:     [4]f32,
+    b:     [4]f32,
+    color: [4]f32,
+    flags: [4]f32,
+}
+
 // The storage is the caller's: `ListInit` slices it, the counts say what a frame filled. What did not fit is counted in `dropped`.
 List :: struct {
     view:    View,
@@ -70,7 +87,9 @@ List :: struct {
     lines:   []Segment,
     dots:    []Dot,
     labels:  []Label,
-    tri_count, line_count, dot_count, label_count: int,
+    overlays: []Overlay,    // given: lines and points stay in world space here (`ListOverlays`)
+    world:   bool,          // lines and points go to `overlays`
+    tri_count, line_count, dot_count, label_count, overlay_count: int,
     dropped: int,
     order:   []u32,         // the triangles far first (`Sort`)
     keys:    []u32,
@@ -88,8 +107,30 @@ ListInit :: proc(list: ^List, tris: []Tri, lines: []Segment, dots: []Dot, labels
 Begin :: proc(list: ^List, view: View) {
     list.view = view
     list.active = true
-    list.tri_count, list.line_count, list.dot_count, list.label_count, list.dropped = 0, 0, 0, 0, 0
+    list.tri_count, list.line_count, list.dot_count, list.label_count, list.overlay_count, list.dropped = 0, 0, 0, 0, 0, 0
     list.light = normalize({0.45, 0.8, 0.35})
+}
+
+// Lines and points of the next frames go to `overlays` in world space (`on` true; the storage stays when it is switched off), for a drawer with a
+// depth buffer of the scene; nil storage switches it off
+ListOverlays :: proc(list: ^List, overlays: []Overlay, on: bool) {
+    if overlays != nil { list.overlays = overlays }
+    list.world = on && len(list.overlays) > 0
+}
+
+// A line or point in world space into `overlays` (counted in `dropped` when there is no room)
+@(private = "file")
+overlayAdd :: proc(list: ^List, a, b: Vec3, size: f32, color: Color, point: bool, unit: OverlayUnit, occlusion: OverlayOcclusion) {
+    if list.overlay_count >= len(list.overlays) {
+        list.dropped += 1
+        return
+    }
+    list.overlays[list.overlay_count] = {
+        a = {a.x, a.y, a.z, size}, b = {b.x, b.y, b.z, 1 if point else 0},
+        color = {color.r * color.a, color.g * color.a, color.b * color.a, color.a},
+        flags = {f32(unit), f32(occlusion), 0, 0},
+    }
+    list.overlay_count += 1
 }
 
 // Calls do nothing until the next `Begin`
@@ -232,8 +273,18 @@ QuadSolid :: proc(list: ^List, a, b, c, d: Vec3, color: Color, two_sided: bool =
 // Overlay: lines, points, labels
 // ------------------------------------------------------------------------------------------------
 
+// A line `thickness` pixels wide; hidden behind the scene when the list keeps overlays (`LineEx` chooses)
 Line :: proc(list: ^List, a, b: Vec3, color: Color, thickness: f32 = 1.5) {
+    LineEx(list, a, b, color, thickness, .Pixels, .Hide)
+}
+
+// A line of `thickness` in `unit`, which does `occlusion` behind the scene; on the screen (no overlays) it is `thickness` pixels over everything
+LineEx :: proc(list: ^List, a, b: Vec3, color: Color, thickness: f32, unit: OverlayUnit, occlusion: OverlayOcclusion) {
     if !list.active { return }
+    if list.world {
+        overlayAdd(list, a, b, thickness, color, false, unit, occlusion)
+        return
+    }
     view: View = list.view
     va: Vec3 = ViewPoint(view, a)
     vb: Vec3 = ViewPoint(view, b)
@@ -264,7 +315,16 @@ Line :: proc(list: ^List, a, b: Vec3, color: Color, thickness: f32 = 1.5) {
 
 // `size` is the diameter in pixels
 Point :: proc(list: ^List, p: Vec3, size: f32, color: Color) {
+    PointEx(list, p, size, color, .Pixels, .Dim)
+}
+
+// A point of diameter `size` in `unit`, which does `occlusion` behind the scene (dashed dims); on the screen it is `size` pixels over everything
+PointEx :: proc(list: ^List, p: Vec3, size: f32, color: Color, unit: OverlayUnit, occlusion: OverlayOcclusion) {
     if !list.active { return }
+    if list.world {
+        overlayAdd(list, p, p, size, color, true, unit, occlusion)
+        return
+    }
     v: Vec3 = ViewPoint(list.view, p)
     if v.z <= list.view.near { return }
     if list.dot_count >= len(list.dots) {

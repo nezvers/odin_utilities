@@ -11,6 +11,9 @@ LIGHTING_HLSL :: #load("lighting.hlsl", string)
 // Ground truth ambient occlusion as full screen passes (`r_gtao_prefilter`, `r_gtao_main`, `r_gtao_denoise`; the drawer defines the reads, see the file)
 AMBIENT_OCCLUSION_GLSL :: #load("ambient_occlusion.glsl", string)
 AMBIENT_OCCLUSION_HLSL :: #load("ambient_occlusion.hlsl", string)
+// Lines and points over a scene, hidden, dimmed or dashed behind it (`r_overlay_vertex`, `r_overlay_fragment`; the glue reads the instance and the depth, see the file)
+OVERLAY_GLSL :: #load("overlay.glsl", string)
+OVERLAY_HLSL :: #load("overlay.hlsl", string)
 
 // Room for `AmbientOcclusionSettingsHead`: two rows of four numbers in %.9e and the words around them
 AO_SETTINGS_HEAD_SIZE :: 512

@@ -14,6 +14,7 @@ import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 import b3o ".."
 import rr "../../rendering/glue_raylib"
+import rp "../../rendering/projected"
 
 @(private)
 VERTEX_HEAD :: `#version 330
@@ -298,6 +299,7 @@ Renderer :: struct {
     cube:      rr.InstanceShape,
     triangle:  rr.InstanceShape,
     target:    rr.RenderTarget,
+    overlays:  rr.Overlays,             // lines and points against the prepass depth (b3o.gpu_overlays; desktop GL, as the occlusion)
 }
 
 @(private)
@@ -340,6 +342,8 @@ RendererInit :: proc(r: ^Renderer) -> bool {
         programLoad(&r.depths[.TRIANGLE], TRIANGLE_VERTEX, TRIANGLE_FRAGMENT, "#define B3_DEPTH_ONLY\n")
     if !ok { return false }
     r.ao_ok = rr.AO_AVAILABLE && rr.AoLoad(&r.ao)
+    // the overlays test against the occlusion's depth prepass, so they need its passes
+    b3o.gpu_overlays = r.ao_ok && rr.OverlaysLoad(&r.overlays, b3o.GPU_OVERLAY_CAPACITY)
     if !rr.ShadowMapResize(&r.shadow, 1) { return false }
     if !rr.InstanceBufferLoad(&r.instances, b3o.GPU_TRIANGLE_CAPACITY, size_of(b3o.GpuInstance), 6) { return false }
     corners: [8][3]f32 = b3o.GPU_CUBE_CORNERS
@@ -362,6 +366,8 @@ RendererUnload :: proc(r: ^Renderer) {
         if p.shader.id != 0 { rl.UnloadShader(p.shader) }
     }
     rr.AoUnload(&r.ao)
+    rr.OverlaysUnload(&r.overlays)
+    b3o.gpu_overlays = false
     rr.ShadowMapUnload(&r.shadow)
     if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
     rr.InstanceShapeUnload(&r.cube)
@@ -493,6 +499,13 @@ RendererOcclusionHalf :: proc(r: ^Renderer) -> bool {
 // gfx/gtao.c: the linear depth of the opaque shapes, then rendering's passes; the shapes read `r.ao.result` (programUse)
 @(private)
 drawOcclusion :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
+    drawDepth(r, frame, view_proj)
+    rr.AoRun(&r.ao, frame.gtao, frame.fov_degrees)
+}
+
+// The linear view depth of the opaque shapes into the occlusion's prepass target, which the occlusion and the overlays read
+@(private)
+drawDepth :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
     rr.AoDepthBegin(&r.ao)
     for kind in b3o.GpuKind {
         opaque, _ := b3o.GpuSceneInstances(kind)
@@ -505,7 +518,6 @@ drawOcclusion :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
     }
     rlgl.EnableBackfaceCulling()
     rr.AoDepthEnd(&r.ao)
-    rr.AoRun(&r.ao, frame.gtao, frame.fov_degrees)
 }
 
 // After the opaque shapes, before the transparent ones (DrawScene): no depth write
@@ -543,9 +555,14 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     if shadow.count > 0 { drawShadows(r, shadow) }
     view_proj: rl.Matrix = rl.Matrix(perspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
     r.ao.result = 0
-    if frame.ao && r.ao_ok && rr.AoFit(&r.ao, width, height) {
+    overlays: []rp.Overlay = b3o.GpuOverlays()
+    depth_ok: bool = false
+    if (frame.ao || len(overlays) > 0) && r.ao_ok && rr.AoFit(&r.ao, width, height) {
+        depth_ok = true
         ao_frame: b3o.GpuFrame = frame
-        if b3o.GpuAoResolve(&ao_frame, width, height) {
+        if !frame.ao {
+            drawDepth(r, frame, view_proj)
+        } else if b3o.GpuAoResolve(&ao_frame, width, height) {
             // the automatic resolution times the passes (the depth prepass included) between two waits, on a few frames only
             rr.GpuWait()
             start: time.Tick = time.tick_now()
@@ -575,6 +592,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     rl.EndBlendMode()
     rlgl.EnableBackfaceCulling()
     rlgl.DisableDepthTest()
+    if depth_ok { rr.OverlaysDraw(&r.overlays, overlays, view_proj, rl.Matrix(frame.view), frame.fov_degrees, width, height, r.ao.depth.texture) }
     rl.EndTextureMode()
     return &r.target.texture.texture
 }

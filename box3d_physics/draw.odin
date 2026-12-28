@@ -37,6 +37,8 @@ draw_dots: [MAX_POINTS]rp.Dot
 @(private="file")
 draw_labels: [MAX_LABELS]rp.Label
 @(private="file")
+draw_overlays: [MAX_LINES + MAX_POINTS]rp.Overlay
+@(private="file")
 draw_sort: [3 * MAX_TRIANGLES]u32
 
 DrawBegin :: proc(camera: ^Camera) {
@@ -52,6 +54,14 @@ DrawBegin :: proc(camera: ^Camera) {
         eye = camera.eye, forward = -camera.forward, right = camera.right, up = camera.up,
         focal = camera.focal, near = camera.near, far = camera.far, size = camera.size,
     })
+    // a drawer that loaded its overlay program draws the lines and points in the scene, hidden or dimmed behind the shapes (GpuOverlays)
+    rp.ListOverlays(&draw_list, draw_overlays[:], gpu_scene.enabled && gpu_overlays)
+}
+
+// The lines and points of the frame in world space, for a GPU drawer (empty unless `gpu_overlays` is set)
+GpuOverlays :: proc() -> []rp.Overlay {
+    if !draw_list.world { return nil }
+    return draw_list.overlays[:draw_list.overlay_count]
 }
 
 MakeColor :: proc "contextless" (hex: b3.HexColor) -> Vec4 {
