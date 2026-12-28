@@ -352,11 +352,11 @@ culling_draw_edges :: proc(transform: b3.Transform, hull: ^b3.HullData, states: 
         p2: b3.Vec3 = b3.TransformWorldPoint(transform, points[edges[i + 1].origin])
         state: u8 = states[i / 2]
         if state == STATE_TESTED {
-            b3o.DrawLineEx(p1, p2, kept_color, 4)
+            b3o.DrawLineEx(p1, p2, kept_color, 4, .Pixels, .Dim)
         } else if state == STATE_CULLED && cull.show_culled {
             b3o.DrawLine(p1, p2, b3o.MakeColor(.SlateGray))
         } else if state == STATE_UNREACHED {
-            b3o.DrawLineEx(p1, p2, b3o.MakeColor(.DimGray), 1)
+            b3o.DrawLineEx(p1, p2, b3o.MakeColor(.DimGray), 1, .Pixels, .Dashed)
         }
     }
 }
@@ -387,9 +387,9 @@ culling_draw_face_normals :: proc(transform: b3.Transform, hull: ^b3.HullData, s
         p2: b3.Vec3 = b3.TransformWorldPoint(transform, centroid + length * planes[i].normal)
 
         if i == seed {
-            b3o.DrawArrowEx(p1, p2, b3o.MakeColor(.Gold), 3)
+            b3o.DrawArrowEx(p1, p2, b3o.MakeColor(.Gold), 3, .Pixels, .Dim, 0.25)
         } else if state == STATE_TESTED {
-            b3o.DrawArrowEx(p1, p2, tested_color, 2)
+            b3o.DrawArrowEx(p1, p2, tested_color, 2, .Pixels, .Dim, 0.25)
         } else {
             b3o.DrawLine(p1, p2, b3o.MakeColor(.SlateGray))
         }
@@ -791,13 +791,13 @@ gauss_point :: proc(direction_in_a: b3.Vec3) -> b3.Vec3 {
     return wedge.gauss_center + wedge.gauss_radius * b3.RotateVector(base.transform_a.q, direction_in_a)
 }
 
-draw_great_arc :: proc(u: b3.Vec3, v: b3.Vec3, color: b3o.Vec4, thickness: f32) {
+draw_great_arc :: proc(u: b3.Vec3, v: b3.Vec3, color: b3o.Vec4, thickness: f32, occlusion: b3o.OverlayOcclusion) {
     SEGMENT_COUNT :: 32
     previous: b3.Vec3 = gauss_point(u)
     for i in 1 ..= SEGMENT_COUNT {
         s: f32 = f32(i) / SEGMENT_COUNT
         point: b3.Vec3 = gauss_point(b3.Normalize((1 - s) * u + s * v))
-        b3o.DrawLineEx(previous, point, color, thickness)
+        b3o.DrawLineEx(previous, point, color, thickness, .Pixels, occlusion)
         previous = point
     }
 }
@@ -815,7 +815,7 @@ draw_great_circle :: proc(u: b3.Vec3, v: b3.Vec3, color: b3o.Vec4) {
         x2: f32 = cs.cosine * x1 - cs.sine * y1
         y2: f32 = cs.sine * x1 + cs.cosine * y1
         point: b3.Vec3 = gauss_point(x2 * u + y2 * w)
-        b3o.DrawLineEx(previous, point, color, 1)
+        b3o.DrawLineEx(previous, point, color, 1, .Pixels, .Dashed)
         x1 = x2
         y1 = y2
         previous = point
@@ -827,7 +827,7 @@ wedge_draw_edge :: proc(transform: b3.Transform, hull: ^b3.HullData, edge_index:
     points: [^]b3.Vec3 = b3.GetHullPoints(hull)
     p1: b3.Vec3 = b3.TransformWorldPoint(transform, points[edges[edge_index].origin])
     p2: b3.Vec3 = b3.TransformWorldPoint(transform, points[edges[edge_index + 1].origin])
-    b3o.DrawLineEx(p1, p2, color, 5)
+    b3o.DrawLineEx(p1, p2, color, 5, .Pixels, .Dim)
 }
 
 wedge_draw_arc_text :: proc(ctx: ^b3o.SampleContext, name: string, arc: Arc, edge_bound: f32) {
@@ -871,7 +871,7 @@ edge_wedge_render :: proc(ctx: ^b3o.SampleContext) {
         mid: b3.Vec3 = b3.Lerp(points[edges[wedge.edge.edge_a].origin], points[edges[wedge.edge.edge_a + 1].origin], 0.5)
         p: b3.Vec3 = b3.TransformWorldPoint(base.transform_a, mid)
         n: b3.Vec3 = b3.RotateVector(base.transform_a.q, wedge.edge.normal)
-        b3o.DrawArrowEx(p, p + n, color_n, 3)
+        b3o.DrawArrowEx(p, p + n, color_n, 3, .Pixels, .Dim, 0.2)
     }
 
     // Gauss map: both arcs cross at the edge axis n. The magenta dots are the peaks of dot(n, d) on each great circle. The peak of an arc is only
@@ -881,8 +881,8 @@ edge_wedge_render :: proc(ctx: ^b3o.SampleContext) {
 
     draw_great_circle(wedge.arc_a.u, wedge.arc_a.v, color_a)
     draw_great_circle(wedge.arc_b.u, wedge.arc_b.v, color_b)
-    draw_great_arc(wedge.arc_a.u, wedge.arc_a.v, color_a, 5)
-    draw_great_arc(wedge.arc_b.u, wedge.arc_b.v, color_b, 5)
+    draw_great_arc(wedge.arc_a.u, wedge.arc_a.v, color_a, 5, .Dim)
+    draw_great_arc(wedge.arc_b.u, wedge.arc_b.v, color_b, 5, .Dim)
 
     b3o.DrawPoint(gauss_point(wedge.arc_a.u), 8, color_a)
     b3o.DrawPoint(gauss_point(wedge.arc_a.v), 8, color_a)

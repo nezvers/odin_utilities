@@ -171,3 +171,50 @@ test_labels_become_glyph_quads_from_a_coverage_and_distance_atlas :: proc(t: ^te
     testing.expect_value(t, TextGlyphs(&list, &atlas, glyphs[:2]), 2)
     testing.expect_value(t, list.dropped, 1)
 }
+
+// DrawArrowEx of the Box3D samples: the shaft and two head strokes back from the tip, `head_fraction` of the shaft long and half that apart,
+// in the plane of b3Perp; every stroke carries the arrow's thickness, unit and occlusion
+@(test)
+test_an_arrow_has_the_official_two_stroke_head :: proc(t: ^testing.T) {
+    tris: [8]Tri
+    lines: [4]Segment
+    dots: [4]Dot
+    labels: [2]Label
+    sort: [24]u32
+    overlays: [8]Overlay
+    list: List = testList(tris[:], lines[:], dots[:], labels[:], sort[:])
+    ListOverlays(&list, overlays[:], true)
+    ArrowEx(&list, {0, 0, 0}, {2, 0, 0}, {1, 1, 1, 1}, 3, .Pixels, .Dim, 0.25)
+    testing.expect_value(t, list.overlay_count, 3)
+    // the shaft runs along x, so the side is b3Perp's (y, -x, 0): -y
+    testing.expect_value(t, overlays[1].a.xyz, [3]f32{2, 0, 0})
+    testing.expect_value(t, overlays[1].b.xyz, [3]f32{1.5, -0.25, 0})
+    testing.expect_value(t, overlays[2].b.xyz, [3]f32{1.5, 0.25, 0})
+    for o in overlays[:3] {
+        testing.expect_value(t, o.a.w, 3)
+        testing.expect_value(t, o.flags, [4]f32{f32(OverlayUnit.Pixels), f32(OverlayOcclusion.Dim), 0, 0})
+    }
+    testing.expect_value(t, ArrowSide({0, 1, 0}), [3]f32{0, 0, -1})
+    Cross(&list, {}, 1, {1, 1, 1, 1})
+    testing.expect_value(t, list.overlay_count, 6)
+    testing.expect_value(t, overlays[5].a.w, LINE_THICKNESS)
+}
+
+// Without overlays a size in world units becomes pixels at its depth: the camera is 10 away, so a unit is focal / 10 pixels there
+@(test)
+test_world_unit_sizes_turn_into_pixels_on_the_screen :: proc(t: ^testing.T) {
+    tris: [8]Tri
+    lines: [4]Segment
+    dots: [4]Dot
+    labels: [2]Label
+    sort: [24]u32
+    list: List = testList(tris[:], lines[:], dots[:], labels[:], sort[:])
+    LineEx(&list, {-1, 0, 0}, {1, 0, 0}, {1, 1, 1, 1}, 0.5, .World, .Hide)
+    LineEx(&list, {-1, 0, 0}, {1, 0, 0}, {1, 1, 1, 1}, 3, .Pixels, .Hide)
+    PointEx(&list, {0, 0, 0}, 0.2, {1, 1, 1, 1}, .World, .Dim)
+    testing.expect_value(t, list.line_count, 2)
+    pixels_per_unit: f32 = list.view.focal / 10
+    testing.expect(t, abs(lines[0].thickness - 0.5 * pixels_per_unit) < 1e-3, "a world thickness is pixels at the line's depth")
+    testing.expect_value(t, lines[1].thickness, 3)
+    testing.expect(t, abs(dots[0].size - 0.2 * pixels_per_unit) < 1e-3, "a world size is pixels at the point's depth")
+}

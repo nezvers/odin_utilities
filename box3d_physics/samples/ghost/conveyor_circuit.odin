@@ -920,7 +920,7 @@ draw_heat_strip :: proc() {
 
         color: b3o.Vec4 = clean if bin_manifolds[i] > 0 else idle
         // the C++ line has a width of 0.04 m in the world, the framework draws pixel widths
-        b3o.DrawLineEx(a, b, color, 3)
+        b3o.DrawLineEx(a, b, color, 0.04, .World, .Dim)
 
         if bin_ghosts[i] == 0 {
             continue
@@ -932,7 +932,7 @@ draw_heat_strip :: proc() {
 
         height: f32 = 0.2 + 1.8 * f32(bin_ghosts[i]) / f32(max_ghosts)
         base: b3.Vec3 = lip_points[(first + last) / 2 % station_count]
-        b3o.DrawLineEx(base, base + height * b3.Vec3_axisY, bar_color, 5)
+        b3o.DrawLineEx(base, base + height * b3.Vec3_axisY, bar_color, 0.08, .World, .Dim)
     }
 }
 

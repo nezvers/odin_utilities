@@ -831,7 +831,7 @@ safety_factor_render :: proc(ctx: ^b3o.SampleContext) {
     }
 
     // not ported: the dashed occlusion of the overlap line (it sits below the ground surface); drawn as a plain line
-    b3o.DrawLineEx({-3, -safety_overlap, 0}, {3, -safety_overlap, 0}, b3o.MakeColor(.Red), 1.5)
+    b3o.DrawLineEx({-3, -safety_overlap, 0}, {3, -safety_overlap, 0}, b3o.MakeColor(.Red), b3o.LINE_THICKNESS, .Pixels, .Dashed)
 
     time_step: f32 = 1 / ctx.hertz if ctx.hertz > 0 else 0
     motion: f32 = time_step * b3.Length(b3.Body_GetLinearVelocity(safety_body_id))
