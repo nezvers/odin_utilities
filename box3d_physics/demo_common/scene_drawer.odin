@@ -18,6 +18,8 @@ SceneDrawer :: struct {
     occlusion_half: proc() -> bool,     // the last one was made at half resolution
     // the last render drew the scene into a float target and tone mapped it once (the official order); nil for a drawer without it
     tone_mapped: proc() -> bool,
+    // the float target of the last render was multisampled (`gpu_render.msaa`); nil for a drawer without it
+    multisampled: proc() -> bool,
     // waits until the GPU finished what was sent before (for timing); nil when the drawer cannot
     wait: proc(),
 }

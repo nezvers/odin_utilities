@@ -203,7 +203,12 @@ void main() {
 	vec3 world = eye + t * rd;
 	vec4 clip = view_proj * vec4(world, 1.0);
 	gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
-	B3_OUT(world, b3_shade(n, -rd, sun_dir, sun, surface, v_material, v_color.a * coverage, tone, world, eye));
+	// multisampled with alpha-to-coverage (material_user[2].w 1): the colour stays whole and the alpha carries the coverage, which the
+	// hardware turns into covered samples; else the silhouette is blended by its coverage
+	bool a2c = material_user[2].w > 0.5;
+	vec4 shaded = b3_shade(n, -rd, sun_dir, sun, surface, v_material, v_color.a * (a2c ? 1.0 : coverage), tone, world, eye);
+	if (a2c) { shaded.a *= coverage; }
+	B3_OUT(world, shaded);
 #endif
 }
 #endif

@@ -15,18 +15,25 @@ RenderTarget :: struct {
     texture: k2.Render_Texture,
     size:    [2]int,
     format:  k2.Pixel_Format,
+    samples: int,                   // 1, or multisampled: draws go into the samples and `TargetResolve` writes `texture.texture`
 }
 
-// Makes the render texture when there is none or its size or format differ. Karl2D's default format is float (four times the bytes of
-// `.RGBA_8_Norm`, which is enough for a picture that is shown). False when the layer gave none.
-TargetFit :: proc(t: ^RenderTarget, width, height: int, format: k2.Pixel_Format = .RGBA_32_Float) -> bool {
+// Makes the render texture when there is none or its size, format or samples differ. Karl2D's default format is float (four times the
+// bytes of `.RGBA_8_Norm`, which is enough for a picture that is shown). `samples` (1, 2, 4 or 8) over 1 makes it multisampled: resolve
+// it with `TargetResolve` before its texture is read. False when the layer gave none.
+TargetFit :: proc(t: ^RenderTarget, width, height: int, format: k2.Pixel_Format = .RGBA_32_Float, samples: int = 1) -> bool {
     assert(width > 0 && height > 0)
-    if t.texture.render_target != k2.RENDER_TARGET_NONE && t.size == {width, height} && t.format == format { return true }
+    if t.texture.render_target != k2.RENDER_TARGET_NONE && t.size == {width, height} && t.format == format && t.samples == samples { return true }
     TargetUnload(t)
-    texture, ok := k2.create_render_texture(width, height, format = format)
+    texture, ok := k2.create_render_texture(width, height, format = format, samples = samples)
     if !ok || texture.render_target == k2.RENDER_TARGET_NONE { return false }
-    t^ = {texture = texture, size = {width, height}, format = format}
+    t^ = {texture = texture, size = {width, height}, format = format, samples = samples}
     return true
+}
+
+// Writes the average of the samples of a multisampled target into its texture (nothing for a single sampled one); after its draws
+TargetResolve :: proc(t: ^RenderTarget) {
+    if t.samples > 1 && t.texture.render_target != k2.RENDER_TARGET_NONE { k2.resolve_render_texture(t.texture) }
 }
 
 TargetUnload :: proc(t: ^RenderTarget) {

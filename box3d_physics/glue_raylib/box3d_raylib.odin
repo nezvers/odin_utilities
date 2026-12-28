@@ -58,6 +58,7 @@ uniform sampler2D u_ibl;
 uniform sampler2DShadow u_shadow;
 uniform sampler2D u_ao;
 uniform float u_ao_on;
+uniform float u_a2c;
 uniform vec3 u_look;
 #define R_IBL_TEXEL(p) texelFetch(u_ibl, p, 0)
 #define B3_AO_TERM (u_ao_on > 0.5 ? texelFetch(u_ao, ivec2(gl_FragCoord.xy), 0).r : 1.0)
@@ -162,7 +163,11 @@ void main() {
 	vec3 world = ro + t * rd;
 	vec4 clip = u_view_proj * vec4(world, 1.0);
 	gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
-	B3_OUT(world, b3_shade(n, -rd, u_sun_dir, u_sun, surface, v_material, v_color.a * coverage, u_tone, world, u_eye));
+	// multisampled with alpha-to-coverage (u_a2c 1): the colour stays whole and the alpha carries the coverage, which the hardware turns
+	// into covered samples; else the silhouette is blended by its coverage
+	vec4 shaded = b3_shade(n, -rd, u_sun_dir, u_sun, surface, v_material, v_color.a * (u_a2c > 0.5 ? 1.0 : coverage), u_tone, world, u_eye);
+	if (u_a2c > 0.5) { shaded.a *= coverage; }
+	B3_OUT(world, shaded);
 }
 `
 
@@ -288,7 +293,7 @@ KIND_DEFINES := [b3o.GpuKind]string{.CUBE = "#define CUBE\n", .SPHERE = "#define
 
 Program :: struct {
     shader: rl.Shader,
-    view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, shadow, corners, light, ao, ao_on, look: i32,
+    view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, shadow, corners, light, ao, ao_on, look, a2c: i32,
 }
 
 Renderer :: struct {
@@ -312,6 +317,7 @@ Renderer :: struct {
     tone:      rr.ToneMap,              // the float scene target and the tone map pass (desktop GL); without it the shapes tone map per fragment
     tone_ok:   bool,
     tone_used: bool,                    // the last RendererDraw went through it
+    msaa_used: bool,                    // and its float target was multisampled
 }
 
 @(private)
@@ -334,6 +340,7 @@ programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: str
     p.ao = rl.GetShaderLocation(p.shader, "u_ao")
     p.ao_on = rl.GetShaderLocation(p.shader, "u_ao_on")
     p.look = rl.GetShaderLocation(p.shader, "u_look")
+    p.a2c = rl.GetShaderLocation(p.shader, "u_a2c")
     return true
 }
 
@@ -456,10 +463,17 @@ uploadKind :: proc(r: ^Renderer, instances: []b3o.GpuInstance) -> int {
 }
 
 @(private)
-drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
+drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, frame: b3o.GpuFrame, view_proj: rl.Matrix, coverage: bool = false) {
     if len(instances) == 0 { return }
     count: int = uploadKind(r, instances)
-    programUse(r, &r.programs[kind], frame, view_proj)
+    p: ^Program = &r.programs[kind]
+    programUse(r, p, frame, view_proj)
+    // `coverage`: the opaque shapes of a multisampled target; only the impostors have a silhouette of their own to cover
+    a2c: bool = coverage && (kind == .SPHERE || kind == .CAPSULE)
+    a2c_value: f32 = 1 if a2c else 0
+    if p.a2c >= 0 { rlgl.SetUniform(p.a2c, &a2c_value, i32(rl.ShaderUniformDataType.FLOAT), 1) }
+    if a2c { rr.AlphaToCoverage(true) }
+    defer if a2c { rr.AlphaToCoverage(false) }
     if kind == .CUBE {
         rlgl.EnableBackfaceCulling()
     } else {
@@ -519,6 +533,11 @@ RendererOcclusionHalf :: proc(r: ^Renderer) -> bool {
 // The last `RendererDraw` drew the scene into the float target and tone mapped it once
 RendererToneMapped :: proc(r: ^Renderer) -> bool {
     return r.tone_used
+}
+
+// The last `RendererDraw` drew into a multisampled float target (`gpu_render.msaa`)
+RendererMultisampled :: proc(r: ^Renderer) -> bool {
+    return r.msaa_used
 }
 
 // gfx/gtao.c: the linear depth of the opaque shapes, then rendering's passes; the shapes read `r.ao.result` (programUse)
@@ -623,7 +642,11 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     rl.ClearBackground(background)
     // the official renderer's order: the scene (transparent shapes blended in linear light) into a float target, tone mapped once; a
     // negative saturation makes the shapes' r_tonemap hand out linear light
-    hdr: bool = frame.float_target && r.tone_ok && rr.ToneMapFit(&r.tone, width, height)
+    hdr: bool = frame.float_target && r.tone_ok && rr.ToneMapFit(&r.tone, width, height, b3o.GPU_SCENE_SAMPLES if frame.msaa else 1)
+    // a driver without a multisampled half float target draws a single sampled one
+    if frame.float_target && r.tone_ok && !hdr && frame.msaa { hdr = rr.ToneMapFit(&r.tone, width, height) }
+    msaa: bool = hdr && r.tone.samples > 1
+    r.msaa_used = msaa
     r.tone_used = hdr
     scene: b3o.GpuFrame = frame
     if hdr {
@@ -634,7 +657,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     rlgl.EnableDepthTest()
     for kind in b3o.GpuKind {
         opaque, _ := b3o.GpuSceneInstances(kind)
-        drawKind(r, kind, opaque, scene, view_proj)
+        drawKind(r, kind, opaque, scene, view_proj, msaa)
     }
     drawSky(r, scene, view_proj, aspect)
     // the edges of the opaque shapes in linear light, under the transparent shapes, as `RenderEdgesInMSAA` of the official renderer

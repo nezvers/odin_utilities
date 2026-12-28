@@ -68,6 +68,7 @@ Renderer :: struct {
     selected:    [b3o.GpuKind]k2.R3d_Instance_Buffer,   // its instances, written once a frame
     tone:        rk.ToneMap,                            // the float scene target and the tone map pass (not in a browser: per fragment there)
     tone_used:   bool,                                  // the last RendererDraw went through it
+    msaa_used:   bool,                                  // and its float target was multisampled
 }
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
@@ -186,7 +187,8 @@ RendererUnload :: proc(r: ^Renderer) {
 
 // `blend` false: the opaque instances of the kind, from its buffer; true: `instances`, the transparent ones
 @(private)
-drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, frame: b3o.GpuFrame, blend: bool) {
+// `coverage`: opaque shapes of a multisampled target; the spheres and capsules turn their silhouette into covered samples
+drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, frame: b3o.GpuFrame, blend: bool, coverage: bool = false) {
     if len(instances) == 0 { return }
     material: k2.R3d_Material = k2.r3d_material_default()
     material.shader = r.shaders[kind]
@@ -202,7 +204,9 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
     material.user[0] = {frame.sun_dir.x, frame.sun_dir.y, frame.sun_dir.z, 0}
     material.user[1] = frame.sun
     ao: bool = frame.ao && r.ao.result != {}
-    material.user[2] = {frame.tone.x, frame.tone.y, 1 if ao else 0, 0}
+    a2c: bool = coverage && !blend && (kind == .SPHERE || kind == .CAPSULE)
+    material.alpha_to_coverage = a2c
+    material.user[2] = {frame.tone.x, frame.tone.y, 1 if ao else 0, 1 if a2c else 0}
     if ao { material.occlusion_map = r.ao.result }
     material.user[3] = frame.grid_offset
     mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
@@ -258,6 +262,11 @@ RendererOcclusionHalf :: proc(r: ^Renderer) -> bool {
 // The last `RendererDraw` drew the scene into the float target and tone mapped it once (not in a browser)
 RendererToneMapped :: proc(r: ^Renderer) -> bool {
     return r.tone_used
+}
+
+// The last `RendererDraw` drew into a multisampled float target (`gpu_render.msaa`)
+RendererMultisampled :: proc(r: ^Renderer) -> bool {
+    return r.msaa_used
 }
 
 // gfx/gtao.c: the linear depth of the opaque shapes into rendering's prepass target, then its passes; the shapes read `r.ao.result`
@@ -382,7 +391,9 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     if highlight { drawHighlightDepth(r, camera) }
     // the official renderer's order: the scene (transparent shapes blended in linear light) into a float target, tone mapped once; a
     // negative saturation makes the shapes' r_tonemap hand out linear light
-    hdr: bool = frame.float_target && rk.ToneMapFit(&r.tone, width, height)
+    hdr: bool = frame.float_target && rk.ToneMapFit(&r.tone, width, height, b3o.GPU_SCENE_SAMPLES if frame.msaa else 1)
+    msaa: bool = hdr && r.tone.scene.samples > 1
+    r.msaa_used = msaa
     r.tone_used = hdr
     scene: b3o.GpuFrame = frame
     if hdr { scene.tone.y = -1 }
@@ -393,7 +404,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     k2.r3d_begin_scene(camera, environment)
     for kind in b3o.GpuKind {
         opaque, _ := b3o.GpuSceneInstances(kind)
-        drawKind(r, kind, opaque, scene, false)
+        drawKind(r, kind, opaque, scene, false, msaa)
     }
     drawSky(r, scene, f32(width) / f32(max(height, 1)))
     // the edges of the opaque shapes in linear light, under the transparent shapes, as `RenderEdgesInMSAA` of the official renderer (a blended
