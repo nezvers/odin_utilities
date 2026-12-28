@@ -8,7 +8,9 @@ package box3d_karl2d
 // depth texture read with hardware compares; `B3_LAYER_CASTER` shaders): SIMPLE one map, CASCADED the four cascades of scene_shadow.odin
 // (same splits and fit) in its quadrants, every opaque shape once per cascade. The opaque instances are written once a frame into an instance
 // buffer per kind that lives as long as the renderer, and the cascades and the scene draw from it (`r3d_draw_buffer`); the transparent ones,
-// sorted and drawn once, go through `r3d_draw_packed` (the layer cuts them into its own batches).
+// sorted and drawn once, from a smaller buffer per kind, the sky from a buffer of its one instance. A draw from the caller's memory
+// (`r3d_draw_packed`) maps the layer's whole shared instance texture with discard on D3D11 (about 0.17 ms a call on a desktop GPU), so
+// only transparent instances past `TRANSPARENT_CAPACITY` of a kind still go that way.
 
 import "core:slice"
 import "core:strings"
@@ -28,6 +30,9 @@ MARKER :: "//B3_SHAPES"
 LIGHTING_MARKER :: "//R_LIGHTING"
 @(private)
 INSTANCE_TEXELS :: size_of(b3o.GpuInstance) / 16
+// transparent instances of a kind a frame drawn from its buffer (384 KB each); a frame with more draws the rest from its own memory
+@(private)
+TRANSPARENT_CAPACITY :: 4096
 
 @(private)
 KIND_DEFINES := [b3o.GpuKind]string{.CUBE = "#define KIND_CUBE\n", .SPHERE = "#define KIND_SPHERE\n", .CAPSULE = "#define KIND_CAPSULE\n", .TRIANGLE = "#define KIND_TRIANGLE\n"}
@@ -46,6 +51,8 @@ Renderer :: struct {
     triangle:    k2.R3d_Mesh,
     target:      rk.RenderTarget,
     opaque:      [b3o.GpuKind]k2.R3d_Instance_Buffer,   // the opaque instances of this frame, at the capacity of the scene
+    transparent: [b3o.GpuKind]k2.R3d_Instance_Buffer,   // the first TRANSPARENT_CAPACITY transparent instances of this frame
+    sky_buffer:  k2.R3d_Instance_Buffer,                // the sky's one instance (zeros: the shader reads the material)
 }
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
@@ -103,7 +110,13 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     for kind in b3o.GpuKind {
         r.opaque[kind], ok = k2.r3d_instance_buffer_create(b3o.GPU_TRIANGLE_CAPACITY if kind == .TRIANGLE else b3o.GPU_SHAPE_CAPACITY, INSTANCE_TEXELS)
         if !ok { return false }
+        r.transparent[kind], ok = k2.r3d_instance_buffer_create(TRANSPARENT_CAPACITY, INSTANCE_TEXELS)
+        if !ok { return false }
     }
+    r.sky_buffer, ok = k2.r3d_instance_buffer_create(1, INSTANCE_TEXELS)
+    if !ok { return false }
+    dummy: b3o.GpuInstance
+    k2.r3d_instance_buffer_update(r.sky_buffer, 0, &dummy, 1)
     return true
 }
 
@@ -126,6 +139,10 @@ RendererUnload :: proc(r: ^Renderer) {
     for buffer in r.opaque {
         if buffer != {} { k2.r3d_instance_buffer_destroy(buffer) }
     }
+    for buffer in r.transparent {
+        if buffer != {} { k2.r3d_instance_buffer_destroy(buffer) }
+    }
+    if r.sky_buffer != {} { k2.r3d_instance_buffer_destroy(r.sky_buffer) }
     rk.TargetUnload(&r.target)
     r^ = {}
 }
@@ -153,7 +170,12 @@ drawKind :: proc(r: ^Renderer, kind: b3o.GpuKind, instances: []b3o.GpuInstance, 
     material.user[3] = frame.grid_offset
     mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
     if blend {
-        k2.r3d_draw_packed(mesh, material, raw_data(instances), len(instances), INSTANCE_TEXELS)
+        // far to near: the buffer holds the first ones, the rest (a rare frame) follow from memory
+        buffered: int = min(len(instances), TRANSPARENT_CAPACITY)
+        k2.r3d_draw_buffer(mesh, material, r.transparent[kind], buffered)
+        if len(instances) > buffered {
+            k2.r3d_draw_packed(mesh, material, raw_data(instances[buffered:]), len(instances) - buffered, INSTANCE_TEXELS)
+        }
     } else {
         k2.r3d_draw_buffer(mesh, material, r.opaque[kind], len(instances))
     }
@@ -228,8 +250,7 @@ drawSky :: proc(r: ^Renderer, frame: b3o.GpuFrame, aspect: f32) {
     material.user[1] = {corners[1].x, corners[1].y, corners[1].z, frame.sky.y}
     material.user[2] = {corners[2].x, corners[2].y, corners[2].z, frame.tone.x}
     material.user[3] = {frame.sun_dir.x, frame.sun_dir.y, frame.sun_dir.z, frame.tone.y}
-    dummy: b3o.GpuInstance
-    k2.r3d_draw_packed(r.triangle, material, &dummy, 1, INSTANCE_TEXELS)
+    k2.r3d_draw_buffer(r.triangle, material, r.sky_buffer, 1)
 }
 
 // Draws the recorded scene into the renderer's render texture of `width` x `height` (made again when the size changes) over `background`
@@ -255,10 +276,11 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
             split_near = b3o.GPU_SHADOW_SPLIT_NEAR, split_lambda = b3o.GPU_SHADOW_LAMBDA,
         }
     }
-    // the opaque instances once, for the cascades and the scene (outside of a scene: the layer flushes its batch first)
+    // the opaque instances once, for the cascades and the scene, and the transparent ones (outside of a scene: the layer flushes its batch first)
     for kind in b3o.GpuKind {
-        opaque, _ := b3o.GpuSceneInstances(kind)
+        opaque, clear := b3o.GpuSceneInstances(kind)
         if len(opaque) > 0 { k2.r3d_instance_buffer_update(r.opaque[kind], 0, raw_data(opaque), len(opaque)) }
+        if len(clear) > 0 { k2.r3d_instance_buffer_update(r.transparent[kind], 0, raw_data(clear), min(len(clear), TRANSPARENT_CAPACITY)) }
     }
     r.ao.result = {}
     if frame.ao && r.ao_ok && rk.AoFit(&r.ao, width, height) {
