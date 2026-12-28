@@ -24,6 +24,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import pcap "../../../process_capture"
 
 Source :: struct {
     key:     string,                          // what a command line names
@@ -247,7 +248,7 @@ file_status :: proc(relative: string, size: int, sha256: string) -> Status {
 BuildChunkfile :: proc() -> string {
     temp, _ := os.temp_directory(context.temp_allocator)
     exe := fmt.aprintf("%s/gaussian_splats_fetch_chunkfile_%d%s", temp, os.get_pid(), ".exe" when ODIN_OS == .Windows else ".bin")
-    state, _, stderr, error := os.process_exec({command = {"odin", "build", "gaussian_splats/tool/chunkfile", "-o:speed", fmt.tprintf("-out:%s", exe)}}, context.temp_allocator)
+    state, _, stderr, error := pcap.Exec({command = {"odin", "build", "gaussian_splats/tool/chunkfile", "-o:speed", fmt.tprintf("-out:%s", exe)}}, context.temp_allocator)
     if error != nil || state.exit_code != 0 {
         fmt.println(string(stderr))
         return ""
@@ -262,7 +263,7 @@ Chunk :: proc(exe: string, item: Derived) -> bool {
     command: [dynamic]string
     append(&command, exe, fmt.tprintf("%s/%s", folder, item.from), part)
     for flag in item.flags { append(&command, flag) }
-    state, _, _, error := os.process_exec({command = command[:]}, context.temp_allocator)
+    state, _, _, error := pcap.Exec({command = command[:]}, context.temp_allocator)
     if error != nil || state.exit_code != 0 { os.remove(part); return false }
     info, stat_error := os.stat(part, context.temp_allocator)
     hex, hashed := FileSha256(part)
@@ -278,7 +279,7 @@ Download :: proc(capture: Capture) -> bool {
     os.make_directory_all(path[:slash])
     part := fmt.tprintf("%s.part", path)
     // -f: an HTTP error is a failure, -L: the hosts redirect to their file servers, --retry: a flaky connection
-    state, _, _, error := os.process_exec({command = {"curl", "-fL", "--retry", "3", "-sS", "-o", part, capture.url}}, context.temp_allocator)
+    state, _, _, error := pcap.Exec({command = {"curl", "-fL", "--retry", "3", "-sS", "-o", part, capture.url}}, context.temp_allocator)
     if error != nil || state.exit_code != 0 { os.remove(part); return false }
     info, stat_error := os.stat(part, context.temp_allocator)
     hex, hashed := FileSha256(part)

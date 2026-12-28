@@ -22,6 +22,7 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 import web_build "../web_build"
+import capture "../process_capture"
 
 SPACETIMEDB_VERSION :: "v2.16.1"                  // the release that the library is tested with: the protocol and the module ABI are of this one
 
@@ -92,7 +93,7 @@ setupSay :: proc(options: SetupOptions, text: string) {
 
 @(private)
 runCommand :: proc(command: []string, working_dir: string = "") -> bool {
-    state, _, _, err := os.process_exec({command = command, working_dir = working_dir}, context.temp_allocator)
+    state, _, _, err := capture.Exec({command = command, working_dir = working_dir}, context.temp_allocator)
     return err == nil && state.exit_code == 0
 }
 
@@ -340,7 +341,7 @@ ReferenceKnown :: proc(name: string) -> bool {
 @(test)
 test_every_example_module_compiles :: proc(t: ^testing.T) {
     for path in ([]string{"module/example/auth", "module/example/basic", "module/example/rich", "arena/module"}) {
-        state, _, errors, error := os.process_exec({command = {"odin", "check", fmt.tprintf("%s%s", #directory, path), "-target:freestanding_wasm32", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
+        state, _, errors, error := capture.Exec({command = {"odin", "check", fmt.tprintf("%s%s", #directory, path), "-target:freestanding_wasm32", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
         testing.expectf(t, error == nil && state.exit_code == 0, "%s does not compile:\n%s", path, string(errors))
     }
 }
