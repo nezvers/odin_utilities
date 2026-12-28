@@ -12,6 +12,7 @@ import st "../../.."
 import wait_for "../../../../timed_wait"
 import game_lib "../../game"
 import session "../../session"
+import pcap "../../../../process_capture"
 
 // The headless server as a program of its own: it is built and started, its invite is read from what it prints, a guest in this process joins (the reply
 // code goes into the server's standard input), plays through the tunnel, and sees the world the server keeps.
@@ -25,7 +26,7 @@ test_a_guest_joins_the_server_without_window :: proc(t: ^testing.T) {
     program: string = fmt.tprintf("%s/server.exe" if ODIN_OS == .Windows else "%s/server.bin", folder)
     os.make_directory_all(folder)
     defer os.remove_all(folder)
-    build_state, _, build_text, build_error := os.process_exec({command = {"odin", "build", #directory, "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}}, context.temp_allocator)
+    build_state, _, build_text, build_error := pcap.Exec({command = {"odin", "build", #directory, "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}}, context.temp_allocator)
     if !testing.expectf(t, build_error == nil && build_state.exit_code == 0, "the server does not build: %s", string(build_text)) { return }
 
     in_read, in_write, pipe_error := os.pipe()
@@ -38,9 +39,9 @@ test_a_guest_joins_the_server_without_window :: proc(t: ^testing.T) {
     defer {
         // the program started the server as its own child: end the whole tree (a plain kill would leave the server running)
         if ODIN_OS == .Windows {
-            _, _, _, _ = os.process_exec({command = {"taskkill", "/F", "/T", "/PID", fmt.tprintf("%d", process.pid)}}, context.temp_allocator)
+            _, _, _, _ = pcap.Exec({command = {"taskkill", "/F", "/T", "/PID", fmt.tprintf("%d", process.pid)}}, context.temp_allocator)
         } else {
-            _, _, _, _ = os.process_exec({command = {"pkill", "-f", folder}}, context.temp_allocator)
+            _, _, _, _ = pcap.Exec({command = {"pkill", "-f", folder}}, context.temp_allocator)
             _ = os.process_kill(process)
         }
         _, _ = os.process_wait(process)

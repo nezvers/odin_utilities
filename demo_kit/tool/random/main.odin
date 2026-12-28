@@ -30,6 +30,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
+import pcap "../../../process_capture"
 
 HOSTS :: "random_demos"
 
@@ -312,7 +313,7 @@ traceSeed :: proc(job: Job, frames: uint) {
     os.set_env("DEMO_TRACE", path)
     defer os.unset_env("DEMO_TRACE")
     command: []string = {fmt.tprintf("%s/random.exe", library.host), fmt.tprintf("%d", job.seed), "1", fmt.tprintf("%d", frames)}
-    _, _, _, run_error := os.process_exec({command = command, working_dir = library.name}, context.temp_allocator)
+    _, _, _, run_error := pcap.Exec({command = command, working_dir = library.name}, context.temp_allocator)
     if run_error != nil { return }
     data, read_error := os.read_entire_file(path, context.temp_allocator)
     if read_error != nil { return }

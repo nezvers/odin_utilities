@@ -7,6 +7,7 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
+import pcap "../process_capture"
 
 // A session with the module `module/example/rich`: what a module in Odin can do besides primitive columns, seen from a client that keeps a cache.
 
@@ -387,7 +388,7 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
         os.remove(FOLDER)
     }
     testing.expect(t, os.write_entire_file(FOLDER + "/rich.odin", source) == nil)
-    check, _, check_errors, check_error := os.process_exec({command = {"odin", "check", FOLDER, "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
+    check, _, check_errors, check_error := pcap.Exec({command = {"odin", "check", FOLDER, "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
     testing.expectf(t, check_error == nil && check.exit_code == 0, "the generated code of the rich module compiles: %s", string(check_errors))
 
     // a scheduled reducer: it runs on its own, every 50 ms, until the schedule is cleared

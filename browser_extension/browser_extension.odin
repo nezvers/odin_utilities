@@ -21,6 +21,7 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import web_build "../web_build"
+import pcap "../process_capture"
 
 ENTRY_TEMPLATE :: #load("templates/extension_entry_template.odin.txt")
 BACKGROUND_JS :: #load("templates/background.js", string)
@@ -233,7 +234,7 @@ ExtensionManifest :: proc(config: ExtensionConfig, target: Target, allocator := 
 // The Odin JavaScript runtime that every js_wasm32 program needs next to its wasm
 @(private)
 ExtensionOdinJs :: proc() -> (path: string, ok: bool) {
-    _, stdout, _, error := os.process_exec({command = {"odin", "root"}}, context.temp_allocator)
+    _, stdout, _, error := pcap.Exec({command = {"odin", "root"}}, context.temp_allocator)
     if error != nil {
         return
     }
@@ -368,7 +369,7 @@ ExtensionBuild :: proc(config: ExtensionConfig, targets: bit_set[Target] = {.CHR
     // wasm SIMD is in every current browser: with it `simd` (font, demo_kit) runs its 16 byte text kernels, without it the build still links and uses the scalar ones
     append(&command, "-target-features:simd128")
     append(&command, ..config.odin_arguments)
-    state, _, errors, error := os.process_exec({command = command[:]}, context.temp_allocator)
+    state, _, errors, error := pcap.Exec({command = command[:]}, context.temp_allocator)
     if error != nil || state.exit_code != 0 {
         fmt.eprintfln("browser_extension: building main.wasm failed\n%s", string(errors))
         return false

@@ -9,6 +9,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
+import pcap "../../process_capture"
 
 // Where the builds come from: the GitHub releases of BtbN (static GPL builds with x264 and the other encoders; downloaded by the user's computer, not distributed by us).
 // The release has a `checksums.sha256` file that the download is checked against.
@@ -55,7 +56,7 @@ FfmpegCachedPath :: proc(cache_dir: string, allocator := context.allocator) -> s
 
 // Does this program start and say its version
 FfmpegWorks :: proc(path: string) -> bool {
-    state, _, _, error := os.process_exec({command = {path, "-version"}}, context.temp_allocator)
+    state, _, _, error := pcap.Exec({command = {path, "-version"}}, context.temp_allocator)
     return error == nil && state.exit_code == 0
 }
 
@@ -105,7 +106,7 @@ FfmpegDownload :: proc(cache_dir: string = "", allocator := context.allocator) -
     defer os.remove_all(unpacked)
     // on Windows the tar of the system (bsdtar) reads zip files, the tar of Git for Windows (first in PATH there) does not
     tar: string = "C:\\Windows\\System32\\tar.exe" when ODIN_OS == .Windows else "tar"
-    state, _, _, run_error := os.process_exec({command = {tar, "-xf", archive, "-C", unpacked, "--strip-components=1"}}, context.temp_allocator)
+    state, _, _, run_error := pcap.Exec({command = {tar, "-xf", archive, "-C", unpacked, "--strip-components=1"}}, context.temp_allocator)
     if run_error != nil || state.exit_code != 0 { return {}, .EXTRACT_FAILED }
     from_bin, _ := os.join_path({unpacked, "bin"}, context.temp_allocator)
     to_bin, _ := os.join_path({dir, "bin"}, context.temp_allocator)
@@ -221,7 +222,7 @@ VideoInfo :: struct {
 }
 
 FfprobeVideo :: proc(ffmpeg, path: string) -> (info: VideoInfo, ok: bool) {
-    state, out, _, error := os.process_exec({command = {FfprobeOf(ffmpeg), "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate,nb_read_packets", "-of", "default=nw=1", path}}, context.temp_allocator)
+    state, out, _, error := pcap.Exec({command = {FfprobeOf(ffmpeg), "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate,nb_read_packets", "-of", "default=nw=1", path}}, context.temp_allocator)
     if error != nil || state.exit_code != 0 { return {}, false }
     return ParseVideoInfo(string(out))
 }
@@ -246,7 +247,7 @@ ParseVideoInfo :: proc(text: string) -> (info: VideoInfo, ok: bool) {
 @(private)
 download :: proc(url, to: string) -> bool {
     // -f: an HTTP error is a failure, -L: GitHub redirects, retry: a flaky connection
-    state, _, _, error := os.process_exec({command = {"curl", "-fL", "--retry", "3", "-sS", "-o", to, url}}, context.temp_allocator)
+    state, _, _, error := pcap.Exec({command = {"curl", "-fL", "--retry", "3", "-sS", "-o", to, url}}, context.temp_allocator)
     return error == nil && state.exit_code == 0
 }
 

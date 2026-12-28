@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "../../../ffmpeg_setup"
+import pcap "../../../../process_capture"
 
 // Video in and out through ffmpeg (found or downloaded by ffmpeg_setup): the video is cut into a folder of PNG frames, the folder goes through `Render` like any sequence (so keyframes, datamosh and the
 // camera replay frames of the last keyframe: a file per frame gives the random access they need), and the result frames are encoded again with the sound of the input.
@@ -31,14 +32,14 @@ RenderVideo :: proc(input, output: string, given: Options, crf: int, keep_frames
     if os.make_directory_all(work) != nil || os.make_directory_all(out_work) != nil { fmt.eprintfln("cannot make %s", work); os.exit(1) }
 
     options: Options = given
-    probe_state, probe_out, probe_err, probe_error := os.process_exec({command = {ffmpeg_setup.FfprobeOf(ffmpeg.path), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", input}}, context.temp_allocator)
+    probe_state, probe_out, probe_err, probe_error := pcap.Exec({command = {ffmpeg_setup.FfprobeOf(ffmpeg.path), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", input}}, context.temp_allocator)
     fps: f64 = 0
     if probe_error == nil && probe_state.exit_code == 0 { fps = ffmpeg_setup.ParseFrameRate(string(probe_out)) }
     if fps <= 0 { fps = 24; if probe_error != nil || probe_state.exit_code != 0 { fmt.eprintfln("ffprobe did not answer (%s), 24 frames a second are assumed", strings.trim_space(string(probe_err))) } }
     if !explicitFps() { options.fps = max(int(fps + 0.5), 1) }
 
     fmt.println("cutting", input, "into frames")
-    state, _, stderr, run_error := os.process_exec({command = {ffmpeg.path, "-y", "-v", "error", "-i", input, "-an", "-sn", "-fps_mode", "passthrough", fmt.tprintf("%s/%%06d.png", work)}}, context.temp_allocator)
+    state, _, stderr, run_error := pcap.Exec({command = {ffmpeg.path, "-y", "-v", "error", "-i", input, "-an", "-sn", "-fps_mode", "passthrough", fmt.tprintf("%s/%%06d.png", work)}}, context.temp_allocator)
     if run_error != nil || state.exit_code != 0 { videoFail("cutting the video", stderr) }
 
     written: int = Render(work, fmt.tprintf("%s/out.png", out_work), options)
@@ -46,7 +47,7 @@ RenderVideo :: proc(input, output: string, given: Options, crf: int, keep_frames
 
     fmt.println("encoding", output)
     args: []string = ffmpeg_setup.EncodeArguments(ffmpeg.path, fmt.tprintf("%s/out_%%04d.png", out_work), input, output, fps, crf)
-    state, _, stderr, run_error = os.process_exec({command = args}, context.temp_allocator)
+    state, _, stderr, run_error = pcap.Exec({command = args}, context.temp_allocator)
     if run_error != nil || state.exit_code != 0 { videoFail("encoding", stderr) }
     fmt.println("wrote", output)
 }

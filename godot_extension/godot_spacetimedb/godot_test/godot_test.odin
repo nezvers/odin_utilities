@@ -12,6 +12,7 @@ import "core:sync"
 import "core:testing"
 import spacetimedb "../../../spacetimedb"
 import "../gdscript"
+import pcap "../../../process_capture"
 
 PROJECT :: #directory + "../test_project"
 
@@ -22,7 +23,7 @@ arena_project_lock: sync.Mutex
 test_godot_script_uses_the_extension_against_a_server :: proc(t: ^testing.T) {
     sync.mutex_lock(&arena_project_lock)
     defer sync.mutex_unlock(&arena_project_lock)
-    godot_check, _, _, godot_error := os.process_exec({command = {"godot", "--version"}}, context.temp_allocator)
+    godot_check, _, _, godot_error := pcap.Exec({command = {"godot", "--version"}}, context.temp_allocator)
     module_path: string = spacetimedb.FixturePath("basic-odin")
     if godot_error != nil || godot_check.exit_code != 0 || module_path == "" || !os.exists(spacetimedb.ServerCliPath()) {
         fmt.println("SKIPPED: no godot, or no SpacetimeDB server or module")
@@ -31,7 +32,7 @@ test_godot_script_uses_the_extension_against_a_server :: proc(t: ^testing.T) {
 
     os.make_directory_all(PROJECT + "/bin")
     dll: string = PROJECT + "/bin/godot_spacetimedb.dll" when ODIN_OS == .Windows else PROJECT + "/bin/libgodot_spacetimedb.so"
-    build, _, build_errors, build_error := os.process_exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", dll)}}, context.temp_allocator)
+    build, _, build_errors, build_error := pcap.Exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", dll)}}, context.temp_allocator)
     testing.expectf(t, build_error == nil && build.exit_code == 0, "the extension builds: %s", string(build_errors))
 
     root: string = "godot_test_server"
@@ -49,13 +50,13 @@ test_godot_script_uses_the_extension_against_a_server :: proc(t: ^testing.T) {
     testing.expectf(t, published.ok && published.status == 200, "the module is published: %d", published.status)
 
     // the first run of a project imports it (it writes the list of extensions Godot loads)
-    _, _, _, _ = os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--import"}}, context.temp_allocator)
-    state, output, errors, run_error := os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test.gd", "--", "3264"}}, context.temp_allocator)
+    _, _, _, _ = pcap.Exec({command = {"godot", "--headless", "--path", PROJECT, "--import"}}, context.temp_allocator)
+    state, output, errors, run_error := pcap.Exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test.gd", "--", "3264"}}, context.temp_allocator)
     text: string = strings.concatenate({string(output), string(errors)}, context.temp_allocator)
     testing.expectf(t, run_error == nil && state.exit_code == 0 && strings.contains(text, "PASS"), "the script passes:\n%s", text)
 
     // the Node flavour polls itself and tells the script with signals
-    node_state, node_output, node_errors, node_error := os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test_node.gd", "--", "3264"}}, context.temp_allocator)
+    node_state, node_output, node_errors, node_error := pcap.Exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test_node.gd", "--", "3264"}}, context.temp_allocator)
     node_text: string = strings.concatenate({string(node_output), string(node_errors)}, context.temp_allocator)
     testing.expectf(t, node_error == nil && node_state.exit_code == 0 && strings.contains(node_text, "PASS"), "the client node script passes:\n%s", node_text)
 
@@ -76,11 +77,11 @@ test_godot_script_uses_the_extension_against_a_server :: proc(t: ^testing.T) {
     testing.expect_value(t, problem, "")
     generated: string = PROJECT + "/generated_db.gd"
     testing.expect(t, os.write_entire_file(generated, source) == nil)
-    typed_state, typed_output, typed_errors, typed_error := os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test_typed.gd", "--quit-after", "3000", "--", "3264"}}, context.temp_allocator)
+    typed_state, typed_output, typed_errors, typed_error := pcap.Exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test_typed.gd", "--quit-after", "3000", "--", "3264"}}, context.temp_allocator)
     typed_text: string = strings.concatenate({string(typed_output), string(typed_errors)}, context.temp_allocator)
     testing.expectf(t, typed_error == nil && typed_state.exit_code == 0 && strings.contains(typed_text, "PASS"), "the typed script passes:\n%s", typed_text)
     // the Node flavour with cached tables: a changed row is a signal
-    update_state, update_output, update_errors, update_error := os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test_typed_node.gd", "--quit-after", "3000", "--", "3264"}}, context.temp_allocator)
+    update_state, update_output, update_errors, update_error := pcap.Exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test_typed_node.gd", "--quit-after", "3000", "--", "3264"}}, context.temp_allocator)
     update_text: string = strings.concatenate({string(update_output), string(update_errors)}, context.temp_allocator)
     testing.expectf(t, update_error == nil && update_state.exit_code == 0 && strings.contains(update_text, "PASS"), "the typed node script passes:\n%s", update_text)
 }
@@ -93,7 +94,7 @@ ARENA_PROJECT :: #directory + "../arena_project"
 test_godot_arena_host_and_join :: proc(t: ^testing.T) {
     sync.mutex_lock(&arena_project_lock)
     defer sync.mutex_unlock(&arena_project_lock)
-    godot_check, _, _, godot_error := os.process_exec({command = {"godot", "--version"}}, context.temp_allocator)
+    godot_check, _, _, godot_error := pcap.Exec({command = {"godot", "--version"}}, context.temp_allocator)
     if godot_error != nil || godot_check.exit_code != 0 || spacetimedb.FixturePath("arena-odin") == "" || !os.exists(spacetimedb.ServerCliPath()) {
         fmt.println("SKIPPED: no godot, or no SpacetimeDB server or module")
         return
@@ -101,7 +102,7 @@ test_godot_arena_host_and_join :: proc(t: ^testing.T) {
 
     os.make_directory_all(ARENA_PROJECT + "/bin")
     dll: string = ARENA_PROJECT + "/bin/godot_spacetimedb.dll" when ODIN_OS == .Windows else ARENA_PROJECT + "/bin/libgodot_spacetimedb.so"
-    build, _, build_errors, build_error := os.process_exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", dll)}}, context.temp_allocator)
+    build, _, build_errors, build_error := pcap.Exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", dll)}}, context.temp_allocator)
     testing.expectf(t, build_error == nil && build.exit_code == 0, "the extension builds: %s", string(build_errors))
 
     // absolute: the Godot process runs in the folder of its project
@@ -109,8 +110,8 @@ test_godot_arena_host_and_join :: proc(t: ^testing.T) {
     root: string = fmt.tprintf("%s/godot_arena_test_server", cwd)
     spacetimedb.ServerRemove(root)
     defer spacetimedb.ServerRemove(root)
-    _, _, _, _ = os.process_exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--import"}}, context.temp_allocator)
-    state, output, errors, run_error := os.process_exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--script", "test_arena.gd", "--", "3268", root}}, context.temp_allocator)
+    _, _, _, _ = pcap.Exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--import"}}, context.temp_allocator)
+    state, output, errors, run_error := pcap.Exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--script", "test_arena.gd", "--", "3268", root}}, context.temp_allocator)
     text: string = strings.concatenate({string(output), string(errors)}, context.temp_allocator)
     testing.expectf(t, run_error == nil && state.exit_code == 0 && strings.contains(text, "PASS"), "the arena script passes:\n%s", text)
 
@@ -118,7 +119,7 @@ test_godot_arena_host_and_join :: proc(t: ^testing.T) {
     node_root: string = fmt.tprintf("%s/godot_arena_node_server", cwd)
     spacetimedb.ServerRemove(node_root)
     defer spacetimedb.ServerRemove(node_root)
-    node_state, node_output, node_errors, node_error := os.process_exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--script", "test_arena_node.gd", "--", "3266", node_root}}, context.temp_allocator)
+    node_state, node_output, node_errors, node_error := pcap.Exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--script", "test_arena_node.gd", "--", "3266", node_root}}, context.temp_allocator)
     node_text: string = strings.concatenate({string(node_output), string(node_errors)}, context.temp_allocator)
     testing.expectf(t, node_error == nil && node_state.exit_code == 0 && strings.contains(node_text, "PASS"), "the arena node script passes:\n%s", node_text)
 }
@@ -129,7 +130,7 @@ test_godot_arena_host_and_join :: proc(t: ^testing.T) {
 test_godot_lobby_hosts_and_joins_a_module_that_is_not_the_arena :: proc(t: ^testing.T) {
     sync.mutex_lock(&arena_project_lock)
     defer sync.mutex_unlock(&arena_project_lock)
-    godot_check, _, _, godot_error := os.process_exec({command = {"godot", "--version"}}, context.temp_allocator)
+    godot_check, _, _, godot_error := pcap.Exec({command = {"godot", "--version"}}, context.temp_allocator)
     module: string = spacetimedb.FixturePath("basic-odin")
     if godot_error != nil || godot_check.exit_code != 0 || module == "" || !os.exists(spacetimedb.ServerCliPath()) {
         fmt.println("SKIPPED: no godot, or no SpacetimeDB server or module")
@@ -137,15 +138,15 @@ test_godot_lobby_hosts_and_joins_a_module_that_is_not_the_arena :: proc(t: ^test
     }
     dll: string = ARENA_PROJECT + "/bin/godot_spacetimedb.dll" when ODIN_OS == .Windows else ARENA_PROJECT + "/bin/libgodot_spacetimedb.so"
     os.make_directory_all(ARENA_PROJECT + "/bin")
-    build, _, build_errors, build_error := os.process_exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", dll)}}, context.temp_allocator)
+    build, _, build_errors, build_error := pcap.Exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", dll)}}, context.temp_allocator)
     testing.expectf(t, build_error == nil && build.exit_code == 0, "the extension builds: %s", string(build_errors))
 
     cwd, _ := os.get_working_directory(context.temp_allocator)
     root: string = fmt.tprintf("%s/godot_lobby_test_server", cwd)
     spacetimedb.ServerRemove(root)
     defer spacetimedb.ServerRemove(root)
-    _, _, _, _ = os.process_exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--import"}}, context.temp_allocator)
-    state, output, errors, run_error := os.process_exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--script", "test_lobby.gd", "--", "3269", root, module}}, context.temp_allocator)
+    _, _, _, _ = pcap.Exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--import"}}, context.temp_allocator)
+    state, output, errors, run_error := pcap.Exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--script", "test_lobby.gd", "--", "3269", root, module}}, context.temp_allocator)
     text: string = strings.concatenate({string(output), string(errors)}, context.temp_allocator)
     testing.expectf(t, run_error == nil && state.exit_code == 0 && strings.contains(text, "PASS"), "the lobby script passes:\n%s", text)
 
@@ -153,7 +154,7 @@ test_godot_lobby_hosts_and_joins_a_module_that_is_not_the_arena :: proc(t: ^test
     node_root: string = fmt.tprintf("%s/godot_lobby_node_server", cwd)
     spacetimedb.ServerRemove(node_root)
     defer spacetimedb.ServerRemove(node_root)
-    node_state, node_output, node_errors, node_error := os.process_exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--script", "test_lobby_node.gd", "--", "3267", node_root, module}}, context.temp_allocator)
+    node_state, node_output, node_errors, node_error := pcap.Exec({command = {"godot", "--headless", "--path", ARENA_PROJECT, "--script", "test_lobby_node.gd", "--", "3267", node_root, module}}, context.temp_allocator)
     node_text: string = strings.concatenate({string(node_output), string(node_errors)}, context.temp_allocator)
     testing.expectf(t, node_error == nil && node_state.exit_code == 0 && strings.contains(node_text, "PASS"), "the lobby node script passes:\n%s", node_text)
 }

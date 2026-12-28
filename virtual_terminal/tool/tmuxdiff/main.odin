@@ -7,6 +7,7 @@ import "core:strconv"
 import "core:strings"
 import tui "../../../terminal_ui"
 import vt "../.."
+import pcap "../../../process_capture"
 
 // Compares the emulator with a real tmux: byte streams (fixed cases and random sequences of cursor movement, erase, scroll, mode and print
 // sequences) are played through `cat` in a tmux pane and through `vt`, and the rows of both screens are compared. tmux has to be installed (on Windows
@@ -92,7 +93,7 @@ main :: proc() {
         distro: string = os.get_env("ODIN_WSL_DISTRO", context.allocator)
         command = {"wsl", "-d", distro if distro != "" else "Ubuntu", "--", "bash", ShellPath(script_path)}
     }
-    _, _, _, run_error := os.process_exec({command = command}, context.allocator)
+    _, _, _, run_error := pcap.Exec({command = command}, context.allocator)
     if run_error != nil {
         fmt.eprintln("cannot run tmux:", run_error)
         os.exit(2)

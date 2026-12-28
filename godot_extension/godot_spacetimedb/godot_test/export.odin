@@ -11,6 +11,7 @@ import "core:strings"
 import "core:sync"
 import "core:testing"
 import spacetimedb "../../../spacetimedb"
+import pcap "../../../process_capture"
 
 when ODIN_OS == .Windows {
     PLATFORM :: "Windows Desktop"
@@ -67,7 +68,7 @@ write :: proc(t: ^testing.T, path, text: string) {
 
 @(private)
 run :: proc(command: []string) -> (text: string, ok: bool) {
-    state, output, errors, error := os.process_exec({command = command}, context.temp_allocator)
+    state, output, errors, error := pcap.Exec({command = command}, context.temp_allocator)
     return strings.concatenate({string(output), string(errors)}, context.temp_allocator), error == nil && state.exit_code == 0
 }
 

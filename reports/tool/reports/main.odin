@@ -24,6 +24,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import reports "../.."
+import pcap "../../../process_capture"
 
 Arguments :: struct {
     command: string,
@@ -261,7 +262,7 @@ load :: proc(path: string, title: string, allocator: runtime.Allocator) -> repor
 // The text of a benchmark: a file that holds what it printed, or the program itself (it is run, its standard output is the text).
 lines_of :: proc(file: string, program: string, allocator: runtime.Allocator) -> string {
     if program != "" {
-        state, stdout, stderr, err := os.process_exec({command = {program}}, allocator)
+        state, stdout, stderr, err := pcap.Exec({command = {program}}, allocator)
         if err != nil || state.exit_code != 0 { fail(1, fmt.tprintf("%s failed (exit %d): %s", program, state.exit_code, string(stderr))) }
         return string(stdout)
     }

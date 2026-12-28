@@ -14,6 +14,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
+import pcap "../../../process_capture"
 
 NODES :: 3
 FIRST_WS_PORT :: 7510
@@ -62,7 +63,7 @@ nodeProgram :: proc() -> string {
 }
 
 nodeProgramThere :: proc() -> bool {
-    state, _, _, error := os.process_exec({command = {nodeProgram(), "--version"}}, context.temp_allocator)
+    state, _, _, error := pcap.Exec({command = {nodeProgram(), "--version"}}, context.temp_allocator)
     return error == nil && state.exit_code == 0
 }
 
@@ -133,7 +134,7 @@ run_tests :: proc(ports: string) -> int {
         append(&environment, entry)
     }
     append(&environment, fmt.tprintf("FREENET_PORTS=%s", ports))
-    state, stdout, stderr, error := os.process_exec({
+    state, stdout, stderr, error := pcap.Exec({
         command = {"odin", "test", "freenet/local_node", "-strict-style", "-vet"},
         env = environment[:],
     }, context.temp_allocator)
@@ -167,7 +168,7 @@ down :: proc(root: string) -> int {
             continue
         }
         kill_command: []string = {"taskkill", "/F", "/PID", line} if ODIN_OS == .Windows else {"kill", line}
-        _, _, _, _ = os.process_exec({command = kill_command}, context.temp_allocator)
+        _, _, _, _ = pcap.Exec({command = kill_command}, context.temp_allocator)
     }
     os.remove(fmt.tprintf("%s/pids.txt", root))
     return 0

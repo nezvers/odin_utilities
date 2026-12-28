@@ -17,6 +17,7 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import pcap "../../../process_capture"
 
 MAX_INSTANCES :: 8                      // p2p.MAX_PEERS: the host plus seven guests
 LINE_MAX :: 1024
@@ -94,7 +95,7 @@ Build :: proc() -> string {
     }
     path: string = fmt.aprintf("%s/p2p_multi_chat%s", strings.trim_right(folder, "/\\"), ".exe" when ODIN_OS == .Windows else "")
     fmt.printfln("building the chat program -> %s", path)
-    state, stdout, stderr, exec_error := os.process_exec({command = {"odin", "build", "peer_to_peer/tool/chat", fmt.tprintf("-out:%s", path), "-o:speed"}}, context.temp_allocator)
+    state, stdout, stderr, exec_error := pcap.Exec({command = {"odin", "build", "peer_to_peer/tool/chat", fmt.tprintf("-out:%s", path), "-o:speed"}}, context.temp_allocator)
     if exec_error != nil || state.exit_code != 0 {
         fmt.eprintfln("build failed (run this from the odin_utilities folder):\n%s%s", string(stdout), string(stderr))
         os.exit(2)

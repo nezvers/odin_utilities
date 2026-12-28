@@ -14,6 +14,7 @@ import "core:strings"
 import "core:time"
 import "../../../karl2d"
 import kit "../../../demo_kit"
+import pcap "../../../process_capture"
 
 TIMEOUT_SECONDS :: 400
 
@@ -43,7 +44,7 @@ main :: proc() {
     os.make_directory_all(folder)
     defer os.remove_all(folder)
     program: string = fmt.tprintf("%s/pair_windows_%d.exe", folder, os.get_pid())
-    build, _, _, build_err := os.process_exec({command = {"odin", "build", "peer_to_peer/demo_raylib", fmt.tprintf("-out:%s", program), "-define:DEMO_TEST=true", "-o:speed"}}, context.temp_allocator)
+    build, _, _, build_err := pcap.Exec({command = {"odin", "build", "peer_to_peer/demo_raylib", fmt.tprintf("-out:%s", program), "-define:DEMO_TEST=true", "-o:speed"}}, context.temp_allocator)
     if build_err != nil || build.exit_code != 0 { fmt.eprintln("the build failed"); os.exit(2) }
 
     roles: []string = {"host", "guest1", "guest2"}

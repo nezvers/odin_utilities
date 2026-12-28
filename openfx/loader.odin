@@ -10,6 +10,7 @@ import "core:os"
 import "core:fmt"
 import "core:slice"
 import "core:strings"
+import pcap "../process_capture"
 
 OfxLibrary :: struct {
     handle:             dynlib.Library,
@@ -104,7 +105,7 @@ OfxBuildPluginBundle :: proc(source: string, bundle: string, log: ^string = nil,
             return ""
         }
     }
-    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.temp_allocator)
+    state, _, error_output, err := pcap.Exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.temp_allocator)
     if err != nil || state.exit_code != 0 {
         if log != nil { log^ = strings.clone(string(error_output), allocator) }
         delete(binary, allocator)
@@ -188,7 +189,7 @@ TestInstance :: struct {
 test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     source: string = #directory + "example_invert"
     binary: string = fmt.tprintf("%sinvert_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
-    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    state, _, error_output, err := pcap.Exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
     defer delete(error_output)
     testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
     if err != nil || state.exit_code != 0 { return }
@@ -516,7 +517,7 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
 test_a_plugin_averages_an_animation_with_the_integral_of_the_host :: proc(t: ^testing.T) {
     source: string = #directory + "example_brightness"
     binary: string = fmt.tprintf("%sbrightness_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
-    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    state, _, error_output, err := pcap.Exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
     defer delete(error_output)
     testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
     if err != nil || state.exit_code != 0 { return }
@@ -588,7 +589,7 @@ test_a_plugin_averages_an_animation_with_the_integral_of_the_host :: proc(t: ^te
 test_the_ntsc_plugin_describes_its_controls_and_renders_a_repeatable_picture :: proc(t: ^testing.T) {
     source: string = #directory + "example_ntsc"
     binary: string = fmt.tprintf("%sntsc_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
-    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    state, _, error_output, err := pcap.Exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
     defer delete(error_output)
     testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
     if err != nil || state.exit_code != 0 { return }
@@ -728,7 +729,7 @@ test_the_ntsc_plugin_describes_its_controls_and_renders_a_repeatable_picture :: 
 test_the_scanlines_plugin_darkens_rows_the_same_on_any_number_of_threads :: proc(t: ^testing.T) {
     source: string = #directory + "example_scanlines"
     binary: string = fmt.tprintf("%sscanlines_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
-    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    state, _, error_output, err := pcap.Exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
     defer delete(error_output)
     testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
     if err != nil || state.exit_code != 0 { return }
@@ -837,7 +838,7 @@ test_the_scanner_finds_bundles_and_their_plugins_load :: proc(t: ^testing.T) {
     // A bundle without a binary, and a folder that is no bundle, are not listed.
     testing.expect(t, (os.exists(fmt.tprintf("%s/vendor/Empty.ofx.bundle/Contents", root)) || os.make_directory_all(fmt.tprintf("%s/vendor/Empty.ofx.bundle/Contents", root)) == nil))
 
-    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    state, _, error_output, err := pcap.Exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
     defer delete(error_output)
     testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
     if err != nil || state.exit_code != 0 { return }
@@ -864,7 +865,7 @@ test_the_scanner_finds_bundles_and_their_plugins_load :: proc(t: ^testing.T) {
 @(test)
 test_the_demo_host_builds_loads_and_renders_the_plugin :: proc(t: ^testing.T) {
     exe: string = fmt.tprintf("%sdemo_test%s", #directory, ".exe" when ODIN_OS == .Windows else ".bin")
-    state, output, error_output, err := os.process_exec({command = {"odin", "run", fmt.tprintf("%sdemo_host", #directory), "-strict-style", "-vet", fmt.tprintf("-out:%s", exe)}}, context.allocator)
+    state, output, error_output, err := pcap.Exec({command = {"odin", "run", fmt.tprintf("%sdemo_host", #directory), "-strict-style", "-vet", fmt.tprintf("-out:%s", exe)}}, context.allocator)
     defer delete(output)
     defer delete(error_output)
     testing.expectf(t, err == nil && state.exit_code == 0, "the demo failed: %s", string(error_output))
@@ -880,7 +881,7 @@ test_the_demo_host_builds_loads_and_renders_the_plugin :: proc(t: ^testing.T) {
 test_a_plugin_splits_its_render_over_the_threads_of_the_host :: proc(t: ^testing.T) {
     source: string = #directory + "example_brightness"
     binary: string = fmt.tprintf("%sbrightness_threads_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
-    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    state, _, error_output, err := pcap.Exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
     defer delete(error_output)
     testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
     if err != nil || state.exit_code != 0 { return }
@@ -987,7 +988,7 @@ test_a_plugin_splits_its_render_over_the_threads_of_the_host :: proc(t: ^testing
 test_two_instances_of_one_plugin_do_not_share_state :: proc(t: ^testing.T) {
     source: string = #directory + "example_brightness"
     binary: string = fmt.tprintf("%sbrightness_instances_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
-    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    state, _, error_output, err := pcap.Exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
     defer delete(error_output)
     testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
     if err != nil || state.exit_code != 0 { return }

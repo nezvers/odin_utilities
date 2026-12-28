@@ -17,6 +17,7 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import shorts ".."
+import pcap "../../../process_capture"
 
 // Both programs take the same arguments for what the helper does. yt-dlp is the maintained fork and goes first.
 YTDL_COMMANDS :: [2]string{"yt-dlp", "youtube-dl"}
@@ -100,7 +101,7 @@ NativeFindYtdl :: proc(config: Config) -> (command: string, version: string, ok:
         if len(candidate) == 0 {
             continue
         }
-        state, stdout, _, error := os.process_exec({command = {candidate, "--version"}}, context.temp_allocator)
+        state, stdout, _, error := pcap.Exec({command = {candidate, "--version"}}, context.temp_allocator)
         if error == nil && state.exit_code == 0 {
             name: string = "youtube-dl" if strings.contains(candidate, "youtube-dl") else "yt-dlp"
             return candidate, fmt.tprintf("%s %s", name, strings.trim_space(string(stdout))), true
@@ -206,7 +207,7 @@ NativeRunDownload :: proc(config: Config, id: string) -> int {
     }
     url_buffer: [64]u8
     template: string = fmt.tprintf("%s/%%(title)s [%%(id)s].%%(ext)s", downloadsDirectory(config))
-    state, stdout, _, error := os.process_exec({command = {command, "--no-playlist", "--newline", "-o", template, shorts.ShortsWatchUrl(id, url_buffer[:])}}, context.temp_allocator)
+    state, stdout, _, error := pcap.Exec({command = {command, "--no-playlist", "--newline", "-o", template, shorts.ShortsWatchUrl(id, url_buffer[:])}}, context.temp_allocator)
     if error != nil || state.exit_code != 0 {
         writeStatus(config, id, fmt.tprintf("failed %d", state.exit_code if error == nil else -1))
         return 1
@@ -225,7 +226,7 @@ NativeRunInstall :: proc(config: Config) -> int {
     } else {
         command = {"python3", "-m", "pip", "install", "--user", "-U", "yt-dlp"}
     }
-    state, _, _, error := os.process_exec({command = command}, context.temp_allocator)
+    state, _, _, error := pcap.Exec({command = command}, context.temp_allocator)
     if error != nil || state.exit_code != 0 {
         writeStatus(config, "install", fmt.tprintf("failed %d", state.exit_code if error == nil else -1))
         return 1

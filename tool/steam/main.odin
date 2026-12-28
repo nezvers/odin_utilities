@@ -16,6 +16,7 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 import kit "../../demo_kit"
+import pcap "../../process_capture"
 
 Demo :: struct {
     library: string,        // folder under the repository, "quadtree", "spacetimedb/arena"
@@ -90,7 +91,7 @@ main :: proc() {
             continue
         }
         fmt.printfln("building %s", demo.library)
-        state, said, errors, run_error := os.process_exec({command = {"odin", "build", fmt.tprintf("%s/%s", demo.library, demo.folder), "-o:speed", fmt.tprintf("-out:%s", program)}}, context.temp_allocator)
+        state, said, errors, run_error := pcap.Exec({command = {"odin", "build", fmt.tprintf("%s/%s", demo.library, demo.folder), "-o:speed", fmt.tprintf("-out:%s", program)}}, context.temp_allocator)
         if run_error != nil || state.exit_code != 0 {
             fmt.printfln("  FAIL %s does not build:\n%s%s", demo.library, strings.trim_space(string(said)), strings.trim_space(string(errors)))
             failed += 1
@@ -240,7 +241,7 @@ addToSteam :: proc(entry: string, contained: bool) -> bool {
     command.allocator = context.temp_allocator
     if contained { append(&command, "distrobox-host-exec", "--yes") }
     append(&command, "steam", fmt.tprintf("steam://addnonsteamgame/%s", urlEncode(entry)))
-    state, _, _, error := os.process_exec({command = command[:]}, context.temp_allocator)
+    state, _, _, error := pcap.Exec({command = command[:]}, context.temp_allocator)
     // Steam takes the entries one at a time
     time.sleep(2 * time.Second)
     return error == nil && state.exit_code == 0

@@ -20,6 +20,7 @@ import "core:time"
 import fn "../.."
 import light "../../light"
 import blake3 "../../../openid_connect/blake3_hash"
+import pcap "../../../process_capture"
 
 main :: proc() {
     os.set_working_directory(#directory + "/../../..")
@@ -161,7 +162,7 @@ codeHash :: proc(wasm: []u8) -> (hash: [fn.HASH_SIZE]u8) {
 // Builds `freenet/chunk_contract` for WASM and wraps it as a contract file: 8 bytes of version, the code hash, the module.
 buildContract :: proc() -> (file: []u8, ok: bool) {
     out: string = "chunk_contract.wasm.tmp"
-    state, _, error, err := os.process_exec({command = {"odin", "build", "freenet/chunk_contract", "-target:freestanding_wasm32", "-no-entry-point", "-o:size", "-strict-style", "-vet", fmt.tprintf("-out:%s", out)}}, context.allocator)
+    state, _, error, err := pcap.Exec({command = {"odin", "build", "freenet/chunk_contract", "-target:freestanding_wasm32", "-no-entry-point", "-o:size", "-strict-style", "-vet", fmt.tprintf("-out:%s", out)}}, context.allocator)
     defer delete(error)
     if err != nil || state.exit_code != 0 {
         fmt.eprintln("the contract did not build:", string(error))
