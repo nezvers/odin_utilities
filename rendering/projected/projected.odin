@@ -277,11 +277,12 @@ QuadSolid :: proc(list: ^List, a, b, c, d: Vec3, color: Color, two_sided: bool =
 // ------------------------------------------------------------------------------------------------
 
 // A line `thickness` pixels wide; hidden behind the scene when the list keeps overlays (`LineEx` chooses)
-Line :: proc(list: ^List, a, b: Vec3, color: Color, thickness: f32 = 1.5) {
+Line :: proc(list: ^List, a, b: Vec3, color: Color, thickness: f32 = LINE_THICKNESS) {
     LineEx(list, a, b, color, thickness, .Pixels, .Hide)
 }
 
-// A line of `thickness` in `unit`, which does `occlusion` behind the scene; on the screen (no overlays) it is `thickness` pixels over everything
+// A line of `thickness` in `unit`, which does `occlusion` behind the scene; on the screen (no overlays) it is drawn over everything, a world
+// thickness turned into pixels at the middle of the line
 LineEx :: proc(list: ^List, a, b: Vec3, color: Color, thickness: f32, unit: OverlayUnit, occlusion: OverlayOcclusion) {
     if !list.active { return }
     if list.world {
@@ -312,7 +313,8 @@ LineEx :: proc(list: ^List, a, b: Vec3, color: Color, thickness: f32, unit: Over
     w: f32 = view.size.x
     h: f32 = view.size.y
     if (sa.x < 0 && sb.x < 0) || (sa.x > w && sb.x > w) || (sa.y < 0 && sb.y < 0) || (sa.y > h && sb.y > h) { return }
-    list.lines[list.line_count] = {sa, sb, (da + db) * 0.5, thickness, ColorBytes(color)}
+    pixels: f32 = thickness if unit == .Pixels else thickness * view.focal / ((va.z + vb.z) * 0.5)
+    list.lines[list.line_count] = {sa, sb, (da + db) * 0.5, pixels, ColorBytes(color)}
     list.line_count += 1
 }
 
@@ -321,7 +323,7 @@ Point :: proc(list: ^List, p: Vec3, size: f32, color: Color) {
     PointEx(list, p, size, color, .Pixels, .Dim)
 }
 
-// A point of diameter `size` in `unit`, which does `occlusion` behind the scene (dashed dims); on the screen it is `size` pixels over everything
+// A point of diameter `size` in `unit`, which does `occlusion` behind the scene (dashed dims); on the screen it is drawn over everything
 PointEx :: proc(list: ^List, p: Vec3, size: f32, color: Color, unit: OverlayUnit, occlusion: OverlayOcclusion) {
     if !list.active { return }
     if list.world {
@@ -335,7 +337,8 @@ PointEx :: proc(list: ^List, p: Vec3, size: f32, color: Color, unit: OverlayUnit
         return
     }
     s, d := ViewToScreen(list.view, v)
-    list.dots[list.dot_count] = {s, d, size, ColorBytes(color)}
+    pixels: f32 = size if unit == .Pixels else size * list.view.focal / v.z
+    list.dots[list.dot_count] = {s, d, pixels, ColorBytes(color)}
     list.dot_count += 1
 }
 
@@ -354,35 +357,58 @@ Text3D :: proc(list: ^List, point: Vec3, color: Color, format: string, args: ..a
     list.label_count += 1
 }
 
+LINE_THICKNESS :: 1.5        // pixels, DEFAULT_LINE_THICKNESS_PX of the Box3D samples
+ARROW_HEAD_FRACTION :: 0.15  // the head's length over the shaft's, DEFAULT_ARROW_HEAD_FRAC
+
 Arrow :: proc(list: ^List, a, b: Vec3, color: Color) {
-    Line(list, a, b, color)
-    length: Vec3 = b - a
-    size: f32 = math.sqrt(dot(length, length))
+    ArrowEx(list, a, b, color, LINE_THICKNESS, .Pixels, .Hide, ARROW_HEAD_FRACTION)
+}
+
+// A shaft from `a` to `b` and two head strokes at `b`, `head_fraction` of the shaft long and half that apart, in one plane (DrawArrowEx of the
+// Box3D samples: the plane is the one of `ArrowSide`, so the head looks the same as there)
+ArrowEx :: proc(list: ^List, a, b: Vec3, color: Color, thickness: f32, unit: OverlayUnit, occlusion: OverlayOcclusion, head_fraction: f32) {
+    LineEx(list, a, b, color, thickness, unit, occlusion)
+    shaft: Vec3 = b - a
+    size: f32 = math.sqrt(dot(shaft, shaft))
     if size < 1e-6 { return }
-    direction: Vec3 = length / size
-    side: Vec3 = Perpendicular(direction)
-    other: Vec3 = cross(direction, side)
-    head: f32 = size * 0.15
-    base: Vec3 = b - direction * head
-    for offset in ([4]Vec3{side, -side, other, -other}) {
-        Line(list, b, base + offset * (head * 0.4), color)
-    }
+    direction: Vec3 = shaft / size
+    head: f32 = size * head_fraction
+    back: Vec3 = -direction * head
+    side: Vec3 = ArrowSide(direction) * (head * 0.5)
+    LineEx(list, b, b + back + side, color, thickness, unit, occlusion)
+    LineEx(list, b, b + back - side, color, thickness, unit, occlusion)
+}
+
+// b3Perp of Box3D: a unit vector at a right angle to the unit vector `v`, the same one Box3D picks
+ArrowSide :: proc "contextless" (v: Vec3) -> Vec3 {
+    p: Vec3 = {v.y, -v.x, 0} if v.x < -0.5 || 0.5 < v.x else {0, v.z, -v.y}
+    return normalize(p)
 }
 
 Cross :: proc(list: ^List, center: Vec3, size: f32, color: Color) {
+    CrossEx(list, center, size, color, LINE_THICKNESS, .Pixels, .Hide)
+}
+
+// Three lines through `center` along the axes, `size` long each
+CrossEx :: proc(list: ^List, center: Vec3, size: f32, color: Color, thickness: f32, unit: OverlayUnit, occlusion: OverlayOcclusion) {
     h: f32 = size * 0.5
-    Line(list, center - {h, 0, 0}, center + {h, 0, 0}, color)
-    Line(list, center - {0, h, 0}, center + {0, h, 0}, color)
-    Line(list, center - {0, 0, h}, center + {0, 0, h}, color)
+    LineEx(list, center - {h, 0, 0}, center + {h, 0, 0}, color, thickness, unit, occlusion)
+    LineEx(list, center - {0, h, 0}, center + {0, h, 0}, color, thickness, unit, occlusion)
+    LineEx(list, center - {0, 0, h}, center + {0, 0, h}, color, thickness, unit, occlusion)
 }
 
 Aabb :: proc(list: ^List, low, high: Vec3, color: Color) {
+    AabbEx(list, low, high, color, LINE_THICKNESS, .Pixels, .Hide)
+}
+
+// The 12 edges of the box between `low` and `high`
+AabbEx :: proc(list: ^List, low, high: Vec3, color: Color, thickness: f32, unit: OverlayUnit, occlusion: OverlayOcclusion) {
     c: [8]Vec3
     for i in 0 ..< 8 {
         c[i] = {high.x if i & 1 != 0 else low.x, high.y if i & 2 != 0 else low.y, high.z if i & 4 != 0 else low.z}
     }
     edges: [12][2]int = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}}
-    for e in edges { Line(list, c[e[0]], c[e[1]], color) }
+    for e in edges { LineEx(list, c[e[0]], c[e[1]], color, thickness, unit, occlusion) }
 }
 
 // A square grid in the plane through `center`

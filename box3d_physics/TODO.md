@@ -21,5 +21,5 @@ Why: the software projected draw list sorts triangles far to near (painter's alg
 - [x] Phase 5, part 1 (2026-12-28): depth aware lines and points (`overlays/line.glsl`, `point.glsl` as rendering's `overlay.glsl`; thickness in pixels or world units, hide / dim / dashed).
 - [x] Phase 5, part 2 (2026-12-28): the selected body's outline (`post/mask_*.glsl` + `highlight_outline.glsl` as rendering's `highlight.glsl`; select only, the port has no hover).
 - [x] Phase 5, part 3 (2026-12-28): labels on the GPU (`overlays/world_text.glsl` as rendering's `world_text.glsl`: glyph quads at the world anchor with the halo; like the official samples they ignore the scene's depth, so not "depth aware").
-- [ ] (medium) Phase 5, the rest: the sample calls that ask for world unit thickness or another occlusion (`DrawLineEx`, `DrawPointEx`, `DrawArrowEx` keep the defaults today).
+- [x] (done 2026-12-28) Phase 5, the rest: `DrawLineEx`, `DrawPointEx`, `DrawArrowEx`, `DrawCrossEx`, `DrawAabbEx`, `DrawAxesEx` take the thickness unit and occlusion of the C++ (and the arrow its head length), the samples pass what their C++ passes (AGENTS.md "Overlays").
 - [x] (done 2026-12-28) Phase 5: the edge overlay of `shapes/edge.glsl` as overlay lines of the frame (AGENTS.md "Edges").

@@ -191,7 +191,7 @@ oracle_render :: proc(ctx: ^b3o.SampleContext) {
         if pair.distance > speculative_distance { continue }
 
         if pair.owned {
-            b3o.DrawLineEx(pair.mesh_point, pair.hull_point, b3o.MakeColor(ORACLE_OWNED_COLOR), 3)
+            b3o.DrawLineEx(pair.mesh_point, pair.hull_point, b3o.MakeColor(ORACLE_OWNED_COLOR), 3, .Pixels, .Dim)
             b3o.DrawPoint(pair.mesh_point, 8, b3o.MakeColor(ORACLE_OWNED_COLOR))
         } else {
             b3o.DrawLine(pair.mesh_point, pair.hull_point, b3o.MakeColor(ORACLE_DOMINATED_COLOR))

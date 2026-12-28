@@ -268,8 +268,16 @@ DrawLine :: proc(a, b: Vec3, color: Vec4) {
     rp.Line(&draw_list, a, b, color)
 }
 
-DrawLineEx :: proc(a, b: Vec3, color: Vec4, thickness: f32) {
-    rp.Line(&draw_list, a, b, color, thickness)
+// The size of a line or point (OverlayThicknessUnit of the C++): `.Pixels` on the screen, `.World` metres that thin with the distance
+OverlayUnit :: rp.OverlayUnit
+// What a line or point does behind the scene (OverlayOcclusionMode): `.Hide`, `.Dim` (a quarter strong) or `.Dashed`
+OverlayOcclusion :: rp.OverlayOcclusion
+
+LINE_THICKNESS :: rp.LINE_THICKNESS
+ARROW_HEAD_FRACTION :: rp.ARROW_HEAD_FRACTION
+
+DrawLineEx :: proc(a, b: Vec3, color: Vec4, thickness: f32, unit: OverlayUnit = .Pixels, occlusion: OverlayOcclusion = .Hide) {
+    rp.LineEx(&draw_list, a, b, color, thickness, unit, occlusion)
 }
 
 // An edge of a shape (the overlay of gfx/edges.c): only where a drawer keeps overlays, since it must hide behind the scene; MAX_EDGES a frame
@@ -298,6 +306,11 @@ DrawPoint :: proc(p: Vec3, size: f32, color: Vec4) {
     rp.Point(&draw_list, p, size, color)
 }
 
+// The argument order of the C++ (colour before size); dimmed behind the scene by default, as DrawPoint
+DrawPointEx :: proc(p: Vec3, color: Vec4, size: f32, unit: OverlayUnit = .Pixels, occlusion: OverlayOcclusion = .Dim) {
+    rp.PointEx(&draw_list, p, size, color, unit, occlusion)
+}
+
 // Text at a point of the world
 DrawString3D :: proc(point: Vec3, color: Vec4, format: string, args: ..any) {
     rp.Text3D(&draw_list, point, color, format, ..args)
@@ -307,12 +320,24 @@ DrawArrow :: proc(a, b: Vec3, color: Vec4) {
     rp.Arrow(&draw_list, a, b, color)
 }
 
+DrawArrowEx :: proc(a, b: Vec3, color: Vec4, thickness: f32, unit: OverlayUnit = .Pixels, occlusion: OverlayOcclusion = .Hide, head_fraction: f32 = ARROW_HEAD_FRACTION) {
+    rp.ArrowEx(&draw_list, a, b, color, thickness, unit, occlusion, head_fraction)
+}
+
 DrawCross :: proc(center: Vec3, size: f32, color: Vec4) {
     rp.Cross(&draw_list, center, size, color)
 }
 
+DrawCrossEx :: proc(center: Vec3, size: f32, color: Vec4, thickness: f32, unit: OverlayUnit = .Pixels, occlusion: OverlayOcclusion = .Hide) {
+    rp.CrossEx(&draw_list, center, size, color, thickness, unit, occlusion)
+}
+
 DrawAabb :: proc(low, high: Vec3, color: Vec4) {
     rp.Aabb(&draw_list, low, high, color)
+}
+
+DrawAabbEx :: proc(low, high: Vec3, color: Vec4, thickness: f32, unit: OverlayUnit = .Pixels, occlusion: OverlayOcclusion = .Hide) {
+    rp.AabbEx(&draw_list, low, high, color, thickness, unit, occlusion)
 }
 
 DrawBounds :: proc(bounds: b3.AABB, extension: f32, color: Vec4) {
@@ -321,10 +346,14 @@ DrawBounds :: proc(bounds: b3.AABB, extension: f32, color: Vec4) {
 }
 
 DrawAxes :: proc(transform: b3.Transform, size: f32) {
+    DrawAxesEx(transform, size, LINE_THICKNESS)
+}
+
+DrawAxesEx :: proc(transform: b3.Transform, size: f32, thickness: f32, unit: OverlayUnit = .Pixels, occlusion: OverlayOcclusion = .Hide) {
     o: Vec3 = transform.p
-    DrawLine(o, o + b3.RotateVector(transform.q, {size, 0, 0}), MakeColor(.Red))
-    DrawLine(o, o + b3.RotateVector(transform.q, {0, size, 0}), MakeColor(.Green))
-    DrawLine(o, o + b3.RotateVector(transform.q, {0, 0, size}), MakeColor(.Blue))
+    DrawLineEx(o, o + b3.RotateVector(transform.q, {size, 0, 0}), MakeColor(.Red), thickness, unit, occlusion)
+    DrawLineEx(o, o + b3.RotateVector(transform.q, {0, size, 0}), MakeColor(.Green), thickness, unit, occlusion)
+    DrawLineEx(o, o + b3.RotateVector(transform.q, {0, 0, size}), MakeColor(.Blue), thickness, unit, occlusion)
 }
 
 // A square grid in the plane through `center`
@@ -377,15 +406,7 @@ DrawSort :: proc() {
     rp.Sort(&draw_list)
 }
 
-// Variants of the C++ draw API that only differ by the look (thickness unit, occlusion, material): the same drawing with the basic parameters
-DrawArrowEx :: proc(a, b: Vec3, color: Vec4, thickness: f32 = 1.5) {
-    DrawArrow(a, b, color)
-}
-
-DrawPointEx :: proc(p: Vec3, color: Vec4, size: f32 = 4) {
-    DrawPoint(p, size, color)
-}
-
+// Variants of the C++ draw API that only differ by the material (metallic, roughness, shadow casting): the same drawing with the basic parameters
 DrawSphereEx :: proc(transform: b3.Transform, radius: f32, color: Vec4) {
     DrawSphere(transform, radius, color)
 }
@@ -398,14 +419,5 @@ DrawCapsuleEx :: proc(transform: b3.Transform, half_length: f32, radius: f32, co
     DrawCapsule(transform, half_length, radius, color)
 }
 
-DrawCrossEx :: proc(center: Vec3, size: f32, color: Vec4, thickness: f32 = 1.5) {
-    DrawCross(center, size, color)
-}
 
-DrawAabbEx :: proc(low, high: Vec3, color: Vec4, thickness: f32 = 1.5) {
-    DrawAabb(low, high, color)
-}
 
-DrawAxesEx :: proc(transform: b3.Transform, size: f32, thickness: f32 = 1.5) {
-    DrawAxes(transform, size)
-}
