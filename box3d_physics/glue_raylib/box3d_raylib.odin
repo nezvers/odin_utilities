@@ -300,6 +300,7 @@ Renderer :: struct {
     triangle:  rr.InstanceShape,
     target:    rr.RenderTarget,
     overlays:  rr.Overlays,             // lines and points against the prepass depth (b3o.gpu_overlays; desktop GL, as the occlusion)
+    highlight: rr.Highlight,            // the selected body's outline against the prepass depth (b3o.gpu_outline)
 }
 
 @(private)
@@ -342,8 +343,9 @@ RendererInit :: proc(r: ^Renderer) -> bool {
         programLoad(&r.depths[.TRIANGLE], TRIANGLE_VERTEX, TRIANGLE_FRAGMENT, "#define B3_DEPTH_ONLY\n")
     if !ok { return false }
     r.ao_ok = rr.AO_AVAILABLE && rr.AoLoad(&r.ao)
-    // the overlays test against the occlusion's depth prepass, so they need its passes
+    // the overlays test against the occlusion's depth prepass, so they need its passes; the outline needs its depth targets
     b3o.gpu_overlays = r.ao_ok && rr.OverlaysLoad(&r.overlays, b3o.GPU_OVERLAY_CAPACITY)
+    b3o.gpu_outline = r.ao_ok && rr.HighlightLoad(&r.highlight)
     if !rr.ShadowMapResize(&r.shadow, 1) { return false }
     if !rr.InstanceBufferLoad(&r.instances, b3o.GPU_TRIANGLE_CAPACITY, size_of(b3o.GpuInstance), 6) { return false }
     corners: [8][3]f32 = b3o.GPU_CUBE_CORNERS
@@ -368,6 +370,8 @@ RendererUnload :: proc(r: ^Renderer) {
     rr.AoUnload(&r.ao)
     rr.OverlaysUnload(&r.overlays)
     b3o.gpu_overlays = false
+    rr.HighlightUnload(&r.highlight)
+    b3o.gpu_outline = false
     rr.ShadowMapUnload(&r.shadow)
     if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
     rr.InstanceShapeUnload(&r.cube)
@@ -520,6 +524,23 @@ drawDepth :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
     rr.AoDepthEnd(&r.ao)
 }
 
+// The selected body's shapes alone into the highlight's depth target, with the prepass programs (the mask of their full projection)
+@(private)
+drawHighlightDepth :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
+    rr.HighlightDepthBegin(&r.highlight)
+    for kind in b3o.GpuKind {
+        selected: []b3o.GpuInstance = b3o.GpuHighlightInstances(kind)
+        if len(selected) == 0 { continue }
+        count: int = uploadKind(r, selected)
+        programUse(r, &r.depths[kind], frame, view_proj)
+        if kind == .CUBE { rlgl.EnableBackfaceCulling() } else { rlgl.DisableBackfaceCulling() }
+        drawInstances(r, kind, count)
+        rlgl.DisableShader()
+    }
+    rlgl.EnableBackfaceCulling()
+    rr.HighlightDepthEnd(&r.highlight)
+}
+
 // After the opaque shapes, before the transparent ones (DrawScene): no depth write
 @(private)
 drawSky :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix, aspect: f32) {
@@ -557,6 +578,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     r.ao.result = 0
     overlays: []rp.Overlay = b3o.GpuOverlays()
     depth_ok: bool = false
+    highlight: bool = b3o.gpu_outline && b3o.GpuHighlightAny()
     if (frame.ao || len(overlays) > 0) && r.ao_ok && rr.AoFit(&r.ao, width, height) {
         depth_ok = true
         ao_frame: b3o.GpuFrame = frame
@@ -573,6 +595,8 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
             drawOcclusion(r, ao_frame, view_proj)
         }
     }
+    highlight = highlight && rr.HighlightFit(&r.highlight, width, height)
+    if highlight { drawHighlightDepth(r, frame, view_proj) }
     rl.BeginTextureMode(r.target.texture)
     rl.ClearBackground(background)
     rlgl.DrawRenderBatchActive()
@@ -592,6 +616,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     rl.EndBlendMode()
     rlgl.EnableBackfaceCulling()
     rlgl.DisableDepthTest()
+    if highlight { rr.HighlightDraw(&r.highlight, rr.HIGHLIGHT_SELECT_COLOR, rr.HIGHLIGHT_SELECT_THICKNESS) }
     if depth_ok { rr.OverlaysDraw(&r.overlays, overlays, view_proj, rl.Matrix(frame.view), frame.fov_degrees, width, height, r.ao.depth.texture) }
     rl.EndTextureMode()
     return &r.target.texture.texture

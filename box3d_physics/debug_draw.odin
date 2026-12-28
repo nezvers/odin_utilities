@@ -265,13 +265,15 @@ drawShape :: proc "c" (user_shape: rawptr, transform: b3.WorldTransform, color: 
     if preset > 0 && preset < 6 {
         metallic: [6]f32 = PRESET_METALLIC
         roughness: [6]f32 = PRESET_ROUGHNESS
-        gpu_material = {metallic[preset], roughness[preset], slot.ground}
+        gpu_material = {metallic[preset], roughness[preset], slot.ground, false}
     } else {
         metallic: [3]f32 = BODY_TYPE_METALLIC
         roughness: [3]f32 = BODY_TYPE_ROUGHNESS
-        gpu_material = {metallic[type], roughness[type], slot.ground}
+        gpu_material = {metallic[type], roughness[type], slot.ground, false}
     }
-    defer gpu_material = {GPU_DEFAULT_METALLIC, GPU_DEFAULT_ROUGHNESS, false}
+    // the outline of the selected body: its shapes' instances are copied too (Box3D draws a compound's children through this one call)
+    gpu_material.highlight = b3.IS_NON_NULL(gpu_selected_body) && b3.Shape_GetBody(slot.shape_id) == gpu_selected_body
+    defer gpu_material = {GPU_DEFAULT_METALLIC, GPU_DEFAULT_ROUGHNESS, false, false}
     switch slot.kind {
     case .FREE:
     case .SPHERE: DrawSolidSphere(transform, slot.sphere, rgba)

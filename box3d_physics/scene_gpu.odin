@@ -16,6 +16,8 @@ GPU_SHAPES_GLSL :: rshaders.LIGHTING_GLSL + #load("shaders/shapes.glsl", string)
 GPU_SHAPE_CAPACITY :: 1 << 15
 GPU_TRIANGLE_CAPACITY :: 1 << 18
 GPU_OVERLAY_CAPACITY :: 1 << 14     // lines and points a drawer keeps in one buffer (more are drawn in runs)
+GPU_HIGHLIGHT_CAPACITY :: 1 << 12           // instances of the selected body per kind (its outline), more are left out
+GPU_HIGHLIGHT_TRIANGLE_CAPACITY :: 1 << 15  // its triangles (a mesh body)
 
 // The official look (InitRenderer of box3d/samples/gfx/renderer.c): the sun, AgX exposure and saturation (the sky and its light:
 // scene_ibl.odin)
@@ -84,18 +86,25 @@ GpuScene :: struct {
     opaque_count:  [GpuKind]int,
     clear_count: [GpuKind]int,
     dropped:     int,                   // instances past a capacity this frame
+    highlight:   [GpuKind][]GpuInstance,  // copies of the instances of the selected body (`gpu_selected_body`), opaque and transparent
+    highlight_count: [GpuKind]int,
 }
 
 // What the debug shape being drawn asks of the material (DrawShapeFcn of debug_draw.odin sets it, the solid procs read it)
 GpuMaterial :: struct {
     metallic, roughness: f32,
     ground: bool,
+    highlight: bool,    // a shape of the selected body: its instances are copied for the outline
 }
 
 gpu_scene: GpuScene
 // The drawer sets it once its overlay program loaded: lines and points then go to GpuOverlays in world space (depth aware), not the screen list
 gpu_overlays: bool
-gpu_material: GpuMaterial = {GPU_DEFAULT_METALLIC, GPU_DEFAULT_ROUGHNESS, false}
+// The drawer sets it once its outline program loaded: the selected body is then ringed on the GPU, not boxed by its bounds
+gpu_outline: bool
+// The body the host selected, set before the debug draw so that its shapes are copied for the outline (null: none)
+gpu_selected_body: b3.BodyId
+gpu_material: GpuMaterial = {GPU_DEFAULT_METALLIC, GPU_DEFAULT_ROUGHNESS, false, false}
 
 @(private="file")
 gpu_cubes: [GPU_SHAPE_CAPACITY]GpuInstance
@@ -107,18 +116,41 @@ gpu_capsules: [GPU_SHAPE_CAPACITY]GpuInstance
 gpu_triangles: [GPU_TRIANGLE_CAPACITY]GpuInstance
 @(private="file")
 gpu_keys: [GPU_TRIANGLE_CAPACITY]f32
+@(private="file")
+gpu_highlight_cubes: [GPU_HIGHLIGHT_CAPACITY]GpuInstance
+@(private="file")
+gpu_highlight_spheres: [GPU_HIGHLIGHT_CAPACITY]GpuInstance
+@(private="file")
+gpu_highlight_capsules: [GPU_HIGHLIGHT_CAPACITY]GpuInstance
+@(private="file")
+gpu_highlight_triangles: [GPU_HIGHLIGHT_TRIANGLE_CAPACITY]GpuInstance
 
 // The drawer of a framework calls it once it can draw: from then on the solid shapes go to the GPU scene, not the software list
 GpuSceneEnable :: proc(enabled: bool) {
     gpu_scene.enabled = enabled
     gpu_scene.storage = {.CUBE = gpu_cubes[:], .SPHERE = gpu_spheres[:], .CAPSULE = gpu_capsules[:], .TRIANGLE = gpu_triangles[:]}
+    gpu_scene.highlight = {.CUBE = gpu_highlight_cubes[:], .SPHERE = gpu_highlight_spheres[:], .CAPSULE = gpu_highlight_capsules[:], .TRIANGLE = gpu_highlight_triangles[:]}
     GpuSceneClear()
 }
 
 GpuSceneClear :: proc() {
     gpu_scene.opaque_count = {}
     gpu_scene.clear_count = {}
+    gpu_scene.highlight_count = {}
     gpu_scene.dropped = 0
+}
+
+// The instances of the selected body of a kind, for the drawer's outline (empty without a selection)
+GpuHighlightInstances :: proc(kind: GpuKind) -> []GpuInstance {
+    return gpu_scene.highlight[kind][:gpu_scene.highlight_count[kind]]
+}
+
+// Whether the frame has something to ring
+GpuHighlightAny :: proc() -> bool {
+    for kind in GpuKind {
+        if gpu_scene.highlight_count[kind] > 0 { return true }
+    }
+    return false
 }
 
 // Every instance recorded since the last clear, opaque and transparent, of all kinds
@@ -145,6 +177,10 @@ linearColor :: proc "contextless" (color: Vec4) -> [4]f32 {
 
 @(private="file")
 gpuAppend :: proc(kind: GpuKind, instance: GpuInstance) {
+    if gpu_material.highlight && gpu_scene.highlight_count[kind] < len(gpu_scene.highlight[kind]) {
+        gpu_scene.highlight[kind][gpu_scene.highlight_count[kind]] = instance
+        gpu_scene.highlight_count[kind] += 1
+    }
     all: []GpuInstance = gpu_scene.storage[kind]
     if gpu_scene.opaque_count[kind] + gpu_scene.clear_count[kind] >= len(all) {
         gpu_scene.dropped += 1

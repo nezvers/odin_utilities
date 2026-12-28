@@ -14,6 +14,8 @@ AMBIENT_OCCLUSION_HLSL :: #load("ambient_occlusion.hlsl", string)
 // Lines and points over a scene, hidden, dimmed or dashed behind it (`r_overlay_vertex`, `r_overlay_fragment`; the glue reads the instance and the depth, see the file)
 OVERLAY_GLSL :: #load("overlay.glsl", string)
 OVERLAY_HLSL :: #load("overlay.hlsl", string)
+HIGHLIGHT_GLSL :: #load("highlight.glsl", string)
+HIGHLIGHT_HLSL :: #load("highlight.hlsl", string)
 
 // Room for `AmbientOcclusionSettingsHead`: two rows of four numbers in %.9e and the words around them
 AO_SETTINGS_HEAD_SIZE :: 512

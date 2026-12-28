@@ -12,6 +12,8 @@ The shader text the GPU drawers share, as string constants: `LIGHTING_GLSL` (GLS
 
 `OVERLAY_GLSL` / `OVERLAY_HLSL`: depth aware lines and points of the official samples (`overlays/line.glsl`, `point.glsl`): `r_overlay_vertex(corner, a, b, unit, view_proj, view, proj11, viewport, ...)` turns a corner (0 to 5) of a `projected.Overlay` into a screen space quad (thickness in pixels or world units, 1.5 pixels of anti-aliasing, ends cut at the eye), `r_overlay_fragment(frag, ..., color, mode, is_point, scene_z)` gives the premultiplied colour, hidden, dimmed to a quarter or dashed where the linear view depth of the scene (`scene_z`, 0 or less is the sky) is nearer. The GLSL drawer defines `R_OVERLAY_VERTEX` or `R_OVERLAY_FRAGMENT` before the text (fwidth does not compile in a vertex stage); in HLSL screen y goes down.
 
+`HIGHLIGHT_GLSL` / `HIGHLIGHT_HLSL`: the outline of a selected body (`post/highlight_outline.glsl` of the official samples): `r_highlight_outline(px, size, thickness_px, color)` gives `color` to a pixel outside the mask that has a mask pixel at 1 to 4 pixels along an axis, else 0. The drawer defines `R_HIGHLIGHT_SELECTED(p)` (the linear view depth of the selected shapes at pixel `p`, cleared to 0 or the sky depth 1e8 and more) before the text.
+
 ```odin
 fragment := strings.concatenate({head, "#define R_SHADOW_TAP my_tap\n", my_tap_source, rshaders.LIGHTING_GLSL, my_main})
 ```

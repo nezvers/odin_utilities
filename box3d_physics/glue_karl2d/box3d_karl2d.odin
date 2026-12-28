@@ -55,6 +55,8 @@ Renderer :: struct {
     transparent: [b3o.GpuKind]k2.R3d_Instance_Buffer,   // the first TRANSPARENT_CAPACITY transparent instances of this frame
     sky_buffer:  k2.R3d_Instance_Buffer,                // the sky's one instance (zeros: the shader reads the material)
     overlays:    rk.Overlays,                           // lines and points against the prepass depth (b3o.gpu_overlays)
+    highlight:   rk.Highlight,                          // the selected body's outline against the prepass depth (b3o.gpu_outline)
+    selected:    [b3o.GpuKind]k2.R3d_Instance_Buffer,   // its instances, written once a frame
 }
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
@@ -121,6 +123,12 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     k2.r3d_instance_buffer_update(r.sky_buffer, 0, &dummy, 1)
     // the overlays test against the occlusion's depth prepass, so they need its passes
     b3o.gpu_overlays = r.ao_ok && rk.OverlaysLoad(&r.overlays, b3o.GPU_OVERLAY_CAPACITY)
+    outline_ok: bool = r.ao_ok && rk.HighlightLoad(&r.highlight)
+    for kind in b3o.GpuKind {
+        if !outline_ok { break }
+        r.selected[kind], outline_ok = k2.r3d_instance_buffer_create(b3o.GPU_HIGHLIGHT_TRIANGLE_CAPACITY if kind == .TRIANGLE else b3o.GPU_HIGHLIGHT_CAPACITY, INSTANCE_TEXELS)
+    }
+    b3o.gpu_outline = outline_ok
     return true
 }
 
@@ -138,6 +146,11 @@ RendererUnload :: proc(r: ^Renderer) {
     rk.AoUnload(&r.ao)
     rk.OverlaysUnload(&r.overlays)
     b3o.gpu_overlays = false
+    rk.HighlightUnload(&r.highlight)
+    for buffer in r.selected {
+        if buffer != {} { k2.r3d_instance_buffer_destroy(buffer) }
+    }
+    b3o.gpu_outline = false
     rk.TargetUnload(&r.probe)
     if r.ibl != {} { k2.destroy_texture(r.ibl) }
     if r.cube != {} { k2.r3d_mesh_destroy(r.cube) }
@@ -248,6 +261,23 @@ drawDepth :: proc(r: ^Renderer, camera: k2.R3d_Camera) {
     k2.r3d_end_scene()
 }
 
+// The selected body's shapes alone into the highlight's depth target, with the prepass shaders (the mask of their full projection)
+@(private)
+drawHighlightDepth :: proc(r: ^Renderer, camera: k2.R3d_Camera) {
+    rk.HighlightDepthBegin(&r.highlight)
+    k2.r3d_begin_scene(camera, k2.r3d_environment_default())
+    for kind in b3o.GpuKind {
+        selected: []b3o.GpuInstance = b3o.GpuHighlightInstances(kind)
+        if len(selected) == 0 { continue }
+        material: k2.R3d_Material = k2.r3d_material_default()
+        material.shader = r.depths[kind]
+        material.unlit = true
+        material.double_sided = true
+        k2.r3d_draw_buffer(r.triangle if kind == .TRIANGLE else r.cube, material, r.selected[kind], len(selected))
+    }
+    k2.r3d_end_scene()
+}
+
 // sky.glsl, after the opaque shapes and before the transparent ones: one dummy instance, the triangle's corners in the material
 @(private)
 drawSky :: proc(r: ^Renderer, frame: b3o.GpuFrame, aspect: f32) {
@@ -296,6 +326,13 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     }
     overlays: []rp.Overlay = b3o.GpuOverlays()
     rk.OverlaysUpload(&r.overlays, overlays)
+    highlight: bool = b3o.gpu_outline && b3o.GpuHighlightAny()
+    if highlight {
+        for kind in b3o.GpuKind {
+            selected: []b3o.GpuInstance = b3o.GpuHighlightInstances(kind)
+            if len(selected) > 0 { k2.r3d_instance_buffer_update(r.selected[kind], 0, raw_data(selected), len(selected)) }
+        }
+    }
     r.ao.result = {}
     depth_ok: bool = false
     if (frame.ao || len(overlays) > 0) && r.ao_ok && rk.AoFit(&r.ao, width, height) {
@@ -314,6 +351,8 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
             drawOcclusion(r, ao_frame, camera)
         }
     }
+    highlight = highlight && rk.HighlightFit(&r.highlight, width, height)
+    if highlight { drawHighlightDepth(r, camera) }
     k2.set_render_texture(r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target
     if environment.shadow.mode != .Off && !drawShadows(r, camera, environment) { environment.shadow = {} }
@@ -328,6 +367,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         _, clear := b3o.GpuSceneInstances(kind)
         drawKind(r, kind, clear, frame, true)
     }
+    if highlight { rk.HighlightDraw(&r.highlight, rk.HIGHLIGHT_SELECT_COLOR, rk.HIGHLIGHT_SELECT_THICKNESS) }
     if depth_ok { rk.OverlaysDraw(&r.overlays, overlays, frame.fov_degrees, r.ao.depth.texture.texture) }
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
