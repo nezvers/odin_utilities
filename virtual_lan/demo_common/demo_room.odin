@@ -197,7 +197,7 @@ nameText :: proc() -> string {
 // A fresh link that starts gathering its addresses; false (with a message) when the socket cannot be opened
 begin :: proc(relay_server: int = 0) -> bool {
     link = new(p2p.Link)
-    if !p2p.LinkInit(link, {include_loopback = !use_stun}) {
+    if !p2p.LinkInit(link, {include_loopback = !use_stun, loopback_only = ODIN_TEST}) {
         free(link)
         link = nil
         report(true, "cannot open a UDP socket")
