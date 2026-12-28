@@ -165,20 +165,25 @@ TermuxApkFor :: proc(abi: string) -> (apk: Termux_Apk, ok: bool) {
     return {}, false
 }
 
-// Downloads the APK into `<dir>/termux/<version>/` (kept: a second phone needs it too) and installs it. "" on success, else what failed.
-AndroidTermuxInstall :: proc(adb: string, device: Android_Device, dir: string) -> string {
-    apk, found := TermuxApkFor(device.abi)
-    if !found { return fmt.tprintf("no Termux build for the CPU %q", device.abi) }
-    folder: string = fmt.tprintf("%s/termux/%s", dir, TERMUX_VERSION)
+// Downloads an APK into `<dir>/<folder>/` (kept: a second phone needs it too), checks it and installs it. "" on success, else what failed.
+AndroidInstallFile :: proc(adb: string, device: Android_Device, dir, folder_name, file, url, sha256: string) -> string {
+    folder: string = fmt.tprintf("%s/%s", dir, folder_name)
     if !os.exists(folder) && os.make_directory_all(folder) != nil { return "the download folder could not be made" }
-    path: string = fmt.tprintf("%s/%s", folder, apk.suffix)
-    if hex, ok := FileSha256(path); !ok || hex != apk.sha256 {
-        if problem := DownloadFile(fmt.tprintf("%s%s", TERMUX_BASE, apk.suffix), apk.sha256, path); problem != "" { return problem }
+    path: string = fmt.tprintf("%s/%s", folder, file)
+    if hex, ok := FileSha256(path); !ok || hex != sha256 {
+        if problem := DownloadFile(url, sha256, path); problem != "" { return problem }
     }
-    // -r: keep data when it is there already; a phone with Play Protect or a "install via USB" switch asks the person on the screen
+    // -r: keep data when it is there already; a phone with Play Protect or an "install via USB" switch asks the person on the screen
     text, ok := AndroidRun(adb, device.serial, "install", "-r", path)
     if !ok { return fmt.tprintf("adb install failed: %s\nOn some ROMs the developer options need \"Install via USB\" (and the phone asks on its screen).", text) }
     return ""
+}
+
+// The Termux app for the CPU of the phone
+AndroidTermuxInstall :: proc(adb: string, device: Android_Device, dir: string) -> string {
+    apk, found := TermuxApkFor(device.abi)
+    if !found { return fmt.tprintf("no Termux build for the CPU %q", device.abi) }
+    return AndroidInstallFile(adb, device, dir, fmt.tprintf("termux/%s", TERMUX_VERSION), apk.suffix, fmt.tprintf("%s%s", TERMUX_BASE, apk.suffix), apk.sha256)
 }
 
 // The lines of `status` for a phone

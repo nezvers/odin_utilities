@@ -162,6 +162,44 @@ TermuxSetup :: proc(adb: string, device: Android_Device, dir: string, say: proc(
     return link, "sshd did not answer in 20 minutes: look at the Termux screen of the phone (storage, network, a question waiting)"
 }
 
+// Termux:Boot starts what is in ~/.termux/boot when the phone has started (after the first unlock: Android keeps app data encrypted until then). It is a separate app, from the
+// same release channel and signed the same way as Termux, and has to be opened once before Android lets it receive the boot message.
+TERMUX_BOOT_URL :: "https://github.com/termux/termux-boot/releases/download/v0.8.1/termux-boot-app_v0.8.1+github.debug.apk"
+TERMUX_BOOT_SHA256 :: "97e6d336f05b59f7cb25e8efa7173e0a6e665f3022b75c6d55a69b6399ecacc8"
+TERMUX_BOOT_FILE :: "termux-boot-v0.8.1.apk"
+
+// The boot script: a wake lock so the phone's CPU keeps running with the screen off, sshd for this tool, then the program the device runs (a start script of the person's
+// choosing under ~/.local/share/amsg is started when it is there). One line per job; a failing line must not stop the next.
+TermuxBootScript :: proc() -> string {
+    return `#!/data/data/com.termux/files/usr/bin/sh
+termux-wake-lock
+sshd
+state="$HOME/.local/state/amsg"
+mkdir -p "$state"
+if [ -f "$HOME/.local/share/amsg/amsg_start.sh" ]; then
+    sh "$HOME/.local/share/amsg/amsg_start.sh" >> "$state/start.log" 2>&1 &
+fi
+`
+}
+
+// Installs Termux:Boot (once), opens it once, and puts the boot script in place. "" on success.
+TermuxBootSetup :: proc(link: Termux_Link, device: Android_Device, say: proc(line: string)) -> string {
+    packages, _ := AndroidRun(link.adb, link.serial, "shell", "pm", "list", "packages", "com.termux.boot")
+    if !strings.contains(packages, "package:com.termux.boot") {
+        say("installing Termux:Boot")
+        if problem := AndroidInstallFile(link.adb, device, link.dir, "termux", TERMUX_BOOT_FILE, TERMUX_BOOT_URL, TERMUX_BOOT_SHA256); problem != "" { return problem }
+    }
+    // opened once: before that Android keeps the app in its stopped state and sends it no boot message
+    AndroidRun(link.adb, link.serial, "shell", "am", "start", "-n", "com.termux.boot/.BootActivity")
+    path: string = fmt.tprintf("%s/android/boot_script.sh", link.dir)
+    script: string = TermuxBootScript()
+    if os.write_entire_file(path, transmute([]u8)script) != nil { return "the boot script cannot be written" }
+    if text, ok := TermuxRun(link, "mkdir -p ~/.termux/boot"); !ok { return text }
+    if text, ok := TermuxPut(link, path, ".termux/boot/start_amsg.sh"); !ok { return text }
+    if text, ok := TermuxRun(link, "chmod +x ~/.termux/boot/start_amsg.sh"); !ok { return text }
+    return ""
+}
+
 @(test)
 test_termux_pieces :: proc(t: ^testing.T) {
     testing.expect_value(t, TermuxUserName("  userId=10289\n  other"), "u0_a289")
@@ -177,6 +215,8 @@ test_termux_pieces :: proc(t: ^testing.T) {
     testing.expect(t, strings.has_suffix(line, "&& sshd"))
     _, typable := TermuxInputText(line)
     testing.expect(t, typable)
+    boot: string = TermuxBootScript()
+    testing.expect(t, strings.has_prefix(boot, "#!") && strings.contains(boot, "termux-wake-lock") && strings.contains(boot, "sshd"))
     link: Termux_Link = {dir = "d"}
     testing.expect_value(t, strings.join(TermuxOptions(link, true), " ", context.temp_allocator), "-i d/android/id_ed25519 -o UserKnownHostsFile=d/android/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10 -P 8022")
 }

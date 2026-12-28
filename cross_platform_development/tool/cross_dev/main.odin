@@ -94,7 +94,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|termux-boot|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -172,6 +172,15 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
             }
         }
         return 1 if failed > 0 else 0
+    case "termux-boot":
+        // Termux:Boot and a boot script: sshd and the device's own start script come up after a restart of the phone
+        link := termux_link(adb, device, dir)
+        if failed := cross.TermuxBootSetup(link, cross.AndroidDescribe(adb, device), proc(line: string) { fmt.println(line) }); failed != "" {
+            fmt.eprintln(failed)
+            return 1
+        }
+        fmt.println("Termux:Boot is installed and opened, the boot script is in ~/.termux/boot (it runs after the next start of the phone and its first unlock)")
+        return 0
     case "termux-setup":
         link, failed := cross.TermuxSetup(adb, cross.AndroidDescribe(adb, device), dir, proc(line: string) { fmt.println(line) })
         if failed != "" {
