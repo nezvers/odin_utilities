@@ -31,8 +31,8 @@ BottleneckRun :: proc(t: ^testing.T, repairs: bool, rate: int, queue_bytes: int,
     defer free(guest)
     line := new(Bottleneck)
     defer free(line)
-    testing.expect(t, LinkInit(host, {include_loopback = true, repairs = repairs}))
-    testing.expect(t, LinkInit(guest, {include_loopback = true, repairs = repairs}))
+    testing.expect(t, LinkInit(host, {loopback_only = true, repairs = repairs}))
+    testing.expect(t, LinkInit(guest, {loopback_only = true, repairs = repairs}))
     defer LinkClose(host)
     defer LinkClose(guest)
     // the repairs need the loss measured by the probes: both runs probe, so that what differs is the repairs

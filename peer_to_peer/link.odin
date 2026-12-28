@@ -167,6 +167,10 @@ LinkEvent :: struct {
 LinkConfig :: struct {
     port: u16,                      // local UDP port, 0 = any
     include_loopback: bool,         // also offer 127.0.0.1 (two programs on one computer, tests)
+    // Bind only 127.0.0.1 and offer only that address: no IPv6 socket, no address of a network card. For tests and two programs on one computer.
+    // A socket on all interfaces makes Windows ask the person whether the program may use the private and public network (once per exe path,
+    // and a test program has a new path every run); one on the loopback address never does.
+    loopback_only: bool,
     // Put only the mailbox address in the code (when a mailbox is set, mailbox_link.odin): every datagram goes through the notes of the room, no
     // other address of this computer is offered. For tests of that path, and for a member that wants no direct contact.
     mailbox_only: bool,
@@ -540,6 +544,10 @@ LinkGatherLocal :: proc(link: ^Link) {
         if link.config.local_v6_set {
             LinkAddCandidate(link, {address = link.config.local_v6, port = link.local_port6})
         }
+        return
+    }
+    if link.config.loopback_only {
+        LinkAddCandidate(link, {address = net.IP4_Loopback, port = link.local_port})
         return
     }
     LinkGatherInterfaces(link)

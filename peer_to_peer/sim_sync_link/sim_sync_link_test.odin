@@ -143,7 +143,7 @@ SyncOverLoopbackSocketsTest :: proc(t: ^testing.T) {
     links: [2]^p2p.Link = {new(p2p.Link), new(p2p.Link)}
     defer { free(links[0]); free(links[1]) }
     for l in links {
-        if !p2p.LinkInit(l, {include_loopback = true}) {
+        if !p2p.LinkInit(l, {loopback_only = true}) {
             fmt.println("SKIPPED: no UDP socket on the loopback")
             return
         }
@@ -216,7 +216,7 @@ LateJoinOverLinkTest :: proc(t: ^testing.T) {
     for &l in links { l = new(p2p.Link) }
     defer { for l in links { free(l) } }
     for l in links {
-        if !p2p.LinkInit(l, {include_loopback = true}) {
+        if !p2p.LinkInit(l, {loopback_only = true}) {
             fmt.println("SKIPPED: no UDP socket on the loopback")
             return
         }

@@ -83,6 +83,7 @@ What is not obvious from the code of this library. The rules that hold for every
 - `odin test peer_to_peer -strict-style -vet` (83 tests, ~3 s; `P2P_LIVE=1` adds a live relay test), `odin test peer_to_peer/wireguard -strict-style -vet` (4), `odin check peer_to_peer/tool/<name> -strict-style -vet`.
 - `sim_test.odin`: simulated internet (NATs of every mapping/filtering kind, LANs, IPv6 firewalls, STUN with a second address, TURN server); the NAT pair matrix and relay/IPv6 scenarios run there. `sim_derp_test.odin`: fake relay in it. The simulation needs no sleep; real-socket tests sleep 1 ms per pump.
 - `Link` and `PortMapState` are too big for a stack: `new(...)` in tests.
+- A test that connects two links on one computer sets `loopback_only = true` (`LinkConfig`): the sockets bind 127.0.0.1 and only that address is offered. A socket on all interfaces makes Windows Defender Firewall ask the person once per exe path, and a test program has a new path every run (tried 2026-12-28: loopback bind, no question; all interfaces, a "Windows Security Alert"). Use `include_loopback` only when the test needs the addresses of the network cards too.
 
 ## Findings
 - A real STUN server drops a request whose datagram is longer than its header says: send `request[:length]`.

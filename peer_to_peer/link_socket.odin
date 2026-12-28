@@ -9,6 +9,12 @@ import "core:net"
 import "core:testing"
 import "core:time"
 
+// The address the UDP sockets bind: every interface, or only the loopback one (`loopback_only`).
+@(private)
+LinkBindAddress :: proc(config: LinkConfig) -> net.IP4_Address {
+    return net.IP4_Loopback if config.loopback_only else net.IP4_Any
+}
+
 // Opens the socket (non blocking). Returns false when the port cannot be bound.
 LinkInit :: proc(link: ^Link, config: LinkConfig = {}) -> bool {
     LinkClear(link)
@@ -20,7 +26,7 @@ LinkInit :: proc(link: ^Link, config: LinkConfig = {}) -> bool {
     if make_error != nil {
         return false
     }
-    if net.bind(socket, {address = net.IP4_Any, port = int(config.port)}) != nil {
+    if net.bind(socket, {address = LinkBindAddress(config), port = int(config.port)}) != nil {
         net.close(socket)
         return false
     }
@@ -51,7 +57,7 @@ LinkInit :: proc(link: ^Link, config: LinkConfig = {}) -> bool {
 // else on a port of its own (a dual stack system lets the IPv6 socket take the IPv4 port too).
 @(private)
 LinkOpenV6 :: proc(link: ^Link) {
-    if link.config.no_ipv6 {
+    if link.config.no_ipv6 || link.config.loopback_only {
         return
     }
     socket, make_error := net.make_unbound_udp_socket(.IP6)
@@ -205,7 +211,7 @@ LinkSocketExtraOpen :: proc(link: ^Link, index: int) -> bool {
     if make_error != nil {
         return false
     }
-    if net.bind(socket, {address = net.IP4_Any, port = 0}) != nil || net.set_blocking(socket, false) != nil {
+    if net.bind(socket, {address = LinkBindAddress(link.config), port = 0}) != nil || net.set_blocking(socket, false) != nil {
         net.close(socket)
         return false
     }
@@ -231,6 +237,21 @@ LinkSocketExtraRead :: proc(link: ^Link, index: int) -> (length: int, from: net.
         return 0, from
     }
     return length, from
+}
+
+@(test)
+LinkLoopbackOnlyTest :: proc(t: ^testing.T) {
+    link: ^Link = new(Link)
+    defer free(link)
+    testing.expect(t, LinkInit(link, {loopback_only = true}))
+    defer LinkClose(link)
+    bound, error := net.bound_endpoint(link.socket)
+    testing.expect_value(t, error, nil)
+    testing.expect_value(t, bound.address, net.Address(net.IP4_Loopback))
+    testing.expect(t, !link.has_v6)
+    LinkGatherLocal(link)
+    testing.expect_value(t, link.candidate_count, 1)
+    testing.expect_value(t, link.candidates[0].address, net.Address(net.IP4_Loopback))
 }
 
 @(test)
