@@ -6,7 +6,8 @@ package render_projected
 // Big flat faces are cut into smaller triangles near the eye, so the sorting by depth keeps a floor behind the things that stand on it.
 // Limits: no transparency sorting, no per pixel depth (a long triangle that pierces another is drawn wrong), flat shading with one sun.
 // A list with `overlays` storage (`ListOverlays`) keeps its lines and points in world space instead, for a GPU drawer that has a depth buffer of the
-// scene (rendering/shaders overlay.glsl: hidden, dimmed or dashed behind it, as the official Box3D samples draw them); labels stay on the screen.
+// scene (rendering/shaders overlay.glsl: hidden, dimmed or dashed behind it, as the official Box3D samples draw them). Labels keep their world
+// anchor too, so a GPU drawer can draw them with a halo (`ListText`, world_text.odin).
 
 import "core:fmt"
 import "core:math"
@@ -58,6 +59,7 @@ Dot :: struct {
 
 Label :: struct {
     position: Vec2,
+    anchor:   Vec3,           // the point of the world it names (a GPU drawer places it there, `ListText`)
     text:     [LABEL_LENGTH]u8,
     length:   int,
     color:    [4]u8,
@@ -89,6 +91,7 @@ List :: struct {
     labels:  []Label,
     overlays: []Overlay,    // given: lines and points stay in world space here (`ListOverlays`)
     world:   bool,          // lines and points go to `overlays`
+    text_gpu: bool,         // labels are drawn by a GPU drawer (world_text.odin), not by `projected/kit`
     tri_count, line_count, dot_count, label_count, overlay_count: int,
     dropped: int,
     order:   []u32,         // the triangles far first (`Sort`)
@@ -346,6 +349,7 @@ Text3D :: proc(list: ^List, point: Vec3, color: Color, format: string, args: ..a
     text: string = fmt.bprintf(label.text[:], format, ..args)
     label.length = len(text)
     label.position = s
+    label.anchor = point
     label.color = ColorBytes(color)
     list.label_count += 1
 }

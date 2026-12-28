@@ -56,12 +56,19 @@ DrawBegin :: proc(camera: ^Camera) {
     })
     // a drawer that loaded its overlay program draws the lines and points in the scene, hidden or dimmed behind the shapes (GpuOverlays)
     rp.ListOverlays(&draw_list, draw_overlays[:], gpu_scene.enabled && gpu_overlays)
+    // a drawer that loaded its text program draws the labels in the scene from their world anchors, as the official samples
+    rp.ListText(&draw_list, gpu_scene.enabled && gpu_text)
 }
 
 // The lines and points of the frame in world space, for a GPU drawer (empty unless `gpu_overlays` is set)
 GpuOverlays :: proc() -> []rp.Overlay {
     if !draw_list.world { return nil }
     return draw_list.overlays[:draw_list.overlay_count]
+}
+
+// The list whose labels a GPU drawer lays out (`rp.TextGlyphs`) when `gpu_text` is set
+GpuTextList :: proc() -> ^rp.List {
+    return &draw_list
 }
 
 MakeColor :: proc "contextless" (hex: b3.HexColor) -> Vec4 {

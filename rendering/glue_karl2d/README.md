@@ -28,4 +28,6 @@ Overlays (`overlay.odin`, D3D11, GL and WebGL 2): the lines and points of the ra
 
 Highlight (`highlight.odin`, D3D11, GL and WebGL 2): the outline of the raylib glue's `highlight.odin`, the same arithmetic (`shaders/highlight_karl2d.*` around rendering/shaders' `highlight.glsl` / `.hlsl`): `HighlightLoad`, `HighlightFit`, `HighlightDepthBegin(&h)` sets and clears the R32F target, the caller draws the selected shapes with its depth materials in a scene of its own, then `HighlightDraw(&h, color, thickness_px)` inside the main scene; the mask goes in the albedo slot (nearest), the shader writes the nearest depth.
 
+World text (`world_text.odin`, D3D11, GL and WebGL 2): the labels of the raylib glue's `world_text.odin`, the same arithmetic (`shaders/world_text_karl2d.*` around rendering/shaders' `world_text.glsl` / `.hlsl`): `WorldTextLoad`, `WorldTextUpload(&t, glyphs)` before `r3d_begin_scene`, `WorldTextDraw(&t, glyphs)` inside the scene; the atlas is the albedo (linear), the shader writes the nearest depth.
+
 `GpuWait(&probe)` waits until the GPU finished what was sent before (the layer has no finish call: a 1x1 target the caller keeps is cleared and read back), for timing a draw.

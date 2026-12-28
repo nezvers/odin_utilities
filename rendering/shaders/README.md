@@ -14,6 +14,8 @@ The shader text the GPU drawers share, as string constants: `LIGHTING_GLSL` (GLS
 
 `HIGHLIGHT_GLSL` / `HIGHLIGHT_HLSL`: the outline of a selected body (`post/highlight_outline.glsl` of the official samples): `r_highlight_outline(px, size, thickness_px, color)` gives `color` to a pixel outside the mask that has a mask pixel at 1 to 4 pixels along an axis, else 0. The drawer defines `R_HIGHLIGHT_SELECTED(p)` (the linear view depth of the selected shapes at pixel `p`, cleared to 0 or the sky depth 1e8 and more) before the text.
 
+`WORLD_TEXT_GLSL` / `WORLD_TEXT_HLSL`: labels in the world (`overlays/world_text.glsl` of the official samples): `r_text_vertex(corner, anchor, rect, uv, view_proj, view, viewport, uv_out)` places a corner of a glyph quad (`projected.TextGlyph`) at its label's anchor snapped to a whole pixel, the pen offset in pixels, upright on a flipped target too; `r_text_fragment(tap, color)` gives the premultiplied glyph over its fading halo from a tap of the atlas (red coverage, green distance). The GLSL drawer defines `R_TEXT_VERTEX` or `R_TEXT_FRAGMENT` before the text.
+
 ```odin
 fragment := strings.concatenate({head, "#define R_SHADOW_TAP my_tap\n", my_tap_source, rshaders.LIGHTING_GLSL, my_main})
 ```

@@ -16,6 +16,7 @@ GPU_SHAPES_GLSL :: rshaders.LIGHTING_GLSL + #load("shaders/shapes.glsl", string)
 GPU_SHAPE_CAPACITY :: 1 << 15
 GPU_TRIANGLE_CAPACITY :: 1 << 18
 GPU_OVERLAY_CAPACITY :: 1 << 14     // lines and points a drawer keeps in one buffer (more are drawn in runs)
+GPU_TEXT_CAPACITY :: MAX_LABELS * LABEL_LENGTH  // glyphs of the labels of a frame at most (rendering projected world_text.odin)
 GPU_HIGHLIGHT_CAPACITY :: 1 << 12           // instances of the selected body per kind (its outline), more are left out
 GPU_HIGHLIGHT_TRIANGLE_CAPACITY :: 1 << 15  // its triangles (a mesh body)
 
@@ -102,6 +103,8 @@ gpu_scene: GpuScene
 gpu_overlays: bool
 // The drawer sets it once its outline program loaded: the selected body is then ringed on the GPU, not boxed by its bounds
 gpu_outline: bool
+// The drawer sets it once its text program and atlas loaded: labels are then drawn in the scene with a halo (GpuTextList), not by the kit
+gpu_text: bool
 // The body the host selected, set before the debug draw so that its shapes are copied for the outline (null: none)
 gpu_selected_body: b3.BodyId
 gpu_material: GpuMaterial = {GPU_DEFAULT_METALLIC, GPU_DEFAULT_ROUGHNESS, false, false}

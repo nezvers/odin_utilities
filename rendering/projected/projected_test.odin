@@ -117,3 +117,57 @@ test_a_list_with_overlays_keeps_lines_and_points_in_world_space :: proc(t: ^test
     testing.expect_value(t, list.line_count, 1)
     testing.expect_value(t, list.overlay_count, 0)
 }
+
+@(private = "file")
+TEST_FONT :: #load("../../assets/fonts/FiraCode-Regular.ttf")
+@(private = "file")
+test_text_pixels: [TEXT_ATLAS_SIZE * TEXT_ATLAS_SIZE * 4]u8
+
+// The atlas holds the coverage in red and the distance to the outline in green (TEXT_SDF_ON_EDGE on the edge, more inside); a label keeps its
+// anchor and becomes one quad per visible glyph on whole pixels, the space only moves the pen, what the atlas lacks draws as '?'
+@(test)
+test_labels_become_glyph_quads_from_a_coverage_and_distance_atlas :: proc(t: ^testing.T) {
+    atlas: TextAtlas
+    pixels: []u8 = test_text_pixels[:]
+    testing.expect(t, TextAtlasBake(&atlas, TEST_FONT, 40, pixels))
+    // 40 pixels: at the label size a stem is under a pixel wide and no texel is wholly inside it
+    box: TextGlyphBox = atlas.glyphs['I' - TEXT_FIRST_CHAR]
+    testing.expect(t, box.x1 > box.x0 && box.y1 > box.y0 && box.advance > 0)
+    testing.expect(t, box.y0 >= -TEXT_SDF_PADDING && box.y1 <= 40 + TEXT_SDF_PADDING, "the cell sits in the line box with its padding")
+    space: TextGlyphBox = atlas.glyphs[' ' - TEXT_FIRST_CHAR]
+    testing.expect(t, space.x1 == space.x0 && space.advance > 0)
+    // the middle of the cell of 'I' is on its stem: covered and inside; its corner is in the padding: empty and outside
+    texel :: proc(pixels: []u8, box: TextGlyphBox, fx, fy: f32) -> (cov: u8, dist: u8) {
+        x: int = int(box.u0 * TEXT_ATLAS_SIZE + (box.x1 - box.x0) * fx)
+        y: int = int(box.v0 * TEXT_ATLAS_SIZE + (box.y1 - box.y0) * fy)
+        return pixels[(y * TEXT_ATLAS_SIZE + x) * 4], pixels[(y * TEXT_ATLAS_SIZE + x) * 4 + 1]
+    }
+    cov, dist := texel(pixels, box, 0.5, 0.5)
+    testing.expect(t, cov > 200 && dist > TEXT_SDF_ON_EDGE, "inside the stem")
+    cov, dist = texel(pixels, box, 0, 0)
+    testing.expect(t, cov == 0 && dist < TEXT_SDF_ON_EDGE - 32, "a pixel and more outside")
+
+    tris: [8]Tri
+    lines: [2]Segment
+    dots: [2]Dot
+    labels: [2]Label
+    sort: [24]u32
+    list: List = testList(tris[:], lines[:], dots[:], labels[:], sort[:])
+    ListText(&list, true)
+    testing.expect(t, list.text_gpu)
+    Text3D(&list, {1, 2, 3}, {1, 0.5, 0, 1}, "I I\x7f")
+    testing.expect_value(t, labels[0].anchor, Vec3{1, 2, 3})
+    glyphs: [8]TextGlyph
+    count: int = TextGlyphs(&list, &atlas, glyphs[:])
+    testing.expect_value(t, count, 3)
+    testing.expect_value(t, glyphs[0].anchor, [4]f32{1, 2, 3, 0})
+    testing.expect_value(t, glyphs[0].color, [4]f32{1, 128.0 / 255, 0, 1})
+    testing.expect_value(t, glyphs[0].rect.x, box.x0)
+    testing.expect(t, glyphs[1].rect.x > glyphs[0].rect.x + box.advance, "the second I comes after the space")
+    question: TextGlyphBox = atlas.glyphs['?' - TEXT_FIRST_CHAR]
+    testing.expect_value(t, glyphs[2].uv, [4]f32{question.u0, question.v0, question.u1, question.v1})
+    for g in glyphs[:count] { testing.expect_value(t, g.rect.x, f32(int(g.rect.x))) }
+    // no room: what fits is laid out, the rest counted as dropped
+    testing.expect_value(t, TextGlyphs(&list, &atlas, glyphs[:2]), 2)
+    testing.expect_value(t, list.dropped, 1)
+}
