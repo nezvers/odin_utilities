@@ -461,13 +461,12 @@ crossCheck :: proc(dir: string, package_found: ^Package) -> CrossResult {
     }
     result: CrossResult = .OK
     for target in CROSS_TARGETS {
-        state, stdout, stderr, err := os.process_exec({command = {"odin", "check", dir, "-no-entry-point", fmt.tprintf("-target:%s", target), "-strict-style", "-vet"}}, context.temp_allocator)
+        exit_code, output, err := runToFile({command = {"odin", "check", dir, "-no-entry-point", fmt.tprintf("-target:%s", target), "-strict-style", "-vet"}}, fmt.tprintf("cross_%s_%s.log", baseName(dir), target))
         if err != nil {
             fmt.printfln("FAIL %s: cannot start odin: %v", dir, err)
             return .FAILED
         }
-        if state.exit_code == 0 { continue }
-        output: string = strings.concatenate({string(stdout), "\n", string(stderr)}, context.temp_allocator)
+        if exit_code == 0 { continue }
         if strings.contains(output, "Compile time panic") {
             fmt.printfln("skip %-28s %s: a vendor library is not compiled here", dir, target)
             if result == .OK { result = .UNCHECKED }
@@ -830,10 +829,10 @@ LEVELS :: [?]string{"scalar", "sse2", "sse4.2", "avx", "avx2", "avx512"}
 runLevels :: proc(dir: string, verbose: bool) -> bool {
     start: time.Tick = time.tick_now()
     program: string = workPath(fmt.tprintf("%s_levels.exe", baseName(dir)))
-    build, _, build_stderr, build_err := os.process_exec({command = {"odin", "build", dir, "-build-mode:test", "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}}, context.allocator)
-    if build_err != nil || build.exit_code != 0 {
+    build_code, build_output, build_err := runToFile({command = {"odin", "build", dir, "-build-mode:test", "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}}, fmt.tprintf("levels_build_%s.log", baseName(dir)))
+    if build_err != nil || build_code != 0 {
         fmt.printfln("FAIL %-28s levels: did not build", dir)
-        if verbose { fmt.println(string(build_stderr)) }
+        if verbose { fmt.println(build_output) }
         return false
     }
     defer os.remove(program)
@@ -848,14 +847,13 @@ runLevels :: proc(dir: string, verbose: bool) -> bool {
     for level in LEVELS {
         resize(&environment, base)
         append(&environment, fmt.tprintf("SIMD_LEVEL=%s", level))
-        state, stdout, stderr, err := os.process_exec({command = {program}, env = environment[:]}, context.allocator)
-        output: string = strings.concatenate({string(stdout), "\n", string(stderr)})
+        exit_code, output, err := runToFile({command = {program}, env = environment[:]}, fmt.tprintf("levels_run_%s_%s.log", baseName(dir), level))
         summary: string
         for line in strings.split_lines(output, context.temp_allocator) {
             if strings.has_prefix(line, "Finished ") { summary = strings.trim_space(line) }
         }
         append(&names, level)
-        if err != nil || state.exit_code != 0 || summary == "" || strings.contains(summary, "failed") { append(&failed, level) }
+        if err != nil || exit_code != 0 || summary == "" || strings.contains(summary, "failed") { append(&failed, level) }
     }
     seconds: f64 = time.duration_seconds(time.tick_since(start))
     if len(failed) == 0 {
@@ -906,14 +904,14 @@ runCaptures :: proc(update: bool, libraries: []string = nil) -> bool {
     if len(libraries) > 0 { append(&command, ..libraries) } else { append(&command, "--all") }
     if update { append(&command, "--update", "--allow-new") }
     start: time.Tick = time.tick_now()
-    state, stdout, stderr, err := os.process_exec({command = withOwnOut(command[:])}, context.allocator)
+    exit_code, output, err := runToFile({command = command[:]}, "window_captures.log")
     if err != nil {
         fmt.printfln("FAIL window captures: cannot start odin: %v", err)
         return false
     }
     // the tool's last words decide, not its exit code: the raylib programs also print a linker warning
     clean: bool
-    for line in strings.split_lines(strings.concatenate({string(stdout), "\n", string(stderr)}, context.temp_allocator), context.temp_allocator) {
+    for line in strings.split_lines(output, context.temp_allocator) {
         text: string = strings.trim_space(line)
         if text == "every picture is as stored" { clean = true }
         if strings.contains(text, " compared, ") || strings.has_prefix(text, "capture ") || strings.has_prefix(text, "and ") || strings.contains(text, "ERROR") && !strings.contains(text, "COMDAT") {
@@ -928,7 +926,7 @@ runCaptures :: proc(update: bool, libraries: []string = nil) -> bool {
         fmt.printfln("ok   window captures (%.1f s)", seconds)
         return true
     }
-    fmt.printfln("FAIL window captures (%.1f s, exit code %d): look at the lines above, then --update-goldens", seconds, state.exit_code)
+    fmt.printfln("FAIL window captures (%.1f s, exit code %d): look at the lines above, then --update-goldens", seconds, exit_code)
     return false
 }
 
