@@ -94,7 +94,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -141,6 +141,37 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         }
         fmt.println("Termux installed; open it once on the phone (it unpacks itself)")
         return 0
+    case "test":
+        // the unit tests of packages on the phone: built here for Linux ARM64, copied into Termux, run with grun (a time limit of 10 minutes each)
+        if len(rest) < 2 { usage() }
+        link := termux_link(adb, device, dir)
+        failed: int
+        tmp, _ := os.temp_dir(context.allocator)
+        for package_ in rest[1:] {
+            path, text := cross.LinuxBuild({package_ = package_, arch = .ARM64, arm_root = cross.LinuxArmRoot(dir), tests = true, odin_flags = {"-strict-style", "-vet"},
+                out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone", tmp, cross.ProjectName(package_))})
+            if path == "" {
+                fmt.printfln("FAIL  %s  does not build\n%s", package_, text)
+                failed += 1
+                continue
+            }
+            remote: string = fmt.tprintf("odin_tests/%s_test", cross.ProjectName(package_))
+            cross.TermuxRun(link, "mkdir -p odin_tests")
+            if copied, ok := cross.TermuxPut(link, path, remote); !ok {
+                fmt.printfln("FAIL  %s  copy failed: %s", package_, copied)
+                failed += 1
+                continue
+            }
+            output, ok := cross.TermuxRun(link, fmt.tprintf("chmod +x %s && timeout 600 grun ./%s 2>&1 | tail -n 40", remote, remote))
+            summary: string = cross.TestSummary(output)
+            passed: bool = ok && strings.contains(summary, "successful")
+            fmt.printfln("%s  %s  %s", "ok  " if passed else "FAIL", package_, summary if summary != "" else "did not finish")
+            if !passed {
+                fmt.println(output)
+                failed += 1
+            }
+        }
+        return 1 if failed > 0 else 0
     case "termux-setup":
         link, failed := cross.TermuxSetup(adb, cross.AndroidDescribe(adb, device), dir, proc(line: string) { fmt.println(line) })
         if failed != "" {
