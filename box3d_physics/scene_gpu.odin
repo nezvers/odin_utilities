@@ -45,9 +45,14 @@ GpuRenderSettings :: struct {
     ao:           bool,
     ao_quality:   rlight.GtaoQuality,
     ao_resolution: GpuAoResolution,
+    // the edge overlay (gfx/edges.c, the Render menu of the official samples): hull edges, mesh and height field edges coloured by
+    // convexity instead of the flat grey, and a scale of their alpha
+    hull_edges:     bool,
+    edge_convexity: bool,
+    edge_alpha:     f32,
 }
 
-GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High}
+GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High, hull_edges = true, edge_alpha = 1}
 
 gpu_render: GpuRenderSettings = GPU_RENDER_DEFAULT
 

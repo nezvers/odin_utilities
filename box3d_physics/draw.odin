@@ -16,6 +16,7 @@ MAX_TRIANGLES :: 1 << 18
 MAX_LINES :: 1 << 16
 MAX_POINTS :: 1 << 13
 MAX_LABELS :: 256
+MAX_EDGES :: 1 << 17       // shape edges of a frame (debug_draw.odin), on top of the lines and points so the edges never take their room
 LABEL_LENGTH :: rp.LABEL_LENGTH
 
 DrawTri :: rp.Tri
@@ -37,13 +38,16 @@ draw_dots: [MAX_POINTS]rp.Dot
 @(private="file")
 draw_labels: [MAX_LABELS]rp.Label
 @(private="file")
-draw_overlays: [MAX_LINES + MAX_POINTS]rp.Overlay
+draw_overlays: [MAX_LINES + MAX_POINTS + MAX_EDGES]rp.Overlay
 @(private="file")
 draw_sort: [3 * MAX_TRIANGLES]u32
+@(private="file")
+draw_edge_count: int
 
 DrawBegin :: proc(camera: ^Camera) {
     if draw_list.tris == nil { rp.ListInit(&draw_list, draw_tris[:], draw_lines[:], draw_dots[:], draw_labels[:], draw_sort[:]) }
     draw_camera = camera
+    draw_edge_count = 0
     if gpu_scene.enabled { GpuSceneClear() }
     if camera == nil {
         rp.ListDisable(&draw_list)
@@ -266,6 +270,27 @@ DrawLine :: proc(a, b: Vec3, color: Vec4) {
 
 DrawLineEx :: proc(a, b: Vec3, color: Vec4, thickness: f32) {
     rp.Line(&draw_list, a, b, color, thickness)
+}
+
+// An edge of a shape (the overlay of gfx/edges.c): only where a drawer keeps overlays, since it must hide behind the scene; MAX_EDGES a frame
+DrawEdge :: proc(a, b: Vec3, color: Vec4) {
+    if !draw_list.world { return }
+    if draw_edge_count >= MAX_EDGES {
+        draw_list.dropped += 1
+        return
+    }
+    draw_edge_count += 1
+    rp.LineEx(&draw_list, a, b, color, EDGE_THICKNESS, .Pixels, .Hide)
+}
+
+// The shape edges of the frame so far (a script asks whether the overlay drew any)
+DrawEdgeCount :: proc() -> int {
+    return draw_edge_count
+}
+
+// Are edges drawn this frame: the debug draw asks once per shape instead of walking its edges for nothing
+DrawEdgesOn :: proc() -> bool {
+    return draw_list.world && draw_list.active && draw_edge_count < MAX_EDGES
 }
 
 // `size` is the diameter in pixels

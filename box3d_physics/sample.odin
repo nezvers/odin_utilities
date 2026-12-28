@@ -339,7 +339,7 @@ MeasureEnergy :: proc(world: b3.WorldId, bodies: []b3.BodyId) -> MechanicalEnerg
 
 BROWSER_WIDTH :: 230
 CONTROLS_WIDTH :: 260
-RENDER_PANEL_HEIGHT :: 450      // the Render settings panel, left of the controls when open
+RENDER_PANEL_HEIGHT :: 530      // the Render settings panel, left of the controls when open
 
 SampleHost :: struct {
     backend: Backend,
@@ -832,6 +832,9 @@ hostRenderUi :: proc(host: ^SampleHost) {
     if UiSelect(ui, {"AO resolution: auto", "Full resolution", "Half resolution"}, &panel.ao_resolution) {
         gpu_render.ao_resolution = GpuAoResolution(panel.ao_resolution)
     }
+    UiCheckbox(ui, "Hull edges", &gpu_render.hull_edges)
+    UiCheckbox(ui, "Edge convexity", &gpu_render.edge_convexity)
+    UiSlider(ui, "Edge alpha", &gpu_render.edge_alpha, 0, 4)
     UiSlider(ui, "Exposure", &gpu_render.exposure, -8, 4)
     UiSlider(ui, "Sun", &gpu_render.sun_strength, 0, 1)
     UiSlider(ui, "Saturation", &gpu_render.saturation, 0, 2)

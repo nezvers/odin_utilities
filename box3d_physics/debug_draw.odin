@@ -153,6 +153,150 @@ DebugShapesAttach :: proc(world_def: ^b3.WorldDef) {
 // Drawing the shapes
 // ------------------------------------------------------------------------------------------------
 
+// ------------------------------------------------------------------------------------------------
+// The edge overlay (gfx/edges.c, shapes/edge.glsl): the official renderer keeps the edges of each hull, mesh and height field in a buffer of
+// their own and draws them over the shapes, hidden behind other shapes. Here they are overlay lines of the frame (DrawEdge), so only a drawer
+// with overlays has them.
+// ------------------------------------------------------------------------------------------------
+
+EDGE_THICKNESS :: 1.5
+EDGE_HULL_COLOR :: Vec4{0.5, 0.5, 0.5, 0.5}
+EDGE_FLAT_COLOR :: Vec4{0.6, 0.6, 0.6, 0.2}
+EDGE_CONVEX_COLOR :: Vec4{0.1, 0.8, 0.1, 0.75}
+EDGE_CONCAVE_COLOR :: Vec4{0.8, 0.1, 0.1, 0.75}
+
+EdgeClass :: enum u8 { CONVEX, CONCAVE, FLAT }
+
+// ClassifyEdge of debug_shapes.c: a concave edge whose inverse bit is set too is flat (within 5 degrees)
+EdgeClassify :: proc "contextless" (flags: u8, concave_bit, inverse_bit: b3.MeshEdgeFlags) -> EdgeClass {
+    if flags & u8(concave_bit) == 0 { return .CONVEX }
+    return .FLAT if flags & u8(inverse_bit) != 0 else .CONCAVE
+}
+
+// The colour of an edge with the settings: mesh and height field edges are the flat grey unless convexity is shown, alpha scaled up to 1
+EdgeColor :: proc "contextless" (class: EdgeClass, settings: GpuRenderSettings) -> Vec4 {
+    color: Vec4 = EDGE_FLAT_COLOR
+    if settings.edge_convexity {
+        switch class {
+        case .CONVEX: color = EDGE_CONVEX_COLOR
+        case .CONCAVE: color = EDGE_CONCAVE_COLOR
+        case .FLAT:
+        }
+    }
+    color.a = min(color.a * settings.edge_alpha, 1)
+    return color
+}
+
+// Does triangle edge `k` (from corner k to corner k + 1) of a mesh draw: a shared edge has a quantized angle in both triangles and runs the
+// other way in the second, so the one from the lower index draws it; an edge with no neighbour (or no angles at all) always draws
+MeshEdgeDraws :: proc "contextless" (angles: [^]i8, triangle, k: int, from, to: i32) -> bool {
+    if angles == nil { return true }
+    return from < to || angles[3 * triangle + k] == b3.BOUNDARY_EDGE_ANGLE
+}
+
+@(private="file")
+drawHullEdges :: proc(transform: b3.Transform, hull: ^b3.HullData) {
+    if !gpu_render.hull_edges || !DrawEdgesOn() { return }
+    points: [^]b3.Vec3 = b3.GetHullPoints(hull)
+    edges: [^]b3.HullHalfEdge = b3.GetHullEdges(hull)
+    color: Vec4 = EDGE_HULL_COLOR
+    color.a = min(color.a * gpu_render.edge_alpha, 1)
+    // the half edges come in twins: each pair is one edge
+    for i in 0 ..< int(hull.edgeCount) / 2 {
+        a: b3.Vec3 = b3.TransformPoint(transform, points[edges[2 * i].origin])
+        b: b3.Vec3 = b3.TransformPoint(transform, points[edges[2 * i + 1].origin])
+        DrawEdge(a, b, color)
+    }
+}
+
+@(private="file")
+drawMeshEdges :: proc(transform: b3.Transform, mesh: ^b3.MeshData, scale: b3.Vec3) {
+    if !DrawEdgesOn() { return }
+    vertices: [^]b3.Vec3 = b3.GetMeshVertices(mesh)
+    triangles: [^]b3.MeshTriangle = b3.GetMeshTriangles(mesh)
+    flags: [^]u8 = b3.GetMeshFlags(mesh)
+    angles: [^]i8 = b3.GetMeshEdgeAngles(mesh)
+    CONCAVE :: [3]b3.MeshEdgeFlags{.concaveEdge1, .concaveEdge2, .concaveEdge3}
+    INVERSE :: [3]b3.MeshEdgeFlags{.inverseConcaveEdge1, .inverseConcaveEdge2, .inverseConcaveEdge3}
+    concave: [3]b3.MeshEdgeFlags = CONCAVE
+    inverse: [3]b3.MeshEdgeFlags = INVERSE
+    for i in 0 ..< int(mesh.triangleCount) {
+        t: b3.MeshTriangle = triangles[i]
+        corners: [3]i32 = {t.index1, t.index2, t.index3}
+        f: u8 = flags[i] if flags != nil else 0
+        for k in 0 ..< 3 {
+            from: i32 = corners[k]
+            to: i32 = corners[(k + 1) % 3]
+            if !MeshEdgeDraws(angles, i, k, from, to) { continue }
+            a: b3.Vec3 = b3.TransformPoint(transform, vertices[from] * scale)
+            b: b3.Vec3 = b3.TransformPoint(transform, vertices[to] * scale)
+            DrawEdge(a, b, EdgeColor(EdgeClassify(f, concave[k], inverse[k]), gpu_render))
+        }
+    }
+}
+
+// A height field cell is a hole when its material says so: no triangles and no edges of its own
+@(private="file")
+heightFieldHole :: proc "contextless" (materials: [^]u8, columns, row, column: int) -> bool {
+    return materials != nil && materials[row * (columns - 1) + column] == b3.HEIGHT_FIELD_HOLE
+}
+
+@(private="file")
+heightFieldPoint :: proc "contextless" (transform: b3.Transform, hf: ^b3.HeightFieldData, heights: [^]u16, columns, row, column: int) -> b3.Vec3 {
+    height: f32 = hf.minHeight + hf.heightScale * f32(heights[row * columns + column])
+    return b3.TransformPoint(transform, hf.scale * b3.Vec3{f32(column), height, f32(row)})
+}
+
+// The grid and the diagonals of debug_shapes.c: an edge between two cells takes its class from the cell after it, or on the border (or next
+// to a hole) from the cell before; an edge with no cell at all is not drawn
+@(private="file")
+drawHeightFieldEdges :: proc(transform: b3.Transform, hf: ^b3.HeightFieldData) {
+    if !DrawEdgesOn() { return }
+    heights: [^]u16 = b3.GetHeightFieldCompressedHeights(hf)
+    materials: [^]u8 = b3.GetHeightFieldMaterialIndices(hf)
+    flags: [^]u8 = b3.GetHeightFieldFlags(hf)
+    columns: int = int(hf.columnCount)
+    rows: int = int(hf.rowCount)
+    flag :: proc "contextless" (flags: [^]u8, triangle: int) -> u8 { return flags[triangle] if flags != nil else 0 }
+    // diagonals, from (row, column + 1) to (row + 1, column), shared by the two triangles of a cell
+    for row in 0 ..< rows - 1 {
+        for column in 0 ..< columns - 1 {
+            if heightFieldHole(materials, columns, row, column) { continue }
+            cell: int = row * (columns - 1) + column
+            DrawEdge(heightFieldPoint(transform, hf, heights, columns, row, column + 1), heightFieldPoint(transform, hf, heights, columns, row + 1, column),
+                EdgeColor(EdgeClassify(flag(flags, 2 * cell), .concaveEdge2, .inverseConcaveEdge2), gpu_render))
+        }
+    }
+    // row edges, between (row, column) and (row, column + 1)
+    for row in 0 ..< rows {
+        for column in 0 ..< columns - 1 {
+            triangle: int = -1
+            if row < rows - 1 && !heightFieldHole(materials, columns, row, column) {
+                triangle = 2 * (row * (columns - 1) + column)
+            } else if row > 0 && !heightFieldHole(materials, columns, row - 1, column) {
+                triangle = 2 * ((row - 1) * (columns - 1) + column) + 1
+            }
+            if triangle < 0 { continue }
+            DrawEdge(heightFieldPoint(transform, hf, heights, columns, row, column), heightFieldPoint(transform, hf, heights, columns, row, column + 1),
+                EdgeColor(EdgeClassify(flag(flags, triangle), .concaveEdge3, .inverseConcaveEdge3), gpu_render))
+        }
+    }
+    // column edges, between (row, column) and (row + 1, column)
+    for column in 0 ..< columns {
+        for row in 0 ..< rows - 1 {
+            triangle: int = -1
+            if column < columns - 1 && !heightFieldHole(materials, columns, row, column) {
+                triangle = 2 * (row * (columns - 1) + column)
+            } else if column > 0 && !heightFieldHole(materials, columns, row, column - 1) {
+                triangle = 2 * (row * (columns - 1) + column - 1) + 1
+            }
+            if triangle < 0 { continue }
+            DrawEdge(heightFieldPoint(transform, hf, heights, columns, row, column), heightFieldPoint(transform, hf, heights, columns, row + 1, column),
+                EdgeColor(EdgeClassify(flag(flags, triangle), .concaveEdge1, .inverseConcaveEdge1), gpu_render))
+        }
+    }
+}
+
 // A convex hull: the faces fanned from their first corner
 DrawHull :: proc(transform: b3.Transform, hull: ^b3.HullData, color: Vec4) {
     points: [^]b3.Vec3 = b3.GetHullPoints(hull)
@@ -188,28 +332,29 @@ drawMesh :: proc(transform: b3.Transform, mesh: ^b3.MeshData, scale: b3.Vec3, co
         c: b3.Vec3 = b3.TransformPoint(transform, vertices[t.index3] * scale)
         DrawTriangleSolid(a, b, c, color, true)
     }
+    drawMeshEdges(transform, mesh, scale)
 }
 
+// The cells of a height field, two triangles each, holes left out (debug_shapes.c), then its edges
 @(private="file")
 drawHeightField :: proc(transform: b3.Transform, hf: ^b3.HeightFieldData, color: Vec4) {
     heights: [^]u16 = b3.GetHeightFieldCompressedHeights(hf)
+    materials: [^]u8 = b3.GetHeightFieldMaterialIndices(hf)
     columns: int = int(hf.columnCount)
     rows: int = int(hf.rowCount)
     if !boundsInView(transform, hf.aabb, {1, 1, 1}) { return }
-    point :: proc(transform: b3.Transform, hf: ^b3.HeightFieldData, heights: [^]u16, columns, row, column: int) -> b3.Vec3 {
-        height: f32 = hf.minHeight + hf.heightScale * f32(heights[row * columns + column])
-        return b3.TransformPoint(transform, hf.scale * b3.Vec3{f32(column), height, f32(row)})
-    }
     for row in 0 ..< rows - 1 {
         for column in 0 ..< columns - 1 {
-            p11: b3.Vec3 = point(transform, hf, heights, columns, row, column)
-            p12: b3.Vec3 = point(transform, hf, heights, columns, row, column + 1)
-            p21: b3.Vec3 = point(transform, hf, heights, columns, row + 1, column)
-            p22: b3.Vec3 = point(transform, hf, heights, columns, row + 1, column + 1)
+            if heightFieldHole(materials, columns, row, column) { continue }
+            p11: b3.Vec3 = heightFieldPoint(transform, hf, heights, columns, row, column)
+            p12: b3.Vec3 = heightFieldPoint(transform, hf, heights, columns, row, column + 1)
+            p21: b3.Vec3 = heightFieldPoint(transform, hf, heights, columns, row + 1, column)
+            p22: b3.Vec3 = heightFieldPoint(transform, hf, heights, columns, row + 1, column + 1)
             DrawTriangleSolid(p11, p21, p12, color, true)
             DrawTriangleSolid(p12, p21, p22, color, true)
         }
     }
+    drawHeightFieldEdges(transform, hf)
 }
 
 // Is the box of a shape (local bounds, scale, transform) possibly on the screen: its bounding sphere against the camera
@@ -246,7 +391,9 @@ drawCompound :: proc(transform: b3.Transform, compound: ^b3.CompoundData, color:
     }
     for i in 0 ..< int(compound.hullCount) {
         child: b3.CompoundHull = b3.GetCompoundHull(compound, i32(i))
-        DrawHull(b3.MulTransforms(transform, child.transform), child.hull, color)
+        child_transform: b3.Transform = b3.MulTransforms(transform, child.transform)
+        DrawHull(child_transform, child.hull, color)
+        drawHullEdges(child_transform, child.hull)
     }
     for i in 0 ..< int(compound.meshCount) {
         child: b3.CompoundMesh = b3.GetCompoundMesh(compound, i32(i))
@@ -278,7 +425,9 @@ drawShape :: proc "c" (user_shape: rawptr, transform: b3.WorldTransform, color: 
     case .FREE:
     case .SPHERE: DrawSolidSphere(transform, slot.sphere, rgba)
     case .CAPSULE: DrawSolidCapsule(transform, slot.capsule, rgba)
-    case .HULL: DrawHull(transform, slot.hull, rgba)
+    case .HULL:
+        DrawHull(transform, slot.hull, rgba)
+        drawHullEdges(transform, slot.hull)
     case .MESH: drawMesh(transform, slot.mesh, slot.scale, rgba)
     case .HEIGHT_FIELD: drawHeightField(transform, slot.height_field, rgba)
     case .COMPOUND: drawCompound(transform, slot.compound, rgba)

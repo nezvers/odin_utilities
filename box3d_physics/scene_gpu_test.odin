@@ -148,3 +148,68 @@ test_gpu_scene_copies_the_selected_bodys_instances_for_the_outline :: proc(t: ^t
     GpuSceneClear()
     testing.expect(t, !GpuHighlightAny(), "a new frame starts without them")
 }
+
+// The edge overlay of a box mesh: each of the 18 edges (12 sides, 6 face diagonals) once, the sides convex and the diagonals flat; mesh edges
+// are the flat grey until convexity is shown, alpha scaled and kept under 1
+@(test)
+test_mesh_edges_are_drawn_once_and_classified_as_the_official_overlay :: proc(t: ^testing.T) {
+    mesh: ^b3.MeshData = b3.CreateBoxMesh({0, 0, 0}, {1, 1, 1}, true)
+    defer b3.DestroyMesh(mesh)
+    triangles: [^]b3.MeshTriangle = b3.GetMeshTriangles(mesh)
+    flags: [^]u8 = b3.GetMeshFlags(mesh)
+    angles: [^]i8 = b3.GetMeshEdgeAngles(mesh)
+    testing.expect(t, flags != nil && angles != nil, "a mesh with identified edges has flags and angles")
+    concave: [3]b3.MeshEdgeFlags = {.concaveEdge1, .concaveEdge2, .concaveEdge3}
+    inverse: [3]b3.MeshEdgeFlags = {.inverseConcaveEdge1, .inverseConcaveEdge2, .inverseConcaveEdge3}
+    seen: [64][2]i32
+    seen_count: int
+    classes: [EdgeClass]int
+    for i in 0 ..< int(mesh.triangleCount) {
+        corners: [3]i32 = {triangles[i].index1, triangles[i].index2, triangles[i].index3}
+        for k in 0 ..< 3 {
+            from: i32 = corners[k]
+            to: i32 = corners[(k + 1) % 3]
+            if !MeshEdgeDraws(angles, i, k, from, to) { continue }
+            key: [2]i32 = {min(from, to), max(from, to)}
+            for other in seen[:seen_count] { testing.expect(t, other != key, "an edge is drawn once") }
+            if seen_count < len(seen) { seen[seen_count] = key }
+            seen_count += 1
+            classes[EdgeClassify(flags[i], concave[k], inverse[k])] += 1
+        }
+    }
+    testing.expect_value(t, seen_count, 18)
+    testing.expect_value(t, classes[.CONVEX], 12)
+    testing.expect_value(t, classes[.FLAT], 6)
+
+    settings: GpuRenderSettings = GPU_RENDER_DEFAULT
+    testing.expect_value(t, EdgeColor(.CONVEX, settings), EDGE_FLAT_COLOR)
+    settings.edge_convexity = true
+    testing.expect_value(t, EdgeColor(.CONCAVE, settings), EDGE_CONCAVE_COLOR)
+    settings.edge_alpha = 4
+    testing.expect_value(t, EdgeColor(.CONVEX, settings).a, f32(1))
+}
+
+// Edges need the scene's depth: without overlay storage (headless, no drawer) nothing is drawn
+@(test)
+test_edges_are_drawn_only_where_the_list_keeps_overlays :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_scene_test_lock)
+    defer sync.mutex_unlock(&gpu_scene_test_lock)
+    camera: Camera
+    CameraInit(&camera, {1280, 720})
+    DrawBegin(&camera)
+    DrawEdge({0, 0, 0}, {1, 0, 0}, EDGE_HULL_COLOR)
+    testing.expect_value(t, draw_list.overlay_count, 0)
+    testing.expect_value(t, draw_list.line_count, 0)
+    testing.expect(t, !DrawEdgesOn(), "no edges without overlays")
+    // with a drawer's overlays they are lines of the frame, 1.5 pixels, hidden behind the scene
+    GpuSceneEnable(true)
+    defer GpuSceneEnable(false)
+    gpu_overlays = true
+    defer gpu_overlays = false
+    DrawBegin(&camera)
+    testing.expect(t, DrawEdgesOn(), "edges with overlays")
+    DrawEdge({0, 0, 0}, {1, 0, 0}, EDGE_HULL_COLOR)
+    testing.expect_value(t, len(GpuOverlays()), 1)
+    testing.expect_value(t, GpuOverlays()[0].a.w, f32(EDGE_THICKNESS))
+    DrawBegin(nil)
+}

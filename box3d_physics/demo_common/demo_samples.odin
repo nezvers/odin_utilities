@@ -225,6 +225,10 @@ script_head: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_overlays && len(b3_odin.GpuOverlays()) > 0)
     }, "the lines and points are drawn by the GPU against the scene's depth"),
+    // the edge overlay goes with the overlays: the ground box of the sample is a hull
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.gpu_overlays || b3_odin.DrawEdgeCount() > 0
+    }, "the edges of the hulls are drawn"),
     // labels: every drawer with a scene has the world text (it needs no prepass), and the list hands its labels to it, not to the kit
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_text && b3_odin.GpuTextList().text_gpu)
