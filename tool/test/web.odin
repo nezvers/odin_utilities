@@ -70,6 +70,13 @@ needsMissingKarl2d :: proc(packages: map[string]^Package, dir: string, seen: ^ma
 }
 
 // `selected`: the packages of this run. Returns false when a listed one does not build for the web any more.
+// Programs and raylib demos pass `odin check -target:js_wasm32` only because their web build is vacuous (no entry point is checked, raylib is not linked):
+// a guard on them says nothing, so the list and its "not guarded" notes leave them out. Karl2D demos and glue are real web code and stay.
+webVacuous :: proc(dir: string) -> bool {
+    if strings.has_prefix(dir, "tool/") || strings.contains(dir, "/tool/") { return true }
+    return strings.has_suffix(dir, "/demo_raylib") || strings.has_suffix(dir, "/host_raylib")
+}
+
 webGuard :: proc(packages: map[string]^Package, selected: []string, all: bool) -> bool {
     list: map[string]bool = webListRead()
     if len(list) == 0 { return true }
@@ -112,7 +119,7 @@ webGuard :: proc(packages: map[string]^Package, selected: []string, all: bool) -
                 if printed >= WEB_ERROR_LINES { break }
             }
             fmt.println("     (tests of code that builds for the web go in <file>_test.odin with `#+build !js`: core:testing needs core:os)")
-        case check.built[i]:
+        case check.built[i] && !webVacuous(dir):
             fmt.printfln("note web %s builds for js_wasm32 and is not guarded: `odin run tool/test -- --update-web`", dir)
         }
     }
@@ -132,7 +139,7 @@ webUpdate :: proc(packages: map[string]^Package) {
     strings.write_string(&out, "# Packages that build for js_wasm32, checked by tool/test. Written by `odin run tool/test -- --update-web`.\n")
     count, added, removed: int
     for dir, i in check.dirs {
-        if check.built[i] {
+        if check.built[i] && !webVacuous(dir) {
             count += 1
             strings.write_string(&out, dir)
             strings.write_byte(&out, '\n')
