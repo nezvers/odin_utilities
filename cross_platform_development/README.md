@@ -17,6 +17,9 @@ odin run tool/cross_dev -- flash firmware.bin       # Daisy Seed: QSPI through t
 odin run tool/cross_dev -- bootloader               # Daisy Seed: puts the Daisy bootloader on the board through the probe (--quick: waits 10 ms, not 2 s; --external: upload over external USB pins)
 odin run tool/cross_dev -- peek 0x20000000 8        # memory of the running chip
 odin run tool/cross_dev -- clock                    # measures the core clock: did the program set it up?
+odin run tool/cross_dev -- fetch adb             # Google's platform-tools (adb) for this computer: pinned version, SHA-256 checked, remembered
+odin run tool/cross_dev -- android status       # an Android phone on the USB cable: model, Android version, CPU, Termux; says what the person must do (tap Allow, USB debugging)
+odin run tool/cross_dev -- android shell ls /sdcard   # also: push <local> <phone>, pull <phone> <local>; --serial <serial> when several are listed
 odin test . -strict-style -vet
 ```
 

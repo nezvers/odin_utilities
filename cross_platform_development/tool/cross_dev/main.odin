@@ -57,6 +57,12 @@ main :: proc() {
         if quiet { options.interactive = false }
         result: cross.Setup_Result = cross.Setup(tools, &options)
         os.exit(1 if result.missing > 0 else 0)
+    case "fetch":
+        // one downloadable tool without the walk through of setup: `fetch adb`
+        if len(os.args) != 3 { usage() }
+        os.exit(fetch(os.args[2], tools, dir))
+    case "android":
+        os.exit(android(os.args[2:], tools, dir))
     case "desktop":
         check_only: bool = len(os.args) > 2 && os.args[2] == "--check"
         if len(os.args) > 3 || len(os.args) == 3 && !check_only { usage() }
@@ -86,8 +92,83 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | desktop [--check] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
+}
+
+// An Android phone over USB: status, shell, push, pull. `--serial <serial>` names one when several are listed.
+android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
+    serial: string
+    rest: [dynamic]string
+    for i := 0; i < len(arguments); i += 1 {
+        if arguments[i] == "--serial" && i + 1 < len(arguments) {
+            i += 1
+            serial = arguments[i]
+        } else {
+            append(&rest, arguments[i])
+        }
+    }
+    command: string = rest[0] if len(rest) > 0 else "status"
+    adb: string = fmt.tprintf("%s/adb", need(tools, "adb", dir))
+    when ODIN_OS == .Windows { adb = fmt.tprintf("%s.exe", adb) }
+    device, problem := cross.AndroidPick(cross.AndroidList(adb), serial)
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    if problem != "" {
+        fmt.eprintln(problem)
+        return 1
+    }
+    if command == "status" {
+        cross.AndroidReport(cross.AndroidDescribe(adb, device), &out)
+        fmt.print(strings.to_string(out))
+        return 0 if device.state == .READY else 1
+    }
+    if device.state != .READY {
+        fmt.eprintln(cross.AndroidAdvice(device.state))
+        return 1
+    }
+    switch command {
+    case "shell":
+        if len(rest) < 2 { usage() }
+        text, ok := cross.AndroidRun(adb, device.serial, "shell", strings.join(rest[1:], " ", context.temp_allocator))
+        fmt.println(text)
+        return 0 if ok else 1
+    case "push", "pull":
+        if len(rest) != 3 { usage() }
+        text, ok := cross.AndroidRun(adb, device.serial, command, rest[1], rest[2])
+        fmt.println(text)
+        return 0 if ok else 1
+    }
+    usage()
+    return 2
+}
+
+// Downloads, checks and unpacks the pinned archive of one tool (when it is not found already) and remembers its folder
+fetch :: proc(id: string, tools: []cross.Tool, dir: string) -> int {
+    for tool in tools {
+        if tool.id != id { continue }
+        if found := cross.Find(tool, dir); found.ok {
+            fmt.printfln("%s is here already: %s", tool.name, found.folder)
+            return 0
+        }
+        download, ok := cross.DownloadFor(tool)
+        if !ok {
+            fmt.eprintfln("%s has no download for this system: %s", tool.name, tool.page)
+            return 1
+        }
+        if problem := cross.Fetch(tool, download, dir); problem != "" {
+            fmt.eprintln(problem)
+            return 1
+        }
+        folder: string = cross.FolderUnder(fmt.tprintf("%s/%s/%s", dir, tool.id, tool.pinned), tool.programs)
+        if folder == "" || !cross.Remember(dir, tool.id, folder) {
+            fmt.eprintln("unpacked, but the programs were not found in it")
+            return 1
+        }
+        fmt.printfln("%s: %s", tool.name, folder)
+        return 0
+    }
+    fmt.eprintfln("no tool called %s", id)
+    return 2
 }
 
 // The folder of a tool, ends the program with what to do when it is missing
