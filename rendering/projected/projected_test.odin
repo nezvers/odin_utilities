@@ -84,3 +84,36 @@ OverlayTest :: proc(t: ^testing.T) {
     Line(&list, {-1, 0, 0}, {1, 0, 0}, {1, 1, 1, 1})
     testing.expect_value(t, list.line_count, 2)
 }
+
+@(test)
+test_a_list_with_overlays_keeps_lines_and_points_in_world_space :: proc(t: ^testing.T) {
+    tris: [8]Tri
+    lines: [4]Segment
+    dots: [4]Dot
+    labels: [2]Label
+    sort: [24]u32
+    overlays: [4]Overlay
+    list: List = testList(tris[:], lines[:], dots[:], labels[:], sort[:])
+    ListOverlays(&list, overlays[:], true)
+    Line(&list, {-1, 0, 0}, {1, 0, 0}, {1, 0.5, 0, 0.5})
+    Point(&list, {0, 1, 0}, 6, {0, 0, 1, 1})
+    LineEx(&list, {0, 0, 0}, {0, 0, 1}, {1, 1, 1, 1}, 0.1, .World, .Dashed)
+    testing.expect_value(t, list.line_count, 0)
+    testing.expect_value(t, list.dot_count, 0)
+    testing.expect_value(t, list.overlay_count, 3)
+    // the colour premultiplied, a line hides and a point dims by default, a point says so in b.w
+    testing.expect_value(t, overlays[0].color, [4]f32{0.5, 0.25, 0, 0.5})
+    testing.expect_value(t, overlays[0].flags, [4]f32{f32(OverlayUnit.Pixels), f32(OverlayOcclusion.Hide), 0, 0})
+    testing.expect_value(t, overlays[1].a, [4]f32{0, 1, 0, 6})
+    testing.expect_value(t, overlays[1].b.w, 1)
+    testing.expect_value(t, overlays[1].flags.y, f32(OverlayOcclusion.Dim))
+    testing.expect_value(t, overlays[2].flags, [4]f32{f32(OverlayUnit.World), f32(OverlayOcclusion.Dashed), 0, 0})
+    // full storage is counted as dropped; switched off, the same calls project on the screen again
+    for _ in 0 ..< 2 { Point(&list, {}, 1, {1, 1, 1, 1}) }
+    testing.expect_value(t, list.dropped, 1)
+    ListOverlays(&list, nil, false)
+    Begin(&list, list.view)
+    Line(&list, {-1, 0, 0}, {1, 0, 0}, {1, 1, 1, 1})
+    testing.expect_value(t, list.line_count, 1)
+    testing.expect_value(t, list.overlay_count, 0)
+}

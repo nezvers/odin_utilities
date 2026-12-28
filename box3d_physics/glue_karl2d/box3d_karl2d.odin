@@ -18,6 +18,7 @@ import "core:time"
 import k2 "../../karl2d"
 import b3o ".."
 import rk "../../rendering/glue_karl2d"
+import rp "../../rendering/projected"
 import rshaders "../../rendering/shaders"
 
 @(private)
@@ -53,6 +54,7 @@ Renderer :: struct {
     opaque:      [b3o.GpuKind]k2.R3d_Instance_Buffer,   // the opaque instances of this frame, at the capacity of the scene
     transparent: [b3o.GpuKind]k2.R3d_Instance_Buffer,   // the first TRANSPARENT_CAPACITY transparent instances of this frame
     sky_buffer:  k2.R3d_Instance_Buffer,                // the sky's one instance (zeros: the shader reads the material)
+    overlays:    rk.Overlays,                           // lines and points against the prepass depth (b3o.gpu_overlays)
 }
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
@@ -117,6 +119,8 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     if !ok { return false }
     dummy: b3o.GpuInstance
     k2.r3d_instance_buffer_update(r.sky_buffer, 0, &dummy, 1)
+    // the overlays test against the occlusion's depth prepass, so they need its passes
+    b3o.gpu_overlays = r.ao_ok && rk.OverlaysLoad(&r.overlays, b3o.GPU_OVERLAY_CAPACITY)
     return true
 }
 
@@ -132,6 +136,8 @@ RendererUnload :: proc(r: ^Renderer) {
         if shader != {} { k2.r3d_shader_destroy(shader) }
     }
     rk.AoUnload(&r.ao)
+    rk.OverlaysUnload(&r.overlays)
+    b3o.gpu_overlays = false
     rk.TargetUnload(&r.probe)
     if r.ibl != {} { k2.destroy_texture(r.ibl) }
     if r.cube != {} { k2.r3d_mesh_destroy(r.cube) }
@@ -221,6 +227,13 @@ RendererOcclusionHalf :: proc(r: ^Renderer) -> bool {
 // gfx/gtao.c: the linear depth of the opaque shapes into rendering's prepass target, then its passes; the shapes read `r.ao.result`
 @(private)
 drawOcclusion :: proc(r: ^Renderer, frame: b3o.GpuFrame, camera: k2.R3d_Camera) {
+    drawDepth(r, camera)
+    rk.AoRun(&r.ao, frame.gtao, frame.fov_degrees, camera)
+}
+
+// The linear view depth of the opaque shapes into the occlusion's prepass target, which the occlusion and the overlays read
+@(private)
+drawDepth :: proc(r: ^Renderer, camera: k2.R3d_Camera) {
     rk.AoDepthBegin(&r.ao)
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
     for kind in b3o.GpuKind {
@@ -233,7 +246,6 @@ drawOcclusion :: proc(r: ^Renderer, frame: b3o.GpuFrame, camera: k2.R3d_Camera) 
         k2.r3d_draw_buffer(r.triangle if kind == .TRIANGLE else r.cube, material, r.opaque[kind], len(opaque))
     }
     k2.r3d_end_scene()
-    rk.AoRun(&r.ao, frame.gtao, frame.fov_degrees, camera)
 }
 
 // sky.glsl, after the opaque shapes and before the transparent ones: one dummy instance, the triangle's corners in the material
@@ -282,10 +294,16 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         if len(opaque) > 0 { k2.r3d_instance_buffer_update(r.opaque[kind], 0, raw_data(opaque), len(opaque)) }
         if len(clear) > 0 { k2.r3d_instance_buffer_update(r.transparent[kind], 0, raw_data(clear), min(len(clear), TRANSPARENT_CAPACITY)) }
     }
+    overlays: []rp.Overlay = b3o.GpuOverlays()
+    rk.OverlaysUpload(&r.overlays, overlays)
     r.ao.result = {}
-    if frame.ao && r.ao_ok && rk.AoFit(&r.ao, width, height) {
+    depth_ok: bool = false
+    if (frame.ao || len(overlays) > 0) && r.ao_ok && rk.AoFit(&r.ao, width, height) {
+        depth_ok = true
         ao_frame: b3o.GpuFrame = frame
-        if b3o.GpuAoResolve(&ao_frame, width, height) {
+        if !frame.ao {
+            drawDepth(r, camera)
+        } else if b3o.GpuAoResolve(&ao_frame, width, height) {
             // the automatic resolution times the passes (the depth prepass included) between two waits, on a few frames only
             rk.GpuWait(&r.probe)
             start: time.Tick = time.tick_now()
@@ -310,6 +328,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         _, clear := b3o.GpuSceneInstances(kind)
         drawKind(r, kind, clear, frame, true)
     }
+    if depth_ok { rk.OverlaysDraw(&r.overlays, overlays, frame.fov_degrees, r.ao.depth.texture.texture) }
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
     return &r.target.texture.texture
