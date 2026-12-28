@@ -54,9 +54,15 @@ GpuRenderSettings :: struct {
     // the opaque and transparent shapes go into a float target and one pass tone maps it (the official order); false tone maps per
     // fragment, as where there is no float target (the web): kept for measuring what the target costs
     float_target:   bool,
+    // the float target is multisampled (4 samples, the official SCENE_SAMPLE_COUNT): the spheres and capsules write their silhouette
+    // coverage as alpha-to-coverage, the target is resolved before the tone map; false keeps the blended silhouettes (measuring)
+    msaa:           bool,
 }
 
-GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High, hull_edges = true, edge_alpha = 1, float_target = true}
+// the samples per pixel of the float scene target with `GpuRenderSettings.msaa` (SCENE_SAMPLE_COUNT of the official scene_target.h)
+GPU_SCENE_SAMPLES :: 4
+
+GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High, hull_edges = true, edge_alpha = 1, float_target = true, msaa = true}
 
 gpu_render: GpuRenderSettings = GPU_RENDER_DEFAULT
 
@@ -306,6 +312,7 @@ GpuFrame :: struct {
     ao:           bool,                 // the drawer runs the ambient occlusion passes with `gtao`
     ao_resolution: GpuAoResolution,     // AUTO: the drawer asks `GpuAoResolve`
     float_target: bool,                 // `GpuRenderSettings.float_target`
+    msaa:         bool,                 // `GpuRenderSettings.msaa`
     gtao:         rlight.GtaoSettings,
 }
 
@@ -355,6 +362,7 @@ GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
     frame.tone = {settings.exposure, settings.saturation}
     frame.ao = settings.ao
     frame.float_target = settings.float_target
+    frame.msaa = settings.msaa
     frame.gtao = rlight.GTAO_DEFAULT
     frame.gtao.quality = settings.ao_quality
     frame.ao_resolution = settings.ao_resolution

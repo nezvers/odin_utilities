@@ -32,13 +32,15 @@ MeasureCase :: struct {
     quality: rlight.GtaoQuality,
     resolution: b3_odin.GpuAoResolution,
     float_target: bool,     // false: tone mapped per fragment, no float target (what the target and its pass cost)
+    msaa:    bool,          // false: a single sample float target with blended silhouettes (what the 4 samples and the resolve cost)
 }
 
 @(private)
 MEASURE_CASES :: [?]MeasureCase{
-    {"AO off", false, .High, .FULL, true}, {"AO Medium", true, .Medium, .FULL, true}, {"AO High", true, .High, .FULL, true}, {"AO Ultra", true, .Ultra, .FULL, true},
-    {"AO Medium half", true, .Medium, .HALF, true}, {"AO High half", true, .High, .HALF, true},
-    {"AO off, no float target", false, .High, .FULL, false}, {"AO High, no float target", true, .High, .FULL, false},
+    {"AO off", false, .High, .FULL, true, true}, {"AO Medium", true, .Medium, .FULL, true, true}, {"AO High", true, .High, .FULL, true, true},
+    {"AO Ultra", true, .Ultra, .FULL, true, true}, {"AO Medium half", true, .Medium, .HALF, true, true}, {"AO High half", true, .High, .HALF, true, true},
+    {"AO off, no MSAA", false, .High, .FULL, true, false}, {"AO High, no MSAA", true, .High, .FULL, true, false},
+    {"AO off, no float target", false, .High, .FULL, false, false}, {"AO High, no float target", true, .High, .FULL, false, false},
 }
 
 @(private)
@@ -90,6 +92,7 @@ measureScript :: proc(steps: []kit.Step) -> int {
             b3_odin.gpu_render.ao_quality = c.quality
             b3_odin.gpu_render.ao_resolution = c.resolution
             b3_odin.gpu_render.float_target = c.float_target
+            b3_odin.gpu_render.msaa = c.msaa
             return true
         }, "the next case is set"))
         add(steps, &count, kit.Wait(MEASURE_SETTLE))

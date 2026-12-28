@@ -13,6 +13,9 @@ package render_karl2d
 //     each frame:
 //     if ToneMapFit(&tone, width, height) { k2.set_render_texture(tone.scene.texture); ...the scene in linear light... }
 //     k2.set_render_texture(display); r3d_begin_scene(...); ToneMapDraw(&tone, {exposure_ev, saturation}); ...; r3d_end_scene()
+//
+// `ToneMapFit(..., samples)` over 1 makes the scene target multisampled (the official SCENE_SAMPLE_COUNT 4); `ToneMapDraw` resolves it
+// first. The layer turns a material's `alpha_to_coverage` into covered samples there (the spheres and capsules of box3d).
 
 import "core:strings"
 import k2 "../../karl2d"
@@ -64,23 +67,28 @@ ToneMapUnload :: proc(t: ^ToneMap) {
     t^ = {}
 }
 
-// The scene target for a view of `width` x `height`, made again only when the size changed. False without the pass or the target: draw as
-// before then.
-ToneMapFit :: proc(t: ^ToneMap, width, height: int) -> bool {
+// The scene target for a view of `width` x `height` with `samples` per pixel, made again only when the size or the samples changed; a
+// backend that refuses the multisampled target gets a single sampled one (`t.scene.samples` says which). False without the pass or the
+// target: draw as before then.
+ToneMapFit :: proc(t: ^ToneMap, width, height: int, samples: int = 1) -> bool {
     if t.shader == {} || width <= 0 || height <= 0 { return false }
+    if samples > 1 && TargetFit(&t.scene, width, height, .RGBA_16_Float, samples) { return true }
     return TargetFit(&t.scene, width, height, .RGBA_16_Float)
 }
 
 // Writes the tone mapped scene over every pixel of the target that is drawn (of the size given to `ToneMapFit`), inside its
-// r3d_begin_scene / r3d_end_scene and before anything else; `tone` is (exposure EV, saturation) as `r_tonemap` takes it
+// r3d_begin_scene / r3d_end_scene and before anything else; `tone` is (exposure EV, saturation) as `r_tonemap` takes it. A multisampled
+// scene is resolved first, and its pass writes alpha 1: its silhouettes are covered samples, the alpha the resolve averages is no picture
+// coverage
 ToneMapDraw :: proc(t: ^ToneMap, tone: [2]f32) {
     if t.shader == {} || t.scene.texture.render_target == k2.RENDER_TARGET_NONE { return }
+    TargetResolve(&t.scene)
     material: k2.R3d_Material = k2.r3d_material_default()
     material.shader = t.shader
     material.unlit = true
     material.double_sided = true
     material.nearest = true
     material.albedo = t.scene.texture.texture
-    material.user[0] = {tone.x, tone.y, 0, 0}
+    material.user[0] = {tone.x, tone.y, 1 if t.scene.samples > 1 else 0, 0}
     k2.r3d_draw_buffer(t.triangle, material, t.instance, 1)
 }

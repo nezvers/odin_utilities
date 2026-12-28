@@ -223,6 +223,7 @@ script_head: []kit.Step = {
     }, "the ambient occlusion is made by default"),
     // the official order on the desktop: the scene into a float target, the transparent shapes blended in linear light, one tone map pass
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || scene_drawer.tone_mapped == nil || scene_drawer.tone_mapped() }, "the scene is tone mapped once from a float target"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || scene_drawer.multisampled == nil || scene_drawer.multisampled() }, "the float target is multisampled (4 samples, resolved before the tone map)"),
     // depth aware lines and points: where the drawer has the occlusion it has the overlays (they read its prepass); this sample draws lines
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_overlays && len(b3_odin.GpuOverlays()) > 0)
@@ -350,7 +351,11 @@ buildScript :: proc "contextless" () {
         script_buffer[count + 4] = kit.Check(proc(ctx: ^kit.Context) -> bool {
             return !drawer_ready || scene_drawer.tone_mapped == nil || scene_drawer.tone_mapped()
         }, "the scene is tone mapped once from a float target in the browser")
-        count += 5
+        // WebGL 2 multisamples a half float renderbuffer with the same extension
+        script_buffer[count + 5] = kit.Check(proc(ctx: ^kit.Context) -> bool {
+            return !drawer_ready || scene_drawer.multisampled == nil || scene_drawer.multisampled()
+        }, "the float target is multisampled in the browser")
+        count += 6
         demo_samples.script = script_buffer[:count]
         demos = {demo_samples}
         return

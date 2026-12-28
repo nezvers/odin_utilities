@@ -333,7 +333,10 @@ SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 #if defined(B3_DEPTH_ONLY)
 	o.color = (-mul(view, float4(world, 1.0)).z).xxxx;
 #else
-	o.color = b3_shade(n, -rd, material_user[0].xyz, material_user[1], surface, i.material, i.color.a * coverage, material_user[2].xy, world, eye);
+	// alpha-to-coverage, as shapes_karl2d.glsl
+	bool a2c = material_user[2].w > 0.5;
+	o.color = b3_shade(n, -rd, material_user[0].xyz, material_user[1], surface, i.material, i.color.a * (a2c ? 1.0 : coverage), material_user[2].xy, world, eye);
+	if (a2c) { o.color.a *= coverage; }
 #endif
 	return o;
 }
