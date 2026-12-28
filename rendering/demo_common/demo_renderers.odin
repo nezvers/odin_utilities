@@ -484,15 +484,19 @@ occlusionShows :: proc() -> bool {
     plain: []u8 = make([]u8, len(state.pixels[1]), context.temp_allocator)
     defer free_all(context.temp_allocator)
     gpu_drawer.pixels(state.camera, VIEW_WIDTH, VIEW_HEIGHT, plain, state.normal_maps && gpu_drawer.normal_maps, state.material_maps && gpu_drawer.material_maps, .Off, SUN, sky_atlas[:], false)
-    darker, lighter: int
+    // the model's pixels are those that differ from the background in the corner: a picture that lost the model (drawn on the screen
+    // instead of the view's target) is darker almost everywhere, which the occlusion alone never is
+    darker, lighter, model: int
+    background: int = int(plain[0]) + int(plain[1]) + int(plain[2])
     for i in 0 ..< VIEW_WIDTH * VIEW_HEIGHT {
         open: int = int(plain[i * 4]) + int(plain[i * 4 + 1]) + int(plain[i * 4 + 2])
         now: int = int(state.pixels[1][i * 4]) + int(state.pixels[1][i * 4 + 1]) + int(state.pixels[1][i * 4 + 2])
         if now < open - 9 { darker += 1 }
         if now > open + 9 { lighter += 1 }
+        if abs(open - background) > 9 { model += 1 }
     }
-    fmt.printfln("[DEMO TEST] ambient occlusion: %d pixels darker, %d lighter", darker, lighter)
-    return darker > 1_000 && lighter < 50
+    fmt.printfln("[DEMO TEST] ambient occlusion: %d pixels darker, %d lighter, of %d of the model", darker, lighter, model)
+    return darker > 1_000 && darker * 2 < model && lighter < 50
 }
 
 // Draws with the ambient occlusion on Auto until the renderer decided, at the view's size and at 1280 x 720 (the size a game would ask for), and
@@ -700,6 +704,13 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.occlusion_half = false; state.view_dirty = true; return true }, "the half resolution switch is turned off"),
     // Auto: the renderer times its passes and picks the resolution by itself (full on a fast GPU, half on a slow one: both pass, the numbers are printed)
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || gpu_drawer.occlusion_auto == nil || occlusionAutoDecides() }, "the renderer decides the resolution of the ambient occlusion by itself"),
+    // a part with an occlusion map of its own: the ambient occlusion multiplies the map, so the stripes the map darkens stay dark (a renderer that put
+    // the term in the map's place lightened them)
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Glowing); return true }, "the glowing sample is loaded under the sky with ambient occlusion"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.gpu_ready || !gpu_drawer.sky_light || !gpu_drawer.ambient_occlusion || !gpu_drawer.material_maps || occlusionShows() }, "the ambient occlusion darkens the part and keeps what its occlusion map darkens"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Torus); return true }, "the torus is loaded again"),
+    kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.sky = false; state.occlusion = false; state.view_dirty = true; return true }, "both are turned off again"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return agrees() }, "the GPU picture agrees with the software picture again"),

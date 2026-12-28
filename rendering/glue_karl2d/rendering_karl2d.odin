@@ -422,9 +422,10 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
         chunkMaterial(&material, model, model.chunks[index], normal_maps, material_maps)
         // a blended part is not in the prepass and keeps its light
         material.user[0].y = 0
+        material.user_texture = k2.TEXTURE_NONE
         if occlusion && !model.chunks[index].blend {
             material.user[0].y = 1
-            material.occlusion_map = renderer.ao.result
+            material.user_texture = renderer.ao.result
         }
         k2.r3d_draw_one(model.chunks[index].mesh, material, 1)
     }
