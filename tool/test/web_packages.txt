@@ -163,6 +163,7 @@ peer_to_peer/sim_sync_link
 peer_to_peer/tool/bench
 peer_to_peer/tool/float_check
 peer_to_peer/webrtc
+process_capture
 property_tween
 property_tween/demo_common
 property_tween/demo_karl2d
