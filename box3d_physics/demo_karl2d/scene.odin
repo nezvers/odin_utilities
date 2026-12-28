@@ -2,7 +2,6 @@ package demo_karl2d
 
 import b3_odin ".."
 import bk "../glue_karl2d"
-import rk "../../rendering/glue_karl2d"
 import kit_karl2d "../../demo_kit/glue_karl2d"
 import demo_common "../demo_common"
 
@@ -11,8 +10,6 @@ renderer: bk.Renderer
 
 sceneInstall :: proc() {
     demo_common.scene_drawer = {name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender, occlusion = sceneOcclusion, occlusion_half = sceneOcclusionHalf, tone_mapped = sceneToneMapped, wait = sceneWait}
-    // in a browser the glue tone maps per fragment (no float blending in WebGL 2 without an extension)
-    when !rk.TONE_MAP_AVAILABLE { demo_common.scene_drawer.tone_mapped = nil }
 }
 
 sceneInit :: proc() -> bool {
