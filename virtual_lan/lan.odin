@@ -792,7 +792,7 @@ test_a_game_is_reached_through_the_fake_lan :: proc(t: ^testing.T) {
     host_lan: ^FakeLan = new(FakeLan)
     guest_lan: ^FakeLan = new(FakeLan)
     defer { free(host); free(guest); free(host_lan); free(guest_lan) }
-    config: p2p.LinkConfig = {include_loopback = true, no_ipv6 = true}
+    config: p2p.LinkConfig = {loopback_only = true}
     testing.expect(t, p2p.LinkInit(host, config) && p2p.LinkInit(guest, config))
     defer { p2p.LinkClose(host); p2p.LinkClose(guest) }
     now: i64 = 1000
@@ -942,7 +942,7 @@ test_two_guests_reach_one_game_and_get_their_own_answers :: proc(t: ^testing.T) 
     guest_lans: [GUESTS]^FakeLan
     for i in 0 ..< GUESTS { guests[i], guest_lans[i] = new(p2p.Link), new(FakeLan) }
     defer { free(host); free(host_lan); for i in 0 ..< GUESTS { free(guests[i]); free(guest_lans[i]) } }
-    config: p2p.LinkConfig = {include_loopback = true, no_ipv6 = true}
+    config: p2p.LinkConfig = {loopback_only = true}
     testing.expect(t, p2p.LinkInit(host, config))
     defer p2p.LinkClose(host)
     for guest in guests { testing.expect(t, p2p.LinkInit(guest, config)) }
@@ -1107,7 +1107,7 @@ test_a_game_that_stops_reading_keeps_its_connection :: proc(t: ^testing.T) {
     host_lan: ^FakeLan = new(FakeLan)
     guest_lan: ^FakeLan = new(FakeLan)
     defer { free(host); free(guest); free(host_lan); free(guest_lan) }
-    config: p2p.LinkConfig = {include_loopback = true, no_ipv6 = true}
+    config: p2p.LinkConfig = {loopback_only = true}
     testing.expect(t, p2p.LinkInit(host, config) && p2p.LinkInit(guest, config))
     defer { p2p.LinkClose(host); p2p.LinkClose(guest) }
     now: i64 = 1000
