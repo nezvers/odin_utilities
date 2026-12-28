@@ -1,0 +1,3 @@
+# Godot writes these files itself with LF line endings: do not let autocrlf make them look modified after every import
+*.import text eol=lf
+*.uid text eol=lf
