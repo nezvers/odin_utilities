@@ -10,6 +10,7 @@ package web_build
 
 import "core:fmt"
 import "core:os"
+import capture "../process_capture"
 
 WasmTarget :: enum u8 {
     FREESTANDING,       // -target:freestanding_wasm32 -no-entry-point: a module for a host that is not a browser
@@ -50,7 +51,7 @@ WasmBuild :: proc(config: WasmBuildConfig) -> WasmBuildResult {
         append(&command, ..strict[:])
     }
     append(&command, ..config.odin_arguments)
-    state, _, errors, error := os.process_exec({command = command[:]}, context.temp_allocator)
+    state, _, errors, error := capture.Exec({command = command[:]}, context.temp_allocator)
     if error != nil || state.exit_code != 0 { return {message = string(errors) if error == nil else "odin could not be started"} }
     data, read_error := os.read_entire_file(config.output, context.temp_allocator)
     if read_error != nil { return {message = "the compiler wrote no output"} }

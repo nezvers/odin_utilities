@@ -17,6 +17,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:time"
+import capture "../../process_capture"
 
 REPOSITORY :: "nezvers/odin_utilities"
 WAIT_SECONDS :: 900
@@ -46,7 +47,7 @@ gh: string
 
 findGh :: proc() {
 	for candidate in ([]string{"gh", "C:/Program Files/GitHub CLI/gh.exe"}) {
-		state, _, _, e := os.process_exec({command = {candidate, "auth", "status"}}, context.temp_allocator)
+		state, _, _, e := capture.Exec({command = {candidate, "auth", "status"}}, context.temp_allocator)
 		if e == nil && state.exit_code == 0 { gh = candidate; return }
 	}
 }
@@ -56,7 +57,7 @@ get :: proc(path: string) -> string {
 	url: string = fmt.tprintf("https://api.github.com/repos/%s/%s", REPOSITORY, path)
 	command: []string = {"curl", "-s", "-H", "Accept: application/vnd.github+json", url}
 	if gh != "" { command = {gh, "api", fmt.tprintf("repos/%s/%s", REPOSITORY, path)} }
-	state, out, err, e := os.process_exec({command = command}, context.temp_allocator)
+	state, out, err, e := capture.Exec({command = command}, context.temp_allocator)
 	if e != nil || state.exit_code != 0 {
 		fmt.eprintln("request failed:", string(err))
 		return ""
@@ -122,11 +123,11 @@ showRun :: proc(workflow: string, wait, log, rerun: bool) -> int {
 		fmt.printfln("run %d  %s  %s  %s  %s", id(run), text(run, "name"), status, text(run, "conclusion"), text(run, "display_title"))
 		code: int = showJobs(run)
 		if log && code != 0 {
-			state, out, _, _ := os.process_exec({command = {gh, "run", "view", fmt.tprintf("%d", id(run)), "--log-failed", "-R", REPOSITORY}}, context.temp_allocator)
+			state, out, _, _ := capture.Exec({command = {gh, "run", "view", fmt.tprintf("%d", id(run)), "--log-failed", "-R", REPOSITORY}}, context.temp_allocator)
 			if state.exit_code == 0 { fmt.println(string(out)) } else { fmt.eprintln("no log of the failed steps (a job that never started has none)") }
 		}
 		if rerun {
-			state, _, err, _ := os.process_exec({command = {gh, "run", "rerun", fmt.tprintf("%d", id(run)), "-R", REPOSITORY}}, context.temp_allocator)
+			state, _, err, _ := capture.Exec({command = {gh, "run", "rerun", fmt.tprintf("%d", id(run)), "-R", REPOSITORY}}, context.temp_allocator)
 			fmt.println("rerun asked" if state.exit_code == 0 else string(err))
 		}
 		return code
@@ -171,7 +172,7 @@ showAnnotations :: proc(checkRunPath: string) {
 // The runs of the commit that is checked out, after a push: GitHub needs a moment to start them (a workflow whose paths the push did not
 // touch has none), so wait for the first one to appear, then until every run is completed. Exit 1 when one did not succeed.
 showHead :: proc(log: bool, revision: string) -> int {
-	state, out, _, e := os.process_exec({command = {"git", "rev-parse", revision}}, context.temp_allocator)
+	state, out, _, e := capture.Exec({command = {"git", "rev-parse", revision}}, context.temp_allocator)
 	if e != nil || state.exit_code != 0 { fmt.eprintln("not in a git checkout"); return 2 }
 	sha: string = strings.trim_space(string(out))
 	deadline: time.Time = time.time_add(time.now(), WAIT_SECONDS * time.Second)
@@ -196,7 +197,7 @@ showHead :: proc(log: bool, revision: string) -> int {
 			if showJobs(run) != 0 {
 				code = 1
 				if log && gh != "" {
-					_, logs, _, _ := os.process_exec({command = {gh, "run", "view", fmt.tprintf("%d", id(run)), "--log-failed", "-R", REPOSITORY}}, context.temp_allocator)
+					_, logs, _, _ := capture.Exec({command = {gh, "run", "view", fmt.tprintf("%d", id(run)), "--log-failed", "-R", REPOSITORY}}, context.temp_allocator)
 					fmt.println(string(logs))
 				}
 			}

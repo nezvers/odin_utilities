@@ -17,6 +17,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import capture "../process_capture"
 
 WEB_ENTRY_TEMPLATE :: #load("templates/web_entry_template.odin.txt")
 WEB_INDEX_TEMPLATE :: #load("templates/index_template.html", string)
@@ -84,7 +85,7 @@ WebBuildIndexHtml :: proc(config: WebBuildConfig, allocator := context.allocator
 // The Odin JavaScript runtime that every js_wasm32 program needs next to its wasm
 @(private)
 WebBuildOdinJs :: proc() -> (path: string, ok: bool) {
-    _, stdout, _, error := os.process_exec({command = {"odin", "root"}}, context.temp_allocator)
+    _, stdout, _, error := capture.Exec({command = {"odin", "root"}}, context.temp_allocator)
     if error != nil {
         return
     }
@@ -146,7 +147,7 @@ WebBuildTry :: proc(config: WebBuildConfig) -> WebBuildResult {
     // wasm SIMD is in every current browser: with it `simd` (font, demo_kit) runs its 16 byte text kernels, without it the build still links and uses the scalar ones
     append(&command, "-target-features:simd128")
     append(&command, ..config.odin_arguments)
-    state, _, errors, error := os.process_exec({command = command[:]}, context.temp_allocator)
+    state, _, errors, error := capture.Exec({command = command[:]}, context.temp_allocator)
     if error != nil || state.exit_code != 0 {
         return {message = fmt.tprintf("web_build: building main.wasm failed\n%s", string(errors))}
     }
@@ -265,7 +266,7 @@ test_a_program_that_uses_simd_or_font_links_without_the_simd128_flag :: proc(t: 
         source: string = fmt.tprintf("package probe\n\n%s\n\nmain :: proc() {{\n\t%s\n}}\n", probe.imports, probe.body)
         testing.expect_value(t, os.write_entire_file(fmt.tprintf("%s/probe.odin", directory), source), nil)
         command: []string = {"odin", "build", directory, fmt.tprintf("-out:%s/probe.wasm", directory), "-target:js_wasm32", fmt.tprintf("-collection:odin_utilities=%s", root)}
-        state, _, errors, error := os.process_exec({command = command}, context.temp_allocator)
+        state, _, errors, error := capture.Exec({command = command}, context.temp_allocator)
         testing.expectf(t, error == nil && state.exit_code == 0, "%s does not link for js_wasm32 without -target-features:simd128: %s", probe.name, string(errors))
         testing.expectf(t, os.exists(fmt.tprintf("%s/probe.wasm", directory)), "%s: no wasm", probe.name)
     }

@@ -10,6 +10,7 @@ package build_lib
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import capture "../../../../process_capture"
 
 main :: proc() {
     here: string = #directory
@@ -86,7 +87,7 @@ main :: proc() {
 // The web build (js_wasm32): one relocatable object, compiled with Odin's libc shim as the sysroot like vendor/box3d/src/build.sh does, without SIMD.
 // Skipped with a note when clang cannot target wasm, wasm-ld or the shim is missing: only the web build needs it.
 buildWasm :: proc(source: string, lib_dir: string, object_dir: string) {
-    root_state, root_output, _, root_err := os.process_exec({command = {"odin", "root"}}, context.temp_allocator)
+    root_state, root_output, _, root_err := capture.Exec({command = {"odin", "root"}}, context.temp_allocator)
     shim: string = ""
     // Odin ships a wasm-ld in its bin folder on Windows, used when none is in the PATH
     linker: string = "wasm-ld"
@@ -159,12 +160,12 @@ fetch :: proc(source: string) {
 }
 
 have :: proc(program: string) -> bool {
-    state, _, _, err := os.process_exec({command = {program, "--version"}}, context.temp_allocator)
+    state, _, _, err := capture.Exec({command = {program, "--version"}}, context.temp_allocator)
     return err == nil && state.exit_code == 0
 }
 
 run :: proc(command: []string) -> bool {
-    state, _, stderr, err := os.process_exec({command = command}, context.temp_allocator)
+    state, _, stderr, err := capture.Exec({command = command}, context.temp_allocator)
     if err != nil || state.exit_code != 0 {
         fmt.eprintln("failed:", strings.join(command, " ", context.temp_allocator))
         fmt.eprintln(string(stderr))

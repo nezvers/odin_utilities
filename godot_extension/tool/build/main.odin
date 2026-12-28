@@ -11,6 +11,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import capture "../../../process_capture"
 
 main :: proc() {
     package_path, project: string
@@ -68,7 +69,7 @@ main :: proc() {
     command: [dynamic]string
     append(&command, "odin", "build", package_path, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", output))
     if release { append(&command, "-o:speed") }
-    state, _, errors, run_error := os.process_exec({command = command[:]}, context.temp_allocator)
+    state, _, errors, run_error := capture.Exec({command = command[:]}, context.temp_allocator)
     if run_error != nil || state.exit_code != 0 { fail(fmt.tprintf("the build failed:\n%s", string(errors))) }
     fmt.printfln("built %s", output)
 
@@ -82,7 +83,7 @@ main :: proc() {
     }
     if import_project {
         // Godot lists the extensions it loads when it imports the project
-        _, _, _, _ = os.process_exec({command = {"godot", "--headless", "--path", project, "--import"}}, context.temp_allocator)
+        _, _, _, _ = capture.Exec({command = {"godot", "--headless", "--path", project, "--import"}}, context.temp_allocator)
         fmt.println("imported the project")
     }
 }
