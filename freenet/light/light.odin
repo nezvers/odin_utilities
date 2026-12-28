@@ -386,6 +386,11 @@ lightBegin :: proc(light: ^Light, now_ms: i64) {
         lightSetError(light, "no socket")
         return
     }
+    // a gateway on this computer (the fake one of the tests) needs no more than the loopback address; an unbound socket would take all interfaces at
+    // its first send, and Windows asks the person about the firewall for that (once per exe path)
+    if endpoint.address == net.Address(net.IP4_Loopback) {
+        net.bind(socket, {address = net.IP4_Loopback, port = 0})
+    }
     net.set_blocking(socket, false)
     light.socket = socket
     aes.init_gcm(&light.recv_ctx, light.session_key[:])
