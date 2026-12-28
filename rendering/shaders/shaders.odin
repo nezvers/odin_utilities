@@ -16,6 +16,8 @@ OVERLAY_GLSL :: #load("overlay.glsl", string)
 OVERLAY_HLSL :: #load("overlay.hlsl", string)
 HIGHLIGHT_GLSL :: #load("highlight.glsl", string)
 HIGHLIGHT_HLSL :: #load("highlight.hlsl", string)
+WORLD_TEXT_GLSL :: #load("world_text.glsl", string)
+WORLD_TEXT_HLSL :: #load("world_text.hlsl", string)
 
 // Room for `AmbientOcclusionSettingsHead`: two rows of four numbers in %.9e and the words around them
 AO_SETTINGS_HEAD_SIZE :: 512

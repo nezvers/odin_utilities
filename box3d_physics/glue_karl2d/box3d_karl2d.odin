@@ -21,6 +21,13 @@ import rk "../../rendering/glue_karl2d"
 import rp "../../rendering/projected"
 import rshaders "../../rendering/shaders"
 
+// The face of the labels: the font every demo_kit demo draws its text with
+@(private = "file")
+TEXT_FONT :: #load("../../assets/fonts/FiraCode-Regular.ttf")
+// The layout of a frame's labels (1 MB, static: the Renderer may live anywhere)
+@(private = "file")
+text_glyphs: [b3o.GPU_TEXT_CAPACITY]rp.TextGlyph
+
 @(private)
 SHAPES_GLSL :: #load("shaders/shapes_karl2d.glsl", string)
 @(private)
@@ -56,6 +63,7 @@ Renderer :: struct {
     sky_buffer:  k2.R3d_Instance_Buffer,                // the sky's one instance (zeros: the shader reads the material)
     overlays:    rk.Overlays,                           // lines and points against the prepass depth (b3o.gpu_overlays)
     highlight:   rk.Highlight,                          // the selected body's outline against the prepass depth (b3o.gpu_outline)
+    text:        rk.WorldText,                          // the labels in the scene with a halo (b3o.gpu_text)
     selected:    [b3o.GpuKind]k2.R3d_Instance_Buffer,   // its instances, written once a frame
 }
 
@@ -129,6 +137,7 @@ RendererInit :: proc(r: ^Renderer) -> bool {
         r.selected[kind], outline_ok = k2.r3d_instance_buffer_create(b3o.GPU_HIGHLIGHT_TRIANGLE_CAPACITY if kind == .TRIANGLE else b3o.GPU_HIGHLIGHT_CAPACITY, INSTANCE_TEXELS)
     }
     b3o.gpu_outline = outline_ok
+    b3o.gpu_text = rk.WorldTextLoad(&r.text, TEXT_FONT, text_glyphs[:])
     return true
 }
 
@@ -151,6 +160,8 @@ RendererUnload :: proc(r: ^Renderer) {
         if buffer != {} { k2.r3d_instance_buffer_destroy(buffer) }
     }
     b3o.gpu_outline = false
+    rk.WorldTextUnload(&r.text)
+    b3o.gpu_text = false
     rk.TargetUnload(&r.probe)
     if r.ibl != {} { k2.destroy_texture(r.ibl) }
     if r.cube != {} { k2.r3d_mesh_destroy(r.cube) }
@@ -326,6 +337,8 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     }
     overlays: []rp.Overlay = b3o.GpuOverlays()
     rk.OverlaysUpload(&r.overlays, overlays)
+    text_count: int = rp.TextGlyphs(b3o.GpuTextList(), &r.text.atlas, r.text.glyphs) if b3o.gpu_text else 0
+    rk.WorldTextUpload(&r.text, r.text.glyphs[:text_count])
     highlight: bool = b3o.gpu_outline && b3o.GpuHighlightAny()
     if highlight {
         for kind in b3o.GpuKind {
@@ -369,6 +382,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     }
     if highlight { rk.HighlightDraw(&r.highlight, rk.HIGHLIGHT_SELECT_COLOR, rk.HIGHLIGHT_SELECT_THICKNESS) }
     if depth_ok { rk.OverlaysDraw(&r.overlays, overlays, frame.fov_degrees, r.ao.depth.texture.texture) }
+    rk.WorldTextDraw(&r.text, r.text.glyphs[:text_count])
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
     return &r.target.texture.texture

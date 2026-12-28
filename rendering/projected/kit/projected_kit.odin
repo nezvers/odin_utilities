@@ -40,7 +40,7 @@ Draw :: proc(ctx: ^kit.Context, list: ^rp.List, font_size: f32 = 14) {
         dot: ^rp.Dot = &list.dots[i]
         kit.DrawCircle(ctx, dot.position, dot.size * 0.5, dot.color)
     }
-    for i in 0 ..< list.label_count {
+    for i in 0 ..< (0 if list.text_gpu else list.label_count) {
         label: ^rp.Label = &list.labels[i]
         kit.DrawText(ctx, string(label.text[:label.length]), label.position, font_size, label.color)
     }

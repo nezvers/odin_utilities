@@ -225,6 +225,10 @@ script_head: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_overlays && len(b3_odin.GpuOverlays()) > 0)
     }, "the lines and points are drawn by the GPU against the scene's depth"),
+    // labels: every drawer with a scene has the world text (it needs no prepass), and the list hands its labels to it, not to the kit
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_text && b3_odin.GpuTextList().text_gpu)
+    }, "the labels are drawn by the GPU with a halo, anchored in the world"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         b3_odin.gpu_render.ao_resolution = .AUTO
         return true
@@ -333,7 +337,10 @@ buildScript :: proc "contextless" () {
         script_buffer[count + 2] = kit.Check(proc(ctx: ^kit.Context) -> bool {
             return !drawer_ready || scene_drawer.occlusion == nil || b3_odin.gpu_overlays
         }, "the depth aware lines and points are drawn in the browser (their program compiled)")
-        count += 3
+        script_buffer[count + 3] = kit.Check(proc(ctx: ^kit.Context) -> bool {
+            return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_text && b3_odin.GpuTextList().text_gpu)
+        }, "the labels are drawn in the browser (the text program compiled, the atlas baked)")
+        count += 4
         demo_samples.script = script_buffer[:count]
         demos = {demo_samples}
         return

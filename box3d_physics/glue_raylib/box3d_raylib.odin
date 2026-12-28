@@ -16,6 +16,13 @@ import b3o ".."
 import rr "../../rendering/glue_raylib"
 import rp "../../rendering/projected"
 
+// The face of the labels: the font every demo_kit demo draws its text with
+@(private = "file")
+TEXT_FONT :: #load("../../assets/fonts/FiraCode-Regular.ttf")
+// The layout of a frame's labels (1 MB, static: the Renderer may live anywhere)
+@(private = "file")
+text_glyphs: [b3o.GPU_TEXT_CAPACITY]rp.TextGlyph
+
 @(private)
 VERTEX_HEAD :: `#version 330
 layout(location = 0) in vec3 in_pos;
@@ -301,6 +308,7 @@ Renderer :: struct {
     target:    rr.RenderTarget,
     overlays:  rr.Overlays,             // lines and points against the prepass depth (b3o.gpu_overlays; desktop GL, as the occlusion)
     highlight: rr.Highlight,            // the selected body's outline against the prepass depth (b3o.gpu_outline)
+    text:      rr.WorldText,            // the labels in the scene with a halo (b3o.gpu_text; desktop GL, as the overlays)
 }
 
 @(private)
@@ -346,6 +354,7 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     // the overlays test against the occlusion's depth prepass, so they need its passes; the outline needs its depth targets
     b3o.gpu_overlays = r.ao_ok && rr.OverlaysLoad(&r.overlays, b3o.GPU_OVERLAY_CAPACITY)
     b3o.gpu_outline = r.ao_ok && rr.HighlightLoad(&r.highlight)
+    b3o.gpu_text = rr.WorldTextLoad(&r.text, TEXT_FONT, text_glyphs[:])
     if !rr.ShadowMapResize(&r.shadow, 1) { return false }
     if !rr.InstanceBufferLoad(&r.instances, b3o.GPU_TRIANGLE_CAPACITY, size_of(b3o.GpuInstance), 6) { return false }
     corners: [8][3]f32 = b3o.GPU_CUBE_CORNERS
@@ -372,6 +381,8 @@ RendererUnload :: proc(r: ^Renderer) {
     b3o.gpu_overlays = false
     rr.HighlightUnload(&r.highlight)
     b3o.gpu_outline = false
+    rr.WorldTextUnload(&r.text)
+    b3o.gpu_text = false
     rr.ShadowMapUnload(&r.shadow)
     if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
     rr.InstanceShapeUnload(&r.cube)
@@ -618,6 +629,10 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     rlgl.DisableDepthTest()
     if highlight { rr.HighlightDraw(&r.highlight, rr.HIGHLIGHT_SELECT_COLOR, rr.HIGHLIGHT_SELECT_THICKNESS) }
     if depth_ok { rr.OverlaysDraw(&r.overlays, overlays, view_proj, rl.Matrix(frame.view), frame.fov_degrees, width, height, r.ao.depth.texture) }
+    if b3o.gpu_text {
+        count: int = rp.TextGlyphs(b3o.GpuTextList(), &r.text.atlas, r.text.glyphs)
+        rr.WorldTextDraw(&r.text, r.text.glyphs[:count], view_proj, rl.Matrix(frame.view), width, height)
+    }
     rl.EndTextureMode()
     return &r.target.texture.texture
 }

@@ -36,4 +36,6 @@ Overlays (`overlay.odin`, desktop, as the ambient occlusion): lines and points o
 
 Highlight (`highlight.odin`, desktop): the outline of a selected body as in the official samples (`post/highlight_outline.glsl`): `HighlightLoad(&h)`, `HighlightFit(&h, width, height)`, then between `HighlightDepthBegin(&h)` and `HighlightDepthEnd(&h)` the caller draws the selected shapes with its depth only programs into an R32F target (no depth test against the scene: the mask is the whole projection, so a body behind a wall is ringed too), and after the scene `HighlightDraw(&h, HIGHLIGHT_SELECT_COLOR, HIGHLIGHT_SELECT_THICKNESS)` rings the mask with a full screen triangle (premultiplied). On the web the load fails.
 
+World text (`world_text.odin`, desktop): labels with a halo at their world anchors (`projected` world_text.odin): `WorldTextLoad(&t, font_bytes, glyphs[:])` bakes the atlas and makes the program (the glyph storage is the caller's), each frame `count := rp.TextGlyphs(&list, &t.atlas, t.glyphs)` and `WorldTextDraw(&t, t.glyphs[:count], view_proj, view, width, height)` into the scene's framebuffer, over everything. On the web the load fails.
+
 `GpuWait()` waits until the GPU finished what was sent before (glFinish; nothing on the web), for timing a draw.
