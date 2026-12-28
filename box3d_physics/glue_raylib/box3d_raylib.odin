@@ -45,20 +45,6 @@ FRAGMENT_OUT :: `
 #endif
 `
 
-// The impostors write their traced depth, which turns the early depth test off; the trace never comes out nearer than the proxy face
-// it runs on (a face seen from outside), so the promise of a depth only greater lets the driver keep the test
-B3_CONSERVATIVE :: #config(B3_CONSERVATIVE, false)
-
-@(private="file")
-VERSION_LINE :: "#version 330\n"
-
-@(private="file")
-CONSERVATIVE_DEPTH :: `#ifdef GL_ARB_conservative_depth
-#extension GL_ARB_conservative_depth : enable
-layout(depth_greater) out float gl_FragDepth;
-#endif
-`
-
 @(private)
 FRAGMENT_HEAD :: `#version 330
 uniform mat4 u_view_proj;
@@ -335,15 +321,9 @@ Renderer :: struct {
 }
 
 @(private)
-programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: string, conservative: bool = false) -> bool {
+programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: string) -> bool {
     vertex: cstring = strings.clone_to_cstring(strings.concatenate({VERTEX_HEAD, define, vertex_main}, context.temp_allocator), context.temp_allocator)
-    head: string = FRAGMENT_HEAD
-    if conservative && B3_CONSERVATIVE {
-        // the extension directive has to come before any other token of the program
-        assert(strings.has_prefix(head, VERSION_LINE))
-        head = strings.concatenate({VERSION_LINE, CONSERVATIVE_DEPTH, head[len(VERSION_LINE):]}, context.temp_allocator)
-    }
-    fragment: cstring = strings.clone_to_cstring(strings.concatenate({head, define, FRAGMENT_OUT, b3o.GPU_SHAPES_GLSL, fragment_main}, context.temp_allocator), context.temp_allocator)
+    fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, define, FRAGMENT_OUT, b3o.GPU_SHAPES_GLSL, fragment_main}, context.temp_allocator), context.temp_allocator)
     p.shader = rl.LoadShaderFromMemory(vertex, fragment)
     if !rl.IsShaderValid(p.shader) { return false }
     p.view_proj = rl.GetShaderLocation(p.shader, "u_view_proj")
@@ -367,8 +347,8 @@ programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: str
 // After InitWindow. False when a shader did not compile.
 RendererInit :: proc(r: ^Renderer) -> bool {
     ok: bool = programLoad(&r.programs[.CUBE], CUBE_VERTEX, CUBE_FRAGMENT, "") &&
-        programLoad(&r.programs[.SPHERE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "", true) &&
-        programLoad(&r.programs[.CAPSULE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "#define CAPSULE\n", true) &&
+        programLoad(&r.programs[.SPHERE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "") &&
+        programLoad(&r.programs[.CAPSULE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "#define CAPSULE\n") &&
         programLoad(&r.programs[.TRIANGLE], TRIANGLE_VERTEX, TRIANGLE_FRAGMENT, "") &&
         programLoad(&r.sky, SKY_VERTEX, SKY_FRAGMENT, "")
     if !ok { return false }
