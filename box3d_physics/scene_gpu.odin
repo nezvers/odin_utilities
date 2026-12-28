@@ -16,6 +16,7 @@ GPU_SHAPES_GLSL :: rshaders.LIGHTING_GLSL + #load("shaders/shapes.glsl", string)
 GPU_SHAPE_CAPACITY :: 1 << 15
 GPU_TRIANGLE_CAPACITY :: 1 << 18
 GPU_OVERLAY_CAPACITY :: 1 << 14     // lines and points a drawer keeps in one buffer (more are drawn in runs)
+GPU_EDGE_CAPACITY :: 1 << 15        // shape edges a drawer keeps in one buffer (more are drawn in runs or from memory)
 GPU_TEXT_CAPACITY :: MAX_LABELS * LABEL_LENGTH  // glyphs of the labels of a frame at most (rendering projected world_text.odin)
 GPU_HIGHLIGHT_CAPACITY :: 1 << 12           // instances of the selected body per kind (its outline), more are left out
 GPU_HIGHLIGHT_TRIANGLE_CAPACITY :: 1 << 15  // its triangles (a mesh body)

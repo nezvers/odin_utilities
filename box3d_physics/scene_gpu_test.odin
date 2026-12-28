@@ -209,7 +209,11 @@ test_edges_are_drawn_only_where_the_list_keeps_overlays :: proc(t: ^testing.T) {
     DrawBegin(&camera)
     testing.expect(t, DrawEdgesOn(), "edges with overlays")
     DrawEdge({0, 0, 0}, {1, 0, 0}, EDGE_HULL_COLOR)
-    testing.expect_value(t, len(GpuOverlays()), 1)
-    testing.expect_value(t, GpuOverlays()[0].a.w, f32(EDGE_THICKNESS))
+    // in storage of their own, so a drawer can draw them before the transparent shapes; the sample lines keep theirs
+    testing.expect_value(t, len(GpuOverlays()), 0)
+    testing.expect_value(t, len(GpuEdges()), 1)
+    testing.expect_value(t, GpuEdges()[0].a.w, f32(EDGE_THICKNESS))
+    testing.expect_value(t, GpuEdges()[0].flags.y, f32(OverlayOcclusion.Hide))
     DrawBegin(nil)
+    testing.expect_value(t, len(GpuEdges()), 0)
 }

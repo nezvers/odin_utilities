@@ -30,6 +30,7 @@ Overlays :: struct {
     quad:   k2.R3d_Mesh,
     buffer: k2.R3d_Instance_Buffer,
     capacity: int,
+    borrowed: bool,         // the shader and the quad are another set's (`OverlaysLoadSharing`)
 }
 
 // After the layer started (`r3d_init`): the shader, the quad and a buffer of `capacity` overlays (64 bytes each; a draw of more draws the rest
@@ -57,9 +58,20 @@ OverlaysLoad :: proc(o: ^Overlays, capacity: int) -> bool {
     return ok
 }
 
+// A second set over the shader and quad of `program` (loaded) with a buffer of its own, for overlays drawn at another point of the frame: the
+// buffer is written before the scene, so one buffer cannot hold two sets. Unload it before `program`.
+OverlaysLoadSharing :: proc(o: ^Overlays, program: ^Overlays, capacity: int) -> bool {
+    if program.shader == {} { return false }
+    ok: bool
+    o.buffer, ok = k2.r3d_instance_buffer_create(capacity, OVERLAY_TEXELS)
+    if !ok { return false }
+    o.shader, o.quad, o.capacity, o.borrowed = program.shader, program.quad, capacity, true
+    return true
+}
+
 OverlaysUnload :: proc(o: ^Overlays) {
-    if o.shader != {} { k2.r3d_shader_destroy(o.shader) }
-    if o.quad != {} { k2.r3d_mesh_destroy(o.quad) }
+    if o.shader != {} && !o.borrowed { k2.r3d_shader_destroy(o.shader) }
+    if o.quad != {} && !o.borrowed { k2.r3d_mesh_destroy(o.quad) }
     if o.buffer != {} { k2.r3d_instance_buffer_destroy(o.buffer) }
     o^ = {}
 }

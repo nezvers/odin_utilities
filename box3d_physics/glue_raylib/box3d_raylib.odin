@@ -598,9 +598,10 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     view_proj: rl.Matrix = rl.Matrix(perspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
     r.ao.result = 0
     overlays: []rp.Overlay = b3o.GpuOverlays()
+    edges: []rp.Overlay = b3o.GpuEdges()
     depth_ok: bool = false
     highlight: bool = b3o.gpu_outline && b3o.GpuHighlightAny()
-    if (frame.ao || len(overlays) > 0) && r.ao_ok && rr.AoFit(&r.ao, width, height) {
+    if (frame.ao || len(overlays) > 0 || len(edges) > 0) && r.ao_ok && rr.AoFit(&r.ao, width, height) {
         depth_ok = true
         ao_frame: b3o.GpuFrame = frame
         if !frame.ao {
@@ -636,6 +637,11 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         drawKind(r, kind, opaque, scene, view_proj)
     }
     drawSky(r, scene, view_proj, aspect)
+    // the edges of the opaque shapes in linear light, under the transparent shapes, as `RenderEdgesInMSAA` of the official renderer
+    if hdr && depth_ok {
+        rr.OverlaysDraw(&r.overlays, edges, view_proj, rl.Matrix(frame.view), frame.fov_degrees, width, height, r.ao.depth.texture)
+        rlgl.EnableDepthTest()
+    }
     rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
     rlgl.DisableDepthMask()
     for kind in b3o.GpuKind {
@@ -651,6 +657,8 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         rr.ToneMapDraw(&r.tone, frame.tone)
     }
     if highlight { rr.HighlightDraw(&r.highlight, rr.HIGHLIGHT_SELECT_COLOR, rr.HIGHLIGHT_SELECT_THICKNESS) }
+    // without the float target the edges go over the tone mapped scene (their linear colours read as display colours there)
+    if depth_ok && !hdr { rr.OverlaysDraw(&r.overlays, edges, view_proj, rl.Matrix(frame.view), frame.fov_degrees, width, height, r.ao.depth.texture) }
     if depth_ok { rr.OverlaysDraw(&r.overlays, overlays, view_proj, rl.Matrix(frame.view), frame.fov_degrees, width, height, r.ao.depth.texture) }
     if b3o.gpu_text {
         count: int = rp.TextGlyphs(b3o.GpuTextList(), &r.text.atlas, r.text.glyphs)
