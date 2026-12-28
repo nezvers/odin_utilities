@@ -13,6 +13,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import spacetimedb "../../../../spacetimedb"
+import pcap "../../../../process_capture"
 
 LIBRARY :: #directory + "../.."
 PROJECT :: LIBRARY + "/arena_project"
@@ -37,7 +38,7 @@ fail :: proc(message: string) {
 }
 
 run :: proc(command: []string) -> (text: string, ok: bool) {
-    state, output, errors, error := os.process_exec({command = command}, context.temp_allocator)
+    state, output, errors, error := pcap.Exec({command = command}, context.temp_allocator)
     return strings.concatenate({string(output), string(errors)}, context.temp_allocator), error == nil && state.exit_code == 0
 }
 

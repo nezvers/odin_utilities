@@ -8,6 +8,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import "core:testing"
+import pcap "../../../process_capture"
 
 // The template is the test of the library too: a change of godot_extension or of its engine wrappers runs this, also when only changed packages are tested.
 // tool/test: covers "../.." "../../engine"
@@ -15,7 +16,7 @@ PROJECT :: #directory + "../godot_project"
 
 @(test)
 test_the_template_extension_works_in_godot :: proc(t: ^testing.T) {
-    version, _, _, version_error := os.process_exec({command = {"godot", "--version"}}, context.temp_allocator)
+    version, _, _, version_error := pcap.Exec({command = {"godot", "--version"}}, context.temp_allocator)
     if version_error != nil || version.exit_code != 0 {
         fmt.println("SKIPPED: no godot in PATH")
         return
@@ -28,17 +29,17 @@ test_the_template_extension_works_in_godot :: proc(t: ^testing.T) {
     } else {
         library: string = PROJECT + "/bin/libgdextension_template.so"
     }
-    build, _, build_errors, build_error := os.process_exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", library)}}, context.temp_allocator)
+    build, _, build_errors, build_error := pcap.Exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", library)}}, context.temp_allocator)
     testing.expectf(t, build_error == nil && build.exit_code == 0, "the extension builds: %s", string(build_errors))
 
     // the first run of a project imports it: that writes the list of extensions that Godot loads
-    _, _, _, _ = os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--import"}}, context.temp_allocator)
-    state, output, errors, run_error := os.process_exec({command = {"godot", "--headless", "--quit-after", "600", "--path", PROJECT, "--script", "test.gd"}}, context.temp_allocator)
+    _, _, _, _ = pcap.Exec({command = {"godot", "--headless", "--path", PROJECT, "--import"}}, context.temp_allocator)
+    state, output, errors, run_error := pcap.Exec({command = {"godot", "--headless", "--quit-after", "600", "--path", PROJECT, "--script", "test.gd"}}, context.temp_allocator)
     text: string = strings.concatenate({string(output), string(errors)}, context.temp_allocator)
     testing.expectf(t, run_error == nil && state.exit_code == 0 && strings.contains(text, "PASS"), "test.gd passes:\n%s", text)
 
     // the scene that is the testing ground runs too (headless it quits by itself)
-    scene, scene_output, scene_errors, scene_error := os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--quit-after", "600"}}, context.temp_allocator)
+    scene, scene_output, scene_errors, scene_error := pcap.Exec({command = {"godot", "--headless", "--path", PROJECT, "--quit-after", "600"}}, context.temp_allocator)
     scene_text: string = strings.concatenate({string(scene_output), string(scene_errors)}, context.temp_allocator)
     testing.expectf(t, scene_error == nil && scene.exit_code == 0 && strings.contains(scene_text, "get -> 12") && strings.contains(scene_text, "moved to (300.0, 200.0)"), "main.tscn runs and the tween arrives:\n%s", scene_text)
 
@@ -54,12 +55,12 @@ test_the_template_extension_works_in_godot :: proc(t: ^testing.T) {
     // library in bin/ with the second build: the next run of this test builds the first one again.
     next_library, _ := strings.replace(library, "/bin/", "/bin_next/", 1, context.temp_allocator)
     os.make_directory_all(PROJECT + "/bin_next")
-    next_build, _, next_errors, next_error := os.process_exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", "-define:TEMPLATE_VERSION=2", "-define:TEMPLATE_EXTRA=get_class", "-define:TEMPLATE_SIGNAL=script_changed", fmt.tprintf("-out:%s", next_library)}}, context.temp_allocator)
+    next_build, _, next_errors, next_error := pcap.Exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", "-define:TEMPLATE_VERSION=2", "-define:TEMPLATE_EXTRA=get_class", "-define:TEMPLATE_SIGNAL=script_changed", fmt.tprintf("-out:%s", next_library)}}, context.temp_allocator)
     testing.expectf(t, next_error == nil && next_build.exit_code == 0, "the second build compiles: %s", string(next_errors))
     loaded_path, loaded_error := filepath.abs(library, context.temp_allocator)
     next_path, next_path_error := filepath.abs(next_library, context.temp_allocator)
     testing.expect(t, loaded_error == nil && next_path_error == nil)
-    reload, reload_output, reload_errors, reload_error := os.process_exec({command = {"godot", "--headless", "--editor", "--quit-after", "1200", "--path", PROJECT, "--", next_path, loaded_path}}, context.temp_allocator)
+    reload, reload_output, reload_errors, reload_error := pcap.Exec({command = {"godot", "--headless", "--editor", "--quit-after", "1200", "--path", PROJECT, "--", next_path, loaded_path}}, context.temp_allocator)
     reload_text: string = strings.concatenate({string(reload_output), string(reload_errors)}, context.temp_allocator)
     testing.expectf(t, reload_error == nil && reload.exit_code == 0 && strings.contains(reload_text, "PASS"), "the hot reload test passes:\n%s", reload_text)
     testing.expectf(t, strings.contains(reload_text, "Counter.get_class is not registered"), "the method named like one of Object is refused:\n%s", reload_text)

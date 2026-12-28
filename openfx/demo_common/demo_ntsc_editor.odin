@@ -33,6 +33,7 @@ import ntsc "../example_ntsc"
 import ui "../../immediate_ui"
 import ui_default "../../immediate_ui/default_style"
 import ui_kit "../../immediate_ui/kit"
+import pcap "../../process_capture"
 
 @(private="package")
 demo_ntsc_editor: kit.Demo = {
@@ -1814,12 +1815,12 @@ editorScript: []kit.Step = {
         defer os.remove_all(folder)
         if os.make_directory_all(folder) != nil { return false }
         clip: string = fmt.tprintf("%s/clip.mp4", folder)
-        made, _, _, made_error := os.process_exec({command = {ffmpeg.path, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=0.5:size=160x120:rate=10", "-pix_fmt", "yuv420p", clip}}, context.temp_allocator)
+        made, _, _, made_error := pcap.Exec({command = {ffmpeg.path, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=0.5:size=160x120:rate=10", "-pix_fmt", "yuv420p", clip}}, context.temp_allocator)
         if made_error != nil || made.exit_code != 0 { return false }
         s: ^EditorState = editor
         editorVideoStart(s, clip, fmt.tprintf("%s/clip_ntsc.mp4", folder))
         editorWait(s)
-        counted, count, _, count_error := os.process_exec({command = {ffmpeg_setup.FfprobeOf(ffmpeg.path), "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", fmt.tprintf("%s/clip_ntsc.mp4", folder)}}, context.temp_allocator)
+        counted, count, _, count_error := pcap.Exec({command = {ffmpeg_setup.FfprobeOf(ffmpeg.path), "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", fmt.tprintf("%s/clip_ntsc.mp4", folder)}}, context.temp_allocator)
         return s.video.ok && s.video.frames == 5 && count_error == nil && counted.exit_code == 0 && strings.trim_space(string(count)) == "5"
     }, "a video is cut, rendered through the chain frame by frame and encoded again (5 frames)"),
 }

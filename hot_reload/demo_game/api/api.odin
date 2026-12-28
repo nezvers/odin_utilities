@@ -3,7 +3,7 @@
 package demo_game_api
 
 import "core:fmt"
-import "core:os"
+import pcap "../../../process_capture"
 
 Vec2 :: [2]f32
 Rect :: [4]f32     // x, y, width, height
@@ -27,7 +27,7 @@ BuildGameDll :: proc(dll_path: string, defines: ..string) -> bool {
     append(&command, "odin", "build", GAME_DIRECTORY, "-build-mode:dll", fmt.tprintf("-out:%s", dll_path))
     append(&command, ..defines)
 
-    state, _, errors, err := os.process_exec({command = command[:]}, context.allocator)
+    state, _, errors, err := pcap.Exec({command = command[:]}, context.allocator)
     defer delete(errors)
     if err != nil || state.exit_code != 0 {
         fmt.eprintfln("Building the demo game failed:\n%s", string(errors))

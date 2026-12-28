@@ -18,6 +18,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import pcap "../process_capture"
 
 ReleaseOptions :: struct {
     executable: string,     // the browser, empty - looked up in the usual install folders
@@ -66,11 +67,11 @@ copyFolder :: proc(from, to: string) -> bool {
         return false
     }
     when ODIN_OS == .Windows {
-        state, _, _, error := os.process_exec({command = {"robocopy", nativePath(absolute_from), nativePath(absolute_to), "/MIR", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"}}, context.temp_allocator)
+        state, _, _, error := pcap.Exec({command = {"robocopy", nativePath(absolute_from), nativePath(absolute_to), "/MIR", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"}}, context.temp_allocator)
         return error == nil && state.exit_code < 8
     } else {
         os.remove_all(absolute_to)
-        state, _, _, error := os.process_exec({command = {"cp", "-R", absolute_from, absolute_to}}, context.temp_allocator)
+        state, _, _, error := pcap.Exec({command = {"cp", "-R", absolute_from, absolute_to}}, context.temp_allocator)
         return error == nil && state.exit_code == 0
     }
 }
@@ -78,7 +79,7 @@ copyFolder :: proc(from, to: string) -> bool {
 @(private)
 copyToClipboard :: proc(text: string) -> bool {
     when ODIN_OS == .Windows {
-        state, _, _, error := os.process_exec({command = {"powershell", "-NoProfile", "-Command", fmt.tprintf("Set-Clipboard -Value '%s'", text)}}, context.temp_allocator)
+        state, _, _, error := pcap.Exec({command = {"powershell", "-NoProfile", "-Command", fmt.tprintf("Set-Clipboard -Value '%s'", text)}}, context.temp_allocator)
         return error == nil && state.exit_code == 0
     } else {
         return false
@@ -206,7 +207,7 @@ releaseFirefox :: proc(config: ExtensionConfig, stage, executable: string, optio
         append(&command, "cmd", "/c")
     }
     append(&command, "npx", "--yes", "web-ext", "sign", "--source-dir", nativePath(absolute_stage), "--artifacts-dir", nativePath(artifacts), "--channel", "unlisted")
-    state, stdout, errors, error := os.process_exec({command = command[:]}, context.temp_allocator)
+    state, stdout, errors, error := pcap.Exec({command = command[:]}, context.temp_allocator)
     if error != nil || state.exit_code != 0 {
         fmt.eprintfln("browser_extension: signing failed\n%s\n%s", string(stdout), string(errors))
         fmt.eprintln("(the version in the config has to be new for every signing: Mozilla refuses one version twice)")

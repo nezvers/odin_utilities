@@ -6,6 +6,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import mux "../.."
+import pcap "../../../process_capture"
 
 // Compares the layout tree with a real tmux: random sequences of split-window (-h -v -b -f -l), kill-pane, resize-pane, resize-window, select-layout
 // (presets and layout strings) are done in a tmux server (in WSL on Windows, distribution `Ubuntu` or ODIN_WSL_DISTRO) and on the `mux` layout, and
@@ -121,7 +122,7 @@ main :: proc() {
         distro: string = os.get_env("ODIN_WSL_DISTRO", context.allocator)
         command = {"wsl", "-d", distro if distro != "" else "Ubuntu", "--", "bash", ShellPath(script_path)}
     }
-    _, _, _, run_error := os.process_exec({command = command}, context.allocator)
+    _, _, _, run_error := pcap.Exec({command = command}, context.allocator)
     if run_error != nil {
         fmt.eprintln("cannot run tmux:", run_error)
         os.exit(2)

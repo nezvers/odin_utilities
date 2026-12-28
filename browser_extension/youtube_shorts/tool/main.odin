@@ -10,6 +10,7 @@ import browser_drive "../../../browser_automation"
 import extension "../.."
 import "../content_drive"
 import "../options_drive"
+import pcap "../../../process_capture"
 
 HELPER_EXECUTABLE :: "youtube_shorts/bin/native/shorts_helper_host.exe" when ODIN_OS == .Windows else "youtube_shorts/bin/native/shorts_helper_host"
 
@@ -162,7 +163,7 @@ buildHelper :: proc() -> bool {
 	command: [dynamic]string
 	command.allocator = context.temp_allocator
 	append(&command, "odin", "build", "youtube_shorts/native_host", fmt.tprintf("-out:%s", HELPER_EXECUTABLE), "-o:speed")
-	state, _, errors, error := os.process_exec({command = command[:]}, context.temp_allocator)
+	state, _, errors, error := pcap.Exec({command = command[:]}, context.temp_allocator)
 	if error != nil || state.exit_code != 0 {
 		fmt.eprintfln("building the download helper failed\n%s", string(errors))
 		return false

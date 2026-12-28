@@ -4,6 +4,7 @@ package ui_figma
 import "core:os"
 import "core:strings"
 import "core:testing"
+import pcap "../../process_capture"
 
 FIXTURES :: #directory + "fixtures/"
 
@@ -27,7 +28,7 @@ test_the_fixture_generates_the_committed_source_and_it_compiles :: proc(t: ^test
     normalized, _ := strings.replace_all(string(golden), "\r\n", "\n", context.temp_allocator)
     testing.expect(t, source == normalized, "the generated source is the committed one (run: odin run immediate_ui/figma/tool -- --in immediate_ui/figma/fixtures/login.json --package login --ui ../../../.. --out immediate_ui/figma/fixtures/generated/login/login.odin)")
     testing.expect_value(t, len(warnings), 3)
-    check, _, check_errors, check_error := os.process_exec({command = {"odin", "check", FIXTURES + "generated/login", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
+    check, _, check_errors, check_error := pcap.Exec({command = {"odin", "check", FIXTURES + "generated/login", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
     testing.expect(t, check_error == nil && check.exit_code == 0, string(check_errors))
 }
 

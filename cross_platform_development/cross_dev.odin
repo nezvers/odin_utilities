@@ -8,6 +8,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
+import pcap "../process_capture"
 
 Tool_Kind :: enum {
     DOWNLOAD,       // an archive this library fetches and checks itself (tool.downloads); without one for this system it is a manual step
@@ -206,7 +207,7 @@ FolderUnder :: proc(root: string, programs: []string, depth := 2, allocator := c
 version_of :: proc(tool: Tool, folder: string) -> (line: string, ok: bool) {
     if tool.version == "" { return "", true }
     program: string = fmt.tprintf("%s/%s", folder, tool.programs[0])
-    state, out, _, error := os.process_exec({command = {program, tool.version}}, context.temp_allocator)
+    state, out, _, error := pcap.Exec({command = {program, tool.version}}, context.temp_allocator)
     if error != nil || state.exit_code != 0 { return "", false }
     text: string = string(out)
     first, _ := strings.split_lines_iterator(&text)
@@ -267,7 +268,7 @@ probe_linux :: proc(tool: Tool, dir: string, allocator := context.temp_allocator
     script: string = fmt.tprintf(`R='%s'; R="${{R/#\~/$HOME}}"
 if [ -n "$R" ] && [ -x "$R/usr/bin/qemu-aarch64" ]; then export LD_LIBRARY_PATH="$R/usr/lib/x86_64-linux-gnu"; "$R/usr/bin/qemu-aarch64" --version | head -1; test -x "$R/usr/bin/aarch64-linux-gnu-gcc"
 else command -v aarch64-linux-gnu-gcc >/dev/null && qemu-aarch64 --version | head -1; fi`, root)
-    state, out, _, error := os.process_exec({command = linux_command(script)}, context.temp_allocator)
+    state, out, _, error := pcap.Exec({command = linux_command(script)}, context.temp_allocator)
     if error != nil || state.exit_code != 0 { return {} }
     text: string = string(out)
     first, _ := strings.split_lines_iterator(&text)

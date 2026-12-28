@@ -19,6 +19,7 @@ import browser_drive "../../../browser_automation"
 import web_build "../../../web_build"
 import web_serve "../../../web_file_server"
 import splats "../.."
+import pcap "../../../process_capture"
 
 // what demo_kit/tool/web builds, and the site beside it (both under the folder of WEB_BUILD_OUT when tool/test sets one, so two runs at once never share them)
 PAGE_SOURCE :: "web_demos/gaussian_splats"
@@ -141,7 +142,7 @@ main :: proc() {
     temp, _ := os.temp_directory(context.temp_allocator)
     program: string = fmt.tprintf("%s/odin_utilities_web_stream_tool_%d.exe", temp, os.get_pid())
     defer os.remove(program)
-    state, stdout, stderr, run_err := os.process_exec({command = {"odin", "run", "demo_kit/tool/web", fmt.tprintf("-out:%s", program), "--", "gaussian_splats", "--check"}}, context.temp_allocator)
+    state, stdout, stderr, run_err := pcap.Exec({command = {"odin", "run", "demo_kit/tool/web", fmt.tprintf("-out:%s", program), "--", "gaussian_splats", "--check"}}, context.temp_allocator)
     // the tool prints its reasons on either stream (a missing karl2d checkout was reported as an empty "did not build")
     if run_err != nil || state.exit_code != 0 { fail(fmt.tprintf("the page did not build: %s %s", strings.trim_space(string(stdout)), strings.trim_space(string(stderr)))) }
     makeSite(measure_file)

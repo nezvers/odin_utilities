@@ -27,6 +27,7 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 import web_serve "../web_file_server"
+import pcap "../process_capture"
 
 INCOMING_CAPACITY :: 8 * 1024 * 1024        // one frame: a screenshot is one
 MESSAGE_CAPACITY :: 8 * 1024 * 1024
@@ -852,7 +853,7 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
         // The browser says why on its own stderr; the driver cannot show it, so run it once more for a second and print what it wrote.
         if os.get_env("CI", context.temp_allocator) != "" && browser != .FIREFOX {
             profile: string = fmt.tprintf("%s/odin_utilities_browser_drive_probe_%d", temp, os.get_pid())
-            _, probe_out, probe_err, _ := os.process_exec({command = {BrowserFind(browser), "--headless=new", "--no-sandbox", "--disable-gpu", fmt.tprintf("--user-data-dir=%s", profile), "--dump-dom", "about:blank"}}, context.temp_allocator)
+            _, probe_out, probe_err, _ := pcap.Exec({command = {BrowserFind(browser), "--headless=new", "--no-sandbox", "--disable-gpu", fmt.tprintf("--user-data-dir=%s", profile), "--dump-dom", "about:blank"}}, context.temp_allocator)
             fmt.eprintfln("PROBE %s stdout: %s", name, string(probe_out))
             fmt.eprintfln("PROBE %s stderr: %s", name, string(probe_err))
         }

@@ -26,6 +26,7 @@ import "core:strconv"
 import "core:strings"
 import "../../../karl2d"
 import kit "../.."
+import pcap "../../../process_capture"
 
 Result :: struct {
     library: string,
@@ -173,7 +174,7 @@ run :: proc(library: string, backend: string, program: string, update: bool, vec
     append(&command, "odin", "run", program, fmt.tprintf("-out:%s", out), "-define:DEMO_TEST=true", "-define:DEMO_CAPTURE=true")
     if update { append(&command, "-define:DEMO_CAPTURE_UPDATE=true") }
     if vector_text != "" { append(&command, fmt.tprintf("-define:DEMO_VECTOR_TEXT=%s", vector_text)) }
-    state, stdout, stderr, err := os.process_exec({command = command[:]}, context.allocator)
+    state, stdout, stderr, err := pcap.Exec({command = command[:]}, context.allocator)
     if err != nil {
         result.error = fmt.aprintf("cannot start odin: %v", err)
         return
