@@ -59,7 +59,7 @@ LinkGatherStunTest :: proc(t: ^testing.T) {
     other := new(Link)
     defer free(other)
     testing.expect(t, LinkInit(link, {loopback_only = true}))
-    testing.expect(t, LinkInit(other))
+    testing.expect(t, LinkInit(other, {loopback_only = true}))
     defer LinkClose(link)
     defer LinkClose(other)
 

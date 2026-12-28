@@ -1129,8 +1129,8 @@ LinkIPv6LoopbackTest :: proc(t: ^testing.T) {
     b: ^Link = new(Link)
     defer free(a)
     defer free(b)
-    testing.expect(t, LinkInit(a))
-    testing.expect(t, LinkInit(b))
+    testing.expect(t, LinkInit(a, {loopback_only = true}))
+    testing.expect(t, LinkInit(b, {loopback_only = true}))
     defer LinkClose(a)
     defer LinkClose(b)
     if !a.has_v6 || !b.has_v6 {
