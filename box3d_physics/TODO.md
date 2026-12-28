@@ -24,3 +24,10 @@ Why: the software projected draw list sorts triangles far to near (painter's alg
 - [x] (done 2026-12-28) Phase 5, the rest: `DrawLineEx`, `DrawPointEx`, `DrawArrowEx`, `DrawCrossEx`, `DrawAabbEx`, `DrawAxesEx` take the thickness unit and occlusion of the C++ (and the arrow its head length), the samples pass what their C++ passes (AGENTS.md "Overlays").
 - [x] (done 2026-12-28) Phase 5: the edge overlay of `shapes/edge.glsl` as overlay lines of the frame (AGENTS.md "Edges").
 - [x] (done 2026-12-28) 4x MSAA on the float scene target, as the official renderer (`gpu_render.msaa`; spheres and capsules by alpha to coverage, fork `create_render_texture(samples)`): box edges anti-aliased, the dark rings around small spheres gone; Steam Deck +0.27 to +0.39 ms on both frameworks (AGENTS.md "Tone map").
+- [ ] (medium) Opaque overdraw: the depth prepass writes a separate R32F (AO, overlays), so the 4x MSAA main pass shades
+  every opaque fragment again. Prepass into the MSAA depth, draw the boxes and triangles with depth EQUAL and no depth
+  writes (the AO keeps its R32F); WebGL 2 keeps today's path if it must. Measure the main opaque pass on the Deck first.
+- [ ] (medium) Conservative depth for the sphere and capsule impostors: the traced depth is always behind the proxy face,
+  so `layout(depth_greater) out float gl_FragDepth` (ARB_conservative_depth; `depth_less` under Karl2D's reverse Z) and
+  `SV_DepthGreaterEqual` / `SV_DepthLessEqual` on D3D11 keep the early depth test that writing depth turns off. A proxy
+  seen from inside (back faces) breaks the promise: draw those without it. WebGL 2 has no such qualifier.

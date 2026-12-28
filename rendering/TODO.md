@@ -43,6 +43,28 @@ Every general 3D feature lives here; `box3d_physics` and the other drawing libra
 
 The notes below are decided limits, kept so nobody picks them up as tasks.
 
+## Review of the frame (2026-12-29)
+
+From a review of forward pipelines and effects (Half-Life: Alyx with 4x MSAA, Fox Engine effects, a deferred
+optimization tutorial), checked against the code; each task starts with a measurement on the Steam Deck. box3d's own
+parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_physics/TODO.md`.
+- [ ] (medium) No clear of targets a pass then writes whole: the Karl2D AO passes clear each target they fully write
+  (`aoPass`), box3d's Karl2D glue clears the display target right before `ToneMapDraw`. Measure first: RDNA2 clears are
+  often metadata only.
+- [ ] (medium) A Bayer dither in the tone map pass against banding in the 8 bit output (the Fox Engine sky dithers with a
+  Bayer matrix): under one display step, 2x2 or 4x4. First look for banding in the sky of the stored pictures; it changes
+  every picture.
+- [ ] (medium) Overdraw of the particle and splat quads (`particles`, `gaussian_splats`): measure the empty share of the
+  quads; tight geometry per sprite texture (a cutout hull), smaller quads, and a half resolution pass with a min and max
+  depth aware upscale (two half resolution layers, as the Fox Engine does on low settings) for soft particles.
+- [ ] (medium) Specular anti-aliasing for models with normal and roughness maps: geometric specular AA (Tokuyoshi and
+  Kaplanyan, after Vlachos and Kaplanyan) in `brdf_evaluate` and `r_ibl`, GLSL and HLSL, and roughness widened from the
+  normal map's mip chain when `texture` makes it (Toksvig). Small for box3d (its roughness is 0.30 and up).
+- [ ] (medium) Shadow casters per cascade: cull the casters that cannot reach a cascade (today every opaque shape is drawn
+  into every cascade); measure the shadow pass on the Deck first.
+- (later: the user's call, it leaves the official Box3D look) Burley diffuse instead of Lambert in `brdf_evaluate` (or as
+  an option for models), and the GT (Uchimura) tone curve beside AgX.
+
 ## Out of scope (decided 2026-12-22)
 - (out of scope) Triangle-pierces-triangle ordering in `projected`: exact depth means splitting triangles at their intersections (pairwise tests or a BSP per frame), which costs what the list exists to avoid; a scene that needs it draws with `software` (per pixel depth).
 - (out of scope) Per triangle ordering of blended parts on the GPU renderers: they sort pieces (Karl2D 128 triangles, raylib 21845), so the Glassy torus shows thin streaks where pieces overlap on screen; exact order needs per triangle sorting or depth peeling.
