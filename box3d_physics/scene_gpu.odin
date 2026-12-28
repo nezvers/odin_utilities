@@ -270,6 +270,12 @@ instanceCenter :: proc "contextless" (kind: GpuKind, instance: ^GpuInstance) -> 
 // End of the frame's recording: the transparent instances of each kind far to near from `eye` (insertion sort on the distances: a frame has
 // few of them; larger runs keep their order)
 GpuSceneFinish :: proc(eye: Vec3) {
+    when B3_OPAQUE_SORT {
+        for kind in GpuKind {
+            opaque, _ := GpuSceneInstances(kind)
+            sortNearFirst(kind, opaque, eye)
+        }
+    }
     for kind in GpuKind {
         _, clear := GpuSceneInstances(kind)
         if len(clear) < 2 || len(clear) > 4096 { continue }
@@ -291,6 +297,43 @@ GpuSceneFinish :: proc(eye: Vec3) {
             clear[j + 1] = value
         }
     }
+}
+
+// The opaque instances near to far, so the depth test of the GPU rejects the hidden fragments before they are shaded
+B3_OPAQUE_SORT :: #config(B3_OPAQUE_SORT, true)
+
+@(private="file")
+gpu_sort_pairs: [2][GPU_SHAPE_CAPACITY][2]u32       // distance key, index; back and forth between the passes
+@(private="file")
+gpu_sort_scratch: [GPU_SHAPE_CAPACITY]GpuInstance
+
+// A stable radix sort on the top 16 bits of the squared distance (a positive float keeps its order as bits; 7 bits of mantissa are
+// about 1 % of the distance, enough for an order of draws). Kinds with more instances than GPU_SHAPE_CAPACITY (mesh triangles) stay
+// as they are.
+@(private="file")
+sortNearFirst :: proc(kind: GpuKind, opaque: []GpuInstance, eye: Vec3) {
+    n: int = len(opaque)
+    if n < 2 || n > GPU_SHAPE_CAPACITY { return }
+    a: [][2]u32 = gpu_sort_pairs[0][:n]
+    b: [][2]u32 = gpu_sort_pairs[1][:n]
+    for &instance, i in opaque {
+        d: Vec3 = instanceCenter(kind, &instance) - eye
+        a[i] = {transmute(u32)Vec3Dot(d, d) >> 16, u32(i)}
+    }
+    for pass in 0 ..< 2 {
+        shift: u32 = u32(pass * 8)
+        counts: [257]int
+        for p in a { counts[((p[0] >> shift) & 0xFF) + 1] += 1 }
+        for k in 1 ..< 257 { counts[k] += counts[k - 1] }
+        for p in a {
+            k: u32 = (p[0] >> shift) & 0xFF
+            b[counts[k]] = p
+            counts[k] += 1
+        }
+        a, b = b, a
+    }
+    for p, i in a { gpu_sort_scratch[i] = opaque[p[1]] }
+    copy(opaque, gpu_sort_scratch[:n])
 }
 
 // What the shaders take besides the instances
