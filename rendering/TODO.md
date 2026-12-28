@@ -62,8 +62,14 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
   normal map's mip chain when `texture` makes it (Toksvig). Small for box3d (its roughness is 0.30 and up).
 - [ ] (medium) Shadow casters per cascade: cull the casters that cannot reach a cascade (today every opaque shape is drawn
   into every cascade); measure the shadow pass on the Deck first.
-- (later: the user's call, it leaves the official Box3D look) Burley diffuse instead of Lambert in `brdf_evaluate` (or as
-  an option for models), and the GT (Uchimura) tone curve beside AgX.
+- [ ] (medium) Burley diffuse as the default in `brdf_evaluate` (Frostbite's renormalized form, roughness drives the
+  grazing retroreflection and the diffuse Fresnel), GLSL and HLSL, with Lambert kept as an option (the look of the
+  official Box3D samples); the matching diffuse in `r_ibl` if the SH term needs it. Compare pictures of both first; it
+  changes every stored picture.
+- [ ] (medium) The GT (Uchimura) tone curve beside AgX: both as options of `r_tonemap`, the default the one that wins a
+  side by side comparison of the stored scenes (dark scenes, bright saturated colours, the sky).
+
+The rule for these (2026-12-29): the best technique is the default; what is already made may stay as an option.
 
 ## Out of scope (decided 2026-12-22)
 - (out of scope) Triangle-pierces-triangle ordering in `projected`: exact depth means splitting triangles at their intersections (pairwise tests or a BSP per frame), which costs what the list exists to avoid; a scene that needs it draws with `software` (per pixel depth).
