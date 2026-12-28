@@ -31,12 +31,14 @@ MeasureCase :: struct {
     ao:      bool,
     quality: rlight.GtaoQuality,
     resolution: b3_odin.GpuAoResolution,
+    float_target: bool,     // false: tone mapped per fragment, no float target (what the target and its pass cost)
 }
 
 @(private)
 MEASURE_CASES :: [?]MeasureCase{
-    {"AO off", false, .High, .FULL}, {"AO Medium", true, .Medium, .FULL}, {"AO High", true, .High, .FULL}, {"AO Ultra", true, .Ultra, .FULL},
-    {"AO Medium half", true, .Medium, .HALF}, {"AO High half", true, .High, .HALF},
+    {"AO off", false, .High, .FULL, true}, {"AO Medium", true, .Medium, .FULL, true}, {"AO High", true, .High, .FULL, true}, {"AO Ultra", true, .Ultra, .FULL, true},
+    {"AO Medium half", true, .Medium, .HALF, true}, {"AO High half", true, .High, .HALF, true},
+    {"AO off, no float target", false, .High, .FULL, false}, {"AO High, no float target", true, .High, .FULL, false},
 }
 
 @(private)
@@ -87,6 +89,7 @@ measureScript :: proc(steps: []kit.Step) -> int {
             b3_odin.gpu_render.ao = c.ao
             b3_odin.gpu_render.ao_quality = c.quality
             b3_odin.gpu_render.ao_resolution = c.resolution
+            b3_odin.gpu_render.float_target = c.float_target
             return true
         }, "the next case is set"))
         add(steps, &count, kit.Wait(MEASURE_SETTLE))
@@ -138,6 +141,6 @@ measureReport :: proc() {
         slice.sort(times)
         median: f64 = times[len(times) / 2]
         if i == 0 { first = median }
-        fmt.printfln("[MEASURE]   %-10s %7.3f   (+%.3f; fastest %.3f, slowest %.3f)", c.name, median, median - first, times[0], times[len(times) - 1])
+        fmt.printfln("[MEASURE]   %-24s %7.3f   (+%.3f; fastest %.3f, slowest %.3f)", c.name, median, median - first, times[0], times[len(times) - 1])
     }
 }

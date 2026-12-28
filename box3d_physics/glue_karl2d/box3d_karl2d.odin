@@ -382,7 +382,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     if highlight { drawHighlightDepth(r, camera) }
     // the official renderer's order: the scene (transparent shapes blended in linear light) into a float target, tone mapped once; a
     // negative saturation makes the shapes' r_tonemap hand out linear light
-    hdr: bool = rk.ToneMapFit(&r.tone, width, height)
+    hdr: bool = frame.float_target && rk.ToneMapFit(&r.tone, width, height)
     r.tone_used = hdr
     scene: b3o.GpuFrame = frame
     if hdr { scene.tone.y = -1 }

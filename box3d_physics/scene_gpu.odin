@@ -51,9 +51,12 @@ GpuRenderSettings :: struct {
     hull_edges:     bool,
     edge_convexity: bool,
     edge_alpha:     f32,
+    // the opaque and transparent shapes go into a float target and one pass tone maps it (the official order); false tone maps per
+    // fragment, as where there is no float target (the web): kept for measuring what the target costs
+    float_target:   bool,
 }
 
-GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High, hull_edges = true, edge_alpha = 1}
+GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High, hull_edges = true, edge_alpha = 1, float_target = true}
 
 gpu_render: GpuRenderSettings = GPU_RENDER_DEFAULT
 
@@ -302,6 +305,7 @@ GpuFrame :: struct {
     grid_offset:  [4]f32,               // geom.glsl: the grid's origin (0 here: the draw origin of the samples is the world origin)
     ao:           bool,                 // the drawer runs the ambient occlusion passes with `gtao`
     ao_resolution: GpuAoResolution,     // AUTO: the drawer asks `GpuAoResolve`
+    float_target: bool,                 // `GpuRenderSettings.float_target`
     gtao:         rlight.GtaoSettings,
 }
 
@@ -350,6 +354,7 @@ GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
     frame.sun = {radiance.x, radiance.y, radiance.z, 0 if settings.ibl else GPU_FLAT_AMBIENT}
     frame.tone = {settings.exposure, settings.saturation}
     frame.ao = settings.ao
+    frame.float_target = settings.float_target
     frame.gtao = rlight.GTAO_DEFAULT
     frame.gtao.quality = settings.ao_quality
     frame.ao_resolution = settings.ao_resolution
