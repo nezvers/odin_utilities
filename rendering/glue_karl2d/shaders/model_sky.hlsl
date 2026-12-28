@@ -69,10 +69,11 @@ float4 ps_main(V2P i) : SV_Target {
 	float shadowed = r3d_sun_shadow(i.world, surface_n, dot(surface_n, l), i.view_depth);
 	float direct = 0.78 * max(ndl, 0.0) * shadowed;
 	float ao = 1.0;
-	if (material_user[0].y > 0.5) {
-		ao = min(occlusion_tex.Load(int3(int2(i.clip.xy), 0)).r, 1.0);
-	} else if (surface_params.x > 0.0) {
+	if (surface_params.x > 0.0) {
 		ao -= surface_params.x * (1.0 - SAMPLE_MATERIAL(occlusion_tex, i.uv).r);
+	}
+	if (material_user[0].y > 0.5) {
+		ao *= min(user_tex.Load(int3(int2(i.clip.xy), 0)).r, 1.0);
 	}
 	float metallic = 0.0;
 	float roughness = 1.0;

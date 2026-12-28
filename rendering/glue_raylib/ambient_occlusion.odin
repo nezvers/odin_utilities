@@ -259,14 +259,15 @@ passTargetsFit :: proc(ao: ^AmbientOcclusion, width, height: int) -> bool {
 }
 
 // The targets for a view of `width` x `height`, made again only when the size changed. The framebuffer bound before (the caller's render
-// texture) is bound again: making a framebuffer unbinds it.
+// texture) is bound again: making a framebuffer unbinds it, and so does freeing one (raylib's UnloadFramebuffer binds the screen when it is
+// done), so the caller is read before the old targets go: read after, a size change drew the model on the screen.
 AoFit :: proc(ao: ^AmbientOcclusion, width, height: int) -> bool {
     if width == ao.width && height == ao.height && ao.depth.framebuffer != 0 { return true }
-    targetsFree(ao)
-    if width <= 0 || height <= 0 { return false }
     rlgl.DrawRenderBatchActive()
     caller, _ := currentTarget()
     defer rlgl.EnableFramebuffer(caller)
+    targetsFree(ao)
+    if width <= 0 || height <= 0 { return false }
     surfaceMake(&ao.depth, width, height, GL_R32F, GL_RED)
     ao.depth_buffer = rlgl.LoadTextureDepth(i32(width), i32(height), true)
     rlgl.FramebufferAttach(ao.depth.framebuffer, ao.depth_buffer, i32(rlgl.FramebufferAttachType.DEPTH), i32(rlgl.FramebufferAttachTextureType.RENDERBUFFER), 0)
