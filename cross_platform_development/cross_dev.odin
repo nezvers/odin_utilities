@@ -77,6 +77,18 @@ OPENOCD_DOWNLOADS := [?]Download{
     {.Darwin, .arm64, OPENOCD_BASE + "darwin-arm64.tar.gz", "667342c086984f3e5a55b4e0d5f711add13fb04de040fca493303000e6c19327"},
 }
 
+// Google's platform-tools (adb) for every desktop system. Google publishes SHA-1 sums in repository2-3.xml (they match these files); the SHA-256 here are of the same files.
+ADB_PINNED :: "1.0.41-37.0.4"
+ADB_BASE :: "https://dl.google.com/android/repository/platform-tools_r37.0.4-"
+
+@(rodata)
+ADB_DOWNLOADS := [?]Download{
+    {.Windows, .amd64, ADB_BASE + "win.zip", "03970b47fa3fa4115287c1ed1a47226bbee4d7af467abf42b31ddcdbac02722a"},
+    {.Linux, .amd64, ADB_BASE + "linux.zip", "dc3b78d8707b2163a510bc6a4715315e7735df71282d5112544fceeb96ad9ec8"},
+    {.Darwin, .amd64, ADB_BASE + "darwin.zip", "afc79bd65189cd57bbd55ee86cecbf5ceac7df986eb44c089fe20b2797112045"},
+    {.Darwin, .arm64, ADB_BASE + "darwin.zip", "afc79bd65189cd57bbd55ee86cecbf5ceac7df986eb44c089fe20b2797112045"},
+}
+
 QEMU_COMMAND :: "winget install SoftwareFreedomConservancy.QEMU" when ODIN_OS == .Windows else ("brew install qemu" when ODIN_OS == .Darwin else "sudo apt-get install -y qemu-system-arm qemu-utils")
 
 // The tools, in the order setup asks for them. The Linux side depends on the system, so the table is made at run time.
@@ -122,6 +134,11 @@ Tools :: proc(allocator := context.temp_allocator) -> []Tool {
         id = "openocd", name = "openocd", purpose = "loads and debugs programs on a board through a debug probe (ST-Link)", kind = .DOWNLOAD,
         programs = slice_of({"openocd"}, allocator), variables = slice_of({"CROSS_DEV_OPENOCD"}, allocator), version = "--version",
         pinned = OPENOCD_PINNED, downloads = OPENOCD_DOWNLOADS[:], page = "https://github.com/xpack-dev-tools/openocd-xpack/releases",
+    })
+    append(&tools, Tool{
+        id = "adb", name = "adb (Android platform-tools)", purpose = "talks to an Android phone over USB: shell, files, port forwarding", kind = .DOWNLOAD,
+        programs = slice_of({"adb"}, allocator), variables = slice_of({"CROSS_DEV_ADB", "ANDROID_PLATFORM_TOOLS"}, allocator), version = "version",
+        pinned = ADB_PINNED, downloads = ADB_DOWNLOADS[:], page = "https://developer.android.com/tools/releases/platform-tools",
     })
     append(&tools, Tool{
         id = "ssh", name = "ssh", purpose = "talks to the Linux machine", kind = .COMMAND, programs = slice_of({"ssh", "ssh-keygen"}, allocator),
@@ -291,6 +308,7 @@ TARGETS := [?]Target{
     {"bare metal 64 bit ARM, run in QEMU", {"aarch64_none_elf", "qemu"}},
     {"tests on older x86 processors", {"intel_sde"}},
     {"write a program to a Daisy Seed over USB", {"arm_none_eabi", "dfu_util"}},
+    {"an Android phone over USB (adb)", {"adb"}},
 }
 
 // The ids of `target` that are not in `ready`

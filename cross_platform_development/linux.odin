@@ -147,6 +147,48 @@ timeout `, fmt.tprintf("%d", test.timeout_seconds if test.timeout_seconds > 0 el
     return
 }
 
+Linux_Build :: struct {
+    package_:   string,         // the folder of the program
+    arch:       Linux_Arch,
+    out_dir:    string,         // objects, script and program go here
+    arm_root:   string,         // LinuxArmRoot
+    odin_flags: []string,
+    link_flags: []string,       // after the objects
+}
+
+// A program (not its tests) for Linux, linked against the system's glibc on the Linux side. ARM64 programs run on an Android phone through glibc-runner (`grun`) as well as
+// under qemu. Returns the path of the executable on this computer; `text` holds what went wrong.
+LinuxBuild :: proc(build: Linux_Build, allocator := context.temp_allocator) -> (path, text: string) {
+    if !os.exists(build.out_dir) && os.make_directory_all(build.out_dir) != nil { return "", fmt.aprintf("cannot make %s", build.out_dir, allocator = allocator) }
+    if entries, error := os.read_all_directory_by_path(build.out_dir, context.temp_allocator); error == nil {
+        for entry in entries { if strings.has_suffix(entry.name, ".o") { os.remove(entry.fullpath) } }
+    }
+    name: string = ProjectName(build.package_)
+    command: [dynamic]string
+    command.allocator = context.temp_allocator
+    append(&command, "odin", "build", build.package_, "-build-mode:obj", "-target:linux_arm64" if build.arch == .ARM64 else "-target:linux_amd64", fmt.tprintf("-out:%s/%s", build.out_dir, name))
+    append(&command, ..build.odin_flags)
+    compiled: Ran = Run(command[:], {}, allocator)
+    objects: bool
+    if entries, error := os.read_all_directory_by_path(build.out_dir, context.temp_allocator); error == nil {
+        for entry in entries { if strings.has_suffix(entry.name, ".o") { objects = true } }
+    }
+    if !objects { return "", compiled.text }
+    script: string = strings.concatenate({LinuxPrelude(build.arch, build.arm_root), `d="$1"
+n="$2"
+shift 2
+$CC "$d"/"$n"*.o -o "$d"/"$n" -lm -ldl -lpthread "$@"
+`}, context.temp_allocator)
+    directory, _ := filepath.abs(build.out_dir, context.temp_allocator)
+    arguments: [dynamic]string
+    arguments.allocator = context.temp_allocator
+    append(&arguments, LinuxPath(directory), name)
+    append(&arguments, ..build.link_flags)
+    linked: Ran = LinuxScript(fmt.tprintf("%s/link.sh", build.out_dir), script, arguments[:], {timeout = 300 * time.Second}, allocator)
+    if linked.code != 0 { return "", linked.text }
+    return fmt.aprintf("%s/%s", directory, name, allocator = allocator), ""
+}
+
 // The "Finished N tests ..." line of the test runner, "" when the program did not get that far
 TestSummary :: proc(text: string) -> string {
     rest: string = text
