@@ -9,7 +9,7 @@ Every library with a window has two thin demo programs that share one set of dem
 **Setup, once on a fresh clone.** The Karl2D demos and the `glue_karl2d` packages import a `karl2d/` folder next to the libraries: a git submodule, [nezvers/karl2d_fork](https://github.com/nezvers/karl2d_fork) (branch `render3d`: Karl2D plus the 3D layer these libraries use), not the upstream Karl2D, pinned to the commit these libraries were tested with. Clone with the submodule, or fetch it afterwards:
 
 ```sh
-git clone --recurse-submodules https://github.com/nezvers/odin_utilities.git
+git clone --recurse-submodules <repository url>
 git submodule update --init --depth 1 karl2d       # in a clone made without --recurse-submodules
 git submodule update --init karl2d                  # after a pull that moved the pinned commit
 ```
