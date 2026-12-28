@@ -6,7 +6,15 @@
 ## Run a library demo
 Every library with a window has two thin demo programs that share one set of demos: `demo_raylib/` (raylib, comes with Odin's `vendor:raylib`) and `demo_karl2d/` (Karl2D).
 
-**Setup, once on a fresh clone.** The Karl2D demos and the `glue_karl2d` packages import a `karl2d/` folder next to the libraries: a git submodule, [nezvers/karl2d_fork](https://github.com/nezvers/karl2d_fork) (branch `render3d`: Karl2D plus the 3D layer these libraries use), not the upstream Karl2D, pinned to the commit these libraries were tested with (`git clone --recurse-submodules` gets it with the clone). One command gets it when it is missing and, on Linux, also gets the system libraries and compilers a window program needs; running it again changes nothing that is already there:
+**Setup, once on a fresh clone.** The Karl2D demos and the `glue_karl2d` packages import a `karl2d/` folder next to the libraries: a git submodule, [nezvers/karl2d_fork](https://github.com/nezvers/karl2d_fork) (branch `render3d`: Karl2D plus the 3D layer these libraries use), not the upstream Karl2D, pinned to the commit these libraries were tested with. Clone with the submodule, or fetch it afterwards:
+
+```sh
+git clone --recurse-submodules https://github.com/nezvers/odin_utilities.git
+git submodule update --init --depth 1 karl2d       # in a clone made without --recurse-submodules
+git submodule update --init karl2d                  # after a pull that moved the pinned commit
+```
+
+A plain `git clone` leaves `karl2d/` empty: the Karl2D demos and `glue_karl2d` packages then fail with "Path does not exist", every other library works. `git status` does not report the submodule as modified when it stands on another commit (`ignore = all`), so after a `git pull` run the last command above. One command gets it when it is missing and, on Linux, also gets the system libraries and compilers a window program needs; running it again changes nothing that is already there:
 
 ```sh
 odin run tool/setup                                  # the Karl2D fork and what a window program needs
