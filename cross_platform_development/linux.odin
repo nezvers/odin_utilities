@@ -154,9 +154,10 @@ Linux_Build :: struct {
     arm_root:   string,         // LinuxArmRoot
     odin_flags: []string,
     link_flags: []string,       // after the objects
+    tests:      bool,           // the unit tests of the package as a program (`odin test`), not the package itself
 }
 
-// A program (not its tests) for Linux, linked against the system's glibc on the Linux side. ARM64 programs run on an Android phone through glibc-runner (`grun`) as well as
+// A program (or the tests of a package) for Linux, linked against the system's glibc on the Linux side. ARM64 programs run on an Android phone through glibc-runner (`grun`) as well as
 // under qemu. Returns the path of the executable on this computer; `text` holds what went wrong.
 LinuxBuild :: proc(build: Linux_Build, allocator := context.temp_allocator) -> (path, text: string) {
     if !os.exists(build.out_dir) && os.make_directory_all(build.out_dir) != nil { return "", fmt.aprintf("cannot make %s", build.out_dir, allocator = allocator) }
@@ -164,9 +165,10 @@ LinuxBuild :: proc(build: Linux_Build, allocator := context.temp_allocator) -> (
         for entry in entries { if strings.has_suffix(entry.name, ".o") { os.remove(entry.fullpath) } }
     }
     name: string = ProjectName(build.package_)
+    if build.tests { name = strings.concatenate({name, "_test"}, context.temp_allocator) }
     command: [dynamic]string
     command.allocator = context.temp_allocator
-    append(&command, "odin", "build", build.package_, "-build-mode:obj", "-target:linux_arm64" if build.arch == .ARM64 else "-target:linux_amd64", fmt.tprintf("-out:%s/%s", build.out_dir, name))
+    append(&command, "odin", "test" if build.tests else "build", build.package_, "-build-mode:obj", "-target:linux_arm64" if build.arch == .ARM64 else "-target:linux_amd64", fmt.tprintf("-out:%s/%s", build.out_dir, name))
     append(&command, ..build.odin_flags)
     compiled: Ran = Run(command[:], {}, allocator)
     objects: bool
