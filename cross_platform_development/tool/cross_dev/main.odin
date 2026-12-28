@@ -69,6 +69,8 @@ main :: proc() {
         computer: cross.Computer = cross.ThisComputer()
         options: cross.Setup_Options = cross.ConsoleOptions(dir, false)
         os.exit(0 if cross.DesktopSetup(&computer, &options, check_only) else 1)
+    case "linux-build":
+        os.exit(linux_build(os.args[2:], dir))
     case "linux-test":
         os.exit(linux_test(os.args[2:], dir))
     case "linux-arm-root":
@@ -92,7 +94,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -127,6 +129,39 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         return 1
     }
     switch command {
+    case "termux-install":
+        described := cross.AndroidDescribe(adb, device)
+        if described.termux {
+            fmt.println("Termux is on the phone already")
+            return 0
+        }
+        if failed := cross.AndroidTermuxInstall(adb, described, dir); failed != "" {
+            fmt.eprintln(failed)
+            return 1
+        }
+        fmt.println("Termux installed; open it once on the phone (it unpacks itself)")
+        return 0
+    case "termux-setup":
+        link, failed := cross.TermuxSetup(adb, cross.AndroidDescribe(adb, device), dir, proc(line: string) { fmt.println(line) })
+        if failed != "" {
+            fmt.eprintln(failed)
+            return 1
+        }
+        fmt.printfln("Termux answers over ssh as %s (adb forward tcp:%d)", link.user, cross.TERMUX_SSH_PORT)
+        return 0
+    case "run", "put":
+        // inside Termux, over ssh: `run <command>`, `put <local file> <path in the Termux home>`
+        link := termux_link(adb, device, dir)
+        if command == "run" {
+            if len(rest) < 2 { usage() }
+            text, ok := cross.TermuxRun(link, strings.join(rest[1:], " ", context.temp_allocator))
+            fmt.println(text)
+            return 0 if ok else 1
+        }
+        if len(rest) != 3 { usage() }
+        text, ok := cross.TermuxPut(link, rest[1], rest[2])
+        if text != "" { fmt.println(text) }
+        return 0 if ok else 1
     case "shell":
         if len(rest) < 2 { usage() }
         text, ok := cross.AndroidRun(adb, device.serial, "shell", strings.join(rest[1:], " ", context.temp_allocator))
@@ -140,6 +175,21 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
     }
     usage()
     return 2
+}
+
+// The ssh link to Termux of a phone that `termux-setup` made ready (the forward is opened again: adb forgets it when its server restarts)
+termux_link :: proc(adb: string, device: cross.Android_Device, dir: string) -> cross.Termux_Link {
+    if problem := cross.TermuxForward(adb, device.serial); problem != "" {
+        fmt.eprintln(problem)
+        os.exit(1)
+    }
+    dumpsys, _ := cross.AndroidRun(adb, device.serial, "shell", "dumpsys", "package", "com.termux")
+    user: string = cross.TermuxUserName(dumpsys)
+    if user == "" {
+        fmt.eprintln("Termux is not on the phone: odin run tool/cross_dev -- android termux-setup")
+        os.exit(1)
+    }
+    return {adb = adb, serial = device.serial, dir = dir, user = user}
 }
 
 // Downloads, checks and unpacks the pinned archive of one tool (when it is not found already) and remembers its folder
@@ -218,6 +268,34 @@ linux_test :: proc(arguments: []string, dir: string) -> int {
         }
     }
     return 1 if failed > 0 else 0
+}
+
+// A program for Linux (ARM64 by default), built here and linked on the Linux side; prints the path of the executable
+linux_build :: proc(arguments: []string, dir: string) -> int {
+    arch: cross.Linux_Arch = .ARM64
+    rest: [dynamic]string
+    for i := 0; i < len(arguments); i += 1 {
+        if arguments[i] == "--arch" && i + 1 < len(arguments) {
+            i += 1
+            switch arguments[i] {
+            case "amd64": arch = .AMD64
+            case "arm64": arch = .ARM64
+            case: usage()
+            }
+        } else {
+            append(&rest, arguments[i])
+        }
+    }
+    if len(rest) < 1 || len(rest) > 2 { usage() }
+    out, _ := os.temp_dir(context.allocator)
+    folder: string = rest[1] if len(rest) == 2 else fmt.tprintf("%s/cross_dev_linux/%s_%v", out, cross.ProjectName(rest[0]), arch)
+    path, text := cross.LinuxBuild({package_ = rest[0], arch = arch, arm_root = cross.LinuxArmRoot(dir), out_dir = folder, odin_flags = {"-strict-style", "-vet"}})
+    if path == "" {
+        fmt.eprintln(text)
+        return 1
+    }
+    fmt.println(path)
+    return 0
 }
 
 machine :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {

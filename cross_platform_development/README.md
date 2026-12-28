@@ -20,6 +20,9 @@ odin run tool/cross_dev -- clock                    # measures the core clock: d
 odin run tool/cross_dev -- fetch adb             # Google's platform-tools (adb) for this computer: pinned version, SHA-256 checked, remembered
 odin run tool/cross_dev -- android status       # an Android phone on the USB cable: model, Android version, CPU, Termux; says what the person must do (tap Allow, USB debugging)
 odin run tool/cross_dev -- android shell ls /sdcard   # also: push <local> <phone>, pull <phone> <local>; --serial <serial> when several are listed
+odin run tool/cross_dev -- android termux-setup  # Termux on the phone: installs the pinned APK, types the setup line into it, ssh key, sshd, glibc-runner; repeatable
+odin run tool/cross_dev -- android run "grun ./program"   # a command in Termux over ssh (adb forward); put <local> <path> copies a file in
+odin run tool/cross_dev -- linux-build <package>          # a Linux ARM64 program built here, linked on the Linux side; the phone runs it with grun
 odin test . -strict-style -vet
 ```
 

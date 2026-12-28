@@ -7,6 +7,7 @@
 package cross_dev
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import pcap "../process_capture"
@@ -137,6 +138,49 @@ AndroidDescribe :: proc(adb: string, device: Android_Device) -> Android_Device {
     return described
 }
 
+// The Termux app (GitHub release, signed with the project's debug key like every build there; F-Droid's builds are signed differently, so the two cannot be mixed
+// with Termux:Boot and the other add-ons: take them all from one place). One APK per CPU, checksums from the release's own `sha256sums` file.
+TERMUX_VERSION :: "v0.118.3"
+TERMUX_BASE :: "https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_"
+
+Termux_Apk :: struct {
+    abi:    string, // ro.product.cpu.abi
+    suffix: string, // the end of the file name
+    sha256: string,
+}
+
+@(rodata)
+TERMUX_APKS := [?]Termux_Apk{
+    {"arm64-v8a", "arm64-v8a.apk", "72fdb596045116bf5ba1b5bdf5b26fddb9acc0bd074ad9f2da9eb0ae85e83a4e"},
+    {"armeabi-v7a", "armeabi-v7a.apk", "89416397b70f9ff67a0044e8abe6ef82487cd48fcf543e2d23e02688cc541cf0"},
+    {"x86_64", "x86_64.apk", "3550e61f4d9eb49b712fd1bd9519dc37085a4d8eb597c57a340f0a64859b7144"},
+    {"x86", "x86.apk", "b6a980ac2fbda1c61edc7be389ce69da9a90af8444d27164b5e20b7a22442570"},
+}
+
+// The APK for a CPU as adb names it
+TermuxApkFor :: proc(abi: string) -> (apk: Termux_Apk, ok: bool) {
+    for candidate in TERMUX_APKS {
+        if candidate.abi == abi { return candidate, true }
+    }
+    return {}, false
+}
+
+// Downloads the APK into `<dir>/termux/<version>/` (kept: a second phone needs it too) and installs it. "" on success, else what failed.
+AndroidTermuxInstall :: proc(adb: string, device: Android_Device, dir: string) -> string {
+    apk, found := TermuxApkFor(device.abi)
+    if !found { return fmt.tprintf("no Termux build for the CPU %q", device.abi) }
+    folder: string = fmt.tprintf("%s/termux/%s", dir, TERMUX_VERSION)
+    if !os.exists(folder) && os.make_directory_all(folder) != nil { return "the download folder could not be made" }
+    path: string = fmt.tprintf("%s/%s", folder, apk.suffix)
+    if hex, ok := FileSha256(path); !ok || hex != apk.sha256 {
+        if problem := DownloadFile(fmt.tprintf("%s%s", TERMUX_BASE, apk.suffix), apk.sha256, path); problem != "" { return problem }
+    }
+    // -r: keep data when it is there already; a phone with Play Protect or a "install via USB" switch asks the person on the screen
+    text, ok := AndroidRun(adb, device.serial, "install", "-r", path)
+    if !ok { return fmt.tprintf("adb install failed: %s\nOn some ROMs the developer options need \"Install via USB\" (and the phone asks on its screen).", text) }
+    return ""
+}
+
 // The lines of `status` for a phone
 AndroidReport :: proc(device: Android_Device, out: ^strings.Builder) {
     fmt.sbprintfln(out, "phone    %s  %s", device.serial, device.word)
@@ -159,6 +203,14 @@ test_the_device_list_is_read :: proc(t: ^testing.T) {
     testing.expect_value(t, devices[1].state, Android_State.READY)
     testing.expect_value(t, devices[1].model, "Pixel_6")
     testing.expect_value(t, len(AndroidParseDevices("List of devices attached\n* daemon started successfully\n")), 0)
+}
+
+@(test)
+test_a_termux_apk_is_chosen_by_cpu :: proc(t: ^testing.T) {
+    apk, ok := TermuxApkFor("arm64-v8a")
+    testing.expect(t, ok && strings.has_suffix(apk.suffix, ".apk") && len(apk.sha256) == 64)
+    _, mips := TermuxApkFor("mips")
+    testing.expect(t, !mips)
 }
 
 @(test)
