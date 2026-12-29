@@ -5,6 +5,8 @@ package render_raylib
 
 SHADOWS_AVAILABLE :: false
 
+ColorWrites :: proc(on: bool) {}
+
 // no glFinish through raylib on the web: returns at once
 GpuWait :: proc() {}
 

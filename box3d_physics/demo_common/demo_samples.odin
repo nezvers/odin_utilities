@@ -227,6 +227,7 @@ script_head: []kit.Step = {
     // the official order on the desktop: the scene into a float target, the transparent shapes blended in linear light, one tone map pass
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || scene_drawer.tone_mapped == nil || scene_drawer.tone_mapped() }, "the scene is tone mapped once from a float target"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || scene_drawer.multisampled == nil || scene_drawer.multisampled() }, "the float target is multisampled (4 samples, resolved before the tone map)"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || scene_drawer.prepassed == nil || scene_drawer.prepassed() }, "the opaque shapes go depth only into the samples before they are shaded"),
     // depth aware lines and points: where the drawer has the occlusion it has the overlays (they read its prepass); this sample draws lines
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_overlays && len(b3_odin.GpuOverlays()) > 0)

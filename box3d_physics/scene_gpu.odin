@@ -61,12 +61,16 @@ GpuRenderSettings :: struct {
     // the tone map pass dithers (rendering's r_dither, against bands in slow gradients); the capture script turns it off: dithered
     // PNGs of the stored pictures are about four times larger
     dither:         bool,
+    // a depth only pass of the rasterized opaque shapes (GPU_PREPASS_KINDS) into the multisampled scene target before they are shaded,
+    // so each sample is shaded once (the near to far sort leaves what an earlier draw could not hide). Steam Deck, Large Pyramid, AO off
+    // / High: raylib 2.82 -> 2.50 / 6.37 -> 6.02 ms, Karl2D GL 2.83 -> 2.45 / 6.61 -> 6.27; a desktop GPU 0.03 to 0.05 ms
+    msaa_prepass:   bool,
 }
 
 // the samples per pixel of the float scene target with `GpuRenderSettings.msaa` (SCENE_SAMPLE_COUNT of the official scene_target.h)
 GPU_SCENE_SAMPLES :: 4
 
-GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High, hull_edges = true, edge_alpha = 1, float_target = true, msaa = true, dither = true}
+GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High, hull_edges = true, edge_alpha = 1, float_target = true, msaa = true, dither = true, msaa_prepass = true}
 
 gpu_render: GpuRenderSettings = GPU_RENDER_DEFAULT
 
@@ -97,6 +101,12 @@ GpuInstance :: struct {
 #assert(size_of(GpuInstance) == 96)
 
 GpuKind :: enum u8 { CUBE, SPHERE, CAPSULE, TRIANGLE }
+
+// The kinds that go into the depth only pass of a multisampled target (`GpuRenderSettings.msaa_prepass`): the rasterized ones. Spheres and
+// capsules write their depth in the shader, which turns early depth rejection off for them anyway, and their colour covers only the samples
+// of their alpha to coverage: the prepass gave the rest their depth with no colour, so the sky failed there and their silhouettes kept the
+// clear colour (16 of 26 raylib pictures)
+GPU_PREPASS_KINDS :: bit_set[GpuKind]{.CUBE, .TRIANGLE}
 
 // Opaque instances per kind, then the transparent ones (alpha under 0.99, as IsTransparent of the official renderer) per kind, each kind
 // sorted far to near by `GpuSceneFinish` (the official renderer sorts across kinds)
@@ -360,6 +370,7 @@ GpuFrame :: struct {
     float_target: bool,                 // `GpuRenderSettings.float_target`
     msaa:         bool,                 // `GpuRenderSettings.msaa`
     dither:       bool,                 // `GpuRenderSettings.dither`
+    msaa_prepass: bool,                 // `GpuRenderSettings.msaa_prepass`
     gtao:         rlight.GtaoSettings,
 }
 
@@ -411,6 +422,7 @@ GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
     frame.float_target = settings.float_target
     frame.msaa = settings.msaa
     frame.dither = settings.dither
+    frame.msaa_prepass = settings.msaa_prepass
     frame.gtao = rlight.GTAO_DEFAULT
     frame.gtao.quality = settings.ao_quality
     frame.ao_resolution = settings.ao_resolution

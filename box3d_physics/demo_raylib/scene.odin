@@ -8,9 +8,9 @@ import demo_common "../demo_common"
 renderer: br.Renderer
 
 sceneInstall :: proc() {
-    demo_common.scene_drawer = {name = "raylib", init = sceneInit, unload = sceneUnload, render = sceneRender, occlusion = sceneOcclusion, occlusion_half = sceneOcclusionHalf, tone_mapped = sceneToneMapped, multisampled = sceneMultisampled, wait = sceneWait}
+    demo_common.scene_drawer = {name = "raylib", init = sceneInit, unload = sceneUnload, render = sceneRender, occlusion = sceneOcclusion, occlusion_half = sceneOcclusionHalf, tone_mapped = sceneToneMapped, multisampled = sceneMultisampled, prepassed = scenePrepassed, wait = sceneWait}
     // the web build of the glue has no float target (its stub fails the load) and tone maps per fragment
-    when ODIN_OS == .JS { demo_common.scene_drawer.tone_mapped = nil; demo_common.scene_drawer.multisampled = nil }
+    when ODIN_OS == .JS { demo_common.scene_drawer.tone_mapped = nil; demo_common.scene_drawer.multisampled = nil; demo_common.scene_drawer.prepassed = nil }
 }
 
 sceneInit :: proc() -> bool {
@@ -31,6 +31,10 @@ sceneToneMapped :: proc() -> bool {
 
 sceneMultisampled :: proc() -> bool {
     return br.RendererMultisampled(&renderer)
+}
+
+scenePrepassed :: proc() -> bool {
+    return br.RendererPrepassed(&renderer)
 }
 
 sceneWait :: proc() {
