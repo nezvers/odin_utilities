@@ -103,6 +103,17 @@ TermuxPut :: proc(link: Termux_Link, local, remote: string) -> (output: string, 
     return strings.trim_space(ran.text), ran.code == 0
 }
 
+// A file of Termux copied here (scp the other way round).
+TermuxGet :: proc(link: Termux_Link, remote, local: string) -> (output: string, ok: bool) {
+    arguments: [dynamic]string
+    arguments.allocator = context.temp_allocator
+    append(&arguments, "scp", "-q")
+    append(&arguments, ..TermuxOptions(link, true))
+    append(&arguments, fmt.tprintf("%s@localhost:%s", link.user, remote), local)
+    ran: Ran = Run(arguments[:], {timeout = 600 * time.Second}, context.temp_allocator)
+    return strings.trim_space(ran.text), ran.code == 0
+}
+
 // The key pair of this computer for phones: made once with ssh-keygen (no passphrase: it opens a test phone on a cable only)
 TermuxKeyEnsure :: proc(dir: string) -> (public_key: string, problem: string) {
     key: string = TermuxKeyPath(dir)
