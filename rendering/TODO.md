@@ -89,7 +89,13 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
   9.3 / 9.6; flicker beyond the truth's own under 1 of 255 in every form (0.97 / 0.97 at x6). A map of stripes tilted 45 degrees both
   ways: off 36.1 / 37.0 / 24.3, full 44.4 / 50.0 / 39.7 (one wide lobe stands badly for two sharp ones). These shaders have no
   sparkle to remove (Blinn Phong highlight, split sum sky light that darkens a rougher metal), so the widened roughness only moves
-  pixels away from the truth. Worth measuring again if a GGX sun term with sharp highlights on normal mapped models comes.
+  pixels away from the truth. Measured again 2026-12-29 with the GGX sun highlight (same build, same truth, hammered map), error of 255
+  off / full / sun term only (sky light on the plain roughness) / Toksvig only / geometric only: x6 8.5 / 22.1 / 20.1 / 20.8 / 12.0,
+  x12 7.9 / 24.9 / 23.1 / 21.9 / 17.0, x20 8.6 / 26.2 / 26.2 / 21.0 / 22.5; flicker beyond the truth at most 1.1 of 255 in every form.
+  Every form brightens the metal (105 to 113 against the truth's 88 to 97): with no tone map in these model shaders the GGX core
+  clips at 255, in each sample of the truth too, and a widened lobe moves that clipped energy below the clip. The near view's
+  `agrees` (GPU against software, under 6 of 255) fails with the geometric term on. Not kept again; a case for it would be a tone
+  mapped view of a smooth normal mapped surface (box3d's shapes are 0.30 rough and up, without normal maps).
 - [x] (measured 2026-12-29, not built) Shadow casters per cascade. Steam Deck, Karl2D GL, box3d Large Pyramid, AO off / High:
   every shape into the 4 cascades 2.72 / 6.55 ms, only into cascade 0 2.38 / 6.25 ms, no casters 2.34 / 6.18 ms. Cascade 0 takes
   every instance too and costs 0.05 ms, so the vertex work that culling removes is under 0.05 ms a cascade; the 0.3 ms of
