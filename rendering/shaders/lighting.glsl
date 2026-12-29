@@ -124,6 +124,16 @@ vec3 r_tonemap(vec3 hdr, vec2 tone) {
 #endif
 }
 
+// A 4x4 Bayer offset of under one 8 bit step, added to the display value before the target rounds it: slow gradients (a dim sky, a
+// grey wall at low exposure) broke into bands up to 80 pixels wide. The Fox Engine dithers its sky the same way. pixel = the
+// fragment's pixel; the matrix is the bit interleave of (x ^ y) and y, reversed.
+vec3 r_dither(vec3 display, ivec2 pixel) {
+	int a = (pixel.x ^ pixel.y) & 3;
+	int b = pixel.y & 3;
+	int v = ((a & 1) << 3) | ((b & 1) << 2) | (a & 2) | (b >> 1);
+	return clamp(display + ((float(v) + 0.5) / 16.0 - 0.5) / 255.0, 0.0, 1.0);
+}
+
 // common/preetham.glsl (Preetham, Shirley, Smits 1999): linear sRGB radiance of the daylight sky, Y up
 float preethamPerez(float cos_theta, float cos_gamma, float gamma, float A, float B, float C, float D, float E) {
 	float term1 = 1.0 + A * exp(B / max(cos_theta, 0.01));
