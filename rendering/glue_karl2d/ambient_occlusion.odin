@@ -145,7 +145,13 @@ aoPass :: proc(ao: ^AmbientOcclusion, index: int, shader: k2.R3d_Shader, target:
         ao.written[index] = rows^
     }
     k2.set_render_texture(target.texture)
-    k2.clear({0, 0, 0, 0})
+    // A pass writes every pixel of its target, and its triangle writes z = 0 on every backend, so the depth test (GEQUAL, cleared to 0)
+    // passes against what the last frame left: only a new target, whose depth is undefined, is cleared. The clears of every frame cost
+    // the Steam Deck about 0.3 ms at full resolution (AO Medium and High, Karl2D GL; 0.05 ms at half): not metadata only on that driver.
+    if !target.cleared {
+        k2.clear({0, 0, 0, 0})
+        target.cleared = true
+    }
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
     material: k2.R3d_Material = k2.r3d_material_default()
     material.shader = shader

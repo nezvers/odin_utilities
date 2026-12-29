@@ -48,9 +48,10 @@ The notes below are decided limits, kept so nobody picks them up as tasks.
 From a review of forward pipelines and effects (Half-Life: Alyx with 4x MSAA, Fox Engine effects, a deferred
 optimization tutorial), checked against the code; each task starts with a measurement on the Steam Deck. box3d's own
 parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_physics/TODO.md`.
-- [ ] (medium) No clear of targets a pass then writes whole: the Karl2D AO passes clear each target they fully write
-  (`aoPass`), box3d's Karl2D glue clears the display target right before `ToneMapDraw`. Measure first: RDNA2 clears are
-  often metadata only.
+- [x] (done 2026-12-29) No clear of targets a pass then writes whole: the Karl2D AO passes clear a target only once after it is made
+  (`RenderTarget.cleared`; the triangle writes z = 0, so GEQUAL passes against what the last frame left). Steam Deck, Karl2D GL, Large
+  Pyramid: AO Medium 5.58 -> 5.27 ms, AO High 6.59 -> 6.32 ms, half resolution 0.05 ms less. The display clear before `ToneMapDraw`
+  stays: 0.02 ms, and the overlays and labels drawn after it test against its depth.
 - [ ] (medium) A Bayer dither in the tone map pass against banding in the 8 bit output (the Fox Engine sky dithers with a
   Bayer matrix): under one display step, 2x2 or 4x4. First look for banding in the sky of the stored pictures; it changes
   every picture.
