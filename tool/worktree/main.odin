@@ -34,6 +34,7 @@ SHARED :: []string{
     "meshoptimizer/source",
     "assets/gaussian_splats/khr_lego",
     "assets/gaussian_splats/khr_minimal",
+    "assets/gltf/folliage",            // the tree model of spatial/impostor (without it the demo draws its procedural tree)
     "godot_extension/godot_api",
     "openfx/testdata/images",
     "openfx/testdata/video",

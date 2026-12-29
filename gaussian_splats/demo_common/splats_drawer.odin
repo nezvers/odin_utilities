@@ -21,6 +21,8 @@ SplatsDrawer :: struct {
     // the fade; the next `render` / `pixels` draw with them until `scene_clear`. nil where the glue has none.
     scene_set:   proc(color: []u8, depth: []f32, width, height: int, softness: f32),
     scene_clear: proc(),
+    // waits until the GPU has done what was sent to it (a read of a 1 x 1 render texture; the GPU runs in order): for measurements
+    sync:        proc(),
 }
 
 // most splats the demo holds (the scratch of a glue is this long)

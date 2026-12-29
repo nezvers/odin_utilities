@@ -3,6 +3,7 @@ package demo_common
 
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:time"
 import splats ".."
 import splats_gltf "../glue_gltf"
@@ -662,7 +663,15 @@ draw :: proc(ctx: ^kit.Context) {
         card_sh: ^splats.ShView = &sh_view if chunk_mode && sh_on && gpu_shades else nil
         // the comparison needs the pixels of the card, so it reads them; else the render target is shown as it is
         if splats_drawer.render != nil && !compare_pending {
+            timed: bool = measure_on && splats_drawer.sync != nil
+            if timed { splats_drawer.sync() }
+            render_start: time.Tick = time.tick_now()
             native, flipped := splats_drawer.render(all, projected[:visible], order[:visible], view, picture_w, picture_h, BACKGROUND, card_sh)
+            if timed && measure_count < MEASURE_FRAMES {
+                splats_drawer.sync()
+                measure_times[measure_count] = time.duration_milliseconds(time.tick_since(render_start))
+                measure_count += 1
+            }
             kit.TextureUnload(ctx, view_texture)
             view_texture = kit.TextureWrap(ctx, native, flipped)
             shown_direct = view_texture != kit.TEXTURE_NONE
@@ -812,6 +821,42 @@ aimScene :: proc(entry: u32) -> bool {
     rect, found := ui.UiElementRect(&gui.ctx, ui.IdFromIndex(entry, ui.IdFromString("popup", ui.UiIdPath("controls", "##scene"))))
     if found { target = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5} }
     return found
+}
+
+// The measurement (SPLATS_MEASURE): the garden on the graphics card with every splat in the budget, MEASURE_FRAMES frames of render + GPU
+// between two syncs (the median), then one comparison with the CPU reference. Run it once per build to compare two (a target format).
+MEASURE_FRAMES :: 200
+measure_on: bool
+measure_times: [MEASURE_FRAMES]f64
+measure_count: int
+
+@(init)
+measure_install :: proc "contextless" () {
+    // `demos` holds a copy of demo_splats (demos.odin), made before this runs
+    when SPLATS_MEASURE { demos[0].script = measure_script }
+}
+
+measure_script: []kit.Step = {
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return scene_count > 5000 }, "the scene was made"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        gpu_mode = gpu_ready
+        budget = scene_count
+        governor.count = budget
+        return true
+    }, "the graphics card draws every splat"),
+    kit.Wait(20),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { measure_on = true; return true }, "time the draw"),
+    kit.Wait(MEASURE_FRAMES + 5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { measure_on = false; compare_pending = true; return true }, "compare with the CPU reference"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        times: []f64 = measure_times[:measure_count]
+        slice.sort(times)
+        fmt.printfln("[MEASURE] %s, %d splats drawn of %d, picture %d x %d", splats_drawer.name if gpu_ready else "no drawer", visible, scene_count, picture_w, picture_h)
+        fmt.printfln("[MEASURE] render + GPU, median of %d frames: %.2f ms; against the CPU reference: mean difference %.2f of 255", measure_count, times[len(times) / 2] if len(times) > 0 else 0, difference)
+        return !gpu_ready || measure_count > 0
+    }, "the draw was timed"),
 }
 
 script: []kit.Step = {

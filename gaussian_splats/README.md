@@ -8,6 +8,7 @@ Run from this folder (`cd gaussian_splats`); the commands for checking the whole
 odin run tool/fetch                                                  # download every capture the demos, tests and tools use into ../assets/gaussian_splats (size and SHA-256 checked, what is there is kept) and make the chunked files the demo streams from them (bonsai, garden, lego; `-- --no-chunk` skips that); `-- --list` shows size, source and licence, `-- --check` only compares, `-- plush garden` picks some
 odin run demo_raylib                                                 # demo: the dcsplat splat garden made in code, drawn by the CPU reference (L loads the plush capture when it is there)
 odin run demo_karl2d                                                 # the same demo on Karl2D
+odin run demo_karl2d -o:speed -define:SPLATS_MEASURE=true -define:DEMO_TEST=true -define:DEMO_VSYNC=false   # times the draw on the graphics card at the whole garden, with its difference from the CPU reference (also demo_raylib)
 odin test . -strict-style -vet                                       # tests
 odin test demo_common -strict-style -vet                             # demo script, headless
 odin test glue_gltf -strict-style -vet                               # the glTF KHR_gaussian_splatting reader
