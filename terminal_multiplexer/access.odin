@@ -253,7 +253,12 @@ ServerAccessTest :: proc(t: ^testing.T) {
     testing.expect_value(t, c.message, "-a and -d cannot be used together")
 
     // a group, and who is let in by what
-    testing.expect(t, CommandRunText(&c, fmt.tprintf("server-access -g -w '%s'", GROUP)), c.message)
+    added: bool = CommandRunText(&c, fmt.tprintf("server-access -g -w '%s'", GROUP))
+    if !added && strings.has_prefix(c.message, "unknown group") {
+        fmt.printfln("SKIPPED: this system has no group called %s (Android has none)", GROUP)
+        return
+    }
+    testing.expect(t, added, c.message)
     group_id: UserId = sv.access[sv.access_count - 1].id
     guests: [ACCESS_MAX]UserId
     testing.expect_value(t, AccessGuests(&sv, guests[:]), 2)

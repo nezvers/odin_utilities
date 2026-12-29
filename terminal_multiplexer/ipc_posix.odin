@@ -32,6 +32,8 @@ SocketPath :: proc(name: string) -> (path: string, ok: bool) {
     base: string = os.get_env("MUX_TMPDIR", context.temp_allocator)
     if base == "" {
         base = "/tmp"
+        // Android (Termux) has no /tmp: its temporary folder is TMPDIR
+        if !os.exists(base) { base = os.get_env("TMPDIR", context.temp_allocator) if os.get_env("TMPDIR", context.temp_allocator) != "" else base }
     }
     folder: string = fmt.tprintf("%s/mux-%d", base, posix.getuid())
     folder_c: cstring = strings.clone_to_cstring(folder, context.temp_allocator)

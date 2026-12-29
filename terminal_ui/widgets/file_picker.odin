@@ -867,7 +867,7 @@ FilePickerTest :: proc(t: ^testing.T) {
     defer delete(root)
     os.remove_all(root)
     defer os.remove_all(root)
-    if os.make_directory_all(root) != nil && !os.exists(root) {
+    if makeTestFolders(root) != nil && !os.exists(root) {
         testing.fail_now(t, "cannot make the test folder")
     }
     MakeFile :: proc(root: string, name: string, content: string) {
@@ -879,7 +879,7 @@ FilePickerTest :: proc(t: ^testing.T) {
         path, _ := os.join_path({root, name}, context.allocator)
         defer delete(path)
         if !os.exists(path) {
-            os.make_directory_all(path)
+            makeTestFolders(path)
         }
     }
     MakeFile(root, "b.txt", "hello")
@@ -1037,7 +1037,7 @@ FilePickerSmallBuffersTest :: proc(t: ^testing.T) {
     defer delete(root)
     os.remove_all(root)
     defer os.remove_all(root)
-    if os.make_directory_all(root) != nil && !os.exists(root) {
+    if makeTestFolders(root) != nil && !os.exists(root) {
         testing.fail_now(t, "cannot make the test folder")
     }
     for name in ([]string{"one.txt", "two.txt", "three.txt", "four.txt"}) {
@@ -1094,7 +1094,7 @@ FilePickerScriptTest :: proc(t: ^testing.T) {
     defer delete(root)
     os.remove_all(root)
     defer os.remove_all(root)
-    if os.make_directory_all(root) != nil && !os.exists(root) {
+    if makeTestFolders(root) != nil && !os.exists(root) {
         testing.fail_now(t, "cannot make the test folder")
     }
     for name in ([]string{"b.txt", "readme.md"}) {
@@ -1103,7 +1103,7 @@ FilePickerScriptTest :: proc(t: ^testing.T) {
         delete(path)
     }
     sub, _ := os.join_path({root, "Alpha"}, context.allocator)
-    os.make_directory_all(sub)
+    makeTestFolders(sub)
     delete(sub)
 
     Program :: struct {
@@ -1155,7 +1155,7 @@ FilePickerPagingTest :: proc(t: ^testing.T) {
     defer delete(root)
     os.remove_all(root)
     defer os.remove_all(root)
-    if os.make_directory_all(root) != nil && !os.exists(root) {
+    if makeTestFolders(root) != nil && !os.exists(root) {
         testing.fail_now(t, "cannot make the test folder")
     }
     // 12 directories and 25 files, made in an order that is not the listing's
@@ -1169,7 +1169,7 @@ FilePickerPagingTest :: proc(t: ^testing.T) {
     for index in 0 ..< 12 {
         name: string = fmt.bprintf(name_buffer[:], "dir_%02d", 11 - index)
         path, _ := os.join_path({root, name}, context.allocator)
-        os.make_directory_all(path)
+        makeTestFolders(path)
         delete(path)
     }
 
@@ -1286,4 +1286,16 @@ FilePickerPagingTest :: proc(t: ^testing.T) {
     frame(rig, picker)
     testing.expect_value(t, picker.before, 0)
     testing.expect_value(t, picker.before + picker.entry_count + picker.after, 37)
+}
+
+// One level at a time: `os.make_directory_all` opens every folder from `/` down, and an Android app may not open `/data` (Permission_Denied)
+@(private = "file")
+makeTestFolders :: proc(path: string) -> os.Error {
+    for i := 1; i <= len(path); i += 1 {
+        if i < len(path) && path[i] != '/' && path[i] != '\\' { continue }
+        level: string = path[:i]
+        if os.exists(level) { continue }
+        if made := os.make_directory(level); made != nil && made != .Exist { return made }
+    }
+    return nil if os.exists(path) else .Not_Exist
 }
