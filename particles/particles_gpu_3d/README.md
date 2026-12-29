@@ -140,6 +140,24 @@ system.curves.trim_origin, system.curves.trims = {0, 69}, trims[:]
 smoke.sprite = {rect = SMOKE_RECT, trim = 9}
 ```
 
+### Half resolution
+
+Big soft sprites cost their area in fill, so both glues can draw a system into a target of half the width and height (a quarter of the pixels) and lay it over the picture: `HalfPass` (`glue_raylib/half_pass.odin`, `glue_karl2d/half_pass.odin`). The pass takes the nearest depth of each 2 x 2 block of the scene's depth texture, draws the particles against it (soft fade as usual, a depth test in the shader where the fade does not hide: decals and softness 0), and the composite mixes the four half pixels around each pixel, at an edge only those of the surface nearest to the pixel (the smoke behind the crate stays off the crate). Big blended smoke (the measurement's HALF row against SMOKE, 1280 x 720, a desktop GPU): raylib 0.53-0.66 to 0.22-0.27 ms at 10 000 and 1.08 to 0.68 at 500 000, Karl2D D3D11 0.65 to 0.27 and 1.47 to 0.72, GL 0.47-0.61 to 0.16-0.22 and 1.09 to 0.78-0.83. The picture differs from the full one by 0.6 of 255 on average (H in the demo); thin sparks lose their sharpness, so give the pass a system of big soft particles and draw the sparks at full size.
+
+```odin
+// raylib, after the depth texture of the scene (see Soft particles)
+if gr.HalfPassBegin(&half, depth_texture, width, height, far) {
+    rl.BeginMode3D(camera)
+    gr.DrawerDraw(&drawer, &smoke, atlas, gr.HalfPassScene(&half, scene))
+    rl.EndMode3D()
+    gr.HalfPassEnd()
+}
+// ... the picture's texture mode and scene, then outside BeginMode3D:
+gr.HalfPassComposite(&half, depth_texture)
+```
+
+Karl2D: `gk.HalfPassBegin(&half, &drawer, scene, width, height)` outside a scene, the draw with `gk.HalfPassScene` in a scene of its own, `gk.HalfPassComposite(&half, &drawer)` in the picture's scene after its opaque draws. It needs the fork's `R3d_Blend_Mode.Premultiplied_Coverage` (the half target keeps what it covers in alpha).
+
 ## Spawn properties
 
 `SpawnParams` is what one spawn hands to its particles; each particle picks its own value from every `Range` (`{min, max}`):

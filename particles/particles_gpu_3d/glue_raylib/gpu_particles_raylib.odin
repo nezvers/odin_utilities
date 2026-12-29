@@ -90,16 +90,20 @@ in vec2 fragCorner;
 flat in float fragSize;
 uniform sampler2D atlas;
 uniform sampler2D sceneDepth;
-uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth, w = thickness
+uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth (2: the half pass, see HalfPass), w = thickness
 out vec4 finalColor;
 `
 
 FRAGMENT_MAIN :: `
 void main() {
     vec4 c = texture(atlas, fragUv) * fragColour;
-    if (soft.z > 0.5 && fragSoft > 0.5) {
+    if (soft.z > 0.5) {
         float scene = particle_depth_unpack(texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0).rgb, soft.x);
-        c.a *= particle_soft_fade(scene, fragDepth, particle_soft_reach(fragSize, soft.w, fragCorner), soft.y);
+        // the half pass has no depth buffer of the scene: what the fade does not hide is tested here
+        if (soft.z > 1.5 && (fragSoft < 0.5 || soft.y <= 0.0) && particle_half_hidden(scene, fragDepth)) discard;
+        if (fragSoft > 0.5) {
+            c.a *= particle_soft_fade(scene, fragDepth, particle_soft_reach(fragSize, soft.w, fragCorner), soft.y);
+        }
     }
     if (c.a < 1.0 / 255.0) discard;
     finalColor = vec4(c.rgb * c.a, c.a * (1.0 - fragAdditive));
@@ -131,12 +135,14 @@ void main() {
 
 // What the particles fade against: `texture` is a depth texture made with the depth shader (the size of the picture), `far` the range
 // that shader packed, `softness` how far in front of the scene (world units) a sprite starts to fade, `thickness` how deep a sprite's puff
-// is as a share of its width (0 a flat card, 1 a ball: see gp.ParticleSoftFade). A zero texture is no soft fade.
+// is as a share of its width (0 a flat card, 1 a ball: see gp.ParticleSoftFade). A zero texture is no soft fade. `half`: the draw goes
+// into a HalfPass (`HalfPassScene` fills this in), the texture is its half depth and the shader does the depth test.
 SceneDepth :: struct {
     texture:   rl.Texture2D,
     far:       f32,
     softness:  f32,
     thickness: f32,
+    half:      bool,
 }
 
 DepthShader :: struct {
@@ -256,7 +262,7 @@ programLoad :: proc(p: ^ParticleProgram, sorted: bool) -> bool {
     vertex: cstring = strings.clone_to_cstring(strings.concatenate({head[:newline], "#define SORTED\n" if sorted else "", head[newline:], gp.PARTICLE_GLSL, gp.PARTICLE_DEPTH_GLSL, VERTEX_MAIN},
         context.temp_allocator), context.temp_allocator)
     // raylib's own loader: the Windows library does not export rlLoadShaderCode
-    fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, gp.PARTICLE_DEPTH_GLSL, FRAGMENT_MAIN}, context.temp_allocator), context.temp_allocator)
+    fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, gp.PARTICLE_DEPTH_GLSL, gp.PARTICLE_HALF_GLSL, FRAGMENT_MAIN}, context.temp_allocator), context.temp_allocator)
     p.shader = rl.LoadShaderFromMemory(vertex, fragment)
     if p.shader.id == 0 || p.shader.id == rlgl.GetShaderIdDefault() {
         return false
@@ -339,7 +345,7 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     // unit 0 by hand: rlSetUniformSampler only binds at raylib's own batch draw, which this draw is not
     unit: i32 = 0
     rlgl.SetUniform(p.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)
-    soft: [4]f32 = {max(scene.far, 1e-6), scene.softness, 1 if scene.texture.id != 0 else 0, scene.thickness}
+    soft: [4]f32 = {max(scene.far, 1e-6), scene.softness, 0 if scene.texture.id == 0 else 2 if scene.half else 1, scene.thickness}
     rlgl.SetUniform(p.soft, &soft, i32(rl.ShaderUniformDataType.VEC4), 1)
     rlgl.SetUniform(p.curves, &curves, i32(rl.ShaderUniformDataType.VEC4), 1)
     if scene.texture.id != 0 {

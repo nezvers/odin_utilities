@@ -22,18 +22,21 @@ PARTICLE_KARL2D_HLSL :: #load("shaders/particle_karl2d.hlsl", string)
 PARTICLE_DEPTH_HLSL :: #load("shaders/particle_depth.hlsl", string)
 DEPTH_KARL2D_GLSL :: #load("shaders/depth_karl2d.glsl", string)
 DEPTH_KARL2D_HLSL :: #load("shaders/depth_karl2d.hlsl", string)
+PARTICLE_HALF_HLSL :: #load("shaders/particle_half.hlsl", string)
 
 // What the particles fade against: `texture` a depth texture made with `DepthMaterial` (the size of the picture), `far` the range given
 // to it, `softness` how far in front of the scene (world units) a sprite starts to fade, `thickness` how deep a sprite's puff is as a share
 // of its width (0 a flat card, 1 a ball: see gp.ParticleSoftFade). TEXTURE_NONE is no soft fade.
 // `float` says the texture is a float render texture (`.RGBA_32_Float`) whose materials were made with `DepthMaterial(..., float = true)`:
-// the depth is stored in r as a share of `far`, not packed in 24 bits of rgb.
+// the depth is stored in r as a share of `far`, not packed in 24 bits of rgb. `half`: the draw goes into a HalfPass (`HalfPassScene` fills
+// this in), the texture is its half depth and the shader does the depth test.
 SceneDepth :: struct {
     texture:   k2.Texture,
     far:       f32,
     softness:  f32,
     thickness: f32,
     float:     bool,
+    half:      bool,
 }
 
 // The clear of a depth texture: white is `far`, nothing in front
@@ -58,7 +61,9 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     d^ = {}
     glsl, _ := strings.replace(PARTICLE_KARL2D_GLSL, "//PARTICLE_VERTEX", gp.PARTICLE_GLSL, 1, context.temp_allocator)
     glsl, _ = strings.replace(glsl, "//PARTICLE_DEPTH", gp.PARTICLE_DEPTH_GLSL, 1, context.temp_allocator)
+    glsl, _ = strings.replace(glsl, "//PARTICLE_HALF", gp.PARTICLE_HALF_GLSL, 1, context.temp_allocator)
     hlsl, _ := strings.replace(PARTICLE_KARL2D_HLSL, "//PARTICLE_DEPTH", PARTICLE_DEPTH_HLSL, 1, context.temp_allocator)
+    hlsl, _ = strings.replace(hlsl, "//PARTICLE_HALF", PARTICLE_HALF_HLSL, 1, context.temp_allocator)
     shader, shader_ok := k2.r3d_shader_create({glsl = glsl, hlsl = hlsl})
     if !shader_ok {
         return false
@@ -175,7 +180,12 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     }
     if sorted {
         material.occlusion_map = d.order
-        material.user[2] = {1, 0, 0, 0}
+        material.user[2].x = 1
+    }
+    if scene.half {
+        material.user[2].z = 1
+        // the half target keeps what the particles cover in its alpha, for the composite
+        material.blend_mode = .Premultiplied_Coverage
     }
     // the layer sends a draw inside a scene at once, so the timer holds these draws alone (nothing is timed outside a scene)
     timed: bool = k2.r3d_timer_begin()

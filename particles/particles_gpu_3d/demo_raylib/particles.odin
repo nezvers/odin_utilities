@@ -14,6 +14,7 @@ target: rr.RenderTarget
 depth_target: rr.RenderTarget
 depth_far: f32
 sync_target: rr.RenderTarget
+half: gr.HalfPass
 
 particlesInstall :: proc() {
     demo_common.particles_drawer = {name = "raylib, a GPU buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync, gpu_ms = particlesGpuMs, sort_output = .ORDER}
@@ -25,12 +26,13 @@ particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
     rl.SetTextureFilter(atlas, .BILINEAR)
     shader_ok: bool
     depth_shader, shader_ok = gr.DepthShaderLoad()
-    return atlas.id != 0 && shader_ok && gr.DrawerInit(&drawer, capacity)
+    return atlas.id != 0 && shader_ok && gr.HalfPassLoad(&half) && gr.DrawerInit(&drawer, capacity)
 }
 
 particlesUnload :: proc() {
     gr.DrawerUnload(&drawer)
     gr.DepthShaderUnload(&depth_shader)
+    gr.HalfPassUnload(&half)
     if atlas.id != 0 { rl.UnloadTexture(atlas) }
     rr.TargetUnload(&target)
     rr.TargetUnload(&depth_target)
@@ -61,19 +63,33 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     rl.EndMode3D()
     rl.EndTextureMode()
 
+    scene: gr.SceneDepth = {texture = depth_target.texture.texture, far = view.far, softness = softness, thickness = thickness} if softness > 0 else {}
+    // the half pass draws the particles first, into its own target; the picture takes them after its scene
+    half_drawn: bool = demo_common.particles_half && gr.HalfPassBegin(&half, depth_target.texture.texture, width, height, view.far)
+    if half_drawn {
+        rl.BeginMode3D(camera)
+        draw_particles(s, order, gr.HalfPassScene(&half, scene))
+        rl.EndMode3D()
+        gr.HalfPassEnd()
+    }
+
     rl.BeginTextureMode(target.texture)
     rl.ClearBackground({background.r, background.g, background.b, 255})
     rl.BeginMode3D(camera)
     draw_scene()
-    scene: gr.SceneDepth = {texture = depth_target.texture.texture, far = view.far, softness = softness, thickness = thickness} if softness > 0 else {}
+    if !half_drawn { draw_particles(s, order, scene) }
+    rl.EndMode3D()
+    if half_drawn { gr.HalfPassComposite(&half, depth_target.texture.texture) }
+    rl.EndTextureMode()
+    return &target.texture.texture, true
+}
+
+draw_particles :: proc(s: ^gp.ParticleSystem, order: []f32, scene: gr.SceneDepth) {
     if order != nil {
         gr.DrawerDrawSorted(&drawer, s, order, atlas, scene)
     } else {
         gr.DrawerDraw(&drawer, s, atlas, scene)
     }
-    rl.EndMode3D()
-    rl.EndTextureMode()
-    return &target.texture.texture, true
 }
 
 particlesDepth :: proc(x, y: int) -> f32 {

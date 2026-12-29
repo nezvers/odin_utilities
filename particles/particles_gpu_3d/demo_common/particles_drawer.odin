@@ -49,3 +49,7 @@ ParticlesDrawer :: struct {
 }
 
 particles_drawer: ParticlesDrawer
+
+// The drawers draw the particles in the glue's half resolution pass while this is true (key H of the effects demo, the HALF row of the
+// measurement): a quarter of the fill, laid over the picture with a depth aware upsample
+particles_half: bool

@@ -64,8 +64,16 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
     `r^2 = -ln(EDGE + (1 - EDGE) / (255 a)) / 2`) saves only 4 to 8 % of the fragments. An octagon would double the vertex work of a vertex
     stage that evaluates the harmonics, and the splat GPU draw is not the limit there (0 to 1.8 ms at 200 000, the instance fill on the CPU is).
 - [ ] (medium) particles_gpu_2d trim boxes as particles_gpu_3d has them (its sprites are the same kind of quads).
-- [ ] (medium) A half resolution pass for big soft particles with a min and max depth aware upscale (two half resolution layers, as the Fox
-  Engine does on low settings): fill follows the quad area (particles_gpu_3d SMOKE rows), so a quarter of the pixels is the next big step.
+- [x] (done 2026-12-29) A half resolution pass for big soft particles: particles_gpu_3d `HalfPass` in both glues (nearest depth of each 2 x 2
+  block, the depth test in the shader, a composite that mixes the half pixels of the nearest surface; one layer, not the Fox Engine's two).
+  SMOKE against HALF, 1280 x 720, desktop GPU: raylib 0.53-0.66 -> 0.22-0.27 ms at 10 000, 1.08 -> 0.68 at 500 000; Karl2D D3D11 0.65 ->
+  0.27 and 1.47 -> 0.72; GL 0.47-0.61 -> 0.16-0.22 and 1.09 -> 0.78-0.83. Mean difference against the full picture 0.6 of 255. Fork:
+  `R3d_Blend_Mode.Premultiplied_Coverage`.
+- [ ] (medium) Half resolution by particle size in particles_gpu_3d: today a whole system goes to the half pass and thin sparks lose their
+  sharpness, so it stays a switch. A split by screen size in the vertex shader (big quads to the half pass, the rest at full size) needs two
+  draws of the ring (TINY row: about 0.5 ms more at 500 000), a flag per spawn or a system per kind does not; measure which, then make the
+  split the default.
+- [ ] (medium) Measure the half pass on the Steam Deck (raylib and Karl2D GL), where fill is the limit more than on a desktop GPU.
 - [ ] (medium) Specular anti-aliasing for models with normal and roughness maps: geometric specular AA (Tokuyoshi and
   Kaplanyan, after Vlachos and Kaplanyan) in `brdf_evaluate` and `r_ibl`, GLSL and HLSL, and roughness widened from the
   normal map's mip chain when `texture` makes it (Toksvig). Small for box3d (its roughness is 0.30 and up).
