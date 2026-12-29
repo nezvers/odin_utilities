@@ -10,7 +10,7 @@
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
 //     odin run tool/test -- --check-goldens    what --update-goldens would change: draws the pages again and tells, for each stored picture, the share of pixels that differ; the stored pictures are kept
-//     odin run tool/test -- --captures-only    only the window captures of every library, or of the libraries named after it (`--captures-only gaussian_splats`, raylib and Karl2D, about 11 minutes for all); with --update-goldens it writes them again
+//     odin run tool/test -- --captures-only    only the window captures of every library, or of the libraries named after it (`--captures-only gaussian_splats`, raylib and Karl2D, on Windows Karl2D GL too, about 11 minutes for all before the GL pass); with --update-goldens it writes them again
 //     odin run tool/test -- immediate_ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
@@ -439,6 +439,9 @@ changedPackages :: proc(since: string, packages: map[string]^Package, committed:
     if since != "" {
         // against HEAD when only the commits count; against the checkout (uncommitted changes too) otherwise
         for line in gitLines({"git", "diff", "--name-only", since, "HEAD"} if committed else {"git", "diff", "--name-only", since}) { append(&files, line) }
+        // `ignore = all` of .gitmodules hides a moved karl2d pin from those diffs, and nothing was tested for it. The pin of the commits, or
+        // of the index (the checkout may stand on another commit, a linked one of a worktree does, without moving the pin)
+        for line in gitLines({"git", "diff", "--name-only", "--ignore-submodules=none", since, "HEAD", "--", "karl2d"} if committed else {"git", "diff", "--name-only", "--cached", "--ignore-submodules=none", since, "--", "karl2d"}) { append(&files, line) }
     }
     for line in gitLines({"git", "status", "--porcelain", "-uall"}) {
         if committed && since != "" { break }
@@ -449,6 +452,13 @@ changedPackages :: proc(since: string, packages: map[string]^Package, committed:
     }
     loud: map[string]bool
     for path in files {
+        if path == "karl2d" {
+            // the pin of the Karl2D checkout moved: what imports it is changed
+            for dir, found in packages {
+                if importsKarl2d(found) { changed[dir] = true; loud[dir] = true }
+            }
+            continue
+        }
         if skipped(path) || isDocumentation(path) { continue }
         dir: string = directoryOf(path)
         for {
@@ -465,6 +475,14 @@ changedPackages :: proc(since: string, packages: map[string]^Package, committed:
         if dir not_in loud { quiet[dir] = true }
     }
     return
+}
+
+// The package imports the Karl2D checkout (its root or a package inside it)
+importsKarl2d :: proc(found: ^Package) -> bool {
+    for dir in found.imports {
+        if dir == "karl2d" || strings.has_prefix(dir, "karl2d/") { return true }
+    }
+    return false
 }
 
 // A file that holds only tests: nothing outside its package is built from it
@@ -951,17 +969,35 @@ isActualPicture :: proc(path: string) -> bool {
 // Run the capture tool for every library with `kit.Capture` steps (stored in `<lib>/demo_common/captures/{raylib,karl2d}`) on raylib and Karl2D: false when a picture
 // changed, is new or a program failed (the lines say which; the current frame is saved as `<name>.actual.png`, git ignored, removed again here). `update` writes the
 // current frames as the stored pictures instead. `libraries` limits the run to those (the captures tool takes the folder names). The windows open on the display of demo_kit/monitor.txt, as they always do. The arena of `spacetimedb` needs the server
-// of `spacetimedb/tool/setup`.
+// of `spacetimedb/tool/setup`. On Windows Karl2D draws with D3D11, so a second run draws its demos with GL (`--gl`: the pictures GL draws differently are in
+// `captures/karl2d_gl`, an update writes only those, after the D3D11 run wrote the shared ones); elsewhere GL is Karl2D's own backend and the first run is it.
 runCaptures :: proc(update: bool, libraries: []string = nil) -> bool {
+    passes: [dynamic]string
+    append(&passes, "--karl2d")
+    when ODIN_OS == .Windows { append(&passes, "--gl") }
+    clean: bool = true
+    for pass in passes {
+        if !runCapturePass(pass, update, libraries) { clean = false }
+    }
+    for path in gitLines({"git", "ls-files", "--others", "--ignored", "--exclude-standard", "--", "*.actual.png"}) {
+        if isActualPicture(path) { os.remove(path) }
+    }
+    return clean
+}
+
+// One run of the capture tool with `pass` (`--karl2d`: raylib and Karl2D, `--gl`: Karl2D on GL)
+@(private = "file")
+runCapturePass :: proc(pass: string, update: bool, libraries: []string) -> bool {
     command: [dynamic]string
-    append(&command, "odin", "run", "demo_kit/tool/captures", "--", "--karl2d")
+    append(&command, "odin", "run", "demo_kit/tool/captures", "--", pass)
     // named libraries only (`--captures-only gaussian_splats`), else every library with Capture steps
     if len(libraries) > 0 { append(&command, ..libraries) } else { append(&command, "--all") }
     if update { append(&command, "--update", "--allow-new") }
+    label: string = "window captures" if pass == "--karl2d" else "window captures Karl2D GL"
     start: time.Tick = time.tick_now()
-    exit_code, output, err := runToFile({command = command[:]}, "window_captures.log")
+    exit_code, output, err := runToFile({command = command[:]}, "window_captures.log" if pass == "--karl2d" else "window_captures_gl.log")
     if err != nil {
-        fmt.printfln("FAIL window captures: cannot start odin: %v", err)
+        fmt.printfln("FAIL %s: cannot start odin: %v", label, err)
         return false
     }
     // the tool's last words decide, not its exit code: the raylib programs also print a linker warning
@@ -973,15 +1009,12 @@ runCaptures :: proc(update: bool, libraries: []string = nil) -> bool {
             fmt.printfln("     %s", text)
         }
     }
-    for path in gitLines({"git", "ls-files", "--others", "--ignored", "--exclude-standard", "--", "*.actual.png"}) {
-        if isActualPicture(path) { os.remove(path) }
-    }
     seconds: f64 = time.duration_seconds(time.tick_since(start))
     if clean {
-        fmt.printfln("ok   window captures (%.1f s)", seconds)
+        fmt.printfln("ok   %s (%.1f s)", label, seconds)
         return true
     }
-    fmt.printfln("FAIL window captures (%.1f s, exit code %d): look at the lines above, then --update-goldens", seconds, exit_code)
+    fmt.printfln("FAIL %s (%.1f s, exit code %d): look at the lines above, then --update-goldens", label, seconds, exit_code)
     return false
 }
 
@@ -1226,6 +1259,20 @@ test_skipped_tests_are_told :: proc(t: ^testing.T) {
     text: string = strings.to_string(out)
     testing.expect(t, strings.contains(text, "no godot (2 times)\n"))
     testing.expect(t, strings.has_suffix(text, "set LIVE=1\n"))
+}
+
+@(test)
+test_a_package_that_imports_karl2d_is_selected_by_a_pin_move :: proc(t: ^testing.T) {
+    direct: Package = {dir = "a/glue_karl2d"}
+    append(&direct.imports, "..", "karl2d")
+    inner: Package = {dir = "b"}
+    append(&inner.imports, "karl2d/render3d")
+    none: Package = {dir = "c"}
+    append(&none.imports, "karl2d_tools")
+    defer { delete(direct.imports); delete(inner.imports); delete(none.imports) }
+    testing.expect(t, importsKarl2d(&direct))
+    testing.expect(t, importsKarl2d(&inner))
+    testing.expect(t, !importsKarl2d(&none))
 }
 
 @(test)
