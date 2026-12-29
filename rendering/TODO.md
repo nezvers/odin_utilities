@@ -79,6 +79,10 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
   screen size in the vertex shader, both need two draws of the whole ring, and the vertex work is what the Deck pays most for at high
   counts (DRAW row at 500 000: 5.9 ms on Karl2D GL there, 0.6 on a desktop GPU); a second system costs only its own particles. Needs the
   drawer hook to take two systems (or the half system as a field) and the captures again.
+  Steam Deck (2026-12-29, `-define:PARTICLES_SMOKE_MEASURE=true`: sixteen fires, 4 068 particles of which 1 242 smoke, 1280 x 720,
+  render + GPU between two syncs, medians of 140 frames each way in alternating blocks, two launches): smoke at full size -> in the half
+  pass raylib 4.22 / 4.24 -> 2.15 / 2.25 ms, Karl2D GL 4.34 / 4.38 -> 2.67 / 2.69 ms: 1.7 to 2.1 ms saved, half the render. A desktop
+  GPU: raylib 0.59 -> 0.37 ms.
 - [x] (tried 2026-12-29, not kept) Specular anti-aliasing for models with normal maps. Built: `r_specular_aa` (GLSL and HLSL) in the
   model shaders of both glues, the geometric term of Tokuyoshi and Kaplanyan with Filament's constants (variance 0.15, at most 0.2) plus
   Toksvig (vMF, alpha^2 += 2 / kappa) from a normal map chain whose alpha is the length of the average of the unit normals under a texel,
