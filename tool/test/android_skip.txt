@@ -1,0 +1,18 @@
+# Packages that make no sense on an Android phone, for `odin run tool/test -- --android`. A package named on the command line runs anyway.
+# One entry per line: the pattern, two or more spaces, why. A pattern is a package folder ("spatial/octree"), a folder and everything under it ("godot_extension/"),
+# or the last name of a folder ("*/demo_common").
+*/demo_common         a window demo driven by scripted input: there is no window system in Termux (Termux:X11 windows come later)
+*/demo_karl2d         a window program
+*/demo_raylib         a window program
+*/glue_karl2d         glue for the Karl2D window framework
+*/glue_raylib         glue for the raylib window framework
+godot_extension/      needs the Godot editor of the host
+browser_automation    drives a browser of the host
+browser_extension/    a browser extension: needs a browser of the host
+openfx/               plug-ins for a video editor of the host
+microphone_meter      records from a microphone
+sound_effects         plays sound on the audio device
+rendering/            3D programs: need a GPU window
+box3d_physics/        its C library is built for the computer, not for ARM64 (does not link), and its samples are windows
+meshoptimizer/        its C library is built for the computer, not for ARM64
+sdl3_vulkan/          needs SDL3 and Vulkan windows

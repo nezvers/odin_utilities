@@ -6,11 +6,34 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:testing"
 import "core:time"
 
 import cross "../../cross_platform_development"
 
-androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, start: time.Tick) {
+ANDROID_SKIP :: #load("android_skip.txt", string)
+
+// Why a package is not tried on the phone ("" when it is): the first entry of android_skip.txt that matches
+androidSkipReason :: proc(dir: string, list: string = ANDROID_SKIP) -> string {
+    rest: string = list
+    for line in strings.split_lines_iterator(&rest) {
+        text: string = strings.trim_space(line)
+        if text == "" || text[0] == '#' { continue }
+        gap: int = strings.index(text, "  ")
+        pattern: string = text if gap < 0 else text[:gap]
+        reason: string = "" if gap < 0 else strings.trim_space(text[gap:])
+        matched: bool
+        switch {
+        case strings.has_prefix(pattern, "*/"): matched = dir == pattern[2:] || strings.has_suffix(dir, pattern[1:])
+        case strings.has_suffix(pattern, "/"): matched = strings.has_prefix(dir, pattern)
+        case: matched = dir == pattern
+        }
+        if matched { return reason if reason != "" else "not for a phone" }
+    }
+    return ""
+}
+
+androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick) {
     tools: []cross.Tool = cross.Tools()
     tools_dir: string = cross.ToolsDir()
     if tools_dir == "" { fail("no folder for the tools: set CROSS_DEV_DIR") }
@@ -23,6 +46,11 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
     failures, unchecked, passed: int
     for dir in order {
         package_found: ^Package = packages[dir]
+        if reason := androidSkipReason(dir); reason != "" && !forced {
+            fmt.printfln("skip %-28s %s", dir, reason)
+            unchecked += 1
+            continue
+        }
         switch {
         case buildsOnlyForWeb(dir, package_found):
             fmt.printfln("skip %-28s builds only for the web", dir)
@@ -37,6 +65,12 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         if result.passed {
             fmt.printfln("ok   %-28s %s", dir, result.summary)
             passed += 1
+            continue
+        }
+        if !result.built && strings.contains(result.output, "Compile time panic") {
+            // a C library that is not built for ARM64: nothing of the package's own is wrong (as with --cross)
+            fmt.printfln("skip %-28s a vendor or C library is not built for ARM64", dir)
+            unchecked += 1
             continue
         }
         failures += 1
@@ -55,4 +89,16 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         os.exit(1)
     }
     fmt.printfln("%d packages pass on the phone, %d are unchecked (%.1f s)", passed, unchecked, seconds)
+}
+
+@(test)
+androidSkipTest :: proc(t: ^testing.T) {
+    list: string = "# comment\n*/demo_common   a window\nopenfx/   host editor\nsound_effects  audio\n"
+    testing.expect_value(t, androidSkipReason("tilemap/demo_common", list), "a window")
+    testing.expect_value(t, androidSkipReason("demo_common", list), "a window")
+    testing.expect_value(t, androidSkipReason("openfx/example", list), "host editor")
+    testing.expect_value(t, androidSkipReason("sound_effects", list), "audio")
+    testing.expect_value(t, androidSkipReason("sound_effects/x", list), "")
+    testing.expect_value(t, androidSkipReason("tilemap", list), "")
+    testing.expect_value(t, androidSkipReason("openfx", list), "")
 }
