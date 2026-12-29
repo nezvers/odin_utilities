@@ -89,7 +89,7 @@ system.curves.trim_origin, system.curves.trims = {0, 6}, trims[:]
 dust.sprite = {rect = {0, 0, 2, 2}, frame_count = 4, trim = 1}
 ```
 
-The demo's dust strip has its trim row under the curves; only its last frame (one texel) is smaller than its quad. Big round or sparse sprites gain the most: the demo's glint (G spawns 40) is a 32 x 32 frame whose box covers 12 % of it, so each one fills about an eighth of the pixels, and its check draws a still glint trimmed and untrimmed and finds the same picture. `-define:PARTICLES_GLINT_MEASURE=true` times 8 000 of them: on a desktop GPU 2.1 to 2.5 ms over whole frames, 0.4 ms trimmed. Draw into an 8 bit target: blending into a float target (`RGBA_32_Float`, the default of the rendering library's Karl2D targets) cost 3 ms for the same glints trimmed or not.
+The demo's dust strip has its trim row under the curves; only its last frame (one texel) is smaller than its quad. Big round or sparse sprites gain the most: the demo's glint (G spawns 40) is a 32 x 32 frame whose box covers 12 % of it, so each one fills about an eighth of the pixels, and its check draws a still glint trimmed and untrimmed and finds the same picture. `-define:PARTICLES_GLINT_MEASURE=true` times 8 000 of them: on a desktop GPU 2.1 to 2.5 ms over whole frames, 0.4 ms trimmed; on a Steam Deck 20.1 ms against 4.0 (raylib and Karl2D alike). Draw into an 8 bit target: blending into a float target (`RGBA_32_Float`, the default of the rendering library's Karl2D targets) cost 3 ms for the same glints trimmed or not.
 
 ## Making it fast
 
