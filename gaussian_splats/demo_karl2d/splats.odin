@@ -9,6 +9,7 @@ import rk "../../rendering/glue_karl2d"
 
 drawer: sk.Drawer
 target: rk.RenderTarget
+sync_target: rk.RenderTarget
 scratch: [demo_common.SPLATS_MAX]sk.SplatInstance
 scene_color: k2.Texture // the picture of the objects, drawn under the splats
 scene_size: [2]int
@@ -16,7 +17,7 @@ scene_softness: f32     // 0: no objects this frame
 
 // A value, so that main assigns it in one line (the web page tool carries such lines over to its host)
 splatsDrawer :: proc() -> demo_common.SplatsDrawer {
-    return {name = "Karl2D 3D layer, instanced quads", init = splatsInit, unload = splatsUnload, render = splatsRender, pixels = splatsPixels, sh_set = splatsSetSh, sh_alloc = splatsAllocSh, sh_update = splatsUpdateSh, scene_set = splatsSetScene, scene_clear = splatsClearScene}
+    return {name = "Karl2D 3D layer, instanced quads", init = splatsInit, unload = splatsUnload, render = splatsRender, pixels = splatsPixels, sh_set = splatsSetSh, sh_alloc = splatsAllocSh, sh_update = splatsUpdateSh, scene_set = splatsSetScene, scene_clear = splatsClearScene, sync = splatsSync}
 }
 
 splatsInit :: proc() -> bool {
@@ -28,6 +29,7 @@ splatsInit :: proc() -> bool {
 splatsUnload :: proc() {
     sk.DrawerUnload(&drawer)
     rk.TargetUnload(&target)
+    rk.TargetUnload(&sync_target)
     if scene_color != k2.TEXTURE_NONE { k2.destroy_texture(scene_color) }
     scene_color = k2.TEXTURE_NONE
 }
@@ -79,6 +81,16 @@ splatsRender :: proc(all: []splats.Splat, projected: []splats.Projected, order: 
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
     return &target.texture.texture, false
+}
+
+// a read of a 1 x 1 target after a clear: the GPU runs in order, so it returns when the work sent before is done
+splatsSync :: proc() {
+    if !rk.TargetFit(&sync_target, 1, 1) { return }
+    k2.set_render_texture(sync_target.texture)
+    k2.clear(k2.BLACK)
+    pixel: [4]u8
+    rk.TargetRead(&sync_target, pixel[:])
+    k2.set_render_texture(nil)
 }
 
 splatsPixels :: proc(all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, width, height: int, background: [3]u8, out: []u8, sh: ^splats.ShView) {

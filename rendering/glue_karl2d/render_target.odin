@@ -19,10 +19,12 @@ RenderTarget :: struct {
     cleared: bool,                  // cleared once since it was made: for a pass that writes every pixel at the same depth each frame
 }
 
-// Makes the render texture when there is none or its size, format or samples differ. Karl2D's default format is float (four times the
-// bytes of `.RGBA_8_Norm`, which is enough for a picture that is shown). `samples` (1, 2, 4 or 8) over 1 makes it multisampled: resolve
+// Makes the render texture when there is none or its size, format or samples differ. The default is 8 bits a channel, as raylib's render
+// textures: enough for a picture that is shown, and what blending is fast into. Karl2D's own default is RGBA32F, four times the bytes,
+// and blending into it cost 8 times as much (particles_gpu_2d, 2026-12-29: 8 000 trimmed glints 2.99 ms against 0.37); name a float
+// format for values outside 0..1 or for precision (depth, the AO terms). `samples` (1, 2, 4 or 8) over 1 makes it multisampled: resolve
 // it with `TargetResolve` before its texture is read. False when the layer gave none.
-TargetFit :: proc(t: ^RenderTarget, width, height: int, format: k2.Pixel_Format = .RGBA_32_Float, samples: int = 1) -> bool {
+TargetFit :: proc(t: ^RenderTarget, width, height: int, format: k2.Pixel_Format = .RGBA_8_Norm, samples: int = 1) -> bool {
     assert(width > 0 && height > 0)
     if t.texture.render_target != k2.RENDER_TARGET_NONE && t.size == {width, height} && t.format == format && t.samples == samples { return true }
     TargetUnload(t)

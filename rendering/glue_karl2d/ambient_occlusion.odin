@@ -119,7 +119,7 @@ AoFit :: proc(ao: ^AmbientOcclusion, width, height: int) -> bool {
     aoTargetsFree(ao)
     if width <= 0 || height <= 0 { return false }
     ok: bool = TargetFit(&ao.depth, width, height, .R_32_Float) && TargetFit(&ao.work, width, height, .RGBA_8_Norm) && TargetFit(&ao.terms[0], width, height, .RGBA_8_Norm) &&
-        TargetFit(&ao.terms[1], width, height, .RGBA_8_Norm) && TargetFit(&ao.final, width, height)
+        TargetFit(&ao.terms[1], width, height, .RGBA_8_Norm) && TargetFit(&ao.final, width, height, .RGBA_32_Float)
     for level in 1 ..< rlight.GTAO_DEPTH_LEVELS {
         w, h := rlight.GtaoLevelSize(width, height, level)
         ok = ok && TargetFit(&ao.levels[level], w, h, .R_32_Float)
@@ -203,7 +203,7 @@ AoRun :: proc(ao: ^AmbientOcclusion, settings: rlight.GtaoSettings, fov_y_degree
     pass_w, pass_h := rlight.GtaoPassSize(settings, ao.width, ao.height)
     // the main and denoise targets follow the size the passes run at, made again only when it changed (a switch of `half_resolution`)
     fitted: bool = TargetFit(&ao.work, pass_w, pass_h, .RGBA_8_Norm) && TargetFit(&ao.terms[0], pass_w, pass_h, .RGBA_8_Norm) &&
-        TargetFit(&ao.terms[1], pass_w, pass_h, .RGBA_8_Norm) && TargetFit(&ao.final, pass_w, pass_h)
+        TargetFit(&ao.terms[1], pass_w, pass_h, .RGBA_8_Norm) && TargetFit(&ao.final, pass_w, pass_h, .RGBA_32_Float)
     if half { fitted = fitted && TargetFit(&ao.upsampled, ao.width, ao.height, .R_32_Float) }
     if !fitted { return }
     rows: [AO_TEXELS][4]f32
