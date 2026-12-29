@@ -24,6 +24,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:time"
 import "core:strconv"
 import "core:strings"
 
@@ -94,7 +95,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|termux-boot|x11-install|x11-check|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -168,6 +169,17 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
             return 1
         }
         fmt.println("Termux:Boot is installed and opened, the boot script is in ~/.termux/boot (it runs after the next start of the phone and its first unlock)")
+        return 0
+    case "native-libs":
+        // the libraries of this repository that a phone build links (Box3D, meshoptimizer): their build tools cross compile for ARM64 against the headers of the ARM64 root
+        sysroot := cross.ArmSysroot(cross.LinuxArmRoot(dir))
+        if sysroot == "" { fmt.eprintln("the ARM64 root is not there: odin run tool/cross_dev -- linux-arm-root"); return 1 }
+        for tool in ([]string{"box3d_physics/box3d/tool/build_lib", "meshoptimizer/tool/build_lib"}) {
+            out, _ := os.temp_dir(context.temp_allocator)
+            ran := cross.Run({"odin", "run", tool, fmt.tprintf("-out:%s/cross_dev_build_lib_%d.exe", out, os.get_pid()), "--", "--arm64-linux", sysroot}, {timeout = 900 * time.Second})
+            fmt.println(ran.text)
+            if ran.code != 0 { return 1 }
+        }
         return 0
     case "demo":
         // a raylib demo of the repository on the phone, in Termux:X11: `android demo <package> [--script] [seconds]`

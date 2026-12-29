@@ -110,26 +110,30 @@ AndroidLinkLibs :: proc(link: Termux_Link) -> (folder, problem: string) {
     return folder, ""
 }
 
-DemoLinkFlags :: proc(raylib, libs: string) -> []string {
-    flags := make([]string, 7, context.temp_allocator)
-    flags[0] = LinuxPath(raylib)
-    flags[1] = "-lm"
-    flags[2] = fmt.tprintf("-L%s", LinuxPath(libs))
-    flags[3] = "-Wl,--no-as-needed"
-    flags[4] = "-l:libGL.so.1"
-    flags[5] = "-l:libX11.so.6"
-    flags[6] = "-Wl,--allow-shlib-undefined"
-    return flags
+DemoLinkFlags :: proc(raylib, libs: string, archives: []string) -> []string {
+    flags: [dynamic]string
+    flags.allocator = context.temp_allocator
+    append(&flags, LinuxPath(raylib))
+    for archive in archives { append(&flags, LinuxPath(archive)) }
+    append(&flags, "-lm", fmt.tprintf("-L%s", LinuxPath(libs)), "-Wl,--no-as-needed", "-l:libGL.so.1", "-l:libX11.so.6", "-Wl,--allow-shlib-undefined")
+    return flags[:]
 }
 
 AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, script := false) -> Phone_Demo {
     tmp, _ := os.temp_dir(context.temp_allocator)
     libs, problem := AndroidLinkLibs(link)
     if problem != "" { return {output = problem} }
-    raylib: string = fmt.tprintf("%s/vendor/raylib/linux-arm64/libraylib.a", strings.trim_right(ODIN_ROOT, "/\\"))
-    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_flags = {"-strict-style", "-vet", "-define:DEMO_TEST=true"} if script else {"-strict-style", "-vet"},
-        link_flags = DemoLinkFlags(raylib, libs), out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone_demo", tmp, ProjectName(package_))})
-    if path == "" { return {output = text} }
+    root, root_problem := AndroidOdinRoot(link.dir, LinuxArmRoot(link.dir), proc(line: string) { fmt.println(line) })
+    if root_problem != "" { return {output = root_problem} }
+    raylib: string = fmt.tprintf("%s/vendor/raylib/linux-arm64/libraylib.a", root)
+    out_dir: string = fmt.tprintf("%s/cross_dev_linux/%s_phone_demo", tmp, ProjectName(package_))
+    cwd, _ := os.get_working_directory(context.temp_allocator)
+    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_root = root, odin_flags = {"-strict-style", "-vet", "-define:DEMO_TEST=true"} if script else {"-strict-style", "-vet"},
+        link_flags = DemoLinkFlags(raylib, libs, nil), archive_roots = {fmt.tprintf("%s/vendor", root), cwd}, out_dir = out_dir})
+    if path == "" {
+        hint: string = "\nthe libraries of this repository for ARM64 are made by: odin run tool/cross_dev -- android native-libs" if strings.contains(text, "Could not find the compiled") else ""
+        return {output = strings.concatenate({text, hint}, context.temp_allocator)}
+    }
     AndroidX11Show(link)
     if started, ok := TermuxRun(link, X11StartScript(), 60 * time.Second); !ok { return {built = true, output = fmt.tprintf("the X server did not start:\n%s", started)} }
     if files_problem := AndroidPutDemoFiles(link, package_); files_problem != "" { return {built = true, output = files_problem} }
@@ -156,11 +160,34 @@ AndroidPutDemoFiles :: proc(link: Termux_Link, package_: string) -> string {
     library: string = strings.join(parts[:len(parts) - 1], "/", context.temp_allocator)     // the folder that holds demo_raylib
     tmp, _ := os.temp_dir(context.temp_allocator)
     archive: string = fmt.tprintf("%s/cross_dev_linux/%s_demo_files.tgz", tmp, ProjectName(package_))
-    packed: Ran = Run({"tar", "-czf", archive, "-C", root, "--exclude=captures", "--exclude=*.exe", "--exclude=*.pdb", "--exclude=.git", "--exclude=*.bin", "assets", library}, {timeout = 300 * time.Second}, context.temp_allocator)
-    if packed.code != 0 { return fmt.tprintf("the files of the demo were not packed: %s", packed.text) }
+    command: [dynamic]string
+    command.allocator = context.temp_allocator
+    append(&command, "tar", "-czf", archive, "-C", root, "--exclude=captures", "--exclude=*.exe", "--exclude=*.pdb", "--exclude=.git", "--exclude=*.bin")
+    // a file tar cannot open (the worktrees link shared folders, links of Git Bash are not links here) is named in its message: the run is made again without it
+    for _ in 0 ..< 6 {
+        run_command: [dynamic]string
+        run_command.allocator = context.temp_allocator
+        append(&run_command, ..command[:])
+        append(&run_command, "assets", library)
+        packed: Ran = Run(run_command[:], {timeout = 300 * time.Second}, context.temp_allocator)
+        if packed.code == 0 { break }
+        added: bool
+        rest: string = packed.text
+        for line in strings.split_lines_iterator(&rest) {
+            if !strings.has_prefix(line, "tar: ") || !strings.contains(line, ": Cannot open") { continue }
+            name: string = line[len("tar: "):]
+            name = name[:strings.index(name, ": Cannot open")]
+            // the folder is the link, so the folder goes (excluding file by file does not stop tar from visiting the others)
+            if slash := strings.last_index_byte(name, '/'); slash > 0 { name = name[:slash] }
+            append(&command, fmt.tprintf("--exclude=%s", name))
+            added = true
+        }
+        if !added { return fmt.tprintf("the files of the demo were not packed (%s): %s", strings.join(run_command[:], " ", context.temp_allocator), packed.text) }
+    }
+    if !os.exists(archive) { return "the files of the demo were not packed" }
     if copied, ok := TermuxPut(link, archive, "demo_files.tgz"); !ok { return fmt.tprintf("the files of the demo were not copied: %s", copied) }
     root_on_phone: string = fmt.tprintf("$TMPDIR/demo_files/%s", root)
-    text, ok := TermuxRun(link, fmt.tprintf(`rm -rf "$TMPDIR/demo_files" && mkdir -p "%s" && tar -xzf demo_files.tgz -C "%s" && rm -f demo_files.tgz`, root_on_phone, root_on_phone), 120 * time.Second)
+    text, ok := TermuxRun(link, fmt.tprintf(`rm -rf "$TMPDIR/demo_files" && mkdir -p "%s" && tar -xzf demo_files.tgz -C "%s" 2>/dev/null; rm -f demo_files.tgz; test -d "%s"`, root_on_phone, root_on_phone, root_on_phone), 120 * time.Second)
     if !ok { return fmt.tprintf("the files of the demo were not unpacked: %s", text) }
     return ""
 }
@@ -182,7 +209,7 @@ test_x11_scripts :: proc(t: ^testing.T) {
     testing.expect(t, strings.contains(X11ClientScript(), "GL_OK") && strings.contains(X11ClientScript(), "LIBGL_ALWAYS_SOFTWARE=1"))
     testing.expect(t, strings.contains(X11InstallScript(), "libxml2.so.2"))
     testing.expect(t, strings.contains(X11StartScript(), "rm -f"))
-    flags := DemoLinkFlags("/o/vendor/libraylib.a", "/tmp/libs")
-    testing.expect(t, len(flags) == 7 && flags[1] == "-lm" && strings.contains(flags[2], "-L/tmp/libs"))
+    flags := DemoLinkFlags("/o/vendor/libraylib.a", "/tmp/libs", {"/o/vendor/stb/lib/stb_image.a"})
+    testing.expect(t, len(flags) == 8 && flags[2] == "-lm" && strings.contains(flags[3], "-L/tmp/libs"))
     testing.expect_value(t, len(X11_APK_SHA256), 64)
 }

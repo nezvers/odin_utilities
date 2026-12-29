@@ -33,6 +33,10 @@ main :: proc() {
     } else {
         name = "box3d_linux_arm64.a" when ODIN_ARCH == .arm64 else "box3d_linux_amd64.a"
     }
+    // `--arm64-linux <sysroot>`: the library for Linux ARM64 (the phone's programs), cross compiled against the headers of that root; no web object then
+    cross_sysroot: string
+    for i in 1 ..< len(os.args) { if os.args[i] == "--arm64-linux" && i + 1 < len(os.args) { cross_sysroot = os.args[i + 1] } }
+    if cross_sysroot != "" { name = "box3d_linux_arm64.a" }
     lib_dir: string = fmt.tprintf("%s../../lib", here)
     object_dir: string = fmt.tprintf("%s/objects", lib_dir)
     if !os.exists(object_dir) { _ = os.make_directory_all(object_dir) }
@@ -62,10 +66,11 @@ main :: proc() {
         object: string = fmt.tprintf("%s/%s.o", object_dir, info.name)
         command: [dynamic]string
         append(&command, compiler, "-c", "-O2", "-DNDEBUG", "-ffp-contract=off", "-std=gnu17")
+        if cross_sysroot != "" { append(&command, "--target=aarch64-linux-gnu", fmt.tprintf("--sysroot=%s", cross_sysroot), "-fPIC") }
         append(&command, fmt.tprintf("-I%s/include", source))
         append(&command, fmt.tprintf("-I%s/src", source))
         // the wide solver has an AVX2 kernel behind a run time check
-        if info.name == "wide8.c" && ODIN_ARCH == .amd64 { append(&command, "-mavx2", "-mfma") }
+        if info.name == "wide8.c" && ODIN_ARCH == .amd64 && cross_sysroot == "" { append(&command, "-mavx2", "-mfma") }
         // clang 20 with the MSVC headers (the GitHub Windows runner): rtmintrin.h defines _xend with a target attribute that intrin.h
         // declared without, "multiversioning cannot be combined with always_inline"; Box3D uses no RTM, so its header stays out
         when ODIN_OS == .Windows { append(&command, "-D__RTMINTRIN_H") }
@@ -81,7 +86,7 @@ main :: proc() {
     if !run(command[:]) { os.exit(1) }
     for object in objects { _ = os.remove(object) }
     fmt.println("built", library)
-    buildWasm(source, lib_dir, object_dir)
+    if cross_sysroot == "" { buildWasm(source, lib_dir, object_dir) }
 }
 
 // The web build (js_wasm32): one relocatable object, compiled with Odin's libc shim as the sysroot like vendor/box3d/src/build.sh does, without SIMD.
