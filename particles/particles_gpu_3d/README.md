@@ -10,6 +10,7 @@ odin run demo_raylib                      # the effects demo on raylib
 odin run demo_karl2d                      # the same on the 3D layer of the Karl2D fork (needs the fork next to the libraries)
 odin test demo_common -strict-style -vet  # demo script, headless (particles live, nothing is drawn)
 odin run demo_karl2d -o:speed -define:PARTICLES_MEASURE=true -define:DEMO_TEST=true -define:DEMO_VSYNC=false   # the cost of a frame at 10 000 to 500 000 particles (also demo_raylib)
+odin run demo_karl2d -o:speed -define:PARTICLES_SMOKE_MEASURE=true -define:DEMO_TEST=true -define:DEMO_VSYNC=false   # the effects with sixteen fires: the smoke in the half pass against full size (also demo_raylib)
 ```
 
 <img src="demo_common/captures/karl2d/particles_gpu_3d_effects.png" alt="GPU particles demo: fountain, fire, ripples and fireworks in one draw call, the smoke in a second system at half resolution (Karl2D)." width="480">

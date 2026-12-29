@@ -4,6 +4,7 @@ package demo_common
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
+import "core:slice"
 import "core:time"
 import gp ".."
 import kit "../../../demo_kit"
@@ -16,6 +17,17 @@ demo_effects: kit.Demo = {
     update = update,
     draw = draw,
     script = script,
+}
+
+// The same demo with a script that times the smoke's pass (PARTICLES_SMOKE_MEASURE in demos.odin)
+@(private = "package")
+demo_smoke_measure: kit.Demo = {
+    name = "effects",
+    init = init,
+    finit = finit,
+    update = update,
+    draw = draw,
+    script = smoke_measure_script,
 }
 
 // One system, one atlas, one draw call: a fountain, fire, fireworks, ripples and a ground glow. Every spawn hands its own properties to
@@ -292,8 +304,17 @@ draw :: proc(ctx: ^kit.Context) {
         // last frame and its present, with vsync up to a refresh), a sync after waits for the work: two stalls, so only while it is on.
         // With timer queries none of that: the draw's own GPU time, a few frames late.
         if budget_on && !budget_gpu { particles_drawer.sync() }
+        if measure_on { particles_drawer.sync() }
         render_start: time.Tick = time.tick_now()
         native, flipped := particles_drawer.render(&system, view, VIEW_W, VIEW_H, BACKGROUND, SOFTNESS if soft else 0, THICKNESS if thick else 0, sorted, order, layer)
+        if measure_on {
+            particles_drawer.sync()
+            mode: int = 1 if smoke_half else 0
+            if measure_count[mode] < MEASURE_FRAMES {
+                measure_times[mode][measure_count[mode]] = time.duration_milliseconds(time.tick_since(render_start))
+                measure_count[mode] += 1
+            }
+        }
         // read every frame, budget or not: unread queries fill the timer's ring and hold the first frames' times
         if particles_drawer.gpu_ms != nil {
             if ms, ok := particles_drawer.gpu_ms(); ok { gpu_ms_last, gpu_ms_seen = ms, true }
@@ -385,6 +406,63 @@ check_depth :: proc(ctx: ^kit.Context) -> bool {
         depth_error = max(depth_error, abs(got - expected) / expected)
     }
     return true
+}
+
+// The smoke measurement: sixteen fires (their smoke covers much of the picture), the smoke settled, then blocks of frames that switch
+// between the half resolution pass and full size, so a slow drift of the scene (the camera turns) falls on both alike. Each frame is the
+// render and the GPU work it started, between two syncs (Karl2D's timer leaves the smoke layer out, so the timer queries cannot tell);
+// the first frames of a block are left out (a switch makes targets). Prints `[MEASURE]` lines: medians of each.
+MEASURE_FRAMES :: 512
+MEASURE_BLOCK :: 40
+MEASURE_SKIP :: 5
+measure_on: bool
+measure_times: [2][MEASURE_FRAMES]f64
+measure_count: [2]int
+measure_block_frame: int
+
+measure_block :: proc(ctx: ^kit.Context) -> bool {
+    // the frames already in this mode's list before the block, so its first MEASURE_SKIP can be taken out at its end
+    if measure_on {
+        mode: int = 1 if smoke_half else 0
+        start: int = measure_block_frame
+        skip: int = min(MEASURE_SKIP, measure_count[mode] - start)
+        copy(measure_times[mode][start:], measure_times[mode][start + skip:measure_count[mode]])
+        measure_count[mode] -= skip
+        smoke_half = !smoke_half
+    }
+    measure_on = true
+    measure_block_frame = measure_count[1 if smoke_half else 0]
+    return true
+}
+
+measure_report :: proc(ctx: ^kit.Context) -> bool {
+    measure_on = false
+    median :: proc(times: []f64) -> f64 {
+        if len(times) == 0 { return 0 }
+        slice.sort(times)
+        return times[len(times) / 2]
+    }
+    full: f64 = median(measure_times[0][:measure_count[0]])
+    half: f64 = median(measure_times[1][:measure_count[1]])
+    fmt.printfln("[MEASURE] %s, effects with %d fires, %d particles alive (smoke %d), picture %d x %d", particles_drawer.name if drawer_ready else "no drawer", fires, alive, gp.ParticleSystemAlive(&smoke_system), VIEW_W, VIEW_H)
+    fmt.printfln("[MEASURE] render + GPU, median: smoke at full size %.2f ms (%d frames), in the half pass %.2f ms (%d frames), saved %.2f ms", full, measure_count[0], half, measure_count[1], full - half)
+    return !drawer_ready || (measure_count[0] > 0 && measure_count[1] > 0)
+}
+
+smoke_measure_script: []kit.Step = {
+    kit.Wait(60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { fires = FIRES_MAX; smoke_half = false; return true }, "sixteen fires"),
+    kit.Wait(420),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "the last block"),
+    kit.Check(measure_report, "the smoke was timed both ways"),
 }
 
 script: []kit.Step = {
