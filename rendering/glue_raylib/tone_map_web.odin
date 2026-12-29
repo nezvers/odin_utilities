@@ -13,4 +13,4 @@ ToneMapFit :: proc(t: ^ToneMap, width, height: int, samples: int = 1) -> bool { 
 AlphaToCoverage :: proc(on: bool) {}
 ToneMapBegin :: proc(t: ^ToneMap) {}
 ToneMapEnd :: proc(t: ^ToneMap) {}
-ToneMapDraw :: proc(t: ^ToneMap, tone: [2]f32) {}
+ToneMapDraw :: proc(t: ^ToneMap, tone: [2]f32, dither: bool = true) {}

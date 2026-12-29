@@ -54,7 +54,8 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
   stays: 0.02 ms, and the overlays and labels drawn after it test against its depth.
 - [x] (done 2026-12-29) A 4x4 Bayer dither in the tone map pass (`r_dither` of rendering/shaders, under one 8 bit step):
   `box3d_physics_render_settings` had grey bands up to 80 pixels tall at EV -3. box3d pictures stored again. The per fragment
-  fallback (no float target: raylib on the web) is not dithered.
+  fallback (no float target: raylib on the web) is not dithered. The stored pictures are taken without it (`ToneMapDraw(..., dither = false)`,
+  box3d's `gpu_render.dither`): dithered, box3d's 52 pictures grew from 29 to 101 MB.
 - [ ] (medium) Overdraw of the particle and splat quads (`particles`, `gaussian_splats`): measure the empty share of the
   quads; tight geometry per sprite texture (a cutout hull), smaller quads, and a half resolution pass with a min and max
   depth aware upscale (two half resolution layers, as the Fox Engine does on low settings) for soft particles.

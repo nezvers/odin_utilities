@@ -21,7 +21,9 @@ struct PS_OUT {
 PS_OUT ps_main(V2P i) {
 	float4 hdr = albedo_tex.Load(int3(int2(i.clip.xy), 0));
 	PS_OUT o;
-	o.color = float4(r_dither(r_tonemap(max(hdr.rgb, float3(0.0, 0.0, 0.0)), material_user[0].xy), int2(i.clip.xy)), max(hdr.a, material_user[0].z));
+	float3 c = r_tonemap(max(hdr.rgb, float3(0.0, 0.0, 0.0)), material_user[0].xy);
+	if (material_user[0].w > 0.5) c = r_dither(c, int2(i.clip.xy));
+	o.color = float4(c, max(hdr.a, material_user[0].z));
 	o.depth = 1.0;
 	return o;
 }

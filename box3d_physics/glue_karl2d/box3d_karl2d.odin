@@ -419,7 +419,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         k2.set_render_texture(r.target.texture)
         k2.clear(background)
         k2.r3d_begin_scene(camera, k2.r3d_environment_default())
-        rk.ToneMapDraw(&r.tone, frame.tone)
+        rk.ToneMapDraw(&r.tone, frame.tone, frame.dither)
     }
     if highlight { rk.HighlightDraw(&r.highlight, rk.HIGHLIGHT_SELECT_COLOR, rk.HIGHLIGHT_SELECT_THICKNESS) }
     // without the float target the edges go over the tone mapped scene (their linear colours read as display colours there)

@@ -58,12 +58,15 @@ GpuRenderSettings :: struct {
     // the float target is multisampled (4 samples, the official SCENE_SAMPLE_COUNT): the spheres and capsules write their silhouette
     // coverage as alpha-to-coverage, the target is resolved before the tone map; false keeps the blended silhouettes (measuring)
     msaa:           bool,
+    // the tone map pass dithers (rendering's r_dither, against bands in slow gradients); the capture script turns it off: dithered
+    // PNGs of the stored pictures are about four times larger
+    dither:         bool,
 }
 
 // the samples per pixel of the float scene target with `GpuRenderSettings.msaa` (SCENE_SAMPLE_COUNT of the official scene_target.h)
 GPU_SCENE_SAMPLES :: 4
 
-GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High, hull_edges = true, edge_alpha = 1, float_target = true, msaa = true}
+GPU_RENDER_DEFAULT :: GpuRenderSettings{sun_dir = GPU_SUN_DIRECTION, sun_strength = GPU_SUN_STRENGTH, exposure = GPU_EXPOSURE_EV, saturation = GPU_SATURATION, turbidity = GPU_TURBIDITY, ibl = true, ao = true, ao_quality = .High, hull_edges = true, edge_alpha = 1, float_target = true, msaa = true, dither = true}
 
 gpu_render: GpuRenderSettings = GPU_RENDER_DEFAULT
 
@@ -356,6 +359,7 @@ GpuFrame :: struct {
     ao_resolution: GpuAoResolution,     // AUTO: the drawer asks `GpuAoResolve`
     float_target: bool,                 // `GpuRenderSettings.float_target`
     msaa:         bool,                 // `GpuRenderSettings.msaa`
+    dither:       bool,                 // `GpuRenderSettings.dither`
     gtao:         rlight.GtaoSettings,
 }
 
@@ -406,6 +410,7 @@ GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
     frame.ao = settings.ao
     frame.float_target = settings.float_target
     frame.msaa = settings.msaa
+    frame.dither = settings.dither
     frame.gtao = rlight.GTAO_DEFAULT
     frame.gtao.quality = settings.ao_quality
     frame.ao_resolution = settings.ao_resolution
