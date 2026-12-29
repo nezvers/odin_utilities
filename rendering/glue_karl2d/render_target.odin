@@ -16,6 +16,7 @@ RenderTarget :: struct {
     size:    [2]int,
     format:  k2.Pixel_Format,
     samples: int,                   // 1, or multisampled: draws go into the samples and `TargetResolve` writes `texture.texture`
+    cleared: bool,                  // cleared once since it was made: for a pass that writes every pixel at the same depth each frame
 }
 
 // Makes the render texture when there is none or its size, format or samples differ. Karl2D's default format is float (four times the
