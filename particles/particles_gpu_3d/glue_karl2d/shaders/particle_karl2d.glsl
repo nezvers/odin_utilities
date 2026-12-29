@@ -2,7 +2,7 @@
 // marker line is. The quad's corners are the mesh positions (-1..1); the eight instance texels are the GpuParticle; material_user[0].x is the
 // system time. The camera's axes come from the layer's `view`. Soft particles: material_user[1] = (far, softness, 1 when there is a scene
 // depth, thickness); material_user[2].x = 1: a sorted draw, the instance is the slot at
-// gl_InstanceID of the order texture (the occlusion map); material_user[3].xy the pixel of the first curve row in the atlas; the depth texture is the material's emissive map (unit 7), read texel by texel at the fragment (the core's particle_depth.glsl
+// gl_InstanceID of the order texture (the occlusion map); material_user[3].xy the pixel of the first curve row in the atlas, .zw the pixel of the trim table; the depth texture is the material's emissive map (unit 7), read texel by texel at the fragment (the core's particle_depth.glsl
 // goes in at the second marker line).
 
 VARYING vec2 v_uv;
@@ -34,8 +34,9 @@ void main() {
 	if (material_user[2].x > 0.5) {
 		i = int(texelFetch(occlusion_tex, ivec2(gl_InstanceID % 1024, gl_InstanceID / 1024), 0).r);
 	}
+	vec2 quad = a_position.xy;
 	if (!particle_vertex(fetch_instance(i, 0), fetch_instance(i, 1), fetch_instance(i, 2), fetch_instance(i, 3), fetch_instance(i, 4), fetch_instance(i, 5),
-			fetch_instance(i, 6), fetch_instance(i, 7), material_user[0].x, a_position.xy, right, up, camera_position.xyz, albedo_tex, material_user[3],
+			fetch_instance(i, 6), fetch_instance(i, 7), material_user[0].x, quad, right, up, camera_position.xyz, albedo_tex, material_user[3],
 			world, uv, colour, additive, size, facing)) {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 		v_uv = vec2(0.0);
@@ -56,7 +57,7 @@ void main() {
 	v_soft = facing > 1.5 ? 0.0 : 1.0;
 	// the sprite's size for the depth of its puff
 	v_size = size;
-	v_corner = a_position.xy;
+	v_corner = quad;
 	if (material_user[1].z > 0.5 && v_soft > 0.5 && material_user[1].w > 0.0) {
 		float push = particle_soft_push(v_depth, material_user[1].w * 0.5 * v_size);
 		gl_Position = view_proj * vec4(camera_position.xyz + (world - camera_position.xyz) * push, 1.0);

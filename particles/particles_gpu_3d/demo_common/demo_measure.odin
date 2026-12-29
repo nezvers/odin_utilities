@@ -17,7 +17,9 @@ import kit "../../../demo_kit"
 // (the same without the depth texture), TINY (sprites under a pixel: the vertex work without the fill) and UPLOAD (the whole ring marked
 // dirty every frame: the worst case of the copy), and SORTED (ParticleSystemSort on the CPU every frame, its own column, then the sorted
 // draw, which copies every living particle on raylib and only the slots on Karl2D), THREADS (the same sort on a ParticleSortPool), DEAD
-// (all but one slot dead: what the slots up to the high water mark cost a draw when nothing is there to see).
+// (all but one slot dead: what the slots up to the high water mark cost a draw when nothing is there to see), SMOKE (soft smoke sprites that
+// together cover the picture many times at every count, drawn over their trim box: what the fill of big blended quads costs), UNTRIMMED
+// (the same over the whole quad).
 @(private = "package")
 demo_measure: kit.Demo = {
     name = "measure",
@@ -36,7 +38,7 @@ VIEW_W :: 1280
 VIEW_H :: 720
 BACKGROUND :: [3]u8{12, 14, 22}
 
-Variant :: enum { DRAW, HARD, TINY, UPLOAD, SORTED, THREADS, DEAD }
+Variant :: enum { DRAW, HARD, TINY, UPLOAD, SORTED, THREADS, DEAD, SMOKE, UNTRIMMED }
 
 Stage :: struct {
     count:   int,
@@ -64,6 +66,7 @@ init :: proc(ctx: ^kit.Context) {
     sort_buffers = gp.ParticleSortBuffersMake(CAPACITY, particles_drawer.sort_output)
     sort_pool = gp.ParticleSortPoolStart()
     gp.ParticleSystemInit(&system, ring, {ATLAS_W, ATLAS_H}, seed = 5)
+    system.curves = atlas_curves() // the trim table of the SMOKE stage
     drawer_ready = particles_drawer.init != nil && particles_drawer.init(atlas_pixels[:], ATLAS_W, ATLAS_H, CAPACITY)
     // the baseline: one particle, so the read of the picture is all the sync waits for
     stages[0] = {count = 1, variant = .HARD}
@@ -99,12 +102,16 @@ update :: proc(ctx: ^kit.Context) {
 fill :: proc(count: int, variant: Variant) {
     // a new system each stage: Clear keeps the high water mark, so the counts before would still be drawn and uploaded
     gp.ParticleSystemInit(&system, ring, {ATLAS_W, ATLAS_H}, seed = 5)
+    system.curves = atlas_curves() // the trim table of the SMOKE stage
     size: f32 = 0.002 if variant == .TINY else 0.06
+    if variant == .SMOKE || variant == .UNTRIMMED { size = 1.2 * math.sqrt(f32(10_000) / f32(count)) }
     params: gp.SpawnParams = {
         position = {0, 2.5, 0}, shape = .SPHERE, extent = {6, 0, 0}, lifetime = {1e6, 1e6},
         color_start = {{1, 0.7, 0.3, 0.25}, {0.4, 0.7, 1, 0.25}}, color_end = {{1, 0.7, 0.3, 0.25}, {0.4, 0.7, 1, 0.25}},
-        size_start = {size, size}, additive = 1, sprite = {rect = DOT_RECT},
+        size_start = {size, size}, additive = 1, sprite = {rect = SMOKE_RECT if variant == .SMOKE || variant == .UNTRIMMED else DOT_RECT},
     }
+    if variant == .SMOKE || variant == .UNTRIMMED { params.additive = 0 }
+    if variant == .SMOKE { params.sprite.trim = SMOKE_TRIM }
     if variant == .DEAD {
         // dead before the first frame is drawn (update advances the time first); the last one lives: before the draw ranges it kept every slot in the draw, now only its block (ParticleSystemDrawRanges)
         short: gp.SpawnParams = params

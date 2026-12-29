@@ -7,7 +7,8 @@ import gp ".."
 // fireworks share a draw call. 8 x 2 cells of 32 pixels, white shapes with alpha, tinted by each particle.
 //   row 0: a flame puff in 8 frames, shrinking and fading (a flipbook)
 //   row 1: dot, streak, smoke, ring, star, and three debris shards (picked at random per particle)
-//   below: two clear pixel rows (a sprite's bottom edge is sampled half a texel into the row under it), then the curve rows over the life
+//   below: two clear pixel rows (a sprite's bottom edge is sampled half a texel into the row under it), then the curve rows over the life,
+//   then the trim row (one texel a sprite frame: the box its quad is drawn over)
 ATLAS_W :: 256
 ATLAS_H :: 72
 CELL :: 32
@@ -19,6 +20,18 @@ CURVE_SMOKE :: 2        // the smoke's colour: fades in over a fifth of its life
 CURVE_SMOKE_SIZE :: 3   // the smoke's growth: fast at first, then slower (a puff that spreads and settles)
 CURVE_COUNT :: 3
 curve_rows: [CURVE_COUNT][gp.CURVE_WIDTH][4]u8
+
+// The trim ids of the sprites (Sprite.trim): the flame's 8 frames first, then one a sprite, the shards' 3 frames last
+TRIMS_Y :: CURVES_Y + CURVE_COUNT
+FLAME_TRIM :: 1
+DOT_TRIM :: 9
+STREAK_TRIM :: 10
+SMOKE_TRIM :: 11
+RING_TRIM :: 12
+STAR_TRIM :: 13
+SHARD_TRIM :: 14
+TRIM_COUNT :: 16
+trim_rows: [TRIM_COUNT][4]u8
 
 atlas_pixels: [ATLAS_W * ATLAS_H * 4]u8
 
@@ -91,11 +104,22 @@ atlas_make :: proc() {
             atlas_pixels[at], atlas_pixels[at + 1], atlas_pixels[at + 2], atlas_pixels[at + 3] = pixel.r, pixel.g, pixel.b, pixel.a
         }
     }
+    gp.ParticleTrimBake(atlas_pixels[:], ATLAS_W, {rect = FLAME_RECT, frame_count = 8, columns = 8}, trim_rows[FLAME_TRIM - 1:])
+    gp.ParticleTrimBake(atlas_pixels[:], ATLAS_W, {rect = DOT_RECT}, trim_rows[DOT_TRIM - 1:])
+    gp.ParticleTrimBake(atlas_pixels[:], ATLAS_W, {rect = STREAK_RECT}, trim_rows[STREAK_TRIM - 1:])
+    gp.ParticleTrimBake(atlas_pixels[:], ATLAS_W, {rect = SMOKE_RECT}, trim_rows[SMOKE_TRIM - 1:])
+    gp.ParticleTrimBake(atlas_pixels[:], ATLAS_W, {rect = RING_RECT}, trim_rows[RING_TRIM - 1:])
+    gp.ParticleTrimBake(atlas_pixels[:], ATLAS_W, {rect = STAR_RECT}, trim_rows[STAR_TRIM - 1:])
+    gp.ParticleTrimBake(atlas_pixels[:], ATLAS_W, {rect = SHARD_RECT, frame_count = 3, columns = 3}, trim_rows[SHARD_TRIM - 1:])
+    for box, k in trim_rows {
+        at: int = (TRIMS_Y * ATLAS_W + k) * 4
+        atlas_pixels[at], atlas_pixels[at + 1], atlas_pixels[at + 2], atlas_pixels[at + 3] = box[0], box[1], box[2], box[3]
+    }
 }
 
 // What the system needs to evaluate the curves on the CPU, and the glues to find them (the origin)
 atlas_curves :: proc() -> gp.ParticleCurves {
-    return {origin = {0, CURVES_Y}, rows = curve_rows[:]}
+    return {origin = {0, CURVES_Y}, rows = curve_rows[:], trim_origin = {0, TRIMS_Y}, trims = trim_rows[:]}
 }
 
 // 1 inside `inner`, 0 from `outer` on (outer may be larger or smaller than inner), smooth in between

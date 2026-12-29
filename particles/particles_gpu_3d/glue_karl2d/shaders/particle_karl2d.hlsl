@@ -1,6 +1,6 @@
 // gpu_particles for the 3D layer of the Karl2D fork on D3D11: the same as particle_karl2d.glsl, with `particle_vertex` written out in HLSL
 // (keep it the same as shaders/particle.glsl of the core and ParticleEvaluate). material_user[0].x is the system time, material_user[1]
-// the soft particles (as in the GLSL), the scene depth the emissive map, material_user[3].xy the pixel of the first curve row in the atlas.
+// the soft particles (as in the GLSL), the scene depth the emissive map, material_user[3].xy the pixel of the first curve row in the atlas, .zw the pixel of the trim table.
 
 //PARTICLE_DEPTH
 
@@ -26,7 +26,7 @@ float4 particle_curve(Texture2D atlas, float2 origin, float id, float life) {
 	return lerp(a, b, f);
 }
 
-bool particle_vertex(float4 t0, float4 t1, float4 t2, float4 t3, float4 t4, float4 t5, float4 t6, float4 t7, float now, float2 corner,
+bool particle_vertex(float4 t0, float4 t1, float4 t2, float4 t3, float4 t4, float4 t5, float4 t6, float4 t7, float now, inout float2 corner,
 		float3 cam_right, float3 cam_up, float3 cam_pos, Texture2D atlas, float4 curves,
 		out float3 world, out float2 uv, out float4 colour, out float additive, out float size, out float facing) {
 	float age = now - t0.w;
@@ -69,7 +69,13 @@ bool particle_vertex(float4 t0, float4 t1, float4 t2, float4 t3, float4 t4, floa
 	float frames = max(t7.x, 1);
 	// both operands are positive: fmod is GLSL's mod here
 	float frame = t7.z > 0 ? fmod(floor(age * t7.z), frames) : min(floor(life * frames), frames - 1);
-	float columns = max(t7.y, 1);
+	float trim = floor(t7.y / 256.0);
+	float columns = max(t7.y - 256.0 * trim, 1);
+	if (trim > 0.5) {
+		// the box of the frame's drawn texels (x0, y0, x1, y1 of the frame, rows down): the quad covers only that
+		float4 box = atlas.Load(int3((int)(curves.z + trim - 1 + frame), (int)curves.w, 0));
+		corner = lerp(float2(box.x * 2 - 1, 1 - box.w * 2), float2(box.z * 2 - 1, 1 - box.y * 2), corner * 0.5 + 0.5);
+	}
 	float row = floor(frame / columns);
 	float2 origin = t6.xy + float2(frame - row * columns, row) * t6.zw;
 	uv = origin + (corner * float2(0.5, -0.5) + 0.5) * t6.zw;
@@ -111,8 +117,9 @@ V2P vs_main(VS_IN v) {
 	float size;
 	float facing;
 	V2P o;
+	float2 quad = v.position.xy;
 	if (!particle_vertex(fetch_instance(i, 0), fetch_instance(i, 1), fetch_instance(i, 2), fetch_instance(i, 3), fetch_instance(i, 4), fetch_instance(i, 5),
-			fetch_instance(i, 6), fetch_instance(i, 7), material_user[0].x, v.position.xy, right, up, camera_position.xyz, albedo_tex, material_user[3],
+			fetch_instance(i, 6), fetch_instance(i, 7), material_user[0].x, quad, right, up, camera_position.xyz, albedo_tex, material_user[3],
 			world, uv, colour, additive, size, facing)) {
 		o.clip = float4(2, 2, 2, 1);
 		o.uv = float2(0, 0);
@@ -131,7 +138,7 @@ V2P vs_main(VS_IN v) {
 	o.depth = o.clip.w;
 	o.soft = facing > 1.5 ? 0 : 1;
 	o.size = size;
-	o.corner = v.position.xy;
+	o.corner = quad;
 	if (material_user[1].z > 0.5 && o.soft > 0.5 && material_user[1].w > 0) {
 		float push = particle_soft_push(o.depth, material_user[1].w * 0.5 * o.size);
 		o.clip = mul(view_proj, float4(camera_position.xyz + (world - camera_position.xyz) * push, 1));

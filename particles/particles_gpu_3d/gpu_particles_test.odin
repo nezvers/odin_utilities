@@ -658,3 +658,54 @@ DrawRangesTest :: proc(t: ^testing.T) {
     _, count = ParticleSystemDrawRanges(&s)
     testing.expect_value(t, count, 0)
 }
+
+// Trim boxes: the texels with alpha, half a texel wider, as shares of the frame rounded outward; an empty frame gets an empty box. A
+// particle carries the id in frame_columns, ParticleEvaluate reads the frame's box, ParticleCorner draws over it; a random frame keeps its box.
+@(test)
+TrimTest :: proc(t: ^testing.T) {
+    W :: 8
+    pixels: [W * 4 * 4]u8
+    // frame 0 (x 0..3): texels (1, 1) and (2, 2) drawn; frame 1 (x 4..7): nothing
+    pixels[(1 * W + 1) * 4 + 3] = 255
+    pixels[(2 * W + 2) * 4 + 3] = 40
+    sprite: Sprite = {rect = {0, 0, 4, 4}, frame_count = 2, columns = 2, trim = 1}
+    boxes: [2][4]u8
+    ParticleTrimBake(pixels[:], W, sprite, boxes[:])
+    // 0.5 / 4 = 0.125 -> 31.875 down to 31; 3.5 / 4 = 0.875 -> 223.125 up to 224
+    testing.expect_value(t, boxes[0], [4]u8{31, 31, 224, 224})
+    testing.expect_value(t, boxes[1], [4]u8{})
+
+    curves: ParticleCurves = {trims = boxes[:]}
+    ring: [4]GpuParticle
+    s: ParticleSystem
+    ParticleSystemInit(&s, ring[:], {W, 4})
+    s.curves = curves
+    params: SpawnParams = {lifetime = {1, 1}, size_start = {2, 2}, sprite = sprite}
+    testing.expect_value(t, ParticleSystemSpawn(&s, params, 1).count, 1)
+    p: GpuParticle = ring[0]
+    testing.expect_value(t, p.frame_columns, f32(2 + TRIM_STEP * 1))
+    first: ParticleState = ParticleEvaluate(p, p.spawn_time + 0.1, curves)
+    testing.expect_value(t, first.frame, 0)
+    lo: f32 = f32(31) / 255 * 2 - 1
+    hi: f32 = f32(224) / 255 * 2 - 1
+    testing.expect_value(t, first.box, [4]f32{lo, -hi, hi, -lo})
+    // the top right corner of the quad is the top right of the box (y up), at half the size times the box
+    corner: [3]f32 = ParticleCorner(first, {1, 1}, {1, 0, 0}, {0, 1, 0}, {0, 0, 10})
+    testing.expect(t, abs(corner.x - (p.position.x + hi)) < 1e-5 && abs(corner.y - (p.position.y - lo)) < 1e-5, "the corner sits on the trim box")
+    // the second half of the life shows frame 1, which is empty: no area
+    second: ParticleState = ParticleEvaluate(p, p.spawn_time + 0.6, curves)
+    testing.expect_value(t, second.frame, 1)
+    testing.expect(t, second.box[0] == second.box[2] && second.box[1] == second.box[3], "an empty frame draws a quad of no area")
+    // without a trim the quad stays whole
+    params.sprite.trim = 0
+    testing.expect_value(t, ParticleSystemSpawn(&s, params, 1).count, 1)
+    testing.expect_value(t, ParticleEvaluate(ring[1], ring[1].spawn_time, curves).box, [4]f32{-1, -1, 1, 1})
+    // a random frame is fixed at the spawn: its trim id moves with it
+    params.sprite = {rect = {0, 0, 4, 4}, frame_count = 2, columns = 2, trim = 1, random_frame = true}
+    testing.expect_value(t, ParticleSystemSpawn(&s, params, 2).count, 2)
+    for k in 2 ..< 4 {
+        q: GpuParticle = ring[k]
+        frame: int = int(math.round(q.frame_rect.x / q.frame_rect.z))
+        testing.expect_value(t, q.frame_columns, f32(1 + TRIM_STEP * (1 + frame)))
+    }
+}

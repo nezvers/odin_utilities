@@ -1,7 +1,8 @@
 // gpu_particles: the vertex arithmetic of a particle (GLSL 3.30 / ES 3.00), shared by the glues. `ParticleEvaluate` in gpu_particles.odin is
 // the same line by line, and the HLSL of glue_karl2d too: change all three together.
 // t0..t7 are the eight texels of a GpuParticle, `corner` is the quad corner (-1..1, y up). Answers false for a dead particle (the caller
-// puts the vertex outside of the picture). `atlas` is the sprite texture, `curves.xy` the pixel of curve 1's row in it (ParticleCurves.origin);
+// puts the vertex outside of the picture). `atlas` is the sprite texture, `curves.xy` the pixel of curve 1's row in it (ParticleCurves.origin),
+// `curves.zw` the pixel of the trim table (ParticleCurves.trim_origin); `corner` comes back moved into the frame's trim box (what is drawn);
 // `size` and `facing` are handed out for the soft fade of the glue.
 
 // The value of a curve row at a share of the life: two texels mixed by hand, as ParticleCurveSample does on the CPU (no filtering, no mips)
@@ -16,7 +17,7 @@ vec4 particle_curve(sampler2D atlas, vec2 origin, float id, float life) {
 	return mix(a, b, f);
 }
 
-bool particle_vertex(vec4 t0, vec4 t1, vec4 t2, vec4 t3, vec4 t4, vec4 t5, vec4 t6, vec4 t7, float now, vec2 corner,
+bool particle_vertex(vec4 t0, vec4 t1, vec4 t2, vec4 t3, vec4 t4, vec4 t5, vec4 t6, vec4 t7, float now, inout vec2 corner,
 		vec3 cam_right, vec3 cam_up, vec3 cam_pos, sampler2D atlas, vec4 curves,
 		out vec3 world, out vec2 uv, out vec4 colour, out float additive, out float size, out float facing) {
 	float age = now - t0.w;
@@ -60,7 +61,13 @@ bool particle_vertex(vec4 t0, vec4 t1, vec4 t2, vec4 t3, vec4 t4, vec4 t5, vec4 
 	// the frame of the sprite
 	float frames = max(t7.x, 1.0);
 	float frame = t7.z > 0.0 ? mod(floor(age * t7.z), frames) : min(floor(life * frames), frames - 1.0);
-	float columns = max(t7.y, 1.0);
+	float trim = floor(t7.y / 256.0);
+	float columns = max(t7.y - 256.0 * trim, 1.0);
+	if (trim > 0.5) {
+		// the box of the frame's drawn texels (x0, y0, x1, y1 of the frame, rows down): the quad covers only that
+		vec4 box = texelFetch(atlas, ivec2(int(curves.z + trim - 1.0 + frame), int(curves.w)), 0);
+		corner = mix(vec2(box.x * 2.0 - 1.0, 1.0 - box.w * 2.0), vec2(box.z * 2.0 - 1.0, 1.0 - box.y * 2.0), corner * 0.5 + 0.5);
+	}
 	float row = floor(frame / columns);
 	vec2 origin = t6.xy + vec2(frame - row * columns, row) * t6.zw;
 	uv = origin + (corner * vec2(0.5, -0.5) + 0.5) * t6.zw;

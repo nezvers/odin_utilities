@@ -56,9 +56,16 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
   `box3d_physics_render_settings` had grey bands up to 80 pixels tall at EV -3. box3d pictures stored again. The per fragment
   fallback (no float target: raylib on the web) is not dithered. The stored pictures are taken without it (`ToneMapDraw(..., dither = false)`,
   box3d's `gpu_render.dither`): dithered, box3d's 52 pictures grew from 29 to 101 MB.
-- [ ] (medium) Overdraw of the particle and splat quads (`particles`, `gaussian_splats`): measure the empty share of the
-  quads; tight geometry per sprite texture (a cutout hull), smaller quads, and a half resolution pass with a min and max
-  depth aware upscale (two half resolution layers, as the Fox Engine does on low settings) for soft particles.
+- [x] (done 2026-12-29) Overdraw of the particle and splat quads, measured (throwaway counts) and the quad part built:
+  - particles_gpu_3d: a trim box per sprite frame (`ParticleTrimBake`, one quad over the texels with alpha; its AGENTS.md has the shares and
+    times: big smoke 3 to 5 % less GPU time, the mostly empty sprites far more pixels saved). An octagon would double the vertex runs.
+  - gaussian_splats, not built: the quads draw 72 to 77 % of their pixels (garden, the five procedural scenes, the Lego at three distances);
+    the rest is the circle in the square (78.5 %), and a quad shrunk to each splat's opacity (alpha under 1/255 beyond
+    `r^2 = -ln(EDGE + (1 - EDGE) / (255 a)) / 2`) saves only 4 to 8 % of the fragments. An octagon would double the vertex work of a vertex
+    stage that evaluates the harmonics, and the splat GPU draw is not the limit there (0 to 1.8 ms at 200 000, the instance fill on the CPU is).
+- [ ] (medium) particles_gpu_2d trim boxes as particles_gpu_3d has them (its sprites are the same kind of quads).
+- [ ] (medium) A half resolution pass for big soft particles with a min and max depth aware upscale (two half resolution layers, as the Fox
+  Engine does on low settings): fill follows the quad area (particles_gpu_3d SMOKE rows), so a quarter of the pixels is the next big step.
 - [ ] (medium) Specular anti-aliasing for models with normal and roughness maps: geometric specular AA (Tokuyoshi and
   Kaplanyan, after Vlachos and Kaplanyan) in `brdf_evaluate` and `r_ibl`, GLSL and HLSL, and roughness widened from the
   normal map's mip chain when `texture` makes it (Toksvig). Small for box3d (its roughness is 0.30 and up).
