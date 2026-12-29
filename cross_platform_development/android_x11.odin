@@ -10,6 +10,7 @@
 package cross_dev
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -76,6 +77,31 @@ echo CLIENT_OK
 GL="$(LIBGL_ALWAYS_SOFTWARE=1 grun "$G/glxinfo" -B 2>&1 | grep -i "Device:\|Max core\|Error" | head -n 3)"
 echo "OpenGL: $GL"
 case "$GL" in *Device:*) echo GL_OK;; esac`
+}
+
+// A demo of the repository (a window program of raylib) built for ARM64, run in Termux:X11 for `seconds` and removed again. A demo that is still running when the time ends worked
+// (exit code 124 of `timeout`); one that ends sooner says why in `output`. Odin's raylib for ARM64 is a static library that `-build-mode:obj` does not link, so it is added here;
+// The ARM64 sysroot has no libX11 to link against: the X calls stay unresolved at link time and the glibc libX11 of the phone is preloaded. OpenGL is the software one (see above).
+Phone_Demo :: struct {
+    built:  bool,
+    ran:    bool,       // still running when the time ended
+    output: string,     // what it printed (the last 30 lines), or the build errors
+}
+
+AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15) -> Phone_Demo {
+    tmp, _ := os.temp_dir(context.temp_allocator)
+    raylib: string = fmt.tprintf("%s/vendor/raylib/linux-arm64/libraylib.a", strings.trim_right(ODIN_ROOT, "/\\"))
+    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_flags = {"-strict-style", "-vet"}, link_flags = {LinuxPath(raylib), "-Wl,--unresolved-symbols=ignore-all"},
+        out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone_demo", tmp, ProjectName(package_))})
+    if path == "" { return {output = text} }
+    AndroidX11Show(link)
+    if started, ok := TermuxRun(link, X11StartScript(), 60 * time.Second); !ok { return {built = true, output = fmt.tprintf("the X server did not start:\n%s", started)} }
+    remote: string = "$TMPDIR/phone_demo.bin"
+    if copied, ok := TermuxPut(link, path, "phone_demo.bin"); !ok { return {built = true, output = fmt.tprintf("copy failed: %s", copied)} }
+    command: string = fmt.tprintf(`mv phone_demo.bin %s && chmod +x %s && cd "$TMPDIR" && export DISPLAY=:0 XDG_RUNTIME_DIR="$TMPDIR" LIBGL_ALWAYS_SOFTWARE=1; timeout %d env -u LD_PRELOAD "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" --preload "$PREFIX/glibc/lib/libX11.so.6" %s 2>&1 | tail -n 30; echo "EXIT=${{PIPESTATUS[0]}}"; rm -f %s`,
+        remote, remote, seconds, remote, remote)
+    output, _ := TermuxRun(link, command, time.Duration(seconds + 90) * time.Second)
+    return {built = true, ran = strings.contains(output, "EXIT=124"), output = output}
 }
 
 // Wakes the phone and brings the app to the front (the screen saver or the lock screen would cover it): what the server needs to have a display at all.
