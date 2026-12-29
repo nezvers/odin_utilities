@@ -61,6 +61,11 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
             unchecked += 1
             continue
         }
+        if missing := androidPrograms(link, dir); missing != "" {
+            failures += 1
+            fmt.printfln("FAIL %-28s %s", dir, missing)
+            continue
+        }
         result: cross.Android_Test = cross.AndroidTestPackage(link, dir)
         if result.passed {
             fmt.printfln("ok   %-28s %s", dir, result.summary)
@@ -101,4 +106,20 @@ androidSkipTest :: proc(t: ^testing.T) {
     testing.expect_value(t, androidSkipReason("sound_effects/x", list), "")
     testing.expect_value(t, androidSkipReason("tilemap", list), "")
     testing.expect_value(t, androidSkipReason("openfx", list), "")
+}
+
+// A package that starts a program of the repository in its tests (a stand-in for another program, built by the test with the compiler on a computer) lists it in
+// `phone_programs.txt` next to its sources, one `<package of the program> <name>` per line: it is built for the phone and put there before the tests run, as a script
+// that the test can start by path (`AndroidPutProgram`). The phone has no compiler.
+androidPrograms :: proc(link: cross.Termux_Link, dir: string) -> string {
+    bytes, error := os.read_entire_file(fmt.tprintf("%s/phone_programs.txt", dir), context.temp_allocator)
+    if error != nil { return "" }
+    for line in strings.split_lines(string(bytes), context.temp_allocator) {
+        text: string = strings.trim_space(line)
+        if text == "" || text[0] == '#' { continue }
+        parts: []string = strings.fields(text, context.temp_allocator)
+        if len(parts) != 2 { return fmt.tprintf("phone_programs.txt: want `<package> <name>`, got `%s`", text) }
+        if problem := cross.AndroidPutProgram(link, parts[0], parts[1]); problem != "" { return problem }
+    }
+    return ""
 }
