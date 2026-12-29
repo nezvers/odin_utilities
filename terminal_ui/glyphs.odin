@@ -190,6 +190,11 @@ BasicGlyphTest :: proc(t: ^testing.T) {
 // read from the fonts' character maps (Windows; the fonts are part of it).
 @(test)
 ConsoleFontsTest :: proc(t: ^testing.T) {
+    // before the source scan: a test program on another system (a phone) has no source folder to read
+    if ODIN_OS != .Windows {
+        fmt.println("SKIPPED: the console fonts are those of Windows")
+        return
+    }
     // the symbols: literals of the code (tests left out), the braille cells and spinner frames BasicGlyph handles by range
     symbols: [dynamic]rune = make([dynamic]rune, context.temp_allocator)
     for folder in ([]string{#directory, #directory + "/widgets", #directory + "/tool/demo", #directory + "/tool/showcase"}) {
