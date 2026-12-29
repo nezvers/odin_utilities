@@ -173,11 +173,14 @@ script_head: []kit.Step = {
     kit.Tap(.I),
     kit.Wait(1),
     // the pictures are made at full resolution: Auto chooses by the time the GPU takes, which depends on what else runs on the machine
-    // (on a busy GPU some stored pictures came out at half resolution and differed at every depth edge); the AO steps below test Auto
+    // (on a busy GPU some stored pictures came out at half resolution and differed at every depth edge); the AO steps below test Auto.
+    // They are not dithered either: a dithered PNG is about four times larger, and every look change stores them all again
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return b3_odin.gpu_render.dither }, "the tone map pass dithers by default"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         b3_odin.gpu_render.ao_resolution = .FULL
+        b3_odin.gpu_render.dither = false
         return true
-    }, "the ambient occlusion of the pictures is at full resolution"),
+    }, "the ambient occlusion of the pictures is at full resolution, the pictures are not dithered"),
     // select what is in the middle of the view the way a click does, the outline is in the picture of this step
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         origin, direction := b3_odin.CameraPickRay(&host.ctx.camera, {640, 360})
@@ -272,8 +275,9 @@ script_head: []kit.Step = {
     }, "the render settings go back to the defaults"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         b3_odin.gpu_render.ao_resolution = .FULL
+        b3_odin.gpu_render.dither = false
         return true
-    }, "the pictures of the samples keep full resolution ambient occlusion"),
+    }, "the pictures of the samples keep full resolution ambient occlusion and no dither"),
     kit.Wait(2),
 }
 

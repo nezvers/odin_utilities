@@ -115,6 +115,7 @@ TONE_HEAD :: `#version 330
 uniform sampler2D u_scene;
 uniform vec2 u_tone;
 uniform float u_opaque;
+uniform float u_dither;
 out vec4 finalColor;
 `
 
@@ -125,7 +126,9 @@ out vec4 finalColor;
 TONE_MAIN :: `
 void main() {
 	vec4 hdr = texelFetch(u_scene, ivec2(gl_FragCoord.xy), 0);
-	finalColor = vec4(r_dither(r_tonemap(max(hdr.rgb, vec3(0.0)), u_tone), ivec2(gl_FragCoord.xy)), max(hdr.a, u_opaque));
+	vec3 c = r_tonemap(max(hdr.rgb, vec3(0.0)), u_tone);
+	if (u_dither > 0.5) c = r_dither(c, ivec2(gl_FragCoord.xy));
+	finalColor = vec4(c, max(hdr.a, u_opaque));
 }
 `
 
@@ -138,7 +141,7 @@ ToneMap :: struct {
     msaa_color, msaa_depth: u32,
     shader: rl.Shader,
     vertex_array: u32,
-    scene_loc, tone_loc, opaque_loc: i32,
+    scene_loc, tone_loc, opaque_loc, dither_loc: i32,
     caller_framebuffer: u32,
     caller_viewport: [4]i32,
 }
@@ -151,6 +154,7 @@ ToneMapLoad :: proc(t: ^ToneMap) -> bool {
     t.scene_loc = rl.GetShaderLocation(t.shader, "u_scene")
     t.tone_loc = rl.GetShaderLocation(t.shader, "u_tone")
     t.opaque_loc = rl.GetShaderLocation(t.shader, "u_opaque")
+    t.dither_loc = rl.GetShaderLocation(t.shader, "u_dither")
     t.vertex_array = rlgl.LoadVertexArray()
     return t.vertex_array != 0
 }
@@ -249,8 +253,9 @@ ToneMapEnd :: proc(t: ^ToneMap) {
 }
 
 // Writes the tone mapped scene into the framebuffer that is bound (of the size given to `ToneMapFit`), every pixel, no blend; `tone` is
-// (exposure EV, saturation) as `r_tonemap` takes it. Leaves the depth test off and the blend at raylib's default.
-ToneMapDraw :: proc(t: ^ToneMap, tone: [2]f32) {
+// (exposure EV, saturation) as `r_tonemap` takes it; `dither` adds `r_dither` (stored test pictures go without it: dithered PNGs are
+// about four times larger). Leaves the depth test off and the blend at raylib's default.
+ToneMapDraw :: proc(t: ^ToneMap, tone: [2]f32, dither: bool = true) {
     if t.shader.id == 0 || t.scene.texture == 0 { return }
     rlgl.DrawRenderBatchActive()
     rlgl.DisableDepthTest()
@@ -264,6 +269,8 @@ ToneMapDraw :: proc(t: ^ToneMap, tone: [2]f32) {
     rlgl.SetUniform(t.tone_loc, &tn, i32(rl.ShaderUniformDataType.VEC2), 1)
     opaque: f32 = 1 if t.samples > 1 else 0
     rlgl.SetUniform(t.opaque_loc, &opaque, i32(rl.ShaderUniformDataType.FLOAT), 1)
+    dith: f32 = 1 if dither else 0
+    rlgl.SetUniform(t.dither_loc, &dith, i32(rl.ShaderUniformDataType.FLOAT), 1)
     _ = rlgl.EnableVertexArray(t.vertex_array)
     rlgl.DrawVertexArray(0, 3)
     rlgl.DisableVertexArray()

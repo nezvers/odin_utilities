@@ -677,7 +677,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     rlgl.DisableDepthTest()
     if hdr {
         rr.ToneMapEnd(&r.tone)
-        rr.ToneMapDraw(&r.tone, frame.tone)
+        rr.ToneMapDraw(&r.tone, frame.tone, frame.dither)
     }
     if highlight { rr.HighlightDraw(&r.highlight, rr.HIGHLIGHT_SELECT_COLOR, rr.HIGHLIGHT_SELECT_THICKNESS) }
     // without the float target the edges go over the tone mapped scene (their linear colours read as display colours there)

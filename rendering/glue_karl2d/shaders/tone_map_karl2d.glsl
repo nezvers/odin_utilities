@@ -3,7 +3,7 @@
 // line. One full screen triangle (the corner weights in a_position), the linear light of the scene in albedo_tex (read at the pixel: both
 // targets are the same size and orientation), material_user[0].xy the tone (exposure EV, saturation). Opaque; the alpha of the scene goes
 // through (the shapes write under 1 at their silhouettes and the target is blended where it is shown: their anti-aliasing), or is 1 with
-// material_user[0].z 1 (a multisampled scene: the silhouettes are covered samples). It says it is
+// material_user[0].z 1 (a multisampled scene: the silhouettes are covered samples); material_user[0].w 1 dithers (r_dither). It says it is
 // at the near end (1 under the layer's reverse Z) so the layer's depth test passes. tone_map_karl2d.hlsl is the D3D11 twin.
 
 #ifdef R3D_FRAGMENT
@@ -14,7 +14,9 @@ layout(location = 0) out vec4 frag_color;
 
 void main() {
 	vec4 hdr = texelFetch(albedo_tex, ivec2(gl_FragCoord.xy), 0);
-	frag_color = vec4(r_dither(r_tonemap(max(hdr.rgb, vec3(0.0)), material_user[0].xy), ivec2(gl_FragCoord.xy)), max(hdr.a, material_user[0].z));
+	vec3 c = r_tonemap(max(hdr.rgb, vec3(0.0)), material_user[0].xy);
+	if (material_user[0].w > 0.5) c = r_dither(c, ivec2(gl_FragCoord.xy));
+	frag_color = vec4(c, max(hdr.a, material_user[0].z));
 	gl_FragDepth = 1.0;
 }
 

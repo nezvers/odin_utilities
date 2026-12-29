@@ -79,8 +79,8 @@ ToneMapFit :: proc(t: ^ToneMap, width, height: int, samples: int = 1) -> bool {
 // Writes the tone mapped scene over every pixel of the target that is drawn (of the size given to `ToneMapFit`), inside its
 // r3d_begin_scene / r3d_end_scene and before anything else; `tone` is (exposure EV, saturation) as `r_tonemap` takes it. A multisampled
 // scene is resolved first, and its pass writes alpha 1: its silhouettes are covered samples, the alpha the resolve averages is no picture
-// coverage
-ToneMapDraw :: proc(t: ^ToneMap, tone: [2]f32) {
+// coverage. `dither` adds `r_dither` (stored test pictures go without it: dithered PNGs are about four times larger)
+ToneMapDraw :: proc(t: ^ToneMap, tone: [2]f32, dither: bool = true) {
     if t.shader == {} || t.scene.texture.render_target == k2.RENDER_TARGET_NONE { return }
     TargetResolve(&t.scene)
     material: k2.R3d_Material = k2.r3d_material_default()
@@ -89,6 +89,6 @@ ToneMapDraw :: proc(t: ^ToneMap, tone: [2]f32) {
     material.double_sided = true
     material.nearest = true
     material.albedo = t.scene.texture.texture
-    material.user[0] = {tone.x, tone.y, 1 if t.scene.samples > 1 else 0, 0}
+    material.user[0] = {tone.x, tone.y, 1 if t.scene.samples > 1 else 0, 1 if dither else 0}
     k2.r3d_draw_buffer(t.triangle, material, t.instance, 1)
 }
