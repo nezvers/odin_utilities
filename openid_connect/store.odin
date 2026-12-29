@@ -25,6 +25,8 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 
+import dirs "../make_directories"
+
 STORE_MAGIC :: "oidc-store-2\n"                 // the only plain part of the file: it says whose it is
 STORE_LEGACY :: "oidc-store-1"                  // the first format, plain text: refused, overwritten and deleted
 STORE_ENTROPY :: "odin_utilities.oidc.store.2"  // an extra secret of the library for the protection
@@ -111,7 +113,7 @@ StoreWrite :: proc(path: string, stored: Stored) -> bool {
     cipher, protected := protect(transmute([]u8)plain, STORE_ENTROPY, cipher_buffer[:])
     if !protected { return false }
     slash: int = strings.last_index_byte(path, '/')
-    if slash > 0 && directoriesMake(path[:slash]) != nil && !os.exists(path[:slash]) { return false }
+    if slash > 0 && dirs.DirsMake(path[:slash]) != nil && !os.exists(path[:slash]) { return false }
     file := make([]u8, len(STORE_MAGIC) + len(cipher), context.temp_allocator)
     copy(file, STORE_MAGIC)
     copy(file[len(STORE_MAGIC):], cipher)
@@ -197,7 +199,7 @@ test_a_stored_login_is_written_and_read_back :: proc(t: ^testing.T) {
         sealed: [STORE_FILE_MAX]u8
         _, protected := protect(transmute([]u8)string("probe"), STORE_ENTROPY, sealed[:])
         slash: int = strings.last_index_byte(path, '/')
-        directory_error := directoriesMake(path[:slash])
+        directory_error := dirs.DirsMake(path[:slash])
         fmt.eprintfln("STORE protect=%v directory_error=%v exists=%v path=%s", protected, directory_error, os.exists(path[:slash]), path)
     }
     testing.expect(t, written)
@@ -289,7 +291,7 @@ test_a_plain_text_file_of_the_first_format_is_scrubbed :: proc(t: ^testing.T) {
     path: string = testPath("legacy")
     defer testClean(path)
     legacy: string = "oidc-store-1\nprovider=G\nissuer=https://i\nclient_id=c\nname=Ada\nrefresh_token=PLAIN-TOKEN\n"
-    directoriesMake(path[:strings.last_index_byte(path, '/')])
+    dirs.DirsMake(path[:strings.last_index_byte(path, '/')])
     _ = os.write_entire_file(path, legacy)
     buffer: [STORE_MAX_SIZE]u8
     _, ok := StoreRead(path, buffer[:])
@@ -314,7 +316,7 @@ test_a_stored_login_that_is_not_ours_or_not_whole_is_refused :: proc(t: ^testing
     testing.expect(t, !os.exists(path), "nothing was written by the refused ones")
     // files that are not ours
     for content in ([]string{"", "not a store", "oidc-store-2\n", "oidc-store-2\nnot encrypted at all: refresh_token=t", "oidc-store-3\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}) {
-        directoriesMake(path[:strings.last_index_byte(path, '/')])
+        dirs.DirsMake(path[:strings.last_index_byte(path, '/')])
         _ = os.write_entire_file(path, content)
         _, ok := StoreRead(path, buffer[:])
         testing.expectf(t, !ok, "%q is refused", content)
@@ -345,7 +347,7 @@ test_the_time_of_the_last_write_is_known :: proc(t: ^testing.T) {
     defer testClean(path)
     _, missing := StoreModified(path)
     testing.expect(t, !missing)
-    directoriesMake(path[:strings.last_index_byte(path, '/')])
+    dirs.DirsMake(path[:strings.last_index_byte(path, '/')])
     _ = os.write_entire_file(path, "a")
     first, first_ok := StoreModified(path)
     testing.expect(t, first_ok)
@@ -367,19 +369,4 @@ test_the_store_path_is_in_the_user_folder_under_the_app :: proc(t: ^testing.T) {
         _, bad_ok := StorePath(bad)
         testing.expectf(t, !bad_ok, "%q is not an app name", bad)
     }
-}
-
-// os.make_directory_all opens "/" and each folder below it, and Android refuses an app opening "/data" (Permission_Denied, also for a folder that is there already):
-// then the levels are made one at a time from the first missing one.
-@(private)
-directoriesMake :: proc(path: string) -> os.Error {
-    error: os.Error = os.make_directory_all(path)
-    if error != .Permission_Denied { return error }
-    for i := 1; i <= len(path); i += 1 {
-        if i < len(path) && path[i] != '/' { continue }
-        level: string = path[:i]
-        if strings.has_suffix(level, "/") || os.exists(level) { continue }
-        if made := os.make_directory(level); made != nil && made != .Exist { return made }
-    }
-    return nil if os.exists(path) else error
 }
