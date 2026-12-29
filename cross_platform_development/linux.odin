@@ -155,6 +155,8 @@ Linux_Build :: struct {
     odin_flags: []string,
     link_flags: []string,       // after the objects
     tests:      bool,           // the unit tests of the package as a program (`odin test`), not the package itself
+    odin_root:  string,         // a copy of Odin with the libraries for this system (AndroidOdinRoot), "" for the normal one
+    archive_roots: []string,    // folders searched for the static libraries the build needs (NativeArchives); they are linked before link_flags
 }
 
 // A program (or the tests of a package) for Linux, linked against the system's glibc on the Linux side. ARM64 programs run on an Android phone through glibc-runner (`grun`) as well as
@@ -170,7 +172,9 @@ LinuxBuild :: proc(build: Linux_Build, allocator := context.temp_allocator) -> (
     command.allocator = context.temp_allocator
     append(&command, "odin", "test" if build.tests else "build", build.package_, "-build-mode:obj", "-target:linux_arm64" if build.arch == .ARM64 else "-target:linux_amd64", fmt.tprintf("-out:%s/%s", build.out_dir, name))
     append(&command, ..build.odin_flags)
-    compiled: Ran = Run(command[:], {}, allocator)
+    // the source files of the build are written down: which libraries to link is found from them (NativeArchives)
+    append(&command, "-export-dependencies:json", fmt.tprintf("-export-dependencies-file:%s/dependencies.json", build.out_dir))
+    compiled: Ran = Run(command[:], {odin_root = build.odin_root}, allocator)
     objects: bool
     if entries, error := os.read_all_directory_by_path(build.out_dir, context.temp_allocator); error == nil {
         for entry in entries { if strings.has_suffix(entry.name, ".o") { objects = true } }
@@ -185,6 +189,10 @@ $CC "$d"/"$n"*.o -o "$d"/"$n" -lm -ldl -lpthread "$@"
     arguments: [dynamic]string
     arguments.allocator = context.temp_allocator
     append(&arguments, LinuxPath(directory), name)
+    // after the first flag (the library that needs them first), before the rest
+    if len(build.archive_roots) > 0 {
+        for archive in NativeArchives(fmt.tprintf("%s/dependencies.json", build.out_dir), build.archive_roots) { append(&arguments, LinuxPath(archive)) }
+    }
     append(&arguments, ..build.link_flags)
     linked: Ran = LinuxScript(fmt.tprintf("%s/link.sh", build.out_dir), script, arguments[:], {timeout = 300 * time.Second}, allocator)
     if linked.code != 0 { return "", linked.text }

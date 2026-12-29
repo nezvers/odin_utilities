@@ -50,6 +50,10 @@ main :: proc() {
     } else {
         name = "meshoptimizer_linux_arm64.a" when ODIN_ARCH == .arm64 else "meshoptimizer_linux_amd64.a"
     }
+    // `--arm64-linux <sysroot>`: the library for Linux ARM64 (the phone's programs), cross compiled against the headers of that root; no web object then
+    cross_sysroot: string
+    for i in 1 ..< len(os.args) { if os.args[i] == "--arm64-linux" && i + 1 < len(os.args) { cross_sysroot = os.args[i + 1] } }
+    if cross_sysroot != "" { name = "meshoptimizer_linux_arm64.a" }
     lib_dir: string = fmt.tprintf("%s../../lib", here)
     object_dir: string = fmt.tprintf("%s/objects", lib_dir)
     if !os.exists(object_dir) { _ = os.make_directory_all(object_dir) }
@@ -76,6 +80,7 @@ main :: proc() {
         object: string = fmt.tprintf("%s/%s.o", object_dir, baseName(input))
         command: [dynamic]string
         append(&command, compiler)
+        if cross_sysroot != "" { append(&command, "--target=aarch64-linux-gnu", fmt.tprintf("--sysroot=%s", cross_sysroot), "-fPIC") }
         append(&command, ..COMMON_FLAGS)
         append(&command, fmt.tprintf("-I%s/src", source), input, "-o", object)
         if !run(command[:]) { os.exit(1) }
@@ -90,7 +95,7 @@ main :: proc() {
     for object in objects { _ = os.remove(object) }
     _ = os.remove(shim)
     fmt.println("built", library)
-    buildWasm(source, lib_dir, object_dir)
+    if cross_sysroot == "" { buildWasm(source, lib_dir, object_dir) }
 }
 
 // The .cpp files of src/
