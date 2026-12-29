@@ -141,6 +141,10 @@ test_every_control_acts_as_strongly_as_the_baseline_says :: proc(t: ^testing.T) 
         return
     }
     stored, err := os.read_entire_file(path, context.temp_allocator)
+    if err != nil && !os.exists(#directory) {
+        fmt.println("SKIPPED: the baseline is a file of the checkout")      // a phone runs the tests without the sources
+        return
+    }
     testing.expectf(t, err == nil, "the baseline %s is missing: run the test with -define:NTSC_STRENGTH_UPDATE=true", path)
     if err != nil { return }
     old_lines: []string = strings.split_lines(strings.trim_space(string(stored)), context.temp_allocator)

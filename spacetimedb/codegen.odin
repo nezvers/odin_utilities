@@ -881,6 +881,10 @@ normalize :: proc(text: string) -> string {
 checkGolden :: proc(t: ^testing.T, schema: string, package_name: string, golden: string) {
     schema_json, schema_error := os.read_entire_file(schema, context.temp_allocator)
     golden_text, golden_error := os.read_entire_file(golden, context.temp_allocator)
+    if (schema_error != nil || golden_error != nil) && !os.exists(FIXTURES) {
+        fmt.println("SKIPPED: the fixtures are files of the checkout")        // a phone runs the tests without the sources
+        return
+    }
     if schema_error != nil || golden_error != nil { testing.fail_now(t, "the fixture is missing") }
     source, ok := GenerateSource(string(schema_json), {package_name = package_name, library = "../../.."}, context.temp_allocator)
     testing.expect(t, ok)
@@ -932,6 +936,10 @@ test_generator_lookups_do_not_clash_with_their_columns :: proc(t: ^testing.T) {
 
 @(test)
 test_generated_packages_build_and_work :: proc(t: ^testing.T) {
+    if !odinRuns() {
+        fmt.println("SKIPPED: the odin compiler cannot be run here")
+        return
+    }
     check, _, check_errors, check_error := pcap.Exec({command = {"odin", "check", FIXTURES + "generated/basic", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
     testing.expectf(t, check_error == nil && check.exit_code == 0, "the generated basic package compiles: %s", string(check_errors))
     // the program is built in the temp folder under the process id: a fixed name in the checkout is shared by every agent that runs this test

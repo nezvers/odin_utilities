@@ -336,10 +336,20 @@ ReferenceKnown :: proc(name: string) -> bool {
     return false
 }
 
+// A device that only runs programs (a phone) has no compiler
+odinRuns :: proc() -> bool {
+    _, _, _, error := capture.Exec({command = {"odin", "version"}}, context.temp_allocator)
+    return error == nil
+}
+
 // The modules are built once and kept (bin/*.wasm), so one that stopped compiling would go unnoticed: they are only type checked here, which needs no linker and no server
 // tool/test: covers "module/example/auth" "module/example/basic" "module/example/rich" "arena/module"
 @(test)
 test_every_example_module_compiles :: proc(t: ^testing.T) {
+    if !odinRuns() {
+        fmt.println("SKIPPED: the odin compiler cannot be run here")
+        return
+    }
     for path in ([]string{"module/example/auth", "module/example/basic", "module/example/rich", "arena/module"}) {
         state, _, errors, error := capture.Exec({command = {"odin", "check", fmt.tprintf("%s%s", #directory, path), "-target:freestanding_wasm32", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
         testing.expectf(t, error == nil && state.exit_code == 0, "%s does not compile:\n%s", path, string(errors))
