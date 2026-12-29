@@ -21,6 +21,8 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 
+import dirs "../make_directories"
+
 MAX_CONNECTIONS :: 16
 REQUEST_CAPACITY :: 4096
 PATH_CAPACITY :: 1024
@@ -541,10 +543,7 @@ make_test_site :: proc(site: ^TestSite, config: ServerConfig = {}) -> bool {
     root: string = fmt.tprintf("%s/odin_utilities_web_serve_test_%d", temp, sync.atomic_add(&site_counter, 1))
     os.remove_all(root)
     site.directory = fmt.tprintf("%s/site", root)
-    // one level at a time: `make_directory_all` opens every folder from `/` down and an Android app may not open `/data` (Permission_Denied)
-    os.make_directory(root)
-    os.make_directory(site.directory)
-    os.make_directory(fmt.tprintf("%s/sub", site.directory))
+    dirs.DirsMake(fmt.tprintf("%s/sub", site.directory))
     written: bool = true
     written &&= os.write_entire_file(fmt.tprintf("%s/secret.txt", root), "do not serve") == nil
     written &&= os.write_entire_file(fmt.tprintf("%s/index.html", site.directory), "<html>hello</html>") == nil

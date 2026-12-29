@@ -31,6 +31,8 @@ import "core:time"
 import "core:testing"
 import "core:thread"
 
+import dirs "../make_directories"
+
 TlsRevocationMode :: enum {
     OFF,
     SOFT,
@@ -343,7 +345,7 @@ CrlDiskStore :: proc(url: string, der: []byte) {
         return
     }
     if slash := strings.last_index_byte(path, '/'); slash > 0 {
-        directoriesMake(path[:slash])
+        dirs.DirsMake(path[:slash])
     }
     temporary: string = fmt.tprintf("%s.%d.tmp", path, os.get_pid())
     if os.write_entire_file(temporary, der) != nil {
@@ -851,19 +853,4 @@ CrlDiskCacheCheck :: proc(t: ^testing.T) {
     // no cache wanted
     os.set_env("P2P_CACHE_DIR", "off")
     testing.expect_value(t, CrlDiskPath(url), "")
-}
-
-// os.make_directory_all opens "/" and each folder below it, and Android refuses an app opening "/data" (Permission_Denied, also for a folder that is there already):
-// then the levels are made one at a time from the first missing one.
-@(private)
-directoriesMake :: proc(path: string) -> os.Error {
-    error: os.Error = os.make_directory_all(path)
-    if error != .Permission_Denied { return error }
-    for i := 1; i <= len(path); i += 1 {
-        if i < len(path) && path[i] != '/' { continue }
-        level: string = path[:i]
-        if strings.has_suffix(level, "/") || os.exists(level) { continue }
-        if made := os.make_directory(level); made != nil && made != .Exist { return made }
-    }
-    return nil if os.exists(path) else error
 }
