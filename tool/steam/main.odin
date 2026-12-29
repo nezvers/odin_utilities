@@ -128,7 +128,7 @@ findDemos :: proc() -> (demos: [dynamic]Demo) {
         }
     }
     for library in subFolders(".") {
-        if library == "templates" || library == "references" || library == "karl2d" { continue }
+        if library == "references" || library == "karl2d" { continue }
         add(&demos, library)
         for inner in subFolders(library) { add(&demos, fmt.tprintf("%s/%s", library, inner)) }
     }

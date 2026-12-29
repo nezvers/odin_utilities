@@ -321,7 +321,7 @@ firstDirectory :: proc(path: string) -> string {
     slash: int = strings.index_byte(path, '/')
     if slash <= 0 { return "" }
     first: string = path[:slash]
-    return "" if first == "tool" || first == "assets" || first == "templates" || first == "references" else first
+    return "" if first == "tool" || first == "assets" || first == "references" else first
 }
 
 stateReport :: proc(builder: ^strings.Builder) {

@@ -145,7 +145,7 @@ findLibraries :: proc(folder: string, deeper: int, libraries: ^[dynamic]string) 
     for entry in entries {
         if entry.type != .Directory || strings.has_prefix(entry.name, ".") { continue }
         switch entry.name {
-        case "templates", "references", "karl2d", "web_demos", HOSTS: continue
+        case "references", "karl2d", "web_demos", HOSTS: continue
         }
         path: string = strings.clone(entry.name) if folder == "." else fmt.aprintf("%s/%s", folder, entry.name)
         if os.is_directory(fmt.tprintf("%s/demo_common", path)) {
