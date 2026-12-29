@@ -12,10 +12,12 @@ package render_karl2d
 //     ToneMapLoad(&tone)
 //     each frame:
 //     if ToneMapFit(&tone, width, height) { k2.set_render_texture(tone.scene.texture); ...the scene in linear light... }
+//     r3d_end_scene(); ToneMapResolve(&tone)
 //     k2.set_render_texture(display); r3d_begin_scene(...); ToneMapDraw(&tone, {exposure_ev, saturation}); ...; r3d_end_scene()
 //
-// `ToneMapFit(..., samples)` over 1 makes the scene target multisampled (the official SCENE_SAMPLE_COUNT 4); `ToneMapDraw` resolves it
-// first. The layer turns a material's `alpha_to_coverage` into covered samples there (the spheres and capsules of box3d).
+// `ToneMapFit(..., samples)` over 1 makes the scene target multisampled (the official SCENE_SAMPLE_COUNT 4); `ToneMapResolve` writes its
+// samples into the texture that `ToneMapDraw` reads. The layer turns a material's `alpha_to_coverage` into covered samples there (the
+// spheres and capsules of box3d).
 
 import "core:strings"
 import k2 "../../karl2d"
@@ -76,13 +78,19 @@ ToneMapFit :: proc(t: ^ToneMap, width, height: int, samples: int = 1) -> bool {
     return TargetFit(&t.scene, width, height, .RGBA_16_Float)
 }
 
+// Writes the samples of a multisampled scene into its texture (nothing for one sample): after the scene's r3d_end_scene and before the
+// display target is set and its scene begun. Not inside a scene: the GL backends end their resolve with the window's framebuffer bound,
+// and the 3D draws after it (the tone map triangle, the outlines, the labels) went to the window, over its 2D drawing, instead of the target
+ToneMapResolve :: proc(t: ^ToneMap) {
+    TargetResolve(&t.scene)
+}
+
 // Writes the tone mapped scene over every pixel of the target that is drawn (of the size given to `ToneMapFit`), inside its
 // r3d_begin_scene / r3d_end_scene and before anything else; `tone` is (exposure EV, saturation) as `r_tonemap` takes it. A multisampled
-// scene is resolved first, and its pass writes alpha 1: its silhouettes are covered samples, the alpha the resolve averages is no picture
-// coverage. `dither` adds `r_dither` (stored test pictures go without it: dithered PNGs are about four times larger)
+// scene (resolved by `ToneMapResolve` before) is drawn with alpha 1: its silhouettes are covered samples, the alpha the resolve averages
+// is no picture coverage. `dither` adds `r_dither` (stored test pictures go without it: dithered PNGs are about four times larger)
 ToneMapDraw :: proc(t: ^ToneMap, tone: [2]f32, dither: bool = true) {
     if t.shader == {} || t.scene.texture.render_target == k2.RENDER_TARGET_NONE { return }
-    TargetResolve(&t.scene)
     material: k2.R3d_Material = k2.r3d_material_default()
     material.shader = t.shader
     material.unlit = true

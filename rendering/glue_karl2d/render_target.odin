@@ -34,7 +34,9 @@ TargetFit :: proc(t: ^RenderTarget, width, height: int, format: k2.Pixel_Format 
     return true
 }
 
-// Writes the average of the samples of a multisampled target into its texture (nothing for a single sampled one); after its draws
+// Writes the average of the samples of a multisampled target into its texture (nothing for a single sampled one); after its draws,
+// outside of an r3d_begin_scene / r3d_end_scene: on GL and WebGL the resolve leaves the window's framebuffer bound, and the 3D draws after it in
+// the same scene go there
 TargetResolve :: proc(t: ^RenderTarget) {
     if t.samples > 1 && t.texture.render_target != k2.RENDER_TARGET_NONE { k2.resolve_render_texture(t.texture) }
 }

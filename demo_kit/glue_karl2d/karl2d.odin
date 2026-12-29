@@ -107,6 +107,8 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
     }
     backend^ = {
         name = "karl2d" when kit.DEMO_VECTOR_TEXT == "" else "karl2d_" + kit.DEMO_VECTOR_TEXT,
+        // GL and D3D11 draw most pictures alike; the ones that differ (3D shading) are kept apart
+        capture_variant = ("karl2d_gl" when kit.DEMO_VECTOR_TEXT == "" else "karl2d_" + kit.DEMO_VECTOR_TEXT + "_gl") when karl2d.RENDER_BACKEND_NAME == "gl" else "",
         state = state,
         begin_frame = beginFrame,
         end_frame = proc(backend: ^kit.Backend) { karl2d.present() },

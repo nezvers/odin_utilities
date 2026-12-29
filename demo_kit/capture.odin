@@ -92,6 +92,9 @@ CaptureCompare :: proc(ctx: ^Context, script_file: string, name: string, frames:
     if !ok { return .SKIPPED, "" }
     rgba: []u8 = CaptureMask(full, width, height, frames) if len(frames) > 0 else full
     golden_path: string = CapturePath(script_file, ctx.backend.name, name)
+    if ctx.backend.capture_variant != "" && os.exists(golden_path) {
+        return captureVariant(ctx, script_file, name, golden_path, full, rgba, width, height, frames, max_bad)
+    }
     exists: bool = os.exists(golden_path)
     if !exists || DEMO_CAPTURE_UPDATE {
         if !PngWrite(golden_path, width, height, rgba) {
@@ -113,6 +116,46 @@ CaptureCompare :: proc(ctx: ^Context, script_file: string, name: string, frames:
         actual_path: string = CapturePath(script_file, ctx.backend.name, name, ".actual")
         PngWrite(actual_path, width, height, full)
         return .DIFFERENT, fmt.aprintf("capture %s: %d of %d pixels differ (up to %d in a channel), see %s", name, different, width * height, biggest, actual_path)
+    }
+    return .MATCH, ""
+}
+
+// A backend with its own folder for the pictures it draws differently (`Backend.capture_variant`): its picture there is the golden one when
+// there is one, else the shared one. An update writes into its folder only what differs from the shared picture and takes away a picture of
+// its own that has become equal to it, so the folder holds the differences only; the shared picture is never written from here.
+@(private)
+captureVariant :: proc(ctx: ^Context, script_file: string, name: string, shared_path: string, full: []u8, rgba: []u8, width, height: int, frames: []Rect, max_bad: f32) -> (result: CaptureResult, message: string) {
+    variant_path: string = CapturePath(script_file, ctx.backend.capture_variant, name)
+    differs :: proc(path: string, rgba: []u8, width, height: int, frames: []Rect, max_bad: f32) -> (bad: bool, different: int, biggest: int, ok: bool) {
+        golden, golden_width, golden_height, read_ok := PngRead(path, context.temp_allocator)
+        if !read_ok { return }
+        ok = true
+        if golden_width != width || golden_height != height { return true, width * height, 255, true }
+        different, biggest = ImageDifference(rgba, golden)
+        bad = f32(different) > f32(width * height) * max_bad || (len(frames) > 0 && different > 0)
+        return
+    }
+    shared_bad, _, _, shared_ok := differs(shared_path, rgba, width, height, frames, max_bad)
+    if !shared_ok { return .ERROR, fmt.aprintf("capture %s: could not read %s", name, shared_path) }
+    if DEMO_CAPTURE_UPDATE {
+        if !shared_bad {
+            if os.exists(variant_path) {
+                os.remove(variant_path)
+                fmt.printfln("[DEMO TEST] capture %s: removed %s (equal to the shared picture now)", name, variant_path)
+            }
+            return .MATCH, ""
+        }
+        if !PngWrite(variant_path, width, height, rgba) { return .ERROR, fmt.aprintf("capture %s: could not write %s", name, variant_path) }
+        fmt.printfln("[DEMO TEST] capture %s: wrote %s", name, variant_path)
+        return .WRITTEN, ""
+    }
+    golden_path: string = variant_path if os.exists(variant_path) else shared_path
+    bad, different, biggest, ok := differs(golden_path, rgba, width, height, frames, max_bad)
+    if !ok { return .ERROR, fmt.aprintf("capture %s: could not read %s", name, golden_path) }
+    if bad {
+        actual_path: string = CapturePath(script_file, ctx.backend.capture_variant, name, ".actual")
+        PngWrite(actual_path, width, height, full)
+        return .DIFFERENT, fmt.aprintf("capture %s: %d of %d pixels differ from %s (up to %d in a channel), see %s", name, different, width * height, golden_path, biggest, actual_path)
     }
     return .MATCH, ""
 }

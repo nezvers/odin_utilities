@@ -443,6 +443,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     }
     if hdr {
         k2.r3d_end_scene()
+        rk.ToneMapResolve(&r.tone)
         k2.set_render_texture(r.target.texture)
         k2.clear(background)
         k2.r3d_begin_scene(camera, k2.r3d_environment_default())

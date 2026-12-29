@@ -6,6 +6,8 @@
 //   odin run demo_kit/tool/captures -- ui reports        only these libraries
 //   odin run demo_kit/tool/captures -- --update --all    every library, also for replacing the pictures
 //   odin run demo_kit/tool/captures -- --karl2d          also the Karl2D demos (their pictures are separate: raylib and Karl2D draw text differently)
+//   odin run demo_kit/tool/captures -- --gl              the Karl2D demos on its GL backend (the default on Windows is D3D11): a picture GL draws differently is kept in
+//                                                         captures/karl2d_gl, the others are compared with captures/karl2d (--update writes only the differences)
 //   odin run demo_kit/tool/captures -- --update ui       replace the stored pictures of a library with the current frames (look at them, commit what changed)
 //   odin run demo_kit/tool/captures -- --allow-new       a picture that did not exist is written as the new stored picture: that is fine
 //   odin run demo_kit/tool/captures -- --monitor dell    the windows open on the display whose name holds "dell" (without regard to case)
@@ -44,6 +46,7 @@ Result :: struct {
 main :: proc() {
     libraries: [dynamic]string
     karl2d: bool
+    gl: bool                            // the Karl2D demos built with -define:KARL2D_RENDER_BACKEND=gl
     update: bool
     allow_new: bool
     all: bool
@@ -69,6 +72,8 @@ main :: proc() {
             vector_text = arguments[index]
         case "--karl2d":
             karl2d = true
+        case "--gl":
+            karl2d, gl = true, true
         case "--update":
             update = true
         case "--all":
@@ -76,7 +81,7 @@ main :: proc() {
         case "--allow-new":
             allow_new = true
         case "--help", "-h":
-            fmt.println("captures [--karl2d] [--vector-text slug|scanline] [--update] [--allow-new] [--all] [--monitor name] [library...]   (see the top of demo_kit/tool/captures/main.odin)")
+            fmt.println("captures [--karl2d] [--gl] [--vector-text slug|scanline] [--update] [--allow-new] [--all] [--monitor name] [library...]   (see the top of demo_kit/tool/captures/main.odin)")
             return
         case:
             if strings.has_prefix(argument, "--") {
@@ -103,10 +108,11 @@ main :: proc() {
         backends: [2]string = {"raylib", "karl2d"}
         for backend in backends {
             if backend == "karl2d" && !karl2d { continue }
+            if backend == "raylib" && gl { continue }
             program: string = fmt.tprintf("%s/demo_%s", library, backend)
             if !os.is_directory(program) { continue }
-            result: Result = run(library, backend, program, update, vector_text)
-            fmt.printfln("%-14s %-7s %d compared, %d new, %d failed%s%s", library, backend, result.compared, result.new_images, len(result.failures) + result.unlisted, fmt.tprintf("  on %s", result.display) if result.display != "" else "", fmt.tprintf("  ERROR: %s", result.error) if result.error != "" else "")
+            result: Result = run(library, backend, program, update, vector_text, gl && backend == "karl2d")
+            fmt.printfln("%-14s %-9s %d compared, %d new, %d failed%s%s", library, result.backend, result.compared, result.new_images, len(result.failures) + result.unlisted, fmt.tprintf("  on %s", result.display) if result.display != "" else "", fmt.tprintf("  ERROR: %s", result.error) if result.error != "" else "")
             for failure in result.failures {
                 fmt.printfln("    %s", failure)
             }
@@ -156,8 +162,8 @@ find_libraries :: proc(folder: string, deeper: int, libraries: ^[dynamic]string)
 }
 
 // One demo program of one library: its output says how many pictures were compared and which failed.
-run :: proc(library: string, backend: string, program: string, update: bool, vector_text: string) -> (result: Result) {
-    result = {library = library, backend = backend}
+run :: proc(library: string, backend: string, program: string, update: bool, vector_text: string, gl: bool = false) -> (result: Result) {
+    result = {library = library, backend = "karl2d_gl" if gl else backend}
     command: [dynamic]string
     // every run builds to a file of its own: two runs at once (another agent, the push hook) wrote the same demo_raylib.exe into the
     // checkout, and Windows refused the second build ("don't have access to write")
@@ -174,6 +180,7 @@ run :: proc(library: string, backend: string, program: string, update: bool, vec
     append(&command, "odin", "run", program, fmt.tprintf("-out:%s", out), "-define:DEMO_TEST=true", "-define:DEMO_CAPTURE=true")
     if update { append(&command, "-define:DEMO_CAPTURE_UPDATE=true") }
     if vector_text != "" { append(&command, fmt.tprintf("-define:DEMO_VECTOR_TEXT=%s", vector_text)) }
+    if gl { append(&command, "-define:KARL2D_RENDER_BACKEND=gl") }
     state, stdout, stderr, err := pcap.Exec({command = command[:]}, context.allocator)
     if err != nil {
         result.error = fmt.aprintf("cannot start odin: %v", err)
