@@ -4,6 +4,8 @@
 //     odin run tool/test -- --since main    the changes since a commit or branch (committed ones too)
 //     odin run tool/test -- --since main --committed   only what the commits since then changed, not what is uncommitted in the checkout (the push hook: a push sends commits;
 //                                           someone else's work in progress in the same checkout is not part of it)
+//     odin run tool/test -- --since main --committed --within ai_messaging   of the selected packages only those inside a folder (a repository that holds a part the others do not test: the public packages
+//                                           were tested where they live, here only what the part depends on is run again)
 //     odin run tool/test -- --direct        only the packages whose own files changed, not the ones that import them (quick: the push hook uses it; the full run stays the check before a commit)
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
@@ -75,6 +77,7 @@ Package :: struct {
 main :: proc() {
     explicit: [dynamic]string
     since: string
+    within: string                  // --within: only the selected packages inside this folder
     jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
     serial: string
     all, list, verbose, levels, cross, android, browser, direct, update_goldens, check_goldens, captures_only, update_web, setup, committed: bool
@@ -102,6 +105,10 @@ main :: proc() {
             i += 1
             if i >= len(arguments) { fail("--jobs needs a number") }
             jobs = max(1, strconv.parse_int(arguments[i]) or_else 1)
+        case "--within":
+            i += 1
+            if i >= len(arguments) { fail("--within needs a folder") }
+            within = strings.trim_right(arguments[i], "/\\")
         case "--since":
             i += 1
             if i >= len(arguments) { fail("--since needs a commit or branch") }
@@ -200,6 +207,18 @@ main :: proc() {
             if dir in packages { append(&affected, dir) }
             if package_found, found := packages[dir]; found && (package_found.has_tests || cross) { selected[dir] = true }
         }
+    }
+
+    if within != "" {
+        // the packages of one part of the repository: a private folder whose public neighbours were tested where they live
+        for dir in selected {
+            if dir != within && !strings.has_prefix(dir, fmt.tprintf("%s/", within)) { delete_key(&selected, dir) }
+        }
+        kept: [dynamic]string
+        for dir in affected {
+            if dir == within || strings.has_prefix(dir, fmt.tprintf("%s/", within)) { append(&kept, dir) }
+        }
+        affected = kept
     }
 
     web_bad: bool = !cross && !android && !levels && !list && !webGuard(packages, affected[:], all)
