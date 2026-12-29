@@ -1,0 +1,70 @@
+#+build !js
+// The unit tests of any package on an Android phone, as procs a test runner can call. This library names no package of its own: which packages to try and what to do with
+// the answers is the caller's (tool/test --android). What the procs here do is the state of the phone and the computer: adb present, the phone listed and ready, the ssh link
+// to Termux open, the test programs built for ARM64, copied, run and removed again.
+package cross_dev
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:time"
+
+ANDROID_TESTS_FOLDER :: "odin_tests"     // in the home folder of Termux
+
+Android_Test :: struct {
+    built:   bool,      // the program for the phone was made
+    passed:  bool,
+    summary: string,    // "Finished 26 tests in ..." or why it did not finish
+    output:  string,    // the last lines the program printed, or the build errors
+}
+
+// The folder of a downloadable tool: found, else fetched (pinned version, checked hash). "" folder and the reason when that cannot be done.
+ToolEnsure :: proc(tool: Tool, dir: string) -> (folder, problem: string) {
+    if found := Find(tool, dir); found.ok { return found.folder, "" }
+    download, ok := DownloadFor(tool)
+    if !ok { return "", fmt.tprintf("%s has no download for this system: %s", tool.name, tool.page) }
+    if problem = Fetch(tool, download, dir); problem != "" { return "", problem }
+    folder = FolderUnder(fmt.tprintf("%s/%s/%s", dir, tool.id, tool.pinned), tool.programs)
+    if folder == "" || !Remember(dir, tool.id, folder) { return "", "unpacked, but the programs were not found in it" }
+    return folder, ""
+}
+
+// The phone made ready for runs: adb here (fetched when missing), a phone listed and ready, the port forward to Termux's sshd open and ssh answering. Nothing is typed on the
+// phone: when Termux or its sshd is not there the answer says which command sets it up (`android termux-setup`), because that needs the person at the phone.
+AndroidLink :: proc(tools: []Tool, dir: string, serial := "") -> (link: Termux_Link, device: Android_Device, problem: string) {
+    adb_folder: string
+    for tool in tools {
+        if tool.id != "adb" { continue }
+        adb_folder, problem = ToolEnsure(tool, dir)
+        if problem != "" { return }
+    }
+    if adb_folder == "" { return {}, {}, "this system has no adb download" }
+    adb: string = fmt.tprintf("%s/adb", adb_folder)
+    when ODIN_OS == .Windows { adb = fmt.tprintf("%s.exe", adb) }
+    device, problem = AndroidPick(AndroidList(adb), serial)
+    if problem != "" { return }
+    if device.state != .READY { return {}, device, AndroidAdvice(device.state) }
+    if problem = TermuxForward(adb, device.serial); problem != "" { return }
+    dumpsys, _ := AndroidRun(adb, device.serial, "shell", "dumpsys", "package", "com.termux")
+    user: string = TermuxUserName(dumpsys)
+    if user == "" { return {}, device, "Termux is not on the phone: odin run tool/cross_dev -- android termux-setup" }
+    link = {adb = adb, serial = device.serial, dir = dir, user = user}
+    if _, ok := TermuxRun(link, "echo ready", 20 * time.Second); !ok {
+        return {}, device, "Termux does not answer over ssh: open it on the phone, or odin run tool/cross_dev -- android termux-setup"
+    }
+    TermuxRun(link, fmt.tprintf("mkdir -p %s", ANDROID_TESTS_FOLDER))
+    return link, device, ""
+}
+
+// Builds the tests of one package for Linux ARM64, copies them to the phone, runs them with grun (time limit in seconds, the last 40 lines are kept) and removes the program again.
+AndroidTestPackage :: proc(link: Termux_Link, package_: string, seconds := 600) -> Android_Test {
+    tmp, _ := os.temp_dir(context.temp_allocator)
+    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), tests = true, odin_flags = {"-strict-style", "-vet"},
+        out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone", tmp, ProjectName(package_))})
+    if path == "" { return {output = text, summary = "does not build"} }
+    remote: string = fmt.tprintf("%s/%s_test", ANDROID_TESTS_FOLDER, ProjectName(package_))
+    if copied, ok := TermuxPut(link, path, remote); !ok { return {built = true, summary = "copy failed", output = copied} }
+    output, ok := TermuxRun(link, fmt.tprintf("chmod +x %s && timeout %d grun ./%s 2>&1 | tail -n 40; rm -f %s", remote, seconds, remote, remote), time.Duration(seconds + 60) * time.Second)
+    summary: string = TestSummary(output)
+    return {built = true, passed = ok && strings.contains(summary, "successful"), summary = summary if summary != "" else "did not finish", output = output}
+}

@@ -19,6 +19,9 @@
 //     odin run tool/test -- --cross         instead of the tests: `odin check` the selected packages (with or without tests) for linux_amd64 and darwin_arm64, which finds what only Windows
 //                                           compiles (an import that is used only in a `when ODIN_OS == .Windows` branch, a Windows only call). A package that stops at a missing vendor library
 //                                           ("Compile time panic") or builds only for the web is said to be unchecked, not failed
+//     odin run tool/test -- --android       instead of the tests here: the tests of the selected packages on the Android phone on the cable (the library cross_platform_development makes adb, the phone and
+//                                           its Termux link ready; the tests are built for Linux ARM64, run there with glibc-runner and removed again). A package that builds only for the web or
+//                                           needs a vendor library is said to be unchecked. `--serial <serial>` names one phone when several are listed
 //     odin run tool/test -- --levels        also run the packages that use the `simd_dispatch` library once per instruction set level (SIMD_LEVEL=scalar, sse2, sse4.2, avx, avx2, avx512;
 //                                           a level above the CPU runs its best), so the kernels of the lower levels run on a machine that has more
 //     odin run tool/test -- --browser       also run the checks that need a browser, when the package they belong to is selected: `simd_dispatch` runs its SIMD128 text kernels in every installed browser
@@ -73,7 +76,8 @@ main :: proc() {
     explicit: [dynamic]string
     since: string
     jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
-    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only, update_web, setup, committed: bool
+    serial: string
+    all, list, verbose, levels, cross, android, browser, direct, update_goldens, check_goldens, captures_only, update_web, setup, committed: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -82,6 +86,10 @@ main :: proc() {
         case "--verbose": verbose = true
         case "--levels": levels = true
         case "--cross": cross = true
+        case "--android": android = true
+        case "--serial":
+            i += 1
+            if i < len(arguments) { serial = arguments[i] }
         case "--browser": browser = true
         case "--direct": direct = true
         case "--committed": committed = true
@@ -129,9 +137,9 @@ main :: proc() {
     }
     tracked: [dynamic]string = gitLines({"git", "ls-files", "--", "*.odin"})
     // the rules for READMEs and .vscode files are checked on every run, also when only a README changed
-    docs_bad: bool = !cross && !levels && !setup && docsProblems(tracked[:])
+    docs_bad: bool = !cross && !android && !levels && !setup && docsProblems(tracked[:])
     // as are the added lines: they may hold nothing of one setup (local.odin)
-    local_bad: bool = !cross && !levels && !setup && localProblems(since, committed)
+    local_bad: bool = !cross && !android && !levels && !setup && localProblems(since, committed)
     packages: map[string]^Package
     for path in tracked {
         if skipped(path) { continue }
@@ -194,7 +202,7 @@ main :: proc() {
         }
     }
 
-    web_bad: bool = !cross && !levels && !list && !webGuard(packages, affected[:], all)
+    web_bad: bool = !cross && !android && !levels && !list && !webGuard(packages, affected[:], all)
 
     order: [dynamic]string
     for dir in selected { append(&order, dir) }
@@ -211,10 +219,14 @@ main :: proc() {
 
     failures: int
     start: time.Tick = time.tick_now()
-    if !cross && portClashes() { failures += 1 }
+    if !cross && !android && portClashes() { failures += 1 }
     if docs_bad { failures += 1 }
     if local_bad { failures += 1 }
     if web_bad { failures += 1 }
+    if android {
+        androidRun(order[:], packages, serial, start)
+        return
+    }
     if cross {
         unchecked: int
         for dir in order {
@@ -442,20 +454,7 @@ CrossResult :: enum { OK, FAILED, UNCHECKED }
 // `odin check` of a package for the other systems. Errors that are not the program's: a vendor library that is not compiled here ("Compile time panic"), a package that builds only for the web (every
 // file says `#+build js`) are reported as unchecked.
 crossCheck :: proc(dir: string, package_found: ^Package) -> CrossResult {
-    listed: bool = len(package_found.files) > 0
-    web_only: bool
-    for web in CROSS_WEB_ONLY {
-        if web == dir { web_only = true }
-        for imported in package_found.imports {
-            if imported == web { web_only = true }          // what imports a web only package is one too
-        }
-    }
-    for path in package_found.files {
-        bytes, err := os.read_entire_file(path, context.temp_allocator)
-        if err != nil || !strings.has_prefix(string(bytes), "#+build js") { listed = false; break }
-    }
-    web_only = web_only || listed
-    if web_only {
+    if buildsOnlyForWeb(dir, package_found) {
         fmt.printfln("skip %-28s builds only for the web", dir)
         return .UNCHECKED
     }
@@ -484,6 +483,23 @@ crossCheck :: proc(dir: string, package_found: ^Package) -> CrossResult {
     }
     if result == .OK { fmt.printfln("ok   %-28s %s", dir, "linux_amd64, darwin_arm64") }
     return result
+}
+
+// A package that declares the browser's `foreign` procedures, or whose every file says `#+build js`, or that imports one
+buildsOnlyForWeb :: proc(dir: string, package_found: ^Package) -> bool {
+    listed: bool = len(package_found.files) > 0
+    web_only: bool
+    for web in CROSS_WEB_ONLY {
+        if web == dir { web_only = true }
+        for imported in package_found.imports {
+            if imported == web { web_only = true }          // what imports a web only package is one too
+        }
+    }
+    for path in package_found.files {
+        bytes, err := os.read_entire_file(path, context.temp_allocator)
+        if err != nil || !strings.has_prefix(string(bytes), "#+build js") { listed = false; break }
+    }
+    return web_only || listed
 }
 
 Timing :: struct { dir: string, seconds: f64 }

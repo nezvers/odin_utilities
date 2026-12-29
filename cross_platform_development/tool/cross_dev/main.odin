@@ -146,28 +146,16 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         if len(rest) < 2 { usage() }
         link := termux_link(adb, device, dir)
         failed: int
-        tmp, _ := os.temp_dir(context.allocator)
         for package_ in rest[1:] {
-            path, text := cross.LinuxBuild({package_ = package_, arch = .ARM64, arm_root = cross.LinuxArmRoot(dir), tests = true, odin_flags = {"-strict-style", "-vet"},
-                out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone", tmp, cross.ProjectName(package_))})
-            if path == "" {
-                fmt.printfln("FAIL  %s  does not build\n%s", package_, text)
+            result := cross.AndroidTestPackage(link, package_)
+            if !result.built {
+                fmt.printfln("FAIL  %s  %s\n%s", package_, result.summary, result.output)
                 failed += 1
                 continue
             }
-            remote: string = fmt.tprintf("odin_tests/%s_test", cross.ProjectName(package_))
-            cross.TermuxRun(link, "mkdir -p odin_tests")
-            if copied, ok := cross.TermuxPut(link, path, remote); !ok {
-                fmt.printfln("FAIL  %s  copy failed: %s", package_, copied)
-                failed += 1
-                continue
-            }
-            output, ok := cross.TermuxRun(link, fmt.tprintf("chmod +x %s && timeout 600 grun ./%s 2>&1 | tail -n 40", remote, remote))
-            summary: string = cross.TestSummary(output)
-            passed: bool = ok && strings.contains(summary, "successful")
-            fmt.printfln("%s  %s  %s", "ok  " if passed else "FAIL", package_, summary if summary != "" else "did not finish")
-            if !passed {
-                fmt.println(output)
+            fmt.printfln("%s  %s  %s", "ok  " if result.passed else "FAIL", package_, result.summary)
+            if !result.passed {
+                fmt.println(result.output)
                 failed += 1
             }
         }
