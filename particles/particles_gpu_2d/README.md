@@ -69,12 +69,26 @@ The Karl2D glue is the same with the `Camera` as an argument (`gk.DrawerInit(&dr
 | `flip_x`, `flip_y`, `random_flip` | mirror the frame, always or half of the particles at random |
 | `rotation`, `rotation_steps`, `spin` | radians at birth (or one of N even steps of a turn: 4 keeps pixel art square), and per second |
 | `origin` | the pivot in the frame, pixels from its top left (rotation is about it) |
-| `sprite` | the frame strip in the atlas (pixels): frame 0's rect, frame count, frames per row, frame rate (0: spread over the life, as the CPU library), `random_frame` (each particle shows one frame) |
+| `sprite` | the frame strip in the atlas (pixels): frame 0's rect, frame count, frames per row, frame rate (0: spread over the life, as the CPU library), `random_frame` (each particle shows one frame), `trim` (the trim id of frame 0, below) |
 | `color_curve`, `size_curve` | 0 linear, else a row of `ParticleSystem.curves` (below) |
 
 ### Curves over the life
 
 Tint and scale go linearly from start to end unless a spawn names a curve, as in `particles_gpu_3d`. A curve is a row of `CURVE_WIDTH` (32) pixels in the system's atlas (no second texture, no second draw): bake it from keys with `ParticleCurveBake`, copy the row into the atlas, set `system.curves = {origin = <pixel of curve 1's row>, rows = rows[:]}`. A colour curve multiplies the tint (before `fade`); a size curve's red channel is the share from `scale` to `scale * scale_end`, in place of the life. Curve `k` is row `k - 1` below `origin`, up to 15 of each kind. The vertex shader reads the two pixels around the life with `texelFetch` and mixes them itself, so filtering never changes a curve and the CPU gets the same numbers. Leave clear rows between the sprites and the curves. The demo's warm burst cools and darkens as it ends and keeps its size until it burns out.
+
+### Trimmed quads
+
+A sprite's empty texels still cost the GPU their fill. `ParticleTrimBake` writes one box per frame of a sprite (the texels with alpha, half a texel wider), the boxes go into one pixel row of the atlas, and a sprite with `trim` set has its quad drawn over its frame's box only: the same picture, fewer pixels. A flipped particle draws over the mirrored box.
+
+```odin
+trims: [4][4]u8
+gp.ParticleTrimBake(atlas_pixels[:], atlas_w, {rect = {0, 0, 2, 2}, frame_count = 4}, trims[:])  // ids 1..4
+// copy trims[k] to pixel (k, 6) of the atlas, then:
+system.curves.trim_origin, system.curves.trims = {0, 6}, trims[:]
+dust.sprite = {rect = {0, 0, 2, 2}, frame_count = 4, trim = 1}
+```
+
+The demo's dust strip has its trim row under the curves; only its last frame (one texel) is smaller than its quad. Big round or sparse sprites gain the most (see `particles_gpu_3d`).
 
 ## Making it fast
 

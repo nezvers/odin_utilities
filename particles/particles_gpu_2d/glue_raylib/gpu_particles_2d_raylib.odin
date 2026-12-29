@@ -24,7 +24,7 @@ uniform mat4 viewProj;
 uniform vec4 params;                     // system time, snap, atlas width, atlas height
 uniform float yUp;
 uniform sampler2D atlas;                 // also read here: the curve rows (texelFetch)
-uniform vec2 curves;                     // the pixel of the first curve row in the atlas
+uniform vec4 curves;                     // xy the pixel of the first curve row in the atlas, zw the pixel of the trim table
 out vec2 fragUv;
 out vec4 fragColour;
 `
@@ -33,7 +33,8 @@ VERTEX_MAIN :: `
 void main() {
     vec2 world;
     vec2 atlasPx;
-    if (!particle_vertex_2d(r0, r1, r2, r3, r4, r5, params.x, corner, params.y, yUp, atlas, curves, world, atlasPx, fragColour)) {
+    vec2 quad = corner;
+    if (!particle_vertex_2d(r0, r1, r2, r3, r4, r5, params.x, quad, params.y, yUp, atlas, curves, world, atlasPx, fragColour)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         fragUv = vec2(0.0);
         return;
@@ -136,8 +137,8 @@ DrawerDraw :: proc(d: ^Drawer, s: ^gp.ParticleSystem, atlas: rl.Texture2D, snap:
     rlgl.SetUniform(d.params, &params, i32(rl.ShaderUniformDataType.VEC4), 1)
     up: f32 = 1 if y_up else 0
     rlgl.SetUniform(d.y_up, &up, i32(rl.ShaderUniformDataType.FLOAT), 1)
-    curves: [2]f32 = s.curves.origin
-    rlgl.SetUniform(d.curves, &curves, i32(rl.ShaderUniformDataType.VEC2), 1)
+    curves: [4]f32 = {s.curves.origin.x, s.curves.origin.y, s.curves.trim_origin.x, s.curves.trim_origin.y}
+    rlgl.SetUniform(d.curves, &curves, i32(rl.ShaderUniformDataType.VEC4), 1)
     // unit 0 by hand: rlSetUniformSampler only binds at raylib's own batch draw, which this draw is not
     unit: i32 = 0
     rlgl.SetUniform(d.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)

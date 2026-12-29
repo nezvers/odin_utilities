@@ -319,6 +319,61 @@ CurveTest :: proc(t: ^testing.T) {
     testing.expect(t, abs(faded.color.a - ParticleCurveSample(curves, 1, 0.25).a * 0.75) < 1e-6, "the fade multiplies the curve's alpha")
 }
 
+// Trim boxes: the texels with alpha, half a texel wider, as shares of the frame rounded outward; an empty frame gets an empty box. A
+// particle with a trim id draws its quad over the box only and samples the same texels there, a flipped one over the mirrored box.
+@(test)
+TrimTest :: proc(t: ^testing.T) {
+    W :: 8
+    pixels: [W * 4 * 4]u8
+    // frame 0 (4 x 4 at 0, 0): texels x 1..2, y 1..2 drawn; frame 1 (at 4, 0): nothing
+    for y in 1 ..= 2 { for x in 1 ..= 2 { pixels[(y * W + x) * 4 + 3] = 255 } }
+    sprite: Sprite = {rect = {0, 0, 4, 4}, frame_count = 2, trim = 1}
+    boxes: [2][4]u8
+    ParticleTrimBake(pixels[:], W, sprite, boxes[:])
+    testing.expect_value(t, boxes[0], [4]u8{31, 31, 224, 224})
+    testing.expect_value(t, boxes[1], [4]u8{})
+
+    s: ParticleSystem
+    ring: [4]GpuParticle
+    ParticleSystemInit(&s, ring[:])
+    s.curves = {trims = boxes[:]}
+    params: SpawnParams = dust()
+    params.sprite = sprite
+    params.speed = {0, 0}
+    params.color_curve = 1
+    _ = ParticleSystemSpawn(&s, params, 1)
+    p: GpuParticle = ring[0]
+    testing.expect_value(t, p.curves, f32(1 + TRIM_STEP * 1))
+    state: ParticleState = ParticleEvaluate(p, 0.25, s.curves)
+    testing.expect(t, state.trimmed && state.frame == 0, "frame 0 is trimmed")
+    lo: f32 = 31.0 / 255
+    hi: f32 = 224.0 / 255
+    world, atlas := ParticleCorner(p, state, {0, 0})
+    testing.expect(t, abs(atlas.x - lo * 4) < 1e-5 && abs(atlas.y - lo * 4) < 1e-5, "the corner samples the box's top left")
+    testing.expect(t, abs(world.x - (p.position.x + lo * 16)) < 1e-4 && abs(world.y - (p.position.y + lo * 16)) < 1e-4, "and sits there")
+    // flipped in x: the left corner samples the box's right edge and sits where the mirrored box begins
+    p.scale.x = -p.scale.x
+    world, atlas = ParticleCorner(p, ParticleEvaluate(p, 0.25, s.curves), {0, 0})
+    testing.expect(t, abs(atlas.x - hi * 4) < 1e-5, "the flipped corner samples the box's right edge")
+    testing.expect(t, abs(world.x - (p.position.x + (1 - hi) * 16)) < 1e-4, "at the mirrored place")
+    // the empty frame draws nothing: all corners in one point
+    empty: ParticleState = ParticleEvaluate(ring[0], 0.75, s.curves)
+    a, _ := ParticleCorner(ring[0], empty, {0, 0})
+    b, _ := ParticleCorner(ring[0], empty, {1, 1})
+    testing.expect_value(t, a, b)
+    // without the table the quad stays whole; a random frame keeps its own trim id
+    whole: ParticleState = ParticleEvaluate(ring[0], 0.25)
+    testing.expect(t, !whole.trimmed && whole.box == {0, 0, 1, 1}, "no table, no trim")
+    params.sprite.random_frame = true
+    for _ in 0 ..< 8 {
+        _ = ParticleSystemSpawn(&s, params, 1)
+    }
+    for q in ring {
+        rect, _, _ := ParticleFrames(q)
+        testing.expect_value(t, int(q.curves) / TRIM_STEP, 1 + int(rect.x) / 4)
+    }
+}
+
 // A draw covers every living slot and, after a peak, little else: one long lived particle keeps only its block, a later spawn far away
 // opens a second run, and a ring with living slots everywhere is one run up to the high water mark.
 @(test)

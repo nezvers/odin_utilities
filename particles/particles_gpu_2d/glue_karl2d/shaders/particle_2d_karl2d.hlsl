@@ -30,8 +30,8 @@ float4 particle_curve(Texture2D atlas, float2 origin, float id, float life) {
 	return lerp(a, b, f);
 }
 
-bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, float4 r5, float now, float2 corner, float snap, float y_up,
-		Texture2D atlas, float2 curve_origin, out float2 world, out float2 atlas_px, out float4 colour) {
+bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, float4 r5, float now, inout float2 corner, float snap, float y_up,
+		Texture2D atlas, float4 tables, out float2 world, out float2 atlas_px, out float4 colour) {
 	float age = now - r1.w;
 	world = float2(0, 0);
 	atlas_px = float2(0, 0);
@@ -53,8 +53,11 @@ bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, f
 	float3 alphas = particle_unpack_rgb(r5.z);
 	float4 c0 = float4(particle_unpack_rgb(r5.x), alphas.x) / 255.0;
 	float4 c1 = float4(particle_unpack_rgb(r5.y), alphas.y) / 255.0;
-	float size_curve = floor(r5.w / 16.0);
-	float colour_curve = r5.w - 16.0 * size_curve;
+	float trim = floor(r5.w / 256.0);
+	float ids = r5.w - 256.0 * trim;
+	float size_curve = floor(ids / 16.0);
+	float colour_curve = ids - 16.0 * size_curve;
+	float2 curve_origin = tables.xy;
 	colour = lerp(c0, c1, life);
 	if (colour_curve > 0.5) {
 		colour *= particle_curve(atlas, curve_origin, colour_curve, life);
@@ -74,6 +77,13 @@ bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, f
 	float columns = max(strip.y, 1.0);
 	float row = floor(f / columns);
 	float2 origin = frame_at + float2(f - row * columns, row) * frame_size;
+	float2 sample_at = float2(scale.x < 0 ? 1.0 - corner.x : corner.x, scale.y < 0 ? 1.0 - corner.y : corner.y);
+	if (trim > 0.5) {
+		// the box of the frame's drawn texels (x0, y0, x1, y1 of the frame, rows down): the quad covers only that, mirrored with the flips
+		float4 box = atlas.Load(int3((int)(tables.z + trim - 1 + f), (int)tables.w, 0));
+		sample_at = lerp(box.xy, box.zw, sample_at);
+		corner = float2(scale.x < 0 ? 1.0 - sample_at.x : sample_at.x, scale.y < 0 ? 1.0 - sample_at.y : sample_at.y);
+	}
 
 	if (snap > 0) {
 		pos = floor(pos / snap + 0.5) * snap;
@@ -83,7 +93,6 @@ bool particle_vertex_2d(float4 r0, float4 r1, float4 r2, float4 r3, float4 r4, f
 	float c = cos(rotation);
 	float s = sin(rotation);
 	world = pos + float2(local.x * c - local.y * s, local.x * s + local.y * c);
-	float2 sample_at = float2(scale.x < 0 ? 1.0 - corner.x : corner.x, scale.y < 0 ? 1.0 - corner.y : corner.y);
 	atlas_px = origin + sample_at * frame_size;
 	return true;
 }
@@ -94,8 +103,11 @@ V2P vs_main(VS_IN v) {
 	float2 atlas_px;
 	float4 colour;
 	V2P o;
+	float2 quad = v.position.xy;
+	// user[3].y and .z: the pixels of the curve rows and of the trim table, x + y * 4096 each
+	float4 tables = float4(particle_unpack_pair(material_user[3].y, 4096.0), particle_unpack_pair(material_user[3].z, 4096.0));
 	if (!particle_vertex_2d(fetch_instance(i, 0), fetch_instance(i, 1), fetch_instance(i, 2), fetch_instance(i, 3), fetch_instance(i, 4),
-			fetch_instance(i, 5), material_user[0].w, v.position.xy, material_user[1].w, material_user[3].x, albedo_tex, material_user[3].yz,
+			fetch_instance(i, 5), material_user[0].w, quad, material_user[1].w, material_user[3].x, albedo_tex, tables,
 			world, atlas_px, colour)) {
 		o.clip = float4(2, 2, 2, 1);
 		o.uv = float2(0, 0);
