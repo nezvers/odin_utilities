@@ -114,6 +114,14 @@ float3 r_tonemap(float3 hdr, float2 tone) {
 #endif
 }
 
+// r_dither of lighting.glsl: a 4x4 Bayer offset of under one 8 bit step against banding.
+float3 r_dither(float3 display, int2 pixel) {
+	int a = (pixel.x ^ pixel.y) & 3;
+	int b = pixel.y & 3;
+	int v = ((a & 1) << 3) | ((b & 1) << 2) | (a & 2) | (b >> 1);
+	return saturate(display + ((float(v) + 0.5) / 16.0 - 0.5) / 255.0);
+}
+
 float preethamPerez(float cos_theta, float cos_gamma, float gamma, float A, float B, float C, float D, float E) {
 	float term1 = 1.0 + A * exp(B / max(cos_theta, 0.01));
 	float term2 = 1.0 + C * exp(D * gamma) + E * cos_gamma * cos_gamma;

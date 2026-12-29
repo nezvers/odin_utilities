@@ -14,7 +14,7 @@ layout(location = 0) out vec4 frag_color;
 
 void main() {
 	vec4 hdr = texelFetch(albedo_tex, ivec2(gl_FragCoord.xy), 0);
-	frag_color = vec4(r_tonemap(max(hdr.rgb, vec3(0.0)), material_user[0].xy), max(hdr.a, material_user[0].z));
+	frag_color = vec4(r_dither(r_tonemap(max(hdr.rgb, vec3(0.0)), material_user[0].xy), ivec2(gl_FragCoord.xy)), max(hdr.a, material_user[0].z));
 	gl_FragDepth = 1.0;
 }
 

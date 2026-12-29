@@ -125,7 +125,7 @@ out vec4 finalColor;
 TONE_MAIN :: `
 void main() {
 	vec4 hdr = texelFetch(u_scene, ivec2(gl_FragCoord.xy), 0);
-	finalColor = vec4(r_tonemap(max(hdr.rgb, vec3(0.0)), u_tone), max(hdr.a, u_opaque));
+	finalColor = vec4(r_dither(r_tonemap(max(hdr.rgb, vec3(0.0)), u_tone), ivec2(gl_FragCoord.xy)), max(hdr.a, u_opaque));
 }
 `
 

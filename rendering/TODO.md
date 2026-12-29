@@ -52,9 +52,9 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
   (`RenderTarget.cleared`; the triangle writes z = 0, so GEQUAL passes against what the last frame left). Steam Deck, Karl2D GL, Large
   Pyramid: AO Medium 5.58 -> 5.27 ms, AO High 6.59 -> 6.32 ms, half resolution 0.05 ms less. The display clear before `ToneMapDraw`
   stays: 0.02 ms, and the overlays and labels drawn after it test against its depth.
-- [ ] (medium) A Bayer dither in the tone map pass against banding in the 8 bit output (the Fox Engine sky dithers with a
-  Bayer matrix): under one display step, 2x2 or 4x4. First look for banding in the sky of the stored pictures; it changes
-  every picture.
+- [x] (done 2026-12-29) A 4x4 Bayer dither in the tone map pass (`r_dither` of rendering/shaders, under one 8 bit step):
+  `box3d_physics_render_settings` had grey bands up to 80 pixels tall at EV -3. box3d pictures stored again. The per fragment
+  fallback (no float target: raylib on the web) is not dithered.
 - [ ] (medium) Overdraw of the particle and splat quads (`particles`, `gaussian_splats`): measure the empty share of the
   quads; tight geometry per sprite texture (a cutout hull), smaller quads, and a half resolution pass with a min and max
   depth aware upscale (two half resolution layers, as the Fox Engine does on low settings) for soft particles.
