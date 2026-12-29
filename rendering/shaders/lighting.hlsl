@@ -22,6 +22,19 @@ float3 pbrFresnelSchlick(float v_dot_h, float3 f0) {
 	return f0 + (1.0 - f0) * (t2 * t2 * t);
 }
 
+// The specular part of brdf_evaluate alone, times n.l, for a sun of radiance 1: the highlight of the model shaders of the glues, whose
+// diffuse light is their own (rendering/lighting SunSpecular is the same on the CPU for the software renderer)
+float3 r_sun_specular(float3 N, float3 V, float3 L, float3 f0, float roughness) {
+	float n_dot_l = max(dot(N, L), 0.0);
+	if (n_dot_l <= 0.0) {
+		return float3(0.0, 0.0, 0.0);
+	}
+	float n_dot_v = max(dot(N, V), 1e-4);
+	float3 H = normalize(V + L);
+	float alpha = max(roughness, 0.045) * max(roughness, 0.045);
+	return pbrDistributionGGX(max(dot(N, H), 0.0), alpha) * pbrVisibilitySmithCorrelated(n_dot_v, n_dot_l, alpha) * pbrFresnelSchlick(max(dot(V, H), 0.0), f0) * n_dot_l;
+}
+
 float3 brdf_evaluate(float3 N, float3 V, float3 L, float3 sun_radiance, float3 base_color, float metallic, float roughness) {
 	float n_dot_l = max(dot(N, L), 0.0);
 	float n_dot_v = max(dot(N, V), 1e-4);

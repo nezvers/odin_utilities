@@ -88,10 +88,8 @@ float4 ps_main(V2P i) : SV_Target {
 		}
 		metallic = saturate(metallic);
 		roughness = saturate(roughness);
-		float3 hv = normalize(l + v);
-		float shininess = 4.0 + 252.0 * (1.0 - roughness) * (1.0 - roughness);
-		float highlight = ndl > 0.0 ? pow(saturate(dot(n, hv)), shininess) * shadowed : 0.0;
-		spec = (0.04 * (1.0 - metallic) + base.rgb * metallic) * highlight;
+		// GGX under the sun whose Lambert term is 0.78 n.l (radiance 0.78 pi), as raylib's shader and the software renderer
+		spec = r_sun_specular(n, v, l, lerp(float3(0.04, 0.04, 0.04), base.rgb, metallic), roughness) * (0.78 * PBR_PI * shadowed);
 	}
 	float3 emit = emissive_params.rgb;
 	if (emissive_params.a > 0.5) {
