@@ -11,6 +11,7 @@ import rk "../../../rendering/glue_karl2d"
 // The demo's drawer on the 3D layer of the Karl2D fork: render textures for the picture and the scene's depth, the layer's camera, the
 // glue's one draw.
 drawer: gk.Drawer
+layer_drawer: gk.Drawer  // the layer's ring (the effects demo's smoke), when init was given its length; untimed (one timer in the layer)
 depth_shader: k2.R3d_Shader
 cube: k2.R3d_Mesh
 atlas: k2.Texture
@@ -25,7 +26,7 @@ particlesInstall :: proc() {
     demo_common.particles_drawer = {name = "Karl2D 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync, gpu_ms = particlesGpuMs, sort_output = .ORDER}
 }
 
-particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
+particlesInit :: proc(pixels: []u8, width, height: int, capacity: int, layer_capacity: int = 0) -> bool {
     // started once per process, whichever demo needs it first (demo_kit/glue_karl2d)
     if !kit_karl2d.R3dStart() { return false }
     texture, ok := k2.create_texture(width, height, .RGBA_8_Norm)
@@ -39,11 +40,16 @@ particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
     defer k2.r3d_mesh_data_destroy(&data)
     mesh_ok: bool
     cube, mesh_ok = k2.r3d_mesh_create_from_data(data)
+    if layer_capacity > 0 {
+        if !gk.DrawerInit(&layer_drawer, layer_capacity) { return false }
+        layer_drawer.untimed = true
+    }
     return mesh_ok && gk.HalfPassLoad(&half) && gk.DrawerInit(&drawer, capacity)
 }
 
 particlesUnload :: proc() {
     gk.DrawerUnload(&drawer)
+    if layer_drawer.capacity > 0 { gk.DrawerUnload(&layer_drawer) }
     gk.HalfPassUnload(&half)
     if depth_shader != {} { k2.r3d_shader_destroy(depth_shader) }
     if cube != {} { k2.r3d_mesh_destroy(cube) }
@@ -77,7 +83,7 @@ draw_scene :: proc(depth: bool, far: f32) {
     }
 }
 
-particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8, softness, thickness: f32, sorted: []gp.GpuParticle = nil, order: []f32 = nil) -> (native: rawptr, flipped: bool) {
+particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, width, height: int, background: [3]u8, softness, thickness: f32, sorted: []gp.GpuParticle = nil, order: []f32 = nil, layer: demo_common.ParticlesLayer = {}) -> (native: rawptr, flipped: bool) {
     // 8 bits a channel: the picture needs no more (a float target blended the big sprites at four times the bytes: sixteen fires 1.8 to
     // 2.7 ms of GPU time against 0.3 to 0.6 on raylib). The depth target is not blended, so float costs nothing there.
     if !rk.TargetFit(&target, width, height, .RGBA_8_Norm) || !rk.TargetFit(&depth_target, width, height, .RGBA_32_Float if DEPTH_FLOAT else .RGBA_8_Norm) { return nil, false }
@@ -94,10 +100,15 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     scene: gk.SceneDepth = {texture = depth_target.texture.texture, far = view.far, softness = softness, thickness = thickness, float = DEPTH_FLOAT} if softness > 0 else {}
     // the half pass draws the particles first, into its own target; the picture takes them after its scene
     full_depth: gk.SceneDepth = {texture = depth_target.texture.texture, far = view.far, softness = softness, thickness = thickness, float = DEPTH_FLOAT}
-    half_drawn: bool = demo_common.particles_half && gk.HalfPassBegin(&half, &drawer, full_depth, width, height)
+    // the main system (the measurement's HALF row) or the layer (the effects demo's smoke); without a pass both are drawn at full size
+    assert(layer.system == nil || layer_drawer.capacity > 0, "init was given no layer ring")
+    half_main: bool = demo_common.particles_half
+    half_layer: bool = layer.system != nil && layer.half
+    half_drawn: bool = (half_main || half_layer) && gk.HalfPassBegin(&half, &drawer, full_depth, width, height)
     if half_drawn {
         k2.r3d_begin_scene(camera, k2.r3d_environment_default())
-        draw_particles(s, order, gk.HalfPassScene(&half, scene))
+        if half_main { draw_particles(&drawer, s, order, gk.HalfPassScene(&half, scene)) }
+        if half_layer { draw_particles(&layer_drawer, layer.system, layer.order, gk.HalfPassScene(&half, scene)) }
         k2.r3d_end_scene()
     }
 
@@ -105,11 +116,11 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     k2.clear({background.r, background.g, background.b, 255})
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
     draw_scene(false, view.far)
-    if half_drawn {
-        gk.HalfPassComposite(&half, &drawer)
-    } else {
-        draw_particles(s, order, scene)
-    }
+    // the layer (soft smoke) under the main system: sparks in front of the smoke were veiled by it when it came last, and a bright spark
+    // behind thin smoke shows little of the wrong order
+    if half_drawn { gk.HalfPassComposite(&half, &drawer) }
+    if layer.system != nil && !(half_drawn && half_layer) { draw_particles(&layer_drawer, layer.system, layer.order, scene) }
+    if !(half_drawn && half_main) { draw_particles(&drawer, s, order, scene) }
     uploaded = drawer.uploaded
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
@@ -118,11 +129,11 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     return &target.texture.texture, false
 }
 
-draw_particles :: proc(s: ^gp.ParticleSystem, order: []f32, scene: gk.SceneDepth) {
+draw_particles :: proc(d: ^gk.Drawer, s: ^gp.ParticleSystem, order: []f32, scene: gk.SceneDepth) {
     if order != nil {
-        gk.DrawerDrawSorted(&drawer, s, order, atlas, scene = scene)
+        gk.DrawerDrawSorted(d, s, order, atlas, scene = scene)
     } else {
-        gk.DrawerDraw(&drawer, s, atlas, scene = scene)
+        gk.DrawerDraw(d, s, atlas, scene = scene)
     }
 }
 

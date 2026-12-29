@@ -51,6 +51,9 @@ Drawer :: struct {
     order:    k2.Texture, // the slots of a sorted draw, back to front: R32F, ORDER_WIDTH a row (the material's occlusion map)
     capacity: int,
     uploaded: int,  // bytes the last draw copied to the GPU
+    // the layer has one timer for everything (r3d_timer_*): a second drawer in the same frame sets this, so DrawerGpuMs keeps meaning
+    // the first drawer's draw
+    untimed:  bool,
 }
 
 ORDER_WIDTH :: 1024
@@ -188,7 +191,7 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
         material.blend_mode = .Premultiplied_Coverage
     }
     // the layer sends a draw inside a scene at once, so the timer holds these draws alone (nothing is timed outside a scene)
-    timed: bool = k2.r3d_timer_begin()
+    timed: bool = !d.untimed && k2.r3d_timer_begin()
     for r in ranges {
         if !sorted {
             material.user[2].y = f32(r[0])
