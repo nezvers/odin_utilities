@@ -4,6 +4,7 @@ package demo_common
 import "core:fmt"
 import "core:image"
 import "core:image/png"
+import "core:math"
 import gp ".."
 import kit "../../../demo_kit"
 
@@ -48,22 +49,85 @@ lit_pixels: int
 
 // The atlas the drawer gets: the dust strip on top, two clear rows (a sprite's edge may be sampled half a texel below it), then the curves
 // over the life of the warm burst (gp.SpawnParams.color_curve / size_curve), read by the vertex shader, then the trim row (one texel a dust
-// frame: the box its quad is drawn over, gp.ParticleTrimBake)
+// frame and one for the glint: the box its quad is drawn over, gp.ParticleTrimBake), a clear row and the glint's frame
 CURVE_EMBER :: 1        // the burst's colour: as thrown, then cooler and darker, fading out at the end
 CURVE_EMBER_SIZE :: 2   // the burst's scale: stays near the start, shrinks fast at the end (a spark that burns out)
 CURVE_COUNT :: 2
 ATLAS_MAX_W :: 64
-ATLAS_MAX_H :: 16
+ATLAS_MAX_H :: 48
 curve_rows: [CURVE_COUNT][gp.CURVE_WIDTH][4]u8
 DUST_FRAMES :: 4
 DUST_TRIM :: 1
-trim_rows: [DUST_FRAMES][4]u8
+// The glint: a small star in the middle of a big frame (32 x 32 texels, about 10 x 10 of them drawn), as sprites are often drawn on a
+// canvas with room around them. Untrimmed its quad would blend ten times the pixels it shows; its trim box keeps the quad to the star.
+GLINT_SIZE :: 32
+GLINT_TRIM :: DUST_FRAMES + 1
+trim_rows: [DUST_FRAMES + 1][4]u8
 atlas: [ATLAS_MAX_W * ATLAS_MAX_H * 4]u8
 
 DUST :: gp.SpawnParams{
     shape = .RECT, extent = {(VIEW_W - 100) / 2, (VIEW_H - 100) / 2}, speed = {0, 28}, lifetime = {0.5, 3.5},
     color_start = {{255, 255, 255, 255}, {255, 255, 255, 255}}, color_end = {{255, 255, 255, 255}, {255, 255, 255, 255}}, fade = true,
     scale = {SCALE, SCALE}, rotation_steps = 4, sprite = {rect = {0, 0, 2, 2}, frame_count = DUST_FRAMES, trim = DUST_TRIM},
+}
+
+// The glint's frame sits under the trim row; `glint_y` is its first row in the atlas (atlas_make)
+glint_y: int
+GLINT :: gp.SpawnParams{
+    shape = .RECT, extent = {(VIEW_W - 200) / 2, (VIEW_H - 200) / 2}, speed = {0, 15}, lifetime = {1.2, 2.2},
+    color_start = {{150, 230, 255, 255}, {200, 245, 255, 255}}, color_end = {{150, 230, 255, 255}, {200, 245, 255, 255}}, fade = true,
+    scale = {SCALE, SCALE + 2}, rotation = {0, math.TAU}, spin = {-1, 1}, origin = {GLINT_SIZE / 2, GLINT_SIZE / 2},
+}
+glint_box: [4]u8              // the glint's trim box as baked
+glint_share: f32              // the share of the frame its trim box covers
+glint_burst: gp.ParticleBurst
+glint_trimmed: [GLINT_PROBE * GLINT_PROBE * 4]u8   // the probe region around the still glint, drawn trimmed
+glint_difference: f32         // mean difference of the still glint drawn trimmed and over its whole quad, of 255
+glint_pixels: int             // pixels of the still glint (blue over red) in the probe region
+GLINT_PROBE :: 240
+GLINT_AT :: [2]f32{1000, 400}
+
+// The glint's alpha at texel (x, y) of its frame: a soft core and four thin rays, nothing beyond 5 texels from the middle
+glint_alpha :: proc(x, y: int) -> u8 {
+    d: [2]f32 = {f32(x) + 0.5 - GLINT_SIZE / 2, f32(y) + 0.5 - GLINT_SIZE / 2}
+    core: f32 = math.exp(-(d.x * d.x + d.y * d.y) / 3)
+    rays: f32 = max(1 - abs(d.x) / 5, 0) * max(1 - abs(d.y) / 1.2, 0) + max(1 - abs(d.y) / 5, 0) * max(1 - abs(d.x) / 1.2, 0)
+    a: f32 = clamp(core + rays * 0.9, 0, 1)
+    return u8(a * 255) if a * 255 >= 1 else 0
+}
+
+// One still glint at GLINT_AT (no speed, turn or fade, a long life), trimmed or over its whole frame: the two pictures must agree
+glint_still :: proc(trimmed: bool) {
+    params: gp.SpawnParams = glint_here()
+    params.shape, params.extent, params.speed, params.spin, params.rotation = .POINT, {}, {}, {}, {}
+    params.position = GLINT_AT
+    params.lifetime = {30, 30}
+    params.fade = false
+    params.scale = {SCALE + 2, SCALE + 2}
+    params.color_start = {{120, 200, 255, 255}, {120, 200, 255, 255}}
+    params.color_end = params.color_start
+    if !trimmed { params.sprite.trim = 0 }
+    glint_burst = gp.ParticleSystemSpawn(&system, params, 1)
+}
+
+glint_here :: proc() -> gp.SpawnParams {
+    params: gp.SpawnParams = GLINT
+    params.position = {VIEW_W / 2, VIEW_H / 2}
+    params.sprite = {rect = {0, f32(glint_y), GLINT_SIZE, GLINT_SIZE}, trim = GLINT_TRIM}
+    return params
+}
+
+// The probe region around the still glint, and its blue pixels (the dust is grey, the burst orange)
+glint_probe :: proc(out: []u8) -> (blue: int) {
+    particles_drawer.pixels(VIEW_W, VIEW_H, pixels[:])
+    x0, y0: int = int(GLINT_AT.x) - GLINT_PROBE / 2, int(GLINT_AT.y) - GLINT_PROBE / 2
+    for y in 0 ..< GLINT_PROBE {
+        copy(out[y * GLINT_PROBE * 4:][:GLINT_PROBE * 4], pixels[((y0 + y) * VIEW_W + x0) * 4:][:GLINT_PROBE * 4])
+    }
+    for i in 0 ..< GLINT_PROBE * GLINT_PROBE {
+        if int(out[i * 4 + 2]) - int(out[i * 4]) > 40 { blue += 1 }
+    }
+    return
 }
 
 init :: proc(ctx: ^kit.Context) {
@@ -92,7 +156,9 @@ init :: proc(ctx: ^kit.Context) {
 atlas_make :: proc(strip: []u8, strip_w, strip_h: int) -> (width, height, curves_y: int) {
     width = max(strip_w, gp.CURVE_WIDTH)
     curves_y = strip_h + 2
-    height = curves_y + CURVE_COUNT + 1
+    glint_y = curves_y + CURVE_COUNT + 2
+    height = glint_y + GLINT_SIZE
+    width = max(width, GLINT_SIZE)
     assert(width <= ATLAS_MAX_W && height <= ATLAS_MAX_H)
     for &v in atlas { v = 0 }
     for y in 0 ..< strip_h {
@@ -104,7 +170,16 @@ atlas_make :: proc(strip: []u8, strip_w, strip_h: int) -> (width, height, curves
             atlas[at], atlas[at + 1], atlas[at + 2], atlas[at + 3] = pixel.r, pixel.g, pixel.b, pixel.a
         }
     }
+    for y in 0 ..< GLINT_SIZE {
+        for x in 0 ..< GLINT_SIZE {
+            at: int = ((glint_y + y) * width + x) * 4
+            atlas[at], atlas[at + 1], atlas[at + 2], atlas[at + 3] = 255, 255, 255, glint_alpha(x, y)
+        }
+    }
     gp.ParticleTrimBake(atlas[:width * height * 4], width, DUST.sprite, trim_rows[DUST_TRIM - 1:])
+    gp.ParticleTrimBake(atlas[:width * height * 4], width, glint_here().sprite, trim_rows[GLINT_TRIM - 1:])
+    glint_box = trim_rows[GLINT_TRIM - 1]
+    glint_share = f32(int(glint_box[2]) - int(glint_box[0])) * f32(int(glint_box[3]) - int(glint_box[1])) / (255 * 255)
     for box, k in trim_rows {
         at: int = ((curves_y + CURVE_COUNT) * width + k) * 4
         atlas[at], atlas[at + 1], atlas[at + 2], atlas[at + 3] = box[0], box[1], box[2], box[3]
@@ -163,6 +238,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .SPACE) { burst({VIEW_W / 2 + f32(bursts % 5 - 2) * 200, VIEW_H * 0.7}) }
     if .LEFT in ctx.input.mouse_pressed { burst(ctx.input.mouse_position) }
     if kit.KeyPressed(&ctx.input, .K) { gp.ParticleBurstKill(&system, last_burst) }
+    if kit.KeyPressed(&ctx.input, .G) { _ = gp.ParticleSystemSpawn(&system, glint_here(), 40) }
     if kit.KeyPressed(&ctx.input, .C) {
         gp.ParticleSystemClear(&system)
         alive_after_clear = gp.ParticleSystemAlive(&system)
@@ -186,7 +262,7 @@ draw :: proc(ctx: ^kit.Context) {
     uploaded: int = particles_drawer.uploaded() if drawer_ready else 0
     kit.DrawText(ctx, fmt.tprintf("dust on the GPU: %d alive (about %d wanted), 1 draw call (%s); spawned this frame %d bytes, copied to the GPU %.1f KB", alive, counts[count_index],
         particles_drawer.name if drawer_ready else "no GPU drawer", dirty_bytes, f32(uploaded) / 1024), {10, 10}, 18, kit.GRAY)
-    kit.DrawText(ctx, fmt.tprintf("UP/DOWN how much dust   ENTER rounded position: %s   F world y: %s   SPACE or a click: a burst of its own colours   K ends the last burst   C clears", "on" if rounded else "off", "up (flip_y)" if y_up else "down"), {10, 32}, 18, kit.GRAY)
+    kit.DrawText(ctx, fmt.tprintf("UP/DOWN how much dust   ENTER rounded position: %s   F world y: %s   SPACE or click: a burst   K ends it   G glints   C clears", "on" if rounded else "off", "up (flip_y)" if y_up else "down"), {10, 32}, 18, kit.GRAY)
 }
 
 read_lit :: proc(ctx: ^kit.Context) -> bool {
@@ -268,6 +344,29 @@ script_web: []kit.Step = {
 }
 
 script_tail: []kit.Step = {
+    // a sprite with room around it: the trim box keeps its quad to the star, and the picture is the same as over the whole frame
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || (glint_share > 0.05 && glint_share < 0.2) }, "the glint's trim box is under a fifth of its frame"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { glint_still(true); return true }, "a still glint, trimmed"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { if drawer_ready { glint_pixels = glint_probe(glint_trimmed[:]) }; return true }, "read the picture"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { gp.ParticleBurstKill(&system, glint_burst); glint_still(false); return true }, "the same glint over its whole frame"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !drawer_ready { return true }
+        whole: [GLINT_PROBE * GLINT_PROBE * 4]u8
+        blue: int = glint_probe(whole[:])
+        // only the glint's pixels: the dust drifting through the region differs between the two frames
+        sum, n: int
+        for i in 0 ..< GLINT_PROBE * GLINT_PROBE {
+            if int(whole[i * 4 + 2]) - int(whole[i * 4]) <= 40 && int(glint_trimmed[i * 4 + 2]) - int(glint_trimmed[i * 4]) <= 40 { continue }
+            for c in 0 ..< 3 { sum += abs(int(whole[i * 4 + c]) - int(glint_trimmed[i * 4 + c])) }
+            n += 1
+        }
+        glint_difference = f32(sum) / f32(max(n * 3, 1))
+        fmt.printfln("[DEMO TEST] the still glint: %d pixels trimmed, %d over the whole frame, mean difference %.2f of 255; its box %v is %.1f %% of the frame", glint_pixels, blue, glint_difference, glint_box, glint_share * 100)
+        return glint_pixels > 400 && abs(blue - glint_pixels) <= glint_pixels / 50 && glint_difference < 2
+    }, "the trimmed glint draws what the whole frame draws"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { gp.ParticleBurstKill(&system, glint_burst); return true }, "end the still glint"),
     kit.Tap(.SPACE),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return alive >= alive_before + 380 }, "SPACE throws a burst of 400"),
@@ -281,6 +380,7 @@ script_tail: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return alive > 40 }, "the stream fills it again"),
     kit.Tap(.SPACE),
     kit.Tap(.ENTER),
+    kit.Tap(.G),
     kit.Wait(20),
     kit.Capture("particles_gpu_2d_dust"),
     kit.Wait(1),

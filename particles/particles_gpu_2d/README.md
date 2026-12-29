@@ -88,7 +88,7 @@ system.curves.trim_origin, system.curves.trims = {0, 6}, trims[:]
 dust.sprite = {rect = {0, 0, 2, 2}, frame_count = 4, trim = 1}
 ```
 
-The demo's dust strip has its trim row under the curves; only its last frame (one texel) is smaller than its quad. Big round or sparse sprites gain the most (see `particles_gpu_3d`).
+The demo's dust strip has its trim row under the curves; only its last frame (one texel) is smaller than its quad. Big round or sparse sprites gain the most: the demo's glint (G spawns 40) is a 32 x 32 frame whose box covers 12 % of it, so each one fills about an eighth of the pixels, and its check draws a still glint trimmed and untrimmed and finds the same picture.
 
 ## Making it fast
 
