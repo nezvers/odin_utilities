@@ -45,6 +45,34 @@ SUBMODULES :: []string{
     "karl2d",
 }
 
+// The git folder of a submodule (`.git/modules/<name>`) is shared by every worktree, and its `core.worktree` says where its files are. A
+// `git submodule update --init` in a worktree whose submodule is our link to the main checkout's copy points it at that worktree
+// (reproduced with git 2.54); once the worktree is gone, every git command that reaches the submodule fails ("cannot chdir to
+// ../../../../odin_utilities.worktrees/<name>/karl2d"), in the main checkout too. `new`, `sync` and `remove` put it back.
+submoduleWorktreeWanted :: proc(entry: string) -> string {
+    return fmt.tprintf("../../../%s", entry)
+}
+
+// Whether `value` (core.worktree of the submodule's git folder, "" when not set) points anywhere but the main checkout's copy
+submoduleWorktreeWrong :: proc(value: string, entry: string) -> bool {
+    trimmed: string = strings.trim_right(strings.trim_space(value), "/\\")
+    return trimmed != "" && trimmed != submoduleWorktreeWanted(entry)
+}
+
+submoduleWorktreeRepair :: proc(main_checkout: string) {
+    for entry in SUBMODULES {
+        config: string = fmt.tprintf("%s/.git/modules/%s/config", main_checkout, entry)
+        if !os.exists(config) { continue }
+        _, value := git(main_checkout, "config", "-f", config, "core.worktree")
+        if !submoduleWorktreeWrong(value, entry) { continue }
+        if code, out := git(main_checkout, "config", "-f", config, "core.worktree", submoduleWorktreeWanted(entry)); code != 0 {
+            fmt.eprintfln("%s: core.worktree of its git folder points at %s and could not be set back: %s", entry, value, out)
+            continue
+        }
+        fmt.printfln("repaired %s: its git folder pointed at %s (a git submodule command in a worktree does that), now at the main checkout's copy", entry, value)
+    }
+}
+
 main :: proc() {
     if len(os.args) < 2 { usage() }
     rest: []string = os.args[2:]
@@ -127,6 +155,7 @@ worktreeNew :: proc(name: string) -> int {
         return 2
     }
     main_checkout: string = mainCheckout()
+    submoduleWorktreeRepair(main_checkout)
     folder: string = worktreeFolder(main_checkout)
     path: string = fmt.tprintf("%s/%s", folder, name)
     if os.exists(path) {
@@ -218,6 +247,7 @@ linkMake :: proc(source, target: string) -> string {
 }
 
 worktreeSync :: proc() -> int {
+    submoduleWorktreeRepair(mainCheckout())
     gitOrFail(".", "fetch", "--quiet", "origin")
     code, out := git(".", "rebase", "origin/main")
     fmt.println(out)
@@ -264,6 +294,7 @@ worktreeList :: proc() -> int {
 worktreeRemove :: proc(name: string, force: bool) -> int {
     if !nameValid(name) { usage() }
     main_checkout: string = mainCheckout()
+    submoduleWorktreeRepair(main_checkout)
     path: string = fmt.tprintf("%s/%s", worktreeFolder(main_checkout), name)
     branch: string = fmt.tprintf("%s%s", BRANCH_PREFIX, name)
     if !os.exists(path) {
@@ -351,6 +382,14 @@ test_a_relative_gitdir_becomes_absolute :: proc(t: ^testing.T) {
     testing.expect_value(t, gitdirAbsolute("gitdir: /x/.git/modules/k\n", "/a/main/karl2d"), "")
     testing.expect_value(t, gitdirAbsolute("gitdir: C:/x/.git\n", "/a/main/karl2d"), "")
     testing.expect_value(t, gitdirAbsolute("not a gitdir file", "/a/main/karl2d"), "")
+}
+
+@(test)
+test_a_submodule_git_folder_points_at_the_main_checkout :: proc(t: ^testing.T) {
+    testing.expect(t, !submoduleWorktreeWrong("../../../karl2d", "karl2d"))
+    testing.expect(t, !submoduleWorktreeWrong("../../../karl2d/\n", "karl2d"))
+    testing.expect(t, !submoduleWorktreeWrong("", "karl2d"))
+    testing.expect(t, submoduleWorktreeWrong("../../../../odin_utilities.worktrees/phone-demo/karl2d", "karl2d"))
 }
 
 @(test)
