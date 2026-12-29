@@ -19,7 +19,8 @@ import kit "../../../demo_kit"
 // draw, which copies every living particle on raylib and only the slots on Karl2D), THREADS (the same sort on a ParticleSortPool), DEAD
 // (all but one slot dead: what the slots up to the high water mark cost a draw when nothing is there to see), SMOKE (soft smoke sprites that
 // together cover the picture many times at every count, drawn over their trim box: what the fill of big blended quads costs), UNTRIMMED
-// (the same over the whole quad).
+// (the same over the whole quad), HALF (SMOKE in the drawer's half resolution pass, `particles_half`: depth downsample, a quarter of the
+// fill, composite).
 @(private = "package")
 demo_measure: kit.Demo = {
     name = "measure",
@@ -38,7 +39,7 @@ VIEW_W :: 1280
 VIEW_H :: 720
 BACKGROUND :: [3]u8{12, 14, 22}
 
-Variant :: enum { DRAW, HARD, TINY, UPLOAD, SORTED, THREADS, DEAD, SMOKE, UNTRIMMED }
+Variant :: enum { DRAW, HARD, TINY, UPLOAD, SORTED, THREADS, DEAD, SMOKE, UNTRIMMED, HALF }
 
 Stage :: struct {
     count:   int,
@@ -104,14 +105,14 @@ fill :: proc(count: int, variant: Variant) {
     gp.ParticleSystemInit(&system, ring, {ATLAS_W, ATLAS_H}, seed = 5)
     system.curves = atlas_curves() // the trim table of the SMOKE stage
     size: f32 = 0.002 if variant == .TINY else 0.06
-    if variant == .SMOKE || variant == .UNTRIMMED { size = 1.2 * math.sqrt(f32(10_000) / f32(count)) }
+    if variant == .SMOKE || variant == .UNTRIMMED || variant == .HALF { size = 1.2 * math.sqrt(f32(10_000) / f32(count)) }
     params: gp.SpawnParams = {
         position = {0, 2.5, 0}, shape = .SPHERE, extent = {6, 0, 0}, lifetime = {1e6, 1e6},
         color_start = {{1, 0.7, 0.3, 0.25}, {0.4, 0.7, 1, 0.25}}, color_end = {{1, 0.7, 0.3, 0.25}, {0.4, 0.7, 1, 0.25}},
-        size_start = {size, size}, additive = 1, sprite = {rect = SMOKE_RECT if variant == .SMOKE || variant == .UNTRIMMED else DOT_RECT},
+        size_start = {size, size}, additive = 1, sprite = {rect = SMOKE_RECT if variant == .SMOKE || variant == .UNTRIMMED || variant == .HALF else DOT_RECT},
     }
-    if variant == .SMOKE || variant == .UNTRIMMED { params.additive = 0 }
-    if variant == .SMOKE { params.sprite.trim = SMOKE_TRIM }
+    if variant == .SMOKE || variant == .UNTRIMMED || variant == .HALF { params.additive = 0 }
+    if variant == .SMOKE || variant == .HALF { params.sprite.trim = SMOKE_TRIM }
     if variant == .DEAD {
         // dead before the first frame is drawn (update advances the time first); the last one lives: before the draw ranges it kept every slot in the draw, now only its block (ParticleSystemDrawRanges)
         short: gp.SpawnParams = params
@@ -144,6 +145,8 @@ draw :: proc(ctx: ^kit.Context) {
     softness: f32 = 0 if current.variant == .HARD else 0.6
     // an empty queue first: else the timed sync also waits for the kit's last frame and its present (raylib moved 2.7 to 5.4 ms between launches)
     particles_drawer.sync()
+    particles_half = current.variant == .HALF
+    defer particles_half = false
     sorted: []gp.GpuParticle = nil
     order: []f32 = nil
     sort_start: time.Tick = time.tick_now()

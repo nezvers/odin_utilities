@@ -3,6 +3,7 @@
 // the soft particles (as in the GLSL), the scene depth the emissive map, material_user[3].xy the pixel of the first curve row in the atlas, .zw the pixel of the trim table.
 
 //PARTICLE_DEPTH
+//PARTICLE_HALF
 
 struct V2P {
 	float4 clip : SV_Position;
@@ -149,10 +150,16 @@ V2P vs_main(VS_IN v) {
 // premultiplied output (the material's blend mode): an additive particle adds its light and covers nothing (alpha 0)
 float4 ps_main(V2P i) : SV_Target {
 	float4 c = SAMPLE_MATERIAL(albedo_tex, i.uv) * i.colour;
-	if (material_user[1].z > 0.5 && i.soft > 0.5) {
+	if (material_user[1].z > 0.5) {
 		float4 texel = emissive_tex.Load(int3(int2(i.clip.xy), 0));
 		float scene = material_user[1].z > 1.5 ? texel.r * material_user[1].x : particle_depth_unpack(texel.rgb, material_user[1].x);
-		c.a *= particle_soft_fade(scene, i.depth, particle_soft_reach(i.size, material_user[1].w, i.corner), material_user[1].y);
+		// the half pass has no depth buffer of the scene: what the fade does not hide is tested here
+		if (material_user[2].z > 0.5 && (i.soft < 0.5 || material_user[1].y <= 0) && particle_half_hidden(scene, i.depth)) {
+			discard;
+		}
+		if (i.soft > 0.5) {
+			c.a *= particle_soft_fade(scene, i.depth, particle_soft_reach(i.size, material_user[1].w, i.corner), material_user[1].y);
+		}
 	}
 	if (c.a < 1.0 / 255.0) {
 		discard;

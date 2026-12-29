@@ -19,6 +19,7 @@ depth_target: rk.RenderTarget
 depth_far: f32
 uploaded: int
 sync_target: rk.RenderTarget
+half: gk.HalfPass
 
 particlesInstall :: proc() {
     demo_common.particles_drawer = {name = "Karl2D 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, depth = particlesDepth, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync, gpu_ms = particlesGpuMs, sort_output = .ORDER}
@@ -38,11 +39,12 @@ particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
     defer k2.r3d_mesh_data_destroy(&data)
     mesh_ok: bool
     cube, mesh_ok = k2.r3d_mesh_create_from_data(data)
-    return mesh_ok && gk.DrawerInit(&drawer, capacity)
+    return mesh_ok && gk.HalfPassLoad(&half) && gk.DrawerInit(&drawer, capacity)
 }
 
 particlesUnload :: proc() {
     gk.DrawerUnload(&drawer)
+    gk.HalfPassUnload(&half)
     if depth_shader != {} { k2.r3d_shader_destroy(depth_shader) }
     if cube != {} { k2.r3d_mesh_destroy(cube) }
     if atlas != k2.TEXTURE_NONE { k2.destroy_texture(atlas) }
@@ -89,15 +91,24 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     draw_scene(true, view.far)
     k2.r3d_end_scene()
 
+    scene: gk.SceneDepth = {texture = depth_target.texture.texture, far = view.far, softness = softness, thickness = thickness, float = DEPTH_FLOAT} if softness > 0 else {}
+    // the half pass draws the particles first, into its own target; the picture takes them after its scene
+    full_depth: gk.SceneDepth = {texture = depth_target.texture.texture, far = view.far, softness = softness, thickness = thickness, float = DEPTH_FLOAT}
+    half_drawn: bool = demo_common.particles_half && gk.HalfPassBegin(&half, &drawer, full_depth, width, height)
+    if half_drawn {
+        k2.r3d_begin_scene(camera, k2.r3d_environment_default())
+        draw_particles(s, order, gk.HalfPassScene(&half, scene))
+        k2.r3d_end_scene()
+    }
+
     k2.set_render_texture(target.texture)
     k2.clear({background.r, background.g, background.b, 255})
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
     draw_scene(false, view.far)
-    scene: gk.SceneDepth = {texture = depth_target.texture.texture, far = view.far, softness = softness, thickness = thickness, float = DEPTH_FLOAT} if softness > 0 else {}
-    if order != nil {
-        gk.DrawerDrawSorted(&drawer, s, order, atlas, scene = scene)
+    if half_drawn {
+        gk.HalfPassComposite(&half, &drawer)
     } else {
-        gk.DrawerDraw(&drawer, s, atlas, scene = scene)
+        draw_particles(s, order, scene)
     }
     uploaded = drawer.uploaded
     k2.r3d_end_scene()
@@ -105,6 +116,14 @@ particlesRender :: proc(s: ^gp.ParticleSystem, view: demo_common.ParticlesView, 
     // the 3D layer draws into a render texture as the 2D layer does on every backend (GL keeps its own row order and marks the texture),
     // so Karl2D's draw shows it upright
     return &target.texture.texture, false
+}
+
+draw_particles :: proc(s: ^gp.ParticleSystem, order: []f32, scene: gk.SceneDepth) {
+    if order != nil {
+        gk.DrawerDrawSorted(&drawer, s, order, atlas, scene = scene)
+    } else {
+        gk.DrawerDraw(&drawer, s, atlas, scene = scene)
+    }
 }
 
 particlesDepth :: proc(x, y: int) -> f32 {

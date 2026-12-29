@@ -3,7 +3,8 @@
 // system time. The camera's axes come from the layer's `view`. Soft particles: material_user[1] = (far, softness, 1 when there is a scene
 // depth, thickness); material_user[2].x = 1: a sorted draw, the instance is the slot at
 // gl_InstanceID of the order texture (the occlusion map); material_user[3].xy the pixel of the first curve row in the atlas, .zw the pixel of the trim table; the depth texture is the material's emissive map (unit 7), read texel by texel at the fragment (the core's particle_depth.glsl
-// goes in at the second marker line).
+// goes in at the second marker line, particle_half.glsl at the third). material_user[2].z = 1: the half resolution pass (HalfPass), the
+// depth map is its half depth and the depth test is done here.
 
 VARYING vec2 v_uv;
 VARYING vec4 v_colour;
@@ -14,6 +15,7 @@ VARYING vec2 v_corner;
 FLAT_VARYING float v_size;
 
 //PARTICLE_DEPTH
+//PARTICLE_HALF
 
 #ifdef R3D_VERTEX
 
@@ -74,10 +76,16 @@ layout(location = 0) out vec4 frag_color;
 // their alpha; both in one draw, as the raylib glue
 void main() {
 	vec4 c = texture(albedo_tex, v_uv) * v_colour;
-	if (material_user[1].z > 0.5 && v_soft > 0.5) {
+	if (material_user[1].z > 0.5) {
 		vec4 texel = texelFetch(emissive_tex, ivec2(gl_FragCoord.xy), 0);
 		float scene = material_user[1].z > 1.5 ? texel.r * material_user[1].x : particle_depth_unpack(texel.rgb, material_user[1].x);
-		c.a *= particle_soft_fade(scene, v_depth, particle_soft_reach(v_size, material_user[1].w, v_corner), material_user[1].y);
+		// the half pass has no depth buffer of the scene: what the fade does not hide is tested here
+		if (material_user[2].z > 0.5 && (v_soft < 0.5 || material_user[1].y <= 0.0) && particle_half_hidden(scene, v_depth)) {
+			discard;
+		}
+		if (v_soft > 0.5) {
+			c.a *= particle_soft_fade(scene, v_depth, particle_soft_reach(v_size, material_user[1].w, v_corner), material_user[1].y);
+		}
 	}
 	if (c.a < 1.0 / 255.0) {
 		discard;
