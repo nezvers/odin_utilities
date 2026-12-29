@@ -5,6 +5,8 @@ import "core:fmt"
 import "core:image"
 import "core:image/png"
 import "core:math"
+import "core:slice"
+import "core:time"
 import gp ".."
 import kit "../../../demo_kit"
 
@@ -253,7 +255,20 @@ update :: proc(ctx: ^kit.Context) {
 
 draw :: proc(ctx: ^kit.Context) {
     if drawer_ready {
+        // the measurement: a sync first empties the queue, the one after waits for this render's GPU work
+        if measure_on { particles_drawer.sync() }
+        render_start: time.Tick = time.tick_now()
         native, flipped := particles_drawer.render(&system, VIEW_W, VIEW_H, SCALE if rounded else 0, BACKGROUND, y_up)
+        if measure_on {
+            cpu: f64 = time.duration_milliseconds(time.tick_since(render_start))
+            particles_drawer.sync()
+            mode: int = 1 if measure_trimmed else 0
+            if measure_count[mode] < MEASURE_FRAMES {
+                measure_cpu[mode][measure_count[mode]] = cpu
+                measure_times[mode][measure_count[mode]] = time.duration_milliseconds(time.tick_since(render_start))
+                measure_count[mode] += 1
+            }
+        }
         kit.TextureUnload(ctx, view_texture)
         view_texture = kit.TextureWrap(ctx, native, flipped)
         kit.DrawTexture(ctx, view_texture, {0, 0, VIEW_W, VIEW_H})
@@ -403,11 +418,88 @@ script_tail: []kit.Step = {
 
 script_buffer: [128]kit.Step
 
+// The glint measurement (PARTICLES_GLINT_MEASURE): 8 000 still glints over the middle of the picture, drawn in blocks of frames that
+// switch between trimmed quads and quads over the whole frame (the burst is ended and spawned again the other way: the same parameters,
+// another random spread, alike over 8 000). Each frame is the render and its GPU work between two syncs; the first frames of a block are
+// left out (the new burst's upload). Prints `[MEASURE]` lines: medians of each.
+MEASURE_GLINTS :: 8000
+MEASURE_FRAMES :: 512
+MEASURE_BLOCK :: 40
+MEASURE_SKIP :: 5
+measure_on: bool
+measure_trimmed: bool
+measure_times: [2][MEASURE_FRAMES]f64
+measure_cpu: [2][MEASURE_FRAMES]f64     // the render's own time on the CPU, before the second sync
+measure_count: [2]int
+measure_block_frame: int
+
+measure_glints :: proc(trimmed: bool) -> gp.SpawnParams {
+    params: gp.SpawnParams = glint_here()
+    params.speed, params.spin = {}, {}
+    params.lifetime = {1000, 1000}
+    params.fade = false
+    params.scale = {SCALE + 2, SCALE + 2}
+    if !trimmed { params.sprite.trim = 0 }
+    return params
+}
+
+measure_block :: proc(ctx: ^kit.Context) -> bool {
+    if measure_on {
+        mode: int = 1 if measure_trimmed else 0
+        start: int = measure_block_frame
+        skip: int = min(MEASURE_SKIP, measure_count[mode] - start)
+        copy(measure_times[mode][start:], measure_times[mode][start + skip:measure_count[mode]])
+        copy(measure_cpu[mode][start:], measure_cpu[mode][start + skip:measure_count[mode]])
+        measure_count[mode] -= skip
+        measure_trimmed = !measure_trimmed
+    }
+    gp.ParticleBurstKill(&system, glint_burst)
+    glint_burst = gp.ParticleSystemSpawn(&system, measure_glints(measure_trimmed), MEASURE_GLINTS)
+    measure_on = true
+    measure_block_frame = measure_count[1 if measure_trimmed else 0]
+    return true
+}
+
+measure_report :: proc(ctx: ^kit.Context) -> bool {
+    measure_on = false
+    median :: proc(times: []f64) -> f64 {
+        if len(times) == 0 { return 0 }
+        slice.sort(times)
+        return times[len(times) / 2]
+    }
+    whole: f64 = median(measure_times[0][:measure_count[0]])
+    trimmed: f64 = median(measure_times[1][:measure_count[1]])
+    quad: f32 = f32(GLINT_SIZE * (SCALE + 2))
+    fmt.printfln("[MEASURE] %s, %d glints of %.0f x %.0f pixels (trim box %.1f %% of the frame), %d particles alive, picture %d x %d", particles_drawer.name if drawer_ready else "no drawer",
+        MEASURE_GLINTS, quad, quad, glint_share * 100, alive, VIEW_W, VIEW_H)
+    fmt.printfln("[MEASURE] render + GPU, median: whole frames %.2f ms (%d frames), trimmed %.2f ms (%d frames), saved %.2f ms", whole, measure_count[0], trimmed, measure_count[1], whole - trimmed)
+    fmt.printfln("[MEASURE] of that the render on the CPU, median: whole frames %.2f ms, trimmed %.2f ms", median(measure_cpu[0][:measure_count[0]]), median(measure_cpu[1][:measure_count[1]]))
+    return !drawer_ready || (measure_count[0] > 0 && measure_count[1] > 0)
+}
+
+glint_measure_script: []kit.Step = {
+    kit.Wait(60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return particles_drawer.init == nil || drawer_ready }, "the GPU drawer started (its shaders compiled)"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || particles_drawer.sync != nil }, "the drawer can sync"),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "a block"), kit.Wait(MEASURE_BLOCK),
+    kit.Check(measure_block, "the last block"),
+    kit.Check(measure_report, "the glints were timed both ways"),
+}
+
 @(init)
 buildScript :: proc "contextless" () {
     count: int
     middle: []kit.Step = script_web if WEB else script_desktop
-    for part in ([3][]kit.Step{script_head, middle, script_tail}) {
+    parts: [3][]kit.Step = {script_head, middle, script_tail}
+    when PARTICLES_GLINT_MEASURE { parts = {glint_measure_script, nil, nil} }
+    for part in parts {
         for step in part {
             script_buffer[count] = step
             count += 1
