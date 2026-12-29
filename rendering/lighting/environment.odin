@@ -7,13 +7,15 @@ package render_lighting
 // caller that the shaders read with texel fetches:
 //   rows 0 .. 127   the sky as octahedral maps, level k is (128 >> k) square at x = 256 - 2 * (128 >> k), prefiltered at roughness k / 6
 //   row 128         the nine SH coefficients (x 0 .. 8), Funk-Hecke weights applied: E(N) = sum(c[i] * Y_i(N))
-//   rows 129 .. 160 the BRDF table (32 x 32): x = n_dot_v, y = roughness, rg = scale and bias of F0
+//   rows 129 .. 160 the BRDF table (32 x 32): x = n_dot_v, y = roughness, rg = scale and bias of F0, b = the Burley diffuse over the
+//                   hemisphere (Frostbite's DFG term: the sky light's diffuse matches the sun's Burley term; 1 would be Lambert)
 // A drawer may give a taller buffer of the same width and keep rows of its own below (box3d_physics keeps its shadow values in row 161).
 // The octahedral map is coarser than the official 256 texel cube faces: it matters only for a mirror (roughness under about 0.17), and the
 // presets of the samples start at 0.30. Y is up.
 
 import "base:intrinsics"
 import "core:math"
+import "core:sync"
 
 ENVIRONMENT_WIDTH :: 256
 ENVIRONMENT_HEIGHT :: 161
@@ -274,15 +276,56 @@ BrdfIntegrate :: proc "contextless" (n_dot_v, roughness: f32) -> [2]f32 {
     return {a, b} / ENVIRONMENT_SAMPLES
 }
 
+// The Burley diffuse of `brdf_evaluate` (Frostbite's renormalized form, without the 1 / pi) integrated over the hemisphere with cosine
+// weighted light directions (Lagarde and de Rousiers 2014, the DFG table): what a sky of one radiance gives against Lambert's 1, for
+// (n_dot_v, perceptual roughness). Over 1 for rough surfaces seen at a grazing angle, under 1 for smooth ones.
+BurleyIntegrate :: proc "contextless" (n_dot_v, roughness: f32) -> f32 {
+    v: Vec3 = {math.sqrt(max(1 - n_dot_v * n_dot_v, 0)), 0, n_dot_v}
+    energy_bias: f32 = 0.5 * roughness
+    energy_factor: f32 = 1 + (1 / 1.51 - 1) * roughness
+    view_scatter_pow: f32 = math.pow(1 - n_dot_v, 5)
+    sum: f32
+    for i in 0 ..< u32(ENVIRONMENT_SAMPLES) {
+        xi: [2]f32 = {f32(i) / ENVIRONMENT_SAMPLES, radicalInverse(i)}
+        phi: f32 = 2 * math.PI * xi.x
+        sin_theta: f32 = math.sqrt(xi.y)
+        l: Vec3 = {sin_theta * math.cos(phi), sin_theta * math.sin(phi), math.sqrt(max(1 - xi.y, 0))}
+        n_dot_l: f32 = l.z
+        if n_dot_l <= 0 { continue }
+        h: Vec3 = normalize(v + l)
+        l_dot_h: f32 = max(dot(l, h), 0)
+        fd90: f32 = energy_bias + 2 * l_dot_h * l_dot_h * roughness
+        light_scatter: f32 = 1 + (fd90 - 1) * math.pow(1 - n_dot_l, 5)
+        view_scatter: f32 = 1 + (fd90 - 1) * view_scatter_pow
+        sum += light_scatter * view_scatter * energy_factor
+    }
+    return sum / ENVIRONMENT_SAMPLES
+}
+
+// The table depends on nothing the bake is given (about 33 ms of the bake when it was made each time, optimized), so it is made at the
+// first bake and copied after
 @(private="file")
-brdfTable :: proc(pixels: [][4]f32) {
+brdf_table: [ENVIRONMENT_LUT_SIZE * ENVIRONMENT_LUT_SIZE][4]f32
+@(private="file")
+brdf_table_once: sync.Once
+
+@(private="file")
+brdfTableMake :: proc() {
     for y in 0 ..< ENVIRONMENT_LUT_SIZE {
         for x in 0 ..< ENVIRONMENT_LUT_SIZE {
             n_dot_v: f32 = max((f32(x) + 0.5) / ENVIRONMENT_LUT_SIZE, 1e-3)
             roughness: f32 = max((f32(y) + 0.5) / ENVIRONMENT_LUT_SIZE, 1e-3)
             ab: [2]f32 = BrdfIntegrate(n_dot_v, roughness)
-            pixels[(ENVIRONMENT_LUT_ROW + y) * ENVIRONMENT_WIDTH + x] = {ab.x, ab.y, 0, 0}
+            brdf_table[y * ENVIRONMENT_LUT_SIZE + x] = {ab.x, ab.y, BurleyIntegrate(n_dot_v, roughness), 0}
         }
+    }
+}
+
+@(private="file")
+brdfTable :: proc(pixels: [][4]f32) {
+    sync.once_do(&brdf_table_once, brdfTableMake)
+    for y in 0 ..< ENVIRONMENT_LUT_SIZE {
+        copy(pixels[(ENVIRONMENT_LUT_ROW + y) * ENVIRONMENT_WIDTH:][:ENVIRONMENT_LUT_SIZE], brdf_table[y * ENVIRONMENT_LUT_SIZE:][:ENVIRONMENT_LUT_SIZE])
     }
 }
 

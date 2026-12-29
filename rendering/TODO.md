@@ -76,8 +76,12 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
 - [ ] (low) A depth texture per cascade instead of the quadrants of one map, if far cascades are ever skipped or drawn smaller: then a
   kept cascade is simply not touched. Measure on the Deck first that untouched depth textures sample at full speed.
 - [x] (done 2026-12-29) Burley diffuse as the default in `brdf_evaluate` (Frostbite's renormalized form; GLSL and HLSL), Lambert by
-  `-define:R_DIFFUSE=lambert`. box3d pictures stored again (mean change 2 to 5 of 255, the same on raylib and Karl2D); the SH term of
-  `r_ibl` stays Lambert.
+  `-define:R_DIFFUSE=lambert`. box3d pictures stored again (mean change 2 to 5 of 255, the same on raylib and Karl2D).
+- [x] (done 2026-12-29) The sky light's diffuse in `r_ibl` with the matching Burley term: Frostbite's DFG factor (the Burley diffuse over
+  the hemisphere, `rlight.BurleyIntegrate`) in the blue channel of the BRDF table. Sides lit only by the sky are a little darker (Burley is
+  0.8 to 0.88 of Lambert head on at roughness 0.3 to 0.5); box3d pictures stored again (mean change up to 2 of 255). The rendering
+  glues' model shaders keep Lambert (`R_IBL_LAMBERT`: their sun term is Lambert). The table is made once (it was 16 ms of every bake,
+  33 ms with the new channel).
 - [x] (done 2026-12-29) The GT (Uchimura) tone curve is the default of `r_tonemap` (then sRGB encoding), AgX by
   `-define:R_TONE_CURVE=agx`: the video notes' choice (AgX desaturates). box3d's saturation follows (1.0 with GT, 1.4 with AgX).
 

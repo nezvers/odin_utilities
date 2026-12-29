@@ -292,16 +292,16 @@ vec3 r_ibl_irradiance(vec3 N) {
 	return e;
 }
 
-// The BRDF table at (n_dot_v, roughness), bilinear as the official LUT sampler
-vec2 r_ibl_brdf(float n_dot_v, float roughness) {
+// The BRDF table at (n_dot_v, roughness), bilinear as the official LUT sampler: rg the scale and bias of F0, b the Burley diffuse factor
+vec3 r_ibl_brdf(float n_dot_v, float roughness) {
 	vec2 p = clamp(vec2(n_dot_v, roughness) * float(R_IBL_LUT_SIZE) - 0.5, vec2(0.0), vec2(float(R_IBL_LUT_SIZE - 1)));
 	ivec2 i = ivec2(p);
 	ivec2 j = min(i + 1, ivec2(R_IBL_LUT_SIZE - 1));
 	vec2 w = p - vec2(i);
-	vec2 a = R_IBL_TEXEL(ivec2(i.x, R_IBL_LUT_ROW + i.y)).rg;
-	vec2 b = R_IBL_TEXEL(ivec2(j.x, R_IBL_LUT_ROW + i.y)).rg;
-	vec2 c = R_IBL_TEXEL(ivec2(i.x, R_IBL_LUT_ROW + j.y)).rg;
-	vec2 d = R_IBL_TEXEL(ivec2(j.x, R_IBL_LUT_ROW + j.y)).rg;
+	vec3 a = R_IBL_TEXEL(ivec2(i.x, R_IBL_LUT_ROW + i.y)).rgb;
+	vec3 b = R_IBL_TEXEL(ivec2(j.x, R_IBL_LUT_ROW + i.y)).rgb;
+	vec3 c = R_IBL_TEXEL(ivec2(i.x, R_IBL_LUT_ROW + j.y)).rgb;
+	vec3 d = R_IBL_TEXEL(ivec2(j.x, R_IBL_LUT_ROW + j.y)).rgb;
 	return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
 }
 
@@ -314,9 +314,14 @@ vec3 r_ibl(vec3 N, vec3 V, vec3 base_color, float metallic, float roughness) {
 	vec3 F = F0 + (F0m - F0) * pow(max(0.0, 1.0 - n_dot_v), 5.0);
 	vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
 	vec3 irradiance = max(r_ibl_irradiance(N), vec3(0.0));
-	vec3 diffuse = kD * base_color * irradiance / PBR_PI;
+	vec3 brdf = r_ibl_brdf(n_dot_v, roughness);
+#if defined(R_DIFFUSE_LAMBERT) || defined(R_IBL_LAMBERT)
+	brdf.z = 1.0;
+#endif
+	// the Burley factor of the table makes the sky's diffuse the same model as the sun's (Frostbite's DFG term); a shader whose own sun
+	// term is Lambert (the model shaders of the rendering glues) defines R_IBL_LAMBERT before this text
+	vec3 diffuse = kD * base_color * irradiance * (brdf.z / PBR_PI);
 	vec3 prefiltered = r_ibl_specular(R, roughness * R_IBL_MAX_LOD);
-	vec2 brdf = r_ibl_brdf(n_dot_v, roughness);
 	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
 }
 #endif

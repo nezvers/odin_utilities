@@ -413,7 +413,7 @@ RendererInit :: proc(renderer: ^Renderer) {
     when ODIN_OS == .JS {
         renderer.shader = rl.LoadShaderFromMemory(VERTEX_SOURCE, FRAGMENT_SOURCE)
     } else {
-        fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_SOURCE, rshaders.LIGHTING_GLSL, FRAGMENT_BODY}, context.temp_allocator), context.temp_allocator)
+        fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_SOURCE, MODEL_IBL_LAMBERT, rshaders.LIGHTING_GLSL, FRAGMENT_BODY}, context.temp_allocator), context.temp_allocator)
         renderer.shader = rl.LoadShaderFromMemory(VERTEX_SOURCE, fragment)
     }
     renderer.shader.locs[rl.ShaderLocationIndex.MATRIX_MVP] = rl.GetShaderLocation(renderer.shader, "mvp")
@@ -962,3 +962,7 @@ drawChunk :: proc(renderer: ^Renderer, model: Model, chunk: Chunk, default_textu
     renderer.material.maps[rl.MaterialMapIndex.METALNESS].texture = default_texture if use_metal_map == 0 else model.textures[chunk.metal_map]
     rl.DrawMesh(chunk.mesh, renderer.material, 1)
 }
+
+// The model shaders light the sun with Lambert (0.78 n.l) and scale the sky to the flat ambient, so their sky diffuse stays Lambert too:
+// rendering/shaders' Burley factor is for the PBR shading of box3d, whose sun term is Burley
+MODEL_IBL_LAMBERT :: "#define R_IBL_LAMBERT\n"

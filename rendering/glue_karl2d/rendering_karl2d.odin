@@ -65,6 +65,9 @@ Model :: struct {
 
 SKY_GLSL :: #load("shaders/model_sky.glsl", string)
 SKY_HLSL :: #load("shaders/model_sky.hlsl", string)
+// The model shaders light the sun with Lambert (0.78 n.l) and scale the sky to the flat ambient, so their sky diffuse stays Lambert too:
+// rendering/shaders' Burley factor is for the PBR shading of box3d, whose sun term is Burley
+MODEL_IBL_LAMBERT :: "#define R_IBL_LAMBERT\n"
 DEPTH_GLSL :: #load("shaders/model_depth.glsl", string)
 DEPTH_HLSL :: #load("shaders/model_depth.hlsl", string)
 LIGHTING_MARKER :: "//R_LIGHTING"
@@ -113,7 +116,7 @@ RendererInit :: proc(renderer: ^Renderer) {
         return strings.concatenate({text[:at], lighting, text[at + len(LIGHTING_MARKER):]}, context.temp_allocator)
     }
     ok: bool
-    renderer.sky_shader, ok = k2.r3d_shader_create({glsl = splice(SKY_GLSL, rshaders.LIGHTING_GLSL), hlsl = splice(SKY_HLSL, rshaders.LIGHTING_HLSL)})
+    renderer.sky_shader, ok = k2.r3d_shader_create({glsl = splice(SKY_GLSL, MODEL_IBL_LAMBERT + rshaders.LIGHTING_GLSL), hlsl = splice(SKY_HLSL, MODEL_IBL_LAMBERT + rshaders.LIGHTING_HLSL)})
     if !ok { renderer.sky_shader = {} }
 }
 
