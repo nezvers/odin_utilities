@@ -88,10 +88,40 @@ vec3 agxLook(vec3 v, float saturation) {
 
 // AgX of post/tonemap.glsl on one colour: `tone` = (exposure EV, saturation). A negative saturation returns the linear light unchanged:
 // the scene is then drawn into a float target and tone mapped once by a full screen pass (after the transparent shapes, as the official renderer)
+// Uchimura 2017 (GT Sport), the constants of the talk: P max brightness, a contrast, m start of the linear part, l its length,
+// c black tightness, b pedestal; linear light in, linear display light out
+vec3 gtCurve(vec3 x) {
+	const float P = 1.0;
+	const float a = 1.0;
+	const float m = 0.22;
+	const float l = 0.4;
+	const float c = 1.33;
+	const float b = 0.0;
+	float l0 = ((P - m) * l) / a;
+	float S0 = m + l0;
+	float S1 = m + a * l0;
+	float CP = -(a * P) / (P - S1) / P;
+	vec3 w0 = vec3(1.0) - smoothstep(vec3(0.0), vec3(m), x);
+	vec3 w2 = step(vec3(m + l0), x);
+	vec3 w1 = vec3(1.0) - w0 - w2;
+	vec3 T = m * pow(x / m, vec3(c)) + b;
+	vec3 S = P - (P - S1) * exp(CP * (x - S0));
+	vec3 L = m + a * (x - m);
+	return T * w0 + L * w1 + S * w2;
+}
+
+vec3 srgbEncode(vec3 c) {
+	return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+}
+
 vec3 r_tonemap(vec3 hdr, vec2 tone) {
 	if (tone.y < 0.0) return hdr;
 	hdr *= exp2(tone.x);
+#ifdef R_TONE_AGX
 	return clamp(agxOutset(agxLook(agx(hdr), tone.y)), 0.0, 1.0);
+#else
+	return clamp(agxLook(srgbEncode(clamp(gtCurve(max(hdr, vec3(0.0))), 0.0, 1.0)), tone.y), 0.0, 1.0);
+#endif
 }
 
 // common/preetham.glsl (Preetham, Shirley, Smits 1999): linear sRGB radiance of the daylight sky, Y up

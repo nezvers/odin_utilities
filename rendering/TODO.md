@@ -77,8 +77,8 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
 - [x] (done 2026-12-29) Burley diffuse as the default in `brdf_evaluate` (Frostbite's renormalized form; GLSL and HLSL), Lambert by
   `-define:R_DIFFUSE=lambert`. box3d pictures stored again (mean change 2 to 5 of 255, the same on raylib and Karl2D); the SH term of
   `r_ibl` stays Lambert.
-- [ ] (medium) The GT (Uchimura) tone curve beside AgX: both as options of `r_tonemap`, the default the one that wins a
-  side by side comparison of the stored scenes (dark scenes, bright saturated colours, the sky).
+- [x] (done 2026-12-29) The GT (Uchimura) tone curve is the default of `r_tonemap` (then sRGB encoding), AgX by
+  `-define:R_TONE_CURVE=agx`: the video notes' choice (AgX desaturates). box3d's saturation follows (1.0 with GT, 1.4 with AgX).
 
 The rule for these (2026-12-29): the best technique is the default; what is already made may stay as an option.
 
