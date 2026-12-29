@@ -24,3 +24,6 @@ file_browser         its tests read sources of the checkout, and a phone has no 
 hot_reload           its tests build a game with the Odin compiler, which is not on the phone
 web_build            its tests build web programs with the Odin compiler, which is not on the phone
 process_capture      its tests run `odin version`: the compiler is not on the phone
+openfx   its tests build a plug-in with the Odin compiler, which is not on the phone
+immediate_ui/figma/   its tool tests read the design fixtures of the checkout
+spatial/impostor/glue_gltf   its test loads a model of the checkout
