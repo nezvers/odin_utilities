@@ -9,7 +9,14 @@ import "core:time"
 
 // One request, answered when the server closes the connection
 request :: proc(http: ^HttpServer, port: int, text: string, now: ^i64, response: []u8) -> string {
-    socket, error := net.dial_tcp_from_endpoint({address = net.IP4_Loopback, port = port})
+    // A connect that fails before anything was sent is tried again: a 2017 phone answered Invalid_Argument now and then (the kernel resets a socket whose peer was quick)
+    socket: net.TCP_Socket
+    error: net.Network_Error
+    for _ in 0 ..< 3 {
+        socket, error = net.dial_tcp_from_endpoint({address = net.IP4_Loopback, port = port})
+        if error == nil { break }
+        time.sleep(5 * time.Millisecond)
+    }
     if error != nil { return "" }
     defer net.close(socket)
     net.set_blocking(socket, false)
