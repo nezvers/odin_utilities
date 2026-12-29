@@ -16,3 +16,11 @@ rendering/            3D programs: need a GPU window
 box3d_physics/        its C library is built for the computer, not for ARM64 (does not link), and its samples are windows
 meshoptimizer/        its C library is built for the computer, not for ARM64
 sdl3_vulkan/          needs SDL3 and Vulkan windows
+gltf_models          its tests read the models and fixtures of the checkout
+rendering/model_io   its tests read the models of the checkout
+immediate_ui/default_style   its tests read the font files of the checkout
+immediate_ui/figma   its tests read the design fixtures of the checkout
+file_browser         its tests read sources of the checkout, and a phone has no drives to list
+hot_reload           its tests build a game with the Odin compiler, which is not on the phone
+web_build            its tests build web programs with the Odin compiler, which is not on the phone
+process_capture      its tests run `odin version`: the compiler is not on the phone
