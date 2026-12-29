@@ -18,6 +18,7 @@ import "core:strings"
 import "core:testing"
 import shorts ".."
 import pcap "../../../process_capture"
+import dirs "../../../make_directories"
 
 // Both programs take the same arguments for what the helper does. yt-dlp is the maintained fork and goes first.
 YTDL_COMMANDS :: [2]string{"yt-dlp", "youtube-dl"}
@@ -133,7 +134,7 @@ NativeParseOutputPath :: proc(output: string) -> string {
 
 @(private)
 writeStatus :: proc(config: Config, job: string, text: string) {
-    os.make_directory_all(workDirectory(config))
+    dirs.DirsMake(workDirectory(config))
     _ = os.write_entire_file(statusPath(config, job), text)
 }
 
@@ -221,7 +222,7 @@ NativeRunDownload :: proc(config: Config, id: string) -> int {
 NativeRunInstall :: proc(config: Config) -> int {
     command: []string
     when ODIN_OS == .Windows {
-        os.make_directory_all(fmt.tprintf("%s/bin", workDirectory(config)))
+        dirs.DirsMake(fmt.tprintf("%s/bin", workDirectory(config)))
         command = {"curl", "-L", "--fail", "-s", "-o", installedYtdl(config), YTDL_RELEASE_URL}
     } else {
         command = {"python3", "-m", "pip", "install", "--user", "-U", "yt-dlp"}
