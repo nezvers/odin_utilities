@@ -67,7 +67,12 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
   cascades 1 to 3 is rasterizing casters that are inside them.
 - [ ] (medium) The far cascades cost the Deck about 0.3 ms of caster fragments (see above): redraw cascades 2 and 3 every other
   frame (alternating, the official cascade fit is stable enough to reuse a map for a frame), or give them a lower resolution
-  than the near ones. Compare pictures in motion for shimmer before choosing.
+  than the near ones. Compare pictures in motion for shimmer before choosing. Measured 2026-12-29 (Karl2D GL, Large Pyramid,
+  casters of cascade 2 or 3 skipped on alternate frames, the full clear kept): AO off 2.72 -> 2.60 ms, AO High 6.54 -> 6.41,
+  AO High half 4.17 -> 4.01. Needs: the fit of a cascade that is not redrawn kept for its shading (box3d `scene_shadow.odin`
+  for raylib; the fork's `r3d_shadow_begin` refits every cascade), a clear of only the redrawn quadrants (raylib: scissor;
+  the fork's `begin_shadow_pass` clears the whole map, and D3D11 cannot clear part of a depth view: a far depth quad with
+  depth test ALWAYS), and moving shapes' far shadows lag one frame.
 - [ ] (medium) Burley diffuse as the default in `brdf_evaluate` (Frostbite's renormalized form, roughness drives the
   grazing retroreflection and the diffuse Fresnel), GLSL and HLSL, with Lambert kept as an option (the look of the
   official Box3D samples); the matching diffuse in `r_ibl` if the SH term needs it. Compare pictures of both first; it
