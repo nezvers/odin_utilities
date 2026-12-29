@@ -161,9 +161,9 @@ main :: proc() {
         }
         // with --since: what the changed packages and their dependents need (the selective GitHub run); "none" when nothing changed
         if since != "" && len(explicit) == 0 {
-            changed: map[string]bool = changedPackages(since, packages, committed)
+            changed, quiet := changedPackages(since, packages, committed)
             chosen: [dynamic]string
-            for dir in withDependents(packages, &changed, direct) {
+            for dir in withDependents(packages, &changed, direct, quiet) {
                 if dir in packages { append(&chosen, dir) }
             }
             fmt.println(setupNeeds(packages, chosen[:]) if len(chosen) > 0 else "none")
@@ -194,9 +194,9 @@ main :: proc() {
             append(&changed_dirs, dir)
         }
     case:
-        changed: map[string]bool = changedPackages(since, packages, committed)
+        changed, quiet := changedPackages(since, packages, committed)
         for dir in changed { append(&changed_dirs, dir) }
-        for dir in withDependents(packages, &changed, direct) {
+        for dir in withDependents(packages, &changed, direct, quiet) {
             if dir in packages { append(&affected, dir) }
             if package_found, found := packages[dir]; found && (package_found.has_tests || cross) { selected[dir] = true }
         }
@@ -322,23 +322,31 @@ directoryOf :: proc(path: string) -> string {
     return path[:slash]
 }
 
-// What has to be tested for the changed packages: those, what covers them (`Package.covers`) and, unless `direct`, what imports or covers any of these, again and again
-withDependents :: proc(packages: map[string]^Package, changed: ^map[string]bool, direct: bool) -> map[string]bool {
+// What has to be tested for the changed packages: those, what covers them (`Package.covers`) and, unless `direct`, what imports or covers any of these, again and again.
+// A package in `quiet` (only its test files changed) is tested itself and what covers it, but what imports it is not: nothing it builds into a program changed.
+withDependents :: proc(packages: map[string]^Package, changed: ^map[string]bool, direct: bool, quiet: map[string]bool = nil) -> map[string]bool {
     result: map[string]bool
-    for dir in changed { result[dir] = true }
+    spreads: map[string]bool          // the packages whose change reaches the ones that import them
+    for dir in changed {
+        result[dir] = true
+        if dir not_in quiet { spreads[dir] = true }
+    }
     for dir, package_found in packages {
         for covered in package_found.covers {
-            if covered in changed { result[dir] = true }
+            if covered in changed {
+                result[dir] = true
+                if covered not_in quiet { spreads[dir] = true }
+            }
         }
     }
     grew: bool = !direct
     for grew {
         grew = false
         for dir, package_found in packages {
-            if dir in result { continue }
+            if dir in result && dir in spreads { continue }
             for used in ([2][]string{package_found.imports[:], package_found.covers[:]}) {
                 for other in used {
-                    if other in result { result[dir] = true; grew = true }
+                    if other in spreads { result[dir] = true; spreads[dir] = true; grew = true }
                 }
             }
         }
@@ -406,8 +414,9 @@ resolve :: proc(dir: string, relative: string) -> string {
     return strings.join(parts[:], "/")
 }
 
-// The folders of the changed files that are packages (Markdown files select nothing; a changed file that is not Odin, a test asset or a golden picture, counts for the nearest package above it)
-changedPackages :: proc(since: string, packages: map[string]^Package, committed: bool = false) -> map[string]bool {
+// The folders of the changed files that are packages (Markdown files select nothing; a changed file that is not Odin, a test asset or a golden picture, counts for the nearest package above it).
+// `quiet` names the changed packages whose changed files are all `*_test.odin`: only their own tests run again, what imports them cannot notice a test file.
+changedPackages :: proc(since: string, packages: map[string]^Package, committed: bool = false) -> (changed: map[string]bool, quiet: map[string]bool) {
     files: [dynamic]string
     if since != "" {
         // against HEAD when only the commits count; against the checkout (uncommitted changes too) otherwise
@@ -420,17 +429,29 @@ changedPackages :: proc(since: string, packages: map[string]^Package, committed:
         if arrow := strings.index(path, " -> "); arrow >= 0 { path = path[arrow + 4:] }       // a rename: the new name
         append(&files, strings.trim(path, "\""))
     }
-    changed: map[string]bool
+    loud: map[string]bool
     for path in files {
         if skipped(path) || isDocumentation(path) { continue }
         dir: string = directoryOf(path)
         for {
-            if dir in packages { changed[dir] = true; break }
+            if dir in packages {
+                changed[dir] = true
+                if !isTestFile(path) { loud[dir] = true }
+                break
+            }
             if dir == "." { break }
             dir = directoryOf(dir)
         }
     }
-    return changed
+    for dir in changed {
+        if dir not_in loud { quiet[dir] = true }
+    }
+    return
+}
+
+// A file that holds only tests: nothing outside its package is built from it
+isTestFile :: proc(path: string) -> bool {
+    return strings.has_suffix(path, "_test.odin")
 }
 
 gitLines :: proc(command: []string) -> [dynamic]string {
@@ -1159,7 +1180,21 @@ test_a_test_that_builds_a_package_runs_when_it_changes :: proc(t: ^testing.T) {
     changed: map[string]bool
     changed["lib"] = true
     testing.expect(t, "lib/example" not_in withDependents(packages, &changed, true), "direct leaves out what imports")
+    // only the test files of lib changed: lib and what covers it run, what imports it does not
+    quiet: map[string]bool
+    quiet["lib"] = true
+    quiet_result: map[string]bool = withDependents(packages, &changed, false, quiet)
+    testing.expect(t, "lib" in quiet_result)
+    testing.expect(t, "lib/example" not_in quiet_result, "a change of test files does not reach what imports the package")
+    testing.expect(t, "lib/example/checks" in quiet_result, "what builds the package still runs")
     free_all(context.temp_allocator)
+}
+
+@(test)
+test_only_test_files_are_quiet :: proc(t: ^testing.T) {
+    testing.expect(t, isTestFile("peer_to_peer/block_sync/block_sync_test.odin"))
+    testing.expect(t, !isTestFile("peer_to_peer/block_sync/block_sync.odin"))
+    testing.expect(t, !isTestFile("peer_to_peer/block_sync/test_data.png"))
 }
 
 @(test)
