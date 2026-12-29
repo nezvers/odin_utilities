@@ -79,8 +79,8 @@ ToneMapFit :: proc(t: ^ToneMap, width, height: int, samples: int = 1) -> bool {
 }
 
 // Writes the samples of a multisampled scene into its texture (nothing for one sample): after the scene's r3d_end_scene and before the
-// display target is set and its scene begun. Not inside a scene: the GL backends end their resolve with the window's framebuffer bound,
-// and the 3D draws after it (the tone map triangle, the outlines, the labels) went to the window, over its 2D drawing, instead of the target
+// display target is set and its scene begun (the fork before 42314a3 left the window's framebuffer bound after a GL resolve, and inside a
+// scene the tone map triangle, the outlines and the labels went there, over the window's 2D drawing)
 ToneMapResolve :: proc(t: ^ToneMap) {
     TargetResolve(&t.scene)
 }
