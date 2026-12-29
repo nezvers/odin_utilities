@@ -18,6 +18,7 @@ import "core:time"
 import "core:strings"
 import "core:sync"
 import "core:testing"
+import dirs "../make_directories"
 
 ServerOptions :: struct {
     cli: string,                // the spacetimedb-cli executable: "" is the one of setup.odin (`ServerCliPath`). The server cannot be started without the CLI: the CLI makes the keys that sign the identities (in `root`) and starts the standalone server as a child, which is why a stop kills the whole tree
@@ -99,7 +100,7 @@ serverStartAt :: proc(server: ^Server, options: ServerOptions, port: int) -> (ok
     server^ = {}
     cli: string = options.cli if options.cli != "" else ServerCliPath()
     if !os.exists(cli) { return false, false }
-    os.make_directory_all(options.root)
+    dirs.DirsMake(options.root)
     data: string = fmt.tprintf("%s/data", options.root)
     command: [dynamic]string
     command.allocator = context.temp_allocator
@@ -232,7 +233,7 @@ test_a_server_writes_its_log_to_a_file_and_listens_on_the_network :: proc(t: ^te
     }
     root: string = "spacetimedb_test_server_lan"
     log: string = fmt.tprintf("%s/server.log", root)
-    os.make_directory_all(root)
+    dirs.DirsMake(root)
     defer ServerRemove(root)
     server: Server
     testing.expect(t, ServerStart(&server, {root = root, port = PORT_FREE, in_memory = true, log_file = log, lan = true}), "the server starts on every interface")

@@ -24,6 +24,7 @@ import st ".."
 import p2p "../../peer_to_peer"
 import "../tunnel"
 import "core:testing"
+import dirs "../../make_directories"
 
 SERVER_PORT :: 3000
 PING_INTERVAL_MS :: 500         // how often the other side is probed for the ping (about 30 bytes each)
@@ -129,7 +130,7 @@ HostBegin :: proc(host: ^Host, options: HostOptions) -> bool {
     port: int = options.port if options.port > 0 else SERVER_PORT
     if options.port == st.PORT_FREE { port = st.ServerFreePort() }
     log_file: string = fmt.tprintf("%s/server.log", options.root)
-    os.make_directory_all(options.root)
+    dirs.DirsMake(options.root)
     if !st.ServerStart(&host.server, {cli = cli, root = options.root, port = port, log_file = log_file, wait = st.Scaled(60 * time.Second)}) {
         host.error = "the server does not start"
         if log, log_error := os.read_entire_file(log_file, context.temp_allocator); log_error == nil && len(log) > 0 {
