@@ -69,6 +69,7 @@ Renderer :: struct {
     tone:        rk.ToneMap,                            // the float scene target and the tone map pass (not in a browser: per fragment there)
     tone_used:   bool,                                  // the last RendererDraw went through it
     msaa_used:   bool,                                  // and its float target was multisampled
+    prepass_used: bool,                                 // and the rasterized opaque shapes went depth only into its samples first
 }
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
@@ -269,6 +270,27 @@ RendererMultisampled :: proc(r: ^Renderer) -> bool {
     return r.msaa_used
 }
 
+// The last `RendererDraw` drew the rasterized opaque shapes depth only into the multisampled target first (`gpu_render.msaa_prepass`)
+RendererPrepassed :: proc(r: ^Renderer) -> bool {
+    return r.prepass_used
+}
+
+// Depth only into the samples (`R3d_Material.depth_only`): the shading after it then passes the layer's GEQUAL only where it is what is
+// seen, so each sample is shaded once (b3o.GPU_PREPASS_KINDS says why only these kinds)
+@(private)
+drawPrepass :: proc(r: ^Renderer) {
+    for kind in b3o.GPU_PREPASS_KINDS {
+        opaque, _ := b3o.GpuSceneInstances(kind)
+        if len(opaque) == 0 { continue }
+        material: k2.R3d_Material = k2.r3d_material_default()
+        material.shader = r.depths[kind]
+        material.unlit = true
+        material.double_sided = true
+        material.depth_only = true
+        k2.r3d_draw_buffer(r.triangle if kind == .TRIANGLE else r.cube, material, r.opaque[kind], len(opaque))
+    }
+}
+
 // gfx/gtao.c: the linear depth of the opaque shapes into rendering's prepass target, then its passes; the shapes read `r.ao.result`
 @(private)
 drawOcclusion :: proc(r: ^Renderer, frame: b3o.GpuFrame, camera: k2.R3d_Camera) {
@@ -394,6 +416,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     hdr: bool = frame.float_target && rk.ToneMapFit(&r.tone, width, height, b3o.GPU_SCENE_SAMPLES if frame.msaa else 1)
     msaa: bool = hdr && r.tone.scene.samples > 1
     r.msaa_used = msaa
+    r.prepass_used = false
     r.tone_used = hdr
     scene: b3o.GpuFrame = frame
     if hdr { scene.tone.y = -1 }
@@ -402,6 +425,10 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     if environment.shadow.mode != .Off && !drawShadows(r, camera, environment) { environment.shadow = {} }
     k2.clear(background)
     k2.r3d_begin_scene(camera, environment)
+    if frame.msaa_prepass && msaa {
+        drawPrepass(r)
+        r.prepass_used = true
+    }
     for kind in b3o.GpuKind {
         opaque, _ := b3o.GpuSceneInstances(kind)
         drawKind(r, kind, opaque, scene, false, msaa)

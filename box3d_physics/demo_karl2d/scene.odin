@@ -9,7 +9,7 @@ import demo_common "../demo_common"
 renderer: bk.Renderer
 
 sceneInstall :: proc() {
-    demo_common.scene_drawer = {name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender, occlusion = sceneOcclusion, occlusion_half = sceneOcclusionHalf, tone_mapped = sceneToneMapped, multisampled = sceneMultisampled, wait = sceneWait}
+    demo_common.scene_drawer = {name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender, occlusion = sceneOcclusion, occlusion_half = sceneOcclusionHalf, tone_mapped = sceneToneMapped, multisampled = sceneMultisampled, prepassed = scenePrepassed, wait = sceneWait}
 }
 
 sceneInit :: proc() -> bool {
@@ -30,6 +30,10 @@ sceneToneMapped :: proc() -> bool {
 
 sceneMultisampled :: proc() -> bool {
     return bk.RendererMultisampled(&renderer)
+}
+
+scenePrepassed :: proc() -> bool {
+    return bk.RendererPrepassed(&renderer)
 }
 
 sceneWait :: proc() {

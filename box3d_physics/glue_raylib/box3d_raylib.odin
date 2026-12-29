@@ -318,6 +318,7 @@ Renderer :: struct {
     tone_ok:   bool,
     tone_used: bool,                    // the last RendererDraw went through it
     msaa_used: bool,                    // and its float target was multisampled
+    prepass_used: bool,                 // and the opaque shapes went depth only into its samples first
 }
 
 @(private)
@@ -540,6 +541,11 @@ RendererMultisampled :: proc(r: ^Renderer) -> bool {
     return r.msaa_used
 }
 
+// The last `RendererDraw` drew the opaque shapes depth only into the multisampled target first (`gpu_render.msaa_prepass`)
+RendererPrepassed :: proc(r: ^Renderer) -> bool {
+    return r.prepass_used
+}
+
 // gfx/gtao.c: the linear depth of the opaque shapes, then rendering's passes; the shapes read `r.ao.result` (programUse)
 @(private)
 drawOcclusion :: proc(r: ^Renderer, frame: b3o.GpuFrame, view_proj: rl.Matrix) {
@@ -647,6 +653,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     if frame.float_target && r.tone_ok && !hdr && frame.msaa { hdr = rr.ToneMapFit(&r.tone, width, height) }
     msaa: bool = hdr && r.tone.samples > 1
     r.msaa_used = msaa
+    r.prepass_used = false
     r.tone_used = hdr
     scene: b3o.GpuFrame = frame
     if hdr {
@@ -658,7 +665,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     if frame.msaa_prepass && msaa {
         // depth only into the samples: the shading below then passes LEQUAL only where it is what is seen
         rr.ColorWrites(false)
-        for kind in b3o.GpuKind {
+        for kind in b3o.GPU_PREPASS_KINDS {
             opaque, _ := b3o.GpuSceneInstances(kind)
             if len(opaque) == 0 { continue }
             count: int = uploadKind(r, opaque)
@@ -669,6 +676,7 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
         }
         rlgl.DrawRenderBatchActive()
         rr.ColorWrites(true)
+        r.prepass_used = true
     }
     for kind in b3o.GpuKind {
         opaque, _ := b3o.GpuSceneInstances(kind)

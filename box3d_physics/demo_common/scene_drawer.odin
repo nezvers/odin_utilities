@@ -20,6 +20,9 @@ SceneDrawer :: struct {
     tone_mapped: proc() -> bool,
     // the float target of the last render was multisampled (`gpu_render.msaa`); nil for a drawer without it
     multisampled: proc() -> bool,
+    // the opaque shapes of the last render went depth only into the multisampled target first (`gpu_render.msaa_prepass`); nil for a
+    // drawer without it
+    prepassed: proc() -> bool,
     // waits until the GPU finished what was sent before (for timing); nil when the drawer cannot
     wait: proc(),
 }
