@@ -127,6 +127,19 @@ SMOKE.size_curve = 2   // red is the share from size_start to size_end, in place
 
 Curve `k` is the row `k - 1` below `origin` (up to `CURVES_MAX - 1` = 15 of each kind). The vertex shader reads the two pixels around the life with `texelFetch` and mixes them itself, so no filtering or mip level changes a curve, and the CPU gets the same numbers from the same bytes. Leave a clear pixel row between the sprites and the curves: a sprite's bottom edge is sampled half a texel into the row under it. The demo's fire fades in at once and turns from white hot to a dark red, and its smoke fades in and grows fast at first.
 
+### Trimmed quads
+
+A sprite's empty texels still cost the GPU their fill. `ParticleTrimBake` writes one box per frame of a sprite (the texels with alpha, half a texel wider), the boxes go into one pixel row of the atlas, and a sprite with `trim` set has its quad drawn over its frame's box only: the same picture, fewer pixels.
+
+```odin
+trims: [16][4]u8
+gp.ParticleTrimBake(atlas_pixels[:], ATLAS_W, {rect = FLAME_RECT, frame_count = 8, columns = 8}, trims[0:])  // ids 1..8
+gp.ParticleTrimBake(atlas_pixels[:], ATLAS_W, {rect = SMOKE_RECT}, trims[8:])                               // id 9
+// copy trims[k] to pixel (k, 69) of the atlas, then:
+system.curves.trim_origin, system.curves.trims = {0, 69}, trims[:]
+smoke.sprite = {rect = SMOKE_RECT, trim = 9}
+```
+
 ## Spawn properties
 
 `SpawnParams` is what one spawn hands to its particles; each particle picks its own value from every `Range` (`{min, max}`):
@@ -143,7 +156,7 @@ Curve `k` is the row `k - 1` below `origin` (up to `CURVES_MAX - 1` = 15 of each
 | `rotation`, `spin` | radians, radians per second (CAMERA and GROUND facing) |
 | `facing` | `CAMERA` billboard, `VELOCITY` (stretched along the motion by `stretch` seconds: sparks, rain), `GROUND` (flat: ripples, shock rings, decals) |
 | `additive` | 0 alpha over, 1 added light; both glues blend premultiplied, so both live in the same draw |
-| `sprite` | pixel rect of frame 0 in the atlas, `frame_count`, `columns`, `frame_rate` (0: the frames over the life, else looping), `random_frame` |
+| `sprite` | pixel rect of frame 0 in the atlas, `frame_count`, `columns`, `frame_rate` (0: the frames over the life, else looping), `random_frame`, `trim` (the trim id of frame 0, above) |
 | `color_curve`, `size_curve` | 0 linear, else a row of `ParticleSystem.curves` (above) |
 
 ## Making it fast

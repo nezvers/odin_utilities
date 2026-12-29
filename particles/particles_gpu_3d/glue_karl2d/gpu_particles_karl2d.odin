@@ -168,7 +168,7 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     material.albedo = atlas
     material.user[0] = {s.time, 0, 0, 0}
     // the curve rows of the atlas (read in the vertex shader)
-    material.user[3] = {s.curves.origin.x, s.curves.origin.y, 0, 0}
+    material.user[3] = {s.curves.origin.x, s.curves.origin.y, s.curves.trim_origin.x, s.curves.trim_origin.y}
     if scene.texture != k2.TEXTURE_NONE {
         material.emissive_map = scene.texture
         material.user[1] = {max(scene.far, 1e-6), scene.softness, 2 if scene.float else 1, scene.thickness}

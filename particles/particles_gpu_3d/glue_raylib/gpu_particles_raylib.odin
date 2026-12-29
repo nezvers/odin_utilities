@@ -41,7 +41,7 @@ uniform vec3 camUp;
 uniform vec3 camPos;
 uniform vec4 soft;          // as in the fragment shader: w = thickness, the quad goes to the puff's near face
 uniform sampler2D atlas;    // also read here: the curve rows (texelFetch)
-uniform vec4 curves;        // xy = the pixel of the first curve row in the atlas
+uniform vec4 curves;        // xy = the pixel of the first curve row in the atlas, zw = the pixel of the trim table
 out vec2 fragUv;
 out vec4 fragColour;
 flat out float fragAdditive;
@@ -62,7 +62,8 @@ void main() {
     vec3 world;
     float size;
     float facing;
-    if (!particle_vertex(t0, t1, t2, t3, t4, t5, t6, t7, timeNow.x, corner, camRight, camUp, camPos, atlas, curves, world, fragUv, fragColour, fragAdditive, size, facing)) {
+    vec2 quad = corner;
+    if (!particle_vertex(t0, t1, t2, t3, t4, t5, t6, t7, timeNow.x, quad, camRight, camUp, camPos, atlas, curves, world, fragUv, fragColour, fragAdditive, size, facing)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
@@ -70,7 +71,7 @@ void main() {
     fragDepth = gl_Position.w;
     fragSoft = facing > 1.5 ? 0.0 : 1.0;
     fragSize = size;
-    fragCorner = corner;
+    fragCorner = quad;
     if (soft.z > 0.5 && fragSoft > 0.5 && soft.w > 0.0) {
         float push = particle_soft_push(fragDepth, soft.w * 0.5 * fragSize);
         gl_Position = viewProj * vec4(camPos + (world - camPos) * push, 1.0);
@@ -323,7 +324,7 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     back: [3]f32 = {view[2, 0], view[2, 1], view[2, 2]}
     eye: [3]f32 = -(right * view[0, 3] + up * view[1, 3] + back * view[2, 3])
     time_now: [4]f32 = {s.time, 0, 0, 0}
-    curves: [4]f32 = {s.curves.origin.x, s.curves.origin.y, 0, 0}
+    curves: [4]f32 = {s.curves.origin.x, s.curves.origin.y, s.curves.trim_origin.x, s.curves.trim_origin.y}
 
     rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
     rlgl.DisableDepthMask()

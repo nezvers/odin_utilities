@@ -50,7 +50,7 @@ GpuParticle :: struct {
     spin:         f32,    //          radians per second
     frame_rect:   [4]f32, // texel 6: frame 0 of the sprite in the atlas, UV (u, v, width, height); frame n is n columns to the right, wrapping rows
     frame_count:  f32,    // texel 7: frames of the sprite (1: a still picture)
-    frame_columns: f32,   //          frames per row of the atlas strip
+    frame_columns: f32,   //          frames per row of the atlas strip + TRIM_STEP * the trim id of frame 0 (Sprite.trim; whole numbers, exact)
     frame_rate:   f32,    //          frames per second, looping; 0: the frames are spread over the lifetime
     flags:        f32,    //          16 * (colour curve + CURVES_MAX * size curve) + 4 * Facing + additive (0..1, the glow share where the glue blends premultiplied)
 }
@@ -68,7 +68,17 @@ CURVES_MAX :: 16
 ParticleCurves :: struct {
     origin: [2]f32,
     rows:   [][CURVE_WIDTH][4]u8,
+    // the trim table (`ParticleTrimBake`): entry k (trim id k + 1) at pixel (trim_origin.x + k, trim_origin.y), the box of a sprite frame's
+    // drawn texels as shares of the frame (x0, y0, x1, y1 over 255, rows down). A quad is drawn over that box only: the empty part of a
+    // sprite costs fill and nothing else (smoke 12 percent of its quad, a ring or star a quarter, debris shards and the late flame frames
+    // two thirds and more). One quad still: an octagon cut more of the round sprites but doubles the vertex work that bounds small ones.
+    trim_origin: [2]f32,
+    trims:       [][4]u8,
 }
+
+// frame_columns holds the columns below this and the trim id above it (columns under 256, trim ids under 65536: under 2^24, exact in a float)
+TRIM_STEP :: 256
+TRIMS_MAX :: 65535
 
 // A point of a curve: the value at a share of the life (0..1); between two keys the value goes linearly.
 CurveKey :: struct {
@@ -93,6 +103,7 @@ Sprite :: struct {
     rect:         [4]f32, // frame 0: x, y, width, height in pixels
     frame_count:  int,    // 0 or 1: a still picture
     columns:      int,    // frames per row of the strip (0: all in one row)
+    trim:         int,    // the trim id of frame 0 (frame n is trim + n, ParticleTrimBake); 0: the quad covers the whole frame
     frame_rate:   f32,    // frames per second, looping; 0: spread over the lifetime
     random_frame: bool,   // each particle shows one frame picked at random, not an animation (debris, leaves, variety for free)
 }
@@ -173,6 +184,7 @@ ParticleState :: struct {
     uv:       [4]f32, // the frame's rect in the atlas: u, v, width, height
     facing:   Facing,
     additive: f32,
+    box:      [4]f32, // the part of the quad that is drawn, in corner units (-1..1, y up): x0, y0, x1, y1; the whole quad without a trim
 }
 
 // Gets a system ready on `buffer` (the ring: its length is the most particles alive at once). `atlas_size` is the size in pixels of the
@@ -428,11 +440,56 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32, curves: ParticleCurves = {})
     } else {
         frame = min(math.floor(state.t * frames), frames - 1)
     }
-    columns: f32 = max(p.frame_columns, 1)
+    trim: f32 = math.floor(p.frame_columns / TRIM_STEP)
+    columns: f32 = max(p.frame_columns - TRIM_STEP * trim, 1)
     row: f32 = math.floor(frame / columns)
     state.frame = int(frame)
     state.uv = {p.frame_rect.x + (frame - row * columns) * p.frame_rect.z, p.frame_rect.y + row * p.frame_rect.w, p.frame_rect.z, p.frame_rect.w}
+    state.box = {-1, -1, 1, 1}
+    entry: int = int(trim) - 1 + int(frame)
+    if trim > 0.5 && entry < len(curves.trims) {
+        b: [4]u8 = curves.trims[entry]
+        state.box = {f32(b[0]) / 255 * 2 - 1, 1 - f32(b[3]) / 255 * 2, f32(b[2]) / 255 * 2 - 1, 1 - f32(b[1]) / 255 * 2}
+    }
     return
+}
+
+// The corner of the drawn box for a corner of the quad (-1..1): what the shaders draw at that vertex, for `ParticleCorner` and the UV.
+ParticleTrimCorner :: proc(state: ParticleState, corner: [2]f32) -> [2]f32 {
+    share: [2]f32 = corner * 0.5 + 0.5
+    return {state.box[0] + (state.box[2] - state.box[0]) * share.x, state.box[1] + (state.box[3] - state.box[1]) * share.y}
+}
+
+// Writes the trim boxes of a sprite's frames into `out` (one entry a frame, frame_count of them; the sprite's `trim` is the id of the first,
+// its index + 1): the box of the texels with alpha, half a texel wider on each side (what bilinear sampling still reaches), as shares of the
+// frame rounded outward to 1/255. A frame with nothing drawn gets an empty box (a quad of no area). `pixels` is the RGBA8 atlas, `width` its
+// width in pixels.
+ParticleTrimBake :: proc(pixels: []u8, width: int, sprite: Sprite, out: [][4]u8) {
+    frames: int = max(sprite.frame_count, 1)
+    columns: int = sprite.columns if sprite.columns > 0 else frames
+    assert(len(out) >= frames)
+    w: int = int(sprite.rect.z)
+    h: int = int(sprite.rect.w)
+    for f in 0 ..< frames {
+        x_start: int = int(sprite.rect.x) + (f % columns) * w
+        y_start: int = int(sprite.rect.y) + (f / columns) * h
+        x0, y0, x1, y1: int = w, h, 0, 0
+        for y in 0 ..< h {
+            for x in 0 ..< w {
+                if pixels[((y_start + y) * width + x_start + x) * 4 + 3] == 0 {
+                    continue
+                }
+                x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x + 1), max(y1, y + 1)
+            }
+        }
+        if x1 <= x0 {
+            out[f] = {}
+            continue
+        }
+        lo: [2]f32 = {max((f32(x0) - 0.5) / f32(w), 0), max((f32(y0) - 0.5) / f32(h), 0)}
+        hi: [2]f32 = {min((f32(x1) + 0.5) / f32(w), 1), min((f32(y1) + 0.5) / f32(h), 1)}
+        out[f] = {u8(math.floor(lo.x * 255)), u8(math.floor(lo.y * 255)), u8(math.ceil(hi.x * 255)), u8(math.ceil(hi.y * 255))}
+    }
 }
 
 // The value of curve `id` at the share `life` (0..1) of the life: the two pixels around it mixed, as the shaders do with texelFetch (8 bit
@@ -810,7 +867,8 @@ ParticleSoftPush :: proc(w: f32, radius: f32) -> f32 {
 
 // Where corner (-1..1, y up) of a living particle's quad is in the world: the placement of the vertex shader. `cam_right` and `cam_up` are
 // the camera's unit axes, `cam_pos` its position.
-ParticleCorner :: proc(state: ParticleState, corner: [2]f32, cam_right, cam_up, cam_pos: [3]f32) -> [3]f32 {
+ParticleCorner :: proc(state: ParticleState, quad_corner: [2]f32, cam_right, cam_up, cam_pos: [3]f32) -> [3]f32 {
+    corner: [2]f32 = ParticleTrimCorner(state, quad_corner) if state.box != {} else quad_corner
     switch state.facing {
     case .GROUND:
         right: [3]f32 = {math.cos(state.rotation), 0, -math.sin(state.rotation)}
@@ -924,13 +982,16 @@ particleMake :: proc(s: ^ParticleSystem, params: SpawnParams, born: f32) -> GpuP
     columns: int = sprite.columns if sprite.columns > 0 else frames
     p.frame_rect = SpriteUv(s.atlas_size, sprite.rect)
     p.frame_count = f32(frames)
-    p.frame_columns = f32(columns)
+    assert(columns < TRIM_STEP && sprite.trim >= 0 && sprite.trim + frames - 1 <= TRIMS_MAX)
+    p.frame_columns = f32(columns + TRIM_STEP * sprite.trim)
     p.frame_rate = sprite.frame_rate
     if sprite.random_frame && frames > 1 {
         frame: int = min(int(random01(s) * f32(frames)), frames - 1)
         p.frame_rect.x += f32(frame % columns) * p.frame_rect.z
         p.frame_rect.y += f32(frame / columns) * p.frame_rect.w
-        p.frame_count, p.frame_columns, p.frame_rate = 1, 1, 0
+        p.frame_count, p.frame_rate = 1, 0
+        // the frame is fixed at the spawn, so is its trim box
+        p.frame_columns = f32(1 + TRIM_STEP * (sprite.trim + frame if sprite.trim > 0 else 0))
     }
     assert(params.color_curve >= 0 && params.color_curve < CURVES_MAX && params.size_curve >= 0 && params.size_curve < CURVES_MAX)
     // the flags stay under 4096, so the additive share keeps 1/2048 in the float

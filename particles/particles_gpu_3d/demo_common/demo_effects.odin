@@ -109,7 +109,7 @@ glow :: proc() {
     _ = gp.ParticleSystemSpawn(&system, {
         position = {0, 0.01, 0}, lifetime = {1e6, 1e6}, facing = .GROUND,
         color_start = {{0.15, 0.2, 0.35, 0.8}, {0.15, 0.2, 0.35, 0.8}}, color_end = {{0.15, 0.2, 0.35, 0.8}, {0.15, 0.2, 0.35, 0.8}},
-        size_start = {18, 18}, sprite = {rect = DOT_RECT},
+        size_start = {18, 18}, sprite = {rect = DOT_RECT, trim = DOT_TRIM},
     }, 1)
 }
 
@@ -133,7 +133,7 @@ FOUNTAIN :: gp.SpawnParams{
     position = {-3.5, 0.2, 0}, shape = .DISC, extent = {0.15, 0, 0}, direction = {0, 1, 0}, spread = 0.18, speed = {7, 8.5},
     acceleration = {0, -9.8, 0}, lifetime = {1.5, 1.8},
     color_start = {{0.55, 0.8, 1, 0.9}, {0.9, 0.97, 1, 0.9}}, color_end = {{0.3, 0.5, 1, 0}, {0.5, 0.7, 1, 0}},
-    size_start = {0.09, 0.12}, facing = .VELOCITY, stretch = 0.05, additive = 0.4, sprite = {rect = STREAK_RECT},
+    size_start = {0.09, 0.12}, facing = .VELOCITY, stretch = 0.05, additive = 0.4, sprite = {rect = STREAK_RECT, trim = STREAK_TRIM},
 }
 
 FIRE :: gp.SpawnParams{
@@ -143,7 +143,7 @@ FIRE :: gp.SpawnParams{
     // curve (white hot, yellow, orange, dark red; in at once, out at the end), the tint only varies it per particle
     color_start = {{1, 0.85, 0.6, 0.35}, {1, 0.7, 0.45, 0.35}}, color_end = {{1, 0.85, 0.6, 0.35}, {1, 0.7, 0.45, 0.35}},
     size_start = {0.9, 1.2}, size_end = {0.3, 0.4}, rotation = {0, math.TAU}, spin = {-1.5, 1.5}, additive = 1,
-    sprite = {rect = FLAME_RECT, frame_count = 8, columns = 8},   // frame_rate 0: the 8 frames over each particle's life
+    sprite = {rect = FLAME_RECT, frame_count = 8, columns = 8, trim = FLAME_TRIM},   // frame_rate 0: the 8 frames over each particle's life
     color_curve = CURVE_FLAME,
 }
 
@@ -152,14 +152,14 @@ SMOKE :: gp.SpawnParams{
     acceleration = {0.35, 0.5, 0}, drag = 0.6, lifetime = {3, 4},
     // alpha from the curve: fades in over a fifth of the life (no pop at the top of the fire), then out; grows fast, then settles
     color_start = {{0.3, 0.3, 0.33, 0.55}, {0.4, 0.38, 0.36, 0.55}}, color_end = {{0.55, 0.55, 0.58, 0.55}, {0.5, 0.5, 0.5, 0.55}},
-    size_start = {0.6, 0.8}, size_end = {2.5, 3.2}, rotation = {0, math.TAU}, spin = {-0.3, 0.3}, sprite = {rect = SMOKE_RECT},
+    size_start = {0.6, 0.8}, size_end = {2.5, 3.2}, rotation = {0, math.TAU}, spin = {-0.3, 0.3}, sprite = {rect = SMOKE_RECT, trim = SMOKE_TRIM},
     color_curve = CURVE_SMOKE, size_curve = CURVE_SMOKE_SIZE,
 }
 
 RIPPLE :: gp.SpawnParams{
     position = {-3.5, 0.03, 0}, lifetime = {1.4, 1.4}, facing = .GROUND,
     color_start = {{0.6, 0.85, 1, 0.7}, {0.6, 0.85, 1, 0.7}}, color_end = {{0.6, 0.85, 1, 0}, {0.6, 0.85, 1, 0}},
-    size_start = {0.4, 0.4}, size_end = {3.5, 3.5}, additive = 0.5, sprite = {rect = RING_RECT},
+    size_start = {0.4, 0.4}, size_end = {3.5, 3.5}, additive = 0.5, sprite = {rect = RING_RECT, trim = RING_TRIM},
 }
 
 HUES :: [6][4]f32{{1, 0.35, 0.3, 1}, {0.4, 1, 0.45, 1}, {0.45, 0.6, 1, 1}, {1, 0.85, 0.3, 1}, {0.95, 0.4, 1, 1}, {0.4, 1, 1, 1}}
@@ -172,7 +172,7 @@ firework :: proc() {
     spark: gp.SpawnParams = {
         position = at, shape = .SHELL, extent = {0.1, 0, 0}, speed = {4, 5.5}, acceleration = {0, -3, 0}, drag = 1.3, lifetime = {1.2, 1.8},
         color_start = {hue, {1, 1, 1, 1}}, color_end = {{hue.r, hue.g, hue.b, 0}, {hue.r, hue.g, hue.b, 0}},
-        size_start = {0.18, 0.22}, size_end = {0.05, 0.05}, additive = 1, sprite = {rect = STAR_RECT},
+        size_start = {0.18, 0.22}, size_end = {0.05, 0.05}, additive = 1, sprite = {rect = STAR_RECT, trim = STAR_TRIM},
     }
     last_burst = gp.ParticleSystemSpawn(&system, spark, 260)
     shards: gp.SpawnParams = spark
@@ -182,7 +182,7 @@ firework :: proc() {
     shards.size_start, shards.size_end = {0.12, 0.2}, {}
     shards.spin = {-8, 8}
     shards.additive = 0
-    shards.sprite = {rect = SHARD_RECT, frame_count = 3, columns = 3, random_frame = true}
+    shards.sprite = {rect = SHARD_RECT, frame_count = 3, columns = 3, random_frame = true, trim = SHARD_TRIM}
     _ = gp.ParticleSystemSpawn(&system, shards, 40)
     bursts += 1
 }
