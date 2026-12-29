@@ -44,6 +44,22 @@ test_ibl_of_a_constant_sky :: proc(t: ^testing.T) {
     }
     head_on: [2]f32 = BrdfIntegrate(1, 0.05)
     testing.expectf(t, head_on.x > 0.95 && head_on.y < 0.05, "a smooth surface head on: %v", head_on)
+    // Burley against Lambert's 1: a smooth surface darkens toward a grazing view (fd90 goes to 0), a rough one brightens there (the retro
+    // reflection Burley adds) and is held under 1 head on by the renormalization (1 / 1.51)
+    smooth_head_on: f32 = BurleyIntegrate(1, 0.05)
+    smooth_grazing: f32 = BurleyIntegrate(0.1, 0.05)
+    rough_head_on: f32 = BurleyIntegrate(1, 1)
+    rough_grazing: f32 = BurleyIntegrate(0.1, 1)
+    testing.expectf(t, smooth_head_on > 0.9 && smooth_head_on < 1, "Burley, smooth head on: %v", smooth_head_on)
+    testing.expectf(t, smooth_grazing < 0.6 * smooth_head_on, "Burley, smooth at a grazing angle: %v", smooth_grazing)
+    testing.expectf(t, abs(rough_head_on - 1 / 1.51 * 1.04) < 0.05, "Burley, rough head on: %v", rough_head_on)
+    testing.expectf(t, rough_grazing > 1.2 * rough_head_on, "Burley, rough at a grazing angle: %v", rough_grazing)
+    for y in 0 ..< ENVIRONMENT_LUT_SIZE {
+        for x in 0 ..< ENVIRONMENT_LUT_SIZE {
+            d: f32 = test_ibl_pixels[(ENVIRONMENT_LUT_ROW + y) * ENVIRONMENT_WIDTH + x].z
+            testing.expectf(t, d > 0.05 && d < 1.1, "Burley table (%d, %d) = %v", x, y, d)
+        }
+    }
 }
 
 // A constant sky of luminance L is brought to the ambient asked for

@@ -251,15 +251,15 @@ float3 r_ibl_irradiance(float3 N) {
 	return e;
 }
 
-float2 r_ibl_brdf(float n_dot_v, float roughness) {
+float3 r_ibl_brdf(float n_dot_v, float roughness) {
 	float2 p = clamp(float2(n_dot_v, roughness) * float(R_IBL_LUT_SIZE) - 0.5, 0.0, float(R_IBL_LUT_SIZE - 1));
 	int2 i = int2(p);
 	int2 j = min(i + 1, R_IBL_LUT_SIZE - 1);
 	float2 w = p - float2(i);
-	float2 a = R_IBL_TEXEL(int2(i.x, R_IBL_LUT_ROW + i.y)).rg;
-	float2 b = R_IBL_TEXEL(int2(j.x, R_IBL_LUT_ROW + i.y)).rg;
-	float2 c = R_IBL_TEXEL(int2(i.x, R_IBL_LUT_ROW + j.y)).rg;
-	float2 d = R_IBL_TEXEL(int2(j.x, R_IBL_LUT_ROW + j.y)).rg;
+	float3 a = R_IBL_TEXEL(int2(i.x, R_IBL_LUT_ROW + i.y)).rgb;
+	float3 b = R_IBL_TEXEL(int2(j.x, R_IBL_LUT_ROW + i.y)).rgb;
+	float3 c = R_IBL_TEXEL(int2(i.x, R_IBL_LUT_ROW + j.y)).rgb;
+	float3 d = R_IBL_TEXEL(int2(j.x, R_IBL_LUT_ROW + j.y)).rgb;
 	return lerp(lerp(a, b, w.x), lerp(c, d, w.x), w.y);
 }
 
@@ -271,9 +271,13 @@ float3 r_ibl(float3 N, float3 V, float3 base_color, float metallic, float roughn
 	float3 F = F0 + (F0m - F0) * pow(max(0.0, 1.0 - n_dot_v), 5.0);
 	float3 kD = (1.0 - F) * (1.0 - metallic);
 	float3 irradiance = max(r_ibl_irradiance(N), 0.0);
-	float3 diffuse = kD * base_color * irradiance / PBR_PI;
+	float3 brdf = r_ibl_brdf(n_dot_v, roughness);
+#if defined(R_DIFFUSE_LAMBERT) || defined(R_IBL_LAMBERT)
+	brdf.z = 1.0;
+#endif
+	// the Burley factor of the table (Frostbite's DFG term), see lighting.glsl
+	float3 diffuse = kD * base_color * irradiance * (brdf.z / PBR_PI);
 	float3 prefiltered = r_ibl_specular(R, roughness * R_IBL_MAX_LOD);
-	float2 brdf = r_ibl_brdf(n_dot_v, roughness);
 	return diffuse + prefiltered * (F0 * brdf.x + brdf.y);
 }
 #endif
