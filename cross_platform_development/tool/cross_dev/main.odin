@@ -94,7 +94,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|termux-boot|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|termux-boot|x11-install|x11-check|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -168,6 +168,25 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
             return 1
         }
         fmt.println("Termux:Boot is installed and opened, the boot script is in ~/.termux/boot (it runs after the next start of the phone and its first unlock)")
+        return 0
+    case "x11-install", "x11-check":
+        // Termux:X11 (the app and the X server) and the glibc X libraries; `x11-check` starts the server and connects a glibc client, and prints what OpenGL says
+        link := termux_link(adb, device, dir)
+        say := proc(line: string) { fmt.println(line) }
+        if command == "x11-install" {
+            if failed := cross.AndroidX11Install(link, cross.AndroidDescribe(adb, device), say); failed != "" {
+                fmt.eprintln(failed)
+                return 1
+            }
+            fmt.println("Termux:X11 and the X packages are installed (odin run tool/cross_dev -- android x11-check)")
+            return 0
+        }
+        report, failed := cross.AndroidX11Check(link, say)
+        fmt.println(report)
+        if failed != "" {
+            fmt.eprintln(failed)
+            return 1
+        }
         return 0
     case "termux-setup":
         link, failed := cross.TermuxSetup(adb, cross.AndroidDescribe(adb, device), dir, proc(line: string) { fmt.println(line) })
