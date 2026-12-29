@@ -61,8 +61,13 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
 - [ ] (medium) Specular anti-aliasing for models with normal and roughness maps: geometric specular AA (Tokuyoshi and
   Kaplanyan, after Vlachos and Kaplanyan) in `brdf_evaluate` and `r_ibl`, GLSL and HLSL, and roughness widened from the
   normal map's mip chain when `texture` makes it (Toksvig). Small for box3d (its roughness is 0.30 and up).
-- [ ] (medium) Shadow casters per cascade: cull the casters that cannot reach a cascade (today every opaque shape is drawn
-  into every cascade); measure the shadow pass on the Deck first.
+- [x] (measured 2026-12-29, not built) Shadow casters per cascade. Steam Deck, Karl2D GL, box3d Large Pyramid, AO off / High:
+  every shape into the 4 cascades 2.72 / 6.55 ms, only into cascade 0 2.38 / 6.25 ms, no casters 2.34 / 6.18 ms. Cascade 0 takes
+  every instance too and costs 0.05 ms, so the vertex work that culling removes is under 0.05 ms a cascade; the 0.3 ms of
+  cascades 1 to 3 is rasterizing casters that are inside them.
+- [ ] (medium) The far cascades cost the Deck about 0.3 ms of caster fragments (see above): redraw cascades 2 and 3 every other
+  frame (alternating, the official cascade fit is stable enough to reuse a map for a frame), or give them a lower resolution
+  than the near ones. Compare pictures in motion for shimmer before choosing.
 - [ ] (medium) Burley diffuse as the default in `brdf_evaluate` (Frostbite's renormalized form, roughness drives the
   grazing retroreflection and the diffuse Fresnel), GLSL and HLSL, with Lambert kept as an option (the look of the
   official Box3D samples); the matching diffuse in `r_ibl` if the SH term needs it. Compare pictures of both first; it
