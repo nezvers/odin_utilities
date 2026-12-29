@@ -81,25 +81,59 @@ case "$GL" in *Device:*) echo GL_OK;; esac`
 
 // A demo of the repository (a window program of raylib) built for ARM64, run in Termux:X11 for `seconds` and removed again. A demo that is still running when the time ends worked
 // (exit code 124 of `timeout`); one that ends sooner says why in `output`. With `script` the demo is built with DEMO_TEST: it plays its script with simulated input in the window
-// and ends by itself, exit code 0 = every check passed, 1 = one failed (the time is then only the limit). Odin's raylib for ARM64 is a static library that `-build-mode:obj` does not link, so it is added here;
-// The ARM64 sysroot has no libX11 to link against: `-lm` comes after the library (the link line has it before, and the math calls of raylib then stay unresolved: ignored, they became jumps into an empty PLT slot, SIGILL in `ImageToPOT` of any demo that scales an image); the X calls stay unresolved at link time and the glibc libX11 of the phone is preloaded. OpenGL is the software one (see above).
+// and ends by itself, exit code 0 = every check passed, 1 = one failed (the time is then only the limit).
+// What the link needs: Odin's raylib for ARM64 is a static library that `-build-mode:obj` does not link, so it is added; `-lm` goes after it (the link line has it before, and the
+// math calls of raylib then stay unresolved); the ARM64 sysroot has no libX11 or libGL, so the two libraries are copied from the phone once and linked against (with the symbols
+// ignored instead, calls of `glClear` or `XInternAtom` became jumps to address 0: SIGILL in every demo that calls OpenGL 1.1 functions itself). OpenGL is the software one.
 Phone_Demo :: struct {
     built:  bool,
     ran:    bool,       // still running when the time ended (a script run: the script played to its end, exit code 0)
     output: string,     // what it printed (the last 30 lines), or the build errors
 }
 
+PHONE_LIBS :: []string{"libGL.so.1", "libX11.so.6"}
+
+// The libraries to link a window program against, copied from the phone into a folder here (once). Returns the folder.
+AndroidLinkLibs :: proc(link: Termux_Link) -> (folder, problem: string) {
+    tmp, _ := os.temp_dir(context.temp_allocator)
+    folder = fmt.tprintf("%s/cross_dev_linux/phone_libs", tmp)
+    if !os.exists(folder) && os.make_directory_all(folder) != nil { return "", "cannot make the folder for the phone's libraries" }
+    prefix, ok := TermuxRun(link, "echo $PREFIX")
+    prefix = strings.trim_space(prefix)
+    if !ok || prefix == "" { return "", "the Termux folder is not known" }
+    for name in PHONE_LIBS {
+        local := fmt.tprintf("%s/%s", folder, name)
+        if os.exists(local) { continue }
+        if text, got := TermuxGet(link, fmt.tprintf("%s/glibc/lib/%s", prefix, name), local); !got { return "", fmt.tprintf("%s was not copied from the phone: %s", name, text) }
+    }
+    return folder, ""
+}
+
+DemoLinkFlags :: proc(raylib, libs: string) -> []string {
+    flags := make([]string, 7, context.temp_allocator)
+    flags[0] = LinuxPath(raylib)
+    flags[1] = "-lm"
+    flags[2] = fmt.tprintf("-L%s", LinuxPath(libs))
+    flags[3] = "-Wl,--no-as-needed"
+    flags[4] = "-l:libGL.so.1"
+    flags[5] = "-l:libX11.so.6"
+    flags[6] = "-Wl,--allow-shlib-undefined"
+    return flags
+}
+
 AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, script := false) -> Phone_Demo {
     tmp, _ := os.temp_dir(context.temp_allocator)
+    libs, problem := AndroidLinkLibs(link)
+    if problem != "" { return {output = problem} }
     raylib: string = fmt.tprintf("%s/vendor/raylib/linux-arm64/libraylib.a", strings.trim_right(ODIN_ROOT, "/\\"))
-    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_flags = {"-strict-style", "-vet", "-define:DEMO_TEST=true"} if script else {"-strict-style", "-vet"}, link_flags = {LinuxPath(raylib), "-lm", "-Wl,--unresolved-symbols=ignore-all"},
-        out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone_demo", tmp, ProjectName(package_))})
+    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_flags = {"-strict-style", "-vet", "-define:DEMO_TEST=true"} if script else {"-strict-style", "-vet"},
+        link_flags = DemoLinkFlags(raylib, libs), out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone_demo", tmp, ProjectName(package_))})
     if path == "" { return {output = text} }
     AndroidX11Show(link)
     if started, ok := TermuxRun(link, X11StartScript(), 60 * time.Second); !ok { return {built = true, output = fmt.tprintf("the X server did not start:\n%s", started)} }
     remote: string = "$TMPDIR/phone_demo.bin"
     if copied, ok := TermuxPut(link, path, "phone_demo.bin"); !ok { return {built = true, output = fmt.tprintf("copy failed: %s", copied)} }
-    command: string = fmt.tprintf(`mv phone_demo.bin %s && chmod +x %s && cd "$TMPDIR" && export DISPLAY=:0 XDG_RUNTIME_DIR="$TMPDIR" LIBGL_ALWAYS_SOFTWARE=1; timeout %d env -u LD_PRELOAD "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" --preload "$PREFIX/glibc/lib/libX11.so.6" %s 2>&1 | tail -n 30; echo "EXIT=${{PIPESTATUS[0]}}"; rm -f %s`,
+    command: string = fmt.tprintf(`mv phone_demo.bin %s && chmod +x %s && cd "$TMPDIR" && export DISPLAY=:0 XDG_RUNTIME_DIR="$TMPDIR" LIBGL_ALWAYS_SOFTWARE=1; timeout %d grun %s 2>&1 | tail -n 30; echo "EXIT=${{PIPESTATUS[0]}}"; rm -f %s`,
         remote, remote, seconds, remote, remote)
     output, _ := TermuxRun(link, command, time.Duration(seconds + 90) * time.Second)
     return {built = true, ran = strings.contains(output, "EXIT=0" if script else "EXIT=124"), output = output}
@@ -122,5 +156,7 @@ test_x11_scripts :: proc(t: ^testing.T) {
     testing.expect(t, strings.contains(X11ClientScript(), "GL_OK") && strings.contains(X11ClientScript(), "LIBGL_ALWAYS_SOFTWARE=1"))
     testing.expect(t, strings.contains(X11InstallScript(), "libxml2.so.2"))
     testing.expect(t, strings.contains(X11StartScript(), "rm -f"))
+    flags := DemoLinkFlags("/o/vendor/libraylib.a", "/tmp/libs")
+    testing.expect(t, len(flags) == 7 && flags[1] == "-lm" && strings.contains(flags[2], "-L/tmp/libs"))
     testing.expect_value(t, len(X11_APK_SHA256), 64)
 }
