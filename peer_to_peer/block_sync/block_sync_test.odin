@@ -302,7 +302,7 @@ ResyncSeekOverManyWindowsTest :: proc(t: ^testing.T) {
 }
 
 // The search over an old copy that has nothing in common with the new file (every byte is a lookup that misses): the table of a 512 MiB file (1M blocks) with a 64 MiB old copy.
-// It prints the speed; the claim is only a floor that holds in a test build (no optimization) on a 2009 laptop CPU (17 MB/s there; 53 MB/s optimized, 295 MB/s on a 2024 desktop).
+// It prints the speed; the claim is only a floor that holds in a test build (no optimization) on a 2009 laptop CPU and on a 2017 phone (17 and 4 MB/s there; 53 MB/s optimized, 295 MB/s on a 2024 desktop).
 @(test)
 ResyncSeekSpeedTest :: proc(t: ^testing.T) {
     BLOCKS :: 1 << 20
@@ -330,5 +330,5 @@ ResyncSeekSpeedTest :: proc(t: ^testing.T) {
     seconds := time.duration_seconds(time.tick_since(started))
     testing.expect(t, !receiver.failed && seek.found == 0)
     fmt.printfln("seek speed: %.0f MB/s (%d MiB of old copy, %d hashes)", f64(OLD) / 1e6 / seconds, OLD >> 20, BLOCKS)
-    testing.expect(t, f64(OLD) / 1e6 / seconds > 5, "the search does not crawl")
+    testing.expect(t, f64(OLD) / 1e6 / seconds > 2, "the search does not crawl")
 }
