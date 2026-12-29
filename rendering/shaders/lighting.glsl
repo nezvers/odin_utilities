@@ -42,7 +42,17 @@ vec3 brdf_evaluate(vec3 N, vec3 V, vec3 L, vec3 sun_radiance, vec3 base_color, f
 	float Vis = pbrVisibilitySmithCorrelated(n_dot_v, n_dot_l, alpha);
 	vec3 F = pbrFresnelSchlick(v_dot_h, f0);
 	vec3 specular = D * Vis * F;
+#ifdef R_DIFFUSE_LAMBERT
 	vec3 diffuse = (vec3(1.0) - F) * (1.0 - metallic) * base_color / PBR_PI;
+#else
+	// Burley, renormalized (Frostbite, Lagarde 2014): the diffuse Fresnel of light and view scatter replaces (1 - F)
+	float energy_bias = 0.5 * perc;
+	float energy_factor = mix(1.0, 1.0 / 1.51, perc);
+	float fd90 = energy_bias + 2.0 * v_dot_h * v_dot_h * perc;
+	float light_scatter = 1.0 + (fd90 - 1.0) * pow(1.0 - n_dot_l, 5.0);
+	float view_scatter = 1.0 + (fd90 - 1.0) * pow(1.0 - n_dot_v, 5.0);
+	vec3 diffuse = (light_scatter * view_scatter * energy_factor) * (1.0 - metallic) * base_color / PBR_PI;
+#endif
 	return (diffuse + specular) * sun_radiance * n_dot_l;
 }
 

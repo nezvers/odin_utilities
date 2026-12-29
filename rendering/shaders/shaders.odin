@@ -6,8 +6,15 @@ import "core:fmt"
 // the lighting arithmetic of the official Box3D samples (Cook-Torrance sun term, AgX tone map, Preetham sky, the 16 tap 7x7 shadow kernel). GLSL 3.30 /
 // ES 3.00 for raylib, Karl2D's GL and WebGL 2 backends; HLSL for Karl2D's D3D11 backend. Imports nothing.
 
-LIGHTING_GLSL :: #load("lighting.glsl", string)
-LIGHTING_HLSL :: #load("lighting.hlsl", string)
+// The diffuse term of `brdf_evaluate`: "burley" (the default: Frostbite's renormalized Disney diffuse, Lagarde 2014; roughness gives
+// the grazing retroreflection and the diffuse Fresnel) or "lambert" (the look of the official Box3D samples)
+R_DIFFUSE :: #config(R_DIFFUSE, "burley")
+#assert(R_DIFFUSE == "burley" || R_DIFFUSE == "lambert")
+@(private="file")
+DIFFUSE_DEFINE :: "#define R_DIFFUSE_LAMBERT\n" when R_DIFFUSE == "lambert" else ""
+
+LIGHTING_GLSL :: DIFFUSE_DEFINE + #load("lighting.glsl", string)
+LIGHTING_HLSL :: DIFFUSE_DEFINE + #load("lighting.hlsl", string)
 // Ground truth ambient occlusion as full screen passes (`r_gtao_prefilter`, `r_gtao_main`, `r_gtao_denoise`; the drawer defines the reads, see the file)
 AMBIENT_OCCLUSION_GLSL :: #load("ambient_occlusion.glsl", string)
 AMBIENT_OCCLUSION_HLSL :: #load("ambient_occlusion.hlsl", string)
