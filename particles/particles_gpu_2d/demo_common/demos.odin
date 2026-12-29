@@ -5,5 +5,9 @@ package demo_common
 
 import kit "../../../demo_kit"
 
+// `-define:PARTICLES_GLINT_MEASURE=true`: the dust demo's script swapped for one that times 8 000 still glints drawn trimmed and over
+// their whole frames (demo_dust.odin, `glint_measure_script`; with `-define:DEMO_TEST=true -define:DEMO_VSYNC=false`)
+PARTICLES_GLINT_MEASURE :: #config(PARTICLES_GLINT_MEASURE, false)
+
 // Filled by buildScript (demo_dust.odin): the script is chosen at start (desktop or browser)
 demos: [1]kit.Demo

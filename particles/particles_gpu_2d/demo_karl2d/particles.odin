@@ -11,10 +11,11 @@ import rk "../../../rendering/glue_karl2d"
 drawer: gk.Drawer
 atlas: k2.Texture
 target: rk.RenderTarget
+sync_target: rk.RenderTarget
 uploaded: int
 
 particlesInstall :: proc() {
-    demo_common.particles_drawer = {name = "Karl2D through its 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, pixels = particlesPixels, uploaded = particlesUploaded}
+    demo_common.particles_drawer = {name = "Karl2D through its 3D layer, an instance buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync}
 }
 
 particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
@@ -31,11 +32,12 @@ particlesUnload :: proc() {
     gk.DrawerUnload(&drawer)
     if atlas != k2.TEXTURE_NONE { k2.destroy_texture(atlas) }
     rk.TargetUnload(&target)
+    rk.TargetUnload(&sync_target)
     atlas = k2.TEXTURE_NONE
 }
 
 particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, background: [3]u8, y_up: bool) -> (native: rawptr, flipped: bool) {
-    if !rk.TargetFit(&target, width, height) { return nil, false }
+    if !rk.TargetFit(&target, width, height, .RGBA_8_Norm) { return nil, false }
     k2.set_render_texture(target.texture)
     k2.clear({background.r, background.g, background.b, 255})
     // the shader places the quads in pixels of the 2D camera: the 3D camera of the scene does not matter
@@ -50,6 +52,16 @@ particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, ba
 
 particlesPixels :: proc(width, height: int, out: []u8) {
     rk.TargetRead(&target, out)
+}
+
+// a read of a 1 x 1 target after a clear: the GPU runs in order, so it returns when the work sent before is done
+particlesSync :: proc() {
+    if !rk.TargetFit(&sync_target, 1, 1) { return }
+    k2.set_render_texture(sync_target.texture)
+    k2.clear(k2.BLACK)
+    pixel: [4]u8
+    rk.TargetRead(&sync_target, pixel[:])
+    k2.set_render_texture(nil)
 }
 
 particlesUploaded :: proc() -> int {

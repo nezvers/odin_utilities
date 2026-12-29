@@ -11,9 +11,10 @@ import rr "../../../rendering/glue_raylib"
 drawer: gr.Drawer
 atlas: rl.Texture2D
 target: rr.RenderTarget
+sync_target: rr.RenderTarget
 
 particlesInstall :: proc() {
-    demo_common.particles_drawer = {name = "raylib, a GPU buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, pixels = particlesPixels, uploaded = particlesUploaded}
+    demo_common.particles_drawer = {name = "raylib, a GPU buffer that keeps the ring", init = particlesInit, unload = particlesUnload, render = particlesRender, pixels = particlesPixels, uploaded = particlesUploaded, sync = particlesSync}
 }
 
 particlesInit :: proc(pixels: []u8, width, height: int, capacity: int) -> bool {
@@ -27,6 +28,7 @@ particlesUnload :: proc() {
     gr.DrawerUnload(&drawer)
     if atlas.id != 0 { rl.UnloadTexture(atlas) }
     rr.TargetUnload(&target)
+    rr.TargetUnload(&sync_target)
     atlas = {}
 }
 
@@ -49,6 +51,16 @@ particlesRender :: proc(s: ^gp.ParticleSystem, width, height: int, snap: f32, ba
 
 particlesPixels :: proc(width, height: int, out: []u8) {
     rr.TargetRead(&target, out)
+}
+
+// a read of a 1 x 1 target after a clear: the GPU runs in order, so it returns when the work sent before is done
+particlesSync :: proc() {
+    if !rr.TargetFit(&sync_target, 1, 1) { return }
+    rl.BeginTextureMode(sync_target.texture)
+    rl.ClearBackground(rl.BLACK)
+    rl.EndTextureMode()
+    pixel: [4]u8
+    rr.TargetRead(&sync_target, pixel[:])
 }
 
 particlesUploaded :: proc() -> int {

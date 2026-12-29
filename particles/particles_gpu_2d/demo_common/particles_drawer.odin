@@ -17,6 +17,8 @@ ParticlesDrawer :: struct {
     pixels: proc(width, height: int, out: []u8),
     // bytes the last render copied to the GPU
     uploaded: proc() -> int,
+    // waits until the GPU has done what was sent to it (a read of a 1 x 1 render texture; the GPU runs in order): for measurements
+    sync:     proc(),
 }
 
 particles_drawer: ParticlesDrawer
