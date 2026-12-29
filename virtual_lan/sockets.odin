@@ -35,13 +35,13 @@ UdpOpen :: proc(port: u16, group: [4]u8 = {}) -> (socket: net.UDP_Socket, ok: bo
 
 // Whether this computer receives its own broadcasts. A firewall that drops incoming traffic (ufw, on by default on some Linux systems) drops them too, so a game next to us would not hear what we
 // send. Waits up to 50 ms, only on a computer that does not receive it; a computer without a network says no as well.
-BroadcastHeard :: proc() -> bool {
+BroadcastHeard :: proc(target: net.IP4_Address = {255, 255, 255, 255}) -> bool {
     probe, ok := UdpOpen(0)
     if !ok { return true }
     defer net.close(probe)
     if net.set_blocking(probe, true) != nil || net.set_option(probe, .Receive_Timeout, 50 * time.Millisecond) != nil { return true }
     word: string = "fake_lan probe"
-    if _, error := net.send_udp(probe, transmute([]byte)word, {net.IP4_Address{255, 255, 255, 255}, int(UdpPort(probe))}); error != nil { return false }
+    if _, error := net.send_udp(probe, transmute([]byte)word, {target, int(UdpPort(probe))}); error != nil { return false }
     buffer: [32]byte
     n, _, error := net.recv_udp(probe, buffer[:])
     return error == nil && string(buffer[:n]) == word

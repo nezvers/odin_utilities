@@ -101,6 +101,7 @@ FakeLan :: struct {
     port_shift: int,                        // guest: listens (and announces) on the game's port plus this; the host's game still gets the game's own port. For one computer playing both roles (tests, debugging)
     emit: net.UDP_Socket,                   // guest: sends the announcements again
     emit_open: bool,
+    local_broadcast_heard: bool,            // a datagram to `LOCAL_BROADCAST` comes back to this computer (not on Android)
     broadcast_blocked: bool,                // this computer does not receive its own broadcasts (a firewall): the guest also delivers announcements to the local addresses
     learned: [DYNAMIC_MAX]u16,              // TCP ports the announcements named (host: allowed, guest: listening)
     learned_count: int,
@@ -568,6 +569,7 @@ guestApply :: proc(lan: ^FakeLan, profile: Profile) {
         if lan.emit_open { emitPortAdd(UdpPort(lan.emit)) }
     }
     lan.broadcast_blocked = lan.profile.announce_count > 0 && !BroadcastHeard()
+    lan.local_broadcast_heard = BroadcastHeard(LOCAL_BROADCAST)
     if lan.broadcast_blocked { LanLog(lan, "firewall: announcements go to local addresses too") }
 }
 
@@ -702,6 +704,8 @@ guestAnnounce :: proc(lan: ^FakeLan, index: int, payload: []byte) {
         // (measured), a plain datagram does
         local: net.IP4_Address = LOCAL_BROADCAST if announce.group == {} else net.IP4_Loopback
         net.send_udp(lan.emit, payload, {local, port})
+        // a system that takes a send to 127.255.255.255 and delivers it nowhere (Android, measured) gets the plain loopback too
+        if !lan.local_broadcast_heard && local != net.IP4_Loopback { net.send_udp(lan.emit, payload, {net.IP4_Loopback, port}) }
     }
     lan.stats.announces += 1
     if announce.flags != {} {
