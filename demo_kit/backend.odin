@@ -33,6 +33,9 @@ Stats :: struct {
 
 Backend :: struct {
     name: string,
+    // a second folder of pictures beside `name`'s (Karl2D on GL: "karl2d_gl"): a picture there is compared instead of the shared one, and
+    // an update writes one there only when this backend draws the picture differently (capture.odin)
+    capture_variant: string,
     state: rawptr,                          // the backend's own data
     headless: bool,                         // nothing is shown, a Player drives the input
     drop_supported: bool,                   // the backend pushes the files that are dropped on its window into `drops` (drop.odin)
