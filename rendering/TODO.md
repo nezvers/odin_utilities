@@ -79,9 +79,17 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
   screen size in the vertex shader, both need two draws of the whole ring, and the vertex work is what the Deck pays most for at high
   counts (DRAW row at 500 000: 5.9 ms on Karl2D GL there, 0.6 on a desktop GPU); a second system costs only its own particles. Needs the
   drawer hook to take two systems (or the half system as a field) and the captures again.
-- [ ] (medium) Specular anti-aliasing for models with normal and roughness maps: geometric specular AA (Tokuyoshi and
-  Kaplanyan, after Vlachos and Kaplanyan) in `brdf_evaluate` and `r_ibl`, GLSL and HLSL, and roughness widened from the
-  normal map's mip chain when `texture` makes it (Toksvig). Small for box3d (its roughness is 0.30 and up).
+- [x] (tried 2026-12-29, not kept) Specular anti-aliasing for models with normal maps. Built: `r_specular_aa` (GLSL and HLSL) in the
+  model shaders of both glues, the geometric term of Tokuyoshi and Kaplanyan with Filament's constants (variance 0.15, at most 0.2) plus
+  Toksvig (vMF, alpha^2 += 2 / kappa) from a normal map chain whose alpha is the length of the average of the unit normals under a texel,
+  worked out in floats (the length of 8 bit texels carries their rounding: up to 0.5 % short, a roughness floor of about 0.3). Judged on
+  a smooth gold torus (roughness 0.15) at 6, 12 and 20 times its framing distance, 8 frames turning, raylib, sun and sky light, against
+  the same view drawn at 4 x 4 the size and box filtered (the truth). Mean error of 255, hammered normal map (every texel tilted up to
+  20 degrees), off / full / Toksvig only / geometric only: x6 8.4 / 10.7 / 10.6 / 8.4, x12 7.8 / 11.5 / 10.6 / 8.7, x20 8.6 / 12.2 /
+  9.3 / 9.6; flicker beyond the truth's own under 1 of 255 in every form (0.97 / 0.97 at x6). A map of stripes tilted 45 degrees both
+  ways: off 36.1 / 37.0 / 24.3, full 44.4 / 50.0 / 39.7 (one wide lobe stands badly for two sharp ones). These shaders have no
+  sparkle to remove (Blinn Phong highlight, split sum sky light that darkens a rougher metal), so the widened roughness only moves
+  pixels away from the truth. Worth measuring again if a GGX sun term with sharp highlights on normal mapped models comes.
 - [x] (measured 2026-12-29, not built) Shadow casters per cascade. Steam Deck, Karl2D GL, box3d Large Pyramid, AO off / High:
   every shape into the 4 cascades 2.72 / 6.55 ms, only into cascade 0 2.38 / 6.25 ms, no casters 2.34 / 6.18 ms. Cascade 0 takes
   every instance too and costs 0.05 ms, so the vertex work that culling removes is under 0.05 ms a cascade; the 0.3 ms of
