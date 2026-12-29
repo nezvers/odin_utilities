@@ -13,8 +13,15 @@ R_DIFFUSE :: #config(R_DIFFUSE, "burley")
 @(private="file")
 DIFFUSE_DEFINE :: "#define R_DIFFUSE_LAMBERT\n" when R_DIFFUSE == "lambert" else ""
 
-LIGHTING_GLSL :: DIFFUSE_DEFINE + #load("lighting.glsl", string)
-LIGHTING_HLSL :: DIFFUSE_DEFINE + #load("lighting.hlsl", string)
+// The curve of `r_tonemap`: "gt" (the default: Uchimura's Gran Turismo curve, a linear middle, a contrast toe and a smooth shoulder,
+// then sRGB) or "agx" (the curve of the official Box3D samples, which desaturates; they add saturation 1.4)
+R_TONE_CURVE :: #config(R_TONE_CURVE, "gt")
+#assert(R_TONE_CURVE == "gt" || R_TONE_CURVE == "agx")
+@(private="file")
+TONE_DEFINE :: "#define R_TONE_AGX\n" when R_TONE_CURVE == "agx" else ""
+
+LIGHTING_GLSL :: DIFFUSE_DEFINE + TONE_DEFINE + #load("lighting.glsl", string)
+LIGHTING_HLSL :: DIFFUSE_DEFINE + TONE_DEFINE + #load("lighting.hlsl", string)
 // Ground truth ambient occlusion as full screen passes (`r_gtao_prefilter`, `r_gtao_main`, `r_gtao_denoise`; the drawer defines the reads, see the file)
 AMBIENT_OCCLUSION_GLSL :: #load("ambient_occlusion.glsl", string)
 AMBIENT_OCCLUSION_HLSL :: #load("ambient_occlusion.hlsl", string)

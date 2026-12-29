@@ -27,7 +27,8 @@ GPU_SUN_DIRECTION :: Vec3{0.5, 0.8, 0.4}
 GPU_SUN_COLOR :: Vec3{8.0, 7.6, 6.8}
 GPU_SUN_STRENGTH :: 0.8
 GPU_EXPOSURE_EV :: -2.5
-GPU_SATURATION :: 1.4
+// 1.4 is the official samples' answer to AgX's desaturation; the GT curve (rendering's default) keeps the colours
+GPU_SATURATION :: 1.4 when rshaders.R_TONE_CURVE == "agx" else 1.0
 GPU_GRID_CELL :: 1.0                 // BOX3D_GROUND_GRID_CELL_SIZE
 GPU_FLAT_AMBIENT :: 0.10            // sun.ambient: the flat ambient of the official shaders when the IBL is off
 

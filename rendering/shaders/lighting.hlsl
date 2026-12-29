@@ -79,10 +79,39 @@ float3 agxLook(float3 v, float saturation) {
 	return luma + saturation * (v - luma);
 }
 
+// Uchimura 2017 (GT Sport), the constants of the talk; linear light in, linear display light out
+float3 gtCurve(float3 x) {
+	const float P = 1.0;
+	const float a = 1.0;
+	const float m = 0.22;
+	const float l = 0.4;
+	const float c = 1.33;
+	const float b = 0.0;
+	float l0 = ((P - m) * l) / a;
+	float S0 = m + l0;
+	float S1 = m + a * l0;
+	float CP = -(a * P) / (P - S1) / P;
+	float3 w0 = 1.0 - smoothstep(0.0, m, x);
+	float3 w2 = step(m + l0, x);
+	float3 w1 = 1.0 - w0 - w2;
+	float3 T = m * pow(x / m, c) + b;
+	float3 S = P - (P - S1) * exp(CP * (x - S0));
+	float3 L = m + a * (x - m);
+	return T * w0 + L * w1 + S * w2;
+}
+
+float3 srgbEncode(float3 c) {
+	return lerp(12.92 * c, 1.055 * pow(c, 1.0 / 2.4) - 0.055, step(0.0031308, c));
+}
+
 float3 r_tonemap(float3 hdr, float2 tone) {
 	if (tone.y < 0.0) return hdr;
 	hdr *= exp2(tone.x);
+#ifdef R_TONE_AGX
 	return saturate(agxOutset(agxLook(agx(hdr), tone.y)));
+#else
+	return saturate(agxLook(srgbEncode(saturate(gtCurve(max(hdr, 0.0)))), tone.y));
+#endif
 }
 
 float preethamPerez(float cos_theta, float cos_gamma, float gamma, float A, float B, float C, float D, float E) {
