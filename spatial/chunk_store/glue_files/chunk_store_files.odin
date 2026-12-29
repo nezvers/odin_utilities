@@ -19,6 +19,7 @@ package chunk_store_files
 import "core:fmt"
 import "core:os"
 import "core:slice"
+import dirs "../../../make_directories"
 import cs ".."
 
 Files :: struct {
@@ -38,7 +39,7 @@ HEADER_BYTES :: 16
 ChunkFilesOpen :: proc(files: ^Files, folder: string, generator: cs.GenerateProc = nil, generator_user: rawptr = nil) -> bool {
     files^ = {folder = folder, generator = generator, generator_user = generator_user}
     if os.exists(folder) { return true }
-    return os.make_directory_all(folder) == nil
+    return dirs.DirsMake(folder) == nil
 }
 
 // The path of a chunk's file, built in `buffer` (512 bytes are enough for a folder of ordinary length).
