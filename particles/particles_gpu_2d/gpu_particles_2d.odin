@@ -53,7 +53,7 @@ GpuParticle :: struct {
     color_start:   f32,    // row 5: tint at birth, r + g * 256 + b * 65536
     color_end:     f32,    //        tint at death, linear in between
     alphas:        f32,    //        alpha at birth + alpha at death * 256 + flags * 65536
-    curves:        f32,    //        colour curve + size curve * CURVES_MAX (0: linear; ParticleCurves)
+    curves:        f32,    //        colour curve + size curve * CURVES_MAX + TRIM_STEP * the trim id of frame 0 (0: linear, untrimmed; ParticleCurves)
 }
 #assert(size_of(GpuParticle) == PARTICLE_BYTES)
 
@@ -70,7 +70,16 @@ CURVES_MAX :: 16
 ParticleCurves :: struct {
     origin: [2]f32,
     rows:   [][CURVE_WIDTH][4]u8,
+    // the trim table (`ParticleTrimBake`, as particles_gpu_3d has it): entry k (trim id k + 1) at pixel (trim_origin.x + k, trim_origin.y),
+    // the box of a sprite frame's drawn texels as shares of the frame (x0, y0, x1, y1 over 255, rows down). A quad is drawn over that box
+    // only, so the empty part of a sprite costs no fill (a round puff a fifth of its quad, a spark or shard most of it).
+    trim_origin: [2]f32,
+    trims:       [][4]u8,
 }
+
+// `GpuParticle.curves` holds the curve ids below this and the trim id above it (trim ids under 65536: under 2^24, exact in a float)
+TRIM_STEP :: CURVES_MAX * CURVES_MAX
+TRIMS_MAX :: 65535
 
 // A point of a curve: the value at a share of the life (0..1); between two keys the value goes linearly.
 CurveKey :: struct {
@@ -95,6 +104,7 @@ Sprite :: struct {
     rect:         [4]f32, // frame 0: x, y, width, height in pixels
     frame_count:  int,    // 0 or 1: a still picture
     columns:      int,    // frames per row of the strip (0: all in one row)
+    trim:         int,    // the trim id of frame 0 (frame n is trim + n, ParticleTrimBake); 0: the quad covers the whole frame
     frame_rate:   f32,    // frames per second, looping; 0: spread over the lifetime
     random_frame: bool,   // each particle shows one frame picked at random, not an animation
 }
@@ -211,6 +221,8 @@ ParticleState :: struct {
     rotation: f32,
     frame:    int,
     rect:     [4]f32, // the frame's rect in the atlas, pixels
+    box:      [4]f32, // the part of the frame that is drawn, shares of it (x0, y0, x1, y1, rows down); the whole frame without a trim
+    trimmed:  bool,   // the box came from the trim table (an empty frame's box is all zero: a quad of no area)
 }
 
 // Gets a system ready on `buffer` (the ring: its length is the most particles alive at once); `seed` makes the random picks repeatable.
@@ -446,8 +458,9 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32, curves: ParticleCurves = {})
     start8, end8, flags := ParticleColors(p)
     start: [4]f32 = {f32(start8.r), f32(start8.g), f32(start8.b), f32(start8.a)} / 255
     end: [4]f32 = {f32(end8.r), f32(end8.g), f32(end8.b), f32(end8.a)} / 255
+    trim: int = int(p.curves) / TRIM_STEP
     color_curve: int = int(p.curves) % CURVES_MAX
-    size_curve: int = int(p.curves) / CURVES_MAX
+    size_curve: int = int(p.curves) / CURVES_MAX % CURVES_MAX
     state.color = start + (end - start) * state.t
     if color_curve > 0 {
         state.color *= ParticleCurveSample(curves, color_curve, state.t)
@@ -473,7 +486,46 @@ ParticleEvaluate :: proc(p: GpuParticle, time: f32, curves: ParticleCurves = {})
     row: f32 = math.floor(frame / columns)
     state.frame = int(frame)
     state.rect = {rect.x + (frame - row * columns) * rect.z, rect.y + row * rect.w, rect.z, rect.w}
+    state.box = {0, 0, 1, 1}
+    entry: int = trim - 1 + int(frame)
+    if trim > 0 && entry < len(curves.trims) {
+        b: [4]u8 = curves.trims[entry]
+        state.box = {f32(b[0]), f32(b[1]), f32(b[2]), f32(b[3])} / 255
+        state.trimmed = true
+    }
     return
+}
+
+// Writes the trim boxes of a sprite's frames into `out` (one entry a frame, frame_count of them; the sprite's `trim` is the id of the first,
+// its index + 1): the box of the texels with alpha, half a texel wider on each side (what bilinear sampling still reaches), as shares of the
+// frame rounded outward to 1/255. A frame with nothing drawn gets an empty box (a quad of no area). `pixels` is the RGBA8 atlas, `width` its
+// width in pixels. The same as particles_gpu_3d's.
+ParticleTrimBake :: proc(pixels: []u8, width: int, sprite: Sprite, out: [][4]u8) {
+    frames: int = max(sprite.frame_count, 1)
+    columns: int = sprite.columns if sprite.columns > 0 else frames
+    assert(len(out) >= frames)
+    w: int = int(sprite.rect.z)
+    h: int = int(sprite.rect.w)
+    for f in 0 ..< frames {
+        x_start: int = int(sprite.rect.x) + (f % columns) * w
+        y_start: int = int(sprite.rect.y) + (f / columns) * h
+        x0, y0, x1, y1: int = w, h, 0, 0
+        for y in 0 ..< h {
+            for x in 0 ..< w {
+                if pixels[((y_start + y) * width + x_start + x) * 4 + 3] == 0 {
+                    continue
+                }
+                x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x + 1), max(y1, y + 1)
+            }
+        }
+        if x1 <= x0 {
+            out[f] = {}
+            continue
+        }
+        lo: [2]f32 = {max((f32(x0) - 0.5) / f32(w), 0), max((f32(y0) - 0.5) / f32(h), 0)}
+        hi: [2]f32 = {min((f32(x1) + 0.5) / f32(w), 1), min((f32(y1) + 0.5) / f32(h), 1)}
+        out[f] = {u8(math.floor(lo.x * 255)), u8(math.floor(lo.y * 255)), u8(math.ceil(hi.x * 255)), u8(math.ceil(hi.y * 255))}
+    }
 }
 
 // The value of curve `id` at the share `life` (0..1) of the life: the two pixels around it mixed, as the shaders do with texelFetch (8 bit
@@ -523,11 +575,18 @@ ParticleCurveBake :: proc(row: ^[CURVE_WIDTH][4]u8, keys: []CurveKey) {
 PARTICLE_2D_GLSL :: #load("shaders/particle_2d.glsl", string)
 
 // Where corner (0..1, 0 = the frame's top left) of a living particle's quad is, and which atlas pixel it samples: the placement of the vertex
-// shader (raylib's DrawTexturePro with the CPU library's flips). `snap` > 0 rounds the position to a grid of that many pixels first.
+// shader (raylib's DrawTexturePro with the CPU library's flips). `snap` > 0 rounds the position to a grid of that many pixels first. With a
+// trim box (`ParticleState.box`) the corner is moved into it first: the box is in the frame's texels, so a flipped particle mirrors it.
 //
 // `y_up`: the world's y grows upwards (Karl2D's `Camera.flip_y`): the origin is measured from the frame's bottom left, so with origin 0 the
 // bottom left corner is at the position as Karl2D draws a texture, the picture stays upright and a rotation turns counter clockwise.
-ParticleCorner :: proc(p: GpuParticle, state: ParticleState, corner: [2]f32, snap: f32 = 0, y_up: bool = false) -> (world: [2]f32, atlas: [2]f32) {
+ParticleCorner :: proc(p: GpuParticle, state: ParticleState, quad_corner: [2]f32, snap: f32 = 0, y_up: bool = false) -> (world: [2]f32, atlas: [2]f32) {
+    corner: [2]f32 = quad_corner
+    sample: [2]f32 = {1 - corner.x if state.scale.x < 0 else corner.x, 1 - corner.y if state.scale.y < 0 else corner.y}
+    if state.trimmed {
+        sample = state.box.xy + (state.box.zw - state.box.xy) * sample
+        corner = {1 - sample.x if state.scale.x < 0 else sample.x, 1 - sample.y if state.scale.y < 0 else sample.y}
+    }
     position: [2]f32 = state.position
     if snap > 0 {
         position = {math.floor(position.x / snap + 0.5), math.floor(position.y / snap + 0.5)} * snap
@@ -539,7 +598,6 @@ ParticleCorner :: proc(p: GpuParticle, state: ParticleState, corner: [2]f32, sna
     c: f32 = math.cos(state.rotation)
     s: f32 = math.sin(state.rotation)
     world = position + {local.x * c - local.y * s, local.x * s + local.y * c}
-    sample: [2]f32 = {1 - corner.x if state.scale.x < 0 else corner.x, 1 - corner.y if state.scale.y < 0 else corner.y}
     atlas = state.rect.xy + sample * size
     return
 }
@@ -654,17 +712,21 @@ particleMake :: proc(s: ^ParticleSystem, params: SpawnParams, born: f32) -> GpuP
     sprite: Sprite = params.sprite
     frames: int = clamp(sprite.frame_count, 1, 65535)
     columns: int = clamp(sprite.columns if sprite.columns > 0 else frames, 1, 255)
+    assert(sprite.trim >= 0 && sprite.trim + frames - 1 <= TRIMS_MAX)
+    trim: int = sprite.trim
     if sprite.random_frame && frames > 1 {
         frame: int = min(int(random01(s) * f32(frames)), frames - 1)
         rect: [4]f32 = sprite.rect
         rect.x += f32(frame % columns) * rect.z
         rect.y += f32(frame / columns) * rect.w
         ParticleSetFrames(&p, rect, 1, 1, 0)
+        // the frame is fixed at the spawn, so is its trim box
+        trim = trim + frame if trim > 0 else 0
     } else {
         ParticleSetFrames(&p, sprite.rect, frames, columns, sprite.frame_rate)
     }
     ParticleSetColors(&p, color_start, color_end, FLAG_FADE if params.fade else 0)
     assert(params.color_curve >= 0 && params.color_curve < CURVES_MAX && params.size_curve >= 0 && params.size_curve < CURVES_MAX)
-    p.curves = f32(params.color_curve + CURVES_MAX * params.size_curve)
+    p.curves = f32(params.color_curve + CURVES_MAX * params.size_curve + TRIM_STEP * trim)
     return p
 }

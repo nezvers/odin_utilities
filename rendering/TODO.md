@@ -63,7 +63,8 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
     the rest is the circle in the square (78.5 %), and a quad shrunk to each splat's opacity (alpha under 1/255 beyond
     `r^2 = -ln(EDGE + (1 - EDGE) / (255 a)) / 2`) saves only 4 to 8 % of the fragments. An octagon would double the vertex work of a vertex
     stage that evaluates the harmonics, and the splat GPU draw is not the limit there (0 to 1.8 ms at 200 000, the instance fill on the CPU is).
-- [ ] (medium) particles_gpu_2d trim boxes as particles_gpu_3d has them (its sprites are the same kind of quads).
+- [x] (done 2026-12-29) particles_gpu_2d trim boxes as particles_gpu_3d has them (`Sprite.trim`, the id in `GpuParticle.curves`; a flipped
+  particle draws over the mirrored box).
 - [x] (done 2026-12-29) A half resolution pass for big soft particles: particles_gpu_3d `HalfPass` in both glues (nearest depth of each 2 x 2
   block, the depth test in the shader, a composite that mixes the half pixels of the nearest surface; one layer, not the Fox Engine's two).
   SMOKE against HALF, 1280 x 720, desktop GPU: raylib 0.53-0.66 -> 0.22-0.27 ms at 10 000, 1.08 -> 0.68 at 500 000; Karl2D D3D11 0.65 ->
