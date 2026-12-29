@@ -655,6 +655,21 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     }
     rlgl.DrawRenderBatchActive()
     rlgl.EnableDepthTest()
+    if frame.msaa_prepass && msaa {
+        // depth only into the samples: the shading below then passes LEQUAL only where it is what is seen
+        rr.ColorWrites(false)
+        for kind in b3o.GpuKind {
+            opaque, _ := b3o.GpuSceneInstances(kind)
+            if len(opaque) == 0 { continue }
+            count: int = uploadKind(r, opaque)
+            programUse(r, &r.depths[kind], frame, view_proj)
+            if kind == .CUBE { rlgl.EnableBackfaceCulling() } else { rlgl.DisableBackfaceCulling() }
+            drawInstances(r, kind, count)
+            rlgl.DisableShader()
+        }
+        rlgl.DrawRenderBatchActive()
+        rr.ColorWrites(true)
+    }
     for kind in b3o.GpuKind {
         opaque, _ := b3o.GpuSceneInstances(kind)
         drawKind(r, kind, opaque, scene, view_proj, msaa)

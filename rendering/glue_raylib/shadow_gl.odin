@@ -51,9 +51,16 @@ GpuWait :: proc() {
     glFinish()
 }
 
+// Colour writes on or off (a depth only pass into a target with colour); call after `rlgl.DrawRenderBatchActive`
+ColorWrites :: proc(on: bool) {
+    v: u8 = 1 if on else 0
+    glColorMask(v, v, v, v)
+}
+
 @(default_calling_convention = "system")
 foreign gl {
     glFinish :: proc() ---
+    glColorMask :: proc(r, g, b, a: u8) ---
     glGenTextures :: proc(n: i32, textures: [^]u32) ---
     glDeleteTextures :: proc(n: i32, textures: [^]u32) ---
     glBindTexture :: proc(target: u32, texture: u32) ---

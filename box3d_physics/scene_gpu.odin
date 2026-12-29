@@ -61,6 +61,8 @@ GpuRenderSettings :: struct {
     // the tone map pass dithers (rendering's r_dither, against bands in slow gradients); the capture script turns it off: dithered
     // PNGs of the stored pictures are about four times larger
     dither:         bool,
+    // MEASURING: a depth only pass of the opaque shapes into the multisampled scene target before they are shaded
+    msaa_prepass:   bool,
 }
 
 // the samples per pixel of the float scene target with `GpuRenderSettings.msaa` (SCENE_SAMPLE_COUNT of the official scene_target.h)
@@ -360,6 +362,7 @@ GpuFrame :: struct {
     float_target: bool,                 // `GpuRenderSettings.float_target`
     msaa:         bool,                 // `GpuRenderSettings.msaa`
     dither:       bool,                 // `GpuRenderSettings.dither`
+    msaa_prepass: bool,                 // `GpuRenderSettings.msaa_prepass`
     gtao:         rlight.GtaoSettings,
 }
 
@@ -411,6 +414,7 @@ GpuFrameOf :: proc(camera: ^Camera) -> (frame: GpuFrame) {
     frame.float_target = settings.float_target
     frame.msaa = settings.msaa
     frame.dither = settings.dither
+    frame.msaa_prepass = settings.msaa_prepass
     frame.gtao = rlight.GTAO_DEFAULT
     frame.gtao.quality = settings.ao_quality
     frame.ao_resolution = settings.ao_resolution
