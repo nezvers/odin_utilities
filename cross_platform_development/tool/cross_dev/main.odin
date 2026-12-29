@@ -94,7 +94,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|termux-boot|x11-install|x11-check|demo <package> [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|termux-setup|termux-boot|x11-install|x11-check|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -170,14 +170,20 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         fmt.println("Termux:Boot is installed and opened, the boot script is in ~/.termux/boot (it runs after the next start of the phone and its first unlock)")
         return 0
     case "demo":
-        // a raylib demo of the repository on the phone, in Termux:X11: `android demo <package> [seconds]`
+        // a raylib demo of the repository on the phone, in Termux:X11: `android demo <package> [--script] [seconds]`
         if len(rest) < 2 { usage() }
         seconds: int = 15
-        if len(rest) > 2 { seconds, _ = strconv.parse_int(rest[2]) }
+        script: bool = len(rest) > 2 && rest[2] == "--script"
+        if script { seconds = 120 }
+        if len(rest) > 2 + int(script) { seconds, _ = strconv.parse_int(rest[2 + int(script)]) }
         link := termux_link(adb, device, dir)
-        result := cross.AndroidRunDemo(link, rest[1], seconds)
+        result := cross.AndroidRunDemo(link, rest[1], seconds, script)
         fmt.println(result.output)
-        fmt.println("still running when the time ended: the demo works" if result.ran else "the demo did not stay up")
+        if script {
+            fmt.println("the script played to its end, every check passed" if result.ran else "the script did not pass")
+        } else {
+            fmt.println("still running when the time ended: the demo works" if result.ran else "the demo did not stay up")
+        }
         return 0 if result.ran else 1
     case "x11-install", "x11-check":
         // Termux:X11 (the app and the X server) and the glibc X libraries; `x11-check` starts the server and connects a glibc client, and prints what OpenGL says
