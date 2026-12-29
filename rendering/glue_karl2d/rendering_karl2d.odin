@@ -15,7 +15,7 @@ package render_karl2d
 // ambient as on raylib (`rlight.EnvironmentAmbientScale`, in `material.user[0].x`); give a fixed
 // `light_direction` with it, a light that follows the camera bakes again every frame (about 70 ms). The same light as the raylib glue's.
 // Limits: Shaded only (no triangle colors, no normals as colors, no edges), a Mask part is cut out by the layer (`R3d_Material.cutout`), a Blend part is cut into pieces of 128 triangles and blended after the others, far to near by their centers (the pieces sort by center, so
-// triangles inside one piece are not ordered), both sides of every part are drawn, emissive, occlusion and metal are the layer's own (`R3d_Material.emissive`, `occlusion_map`, `metal`: a Blinn Phong highlight as in the CPU renderer), triangles outside of every part are not drawn.
+// triangles inside one piece are not ordered), both sides of every part are drawn, emissive, occlusion and metal are the layer's own (`R3d_Material.emissive`, `occlusion_map`, `metal`: a GGX highlight as in the CPU renderer), triangles outside of every part are not drawn.
 
 import "base:runtime"
 import "core:math"

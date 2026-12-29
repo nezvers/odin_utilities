@@ -9,6 +9,7 @@ package render_software
 
 import "core:math"
 import rcam "../camera"
+import rlight "../lighting"
 import rmesh "../mesh"
 import rtex "../texture"
 
@@ -25,7 +26,7 @@ Style :: struct {
     wireframe:  bool,
     smooth:     bool,    // light with the vertex normals, else with the normal of the triangle
     normal_map: bool,    // bend the normal with the normal map of the part (Shaded only)
-    metallic_roughness: bool,   // a metal part is darker in the diffuse light and has a highlight tinted by its color, a smooth one a narrow highlight (a preview: Blinn Phong from the camera direction, no reflections; Shaded only)
+    metallic_roughness: bool,   // a metal part is darker in the diffuse light and has a highlight tinted by its color, a smooth one a narrow highlight (the GGX sun term of the GPU shaders, `rlight.SunSpecular`, no reflections; Shaded only)
     emissive_occlusion: bool,   // add the emissive color of the part (factor times map) and darken the ambient light with its occlusion map (Shaded only)
     light: Vec3,                // toward the light, a sun that stays while the camera turns (the `light_direction` of the GPU glues); zero: above the camera on the left
 }
@@ -158,7 +159,7 @@ RenderParts :: proc(target: ^Target, camera: rcam.Camera, style: Style, vertices
             }
             continue
         }
-        triangle(target, style, light, basis.forward, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), paint, tangents[ia:ia + 1] if use_frames else nil, tangents[ib:ib + 1] if use_frames else nil, tangents[ic:ic + 1] if use_frames else nil, shadow)
+        triangle(target, style, light, basis.forward, basis.eye, vertices[ia], vertices[ib], vertices[ic], a, b, c, u32(t / 3), paint, tangents[ia:ia + 1] if use_frames else nil, tangents[ib:ib + 1] if use_frames else nil, tangents[ic:ic + 1] if use_frames else nil, shadow)
     }
 }
 
@@ -197,8 +198,8 @@ clipNear :: proc(target: ^Target, style: Style, light: Vec3, basis: rcam.Basis, 
             n += 1
         }
     }
-    if n >= 3 { triangle(target, style, light, basis.forward, poly[0], poly[1], poly[2], poly_screen[0], poly_screen[1], poly_screen[2], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[1:2] if has_frames else nil, poly_frame[2:3] if has_frames else nil, shadow) }
-    if n == 4 { triangle(target, style, light, basis.forward, poly[0], poly[2], poly[3], poly_screen[0], poly_screen[2], poly_screen[3], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[2:3] if has_frames else nil, poly_frame[3:4] if has_frames else nil, shadow) }
+    if n >= 3 { triangle(target, style, light, basis.forward, basis.eye, poly[0], poly[1], poly[2], poly_screen[0], poly_screen[1], poly_screen[2], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[1:2] if has_frames else nil, poly_frame[2:3] if has_frames else nil, shadow) }
+    if n == 4 { triangle(target, style, light, basis.forward, basis.eye, poly[0], poly[2], poly[3], poly_screen[0], poly_screen[2], poly_screen[3], id, paint, poly_frame[0:1] if has_frames else nil, poly_frame[2:3] if has_frames else nil, poly_frame[3:4] if has_frames else nil, shadow) }
 }
 
 // The uv of a pixel, perspective correct (the weights are divided by the depth of their corner: uv is not linear on the screen), and the level of detail of the pixel from the uv
@@ -247,7 +248,7 @@ srgbFloat :: proc(value: f32) -> f32 {
 }
 
 @(private)
-triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, vb, vc: rmesh.Vertex, a, b, c: Projected, id: u32, paint: PartPaint, frame_a, frame_b, frame_c: [][2]Vec3, shadow: ^ShadowMap) {
+triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, eye: Vec3, va, vb, vc: rmesh.Vertex, a, b, c: Projected, id: u32, paint: PartPaint, frame_a, frame_b, frame_c: [][2]Vec3, shadow: ^ShadowMap) {
     texture: ^rtex.Texture = paint.texture
     factor: [4]f32 = paint.factor
     shaded_base: [4]u8 = paint.base
@@ -351,12 +352,12 @@ triangle :: proc(target: ^Target, style: Style, light: Vec3, forward: Vec3, va, 
                         metallic *= texel.b / 255
                     }
                     metallic, roughness = clamp(metallic, 0, 1), clamp(roughness, 0, 1)
-                    half: Vec3 = normalize(light - forward)
-                    shininess: f32 = 4 + 252 * (1 - roughness) * (1 - roughness)
-                    spec: f32 = math.pow(max(dot(n, half), 0), shininess) * lit if dot(n, light) > 0 else 0
-                    // dielectrics reflect 4 % white, metals their color
-                    base: [3]f32 = {f32(pixel_base.r), f32(pixel_base.g), f32(pixel_base.b)}
-                    add += (0.04 * (1 - metallic) * 255 + base * metallic) * spec
+                    // GGX of the GPU shaders (r_sun_specular) under the sun whose Lambert term is 0.78 n.l; dielectrics reflect 4 % white, metals their color
+                    base: [3]f32 = {f32(pixel_base.r), f32(pixel_base.g), f32(pixel_base.b)} / 255
+                    // toward the eye from this pixel's point of the surface, as the GPU glues take it
+                    world: Vec3 = (va.position * (w0 / a.z) + vb.position * (w1 / b.z) + vc.position * (w2 / c.z)) * z
+                    f0: [3]f32 = 0.04 * (1 - metallic) + base * metallic
+                    add += rlight.SunSpecular(n, normalize(eye - world), light, f0, roughness) * (0.78 * math.PI * lit * 255)
                     diffuse = 1 - 0.65 * metallic
                 }
                 shade *= diffuse

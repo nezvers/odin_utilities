@@ -21,7 +21,7 @@ package render_raylib
 // table, rendering/shaders `r_ibl`) in place of the flat 0.22 ambient, scaled so that a surface facing up gets the same brightness (`rlight.EnvironmentAmbientScale`:
 // no tone mapping here, the sky changes the colour of the ambient light), darkened by the occlusion map; the sun term, the metal highlight and the emissive colour
 // stay. Give a fixed `light_direction` with it: a light that follows the camera bakes again every frame (about 70 ms).
-// Limits: Shaded only (no triangle colors, no normals as colors, no edges), the metallic roughness map is a Blinn Phong highlight, no reflections, triangles outside of every part are not drawn.
+// Limits: Shaded only (no triangle colors, no normals as colors, no edges), the metallic roughness map gives a GGX highlight, no reflections without the sky light, triangles outside of every part are not drawn.
 
 import "base:runtime"
 import "core:fmt"
@@ -199,10 +199,19 @@ void main() {
         if (useMetalMap > 0.5) { vec3 mr = texture2D(metalMap, uv).rgb; roughness *= mr.g; metallic *= mr.b; }
         metallic = clamp(metallic, 0.0, 1.0);
         roughness = clamp(roughness, 0.0, 1.0);
+        // GGX as r_sun_specular of rendering/shaders (not in front of this GLSL 100 text), under a sun of radiance 0.78 pi
+        float ndl = max(dot(n, lightDirection), 0.0);
+        float ndv = max(-dot(n, viewDirection), 1e-4);
         vec3 h = normalize(lightDirection - viewDirection);
-        float shininess = 4.0 + 252.0 * (1.0 - roughness) * (1.0 - roughness);
-        float lit = dot(n, lightDirection) > 0.0 ? pow(max(dot(n, h), 0.0), shininess) : 0.0;
-        spec = (vec3(0.04 * (1.0 - metallic)) + base.rgb * metallic) * lit;
+        float a = max(roughness, 0.045) * max(roughness, 0.045);
+        float a2 = a * a;
+        float nh = max(dot(n, h), 0.0);
+        float d = nh * nh * (a2 - 1.0) + 1.0;
+        float vis = 0.5 / (ndl * sqrt(ndv * ndv * (1.0 - a2) + a2) + ndv * sqrt(ndl * ndl * (1.0 - a2) + a2) + 1e-5);
+        vec3 f0 = mix(vec3(0.04), base.rgb, metallic);
+        float t = 1.0 - max(-dot(viewDirection, h), 0.0);
+        vec3 f = f0 + (vec3(1.0) - f0) * (t * t * t * t * t);
+        spec = ndl > 0.0 ? a2 / (d * d) * vis * f * ndl * 0.78 : vec3(0.0);
         shade *= 1.0 - 0.65 * metallic;
     }
     if (alphaMode > 0.5 && alphaMode < 1.5 && base.a < alphaCutoff) { discard; }
@@ -339,10 +348,8 @@ void main() {
         if (useMetalMap > 0.5) { vec3 mr = texture(metalMap, uv).rgb; roughness *= mr.g; metallic *= mr.b; }
         metallic = clamp(metallic, 0.0, 1.0);
         roughness = clamp(roughness, 0.0, 1.0);
-        vec3 h = normalize(lightDirection - viewDirection);
-        float shininess = 4.0 + 252.0 * (1.0 - roughness) * (1.0 - roughness);
-        float lit = dot(n, lightDirection) > 0.0 ? pow(max(dot(n, h), 0.0), shininess) * shadow : 0.0;
-        spec = (vec3(0.04 * (1.0 - metallic)) + base.rgb * metallic) * lit;
+        // GGX under the sun whose Lambert term is 0.78 n.l (radiance 0.78 pi), as model_sky of the Karl2D glue and the software renderer
+        spec = r_sun_specular(n, normalize(eyePosition - world), lightDirection, mix(vec3(0.04), base.rgb, metallic), roughness) * (0.78 * PBR_PI * shadow);
         shade *= 1.0 - 0.65 * metallic;
     }
     if (alphaMode > 0.5 && alphaMode < 1.5 && base.a < alphaCutoff) { discard; }
