@@ -110,6 +110,7 @@ input_binding/glue_raylib
 localization
 localization/demo_common
 localization/demo_karl2d
+make_directories
 meshoptimizer
 meshoptimizer/demo_common
 meshoptimizer/demo_karl2d
