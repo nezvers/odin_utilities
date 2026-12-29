@@ -72,7 +72,8 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
 - [x] (measured 2026-12-29) The half pass on a Steam Deck (1280 x 720, two launches each, within 0.1 ms), SMOKE -> HALF: raylib 5.1 ->
   2.2 ms at 10 000, 6.1-6.2 -> 2.9 at 100 000, 9.6 -> 5.8 at 500 000; Karl2D GL 5.1 -> 2.2, 6.3 -> 3.0, 10.9 -> 6.2. About 3 ms of a
   16.7 ms frame back for a screen of smoke.
-- [ ] (medium) The demo's smoke in a system of its own, drawn in the half pass by default (sparks, fire and rings stay at full size).
+- [x] (done 2026-12-29) The demo's smoke in a system of its own, drawn in the half pass by default (sparks, fire and rings stay at full size;
+  the drawer hook's `ParticlesLayer`, drawn under the main system; H: full size, 0.99 of 255 apart).
   Decided 2026-12-29 after the Deck numbers: the split goes by system, not by particle. One ring with a flag per spawn, or a split by
   screen size in the vertex shader, both need two draws of the whole ring, and the vertex work is what the Deck pays most for at high
   counts (DRAW row at 500 000: 5.9 ms on Karl2D GL there, 0.6 on a desktop GPU); a second system costs only its own particles. Needs the
