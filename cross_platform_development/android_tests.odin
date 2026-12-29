@@ -68,3 +68,19 @@ AndroidTestPackage :: proc(link: Termux_Link, package_: string, seconds := 600) 
     summary: string = TestSummary(output)
     return {built = true, passed = ok && strings.contains(summary, "successful"), summary = summary if summary != "" else "did not finish", output = output}
 }
+
+// A program of the repository built for the phone and left in Termux's temporary folder as `<name>`: a script that starts `<name>.bin` with grun, so a test that starts it by path
+// (a stand-in for another program) finds a program that runs. The caller says which: this library names none. "" when it is there, else what went wrong.
+AndroidPutProgram :: proc(link: Termux_Link, package_, name: string) -> string {
+    tmp, _ := os.temp_dir(context.temp_allocator)
+    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_flags = {"-strict-style", "-vet"},
+        out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone_program", tmp, ProjectName(package_))})
+    if path == "" { return fmt.tprintf("%s does not build: %s", package_, text) }
+    folder, ok := TermuxRun(link, "echo $TMPDIR")
+    folder = strings.trim_space(folder)
+    if !ok || folder == "" { return "the temporary folder of Termux is not known" }
+    if copied, put := TermuxPut(link, path, fmt.tprintf("%s/%s.bin", folder, name)); !put { return fmt.tprintf("copy failed: %s", copied) }
+    script: string = fmt.tprintf("printf '#!/data/data/com.termux/files/usr/bin/sh\\nexec grun %s/%s.bin \"$@\"\\n' > %s/%s && chmod +x %s/%s.bin %s/%s", folder, name, folder, name, folder, name, folder, name)
+    if output, ran := TermuxRun(link, script); !ran { return fmt.tprintf("cannot write the start script: %s", output) }
+    return ""
+}
