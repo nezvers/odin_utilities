@@ -11,6 +11,7 @@ package cross_dev
 
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -131,12 +132,37 @@ AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, scrip
     if path == "" { return {output = text} }
     AndroidX11Show(link)
     if started, ok := TermuxRun(link, X11StartScript(), 60 * time.Second); !ok { return {built = true, output = fmt.tprintf("the X server did not start:\n%s", started)} }
+    if files_problem := AndroidPutDemoFiles(link, package_); files_problem != "" { return {built = true, output = files_problem} }
     remote: string = "$TMPDIR/phone_demo.bin"
     if copied, ok := TermuxPut(link, path, "phone_demo.bin"); !ok { return {built = true, output = fmt.tprintf("copy failed: %s", copied)} }
-    command: string = fmt.tprintf(`mv phone_demo.bin %s && chmod +x %s && cd "$TMPDIR" && export DISPLAY=:0 XDG_RUNTIME_DIR="$TMPDIR" LIBGL_ALWAYS_SOFTWARE=1; timeout %d grun %s 2>&1 | tail -n 30; echo "EXIT=${{PIPESTATUS[0]}}"; rm -f %s`,
+    command: string = fmt.tprintf(`mv phone_demo.bin %s && chmod +x %s && cd "$TMPDIR/demo_files" && export DISPLAY=:0 XDG_RUNTIME_DIR="$TMPDIR" LIBGL_ALWAYS_SOFTWARE=1; timeout %d grun %s >"$TMPDIR/phone_demo.log" 2>&1; rc=$?; grep -E "failed on|check failed|panic|Assertion" "$TMPDIR/phone_demo.log" | grep -v " 0 failed" | head -n 20; tail -n 30 "$TMPDIR/phone_demo.log"; echo "EXIT=$rc"; rm -f %s "$TMPDIR/phone_demo.log"`,
         remote, remote, seconds, remote, remote)
     output, _ := TermuxRun(link, command, time.Duration(seconds + 90) * time.Second)
     return {built = true, ran = strings.contains(output, "EXIT=0" if script else "EXIT=124"), output = output}
+}
+
+// The files a demo reads. Its paths are made at build time from `#directory` (the absolute path of the checkout it was built in), so the files go to the phone under that same path,
+// taken as a relative one, below `$TMPDIR/demo_files`, which is where the demo runs: `assets/` and the library folder of the package (without pictures of captures and built programs).
+AndroidPutDemoFiles :: proc(link: Termux_Link, package_: string) -> string {
+    root, error := os.get_working_directory(context.temp_allocator)
+    if error != nil { return "the working folder is not known" }
+    root, _ = strings.replace_all(root, "\\", "/", context.temp_allocator)
+    absolute, _ := filepath.abs(package_, context.temp_allocator)
+    absolute, _ = strings.replace_all(absolute, "\\", "/", context.temp_allocator)
+    if !strings.has_prefix(absolute, root) { return fmt.tprintf("%s is not inside the working folder", package_) }
+    relative: string = strings.trim_prefix(absolute[len(root):], "/")
+    parts := strings.split(relative, "/", context.temp_allocator)
+    if len(parts) < 2 { return fmt.tprintf("%s is not a folder of a library", package_) }
+    library: string = strings.join(parts[:len(parts) - 1], "/", context.temp_allocator)     // the folder that holds demo_raylib
+    tmp, _ := os.temp_dir(context.temp_allocator)
+    archive: string = fmt.tprintf("%s/cross_dev_linux/%s_demo_files.tgz", tmp, ProjectName(package_))
+    packed: Ran = Run({"tar", "-czf", archive, "-C", root, "--exclude=captures", "--exclude=*.exe", "--exclude=*.pdb", "--exclude=.git", "--exclude=*.bin", "assets", library}, {timeout = 300 * time.Second}, context.temp_allocator)
+    if packed.code != 0 { return fmt.tprintf("the files of the demo were not packed: %s", packed.text) }
+    if copied, ok := TermuxPut(link, archive, "demo_files.tgz"); !ok { return fmt.tprintf("the files of the demo were not copied: %s", copied) }
+    root_on_phone: string = fmt.tprintf("$TMPDIR/demo_files/%s", root)
+    text, ok := TermuxRun(link, fmt.tprintf(`rm -rf "$TMPDIR/demo_files" && mkdir -p "%s" && tar -xzf demo_files.tgz -C "%s" && rm -f demo_files.tgz`, root_on_phone, root_on_phone), 120 * time.Second)
+    if !ok { return fmt.tprintf("the files of the demo were not unpacked: %s", text) }
+    return ""
 }
 
 // Wakes the phone and brings the app to the front (the screen saver or the lock screen would cover it): what the server needs to have a display at all.
