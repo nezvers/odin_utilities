@@ -74,10 +74,9 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
   frame (thin outlines in about 12 of the stored pictures).
 - [ ] (low) A depth texture per cascade instead of the quadrants of one map, if far cascades are ever skipped or drawn smaller: then a
   kept cascade is simply not touched. Measure on the Deck first that untouched depth textures sample at full speed.
-- [ ] (medium) Burley diffuse as the default in `brdf_evaluate` (Frostbite's renormalized form, roughness drives the
-  grazing retroreflection and the diffuse Fresnel), GLSL and HLSL, with Lambert kept as an option (the look of the
-  official Box3D samples); the matching diffuse in `r_ibl` if the SH term needs it. Compare pictures of both first; it
-  changes every stored picture.
+- [x] (done 2026-12-29) Burley diffuse as the default in `brdf_evaluate` (Frostbite's renormalized form; GLSL and HLSL), Lambert by
+  `-define:R_DIFFUSE=lambert`. box3d pictures stored again (mean change 2 to 5 of 255, the same on raylib and Karl2D); the SH term of
+  `r_ibl` stays Lambert.
 - [ ] (medium) The GT (Uchimura) tone curve beside AgX: both as options of `r_tonemap`, the default the one that wins a
   side by side comparison of the stored scenes (dark scenes, bright saturated colours, the sky).
 
