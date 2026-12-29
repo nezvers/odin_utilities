@@ -16,4 +16,4 @@ import dirs "../make_directories"
 if error := dirs.DirsMake(folder); error != nil { ... }
 ```
 
-Known limits: no folder modes (the system default), not for the web (`core:os`).
+Known limits: the mode is the one given or the system default (a folder that was there keeps its own), not for the web (`core:os`).
