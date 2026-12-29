@@ -2,8 +2,11 @@
 // Windows on the phone: Termux:X11 (an Android app that shows an X server) and the glibc X libraries the programs of `grun` need. What is not obvious:
 // - The server (`termux-x11`) is a Termux package of the x11-repo, the app is a separate APK; both have to be the same release.
 // - A program run by `grun` is a glibc program, so its X client libraries and its OpenGL come from the glibc packages (`libx11-glibc`, `mesa-glibc`), not from the plain ones.
-// - Without a person looking at the phone the check can only prove that a glibc X client connects to the server and what OpenGL renderer it is told about; that the
+// - Without a person looking at the phone the check can only prove that a glibc X client connects to the server and that OpenGL answers with a renderer; that the
 //   picture is on the screen is for a screenshot, which is the person's decision.
+// - OpenGL is Mesa's llvmpipe (software, OpenGL 4.5 with the glibc packages): the Mali has no driver here. The glibc Mesa loads LLVM, which asks for `libxml2.so.2` while
+//   the glibc repository ships `libxml2.so.16`; without a link the driver fails to load and nothing says why (glxinfo: "couldn't find RGB GLX visual or fbconfig",
+//   eglinfo: "eglInitialize failed"). Found with `strace -f -e trace=openat` under `grun`. A stale socket file of a dead server also looks like a running one.
 package cross_dev
 
 import "core:fmt"
@@ -34,7 +37,7 @@ AndroidX11Install :: proc(link: Termux_Link, device: Android_Device, say: proc(l
 
 // One script: the repositories first (the server is in x11-repo, the glibc packages in glibc-repo), then the packages; `set -e` so a missing package stops it.
 X11InstallScript :: proc() -> string {
-    return fmt.tprintf("set -e; pkg install -y x11-repo glibc-repo >/dev/null; pkg install -y %s %s >/dev/null; command -v termux-x11", X11_SERVER_PACKAGES, X11_GLIBC_PACKAGES)
+    return fmt.tprintf("set -e; pkg install -y x11-repo glibc-repo >/dev/null; pkg install -y %s %s >/dev/null; L=\"$PREFIX/glibc/lib\"; [ -e \"$L/libxml2.so.2\" ] || ln -s \"$(cd \"$L\" && ls libxml2.so.[0-9]* | head -n 1)\" \"$L/libxml2.so.2\"; command -v termux-x11", X11_SERVER_PACKAGES, X11_GLIBC_PACKAGES)
 }
 
 // Starts the server (when it is not running), waits for its socket, connects a glibc client and asks OpenGL for its renderer. The report is for people; "" as the problem means
@@ -45,28 +48,34 @@ AndroidX11Check :: proc(link: Termux_Link, say: proc(line: string)) -> (report: 
     say("the X server answers; connecting a glibc client")
     text, ok := TermuxRun(link, X11ClientScript(), 60 * time.Second)
     if !ok || !strings.contains(text, "CLIENT_OK") { return text, fmt.tprintf("a glibc client could not use the display:\n%s", text) }
+    if !strings.contains(text, "GL_OK") { return text, fmt.tprintf("the display works but OpenGL does not:\n%s", text) }
     return text, ""
 }
 
 // Starts `termux-x11 :0` in the background and waits up to 20 s for its socket in the temporary folder.
 X11StartScript :: proc() -> string {
     return `S="$TMPDIR/.X11-unix/X0"
-if [ ! -S "$S" ]; then
+# the socket file stays behind when the server dies, so ask a client instead of looking for the file
+if ! grun "$PREFIX/glibc/bin/xmessage" -timeout 1 -display :0 up >/dev/null 2>&1; then
+    rm -f "$S"
     nohup termux-x11 :0 >"$TMPDIR/termux-x11.log" 2>&1 &
     for i in $(seq 1 40); do [ -S "$S" ] && break; sleep 0.5; done
+    sleep 2
 fi
 [ -S "$S" ] || { cat "$TMPDIR/termux-x11.log"; exit 1; }
 echo SERVER_OK`
 }
 
-// A glibc X client through `grun`: xmessage opens a window and ends by its own timeout (exit 0 only when it connected). The OpenGL lines are information: the server of
-// Termux:X11 has shown no GLX visual so far ("couldn't find RGB GLX visual or fbconfig"), so what a raylib window would need is not there yet.
+// A glibc X client through `grun`: xmessage opens a window and ends by its own timeout (exit 0 only when it connected); then glxinfo asks for the OpenGL renderer
+// (software, because the Mali has no Mesa driver here) and `GL_OK` says it answered.
 X11ClientScript :: proc() -> string {
     return `G="$PREFIX/glibc/bin"
 export DISPLAY=:0 XDG_RUNTIME_DIR="$TMPDIR"
 grun "$G/xmessage" -timeout 2 -display :0 check >/dev/null 2>"$TMPDIR/x11-client.err" || { cat "$TMPDIR/x11-client.err"; exit 1; }
 echo CLIENT_OK
-echo "OpenGL: $(grun "$G/glxinfo" -B 2>&1 | grep -i "renderer string\|Error" | head -n 1)"`
+GL="$(LIBGL_ALWAYS_SOFTWARE=1 grun "$G/glxinfo" -B 2>&1 | grep -i "Device:\|Max core\|Error" | head -n 3)"
+echo "OpenGL: $GL"
+case "$GL" in *Device:*) echo GL_OK;; esac`
 }
 
 // Wakes the phone and brings the app to the front (the screen saver or the lock screen would cover it): what the server needs to have a display at all.
@@ -83,5 +92,8 @@ test_x11_scripts :: proc(t: ^testing.T) {
     testing.expect(t, strings.has_prefix(X11InstallScript(), "set -e"))
     testing.expect(t, strings.contains(X11StartScript(), "termux-x11 :0"))
     testing.expect(t, strings.contains(X11ClientScript(), "CLIENT_OK") && strings.contains(X11ClientScript(), "|| {"))
+    testing.expect(t, strings.contains(X11ClientScript(), "GL_OK") && strings.contains(X11ClientScript(), "LIBGL_ALWAYS_SOFTWARE=1"))
+    testing.expect(t, strings.contains(X11InstallScript(), "libxml2.so.2"))
+    testing.expect(t, strings.contains(X11StartScript(), "rm -f"))
     testing.expect_value(t, len(X11_APK_SHA256), 64)
 }
