@@ -1108,7 +1108,10 @@ runBrowserCheck :: proc(name: string, command: []string, working_dir: string) ->
     watcher: ^thread.Thread = thread.create_and_start_with_data(&watch, watchCheck)
     // The output goes to a file, not a pipe (see runPackage): a random play program started beside this check inherited the pipe and held its read open until it ended,
     // so a check of 8 s was reported as 190 s.
+    // a nested library (`scripts particles/particles_gpu_3d`) has slashes in its name: the log of a folder that does not exist failed to start
     flat, _ := strings.replace_all(name, " ", "_", context.temp_allocator)
+    flat, _ = strings.replace_all(flat, "/", "_", context.temp_allocator)
+    flat, _ = strings.replace_all(flat, "\\", "_", context.temp_allocator)
     log_name: string = fmt.tprintf("%s_browser_check.log", flat)
     // the pages and extensions it builds go into this run's folder (web_build WEB_BUILD_OUT), not beside their sources where another run builds the same
     description: os.Process_Desc = {command = command, working_dir = working_dir, env = environmentWith("WEB_BUILD_OUT", workPath("web"))}
