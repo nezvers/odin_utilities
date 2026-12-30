@@ -213,8 +213,15 @@ ivec2 r_shadow_origin(int c, int count, int size) {
 	return ivec2(c - 2 * (c / 2), c / 2) * size;
 }
 
-// sampleShadowPCF of common/shadow_pcf.glsl: the 7x7 kernel from 16 bilinear compare taps (The Witness, via MJP)
-float r_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size) {
+// Where the 16 taps of the kernel go (base + (uo[x], vo[y]) * step) and their weights (uw[x] * vw[y], the sum divided by 2704). Apart from
+// r_shadow_pcf so a drawer with a texture per cascade can run the taps on one sampler, chosen once per cascade: a branch per tap cost more.
+struct RShadowKernel {
+	vec2 base;
+	float step;
+	vec4 uw, uo, vw, vo;
+};
+
+RShadowKernel r_shadow_kernel(vec2 uv, float scale, int size) {
 	float inv_size = 1.0 / float(size);
 	vec2 tuv = uv * float(size);
 	vec2 base = floor(tuv + 0.5);
@@ -238,14 +245,16 @@ float r_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size) {
 	float v1 = (4.0 * t - 16.0) / vw1 - 1.0;
 	float v2 = -(7.0 * t + 5.0) / vw2 + 1.0;
 	float v3 = -t / vw3 + 3.0;
-	vec4 uw = vec4(uw0, uw1, uw2, uw3);
-	vec4 uo = vec4(u0, u1, u2, u3);
-	vec4 vw = vec4(vw0, vw1, vw2, vw3);
-	vec4 vo = vec4(v0, v1, v2, v3);
+	return RShadowKernel(base, step, vec4(uw0, uw1, uw2, uw3), vec4(u0, u1, u2, u3), vec4(vw0, vw1, vw2, vw3), vec4(v0, v1, v2, v3));
+}
+
+// sampleShadowPCF of common/shadow_pcf.glsl: the 7x7 kernel from 16 bilinear compare taps (The Witness, via MJP)
+float r_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size) {
+	RShadowKernel k = r_shadow_kernel(uv, scale, size);
 	float sum = 0.0;
 	for (int y = 0; y < 4; y++) {
 		for (int x = 0; x < 4; x++) {
-			sum += uw[x] * vw[y] * R_SHADOW_TAP(base + vec2(uo[x], vo[y]) * step, ref, origin, size);
+			sum += k.uw[x] * k.vw[y] * R_SHADOW_TAP(k.base + vec2(k.uo[x], k.vo[y]) * k.step, ref, origin, size);
 		}
 	}
 	return sum / 2704.0;

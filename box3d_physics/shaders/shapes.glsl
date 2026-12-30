@@ -65,7 +65,11 @@ float b3_shadow_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
 	if (!pcf) {
 		return R_SHADOW_TAP(light_uv.xy, ref, origin, size);
 	}
+#ifdef B3_SHADOW_PCF
+	return B3_SHADOW_PCF(light_uv.xy, ref, scale, origin, size);
+#else
 	return r_shadow_pcf(light_uv.xy, ref, scale, origin, size);
+#endif
 }
 
 // sampleShadowCascaded: the cascade of the view distance, the last 10 % of a cascade blended into the next. A framework with a shadow map

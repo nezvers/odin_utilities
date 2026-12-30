@@ -73,7 +73,6 @@ out vec4 out_color;
 // the quadrant's number (GLSL 3.30 indexes a sampler array only by a constant: a branch per layer).
 B3_SHADOW_LAYERS :: #config(B3_SHADOW_LAYERS, false)
 B3_SHADOW_ALTERNATE :: #config(B3_SHADOW_ALTERNATE, false)
-B3_SHADOW_TAP0 :: #config(B3_SHADOW_TAP0, false)
 
 when B3_SHADOW_LAYERS {
     @(private)
@@ -83,12 +82,37 @@ when B3_SHADOW_LAYERS {
 	float edge = 0.5 / float(size);
 	vec3 p = vec3(clamp(uv, edge, 1.0 - edge), ref);
 	int layer = origin.x / size + 2 * (origin.y / size);
-	` + ("return textureLod(u_shadow, p, 0.0);" when B3_SHADOW_TAP0 else "") + `
 	if (layer == 0) return textureLod(u_shadow, p, 0.0);
 	if (layer == 1) return textureLod(u_shadow1, p, 0.0);
 	if (layer == 2) return textureLod(u_shadow2, p, 0.0);
 	return textureLod(u_shadow3, p, 0.0);
-}`
+}
+#define B3_SHADOW_PCF b3_layer_pcf
+float b3_layer_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size);`
+    // after the kernel's text (GPU_SHAPES_GLSL): the 16 taps on the cascade's sampler, the branch once per cascade
+    @(private)
+    SHADOW_PCF :: `
+float b3_layer_taps(sampler2DShadow map, RShadowKernel k, float ref, int size) {
+	float edge = 0.5 / float(size);
+	float sum = 0.0;
+	for (int y = 0; y < 4; y++) {
+		for (int x = 0; x < 4; x++) {
+			vec2 uv = clamp(k.base + vec2(k.uo[x], k.vo[y]) * k.step, edge, 1.0 - edge);
+			sum += k.uw[x] * k.vw[y] * textureLod(map, vec3(uv, ref), 0.0);
+		}
+	}
+	return sum / 2704.0;
+}
+
+float b3_layer_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size) {
+	RShadowKernel k = r_shadow_kernel(uv, scale, size);
+	int layer = origin.x / size + 2 * (origin.y / size);
+	if (layer == 0) return b3_layer_taps(u_shadow, k, ref, size);
+	if (layer == 1) return b3_layer_taps(u_shadow1, k, ref, size);
+	if (layer == 2) return b3_layer_taps(u_shadow2, k, ref, size);
+	return b3_layer_taps(u_shadow3, k, ref, size);
+}
+`
 } else {
     @(private)
     SHADOW_SAMPLER :: "uniform sampler2DShadow u_shadow;"
@@ -98,6 +122,8 @@ when B3_SHADOW_LAYERS {
 	vec2 p = (clamp(uv, edge, 1.0 - edge) * float(size) + vec2(origin)) / vec2(textureSize(u_shadow, 0));
 	return textureLod(u_shadow, vec3(p, ref), 0.0);
 }`
+    @(private)
+    SHADOW_PCF :: ""
 }
 
 // cube.glsl: the corner placed by the 3x4 rows, the normal from the derivatives
@@ -359,7 +385,7 @@ Renderer :: struct {
 @(private)
 programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: string) -> bool {
     vertex: cstring = strings.clone_to_cstring(strings.concatenate({VERTEX_HEAD, define, vertex_main}, context.temp_allocator), context.temp_allocator)
-    fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, define, FRAGMENT_OUT, b3o.GPU_SHAPES_GLSL, fragment_main}, context.temp_allocator), context.temp_allocator)
+    fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, define, FRAGMENT_OUT, b3o.GPU_SHAPES_GLSL, SHADOW_PCF, fragment_main}, context.temp_allocator), context.temp_allocator)
     p.shader = rl.LoadShaderFromMemory(vertex, fragment)
     if !rl.IsShaderValid(p.shader) { return false }
     p.view_proj = rl.GetShaderLocation(p.shader, "u_view_proj")
