@@ -9,7 +9,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import rmesh "../mesh"
-import models3d "../../gltf_models"
+import models3d "../gltf"
 
 Format :: enum {
     Unknown,
@@ -166,7 +166,7 @@ gltfLoad :: proc(bytes: []u8, allocator: runtime.Allocator, directory: string) -
     return MeshFromGltf(&model, allocator)
 }
 
-// A glTF model that `gltf_models` loaded, as one mesh with a part per primitive (the node matrices of its current pose applied, skins
+// A glTF model that `gltf` (rendering/gltf) loaded, as one mesh with a part per primitive (the node matrices of its current pose applied, skins
 // ignored) and the image files of its materials; what `MeshLoadModel` gives for the file. `GltfPose` later gives the vertices of a new pose
 // in the same order. Results in `allocator`, a little scratch in the temporary allocator.
 MeshFromGltf :: proc(model: ^models3d.Model, allocator: runtime.Allocator) -> (result: Model, ok: bool) {

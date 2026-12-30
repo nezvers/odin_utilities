@@ -57,7 +57,8 @@ import "core:time"
 
 SKIP_PREFIXES :: [?]string{"karl2d/", "references/", "hot_reload_demo/", "web_demos/", "random_demos/"}
 // Packages whose tests read files by a path from their own folder: they are run there
-OWN_DIRECTORY :: [?]string{"gltf_models"}
+// (none today: the last one, gltf_models, takes `#directory + ...` paths since its reading moved to rendering/gltf; a test should do that)
+OWN_DIRECTORY :: [?]string{}
 MAX_ERROR_LINES :: 12
 // A run of this many packages or more goes 4 at a time unless --jobs says otherwise (a change of `ui` selects dozens)
 PARALLEL_FROM :: 6

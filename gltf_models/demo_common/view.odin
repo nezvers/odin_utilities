@@ -3,7 +3,7 @@ package demo_common
 // What the drawer of a framework needs: the model in its pose and where the orbit camera is. Plain data.
 
 import "core:math"
-import m3d ".."
+import m3d "../../rendering/gltf"
 import kit "../../demo_kit"
 
 OrbitView :: struct {

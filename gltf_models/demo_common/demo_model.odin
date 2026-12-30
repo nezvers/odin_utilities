@@ -7,7 +7,7 @@ package demo_common
 
 import "core:fmt"
 import "core:mem"
-import m3d ".."
+import m3d "../../rendering/gltf"
 import kit "../../demo_kit"
 
 @(private="package")

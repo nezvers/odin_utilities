@@ -1,11 +1,12 @@
-// Engine and framework agnostic glTF 2.0 / GLB model loading and animation.
-// Parsing is done by vendor:cgltf, data is copied into plain Odin structs (vertices, indices, nodes, skins, animations)
-// that a glue package (raylib/) turns into drawing. Reference: third_party/gltf (gltf_example_odin).
+// Engine and framework agnostic glTF 2.0 / GLB model loading and animation, the glTF reading of rendering (moved here from gltf_models,
+// 2026-12-30, so rendering imports nothing but the frameworks). Parsing is done by the glTF2 parser in `glTF2/` (a copy, MIT; not
+// vendor:cgltf, whose symbols clash with raylib's), data is copied into plain Odin structs (vertices, indices, nodes, skins, animations) that
+// `model_io.MeshFromGltf` turns into a rendering mesh.
 //
 // Memory: every slice and string of a Model is allocated with the allocator given to ModelLoadGltf.
 // Use an arena (core:mem Arena over a buffer, or virtual arena) and free it with the scene, or call ModelDestroy.
 // Animation and skinning work in place on the nodes and in buffers provided by the caller, nothing allocates per frame.
-package models3d
+package render_gltf
 
 import "base:runtime"
 import "core:math"

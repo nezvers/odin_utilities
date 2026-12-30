@@ -3,7 +3,7 @@ package demo_common
 
 import "core:mem/virtual"
 import impostor_gltf "../glue_gltf"
-import models3d "../../../gltf_models"
+import models3d "../../../rendering/gltf"
 import im ".."
 import "core:path/filepath"
 

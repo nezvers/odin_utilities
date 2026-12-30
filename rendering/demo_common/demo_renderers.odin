@@ -12,7 +12,7 @@ import rcam "../camera"
 import rlight "../lighting"
 import rmesh "../mesh"
 import mio "../model_io"
-import models3d "../../gltf_models"
+import models3d "../gltf"
 import rsamples "../samples"
 import rsoft "../software"
 import rtex "../texture"
@@ -69,7 +69,7 @@ State :: struct {
     drawn:     [2]int,                   // pixels that differ from the background, per picture
     dragging:  bool,
     loads:     int,
-    animated:  models3d.Model,           // the dropped glTF file as gltf_models reads it, for its animation; loaded only when it has one
+    animated:  models3d.Model,           // the dropped glTF file as rendering/gltf reads it, for its animation; loaded only when it has one
     has_animation: bool,
     walk:      bool,                     // the animation plays: both views draw the pose of every frame
     walk_time: f32,
@@ -617,7 +617,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ODIN_OS == .JS || agrees() }, "the GPU picture agrees with the software picture"),
     kit.Capture("renderers_model"),
     kit.Wait(1),
-    // its walk: both views draw the pose of each frame (gltf_models animates, model_io poses, the glue takes the new vertices) and still agree
+    // its walk: both views draw the pose of each frame (rendering/gltf animates, model_io poses, the glue takes the new vertices) and still agree
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         if ODIN_OS == .JS { return true }
         copy(rest_picture[:], state.pixels[0][:len(rest_picture)])

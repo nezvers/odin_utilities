@@ -4,7 +4,7 @@ package impostor_gltf
 import "core:mem/virtual"
 import "core:testing"
 import im ".."
-import models3d "../../../gltf_models"
+import models3d "../../../rendering/gltf"
 
 TREE_DIRECTORY :: #directory + "../../../assets/gltf/folliage"
 

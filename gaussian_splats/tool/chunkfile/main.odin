@@ -17,7 +17,7 @@ import "core:strings"
 import "core:time"
 import splats "../.."
 import splats_gltf "../../glue_gltf"
-import gltf2 "../../../gltf_models/glTF2"
+import gltf2 "../../../rendering/gltf/glTF2"
 
 main :: proc() {
     if len(os.args) < 3 {

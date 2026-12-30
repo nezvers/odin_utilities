@@ -13,7 +13,7 @@ import "core:path/filepath"
 import "core:strconv"
 import im "../.."
 import impostor_gltf "../../glue_gltf"
-import models3d "../../../../gltf_models"
+import models3d "../../../../rendering/gltf"
 
 main :: proc() {
     if len(os.args) < 2 {

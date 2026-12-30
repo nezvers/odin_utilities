@@ -10,7 +10,7 @@ import "core:mem/virtual"
 import "core:strings"
 import "core:testing"
 import splats ".."
-import gltf2 "../../gltf_models/glTF2"
+import gltf2 "../../rendering/gltf/glTF2"
 
 // A GLB of two splats made in memory: attributes in separate views, `node` is the JSON of the node holding the mesh, `extension` the object
 // of the extension on the primitive.

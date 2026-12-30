@@ -5,7 +5,7 @@
 package models3d_raylib
 
 import "base:runtime"
-import m3d ".."
+import m3d "../../rendering/gltf"
 import rcam "../../rendering/camera"
 import rlight "../../rendering/lighting"
 import mio "../../rendering/model_io"

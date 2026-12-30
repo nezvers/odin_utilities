@@ -54,25 +54,25 @@
         {
             "label": "Build Tests",
             "type": "shell",
-            "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
+            "command": "odin build demo_common -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
             "group": "build",
             "linux": {
-                "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
+                "command": "odin build demo_common -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
             },
             "osx": {
-                "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
+                "command": "odin build demo_common -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
             }
         },
         {
             "label": "Test",
             "type": "shell",
-            "command": "odin test . -strict-style -vet",
+            "command": "odin test demo_common -strict-style -vet",
             "group": "test"
         },
         {
             "label": "Check",
             "type": "shell",
-            "command": "odin check . -no-entry-point -strict-style -vet",
+            "command": "odin check demo_common -no-entry-point -strict-style -vet && odin check glue_raylib -no-entry-point -strict-style -vet && odin check glue_karl2d -no-entry-point -strict-style -vet",
             "group": "test"
         }
     ]

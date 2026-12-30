@@ -82,10 +82,8 @@ gaussian_splats/demo_karl2d
 gaussian_splats/glue_gltf
 gaussian_splats/glue_karl2d
 gaussian_splats/glue_raylib
-gltf_models
 gltf_models/demo_common
 gltf_models/demo_karl2d
-gltf_models/glTF2
 gltf_models/glue_karl2d
 gltf_models/glue_raylib
 godot_extension
@@ -167,6 +165,8 @@ property_tween/demo_karl2d
 rendering/camera
 rendering/demo_common
 rendering/demo_karl2d
+rendering/gltf
+rendering/gltf/glTF2
 rendering/glue_karl2d
 rendering/glue_raylib
 rendering/lighting

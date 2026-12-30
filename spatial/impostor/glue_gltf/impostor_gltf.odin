@@ -1,6 +1,6 @@
 package impostor_gltf
 
-// Turns a glTF model (`gltf_models`, package `models3d`) into the textured source of `impostor.BakeTextured`: its triangles in the pose of the nodes (the world matrices, so a model made of
+// Turns a glTF model (`rendering/gltf`, package `render_gltf`) into the textured source of `impostor.BakeTextured`: its triangles in the pose of the nodes (the world matrices, so a model made of
 // several nodes is one plant), its materials with their decoded base color texture, tint, alpha mode (a mask or blended material cuts holes, 0.5 for blended) and sidedness.
 //
 //   model, _ := models3d.ModelLoadGltf("tree.gltf", arena)
@@ -18,7 +18,7 @@ package impostor_gltf
 import "core:image/png"
 import "core:math/linalg"
 import im ".."
-import models3d "../../../gltf_models"
+import models3d "../../../rendering/gltf"
 
 // How many triangles `Triangles` writes for the model: every primitive of every node that has a mesh
 TriangleCount :: proc(model: ^models3d.Model) -> int {

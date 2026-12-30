@@ -5,7 +5,6 @@
 Run from this folder (`cd gltf_models`); the commands for checking the whole repository are in the root [README](../README.md).
 
 ```sh
-odin test . -strict-style -vet            # tests
 odin run demo_raylib                      # demo on raylib
 odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
 odin test demo_common -strict-style -vet  # demo scripts, headless
@@ -13,13 +12,13 @@ odin test demo_common -strict-style -vet  # demo scripts, headless
 
 <img src="demo_common/captures/karl2d/3d_models_model_start.png" alt="glTF demo: a skinned character with its animation list (Karl2D)." width="480">
 
-Engine and framework agnostic glTF 2.0 / GLB loading, skeletal animation and skinning, plus raylib and Karl2D glues (they draw through the GPU renderers of [rendering](../rendering/README.md)) and a demo. `gltf.odin` converts the glTF file into plain Odin structs (vertices, indices, nodes, skins, animations, materials), a glue package draws them with your engine.    
+The glTF demo and the raylib and Karl2D glues that draw a glTF model through the GPU renderers of [rendering](../rendering/README.md). The reading, animation and skinning are rendering's: [rendering/gltf](../rendering/gltf/README.md) converts the glTF file into plain Odin structs (vertices, indices, nodes, skins, animations, materials), a glue package draws them with your engine.    
 
-`odin run demo_raylib` / `odin test .`    
+`odin run demo_raylib`    
 Demo: Adventurer.glb (skinned character with many animations), left mouse drag orbits, wheel zooms, SPACE pause, LEFT/RIGHT or buttons select the animation.    
 
 ```odin
-import m3d "gltf_models"
+import m3d "rendering/gltf"
 import glue "gltf_models/glue_raylib"
 
 model, ok := m3d.ModelLoadGltf("../assets/gltf/Adventurer.glb", arena_allocator)   // .gltf or .glb (a .gltf reads its .bin and images from its folder; `ModelLoadGltfBytesIn` does the same for bytes you read yourself)
@@ -33,8 +32,8 @@ glue.DrawerUnload(&drawer)                          // at the end
 ```
 
 ## Parts
-- `gltf.odin` (package `models3d`) - `Model` with `Mesh/Primitive/Vertex`, `Material`, `Image`, `Node`, `Skin`, `Animation`. `ModelLoadGltf`, `ModelLoadGltfBytes` (for `#load`), `ModelUpdateNodes`, `ModelAnimate` (linear, step and cubic spline, looping), `ModelSkinMatrices` + `VertexSkinPosition/Normal` for skinning, `ModelComputeBounds`. Missing normals are computed.
-- `glTF2/` - glTF2 parser by Pawel82S (MIT, see `glTF2/LICENSE`, copied from `third_party/gltf` and patched for the current `core:os`/`core:encoding/base64`). `vendor:cgltf` can't be used together with raylib on Windows, because raylib already contains the same symbols.
+- `rendering/gltf` (package `render_gltf`, moved there 2026-12-30) - `Model` with `Mesh/Primitive/Vertex`, `Material`, `Image`, `Node`, `Skin`, `Animation`. `ModelLoadGltf`, `ModelLoadGltfBytes` (for `#load`), `ModelUpdateNodes`, `ModelAnimate` (linear, step and cubic spline, looping), `ModelSkinMatrices` + `VertexSkinPosition/Normal` for skinning, `ModelComputeBounds`. Missing normals are computed.
+- `rendering/gltf/glTF2/` - glTF2 parser by Pawel82S (MIT, see its `LICENSE`, patched for the current `core:os`/`core:encoding/base64`). `vendor:cgltf` can't be used together with raylib on Windows, because raylib already contains the same symbols.
 - `glue_raylib/models3d_raylib.odin`, `glue_karl2d/models3d_karl2d.odin` - `Drawer`, `DrawerSet`, `DrawerDraw` (with `shadows` and `light_direction` as rendering takes them), `DrawerUnload`: the model as `rendering/model_io` converts it (`MeshFromGltf`), posed by `GltfPose` and `ModelPose`, drawn by `ModelDraw` of `rendering/glue_raylib` or `rendering/glue_karl2d`, so it has rendering's lighting, materials, normal maps and sun shadows.
 - `assets/gltf/` (shared assets folder) - Adventurer.glb by Quaternius (CC0) from poly.pizza, also used by the glTF example.
 
