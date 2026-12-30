@@ -181,7 +181,7 @@ buildScene :: proc(eye: Vec3) {
     // spheres: rough, metal, transparent
     rscene.SceneAppend(scene, .SPHERE, rscene.InstanceSphere(IDENTITY, {-0.4, 0.6, 1.6}, 0.6, rscene.ColorLinear({0.8, 0.2, 0.2, 1}), rscene.InstanceMaterial(0, 0.8)))
     rscene.SceneAppend(scene, .SPHERE, rscene.InstanceSphere(IDENTITY, {0.9, 0.5, 0.6}, 0.5, rscene.ColorLinear({1.0, 0.78, 0.34, 1}), rscene.InstanceMaterial(1, 0.3)))
-    rscene.SceneAppend(scene, .SPHERE, rscene.InstanceSphere(IDENTITY, {1.9, 0.7, 2.0}, 0.7, rscene.ColorLinear({0.3, 0.6, 1.0, 0.4}), rscene.InstanceMaterial(0, 0.1)))
+    rscene.SceneAppend(scene, .SPHERE, rscene.InstanceSphere(IDENTITY, {3.1, 0.7, 0.9}, 0.7, rscene.ColorLinear({0.3, 0.6, 1.0, 0.4}), rscene.InstanceMaterial(0, 0.1)))
     // capsules: one lying along x, one standing (its local x up) and outlined
     rscene.SceneAppend(scene, .CAPSULE, rscene.InstanceCapsule(IDENTITY, {0.3, 0.3, -0.4}, 0.6, 0.3, rscene.ColorLinear({0.3, 0.75, 0.4, 1}), plain))
     standing: [3]Vec3 = {{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}}
@@ -215,13 +215,13 @@ buildList :: proc(ctx: ^kit.Context) {
         // the box of the stack, and a line through the metal sphere that is dashed where the sphere hides it
         rp.Aabb(list, {-3.25, 0, -0.25}, {-1.95, 1.6, 1.05}, {1, 1, 1, 0.9})
         rp.LineEx(list, {0.9, 0.5, -0.6}, {0.9, 0.5, 1.8}, {1, 0.95, 0.2, 1}, rp.LINE_THICKNESS * 1.5, .Pixels, .Dashed)
-        rp.PointEx(list, {1.9, 1.6, 2.0}, 8, {1, 0.3, 0.6, 1}, .Pixels, .Dim)
+        rp.PointEx(list, {3.1, 1.6, 0.9}, 8, {1, 0.3, 0.6, 1}, .Pixels, .Dim)
     }
     if state.labels {
         white: rp.Color = {1, 1, 1, 1}
-        rp.Text3D(list, {-2.5, 1.8, 0.4}, white, "boxes")
+        rp.Text3D(list, {-2.6, 2.4, 0.4}, white, "boxes")
         rp.Text3D(list, {0.9, 1.15, 0.6}, white, "metal")
-        rp.Text3D(list, {1.9, 1.55, 2.0}, white, "glass")
+        rp.Text3D(list, {3.1, 1.8, 0.9}, white, "glass")
         rp.Text3D(list, {-1.5, 2.0, 2.2}, white, "outlined capsule")
         rp.Text3D(list, {2.6, 1.0, -2.2}, white, "torus (samples)")
     }
