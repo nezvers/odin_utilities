@@ -4,7 +4,7 @@
 // depth, thickness); material_user[2].x = 1: a sorted draw, the instance is the slot at
 // gl_InstanceID of the order texture (the occlusion map); material_user[3].xy the pixel of the first curve row in the atlas, .zw the pixel of the trim table; the depth texture is the material's emissive map (unit 7), read texel by texel at the fragment (the core's particle_depth.glsl
 // goes in at the second marker line, particle_half.glsl at the third). material_user[2].z = 1: the half resolution pass (HalfPass), the
-// depth map is its half depth and the depth test is done here.
+// depth map is its half depth and the depth test is done here. material_user[2].w = 3: lit and shadowed, the sun's part of the light is the tint.
 
 VARYING vec2 v_uv;
 VARYING vec4 v_colour;
@@ -13,6 +13,7 @@ VARYING float v_depth;
 FLAT_VARYING float v_soft;
 VARYING vec2 v_corner;
 FLAT_VARYING float v_size;
+VARYING vec3 v_world;
 
 //PARTICLE_DEPTH
 //PARTICLE_HALF
@@ -50,6 +51,7 @@ void main() {
 		v_size = 0.0;
 		return;
 	}
+	v_world = world;
 	v_uv = uv;
 	v_colour = colour;
 	v_additive = additive;
@@ -91,7 +93,10 @@ void main() {
 		discard;
 	}
 	// material_user[2].w: 1 linear light into a float target that is tone mapped after the draw, 2 also lit by material_user[0].yzw
-	vec3 rgb = particle_light(c.rgb, material_user[2].w, material_user[0].yzw, v_additive);
+	vec3 light = material_user[0].yzw;
+	// mode 3: the layer's sun shadow takes the sun's part (the tint) of the light away, looked up at the quad's point with the sun as the normal
+	if (material_user[2].w > 2.5) light -= tint.rgb * (1.0 - r3d_sun_shadow(v_world, sun_direction.xyz, 1.0, v_depth));
+	vec3 rgb = particle_light(c.rgb, material_user[2].w, light, v_additive);
 	frag_color = vec4(rgb * c.a, c.a * (1.0 - v_additive));
 }
 

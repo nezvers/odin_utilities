@@ -70,10 +70,9 @@ build on it.
   gaussian_splats through `SceneInputs.hook` in a scene of its demos (transparent stage, linear light, the fade by `SceneHookView.depth`).
 - [x] (done 2026-12-30: spatial/impostor `Light` / `LightOfHook` in both glues, `rscene.FrameLambertLight`, its `scene` demo and picture
   `impostor_scene`) Draw spatial/impostor through `SceneInputs.hook` (the cards and near meshes in the opaque stage lit by the frame's sun and sky).
-- [ ] (medium) Particles take no shadow on Karl2D (raylib: `SCENE_HOOK_SHADOW_GLSL`; the impostor plants take it on both, on Karl2D 2026-12-30 with the layer's own
-  `r3d_sun_shadow` in their custom shaders, no fork change: a hook shader needs no receiving side of ours there, only that call; the particle shaders still lack it). Splats take no shadow (they are not lit); particles and splats cast on raylib (`.SHADOW` stage), not in `.DEPTH` (by design: the `.DEPTH` texture is also what they fade against (`SceneHookView.depth`), so a particle or splat that wrote itself into it would fade against itself, and soft puffs are no occluders for the AO).
-- [ ] (medium) The particles in the scene drawer on Karl2D take and cast no shadow (raylib: take and cast done 2026-12-30, casting by `SceneCastFromHook` with the puffs drawn as depth in the cascade, additive ones and alpha under 0.4 cut; `SceneDepthFromHook(..., light, sun)`
-  reads `r_shadow` in the vertex shader and takes the sun's share of `FrameDiffuseLight` (`rscene.FrameSunDiffuse`) away in the shade).
+- [x] (done 2026-12-30) Hook draws take the sun's shadow on Karl2D: the layer's own `r3d_sun_shadow` in custom shaders, no fork change (a hook shader needs no
+  receiving side of ours there, only that call): the impostor plants and the particles (raylib: `SCENE_HOOK_SHADOW_GLSL`). Splats take no shadow (they are not lit); particles and splats cast on raylib (`.SHADOW` stage), not in `.DEPTH` (by design: the `.DEPTH` texture is also what they fade against (`SceneHookView.depth`), so a particle or splat that wrote itself into it would fade against itself, and soft puffs are no occluders for the AO).
+- [ ] (medium) The particles and splats in the scene drawer cast no shadow on Karl2D (raylib: `SceneCastFromHook`, `DrawerCast`; they take the sun's shadow on both).
 - [ ] (medium) The half resolution pass of particles_gpu_3d (`half_pass.odin` in both its glues: nearest depth of each 2 x 2 block, the depth
   test in the shader, a composite by the nearest surface) as a rendering piece the hook above can use; particles_gpu_3d imports it, splats
   can draw into it. Its pictures stay as stored.
