@@ -40,6 +40,7 @@ SceneInputs :: struct {
     edges:    []rp.Overlay,      // shape edges in linear light, under the transparent shapes
     labels:   ^rp.List,          // its labels in the scene (`text_ok`); nil: none
     outline:  bool,              // ring the scene's highlighted instances (`outline_ok`)
+    models:   []SceneModel,      // uploaded models placed in the scene (scene_models.odin)
 }
 
 @(private)
@@ -320,6 +321,8 @@ SceneDrawer :: struct {
     sky:       SceneProgram,
     casters:   [rscene.Kind]SceneProgram,
     depths:    [rscene.Kind]SceneProgram,        // the prepass of the ambient occlusion: the shape programs with R_DEPTH_ONLY
+    model_programs: [SceneModelPass]SceneModelProgram,  // the models' shading and depth only programs (BLEND shades with OPAQUE's)
+    model_caster:   SceneModelProgram,
     ao:        AmbientOcclusion,
     ao_ok:     bool,                        // its passes compiled (not on the web)
     shadow:    ShadowMap,            // the sun's light depth, cascades in quadrants (1 x 1 while shadows are off)
@@ -344,7 +347,13 @@ SceneDrawer :: struct {
 
 @(private)
 sceneProgramLoad :: proc(p: ^SceneProgram, vertex_main, fragment_main: string, define: string) -> bool {
-    vertex: cstring = strings.clone_to_cstring(strings.concatenate({SCENE_VERTEX_HEAD, define, vertex_main}, context.temp_allocator), context.temp_allocator)
+    return sceneProgramLoadFrom(p, vertex_main, fragment_main, define, SCENE_VERTEX_HEAD)
+}
+
+// `vertex_head` starts the vertex text (its version line and inputs), the define follows it
+@(private)
+sceneProgramLoadFrom :: proc(p: ^SceneProgram, vertex_main, fragment_main: string, define: string, vertex_head: string) -> bool {
+    vertex: cstring = strings.clone_to_cstring(strings.concatenate({vertex_head, define, vertex_main}, context.temp_allocator), context.temp_allocator)
     fragment: cstring = strings.clone_to_cstring(strings.concatenate({SCENE_FRAGMENT_HEAD, define, SCENE_FRAGMENT_OUT, SCENE_SHAPES_GLSL, fragment_main}, context.temp_allocator), context.temp_allocator)
     p.shader = rl.LoadShaderFromMemory(vertex, fragment)
     if !rl.IsShaderValid(p.shader) { return false }
@@ -380,7 +389,8 @@ SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
     ok = sceneProgramLoad(&r.depths[.CUBE], SCENE_CUBE_VERTEX, SCENE_CUBE_FRAGMENT, "#define R_DEPTH_ONLY\n") &&
         sceneProgramLoad(&r.depths[.SPHERE], SCENE_IMPOSTOR_VERTEX, SCENE_IMPOSTOR_FRAGMENT, "#define R_DEPTH_ONLY\n") &&
         sceneProgramLoad(&r.depths[.CAPSULE], SCENE_IMPOSTOR_VERTEX, SCENE_IMPOSTOR_FRAGMENT, "#define R_DEPTH_ONLY\n#define CAPSULE\n") &&
-        sceneProgramLoad(&r.depths[.TRIANGLE], SCENE_TRIANGLE_VERTEX, SCENE_TRIANGLE_FRAGMENT, "#define R_DEPTH_ONLY\n")
+        sceneProgramLoad(&r.depths[.TRIANGLE], SCENE_TRIANGLE_VERTEX, SCENE_TRIANGLE_FRAGMENT, "#define R_DEPTH_ONLY\n") &&
+        sceneModelsLoad(r)
     if !ok { return false }
     r.ao_ok = AO_AVAILABLE && AoLoad(&r.ao)
     // the overlays test against the occlusion's depth prepass, so they need its passes; the outline needs its depth targets
@@ -409,6 +419,7 @@ SceneDrawerUnload :: proc(r: ^SceneDrawer) {
     for p in r.depths {
         if p.shader.id != 0 { rl.UnloadShader(p.shader) }
     }
+    sceneModelsUnload(r)
     AoUnload(&r.ao)
     OverlaysUnload(&r.overlays)
     HighlightUnload(&r.highlight)
@@ -511,7 +522,7 @@ sceneDrawInstances :: proc(r: ^SceneDrawer, kind: rscene.Kind, count: int) {
 // The shadow map: every opaque shape once per cascade (both faces: a caster's back may be what the light sees first
 // at a grazing angle, and a mesh has no inside)
 @(private)
-sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, s: rscene.Shadow) {
+sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, s: rscene.Shadow) {
     if !ShadowMapResize(&r.shadow, s.map_size) || !ShadowMapBegin(&r.shadow) { return }
     rlgl.DisableBackfaceCulling()
     for kind in rscene.Kind {
@@ -528,6 +539,13 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, s: rscene.Shadow
             sceneDrawInstances(r, kind, count)
         }
         rlgl.DisableShader()
+    }
+    if len(models) > 0 {
+        for c in 0 ..< s.count {
+            ShadowMapCascade(&r.shadow, c, s.count)
+            light: [4][4]f32 = {s.fits[c].rows[0], s.fits[c].rows[1], s.fits[c].rows[2], {0, 0, 1, 0}}
+            sceneModelsCast(r, models, &light)
+        }
     }
     rlgl.EnableBackfaceCulling()
     rlgl.DisableDepthTest()
@@ -566,14 +584,14 @@ ScenePrepassed :: proc(r: ^SceneDrawer) -> bool {
 
 // gfx/gtao.c: the linear depth of the opaque shapes, then rendering's passes; the shapes read `r.ao.result` (sceneProgramUse)
 @(private)
-sceneDrawOcclusion :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rscene.Frame, view_proj: rl.Matrix) {
-    sceneDrawDepth(r, scene, frame, view_proj)
+sceneDrawOcclusion :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, frame: rscene.Frame, view_proj: rl.Matrix) {
+    sceneDrawDepth(r, scene, models, frame, view_proj)
     AoRun(&r.ao, frame.gtao, frame.fov_degrees)
 }
 
 // The linear view depth of the opaque shapes into the occlusion's prepass target, which the occlusion and the overlays read
 @(private)
-sceneDrawDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rscene.Frame, view_proj: rl.Matrix) {
+sceneDrawDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, frame: rscene.Frame, view_proj: rl.Matrix) {
     AoDepthBegin(&r.ao)
     for kind in rscene.Kind {
         opaque, _ := rscene.SceneInstances(scene, kind)
@@ -584,6 +602,7 @@ sceneDrawDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rscene.Fram
         sceneDrawInstances(r, kind, count)
         rlgl.DisableShader()
     }
+    sceneModelsDraw(r, models, .DEPTH, frame, view_proj)
     rlgl.EnableBackfaceCulling()
     AoDepthEnd(&r.ao)
 }
@@ -639,7 +658,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     shadow: rscene.Shadow = rscene.ShadowFit(frame, aspect, inputs.shadow)
     texels: [rscene.SHADOW_TEXELS][4]f32 = rscene.ShadowTexels(shadow, frame)
     rlgl.UpdateTexture(r.ibl, 0, rscene.SHADOW_ROW, rscene.SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
-    if shadow.count > 0 { sceneDrawShadows(r, scene, shadow) }
+    if shadow.count > 0 { sceneDrawShadows(r, scene, inputs.models, shadow) }
     view_proj: rl.Matrix = rl.Matrix(scenePerspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
     r.ao.result = 0
     overlays: []rp.Overlay = inputs.overlays if r.overlays_ok else nil
@@ -650,16 +669,16 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         depth_ok = true
         ao_frame: rscene.Frame = frame
         if !frame.ao {
-            sceneDrawDepth(r, scene, frame, view_proj)
+            sceneDrawDepth(r, scene, inputs.models, frame, view_proj)
         } else if inputs.ao_auto != nil && rscene.AoResolve(&ao_frame, inputs.ao_auto, width, height) {
             // the automatic resolution times the passes (the depth prepass included) between two waits, on a few frames only
             GpuWait()
             start: time.Tick = time.tick_now()
-            sceneDrawOcclusion(r, scene, ao_frame, view_proj)
+            sceneDrawOcclusion(r, scene, inputs.models, ao_frame, view_proj)
             GpuWait()
             rscene.AoTimed(inputs.ao_auto, f32(time.duration_milliseconds(time.tick_since(start))))
         } else {
-            sceneDrawOcclusion(r, scene, ao_frame, view_proj)
+            sceneDrawOcclusion(r, scene, inputs.models, ao_frame, view_proj)
         }
     }
     highlight = highlight && HighlightFit(&r.highlight, width, height)
@@ -694,6 +713,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
             sceneDrawInstances(r, kind, count)
             rlgl.DisableShader()
         }
+        sceneModelsDraw(r, inputs.models, .DEPTH, frame, view_proj)
         rlgl.DrawRenderBatchActive()
         ColorWrites(true)
         r.prepass_used = true
@@ -702,6 +722,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         opaque, _ := rscene.SceneInstances(scene, kind)
         sceneDrawKind(r, kind, opaque, shading, view_proj, msaa)
     }
+    sceneModelsDraw(r, inputs.models, .OPAQUE, shading, view_proj)
     sceneDrawSky(r, shading, view_proj, aspect)
     // the edges of the opaque shapes in linear light, under the transparent shapes, as `RenderEdgesInMSAA` of the official renderer
     if hdr && depth_ok {
@@ -714,6 +735,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         _, clear := rscene.SceneInstances(scene, kind)
         sceneDrawKind(r, kind, clear, shading, view_proj)
     }
+    sceneModelsDraw(r, inputs.models, .BLEND, shading, view_proj)
     rlgl.EnableDepthMask()
     rl.EndBlendMode()
     rlgl.EnableBackfaceCulling()

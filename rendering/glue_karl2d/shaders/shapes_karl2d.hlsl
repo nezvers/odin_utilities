@@ -5,7 +5,12 @@
 // rendering/shaders/lighting.hlsl, spliced in at the marker below.
 
 #define R_SHADOW_TAP r_shadow_tap
+// `KIND_MODEL` (see shapes_karl2d.glsl): the sky atlas is the ramp texture, the albedo slot holds the part's texture
+#if defined(KIND_MODEL)
+#define R_IBL_TEXEL(p) ramp_tex.Load(int3(p, 0))
+#else
 #define R_IBL_TEXEL(p) albedo_tex.Load(int3(p, 0))
+#endif
 float r_shadow_tap(float2 uv, float ref, int c, int size);
 // the pixel of the fragment, set by every ps_main: the ambient occlusion (the occlusion map, material_user[2].z 1) is read there
 static float2 r_pixel;
@@ -201,6 +206,99 @@ float3 r_ground(float3 world_pos, float3 n, float3 base_color, float4 material, 
 	return lerp(base_color, grid_color, pow(saturate(n.y), 8.0));
 }
 
+#if defined(KIND_MODEL)
+struct MODEL_OUT {
+	float4 clip : SV_Position;
+	float3 world : TEXCOORD0;
+	float3 normal : TEXCOORD1;
+	float2 uv : TEXCOORD2;
+};
+
+MODEL_OUT vs_main(VS_IN v) {
+	float4 r0 = fetch_instance(v.instance, 0);
+	float4 r1 = fetch_instance(v.instance, 1);
+	float4 r2 = fetch_instance(v.instance, 2);
+	MODEL_OUT o;
+	o.world = transform_point(r0, r1, r2, v.position);
+	o.normal = transform_direction(r0, r1, r2, v.normal);
+	o.uv = v.uv;
+	o.clip = mul(view_proj, float4(o.world, 1.0));
+	return o;
+}
+
+float4 ps_main(MODEL_OUT i) : SV_Target {
+	r_pixel = i.clip.xy;
+	float3 eye = camera_position.xyz;
+	float4 base = tint;
+	if (flags.x > 0.5) {
+		float4 texel = SAMPLE_MATERIAL(albedo_tex, i.uv);
+		base *= float4(pow(texel.rgb, float3(2.2, 2.2, 2.2)), texel.a);
+	}
+	if (flags.z > 0.0 && base.a < flags.z) {
+		discard;
+	}
+#if defined(R_DEPTH_ONLY)
+	return (-mul(view, float4(i.world, 1.0)).z).xxxx;
+#else
+	float3 V = normalize(eye - i.world);
+	float3 n = normalize(i.normal);
+	if (dot(n, V) < 0.0) {
+		n = -n;
+	}
+	float3 surface_n = n;
+	if (normal_params.x > 0.5) {
+		float3 dp1 = ddx(i.world);
+		float3 dp2 = ddy(i.world);
+		float2 duv1 = ddx(i.uv);
+		float2 duv2 = ddy(i.uv);
+		float det = duv1.x * duv2.y - duv2.x * duv1.y;
+		float safe = abs(det) > 1e-20 ? det : 1.0;
+		float3 tangent = (dp1 * duv2.y - dp2 * duv1.y) / safe;
+		float3 bitangent_ref = -(dp2 * duv1.x - dp1 * duv2.x) / safe;
+		if (abs(det) > 1e-20 && dot(tangent, tangent) > 1e-20) {
+			float3 t = normalize(tangent - n * dot(n, tangent));
+			float3 b = cross(n, t);
+			if (dot(b, bitangent_ref) < 0.0) {
+				b = -b;
+			}
+			float3 local = SAMPLE_MATERIAL(normal_tex, i.uv).rgb * 2.0 - 1.0;
+			float3 bent = t * (local.x * normal_params.y) + b * (local.y * normal_params.y) + n * local.z;
+			if (dot(bent, bent) > 1e-12) {
+				n = normalize(bent);
+			}
+		}
+	}
+	float metallic = surface_params.z;
+	float roughness = surface_params.w;
+	if (surface_params.y > 1.5) {
+		float3 mr = SAMPLE_MATERIAL(metal_tex, i.uv).rgb;
+		roughness *= mr.g;
+		metallic *= mr.b;
+	}
+	metallic = saturate(metallic);
+	roughness = saturate(roughness);
+	float occlusion = 1.0;
+	if (surface_params.x > 0.0) {
+		occlusion -= surface_params.x * (1.0 - SAMPLE_MATERIAL(occlusion_tex, i.uv).r);
+	}
+	float3 emissive = emissive_params.rgb;
+	if (emissive_params.a > 0.5) {
+		emissive *= pow(SAMPLE_MATERIAL(emissive_tex, i.uv).rgb, float3(2.2, 2.2, 2.2));
+	}
+	float3 sun_dir = material_user[0].xyz;
+	float4 sun = material_user[1];
+	float n_dot_l = max(dot(surface_n, sun_dir), 0.0);
+	float shadow = n_dot_l > 0.0 ? r_shadow(i.world, eye, surface_n, n_dot_l) : 1.0;
+	float3 direct = brdf_evaluate(n, V, sun_dir, sun.rgb * shadow, base.rgb, metallic, roughness);
+	float3 ambient = base.rgb * sun.a;
+	if (sun.a <= 0.0) { ambient = r_ibl(n, V, base.rgb, metallic, roughness); }
+	if (material_user[2].z > 0.5) { ambient *= user_tex.Load(int3(int2(r_pixel), 0)).r; }
+	ambient *= occlusion;
+	float alpha = pipeline_params.y > 0.5 ? base.a : 1.0;
+	return float4(r_tonemap(direct + ambient + emissive, material_user[2].xy) * alpha, alpha);
+#endif
+}
+#else
 struct SHAPE_OUT {
 	float4 clip : SV_Position;
 	float3 world : TEXCOORD0;
@@ -359,4 +457,5 @@ float4 ps_main(SHAPE_OUT i) : SV_Target {
 #endif
 	return r_shade(n, normalize(eye - i.world), material_user[0].xyz, material_user[1], base, i.material, i.color.a, material_user[2].xy, i.world, eye);
 }
+#endif
 #endif

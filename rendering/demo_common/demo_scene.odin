@@ -3,7 +3,9 @@ package demo_common
 
 // The GPU scene of `rendering/scene` drawn by the scene drawer of the framework (glue_raylib or glue_karl2d `SceneDrawer`): procedural
 // boxes, spheres and capsules on a ground with the grid, the torus of `samples` as world space triangles, a transparent sphere and box, an
-// outlined capsule, overlay lines and labels. The panel switches what the drawer does (sky light, ambient occlusion, shadows, the float
+// outlined capsule, overlay lines and labels, and two uploaded models (`SceneInputs.models`): the Bumpy sample torus (base colour texture
+// and normal map) standing up, and the Adventurer of assets/gltf walking (its animation on a fixed step of 1/60 s a frame, so the pictures
+// repeat; the file is #loaded, so the page has it too). The panel switches what the drawer does (sky light, ambient occlusion, shadows, the float
 // target and its samples, overlays, labels, outline); left button turns, right or middle button moves, wheel zooms. The script checks
 // what each pass did and stores the pictures for each framework. `-define:R_MEASURE=true` with `-define:DEMO_TEST=true -define:DEMO_VSYNC=false
 // -o:speed` plays the measure of rendering/scene instead (`[MEASURE]` lines: the render of this scene per setting, GPU included).
@@ -13,11 +15,15 @@ import "core:math"
 import "core:time"
 import kit "../../demo_kit"
 import rcam "../camera"
+import rgltf "../gltf"
 import rlight "../lighting"
+import rmesh "../mesh"
+import mio "../model_io"
 import rp "../projected"
 import rpkit "../projected/kit"
 import rsamples "../samples"
 import rscene "../scene"
+import rtex "../texture"
 
 @(private = "package")
 demo_scene: kit.Demo = {
@@ -45,6 +51,25 @@ TORUS_WIDTH :: 1.8            // the torus of `samples` is scaled to this width
 TORUS_MAJOR :: 48
 TORUS_MINOR :: 24
 #assert(TORUS_MAJOR * TORUS_MINOR * 2 <= SCENE_TRIANGLES)
+ADVENTURER :: #load("../../assets/gltf/Adventurer.glb")
+ADVENTURER_HEIGHT :: 1.7       // scaled to this height
+ADVENTURER_AT :: Vec3{-0.4, 0, 3.6}
+ADVENTURER_WALK :: "CharacterArmature|Walk"
+ADVENTURER_YAW :: 0.9          // turned toward the camera's side
+MODEL_TORUS_WIDTH :: 1.3
+MODEL_TORUS_AT :: Vec3{-4.4, 0, 0.6}
+SLOT_TORUS :: 0
+SLOT_ADVENTURER :: 1
+
+// A model of the scene: its mesh on the CPU (the Adventurer is posed into its vertices each frame), its decoded images and where it stands
+SceneModelData :: struct {
+    vertices:  []rmesh.Vertex,
+    indices:   []u32,
+    parts:     []rmesh.Part,
+    textures:  []rtex.Texture,
+    transform: matrix[4, 4]f32,
+    uploaded:  bool,
+}
 
 // The rows of the panel, in order
 Row :: enum {
@@ -105,6 +130,12 @@ State :: struct {
     drawn:       int,              // frames drawn by the drawer
     measure:     rscene.Measure,
     measuring:   bool,
+    models:      [SCENE_MODELS]SceneModelData,
+    animated:    rgltf.Model,      // the Adventurer as rendering/gltf reads it, for its animation
+    has_animation: bool,
+    walk:        int,              // the index of its walk
+    walk_time:   f32,
+    sample:      rsamples.Sample,  // the Bumpy sample behind the torus model
 }
 
 state: ^State
@@ -136,12 +167,110 @@ init :: proc(ctx: ^kit.Context) {
     center: Vec3 = (lo + hi) * 0.5
     state.torus_offset = Vec3{2.6, 0, -2.2} - Vec3{center.x, lo.y, center.z} * state.torus_scale
     if scene_drawer.init != nil { state.drawer_ready, state.extras = scene_drawer.init() }
+    modelsLoad()
+}
+
+// Decodes the images of a mesh
+decodeImages :: proc(images: [][]u8) -> []rtex.Texture {
+    textures: []rtex.Texture = make([]rtex.Texture, len(images))
+    for data, i in images {
+        texture, ok := rtex.TextureDecode(data, context.allocator)
+        if ok { textures[i] = texture }
+    }
+    return textures
+}
+
+// `world = translate(at) * yaw * scale * translate(-anchor)`: the anchor of the mesh (the middle of its base) at `at`
+placeTransform :: proc(anchor: Vec3, scale: f32, yaw: f32, at: Vec3, stand_up: bool = false) -> matrix[4, 4]f32 {
+    c: f32 = math.cos(yaw)
+    s: f32 = math.sin(yaw)
+    turn: matrix[4, 4]f32 = {
+        c, 0, s, 0,
+        0, 1, 0, 0,
+        -s, 0, c, 0,
+        0, 0, 0, 1,
+    }
+    // a quarter turn about x: the torus of `samples` lies in the xz plane
+    up: matrix[4, 4]f32 = {
+        1, 0, 0, 0,
+        0, 0, 1, 0,
+        0, -1, 0, 0,
+        0, 0, 0, 1,
+    } if stand_up else 1
+    move: matrix[4, 4]f32 = 1
+    move[0, 3], move[1, 3], move[2, 3] = at.x, at.y, at.z
+    center: matrix[4, 4]f32 = 1
+    center[0, 3], center[1, 3], center[2, 3] = -anchor.x, -anchor.y, -anchor.z
+    sized: matrix[4, 4]f32 = 1
+    sized[0, 0], sized[1, 1], sized[2, 2] = scale, scale, scale
+    return move * turn * sized * up * center
+}
+
+// The two models: the Bumpy sample torus standing on the ground and the Adventurer, on the CPU and in the drawer's slots
+modelsLoad :: proc() {
+    state.sample = rsamples.SampleMake(.Bumpy, context.allocator)
+    torus: ^SceneModelData = &state.models[SLOT_TORUS]
+    torus.vertices, torus.indices, torus.parts = state.sample.vertices, state.sample.indices, state.sample.parts
+    torus.textures = decodeImages(state.sample.images)
+    lo, hi := rmesh.MeshBounds(torus.vertices)
+    scale: f32 = MODEL_TORUS_WIDTH / max(hi.x - lo.x, 1e-4)
+    // standing up, its lowest point (the low z before the turn) on the ground
+    torus.transform = placeTransform({(lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, lo.z}, scale, 0.4, MODEL_TORUS_AT, stand_up = true)
+
+    model, ok := mio.MeshLoadModel(ADVENTURER, .Glb, context.allocator)
+    adventurer: ^SceneModelData = &state.models[SLOT_ADVENTURER]
+    if ok {
+        adventurer.vertices, adventurer.indices, adventurer.parts = model.vertices, model.indices, model.parts
+        images: [][]u8 = make([][]u8, len(model.images), context.temp_allocator)
+        for image, i in model.images { images[i] = image.data }
+        adventurer.textures = decodeImages(images)
+        for image in model.images { delete(image.data); delete(image.mime_type) }
+        delete(model.images)
+        // placed by its rest pose, then posed
+        lo, hi = rmesh.MeshBounds(adventurer.vertices)
+        adventurer.transform = placeTransform({(lo.x + hi.x) * 0.5, lo.y, (lo.z + hi.z) * 0.5}, ADVENTURER_HEIGHT / max(hi.y - lo.y, 1e-4), ADVENTURER_YAW, ADVENTURER_AT)
+        animated, animated_ok := rgltf.ModelLoadGltfBytesIn(ADVENTURER, "")
+        walk: int = rgltf.ModelFindAnimation(&animated, ADVENTURER_WALK) if animated_ok else -1
+        if walk >= 0 {
+            state.animated, state.has_animation, state.walk = animated, true, walk
+            walkStep()
+        } else if animated_ok {
+            rgltf.ModelDestroy(&animated)
+        }
+    }
+    if state.drawer_ready && scene_drawer.model_upload != nil {
+        for &m, slot in state.models {
+            if len(m.vertices) > 0 { m.uploaded = scene_drawer.model_upload(slot, m.vertices, m.indices, m.parts, m.textures) }
+        }
+    }
+    free_all(context.temp_allocator)
+}
+
+// One frame of the Adventurer's walk, on the CPU and to the drawer
+walkStep :: proc() {
+    if !state.has_animation { return }
+    state.walk_time += 1.0 / 60
+    rgltf.ModelAnimate(&state.animated, state.walk, state.walk_time)
+    m: ^SceneModelData = &state.models[SLOT_ADVENTURER]
+    if mio.GltfPose(&state.animated, m.vertices) == 0 { return }
+    if m.uploaded && scene_drawer.model_pose != nil { scene_drawer.model_pose(SLOT_ADVENTURER, m.vertices) }
+}
+
+modelsDestroy :: proc() {
+    for &m, slot in state.models {
+        for &texture in m.textures { rtex.TextureDestroy(&texture, context.allocator) }
+        delete(m.textures)
+        if slot == SLOT_ADVENTURER { delete(m.vertices); delete(m.indices); delete(m.parts) }
+    }
+    rsamples.SampleDestroy(&state.sample)
+    if state.has_animation { rgltf.ModelDestroy(&state.animated) }
 }
 
 finit :: proc(ctx: ^kit.Context) {
     kit.TextureUnload(ctx, state.texture)
     if state.drawer_ready { scene_drawer.unload() }
     rsamples.SampleDestroy(&state.torus)
+    modelsDestroy()
     free(state)
     state = nil
 }
@@ -234,6 +363,8 @@ buildList :: proc(ctx: ^kit.Context) {
         rp.Text3D(list, {3.1, 1.8, 0.9}, white, "glass")
         rp.Text3D(list, {-1.5, 2.0, 2.2}, white, "outlined capsule")
         rp.Text3D(list, {2.6, 1.0, -2.2}, white, "torus (samples)")
+        rp.Text3D(list, MODEL_TORUS_AT + {0, MODEL_TORUS_WIDTH + 0.3, 0}, white, "textured model")
+        rp.Text3D(list, ADVENTURER_AT + {0, ADVENTURER_HEIGHT + 0.3, 0}, white, "glTF model")
     }
 }
 
@@ -241,6 +372,14 @@ draw :: proc(ctx: ^kit.Context) {
     basis: rcam.Basis = rcam.CameraBasis(state.camera)
     buildScene(basis.eye)
     buildList(ctx)
+    walkStep()
+    places: [SCENE_MODELS]SceneModelPlace
+    place_count: int
+    for m, slot in state.models {
+        if !m.uploaded { continue }
+        places[place_count] = {slot = slot, transform = m.transform}
+        place_count += 1
+    }
     view: rscene.View = {eye = basis.eye, right = basis.right, up = basis.up, back = -basis.forward, fov = state.camera.fov, near = NEAR, far = FAR}
     timed: bool = state.measuring && rscene.MeasureBegin(&state.measure, &state.settings)
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
@@ -251,6 +390,7 @@ draw :: proc(ctx: ^kit.Context) {
             overlays = list.overlays[:list.overlay_count] if list.world else nil,
             labels = list if list.text_gpu else nil,
             outline = state.outline && state.extras.outline,
+            models = places[:place_count],
         }
         if timed {
             // what was queued before is not counted, the GPU work of the render is
@@ -334,7 +474,11 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.occlusion == nil || scene_drawer.occlusion() }, "the ambient occlusion is made"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.occlusion_half == nil || !scene_drawer.occlusion_half() }, "at full resolution when FULL is asked"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || !state.extras.overlays || (state.list.world && state.list.overlay_count >= 6) }, "the lines and points go to the drawer in world space"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || !state.extras.text || (state.list.text_gpu && state.list.label_count == 5) }, "the labels go to the drawer"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || !state.extras.text || (state.list.text_gpu && state.list.label_count == 7) }, "the labels go to the drawer"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return !ready() || scene_drawer.model_upload == nil || (state.models[SLOT_TORUS].uploaded && state.models[SLOT_ADVENTURER].uploaded)
+    }, "the textured torus and the glTF model are uploaded into the drawer's slots"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.has_animation && state.walk_time > 0.5 }, "the glTF model walks (posed every frame)"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.extras.overlays || state.list.line_count > 0 }, "without overlays in the drawer the kit draws the lines on the screen"),
     kit.Capture("scene_default"),
     // the flat ambient: no sky light, no ambient occlusion
