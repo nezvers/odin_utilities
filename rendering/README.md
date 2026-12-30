@@ -14,11 +14,12 @@ odin test software -strict-style -vet
 odin test projected -strict-style -vet
 odin check glue_raylib -no-entry-point -strict-style -vet
 odin check glue_karl2d -no-entry-point -strict-style -vet
-odin run demo_raylib          # the renderers side by side
+odin run demo_raylib          # the renderers side by side, then the GPU scene
 odin run demo_karl2d          # needs the Karl2D fork
 ```
 
 <img src="demo_common/captures/karl2d/renderers_model.png" alt="Software and GPU renderers drawing the same glTF model (Karl2D)." width="480">
+<img src="demo_common/captures/karl2d/scene_default.png" alt="The GPU scene drawer: procedural shapes, a torus of triangles, sky light, shadows, ambient occlusion, overlays and labels (Karl2D)." width="480">
 
 The pieces for drawing meshes (Gaussian splats are not meshes: they live in [../gaussian_splats](../gaussian_splats/README.md) with their own GPU draw, glTF animation and skinning in [../gltf_models](../gltf_models/README.MD)). Import only what you need; they build for the web (`js_wasm32`) and take no allocator of their own: the caller gives the buffers.
 
@@ -37,4 +38,4 @@ The pieces for drawing meshes (Gaussian splats are not meshes: they live in [../
 | [glue_karl2d](glue_karl2d/README.md) | the same for Karl2D (normal maps, alpha, emissive, occlusion, metal), through the 3D layer of the fork | done |
 | [software](software/README.md) | CPU rasterizer into a pixel buffer: depth buffer, flat or smooth shading, textures with mipmaps, normal maps, per part materials, edges | done |
 
-The demo (`demo_raylib`, `demo_karl2d`, written once in `demo_common`) shows a sample mesh drawn by the software renderer and by the GPU renderer of the framework side by side from the same camera, and its script checks what each material does and that the two pictures agree. A .obj, .gltf or .glb file dropped on the window is drawn too. The meshoptimizer viewer uses the software renderer for its own pictures.
+The demo (`demo_raylib`, `demo_karl2d`, written once in `demo_common`) shows a sample mesh drawn by the software renderer and by the GPU renderer of the framework side by side from the same camera, and its script checks what each material does and that the two pictures agree. A .obj, .gltf or .glb file dropped on the window is drawn too. The second demo, `scene`, draws a `scene` of procedural boxes, spheres and capsules on a ground with the grid, a torus of `samples` as triangles, transparent shapes, an outlined capsule, overlay lines and labels with the framework's scene drawer (`SceneDrawer` of `glue_raylib` / `glue_karl2d`); its panel switches the sky light, ambient occlusion, shadows, the AO resolution, the float target, multisampling, overlays, labels and the outline. The meshoptimizer viewer uses the software renderer for its own pictures.

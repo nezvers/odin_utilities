@@ -1,0 +1,358 @@
+#+private file
+package demo_common
+
+// The GPU scene of `rendering/scene` drawn by the scene drawer of the framework (glue_raylib or glue_karl2d `SceneDrawer`): procedural
+// boxes, spheres and capsules on a ground with the grid, the torus of `samples` as world space triangles, a transparent sphere and box, an
+// outlined capsule, overlay lines and labels. The panel switches what the drawer does (sky light, ambient occlusion, shadows, the float
+// target and its samples, overlays, labels, outline); left button turns, right or middle button moves, wheel zooms. The script checks
+// what each pass did and stores the pictures for each framework.
+
+import "core:fmt"
+import "core:math"
+import kit "../../demo_kit"
+import rcam "../camera"
+import rlight "../lighting"
+import rp "../projected"
+import rpkit "../projected/kit"
+import rsamples "../samples"
+import rscene "../scene"
+
+@(private = "package")
+demo_scene: kit.Demo = {
+    name = "scene",
+    init = init,
+    finit = finit,
+    update = update,
+    draw = draw,
+    script = script,
+}
+
+Vec3 :: rscene.Vec3
+
+NEAR :: 0.1
+FAR :: 200.0
+BACKGROUND :: [4]u8{235, 237, 240, 255}
+PANEL_X :: 20
+PANEL_Y :: 70
+PANEL_WIDTH :: 220
+ROW_HEIGHT :: 36
+TORUS_WIDTH :: 1.8            // the torus of `samples` is scaled to this width
+TORUS_MAJOR :: 48
+TORUS_MINOR :: 24
+#assert(TORUS_MAJOR * TORUS_MINOR * 2 <= SCENE_TRIANGLES)
+
+// The rows of the panel, in order
+Row :: enum {
+    SKY,
+    AO,
+    SHADOWS,
+    AO_RESOLUTION,
+    FLOAT_TARGET,
+    MSAA,
+    OVERLAYS,
+    LABELS,
+    OUTLINE,
+}
+
+rowRect :: proc "contextless" (row: Row) -> kit.Rect {
+    return {PANEL_X, PANEL_Y + f32(int(row)) * ROW_HEIGHT, PANEL_WIDTH, ROW_HEIGHT - 6}
+}
+
+rowCenter :: proc "contextless" (row: Row) -> kit.Vec2 {
+    r: kit.Rect = rowRect(row)
+    return {r.x + r.z * 0.5, r.y + r.w * 0.5}
+}
+
+// The scene's storage: fixed, as the drawers' buffers (scene_drawer.odin)
+shape_storage: [3][SCENE_SHAPES]rscene.Instance
+triangle_storage: [SCENE_TRIANGLES]rscene.Instance
+highlight_storage: [rscene.Kind][SCENE_HIGHLIGHT]rscene.Instance
+sort_pairs: [2][SCENE_SHAPES][2]u32
+sort_scratch: [SCENE_SHAPES]rscene.Instance
+sort_keys: [SCENE_SHAPES]f32
+sky_pixels: [rscene.SKY_WIDTH * rscene.SKY_HEIGHT][4]f32
+
+// The list of the overlay lines, points and labels (the kit draws what the drawer cannot)
+list_tris: [16]rp.Tri
+list_lines: [256]rp.Segment
+list_dots: [64]rp.Dot
+list_labels: [16]rp.Label
+list_sort: [3 * len(list_tris)]u32
+list_overlays: [SCENE_OVERLAYS]rp.Overlay
+
+State :: struct {
+    scene:       rscene.Scene,
+    sky:         rscene.Sky,
+    settings:    rscene.Settings,
+    shadow:      rscene.ShadowMode,
+    ao_auto:     rlight.GtaoAuto,
+    camera:      rcam.Camera,
+    frame:       rscene.Frame,
+    list:        rp.List,
+    torus:       rsamples.Sample,  // vertices and indices only (TorusMake)
+    torus_scale: f32,
+    torus_offset: Vec3,
+    overlays, labels, outline: bool,
+    drawer_ready: bool,
+    extras:      SceneExtras,
+    texture:     kit.Texture,
+    dragging:    bool,
+    drawn:       int,              // frames drawn by the drawer
+}
+
+state: ^State
+
+init :: proc(ctx: ^kit.Context) {
+    state = new(State)
+    ctx.background = kit.Color(BACKGROUND)
+    storage: [rscene.Kind][]rscene.Instance = {.CUBE = shape_storage[0][:], .SPHERE = shape_storage[1][:], .CAPSULE = shape_storage[2][:], .TRIANGLE = triangle_storage[:]}
+    highlight: [rscene.Kind][]rscene.Instance
+    for kind in rscene.Kind { highlight[kind] = highlight_storage[kind][:] }
+    rscene.SceneInit(&state.scene, storage, highlight, {pairs = {sort_pairs[0][:], sort_pairs[1][:]}, scratch = sort_scratch[:], keys = sort_keys[:]})
+    rscene.SkyInit(&state.sky, sky_pixels[:])
+    state.settings = rscene.SETTINGS_DEFAULT
+    state.shadow = .CASCADED
+    state.camera = {target = {0, 0.7, 0}, yaw = 0.65, pitch = 0.42, distance = 11, fov = 0.8}
+    state.overlays, state.labels, state.outline = true, true, true
+    rp.ListInit(&state.list, list_tris[:], list_lines[:], list_dots[:], list_labels[:], list_sort[:])
+    // the torus stands on the ground at the back right, TORUS_WIDTH wide
+    // the torus of `samples` at a resolution the scene holds (the sample's own has 40 000 triangles)
+    state.torus.vertices, state.torus.indices = rsamples.TorusMake(TORUS_MAJOR, TORUS_MINOR, context.allocator)
+    state.torus.allocator = context.allocator
+    lo: Vec3 = math.F32_MAX
+    hi: Vec3 = -math.F32_MAX
+    for v in state.torus.vertices {
+        lo = {min(lo.x, v.position.x), min(lo.y, v.position.y), min(lo.z, v.position.z)}
+        hi = {max(hi.x, v.position.x), max(hi.y, v.position.y), max(hi.z, v.position.z)}
+    }
+    state.torus_scale = TORUS_WIDTH / max(hi.x - lo.x, hi.z - lo.z, 1e-4)
+    center: Vec3 = (lo + hi) * 0.5
+    state.torus_offset = Vec3{2.6, 0, -2.2} - Vec3{center.x, lo.y, center.z} * state.torus_scale
+    if scene_drawer.init != nil { state.drawer_ready, state.extras = scene_drawer.init() }
+}
+
+finit :: proc(ctx: ^kit.Context) {
+    kit.TextureUnload(ctx, state.texture)
+    if state.drawer_ready { scene_drawer.unload() }
+    rsamples.SampleDestroy(&state.torus)
+    free(state)
+    state = nil
+}
+
+update :: proc(ctx: ^kit.Context) {
+    input: ^kit.Input = &ctx.input
+    mouse: kit.Vec2 = input.mouse_position
+    panel_bottom: f32 = PANEL_Y + f32(len(Row)) * ROW_HEIGHT
+    over: bool = !ctx.ui_hover && !(mouse.x < PANEL_X + PANEL_WIDTH + 10 && mouse.y < panel_bottom)
+    if kit.MousePressed(input, .LEFT) || kit.MousePressed(input, .RIGHT) || kit.MousePressed(input, .MIDDLE) { state.dragging = over }
+    if !(kit.MouseDown(input, .LEFT) || kit.MouseDown(input, .RIGHT) || kit.MouseDown(input, .MIDDLE)) { state.dragging = false }
+    if state.dragging && (input.mouse_delta.x != 0 || input.mouse_delta.y != 0) {
+        if kit.MouseDown(input, .LEFT) {
+            rcam.CameraOrbit(&state.camera, -input.mouse_delta.x * 0.01, input.mouse_delta.y * 0.01)
+        } else {
+            rcam.CameraPan(&state.camera, input.mouse_delta.x / ctx.screen.y, input.mouse_delta.y / ctx.screen.y)
+        }
+    }
+    if over && input.mouse_wheel != 0 { rcam.CameraZoom(&state.camera, 1 - input.mouse_wheel * 0.1) }
+    state.camera.pitch = clamp(state.camera.pitch, 0.05, 1.45)
+}
+
+// A box turned by `yaw` around the vertical, `size` its edges
+yawBox :: proc(center: Vec3, size: Vec3, yaw: f32, color, material: [4]f32) -> rscene.Instance {
+    c: f32 = math.cos(yaw)
+    s: f32 = math.sin(yaw)
+    axes: [3]Vec3 = {Vec3{c, 0, -s} * size.x, Vec3{0, 1, 0} * size.y, Vec3{s, 0, c} * size.z}
+    return rscene.InstanceBox(axes, center, color, material)
+}
+
+IDENTITY :: [3]Vec3{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
+
+// The scene of a frame: the same shapes each frame, sorted for the eye
+buildScene :: proc(eye: Vec3) {
+    scene: ^rscene.Scene = &state.scene
+    rscene.SceneClear(scene)
+    plain: [4]f32 = rscene.InstanceMaterial(0, 0.55)
+    ground_axes: [3]Vec3 = {{40, 0, 0}, {0, 0.5, 0}, {0, 0, 40}}
+    rscene.SceneAppend(scene, .CUBE, rscene.InstanceBox(ground_axes, {0, -0.25, 0}, rscene.ColorLinear({0.62, 0.64, 0.66, 1}), rscene.InstanceMaterial(0, 0.9, rscene.GRID_CELL)))
+    // a stack of boxes at the left, turned so the sun grazes their faces
+    rscene.SceneAppend(scene, .CUBE, yawBox({-2.6, 0.5, 0.4}, {1, 1, 1}, 0.3, rscene.ColorLinear({0.85, 0.45, 0.25, 1}), plain))
+    rscene.SceneAppend(scene, .CUBE, yawBox({-2.5, 1.3, 0.4}, {0.6, 0.6, 0.6}, 0.9, rscene.ColorLinear({0.95, 0.8, 0.3, 1}), plain))
+    rscene.SceneAppend(scene, .CUBE, yawBox({-1.2, 0.35, -1.4}, {2.4, 0.7, 0.5}, -0.2, rscene.ColorLinear({0.35, 0.55, 0.85, 1}), plain))
+    // spheres: rough, metal, transparent
+    rscene.SceneAppend(scene, .SPHERE, rscene.InstanceSphere(IDENTITY, {-0.4, 0.6, 1.6}, 0.6, rscene.ColorLinear({0.8, 0.2, 0.2, 1}), rscene.InstanceMaterial(0, 0.8)))
+    rscene.SceneAppend(scene, .SPHERE, rscene.InstanceSphere(IDENTITY, {0.9, 0.5, 0.6}, 0.5, rscene.ColorLinear({1.0, 0.78, 0.34, 1}), rscene.InstanceMaterial(1, 0.3)))
+    rscene.SceneAppend(scene, .SPHERE, rscene.InstanceSphere(IDENTITY, {3.1, 0.7, 0.9}, 0.7, rscene.ColorLinear({0.3, 0.6, 1.0, 0.4}), rscene.InstanceMaterial(0, 0.1)))
+    // capsules: one lying along x, one standing (its local x up) and outlined
+    rscene.SceneAppend(scene, .CAPSULE, rscene.InstanceCapsule(IDENTITY, {0.3, 0.3, -0.4}, 0.6, 0.3, rscene.ColorLinear({0.3, 0.75, 0.4, 1}), plain))
+    standing: [3]Vec3 = {{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}}
+    rscene.SceneAppend(scene, .CAPSULE, rscene.InstanceCapsule(standing, {-1.5, 0.9, 2.2}, 0.5, 0.4, rscene.ColorLinear({0.65, 0.4, 0.85, 1}), plain), highlight = true)
+    // a transparent box in front of the torus
+    rscene.SceneAppend(scene, .CUBE, yawBox({1.4, 0.4, -0.9}, {0.8, 0.8, 0.8}, 0.5, rscene.ColorLinear({0.4, 0.9, 0.5, 0.5}), plain))
+    // the torus of `samples` as world space triangles
+    t: ^rsamples.Sample = &state.torus
+    torus_color: [4]f32 = rscene.ColorLinear({0.9, 0.9, 0.92, 1})
+    torus_material: [4]f32 = rscene.InstanceMaterial(0, 0.35)
+    for i := 0; i + 2 < len(t.indices); i += 3 {
+        a: Vec3 = t.vertices[t.indices[i]].position * state.torus_scale + state.torus_offset
+        b: Vec3 = t.vertices[t.indices[i + 1]].position * state.torus_scale + state.torus_offset
+        c: Vec3 = t.vertices[t.indices[i + 2]].position * state.torus_scale + state.torus_offset
+        rscene.SceneAppend(scene, .TRIANGLE, rscene.InstanceTriangle(a, b, c, torus_color, torus_material))
+    }
+    rscene.SceneFinish(scene, eye)
+}
+
+// The overlay lines and points and the labels of a frame
+buildList :: proc(ctx: ^kit.Context) {
+    list: ^rp.List = &state.list
+    rp.Begin(list, rp.ViewFromCamera(state.camera, ctx.screen, NEAR, FAR))
+    rp.ListOverlays(list, list_overlays[:], state.extras.overlays)
+    rp.ListText(list, state.extras.text)
+    if state.overlays {
+        origin: Vec3 = {-3.6, 0.01, 2.6}
+        rp.Arrow(list, origin, origin + {1, 0, 0}, {0.9, 0.2, 0.2, 1})
+        rp.Arrow(list, origin, origin + {0, 1, 0}, {0.2, 0.8, 0.3, 1})
+        rp.Arrow(list, origin, origin + {0, 0, 1}, {0.25, 0.45, 1, 1})
+        // the box of the stack, and a line through the metal sphere that is dashed where the sphere hides it
+        rp.Aabb(list, {-3.25, 0, -0.25}, {-1.95, 1.6, 1.05}, {1, 1, 1, 0.9})
+        rp.LineEx(list, {0.9, 0.5, -0.6}, {0.9, 0.5, 1.8}, {1, 0.95, 0.2, 1}, rp.LINE_THICKNESS * 1.5, .Pixels, .Dashed)
+        rp.PointEx(list, {3.1, 1.6, 0.9}, 8, {1, 0.3, 0.6, 1}, .Pixels, .Dim)
+    }
+    if state.labels {
+        white: rp.Color = {1, 1, 1, 1}
+        rp.Text3D(list, {-2.6, 2.4, 0.4}, white, "boxes")
+        rp.Text3D(list, {0.9, 1.15, 0.6}, white, "metal")
+        rp.Text3D(list, {3.1, 1.8, 0.9}, white, "glass")
+        rp.Text3D(list, {-1.5, 2.0, 2.2}, white, "outlined capsule")
+        rp.Text3D(list, {2.6, 1.0, -2.2}, white, "torus (samples)")
+    }
+}
+
+draw :: proc(ctx: ^kit.Context) {
+    basis: rcam.Basis = rcam.CameraBasis(state.camera)
+    buildScene(basis.eye)
+    buildList(ctx)
+    view: rscene.View = {eye = basis.eye, right = basis.right, up = basis.up, back = -basis.forward, fov = state.camera.fov, near = NEAR, far = FAR}
+    state.frame = rscene.FrameMake(view, state.settings, &state.sky)
+    if state.drawer_ready {
+        list: ^rp.List = &state.list
+        inputs: SceneInputs = {
+            scene = &state.scene, frame = state.frame, sky = &state.sky, shadow = state.shadow, ao_auto = &state.ao_auto,
+            overlays = list.overlays[:list.overlay_count] if list.world else nil,
+            labels = list if list.text_gpu else nil,
+            outline = state.outline && state.extras.outline,
+        }
+        native, flipped := scene_drawer.render(inputs, int(ctx.screen.x), int(ctx.screen.y), BACKGROUND)
+        kit.TextureUnload(ctx, state.texture)
+        state.texture = kit.TextureWrap(ctx, native, flipped)
+        kit.DrawTexture(ctx, state.texture, {0, 0, ctx.screen.x, ctx.screen.y})
+        state.drawn += 1
+    }
+    // what the drawer did not take: lines and labels on the screen
+    rpkit.Draw(ctx, &state.list)
+    drawPanel(ctx)
+}
+
+yes :: proc(b: bool) -> string { return "yes" if b else "no" }
+
+drawPanel :: proc(ctx: ^kit.Context) {
+    rows: f32 = f32(len(Row))
+    kit.DrawRect(ctx, {PANEL_X - 10, PANEL_Y - 50, PANEL_WIDTH + 20, rows * ROW_HEIGHT + 60}, {240, 242, 245, 225})
+    kit.DrawText(ctx, "Scene", {PANEL_X, PANEL_Y - 42}, 22, kit.BLACK)
+    name: string = scene_drawer.name if state.drawer_ready else "no GPU scene drawer"
+    kit.DrawText(ctx, name, {PANEL_X + 80, PANEL_Y - 36}, 14, kit.DARK_GRAY)
+    s: ^rscene.Settings = &state.settings
+    kit.Toggle(ctx, rowRect(.SKY), "Sky light", &s.ibl)
+    kit.Toggle(ctx, rowRect(.AO), "Ambient occlusion", &s.ao)
+    if kit.Button(ctx, rowRect(.SHADOWS), fmt.tprintf("Shadows: %v", state.shadow)) {
+        state.shadow = rscene.ShadowMode((int(state.shadow) + 1) % len(rscene.ShadowMode))
+    }
+    if kit.Button(ctx, rowRect(.AO_RESOLUTION), fmt.tprintf("AO resolution: %v", s.ao_resolution)) {
+        s.ao_resolution = rscene.AoResolution((int(s.ao_resolution) + 1) % len(rscene.AoResolution))
+    }
+    kit.Toggle(ctx, rowRect(.FLOAT_TARGET), "Float target, tone map", &s.float_target)
+    kit.Toggle(ctx, rowRect(.MSAA), "Multisampling (4x)", &s.msaa)
+    kit.Toggle(ctx, rowRect(.OVERLAYS), "Overlay lines", &state.overlays)
+    kit.Toggle(ctx, rowRect(.LABELS), "Labels", &state.labels)
+    kit.Toggle(ctx, rowRect(.OUTLINE), "Outline", &state.outline)
+    if state.drawer_ready {
+        half: bool = scene_drawer.occlusion_half != nil && scene_drawer.occlusion_half()
+        kit.DrawText(ctx, fmt.tprintf("%d instances, %d of them torus triangles. AO %s. Left button turns, right or middle button moves, wheel zooms.",
+            rscene.SceneCount(&state.scene), len(state.torus.indices) / 3, "at half resolution" if half else "at full resolution"),
+            {PANEL_X, ctx.screen.y - 28}, 16, kit.BLACK)
+    }
+}
+
+ready :: proc() -> bool { return state.drawer_ready }
+
+script: []kit.Step = {
+    kit.Wait(5),
+    // a shader that does not compile would leave the window empty unseen
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return scene_drawer.init == nil || state.drawer_ready }, "an installed scene drawer started (its shaders compiled)"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for kind in rscene.Kind {
+            opaque, _ := rscene.SceneInstances(&state.scene, kind)
+            if len(opaque) == 0 { return false }
+        }
+        _, clear_spheres := rscene.SceneInstances(&state.scene, .SPHERE)
+        _, clear_cubes := rscene.SceneInstances(&state.scene, .CUBE)
+        triangles, _ := rscene.SceneInstances(&state.scene, .TRIANGLE)
+        return state.scene.dropped == 0 && len(clear_spheres) == 1 && len(clear_cubes) == 1 && len(triangles) == len(state.torus.indices) / 3
+    }, "the scene holds every kind, the transparent ones apart, and every triangle of the torus"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rscene.SceneHighlightAny(&state.scene) }, "the standing capsule is highlighted"),
+    // stored pictures: ambient occlusion at full resolution whatever the GPU measures, no dither (a dithered PNG is about four times larger)
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        ok: bool = state.settings.dither && state.settings.ao_resolution == .AUTO
+        state.settings.ao_resolution = .FULL
+        state.settings.dither = false
+        return ok
+    }, "the tone map dithers and the AO resolution is chosen by measuring, by default; the pictures take full resolution and no dither"),
+    kit.Wait(30),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || state.drawn > 30 }, "the drawer draws every frame"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.tone_mapped == nil || scene_drawer.tone_mapped() }, "the scene is tone mapped once from a float target"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.multisampled == nil || scene_drawer.multisampled() }, "the float target is multisampled"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.prepassed == nil || scene_drawer.prepassed() }, "the opaque cubes and triangles go depth only into the samples first"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.occlusion == nil || scene_drawer.occlusion() }, "the ambient occlusion is made"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.occlusion_half == nil || !scene_drawer.occlusion_half() }, "at full resolution when FULL is asked"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || !state.extras.overlays || (state.list.world && state.list.overlay_count >= 6) }, "the lines and points go to the drawer in world space"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || !state.extras.text || (state.list.text_gpu && state.list.label_count == 5) }, "the labels go to the drawer"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.extras.overlays || state.list.line_count > 0 }, "without overlays in the drawer the kit draws the lines on the screen"),
+    kit.Capture("scene_default"),
+    // the flat ambient: no sky light, no ambient occlusion
+    kit.Click(rowCenter(.SKY)),
+    kit.Click(rowCenter(.AO)),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.settings.ibl && !state.settings.ao && state.frame.sun.w == rscene.FLAT_AMBIENT }, "the switches turn the sky light off (the flat ambient) and the ambient occlusion"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.occlusion == nil || !scene_drawer.occlusion() }, "no ambient occlusion is made when it is off"),
+    kit.Capture("scene_flat"),
+    kit.Click(rowCenter(.SKY)),
+    kit.Click(rowCenter(.AO)),
+    // shadows off, then simple, then cascaded again
+    kit.Click(rowCenter(.SHADOWS)),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.shadow == .OFF }, "the shadow button goes from cascaded to off"),
+    kit.Click(rowCenter(.SHADOWS)),
+    kit.Click(rowCenter(.SHADOWS)),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.shadow == .CASCADED }, "and through simple back to cascaded"),
+    // without multisampling and without the float target
+    kit.Click(rowCenter(.MSAA)),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.multisampled == nil || !scene_drawer.multisampled() }, "the multisampling switch takes the samples away"),
+    kit.Click(rowCenter(.FLOAT_TARGET)),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.tone_mapped == nil || !scene_drawer.tone_mapped() }, "without the float target the shapes tone map per fragment"),
+    kit.Click(rowCenter(.MSAA)),
+    kit.Click(rowCenter(.FLOAT_TARGET)),
+    // the extras off
+    kit.Click(rowCenter(.OVERLAYS)),
+    kit.Click(rowCenter(.LABELS)),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.list.overlay_count == 0 && state.list.line_count == 0 && state.list.label_count == 0 }, "the overlay and label switches empty the list"),
+    kit.Click(rowCenter(.OVERLAYS)),
+    kit.Click(rowCenter(.LABELS)),
+    // the camera turns with the left button
+    kit.Drag({760, 400}, {900, 380}, 20),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.camera.yaw < 0.4 }, "a drag with the left button turns the camera"),
+    kit.Capture("scene_turned"),
+}

@@ -57,10 +57,10 @@ need to look right. Each step keeps the box3d pictures as stored.
 - [x] (done 2026-12-30: `SceneDrawer`, `SceneDraw` with `SceneInputs` in `glue_raylib/scene_drawer.odin` and `glue_karl2d/scene_drawer.odin`; box3d's glues are thin wrappers) Step 3: the scene drawers move into rendering's glues (`box3d_physics/glue_raylib/box3d_raylib.odin`,
   `glue_karl2d/box3d_karl2d.odin`): casters, prepass, AO, tone map with MSAA, sky, overlays, outline, labels; box3d's glues keep its edges
   and hooks.
-- (high) Step 4: a "Scene" demo of rendering with procedural shapes (boxes, spheres, capsules, a ground with the grid, a mesh from
+- [x] (done 2026-12-30: `demo_common/demo_scene.odin`, the framework drawers in `demo_raylib/scene.odin` and `demo_karl2d/scene.odin`, pictures `scene_default`, `scene_flat`, `scene_turned`) Step 4: a "Scene" demo of rendering with procedural shapes (boxes, spheres, capsules, a ground with the grid, a mesh from
   `samples`), a settings panel, a script with checks (drawer started, tone mapped, multisampled, occlusion, overlays, outline, labels) and
   pictures for raylib, Karl2D, Karl2D GL and the web page.
-- Step 5: the measure mode (box3d `demo_common/measure.odin`) moves to rendering's demo; box3d keeps a sample to measure with it.
+- (high) Step 5: the measure mode (box3d `demo_common/measure.odin`) moves to rendering's demo; box3d keeps a sample to measure with it.
 - Step 6: box3d keeps only feeding the scene plus its sample needs (edge classification, ground naming, hull edges, edge convexity, edge
   alpha); the rendering checks leave its script where rendering's script covers them.
 - Step 7: rendering imports only raylib and Karl2D: `projected` bakes its label atlas with `vector_font` and `model_io` imports
