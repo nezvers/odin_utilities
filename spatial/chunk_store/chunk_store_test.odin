@@ -30,6 +30,56 @@ evict :: proc(user: rawptr, key: Key, values: []f32, materials: []u8, edited: bo
     if edited { disk.saved[key] = {values[0], values[1], values[2], values[3]} }
 }
 
+// A pinned chunk is never evicted and keeps its slice; with every slot pinned a Get fails without evicting; the scan and the hash index alike
+@(test)
+ChunkStorePinTest :: proc(t: ^testing.T) {
+    SAMPLES :: 4
+    for hashed in ([2]bool{false, true}) {
+        slots: [3]Slot
+        values: [3 * SAMPLES]f32
+        materials: [3 * SAMPLES]u8
+        index: [8]i32
+        disk: Disk
+        disk.saved = make(map[Key][4]f32)
+        defer delete(disk.saved)
+        store: Store
+        ChunkStoreInit(&store, SAMPLES, slots[:], values[:], materials[:], &disk, generate, evict, index[:] if hashed else nil)
+        pinned, _ := ChunkStorePin(&store, {1, 0, 0}, edit = true)
+        pinned[0] = 42
+        testing.expect_value(t, ChunkStorePins(&store, {1, 0, 0}), 1)
+        // many other chunks pass through the two free slots: the pinned one, the oldest by its stamp, stays
+        for i in 0 ..< 10 { _, _ = ChunkStoreGet(&store, {0, i, 0}) }
+        testing.expect(t, ChunkStoreHas(&store, {1, 0, 0}))
+        testing.expect_value(t, pinned[0], f32(42))
+        testing.expect_value(t, store.evicted, 8)
+        // a second pin of the same chunk counts, and two more pinned chunks fill the store
+        _, _ = ChunkStorePin(&store, {1, 0, 0})
+        testing.expect_value(t, ChunkStorePins(&store, {1, 0, 0}), 2)
+        _, _ = ChunkStorePin(&store, {2, 0, 0})
+        _, _ = ChunkStorePin(&store, {3, 0, 0})
+        evicted: int = store.evicted
+        full, full_layers := ChunkStoreGet(&store, {9, 9, 9})
+        testing.expect(t, full == nil && full_layers == nil)
+        testing.expect_value(t, store.evicted, evicted)
+        again, _ := ChunkStorePin(&store, {9, 9, 9})
+        testing.expect(t, again == nil && ChunkStorePins(&store, {9, 9, 9}) == 0)
+        // a chunk in a slot is still found while all are pinned
+        found, _ := ChunkStoreGet(&store, {2, 0, 0})
+        testing.expect(t, found != nil)
+        // unpinned once of twice: still pinned; then free, and as the least recently used it goes first
+        testing.expect(t, ChunkStoreUnpin(&store, {1, 0, 0}))
+        free, _ := ChunkStoreGet(&store, {9, 9, 9})
+        testing.expect(t, free == nil)
+        testing.expect(t, ChunkStoreUnpin(&store, {1, 0, 0}))
+        testing.expect(t, !ChunkStoreUnpin(&store, {1, 0, 0}))
+        testing.expect(t, !ChunkStoreUnpin(&store, {5, 5, 5}))
+        free, _ = ChunkStoreGet(&store, {9, 9, 9})
+        testing.expect(t, free != nil)
+        testing.expect(t, !ChunkStoreHas(&store, {1, 0, 0}))
+        testing.expect_value(t, disk.saved[{1, 0, 0}][0], f32(42))               // edited while pinned: saved when it finally left
+    }
+}
+
 @(test)
 ChunkStoreTest :: proc(t: ^testing.T) {
     SAMPLES :: 4
