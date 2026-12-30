@@ -62,6 +62,28 @@ void main() {
 		v_colour.rgb = clamp(v_colour.rgb + sh_offset(normalize(sh.xyz), int(sh.w + 0.5)), 0.0, 1.0);
 	}
 	v_corner = a_uv * 2.0 - 1.0;
+	// a shadow cascade (material_user[3].w = 0, the cutoff in material_user[3].x): the layer's camera is the light and its projection orthographic, so the
+	// covariance projects through the rows of view_proj with no perspective term; depth only
+	if (material_user[3].w == 0.0) {
+		vec4 lx = vec4(view_proj[0][0], view_proj[1][0], view_proj[2][0], view_proj[3][0]);
+		vec4 ly = vec4(view_proj[0][1], view_proj[1][1], view_proj[2][1], view_proj[3][1]);
+		vec4 lz = vec4(view_proj[0][2], view_proj[1][2], view_proj[2][2], view_proj[3][2]);
+		vec3 cu = vec3(dot(lx.xyz, axis0), dot(lx.xyz, axis1), dot(lx.xyz, axis2));
+		vec3 cv = vec3(dot(ly.xyz, axis0), dot(ly.xyz, axis1), dot(ly.xyz, axis2));
+		float ca = dot(cu, cu) + 1e-6;
+		float cb = dot(cu, cv);
+		float cc = dot(cv, cv) + 1e-6;
+		float cmid = 0.5 * (ca + cc);
+		float cradius = sqrt(0.25 * (ca - cc) * (ca - cc) + cb * cb);
+		float cl1 = cmid + cradius;
+		float cl2 = max(cmid - cradius, 1e-9);
+		vec2 cdir = abs(cb) > 1e-12 ? normalize(vec2(cb, cl1 - ca)) : (ca >= cc ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+		vec2 cmajor = cdir * 2.0 * sqrt(cl1);
+		vec2 cminor = vec2(-cdir.y, cdir.x) * 2.0 * sqrt(cl2);
+		vec4 c4 = vec4(centre, 1.0);
+		gl_Position = vec4(vec2(dot(lx, c4), dot(ly, c4)) + v_corner.x * cmajor + v_corner.y * cminor, dot(lz, c4), 1.0);
+		return;
+	}
 	vec3 t = vec3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
 	v_depth = t.z;
 
@@ -119,6 +141,12 @@ void main() {
 	float r2 = dot(v_corner, v_corner);
 	if (r2 >= 1.0) discard;
 	float alpha = v_colour.a * (exp(-2.0 * r2) - EDGE) / (1.0 - EDGE);
+	if (material_user[3].w == 0.0) {
+		// a shadow cascade: depth only, where the splat is at least the cutoff opaque
+		if (alpha < material_user[3].x) discard;
+		frag_color = vec4(0.0);
+		return;
+	}
 	// the fade at the objects (objects.odin): their depth is the emissive map (one float a pixel, row 0 on top), the softness is material.emissive.x;
 	// emissive.y = 1: the depth is rendering's (HookScene: drawn by the graphics card, rows as the target's, 0 where nothing was drawn), any softness
 	bool drawn = emissive_params.y > 0.5;

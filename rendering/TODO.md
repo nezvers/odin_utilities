@@ -72,7 +72,7 @@ build on it.
   `impostor_scene`) Draw spatial/impostor through `SceneInputs.hook` (the cards and near meshes in the opaque stage lit by the frame's sun and sky).
 - [x] (done 2026-12-30) Hook draws take the sun's shadow on Karl2D: the layer's own `r3d_sun_shadow` in custom shaders, no fork change (a hook shader needs no
   receiving side of ours there, only that call): the impostor plants and the particles (raylib: `SCENE_HOOK_SHADOW_GLSL`). Splats take no shadow (they are not lit); particles and splats cast on raylib (`.SHADOW` stage), not in `.DEPTH` (by design: the `.DEPTH` texture is also what they fade against (`SceneHookView.depth`), so a particle or splat that wrote itself into it would fade against itself, and soft puffs are no occluders for the AO).
-- [ ] (medium) The particles and splats in the scene drawer cast no shadow on Karl2D (raylib: `SceneCastFromHook`, `DrawerCast`; they take the sun's shadow on both).
+- [x] (done 2026-12-30) The particles and splats in the scene drawer cast into the sun's cascades on both frameworks (raylib: `SceneCastFromHook`, `DrawerCast`; Karl2D: the same names in its glues; the layer drops blended materials from its shadow pass, so a cast is an opaque draw that the shader cuts out; they take the sun's shadow on both).
 - [ ] (medium) The half resolution pass of particles_gpu_3d (`half_pass.odin` in both its glues: nearest depth of each 2 x 2 block, the depth
   test in the shader, a composite by the nearest surface) as a rendering piece the hook above can use; particles_gpu_3d imports it, splats
   can draw into it. Its pictures stay as stored.

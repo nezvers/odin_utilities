@@ -66,6 +66,26 @@ SPLAT_OUT vs_main(VS_IN v) {
 	o.depth = 0.0;
 	o.extent = 0.0;
 	o.slope = float2(0.0, 0.0);
+	// a shadow cascade (material_user[3].w = 0, the cutoff in material_user[3].x): the layer's camera is the light and its projection orthographic, so the
+	// covariance projects through the rows of view_proj with no perspective term; depth only
+	if (material_user[3].w == 0.0) {
+		float3 cu = float3(dot(view_proj[0].xyz, axis0), dot(view_proj[0].xyz, axis1), dot(view_proj[0].xyz, axis2));
+		float3 cv = float3(dot(view_proj[1].xyz, axis0), dot(view_proj[1].xyz, axis1), dot(view_proj[1].xyz, axis2));
+		float ca = dot(cu, cu) + 1e-6;
+		float cb = dot(cu, cv);
+		float cc = dot(cv, cv) + 1e-6;
+		float cmid = 0.5 * (ca + cc);
+		float cradius = sqrt(0.25 * (ca - cc) * (ca - cc) + cb * cb);
+		float cl1 = cmid + cradius;
+		float cl2 = max(cmid - cradius, 1e-9);
+		float2 cdir = abs(cb) > 1e-12 ? normalize(float2(cb, cl1 - ca)) : (ca >= cc ? float2(1.0, 0.0) : float2(0.0, 1.0));
+		float2 cmajor = cdir * 2.0 * sqrt(cl1);
+		float2 cminor = float2(-cdir.y, cdir.x) * 2.0 * sqrt(cl2);
+		float4 c4 = float4(centre, 1.0);
+		float4 lit = mul(view_proj, c4);
+		o.clip = float4(lit.xy + o.corner.x * cmajor + o.corner.y * cminor, lit.z, 1.0);
+		return o;
+	}
 	float3 t = float3(dot(rot0, centre), dot(rot1, centre), dot(rot2, centre)) + shift;
 	o.depth = t.z;
 
@@ -117,6 +137,11 @@ float4 ps_main(SPLAT_OUT i) : SV_Target {
 	float r2 = dot(i.corner, i.corner);
 	if (r2 >= 1.0) discard;
 	float alpha = i.colour.a * (exp(-2.0 * r2) - EDGE) / (1.0 - EDGE);
+	if (material_user[3].w == 0.0) {
+		// a shadow cascade: depth only, where the splat is at least the cutoff opaque
+		if (alpha < material_user[3].x) discard;
+		return float4(0.0, 0.0, 0.0, 0.0);
+	}
 	// the fade at the objects (objects.odin): their depth is the emissive map (one float a pixel, row 0 on top), the softness is material.emissive.x;
 	// emissive.y = 1: the depth is rendering's (HookScene: drawn by the graphics card, 0 where nothing was drawn), any softness
 	if (emissive_params.w > 0.5 && (emissive_params.x > 0.0 || emissive_params.y > 0.5)) {

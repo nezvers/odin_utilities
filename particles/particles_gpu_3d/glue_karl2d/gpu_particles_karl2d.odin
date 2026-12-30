@@ -48,6 +48,9 @@ SceneDepth :: struct {
     // given and the environment has shadows); the shader looks the shadow up with the layer's own `r3d_sun_shadow`
     sun:          [3]f32,
     receive:      bool,
+    // a shadow cascade (`SceneCastFromHook`): the blended particles at least `cast_cutoff` opaque write depth, the layer's camera is the light
+    casting:      bool,
+    cast_cutoff:  f32,
 }
 
 // What the particles fade against and write in the TRANSPARENT stage of rendering's scene drawer (`rk.SceneInputs.hook`, with `depth`
@@ -58,6 +61,12 @@ SceneDepthFromHook :: proc(view: rk.SceneHookView, softness, thickness: f32, lig
         texture = view.depth, far = view.frame.far, softness = softness, thickness = thickness, view_depth = true, linear_light = view.linear, light = light,
         sun = sun, receive = sun != {} && light != {} && view.linear && view.environment.shadow.mode != .Off,
     }
+}
+
+// What the particles draw in the `.SHADOW` stage of rendering's scene drawer (`rk.SceneInputs.hook`), inside the layer's shadow pass: the blended
+// particles whose alpha is at least `cutoff` (smoke at 0.4 casts its core; additive ones such as fire cast nothing), billboards facing the light.
+SceneCastFromHook :: proc(view: rk.SceneHookView, cutoff: f32) -> SceneDepth {
+    return {casting = true, cast_cutoff = cutoff}
 }
 
 // The clear of a depth texture: white is `far`, nothing in front
@@ -207,6 +216,12 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     // mode 3: lit and the sun's part taken away by the shadow (the sun's part rides in the tint, which no custom shader of ours otherwise reads)
     if scene.linear_light { material.user[2].w = (3 if scene.receive else 2) if scene.light != {} else 1 }
     if scene.receive { material.tint = {scene.sun.x, scene.sun.y, scene.sun.z, 1} }
+    if scene.casting {
+        // the layer drops blended materials from its shadow pass: a cast is an opaque draw that cuts out below the cutoff (mode 4 of the shader)
+        material.blend = false
+        material.user[1].x = scene.cast_cutoff
+        material.user[2].w = 4
+    }
     if sorted {
         material.occlusion_map = d.order
         material.user[2].x = 1
@@ -217,7 +232,7 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
         material.blend_mode = .Premultiplied_Coverage
     }
     // the layer sends a draw inside a scene at once, so the timer holds these draws alone (nothing is timed outside a scene)
-    timed: bool = !d.untimed && k2.r3d_timer_begin()
+    timed: bool = !d.untimed && !scene.casting && k2.r3d_timer_begin()
     for r in ranges {
         if !sorted {
             material.user[2].y = f32(r[0])

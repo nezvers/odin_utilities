@@ -153,6 +153,11 @@ V2P vs_main(VS_IN v) {
 // premultiplied output (the material's blend mode): an additive particle adds its light and covers nothing (alpha 0)
 float4 ps_main(V2P i) : SV_Target {
 	float4 c = SAMPLE_MATERIAL(albedo_tex, i.uv) * i.colour;
+	if (material_user[2].w > 3.5) {
+		// a shadow cascade (the layer's camera is the light): only the solid blended part writes depth
+		if (c.a * (1.0 - i.additive) < material_user[1].x) discard;
+		return float4(0, 0, 0, 0);
+	}
 	if (material_user[1].z > 0.5) {
 		float4 texel = emissive_tex.Load(int3(int2(i.clip.xy), 0));
 		float scene = particle_scene_depth(texel, material_user[1].z, material_user[1].x);
