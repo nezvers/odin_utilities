@@ -18,7 +18,7 @@ scene_frame: demo_common.ParticlesSceneInputs   // what the hook of the frame be
 
 sceneInstall :: proc() {
     demo_common.particles_scene_drawer = {
-        name = "raylib", init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "raylib", receives = true, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rr.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -60,7 +60,7 @@ sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
     if view.stage != .TRANSPARENT { return }
     seen: ^demo_common.ParticlesSceneSeen = &demo_common.particles_scene_seen
     seen.transparent, seen.linear, seen.depth = true, view.linear, view.depth != 0
-    scene: gr.SceneDepth = gr.SceneDepthFromHook(view, scene_frame.softness, scene_frame.thickness, scene_frame.light)
+    scene: gr.SceneDepth = gr.SceneDepthFromHook(view, scene_frame.softness, scene_frame.thickness, scene_frame.light, scene_frame.sun)
     for s, i in scene_frame.systems {
         if s == nil { continue }
         gr.DrawerDraw(&scene_particles[i], s, scene_atlas, scene)

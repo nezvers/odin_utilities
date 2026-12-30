@@ -93,7 +93,7 @@ Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_te
 light: [3]f32 = rscene.FrameDiffuseLight(frame, &sky)                     // once a frame
 hook :: proc(data: rawptr, view: rr.SceneHookView) {
     if view.stage != .TRANSPARENT { return }
-    gpr.DrawerDraw(&drawer, &system, atlas, gpr.SceneDepthFromHook(view, 0.3, 1, light))
+    gpr.DrawerDraw(&drawer, &system, atlas, gpr.SceneDepthFromHook(view, 0.3, 1, light, rscene.FrameSunDiffuse(frame)))   // raylib: the last argument lets the sun's shadow fall on the puffs
 }
 rr.SceneDraw(&scene_drawer, {scene = &scene, frame = frame, sky = &sky, hook = {draw = hook, depth = true}}, width, height, background)
 ```

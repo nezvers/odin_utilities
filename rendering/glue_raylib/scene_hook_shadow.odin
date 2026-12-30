@@ -8,7 +8,7 @@ package render_raylib
 //     ... draw ...
 //     SceneHookShadowUnbind()
 //
-// `r_shadow` answers 1 (lit) without shadows. The text declares `u_ibl` and `u_shadow`, so a program that is also used outside the scene drawer
+// `r_shadow` answers 1 (lit) without shadows. A vertex shader may take the text too: `fwidth` and the derivatives are defined there as zero. The text declares `u_ibl` and `u_shadow`, so a program that is also used outside the scene drawer
 // keeps its own switch (the textures are not there).
 
 import rl "vendor:raylib"
@@ -32,14 +32,19 @@ float r_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
 }
 ` + rshaders.LIGHTING_GLSL + rshaders.SHAPES_GLSL
 
-// Binds the atlas and the shadow map of a hook view to their units and tells the sampler locations of the enabled shader; false without shadows
-// (nothing bound: the shader should not call `r_shadow`)
+// The same text for a vertex shader: the derivatives the shapes' text calls do not exist there and are zero
+SCENE_HOOK_SHADOW_VERTEX_GLSL :: "#define fwidth(x) ((x) * 0.0)\n#define dFdx(x) ((x) * 0.0)\n#define dFdy(x) ((x) * 0.0)\n" + SCENE_HOOK_SHADOW_GLSL
+
+// Tells the two samplers their units and binds the atlas and the shadow map of a hook view; false without shadows (nothing bound: the shader
+// should not call `r_shadow`)
 SceneHookShadowBind :: proc(view: SceneHookView, ibl_location, shadow_location: i32) -> bool {
-    if view.shadow_count <= 0 || view.ibl == 0 || view.shadow == 0 { return false }
+    // the units are told even when nothing is bound: a depth compare sampler and a plain one on the same unit (both default to 0) make a draw fail
+    // on strict drivers
     ibl_unit: i32 = SCENE_HOOK_SHADOW_UNIT_IBL
     map_unit: i32 = SCENE_HOOK_SHADOW_UNIT_MAP
     rlgl.SetUniform(ibl_location, &ibl_unit, i32(rl.ShaderUniformDataType.INT), 1)
     rlgl.SetUniform(shadow_location, &map_unit, i32(rl.ShaderUniformDataType.INT), 1)
+    if view.shadow_count <= 0 || view.ibl == 0 || view.shadow == 0 { return false }
     rlgl.ActiveTextureSlot(ibl_unit)
     rlgl.EnableTexture(view.ibl)
     rlgl.ActiveTextureSlot(map_unit)
