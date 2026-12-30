@@ -191,7 +191,10 @@ $CC "$d"/"$n"*.o -o "$d"/"$n" -lm -ldl -lpthread "$@"
     append(&arguments, LinuxPath(directory), name)
     // after the first flag (the library that needs them first), before the rest
     if len(build.archive_roots) > 0 {
-        for archive in NativeArchives(fmt.tprintf("%s/dependencies.json", build.out_dir), build.archive_roots) { append(&arguments, LinuxPath(archive)) }
+        archives: []string = NativeArchives(fmt.tprintf("%s/dependencies.json", build.out_dir), build.archive_roots)
+        for archive in archives { append(&arguments, LinuxPath(archive)) }
+        // the linker takes a library for what is undefined so far: the one in the script comes before the archives, which call into it (sqrtf of Box2D)
+        if len(archives) > 0 { append(&arguments, "-lm") }
     }
     append(&arguments, ..build.link_flags)
     linked: Ran = LinuxScript(fmt.tprintf("%s/link.sh", build.out_dir), script, arguments[:], {timeout = 300 * time.Second}, allocator)

@@ -14,6 +14,8 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 
+import dirs "../make_directories"
+
 // The vendor folders that are not copied: large, and nothing for the phone in them
 ANDROID_ROOT_SKIP :: []string{"wgpu", "directx", "sdl3", "android"}
 
@@ -206,8 +208,9 @@ test_archives_are_chosen_by_the_sources_of_the_build :: proc(t: ^testing.T) {
     tmp, _ := os.temp_dir(context.temp_allocator)
     base: string = fmt.tprintf("%s/cross_dev_archives_test_%d", tmp, os.get_pid())
     defer os.remove_all(base)
-    os.make_directory_all(fmt.tprintf("%s/box/lib", base))
-    os.make_directory_all(fmt.tprintf("%s/other/lib", base))
+    // os.make_directory_all fails on the phone (Termux), DirsMake does not
+    _ = dirs.DirsMake(fmt.tprintf("%s/box/lib", base))
+    _ = dirs.DirsMake(fmt.tprintf("%s/other/lib", base))
     for name in ([]string{"box/lib/box_linux_arm64.a", "box/lib/box_linux_amd64.a", "other/lib/other_linux_arm64.a"}) { _ = os.write_entire_file(fmt.tprintf("%s/%s", base, name), transmute([]byte)string("!<arch>\n")) }
     deps: string = fmt.tprintf("%s/dependencies.json", base)
     shown, _ := strings.replace_all(base, "\\", "/", context.temp_allocator)

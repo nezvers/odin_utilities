@@ -13,8 +13,9 @@ openfx/               plug-ins for a video editor of the host
 microphone_meter      records from a microphone
 sound_effects         plays sound on the audio device
 rendering/            3D programs: need a GPU window
-box3d_physics/        its C library is built for the computer, not for ARM64 (does not link), and its samples are windows
-meshoptimizer/        its C library is built for the computer, not for ARM64
+box3d_physics/shared  its tests load models of the checkout (the C library is built for ARM64: cross_dev android native-libs)
+box3d_physics/samples  its samples are windows
+meshoptimizer         its tests load models of the checkout (the C library is built for ARM64: cross_dev android native-libs)
 sdl3_vulkan/          needs SDL3 and Vulkan windows
 gltf_models          its tests read the models and fixtures of the checkout
 rendering/model_io   its tests read the models of the checkout
