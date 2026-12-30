@@ -13,13 +13,18 @@ package render_raylib
 //     bind map.texture to the unit of the `sampler2DShadow`
 //
 // Desktop GL only: raylib draws the web with WebGL 1, which has no depth compare (SHADOWS_AVAILABLE is false there, Begin answers false).
+//
+// Layered (`ShadowMapResizeLayers`): a depth texture array, cascade c in layer c (`sampler2DArrayShadow`), and `ShadowMapBegin` clears only the
+// layers it is given, so a cascade that is not drawn this frame keeps what it held. A layer is cleared whole: a driver whose depth compression
+// leaves its fast path for a partial clear (a quadrant) or kept content made skipping cascades of the one map slower (rendering/TODO.md).
 
 import "vendor:raylib/rlgl"
 
 ShadowMap :: struct {
     texture:     u32,       // the depth texture, `size` texels a side
     framebuffer: u32,
-    size:        int,
+    size:        int,       // texels a side (of one layer when layered)
+    layers:      int,       // 0: one texture, cascades in quadrants; else a texture array of that many layers
     // the framebuffer and viewport that were current at Begin, put back by End (a drawer may be called inside of BeginTextureMode)
     saved_framebuffer: u32,
     saved_viewport:    [4]i32,
@@ -32,21 +37,43 @@ ShadowMapResize :: proc(m: ^ShadowMap, size: int) -> bool {
     when !SHADOWS_AVAILABLE {
         return false
     } else {
-        return shadowMapMake(m, size)
+        return shadowMapMake(m, size, 0)
     }
 }
 
+// Makes a texture array of `layers` layers of `size` texels (nothing when it has them). False as `ShadowMapResize`, and when the GL calls of
+// a texture array are missing.
+ShadowMapResizeLayers :: proc(m: ^ShadowMap, size, layers: int) -> bool {
+    assert(size > 0 && layers > 0)
+    when !SHADOWS_AVAILABLE {
+        return false
+    } else {
+        return shadowMapMake(m, size, layers)
+    }
+}
+
+// Binds the map to the active texture unit: TEXTURE_2D, or TEXTURE_2D_ARRAY when layered
+ShadowMapBind :: proc(m: ^ShadowMap) {
+    if m.layers > 0 { shadowArrayBind(m.texture) } else { rlgl.EnableTexture(m.texture) }
+}
+
 @(private)
-shadowMapMake :: proc(m: ^ShadowMap, size: int) -> bool {
-    if m.size == size && m.framebuffer != 0 { return true }
+shadowMapMake :: proc(m: ^ShadowMap, size, layers: int) -> bool {
+    if m.size == size && m.layers == layers && m.framebuffer != 0 { return true }
     rlgl.DrawRenderBatchActive()
     bound, _ := currentTarget()
     shadowTextureFree(m.texture)
-    m.texture = shadowTextureMake(size)
+    m.texture = shadowArrayMake(size, layers) if layers > 0 else shadowTextureMake(size)
     m.size = size
+    m.layers = layers
+    if m.texture == 0 { return false }
     if m.framebuffer == 0 { m.framebuffer = rlgl.LoadFramebuffer() }
-    rlgl.FramebufferAttach(m.framebuffer, m.texture, i32(rlgl.FramebufferAttachType.DEPTH), i32(rlgl.FramebufferAttachTextureType.TEXTURE2D), 0)
     rlgl.EnableFramebuffer(m.framebuffer)
+    if layers > 0 {
+        shadowAttachLayer(m.texture, 0)
+    } else {
+        rlgl.FramebufferAttach(m.framebuffer, m.texture, i32(rlgl.FramebufferAttachType.DEPTH), i32(rlgl.FramebufferAttachTextureType.TEXTURE2D), 0)
+    }
     shadowNoColor()
     complete: bool = rlgl.FramebufferComplete(m.framebuffer)
     if bound == 0 { rlgl.DisableFramebuffer() } else { rlgl.EnableFramebuffer(bound) }
@@ -64,22 +91,38 @@ ShadowMapUnload :: proc(m: ^ShadowMap) {
 }
 
 // Draws what is batched, keeps the current framebuffer and viewport, binds the map with its whole viewport, clears it to the far depth and turns on the
-// depth test and depth writes (left on by End: the caller turns them off when it wants). False (and nothing changed) when the map has no framebuffer.
-ShadowMapBegin :: proc(m: ^ShadowMap) -> bool {
+// depth test and depth writes (left on by End: the caller turns them off when it wants). A layered map clears the layers of `clear` only (bit c:
+// layer c), each whole. False (and nothing changed) when the map has no framebuffer.
+ShadowMapBegin :: proc(m: ^ShadowMap, clear: u32 = 0xFFFF_FFFF) -> bool {
     if m.framebuffer == 0 { return false }
     rlgl.DrawRenderBatchActive()
     m.saved_framebuffer, m.saved_viewport = currentTarget()
     rlgl.EnableFramebuffer(m.framebuffer)
     rlgl.Viewport(0, 0, i32(m.size), i32(m.size))
     rlgl.EnableDepthMask()
-    rlgl.ClearScreenBuffers()
+    if m.layers > 0 {
+        for layer in 0 ..< m.layers {
+            if clear & (1 << u32(layer)) == 0 { continue }
+            shadowAttachLayer(m.texture, layer)
+            rlgl.ClearScreenBuffers()
+        }
+    } else {
+        rlgl.ClearScreenBuffers()
+    }
     rlgl.EnableDepthTest()
     return true
 }
 
-// The viewport of cascade `c` of `count`: the whole map for one, else its quadrant
+// The viewport of cascade `c` of `count`: the whole map for one, else its quadrant; a layered map attaches layer c with the whole viewport
 ShadowMapCascade :: proc(m: ^ShadowMap, c, count: int) {
     assert(c >= 0 && c < max(count, 1) && count <= 4)
+    if m.layers > 0 {
+        assert(c < m.layers)
+        // no batch flush here: it would bind raylib's default shader between the caller's caster draws
+        shadowAttachLayer(m.texture, c)
+        rlgl.Viewport(0, 0, i32(m.size), i32(m.size))
+        return
+    }
     if count <= 1 {
         rlgl.Viewport(0, 0, i32(m.size), i32(m.size))
         return

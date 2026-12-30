@@ -14,6 +14,7 @@ import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 import b3o ".."
 import rr "../../rendering/glue_raylib"
+import rlight "../../rendering/lighting"
 import rp "../../rendering/projected"
 
 // The face of the labels: the font every demo_kit demo draws its text with
@@ -55,7 +56,7 @@ uniform vec2 u_tone;
 uniform vec4 u_grid;
 uniform vec2 u_sky;
 uniform sampler2D u_ibl;
-uniform sampler2DShadow u_shadow;
+` + SHADOW_SAMPLER + `
 uniform sampler2D u_ao;
 uniform float u_ao_on;
 uniform float u_a2c;
@@ -64,12 +65,34 @@ uniform vec3 u_look;
 #define B3_AO_TERM (u_ao_on > 0.5 ? texelFetch(u_ao, ivec2(gl_FragCoord.xy), 0).r : 1.0)
 #define R_SHADOW_TAP b3_hardware_tap
 out vec4 out_color;
-float b3_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
+` + SHADOW_TAP + `
+`
+
+// The shadow map of the shapes: one depth texture with the cascades in quadrants, or (B3_SHADOW_LAYERS) a texture array with cascade c in
+// layer c, so a cascade that is not drawn in a frame keeps its layer (B3_SHADOW_ALTERNATE). The kernel hands the quadrant's origin either
+// way: the layer is the quadrant's number.
+B3_SHADOW_LAYERS :: #config(B3_SHADOW_LAYERS, false)
+B3_SHADOW_ALTERNATE :: #config(B3_SHADOW_ALTERNATE, false)
+
+when B3_SHADOW_LAYERS {
+    @(private)
+    SHADOW_SAMPLER :: "uniform sampler2DArrayShadow u_shadow;"
+    @(private)
+    SHADOW_TAP :: `float b3_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
+	float edge = 0.5 / float(size);
+	float layer = float(origin.x / size + 2 * (origin.y / size));
+	return texture(u_shadow, vec4(clamp(uv, edge, 1.0 - edge), layer, ref));
+}`
+} else {
+    @(private)
+    SHADOW_SAMPLER :: "uniform sampler2DShadow u_shadow;"
+    @(private)
+    SHADOW_TAP :: `float b3_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	float edge = 0.5 / float(size);
 	vec2 p = (clamp(uv, edge, 1.0 - edge) * float(size) + vec2(origin)) / vec2(textureSize(u_shadow, 0));
 	return textureLod(u_shadow, vec3(p, ref), 0.0);
+}`
 }
-`
 
 // cube.glsl: the corner placed by the 3x4 rows, the normal from the derivatives
 @(private)
@@ -304,6 +327,11 @@ Renderer :: struct {
     ao:        rr.AmbientOcclusion,
     ao_ok:     bool,                        // its passes compiled (not on the web)
     shadow:    rr.ShadowMap,            // the light depth of scene_shadow.odin, cascades in quadrants (1 x 1 while shadows are off)
+    // B3_SHADOW_ALTERNATE: the frames drawn, the light rows each layer was last drawn with (the shapes read those for a layer that is kept),
+    // and the layers that hold a picture of the map's current size
+    shadow_frame: u64,
+    shadow_fits:  [b3o.GPU_SHADOW_CASCADES]rlight.ShadowFit,
+    shadow_kept:  u32,
     ibl:       u32,                     // the atlas of scene_ibl.odin, RGBA32F
     ibl_version: int,
     // rendering's instanced drawing: one buffer of GpuInstance rows, the unit cube (impostor boxes too) and the triangle read it
@@ -367,7 +395,7 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     b3o.gpu_outline = r.ao_ok && rr.HighlightLoad(&r.highlight)
     b3o.gpu_text = rr.WorldTextLoad(&r.text, TEXT_FONT, text_glyphs[:])
     r.tone_ok = rr.ToneMapLoad(&r.tone)
-    if !rr.ShadowMapResize(&r.shadow, 1) { return false }
+    if !(rr.ShadowMapResizeLayers(&r.shadow, 1, 1) if B3_SHADOW_LAYERS else rr.ShadowMapResize(&r.shadow, 1)) { return false }
     if !rr.InstanceBufferLoad(&r.instances, b3o.GPU_TRIANGLE_CAPACITY, size_of(b3o.GpuInstance), 6) { return false }
     corners: [8][3]f32 = b3o.GPU_CUBE_CORNERS
     indices: [36]u16 = b3o.GPU_CUBE_INDICES
@@ -427,7 +455,7 @@ programUse :: proc(r: ^Renderer, p: ^Program, frame: b3o.GpuFrame, view_proj: rl
     rlgl.SetUniform(p.ibl, &unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
     // with shadows off the shader reads nothing from it: the 1 x 1 map keeps the shadow sampler on a depth texture
     rlgl.ActiveTextureSlot(1)
-    rlgl.EnableTexture(r.shadow.texture)
+    rr.ShadowMapBind(&r.shadow)
     shadow_unit: i32 = 1
     rlgl.SetUniform(p.shadow, &shadow_unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
     // the visibility of this frame; without it the atlas keeps the sampler on a float texture and the shader reads 1
@@ -493,8 +521,12 @@ drawInstances :: proc(r: ^Renderer, kind: b3o.GpuKind, count: int) {
 // The shadow map of scene_shadow.odin: every opaque shape once per cascade (both faces: a caster's back may be what the light sees first
 // at a grazing angle, and a mesh has no inside)
 @(private)
-drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow) {
-    if !rr.ShadowMapResize(&r.shadow, s.map_size) || !rr.ShadowMapBegin(&r.shadow) { return }
+drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow, drawn: u32) {
+    when B3_SHADOW_LAYERS {
+        if !rr.ShadowMapBegin(&r.shadow, drawn) { return }
+    } else {
+        if !rr.ShadowMapResize(&r.shadow, s.map_size) || !rr.ShadowMapBegin(&r.shadow) { return }
+    }
     rlgl.DisableBackfaceCulling()
     for kind in b3o.GpuKind {
         opaque, _ := b3o.GpuSceneInstances(kind)
@@ -503,6 +535,7 @@ drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow) {
         p: ^Program = &r.casters[kind]
         rlgl.EnableShader(p.shader.id)
         for c in 0 ..< s.count {
+            if drawn & (1 << u32(c)) == 0 { continue }
             // a viewport per cascade: a shape larger than its cascade must not reach into the next quadrant
             rr.ShadowMapCascade(&r.shadow, c, s.count)
             light: [4][4]f32 = {s.fits[c].rows[0], s.fits[c].rows[1], s.fits[c].rows[2], {0, 0, 1, 0}}
@@ -514,6 +547,41 @@ drawShadows :: proc(r: ^Renderer, s: b3o.GpuShadow) {
     rlgl.EnableBackfaceCulling()
     rlgl.DisableDepthTest()
     rr.ShadowMapEnd(&r.shadow)
+}
+
+// The cascades drawn this frame (bit c: cascade c), every one but with B3_SHADOW_ALTERNATE: then cascades 2 and 3 take turns, and a kept one
+// gets the light rows it was drawn with into `s` (its layer still holds that picture). A layered map is fitted here, and a new size draws all.
+@(private)
+shadowCascadesDrawn :: proc(r: ^Renderer, s: ^b3o.GpuShadow) -> u32 {
+    every: u32 = (1 << u32(s.count)) - 1
+    when !B3_SHADOW_LAYERS {
+        return every
+    } else {
+        if s.count == 0 { return 0 }
+        if r.shadow.size != s.size || r.shadow.layers != s.count {
+            if !rr.ShadowMapResizeLayers(&r.shadow, s.size, s.count) { return 0 }
+            r.shadow_kept = 0
+        }
+        drawn: u32 = every
+        when B3_SHADOW_ALTERNATE {
+            if s.count == 4 {
+                far: u32 = 1 << 2 if r.shadow_frame % 2 == 0 else 1 << 3
+                drawn = 0b0011 | far
+                // a layer without a picture of this size is drawn now
+                drawn |= every &~ r.shadow_kept
+            }
+        }
+        r.shadow_frame += 1
+        for c in 0 ..< s.count {
+            if drawn & (1 << u32(c)) != 0 {
+                r.shadow_fits[c] = s.fits[c]
+            } else {
+                s.fits[c] = r.shadow_fits[c]
+            }
+        }
+        r.shadow_kept |= drawn
+        return drawn
+    }
 }
 
 // Waits until the GPU finished the frame sent before (for timing, `-define:B3_MEASURE` of the demo)
@@ -617,9 +685,10 @@ RendererDraw :: proc(r: ^Renderer, frame: b3o.GpuFrame, width, height: int, back
     }
     aspect: f32 = f32(width) / f32(max(height, 1))
     shadow: b3o.GpuShadow = b3o.GpuShadowFit(frame, aspect, b3o.gpu_shadow_mode)
+    drawn: u32 = shadowCascadesDrawn(r, &shadow)
     texels: [b3o.GPU_SHADOW_TEXELS][4]f32 = b3o.GpuShadowTexels(shadow, frame)
     rlgl.UpdateTexture(r.ibl, 0, b3o.GPU_SHADOW_ROW, b3o.GPU_SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
-    if shadow.count > 0 { drawShadows(r, shadow) }
+    if shadow.count > 0 { drawShadows(r, shadow, drawn) }
     view_proj: rl.Matrix = rl.Matrix(perspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
     r.ao.result = 0
     overlays: []rp.Overlay = b3o.GpuOverlays()
