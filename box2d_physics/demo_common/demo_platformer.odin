@@ -644,5 +644,5 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("box2d_odin_platformer_end"),
     kit.Wait(1),
-    kit.RandomInput({.A, .D, .SPACE}, 1200),
+    kit.RandomInput({.A, .D, .SPACE}, 150 when kit.DEMO_SHORT else 1200),
 }

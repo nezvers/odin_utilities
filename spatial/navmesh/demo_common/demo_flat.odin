@@ -245,6 +245,7 @@ script: []kit.Step = {
     kit.Click({560, 400}, .RIGHT),
     kit.Wait(90),
     kit.Capture("flat"),
-    kit.Wait(1500),
+    // DEMO_SHORT: go on as soon as they are there, within the same 1500 frames (frames, not seconds: a slow display draws few of them a second); the check below still decides
+    kit.Within(kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return arrivedCount() >= 9 })), 1500) if kit.DEMO_SHORT else kit.Wait(1500),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return arrivedCount() >= 9 }, "most of the crowd gets round the walls"),
 }

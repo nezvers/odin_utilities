@@ -275,6 +275,7 @@ script: []kit.Step = {
     kit.Click({560, 560}),
     kit.Wait(120),
     kit.Capture("agents"),
-    kit.Wait(2400),
+    // DEMO_SHORT: go on as soon as they are there, within the same 2400 frames (frames, not seconds: a slow display draws few of them a second); the check below still decides
+    kit.Within(kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return arrivedCount() >= 24 })), 2400) if kit.DEMO_SHORT else kit.Wait(2400),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return arrivedCount() >= 24 }, "most agents arrive round the target"),
 }

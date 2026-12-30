@@ -255,7 +255,7 @@ script_buffer: [64 + STEPS_PER_SAMPLE * b3_odin.MAX_SAMPLES]kit.Step
 // (each category's world creation in wasm, no pictures to compare there), runs it a few frames and checks at the end that the GPU shapes
 // were drawn, which is what proves the web shaders: 9 565 frames took about 1 200 s, this is 358 frames and about 30 s. Cubes are not asked for: Box3D draws a
 // box as a hull (triangles) and no sample of the script reaches DrawCube; their shader is proven by the compile check of the head.
-WEB :: ODIN_OS == .JS || #config(B3_WEB_SCRIPT, false)    // -define:B3_WEB_SCRIPT=true plays it on the desktop
+WEB :: ODIN_OS == .JS || kit.DEMO_SHORT || #config(B3_WEB_SCRIPT, false)    // -define:DEMO_SHORT=true (or B3_WEB_SCRIPT=true) plays it on the desktop
 WEB_SAMPLE_FRAMES :: 10
 web_samples: [b3_odin.MAX_SAMPLES]int  // the index of the first sample of every category, in browser order
 web_sample_count, web_cursor: int
