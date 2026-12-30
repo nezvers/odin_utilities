@@ -10,12 +10,18 @@
 //                                                commits that origin/main does not have (`--force` removes it anyway); deletes the branch on the remote
 //                                                too when it is merged (see branchVerdict); then brings the main checkout up to date (`git fetch origin`,
 //                                                `git pull --ff-only origin main`) when it is on main and clean, else says why not
-//     odin run tool/worktree -- prune [--dry-run] deletes every agent/ branch on the remote that is merged (no commit main lacks, or its pull
-//                                                request merged) and names the ones it keeps (open pull request, a worktree here, unmerged) with their age
+//     odin run tool/worktree -- prune [--dry-run] [--force]
+//                                                deletes every agent/ branch on the remote that is merged (no commit main lacks, or its pull
+//                                                request merged) and names the ones it keeps (open pull request, a worktree here, unmerged) with their age;
+//                                                then sweeps what is left here (see `sweepLocal`): git's records of worktrees whose folder is gone, folders
+//                                                in `<checkout>.worktrees` that are no worktree, and merged local agent/ branches without a worktree
+//                                                (a leftover folder with files in it needs `--force`)
 //
 // The flow (root AGENTS.md): new, work and commit there, sync, tool/test, push the branch, `gh pr create`, `gh pr merge N --merge`, remove.
 // A branch left on the remote after its pull request merged is noise for every agent and person who lists branches: `remove` and `prune` take
 // it away (the repository setting "Automatically delete head branches" does it at the merge already; these cover a repository without it).
+// The same goes for what stays on this disk: an agent that removes its worktree with `git worktree remove`, or whose shell stood in the folder, leaves
+// an empty folder, a half deleted copy and a merged local branch behind. `new`, `remove` and `prune` sweep the safe part of it (`sweepLocal`).
 package worktree
 
 import "core:encoding/json"
@@ -100,16 +106,22 @@ main :: proc() {
         if len(rest) != 1 && !force { usage() }
         os.exit(worktreeRemove(rest[0], force))
     case "prune":
-        dry_run: bool = len(rest) == 1 && rest[0] == "--dry-run"
-        if len(rest) != 0 && !dry_run { usage() }
-        os.exit(worktreePrune(dry_run))
+        dry_run, force: bool
+        for argument in rest {
+            switch argument {
+            case "--dry-run": dry_run = true
+            case "--force": force = true
+            case: usage()
+            }
+        }
+        os.exit(worktreePrune(dry_run, force))
     case:
         usage()
     }
 }
 
 usage :: proc() -> ! {
-    fmt.eprintln("usage: odin run tool/worktree -- new <name> | sync | list | remove <name> [--force] | prune [--dry-run]")
+    fmt.eprintln("usage: odin run tool/worktree -- new <name> | sync | list | remove <name> [--force] | prune [--dry-run] [--force]")
     os.exit(2)
 }
 
@@ -180,6 +192,7 @@ worktreeNew :: proc(name: string) -> int {
         fmt.eprintfln("%s exists already", path)
         return 1
     }
+    sweepLocal(main_checkout, false, false, nil, false)
     gitOrFail(main_checkout, "fetch", "--quiet", "origin")
     gitOrFail(main_checkout, "worktree", "add", "--quiet", path, "-b", fmt.tprintf("%s%s", BRANCH_PREFIX, name), "origin/main")
     for entry in SHARED {
@@ -364,6 +377,7 @@ worktreeRemove :: proc(name: string, force: bool) -> int {
     if code, out := git(main_checkout, "branch", "-D" if force else "-d", branch); code != 0 { fmt.eprintln(out) }
     fmt.printfln("removed %s and %s", path, branch)
     remoteBranchRemove(main_checkout, branch)
+    sweepLocal(main_checkout, false, false, nil, false)
     mainCheckoutUpdate(main_checkout)
     return 0
 }
@@ -479,7 +493,7 @@ remoteBranchRemove :: proc(main_checkout: string, branch: string) {
     }
 }
 
-worktreePrune :: proc(dry_run: bool) -> int {
+worktreePrune :: proc(dry_run: bool, force: bool) -> int {
     main_checkout: string = mainCheckout()
     gitOrFail(main_checkout, "fetch", "--quiet", "--prune", "origin")
     trees := worktreesParse(gitOrFail(main_checkout, "worktree", "list", "--porcelain"))
@@ -507,7 +521,75 @@ worktreePrune :: proc(dry_run: bool) -> int {
     for name in doomed { fmt.printfln("%s %s", "would delete" if dry_run else "delete", name) }
     if !dry_run && !remoteBranchesDelete(main_checkout, doomed[:]) { return 1 }
     fmt.printfln("%d merged %s branches %s on origin, %d kept", len(doomed), BRANCH_PREFIX, "would be deleted" if dry_run else "deleted", kept)
+    sweepLocal(main_checkout, dry_run, force, requests if have_requests else nil, true)
     return 0
+}
+
+// The names of the folders in `<checkout>.worktrees` that git does not list as a worktree: what a removal left behind.
+leftoverFolders :: proc(names: []string, trees: []Worktree, folder: string) -> []string {
+    list: [dynamic]string
+    list.allocator = context.temp_allocator
+    for name in names {
+        path: string = fmt.tprintf("%s/%s", folder, name)
+        registered: bool
+        for tree in trees { if tree.path == path { registered = true } }
+        if !registered { append(&list, name) }
+    }
+    return list[:]
+}
+
+// A local agent/ branch can go when no worktree works on it and nothing can be lost (the verdict of the remote branches, asked of the local ref).
+localBranchGoes :: proc(verdict: BranchVerdict) -> bool {
+    return verdict == .Delete_Merged || verdict == .Delete_Pr_Merged
+}
+
+// Takes the links of a folder away before anything is deleted in it: a delete must never reach the main checkout's copy through them.
+linksTakeAway :: proc(path: string) -> bool {
+    for entry in slice.concatenate([][]string{SHARED, SUBMODULES}, context.temp_allocator) {
+        target: string = fmt.tprintf("%s/%s", path, entry)
+        if linkIs(target) && os.remove(target) != nil { return false }
+    }
+    return true
+}
+
+// What an agent that was done left on this disk, taken away: (1) git's records of worktrees whose folder is gone, (2) folders in the worktree folder
+// that are no worktree (empty ones always; one with files in it only with `force`: git does not know it, so nothing says what is in it), (3) local
+// agent/ branches without a worktree that are merged (an ancestor of origin/main, or `requests` says its pull request merged). Unmerged branches stay
+// and are named. `report` prints what is kept as well; a quiet sweep (`new`, `remove`) prints only what it did.
+sweepLocal :: proc(main_checkout: string, dry_run: bool, force: bool, requests: []PullRequest, report: bool) {
+    if !dry_run { git(main_checkout, "worktree", "prune") }
+    trees := worktreesParse(gitOrFail(main_checkout, "worktree", "list", "--porcelain"))
+    folder: string = worktreeFolder(main_checkout)
+    if entries, error := os.read_all_directory_by_path(folder, context.temp_allocator); error == nil {
+        names: [dynamic]string
+        names.allocator = context.temp_allocator
+        for entry in entries { if entry.type == .Directory { append(&names, entry.name) } }
+        for name in leftoverFolders(names[:], trees[:], folder) {
+            path: string = fmt.tprintf("%s/%s", folder, name)
+            inside, _ := os.read_all_directory_by_path(path, context.temp_allocator)
+            if len(inside) > 0 && !force {
+                if report { fmt.printfln("keep   %s  (no worktree, but files in it; `prune --force` deletes it)", path) }
+                continue
+            }
+            if dry_run { fmt.printfln("would delete folder %s", path); continue }
+            if !linksTakeAway(path) { fmt.eprintfln("%s not deleted: a link in it cannot be taken away", path); continue }
+            if os.remove_all(path) != nil { fmt.eprintfln("%s stays (a program still has it as its working folder): remove it later", path); continue }
+            fmt.printfln("deleted folder %s", path)
+        }
+    }
+    refs: string = gitOrFail(main_checkout, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/" + BRANCH_PREFIX)
+    rest: string = refs
+    for branch in strings.split_lines_iterator(&rest) {
+        if branch == "" { continue }
+        code, _ := git(main_checkout, "merge-base", "--is-ancestor", branch, "origin/main")
+        verdict: BranchVerdict = branchVerdict(code == 0, pullRequestStates(requests, branch), worktreesHaveBranch(trees[:], branch))
+        if localBranchGoes(verdict) {
+            if dry_run { fmt.printfln("would delete local branch %s", branch); continue }
+            if delete_code, out := git(main_checkout, "branch", "-D", branch); delete_code != 0 { fmt.eprintln(out) } else { fmt.printfln("deleted local branch %s", branch) }
+        } else if report && verdict != .Keep_Worktree {
+            fmt.printfln("keep   %s  (local; commits that origin/main lacks and no merged pull request)", branch)
+        }
+    }
 }
 
 // Why the main checkout is left as it is ("" : it can be fast forwarded): it is the person's checkout, so only a clean one on main is touched
@@ -565,6 +647,16 @@ test_remote_branches_and_pull_requests_are_read :: proc(t: ^testing.T) {
     testing.expect(t, !ok)
     trees := worktreesParse("worktree /a/main\nbranch refs/heads/main\n\nworktree /a/main.worktrees/b-2\nbranch refs/heads/agent/b-2\n")
     testing.expect(t, worktreesHaveBranch(trees[:], "agent/b-2") && !worktreesHaveBranch(trees[:], "agent/a"))
+}
+
+@(test)
+test_leftovers_are_the_folders_git_does_not_list :: proc(t: ^testing.T) {
+    trees := worktreesParse("worktree /a/main\nbranch refs/heads/main\n\nworktree /a/main.worktrees/live\nbranch refs/heads/agent/live\n")
+    left := leftoverFolders({"live", "gone", "half"}, trees[:], "/a/main.worktrees")
+    testing.expect_value(t, len(left), 2)
+    testing.expect_value(t, left[0], "gone")
+    testing.expect(t, localBranchGoes(.Delete_Merged) && localBranchGoes(.Delete_Pr_Merged))
+    testing.expect(t, !localBranchGoes(.Keep_Worktree) && !localBranchGoes(.Keep_Open_Pr) && !localBranchGoes(.Keep_Unmerged))
 }
 
 @(test)
