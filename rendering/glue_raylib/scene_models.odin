@@ -125,7 +125,7 @@ void main() {
 	}
 	float n_dot_l = max(dot(surface_n, u_sun_dir), 0.0);
 	float shadow = n_dot_l > 0.0 ? r_shadow(v_world, u_eye, surface_n, n_dot_l) : 1.0;
-	vec3 direct = brdf_evaluate(n, V, u_sun_dir, u_sun.rgb * shadow, base.rgb, metallic, roughness);
+	vec3 direct = brdf_evaluate(n, V, u_sun_dir, u_sun.rgb * shadow, base.rgb, metallic, roughness) + r_local_lights(v_world, n, V, base.rgb, metallic, roughness);
 	vec3 ambient = base.rgb * u_sun.a;
 	if (u_sun.a <= 0.0) { ambient = r_ibl(n, V, base.rgb, metallic, roughness); }
 	ambient *= R_AO_TERM * occlusion;

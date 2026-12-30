@@ -91,10 +91,39 @@ float r_shadow(float3 world, float3 eye, float3 N, float n_dot_l) {
 	return shadow;
 }
 
+// The frame's local lights (rendering/scene lights.odin): a row of the atlas, texel 0 the count, then three texels a light. glTF's
+// KHR_lights_punctual: inverse square windowed to the range, a spot's cone smoothed by its angle scale and offset. No shadows.
+static const int R_LIGHTS_ROW = 162;
+
+float3 r_local_lights(float3 world, float3 N, float3 V, float3 base, float metallic, float roughness) {
+	int count = int(R_IBL_TEXEL(int2(0, R_LIGHTS_ROW)).x + 0.5);
+	float3 total = float3(0.0, 0.0, 0.0);
+	[loop] for (int i = 0; i < count; i++) {
+		float4 a = R_IBL_TEXEL(int2(1 + 3 * i, R_LIGHTS_ROW));
+		float4 b = R_IBL_TEXEL(int2(2 + 3 * i, R_LIGHTS_ROW));
+		float4 c = R_IBL_TEXEL(int2(3 + 3 * i, R_LIGHTS_ROW));
+		float3 to_light = a.xyz - world;
+		float d2 = max(dot(to_light, to_light), 1e-4);
+		float3 L = to_light * rsqrt(d2);
+		float falloff = 1.0 / d2;
+		if (a.w > 0.0) {
+			float ratio = d2 / (a.w * a.w);
+			float window = saturate(1.0 - ratio * ratio);
+			falloff *= window * window;
+		}
+		float cone = saturate(dot(c.xyz, -L) * b.w + c.w);
+		falloff *= b.w > 0.0 ? cone * cone : 1.0;
+		if (falloff > 0.0) {
+			total += brdf_evaluate(N, V, L, b.rgb * falloff, base, metallic, roughness);
+		}
+	}
+	return total;
+}
+
 float4 r_shade(float3 N, float3 V, float3 L, float4 sun, float3 base, float4 material, float alpha, float2 tone, float3 world, float3 eye) {
 	float n_dot_l = max(dot(N, L), 0.0);
 	float shadow = n_dot_l > 0.0 ? r_shadow(world, eye, N, n_dot_l) : 1.0;
-	float3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
+	float3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y) + r_local_lights(world, N, V, base, material.x, material.y);
 	// `sun.a` > 0: the IBL is switched off, the flat ambient of pbrEvaluateAmbient
 	float3 ambient = base * sun.a;
 	if (sun.a <= 0.0) { ambient = r_ibl(N, V, base, material.x, material.y); }
@@ -289,7 +318,7 @@ float4 ps_main(MODEL_OUT i) : SV_Target {
 	float4 sun = material_user[1];
 	float n_dot_l = max(dot(surface_n, sun_dir), 0.0);
 	float shadow = n_dot_l > 0.0 ? r_shadow(i.world, eye, surface_n, n_dot_l) : 1.0;
-	float3 direct = brdf_evaluate(n, V, sun_dir, sun.rgb * shadow, base.rgb, metallic, roughness);
+	float3 direct = brdf_evaluate(n, V, sun_dir, sun.rgb * shadow, base.rgb, metallic, roughness) + r_local_lights(i.world, n, V, base.rgb, metallic, roughness);
 	float3 ambient = base.rgb * sun.a;
 	if (sun.a <= 0.0) { ambient = r_ibl(n, V, base.rgb, metallic, roughness); }
 	if (material_user[2].z > 0.5) { ambient *= user_tex.Load(int3(int2(r_pixel), 0)).r; }

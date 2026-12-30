@@ -104,6 +104,35 @@ float r_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
 	return shadow;
 }
 
+// The frame's local lights (rendering/scene lights.odin): a row of the atlas, texel 0 the count, then three texels a light. glTF's
+// KHR_lights_punctual: inverse square windowed to the range, a spot's cone smoothed by its angle scale and offset. No shadows.
+const int R_LIGHTS_ROW = 162;
+
+vec3 r_local_lights(vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float roughness) {
+	int count = int(R_IBL_TEXEL(ivec2(0, R_LIGHTS_ROW)).x + 0.5);
+	vec3 total = vec3(0.0);
+	for (int i = 0; i < count; i++) {
+		vec4 a = R_IBL_TEXEL(ivec2(1 + 3 * i, R_LIGHTS_ROW));
+		vec4 b = R_IBL_TEXEL(ivec2(2 + 3 * i, R_LIGHTS_ROW));
+		vec4 c = R_IBL_TEXEL(ivec2(3 + 3 * i, R_LIGHTS_ROW));
+		vec3 to_light = a.xyz - world;
+		float d2 = max(dot(to_light, to_light), 1e-4);
+		vec3 L = to_light * inversesqrt(d2);
+		float falloff = 1.0 / d2;
+		if (a.w > 0.0) {
+			float ratio = d2 / (a.w * a.w);
+			float window = clamp(1.0 - ratio * ratio, 0.0, 1.0);
+			falloff *= window * window;
+		}
+		float cone = clamp(dot(c.xyz, -L) * b.w + c.w, 0.0, 1.0);
+		falloff *= b.w > 0.0 ? cone * cone : 1.0;
+		if (falloff > 0.0) {
+			total += brdf_evaluate(N, V, L, b.rgb * falloff, base, metallic, roughness);
+		}
+	}
+	return total;
+}
+
 #ifndef R_AO_TERM
 #define R_AO_TERM 1.0
 #endif
@@ -114,7 +143,7 @@ float r_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
 vec4 r_shade(vec3 N, vec3 V, vec3 L, vec4 sun, vec3 base, vec4 material, float alpha, vec2 tone, vec3 world, vec3 eye) {
 	float n_dot_l = max(dot(N, L), 0.0);
 	float shadow = n_dot_l > 0.0 ? r_shadow(world, eye, N, n_dot_l) : 1.0;
-	vec3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
+	vec3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y) + r_local_lights(world, N, V, base, material.x, material.y);
 	vec3 ambient = base * sun.a;
 	if (sun.a <= 0.0) { ambient = r_ibl(N, V, base, material.x, material.y); }
 	ambient *= R_AO_TERM;

@@ -746,6 +746,8 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     shadow: rscene.Shadow = rscene.ShadowFit(frame, aspect, inputs.shadow)
     texels: [rscene.SHADOW_TEXELS][4]f32 = rscene.ShadowTexels(shadow, frame)
     rlgl.UpdateTexture(r.ibl, 0, rscene.SHADOW_ROW, rscene.SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
+    lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame)
+    rlgl.UpdateTexture(r.ibl, 0, rscene.LIGHTS_ROW, rscene.LIGHTS_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &lights)
     projection: matrix[4, 4]f32 = scenePerspective(frame.fov_degrees, aspect, frame.near, frame.far)
     r.hook = inputs.hook
     r.hook_view = {

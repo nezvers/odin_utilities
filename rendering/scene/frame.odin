@@ -105,6 +105,8 @@ Frame :: struct {
     dither:       bool,                 // `Settings.dither`
     msaa_prepass: bool,                 // `Settings.msaa_prepass`
     gtao:         rlight.GtaoSettings,
+    lights:       [LIGHTS_MAX]Light,    // local lights (lights.odin, `FrameLightAdd`)
+    light_count:  int,
 }
 
 // The frame of `view` under `settings`; bakes the sky light into `sky` when the sun or the turbidity moved

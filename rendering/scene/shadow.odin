@@ -24,7 +24,7 @@ SHADOW_LAMBDA :: rlight.SHADOW_SPLIT_LAMBDA
 //   0 .. 11  cascade c: its three matrix rows at 3c .. 3c + 2
 //   12       far view distance of each cascade   13  one texel in world units   14  depth bias in light depth units
 //   15       (mode, cascade count, cascade size in texels, map size in texels)   16  the camera's viewing direction
-SHADOW_ROW :: SKY_HEIGHT - 1
+SHADOW_ROW :: rlight.ENVIRONMENT_HEIGHT
 SHADOW_TEXELS :: 17
 
 Shadow :: struct {

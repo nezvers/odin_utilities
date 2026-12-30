@@ -462,6 +462,9 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         k2.update_texture(r.ibl, slice.to_bytes(inputs.sky.pixels), {0, 0, rscene.SKY_WIDTH, rscene.SKY_HEIGHT})
         r.ibl_version = frame.ibl_version
     }
+    // the local lights are a row of the atlas, written every frame
+    lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame)
+    k2.update_texture(r.ibl, slice.to_bytes(lights[:]), {0, rscene.LIGHTS_ROW, rscene.LIGHTS_TEXELS, 1})
     camera: k2.R3d_Camera = {position = frame.eye, target = frame.target, up = frame.up, fov_y_degrees = frame.fov_degrees, near = frame.near, far = frame.far}
     environment: k2.R3d_Environment = k2.r3d_environment_default()
     environment.sun_direction = frame.sun_dir

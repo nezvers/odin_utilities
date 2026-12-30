@@ -227,3 +227,24 @@ test_measure_times_every_case_in_turns :: proc(t: ^testing.T) {
     }
     testing.expect_value(t, m.size, [2]int{1280, 720})
 }
+
+@(test)
+lightTexelsTest :: proc(t: ^testing.T) {
+    frame: Frame
+    testing.expect(t, FrameLightAdd(&frame, Light{position = {1, 2, 3}, range = 5, color = {1, 0.5, 0.25}}))
+    testing.expect(t, FrameLightAdd(&frame, Light{position = {0, 4, 0}, color = {2, 2, 2}, direction = {0, -2, 0}, inner = 0.2, outer = 0.5}))
+    texels: [LIGHTS_TEXELS][4]f32 = LightTexels(frame)
+    testing.expect_value(t, texels[0].x, 2)
+    testing.expect_value(t, texels[1], [4]f32{1, 2, 3, 5})
+    // a point light has no cone: scale 0, offset 1 (the shader's cone factor is skipped)
+    testing.expect_value(t, texels[2].w, 0)
+    testing.expect_value(t, texels[3].w, 1)
+    // the spot: its axis normalized, full inside the inner angle (scale * cos(inner) + offset = 1), none at the outer (0)
+    testing.expect_value(t, texels[6].xyz, [3]f32{0, -1, 0})
+    scale: f32 = texels[5].w
+    testing.expect(t, abs(scale * math.cos(f32(0.2)) + texels[6].w - 1) < 1e-4)
+    testing.expect(t, abs(scale * math.cos(f32(0.5)) + texels[6].w) < 1e-4)
+    for _ in 0 ..< LIGHTS_MAX { _ = FrameLightAdd(&frame, Light{}) }
+    testing.expect(t, !FrameLightAdd(&frame, Light{}))
+    testing.expect_value(t, frame.light_count, LIGHTS_MAX)
+}
