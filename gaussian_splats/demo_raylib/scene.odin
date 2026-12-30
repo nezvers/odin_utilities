@@ -51,9 +51,10 @@ sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
     if view.stage == .SHADOW {
         // the solid core of the cloud casts, into every cascade; the first fills the instance buffer
         f: demo_common.SplatsSceneInputs = scene_frame
-        if f.casts && len(f.order) > 0 {
-            sr.DrawerCast(&scene_splats, f.all, f.projected, f.order, scratch[:], view, 0.5, view.cascade == 0)
+        if f.casts && len(f.all) > 0 {
+            sr.DrawerCast(&scene_splats, f.all, scratch[:], view, 0.5, view.cascade == 0)
             seen.shadow_casts += 1
+            seen.cast_splats = len(f.all)
         }
         return
     }

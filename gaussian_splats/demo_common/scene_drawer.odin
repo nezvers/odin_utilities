@@ -32,6 +32,7 @@ SplatsSceneSeen :: struct {
     depth:       bool,   // with the scene's linear depth
     drawn:       int,    // splats it drew
     shadow_casts: int,   // calls of the SHADOW stage that drew the splats
+    cast_splats:  int,   // splats the last of them drew: the whole cloud, not only the ones the camera sees
 }
 
 splats_scene_seen: SplatsSceneSeen
