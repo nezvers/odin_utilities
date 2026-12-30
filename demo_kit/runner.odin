@@ -498,6 +498,11 @@ DEMO_TEST :: #config(DEMO_TEST, false)
 // 60 Hz) or whose GPU idles between paced frames
 DEMO_VSYNC :: #config(DEMO_VSYNC, true)
 
+// `-define:DEMO_SHORT=true`: a demo whose script is long (hundreds of frames of random input, a lap of a particle ring) plays a shorter one, for a display that
+// draws a frame in a third of a second (the software OpenGL of a phone). The same checks run; only the waits and the random play are shorter. A demo whose
+// script has no shorter variant ignores it.
+DEMO_SHORT :: #config(DEMO_SHORT, false)
+
 // `-define:DEMO_VECTOR_TEXT=slug` (or `scanline`): the text of the demos is drawn from the outlines of the font by the font library (odin_utilities/font) with that method instead of by the
 // framework's own text. The pictures of such a run are stored apart (`captures/<backend>_<method>`, see backend names). Empty: the framework's text.
 DEMO_VECTOR_TEXT :: #config(DEMO_VECTOR_TEXT, "")

@@ -34,7 +34,8 @@ demo_smoke_measure: kit.Demo = {
 // its particles (SpawnParams), so the effects differ only in data. The smoke is a second system with the same atlas, drawn in the glue's
 // half resolution pass (key H: at full size): big soft sprites cost their area, and a quarter of it looks the same, while the sparks would
 // lose their sharpness there. A system per kind, not a split inside one ring: that would draw the whole ring twice.
-CAPACITY :: 16384
+// DEMO_SHORT: half the ring, so the lap that a check waits for takes half the frames (a lap is about 10 s of spawns then)
+CAPACITY :: 8192 when kit.DEMO_SHORT else 16384
 SMOKE_CAPACITY :: 2048    // 16 fires x 22 a second x 4 s of life, and room
 BACKGROUND :: [3]u8{12, 14, 22}
 VIEW_W :: 1280
@@ -449,6 +450,8 @@ measure_report :: proc(ctx: ^kit.Context) -> bool {
     return !drawer_ready || (measure_count[0] > 0 && measure_count[1] > 0)
 }
 
+LAP_FRAMES :: 750 when kit.DEMO_SHORT else 1500
+
 smoke_measure_script: []kit.Step = {
     kit.Wait(60),
     kit.Check(proc(ctx: ^kit.Context) -> bool { fires = FIRES_MAX; smoke_half = false; return true }, "sixteen fires"),
@@ -497,7 +500,7 @@ script: []kit.Step = {
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return alive_after_clear == 1 }, "C clears the particles, the glow comes back"),
     // past a whole lap of the ring (about 20 s of spawns): the glow's slot must not stop the spawns
-    kit.Wait(1500),
+    kit.Wait(LAP_FRAMES),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return gp.ParticleSystemDrawCount(&system) == CAPACITY }, "the ring went round"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return alive > 800 && system.refused + smoke_system.refused == 0 }, "after a lap the effects still spawn"),
     // the capture below then shows draws that start past slot 0 (the offset of each glue) and leave dead blocks out
