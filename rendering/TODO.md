@@ -41,6 +41,38 @@ Every general 3D feature lives here; `box3d_physics` and the other drawing libra
 - [x] (done 2026-12-28: `R3d_Material.user_texture`) A texture slot of the Karl2D layer for custom shaders (fork, `R3d_Material`): the model's ambient occlusion takes the occlusion slot, so on Karl2D a part's own occlusion map is not read while it is on (raylib reads both).
 - [x] (done 2026-12-28: fork `.RGBA_16_Float`, Karl2D GL on the Deck AO off 2.69 -> 2.40 ms, the target now +0.05 / +0.10 ms; Karl2D WebGL tone maps from it too) A half float render texture format in the Karl2D fork (RGBA16F, GL and D3D11; WebGL 2 renders into it with EXT_color_buffer_float and blends into it without EXT_float_blend), and `ToneMap` of glue_karl2d on it: the RGBA32F scene target costs 0.34 to 0.39 ms on a Steam Deck (box3d Large Pyramid, Karl2D GL, AO off, the measure cases without a float target), raylib's RGBA16F nothing measurable (2026-12-28); in a browser it would also lift the float32 blend limit that keeps the web on per fragment tone mapping.
 
+## Finishing rendering (2026-12-30)
+
+A review of what a game needs from rendering that it does not give yet. Two frame paths exist side by side: `SceneDraw` (the shapes
+of `rscene`: casters, MSAA prepass, AO, float target with MSAA, tone map, sky, overlays, outline, labels, Burley + GGX) and `ModelDraw`
+(a textured mesh lit to match the `software` renderer: Lambert sun, flat or sky ambient, no tone map, unindexed chunks on raylib, "not for
+a game level"). A game scene has both, plus the drawing libraries' own passes, in one frame. Order: the first two are the frame, the rest
+build on it.
+- [ ] (high) Models in the scene: `SceneInputs` takes uploaded models with a transform each (a `Model` of `ModelUpload`, posed by `ModelPose`),
+  drawn by `SceneDraw` with everything the shapes get: into the shadow casters (Mask parts with their holes), the AO and MSAA prepass,
+  the multisampled float target lit by `brdf_evaluate` (Burley diffuse, GGX sun, the sky's Burley term: no `R_IBL_LAMBERT`) and tone
+  mapped once, Blend parts sorted in with the transparent shapes. Normal, occlusion, emissive and metallic roughness maps as `ModelDraw`
+  has them. The Scene demo shows a textured model (the Adventurer walking, the torus of `samples`) among the shapes, with checks (casts
+  and takes shadow, darkened by AO, tone mapped) and pictures on raylib, Karl2D, Karl2D GL and the web page. `ModelDraw` stays the viewer
+  that matches `software`.
+- [ ] (high) Indexed meshes on raylib: a part as chunks of at most 65 535 vertices with a 16 bit index buffer each (split in rendering by vertex reuse: it imports no
+  meshoptimizer), instead of three vertices per triangle; a level mesh then costs its vertex count, not three times its triangles. Needed
+  by the item above for anything bigger than a character.
+- [ ] (high) The caller's own draws inside the scene: a hook in `SceneInputs` (a procedure and its data) called in the opaque stage (after
+  the shapes, into the same multisampled float target and depth) and in the transparent stage (after the transparent shapes, depth test
+  on, no depth writes), with the view, projection and the scene's linear depth (the AO prepass) for soft edges. Then particles_gpu_3d,
+  gaussian_splats and spatial/impostor draw lit and tone mapped in one frame with the shapes and models; the Scene demo checks the hook
+  with a procedural draw of its own (rendering imports none of them).
+- [ ] (medium) The half resolution pass of particles_gpu_3d (`half_pass.odin` in both its glues: nearest depth of each 2 x 2 block, the depth
+  test in the shader, a composite by the nearest surface) as a rendering piece the hook above can use; particles_gpu_3d imports it, splats
+  can draw into it. Its pictures stay as stored.
+- [ ] (medium) Decide the MSAA depth prepass default per framework by measure: on Karl2D GL it saves 0.01 ms of the Scene on a Steam Deck
+  since opaque cubes cull their back faces (raylib 0.15 ms); with models in the scene (more overdraw) measure again, then keep it on where
+  it pays and say why in AGENTS.md.
+- [ ] (medium) A few local lights (point and spot) in the forward shaders: a fixed array (8) in the frame, a loop in `brdf_evaluate`'s
+  callers, range falloff as glTF's KHR_lights_punctual; no shadows from them at first. More lights would go tiled or clustered forward
+  (decided 2026-12-29, no deferred). The Scene demo gets a lamp with a check (lit within its range, unlit beyond).
+
 The notes below are decided limits, kept so nobody picks them up as tasks.
 
 ## Rendering's own demos (decided 2026-12-30)
