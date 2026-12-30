@@ -230,6 +230,7 @@ Cards :: struct {
     instance_at: u32,                  // the location of `instanceTransform`
     mvp_loc, texture_loc, surface_loc: i32,
     eye_loc, grid_loc, light_loc, sun_loc, ambient_loc, linear_loc: i32,
+    casters:  [2]Caster,               // the shadow and depth programs of `CardsCast` (blend mode)
 }
 
 @(private)
@@ -316,6 +317,8 @@ CardsInit :: proc(cards: ^Cards, params: im.BakeParams, color_atlas: []u8, surfa
         cards.sun_loc = rl.GetShaderLocation(cards.shader, "sunLight")
         cards.ambient_loc = rl.GetShaderLocation(cards.shader, "ambientLight")
         cards.linear_loc = rl.GetShaderLocation(cards.shader, "linearOut")
+        castersLoad(&cards.casters, BLEND_VERTEX, CARD_CAST_FRAGMENT, "gl_Position = mvp * vec4(right * vertexPosition.x + up * vertexPosition.y + normal * vertexPosition.z + centre, 1.0);",
+            "(right * vertexPosition.x + up * vertexPosition.y + normal * vertexPosition.z + centre)", true, cards.instance_at)
         return quadShape(cards, &cards.quads[0], {0, 0, 1, 1})
     }
     for frame in 0 ..< views {
@@ -328,6 +331,7 @@ CardsUnload :: proc(cards: ^Cards) {
     count: int = 1 if cards.blend else im.GridViews(cards.grid)
     for frame in 0 ..< count { rr.InstanceShapeUnload(&cards.quads[frame]) }
     rr.InstanceBufferUnload(&cards.instances)
+    casterUnload(&cards.casters)
     if cards.shader.id != 0 { rl.UnloadShader(cards.shader) }
     if cards.texture.id != 0 {
         rl.UnloadTexture(cards.texture)
@@ -486,6 +490,7 @@ Trees :: struct {
     instance_at: u32,
     mvp_loc, texture_loc: i32,
     eye_loc, light_loc, sun_loc, ambient_loc, linear_loc, tint_loc, cutoff_loc, sided_loc: i32,
+    casters: [2]Caster,                // the shadow and depth programs of `TreesCast`
 }
 
 @(private)
@@ -504,6 +509,7 @@ treesShader :: proc(trees: ^Trees) {
     trees.tint_loc = rl.GetShaderLocation(trees.shader, "tint")
     trees.cutoff_loc = rl.GetShaderLocation(trees.shader, "cutoff")
     trees.sided_loc = rl.GetShaderLocation(trees.shader, "doubleSided")
+    castersLoad(&trees.casters, TREE_VERTEX, TREE_CAST_FRAGMENT, "gl_Position = mvp * vec4(world, 1.0);", "world", false, trees.instance_at)
 }
 
 @(private)
@@ -620,6 +626,7 @@ TreesUnload :: proc(trees: ^Trees) {
         if part.own_texture { rl.UnloadTexture(part.texture) }
     }
     rr.InstanceBufferUnload(&trees.instances)
+    casterUnload(&trees.casters)
     rl.UnloadShader(trees.shader)
     trees^ = {}
 }

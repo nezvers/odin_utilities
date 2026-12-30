@@ -1,7 +1,10 @@
 // Impostor cards of `spatial/impostor` for the 3D layer of the Karl2D fork (GLSL, GL and WebGL2), a custom shader (`R3d_Shader_Source`): the views a card reads and how visible it is are found once per instance from the viewer in the plant's frame, the pixel blends the three views in linear light, takes the coverage of one of them by interleaved gradient noise, lights the blended normal with the sun and an ambient, and fades in by a dither at the hand over. The view from straight above turns the card's uv (`TopTurn` in impostor.odin).
 // Inputs: albedo_tex = color atlas, normal_tex = surface atlas (octahedral normal in rg), material_user[0] = (grid columns, grid rows, 0, 0), [1] = (sun light, 1: write linear light), [2] = (ambient light, 0), [3] = (toward the sun, zero: the environment's sun_direction), instance texel 6 = (turn, hand over distance, dither phase, 0). The quad is a unit quad scaled by the instance transform.
 
+// Cast modes (the hook's SHADOW and DEPTH stages of rendering's scene drawer): material_user[3].w = 1 draws for a shadow cascade (the layer's camera is the light, so the viewer's position rides in material_user[0].zw and material_user[2].w), 2 writes the linear view depth for the occlusion prepass; both cut out at half visibility instead of the dither.
+
 VARYING vec2 v_uv;
+VARYING vec3 v_card_world;
 FLAT_VARYING vec4 v_card_a;
 FLAT_VARYING vec4 v_card_b;
 FLAT_VARYING vec4 v_card_w;
@@ -11,6 +14,10 @@ FLAT_VARYING vec4 v_card_t;
 
 // Impostor cards: the views a card reads and how visible it is, found once per instance from the viewer in the plant's frame. Instance texel 6 is
 // (turn, hand over distance, dither phase, 0); normal_params is not used here, material_user[0].xy is the grid of the atlas.
+vec3 card_eye() {
+	return (material_user[3].w > 0.5 && material_user[3].w < 1.5) ? vec3(material_user[0].z, material_user[0].w, material_user[2].w) : camera_position.xyz;
+}
+
 void card_setup(vec4 r0, vec4 r1, vec4 r2, vec4 params) {
 	vec3 right = vec3(r0.x, r1.x, r2.x);
 	vec3 up = vec3(r0.y, r1.y, r2.y);
@@ -24,11 +31,11 @@ void card_setup(vec4 r0, vec4 r1, vec4 r2, vec4 params) {
 		float mesh_start = params.y / 1.08;
 		float card_start = max(0.0, (mesh_start - reach) / 1.08);
 		float card_end = card_start * 1.08;
-		float dist = length(camera_position.xyz - centre);
+		float dist = length(card_eye() - centre);
 		visibility = card_end <= card_start ? (dist >= card_start ? 1.0 : 0.0) : clamp((dist - card_start) / (card_end - card_start), 0.0, 1.0);
 	}
 
-	vec3 d = normalize(camera_position.xyz - centre);
+	vec3 d = normalize(card_eye() - centre);
 	float c = cos(turn);
 	float s = sin(turn);
 	vec3 local_d = vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
@@ -70,6 +77,7 @@ void main() {
 	vec4 r2 = fetch_instance(gl_InstanceID, 2);
 	vec3 world = transform_point(r0, r1, r2, a_position);
 	v_uv = a_uv;
+	v_card_world = world;
 	gl_Position = view_proj * vec4(world, 1.0);
 	card_setup(r0, r1, r2, fetch_instance(gl_InstanceID, 6));
 }
@@ -98,7 +106,13 @@ void main() {
 	int phase = int(v_card_b.w + 0.5);
 	int index = ((pixel.x + phase) & 3) + (((pixel.y + (phase >> 2)) & 3) * 4);
 
-	if (v_card_b.z <= (float(CARD_BAYER[index]) + 0.5) / 16.0) discard;
+	float cast_mode = material_user[3].w;
+
+	if (cast_mode > 0.5) {
+		if (v_card_b.z < 0.5) discard;
+	} else if (v_card_b.z <= (float(CARD_BAYER[index]) + 0.5) / 16.0) {
+		discard;
+	}
 
 	vec2 grid = material_user[0].xy;
 	vec2 cells[3] = vec2[3](v_card_a.xy, v_card_a.zw, v_card_b.xy);
@@ -129,6 +143,11 @@ void main() {
 	}
 
 	if (alpha < 0.5) discard;
+
+	if (cast_mode > 0.5) {
+		frag_color = vec4(cast_mode > 1.5 ? -(view * vec4(v_card_world, 1.0)).z : 0.0);
+		return;
+	}
 
 	n = normalize(n);
 	float turn = v_card_w.w;

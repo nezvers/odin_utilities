@@ -1,5 +1,7 @@
 // The near mesh of an impostor card for the 3D layer of the Karl2D fork (HLSL, D3D11), a custom shader (`R3d_Shader_Source`): the same math as tree.glsl, see there. The backend compiles r3d_common_d3d11.hlsl followed by this file.
 
+// Cast modes (the hook's SHADOW and DEPTH stages of rendering's scene drawer): material_user[0] = (the viewer's position, mode): 1 draws for a shadow cascade (the layer's camera is the light, so the viewer rides here), 2 writes the linear view depth for the occlusion prepass; both cut out at half visibility instead of the dither.
+
 struct TREE_OUT {
 	float4 clip : SV_Position;
 	float3 world : TEXCOORD0;
@@ -28,7 +30,8 @@ TREE_OUT vs_main(VS_IN v) {
 
 	if (params.y > 0.0) {
 		float3 centre = float3(r0.w, r1.w + params.x, r2.w);
-		float dist = length(camera_position.xyz - centre);
+		float3 viewer = (material_user[0].w > 0.5 && material_user[0].w < 1.5) ? material_user[0].xyz : camera_position.xyz;
+		float dist = length(viewer - centre);
 		visibility = saturate((params.y - dist) / (params.y - params.y / 1.08));
 	}
 
@@ -42,13 +45,23 @@ float4 ps_main(TREE_OUT i) : SV_Target {
 	int phase = int(i.fade.y + 0.5);
 	int index = ((pixel.x + phase) & 3) + (((pixel.y + (phase >> 2)) & 3) * 4);
 
-	if (i.fade.x <= (float(bayer[index]) + 0.5) / 16.0) discard;
+	float cast_mode = material_user[0].w;
+
+	if (cast_mode > 0.5) {
+		if (i.fade.x < 0.5) discard;
+	} else if (i.fade.x <= (float(bayer[index]) + 0.5) / 16.0) {
+		discard;
+	}
 
 	float4 base = tint;
 
 	if (flags.x > 0.5) base *= SAMPLE_MATERIAL(albedo_tex, i.uv);
 	if (flags.y > 0.5) base *= i.color;
 	if (flags.z > 0.0 && base.a < flags.z) discard;
+
+	if (cast_mode > 0.5) {
+		return float4(cast_mode > 1.5 ? -mul(view, float4(i.world, 1.0)).z : 0.0, 0.0, 0.0, 1.0);
+	}
 
 	float3 n = normalize(i.normal);
 

@@ -129,6 +129,32 @@ LightOfHook :: proc(view: rk.SceneHookView, sky: ^rscene.Sky) -> Light {
     return {direction = view.frame.sun_dir, sun = sun, ambient = ambient, linear = view.linear}
 }
 
+// What a draw is for: the colour pass (the default), a shadow cascade or the occlusion's depth prepass (stages `.SHADOW` and `.DEPTH` of rendering's
+// scene drawer). The shaders cut out at half visibility instead of the dither, a cascade is drawn from the light so the viewer's position travels
+// in the material, and the depth prepass writes the linear view depth. A card's silhouette faces the camera, not the light.
+Pass :: struct {
+    mode: enum {COLOR, SHADOW, DEPTH},
+    eye:  [3]f32,   // the camera's position (the hand over and the view of a card read it)
+}
+
+// The cast of a hook stage: the colour pass for any stage but `.SHADOW` and `.DEPTH`
+PassOfHook :: proc(view: rk.SceneHookView) -> Pass {
+    #partial switch view.stage {
+    case .SHADOW: return {mode = .SHADOW, eye = view.camera.position}
+    case .DEPTH: return {mode = .DEPTH, eye = view.camera.position}
+    }
+    return {}
+}
+
+// card: material.user[0].zw and [2].w the viewer, [3].w the mode; tree: user[0] = (viewer, mode)
+@(private)
+passSetCard :: proc(material: ^k2.R3d_Material, pass: Pass) {
+    mode: f32 = f32(int(pass.mode))
+    material.user[0].z, material.user[0].w = pass.eye.x, pass.eye.y
+    material.user[2].w = pass.eye.z
+    material.user[3].w = mode
+}
+
 // material.user[1] = (sun, linear), [2] = (ambient, 0), [3] = (direction toward the sun, 0)
 @(private)
 lightSet :: proc(material: ^k2.R3d_Material, light: Light) {
@@ -140,7 +166,7 @@ lightSet :: proc(material: ^k2.R3d_Material, light: Light) {
 // The cards of `quads` (grouped by `CardsBucket`; `starts` is its run table). `scratch` takes the instance rows: at least the biggest run in the single view mode, all quads in the
 // blend mode. `light` lights the blend mode (the single view mode is unlit display colours: not for a float target). Inside a scene, or in
 // the OPAQUE stage of rendering's scene drawer with `LightOfHook`.
-CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []k2.R3d_Instance, light: Light = LIGHT_DEFAULT) {
+CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []k2.R3d_Instance, light: Light = LIGHT_DEFAULT, pass: Pass = {}) {
     material: k2.R3d_Material = k2.r3d_material_default()
     material.albedo = cards.texture
     material.unlit = true
@@ -156,9 +182,12 @@ CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []
         material.shader = cards.shader
         material.user[0] = {f32(cards.grid.cols), f32(cards.grid.rows), 0, 0}
         lightSet(&material, light)
+        if pass.mode != .COLOR { passSetCard(&material, pass) }
         k2.r3d_draw(cards.meshes[0], material, scratch[:total])
         return
     }
+    // the single view mode has no cast: its cards are unlit and cut out at the picture's alpha
+    if pass.mode != .COLOR { return }
     for frame in 0 ..< views {
         run: []im.CardQuad = quads[starts[frame]:starts[frame + 1]]
         if len(run) == 0 { continue }
@@ -280,7 +309,7 @@ TreesUnload :: proc(trees: ^Trees) {
 
 // Draws the meshes of `instances` (one draw a material); `scratch` is as long as `instances`. `light` lights them. Inside a scene, or in the
 // OPAQUE stage of rendering's scene drawer with `LightOfHook`.
-TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []k2.R3d_Instance, light: Light = LIGHT_DEFAULT) {
+TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []k2.R3d_Instance, light: Light = LIGHT_DEFAULT, pass: Pass = {}) {
     if len(instances) == 0 { return }
     assert(len(scratch) >= len(instances), "scratch is shorter than the instances")
     for instance, i in instances {
@@ -299,6 +328,7 @@ TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []k2.R3d_
         material.double_sided = true if part.texture == k2.TEXTURE_NONE else part.double_sided
         material.shader = trees.shader
         lightSet(&material, light)
+        if pass.mode != .COLOR { material.user[0] = {pass.eye.x, pass.eye.y, pass.eye.z, f32(int(pass.mode))} }
         k2.r3d_draw(part.mesh, material, scratch[:len(instances)])
     }
 }

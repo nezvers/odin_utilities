@@ -53,10 +53,28 @@ sceneRender :: proc(inputs: demo_common.ImpostorSceneInputs, width, height: int,
 // The plants in the opaque stage: the drawer has set rlgl's matrices to the scene's, which the glue's draws read
 @(private = "file")
 sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
-    if view.stage != .OPAQUE { return }
-    seen: ^demo_common.ImpostorSceneSeen = &demo_common.impostor_scene_seen
-    seen.opaque, seen.linear = true, view.linear
     f: demo_common.ImpostorSceneInputs = scene_frame
+    seen: ^demo_common.ImpostorSceneSeen = &demo_common.impostor_scene_seen
+    #partial switch view.stage {
+    case .SHADOW:
+        // the plants cast into every cascade (their meshes with the hand over's near half, the cards the far half)
+        if f.casts {
+            ir.TreesCast(&scene_trees, f.meshes, trees_scratch[:], f.eye, view)
+            if len(f.quads) > 0 { ir.CardsCast(&scene_cards, f.quads, f.starts, cards_scratch[:], f.eye, view) }
+            seen.shadow_casts += 1
+        }
+        return
+    case .DEPTH:
+        if f.casts {
+            ir.TreesCast(&scene_trees, f.meshes, trees_scratch[:], f.eye, view)
+            if len(f.quads) > 0 { ir.CardsCast(&scene_cards, f.quads, f.starts, cards_scratch[:], f.eye, view) }
+            seen.depth_casts += 1
+        }
+        return
+    case .OPAQUE:
+    case: return
+    }
+    seen.opaque, seen.linear = true, view.linear
     light: ir.Light = ir.LightOfHook(view, f.sky)
     if !f.sunlit { light.sun = {} }
     ir.TreesDraw(&scene_trees, f.meshes, trees_scratch[:], f.eye, light)

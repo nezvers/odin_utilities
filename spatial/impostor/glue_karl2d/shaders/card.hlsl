@@ -1,5 +1,7 @@
 // Impostor cards of `spatial/impostor` for the 3D layer of the Karl2D fork (HLSL, D3D11), a custom shader (`R3d_Shader_Source`): the same math as card.glsl, see there. The backend compiles r3d_common_d3d11.hlsl followed by this file.
 
+// Cast modes (the hook's SHADOW and DEPTH stages of rendering's scene drawer): material_user[3].w = 1 draws for a shadow cascade (the layer's camera is the light, so the viewer's position rides in material_user[0].zw and material_user[2].w), 2 writes the linear view depth for the occlusion prepass; both cut out at half visibility instead of the dither.
+
 struct CARD_OUT {
 	float4 clip : SV_Position;
 	float2 uv : TEXCOORD0;
@@ -7,10 +9,15 @@ struct CARD_OUT {
 	nointerpolation float4 card_b : TEXCOORD2;
 	nointerpolation float4 card_w : TEXCOORD3;
 	nointerpolation float4 card_t : TEXCOORD4;
+	float3 world : TEXCOORD5;
 };
 
 // Impostor cards: the views a card reads and how visible it is, found once per instance from the viewer in the plant's frame. Instance texel 6 is
 // (turn, hand over distance, dither phase, 0); material_user[0].xy is the grid of the atlas.
+float3 card_eye() {
+	return (material_user[3].w > 0.5 && material_user[3].w < 1.5) ? float3(material_user[0].z, material_user[0].w, material_user[2].w) : camera_position.xyz;
+}
+
 void card_setup(float4 r0, float4 r1, float4 r2, float4 params, inout CARD_OUT o) {
 	float3 right = float3(r0.x, r1.x, r2.x);
 	float3 up = float3(r0.y, r1.y, r2.y);
@@ -24,11 +31,11 @@ void card_setup(float4 r0, float4 r1, float4 r2, float4 params, inout CARD_OUT o
 		float mesh_start = params.y / 1.08;
 		float card_start = max(0.0, (mesh_start - reach) / 1.08);
 		float card_end = card_start * 1.08;
-		float dist = length(camera_position.xyz - centre);
+		float dist = length(card_eye() - centre);
 		visibility = card_end <= card_start ? (dist >= card_start ? 1.0 : 0.0) : saturate((dist - card_start) / (card_end - card_start));
 	}
 
-	float3 d = normalize(camera_position.xyz - centre);
+	float3 d = normalize(card_eye() - centre);
 	float c = cos(turn);
 	float s = sin(turn);
 	float3 local_d = float3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
@@ -71,6 +78,7 @@ CARD_OUT vs_main(VS_IN v) {
 	CARD_OUT o;
 	o.clip = mul(view_proj, float4(world, 1));
 	o.uv = v.uv;
+	o.world = world;
 	o.card_a = float4(0, 0, 0, 0);
 	o.card_b = float4(0, 0, 0, 0);
 	o.card_w = float4(0, 0, 0, 0);
@@ -96,7 +104,13 @@ float4 ps_main(CARD_OUT i) : SV_Target {
 	int phase = int(i.card_b.w + 0.5);
 	int index = ((pixel.x + phase) & 3) + (((pixel.y + (phase >> 2)) & 3) * 4);
 
-	if (i.card_b.z <= (float(bayer[index]) + 0.5) / 16.0) discard;
+	float cast_mode = material_user[3].w;
+
+	if (cast_mode > 0.5) {
+		if (i.card_b.z < 0.5) discard;
+	} else if (i.card_b.z <= (float(bayer[index]) + 0.5) / 16.0) {
+		discard;
+	}
 
 	float2 grid = material_user[0].xy;
 	float2 cells[3] = { i.card_a.xy, i.card_a.zw, i.card_b.xy };
@@ -128,6 +142,10 @@ float4 ps_main(CARD_OUT i) : SV_Target {
 	}
 
 	if (alpha < 0.5) discard;
+
+	if (cast_mode > 0.5) {
+		return float4(cast_mode > 1.5 ? -mul(view, float4(i.world, 1.0)).z : 0.0, 0.0, 0.0, 1.0);
+	}
 
 	n = normalize(n);
 	float turn = i.card_w.w;
