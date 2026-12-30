@@ -160,17 +160,26 @@ AndroidPutDemoFiles :: proc(link: Termux_Link, package_: string) -> string {
     parts := strings.split(relative, "/", context.temp_allocator)
     if len(parts) < 2 { return fmt.tprintf("%s is not a folder of a library", package_) }
     library: string = strings.join(parts[:len(parts) - 1], "/", context.temp_allocator)     // the folder that holds demo_raylib
+    return AndroidPutFiles(link, ProjectName(package_), {"assets", library})
+}
+
+// Files and folders of the checkout (paths relative to its root) copied to the phone, below `$TMPDIR/demo_files/<absolute path of the checkout>`: the places a program built here
+// looks at through `#directory`, which is an absolute path of this computer (taken as a relative one when the program runs in `$TMPDIR/demo_files`). `name` names the archive.
+AndroidPutFiles :: proc(link: Termux_Link, name: string, paths: []string) -> string {
+    root, error := os.get_working_directory(context.temp_allocator)
+    if error != nil { return "the working folder is not known" }
+    root, _ = strings.replace_all(root, "\\", "/", context.temp_allocator)
     tmp, _ := os.temp_dir(context.temp_allocator)
-    archive: string = fmt.tprintf("%s/cross_dev_linux/%s_demo_files.tgz", tmp, ProjectName(package_))
+    archive: string = fmt.tprintf("%s/cross_dev_linux/%s_demo_files.tgz", tmp, name)
     command: [dynamic]string
     command.allocator = context.temp_allocator
-    append(&command, "tar", "-czf", archive, "-C", root, "--exclude=captures", "--exclude=*.exe", "--exclude=*.pdb", "--exclude=.git", "--exclude=*.bin")
+    append(&command, "tar", "-czf", archive, "-C", root, "--exclude=captures", "--exclude=*.exe", "--exclude=*.pdb", "--exclude=.git", "--exclude=demo.bin")
     // a file tar cannot open (the worktrees link shared folders, links of Git Bash are not links here) is named in its message: the run is made again without it
     for _ in 0 ..< 6 {
         run_command: [dynamic]string
         run_command.allocator = context.temp_allocator
         append(&run_command, ..command[:])
-        append(&run_command, "assets", library)
+        append(&run_command, ..paths)
         packed: Ran = Run(run_command[:], {timeout = 300 * time.Second}, context.temp_allocator)
         if packed.code == 0 { break }
         added: bool
@@ -189,7 +198,7 @@ AndroidPutDemoFiles :: proc(link: Termux_Link, package_: string) -> string {
     if !os.exists(archive) { return "the files of the demo were not packed" }
     if copied, ok := TermuxPut(link, archive, "demo_files.tgz"); !ok { return fmt.tprintf("the files of the demo were not copied: %s", copied) }
     root_on_phone: string = fmt.tprintf("$TMPDIR/demo_files/%s", root)
-    text, ok := TermuxRun(link, fmt.tprintf(`rm -rf "$TMPDIR/demo_files" && mkdir -p "%s" && tar -xzf demo_files.tgz -C "%s" 2>/dev/null; rm -f demo_files.tgz; test -d "%s"`, root_on_phone, root_on_phone, root_on_phone), 120 * time.Second)
+    text, ok := TermuxRun(link, fmt.tprintf(`chmod -R u+rwX "$TMPDIR/demo_files" 2>/dev/null; rm -rf "$TMPDIR/demo_files" && mkdir -p "%s" && tar -xzf demo_files.tgz --mode=u+rwX -C "%s" 2>/dev/null; rm -f demo_files.tgz; test -d "%s"`, root_on_phone, root_on_phone, root_on_phone), 120 * time.Second)
     if !ok { return fmt.tprintf("the files of the demo were not unpacked: %s", text) }
     return ""
 }

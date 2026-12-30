@@ -125,7 +125,8 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
             fmt.printfln("FAIL %-28s %s", dir, missing)
             continue
         }
-        result: cross.Android_Test = cross.AndroidTestPackage(link, dir)
+        files, inside := androidFiles(dir)
+        result: cross.Android_Test = cross.AndroidTestPackage(link, dir, files = files, inside = inside)
         if result.passed {
             fmt.printfln("ok   %-28s %s", dir, result.summary)
             passed += 1
@@ -187,6 +188,28 @@ androidSkipTest :: proc(t: ^testing.T) {
     testing.expect_value(t, androidSkipReason("sound_effects/x", list), "")
     testing.expect_value(t, androidSkipReason("tilemap", list), "")
     testing.expect_value(t, androidSkipReason("openfx", list), "")
+}
+
+// A package whose tests read files of the checkout (a model, a font, a fixture) lists them in `phone_files.txt` next to its sources, one path of the checkout per line (a folder or a
+// file; keep it small: the files go over the cable; the folder of the package itself is added), and the word `inside` on a line of its own when the tests find their files by relative paths from the folder of the package
+// (the packages that tool/test runs inside their own folder). They are copied to the phone before the tests run (`AndroidPutFiles`).
+androidFiles :: proc(dir: string) -> (files: []string, inside: bool) {
+    bytes, error := os.read_entire_file(fmt.tprintf("%s/phone_files.txt", dir), context.temp_allocator)
+    if error != nil { return nil, false }
+    list: [dynamic]string
+    list.allocator = context.temp_allocator
+    for line in strings.split_lines(string(bytes), context.temp_allocator) {
+        text: string = strings.trim_space(line)
+        if text == "" || text[0] == '#' { continue }
+        if text == "inside" {
+            inside = true
+            continue
+        }
+        append(&list, text)
+    }
+    // the folder of the package too: a path made from `#directory + "../x"` goes through it, and a missing folder fails the lookup
+    if len(list) > 0 { append(&list, dir) }
+    return list[:], inside
 }
 
 // A package that starts a program of the repository in its tests (a stand-in for another program, built by the test with the compiler on a computer) lists it in

@@ -1,0 +1,3 @@
+# files of the checkout the tests read, sent to the phone before they run (tool/test --android)
+assets/gltf/Adventurer.glb
+inside
