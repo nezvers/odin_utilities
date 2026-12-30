@@ -47,7 +47,7 @@ CastMeasureDone :: proc(m: ^CastMeasure) -> bool {
     return m.counts[0] == CAST_ROUNDS * CAST_BLOCK && m.counts[1] == CAST_ROUNDS * CAST_BLOCK
 }
 
-CastMeasureReport :: proc(m: ^CastMeasure, what, drawer: string, size: [2]int) {
+CastMeasureReport :: proc(m: ^CastMeasure, what, drawer: string, size: [2]int, off_label: string = "casting off", on_label: string = "casting on") {
     medians: [2]f64
     for i in 0 ..< 2 {
         times: []f64 = m.times[i][:m.counts[i]]
@@ -56,6 +56,6 @@ CastMeasureReport :: proc(m: ^CastMeasure, what, drawer: string, size: [2]int) {
         medians[i] = times[len(times) / 2]
     }
     fmt.printfln("[MEASURE] %s, %s, %d x %d, median of %d frames per case (ms per render, GPU included)", what, drawer, size.x, size.y, CAST_ROUNDS * CAST_BLOCK)
-    fmt.printfln("[MEASURE]   %-24s %7.3f", "casting off", medians[0])
-    fmt.printfln("[MEASURE]   %-24s %7.3f   (%+.3f)", "casting on", medians[1], medians[1] - medians[0])
+    fmt.printfln("[MEASURE]   %-24s %7.3f", off_label, medians[0])
+    fmt.printfln("[MEASURE]   %-24s %7.3f   (%+.3f)", on_label, medians[1], medians[1] - medians[0])
 }
