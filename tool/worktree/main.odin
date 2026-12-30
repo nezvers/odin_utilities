@@ -4,20 +4,28 @@
 //     odin run tool/worktree -- new <name>       a worktree beside the checkout, `<checkout>.worktrees/<name>`, on a new branch agent/<name> from origin/main,
 //                                                with the setup that git does not keep linked from the main checkout (see SHARED)
 //     odin run tool/worktree -- sync             in a worktree: fetch, then rebase its branch on origin/main
-//     odin run tool/worktree -- list             every worktree: branch, commits ahead and behind origin/main, uncommitted changes
+//     odin run tool/worktree -- list             every worktree: branch, commits ahead and behind origin/main, uncommitted changes; and how many
+//                                                agent/ branches on the remote have no worktree here
 //     odin run tool/worktree -- remove <name>    takes the links away, removes the worktree and its branch; refuses while there is uncommitted work or
-//                                                commits that origin/main does not have (`--force` removes it anyway); then brings the main checkout up
-//                                                to date (`git fetch origin`, `git pull --ff-only origin main`) when it is on main and clean, else says why not
+//                                                commits that origin/main does not have (`--force` removes it anyway); deletes the branch on the remote
+//                                                too when it is merged (see branchVerdict); then brings the main checkout up to date (`git fetch origin`,
+//                                                `git pull --ff-only origin main`) when it is on main and clean, else says why not
+//     odin run tool/worktree -- prune [--dry-run] deletes every agent/ branch on the remote that is merged (no commit main lacks, or its pull
+//                                                request merged) and names the ones it keeps (open pull request, a worktree here, unmerged) with their age
 //
 // The flow (root AGENTS.md): new, work and commit there, sync, tool/test, push the branch, `gh pr create`, `gh pr merge N --merge`, remove.
+// A branch left on the remote after its pull request merged is noise for every agent and person who lists branches: `remove` and `prune` take
+// it away (the repository setting "Automatically delete head branches" does it at the merge already; these cover a repository without it).
 package worktree
 
+import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 BRANCH_PREFIX :: "agent/"
 NAME_MAX :: 40
@@ -91,13 +99,17 @@ main :: proc() {
         force: bool = len(rest) == 2 && rest[1] == "--force"
         if len(rest) != 1 && !force { usage() }
         os.exit(worktreeRemove(rest[0], force))
+    case "prune":
+        dry_run: bool = len(rest) == 1 && rest[0] == "--dry-run"
+        if len(rest) != 0 && !dry_run { usage() }
+        os.exit(worktreePrune(dry_run))
     case:
         usage()
     }
 }
 
 usage :: proc() -> ! {
-    fmt.eprintln("usage: odin run tool/worktree -- new <name> | sync | list | remove <name> [--force]")
+    fmt.eprintln("usage: odin run tool/worktree -- new <name> | sync | list | remove <name> [--force] | prune [--dry-run]")
     os.exit(2)
 }
 
@@ -120,12 +132,17 @@ worktreeFolder :: proc(main_checkout: string) -> string {
 
 // Runs git, returns its exit code and its output (temp memory).
 git :: proc(directory: string, arguments: ..string) -> (code: int, out: string) {
+    return programRun(directory, "git", ..arguments)
+}
+
+// Runs a program, returns its exit code and its output, stdout before stderr (temp memory).
+programRun :: proc(directory: string, program: string, arguments: ..string) -> (code: int, out: string) {
     command: [dynamic]string
     command.allocator = context.temp_allocator
-    append(&command, "git")
+    append(&command, program)
     append(&command, ..arguments)
     state, stdout, stderr, error := os.process_exec({command = command[:], working_dir = directory}, context.temp_allocator)
-    if error != nil { return -1, fmt.tprintf("cannot start git: %v", error) }
+    if error != nil { return -1, fmt.tprintf("cannot start %s: %v", program, error) }
     // exit_code, never success: on Windows success is always true
     return state.exit_code, strings.trim_space(fmt.tprintf("%s%s", string(stdout), string(stderr)))
 }
@@ -289,6 +306,16 @@ worktreeList :: proc() -> int {
         fmt.printfln("%s  %s  ahead %d, behind %d%s", tree.path, tree.branch if tree.branch != "" else "(no branch)", ahead, behind,
             fmt.tprintf(", %d uncommitted", changed) if changed > 0 else "")
     }
+    // what the last fetch saw: no fetch here, list stays quick
+    trees := worktreesParse(gitOrFail(main_checkout, "worktree", "list", "--porcelain"))
+    elsewhere: int
+    for branch in remoteBranchesParse(gitOrFail(main_checkout, "for-each-ref", REMOTE_BRANCH_FORMAT, REMOTE_AGENT_REFS)) {
+        if !worktreesHaveBranch(trees[:], branch.name) { elsewhere += 1 }
+    }
+    if elsewhere > 0 {
+        fmt.printfln("%d %s branches on origin have no worktree here (another agent's, or left behind): `odin run tool/worktree -- prune --dry-run` says which can go",
+            elsewhere, BRANCH_PREFIX)
+    }
     return 0
 }
 
@@ -336,7 +363,150 @@ worktreeRemove :: proc(name: string, force: bool) -> int {
     }
     if code, out := git(main_checkout, "branch", "-D" if force else "-d", branch); code != 0 { fmt.eprintln(out) }
     fmt.printfln("removed %s and %s", path, branch)
+    remoteBranchRemove(main_checkout, branch)
     mainCheckoutUpdate(main_checkout)
+    return 0
+}
+
+REMOTE_AGENT_REFS :: "refs/remotes/origin/" + BRANCH_PREFIX
+REMOTE_BRANCH_FORMAT :: "--format=%(refname:strip=3) %(committerdate:unix)"
+// gh lists the newest first: more than the pull requests a branch could still have open, so an older one only misses a branch that is far behind
+PULL_REQUEST_LIMIT :: "1000"
+
+RemoteBranch :: struct {
+    name: string, // agent/<name>
+    unix: i64,    // time of its newest commit
+}
+
+// The lines of `git for-each-ref REMOTE_BRANCH_FORMAT`: `agent/<name> <unix time>`.
+remoteBranchesParse :: proc(text: string, allocator := context.temp_allocator) -> (list: [dynamic]RemoteBranch) {
+    list.allocator = allocator
+    rest: string = text
+    for line in strings.split_lines_iterator(&rest) {
+        fields: []string = strings.fields(line, context.temp_allocator)
+        if len(fields) != 2 || !strings.has_prefix(fields[0], BRANCH_PREFIX) { continue }
+        unix, _ := strconv.parse_i64(fields[1])
+        append(&list, RemoteBranch{name = fields[0], unix = unix})
+    }
+    return
+}
+
+worktreesHaveBranch :: proc(trees: []Worktree, branch: string) -> bool {
+    for tree in trees { if tree.branch == branch { return true } }
+    return false
+}
+
+PullRequest :: struct {
+    head:  string `json:"headRefName"`,
+    state: string `json:"state"`, // OPEN, CLOSED, MERGED
+}
+
+// The answer of `gh pr list --json headRefName,state`; ok is false when it is not that list.
+pullRequestsParse :: proc(text: string, allocator := context.temp_allocator) -> (list: []PullRequest, ok: bool) {
+    if json.unmarshal_string(text, &list, allocator = allocator) != nil { return nil, false }
+    return list, true
+}
+
+// The states of every pull request of the repository by head branch (`gh`, logged in); ok is false without it: then only the commits decide.
+pullRequestsList :: proc(main_checkout: string, head: string = "") -> (list: []PullRequest, ok: bool) {
+    arguments: [dynamic]string
+    arguments.allocator = context.temp_allocator
+    append(&arguments, "pr", "list", "--state", "all", "--limit", PULL_REQUEST_LIMIT, "--json", "headRefName,state")
+    if head != "" { append(&arguments, "--head", head) }
+    code, out := programRun(main_checkout, "gh", ..arguments[:])
+    if code != 0 { return nil, false }
+    return pullRequestsParse(out)
+}
+
+pullRequestStates :: proc(list: []PullRequest, branch: string) -> []string {
+    states: [dynamic]string
+    states.allocator = context.temp_allocator
+    for request in list { if request.head == branch { append(&states, request.state) } }
+    return states[:]
+}
+
+BranchVerdict :: enum {
+    Delete_Merged,    // no commit that origin/main lacks: nothing can be lost
+    Delete_Pr_Merged, // its pull request merged (a repository that rebases its main, such as a private copy of this one, has the commits under other ids)
+    Keep_Worktree,    // a worktree here still works on it
+    Keep_Open_Pr,     // its pull request waits for a merge
+    Keep_Unmerged,    // commits main lacks and no merged pull request: work in flight or abandoned, a person decides
+}
+
+// What `remove` and `prune` do with a branch on the remote: delete it only when nothing can be lost and nobody waits for it.
+branchVerdict :: proc(ancestor: bool, pr_states: []string, in_worktree: bool) -> BranchVerdict {
+    if in_worktree { return .Keep_Worktree }
+    if slice.contains(pr_states, "OPEN") { return .Keep_Open_Pr }
+    if ancestor { return .Delete_Merged }
+    if slice.contains(pr_states, "MERGED") { return .Delete_Pr_Merged }
+    return .Keep_Unmerged
+}
+
+branchIsAncestor :: proc(main_checkout: string, branch: string) -> bool {
+    code, _ := git(main_checkout, "merge-base", "--is-ancestor", fmt.tprintf("origin/%s", branch), "origin/main")
+    return code == 0
+}
+
+// Deletes branches on origin in one push (the pre-push hook tests nothing for a deleted branch).
+remoteBranchesDelete :: proc(main_checkout: string, branches: []string) -> bool {
+    if len(branches) == 0 { return true }
+    arguments: [dynamic]string
+    arguments.allocator = context.temp_allocator
+    append(&arguments, "push", "--quiet", "origin", "--delete")
+    append(&arguments, ..branches)
+    if code, out := git(main_checkout, ..arguments[:]); code != 0 {
+        fmt.eprintfln("deleting branches on origin failed:\n%s", out)
+        return false
+    }
+    return true
+}
+
+// The branch of a removed worktree on the remote: gone already (the repository deletes head branches at the merge), deleted here when merged,
+// else kept with the reason (a failure is reported and does not fail the removal).
+remoteBranchRemove :: proc(main_checkout: string, branch: string) {
+    if code, out := git(main_checkout, "fetch", "--quiet", "--prune", "origin"); code != 0 { fmt.eprintfln("origin/%s not checked (fetch): %s", branch, out); return }
+    if code, _ := git(main_checkout, "rev-parse", "--verify", "--quiet", fmt.tprintf("refs/remotes/origin/%s", branch)); code != 0 { return }
+    requests, have_requests := pullRequestsList(main_checkout, branch)
+    verdict: BranchVerdict = branchVerdict(branchIsAncestor(main_checkout, branch), pullRequestStates(requests, branch), false)
+    switch verdict {
+    case .Delete_Merged, .Delete_Pr_Merged:
+        if remoteBranchesDelete(main_checkout, {branch}) { fmt.printfln("deleted origin/%s (merged)", branch) }
+    case .Keep_Open_Pr:
+        fmt.printfln("origin/%s stays: its pull request is open", branch)
+    case .Keep_Worktree, .Keep_Unmerged:
+        fmt.printfln("origin/%s stays: it has commits that origin/main lacks%s; `git push origin --delete %s` once it is given up",
+            branch, "" if have_requests else " (no `gh` to ask about its pull request)", branch)
+    }
+}
+
+worktreePrune :: proc(dry_run: bool) -> int {
+    main_checkout: string = mainCheckout()
+    gitOrFail(main_checkout, "fetch", "--quiet", "--prune", "origin")
+    trees := worktreesParse(gitOrFail(main_checkout, "worktree", "list", "--porcelain"))
+    requests, have_requests := pullRequestsList(main_checkout)
+    if !have_requests { fmt.println("no `gh` (installed and logged in): only branches without commits that origin/main lacks are deleted") }
+    now: i64 = time.to_unix_seconds(time.now())
+    doomed: [dynamic]string
+    doomed.allocator = context.temp_allocator
+    kept: int
+    for branch in remoteBranchesParse(gitOrFail(main_checkout, "for-each-ref", REMOTE_BRANCH_FORMAT, REMOTE_AGENT_REFS)) {
+        verdict: BranchVerdict = branchVerdict(branchIsAncestor(main_checkout, branch.name), pullRequestStates(requests, branch.name),
+            worktreesHaveBranch(trees[:], branch.name))
+        reason: string
+        switch verdict {
+        case .Delete_Merged, .Delete_Pr_Merged:
+            append(&doomed, branch.name)
+            continue
+        case .Keep_Worktree: reason = "a worktree here works on it"
+        case .Keep_Open_Pr: reason = "its pull request is open"
+        case .Keep_Unmerged: reason = "commits that origin/main lacks, no merged pull request"
+        }
+        kept += 1
+        fmt.printfln("keep   %s  (%s; newest commit %.1f days ago)", branch.name, reason, f64(now - branch.unix) / 86400)
+    }
+    for name in doomed { fmt.printfln("%s %s", "would delete" if dry_run else "delete", name) }
+    if !dry_run && !remoteBranchesDelete(main_checkout, doomed[:]) { return 1 }
+    fmt.printfln("%d merged %s branches %s on origin, %d kept", len(doomed), BRANCH_PREFIX, "would be deleted" if dry_run else "deleted", kept)
     return 0
 }
 
@@ -368,6 +538,33 @@ mainCheckoutUpdate :: proc(main_checkout: string) {
 linkIs :: proc(path: string) -> bool {
     info, error := os.lstat(path, context.temp_allocator)
     return error == nil && info.type == .Symlink
+}
+
+@(test)
+test_only_a_branch_that_loses_nothing_is_deleted :: proc(t: ^testing.T) {
+    testing.expect_value(t, branchVerdict(true, {}, false), BranchVerdict.Delete_Merged)
+    testing.expect_value(t, branchVerdict(false, {"MERGED"}, false), BranchVerdict.Delete_Pr_Merged)
+    testing.expect_value(t, branchVerdict(true, {"MERGED", "OPEN"}, false), BranchVerdict.Keep_Open_Pr)
+    testing.expect_value(t, branchVerdict(true, {"MERGED"}, true), BranchVerdict.Keep_Worktree)
+    testing.expect_value(t, branchVerdict(false, {"CLOSED"}, false), BranchVerdict.Keep_Unmerged)
+    testing.expect_value(t, branchVerdict(false, {}, false), BranchVerdict.Keep_Unmerged)
+}
+
+@(test)
+test_remote_branches_and_pull_requests_are_read :: proc(t: ^testing.T) {
+    branches := remoteBranchesParse("agent/a 1767000000\nagent/b-2 1767086400\nmain 1\n\n")
+    testing.expect_value(t, len(branches), 2)
+    testing.expect_value(t, branches[1].name, "agent/b-2")
+    testing.expect_value(t, branches[1].unix, i64(1767086400))
+    requests, ok := pullRequestsParse(`[{"headRefName":"agent/a","number":3,"state":"MERGED"},{"headRefName":"agent/b-2","state":"OPEN"},{"headRefName":"agent/a","state":"CLOSED"}]`)
+    testing.expect(t, ok)
+    testing.expect_value(t, len(pullRequestStates(requests, "agent/a")), 2)
+    testing.expect_value(t, pullRequestStates(requests, "agent/b-2")[0], "OPEN")
+    testing.expect_value(t, len(pullRequestStates(requests, "agent/c")), 0)
+    _, ok = pullRequestsParse("gh: not logged in")
+    testing.expect(t, !ok)
+    trees := worktreesParse("worktree /a/main\nbranch refs/heads/main\n\nworktree /a/main.worktrees/b-2\nbranch refs/heads/agent/b-2\n")
+    testing.expect(t, worktreesHaveBranch(trees[:], "agent/b-2") && !worktreesHaveBranch(trees[:], "agent/a"))
 }
 
 @(test)
