@@ -382,6 +382,29 @@ drawnPixels :: proc(pixels: []u8) -> (count: int) {
     return
 }
 
+// Thin vertical lines inside a shape: pixels brighter or darker than both horizontal neighbours by more than STREAK_STEP (sum of the three channels),
+// counted where two pixels to either side are drawn too, so a silhouette is not one. A blended mesh drawn in one pass, back and front faces in index order,
+// showed about 110 of them in the Glassy view (far faces blended over near ones in thin bands); two passes, back faces first, show under 25
+STREAK_STEP :: 30
+STREAK_LIMIT :: 60
+
+streakPixels :: proc(pixels: []u8, width, height: int) -> (count: int) {
+    background: [3]u8 = {rsoft.BACKGROUND.r, rsoft.BACKGROUND.g, rsoft.BACKGROUND.b}
+    sum :: proc(pixels: []u8, i: int) -> int { return int(pixels[i * 4]) + int(pixels[i * 4 + 1]) + int(pixels[i * 4 + 2]) }
+    for y in 0 ..< height {
+        row: int = y * width
+        inner: for x in 2 ..< width - 2 {
+            for d in -2 ..= 2 {
+                i: int = row + x + d
+                if ([3]u8{pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]}) == background { continue inner }
+            }
+            left, here, right: int = sum(pixels, row + x - 1), sum(pixels, row + x), sum(pixels, row + x + 1)
+            if here - max(left, right) > STREAK_STEP || min(left, right) - here > STREAK_STEP { count += 1 }
+        }
+    }
+    return
+}
+
 // How alike two pictures are: where both draw, and how far apart their colors are
 compare :: proc(a, b: []u8) -> (result: Comparison) {
     background: [3]u8 = {rsoft.BACKGROUND.r, rsoft.BACKGROUND.g, rsoft.BACKGROUND.b}
@@ -602,6 +625,12 @@ script: []kit.Step = {
         if !state.gpu_ready { return true }
         return state.parity.mean > 8 if gpu_drawer.blends else agrees()
     }, "a blending GPU renderer shows the glass, one that does not draws it opaque"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !state.gpu_ready { return true }
+        streaks: int = streakPixels(state.pixels[1], VIEW_WIDTH, VIEW_HEIGHT)
+        fmt.printfln("[DEMO TEST] glass streak pixels %d (limit %d)", streaks, STREAK_LIMIT)
+        return streaks <= STREAK_LIMIT
+    }, "the glass has no thin streaks: back faces are blended before front faces"),
     kit.Capture("renderers_glassy"),
     kit.Wait(1),
 

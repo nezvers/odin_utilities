@@ -58,6 +58,8 @@ build on it.
 - [x] (done 2026-12-30: `rmesh.MeshIndexChunk`, glue_raylib `ModelUpload`; Blend parts in chunks of 128 triangles as on Karl2D, picture `renderers_glassy` of raylib) Indexed meshes on raylib: a part as chunks of at most 65 535 vertices with a 16 bit index buffer each (split in rendering by vertex reuse: it imports no
   meshoptimizer), instead of three vertices per triangle; a level mesh then costs its vertex count, not three times its triangles. Needed
   by the item above for anything bigger than a character.
+- [x] (done 2026-12-30: picture `renderers_glassy` of raylib and Karl2D, check `streakPixels`: 106 / 113 thin streak pixels with one pass, 0 / 23 with two) Blend parts in two passes, back faces then front faces, in `ModelDraw` and the scene drawers of both glues (three.js, Filament `twoPassesTwoSides`, Babylon `separateCullingPass`; Godot and Unreal sort per object only).
+- [ ] (medium) A depth first option per Blend part (Filament `twoPassesOneSide`, Godot's depth prepass for transparent materials): depth of the part first, then its colour with an equal test, so only the nearest layer shows. Right for a thick glass object seen as one surface, wrong for a shell meant to show its inside; the default stays two passes.
 - [ ] (high) The caller's own draws inside the scene: a hook in `SceneInputs` (a procedure and its data) called in the opaque stage (after
   the shapes, into the same multisampled float target and depth) and in the transparent stage (after the transparent shapes, depth test
   on, no depth writes), with the view, projection and the scene's linear depth (the AO prepass) for soft edges. Then particles_gpu_3d,
@@ -197,6 +199,6 @@ The rule for these (2026-12-29): the best technique is the default; what is alre
 
 ## Out of scope (decided 2026-12-22)
 - (out of scope) Triangle-pierces-triangle ordering in `projected`: exact depth means splitting triangles at their intersections (pairwise tests or a BSP per frame), which costs what the list exists to avoid; a scene that needs it draws with `software` (per pixel depth).
-- (out of scope) Per triangle ordering of blended parts on the GPU renderers: they sort pieces (Karl2D 128 triangles, raylib 21845), so the Glassy torus shows thin streaks where pieces overlap on screen; exact order needs per triangle sorting or depth peeling.
+- (out of scope) Exact order of blended triangles on the GPU renderers (per triangle sorting, depth peeling, order independent transparency): two passes of 128 triangle pieces show no streaks on the samples; a shape that overlaps itself more than twice along a ray may still blend in the wrong order.
 - (out of scope) Triangle colors, normals as colors and edges on the GPU renderers (they stay with `software`), reflections and image based light for the metal look without the sky light (a GGX highlight of the sun).
 - (out of scope) `projected` for the `spatial` demos: the `csg3d` mesh demo is an orthographic top view in the painter order of its own BSP tree, the `heightmap` fly demo has per vertex fog colors and three levels of detail of ground. Revisit only when a `spatial` demo wants perspective and flat lit shapes.

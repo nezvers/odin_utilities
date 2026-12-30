@@ -131,10 +131,15 @@ sceneModelsDraw :: proc(r: ^SceneDrawer, models: []SceneModel, count: int, pass:
             order[j] = held
         }
     }
-    for b in order {
-        model: ^Model = models[b.model].model
-        chunk: Chunk = model.chunks[b.chunk]
-        k2.r3d_draw_buffer(chunk.mesh, sceneModelMaterial(r, model, chunk, frame, shader, ao), r.model_buffers[b.model], 1)
+    // back faces first (the mirror of each piece, rendering_karl2d.odin), then front faces, one sided
+    for front in ([2]bool{false, true}) {
+        for b in order {
+            model: ^Model = models[b.model].model
+            chunk: Chunk = model.chunks[b.chunk]
+            material: k2.R3d_Material = sceneModelMaterial(r, model, chunk, frame, shader, ao)
+            material.double_sided = false
+            k2.r3d_draw_buffer(chunk.mesh if front else chunk.back, material, r.model_buffers[b.model], 1)
+        }
     }
 }
 

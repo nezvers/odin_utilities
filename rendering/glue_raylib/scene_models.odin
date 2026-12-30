@@ -70,6 +70,7 @@ uniform sampler2D u_emissive_map;
 uniform sampler2D u_occlusion_map;
 uniform vec4 u_color;     // linear base factor and alpha
 uniform vec4 u_part;      // normal map scale (0: none), alpha cutoff (0: none), blended (1), occlusion map strength (0: none)
+uniform float u_side;     // 0 every face; a blended chunk's passes: 1 the faces whose normal faces away from the eye, 2 those that face it
 uniform vec4 u_surface;   // metallic, roughness, metal map (1), emissive map (1)
 uniform vec3 u_emissive;  // linear
 void main() {
@@ -86,6 +87,9 @@ void main() {
 	vec3 V = normalize(u_eye - v_world);
 	vec3 n = normalize(v_normal);
 	vec3 b0 = cross(n, v_tangent.xyz) * v_tangent.w;
+	if (u_side > 0.5 && (dot(n, V) < 0.0) != (u_side < 1.5)) {
+		discard;
+	}
 	if (dot(n, V) < 0.0) {
 		n = -n;
 	}
@@ -134,7 +138,7 @@ void main() {
 // The model programs: the scene program's uniforms and the part's own
 SceneModelProgram :: struct {
     using base: SceneProgram,
-    model, color, part, surface, emissive: i32,
+    model, color, part, surface, emissive, side: i32,
     albedo, normal_map, metal_map, emissive_map, occlusion_map: i32,
 }
 
@@ -156,6 +160,7 @@ sceneModelProgramLoad :: proc(p: ^SceneModelProgram, define: string) -> bool {
     p.model = rl.GetShaderLocation(p.shader, "u_model")
     p.color = rl.GetShaderLocation(p.shader, "u_color")
     p.part = rl.GetShaderLocation(p.shader, "u_part")
+    p.side = rl.GetShaderLocation(p.shader, "u_side")
     p.surface = rl.GetShaderLocation(p.shader, "u_surface")
     p.emissive = rl.GetShaderLocation(p.shader, "u_emissive")
     p.albedo = rl.GetShaderLocation(p.shader, "u_albedo")
@@ -240,6 +245,8 @@ sceneModelsDraw :: proc(r: ^SceneDrawer, models: []SceneModel, pass: SceneModelP
     p: ^SceneModelProgram = &r.model_programs[.DEPTH if pass == .DEPTH else .OPAQUE]
     sceneProgramUse(r, &p.base, frame, view_proj)
     rlgl.DisableBackfaceCulling()
+    every_side: f32 = 0
+    rlgl.SetUniform(p.side, &every_side, i32(rl.ShaderUniformDataType.FLOAT), 1)
     if pass != .BLEND {
         for m in models {
             transform: matrix[4, 4]f32 = m.transform
@@ -267,13 +274,19 @@ sceneModelsDraw :: proc(r: ^SceneDrawer, models: []SceneModel, pass: SceneModelP
                 }
             }
         }
-        for b in order {
-            m: SceneModel = models[b.model]
-            transform: matrix[4, 4]f32 = m.transform
-            rlgl.SetUniformMatrix(p.model, rl.Matrix(transform))
-            sceneModelChunkUse(p, m.model, m.model.chunks[b.chunk])
-            sceneChunkDraw(m.model.chunks[b.chunk])
+        // back faces far to near, then front faces far to near (rendering_raylib.odin)
+        for side in ([2]f32{1, 2}) {
+            pass_side: f32 = side
+            rlgl.SetUniform(p.side, &pass_side, i32(rl.ShaderUniformDataType.FLOAT), 1)
+            for b in order {
+                m: SceneModel = models[b.model]
+                transform: matrix[4, 4]f32 = m.transform
+                rlgl.SetUniformMatrix(p.model, rl.Matrix(transform))
+                sceneModelChunkUse(p, m.model, m.model.chunks[b.chunk])
+                sceneChunkDraw(m.model.chunks[b.chunk])
+            }
         }
+        rlgl.SetUniform(p.side, &every_side, i32(rl.ShaderUniformDataType.FLOAT), 1)
     }
     rlgl.EnableBackfaceCulling()
     rlgl.DisableShader()

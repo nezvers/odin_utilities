@@ -31,6 +31,9 @@ import rtex "../texture"
 
 NO_TEXTURE :: -1
 BLEND_CHUNK_TRIANGLES :: 128     // a blended part is cut into pieces that are ordered far to near; a part is one piece for the layer
+// A blended piece is drawn in two passes, its back faces first and then its front faces (three.js does it for double sided transparent
+// materials, Filament's `twoPassesTwoSides`), so a far side never blends over a near one. The layer can cull back faces only, so the back
+// faces are a mirror of the piece (`Chunk.back`: the winding turned, the normals negated), drawn one sided like the piece itself.
 RAMP_SIZE :: 256
 
 // A part of a mesh on the GPU
@@ -52,6 +55,7 @@ Chunk :: struct {
     metal_map: int,
     center:  [3]f32,
     sources: []u32,           // the vertex of `ModelUpload` behind each vertex of the mesh, for `ModelPose`
+    back:    k2.R3d_Mesh,     // a blended piece's back faces as front faces (`blendMirror`); zero for other parts
 }
 
 // A mesh on the GPU, made by `ModelUpload`
@@ -263,9 +267,14 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
             }
             mesh, ok := k2.r3d_mesh_create(piece_vertices[:piece_used], piece_indices)
             if !ok { continue }
+            back: k2.R3d_Mesh
+            if part.alpha_mode == .Blend {
+                back, ok = blendMirror(piece_vertices[:piece_used], piece_indices)
+                if !ok { k2.r3d_mesh_destroy(mesh); continue }
+            }
             sources, sources_err := slice.clone(piece_sources[:piece_used], allocator)
-            if sources_err != nil { k2.r3d_mesh_destroy(mesh); continue }
-            model.chunks[made] = {sources = sources, mesh = mesh, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, double_sided = true, nearest = nearest,
+            if sources_err != nil { k2.r3d_mesh_destroy(mesh); if back != {} { k2.r3d_mesh_destroy(back) }; continue }
+            model.chunks[made] = {sources = sources, mesh = mesh, back = back, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, double_sided = true, nearest = nearest,
                 emissive = {srgb(part.emissive[0]), srgb(part.emissive[1]), srgb(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1,
                 metallic = part.metallic, roughness = part.roughness, metal_map = metal_map, center = (low + high) * 0.5}
             made += 1
@@ -273,6 +282,15 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
     }
     model.chunks = model.chunks[:made]
     return made > 0
+}
+
+// The back faces of a blended piece as a mesh of their own: the normals negated (`vertices` are changed) and each triangle wound the other way
+// (`indices` are changed), so the layer's back face culling keeps exactly the faces it removes from the piece
+@(private)
+blendMirror :: proc(vertices: []k2.R3d_Vertex, indices: []u32) -> (k2.R3d_Mesh, bool) {
+    for &v in vertices { v.normal = -v.normal }
+    for t := 0; t + 2 < len(indices); t += 3 { indices[t + 1], indices[t + 2] = indices[t + 2], indices[t + 1] }
+    return k2.r3d_mesh_create(vertices, indices)
 }
 
 @(private)
@@ -313,6 +331,10 @@ ModelPose :: proc(model: ^Model, vertices: []rmesh.Vertex) {
             chunk_high = {max(chunk_high.x, v.position.x), max(chunk_high.y, v.position.y), max(chunk_high.z, v.position.z)}
         }
         k2.r3d_mesh_update_vertices(chunk.mesh, 0, posed)
+        if chunk.back != {} {
+            for &v in posed { v.normal = -v.normal }
+            k2.r3d_mesh_update_vertices(chunk.back, 0, posed)
+        }
         chunk.center = (chunk_low + chunk_high) * 0.5
         low = {min(low.x, chunk_low.x), min(low.y, chunk_low.y), min(low.z, chunk_low.z)}
         high = {max(high.x, chunk_high.x), max(high.y, chunk_high.y), max(high.z, chunk_high.z)}
@@ -326,7 +348,11 @@ ModelPose :: proc(model: ^Model, vertices: []rmesh.Vertex) {
 }
 
 ModelUnload :: proc(model: ^Model) {
-    for chunk in model.chunks { k2.r3d_mesh_destroy(chunk.mesh); delete(chunk.sources, model.allocator) }
+    for chunk in model.chunks {
+        k2.r3d_mesh_destroy(chunk.mesh)
+        if chunk.back != {} { k2.r3d_mesh_destroy(chunk.back) }
+        delete(chunk.sources, model.allocator)
+    }
     for texture in model.textures { if texture != k2.TEXTURE_NONE { k2.destroy_texture(texture) } }
     delete(model.chunks, model.allocator)
     delete(model.textures, model.allocator)
@@ -421,16 +447,26 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
         material.ramp = renderer.sky_atlas
         material.user[0].x = renderer.sky_scale
     }
-    for index in order[:count] {
+    for index in order[:opaque] {
         chunkMaterial(&material, model, model.chunks[index], normal_maps, material_maps)
-        // a blended part is not in the prepass and keeps its light
         material.user[0].y = 0
         material.user_texture = k2.TEXTURE_NONE
-        if occlusion && !model.chunks[index].blend {
+        if occlusion {
             material.user[0].y = 1
             material.user_texture = renderer.ao.result
         }
         k2.r3d_draw_one(model.chunks[index].mesh, material, 1)
+    }
+    // the blended pieces: all back faces far to near, then all front faces far to near; not in the prepass, so without the AO
+    for front in ([2]bool{false, true}) {
+        for index in order[opaque:count] {
+            chunk: Chunk = model.chunks[index]
+            chunkMaterial(&material, model, chunk, normal_maps, material_maps)
+            material.user[0].y = 0
+            material.user_texture = k2.TEXTURE_NONE
+            material.double_sided = false
+            k2.r3d_draw_one(chunk.mesh if front else chunk.back, material, 1)
+        }
     }
     k2.r3d_end_scene()
 }
