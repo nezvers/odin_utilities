@@ -61,9 +61,9 @@ need to look right. Each step keeps the box3d pictures as stored.
   `samples`), a settings panel, a script with checks (drawer started, tone mapped, multisampled, occlusion, overlays, outline, labels) and
   pictures for raylib, Karl2D, Karl2D GL and the web page.
 - [x] (done 2026-12-30: `rscene.Measure` in `scene/measure.odin`, the Scene demo's `R_MEASURE`, box3d's `B3_MEASURE` over it) Step 5: the measure mode (box3d `demo_common/measure.odin`) moves to rendering's demo; box3d keeps a sample to measure with it.
-- (high) Step 6: box3d keeps only feeding the scene plus its sample needs (edge classification, ground naming, hull edges, edge convexity, edge
+- [x] (done 2026-12-30: box3d's code was already a layer since steps 1 to 3; its script and page script keep only what box3d feeds the drawer, the AO resolution checks moved to the Scene script) Step 6: box3d keeps only feeding the scene plus its sample needs (edge classification, ground naming, hull edges, edge convexity, edge
   alpha); the rendering checks leave its script where rendering's script covers them.
-- Step 7: rendering imports only raylib and Karl2D: `projected` bakes its label atlas with `vector_font` and `model_io` imports
+- (high) Step 7: rendering imports only raylib and Karl2D: `projected` bakes its label atlas with `vector_font` and `model_io` imports
   `make_directories` today; demos keep `demo_kit`.
 
 ## Review of the frame (2026-12-29)
