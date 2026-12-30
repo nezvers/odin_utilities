@@ -148,6 +148,18 @@ slimPatterns :: proc(plan: SlimPlan) -> string {
     for dir in SUBMODULES { fmt.sbprintfln(&builder, "/%s/", dir) }
     for dir in plan.named { fmt.sbprintfln(&builder, "/%s/", dir) }
     for dir in plan.files { fmt.sbprintfln(&builder, "/%s/*\n!/%s/*/", dir, dir) }
+    // the files of the library a folder belongs to (README.md, AGENTS.md: the rules of the library in work), not its other folders
+    own: map[string]bool
+    own.allocator = context.temp_allocator
+    for list in ([2][dynamic]string{plan.named, plan.files}) {
+        for dir in list {
+            if !strings.contains_rune(dir, '/') { continue }
+            top: string = dir[:strings.index_byte(dir, '/')]
+            if top in own || slimUnderAny(top, SLIM_ALWAYS) || slice.contains(plan.files[:], top) { continue }
+            own[top] = true
+            fmt.sbprintfln(&builder, "/%s/*\n!/%s/*/", top, top)
+        }
+    }
     // the editor settings of every library that is here: tool/test checks that a library has them (last: a later line wins over `!/D/*/`)
     seen: map[string]bool
     seen.allocator = context.temp_allocator
@@ -294,6 +306,10 @@ test_an_imported_package_keeps_only_its_own_files :: proc(t: ^testing.T) {
     testing.expect(t, strings.has_prefix(patterns, "/*\n!/*/\n/tool/\n/karl2d/\n"))
     testing.expect(t, strings.contains(patterns, "/immediate_ui/widgets/graph/\n"))
     testing.expect(t, strings.contains(patterns, "/immediate_ui/*\n!/immediate_ui/*/\n"))
+    // a nested named folder brings the files of its library, once
+    testing.expect_value(t, strings.count(patterns, "/immediate_ui/*\n"), 1)
+    append(&plan.named, "spatial/bsp2d")
+    testing.expect(t, strings.contains(slimPatterns(plan), "/spatial/*\n!/spatial/*/\n"))
 }
 
 @(test)
