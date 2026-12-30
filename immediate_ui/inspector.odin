@@ -235,25 +235,8 @@ inspectorCapture :: proc(ctx: ^Context) {
 inspectorMatches :: proc(element: ^Element, filter: string) -> bool {
     label: string = element.decl.draw.name
     if label == "" && element.is_text { label = element.text.text }
-    if containsFold(label, filter) { return true }
-    return element.decl.draw.kind != .NONE && containsFold(reflect.enum_string(element.decl.draw.kind), filter)
-}
-
-@(private)
-containsFold :: proc(text: string, part: string) -> bool {
-    if len(part) == 0 { return true }
-    lower :: proc(c: u8) -> u8 { return c + 32 if c >= 'A' && c <= 'Z' else c }
-    for start in 0 ..= len(text) - len(part) {
-        matched: bool = true
-        for i in 0 ..< len(part) {
-            if lower(text[start + i]) != lower(part[i]) {
-                matched = false
-                break
-            }
-        }
-        if matched { return true }
-    }
-    return false
+    if completeContains(label, filter) { return true }
+    return element.decl.draw.kind != .NONE && completeContains(reflect.enum_string(element.decl.draw.kind), filter)
 }
 
 // What the layout of the selected element was told.

@@ -897,3 +897,17 @@ UiTagged :: proc(ctx: ^Context, name: string) -> bool {
 UiTaggedEnd :: proc(ctx: ^Context, name: string) {
     UiPopTag(ctx)
 }
+
+// Dragging with Shift held turns a knob this much of the usual speed (fine adjustment).
+KNOB_FINE_FACTOR :: 0.1
+
+@(private)
+setName :: proc(buffer: []u8, length: ^int, text: string) {
+    length^ = min(len(text), len(buffer))
+    copy(buffer[:length^], text)
+}
+
+@(private)
+widgetSizeOr :: proc(size: Size, width: SizingAxis, height: SizingAxis) -> Size {
+    return {size.width if size.width != {} else width, size.height if size.height != {} else height}
+}

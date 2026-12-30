@@ -7,8 +7,6 @@ package ui
 KNOB_DRAG_PIXELS :: 160
 // The part of the range one step of the wheel moves a knob or a fader.
 WHEEL_STEP :: 0.02
-// Dragging with Shift held turns a knob this much of the usual speed (fine adjustment).
-KNOB_FINE_FACTOR :: 0.1
 
 @(private)
 normalizedOf :: proc(value: f32, minimum: f32, maximum: f32) -> f32 {

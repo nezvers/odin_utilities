@@ -228,12 +228,6 @@ GraphInit :: proc(graph: ^Graph, user: rawptr = nil) {
     graph.user = user
 }
 
-@(private)
-setName :: proc(buffer: []u8, length: ^int, text: string) {
-    length^ = min(len(text), len(buffer))
-    copy(buffer[:length^], text)
-}
-
 GraphNodeName :: proc(node: ^Node) -> string {
     return string(node.name[:node.name_length])
 }

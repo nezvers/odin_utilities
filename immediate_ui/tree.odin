@@ -278,7 +278,7 @@ TreeVisibleFiltered :: proc(tree: ^Tree, rows: []TreeRow, filter: string) -> int
     keep: [TREE_NODES + 1]bool
     it := hm.iterator_make(&tree.nodes)
     for node, handle in hm.iterate(&it) {
-        if !containsFold(TreeName(node), filter) { continue }
+        if !completeContains(TreeName(node), filter) { continue }
         // the node and every node above it, until one that is kept already
         for current: TreeHandle = handle; current != {}; {
             if keep[current.idx] { break }

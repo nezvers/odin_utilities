@@ -48,9 +48,12 @@ DockNode :: struct {
     panels: [DOCK_PANELS]i8,
 }
 
+// The name of a panel, in bytes at most
+DOCK_NAME_MAX :: 48
+
 DockPanel :: struct {
     used: bool,
-    name: [GRAPH_NAME_MAX]u8,
+    name: [DOCK_NAME_MAX]u8,
     name_length: int,
     node: int,                          // the leaf it is in, -1 while it is closed
     floating: bool,                     // in a window of its own over the dock (node is -1); DockPanelFloat

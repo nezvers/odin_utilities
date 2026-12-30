@@ -276,3 +276,12 @@ TieHead :: proc(tie: ^Tie, spacing: f32) -> Vec2 {
     _, normal := TieAxes(tie.angle)
     return tie.position + normal * TieHalfLength(tie, spacing)
 }
+
+// The whole route of a cable as points
+AaFlattenRoute :: proc(route: ^CableRoute, tolerance: f32, out: []Vec2) -> []Vec2 {
+    written: int = 0
+    for i in 0 ..< route.count {
+        written += AaFlattenCubic(route.segments[i].p, tolerance, out[written:], i == 0)
+    }
+    return out[:written]
+}
