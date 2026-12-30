@@ -5,7 +5,7 @@ package demo_common
 
 import kit "../../demo_kit"
 
-demos: []kit.Demo = {demo_splats}
+demos: []kit.Demo = {demo_splats, demo_scene}
 
 // `-define:SPLATS_MEASURE=true`: the splat demo's script swapped for one that times the draw on the graphics card (render + GPU between
 // two syncs) at the whole garden and compares it with the CPU reference (demo_splats.odin, `measure_script`; with

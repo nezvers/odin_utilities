@@ -1,0 +1,57 @@
+package demo_raylib
+
+import demo_common "../demo_common"
+import sr "../glue_raylib"
+import rr "../../rendering/glue_raylib"
+
+// The scene demo on raylib: rendering's scene drawer, and the splats drawn by this library's glue in its transparent stage (the
+// instance scratch is the splat demo's: one demo runs at a time)
+
+@(private = "file")
+scene_drawer: rr.SceneDrawer
+@(private = "file")
+scene_splats: sr.Drawer
+@(private = "file")
+scene_frame: demo_common.SplatsSceneInputs   // what the hook of the frame being drawn draws
+
+sceneInstall :: proc() {
+    demo_common.splats_scene_drawer = {
+        name = "raylib", init = sceneInit, unload = sceneUnload, render = sceneRender,
+        read = proc(pixels: []u8) -> bool { return rr.TargetRead(&scene_drawer.target, pixels, true) },
+    }
+}
+
+@(private = "file")
+sceneInit :: proc() -> bool {
+    if !sr.DrawerInit(&scene_splats) { return false }
+    return rr.SceneDrawerInit(&scene_drawer, {instance_capacity = demo_common.SCENE_SHAPES, overlay_capacity = 16})
+}
+
+@(private = "file")
+sceneUnload :: proc() {
+    rr.SceneDrawerUnload(&scene_drawer)
+    sr.DrawerUnload(&scene_splats)
+}
+
+@(private = "file")
+sceneRender :: proc(inputs: demo_common.SplatsSceneInputs, width, height: int, background: [4]u8) -> (native: rawptr, flipped: bool) {
+    scene_frame = inputs
+    demo_common.splats_scene_seen = {}
+    scene_inputs: rr.SceneInputs = {
+        scene = inputs.scene, frame = inputs.frame, sky = inputs.sky, shadow = inputs.shadow, ao_auto = inputs.ao_auto,
+        hook = {draw = sceneHookDraw, depth = true},
+    }
+    return rr.SceneDraw(&scene_drawer, scene_inputs, width, height, {background.r, background.g, background.b, background.a}), true
+}
+
+// The splats in the transparent stage, with their own projection (the View of the frame) and blend
+@(private = "file")
+sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
+    if view.stage != .TRANSPARENT { return }
+    seen: ^demo_common.SplatsSceneSeen = &demo_common.splats_scene_seen
+    seen.transparent, seen.linear, seen.depth = true, view.linear, view.depth != 0
+    f: demo_common.SplatsSceneInputs = scene_frame
+    if len(f.order) == 0 { return }
+    sr.DrawerDraw(&scene_splats, f.all, f.projected, f.order, f.view, scratch[:], nil, f.softness, sr.HookSceneOf(view))
+    seen.drawn = len(f.order)
+}

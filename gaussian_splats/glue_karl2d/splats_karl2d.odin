@@ -10,6 +10,7 @@ package splats_karl2d
 
 import k2 "../../karl2d"
 import splats "../"
+import rk "../../rendering/glue_karl2d"
 
 SPLAT_GLSL :: #load("shaders/splat.glsl", string)
 SPLAT_HLSL :: #load("shaders/splat.hlsl", string)
@@ -173,7 +174,19 @@ instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, sh: ^splats.ShView,
 
 // Draws `order` (indices into `projected`, back to front, from SplatsSort) with the splats they point at (`projected[i].source`) into the
 // current render texture of `view.size` pixels, inside a scene. `scratch` takes one instance a splat.
-DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []SplatInstance, sh: ^splats.ShView = nil, softness: f32 = 0) {
+// The objects of rendering's scene drawer for a draw in its hook (`rk.SceneInputs.hook`, TRANSPARENT stage, with `depth` asked for): the
+// splats fade against its linear view depth (R32F, the distance along the view, 0 where nothing was drawn) instead of the depth of
+// DrawerSetScene, and write linear light into its float target. The `View` of the draw has to be the scene's camera at the target's size.
+HookScene :: struct {
+    depth:  k2.Texture,   // TEXTURE_NONE: no fade (the frame made no depth)
+    linear: bool,         // the target is linear light: the colours (display colours) are decoded
+}
+
+HookSceneOf :: proc(view: rk.SceneHookView) -> HookScene {
+    return {depth = view.depth, linear = view.linear}
+}
+
+DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []SplatInstance, sh: ^splats.ShView = nil, softness: f32 = 0, hook: HookScene = {}) {
     if len(order) == 0 {
         return
     }
@@ -204,9 +217,16 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     material.double_sided = true
     material.albedo = d.sh_texture
     // the objects' depth is the emissive map, the softness the x of the emissive colour (the layer passes both to the shader, see splat.hlsl)
-    if softness > 0 && d.scene_texture != k2.TEXTURE_NONE {
+    // with rendering's depth (y = 1) the fade is on at any softness: the splats are not depth tested; z = 1 writes linear light
+    if hook.depth != k2.TEXTURE_NONE {
+        material.emissive_map = hook.depth
+        material.emissive = {softness, 1, 0}
+    } else if softness > 0 && d.scene_texture != k2.TEXTURE_NONE {
         material.emissive_map = d.scene_texture
         material.emissive = {softness, 0, 0}
+    }
+    if hook.linear {
+        material.emissive.z = 1
     }
     material.user[0] = {r[0, 0], r[0, 1], r[0, 2], view.focal.x}
     material.user[1] = {r[1, 0], r[1, 1], r[1, 2], view.focal.y}

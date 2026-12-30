@@ -131,28 +131,37 @@ flat in float depthZ;
 flat in float depthExtent;
 flat in vec2 depthSlope;
 uniform vec4 lens;          // as in the vertex shader: the width and height of the picture are z and w
-uniform vec4 sceneInfo;     // x = the softness of the fade at the objects (0 = no objects), see objects.odin
-uniform sampler2D sceneDepth; // the distance of the objects along the view direction, one float a pixel, row 0 on top
+uniform vec4 sceneInfo;     // x = the softness of the fade at the objects (0 = no objects), see objects.odin; y = 1: the depth is rendering's (HookScene); z = 1: write linear light
+uniform sampler2D sceneDepth; // the distance of the objects along the view direction, one float a pixel, row 0 on top (rendering's: rows as the target's)
 out vec4 finalColor;
 const float EDGE = 0.1353352832366127;
+vec3 srgbDecode(vec3 c) {
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
 void main() {
     float r2 = dot(corner, corner);
     if (r2 >= 1.0) discard;
     float alpha = colour.a * (exp(-2.0 * r2) - EDGE) / (1.0 - EDGE);
-    if (sceneInfo.x > 0.0) {
-        // the render target is upside down: row 0 of the buffer is the top of the picture, the last row of the target
+    bool drawn = sceneInfo.y > 0.5;
+    if (sceneInfo.x > 0.0 || drawn) {
+        // the render target is upside down: row 0 of the buffer is the top of the picture, the last row of the target; a depth drawn by the
+        // graphics card into a target of its own has its rows as this one
         ivec2 size = textureSize(sceneDepth, 0);
         int px = int(gl_FragCoord.x);
-        int py = int(lens.w) - 1 - int(gl_FragCoord.y);
+        int py = drawn ? int(gl_FragCoord.y) : int(lens.w) - 1 - int(gl_FragCoord.y);
         ivec2 at = ivec2(min(px * size.x / int(lens.z), size.x - 1), min(py * size.y / int(lens.w), size.y - 1));
         // the chord of the ellipsoid along this pixel's ray: its half length falls to 0 at the quad's edge
         float reach = depthExtent * sqrt(1.0 - r2);
         float middle = depthZ + dot(depthSlope, corner);
-        float fade = clamp((texelFetch(sceneDepth, at, 0).r - (middle - reach)) / (sceneInfo.x + 2.0 * reach), 0.0, 1.0);
+        float objects = texelFetch(sceneDepth, at, 0).r;
+        // nothing drawn there: rendering's raylib depth says far (1e9), a cleared one 0
+        objects = objects > 0.0 ? objects : 1e9;
+        // the softness may be 0 with rendering's depth: the splats are not depth tested, so the fade is the cut at the objects
+        float fade = clamp((objects - (middle - reach)) / max(sceneInfo.x + 2.0 * reach, 1e-6), 0.0, 1.0);
         alpha *= fade * fade * (3.0 - 2.0 * fade);
     }
     if (alpha < 1.0 / 255.0) discard;
-    finalColor = vec4(colour.rgb, alpha);
+    finalColor = vec4(sceneInfo.z > 0.5 ? srgbDecode(colour.rgb) : colour.rgb, alpha);
 }
 `
 
@@ -317,7 +326,19 @@ instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, shaded: bool, id: u
 
 // Draws `order` (indices into `projected`, back to front, from SplatsSort) with the splats they point at (`projected[i].source`) into the
 // current render target, which is `view.size` pixels. `scratch` takes one matrix a splat.
-DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []rl.Matrix, sh: ^splats.ShView = nil, softness: f32 = 0) {
+// The objects of rendering's scene drawer for a draw in its hook (`rr.SceneInputs.hook`, TRANSPARENT stage, with `depth` asked for): the
+// splats fade against its linear view depth (R32F, the distance along the view, as `SceneDepth`) instead of the depth of DrawerSetScene,
+// and write linear light into its float target. The `View` of the draw has to be the scene's camera at the target's size.
+HookScene :: struct {
+    depth:  u32,   // the texture id; 0: no fade (the frame made no depth)
+    linear: bool,  // the target is linear light: the colours (display colours) are decoded
+}
+
+HookSceneOf :: proc(view: rr.SceneHookView) -> HookScene {
+    return {depth = view.depth, linear = view.linear}
+}
+
+DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []rl.Matrix, sh: ^splats.ShView = nil, softness: f32 = 0, hook: HookScene = {}) {
     if len(order) == 0 {
         return
     }
@@ -360,11 +381,12 @@ DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projecte
     }
     rl.SetShaderValue(d.shader, d.shift, &shift, .VEC3)
     rl.SetShaderValue(d.shader, d.lens, &lens, .VEC4)
-    // the fade at the objects: on only with a depth texture and a softness (DrawerSetScene)
-    scene_on: bool = softness > 0 && d.scene_texture.id != 0
-    scene_info: [4]f32 = {softness if scene_on else 0, 0, 0, 0}
+    // the fade at the objects: on only with a depth texture and a softness (DrawerSetScene), or with rendering's depth (any softness)
+    drawn_depth: bool = hook.depth != 0
+    scene_on: bool = drawn_depth || (softness > 0 && d.scene_texture.id != 0)
+    scene_id: u32 = hook.depth if drawn_depth else d.scene_texture.id
+    scene_info: [4]f32 = {softness if scene_on else 0, 1 if drawn_depth else 0, 1 if hook.linear else 0, 0}
     rl.SetShaderValue(d.shader, d.scene_info, &scene_info, .VEC4)
-    d.material.maps[rl.MaterialMapIndex.METALNESS].texture = d.scene_texture if scene_on else {}
     if shaded {
         frame: splats.ShFrame = sh.frame
         eye: [3]f32 = sh.eye
@@ -387,7 +409,7 @@ DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projecte
     rlgl.SetUniform(d.scene_sampler, &units[1], i32(rl.ShaderUniformDataType.INT), 1)
     if scene_on {
         rlgl.ActiveTextureSlot(1)
-        rlgl.EnableTexture(d.scene_texture.id)
+        rlgl.EnableTexture(scene_id)
     }
     rlgl.ActiveTextureSlot(0)
     rlgl.EnableTexture(d.material.maps[rl.MaterialMapIndex.ALBEDO].texture.id)

@@ -60,15 +60,17 @@ build on it.
   by the item above for anything bigger than a character.
 - [x] (done 2026-12-30: picture `renderers_glassy` of raylib and Karl2D, check `streakPixels`: 106 / 113 thin streak pixels with one pass, 0 / 23 with two) Blend parts in two passes, back faces then front faces, in `ModelDraw` and the scene drawers of both glues (three.js, Filament `twoPassesTwoSides`, Babylon `separateCullingPass`; Godot and Unreal sort per object only).
 - [ ] (medium) A depth first option per Blend part (Filament `twoPassesOneSide`, Godot's depth prepass for transparent materials): depth of the part first, then its colour with an equal test, so only the nearest layer shows. Right for a thick glass object seen as one surface, wrong for a shell meant to show its inside; the default stays two passes.
-- [x] (done 2026-12-30: `SceneInputs.hook` / `SceneHookView` in both glues, the Scene demo's markers and picture `scene_hook`; particles_gpu_3d, gaussian_splats and spatial/impostor still draw on their own) The caller's own draws inside the scene: a hook in `SceneInputs` (a procedure and its data) called in the opaque stage (after
+- [x] (done 2026-12-30: `SceneInputs.hook` / `SceneHookView` in both glues, the Scene demo's markers and picture `scene_hook`; spatial/impostor still draws on its own; particles_gpu_3d and gaussian_splats through it since, below) The caller's own draws inside the scene: a hook in `SceneInputs` (a procedure and its data) called in the opaque stage (after
   the shapes, into the same multisampled float target and depth) and in the transparent stage (after the transparent shapes, depth test
   on, no depth writes), with the view, projection and the scene's linear depth (the AO prepass) for soft edges. Then particles_gpu_3d,
   gaussian_splats and spatial/impostor draw lit and tone mapped in one frame with the shapes and models; the Scene demo checks the hook
   with a procedural draw of its own (rendering imports none of them).
 - [x] (done 2026-12-30: particles_gpu_3d `SceneDepthFromHook` in both glues, its `scene` demo and picture `particles_gpu_3d_scene`; `rscene.FrameDiffuseLight` lights the blended share) Draw particles_gpu_3d through `SceneInputs.hook` in a scene of its demos.
-- [ ] (high) Draw gaussian_splats and spatial/impostor through `SceneInputs.hook` in a scene of their demos (each its own glue procedure:
-  splats in the transparent stage with linear light and their fade by `SceneHookView.depth`, impostors in the opaque stage lit by the
-  frame's sun and sky), so they stand among shapes and models in one tone mapped frame, as particles_gpu_3d does (its `SceneDepthFromHook`).
+- [x] (done 2026-12-30: gaussian_splats `HookScene` / `HookSceneOf` in both glues, its `scene` demo and picture `splats_scene`) Draw
+  gaussian_splats through `SceneInputs.hook` in a scene of its demos (transparent stage, linear light, the fade by `SceneHookView.depth`).
+- [ ] (high) Draw spatial/impostor through `SceneInputs.hook` in a scene of its demos (its own glue procedure: the impostors in the opaque
+  stage lit by the frame's sun and sky), so they stand among shapes and models in one tone mapped frame, as particles_gpu_3d and
+  gaussian_splats do.
 - [ ] (medium) The particles in the scene drawer cast no shadow and the light of `FrameDiffuseLight` ignores the sun's shadow: a puff in the
   shade of a shape is lit as one in the open. Sample the cascades at the particle's centre in the vertex shader (one tap per particle).
 - [ ] (medium) The half resolution pass of particles_gpu_3d (`half_pass.odin` in both its glues: nearest depth of each 2 x 2 block, the depth
