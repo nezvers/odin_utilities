@@ -406,6 +406,40 @@ DepthPackTest :: proc(t: ^testing.T) {
     testing.expect_value(t, ParticleDepthUnpack({255, 255, 255}, far), far)
 }
 
+// The three forms of a depth texel, and the sky of the scene drawers' linear depth (Karl2D clears it to 0, raylib to 1e9)
+@(test)
+SceneDepthFormsTest :: proc(t: ^testing.T) {
+    far: f32 = 200
+    packed: [3]u8 = ParticleDepthPack(13, far)
+    testing.expect(t, abs(ParticleSceneDepth(0, packed, 1, far) - 13) < 0.001)
+    testing.expect_value(t, ParticleSceneDepth(0.25, {}, 2, far), f32(50))
+    testing.expect_value(t, ParticleSceneDepth(7.5, {}, 3, far), f32(7.5))
+    testing.expect_value(t, ParticleSceneDepth(0, {}, 3, far), f32(1e9))
+    testing.expect_value(t, ParticleSceneDepth(1e9, {}, 3, far), f32(1e9))
+}
+
+// The three modes; a lit particle takes the light, an additive one stays as it shines
+@(test)
+LightTest :: proc(t: ^testing.T) {
+    c: [3]f32 = {0.5, 0.5, 0.5}
+    light: [3]f32 = {2, 1, 0.5}
+    testing.expect_value(t, ParticleLight(c, 0, light, 0), c)
+    testing.expect_value(t, ParticleLight(c, 1, light, 0), ParticleLinear(c))
+    lit: [3]f32 = ParticleLight(c, 2, light, 0)
+    testing.expect(t, abs(lit.x - ParticleLinear(c).x * 2) < 1e-6 && abs(lit.z - ParticleLinear(c).z * 0.5) < 1e-6, "blended: times the light")
+    testing.expect_value(t, ParticleLight(c, 2, light, 1), ParticleLinear(c))
+}
+
+// sRGB to linear light: the ends stay, the middle grey of a display is about a fifth of the light, the toe is the straight part
+@(test)
+LinearTest :: proc(t: ^testing.T) {
+    c: [3]f32 = ParticleLinear({0, 0.5, 1})
+    testing.expect_value(t, c[0], f32(0))
+    testing.expectf(t, abs(c[1] - 0.2140) < 0.0005, "0.5 became %v", c[1])
+    testing.expectf(t, abs(c[2] - 1) < 1e-6, "1 became %v", c[2])
+    testing.expectf(t, abs(ParticleLinear({0.02, 0, 0})[0] - 0.02 / 12.92) < 1e-7, "the toe is linear")
+}
+
 @(test)
 SoftFadeTest :: proc(t: ^testing.T) {
     testing.expect_value(t, ParticleSoftFade(10, 9.9, 0, 0), f32(1))

@@ -196,3 +196,16 @@ normalize :: proc "contextless" (v: Vec3) -> Vec3 {
     if length < 1e-12 { return {} }
     return v / length
 }
+
+// The light a soft puff of albedo 1 sends to the eye under the frame's sun and sky, for particles and other sprites that have no normal
+// (a caller multiplies its blended colours by it; emissive ones stay as they are). The sun with wrap lighting, (n.l + 1) / 2 averaged over
+// the puff's sphere (1/2: a puff is lit through, not only on its sunny side), faded under the horizon as the sky fades it; the sky by its
+// irradiance averaged over every direction (the first SH coefficient), or the flat ambient when the sky light is off. No shadow: a puff in
+// the shade of a shape is lit as one in the open.
+FrameDiffuseLight :: proc(frame: Frame, sky: ^Sky) -> Vec3 {
+    sun: Vec3 = frame.sun.xyz / math.PI * 0.5 * frame.sky.y
+    if frame.sun.w > 0 { return sun + frame.sun.w }
+    sh0: Vec3 = sky.pixels[rlight.ENVIRONMENT_SH_ROW * rlight.ENVIRONMENT_WIDTH].xyz
+    // ShIrradiance averaged over the sphere keeps only band 0 (Y00 = 0.282095), and a Lambert surface sends E / pi
+    return sun + sh0 * 0.282095 / math.PI
+}

@@ -65,9 +65,12 @@ build on it.
   on, no depth writes), with the view, projection and the scene's linear depth (the AO prepass) for soft edges. Then particles_gpu_3d,
   gaussian_splats and spatial/impostor draw lit and tone mapped in one frame with the shapes and models; the Scene demo checks the hook
   with a procedural draw of its own (rendering imports none of them).
-- [ ] (high) Draw particles_gpu_3d, gaussian_splats and spatial/impostor through `SceneInputs.hook` in a scene of their demos (each its own glue
-  procedure for both stages: lit by the frame's sun and sky, linear light into the float target, soft edges from `SceneHookView.depth`), so
-  they stand among shapes and models in one tone mapped frame; their stored pictures change on purpose.
+- [x] (done 2026-12-30: particles_gpu_3d `SceneDepthFromHook` in both glues, its `scene` demo and picture `particles_gpu_3d_scene`; `rscene.FrameDiffuseLight` lights the blended share) Draw particles_gpu_3d through `SceneInputs.hook` in a scene of its demos.
+- [ ] (high) Draw gaussian_splats and spatial/impostor through `SceneInputs.hook` in a scene of their demos (each its own glue procedure:
+  splats in the transparent stage with linear light and their fade by `SceneHookView.depth`, impostors in the opaque stage lit by the
+  frame's sun and sky), so they stand among shapes and models in one tone mapped frame, as particles_gpu_3d does (its `SceneDepthFromHook`).
+- [ ] (medium) The particles in the scene drawer cast no shadow and the light of `FrameDiffuseLight` ignores the sun's shadow: a puff in the
+  shade of a shape is lit as one in the open. Sample the cascades at the particle's centre in the vertex shader (one tap per particle).
 - [ ] (medium) The half resolution pass of particles_gpu_3d (`half_pass.odin` in both its glues: nearest depth of each 2 x 2 block, the depth
   test in the shader, a composite by the nearest surface) as a rendering piece the hook above can use; particles_gpu_3d imports it, splats
   can draw into it. Its pictures stay as stored.

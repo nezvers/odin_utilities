@@ -840,6 +840,35 @@ ParticleDepthUnpack :: proc(texel: [3]u8, far: f32) -> f32 {
     return (f32(texel.r) * 65536 + f32(texel.g) * 256 + f32(texel.b)) / 16777215 * far
 }
 
+// The scene's depth from the red channel and the rgb of a depth texel, by its form (`particle_scene_depth`): 1 packed (`ParticleDepthUnpack`),
+// 2 red as a share of `far`, 3 red is the view depth (rendering's scene drawers), 0 or less the sky (1e9)
+ParticleSceneDepth :: proc(red: f32, packed: [3]u8, form: int, far: f32) -> f32 {
+    switch form {
+    case 3: return red if red > 0 else 1e9
+    case 2: return red * far
+    }
+    return ParticleDepthUnpack(packed, far)
+}
+
+// The colour a fragment writes before its alpha (`particle_light`): `mode` 0 the display colour, 1 linear light, 2 linear and lit by
+// `light` (render_scene.FrameDiffuseLight), the `additive` share left as emitted light
+ParticleLight :: proc(c: [3]f32, mode: int, light: [3]f32, additive: f32) -> [3]f32 {
+    if mode == 0 { return c }
+    lin: [3]f32 = ParticleLinear(c)
+    if mode == 1 { return lin }
+    return lin * (light + (1 - light) * additive)
+}
+
+// A display colour (sRGB) as linear light (`particle_linear`): the particle colours are display colours, a float target tone mapped after
+// the draw takes linear light
+ParticleLinear :: proc(c: [3]f32) -> [3]f32 {
+    out: [3]f32
+    for v, i in c {
+        out[i] = v / 12.92 if v < 0.04045 else math.pow((v + 0.055) / 1.055, 2.4)
+    }
+    return out
+}
+
 // How much of a fragment at view depth `depth` is left where the scene is at `scene_depth`. The sprite stands for a puff that reaches
 // `reach` in front of and behind its quad along the pixel's ray (`ParticleSoftReach`): the soft edge starts at the puff's near face and
 // is `softness + 2 * reach` long, so a big smoke puff is cut by the part of it in front of the scene, not by its centre, and a small spark

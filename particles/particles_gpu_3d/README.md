@@ -6,7 +6,7 @@ Run from this folder (`cd particles/particles_gpu_3d`); the commands for checkin
 
 ```sh
 odin test . -strict-style -vet            # tests of the core (ring, motion, frames, bursts)
-odin run demo_raylib                      # the effects demo on raylib
+odin run demo_raylib                      # the effects demo, then the particles in rendering's scene, on raylib
 odin run demo_karl2d                      # the same on the 3D layer of the Karl2D fork (needs the fork next to the libraries)
 odin test demo_common -strict-style -vet  # demo script, headless (particles live, nothing is drawn)
 odin run demo_karl2d -o:speed -define:PARTICLES_MEASURE=true -define:DEMO_TEST=true -define:DEMO_VSYNC=false   # the cost of a frame at 10 000 to 500 000 particles (also demo_raylib)
@@ -83,6 +83,24 @@ gpr.DrawerDraw(&drawer, &system, atlas, {texture = depth_target.texture, far = F
 Karl2D: `gpk.DepthShaderCreate()` once, the scene drawn into a `create_render_texture` cleared with `gpk.DEPTH_CLEAR` with the materials of `gpk.DepthMaterial(shader, FAR, float = true)`, then `gpk.DrawerDraw(&drawer, &system, atlas, scene = {texture = depth_target.texture, far = FAR, softness = 0.3, thickness = 1, float = true})`. With `float` the target is a float render texture (the fork's default format, `.RGBA_32_Float`) and holds the distance in r unpacked; without it the target is `.RGBA_8_Norm` and the depth is packed as on raylib. Both cost the same. GROUND facing particles are left out of the fade: a decal lies on the surface and would vanish. The demo's **S** key switches it (a ground, a crate by the fire and a plank in the smoke).
 
 `thickness` makes a sprite a puff, not a flat card: a ball `thickness` times half the sprite's size deep, thickest at the middle of the quad (`ParticleSoftReach`). The fade then starts at the puff's near face and runs over its depth plus `softness` (`ParticleSoftFade`), and the vertex shader moves the quad toward the eye, to the near face, along each corner's own ray, so it covers the same pixels and the depth test cuts where the fade is 0 (`ParticleSoftPush`). A big smoke puff is then cut by the part of it that is in front of a wall, its front still shows when its centre is behind the wall, and a small spark fades only by `softness`. 0 is the flat card that fades by its centre. The demo's **T** key switches it.
+
+### In rendering's scene
+
+[rendering](../../rendering/README.md)'s scene drawers (`SceneDraw` of its glues) draw lit, shadowed and tone mapped shapes and models into a multisampled float target, and call a hook of yours in it. Draw the particles there, in the `.TRANSPARENT` stage, and they are tested against the shapes' depth, fade by the drawer's own linear depth (no second draw of the scene) and are tone mapped once with everything else. `SceneDepthFromHook` turns the hook's view into the `SceneDepth` for that: the linear depth, linear light, and the light of the frame on the blended part of each particle (`rscene.FrameDiffuseLight`: the sun and the sky on a puff; the additive part shines by itself).
+
+```odin
+// raylib; Karl2D the same with gpk and rk (the hook runs inside the drawer's scene)
+light: [3]f32 = rscene.FrameDiffuseLight(frame, &sky)                     // once a frame
+hook :: proc(data: rawptr, view: rr.SceneHookView) {
+    if view.stage != .TRANSPARENT { return }
+    gpr.DrawerDraw(&drawer, &system, atlas, gpr.SceneDepthFromHook(view, 0.3, 1, light))
+}
+rr.SceneDraw(&scene_drawer, {scene = &scene, frame = frame, sky = &sky, hook = {draw = hook, depth = true}}, width, height, background)
+```
+
+The second demo, **scene**, does that with the fire, its smoke and the fountain among a crate, a plank and two balls: **P** leaves the particles out, **S** switches the soft fade, **L** the light, **SPACE** stops their time. The half resolution pass (`HalfPass`) still needs the depth texture of the glue: inside the scene drawer the particles are drawn at full size.
+
+<img src="demo_common/captures/karl2d/particles_gpu_3d_scene.png" alt="the fire, its smoke and a fountain drawn through the scene drawer's hook among lit and shadowed shapes (Karl2D)" width="480">
 
 ### Back to front
 

@@ -131,6 +131,30 @@ test_settings_reach_the_frame :: proc(t: ^testing.T) {
     testing.expect(t, dot(back, back) < 1e-10, "the angles give the direction back")
 }
 
+// The light of a puff: the sky adds to the sun (more than the sun alone, bluer than it), the flat ambient replaces the sky, and a sun
+// under the horizon leaves the sky alone
+@(test)
+test_diffuse_light :: proc(t: ^testing.T) {
+    pixels: [][4]f32 = make([][4]f32, SKY_WIDTH * SKY_HEIGHT)
+    defer delete(pixels)
+    sky: Sky
+    SkyInit(&sky, pixels)
+    settings: Settings = SETTINGS_DEFAULT
+    frame: Frame = FrameMake(testView(), settings, &sky)
+    light: Vec3 = FrameDiffuseLight(frame, &sky)
+    sun: Vec3 = frame.sun.xyz / math.PI * 0.5
+    testing.expectf(t, light.z > sun.z && light.x > sun.x, "the sky adds light: %v against the sun's %v", light, sun)
+    testing.expectf(t, light.z - sun.z > light.x - sun.x, "the sky's part is bluer: %v", light - sun)
+    settings.ibl = false
+    flat: Frame = FrameMake(testView(), settings, &sky)
+    testing.expect(t, abs(FrameDiffuseLight(flat, &sky).y - (sun.y + FLAT_AMBIENT)) < 1e-5, "the flat ambient replaces the sky")
+    settings.ibl = true
+    settings.sun_dir = {0.3, -0.5, 0.2}
+    night: Frame = FrameMake(testView(), settings, &sky)
+    dark: Vec3 = FrameDiffuseLight(night, &sky)
+    testing.expectf(t, dark.y < light.y * 0.5, "a sun under the horizon lights no puff: %v", dark)
+}
+
 @(private="file")
 testFrame :: proc() -> (frame: Frame) {
     view: View = testView()

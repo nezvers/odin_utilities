@@ -1,5 +1,5 @@
 // gpu_particles: soft particles (GLSL 3.30 / ES 3.00), shared by the glues. `ParticleDepthPack`, `ParticleDepthUnpack` and
-// `ParticleSoftFade`, `ParticleSoftReach`, `ParticleSoftPush` in gpu_particles.odin are the same line by line, and the HLSL of glue_karl2d too: change all of them together.
+// `ParticleSceneDepth`, `ParticleLinear`, `ParticleLight`, `ParticleSoftFade`, `ParticleSoftReach`, `ParticleSoftPush` in gpu_particles.odin are the same line by line, and the HLSL of glue_karl2d too: change all of them together.
 //
 // The opaque scene is drawn a second time into an RGBA8 render target with a depth shader that writes its depth along the view direction
 // (clip w), divided by `far`, as 24 bits in rgb: a plain colour target reads the same on GL, WebGL and D3D11, where a depth buffer cannot
@@ -41,4 +41,32 @@ float particle_soft_reach(float size, float thickness, vec2 corner) {
 // (at most half way to the eye, for a camera inside a puff)
 float particle_soft_push(float w, float radius) {
 	return max(w - radius, 0.5 * w) / max(w, 1e-6);
+}
+
+// The scene's depth at a fragment from a texel of the depth texture, by its form: 1 packed in 24 bits of rgb as a share of `far`, 2 r as a
+// share of `far` (a float texture), 3 r is the view depth itself (the linear depth of rendering's scene drawers, `SceneHookView.depth`),
+// where 0 or less is the sky (the Karl2D drawer's prepass clears to 0, raylib's to the sky depth 1e9, which passes as it is)
+float particle_scene_depth(vec4 texel, float form, float far) {
+	if (form > 2.5) {
+		return texel.r > 0.0 ? texel.r : 1.0e9;
+	}
+	if (form > 1.5) {
+		return texel.r * far;
+	}
+	return particle_depth_unpack(texel.rgb, far);
+}
+
+// A display colour (sRGB) as linear light, for a float target that is tone mapped after the draw (rendering's scene drawers)
+vec3 particle_linear(vec3 c) {
+	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+
+// The colour a fragment writes before its alpha: `mode` 0 the display colour as it is, 1 as linear light, 2 linear and lit by `light`
+// (render_scene.FrameDiffuseLight: the sun and the sky on a puff), the particle's additive share left as emitted light
+vec3 particle_light(vec3 c, float mode, vec3 light, float additive) {
+	if (mode < 0.5) {
+		return c;
+	}
+	vec3 lin = particle_linear(c);
+	return mode > 1.5 ? lin * mix(light, vec3(1.0), additive) : lin;
 }

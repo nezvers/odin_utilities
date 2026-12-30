@@ -161,6 +161,7 @@ finit :: proc(ctx: ^kit.Context) {
     sort_pool = nil
 }
 
+@(private = "package")
 FOUNTAIN :: gp.SpawnParams{
     position = {-3.5, 0.2, 0}, shape = .DISC, extent = {0.15, 0, 0}, direction = {0, 1, 0}, spread = 0.18, speed = {7, 8.5},
     acceleration = {0, -9.8, 0}, lifetime = {1.5, 1.8},
@@ -168,6 +169,7 @@ FOUNTAIN :: gp.SpawnParams{
     size_start = {0.09, 0.12}, facing = .VELOCITY, stretch = 0.05, additive = 0.4, sprite = {rect = STREAK_RECT, trim = STREAK_TRIM},
 }
 
+@(private = "package")
 FIRE :: gp.SpawnParams{
     position = {3.5, 0.3, 0}, shape = .SPHERE, extent = {0.35, 0, 0}, direction = {0, 1, 0}, spread = 0.5, speed = {0.4, 1.1},
     acceleration = {0, 2.5, 0}, drag = 1, lifetime = {0.6, 1.0},
@@ -179,6 +181,7 @@ FIRE :: gp.SpawnParams{
     color_curve = CURVE_FLAME,
 }
 
+@(private = "package")
 SMOKE :: gp.SpawnParams{
     position = {3.5, 1.3, 0}, shape = .SPHERE, extent = {0.3, 0, 0}, direction = {0, 1, 0}, spread = 0.4, speed = {0.4, 0.7},
     acceleration = {0.35, 0.5, 0}, drag = 0.6, lifetime = {3, 4},
