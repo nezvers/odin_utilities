@@ -94,3 +94,45 @@ MeshComputeNormals :: proc(vertices: []Vertex, indices: []u32) {
         if length > 0 { v.normal /= math.sqrt(length) } else { v.normal = {0, 1, 0} }
     }
 }
+
+// The most vertices of a chunk with a 16 bit index buffer
+INDEX_CHUNK_VERTICES :: 65535
+
+// The vertex of the mesh behind each local vertex of the chunk being made, kept per vertex of the mesh by `MeshIndexChunk`
+IndexRemap :: struct {
+    generation: u32,   // the chunk that last took the vertex (the caller's counter)
+    local:      u32,   // its index in that chunk
+}
+
+// One chunk of a triangle list for a 16 bit index buffer: takes the triangles of `indices` in order while their distinct vertices fit in
+// `max_vertices` (at most INDEX_CHUNK_VERTICES), so a mesh costs its vertices, not three per triangle. `remap` has one entry per vertex of the
+// mesh, zeroed once by the caller; `generation` is new for each call (counted up from 1), which forgets the vertices of the chunk before.
+// Writes the distinct vertices in the order of first use to `sources` (room for `max_vertices`) and the triangles as local indices to
+// `local` (room for len(indices)); either may be nil to count only. Answers the triangles taken (at least one while any are left) and the
+// vertices of the chunk.
+MeshIndexChunk :: proc(indices: []u32, max_vertices: int, remap: []IndexRemap, generation: u32, sources: []u32, local: []u16) -> (triangles: int, vertex_count: int) {
+    assert(max_vertices >= 3 && max_vertices <= INDEX_CHUNK_VERTICES)
+    assert(generation > 0)
+    for t := 0; t + 2 < len(indices); t += 3 {
+        fresh: int
+        for k in 0 ..< 3 {
+            if remap[indices[t + k]].generation == generation { continue }
+            // a vertex used twice in the same triangle is counted once
+            repeated: bool = false
+            for j in 0 ..< k { repeated ||= indices[t + j] == indices[t + k] }
+            if !repeated { fresh += 1 }
+        }
+        if vertex_count + fresh > max_vertices { break }
+        for k in 0 ..< 3 {
+            entry: ^IndexRemap = &remap[indices[t + k]]
+            if entry.generation != generation {
+                entry^ = {generation, u32(vertex_count)}
+                if sources != nil { sources[vertex_count] = indices[t + k] }
+                vertex_count += 1
+            }
+            if local != nil { local[t + k] = u16(entry.local) }
+        }
+        triangles += 1
+    }
+    return triangles, vertex_count
+}

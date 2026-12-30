@@ -228,7 +228,7 @@ sceneModelChunkUse :: proc(p: ^SceneModelProgram, model: ^Model, chunk: Chunk) {
 @(private)
 sceneChunkDraw :: proc(chunk: Chunk) {
     if rlgl.EnableVertexArray(chunk.mesh.vaoId) {
-        rlgl.DrawVertexArray(0, chunk.mesh.vertexCount)
+        rlgl.DrawVertexArrayElements(0, chunk.mesh.triangleCount * 3, nil)
         rlgl.DisableVertexArray()
     }
 }
