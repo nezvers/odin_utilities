@@ -186,23 +186,29 @@ HookSceneOf :: proc(view: rk.SceneHookView) -> HookScene {
     return {depth = view.depth, linear = view.linear}
 }
 
-// Draws the splats of `order` into the shadow cascade the hook's `.SHADOW` stage is in (`rk.SceneInputs.hook`, inside the layer's shadow pass): depth
-// only, each splat where it is at least `cutoff` opaque (0.5 casts the solid core), placed by the layer's own orthographic camera (the light), so the
-// `View` is not needed. Only the splats of `order` cast, the ones the camera sees. The layer drops blended materials from its shadow pass, so the
-// draw is an opaque one that the shader cuts out (material.user[3].w = 0 is the flag, the cutoff in user[3].x).
-DrawerCast :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, scratch: []SplatInstance, cutoff: f32) {
-    if len(order) == 0 { return }
-    assert(len(scratch) >= len(order))
-    for k in 0 ..< len(order) {
-        p: splats.Projected = projected[order[k]]
-        scratch[k] = instanceOf(all[p.source], p.color, p.grow, nil, 0)
+// Draws `casters` into the shadow cascade the hook's `.SHADOW` stage is in (`rk.SceneInputs.hook`, inside the layer's shadow pass): depth only, each
+// splat where it is at least `cutoff` opaque (0.5 casts the solid core), placed by the layer's own orthographic camera (the light), so no `View` is
+// needed. The caller chooses the set: the whole cloud casts onto what the camera sees even from behind it or out of its view (the sort and projection
+// of the colour pass cull those). The layer drops blended materials from its shadow pass, so the draw is an opaque one that the shader cuts out
+// (material.user[3].w = 0 is the flag, the cutoff in user[3].x). `scratch` takes one instance a splat.
+DrawerCast :: proc(d: Drawer, casters: []splats.Splat, scratch: []SplatInstance, cutoff: f32) {
+    if len(casters) == 0 { return }
+    assert(len(scratch) >= len(casters))
+    CastJob :: struct {
+        casters: []splats.Splat,
+        scratch: []SplatInstance,
     }
+    job: CastJob = {casters, scratch}
+    splats.ParallelRange(d.pool, len(casters), proc(first, last: int, user: rawptr) {
+        job: ^CastJob = (^CastJob)(user)
+        for k in first ..< last { job.scratch[k] = instanceOf(job.casters[k], job.casters[k].color, 1, nil, 0) }
+    }, &job)
     material: k2.R3d_Material = k2.r3d_material_default()
     material.shader = d.shader
     material.unlit = true
     material.double_sided = true
     material.user[3] = {cutoff, 0, 0, 0}
-    k2.r3d_draw_packed(d.mesh, material, raw_data(scratch), len(order), INSTANCE_TEXELS)
+    k2.r3d_draw_packed(d.mesh, material, raw_data(scratch), len(casters), INSTANCE_TEXELS)
 }
 
 DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []SplatInstance, sh: ^splats.ShView = nil, softness: f32 = 0, hook: HookScene = {}) {

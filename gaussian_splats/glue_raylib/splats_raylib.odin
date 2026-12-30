@@ -404,23 +404,28 @@ HookSceneOf :: proc(view: rr.SceneHookView) -> HookScene {
     return {depth = view.depth, linear = view.linear}
 }
 
+// The instance buffer is made at the first draw for the length of `scratch`, and again only when a longer one comes
+@(private)
+instanceBufferEnsure :: proc(d: ^Drawer, length: int) -> bool {
+    if d.instances.capacity >= length { return true }
+    rr.InstanceShapeUnload(&d.quad)
+    rr.InstanceBufferUnload(&d.instances)
+    corners: [8]f32 = {-1, -1, 1, -1, 1, 1, -1, 1}
+    indices: [6]u16 = {0, 1, 2, 0, 2, 3}
+    if !rr.InstanceBufferLoad(&d.instances, length, size_of(rl.Matrix), 4) || !rr.InstanceShapeLoad(&d.quad, &d.instances, corners[:], 2, indices[:], d.instance_at) {
+        rr.InstanceShapeUnload(&d.quad)
+        rr.InstanceBufferUnload(&d.instances)
+        return false
+    }
+    return true
+}
+
 // Makes the instance buffer when it is missing or short, fills `scratch` with the instances of `order` and uploads them. False when the buffer
 // could not be made. `shaded`: the harmonics are used.
 @(private)
 instancesPrepare :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, scratch: []rl.Matrix, sh: ^splats.ShView) -> (shaded: bool, ok: bool) {
     assert(len(scratch) >= len(order))
-    // the instance buffer is made at the first draw for the length of `scratch`, and again only when a longer one comes
-    if d.instances.capacity < len(scratch) {
-        rr.InstanceShapeUnload(&d.quad)
-        rr.InstanceBufferUnload(&d.instances)
-        corners: [8]f32 = {-1, -1, 1, -1, 1, 1, -1, 1}
-        indices: [6]u16 = {0, 1, 2, 0, 2, 3}
-        if !rr.InstanceBufferLoad(&d.instances, len(scratch), size_of(rl.Matrix), 4) || !rr.InstanceShapeLoad(&d.quad, &d.instances, corners[:], 2, indices[:], d.instance_at) {
-            rr.InstanceShapeUnload(&d.quad)
-            rr.InstanceBufferUnload(&d.instances)
-            return false, false
-        }
-    }
+    if !instanceBufferEnsure(d, len(scratch)) { return false, false }
     shaded = sh != nil && d.sh_texture.id != 0
     // the gather from the cloud in sorted order is the biggest CPU cost of a frame at 200 000 splats: every record is independent
     FillJob :: struct {
@@ -442,14 +447,26 @@ instancesPrepare :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Pr
     return shaded, true
 }
 
-// Draws the splats of `order` into the shadow cascade of `view` (the `.SHADOW` stage of rendering's scene drawer, `rr.SceneInputs.hook`): depth
-// only, each splat where it is at least `cutoff` opaque (0.5 casts the solid core of a cloud), placed by the cascade's own rows. `refill` makes
-// the instances: the first cascade of a frame does, the others take the buffer as it is (nothing draws splats between them). Only the splats
-// of `order` cast, the ones the camera sees (SplatsProject culls the rest).
-DrawerCast :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, scratch: []rl.Matrix, view: rr.SceneHookView, cutoff: f32, refill: bool) {
-    if len(order) == 0 || d.cast_shader.id == 0 || view.stage != .SHADOW { return }
+// Draws `casters` into the shadow cascade of `view` (the `.SHADOW` stage of rendering's scene drawer, `rr.SceneInputs.hook`): depth only, each splat
+// where it is at least `cutoff` opaque (0.5 casts the solid core of a cloud), placed by the cascade's own rows. The caller chooses the set: the whole
+// cloud casts onto what the camera sees even from behind it or out of its view (the sort and projection of the colour pass cull those). `refill`
+// makes the instances: the first cascade of a frame does, the others take the buffer as it is (nothing draws splats between them). `scratch` takes
+// one matrix a splat.
+DrawerCast :: proc(d: ^Drawer, casters: []splats.Splat, scratch: []rl.Matrix, view: rr.SceneHookView, cutoff: f32, refill: bool) {
+    if len(casters) == 0 || d.cast_shader.id == 0 || view.stage != .SHADOW { return }
+    assert(len(scratch) >= len(casters))
     if refill || d.instances.capacity == 0 {
-        if _, ok := instancesPrepare(d, all, projected, order, scratch, nil); !ok { return }
+        if !instanceBufferEnsure(d, len(scratch)) { return }
+        CastJob :: struct {
+            casters: []splats.Splat,
+            scratch: []rl.Matrix,
+        }
+        job: CastJob = {casters, scratch}
+        splats.ParallelRange(d.pool, len(casters), proc(first, last: int, user: rawptr) {
+            job: ^CastJob = (^CastJob)(user)
+            for k in first ..< last { job.scratch[k] = instanceOf(job.casters[k], job.casters[k].color, 1, false, 0) }
+        }, &job)
+        rr.InstanceBufferUpdate(&d.instances, raw_data(scratch), 0, len(casters))
     }
     rows: [3][4]f32 = {view.light[0], view.light[1], view.light[2]}
     for i in 0 ..< 3 {
@@ -460,7 +477,7 @@ DrawerCast :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projecte
     rlgl.EnableDepthTest()
     rlgl.EnableDepthMask()
     rlgl.EnableShader(d.cast_shader.id)
-    rr.InstanceShapeDraw(&d.quad, 0, len(order))
+    rr.InstanceShapeDraw(&d.quad, 0, len(casters))
     rlgl.DisableShader()
 }
 

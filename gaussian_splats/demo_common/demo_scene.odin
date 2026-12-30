@@ -228,7 +228,7 @@ script := []kit.Step{
     }, "C takes the splats' shadow away (and the stage drew nothing)"),
     kit.Tap(.C),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.drawer_ready || !splats_scene_drawer.casts || splats_scene_seen.shadow_casts >= 3 }, "with C the hook cast into the cascades"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.drawer_ready || !splats_scene_drawer.casts || (splats_scene_seen.shadow_casts >= 3 && splats_scene_seen.cast_splats == state.count && state.visible < state.count) }, "with C the hook cast the whole cloud into the cascades, the splats out of the camera's view too"),
     kit.Hold(.RIGHT, 20),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
