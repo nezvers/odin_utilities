@@ -20,11 +20,15 @@ package render_raylib
 
 import "vendor:raylib/rlgl"
 
+MAX_SHADOW_LAYERS :: 4
+
 ShadowMap :: struct {
     texture:     u32,       // the depth texture, `size` texels a side
     framebuffer: u32,
     size:        int,       // texels a side (of one layer when layered)
     layers:      int,       // 0: one texture, cascades in quadrants; else a texture array of that many layers
+    // layered: a framebuffer per layer, so a cascade binds its own and no attachment changes between the passes (`framebuffer` is layer 0's)
+    layer_framebuffers: [MAX_SHADOW_LAYERS]u32,
     // the framebuffer and viewport that were current at Begin, put back by End (a drawer may be called inside of BeginTextureMode)
     saved_framebuffer: u32,
     saved_viewport:    [4]i32,
@@ -44,7 +48,7 @@ ShadowMapResize :: proc(m: ^ShadowMap, size: int) -> bool {
 // Makes a texture array of `layers` layers of `size` texels (nothing when it has them). False as `ShadowMapResize`, and when the GL calls of
 // a texture array are missing.
 ShadowMapResizeLayers :: proc(m: ^ShadowMap, size, layers: int) -> bool {
-    assert(size > 0 && layers > 0)
+    assert(size > 0 && layers > 0 && layers <= MAX_SHADOW_LAYERS)
     when !SHADOWS_AVAILABLE {
         return false
     } else {
@@ -62,30 +66,46 @@ shadowMapMake :: proc(m: ^ShadowMap, size, layers: int) -> bool {
     if m.size == size && m.layers == layers && m.framebuffer != 0 { return true }
     rlgl.DrawRenderBatchActive()
     bound, _ := currentTarget()
+    shadowFramebuffersFree(m)
     shadowTextureFree(m.texture)
     m.texture = shadowArrayMake(size, layers) if layers > 0 else shadowTextureMake(size)
     m.size = size
     m.layers = layers
     if m.texture == 0 { return false }
-    if m.framebuffer == 0 { m.framebuffer = rlgl.LoadFramebuffer() }
-    rlgl.EnableFramebuffer(m.framebuffer)
+    complete: bool = true
     if layers > 0 {
-        shadowAttachLayer(m.texture, 0)
+        for layer in 0 ..< layers {
+            m.layer_framebuffers[layer] = rlgl.LoadFramebuffer()
+            rlgl.EnableFramebuffer(m.layer_framebuffers[layer])
+            shadowAttachLayer(m.texture, layer)
+            shadowNoColor()
+            complete = complete && rlgl.FramebufferComplete(m.layer_framebuffers[layer])
+        }
+        m.framebuffer = m.layer_framebuffers[0]
     } else {
+        m.framebuffer = rlgl.LoadFramebuffer()
+        rlgl.EnableFramebuffer(m.framebuffer)
         rlgl.FramebufferAttach(m.framebuffer, m.texture, i32(rlgl.FramebufferAttachType.DEPTH), i32(rlgl.FramebufferAttachTextureType.TEXTURE2D), 0)
+        shadowNoColor()
+        complete = rlgl.FramebufferComplete(m.framebuffer)
     }
-    shadowNoColor()
-    complete: bool = rlgl.FramebufferComplete(m.framebuffer)
     if bound == 0 { rlgl.DisableFramebuffer() } else { rlgl.EnableFramebuffer(bound) }
-    if !complete {
-        rlgl.UnloadFramebuffer(m.framebuffer)
-        m.framebuffer = 0
-    }
+    if !complete { shadowFramebuffersFree(m) }
     return complete
 }
 
+@(private)
+shadowFramebuffersFree :: proc(m: ^ShadowMap) {
+    if m.framebuffer != 0 && m.framebuffer != m.layer_framebuffers[0] { rlgl.UnloadFramebuffer(m.framebuffer) }
+    for &f in m.layer_framebuffers {
+        if f != 0 { rlgl.UnloadFramebuffer(f) }
+        f = 0
+    }
+    m.framebuffer = 0
+}
+
 ShadowMapUnload :: proc(m: ^ShadowMap) {
-    if m.framebuffer != 0 { rlgl.UnloadFramebuffer(m.framebuffer) }
+    shadowFramebuffersFree(m)
     shadowTextureFree(m.texture)
     m^ = {}
 }
@@ -103,7 +123,7 @@ ShadowMapBegin :: proc(m: ^ShadowMap, clear: u32 = 0xFFFF_FFFF) -> bool {
     if m.layers > 0 {
         for layer in 0 ..< m.layers {
             if clear & (1 << u32(layer)) == 0 { continue }
-            shadowAttachLayer(m.texture, layer)
+            rlgl.EnableFramebuffer(m.layer_framebuffers[layer])
             rlgl.ClearScreenBuffers()
         }
     } else {
@@ -119,7 +139,7 @@ ShadowMapCascade :: proc(m: ^ShadowMap, c, count: int) {
     if m.layers > 0 {
         assert(c < m.layers)
         // no batch flush here: it would bind raylib's default shader between the caller's caster draws
-        shadowAttachLayer(m.texture, c)
+        rlgl.EnableFramebuffer(m.layer_framebuffers[c])
         rlgl.Viewport(0, 0, i32(m.size), i32(m.size))
         return
     }
