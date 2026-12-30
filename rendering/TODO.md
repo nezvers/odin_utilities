@@ -79,8 +79,10 @@ build on it.
   target in the TRANSPARENT stage. rendering gives it `SceneHookView.framebuffer` and `HookSurface*` / `HookTriangleDraw` / `HookPassLoad`
   (`glue_raylib/hook_surface.odin`: targets a hook draws into besides the scene's, the web has none). Key R of the scene demo: the smoke at half
   size changes under 1 100 of 22 000 pixels. The effects demo keeps its own half pass and its pictures.
-- [ ] (medium) The half resolution pass in the Karl2D scene drawer's hook: the layer cannot start another scene inside a hook, so the drawer needs
-  the half target itself (a second `r3d` scene or a render target with the prepass depth) before the particles' glue can use it there.
+- [x] (done 2026-12-30) The half resolution pass in the Karl2D scene drawer's hook: the layer cannot start another scene inside a hook, so the drawer calls the
+  hook in two more stages outside any scene (`SceneHook.half`, `.HALF_DEPTH` before the shadows, `.HALF` after them); the hook sets its own render texture and runs
+  its own scene (`gk.HookHalfDepth`, `gk.HookHalfBegin`, composite in `.TRANSPARENT`). A scene consumes the layer's shadow map, so with half on the shadows are made
+  twice (once for the half scene, once for the drawer's): measure it before using half where many shapes cast.
 - [ ] (medium) Splats into the half pass of the hook (`HookHalfScene` takes any `SceneDepth`; a splat shader has no soft fade yet, so it needs the
   half depth test of `particle_half_hidden`).
 - [ ] (medium) Decide the MSAA depth prepass default per framework by measure: on Karl2D GL it saves 0.01 ms of the Scene on a Steam Deck

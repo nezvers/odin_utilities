@@ -62,6 +62,10 @@ SceneStage :: enum {
                     // from the light (the layer's camera is the light there: a shader that needs the viewer gets it from `view.camera`)
     DEPTH,          // in the ambient occlusion's depth prepass (only when the frame makes one: `hook.depth`, the occlusion or overlays), inside a scene of
                     // the camera: write the linear view depth, `-(view * world).z`, as the colour
+    HALF_DEPTH,     // only with `SceneHook.half`: once per frame OUTSIDE any scene of the layer, before the shadows, with the linear view depth in
+                    // `view.depth`: the hook may `set_render_texture` and run scenes (a scene consumes the layer's shadow map, which is why this is first)
+    HALF,           // only with `SceneHook.half`: outside any scene, after the shadows of the frame: a scene the hook runs with `view.camera` and
+                    // `view.environment` receives the sun's shadow. The drawer sets its own target again after and makes the shadows again for its scene
 }
 
 // What the hook draws with: it is called inside the layer's scene of the target (`r3d_begin_scene` with `camera` and `environment`), so
@@ -85,6 +89,7 @@ SceneHook :: struct {
     draw:  proc(data: rawptr, view: SceneHookView),
     data:  rawptr,
     depth: bool,                            // make the linear depth even when neither the occlusion nor overlays ask for it
+    half:  bool,                            // call the `.HALF` stage too (it needs `depth`)
 }
 
 @(private)
@@ -523,9 +528,27 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     r.tone_used = hdr
     shading: rscene.Frame = frame
     if hdr { shading.tone.y = -1 }
+    half_stage: bool = inputs.hook.draw != nil && inputs.hook.half && depth_ok
+    if half_stage {
+        depth_view: SceneHookView = {
+            stage = .HALF_DEPTH, frame = shading, camera = camera, environment = environment, width = width, height = height,
+            linear = hdr, multisampled = msaa, depth = r.ao.depth.texture.texture,
+        }
+        inputs.hook.draw(inputs.hook.data, depth_view)
+    }
     k2.set_render_texture(r.tone.scene.texture if hdr else r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target (both are the size of the view)
     if environment.shadow.mode != .Off && !sceneDrawShadows(r, scene, models, model_count, camera, environment) { environment.shadow = {} }
+    if half_stage {
+        half_view: SceneHookView = {
+            stage = .HALF, frame = shading, camera = camera, environment = environment, width = width, height = height,
+            linear = hdr, multisampled = msaa, depth = r.ao.depth.texture.texture,
+        }
+        inputs.hook.draw(inputs.hook.data, half_view)
+        k2.set_render_texture(r.tone.scene.texture if hdr else r.target.texture)
+        // a scene of the hook used the map up: the shadows again for ours
+        if environment.shadow.mode != .Off { _ = sceneDrawShadows(r, scene, models, model_count, camera, environment) }
+    }
     k2.clear(background)
     k2.r3d_begin_scene(camera, environment)
     if frame.msaa_prepass && msaa {

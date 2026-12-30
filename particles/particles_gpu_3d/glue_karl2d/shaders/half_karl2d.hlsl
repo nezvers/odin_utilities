@@ -1,5 +1,5 @@
 // gpu_particles for the 3D layer of the Karl2D fork on D3D11: the two whole target passes of the half resolution pass, the same as
-// half_karl2d.glsl (material_user[0] = far, 1 for a float depth texture, the pass).
+// half_karl2d.glsl (material_user[0] = far, 1 for a float depth texture, 2 for the view depth itself (0 the sky), the pass in z).
 
 //PARTICLE_DEPTH
 //PARTICLE_HALF
@@ -16,6 +16,7 @@ V2P vs_main(VS_IN v) {
 
 float half_depth(Texture2D t, int2 p) {
 	float4 texel = t.Load(int3(p, 0));
+	if (material_user[0].y > 1.5) return texel.r > 0.0 ? texel.r : 1.0e9;
 	return material_user[0].y > 0.5 ? texel.r * material_user[0].x : particle_depth_unpack(texel.rgb, material_user[0].x);
 }
 
@@ -29,7 +30,7 @@ float4 ps_main(V2P v) : SV_Target {
 		int2 p = pixel * 2;
 		float d = min(min(half_depth(emissive_tex, p), half_depth(emissive_tex, min(p + int2(1, 0), full_last))),
 			min(half_depth(emissive_tex, min(p + int2(0, 1), full_last)), half_depth(emissive_tex, min(p + int2(1, 1), full_last))));
-		return material_user[0].y > 0.5 ? float4(d / far, 0, 0, 1) : float4(particle_depth_pack(d, far), 1);
+		return material_user[0].y > 1.5 ? float4(d, 0, 0, 1) : material_user[0].y > 0.5 ? float4(d / far, 0, 0, 1) : float4(particle_depth_pack(d, far), 1);
 	}
 	uint half_w, half_h;
 	albedo_tex.GetDimensions(half_w, half_h);

@@ -210,7 +210,6 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     material.user[3] = {s.curves.origin.x, s.curves.origin.y, s.curves.trim_origin.x, s.curves.trim_origin.y}
     if scene.texture != k2.TEXTURE_NONE {
         material.emissive_map = scene.texture
-        assert(!(scene.half && scene.view_depth), "the half pass makes its depth from a far share")
         material.user[1] = {max(scene.far, 1e-6), scene.softness, 3 if scene.view_depth else 2 if scene.float else 1, scene.thickness}
     }
     // mode 3: lit and the sun's part taken away by the shadow (the sun's part rides in the tint, which no custom shader of ours otherwise reads)

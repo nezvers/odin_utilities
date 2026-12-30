@@ -1,7 +1,7 @@
 // gpu_particles for the 3D layer of the Karl2D fork (GL and WebGL2): the two passes of the half resolution pass that cover a whole target
 // (the core's particle_depth.glsl and particle_half.glsl are spliced in at the marker lines). The mesh is the drawer's quad, corners -1..1,
 // put over the whole target at clip depth 1: the nearest of the reversed depth, so the layer's GEQUAL test passes it over any scene.
-// material_user[0] = (far, 1 for a float depth texture, the pass): pass 0 writes the nearest depth of each 2 x 2 block of the scene depth
+// material_user[0] = (far, 1 for a float depth texture, 2 for the view depth itself (0 the sky), the pass in z): pass 0 writes the nearest depth of each 2 x 2 block of the scene depth
 // (emissive map) into the half depth target; pass 1 lays the half colour (albedo) over the picture, with the half depth (occlusion map)
 // and the scene depth (emissive map) for the upsample.
 
@@ -22,6 +22,7 @@ layout(location = 0) out vec4 frag_color;
 
 float half_depth(sampler2D t, ivec2 p) {
 	vec4 texel = texelFetch(t, p, 0);
+	if (material_user[0].y > 1.5) return texel.r > 0.0 ? texel.r : 1.0e9;
 	return material_user[0].y > 0.5 ? texel.r * material_user[0].x : particle_depth_unpack(texel.rgb, material_user[0].x);
 }
 
@@ -32,7 +33,7 @@ void main() {
 		ivec2 p = ivec2(gl_FragCoord.xy) * 2;
 		float d = min(min(half_depth(emissive_tex, p), half_depth(emissive_tex, min(p + ivec2(1, 0), last))),
 			min(half_depth(emissive_tex, min(p + ivec2(0, 1), last)), half_depth(emissive_tex, min(p + ivec2(1, 1), last))));
-		frag_color = material_user[0].y > 0.5 ? vec4(d / far, 0.0, 0.0, 1.0) : vec4(particle_depth_pack(d, far), 1.0);
+		frag_color = material_user[0].y > 1.5 ? vec4(d, 0.0, 0.0, 1.0) : material_user[0].y > 0.5 ? vec4(d / far, 0.0, 0.0, 1.0) : vec4(particle_depth_pack(d, far), 1.0);
 		return;
 	}
 	ivec2 last = textureSize(albedo_tex, 0) - 1;
