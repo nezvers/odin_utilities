@@ -86,9 +86,7 @@ build on it.
 - [x] (done 2026-12-31) Measured the half pass of the hook on the Steam Deck: +0.13 ms raylib, +0.58 ms Karl2D for the scene demo's small smoke (particles_gpu_3d/AGENTS.md); it pays for big fills only.
 - [ ] (medium) Splats into the half pass of the hook (`HookHalfScene` takes any `SceneDepth`; a splat shader has no soft fade yet, so it needs the
   half depth test of `particle_half_hidden`).
-- [ ] (medium) Decide the MSAA depth prepass default per framework by measure: on Karl2D GL it saves 0.01 ms of the Scene on a Steam Deck
-  since opaque cubes cull their back faces (raylib 0.15 ms); with models in the scene (more overdraw) measure again, then keep it on where
-  it pays and say why in AGENTS.md.
+- [x] (done 2026-12-31: kept on for both frameworks) MSAA depth prepass default measured on a Steam Deck with the Scene demo (`R_MEASURE`, 1280 x 720, AO off): raylib 6.12 ms with it, 5.81 without (it costs 0.32); Karl2D GL 5.05 / 5.00 and 4.99 / 4.91 (costs 0.05 to 0.08). It pays only where opaque shapes overlap a lot (box3d Large Pyramid: raylib 6.37 -> 6.02, Karl2D 6.61 -> 6.27), so a scene with few overlaps can set `msaa_prepass = false`.
 - [x] (done 2026-12-31: `rscene.Light`, `FrameLightAdd`, `LightTexels` in `scene/lights.odin`, `r_local_lights` in `shaders/shapes.glsl` and the HLSL twin, both drawers write the row; Scene demo key L, check and picture `scene_lamp`) A few local lights (point and spot) in the forward shaders: up to 8 in the frame, one loop after the sun's `brdf_evaluate`, range falloff as glTF's KHR_lights_punctual; no shadows from them. More lights would go tiled or clustered forward
   (decided 2026-12-29, no deferred).
 
