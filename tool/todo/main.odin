@@ -338,10 +338,12 @@ limitsReport :: proc(builder: ^strings.Builder, category: string, limit: int = 0
     points: [dynamic]string
     points.allocator = context.temp_allocator
     for path in gitLines({"git", "ls-files", "--", fmt.tprintf("%s/*.odin", category)}) {
-        if strings.contains(path[len(category) + 1:], "/") { continue }
+        inside: string = path[len(category) + 1:]
+        // a library may keep families of its code one folder down, in widgets/<name>/
+        if strings.contains(inside, "/") && !(strings.has_prefix(inside, "widgets/") && strings.count(inside, "/") == 2) { continue }
         bytes, err := os.read_entire_file(path, context.temp_allocator)
         if err != nil { continue }
-        stem: string = path[len(category) + 1:len(path) - len(".odin")]
+        stem: string = inside[strings.last_index_byte(inside, '/') + 1:len(inside) - len(".odin")]
         for point in limitsOf(stem, string(bytes)) { append(&points, point) }
     }
     if len(points) == 0 {
