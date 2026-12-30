@@ -1,6 +1,7 @@
 package demo_karl2d
 
 import kit_karl2d "../../demo_kit/glue_karl2d"
+import splats ".."
 import demo_common "../demo_common"
 import sk "../glue_karl2d"
 import rk "../../rendering/glue_karl2d"
@@ -58,10 +59,11 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
     if view.stage == .SHADOW {
         // the solid core of the cloud casts, into every cascade
         f: demo_common.SplatsSceneInputs = scene_frame
-        if f.casts && len(f.all) > 0 {
-            sk.DrawerCast(&scene_splats, f.all, scratch[:], 0.5, view.cascade == 0)
+        casters: []splats.Splat = demo_common.SplatsSceneCastSet(f, view.width, view.height, view.cascade == 0)
+        if f.casts && len(casters) > 0 {
+            sk.DrawerCast(&scene_splats, casters, scratch[:], 0.5, view.cascade == 0)
             seen.shadow_casts += 1
-            seen.cast_splats = len(f.all)
+            seen.cast_splats = len(casters)
         }
         return
     }

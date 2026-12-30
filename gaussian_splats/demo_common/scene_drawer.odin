@@ -32,10 +32,23 @@ SplatsSceneSeen :: struct {
     depth:       bool,   // with the scene's linear depth
     drawn:       int,    // splats it drew
     shadow_casts: int,   // calls of the SHADOW stage that drew the splats
-    cast_splats:  int,   // splats the last of them drew: the whole cloud, not only the ones the camera sees
+    cast_splats:  int,   // splats the last of them drew: the ones whose shadow can fall into the view, out of the camera's view too
 }
 
 splats_scene_seen: SplatsSceneSeen
+
+cast_buffer: [dynamic]splats.Splat
+cast_set:    []splats.Splat
+
+// The splats that cast this frame: the ones whose light ray can reach the camera's frustum (`splats.CastSelect`; the rest shade nothing the
+// camera sees). Chosen with `refresh` (the first cascade), the later cascades reuse the set.
+SplatsSceneCastSet :: proc(f: SplatsSceneInputs, width, height: int, refresh: bool) -> []splats.Splat {
+    if refresh {
+        resize(&cast_buffer, len(f.all))
+        cast_set = splats.CastSelect(f.all, f.frame.view, f.frame.tan_half_fov, f32(width) / f32(max(height, 1)), f.frame.near, f.frame.far, f.frame.sun_dir, f.frame.far, cast_buffer[:])
+    }
+    return cast_set
+}
 
 // The scene drawer of a framework (demo_raylib/scene.odin, demo_karl2d/scene.odin): rendering's `SceneDrawer` and a splat drawer. Left nil
 // without one (the headless test of the scripts).

@@ -1,5 +1,6 @@
 package demo_raylib
 
+import splats ".."
 import demo_common "../demo_common"
 import sr "../glue_raylib"
 import rr "../../rendering/glue_raylib"
@@ -51,10 +52,11 @@ sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
     if view.stage == .SHADOW {
         // the solid core of the cloud casts, into every cascade; the first fills the instance buffer
         f: demo_common.SplatsSceneInputs = scene_frame
-        if f.casts && len(f.all) > 0 {
-            sr.DrawerCast(&scene_splats, f.all, scratch[:], view, 0.5, view.cascade == 0)
+        casters: []splats.Splat = demo_common.SplatsSceneCastSet(f, view.width, view.height, view.cascade == 0)
+        if f.casts && len(casters) > 0 {
+            sr.DrawerCast(&scene_splats, casters, scratch[:], view, 0.5, view.cascade == 0)
             seen.shadow_casts += 1
-            seen.cast_splats = len(f.all)
+            seen.cast_splats = len(casters)
         }
         return
     }
