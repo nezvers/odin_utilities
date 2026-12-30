@@ -6,4 +6,4 @@
 - [x] Pack file: many chunks in one append only file with an in memory index (`ChunkPackOpen`), compaction
 - [x] Pack index on disk (`ChunkPackOpenDisk`): hash buckets in a second file, grows by doubling, rebuilt from the log when missing, damaged or stale
 - [x] Compaction in steps while the world is in use (`ChunkPackCompactBegin` / `ChunkPackCompactStep`)
-- [ ] (low priority) Pinning a chunk (a chunk that must not be evicted while it is in use)
+- [x] Pinning a chunk (a chunk that must not be evicted while it is in use): `ChunkStorePin` / `ChunkStoreUnpin`, counted; a Get with every slot pinned fails (nil slices)

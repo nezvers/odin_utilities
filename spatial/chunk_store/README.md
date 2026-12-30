@@ -20,6 +20,8 @@ store: cs.Store
 cs.ChunkStoreInit(&store, SAMPLES, slots[:], values[:], materials[:], user, generate, evict)
 data, layers := cs.ChunkStoreGet(&store, {cx, cy, cz}, edit = true)   // edit marks the chunk to be saved when it leaves
 cs.ChunkStoreFlush(&store)                                           // save point: every edited chunk goes to evict
+near, _ := cs.ChunkStorePin(&store, {px, py, pz})                    // a Get that keeps the chunk (and its slice) until Unpin
+cs.ChunkStoreUnpin(&store, {px, py, pz})
 key, index := cs.ChunkStoreLocate({wx, wy, wz}, {8, 8, 8})           // the chunk and the sample of a world position (negative ones too)
 ```
 
@@ -51,8 +53,8 @@ Compaction without a stall: `ChunkPackCompactBegin`, then `ChunkPackCompactStep(
 
 ## Known limits
 - Without the index a slot is found by a scan (the last one used is remembered): a few hundred slots are fine, thousands want the index.
-- A chunk slice is valid until the next `ChunkStoreGet` that may evict: use it, then ask for the next.
+- A chunk slice is valid until the next `ChunkStoreGet` that may evict: use it, then ask for the next. A pinned chunk (`ChunkStorePin`, counted: two pins need two `ChunkStoreUnpin`) is never evicted, so its slice stays valid (a chunk being meshed over several frames, the chunk under the player). When every slot is pinned, a Get of a chunk that is not in a slot answers nil slices and evicts nothing: give the store more slots than you ever pin.
 - The store keeps no files itself: `generate` and `evict` are where reading and writing happen (`glue_files` is one pair, a file per chunk). A 2D world uses z = 0 for the chunk coordinate.
 
 ## Tests
-`odin test . -strict-style -vet`: generation, reuse, least recently used eviction, edited chunks handed over and read back, flush, locating samples at negative coordinates. The windows of the two terrain pieces have their own tests against a world function, with few and many slots.
+`odin test . -strict-style -vet`: generation, reuse, least recently used eviction, pinning (scan and hash index), edited chunks handed over and read back, flush, locating samples at negative coordinates. The windows of the two terrain pieces have their own tests against a world function, with few and many slots.

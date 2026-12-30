@@ -13,6 +13,10 @@ package chunk_store
 // Finding a chunk: by a scan of the slots (the last chunk used is remembered, and a window reads whole chunks one after the other), fine for a few hundred slots. For thousands give
 // the store a hash index in your memory: `index: [ChunkStoreIndexSize(N)]i32` as the last argument of ChunkStoreInit (open addressing with linear probing, entries removed by
 // shifting back, so there are no tombstones to clean up). A chunk slice is valid until the next Get that may evict, so use it before asking for another chunk.
+//
+// Pinning: `ChunkStorePin` is a Get that also keeps the chunk in its slot until as many `ChunkStoreUnpin` calls (a count, so two users may pin one chunk): its slices stay
+// valid while other chunks come and go (a chunk being meshed on another frame, a player's chunk). Eviction takes the least recently used unpinned chunk; when every slot is
+// pinned a Get of a chunk that is not in a slot fails (nil slices, nothing evicted) instead of growing.
 
 Key :: [3]int
 
@@ -21,6 +25,7 @@ Slot :: struct {
     used:   bool,
     edited: bool,
     stamp:  u64,        // the use counter at the last Get: the smallest is the oldest
+    pins:   u32,        // ChunkStorePin calls not yet undone: never evicted while above 0
 }
 
 // Fills a new chunk: `values` (and `materials`, which is nil when the store has none) have the chunk's SAMPLES entries.
@@ -70,14 +75,44 @@ slotData :: proc(store: ^Store, slot: int) -> (values: []f32, materials: []u8) {
     return
 }
 
-// The chunk of `key`: found in its slot, else a slot is freed (an empty one, or the least recently used, given to `evict`) and `generate` fills it. `edit` marks the chunk as
-// changed. A store without a generate hook gives zeroed chunks.
+// The chunk of `key`: found in its slot, else a slot is freed (an empty one, or the least recently used unpinned one, given to `evict`) and `generate` fills it. `edit` marks
+// the chunk as changed. A store without a generate hook gives zeroed chunks. Nil slices when the chunk is not in a slot and every slot is pinned.
 ChunkStoreGet :: proc(store: ^Store, key: Key, edit: bool = false) -> (values: []f32, materials: []u8) {
+    slot: int = getSlot(store, key, edit)
+    if slot < 0 { return nil, nil }
+    return slotData(store, slot)
+}
+
+// A Get that also pins the chunk: it stays in its slot, and its slices stay valid, until `ChunkStoreUnpin`. Nil slices (nothing pinned) when every slot is pinned already.
+ChunkStorePin :: proc(store: ^Store, key: Key, edit: bool = false) -> (values: []f32, materials: []u8) {
+    slot: int = getSlot(store, key, edit)
+    if slot < 0 { return nil, nil }
+    store.slots[slot].pins += 1
+    return slotData(store, slot)
+}
+
+// Undoes one `ChunkStorePin` of the chunk; at zero pins it can be evicted again (as the least recently used, by its last Get). False when the chunk was not pinned.
+ChunkStoreUnpin :: proc(store: ^Store, key: Key) -> bool {
+    slot: int = findSlot(store, key)
+    if slot < 0 || store.slots[slot].pins == 0 { return false }
+    store.slots[slot].pins -= 1
+    return true
+}
+
+// How many pins the chunk holds (0 when it is not in a slot)
+ChunkStorePins :: proc(store: ^Store, key: Key) -> int {
+    slot: int = findSlot(store, key)
+    return 0 if slot < 0 else int(store.slots[slot].pins)
+}
+
+@(private)
+getSlot :: proc(store: ^Store, key: Key, edit: bool) -> int {
     store.clock += 1
     slot: int = findSlot(store, key)
     if slot < 0 {
         slot = freeSlot(store)
-        values, materials = slotData(store, slot)
+        if slot < 0 { return -1 }
+        values, materials := slotData(store, slot)
         for &v in values { v = 0 }
         for &m in materials { m = 0 }
         if store.generate != nil { store.generate(store.user, key, values, materials) }
@@ -88,16 +123,18 @@ ChunkStoreGet :: proc(store: ^Store, key: Key, edit: bool = false) -> (values: [
     store.slots[slot].stamp = store.clock
     if edit { store.slots[slot].edited = true }
     store.last = slot
-    return slotData(store, slot)
+    return slot
 }
 
+// An empty slot, else the least recently used unpinned one after `evict`; -1 when every slot is pinned
 @(private)
 freeSlot :: proc(store: ^Store) -> int {
-    oldest: int
+    oldest: int = -1
     for s, i in store.slots {
         if !s.used { return i }
-        if s.stamp < store.slots[oldest].stamp { oldest = i }
+        if s.pins == 0 && (oldest < 0 || s.stamp < store.slots[oldest].stamp) { oldest = i }
     }
+    if oldest < 0 { return -1 }
     victim: Slot = store.slots[oldest]
     if store.evict != nil {
         values, materials := slotData(store, oldest)
