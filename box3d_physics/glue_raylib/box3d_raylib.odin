@@ -1,7 +1,7 @@
 package box3d_raylib
 
 // The GPU scene of box3d_odin (scene_gpu.odin) drawn by raylib with a depth buffer and the official samples' shape shaders
-// (shaders/shapes.glsl): a program per kind, the unit cube for cubes and the impostor proxies, three corners for the triangles, the six
+// (rendering/shaders/shapes.glsl): a program per kind, the unit cube for cubes and the impostor proxies, three corners for the triangles, the six
 // vec4 of an instance as attributes 1..6 with divisor 1, uploaded kind by kind into one dynamic buffer. Opaque first, then the
 // transparent instances far to near with premultiplied blending and no depth write, as the official renderer. Before them the shadow
 // casters of scene_shadow.odin into the `ShadowMap` of rendering's raylib glue (a depth texture, cascades in its quadrants with a viewport
@@ -38,10 +38,10 @@ uniform mat4 u_view_proj;
 // after the program's defines: the prepass of the ambient occlusion writes the linear view depth instead of the shade (which it never computes)
 @(private)
 FRAGMENT_OUT :: `
-#ifdef B3_DEPTH_ONLY
-#define B3_OUT(world, shaded) out_color = vec4(dot((world) - u_eye, u_look))
+#ifdef R_DEPTH_ONLY
+#define R_OUT(world, shaded) out_color = vec4(dot((world) - u_eye, u_look))
 #else
-#define B3_OUT(world, shaded) out_color = (shaded)
+#define R_OUT(world, shaded) out_color = (shaded)
 #endif
 `
 
@@ -61,10 +61,10 @@ uniform float u_ao_on;
 uniform float u_a2c;
 uniform vec3 u_look;
 #define R_IBL_TEXEL(p) texelFetch(u_ibl, p, 0)
-#define B3_AO_TERM (u_ao_on > 0.5 ? texelFetch(u_ao, ivec2(gl_FragCoord.xy), 0).r : 1.0)
-#define R_SHADOW_TAP b3_hardware_tap
+#define R_AO_TERM (u_ao_on > 0.5 ? texelFetch(u_ao, ivec2(gl_FragCoord.xy), 0).r : 1.0)
+#define R_SHADOW_TAP r_hardware_tap
 out vec4 out_color;
-float b3_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
+float r_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	float edge = 0.5 / float(size);
 	vec2 p = (clamp(uv, edge, 1.0 - edge) * float(size) + vec2(origin)) / vec2(textureSize(u_shadow, 0));
 	return textureLod(u_shadow, vec3(p, ref), 0.0);
@@ -92,9 +92,9 @@ in vec3 v_world;
 flat in vec4 v_color;
 flat in vec4 v_material;
 void main() {
-	vec3 n = b3_flat_normal(v_world, u_eye);
+	vec3 n = r_flat_normal(v_world, u_eye);
 	vec3 v = normalize(u_eye - v_world);
-	B3_OUT(v_world, b3_shade(n, v, u_sun_dir, u_sun, v_color.rgb, v_material, v_color.a, u_tone, v_world, u_eye));
+	R_OUT(v_world, r_shade(n, v, u_sun_dir, u_sun, v_color.rgb, v_material, v_color.a, u_tone, v_world, u_eye));
 }
 `
 
@@ -148,14 +148,14 @@ void main() {
 #ifdef CAPSULE
 	vec3 n;
 	vec3 axis = vec3(v_row0.x, v_row1.x, v_row2.x);
-	bool hit = b3_capsule_hit(ro, rd, v_center, axis, v_params.x, v_params.y, t, n, coverage);
-	vec3 n_obj = b3_to_object(n, v_row0, v_row1, v_row2);
-	vec3 surface = b3_ring_surface(n_obj, v_color.rgb, 0.0);
+	bool hit = r_capsule_hit(ro, rd, v_center, axis, v_params.x, v_params.y, t, n, coverage);
+	vec3 n_obj = r_to_object(n, v_row0, v_row1, v_row2);
+	vec3 surface = r_ring_surface(n_obj, v_color.rgb, 0.0);
 #else
-	bool hit = b3_sphere_hit(ro, rd, v_center, v_params.x, t, coverage);
+	bool hit = r_sphere_hit(ro, rd, v_center, v_params.x, t, coverage);
 	vec3 n = normalize(ro + t * rd - v_center);
-	vec3 n_obj = b3_to_object(n, v_row0, v_row1, v_row2);
-	vec3 surface = b3_ring_surface(n_obj, v_color.rgb, 1.0);
+	vec3 n_obj = r_to_object(n, v_row0, v_row1, v_row2);
+	vec3 surface = r_ring_surface(n_obj, v_color.rgb, 1.0);
 #endif
 	if (!hit) {
 		discard;
@@ -165,9 +165,9 @@ void main() {
 	gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
 	// multisampled with alpha-to-coverage (u_a2c 1): the colour stays whole and the alpha carries the coverage, which the hardware turns
 	// into covered samples; else the silhouette is blended by its coverage
-	vec4 shaded = b3_shade(n, -rd, u_sun_dir, u_sun, surface, v_material, v_color.a * (u_a2c > 0.5 ? 1.0 : coverage), u_tone, world, u_eye);
+	vec4 shaded = r_shade(n, -rd, u_sun_dir, u_sun, surface, v_material, v_color.a * (u_a2c > 0.5 ? 1.0 : coverage), u_tone, world, u_eye);
 	if (u_a2c > 0.5) { shaded.a *= coverage; }
-	B3_OUT(world, shaded);
+	R_OUT(world, shaded);
 }
 `
 
@@ -188,7 +188,7 @@ void main() {
 SKY_FRAGMENT :: `
 in vec3 v_dir;
 void main() {
-	out_color = b3_sky(v_dir, u_sun_dir, u_sky, u_tone);
+	out_color = r_sky(v_dir, u_sun_dir, u_sky, u_tone);
 	gl_FragDepth = 1.0;
 }
 `
@@ -220,8 +220,8 @@ void main() {
 	if (dot(n, u_eye - v_world) < 0.0) {
 		n = -n;
 	}
-	vec3 base = b3_ground(v_world, n, v_color.rgb, v_material, u_grid);
-	B3_OUT(v_world, b3_shade(n, normalize(u_eye - v_world), u_sun_dir, u_sun, base, v_material, v_color.a, u_tone, v_world, u_eye));
+	vec3 base = r_ground(v_world, n, v_color.rgb, v_material, u_grid);
+	R_OUT(v_world, r_shade(n, normalize(u_eye - v_world), u_sun_dir, u_sun, base, v_material, v_color.a, u_tone, v_world, u_eye));
 }
 `
 
@@ -274,12 +274,12 @@ void main() {
 	// cascade
 	d = gl_FragCoord.z;
 #elif defined(CAPSULE)
-	if (!b3_caster_hit(v_world, u_light[2], v_center, v_axis, v_params.x, v_params.y, true, d)) {
+	if (!r_caster_hit(v_world, u_light[2], v_center, v_axis, v_params.x, v_params.y, true, d)) {
 		discard;
 	}
 	gl_FragDepth = d;
 #else
-	if (!b3_caster_hit(v_world, u_light[2], v_center, v_axis, 0.0, v_params.x, false, d)) {
+	if (!r_caster_hit(v_world, u_light[2], v_center, v_axis, 0.0, v_params.x, false, d)) {
 		discard;
 	}
 	gl_FragDepth = d;
@@ -300,7 +300,7 @@ Renderer :: struct {
     programs:  [b3o.GpuKind]Program,
     sky:       Program,
     casters:   [b3o.GpuKind]Program,
-    depths:    [b3o.GpuKind]Program,        // the prepass of the ambient occlusion: the shape programs with B3_DEPTH_ONLY
+    depths:    [b3o.GpuKind]Program,        // the prepass of the ambient occlusion: the shape programs with R_DEPTH_ONLY
     ao:        rr.AmbientOcclusion,
     ao_ok:     bool,                        // its passes compiled (not on the web)
     shadow:    rr.ShadowMap,            // the light depth of scene_shadow.odin, cascades in quadrants (1 x 1 while shadows are off)
@@ -356,10 +356,10 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     for kind in b3o.GpuKind {
         if !programLoad(&r.casters[kind], CASTER_VERTEX, CASTER_FRAGMENT, KIND_DEFINES[kind]) { return false }
     }
-    ok = programLoad(&r.depths[.CUBE], CUBE_VERTEX, CUBE_FRAGMENT, "#define B3_DEPTH_ONLY\n") &&
-        programLoad(&r.depths[.SPHERE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "#define B3_DEPTH_ONLY\n") &&
-        programLoad(&r.depths[.CAPSULE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "#define B3_DEPTH_ONLY\n#define CAPSULE\n") &&
-        programLoad(&r.depths[.TRIANGLE], TRIANGLE_VERTEX, TRIANGLE_FRAGMENT, "#define B3_DEPTH_ONLY\n")
+    ok = programLoad(&r.depths[.CUBE], CUBE_VERTEX, CUBE_FRAGMENT, "#define R_DEPTH_ONLY\n") &&
+        programLoad(&r.depths[.SPHERE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "#define R_DEPTH_ONLY\n") &&
+        programLoad(&r.depths[.CAPSULE], IMPOSTOR_VERTEX, IMPOSTOR_FRAGMENT, "#define R_DEPTH_ONLY\n#define CAPSULE\n") &&
+        programLoad(&r.depths[.TRIANGLE], TRIANGLE_VERTEX, TRIANGLE_FRAGMENT, "#define R_DEPTH_ONLY\n")
     if !ok { return false }
     r.ao_ok = rr.AO_AVAILABLE && rr.AoLoad(&r.ao)
     // the overlays test against the occlusion's depth prepass, so they need its passes; the outline needs its depth targets

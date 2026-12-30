@@ -2,7 +2,7 @@ package box3d_odin
 
 // Sun shadows of the GPU scene: rendering/scene's modes (OFF, SIMPLE, CASCADED), sizes, fit and atlas row (shadow.odin there). This file
 // keeps box3d's start mode. On raylib the depth map is the `ShadowMap` of rendering/glue_raylib, on Karl2D the layer's sun shadow with these
-// splits; the kernel's taps are `B3_SHADOW_TAP` of shaders/shapes.glsl.
+// splits; the kernel's taps are `R_SHADOW_TAP` of rendering/shaders/shapes.glsl.
 
 import rscene "../rendering/scene"
 

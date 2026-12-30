@@ -52,7 +52,7 @@ need to look right. Each step keeps the box3d pictures as stored.
   sorts, settings, frame, AO resolution choice, sky corners, shadow modes and row, the sky atlas. box3d's `scene_gpu.odin`,
   `scene_shadow.odin` and `scene_ibl.odin` are a layer over it (its `Gpu*` names alias rscene's; `GpuRenderSettings` is `rscene.Settings`
   plus the edge overlay).
-- (high) Step 2: the shape shaders (box3d `shaders/shapes.glsl`, `glue_karl2d/shaders/shapes_karl2d.glsl` and `.hlsl`) move to
+- [x] (done 2026-12-30: `rshaders.SHAPES_GLSL`, `rk.SHAPES_KARL2D_GLSL` / `_HLSL`, names `r_` / `R_`) Step 2: the shape shaders (box3d `shaders/shapes.glsl`, `glue_karl2d/shaders/shapes_karl2d.glsl` and `.hlsl`) move to
   `rendering/shaders`; box3d keeps its edge colours.
 - (high) Step 3: the scene drawers move into rendering's glues (`box3d_physics/glue_raylib/box3d_raylib.odin`,
   `glue_karl2d/box3d_karl2d.odin`): casters, prepass, AO, tone map with MSAA, sky, overlays, outline, labels; box3d's glues keep its edges

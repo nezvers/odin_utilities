@@ -2,7 +2,7 @@ package box3d_odin
 
 // The scene for a GPU drawer, recorded beside the software draw list: when a framework drawer is there (`GpuSceneEnable`), the solid draw
 // procs of draw.odin record instances here instead of projected triangles, and the drawer of the framework (glue_raylib, glue_karl2d)
-// draws them with a depth buffer and the shaders of the official samples (shaders/shapes.glsl). Lines, points and labels stay in the
+// draws them with a depth buffer and the shaders of the official samples (rendering/shaders/shapes.glsl). Lines, points and labels stay in the
 // software list and are drawn over the picture. The scene itself (instances, lists, sorts, settings, frame) is rendering's (`rendering/scene`);
 // this file keeps box3d's storage, the edge overlay settings and the draw procs that turn Box3D shapes (transforms, quaternions) into instances.
 
@@ -12,7 +12,7 @@ import rlight "../rendering/lighting"
 import rshaders "../rendering/shaders"
 import rscene "../rendering/scene"
 
-GPU_SHAPES_GLSL :: rshaders.LIGHTING_GLSL + #load("shaders/shapes.glsl", string)
+GPU_SHAPES_GLSL :: rshaders.LIGHTING_GLSL + rshaders.SHAPES_GLSL
 
 GPU_SHAPE_CAPACITY :: 1 << 15
 GPU_TRIANGLE_CAPACITY :: 1 << 18

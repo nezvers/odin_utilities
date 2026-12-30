@@ -1,11 +1,11 @@
 package box3d_karl2d
 
 // The GPU scene of box3d_odin (scene_gpu.odin) drawn by the 3D layer of the Karl2D fork with its depth buffer and the official samples'
-// shape shaders: a custom shader per kind (shaders/shapes_karl2d.glsl with shaders/shapes.glsl spliced in, shaders/shapes_karl2d.hlsl
-// for D3D11), instances of six texels, the unit cube for cubes and
+// shape shaders: a custom shader per kind (rendering/glue_karl2d/shaders/shapes_karl2d.glsl with rendering/shaders/shapes.glsl spliced in,
+// shapes_karl2d.hlsl for D3D11), instances of six texels, the unit cube for cubes and
 // impostor proxies, three corners for the triangles. Opaque first, then the transparent instances far to near, blended premultiplied
 // (depth tested, not written), as the official renderer. Before them the shadow casters, into the layer's sun shadow (`r3d_shadow_begin`, a
-// depth texture read with hardware compares; `B3_LAYER_CASTER` shaders): SIMPLE one map, CASCADED the four cascades of scene_shadow.odin
+// depth texture read with hardware compares; `R_LAYER_CASTER` shaders): SIMPLE one map, CASCADED the four cascades of scene_shadow.odin
 // (same splits and fit) in its quadrants, every opaque shape once per cascade. The opaque instances are written once a frame into an instance
 // buffer per kind that lives as long as the renderer, and the cascades and the scene draw from it (`r3d_draw_buffer`); the transparent ones,
 // sorted and drawn once, from a smaller buffer per kind, the sky from a buffer of its one instance. A draw from the caller's memory
@@ -29,11 +29,11 @@ TEXT_FONT :: #load("../../assets/fonts/FiraCode-Regular.ttf")
 text_glyphs: [b3o.GPU_TEXT_CAPACITY]rp.TextGlyph
 
 @(private)
-SHAPES_GLSL :: #load("shaders/shapes_karl2d.glsl", string)
+SHAPES_GLSL :: rk.SHAPES_KARL2D_GLSL
 @(private)
-SHAPES_HLSL :: #load("shaders/shapes_karl2d.hlsl", string)
+SHAPES_HLSL :: rk.SHAPES_KARL2D_HLSL
 @(private)
-MARKER :: "//B3_SHAPES"
+MARKER :: rk.SHAPES_MARKER
 @(private)
 LIGHTING_MARKER :: "//R_LIGHTING"
 @(private)
@@ -49,7 +49,7 @@ Renderer :: struct {
     shaders:     [b3o.GpuKind]k2.R3d_Shader,
     sky:         k2.R3d_Shader,
     casters:     [b3o.GpuKind]k2.R3d_Shader,
-    depths:      [b3o.GpuKind]k2.R3d_Shader,   // the prepass of the ambient occlusion: the shape shaders with B3_DEPTH_ONLY
+    depths:      [b3o.GpuKind]k2.R3d_Shader,   // the prepass of the ambient occlusion: the shape shaders with R_DEPTH_ONLY
     ao:          rk.AmbientOcclusion,
     ao_ok:       bool,
     probe:       rk.RenderTarget,              // 1x1, read back by `RendererWait`
@@ -100,9 +100,9 @@ RendererInit :: proc(r: ^Renderer) -> bool {
     if !sky_ok { return false }
     for kind in b3o.GpuKind {
         ok: bool
-        r.casters[kind], ok = shader(strings.concatenate({"#define B3_LAYER_CASTER\n", KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
+        r.casters[kind], ok = shader(strings.concatenate({"#define R_LAYER_CASTER\n", KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
         if !ok { return false }
-        r.depths[kind], ok = shader(strings.concatenate({"#define B3_DEPTH_ONLY\n", KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
+        r.depths[kind], ok = shader(strings.concatenate({"#define R_DEPTH_ONLY\n", KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
         if !ok { return false }
     }
     r.ao_ok = rk.AoLoad(&r.ao)

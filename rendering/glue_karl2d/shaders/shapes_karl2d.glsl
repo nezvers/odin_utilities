@@ -1,12 +1,12 @@
-// The GPU scene of box3d_odin for the 3D layer of the Karl2D fork (GLSL, GL and WebGL2), a custom shader per kind: the glue puts
-// `#define KIND_CUBE`, `KIND_SPHERE`, `KIND_CAPSULE`, `KIND_TRIANGLE` or `KIND_SKY` in front, and the arithmetic of shaders/shapes.glsl goes
-// in at the marker line in the fragment part. Instances are six texels (scene_gpu.odin GpuInstance). The albedo map is the IBL atlas of
-// scene_ibl.odin (texel fetches). material_user of the shapes: [0].xyz the direction toward the sun, [1].rgb the sun's radiance, [2].xy AgX
-// exposure and saturation, [3] the grid offset; of the sky: [0..2].xyz the corners of the sky triangle (GpuSkyCorners), [3].xyz the sun,
+// The GPU scene of rendering/scene for the 3D layer of the Karl2D fork (GLSL, GL and WebGL2), a custom shader per kind: the glue puts
+// `#define KIND_CUBE`, `KIND_SPHERE`, `KIND_CAPSULE`, `KIND_TRIANGLE` or `KIND_SKY` in front, and the arithmetic of rendering/shaders/shapes.glsl goes
+// in at the marker line in the fragment part. Instances are six texels (`rscene.Instance`). The albedo map is the sky atlas of
+// rendering/scene (texel fetches). material_user of the shapes: [0].xyz the direction toward the sun, [1].rgb the sun's radiance, [2].xy AgX
+// exposure and saturation, [3] the grid offset; of the sky: [0..2].xyz the corners of the sky triangle (`rscene.SkyCorners`), [3].xyz the sun,
 // w of [0] .. [3] turbidity, fade, exposure, saturation. The layer's projection is reverse-Z with GL's clip range: an impostor writes
 // ndc z * 0.5 + 0.5, the sky the far plane (0). Shadows are the layer's sun shadow (`r3d_shadow_begin`, SIMPLE one map, CASCADED one per
-// quadrant): `B3_LAYER_CASTER` in front makes the caster of the kind (the light's view_proj of the cascade, only the depth counts, spheres
-// and capsules traced along the sun), and the shapes read the map through B3_SUN_SHADOW_HOOK: SIMPLE with the single tap of shapes.glsl, CASCADED with
+// quadrant): `R_LAYER_CASTER` in front makes the caster of the kind (the light's view_proj of the cascade, only the depth counts, spheres
+// and capsules traced along the sun), and the shapes read the map through R_SUN_SHADOW_HOOK: SIMPLE with the single tap of shapes.glsl, CASCADED with
 // the official kernel of shapes.glsl whose taps are one hardware compare each (R_SHADOW_TAP).
 
 VARYING vec3 v_world;
@@ -65,18 +65,18 @@ layout(location = 0) out vec4 frag_color;
 
 #define R_IBL_TEXEL(p) texelFetch(albedo_tex, p, 0)
 // the visibility of the ambient occlusion, in the occlusion map when material_user[2].z is 1
-#define B3_AO_TERM (material_user[2].z > 0.5 ? texelFetch(occlusion_tex, ivec2(gl_FragCoord.xy), 0).r : 1.0)
+#define R_AO_TERM (material_user[2].z > 0.5 ? texelFetch(occlusion_tex, ivec2(gl_FragCoord.xy), 0).r : 1.0)
 // the prepass of the ambient occlusion writes the linear view depth instead of the shade
-#if defined(B3_DEPTH_ONLY)
-#define B3_OUT(world, shaded) frag_color = vec4(-(view * vec4(world, 1.0)).z)
+#if defined(R_DEPTH_ONLY)
+#define R_OUT(world, shaded) frag_color = vec4(-(view * vec4(world, 1.0)).z)
 #else
-#define B3_OUT(world, shaded) frag_color = (shaded)
+#define R_OUT(world, shaded) frag_color = (shaded)
 #endif
-#define B3_SUN_SHADOW_HOOK b3_layer_shadow
-#define R_SHADOW_TAP b3_layer_tap
+#define R_SUN_SHADOW_HOOK r_layer_shadow
+#define R_SHADOW_TAP r_layer_tap
 
 // a tap of the kernel on the layer's map: origin.x is the cascade, its quadrant; the tap stays half a texel inside it
-float b3_layer_tap(vec2 uv, float ref, ivec2 origin, int size) {
+float r_layer_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	float edge = 0.5 / float(size);
 	vec2 quadrant = vec2(float(origin.x % 2), float(origin.x / 2));
 	return textureLod(shadow_map, vec3((clamp(uv, edge, 1.0 - edge) + quadrant) * sun_shadow_info.z, ref), 0.0);
@@ -84,8 +84,8 @@ float b3_layer_tap(vec2 uv, float ref, ivec2 origin, int size) {
 
 float r_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size);
 
-// b3_shadow_cascade of shapes.glsl on the layer's cascade c: `pcf` false is SIMPLE's single tap with its offset of one texel
-float b3_layer_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
+// r_shadow_cascade of shapes.glsl on the layer's cascade c: `pcf` false is SIMPLE's single tap with its offset of one texel
+float r_layer_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
 	int size = int(sun_shadow_info.z / sun_shadow_info.y + 0.5);
 	float texel_world = sun_shadow_texels[c];
 	float scale = pcf ? clamp(sun_shadow_texels.x / texel_world, 0.25, 1.0) : 1.0;
@@ -103,16 +103,16 @@ float b3_layer_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
 		return 1.0;
 	}
 	if (!pcf) {
-		return b3_layer_tap(uv, depth + sun_shadow_biases[c], ivec2(c, 0), size);
+		return r_layer_tap(uv, depth + sun_shadow_biases[c], ivec2(c, 0), size);
 	}
 	return r_shadow_pcf(uv, depth + sun_shadow_biases[c], scale, ivec2(c, 0), size);
 }
 
 // SIMPLE: box3d's single tap on the layer's one map (raylib's arithmetic; the layer's own `r3d_sun_shadow` darkened lit walls under a low
 // sun); CASCADED: the cascade of the view distance with the official kernel, the last 10 % of a
-// cascade blended into the next (b3_shadow of shapes.glsl)
+// cascade blended into the next (r_shadow of shapes.glsl)
 // it always answers: the packed map of shapes.glsl is raylib's
-bool b3_layer_shadow(vec3 world, vec3 N, float n_dot_l, out float value) {
+bool r_layer_shadow(vec3 world, vec3 N, float n_dot_l, out float value) {
 	value = 1.0;
 	int count = int(sun_shadow_info.x + 0.5);
 	if (count == 0) {
@@ -120,24 +120,24 @@ bool b3_layer_shadow(vec3 world, vec3 N, float n_dot_l, out float value) {
 	}
 	float view_z = -(view * vec4(world, 1.0)).z;
 	if (count == 1) {
-		value = b3_layer_cascade(0, world, N, n_dot_l, false);
+		value = r_layer_cascade(0, world, N, n_dot_l, false);
 		return true;
 	}
 	int c = r3d_sun_shadow_cascade(view_z);
-	value = b3_layer_cascade(c, world, N, n_dot_l, true);
+	value = r_layer_cascade(c, world, N, n_dot_l, true);
 	if (c < count - 1) {
 		float far_z = sun_shadow_splits[c];
 		float near_z = c == 0 ? 0.0 : sun_shadow_splits[max(c - 1, 0)];
 		float blend_start = mix(far_z, near_z, 0.1);
 		if (view_z > blend_start) {
-			value = mix(value, b3_layer_cascade(min(c + 1, 3), world, N, n_dot_l, true), (view_z - blend_start) / (far_z - blend_start));
+			value = mix(value, r_layer_cascade(min(c + 1, 3), world, N, n_dot_l, true), (view_z - blend_start) / (far_z - blend_start));
 		}
 	}
 	return true;
 }
-//B3_SHAPES
+//R_SHAPES
 
-#if defined(B3_LAYER_CASTER)
+#if defined(R_LAYER_CASTER)
 void main() {
 #if defined(KIND_SPHERE) || defined(KIND_CAPSULE)
 	vec3 rd = -sun_direction.xyz;
@@ -152,9 +152,9 @@ void main() {
 	float coverage;
 #if defined(KIND_CAPSULE)
 	vec3 n;
-	bool hit = b3_capsule_hit(ro, rd, v_center, vec3(v_row0.x, v_row1.x, v_row2.x), v_params.x, v_params.y, t, n, coverage);
+	bool hit = r_capsule_hit(ro, rd, v_center, vec3(v_row0.x, v_row1.x, v_row2.x), v_params.x, v_params.y, t, n, coverage);
 #else
-	bool hit = b3_sphere_hit(ro, rd, v_center, v_params.x, t, coverage);
+	bool hit = r_sphere_hit(ro, rd, v_center, v_params.x, t, coverage);
 #endif
 	if (!hit || coverage < 0.5) {
 		discard;
@@ -171,18 +171,18 @@ void main() {
 	vec4 sun = material_user[1];
 	vec2 tone = material_user[2].xy;
 #if defined(KIND_SKY)
-	frag_color = b3_sky(v_world, material_user[3].xyz, vec2(material_user[0].w, material_user[1].w), vec2(material_user[2].w, material_user[3].w));
+	frag_color = r_sky(v_world, material_user[3].xyz, vec2(material_user[0].w, material_user[1].w), vec2(material_user[2].w, material_user[3].w));
 	gl_FragDepth = 0.0;
 #elif defined(KIND_TRIANGLE)
 	vec3 n = normalize(v_params.xyz);
 	if (dot(n, eye - v_world) < 0.0) {
 		n = -n;
 	}
-	vec3 base = b3_ground(v_world, n, v_color.rgb, v_material, material_user[3]);
-	B3_OUT(v_world, b3_shade(n, normalize(eye - v_world), sun_dir, sun, base, v_material, v_color.a, tone, v_world, eye));
+	vec3 base = r_ground(v_world, n, v_color.rgb, v_material, material_user[3]);
+	R_OUT(v_world, r_shade(n, normalize(eye - v_world), sun_dir, sun, base, v_material, v_color.a, tone, v_world, eye));
 #elif defined(KIND_CUBE)
-	vec3 n = b3_flat_normal(v_world, eye);
-	B3_OUT(v_world, b3_shade(n, normalize(eye - v_world), sun_dir, sun, v_color.rgb, v_material, v_color.a, tone, v_world, eye));
+	vec3 n = r_flat_normal(v_world, eye);
+	R_OUT(v_world, r_shade(n, normalize(eye - v_world), sun_dir, sun, v_color.rgb, v_material, v_color.a, tone, v_world, eye));
 #else
 	vec3 rd = normalize(v_world - eye);
 	float t;
@@ -190,12 +190,12 @@ void main() {
 #if defined(KIND_CAPSULE)
 	vec3 n;
 	vec3 axis = vec3(v_row0.x, v_row1.x, v_row2.x);
-	bool hit = b3_capsule_hit(eye, rd, v_center, axis, v_params.x, v_params.y, t, n, coverage);
-	vec3 surface = b3_ring_surface(b3_to_object(n, v_row0, v_row1, v_row2), v_color.rgb, 0.0);
+	bool hit = r_capsule_hit(eye, rd, v_center, axis, v_params.x, v_params.y, t, n, coverage);
+	vec3 surface = r_ring_surface(r_to_object(n, v_row0, v_row1, v_row2), v_color.rgb, 0.0);
 #else
-	bool hit = b3_sphere_hit(eye, rd, v_center, v_params.x, t, coverage);
+	bool hit = r_sphere_hit(eye, rd, v_center, v_params.x, t, coverage);
 	vec3 n = normalize(eye + t * rd - v_center);
-	vec3 surface = b3_ring_surface(b3_to_object(n, v_row0, v_row1, v_row2), v_color.rgb, 1.0);
+	vec3 surface = r_ring_surface(r_to_object(n, v_row0, v_row1, v_row2), v_color.rgb, 1.0);
 #endif
 	if (!hit) {
 		discard;
@@ -206,9 +206,9 @@ void main() {
 	// multisampled with alpha-to-coverage (material_user[2].w 1): the colour stays whole and the alpha carries the coverage, which the
 	// hardware turns into covered samples; else the silhouette is blended by its coverage
 	bool a2c = material_user[2].w > 0.5;
-	vec4 shaded = b3_shade(n, -rd, sun_dir, sun, surface, v_material, v_color.a * (a2c ? 1.0 : coverage), tone, world, eye);
+	vec4 shaded = r_shade(n, -rd, sun_dir, sun, surface, v_material, v_color.a * (a2c ? 1.0 : coverage), tone, world, eye);
 	if (a2c) { shaded.a *= coverage; }
-	B3_OUT(world, shaded);
+	R_OUT(world, shaded);
 #endif
 }
 #endif
