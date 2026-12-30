@@ -60,11 +60,14 @@ build on it.
   by the item above for anything bigger than a character.
 - [x] (done 2026-12-30: picture `renderers_glassy` of raylib and Karl2D, check `streakPixels`: 106 / 113 thin streak pixels with one pass, 0 / 23 with two) Blend parts in two passes, back faces then front faces, in `ModelDraw` and the scene drawers of both glues (three.js, Filament `twoPassesTwoSides`, Babylon `separateCullingPass`; Godot and Unreal sort per object only).
 - [ ] (medium) A depth first option per Blend part (Filament `twoPassesOneSide`, Godot's depth prepass for transparent materials): depth of the part first, then its colour with an equal test, so only the nearest layer shows. Right for a thick glass object seen as one surface, wrong for a shell meant to show its inside; the default stays two passes.
-- [ ] (high) The caller's own draws inside the scene: a hook in `SceneInputs` (a procedure and its data) called in the opaque stage (after
+- [x] (done 2026-12-30: `SceneInputs.hook` / `SceneHookView` in both glues, the Scene demo's markers and picture `scene_hook`; particles_gpu_3d, gaussian_splats and spatial/impostor still draw on their own) The caller's own draws inside the scene: a hook in `SceneInputs` (a procedure and its data) called in the opaque stage (after
   the shapes, into the same multisampled float target and depth) and in the transparent stage (after the transparent shapes, depth test
   on, no depth writes), with the view, projection and the scene's linear depth (the AO prepass) for soft edges. Then particles_gpu_3d,
   gaussian_splats and spatial/impostor draw lit and tone mapped in one frame with the shapes and models; the Scene demo checks the hook
   with a procedural draw of its own (rendering imports none of them).
+- [ ] (high) Draw particles_gpu_3d, gaussian_splats and spatial/impostor through `SceneInputs.hook` in a scene of their demos (each its own glue
+  procedure for both stages: lit by the frame's sun and sky, linear light into the float target, soft edges from `SceneHookView.depth`), so
+  they stand among shapes and models in one tone mapped frame; their stored pictures change on purpose.
 - [ ] (medium) The half resolution pass of particles_gpu_3d (`half_pass.odin` in both its glues: nearest depth of each 2 x 2 block, the depth
   test in the shader, a composite by the nearest surface) as a rendering piece the hook above can use; particles_gpu_3d imports it, splats
   can draw into it. Its pictures stay as stored.

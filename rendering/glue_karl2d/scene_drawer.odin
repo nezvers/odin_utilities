@@ -11,7 +11,8 @@ package render_karl2d
 // transparent ones from a smaller buffer per kind, the sky from a buffer of its one instance. A draw from the caller's memory
 // (`r3d_draw_packed`) maps the layer's whole shared instance texture with discard on D3D11 (about 0.17 ms a call on a desktop GPU), so only
 // transparent instances past `SCENE_TRANSPARENT_CAPACITY` of a kind still go that way. Uploaded models stand among the shapes
-// (`SceneInputs.models`, scene_models.odin).
+// (`SceneInputs.models`, scene_models.odin), and the caller draws its own things after the opaque and after the transparent shapes
+// (`SceneInputs.hook`).
 
 import "core:slice"
 import "core:strings"
@@ -50,6 +51,35 @@ SceneInputs :: struct {
     labels:   ^rp.List,          // its labels in the scene (`text_ok`); nil: none
     outline:  bool,              // ring the scene's highlighted instances (`outline_ok`)
     models:   []SceneModel,      // uploaded models placed in the scene; past `SceneConfig.model_capacity` they are left out
+    hook:     SceneHook,         // the caller's own draws among the shapes (particles, splats, impostors); zero: none
+}
+
+// Where in the frame the hook is called
+SceneStage :: enum {
+    OPAQUE,         // after the opaque shapes and models, before the sky: an opaque material is depth tested and written
+    TRANSPARENT,    // after the transparent shapes and blended parts: a blended material (`R3d_Material.blend`) writes no depth
+}
+
+// What the hook draws with: it is called inside the layer's scene of the target (`r3d_begin_scene` with `camera` and `environment`), so
+// `r3d_draw_*` draws into the scene's target and depth. A draw from the caller's memory maps the layer's shared instance texture on D3D11
+// (`r3d_draw_one`, `r3d_draw_packed`: about 0.17 ms a call): many instances go through an `R3d_Instance_Buffer` of the caller.
+SceneHookView :: struct {
+    stage:        SceneStage,
+    frame:        rscene.Frame,             // the shading frame: its sun, sky and tone
+    camera:       k2.R3d_Camera,
+    environment:  k2.R3d_Environment,       // the layer's sun and shadow of this frame
+    width:        int,
+    height:       int,
+    linear:       bool,                     // the target is the float one: write linear light, it is tone mapped once after (else display colours)
+    multisampled: bool,
+    depth:        k2.Texture,               // the linear view depth of the opaque shapes (R32F, the AO prepass, 0 is the sky) for soft edges; zero when the frame made none
+}
+
+// The caller's own draws inside the scene, called once per stage
+SceneHook :: struct {
+    draw:  proc(data: rawptr, view: SceneHookView),
+    data:  rawptr,
+    depth: bool,                            // make the linear depth even when neither the occlusion nor overlays ask for it
 }
 
 @(private)
@@ -444,7 +474,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     }
     r.ao.result = {}
     depth_ok: bool = false
-    if (frame.ao || len(overlays) > 0 || len(edges) > 0) && r.ao_ok && AoFit(&r.ao, width, height) {
+    if (frame.ao || len(overlays) > 0 || len(edges) > 0 || (inputs.hook.draw != nil && inputs.hook.depth)) && r.ao_ok && AoFit(&r.ao, width, height) {
         depth_ok = true
         ao_frame: rscene.Frame = frame
         if !frame.ao {
@@ -485,6 +515,11 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         sceneDrawKind(r, kind, opaque, shading, false, msaa)
     }
     sceneModelsDraw(r, models, model_count, .OPAQUE, shading)
+    hook_view: SceneHookView = {
+        stage = .OPAQUE, frame = shading, camera = camera, environment = environment, width = width, height = height,
+        linear = hdr, multisampled = msaa, depth = r.ao.depth.texture.texture if depth_ok else {},
+    }
+    if inputs.hook.draw != nil { inputs.hook.draw(inputs.hook.data, hook_view) }
     sceneDrawSky(r, shading, f32(width) / f32(max(height, 1)))
     // the edges of the opaque shapes in linear light, under the transparent shapes, as `RenderEdgesInMSAA` of the official renderer (a blended
     // material writes no depth, so the transparent shapes still test against the opaque ones)
@@ -494,6 +529,8 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         sceneDrawKind(r, kind, clear, shading, true)
     }
     sceneModelsDraw(r, models, model_count, .BLEND, shading)
+    hook_view.stage = .TRANSPARENT
+    if inputs.hook.draw != nil { inputs.hook.draw(inputs.hook.data, hook_view) }
     if hdr {
         k2.r3d_end_scene()
         ToneMapResolve(&r.tone)
