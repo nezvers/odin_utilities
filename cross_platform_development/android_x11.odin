@@ -121,7 +121,8 @@ DemoLinkFlags :: proc(raylib, libs: string, archives: []string) -> []string {
     return flags[:]
 }
 
-AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, script := false) -> Phone_Demo {
+// `defines`: more `-define:NAME=value` for the build (a demo whose script has a shorter variant for a slow display).
+AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, script := false, defines: []string = nil) -> Phone_Demo {
     tmp, _ := os.temp_dir(context.temp_allocator)
     libs, problem := AndroidLinkLibs(link)
     if problem != "" { return {output = problem} }
@@ -130,7 +131,11 @@ AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, scrip
     raylib: string = "" if strings.has_suffix(package_, "demo_karl2d") else fmt.tprintf("%s/vendor/raylib/linux-arm64/libraylib.a", root)
     out_dir: string = fmt.tprintf("%s/cross_dev_linux/%s_phone_demo", tmp, ProjectName(package_))
     cwd, _ := os.get_working_directory(context.temp_allocator)
-    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_root = root, odin_flags = {"-strict-style", "-vet", "-define:DEMO_TEST=true"} if script else {"-strict-style", "-vet"},
+    odin_flags: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    append(&odin_flags, "-strict-style", "-vet")
+    if script { append(&odin_flags, "-define:DEMO_TEST=true") }
+    for define in defines { append(&odin_flags, fmt.tprintf("-define:%s", define)) }
+    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_root = root, odin_flags = odin_flags[:],
         link_flags = DemoLinkFlags(raylib, libs, nil), archive_roots = {fmt.tprintf("%s/vendor", root), cwd}, out_dir = out_dir})
     if path == "" {
         hint: string = "\nthe libraries of this repository for ARM64 are made by: odin run tool/cross_dev -- android native-libs" if strings.contains(text, "Could not find the compiled") else ""
