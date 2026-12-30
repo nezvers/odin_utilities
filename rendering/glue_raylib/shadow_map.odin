@@ -14,16 +14,18 @@ package render_raylib
 //
 // Desktop GL only: raylib draws the web with WebGL 1, which has no depth compare (SHADOWS_AVAILABLE is false there, Begin answers false).
 //
-// Layered (`ShadowMapResizeLayers`): a depth texture array, cascade c in layer c (`sampler2DArrayShadow`), and `ShadowMapBegin` clears only the
-// layers it is given, so a cascade that is not drawn this frame keeps what it held. A layer is cleared whole: a driver whose depth compression
-// leaves its fast path for a partial clear (a quadrant) or kept content made skipping cascades of the one map slower (rendering/TODO.md).
+// Layered (`ShadowMapResizeLayers`): a depth texture per cascade (cascade c in layer c, each a `sampler2DShadow` of its own, bound by
+// `ShadowMapBindLayers`), and `ShadowMapBegin` clears only the layers it is given, so a cascade that is not drawn this frame keeps what it held.
+// A layer is cleared whole: a driver whose depth compression leaves its fast path for a partial clear (a quadrant) or kept content made skipping
+// cascades of the one map slower (rendering/TODO.md). Separate textures, not a texture array: an array sampled 2 ms slower on a Steam Deck.
 
 import "vendor:raylib/rlgl"
 
 MAX_SHADOW_LAYERS :: 4
 
 ShadowMap :: struct {
-    texture:     u32,       // the depth texture, `size` texels a side
+    texture:     u32,       // the depth texture, `size` texels a side (layer 0's when layered)
+    layer_textures: [MAX_SHADOW_LAYERS]u32,
     framebuffer: u32,
     size:        int,       // texels a side (of one layer when layered)
     layers:      int,       // 0: one texture, cascades in quadrants; else a texture array of that many layers
@@ -56,9 +58,17 @@ ShadowMapResizeLayers :: proc(m: ^ShadowMap, size, layers: int) -> bool {
     }
 }
 
-// Binds the map to the active texture unit: TEXTURE_2D, or TEXTURE_2D_ARRAY when layered
+// Binds the map (layer 0 when layered) to the active texture unit
 ShadowMapBind :: proc(m: ^ShadowMap) {
-    if m.layers > 0 { shadowArrayBind(m.texture) } else { rlgl.EnableTexture(m.texture) }
+    rlgl.EnableTexture(m.texture)
+}
+
+// Binds layer i to texture unit units[i] (a layer that is not there: layer 0, so every sampler stays on a depth texture); leaves the last unit active
+ShadowMapBindLayers :: proc(m: ^ShadowMap, units: []i32) {
+    for unit, i in units {
+        rlgl.ActiveTextureSlot(unit)
+        rlgl.EnableTexture(m.layer_textures[i] if i < m.layers else m.texture)
+    }
 }
 
 @(private)
@@ -67,8 +77,16 @@ shadowMapMake :: proc(m: ^ShadowMap, size, layers: int) -> bool {
     rlgl.DrawRenderBatchActive()
     bound, _ := currentTarget()
     shadowFramebuffersFree(m)
-    shadowTextureFree(m.texture)
-    m.texture = shadowArrayMake(size, layers) if layers > 0 else shadowTextureMake(size)
+    shadowTexturesFree(m)
+    if layers > 0 {
+        for layer in 0 ..< layers {
+            m.layer_textures[layer] = shadowTextureMake(size)
+            if m.layer_textures[layer] == 0 { return false }
+        }
+        m.texture = m.layer_textures[0]
+    } else {
+        m.texture = shadowTextureMake(size)
+    }
     m.size = size
     m.layers = layers
     if m.texture == 0 { return false }
@@ -77,7 +95,7 @@ shadowMapMake :: proc(m: ^ShadowMap, size, layers: int) -> bool {
         for layer in 0 ..< layers {
             m.layer_framebuffers[layer] = rlgl.LoadFramebuffer()
             rlgl.EnableFramebuffer(m.layer_framebuffers[layer])
-            shadowAttachLayer(m.texture, layer)
+            rlgl.FramebufferAttach(m.layer_framebuffers[layer], m.layer_textures[layer], i32(rlgl.FramebufferAttachType.DEPTH), i32(rlgl.FramebufferAttachTextureType.TEXTURE2D), 0)
             shadowNoColor()
             complete = complete && rlgl.FramebufferComplete(m.layer_framebuffers[layer])
         }
@@ -106,8 +124,18 @@ shadowFramebuffersFree :: proc(m: ^ShadowMap) {
 
 ShadowMapUnload :: proc(m: ^ShadowMap) {
     shadowFramebuffersFree(m)
-    shadowTextureFree(m.texture)
+    shadowTexturesFree(m)
     m^ = {}
+}
+
+@(private)
+shadowTexturesFree :: proc(m: ^ShadowMap) {
+    if m.texture != m.layer_textures[0] { shadowTextureFree(m.texture) }
+    for &t in m.layer_textures {
+        shadowTextureFree(t)
+        t = 0
+    }
+    m.texture = 0
 }
 
 // Draws what is batched, keeps the current framebuffer and viewport, binds the map with its whole viewport, clears it to the far depth and turns on the

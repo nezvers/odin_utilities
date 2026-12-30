@@ -68,20 +68,24 @@ out vec4 out_color;
 ` + SHADOW_TAP + `
 `
 
-// The shadow map of the shapes: one depth texture with the cascades in quadrants, or (B3_SHADOW_LAYERS) a texture array with cascade c in
-// layer c, so a cascade that is not drawn in a frame keeps its layer (B3_SHADOW_ALTERNATE). The kernel hands the quadrant's origin either
-// way: the layer is the quadrant's number.
+// The shadow map of the shapes: one depth texture with the cascades in quadrants, or (B3_SHADOW_LAYERS) a depth texture per cascade, so a
+// cascade that is not drawn in a frame keeps its texture (B3_SHADOW_ALTERNATE). The kernel hands the quadrant's origin either way: the layer is
+// the quadrant's number (GLSL 3.30 indexes a sampler array only by a constant: a branch per layer).
 B3_SHADOW_LAYERS :: #config(B3_SHADOW_LAYERS, false)
 B3_SHADOW_ALTERNATE :: #config(B3_SHADOW_ALTERNATE, false)
 
 when B3_SHADOW_LAYERS {
     @(private)
-    SHADOW_SAMPLER :: "uniform sampler2DArrayShadow u_shadow;"
+    SHADOW_SAMPLER :: "uniform sampler2DShadow u_shadow; uniform sampler2DShadow u_shadow1; uniform sampler2DShadow u_shadow2; uniform sampler2DShadow u_shadow3;"
     @(private)
     SHADOW_TAP :: `float b3_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	float edge = 0.5 / float(size);
-	float layer = float(origin.x / size + 2 * (origin.y / size));
-	return texture(u_shadow, vec4(clamp(uv, edge, 1.0 - edge), layer, ref));
+	vec3 p = vec3(clamp(uv, edge, 1.0 - edge), ref);
+	int layer = origin.x / size + 2 * (origin.y / size);
+	if (layer == 0) return textureLod(u_shadow, p, 0.0);
+	if (layer == 1) return textureLod(u_shadow1, p, 0.0);
+	if (layer == 2) return textureLod(u_shadow2, p, 0.0);
+	return textureLod(u_shadow3, p, 0.0);
 }`
 } else {
     @(private)
@@ -317,6 +321,7 @@ KIND_DEFINES := [b3o.GpuKind]string{.CUBE = "#define CUBE\n", .SPHERE = "#define
 Program :: struct {
     shader: rl.Shader,
     view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, shadow, corners, light, ao, ao_on, look, a2c: i32,
+    shadow_layers: [3]i32,   // u_shadow1 .. 3 (B3_SHADOW_LAYERS)
 }
 
 Renderer :: struct {
@@ -365,6 +370,10 @@ programLoad :: proc(p: ^Program, vertex_main, fragment_main: string, define: str
     p.ibl = rl.GetShaderLocation(p.shader, "u_ibl")
     p.corners = rl.GetShaderLocation(p.shader, "u_corners")
     p.shadow = rl.GetShaderLocation(p.shader, "u_shadow")
+    when B3_SHADOW_LAYERS {
+        names: [3]cstring = {"u_shadow1", "u_shadow2", "u_shadow3"}
+        for name, i in names { p.shadow_layers[i] = rl.GetShaderLocation(p.shader, name) }
+    }
     p.light = rl.GetShaderLocation(p.shader, "u_light")
     p.ao = rl.GetShaderLocation(p.shader, "u_ao")
     p.ao_on = rl.GetShaderLocation(p.shader, "u_ao_on")
@@ -458,6 +467,12 @@ programUse :: proc(r: ^Renderer, p: ^Program, frame: b3o.GpuFrame, view_proj: rl
     rr.ShadowMapBind(&r.shadow)
     shadow_unit: i32 = 1
     rlgl.SetUniform(p.shadow, &shadow_unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
+    when B3_SHADOW_LAYERS {
+        // layers 1 .. 3 at units 3 .. 5 (2 is the visibility)
+        layer_units: [3]i32 = {3, 4, 5}
+        rr.ShadowMapBindLayers(&r.shadow, {1, 3, 4, 5})
+        for i in 0 ..< 3 { rlgl.SetUniform(p.shadow_layers[i], &layer_units[i], i32(rl.ShaderUniformDataType.SAMPLER2D), 1) }
+    }
     // the visibility of this frame; without it the atlas keeps the sampler on a float texture and the shader reads 1
     ao_on: f32 = 1 if r.ao.result != 0 && frame.ao else 0
     rlgl.ActiveTextureSlot(2)
