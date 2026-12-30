@@ -58,7 +58,7 @@ Every library below has its own `AGENTS.md` (`CLAUDE.md` there only imports it) 
 - No hidden allocations: user provides buffers/slices (`TilemapInit(position, size, tile_size, buffer)`). Per frame work uses fixed storage or temp memory; fail instead of growing.
 - Performance comes first: allocate once at the top level.
 - Libraries that run in a browser (`js_wasm32`) keep `core:os` and threads behind `#+build !js`.
-- Memory strategy: before designing or reviewing anything that allocates read `.claude/skills/odin-memory-management/SKILL.md`; before writing slot, free list or index bookkeeping read `.claude/skills/odin-handle-map/SKILL.md`. Claude Code loads both as skills by itself; other agents open the files.
+- Memory strategy: before designing or reviewing anything that allocates read `.claude/skills/odin-memory-management/SKILL.md` (lifetime groups, the allocator ladder, the review checklist; the allocators one by one and virtual memory, after Ginger Bill's "Memory Allocation Strategies", in `allocation-strategies.md` beside it, read when choosing or writing an allocator); before writing slot, free list or index bookkeeping read `.claude/skills/odin-handle-map/SKILL.md`. Claude Code loads both as skills by itself; other agents open the files.
 - Procedures are PascalCase prefixed by the abstraction: `TilemapGetTile`, `TileAtlasInit`, `AutotileRuleUpdateCell`, `DualGridUpdateTilemap`. Constants are UPPER_CASE (`TILE_EMPTY`). Types are PascalCase.
 - Typed locals: `name:Type = value`. `assert` for preconditions. Comments describe each proc and non-obvious steps.
 - Demo code uses snake_case procs.
