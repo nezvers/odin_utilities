@@ -4,18 +4,19 @@ package ui_default
 
 import hm "core:container/handle_map"
 import ui ".."
+import ui_timeline "../widgets/timeline"
 
 DrawOverview :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
-    overview: ^ui.Overview = cast(^ui.Overview)info.user
+    overview: ^ui_timeline.Overview = cast(^ui_timeline.Overview)info.user
     rect: ui.Rect = info.rect
     FocusRing(painter, info)
     FillRoundedBorder(painter, rect, theme.rounding, theme.track, theme.border, theme.border_width, theme.max_radius)
     if overview == nil { return }
-    total: f64 = ui.OverviewTotal(overview)
+    total: f64 = ui_timeline.OverviewTotal(overview)
     inner: ui.Rect = ui.RectShrink(rect, 2)
-    sections: []ui.OverviewSection = ui.OverviewSections(overview)
+    sections: []ui_timeline.OverviewSection = ui_timeline.OverviewSections(overview)
     band: f32 = min(inner.w * 0.3, info.font_size + 2) if len(sections) > 0 else 0
     lanes: ui.Rect = {inner.x, inner.y + band, inner.z, inner.w - band}
     for section in sections {
@@ -27,7 +28,7 @@ DrawOverview :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     }
     it := hm.iterator_make(&overview.timeline.clips)
     for clip, _ in hm.iterate(&it) {
-        block, ok := ui.OverviewClipRect(overview, lanes, clip)
+        block, ok := ui_timeline.OverviewClipRect(overview, lanes, clip)
         if !ok { continue }
         color: ui.Color = clip.color if clip.color.a > 0 else theme.accent
         painter.fill_rect(painter, block, ui.ColorLerp(theme.track, color, 0.8))

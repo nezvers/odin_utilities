@@ -239,7 +239,6 @@ TextData :: struct {
 // ------------------------------------------------------------------------------------------------------------------------
 // What the context keeps of an element during one frame
 
-@(private)
 Element :: struct {
     id: Id,
     decl: Decl,
@@ -283,7 +282,6 @@ Command :: struct {
 }
 
 // Where the pointer can land, in draw order, kept from one frame to the next: the pointer of the next frame is tested against it
-@(private)
 HitBox :: struct {
     id: Id,
     rect: Rect,
@@ -384,7 +382,6 @@ Input :: struct {
 
 StateHandle :: hm.Handle32
 
-@(private)
 WidgetState :: struct {
     handle: StateHandle,            // the handle map needs this field
     id: Id,

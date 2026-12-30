@@ -26,7 +26,6 @@ MeasureCache :: struct {
 }
 
 // The size of `text` at `font_size`, from the cache when it has it.
-@(private)
 measureText :: proc(ctx: ^Context, text: string, font_size: f32) -> Vec2 {
     // FNV-1a over the bytes, the size mixed in; 0 is kept for an empty slot
     hash: u64 = 14695981039346656037

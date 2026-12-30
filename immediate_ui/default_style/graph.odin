@@ -6,6 +6,7 @@ package ui_default
 import "core:math"
 import hm "core:container/handle_map"
 import ui ".."
+import ui_graph "../widgets/graph"
 
 // What a data type looks like when its port has no color of its own: a few distinct hues, repeating.
 GRAPH_PALETTE :: [6]ui.Color{
@@ -34,18 +35,18 @@ GraphStyleInstall :: proc(style: ^ui.Style) {
     style.procs[.GRAPH_NODE] = DrawGraphNode
     style.procs[.GRAPH_PIN] = DrawGraphPin
     style.procs[.GRAPH_MINIMAP] = DrawGraphMinimap
-    ui.GraphStyleOf(style).draw_cable = DrawCable
-    ui.GraphStyleOf(style).draw_tie = DrawTie
+    ui_graph.GraphStyleOf(style).draw_cable = DrawCable
+    ui_graph.GraphStyleOf(style).draw_tie = DrawTie
 }
 
 DrawGraph :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     painter.fill_rect(painter, info.rect, theme.track)
-    frame: ^ui.GraphFrame = cast(^ui.GraphFrame)info.user
+    frame: ^ui_graph.GraphFrame = cast(^ui_graph.GraphFrame)info.user
     if frame == nil { return }
     // a grid that moves with the view
-    zoom: f32 = ui.GraphViewZoom(frame.view)
+    zoom: f32 = ui_graph.GraphViewZoom(frame.view)
     grid: f32 = frame.style.grid * zoom
     origin: ui.Vec2 = frame.view.origin * zoom
     line: ui.Color = ui.ColorLerp(theme.track, theme.border, 0.35)
@@ -57,11 +58,11 @@ DrawGraph :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     for y := first_y; y < info.rect.w; y += grid {
         painter.fill_rect(painter, {info.rect.x, info.rect.y + y, info.rect.z, 1}, line)
     }
-    ui.GraphDrawLinks(ctx, info)
+    ui_graph.GraphDrawLinks(ctx, info)
 }
 
 DrawGraphOverlay :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
-    ui.GraphDrawOverlay(ctx, info)
+    ui_graph.GraphDrawOverlay(ctx, info)
 }
 
 DrawGraphNode :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
@@ -97,14 +98,14 @@ DrawGraphMinimap :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     FillRoundedBorder(painter, info.rect, theme.panel_rounding, theme.track, theme.border, theme.border_width, theme.max_radius)
-    data: ^ui.GraphMinimapData = cast(^ui.GraphMinimapData)info.user
+    data: ^ui_graph.GraphMinimapData = cast(^ui_graph.GraphMinimapData)info.user
     if data == nil { return }
-    scale, offset := ui.GraphMinimapTransform(data.content, info.rect)
+    scale, offset := ui_graph.GraphMinimapTransform(data.content, info.rect)
     inner: ui.Rect = ui.RectShrink(info.rect, 1)
     // the cables first (thin lines between the pins), then the nodes
     it := hm.iterator_make(&data.graph.links)
     for link, _ in hm.iterate(&it) {
-        from, to: ^ui.Port = ui.GraphPort(data.graph, link.from), ui.GraphPort(data.graph, link.to)
+        from, to: ^ui_graph.Port = ui_graph.GraphPort(data.graph, link.from), ui_graph.GraphPort(data.graph, link.to)
         if from == nil || to == nil || !from.anchor_known || !to.anchor_known { continue }
         a: ui.Vec2 = offset + (from.anchor - {data.content.x, data.content.y}) * scale
         b: ui.Vec2 = offset + (to.anchor - {data.content.x, data.content.y}) * scale
@@ -124,7 +125,7 @@ DrawGraphMinimap :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 // A cable as straight quads along its route (the flattened pieces): wider while it is hovered, selected or dragged, faint while its end is picked up.
-DrawCable :: proc(ctx: ^ui.Context, cable: ^ui.CableDraw) {
+DrawCable :: proc(ctx: ^ui.Context, cable: ^ui_graph.CableDraw) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     color: ui.Color = graphColor(cable.color, cable.from_type)
@@ -135,8 +136,8 @@ DrawCable :: proc(ctx: ^ui.Context, cable: ^ui.CableDraw) {
         color = ui.ColorLerp(color, ui.Color{255, 255, 255, 255}, 0.5)
     }
     if .DISABLED in cable.flags { color.a = 70 }
-    points: [ui.CABLE_MAX_SEGMENTS * ui.CABLE_PIECES + 1]ui.Vec2
-    flat: []ui.Vec2 = ui.CableFlatten(cable.route, points[:])
+    points: [ui_graph.CABLE_MAX_SEGMENTS * ui_graph.CABLE_PIECES + 1]ui.Vec2
+    flat: []ui.Vec2 = ui_graph.CableFlatten(cable.route, points[:])
     if SmoothReady(painter) {
         RouteLine(painter, cable.route, width, color)     // one soft edged stroke, round ends, as many pieces as the curve needs
     } else {
@@ -167,7 +168,7 @@ DrawCable :: proc(ctx: ^ui.Context, cable: ^ui.CableDraw) {
 }
 
 // A strap across the cables with a round head at its +normal end (the handle that turns it); lanes show as small marks.
-DrawTie :: proc(ctx: ^ui.Context, tie: ^ui.TieDraw) {
+DrawTie :: proc(ctx: ^ui.Context, tie: ^ui_graph.TieDraw) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     color: ui.Color = tie.color if tie.color.a > 0 else theme.text_dim

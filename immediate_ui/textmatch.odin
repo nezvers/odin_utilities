@@ -8,7 +8,6 @@ completeLower :: proc "contextless" (character: u8) -> u8 {
 }
 
 // Where `part` is in `text`, whatever the case of the letters (ASCII): the first place, -1 when it is not there
-@(private)
 completeFind :: proc "contextless" (text: string, part: string) -> int {
     if len(part) == 0 { return 0 }
     if len(part) > len(text) { return -1 }
@@ -26,14 +25,12 @@ completeFind :: proc "contextless" (text: string, part: string) -> int {
 }
 
 // `text` has `part` in it
-@(private)
 completeContains :: proc "contextless" (text: string, part: string) -> bool {
     return completeFind(text, part) >= 0
 }
 
 // How well an item matches, the best first: 0 it starts with the word, 1 the word starts a part of it (after a dot, a dash, a slash, a space, an underscore, or at a
 // capital after a small letter), 2 it is somewhere inside. -1: it does not match.
-@(private)
 completeTier :: proc "contextless" (text: string, part: string) -> int {
     at: int = completeFind(text, part)
     if at < 0 { return -1 }

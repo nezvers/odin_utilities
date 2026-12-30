@@ -1,23 +1,24 @@
 package ui_default
 
-// The waveform view (ui.UiWaveform): a ruler of time, the samples as a min / max column per pixel around a centre line, the selected region tinted, markers with their names and the
+// The waveform view (ui_audio.UiWaveform): a ruler of time, the samples as a min / max column per pixel around a centre line, the selected region tinted, markers with their names and the
 // playhead. The arithmetic is immediate_ui/waveform.odin, so the pointer and the picture agree.
 
 import "core:fmt"
 import "core:math"
 import ui ".."
+import ui_audio "../widgets/audio"
 
 DrawWaveform :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
-    view: ^ui.WaveformView = cast(^ui.WaveformView)info.user
+    view: ^ui_audio.WaveformView = cast(^ui_audio.WaveformView)info.user
     if view == nil || view.wave == nil { return }
-    wave: ^ui.Waveform = view.wave
+    wave: ^ui_audio.Waveform = view.wave
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
-    areas: ui.WaveAreas = ui.WaveformAreas(info.rect)
+    areas: ui_audio.WaveAreas = ui_audio.WaveformAreas(info.rect)
     body: ui.Rect = areas.body
     if body.z <= 0 || body.w <= 0 { return }
     size: f32 = info.font_size * 0.85
-    spp: f64 = ui.WaveformSamplesPerPixel(wave, view, areas)
+    spp: f64 = ui_audio.WaveformSamplesPerPixel(wave, view, areas)
     total: f64 = f64(len(wave.samples))
     painter.fill_rect(painter, info.rect, theme.panel)
     painter.fill_rect(painter, body, theme.track)
@@ -38,9 +39,9 @@ DrawWaveform :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         if done { break }
     }
     if wave.sample_rate <= 0 { step = max(math.round(step), 1) }
-    tick: f64 = math.ceil(ui.WaveformSampleAt(wave, view, areas, body.x) / unit / step) * step
+    tick: f64 = math.ceil(ui_audio.WaveformSampleAt(wave, view, areas, body.x) / unit / step) * step
     for ; ; tick += step {
-        x: f32 = ui.WaveformX(wave, view, areas, tick * unit)
+        x: f32 = ui_audio.WaveformX(wave, view, areas, tick * unit)
         if x >= body.x + body.z { break }
         if tick * unit > total { break }
         painter.fill_rect(painter, {x, areas.ruler.y + areas.ruler.w - 6, 1, 6}, theme.text_dim)
@@ -51,8 +52,8 @@ DrawWaveform :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
     // the selected region under the columns
     if view.has_selection {
-        left: f32 = clamp(ui.WaveformX(wave, view, areas, view.selection_start), body.x, body.x + body.z)
-        right: f32 = clamp(ui.WaveformX(wave, view, areas, view.selection_end), body.x, body.x + body.z)
+        left: f32 = clamp(ui_audio.WaveformX(wave, view, areas, view.selection_start), body.x, body.x + body.z)
+        right: f32 = clamp(ui_audio.WaveformX(wave, view, areas, view.selection_end), body.x, body.x + body.z)
         if right > left { painter.fill_rect(painter, {left, body.y, right - left, body.w}, {theme.accent.r, theme.accent.g, theme.accent.b, 45}) }
     }
 
@@ -62,7 +63,7 @@ DrawWaveform :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         if first >= total { break }
         last: f64 = first + spp
         first_index: int = int(first)
-        low, high: f32 = ui.WaveformRange(wave, first_index, max(int(math.ceil(last)), first_index + 1) + (1 if spp < 1 else 0))
+        low, high: f32 = ui_audio.WaveformRange(wave, first_index, max(int(math.ceil(last)), first_index + 1) + (1 if spp < 1 else 0))
         top: f32 = mid - clamp(high, -1, 1) * half
         bottom: f32 = mid - clamp(low, -1, 1) * half
         painter.fill_rect(painter, {body.x + column, top, 1, max(bottom - top, 1)}, theme.accent)
@@ -70,8 +71,8 @@ DrawWaveform :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
     // the markers
     for i in 0 ..< wave.marker_count {
-        marker: ui.WaveMarker = wave.markers[i]
-        x: f32 = ui.WaveformX(wave, view, areas, marker.position)
+        marker: ui_audio.WaveMarker = wave.markers[i]
+        x: f32 = ui_audio.WaveformX(wave, view, areas, marker.position)
         if x < body.x || x >= body.x + body.z { continue }
         color: ui.Color = theme.warning
         if i == view.hover_marker { color = theme.text }
@@ -88,7 +89,7 @@ DrawWaveform :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
     // the playhead
     if view.show_playhead {
-        x: f32 = ui.WaveformX(wave, view, areas, view.playhead)
+        x: f32 = ui_audio.WaveformX(wave, view, areas, view.playhead)
         if x >= body.x && x < body.x + body.z { painter.fill_rect(painter, {x, areas.ruler.y, 1.5, info.rect.w}, {250, 180, 60, 255}) }
     }
 }

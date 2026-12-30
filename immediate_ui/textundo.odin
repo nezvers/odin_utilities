@@ -42,14 +42,12 @@ textUndoText :: proc(undo: ^TextUndo, index: int) -> []u8 {
     return undo.pool[entry.offset:entry.offset + entry.length]
 }
 
-@(private)
 textUndoReset :: proc(undo: ^TextUndo) {
     undo.count, undo.current, undo.used, undo.kind, undo.closed = 0, 0, 0, .NONE, false
 }
 
 // Keeps the text as the newest state (the ones after `current` are dropped: a new edit ends what a redo would bring). When the pool or the list is full the oldest states go; the offsets
 // are contiguous (a state starts where the one before it ends), so a drop moves the pool down by the size of the oldest.
-@(private)
 textUndoPush :: proc(undo: ^TextUndo, text: []u8, cursor: int, anchor: int) {
     undo.count = undo.current + 1 if undo.count > 0 else 0
     undo.used = 0
@@ -73,7 +71,6 @@ textUndoPush :: proc(undo: ^TextUndo, text: []u8, cursor: int, anchor: int) {
 }
 
 // What the keyboard does to a focused field (textFieldEditKeys), with its history around it.
-@(private)
 textFieldEdit :: proc(ctx: ^Context, state: ^WidgetState, buffer: []u8, length: ^int, multiline: bool = false, read_only: bool = false) -> (changed: bool, submitted: bool) {
     undo: ^TextUndo = &ctx.text_undo
     fits: bool = length^ * 2 <= len(undo.pool)

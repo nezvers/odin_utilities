@@ -1,11 +1,12 @@
 #+private file
 package demo_common
 
-// The two graph editors of an audio program: the frequency response graph with draggable band nodes (an equalizer, `ui.UiFreqGraph`) and the waveform view with a ruler, selection and
-// markers (`ui.UiWaveform`). The script drags a node down and selects a region of the wave.
+// The two graph editors of an audio program: the frequency response graph with draggable band nodes (an equalizer, `ui_audio.UiFreqGraph`) and the waveform view with a ruler, selection and
+// markers (`ui_audio.UiWaveform`). The script drags a node down and selects a region of the wave.
 
 import "core:math"
 import ui ".."
+import ui_audio "../widgets/audio"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -18,15 +19,15 @@ demo_editors: kit.Demo = {
 
 State :: struct {
     app: UiDemo,
-    eq: ui.FreqGraph,
-    eq_view: ui.FreqGraphView,
-    eq_bands: [6]ui.FreqBand,
+    eq: ui_audio.FreqGraph,
+    eq_view: ui_audio.FreqGraphView,
+    eq_bands: [6]ui_audio.FreqBand,
     spectrum: [256]f32,
-    wave: ui.Waveform,
-    wave_view: ui.WaveformView,
+    wave: ui_audio.Waveform,
+    wave_view: ui_audio.WaveformView,
     samples: [96000]f32,
-    peaks: [512]ui.WavePeak,
-    markers: [8]ui.WaveMarker,
+    peaks: [512]ui_audio.WavePeak,
+    markers: [8]ui_audio.WaveMarker,
 }
 
 state: State
@@ -35,11 +36,11 @@ init :: proc(ctx: ^kit.Context) {
     state = {}
     ui_demo_init(&state.app)
     ctx.background = {17, 19, 21, 255}
-    ui.FreqGraphInit(&state.eq, state.eq_bands[:], 48000)
-    ui.FreqGraphAdd(&state.eq, .LOW_CUT, 40, 0, 0.707)
-    ui.FreqGraphAdd(&state.eq, .BELL, 250, -3, 1.2)
-    ui.FreqGraphAdd(&state.eq, .BELL, 1000, 6, 1)
-    ui.FreqGraphAdd(&state.eq, .HIGH_SHELF, 8000, -4, 0.7)
+    ui_audio.FreqGraphInit(&state.eq, state.eq_bands[:], 48000)
+    ui_audio.FreqGraphAdd(&state.eq, .LOW_CUT, 40, 0, 0.707)
+    ui_audio.FreqGraphAdd(&state.eq, .BELL, 250, -3, 1.2)
+    ui_audio.FreqGraphAdd(&state.eq, .BELL, 1000, 6, 1)
+    ui_audio.FreqGraphAdd(&state.eq, .HIGH_SHELF, 8000, -4, 0.7)
     state.eq.spectrum = state.spectrum[:]
     for i in 0 ..< len(state.spectrum) {
         f: f32 = f32(i) / f32(len(state.spectrum) - 1) * 24000
@@ -51,10 +52,10 @@ init :: proc(ctx: ^kit.Context) {
         burst: f64 = math.exp(-math.mod(t, 0.5) * 9)
         state.samples[i] = f32(0.8 * burst * math.sin(t * 2 * math.PI * 220 * (1 + 2 * burst)) + 0.12 * math.sin(t * 2 * math.PI * 55))
     }
-    ui.WaveformInit(&state.wave, state.samples[:], 48000, state.markers[:])
-    ui.WaveformBuildPeaks(&state.wave, state.peaks[:], 256)
-    ui.WaveformAddMarker(&state.wave, 24000, "Hit")
-    ui.WaveformAddMarker(&state.wave, 72000, "Drop")
+    ui_audio.WaveformInit(&state.wave, state.samples[:], 48000, state.markers[:])
+    ui_audio.WaveformBuildPeaks(&state.wave, state.peaks[:], 256)
+    ui_audio.WaveformAddMarker(&state.wave, 24000, "Hit")
+    ui_audio.WaveformAddMarker(&state.wave, 72000, "Drop")
     state.wave_view.show_playhead, state.wave_view.playhead = true, 12000
 }
 
@@ -62,8 +63,8 @@ draw :: proc(ctx: ^kit.Context) {
     ui_demo_begin(&state.app, ctx)
     c: ^ui.Context = &state.app.ctx
     if ui.UiPanel(c, "editors", {size = {ui.Fixed(520), ui.Fixed(450)}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(10), gap = 10}) {
-        ui.UiFreqGraph(c, "eq", &state.eq, &state.eq_view, {ui.Fixed(500), ui.Fixed(260)})
-        ui.UiWaveform(c, "wave", &state.wave, &state.wave_view, {ui.Fixed(500), ui.Fixed(160)})
+        ui_audio.UiFreqGraph(c, "eq", &state.eq, &state.eq_view, {ui.Fixed(500), ui.Fixed(260)})
+        ui_audio.UiWaveform(c, "wave", &state.wave, &state.wave_view, {ui.Fixed(500), ui.Fixed(160)})
     }
     ui_demo_end(&state.app)
 }
@@ -77,7 +78,7 @@ script: []kit.Step = {
     kit.Drag({299, 95}, {299, 140}, 8),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        band: ui.FreqBand = state.eq_bands[2]
+        band: ui_audio.FreqBand = state.eq_bands[2]
         return band.gain < 0 && abs(band.frequency - 1000) < 40
     }, "dragging the node down lowers the gain and keeps the frequency"),
     kit.Drag({120, 370}, {260, 370}, 8),

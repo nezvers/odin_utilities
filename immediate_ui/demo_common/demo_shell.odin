@@ -10,6 +10,7 @@ package demo_common
 
 import "core:strings"
 import ui ".."
+import ui_date "../widgets/date"
 import ui_default "../default_style"
 import kit "../../demo_kit"
 import icons "../../icon_font"
@@ -98,7 +99,7 @@ State :: struct {
     renamed: int,
     // 12_applet
     minutes: int,
-    date: ui.Date,
+    date: ui_date.Date,
 }
 
 state: State
@@ -499,7 +500,7 @@ clock :: proc(c: ^ui.Context) {
     ui.UiIcon(c, lucide(.CLOCK))
     ui.UiLabel(c, ui.UiFormat(c, "%02d:%02d", state.minutes / 60, state.minutes % 60))
     state.ids[ID_DAY] = ui.UiId(c, "##calendar")
-    ui.UiDateField(c, "##calendar", &state.date, {ui.Fixed(150), {}})
+    ui_date.UiDateField(c, "##calendar", &state.date, {ui.Fixed(150), {}})
     ui.ElementClose(c)
     ui.ElementClose(c)
     ui.UiLabelDim(c, ui.UiFormat(c, "%04d-%02d-%02d", state.date.year, state.date.month, state.date.day))

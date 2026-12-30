@@ -13,7 +13,6 @@ package ui
 
 HISTORY_LABEL_MAX :: 32
 
-@(private)
 historyLabelSet :: proc(label: ^[HISTORY_LABEL_MAX]u8, length: ^int, text: string) {
     length^ = min(len(text), HISTORY_LABEL_MAX)
     copy(label[:length^], text)

@@ -8,6 +8,13 @@ import "core:fmt"
 import "core:math"
 import "core:testing"
 import ui ".."
+import ui_audio "../widgets/audio"
+import ui_chart "../widgets/chart"
+import ui_date "../widgets/date"
+import ui_rich "../widgets/rich"
+import ui_terminal "../widgets/terminal"
+import ui_text "../widgets/text"
+import ui_tree "../widgets/tree"
 import icons "../../icon_font"
 
 @(private = "file")
@@ -109,22 +116,22 @@ Everything :: struct {
     off: bool,
     value: f32,
     pan: f32,
-    roll: ui.PianoRoll,
-    roll_view: ui.PianoRollView,
-    roll_notes: [4]ui.PianoNote,
+    roll: ui_audio.PianoRoll,
+    roll_view: ui_audio.PianoRollView,
+    roll_notes: [4]ui_audio.PianoNote,
     number: int,
     choice: int,
     text: [32]u8,
     text_length: int,
     area: [64]u8,
     area_length: int,
-    date: ui.Date,
+    date: ui_date.Date,
     minutes: int,
-    chart: ui.ChartView,
-    points: [5]ui.ChartPoint,
-    series: [1]ui.ChartSeries,
-    tree: ui.Tree,
-    tree_view: ui.TreeView,
+    chart: ui_chart.ChartView,
+    points: [5]ui_chart.ChartPoint,
+    series: [1]ui_chart.ChartSeries,
+    tree: ui_tree.Tree,
+    tree_view: ui_tree.TreeView,
     plot: [4]f32,                   // kept here: a plot draws from its numbers when the frame is rendered
     open: bool,
     modal: bool,
@@ -147,18 +154,18 @@ everythingInit :: proc(e: ^Everything, theme: Theme, with_icons: bool) {
     e.plot = {1, 3, 2, 5}
     e.chord = {{.CTRL}, 5}
     e.code_length = copy(e.code[:], "total: int = 42 // sum")
-    ui.ChartViewInit(&e.chart)
+    ui_chart.ChartViewInit(&e.chart)
     e.points = {{0, 10}, {1, 30}, {2, 20}, {3, 45}, {4, 25}}
     e.series = {{name = "Sales", points = e.points[:]}}
-    ui.PianoRollInit(&e.roll, e.roll_notes[:])
-    ui.PianoRollAdd(&e.roll, 0, 1, 80)
-    ui.PianoRollAdd(&e.roll, 1, 2, 77)
+    ui_audio.PianoRollInit(&e.roll, e.roll_notes[:])
+    ui_audio.PianoRollAdd(&e.roll, 0, 1, 80)
+    ui_audio.PianoRollAdd(&e.roll, 1, 2, 77)
     e.roll_view = {snap = 0.5, scale_mask = 0b101010110101, show_playhead = true, playhead = 1}
-    ui.TreeInit(&e.tree)
-    ui.TreeViewInit(&e.tree_view)
-    folder, _ := ui.TreeAdd(&e.tree, {}, "folder", branch = true, icon = .FOLDER)
-    ui.TreeAdd(&e.tree, folder, "note", icon = .TEXT)
-    ui.TreeExpand(&e.tree, folder)
+    ui_tree.TreeInit(&e.tree)
+    ui_tree.TreeViewInit(&e.tree_view)
+    folder, _ := ui_tree.TreeAdd(&e.tree, {}, "folder", branch = true, icon = .FOLDER)
+    ui_tree.TreeAdd(&e.tree, folder, "note", icon = .TEXT)
+    ui_tree.TreeExpand(&e.tree, folder)
 }
 
 // One frame with the widgets of the library, rendered into the recorder
@@ -183,9 +190,9 @@ everythingFrame :: proc(e: ^Everything, input: ui.Input = {mouse_position = {-10
         ui.UiSwitch(c, "switch on", &e.on)
         ui.UiSwitch(c, "switch off", &e.off, disabled = true)
         ui.UiSlider(c, "slider", &e.value)
-        ui.UiValueBar(c, "value bar", &e.value)
-        ui.UiValueBar(c, "pan bar", &e.pan, ui.ValueBarPan())
-        if ui.UiTagged(c, "modulation") { ui.UiValueBar(c, "modulation bar", &e.value) }
+        ui_audio.UiValueBar(c, "value bar", &e.value)
+        ui_audio.UiValueBar(c, "pan bar", &e.pan, ui_audio.ValueBarPan())
+        if ui.UiTagged(c, "modulation") { ui_audio.UiValueBar(c, "modulation bar", &e.value) }
         ui.UiProgress(c, "progress", e.value)
         if ui.UiTagged(c, "thin") {
             ui.UiSlider(c, "thin slider", &e.value)
@@ -222,10 +229,10 @@ everythingFrame :: proc(e: ^Everything, input: ui.Input = {mouse_position = {-10
         ui.UiPlotHistogram(c, "histogram", e.plot[:])
         if ui.UiCollapsing(c, "section header", true) { ui.UiLabel(c, "inside") }
         if ui.UiTreeNode(c, "tree node", true) { ui.UiLabel(c, "leaf") }
-        ui.UiTree(c, "tree", &e.tree, &e.tree_view, {ui.Grow(), ui.Fixed(80)})
-        ui.UiDateField(c, "date", &e.date)
-        ui.UiTimeField(c, "time", &e.minutes)
-        ui.UiChart(c, "line chart", &e.chart, e.series[:], .LINE, nil, {ui.Fixed(400), ui.Fixed(160)})
+        ui_tree.UiTree(c, "tree", &e.tree, &e.tree_view, {ui.Grow(), ui.Fixed(80)})
+        ui_date.UiDateField(c, "date", &e.date)
+        ui_date.UiTimeField(c, "time", &e.minutes)
+        ui_chart.UiChart(c, "line chart", &e.chart, e.series[:], .LINE, nil, {ui.Fixed(400), ui.Fixed(160)})
         if ui.UiCard(c, "Card") { ui.UiLabel(c, "in the card") }
         if ui.UiScroll(c, "scroll", {ui.Grow(), ui.Fixed(40)}) {
             for i in 0 ..< 6 { ui.UiLabel(c, ui.UiFormat(c, "line %d", i)) }
@@ -234,10 +241,10 @@ everythingFrame :: proc(e: ^Everything, input: ui.Input = {mouse_position = {-10
             if ui.UiMenu(c, "File") { ui.UiMenuItem(c, "New", "Ctrl+N") }
         }
         // texts with styles inside, a shortcut, code with colors, bubbles
-        ui.UiMarkdown(c, "# Heading\n\nwith **strong**, *slanted*, `inline` and a [link](x)\n\n- entry\n\n> quoted\n\n| Head | Two |\n|---|---|\n| cell | 2 |\n\n```\nfenced\n```\n\n---")
-        ui.UiRichText(c, "rich", "a **bold** bubble text", 1, 200)
+        ui_rich.UiMarkdown(c, "# Heading\n\nwith **strong**, *slanted*, `inline` and a [link](x)\n\n- entry\n\n> quoted\n\n| Head | Two |\n|---|---|\n| cell | 2 |\n\n```\nfenced\n```\n\n---")
+        ui_rich.UiRichText(c, "rich", "a **bold** bubble text", 1, 200)
         ui.UiShortcutField(c, "shortcut", &e.chord, {}, proc(key: u16) -> string { return "K" })
-        ui.UiTextArea(c, "code", e.code[:], &e.code_length, {ui.Fixed(300), ui.Fixed(60)}, false, false, ui.HighlightCode)
+        ui_text.UiTextArea(c, "code", e.code[:], &e.code_length, {ui.Fixed(300), ui.Fixed(60)}, false, false, ui_text.HighlightCode)
         for mine in ([2]bool{false, true}) {
             ui.UiPushTag(c, "bubble")
             if mine { ui.UiPushTag(c, "mine") }
@@ -512,11 +519,11 @@ test_a_reversed_run_is_drawn_in_the_colors_of_the_theme_swapped :: proc(t: ^test
         for _ in 0 ..< 2 {
             test.recorder = {wanted = {0 = "plain", 1 = "green", 2 = "red"}}
             ui.UiBegin(&test.ctx, {mouse_position = {-100, -100}}, 1.0 / 60, {800, 600}, &test.style)
-            if ui.UiWindow(&test.ctx, "window", {0, 0}, {ui.Fixed(500), {}}) { ui.UiAnsiText(&test.ctx, "\x1b[7mplain\x1b[0m \x1b[32;7mgreen\x1b[0m \x1b[41mred\x1b[0m") }
+            if ui.UiWindow(&test.ctx, "window", {0, 0}, {ui.Fixed(500), {}}) { ui_terminal.UiAnsiText(&test.ctx, "\x1b[7mplain\x1b[0m \x1b[32;7mgreen\x1b[0m \x1b[41mred\x1b[0m") }
             ui.UiEnd(&test.ctx)
             ui.UiRender(&test.ctx)
         }
-        dark: [16]ui.Color = ui.ANSI_COLORS_DARK
+        dark: [16]ui.Color = ui_terminal.ANSI_COLORS_DARK
         // the reversed run without colors: its text in the panel color on a ground in the text color
         testing.expect_value(t, test.recorder.colors[0], theme.panel)
         testing.expect_value(t, test.recorder.colors[1], theme.panel)
@@ -775,7 +782,7 @@ test_the_style_draws_a_piano_roll :: proc(t: ^testing.T) {
             c: ^ui.Context = &e.ctx
             e.recorder = {}
             ui.UiBegin(c, {mouse_position = {-100, -100}}, 1.0 / 60, {800, 600}, &e.style)
-            ui.UiPianoRoll(c, "roll", &e.roll, &e.roll_view, {ui.Fixed(600), ui.Fixed(360)})
+            ui_audio.UiPianoRoll(c, "roll", &e.roll, &e.roll_view, {ui.Fixed(600), ui.Fixed(360)})
             ui.UiEnd(c)
             ui.UiRender(c)
         }
@@ -791,28 +798,28 @@ test_the_style_draws_a_frequency_graph_and_a_waveform :: proc(t: ^testing.T) {
         e: ^Everything = new(Everything)
         defer free(e)
         everythingInit(e, theme, true)
-        bands: [3]ui.FreqBand
-        graph: ui.FreqGraph
-        ui.FreqGraphInit(&graph, bands[:])
-        ui.FreqGraphAdd(&graph, .BELL, 1000, 4, 1)
-        ui.FreqGraphAdd(&graph, .LOW_CUT, 60)
+        bands: [3]ui_audio.FreqBand
+        graph: ui_audio.FreqGraph
+        ui_audio.FreqGraphInit(&graph, bands[:])
+        ui_audio.FreqGraphAdd(&graph, .BELL, 1000, 4, 1)
+        ui_audio.FreqGraphAdd(&graph, .LOW_CUT, 60)
         spectrum: [64]f32
         for &bin, i in spectrum { bin = -30 - f32(i) }
         graph.spectrum = spectrum[:]
-        graph_view: ui.FreqGraphView
+        graph_view: ui_audio.FreqGraphView
         samples: [4000]f32
         for &sample, i in samples { sample = f32(i % 100) / 100 - 0.5 }
-        wave: ui.Waveform
-        markers: [2]ui.WaveMarker
-        ui.WaveformInit(&wave, samples[:], 48000, markers[:])
-        ui.WaveformAddMarker(&wave, 1000, "Hit")
-        wave_view: ui.WaveformView = {has_selection = true, selection_start = 500, selection_end = 2000, show_playhead = true, playhead = 800}
+        wave: ui_audio.Waveform
+        markers: [2]ui_audio.WaveMarker
+        ui_audio.WaveformInit(&wave, samples[:], 48000, markers[:])
+        ui_audio.WaveformAddMarker(&wave, 1000, "Hit")
+        wave_view: ui_audio.WaveformView = {has_selection = true, selection_start = 500, selection_end = 2000, show_playhead = true, playhead = 800}
         for _ in 0 ..< 3 {
             c: ^ui.Context = &e.ctx
             e.recorder = {}
             ui.UiBegin(c, {mouse_position = {-100, -100}}, 1.0 / 60, {800, 700}, &e.style)
-            ui.UiFreqGraph(c, "eq", &graph, &graph_view, {ui.Fixed(600), ui.Fixed(300)})
-            ui.UiWaveform(c, "wave", &wave, &wave_view, {ui.Fixed(600), ui.Fixed(200)})
+            ui_audio.UiFreqGraph(c, "eq", &graph, &graph_view, {ui.Fixed(600), ui.Fixed(300)})
+            ui_audio.UiWaveform(c, "wave", &wave, &wave_view, {ui.Fixed(600), ui.Fixed(200)})
             ui.UiEnd(c)
             ui.UiRender(c)
         }
@@ -829,13 +836,13 @@ test_the_style_draws_a_mixer_fader_with_and_without_levels :: proc(t: ^testing.T
         defer free(e)
         everythingInit(e, theme, true)
         gain: f32 = -6
-        levels: ui.MixerLevels = {-20, -3, -10, 2}
+        levels: ui_audio.MixerLevels = {-20, -3, -10, 2}
         for _ in 0 ..< 3 {
             c: ^ui.Context = &e.ctx
             e.recorder = {}
             ui.UiBegin(c, {mouse_position = {-100, -100}}, 1.0 / 60, {400, 400}, &e.style)
-            ui.UiMixerFader(c, "with", &gain, &levels)
-            ui.UiMixerFader(c, "without", &gain)
+            ui_audio.UiMixerFader(c, "with", &gain, &levels)
+            ui_audio.UiMixerFader(c, "without", &gain)
             ui.UiEnd(c)
             ui.UiRender(c)
         }
@@ -863,13 +870,13 @@ test_the_style_draws_the_small_controls :: proc(t: ^testing.T) {
             c: ^ui.Context = &e.ctx
             e.recorder = {}
             ui.UiBegin(c, {mouse_position = {-100, -100}}, 1.0 / 60, {800, 700}, &e.style)
-            ui.UiRangeSlider(c, "range", &low, &high, 0, 100)
-            ui.UiXYPad(c, "xy", &x, &y, ghost = &ghost)
-            ui.UiWheel(c, "wheel", &bend)
+            ui_audio.UiRangeSlider(c, "range", &low, &high, 0, 100)
+            ui_audio.UiXYPad(c, "xy", &x, &y, ghost = &ghost)
+            ui_audio.UiWheel(c, "wheel", &bend)
             ui.UiScrollBar(c, "bar", &offset, 1000, 200, true, {ui.Fixed(200), {}})
             ui.UiScrollBar(c, "full", &offset, 100, 200, false, {{}, ui.Fixed(60)})
-            ui.UiKeyboard(c, "keys", 48, 72, &lit, 0, {ui.Fixed(400), ui.Fixed(80)})
-            ui.UiStepGrid(c, "steps", cells[:], 2, 8, 2, 4, 1, {ui.Fixed(200), ui.Fixed(40)})
+            ui_audio.UiKeyboard(c, "keys", 48, 72, &lit, 0, {ui.Fixed(400), ui.Fixed(80)})
+            ui_audio.UiStepGrid(c, "steps", cells[:], 2, 8, 2, 4, 1, {ui.Fixed(200), ui.Fixed(40)})
             ui.UiEnd(c)
             ui.UiRender(c)
         }

@@ -10,6 +10,7 @@ package demo_common
 import "core:math"
 import "core:strings"
 import ui ".."
+import ui_text "../widgets/text"
 import ui_default "../default_style"
 import kit "../../demo_kit"
 
@@ -472,7 +473,7 @@ draw :: proc(ctx: ^kit.Context) {
     if ui.UiMenu(c, "Emoji##picker") {
         chosen, picked := picker(c)
         if picked {
-            if ui.UiTextInsert(c, state.ids[ID_COMPOSER], state.composer[:], &state.composer_length, shortcode(c, chosen, state.tone)) {
+            if ui_text.UiTextInsert(c, state.ids[ID_COMPOSER], state.composer[:], &state.composer_length, shortcode(c, chosen, state.tone)) {
                 state.inserted += 1
                 remember(chosen)
             }

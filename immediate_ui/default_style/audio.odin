@@ -4,6 +4,7 @@ package ui_default
 
 import "core:math"
 import ui ".."
+import ui_audio "../widgets/audio"
 
 KNOB_START :: f32(math.PI * 0.75)           // the arc starts bottom left and goes round the top to the bottom right (270 degrees)
 KNOB_SWEEP :: f32(math.PI * 1.5)
@@ -61,7 +62,7 @@ DrawFader :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         painter.fill_rect(painter, {rect.x + rect.z - 2, rect.y, 2, rect.w}, accent)
     }
     groove_width: f32 = max(rect.z * 0.18, 3)
-    handle_height: f32 = ui.FaderHandleHeight(rect.z)
+    handle_height: f32 = ui_audio.FaderHandleHeight(rect.z)
     run: f32 = rect.w - handle_height
     center_x: f32 = rect.x + rect.z * 0.5
     groove: ui.Rect = {center_x - groove_width * 0.5, rect.y + handle_height * 0.5, groove_width, run}

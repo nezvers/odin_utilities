@@ -335,7 +335,6 @@ hoverUpdate :: proc(ctx: ^Context) {
 // ------------------------------------------------------------------------------------------------------------------------
 // The state of widgets: a handle map of fixed size, found by id through a small table (rebuilt at the end of every frame)
 
-@(private)
 stateFind :: proc(ctx: ^Context, id: Id) -> ^WidgetState {
     if id == 0 { return nil }
     slot: int = int(u32(id) % u32(len(ctx.state_slots)))
@@ -353,7 +352,6 @@ stateFind :: proc(ctx: ^Context, id: Id) -> ^WidgetState {
 }
 
 // The state of a widget, made when it is not there yet. It lives while the widget is declared every frame.
-@(private)
 stateGet :: proc(ctx: ^Context, id: Id) -> ^WidgetState {
     state: ^WidgetState = stateFind(ctx, id)
     if state == nil {

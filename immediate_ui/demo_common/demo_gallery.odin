@@ -9,6 +9,8 @@ package demo_common
 // The second page shows every icon of the icons library with its name.
 
 import ui ".."
+import ui_date "../widgets/date"
+import ui_tree "../widgets/tree"
 import ui_default "../default_style"
 import ui_kit "../kit"
 import kit "../../demo_kit"
@@ -49,7 +51,7 @@ State :: struct {
     density: int,
     platforms: [4]bool,
     // date, time and colour
-    due: ui.Date,
+    due: ui_date.Date,
     alarm: int,                     // minutes after midnight
     accent: int,                    // which of ACCENTS
     // tags
@@ -59,8 +61,8 @@ State :: struct {
     last_action: string,
     confirm_open: bool,
     // project
-    tree: ui.Tree,
-    view: ui.TreeView,
+    tree: ui_tree.Tree,
+    view: ui_tree.TreeView,
     files_selected: int,
 }
 
@@ -118,19 +120,19 @@ init :: proc(ctx: ^kit.Context) {
     state.alarm = 7 * 60 + 30
     state.files_selected = -1
 
-    ui.TreeInit(&state.tree)
-    ui.TreeViewInit(&state.view)
-    root, _ := ui.TreeAdd(&state.tree, {}, "baldr", branch = true, icon = .FOLDER)
-    ui.TreeAdd(&state.tree, root, "baldr", branch = true, icon = .FOLDER)
-    ui.TreeAdd(&state.tree, root, "docs", branch = true, icon = .FOLDER)
-    examples, _ := ui.TreeAdd(&state.tree, root, "examples", branch = true, icon = .FOLDER)
-    ui.TreeAdd(&state.tree, examples, "00_gallery", branch = true, icon = .FOLDER)
-    ui.TreeAdd(&state.tree, examples, "06_panel", branch = true, icon = .FOLDER)
-    ui.TreeAdd(&state.tree, root, "gpu", branch = true, icon = .FOLDER)
-    ui.TreeAdd(&state.tree, root, "README.md", icon = .TEXT)
-    ui.TreeAdd(&state.tree, root, "build.sh", icon = lucide(.TERMINAL))
-    ui.TreeExpand(&state.tree, root)
-    ui.TreeExpand(&state.tree, examples)
+    ui_tree.TreeInit(&state.tree)
+    ui_tree.TreeViewInit(&state.view)
+    root, _ := ui_tree.TreeAdd(&state.tree, {}, "baldr", branch = true, icon = .FOLDER)
+    ui_tree.TreeAdd(&state.tree, root, "baldr", branch = true, icon = .FOLDER)
+    ui_tree.TreeAdd(&state.tree, root, "docs", branch = true, icon = .FOLDER)
+    examples, _ := ui_tree.TreeAdd(&state.tree, root, "examples", branch = true, icon = .FOLDER)
+    ui_tree.TreeAdd(&state.tree, examples, "00_gallery", branch = true, icon = .FOLDER)
+    ui_tree.TreeAdd(&state.tree, examples, "06_panel", branch = true, icon = .FOLDER)
+    ui_tree.TreeAdd(&state.tree, root, "gpu", branch = true, icon = .FOLDER)
+    ui_tree.TreeAdd(&state.tree, root, "README.md", icon = .TEXT)
+    ui_tree.TreeAdd(&state.tree, root, "build.sh", icon = lucide(.TERMINAL))
+    ui_tree.TreeExpand(&state.tree, root)
+    ui_tree.TreeExpand(&state.tree, examples)
 }
 
 // A row of a form: the name of a field in the dim color, then the field
@@ -255,8 +257,8 @@ cardChoices :: proc(c: ^ui.Context) {
 
 cardDate :: proc(c: ^ui.Context) {
     if ui.UiCard(c, "Date, time and colour") {
-        if field(c, "Due date") { ui.UiDateField(c, "##due", &state.due, {ui.Fixed(170), {}}) }
-        if field(c, "Alarm") { ui.UiTimeField(c, "##alarm", &state.alarm, 30, {ui.Fixed(150), {}}) }
+        if field(c, "Due date") { ui_date.UiDateField(c, "##due", &state.due, {ui.Fixed(170), {}}) }
+        if field(c, "Alarm") { ui_date.UiTimeField(c, "##alarm", &state.alarm, 30, {ui.Fixed(150), {}}) }
         if field(c, "Accent") {
             for accent, i in ACCENTS {
                 if ui.UiColorButton(c, ui.UiFormat(c, "##accent%d", i), {f32(accent.r) / 255, f32(accent.g) / 255, f32(accent.b) / 255}, 26) { state.accent = i }
@@ -266,14 +268,14 @@ cardDate :: proc(c: ^ui.Context) {
             ui.UiLabelf(c, "#%02x%02x%02x", accent.r, accent.g, accent.b)
             ui.UiPopTag(c)
         }
-        ui.UiLabelDim(c, ui.UiFormat(c, "Due %d %s %d at %02d:%02d.", state.due.day, ui.DATE_MONTH_NAMES[clamp(state.due.month, 1, 12) - 1], state.due.year, state.alarm / 60, state.alarm % 60), scale = 0.9)
+        ui.UiLabelDim(c, ui.UiFormat(c, "Due %d %s %d at %02d:%02d.", state.due.day, ui_date.DATE_MONTH_NAMES[clamp(state.due.month, 1, 12) - 1], state.due.year, state.alarm / 60, state.alarm % 60), scale = 0.9)
     }
 }
 
 cardProject :: proc(c: ^ui.Context) {
     if ui.UiCard(c, "Project") {
         ui.UiBreadcrumbs(c, "##crumbs", CRUMBS[:])
-        ui.UiTree(c, "##project", &state.tree, &state.view, {ui.Grow(), ui.Fixed(264)})
+        ui_tree.UiTree(c, "##project", &state.tree, &state.view, {ui.Grow(), ui.Fixed(264)})
     }
 }
 
@@ -496,7 +498,7 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.ClickAt(&target),
     kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.due == ui.Date{2026, 11, 24} }, "a click on a day sets the date"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.due == ui_date.Date{2026, 11, 24} }, "a click on a day sets the date"),
     // the light theme, then the page of the icons
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         state.theme = 1

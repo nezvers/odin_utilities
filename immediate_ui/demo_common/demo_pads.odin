@@ -5,6 +5,7 @@ package demo_common
 // scroll bar, a piano keyboard with lit notes and the root marked, and a step grid with a playhead. The script drags the range slider and paints steps.
 
 import ui ".."
+import ui_audio "../widgets/audio"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -27,7 +28,7 @@ State :: struct {
     offset: f32,
     lit: [128]bool,
     cells: [32]f32,
-    details: [32]ui.StepDetail,
+    details: [32]ui_audio.StepDetail,
     played: int,
     velocity: f32,
     root: int,
@@ -53,21 +54,21 @@ draw :: proc(ctx: ^kit.Context) {
         if ui.UiRow(c, {gap = 14}) {
             if ui.UiColumn(c, {gap = 10}) {
                 ui.UiLabelDim(c, "Range")
-                ui.UiRangeSlider(c, "range", &state.low, &state.high, 0, 100, {ui.Fixed(250), {}}, "%.0f")
+                ui_audio.UiRangeSlider(c, "range", &state.low, &state.high, 0, 100, {ui.Fixed(250), {}}, "%.0f")
                 ui.UiLabelDim(c, "Scroll")
                 ui.UiScrollBar(c, "bar", &state.offset, 1000, 250, true, {ui.Fixed(250), {}})
                 ui.UiLabelDim(c, "Steps")
-                ui.UiStepGrid(c, "steps", state.cells[:], 2, 16, 5, 4, 1, {ui.Fixed(250), ui.Fixed(60)}, details = state.details[:])
+                ui_audio.UiStepGrid(c, "steps", state.cells[:], 2, 16, 5, 4, 1, {ui.Fixed(250), ui.Fixed(60)}, details = state.details[:])
             }
-            ui.UiXYPad(c, "xy", &state.x, &state.y, {0.5, 0.5}, &state.ghost, {ui.Fixed(130), ui.Fixed(130)})
-            ui.UiWheel(c, "bend", &state.bend, -1, 1, 0, true, {ui.Fixed(34), ui.Fixed(130)})
-            ui.UiWheel(c, "mod", &state.modwheel, 0, 1, 0, false, {ui.Fixed(34), ui.Fixed(130)})
+            ui_audio.UiXYPad(c, "xy", &state.x, &state.y, {0.5, 0.5}, &state.ghost, {ui.Fixed(130), ui.Fixed(130)})
+            ui_audio.UiWheel(c, "bend", &state.bend, -1, 1, 0, true, {ui.Fixed(34), ui.Fixed(130)})
+            ui_audio.UiWheel(c, "mod", &state.modwheel, 0, 1, 0, false, {ui.Fixed(34), ui.Fixed(130)})
         }
         ui.UiLabelDim(c, "Key and scale")
-        ui.UiScalePicker(c, "scale", &state.root, &state.mask, {ui.Fixed(590), {}})
+        ui_audio.UiScalePicker(c, "scale", &state.root, &state.mask, {ui.Fixed(590), {}})
         ui.UiLabelDim(c, "Keyboard (the notes of the scale lit, the root marked)")
-        for pitch in 48 ..= 72 { state.lit[pitch] = ui.ScaleContains(state.root, state.mask, pitch) }
-        pressed, _ := ui.UiKeyboard(c, "keys", 48, 72, &state.lit, 48 + (state.root + 12 - 48 % 12) % 12, {ui.Fixed(520), ui.Fixed(110)}, velocity = &state.velocity)
+        for pitch in 48 ..= 72 { state.lit[pitch] = ui_audio.ScaleContains(state.root, state.mask, pitch) }
+        pressed, _ := ui_audio.UiKeyboard(c, "keys", 48, 72, &state.lit, 48 + (state.root + 12 - 48 % 12) % 12, {ui.Fixed(520), ui.Fixed(110)}, velocity = &state.velocity)
         if pressed >= 0 { state.played = pressed }
     }
     ui_demo_end(&state.app)
@@ -102,7 +103,7 @@ script: []kit.Step = {
     }, "the second note chip"),
     kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.mask == 0b101010110111 && ui.ScaleName(state.mask) == "Custom" }, "a click adds a note and the scale is custom"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.mask == 0b101010110111 && ui_audio.ScaleName(state.mask) == "Custom" }, "a click adds a note and the scale is custom"),
     kit.MoveTo({900, 20}),
     kit.Wait(3),
     kit.Capture("pads"),

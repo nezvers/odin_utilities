@@ -5,6 +5,7 @@ package demo_common
 // turns the hue and clears the alpha, and checks what the program's color became.
 
 import ui ".."
+import ui_color "../widgets/color"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -31,8 +32,8 @@ draw :: proc(ctx: ^kit.Context) {
     ui_demo_begin(&state, ctx)
     c: ^ui.Context = &state.ctx
     if ui.UiWindow(c, "Color", {40, 40}, {ui.Fixed(270), {}}) {
-        ui.UiColorPicker(c, "Tint", &color, &alpha, 150)
-        ui.UiLabelf(c, "%s", ui.ColorToHex(color, alpha, hex[:], true))
+        ui_color.UiColorPicker(c, "Tint", &color, &alpha, 150)
+        ui.UiLabelf(c, "%s", ui_color.ColorToHex(color, alpha, hex[:], true))
     }
     ui_demo_end(&state)
 }
@@ -46,7 +47,7 @@ script: []kit.Step = {
     kit.Drag({125, 125}, {190, 60}, 8),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        expected: [3]f32 = ui.ColorHsvToRgb(0.0625, 140.0 / 150, 1 - 10.0 / 150)
+        expected: [3]f32 = ui_color.ColorHsvToRgb(0.0625, 140.0 / 150, 1 - 10.0 / 150)
         return abs(color.r - expected.r) < 0.02 && abs(color.g - expected.g) < 0.02 && abs(color.b - expected.b) < 0.02
     }, "the square set saturation and brightness and kept the hue"),
     // the hue bar at x 204..226: halfway down is the opposite hue
@@ -66,7 +67,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.UiIdPath("Color", "Tint", "##mode")) }, "the mode box"),
     kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.IdFromIndex(u32(ui.ColorMode.HSV), ui.IdFromString("popup", ui.UiIdPath("Color", "Tint", "##mode")))) }, "the HSV option"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.IdFromIndex(u32(ui_color.ColorMode.HSV), ui.IdFromString("popup", ui.UiIdPath("Color", "Tint", "##mode")))) }, "the HSV option"),
     kit.ClickAt(&target),
     kit.MoveTo({900, 600}),
     kit.Wait(4),
@@ -75,7 +76,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.UiIdPath("Color", "Tint", "##mode")) }, "the mode box"),
     kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.IdFromIndex(u32(ui.ColorMode.HSL), ui.IdFromString("popup", ui.UiIdPath("Color", "Tint", "##mode")))) }, "the HSL option"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.IdFromIndex(u32(ui_color.ColorMode.HSL), ui.IdFromString("popup", ui.UiIdPath("Color", "Tint", "##mode")))) }, "the HSL option"),
     kit.ClickAt(&target),
     kit.MoveTo({900, 600}),
     kit.Wait(4),
@@ -84,7 +85,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.UiIdPath("Color", "Tint", "##mode")) }, "the mode box"),
     kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.IdFromIndex(u32(ui.ColorMode.RGB), ui.IdFromString("popup", ui.UiIdPath("Color", "Tint", "##mode")))) }, "the RGB option"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.IdFromIndex(u32(ui_color.ColorMode.RGB), ui.IdFromString("popup", ui.UiIdPath("Color", "Tint", "##mode")))) }, "the RGB option"),
     kit.ClickAt(&target),
     kit.MoveTo({900, 600}),
     kit.Wait(4),
@@ -102,7 +103,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.UiIdPath("Color", "Tint", "##mode")) }, "the mode box"),
     kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.IdFromIndex(u32(ui.ColorMode.OKLCH), ui.IdFromString("popup", ui.UiIdPath("Color", "Tint", "##mode")))) }, "the OKLCH option"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(ui.IdFromIndex(u32(ui_color.ColorMode.OKLCH), ui.IdFromString("popup", ui.UiIdPath("Color", "Tint", "##mode")))) }, "the OKLCH option"),
     kit.ClickAt(&target),
     kit.MoveTo({900, 600}),
     kit.Wait(4),

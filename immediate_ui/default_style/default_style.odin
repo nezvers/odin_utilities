@@ -24,6 +24,7 @@ package ui_default
 
 import "core:math"
 import ui ".."
+import ui_text "../widgets/text"
 import icons "../../icon_font"
 
 Theme :: struct {
@@ -681,7 +682,7 @@ DrawPanel :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         return
     }
     if info.name == "code" {
-        // a block of code (ui.UiMarkdown): a well, like a field
+        // a block of code (ui_rich.UiMarkdown): a well, like a field
         FillRoundedBorder(painter, info.rect, theme.rounding, theme.track, theme.border_soft, theme.border_width, theme.max_radius)
         return
     }
@@ -692,7 +693,7 @@ DrawPanel :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // The colors of code (the spans of a highlighted text area, ui.SYNTAX_...): keywords in the accent, types in the violet of the charts, numbers in the warning color,
 // strings green, comments dim.
-SYNTAX_TAGS: [5]string = {ui.SYNTAX_KEYWORD, ui.SYNTAX_TYPE, ui.SYNTAX_STRING, ui.SYNTAX_NUMBER, ui.SYNTAX_COMMENT}
+SYNTAX_TAGS: [5]string = {ui_text.SYNTAX_KEYWORD, ui_text.SYNTAX_TYPE, ui_text.SYNTAX_STRING, ui_text.SYNTAX_NUMBER, ui_text.SYNTAX_COMMENT}
 @(private)
 syntax_ids: [5]ui.Id
 

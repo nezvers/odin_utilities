@@ -6,7 +6,7 @@ package demo_common
 // that a click takes away), 02_theme_lab (a page of widgets to judge a theme by; here the theme is made from an accent that is picked on the page) 05_overlays (a select,
 // a menu that opens from a button, tooltips, a card that takes a click, a dialog) 21_charts (the same numbers as a line, an area, bars and a scatter) and 09_jobs (three downloads with their progress while the page stays live; the original runs each on
 // a thread that posts messages, here a download is a number that grows with the time of the frame) and 19_markdown (a text in Markdown and how it reads, side by side;
-// the original is an editor that shows the styles while one types, here the source is a plain text area and ui.UiMarkdown shows it). The texts and the sample data are the ones of the originals. There a `view` builds a tree and an `update` answers messages; here the page is
+// the original is an editor that shows the styles while one types, here the source is a plain text area and ui_rich.UiMarkdown shows it). The texts and the sample data are the ones of the originals. There a `view` builds a tree and an `update` answers messages; here the page is
 // declared every frame and a widget hands back what happened: the counter is `if ui.UiButton(...) { count += 1 }`.
 
 import "core:fmt"
@@ -14,6 +14,10 @@ import "core:math"
 import "core:reflect"
 import "core:strings"
 import ui ".."
+import ui_chart "../widgets/chart"
+import ui_rich "../widgets/rich"
+import ui_terminal "../widgets/terminal"
+import ui_text "../widgets/text"
 import ui_default "../default_style"
 import ui_kit "../kit"
 import kit "../../demo_kit"
@@ -74,12 +78,12 @@ State :: struct {
     dismiss_id: ui.Id,
     note_id: ui.Id,
     // 21_charts
-    chart: ui.ChartView,
-    chart_kind: ui.ChartKind,
-    sales: [12]ui.ChartPoint,
-    costs: [12]ui.ChartPoint,
-    cloud: [40]ui.ChartPoint,
-    chart_series: [2]ui.ChartSeries,        // kept here: the chart draws from them after the frame was declared
+    chart: ui_chart.ChartView,
+    chart_kind: ui_chart.ChartKind,
+    sales: [12]ui_chart.ChartPoint,
+    costs: [12]ui_chart.ChartPoint,
+    cloud: [40]ui_chart.ChartPoint,
+    chart_series: [2]ui_chart.ChartSeries,        // kept here: the chart draws from them after the frame was declared
     chart_picked: [64]u8,
     chart_picked_length: int,
     chart_id: ui.Id,
@@ -130,14 +134,14 @@ State :: struct {
     log_id: ui.Id,
     log_ring: [64][80]u8,       // the text of the rows that the selection asks for (it copies each at once)
     log_ring_at: int,
-    screen_cells: [SCREEN_COLUMNS * SCREEN_ROWS]ui.AnsiCell,
-    screen_alternate: [SCREEN_COLUMNS * SCREEN_ROWS]ui.AnsiCell,     // the other buffer of a full screen program
+    screen_cells: [SCREEN_COLUMNS * SCREEN_ROWS]ui_terminal.AnsiCell,
+    screen_alternate: [SCREEN_COLUMNS * SCREEN_ROWS]ui_terminal.AnsiCell,     // the other buffer of a full screen program
     pager_id: ui.Id,
     paged: int,
-    screen_history: [SCREEN_COLUMNS * 100]ui.AnsiCell,       // the lines that scroll off the top: a hundred of them
+    screen_history: [SCREEN_COLUMNS * 100]ui_terminal.AnsiCell,       // the lines that scroll off the top: a hundred of them
     logged: int,
     lines_id: ui.Id,
-    screen: ui.AnsiScreen,
+    screen: ui_terminal.AnsiScreen,
     ticks: int,
     tick_id: ui.Id,
     // 28_lines
@@ -218,9 +222,9 @@ init :: proc(ctx: ^kit.Context) {
     ui.TableInit(&state.log_table, {{name = "Line", width = 80, unsortable = true}, {name = "Level", width = 70, unsortable = true}, {name = "Message", width = 300, unsortable = true}})
     state.log_table.fill_last = true
     state.log_table.list.text = true                        // the rows are read: the pointer is for the selection of text
-    state.screen = ui.AnsiScreenMake(state.screen_cells[:], SCREEN_COLUMNS, SCREEN_ROWS, state.screen_history[:], state.screen_alternate[:])
+    state.screen = ui_terminal.AnsiScreenMake(state.screen_cells[:], SCREEN_COLUMNS, SCREEN_ROWS, state.screen_history[:], state.screen_alternate[:])
     state.logged = 0
-    ui.AnsiScreenWrite(&state.screen, transmute([]u8)string(SCREEN_START))
+    ui_terminal.AnsiScreenWrite(&state.screen, transmute([]u8)string(SCREEN_START))
     screen_progress()
     for line in TERM_SEED { term_add(line) }
     state.turn, state.march = 12, false
@@ -235,7 +239,7 @@ init :: proc(ctx: ^kit.Context) {
     state.replies = 0
     for seed, i in CHAT_SEED { chat_add(seed, i % 2 == 1) }
     state.downloads = {{name = "odin-nightly.tar.gz", size = 24_000_000}, {name = "fonts.zip", size = 9_500_000}, {name = "changelog.md", size = 400_000}}
-    ui.ChartViewInit(&state.chart)
+    ui_chart.ChartViewInit(&state.chart)
     // the numbers of the original
     for i in 0 ..< 12 {
         state.sales[i] = {f32(i), 40 + 30 * math.sin(f32(i) * 0.55) + f32(i) * 2.5}
@@ -616,20 +620,20 @@ markdown :: proc(c: ^ui.Context) {
                 state.format_ids[i] = ui.UiId(c, name)
                 if !ui.UiButton(c, name, {}, false, ui_default.LucideIcon(format.icon)) { continue }
                 if format.after != "" {
-                    ui.UiTextWrap(c, state.source_id, state.note[:], &state.note_length, format.before, format.after)
+                    ui_text.UiTextWrap(c, state.source_id, state.note[:], &state.note_length, format.before, format.after)
                 } else {
-                    ui.UiTextLinePrefix(c, state.source_id, state.note[:], &state.note_length, format.before)
+                    ui_text.UiTextLinePrefix(c, state.source_id, state.note[:], &state.note_length, format.before)
                 }
             }
         }
         ui.ElementClose(c)
-        if ui.UiTagged(c, "mono") { ui.UiTextArea(c, "Markdown source##note", state.note[:], &state.note_length, {ui.Grow(), ui.Grow()}) }
+        if ui.UiTagged(c, "mono") { ui_text.UiTextArea(c, "Markdown source##note", state.note[:], &state.note_length, {ui.Grow(), ui.Grow()}) }
         ui.ElementClose(c)
         if ui.UiScroll(c, "##preview", {ui.Grow(), ui.Grow()}, {direction = .TOP_TO_BOTTOM, padding = {0, 14, 0, 0}}) {
             // a clicked link gives its address: a program opens it, here it is shown (it is a part of the note, so it is copied before the note changes)
             // what is read can be selected and copied
             ui.UiPushTag(c, ui.TEXT_SELECTABLE)
-            address, clicked := ui.UiMarkdown(c, string(state.note[:state.arrived if state.arrived >= 0 else state.note_length]))
+            address, clicked := ui_rich.UiMarkdown(c, string(state.note[:state.arrived if state.arrived >= 0 else state.note_length]))
             ui.UiPopTag(c)
             if clicked { state.opened_length = copy(state.opened[:], address) }
             if state.opened_length > 0 { ui.UiLabelDim(c, ui.UiFormat(c, "Link clicked: %s", string(state.opened[:state.opened_length]))) }
@@ -695,7 +699,7 @@ chat :: proc(c: ^ui.Context) {
                 ui.ElementOpen(c, {layout = {size = {ui.Fit(), ui.Fit()}, padding = {12, 12, 8, 8}}, draw = {kind = .PANEL}})
                 if message.mine { ui.UiPopTag(c) }
                 ui.UiPopTag(c)
-                ui.UiRichText(c, ui.UiFormat(c, "##message %d", i), string(message.text[:message.length]), 1, widest - 24)
+                ui_rich.UiRichText(c, ui.UiFormat(c, "##message %d", i), string(message.text[:message.length]), 1, widest - 24)
                 ui.ElementClose(c)
                 ui.ElementClose(c)
             }
@@ -703,7 +707,7 @@ chat :: proc(c: ^ui.Context) {
         ui.ElementOpen(c, {layout = {size = {ui.Grow(), ui.Fit()}, direction = .LEFT_TO_RIGHT, gap = 8, align = {y = .CENTER}}})
         state.draft_id = ui.UiId(c, "Message##draft")
         // an @ offers the people of the chat (before the field: Enter picks from the open list and does not send)
-        ui.UiComplete(c, "Message##draft", state.draft[:], &state.draft_length, CHAT_PEOPLE[:])
+        ui_text.UiComplete(c, "Message##draft", state.draft[:], &state.draft_length, CHAT_PEOPLE[:])
         _, submitted := ui.UiTextField(c, "Message##draft", state.draft[:], &state.draft_length, {ui.Grow(), {}})
         if ui.UiTagged(c, "primary") { submitted |= ui.UiButton(c, "Send", {}, state.draft_length == 0, ui_default.LucideIcon(.SEND)) }
         ui.ElementClose(c)
@@ -762,7 +766,7 @@ reading :: proc(c: ^ui.Context) {
             }
             ui.ElementClose(c)
             if ui.UiScroll(c, "##page", {ui.Grow(), ui.Grow()}, {direction = .TOP_TO_BOTTOM, padding = {0, 14, 0, 0}}) {
-                if ui.UiTagged(c, ui.TEXT_SELECTABLE) { ui.UiMarkdown(c, PAGES[state.page]) }
+                if ui.UiTagged(c, ui.TEXT_SELECTABLE) { ui_rich.UiMarkdown(c, PAGES[state.page]) }
             }
             ui.ElementClose(c)
         }
@@ -838,7 +842,7 @@ code :: proc(c: ^ui.Context) {
         ui.UiLabelDim(c, "A text area with a highlighter for Odin. Type: the colors follow.", .WORDS)
         state.code_id = ui.UiId(c, "Source##code")
         if ui.UiTagged(c, "mono") {
-            ui.UiTextArea(c, "Source##code", state.code[:], &state.code_length, {ui.Grow(), ui.Grow()}, false, false, ui.HighlightCode, &ui.HIGHLIGHT_ODIN)
+            ui_text.UiTextArea(c, "Source##code", state.code[:], &state.code_length, {ui.Grow(), ui.Grow()}, false, false, ui_text.HighlightCode, &ui_text.HIGHLIGHT_ODIN)
         }
     }
 }
@@ -928,12 +932,12 @@ mentions :: proc(c: ^ui.Context) {
         ui.UiLabelDim(c, "Type @ and some letters of a file of the project.", .WORDS)
         state.mention_id = ui.UiId(c, "Message##mention")
         // before the area: the keys of the open list are its own
-        inserted, item := ui.UiComplete(c, "Message##mention", state.mention[:], &state.mention_length, PROJECT_FILES[:])
+        inserted, item := ui_text.UiComplete(c, "Message##mention", state.mention[:], &state.mention_length, PROJECT_FILES[:])
         if inserted {
             state.mentions += 1
             state.mentioned = item
         }
-        ui.UiTextArea(c, "Message##mention", state.mention[:], &state.mention_length, {ui.Grow(), ui.Fixed(140)})
+        ui_text.UiTextArea(c, "Message##mention", state.mention[:], &state.mention_length, {ui.Grow(), ui.Fixed(140)})
         if state.mentioned >= 0 {
             ui.UiLabelDim(c, ui.UiFormat(c, "%d mentioned, the last one: %s", state.mentions, PROJECT_FILES[state.mentioned]))
         } else {
@@ -1150,7 +1154,7 @@ screen_lines :: proc() {
         state.logged += 1
         count += len(fmt.bprintf(bytes[count:], "\r\nlogged line %d", state.logged))
     }
-    ui.AnsiScreenWrite(&state.screen, bytes[:count])
+    ui_terminal.AnsiScreenWrite(&state.screen, bytes[:count])
 }
 
 // A pager, as a full screen program starts and quits: it asks for the alternate screen, draws its page on it and, when it quits, gives the screen back as it was
@@ -1165,7 +1169,7 @@ pager_more :: proc() {
         state.paged += 1
         count += len(fmt.bprintf(bytes[count:], "\r\npager line %d", state.paged))
     }
-    ui.AnsiScreenWrite(&state.screen, bytes[:count])
+    ui_terminal.AnsiScreenWrite(&state.screen, bytes[:count])
 }
 
 // The progress line of the screen: put at the row of the bottom, the old one erased, `ticks` of 20 steps done
@@ -1181,7 +1185,7 @@ screen_progress :: proc() {
     percent: [4]u8 = {u8('0' + state.ticks * 5 / 100 % 10) if state.ticks * 5 >= 100 else ' ', u8('0' + state.ticks * 5 / 10 % 10) if state.ticks * 5 >= 10 else ' ', u8('0' + state.ticks * 5 % 10), '%'}
     put(&line, &count, string(percent[:]))
     put(&line, &count, "\x1b[11;1H")
-    ui.AnsiScreenWrite(&state.screen, line[:count])
+    ui_terminal.AnsiScreenWrite(&state.screen, line[:count])
 }
 
 terminal :: proc(c: ^ui.Context) {
@@ -1199,11 +1203,11 @@ terminal :: proc(c: ^ui.Context) {
                 state.lines_id = ui.UiId(c, "Lines##screen")
                 if ui.UiButton(c, "Lines##screen") { screen_lines() }
                 state.pager_id = ui.UiId(c, "Pager##screen")
-                pager_name: string = "Quit pager##screen" if ui.AnsiScreenAlternate(&state.screen) else "Pager##screen"
+                pager_name: string = "Quit pager##screen" if ui_terminal.AnsiScreenAlternate(&state.screen) else "Pager##screen"
                 if ui.UiButton(c, pager_name) {
-                    ui.AnsiScreenWrite(&state.screen, transmute([]u8)string(PAGER_OFF if ui.AnsiScreenAlternate(&state.screen) else PAGER_ON))
+                    ui_terminal.AnsiScreenWrite(&state.screen, transmute([]u8)string(PAGER_OFF if ui_terminal.AnsiScreenAlternate(&state.screen) else PAGER_ON))
                 }
-                if ui.AnsiScreenAlternate(&state.screen) && ui.UiButton(c, "More##screen") { pager_more() }
+                if ui_terminal.AnsiScreenAlternate(&state.screen) && ui.UiButton(c, "More##screen") { pager_more() }
             }
         }
         ui.ElementClose(c)
@@ -1215,7 +1219,7 @@ terminal :: proc(c: ^ui.Context) {
             ui.UiPushTag(c, "flat")
             ui.ElementOpen(c, {layout = {size = {ui.Grow(), ui.Grow()}, padding = ui.PaddingAll(10)}, draw = {kind = .PANEL, name = "code"}})
             ui.UiPopTag(c)
-            ui.UiAnsiScreen(c, &state.screen, true)
+            ui_terminal.UiAnsiScreen(c, &state.screen, true)
             ui.ElementClose(c)
             return
         }
@@ -1225,15 +1229,15 @@ terminal :: proc(c: ^ui.Context) {
             state.term_follow -= 1
         }
         // the colors for the ground of the theme
-        palette: ^[16]ui.Color = &ui.ANSI_COLORS_DARK if state.app.painter.theme.dark else &ui.ANSI_COLORS_LIGHT
+        palette: ^[16]ui.Color = &ui_terminal.ANSI_COLORS_DARK if state.app.painter.theme.dark else &ui_terminal.ANSI_COLORS_LIGHT
         ui.UiPushTag(c, "flat")
         ui.ElementOpen(c, {layout = {size = {ui.Grow(), ui.Grow()}, padding = ui.PaddingAll(10)}, draw = {kind = .PANEL, name = "code"}})
         ui.UiPopTag(c)
         if ui.UiTagged(c, ui.TEXT_SELECTABLE) {
             if ui.UiScroll(c, "##screen", {ui.Grow(), ui.Grow()}, {direction = .TOP_TO_BOTTOM, gap = 3, padding = {0, 14, 0, 0}}) {
                 // the style goes on from line to line: a color that a line leaves on is the color of the next
-                style: ui.AnsiState
-                for &line in state.term_lines[:state.term_count] { ui.UiAnsiLine(c, string(line.text[:line.length]), &style, palette) }
+                style: ui_terminal.AnsiState
+                for &line in state.term_lines[:state.term_count] { ui_terminal.UiAnsiLine(c, string(line.text[:line.length]), &style, palette) }
             }
         }
         ui.ElementClose(c)
@@ -1262,8 +1266,8 @@ charts :: proc(c: ^ui.Context) {
             for name, i in CHART_KINDS {
                 ui.UiPushTag(c, "primary" if int(state.chart_kind) == i else "outline")
                 if ui.UiButton(c, name) {
-                    state.chart_kind = ui.ChartKind(i)
-                    state.chart.picked.series = ui.CHART_NONE
+                    state.chart_kind = ui_chart.ChartKind(i)
+                    state.chart.picked.series = ui_chart.CHART_NONE
                     state.chart_picked_length = 0
                 }
                 ui.UiPopTag(c)
@@ -1279,7 +1283,7 @@ charts :: proc(c: ^ui.Context) {
         ui.ElementOpen(c, {layout = {size = {ui.Grow(), ui.Fit()}, padding = ui.PaddingAll(12)}, draw = {kind = .PANEL}})
         ui.UiPopTag(c)
         state.chart_id = ui.UiId(c, "Sales and costs by month")
-        if hit, picked := ui.UiChart(c, "Sales and costs by month", &state.chart, state.chart_series[:count], state.chart_kind, MONTHS[:], {ui.Grow(), ui.Fixed(300)}); picked {
+        if hit, picked := ui_chart.UiChart(c, "Sales and costs by month", &state.chart, state.chart_series[:count], state.chart_kind, MONTHS[:], {ui.Grow(), ui.Fixed(300)}); picked {
             text: string = fmt.bprintf(state.chart_picked[:], "%s: %.1f at %s", state.chart_series[hit.series].name, hit.value.y, MONTHS[int(hit.value.x) % 12])
             state.chart_picked_length = len(text)
         }
@@ -1859,8 +1863,8 @@ script: []kit.Step = {
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         rect, found := ui.UiElementRect(&state.app.ctx, state.chart_id)
-        plot: ui.Rect = ui.ChartPlotRect(&state.chart, rect, state.app.ctx.style.metrics.font_size)
-        target = ui.ChartPosition(&state.chart, plot, state.sales[5])
+        plot: ui.Rect = ui_chart.ChartPlotRect(&state.chart, rect, state.app.ctx.style.metrics.font_size)
+        target = ui_chart.ChartPosition(&state.chart, plot, state.sales[5])
         return found && rect.w == 300
     }, "the chart is on the page"),
     kit.ClickAt(&target),
@@ -2107,7 +2111,7 @@ script: []kit.Step = {
     kit.MoveTo({640, 700}),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return shown("package", ui.SYNTAX_KEYWORD) && shown("   The longest one is kept. */", ui.SYNTAX_COMMENT) && shown("\"core:fmt\"", ui.SYNTAX_STRING) && shown("0x10", ui.SYNTAX_NUMBER) && shown("string", ui.SYNTAX_TYPE)
+        return shown("package", ui_text.SYNTAX_KEYWORD) && shown("   The longest one is kept. */", ui_text.SYNTAX_COMMENT) && shown("\"core:fmt\"", ui_text.SYNTAX_STRING) && shown("0x10", ui_text.SYNTAX_NUMBER) && shown("string", ui_text.SYNTAX_TYPE)
     }, "keywords, comments, strings, numbers and types have their tags"),
     kit.Capture("examples_code"),
     kit.Wait(2),
@@ -2121,7 +2125,7 @@ script: []kit.Step = {
     kit.Tap(.END),
     kit.Type(" // typed"),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return shown("// typed", ui.SYNTAX_COMMENT) }, "what is typed is a comment at once"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return shown("// typed", ui_text.SYNTAX_COMMENT) }, "what is typed is a comment at once"),
 
     // custom: a star rating made in the demo; a click on a star rates, the arrows change it while it has the focus
     kit.Check(proc(ctx: ^kit.Context) -> bool { return tabBox() }, "the list of examples"),
@@ -2263,7 +2267,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         for command in ui.UiCommands(&state.app.ctx) {
             info: ui.DrawInfo = command.info
-            if command.kind == .DRAW && info.kind == .LABEL && info.text == "warning" { return info.color == ui.ANSI_COLORS_DARK[3] }
+            if command.kind == .DRAW && info.kind == .LABEL && info.text == "warning" { return info.color == ui_terminal.ANSI_COLORS_DARK[3] }
         }
         return false
     }, "and its colors"),
@@ -2306,7 +2310,7 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         buffer: [128]u8
-        text: string = ui.AnsiScreenSelected(&state.screen, buffer[:])
+        text: string = ui_terminal.AnsiScreenSelected(&state.screen, buffer[:])
         return strings.contains(text, "load 0.42\n") && strings.contains(text, "comp")
     }, "the cells between the ends are selected"),
     kit.Capture("examples_terminal_screen_selected"),
@@ -2351,7 +2355,7 @@ script: []kit.Step = {
     kit.ClickAt(&target),
     kit.MoveTo({640, 700}),
     kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.AnsiScreenAlternate(&state.screen) && shown(" pager: lines.txt", "strong") && shown("(END)", "") && !shown("logged line 12", "") }, "the pager has the screen to itself"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui_terminal.AnsiScreenAlternate(&state.screen) && shown(" pager: lines.txt", "strong") && shown("(END)", "") && !shown("logged line 12", "") }, "the pager has the screen to itself"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text_target("when it quits", 0.5) }, "a place on its page"),
     kit.MoveAt(&target),
     kit.Wait(2),
@@ -2377,7 +2381,7 @@ script: []kit.Step = {
     kit.ClickAt(&target),
     kit.MoveTo({640, 700}),
     kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ui.AnsiScreenAlternate(&state.screen) && shown("logged line 12", "") && !shown("(END)", "") && state.screen.history_count == 12 }, "the screen is as it was, with its history"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ui_terminal.AnsiScreenAlternate(&state.screen) && shown("logged line 12", "") && !shown("(END)", "") && state.screen.history_count == 12 }, "the screen is as it was, with its history"),
     // the big log: a drag over three rows, the list scrolls away, Shift + click extends the selection to a row that was not there: the rows between are copied
     kit.Check(proc(ctx: ^kit.Context) -> bool { return drawn(.SEGMENT, "Big log") }, "the Big log segment"),
     kit.ClickAt(&target),

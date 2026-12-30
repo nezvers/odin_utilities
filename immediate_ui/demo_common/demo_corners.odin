@@ -5,6 +5,7 @@ package demo_common
 // and stay inside of the window. The script opens them, checks where the popups are and stores a picture of each.
 
 import ui ".."
+import ui_date "../widgets/date"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -17,7 +18,7 @@ demo_corners: kit.Demo = {
 
 State :: struct {
     app: UiDemo,
-    date: ui.Date,
+    date: ui_date.Date,
     checked: bool,
     more: ui.Id,                // the submenu entry: its id depends on the menu it is in, so it is stored while declaring
 }
@@ -48,7 +49,7 @@ draw :: proc(ctx: ^kit.Context) {
                     _ = ui.UiMenuItem(c, "Second")
                 }
             }
-            _ = ui.UiDateField(c, "Day", &state.date, {ui.Fixed(160), {}})
+            _ = ui_date.UiDateField(c, "Day", &state.date, {ui.Fixed(160), {}})
         }
     }
     ui_demo_end(&state.app)

@@ -20,6 +20,7 @@ package ui_default
 // button" are all buttons'; a name of a style is plain letters, digits, space, dash and underscore (StyleNameValid).
 
 import ui ".."
+import ui_color "../widgets/color"
 
 STYLE_EDITOR_TITLE :: "Style editor"
 
@@ -275,7 +276,7 @@ UiStyleEditor :: proc(ctx: ^ui.Context, editor: ^StyleEditor, store: ^StyleStore
                 color: ^ui.Color = ThemeFieldColor(&editor.theme, index)
                 editor.rgb = {f32(color.r) / 255, f32(color.g) / 255, f32(color.b) / 255}
                 editor.alpha = f32(color.a) / 255
-                if ui.UiColorPicker(ctx, ui.UiFormat(ctx, "color##%d", index), &editor.rgb, &editor.alpha, 110) {
+                if ui_color.UiColorPicker(ctx, ui.UiFormat(ctx, "color##%d", index), &editor.rgb, &editor.alpha, 110) {
                     color^ = {u8(clamp(editor.rgb.r, 0, 1) * 255 + 0.5), u8(clamp(editor.rgb.g, 0, 1) * 255 + 0.5), u8(clamp(editor.rgb.b, 0, 1) * 255 + 0.5), u8(clamp(editor.alpha, 0, 1) * 255 + 0.5)}
                     changed = true
                 }

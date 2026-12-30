@@ -5,26 +5,26 @@ package main
 
 import "core:fmt"
 import "core:time"
-import ui "../.."
+import ui_timeline "../../widgets/timeline"
 
 BLOCK :: 512
 BLOCKS :: 4000
 
 main :: proc() {
-    shapes := [?]ui.CurveShape{.HOLD, .LINEAR, .EXP, .SMOOTH, .CURVE, .S_CURVE, .HERMITE, .TRIANGLE, .WAVE, .STAIRS, .PULSE}
+    shapes := [?]ui_timeline.CurveShape{.HOLD, .LINEAR, .EXP, .SMOOTH, .CURVE, .S_CURVE, .HERMITE, .TRIANGLE, .WAVE, .STAIRS, .PULSE}
     out: [BLOCK]f32
     fmt.println("automation renderer, ns a sample (512 sample blocks)")
     for shape in shapes {
-        coefficient: f32 = ui.CurveCoefficient(shape, 0.5)
-        segments: [1]ui.AutomationSegment = {{start = 0, end = 1e9, inverse_length = 1e-9, value = 0, change = 1, coefficient = coefficient, coefficient2 = 1, shape = shape}}
-        plan: ui.AutomationPlan = {segments = segments[:], first_value = 0, last_value = 1, valid = true}
+        coefficient: f32 = ui_timeline.CurveCoefficient(shape, 0.5)
+        segments: [1]ui_timeline.AutomationSegment = {{start = 0, end = 1e9, inverse_length = 1e-9, value = 0, change = 1, coefficient = coefficient, coefficient2 = 1, shape = shape}}
+        plan: ui_timeline.AutomationPlan = {segments = segments[:], first_value = 0, last_value = 1, valid = true}
         best: f64 = 1e30
         sink: f32
         for _ in 0 ..< 5 {
-            cursor: ui.AutomationCursor
+            cursor: ui_timeline.AutomationCursor
             start: time.Tick = time.tick_now()
             for block in 0 ..< BLOCKS {
-                ui.AutomationRender(&plan, &cursor, f64(block * BLOCK) * 1000, 1000, out[:])
+                ui_timeline.AutomationRender(&plan, &cursor, f64(block * BLOCK) * 1000, 1000, out[:])
                 sink += out[BLOCK - 1]
             }
             best = min(best, f64(time.duration_nanoseconds(time.tick_since(start))))
