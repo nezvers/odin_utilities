@@ -23,6 +23,7 @@ ParticlesSceneInputs :: struct {
     softness:  f32,                                 // the soft fade against the scene's linear depth; 0 the hard cut of the depth test
     thickness: f32,
     light:     [3]f32,                              // the blended particles' light (`rscene.FrameDiffuseLight`); zero: unlit
+    casts:     bool,                                // the smoke casts into the sun's cascades (the hook's SHADOW stage)
     sun:       [3]f32,                              // the sun's part of `light`, which the sun's shadow takes away (`rscene.FrameSunDiffuse`); zero: no shadow
 }
 
@@ -32,6 +33,7 @@ ParticlesSceneSeen :: struct {
     linear:      bool,   // into the float target
     depth:       bool,   // with the scene's linear depth
     drawn:       int,    // systems it drew
+    shadow_casts: int,   // calls of the SHADOW stage that drew the systems
 }
 
 particles_scene_seen: ParticlesSceneSeen
@@ -40,7 +42,9 @@ particles_scene_seen: ParticlesSceneSeen
 // system. Left nil without one (the headless test of the scripts).
 ParticlesSceneDrawer :: struct {
     name:   string,
-    receives: bool,   // the particles take the sun's shadow (not every framework's glue does yet)
+    receives: bool,
+    casts:    bool,   // the particles cast into the sun's cascades (not every framework's glue does yet)
+   // the particles take the sun's shadow (not every framework's glue does yet)
     // the atlas (RGBA, row 0 on top) and the ring length of each system; false when a shader did not compile
     init:   proc(atlas: []u8, atlas_width, atlas_height: int, capacities: [SCENE_SYSTEMS]int) -> bool,
     unload: proc(),

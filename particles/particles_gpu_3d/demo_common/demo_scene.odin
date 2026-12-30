@@ -47,7 +47,7 @@ sky_pixels: [rscene.SKY_WIDTH * rscene.SKY_HEIGHT][4]f32
 
 main_ring: [MAIN_CAPACITY]gp.GpuParticle
 smoke_ring: [SMOKE_CAPACITY]gp.GpuParticle
-pixels: [4][VIEW_W * VIEW_H * 4]u8      // the picture with the particles, without them, with the hard cut, and without the sun's shadow on them
+pixels: [5][VIEW_W * VIEW_H * 4]u8      // the picture with the particles, without them, with the hard cut, and without the sun's shadow on them
 
 State :: struct {
     scene:          rscene.Scene,
@@ -63,6 +63,7 @@ State :: struct {
     paused:         bool,   // SPACE: the particles stand still (their time stops), so two pictures differ only by a switch
     particles:      bool,   // P: the hook draws the particles
     soft:           bool,   // S: they fade near the shapes, else the hard cut of the depth test
+    casting:        bool,   // C: the smoke casts a shadow
     shaded:         bool,   // H: the sun's shadow falls on the smoke and the fountain
     lit:            bool,   // L: the smoke and the fountain take the sun and the sky (the fire shines by itself), else their colours as they are
     drawer_ready:   bool,
@@ -70,6 +71,7 @@ State :: struct {
     alive:          int,
     differ_hook:    int,    // pixels that the particles change
     differ_soft:    int,    // pixels that the soft fade changes against the hard cut
+    differ_cast:    int,    // pixels that the smoke's shadow changes
     differ_shade:   int,    // pixels that the sun's shadow on the particles changes
     differ_lit:     int,    // pixels that the light of the frame changes against the particles' own colours
 }
@@ -93,7 +95,7 @@ init :: proc(ctx: ^kit.Context) {
     gp.ParticleSystemInit(&state.smoke, smoke_ring[:], {ATLAS_W, ATLAS_H}, seed = 22)
     state.smoke.curves = state.main.curves
     state.angle = 0.55
-    state.particles, state.soft, state.lit, state.shaded = true, true, true, true
+    state.particles, state.soft, state.lit, state.shaded, state.casting = true, true, true, true, true
     state.drawer_ready = particles_scene_drawer.init != nil && particles_scene_drawer.init(atlas_pixels[:], ATLAS_W, ATLAS_H, {SMOKE_CAPACITY, MAIN_CAPACITY})
 }
 
@@ -111,6 +113,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .S) { state.soft = !state.soft }
     if kit.KeyPressed(&ctx.input, .L) { state.lit = !state.lit }
     if kit.KeyPressed(&ctx.input, .H) { state.shaded = !state.shaded }
+    if kit.KeyPressed(&ctx.input, .C) { state.casting = !state.casting }
     if kit.KeyDown(&ctx.input, .LEFT) { state.angle -= dt }
     if kit.KeyDown(&ctx.input, .RIGHT) { state.angle += dt }
     if !state.paused {
@@ -168,6 +171,7 @@ draw :: proc(ctx: ^kit.Context) {
             softness = SOFTNESS if state.soft else 0, thickness = THICKNESS,
             light = rscene.FrameDiffuseLight(state.frame, &state.sky) if state.lit else {},
             sun = rscene.FrameSunDiffuse(state.frame) if state.lit && state.shaded else {},
+            casts = state.casting,
         }
         if state.particles { inputs.systems = {&state.smoke, &state.main} }
         native, flipped := particles_scene_drawer.render(inputs, VIEW_W, VIEW_H, BACKGROUND)
@@ -179,7 +183,7 @@ draw :: proc(ctx: ^kit.Context) {
     }
     name: string = particles_scene_drawer.name if state.drawer_ready else "no GPU scene drawer"
     kit.DrawText(ctx, fmt.tprintf("Particles in rendering's scene drawer (%s): %d alive", name, state.alive), {16, 12}, 20, kit.WHITE)
-    kit.DrawText(ctx, fmt.tprintf("P particles: %s   S soft edges: %s   L lit by sun and sky: %s   H their shadow: %s   SPACE pause: %s   LEFT / RIGHT turn", on_off(state.particles), on_off(state.soft), on_off(state.lit), on_off(state.shaded), on_off(state.paused)), {16, 40}, 18, kit.WHITE)
+    kit.DrawText(ctx, fmt.tprintf("P particles: %s   S soft edges: %s   L lit by sun and sky: %s   H their shadow: %s   C smoke casts: %s   SPACE pause: %s   LEFT / RIGHT turn", on_off(state.particles), on_off(state.soft), on_off(state.lit), on_off(state.shaded), on_off(state.casting), on_off(state.paused)), {16, 40}, 18, kit.WHITE)
 }
 
 on_off :: proc(on: bool) -> string { return "on" if on else "off" }
@@ -259,6 +263,20 @@ script := []kit.Step{
         return true
     }, "H takes the sun's shadow off the smoke and the fountain, and the picture shows it"),
     kit.Tap(.H),
+    kit.Tap(.C),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !read_into(4) { return false }
+        if state.drawer_ready && particles_scene_drawer.casts {
+            state.differ_cast = differing(0, 4)
+            fmt.printfln("[DEMO TEST] the smoke's shadow changes %d pixels", state.differ_cast)
+            return state.differ_cast > 50 && particles_scene_seen.shadow_casts == 0
+        }
+        return true
+    }, "C takes the smoke's shadow away (and the stage drew nothing)"),
+    kit.Tap(.C),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.drawer_ready || !particles_scene_drawer.casts || particles_scene_seen.shadow_casts >= 3 }, "with C the hook cast into the cascades"),
     kit.Tap(.SPACE),
     kit.Wait(30),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.paused && state.soft && state.particles && state.lit && state.alive > 300 }, "everything runs again"),
