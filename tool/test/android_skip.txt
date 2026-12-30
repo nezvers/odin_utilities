@@ -12,19 +12,20 @@ browser_extension/    a browser extension: needs a browser of the host
 openfx/               plug-ins for a video editor of the host
 microphone_meter      records from a microphone
 sound_effects         plays sound on the audio device
-rendering/            3D programs: need a GPU window
-box3d_physics/shared  its tests load models of the checkout (the C library is built for ARM64: cross_dev android native-libs)
+rendering/camera   3D programs: need a GPU window
+rendering/lighting   3D programs: need a GPU window
+rendering/mesh   3D programs: need a GPU window
+rendering/projected   3D programs: need a GPU window
+rendering/samples   3D programs: need a GPU window
+rendering/scene   3D programs: need a GPU window
+rendering/shaders   3D programs: need a GPU window
+rendering/software   3D programs: need a GPU window
+rendering/texture   3D programs: need a GPU window
 box3d_physics/samples  its samples are windows
-meshoptimizer         its tests load models of the checkout (the C library is built for ARM64: cross_dev android native-libs)
 sdl3_vulkan/          needs SDL3 and Vulkan windows
-gltf_models          its tests read the models and fixtures of the checkout
-rendering/model_io   its tests read the models of the checkout
-immediate_ui/default_style   its tests read the font files of the checkout
-immediate_ui/figma   its tests read the design fixtures of the checkout
 file_browser         its tests read sources of the checkout, and a phone has no drives to list
 hot_reload           its tests build a game with the Odin compiler, which is not on the phone
 web_build            its tests build web programs with the Odin compiler, which is not on the phone
 process_capture      its tests run `odin version`: the compiler is not on the phone
 openfx   its tests build a plug-in with the Odin compiler, which is not on the phone
-immediate_ui/figma/   its tool tests read the design fixtures of the checkout
-spatial/impostor/glue_gltf   its test loads a model of the checkout
+immediate_ui/figma   its test compiles the generated source with the Odin compiler, which is not on the phone

@@ -7,6 +7,7 @@ package cross_dev
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:testing"
 import "core:time"
 
 ANDROID_TESTS_FOLDER :: "odin_tests"     // in the home folder of Termux
@@ -59,7 +60,9 @@ AndroidLink :: proc(tools: []Tool, dir: string, serial := "") -> (link: Termux_L
 // Builds the tests of one package for Linux ARM64, copies them to the phone, runs them with grun (time limit in seconds, the last 40 lines are kept) and removes the program again.
 // The compiler runs on a copy of Odin's root that has the ARM64 libraries (AndroidOdinRoot: stb, Box2D, Box3D), and the static libraries the package's sources need are linked
 // (NativeArchives, searched in that copy's vendor folder and the library folders of the checkout), so packages with vendor or C code are tried too.
-AndroidTestPackage :: proc(link: Termux_Link, package_: string, seconds := 600) -> Android_Test {
+// `files`: paths of the checkout the tests read (AndroidPutFiles). They are sent first and the tests run in the checkout's place on the phone (`inside`: in the folder of the package, as
+// tool/test runs a package that loads its files by relative paths), with a link `<drive>:` there so that a path made from `#directory` (an absolute path of this computer, `O:/...`) is found too.
+AndroidTestPackage :: proc(link: Termux_Link, package_: string, seconds := 600, files: []string = nil, inside := false) -> Android_Test {
     tmp, _ := os.temp_dir(context.temp_allocator)
     root, root_problem := AndroidOdinRoot(link.dir, LinuxArmRoot(link.dir))
     if root_problem != "" { return {output = root_problem, summary = "no Odin root for ARM64"} }
@@ -69,7 +72,12 @@ AndroidTestPackage :: proc(link: Termux_Link, package_: string, seconds := 600) 
     if path == "" { return {output = text, summary = "does not build"} }
     remote: string = fmt.tprintf("%s/%s_test", ANDROID_TESTS_FOLDER, ProjectName(package_))
     if copied, ok := TermuxPut(link, path, remote); !ok { return {built = true, summary = "copy failed", output = copied} }
-    output, ok := TermuxRun(link, fmt.tprintf("chmod +x %s && timeout %d grun ./%s 2>&1 | tail -n 40; rm -f %s", remote, seconds, remote, remote), time.Duration(seconds + 60) * time.Second)
+    command: string = fmt.tprintf("chmod +x %s && timeout %d grun ./%s 2>&1 | tail -n 40; rm -f %s", remote, seconds, remote, remote)
+    if len(files) > 0 {
+        if problem := AndroidPutFiles(link, ProjectName(package_), files); problem != "" { return {built = true, summary = "its files were not copied", output = problem} }
+        command = fmt.tprintf("chmod +x %s && %s && timeout %d grun \"$HOME/%s\" 2>&1 | tail -n 40; cd \"$HOME\"; rm -f %s", remote, AndroidFilesPlace(package_ if inside else ""), seconds, remote, remote)
+    }
+    output, ok := TermuxRun(link, command, time.Duration(seconds + 60) * time.Second)
     summary: string = TestSummary(output)
     return {built = true, passed = ok && strings.contains(summary, "successful"), summary = summary if summary != "" else "did not finish", output = output}
 }
@@ -88,4 +96,22 @@ AndroidPutProgram :: proc(link: Termux_Link, package_, name: string) -> string {
     script: string = fmt.tprintf("printf '#!/data/data/com.termux/files/usr/bin/sh\\nexec grun %s/%s.bin \"$@\"\\n' > %s/%s && chmod +x %s/%s.bin %s/%s", folder, name, folder, name, folder, name, folder, name)
     if output, ran := TermuxRun(link, script); !ran { return fmt.tprintf("cannot write the start script: %s", output) }
     return ""
+}
+
+// Shell code that goes to where AndroidPutFiles put the checkout (and into `inside` of it, "" for its root) and makes the drive name of this computer a link to the files, so a path
+// like `O:/Projects/.../assets/x` that a program holds as a relative one is found from there too. On a POSIX computer there is no drive: only the change of folder.
+AndroidFilesPlace :: proc(inside: string) -> string {
+    root, _ := os.get_working_directory(context.temp_allocator)
+    root, _ = strings.replace_all(root, "\\", "/", context.temp_allocator)
+    place: string = fmt.tprintf("$TMPDIR/demo_files/%s%s%s", root, "/" if inside != "" else "", inside)
+    drive: string = root[:strings.index_byte(root, '/')] if strings.index_byte(root, '/') > 0 else ""
+    if drive == "" { return fmt.tprintf("cd \"%s\"", place) }
+    return fmt.tprintf("cd \"%s\" && ln -sfn \"$TMPDIR/demo_files/%s\" \"%s/%s\"", place, drive, place, drive)
+}
+
+@(test)
+test_files_place :: proc(t: ^testing.T) {
+    place := AndroidFilesPlace("")
+    testing.expect(t, strings.has_prefix(place, "cd \"$TMPDIR/demo_files/"))
+    testing.expect(t, strings.contains(AndroidFilesPlace("gltf_models"), "gltf_models\""))
 }
