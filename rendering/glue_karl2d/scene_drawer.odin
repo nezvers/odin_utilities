@@ -209,10 +209,11 @@ sceneDrawKind :: proc(r: ^SceneDrawer, kind: rscene.Kind, instances: []rscene.In
     // the atlas is read with texel fetches; a NEAREST sampler also keeps the float texture complete in WebGL without float filtering
     material.albedo = r.ibl
     material.nearest = true
-    // impostor boxes from the inside too (the eye may sit in one), mesh triangles from both sides; an opaque cube only from the front, as
+    // impostor boxes from the inside too (the eye may sit in one), mesh triangles from both sides; a cube only from the front, as
     // raylib's drawer: without a depth prepass (no MSAA, no float target) its back faces were shaded too, and the Karl2D GL scene took
-    // about 1 ms more on a Steam Deck than with the prepass. A transparent cube keeps both faces: its back shows through it.
-    material.double_sided = blend || kind != .CUBE
+    // about 1 ms more on a Steam Deck than with the prepass. A transparent cube too: the official renderer's cube_pipeline_xp culls its
+    // back faces (both faces blended in the mesh's triangle order would also put a back face over a front one in some views).
+    material.double_sided = kind != .CUBE
     material.blend = blend
     material.blend_mode = .Premultiplied
     material.user[0] = {frame.sun_dir.x, frame.sun_dir.y, frame.sun_dir.z, 0}
