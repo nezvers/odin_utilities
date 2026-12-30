@@ -75,7 +75,8 @@ need to look right. Each step keeps the box3d pictures as stored.
 From a review of forward pipelines and effects (Half-Life: Alyx with 4x MSAA, Fox Engine effects, a deferred
 optimization tutorial), checked against the code; each task starts with a measurement on the Steam Deck. box3d's own
 parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_physics/TODO.md`.
-- [ ] (high) Karl2D GL is slower with a feature off: the Scene demo's measure on the Steam Deck (2026-12-30, AO off 4.20 ms)
+- [x] (done 2026-12-30: opaque cubes culled to their front faces as on raylib, no MSAA 4.89 -> 3.80 ms, no float target 5.17 -> 3.89,
+  no prepass 5.22 -> 4.11, default unchanged; pictures unchanged) Karl2D GL is slower with a feature off: the Scene demo's measure on the Steam Deck (2026-12-30, AO off 4.20 ms)
   gives +0.74 ms without MSAA, +1.00 without the float target and +1.05 without the MSAA prepass, where raylib gains 0.60, 0.35 and
   0.15 (a desktop GPU showed the same sign, +0.09 / +0.07 ms). Find which pass the scene drawer adds or keeps on those paths
   (GL timer queries per pass, as for the AO) and make the cheaper path the cheaper one.
