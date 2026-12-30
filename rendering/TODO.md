@@ -43,6 +43,29 @@ Every general 3D feature lives here; `box3d_physics` and the other drawing libra
 
 The notes below are decided limits, kept so nobody picks them up as tasks.
 
+## Rendering's own demos (decided 2026-12-30)
+
+Rendering's features are tested, pictured and measured in rendering's demos, not in box3d_physics: rendering covers the features with
+procedural shapes and meshes (a few demo assets if needed) and imports nothing but raylib and Karl2D; box3d keeps only what its samples
+need to look right. Each step keeps the box3d pictures as stored.
+- [x] Step 1 (2026-12-30): `rendering/scene` (`render_scene`): instances, kinds, the opaque and transparent lists on caller storage, the
+  sorts, settings, frame, AO resolution choice, sky corners, shadow modes and row, the sky atlas. box3d's `scene_gpu.odin`,
+  `scene_shadow.odin` and `scene_ibl.odin` are a layer over it (its `Gpu*` names alias rscene's; `GpuRenderSettings` is `rscene.Settings`
+  plus the edge overlay).
+- (high) Step 2: the shape shaders (box3d `shaders/shapes.glsl`, `glue_karl2d/shaders/shapes_karl2d.glsl` and `.hlsl`) move to
+  `rendering/shaders`; box3d keeps its edge colours.
+- (high) Step 3: the scene drawers move into rendering's glues (`box3d_physics/glue_raylib/box3d_raylib.odin`,
+  `glue_karl2d/box3d_karl2d.odin`): casters, prepass, AO, tone map with MSAA, sky, overlays, outline, labels; box3d's glues keep its edges
+  and hooks.
+- (high) Step 4: a "Scene" demo of rendering with procedural shapes (boxes, spheres, capsules, a ground with the grid, a mesh from
+  `samples`), a settings panel, a script with checks (drawer started, tone mapped, multisampled, occlusion, overlays, outline, labels) and
+  pictures for raylib, Karl2D, Karl2D GL and the web page.
+- Step 5: the measure mode (box3d `demo_common/measure.odin`) moves to rendering's demo; box3d keeps a sample to measure with it.
+- Step 6: box3d keeps only feeding the scene plus its sample needs (edge classification, ground naming, hull edges, edge convexity, edge
+  alpha); the rendering checks leave its script where rendering's script covers them.
+- Step 7: rendering imports only raylib and Karl2D: `projected` bakes its label atlas with `vector_font` and `model_io` imports
+  `make_directories` today; demos keep `demo_kit`.
+
 ## Review of the frame (2026-12-29)
 
 From a review of forward pipelines and effects (Half-Life: Alyx with 4x MSAA, Fox Engine effects, a deferred

@@ -29,6 +29,7 @@ The pieces for drawing meshes (Gaussian splats are not meshes: they live in [../
 | [model_io](model_io/README.md) | read OBJ, glTF and GLB into vertices, indices, parts and images, and write them again | done |
 | [samples](samples/README.md) | test meshes made in code: a torus with a plain, textured, normal mapped, masked, blended or glowing material | done |
 | [lighting](lighting/README.md) | framework agnostic lighting: the sun shadow fit (one map or four PSSM cascades, texel snapped), shared by the GPU drawers | started |
+| [scene](scene/README.md) | the GPU scene: instances of cubes, spheres, capsules and triangles on the caller's storage, sorted for drawing, the settings of the look and the per frame values (sun, sky light, shadows, AO, tone map); what `box3d_physics` records into | started |
 | [shaders](shaders/README.md) | the shader text the GPU drawers share (GLSL and HLSL): PBR sun term, AgX, Preetham sky, the 16 tap shadow kernel | started |
 | [camera](camera/README.md) | orbit camera: frame a box, orbit, zoom, pan, the screen directions | done |
 | [projected](projected/README.md) | a draw list of flat lit screen space triangles, lines, points and labels, sorted far to near, with a `demo_kit` glue (`projected/kit`); what `box3d_physics` draws with | done |
