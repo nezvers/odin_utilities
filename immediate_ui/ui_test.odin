@@ -2377,22 +2377,22 @@ test_the_rows_of_a_text_break_at_words_new_lines_and_too_long_words :: proc(t: ^
     // the test font: 8 pixels a letter. 80 pixels hold ten letters
     count: int = areaLines(ctx, "hello world foo", 80, true)
     testing.expect_value(t, count, 2)
-    testing.expect(t, ctx.area_lines[0].start == 0 && ctx.area_lines[0].end == 6 && !ctx.area_lines[0].hard, "the space after a word stays on its row")
-    testing.expect(t, ctx.area_lines[1].start == 6 && ctx.area_lines[1].end == 15 && !ctx.area_lines[1].hard)
+    testing.expect(t, areaState(ctx).lines[0].start == 0 && areaState(ctx).lines[0].end == 6 && !areaState(ctx).lines[0].hard, "the space after a word stays on its row")
+    testing.expect(t, areaState(ctx).lines[1].start == 6 && areaState(ctx).lines[1].end == 15 && !areaState(ctx).lines[1].hard)
     count = areaLines(ctx, "a\n\nb", 80, true)
     testing.expect_value(t, count, 3)
-    testing.expect(t, ctx.area_lines[0].hard && ctx.area_lines[1].start == 2 && ctx.area_lines[1].end == 2 && ctx.area_lines[2].start == 3)
+    testing.expect(t, areaState(ctx).lines[0].hard && areaState(ctx).lines[1].start == 2 && areaState(ctx).lines[1].end == 2 && areaState(ctx).lines[2].start == 3)
     count = areaLines(ctx, "abcdefghijklmnop", 80, true)
     testing.expect_value(t, count, 2)
-    testing.expect(t, ctx.area_lines[0].end == 10 && ctx.area_lines[1].start == 10 && ctx.area_lines[1].end == 16, "a word wider than the room is cut where it stops fitting")
+    testing.expect(t, areaState(ctx).lines[0].end == 10 && areaState(ctx).lines[1].start == 10 && areaState(ctx).lines[1].end == 16, "a word wider than the room is cut where it stops fitting")
     testing.expect_value(t, areaLines(ctx, "hello world foo", 80, false), 1)
     testing.expect_value(t, areaLines(ctx, "ends with a line\n", 400, true), 2)             // an empty last row where the cursor can be
     testing.expect_value(t, areaLines(ctx, "", 80, true), 1)
     // where a byte offset is: the end of a row that wrapped is the start of the next
     count = areaLines(ctx, "hello world foo", 80, true)
-    testing.expect_value(t, areaLineOf(ctx.area_lines[:], count, 6), 1)
-    testing.expect_value(t, areaLineOf(ctx.area_lines[:], count, 5), 0)
-    testing.expect_value(t, areaLineOf(ctx.area_lines[:], count, 15), 1)
+    testing.expect_value(t, areaLineOf(areaState(ctx).lines[:], count, 6), 1)
+    testing.expect_value(t, areaLineOf(areaState(ctx).lines[:], count, 5), 0)
+    testing.expect_value(t, areaLineOf(areaState(ctx).lines[:], count, 15), 1)
 }
 
 @(test)
@@ -3013,7 +3013,7 @@ test_the_measure_cache_of_a_quiet_ui_misses_only_on_the_counters_of_the_inspecto
     UiInit(ctx, storage, testMeasure)
     for _ in 0 ..< 10 { inspectorFrame(ctx, &style, pointerAt({-10, -10})) }
     // a ui that does not change is all hits; what is missed each frame is the text of the inspector with a number in it that is new every frame
-    inspector: ^Inspector = &ctx.inspector
+    inspector: ^Inspector = inspectorState(ctx)
     for _ in 0 ..< 5 {
         inspectorFrame(ctx, &style, pointerAt({-10, -10}))
         testing.expectf(t, inspector.frame_misses <= 6, "a quiet frame misses %d texts", inspector.frame_misses)
@@ -3048,15 +3048,15 @@ test_the_inspector_lists_the_elements_of_the_last_frame_without_its_own_and_pick
     testing.expect_value(t, inspectorRowAt(ctx, {750, 500}), VIRTUAL_NONE)
 
     // picking: the pointer inside of the panel picks nothing, outside a press selects what is under it and ends the picking
-    ctx.inspector.pick = true
+    inspectorState(ctx).pick = true
     inspectorFrame(ctx, &style, pointerAt({100, 100}, true, true))
-    testing.expect(t, ctx.inspector.pick, "a press on the panel is for the panel")
+    testing.expect(t, inspectorState(ctx).pick, "a press on the panel is for the panel")
     inspectorFrame(ctx, &style, pointerAt({350, 14}))
     inspectorFrame(ctx, &style, pointerAt({350, 14}, true, true))
-    testing.expect(t, !ctx.inspector.pick)
-    selected: int = ctx.inspector.list.selected
+    testing.expect(t, !inspectorState(ctx).pick)
+    selected: int = inspectorState(ctx).list.selected
     testing.expect(t, selected != VIRTUAL_NONE && InspectorRows(ctx)[selected].id == UiIdPath("Target"), "the button is selected in the tree")
-    testing.expect(t, ctx.inspector.list.reveal || ctx.inspector.list.selected >= 0)
+    testing.expect(t, inspectorState(ctx).list.reveal || inspectorState(ctx).list.selected >= 0)
     // what its layout was told: a fixed width of 100 and a fixed height of 28, and the size it got
     detail, found := UiInspectorDetail(ctx)
     testing.expect(t, found)
@@ -3064,35 +3064,35 @@ test_the_inspector_lists_the_elements_of_the_last_frame_without_its_own_and_pick
     testing.expect(t, detail.size == Vec2{100, 28} && !detail.floating.capture && !detail.absolute.enabled)
     // a filter keeps the rows that match (the selected element stays, wherever it is) and the selection follows its element
     filter: string = "targ"
-    copy(ctx.inspector.filter[:], filter)
-    ctx.inspector.filter_length = len(filter)
+    copy(inspectorState(ctx).filter[:], filter)
+    inspectorState(ctx).filter_length = len(filter)
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
-    testing.expect_value(t, ctx.inspector.row_count, 1)
-    testing.expect(t, ctx.inspector.list.selected == 0 && InspectorRows(ctx)[0].id == UiIdPath("Target"))
-    ctx.inspector.filter_length = 0
+    testing.expect_value(t, inspectorState(ctx).row_count, 1)
+    testing.expect(t, inspectorState(ctx).list.selected == 0 && InspectorRows(ctx)[0].id == UiIdPath("Target"))
+    inspectorState(ctx).filter_length = 0
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
-    testing.expect(t, ctx.inspector.row_count > 1)
-    selected = ctx.inspector.list.selected
+    testing.expect(t, inspectorState(ctx).row_count > 1)
+    selected = inspectorState(ctx).list.selected
     testing.expect(t, selected != VIRTUAL_NONE && InspectorRows(ctx)[selected].id == UiIdPath("Target"), "the same element is selected when the rows change")
     // the kind of an element can be filtered by too
     kind_filter: string = "button"
-    copy(ctx.inspector.filter[:], kind_filter)
-    ctx.inspector.filter_length = len(kind_filter)
+    copy(inspectorState(ctx).filter[:], kind_filter)
+    inspectorState(ctx).filter_length = len(kind_filter)
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
-    testing.expect_value(t, ctx.inspector.row_count, 1)
-    ctx.inspector.filter_length = 0
+    testing.expect_value(t, inspectorState(ctx).row_count, 1)
+    inspectorState(ctx).filter_length = 0
     // the texts come in when asked for
-    ctx.inspector.show_text = true
+    inspectorState(ctx).show_text = true
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
     texts: int
     for row in InspectorRows(ctx) {
         if row.is_text { texts += 1 }
     }
     testing.expect(t, texts > 0)
-    selected = ctx.inspector.list.selected
+    selected = inspectorState(ctx).list.selected
     testing.expect(t, selected != VIRTUAL_NONE && InspectorRows(ctx)[selected].id == UiIdPath("Target"), "and the selection stays on its element")
     // a frame without the inspector takes no snapshot
     UiBegin(ctx, pointerAt({-10, -10}), 1.0 / 60, {800, 600}, &style)
@@ -3356,8 +3356,8 @@ test_the_style_gets_the_loop_range_and_the_box_to_draw :: proc(t: ^testing.T) {
     timeline, view, _, _, _ := timelineSetup(harness)
     defer { free(timeline); free(view); free(harness) }
     harness.style.procs[.TIMELINE] = proc(ctx: ^Context, info: ^DrawInfo) { TimelineDraw(ctx, info) }
-    harness.style.timeline.draw_ruler = proc(ctx: ^Context, ruler: ^RulerDraw) { drawn_loop = ruler^ }
-    harness.style.timeline.draw_box = proc(ctx: ^Context, box: ^BoxDraw) {
+    TimelineStyleOf(&harness.style).draw_ruler = proc(ctx: ^Context, ruler: ^RulerDraw) { drawn_loop = ruler^ }
+    TimelineStyleOf(&harness.style).draw_box = proc(ctx: ^Context, box: ^BoxDraw) {
         drawn_box = box^
         boxes_drawn += 1
     }
@@ -3669,8 +3669,8 @@ test_the_curve_of_a_lane_gets_the_points_in_view_and_one_on_each_side_in_order :
     timeline, view, lane, first, second := automationSetup(harness)
     defer { free(timeline); free(view); free(harness) }
     harness.style.procs[.TIMELINE] = proc(ctx: ^Context, info: ^DrawInfo) { TimelineDraw(ctx, info) }
-    harness.style.timeline.draw_lane = proc(ctx: ^Context, lane: ^LaneDraw) {}
-    harness.style.timeline.draw_curve = proc(ctx: ^Context, curve: ^CurveDraw) {
+    TimelineStyleOf(&harness.style).draw_lane = proc(ctx: ^Context, lane: ^LaneDraw) {}
+    TimelineStyleOf(&harness.style).draw_curve = proc(ctx: ^Context, curve: ^CurveDraw) {
         curve_points = len(curve.points)
         if len(curve.points) > 0 { curve_first = curve.points[0] }
     }
@@ -3943,30 +3943,30 @@ test_the_inspector_lists_commands_keeps_a_history_and_collapses_elements :: proc
     }
     testing.expect(t, button_found, "the button is one of them, with its name")
     // the history: three plots of the frames, the newest at the end
-    testing.expect(t, ctx.inspector.element_history[INSPECTOR_HISTORY - 1] > 5 && ctx.inspector.command_history[INSPECTOR_HISTORY - 1] > 5)
-    testing.expect(t, ctx.inspector.build_ms[INSPECTOR_HISTORY - 1] >= 0)
+    testing.expect(t, inspectorState(ctx).element_history[INSPECTOR_HISTORY - 1] > 5 && inspectorState(ctx).command_history[INSPECTOR_HISTORY - 1] > 5)
+    testing.expect(t, inspectorState(ctx).build_ms[INSPECTOR_HISTORY - 1] >= 0)
     // the view of the commands and the plots is declared without problems
     UiInspectorView(ctx, true, true)
     for _ in 0 ..< 3 { inspectorFrame(ctx, &style, pointerAt({-10, -10})) }
     // a fixed time for stored pictures: the whole history and the frames after it
     UiInspectorFixedTime(ctx, 0.25)
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
-    testing.expect(t, ctx.inspector.build_ms[0] == 0.25 && ctx.inspector.build_ms[INSPECTOR_HISTORY - 1] == 0.25)
+    testing.expect(t, inspectorState(ctx).build_ms[0] == 0.25 && inspectorState(ctx).build_ms[INSPECTOR_HISTORY - 1] == 0.25)
     UiInspectorFixedTime(ctx, 0)
     testing.expect_value(t, ctx.problems, Problems{})
     UiInspectorView(ctx, false, false)
     // collapsing: the element that has children, closed, hides what is under it
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
-    before: int = ctx.inspector.row_count
+    before: int = inspectorState(ctx).row_count
     parent: int = -1
     for row, i in InspectorRows(ctx) {
         if row.children > 0 && row.depth > 0 { parent = i }
     }
     testing.expect(t, parent >= 0)
-    ctx.inspector.collapsed[InspectorRows(ctx)[parent].index] = true
+    inspectorState(ctx).collapsed[InspectorRows(ctx)[parent].index] = true
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
     inspectorFrame(ctx, &style, pointerAt({-10, -10}))
-    testing.expect(t, ctx.inspector.row_count < before, "the children of a collapsed element are left out")
+    testing.expect(t, inspectorState(ctx).row_count < before, "the children of a collapsed element are left out")
     testing.expect_value(t, ctx.problems, Problems{})
 }
 
@@ -4446,7 +4446,7 @@ test_the_rows_of_a_text_area_are_kept_while_nothing_they_depend_on_changes :: pr
     copy(buffer[:], text)
     length = len(text)
     for _ in 0 ..< 4 { areaFrame(harness, pointerAt({-10, -10}), buffer[:], &length) }
-    caches: ^AreaCaches = &harness.ctx.area_caches
+    caches: ^AreaCaches = &areaState(&harness.ctx).caches
     testing.expect(t, caches.hits > 0 && caches.misses >= 1, "the rows come from the cache after the first frames")
     hits, misses := caches.hits, caches.misses
     measures: u64 = harness.ctx.measure_cache.misses

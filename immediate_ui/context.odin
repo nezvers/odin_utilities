@@ -19,7 +19,6 @@ package ui
 import hm "core:container/handle_map"
 import "core:fmt"
 import "core:math"
-import "core:time"
 
 // The memory of a context, sized by the user. `ELEMENTS` is the most elements (a widget is one or two, a text line is one) in a frame,
 // `COMMANDS` the most things to draw, `LINES` the most wrapped text lines, `TEXT` the bytes UiFormat may use in a frame.
@@ -70,12 +69,7 @@ Context :: struct {
     split_stack: [UI_MAX_SPLITS]SplitFrame,   // the splits that are open (resize.odin)
     split_count: int,
     split_lost: int,                          // splits opened deeper than the stack: they are plain boxes
-    graph_frames: [UI_MAX_GRAPHS]GraphFrame,  // the canvases of this frame (graph_widgets.odin)
-    graph_frame_count: int,
-    graph_stack: [UI_MAX_GRAPHS]int,
-    graph_stack_count: int,
-    graph_minimaps: [UI_MAX_GRAPHS]GraphMinimapData,
-    graph_minimap_count: int,
+    extensions: Extensions,                   // the states of the widget packages (extension.odin)
     clipboard: Clipboard,
     settings: Settings,             // click times, drag distances (settings.odin)
     select: TextSelect,             // the selection of the text that is read (select.odin)
@@ -90,13 +84,8 @@ Context :: struct {
     entry_buffer: [24]u8,
     entry_length: int,
     text_undo: TextUndo,                            // the history of the text field that has the focus (textundo.odin)
-    inspector: Inspector,                           // the snapshot of the inspector panel (inspector.odin)
     edit: EditMode,                                 // edit mode: the mask and the pick (edit.odin)
-    timeline_frames: [UI_MAX_TIMELINES]TimelineFrame,   // the timelines of this frame (timeline_widgets.odin)
-    timeline_frame_count: int,
     measure_cache: MeasureCache,                    // sizes of texts already measured (measure.odin)
-    area_lines: [UI_TEXT_AREA_LINES]AreaLine,        // the rows of the text area that is declared (textarea.odin)
-    area_caches: AreaCaches,                         // the rows of the last text areas, kept between frames
     roots: [UI_MAX_ROOTS]Root,
     root_count: int,
 
@@ -162,7 +151,6 @@ UiInit :: proc(ctx: ^Context, storage: ^Storage($E, $C, $L, $T), measure: Measur
     assert(measure != nil, "ui needs a text measuring proc")
     ctx^ = {}
     ctx.settings = SettingsDefault()
-    ctx.inspector.command_list.selected = VIRTUAL_NONE
     ctx.elements = storage.elements[:]
     ctx.children = storage.children[:]
     ctx.child_buffer = storage.child_buffer[:]
@@ -181,7 +169,6 @@ UiInit :: proc(ctx: ^Context, storage: ^Storage($E, $C, $L, $T), measure: Measur
 // by UiRender for the drawing, and has to stay alive until the frame is rendered.
 UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, style: ^Style) {
     assert(style != nil)
-    ctx.inspector.begin = time.tick_now()
     ctx.frame += 1
     ctx.time += f64(delta_time)
     ctx.delta_time = delta_time
@@ -189,7 +176,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.style = style
     ctx.input = input
     typeAheadUpdate(ctx)
-    inspectorFilterInput(ctx)
+    extensionsBegin(ctx)
     editFilterInput(ctx)
     ctx.element_count = 0
     ctx.children_count = 0
@@ -202,10 +189,6 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.root_stack_count = 0
     ctx.split_count = 0
     ctx.split_lost = 0
-    ctx.graph_frame_count = 0
-    ctx.timeline_frame_count = 0
-    ctx.graph_stack_count = 0
-    ctx.graph_minimap_count = 0
     ctx.root_count = 0
     ctx.problems = {}
     ctx.overflow = false
@@ -268,8 +251,7 @@ UiEnd :: proc(ctx: ^Context) {
     } else {
         ctx.command_count = 0
     }
-    graphAfterLayout(ctx)
-    inspectorCapture(ctx)
+    extensionsAfterLayout(ctx)
     editResolve(ctx)
     stateCollect(ctx)
     focusMemoryRecord(ctx)

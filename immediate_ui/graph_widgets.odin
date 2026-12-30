@@ -26,6 +26,32 @@ import "core:math"
 import hm "core:container/handle_map"
 
 UI_MAX_GRAPHS :: 4              // canvases in one frame
+
+// What the graph widgets keep in a context (an extension, see extension.odin): the canvases and minimaps declared in this frame.
+GraphCanvases :: struct {
+    frames: [UI_MAX_GRAPHS]GraphFrame,          // the canvases of this frame
+    frame_count: int,
+    stack: [UI_MAX_GRAPHS]int,                  // the canvases that are open
+    stack_count: int,
+    minimaps: [UI_MAX_GRAPHS]GraphMinimapData,
+    minimap_count: int,
+}
+
+@(private)
+graphState :: proc(ctx: ^Context) -> ^GraphCanvases {
+    return UiExtension(ctx, GraphCanvases, {begin = graphBegin, after_layout = graphAfterLayoutHook})
+}
+
+@(private)
+graphBegin :: proc(ctx: ^Context, state: rawptr) {
+    graph: ^GraphCanvases = cast(^GraphCanvases)state
+    graph.frame_count, graph.stack_count, graph.minimap_count = 0, 0, 0
+}
+
+@(private)
+graphAfterLayoutHook :: proc(ctx: ^Context, state: rawptr) {
+    graphAfterLayout(ctx)
+}
 GRAPH_ZOOM_MIN :: f32(0.25)
 GRAPH_ZOOM_MAX :: f32(2.5)
 GRAPH_ZOOM_STEP :: f32(1.1)     // per notch of the wheel
@@ -334,10 +360,10 @@ graphBoxSelect :: proc(graph: ^Graph, view: ^GraphView) {
 UiGraph :: proc(ctx: ^Context, name: string, graph: ^Graph, view: ^GraphView, size: Size = {}) -> bool {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
-    if ctx.graph_frame_count >= UI_MAX_GRAPHS || ctx.graph_stack_count >= len(ctx.graph_stack) {
+    if graphState(ctx).frame_count >= UI_MAX_GRAPHS || graphState(ctx).stack_count >= UI_MAX_GRAPHS {
         ctx.problems += {.GRAPH_MISUSE}
-        ctx.graph_stack[min(ctx.graph_stack_count, len(ctx.graph_stack) - 1)] = -1
-        ctx.graph_stack_count += 1
+        graphState(ctx).stack[min(graphState(ctx).stack_count, UI_MAX_GRAPHS - 1)] = -1
+        graphState(ctx).stack_count += 1
         return ElementOpen(ctx, {})
     }
     graph.frame += 1
@@ -532,34 +558,34 @@ UiGraph :: proc(ctx: ^Context, name: string, graph: ^Graph, view: ^GraphView, si
     if GraphLink(graph, view.selected_link) == nil { view.selected_link = {} }
     if GraphTie(graph, view.selected_tie) == nil { view.selected_tie = {} }
 
-    frame_index: int = ctx.graph_frame_count
-    ctx.graph_frames[frame_index] = {graph = graph, view = view, style = style, canvas = id, element = i32(ctx.element_count), stamp = graph.frame}
-    ctx.graph_frame_count += 1
-    ctx.graph_stack[ctx.graph_stack_count] = frame_index
-    ctx.graph_stack_count += 1
+    frame_index: int = graphState(ctx).frame_count
+    graphState(ctx).frames[frame_index] = {graph = graph, view = view, style = style, canvas = id, element = i32(ctx.element_count), stamp = graph.frame}
+    graphState(ctx).frame_count += 1
+    graphState(ctx).stack[graphState(ctx).stack_count] = frame_index
+    graphState(ctx).stack_count += 1
     return ElementOpen(ctx, {
         id = id,
         layout = {size = {size.width if size.width != {} else Grow(), size.height if size.height != {} else Grow()}},
         zoom = zoom,
         clip = {horizontal = true, vertical = true, cut = true},
         hit = {.INTERACTIVE, .NO_FOCUS},
-        draw = {kind = .GRAPH, name = IdSplitName(name), user = &ctx.graph_frames[frame_index]},
+        draw = {kind = .GRAPH, name = IdSplitName(name), user = &graphState(ctx).frames[frame_index]},
     })
 }
 
 UiGraphEnd :: proc(ctx: ^Context, name: string, graph: ^Graph, view: ^GraphView, size: Size = {}) {
-    if ctx.graph_stack_count <= 0 {
+    if graphState(ctx).stack_count <= 0 {
         ElementClose(ctx)
         return
     }
-    ctx.graph_stack_count -= 1
-    frame_index: int = ctx.graph_stack[ctx.graph_stack_count]
+    graphState(ctx).stack_count -= 1
+    frame_index: int = graphState(ctx).stack[graphState(ctx).stack_count]
     if frame_index >= 0 {
         // the layer above the nodes: the cable that is dragged, the cut
         ElementOpen(ctx, {
             layout = {size = {Grow(), Grow()}},
             floating = {attach_to = .PARENT, parent_point = .LEFT_TOP, element_point = .LEFT_TOP, z_index = graph.z_counter + 1, clip_to_parent = true},
-            draw = {kind = .GRAPH_OVERLAY, user = &ctx.graph_frames[frame_index]},
+            draw = {kind = .GRAPH_OVERLAY, user = &graphState(ctx).frames[frame_index]},
         })
         ElementClose(ctx)
     }
@@ -669,10 +695,10 @@ UiGraphNodeEnd :: proc(ctx: ^Context, graph: ^Graph, handle: NodeHandle) {
 
 @(private)
 currentGraphFrame :: proc(ctx: ^Context) -> ^GraphFrame {
-    if ctx.graph_stack_count <= 0 { return nil }
-    index: int = ctx.graph_stack[ctx.graph_stack_count - 1]
+    if graphState(ctx).stack_count <= 0 { return nil }
+    index: int = graphState(ctx).stack[graphState(ctx).stack_count - 1]
     if index < 0 { return nil }
-    return &ctx.graph_frames[index]
+    return &graphState(ctx).frames[index]
 }
 
 // A pin of a node, in the body of the node: the connection point and the name of the port, the input at the left and the output at the right. Drag
@@ -750,8 +776,8 @@ UiGraphPin :: proc(ctx: ^Context, graph: ^Graph, handle: PortHandle) {
 // cables of this frame (drawn after this).
 @(private)
 graphAfterLayout :: proc(ctx: ^Context) {
-    for i in 0 ..< ctx.graph_frame_count {
-        frame: ^GraphFrame = &ctx.graph_frames[i]
+    for i in 0 ..< graphState(ctx).frame_count {
+        frame: ^GraphFrame = &graphState(ctx).frames[i]
         if int(frame.element) >= ctx.element_count { continue }
         canvas: Rect = ctx.elements[frame.element].rect
         zoom: f32 = GraphViewZoom(frame.view)
@@ -788,8 +814,8 @@ graphAfterLayout :: proc(ctx: ^Context) {
             if node := GraphNode(graph, port.node); node != nil { port.offset = port.anchor - node.position }
         }
     }
-    ctx.graph_frame_count = 0
-    ctx.graph_stack_count = 0
+    graphState(ctx).frame_count = 0
+    graphState(ctx).stack_count = 0
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -816,15 +842,15 @@ UiGraphMinimap :: proc(ctx: ^Context, name: string, graph: ^Graph, view: ^GraphV
         view.origin = point - {viewport.z, viewport.w} * 0.5                             // the view is centered where the pointer is
     }
     metrics: ^Metrics = &ctx.style.metrics
-    index: int = min(ctx.graph_minimap_count, len(ctx.graph_minimaps) - 1)
-    ctx.graph_minimaps[index] = {graph = graph, view = view, content = content, viewport = viewport}
-    ctx.graph_minimap_count = min(ctx.graph_minimap_count + 1, len(ctx.graph_minimaps))
+    index: int = min(graphState(ctx).minimap_count, UI_MAX_GRAPHS - 1)
+    graphState(ctx).minimaps[index] = {graph = graph, view = view, content = content, viewport = viewport}
+    graphState(ctx).minimap_count = min(graphState(ctx).minimap_count + 1, UI_MAX_GRAPHS)
     ElementOpen(ctx, {
         id = id,
         layout = {size = widgetSize(size, metrics.control_width * 1.2, metrics.control_height * 4)},
         hit = {.INTERACTIVE, .NO_FOCUS, .BLOCKER},
         cursor = .HAND,
-        draw = {kind = .GRAPH_MINIMAP, name = IdSplitName(name), user = &ctx.graph_minimaps[index], flags = {.HOVERED} if interaction.hovered else {}},
+        draw = {kind = .GRAPH_MINIMAP, name = IdSplitName(name), user = &graphState(ctx).minimaps[index], flags = {.HOVERED} if interaction.hovered else {}},
     })
     ElementClose(ctx)
 }

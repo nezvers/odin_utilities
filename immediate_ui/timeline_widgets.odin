@@ -14,6 +14,22 @@ import "core:math"
 import hm "core:container/handle_map"
 
 UI_MAX_TIMELINES :: 4
+
+// What the timeline widgets keep in a context (an extension, see extension.odin): the timelines declared in this frame.
+TimelineCanvases :: struct {
+    frames: [UI_MAX_TIMELINES]TimelineFrame,
+    frame_count: int,
+}
+
+@(private)
+timelineState :: proc(ctx: ^Context) -> ^TimelineCanvases {
+    return UiExtension(ctx, TimelineCanvases, {begin = timelineBegin})
+}
+
+@(private)
+timelineBegin :: proc(ctx: ^Context, state: rawptr) {
+    (cast(^TimelineCanvases)state).frame_count = 0
+}
 TIMELINE_ZOOM_MIN :: f32(0.001)             // pixels per unit
 TIMELINE_ZOOM_MAX :: f32(100000)
 TIMELINE_ZOOM_STEP :: f32(1.15)             // per notch of the wheel
@@ -1045,21 +1061,21 @@ UiTimeline :: proc(ctx: ^Context, name: string, timeline: ^Timeline, view: ^Time
         }
     }
 
-    index: int = ctx.timeline_frame_count
+    index: int = timelineState(ctx).frame_count
     if index >= UI_MAX_TIMELINES {
         ctx.problems += {.GRAPH_MISUSE}
         index = UI_MAX_TIMELINES - 1
     } else {
-        ctx.timeline_frame_count += 1
+        timelineState(ctx).frame_count += 1
     }
-    ctx.timeline_frames[index] = {timeline = timeline, view = view, style = style}
+    timelineState(ctx).frames[index] = {timeline = timeline, view = view, style = style}
     ElementOpen(ctx, {
         id = id,
         layout = {size = {size.width if size.width != {} else Grow(), size.height if size.height != {} else Grow()}},
         clip = {horizontal = true, vertical = true, cut = true},
         hit = {.INTERACTIVE, .SCROLL},
         cursor = .RESIZE_HORIZONTAL if view.hover_clip != {} && zone != .BODY else .ARROW,
-        draw = {kind = .TIMELINE, name = IdSplitName(name), user = &ctx.timeline_frames[index]},
+        draw = {kind = .TIMELINE, name = IdSplitName(name), user = &timelineState(ctx).frames[index]},
     })
     ElementClose(ctx)
     // an edit that is finished (no gesture is going on) is a step of the history

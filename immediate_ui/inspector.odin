@@ -97,44 +97,44 @@ InspectorRowLabel :: proc(row: ^InspectorRow) -> string {
 
 // The rows of the last snapshot (valid until the next UiEnd).
 InspectorRows :: proc(ctx: ^Context) -> []InspectorRow {
-    return ctx.inspector.rows[:ctx.inspector.row_count]
+    return inspectorState(ctx).rows[:inspectorState(ctx).row_count]
 }
 
 // Starts (or ends) the picking from the program, a key for example: the next press outside of the panel selects the element under the pointer.
 UiInspectorPick :: proc(ctx: ^Context, on: bool = true) {
-    ctx.inspector.pick = on
+    inspectorState(ctx).pick = on
 }
 
 // Chooses what the inspector shows: the draw commands of the frame instead of the tree of the elements, the plots of the last frames above.
 UiInspectorView :: proc(ctx: ^Context, commands: bool, history: bool) {
-    ctx.inspector.show_commands, ctx.inspector.show_history = commands, history
+    inspectorState(ctx).show_commands, inspectorState(ctx).show_history = commands, history
 }
 
 // For a picture that is compared with a stored one: the build time of every frame, the ones in the history too, is `milliseconds` from now on and not the measured
 // time, which differs from run to run. 0 measures again.
 UiInspectorFixedTime :: proc(ctx: ^Context, milliseconds: f32) {
-    ctx.inspector.fixed_ms = milliseconds
+    inspectorState(ctx).fixed_ms = milliseconds
     if milliseconds > 0 {
-        for &value in ctx.inspector.build_ms { value = milliseconds }
+        for &value in inspectorState(ctx).build_ms { value = milliseconds }
     }
 }
 
 // The draw commands of the last snapshot (valid until the next UiEnd).
 InspectorCommands :: proc(ctx: ^Context) -> []InspectorCommand {
-    return ctx.inspector.commands[:ctx.inspector.command_count]
+    return inspectorState(ctx).commands[:inspectorState(ctx).command_count]
 }
 
 // The element that is selected in the tree.
 UiInspectorSelected :: proc(ctx: ^Context) -> (row: InspectorRow, found: bool) {
-    selected: int = ctx.inspector.list.selected
-    if selected < 0 || selected >= ctx.inspector.row_count { return {}, false }
-    return ctx.inspector.rows[selected], true
+    selected: int = inspectorState(ctx).list.selected
+    if selected < 0 || selected >= inspectorState(ctx).row_count { return {}, false }
+    return inspectorState(ctx).rows[selected], true
 }
 
 // Called by UiBegin: while picking, a press outside of the panel is the pick, not a click on what is under the pointer.
 @(private)
 inspectorFilterInput :: proc(ctx: ^Context) {
-    inspector: ^Inspector = &ctx.inspector
+    inspector: ^Inspector = inspectorState(ctx)
     inspector.pressed = false
     if !inspector.pick || RectContains(inspector.rect, ctx.input.mouse_position) { return }
     inspector.pressed = ctx.input.mouse_pressed
@@ -150,7 +150,7 @@ stable :: proc(i: int, first: int, end: int) -> int {
 // Called by UiEnd, after the layout: copies the elements of the frame when an inspector was declared in it.
 @(private)
 inspectorCapture :: proc(ctx: ^Context) {
-    inspector: ^Inspector = &ctx.inspector
+    inspector: ^Inspector = inspectorState(ctx)
     if !inspector.requested { return }
     inspector.requested = false
     inspector.row_count = 0
@@ -258,7 +258,7 @@ containsFold :: proc(text: string, part: string) -> bool {
 
 // What the layout of the selected element was told.
 UiInspectorDetail :: proc(ctx: ^Context) -> (detail: InspectorDetail, found: bool) {
-    return ctx.inspector.detail, ctx.inspector.detail.found
+    return inspectorState(ctx).detail, inspectorState(ctx).detail.found
 }
 
 UI_INSPECTOR_DEPTH :: 4096          // elements whose depth is followed (the storage is never bigger by default)
@@ -267,8 +267,8 @@ UI_INSPECTOR_DEPTH :: 4096          // elements whose depth is followed (the sto
 @(private)
 inspectorRowAt :: proc(ctx: ^Context, point: Vec2) -> int {
     found: int = VIRTUAL_NONE
-    for i in 0 ..< ctx.inspector.row_count {
-        row: ^InspectorRow = &ctx.inspector.rows[i]
+    for i in 0 ..< inspectorState(ctx).row_count {
+        row: ^InspectorRow = &inspectorState(ctx).rows[i]
         if row.kind != .NONE && RectContains(row.rect, point) { found = i }
     }
     return found
@@ -276,7 +276,7 @@ inspectorRowAt :: proc(ctx: ^Context, point: Vec2) -> int {
 
 // The inspector panel.
 UiInspector :: proc(ctx: ^Context, name: string, size: Size = {}) {
-    inspector: ^Inspector = &ctx.inspector
+    inspector: ^Inspector = inspectorState(ctx)
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     metrics: ^Metrics = &ctx.style.metrics
@@ -462,4 +462,29 @@ detailExtras :: proc(ctx: ^Context, detail: ^InspectorDetail) -> string {
     }
     if detail.aspect_ratio != 0 { add(text[:], &length, UiFormat(ctx, "aspect %.2f", detail.aspect_ratio)) }
     return UiFormat(ctx, "%s", string(text[:length]))
+}
+
+// The inspector's state is the Inspector itself (an extension, see extension.odin). Its capture runs after the hooks of the other
+// widgets, since it looks at what the frame holds.
+@(private)
+inspectorState :: proc(ctx: ^Context) -> ^Inspector {
+    return UiExtension(ctx, Inspector, {init = inspectorInit, begin = inspectorBegin, after_layout = inspectorAfterLayout, order = 100})
+}
+
+@(private)
+inspectorInit :: proc(ctx: ^Context, state: rawptr) {
+    inspector: ^Inspector = cast(^Inspector)state
+    inspector.command_list.selected = VIRTUAL_NONE
+    inspector.begin = time.tick_now()
+}
+
+@(private)
+inspectorBegin :: proc(ctx: ^Context, state: rawptr) {
+    (cast(^Inspector)state).begin = time.tick_now()
+    inspectorFilterInput(ctx)
+}
+
+@(private)
+inspectorAfterLayout :: proc(ctx: ^Context, state: rawptr) {
+    inspectorCapture(ctx)
 }

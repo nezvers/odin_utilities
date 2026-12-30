@@ -6,13 +6,13 @@ import ui ".."
 
 TimelineStyleInstall :: proc(style: ^ui.Style) {
     style.procs[.TIMELINE] = DrawTimeline
-    style.timeline.draw_lane = DrawLane
-    style.timeline.draw_clip = DrawClip
-    style.timeline.draw_ruler = DrawRuler
-    style.timeline.draw_playhead = DrawPlayhead
-    style.timeline.draw_box = DrawTimelineBox
-    style.timeline.draw_marker = DrawMarker
-    style.timeline.draw_curve = DrawCurve
+    ui.TimelineStyleOf(style).draw_lane = DrawLane
+    ui.TimelineStyleOf(style).draw_clip = DrawClip
+    ui.TimelineStyleOf(style).draw_ruler = DrawRuler
+    ui.TimelineStyleOf(style).draw_playhead = DrawPlayhead
+    ui.TimelineStyleOf(style).draw_box = DrawTimelineBox
+    ui.TimelineStyleOf(style).draw_marker = DrawMarker
+    ui.TimelineStyleOf(style).draw_curve = DrawCurve
 }
 
 DrawTimeline :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {

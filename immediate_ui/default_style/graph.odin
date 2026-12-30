@@ -34,8 +34,8 @@ GraphStyleInstall :: proc(style: ^ui.Style) {
     style.procs[.GRAPH_NODE] = DrawGraphNode
     style.procs[.GRAPH_PIN] = DrawGraphPin
     style.procs[.GRAPH_MINIMAP] = DrawGraphMinimap
-    style.graph.draw_cable = DrawCable
-    style.graph.draw_tie = DrawTie
+    ui.GraphStyleOf(style).draw_cable = DrawCable
+    ui.GraphStyleOf(style).draw_tie = DrawTie
 }
 
 DrawGraph :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {

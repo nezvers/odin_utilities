@@ -4,10 +4,10 @@ package ui
 // distance function that make cables cheap to cull and to click, how a cable and a zip tie are drawn, and the numbers of the layout. Everything has a
 // default, so a style fills only what it wants to change; the drawing procs are the only ones a style must give (the library draws nothing itself).
 //
-//     style.graph.draw_cable = MyDrawCable                         // draws a CableDraw with the painter of the framework
-//     style.graph.route_dragged = ui.CableRouteStraight            // a cable that is dragged is a straight line
-//     style.graph.route_connected = MyRightAngledRoute             // connected cables turn at right angles (and give their own bounds and distance)
-//     style.graph.pickup = .NEW                                    // dragging from a connected input makes a second cable instead of taking its cable
+//     ui.GraphStyleOf(&style).draw_cable = MyDrawCable                         // draws a CableDraw with the painter of the framework
+//     ui.GraphStyleOf(&style).route_dragged = ui.CableRouteStraight            // a cable that is dragged is a straight line
+//     ui.GraphStyleOf(&style).route_connected = MyRightAngledRoute             // connected cables turn at right angles (and give their own bounds and distance)
+//     ui.GraphStyleOf(&style).pickup = .NEW                                    // dragging from a connected input makes a second cable instead of taking its cable
 
 // Dragging from an input that has a cable.
 PickupMode :: enum u8 {
@@ -76,9 +76,15 @@ GRAPH_TIE_WIDTH :: f32(9)
 GRAPH_ROTATE_SNAP :: f32(15)
 GRAPH_GRID :: f32(24)
 
+// The graph table of a style, made empty on the first call: `ui.GraphStyleOf(&style).draw_cable = MyCable` (a table is kept in the style as an extension).
+GraphStyleOf :: proc(style: ^Style) -> ^GraphStyle {
+    return StyleExtension(style, GraphStyle)
+}
+
 // The style with every empty place filled by the default.
 GraphStyleResolved :: proc(style: ^Style) -> GraphStyle {
-    result: GraphStyle = style.graph
+    result: GraphStyle
+    if found := StyleExtensionFind(style, GraphStyle); found != nil { result = found^ }
     if result.route_connected == nil { result.route_connected = CableRouteDefault }
     if result.route_dragged == nil { result.route_dragged = result.route_connected }
     if result.bounds == nil { result.bounds = CableBoundsDefault }

@@ -49,18 +49,18 @@ areaKey :: proc(ctx: ^Context, text: string, max_width: f32, wrap: bool) -> u64 
     return hash | 1
 }
 
-// The rows of the text of the area `owner` in `ctx.area_lines`: the ones kept from the last time when nothing they depend on changed, else they are found (areaLines) and kept.
+// The rows of the text of the area `owner` in `areaState(ctx).lines`: the ones kept from the last time when nothing they depend on changed, else they are found (areaLines) and kept.
 @(private)
 areaLinesCached :: proc(ctx: ^Context, owner: Id, text: string, max_width: f32, wrap: bool) -> int {
     key: u64 = areaKey(ctx, text, max_width, wrap)
-    caches: ^AreaCaches = &ctx.area_caches
+    caches: ^AreaCaches = &areaState(ctx).caches
     slot: ^AreaCache
     for &entry in caches.entries {
         if entry.id == owner { slot = &entry }
     }
     if slot != nil && slot.key == key {
         count: int = slot.count
-        copy(ctx.area_lines[:count], slot.rows[:count])
+        copy(areaState(ctx).lines[:count], slot.rows[:count])
         slot.used = ctx.frame
         caches.hits += 1
         return count
@@ -79,28 +79,28 @@ areaLinesCached :: proc(ctx: ^Context, owner: Id, text: string, max_width: f32, 
         }
     }
     slot.id, slot.key, slot.count, slot.used = owner, key, count, ctx.frame
-    copy(slot.rows[:count], ctx.area_lines[:count])
+    copy(slot.rows[:count], areaState(ctx).lines[:count])
     return count
 }
 
-// The highlight state of every row of the area `owner` (in `ctx.area_lines`): one run of the highlighter over all rows when the text, the rows or the highlighter
+// The highlight state of every row of the area `owner` (in `areaState(ctx).lines`): one run of the highlighter over all rows when the text, the rows or the highlighter
 // changed, kept with the rows after that.
 @(private)
 areaStates :: proc(ctx: ^Context, owner: Id, text: string, count: int, highlight: TextHighlight, user: rawptr) {
     slot: ^AreaCache
-    for &entry in ctx.area_caches.entries {
+    for &entry in areaState(ctx).caches.entries {
         if entry.id == owner { slot = &entry }
     }
     if slot != nil && slot.count == count && slot.states_key == slot.key && slot.states_for == highlight && slot.states_user == user { return }
     spans: [AREA_SPANS]TextSpan
     state: u32
     for i in 0 ..< count {
-        line: ^AreaLine = &ctx.area_lines[i]
+        line: ^AreaLine = &areaState(ctx).lines[i]
         line.state = state
         highlight(text, int(line.start), int(line.end), spans[:], user, &state)
     }
     if slot != nil && slot.count == count {
-        copy(slot.rows[:count], ctx.area_lines[:count])
+        copy(slot.rows[:count], areaState(ctx).lines[:count])
         slot.states_key, slot.states_for, slot.states_user = slot.key, highlight, user
     }
 }
@@ -117,7 +117,7 @@ AreaLine :: struct {
 // Finds the rows of `text` for a width: the table of the context. Returns how many. Words are not broken unless one alone is wider than the width.
 @(private)
 areaLines :: proc(ctx: ^Context, text: string, max_width: f32, wrap: bool) -> int {
-    lines: []AreaLine = ctx.area_lines[:]
+    lines: []AreaLine = areaState(ctx).lines[:]
     count: int
     emit :: proc(lines: []AreaLine, count: ^int, start: int, end: int, hard: bool) {
         if count^ < len(lines) {
@@ -215,7 +215,7 @@ UiTextArea :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, size
     room: f32 = view.z - 2 * padding.x - bar_width                 // from the last frame: the first one has no wrap
     text: string = string(buffer[:length^])
     count: int = areaLinesCached(ctx, id, text, room if view.z > 0 else 0, wrap)
-    lines: []AreaLine = ctx.area_lines[:]
+    lines: []AreaLine = areaState(ctx).lines[:]
 
     cursor_on_screen :: proc(ctx: ^Context, text: string, lines: []AreaLine, count: int, offset: int, line_height: f32, padding: Vec2) -> (position: Vec2, row: int) {
         row = areaLineOf(lines, count, offset)
@@ -390,4 +390,16 @@ UiTextArea :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, size
     }
     ElementClose(ctx)
     return
+}
+
+// What the text area keeps in a context (an extension, see extension.odin): the rows of the area that is declared and the rows of the
+// last areas, kept between frames.
+AreaState :: struct {
+    lines: [UI_TEXT_AREA_LINES]AreaLine,
+    caches: AreaCaches,
+}
+
+@(private)
+areaState :: proc(ctx: ^Context) -> ^AreaState {
+    return UiExtension(ctx, AreaState)
 }

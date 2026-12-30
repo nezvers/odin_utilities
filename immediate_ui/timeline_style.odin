@@ -3,8 +3,8 @@ package ui
 // What a style decides about a timeline: how a lane, a clip, the ruler and the playhead are drawn, and the numbers of the layout. The library draws nothing itself; the procs are
 // called by TimelineDraw (timeline_widgets.odin) in the order lanes, clips, ruler, playhead, with everything in screen coordinates.
 //
-//     style.timeline.draw_clip = MyClip
-//     style.timeline.track_height = 64
+//     ui.TimelineStyleOf(&style).draw_clip = MyClip
+//     ui.TimelineStyleOf(&style).track_height = 64
 
 // A track row.
 LaneDraw :: struct {
@@ -174,8 +174,14 @@ TIMELINE_POINT_RADIUS :: f32(7)
 TIMELINE_LANE_MARGIN :: f32(5)             // between the top of an automation lane and its highest value, and the same below
 TIMELINE_CURVE_POINTS :: 1024              // the points of one lane that are drawn (those in view and one on each side)
 
+// The timeline table of a style, made empty on the first call: `ui.TimelineStyleOf(&style).draw_clip = MyClip` (a table is kept in the style as an extension).
+TimelineStyleOf :: proc(style: ^Style) -> ^TimelineStyle {
+    return StyleExtension(style, TimelineStyle)
+}
+
 TimelineStyleResolved :: proc(style: ^Style) -> TimelineStyle {
-    result: TimelineStyle = style.timeline
+    result: TimelineStyle
+    if found := StyleExtensionFind(style, TimelineStyle); found != nil { result = found^ }
     if result.ruler_height <= 0 { result.ruler_height = TIMELINE_RULER_HEIGHT }
     if result.track_height <= 0 { result.track_height = TIMELINE_TRACK_HEIGHT }
     if result.edge <= 0 { result.edge = TIMELINE_EDGE }
