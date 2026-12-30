@@ -111,8 +111,14 @@ parts (prepass into the MSAA depth, impostor conservative depth) are in `box3d_p
   a partial clear or kept content leave the fast clear path), so it can only work with a map per cascade, each cleared whole when it is
   redrawn. The first estimate (0.13 ms saved) skipped the casters but still cleared the whole map. Moving shapes' far shadows lagged a
   frame (thin outlines in about 12 of the stored pictures).
-- [ ] (low) A depth texture per cascade instead of the quadrants of one map, if far cascades are ever skipped or drawn smaller: then a
-  kept cascade is simply not touched. Measure on the Deck first that untouched depth textures sample at full speed.
+- [x] (tried 2026-12-30, not kept) A depth texture per cascade instead of the quadrants of one map, with the far cascades on alternate
+  frames (raylib prototype, commit f1dc9741 in the history: `ShadowMapResizeLayers`, a framebuffer per layer, `B3_SHADOW_LAYERS` /
+  `B3_SHADOW_ALTERNATE`). Steam Deck, box3d Large Pyramid, raylib, AO off / High, two launches each, quadrants 2.51 / 6.03 ms:
+  a depth texture array (layer per cascade) 4.60 / 8.07, slower by 2.1 ms in both (also with a framebuffer per layer, so not the attachment
+  change: an array texture samples slowly there); four 2D depth textures with a branch per tap of the kernel 2.73 / 6.27 (the branch: always
+  reading texture 0 gave 2.54 / 6.06); the branch once per cascade (the 16 taps on one sampler) 2.58 / 6.08, and with alternation
+  2.47 / 6.00. So untouched separate textures do sample at full speed, but the saving is 0.04 ms, under 2 %, for a frame of lag on moving
+  shapes' far shadows; the quadrants stay. Worth again only if the casters get much heavier (meshes in the thousands of triangles).
 - [x] (done 2026-12-29) Burley diffuse as the default in `brdf_evaluate` (Frostbite's renormalized form; GLSL and HLSL), Lambert by
   `-define:R_DIFFUSE=lambert`. box3d pictures stored again (mean change 2 to 5 of 255, the same on raylib and Karl2D).
 - [x] (done 2026-12-29) The sky light's diffuse in `r_ibl` with the matching Burley term: Frostbite's DFG factor (the Burley diffuse over
