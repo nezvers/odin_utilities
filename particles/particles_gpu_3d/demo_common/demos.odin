@@ -17,5 +17,5 @@ when PARTICLES_MEASURE {
 } else when PARTICLES_SMOKE_MEASURE {
     demos: []kit.Demo = {demo_smoke_measure}
 } else {
-    demos: []kit.Demo = {demo_effects}
+    demos: []kit.Demo = {demo_effects, demo_scene}
 }

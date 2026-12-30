@@ -90,7 +90,8 @@ in vec2 fragCorner;
 flat in float fragSize;
 uniform sampler2D atlas;
 uniform sampler2D sceneDepth;
-uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth (2: the half pass, see HalfPass), w = thickness
+uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth (2: the half pass, see HalfPass; 3: a linear view depth, SceneDepth.view_depth), w = thickness
+uniform vec4 particleLight; // w: 0 display colours, 1 linear light (a float target tone mapped after the draw), 2 linear and lit by xyz (particle_light)
 out vec4 finalColor;
 `
 
@@ -98,15 +99,16 @@ FRAGMENT_MAIN :: `
 void main() {
     vec4 c = texture(atlas, fragUv) * fragColour;
     if (soft.z > 0.5) {
-        float scene = particle_depth_unpack(texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0).rgb, soft.x);
+        float scene = particle_scene_depth(texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0), soft.z > 2.5 ? 3.0 : 1.0, soft.x);
         // the half pass has no depth buffer of the scene: what the fade does not hide is tested here
-        if (soft.z > 1.5 && (fragSoft < 0.5 || soft.y <= 0.0) && particle_half_hidden(scene, fragDepth)) discard;
+        if (abs(soft.z - 2.0) < 0.5 && (fragSoft < 0.5 || soft.y <= 0.0) && particle_half_hidden(scene, fragDepth)) discard;
         if (fragSoft > 0.5) {
             c.a *= particle_soft_fade(scene, fragDepth, particle_soft_reach(fragSize, soft.w, fragCorner), soft.y);
         }
     }
     if (c.a < 1.0 / 255.0) discard;
-    finalColor = vec4(c.rgb * c.a, c.a * (1.0 - fragAdditive));
+    vec3 rgb = particle_light(c.rgb, particleLight.w, particleLight.xyz, fragAdditive);
+    finalColor = vec4(rgb * c.a, c.a * (1.0 - fragAdditive));
 }
 `
 
@@ -136,13 +138,27 @@ void main() {
 // What the particles fade against: `texture` is a depth texture made with the depth shader (the size of the picture), `far` the range
 // that shader packed, `softness` how far in front of the scene (world units) a sprite starts to fade, `thickness` how deep a sprite's puff
 // is as a share of its width (0 a flat card, 1 a ball: see gp.ParticleSoftFade). A zero texture is no soft fade. `half`: the draw goes
-// into a HalfPass (`HalfPassScene` fills this in), the texture is its half depth and the shader does the depth test.
+// into a HalfPass (`HalfPassScene` fills this in), the texture is its half depth and the shader does the depth test. `view_depth`: the
+// texture holds the view depth itself in r (rendering's scene drawer, `SceneDepthFromHook`), not packed. `linear_light`: the target is a
+// float one that is tone mapped after the draw, so the colours are written as linear light; there `light` (not zero) lights the blended
+// part of each particle (`rscene.FrameDiffuseLight`: the sun and the sky on a puff), the additive part stays emitted light.
 SceneDepth :: struct {
-    texture:   rl.Texture2D,
-    far:       f32,
-    softness:  f32,
-    thickness: f32,
-    half:      bool,
+    texture:      rl.Texture2D,
+    far:          f32,
+    softness:     f32,
+    thickness:    f32,
+    half:         bool,
+    view_depth:   bool,
+    linear_light: bool,
+    light:        [3]f32,
+}
+
+// What the particles fade against and write in the TRANSPARENT stage of rendering's scene drawer (`rr.SceneInputs.hook`, with `depth`
+// asked for): its linear view depth and, with its float target, linear light lit by `light` (`rscene.FrameDiffuseLight` of the frame;
+// zero: unlit). No soft fade when the frame made no depth.
+SceneDepthFromHook :: proc(view: rr.SceneHookView, softness, thickness: f32, light: [3]f32 = {}) -> SceneDepth {
+    texture: rl.Texture2D = {id = view.depth, width = i32(view.width), height = i32(view.height), mipmaps = 1, format = .UNCOMPRESSED_R32}
+    return {texture = texture, far = view.frame.far, softness = softness, thickness = thickness, view_depth = true, linear_light = view.linear, light = light}
 }
 
 DepthShader :: struct {
@@ -178,6 +194,13 @@ DepthShaderSetFar :: proc(d: DepthShader, far: f32) {
     rl.SetShaderValue(d.shader, d.far, &far_value, .FLOAT)
 }
 
+// The mode of `particle_light`: 0 display colours, 1 linear light, 2 linear and lit
+@(private)
+particleLightMode :: proc(linear: bool, light: [3]f32) -> f32 {
+    if !linear { return 0 }
+    return 2 if light != {} else 1
+}
+
 // The clear of a depth texture: white is `far`, nothing in front
 DEPTH_CLEAR :: rl.Color{255, 255, 255, 255}
 
@@ -185,7 +208,7 @@ DEPTH_CLEAR :: rl.Color{255, 255, 255, 255}
 // shader 0.12 ms at 500 000 (TINY row of PARTICLES_MEASURE, 0.46 to 0.58 ms) although it was never taken.
 ParticleProgram :: struct {
     shader: rl.Shader,
-    view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft, ring, order_sampler, curves: i32,
+    view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft, ring, order_sampler, curves, light: i32,
 }
 
 Drawer :: struct {
@@ -275,6 +298,7 @@ programLoad :: proc(p: ^ParticleProgram, sorted: bool) -> bool {
     p.atlas = rl.GetShaderLocation(p.shader, "atlas")
     p.scene_depth = rl.GetShaderLocation(p.shader, "sceneDepth")
     p.soft = rl.GetShaderLocation(p.shader, "soft")
+    p.light = rl.GetShaderLocation(p.shader, "particleLight")
     p.curves = rl.GetShaderLocation(p.shader, "curves")
     p.ring = rl.GetShaderLocation(p.shader, "ring")
     p.order_sampler = rl.GetShaderLocation(p.shader, "order")
@@ -345,8 +369,11 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     // unit 0 by hand: rlSetUniformSampler only binds at raylib's own batch draw, which this draw is not
     unit: i32 = 0
     rlgl.SetUniform(p.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)
-    soft: [4]f32 = {max(scene.far, 1e-6), scene.softness, 0 if scene.texture.id == 0 else 2 if scene.half else 1, scene.thickness}
+    assert(!(scene.half && scene.view_depth), "the half pass makes its depth from a packed one")
+    soft: [4]f32 = {max(scene.far, 1e-6), scene.softness, 0 if scene.texture.id == 0 else 2 if scene.half else 3 if scene.view_depth else 1, scene.thickness}
     rlgl.SetUniform(p.soft, &soft, i32(rl.ShaderUniformDataType.VEC4), 1)
+    light: [4]f32 = {scene.light.x, scene.light.y, scene.light.z, particleLightMode(scene.linear_light, scene.light)}
+    rlgl.SetUniform(p.light, &light, i32(rl.ShaderUniformDataType.VEC4), 1)
     rlgl.SetUniform(p.curves, &curves, i32(rl.ShaderUniformDataType.VEC4), 1)
     if scene.texture.id != 0 {
         depth_unit: i32 = 1

@@ -78,7 +78,7 @@ void main() {
 	vec4 c = texture(albedo_tex, v_uv) * v_colour;
 	if (material_user[1].z > 0.5) {
 		vec4 texel = texelFetch(emissive_tex, ivec2(gl_FragCoord.xy), 0);
-		float scene = material_user[1].z > 1.5 ? texel.r * material_user[1].x : particle_depth_unpack(texel.rgb, material_user[1].x);
+		float scene = particle_scene_depth(texel, material_user[1].z, material_user[1].x);
 		// the half pass has no depth buffer of the scene: what the fade does not hide is tested here
 		if (material_user[2].z > 0.5 && (v_soft < 0.5 || material_user[1].y <= 0.0) && particle_half_hidden(scene, v_depth)) {
 			discard;
@@ -90,7 +90,9 @@ void main() {
 	if (c.a < 1.0 / 255.0) {
 		discard;
 	}
-	frag_color = vec4(c.rgb * c.a, c.a * (1.0 - v_additive));
+	// material_user[2].w: 1 linear light into a float target that is tone mapped after the draw, 2 also lit by material_user[0].yzw
+	vec3 rgb = particle_light(c.rgb, material_user[2].w, material_user[0].yzw, v_additive);
+	frag_color = vec4(rgb * c.a, c.a * (1.0 - v_additive));
 }
 
 #endif

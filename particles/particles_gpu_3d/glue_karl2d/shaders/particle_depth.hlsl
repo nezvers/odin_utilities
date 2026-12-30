@@ -1,5 +1,5 @@
 // gpu_particles soft particles on D3D11: shaders/particle_depth.glsl of the core written out in HLSL (keep the three the same, with
-// ParticleDepthPack, ParticleDepthUnpack, ParticleSoftFade, ParticleSoftReach and ParticleSoftPush). Spliced into particle_karl2d.hlsl and depth_karl2d.hlsl at their marker line.
+// ParticleDepthPack, ParticleDepthUnpack, ParticleSceneDepth, ParticleLinear, ParticleLight, ParticleSoftFade, ParticleSoftReach and ParticleSoftPush). Spliced into particle_karl2d.hlsl and depth_karl2d.hlsl at their marker line.
 
 float3 particle_depth_pack(float depth, float far) {
 	float v = floor(clamp(depth / far, 0, 1) * 16777215.0);
@@ -28,4 +28,26 @@ float particle_soft_reach(float size, float thickness, float2 corner) {
 
 float particle_soft_push(float w, float radius) {
 	return max(w - radius, 0.5 * w) / max(w, 1e-6);
+}
+
+float particle_scene_depth(float4 texel, float form, float far) {
+	if (form > 2.5) {
+		return texel.r > 0 ? texel.r : 1.0e9;
+	}
+	if (form > 1.5) {
+		return texel.r * far;
+	}
+	return particle_depth_unpack(texel.rgb, far);
+}
+
+float3 particle_linear(float3 c) {
+	return lerp(c / 12.92, pow((c + 0.055) / 1.055, 2.4), step(0.04045, c));
+}
+
+float3 particle_light(float3 c, float mode, float3 light, float additive) {
+	if (mode < 0.5) {
+		return c;
+	}
+	float3 lin = particle_linear(c);
+	return mode > 1.5 ? lin * lerp(light, float3(1, 1, 1), additive) : lin;
 }

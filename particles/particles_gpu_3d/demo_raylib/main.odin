@@ -5,5 +5,6 @@ import demo_common "../demo_common"
 
 main :: proc() {
 	particlesInstall()
+	sceneInstall()
 	kit_raylib.Run("particles_gpu_3d", demo_common.demos[:])
 }

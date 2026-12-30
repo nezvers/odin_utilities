@@ -16,6 +16,7 @@ import k2 "../../../karl2d"
 import "core:slice"
 import "core:strings"
 import gp ".."
+import rk "../../../rendering/glue_karl2d"
 
 PARTICLE_KARL2D_GLSL :: #load("shaders/particle_karl2d.glsl", string)
 PARTICLE_KARL2D_HLSL :: #load("shaders/particle_karl2d.hlsl", string)
@@ -29,14 +30,27 @@ PARTICLE_HALF_HLSL :: #load("shaders/particle_half.hlsl", string)
 // of its width (0 a flat card, 1 a ball: see gp.ParticleSoftFade). TEXTURE_NONE is no soft fade.
 // `float` says the texture is a float render texture (`.RGBA_32_Float`) whose materials were made with `DepthMaterial(..., float = true)`:
 // the depth is stored in r as a share of `far`, not packed in 24 bits of rgb. `half`: the draw goes into a HalfPass (`HalfPassScene` fills
-// this in), the texture is its half depth and the shader does the depth test.
+// this in), the texture is its half depth and the shader does the depth test. `view_depth`: the texture holds the view depth itself in r,
+// 0 the sky (rendering's scene drawer, `SceneDepthFromHook`). `linear_light`: the target is a float one that is tone mapped after the
+// draw, so the colours are written as linear light; there `light` (not zero) lights the blended part of each particle
+// (`rscene.FrameDiffuseLight`: the sun and the sky on a puff), the additive part stays emitted light.
 SceneDepth :: struct {
-    texture:   k2.Texture,
-    far:       f32,
-    softness:  f32,
-    thickness: f32,
-    float:     bool,
-    half:      bool,
+    texture:      k2.Texture,
+    far:          f32,
+    softness:     f32,
+    thickness:    f32,
+    float:        bool,
+    half:         bool,
+    view_depth:   bool,
+    linear_light: bool,
+    light:        [3]f32,
+}
+
+// What the particles fade against and write in the TRANSPARENT stage of rendering's scene drawer (`rk.SceneInputs.hook`, with `depth`
+// asked for): its linear view depth and, with its float target, linear light lit by `light` (`rscene.FrameDiffuseLight` of the frame;
+// zero: unlit). No soft fade when the frame made no depth.
+SceneDepthFromHook :: proc(view: rk.SceneHookView, softness, thickness: f32, light: [3]f32 = {}) -> SceneDepth {
+    return {texture = view.depth, far = view.frame.far, softness = softness, thickness = thickness, view_depth = true, linear_light = view.linear, light = light}
 }
 
 // The clear of a depth texture: white is `far`, nothing in front
@@ -174,13 +188,16 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     material.double_sided = true
     material.nearest = nearest
     material.albedo = atlas
-    material.user[0] = {s.time, 0, 0, 0}
+    // yzw: the light of particle_light (its mode in user[2].w)
+    material.user[0] = {s.time, scene.light.x, scene.light.y, scene.light.z}
     // the curve rows of the atlas (read in the vertex shader)
     material.user[3] = {s.curves.origin.x, s.curves.origin.y, s.curves.trim_origin.x, s.curves.trim_origin.y}
     if scene.texture != k2.TEXTURE_NONE {
         material.emissive_map = scene.texture
-        material.user[1] = {max(scene.far, 1e-6), scene.softness, 2 if scene.float else 1, scene.thickness}
+        assert(!(scene.half && scene.view_depth), "the half pass makes its depth from a far share")
+        material.user[1] = {max(scene.far, 1e-6), scene.softness, 3 if scene.view_depth else 2 if scene.float else 1, scene.thickness}
     }
+    if scene.linear_light { material.user[2].w = 2 if scene.light != {} else 1 }
     if sorted {
         material.occlusion_map = d.order
         material.user[2].x = 1

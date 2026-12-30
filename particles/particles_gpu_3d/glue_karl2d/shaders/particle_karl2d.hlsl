@@ -152,7 +152,7 @@ float4 ps_main(V2P i) : SV_Target {
 	float4 c = SAMPLE_MATERIAL(albedo_tex, i.uv) * i.colour;
 	if (material_user[1].z > 0.5) {
 		float4 texel = emissive_tex.Load(int3(int2(i.clip.xy), 0));
-		float scene = material_user[1].z > 1.5 ? texel.r * material_user[1].x : particle_depth_unpack(texel.rgb, material_user[1].x);
+		float scene = particle_scene_depth(texel, material_user[1].z, material_user[1].x);
 		// the half pass has no depth buffer of the scene: what the fade does not hide is tested here
 		if (material_user[2].z > 0.5 && (i.soft < 0.5 || material_user[1].y <= 0) && particle_half_hidden(scene, i.depth)) {
 			discard;
@@ -164,5 +164,6 @@ float4 ps_main(V2P i) : SV_Target {
 	if (c.a < 1.0 / 255.0) {
 		discard;
 	}
-	return float4(c.rgb * c.a, c.a * (1.0 - i.additive));
+	float3 rgb = particle_light(c.rgb, material_user[2].w, material_user[0].yzw, i.additive);
+	return float4(rgb * c.a, c.a * (1.0 - i.additive));
 }
