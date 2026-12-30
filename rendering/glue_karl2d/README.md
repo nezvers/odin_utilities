@@ -30,6 +30,8 @@ Highlight (`highlight.odin`, D3D11, GL and WebGL 2): the outline of the raylib g
 
 Shapes (`shapes.odin`): the custom shaders of `rendering/scene`'s instances for the layer, `SHAPES_KARL2D_GLSL` (rendering/shaders' `LIGHTING_GLSL + SHAPES_GLSL` spliced in at `SHAPES_MARKER`) and `SHAPES_KARL2D_HLSL` (rendering/shaders' `LIGHTING_HLSL` at its `//R_LIGHTING` line); a `#define KIND_CUBE` ... `KIND_SKY` in front picks the kind, `R_LAYER_CASTER` the shadow caster, `R_DEPTH_ONLY` the depth pass. box3d_physics draws with them.
 
+Scene (`scene_drawer.odin`, D3D11, GL and WebGL 2): the same `SceneDrawer` as the raylib glue's, with the shapes of `shapes.odin`: `SceneDrawerInit(&d, {shape_capacity, triangle_capacity, highlight_capacity, highlight_triangle_capacity, overlay_capacity, edge_capacity, font, glyphs})` after `r3d_init` (an instance buffer per kind at its capacity, the transparent ones and the sky in small buffers of their own), `SceneDraw(&d, inputs, width, height, background)` (row 0 on top); the sun shadow is the layer's, with the distances and splits of `rendering/scene`.
+
 World text (`world_text.odin`, D3D11, GL and WebGL 2): the labels of the raylib glue's `world_text.odin`, the same arithmetic (`shaders/world_text_karl2d.*` around rendering/shaders' `world_text.glsl` / `.hlsl`): `WorldTextLoad`, `WorldTextUpload(&t, glyphs)` before `r3d_begin_scene`, `WorldTextDraw(&t, glyphs)` inside the scene; the atlas is the albedo (linear), the shader writes the nearest depth.
 
 `GpuWait(&probe)` waits until the GPU finished what was sent before (the layer has no finish call: a 1x1 target the caller keeps is cleared and read back), for timing a draw.

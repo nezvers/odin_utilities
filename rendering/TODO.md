@@ -54,7 +54,7 @@ need to look right. Each step keeps the box3d pictures as stored.
   plus the edge overlay).
 - [x] (done 2026-12-30: `rshaders.SHAPES_GLSL`, `rk.SHAPES_KARL2D_GLSL` / `_HLSL`, names `r_` / `R_`) Step 2: the shape shaders (box3d `shaders/shapes.glsl`, `glue_karl2d/shaders/shapes_karl2d.glsl` and `.hlsl`) move to
   `rendering/shaders`; box3d keeps its edge colours.
-- (high) Step 3: the scene drawers move into rendering's glues (`box3d_physics/glue_raylib/box3d_raylib.odin`,
+- [x] (done 2026-12-30: `SceneDrawer`, `SceneDraw` with `SceneInputs` in `glue_raylib/scene_drawer.odin` and `glue_karl2d/scene_drawer.odin`; box3d's glues are thin wrappers) Step 3: the scene drawers move into rendering's glues (`box3d_physics/glue_raylib/box3d_raylib.odin`,
   `glue_karl2d/box3d_karl2d.odin`): casters, prepass, AO, tone map with MSAA, sky, overlays, outline, labels; box3d's glues keep its edges
   and hooks.
 - (high) Step 4: a "Scene" demo of rendering with procedural shapes (boxes, spheres, capsules, a ground with the grid, a mesh from

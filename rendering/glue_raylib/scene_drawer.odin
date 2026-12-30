@@ -1,0 +1,735 @@
+package render_raylib
+
+// The GPU scene of rendering/scene drawn by raylib with a depth buffer and the shape shaders of rendering/shaders (shapes.glsl, the
+// official Box3D samples' arithmetic): a program per kind, the unit cube for cubes and the impostor proxies, three corners for the
+// triangles, the six vec4 of an instance as attributes 1..6 with divisor 1, uploaded kind by kind into one dynamic buffer. The order of
+// the official renderer: the sun's shadow casters into a `ShadowMap` (cascades in its quadrants, read with one hardware compare per tap
+// of the kernel, R_SHADOW_TAP), the depth prepass and ambient occlusion, then into the float target (multisampled, a depth only pass of
+// the rasterized kinds first) the opaque shapes, the sky, the edges, the transparent shapes far to near (premultiplied, no depth write),
+// one tone map pass, the outline of the highlighted instances, the overlays and the labels.
+
+import "core:math"
+import "core:strings"
+import "core:time"
+import rl "vendor:raylib"
+import "vendor:raylib/rlgl"
+import rlight "../lighting"
+import rp "../projected"
+import rscene "../scene"
+import rshaders "../shaders"
+
+@(private)
+SCENE_SHAPES_GLSL :: rshaders.LIGHTING_GLSL + rshaders.SHAPES_GLSL
+
+// The storage and capacities of a scene drawer, given once
+SceneConfig :: struct {
+    instance_capacity: int,              // instances of one kind a draw call takes at most (the largest kind); more are left out
+    overlay_capacity:  int,              // lines and points in one buffer (more are drawn in runs)
+    font:              []u8,             // the face of the labels (TrueType); empty: no labels
+    glyphs:            []rp.TextGlyph,   // the glyphs of a frame's labels
+}
+
+// What a frame draws besides the scene's instances
+SceneInputs :: struct {
+    scene:    ^rscene.Scene,     // finished (`SceneFinish`)
+    frame:    rscene.Frame,
+    sky:      ^rscene.Sky,       // the atlas `FrameMake` baked; uploaded when `frame.ibl_version` moves
+    shadow:   rscene.ShadowMode,
+    ao_auto:  ^rlight.GtaoAuto,  // the AUTO resolution's choice, kept by the caller across frames
+    overlays: []rp.Overlay,      // lines and points, tested against the scene's depth (`overlays_ok`)
+    edges:    []rp.Overlay,      // shape edges in linear light, under the transparent shapes
+    labels:   ^rp.List,          // its labels in the scene (`text_ok`); nil: none
+    outline:  bool,              // ring the scene's highlighted instances (`outline_ok`)
+}
+
+@(private)
+SCENE_VERTEX_HEAD :: `#version 330
+layout(location = 0) in vec3 in_pos;
+layout(location = 1) in vec4 i_row0;
+layout(location = 2) in vec4 i_row1;
+layout(location = 3) in vec4 i_row2;
+layout(location = 4) in vec4 i_color;
+layout(location = 5) in vec4 i_params;
+layout(location = 6) in vec4 i_material;
+uniform mat4 u_view_proj;
+`
+
+// after the program's defines: the prepass of the ambient occlusion writes the linear view depth instead of the shade (which it never computes)
+@(private)
+SCENE_FRAGMENT_OUT :: `
+#ifdef R_DEPTH_ONLY
+#define R_OUT(world, shaded) out_color = vec4(dot((world) - u_eye, u_look))
+#else
+#define R_OUT(world, shaded) out_color = (shaded)
+#endif
+`
+
+@(private)
+SCENE_FRAGMENT_HEAD :: `#version 330
+uniform mat4 u_view_proj;
+uniform vec3 u_eye;
+uniform vec3 u_sun_dir;
+uniform vec4 u_sun;
+uniform vec2 u_tone;
+uniform vec4 u_grid;
+uniform vec2 u_sky;
+uniform sampler2D u_ibl;
+uniform sampler2DShadow u_shadow;
+uniform sampler2D u_ao;
+uniform float u_ao_on;
+uniform float u_a2c;
+uniform vec3 u_look;
+#define R_IBL_TEXEL(p) texelFetch(u_ibl, p, 0)
+#define R_AO_TERM (u_ao_on > 0.5 ? texelFetch(u_ao, ivec2(gl_FragCoord.xy), 0).r : 1.0)
+#define R_SHADOW_TAP r_hardware_tap
+out vec4 out_color;
+float r_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
+	float edge = 0.5 / float(size);
+	vec2 p = (clamp(uv, edge, 1.0 - edge) * float(size) + vec2(origin)) / vec2(textureSize(u_shadow, 0));
+	return textureLod(u_shadow, vec3(p, ref), 0.0);
+}
+`
+
+// cube.glsl: the corner placed by the 3x4 rows, the normal from the derivatives
+@(private)
+SCENE_CUBE_VERTEX :: `
+out vec3 v_world;
+flat out vec4 v_color;
+flat out vec4 v_material;
+void main() {
+	vec4 p = vec4(in_pos, 1.0);
+	v_world = vec3(dot(i_row0, p), dot(i_row1, p), dot(i_row2, p));
+	v_color = i_color;
+	v_material = i_material;
+	gl_Position = u_view_proj * vec4(v_world, 1.0);
+}
+`
+
+@(private)
+SCENE_CUBE_FRAGMENT :: `
+in vec3 v_world;
+flat in vec4 v_color;
+flat in vec4 v_material;
+void main() {
+	vec3 n = r_flat_normal(v_world, u_eye);
+	vec3 v = normalize(u_eye - v_world);
+	R_OUT(v_world, r_shade(n, v, u_sun_dir, u_sun, v_color.rgb, v_material, v_color.a, u_tone, v_world, u_eye));
+}
+`
+
+// sphere.glsl and capsule.glsl: a box around the shape (sphere: 2 r on every side; capsule: 2 (h + r) along x), the ray traced in the
+// fragment shader, which writes the hit's depth
+@(private)
+SCENE_IMPOSTOR_VERTEX :: `
+out vec3 v_proxy;
+flat out vec3 v_center;
+flat out vec4 v_params;
+flat out vec3 v_row0;
+flat out vec3 v_row1;
+flat out vec3 v_row2;
+flat out vec4 v_color;
+flat out vec4 v_material;
+void main() {
+	vec3 center = vec3(i_row0.w, i_row1.w, i_row2.w);
+#ifdef CAPSULE
+	vec3 obj = vec3(in_pos.x * 2.0 * (i_params.x + i_params.y), in_pos.y * 2.0 * i_params.y, in_pos.z * 2.0 * i_params.y);
+#else
+	vec3 obj = in_pos * 2.0 * i_params.x;
+#endif
+	vec3 world = center + vec3(dot(i_row0.xyz, obj), dot(i_row1.xyz, obj), dot(i_row2.xyz, obj));
+	v_proxy = world;
+	v_center = center;
+	v_params = i_params;
+	v_row0 = i_row0.xyz;
+	v_row1 = i_row1.xyz;
+	v_row2 = i_row2.xyz;
+	v_color = i_color;
+	v_material = i_material;
+	gl_Position = u_view_proj * vec4(world, 1.0);
+}
+`
+
+@(private)
+SCENE_IMPOSTOR_FRAGMENT :: `
+in vec3 v_proxy;
+flat in vec3 v_center;
+flat in vec4 v_params;
+flat in vec3 v_row0;
+flat in vec3 v_row1;
+flat in vec3 v_row2;
+flat in vec4 v_color;
+flat in vec4 v_material;
+void main() {
+	vec3 ro = u_eye;
+	vec3 rd = normalize(v_proxy - ro);
+	float t;
+	float coverage;
+#ifdef CAPSULE
+	vec3 n;
+	vec3 axis = vec3(v_row0.x, v_row1.x, v_row2.x);
+	bool hit = r_capsule_hit(ro, rd, v_center, axis, v_params.x, v_params.y, t, n, coverage);
+	vec3 n_obj = r_to_object(n, v_row0, v_row1, v_row2);
+	vec3 surface = r_ring_surface(n_obj, v_color.rgb, 0.0);
+#else
+	bool hit = r_sphere_hit(ro, rd, v_center, v_params.x, t, coverage);
+	vec3 n = normalize(ro + t * rd - v_center);
+	vec3 n_obj = r_to_object(n, v_row0, v_row1, v_row2);
+	vec3 surface = r_ring_surface(n_obj, v_color.rgb, 1.0);
+#endif
+	if (!hit) {
+		discard;
+	}
+	vec3 world = ro + t * rd;
+	vec4 clip = u_view_proj * vec4(world, 1.0);
+	gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
+	// multisampled with alpha-to-coverage (u_a2c 1): the colour stays whole and the alpha carries the coverage, which the hardware turns
+	// into covered samples; else the silhouette is blended by its coverage
+	vec4 shaded = r_shade(n, -rd, u_sun_dir, u_sun, surface, v_material, v_color.a * (u_a2c > 0.5 ? 1.0 : coverage), u_tone, world, u_eye);
+	if (u_a2c > 0.5) { shaded.a *= coverage; }
+	R_OUT(world, shaded);
+}
+`
+
+// sky.glsl: one triangle at infinity over the view (`rscene.SkyCorners`), on the far plane: depth 1 and a test of less or equal pass only where no
+// opaque shape is
+@(private)
+SCENE_SKY_VERTEX :: `
+uniform vec3 u_corners[3];
+out vec3 v_dir;
+void main() {
+	v_dir = u_corners[0] * in_pos.x + u_corners[1] * in_pos.y + u_corners[2] * in_pos.z;
+	gl_Position = u_view_proj * vec4(v_dir, 0.0);
+	gl_Position.z = 0.0;
+}
+`
+
+@(private)
+SCENE_SKY_FRAGMENT :: `
+in vec3 v_dir;
+void main() {
+	out_color = r_sky(v_dir, u_sun_dir, u_sky, u_tone);
+	gl_FragDepth = 1.0;
+}
+`
+
+// geom.glsl on a world space triangle: the corner picked by the weights of in_pos, the face normal turned toward the eye
+@(private)
+SCENE_TRIANGLE_VERTEX :: `
+out vec3 v_world;
+flat out vec3 v_normal;
+flat out vec4 v_color;
+flat out vec4 v_material;
+void main() {
+	v_world = i_row0.xyz * in_pos.x + i_row1.xyz * in_pos.y + i_row2.xyz * in_pos.z;
+	v_normal = i_params.xyz;
+	v_color = i_color;
+	v_material = i_material;
+	gl_Position = u_view_proj * vec4(v_world, 1.0);
+}
+`
+
+@(private)
+SCENE_TRIANGLE_FRAGMENT :: `
+in vec3 v_world;
+flat in vec3 v_normal;
+flat in vec4 v_color;
+flat in vec4 v_material;
+void main() {
+	vec3 n = normalize(v_normal);
+	if (dot(n, u_eye - v_world) < 0.0) {
+		n = -n;
+	}
+	vec3 base = r_ground(v_world, n, v_color.rgb, v_material, u_grid);
+	R_OUT(v_world, r_shade(n, normalize(u_eye - v_world), u_sun_dir, u_sun, base, v_material, v_color.a, u_tone, v_world, u_eye));
+}
+`
+
+// The shadow casters of every kind (CUBE, SPHERE, CAPSULE or TRIANGLE defined): placed by the light rows u_light[0..2] into the cascade's
+// viewport (u_light[3]: offset.xy, scale), depth only (the light depth l.z, less wins); impostors traced along the light
+@(private)
+SCENE_CASTER_VERTEX :: `
+uniform vec4 u_light[4];
+out vec3 v_world;
+flat out vec3 v_center;
+flat out vec3 v_axis;
+flat out vec4 v_params;
+void main() {
+	vec3 world;
+#if defined(TRIANGLE)
+	world = i_row0.xyz * in_pos.x + i_row1.xyz * in_pos.y + i_row2.xyz * in_pos.z;
+#elif defined(CUBE)
+	vec4 p = vec4(in_pos, 1.0);
+	world = vec3(dot(i_row0, p), dot(i_row1, p), dot(i_row2, p));
+#else
+	vec3 center = vec3(i_row0.w, i_row1.w, i_row2.w);
+#ifdef CAPSULE
+	vec3 obj = vec3(in_pos.x * 2.0 * (i_params.x + i_params.y), in_pos.y * 2.0 * i_params.y, in_pos.z * 2.0 * i_params.y);
+#else
+	vec3 obj = in_pos * 2.0 * i_params.x;
+#endif
+	world = center + vec3(dot(i_row0.xyz, obj), dot(i_row1.xyz, obj), dot(i_row2.xyz, obj));
+#endif
+	v_world = world;
+	v_center = vec3(i_row0.w, i_row1.w, i_row2.w);
+	v_axis = vec3(i_row0.x, i_row1.x, i_row2.x);
+	v_params = i_params;
+	vec4 w = vec4(world, 1.0);
+	vec3 l = vec3(dot(u_light[0], w), dot(u_light[1], w), dot(u_light[2], w));
+	gl_Position = vec4(l.xy * u_light[3].z + u_light[3].xy, 2.0 * l.z - 1.0, 1.0);
+}
+`
+
+@(private)
+SCENE_CASTER_FRAGMENT :: `
+uniform vec4 u_light[4];
+in vec3 v_world;
+flat in vec3 v_center;
+flat in vec3 v_axis;
+flat in vec4 v_params;
+void main() {
+	float d;
+#if defined(CUBE) || defined(TRIANGLE)
+	// from the rasterizer: an interpolated world point drifts by millimetres across a mesh triangle of 100 m, more than the bias of a near
+	// cascade
+	d = gl_FragCoord.z;
+#elif defined(CAPSULE)
+	if (!r_caster_hit(v_world, u_light[2], v_center, v_axis, v_params.x, v_params.y, true, d)) {
+		discard;
+	}
+	gl_FragDepth = d;
+#else
+	if (!r_caster_hit(v_world, u_light[2], v_center, v_axis, 0.0, v_params.x, false, d)) {
+		discard;
+	}
+	gl_FragDepth = d;
+#endif
+	out_color = vec4(d);
+}
+`
+
+@(private)
+SCENE_KIND_DEFINES := [rscene.Kind]string{.CUBE = "#define CUBE\n", .SPHERE = "#define SPHERE\n", .CAPSULE = "#define CAPSULE\n", .TRIANGLE = "#define TRIANGLE\n"}
+
+SceneProgram :: struct {
+    shader: rl.Shader,
+    view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, shadow, corners, light, ao, ao_on, look, a2c: i32,
+}
+
+SceneDrawer :: struct {
+    programs:  [rscene.Kind]SceneProgram,
+    sky:       SceneProgram,
+    casters:   [rscene.Kind]SceneProgram,
+    depths:    [rscene.Kind]SceneProgram,        // the prepass of the ambient occlusion: the shape programs with R_DEPTH_ONLY
+    ao:        AmbientOcclusion,
+    ao_ok:     bool,                        // its passes compiled (not on the web)
+    shadow:    ShadowMap,            // the sun's light depth, cascades in quadrants (1 x 1 while shadows are off)
+    ibl:       u32,                     // the sky atlas of rendering/scene, RGBA32F
+    ibl_version: int,
+    // rendering's instanced drawing: one buffer of instance rows, the unit cube (impostor boxes too) and the triangle read it
+    instances: InstanceBuffer,
+    cube:      InstanceShape,
+    triangle:  InstanceShape,
+    target:    RenderTarget,
+    overlays:  Overlays,             // lines and points against the prepass depth (desktop GL, as the occlusion)
+    highlight: Highlight,            // the outline of the highlighted instances, a mask of their depth
+    text:      WorldText,            // the labels in the scene with a halo (desktop GL, as the overlays)
+    // what loaded: the caller sends overlays, edges, an outline and labels only when it did (else it draws them its own way)
+    overlays_ok, outline_ok, text_ok: bool,
+    tone:      ToneMap,              // the float scene target and the tone map pass (desktop GL); without it the shapes tone map per fragment
+    tone_ok:   bool,
+    tone_used: bool,                    // the last SceneDraw went through it
+    msaa_used: bool,                    // and its float target was multisampled
+    prepass_used: bool,                 // and the opaque shapes went depth only into its samples first
+}
+
+@(private)
+sceneProgramLoad :: proc(p: ^SceneProgram, vertex_main, fragment_main: string, define: string) -> bool {
+    vertex: cstring = strings.clone_to_cstring(strings.concatenate({SCENE_VERTEX_HEAD, define, vertex_main}, context.temp_allocator), context.temp_allocator)
+    fragment: cstring = strings.clone_to_cstring(strings.concatenate({SCENE_FRAGMENT_HEAD, define, SCENE_FRAGMENT_OUT, SCENE_SHAPES_GLSL, fragment_main}, context.temp_allocator), context.temp_allocator)
+    p.shader = rl.LoadShaderFromMemory(vertex, fragment)
+    if !rl.IsShaderValid(p.shader) { return false }
+    p.view_proj = rl.GetShaderLocation(p.shader, "u_view_proj")
+    p.eye = rl.GetShaderLocation(p.shader, "u_eye")
+    p.sun_dir = rl.GetShaderLocation(p.shader, "u_sun_dir")
+    p.sun = rl.GetShaderLocation(p.shader, "u_sun")
+    p.tone = rl.GetShaderLocation(p.shader, "u_tone")
+    p.grid = rl.GetShaderLocation(p.shader, "u_grid")
+    p.sky = rl.GetShaderLocation(p.shader, "u_sky")
+    p.ibl = rl.GetShaderLocation(p.shader, "u_ibl")
+    p.corners = rl.GetShaderLocation(p.shader, "u_corners")
+    p.shadow = rl.GetShaderLocation(p.shader, "u_shadow")
+    p.light = rl.GetShaderLocation(p.shader, "u_light")
+    p.ao = rl.GetShaderLocation(p.shader, "u_ao")
+    p.ao_on = rl.GetShaderLocation(p.shader, "u_ao_on")
+    p.look = rl.GetShaderLocation(p.shader, "u_look")
+    p.a2c = rl.GetShaderLocation(p.shader, "u_a2c")
+    return true
+}
+
+// After InitWindow. False when a shader did not compile.
+SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
+    ok: bool = sceneProgramLoad(&r.programs[.CUBE], SCENE_CUBE_VERTEX, SCENE_CUBE_FRAGMENT, "") &&
+        sceneProgramLoad(&r.programs[.SPHERE], SCENE_IMPOSTOR_VERTEX, SCENE_IMPOSTOR_FRAGMENT, "") &&
+        sceneProgramLoad(&r.programs[.CAPSULE], SCENE_IMPOSTOR_VERTEX, SCENE_IMPOSTOR_FRAGMENT, "#define CAPSULE\n") &&
+        sceneProgramLoad(&r.programs[.TRIANGLE], SCENE_TRIANGLE_VERTEX, SCENE_TRIANGLE_FRAGMENT, "") &&
+        sceneProgramLoad(&r.sky, SCENE_SKY_VERTEX, SCENE_SKY_FRAGMENT, "")
+    if !ok { return false }
+    for kind in rscene.Kind {
+        if !sceneProgramLoad(&r.casters[kind], SCENE_CASTER_VERTEX, SCENE_CASTER_FRAGMENT, SCENE_KIND_DEFINES[kind]) { return false }
+    }
+    ok = sceneProgramLoad(&r.depths[.CUBE], SCENE_CUBE_VERTEX, SCENE_CUBE_FRAGMENT, "#define R_DEPTH_ONLY\n") &&
+        sceneProgramLoad(&r.depths[.SPHERE], SCENE_IMPOSTOR_VERTEX, SCENE_IMPOSTOR_FRAGMENT, "#define R_DEPTH_ONLY\n") &&
+        sceneProgramLoad(&r.depths[.CAPSULE], SCENE_IMPOSTOR_VERTEX, SCENE_IMPOSTOR_FRAGMENT, "#define R_DEPTH_ONLY\n#define CAPSULE\n") &&
+        sceneProgramLoad(&r.depths[.TRIANGLE], SCENE_TRIANGLE_VERTEX, SCENE_TRIANGLE_FRAGMENT, "#define R_DEPTH_ONLY\n")
+    if !ok { return false }
+    r.ao_ok = AO_AVAILABLE && AoLoad(&r.ao)
+    // the overlays test against the occlusion's depth prepass, so they need its passes; the outline needs its depth targets
+    r.overlays_ok = r.ao_ok && OverlaysLoad(&r.overlays, config.overlay_capacity)
+    r.outline_ok = r.ao_ok && HighlightLoad(&r.highlight)
+    r.text_ok = len(config.font) > 0 && WorldTextLoad(&r.text, config.font, config.glyphs)
+    r.tone_ok = ToneMapLoad(&r.tone)
+    if !ShadowMapResize(&r.shadow, 1) { return false }
+    if !InstanceBufferLoad(&r.instances, config.instance_capacity, size_of(rscene.Instance), 6) { return false }
+    corners: [8][3]f32 = rscene.CUBE_CORNERS
+    indices: [36]u16 = rscene.CUBE_INDICES
+    weights: [3][3]f32 = rscene.TRIANGLE_CORNERS
+    corner_floats: []f32 = ([^]f32)(&corners)[:8 * 3]
+    weight_floats: []f32 = ([^]f32)(&weights)[:3 * 3]
+    return InstanceShapeLoad(&r.cube, &r.instances, corner_floats, 3, indices[:]) && InstanceShapeLoad(&r.triangle, &r.instances, weight_floats, 3)
+}
+
+SceneDrawerUnload :: proc(r: ^SceneDrawer) {
+    for p in r.programs {
+        if p.shader.id != 0 { rl.UnloadShader(p.shader) }
+    }
+    if r.sky.shader.id != 0 { rl.UnloadShader(r.sky.shader) }
+    for p in r.casters {
+        if p.shader.id != 0 { rl.UnloadShader(p.shader) }
+    }
+    for p in r.depths {
+        if p.shader.id != 0 { rl.UnloadShader(p.shader) }
+    }
+    AoUnload(&r.ao)
+    OverlaysUnload(&r.overlays)
+    HighlightUnload(&r.highlight)
+    WorldTextUnload(&r.text)
+    ToneMapUnload(&r.tone)
+    ShadowMapUnload(&r.shadow)
+    if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
+    InstanceShapeUnload(&r.cube)
+    InstanceShapeUnload(&r.triangle)
+    InstanceBufferUnload(&r.instances)
+    TargetUnload(&r.target)
+    r^ = {}
+}
+
+// A scenePerspective projection of OpenGL's clip range (rlgl's depth test: less, cleared to 1)
+@(private)
+scenePerspective :: proc(fov_degrees, aspect, near, far: f32) -> matrix[4, 4]f32 {
+    f: f32 = 1 / math.tan(fov_degrees * math.RAD_PER_DEG * 0.5)
+    return {
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) / (near - far), 2 * far * near / (near - far),
+        0, 0, -1, 0,
+    }
+}
+
+// The uniforms every program takes, and the atlas at unit 0 (rlgl's sampler uniform binds only at its batch draw: bound here by hand)
+@(private)
+sceneProgramUse :: proc(r: ^SceneDrawer, p: ^SceneProgram, frame: rscene.Frame, view_proj: rl.Matrix) {
+    rlgl.EnableShader(p.shader.id)
+    rlgl.ActiveTextureSlot(0)
+    rlgl.EnableTexture(r.ibl)
+    unit: i32 = 0
+    rlgl.SetUniform(p.ibl, &unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
+    // with shadows off the shader reads nothing from it: the 1 x 1 map keeps the shadow sampler on a depth texture
+    rlgl.ActiveTextureSlot(1)
+    rlgl.EnableTexture(r.shadow.texture)
+    shadow_unit: i32 = 1
+    rlgl.SetUniform(p.shadow, &shadow_unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
+    // the visibility of this frame; without it the atlas keeps the sampler on a float texture and the shader reads 1
+    ao_on: f32 = 1 if r.ao.result != 0 && frame.ao else 0
+    rlgl.ActiveTextureSlot(2)
+    rlgl.EnableTexture(r.ao.result if ao_on > 0 else r.ibl)
+    ao_unit: i32 = 2
+    rlgl.SetUniform(p.ao, &ao_unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
+    rlgl.SetUniform(p.ao_on, &ao_on, i32(rl.ShaderUniformDataType.FLOAT), 1)
+    look: [3]f32 = frame.look
+    rlgl.SetUniform(p.look, &look, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.ActiveTextureSlot(0)
+    sky: [2]f32 = frame.sky
+    rlgl.SetUniform(p.sky, &sky, i32(rl.ShaderUniformDataType.VEC2), 1)
+    rlgl.SetUniformMatrix(p.view_proj, view_proj)
+    eye: [3]f32 = frame.eye
+    sun_dir: [3]f32 = frame.sun_dir
+    sun: [4]f32 = frame.sun
+    tone: [2]f32 = frame.tone
+    grid: [4]f32 = frame.grid_offset
+    rlgl.SetUniform(p.eye, &eye, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.SetUniform(p.sun_dir, &sun_dir, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.SetUniform(p.sun, &sun, i32(rl.ShaderUniformDataType.VEC4), 1)
+    rlgl.SetUniform(p.tone, &tone, i32(rl.ShaderUniformDataType.VEC2), 1)
+    rlgl.SetUniform(p.grid, &grid, i32(rl.ShaderUniformDataType.VEC4), 1)
+}
+
+// The instances into the instance buffer (as many as it holds); answers the count
+@(private)
+sceneUpload :: proc(r: ^SceneDrawer, instances: []rscene.Instance) -> int {
+    count: int = min(len(instances), r.instances.capacity)
+    InstanceBufferUpdate(&r.instances, raw_data(instances), 0, count)
+    return count
+}
+
+@(private)
+sceneDrawKind :: proc(r: ^SceneDrawer, kind: rscene.Kind, instances: []rscene.Instance, frame: rscene.Frame, view_proj: rl.Matrix, coverage: bool = false) {
+    if len(instances) == 0 { return }
+    count: int = sceneUpload(r, instances)
+    p: ^SceneProgram = &r.programs[kind]
+    sceneProgramUse(r, p, frame, view_proj)
+    // `coverage`: the opaque shapes of a multisampled target; only the impostors have a silhouette of their own to cover
+    a2c: bool = coverage && (kind == .SPHERE || kind == .CAPSULE)
+    a2c_value: f32 = 1 if a2c else 0
+    if p.a2c >= 0 { rlgl.SetUniform(p.a2c, &a2c_value, i32(rl.ShaderUniformDataType.FLOAT), 1) }
+    if a2c { AlphaToCoverage(true) }
+    defer if a2c { AlphaToCoverage(false) }
+    if kind == .CUBE {
+        rlgl.EnableBackfaceCulling()
+    } else {
+        // impostor boxes from the inside too (the eye may sit in one), triangles of meshes from both sides
+        rlgl.DisableBackfaceCulling()
+    }
+    sceneDrawInstances(r, kind, count)
+    rlgl.DisableShader()
+}
+
+@(private)
+sceneDrawInstances :: proc(r: ^SceneDrawer, kind: rscene.Kind, count: int) {
+    InstanceShapeDraw(&r.triangle if kind == .TRIANGLE else &r.cube, 0, count)
+}
+
+// The shadow map: every opaque shape once per cascade (both faces: a caster's back may be what the light sees first
+// at a grazing angle, and a mesh has no inside)
+@(private)
+sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, s: rscene.Shadow) {
+    if !ShadowMapResize(&r.shadow, s.map_size) || !ShadowMapBegin(&r.shadow) { return }
+    rlgl.DisableBackfaceCulling()
+    for kind in rscene.Kind {
+        opaque, _ := rscene.SceneInstances(scene, kind)
+        count: int = sceneUpload(r, opaque)
+        if count == 0 { continue }
+        p: ^SceneProgram = &r.casters[kind]
+        rlgl.EnableShader(p.shader.id)
+        for c in 0 ..< s.count {
+            // a viewport per cascade: a shape larger than its cascade must not reach into the next quadrant
+            ShadowMapCascade(&r.shadow, c, s.count)
+            light: [4][4]f32 = {s.fits[c].rows[0], s.fits[c].rows[1], s.fits[c].rows[2], {0, 0, 1, 0}}
+            rlgl.SetUniform(p.light, &light, i32(rl.ShaderUniformDataType.VEC4), 4)
+            sceneDrawInstances(r, kind, count)
+        }
+        rlgl.DisableShader()
+    }
+    rlgl.EnableBackfaceCulling()
+    rlgl.DisableDepthTest()
+    ShadowMapEnd(&r.shadow)
+}
+
+// Waits until the GPU finished the frame sent before (for timing)
+SceneDrawerWait :: proc(r: ^SceneDrawer) {
+    GpuWait()
+}
+
+// The last `SceneDraw` made the ambient occlusion
+SceneOcclusion :: proc(r: ^SceneDrawer) -> bool {
+    return r.ao.result != 0
+}
+
+// The last ambient occlusion was made at half resolution (`Settings.ao_resolution`)
+SceneOcclusionHalf :: proc(r: ^SceneDrawer) -> bool {
+    return r.ao.result != 0 && r.ao.result_half
+}
+
+// The last `SceneDraw` drew the scene into the float target and tone mapped it once
+SceneToneMapped :: proc(r: ^SceneDrawer) -> bool {
+    return r.tone_used
+}
+
+// The last `SceneDraw` drew into a multisampled float target (`Settings.msaa`)
+SceneMultisampled :: proc(r: ^SceneDrawer) -> bool {
+    return r.msaa_used
+}
+
+// The last `SceneDraw` drew the opaque shapes depth only into the multisampled target first (`Settings.msaa_prepass`)
+ScenePrepassed :: proc(r: ^SceneDrawer) -> bool {
+    return r.prepass_used
+}
+
+// gfx/gtao.c: the linear depth of the opaque shapes, then rendering's passes; the shapes read `r.ao.result` (sceneProgramUse)
+@(private)
+sceneDrawOcclusion :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rscene.Frame, view_proj: rl.Matrix) {
+    sceneDrawDepth(r, scene, frame, view_proj)
+    AoRun(&r.ao, frame.gtao, frame.fov_degrees)
+}
+
+// The linear view depth of the opaque shapes into the occlusion's prepass target, which the occlusion and the overlays read
+@(private)
+sceneDrawDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rscene.Frame, view_proj: rl.Matrix) {
+    AoDepthBegin(&r.ao)
+    for kind in rscene.Kind {
+        opaque, _ := rscene.SceneInstances(scene, kind)
+        if len(opaque) == 0 { continue }
+        count: int = sceneUpload(r, opaque)
+        sceneProgramUse(r, &r.depths[kind], frame, view_proj)
+        if kind == .CUBE { rlgl.EnableBackfaceCulling() } else { rlgl.DisableBackfaceCulling() }
+        sceneDrawInstances(r, kind, count)
+        rlgl.DisableShader()
+    }
+    rlgl.EnableBackfaceCulling()
+    AoDepthEnd(&r.ao)
+}
+
+// The highlighted instances alone into the highlight's depth target, with the prepass programs (the mask of their full projection)
+@(private)
+sceneDrawHighlightDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rscene.Frame, view_proj: rl.Matrix) {
+    HighlightDepthBegin(&r.highlight)
+    for kind in rscene.Kind {
+        selected: []rscene.Instance = rscene.SceneHighlight(scene, kind)
+        if len(selected) == 0 { continue }
+        count: int = sceneUpload(r, selected)
+        sceneProgramUse(r, &r.depths[kind], frame, view_proj)
+        if kind == .CUBE { rlgl.EnableBackfaceCulling() } else { rlgl.DisableBackfaceCulling() }
+        sceneDrawInstances(r, kind, count)
+        rlgl.DisableShader()
+    }
+    rlgl.EnableBackfaceCulling()
+    HighlightDepthEnd(&r.highlight)
+}
+
+// After the opaque shapes, before the transparent ones (DrawScene): no depth write
+@(private)
+sceneDrawSky :: proc(r: ^SceneDrawer, frame: rscene.Frame, view_proj: rl.Matrix, aspect: f32) {
+    sceneProgramUse(r, &r.sky, frame, view_proj)
+    corners: [3]rscene.Vec3 = rscene.SkyCorners(frame, aspect)
+    rlgl.SetUniform(r.sky.corners, &corners, i32(rl.ShaderUniformDataType.VEC3), 3)
+    rlgl.DisableBackfaceCulling()
+    rlgl.DisableDepthMask()
+    // one instance of the triangle, whatever row 0 of the buffer holds: the sky's vertex shader reads only the corner weights
+    InstanceShapeDraw(&r.triangle, 0, 1)
+    rlgl.EnableDepthMask()
+    rlgl.DisableShader()
+}
+
+// Draws the scene of `inputs` into the drawer's render texture of `width` x `height` (made again when the size changes) over `background`.
+// Answers the texture, upside down as OpenGL render textures are.
+SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, background: rl.Color) -> ^rl.Texture2D {
+    TargetFit(&r.target, width, height)
+    frame: rscene.Frame = inputs.frame
+    scene: ^rscene.Scene = inputs.scene
+    if r.ibl == 0 || r.ibl_version != frame.ibl_version {
+        pixels: [][4]f32 = inputs.sky.pixels
+        format: i32 = i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32)
+        if r.ibl == 0 {
+            r.ibl = rlgl.LoadTexture(raw_data(pixels), rscene.SKY_WIDTH, rscene.SKY_HEIGHT, format, 1)
+        } else {
+            rlgl.UpdateTexture(r.ibl, 0, 0, rscene.SKY_WIDTH, rscene.SKY_HEIGHT, format, raw_data(pixels))
+        }
+        r.ibl_version = frame.ibl_version
+    }
+    aspect: f32 = f32(width) / f32(max(height, 1))
+    shadow: rscene.Shadow = rscene.ShadowFit(frame, aspect, inputs.shadow)
+    texels: [rscene.SHADOW_TEXELS][4]f32 = rscene.ShadowTexels(shadow, frame)
+    rlgl.UpdateTexture(r.ibl, 0, rscene.SHADOW_ROW, rscene.SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
+    if shadow.count > 0 { sceneDrawShadows(r, scene, shadow) }
+    view_proj: rl.Matrix = rl.Matrix(scenePerspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
+    r.ao.result = 0
+    overlays: []rp.Overlay = inputs.overlays if r.overlays_ok else nil
+    edges: []rp.Overlay = inputs.edges if r.overlays_ok else nil
+    depth_ok: bool = false
+    highlight: bool = inputs.outline && r.outline_ok && rscene.SceneHighlightAny(scene)
+    if (frame.ao || len(overlays) > 0 || len(edges) > 0) && r.ao_ok && AoFit(&r.ao, width, height) {
+        depth_ok = true
+        ao_frame: rscene.Frame = frame
+        if !frame.ao {
+            sceneDrawDepth(r, scene, frame, view_proj)
+        } else if inputs.ao_auto != nil && rscene.AoResolve(&ao_frame, inputs.ao_auto, width, height) {
+            // the automatic resolution times the passes (the depth prepass included) between two waits, on a few frames only
+            GpuWait()
+            start: time.Tick = time.tick_now()
+            sceneDrawOcclusion(r, scene, ao_frame, view_proj)
+            GpuWait()
+            rscene.AoTimed(inputs.ao_auto, f32(time.duration_milliseconds(time.tick_since(start))))
+        } else {
+            sceneDrawOcclusion(r, scene, ao_frame, view_proj)
+        }
+    }
+    highlight = highlight && HighlightFit(&r.highlight, width, height)
+    if highlight { sceneDrawHighlightDepth(r, scene, frame, view_proj) }
+    rl.BeginTextureMode(r.target.texture)
+    rl.ClearBackground(background)
+    // the official renderer's order: the scene (transparent shapes blended in linear light) into a float target, tone mapped once; a
+    // negative saturation makes the shapes' r_tonemap hand out linear light
+    hdr: bool = frame.float_target && r.tone_ok && ToneMapFit(&r.tone, width, height, rscene.SCENE_SAMPLES if frame.msaa else 1)
+    // a driver without a multisampled half float target draws a single sampled one
+    if frame.float_target && r.tone_ok && !hdr && frame.msaa { hdr = ToneMapFit(&r.tone, width, height) }
+    msaa: bool = hdr && r.tone.samples > 1
+    r.msaa_used = msaa
+    r.prepass_used = false
+    r.tone_used = hdr
+    shading: rscene.Frame = frame
+    if hdr {
+        shading.tone.y = -1
+        ToneMapBegin(&r.tone)
+    }
+    rlgl.DrawRenderBatchActive()
+    rlgl.EnableDepthTest()
+    if frame.msaa_prepass && msaa {
+        // depth only into the samples: the shading below then passes LEQUAL only where it is what is seen
+        ColorWrites(false)
+        for kind in rscene.PREPASS_KINDS {
+            opaque, _ := rscene.SceneInstances(scene, kind)
+            if len(opaque) == 0 { continue }
+            count: int = sceneUpload(r, opaque)
+            sceneProgramUse(r, &r.depths[kind], frame, view_proj)
+            if kind == .CUBE { rlgl.EnableBackfaceCulling() } else { rlgl.DisableBackfaceCulling() }
+            sceneDrawInstances(r, kind, count)
+            rlgl.DisableShader()
+        }
+        rlgl.DrawRenderBatchActive()
+        ColorWrites(true)
+        r.prepass_used = true
+    }
+    for kind in rscene.Kind {
+        opaque, _ := rscene.SceneInstances(scene, kind)
+        sceneDrawKind(r, kind, opaque, shading, view_proj, msaa)
+    }
+    sceneDrawSky(r, shading, view_proj, aspect)
+    // the edges of the opaque shapes in linear light, under the transparent shapes, as `RenderEdgesInMSAA` of the official renderer
+    if hdr && depth_ok {
+        OverlaysDraw(&r.overlays, edges, view_proj, rl.Matrix(frame.view), frame.fov_degrees, width, height, r.ao.depth.texture)
+        rlgl.EnableDepthTest()
+    }
+    rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
+    rlgl.DisableDepthMask()
+    for kind in rscene.Kind {
+        _, clear := rscene.SceneInstances(scene, kind)
+        sceneDrawKind(r, kind, clear, shading, view_proj)
+    }
+    rlgl.EnableDepthMask()
+    rl.EndBlendMode()
+    rlgl.EnableBackfaceCulling()
+    rlgl.DisableDepthTest()
+    if hdr {
+        ToneMapEnd(&r.tone)
+        ToneMapDraw(&r.tone, frame.tone, frame.dither)
+    }
+    if highlight { HighlightDraw(&r.highlight, HIGHLIGHT_SELECT_COLOR, HIGHLIGHT_SELECT_THICKNESS) }
+    // without the float target the edges go over the tone mapped scene (their linear colours read as display colours there)
+    if depth_ok && !hdr { OverlaysDraw(&r.overlays, edges, view_proj, rl.Matrix(frame.view), frame.fov_degrees, width, height, r.ao.depth.texture) }
+    if depth_ok { OverlaysDraw(&r.overlays, overlays, view_proj, rl.Matrix(frame.view), frame.fov_degrees, width, height, r.ao.depth.texture) }
+    if r.text_ok && inputs.labels != nil {
+        count: int = rp.TextGlyphs(inputs.labels, &r.text.atlas, r.text.glyphs)
+        WorldTextDraw(&r.text, r.text.glyphs[:count], view_proj, rl.Matrix(frame.view), width, height)
+    }
+    rl.EndTextureMode()
+    return &r.target.texture.texture
+}
