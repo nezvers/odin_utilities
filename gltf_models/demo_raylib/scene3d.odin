@@ -1,7 +1,7 @@
 package demo_raylib
 
 import "core:math"
-import m3d "../"
+import m3d "../../rendering/gltf"
 import glue "../glue_raylib"
 import rcam "../../rendering/camera"
 import kit "../../demo_kit"

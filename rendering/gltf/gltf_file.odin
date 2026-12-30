@@ -1,5 +1,5 @@
 #+build !js
-package models3d
+package render_gltf
 
 import gltf2 "glTF2"
 

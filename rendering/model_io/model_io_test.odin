@@ -7,7 +7,7 @@ import "core:os"
 import "core:math/linalg"
 import "core:testing"
 import rmesh "../mesh"
-import models3d "../../gltf_models"
+import models3d "../gltf"
 
 @(test)
 FormatOfTest :: proc(t: ^testing.T) {

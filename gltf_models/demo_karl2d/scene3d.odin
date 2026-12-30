@@ -2,7 +2,7 @@ package demo_karl2d
 
 import "core:math"
 import "../../karl2d"
-import m3d "../"
+import m3d "../../rendering/gltf"
 import glue "../glue_karl2d"
 import rcam "../../rendering/camera"
 import kit_karl2d "../../demo_kit/glue_karl2d"

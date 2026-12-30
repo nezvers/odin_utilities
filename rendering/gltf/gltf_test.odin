@@ -1,5 +1,5 @@
 #+build !js
-package models3d
+package render_gltf
 
 import "core:testing"
 import "core:strings"
@@ -130,7 +130,7 @@ test_load_adventurer :: proc(t: ^testing.T) {
     @(static) buffer: [16 * mem.Megabyte]byte
     arena: mem.Arena
     mem.arena_init(&arena, buffer[:])
-    model, ok: = ModelLoadGltf("../assets/gltf/Adventurer.glb", mem.arena_allocator(&arena))
+    model, ok: = ModelLoadGltf(#directory + "../../assets/gltf/Adventurer.glb", mem.arena_allocator(&arena))
     testing.expect(t, ok)
     if !ok { return }
 
@@ -180,7 +180,7 @@ test_a_linear_factor_is_encoded_as_srgb_for_the_screen :: proc(t: ^testing.T) {
 
 @(test)
 test_the_bounds_of_a_skinned_model_are_the_size_of_the_model :: proc(t: ^testing.T) {
-    bytes: []byte = #load("../assets/gltf/Adventurer.glb")
+    bytes: []byte = #load("../../assets/gltf/Adventurer.glb")
     buffer: []byte = make([]byte, 32 * mem.Megabyte)
     defer delete(buffer)
     arena: mem.Arena

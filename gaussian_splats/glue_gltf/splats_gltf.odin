@@ -5,7 +5,7 @@ package splats_gltf
 // :OPACITY (0 to 1, already through the sigmoid), :SH_DEGREE_0_COEF_0 (colour, `0.5 + SH_C0 * dc`) and the optional SH_DEGREE_l_COEF_k of
 // the higher bands. The node transforms of the scene are applied to positions and axes.
 //
-// This is a glue package: the library `splats` stays free of the glTF parser (`gltf_models/glTF2`, which the caller runs: `gltf2.parse`).
+// This is a glue package: the library `splats` stays free of the glTF parser (`rendering/gltf/glTF2`, which the caller runs: `gltf2.parse`).
 // Nothing here allocates: the caller counts (`GltfSplatsCount`), gives the output slices, and keeps the parsed `Data` alive meanwhile.
 //
 // The frame is glTF's (right, up, BACK), ours is right, up, forward: mirror z after the decode (`splats.SplatsFlipZ`, `splats.ShFrameFlipZ`), as
@@ -22,8 +22,8 @@ import "core:math"
 import "core:math/linalg"
 import "core:encoding/json"
 import splats ".."
-import models3d "../../gltf_models"
-import gltf2 "../../gltf_models/glTF2"
+import models3d "../../rendering/gltf"
+import gltf2 "../../rendering/gltf/glTF2"
 
 @(private = "file")
 Mat4 :: matrix[4, 4]f32
