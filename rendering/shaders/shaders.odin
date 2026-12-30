@@ -31,6 +31,9 @@ OVERLAY_HLSL :: #load("overlay.hlsl", string)
 HIGHLIGHT_GLSL :: #load("highlight.glsl", string)
 HIGHLIGHT_HLSL :: #load("highlight.hlsl", string)
 WORLD_TEXT_GLSL :: #load("world_text.glsl", string)
+// The shapes of rendering/scene (cubes, sphere and capsule impostors, triangles, the procedural ground grid, the sky): put `LIGHTING_GLSL` in
+// front of it; the HLSL copy is part of rendering/glue_karl2d's shapes_karl2d.hlsl (change both)
+SHAPES_GLSL :: #load("shapes.glsl", string)
 WORLD_TEXT_HLSL :: #load("world_text.hlsl", string)
 
 // Room for `AmbientOcclusionSettingsHead`: two rows of four numbers in %.9e and the words around them

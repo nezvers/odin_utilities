@@ -1,10 +1,10 @@
-// box3d_physics: the arithmetic of the official samples' shape shaders (box3d/samples/shaders: common/pbr.glsl, shapes/cube.glsl,
-// sphere.glsl, capsule.glsl, geom.glsl, post/tonemap.glsl), GLSL 3.30 / ES 3.00, shared by the glues: the raylib glue puts it in front of
-// its mains, the Karl2D glue splices it into glue_karl2d/shaders/shapes_karl2d.glsl, and glue_karl2d/shaders/shapes_karl2d.hlsl repeats it
+// The shapes of rendering/scene: the arithmetic of the official Box3D samples' shape shaders (box3d/samples/shaders: common/pbr.glsl, shapes/cube.glsl,
+// sphere.glsl, capsule.glsl, geom.glsl, post/tonemap.glsl), GLSL 3.30 / ES 3.00, shared by the drawers: a raylib drawer puts it in front of
+// its mains, a Karl2D drawer splices it into rendering/glue_karl2d/shaders/shapes_karl2d.glsl, and shapes_karl2d.hlsl there repeats it
 // in HLSL (change both). The lighting they share with every drawer (PBR, AgX, the Preetham sky, the shadow kernel) is rendering's
-// (rendering/shaders/lighting.glsl), put in front of this text (`GPU_SHAPES_GLSL`). Every instance is six vec4 (`GpuInstance` in scene_gpu.odin). Lighting is the official sun plus the image based
-// ambient (pbrEvaluateIbl, rendering's `r_ibl`, read from the atlas of scene_ibl.odin: the framework defines R_IBL_TEXEL(ivec2) as a texel fetch of it), the
-// sky is common/preetham.glsl. A framework with ambient occlusion defines B3_AO_TERM as the visibility of the fragment's pixel. AgX runs at the end of each fragment instead of a pass over an
+// (rendering/shaders/lighting.glsl), put in front of this text (`LIGHTING_GLSL + SHAPES_GLSL`). Every instance is six vec4 (`rscene.Instance`). Lighting is the official sun plus the image based
+// ambient (pbrEvaluateIbl, rendering's `r_ibl`, read from the sky atlas of rendering/scene: the framework defines R_IBL_TEXEL(ivec2) as a texel fetch of it), the
+// sky is common/preetham.glsl. A framework with ambient occlusion defines R_AO_TERM as the visibility of the fragment's pixel. AgX runs at the end of each fragment instead of a pass over an
 // RGBA16F target: the same for opaque surfaces, transparent ones blend after the curve.
 
 vec3 proceduralGrid(vec2 line_xz, vec2 axis_xz, vec3 base_color, float cell_size) {
@@ -31,27 +31,27 @@ vec3 proceduralGrid(vec2 line_xz, vec2 axis_xz, vec3 base_color, float cell_size
 // Sun shadows (scene_shadow.odin). The framework defines R_SHADOW_TAP (rendering/shaders/lighting.glsl): one hardware compare in the
 // cascade's quadrant, half a texel inside it. raylib reads its own depth texture, Karl2D the layer's sun shadow (its hook
 // answers before any of this). The values of the frame are a row of the atlas.
-const int B3_SHADOW_ROW = 161;
+const int R_SHADOW_ROW = 161;
 
-vec4 b3_shadow_value(int i) {
-	return R_IBL_TEXEL(ivec2(i, B3_SHADOW_ROW));
+vec4 r_shadow_value(int i) {
+	return R_IBL_TEXEL(ivec2(i, R_SHADOW_ROW));
 }
 
 // sampleCascade of shapes/cube.glsl: the lookup moved along the normal (so contact shadows stay welded), then the kernel; `pcf` false is
 // the SIMPLE mode's single tap, whose 2x2 footprint reaches one texel: the offset clears that (half a texel left streaks on curved walls)
-float b3_shadow_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
-	vec4 info = b3_shadow_value(15);
+float r_shadow_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
+	vec4 info = r_shadow_value(15);
 	int count = int(info.y + 0.5);
 	int size = int(info.z + 0.5);
-	vec4 texels = b3_shadow_value(13);
+	vec4 texels = r_shadow_value(13);
 	float texel_world = texels[c];
-	float depth_bias = b3_shadow_value(14)[c];
+	float depth_bias = r_shadow_value(14)[c];
 	float scale = pcf ? clamp(texels.x / texel_world, 0.25, 1.0) : 1.0;
 	float sin_theta = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
 	float radius = pcf ? 3.0 * scale : 1.0;
 	float offset = (radius + 0.5) * 1.41421 * sin_theta * texel_world;
 	vec4 p = vec4(world + N * offset, 1.0);
-	vec3 l = vec3(dot(b3_shadow_value(3 * c), p), dot(b3_shadow_value(3 * c + 1), p), dot(b3_shadow_value(3 * c + 2), p));
+	vec3 l = vec3(dot(r_shadow_value(3 * c), p), dot(r_shadow_value(3 * c + 1), p), dot(r_shadow_value(3 * c + 2), p));
 	vec3 light_uv = vec3(l.xy * 0.5 + 0.5, l.z);
 	if (light_uv.z < 0.0 || light_uv.z > 1.0) {
 		return 1.0;
@@ -69,23 +69,23 @@ float b3_shadow_cascade(int c, vec3 world, vec3 N, float n_dot_l, bool pcf) {
 }
 
 // sampleShadowCascaded: the cascade of the view distance, the last 10 % of a cascade blended into the next. A framework with a shadow map
-// of its own (the Karl2D layer's sun shadow) defines B3_SUN_SHADOW_HOOK: when it answers true its value is used.
-float b3_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
-#ifdef B3_SUN_SHADOW_HOOK
+// of its own (the Karl2D layer's sun shadow) defines R_SUN_SHADOW_HOOK: when it answers true its value is used.
+float r_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
+#ifdef R_SUN_SHADOW_HOOK
 	float framework_shadow;
-	if (B3_SUN_SHADOW_HOOK(world, N, n_dot_l, framework_shadow)) {
+	if (R_SUN_SHADOW_HOOK(world, N, n_dot_l, framework_shadow)) {
 		return framework_shadow;
 	}
 #endif
-	int mode = int(b3_shadow_value(15).x + 0.5);
+	int mode = int(r_shadow_value(15).x + 0.5);
 	if (mode == 0) {
 		return 1.0;
 	}
 	if (mode == 1) {
-		return b3_shadow_cascade(0, world, N, n_dot_l, false);
+		return r_shadow_cascade(0, world, N, n_dot_l, false);
 	}
-	float view_z = dot(world - eye, b3_shadow_value(16).xyz);
-	vec4 far_z = b3_shadow_value(12);
+	float view_z = dot(world - eye, r_shadow_value(16).xyz);
+	vec4 far_z = r_shadow_value(12);
 	int c = 3;
 	for (int i = 0; i < 3; i++) {
 		if (view_z < far_z[i]) {
@@ -93,43 +93,43 @@ float b3_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
 			break;
 		}
 	}
-	float shadow = b3_shadow_cascade(c, world, N, n_dot_l, true);
+	float shadow = r_shadow_cascade(c, world, N, n_dot_l, true);
 	if (c < 3) {
 		float near_z = c == 0 ? 0.0 : far_z[c - 1];
 		float blend_start = mix(far_z[c], near_z, 0.1);
 		if (view_z > blend_start) {
-			shadow = mix(shadow, b3_shadow_cascade(c + 1, world, N, n_dot_l, true), (view_z - blend_start) / (far_z[c] - blend_start));
+			shadow = mix(shadow, r_shadow_cascade(c + 1, world, N, n_dot_l, true), (view_z - blend_start) / (far_z[c] - blend_start));
 		}
 	}
 	return shadow;
 }
 
-#ifndef B3_AO_TERM
-#define B3_AO_TERM 1.0
+#ifndef R_AO_TERM
+#define R_AO_TERM 1.0
 #endif
 
 // The sun (`sun.rgb` = radiance) shadowed, and the image based ambient of the official shaders (`sun.a` 0), or with the IBL switched off
 // the flat ambient `base * sun.a` (pbrEvaluateAmbient), tone mapped and premultiplied. A surface
 // turned away from the sun gets no direct light, so it skips the shadow lookup. Ambient occlusion darkens only the ambient part, as XeGTAO.
-vec4 b3_shade(vec3 N, vec3 V, vec3 L, vec4 sun, vec3 base, vec4 material, float alpha, vec2 tone, vec3 world, vec3 eye) {
+vec4 r_shade(vec3 N, vec3 V, vec3 L, vec4 sun, vec3 base, vec4 material, float alpha, vec2 tone, vec3 world, vec3 eye) {
 	float n_dot_l = max(dot(N, L), 0.0);
-	float shadow = n_dot_l > 0.0 ? b3_shadow(world, eye, N, n_dot_l) : 1.0;
+	float shadow = n_dot_l > 0.0 ? r_shadow(world, eye, N, n_dot_l) : 1.0;
 	vec3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
 	vec3 ambient = base * sun.a;
 	if (sun.a <= 0.0) { ambient = r_ibl(N, V, base, material.x, material.y); }
-	ambient *= B3_AO_TERM;
+	ambient *= R_AO_TERM;
 	return vec4(r_tonemap(direct + ambient, tone) * alpha, alpha);
 }
 
 // sky.glsl: the backdrop, scaled (PREETHAM_LUMINANCE_SCALE) and faded below the horizon (`sky` = turbidity, fade), tone mapped
-vec4 b3_sky(vec3 view_dir, vec3 sun_dir, vec2 sky, vec2 tone) {
+vec4 r_sky(vec3 view_dir, vec3 sun_dir, vec2 sky, vec2 tone) {
 	vec3 rgb = preethamSky(normalize(view_dir), sun_dir, sky.x) * 0.06 * sky.y;
 	return vec4(r_tonemap(rgb, tone), 1.0);
 }
 
 // sphere.glsl: the ray from the eye through the proxy box against the sphere. `coverage` is the analytic silhouette coverage (it needs
 // derivatives: call in uniform control flow, before any discard); false: discard.
-bool b3_sphere_hit(vec3 ro, vec3 rd, vec3 center, float radius, out float t, out float coverage) {
+bool r_sphere_hit(vec3 ro, vec3 rd, vec3 center, float radius, out float t, out float coverage) {
 	vec3 oc = ro - center;
 	float b = dot(oc, rd);
 	float c2 = dot(oc, oc) - radius * radius;
@@ -142,7 +142,7 @@ bool b3_sphere_hit(vec3 ro, vec3 rd, vec3 center, float radius, out float t, out
 }
 
 // capsule.glsl: the capsule along `axis` (unit) from center - half * axis to center + half * axis
-bool b3_capsule_hit(vec3 ro, vec3 rd, vec3 center, vec3 axis, float half_length, float radius, out float t, out vec3 n_world,
+bool r_capsule_hit(vec3 ro, vec3 rd, vec3 center, vec3 axis, float half_length, float radius, out float t, out vec3 n_world,
 		out float coverage) {
 	vec3 pa = center - half_length * axis;
 	vec3 pb = center + half_length * axis;
@@ -205,7 +205,7 @@ bool b3_capsule_hit(vec3 ro, vec3 rd, vec3 center, vec3 axis, float half_length,
 
 // The pattern of sphere.glsl and capsule.glsl: halves 1 and 0.65 by the object's y, great circle rings 1.5 pixels wide where the object
 // normal's x (spheres only, `rings_x` 1), y or z is zero, at 0.35 of the colour
-vec3 b3_ring_surface(vec3 n_obj, vec3 base_color, float rings_x) {
+vec3 r_ring_surface(vec3 n_obj, vec3 base_color, float rings_x) {
 	float hemi = (n_obj.y > 0.0) ? 1.0 : 0.65;
 	const float LINE_PIXELS = 1.5;
 	float ring_x = (1.0 - smoothstep(0.0, fwidth(n_obj.x) * LINE_PIXELS, abs(n_obj.x))) * rings_x;
@@ -217,19 +217,19 @@ vec3 b3_ring_surface(vec3 n_obj, vec3 base_color, float rings_x) {
 }
 
 // The object normal of a world normal: R^T n, R's rows given
-vec3 b3_to_object(vec3 n, vec3 row0, vec3 row1, vec3 row2) {
+vec3 r_to_object(vec3 n, vec3 row0, vec3 row1, vec3 row2) {
 	return vec3(row0.x * n.x + row1.x * n.y + row2.x * n.z, row0.y * n.x + row1.y * n.y + row2.y * n.z, row0.z * n.x + row1.z * n.y + row2.z * n.z);
 }
 
 // cube.glsl's flat normal from the derivatives of the position; turned toward the eye, which works on every backend whatever the screen's
 // y direction (the official shader flips dFdy by a per backend sign instead)
-vec3 b3_flat_normal(vec3 world_pos, vec3 eye) {
+vec3 r_flat_normal(vec3 world_pos, vec3 eye) {
 	vec3 n = normalize(cross(dFdx(world_pos), dFdy(world_pos)));
 	return dot(n, eye - world_pos) < 0.0 ? -n : n;
 }
 
 // geom.glsl's ground: the grid blended in by how much the surface faces up
-vec3 b3_ground(vec3 world_pos, vec3 n, vec3 base_color, vec4 material, vec4 grid_offset) {
+vec3 r_ground(vec3 world_pos, vec3 n, vec3 base_color, vec4 material, vec4 grid_offset) {
 	if (material.z <= 0.5) {
 		return base_color;
 	}
@@ -239,7 +239,7 @@ vec3 b3_ground(vec3 world_pos, vec3 n, vec3 base_color, vec4 material, vec4 grid
 
 // An impostor caster: the ray along the light through the proxy box fragment `proxy` against the sphere (capsule: `axis`, `half_length`
 // > 0); false: discard. Answers the light depth of the hit. The ray starts behind the proxy toward the sun so it meets the near side.
-bool b3_caster_hit(vec3 proxy, vec4 r2, vec3 center, vec3 axis, float half_length, float radius, bool capsule, out float depth) {
+bool r_caster_hit(vec3 proxy, vec4 r2, vec3 center, vec3 axis, float half_length, float radius, bool capsule, out float depth) {
 	vec3 rd = normalize(r2.xyz);
 	vec3 ro = proxy - rd * 4.0 * (half_length + radius);
 	float t;
@@ -247,9 +247,9 @@ bool b3_caster_hit(vec3 proxy, vec4 r2, vec3 center, vec3 axis, float half_lengt
 	bool hit;
 	if (capsule) {
 		vec3 n;
-		hit = b3_capsule_hit(ro, rd, center, axis, half_length, radius, t, n, coverage) && t > 0.0;
+		hit = r_capsule_hit(ro, rd, center, axis, half_length, radius, t, n, coverage) && t > 0.0;
 	} else {
-		hit = b3_sphere_hit(ro, rd, center, radius, t, coverage);
+		hit = r_sphere_hit(ro, rd, center, radius, t, coverage);
 	}
 	depth = dot(r2, vec4(ro + t * rd, 1.0));
 	return hit;

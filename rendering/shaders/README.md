@@ -16,6 +16,8 @@ The shader text the GPU drawers share, as string constants: `LIGHTING_GLSL` (GLS
 
 `WORLD_TEXT_GLSL` / `WORLD_TEXT_HLSL`: labels in the world (`overlays/world_text.glsl` of the official samples): `r_text_vertex(corner, anchor, rect, uv, view_proj, view, viewport, uv_out)` places a corner of a glyph quad (`projected.TextGlyph`) at its label's anchor snapped to a whole pixel, the pen offset in pixels, upright on a flipped target too; `r_text_fragment(tap, color)` gives the premultiplied glyph over its fading halo from a tap of the atlas (red coverage, green distance). The GLSL drawer defines `R_TEXT_VERTEX` or `R_TEXT_FRAGMENT` before the text.
 
+`SHAPES_GLSL`: the shapes of `rendering/scene` (the official samples' `shapes/cube.glsl`, `sphere.glsl`, `capsule.glsl`, `geom.glsl`): cubes, sphere and capsule impostors traced in a proxy box (`r_sphere_hit`, `r_capsule_hit`, depth written), world space triangles, the procedural ground grid, the shading `r_shade` (sun with shadows, sky light, ambient occlusion through `R_AO_TERM`) and the sky `r_sky`; `R_DEPTH_ONLY` makes the depth only variants (`R_OUT` the linear view depth). Put `LIGHTING_GLSL` in front of it. The HLSL copy and the Karl2D mains are rendering/glue_karl2d's `shapes_karl2d.glsl` / `.hlsl` (`SHAPES_KARL2D_GLSL`, `SHAPES_KARL2D_HLSL`, the GLSL taking this text at `SHAPES_MARKER`): change them together.
+
 ```odin
 fragment := strings.concatenate({head, "#define R_SHADOW_TAP my_tap\n", my_tap_source, rshaders.LIGHTING_GLSL, my_main})
 ```

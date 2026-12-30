@@ -1,14 +1,14 @@
-// The GPU scene of box3d_odin for the 3D layer of the Karl2D fork (HLSL, D3D11): the same arithmetic as shaders/shapes.glsl and the mains of
-// shapes_karl2d.glsl, see there (change all three together): the shape arithmetic, the image based light (the albedo map is the atlas of
-// scene_ibl.odin, read with Load), the Preetham sky, the sun shadows through the layer's map and their casters (`B3_LAYER_CASTER`). D3D11's clip range is 0..1, so an
+// The GPU scene of rendering/scene for the 3D layer of the Karl2D fork (HLSL, D3D11): the same arithmetic as rendering/shaders/shapes.glsl and the mains of
+// shapes_karl2d.glsl, see there (change all three together): the shape arithmetic, the image based light (the albedo map is the sky atlas of
+// rendering/scene, read with Load), the Preetham sky, the sun shadows through the layer's map and their casters (`R_LAYER_CASTER`). D3D11's clip range is 0..1, so an
 // impostor writes ndc z as its depth, the sky 0. The shared lighting (PBR, AgX, the Preetham sky, the shadow kernel) is rendering's
 // rendering/shaders/lighting.hlsl, spliced in at the marker below.
 
-#define R_SHADOW_TAP b3_shadow_tap
+#define R_SHADOW_TAP r_shadow_tap
 #define R_IBL_TEXEL(p) albedo_tex.Load(int3(p, 0))
-float b3_shadow_tap(float2 uv, float ref, int c, int size);
+float r_shadow_tap(float2 uv, float ref, int c, int size);
 // the pixel of the fragment, set by every ps_main: the ambient occlusion (the occlusion map, material_user[2].z 1) is read there
-static float2 b3_pixel;
+static float2 r_pixel;
 //R_LIGHTING
 
 float3 proceduralGrid(float2 line_xz, float2 axis_xz, float3 base_color, float cell_size) {
@@ -30,16 +30,16 @@ float3 proceduralGrid(float2 line_xz, float2 axis_xz, float3 base_color, float c
 	return result;
 }
 
-// Sun shadows through the layer's map (`r3d_shadow_begin`: SIMPLE one map, CASCADED one per quadrant), the arithmetic of shaders/shapes.glsl
+// Sun shadows through the layer's map (`r3d_shadow_begin`: SIMPLE one map, CASCADED one per quadrant), the arithmetic of rendering/shaders/shapes.glsl
 // with one hardware compare per tap of the kernel instead of four fetches of a packed map. A tap stays half a texel inside its quadrant.
-float b3_shadow_tap(float2 uv, float ref, int c, int size) {
+float r_shadow_tap(float2 uv, float ref, int c, int size) {
 	float edge = 0.5 / float(size);
 	float2 quadrant = float2(float(uint(c) % 2u), float(uint(c) / 2u));
 	return shadow_map.SampleCmpLevelZero(shadow_smp, (clamp(uv, edge, 1.0 - edge) + quadrant) * sun_shadow_info.z, ref);
 }
 
 // `pcf` false is SIMPLE's single tap with its offset of one texel
-float b3_shadow_cascade(int c, float3 world, float3 N, float n_dot_l, bool pcf) {
+float r_shadow_cascade(int c, float3 world, float3 N, float n_dot_l, bool pcf) {
 	int size = int(sun_shadow_info.z / sun_shadow_info.y + 0.5);
 	float texel_world = sun_shadow_texels[c];
 	float scale = pcf ? clamp(sun_shadow_texels.x / texel_world, 0.25, 1.0) : 1.0;
@@ -57,52 +57,52 @@ float b3_shadow_cascade(int c, float3 world, float3 N, float n_dot_l, bool pcf) 
 		return 1.0;
 	}
 	if (!pcf) {
-		return b3_shadow_tap(uv, depth + sun_shadow_biases[c], c, size);
+		return r_shadow_tap(uv, depth + sun_shadow_biases[c], c, size);
 	}
 	return r_shadow_pcf(uv, depth + sun_shadow_biases[c], scale, c, size);
 }
 
 // SIMPLE: box3d's single tap on the layer's one map (raylib's arithmetic); CASCADED: the cascade of the view distance with the official 16 tap kernel, the last 10 % of
 // a cascade blended into the next
-float b3_shadow(float3 world, float3 eye, float3 N, float n_dot_l) {
+float r_shadow(float3 world, float3 eye, float3 N, float n_dot_l) {
 	int count = int(sun_shadow_info.x + 0.5);
 	if (count == 0) {
 		return 1.0;
 	}
 	float view_z = -mul(view, float4(world, 1.0)).z;
 	if (count == 1) {
-		return b3_shadow_cascade(0, world, N, n_dot_l, false);
+		return r_shadow_cascade(0, world, N, n_dot_l, false);
 	}
 	int c = r3d_sun_shadow_cascade(view_z);
-	float shadow = b3_shadow_cascade(c, world, N, n_dot_l, true);
+	float shadow = r_shadow_cascade(c, world, N, n_dot_l, true);
 	if (c < count - 1) {
 		float far_z = sun_shadow_splits[c];
 		float near_z = c == 0 ? 0.0 : sun_shadow_splits[max(c - 1, 0)];
 		float blend_start = lerp(far_z, near_z, 0.1);
 		if (view_z > blend_start) {
-			shadow = lerp(shadow, b3_shadow_cascade(min(c + 1, 3), world, N, n_dot_l, true), (view_z - blend_start) / (far_z - blend_start));
+			shadow = lerp(shadow, r_shadow_cascade(min(c + 1, 3), world, N, n_dot_l, true), (view_z - blend_start) / (far_z - blend_start));
 		}
 	}
 	return shadow;
 }
 
-float4 b3_shade(float3 N, float3 V, float3 L, float4 sun, float3 base, float4 material, float alpha, float2 tone, float3 world, float3 eye) {
+float4 r_shade(float3 N, float3 V, float3 L, float4 sun, float3 base, float4 material, float alpha, float2 tone, float3 world, float3 eye) {
 	float n_dot_l = max(dot(N, L), 0.0);
-	float shadow = n_dot_l > 0.0 ? b3_shadow(world, eye, N, n_dot_l) : 1.0;
+	float shadow = n_dot_l > 0.0 ? r_shadow(world, eye, N, n_dot_l) : 1.0;
 	float3 direct = brdf_evaluate(N, V, L, sun.rgb * shadow, base, material.x, material.y);
 	// `sun.a` > 0: the IBL is switched off, the flat ambient of pbrEvaluateAmbient
 	float3 ambient = base * sun.a;
 	if (sun.a <= 0.0) { ambient = r_ibl(N, V, base, material.x, material.y); }
-	if (material_user[2].z > 0.5) { ambient *= occlusion_tex.Load(int3(int2(b3_pixel), 0)).r; }
+	if (material_user[2].z > 0.5) { ambient *= occlusion_tex.Load(int3(int2(r_pixel), 0)).r; }
 	return float4(r_tonemap(direct + ambient, tone) * alpha, alpha);
 }
 
-float4 b3_sky(float3 view_dir, float3 sun_dir, float2 sky, float2 tone) {
+float4 r_sky(float3 view_dir, float3 sun_dir, float2 sky, float2 tone) {
 	float3 rgb = preethamSky(normalize(view_dir), sun_dir, sky.x) * 0.06 * sky.y;
 	return float4(r_tonemap(rgb, tone), 1.0);
 }
 
-bool b3_sphere_hit(float3 ro, float3 rd, float3 center, float radius, out float t, out float coverage) {
+bool r_sphere_hit(float3 ro, float3 rd, float3 center, float radius, out float t, out float coverage) {
 	float3 oc = ro - center;
 	float b = dot(oc, rd);
 	float c2 = dot(oc, oc) - radius * radius;
@@ -114,7 +114,7 @@ bool b3_sphere_hit(float3 ro, float3 rd, float3 center, float radius, out float 
 	return coverage > 0.0 && t >= 0.0;
 }
 
-bool b3_capsule_hit(float3 ro, float3 rd, float3 center, float3 axis, float half_length, float radius, out float t, out float3 n_world,
+bool r_capsule_hit(float3 ro, float3 rd, float3 center, float3 axis, float half_length, float radius, out float t, out float3 n_world,
 		out float coverage) {
 	float3 pa = center - half_length * axis;
 	float3 pb = center + half_length * axis;
@@ -173,7 +173,7 @@ bool b3_capsule_hit(float3 ro, float3 rd, float3 center, float3 axis, float half
 	return coverage > 0.0 && t >= 0.0;
 }
 
-float3 b3_ring_surface(float3 n_obj, float3 base_color, float rings_x) {
+float3 r_ring_surface(float3 n_obj, float3 base_color, float rings_x) {
 	float hemi = (n_obj.y > 0.0) ? 1.0 : 0.65;
 	const float LINE_PIXELS = 1.5;
 	float ring_x = (1.0 - smoothstep(0.0, fwidth(n_obj.x) * LINE_PIXELS, abs(n_obj.x))) * rings_x;
@@ -184,16 +184,16 @@ float3 b3_ring_surface(float3 n_obj, float3 base_color, float rings_x) {
 	return lerp(base, base * 0.35, lines);
 }
 
-float3 b3_to_object(float3 n, float3 row0, float3 row1, float3 row2) {
+float3 r_to_object(float3 n, float3 row0, float3 row1, float3 row2) {
 	return float3(row0.x * n.x + row1.x * n.y + row2.x * n.z, row0.y * n.x + row1.y * n.y + row2.y * n.z, row0.z * n.x + row1.z * n.y + row2.z * n.z);
 }
 
-float3 b3_flat_normal(float3 world_pos, float3 eye) {
+float3 r_flat_normal(float3 world_pos, float3 eye) {
 	float3 n = normalize(cross(ddx(world_pos), ddy(world_pos)));
 	return dot(n, eye - world_pos) < 0.0 ? -n : n;
 }
 
-float3 b3_ground(float3 world_pos, float3 n, float3 base_color, float4 material, float4 grid_offset) {
+float3 r_ground(float3 world_pos, float3 n, float3 base_color, float4 material, float4 grid_offset) {
 	if (material.z <= 0.5) {
 		return base_color;
 	}
@@ -255,16 +255,16 @@ SHAPE_OUT vs_main(VS_IN v) {
 }
 
 #if defined(KIND_SPHERE) || defined(KIND_CAPSULE) || defined(KIND_SKY)
-#define B3_SHAPE_PIXEL
+#define R_SHAPE_PIXEL
 #endif
-#if defined(B3_SHAPE_PIXEL)
+#if defined(R_SHAPE_PIXEL)
 struct SHAPE_PIXEL {
 	float4 color : SV_Target;
 	float depth : SV_Depth;
 };
 #endif
 
-#if defined(B3_LAYER_CASTER)
+#if defined(R_LAYER_CASTER)
 // the caster of the layer's sun shadow pass: the light's view_proj, only the depth counts; spheres and capsules traced along the sun
 #if defined(KIND_CUBE) || defined(KIND_TRIANGLE)
 float4 ps_main(SHAPE_OUT i) : SV_Target {
@@ -283,9 +283,9 @@ SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 	float coverage;
 #if defined(KIND_CAPSULE)
 	float3 n;
-	bool hit = b3_capsule_hit(ro, rd, i.center, float3(i.row0.x, i.row1.x, i.row2.x), i.params.x, i.params.y, t, n, coverage);
+	bool hit = r_capsule_hit(ro, rd, i.center, float3(i.row0.x, i.row1.x, i.row2.x), i.params.x, i.params.y, t, n, coverage);
 #else
-	bool hit = b3_sphere_hit(ro, rd, i.center, i.params.x, t, coverage);
+	bool hit = r_sphere_hit(ro, rd, i.center, i.params.x, t, coverage);
 #endif
 	if (!hit || coverage < 0.5) {
 		discard;
@@ -301,14 +301,14 @@ SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 // on the far plane of the reverse-Z depth (0): the test (greater or equal) passes only where no opaque shape is
 SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 	SHAPE_PIXEL o;
-	o.color = b3_sky(i.world, material_user[3].xyz, float2(material_user[0].w, material_user[1].w), float2(material_user[2].w, material_user[3].w));
+	o.color = r_sky(i.world, material_user[3].xyz, float2(material_user[0].w, material_user[1].w), float2(material_user[2].w, material_user[3].w));
 	o.depth = 0.0;
 	return o;
 }
 #elif defined(KIND_SPHERE) || defined(KIND_CAPSULE)
 
 SHAPE_PIXEL ps_main(SHAPE_OUT i) {
-	b3_pixel = i.clip.xy;
+	r_pixel = i.clip.xy;
 	float3 eye = camera_position.xyz;
 	float3 rd = normalize(i.world - eye);
 	float t;
@@ -316,12 +316,12 @@ SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 #if defined(KIND_CAPSULE)
 	float3 n;
 	float3 axis = float3(i.row0.x, i.row1.x, i.row2.x);
-	bool hit = b3_capsule_hit(eye, rd, i.center, axis, i.params.x, i.params.y, t, n, coverage);
-	float3 surface = b3_ring_surface(b3_to_object(n, i.row0, i.row1, i.row2), i.color.rgb, 0.0);
+	bool hit = r_capsule_hit(eye, rd, i.center, axis, i.params.x, i.params.y, t, n, coverage);
+	float3 surface = r_ring_surface(r_to_object(n, i.row0, i.row1, i.row2), i.color.rgb, 0.0);
 #else
-	bool hit = b3_sphere_hit(eye, rd, i.center, i.params.x, t, coverage);
+	bool hit = r_sphere_hit(eye, rd, i.center, i.params.x, t, coverage);
 	float3 n = normalize(eye + t * rd - i.center);
-	float3 surface = b3_ring_surface(b3_to_object(n, i.row0, i.row1, i.row2), i.color.rgb, 1.0);
+	float3 surface = r_ring_surface(r_to_object(n, i.row0, i.row1, i.row2), i.color.rgb, 1.0);
 #endif
 	if (!hit) {
 		discard;
@@ -330,21 +330,21 @@ SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 	float4 clip = mul(view_proj, float4(world, 1.0));
 	SHAPE_PIXEL o;
 	o.depth = clip.z / clip.w;
-#if defined(B3_DEPTH_ONLY)
+#if defined(R_DEPTH_ONLY)
 	o.color = (-mul(view, float4(world, 1.0)).z).xxxx;
 #else
 	// alpha-to-coverage, as shapes_karl2d.glsl
 	bool a2c = material_user[2].w > 0.5;
-	o.color = b3_shade(n, -rd, material_user[0].xyz, material_user[1], surface, i.material, i.color.a * (a2c ? 1.0 : coverage), material_user[2].xy, world, eye);
+	o.color = r_shade(n, -rd, material_user[0].xyz, material_user[1], surface, i.material, i.color.a * (a2c ? 1.0 : coverage), material_user[2].xy, world, eye);
 	if (a2c) { o.color.a *= coverage; }
 #endif
 	return o;
 }
 #else
 float4 ps_main(SHAPE_OUT i) : SV_Target {
-	b3_pixel = i.clip.xy;
+	r_pixel = i.clip.xy;
 	float3 eye = camera_position.xyz;
-#if defined(B3_DEPTH_ONLY)
+#if defined(R_DEPTH_ONLY)
 	return (-mul(view, float4(i.world, 1.0)).z).xxxx;
 #endif
 #if defined(KIND_TRIANGLE)
@@ -352,11 +352,11 @@ float4 ps_main(SHAPE_OUT i) : SV_Target {
 	if (dot(n, eye - i.world) < 0.0) {
 		n = -n;
 	}
-	float3 base = b3_ground(i.world, n, i.color.rgb, i.material, material_user[3]);
+	float3 base = r_ground(i.world, n, i.color.rgb, i.material, material_user[3]);
 #else
-	float3 n = b3_flat_normal(i.world, eye);
+	float3 n = r_flat_normal(i.world, eye);
 	float3 base = i.color.rgb;
 #endif
-	return b3_shade(n, normalize(eye - i.world), material_user[0].xyz, material_user[1], base, i.material, i.color.a, material_user[2].xy, i.world, eye);
+	return r_shade(n, normalize(eye - i.world), material_user[0].xyz, material_user[1], base, i.material, i.color.a, material_user[2].xy, i.world, eye);
 }
 #endif

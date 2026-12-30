@@ -28,6 +28,8 @@ Overlays (`overlay.odin`, D3D11, GL and WebGL 2): the lines and points of the ra
 
 Highlight (`highlight.odin`, D3D11, GL and WebGL 2): the outline of the raylib glue's `highlight.odin`, the same arithmetic (`shaders/highlight_karl2d.*` around rendering/shaders' `highlight.glsl` / `.hlsl`): `HighlightLoad`, `HighlightFit`, `HighlightDepthBegin(&h)` sets and clears the R32F target, the caller draws the selected shapes with its depth materials in a scene of its own, then `HighlightDraw(&h, color, thickness_px)` inside the main scene; the mask goes in the albedo slot (nearest), the shader writes the nearest depth.
 
+Shapes (`shapes.odin`): the custom shaders of `rendering/scene`'s instances for the layer, `SHAPES_KARL2D_GLSL` (rendering/shaders' `LIGHTING_GLSL + SHAPES_GLSL` spliced in at `SHAPES_MARKER`) and `SHAPES_KARL2D_HLSL` (rendering/shaders' `LIGHTING_HLSL` at its `//R_LIGHTING` line); a `#define KIND_CUBE` ... `KIND_SKY` in front picks the kind, `R_LAYER_CASTER` the shadow caster, `R_DEPTH_ONLY` the depth pass. box3d_physics draws with them.
+
 World text (`world_text.odin`, D3D11, GL and WebGL 2): the labels of the raylib glue's `world_text.odin`, the same arithmetic (`shaders/world_text_karl2d.*` around rendering/shaders' `world_text.glsl` / `.hlsl`): `WorldTextLoad`, `WorldTextUpload(&t, glyphs)` before `r3d_begin_scene`, `WorldTextDraw(&t, glyphs)` inside the scene; the atlas is the albedo (linear), the shader writes the nearest depth.
 
 `GpuWait(&probe)` waits until the GPU finished what was sent before (the layer has no finish call: a 1x1 target the caller keeps is cleared and read back), for timing a draw.
