@@ -100,6 +100,7 @@ immediate_ui/figma
 immediate_ui/figma/fixtures/generated/login
 immediate_ui/glue_karl2d
 immediate_ui/glue_raylib
+immediate_ui/harness
 immediate_ui/kit
 immediate_ui/widgets/audio
 immediate_ui/widgets/chart
