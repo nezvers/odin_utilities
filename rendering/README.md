@@ -16,6 +16,7 @@ odin check glue_raylib -no-entry-point -strict-style -vet
 odin check glue_karl2d -no-entry-point -strict-style -vet
 odin run demo_raylib          # the renderers side by side, then the GPU scene
 odin run demo_karl2d          # needs the Karl2D fork
+odin run demo_karl2d -define:DEMO_TEST=true -define:DEMO_VSYNC=false -define:R_MEASURE=true -o:speed   # what the scene drawer's passes cost
 ```
 
 <img src="demo_common/captures/karl2d/renderers_model.png" alt="Software and GPU renderers drawing the same glTF model (Karl2D)." width="480">
