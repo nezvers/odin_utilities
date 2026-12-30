@@ -151,9 +151,12 @@ update :: proc(ctx: ^kit.Context) {
     mouse: kit.Vec2 = input.mouse_position
     panel_bottom: f32 = PANEL_Y + f32(len(Row)) * ROW_HEIGHT
     over: bool = !ctx.ui_hover && !(mouse.x < PANEL_X + PANEL_WIDTH + 10 && mouse.y < panel_bottom)
-    if kit.MousePressed(input, .LEFT) || kit.MousePressed(input, .RIGHT) || kit.MousePressed(input, .MIDDLE) { state.dragging = over }
+    pressed: bool = kit.MousePressed(input, .LEFT) || kit.MousePressed(input, .RIGHT) || kit.MousePressed(input, .MIDDLE)
+    if pressed { state.dragging = over }
     if !(kit.MouseDown(input, .LEFT) || kit.MouseDown(input, .RIGHT) || kit.MouseDown(input, .MIDDLE)) { state.dragging = false }
-    if state.dragging && (input.mouse_delta.x != 0 || input.mouse_delta.y != 0) {
+    // the frame of the press does not turn: its delta is the jump from wherever the mouse was (a script's drag starts there), so the view
+    // would depend on the click before it
+    if state.dragging && !pressed && (input.mouse_delta.x != 0 || input.mouse_delta.y != 0) {
         if kit.MouseDown(input, .LEFT) {
             rcam.CameraOrbit(&state.camera, -input.mouse_delta.x * 0.01, input.mouse_delta.y * 0.01)
         } else {
