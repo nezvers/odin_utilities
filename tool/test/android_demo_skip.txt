@@ -1,8 +1,4 @@
 # Demo scripts that are not played on the Android phone by `odin run tool/test -- --android` (the demo_common package of the library, the pattern format of android_skip.txt).
-box3d_physics/demo_common   software OpenGL is too slow: its script did not end within 20 minutes
 hot_reload/demo_common   its demo builds a game DLL with the Odin compiler, which is not on the phone
 openfx/demo_common   its demo builds plug-ins with the Odin compiler, which is not on the phone
 spacetimedb/arena/demo_common   its script starts a SpacetimeDB server, a program of the computer
-# `#karl2d` after the package: only the Karl2D demo is left out (the raylib one plays).
-first_person_controller/demo_common#karl2d   software OpenGL is too slow: its Karl2D script did not end within 400 s
-particles/particles_gpu_3d/demo_common#karl2d   software OpenGL is too slow: its Karl2D script did not end within 400 s

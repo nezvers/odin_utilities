@@ -1,0 +1,3 @@
+# Extra -define values for the demo scripts played on the phone (`<package> NAME=value`).
+# box3d_physics: the script visits every sample for 40 frames (9565 frames); this one runs the first sample of each category for 10 frames (358 frames), the variant of the web page.
+box3d_physics/demo_common B3_WEB_SCRIPT=true

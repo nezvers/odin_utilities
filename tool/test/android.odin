@@ -13,7 +13,8 @@ import cross "../../cross_platform_development"
 
 ANDROID_SKIP :: #load("android_skip.txt", string)
 ANDROID_DEMO_SKIP :: #load("android_demo_skip.txt", string)
-ANDROID_DEMO_SECONDS :: 400             // the script of a demo must end within this (software OpenGL: a frame of a 3D demo takes long)
+ANDROID_DEMO_SECONDS :: 1500            // the script of a demo must end within this (software OpenGL: about 0.3 s a frame of a 3D demo, first_person_controller on Karl2D needs 13 minutes)
+ANDROID_DEMO_DEFINES :: #load("android_demo_defines.txt", string)
 
 // Why a package is not tried on the phone ("" when it is): the first entry of android_skip.txt that matches
 androidSkipReason :: proc(dir: string, list: string = ANDROID_SKIP) -> string {
@@ -45,6 +46,19 @@ androidUnsupportedVendor :: proc(imports: []string) -> string {
     return ""
 }
 
+// The `-define:` values a demo is built with on the phone: lines `<package> NAME=value` of android_demo_defines.txt.
+androidDemoDefines :: proc(dir: string) -> []string {
+    found: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    rest: string = ANDROID_DEMO_DEFINES
+    for line in strings.split_lines_iterator(&rest) {
+        text: string = strings.trim_space(line)
+        if text == "" || text[0] == '#' { continue }
+        gap: int = strings.index_byte(text, ' ')
+        if gap > 0 && text[:gap] == dir { append(&found, strings.trim_space(text[gap:])) }
+    }
+    return found[:]
+}
+
 // The demo whose script plays on the phone for a selected `<library>/demo_common` package: `<library>/demo_raylib` (the same demos, in a window of Termux:X11). "" for any other package.
 androidDemoOf :: proc(dir: string, framework := "raylib") -> string {
     if !strings.has_suffix(dir, "/demo_common") { return "" }
@@ -66,7 +80,7 @@ androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^
         if problem != "" { fmt.printfln("no window system on the phone, the demo scripts are unchecked: %s %s", problem, report) }
     }
     if window_ok^ < 0 { return 0, 0, 1 }
-    played: cross.Phone_Demo = cross.AndroidRunDemo(link, demo, ANDROID_DEMO_SECONDS, true)
+    played: cross.Phone_Demo = cross.AndroidRunDemo(link, demo, ANDROID_DEMO_SECONDS, true, androidDemoDefines(dir))
     if played.ran {
         fmt.printfln("ok   %-28s %s demo script played on the phone", dir, framework)
         return 1, 0, 0
@@ -166,6 +180,14 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         os.exit(1)
     }
     fmt.printfln("%d packages pass on the phone, %d are unchecked (%.1f s)", passed, unchecked, seconds)
+}
+
+@(test)
+androidDemoDefinesTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, len(androidDemoDefines("tilemap/demo_common")), 0)
+    defines: []string = androidDemoDefines("box3d_physics/demo_common")
+    testing.expect_value(t, len(defines), 1)
+    if len(defines) == 1 { testing.expect_value(t, defines[0], "B3_WEB_SCRIPT=true") }
 }
 
 @(test)
