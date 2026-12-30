@@ -9,6 +9,7 @@ import "core:fmt"
 import "core:math"
 import fr ".."
 import ui "../../immediate_ui"
+import ui_color "../../immediate_ui/widgets/color"
 import ui_default "../../immediate_ui/default_style"
 import ui_kit "../../immediate_ui/kit"
 import kit "../../demo_kit"
@@ -209,7 +210,7 @@ panel :: proc(ctx: ^kit.Context) {
                 ui.UiSliderAngle(c, "Shade turn", &f.shade_phase, -180, 180, {ui.Grow(), {}})
                 slider32(c, "Outline (pixels)", &f.outline, 0, 6, "%.1f")
                 rgb: [3]f32 = {f32(f.interior.r), f32(f.interior.g), f32(f.interior.b)} / 255
-                if ui.UiColorPicker(c, "Inside", &rgb, nil, 140) { f.interior = {u8(rgb.r * 255 + 0.5), u8(rgb.g * 255 + 0.5), u8(rgb.b * 255 + 0.5)} }
+                if ui_color.UiColorPicker(c, "Inside", &rgb, nil, 140) { f.interior = {u8(rgb.r * 255 + 0.5), u8(rgb.g * 255 + 0.5), u8(rgb.b * 255 + 0.5)} }
             }
         }
     }

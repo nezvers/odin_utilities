@@ -1,11 +1,12 @@
 package ui_default
 
-// The piano roll (ui.UiPianoRoll): the keys, rows of the pitches (black keys and what is outside of the scale darker), lines of bars, beats and the snap grid, the notes (their color
+// The piano roll (ui_audio.UiPianoRoll): the keys, rows of the pitches (black keys and what is outside of the scale darker), lines of bars, beats and the snap grid, the notes (their color
 // follows the velocity, a selected note has a bright outline and a grip at its right end), the lane of velocities with a stem and a head per note, the ruler with the numbers of the
 // bars, and the playhead. All of it is arithmetic of immediate_ui/piano_roll.odin, so the pointer and the picture agree.
 
 import "core:fmt"
 import ui ".."
+import ui_audio "../widgets/audio"
 
 @(private)
 isBlackKey :: proc(pitch: int) -> bool {
@@ -14,28 +15,28 @@ isBlackKey :: proc(pitch: int) -> bool {
 }
 
 DrawPianoRoll :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
-    view: ^ui.PianoRollView = cast(^ui.PianoRollView)info.user
+    view: ^ui_audio.PianoRollView = cast(^ui_audio.PianoRollView)info.user
     if view == nil || view.roll == nil { return }
-    roll: ^ui.PianoRoll = view.roll
+    roll: ^ui_audio.PianoRoll = view.roll
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
-    areas: ui.PianoAreas = ui.PianoRollAreas(view, info.rect)
+    areas: ui_audio.PianoAreas = ui_audio.PianoRollAreas(view, info.rect)
     grid: ui.Rect = areas.grid
-    row_height: f32 = ui.PianoRollRowHeight(view)
-    zoom: f32 = ui.PianoRollZoom(view)
+    row_height: f32 = ui_audio.PianoRollRowHeight(view)
+    zoom: f32 = ui_audio.PianoRollZoom(view)
     painter.fill_rect(painter, info.rect, theme.panel)
     painter.fill_rect(painter, grid, theme.track)
 
     // the rows and the keys
-    lowest: int = max(ui.PianoRollPitchAt(view, areas, grid.y + grid.w - 1), 0)
-    highest: int = min(ui.PianoRollPitchAt(view, areas, grid.y), ui.PIANO_MAX_PITCH)
+    lowest: int = max(ui_audio.PianoRollPitchAt(view, areas, grid.y + grid.w - 1), 0)
+    highest: int = min(ui_audio.PianoRollPitchAt(view, areas, grid.y), ui_audio.PIANO_MAX_PITCH)
     for pitch in lowest ..= highest {
-        y: f32 = ui.PianoRollPitchY(view, areas, pitch)
+        y: f32 = ui_audio.PianoRollPitchY(view, areas, pitch)
         row: ui.Rect = ui.RectIntersect({grid.x, y, grid.z, row_height}, grid)
         if row.z <= 0 || row.w <= 0 { continue }
         black: bool = isBlackKey(pitch)
         if black { painter.fill_rect(painter, row, {0, 0, 0, 55}) }
-        if !ui.PianoRollInScale(view, pitch) { painter.fill_rect(painter, row, {0, 0, 0, 60}) }
+        if !ui_audio.PianoRollInScale(view, pitch) { painter.fill_rect(painter, row, {0, 0, 0, 60}) }
         if view.scale_mask != 0 && ((pitch - view.scale_root) % 12 + 12) % 12 == 0 { painter.fill_rect(painter, row, {theme.accent.r, theme.accent.g, theme.accent.b, 26}) }
         painter.fill_rect(painter, {row.x, row.y + row.w - 1, row.z, 1}, theme.border)
         key: ui.Rect = ui.RectIntersect({areas.keys.x, y, areas.keys.z - 2, row_height - 1}, areas.keys)
@@ -50,20 +51,20 @@ DrawPianoRoll :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     }
 
     // the lines of time: the snap grid when it is wide enough, beats, bars
-    bar_beats: int = ui.PianoRollBeatsPerBar(roll)
+    bar_beats: int = ui_audio.PianoRollBeatsPerBar(roll)
     first_beat: int = int(view.origin)
-    last_beat: int = int(ui.PianoRollBeatAt(view, areas, grid.x + grid.z)) + 1
+    last_beat: int = int(ui_audio.PianoRollBeatAt(view, areas, grid.x + grid.z)) + 1
     if view.snap > 0 && view.snap < 1 && f32(view.snap) * zoom >= 10 {
         subdivisions: int = int(1 / view.snap + 0.5)
         for beat in first_beat ..< last_beat {
             for part in 1 ..< subdivisions {
-                x: f32 = ui.PianoRollBeatX(view, areas, f64(beat) + f64(part) * view.snap)
+                x: f32 = ui_audio.PianoRollBeatX(view, areas, f64(beat) + f64(part) * view.snap)
                 if x > grid.x && x < grid.x + grid.z { painter.fill_rect(painter, {x, grid.y, 1, grid.w + areas.lane.w}, {theme.border.r, theme.border.g, theme.border.b, 90}) }
             }
         }
     }
     for beat in first_beat ..< last_beat {
-        x: f32 = ui.PianoRollBeatX(view, areas, f64(beat))
+        x: f32 = ui_audio.PianoRollBeatX(view, areas, f64(beat))
         if x < grid.x || x > grid.x + grid.z { continue }
         bar: bool = beat % bar_beats == 0
         painter.fill_rect(painter, {x, grid.y, 1, grid.w + areas.lane.w}, theme.text_dim if bar else theme.border)
@@ -74,8 +75,8 @@ DrawPianoRoll :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
     // the notes
     for i in 0 ..< roll.count {
-        note: ui.PianoNote = roll.notes[i]
-        rect: ui.Rect = ui.PianoRollNoteRect(view, areas, note)
+        note: ui_audio.PianoNote = roll.notes[i]
+        rect: ui.Rect = ui_audio.PianoRollNoteRect(view, areas, note)
         visible: ui.Rect = ui.RectIntersect({rect.x, rect.y + 1, rect.z - 1, rect.w - 2}, grid)
         if visible.z <= 0 || visible.w <= 0 { continue }
         color: ui.Color = ui.ColorLerp(theme.accent_soft, theme.accent, 0.25 + 0.75 * note.velocity)
@@ -90,15 +91,15 @@ DrawPianoRoll :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     // the controller lane: every point holds its value until the next one
     if areas.lane.w > 0 && view.controls != nil {
         lane: ui.Rect = areas.lane
-        controls: ^ui.PianoControls = view.controls
+        controls: ^ui_audio.PianoControls = view.controls
         painter.fill_rect(painter, lane, theme.panel)
         painter.fill_rect(painter, {lane.x, lane.y, lane.z, 1}, theme.border)
         if controls.centre { painter.fill_rect(painter, {lane.x, lane.y + lane.w * 0.5, lane.z, 1}, {theme.border.r, theme.border.g, theme.border.b, 160}) }
         height: f32 = lane.w - 8
         for i in 0 ..< controls.count {
-            point: ui.PianoControlPoint = controls.points[i]
-            x: f32 = ui.PianoRollBeatX(view, areas, point.beat)
-            end: f32 = ui.PianoRollBeatX(view, areas, controls.points[i + 1].beat if i + 1 < controls.count else (controls.limit if controls.limit > 0 else point.beat + 1))
+            point: ui_audio.PianoControlPoint = controls.points[i]
+            x: f32 = ui_audio.PianoRollBeatX(view, areas, point.beat)
+            end: f32 = ui_audio.PianoRollBeatX(view, areas, controls.points[i + 1].beat if i + 1 < controls.count else (controls.limit if controls.limit > 0 else point.beat + 1))
             if end < lane.x || x > lane.x + lane.z { continue }
             top: f32 = lane.y + lane.w - 4 - height * point.value
             left: f32 = max(x, lane.x)
@@ -127,8 +128,8 @@ DrawPianoRoll :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         painter.fill_rect(painter, lane, theme.panel)
         painter.fill_rect(painter, {lane.x, lane.y, lane.z, 1}, theme.border)
         for i in 0 ..< roll.count {
-            note: ui.PianoNote = roll.notes[i]
-            x: f32 = ui.PianoRollBeatX(view, areas, note.start)
+            note: ui_audio.PianoNote = roll.notes[i]
+            x: f32 = ui_audio.PianoRollBeatX(view, areas, note.start)
             if x < lane.x || x > lane.x + lane.z { continue }
             height: f32 = (lane.w - 8) * note.velocity
             top: f32 = lane.y + lane.w - 4 - height
@@ -140,7 +141,7 @@ DrawPianoRoll :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
     // the playhead
     if view.show_playhead {
-        x: f32 = ui.PianoRollBeatX(view, areas, view.playhead)
+        x: f32 = ui_audio.PianoRollBeatX(view, areas, view.playhead)
         if x >= grid.x && x <= grid.x + grid.z {
             head: ui.Color = {250, 180, 60, 255}
             painter.fill_rect(painter, {x, info.rect.y, 1.5, info.rect.w}, head)

@@ -11,6 +11,9 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 
+// The families of immediate_ui that live in their own packages (immediate_ui/widgets/<name>)
+UI_FAMILIES :: [?]string{"ui_timeline.Ui", "ui_graph.Ui", "ui_audio.Ui", "ui_text.Ui", "ui_rich.Ui", "ui_terminal.Ui", "ui_dock.Ui", "ui_tree.Ui", "ui_inspect.Ui", "ui_chart.Ui", "ui_color.Ui", "ui_date.Ui", "ui_picker.Ui", "ui_shortcut.Ui"}
+
 // The widgets of demo_kit/gui.odin that react to the mouse only
 KIT_WIDGETS :: [?]string{"kit.Button(", "kit.Toggle(", "kit.Slider(", "kit.Spinner(", "kit.TextField("}
 
@@ -35,6 +38,7 @@ main :: proc() {
         kit_calls: int
         for widget in KIT_WIDGETS { kit_calls += strings.count(text, widget) }
         ui_calls: int = strings.count(text, "ui.Ui")
+        for family in UI_FAMILIES { ui_calls += strings.count(text, family) }
         if kit_calls == 0 && ui_calls == 0 { continue }
         library: string = path[:strings.index_byte(path, '/')] if strings.contains(path, "/") else path
         entry: Count = libraries[library]

@@ -6,6 +6,8 @@ package demo_common
 
 import "core:reflect"
 import ui ".."
+import ui_picker "../widgets/picker"
+import ui_shortcut "../widgets/shortcut"
 import ui_default "../default_style"
 import kit "../../demo_kit"
 
@@ -18,7 +20,7 @@ demo_dialogs: kit.Demo = {
 }
 
 CATEGORIES: [3]string = {"General", "Audio", "Shortcuts"}
-RELEASES: [3]ui.Release = {
+RELEASES: [3]ui_picker.Release = {
     {"0.60.1", "2026-11-20", "- **Fixed** a click through the preferences window\n- Faster waveform drawing"},
     {"0.60", "2026-11-02", "- New **modulation matrix**\n- Skins can name their fonts\n- Shortcuts page in the preferences"},
     {"0.59", "2026-10-15", "- First public build"},
@@ -41,7 +43,7 @@ State :: struct {
     action: int,
     recent: int,
     fraction: f32,
-    commands: [4]ui.ShortcutCommand,
+    commands: [4]ui_shortcut.ShortcutCommand,
     filter: [24]u8,
     filter_length: int,
 }
@@ -69,7 +71,7 @@ draw :: proc(ctx: ^kit.Context) {
         }
         ui.UiLabelf(c, "answer %d, action %d, recent %d", state.answer, state.action, state.recent)
     }
-    if ui.UiPreferences(c, "Preferences", &state.prefs, CATEGORIES[:], &state.page, {ui.Fixed(520), ui.Fixed(320)}) {
+    if ui_picker.UiPreferences(c, "Preferences", &state.prefs, CATEGORIES[:], &state.page, {ui.Fixed(520), ui.Fixed(320)}) {
         switch state.page {
         case 0:
             ui.UiToggle(c, "Save automatically", &state.autosave)
@@ -83,16 +85,16 @@ draw :: proc(ctx: ^kit.Context) {
                 pressed.key = u16(key)
                 break
             }
-            ui.UiShortcutEditor(c, "Keys", state.commands[:], pressed, proc(key: u16) -> string { return reflect.enum_string(kit.Key(key)) }, state.filter[:], &state.filter_length, {ui.Grow(), ui.Grow()})
+            ui_shortcut.UiShortcutEditor(c, "Keys", state.commands[:], pressed, proc(key: u16) -> string { return reflect.enum_string(kit.Key(key)) }, state.filter[:], &state.filter_length, {ui.Grow(), ui.Grow()})
         }
     }
-    if answer := ui.UiConfirm(c, "Save changes?", &state.confirm, "The project has changes that are not saved.", {"Save", "Don't save", "Cancel"}, icon = ui_default.LucideIcon(.TRIANGLE_ALERT)); answer >= 0 { state.answer = answer }
-    ui.UiAboutDialog(c, "About", &state.about, {name = "Nota", version = "0.60.1", description = "A small DAW made with the ui library.", credits = "Layout from Clay, the look follows Baldr.", copyright = "2026", icon = ui_default.LucideIcon(.INFO)})
-    if action, recent := ui.UiWelcome(c, "Welcome", &state.welcome, {headline = "Nota", tagline = "Pick up where you left off.", actions = ACTIONS[:], recent = RECENT[:]}); action >= 0 || recent >= 0 {
+    if answer := ui_picker.UiConfirm(c, "Save changes?", &state.confirm, "The project has changes that are not saved.", {"Save", "Don't save", "Cancel"}, icon = ui_default.LucideIcon(.TRIANGLE_ALERT)); answer >= 0 { state.answer = answer }
+    ui_picker.UiAboutDialog(c, "About", &state.about, {name = "Nota", version = "0.60.1", description = "A small DAW made with the ui library.", credits = "Layout from Clay, the look follows Baldr.", copyright = "2026", icon = ui_default.LucideIcon(.INFO)})
+    if action, recent := ui_picker.UiWelcome(c, "Welcome", &state.welcome, {headline = "Nota", tagline = "Pick up where you left off.", actions = ACTIONS[:], recent = RECENT[:]}); action >= 0 || recent >= 0 {
         state.action, state.recent = action, recent
     }
-    ui.UiWhatsNew(c, "What is new", &state.news, RELEASES[:], ui.WhatsNewUnseen(RELEASES[:], "0.60"))
-    if ui.UiProgressDialog(c, "Exporting", &state.progress, "Writing the mix to disk...", state.fraction) { state.progress = false }
+    ui_picker.UiWhatsNew(c, "What is new", &state.news, RELEASES[:], ui_picker.WhatsNewUnseen(RELEASES[:], "0.60"))
+    if ui_picker.UiProgressDialog(c, "Exporting", &state.progress, "Writing the mix to disk...", state.fraction) { state.progress = false }
     ui_demo_end(&state.app)
 }
 

@@ -7,15 +7,15 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:time"
-import ui "../.."
+import ui_terminal "../../widgets/terminal"
 
 SIZE :: 1 << 20
 
-run :: proc(name: string, screen: ^ui.AnsiScreen, data: []u8) {
+run :: proc(name: string, screen: ^ui_terminal.AnsiScreen, data: []u8) {
     best: f64 = 1e30
     for _ in 0 ..< 5 {
         start: time.Tick = time.tick_now()
-        for _ in 0 ..< 5 { ui.AnsiScreenWrite(screen, data) }
+        for _ in 0 ..< 5 { ui_terminal.AnsiScreenWrite(screen, data) }
         best = min(best, f64(time.duration_nanoseconds(time.tick_since(start))) / 5)
     }
     fmt.printf("%-26s %8.1f MB/s   %6.2f ns/byte\n", name, f64(len(data)) / best * 1000, best / f64(len(data)))
@@ -28,14 +28,14 @@ fill :: proc(parts: []string, limit: int) -> [dynamic]u8 {
 }
 
 main :: proc() {
-    cells: []ui.AnsiCell = make([]ui.AnsiCell, 200 * 50)
-    history: []ui.AnsiCell = make([]ui.AnsiCell, 200 * 1000)
-    alternate: []ui.AnsiCell = make([]ui.AnsiCell, 200 * 50)
+    cells: []ui_terminal.AnsiCell = make([]ui_terminal.AnsiCell, 200 * 50)
+    history: []ui_terminal.AnsiCell = make([]ui_terminal.AnsiCell, 200 * 1000)
+    alternate: []ui_terminal.AnsiCell = make([]ui_terminal.AnsiCell, 200 * 50)
     no_history: bool
     for argument in os.args[1:] {
         if argument == "--no-history" { no_history = true }
     }
-    screen: ui.AnsiScreen = ui.AnsiScreenMake(cells, 200, 50, nil if no_history else history, alternate)
+    screen: ui_terminal.AnsiScreen = ui_terminal.AnsiScreenMake(cells, 200, 50, nil if no_history else history, alternate)
     for argument in os.args[1:] {
         if argument == "--bytewise" { screen.bytewise = true }
     }

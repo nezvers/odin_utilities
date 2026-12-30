@@ -31,6 +31,7 @@ import kit "../../demo_kit"
 import ofx ".."
 import ntsc "../example_ntsc"
 import ui "../../immediate_ui"
+import ui_picker "../../immediate_ui/widgets/picker"
 import ui_default "../../immediate_ui/default_style"
 import ui_kit "../../immediate_ui/kit"
 import pcap "../../process_capture"
@@ -1331,7 +1332,7 @@ editorDraw :: proc(ctx: ^kit.Context) {
         frames: int = sync.atomic_load(&v.frames)
         if sync.atomic_load(&v.stage) == 2 { text = fmt.tprintf("%s: %d of %d", text, sync.atomic_load(&v.frame), frames) }
         fraction: f32 = f32(sync.atomic_load(&v.frame)) / f32(max(frames, 1)) if sync.atomic_load(&v.stage) == 2 else 0
-        if ui.UiProgressDialog(c, "Rendering video##video_progress", &open, text, fraction) { sync.atomic_store(&v.cancel, true) }
+        if ui_picker.UiProgressDialog(c, "Rendering video##video_progress", &open, text, fraction) { sync.atomic_store(&v.cancel, true) }
     }
     result: fb.Result = fb.UiFileBrowser(c, browser)
     if result.kind == .OPENED {

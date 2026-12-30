@@ -8,6 +8,7 @@ package demo_common
 import "core:fmt"
 import hm "core:container/handle_map"
 import ui ".."
+import ui_timeline "../widgets/timeline"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -24,13 +25,13 @@ Channel :: struct {
 
 State :: struct {
     app: UiDemo,
-    timeline: ui.Timeline,
-    view: ui.TimelineView,
+    timeline: ui_timeline.Timeline,
+    view: ui_timeline.TimelineView,
     channels: [5]Channel,
-    tracks: [4]ui.TrackHandle,
-    cutoff: ui.TrackHandle,
-    states: [8]ui.TimelineState,            // the steps of undo and redo (Ctrl + Z, Ctrl + Y)
-    history: ui.TimelineHistory,
+    tracks: [4]ui_timeline.TrackHandle,
+    cutoff: ui_timeline.TrackHandle,
+    states: [8]ui_timeline.TimelineState,            // the steps of undo and redo (Ctrl + Z, Ctrl + Y)
+    history: ui_timeline.TimelineHistory,
     log: [160]u8,
     log_length: int,
 }
@@ -41,36 +42,36 @@ init :: proc(ctx: ^kit.Context) {
     state = {}
     ui_demo_init(&state.app)
     ctx.background = {17, 19, 21, 255}        // the background of the dark theme (ui_default.THEME_DARK)
-    ui.TimelineInit(&state.timeline, &state)
-    state.timeline.rules.can_place = ui.TimelineRuleNoOverlap
+    ui_timeline.TimelineInit(&state.timeline, &state)
+    state.timeline.rules.can_place = ui_timeline.TimelineRuleNoOverlap
     state.timeline.rules.min_length = 0.25
     state.timeline.on_event = onEvent
     state.view = {zoom = 40, snap = 0.25}
     names: [4]string = {"Drums", "Bass", "Lead", "Vocals"}
     for i in 0 ..< 4 {
         state.channels[i] = {name = names[i]}
-        state.tracks[i], _ = ui.TimelineTrackAdd(&state.timeline, names[i], user = &state.channels[i])
+        state.tracks[i], _ = ui_timeline.TimelineTrackAdd(&state.timeline, names[i], user = &state.channels[i])
     }
-    ui.TimelineClipAdd(&state.timeline, state.tracks[0], 0, 4, "Beat")
-    ui.TimelineClipAdd(&state.timeline, state.tracks[0], 6, 2, "Fill")
-    ui.TimelineClipAdd(&state.timeline, state.tracks[1], 2, 8, "Line")
-    ui.TimelineClipAdd(&state.timeline, state.tracks[2], 8, 4, "Hook")
-    ui.TimelineClipAdd(&state.timeline, state.tracks[3], 4, 6, "Verse")
+    ui_timeline.TimelineClipAdd(&state.timeline, state.tracks[0], 0, 4, "Beat")
+    ui_timeline.TimelineClipAdd(&state.timeline, state.tracks[0], 6, 2, "Fill")
+    ui_timeline.TimelineClipAdd(&state.timeline, state.tracks[1], 2, 8, "Line")
+    ui_timeline.TimelineClipAdd(&state.timeline, state.tracks[2], 8, 4, "Hook")
+    ui_timeline.TimelineClipAdd(&state.timeline, state.tracks[3], 4, 6, "Verse")
     state.channels[4] = {name = "Cutoff"}
-    cutoff, _ := ui.TimelineAutomationAdd(&state.timeline, "Cutoff", 0, 100, user = &state.channels[4])
+    cutoff, _ := ui_timeline.TimelineAutomationAdd(&state.timeline, "Cutoff", 0, 100, user = &state.channels[4])
     state.cutoff = cutoff
-    for point in ([5][2]f64{{0, 20}, {4, 80}, {8, 40}, {12, 90}, {16, 10}}) { ui.TimelinePointAdd(&state.timeline, cutoff, point[0], f32(point[1])) }
-    ui.TimelineMarkerAdd(&state.timeline, 0, "Intro")
-    ui.TimelineMarkerAdd(&state.timeline, 8, "Drop")
+    for point in ([5][2]f64{{0, 20}, {4, 80}, {8, 40}, {12, 90}, {16, 10}}) { ui_timeline.TimelinePointAdd(&state.timeline, cutoff, point[0], f32(point[1])) }
+    ui_timeline.TimelineMarkerAdd(&state.timeline, 0, "Intro")
+    ui_timeline.TimelineMarkerAdd(&state.timeline, 8, "Drop")
     for {
-        _, has := ui.TimelinePollEvent(&state.timeline)
+        _, has := ui_timeline.TimelinePollEvent(&state.timeline)
         if !has { break }
     }
-    ui.TimelineHistoryInit(&state.history, state.states[:], &state.timeline)
+    ui_timeline.TimelineHistoryInit(&state.history, state.states[:], &state.timeline)
     state.view.history = &state.history
 }
 
-onEvent :: proc(timeline: ^ui.Timeline, event: ^ui.TimelineEvent) {
+onEvent :: proc(timeline: ^ui_timeline.Timeline, event: ^ui_timeline.TimelineEvent) {
     s: ^State = cast(^State)event.timeline_user
     track: string
     if channel := cast(^Channel)event.track_user; channel != nil { track = channel.name }
@@ -100,33 +101,33 @@ draw :: proc(ctx: ^kit.Context) {
     ui_demo_begin(&state.app, ctx)
     c: ^ui.Context = &state.app.ctx
     if ui.UiPanel(c, "timeline demo", {size = {ui.Fixed(800), ui.Fit()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(10), gap = 8}) {
-        ui.UiTimeline(c, "Arrangement", &state.timeline, &state.view, {ui.Fixed(780), ui.Fixed(320)})
+        ui_timeline.UiTimeline(c, "Arrangement", &state.timeline, &state.view, {ui.Fixed(780), ui.Fixed(320)})
         ui.UiLabel(c, string(state.log[:state.log_length]))
     }
     ui_demo_end(&state.app)
 }
 
-clipOf :: proc(index: int) -> ^ui.TimelineClip {
-    out: [8]ui.ClipHandle
-    count: int = ui.TimelineTrackClips(&state.timeline, state.tracks[index], out[:])
+clipOf :: proc(index: int) -> ^ui_timeline.TimelineClip {
+    out: [8]ui_timeline.ClipHandle
+    count: int = ui_timeline.TimelineTrackClips(&state.timeline, state.tracks[index], out[:])
     if count == 0 { return nil }
-    return ui.TimelineClipGet(&state.timeline, out[0])
+    return ui_timeline.TimelineClipGet(&state.timeline, out[0])
 }
 
 // the timeline is at (10, 10): the ruler 24 high, the lanes 48 high from y 34, 40 pixels a beat
 script: []kit.Step = {
     kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.TimelineClipCount(&state.timeline) == 5 }, "five clips"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui_timeline.TimelineClipCount(&state.timeline) == 5 }, "five clips"),
     // the automation lane (y 226 .. 274, the values from y 231 down to y 269): its second point is dragged two beats later and up to the top, a double click on the empty lane adds a point
     kit.MoveTo({170, 239}),
     kit.Wait(3),
     kit.Drag({170, 239}, {250, 220}, 10),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        out: [8]ui.PointHandle
-        count: int = ui.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
+        out: [8]ui_timeline.PointHandle
+        count: int = ui_timeline.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
         if count != 5 { return false }
-        moved: ^ui.TimelinePoint = ui.TimelinePointGet(&state.timeline, out[1])
+        moved: ^ui_timeline.TimelinePoint = ui_timeline.TimelinePointGet(&state.timeline, out[1])
         return abs(moved.time - 6) < 0.01 && moved.value == 100
     }, "a point was dragged two beats later and to the top of the range"),
     kit.MoveTo({410, 262}),
@@ -135,14 +136,14 @@ script: []kit.Step = {
     kit.Click({410, 262}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        value, found := ui.TimelineAutomationValue(&state.timeline, state.cutoff, 10)
-        return found && ui.TimelinePointCount(&state.timeline) == 6 && abs(value - 18.4) < 1
+        value, found := ui_timeline.TimelineAutomationValue(&state.timeline, state.cutoff, 10)
+        return found && ui_timeline.TimelinePointCount(&state.timeline) == 6 && abs(value - 18.4) < 1
     }, "a double click on the lane added a point at its place"),
     kit.Capture("timeline_automation"),
     kit.Wait(1),
     kit.Tap(.DELETE),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.TimelinePointCount(&state.timeline) == 5 }, "Delete removed the selected point"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui_timeline.TimelinePointCount(&state.timeline) == 5 }, "Delete removed the selected point"),
     // the curve between two points: Ctrl and a click on a point makes the curve that leaves it the next shape (linear, smooth, bias, S, hold), the handle in the middle of a segment bends it
     kit.KeyDownStep(.LEFT_CTRL),
     kit.Wait(1),
@@ -155,11 +156,11 @@ script: []kit.Step = {
     kit.Drag({570, 250}, {590, 250}, 6),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        out: [8]ui.PointHandle
-        count: int = ui.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
+        out: [8]ui_timeline.PointHandle
+        count: int = ui_timeline.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
         if count != 5 { return false }
-        smooth: ^ui.TimelinePoint = ui.TimelinePointGet(&state.timeline, out[2])
-        bent: ^ui.TimelinePoint = ui.TimelinePointGet(&state.timeline, out[3])
+        smooth: ^ui_timeline.TimelinePoint = ui_timeline.TimelinePointGet(&state.timeline, out[2])
+        bent: ^ui_timeline.TimelinePoint = ui_timeline.TimelinePointGet(&state.timeline, out[3])
         return smooth.shape == .SMOOTH && bent.shape == .CURVE && bent.curve < -0.1 && bent.curve > -0.9
     }, "Ctrl and a click made a segment smooth, the handle pulled to the right bent another one: slow first, fast at the end"),
     kit.Capture("timeline_curves"),
@@ -171,9 +172,9 @@ script: []kit.Step = {
     kit.KeyUpStep(.LEFT_CTRL),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        out: [8]ui.PointHandle
-        ui.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
-        return ui.TimelinePointGet(&state.timeline, out[3]).shape == .LINEAR && ui.TimelinePointGet(&state.timeline, out[2]).shape == .SMOOTH
+        out: [8]ui_timeline.PointHandle
+        ui_timeline.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
+        return ui_timeline.TimelinePointGet(&state.timeline, out[3]).shape == .LINEAR && ui_timeline.TimelinePointGet(&state.timeline, out[2]).shape == .SMOOTH
     }, "Ctrl + Z took the last bend away and kept the smooth segment"),
     kit.KeyDownStep(.LEFT_CTRL),
     kit.Tap(.Y),
@@ -181,28 +182,28 @@ script: []kit.Step = {
     kit.KeyUpStep(.LEFT_CTRL),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        out: [8]ui.PointHandle
-        ui.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
-        return ui.TimelinePointGet(&state.timeline, out[3]).shape == .CURVE
+        out: [8]ui_timeline.PointHandle
+        ui_timeline.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
+        return ui_timeline.TimelinePointGet(&state.timeline, out[3]).shape == .CURVE
     }, "Ctrl + Y brought it back"),
     // a HERMITE segment has two handles, the control points of a Bezier curve: the slopes at its ends (the program sets them here, the pointer drags them)
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        out: [8]ui.PointHandle
-        ui.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
-        ui.TimelinePointShape(&state.timeline, out[1], .HERMITE)
-        ui.TimelinePointTangents(&state.timeline, out[1], 0, 2.5)
-        ui.TimelinePointTangents(&state.timeline, out[2], 0.4, 0)
+        out: [8]ui_timeline.PointHandle
+        ui_timeline.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
+        ui_timeline.TimelinePointShape(&state.timeline, out[1], .HERMITE)
+        ui_timeline.TimelinePointTangents(&state.timeline, out[1], 0, 2.5)
+        ui_timeline.TimelinePointTangents(&state.timeline, out[2], 0.4, 0)
         return true
     }, "the segment from 4 to 8 is a cubic with two tangents"),
     kit.Wait(3),
     kit.Capture("timeline_tangents"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        out: [8]ui.PointHandle
-        ui.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
-        ui.TimelinePointShape(&state.timeline, out[1], .LINEAR)
-        ui.TimelinePointTangents(&state.timeline, out[2], 0, 0)
-        ui.TimelinePointTangents(&state.timeline, out[1], 0, 0)
+        out: [8]ui_timeline.PointHandle
+        ui_timeline.TimelineTrackPoints(&state.timeline, state.cutoff, out[:])
+        ui_timeline.TimelinePointShape(&state.timeline, out[1], .LINEAR)
+        ui_timeline.TimelinePointTangents(&state.timeline, out[2], 0, 0)
+        ui_timeline.TimelinePointTangents(&state.timeline, out[1], 0, 0)
         return true
     }, "back to a line"),
     kit.Wait(2),
@@ -211,11 +212,11 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Drag({758, 237}, {758, 207}, 6),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(ui.TimelineTrackGet(&state.timeline, state.cutoff).bend_rise - 0.5) < 0.06 }, "dragging the left half of the control up bent the rising segments"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(ui_timeline.TimelineTrackGet(&state.timeline, state.cutoff).bend_rise - 0.5) < 0.06 }, "dragging the left half of the control up bent the rising segments"),
     kit.Capture("timeline_bend"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        ui.TimelineTrackBend(&state.timeline, state.cutoff, 0, 0)
+        ui_timeline.TimelineTrackBend(&state.timeline, state.cutoff, 0, 0)
         return true
     }, "bend back to 0"),
     kit.Wait(2),
@@ -225,8 +226,8 @@ script: []kit.Step = {
     kit.Drag({60, 50}, {140, 146}, 10),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        clip: ^ui.TimelineClip = clipOf(2)
-        return clip != nil && ui.TimelineClipName(clip) == "Beat" && abs(clip.start - 2) < 0.01
+        clip: ^ui_timeline.TimelineClip = clipOf(2)
+        return clip != nil && ui_timeline.TimelineClipName(clip) == "Beat" && abs(clip.start - 2) < 0.01
     }, "the clip was dragged two beats later onto the third track"),
     // "Hook" (beats 8 .. 12): its right edge (x 490) is dragged to x 570, two beats longer
     kit.MoveTo({487, 150}),
@@ -234,11 +235,11 @@ script: []kit.Step = {
     kit.Drag({487, 150}, {567, 150}, 10),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        out: [8]ui.ClipHandle
-        count: int = ui.TimelineTrackClips(&state.timeline, state.tracks[2], out[:])
+        out: [8]ui_timeline.ClipHandle
+        count: int = ui_timeline.TimelineTrackClips(&state.timeline, state.tracks[2], out[:])
         if count != 2 { return false }
-        hook: ^ui.TimelineClip = ui.TimelineClipGet(&state.timeline, out[1])
-        return ui.TimelineClipName(hook) == "Hook" && abs(hook.length - 6) < 0.01
+        hook: ^ui_timeline.TimelineClip = ui_timeline.TimelineClipGet(&state.timeline, out[1])
+        return ui_timeline.TimelineClipName(hook) == "Hook" && abs(hook.length - 6) < 0.01
     }, "the right edge made the clip two beats longer"),
     // the ruler: the playhead at beat 4
     kit.MoveTo({170, 20}),
@@ -251,7 +252,7 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Scroll(2),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(ui.TimelineViewZoom(&state.view) - 40 * ui.TIMELINE_ZOOM_STEP * ui.TIMELINE_ZOOM_STEP) < 0.01 }, "the wheel zoomed"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(ui_timeline.TimelineViewZoom(&state.view) - 40 * ui_timeline.TIMELINE_ZOOM_STEP * ui_timeline.TIMELINE_ZOOM_STEP) < 0.01 }, "the wheel zoomed"),
     kit.Capture("timeline"),
     // Shift and a drag on the ruler makes a loop range (its edges can be dragged), Ctrl and a drag over the lanes selects the clips the box touches
     kit.KeyDownStep(.LEFT_SHIFT),
@@ -271,7 +272,7 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.KeyUpStep(.LEFT_CTRL),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.TimelineSelectedCount(&state.timeline) >= 3 }, "Ctrl and a drag selected the clips the box touched"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui_timeline.TimelineSelectedCount(&state.timeline) >= 3 }, "Ctrl and a drag selected the clips the box touched"),
     kit.Capture("timeline_loop_box"),
     // a marker is dragged on the ruler; with snap_to_edges it lands on the end of a clip when it is near
     kit.Check(proc(ctx: ^kit.Context) -> bool {
@@ -285,7 +286,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         it := hm.iterator_make(&state.timeline.markers)
         for marker, _ in hm.iterate(&it) {
-            if ui.TimelineMarkerName(marker) == "Drop" { return marker.time == 10 && marker.selected }
+            if ui_timeline.TimelineMarkerName(marker) == "Drop" { return marker.time == 10 && marker.selected }
         }
         return false
     }, "the marker was dragged 1.9 beats and snapped to the end of the Line clip"),
@@ -309,12 +310,12 @@ script: []kit.Step = {
     kit.KeyUpStep(.LEFT_CTRL),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        if ui.TimelineClipCount(&state.timeline) != 6 { return false }
-        out: [8]ui.ClipHandle
-        count: int = ui.TimelineTrackClips(&state.timeline, state.tracks[0], out[:])
+        if ui_timeline.TimelineClipCount(&state.timeline) != 6 { return false }
+        out: [8]ui_timeline.ClipHandle
+        count: int = ui_timeline.TimelineTrackClips(&state.timeline, state.tracks[0], out[:])
         if count != 2 { return false }
-        copy: ^ui.TimelineClip = ui.TimelineClipGet(&state.timeline, out[1])
-        return ui.TimelineClipName(copy) == "Fill" && abs(copy.start - 11) < 0.01 && copy.selected
+        copy: ^ui_timeline.TimelineClip = ui_timeline.TimelineClipGet(&state.timeline, out[1])
+        return ui_timeline.TimelineClipName(copy) == "Fill" && abs(copy.start - 11) < 0.01 && copy.selected
     }, "Ctrl + C and Ctrl + V made a copy of Fill at the playhead"),
     kit.Capture("timeline_paste"),
     kit.Wait(1),
@@ -330,14 +331,14 @@ script: []kit.Step = {
     kit.KeyUpStep(.LEFT_CTRL),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        if ui.TimelineClipCount(&state.timeline) != 7 { return false }
-        out: [8]ui.ClipHandle
-        count: int = ui.TimelineTrackClips(&state.timeline, state.tracks[0], out[:])
+        if ui_timeline.TimelineClipCount(&state.timeline) != 7 { return false }
+        out: [8]ui_timeline.ClipHandle
+        count: int = ui_timeline.TimelineTrackClips(&state.timeline, state.tracks[0], out[:])
         if count != 3 { return false }
-        copy: ^ui.TimelineClip = ui.TimelineClipGet(&state.timeline, out[2])
+        copy: ^ui_timeline.TimelineClip = ui_timeline.TimelineClipGet(&state.timeline, out[2])
         return abs(copy.start - 13) < 0.01 && copy.selected
     }, "Ctrl + D put a copy of the pasted clip right after it"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.TimelineViewTrackZoom(&state.view) > 1.3 }, "Ctrl and the wheel made the tracks taller"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui_timeline.TimelineViewTrackZoom(&state.view) > 1.3 }, "Ctrl and the wheel made the tracks taller"),
     kit.Capture("timeline_duplicate_zoom"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiProblems(&state.app.ctx) == {} }, "the frames had no problems"),
 }

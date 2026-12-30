@@ -156,7 +156,6 @@ UiSplitSetRatio :: proc(ctx: ^Context, id: Id, ratio: f32) {
     }
 }
 
-@(private)
 growWhenUnset :: proc(axis: SizingAxis) -> SizingAxis {
     if axis.kind == .FIT && axis.min == 0 && axis.max == 0 { return Grow() }
     return axis
@@ -344,7 +343,6 @@ UiWindowSize :: proc(ctx: ^Context, title: string) -> Vec2 {
 }
 
 // A window is never made bigger than the screen (when there is one), nor than `max_size`
-@(private)
 windowLargest :: proc(ctx: ^Context, max_size: Vec2) -> Vec2 {
     result: Vec2 = max_size
     for axis in 0 ..< 2 {
@@ -356,7 +354,6 @@ windowLargest :: proc(ctx: ^Context, max_size: Vec2) -> Vec2 {
 }
 
 // The title bar stays reachable: the window is not above the screen, and at least WINDOW_KEEP_VISIBLE of it is inside on the sides
-@(private)
 windowKeepOnScreen :: proc(ctx: ^Context, position: ^Vec2, size: Vec2) {
     if ctx.screen.x <= 0 || ctx.screen.y <= 0 { return }
     keep: f32 = min(WINDOW_KEEP_VISIBLE, size.x)
@@ -364,7 +361,6 @@ windowKeepOnScreen :: proc(ctx: ^Context, position: ^Vec2, size: Vec2) {
     position.y = clamp(position.y, 0, max(ctx.screen.y - ctx.style.metrics.control_height, 0))
 }
 
-@(private)
 windowAxis :: proc(value: f32, minimum: f32, maximum: f32) -> f32 {
     result: f32 = max(value, minimum)
     if maximum > 0 { result = min(result, max(maximum, minimum)) }
@@ -373,7 +369,6 @@ windowAxis :: proc(value: f32, minimum: f32, maximum: f32) -> f32 {
 
 // The eight places of a window that take the pointer: floating children of the window (they take no room in it), the corners last so they win
 // where they meet an edge. Only the bottom right corner draws something (a grip that shows the window can be resized).
-@(private)
 windowGrips :: proc(ctx: ^Context, window: Id, position: ^Vec2, size: ^Vec2, min_size: Vec2, max_size: Vec2) {
     Grip :: struct {
         name: string,

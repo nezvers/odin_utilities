@@ -5,6 +5,7 @@ package demo_common
 // faders let through, with a peak mark that falls slowly. The script turns a knob, sets a fader and resets a knob with a double click.
 
 import ui ".."
+import ui_audio "../widgets/audio"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -42,13 +43,13 @@ draw :: proc(ctx: ^kit.Context) {
     state.peak_left = max(levels[0], state.peak_left - 0.002)
     state.peak_right = max(levels[1], state.peak_right - 0.002)
     if ui.UiPanel(c, "desk", {size = {ui.Fixed(420), ui.Fixed(190)}, direction = .LEFT_TO_RIGHT, padding = ui.PaddingAll(10), gap = 10}) {
-        ui.UiKnob(c, "Gain", &state.gain, 0, 10, 5, {ui.Fixed(56), ui.Fixed(56)}, "%.1f")
-        ui.UiKnob(c, "Pan", &state.pan, -1, 1, 0, {ui.Fixed(56), ui.Fixed(56)}, "%.2f")
-        ui.UiKnob(c, "Cutoff", &state.cutoff, 20, 20000, 1000, {ui.Fixed(56), ui.Fixed(56)}, "%.0f")
-        ui.UiFader(c, "Left", &state.left, 0, 1, 0.8, {ui.Fixed(30), ui.Fixed(150)})
-        ui.UiFader(c, "Right", &state.right, 0, 1, 0.8, {ui.Fixed(30), ui.Fixed(150)})
-        ui.UiMeter(c, "Meter left", levels[0], state.peak_left, 0, 1, {ui.Fixed(14), ui.Fixed(150)})
-        ui.UiMeter(c, "Meter right", levels[1], state.peak_right, 0, 1, {ui.Fixed(14), ui.Fixed(150)})
+        ui_audio.UiKnob(c, "Gain", &state.gain, 0, 10, 5, {ui.Fixed(56), ui.Fixed(56)}, "%.1f")
+        ui_audio.UiKnob(c, "Pan", &state.pan, -1, 1, 0, {ui.Fixed(56), ui.Fixed(56)}, "%.2f")
+        ui_audio.UiKnob(c, "Cutoff", &state.cutoff, 20, 20000, 1000, {ui.Fixed(56), ui.Fixed(56)}, "%.0f")
+        ui_audio.UiFader(c, "Left", &state.left, 0, 1, 0.8, {ui.Fixed(30), ui.Fixed(150)})
+        ui_audio.UiFader(c, "Right", &state.right, 0, 1, 0.8, {ui.Fixed(30), ui.Fixed(150)})
+        ui_audio.UiMeter(c, "Meter left", levels[0], state.peak_left, 0, 1, {ui.Fixed(14), ui.Fixed(150)})
+        ui_audio.UiMeter(c, "Meter right", levels[1], state.peak_right, 0, 1, {ui.Fixed(14), ui.Fixed(150)})
     }
     ui_demo_end(&state.app)
 }
@@ -61,7 +62,7 @@ script: []kit.Step = {
     kit.Drag({38, 38}, {38, 8}, 10),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return abs(state.gain - (5 + 10 * 30.0 / ui.KNOB_DRAG_PIXELS)) < 0.05
+        return abs(state.gain - (5 + 10 * 30.0 / ui_audio.KNOB_DRAG_PIXELS)) < 0.05
     }, "dragging a knob up turned it up by the distance"),
     kit.MoveTo({223, 100}),
     kit.Wait(3),

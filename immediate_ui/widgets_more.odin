@@ -233,7 +233,6 @@ UiArrowButton :: proc(ctx: ^Context, name: string, direction: Direction, repeat:
 // Numbers
 
 // The box of a drag value: pressed on it, the value follows the pointer by `speed` per pixel (limited to minimum .. maximum when that is a range)
-@(private)
 dragBox :: proc(ctx: ^Context, id: Id, value: ^f32, speed: f32, minimum: f32, maximum: f32, format: string, size: Size, disabled: bool) -> (changed: bool) {
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -392,7 +391,6 @@ UiPlotHistogram :: proc(ctx: ^Context, name: string, values: []f32, overlay: str
     plot(ctx, name, values, true, overlay, minimum, maximum, size)
 }
 
-@(private)
 colorBytes :: proc(color: [3]f32) -> Color {
     return {u8(clamp(color.r, 0, 1) * 255 + 0.5), u8(clamp(color.g, 0, 1) * 255 + 0.5), u8(clamp(color.b, 0, 1) * 255 + 0.5), 255}
 }
@@ -699,7 +697,6 @@ UiModal :: proc(ctx: ^Context, name: string, open: ^bool, size: Size = {}, layou
 }
 
 // The opening of a modal without the deferred close, for a widget that is a modal itself and closes it in its own end (UiPreferences)
-@(private)
 modalOpen :: proc(ctx: ^Context, name: string, open: ^bool, size: Size, layout_in: Layout = {}) -> bool {
     if open^ && ctx.cancel_pending {
         open^ = false

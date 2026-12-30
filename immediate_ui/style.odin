@@ -179,6 +179,5 @@ Style :: struct {
     // the theme of an area). nil: nothing to do.
     before_draw: proc(ctx: ^Context, info: ^DrawInfo),
     metrics: Metrics,
-    graph: GraphStyle,
-    timeline: TimelineStyle,        // how the lanes, clips, ruler and playhead of a timeline are drawn (timeline_style.odin)              // routing, bounds, distance and drawing of the cables and ties of a node graph (graph_style.odin)
+    extensions: StyleExtensions,     // the tables of widget families: ui_graph.StyleOf, ui_timeline.StyleOf (extension.odin)
 }

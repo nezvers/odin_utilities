@@ -6,6 +6,7 @@ package demo_common
 // copies, and pastes into the second one.
 
 import ui ".."
+import ui_text "../widgets/text"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -40,7 +41,7 @@ draw :: proc(ctx: ^kit.Context) {
     if ui.UiPanel(c, "text demo", {size = {ui.Fixed(260), ui.Fit()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(10), gap = 8}) {
         ui.UiTextField(c, "Type here", state.first[:], &state.first_length, {ui.Fixed(240), {}})
         ui.UiTextField(c, "Paste here", state.second[:], &state.second_length, {ui.Fixed(240), {}})
-        ui.UiTextArea(c, "Notes: several lines, wrapped", state.notes[:], &state.notes_length, {ui.Fixed(240), ui.Fixed(100)})
+        ui_text.UiTextArea(c, "Notes: several lines, wrapped", state.notes[:], &state.notes_length, {ui.Fixed(240), ui.Fixed(100)})
     }
     ui_demo_end(&state.app)
 }

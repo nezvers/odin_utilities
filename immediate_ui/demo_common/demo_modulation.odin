@@ -4,6 +4,7 @@ package demo_common
 // The modulation matrix of immediate_ui/mod_matrix.odin: three sources, five targets. The script connects an empty cell with a click, drags another to a negative amount and checks the amounts.
 
 import ui ".."
+import ui_audio "../widgets/audio"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -20,7 +21,7 @@ TARGETS: [5]string = {"Cutoff", "Resonance", "Pitch", "Pan", "Level"}
 State :: struct {
     app: UiDemo,
     amounts: [20]f32,
-    routing: ui.ModMatrix,
+    routing: ui_audio.ModMatrix,
 }
 
 state: State
@@ -43,8 +44,8 @@ draw :: proc(ctx: ^kit.Context) {
     c: ^ui.Context = &state.app.ctx
     if ui.UiPanel(c, "mod", {size = {ui.Fixed(560), ui.Fixed(260)}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(10), gap = 8}) {
         ui.UiLabelDim(c, "Click to connect, drag to set, wheel to nudge, double click to clear")
-        ui.UiModMatrix(c, "matrix", &state.routing, {ui.Fixed(536), ui.Fixed(170)})
-        if row, column, ok := ui.ModMatrixSelected(c, "matrix", &state.routing); ok {
+        ui_audio.UiModMatrix(c, "matrix", &state.routing, {ui.Fixed(536), ui.Fixed(170)})
+        if row, column, ok := ui_audio.ModMatrixSelected(c, "matrix", &state.routing); ok {
             ui.UiLabelf(c, "%s -> %s: %.0f %%", SOURCES[row], TARGETS[column], state.amounts[row * len(TARGETS) + column] * 100)
         } else {
             ui.UiLabelDim(c, "no cell selected")
@@ -58,7 +59,7 @@ target: ui.Vec2
 find :: proc(row: int, column: int, fx: f32, fy: f32) -> bool {
     rect, found := ui.UiElementRect(&state.app.ctx, ui.UiIdPath("mod", "matrix"))
     if !found { return false }
-    cell: ui.Rect = ui.ModMatrixCellRect(rect, len(SOURCES), len(TARGETS), row, column)
+    cell: ui.Rect = ui_audio.ModMatrixCellRect(rect, len(SOURCES), len(TARGETS), row, column)
     target = {cell.x + cell.z * fx, cell.y + cell.w * fy}
     return true
 }

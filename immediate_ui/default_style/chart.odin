@@ -9,6 +9,7 @@ package ui_default
 
 import "core:fmt"
 import ui ".."
+import ui_chart "../widgets/chart"
 
 CHART_COLORS_LIGHT :: [8]ui.Color{{42, 120, 214, 255}, {235, 104, 52, 255}, {27, 175, 122, 255}, {237, 161, 0, 255}, {232, 123, 164, 255}, {0, 131, 0, 255}, {74, 58, 167, 255}, {227, 73, 72, 255}}
 CHART_COLORS_DARK :: [8]ui.Color{{57, 135, 229, 255}, {217, 89, 38, 255}, {25, 158, 112, 255}, {201, 133, 0, 255}, {213, 81, 129, 255}, {0, 131, 0, 255}, {144, 133, 233, 255}, {230, 103, 103, 255}}
@@ -34,17 +35,17 @@ chartNumber :: proc(buffer: []u8, value: f32, step: f32) -> string {
 DrawChart :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
-    view: ^ui.ChartView = cast(^ui.ChartView)info.user
+    view: ^ui_chart.ChartView = cast(^ui_chart.ChartView)info.user
     if view == nil { return }
     FocusRing(painter, info)
     small: f32 = info.font_size * 0.8
-    plot: ui.Rect = ui.ChartPlotRect(view, info.rect, info.font_size)
+    plot: ui.Rect = ui_chart.ChartPlotRect(view, info.rect, info.font_size)
     buffer: [32]u8
 
     // the lines across and their numbers
     for tick in 0 ..< view.y_ticks {
         value: f32 = view.low.y + f32(tick) * view.y_step
-        y: f32 = ui.ChartPosition(view, plot, {view.low.x, value}).y
+        y: f32 = ui_chart.ChartPosition(view, plot, {view.low.x, value}).y
         painter.fill_rect(painter, {plot.x, y, plot.z, 1}, theme.border if value == 0 else theme.border_soft)
         TextRight(painter, chartNumber(buffer[:], value, view.y_step), {info.rect.x, y - small, plot.x - info.rect.x, small * 2}, small, 6, theme.text_dim)
     }
@@ -52,7 +53,7 @@ DrawChart :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     count: int
     for series in view.series { count = max(count, len(series.points)) }
     if count > 0 && len(view.series) > 0 {
-        longest: []ui.ChartPoint = view.series[0].points
+        longest: []ui_chart.ChartPoint = view.series[0].points
         for series in view.series {
             if len(series.points) > len(longest) { longest = series.points }
         }
@@ -61,7 +62,7 @@ DrawChart :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
             index: int = int(value.x + 0.5)
             label: string = view.x_labels[index] if value.x >= 0 && index < len(view.x_labels) else chartNumber(buffer[:], value.x, 1)
             width: f32 = TextWidth(painter, label, small)
-            x: f32 = ui.ChartPosition(view, plot, value).x
+            x: f32 = ui_chart.ChartPosition(view, plot, value).x
             if x - width * 0.5 < last_right + 6 && i != 0 { continue }
             TextCentered(painter, label, {x - width * 0.5, plot.y + plot.w + 3, width, small * 1.4}, small, theme.text_dim)
             last_right = x + width * 0.5
@@ -74,15 +75,15 @@ DrawChart :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         switch view.kind {
         case .BAR:
             for _, p in series.points {
-                bar: ui.Rect = ui.ChartBarRect(view, plot, s, p)
+                bar: ui.Rect = ui_chart.ChartBarRect(view, plot, s, p)
                 lit: bool = (view.hover.series == s && view.hover.point == p) || (view.picked.series == s && view.picked.point == p)
                 FillRounded(painter, bar, 1, ui.ColorLerp(color, theme.text, 0.25) if lit else color, 3)
             }
         case .LINE, .AREA:
-            zero: f32 = ui.ChartPosition(view, plot, {view.low.x, clamp(0, view.low.y, view.high.y)}).y
+            zero: f32 = ui_chart.ChartPosition(view, plot, {view.low.x, clamp(0, view.low.y, view.high.y)}).y
             previous: ui.Vec2
             for value, p in series.points {
-                point: ui.Vec2 = ui.ChartPosition(view, plot, value)
+                point: ui.Vec2 = ui_chart.ChartPosition(view, plot, value)
                 if p > 0 {
                     if view.kind == .AREA && painter.fill_polygon != nil {
                         // the room under a piece of the line, down to 0: a quad, faint so that the series behind it shows
@@ -94,28 +95,28 @@ DrawChart :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
                 previous = point
             }
             for value in series.points {
-                point: ui.Vec2 = ui.ChartPosition(view, plot, value)
+                point: ui.Vec2 = ui_chart.ChartPosition(view, plot, value)
                 FillRounded(painter, {point.x - 3, point.y - 3, 6, 6}, 1, color)
             }
         case .SCATTER:
             for value in series.points {
-                point: ui.Vec2 = ui.ChartPosition(view, plot, value)
+                point: ui.Vec2 = ui_chart.ChartPosition(view, plot, value)
                 FillRounded(painter, {point.x - 4, point.y - 4, 8, 8}, 1, {color.r, color.g, color.b, 215})
             }
         }
     }
 
     // the point under the pointer and the picked one: a ring, and the value of the picked one next to it
-    marks: [2]ui.ChartHit = {view.hover, view.picked}
+    marks: [2]ui_chart.ChartHit = {view.hover, view.picked}
     for mark, i in marks {
-        if mark.series == ui.CHART_NONE || mark.series >= len(view.series) || view.kind == .BAR { continue }
-        point: ui.Vec2 = ui.ChartPosition(view, plot, mark.value)
+        if mark.series == ui_chart.CHART_NONE || mark.series >= len(view.series) || view.kind == .BAR { continue }
+        point: ui.Vec2 = ui_chart.ChartPosition(view, plot, mark.value)
         RingRounded(painter, {point.x - 7, point.y - 7, 14, 14}, 7, 2, theme.text if i == 1 else theme.text_dim)
     }
-    if view.picked.series != ui.CHART_NONE && view.picked.series < len(view.series) {
-        point: ui.Vec2 = ui.ChartPosition(view, plot, view.picked.value)
+    if view.picked.series != ui_chart.CHART_NONE && view.picked.series < len(view.series) {
+        point: ui.Vec2 = ui_chart.ChartPosition(view, plot, view.picked.value)
         if view.kind == .BAR {
-            bar: ui.Rect = ui.ChartBarRect(view, plot, view.picked.series, view.picked.point)
+            bar: ui.Rect = ui_chart.ChartBarRect(view, plot, view.picked.series, view.picked.point)
             point = {bar.x + bar.z * 0.5, bar.y}
         }
         text: string = chartNumber(buffer[:], view.picked.value.y, view.y_step * 0.1)

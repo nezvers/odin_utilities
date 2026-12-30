@@ -13,7 +13,7 @@ package ui
 //   AaRoundedRing      its outline, inside of the rectangle, `width` wide
 //   AaDisc             a circle
 //   AaStroke           a line of any width through points: round, square or butt ends, mitered joins (closed or open)
-//   AaFlattenCubic     a Bezier curve as points, as many as its curvature needs; AaFlattenRoute does a whole cable route
+//   AaFlattenCubic     a Bezier curve as points, as many as its curvature needs; the graph widgets own AaFlattenRoute that does a whole cable route
 //
 // A stroke thinner than a pixel is drawn one pixel wide and fainter by the ratio, which is what the coverage of a thin line is.
 
@@ -332,13 +332,4 @@ AaFlattenCubic :: proc(p: [4]Vec2, tolerance: f32, out: []Vec2, with_start: bool
         written += 1
     }
     return written
-}
-
-// The whole route of a cable as points
-AaFlattenRoute :: proc(route: ^CableRoute, tolerance: f32, out: []Vec2) -> []Vec2 {
-    written: int = 0
-    for i in 0 ..< route.count {
-        written += AaFlattenCubic(route.segments[i].p, tolerance, out[written:], i == 0)
-    }
-    return out[:written]
 }

@@ -68,7 +68,6 @@ UiIsPressed :: proc(ctx: ^Context, id: Id) -> bool {
     return ctx.active == id
 }
 
-@(private)
 widgetBehavior :: proc(ctx: ^Context, id: Id, disabled: bool = false) -> Interaction {
     result: Interaction
     state: ^WidgetState = stateFind(ctx, id)
@@ -97,7 +96,6 @@ widgetBehavior :: proc(ctx: ^Context, id: Id, disabled: bool = false) -> Interac
 }
 
 // An axis that was not set (fit, no minimum) takes the default, one that was set stays
-@(private)
 axisOrDefault :: proc(axis: SizingAxis, default: f32) -> SizingAxis {
     if axis.kind == .FIT && axis.min == 0 && axis.max == 0 {
         return Fit(default)
@@ -105,12 +103,10 @@ axisOrDefault :: proc(axis: SizingAxis, default: f32) -> SizingAxis {
     return axis
 }
 
-@(private)
 widgetSize :: proc(size: Size, default_width: f32, default_height: f32) -> Size {
     return {axisOrDefault(size.width, default_width), axisOrDefault(size.height, default_height)}
 }
 
-@(private)
 textWidth :: proc(ctx: ^Context, text: string) -> f32 {
     return measureText(ctx, text, ctx.style.metrics.font_size).x
 }
@@ -206,7 +202,6 @@ UiBoxEnd :: proc(ctx: ^Context, decl: Decl) {
 
 // How far one step of the wheel scrolls a container, in the units of its scroll offset: two and a half lines of text on the screen, so in a zoomed container (where the offset is in
 // logical units) the step is the same on the screen at every zoom.
-@(private)
 scrollStep :: proc(ctx: ^Context, state: ^WidgetState) -> f32 {
     zoom: f32 = state.zoom if state.zoom > 0 else 1
     return ctx.style.metrics.font_size * 2.5 / zoom
@@ -646,7 +641,6 @@ UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, siz
 }
 
 // The byte offset in the text that is the nearest to a point `x` pixels from where the text starts
-@(private)
 textFieldCursorAt :: proc(ctx: ^Context, text: string, x: f32) -> int {
     best: int = 0
     best_distance: f32 = abs(x)
@@ -896,4 +890,16 @@ UiTagged :: proc(ctx: ^Context, name: string) -> bool {
 
 UiTaggedEnd :: proc(ctx: ^Context, name: string) {
     UiPopTag(ctx)
+}
+
+// Dragging with Shift held turns a knob this much of the usual speed (fine adjustment).
+KNOB_FINE_FACTOR :: 0.1
+
+setName :: proc(buffer: []u8, length: ^int, text: string) {
+    length^ = min(len(text), len(buffer))
+    copy(buffer[:length^], text)
+}
+
+widgetSizeOr :: proc(size: Size, width: SizingAxis, height: SizingAxis) -> Size {
+    return {size.width if size.width != {} else width, size.height if size.height != {} else height}
 }

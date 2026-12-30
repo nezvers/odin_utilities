@@ -35,7 +35,6 @@ UiClipboardGet :: proc(ctx: ^Context, buffer: []u8) -> int {
     return count
 }
 
-@(private)
 textSelection :: proc(state: ^WidgetState) -> (low: int, high: int) {
     return min(state.anchor, state.cursor), max(state.anchor, state.cursor)
 }
@@ -80,7 +79,6 @@ textWordRight :: proc(text: string, from: int) -> int {
 }
 
 // The word that holds `at` (a run of spaces or signs when it is on one), for a double click
-@(private)
 textWordAt :: proc(text: string, at: int) -> (low: int, high: int) {
     low, high = at, at
     if at < len(text) {
@@ -103,7 +101,6 @@ textWordAt :: proc(text: string, at: int) -> (low: int, high: int) {
 }
 
 // Removes the selection. True when there was one.
-@(private)
 textDeleteSelection :: proc(state: ^WidgetState, buffer: []u8, length: ^int) -> bool {
     low, high: int = textSelection(state)
     if high <= low { return false }
@@ -114,7 +111,6 @@ textDeleteSelection :: proc(state: ^WidgetState, buffer: []u8, length: ^int) -> 
 }
 
 // Replaces the selection (or inserts at the cursor) by `text`, as much of it as the buffer holds (never a part of a rune). True when the buffer changed.
-@(private)
 textInsert :: proc(state: ^WidgetState, buffer: []u8, length: ^int, text: string) -> bool {
     changed: bool = textDeleteSelection(state, buffer, length)
     count: int = min(len(text), len(buffer) - length^)

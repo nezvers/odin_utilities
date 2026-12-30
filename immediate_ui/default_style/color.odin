@@ -3,6 +3,7 @@ package ui_default
 // The default look of the color picker (colorpicker.odin): a square and two bars made of small cells (the painter has no gradients), and the markers.
 
 import ui ".."
+import ui_color "../widgets/color"
 
 COLOR_STRIPS_MAX :: 400
 COLOR_CHECKER :: f32(6)
@@ -40,7 +41,7 @@ DrawColorField :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     rows: int = strips(painter, rect.w)
     for column in 0 ..< columns {
         s: f32 = (f32(column) + 0.5) / f32(columns)
-        painter.fill_rect(painter, {rect.x + rect.z * f32(column) / f32(columns), rect.y, rect.z / f32(columns) + 0.5, rect.w}, colorBytes(ui.ColorHsvToRgb(info.actual, s, 1)))
+        painter.fill_rect(painter, {rect.x + rect.z * f32(column) / f32(columns), rect.y, rect.z / f32(columns) + 0.5, rect.w}, colorBytes(ui_color.ColorHsvToRgb(info.actual, s, 1)))
     }
     for row in 0 ..< rows {
         v: f32 = 1 - (f32(row) + 0.5) / f32(rows)
@@ -75,7 +76,7 @@ DrawColorStrip :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         count: int = strips(painter, rect.w)
         for row in 0 ..< count {
             hue: f32 = (f32(row) + 0.5) / f32(count)
-            painter.fill_rect(painter, {rect.x, rect.y + rect.w * f32(row) / f32(count), rect.z, rect.w / f32(count) + 0.5}, colorBytes(ui.ColorHsvToRgb(hue, 1, 1)))
+            painter.fill_rect(painter, {rect.x, rect.y + rect.w * f32(row) / f32(count), rect.z, rect.w / f32(count) + 0.5}, colorBytes(ui_color.ColorHsvToRgb(hue, 1, 1)))
         }
     case info.actual < 1.5:
         checkerboard(painter, rect)
@@ -85,12 +86,12 @@ DrawColorStrip :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
             painter.fill_rect(painter, {rect.x, rect.y + rect.w * f32(row) / f32(count), rect.z, rect.w / f32(count) + 0.5}, {info.color.r, info.color.g, info.color.b, u8(alpha * 255 + 0.5)})
         }
     case info.actual < 2.5:
-        mode: ui.ColorMode = ui.ColorMode(clamp(info.cursor, 0, int(max(ui.ColorMode))))
+        mode: ui_color.ColorMode = ui_color.ColorMode(clamp(info.cursor, 0, int(max(ui_color.ColorMode))))
         values: [3]f32 = {info.minimum, info.maximum, info.ratio}
         count: int = strips(painter, rect.z)
         for column in 0 ..< count {
             t: f32 = (f32(column) + 0.5) / f32(count)
-            painter.fill_rect(painter, {rect.x + rect.z * f32(column) / f32(count), rect.y, rect.z / f32(count) + 0.5, rect.w}, colorBytes(ui.ColorChannelColor(mode, info.anchor, t, values)))
+            painter.fill_rect(painter, {rect.x + rect.z * f32(column) / f32(count), rect.y, rect.z / f32(count) + 0.5, rect.w}, colorBytes(ui_color.ColorChannelColor(mode, info.anchor, t, values)))
         }
         barMarker(painter, rect, info.value)
         return

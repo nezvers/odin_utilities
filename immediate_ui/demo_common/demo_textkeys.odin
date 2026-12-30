@@ -2,12 +2,13 @@
 package demo_common
 
 // The keys of text editing are hotkeys of the key map (ui.Action TEXT_*), so a program rebinds them like any other: the page is a UiShortcutEditor over the key map
-// (ui.KeyMapShortcuts / KeyMapApplyShortcuts), and the field above it is edited with whatever is bound now. The script rebinds Backspace of the field to F8 and shows
+// (ui_shortcut.KeyMapShortcuts / KeyMapApplyShortcuts), and the field above it is edited with whatever is bound now. The script rebinds Backspace of the field to F8 and shows
 // that F8 deletes and Backspace does not; finit puts the table back so no other demo sees the change.
 
 import "core:fmt"
 import "core:reflect"
 import ui ".."
+import ui_shortcut "../widgets/shortcut"
 import kit "../../demo_kit"
 import ui_kit "../kit"
 
@@ -30,7 +31,7 @@ State :: struct {
     length: int,
     filter: [32]u8,
     filter_length: int,
-    commands: [len(ACTIONS)]ui.ShortcutCommand,
+    commands: [len(ACTIONS)]ui_shortcut.ShortcutCommand,
     saved: ui.KeyMap,
     listening: bool,
 }
@@ -43,7 +44,7 @@ init :: proc(ctx: ^kit.Context) {
     state.saved = ui_kit.KeyMapOf()^
     names: [len(NAMES)]string = NAMES
     actions: [len(ACTIONS)]ui.Action = ACTIONS
-    ui.KeyMapShortcuts(ui_kit.KeyMapOf(), &state.saved, actions[:], names[:], state.commands[:])
+    ui_shortcut.KeyMapShortcuts(ui_kit.KeyMapOf(), &state.saved, actions[:], names[:], state.commands[:])
     ui_demo_init(&state.app)
     ctx.background = {17, 19, 21, 255}
 }
@@ -63,10 +64,10 @@ draw :: proc(ctx: ^kit.Context) {
     }
     if ui.UiPanel(c, "text keys demo", {size = {ui.Fixed(440), ui.Fit()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(10), gap = 8}) {
         ui.UiTextField(c, "Type here", state.text[:], &state.length, {ui.Fixed(420), {}})
-        changed, listening := ui.UiShortcutEditor(c, "Keys", state.commands[:], pressed, proc(key: u16) -> string { return reflect.enum_string(kit.Key(key)) }, state.filter[:], &state.filter_length, {ui.Fixed(420), ui.Fixed(470)})
+        changed, listening := ui_shortcut.UiShortcutEditor(c, "Keys", state.commands[:], pressed, proc(key: u16) -> string { return reflect.enum_string(kit.Key(key)) }, state.filter[:], &state.filter_length, {ui.Fixed(420), ui.Fixed(470)})
         if changed >= 0 {
             actions: [len(ACTIONS)]ui.Action = ACTIONS
-            ui.KeyMapApplyShortcuts(ui_kit.KeyMapOf(), actions[:], state.commands[:])
+            ui_shortcut.KeyMapApplyShortcuts(ui_kit.KeyMapOf(), actions[:], state.commands[:])
         }
         state.listening = listening
     }

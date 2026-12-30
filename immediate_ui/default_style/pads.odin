@@ -4,6 +4,7 @@ package ui_default
 // (`KeyboardKeyRect`, `StepGridCellAt`, `ScrollBarThumb`), so what is drawn is what is pressed.
 
 import ui ".."
+import ui_audio "../widgets/audio"
 
 DrawRangeSlider :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
@@ -11,16 +12,16 @@ DrawRangeSlider :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     rect: ui.Rect = info.rect
     FocusRing(painter, info)
     disabled: bool = .DISABLED in info.flags
-    x0: f32 = rect.x + ui.RANGE_HANDLE
-    run: f32 = rect.z - ui.RANGE_HANDLE * 2
+    x0: f32 = rect.x + ui_audio.RANGE_HANDLE
+    run: f32 = rect.z - ui_audio.RANGE_HANDLE * 2
     center: f32 = rect.y + rect.w * 0.5
     low_x, high_x: f32 = x0 + run * info.value, x0 + run * info.ratio
     FillRounded(painter, {x0, center - 2, run, 4}, 2, theme.track)
     painter.fill_rect(painter, {low_x, center - 2, high_x - low_x, 4}, theme.text_dim if disabled else theme.accent_soft)
     for handle, i in ([2]f32{low_x, high_x}) {
         active: bool = info.cursor == i && info.press > 0.01
-        Disc(painter, {handle, center}, ui.RANGE_HANDLE, ui.ColorLerp(theme.border, theme.text, 0.4 if active else 0.1))
-        Disc(painter, {handle, center}, ui.RANGE_HANDLE - 1.5, theme.text_dim if disabled else theme.accent)
+        Disc(painter, {handle, center}, ui_audio.RANGE_HANDLE, ui.ColorLerp(theme.border, theme.text, 0.4 if active else 0.1))
+        Disc(painter, {handle, center}, ui_audio.RANGE_HANDLE - 1.5, theme.text_dim if disabled else theme.accent)
     }
     if info.text != "" { TextRight(painter, info.text, {rect.x, rect.y, rect.z, rect.w * 0.45}, info.font_size * 0.8, 4, theme.text_dim) }
 }
@@ -100,9 +101,9 @@ DrawKeyboard :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter.fill_rect(painter, rect, theme.border)
     for pass in 0 ..< 2 {
         for pitch in first ..= last {
-            black: bool = ui.KeyboardIsBlack(pitch)
+            black: bool = ui_audio.KeyboardIsBlack(pitch)
             if black != (pass == 1) { continue }
-            key: ui.Rect = ui.KeyboardKeyRect(rect, first, last, pitch)
+            key: ui.Rect = ui_audio.KeyboardKeyRect(rect, first, last, pitch)
             if key.z <= 0 { continue }
             body: ui.Rect = {key.x + 0.5, key.y, max(key.z - 1, 1), max(key.w - 1, 1)}
             color: ui.Color = ui.ColorLerp(theme.panel, theme.border, 0.2) if black else ui.ColorLerp(theme.text, theme.panel, 0.08)
@@ -137,10 +138,10 @@ DrawStepGrid :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
             level: f32 = info.values[row * steps + step] if row * steps + step < len(info.values) else 0
             color: ui.Color = theme.track if (step / beat) % 2 == 0 else ui.ColorLerp(theme.track, theme.border, 0.5)
             if level > 0 { color = ui.ColorLerp(theme.accent_soft, theme.accent, clamp(level, 0, 1)) }
-            detail: ui.StepDetail = stepDetail(info, row * steps + step)
+            detail: ui_audio.StepDetail = stepDetail(info, row * steps + step)
             if level > 0 && detail.ratchet > 1 {
                 // a ratchet is drawn as that many strikes side by side
-                count: f32 = f32(min(detail.ratchet, ui.STEP_RATCHET_MAX))
+                count: f32 = f32(min(detail.ratchet, ui_audio.STEP_RATCHET_MAX))
                 piece: f32 = max((cell.z - (count - 1) * 2) / count, 1)
                 for strike in 0 ..< int(count) {
                     FillRounded(painter, {cell.x + f32(strike) * (piece + 2), cell.y, piece, cell.w}, theme.rounding * 0.4, color)
@@ -154,7 +155,7 @@ DrawStepGrid :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     for row in 0 ..< rows {
         for step in 0 ..< steps {
             index: int = row * steps + step
-            detail: ui.StepDetail = stepDetail(info, index)
+            detail: ui_audio.StepDetail = stepDetail(info, index)
             if detail.length < 2 || index >= len(info.values) || info.values[index] <= 0 { continue }
             covered: int = min(int(detail.length), steps - step)
             tail: ui.Rect = {rect.x + f32(step + 1) * cell_width, rect.y + f32(row) * cell_height + cell_height * 0.5 - 2, f32(covered - 1) * cell_width - 1.5, 4}
@@ -164,7 +165,7 @@ DrawStepGrid :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 @(private = "file")
-stepDetail :: proc(info: ^ui.DrawInfo, index: int) -> ui.StepDetail {
+stepDetail :: proc(info: ^ui.DrawInfo, index: int) -> ui_audio.StepDetail {
     if info.user == nil { return {} }
-    return (cast([^]ui.StepDetail)info.user)[index]
+    return (cast([^]ui_audio.StepDetail)info.user)[index]
 }

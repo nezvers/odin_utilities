@@ -6,6 +6,7 @@ package demo_common
 // The script picks the slider.
 
 import ui ".."
+import ui_inspect "../widgets/inspect"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -41,7 +42,7 @@ draw :: proc(ctx: ^kit.Context) {
             if ui.UiButton(c, "Count", {ui.Fixed(200), {}}) { state.clicks += 1 }
             ui.UiLabelf(c, "clicks: %d", state.clicks)
         }
-        ui.UiInspector(c, "Inspector", {ui.Grow(), ui.Grow()})
+        ui_inspect.UiInspector(c, "Inspector", {ui.Grow(), ui.Grow()})
     }
     ui_demo_end(&state.app)
 }
@@ -49,9 +50,9 @@ draw :: proc(ctx: ^kit.Context) {
 // the app panel is at (10, 10), padding 10, gap 8, controls 28 high: the toggle at y 20, the slider at y 56 (x 20 .. 220)
 script: []kit.Step = {
     kit.Wait(5),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(ui.InspectorRows(&state.app.ctx)) > 5 }, "the inspector lists the elements"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(ui_inspect.InspectorRows(&state.app.ctx)) > 5 }, "the inspector lists the elements"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        ui.UiInspectorPick(&state.app.ctx)
+        ui_inspect.UiInspectorPick(&state.app.ctx)
         return true
     }, "start picking"),
     kit.Wait(2),
@@ -60,7 +61,7 @@ script: []kit.Step = {
     kit.Click({100, 70}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        row, found := ui.UiInspectorSelected(&state.app.ctx)
+        row, found := ui_inspect.UiInspectorSelected(&state.app.ctx)
         return found && row.kind == .SLIDER && abs(row.rect.x - 20) < 1 && abs(row.rect.z - 200) < 1
     }, "the press picked the slider: its kind and place are in the tree"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.volume == 0.6 }, "the press did not reach the slider: it was a pick"),
@@ -68,17 +69,17 @@ script: []kit.Step = {
     kit.Wait(1),
     // the draw commands of the frame as a list, and the plots of the last frames
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        ui.UiInspectorView(&state.app.ctx, true, true)
+        ui_inspect.UiInspectorView(&state.app.ctx, true, true)
         // the plot of the build time is in the picture: the time of a frame differs from run to run
-        ui.UiInspectorFixedTime(&state.app.ctx, 0.25)
+        ui_inspect.UiInspectorFixedTime(&state.app.ctx, 0.25)
         return true
     }, "show the commands and the history"),
     kit.Wait(5),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(ui.InspectorCommands(&state.app.ctx)) > 10 }, "the draw commands of the frame are listed"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(ui_inspect.InspectorCommands(&state.app.ctx)) > 10 }, "the draw commands of the frame are listed"),
     kit.Capture("inspector_commands"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        ui.UiInspectorView(&state.app.ctx, false, false)
+        ui_inspect.UiInspectorView(&state.app.ctx, false, false)
         return true
     }, "back to the tree"),
     kit.Wait(2),

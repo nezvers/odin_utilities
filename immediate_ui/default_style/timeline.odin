@@ -3,25 +3,26 @@ package ui_default
 import "core:math"
 import "core:unicode/utf8"
 import ui ".."
+import ui_timeline "../widgets/timeline"
 
 TimelineStyleInstall :: proc(style: ^ui.Style) {
     style.procs[.TIMELINE] = DrawTimeline
-    style.timeline.draw_lane = DrawLane
-    style.timeline.draw_clip = DrawClip
-    style.timeline.draw_ruler = DrawRuler
-    style.timeline.draw_playhead = DrawPlayhead
-    style.timeline.draw_box = DrawTimelineBox
-    style.timeline.draw_marker = DrawMarker
-    style.timeline.draw_curve = DrawCurve
+    ui_timeline.TimelineStyleOf(style).draw_lane = DrawLane
+    ui_timeline.TimelineStyleOf(style).draw_clip = DrawClip
+    ui_timeline.TimelineStyleOf(style).draw_ruler = DrawRuler
+    ui_timeline.TimelineStyleOf(style).draw_playhead = DrawPlayhead
+    ui_timeline.TimelineStyleOf(style).draw_box = DrawTimelineBox
+    ui_timeline.TimelineStyleOf(style).draw_marker = DrawMarker
+    ui_timeline.TimelineStyleOf(style).draw_curve = DrawCurve
 }
 
 DrawTimeline :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     painter.fill_rect(painter, info.rect, painter.theme.track)
-    ui.TimelineDraw(ctx, info)
+    ui_timeline.TimelineDraw(ctx, info)
 }
 
-DrawLane :: proc(ctx: ^ui.Context, lane: ^ui.LaneDraw) {
+DrawLane :: proc(ctx: ^ui.Context, lane: ^ui_timeline.LaneDraw) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     shade: ui.Color = ui.ColorLerp(theme.track, theme.control, 0.35 if lane.index % 2 == 0 else 0.12)
@@ -36,7 +37,7 @@ DrawLane :: proc(ctx: ^ui.Context, lane: ^ui.LaneDraw) {
     painter.draw_text(painter, lane.name, {lane.rect.x + 6, lane.rect.y + lane.rect.w - ctx.style.metrics.font_size - 4}, ctx.style.metrics.font_size * 0.85, ui.Color{theme.text_dim.r, theme.text_dim.g, theme.text_dim.b, 150})
 }
 
-DrawClip :: proc(ctx: ^ui.Context, clip: ^ui.ClipDraw) {
+DrawClip :: proc(ctx: ^ui.Context, clip: ^ui_timeline.ClipDraw) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     base: ui.Color = clip.color if clip.color.a > 0 else GraphTypeColor(u32(clip.track_index))
@@ -78,7 +79,7 @@ DrawClip :: proc(ctx: ^ui.Context, clip: ^ui.ClipDraw) {
     }
 }
 
-DrawRuler :: proc(ctx: ^ui.Context, ruler: ^ui.RulerDraw) {
+DrawRuler :: proc(ctx: ^ui.Context, ruler: ^ui_timeline.RulerDraw) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     painter.fill_rect(painter, ruler.rect, ui.ColorLerp(theme.panel, theme.control, 0.5))
@@ -116,7 +117,7 @@ DrawRuler :: proc(ctx: ^ui.Context, ruler: ^ui.RulerDraw) {
     }
 }
 
-DrawPlayhead :: proc(ctx: ^ui.Context, head: ^ui.PlayheadDraw) {
+DrawPlayhead :: proc(ctx: ^ui.Context, head: ^ui_timeline.PlayheadDraw) {
     painter: ^Painter = painterOf(ctx)
     color: ui.Color = {240, 90, 80, 255}
     painter.fill_rect(painter, {head.x - 0.5, head.rect.y + head.ruler_height * 0.5, 2, head.rect.w - head.ruler_height * 0.5}, color)
@@ -126,7 +127,7 @@ DrawPlayhead :: proc(ctx: ^ui.Context, head: ^ui.PlayheadDraw) {
     }
 }
 
-DrawTimelineBox :: proc(ctx: ^ui.Context, box: ^ui.BoxDraw) {
+DrawTimelineBox :: proc(ctx: ^ui.Context, box: ^ui_timeline.BoxDraw) {
     painter: ^Painter = painterOf(ctx)
     accent: ui.Color = painter.theme.accent
     rect: ui.Rect = box.rect
@@ -137,7 +138,7 @@ DrawTimelineBox :: proc(ctx: ^ui.Context, box: ^ui.BoxDraw) {
     painter.fill_rect(painter, {rect.x + rect.z - 1, rect.y, 1, rect.w}, accent)
 }
 
-DrawMarker :: proc(ctx: ^ui.Context, marker: ^ui.MarkerDraw) {
+DrawMarker :: proc(ctx: ^ui.Context, marker: ^ui_timeline.MarkerDraw) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     color: ui.Color = marker.color if marker.color.a > 0 else ui.Color{250, 200, 80, 255}
@@ -151,21 +152,21 @@ DrawMarker :: proc(ctx: ^ui.Context, marker: ^ui.MarkerDraw) {
     painter.draw_text(painter, marker.name, {marker.x + 6, marker.ruler.y + 1}, size, theme.text)
 }
 
-DrawCurve :: proc(ctx: ^ui.Context, curve: ^ui.CurveDraw) {
+DrawCurve :: proc(ctx: ^ui.Context, curve: ^ui_timeline.CurveDraw) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     color: ui.Color = curve.color if curve.color.a > 0 else GraphTypeColor(5)
     pieces: [64]ui.Vec2
     for i in 1 ..< len(curve.points) {
-        a, b: ui.CurvePoint = curve.points[i - 1], curve.points[i]
+        a, b: ui_timeline.CurvePoint = curve.points[i - 1], curve.points[i]
         previous: ui.Vec2 = {a.x, a.y}
-        for next in ui.CurveSegmentPoints(a.shape, a.curve, {a.x, a.y}, {b.x, b.y}, pieces[:], {a.tangent_out, b.tangent_in}) {
+        for next in ui_timeline.CurveSegmentPoints(a.shape, a.curve, {a.x, a.y}, {b.x, b.y}, pieces[:], {a.tangent_out, b.tangent_in}) {
             Line(painter, previous, next, 2, color)
             previous = next
         }
         // the handles that shape the segment (a held one has none; a HERMITE one has two, joined to its points by a thin line)
-        if ui.CurveHasHandle(a.shape) && b.x >= curve.rect.x && a.x <= curve.rect.x + curve.rect.z {
-            positions, handles := ui.CurveHandles(a.shape, a.curve, {a.tangent_out, b.tangent_in}, {a.x, a.y}, {b.x, b.y})
+        if ui_timeline.CurveHasHandle(a.shape) && b.x >= curve.rect.x && a.x <= curve.rect.x + curve.rect.z {
+            positions, handles := ui_timeline.CurveHandles(a.shape, a.curve, {a.tangent_out, b.tangent_in}, {a.x, a.y}, {b.x, b.y})
             for h in 0 ..< handles {
                 center: ui.Vec2 = positions[h]
                 flags: ui.Flags = a.handle_flags_end if h == 1 else a.handle_flags
@@ -207,7 +208,7 @@ DrawCurve :: proc(ctx: ^ui.Context, curve: ^ui.CurveDraw) {
 // The ruler in bars and beats: a tall line and the number at every bar (every 2, 4, 8 .. bars when they are close), a line and "bar.beat" at the beats when there is room, and sixteenths
 // when there is more. All lines are at multiples of the beat, so they sit where the grid snap puts a clip.
 @(private)
-barsRuler :: proc(ctx: ^ui.Context, painter: ^Painter, ruler: ^ui.RulerDraw, size: f32) {
+barsRuler :: proc(ctx: ^ui.Context, painter: ^Painter, ruler: ^ui_timeline.RulerDraw, size: f32) {
     theme: ^Theme = &painter.theme
     area: ui.Rect = ruler.rect
     if len(ruler.bar_segments) > 0 {
@@ -243,7 +244,7 @@ barsRuler :: proc(ctx: ^ui.Context, painter: ^Painter, ruler: ^ui.RulerDraw, siz
 
 // The same ruler for a song with several time signatures: every segment counts its own bars and beats; a new signature is named at its bar line ("6/8" style: beats per bar)
 @(private)
-segmentsRuler :: proc(ctx: ^ui.Context, painter: ^Painter, ruler: ^ui.RulerDraw, size: f32) {
+segmentsRuler :: proc(ctx: ^ui.Context, painter: ^Painter, ruler: ^ui_timeline.RulerDraw, size: f32) {
     theme: ^Theme = &painter.theme
     area: ui.Rect = ruler.rect
     left, right: f64 = ruler.origin, ruler.origin + f64(area.z / ruler.zoom)
@@ -291,7 +292,7 @@ clipLock :: proc(painter: ^Painter, area: ui.Rect, color: ui.Color) {
 }
 
 // The buttons of a clip header: "M" (lit while the clip is muted) and the volume knob, from silence at the lower left to the boost at the lower right
-clipHeader :: proc(ctx: ^ui.Context, painter: ^Painter, clip: ^ui.ClipDraw, size: f32) {
+clipHeader :: proc(ctx: ^ui.Context, painter: ^Painter, clip: ^ui_timeline.ClipDraw, size: f32) {
     theme: ^Theme = &painter.theme
     mute: ui.Rect = clip.header_mute
     lit: ui.Color = theme.warning if clip.muted else ui.ColorLerp(theme.control, theme.track, 0.3)
@@ -305,15 +306,15 @@ clipHeader :: proc(ctx: ^ui.Context, painter: ^Painter, clip: ^ui.ClipDraw, size
     face: ui.Color = ui.ColorLerp(theme.control, theme.track, 0.3)
     if clip.hover_zone == .GAIN && .HOVERED in clip.flags { face = ui.ColorLerp(face, ui.Color{255, 255, 255, 255}, 0.2) }
     FillRoundedBorder(painter, knob, 0.5, face, theme.border, 1, knob.z)
-    fraction: f32 = clamp((clip.gain_db - ui.CLIP_GAIN_MIN_DB) / (ui.CLIP_GAIN_MAX_DB - ui.CLIP_GAIN_MIN_DB), 0, 1)
+    fraction: f32 = clamp((clip.gain_db - ui_timeline.CLIP_GAIN_MIN_DB) / (ui_timeline.CLIP_GAIN_MAX_DB - ui_timeline.CLIP_GAIN_MIN_DB), 0, 1)
     angle: f32 = (-0.75 + 1.5 * fraction) * math.PI              // 0 points up
     center: ui.Vec2 = {knob.x + knob.z * 0.5, knob.y + knob.w * 0.5}
     reach: f32 = knob.z * 0.38
-    Line(painter, center, center + ui.Vec2{math.sin(angle), -math.cos(angle)} * reach, 1.5, theme.accent if clip.gain_db > ui.CLIP_GAIN_MIN_DB else theme.text_dim)
+    Line(painter, center, center + ui.Vec2{math.sin(angle), -math.cos(angle)} * reach, 1.5, theme.accent if clip.gain_db > ui_timeline.CLIP_GAIN_MIN_DB else theme.text_dim)
 }
 
 // The fades of an audio clip: the part of the wave that is faded is dimmed (a triangle above the line of the fade), and while the clip is hovered or selected the handles show at the top corners
-clipFades :: proc(painter: ^Painter, clip: ^ui.ClipDraw) {
+clipFades :: proc(painter: ^Painter, clip: ^ui_timeline.ClipDraw) {
     theme: ^Theme = &painter.theme
     if !clip.fade_handles { return }
     rect: ui.Rect = clip.rect
@@ -328,11 +329,11 @@ clipFades :: proc(painter: ^Painter, clip: ^ui.ClipDraw) {
         for side in 0 ..< 2 {
             width: f32 = fade_in if side == 0 else fade_out
             if width < 1 { continue }
-            shape: ui.TimelineFadeShape = clip.fade_in_shape if side == 0 else clip.fade_out_shape
+            shape: ui_timeline.TimelineFadeShape = clip.fade_in_shape if side == 0 else clip.fade_out_shape
             previous: ui.Vec2
             for i in 0 ..= STEPS {
                 t: f32 = f32(i) / STEPS                  // along the fade, from its start (where it is silent) to its end
-                gain: f32 = ui.TimelineFadeGain(shape, t)
+                gain: f32 = ui_timeline.TimelineFadeGain(shape, t)
                 point: ui.Vec2 = {rect.x + t * width, bottom - gain * rect.w} if side == 0 else {end - t * width, bottom - gain * rect.w}
                 if i > 0 {
                     quad: [4]ui.Vec2 = {{previous.x, rect.y}, {point.x, rect.y}, point, previous}
@@ -346,7 +347,7 @@ clipFades :: proc(painter: ^Painter, clip: ^ui.ClipDraw) {
     }
     if .HOVERED in clip.flags || .SELECTED in clip.flags {
         for handle, i in ([2]ui.Rect{clip.fade_in_handle, clip.fade_out_handle}) {
-            lit: bool = clip.hover_zone == (ui.TimelineZone.FADE_IN if i == 0 else ui.TimelineZone.FADE_OUT) && .HOVERED in clip.flags
+            lit: bool = clip.hover_zone == (ui_timeline.TimelineZone.FADE_IN if i == 0 else ui_timeline.TimelineZone.FADE_OUT) && .HOVERED in clip.flags
             FillRoundedBorder(painter, handle, 0.2, theme.accent if lit else theme.text, theme.border, 1, 2)
         }
     }

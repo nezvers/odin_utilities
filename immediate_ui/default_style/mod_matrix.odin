@@ -5,19 +5,20 @@ package ui_default
 
 import "core:fmt"
 import ui ".."
+import ui_audio "../widgets/audio"
 
 DrawModMatrix :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
-    mm: ^ui.ModMatrix = cast(^ui.ModMatrix)info.user
+    mm: ^ui_audio.ModMatrix = cast(^ui_audio.ModMatrix)info.user
     rect: ui.Rect = info.rect
     FocusRing(painter, info)
     FillRoundedBorder(painter, rect, theme.rounding, theme.panel, theme.border, theme.border_width, theme.max_radius)
     if mm == nil { return }
-    rows: int = min(len(mm.sources), ui.MOD_MATRIX_MAX)
-    columns: int = min(len(mm.targets), ui.MOD_MATRIX_MAX)
+    rows: int = min(len(mm.sources), ui_audio.MOD_MATRIX_MAX)
+    columns: int = min(len(mm.targets), ui_audio.MOD_MATRIX_MAX)
     if rows == 0 || columns == 0 { return }
-    names, header, cells := ui.ModMatrixAreas(rect, rows, columns)
+    names, header, cells := ui_audio.ModMatrixAreas(rect, rows, columns)
     width, height: f32 = cells.z / f32(columns), cells.w / f32(rows)
     small: f32 = info.font_size * 0.85
     stride: int = len(mm.targets)
@@ -40,7 +41,7 @@ DrawModMatrix :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     for row in 0 ..< rows {
         for column in 0 ..< columns {
             amount: f32 = mm.amounts[row * stride + column]
-            cell: ui.Rect = ui.ModMatrixCellRect(rect, rows, columns, row, column)
+            cell: ui.Rect = ui_audio.ModMatrixCellRect(rect, rows, columns, row, column)
             inner: ui.Rect = ui.RectShrink(cell, 3)
             if row == hover_row || column == hover_column {
                 painter.fill_rect(painter, cell, ui.Color{theme.accent.r, theme.accent.g, theme.accent.b, 14})
@@ -63,7 +64,7 @@ DrawModMatrix :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         index: int = info.cursor - 1
         row, column: int = index / columns, index % columns
         if row < rows {
-            cell: ui.Rect = ui.ModMatrixCellRect(rect, rows, columns, row, column)
+            cell: ui.Rect = ui_audio.ModMatrixCellRect(rect, rows, columns, row, column)
             RingRounded(painter, cell, 2, 2, theme.accent)
             amount: f32 = mm.amounts[row * stride + column]
             if amount != 0 && cell.z > 34 {

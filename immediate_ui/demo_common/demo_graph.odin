@@ -9,6 +9,7 @@ package demo_common
 import "core:fmt"
 import hm "core:container/handle_map"
 import ui ".."
+import ui_graph "../widgets/graph"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -27,14 +28,14 @@ Channel :: struct {
 
 State :: struct {
     app: UiDemo,
-    graph: ui.Graph,
-    view: ui.GraphView,
-    clipboard: ui.GraphClipboard,                       // Ctrl + C, X, V, D
+    graph: ui_graph.Graph,
+    view: ui_graph.GraphView,
+    clipboard: ui_graph.GraphClipboard,                       // Ctrl + C, X, V, D
     before_nodes: int,
     before_links: int,
     channels: [16]Channel,
     channel_count: int,
-    nodes: [8]ui.NodeHandle,
+    nodes: [8]ui_graph.NodeHandle,
     node_count: int,
     log: [160]u8,
     log_length: int,
@@ -48,17 +49,17 @@ State :: struct {
 state: State
 
 // A node with its ports: `inputs` then `outputs`, every port has a Channel as its user pointer.
-addNode :: proc(name: string, position: ui.Vec2, inputs: []string, outputs: []string, merging: bool = false) -> ui.NodeHandle {
-    node, _ := ui.GraphNodeAdd(&state.graph, name, position, color = {})
+addNode :: proc(name: string, position: ui.Vec2, inputs: []string, outputs: []string, merging: bool = false) -> ui_graph.NodeHandle {
+    node, _ := ui_graph.GraphNodeAdd(&state.graph, name, position, color = {})
     for port_name in inputs {
         state.channels[state.channel_count] = {name = port_name}
-        flags: ui.PortFlags = {.MERGE} if merging else {}
-        ui.GraphPortAdd(&state.graph, node, port_name, .INPUT, 1, flags, &state.channels[state.channel_count])
+        flags: ui_graph.PortFlags = {.MERGE} if merging else {}
+        ui_graph.GraphPortAdd(&state.graph, node, port_name, .INPUT, 1, flags, &state.channels[state.channel_count])
         state.channel_count += 1
     }
     for port_name in outputs {
         state.channels[state.channel_count] = {name = port_name}
-        ui.GraphPortAdd(&state.graph, node, port_name, .OUTPUT, 1, user = &state.channels[state.channel_count])
+        ui_graph.GraphPortAdd(&state.graph, node, port_name, .OUTPUT, 1, user = &state.channels[state.channel_count])
         state.channel_count += 1
     }
     state.nodes[state.node_count] = node
@@ -66,11 +67,11 @@ addNode :: proc(name: string, position: ui.Vec2, inputs: []string, outputs: []st
     return node
 }
 
-firstPort :: proc(node: ui.NodeHandle, kind: ui.PortKind) -> ui.PortHandle {
-    port: ^ui.Port = ui.GraphPort(&state.graph, ui.GraphNode(&state.graph, node).first_port)
+firstPort :: proc(node: ui_graph.NodeHandle, kind: ui_graph.PortKind) -> ui_graph.PortHandle {
+    port: ^ui_graph.Port = ui_graph.GraphPort(&state.graph, ui_graph.GraphNode(&state.graph, node).first_port)
     for port != nil {
         if port.kind == kind { return port.handle }
-        port = ui.GraphPort(&state.graph, port.next_in_node)
+        port = ui_graph.GraphPort(&state.graph, port.next_in_node)
     }
     return {}
 }
@@ -78,35 +79,35 @@ firstPort :: proc(node: ui.NodeHandle, kind: ui.PortKind) -> ui.PortHandle {
 init :: proc(ctx: ^kit.Context) {
     state = {}
     ui_demo_init(&state.app)
-    ui.GraphInit(&state.graph)
+    ui_graph.GraphInit(&state.graph)
     state.view.clipboard = &state.clipboard
     state.view.reroute_on_double_click = true
     ctx.background = {17, 19, 21, 255}        // the background of the dark theme (ui_default.THEME_DARK)
-    osc: ui.NodeHandle = addNode("Oscillator", {40, 50}, {}, {"saw"})
-    noise: ui.NodeHandle = addNode("Noise", {40, 210}, {}, {"white"})
-    gain: ui.NodeHandle = addNode("Gain", {290, 30}, {"in"}, {"out"})
-    filter: ui.NodeHandle = addNode("Filter", {290, 190}, {"in"}, {"out"})
-    mixer: ui.NodeHandle = addNode("Mixer", {540, 110}, {"sum"}, {"mix"}, merging = true)
-    output: ui.NodeHandle = addNode("Output", {800, 110}, {"left"}, {})
-    wave, _ := ui.GraphConnect(&state.graph, firstPort(osc, .OUTPUT), firstPort(gain, .INPUT))
-    ui.GraphLinkLabel(&state.graph, wave, "saw 440")
-    ui.GraphConnect(&state.graph, firstPort(noise, .OUTPUT), firstPort(filter, .INPUT))
-    ui.GraphConnect(&state.graph, firstPort(gain, .OUTPUT), firstPort(mixer, .INPUT))
-    ui.GraphConnect(&state.graph, firstPort(filter, .OUTPUT), firstPort(mixer, .INPUT))
-    master, _ := ui.GraphConnect(&state.graph, firstPort(mixer, .OUTPUT), firstPort(output, .INPUT))
-    ui.GraphLinkLabel(&state.graph, master, "master")
+    osc: ui_graph.NodeHandle = addNode("Oscillator", {40, 50}, {}, {"saw"})
+    noise: ui_graph.NodeHandle = addNode("Noise", {40, 210}, {}, {"white"})
+    gain: ui_graph.NodeHandle = addNode("Gain", {290, 30}, {"in"}, {"out"})
+    filter: ui_graph.NodeHandle = addNode("Filter", {290, 190}, {"in"}, {"out"})
+    mixer: ui_graph.NodeHandle = addNode("Mixer", {540, 110}, {"sum"}, {"mix"}, merging = true)
+    output: ui_graph.NodeHandle = addNode("Output", {800, 110}, {"left"}, {})
+    wave, _ := ui_graph.GraphConnect(&state.graph, firstPort(osc, .OUTPUT), firstPort(gain, .INPUT))
+    ui_graph.GraphLinkLabel(&state.graph, wave, "saw 440")
+    ui_graph.GraphConnect(&state.graph, firstPort(noise, .OUTPUT), firstPort(filter, .INPUT))
+    ui_graph.GraphConnect(&state.graph, firstPort(gain, .OUTPUT), firstPort(mixer, .INPUT))
+    ui_graph.GraphConnect(&state.graph, firstPort(filter, .OUTPUT), firstPort(mixer, .INPUT))
+    master, _ := ui_graph.GraphConnect(&state.graph, firstPort(mixer, .OUTPUT), firstPort(output, .INPUT))
+    ui_graph.GraphLinkLabel(&state.graph, master, "master")
     state.graph.on_event = onEvent
     state.graph.user = &state
     state.log_length = 0
     state.connected, state.disconnected = 0, 0
     for {
-        _, has := ui.GraphPollEvent(&state.graph)
+        _, has := ui_graph.GraphPollEvent(&state.graph)
         if !has { break }
     }
 }
 
 // The program is told at once (this is the user context of the event: the channel names come from the `user` pointers of the ports).
-onEvent :: proc(graph: ^ui.Graph, event: ^ui.GraphEvent) {
+onEvent :: proc(graph: ^ui_graph.Graph, event: ^ui_graph.GraphEvent) {
     s: ^State = cast(^State)graph.user
     s.events += 1
     from, to: string
@@ -135,7 +136,7 @@ draw :: proc(ctx: ^kit.Context) {
                 state.box_tool = false
                 state.view.tool = .TIES if state.zip_tool else .SELECT
             }
-            if ui.UiButton(c, "Fit view") { ui.GraphViewFit(&state.graph, &state.view) }
+            if ui.UiButton(c, "Fit view") { ui_graph.GraphViewFit(&state.graph, &state.view) }
             if ui.UiToggle(c, "Box select", &state.box_tool) {
                 state.zip_tool = false
                 state.view.tool = .BOX if state.box_tool else .SELECT
@@ -143,20 +144,20 @@ draw :: proc(ctx: ^kit.Context) {
             ui.UiLabel(c, string(state.log[:state.log_length]))
         }
         if ui.UiPanel(c, "body", {size = {ui.Grow(), ui.Grow()}, direction = .LEFT_TO_RIGHT, gap = 8}, blocks_pointer = false) {
-            if ui.UiGraph(c, "canvas", &state.graph, &state.view) {
-                order: [16]ui.NodeHandle
-                count: int = ui.GraphNodesByDepth(&state.graph, order[:], &state.view)      // the nodes outside of the view are not declared
+            if ui_graph.UiGraph(c, "canvas", &state.graph, &state.view) {
+                order: [16]ui_graph.NodeHandle
+                count: int = ui_graph.GraphNodesByDepth(&state.graph, order[:], &state.view)      // the nodes outside of the view are not declared
                 for node in order[:count] {
-                    if ui.UiGraphNode(c, &state.graph, node) {
-                        port: ^ui.Port = ui.GraphPort(&state.graph, ui.GraphNode(&state.graph, node).first_port)
+                    if ui_graph.UiGraphNode(c, &state.graph, node) {
+                        port: ^ui_graph.Port = ui_graph.GraphPort(&state.graph, ui_graph.GraphNode(&state.graph, node).first_port)
                         for port != nil {
-                            ui.UiGraphPin(c, &state.graph, port.handle)
-                            port = ui.GraphPort(&state.graph, port.next_in_node)
+                            ui_graph.UiGraphPin(c, &state.graph, port.handle)
+                            port = ui_graph.GraphPort(&state.graph, port.next_in_node)
                         }
                     }
                 }
             }
-            ui.UiGraphMinimap(c, "map", &state.graph, &state.view, {ui.Fixed(180), ui.Fixed(120)})
+            ui_graph.UiGraphMinimap(c, "map", &state.graph, &state.view, {ui.Fixed(180), ui.Fixed(120)})
         }
     }
     ui_demo_end(&state.app)
@@ -170,16 +171,16 @@ pick: kit.Vec2
 script: []kit.Step = {
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return ui.GraphNodeCount(&state.graph) == 6 && ui.GraphLinkCount(&state.graph) == 5
+        return ui_graph.GraphNodeCount(&state.graph) == 6 && ui_graph.GraphLinkCount(&state.graph) == 5
     }, "the graph starts with six nodes and five cables"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        port: ^ui.Port = ui.GraphPort(&state.graph, firstPort(state.nodes[2], .INPUT))
+        port: ^ui_graph.Port = ui_graph.GraphPort(&state.graph, firstPort(state.nodes[2], .INPUT))
         return port.anchor_known && abs(port.anchor.x - 306) < 1.5 && abs(port.anchor.y - 74) < 1.5
     }, "the pins know where they are (canvas coordinates) after the first frame"),
     kit.Capture("graph"),
     // a click on a node selects it (the title or the body), a click on another one selects only that one
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        node: ^ui.Node = ui.GraphNode(&state.graph, state.nodes[0])
+        node: ^ui_graph.Node = ui_graph.GraphNode(&state.graph, state.nodes[0])
         pick = {8 + node.position.x - state.view.origin.x + 30, 44 + node.position.y - state.view.origin.y + 10}
         return true
     }, "the title of the first node"),
@@ -190,10 +191,10 @@ script: []kit.Step = {
     kit.MouseUpStep(),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return ui.GraphSelectedCount(&state.graph) == 1 && ui.GraphNode(&state.graph, state.nodes[0]).selected
+        return ui_graph.GraphSelectedCount(&state.graph) == 1 && ui_graph.GraphNode(&state.graph, state.nodes[0]).selected
     }, "a click on the title selected the node"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        node: ^ui.Node = ui.GraphNode(&state.graph, state.nodes[1])
+        node: ^ui_graph.Node = ui_graph.GraphNode(&state.graph, state.nodes[1])
         pick = {8 + node.position.x - state.view.origin.x + 30, 44 + node.position.y - state.view.origin.y + node.size.y - 6}
         return true
     }, "the body of the second node"),
@@ -202,14 +203,14 @@ script: []kit.Step = {
     kit.ClickAt(&pick),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return ui.GraphSelectedCount(&state.graph) == 1 && ui.GraphNode(&state.graph, state.nodes[1]).selected
+        return ui_graph.GraphSelectedCount(&state.graph) == 1 && ui_graph.GraphNode(&state.graph, state.nodes[1]).selected
     }, "a click on the body of another node selected only that one"),
     kit.Click({700, 500}),
     kit.Wait(3),
     // edit mode (the style editor's Pick element): the nodes are picked like any element, and the press does not select them
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         ui.UiEditMode(&state.app.ctx, true)
-        node: ^ui.Node = ui.GraphNode(&state.graph, state.nodes[0])
+        node: ^ui_graph.Node = ui_graph.GraphNode(&state.graph, state.nodes[0])
         pick = {8 + node.position.x - state.view.origin.x + 30, 44 + node.position.y - state.view.origin.y + node.size.y - 6}
         return true
     }, "edit mode on, the body of the first node"),
@@ -225,7 +226,7 @@ script: []kit.Step = {
         picked, found := ui.UiEditPicked(&state.app.ctx)
         ui.UiEditMode(&state.app.ctx, false)
         ui.UiEditClear(&state.app.ctx)
-        return found && picked.kind == .GRAPH_NODE && ui.GraphSelectedCount(&state.graph) == 0
+        return found && picked.kind == .GRAPH_NODE && ui_graph.GraphSelectedCount(&state.graph) == 0
     }, "edit mode: a press picked the node for the style editor and did not select it"),
     // a new cable from the output of Noise to the merging input of the Mixer: it takes any number of cables
     kit.MoveTo({222, 298}),
@@ -233,21 +234,21 @@ script: []kit.Step = {
     kit.Drag({222, 298}, {564, 198}, 12),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return ui.GraphLinkCount(&state.graph) == 6 && state.connected == 1
+        return ui_graph.GraphLinkCount(&state.graph) == 6 && state.connected == 1
     }, "dragging from a pin to a pin made a cable and told the program"),
     // from the output of Gain to the input of Gain: the rules refuse (the same node)
     kit.MoveTo({472, 144}),
     kit.Wait(3),
     kit.Drag({472, 144}, {314, 118}, 12),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.GraphLinkCount(&state.graph) == 6 }, "a cable to its own node is refused"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui_graph.GraphLinkCount(&state.graph) == 6 }, "a cable to its own node is refused"),
     // taking the new cable from the Mixer input and letting it go over nothing removes it
     kit.MoveTo({564, 198}),
     kit.Wait(3),
     kit.Drag({564, 198}, {600, 480}, 12),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return ui.GraphLinkCount(&state.graph) == 5 && state.disconnected == 1
+        return ui_graph.GraphLinkCount(&state.graph) == 5 && state.disconnected == 1
     }, "a cable that is taken and dropped on the empty canvas is removed"),
     // the empty canvas pans
     kit.MoveTo({400, 500}),
@@ -265,7 +266,7 @@ script: []kit.Step = {
     kit.Drag({100, 268}, {120, 268}, 8),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        node: ^ui.Node = ui.GraphNode(&state.graph, state.nodes[1])
+        node: ^ui_graph.Node = ui_graph.GraphNode(&state.graph, state.nodes[1])
         return abs(node.position.x - 60) < 1 && abs(node.position.y - 210) < 1
     }, "dragging a title moved the node"),
     // the zip tie tool: a stroke across the two cables into the Mixer gathers them
@@ -276,7 +277,7 @@ script: []kit.Step = {
     kit.Drag({518, 100}, {518, 340}, 10),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        if ui.GraphTieCount(&state.graph) != 1 { return false }
+        if ui_graph.GraphTieCount(&state.graph) != 1 { return false }
         it := hm.iterator_make(&state.graph.ties)
         tie, _, _ := hm.iterate(&it)
         return tie.member_count == 2
@@ -287,7 +288,7 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Drag({480, 215}, {560, 215}, 8),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.GraphTieCount(&state.graph) == 0 && ui.GraphLinkCount(&state.graph) == 5 }, "a stroke across the tie removed it, the cables stay"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui_graph.GraphTieCount(&state.graph) == 0 && ui_graph.GraphLinkCount(&state.graph) == 5 }, "a stroke across the tie removed it, the cables stay"),
     // the minimap: pressing near its right edge moves the view to the Output node
     kit.Click({40, 22}),
     kit.Wait(3),
@@ -299,13 +300,13 @@ script: []kit.Step = {
     kit.Drag({20, 60}, {290, 330}, 10),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return ui.GraphSelectedCount(&state.graph) == 2 && ui.GraphNode(&state.graph, state.nodes[0]).selected && ui.GraphNode(&state.graph, state.nodes[1]).selected
+        return ui_graph.GraphSelectedCount(&state.graph) == 2 && ui_graph.GraphNode(&state.graph, state.nodes[0]).selected && ui_graph.GraphNode(&state.graph, state.nodes[1]).selected
     }, "the box selected the two nodes it touches"),
     kit.Capture("graph_box"),
     // masking frames: only the top strip of a selected node is compared, with no pixel allowed to differ: the outline and the selection outline run under the title band, and the band has
     // the corners of the node (the whole picture may differ in 0.2 percent of its pixels, which hides a corner)
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        node: ^ui.Node = ui.GraphNode(&state.graph, state.nodes[0])
+        node: ^ui_graph.Node = ui_graph.GraphNode(&state.graph, state.nodes[0])
         corner = {8 + node.position.x - state.view.origin.x - 4, 44 + node.position.y - state.view.origin.y - 4, node.size.x + 8, 44}
         return node.selected
     }, "the top strip of the first selected node"),
@@ -316,12 +317,12 @@ script: []kit.Step = {
     kit.Drag({100, 108}, {130, 128}, 8),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        a: ^ui.Node = ui.GraphNode(&state.graph, state.nodes[0])
-        b: ^ui.Node = ui.GraphNode(&state.graph, state.nodes[1])
+        a: ^ui_graph.Node = ui_graph.GraphNode(&state.graph, state.nodes[0])
+        b: ^ui_graph.Node = ui_graph.GraphNode(&state.graph, state.nodes[1])
         return abs(a.position.x - 70) < 1 && abs(a.position.y - 70) < 1 && abs(b.position.x - 90) < 1 && abs(b.position.y - 230) < 1
     }, "dragging the title of a selected node moved both nodes by the same amount"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        port: ^ui.Port = ui.GraphPort(&state.graph, firstPort(state.nodes[0], .OUTPUT))
+        port: ^ui_graph.Port = ui_graph.GraphPort(&state.graph, firstPort(state.nodes[0], .OUTPUT))
         return abs(port.anchor.x - (70 + 174)) < 1.5      // the pin followed it
     }, "the pins moved with the nodes"),
     kit.Click({262, 22}),
@@ -339,10 +340,10 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Scroll(-3),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(ui.GraphViewZoom(&state.view) - 0.7513) < 0.001 }, "the wheel zoomed out"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(ui_graph.GraphViewZoom(&state.view) - 0.7513) < 0.001 }, "the wheel zoomed out"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        output: ^ui.Node = ui.GraphNode(&state.graph, state.nodes[5])
-        return ui.GraphNodeVisible(&state.view, output)
+        output: ^ui_graph.Node = ui_graph.GraphNode(&state.graph, state.nodes[5])
+        return ui_graph.GraphNodeVisible(&state.view, output)
     }, "the Output node is in the view now"),
     kit.Capture("graph_zoom"),
     kit.Wait(1),
@@ -350,10 +351,10 @@ script: []kit.Step = {
     kit.Click({400, 500}),                                // the canvas has the focus (an empty place of it)
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        ui.GraphSelectClear(&state.graph)
-        ui.GraphNodeSelect(&state.graph, state.nodes[0])
-        ui.GraphNodeSelect(&state.graph, state.nodes[2])
-        state.before_nodes, state.before_links = ui.GraphNodeCount(&state.graph), ui.GraphLinkCount(&state.graph)
+        ui_graph.GraphSelectClear(&state.graph)
+        ui_graph.GraphNodeSelect(&state.graph, state.nodes[0])
+        ui_graph.GraphNodeSelect(&state.graph, state.nodes[2])
+        state.before_nodes, state.before_links = ui_graph.GraphNodeCount(&state.graph), ui_graph.GraphLinkCount(&state.graph)
         return true
     }, "select the oscillator and the gain it feeds"),
     kit.Wait(2),
@@ -364,17 +365,17 @@ script: []kit.Step = {
     kit.KeyUpStep(.LEFT_CTRL),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return ui.GraphNodeCount(&state.graph) == state.before_nodes + 2 && ui.GraphLinkCount(&state.graph) >= state.before_links + 1 && ui.GraphSelectedCount(&state.graph) == 2
+        return ui_graph.GraphNodeCount(&state.graph) == state.before_nodes + 2 && ui_graph.GraphLinkCount(&state.graph) >= state.before_links + 1 && ui_graph.GraphSelectedCount(&state.graph) == 2
     }, "Ctrl + D copied the two nodes and the link between them"),
     // a node collapsed to its title, and a reroute point on the cable to the Output node
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        ui.GraphNodeCollapse(&state.graph, state.nodes[3])
-        mixer_out: ^ui.Port = ui.GraphPort(&state.graph, ui.GraphNode(&state.graph, state.nodes[4]).last_port)
-        ui.GraphRerouteAdd(&state.graph, mixer_out.first_link, {690, 190})
+        ui_graph.GraphNodeCollapse(&state.graph, state.nodes[3])
+        mixer_out: ^ui_graph.Port = ui_graph.GraphPort(&state.graph, ui_graph.GraphNode(&state.graph, state.nodes[4]).last_port)
+        ui_graph.GraphRerouteAdd(&state.graph, mixer_out.first_link, {690, 190})
         return true
     }, "the Filter node is collapsed and the cable from the Mixer has a reroute point"),
     kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.GraphNode(&state.graph, state.nodes[3]).collapsed && ui.GraphNodeCount(&state.graph) == state.before_nodes + 3 }, "the reroute point is a node"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui_graph.GraphNode(&state.graph, state.nodes[3]).collapsed && ui_graph.GraphNodeCount(&state.graph) == state.before_nodes + 3 }, "the reroute point is a node"),
     kit.Capture("graph_reroute"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiProblems(&state.app.ctx) == {} }, "the frames had no problems"),
@@ -383,6 +384,6 @@ script: []kit.Step = {
 // For the test that plays the demo like a person at a window (demo_common_test.odin): how many nodes are selected, and where the title of the first one is
 @(private = "package")
 graphSelectedForTest :: proc() -> (selected: int, title: kit.Vec2) {
-    node: ^ui.Node = ui.GraphNode(&state.graph, state.nodes[0])
-    return ui.GraphSelectedCount(&state.graph), {8 + node.position.x - state.view.origin.x + 30, 44 + node.position.y - state.view.origin.y + 10}
+    node: ^ui_graph.Node = ui_graph.GraphNode(&state.graph, state.nodes[0])
+    return ui_graph.GraphSelectedCount(&state.graph), {8 + node.position.x - state.view.origin.x + 30, 44 + node.position.y - state.view.origin.y + 10}
 }

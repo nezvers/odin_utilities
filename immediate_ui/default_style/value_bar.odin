@@ -1,6 +1,6 @@
 package ui_default
 
-// The value bar (ui.UiValueBar): a well with a fill from the origin (the left edge, or the middle of a bipolar bar) to the value, a mark at the value, the name at the left
+// The value bar (ui_audio.UiValueBar): a well with a fill from the origin (the left edge, or the middle of a bipolar bar) to the value, a mark at the value, the name at the left
 // and the number at the right. With the tag "modulation" the fill is hatched.
 
 import ui ".."

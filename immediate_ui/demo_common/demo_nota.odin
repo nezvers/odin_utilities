@@ -8,6 +8,9 @@ package demo_common
 
 import "core:math"
 import ui ".."
+import ui_audio "../widgets/audio"
+import ui_graph "../widgets/graph"
+import ui_timeline "../widgets/timeline"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -39,10 +42,10 @@ State :: struct {
     time: f32,
     frozen: bool,       // a script stops the clock so that the pictures are the same every time
     // arrangement
-    timeline: ui.Timeline,
-    view: ui.TimelineView,
-    overview: ui.Overview,
-    sections: [8]ui.OverviewSection,
+    timeline: ui_timeline.Timeline,
+    view: ui_timeline.TimelineView,
+    overview: ui_timeline.Overview,
+    sections: [8]ui_timeline.OverviewSection,
     search: [32]u8,
     search_length: int,
     filters: [5]bool,
@@ -54,13 +57,13 @@ State :: struct {
     pad_pan: f32,
     mod_amount: f32,
     on: [2]bool,
-    eq: ui.FreqGraph,
-    eq_view: ui.FreqGraphView,
-    eq_bands: [8]ui.FreqBand,
+    eq: ui_audio.FreqGraph,
+    eq_view: ui_audio.FreqGraphView,
+    eq_bands: [8]ui_audio.FreqBand,
     eq_spectrum: [256]f32,
     // mixer
     volume: [CHANNELS]f32,
-    levels: [CHANNELS]ui.MixerLevels,
+    levels: [CHANNELS]ui_audio.MixerLevels,
     snap_choice: int,
     eq_preset: int,
     position: [24]u8,
@@ -73,13 +76,13 @@ State :: struct {
     show_sends: bool,
     show_io: bool,
     // modular
-    graph: ui.Graph,
-    graph_view: ui.GraphView,
-    nodes: [4]ui.NodeHandle,
+    graph: ui_graph.Graph,
+    graph_view: ui_graph.GraphView,
+    nodes: [4]ui_graph.NodeHandle,
     // piano roll
-    notes: [128]ui.PianoNote,
-    roll: ui.PianoRoll,
-    roll_view: ui.PianoRollView,
+    notes: [128]ui_audio.PianoNote,
+    roll: ui_audio.PianoRoll,
+    roll_view: ui_audio.PianoRollView,
     snap: int,
     quantize: f32,
     scale_on: bool,
@@ -98,12 +101,12 @@ init :: proc(ctx: ^kit.Context) {
     }
     state.pan[4] = 0.3
     state.mute[0] = false
-    ui.FreqGraphInit(&state.eq, state.eq_bands[:], 48000)
-    ui.FreqGraphAdd(&state.eq, .LOW_CUT, 30, 0, 0.707)
-    ui.FreqGraphAdd(&state.eq, .LOW_SHELF, 120, 3, 0.7)
-    ui.FreqGraphAdd(&state.eq, .BELL, 400, -4, 1.4)
-    ui.FreqGraphAdd(&state.eq, .BELL, 2500, 5, 0.9)
-    ui.FreqGraphAdd(&state.eq, .HIGH_SHELF, 9000, -3, 0.7)
+    ui_audio.FreqGraphInit(&state.eq, state.eq_bands[:], 48000)
+    ui_audio.FreqGraphAdd(&state.eq, .LOW_CUT, 30, 0, 0.707)
+    ui_audio.FreqGraphAdd(&state.eq, .LOW_SHELF, 120, 3, 0.7)
+    ui_audio.FreqGraphAdd(&state.eq, .BELL, 400, -4, 1.4)
+    ui_audio.FreqGraphAdd(&state.eq, .BELL, 2500, 5, 0.9)
+    ui_audio.FreqGraphAdd(&state.eq, .HIGH_SHELF, 9000, -3, 0.7)
     state.eq_bands[3].selected = true
     state.eq.spectrum = state.eq_spectrum[:]
     for i in 0 ..< len(state.eq_spectrum) {
@@ -111,13 +114,13 @@ init :: proc(ctx: ^kit.Context) {
         state.eq_spectrum[i] = -28 - 22 * math.log10(1 + f / 300) + 7 * math.sin(f32(i) * 0.9) * math.exp(-f / 9000)
     }
     // the arrangement
-    ui.TimelineInit(&state.timeline, &state)
+    ui_timeline.TimelineInit(&state.timeline, &state)
     state.view = {zoom = 18, snap = 1, tempo = 124, beats_per_bar = 4}
     state.sections[0], state.sections[1], state.sections[2] = {0, 32, "Intro", {}}, {32, 64, "Verse", {}}, {96, 48, "Chorus", {}}
     state.overview = {timeline = &state.timeline, view = &state.view, total = 160, sections_buffer = state.sections[:], section_count = 3, snap = 4}
-    state.snap_choice = int(ui.TimelineSnapChoice.AUTO)
+    state.snap_choice = int(ui_timeline.TimelineSnapChoice.AUTO)
     for name, i in TRACK_NAMES {
-        track, _ := ui.TimelineTrackAdd(&state.timeline, name, 42, color = TRACK_COLORS[i])
+        track, _ := ui_timeline.TimelineTrackAdd(&state.timeline, name, 42, color = TRACK_COLORS[i])
         switch i {
         case 0: for bar in 0 ..< 7 { addClip(track, f64(8 + bar * 8), 7.5, "Beat", {kind = .STEPS, steps = CLIP_DRUMS[:], rows = 2, content_length = 4}) }
         case 1: for bar in 1 ..< 7 { addClip(track, f64(8 + bar * 8), 7.5, "Bass", {kind = .NOTES, notes = CLIP_BASS[:], content_length = 4}) }
@@ -131,42 +134,42 @@ init :: proc(ctx: ^kit.Context) {
         }
     }
     for {
-        _, has := ui.TimelinePollEvent(&state.timeline)
+        _, has := ui_timeline.TimelinePollEvent(&state.timeline)
         if !has { break }
     }
     // the modular view: the chain of the track Keys
-    ui.GraphInit(&state.graph)
+    ui_graph.GraphInit(&state.graph)
     names: [4]string = {"Nota Pentad", "Nota EQ-8", "Nota Chamber", "Track output"}
     for name, i in names {
-        node, _ := ui.GraphNodeAdd(&state.graph, name, {40 + f32(i) * 240, 160}, color = {})
+        node, _ := ui_graph.GraphNodeAdd(&state.graph, name, {40 + f32(i) * 240, 160}, color = {})
         state.nodes[i] = node
-        if i > 0 { ui.GraphPortAdd(&state.graph, node, "Audio in", .INPUT, 1) } else { ui.GraphPortAdd(&state.graph, node, "MIDI in", .INPUT, 2) }
-        if i < 3 { ui.GraphPortAdd(&state.graph, node, "Audio out", .OUTPUT, 1) }
+        if i > 0 { ui_graph.GraphPortAdd(&state.graph, node, "Audio in", .INPUT, 1) } else { ui_graph.GraphPortAdd(&state.graph, node, "MIDI in", .INPUT, 2) }
+        if i < 3 { ui_graph.GraphPortAdd(&state.graph, node, "Audio out", .OUTPUT, 1) }
     }
     for i in 0 ..< 3 {
-        from: ui.PortHandle = lastPort(state.nodes[i], .OUTPUT)
-        to: ui.PortHandle = lastPort(state.nodes[i + 1], .INPUT)
-        ui.GraphConnect(&state.graph, from, to)
+        from: ui_graph.PortHandle = lastPort(state.nodes[i], .OUTPUT)
+        to: ui_graph.PortHandle = lastPort(state.nodes[i + 1], .INPUT)
+        ui_graph.GraphConnect(&state.graph, from, to)
     }
     for {
-        _, has := ui.GraphPollEvent(&state.graph)
+        _, has := ui_graph.GraphPollEvent(&state.graph)
         if !has { break }
     }
     // the piano roll: a hook of the lead
     pitches: [14]int = {69, 72, 74, 72, 76, 74, 72, 69, 71, 72, 76, 79, 77, 74}
-    ui.PianoRollInit(&state.roll, state.notes[:])
+    ui_audio.PianoRollInit(&state.roll, state.notes[:])
     state.roll_view = {snap = 0.25, scale_mask = 0b101010110101, scale_root = 0, top_pitch = 86}
     for i in 0 ..< len(pitches) {
-        ui.PianoRollAdd(&state.roll, f64(i) * 1.0 + (0.5 if i % 4 == 3 else 0), 0.5 if i % 3 != 0 else 1.5, pitches[i], 0.45 + 0.5 * f32((i * 37) % 10) / 10)
+        ui_audio.PianoRollAdd(&state.roll, f64(i) * 1.0 + (0.5 if i % 4 == 3 else 0), 0.5 if i % 3 != 0 else 1.5, pitches[i], 0.45 + 0.5 * f32((i * 37) % 10) / 10)
     }
 }
 
-lastPort :: proc(node: ui.NodeHandle, kind: ui.PortKind) -> ui.PortHandle {
-    port: ^ui.Port = ui.GraphPort(&state.graph, ui.GraphNode(&state.graph, node).first_port)
-    found: ui.PortHandle
+lastPort :: proc(node: ui_graph.NodeHandle, kind: ui_graph.PortKind) -> ui_graph.PortHandle {
+    port: ^ui_graph.Port = ui_graph.GraphPort(&state.graph, ui_graph.GraphNode(&state.graph, node).first_port)
+    found: ui_graph.PortHandle
     for port != nil {
         if port.kind == kind { found = port.handle }
-        port = ui.GraphPort(&state.graph, port.next_in_node)
+        port = ui_graph.GraphPort(&state.graph, port.next_in_node)
     }
     return found
 }
@@ -199,16 +202,16 @@ transport :: proc(c: ^ui.Context) {
         ui.UiToggle(c, "Play", &state.playing)
         ui.UiToggle(c, "Rec", &state.recording)
         state.view.tempo = f64(state.bpm)
-        ui.UiLabelf(c, "%s bars", ui.TimelineBarsBeatsText(state.position[:], &state.view, f64(state.time) if state.playing else 0))
+        ui.UiLabelf(c, "%s bars", ui_timeline.TimelineBarsBeatsText(state.position[:], &state.view, f64(state.time) if state.playing else 0))
         ui.UiLabelDim(c, "BPM")
         ui.UiDragInt(c, "##bpm", &state.bpm, 0.3, 40, 240, "%.0f", {ui.Fixed(64), {}})
         ui.UiLabel(c, "4 / 4")
-        ui.UiDropdown(c, "##grid", ui.TIMELINE_SNAP_NAMES[:], &state.snap_choice, {ui.Fixed(80), {}})
-        ui.TimelineApplySnap(&state.view, ui.TimelineSnapChoice(state.snap_choice))
+        ui.UiDropdown(c, "##grid", ui_timeline.TIMELINE_SNAP_NAMES[:], &state.snap_choice, {ui.Fixed(80), {}})
+        ui_timeline.TimelineApplySnap(&state.view, ui_timeline.TimelineSnapChoice(state.snap_choice))
         ui.UiSpacer(c)
         ui.UiLabelDim(c, "DSP 2%")
         ui.UiLabelDim(c, "Master")
-        ui.UiMeter(c, "master meter", 0.4 + 0.3 * math.sin(state.time * 3), 0.78, 0, 1, {ui.Fixed(120), ui.Fixed(14)}, horizontal = true)
+        ui_audio.UiMeter(c, "master meter", 0.4 + 0.3 * math.sin(state.time * 3), 0.78, 0, 1, {ui.Fixed(120), ui.Fixed(14)}, horizontal = true)
     }
 }
 
@@ -223,14 +226,14 @@ statusBar :: proc(c: ^ui.Context) {
 
 // What the clips show inside of themselves (immediate_ui/clip_body.odin): data of the program that lives as long as the demo
 CLIP_DRUMS: [16]f32 = {1, 0, 0, 0.5, 0, 0, 1, 0,  0, 0, 0.6, 0, 0, 0, 0.6, 0.6}
-CLIP_BASS: [4]ui.ClipBodyNote = {{0, 1, 36}, {1.5, 0.5, 36}, {2, 1, 39}, {3, 0.75, 34}}
-CLIP_CHORDS: [6]ui.ClipBodyNote = {{0, 3.5, 60}, {0, 3.5, 64}, {0, 3.5, 67}, {4, 3.5, 58}, {4, 3.5, 62}, {4, 3.5, 65}}
-CLIP_HOOK: [6]ui.ClipBodyNote = {{0, 1, 72}, {1, 0.5, 74}, {1.5, 0.5, 76}, {2, 2, 79}, {5, 1, 76}, {6, 1.5, 72}}
+CLIP_BASS: [4]ui_timeline.ClipBodyNote = {{0, 1, 36}, {1.5, 0.5, 36}, {2, 1, 39}, {3, 0.75, 34}}
+CLIP_CHORDS: [6]ui_timeline.ClipBodyNote = {{0, 3.5, 60}, {0, 3.5, 64}, {0, 3.5, 67}, {4, 3.5, 58}, {4, 3.5, 62}, {4, 3.5, 65}}
+CLIP_HOOK: [6]ui_timeline.ClipBodyNote = {{0, 1, 72}, {1, 0.5, 74}, {1.5, 0.5, 76}, {2, 2, 79}, {5, 1, 76}, {6, 1.5, 72}}
 CLIP_PEAKS: [24]f32 = {0.2, 0.5, 0.8, 0.6, 0.9, 0.7, 0.4, 0.6, 0.85, 0.5, 0.3, 0.7, 0.9, 0.6, 0.45, 0.8, 0.55, 0.3, 0.65, 0.4, 0.25, 0.35, 0.2, 0.1}
 
-addClip :: proc(track: ui.TrackHandle, start: f64, length: f64, name: string, body: ui.ClipBody) {
-    clip, _ := ui.TimelineClipAdd(&state.timeline, track, start, length, name)
-    ui.TimelineClipSetBody(&state.timeline, clip, body)
+addClip :: proc(track: ui_timeline.TrackHandle, start: f64, length: f64, name: string, body: ui_timeline.ClipBody) {
+    clip, _ := ui_timeline.TimelineClipAdd(&state.timeline, track, start, length, name)
+    ui_timeline.TimelineClipSetBody(&state.timeline, clip, body)
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -241,8 +244,8 @@ arrangement :: proc(c: ^ui.Context, screen: ui.Vec2) {
         if ui.UiRow(c, {size = {ui.Grow(), ui.Percent(0.58)}, exact = true}) {
             browser(c)
             if ui.UiColumn(c, {size = {ui.Grow(), ui.Grow()}, exact = true}) {
-                ui.UiOverview(c, "Overview", &state.overview, {ui.Grow(), ui.Fixed(34)})
-                ui.UiTimeline(c, "Arrangement", &state.timeline, &state.view, {ui.Grow(), ui.Grow()})
+                ui_timeline.UiOverview(c, "Overview", &state.overview, {ui.Grow(), ui.Fixed(34)})
+                ui_timeline.UiTimeline(c, "Arrangement", &state.timeline, &state.view, {ui.Grow(), ui.Grow()})
             }
         }
         devices(c)
@@ -271,31 +274,31 @@ browser :: proc(c: ^ui.Context) {
 // The device strip: a card per device with a switch, a preset selector, tabs and the parameters
 devices :: proc(c: ^ui.Context) {
     if ui.UiPanel(c, "devices", {size = {ui.Grow(), ui.Grow()}, direction = .LEFT_TO_RIGHT, padding = ui.PaddingAll(8), gap = 8}) {
-        pentad: ui.DeviceCard = {title = "Nota Pentad", on = &state.on[0], presets = PRESETS[:], preset = &state.preset}
-        if ui.UiDeviceCard(c, "Nota Pentad", pentad, {ui.Percent(0.5), ui.Grow()}) {
-            if ui.UiDeviceSection(c, "filter", "Filter", false, {ui.Grow(), ui.Grow()}) {
+        pentad: ui_audio.DeviceCard = {title = "Nota Pentad", on = &state.on[0], presets = PRESETS[:], preset = &state.preset}
+        if ui_audio.UiDeviceCard(c, "Nota Pentad", pentad, {ui.Percent(0.5), ui.Grow()}) {
+            if ui_audio.UiDeviceSection(c, "filter", "Filter", false, {ui.Grow(), ui.Grow()}) {
                 if ui.UiRow(c, {gap = 18}) {
                     knob(c, "Cutoff", &state.cutoff, "%.2f")
                     knob(c, "Reson", &state.resonance, "%.2f")
                 }
             }
-            if ui.UiDeviceSection(c, "osc", "Oscillator", true, {ui.Grow(), ui.Grow()}) {
+            if ui_audio.UiDeviceSection(c, "osc", "Oscillator", true, {ui.Grow(), ui.Grow()}) {
                 if ui.UiRow(c, {gap = 18}) {
                     knob(c, "Drift", &state.drift, "%.2f")
                     knob(c, "Detune", &state.detune, "%.2f")
                 }
             }
-            if ui.UiDeviceSection(c, "mod", "Modulation", true, {ui.Fixed(210), ui.Grow()}) {
-                ui.UiValueBar(c, "Pan", &state.pad_pan, ui.ValueBarPan(), {ui.Grow(), {}})
+            if ui_audio.UiDeviceSection(c, "mod", "Modulation", true, {ui.Fixed(210), ui.Grow()}) {
+                ui_audio.UiValueBar(c, "Pan", &state.pad_pan, ui_audio.ValueBarPan(), {ui.Grow(), {}})
                 if ui.UiTagged(c, "modulation") {
-                    ui.UiValueBar(c, "Cutoff mod", &state.mod_amount, {minimum = -100, maximum = 100, bipolar = true, format = "%.0f %%"}, {ui.Grow(), {}})
+                    ui_audio.UiValueBar(c, "Cutoff mod", &state.mod_amount, {minimum = -100, maximum = 100, bipolar = true, format = "%.0f %%"}, {ui.Grow(), {}})
                 }
             }
         }
-        eq_card: ui.DeviceCard = {title = "Nota EQ-8", on = &state.on[1], presets = PRESETS[:], preset = &state.eq_preset}
-        if ui.UiDeviceCard(c, "Nota EQ-8", eq_card, {ui.Grow(), ui.Grow()}) {
-            if ui.UiDeviceSection(c, "graph", "", false, {ui.Grow(), ui.Grow()}) {
-                ui.UiFreqGraph(c, "eq graph", &state.eq, &state.eq_view)
+        eq_card: ui_audio.DeviceCard = {title = "Nota EQ-8", on = &state.on[1], presets = PRESETS[:], preset = &state.eq_preset}
+        if ui_audio.UiDeviceCard(c, "Nota EQ-8", eq_card, {ui.Grow(), ui.Grow()}) {
+            if ui_audio.UiDeviceSection(c, "graph", "", false, {ui.Grow(), ui.Grow()}) {
+                ui_audio.UiFreqGraph(c, "eq graph", &state.eq, &state.eq_view)
             }
         }
     }
@@ -303,7 +306,7 @@ devices :: proc(c: ^ui.Context) {
 
 knob :: proc(c: ^ui.Context, name: string, value: ^f32, format: string) {
     if ui.UiPanel(c, name, {size = {ui.Fit(), ui.Fit()}, direction = .TOP_TO_BOTTOM, gap = 2, align = {x = .CENTER}}, blocks_pointer = false) {
-        ui.UiKnob(c, name, value, 0, 1, 0.5, {ui.Fixed(52), ui.Fixed(52)}, format)
+        ui_audio.UiKnob(c, name, value, 0, 1, 0.5, {ui.Fixed(52), ui.Fixed(52)}, format)
         ui.UiLabelDim(c, name)
     }
 }
@@ -334,15 +337,15 @@ strip :: proc(c: ^ui.Context, i: int) {
             if i > 0 && i < 5 { ui.UiDropdown(c, ui.UiFormat(c, "##in%d", i), INPUTS[:], &state.input[i], {ui.Grow(), {}}) }
         }
         if state.show_sends {
-            ui.UiValueBar(c, ui.UiFormat(c, "A##s%d", i), &state.send[i], {format = "%.0f %%", maximum = 100, snap = 1}, {ui.Grow(), {}})
+            ui_audio.UiValueBar(c, ui.UiFormat(c, "A##s%d", i), &state.send[i], {format = "%.0f %%", maximum = 100, snap = 1}, {ui.Grow(), {}})
         }
-        ui.UiKnob(c, ui.UiFormat(c, "Pan##p%d", i), &state.pan[i], -1, 1, 0, {ui.Fixed(44), ui.Fixed(44)}, "%.1f")   // GAP: pan with the centre mark and 30L / C / 12R
+        ui_audio.UiKnob(c, ui.UiFormat(c, "Pan##p%d", i), &state.pan[i], -1, 1, 0, {ui.Fixed(44), ui.Fixed(44)}, "%.1f")   // GAP: pan with the centre mark and 30L / C / 12R
         if ui.UiRow(c, {size = {ui.Grow(), ui.Grow()}, gap = 8, align = {x = .CENTER}}) {
             swing: f32 = 0.55 + 0.4 * math.sin(state.time * (2 + f32(i)) + f32(i))
             left: f32 = state.volume[i] + 20 * math.log10(max(swing, 0.001)) - 6
             right: f32 = state.volume[i] + 20 * math.log10(max(0.55 + 0.4 * math.sin(state.time * (2.3 + f32(i)) + f32(i)), 0.001)) - 6
             state.levels[i] = {left, right, left + 3.5, right + 3}
-            ui.UiMixerFader(c, ui.UiFormat(c, "Vol##v%d", i), &state.volume[i], &state.levels[i], 0, {ui.Fixed(104), ui.Grow()})
+            ui_audio.UiMixerFader(c, ui.UiFormat(c, "Vol##v%d", i), &state.volume[i], &state.levels[i], 0, {ui.Fixed(104), ui.Grow()})
         }
         if ui.UiRow(c, {size = {ui.Grow(), ui.Fit()}, gap = 4, align = {x = .CENTER}}) {
             ui.UiToggle(c, ui.UiFormat(c, "M##m%d", i), &state.mute[i])
@@ -357,15 +360,15 @@ strip :: proc(c: ^ui.Context, i: int) {
 
 modular :: proc(c: ^ui.Context) {
     if ui.UiRow(c, {size = {ui.Grow(), ui.Grow()}, exact = true}) {
-        if ui.UiGraph(c, "chain", &state.graph, &state.graph_view, {ui.Grow(), ui.Grow()}) {
-            order: [4]ui.NodeHandle
-            count: int = ui.GraphNodesByDepth(&state.graph, order[:], &state.graph_view)
+        if ui_graph.UiGraph(c, "chain", &state.graph, &state.graph_view, {ui.Grow(), ui.Grow()}) {
+            order: [4]ui_graph.NodeHandle
+            count: int = ui_graph.GraphNodesByDepth(&state.graph, order[:], &state.graph_view)
             for node in order[:count] {
-                if ui.UiGraphNode(c, &state.graph, node) {
-                    port: ^ui.Port = ui.GraphPort(&state.graph, ui.GraphNode(&state.graph, node).first_port)
+                if ui_graph.UiGraphNode(c, &state.graph, node) {
+                    port: ^ui_graph.Port = ui_graph.GraphPort(&state.graph, ui_graph.GraphNode(&state.graph, node).first_port)
                     for port != nil {
-                        ui.UiGraphPin(c, &state.graph, port.handle)
-                        port = ui.GraphPort(&state.graph, port.next_in_node)
+                        ui_graph.UiGraphPin(c, &state.graph, port.handle)
+                        port = ui_graph.GraphPort(&state.graph, port.next_in_node)
                     }
                 }
             }
@@ -384,7 +387,7 @@ pianoRoll :: proc(c: ^ui.Context, screen: ui.Vec2) {
             snaps: [4]string = {"1/4", "1/8", "1/16", "1/32"}
             ui.UiDropdown(c, "##snap", snaps[:], &state.snap, {ui.Fixed(80), {}})
             ui.UiLabelDim(c, "Quantize")
-            ui.UiValueBar(c, "Strength", &state.quantize, {maximum = 100, default_value = 100, format = "%.0f %%", snap = 1}, {ui.Fixed(140), {}})
+            ui_audio.UiValueBar(c, "Strength", &state.quantize, {maximum = 100, default_value = 100, format = "%.0f %%", snap = 1}, {ui.Fixed(140), {}})
             ui.UiToggle(c, "Scale", &state.scale_on)
             ui.UiSpacer(c)
             ui.UiLabelDim(c, "32 beats")
@@ -394,14 +397,14 @@ pianoRoll :: proc(c: ^ui.Context, screen: ui.Vec2) {
         if !state.scale_on { state.roll_view.scale_mask = 0 } else { state.roll_view.scale_mask = 0b101010110101 }
         state.roll_view.playhead = math.mod(f64(state.time) * 2, 16) if state.playing else 0.4
         state.roll_view.show_playhead = true
-        ui.UiPianoRoll(c, "roll", &state.roll, &state.roll_view)
+        ui_audio.UiPianoRoll(c, "roll", &state.roll, &state.roll_view)
     }
 }
 
 script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.frozen, state.time = true, 1.3; return true }, "the clock stops"),
     kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.screen == 0 && ui.TimelineClipCount(&state.timeline) > 20 }, "the arrangement starts with its clips"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.screen == 0 && ui_timeline.TimelineClipCount(&state.timeline) > 20 }, "the arrangement starts with its clips"),
     kit.Capture("nota_arrangement"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.screen = 1; return true }, "the mixer"),

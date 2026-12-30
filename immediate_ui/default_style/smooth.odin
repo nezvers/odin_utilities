@@ -5,6 +5,7 @@ package ui_default
 // gets the plain shapes: every proc here has that fallback, so a style calls them without asking.
 
 import ui ".."
+import ui_graph "../widgets/graph"
 
 // Does this painter draw soft edges
 SmoothReady :: proc(painter: ^Painter) -> bool {
@@ -47,9 +48,9 @@ Bezier :: proc(painter: ^Painter, curve: [4]ui.Vec2, width: f32, color: ui.Color
 }
 
 // A whole cable route (several Bezier segments) as one stroke
-RouteLine :: proc(painter: ^Painter, route: ^ui.CableRoute, width: f32, color: ui.Color, cap: ui.AaCap = .ROUND) {
-    points: [ui.CABLE_MAX_SEGMENTS * 129]ui.Vec2
-    flat: []ui.Vec2 = ui.AaFlattenRoute(route, ui.AA_TOLERANCE * SmoothPixel(painter), points[:])
+RouteLine :: proc(painter: ^Painter, route: ^ui_graph.CableRoute, width: f32, color: ui.Color, cap: ui.AaCap = .ROUND) {
+    points: [ui_graph.CABLE_MAX_SEGMENTS * 129]ui.Vec2
+    flat: []ui.Vec2 = ui_graph.AaFlattenRoute(route, ui.AA_TOLERANCE * SmoothPixel(painter), points[:])
     Polyline(painter, flat, false, width, color, cap)
 }
 

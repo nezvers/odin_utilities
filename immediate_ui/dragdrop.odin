@@ -49,7 +49,6 @@ UiDragSourceValue :: proc(ctx: ^Context, kind: string, value: ^$T) -> bool where
     return UiDragSource(ctx, kind, mem_bytes(value))
 }
 
-@(private)
 mem_bytes :: proc(value: ^$T) -> []u8 {
     return ([^]u8)(value)[:size_of(T)]
 }

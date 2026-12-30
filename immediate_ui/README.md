@@ -198,28 +198,28 @@ few options in one track), `UiBreadcrumbs` (the parts of a path, the index of th
 `UiInteract` (the pointer and the keyboard for an element the program declares itself: a row of an icon and texts that can be clicked).
 
 ## Markdown
-`markdown.odin`: `ui.UiMarkdown(&ctx, source)` shows a text written in Markdown as widgets: headings as titles, paragraphs that wrap, lists (bullets and numbers, nested by
+`markdown.odin`: `ui_rich.UiMarkdown(&ctx, source)` shows a text written in Markdown as widgets: headings as titles, paragraphs that wrap, lists (bullets and numbers, nested by
 indent), quotes with a bar, fenced code in the code face in a well, rules, tables (columns of the same width, a cell wraps and has its marks, the header is strong; `MarkdownTableCell` reads a cell). It reads the text again every frame, block by block (`MarkdownNext` is the reader, for a program
 that wants the blocks itself), with no tree and no memory of its own: a note that is edited is shown as it is typed. Inside of a paragraph, an entry of a list and a quote the marks are styles (rich text, below); a heading is one text in the
-strong face, its marks are taken away (`MarkdownInline`). No images, no alignment of the columns of a table. `ui.UiMarkdown(&ctx, source, name)`: two views in one container need two names.
+strong face, its marks are taken away (`MarkdownInline`). No images, no alignment of the columns of a table. `ui_rich.UiMarkdown(&ctx, source, name)`: two views in one container need two names.
 
 ## Rich text
-`richtext.odin`: `ui.UiRichText(&ctx, name, "plain, **strong**, *italic*, `code` and a [link](address)")` is a paragraph that wraps at words with several styles in it. The
+`richtext.odin`: `ui_rich.UiRichText(&ctx, name, "plain, **strong**, *italic*, `code` and a [link](address)")` is a paragraph that wraps at words with several styles in it. The
 layout only knows texts of one style, so the widget breaks the lines itself for the width it had in the last frame (its first frame is a plain wrapped text) and declares a
 row of texts per line: one text per run of a style, with the tags "strong", "italic", "mono" and "link" for the style to draw (the default style: strong face, italic
 face, code face, accent with a line under it) and to measure in. `RichNext` reads a text piece by piece for a program that wants the pieces. With `max_width` it is as wide as its text up to that width (a bubble of a chat). A paragraph keeps one widget
-state (its width) and one per link. A link takes the pointer (the hand cursor) and the keyboard focus; `address, clicked := ui.UiRichText(...)` (and `ui.UiMarkdown(...)`)
+state (its width) and one per link. A link takes the pointer (the hand cursor) and the keyboard focus; `address, clicked := ui_rich.UiRichText(...)` (and `ui_rich.UiMarkdown(...)`)
 give the address of a clicked link, a part of the source: opening it is the program's.
 
 ## Date and time
-`date.odin`: `ui.UiDateField(&ctx, name, &date)` shows a `Date` (day/month/year) and opens a month of days: arrows go a month back and on, a click on a day takes it. The
-calendar math is in the library (`DateDaysInMonth`, `DateWeekday` with Monday as 0, `DateAddMonths`, `DateIsValid`, `DateFormat`). `ui.UiTimeField(&ctx, name, &minutes, step)`
+`date.odin`: `ui_date.UiDateField(&ctx, name, &date)` shows a `Date` (day/month/year) and opens a month of days: arrows go a month back and on, a click on a day takes it. The
+calendar math is in the library (`DateDaysInMonth`, `DateWeekday` with Monday as 0, `DateAddMonths`, `DateIsValid`, `DateFormat`). `ui_date.UiTimeField(&ctx, name, &minutes, step)`
 is a list of the times of a day in steps (a combo: typing "07" finds the time); the time is minutes after midnight.
 
 ## Charts
-`chart.odin`: `ui.UiChart(&ctx, name, &view, series, kind, x_labels, size)` draws one or more series of points as a LINE, an AREA, BARs or a SCATTER. The axes pick round
+`chart.odin`: `ui_chart.UiChart(&ctx, name, &view, series, kind, x_labels, size)` draws one or more series of points as a LINE, an AREA, BARs or a SCATTER. The axes pick round
 numbers (`ChartStep`: 1, 2 or 5 times a power of ten), bars and areas stand on 0. The pointer finds the nearest point (a bar: the one under it), a click picks it, the arrows
-of the navigation walk the points of the picked series; `hit, picked := ui.UiChart(...)` tells the program. The `ChartView` is the program's (what is picked) and is what
+of the navigation walk the points of the picked series; `hit, picked := ui_chart.UiChart(...)` tells the program. The `ChartView` is the program's (what is picked) and is what
 the style draws from, so **the series and the labels have to live until the frame is drawn** (keep them in the state of the program, not in a local array of the proc that
 declares the frame: the compiler warns about that). The default style draws the lines across with their numbers, the names of the x values, a legend for two series or
 more, a ring around the hovered and the picked point with its value, in a palette of eight colors that people who do not see every color can tell apart (Baldr's, credited
@@ -255,9 +255,9 @@ library does not do (frosted glass: the blur of what is behind a card) is left o
 cards in a scrolling region, a ghost button on each), `17_toasts` (raised cards at the top right that a click takes away: floating elements with `ui.UiInteract`) and
 `02_theme_lab` (a page to judge a theme by: here its accent is picked by a tile or a hue and the theme is made on the spot with `ThemeFromAccent`) and `05_overlays` (a select,
 a menu that opens from a button: `ui.UiMenu` inside of a button tag, tooltips, a card that takes a click while the cross in it keeps its own, a dialog) and `21_charts` (the
-same numbers as a line, an area, bars and a scatter with `ui.UiChart`) and `09_jobs` (three downloads with their progress while the page stays live: the original
+same numbers as a line, an area, bars and a scatter with `ui_chart.UiChart`) and `09_jobs` (three downloads with their progress while the page stays live: the original
 runs each on a thread that posts messages, here a download is a number that grows with the time of the frame) and `19_markdown` (a text in Markdown and how it reads, side
-by side, with `ui.UiTextArea` and `ui.UiMarkdown`; the original is an editor that shows the styles while one types; its Stream button is `26_reply`: the note shown
+by side, with `ui_text.UiTextArea` and `ui_rich.UiMarkdown`; the original is an editor that shows the styles while one types; its Stream button is `26_reply`: the note shown
 as it arrives, some characters a frame; the buttons over the source are `08_rich`: Bold, Italic, Code, Link, Heading and List write their marks into the text) and `32_chat` with the bubbles of `29_styled_text`
 (bubbles as wide as their text with styles inside, a list that stays at its newest message, a field that sends; the messages are one selectable text, which is
 `27_conversation`; the panel tags "bubble" and "mine" of the default style) and `33_reading` (a page in Paper, Sepia, Dusk or Night with its
@@ -278,14 +278,14 @@ library does not have (multi-line text input, sortable tables, docking, drag and
 A retained model with immediate mode widgets. The graph is the program's data (`graph.odin`: `Graph`, nodes, ports, links, zip ties in fixed storage with checked handles,
 no allocation; `GRAPH_NODES`, `GRAPH_PORTS`, `GRAPH_LINKS`, `GRAPH_TIES`, `GRAPH_EVENTS` are `#config`), the widgets (`graph_widgets.odin`) draw it and change it with the pointer.
 ```
-if ui.UiGraph(&ctx, "Audio", &graph, &view) {                  // the canvas: it pans, selects cables and ties, takes Delete
-    for node in order[:ui.GraphNodesByDepth(&graph, order[:])] {   // the front node last
-        if ui.UiGraphNode(&ctx, &graph, node) {                    // the title bar drags it; any widget fits in the body
-            for each port: ui.UiGraphPin(&ctx, &graph, port)       // dragging a pin draws a cable, letting go over a pin it fits connects
+if ui_graph.UiGraph(&ctx, "Audio", &graph, &view) {                  // the canvas: it pans, selects cables and ties, takes Delete
+    for node in order[:ui_graph.GraphNodesByDepth(&graph, order[:])] {   // the front node last
+        if ui_graph.UiGraphNode(&ctx, &graph, node) {                    // the title bar drags it; any widget fits in the body
+            for each port: ui_graph.UiGraphPin(&ctx, &graph, port)       // dragging a pin draws a cable, letting go over a pin it fits connects
         }
     }
 }
-ui.UiGraphMinimap(&ctx, "map", &graph, &view)                      // the content span (nodes and view together) and the view in it; press or drag to move the view
+ui_graph.UiGraphMinimap(&ctx, "map", &graph, &view)                      // the content span (nodes and view together) and the view in it; press or drag to move the view
 ```
 - **Rules.** `GraphCanConnect` / `GraphConnect` answer with a `ConnectResult` (`OK`, `REPLACES`, `SAME_NODE`, `SAME_KIND`, `TYPE`, `DUPLICATE`, `FULL`, `CYCLE`). Defaults: an output goes to any
   number of inputs, an input takes one cable (a second replaces it, or is refused with `refuse_when_full`; `PortFlag.MERGE` takes any number, `.SINGLE` on an output limits it),
@@ -392,16 +392,16 @@ removed by Delete when selected; a double click on the ruler is a `RULER_DOUBLE_
 clips, to markers and to the playhead when they are within `view.snap_pixels` (8), else to the grid. Lanes, clips, the ruler and the playhead are drawn by `TimelineStyle` procs (`timeline_style.odin`, default in `default_style/timeline.odin`) from the model, only what is in view, so thousands of clips cost the ones on screen. Demo: `demo_common/demo_timeline.odin`.
 
 ## Colors in a text area
-`highlight.odin`: `ui.UiTextArea(..., highlight = ui.HighlightCode, highlight_user = &ui.HIGHLIGHT_ODIN)` draws the words of every row in view in the colors of what they
-are. A highlighter (`ui.TextHighlight`) cuts a row into `ui.TextSpan`s, each with a tag; the area declares a text per span, placed by the same measure as the caret. The
-default style has the colors of the tags `ui.SYNTAX_KEYWORD`, `_TYPE`, `_STRING`, `_NUMBER`, `_COMMENT` (`ui_default.SyntaxColor`). `HighlightCode` reads languages that
+`highlight.odin`: `ui_text.UiTextArea(..., highlight = ui_text.HighlightCode, highlight_user = &ui_text.HIGHLIGHT_ODIN)` draws the words of every row in view in the colors of what they
+are. A highlighter (`ui_text.TextHighlight`) cuts a row into `ui_text.TextSpan`s, each with a tag; the area declares a text per span, placed by the same measure as the caret. The
+default style has the colors of the tags `ui_text.SYNTAX_KEYWORD`, `_TYPE`, `_STRING`, `_NUMBER`, `_COMMENT` (`ui_default.SyntaxColor`). `HighlightCode` reads languages that
 look like C or Odin by a `HighlightLanguage` (keywords, types, the marks of comments, the quote of raw strings). What goes over several lines (a block comment, nested
 in Odin, a raw string) is carried from row to row in a `state` number: the area runs the highlighter over all rows once when the text changed and keeps the state of every
 row with its cached rows, so a frame only asks for the rows in view. A string in quotes ends with its row. Nothing is allocated; at most `AREA_SPANS` (96) spans a row.
 
 ## The output of a program
-`ansi.odin`: `ui.UiAnsiText(&ctx, output)` draws a text with the colors and styles its escape sequences ask for (what a compiler, a test runner or git writes): bold, dim,
-italic, the 16 colors (`ANSI_COLORS_DARK` / `ANSI_COLORS_LIGHT`, or a palette of the program), the 256 colors and a color by its parts. `ui.UiAnsiLine` draws one line and
+`ansi.odin`: `ui_terminal.UiAnsiText(&ctx, output)` draws a text with the colors and styles its escape sequences ask for (what a compiler, a test runner or git writes): bold, dim,
+italic, the 16 colors (`ANSI_COLORS_DARK` / `ANSI_COLORS_LIGHT`, or a palette of the program), the 256 colors and a color by its parts. `ui_terminal.UiAnsiLine` draws one line and
 carries the style to the next (`AnsiState`): for a long log declare only the lines in view with it. `AnsiNext` is the reader, run by run, for a program that wants the
 runs. The text is read every frame it is shown, nothing is kept or allocated. Bold and italic are the tags "strong" and "italic" on a text in the code face: the default style draws them in JetBrains Mono Bold, Italic and Bold Italic
 (`Face.MONO_STRONG`, `MONO_ITALIC`, `MONO_STRONG_ITALIC`). A ground behind a run is a rectangle of the kind FILL, underline the tag "underline". Every other escape sequence (moving the cursor,
@@ -410,8 +410,8 @@ clearing) is skipped: `UiAnsiText` shows a log. A program that moves the cursor 
 ## A screen of cells
 **Print by slices.** A program that writes a line at a time may call `AnsiScreenWrite` once per chunk: the cost is per byte and per control sequence, not per call (a cut letter or sequence is carried to the next call).
 
-`ansi_screen.odin`: `screen := ui.AnsiScreenMake(cells[:], 80, 24)`, `ui.AnsiScreenWrite(&screen, bytes)` (in any pieces: an escape sequence or a letter may be cut between two
-writes), `ui.UiAnsiScreen(&ctx, &screen)`. The caller owns the cells (`ui.AnsiCell`: a letter and its style), nothing is allocated. Read: letters (UTF-8, one cell each),
+`ansi_screen.odin`: `screen := ui_terminal.AnsiScreenMake(cells[:], 80, 24)`, `ui_terminal.AnsiScreenWrite(&screen, bytes)` (in any pieces: an escape sequence or a letter may be cut between two
+writes), `ui_terminal.UiAnsiScreen(&ctx, &screen)`. The caller owns the cells (`ui_terminal.AnsiCell`: a letter and its style), nothing is allocated. Read: letters (UTF-8, one cell each),
 `\r \n \b \t`, the cursor moves (`A B C D E F G H f d s u`, ESC 7 and 8), erasing (`J K X P @`, an erased cell keeps the ground that is set), inserting and deleting lines
 (`L M`), reverse index, reset, and the styles of `UiAnsiText`. Modes, titles and character sets are skipped. The lines that scroll off the top go to a history that the caller gives (`AnsiScreenMake(cells, columns, rows, history)`, a ring of rows: the oldest is lost
 when it is full, `ESC [ 3 J` empties it); the wheel over `UiAnsiScreen` scrolls the view back through it (`AnsiScreenScroll`, `AnsiScreenFollow`, `AnsiScreenViewCell`), and
@@ -423,9 +423,9 @@ draws on a clean screen (1049 saves the cursor and the style) and the screen as 
 cannot be scrolled back (`AnsiScreenAlternate`). Without room for it the sequences are skipped. The cursor is a block over its cell. `AnsiScreenRow` gives the text of a row (a test, a copy). Selection of the cells is not done.
 
 ## Editing commands for a text
-`textformat.odin`: what the buttons of an editor do to the text of a `ui.UiTextArea` or `ui.UiTextField` from outside of it. `ui.UiTextWrap(&ctx, id, buffer[:], &length,
+`textformat.odin`: what the buttons of an editor do to the text of a `ui_text.UiTextArea` or `ui.UiTextField` from outside of it. `ui_text.UiTextWrap(&ctx, id, buffer[:], &length,
 "**", "**")` puts marks around the selection (around the cursor when nothing is selected, the cursor between them) and takes them away when they are already there;
-`ui.UiTextLinePrefix(&ctx, id, buffer[:], &length, "- ")` does the same with a mark at the start of the line of the cursor; `ui.UiTextSelectionOf(&ctx, id)` gives the
+`ui_text.UiTextLinePrefix(&ctx, id, buffer[:], &length, "- ")` does the same with a mark at the start of the line of the cursor; `ui_text.UiTextSelectionOf(&ctx, id)` gives the
 selection. The widget gets the focus back, so the typing goes on, and the change is a step of its undo history.
 
 ## Selecting text that is read
@@ -446,7 +446,7 @@ paragraph with all of its runs and lines). Shift and a click extend the selectio
 text or a part is selected, and no text field is edited). The selection follows the pointer one frame behind. Shift with the arrows, Home or End moves its end by a letter, a line or to the end of its line (not while a text field is edited).
 
 ## Completion in a text area or field
-`complete.odin`: `inserted, item := ui.UiComplete(&ctx, "Message", buffer[:], &length, items[:])` right before the `ui.UiTextArea` of the same name: after a trigger
+`complete.odin`: `inserted, item := ui_text.UiComplete(&ctx, "Message", buffer[:], &length, items[:])` right before the `ui_text.UiTextArea` of the same name: after a trigger
 (`@` by default) at the start of a word, the items that contain what was typed since are offered in a list under the caret (at most `COMPLETE_ROWS`, 8). The arrows
 choose, Enter or a click writes the item in place of the typed word with a space after it, Escape closes the list for that word. The items that start with the word come
 first, then those that have it at the start of a part (after a dot, a dash, a slash, an underscore, a space or at a capital), then the others, in the order of the items
@@ -515,12 +515,17 @@ Pass `ui_default.PainterScale(&painter)` to the glue; the scale can change from 
 
 ## Layout of the folder
 ```
-ui.odin files   common, id, element (types), context (Begin/End/state), layout (Clay port), widgets, widgets_extra, style, render, rounded, graph* (node graph), ui_test.odin
+core files       package `ui`: common, id, element (types), context (Begin/End/state), layout (Clay port), widgets (+ _more, _extra, _combo), style, render, rounded, droplist, select, virtual, resize, text editing, nav, dragdrop, keymap, settings, icons, glyph, extension, ui_test.odin
+widgets/<name>/ one package per family of widgets, `ui_<name>`, each with its own tests: timeline (timeline, automation, curve, grid, history, points edit, clip body, overview), graph (node graph, cables, layout, copy, history), audio (knob, fader, meter, pads, value bar, device cards, mixer fader, mod matrix, frequency graph, waveform, piano roll, scale picker),
+                text (text area, highlight, completion, text format), rich (rich text, markdown), terminal (ansi, ansi screen), dock, tree, inspect (inspector), chart, color (color picker), date, picker (picker, dialogs), shortcut (shortcut editor, chords of the key map)
+harness/        `ui_harness`: the fake font, storage and frame helpers that the tests of the widget packages share (tests only, not built for the web)
 default_style/  the default style + Painter (themes, faces, icons), extra.odin (the look of widgets_extra)
 kit/            Painter and input over demo_kit (the demos use it)         glue_raylib/, glue_karl2d/   Painter + InputPoll for a plain program
 demo_common/    widgets, layout, styles demos with scripted input          demo_raylib/, demo_karl2d/   thin mains
 ```
-Run: `odin test .`, `odin test demo_common` (the scripts click real widgets), `odin run demo_raylib`, `odin run demo_karl2d`.
+The widget packages import the core (`import ui "../.."`), a core never imports a widget package: what a widget keeps in the context or in the style lives in an extension slot (`ui.UiExtension`, `ui.StyleExtension`, `extension.odin`), so the core stays free of widget types.
+A program imports the families it uses: `import ui_timeline "../immediate_ui/widgets/timeline"` and calls `ui_timeline.UiTimeline(&ctx, ...)`; core widgets stay `ui.UiButton`. A style of your own for a family: `ui_graph.GraphStyleOf(&style).draw_cable = MyCable`, `ui_timeline.TimelineStyleOf(&style)`.
+Run: `odin test .`, `odin test widgets/timeline` (one per family), `odin test demo_common` (the scripts click real widgets), `odin run demo_raylib`, `odin run demo_karl2d`.
 
 ## Testing the look
 Three levels: `odin test .` (layout and behavior with a fake font) and `odin test default_style` (the default style draws a frame of every widget into a painter that only counts: both themes, with and without icons), `odin test demo_common` (scripted clicks on real widgets, headless) and screen captures:
@@ -533,7 +538,7 @@ The ui demos draw with Inter, JetBrains Mono and the Lucide icons (`immediate_ui
 triple click selects a paragraph; 2: a third quick press starts again; 1: no selection by double click), `drag_start_distance` (5 pixels) and `drag_rest_distance` (4),
 `extend_modifier` (Shift: held with a click or an arrow it extends a selection). A program with a settings page writes them; the widgets read them every frame.
 
-`ui.UiTextInsert(&ctx, id, buffer, &length, text)` writes a text at the caret of a text field or area from a button (an emoji picker, a snippet), with the caret after it and one undo step.
+`ui_text.UiTextInsert(&ctx, id, buffer, &length, text)` writes a text at the caret of a text field or area from a button (an emoji picker, a snippet), with the caret after it and one undo step.
 
 Hotkeys are a `ui.KeyMap` (`keymap.odin`): for every `Action` (accept, cancel, the arrows, page up and down, copy, paste, undo, rename ...) `KEYMAP_SLOTS` (4) bindings, any one
 of which does it. A `Binding` is a device (`KEYBOARD`, `MOUSE`, `GAMEPAD`), a code (the program's own number for the key or the button) and `ctrl`, `alt`, `shift` that are

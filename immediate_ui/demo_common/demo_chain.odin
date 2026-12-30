@@ -1,10 +1,12 @@
 #+private file
 package demo_common
 
-// A track list and a device card of an audio program: `ui.UiTrackHeader` rows (colour strip, fold, name and kind, M / S / R, volume and pan bars, input) and `ui.UiDeviceCard` with a
+// A track list and a device card of an audio program: `ui_audio.UiTrackHeader` rows (colour strip, fold, name and kind, M / S / R, volume and pan bars, input) and `ui_audio.UiDeviceCard` with a
 // preset selector, sections divided by rules and a fold button. The script mutes a track and folds the card.
 
 import ui ".."
+import ui_audio "../widgets/audio"
+import ui_picker "../widgets/picker"
 import kit "../../demo_kit"
 
 @(private="package")
@@ -45,7 +47,7 @@ State :: struct {
     anchor: ui.Rect,
 }
 
-PARAMETERS: [8]ui.PickerItem = {{"Cutoff", "Filter"}, {"Resonance", "Filter"}, {"Drive", "Filter"}, {"Attack", "Envelope"}, {"Release", "Envelope"}, {"Rate", "LFO"}, {"Depth", "LFO"}, {"Gain", "Output"}}
+PARAMETERS: [8]ui_picker.PickerItem = {{"Cutoff", "Filter"}, {"Resonance", "Filter"}, {"Drive", "Filter"}, {"Attack", "Envelope"}, {"Release", "Envelope"}, {"Rate", "LFO"}, {"Depth", "LFO"}, {"Gain", "Output"}}
 
 state: State
 
@@ -62,28 +64,28 @@ draw :: proc(ctx: ^kit.Context) {
     c: ^ui.Context = &state.app.ctx
     if ui.UiPanel(c, "chain", {size = {ui.Fixed(640), ui.Fixed(430)}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(10), gap = 8}) {
         for i in 0 ..< TRACKS {
-            header: ui.TrackHeader = {
+            header: ui_audio.TrackHeader = {
                 name = NAMES[i], kind = KINDS[i], color = COLORS[i], selected = i == 1, mute = &state.mute[i], solo = &state.solo[i], arm = &state.arm[i] if i < 3 else nil,
                 volume = &state.volume[i], pan = &state.pan[i], inputs = INPUTS[:], input = &state.input[i],
             }
-            ui.UiTrackHeader(c, ui.UiFormat(c, "track%d", i), header)
+            ui_audio.UiTrackHeader(c, ui.UiFormat(c, "track%d", i), header)
         }
-        card: ui.DeviceCard = {title = "Filter", on = &state.on, folded = &state.folded, close = &state.closed, presets = PRESETS[:], preset = &state.preset}
-        if ui.UiDeviceCard(c, "card", card, {ui.Grow(), ui.Fit()}) {
-            if ui.UiDeviceSection(c, "filter", "Filter", false) {
+        card: ui_audio.DeviceCard = {title = "Filter", on = &state.on, folded = &state.folded, close = &state.closed, presets = PRESETS[:], preset = &state.preset}
+        if ui_audio.UiDeviceCard(c, "card", card, {ui.Grow(), ui.Fit()}) {
+            if ui_audio.UiDeviceSection(c, "filter", "Filter", false) {
                 if ui.UiRow(c, {gap = 14}) {
-                    ui.UiKnob(c, "Cutoff", &state.cutoff, 0, 1, 0.5, {ui.Fixed(52), ui.Fixed(52)}, "%.2f")
-                    ui.UiKnob(c, "Reson", &state.resonance, 0, 1, 0.5, {ui.Fixed(52), ui.Fixed(52)}, "%.2f")
+                    ui_audio.UiKnob(c, "Cutoff", &state.cutoff, 0, 1, 0.5, {ui.Fixed(52), ui.Fixed(52)}, "%.2f")
+                    ui_audio.UiKnob(c, "Reson", &state.resonance, 0, 1, 0.5, {ui.Fixed(52), ui.Fixed(52)}, "%.2f")
                 }
             }
-            if ui.UiDeviceSection(c, "drive", "Drive") { ui.UiKnob(c, "Drive", &state.drive, 0, 1, 0, {ui.Fixed(52), ui.Fixed(52)}, "%.2f") }
+            if ui_audio.UiDeviceSection(c, "drive", "Drive") { ui_audio.UiKnob(c, "Drive", &state.drive, 0, 1, 0, {ui.Fixed(52), ui.Fixed(52)}, "%.2f") }
         }
         if ui.UiRow(c, {gap = 10, align = {y = .CENTER}}) {
             if ui.UiButton(c, "Modulate...", {ui.Fixed(130), {}}) { state.picker_open = true }
             ui.UiLabelDim(c, ui.UiFormat(c, "target: %s", PARAMETERS[state.picked].name if state.picked >= 0 else "none"))
         }
     }
-    if picked := ui.UiPicker(c, "Parameters", &state.picker_open, PARAMETERS[:], state.query[:], &state.query_length, state.matches[:], state.anchor); picked >= 0 { state.picked = picked }
+    if picked := ui_picker.UiPicker(c, "Parameters", &state.picker_open, PARAMETERS[:], state.query[:], &state.query_length, state.matches[:], state.anchor); picked >= 0 { state.picked = picked }
     ui_demo_end(&state.app)
     // the rectangles are those of the frame that was just laid out: the picker of the next frame opens under the button
     if rect, found := ui.UiElementRect(c, ui.UiIdPath("chain", "Modulate...")); found { state.anchor = rect }
