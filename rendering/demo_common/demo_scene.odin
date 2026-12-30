@@ -367,6 +367,22 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.list.overlay_count == 0 && state.list.line_count == 0 && state.list.label_count == 0 }, "the overlay and label switches empty the list"),
     kit.Click(rowCenter(.OVERLAYS)),
     kit.Click(rowCenter(.LABELS)),
+    // the AO resolution: HALF, AUTO (it times the passes and decides), FULL again, through the panel's button
+    kit.Click(rowCenter(.AO_RESOLUTION)),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return state.settings.ao_resolution == .HALF && (!ready() || scene_drawer.occlusion_half == nil || (scene_drawer.occlusion() && scene_drawer.occlusion_half()))
+    }, "the ambient occlusion is made at half resolution when HALF is asked"),
+    kit.Click(rowCenter(.AO_RESOLUTION)),
+    kit.Wait(rlight.GTAO_AUTO_WARM + rlight.GTAO_AUTO_SAMPLES + 5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return state.settings.ao_resolution == .AUTO && (!ready() || scene_drawer.occlusion == nil || state.ao_auto.decided)
+    }, "AUTO has timed the passes and decided"),
+    kit.Click(rowCenter(.AO_RESOLUTION)),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return state.settings.ao_resolution == .FULL && (!ready() || scene_drawer.occlusion_half == nil || !scene_drawer.occlusion_half())
+    }, "and FULL again"),
     // the camera turns with the left button
     kit.Drag({760, 400}, {900, 380}, 20),
     kit.Wait(3),
