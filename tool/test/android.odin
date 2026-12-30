@@ -196,8 +196,13 @@ androidDemoDefinesTest :: proc(t: ^testing.T) {
 androidDemoOfTest :: proc(t: ^testing.T) {
     testing.expect_value(t, androidDemoOf("demo_common"), "")
     testing.expect_value(t, androidDemoOf("tilemap/glue_raylib"), "")
-    testing.expect_value(t, androidDemoOf("tilemap/demo_common"), "tilemap/demo_raylib")
-    testing.expect_value(t, androidDemoOf("tilemap/demo_common", "karl2d"), "tilemap/demo_karl2d")
+    // the demos are looked for on disk: a slim worktree without tilemap has none to find (SKIPPED says so, the full checkout runs it)
+    if os.exists("tilemap/demo_raylib") {
+        testing.expect_value(t, androidDemoOf("tilemap/demo_common"), "tilemap/demo_raylib")
+        testing.expect_value(t, androidDemoOf("tilemap/demo_common", "karl2d"), "tilemap/demo_karl2d")
+    } else {
+        fmt.println("SKIPPED: tilemap is not checked out (slim worktree)")
+    }
     testing.expect_value(t, androidDemoOf("nowhere_at_all/demo_common"), "")
     testing.expect_value(t, androidSkipReason("box3d_physics/demo_common", "box3d_physics/demo_common  slow\n"), "slow")
 }

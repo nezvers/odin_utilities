@@ -318,9 +318,18 @@ main :: proc() {
     }
     if skips > 0 {
         fmt.printfln("all %d packages passed, %d tests skipped (the `skip` lines say why) (%.1f s)", len(order), skips, seconds)
-        return
+    } else {
+        fmt.printfln("all %d packages passed (%.1f s)", len(order), seconds)
     }
-    fmt.printfln("all %d packages passed (%.1f s)", len(order), seconds)
+    if slimWorktree() && !all && len(explicit) == 0 {
+        fmt.println("slim worktree: only the folders it has were tested; the packages elsewhere that import a changed one are tested on main after the merge (the same command there: --since <main before the merge> --committed)")
+    }
+}
+
+// A worktree made by `tool/worktree -- new <name> <folder>...` has a state file in its git folder
+slimWorktree :: proc() -> bool {
+    lines: [dynamic]string = gitLines({"git", "rev-parse", "--absolute-git-dir"})
+    return len(lines) == 1 && os.exists(fmt.tprintf("%s/slim_state.txt", strings.trim_space(lines[0])))
 }
 
 fail :: proc(message: string) {
