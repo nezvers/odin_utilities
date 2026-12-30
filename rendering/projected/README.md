@@ -10,6 +10,6 @@ A draw list of screen space shapes: `Begin` takes a `View` (eye, directions, len
 
 Known limits: painter's algorithm only (a long triangle that pierces another is drawn wrong), flat shading with one sun, no transparency sorting.
 
-Labels on the GPU (`world_text.odin`): `ListText(&list, true)` leaves the labels to a GPU drawer (the kit skips them); `TextAtlasBake(&atlas, font_bytes, TEXT_PIXEL_HEIGHT, pixels)` rasterizes printable ASCII from the outlines (vector_font) into an RGBA8 atlas of coverage and distance, `TextGlyphs(&list, &atlas, out)` lays the labels out into glyph quads at their world anchors for rendering/shaders `world_text.glsl` (the glues' `WorldText`).
+Labels on the GPU (`world_text.odin`): `ListText(&list, true)` leaves the labels to a GPU drawer (the kit skips them); `TextAtlasBake(&atlas, font_bytes, TEXT_PIXEL_HEIGHT, pixels)` rasterizes printable ASCII from the outlines of a TrueType font (glyf outlines; read by `font.odin`, no other library) into an RGBA8 atlas of coverage and distance, `TextGlyphs(&list, &atlas, out)` lays the labels out into glyph quads at their world anchors for rendering/shaders `world_text.glsl` (the glues' `WorldText`).
 
 Part of the [rendering](../README.md) collection.

@@ -63,8 +63,12 @@ need to look right. Each step keeps the box3d pictures as stored.
 - [x] (done 2026-12-30: `rscene.Measure` in `scene/measure.odin`, the Scene demo's `R_MEASURE`, box3d's `B3_MEASURE` over it) Step 5: the measure mode (box3d `demo_common/measure.odin`) moves to rendering's demo; box3d keeps a sample to measure with it.
 - [x] (done 2026-12-30: box3d's code was already a layer since steps 1 to 3; its script and page script keep only what box3d feeds the drawer, the AO resolution checks moved to the Scene script) Step 6: box3d keeps only feeding the scene plus its sample needs (edge classification, ground naming, hull edges, edge convexity, edge
   alpha); the rendering checks leave its script where rendering's script covers them.
-- (high) Step 7: rendering imports only raylib and Karl2D: `projected` bakes its label atlas with `vector_font` and `model_io` imports
-  `make_directories` today; demos keep `demo_kit`.
+- [x] (done 2026-12-30: `projected/font.odin` reads the TrueType tables of a label bake and rasterizes with the exact sweep, curves cut where
+  they turn (a few edge texels moved by 1 of 255); the model_io test makes its folder with `os.make_directory_all`) Step 7: `projected` and
+  `model_io` stop importing `vector_font` and `make_directories`; demos keep `demo_kit`.
+- (high) Step 8: `model_io` and the renderers demo still import `gltf_models` (the glTF reading, about 1 000 lines plus the glTF2 parser
+  it wraps; ten packages import it): the reading moves into a rendering piece (`rendering/gltf`), `gltf_models` keeps its demos and glues and
+  imports it, and rendering then imports nothing but raylib and Karl2D.
 
 ## Review of the frame (2026-12-29)
 
