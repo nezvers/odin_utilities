@@ -49,6 +49,10 @@ SceneInputs :: struct {
 SceneStage :: enum {
     OPAQUE,         // after the opaque shapes and models, before the sky: depth test and writes on, no blending
     TRANSPARENT,    // after the transparent shapes and blended parts: depth test on, writes off, premultiplied alpha blending
+    SHADOW,         // once per cascade of the sun's shadow map (only when the frame has shadows), its framebuffer and viewport bound: draw the casters
+                    // depth only with `view.light` as the shapes' casters do (clip xy = rows 0 and 1 . world, depth 2 z - 1 with z = row 2 . world)
+    DEPTH,          // in the ambient occlusion's depth prepass (only when the frame makes one: `hook.depth`, the occlusion or overlays), the scene's
+                    // matrices set: write the linear view depth, `dot(world - eye, look)` of `frame`, as the colour (the depth test and writes are on)
 }
 
 // What the hook draws with. rlgl's projection and modelview are the scene's, so raylib's 3D calls (`DrawCube`, a mesh with its own
@@ -63,6 +67,13 @@ SceneHookView :: struct {
     linear:       bool,                 // the target is the float one: write linear light, it is tone mapped once after (else display colours)
     multisampled: bool,
     depth:        u32,                  // the linear view depth of the opaque shapes (R32F, the AO prepass) for soft edges; 0 when the frame made none
+    // what a receiver of the sun's shadow binds: `ibl` (the sky atlas, whose row `rscene.SHADOW_ROW` holds the cascades) and `shadow` (the depth
+    // texture, a hardware compare sampler); the shapes' text reads them with `r_shadow` (rendering/shaders `SHAPES_GLSL`, `R_IBL_TEXEL`, `R_SHADOW_TAP`)
+    ibl:          u32,
+    shadow:       u32,
+    shadow_count: int,                  // cascades of this frame, 0: no shadows (the map is 1 x 1)
+    light:        [4][4]f32,            // stage SHADOW: the rows of the cascade `cascade` (row 3 is 0, 0, 1, 0 as the shapes' casters take it)
+    cascade:      int,
 }
 
 // The caller's own draws inside the scene, called once per stage
@@ -372,6 +383,8 @@ SceneDrawer :: struct {
     tone_used: bool,                    // the last SceneDraw went through it
     msaa_used: bool,                    // and its float target was multisampled
     prepass_used: bool,                 // and the opaque shapes went depth only into its samples first
+    hook:      SceneHook,               // of the running SceneDraw, for the stages inside the shadow and depth passes
+    hook_view: SceneHookView,
 }
 
 @(private)
@@ -576,6 +589,17 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneM
             sceneModelsCast(r, models, &light)
         }
     }
+    if r.hook.draw != nil {
+        for c in 0 ..< s.count {
+            ShadowMapCascade(&r.shadow, c, s.count)
+            view: SceneHookView = r.hook_view
+            view.stage = .SHADOW
+            view.cascade = c
+            view.light = {s.fits[c].rows[0], s.fits[c].rows[1], s.fits[c].rows[2], {0, 0, 1, 0}}
+            rlgl.DisableBackfaceCulling()
+            sceneHookCall(r, r.hook, view)
+        }
+    }
     rlgl.EnableBackfaceCulling()
     rlgl.DisableDepthTest()
     ShadowMapEnd(&r.shadow)
@@ -632,6 +656,12 @@ sceneDrawDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneMod
         rlgl.DisableShader()
     }
     sceneModelsDraw(r, models, .DEPTH, frame, view_proj)
+    if r.hook.draw != nil {
+        view: SceneHookView = r.hook_view
+        view.stage = .DEPTH
+        view.frame = frame
+        sceneHookCall(r, r.hook, view)
+    }
     rlgl.EnableBackfaceCulling()
     AoDepthEnd(&r.ao)
 }
@@ -683,6 +713,7 @@ sceneHookCall :: proc(r: ^SceneDrawer, hook: SceneHook, view: SceneHookView) {
     rlgl.DisableShader()
     rlgl.EnableDepthTest()
     rlgl.EnableBackfaceCulling()
+    if view.stage == .SHADOW || view.stage == .DEPTH { return }
     if view.stage == .OPAQUE {
         rl.EndBlendMode()
         rlgl.EnableDepthMask()
@@ -712,8 +743,14 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     shadow: rscene.Shadow = rscene.ShadowFit(frame, aspect, inputs.shadow)
     texels: [rscene.SHADOW_TEXELS][4]f32 = rscene.ShadowTexels(shadow, frame)
     rlgl.UpdateTexture(r.ibl, 0, rscene.SHADOW_ROW, rscene.SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
-    if shadow.count > 0 { sceneDrawShadows(r, scene, inputs.models, shadow) }
     projection: matrix[4, 4]f32 = scenePerspective(frame.fov_degrees, aspect, frame.near, frame.far)
+    r.hook = inputs.hook
+    r.hook_view = {
+        frame = frame, view = frame.view, projection = projection, width = width, height = height,
+        ibl = r.ibl, shadow_count = shadow.count,
+    }
+    if shadow.count > 0 { sceneDrawShadows(r, scene, inputs.models, shadow) }
+    r.hook_view.shadow = r.shadow.texture
     view_proj: rl.Matrix = rl.Matrix(projection * frame.view)
     r.ao.result = 0
     overlays: []rp.Overlay = inputs.overlays if r.overlays_ok else nil
@@ -781,6 +818,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     hook_view: SceneHookView = {
         stage = .OPAQUE, frame = shading, view = frame.view, projection = projection, width = width, height = height,
         linear = hdr, multisampled = msaa, depth = r.ao.depth.texture if depth_ok else 0,
+        ibl = r.ibl, shadow = r.shadow.texture, shadow_count = shadow.count,
     }
     sceneHookCall(r, inputs.hook, hook_view)
     sceneDrawSky(r, shading, view_proj, aspect)

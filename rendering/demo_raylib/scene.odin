@@ -66,6 +66,7 @@ sceneRender :: proc(inputs: demo_common.SceneInputs, width, height: int, backgro
 // The demo's markers (demo_common HOOK_*) with raylib's own 3D calls: the drawer has set rlgl's matrices to the scene's
 @(private = "file")
 sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
+    if view.stage != .OPAQUE && view.stage != .TRANSPARENT { return }
     seen: ^demo_common.SceneHookSeen = &demo_common.scene_hook_seen
     seen.linear = view.linear
     seen.depth = view.depth != 0

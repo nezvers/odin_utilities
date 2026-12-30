@@ -58,6 +58,10 @@ SceneInputs :: struct {
 SceneStage :: enum {
     OPAQUE,         // after the opaque shapes and models, before the sky: an opaque material is depth tested and written
     TRANSPARENT,    // after the transparent shapes and blended parts: a blended material (`R3d_Material.blend`) writes no depth
+    SHADOW,         // once per cascade of the layer's sun shadow (only when the frame has shadows), inside `r3d_shadow_begin`: `r3d_draw_*` casts depth only,
+                    // from the light (the layer's camera is the light there: a shader that needs the viewer gets it from `view.camera`)
+    DEPTH,          // in the ambient occlusion's depth prepass (only when the frame makes one: `hook.depth`, the occlusion or overlays), inside a scene of
+                    // the camera: write the linear view depth, `-(view * world).z`, as the colour
 }
 
 // What the hook draws with: it is called inside the layer's scene of the target (`r3d_begin_scene` with `camera` and `environment`), so
@@ -73,6 +77,7 @@ SceneHookView :: struct {
     linear:       bool,                     // the target is the float one: write linear light, it is tone mapped once after (else display colours)
     multisampled: bool,
     depth:        k2.Texture,               // the linear view depth of the opaque shapes (R32F, the AO prepass, 0 is the sky) for soft edges; zero when the frame made none
+    cascade:      int,                      // stage SHADOW: the cascade being drawn
 }
 
 // The caller's own draws inside the scene, called once per stage
@@ -122,6 +127,8 @@ SceneDrawer :: struct {
     model_depth:  k2.R3d_Shader,
     model_buffers: [SCENE_MODELS_MAX]k2.R3d_Instance_Buffer,   // one instance each: the placement of a model of this frame
     model_capacity: int,
+    hook:        SceneHook,                             // of the running SceneDraw, for the stages inside the shadow and depth passes
+    hook_view:   SceneHookView,
 }
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
@@ -315,6 +322,13 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneM
             k2.r3d_draw_buffer(mesh, material, r.opaque[kind], len(opaque))
         }
         sceneModelsCast(r, models, model_count)
+        if r.hook.draw != nil {
+            view: SceneHookView = r.hook_view
+            view.stage = .SHADOW
+            view.cascade = c
+            view.environment = environment
+            r.hook.draw(r.hook.data, view)
+        }
     }
     k2.r3d_shadow_end()
     return true
@@ -389,6 +403,12 @@ sceneDrawDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneMod
         k2.r3d_draw_buffer(r.triangle if kind == .TRIANGLE else r.cube, material, r.opaque[kind], len(opaque))
     }
     sceneModelsDraw(r, models, model_count, .DEPTH, frame)
+    if r.hook.draw != nil {
+        view: SceneHookView = r.hook_view
+        view.stage = .DEPTH
+        view.frame = frame
+        r.hook.draw(r.hook.data, view)
+    }
     k2.r3d_end_scene()
 }
 
@@ -472,6 +492,8 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
             if len(selected) > 0 { k2.r3d_instance_buffer_update(r.selected[kind], 0, raw_data(selected), len(selected)) }
         }
     }
+    r.hook = inputs.hook
+    r.hook_view = {frame = frame, camera = camera, environment = environment, width = width, height = height}
     r.ao.result = {}
     depth_ok: bool = false
     if (frame.ao || len(overlays) > 0 || len(edges) > 0 || (inputs.hook.draw != nil && inputs.hook.depth)) && r.ao_ok && AoFit(&r.ao, width, height) {

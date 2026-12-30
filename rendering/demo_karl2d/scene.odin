@@ -76,6 +76,7 @@ sceneRender :: proc(inputs: demo_common.SceneInputs, width, height: int, backgro
 // The demo's markers (demo_common HOOK_*) with the layer's own draws: the hook runs inside the drawer's scene
 @(private = "file")
 sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
+    if view.stage != .OPAQUE && view.stage != .TRANSPARENT { return }
     seen: ^demo_common.SceneHookSeen = &demo_common.scene_hook_seen
     seen.linear = view.linear
     seen.depth = view.depth != {}

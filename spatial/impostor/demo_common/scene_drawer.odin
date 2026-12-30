@@ -24,6 +24,7 @@ ImpostorSceneInputs :: struct {
     meshes:  []im.MeshInstance,
     eye:     [3]f32,
     sunlit:  bool,                  // false: the sun's part of the plants' light left out (the comparison of the script)
+    casts:   bool,                  // the plants cast shadows and enter the occlusion's depth (the hook's SHADOW and DEPTH stages)
 }
 
 // What the framework's hook was handed in the last frame
@@ -32,6 +33,8 @@ ImpostorSceneSeen :: struct {
     linear: bool,   // into the float target
     cards:  int,    // cards and meshes it drew
     meshes: int,
+    shadow_casts: int,   // calls of the SHADOW stage (one a cascade) and of the DEPTH stage that drew the plants
+    depth_casts:  int,
 }
 
 impostor_scene_seen: ImpostorSceneSeen
