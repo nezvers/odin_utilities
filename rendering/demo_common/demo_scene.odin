@@ -151,9 +151,12 @@ update :: proc(ctx: ^kit.Context) {
     mouse: kit.Vec2 = input.mouse_position
     panel_bottom: f32 = PANEL_Y + f32(len(Row)) * ROW_HEIGHT
     over: bool = !ctx.ui_hover && !(mouse.x < PANEL_X + PANEL_WIDTH + 10 && mouse.y < panel_bottom)
-    if kit.MousePressed(input, .LEFT) || kit.MousePressed(input, .RIGHT) || kit.MousePressed(input, .MIDDLE) { state.dragging = over }
+    pressed: bool = kit.MousePressed(input, .LEFT) || kit.MousePressed(input, .RIGHT) || kit.MousePressed(input, .MIDDLE)
+    if pressed { state.dragging = over }
     if !(kit.MouseDown(input, .LEFT) || kit.MouseDown(input, .RIGHT) || kit.MouseDown(input, .MIDDLE)) { state.dragging = false }
-    if state.dragging && (input.mouse_delta.x != 0 || input.mouse_delta.y != 0) {
+    // the frame of the press does not turn: its delta is the jump from wherever the mouse was (a script's drag starts there), so the view
+    // would depend on the click before it
+    if state.dragging && !pressed && (input.mouse_delta.x != 0 || input.mouse_delta.y != 0) {
         if kit.MouseDown(input, .LEFT) {
             rcam.CameraOrbit(&state.camera, -input.mouse_delta.x * 0.01, input.mouse_delta.y * 0.01)
         } else {
@@ -367,6 +370,22 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.list.overlay_count == 0 && state.list.line_count == 0 && state.list.label_count == 0 }, "the overlay and label switches empty the list"),
     kit.Click(rowCenter(.OVERLAYS)),
     kit.Click(rowCenter(.LABELS)),
+    // the AO resolution: HALF, AUTO (it times the passes and decides), FULL again, through the panel's button
+    kit.Click(rowCenter(.AO_RESOLUTION)),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return state.settings.ao_resolution == .HALF && (!ready() || scene_drawer.occlusion_half == nil || (scene_drawer.occlusion() && scene_drawer.occlusion_half()))
+    }, "the ambient occlusion is made at half resolution when HALF is asked"),
+    kit.Click(rowCenter(.AO_RESOLUTION)),
+    kit.Wait(rlight.GTAO_AUTO_WARM + rlight.GTAO_AUTO_SAMPLES + 5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return state.settings.ao_resolution == .AUTO && (!ready() || scene_drawer.occlusion == nil || state.ao_auto.decided)
+    }, "AUTO has timed the passes and decided"),
+    kit.Click(rowCenter(.AO_RESOLUTION)),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return state.settings.ao_resolution == .FULL && (!ready() || scene_drawer.occlusion_half == nil || !scene_drawer.occlusion_half())
+    }, "and FULL again"),
     // the camera turns with the left button
     kit.Drag({760, 400}, {900, 380}, 20),
     kit.Wait(3),

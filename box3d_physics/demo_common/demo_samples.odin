@@ -10,7 +10,6 @@ import "core:strings"
 import b3 "../box3d"
 import b3_odin ".."
 import b3_kit "../kit"
-import rlight "../../rendering/lighting"
 import _ "../samples/benchmark"
 import _ "../samples/bodies"
 import _ "../samples/character"
@@ -174,8 +173,9 @@ script_head: []kit.Step = {
     kit.Wait(1),
     // the pictures are made at full resolution: Auto chooses by the time the GPU takes, which depends on what else runs on the machine
     // (on a busy GPU some stored pictures came out at half resolution and differed at every depth edge); the AO steps below test Auto.
-    // They are not dithered either: a dithered PNG is about four times larger, and every look change stores them all again
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return b3_odin.gpu_render.dither }, "the tone map pass dithers by default"),
+    // They are not dithered either: a dithered PNG is about four times larger, and every look change stores them all again. What the drawer
+    // does with the settings (AO, its resolution, tone map, MSAA, prepass) is checked by rendering's Scene demo; this script checks what box3d
+    // feeds it (shapes, selection, overlays, edges, labels, the sky bake of its settings)
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         b3_odin.gpu_render.ao_resolution = .FULL
         b3_odin.gpu_render.dither = false
@@ -220,14 +220,6 @@ script_head: []kit.Step = {
     kit.Capture("box3d_physics_render_cascaded"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || b3_odin.gpu_sky.environment.version > 1 }, "a new sun bakes the IBL again"),
-    // ambient occlusion: on by default as in the official samples (where the drawer has it), off with its checkbox
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.GPU_RENDER_DEFAULT.ao || scene_drawer.occlusion()
-    }, "the ambient occlusion is made by default"),
-    // the official order on the desktop: the scene into a float target, the transparent shapes blended in linear light, one tone map pass
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || scene_drawer.tone_mapped == nil || scene_drawer.tone_mapped() }, "the scene is tone mapped once from a float target"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || scene_drawer.multisampled == nil || scene_drawer.multisampled() }, "the float target is multisampled (4 samples, resolved before the tone map)"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || scene_drawer.prepassed == nil || scene_drawer.prepassed() }, "the opaque shapes go depth only into the samples before they are shaded"),
     // depth aware lines and points: where the drawer has the occlusion it has the overlays (they read its prepass); this sample draws lines
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_overlays && len(b3_odin.GpuOverlays()) > 0)
@@ -240,36 +232,6 @@ script_head: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_text && b3_odin.GpuTextList().text_gpu)
     }, "the labels are drawn by the GPU with a halo, anchored in the world"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        b3_odin.gpu_render.ao_resolution = .AUTO
-        return true
-    }, "the automatic AO resolution is chosen"),
-    kit.Wait(rlight.GTAO_AUTO_WARM + rlight.GTAO_AUTO_SAMPLES + 5),
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return !drawer_ready || scene_drawer.occlusion == nil || b3_odin.gpu_ao_auto.decided
-    }, "the automatic AO resolution has measured the passes and decided"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        b3_odin.gpu_render.ao_resolution = .FULL
-        return true
-    }, "full resolution ambient occlusion is chosen"),
-    kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return !drawer_ready || scene_drawer.occlusion_half == nil || (scene_drawer.occlusion() && !scene_drawer.occlusion_half())
-    }, "the ambient occlusion is made at full resolution"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        b3_odin.gpu_render.ao_resolution = .HALF
-        return true
-    }, "half resolution ambient occlusion is chosen"),
-    kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        return !drawer_ready || scene_drawer.occlusion_half == nil || scene_drawer.occlusion_half()
-    }, "the ambient occlusion is made at half resolution"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool {
-        b3_odin.gpu_render.ao = false
-        return true
-    }, "the ambient occlusion is switched off"),
-    kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || scene_drawer.occlusion == nil || !scene_drawer.occlusion() }, "no ambient occlusion is made when it is off"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         b3_odin.HostRenderReset(host)
         return true
@@ -343,24 +305,14 @@ buildScript :: proc "contextless" () {
             webNoteKinds()
             return !drawer_ready || web_kinds_drawn >= {.SPHERE, .CAPSULE, .TRIANGLE}
         }, "spheres, capsules and triangles were drawn on the GPU (their shaders ran in the browser)")
+        // the drawer's passes in the browser (AO, tone map, MSAA) are checked by the page of rendering's Scene demo
         script_buffer[count + 1] = kit.Check(proc(ctx: ^kit.Context) -> bool {
-            return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.GPU_RENDER_DEFAULT.ao || scene_drawer.occlusion()
-        }, "the ambient occlusion is made in the browser (its passes compiled)")
-        script_buffer[count + 2] = kit.Check(proc(ctx: ^kit.Context) -> bool {
             return !drawer_ready || scene_drawer.occlusion == nil || b3_odin.gpu_overlays
         }, "the depth aware lines and points are drawn in the browser (their program compiled)")
-        script_buffer[count + 3] = kit.Check(proc(ctx: ^kit.Context) -> bool {
+        script_buffer[count + 2] = kit.Check(proc(ctx: ^kit.Context) -> bool {
             return !drawer_ready || scene_drawer.occlusion == nil || (b3_odin.gpu_text && b3_odin.GpuTextList().text_gpu)
         }, "the labels are drawn in the browser (the text program compiled, the atlas baked)")
-        // Karl2D's half float scene target needs only EXT_color_buffer_float, which the test browsers have
-        script_buffer[count + 4] = kit.Check(proc(ctx: ^kit.Context) -> bool {
-            return !drawer_ready || scene_drawer.tone_mapped == nil || scene_drawer.tone_mapped()
-        }, "the scene is tone mapped once from a float target in the browser")
-        // WebGL 2 multisamples a half float renderbuffer with the same extension
-        script_buffer[count + 5] = kit.Check(proc(ctx: ^kit.Context) -> bool {
-            return !drawer_ready || scene_drawer.multisampled == nil || scene_drawer.multisampled()
-        }, "the float target is multisampled in the browser")
-        count += 6
+        count += 3
         demo_samples.script = script_buffer[:count]
         demos = {demo_samples}
         return
