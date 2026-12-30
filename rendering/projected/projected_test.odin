@@ -218,3 +218,54 @@ test_world_unit_sizes_turn_into_pixels_on_the_screen :: proc(t: ^testing.T) {
     testing.expect_value(t, lines[1].thickness, 3)
     testing.expect(t, abs(dots[0].size - 0.2 * pixels_per_unit) < 1e-3, "a world size is pixels at the point's depth")
 }
+
+// The label font reader: bytes that are not a TrueType font are refused, a glyph comes out as curves that each go one way along x and y (what
+// the coverage sweep counts on), and the middle of a stem drawn large is fully covered while a ring's hole stays empty
+@(test)
+test_label_font_reads_monotonic_curves_and_covers_exactly :: proc(t: ^testing.T) {
+    font: LabelFont
+    garbage: [64]u8
+    testing.expect(t, !labelFontInit(&font, garbage[:]))
+    whole: []u8 = TEST_FONT
+    testing.expect(t, !labelFontInit(&font, whole[:200]), "a cut file has no tables")
+    testing.expect(t, labelFontInit(&font, TEST_FONT))
+    testing.expect(t, font.ascent > 0 && font.descent < 0)
+    curves: [512]LabelCurve
+    for character in ([]rune{'O', 'S', '@'}) {
+        count, ok := labelFontGlyphCurves(&font, labelFontGlyph(&font, character), curves[:])
+        testing.expect(t, ok && count > 4, "the glyph has an outline")
+        for curve in curves[:count] {
+            for axis in 0 ..< 2 {
+                low: f32 = min(curve.p0[axis], curve.p2[axis]) - 1e-4
+                high: f32 = max(curve.p0[axis], curve.p2[axis]) + 1e-4
+                testing.expect(t, curve.p1[axis] >= low && curve.p1[axis] <= high, "a piece turns inside its span")
+            }
+        }
+    }
+    _, tiny_ok := labelFontGlyphCurves(&font, labelFontGlyph(&font, 'S'), curves[:2])
+    testing.expect(t, !tiny_ok, "too little room is said, not overrun")
+
+    // 'I' and 'O' at 100 pixels per em: the middle of the 'I' stem is ink, the middle of the 'O' is its hole
+    SIZE :: 100
+    bitmap: [SIZE * SIZE]u8
+    for character in ([]rune{'I', 'O'}) {
+        glyph: int = labelFontGlyph(&font, character)
+        low, high, has_box := labelFontGlyphBox(&font, glyph)
+        testing.expect(t, has_box)
+        count, _ := labelFontGlyphCurves(&font, glyph, curves[:])
+        // the em origin so that the glyph box starts at pixel 0 (y down on the bitmap)
+        labelCurvesRasterize(curves[:count], SIZE, {-low.x * SIZE, high.y * SIZE}, bitmap[:], SIZE, SIZE)
+        middle_x: int = int((high.x - low.x) * SIZE * 0.5)
+        middle_y: int = int((high.y - low.y) * SIZE * 0.5)
+        middle: u8 = bitmap[middle_y * SIZE + middle_x]
+        if character == 'I' {
+            testing.expect_value(t, middle, 255)
+        } else {
+            testing.expect_value(t, middle, 0)
+        }
+        testing.expect_value(t, bitmap[SIZE * SIZE - 1], 0)         // outside the box
+    }
+    space: int = labelFontGlyph(&font, ' ')
+    _, _, space_box := labelFontGlyphBox(&font, space)
+    testing.expect(t, !space_box && labelFontAdvance(&font, space) > 0, "a space only moves the pen")
+}
