@@ -136,6 +136,8 @@ State :: struct {
     walk:        int,              // the index of its walk
     walk_time:   f32,
     sample:      rsamples.Sample,  // the Bumpy sample behind the torus model
+    hook:        bool,             // the markers drawn through the drawer's hook
+    hook_pixels: [2][]u8,          // the drawer's picture without and with them
 }
 
 state: ^State
@@ -271,6 +273,7 @@ finit :: proc(ctx: ^kit.Context) {
     if state.drawer_ready { scene_drawer.unload() }
     rsamples.SampleDestroy(&state.torus)
     modelsDestroy()
+    for pixels in state.hook_pixels { delete(pixels) }
     free(state)
     state = nil
 }
@@ -391,6 +394,7 @@ draw :: proc(ctx: ^kit.Context) {
             labels = list if list.text_gpu else nil,
             outline = state.outline && state.extras.outline,
             models = places[:place_count],
+            hook = state.hook,
         }
         if timed {
             // what was queued before is not counted, the GPU work of the render is
@@ -443,6 +447,48 @@ drawPanel :: proc(ctx: ^kit.Context) {
 }
 
 ready :: proc() -> bool { return state.drawer_ready }
+
+// The drawer's picture into `state.hook_pixels[i]` (made at the screen's size); false without a read
+hookRead :: proc(ctx: ^kit.Context, i: int) -> bool {
+    if scene_drawer.read == nil { return false }
+    size: int = int(ctx.screen.x) * int(ctx.screen.y) * 4
+    if len(state.hook_pixels[i]) != size {
+        delete(state.hook_pixels[i])
+        state.hook_pixels[i] = make([]u8, size)
+    }
+    return scene_drawer.read(state.hook_pixels[i])
+}
+
+// The colour at the screen point of `p` in a picture read by `hookRead`
+hookPixel :: proc(ctx: ^kit.Context, pixels: []u8, p: Vec3) -> [3]int {
+    // the drawer's own projection of the frame (rp.ViewToScreen is the kit's screen list, another convention)
+    v: [4]f32 = state.frame.view * [4]f32{p.x, p.y, p.z, 1}
+    f: f32 = 1 / math.tan(state.frame.fov_degrees * math.RAD_PER_DEG * 0.5)
+    aspect: f32 = ctx.screen.x / ctx.screen.y
+    ndc: [2]f32 = {f / aspect * v.x / -v.z, f * v.y / -v.z}
+    width: int = int(ctx.screen.x)
+    x: int = clamp(int((ndc.x + 1) * 0.5 * ctx.screen.x), 0, width - 1)
+    y: int = clamp(int((1 - ndc.y) * 0.5 * ctx.screen.y), 0, int(ctx.screen.y) - 1)
+    i: int = (y * width + x) * 4
+    return {int(pixels[i]), int(pixels[i + 1]), int(pixels[i + 2])}
+}
+
+// The markers of the hook against the picture without them: the cube shows its own colour, the translucent box tints what is behind it
+// toward blue, and the twins under the ground leave their pixels as they were (the depth test against the shapes)
+hookShows :: proc(ctx: ^kit.Context) -> bool {
+    off: []u8 = state.hook_pixels[0]
+    on: []u8 = state.hook_pixels[1]
+    cube_off, cube_on := hookPixel(ctx, off, HOOK_CUBE), hookPixel(ctx, on, HOOK_CUBE)
+    pane_off, pane_on := hookPixel(ctx, off, HOOK_PANE), hookPixel(ctx, on, HOOK_PANE)
+    hidden_cube_off, hidden_cube_on := hookPixel(ctx, off, HOOK_CUBE_HIDDEN), hookPixel(ctx, on, HOOK_CUBE_HIDDEN)
+    hidden_pane_off, hidden_pane_on := hookPixel(ctx, off, HOOK_PANE_HIDDEN), hookPixel(ctx, on, HOOK_PANE_HIDDEN)
+    far :: proc(a, b: [3]int) -> int { return max(abs(a.r - b.r), abs(a.g - b.g), abs(a.b - b.b)) }
+    fmt.printfln("[DEMO TEST] hook: cube %v -> %v, translucent box %v -> %v, hidden cube %v -> %v, hidden box %v -> %v",
+        cube_off, cube_on, pane_off, pane_on, hidden_cube_off, hidden_cube_on, hidden_pane_off, hidden_pane_on)
+    magenta: bool = cube_on.r > cube_on.g + 80 && cube_on.b > cube_on.g + 80 && far(cube_on, cube_off) > 40
+    tinted: bool = pane_on.b - pane_on.r > pane_off.b - pane_off.r + 8 && far(pane_on, pane_off) > 15
+    return magenta && tinted && far(hidden_cube_on, hidden_cube_off) <= 6 && far(hidden_pane_on, hidden_pane_off) <= 6
+}
 
 script: []kit.Step = {
     kit.Wait(5),
@@ -530,6 +576,19 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return state.settings.ao_resolution == .FULL && (!ready() || scene_drawer.occlusion_half == nil || !scene_drawer.occlusion_half())
     }, "and FULL again"),
+    // the caller's own draws inside the scene: the markers through the hook, after the opaque and after the transparent shapes
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.read == nil || hookRead(ctx, 0) }, "the drawer's picture without the markers is read"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.hook = true; scene_hook_seen = {}; return true }, "the markers are drawn through the drawer's hook"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || (scene_hook_seen.opaque && scene_hook_seen.transparent) }, "the hook is called after the opaque and after the transparent shapes"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return !ready() || ((scene_drawer.tone_mapped == nil || scene_hook_seen.linear) && (scene_drawer.occlusion == nil || scene_hook_seen.depth))
+    }, "it draws into the float target and is handed the scene's linear depth"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.read == nil || (hookRead(ctx, 1) && hookShows(ctx)) }, "its cube shows, its translucent box tints the scene, the twins under the ground stay hidden"),
+    kit.Capture("scene_hook"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.hook = false; return true }, "the markers are taken away"),
+    kit.Wait(2),
     // the camera turns with the left button
     kit.Drag({760, 400}, {900, 380}, 20),
     kit.Wait(3),

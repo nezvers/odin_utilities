@@ -6,7 +6,8 @@ package render_raylib
 // the official renderer: the sun's shadow casters into a `ShadowMap` (cascades in its quadrants, read with one hardware compare per tap
 // of the kernel, R_SHADOW_TAP), the depth prepass and ambient occlusion, then into the float target (multisampled, a depth only pass of
 // the rasterized kinds first) the opaque shapes, the sky, the edges, the transparent shapes far to near (premultiplied, no depth write),
-// one tone map pass, the outline of the highlighted instances, the overlays and the labels.
+// one tone map pass, the outline of the highlighted instances, the overlays and the labels. The caller's own draws go in through
+// `SceneInputs.hook` after the opaque shapes and after the transparent ones.
 
 import "core:math"
 import "core:strings"
@@ -41,6 +42,34 @@ SceneInputs :: struct {
     labels:   ^rp.List,          // its labels in the scene (`text_ok`); nil: none
     outline:  bool,              // ring the scene's highlighted instances (`outline_ok`)
     models:   []SceneModel,      // uploaded models placed in the scene (scene_models.odin)
+    hook:     SceneHook,         // the caller's own draws among the shapes (particles, splats, impostors); zero: none
+}
+
+// Where in the frame the hook is called
+SceneStage :: enum {
+    OPAQUE,         // after the opaque shapes and models, before the sky: depth test and writes on, no blending
+    TRANSPARENT,    // after the transparent shapes and blended parts: depth test on, writes off, premultiplied alpha blending
+}
+
+// What the hook draws with. rlgl's projection and modelview are the scene's, so raylib's 3D calls (`DrawCube`, a mesh with its own
+// shader) draw into the scene's target and depth; the drawer flushes the batch after the hook and puts its own state back.
+SceneHookView :: struct {
+    stage:        SceneStage,
+    frame:        rscene.Frame,         // the shading frame: its sun, sky and tone
+    view:         matrix[4, 4]f32,      // column vectors, as `frame.view`
+    projection:   matrix[4, 4]f32,      // OpenGL's clip range
+    width:        int,
+    height:       int,
+    linear:       bool,                 // the target is the float one: write linear light, it is tone mapped once after (else display colours)
+    multisampled: bool,
+    depth:        u32,                  // the linear view depth of the opaque shapes (R32F, the AO prepass) for soft edges; 0 when the frame made none
+}
+
+// The caller's own draws inside the scene, called once per stage
+SceneHook :: struct {
+    draw:  proc(data: rawptr, view: SceneHookView),
+    data:  rawptr,
+    depth: bool,                        // make the linear depth even when neither the occlusion nor overlays ask for it
 }
 
 @(private)
@@ -638,6 +667,31 @@ sceneDrawSky :: proc(r: ^SceneDrawer, frame: rscene.Frame, view_proj: rl.Matrix,
     rlgl.DisableShader()
 }
 
+// The hook of a stage with rlgl's matrices set to the scene's; the stage's state again after it, whatever the hook changed
+@(private)
+sceneHookCall :: proc(r: ^SceneDrawer, hook: SceneHook, view: SceneHookView) {
+    if hook.draw == nil { return }
+    rlgl.DrawRenderBatchActive()
+    saved_projection: rl.Matrix = rlgl.GetMatrixProjection()
+    saved_modelview: rl.Matrix = rlgl.GetMatrixModelview()
+    rlgl.SetMatrixProjection(rl.Matrix(view.projection))
+    rlgl.SetMatrixModelview(rl.Matrix(view.view))
+    hook.draw(hook.data, view)
+    rlgl.DrawRenderBatchActive()
+    rlgl.SetMatrixProjection(saved_projection)
+    rlgl.SetMatrixModelview(saved_modelview)
+    rlgl.DisableShader()
+    rlgl.EnableDepthTest()
+    rlgl.EnableBackfaceCulling()
+    if view.stage == .OPAQUE {
+        rl.EndBlendMode()
+        rlgl.EnableDepthMask()
+    } else {
+        rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
+        rlgl.DisableDepthMask()
+    }
+}
+
 // Draws the scene of `inputs` into the drawer's render texture of `width` x `height` (made again when the size changes) over `background`.
 // Answers the texture, upside down as OpenGL render textures are.
 SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, background: rl.Color) -> ^rl.Texture2D {
@@ -659,13 +713,14 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     texels: [rscene.SHADOW_TEXELS][4]f32 = rscene.ShadowTexels(shadow, frame)
     rlgl.UpdateTexture(r.ibl, 0, rscene.SHADOW_ROW, rscene.SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
     if shadow.count > 0 { sceneDrawShadows(r, scene, inputs.models, shadow) }
-    view_proj: rl.Matrix = rl.Matrix(scenePerspective(frame.fov_degrees, aspect, frame.near, frame.far) * frame.view)
+    projection: matrix[4, 4]f32 = scenePerspective(frame.fov_degrees, aspect, frame.near, frame.far)
+    view_proj: rl.Matrix = rl.Matrix(projection * frame.view)
     r.ao.result = 0
     overlays: []rp.Overlay = inputs.overlays if r.overlays_ok else nil
     edges: []rp.Overlay = inputs.edges if r.overlays_ok else nil
     depth_ok: bool = false
     highlight: bool = inputs.outline && r.outline_ok && rscene.SceneHighlightAny(scene)
-    if (frame.ao || len(overlays) > 0 || len(edges) > 0) && r.ao_ok && AoFit(&r.ao, width, height) {
+    if (frame.ao || len(overlays) > 0 || len(edges) > 0 || (inputs.hook.draw != nil && inputs.hook.depth)) && r.ao_ok && AoFit(&r.ao, width, height) {
         depth_ok = true
         ao_frame: rscene.Frame = frame
         if !frame.ao {
@@ -723,6 +778,11 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         sceneDrawKind(r, kind, opaque, shading, view_proj, msaa)
     }
     sceneModelsDraw(r, inputs.models, .OPAQUE, shading, view_proj)
+    hook_view: SceneHookView = {
+        stage = .OPAQUE, frame = shading, view = frame.view, projection = projection, width = width, height = height,
+        linear = hdr, multisampled = msaa, depth = r.ao.depth.texture if depth_ok else 0,
+    }
+    sceneHookCall(r, inputs.hook, hook_view)
     sceneDrawSky(r, shading, view_proj, aspect)
     // the edges of the opaque shapes in linear light, under the transparent shapes, as `RenderEdgesInMSAA` of the official renderer
     if hdr && depth_ok {
@@ -736,6 +796,8 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         sceneDrawKind(r, kind, clear, shading, view_proj)
     }
     sceneModelsDraw(r, inputs.models, .BLEND, shading, view_proj)
+    hook_view.stage = .TRANSPARENT
+    sceneHookCall(r, inputs.hook, hook_view)
     rlgl.EnableDepthMask()
     rl.EndBlendMode()
     rlgl.EnableBackfaceCulling()
