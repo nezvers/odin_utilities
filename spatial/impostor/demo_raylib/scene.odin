@@ -20,7 +20,7 @@ scene_frame: demo_common.ImpostorSceneInputs   // what the hook of the frame bei
 
 sceneInstall :: proc() {
     demo_common.impostor_scene_drawer = {
-        name = "raylib", init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "raylib", receives = true, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rr.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -77,6 +77,7 @@ sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
     seen.opaque, seen.linear = true, view.linear
     light: ir.Light = ir.LightOfHook(view, f.sky)
     if !f.sunlit { light.sun = {} }
+    if !f.takes { light.receive = false }
     ir.TreesDraw(&scene_trees, f.meshes, trees_scratch[:], f.eye, light)
     if len(f.quads) > 0 { ir.CardsDraw(&scene_cards, f.quads, f.starts, cards_scratch[:], f.eye, light) }
     seen.cards, seen.meshes = len(f.quads), len(f.meshes)

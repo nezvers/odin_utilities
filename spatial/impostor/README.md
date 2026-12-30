@@ -87,7 +87,7 @@ hook :: proc(data: rawptr, view: rr.SceneHookView) {
 rr.SceneDraw(&scene_drawer, {scene = &scene, frame = frame, sky = &sky, hook = {draw = hook}}, width, height, background)
 ```
 
-The third demo, **scene**, does that with a grove around a clearing of shapes: **P** leaves the plants out, **L** their sun, **LEFT** / **RIGHT** turn the camera. **K** their shadows: the plants cast into the sun's cascades and the occlusion's depth, but take no shadow, and their sky light is the average over every direction.
+The third demo, **scene**, does that with a grove around a clearing of shapes: **P** leaves the plants out, **L** their sun, **LEFT** / **RIGHT** turn the camera. **K** their shadows: the plants cast into the sun's cascades and the occlusion's depth; **T** the shadows on them (raylib only); their sky light is the average over every direction.
 
 <img src="demo_common/captures/karl2d/impostor_scene.png" alt="a grove of near meshes and far impostor cards drawn through the scene drawer's hook around lit and shadowed shapes (Karl2D)" width="480">
 

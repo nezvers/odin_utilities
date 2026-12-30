@@ -70,10 +70,8 @@ build on it.
   gaussian_splats through `SceneInputs.hook` in a scene of its demos (transparent stage, linear light, the fade by `SceneHookView.depth`).
 - [x] (done 2026-12-30: spatial/impostor `Light` / `LightOfHook` in both glues, `rscene.FrameLambertLight`, its `scene` demo and picture
   `impostor_scene`) Draw spatial/impostor through `SceneInputs.hook` (the cards and near meshes in the opaque stage lit by the frame's sun and sky).
-- [ ] (medium) Hook draws take no shadow: a card or mesh in the shade of a shape is lit as one in the open. Casting is done (stages `.SHADOW`
-  and `.DEPTH`, impostor trees and cards cast; the grove's shadows fall on the ground); raylib's view hands `ibl` and `shadow` for a receiver
-  (`r_shadow`), but no hook shader samples them yet and the Karl2D layer has no receiving side for custom hook shaders. Particles and splats
-  do not cast.
+- [ ] (medium) Hook draws take no shadow on Karl2D (raylib: `SCENE_HOOK_SHADOW_GLSL`, the impostor plants take it): the layer has no
+  receiving side for custom hook shaders (the cascades are its own, bound for its materials). Particles and splats neither cast nor take it.
 - [ ] (medium) The particles in the scene drawer cast no shadow and the light of `FrameDiffuseLight` ignores the sun's shadow: a puff in the
   shade of a shape is lit as one in the open. Sample the cascades at the particle's centre in the vertex shader (one tap per particle).
 - [ ] (medium) The half resolution pass of particles_gpu_3d (`half_pass.odin` in both its glues: nearest depth of each 2 x 2 block, the depth

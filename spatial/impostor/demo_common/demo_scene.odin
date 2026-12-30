@@ -63,7 +63,7 @@ instances: [PLANTS_MAX]im.CardInstance
 meshes: [PLANTS_MAX]im.MeshInstance
 quads: [PLANTS_MAX]im.CardQuad
 starts: [VIEWS + 1]int
-pixels: [4][VIEW_W * VIEW_H * 4]u8      // the picture with the plants, without them, without their sun, and without their shadows
+pixels: [5][VIEW_W * VIEW_H * 4]u8      // the picture with the plants, without them, without their sun, without their shadows, and not taking shadows
 
 State :: struct {
     scene:         rscene.Scene,
@@ -80,6 +80,7 @@ State :: struct {
     plants_on:     bool,   // P: the hook draws the plants
     sunlit:        bool,   // L: the sun's part of their light, else the sky alone
     casts:         bool,   // K: the plants cast shadows and take part in the occlusion's depth
+    takes:         bool,   // T: the plants take the sun's shadow
     drawer_ready:  bool,
     texture:       kit.Texture,
     differ_hook:   int,    // pixels that the plants change
@@ -126,7 +127,7 @@ init :: proc(ctx: ^kit.Context) {
         }
     }
     state.azimuth = 0.7
-    state.plants_on, state.sunlit, state.casts = true, true, true
+    state.plants_on, state.sunlit, state.casts, state.takes = true, true, true, true
     state.drawer_ready = baked && impostor_scene_drawer.init != nil && impostor_scene_drawer.init(state.params, color_atlas[:], surface_atlas[:], tree_triangles[:count], tree_colors[:count], tree_bake[:count] if tree_textured else nil, tree_materials[:tree_material_count])
 }
 
@@ -142,6 +143,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .P) { state.plants_on = !state.plants_on }
     if kit.KeyPressed(&ctx.input, .L) { state.sunlit = !state.sunlit }
     if kit.KeyPressed(&ctx.input, .K) { state.casts = !state.casts }
+    if kit.KeyPressed(&ctx.input, .T) { state.takes = !state.takes }
     if kit.KeyDown(&ctx.input, .LEFT) { state.azimuth -= dt }
     if kit.KeyDown(&ctx.input, .RIGHT) { state.azimuth += dt }
 }
@@ -206,7 +208,7 @@ draw :: proc(ctx: ^kit.Context) {
     if state.drawer_ready {
         inputs: ImpostorSceneInputs = {
             scene = &state.scene, frame = state.frame, sky = &state.sky, shadow = .CASCADED, ao_auto = &state.ao_auto,
-            starts = starts[:], eye = eye, sunlit = state.sunlit, casts = state.casts,
+            starts = starts[:], eye = eye, sunlit = state.sunlit, casts = state.casts, takes = state.takes,
         }
         if state.plants_on {
             inputs.quads = quads[:state.card_count]
@@ -221,7 +223,7 @@ draw :: proc(ctx: ^kit.Context) {
     }
     name: string = impostor_scene_drawer.name if state.drawer_ready else "no GPU scene drawer"
     kit.DrawText(ctx, fmt.tprintf("Plants in rendering's scene drawer (%s): %d meshes, %d cards of %d plants", name, state.mesh_count, state.card_count, state.plant_count), {16, 12}, 20, kit.WHITE)
-    kit.DrawText(ctx, fmt.tprintf("P plants: %s   L sun on the plants: %s   K their shadows: %s   LEFT / RIGHT turn", on_off(state.plants_on), on_off(state.sunlit), on_off(state.casts)), {16, 40}, 18, kit.WHITE)
+    kit.DrawText(ctx, fmt.tprintf("P plants: %s   L sun on the plants: %s   K their shadows: %s   T shadows on them: %s   LEFT / RIGHT turn", on_off(state.plants_on), on_off(state.sunlit), on_off(state.casts), on_off(state.takes)), {16, 40}, 18, kit.WHITE)
 }
 
 on_off :: proc(on: bool) -> string { return "on" if on else "off" }
@@ -291,6 +293,18 @@ script := []kit.Step{
         seen: ImpostorSceneSeen = impostor_scene_seen
         return !state.drawer_ready || (seen.shadow_casts >= 3 && seen.depth_casts >= 1)
     }, "with K the hook cast into the cascades and the depth prepass"),
+    kit.Tap(.T),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !read_into(4) { return false }
+        if state.drawer_ready && impostor_scene_drawer.receives {
+            fmt.printfln("[DEMO TEST] the shadows on the plants change %d pixels", differing(0, 4))
+            return differing(0, 4) > 500
+        }
+        return true
+    }, "the plants take the sun's shadow (T off lights them as in the open)"),
+    kit.Tap(.T),
+    kit.Wait(2),
     kit.Hold(.RIGHT, 20),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
