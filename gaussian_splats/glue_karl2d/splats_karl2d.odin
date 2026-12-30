@@ -21,6 +21,8 @@ Drawer :: struct {
     sh_texture: k2.Texture, // the harmonics (DrawerSetSh), used as the albedo texture of the draw
     scene_texture: k2.Texture, // the depth of the objects (DrawerSetScene), the emissive map of the draw
     pool:       ^splats.ParallelPool, // the threads of the instance fill, nil = on the caller
+    cast_buffer:   k2.R3d_Instance_Buffer, // the instances of DrawerCast, kept for the cascades of a frame
+    cast_capacity: int,
 }
 
 DrawerInit :: proc(d: ^Drawer) -> bool {
@@ -49,6 +51,9 @@ DrawerUnload :: proc(d: ^Drawer) {
     DrawerClearSh(d)
     DrawerClearScene(d)
     splats.ParallelStop(d.pool)
+    if d.cast_buffer != {} {
+        k2.r3d_instance_buffer_destroy(d.cast_buffer)
+    }
     if d.mesh != {} {
         k2.r3d_mesh_destroy(d.mesh)
     }
@@ -190,25 +195,40 @@ HookSceneOf :: proc(view: rk.SceneHookView) -> HookScene {
 // splat where it is at least `cutoff` opaque (0.5 casts the solid core), placed by the layer's own orthographic camera (the light), so no `View` is
 // needed. The caller chooses the set: the whole cloud casts onto what the camera sees even from behind it or out of its view (the sort and projection
 // of the colour pass cull those). The layer drops blended materials from its shadow pass, so the draw is an opaque one that the shader cuts out
-// (material.user[3].w = 0 is the flag, the cutoff in user[3].x). `scratch` takes one instance a splat.
-DrawerCast :: proc(d: Drawer, casters: []splats.Splat, scratch: []SplatInstance, cutoff: f32) {
+// (material.user[3].w = 0 is the flag, the cutoff in user[3].x). `scratch` takes one instance a splat. The instances live in a buffer of the drawer
+// (`r3d_instance_buffer`): `refill` makes them (the first cascade of a frame does; the others draw the buffer as it is, nothing else writes it between them).
+DrawerCast :: proc(d: ^Drawer, casters: []splats.Splat, scratch: []SplatInstance, cutoff: f32, refill: bool) {
     if len(casters) == 0 { return }
     assert(len(scratch) >= len(casters))
-    CastJob :: struct {
-        casters: []splats.Splat,
-        scratch: []SplatInstance,
+    fill: bool = refill
+    if d.cast_buffer == {} || d.cast_capacity < len(casters) {
+        if d.cast_buffer != {} { k2.r3d_instance_buffer_destroy(d.cast_buffer) }
+        buffer, ok := k2.r3d_instance_buffer_create(len(scratch), INSTANCE_TEXELS)
+        if !ok {
+            d.cast_buffer, d.cast_capacity = {}, 0
+            return
+        }
+        d.cast_buffer, d.cast_capacity = buffer, len(scratch)
+        fill = true
     }
-    job: CastJob = {casters, scratch}
-    splats.ParallelRange(d.pool, len(casters), proc(first, last: int, user: rawptr) {
-        job: ^CastJob = (^CastJob)(user)
-        for k in first ..< last { job.scratch[k] = instanceOf(job.casters[k], job.casters[k].color, 1, nil, 0) }
-    }, &job)
+    if fill {
+        CastJob :: struct {
+            casters: []splats.Splat,
+            scratch: []SplatInstance,
+        }
+        job: CastJob = {casters, scratch}
+        splats.ParallelRange(d.pool, len(casters), proc(first, last: int, user: rawptr) {
+            job: ^CastJob = (^CastJob)(user)
+            for k in first ..< last { job.scratch[k] = instanceOf(job.casters[k], job.casters[k].color, 1, nil, 0) }
+        }, &job)
+        k2.r3d_instance_buffer_update(d.cast_buffer, 0, raw_data(scratch), len(casters))
+    }
     material: k2.R3d_Material = k2.r3d_material_default()
     material.shader = d.shader
     material.unlit = true
     material.double_sided = true
     material.user[3] = {cutoff, 0, 0, 0}
-    k2.r3d_draw_packed(d.mesh, material, raw_data(scratch), len(casters), INSTANCE_TEXELS)
+    k2.r3d_draw_buffer(d.mesh, material, d.cast_buffer, len(casters))
 }
 
 DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []SplatInstance, sh: ^splats.ShView = nil, softness: f32 = 0, hook: HookScene = {}) {
