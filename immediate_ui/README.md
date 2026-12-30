@@ -571,11 +571,11 @@ an element that is declared after the floating element that names it as parent i
 What the widgets do not do (yet): the same words are in the header of the source file of each (`Limits:`), and a limit that is lifted is changed in both places and
 ticked off in `TODO.md`. Look here before relying on a widget for something it may not do.
 
-- **UiMarkdown** (`markdown.odin`):
+- **UiMarkdown** (`widgets/rich/markdown.odin`):
   - no images, no HTML, no footnotes, no reference links or bare addresses as links, no language for a fenced block
   - a list is nested by two spaces of indent and is not checked (a list item holds one paragraph: no block of its own inside), a quote is its lines as text (no block inside)
   - a heading is one text in the strong face: its marks are taken away, not drawn; every column of a table is as wide as the others (its alignment, `:--` `:-:` `--:`, is kept)
-- **UiRichText** (`richtext.odin`):
+- **UiRichText** (`widgets/rich/richtext.odin`):
   - marks: strong, italic, code, links; `~~strike~~` (the tag "strike"); no underline, no colors, no images
   - a link that is broken over two lines is two links with the same address; a run keeps the innermost `ui.DRAW_TAGS` (4) tags, so a paragraph inside of three tags loses the outer ones
   - lines are broken by the width the paragraph had in the last frame (the first frame is plain); a word wider than the line is not cut
@@ -584,25 +584,33 @@ ticked off in `TODO.md`. Look here before relying on a widget for something it m
   - a list needs UiSelectRows and a row_text proc (at most UI_SELECT_GROUPS, 8, lists in a frame); a row has a cell for each selectable text and a copy has a tab between them (columns in column order for a table)
   - a copy is cut at UI_SELECT_BYTES (4096); letters are runes (a mark or an emoji sequence is several); no right-to-left text, no touch, no menu; the end follows the pointer one frame behind
   - no selection in an icon, an image or a text of a widget (a field has its own selection); Shift + arrows move the end of a selection by letters, lines and pages; a double click selects a word and a drag from it goes on by words, a triple click a paragraph and a drag from it by paragraphs
-- **UiComplete** (`complete.odin`):
+- **UiComplete** (`widgets/text/complete.odin`):
   - one trigger character, ASCII letters only match without regard to case, one match of the word in an item (the first) and a ranking by where it is, not by how often an item
   - is used; COMPLETE_ROWS (8) rows in view and at most COMPLETE_MATCHES (64) items that scroll with the arrow keys and the wheel
   - the list opens below the caret of the last frame, or above its row when it would not fit below and does; it is declared right before its field or area
 - **UiShortcutField** (`shortcut.odin`):
   - one chord, no sequences; a modifier alone is not a chord; what the operating system takes (Alt + Tab) never arrives; no conflict check (the program does it, as the demo does)
   - the keys are numbers of the program: the ui has no key names and no layout of the keyboard
-- **syntax colors** (`highlight.odin`):
+- **syntax colors** (`widgets/text/highlight.odin`):
   - HighlightCode reads languages like C or Odin by a table of words: no grammar, no language detection, a string in quotes ends with its row, numbers are a guess (digits and letters)
   - at most AREA_SPANS (96) spans in a row; the state of a row is one number, so it carries block comments and raw strings and nothing more; all rows are read again when the text changes
-- **UiAnsiText** (`ansi.odin`):
+- **UiAnsiText** (`widgets/terminal/ansi.odin`):
   - SGR only: bold, dim, italic, underline, strike, hidden text, reverse video, the 16, 256 and RGB colors and the ground; no blink, no hyperlinks
   - it is a log: the cursor moves and clears are skipped, and the text is read again every frame it is shown (declare only the lines in view for a long one)
-- **AnsiScreen** (`ansi_screen.odin`):
+- **AnsiScreen** (`widgets/terminal/ansi_screen.odin`):
   - a fixed grid (no resize: make another screen and write the output again), no origin or wrap modes, no tab stops that are set; a scroll region feeds no history unless it is the whole screen
   - the width and the clusters come from the `unicode_data` library (Unicode 18: widths by the East Asian Width and the general categories, the cluster rules of UAX #29 including emoji sequences, flags, Hangul and Indic conjuncts), ambiguous widths are 1 unless `ambiguous_wide`, a cell keeps 2 characters besides its own (a family of four people loses its last two, a Thai syllable with a vowel and a tone fits), a cluster is joined only while the text arrives in order (a cursor move or a control character starts afresh), no right-to-left text, no shaping (a ligature or a conjunct is drawn as its code points, the font decides)
   - the history and the second buffer for the alternate screen are the caller's memory, and without the second buffer the alternate screen is skipped; a selection is by cells, a block of rows read in order (a press and a drag), by words (a double click, and a drag goes on by words) or by lines (a triple click), no mouse or paste modes, no cursor shapes or hiding
   - it only draws: nothing reads the keyboard or talks to a process; a cell is as wide as the code face's M, and a wide letter takes two of them whatever the font does
+- **History view** (`history_view.odin`, `widgets/timeline`, `widgets/graph`): a name is at most HISTORY_LABEL_MAX (32) bytes and comes from the kind of the last event of a step; no thumbnails, no branches (a new edit after an undo drops the steps a redo would bring), no grouping of similar steps.
+- **Timeline grid and strip** (`widgets/timeline/timeline_grid.odin`, `overview.odin`, `clip_body.odin`): one tempo and one time signature for the whole timeline (no tempo map), a beat is a quarter note, no triplet or swing steps. A section of the overview is made or removed, not moved or resized (remove and mark again), no rename in the strip, sections may overlap (the later one is on top), every clip is one block. A clip body has no velocity shading or pitch names, its waveform is mono peaks, a drum row has no names.
+- **Piano roll** (`widgets/audio/piano_roll.odin`): notes do not collide (they may overlap, the same pitch may start twice at one time); no box selection, no cut, copy and paste, no undo (`roll.serial` grows with every change for a program that keeps its own history); the lane under the grid shows the velocities or one controller, held steps only (no curves, no several lanes); no triplets or swing grids; events are told when a gesture ends.
+- **Frequency graph and waveform** (`widgets/audio/freq_graph.odin`, `waveform.odin`): a band is one biquad (no cascades, no dynamic or linked bands), the response ignores oversampling and phase, the spectrum is bins in dB that the program fills (no analyser inside), no zoom of the graph, no mid / side bands. A waveform is one channel (a stereo view is two views), its peaks are one level, no editing of samples, no fades or gain handles, markers do not snap.
+- **Mixer and device widgets** (`widgets/audio/mixer_fader.odin`, `widgets_device.odin`, `widgets_valuebar.odin`, `mod_matrix.odin`, `scale_picker.odin`): the mixer fader range is fixed (-60 .. +6 dB), one stereo meter, the value cannot be typed (use `UiValueBar`), no pre / post toggle or loudness scales. A device card does not reorder itself, its header has no rename field, a track header has a fixed set of parts and no meter. A value bar is typed into one at a time (24 bytes), no unit conversion, a horizontal drag only, `changed` is true on every frame it moves. A mod matrix has one amount per crossing, 64 sources and 64 targets at most, no drag from a source to a target, no keyboard control of cells. A scale picker knows twelve tone scales, names with sharps only, no chord detection.
+- **Pads** (`widgets/audio/widgets_pads.odin`): no keyboard control of the handles of a range slider (use two `UiSlider`s), the XY pad is 0..1 on both axes, the keyboard has no multitouch and its velocity is the height of the press, the step grid keeps one value per step and, with `details`, a length and a ratchet (up to 4) each: no ratchet timing or velocity shape.
+- **UiPicker and dialogs** (`widgets/picker/picker.odin`, `dialogs.odin`): the match list holds at most PICKER_MATCHES (128) items, PICKER_ROWS (10) are in view; ASCII letters match without regard to case, no fuzzy matching of letters that are apart, no groups or headings between rows, an anchored picker does not flip above its anchor. Dialogs have one row of buttons (no wrap), one icon, a welcome screen of at most WELCOME_RECENT (8) entries, preferences without search or "apply", one bar and one message in the progress dialog, a what is new window without images or "do not show again".
+- **UiShortcutEditor** (`widgets/shortcut/shortcut_editor.odin`, `keymap_chords.odin`): one chord for a command, no sequences, no groups or headings (the list is flat), a conflict is shown and not refused, the filter matches the name only, at most SHORTCUT_EDITOR_ROWS (256) commands are shown; Shift is "any" for the text editing actions and "must not be down" for the others when a key map is carried over.
 - **Theme areas** (`default_style`): four areas (`THEME_AREAS`); a draw command carries its innermost `ui.DRAW_TAGS` tags, so an area tag with three tags inside of it is not seen; a popup is in the area only when it is declared inside of it.
 - **Lines** (`default_style/lines.odin`): dashes are cut at their ends, no round caps or joins on dashed paths; the pattern is by length along the path.
 - **Faces** (`default_style`): the vector text of the standalone glues has 8 faces for the ui; a face a glue lacks is drawn in the nearest one it has (`FaceFallback`).
-- **Dates** (`date.odin`): the Gregorian calendar, Monday first, English month names; no time zones, no ranges.
+- **Dates** (`widgets/date/date.odin`): the Gregorian calendar, Monday first, English month names; no time zones, no ranges.
