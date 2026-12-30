@@ -66,7 +66,7 @@ need to look right. Each step keeps the box3d pictures as stored.
 - [x] (done 2026-12-30: `projected/font.odin` reads the TrueType tables of a label bake and rasterizes with the exact sweep, curves cut where
   they turn (a few edge texels moved by 1 of 255); the model_io test makes its folder with `os.make_directory_all`) Step 7: `projected` and
   `model_io` stop importing `vector_font` and `make_directories`; demos keep `demo_kit`.
-- (high) Step 8: `model_io` and the renderers demo still import `gltf_models` (the glTF reading, about 1 000 lines plus the glTF2 parser
+- [ ] (high) Step 8: `model_io` and the renderers demo still import `gltf_models` (the glTF reading, about 1 000 lines plus the glTF2 parser
   it wraps; ten packages import it): the reading moves into a rendering piece (`rendering/gltf`), `gltf_models` keeps its demos and glues and
   imports it, and rendering then imports nothing but raylib and Karl2D.
 
