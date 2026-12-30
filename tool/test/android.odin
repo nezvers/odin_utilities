@@ -100,7 +100,7 @@ androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^
     return 0, 1, 0
 }
 
-androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick, demos := true) {
+androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick, demos := true, demos_only := false) {
     tools: []cross.Tool = cross.Tools()
     tools_dir: string = cross.ToolsDir()
     if tools_dir == "" { fail("no folder for the tools: set CROSS_DEV_DIR") }
@@ -115,6 +115,8 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
     for dir in order {
         package_found: ^Package = packages[dir]
         // the scripts of the demos of a library are played in a window, instead of the unit tests of its demo_common package
+        // --demos-only: a package without a demo is not part of this run (not counted either)
+        if demos_only && androidDemoOf(dir) == "" { continue }
         if demo := androidDemoOf(dir); demo != "" && demos {
             ok, bad, skipped := androidPlayDemo(link, dir, demo, &window_ok)
             passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
