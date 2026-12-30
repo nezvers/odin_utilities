@@ -16,7 +16,7 @@ scene_frame: demo_common.SplatsSceneInputs   // what the hook of the frame being
 
 sceneInstall :: proc() {
     demo_common.splats_scene_drawer = {
-        name = "raylib", init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "raylib", casts = true, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rr.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -47,8 +47,17 @@ sceneRender :: proc(inputs: demo_common.SplatsSceneInputs, width, height: int, b
 // The splats in the transparent stage, with their own projection (the View of the frame) and blend
 @(private = "file")
 sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
-    if view.stage != .TRANSPARENT { return }
     seen: ^demo_common.SplatsSceneSeen = &demo_common.splats_scene_seen
+    if view.stage == .SHADOW {
+        // the solid core of the cloud casts, into every cascade; the first fills the instance buffer
+        f: demo_common.SplatsSceneInputs = scene_frame
+        if f.casts && len(f.order) > 0 {
+            sr.DrawerCast(&scene_splats, f.all, f.projected, f.order, scratch[:], view, 0.5, view.cascade == 0)
+            seen.shadow_casts += 1
+        }
+        return
+    }
+    if view.stage != .TRANSPARENT { return }
     seen.transparent, seen.linear, seen.depth = true, view.linear, view.depth != 0
     f: demo_common.SplatsSceneInputs = scene_frame
     if len(f.order) == 0 { return }

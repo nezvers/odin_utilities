@@ -71,7 +71,7 @@ build on it.
 - [x] (done 2026-12-30: spatial/impostor `Light` / `LightOfHook` in both glues, `rscene.FrameLambertLight`, its `scene` demo and picture
   `impostor_scene`) Draw spatial/impostor through `SceneInputs.hook` (the cards and near meshes in the opaque stage lit by the frame's sun and sky).
 - [ ] (medium) Hook draws take no shadow on Karl2D (raylib: `SCENE_HOOK_SHADOW_GLSL`, the impostor plants take it): the layer has no
-  receiving side for custom hook shaders (the cascades are its own, bound for its materials). Splats neither cast nor take it; particles cast on raylib (smoke, `.SHADOW` stage), not in `.DEPTH`.
+  receiving side for custom hook shaders (the cascades are its own, bound for its materials). Splats take no shadow (they are not lit); particles and splats cast on raylib (`.SHADOW` stage), not in `.DEPTH`.
 - [ ] (medium) The particles in the scene drawer on Karl2D take and cast no shadow (raylib: take and cast done 2026-12-30, casting by `SceneCastFromHook` with the puffs drawn as depth in the cascade, additive ones and alpha under 0.4 cut; `SceneDepthFromHook(..., light, sun)`
   reads `r_shadow` in the vertex shader and takes the sun's share of `FrameDiffuseLight` (`rscene.FrameSunDiffuse`) away in the shade).
 - [ ] (medium) The half resolution pass of particles_gpu_3d (`half_pass.odin` in both its glues: nearest depth of each 2 x 2 block, the depth

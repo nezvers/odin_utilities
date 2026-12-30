@@ -10,6 +10,8 @@ package splats_raylib
 // every frame (64 bytes a splat) into one buffer of rendering's instanced drawing (`rr.InstanceBuffer`, made at the first draw for the length of
 // the caller's `scratch`, so nothing is made or freed per frame, as raylib's `DrawMeshInstanced` did).
 
+import "core:fmt"
+import "core:strings"
 import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 import splats "../"
@@ -165,7 +167,60 @@ void main() {
 }
 `
 
+// The splats in a shadow cascade of rendering's scene drawer (`DrawerCast`): the same quads, placed by the cascade's rows (an orthographic
+// view, so the covariance projects with no perspective term), depth only; a pixel of the quad casts where the splat is at least `castCut` opaque.
+// INSTANCE_AT is replaced by the location of the instance matrix, the main shader's, so that both read the one buffer.
+CAST_VERTEX :: `#version 330
+layout(location = 0) in vec2 vertexPosition;
+layout(location = INSTANCE_AT) in mat4 instanceTransform;
+uniform vec4 light0;   // the cascade's rows: clip x, clip y and (before 2 z - 1) depth, as the shapes' casters take them
+uniform vec4 light1;
+uniform vec4 light2;
+out vec2 corner;
+flat out float opacity;
+void main() {
+    vec3 axis0 = instanceTransform[0].xyz;
+    vec3 axis1 = instanceTransform[1].xyz;
+    vec3 axis2 = instanceTransform[2].xyz;
+    vec4 centre = vec4(instanceTransform[3].xyz, 1.0);
+    opacity = instanceTransform[1].w;
+    corner = vertexPosition.xy;
+    vec3 u = vec3(dot(light0.xyz, axis0), dot(light0.xyz, axis1), dot(light0.xyz, axis2));
+    vec3 v = vec3(dot(light1.xyz, axis0), dot(light1.xyz, axis1), dot(light1.xyz, axis2));
+    // the least size keeps a thin splat from vanishing between the map's texels
+    float a = dot(u, u) + 1e-6;
+    float b = dot(u, v);
+    float c = dot(v, v) + 1e-6;
+    float mid = 0.5 * (a + c);
+    float radius = sqrt(0.25 * (a - c) * (a - c) + b * b);
+    float l1 = mid + radius;
+    float l2 = max(mid - radius, 1e-9);
+    vec2 dir = abs(b) > 1e-12 ? normalize(vec2(b, l1 - a)) : (a >= c ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+    vec2 major = dir * 2.0 * sqrt(l1);
+    vec2 minor = vec2(-dir.y, dir.x) * 2.0 * sqrt(l2);
+    vec2 xy = vec2(dot(light0, centre), dot(light1, centre)) + corner.x * major + corner.y * minor;
+    gl_Position = vec4(xy, 2.0 * dot(light2, centre) - 1.0, 1.0);
+}
+`
+
+CAST_FRAGMENT :: `#version 330
+in vec2 corner;
+flat in float opacity;
+uniform float castCut;
+out vec4 finalColor;
+const float EDGE = 0.1353352832366127;
+void main() {
+    float r2 = dot(corner, corner);
+    if (r2 >= 1.0) discard;
+    if (opacity * (exp(-2.0 * r2) - EDGE) / (1.0 - EDGE) < castCut) discard;
+    finalColor = vec4(0.0);
+}
+`
+
 Drawer :: struct {
+    cast_shader: rl.Shader,
+    cast_light:  [3]i32,
+    cast_cut:    i32,
     shader:   rl.Shader,
     material: rl.Material,
     quad:     rr.InstanceShape,    // the corners -1..1, the instance matrix as four rows at the location of `instanceTransform`
@@ -207,6 +262,16 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
     d.texture0 = rl.GetShaderLocation(d.shader, "texture0")
     d.scene_sampler = rl.GetShaderLocation(d.shader, "sceneDepth")
     d.pool = splats.ParallelStart()
+    cast_text, _ := strings.replace_all(CAST_VERTEX, "INSTANCE_AT", fmt.tprintf("%d", d.instance_at), context.temp_allocator)
+    cast_source, _ := strings.clone_to_cstring(cast_text, context.temp_allocator)
+    d.cast_shader = rl.LoadShaderFromMemory(cast_source, CAST_FRAGMENT)
+    if d.cast_shader.id == 0 || d.cast_shader.id == rlgl.GetShaderIdDefault() {
+        // the splats still draw; only their shadow is missing
+        d.cast_shader = {}
+    } else {
+        d.cast_light = {rl.GetShaderLocation(d.cast_shader, "light0"), rl.GetShaderLocation(d.cast_shader, "light1"), rl.GetShaderLocation(d.cast_shader, "light2")}
+        d.cast_cut = rl.GetShaderLocation(d.cast_shader, "castCut")
+    }
     return true
 }
 
@@ -216,6 +281,7 @@ DrawerUnload :: proc(d: ^Drawer) {
     splats.ParallelStop(d.pool)
     rr.InstanceShapeUnload(&d.quad)
     rr.InstanceBufferUnload(&d.instances)
+    if d.cast_shader.id != 0 { rl.UnloadShader(d.cast_shader) }
     if d.shader.id != 0 {
         // not UnloadMaterial: it would unload the shader a second time
         rl.MemFree(d.material.maps)
@@ -338,10 +404,10 @@ HookSceneOf :: proc(view: rr.SceneHookView) -> HookScene {
     return {depth = view.depth, linear = view.linear}
 }
 
-DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []rl.Matrix, sh: ^splats.ShView = nil, softness: f32 = 0, hook: HookScene = {}) {
-    if len(order) == 0 {
-        return
-    }
+// Makes the instance buffer when it is missing or short, fills `scratch` with the instances of `order` and uploads them. False when the buffer
+// could not be made. `shaded`: the harmonics are used.
+@(private)
+instancesPrepare :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, scratch: []rl.Matrix, sh: ^splats.ShView) -> (shaded: bool, ok: bool) {
     assert(len(scratch) >= len(order))
     // the instance buffer is made at the first draw for the length of `scratch`, and again only when a longer one comes
     if d.instances.capacity < len(scratch) {
@@ -352,10 +418,10 @@ DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projecte
         if !rr.InstanceBufferLoad(&d.instances, len(scratch), size_of(rl.Matrix), 4) || !rr.InstanceShapeLoad(&d.quad, &d.instances, corners[:], 2, indices[:], d.instance_at) {
             rr.InstanceShapeUnload(&d.quad)
             rr.InstanceBufferUnload(&d.instances)
-            return
+            return false, false
         }
     }
-    shaded: bool = sh != nil && d.sh_texture.id != 0
+    shaded = sh != nil && d.sh_texture.id != 0
     // the gather from the cloud in sorted order is the biggest CPU cost of a frame at 200 000 splats: every record is independent
     FillJob :: struct {
         all: []splats.Splat,
@@ -372,6 +438,38 @@ DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projecte
             job.scratch[k] = instanceOf(job.all[p.source], p.color, p.grow, job.shaded, p.source if job.by_source else job.all[p.source].id)
         }
     }, &job)
+    rr.InstanceBufferUpdate(&d.instances, raw_data(scratch), 0, len(order))
+    return shaded, true
+}
+
+// Draws the splats of `order` into the shadow cascade of `view` (the `.SHADOW` stage of rendering's scene drawer, `rr.SceneInputs.hook`): depth
+// only, each splat where it is at least `cutoff` opaque (0.5 casts the solid core of a cloud), placed by the cascade's own rows. `refill` makes
+// the instances: the first cascade of a frame does, the others take the buffer as it is (nothing draws splats between them). Only the splats
+// of `order` cast, the ones the camera sees (SplatsProject culls the rest).
+DrawerCast :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, scratch: []rl.Matrix, view: rr.SceneHookView, cutoff: f32, refill: bool) {
+    if len(order) == 0 || d.cast_shader.id == 0 || view.stage != .SHADOW { return }
+    if refill || d.instances.capacity == 0 {
+        if _, ok := instancesPrepare(d, all, projected, order, scratch, nil); !ok { return }
+    }
+    rows: [3][4]f32 = {view.light[0], view.light[1], view.light[2]}
+    for i in 0 ..< 3 {
+        rl.SetShaderValue(d.cast_shader, d.cast_light[i], &rows[i], .VEC4)
+    }
+    cut: f32 = cutoff
+    rl.SetShaderValue(d.cast_shader, d.cast_cut, &cut, .FLOAT)
+    rlgl.EnableDepthTest()
+    rlgl.EnableDepthMask()
+    rlgl.EnableShader(d.cast_shader.id)
+    rr.InstanceShapeDraw(&d.quad, 0, len(order))
+    rlgl.DisableShader()
+}
+
+DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projected, order: []u32, view: splats.View, scratch: []rl.Matrix, sh: ^splats.ShView = nil, softness: f32 = 0, hook: HookScene = {}) {
+    if len(order) == 0 {
+        return
+    }
+    shaded, prepared := instancesPrepare(d, all, projected, order, scratch, sh)
+    if !prepared { return }
     r: matrix[3, 3]f32 = view.rotation
     rows: [3][3]f32 = {{r[0, 0], r[0, 1], r[0, 2]}, {r[1, 0], r[1, 1], r[1, 2]}, {r[2, 0], r[2, 1], r[2, 2]}}
     shift: [3]f32 = -(view.rotation * view.eye)
@@ -401,7 +499,6 @@ DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projecte
     // alpha over for the colour, the alpha of the target stays as it was (opaque): the target can be shown as it is, without a read of its pixels
     rlgl.SetBlendFactorsSeparate(0x0302, 0x0303, 0, 1, 0x8006, 0x8006) // SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ZERO, ONE, FUNC_ADD
     rl.BeginBlendMode(.CUSTOM_SEPARATE)
-    rr.InstanceBufferUpdate(&d.instances, raw_data(scratch), 0, len(order))
     rlgl.EnableShader(d.shader.id)
     // the units by hand, as DrawMeshInstanced bound the material's maps: the harmonics (or white) at 0, the depth of the objects at 1
     units: [2]i32 = {0, 1}
