@@ -8,7 +8,8 @@ package render_raylib
 // the triangles in their order, a new chunk when the next one's vertices do not fit), so the GPU holds the mesh's vertices, not three per triangle. raylib's
 // `DrawMesh` draws indexed only while `Mesh.indices` is set, so a chunk keeps its 16 bit indices in memory too (freed by `UnloadMesh`).
 // The normal map of a part bends the normal in the shader with the tangent frames of the vertices (`rmesh.VertexFrames`), as `render_software` does.
-// Transparency: a Mask part discards the pixels whose alpha (texture times the factor) is under its cutoff; a Blend part is drawn after the others, far chunk to near chunk
+// Transparency: a Mask part discards the pixels whose alpha (texture times the factor) is under its cutoff; a Blend part is drawn after the others in two passes
+// (its back faces, then its front faces, by the vertex normal against the view), each far chunk to near chunk
 // (a chunk is sorted by its center, the triangles inside of one are not: a part that has to look right from everywhere should be a Mask), without writing depth.
 // The emissive color of a part (factor times map) is added after the shading and its occlusion map takes away from the ambient 0.22, as `render_software` does with `Style.emissive_occlusion`.
 // Shadows (`ModelDraw(..., shadows = .Hard)`, desktop GL only): the model casts on itself from the light, drawn into a `ShadowMap` (shadow_map.odin) before the picture;
@@ -93,6 +94,7 @@ Renderer :: struct {
     view_loc:  i32,
     use_normal_loc:   i32,
     alpha_mode_loc:   i32,
+    blend_side_loc:   i32,
     alpha_cutoff_loc: i32,
     emissive_loc:     i32,
     use_emissive_loc: i32,
@@ -178,9 +180,12 @@ uniform sampler2D metalMap;
 uniform vec2 metalFactors;
 uniform float useMetal;
 uniform float useMetalMap;
+uniform float blendSide;     // 0 every face; 1 only those whose normal faces away from the eye, 2 only those that face it
 void main() {
     vec3 n = normalize(normal);
     vec3 b0 = cross(n, tangent.xyz) * tangent.w;
+    // the two passes of a blended chunk: back faces, then front faces, told by the vertex normal (the upload keeps the file's winding)
+    if (blendSide > 0.5 && (dot(n, viewDirection) > 0.0) != (blendSide < 1.5)) { discard; }
     if (dot(n, viewDirection) > 0.0) { n = -n; }
     if (useNormalMap > 0.5 && dot(tangent.xyz, tangent.xyz) > 1e-20) {
         vec3 t = normalize(tangent.xyz - n * dot(n, tangent.xyz));
@@ -271,6 +276,7 @@ uniform sampler2D metalMap;
 uniform vec2 metalFactors;
 uniform float useMetal;
 uniform float useMetalMap;
+uniform float blendSide;     // 0 every face; 1 only those whose normal faces away from the eye, 2 only those that face it
 out vec4 finalColor;
 // one compare tap of the kernel in the cascade's quadrant, half a texel inside it
 float modelTap(vec2 uv, float ref, ivec2 origin, int size) {
@@ -325,6 +331,8 @@ float sunShadow(vec3 surface, float ndl) {
 void main() {
     vec3 n = normalize(normal);
     vec3 b0 = cross(n, tangent.xyz) * tangent.w;
+    // the two passes of a blended chunk: back faces, then front faces, told by the vertex normal (the upload keeps the file's winding)
+    if (blendSide > 0.5 && (dot(n, viewDirection) > 0.0) != (blendSide < 1.5)) { discard; }
     if (dot(n, viewDirection) > 0.0) { n = -n; }
     float shadow = sunShadow(n, dot(n, lightDirection));
     if (useNormalMap > 0.5 && dot(tangent.xyz, tangent.xyz) > 1e-20) {
@@ -435,6 +443,7 @@ RendererInit :: proc(renderer: ^Renderer) {
     renderer.use_normal_loc = rl.GetShaderLocation(renderer.shader, "useNormalMap")
     renderer.normal_scale_loc = rl.GetShaderLocation(renderer.shader, "normalScale")
     renderer.alpha_mode_loc = rl.GetShaderLocation(renderer.shader, "alphaMode")
+    renderer.blend_side_loc = rl.GetShaderLocation(renderer.shader, "blendSide")
     renderer.alpha_cutoff_loc = rl.GetShaderLocation(renderer.shader, "alphaCutoff")
     renderer.shader.locs[rl.ShaderLocationIndex.MAP_EMISSION] = rl.GetShaderLocation(renderer.shader, "emissiveMap")
     renderer.shader.locs[rl.ShaderLocationIndex.MAP_OCCLUSION] = rl.GetShaderLocation(renderer.shader, "occlusionMap")
@@ -801,7 +810,14 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
             }
             order[j] = held
         }
-        for i in order[:blended] { drawChunk(renderer, model, model.chunks[i], default_texture, normal_maps, material_maps) }
+        // all back faces far to near, then all front faces far to near (three.js, Filament's twoPassesTwoSides): a far side never blends over a near one
+        for side in ([2]f32{1, 2}) {
+            pass_side: f32 = side
+            rl.SetShaderValue(renderer.shader, renderer.blend_side_loc, &pass_side, .FLOAT)
+            for i in order[:blended] { drawChunk(renderer, model, model.chunks[i], default_texture, normal_maps, material_maps) }
+        }
+        every_side: f32 = 0
+        rl.SetShaderValue(renderer.shader, renderer.blend_side_loc, &every_side, .FLOAT)
         rlgl.EnableDepthMask()
         rl.EndBlendMode()
     }
