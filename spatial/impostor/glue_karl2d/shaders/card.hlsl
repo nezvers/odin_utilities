@@ -134,7 +134,7 @@ float4 ps_main(CARD_OUT i) : SV_Target {
 	float cs = cos(turn);
 	float sn = sin(turn);
 	float3 world_n = float3(cs * n.x + sn * n.z, n.y, -sn * n.x + cs * n.z);
-	float ambient = material_user[0].z;
-	float shade = ambient + (1.0 - ambient) * max(dot(world_n, sun_direction.xyz), 0.0);
-	return float4(pow(lin * shade, 1.0 / 2.2), 1.0);
+	float3 to_sun = dot(material_user[3].xyz, material_user[3].xyz) > 0.0 ? normalize(material_user[3].xyz) : sun_direction.xyz;
+	float3 lit = lin * (material_user[2].xyz + material_user[1].xyz * max(dot(world_n, to_sun), 0.0));
+	return float4(material_user[1].w > 0.5 ? lit : pow(lit, 1.0 / 2.2), 1.0);
 }

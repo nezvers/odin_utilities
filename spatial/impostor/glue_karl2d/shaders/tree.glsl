@@ -1,5 +1,5 @@
 // The near mesh of an impostor card for the 3D layer of the Karl2D fork (GLSL, GL and WebGL2), a custom shader (`R3d_Shader_Source`): it fades out by a dither between limit / 1.08 and limit as the card of its plant fades in, and is lit like the card (sun and an ambient floor) so the two meet without a jump.
-// Inputs: the material's tint, albedo texture, vertex color flag, cutout and double sided flags (the built-in `flags` and `pipeline_params`), material_user[0].z = ambient floor, instance texel 6 = (height of the card's centre above the instance origin, hand over distance, dither phase, 0).
+// Inputs: the material's tint, albedo texture, vertex color flag, cutout and double sided flags (the built-in `flags` and `pipeline_params`), material_user[1] = (sun light, 1: write linear light), [2] = (ambient light, 0), [3] = (toward the sun, zero: the environment's sun_direction), instance texel 6 = (height of the card's centre above the instance origin, hand over distance, dither phase, 0).
 
 VARYING vec3 v_world_pos;
 VARYING vec3 v_normal;
@@ -59,9 +59,9 @@ void main() {
 	// turned to the viewer by position, not by winding
 	if (pipeline_params.x > 0.5 && dot(n, camera_position.xyz - v_world_pos) < 0.0) n = -n;
 
-	float ambient = material_user[0].z;
-	float shade = ambient + (1.0 - ambient) * max(dot(n, sun_direction.xyz), 0.0);
-	frag_color = vec4(pow(pow(base.rgb, vec3(2.2)) * shade, vec3(1.0 / 2.2)), 1.0);
+	vec3 to_sun = dot(material_user[3].xyz, material_user[3].xyz) > 0.0 ? normalize(material_user[3].xyz) : sun_direction.xyz;
+	vec3 lit = pow(base.rgb, vec3(2.2)) * (material_user[2].xyz + material_user[1].xyz * max(dot(n, to_sun), 0.0));
+	frag_color = vec4(material_user[1].w > 0.5 ? lit : pow(lit, vec3(1.0 / 2.2)), 1.0);
 }
 
 #endif

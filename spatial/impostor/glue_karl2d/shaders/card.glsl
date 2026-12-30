@@ -1,5 +1,5 @@
 // Impostor cards of `spatial/impostor` for the 3D layer of the Karl2D fork (GLSL, GL and WebGL2), a custom shader (`R3d_Shader_Source`): the views a card reads and how visible it is are found once per instance from the viewer in the plant's frame, the pixel blends the three views in linear light, takes the coverage of one of them by interleaved gradient noise, lights the blended normal with the sun and an ambient, and fades in by a dither at the hand over. The view from straight above turns the card's uv (`TopTurn` in impostor.odin).
-// Inputs: albedo_tex = color atlas, normal_tex = surface atlas (octahedral normal in rg), material_user[0] = (grid columns, grid rows, ambient, 0), instance texel 6 = (turn, hand over distance, dither phase, 0). The quad is a unit quad scaled by the instance transform.
+// Inputs: albedo_tex = color atlas, normal_tex = surface atlas (octahedral normal in rg), material_user[0] = (grid columns, grid rows, 0, 0), [1] = (sun light, 1: write linear light), [2] = (ambient light, 0), [3] = (toward the sun, zero: the environment's sun_direction), instance texel 6 = (turn, hand over distance, dither phase, 0). The quad is a unit quad scaled by the instance transform.
 
 VARYING vec2 v_uv;
 FLAT_VARYING vec4 v_card_a;
@@ -135,9 +135,9 @@ void main() {
 	float cs = cos(turn);
 	float sn = sin(turn);
 	vec3 world_n = vec3(cs * n.x + sn * n.z, n.y, -sn * n.x + cs * n.z);
-	float ambient = material_user[0].z;
-	float shade = ambient + (1.0 - ambient) * max(dot(world_n, sun_direction.xyz), 0.0);
-	frag_color = vec4(pow(lin * shade, vec3(1.0 / 2.2)), 1.0);
+	vec3 to_sun = dot(material_user[3].xyz, material_user[3].xyz) > 0.0 ? normalize(material_user[3].xyz) : sun_direction.xyz;
+	vec3 lit = lin * (material_user[2].xyz + material_user[1].xyz * max(dot(world_n, to_sun), 0.0));
+	frag_color = vec4(material_user[1].w > 0.5 ? lit : pow(lit, vec3(1.0 / 2.2)), 1.0);
 }
 
 #endif
