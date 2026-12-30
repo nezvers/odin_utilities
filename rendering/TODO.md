@@ -48,7 +48,7 @@ of `rscene`: casters, MSAA prepass, AO, float target with MSAA, tone map, sky, o
 (a textured mesh lit to match the `software` renderer: Lambert sun, flat or sky ambient, no tone map, unindexed chunks on raylib, "not for
 a game level"). A game scene has both, plus the drawing libraries' own passes, in one frame. Order: the first two are the frame, the rest
 build on it.
-- [ ] (high) Models in the scene: `SceneInputs` takes uploaded models with a transform each (a `Model` of `ModelUpload`, posed by `ModelPose`),
+- [x] (done 2026-12-30: `scene_models.odin` in both glues, AGENTS.md "Scene drawers"; pictures `scene_*` on raylib, Karl2D, Karl2D GL) Models in the scene: `SceneInputs` takes uploaded models with a transform each (a `Model` of `ModelUpload`, posed by `ModelPose`),
   drawn by `SceneDraw` with everything the shapes get: into the shadow casters (Mask parts with their holes), the AO and MSAA prepass,
   the multisampled float target lit by `brdf_evaluate` (Burley diffuse, GGX sun, the sky's Burley term: no `R_IBL_LAMBERT`) and tone
   mapped once, Blend parts sorted in with the transparent shapes. Normal, occlusion, emissive and metallic roughness maps as `ModelDraw`

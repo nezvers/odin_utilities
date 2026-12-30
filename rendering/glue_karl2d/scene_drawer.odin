@@ -10,7 +10,8 @@ package render_karl2d
 // into an instance buffer per kind that lives as long as the drawer, and the cascades and the scene draw from it (`r3d_draw_buffer`); the
 // transparent ones from a smaller buffer per kind, the sky from a buffer of its one instance. A draw from the caller's memory
 // (`r3d_draw_packed`) maps the layer's whole shared instance texture with discard on D3D11 (about 0.17 ms a call on a desktop GPU), so only
-// transparent instances past `SCENE_TRANSPARENT_CAPACITY` of a kind still go that way.
+// transparent instances past `SCENE_TRANSPARENT_CAPACITY` of a kind still go that way. Uploaded models stand among the shapes
+// (`SceneInputs.models`, scene_models.odin).
 
 import "core:slice"
 import "core:strings"
@@ -34,6 +35,7 @@ SceneConfig :: struct {
     edge_capacity:      int,             // shape edges a frame
     font:               []u8,            // the face of the labels (TrueType); empty: no labels
     glyphs:             []rp.TextGlyph,  // the glyphs of a frame's labels
+    model_capacity:     int,             // models a frame (`SceneInputs.models`), at most SCENE_MODELS_MAX
 }
 
 // What a frame draws besides the scene's instances
@@ -47,6 +49,7 @@ SceneInputs :: struct {
     edges:    []rp.Overlay,      // shape edges in linear light, under the transparent shapes
     labels:   ^rp.List,          // its labels in the scene (`text_ok`); nil: none
     outline:  bool,              // ring the scene's highlighted instances (`outline_ok`)
+    models:   []SceneModel,      // uploaded models placed in the scene; past `SceneConfig.model_capacity` they are left out
 }
 
 @(private)
@@ -85,6 +88,10 @@ SceneDrawer :: struct {
     tone_used:   bool,                                  // the last SceneDraw went through it
     msaa_used:   bool,                                  // and its float target was multisampled
     prepass_used: bool,                                 // and the rasterized opaque shapes went depth only into its samples first
+    model_shader: k2.R3d_Shader,                        // the models' shading (KIND_MODEL) and their depth (R_DEPTH_ONLY)
+    model_depth:  k2.R3d_Shader,
+    model_buffers: [SCENE_MODELS_MAX]k2.R3d_Instance_Buffer,   // one instance each: the placement of a model of this frame
+    model_capacity: int,
 }
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
@@ -119,6 +126,24 @@ SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
         if !ok { return false }
         r.depths[kind], ok = shader(strings.concatenate({"#define R_DEPTH_ONLY\n", SCENE_KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
         if !ok { return false }
+    }
+    // a model is one instance of the layer's own layout (`r3d_instance_from_matrix`)
+    model_shader :: proc(define, glsl_body, hlsl_body: string) -> (k2.R3d_Shader, bool) {
+        return k2.r3d_shader_create({
+            glsl = strings.concatenate({"#define KIND_MODEL\n", define, glsl_body}, context.temp_allocator),
+            hlsl = strings.concatenate({"#define KIND_MODEL\n", define, hlsl_body}, context.temp_allocator),
+        })
+    }
+    model_ok: bool
+    r.model_shader, model_ok = model_shader("", glsl_body, hlsl_body)
+    if !model_ok { return false }
+    r.model_depth, model_ok = model_shader("#define R_DEPTH_ONLY\n", glsl_body, hlsl_body)
+    if !model_ok { return false }
+    assert(config.model_capacity >= 0 && config.model_capacity <= SCENE_MODELS_MAX)
+    for i in 0 ..< config.model_capacity {
+        r.model_buffers[i], model_ok = k2.r3d_instance_buffer_create(1, k2.R3D_INSTANCE_TEXELS)
+        if !model_ok { return false }
+        r.model_capacity = i + 1
     }
     r.ao_ok = AoLoad(&r.ao)
     corners: [8][3]f32 = rscene.CUBE_CORNERS
@@ -194,6 +219,11 @@ SceneDrawerUnload :: proc(r: ^SceneDrawer) {
         if buffer != {} { k2.r3d_instance_buffer_destroy(buffer) }
     }
     if r.sky_buffer != {} { k2.r3d_instance_buffer_destroy(r.sky_buffer) }
+    if r.model_shader != {} { k2.r3d_shader_destroy(r.model_shader) }
+    if r.model_depth != {} { k2.r3d_shader_destroy(r.model_depth) }
+    for buffer in r.model_buffers[:r.model_capacity] {
+        if buffer != {} { k2.r3d_instance_buffer_destroy(buffer) }
+    }
     TargetUnload(&r.target)
     r^ = {}
 }
@@ -240,7 +270,7 @@ sceneDrawKind :: proc(r: ^SceneDrawer, kind: rscene.Kind, instances: []rscene.In
 // The casters into the layer's sun shadow, every opaque shape once per cascade (the layer gives each its quadrant's viewport), which
 // `environment` then carries into the scene (false: the layer made no map, the shapes are lit everywhere)
 @(private)
-sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, camera: k2.R3d_Camera, environment: k2.R3d_Environment) -> bool {
+sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, model_count: int, camera: k2.R3d_Camera, environment: k2.R3d_Environment) -> bool {
     if !k2.r3d_shadow_begin(camera, environment) { return false }
     for c in 0 ..< k2.r3d_shadow_cascades() {
         k2.r3d_shadow_cascade(c)
@@ -254,6 +284,7 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, camera: k2.R3d_C
             mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
             k2.r3d_draw_buffer(mesh, material, r.opaque[kind], len(opaque))
         }
+        sceneModelsCast(r, models, model_count)
     }
     k2.r3d_shadow_end()
     return true
@@ -292,7 +323,7 @@ ScenePrepassed :: proc(r: ^SceneDrawer) -> bool {
 // Depth only into the samples (`R3d_Material.depth_only`): the shading after it then passes the layer's GEQUAL only where it is what is
 // seen, so each sample is shaded once (`rscene.PREPASS_KINDS` says why only these kinds)
 @(private)
-sceneDrawPrepass :: proc(r: ^SceneDrawer, scene: ^rscene.Scene) {
+sceneDrawPrepass :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, model_count: int, frame: rscene.Frame) {
     for kind in rscene.PREPASS_KINDS {
         opaque, _ := rscene.SceneInstances(scene, kind)
         if len(opaque) == 0 { continue }
@@ -303,18 +334,19 @@ sceneDrawPrepass :: proc(r: ^SceneDrawer, scene: ^rscene.Scene) {
         material.depth_only = true
         k2.r3d_draw_buffer(r.triangle if kind == .TRIANGLE else r.cube, material, r.opaque[kind], len(opaque))
     }
+    sceneModelsDraw(r, models, model_count, .PREPASS, frame)
 }
 
 // gfx/gtao.c: the linear depth of the opaque shapes into rendering's prepass target, then its passes; the shapes read `r.ao.result`
 @(private)
-sceneDrawOcclusion :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rscene.Frame, camera: k2.R3d_Camera) {
-    sceneDrawDepth(r, scene, camera)
+sceneDrawOcclusion :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, model_count: int, frame: rscene.Frame, camera: k2.R3d_Camera) {
+    sceneDrawDepth(r, scene, models, model_count, frame, camera)
     AoRun(&r.ao, frame.gtao, frame.fov_degrees, camera)
 }
 
 // The linear view depth of the opaque shapes into the occlusion's prepass target, which the occlusion and the overlays read
 @(private)
-sceneDrawDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, camera: k2.R3d_Camera) {
+sceneDrawDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, model_count: int, frame: rscene.Frame, camera: k2.R3d_Camera) {
     AoDepthBegin(&r.ao)
     k2.r3d_begin_scene(camera, k2.r3d_environment_default())
     for kind in rscene.Kind {
@@ -326,6 +358,7 @@ sceneDrawDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, camera: k2.R3d_Cam
         material.double_sided = kind != .CUBE
         k2.r3d_draw_buffer(r.triangle if kind == .TRIANGLE else r.cube, material, r.opaque[kind], len(opaque))
     }
+    sceneModelsDraw(r, models, model_count, .DEPTH, frame)
     k2.r3d_end_scene()
 }
 
@@ -394,6 +427,8 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         if len(opaque) > 0 { k2.r3d_instance_buffer_update(r.opaque[kind], 0, raw_data(opaque), len(opaque)) }
         if len(clear) > 0 { k2.r3d_instance_buffer_update(r.transparent[kind], 0, raw_data(clear), min(len(clear), SCENE_TRANSPARENT_CAPACITY)) }
     }
+    models: []SceneModel = inputs.models
+    model_count: int = sceneModelsUpload(r, models)
     overlays: []rp.Overlay = inputs.overlays if r.overlays_ok else nil
     edges: []rp.Overlay = inputs.edges if r.overlays_ok else nil
     OverlaysUpload(&r.overlays, overlays)
@@ -413,16 +448,16 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         depth_ok = true
         ao_frame: rscene.Frame = frame
         if !frame.ao {
-            sceneDrawDepth(r, scene, camera)
+            sceneDrawDepth(r, scene, models, model_count, frame, camera)
         } else if inputs.ao_auto != nil && rscene.AoResolve(&ao_frame, inputs.ao_auto, width, height) {
             // the automatic resolution times the passes (the depth prepass included) between two waits, on a few frames only
             GpuWait(&r.probe)
             start: time.Tick = time.tick_now()
-            sceneDrawOcclusion(r, scene, ao_frame, camera)
+            sceneDrawOcclusion(r, scene, models, model_count, ao_frame, camera)
             GpuWait(&r.probe)
             rscene.AoTimed(inputs.ao_auto, f32(time.duration_milliseconds(time.tick_since(start))))
         } else {
-            sceneDrawOcclusion(r, scene, ao_frame, camera)
+            sceneDrawOcclusion(r, scene, models, model_count, ao_frame, camera)
         }
     }
     highlight = highlight && HighlightFit(&r.highlight, width, height)
@@ -438,17 +473,18 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     if hdr { shading.tone.y = -1 }
     k2.set_render_texture(r.tone.scene.texture if hdr else r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target (both are the size of the view)
-    if environment.shadow.mode != .Off && !sceneDrawShadows(r, scene, camera, environment) { environment.shadow = {} }
+    if environment.shadow.mode != .Off && !sceneDrawShadows(r, scene, models, model_count, camera, environment) { environment.shadow = {} }
     k2.clear(background)
     k2.r3d_begin_scene(camera, environment)
     if frame.msaa_prepass && msaa {
-        sceneDrawPrepass(r, scene)
+        sceneDrawPrepass(r, scene, models, model_count, shading)
         r.prepass_used = true
     }
     for kind in rscene.Kind {
         opaque, _ := rscene.SceneInstances(scene, kind)
         sceneDrawKind(r, kind, opaque, shading, false, msaa)
     }
+    sceneModelsDraw(r, models, model_count, .OPAQUE, shading)
     sceneDrawSky(r, shading, f32(width) / f32(max(height, 1)))
     // the edges of the opaque shapes in linear light, under the transparent shapes, as `RenderEdgesInMSAA` of the official renderer (a blended
     // material writes no depth, so the transparent shapes still test against the opaque ones)
@@ -457,6 +493,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         _, clear := rscene.SceneInstances(scene, kind)
         sceneDrawKind(r, kind, clear, shading, true)
     }
+    sceneModelsDraw(r, models, model_count, .BLEND, shading)
     if hdr {
         k2.r3d_end_scene()
         ToneMapResolve(&r.tone)

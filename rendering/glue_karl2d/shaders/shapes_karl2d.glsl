@@ -8,6 +8,10 @@
 // quadrant): `R_LAYER_CASTER` in front makes the caster of the kind (the light's view_proj of the cascade, only the depth counts, spheres
 // and capsules traced along the sun), and the shapes read the map through R_SUN_SHADOW_HOOK: SIMPLE with the single tap of shapes.glsl, CASCADED with
 // the official kernel of shapes.glsl whose taps are one hardware compare each (R_SHADOW_TAP).
+// `KIND_MODEL`: a part of an uploaded model (`SceneModel`, rendering_karl2d's `Chunk`), drawn with `r3d_draw_one` (its transform in the instance
+// rows); the layer's material carries the part (albedo, normal, metal, emissive and occlusion maps, cutout, blend), the sky atlas is the ramp
+// texture and the ambient occlusion the user texture, since the albedo and occlusion slots are the part's. Its light is the shapes' r_shade
+// with the part's maps, as glue_raylib/scene_models.odin; its casters are the layer's own (they cut Mask parts).
 
 VARYING vec3 v_world;
 FLAT_VARYING vec3 v_center;
@@ -17,10 +21,24 @@ FLAT_VARYING vec3 v_row1;
 FLAT_VARYING vec3 v_row2;
 FLAT_VARYING vec4 v_color;
 FLAT_VARYING vec4 v_material;
+#if defined(KIND_MODEL)
+VARYING vec3 v_normal;
+VARYING vec2 v_uv;
+#endif
 
 #ifdef R3D_VERTEX
 
 void main() {
+#if defined(KIND_MODEL)
+	vec4 m0 = fetch_instance(gl_InstanceID, 0);
+	vec4 m1 = fetch_instance(gl_InstanceID, 1);
+	vec4 m2 = fetch_instance(gl_InstanceID, 2);
+	v_world = transform_point(m0, m1, m2, a_position);
+	v_normal = transform_direction(m0, m1, m2, a_normal);
+	v_uv = a_uv;
+	gl_Position = view_proj * vec4(v_world, 1.0);
+	return;
+#endif
 #if defined(KIND_SKY)
 	v_world = material_user[0].xyz * a_position.x + material_user[1].xyz * a_position.y + material_user[2].xyz * a_position.z;
 	gl_Position = view_proj * vec4(v_world, 0.0);
@@ -63,9 +81,14 @@ void main() {
 
 layout(location = 0) out vec4 frag_color;
 
+#if defined(KIND_MODEL)
+#define R_IBL_TEXEL(p) texelFetch(ramp_tex, p, 0)
+#define R_AO_TERM (material_user[2].z > 0.5 ? texelFetch(user_tex, ivec2(gl_FragCoord.xy), 0).r : 1.0)
+#else
 #define R_IBL_TEXEL(p) texelFetch(albedo_tex, p, 0)
 // the visibility of the ambient occlusion, in the occlusion map when material_user[2].z is 1
 #define R_AO_TERM (material_user[2].z > 0.5 ? texelFetch(occlusion_tex, ivec2(gl_FragCoord.xy), 0).r : 1.0)
+#endif
 // the prepass of the ambient occlusion writes the linear view depth instead of the shade
 #if defined(R_DEPTH_ONLY)
 #define R_OUT(world, shaded) frag_color = vec4(-(view * vec4(world, 1.0)).z)
@@ -170,7 +193,75 @@ void main() {
 	vec3 sun_dir = material_user[0].xyz;
 	vec4 sun = material_user[1];
 	vec2 tone = material_user[2].xy;
-#if defined(KIND_SKY)
+#if defined(KIND_MODEL)
+	// the base colour texture is sRGB, the factor linear (the glue decodes an untextured part's colour)
+	vec4 base = tint;
+	if (flags.x > 0.5) {
+		vec4 texel = texture(albedo_tex, v_uv);
+		base *= vec4(pow(texel.rgb, vec3(2.2)), texel.a);
+	}
+	if (flags.z > 0.0 && base.a < flags.z) {
+		discard;
+	}
+#if defined(R_DEPTH_ONLY)
+	R_OUT(v_world, vec4(0.0));
+#else
+	vec3 V = normalize(eye - v_world);
+	vec3 n = normalize(v_normal);
+	if (dot(n, V) < 0.0) {
+		n = -n;
+	}
+	vec3 surface_n = n;
+	if (normal_params.x > 0.5) {
+		// the frame from the screen derivatives, as model_sky.glsl
+		vec3 dp1 = dFdx(v_world);
+		vec3 dp2 = dFdy(v_world);
+		vec2 duv1 = dFdx(v_uv);
+		vec2 duv2 = dFdy(v_uv);
+		float det = duv1.x * duv2.y - duv2.x * duv1.y;
+		vec3 tangent = (dp1 * duv2.y - dp2 * duv1.y) / (abs(det) > 1e-20 ? det : 1.0);
+		vec3 bitangent_ref = -(dp2 * duv1.x - dp1 * duv2.x) / (abs(det) > 1e-20 ? det : 1.0);
+		if (abs(det) > 1e-20 && dot(tangent, tangent) > 1e-20) {
+			vec3 t = normalize(tangent - n * dot(n, tangent));
+			vec3 b = cross(n, t);
+			if (dot(b, bitangent_ref) < 0.0) {
+				b = -b;
+			}
+			vec3 local = texture(normal_tex, v_uv).rgb * 2.0 - 1.0;
+			vec3 bent = t * (local.x * normal_params.y) + b * (local.y * normal_params.y) + n * local.z;
+			if (dot(bent, bent) > 1e-12) {
+				n = normalize(bent);
+			}
+		}
+	}
+	// the glue always sets the metal fields: the part's factors, or what the plain material has
+	float metallic = surface_params.z;
+	float roughness = surface_params.w;
+	if (surface_params.y > 1.5) {
+		vec3 mr = texture(metal_tex, v_uv).rgb;
+		roughness *= mr.g;
+		metallic *= mr.b;
+	}
+	metallic = clamp(metallic, 0.0, 1.0);
+	roughness = clamp(roughness, 0.0, 1.0);
+	float occlusion = 1.0;
+	if (surface_params.x > 0.0) {
+		occlusion -= surface_params.x * (1.0 - texture(occlusion_tex, v_uv).r);
+	}
+	vec3 emissive = emissive_params.rgb;
+	if (emissive_params.a > 0.5) {
+		emissive *= pow(texture(emissive_tex, v_uv).rgb, vec3(2.2));
+	}
+	float n_dot_l = max(dot(surface_n, sun_dir), 0.0);
+	float shadow = n_dot_l > 0.0 ? r_shadow(v_world, eye, surface_n, n_dot_l) : 1.0;
+	vec3 direct = brdf_evaluate(n, V, sun_dir, sun.rgb * shadow, base.rgb, metallic, roughness);
+	vec3 ambient = base.rgb * sun.a;
+	if (sun.a <= 0.0) { ambient = r_ibl(n, V, base.rgb, metallic, roughness); }
+	ambient *= R_AO_TERM * occlusion;
+	float alpha = pipeline_params.y > 0.5 ? base.a : 1.0;
+	frag_color = vec4(r_tonemap(direct + ambient + emissive, tone) * alpha, alpha);
+#endif
+#elif defined(KIND_SKY)
 	frag_color = r_sky(v_world, material_user[3].xyz, vec2(material_user[0].w, material_user[1].w), vec2(material_user[2].w, material_user[3].w));
 	gl_FragDepth = 0.0;
 #elif defined(KIND_TRIANGLE)
