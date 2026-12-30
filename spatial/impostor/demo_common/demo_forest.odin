@@ -203,6 +203,11 @@ rules: []kit.Step = {
     kit.Always(proc(ctx: ^kit.Context) -> bool { return starts[VIEWS] == card_count || ctx.frame < 2 }, "every card is in the run of one view"),
 }
 
+// The three draw time measurements: frames to warm the GPU up and to time each mode. DEMO_SHORT (a display that draws a frame in a third of a second) times
+// fewer; the table only needs frames > 0 per mode.
+MEASURE_WARM :: 10 when kit.DEMO_SHORT else 60
+MEASURE_FRAMES :: 20 when kit.DEMO_SHORT else 120
+
 script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return baked && cell_count > 100 && mesh_count > 20 && card_count > 100 }, "the tree is baked, cells are selected, near trees are meshes and far ones cards"),
@@ -223,13 +228,13 @@ script: []kit.Step = {
     // the three modes at the same camera: what the cards save is the difference
     // a first pass lets the GPU clock up, the numbers are those of the second
     kit.Check(proc(ctx: ^kit.Context) -> bool { mode = .Meshes; return true }, "warm up the GPU"),
-    kit.Wait(60),
+    kit.Wait(MEASURE_WARM),
     kit.Check(proc(ctx: ^kit.Context) -> bool { timings = {}; mode = .Hand_Over; return true }, "measure the hand over mode"),
-    kit.Wait(120),
+    kit.Wait(MEASURE_FRAMES),
     kit.Check(proc(ctx: ^kit.Context) -> bool { mode = .Cards; return true }, "measure cards only"),
-    kit.Wait(120),
+    kit.Wait(MEASURE_FRAMES),
     kit.Check(proc(ctx: ^kit.Context) -> bool { mode = .Meshes; return true }, "measure meshes only"),
-    kit.Wait(120),
+    kit.Wait(MEASURE_FRAMES),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return mode == .Meshes && card_count == 0 && mesh_count > 100 }, "meshes only draws every tree as its mesh"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         // nothing to say without a drawer
