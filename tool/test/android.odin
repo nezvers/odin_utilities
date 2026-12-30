@@ -46,16 +46,18 @@ androidUnsupportedVendor :: proc(imports: []string) -> string {
 }
 
 // The demo whose script plays on the phone for a selected `<library>/demo_common` package: `<library>/demo_raylib` (the same demos, in a window of Termux:X11). "" for any other package.
-androidDemoOf :: proc(dir: string) -> string {
+androidDemoOf :: proc(dir: string, framework := "raylib") -> string {
     if !strings.has_suffix(dir, "/demo_common") { return "" }
-    demo: string = fmt.tprintf("%s/demo_raylib", strings.trim_suffix(dir, "/demo_common"))
+    demo: string = fmt.tprintf("%s/demo_%s", strings.trim_suffix(dir, "/demo_common"), framework)
     return demo if os.exists(demo) else ""
 }
 
 // Plays the script of one demo on the phone. The window system is tried once (`window_ok`): without it every demo is unchecked, not failed.
-androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^int) -> (passed, failed, unchecked: int) {
-    if reason := androidSkipReason(dir, ANDROID_DEMO_SKIP); reason != "" {
-        fmt.printfln("skip %-28s demo script: %s", dir, reason)
+androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^int, framework := "raylib") -> (passed, failed, unchecked: int) {
+    reason: string = androidSkipReason(dir, ANDROID_DEMO_SKIP)
+    if framework == "karl2d" && reason == "" { reason = androidSkipReason(fmt.tprintf("%s#karl2d", dir), ANDROID_DEMO_SKIP) }
+    if reason != "" {
+        fmt.printfln("skip %-28s %s demo script: %s", dir, framework, reason)
         return 0, 0, 1
     }
     if window_ok^ == 0 {
@@ -66,14 +68,14 @@ androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^
     if window_ok^ < 0 { return 0, 0, 1 }
     played: cross.Phone_Demo = cross.AndroidRunDemo(link, demo, ANDROID_DEMO_SECONDS, true)
     if played.ran {
-        fmt.printfln("ok   %-28s demo script played on the phone", dir)
+        fmt.printfln("ok   %-28s %s demo script played on the phone", dir, framework)
         return 1, 0, 0
     }
     if !played.built && strings.contains(played.output, "Compile time panic") {
-        fmt.printfln("skip %-28s a vendor or C library of the demo is not built for ARM64", dir)
+        fmt.printfln("skip %-28s %s: a vendor or C library of the demo is not built for ARM64", dir, framework)
         return 0, 0, 1
     }
-    fmt.printfln("FAIL %-28s demo script did not pass on the phone", dir)
+    fmt.printfln("FAIL %-28s %s demo script did not pass on the phone", dir, framework)
     printed: int
     for line in strings.split_lines(played.output, context.temp_allocator) {
         if !strings.contains(line, "rror") && !strings.contains(line, "failed") && !strings.contains(line, "EXIT=") && !strings.contains(line, "panic") { continue }
@@ -102,6 +104,10 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         if demo := androidDemoOf(dir); demo != "" && demos {
             ok, bad, skipped := androidPlayDemo(link, dir, demo, &window_ok)
             passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
+            if karl2d := androidDemoOf(dir, "karl2d"); karl2d != "" {
+                ok, bad, skipped = androidPlayDemo(link, dir, karl2d, &window_ok, "karl2d")
+                passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
+            }
             continue
         }
         if reason := androidSkipReason(dir); reason != "" && !forced {
@@ -167,6 +173,7 @@ androidDemoOfTest :: proc(t: ^testing.T) {
     testing.expect_value(t, androidDemoOf("demo_common"), "")
     testing.expect_value(t, androidDemoOf("tilemap/glue_raylib"), "")
     testing.expect_value(t, androidDemoOf("tilemap/demo_common"), "tilemap/demo_raylib")
+    testing.expect_value(t, androidDemoOf("tilemap/demo_common", "karl2d"), "tilemap/demo_karl2d")
     testing.expect_value(t, androidDemoOf("nowhere_at_all/demo_common"), "")
     testing.expect_value(t, androidSkipReason("box3d_physics/demo_common", "box3d_physics/demo_common  slow\n"), "slow")
 }
