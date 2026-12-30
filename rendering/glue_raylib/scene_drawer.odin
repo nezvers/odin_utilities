@@ -74,6 +74,7 @@ SceneHookView :: struct {
     shadow_count: int,                  // cascades of this frame, 0: no shadows (the map is 1 x 1)
     light:        [4][4]f32,            // stage SHADOW: the rows of the cascade `cascade` (row 3 is 0, 0, 1, 0 as the shapes' casters take it)
     cascade:      int,
+    framebuffer:  u32,                  // the framebuffer the stage draws into: a hook that binds its own targets (`HookSurfaceBegin`) ends with `HookSurfaceEnd`
 }
 
 // The caller's own draws inside the scene, called once per stage
@@ -702,6 +703,8 @@ sceneDrawSky :: proc(r: ^SceneDrawer, frame: rscene.Frame, view_proj: rl.Matrix,
 sceneHookCall :: proc(r: ^SceneDrawer, hook: SceneHook, view: SceneHookView) {
     if hook.draw == nil { return }
     rlgl.DrawRenderBatchActive()
+    view: SceneHookView = view
+    view.framebuffer, _ = currentTarget()
     saved_projection: rl.Matrix = rlgl.GetMatrixProjection()
     saved_modelview: rl.Matrix = rlgl.GetMatrixModelview()
     rlgl.SetMatrixProjection(rl.Matrix(view.projection))

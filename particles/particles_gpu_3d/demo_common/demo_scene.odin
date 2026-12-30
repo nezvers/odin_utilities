@@ -51,7 +51,7 @@ sky_pixels: [rscene.SKY_WIDTH * rscene.SKY_HEIGHT][4]f32
 
 main_ring: [MAIN_CAPACITY]gp.GpuParticle
 smoke_ring: [SMOKE_CAPACITY]gp.GpuParticle
-pixels: [5][VIEW_W * VIEW_H * 4]u8      // the picture with the particles, without them, with the hard cut, and without the sun's shadow on them
+pixels: [6][VIEW_W * VIEW_H * 4]u8      // the picture with the particles, without them, with the hard cut, and without the sun's shadow on them
 
 State :: struct {
     scene:          rscene.Scene,
@@ -70,6 +70,8 @@ State :: struct {
     particles:      bool,   // P: the hook draws the particles
     soft:           bool,   // S: they fade near the shapes, else the hard cut of the depth test
     casting:        bool,   // C: the smoke casts a shadow
+    half:           bool,   // R: the smoke in the half resolution pass
+    differ_half:    int,    // pixels that the half resolution pass changes
     shaded:         bool,   // H: the sun's shadow falls on the smoke and the fountain
     lit:            bool,   // L: the smoke and the fountain take the sun and the sky (the fire shines by itself), else their colours as they are
     drawer_ready:   bool,
@@ -120,6 +122,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .L) { state.lit = !state.lit }
     if kit.KeyPressed(&ctx.input, .H) { state.shaded = !state.shaded }
     if kit.KeyPressed(&ctx.input, .C) { state.casting = !state.casting }
+    if kit.KeyPressed(&ctx.input, .R) { state.half = !state.half }
     if kit.KeyDown(&ctx.input, .LEFT) { state.angle -= dt }
     if kit.KeyDown(&ctx.input, .RIGHT) { state.angle += dt }
     if !state.paused {
@@ -177,7 +180,7 @@ draw :: proc(ctx: ^kit.Context) {
             softness = SOFTNESS if state.soft else 0, thickness = THICKNESS,
             light = rscene.FrameDiffuseLight(state.frame, &state.sky) if state.lit else {},
             sun = rscene.FrameSunDiffuse(state.frame) if state.lit && state.shaded else {},
-            casts = state.casting,
+            casts = state.casting, half = state.half,
         }
         if state.particles { inputs.systems = {&state.smoke, &state.main} }
         timed: bool = state.measuring && rscene.CastMeasureBegin(&state.measure, &state.casting)
@@ -199,7 +202,7 @@ draw :: proc(ctx: ^kit.Context) {
     }
     name: string = particles_scene_drawer.name if state.drawer_ready else "no GPU scene drawer"
     kit.DrawText(ctx, fmt.tprintf("Particles in rendering's scene drawer (%s): %d alive", name, state.alive), {16, 12}, 20, kit.WHITE)
-    kit.DrawText(ctx, fmt.tprintf("P particles: %s   S soft edges: %s   L lit by sun and sky: %s   H their shadow: %s   C smoke casts: %s   SPACE pause: %s   LEFT / RIGHT turn", on_off(state.particles), on_off(state.soft), on_off(state.lit), on_off(state.shaded), on_off(state.casting), on_off(state.paused)), {16, 40}, 18, kit.WHITE)
+    kit.DrawText(ctx, fmt.tprintf("P particles: %s   S soft edges: %s   L lit by sun and sky: %s   H their shadow: %s   C smoke casts: %s   R half size: %s   SPACE pause: %s   LEFT / RIGHT turn", on_off(state.particles), on_off(state.soft), on_off(state.lit), on_off(state.shaded), on_off(state.casting), on_off(state.half), on_off(state.paused)), {16, 40}, 18, kit.WHITE)
 }
 
 on_off :: proc(on: bool) -> string { return "on" if on else "off" }
@@ -293,6 +296,22 @@ script := []kit.Step{
     kit.Tap(.C),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.drawer_ready || !particles_scene_drawer.casts || particles_scene_seen.shadow_casts >= 3 }, "with C the hook cast into the cascades"),
+    kit.Tap(.R),
+    kit.Wait(2),
+    kit.Capture("particles_gpu_3d_scene_half"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !read_into(5) { return false }
+        if state.drawer_ready && particles_scene_drawer.halves {
+            state.differ_half = differing(0, 5)
+            fmt.printfln("[DEMO TEST] the smoke at half size changes %d pixels (the particles %d)", state.differ_half, state.differ_hook)
+            return particles_scene_seen.half && state.differ_half < state.differ_hook / 20
+        }
+        return true
+    }, "R draws the smoke in the half resolution pass and the picture stays close to the full size one"),
+    kit.Tap(.R),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !particles_scene_seen.half }, "R again draws it at full size"),
     kit.Tap(.SPACE),
     kit.Wait(30),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.paused && state.soft && state.particles && state.lit && state.alive > 300 }, "everything runs again"),

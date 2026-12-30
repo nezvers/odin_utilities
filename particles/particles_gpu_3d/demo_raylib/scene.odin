@@ -15,10 +15,12 @@ scene_particles: [demo_common.SCENE_SYSTEMS]gr.Drawer
 scene_atlas: rl.Texture2D
 @(private = "file")
 scene_frame: demo_common.ParticlesSceneInputs   // what the hook of the frame being drawn draws
+@(private = "file")
+scene_half: gr.HookHalf
 
 sceneInstall :: proc() {
     demo_common.particles_scene_drawer = {
-        name = "raylib", receives = true, casts = true, wait = proc() { rr.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "raylib", receives = true, casts = true, halves = rr.AO_AVAILABLE, wait = proc() { rr.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rr.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -32,12 +34,14 @@ sceneInit :: proc(pixels: []u8, width, height: int, capacities: [demo_common.SCE
     for &d, i in scene_particles {
         if !gr.DrawerInit(&d, capacities[i]) { return false }
     }
+    if rr.AO_AVAILABLE { _ = gr.HookHalfLoad(&scene_half) }
     return rr.SceneDrawerInit(&scene_drawer, {instance_capacity = demo_common.SCENE_SHAPES, overlay_capacity = 16})
 }
 
 @(private = "file")
 sceneUnload :: proc() {
     rr.SceneDrawerUnload(&scene_drawer)
+    gr.HookHalfUnload(&scene_half)
     for &d in scene_particles { if d.capacity > 0 { gr.DrawerUnload(&d) } }
     if scene_atlas.id != 0 { rl.UnloadTexture(scene_atlas) }
     scene_atlas = {}
@@ -72,8 +76,17 @@ sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
     if view.stage != .TRANSPARENT { return }
     seen.transparent, seen.linear, seen.depth = true, view.linear, view.depth != 0
     scene: gr.SceneDepth = gr.SceneDepthFromHook(view, scene_frame.softness, scene_frame.thickness, scene_frame.light, scene_frame.sun)
+    // the smoke at half size first (its own target, then laid over the picture), the fire at full size over it
+    halved: bool = scene_frame.half && scene_frame.systems[0] != nil && gr.HookHalfBegin(&scene_half, view)
+    if halved {
+        gr.DrawerDraw(&scene_particles[0], scene_frame.systems[0], scene_atlas, gr.HookHalfScene(&scene_half, scene))
+        gr.HookHalfEnd(&scene_half, view)
+        gr.HookHalfComposite(&scene_half, view)
+        seen.drawn += 1
+    }
+    seen.half = halved
     for s, i in scene_frame.systems {
-        if s == nil { continue }
+        if s == nil || (halved && i == 0) { continue }
         gr.DrawerDraw(&scene_particles[i], s, scene_atlas, scene)
         seen.drawn += 1
     }

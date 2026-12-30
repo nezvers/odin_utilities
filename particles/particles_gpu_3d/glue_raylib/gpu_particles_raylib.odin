@@ -95,7 +95,7 @@ in vec2 fragCorner;
 flat in float fragSize;
 uniform sampler2D atlas;
 uniform sampler2D sceneDepth;
-uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth (2: the half pass, see HalfPass; 3: a linear view depth, SceneDepth.view_depth), w = thickness
+uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth (2: the half pass, see HalfPass; 3: a linear view depth, SceneDepth.view_depth; 4: both, see HookHalf), w = thickness
 uniform float castCut;      // over 0: a shadow cascade is drawn, only what is this opaque casts
 uniform vec3 sunPart;       // the share of particleLight that is the sun's: the shadow takes it away
 uniform vec4 particleLight; // w: 0 display colours, 1 linear light (a float target tone mapped after the draw), 2 linear and lit by xyz (particle_light)
@@ -108,7 +108,7 @@ void main() {
     if (soft.z > 0.5) {
         float scene = particle_scene_depth(texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0), soft.z > 2.5 ? 3.0 : 1.0, soft.x);
         // the half pass has no depth buffer of the scene: what the fade does not hide is tested here
-        if (abs(soft.z - 2.0) < 0.5 && (fragSoft < 0.5 || soft.y <= 0.0) && particle_half_hidden(scene, fragDepth)) discard;
+        if ((abs(soft.z - 2.0) < 0.5 || soft.z > 3.5) && (fragSoft < 0.5 || soft.y <= 0.0) && particle_half_hidden(scene, fragDepth)) discard;
         if (fragSoft > 0.5) {
             c.a *= particle_soft_fade(scene, fragDepth, particle_soft_reach(fragSize, soft.w, fragCorner), soft.y);
         }
@@ -410,8 +410,8 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     // unit 0 by hand: rlSetUniformSampler only binds at raylib's own batch draw, which this draw is not
     unit: i32 = 0
     rlgl.SetUniform(p.atlas, &unit, i32(rl.ShaderUniformDataType.INT), 1)
-    assert(!(scene.half && scene.view_depth), "the half pass makes its depth from a packed one")
-    soft: [4]f32 = {max(scene.far, 1e-6), scene.softness, 0 if scene.texture.id == 0 else 2 if scene.half else 3 if scene.view_depth else 1, scene.thickness}
+    form: f32 = 0 if scene.texture.id == 0 else 4 if scene.half && scene.view_depth else 2 if scene.half else 3 if scene.view_depth else 1
+    soft: [4]f32 = {max(scene.far, 1e-6), scene.softness, form, scene.thickness}
     rlgl.SetUniform(p.soft, &soft, i32(rl.ShaderUniformDataType.VEC4), 1)
     light: [4]f32 = {scene.light.x, scene.light.y, scene.light.z, particleLightMode(scene.linear_light, scene.light)}
     rlgl.SetUniform(p.light, &light, i32(rl.ShaderUniformDataType.VEC4), 1)
