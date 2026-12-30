@@ -12,6 +12,7 @@ A scene for the GPU drawers, framework agnostic: cubes, spheres, capsules and wo
 - Instances: `InstanceBox`, `InstanceSphere`, `InstanceCapsule` from the shape's local axes, `InstanceTriangle` from its corners; `ColorLinear` / `SrgbToLinear`, `InstanceMaterial` (metallic, roughness, procedural ground grid).
 - `Settings` (`SETTINGS_DEFAULT`), `View` (the camera's basis) and `FrameMake`, which also bakes the sky light into a `Sky` when the sun or the turbidity moved (`SkyInit` on the caller's `SKY_WIDTH * SKY_HEIGHT` pixels: rendering/lighting's atlas plus a row of shadow values).
 - Sun shadows: `ShadowMode` (OFF, SIMPLE, CASCADED), `ShadowFit`, `ShadowTexels` (the row `SHADOW_ROW` the shaders read).
+- `Measure` (`MeasureBegin`, `MeasureEnd`, `MeasureReport`): what a drawer's render costs per setting, twelve cases (AO off to Ultra, half resolution, without MSAA, float target or prepass) in turns of 30 frames, four rounds, medians printed as `[MEASURE]` lines; the caller waits for the GPU around each timed render.
 - `AoResolve` / `AoTimed` let a drawer choose the AO resolution with rendering/lighting's `GtaoAuto`; `SkyCorners`, `CUBE_CORNERS`, `CUBE_INDICES`, `TRIANGLE_CORNERS` for the draws.
 
 ```odin

@@ -169,3 +169,34 @@ test_shadow_row_layout :: proc(t: ^testing.T) {
     testing.expect_value(t, texels[5], s.fits[1].rows[2])
     testing.expect_value(t, texels[12], [4]f32{s.fits[0].far, s.fits[1].far, s.fits[2].far, s.fits[3].far})
 }
+
+// Every case gets MEASURE_ROUNDS blocks of timed frames after its settle frames, with its own settings set, and the medians are per case
+@(test)
+test_measure_times_every_case_in_turns :: proc(t: ^testing.T) {
+    m: ^Measure = new(Measure)
+    defer free(m)
+    settings: Settings = SETTINGS_DEFAULT
+    cases: [MEASURE_CASE_COUNT]MeasureCase = MEASURE_CASES
+    timed_frames: int
+    for !MeasureDone(m) {
+        frame: int = m.frame
+        if MeasureBegin(m, &settings) {
+            timed_frames += 1
+            c: MeasureCase = cases[m.timing]
+            ok: bool = settings.ao == c.ao && settings.ao_quality == c.quality && settings.ao_resolution == c.resolution && settings.float_target == c.float_target && settings.msaa == c.msaa && settings.msaa_prepass == c.msaa_prepass
+            testing.expect(t, ok, "a timed frame draws with the settings of its case")
+            testing.expect(t, frame % (MEASURE_SETTLE + MEASURE_BLOCK) >= MEASURE_SETTLE, "the settle frames of a block are not timed")
+            // each case takes a time of its own: the medians come out per case
+            MeasureAdd(m, f64(m.timing) + 1, 1280, 720)
+        }
+    }
+    testing.expect_value(t, m.frame, MEASURE_FRAMES)
+    testing.expect_value(t, timed_frames, MEASURE_CASE_COUNT * MEASURE_ROUNDS * MEASURE_BLOCK)
+    testing.expect(t, !MeasureBegin(m, &settings), "nothing is timed after the last block")
+    medians: [MEASURE_CASE_COUNT]f64 = MeasureMedians(m)
+    for i in 0 ..< MEASURE_CASE_COUNT {
+        testing.expect_value(t, m.counts[i], MEASURE_ROUNDS * MEASURE_BLOCK)
+        testing.expect_value(t, medians[i], f64(i) + 1)
+    }
+    testing.expect_value(t, m.size, [2]int{1280, 720})
+}

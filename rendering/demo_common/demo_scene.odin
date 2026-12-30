@@ -5,10 +5,12 @@ package demo_common
 // boxes, spheres and capsules on a ground with the grid, the torus of `samples` as world space triangles, a transparent sphere and box, an
 // outlined capsule, overlay lines and labels. The panel switches what the drawer does (sky light, ambient occlusion, shadows, the float
 // target and its samples, overlays, labels, outline); left button turns, right or middle button moves, wheel zooms. The script checks
-// what each pass did and stores the pictures for each framework.
+// what each pass did and stores the pictures for each framework. `-define:R_MEASURE=true` with `-define:DEMO_TEST=true -define:DEMO_VSYNC=false
+// -o:speed` plays the measure of rendering/scene instead (`[MEASURE]` lines: the render of this scene per setting, GPU included).
 
 import "core:fmt"
 import "core:math"
+import "core:time"
 import kit "../../demo_kit"
 import rcam "../camera"
 import rlight "../lighting"
@@ -24,8 +26,11 @@ demo_scene: kit.Demo = {
     finit = finit,
     update = update,
     draw = draw,
-    script = script,
+    script = measure_script when R_MEASURE else script,
 }
+
+@(private = "package")
+R_MEASURE :: #config(R_MEASURE, false)
 
 Vec3 :: rscene.Vec3
 
@@ -98,6 +103,8 @@ State :: struct {
     texture:     kit.Texture,
     dragging:    bool,
     drawn:       int,              // frames drawn by the drawer
+    measure:     rscene.Measure,
+    measuring:   bool,
 }
 
 state: ^State
@@ -232,6 +239,7 @@ draw :: proc(ctx: ^kit.Context) {
     buildScene(basis.eye)
     buildList(ctx)
     view: rscene.View = {eye = basis.eye, right = basis.right, up = basis.up, back = -basis.forward, fov = state.camera.fov, near = NEAR, far = FAR}
+    timed: bool = state.measuring && rscene.MeasureBegin(&state.measure, &state.settings)
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
     if state.drawer_ready {
         list: ^rp.List = &state.list
@@ -241,7 +249,16 @@ draw :: proc(ctx: ^kit.Context) {
             labels = list if list.text_gpu else nil,
             outline = state.outline && state.extras.outline,
         }
+        if timed {
+            // what was queued before is not counted, the GPU work of the render is
+            scene_drawer.wait()
+            state.measure.start = time.tick_now()
+        }
         native, flipped := scene_drawer.render(inputs, int(ctx.screen.x), int(ctx.screen.y), BACKGROUND)
+        if timed {
+            scene_drawer.wait()
+            rscene.MeasureEnd(&state.measure, int(ctx.screen.x), int(ctx.screen.y))
+        }
         kit.TextureUnload(ctx, state.texture)
         state.texture = kit.TextureWrap(ctx, native, flipped)
         kit.DrawTexture(ctx, state.texture, {0, 0, ctx.screen.x, ctx.screen.y})
@@ -355,4 +372,22 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.camera.yaw < 0.4 }, "a drag with the left button turns the camera"),
     kit.Capture("scene_turned"),
+}
+
+// The measure (rendering/scene measure.odin) on this scene: the warm frames run the defaults (AUTO decides the AO resolution), then the cases
+measure_script: []kit.Step = {
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ready() && scene_drawer.wait != nil }, "the scene drawer started and can wait for the GPU"),
+    kit.Wait(rscene.MEASURE_WARM),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        rscene.MeasureReportAuto(state.ao_auto)
+        state.measuring = true
+        return true
+    }, "the measure starts"),
+    kit.Wait(rscene.MEASURE_FRAMES + 2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        rscene.MeasureReport(&state.measure, "rendering scene", scene_drawer.name)
+        state.measuring = false
+        state.settings = rscene.SETTINGS_DEFAULT
+        return rscene.MeasureDone(&state.measure)
+    }, "every case was timed and the medians are printed"),
 }
