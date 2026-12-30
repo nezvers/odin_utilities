@@ -1,0 +1,49 @@
+package demo_common
+
+import splats ".."
+import rlight "../../rendering/lighting"
+import rscene "../../rendering/scene"
+
+// The scene demo (demo_scene.odin) draws the garden inside rendering's scene drawer: the shapes lit by the sun and the sky, shadowed and
+// tone mapped, and the splats in the drawer's TRANSPARENT stage through its hook (`SceneInputs.hook` of rendering's glues), so they fade
+// against the shapes by the drawer's linear depth, blend in its float target as linear light and are tone mapped with the shapes.
+
+SCENE_SHAPES :: 16   // the boxes and spheres of the scene, each kind; the framework drawers are made for it
+
+// What a frame hands the framework: the fields of rendering's `SceneInputs` that the demo uses, and the sorted splats of its hook
+SplatsSceneInputs :: struct {
+    scene:     ^rscene.Scene,
+    frame:     rscene.Frame,
+    sky:       ^rscene.Sky,
+    shadow:    rscene.ShadowMode,
+    ao_auto:   ^rlight.GtaoAuto,
+    all:       []splats.Splat,
+    projected: []splats.Projected,
+    order:     []u32,          // empty: no splats drawn (the comparison of the script)
+    view:      splats.View,    // the scene's camera at the picture's size
+    softness:  f32,            // the soft fade against the scene's depth; 0 the cut at the shapes
+}
+
+// What the framework's hook was handed in the last frame
+SplatsSceneSeen :: struct {
+    transparent: bool,   // it was called in the transparent stage
+    linear:      bool,   // into the float target
+    depth:       bool,   // with the scene's linear depth
+    drawn:       int,    // splats it drew
+}
+
+splats_scene_seen: SplatsSceneSeen
+
+// The scene drawer of a framework (demo_raylib/scene.odin, demo_karl2d/scene.odin): rendering's `SceneDrawer` and a splat drawer. Left nil
+// without one (the headless test of the scripts).
+SplatsSceneDrawer :: struct {
+    name:   string,
+    init:   proc() -> bool,   // false when a shader did not compile
+    unload: proc(),
+    // draws into a render target and answers its colour texture for `kit.TextureWrap` (valid until the next call)
+    render: proc(inputs: SplatsSceneInputs, width, height: int, background: [4]u8) -> (native: rawptr, flipped: bool),
+    // the picture of the last render, RGBA8, top row first
+    read:   proc(pixels: []u8) -> bool,
+}
+
+splats_scene_drawer: SplatsSceneDrawer

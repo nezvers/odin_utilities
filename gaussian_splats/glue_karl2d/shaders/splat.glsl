@@ -111,27 +111,36 @@ layout(location = 0) out vec4 frag_color;
 
 const float EDGE = 0.1353352832366127;
 
+vec3 srgb_decode(vec3 c) {
+	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+
 void main() {
 	float r2 = dot(v_corner, v_corner);
 	if (r2 >= 1.0) discard;
 	float alpha = v_colour.a * (exp(-2.0 * r2) - EDGE) / (1.0 - EDGE);
-	// the fade at the objects (objects.odin): their depth is the emissive map (one float a pixel, row 0 on top), the softness is material.emissive.x
-	if (emissive_params.w > 0.5 && emissive_params.x > 0.0) {
+	// the fade at the objects (objects.odin): their depth is the emissive map (one float a pixel, row 0 on top), the softness is material.emissive.x;
+	// emissive.y = 1: the depth is rendering's (HookScene: drawn by the graphics card, rows as the target's, 0 where nothing was drawn), any softness
+	bool drawn = emissive_params.y > 0.5;
+	if (emissive_params.w > 0.5 && (emissive_params.x > 0.0 || drawn)) {
 		ivec2 size = textureSize(emissive_tex, 0);
 		int width = int(material_user[2].w);
 		int height = int(abs(material_user[3].w));
 		int px = int(gl_FragCoord.x);
 		// a render texture is stored upside down on GL (the vertex shader flips clip y then): its row r is the picture row r
-		int py = material_user[3].w < 0.0 ? int(gl_FragCoord.y) : height - 1 - int(gl_FragCoord.y);
+		int py = (drawn || material_user[3].w < 0.0) ? int(gl_FragCoord.y) : height - 1 - int(gl_FragCoord.y);
 		ivec2 at = ivec2(min(px * size.x / width, size.x - 1), min(py * size.y / height, size.y - 1));
 		// the chord of the ellipsoid along this pixel's ray: its half length falls to 0 at the quad's edge
 		float reach = v_extent * sqrt(1.0 - r2);
 		float middle = v_depth + dot(v_slope, v_corner);
-		float fade = clamp((texelFetch(emissive_tex, at, 0).r - (middle - reach)) / (emissive_params.x + 2.0 * reach), 0.0, 1.0);
+		float objects = texelFetch(emissive_tex, at, 0).r;
+		objects = objects > 0.0 ? objects : 1e9;
+		float fade = clamp((objects - (middle - reach)) / max(emissive_params.x + 2.0 * reach, 1e-6), 0.0, 1.0);
 		alpha *= fade * fade * (3.0 - 2.0 * fade);
 	}
 	if (alpha < 1.0 / 255.0) discard;
-	frag_color = vec4(v_colour.rgb, alpha);
+	// emissive.z = 1: the target is linear light (rendering's float target), the colours are display colours
+	frag_color = vec4(emissive_params.z > 0.5 ? srgb_decode(v_colour.rgb) : v_colour.rgb, alpha);
 }
 
 #endif

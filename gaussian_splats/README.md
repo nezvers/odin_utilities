@@ -42,6 +42,24 @@ if found { splats.SplatsRotate(all[:kept], rotation) }
 
 A `Splat` is 64 bytes: position, colour and opacity, the covariance as a factor (`Sigma = M * Mt`, `axes[j]` is column j of M) and a lighting normal (the shortest axis scaled by how flat the splat is). The design comes from the analysis of a Dreamcast splat renderer: `rendering/docs/SPLATS_DCSPLAT.md`.
 
+### In rendering's scene
+
+[rendering](../rendering/README.md)'s scene drawers (`SceneDraw` of its glues) draw lit, shadowed and tone mapped shapes and models into a multisampled float target, and call a hook of yours in it. Draw the splats there, in the `.TRANSPARENT` stage, with a `View` of the scene's camera at the target's size, and `HookSceneOf` makes the glue fade them against the drawer's own linear depth (no second draw of the scene; the splats are not depth tested, so at softness 0 the fade is the cut at the shapes) and decode their colours to linear light, tone mapped once with everything else:
+
+```odin
+// raylib; Karl2D the same with the Karl2D glue and rk (the hook runs inside the drawer's scene)
+view := splats.ViewMake(eye, target, up, width, height, fov_degrees, near)    // the scene's camera
+hook :: proc(data: rawptr, hook_view: rr.SceneHookView) {
+    if hook_view.stage != .TRANSPARENT { return }
+    sr.DrawerDraw(&drawer, all, projected, order, view, scratch[:], nil, 0.3, sr.HookSceneOf(hook_view))
+}
+rr.SceneDraw(&scene_drawer, {scene = &scene, frame = frame, sky = &sky, hook = {draw = hook, depth = true}}, width, height, background)
+```
+
+The second demo, **scene**, does that with the garden among a crate, a ball inside the knot, a wall and a ball in the grass: **P** leaves the splats out, **S** switches the soft fade, **LEFT** / **RIGHT** turn the camera.
+
+<img src="demo_common/captures/karl2d/splats_scene.png" alt="the splat garden drawn through the scene drawer's hook among lit and shadowed shapes (Karl2D)" width="480">
+
 Known limits:
 - The `.splat` stream and the trainer `.ply` (`PlyDecode`: binary little endian, band 0 colour) are read (tested on a real 1.16 million splat file when it is in `assets/gaussian_splats`); the SPZ format of Niantic (versions 1 to 3, `SpzDecode` / `SpzDecodeSh` take the bytes after gunzip, z is mirrored with `SplatsFlipZ`; version 4 (zstd frames) goes through `SpzV4PlainSize` / `SpzV4Unpack`, which fill the plain layout of version 3 (a zstd decoder of its own, `zstd.odin`: no dictionaries, extension frames skipped, the frame's content size and xxHash64 checksum are checked); `SpzV4Write` writes a cloud back as a version 4 file (`SpzV4WriteSizes` for the buffers, `SplatsFromTrainerFrame` for a cloud from a trainer `.ply`, `sh1_bits` and `sh_rest_bits` to keep fewer bits of the harmonics as Niantic does, `dc` (`PlyDecodeDc`) for colours beyond 0 to 1; with a `ZstdEncoder` the frames are compressed (`zstd_encode.odin`, `zstd_sequences.odin`: Huffman coded literals and a hash chain match finder with repeat offsets and per block FSE tables; `ZstdEncoder.fast` for a twice as fast, 3 percent bigger result, `ZstdEncoder.best` an optimal parse, 3.5 times slower and 4 percent smaller, matches reach back 256 KiB: the 786 000 splat sample goes from 51 MB to 19 MB in 3.7 s, libzstd level 19 gets about 17 MB), without one they are stored); tested on a real 786 000 splat sample when it is in `assets/gaussian_splats`) is read too; glTF with `KHR_gaussian_splatting` (ellipse kernel) is read by the sub package `glue_gltf` (`GltfSplatsCount`, `GltfSplatsShDegree`, `GltfSplatsDecode` on a parsed `gltf2.Data`, node transforms applied, `GltfSplatsRotation` for the harmonics frame, z mirrored by the caller; `tool/inspect` and `tool/chunkfile` take `.gltf` and `.glb`; tested on files built in memory and on a real 242 000 splat file; demo key J shows it).
 - Colour is the band 0 colour; spherical harmonics (bands 1 to 3, from a `.ply`) are evaluated on the CPU by `ShShade` (`sh.odin`, 15 half floats per channel in file order outside `Splat`, `Splat.id` points into them); the GPU draws shade themselves when `DrawerSetSh` gave them the coefficients as a texture and `DrawerDraw` an `ShView`, otherwise they take the colour `ShShade` wrote into `Projected`.

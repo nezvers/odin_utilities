@@ -1,0 +1,64 @@
+package demo_karl2d
+
+import kit_karl2d "../../demo_kit/glue_karl2d"
+import demo_common "../demo_common"
+import sk "../glue_karl2d"
+import rk "../../rendering/glue_karl2d"
+
+// The scene demo on the Karl2D fork's 3D layer: rendering's scene drawer, and the splats drawn by this library's glue in its transparent
+// stage (the hook runs inside the drawer's scene, so the glue's draw goes into its target; the instance scratch is the splat demo's: one
+// demo runs at a time)
+
+@(private = "file")
+scene_drawer: rk.SceneDrawer
+@(private = "file")
+scene_splats: sk.Drawer
+@(private = "file")
+scene_frame: demo_common.SplatsSceneInputs   // what the hook of the frame being drawn draws
+
+sceneInstall :: proc() {
+    demo_common.splats_scene_drawer = {
+        name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender,
+        read = proc(pixels: []u8) -> bool { return rk.TargetRead(&scene_drawer.target, pixels, true) },
+    }
+}
+
+@(private = "file")
+sceneInit :: proc() -> bool {
+    // started once per process, whichever demo needs it first (demo_kit/glue_karl2d)
+    if !kit_karl2d.R3dStart() { return false }
+    if !sk.DrawerInit(&scene_splats) { return false }
+    config: rk.SceneConfig = {
+        shape_capacity = demo_common.SCENE_SHAPES, triangle_capacity = 1, highlight_capacity = 1, highlight_triangle_capacity = 1,
+        overlay_capacity = 16, edge_capacity = 16,
+    }
+    return rk.SceneDrawerInit(&scene_drawer, config)
+}
+
+@(private = "file")
+sceneUnload :: proc() {
+    rk.SceneDrawerUnload(&scene_drawer)
+    sk.DrawerUnload(&scene_splats)
+}
+
+@(private = "file")
+sceneRender :: proc(inputs: demo_common.SplatsSceneInputs, width, height: int, background: [4]u8) -> (native: rawptr, flipped: bool) {
+    scene_frame = inputs
+    demo_common.splats_scene_seen = {}
+    scene_inputs: rk.SceneInputs = {
+        scene = inputs.scene, frame = inputs.frame, sky = inputs.sky, shadow = inputs.shadow, ao_auto = inputs.ao_auto,
+        hook = {draw = sceneHookDraw, depth = true},
+    }
+    return rk.SceneDraw(&scene_drawer, scene_inputs, width, height, {background.r, background.g, background.b, background.a}), false
+}
+
+@(private = "file")
+sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
+    if view.stage != .TRANSPARENT { return }
+    seen: ^demo_common.SplatsSceneSeen = &demo_common.splats_scene_seen
+    seen.transparent, seen.linear, seen.depth = true, view.linear, view.depth != {}
+    f: demo_common.SplatsSceneInputs = scene_frame
+    if len(f.order) == 0 { return }
+    sk.DrawerDraw(scene_splats, f.all, f.projected, f.order, f.view, scratch[:], nil, f.softness, sk.HookSceneOf(view))
+    seen.drawn = len(f.order)
+}

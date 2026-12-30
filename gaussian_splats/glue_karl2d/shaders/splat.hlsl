@@ -109,12 +109,17 @@ SPLAT_OUT vs_main(VS_IN v) {
 
 static const float EDGE = 0.1353352832366127;
 
+float3 srgb_decode(float3 c) {
+	return lerp(c / 12.92, pow((c + 0.055) / 1.055, 2.4), step(0.04045, c));
+}
+
 float4 ps_main(SPLAT_OUT i) : SV_Target {
 	float r2 = dot(i.corner, i.corner);
 	if (r2 >= 1.0) discard;
 	float alpha = i.colour.a * (exp(-2.0 * r2) - EDGE) / (1.0 - EDGE);
-	// the fade at the objects (objects.odin): their depth is the emissive map (one float a pixel, row 0 on top), the softness is material.emissive.x
-	if (emissive_params.w > 0.5 && emissive_params.x > 0.0) {
+	// the fade at the objects (objects.odin): their depth is the emissive map (one float a pixel, row 0 on top), the softness is material.emissive.x;
+	// emissive.y = 1: the depth is rendering's (HookScene: drawn by the graphics card, 0 where nothing was drawn), any softness
+	if (emissive_params.w > 0.5 && (emissive_params.x > 0.0 || emissive_params.y > 0.5)) {
 		uint size_x, size_y;
 		emissive_tex.GetDimensions(size_x, size_y);
 		int width = int(material_user[2].w);
@@ -125,9 +130,12 @@ float4 ps_main(SPLAT_OUT i) : SV_Target {
 		// the chord of the ellipsoid along this pixel's ray: its half length falls to 0 at the quad's edge
 		float reach = i.extent * sqrt(1.0 - r2);
 		float middle = i.depth + dot(i.slope, i.corner);
-		float fade = clamp((emissive_tex.Load(int3(at, 0)).r - (middle - reach)) / (emissive_params.x + 2.0 * reach), 0.0, 1.0);
+		float objects = emissive_tex.Load(int3(at, 0)).r;
+		objects = objects > 0.0 ? objects : 1e9;
+		float fade = clamp((objects - (middle - reach)) / max(emissive_params.x + 2.0 * reach, 1e-6), 0.0, 1.0);
 		alpha *= fade * fade * (3.0 - 2.0 * fade);
 	}
 	if (alpha < 1.0 / 255.0) discard;
-	return float4(i.colour.rgb, alpha);
+	// emissive.z = 1: the target is linear light (rendering's float target), the colours are display colours
+	return float4(emissive_params.z > 0.5 ? srgb_decode(i.colour.rgb) : i.colour.rgb, alpha);
 }

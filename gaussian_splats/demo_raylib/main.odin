@@ -5,5 +5,6 @@ import demo_common "../demo_common"
 
 main :: proc() {
 	splatsInstall()
+	sceneInstall()
 	kit_raylib.Run("gaussian_splats", demo_common.demos[:])
 }
