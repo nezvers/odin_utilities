@@ -78,6 +78,12 @@ layout(location = 0) out vec4 frag_color;
 // their alpha; both in one draw, as the raylib glue
 void main() {
 	vec4 c = texture(albedo_tex, v_uv) * v_colour;
+	if (material_user[2].w > 3.5) {
+		// a shadow cascade (the layer's camera is the light): only the solid blended part writes depth
+		if (c.a * (1.0 - v_additive) < material_user[1].x) discard;
+		frag_color = vec4(0.0);
+		return;
+	}
 	if (material_user[1].z > 0.5) {
 		vec4 texel = texelFetch(emissive_tex, ivec2(gl_FragCoord.xy), 0);
 		float scene = particle_scene_depth(texel, material_user[1].z, material_user[1].x);

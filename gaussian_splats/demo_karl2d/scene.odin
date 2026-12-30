@@ -18,7 +18,7 @@ scene_frame: demo_common.SplatsSceneInputs   // what the hook of the frame being
 
 sceneInstall :: proc() {
     demo_common.splats_scene_drawer = {
-        name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "Karl2D 3D layer", casts = true, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rk.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -54,8 +54,17 @@ sceneRender :: proc(inputs: demo_common.SplatsSceneInputs, width, height: int, b
 
 @(private = "file")
 sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
-    if view.stage != .TRANSPARENT { return }
     seen: ^demo_common.SplatsSceneSeen = &demo_common.splats_scene_seen
+    if view.stage == .SHADOW {
+        // the solid core of the cloud casts, into every cascade
+        f: demo_common.SplatsSceneInputs = scene_frame
+        if f.casts && len(f.order) > 0 {
+            sk.DrawerCast(scene_splats, f.all, f.projected, f.order, scratch[:], 0.5)
+            seen.shadow_casts += 1
+        }
+        return
+    }
+    if view.stage != .TRANSPARENT { return }
     seen.transparent, seen.linear, seen.depth = true, view.linear, view.depth != {}
     f: demo_common.SplatsSceneInputs = scene_frame
     if len(f.order) == 0 { return }
