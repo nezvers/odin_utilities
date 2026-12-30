@@ -145,6 +145,10 @@ main :: proc() {
         return
     }
     tracked: [dynamic]string = gitLines({"git", "ls-files", "--", "*.odin"})
+    // a slim worktree (tool/worktree new <name> <folder>...) has only the folders of its task: what git lists but the disk lacks is not tested
+    present: [dynamic]string
+    for path in tracked { if os.exists(path) { append(&present, path) } }
+    tracked = present
     // the rules for READMEs and .vscode files are checked on every run, also when only a README changed
     docs_bad: bool = !cross && !android && !levels && !setup && docsProblems(tracked[:])
     // as are the added lines: they may hold nothing of one setup (local.odin)

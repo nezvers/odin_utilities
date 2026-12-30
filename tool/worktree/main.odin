@@ -3,6 +3,9 @@
 //
 //     odin run tool/worktree -- new <name>       a worktree beside the checkout, `<checkout>.worktrees/<name>`, on a new branch agent/<name> from origin/main,
 //                                                with the setup that git does not keep linked from the main checkout (see SHARED)
+//     odin run tool/worktree -- new <name> <folder>...   a slim worktree: the folders of the task whole, what they import with its own files only
+//                                                (slim.odin: why not links), the rest of the repository not checked out
+//     odin run tool/worktree -- edit <folder>    in a slim worktree: the folder (and what it imports) is added to the checkout
 //     odin run tool/worktree -- sync             in a worktree: fetch, then rebase its branch on origin/main
 //     odin run tool/worktree -- list             every worktree: branch, commits ahead and behind origin/main, uncommitted changes; and how many
 //                                                agent/ branches on the remote have no worktree here
@@ -35,6 +38,9 @@ import "core:time"
 
 BRANCH_PREFIX :: "agent/"
 NAME_MAX :: 40
+
+// The submodules a slim worktree links: Karl2D is what every window program needs
+SLIM_SUBMODULE_WANTED :: []string{"karl2d"}
 
 // What a fresh clone lacks and a worktree needs for its builds and tests: checkouts, built native libraries, fetched data (made by tool/setup,
 // tool/build_lib and tool/fetch of the libraries). A worktree links them from the main checkout instead of making them again; a path is linked only
@@ -93,8 +99,11 @@ main :: proc() {
     rest: []string = os.args[2:]
     switch os.args[1] {
     case "new":
+        if len(rest) < 1 { usage() }
+        os.exit(worktreeNew(rest[0], rest[1:]))
+    case "edit":
         if len(rest) != 1 { usage() }
-        os.exit(worktreeNew(rest[0]))
+        os.exit(worktreeEdit(rest[0]))
     case "sync":
         if len(rest) != 0 { usage() }
         os.exit(worktreeSync())
@@ -121,7 +130,7 @@ main :: proc() {
 }
 
 usage :: proc() -> ! {
-    fmt.eprintln("usage: odin run tool/worktree -- new <name> | sync | list | remove <name> [--force] | prune [--dry-run] [--force]")
+    fmt.eprintln("usage: odin run tool/worktree -- new <name> [<folder>...] | edit <folder> | sync | list | remove <name> [--force] | prune [--dry-run] [--force]")
     os.exit(2)
 }
 
@@ -179,7 +188,7 @@ mainCheckout :: proc() -> string {
     return strings.trim_right(common[:len(common) - len(".git")], "/\\")
 }
 
-worktreeNew :: proc(name: string) -> int {
+worktreeNew :: proc(name: string, folders: []string) -> int {
     if !nameValid(name) {
         fmt.eprintfln("a name is letters, digits, - and _ (%d at most)", NAME_MAX)
         return 2
@@ -194,8 +203,26 @@ worktreeNew :: proc(name: string) -> int {
     }
     sweepLocal(main_checkout, false, false, nil, false)
     gitOrFail(main_checkout, "fetch", "--quiet", "origin")
-    gitOrFail(main_checkout, "worktree", "add", "--quiet", path, "-b", fmt.tprintf("%s%s", BRANCH_PREFIX, name), "origin/main")
+    slim: bool = len(folders) > 0
+    cleaned: [dynamic]string
+    cleaned.allocator = context.temp_allocator
+    for named_folder in folders {
+        unix, _ := strings.replace_all(strings.trim_right(named_folder, "/\\"), "\\", "/", context.temp_allocator)
+        if !os.is_dir(fmt.tprintf("%s/%s", main_checkout, unix)) {
+            fmt.eprintfln("%s is no folder of the repository", unix)
+            return 2
+        }
+        append(&cleaned, unix)
+    }
+    branch: string = fmt.tprintf("%s%s", BRANCH_PREFIX, name)
+    if slim {
+        gitOrFail(main_checkout, "worktree", "add", "--quiet", "--no-checkout", path, "-b", branch, "origin/main")
+        if !worktreeSlimMake(main_checkout, path, branch, cleaned[:]) { return 1 }
+    } else {
+        gitOrFail(main_checkout, "worktree", "add", "--quiet", path, "-b", branch, "origin/main")
+    }
     for entry in SHARED {
+        if slim { break }
         source: string = fmt.tprintf("%s/%s", main_checkout, entry)
         target: string = fmt.tprintf("%s/%s", path, entry)
         if !os.exists(source) || os.exists(target) { continue }
@@ -213,6 +240,7 @@ worktreeNew :: proc(name: string) -> int {
         source: string = fmt.tprintf("%s/%s", main_checkout, entry)
         target: string = fmt.tprintf("%s/%s", path, entry)
         if !os.exists(fmt.tprintf("%s/.git", source)) { continue }
+        if slim && !slimUnderAny(entry, SLIM_SUBMODULE_WANTED) { continue }
         gitdirMakeAbsolute(source)
         if os.exists(target) && os.remove(target) != nil {
             fmt.eprintfln("not linked: %s is not an empty folder", entry)
@@ -278,7 +306,8 @@ linkMake :: proc(source, target: string) -> string {
 }
 
 worktreeSync :: proc() -> int {
-    submoduleWorktreeRepair(mainCheckout())
+    main_checkout: string = mainCheckout()
+    submoduleWorktreeRepair(main_checkout)
     gitOrFail(".", "fetch", "--quiet", "origin")
     code, out := git(".", "rebase", "origin/main")
     fmt.println(out)
@@ -548,6 +577,25 @@ linksTakeAway :: proc(path: string) -> bool {
     for entry in slice.concatenate([][]string{SHARED, SUBMODULES}, context.temp_allocator) {
         target: string = fmt.tprintf("%s/%s", path, entry)
         if linkIs(target) && os.remove(target) != nil { return false }
+    }
+    return linksTakeAwayBelow(path, 0)
+}
+
+// Links of a slim worktree can be anywhere: a leftover folder has lost its state file, so every folder down to a depth that a package folder reaches is looked at
+LINK_DEPTH_MAX :: 5
+
+linksTakeAwayBelow :: proc(path: string, depth: int) -> bool {
+    if depth > LINK_DEPTH_MAX { return true }
+    entries, error := os.read_all_directory_by_path(path, context.temp_allocator)
+    if error != nil { return true }
+    for entry in entries {
+        child: string = fmt.tprintf("%s/%s", path, entry.name)
+        if entry.name == ".git" { continue }
+        if linkIs(child) {
+            if os.remove(child) != nil { return false }
+        } else if entry.type == .Directory {
+            if !linksTakeAwayBelow(child, depth + 1) { return false }
+        }
     }
     return true
 }
