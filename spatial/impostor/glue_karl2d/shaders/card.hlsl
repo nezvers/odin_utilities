@@ -153,6 +153,9 @@ float4 ps_main(CARD_OUT i) : SV_Target {
 	float sn = sin(turn);
 	float3 world_n = float3(cs * n.x + sn * n.z, n.y, -sn * n.x + cs * n.z);
 	float3 to_sun = dot(material_user[3].xyz, material_user[3].xyz) > 0.0 ? normalize(material_user[3].xyz) : sun_direction.xyz;
-	float3 lit = lin * (material_user[2].xyz + material_user[1].xyz * max(dot(world_n, to_sun), 0.0));
+	float ndl = max(dot(world_n, to_sun), 0.0);
+	// the layer's sun shadow (1 when the layer has none), looked up at the card's point; the viewer's depth picks the cascade
+	float shadow = material_user[2].w > 0.5 ? r3d_sun_shadow(i.world, world_n, ndl, -mul(view, float4(i.world, 1.0)).z) : 1.0;
+	float3 lit = lin * (material_user[2].xyz + material_user[1].xyz * ndl * shadow);
 	return float4(material_user[1].w > 0.5 ? lit : pow(lit, 1.0 / 2.2), 1.0);
 }

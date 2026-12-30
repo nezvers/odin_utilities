@@ -76,7 +76,10 @@ void main() {
 	if (pipeline_params.x > 0.5 && dot(n, camera_position.xyz - v_world_pos) < 0.0) n = -n;
 
 	vec3 to_sun = dot(material_user[3].xyz, material_user[3].xyz) > 0.0 ? normalize(material_user[3].xyz) : sun_direction.xyz;
-	vec3 lit = pow(base.rgb, vec3(2.2)) * (material_user[2].xyz + material_user[1].xyz * max(dot(n, to_sun), 0.0));
+	float ndl = max(dot(n, to_sun), 0.0);
+	// the layer's sun shadow (1 when the layer has none); the viewer's depth picks the cascade
+	float shadow = material_user[2].w > 0.5 ? r3d_sun_shadow(v_world_pos, n, ndl, -(view * vec4(v_world_pos, 1.0)).z) : 1.0;
+	vec3 lit = pow(base.rgb, vec3(2.2)) * (material_user[2].xyz + material_user[1].xyz * ndl * shadow);
 	frag_color = vec4(material_user[1].w > 0.5 ? lit : pow(lit, vec3(1.0 / 2.2)), 1.0);
 }
 

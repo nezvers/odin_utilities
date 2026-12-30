@@ -22,7 +22,7 @@ scene_frame: demo_common.ImpostorSceneInputs   // what the hook of the frame bei
 
 sceneInstall :: proc() {
     demo_common.impostor_scene_drawer = {
-        name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "Karl2D 3D layer", receives = true, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rk.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -78,6 +78,7 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
     seen.opaque, seen.linear = true, view.linear
     light: ik.Light = ik.LightOfHook(view, f.sky)
     if !f.sunlit { light.sun = {} }
+    if !f.takes { light.receive = false }
     ik.TreesDraw(scene_trees, f.meshes, trees_scratch[:], light)
     if len(f.quads) > 0 { ik.CardsDraw(scene_cards, f.quads, f.starts, cards_scratch[:], light) }
     seen.cards, seen.meshes = len(f.quads), len(f.meshes)
