@@ -96,6 +96,6 @@ odin run <lib>/demo_raylib               # run a demo
 odin run tool/todo                       # what is left to do
 odin run tool/ci                         # the newest GitHub workflow runs
 odin run tool/worktree -- new <name>     # a working copy of your own on a branch agent/<name> (beside the checkout), for a pull request
-odin run tool/worktree -- list           # the worktrees, ahead/behind origin/main, uncommitted changes (also: sync, remove <name>)
+odin run tool/worktree -- list           # the worktrees, ahead/behind origin/main, uncommitted changes (also: sync, remove <name>, prune: deletes merged agent/ branches on origin)
 odin run tool/hooks -- install           # the pre-push hook (shared by every worktree)
 ```
