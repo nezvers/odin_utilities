@@ -22,6 +22,7 @@ SplatsSceneInputs :: struct {
     order:     []u32,          // empty: no splats drawn (the comparison of the script)
     view:      splats.View,    // the scene's camera at the picture's size
     softness:  f32,            // the soft fade against the scene's depth; 0 the cut at the shapes
+    casts:     bool,           // the splats cast into the sun's cascades (the hook's SHADOW stage)
 }
 
 // What the framework's hook was handed in the last frame
@@ -30,6 +31,7 @@ SplatsSceneSeen :: struct {
     linear:      bool,   // into the float target
     depth:       bool,   // with the scene's linear depth
     drawn:       int,    // splats it drew
+    shadow_casts: int,   // calls of the SHADOW stage that drew the splats
 }
 
 splats_scene_seen: SplatsSceneSeen
@@ -38,6 +40,7 @@ splats_scene_seen: SplatsSceneSeen
 // without one (the headless test of the scripts).
 SplatsSceneDrawer :: struct {
     name:   string,
+    casts:  bool,             // the splats cast into the sun's cascades (not every framework's glue does yet)
     init:   proc() -> bool,   // false when a shader did not compile
     unload: proc(),
     // draws into a render target and answers its colour texture for `kit.TextureWrap` (valid until the next call)

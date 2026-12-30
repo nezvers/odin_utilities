@@ -52,7 +52,7 @@ projected: [CLOUD_MAX]splats.Projected
 order: [CLOUD_MAX]u32
 keys: [CLOUD_MAX]u16
 counts: [splats.SORT_BUCKETS]u32
-pixels: [3][VIEW_W * VIEW_H * 4]u8      // the picture with the splats, without them, and with the cut instead of the soft fade
+pixels: [4][VIEW_W * VIEW_H * 4]u8      // the picture with the splats, without them, and with the cut instead of the soft fade
 
 State :: struct {
     scene:        rscene.Scene,
@@ -65,10 +65,12 @@ State :: struct {
     azimuth:      f32,
     splats_on:    bool,   // P: the hook draws the splats
     soft:         bool,   // S: they fade near the shapes, else they are cut at them
+    casting:      bool,   // C: they cast a shadow
     drawer_ready: bool,
     texture:      kit.Texture,
     differ_hook:  int,    // pixels that the splats change
     differ_soft:  int,    // pixels that the soft fade changes against the cut
+    differ_cast:  int,    // pixels that their shadow changes
 }
 
 state: ^State
@@ -86,7 +88,7 @@ init :: proc(ctx: ^kit.Context) {
     state.settings.dither = false
     state.count = sceneProcedural(cloud[:])
     state.azimuth = 0.6
-    state.splats_on, state.soft = true, true
+    state.splats_on, state.soft, state.casting = true, true, true
     state.drawer_ready = splats_scene_drawer.init != nil && splats_scene_drawer.init()
 }
 
@@ -101,6 +103,7 @@ update :: proc(ctx: ^kit.Context) {
     dt: f32 = ctx.delta_time
     if kit.KeyPressed(&ctx.input, .P) { state.splats_on = !state.splats_on }
     if kit.KeyPressed(&ctx.input, .S) { state.soft = !state.soft }
+    if kit.KeyPressed(&ctx.input, .C) { state.casting = !state.casting }
     if kit.KeyDown(&ctx.input, .LEFT) { state.azimuth -= dt }
     if kit.KeyDown(&ctx.input, .RIGHT) { state.azimuth += dt }
 }
@@ -146,7 +149,7 @@ draw :: proc(ctx: ^kit.Context) {
         inputs: SplatsSceneInputs = {
             scene = &state.scene, frame = state.frame, sky = &state.sky, shadow = .CASCADED, ao_auto = &state.ao_auto,
             all = cloud[:state.count], projected = projected[:state.visible], view = splat_view,
-            softness = SOFTNESS if state.soft else 0,
+            softness = SOFTNESS if state.soft else 0, casts = state.casting,
         }
         if state.splats_on { inputs.order = order[:state.visible] }
         native, flipped := splats_scene_drawer.render(inputs, VIEW_W, VIEW_H, BACKGROUND)
@@ -158,7 +161,7 @@ draw :: proc(ctx: ^kit.Context) {
     }
     name: string = splats_scene_drawer.name if state.drawer_ready else "no GPU scene drawer"
     kit.DrawText(ctx, fmt.tprintf("Splats in rendering's scene drawer (%s): %d of %d splats in view", name, state.visible, state.count), {16, 12}, 20, kit.WHITE)
-    kit.DrawText(ctx, fmt.tprintf("P splats: %s   S soft edges: %s   LEFT / RIGHT turn", on_off(state.splats_on), on_off(state.soft)), {16, 40}, 18, kit.WHITE)
+    kit.DrawText(ctx, fmt.tprintf("P splats: %s   S soft edges: %s   C their shadow: %s   LEFT / RIGHT turn", on_off(state.splats_on), on_off(state.soft), on_off(state.casting)), {16, 40}, 18, kit.WHITE)
 }
 
 on_off :: proc(on: bool) -> string { return "on" if on else "off" }
@@ -212,6 +215,20 @@ script := []kit.Step{
         return !state.drawer_ready || (state.differ_soft > 100 && state.differ_soft < state.differ_hook)
     }, "the soft fade by the scene drawer's linear depth differs from the cut where the splats meet the shapes"),
     kit.Tap(.S),
+    kit.Tap(.C),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !read_into(3) { return false }
+        if state.drawer_ready && splats_scene_drawer.casts {
+            state.differ_cast = differing(0, 3)
+            fmt.printfln("[DEMO TEST] the splats' shadow changes %d pixels", state.differ_cast)
+            return state.differ_cast > 50 && splats_scene_seen.shadow_casts == 0
+        }
+        return true
+    }, "C takes the splats' shadow away (and the stage drew nothing)"),
+    kit.Tap(.C),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.drawer_ready || !splats_scene_drawer.casts || splats_scene_seen.shadow_casts >= 3 }, "with C the hook cast into the cascades"),
     kit.Hold(.RIGHT, 20),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
