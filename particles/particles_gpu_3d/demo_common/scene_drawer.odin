@@ -25,6 +25,7 @@ ParticlesSceneInputs :: struct {
     light:     [3]f32,                              // the blended particles' light (`rscene.FrameDiffuseLight`); zero: unlit
     casts:     bool,                                // the smoke casts into the sun's cascades (the hook's SHADOW stage)
     sun:       [3]f32,                              // the sun's part of `light`, which the sun's shadow takes away (`rscene.FrameSunDiffuse`); zero: no shadow
+    half:      bool,                                // the smoke (system 0) in the half resolution pass, the fire at full size
 }
 
 // What the framework's hook was handed in the last frame
@@ -34,6 +35,7 @@ ParticlesSceneSeen :: struct {
     depth:       bool,   // with the scene's linear depth
     drawn:       int,    // systems it drew
     shadow_casts: int,   // calls of the SHADOW stage that drew the systems
+    half:        bool,   // the first system was drawn in the half resolution pass
 }
 
 particles_scene_seen: ParticlesSceneSeen
@@ -44,6 +46,7 @@ ParticlesSceneDrawer :: struct {
     name:   string,
     receives: bool,
     casts:    bool,   // the particles cast into the sun's cascades (not every framework's glue does yet)
+    halves:   bool,   // the glue has the half resolution pass in the hook
    // the particles take the sun's shadow (not every framework's glue does yet)
     // the atlas (RGBA, row 0 on top) and the ring length of each system; false when a shader did not compile
     init:   proc(atlas: []u8, atlas_width, atlas_height: int, capacities: [SCENE_SYSTEMS]int) -> bool,

@@ -23,7 +23,7 @@ import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 import rshaders "../shaders"
 
-@(private = "file")
+@(private)
 TONE_GL_RGBA16F :: 0x881A
 @(private = "file")
 GL_FRAMEBUFFER :: 0x8D40

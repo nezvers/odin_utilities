@@ -23,11 +23,11 @@ when ODIN_OS == .Windows {
 
 AO_AVAILABLE :: true
 
-@(private = "file")
+@(private)
 GL_R32F :: 0x822E
 @(private = "file")
 GL_RGBA32F :: 0x8814
-@(private = "file")
+@(private)
 GL_RED :: 0x1903
 @(private = "file")
 GL_R8 :: 0x8229
@@ -50,7 +50,7 @@ foreign gl_ao {
     glClear :: proc(mask: u32) ---
 }
 
-@(private = "file")
+@(private)
 PASS_VERTEX :: `#version 330
 void main() {
 	vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));

@@ -74,9 +74,15 @@ build on it.
   receiving side of ours there, only that call): the impostor plants and the particles (raylib: `SCENE_HOOK_SHADOW_GLSL`). Splats take no shadow (they are not lit); particles and splats cast on raylib (`.SHADOW` stage), not in `.DEPTH` (by design: the `.DEPTH` texture is also what they fade against (`SceneHookView.depth`), so a particle or splat that wrote itself into it would fade against itself, and soft puffs are no occluders for the AO).
 - [x] (done 2026-12-30) The particles and splats in the scene drawer cast into the sun's cascades on both frameworks (raylib: `SceneCastFromHook`, `DrawerCast`; Karl2D: the same names in its glues; the layer drops blended materials from its shadow pass, so a cast is an opaque draw that the shader cuts out; they take the sun's shadow on both).
 - [ ] (medium) Splat casting costs +1.9 ms on raylib and +2.1 ms on Karl2D for 11 400 splats in 4 cascades (Steam Deck, 2026-12-30; the Karl2D instances are filled once per frame since then, it was +3.0 ms): cast only the splats in the light's footprint for big clouds.
-- [ ] (medium) The half resolution pass of particles_gpu_3d (`half_pass.odin` in both its glues: nearest depth of each 2 x 2 block, the depth
-  test in the shader, a composite by the nearest surface) as a rendering piece the hook above can use; particles_gpu_3d imports it, splats
-  can draw into it. Its pictures stay as stored.
+- [x] (done on raylib 2026-12-30) The half resolution pass of particles_gpu_3d in the scene drawer's hook: `HookHalf` (`glue_raylib/half_pass.odin`) makes the
+  nearest depth of each 2 x 2 block from `SceneHookView.depth`, the particles go into a half size float target, one pass lays it over the scene's
+  target in the TRANSPARENT stage. rendering gives it `SceneHookView.framebuffer` and `HookSurface*` / `HookTriangleDraw` / `HookPassLoad`
+  (`glue_raylib/hook_surface.odin`: targets a hook draws into besides the scene's, the web has none). Key R of the scene demo: the smoke at half
+  size changes under 1 100 of 22 000 pixels. The effects demo keeps its own half pass and its pictures.
+- [ ] (medium) The half resolution pass in the Karl2D scene drawer's hook: the layer cannot start another scene inside a hook, so the drawer needs
+  the half target itself (a second `r3d` scene or a render target with the prepass depth) before the particles' glue can use it there.
+- [ ] (medium) Splats into the half pass of the hook (`HookHalfScene` takes any `SceneDepth`; a splat shader has no soft fade yet, so it needs the
+  half depth test of `particle_half_hidden`).
 - [ ] (medium) Decide the MSAA depth prepass default per framework by measure: on Karl2D GL it saves 0.01 ms of the Scene on a Steam Deck
   since opaque cubes cull their back faces (raylib 0.15 ms); with models in the scene (more overdraw) measure again, then keep it on where
   it pays and say why in AGENTS.md.
