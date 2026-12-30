@@ -186,7 +186,7 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         if len(rest) < 2 { usage() }
         seconds: int = 15
         script: bool = len(rest) > 2 && rest[2] == "--script"
-        if script { seconds = 120 }
+        if script { seconds = 400 }
         if len(rest) > 2 + int(script) { seconds, _ = strconv.parse_int(rest[2 + int(script)]) }
         link := termux_link(adb, device, dir)
         result := cross.AndroidRunDemo(link, rest[1], seconds, script)
