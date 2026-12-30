@@ -218,6 +218,6 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("fps_controller_box3d_end"),
     kit.Wait(1),
-    kit.RandomInput({.W, .A, .S, .D, .SPACE, .LEFT_CTRL}, 900, look = 30, click = true),
+    kit.RandomInput({.W, .A, .S, .D, .SPACE, .LEFT_CTRL}, 100 when kit.DEMO_SHORT else 900, look = 30, click = true),
     kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return player.is_grounded })),
 }

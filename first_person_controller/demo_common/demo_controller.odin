@@ -102,6 +102,6 @@ script: []kit.Step = {
     kit.Capture("fps_controller_controller_end"),
     kit.Wait(1),
     // input nobody thought of, under the rule above; afterwards the player comes to stand again
-    kit.RandomInput({.W, .A, .S, .D, .SPACE, .LEFT_CTRL}, 900, look = 30, click = true),
+    kit.RandomInput({.W, .A, .S, .D, .SPACE, .LEFT_CTRL}, 100 when kit.DEMO_SHORT else 900, look = 30, click = true),
     kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return player.is_grounded })),
 }
