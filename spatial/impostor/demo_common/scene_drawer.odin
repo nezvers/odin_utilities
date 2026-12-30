@@ -24,6 +24,7 @@ ImpostorSceneInputs :: struct {
     meshes:  []im.MeshInstance,
     eye:     [3]f32,
     sunlit:  bool,                  // false: the sun's part of the plants' light left out (the comparison of the script)
+    takes:   bool,                  // the plants take the sun's shadow
     casts:   bool,                  // the plants cast shadows and enter the occlusion's depth (the hook's SHADOW and DEPTH stages)
 }
 
@@ -43,6 +44,7 @@ impostor_scene_seen: ImpostorSceneSeen
 // of the baked plant. Left nil without one (the headless test of the scripts).
 ImpostorSceneDrawer :: struct {
     name:   string,
+    receives: bool,   // the plants take the sun's shadow (not every framework's glue does yet)
     // the atlases and the plant as `cards_drawer.init` takes them; false when a shader did not compile
     init:   proc(params: im.BakeParams, color_atlas, surface_atlas: []u8, triangles: []geo.Triangle, colors: [][3]u8, textured: []im.BakeTriangle, materials: []im.BakeMaterial) -> bool,
     unload: proc(),

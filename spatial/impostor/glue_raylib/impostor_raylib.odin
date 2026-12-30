@@ -13,6 +13,7 @@ package impostor_raylib
 // a mat4, its columns one after the other (`columnsOf`: what DrawMeshInstanced made of a `rl.Matrix`, whose memory is its rows).
 
 import "base:intrinsics"
+import "core:strings"
 import "core:math"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
@@ -29,6 +30,10 @@ Light :: struct {
     sun:       [3]f32,
     ambient:   [3]f32,
     linear:    bool,
+    // the sun's shadow map of rendering's scene drawer, set by `LightOfHook` when the frame has shadows: the plants take it (blend mode cards and meshes)
+    receive:   bool,
+    ibl:       u32,
+    shadow_map: u32,
 }
 
 LIGHT_DEFAULT :: Light{direction = {0.4, 0.8, 0.45}, sun = 0.55, ambient = 0.45}
@@ -37,7 +42,29 @@ LIGHT_DEFAULT :: Light{direction = {0.4, 0.8, 0.45}, sun = 0.55, ambient = 0.45}
 // (`rscene.FrameLambertLight`, no shadow) in linear light when the target is the float one.
 LightOfHook :: proc(view: rr.SceneHookView, sky: ^rscene.Sky) -> Light {
     sun, ambient := rscene.FrameLambertLight(view.frame, sky)
-    return {direction = view.frame.sun_dir, sun = sun, ambient = ambient, linear = view.linear}
+    receive: bool = view.shadow_count > 0 && view.ibl != 0 && view.shadow != 0
+    return {direction = view.frame.sun_dir, sun = sun, ambient = ambient, linear = view.linear, receive = receive, ibl = view.ibl, shadow_map = view.shadow}
+}
+
+// The fragment text with the shadow receiver's text after its version line
+@(private)
+withShadow :: proc(fragment: string) -> cstring {
+    version: string = "#version 330\n"
+    assert(strings.has_prefix(fragment, version))
+    return strings.clone_to_cstring(strings.concatenate({version, rr.SCENE_HOOK_SHADOW_GLSL, fragment[len(version):]}, context.temp_allocator), context.temp_allocator)
+}
+
+// Switches the shadow lookup on and binds the maps (`shadowUnbind` after the draw)
+@(private)
+shadowSet :: proc(light: Light, on_loc, ibl_loc, shadow_loc: i32) -> bool {
+    on: f32 = 0
+    bound: bool = false
+    if light.receive {
+        bound = rr.SceneHookShadowBind({ibl = light.ibl, shadow = light.shadow_map, shadow_count = 1}, ibl_loc, shadow_loc)
+        if bound { on = 1 }
+    }
+    rlgl.SetUniform(on_loc, &on, i32(rl.ShaderUniformDataType.FLOAT), 1)
+    return bound
 }
 
 @(private)
@@ -86,6 +113,7 @@ uniform mat4 mvp;
 uniform vec3 eye;
 uniform vec2 grid;
 out vec2 uv;
+out vec3 worldPosition;
 flat out vec2 cellA;
 flat out vec2 cellB;
 flat out vec2 cellC;
@@ -111,7 +139,9 @@ void main() {
     float limit = instanceTransform[1].w;
     phase = int(instanceTransform[2].w);
     uv = vertexTexCoord;
-    gl_Position = mvp * vec4(right * vertexPosition.x + up * vertexPosition.y + normal * vertexPosition.z + centre, 1.0);
+    vec3 world = right * vertexPosition.x + up * vertexPosition.y + normal * vertexPosition.z + centre;
+    worldPosition = world;
+    gl_Position = mvp * vec4(world, 1.0);
     // the hand over: the mesh is whole to limit / 1.08 and gone at limit, the card starts where the mesh's nearest edge could be seen without it and is whole 8 percent later
     visibility = 1.0;
     if (limit > 0.0) {
@@ -153,6 +183,9 @@ void main() {
 
 BLEND_FRAGMENT :: `#version 330
 in vec2 uv;
+in vec3 worldPosition;
+uniform vec3 eye;
+uniform float shadowOn;
 flat in vec2 cellA;
 flat in vec2 cellB;
 flat in vec2 cellC;
@@ -212,7 +245,10 @@ void main() {
     float c = cos(turn);
     float s = sin(turn);
     vec3 world = vec3(c * n.x + s * n.z, n.y, -s * n.x + c * n.z);
-    vec3 lit = linear * (ambientLight + sunLight * max(dot(world, lightDirection), 0.0));
+    float ndl = max(dot(world, lightDirection), 0.0);
+    float shadow = 1.0;
+    if (shadowOn > 0.5 && ndl > 0.0) { shadow = r_shadow(worldPosition, eye, world, ndl); }
+    vec3 lit = linear * (ambientLight + sunLight * ndl * shadow);
     finalColor = vec4(linearOut > 0.5 ? lit : pow(lit, vec3(1.0 / 2.2)), 1.0);
 }
 `
@@ -230,6 +266,7 @@ Cards :: struct {
     instance_at: u32,                  // the location of `instanceTransform`
     mvp_loc, texture_loc, surface_loc: i32,
     eye_loc, grid_loc, light_loc, sun_loc, ambient_loc, linear_loc: i32,
+    shadow_on_loc, ibl_loc, shadow_loc: i32,
     casters:  [2]Caster,               // the shadow and depth programs of `CardsCast` (blend mode)
 }
 
@@ -302,7 +339,7 @@ CardsInit :: proc(cards: ^Cards, params: im.BakeParams, color_atlas: []u8, surfa
     cards.texture = textureOf(params, color_atlas)
     if cards.texture.id == 0 { return false }
     if blend { cards.surface = textureOf(params, surface_atlas) }
-    cards.shader = rl.LoadShaderFromMemory(BLEND_VERTEX if blend else SINGLE_VERTEX, BLEND_FRAGMENT if blend else SINGLE_FRAGMENT)
+    cards.shader = rl.LoadShaderFromMemory(BLEND_VERTEX if blend else SINGLE_VERTEX, withShadow(BLEND_FRAGMENT) if blend else SINGLE_FRAGMENT)
     if cards.shader.id == 0 { return false }
     // a buffer of one slot to make the shapes on; the first draw makes it as long as its `scratch`
     if !rr.InstanceBufferLoad(&cards.instances, 1, size_of(rl.Matrix), 4) { return false }
@@ -317,8 +354,10 @@ CardsInit :: proc(cards: ^Cards, params: im.BakeParams, color_atlas: []u8, surfa
         cards.sun_loc = rl.GetShaderLocation(cards.shader, "sunLight")
         cards.ambient_loc = rl.GetShaderLocation(cards.shader, "ambientLight")
         cards.linear_loc = rl.GetShaderLocation(cards.shader, "linearOut")
-        castersLoad(&cards.casters, BLEND_VERTEX, CARD_CAST_FRAGMENT, "gl_Position = mvp * vec4(right * vertexPosition.x + up * vertexPosition.y + normal * vertexPosition.z + centre, 1.0);",
-            "(right * vertexPosition.x + up * vertexPosition.y + normal * vertexPosition.z + centre)", true, cards.instance_at)
+        cards.shadow_on_loc = rl.GetShaderLocation(cards.shader, "shadowOn")
+        cards.ibl_loc = rl.GetShaderLocation(cards.shader, "u_ibl")
+        cards.shadow_loc = rl.GetShaderLocation(cards.shader, "u_shadow")
+        castersLoad(&cards.casters, BLEND_VERTEX, CARD_CAST_FRAGMENT, "gl_Position = mvp * vec4(world, 1.0);", "world", false, cards.instance_at)
         return quadShape(cards, &cards.quads[0], {0, 0, 1, 1})
     }
     for frame in 0 ..< views {
@@ -380,9 +419,11 @@ CardsDraw :: proc(cards: ^Cards, quads: []im.CardQuad, starts: []int, scratch: [
         rlgl.SetUniform(cards.eye_loc, &eye_value, i32(rl.ShaderUniformDataType.VEC3), 1)
         rlgl.SetUniform(cards.grid_loc, &grid, i32(rl.ShaderUniformDataType.VEC2), 1)
         lightSet(light, cards.light_loc, cards.sun_loc, cards.ambient_loc, cards.linear_loc)
+        received: bool = shadowSet(light, cards.shadow_on_loc, cards.ibl_loc, cards.shadow_loc)
         bindTexture(cards.surface_loc, 1, cards.surface.id)
         rr.InstanceBufferUpdate(&cards.instances, raw_data(scratch), 0, total)
         rr.InstanceShapeDraw(&cards.quads[0], 0, total)
+        if received { rr.SceneHookShadowUnbind() }
         rlgl.DisableTexture()
         rlgl.ActiveTextureSlot(0)
         return
@@ -447,6 +488,7 @@ uniform sampler2D texture0;
 uniform vec4 tint;
 uniform float cutoff;
 uniform float doubleSided;
+uniform float shadowOn;
 uniform vec3 lightDirection;
 uniform vec3 sunLight;      // Light: the sun's part, the ambient and 1 to write linear light
 uniform vec3 ambientLight;
@@ -464,7 +506,10 @@ void main() {
     vec3 n = normalize(normal);
     // turned to the viewer by position, not by winding (the same rule as the Karl2D material)
     if (doubleSided > 0.5 && dot(n, eye - worldPosition) < 0.0) { n = -n; }
-    vec3 lit = pow(base.rgb * color, vec3(2.2)) * (ambientLight + sunLight * max(dot(n, lightDirection), 0.0));
+    float ndl = max(dot(n, lightDirection), 0.0);
+    float shadow = 1.0;
+    if (shadowOn > 0.5 && ndl > 0.0) { shadow = r_shadow(worldPosition, eye, n, ndl); }
+    vec3 lit = pow(base.rgb * color, vec3(2.2)) * (ambientLight + sunLight * ndl * shadow);
     finalColor = vec4(linearOut > 0.5 ? lit : pow(lit, vec3(1.0 / 2.2)), 1.0);
 }
 `
@@ -490,12 +535,13 @@ Trees :: struct {
     instance_at: u32,
     mvp_loc, texture_loc: i32,
     eye_loc, light_loc, sun_loc, ambient_loc, linear_loc, tint_loc, cutoff_loc, sided_loc: i32,
+    shadow_on_loc, ibl_loc, shadow_loc: i32,
     casters: [2]Caster,                // the shadow and depth programs of `TreesCast`
 }
 
 @(private)
 treesShader :: proc(trees: ^Trees) {
-    trees.shader = rl.LoadShaderFromMemory(TREE_VERTEX, TREE_FRAGMENT)
+    trees.shader = rl.LoadShaderFromMemory(TREE_VERTEX, withShadow(TREE_FRAGMENT))
     trees.mvp_loc = rl.GetShaderLocation(trees.shader, "mvp")
     trees.instance_at = u32(rl.GetShaderLocationAttrib(trees.shader, "instanceTransform"))
     // a buffer of one slot to make the parts on; the first draw makes it as long as its `scratch`
@@ -509,6 +555,9 @@ treesShader :: proc(trees: ^Trees) {
     trees.tint_loc = rl.GetShaderLocation(trees.shader, "tint")
     trees.cutoff_loc = rl.GetShaderLocation(trees.shader, "cutoff")
     trees.sided_loc = rl.GetShaderLocation(trees.shader, "doubleSided")
+    trees.shadow_on_loc = rl.GetShaderLocation(trees.shader, "shadowOn")
+    trees.ibl_loc = rl.GetShaderLocation(trees.shader, "u_ibl")
+    trees.shadow_loc = rl.GetShaderLocation(trees.shader, "u_shadow")
     castersLoad(&trees.casters, TREE_VERTEX, TREE_CAST_FRAGMENT, "gl_Position = mvp * vec4(world, 1.0);", "world", false, trees.instance_at)
 }
 
@@ -663,6 +712,8 @@ TreesDraw :: proc(trees: ^Trees, instances: []im.MeshInstance, scratch: []rl.Mat
     eye_value: [3]f32 = eye
     rlgl.SetUniform(trees.eye_loc, &eye_value, i32(rl.ShaderUniformDataType.VEC3), 1)
     lightSet(light, trees.light_loc, trees.sun_loc, trees.ambient_loc, trees.linear_loc)
+    received: bool = shadowSet(light, trees.shadow_on_loc, trees.ibl_loc, trees.shadow_loc)
+    defer if received { rr.SceneHookShadowUnbind() }
     for i in 0 ..< trees.count {
         part: TreePart = trees.parts[i]
         tint: [4]f32 = part.tint
