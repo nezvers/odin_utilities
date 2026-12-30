@@ -187,7 +187,7 @@ androidDemoDefinesTest :: proc(t: ^testing.T) {
     testing.expect_value(t, len(androidDemoDefines("tilemap/demo_common")), 0)
     defines: []string = androidDemoDefines("box3d_physics/demo_common")
     testing.expect_value(t, len(defines), 1)
-    if len(defines) == 1 { testing.expect_value(t, defines[0], "B3_WEB_SCRIPT=true") }
+    if len(defines) == 1 { testing.expect_value(t, defines[0], "DEMO_SHORT=true") }
 }
 
 @(test)

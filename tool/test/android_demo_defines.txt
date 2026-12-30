@@ -1,6 +1,8 @@
 # Extra -define values for the demo scripts played on the phone (`<package> NAME=value`).
 # box3d_physics: the script visits every sample for 40 frames (9565 frames); this one runs the first sample of each category for 10 frames (358 frames), the variant of the web page.
-box3d_physics/demo_common B3_WEB_SCRIPT=true
+box3d_physics/demo_common DEMO_SHORT=true
 # DEMO_SHORT (demo_kit): the shorter script variant of a demo that has one (random play of 100 frames instead of 900, a half size particle ring).
 first_person_controller/demo_common DEMO_SHORT=true
+box2d_physics/demo_common DEMO_SHORT=true
+spatial/navmesh/demo_common DEMO_SHORT=true
 particles/particles_gpu_3d/demo_common DEMO_SHORT=true
