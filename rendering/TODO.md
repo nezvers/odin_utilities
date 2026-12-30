@@ -83,6 +83,7 @@ build on it.
   hook in two more stages outside any scene (`SceneHook.half`, `.HALF_DEPTH` before the shadows, `.HALF` after them); the hook sets its own render texture and runs
   its own scene (`gk.HookHalfDepth`, `gk.HookHalfBegin`, composite in `.TRANSPARENT`). A scene consumes the layer's shadow map, so with half on the shadows are made
   twice (once for the half scene, once for the drawer's): measure it before using half where many shapes cast.
+- [x] (done 2026-12-31) Measured the half pass of the hook on the Steam Deck: +0.13 ms raylib, +0.58 ms Karl2D for the scene demo's small smoke (particles_gpu_3d/AGENTS.md); it pays for big fills only.
 - [ ] (medium) Splats into the half pass of the hook (`HookHalfScene` takes any `SceneDepth`; a splat shader has no soft fade yet, so it needs the
   half depth test of `particle_half_hidden`).
 - [ ] (medium) Decide the MSAA depth prepass default per framework by measure: on Karl2D GL it saves 0.01 ms of the Scene on a Steam Deck
