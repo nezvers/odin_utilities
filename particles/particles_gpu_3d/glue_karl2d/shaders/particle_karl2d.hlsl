@@ -14,6 +14,7 @@ struct V2P {
 	nointerpolation float soft : TEXCOORD4;
 	float2 corner : TEXCOORD5;
 	nointerpolation float size : TEXCOORD6;
+	float3 world : TEXCOORD7;
 };
 
 float4 particle_curve(Texture2D atlas, float2 origin, float id, float life) {
@@ -130,8 +131,10 @@ V2P vs_main(VS_IN v) {
 		o.soft = 0;
 		o.corner = float2(0, 0);
 		o.size = 0;
+		o.world = float3(0, 0, 0);
 		return o;
 	}
+	o.world = world;
 	o.clip = mul(view_proj, float4(world, 1));
 	o.uv = uv;
 	o.colour = colour;
@@ -164,6 +167,9 @@ float4 ps_main(V2P i) : SV_Target {
 	if (c.a < 1.0 / 255.0) {
 		discard;
 	}
-	float3 rgb = particle_light(c.rgb, material_user[2].w, material_user[0].yzw, i.additive);
+	float3 light = material_user[0].yzw;
+	// mode 3: the layer's sun shadow takes the sun's part (the tint) of the light away, looked up at the quad's point with the sun as the normal
+	if (material_user[2].w > 2.5) light -= tint.rgb * (1.0 - r3d_sun_shadow(i.world, sun_direction.xyz, 1.0, i.depth));
+	float3 rgb = particle_light(c.rgb, material_user[2].w, light, i.additive);
 	return float4(rgb * c.a, c.a * (1.0 - i.additive));
 }

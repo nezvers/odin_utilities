@@ -44,13 +44,20 @@ SceneDepth :: struct {
     view_depth:   bool,
     linear_light: bool,
     light:        [3]f32,
+    // the sun's part of `light` (`rscene.FrameSunDiffuse`) and whether the layer's sun shadow takes it away (`SceneDepthFromHook`: when `sun` is
+    // given and the environment has shadows); the shader looks the shadow up with the layer's own `r3d_sun_shadow`
+    sun:          [3]f32,
+    receive:      bool,
 }
 
 // What the particles fade against and write in the TRANSPARENT stage of rendering's scene drawer (`rk.SceneInputs.hook`, with `depth`
 // asked for): its linear view depth and, with its float target, linear light lit by `light` (`rscene.FrameDiffuseLight` of the frame;
 // zero: unlit). No soft fade when the frame made no depth.
-SceneDepthFromHook :: proc(view: rk.SceneHookView, softness, thickness: f32, light: [3]f32 = {}) -> SceneDepth {
-    return {texture = view.depth, far = view.frame.far, softness = softness, thickness = thickness, view_depth = true, linear_light = view.linear, light = light}
+SceneDepthFromHook :: proc(view: rk.SceneHookView, softness, thickness: f32, light: [3]f32 = {}, sun: [3]f32 = {}) -> SceneDepth {
+    return {
+        texture = view.depth, far = view.frame.far, softness = softness, thickness = thickness, view_depth = true, linear_light = view.linear, light = light,
+        sun = sun, receive = sun != {} && light != {} && view.linear && view.environment.shadow.mode != .Off,
+    }
 }
 
 // The clear of a depth texture: white is `far`, nothing in front
@@ -197,7 +204,9 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
         assert(!(scene.half && scene.view_depth), "the half pass makes its depth from a far share")
         material.user[1] = {max(scene.far, 1e-6), scene.softness, 3 if scene.view_depth else 2 if scene.float else 1, scene.thickness}
     }
-    if scene.linear_light { material.user[2].w = 2 if scene.light != {} else 1 }
+    // mode 3: lit and the sun's part taken away by the shadow (the sun's part rides in the tint, which no custom shader of ours otherwise reads)
+    if scene.linear_light { material.user[2].w = (3 if scene.receive else 2) if scene.light != {} else 1 }
+    if scene.receive { material.tint = {scene.sun.x, scene.sun.y, scene.sun.z, 1} }
     if sorted {
         material.occlusion_map = d.order
         material.user[2].x = 1

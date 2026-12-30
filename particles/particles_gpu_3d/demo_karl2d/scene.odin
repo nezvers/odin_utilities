@@ -20,7 +20,7 @@ scene_frame: demo_common.ParticlesSceneInputs   // what the hook of the frame be
 
 sceneInstall :: proc() {
     demo_common.particles_scene_drawer = {
-        name = "Karl2D 3D layer", init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "Karl2D 3D layer", receives = true, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rk.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -69,7 +69,7 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
     if view.stage != .TRANSPARENT { return }
     seen: ^demo_common.ParticlesSceneSeen = &demo_common.particles_scene_seen
     seen.transparent, seen.linear, seen.depth = true, view.linear, view.depth != {}
-    scene: gk.SceneDepth = gk.SceneDepthFromHook(view, scene_frame.softness, scene_frame.thickness, scene_frame.light)
+    scene: gk.SceneDepth = gk.SceneDepthFromHook(view, scene_frame.softness, scene_frame.thickness, scene_frame.light, scene_frame.sun)
     for s, i in scene_frame.systems {
         if s == nil { continue }
         gk.DrawerDraw(&scene_particles[i], s, scene_atlas, scene = scene)
