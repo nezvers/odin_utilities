@@ -96,6 +96,7 @@ flat in float fragSize;
 uniform sampler2D atlas;
 uniform sampler2D sceneDepth;
 uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth (2: the half pass, see HalfPass; 3: a linear view depth, SceneDepth.view_depth), w = thickness
+uniform float castCut;      // over 0: a shadow cascade is drawn, only what is this opaque casts
 uniform vec3 sunPart;       // the share of particleLight that is the sun's: the shadow takes it away
 uniform vec4 particleLight; // w: 0 display colours, 1 linear light (a float target tone mapped after the draw), 2 linear and lit by xyz (particle_light)
 out vec4 finalColor;
@@ -113,6 +114,7 @@ void main() {
         }
     }
     if (c.a < 1.0 / 255.0) discard;
+    if (castCut > 0.0 && c.a * (1.0 - fragAdditive) < castCut) discard;
     vec3 rgb = particle_light(c.rgb, particleLight.w, particleLight.xyz - sunPart * (1.0 - fragShadow), fragAdditive);
     finalColor = vec4(rgb * c.a, c.a * (1.0 - fragAdditive));
 }
@@ -163,6 +165,10 @@ SceneDepth :: struct {
     ibl:          u32,
     shadow_map:   u32,
     receive:      bool,
+    // a shadow cascade (`SceneCastFromHook`): only the particles at least `cast_cutoff` opaque are drawn, placed by `cast_matrix`, depth only
+    casting:      bool,
+    cast_cutoff:  f32,
+    cast_matrix:  rl.Matrix,
 }
 
 // What the particles fade against and write in the TRANSPARENT stage of rendering's scene drawer (`rr.SceneInputs.hook`, with `depth`
@@ -175,6 +181,20 @@ SceneDepthFromHook :: proc(view: rr.SceneHookView, softness, thickness: f32, lig
         texture = texture, far = view.frame.far, softness = softness, thickness = thickness, view_depth = true, linear_light = view.linear, light = light,
         sun = sun, sun_dir = view.frame.sun_dir, ibl = view.ibl, shadow_map = view.shadow, receive = receive,
     }
+}
+
+// What the particles draw in the SHADOW stage of rendering's scene drawer (`rr.SceneInputs.hook`): the cascade of `view`, the blended particles
+// whose alpha is at least `cutoff` (smoke at 0.4 casts its core; additive ones such as fire cast nothing), billboards facing the camera.
+SceneCastFromHook :: proc(view: rr.SceneHookView, cutoff: f32) -> SceneDepth {
+    r0, r1, r2 := view.light[0], view.light[1], view.light[2]
+    // the rows as the shapes' casters take them: clip xy = r0, r1 . world, depth 2 z - 1
+    m: matrix[4, 4]f32 = {
+        r0.x, r0.y, r0.z, r0.w,
+        r1.x, r1.y, r1.z, r1.w,
+        2 * r2.x, 2 * r2.y, 2 * r2.z, 2 * r2.w - 1,
+        0, 0, 0, 1,
+    }
+    return {casting = true, cast_cutoff = cutoff, cast_matrix = rl.Matrix(m)}
 }
 
 DepthShader :: struct {
@@ -224,7 +244,7 @@ DEPTH_CLEAR :: rl.Color{255, 255, 255, 255}
 // shader 0.12 ms at 500 000 (TINY row of PARTICLES_MEASURE, 0.46 to 0.58 ms) although it was never taken.
 ParticleProgram :: struct {
     shader: rl.Shader,
-    view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft, ring, order_sampler, curves, light, sun_shadow, sun_part, ibl, shadow_map: i32,
+    view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft, ring, order_sampler, curves, light, sun_shadow, sun_part, cast_cut, ibl, shadow_map: i32,
 }
 
 Drawer :: struct {
@@ -317,6 +337,7 @@ programLoad :: proc(p: ^ParticleProgram, sorted: bool) -> bool {
     p.light = rl.GetShaderLocation(p.shader, "particleLight")
     p.sun_shadow = rl.GetShaderLocation(p.shader, "sunShadow")
     p.sun_part = rl.GetShaderLocation(p.shader, "sunPart")
+    p.cast_cut = rl.GetShaderLocation(p.shader, "castCut")
     p.ibl = rl.GetShaderLocation(p.shader, "u_ibl")
     p.shadow_map = rl.GetShaderLocation(p.shader, "u_shadow")
     p.curves = rl.GetShaderLocation(p.shader, "curves")
@@ -368,7 +389,7 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     }
     rlgl.DrawRenderBatchActive()
     view: rl.Matrix = rlgl.GetMatrixModelview()
-    view_proj: rl.Matrix = rlgl.GetMatrixProjection() * view
+    view_proj: rl.Matrix = scene.cast_matrix if scene.casting else rlgl.GetMatrixProjection() * view
     right: [3]f32 = {view[0, 0], view[0, 1], view[0, 2]}
     up: [3]f32 = {view[1, 0], view[1, 1], view[1, 2]}
     back: [3]f32 = {view[2, 0], view[2, 1], view[2, 2]}
@@ -377,7 +398,7 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     curves: [4]f32 = {s.curves.origin.x, s.curves.origin.y, s.curves.trim_origin.x, s.curves.trim_origin.y}
 
     rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
-    rlgl.DisableDepthMask()
+    if scene.casting { rlgl.EnableDepthMask() } else { rlgl.DisableDepthMask() }
     rlgl.DisableBackfaceCulling()
     p: ^ParticleProgram = &d.sorted_program if sorted else &d.program
     rlgl.EnableShader(p.shader.id)
@@ -396,6 +417,8 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     rlgl.SetUniform(p.light, &light, i32(rl.ShaderUniformDataType.VEC4), 1)
     sun_part: [3]f32 = scene.sun
     sun_shadow: [4]f32 = {scene.sun_dir.x, scene.sun_dir.y, scene.sun_dir.z, 1 if scene.receive else 0}
+    cast_cut: f32 = scene.cast_cutoff if scene.casting else 0
+    rlgl.SetUniform(p.cast_cut, &cast_cut, i32(rl.ShaderUniformDataType.FLOAT), 1)
     rlgl.SetUniform(p.sun_part, &sun_part, i32(rl.ShaderUniformDataType.VEC3), 1)
     rlgl.SetUniform(p.sun_shadow, &sun_shadow, i32(rl.ShaderUniformDataType.VEC4), 1)
     received: bool = rr.SceneHookShadowBind({ibl = scene.ibl, shadow = scene.shadow_map, shadow_count = 1 if scene.receive else 0}, p.ibl, p.shadow_map)
