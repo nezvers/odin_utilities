@@ -350,6 +350,10 @@ MarchingSquaresIncrementalEditTest :: proc(t: ^testing.T) {
     dirty: [20]bool
     for i in 0 ..< 20 { dirty[i] = true }
     rebuilt: int
+    // fixed brush positions, so a run repeats
+    state: rand.Default_Random_State
+    generator: rand.Generator = rand.default_random_generator(&state)
+    rand.reset(5, generator)
     for round in 0 ..< 30 {
         for cy in 0 ..< chunks.y {
             for cx in 0 ..< chunks.x {
@@ -363,11 +367,14 @@ MarchingSquaresIncrementalEditTest :: proc(t: ^testing.T) {
         total: int
         for n in kept { total += n }
         testing.expectf(t, total == MarchingSquaresCount(field[:], SIZE, 0.5), "round %d: kept chunks plus new ones are the whole", round)
-        center: Vec2 = {f32(rand.int_max(SIZE.x)), f32(rand.int_max(SIZE.y))}
+        center: Vec2 = {f32(rand.int_max(SIZE.x, generator)), f32(rand.int_max(SIZE.y, generator))}
         region: Region = MarchingSquaresBrush(field[:], SIZE, {from = center, to = center + {3, 1}, radius = 2.5, strength = -1 if round % 2 == 0 else 1, hardness = 0.3, low = 0, high = 1})
-        _ = MarchingSquaresMarkDirty(dirty[:], SIZE, CHUNK, region)
+        // a stroke of about 9 x 7 samples (with the sample's neighbour cell) reaches at most 3 x 2 chunks of 8: the average is near 4, so a bound on the sum of
+        // 4 per edit failed for some seeds
+        marked: int = MarchingSquaresMarkDirty(dirty[:], SIZE, CHUNK, region)
+        testing.expectf(t, marked <= 6, "round %d: an edit marks a few chunks, not all of them (%d of 20)", round, marked)
     }
-    testing.expect(t, rebuilt < 20 + 30 * 4, "an edit rebuilds a few chunks, not all of them")
+    testing.expect(t, rebuilt <= 20 + 30 * 6, "an edit rebuilds a few chunks, not all of them")
 }
 
 @(test)
