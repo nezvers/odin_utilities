@@ -11,6 +11,8 @@ package impostor_karl2d
 import "core:math"
 import k2 "../../../karl2d"
 import geo "../../geometry3d"
+import rk "../../../rendering/glue_karl2d"
+import rscene "../../../rendering/scene"
 import im ".."
 
 MAX_VIEWS :: 64
@@ -108,9 +110,37 @@ instanceOf :: proc(quad: im.CardQuad) -> k2.R3d_Instance {
     return instance
 }
 
+// The light of the blend mode cards and the near meshes: `sun` times max(n.l, 0) toward `direction` plus `ambient`, on the linear colours.
+// `linear`: write linear light (rendering's float target, tone mapped after the draw); else display colours, as the demos' own targets
+// take them. `LIGHT_DEFAULT` is the plain look (a white sun over a grey floor).
+Light :: struct {
+    direction: [3]f32,   // toward the sun, any length; zero: the `sun_direction` of the scene's environment
+    sun:       [3]f32,
+    ambient:   [3]f32,
+    linear:    bool,
+}
+
+LIGHT_DEFAULT :: Light{sun = 0.55, ambient = 0.45}
+
+// The light of rendering's scene drawer for a draw in its hook (`rk.SceneInputs.hook`, OPAQUE stage): the frame's sun and sky
+// (`rscene.FrameLambertLight`, no shadow) in linear light when the target is the float one.
+LightOfHook :: proc(view: rk.SceneHookView, sky: ^rscene.Sky) -> Light {
+    sun, ambient := rscene.FrameLambertLight(view.frame, sky)
+    return {direction = view.frame.sun_dir, sun = sun, ambient = ambient, linear = view.linear}
+}
+
+// material.user[1] = (sun, linear), [2] = (ambient, 0), [3] = (direction toward the sun, 0)
+@(private)
+lightSet :: proc(material: ^k2.R3d_Material, light: Light) {
+    material.user[1] = {light.sun.x, light.sun.y, light.sun.z, 1 if light.linear else 0}
+    material.user[2] = {light.ambient.x, light.ambient.y, light.ambient.z, 0}
+    material.user[3] = {light.direction.x, light.direction.y, light.direction.z, 0}
+}
+
 // The cards of `quads` (grouped by `CardsBucket`; `starts` is its run table). `scratch` takes the instance rows: at least the biggest run in the single view mode, all quads in the
-// blend mode. The sun of the scene's environment (`sun_direction`, toward the light) lights the blend mode; `ambient` is its floor. Inside a scene.
-CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []k2.R3d_Instance, ambient: f32 = 0.45) {
+// blend mode. `light` lights the blend mode (the single view mode is unlit display colours: not for a float target). Inside a scene, or in
+// the OPAQUE stage of rendering's scene drawer with `LightOfHook`.
+CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []k2.R3d_Instance, light: Light = LIGHT_DEFAULT) {
     material: k2.R3d_Material = k2.r3d_material_default()
     material.albedo = cards.texture
     material.unlit = true
@@ -124,7 +154,8 @@ CardsDraw :: proc(cards: Cards, quads: []im.CardQuad, starts: []int, scratch: []
         for quad, i in quads[:total] { scratch[i] = instanceOf(quad) }
         material.normal_map = cards.surface
         material.shader = cards.shader
-        material.user[0] = {f32(cards.grid.cols), f32(cards.grid.rows), ambient, 0}
+        material.user[0] = {f32(cards.grid.cols), f32(cards.grid.rows), 0, 0}
+        lightSet(&material, light)
         k2.r3d_draw(cards.meshes[0], material, scratch[:total])
         return
     }
@@ -247,8 +278,9 @@ TreesUnload :: proc(trees: ^Trees) {
     trees^ = {}
 }
 
-// Draws the meshes of `instances` (one draw a material); `scratch` is as long as `instances`. The sun of the scene's environment lights them; `ambient` is the floor. Inside a scene.
-TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []k2.R3d_Instance, ambient: f32 = 0.45) {
+// Draws the meshes of `instances` (one draw a material); `scratch` is as long as `instances`. `light` lights them. Inside a scene, or in the
+// OPAQUE stage of rendering's scene drawer with `LightOfHook`.
+TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []k2.R3d_Instance, light: Light = LIGHT_DEFAULT) {
     if len(instances) == 0 { return }
     assert(len(scratch) >= len(instances), "scratch is shorter than the instances")
     for instance, i in instances {
@@ -266,7 +298,7 @@ TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []k2.R3d_
         material.cutout = part.cutoff
         material.double_sided = true if part.texture == k2.TEXTURE_NONE else part.double_sided
         material.shader = trees.shader
-        material.user[0] = {0, 0, ambient, 0}
+        lightSet(&material, light)
         k2.r3d_draw(part.mesh, material, scratch[:len(instances)])
     }
 }

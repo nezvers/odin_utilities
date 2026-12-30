@@ -55,7 +55,7 @@ float4 ps_main(TREE_OUT i) : SV_Target {
 	// turned to the viewer by position, not by winding
 	if (pipeline_params.x > 0.5 && dot(n, camera_position.xyz - i.world) < 0.0) n = -n;
 
-	float ambient = material_user[0].z;
-	float shade = ambient + (1.0 - ambient) * max(dot(n, sun_direction.xyz), 0.0);
-	return float4(pow(pow(base.rgb, 2.2) * shade, 1.0 / 2.2), 1.0);
+	float3 to_sun = dot(material_user[3].xyz, material_user[3].xyz) > 0.0 ? normalize(material_user[3].xyz) : sun_direction.xyz;
+	float3 lit = pow(base.rgb, 2.2) * (material_user[2].xyz + material_user[1].xyz * max(dot(n, to_sun), 0.0));
+	return float4(material_user[1].w > 0.5 ? lit : pow(lit, 1.0 / 2.2), 1.0);
 }

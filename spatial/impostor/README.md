@@ -72,6 +72,25 @@ mesh_visible, card_visible := im.HandOverFade(distance, switch_at, card.reach)  
 
   Read it as an order of magnitude, not a benchmark: the two runs of a row differ (the raylib rows by a factor of two or three, the Karl2D rows with the heavy tree by 0.1 ms), and the read back and the instance upload are a fixed cost of a few tenths of a millisecond to a few milliseconds that hides the difference for a light tree. With a tree of 2 912 triangles (6 x the demo's) drawing all 4 711 trees as meshes costs 7 ms, 2 to 4 times the cards (13.7 million triangles against 4 711 quads) and the hand over, with meshes only where they are near, 1.2 to 1.9 ms, 4 to 6 times less than all meshes. A tree of 212 triangles is cheap enough for the GPU that the cards save little (on raylib about 2 times, on Karl2D 10 percent), and the real gain is for trees with thousands of triangles and for the draw calls.
 
+### In rendering's scene
+
+[rendering](../../rendering/README.md)'s scene drawers (`SceneDraw` of its glues) draw lit, shadowed and tone mapped shapes and models into a multisampled float target and call a hook of yours in it. Draw the near meshes and the cards there, in the `.OPAQUE` stage, with `LightOfHook(view, &sky)`: they are depth tested and written among the shapes and lit by the frame's sun and sky in linear light (`rscene.FrameLambertLight`), tone mapped once with everything else. `Light` (`LIGHT_DEFAULT` is the plain look of the other demos) is the light argument of `CardsDraw` and `TreesDraw` in both glues; the cards need the surface atlas (the blend mode) there, since the single view mode is unlit.
+
+```odin
+// raylib; Karl2D the same with the Karl2D glue and rk (the hook runs inside the drawer's scene, no eye argument)
+hook :: proc(data: rawptr, view: rr.SceneHookView) {
+    if view.stage != .OPAQUE { return }
+    light := ir.LightOfHook(view, &sky)
+    ir.TreesDraw(&trees, meshes, trees_scratch[:], eye, light)
+    ir.CardsDraw(&cards, quads, starts, cards_scratch[:], eye, light)
+}
+rr.SceneDraw(&scene_drawer, {scene = &scene, frame = frame, sky = &sky, hook = {draw = hook}}, width, height, background)
+```
+
+The third demo, **scene**, does that with a grove around a clearing of shapes: **P** leaves the plants out, **L** their sun, **LEFT** / **RIGHT** turn the camera. The plants cast no shadow and take none, and their sky light is the average over every direction.
+
+<img src="demo_common/captures/karl2d/impostor_scene.png" alt="a grove of near meshes and far impostor cards drawn through the scene drawer's hook around lit and shadowed shapes (Karl2D)" width="480">
+
 Known limits: the generated tree is flat colored with a flat normal per triangle; a baked model has its textures and cut out leaves and `TreesInitTextured` draws the near meshes the same way (a mesh and a draw a material, at most 8, smooth normals, back faces turned to the viewer), no normal maps; no ambient occlusion or roughness in the bake; no parallax from the stored depth; no wind (a baked view is still); no merged middle band of cell meshes.
 
 The demos bake `assets/gltf/folliage/CommonTree_1.gltf` through `glue_gltf` (`-define:TREE_MODEL=` an empty string, or a browser build, keeps the generated tree). `forest` scatters about 1 600 trees with `spatial/foliage` and draws each as a card through the glue of the framework (the numbers show the CPU cost of the grouping); `card`: a tree of a trunk and three blobs baked into 25 views; the mouse is the camera around it, the three blended views are outlined in the atlas and the card they give is drawn lit; W/S move the tree away and show the mesh and card visibility.

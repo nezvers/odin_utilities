@@ -19,6 +19,39 @@ import "vendor:raylib/rlgl"
 import geo "../../geometry3d"
 import im ".."
 import rr "../../../rendering/glue_raylib"
+import rscene "../../../rendering/scene"
+
+// The light of the blend mode cards and the near meshes: `sun` times max(n.l, 0) toward `direction` plus `ambient`, on the linear colours.
+// `linear`: write linear light (rendering's float target, tone mapped after the draw); else display colours, as the demos' own targets
+// take them. `LIGHT_DEFAULT` is the plain look (a white sun over a grey floor).
+Light :: struct {
+    direction: [3]f32,   // toward the sun, any length
+    sun:       [3]f32,
+    ambient:   [3]f32,
+    linear:    bool,
+}
+
+LIGHT_DEFAULT :: Light{direction = {0.4, 0.8, 0.45}, sun = 0.55, ambient = 0.45}
+
+// The light of rendering's scene drawer for a draw in its hook (`rr.SceneInputs.hook`, OPAQUE stage): the frame's sun and sky
+// (`rscene.FrameLambertLight`, no shadow) in linear light when the target is the float one.
+LightOfHook :: proc(view: rr.SceneHookView, sky: ^rscene.Sky) -> Light {
+    sun, ambient := rscene.FrameLambertLight(view.frame, sky)
+    return {direction = view.frame.sun_dir, sun = sun, ambient = ambient, linear = view.linear}
+}
+
+@(private)
+lightSet :: proc(light: Light, direction_loc, sun_loc, ambient_loc, linear_loc: i32) {
+    length: f32 = math.sqrt(light.direction.x * light.direction.x + light.direction.y * light.direction.y + light.direction.z * light.direction.z)
+    direction: [3]f32 = light.direction / max(length, 1e-12)
+    sun: [3]f32 = light.sun
+    ambient: [3]f32 = light.ambient
+    linear: f32 = 1 if light.linear else 0
+    rlgl.SetUniform(direction_loc, &direction, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.SetUniform(sun_loc, &sun, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.SetUniform(ambient_loc, &ambient, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.SetUniform(linear_loc, &linear, i32(rl.ShaderUniformDataType.FLOAT), 1)
+}
 
 MAX_VIEWS :: 64
 
@@ -132,7 +165,9 @@ uniform sampler2D texture0;
 uniform sampler2D surfaceMap;
 uniform vec2 grid;
 uniform vec3 lightDirection;
-uniform float ambient;
+uniform vec3 sunLight;      // Light: the sun's part, the ambient and 1 to write linear light
+uniform vec3 ambientLight;
+uniform float linearOut;
 out vec4 finalColor;
 
 vec3 octDecode(vec2 e) {
@@ -177,8 +212,8 @@ void main() {
     float c = cos(turn);
     float s = sin(turn);
     vec3 world = vec3(c * n.x + s * n.z, n.y, -s * n.x + c * n.z);
-    float shade = ambient + (1.0 - ambient) * max(dot(world, lightDirection), 0.0);
-    finalColor = vec4(pow(linear * shade, vec3(1.0 / 2.2)), 1.0);
+    vec3 lit = linear * (ambientLight + sunLight * max(dot(world, lightDirection), 0.0));
+    finalColor = vec4(linearOut > 0.5 ? lit : pow(lit, vec3(1.0 / 2.2)), 1.0);
 }
 `
 
@@ -194,7 +229,7 @@ Cards :: struct {
     shader:   rl.Shader,
     instance_at: u32,                  // the location of `instanceTransform`
     mvp_loc, texture_loc, surface_loc: i32,
-    eye_loc, grid_loc, light_loc, ambient_loc: i32,
+    eye_loc, grid_loc, light_loc, sun_loc, ambient_loc, linear_loc: i32,
 }
 
 @(private)
@@ -278,7 +313,9 @@ CardsInit :: proc(cards: ^Cards, params: im.BakeParams, color_atlas: []u8, surfa
         cards.eye_loc = rl.GetShaderLocation(cards.shader, "eye")
         cards.grid_loc = rl.GetShaderLocation(cards.shader, "grid")
         cards.light_loc = rl.GetShaderLocation(cards.shader, "lightDirection")
-        cards.ambient_loc = rl.GetShaderLocation(cards.shader, "ambient")
+        cards.sun_loc = rl.GetShaderLocation(cards.shader, "sunLight")
+        cards.ambient_loc = rl.GetShaderLocation(cards.shader, "ambientLight")
+        cards.linear_loc = rl.GetShaderLocation(cards.shader, "linearOut")
         return quadShape(cards, &cards.quads[0], {0, 0, 1, 1})
     }
     for frame in 0 ..< views {
@@ -316,8 +353,9 @@ matrixOf :: proc(quad: im.CardQuad) -> rl.Matrix {
 }
 
 // The cards of `quads` (grouped by `CardsBucket`; `starts` is its run table). `scratch` takes the transforms: at least the biggest run in the single view mode, all quads in the
-// blend mode. `eye` is the camera position and `light` the direction toward the sun (blend mode only). Inside `BeginMode3D`.
-CardsDraw :: proc(cards: ^Cards, quads: []im.CardQuad, starts: []int, scratch: []rl.Matrix, eye: [3]f32 = {}, light: [3]f32 = {0.4, 0.8, 0.45}, ambient: f32 = 0.45) {
+// blend mode. `eye` is the camera position and `light` lights the blend mode (the single view mode is unlit display colours: not for a float
+// target). Inside `BeginMode3D`, or in the OPAQUE stage of rendering's scene drawer with `LightOfHook`.
+CardsDraw :: proc(cards: ^Cards, quads: []im.CardQuad, starts: []int, scratch: []rl.Matrix, eye: [3]f32 = {}, light: Light = LIGHT_DEFAULT) {
     rlgl.DisableBackfaceCulling()
     defer rlgl.EnableBackfaceCulling()
     views: int = im.GridViews(cards.grid)
@@ -335,13 +373,9 @@ CardsDraw :: proc(cards: ^Cards, quads: []im.CardQuad, starts: []int, scratch: [
         for quad, i in quads[:total] { scratch[i] = columnsOf(matrixOf(quad)) }
         eye_value: [3]f32 = eye
         grid: [2]f32 = {f32(cards.grid.cols), f32(cards.grid.rows)}
-        length: f32 = math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
-        light_value: [3]f32 = light / length
-        ambient_value: f32 = ambient
         rlgl.SetUniform(cards.eye_loc, &eye_value, i32(rl.ShaderUniformDataType.VEC3), 1)
         rlgl.SetUniform(cards.grid_loc, &grid, i32(rl.ShaderUniformDataType.VEC2), 1)
-        rlgl.SetUniform(cards.light_loc, &light_value, i32(rl.ShaderUniformDataType.VEC3), 1)
-        rlgl.SetUniform(cards.ambient_loc, &ambient_value, i32(rl.ShaderUniformDataType.FLOAT), 1)
+        lightSet(light, cards.light_loc, cards.sun_loc, cards.ambient_loc, cards.linear_loc)
         bindTexture(cards.surface_loc, 1, cards.surface.id)
         rr.InstanceBufferUpdate(&cards.instances, raw_data(scratch), 0, total)
         rr.InstanceShapeDraw(&cards.quads[0], 0, total)
@@ -410,7 +444,9 @@ uniform vec4 tint;
 uniform float cutoff;
 uniform float doubleSided;
 uniform vec3 lightDirection;
-uniform float ambient;
+uniform vec3 sunLight;      // Light: the sun's part, the ambient and 1 to write linear light
+uniform vec3 ambientLight;
+uniform float linearOut;
 out vec4 finalColor;
 
 const int BAYER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
@@ -424,8 +460,8 @@ void main() {
     vec3 n = normalize(normal);
     // turned to the viewer by position, not by winding (the same rule as the Karl2D material)
     if (doubleSided > 0.5 && dot(n, eye - worldPosition) < 0.0) { n = -n; }
-    float shade = ambient + (1.0 - ambient) * max(dot(n, lightDirection), 0.0);
-    finalColor = vec4(pow(pow(base.rgb * color, vec3(2.2)) * shade, vec3(1.0 / 2.2)), 1.0);
+    vec3 lit = pow(base.rgb * color, vec3(2.2)) * (ambientLight + sunLight * max(dot(n, lightDirection), 0.0));
+    finalColor = vec4(linearOut > 0.5 ? lit : pow(lit, vec3(1.0 / 2.2)), 1.0);
 }
 `
 
@@ -449,7 +485,7 @@ Trees :: struct {
     shader:  rl.Shader,
     instance_at: u32,
     mvp_loc, texture_loc: i32,
-    eye_loc, light_loc, ambient_loc, tint_loc, cutoff_loc, sided_loc: i32,
+    eye_loc, light_loc, sun_loc, ambient_loc, linear_loc, tint_loc, cutoff_loc, sided_loc: i32,
 }
 
 @(private)
@@ -462,7 +498,9 @@ treesShader :: proc(trees: ^Trees) {
     trees.texture_loc = rl.GetShaderLocation(trees.shader, "texture0")
     trees.eye_loc = rl.GetShaderLocation(trees.shader, "eye")
     trees.light_loc = rl.GetShaderLocation(trees.shader, "lightDirection")
-    trees.ambient_loc = rl.GetShaderLocation(trees.shader, "ambient")
+    trees.sun_loc = rl.GetShaderLocation(trees.shader, "sunLight")
+    trees.ambient_loc = rl.GetShaderLocation(trees.shader, "ambientLight")
+    trees.linear_loc = rl.GetShaderLocation(trees.shader, "linearOut")
     trees.tint_loc = rl.GetShaderLocation(trees.shader, "tint")
     trees.cutoff_loc = rl.GetShaderLocation(trees.shader, "cutoff")
     trees.sided_loc = rl.GetShaderLocation(trees.shader, "doubleSided")
@@ -599,8 +637,9 @@ treeMatrix :: proc(instance: im.MeshInstance) -> rl.Matrix {
     return transmute(rl.Matrix)m
 }
 
-// Draws the meshes of `instances` (one instanced draw a material); `scratch` is as long as `instances`. Inside `BeginMode3D`.
-TreesDraw :: proc(trees: ^Trees, instances: []im.MeshInstance, scratch: []rl.Matrix, eye: [3]f32, light: [3]f32 = {0.4, 0.8, 0.45}, ambient: f32 = 0.45) {
+// Draws the meshes of `instances` (one instanced draw a material); `scratch` is as long as `instances`. Inside `BeginMode3D`, or in the
+// OPAQUE stage of rendering's scene drawer with `LightOfHook`.
+TreesDraw :: proc(trees: ^Trees, instances: []im.MeshInstance, scratch: []rl.Matrix, eye: [3]f32, light: Light = LIGHT_DEFAULT) {
     if len(instances) == 0 { return }
     assert(len(scratch) >= len(instances), "scratch is shorter than the instances")
     shapes: [TREE_PARTS]rr.InstanceShape
@@ -615,12 +654,8 @@ TreesDraw :: proc(trees: ^Trees, instances: []im.MeshInstance, scratch: []rl.Mat
     rlgl.SetUniformMatrix(trees.mvp_loc, mvp)
     defer rlgl.DisableTexture()
     eye_value: [3]f32 = eye
-    length: f32 = math.sqrt(light.x * light.x + light.y * light.y + light.z * light.z)
-    light_value: [3]f32 = light / length
-    ambient_value: f32 = ambient
     rlgl.SetUniform(trees.eye_loc, &eye_value, i32(rl.ShaderUniformDataType.VEC3), 1)
-    rlgl.SetUniform(trees.light_loc, &light_value, i32(rl.ShaderUniformDataType.VEC3), 1)
-    rlgl.SetUniform(trees.ambient_loc, &ambient_value, i32(rl.ShaderUniformDataType.FLOAT), 1)
+    lightSet(light, trees.light_loc, trees.sun_loc, trees.ambient_loc, trees.linear_loc)
     for i in 0 ..< trees.count {
         part: TreePart = trees.parts[i]
         tint: [4]f32 = part.tint

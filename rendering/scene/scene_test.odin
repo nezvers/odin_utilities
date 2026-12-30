@@ -143,6 +143,9 @@ test_diffuse_light :: proc(t: ^testing.T) {
     frame: Frame = FrameMake(testView(), settings, &sky)
     light: Vec3 = FrameDiffuseLight(frame, &sky)
     sun: Vec3 = frame.sun.xyz / math.PI * 0.5
+    // a surface facing the sun gets the whole sun, a puff half of it
+    sun_part, ambient := FrameLambertLight(frame, &sky)
+    testing.expectf(t, abs(sun_part.y - frame.sun.y / math.PI * frame.sky.y) < 1e-5 && abs(sun_part.y * 0.5 + ambient.y - light.y) < 1e-5, "Lambert parts %v %v against the puff's %v", sun_part, ambient, light)
     testing.expectf(t, light.z > sun.z && light.x > sun.x, "the sky adds light: %v against the sun's %v", light, sun)
     testing.expectf(t, light.z - sun.z > light.x - sun.x, "the sky's part is bluer: %v", light - sun)
     settings.ibl = false

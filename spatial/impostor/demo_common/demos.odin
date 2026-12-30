@@ -5,4 +5,4 @@ package demo_common
 
 import kit "../../../demo_kit"
 
-demos: []kit.Demo = {demo_card, demo_forest}
+demos: []kit.Demo = {demo_card, demo_forest, demo_scene}
