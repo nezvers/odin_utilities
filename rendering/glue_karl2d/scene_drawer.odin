@@ -209,9 +209,10 @@ sceneDrawKind :: proc(r: ^SceneDrawer, kind: rscene.Kind, instances: []rscene.In
     // the atlas is read with texel fetches; a NEAREST sampler also keeps the float texture complete in WebGL without float filtering
     material.albedo = r.ibl
     material.nearest = true
-    // impostor boxes from the inside too (the eye may sit in one), mesh triangles from both sides; the cubes too, so their winding does
-    // not have to match the layer's front face
-    material.double_sided = true
+    // impostor boxes from the inside too (the eye may sit in one), mesh triangles from both sides; an opaque cube only from the front, as
+    // raylib's drawer: without a depth prepass (no MSAA, no float target) its back faces were shaded too, and the Karl2D GL scene took
+    // about 1 ms more on a Steam Deck than with the prepass. A transparent cube keeps both faces: its back shows through it.
+    material.double_sided = blend || kind != .CUBE
     material.blend = blend
     material.blend_mode = .Premultiplied
     material.user[0] = {frame.sun_dir.x, frame.sun_dir.y, frame.sun_dir.z, 0}
@@ -297,7 +298,7 @@ sceneDrawPrepass :: proc(r: ^SceneDrawer, scene: ^rscene.Scene) {
         material: k2.R3d_Material = k2.r3d_material_default()
         material.shader = r.depths[kind]
         material.unlit = true
-        material.double_sided = true
+        material.double_sided = kind != .CUBE
         material.depth_only = true
         k2.r3d_draw_buffer(r.triangle if kind == .TRIANGLE else r.cube, material, r.opaque[kind], len(opaque))
     }
@@ -321,7 +322,7 @@ sceneDrawDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, camera: k2.R3d_Cam
         material: k2.R3d_Material = k2.r3d_material_default()
         material.shader = r.depths[kind]
         material.unlit = true
-        material.double_sided = true
+        material.double_sided = kind != .CUBE
         k2.r3d_draw_buffer(r.triangle if kind == .TRIANGLE else r.cube, material, r.opaque[kind], len(opaque))
     }
     k2.r3d_end_scene()
@@ -338,7 +339,7 @@ sceneDrawHighlightDepth :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, camera: k
         material: k2.R3d_Material = k2.r3d_material_default()
         material.shader = r.depths[kind]
         material.unlit = true
-        material.double_sided = true
+        material.double_sided = kind != .CUBE
         k2.r3d_draw_buffer(r.triangle if kind == .TRIANGLE else r.cube, material, r.selected[kind], len(selected))
     }
     k2.r3d_end_scene()
