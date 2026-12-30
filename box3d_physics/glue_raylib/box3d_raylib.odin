@@ -73,6 +73,7 @@ out vec4 out_color;
 // the quadrant's number (GLSL 3.30 indexes a sampler array only by a constant: a branch per layer).
 B3_SHADOW_LAYERS :: #config(B3_SHADOW_LAYERS, false)
 B3_SHADOW_ALTERNATE :: #config(B3_SHADOW_ALTERNATE, false)
+B3_SHADOW_TAP0 :: #config(B3_SHADOW_TAP0, false)
 
 when B3_SHADOW_LAYERS {
     @(private)
@@ -82,6 +83,7 @@ when B3_SHADOW_LAYERS {
 	float edge = 0.5 / float(size);
 	vec3 p = vec3(clamp(uv, edge, 1.0 - edge), ref);
 	int layer = origin.x / size + 2 * (origin.y / size);
+	` + ("return textureLod(u_shadow, p, 0.0);" when B3_SHADOW_TAP0 else "") + `
 	if (layer == 0) return textureLod(u_shadow, p, 0.0);
 	if (layer == 1) return textureLod(u_shadow1, p, 0.0);
 	if (layer == 2) return textureLod(u_shadow2, p, 0.0);
