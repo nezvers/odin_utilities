@@ -1,0 +1,171 @@
+#+build !js
+package render_scene
+
+import "core:math"
+import "core:testing"
+import rlight "../lighting"
+
+@(private="file")
+TestStorage :: struct {
+    instances: [Kind][8]Instance,
+    highlight: [Kind][2]Instance,
+    pairs:     [2][8][2]u32,
+    scratch:   [8]Instance,
+    keys:      [8]f32,
+}
+
+@(private="file")
+testScene :: proc(scene: ^Scene, s: ^TestStorage) {
+    storage: [Kind][]Instance
+    highlight: [Kind][]Instance
+    for kind in Kind {
+        storage[kind] = s.instances[kind][:]
+        highlight[kind] = s.highlight[kind][:]
+    }
+    SceneInit(scene, storage, highlight, {pairs = {s.pairs[0][:], s.pairs[1][:]}, scratch = s.scratch[:], keys = s.keys[:]})
+}
+
+@(private="file")
+AXES :: [3]Vec3{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
+
+// Opaque from the front, transparent from the back, both counted; a full kind drops and counts the rest
+@(test)
+test_scene_keeps_opaque_and_transparent_apart :: proc(t: ^testing.T) {
+    s: TestStorage
+    scene: Scene
+    testScene(&scene, &s)
+    SceneAppend(&scene, .CUBE, InstanceBox(AXES, {0, 0, 1}, {1, 0, 0, 1}, {}))
+    SceneAppend(&scene, .CUBE, InstanceBox(AXES, {0, 0, 2}, {1, 0, 0, 0.5}, {}))
+    SceneAppend(&scene, .SPHERE, InstanceSphere(AXES, {0, 0, 3}, 0.5, {0, 1, 0, 1}, {}))
+    opaque, clear := SceneInstances(&scene, .CUBE)
+    testing.expect_value(t, len(opaque), 1)
+    testing.expect_value(t, len(clear), 1)
+    testing.expect_value(t, clear[0].row2.w, f32(2))
+    testing.expect_value(t, SceneCount(&scene), 3)
+    for i in 0 ..< 10 { SceneAppend(&scene, .CAPSULE, InstanceCapsule(AXES, {f32(i), 0, 0}, 1, 0.2, {1, 1, 1, 1}, {})) }
+    testing.expect_value(t, scene.dropped, 2)
+    SceneClear(&scene)
+    testing.expect_value(t, SceneCount(&scene), 0)
+    testing.expect_value(t, scene.dropped, 0)
+}
+
+// Opaque cubes near to far, transparent ones far to near, triangles in the order they came
+@(test)
+test_scene_finish_sorts_for_drawing :: proc(t: ^testing.T) {
+    s: TestStorage
+    scene: Scene
+    testScene(&scene, &s)
+    for z in ([]f32{5, 1, 3, 2, 4}) {
+        SceneAppend(&scene, .CUBE, InstanceBox(AXES, {0, 0, z}, {1, 1, 1, 1}, {}))
+        SceneAppend(&scene, .CUBE, InstanceBox(AXES, {1, 0, z}, {1, 1, 1, 0.5}, {}))
+        SceneAppend(&scene, .TRIANGLE, InstanceTriangle({0, 0, z}, {1, 0, z}, {0, 1, z}, {1, 1, 1, 1}, {}))
+    }
+    SceneFinish(&scene, {0, 0, 0})
+    opaque, clear := SceneInstances(&scene, .CUBE)
+    for i in 1 ..< len(opaque) { testing.expect(t, opaque[i - 1].row2.w < opaque[i].row2.w, "opaque near to far") }
+    for i in 1 ..< len(clear) { testing.expect(t, clear[i - 1].row2.w > clear[i].row2.w, "transparent far to near") }
+    triangles, _ := SceneInstances(&scene, .TRIANGLE)
+    testing.expect_value(t, triangles[0].row0.z, f32(5))
+    testing.expect_value(t, triangles[1].row0.z, f32(1))
+    testing.expect_value(t, triangles[0].params.xyz, [3]f32{0, 0, 1})
+}
+
+// Highlighted instances are copied for the outline, up to their storage, and a clear forgets them
+@(test)
+test_scene_highlight :: proc(t: ^testing.T) {
+    s: TestStorage
+    scene: Scene
+    testScene(&scene, &s)
+    SceneAppend(&scene, .SPHERE, InstanceSphere(AXES, {}, 1, {1, 1, 1, 1}, {}))
+    testing.expect(t, !SceneHighlightAny(&scene))
+    for _ in 0 ..< 3 { SceneAppend(&scene, .SPHERE, InstanceSphere(AXES, {}, 1, {1, 1, 1, 0.5}, {}), true) }
+    testing.expect_value(t, len(SceneHighlight(&scene, .SPHERE)), 2)
+    testing.expect_value(t, SceneCount(&scene), 4)
+    SceneClear(&scene)
+    testing.expect(t, !SceneHighlightAny(&scene))
+}
+
+@(test)
+test_srgb_and_material :: proc(t: ^testing.T) {
+    testing.expect_value(t, SrgbToLinear(0), 0)
+    testing.expect(t, abs(SrgbToLinear(1) - 1) < 1e-6)
+    testing.expect(t, abs(SrgbToLinear(0.5) - 0.2140) < 1e-3)
+    testing.expect_value(t, ColorLinear({1, 0, 0, 0.25}).a, 0.25)
+    testing.expect_value(t, InstanceMaterial(0.5, 0.25, GRID_CELL), [4]f32{0.5, 0.25, 1, GRID_CELL})
+    testing.expect_value(t, InstanceMaterial(0, 1), [4]f32{0, 1, 0, 0})
+}
+
+@(private="file")
+testView :: proc() -> View {
+    eye: Vec3 = {0, 4, 8}
+    back: Vec3 = normalize(eye)
+    right: Vec3 = normalize(cross({0, 1, 0}, back))
+    return {eye = eye, right = right, up = cross(back, right), back = back, fov = 0.8, near = 0.1, far = 100}
+}
+
+// The settings reach the frame: the flat ambient replaces the sky light in sun.a, exposure and saturation the tone, the sun strength its
+// radiance; the panel's angles give the direction back; the sky is baked once per sun
+@(test)
+test_settings_reach_the_frame :: proc(t: ^testing.T) {
+    pixels: [][4]f32 = make([][4]f32, SKY_WIDTH * SKY_HEIGHT)
+    defer delete(pixels)
+    sky: Sky
+    SkyInit(&sky, pixels)
+    settings: Settings = SETTINGS_DEFAULT
+    standard: Frame = FrameMake(testView(), settings, &sky)
+    testing.expect_value(t, standard.sun.a, 0)
+    testing.expect_value(t, standard.tone, [2]f32{EXPOSURE_EV, SATURATION})
+    testing.expect(t, standard.ibl_version > 0, "the first frame bakes the sky")
+    settings.ibl = false
+    settings.exposure = -1
+    settings.saturation = 1
+    settings.sun_strength = 0.4
+    changed: Frame = FrameMake(testView(), settings, &sky)
+    testing.expect_value(t, changed.sun.a, FLAT_AMBIENT)
+    testing.expect_value(t, changed.tone, [2]f32{-1, 1})
+    testing.expect_value(t, changed.ibl_version, standard.ibl_version)
+    testing.expect(t, abs(changed.sun.r - standard.sun.r * 0.5) < 1e-4, "half the sun strength halves the radiance")
+    testing.expect(t, abs(standard.tan_half_fov - math.tan(f32(0.4))) < 1e-6)
+    azimuth, elevation: f32 = SunAngles(SUN_DIRECTION)
+    back: Vec3 = SunDirection(azimuth, elevation) - normalize(SUN_DIRECTION)
+    testing.expect(t, dot(back, back) < 1e-10, "the angles give the direction back")
+}
+
+@(private="file")
+testFrame :: proc() -> (frame: Frame) {
+    view: View = testView()
+    frame.eye = view.eye
+    frame.look = -view.back
+    frame.right = view.right
+    frame.up = view.up
+    frame.tan_half_fov = math.tan(view.fov * 0.5)
+    frame.near, frame.far = view.near, view.far
+    frame.sun_dir = normalize(SUN_DIRECTION)
+    return
+}
+
+@(test)
+test_shadow_modes :: proc(t: ^testing.T) {
+    frame: Frame = testFrame()
+    off: Shadow = ShadowFit(frame, 1.5, .OFF)
+    testing.expect_value(t, off.count, 0)
+    simple: Shadow = ShadowFit(frame, 1.5, .SIMPLE)
+    testing.expect_value(t, simple.count, 1)
+    testing.expect_value(t, simple.map_size, SHADOW_SIMPLE_SIZE)
+    cascaded: Shadow = ShadowFit(frame, 1.5, .CASCADED)
+    testing.expect_value(t, cascaded.count, SHADOW_CASCADES)
+    testing.expect_value(t, cascaded.map_size, 2 * SHADOW_CASCADE_SIZE)
+}
+
+// The shadow row of the atlas: its own row after the BRDF table, the mode, count and sizes where the shaders read them
+@(test)
+test_shadow_row_layout :: proc(t: ^testing.T) {
+    testing.expect_value(t, SHADOW_ROW, rlight.ENVIRONMENT_HEIGHT)
+    testing.expect(t, SHADOW_TEXELS <= SKY_WIDTH)
+    frame: Frame = testFrame()
+    s: Shadow = ShadowFit(frame, 1.5, .CASCADED)
+    texels: [SHADOW_TEXELS][4]f32 = ShadowTexels(s, frame)
+    testing.expect_value(t, texels[15], [4]f32{f32(ShadowMode.CASCADED), 4, SHADOW_CASCADE_SIZE, 2 * SHADOW_CASCADE_SIZE})
+    testing.expect_value(t, texels[5], s.fits[1].rows[2])
+    testing.expect_value(t, texels[12], [4]f32{s.fits[0].far, s.fits[1].far, s.fits[2].far, s.fits[3].far})
+}

@@ -219,7 +219,7 @@ script_head: []kit.Step = {
     kit.Wait(2),
     kit.Capture("box3d_physics_render_cascaded"),
     kit.Wait(1),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || b3_odin.gpu_ibl.version > 1 }, "a new sun bakes the IBL again"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !drawer_ready || b3_odin.gpu_sky.environment.version > 1 }, "a new sun bakes the IBL again"),
     // ambient occlusion: on by default as in the official samples (where the drawer has it), off with its checkbox
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return !drawer_ready || scene_drawer.occlusion == nil || !b3_odin.GPU_RENDER_DEFAULT.ao || scene_drawer.occlusion()
