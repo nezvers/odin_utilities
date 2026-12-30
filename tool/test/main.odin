@@ -23,7 +23,7 @@
 //                                           ("Compile time panic") or builds only for the web is said to be unchecked, not failed
 //     odin run tool/test -- --android       instead of the tests here: the tests of the selected packages on the Android phone on the cable (the library cross_platform_development makes adb, the phone and
 //                                           its Termux link ready; the tests are built for Linux ARM64, run there with glibc-runner and removed again). A package that builds only for the web or
-//                                           needs a vendor library other than stb, box2d and box3d (the phone's copy of Odin has those for ARM64) is said to be unchecked, as is one of tool/test/android_skip.txt (unless named). `--serial <serial>` names one phone when several are listed
+//                                           needs a vendor library other than stb, box2d and box3d (the phone's copy of Odin has those for ARM64) is said to be unchecked, as is one of tool/test/android_skip.txt (unless named). For a selected `<library>/demo_common` the script of its demo is played on the phone in Termux:X11 (`<library>/demo_raylib`, software OpenGL, 400 s at most; `tool/test/android_demo_skip.txt` lists the ones that are too slow; `--no-demos` leaves the step out). `--serial <serial>` names one phone when several are listed
 //     odin run tool/test -- --levels        also run the packages that use the `simd_dispatch` library once per instruction set level (SIMD_LEVEL=scalar, sse2, sse4.2, avx, avx2, avx512;
 //                                           a level above the CPU runs its best), so the kernels of the lower levels run on a machine that has more
 //     odin run tool/test -- --browser       also run the checks that need a browser, when the package they belong to is selected: `simd_dispatch` runs its SIMD128 text kernels in every installed browser
@@ -79,7 +79,7 @@ main :: proc() {
     within: string                  // --within: only the selected packages inside this folder
     jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
     serial: string
-    all, list, verbose, levels, cross, android, browser, direct, update_goldens, check_goldens, captures_only, update_web, setup, committed: bool
+    all, list, verbose, levels, cross, android, no_demos, browser, direct, update_goldens, check_goldens, captures_only, update_web, setup, committed: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -89,6 +89,7 @@ main :: proc() {
         case "--levels": levels = true
         case "--cross": cross = true
         case "--android": android = true
+        case "--no-demos": no_demos = true
         case "--serial":
             i += 1
             if i < len(arguments) { serial = arguments[i] }
@@ -242,7 +243,7 @@ main :: proc() {
     if local_bad { failures += 1 }
     if web_bad { failures += 1 }
     if android {
-        androidRun(order[:], packages, serial, len(explicit) > 0, start)
+        androidRun(order[:], packages, serial, len(explicit) > 0, start, !no_demos)
         return
     }
     if cross {

@@ -26,7 +26,7 @@ odin run tool/cross_dev -- android x11-install    # Termux:X11 (app + X server) 
 odin run tool/cross_dev -- android demo tilemap/demo_raylib 15    # a raylib demo built for ARM64 and run in Termux:X11; says whether it was still running when the time ended
 odin run tool/cross_dev -- android demo tilemap/demo_raylib --script    # the same, playing the demo script with simulated input; exit 0 when every check passed
 odin run tool/cross_dev -- android run "grun ./program"   # a command in Termux over ssh (adb forward); put <local> <path> copies a file in
-odin run tool/test -- --android <packages>   # the unit tests of packages on the phone (tool/test picks the packages, this library prepares the phone)
+odin run tool/test -- --android <packages>   # the unit tests of packages on the phone, and the demo script of every selected <library>/demo_common (tool/test picks the packages, this library prepares the phone; --no-demos leaves the scripts out)
 odin run tool/cross_dev -- linux-build <package>          # a Linux ARM64 program built here, linked on the Linux side; the phone runs it with grun
 odin run tool/cross_dev -- android test <package> ...        # the unit tests of packages on the phone (built here for ARM64, run with grun)
 odin test . -strict-style -vet

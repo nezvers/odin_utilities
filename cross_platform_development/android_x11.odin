@@ -115,7 +115,9 @@ DemoLinkFlags :: proc(raylib, libs: string, archives: []string) -> []string {
     flags.allocator = context.temp_allocator
     append(&flags, LinuxPath(raylib))
     for archive in archives { append(&flags, LinuxPath(archive)) }
-    append(&flags, "-lm", fmt.tprintf("-L%s", LinuxPath(libs)), "-Wl,--no-as-needed", "-l:libGL.so.1", "-l:libX11.so.6", "-Wl,--allow-shlib-undefined")
+    append(&flags, "-lm", fmt.tprintf("-L%s", LinuxPath(libs)), "-Wl,--no-as-needed", "-l:libGL.so.1", "-l:libX11.so.6", "-Wl,--allow-shlib-undefined",
+        // raylib carries its own copy of stb_rect_pack, and the stb archives of a package that imports it have another: the same code twice
+        "-Wl,--allow-multiple-definition")
     return flags[:]
 }
 
@@ -210,6 +212,6 @@ test_x11_scripts :: proc(t: ^testing.T) {
     testing.expect(t, strings.contains(X11InstallScript(), "libxml2.so.2"))
     testing.expect(t, strings.contains(X11StartScript(), "rm -f"))
     flags := DemoLinkFlags("/o/vendor/libraylib.a", "/tmp/libs", {"/o/vendor/stb/lib/stb_image.a"})
-    testing.expect(t, len(flags) == 8 && flags[2] == "-lm" && strings.contains(flags[3], "-L/tmp/libs"))
+    testing.expect(t, len(flags) == 9 && flags[2] == "-lm" && strings.contains(flags[3], "-L/tmp/libs"))
     testing.expect_value(t, len(X11_APK_SHA256), 64)
 }

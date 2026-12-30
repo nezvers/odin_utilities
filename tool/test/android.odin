@@ -12,6 +12,8 @@ import "core:time"
 import cross "../../cross_platform_development"
 
 ANDROID_SKIP :: #load("android_skip.txt", string)
+ANDROID_DEMO_SKIP :: #load("android_demo_skip.txt", string)
+ANDROID_DEMO_SECONDS :: 400             // the script of a demo must end within this (software OpenGL: a frame of a 3D demo takes long)
 
 // Why a package is not tried on the phone ("" when it is): the first entry of android_skip.txt that matches
 androidSkipReason :: proc(dir: string, list: string = ANDROID_SKIP) -> string {
@@ -43,7 +45,46 @@ androidUnsupportedVendor :: proc(imports: []string) -> string {
     return ""
 }
 
-androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick) {
+// The demo whose script plays on the phone for a selected `<library>/demo_common` package: `<library>/demo_raylib` (the same demos, in a window of Termux:X11). "" for any other package.
+androidDemoOf :: proc(dir: string) -> string {
+    if !strings.has_suffix(dir, "/demo_common") { return "" }
+    demo: string = fmt.tprintf("%s/demo_raylib", strings.trim_suffix(dir, "/demo_common"))
+    return demo if os.exists(demo) else ""
+}
+
+// Plays the script of one demo on the phone. The window system is tried once (`window_ok`): without it every demo is unchecked, not failed.
+androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^int) -> (passed, failed, unchecked: int) {
+    if reason := androidSkipReason(dir, ANDROID_DEMO_SKIP); reason != "" {
+        fmt.printfln("skip %-28s demo script: %s", dir, reason)
+        return 0, 0, 1
+    }
+    if window_ok^ == 0 {
+        report, problem := cross.AndroidX11Check(link, proc(line: string) {})
+        window_ok^ = -1 if problem != "" else 1
+        if problem != "" { fmt.printfln("no window system on the phone, the demo scripts are unchecked: %s %s", problem, report) }
+    }
+    if window_ok^ < 0 { return 0, 0, 1 }
+    played: cross.Phone_Demo = cross.AndroidRunDemo(link, demo, ANDROID_DEMO_SECONDS, true)
+    if played.ran {
+        fmt.printfln("ok   %-28s demo script played on the phone", dir)
+        return 1, 0, 0
+    }
+    if !played.built && strings.contains(played.output, "Compile time panic") {
+        fmt.printfln("skip %-28s a vendor or C library of the demo is not built for ARM64", dir)
+        return 0, 0, 1
+    }
+    fmt.printfln("FAIL %-28s demo script did not pass on the phone", dir)
+    printed: int
+    for line in strings.split_lines(played.output, context.temp_allocator) {
+        if !strings.contains(line, "rror") && !strings.contains(line, "failed") && !strings.contains(line, "EXIT=") && !strings.contains(line, "panic") { continue }
+        fmt.printfln("     %s", strings.trim_right(line, " "))
+        printed += 1
+        if printed >= MAX_ERROR_LINES { break }
+    }
+    return 0, 1, 0
+}
+
+androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick, demos := true) {
     tools: []cross.Tool = cross.Tools()
     tools_dir: string = cross.ToolsDir()
     if tools_dir == "" { fail("no folder for the tools: set CROSS_DEV_DIR") }
@@ -54,8 +95,15 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
     }
     fmt.printfln("phone %s", device.model)
     failures, unchecked, passed: int
+    window_ok: int          // 0: not tried yet, 1: Termux:X11 answers, -1: it does not
     for dir in order {
         package_found: ^Package = packages[dir]
+        // the scripts of the demos of a library are played in a window, instead of the unit tests of its demo_common package
+        if demo := androidDemoOf(dir); demo != "" && demos {
+            ok, bad, skipped := androidPlayDemo(link, dir, demo, &window_ok)
+            passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
+            continue
+        }
         if reason := androidSkipReason(dir); reason != "" && !forced {
             fmt.printfln("skip %-28s %s", dir, reason)
             unchecked += 1
@@ -111,6 +159,15 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         os.exit(1)
     }
     fmt.printfln("%d packages pass on the phone, %d are unchecked (%.1f s)", passed, unchecked, seconds)
+}
+
+@(test)
+androidDemoOfTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, androidDemoOf("demo_common"), "")
+    testing.expect_value(t, androidDemoOf("tilemap/glue_raylib"), "")
+    testing.expect_value(t, androidDemoOf("tilemap/demo_common"), "tilemap/demo_raylib")
+    testing.expect_value(t, androidDemoOf("nowhere_at_all/demo_common"), "")
+    testing.expect_value(t, androidSkipReason("box3d_physics/demo_common", "box3d_physics/demo_common  slow\n"), "slow")
 }
 
 @(test)

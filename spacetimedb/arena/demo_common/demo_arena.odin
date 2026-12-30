@@ -128,7 +128,8 @@ parseArguments :: proc() {
     }
     config.menu = true
     // the sign in of the user is remembered, except in a run of the tests or the pictures: a stored login of the person who runs them must not change what they see
-    when !kit.DEMO_TEST {
+    // `if`, not `when`: under DEMO_TEST the import would be unused, which -vet refuses (a Linux build of the demo script)
+    if !kit.DEMO_TEST {
         // Only the path is set here. Whether the system can protect a credential is asked where it matters (`StoreWrite` refuses when it cannot, a missing file is read without any keyring):
         // asking at the start made a KDE system with a locked wallet show a password prompt every time the game started, even for a person who never signs in (found on a Steam Deck)
         if path, ok := oidc.StorePath("odin_utilities_arena"); ok { config.signin_store = strings.clone(path) }
