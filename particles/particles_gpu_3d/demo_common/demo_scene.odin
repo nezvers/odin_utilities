@@ -25,7 +25,9 @@ demo_scene: kit.Demo = {
 }
 
 // `-define:CAST_MEASURE=true` (with `DEMO_TEST`, `DEMO_VSYNC=false`, `-o:speed`) plays the cost of the smoke's shadow casting instead of the script
-CAST_MEASURE :: #config(CAST_MEASURE, false)
+CAST_MEASURE :: #config(CAST_MEASURE, false)
+// with `CAST_MEASURE`: `-define:MEASURE_HALF=true` times the smoke at half size against full size instead (shadows on)
+MEASURE_HALF :: #config(MEASURE_HALF, false)
 
 MAIN_CAPACITY :: 4096       // the fire and the fountain: 140 + 450 a second for at most 1.8 s, and room
 SMOKE_CAPACITY :: 512       // 22 a second for at most 4 s
@@ -183,8 +185,9 @@ draw :: proc(ctx: ^kit.Context) {
             casts = state.casting, half = state.half,
         }
         if state.particles { inputs.systems = {&state.smoke, &state.main} }
-        timed: bool = state.measuring && rscene.CastMeasureBegin(&state.measure, &state.casting)
-        inputs.casts = state.casting
+        timed: bool = state.measuring && rscene.CastMeasureBegin(&state.measure, &state.half if MEASURE_HALF else &state.casting)
+        inputs.casts = state.casting
+        inputs.half = state.half
         if timed {
             particles_scene_drawer.wait()
             state.measure.start = time.tick_now()
@@ -327,7 +330,11 @@ measure_script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         state.measuring = false
         if !state.drawer_ready { return true }
-        rscene.CastMeasureReport(&state.measure, "particles scene, smoke casting", particles_scene_drawer.name, {VIEW_W, VIEW_H})
+        if MEASURE_HALF {
+            rscene.CastMeasureReport(&state.measure, "particles scene, smoke half size", particles_scene_drawer.name, {VIEW_W, VIEW_H}, "full size", "half size")
+        } else {
+            rscene.CastMeasureReport(&state.measure, "particles scene, smoke casting", particles_scene_drawer.name, {VIEW_W, VIEW_H})
+        }
         return rscene.CastMeasureDone(&state.measure)
     }, "both cases were timed and the medians are printed"),
 }
