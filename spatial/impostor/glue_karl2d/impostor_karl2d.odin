@@ -118,15 +118,17 @@ Light :: struct {
     sun:       [3]f32,
     ambient:   [3]f32,
     linear:    bool,
+    receive:   bool,     // the layer's sun shadow darkens the sun term (LightOfHook: when the frame has shadows)
 }
 
 LIGHT_DEFAULT :: Light{sun = 0.55, ambient = 0.45}
 
 // The light of rendering's scene drawer for a draw in its hook (`rk.SceneInputs.hook`, OPAQUE stage): the frame's sun and sky
-// (`rscene.FrameLambertLight`, no shadow) in linear light when the target is the float one.
+// (`rscene.FrameLambertLight`) in linear light when the target is the float one; with the layer's sun shadow, taken by the shaders from the
+// layer's own cascades (`r3d_sun_shadow`).
 LightOfHook :: proc(view: rk.SceneHookView, sky: ^rscene.Sky) -> Light {
     sun, ambient := rscene.FrameLambertLight(view.frame, sky)
-    return {direction = view.frame.sun_dir, sun = sun, ambient = ambient, linear = view.linear}
+    return {direction = view.frame.sun_dir, sun = sun, ambient = ambient, linear = view.linear, receive = view.environment.shadow.mode != .Off}
 }
 
 // What a draw is for: the colour pass (the default), a shadow cascade or the occlusion's depth prepass (stages `.SHADOW` and `.DEPTH` of rendering's
@@ -155,11 +157,11 @@ passSetCard :: proc(material: ^k2.R3d_Material, pass: Pass) {
     material.user[3].w = mode
 }
 
-// material.user[1] = (sun, linear), [2] = (ambient, 0), [3] = (direction toward the sun, 0)
+// material.user[1] = (sun, linear), [2] = (ambient, takes the sun's shadow), [3] = (direction toward the sun, 0)
 @(private)
 lightSet :: proc(material: ^k2.R3d_Material, light: Light) {
     material.user[1] = {light.sun.x, light.sun.y, light.sun.z, 1 if light.linear else 0}
-    material.user[2] = {light.ambient.x, light.ambient.y, light.ambient.z, 0}
+    material.user[2] = {light.ambient.x, light.ambient.y, light.ambient.z, 1 if light.receive else 0}
     material.user[3] = {light.direction.x, light.direction.y, light.direction.z, 0}
 }
 
