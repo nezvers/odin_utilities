@@ -4,8 +4,9 @@ package render_raylib
 // `render_software` does (a light above the camera on the left, 0.22 ambient, two sided, the base color factor times the base color texture), seen from a
 // `render_camera` orbit camera. The same mesh, textures and camera as the CPU renderer, so a viewer can switch between them.
 //
-// Raylib meshes take 16 bit indices, so a part is uploaded as chunks of triangles without an index buffer (a chunk is at most 65535 vertices). The GPU holds three
-// vertices per triangle: fine for looking at a model, not for a game level.
+// Raylib meshes take 16 bit indices, so a part is uploaded as chunks of at most 65535 distinct vertices with an index buffer each (`rmesh.MeshIndexChunk`:
+// the triangles in their order, a new chunk when the next one's vertices do not fit), so the GPU holds the mesh's vertices, not three per triangle. raylib's
+// `DrawMesh` draws indexed only while `Mesh.indices` is set, so a chunk keeps its 16 bit indices in memory too (freed by `UnloadMesh`).
 // The normal map of a part bends the normal in the shader with the tangent frames of the vertices (`rmesh.VertexFrames`), as `render_software` does.
 // Transparency: a Mask part discards the pixels whose alpha (texture times the factor) is under its cutoff; a Blend part is drawn after the others, far chunk to near chunk
 // (a chunk is sorted by its center, the triangles inside of one are not: a part that has to look right from everywhere should be a Mask), without writing depth.
@@ -43,8 +44,10 @@ _ :: strings
 _ :: rshaders
 _ :: time
 
-CHUNK_TRIANGLES :: 21845          // 3 * 21845 = 65535 vertices
 NO_TEXTURE :: -1
+// a Blend part is cut into chunks of at most this many triangles, sorted far to near (as glue_karl2d's pieces): a whole part in one chunk blends its
+// triangles in index order
+BLEND_CHUNK_TRIANGLES :: 128
 SHADOW_SIZE :: 2048
 SHADOW_SOFT_SIZE :: 1024         // the kernel spans 7 texels: on a map around one model, coarser texels make a penumbra that shows (and cost less)
 SHADOW_CASCADED_SIZE :: 4096     // four cascades of 2048 in its quadrants
@@ -66,7 +69,7 @@ Chunk :: struct {
     occlusion_strength: f32,
     metallic, roughness: f32,
     metal_map: int,
-    center:  [3]f32,              // of the bounds of its triangles, to sort the blended chunks
+    center:  [3]f32,              // of the bounds of its vertices, to sort the blended chunks
     sources: []u32,               // the vertex of `ModelUpload` behind each vertex of the chunk, for `ModelPose`
 }
 
@@ -496,15 +499,34 @@ RendererUnload :: proc(renderer: ^Renderer) {
 }
 
 // Puts the part ranges of a mesh on the GPU. `images` are the decoded textures of the parts (an empty one for an image that could not be read). `allocator` holds the
-// chunk list. False when nothing could be uploaded.
+// chunk list and, while the upload runs, the vertex remap and the indices of a chunk. False when nothing could be uploaded.
 ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, parts: []rmesh.Part, images: []rtex.Texture, allocator: runtime.Allocator) -> bool {
     model.allocator = allocator
     if len(vertices) == 0 || len(indices) < 3 { return false }
     default_part: [1]rmesh.Part = {{index_offset = 0, index_count = len(indices), color = {1, 1, 1, 1}}}
     ranges: []rmesh.Part = parts if len(parts) > 0 else default_part[:]
 
+    // the chunks of every part counted first, then made
+    remap, remap_err := make([]rmesh.IndexRemap, len(vertices), allocator)
+    if remap_err != nil { return false }
+    defer delete(remap, allocator)
+    generation: u32
     count: int
-    for part in ranges { count += (part.index_count / 3 + CHUNK_TRIANGLES - 1) / CHUNK_TRIANGLES }
+    for part in ranges {
+        part_indices: []u32 = partIndices(indices, part)
+        for start := 0; start < len(part_indices); {
+            generation += 1
+            n, _ := rmesh.MeshIndexChunk(chunkRange(part_indices[start:], part), rmesh.INDEX_CHUNK_VERTICES, remap, generation, nil, nil)
+            if n == 0 { break }
+            start += n * 3
+            count += 1
+        }
+    }
+    chunk_sources, sources_err := make([]u32, rmesh.INDEX_CHUNK_VERTICES, allocator)
+    chunk_local, local_err := make([]u16, len(indices), allocator)
+    defer delete(chunk_sources, allocator)
+    defer delete(chunk_local, allocator)
+    if sources_err != nil || local_err != nil { return false }
     chunks, chunk_err := make([]Chunk, count, allocator)
     textures, texture_err := make([]rl.Texture2D, len(images), allocator)
     if chunk_err != nil || texture_err != nil { return false }
@@ -558,18 +580,34 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
         if image := part.maps[.MetallicRoughness]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { metal_map = image - 1 }
         if image := part.maps[.Emissive]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { emissive_map = image - 1 }
         if image := part.maps[.Occlusion]; image > 0 && image <= len(images) && model.textures[image - 1].id != 0 { occlusion_map = image - 1 }
-        first: int = part.index_offset / 3
-        triangles: int = min(part.index_count, len(indices) - part.index_offset) / 3
-        for start := 0; start < triangles; start += CHUNK_TRIANGLES {
-            n: int = min(CHUNK_TRIANGLES, triangles - start)
-            sources, sources_err := slice.clone(indices[(first + start) * 3:][:n * 3], allocator)
-            if sources_err != nil { break }
-            model.chunks[made] = {sources = sources, mesh = chunkMesh(vertices, indices[(first + start) * 3:][:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, emissive = {srgbFloat(part.emissive[0]), srgbFloat(part.emissive[1]), srgbFloat(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, metal_map = metal_map, metallic = part.metallic, roughness = part.roughness, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1, center = triangleCenter(vertices, indices[(first + start) * 3:][:n * 3])}
+        part_indices: []u32 = partIndices(indices, part)
+        for start := 0; start < len(part_indices) && made < len(model.chunks); {
+            generation += 1
+            n, vertex_count := rmesh.MeshIndexChunk(chunkRange(part_indices[start:], part), rmesh.INDEX_CHUNK_VERTICES, remap, generation, chunk_sources, chunk_local)
+            if n == 0 { break }
+            start += n * 3
+            sources, clone_err := slice.clone(chunk_sources[:vertex_count], allocator)
+            if clone_err != nil { break }
+            model.chunks[made] = {sources = sources, mesh = chunkMesh(vertices, sources, chunk_local[:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, emissive = {srgbFloat(part.emissive[0]), srgbFloat(part.emissive[1]), srgbFloat(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, metal_map = metal_map, metallic = part.metallic, roughness = part.roughness, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1, center = triangleCenter(vertices, sources)}
             made += 1
         }
     }
     model.chunks = model.chunks[:made]
     return made > 0
+}
+
+// The triangles a chunk of the part may take from `rest`: all of them, or BLEND_CHUNK_TRIANGLES of a Blend part
+@(private)
+chunkRange :: proc(rest: []u32, part: rmesh.Part) -> []u32 {
+    return rest[:min(len(rest), BLEND_CHUNK_TRIANGLES * 3)] if part.alpha_mode == .Blend else rest
+}
+
+// The whole triangles of a part's index range
+@(private)
+partIndices :: proc(indices: []u32, part: rmesh.Part) -> []u32 {
+    if part.index_offset < 0 || part.index_offset >= len(indices) { return nil }
+    count: int = min(part.index_count, len(indices) - part.index_offset) / 3 * 3
+    return indices[part.index_offset:][:count]
 }
 
 @(private)
@@ -592,18 +630,21 @@ srgb :: proc(value: f32) -> u8 {
     return u8(math.pow(clamp(value, 0, 1), 1.0 / 2.2) * 255)
 }
 
-// The triangles as vertices without an index buffer, on the GPU; the copies in memory are freed again
+// The vertices `sources` of the mesh and the triangles `local` (indices into `sources`) on the GPU; the copies of the vertices in memory are freed
+// again, the indices stay (raylib draws a mesh indexed only while it has them)
 @(private)
-chunkMesh :: proc(vertices: []rmesh.Vertex, indices: []u32, frames: [][2][3]f32) -> rl.Mesh {
+chunkMesh :: proc(vertices: []rmesh.Vertex, sources: []u32, local: []u16, frames: [][2][3]f32) -> rl.Mesh {
     mesh: rl.Mesh
-    count: int = len(indices)
+    count: int = len(sources)
     mesh.vertexCount = i32(count)
-    mesh.triangleCount = i32(count / 3)
+    mesh.triangleCount = i32(len(local) / 3)
+    triangles: [^]u16 = cast([^]u16)rl.MemAlloc(u32(len(local) * size_of(u16)))
+    copy(triangles[:len(local)], local)
     positions: [^]f32 = cast([^]f32)rl.MemAlloc(u32(count * 3 * size_of(f32)))
     normals: [^]f32 = cast([^]f32)rl.MemAlloc(u32(count * 3 * size_of(f32)))
     uvs: [^]f32 = cast([^]f32)rl.MemAlloc(u32(count * 2 * size_of(f32)))
     tangents: [^]f32 = cast([^]f32)rl.MemAlloc(u32(count * 4 * size_of(f32)))
-    for index, i in indices {
+    for index, i in sources {
         v: rmesh.Vertex = vertices[index]
         positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2] = v.position.x, v.position.y, v.position.z
         normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2] = v.normal.x, v.normal.y, v.normal.z
@@ -618,7 +659,7 @@ chunkMesh :: proc(vertices: []rmesh.Vertex, indices: []u32, frames: [][2][3]f32)
         }
         tangents[i * 4], tangents[i * 4 + 1], tangents[i * 4 + 2], tangents[i * 4 + 3] = tangent[0], tangent[1], tangent[2], tangent[3]
     }
-    mesh.vertices, mesh.normals, mesh.texcoords, mesh.tangents = positions, normals, uvs, tangents
+    mesh.vertices, mesh.normals, mesh.texcoords, mesh.tangents, mesh.indices = positions, normals, uvs, tangents, triangles
     rl.UploadMesh(&mesh, false)
     rl.MemFree(positions)
     rl.MemFree(normals)

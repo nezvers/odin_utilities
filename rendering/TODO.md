@@ -55,7 +55,7 @@ build on it.
   has them. The Scene demo shows a textured model (the Adventurer walking, the torus of `samples`) among the shapes, with checks (casts
   and takes shadow, darkened by AO, tone mapped) and pictures on raylib, Karl2D, Karl2D GL and the web page. `ModelDraw` stays the viewer
   that matches `software`.
-- [ ] (high) Indexed meshes on raylib: a part as chunks of at most 65 535 vertices with a 16 bit index buffer each (split in rendering by vertex reuse: it imports no
+- [x] (done 2026-12-30: `rmesh.MeshIndexChunk`, glue_raylib `ModelUpload`; Blend parts in chunks of 128 triangles as on Karl2D, picture `renderers_glassy` of raylib) Indexed meshes on raylib: a part as chunks of at most 65 535 vertices with a 16 bit index buffer each (split in rendering by vertex reuse: it imports no
   meshoptimizer), instead of three vertices per triangle; a level mesh then costs its vertex count, not three times its triangles. Needed
   by the item above for anything bigger than a character.
 - [ ] (high) The caller's own draws inside the scene: a hook in `SceneInputs` (a procedure and its data) called in the opaque stage (after
