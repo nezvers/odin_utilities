@@ -46,6 +46,8 @@ out vec2 fragUv;
 out vec4 fragColour;
 flat out float fragAdditive;
 out float fragDepth;        // along the view direction (clip w), for the soft fade
+out float fragShadow;       // the sun's visibility at the particle (1 without shadows)
+uniform vec4 sunShadow;     // xyz = toward the sun, w = 1 when the sun's shadow is read
 flat out float fragSoft;    // 0 for GROUND facing: a decal lies on the surface and would fade away
 out vec2 fragCorner;        // the quad position and the sprite's size: the depth of its puff (particle_soft_reach)
 flat out float fragSize;
@@ -69,6 +71,8 @@ void main() {
     }
     gl_Position = viewProj * vec4(world, 1.0);
     fragDepth = gl_Position.w;
+    // read per vertex: a puff's four corners blend a soft edge, and the kernel is not paid per fragment
+    fragShadow = sunShadow.w > 0.5 ? r_shadow(world, camPos, sunShadow.xyz, 1.0) : 1.0;
     fragSoft = facing > 1.5 ? 0.0 : 1.0;
     fragSize = size;
     fragCorner = quad;
@@ -85,12 +89,14 @@ in vec2 fragUv;
 in vec4 fragColour;
 flat in float fragAdditive;
 in float fragDepth;
+in float fragShadow;
 flat in float fragSoft;
 in vec2 fragCorner;
 flat in float fragSize;
 uniform sampler2D atlas;
 uniform sampler2D sceneDepth;
 uniform vec4 soft;          // x = far of the packed depth, y = softness, z = 1 when there is a scene depth (2: the half pass, see HalfPass; 3: a linear view depth, SceneDepth.view_depth), w = thickness
+uniform vec3 sunPart;       // the share of particleLight that is the sun's: the shadow takes it away
 uniform vec4 particleLight; // w: 0 display colours, 1 linear light (a float target tone mapped after the draw), 2 linear and lit by xyz (particle_light)
 out vec4 finalColor;
 `
@@ -107,7 +113,7 @@ void main() {
         }
     }
     if (c.a < 1.0 / 255.0) discard;
-    vec3 rgb = particle_light(c.rgb, particleLight.w, particleLight.xyz, fragAdditive);
+    vec3 rgb = particle_light(c.rgb, particleLight.w, particleLight.xyz - sunPart * (1.0 - fragShadow), fragAdditive);
     finalColor = vec4(rgb * c.a, c.a * (1.0 - fragAdditive));
 }
 `
@@ -151,14 +157,24 @@ SceneDepth :: struct {
     view_depth:   bool,
     linear_light: bool,
     light:        [3]f32,
+    // the sun's shadow on the blended light (`SceneDepthFromHook` with `sun`): `light` minus `sun` times the shadow at each particle
+    sun:          [3]f32,
+    sun_dir:      [3]f32,
+    ibl:          u32,
+    shadow_map:   u32,
+    receive:      bool,
 }
 
 // What the particles fade against and write in the TRANSPARENT stage of rendering's scene drawer (`rr.SceneInputs.hook`, with `depth`
 // asked for): its linear view depth and, with its float target, linear light lit by `light` (`rscene.FrameDiffuseLight` of the frame;
 // zero: unlit). No soft fade when the frame made no depth.
-SceneDepthFromHook :: proc(view: rr.SceneHookView, softness, thickness: f32, light: [3]f32 = {}) -> SceneDepth {
+SceneDepthFromHook :: proc(view: rr.SceneHookView, softness, thickness: f32, light: [3]f32 = {}, sun: [3]f32 = {}) -> SceneDepth {
     texture: rl.Texture2D = {id = view.depth, width = i32(view.width), height = i32(view.height), mipmaps = 1, format = .UNCOMPRESSED_R32}
-    return {texture = texture, far = view.frame.far, softness = softness, thickness = thickness, view_depth = true, linear_light = view.linear, light = light}
+    receive: bool = sun != {} && view.shadow_count > 0 && view.ibl != 0 && view.shadow != 0
+    return {
+        texture = texture, far = view.frame.far, softness = softness, thickness = thickness, view_depth = true, linear_light = view.linear, light = light,
+        sun = sun, sun_dir = view.frame.sun_dir, ibl = view.ibl, shadow_map = view.shadow, receive = receive,
+    }
 }
 
 DepthShader :: struct {
@@ -208,7 +224,7 @@ DEPTH_CLEAR :: rl.Color{255, 255, 255, 255}
 // shader 0.12 ms at 500 000 (TINY row of PARTICLES_MEASURE, 0.46 to 0.58 ms) although it was never taken.
 ParticleProgram :: struct {
     shader: rl.Shader,
-    view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft, ring, order_sampler, curves, light: i32,
+    view_proj, time_now, cam_right, cam_up, cam_pos, atlas, scene_depth, soft, ring, order_sampler, curves, light, sun_shadow, sun_part, ibl, shadow_map: i32,
 }
 
 Drawer :: struct {
@@ -282,7 +298,7 @@ programLoad :: proc(p: ^ParticleProgram, sorted: bool) -> bool {
     // the define goes right after the #version line, which has to be first
     head: string = VERTEX_HEAD
     newline: int = strings.index_byte(head, '\n') + 1
-    vertex: cstring = strings.clone_to_cstring(strings.concatenate({head[:newline], "#define SORTED\n" if sorted else "", head[newline:], gp.PARTICLE_GLSL, gp.PARTICLE_DEPTH_GLSL, VERTEX_MAIN},
+    vertex: cstring = strings.clone_to_cstring(strings.concatenate({head[:newline], "#define SORTED\n" if sorted else "", head[newline:], rr.SCENE_HOOK_SHADOW_VERTEX_GLSL, gp.PARTICLE_GLSL, gp.PARTICLE_DEPTH_GLSL, VERTEX_MAIN},
         context.temp_allocator), context.temp_allocator)
     // raylib's own loader: the Windows library does not export rlLoadShaderCode
     fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, gp.PARTICLE_DEPTH_GLSL, gp.PARTICLE_HALF_GLSL, FRAGMENT_MAIN}, context.temp_allocator), context.temp_allocator)
@@ -299,6 +315,10 @@ programLoad :: proc(p: ^ParticleProgram, sorted: bool) -> bool {
     p.scene_depth = rl.GetShaderLocation(p.shader, "sceneDepth")
     p.soft = rl.GetShaderLocation(p.shader, "soft")
     p.light = rl.GetShaderLocation(p.shader, "particleLight")
+    p.sun_shadow = rl.GetShaderLocation(p.shader, "sunShadow")
+    p.sun_part = rl.GetShaderLocation(p.shader, "sunPart")
+    p.ibl = rl.GetShaderLocation(p.shader, "u_ibl")
+    p.shadow_map = rl.GetShaderLocation(p.shader, "u_shadow")
     p.curves = rl.GetShaderLocation(p.shader, "curves")
     p.ring = rl.GetShaderLocation(p.shader, "ring")
     p.order_sampler = rl.GetShaderLocation(p.shader, "order")
@@ -374,6 +394,12 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
     rlgl.SetUniform(p.soft, &soft, i32(rl.ShaderUniformDataType.VEC4), 1)
     light: [4]f32 = {scene.light.x, scene.light.y, scene.light.z, particleLightMode(scene.linear_light, scene.light)}
     rlgl.SetUniform(p.light, &light, i32(rl.ShaderUniformDataType.VEC4), 1)
+    sun_part: [3]f32 = scene.sun
+    sun_shadow: [4]f32 = {scene.sun_dir.x, scene.sun_dir.y, scene.sun_dir.z, 1 if scene.receive else 0}
+    rlgl.SetUniform(p.sun_part, &sun_part, i32(rl.ShaderUniformDataType.VEC3), 1)
+    rlgl.SetUniform(p.sun_shadow, &sun_shadow, i32(rl.ShaderUniformDataType.VEC4), 1)
+    received: bool = rr.SceneHookShadowBind({ibl = scene.ibl, shadow = scene.shadow_map, shadow_count = 1 if scene.receive else 0}, p.ibl, p.shadow_map)
+    defer if received { rr.SceneHookShadowUnbind() }
     rlgl.SetUniform(p.curves, &curves, i32(rl.ShaderUniformDataType.VEC4), 1)
     if scene.texture.id != 0 {
         depth_unit: i32 = 1

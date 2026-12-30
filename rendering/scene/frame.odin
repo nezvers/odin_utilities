@@ -207,6 +207,11 @@ FrameDiffuseLight :: proc(frame: Frame, sky: ^Sky) -> Vec3 {
     return sun * 0.5 + ambient
 }
 
+// The sun's share of `FrameDiffuseLight` (what a shadow takes away)
+FrameSunDiffuse :: proc(frame: Frame) -> Vec3 {
+    return frame.sun.xyz / math.PI * frame.sky.y * 0.5
+}
+
 // The two parts of the light a Lambert surface of albedo 1 sends to the eye under the frame's sun and sky, for drawings that light their
 // own normals in a simpler shader than the shapes' (impostor cards): `sun` times max(n.l, 0) toward `frame.sun_dir` (faded under the
 // horizon as the sky fades it), plus `ambient`, the sky's irradiance averaged over every direction (the first SH coefficient) or the flat
