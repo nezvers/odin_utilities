@@ -33,6 +33,16 @@ androidSkipReason :: proc(dir: string, list: string = ANDROID_SKIP) -> string {
     return ""
 }
 
+// The first vendor import that the copy of Odin for the phone has no ARM64 library for ("" when all are there). Built for the phone (cross_platform_development
+// `AndroidOdinRoot`): stb, Box2D, Box3D; the rest (raylib, miniaudio, SDL, ...) needs a window or a device the tests cannot have there.
+androidUnsupportedVendor :: proc(imports: []string) -> string {
+    for target in imports {
+        if strings.has_prefix(target, "vendor:stb/") || target == "vendor:box2d" || target == "vendor:box3d" { continue }
+        return target
+    }
+    return ""
+}
+
 androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick) {
     tools: []cross.Tool = cross.Tools()
     tools_dir: string = cross.ToolsDir()
@@ -56,8 +66,9 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
             fmt.printfln("skip %-28s builds only for the web", dir)
             unchecked += 1
             continue
-        case len(package_found.vendor) > 0:
-            fmt.printfln("skip %-28s needs the vendor library %s", dir, package_found.vendor[0])
+        }
+        if unsupported := androidUnsupportedVendor(package_found.vendor[:]); unsupported != "" {
+            fmt.printfln("skip %-28s needs the vendor library %s, not built for the phone", dir, unsupported)
             unchecked += 1
             continue
         }
@@ -78,6 +89,12 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
             unchecked += 1
             continue
         }
+        if !result.built && strings.contains(result.output, "no procedures with @(test)") {
+            // a package whose tests are not built for this architecture (vector_font): nothing to run
+            fmt.printfln("skip %-28s has no tests for ARM64", dir)
+            unchecked += 1
+            continue
+        }
         failures += 1
         fmt.printfln("FAIL %-28s %s", dir, result.summary)
         printed: int
@@ -94,6 +111,13 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         os.exit(1)
     }
     fmt.printfln("%d packages pass on the phone, %d are unchecked (%.1f s)", passed, unchecked, seconds)
+}
+
+@(test)
+androidVendorTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, androidUnsupportedVendor({}), "")
+    testing.expect_value(t, androidUnsupportedVendor({"vendor:stb/image", "vendor:box2d", "vendor:box3d"}), "")
+    testing.expect_value(t, androidUnsupportedVendor({"vendor:stb/image", "vendor:raylib", "vendor:miniaudio"}), "vendor:raylib")
 }
 
 @(test)

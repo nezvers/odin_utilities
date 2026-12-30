@@ -57,10 +57,15 @@ AndroidLink :: proc(tools: []Tool, dir: string, serial := "") -> (link: Termux_L
 }
 
 // Builds the tests of one package for Linux ARM64, copies them to the phone, runs them with grun (time limit in seconds, the last 40 lines are kept) and removes the program again.
+// The compiler runs on a copy of Odin's root that has the ARM64 libraries (AndroidOdinRoot: stb, Box2D, Box3D), and the static libraries the package's sources need are linked
+// (NativeArchives, searched in that copy's vendor folder and the library folders of the checkout), so packages with vendor or C code are tried too.
 AndroidTestPackage :: proc(link: Termux_Link, package_: string, seconds := 600) -> Android_Test {
     tmp, _ := os.temp_dir(context.temp_allocator)
-    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), tests = true, odin_flags = {"-strict-style", "-vet"},
-        out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone", tmp, ProjectName(package_))})
+    root, root_problem := AndroidOdinRoot(link.dir, LinuxArmRoot(link.dir))
+    if root_problem != "" { return {output = root_problem, summary = "no Odin root for ARM64"} }
+    cwd, _ := os.get_working_directory(context.temp_allocator)
+    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), tests = true, odin_flags = {"-strict-style", "-vet"}, odin_root = root,
+        archive_roots = {fmt.tprintf("%s/vendor", root), cwd}, out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone", tmp, ProjectName(package_))})
     if path == "" { return {output = text, summary = "does not build"} }
     remote: string = fmt.tprintf("%s/%s_test", ANDROID_TESTS_FOLDER, ProjectName(package_))
     if copied, ok := TermuxPut(link, path, remote); !ok { return {built = true, summary = "copy failed", output = copied} }
