@@ -23,7 +23,7 @@ X11_PACKAGE :: "com.termux.x11"
 
 // The Termux packages: the server, and the glibc side for programs that `grun` runs (a client library, a message box to test with, OpenGL and its test programs).
 X11_SERVER_PACKAGES :: "termux-x11-nightly"
-X11_GLIBC_PACKAGES :: "libx11-glibc xorg-xmessage-glibc mesa-glibc mesa-demos-glibc"
+X11_GLIBC_PACKAGES :: "libx11-glibc xorg-xmessage-glibc mesa-glibc mesa-demos-glibc libxcursor-glibc libxkbcommon-glibc alsa-lib-glibc"   // the last three: libraries Karl2D opens itself
 
 // Installs the app (once) and the packages, in Termux over ssh. "" on success.
 AndroidX11Install :: proc(link: Termux_Link, device: Android_Device, say: proc(line: string)) -> string {
@@ -113,7 +113,7 @@ AndroidLinkLibs :: proc(link: Termux_Link) -> (folder, problem: string) {
 DemoLinkFlags :: proc(raylib, libs: string, archives: []string) -> []string {
     flags: [dynamic]string
     flags.allocator = context.temp_allocator
-    append(&flags, LinuxPath(raylib))
+    if raylib != "" { append(&flags, LinuxPath(raylib)) }      // a Karl2D demo has none: Karl2D loads X11 and GL itself
     for archive in archives { append(&flags, LinuxPath(archive)) }
     append(&flags, "-lm", fmt.tprintf("-L%s", LinuxPath(libs)), "-Wl,--no-as-needed", "-l:libGL.so.1", "-l:libX11.so.6", "-Wl,--allow-shlib-undefined",
         // raylib carries its own copy of stb_rect_pack, and the stb archives of a package that imports it have another: the same code twice
@@ -127,7 +127,7 @@ AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, scrip
     if problem != "" { return {output = problem} }
     root, root_problem := AndroidOdinRoot(link.dir, LinuxArmRoot(link.dir), proc(line: string) { fmt.println(line) })
     if root_problem != "" { return {output = root_problem} }
-    raylib: string = fmt.tprintf("%s/vendor/raylib/linux-arm64/libraylib.a", root)
+    raylib: string = "" if strings.has_suffix(package_, "demo_karl2d") else fmt.tprintf("%s/vendor/raylib/linux-arm64/libraylib.a", root)
     out_dir: string = fmt.tprintf("%s/cross_dev_linux/%s_phone_demo", tmp, ProjectName(package_))
     cwd, _ := os.get_working_directory(context.temp_allocator)
     path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_root = root, odin_flags = {"-strict-style", "-vet", "-define:DEMO_TEST=true"} if script else {"-strict-style", "-vet"},
