@@ -6,3 +6,4 @@ first_person_controller/demo_common DEMO_SHORT=true
 box2d_physics/demo_common DEMO_SHORT=true
 spatial/navmesh/demo_common DEMO_SHORT=true
 particles/particles_gpu_3d/demo_common DEMO_SHORT=true
+spatial/impostor/demo_common DEMO_SHORT=true
