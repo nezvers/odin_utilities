@@ -18,7 +18,7 @@ scene_frame: demo_common.ParticlesSceneInputs   // what the hook of the frame be
 
 sceneInstall :: proc() {
     demo_common.particles_scene_drawer = {
-        name = "raylib", receives = true, casts = true, init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "raylib", receives = true, casts = true, wait = proc() { rr.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rr.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }

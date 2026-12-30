@@ -20,7 +20,7 @@ scene_frame: demo_common.ParticlesSceneInputs   // what the hook of the frame be
 
 sceneInstall :: proc() {
     demo_common.particles_scene_drawer = {
-        name = "Karl2D 3D layer", receives = true, casts = true, init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "Karl2D 3D layer", receives = true, casts = true, wait = proc() { rk.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rk.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }

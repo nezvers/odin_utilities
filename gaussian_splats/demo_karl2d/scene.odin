@@ -18,7 +18,7 @@ scene_frame: demo_common.SplatsSceneInputs   // what the hook of the frame being
 
 sceneInstall :: proc() {
     demo_common.splats_scene_drawer = {
-        name = "Karl2D 3D layer", casts = true, init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "Karl2D 3D layer", casts = true, wait = proc() { rk.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rk.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }

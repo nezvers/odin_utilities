@@ -52,6 +52,8 @@ ParticlesSceneDrawer :: struct {
     render: proc(inputs: ParticlesSceneInputs, width, height: int, background: [4]u8) -> (native: rawptr, flipped: bool),
     // the picture of the last render, RGBA8, top row first
     read:   proc(pixels: []u8) -> bool,
+    // waits until the GPU finished what was sent before (timing; nil: no measure)
+    wait:   proc(),
 }
 
 particles_scene_drawer: ParticlesSceneDrawer
