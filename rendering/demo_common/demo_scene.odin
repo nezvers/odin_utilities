@@ -137,7 +137,8 @@ State :: struct {
     walk_time:   f32,
     sample:      rsamples.Sample,  // the Bumpy sample behind the torus model
     hook:        bool,             // the markers drawn through the drawer's hook
-    hook_pixels: [2][]u8,          // the drawer's picture without and with them
+    hook_pixels: [4][]u8,          // the drawer's picture without and with the markers (0, 1), without and with the lamp (2, 3)
+    lamp:        bool,             // L: a warm point light above the markers' corner of the ground
 }
 
 state: ^State
@@ -386,6 +387,8 @@ draw :: proc(ctx: ^kit.Context) {
     view: rscene.View = {eye = basis.eye, right = basis.right, up = basis.up, back = -basis.forward, fov = state.camera.fov, near = NEAR, far = FAR}
     timed: bool = state.measuring && rscene.MeasureBegin(&state.measure, &state.settings)
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
+    if state.lamp { _ = rscene.FrameLightAdd(&state.frame, LAMP) }
+    if kit.KeyPressed(&ctx.input, .L) { state.lamp = !state.lamp }
     if state.drawer_ready {
         list: ^rp.List = &state.list
         inputs: SceneInputs = {
@@ -449,6 +452,11 @@ drawPanel :: proc(ctx: ^kit.Context) {
 ready :: proc() -> bool { return state.drawer_ready }
 
 // The drawer's picture into `state.hook_pixels[i]` (made at the screen's size); false without a read
+// The lamp of key L: a warm point light over the ground, reaching 2.5 world units
+LAMP :: rscene.Light{position = {2.0, 1.1, 2.6}, range = 2.5, color = {24.0, 12.0, 4.0}}
+LAMP_NEAR :: Vec3{2.0, 0.0, 2.6}   // on the ground under it
+LAMP_FAR :: Vec3{-2.6, 0.5, 0.4}   // the orange box, beyond its range
+
 hookRead :: proc(ctx: ^kit.Context, i: int) -> bool {
     if scene_drawer.read == nil { return false }
     size: int = int(ctx.screen.x) * int(ctx.screen.y) * 4
@@ -588,6 +596,23 @@ script: []kit.Step = {
     kit.Capture("scene_hook"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.hook = false; return true }, "the markers are taken away"),
+    kit.Wait(2),
+    // the local lights: the lamp lights the ground under it and nothing beyond its range
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.read == nil || hookRead(ctx, 2) }, "the picture without the lamp is read"),
+    kit.Tap(.L),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !ready() || scene_drawer.read == nil { return true }
+        if !hookRead(ctx, 3) { return false }
+        near_off, near_on := hookPixel(ctx, state.hook_pixels[2], LAMP_NEAR), hookPixel(ctx, state.hook_pixels[3], LAMP_NEAR)
+        far_off, far_on := hookPixel(ctx, state.hook_pixels[2], LAMP_FAR), hookPixel(ctx, state.hook_pixels[3], LAMP_FAR)
+        fmt.printfln("[DEMO TEST] lamp: ground under it %v -> %v, beyond its range %v -> %v", near_off, near_on, far_off, far_on)
+        return near_on.r > near_off.r + 25 && near_on.r > near_on.b && abs(far_on.r - far_off.r) + abs(far_on.g - far_off.g) + abs(far_on.b - far_off.b) <= 6
+    }, "the lamp lights the ground under it, warm, and leaves what is beyond its range as it was"),
+    kit.Capture("scene_lamp"),
+    kit.Wait(1),
+    kit.Tap(.L),
     kit.Wait(2),
     // the camera turns with the left button
     kit.Drag({760, 400}, {900, 380}, 20),

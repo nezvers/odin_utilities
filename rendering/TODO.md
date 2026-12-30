@@ -89,9 +89,8 @@ build on it.
 - [ ] (medium) Decide the MSAA depth prepass default per framework by measure: on Karl2D GL it saves 0.01 ms of the Scene on a Steam Deck
   since opaque cubes cull their back faces (raylib 0.15 ms); with models in the scene (more overdraw) measure again, then keep it on where
   it pays and say why in AGENTS.md.
-- [ ] (medium) A few local lights (point and spot) in the forward shaders: a fixed array (8) in the frame, a loop in `brdf_evaluate`'s
-  callers, range falloff as glTF's KHR_lights_punctual; no shadows from them at first. More lights would go tiled or clustered forward
-  (decided 2026-12-29, no deferred). The Scene demo gets a lamp with a check (lit within its range, unlit beyond).
+- [x] (done 2026-12-31: `rscene.Light`, `FrameLightAdd`, `LightTexels` in `scene/lights.odin`, `r_local_lights` in `shaders/shapes.glsl` and the HLSL twin, both drawers write the row; Scene demo key L, check and picture `scene_lamp`) A few local lights (point and spot) in the forward shaders: up to 8 in the frame, one loop after the sun's `brdf_evaluate`, range falloff as glTF's KHR_lights_punctual; no shadows from them. More lights would go tiled or clustered forward
+  (decided 2026-12-29, no deferred).
 
 The notes below are decided limits, kept so nobody picks them up as tasks.
 

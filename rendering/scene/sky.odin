@@ -7,7 +7,7 @@ package render_scene
 import rlight "../lighting"
 
 SKY_WIDTH :: rlight.ENVIRONMENT_WIDTH
-SKY_HEIGHT :: rlight.ENVIRONMENT_HEIGHT + 1   // the last row holds the per frame shadow values (shadow.odin)
+SKY_HEIGHT :: rlight.ENVIRONMENT_HEIGHT + 2   // the two rows after the bake hold the per frame shadow values (shadow.odin) and the local lights (lights.odin)
 
 Sky :: struct {
     environment: rlight.Environment,  // `version` grows with every bake: a drawer uploads `pixels` when its copy is older
