@@ -16,7 +16,7 @@ scene_frame: demo_common.SplatsSceneInputs   // what the hook of the frame being
 
 sceneInstall :: proc() {
     demo_common.splats_scene_drawer = {
-        name = "raylib", casts = true, init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "raylib", casts = true, wait = proc() { rr.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rr.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
