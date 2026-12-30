@@ -164,13 +164,13 @@ AndroidPutDemoFiles :: proc(link: Termux_Link, package_: string) -> string {
 }
 
 // Files and folders of the checkout (paths relative to its root) copied to the phone, below `$TMPDIR/demo_files/<absolute path of the checkout>`: the places a program built here
-// looks at through `#directory`, which is an absolute path of this computer (taken as a relative one when the program runs in `$TMPDIR/demo_files`). `name` names the archive.
-AndroidPutFiles :: proc(link: Termux_Link, name: string, paths: []string) -> string {
+// looks at through `#directory`, which is an absolute path of this computer (taken as a relative one when the program runs in `$TMPDIR/demo_files`). `label` names the archive.
+AndroidPutFiles :: proc(link: Termux_Link, label: string, paths: []string) -> string {
     root, error := os.get_working_directory(context.temp_allocator)
     if error != nil { return "the working folder is not known" }
     root, _ = strings.replace_all(root, "\\", "/", context.temp_allocator)
     tmp, _ := os.temp_dir(context.temp_allocator)
-    archive: string = fmt.tprintf("%s/cross_dev_linux/%s_demo_files.tgz", tmp, name)
+    archive: string = fmt.tprintf("%s/cross_dev_linux/%s_demo_files.tgz", tmp, label)
     command: [dynamic]string
     command.allocator = context.temp_allocator
     append(&command, "tar", "-czf", archive, "-C", root, "--exclude=captures", "--exclude=*.exe", "--exclude=*.pdb", "--exclude=.git", "--exclude=demo.bin")
