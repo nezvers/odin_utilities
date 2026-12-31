@@ -5,6 +5,8 @@
 package cross_dev
 
 import "core:fmt"
+import "core:image"
+import "core:image/png"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -19,6 +21,8 @@ FIREFOX_ARM64_SHA256 :: "1443acb8c0fdb4eb47252d44baf71a9b3fb17506f58bbb731a1d748
 FIREFOX_START_MS :: 30000       // the longest a page gets to start, the first launch of the browser included
 PAGE_CHECK_FILE :: "phone_page_check.html"
 PAGE_CHECK_MARK :: "ODIN_PAGE_CHECK"
+PAGE_MIN_COLORS :: 4             // a page that drew something has more colours than its background; the picture of a blank page has one
+PAGE_TOP_SHARE :: 0.15           // the share of the screenshot (from the top) that is the status bar and Firefox's toolbar: not counted
 
 // Firefox for the phone, from Mozilla's archive (only the arm64 build is pinned: the phones here are arm64)
 AndroidFirefoxInstall :: proc(adb: string, device: Android_Device, dir: string) -> string {
@@ -124,6 +128,35 @@ AndroidFirefoxFirstRun :: proc(adb: string, device: Android_Device) -> string {
     return ""
 }
 
+// The number of different colours (counted up to `limit`) in the page area of a screenshot of the phone: below the status bar and the browser's toolbar. A blank or black page has one.
+PagePictureColors :: proc(path: string, limit: int) -> (colors: int, ok: bool) {
+    picture, error := png.load_from_file(path, allocator = context.temp_allocator)
+    if error != nil || picture == nil { return 0, false }
+    defer image.destroy(picture, context.temp_allocator)
+    return PageImageColors(picture.pixels[:], picture.width, picture.height, picture.channels, limit), true
+}
+
+PageImageColors :: proc(pixels: []u8, width, height, channels, limit: int) -> int {
+    if channels < 3 || width <= 0 || height <= 0 { return 0 }
+    seen: [64][3]u8
+    count: int
+    for y in int(f32(height) * PAGE_TOP_SHARE) ..< height {
+        for x in 0 ..< width {
+            at: int = (y * width + x) * channels
+            color: [3]u8 = {pixels[at], pixels[at + 1], pixels[at + 2]}
+            known: bool
+            for i in 0 ..< count {
+                if seen[i] == color { known = true; break }
+            }
+            if known { continue }
+            seen[count] = color
+            count += 1
+            if count >= limit || count >= len(seen) { return count }
+        }
+    }
+    return count
+}
+
 // The page that wraps the built one: same origin (an iframe of `index.html`), it looks every 100 ms at `odinStarted` of the inner window and prints the verdict as one console line
 PageCheckWrapper :: proc(timeout_ms: int) -> string {
     text :: `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0"><iframe id="page" src="index.html" style="border:0;width:100vw;height:100vh"></iframe><script>
@@ -173,7 +206,7 @@ ServeJob :: struct {
 }
 
 // Loads the built page of `directory` (it has an index.html) in Firefox on the phone and says whether it started. report: what happened (the console lines of Firefox when it did not).
-AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "") -> (passed: bool, report: string) {
+AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS) -> (passed: bool, report: string) {
     if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)" }
     if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory) }
     wrapper_path: string = fmt.tprintf("%s/%s", directory, PAGE_CHECK_FILE)
@@ -216,14 +249,19 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
         time.sleep(200 * time.Millisecond)
         switch sync.atomic_load(&said.state) {
         case 1:
-            if picture != "" {
-                // a few frames of the page first: a picture taken at the first frame shows the browser's flash, not the page
-                time.sleep(3 * time.Second)
-                AndroidRun(adb, device.serial, "shell", "screencap", "-p", "/sdcard/odin_page.png")
-                AndroidRun(adb, device.serial, "pull", "/sdcard/odin_page.png", picture)
-                AndroidRun(adb, device.serial, "shell", "rm", "-f", "/sdcard/odin_page.png")
-            }
-            return true, "the page started in Firefox on the phone"
+            if min_colors <= 0 && picture == "" { return true, "the page started in Firefox on the phone" }
+            // a few frames of the page first: a picture taken at the first frame shows the browser's flash, not the page
+            time.sleep(3 * time.Second)
+            path: string = picture if picture != "" else fmt.tprintf("%s/odin_page_%d.png", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
+            AndroidRun(adb, device.serial, "shell", "screencap", "-p", "/sdcard/odin_page.png")
+            AndroidRun(adb, device.serial, "pull", "/sdcard/odin_page.png", path)
+            AndroidRun(adb, device.serial, "shell", "rm", "-f", "/sdcard/odin_page.png")
+            defer if picture == "" { os.remove(path) }
+            if min_colors <= 0 { return true, "the page started in Firefox on the phone" }
+            colors, counted := PagePictureColors(path, min_colors)
+            if !counted { return false, "the page started, but its picture could not be read" }
+            if colors < min_colors { return false, fmt.tprintf("the page started but shows only %d colours (at least %d expected): it drew nothing", colors, min_colors) }
+            return true, fmt.tprintf("the page started in Firefox on the phone and shows %d or more colours", colors)
         case 2: return false, "the page did not set window.odinStarted in time (Firefox on the phone)"
         }
     }
@@ -252,4 +290,16 @@ test_a_button_is_found_in_the_screen_dump_by_its_text :: proc(t: ^testing.T) {
     testing.expect_value(t, y, 1632)
     _, _, other := UiNodeCenter(dump, "Cancel")
     testing.expect(t, !other)
+}
+
+@(test)
+test_a_blank_picture_has_one_colour_and_a_drawn_one_more :: proc(t: ^testing.T) {
+    blank: [10 * 20 * 3]u8
+    testing.expect_value(t, PageImageColors(blank[:], 10, 20, 3, 4), 1)
+    drawn: [10 * 20 * 3]u8
+    for i in 0 ..< 10 { drawn[(10 * 20 * 3) - 3 * (i + 1)] = u8(i * 20) }
+    testing.expect_value(t, PageImageColors(drawn[:], 10, 20, 3, 4), 4) // stops counting at the limit
+    top_only: [10 * 20 * 3]u8
+    top_only[0] = 255 // inside the part that is not counted
+    testing.expect_value(t, PageImageColors(top_only[:], 10, 20, 3, 4), 1)
 }
