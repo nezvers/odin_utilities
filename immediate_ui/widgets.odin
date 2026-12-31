@@ -412,12 +412,19 @@ UiSpacer :: proc(ctx: ^Context, size: Size = {}) {
 
 // True in the frame the button was clicked (pressed on it and let go on it). An `icon` is drawn before the name; a button with an icon and no shown name ("##save") is a square.
 // The style picks the look by the tags around it (the default style: "primary", "secondary", "outline", "ghost", "danger").
-UiButton :: proc(ctx: ^Context, name: string, size: Size = {}, disabled: bool = false, icon: Icon = .NONE) -> (clicked: bool) {
+// `text` is shown in place of the name (a layout function names its elements apart from what they say), `style` is the look of this one (part_style.odin).
+UiButton :: proc(ctx: ^Context, name: string, size: Size = {}, disabled: bool = false, icon: Icon = .NONE, text: string = "", style: ^ButtonStyle = nil) -> (clicked: bool) {
     id: Id = UiId(ctx, name)
     _ = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
     metrics: ^Metrics = &ctx.style.metrics
-    shown: string = IdSplitName(name)
+    shown: string = text if text != "" else IdSplitName(name)
+    if .BUTTON in ctx.style.parts.kinds {
+        state: ButtonState = buttonStateMake(ctx, id, shown, size, disabled, icon, style)
+        ButtonLayout(ctx, &state)
+        return interaction.clicked
+    }
+    // the style draws the whole button itself
     flags: Flags = {.DISABLED} if disabled else {}
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
     width: f32 = textWidth(ctx, shown) + metrics.padding.x * 2

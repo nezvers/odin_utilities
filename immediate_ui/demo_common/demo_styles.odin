@@ -39,6 +39,7 @@ init :: proc(ctx: ^kit.Context) {
     // 2: procs of our own for some kinds, the default ones for the rest
     styles[LOOK_NEON] = ui_default.StyleMake()
     styles[LOOK_NEON].procs[.BUTTON] = neon_button
+    styles[LOOK_NEON].parts.kinds -= {.BUTTON}      // the whole button is drawn by the proc, not its parts
     styles[LOOK_NEON].procs[.SLIDER] = segment_slider
     styles[LOOK_NEON].procs[.TOGGLE] = switch_toggle
     styles[LOOK_NEON].procs[.PROGRESS] = stripe_progress

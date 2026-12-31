@@ -1,0 +1,406 @@
+package ui
+
+// Part styles: what the parts of a widget (its box, its icon, its label) and the elements of a layout function look like, as plain data.
+//
+//     //ui:style
+//     @(rodata)
+//     CARD := ui.BoxStyle{padding = {16, 16, 16, 16}, gap = 8, fill = {role = .SURFACE}}
+//
+//     //ui:layout
+//     LoginLayout :: proc(ctx: ^ui.Context, s: ^LoginState) {
+//         if ui.UiContainer(ctx, "card", &CARD) {
+//             ui.UiText(ctx, "title", s.title, &TITLE)
+//             s.login = ui.UiButton(ctx, "login", text = "Log in", style = &LOGIN)
+//         }
+//     }
+//
+// A value is looked for in the element's own style, then in the style of the widget it is a part of, then in the defaults of the theme. A field that is zero is not set;
+// a zero that is meant is listed in `zero` (`zero = {.PADDING}`). Directions, alignments, faces and roles start with INHERIT, so every real choice is a set value.
+//
+// A style is given by pointer and read again when the frame is drawn: it has to live until UiRender (a package variable, as above). Nothing is copied or merged in memory, and an element
+// without a style of its own costs one nil test. Where a value came from is not kept: the editor (ui_editor) reads that from the source.
+
+// A color of the theme by what it is for, so a style follows the theme. The default style gives the colors (ui_default.RoleColor).
+Role :: enum u8 {
+    INHERIT,
+    NONE,               // nothing is drawn
+    BACKGROUND,
+    SURFACE,            // cards, windows
+    SURFACE_HIGH,       // popups, menus
+    CONTROL,
+    TRACK,              // wells: fields, the empty part of a bar
+    TRACK_STRONG,
+    BORDER,
+    BORDER_SOFT,
+    TEXT,
+    TEXT_DIM,
+    ACCENT,
+    ACCENT_TEXT,
+    ACCENT_SOFT,
+    ACCENT_SOFT_TEXT,
+    FOCUS,
+    DANGER,
+    DANGER_TEXT,
+    WARNING,
+    SUCCESS,
+}
+
+// A role of the theme, or a color of its own (role INHERIT and a color that is not all zero)
+Paint :: struct {
+    role: Role,
+    color: Color,
+}
+
+PartFlow :: enum u8 { INHERIT, VERTICAL, HORIZONTAL }
+PartAlignX :: enum u8 { INHERIT, LEFT, CENTER, RIGHT }
+PartAlignY :: enum u8 { INHERIT, TOP, CENTER, BOTTOM }
+PartFace :: enum u8 { INHERIT, REGULAR, STRONG, ITALIC, MONO, MONO_STRONG }
+
+// The states of the widget a part belongs to that may have paints of their own; without them the default style mixes them from the normal ones
+PartState :: enum u8 { HOVER, PRESS, FOCUS, ON, DISABLED }
+
+// The fields that can be set to zero on purpose
+PartField :: enum u8 { WIDTH, HEIGHT, PADDING, GAP, BORDER_WIDTH, RADIUS, SHADOW }
+PartFields :: bit_set[PartField; u16]
+
+BoxPaint :: struct {
+    fill: Paint,
+    border: Paint,
+}
+
+BoxStyle :: struct {
+    direction: PartFlow,
+    align_x: PartAlignX,            // where the children sit in the room that is left
+    align_y: PartAlignY,
+    zero: PartFields,
+    width: SizingAxis,
+    height: SizingAxis,
+    padding: Padding,
+    gap: f32,
+    using paint: BoxPaint,
+    wash: Paint,                    // what is mixed into the fill under the pointer and under a press, when `states` has no paint for it
+    border_width: f32,              // not set: the one of the theme
+    radius: f32,                    // pixels, not set: the one of the theme
+    shadow: f32,                    // strength, 1 is the shadow of a card
+    states: [PartState]BoxPaint,
+}
+
+TextStyle :: struct {
+    face: PartFace,
+    align: PartAlignX,
+    size: f32,                      // not set: the font size of the style
+    ink: Paint,
+    states: [PartState]Paint,
+}
+
+IconStyle :: struct {
+    size: f32,
+    ink: Paint,
+    states: [PartState]Paint,
+}
+
+ButtonStyle :: struct {
+    box: BoxStyle,
+    icon: IconStyle,
+    label: TextStyle,
+}
+
+// A style of a part and what it falls back to
+BoxPart :: struct { own, base: ^BoxStyle }
+TextPart :: struct { own, base: ^TextStyle }
+IconPart :: struct { own, base: ^IconStyle }
+
+// The looks a button gets by the tags around it (UiTagged): "primary", "danger"...
+ButtonVariant :: enum u8 { PLAIN, DANGER, PRIMARY, SECONDARY, OUTLINE, GHOST }
+
+@(private, rodata)
+VARIANT_NAMES := [ButtonVariant]string{.PLAIN = "", .DANGER = "danger", .PRIMARY = "primary", .SECONDARY = "secondary", .OUTLINE = "outline", .GHOST = "ghost"}
+
+// The shared styles of the widgets, one table in a Style (`style.parts`)
+PartStyles :: struct {
+    kinds: bit_set[StyleKind; u128],            // the widgets that are made of parts in this style. A style with a proc of its own for a whole widget takes its kind out: the widget is one element again
+    button: [ButtonVariant]ButtonStyle,
+}
+
+// What a part tells the style proc about itself (DrawInfo.part)
+PartInfo :: struct {
+    owner: Id,                      // the widget it is a part of (0: none): the pointer, the press and the focus are the ones of that widget
+    own: rawptr,                    // ^BoxStyle, ^TextStyle or ^IconStyle by the kind of the command
+    base: rawptr,
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// Looking a value up
+
+PaintIsSet :: proc "contextless" (paint: Paint) -> bool {
+    return paint.role != .INHERIT || paint.color != {}
+}
+
+// The first paint that is set
+PaintFirst :: proc "contextless" (own: Paint, base: Paint, default: Paint = {}) -> Paint {
+    if PaintIsSet(own) { return own }
+    if PaintIsSet(base) { return base }
+    return default
+}
+
+// A number of a box: set in the own style, else in the base, else `default`
+@(private)
+boxNumber :: proc "contextless" (part: BoxPart, field: PartField, own: f32, base: f32, default: f32) -> f32 {
+    if part.own != nil && (own != 0 || field in part.own.zero) { return own }
+    if part.base != nil && (base != 0 || field in part.base.zero) { return base }
+    return default
+}
+
+// The style of a box with every field looked up (`defaults` for what nobody set). The states are looked up one by one.
+BoxResolve :: proc(part: BoxPart, defaults: BoxStyle) -> BoxStyle {
+    result: BoxStyle = defaults
+    if part.base != nil { boxOver(&result, part.base) }
+    if part.own != nil { boxOver(&result, part.own) }
+    return result
+}
+
+@(private)
+boxOver :: proc(result: ^BoxStyle, over: ^BoxStyle) {
+    if over.direction != .INHERIT { result.direction = over.direction }
+    if over.align_x != .INHERIT { result.align_x = over.align_x }
+    if over.align_y != .INHERIT { result.align_y = over.align_y }
+    if over.width != {} || .WIDTH in over.zero { result.width = over.width }
+    if over.height != {} || .HEIGHT in over.zero { result.height = over.height }
+    if over.padding != {} || .PADDING in over.zero { result.padding = over.padding }
+    if over.gap != 0 || .GAP in over.zero { result.gap = over.gap }
+    if over.border_width != 0 || .BORDER_WIDTH in over.zero { result.border_width = over.border_width }
+    if over.radius != 0 || .RADIUS in over.zero { result.radius = over.radius }
+    if over.shadow != 0 || .SHADOW in over.zero { result.shadow = over.shadow }
+    if PaintIsSet(over.fill) { result.fill = over.fill }
+    if PaintIsSet(over.border) { result.border = over.border }
+    if PaintIsSet(over.wash) { result.wash = over.wash }
+    for state in PartState {
+        if PaintIsSet(over.states[state].fill) { result.states[state].fill = over.states[state].fill }
+        if PaintIsSet(over.states[state].border) { result.states[state].border = over.states[state].border }
+    }
+}
+
+TextResolve :: proc(part: TextPart, defaults: TextStyle) -> TextStyle {
+    result: TextStyle = defaults
+    for over in ([2]^TextStyle{part.base, part.own}) {
+        if over == nil { continue }
+        if over.face != .INHERIT { result.face = over.face }
+        if over.align != .INHERIT { result.align = over.align }
+        if over.size != 0 { result.size = over.size }
+        if PaintIsSet(over.ink) { result.ink = over.ink }
+        for state in PartState {
+            if PaintIsSet(over.states[state]) { result.states[state] = over.states[state] }
+        }
+    }
+    return result
+}
+
+IconResolve :: proc(part: IconPart, defaults: IconStyle) -> IconStyle {
+    result: IconStyle = defaults
+    for over in ([2]^IconStyle{part.base, part.own}) {
+        if over == nil { continue }
+        if over.size != 0 { result.size = over.size }
+        if PaintIsSet(over.ink) { result.ink = over.ink }
+        for state in PartState {
+            if PaintIsSet(over.states[state]) { result.states[state] = over.states[state] }
+        }
+    }
+    return result
+}
+
+// The layout a box style asks for
+@(private)
+boxLayout :: proc(part: BoxPart, default_width: SizingAxis, default_height: SizingAxis, default_padding: Padding, default_gap: f32) -> Layout {
+    layout: Layout = {size = {default_width, default_height}, padding = default_padding, exact = true}
+    own_gap, base_gap: f32
+    for over in ([2]^BoxStyle{part.base, part.own}) {
+        if over == nil { continue }
+        switch over.direction {
+        case .INHERIT:
+        case .VERTICAL: layout.direction = .TOP_TO_BOTTOM
+        case .HORIZONTAL: layout.direction = .LEFT_TO_RIGHT
+        }
+        switch over.align_x {
+        case .INHERIT:
+        case .LEFT: layout.align.x = .LEFT
+        case .CENTER: layout.align.x = .CENTER
+        case .RIGHT: layout.align.x = .RIGHT
+        }
+        switch over.align_y {
+        case .INHERIT:
+        case .TOP: layout.align.y = .TOP
+        case .CENTER: layout.align.y = .CENTER
+        case .BOTTOM: layout.align.y = .BOTTOM
+        }
+        if over.width != {} || .WIDTH in over.zero { layout.size.width = over.width }
+        if over.height != {} || .HEIGHT in over.zero { layout.size.height = over.height }
+        if over.padding != {} || .PADDING in over.zero { layout.padding = over.padding }
+    }
+    if part.own != nil { own_gap = part.own.gap }
+    if part.base != nil { base_gap = part.base.gap }
+    layout.gap = boxNumber(part, .GAP, own_gap, base_gap, default_gap)
+    return layout
+}
+
+// The widget and its flags that an element declared now is a part of
+@(private)
+partScope :: proc(ctx: ^Context) -> (owner: Id, flags: Flags) {
+    if ctx.overflow || ctx.open_count == 0 { return }
+    draw: ^DrawInfo = &ctx.elements[ctx.open_stack[ctx.open_count - 1]].decl.draw
+    return draw.part.owner, draw.flags
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The elements of a layout function
+
+// A box with children: a column unless its style says otherwise, nothing drawn unless its style has a fill, a border or a shadow. `base` is for the parts of a widget.
+@(deferred_in = UiContainerEnd)
+UiContainer :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil) -> bool {
+    return UiContainerOpen(ctx, name, style, base)
+}
+
+// UiContainer without the close at the end of the block: an ElementClose has to follow its children
+UiContainerOpen :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil) -> bool {
+    owner, flags := partScope(ctx)
+    return ElementOpen(ctx, {
+        id = UiId(ctx, name) if name != "" else 0,
+        layout = boxLayout({style, base}, {}, {}, {}, 0),
+        draw = {kind = .PART_BOX, name = IdSplitName(name), flags = flags, part = {owner, style, base}},
+    })
+}
+
+UiContainerEnd :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil) {
+    ElementClose(ctx)
+}
+
+// A text with a style. `name` tells it apart in the source and in the editor, it is no id: a text has no state.
+UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = nil, base: ^TextStyle = nil, wrap: TextWrap = .NONE) {
+    owner, flags := partScope(ctx)
+    size: f32
+    face: PartFace
+    align: PartAlignX
+    for over in ([2]^TextStyle{base, style}) {
+        if over == nil { continue }
+        if over.size != 0 { size = over.size }
+        if over.face != .INHERIT { face = over.face }
+        if over.align != .INHERIT { align = over.align }
+    }
+    text_align: TextAlign
+    switch align {
+    case .INHERIT, .LEFT: text_align = .LEFT
+    case .CENTER: text_align = .CENTER
+    case .RIGHT: text_align = .RIGHT
+    }
+    // the measure proc knows the face by the tags of the text
+    tags: int = ctx.tag_count
+    switch face {
+    case .INHERIT, .REGULAR:
+    case .STRONG: UiPushTag(ctx, "strong")
+    case .ITALIC: UiPushTag(ctx, "italic")
+    case .MONO: UiPushTag(ctx, "mono")
+    case .MONO_STRONG:
+        UiPushTag(ctx, "mono")
+        UiPushTag(ctx, "strong")
+    }
+    TextOpen(ctx, text, {font_size = size, wrap = wrap, align = text_align, kind = .PART_TEXT, part = {owner, style, base}, flags = flags})
+    ctx.tag_count = tags
+}
+
+// An icon with a style
+UiPicture :: proc(ctx: ^Context, name: string, icon: Icon, style: ^IconStyle = nil, base: ^IconStyle = nil) {
+    owner, flags := partScope(ctx)
+    side: f32 = ctx.style.metrics.font_size
+    if base != nil && base.size != 0 { side = base.size }
+    if style != nil && style.size != 0 { side = style.size }
+    ElementOpen(ctx, {
+        layout = {size = {Fixed(side), Fixed(side)}},
+        draw = {kind = .PART_ICON, icon = icon, font_size = side, flags = flags, part = {owner, style, base}},
+    })
+    ElementClose(ctx)
+}
+
+// What a widget knows of itself before its layout function runs
+WidgetPart :: struct {
+    id: Id,
+    kind: StyleKind,
+    name: string,
+    size: Size,                     // what the caller asked for: it wins over the styles
+    fallback: Size,                 // when neither the caller nor a style says
+    disabled: bool,
+    flags: Flags,
+    cursor: Cursor,
+}
+
+// The outer box of a widget: it takes the pointer, and everything declared inside is a part of the widget
+@(deferred_in = UiWidgetEnd)
+UiWidget :: proc(ctx: ^Context, widget: ^WidgetPart, box: BoxPart) -> bool {
+    metrics: ^Metrics = &ctx.style.metrics
+    layout: Layout = boxLayout(box, widget.fallback.width, widget.fallback.height, {metrics.padding.x, metrics.padding.x, 0, 0}, 6)
+    if widget.size.width != {} { layout.size.width = widget.size.width }
+    if widget.size.height != {} { layout.size.height = widget.size.height }
+    flags: Flags = widget.flags
+    if widget.disabled || ctx.disabled_depth > 0 { flags += {.DISABLED} }
+    return ElementOpen(ctx, {
+        id = widget.id,
+        layout = layout,
+        hit = {} if widget.disabled else {.INTERACTIVE},
+        cursor = widget.cursor,
+        draw = {kind = widget.kind, name = widget.name, font_size = metrics.font_size, flags = flags, part = {widget.id, box.own, box.base}},
+    })
+}
+
+UiWidgetEnd :: proc(ctx: ^Context, widget: ^WidgetPart, box: BoxPart) {
+    ElementClose(ctx)
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The button
+
+ButtonState :: struct {
+    widget: WidgetPart,
+    text: string,
+    icon: Icon,
+    box: BoxPart,
+    picture: IconPart,
+    label: TextPart,
+}
+
+//ui:layout
+ButtonLayout :: proc(ctx: ^Context, s: ^ButtonState) {
+    if UiWidget(ctx, &s.widget, s.box) {
+        if s.icon != .NONE { UiPicture(ctx, "icon", s.icon, s.picture.own, s.picture.base) }
+        if s.text != "" { UiText(ctx, "label", s.text, s.label.own, s.label.base) }
+    }
+}
+
+// Fills the state of a button from its call. `variant` is found from the tags around it.
+@(private)
+buttonStateMake :: proc(ctx: ^Context, id: Id, text: string, size: Size, disabled: bool, icon: Icon, style: ^ButtonStyle) -> ButtonState {
+    shared: ^ButtonStyle = &ctx.style.parts.button[buttonVariant(ctx)]
+    metrics: ^Metrics = &ctx.style.metrics
+    state: ButtonState = {
+        widget = {id = id, kind = .BUTTON, name = text, size = size, fallback = {{}, Fit(metrics.control_height)}, disabled = disabled},
+        text = text,
+        icon = icon,
+        box = {base = &shared.box},
+        picture = {base = &shared.icon},
+        label = {base = &shared.label},
+    }
+    // an icon alone is a square
+    if icon != .NONE && text == "" { state.widget.fallback.width = Fixed(metrics.control_height) }
+    if style != nil { state.box.own, state.picture.own, state.label.own = &style.box, &style.icon, &style.label }
+    return state
+}
+
+@(private)
+buttonVariant :: proc(ctx: ^Context) -> ButtonVariant {
+    if ctx.tag_count == 0 { return .PLAIN }
+    for name, variant in VARIANT_NAMES {
+        if variant == .PLAIN { continue }
+        wanted: Id = IdFromString(name)
+        for i in 0 ..< min(ctx.tag_count, DRAW_TAGS) {
+            if ctx.tag_stack[ctx.tag_count - 1 - i] == wanted { return variant }
+        }
+    }
+    return .PLAIN
+}

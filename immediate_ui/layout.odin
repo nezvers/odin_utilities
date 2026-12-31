@@ -1008,6 +1008,8 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         content.y += gap_total
     }
     next: Vec2 = {layout.padding.left, layout.padding.top}
+    // the parts of a widget stay in its middle when it is narrower than they and its padding are (a square button with an icon); other content starts at the padding
+    is_widget: bool = info.part.owner != 0 && info.part.owner == element.id
     if layout.direction == .LEFT_TO_RIGHT {
         extra: f32 = inner.x - layout.padding.left - layout.padding.right - content.x
         switch layout.align.x {
@@ -1015,7 +1017,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         case .CENTER: extra *= 0.5
         case .RIGHT:
         }
-        next.x += max(0, extra)
+        next.x += extra if is_widget && layout.align.x == .CENTER else max(0, extra)
     } else {
         extra: f32 = inner.y - layout.padding.top - layout.padding.bottom - content.y
         switch layout.align.y {
@@ -1023,7 +1025,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         case .CENTER: extra *= 0.5
         case .BOTTOM:
         }
-        next.y += max(0, extra)
+        next.y += extra if is_widget && layout.align.y == .CENTER else max(0, extra)
     }
     element.content_size = {content.x + layout.padding.left + layout.padding.right, content.y + layout.padding.top + layout.padding.bottom}
     state: ^WidgetState = stateFind(ctx, element.id)
@@ -1102,11 +1104,13 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
 // What the context knows of a widget that the declaration does not: the pointer, the keyboard and the fades
 @(private)
 drawInfoInteraction :: proc(ctx: ^Context, info: ^DrawInfo) {
-    if info.id == 0 { return }
-    if ctx.hover == info.id && (ctx.active == 0 || ctx.active == info.id) { info.flags += {.HOVERED} }
-    if ctx.active == info.id { info.flags += {.PRESSED} }
-    if ctx.focus == info.id { info.flags += {.FOCUSED} }
-    state: ^WidgetState = stateFind(ctx, info.id)
+    // a part looks like the widget it belongs to: hovered when that one is
+    id: Id = info.part.owner if info.part.owner != 0 else info.id
+    if id == 0 { return }
+    if ctx.hover == id && (ctx.active == 0 || ctx.active == id) { info.flags += {.HOVERED} }
+    if ctx.active == id { info.flags += {.PRESSED} }
+    if ctx.focus == id { info.flags += {.FOCUSED} }
+    state: ^WidgetState = stateFind(ctx, id)
     if state != nil {
         info.hover = state.hover
         info.press = state.press
@@ -1136,14 +1140,14 @@ textCommands :: proc(ctx: ^Context, element: ^Element, rect: Rect, clip_rect: Re
         case .RIGHT:
         }
         text: string = data.text[line.start:line.start + line.length]
-        flags: Flags = {}
+        flags: Flags = config.flags
         if line.ellipsis {
             text = UiFormat(ctx, "%s...", text)
             flags += {.TRUNCATED}
         }
         // the selected part of the line is drawn under it
         selectLineCommand(ctx, element, line, {rect.x + offset, rect.y + y, line.width, natural_height})
-        layoutCommand(ctx, {kind = .DRAW, info = {
+        info: DrawInfo = {
             kind = config.kind,
             rect = {rect.x + offset, rect.y + y, line.width, natural_height},
             flags = flags,
@@ -1154,7 +1158,10 @@ textCommands :: proc(ctx: ^Context, element: ^Element, rect: Rect, clip_rect: Re
             color = config.color,
             user = config.user,
             tags = element.decl.draw.tags,
-        }})
+            part = config.part,
+        }
+        if info.part.owner != 0 { drawInfoInteraction(ctx, &info) }
+        layoutCommand(ctx, {kind = .DRAW, info = info})
         y += line_height
     }
 }

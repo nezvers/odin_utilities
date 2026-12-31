@@ -209,6 +209,8 @@ TextConfig :: struct {
     kind: StyleKind,    // .LABEL when left as it is
     color: Color,       // alpha 0: the color of the style
     user: rawptr,
+    part: PartInfo,     // a text of a layout function (part_style.odin)
+    flags: Flags,       // the flags of the widget it is a part of
     continues: bool,    // this text goes on the text before it after a break of the line (a paragraph made of several texts): a copy of a selection joins them with a space
 }
 

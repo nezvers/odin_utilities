@@ -422,6 +422,7 @@ StyleMake :: proc() -> ui.Style {
     TimelineStyleInstall(&style)
     ExtraStyleInstall(&style)
     ChartStyleInstall(&style)
+    partStylesInstall(&style)
     return style
 }
 
@@ -757,6 +758,10 @@ IconAndLabel :: proc(painter: ^Painter, info: ^ui.DrawInfo, ink: ui.Color, face:
 }
 
 DrawButton :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if info.part.base != nil {
+        DrawPartBox(ctx, info)      // the button is made of parts: this is its box
+        return
+    }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     fill, ink, border := ButtonColors(theme, info)

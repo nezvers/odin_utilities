@@ -1,0 +1,269 @@
+package ui_editor
+
+// A source file with layout functions, as the editor sees it: the tagged functions as trees of nodes, the tagged styles, and for each the bytes of the source it came from.
+// The source is the only truth. An edit replaces bytes (patch.odin) and the file is read again; nodes are indices, valid until the next edit, and NodePath finds one again by its names.
+
+import "core:mem/virtual"
+import "core:odin/ast"
+import "core:odin/parser"
+import "core:odin/tokenizer"
+import "core:strings"
+
+TAG_LAYOUT :: "ui:layout"
+TAG_STYLE :: "ui:style"
+
+NodeKind :: enum u8 {
+    ROOT,           // the body of the function
+    CONTAINER,      // `if ui.UiContainer(...) { ... }`
+    WIDGET,         // a call without children, its result maybe kept in the state
+    BRANCH,         // `if condition { ... }`
+    OTHERWISE,      // the else of a BRANCH
+    LOCKED,         // code the editor does not understand: shown, never run, never changed
+}
+
+NODE_NONE :: -1
+
+// A range of bytes of the source
+Span :: struct { start, end: int }
+
+Node :: struct {
+    kind: NodeKind,
+    parent, first_child, last_child, next: int,
+    procedure: string,          // "UiButton"
+    name: string,               // the name argument: "login"
+    span: Span,                 // the whole statement
+    body: Span,                 // between the braces
+    call: ^ast.Call_Expr,
+    condition: ^ast.Expr,
+    target: ^ast.Expr,          // `s.login` of `s.login = ui.UiButton(...)`
+}
+
+LayoutFunction :: struct {
+    name: string,
+    context_name: string,       // the names of the two parameters
+    state_name: string,
+    state_type: string,
+    root: int,
+}
+
+StyleValue :: struct {
+    name: string,
+    type: string,               // "ButtonStyle"
+    literal: ^ast.Comp_Lit,
+    span: Span,
+}
+
+Document :: struct {
+    path: string,
+    source: string,
+    arena: virtual.Arena,       // everything read from the source, freed as one at the next read
+    file: ^ast.File,
+    layouts: [dynamic]LayoutFunction,
+    styles: [dynamic]StyleValue,
+    nodes: [dynamic]Node,
+    failed: bool,               // the source has a syntax error: the trees are empty
+}
+
+// Reads a source. The document keeps a copy of it. False when it does not parse.
+DocumentRead :: proc(document: ^Document, path: string, source: string) -> bool {
+    virtual.arena_destroy(&document.arena)
+    document^ = {}
+    if virtual.arena_init_growing(&document.arena) != nil { return false }
+    context.allocator = virtual.arena_allocator(&document.arena)
+    document.path = strings.clone(path)
+    document.source = strings.clone(source)
+    file: ^ast.File = new(ast.File)
+    file.fullpath, file.src = document.path, document.source
+    reader: parser.Parser = parser.default_parser()
+    quiet :: proc(pos: tokenizer.Pos, fmt: string, args: ..any) {}
+    reader.err, reader.warn = quiet, quiet
+    document.file = file
+    if !parser.parse_file(&reader, file) || file.syntax_error_count > 0 {
+        document.failed = true
+        return false
+    }
+    for statement in file.decls {
+        declaration, is_value := statement.derived_stmt.(^ast.Value_Decl)
+        if !is_value || len(declaration.names) != 1 || len(declaration.values) != 1 { continue }
+        if hasTag(declaration.docs, TAG_LAYOUT) { layoutRead(document, declaration) }
+        if hasTag(declaration.docs, TAG_STYLE) { styleRead(document, declaration) }
+    }
+    return true
+}
+
+DocumentFree :: proc(document: ^Document) {
+    virtual.arena_destroy(&document.arena)
+    document^ = {}
+}
+
+LayoutFind :: proc(document: ^Document, name: string) -> ^LayoutFunction {
+    for &layout in document.layouts {
+        if layout.name == name { return &layout }
+    }
+    return nil
+}
+
+StyleFind :: proc(document: ^Document, name: string) -> ^StyleValue {
+    for &style in document.styles {
+        if style.name == name { return &style }
+    }
+    return nil
+}
+
+// The node at the end of a path of names ("card", "actions", "login"); branches have no name and are looked through. NODE_NONE when there is none.
+NodePath :: proc(document: ^Document, layout: ^LayoutFunction, names: ..string) -> int {
+    at: int = layout.root
+    for name in names {
+        at = nodeNamed(document, at, name)
+        if at == NODE_NONE { break }
+    }
+    return at
+}
+
+@(private)
+nodeNamed :: proc(document: ^Document, parent: int, name: string) -> int {
+    for child := document.nodes[parent].first_child; child != NODE_NONE; child = document.nodes[child].next {
+        node: ^Node = &document.nodes[child]
+        if node.kind == .BRANCH || node.kind == .OTHERWISE {
+            found: int = nodeNamed(document, child, name)
+            if found != NODE_NONE { return found }
+        } else if node.name == name && name != "" {
+            return child
+        }
+    }
+    return NODE_NONE
+}
+
+SpanText :: proc(document: ^Document, span: Span) -> string {
+    return document.source[span.start:span.end]
+}
+
+@(private)
+spanOf :: proc(node: ast.Node) -> Span {
+    return {node.pos.offset, node.end.offset}
+}
+
+@(private)
+hasTag :: proc(docs: ^ast.Comment_Group, tag: string) -> bool {
+    if docs == nil { return false }
+    for comment in docs.list {
+        if strings.trim_space(strings.trim_prefix(comment.text, "//")) == tag { return true }
+    }
+    return false
+}
+
+// The last name of `ui.UiButton` or `UiButton`
+@(private)
+lastName :: proc(expression: ^ast.Expr) -> string {
+    if expression == nil { return "" }
+    #partial switch value in expression.derived_expr {
+    case ^ast.Ident: return value.name
+    case ^ast.Selector_Expr: return value.field.name
+    }
+    return ""
+}
+
+@(private)
+styleRead :: proc(document: ^Document, declaration: ^ast.Value_Decl) {
+    literal, is_literal := declaration.values[0].derived_expr.(^ast.Comp_Lit)
+    if !is_literal { return }
+    append(&document.styles, StyleValue{name = lastName(declaration.names[0]), type = lastName(literal.type), literal = literal, span = spanOf(declaration.node)})
+}
+
+@(private)
+layoutRead :: proc(document: ^Document, declaration: ^ast.Value_Decl) {
+    literal, is_procedure := declaration.values[0].derived_expr.(^ast.Proc_Lit)
+    if !is_procedure || literal.body == nil { return }
+    layout: LayoutFunction = {name = lastName(declaration.names[0])}
+    parameter: int
+    for field in literal.type.params.list {
+        for name in field.names {
+            switch parameter {
+            case 0: layout.context_name = lastName(name)
+            case 1:
+                layout.state_name = lastName(name)
+                if pointer, is_pointer := field.type.derived_expr.(^ast.Pointer_Type); is_pointer { layout.state_type = lastName(pointer.elem) }
+            }
+            parameter += 1
+        }
+    }
+    layout.root = nodeAdd(document, NODE_NONE, {kind = .ROOT, name = layout.name, span = spanOf(declaration.node)})
+    blockRead(document, layout.root, literal.body)
+    append(&document.layouts, layout)
+}
+
+@(private)
+nodeAdd :: proc(document: ^Document, parent: int, node: Node) -> int {
+    index: int = len(document.nodes)
+    added: Node = node
+    added.parent, added.first_child, added.last_child, added.next = parent, NODE_NONE, NODE_NONE, NODE_NONE
+    append(&document.nodes, added)
+    if parent != NODE_NONE {
+        above: ^Node = &document.nodes[parent]
+        if above.first_child == NODE_NONE { above.first_child = index } else { document.nodes[above.last_child].next = index }
+        above.last_child = index
+    }
+    return index
+}
+
+@(private)
+blockRead :: proc(document: ^Document, parent: int, body: ^ast.Stmt) {
+    block, is_block := body.derived_stmt.(^ast.Block_Stmt)
+    if !is_block { return }
+    document.nodes[parent].body = {block.open.offset + 1, block.close.offset}
+    for statement in block.stmts { statementRead(document, parent, statement) }
+}
+
+// A call the editor can run
+@(private)
+knownCall :: proc(expression: ^ast.Expr, container: bool) -> (^ast.Call_Expr, bool) {
+    call, is_call := expression.derived_expr.(^ast.Call_Expr)
+    if !is_call { return nil, false }
+    entry := procedureFind(lastName(call.expr))
+    return call, entry != nil && entry.container == container
+}
+
+@(private)
+callName :: proc(call: ^ast.Call_Expr) -> string {
+    if len(call.args) < 2 { return "" }
+    literal, is_literal := call.args[1].derived_expr.(^ast.Basic_Lit)
+    if !is_literal || literal.tok.kind != .String { return "" }
+    return strings.trim(literal.tok.text, "\"`")
+}
+
+@(private)
+statementRead :: proc(document: ^Document, parent: int, statement: ^ast.Stmt) {
+    #partial switch value in statement.derived_stmt {
+    case ^ast.Expr_Stmt:
+        if call, known := knownCall(value.expr, false); known {
+            nodeAdd(document, parent, {kind = .WIDGET, procedure = lastName(call.expr), name = callName(call), span = spanOf(statement.stmt_base), call = call})
+            return
+        }
+    case ^ast.Assign_Stmt:
+        if len(value.lhs) != 1 || len(value.rhs) != 1 || value.op.kind != .Eq { break }
+        if call, known := knownCall(value.rhs[0], false); known {
+            nodeAdd(document, parent, {kind = .WIDGET, procedure = lastName(call.expr), name = callName(call), span = spanOf(statement.stmt_base), call = call, target = value.lhs[0]})
+            return
+        }
+    case ^ast.If_Stmt:
+        if value.init != nil || value.label != nil { break }
+        if call, known := knownCall(value.cond, true); known && value.else_stmt == nil {
+            index: int = nodeAdd(document, parent, {kind = .CONTAINER, procedure = lastName(call.expr), name = callName(call), span = spanOf(statement.stmt_base), call = call})
+            blockRead(document, index, value.body)
+            return
+        }
+        if !expressionKnown(value.cond) { break }
+        index: int = nodeAdd(document, parent, {kind = .BRANCH, span = spanOf(statement.stmt_base), condition = value.cond})
+        blockRead(document, index, value.body)
+        if value.else_stmt != nil {
+            other: int = nodeAdd(document, parent, {kind = .OTHERWISE, span = spanOf(value.else_stmt.stmt_base)})
+            if _, chained := value.else_stmt.derived_stmt.(^ast.If_Stmt); chained {
+                statementRead(document, other, value.else_stmt)
+            } else {
+                blockRead(document, other, value.else_stmt)
+            }
+        }
+        return
+    }
+    nodeAdd(document, parent, {kind = .LOCKED, span = spanOf(statement.stmt_base)})
+}
