@@ -53,5 +53,5 @@ float4 ps_main(V2P v) : SV_Target {
 	}
 	float depth = half_depth(emissive_tex, pixel);
 	float4 depths = float4(half_depth(occlusion_tex, i00), half_depth(occlusion_tex, i10), half_depth(occlusion_tex, i01), half_depth(occlusion_tex, i11));
-	return particle_half_upsample(depth, depths, c00, c10, c01, c11, f);
+	return r_half_upsample(depth, depths, c00, c10, c01, c11, f);
 }

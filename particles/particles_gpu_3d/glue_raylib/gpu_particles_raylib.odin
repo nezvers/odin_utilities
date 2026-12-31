@@ -18,6 +18,7 @@ import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 import "core:strings"
 import gp ".."
+import rsh "../../../rendering/shaders"
 import rr "../../../rendering/glue_raylib"
 
 VERTEX_HEAD :: `#version 330
@@ -108,7 +109,7 @@ void main() {
     if (soft.z > 0.5) {
         float scene = particle_scene_depth(texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0), soft.z > 2.5 ? 3.0 : 1.0, soft.x);
         // the half pass has no depth buffer of the scene: what the fade does not hide is tested here
-        if ((abs(soft.z - 2.0) < 0.5 || soft.z > 3.5) && (fragSoft < 0.5 || soft.y <= 0.0) && particle_half_hidden(scene, fragDepth)) discard;
+        if ((abs(soft.z - 2.0) < 0.5 || soft.z > 3.5) && (fragSoft < 0.5 || soft.y <= 0.0) && r_half_hidden(scene, fragDepth)) discard;
         if (fragSoft > 0.5) {
             c.a *= particle_soft_fade(scene, fragDepth, particle_soft_reach(fragSize, soft.w, fragCorner), soft.y);
         }
@@ -321,7 +322,7 @@ programLoad :: proc(p: ^ParticleProgram, sorted: bool) -> bool {
     vertex: cstring = strings.clone_to_cstring(strings.concatenate({head[:newline], "#define SORTED\n" if sorted else "", head[newline:], rr.SCENE_HOOK_SHADOW_VERTEX_GLSL, gp.PARTICLE_GLSL, gp.PARTICLE_DEPTH_GLSL, VERTEX_MAIN},
         context.temp_allocator), context.temp_allocator)
     // raylib's own loader: the Windows library does not export rlLoadShaderCode
-    fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, gp.PARTICLE_DEPTH_GLSL, gp.PARTICLE_HALF_GLSL, FRAGMENT_MAIN}, context.temp_allocator), context.temp_allocator)
+    fragment: cstring = strings.clone_to_cstring(strings.concatenate({FRAGMENT_HEAD, gp.PARTICLE_DEPTH_GLSL, rsh.HALF_GLSL, FRAGMENT_MAIN}, context.temp_allocator), context.temp_allocator)
     p.shader = rl.LoadShaderFromMemory(vertex, fragment)
     if p.shader.id == 0 || p.shader.id == rlgl.GetShaderIdDefault() {
         return false

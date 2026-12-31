@@ -16,6 +16,7 @@ package gpu_particles_karl2d
 import k2 "../../../karl2d"
 import "core:strings"
 import gp ".."
+import rsh "../../../rendering/shaders"
 import rk "../../../rendering/glue_karl2d"
 
 HALF_KARL2D_GLSL :: #load("shaders/half_karl2d.glsl", string)
@@ -35,9 +36,9 @@ HalfPass :: struct {
 HalfPassLoad :: proc(h: ^HalfPass) -> bool {
     h^ = {}
     glsl, _ := strings.replace(HALF_KARL2D_GLSL, "//PARTICLE_DEPTH", gp.PARTICLE_DEPTH_GLSL, 1, context.temp_allocator)
-    glsl, _ = strings.replace(glsl, "//PARTICLE_HALF", gp.PARTICLE_HALF_GLSL, 1, context.temp_allocator)
+    glsl, _ = strings.replace(glsl, "//PARTICLE_HALF", rsh.HALF_GLSL, 1, context.temp_allocator)
     hlsl, _ := strings.replace(HALF_KARL2D_HLSL, "//PARTICLE_DEPTH", PARTICLE_DEPTH_HLSL, 1, context.temp_allocator)
-    hlsl, _ = strings.replace(hlsl, "//PARTICLE_HALF", PARTICLE_HALF_HLSL, 1, context.temp_allocator)
+    hlsl, _ = strings.replace(hlsl, "//PARTICLE_HALF", rsh.HALF_HLSL, 1, context.temp_allocator)
     ok: bool
     h.shader, ok = k2.r3d_shader_create({glsl = glsl, hlsl = hlsl})
     if !ok { return false }
