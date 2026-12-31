@@ -317,7 +317,7 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
 @(private)
 beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, delta_time: f32) {
     state: ^State = cast(^State)backend.state
-    if !karl2d.update() { return false, 0 }
+    karl2d.update()         // its answer stays false after the first close request: the event is read below, so that a demo can say no
     if !state.drop_installed {
         state.drop_installed = true
         dropInstall(backend)
@@ -356,6 +356,8 @@ beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, 
     state.last_mouse = input.mouse_position
     for event in karl2d.get_events() {
         #partial switch e in event {
+        case karl2d.Event_Close_Window_Requested:
+            input.close = true
         case karl2d.Event_Mouse_Wheel:
             input.mouse_wheel += e.delta
         case karl2d.Event_Typed_Rune:

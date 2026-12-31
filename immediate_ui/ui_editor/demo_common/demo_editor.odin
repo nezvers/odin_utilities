@@ -19,6 +19,10 @@ demo_editor: kit.Demo = {
     init = init,
     finit = finit,
     draw = draw,
+    closing = proc(ctx: ^kit.Context) -> bool {
+        editor_lib.RequestClose(&state.editor)
+        return false        // draw ends the program when `quit` is set
+    },
     script = script,
 }
 
@@ -125,6 +129,7 @@ draw :: proc(ctx: ^kit.Context) {
     editor: ^editor_lib.Editor = &state.editor
     state.painter.theme = ui_default.THEME_LIGHT if editor.settings.light else ui_default.THEME_DARK
     ctx.background = kit.Color(state.painter.theme.background)
+    ctx.escape_taken = true         // Escape goes up in the tree: one too many must not end the editor
     ui_kit.Begin(&state.ctx, &state.painter, &state.style, ctx)
     keysRead(ctx)
     editor_lib.EditorFrame(editor, &state.ctx)
@@ -640,4 +645,35 @@ script: []kit.Step = {
     kit.Wait(4),
     kit.Capture("editor_settings"),
     kit.Wait(2),
+
+    // nothing that is not saved is lost without a question: the close button of the window, another project
+    kit.CloseWindow(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { closed: bool = state.editor.quit && state.editor.dialog == .NONE; state.editor.quit = false; return closed }, "saved: the window closes"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("quality")); return true }, "the quality"),
+    kit.Wait(3),
+    kit.Tap(.DELETE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorIsDirty(&state.editor) }, "is taken away"),
+    kit.CloseWindow(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.quit && text("Some changes are not saved.") && text("Save and quit") }, "not saved: it asks"),
+    kit.CloseWindow(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.quit && text("Save and quit") }, "and stays when the window is closed again"),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.quit && state.editor.dialog == .NONE && editor_lib.EditorIsDirty(&state.editor) }, "Escape goes on working"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.open_wanted = strings.clone(state.folder); return true }, "another project"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Save and open") }, "asks too"),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.open_wanted == "" && editor_lib.EditorIsDirty(&state.editor) }, "it was not opened"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.open_wanted = strings.clone(state.folder); return true }, "once more"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Save and open") }, "Save and open"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.open_wanted == "" && !editor_lib.EditorIsDirty(&state.editor) && !onDisk(`"quality"`, "settings.odin") }, "saved, and opened"),
 }

@@ -12,7 +12,7 @@ import "core:strings"
 
 Command :: enum u8 {
     NONE,
-    OPEN, RELOAD, SAVE, SAVE_ALL, SAVE_QUIT, PREFERENCES, PROJECT_SETTINGS, QUIT,
+    OPEN, RELOAD, SAVE, SAVE_ALL, SAVE_QUIT, SAVE_OPEN, PREFERENCES, PROJECT_SETTINGS, QUIT,
     UNDO, REDO, CUT, COPY, PASTE, DUPLICATE, DELETE,
     WRAP_ROW, WRAP_COLUMN, WRAP_BOX, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, THEME, THEME_APPLY, THEME_CLOSE,
     ZOOM_IN, ZOOM_OUT, ZOOM_FULL, ZOOM_FIT, INTERACT,
@@ -132,10 +132,11 @@ Editor :: struct {
     message_bad: bool,
     build: Build,
     no_disk: bool,                      // opens, saves and builds nothing: random input of a test must not reach the files of the person
+    open_asked, open_sure: bool,        // `open_wanted` would drop changes: the person was asked, and said yes
     quit: bool,                         // the host closes the window
 }
 
-Dialog :: enum u8 { NONE, PREFERENCES, PROJECT, SHORTCUTS, ABOUT, SAVE_BROKEN, SAVE_CONFLICT, QUIT }
+Dialog :: enum u8 { NONE, PREFERENCES, PROJECT, SHORTCUTS, ABOUT, SAVE_BROKEN, SAVE_CONFLICT, QUIT, OPEN }
 
 @(private)
 TextEntry :: struct {
@@ -652,7 +653,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     editor.command = .NONE
     if command == .NONE { return }
     editor.gesture = 0
-    if editor.no_disk && (command == .OPEN || command == .RELOAD || command == .SAVE || command == .SAVE_ALL || command == .SAVE_QUIT || command == .BUILD) { return }
+    if editor.no_disk && (command == .OPEN || command == .RELOAD || command == .SAVE || command == .SAVE_ALL || command == .SAVE_QUIT || command == .SAVE_OPEN || command == .BUILD) { return }
     switch command {
     case .NONE:
     case .OPEN:
@@ -662,11 +663,18 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .RELOAD: EditorReload(editor); return
     case .SAVE, .SAVE_ALL: EditorSave(editor); return
     case .SAVE_QUIT: if EditorSave(editor) { editor.quit = true }; return
+    case .SAVE_OPEN: if EditorSave(editor) { editor.open_sure = true }; return
     case .PREFERENCES: editor.dialog = .PREFERENCES; return
     case .PROJECT_SETTINGS: editor.dialog = .PROJECT; return
     case .SHORTCUTS: editor.dialog = .SHORTCUTS; return
     case .ABOUT: editor.dialog = .ABOUT; return
     case .QUIT:
+        // the window can be closed over a dialog and over the list of files
+        if editor.browsing {
+            fb.FileBrowserCancel(&editor.browser)
+            editor.browsing = false
+        }
+        if editor.dialog == .PREFERENCES || editor.dialog == .PROJECT { SettingsSave(editor) }
         if EditorIsDirty(editor) { editor.dialog = .QUIT } else { editor.quit = true }
         return
     case .BUILD: BuildStart(editor); return
@@ -805,9 +813,14 @@ EditorFinish :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Pai
         }
     }
     if editor.open_wanted != "" {
-        if !editor.no_disk { EditorOpenFolder(editor, editor.open_wanted) }
-        delete(editor.open_wanted)
-        editor.open_wanted = ""
+        if !editor.open_sure && !editor.open_asked && EditorIsDirty(editor) {
+            editor.dialog, editor.open_asked = .OPEN, true
+        } else if editor.dialog != .OPEN {
+            // still unsaved and not sure: the question was closed, or saving stopped at another one
+            if !editor.no_disk && (editor.open_sure || !EditorIsDirty(editor)) { EditorOpenFolder(editor, editor.open_wanted) }
+            delete(editor.open_wanted)
+            editor.open_wanted, editor.open_sure, editor.open_asked = "", false, false
+        }
     }
     if editor.problem_wanted > 0 {
         if editor.problem_wanted <= len(editor.problems) { problemShow(editor, editor.problems[editor.problem_wanted - 1]) }

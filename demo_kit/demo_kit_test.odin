@@ -925,6 +925,34 @@ test_escape_closes_a_window_only_when_the_demo_did_not_use_it :: proc(t: ^testin
     testing.expect(t, !escape(&runner))
 }
 
+// The close button ends the program, unless the demo says no: the next request asks again
+@(test)
+test_a_demo_can_keep_its_window_open :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
+    @(static) asked: int
+    asked = 0
+    demos: [1]Demo = {{name = "close", closing = proc(ctx: ^Context) -> bool { asked += 1; return asked > 2 }}}
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    runner: Runner
+    RunnerInit(&runner, demos[:], &backend)
+    close :: proc(runner: ^Runner) -> bool {
+        runner.ctx.input.close = true
+        running: bool = RunnerStep(runner)
+        runner.ctx.input.close = false
+        return running
+    }
+    testing.expect(t, close(&runner))
+    testing.expect(t, RunnerStep(&runner))
+    testing.expect_value(t, asked, 1)
+    testing.expect(t, close(&runner))
+    testing.expect(t, !close(&runner))
+    demos[0].closing = nil
+    testing.expect(t, !close(&runner), "without a question it closes")
+}
+
 // ------------------------------------------------------------------------------------------------------------------------
 // Events, rules and random input
 

@@ -57,6 +57,9 @@ shortcutsRead :: proc(editor: ^Editor, ctx: ^ui.Context) {
     }
 }
 
+// The host's window is about to close: the editor asks when something is not saved, and sets `quit` when the host may close it.
+RequestClose :: proc(editor: ^Editor) { RequestCommand(editor, .QUIT) }
+
 // A key of the host: not while something is typed or asked. Saving, opening and quitting work from a text field too.
 RequestKey :: proc(editor: ^Editor, ctx: ^ui.Context, command: Command) {
     if editor.browsing || editor.dialog != .NONE { return }
@@ -499,6 +502,12 @@ dialogs :: proc(editor: ^Editor, ctx: ^ui.Context) {
         switch button {
         case 0: RequestCommand(editor, .SAVE_QUIT)
         case 1: editor.quit = true
+        }
+    })
+    ask(editor, ctx, .OPEN, "Open another project", "Some changes are not saved.", {"Save and open", "Open", "Cancel"}, proc(editor: ^Editor, button: int) {
+        switch button {
+        case 0: RequestCommand(editor, .SAVE_OPEN)
+        case 1: editor.open_sure = true
         }
     })
 }

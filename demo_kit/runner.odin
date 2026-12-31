@@ -22,6 +22,7 @@ Demo :: struct {
     script: []Step,             // what a test plays into the input, and the checks that say it is right
     rules: []Step,              // Always and Never steps that hold whatever the input is: in force during the script, the smoke test and random play
     fit: Rect,                  // optional: the part of the picture that has to stay visible. In a smaller window (a tiling window manager) the demo is drawn shrunk to fit and the mouse mapped back
+    closing: proc(ctx: ^Context) -> bool,      // optional: the window is about to close (its button, or Escape). False keeps it open: a program with unsaved work asks first, and ends by itself later
     capture_max_bad: f32,       // optional: the part of the pixels a Capture may have off (0: CAPTURE_MAX_BAD). A demo that draws the same picture every run takes less, so a small change (a lost shadow) fails
 }
 
@@ -76,6 +77,7 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
 
     running, delta_time := backend.begin_frame(backend, &ctx.input)
     if !running { return false }
+    close: bool = ctx.input.close               // of the window itself: the script writes over the input
     // Escape closes the window only when the demo had no use for it: asked after the demo ran
     escape: bool = runner.escape_exits && !backend.headless && KeyPressed(&ctx.input, .ESCAPE)
     ctx.escape_taken, ctx.escape_left = false, nil
@@ -130,7 +132,9 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
     if runner.record != nil && !runner.playing && !backend.headless { runnerPace(runner) }
     backend.stats.frames += 1
     ctx.frame += 1
-    return !escape || ctx.escape_taken || (ctx.escape_left != nil && !ctx.escape_left^)
+    close ||= ctx.input.close || (escape && !ctx.escape_taken && (ctx.escape_left == nil || ctx.escape_left^))
+    if close && demo.closing != nil { return !demo.closing(ctx) }
+    return !close
 }
 
 // The camera that shows `fit` in a window of `screen` pixels. Not needed (false) without `fit` or when the window holds all of it where it is drawn. It never magnifies.

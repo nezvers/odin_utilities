@@ -44,6 +44,7 @@ StepKind :: enum u8 {
     ALWAYS,
     RANDOM,
     CHECK_COUNT,
+    CLOSE,
 }
 
 Step :: struct {
@@ -93,6 +94,8 @@ Drag :: proc "contextless" (from: Vec2, to: Vec2, frames: u32, button: MouseButt
 LookBy :: proc "contextless" (delta: Vec2) -> Step { return {kind = .MOUSE_DELTA, position = delta} }
 Scroll :: proc "contextless" (amount: f32) -> Step { return {kind = .WHEEL, amount = amount} }
 Type :: proc "contextless" (text: string) -> Step { return {kind = .TEXT, text = text} }
+// The close button of the window: ends the script unless the demo has a `closing` that says no
+CloseWindow :: proc "contextless" () -> Step { return {kind = .CLOSE} }
 // Waits until `check` is true, looking at it in every frame, and goes on in that very frame (a condition that is true already costs no frame). A thing that happens on another clock than the
 // frames of the script (a server that starts, a network that answers, a window of another program) is waited for with this, never with a fixed `Wait` that is right on a quiet computer and
 // short on a busy one. The limit is REAL time, `seconds` on a quiet computer and `seconds * TimeScale` on a slower device (the environment variable ODIN_SLOW, see wait_for): a number of frames
@@ -405,6 +408,8 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
             player.wait_left = player.drag_total
         case .WHEEL:
             input.mouse_wheel += step.amount
+        case .CLOSE:
+            input.close = true
         case .MOUSE_DELTA:
             extra_delta += step.position
         case .TEXT:

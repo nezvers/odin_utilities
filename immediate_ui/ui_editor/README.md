@@ -37,7 +37,7 @@ Inside of a layout: calls of the widgets in the Add panel, calls of other layout
 - **Left**: the layers (drag to move, F2 to rename), what can be added, and the sample values the canvas shows.
 - **Inspector**: direction, alignment, spacing, size and paint of the selected part. The mark at the end of a row says who gives the value: `reset` it is set here (a click takes it away), `shared` the style of all widgets of the kind gives it (a click goes there), `theme` nobody set it and the theme gives it (a click opens the theme at that value), `default` it is how a box is without it. A number is dragged, or typed after a click (Enter keeps it, Escape takes it back). It shows what the canvas draws, also when nobody set it. The small color beside a role leads to that color of the theme.
 - **Themes** (Edit, Themes, or a mark `theme`): the theme that is shown is chosen at the top, with its file and line under it. Changes are seen on the canvas at once and wait: **Apply** writes them into the theme and saves its file, **Cancel** (**Back** without changes) drops them. **Save as new...** keeps the theme as it was and makes another one with the changes. "Used in" lists where the theme is applied, a click goes there; "Make it the default" gives it to the whole program. File, Save applies what waits too.
-- **Menus**: File, Edit, Insert, View, Build, Help. Every change can be undone, over all files.
+- **Menus**: File, Edit, Insert, View, Build, Help. Every change can be undone, over all files. Quit, the close button of the window and opening another project ask first when something is not saved.
 - **Problems**: what the program uses of a layout and does not get any more (a result that is read, an element that is looked up by name), with the file and line. Saving asks first when there is one. A build command (Project settings) shows its errors there too.
 
 ## Known limits
@@ -46,5 +46,4 @@ Inside of a layout: calls of the widgets in the Add panel, calls of other layout
 - In `//ui:theme` one field is set per line, with a plain value, for both themes or inside of `if theme.dark` / `if !theme.dark`. Other lines are kept and named in the problems.
 - A theme and the layouts that name it have to be in one package. A theme cannot be renamed or deleted here, and a section cannot start from the other built in theme (a light part in a dark program): its colors are changed one by one.
 - A file with a syntax error is not opened.
-- Closing the window with its own close button does not ask about changes that are not saved; File, Quit does.
 - Desktop only.
