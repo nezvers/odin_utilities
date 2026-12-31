@@ -76,11 +76,11 @@ foreign gl {
 // A depth texture that a `sampler2DShadow` reads with a hardware compare (less or equal: 1 where the surface is not behind what the light saw), filtered, so one
 // fetch is a 2x2 percentage closer filter
 @(private)
-shadowTextureMake :: proc(size: int) -> u32 {
+shadowTextureMake :: proc(size, height: int) -> u32 {
     id: u32
     glGenTextures(1, &id)
     glBindTexture(GL_TEXTURE_2D, id)
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, i32(size), i32(size), 0, GL_DEPTH_COMPONENT, GL_FLOAT, nil)
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, i32(size), i32(height), 0, GL_DEPTH_COMPONENT, GL_FLOAT, nil)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)

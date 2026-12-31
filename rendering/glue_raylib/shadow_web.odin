@@ -11,7 +11,7 @@ ColorWrites :: proc(on: bool) {}
 GpuWait :: proc() {}
 
 @(private)
-shadowTextureMake :: proc(size: int) -> u32 { return 0 }
+shadowTextureMake :: proc(size, height: int) -> u32 { return 0 }
 
 @(private)
 shadowTextureFree :: proc(id: u32) {}

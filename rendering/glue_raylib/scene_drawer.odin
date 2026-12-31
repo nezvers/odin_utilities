@@ -117,6 +117,7 @@ uniform vec4 u_grid;
 uniform vec2 u_sky;
 uniform sampler2D u_ibl;
 uniform sampler2DShadow u_shadow;
+uniform sampler2DShadow u_light_map;
 uniform sampler2D u_ao;
 uniform float u_ao_on;
 uniform float u_a2c;
@@ -129,6 +130,12 @@ float r_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	float edge = 0.5 / float(size);
 	vec2 p = (clamp(uv, edge, 1.0 - edge) * float(size) + vec2(origin)) / vec2(textureSize(u_shadow, 0));
 	return textureLod(u_shadow, vec3(p, ref), 0.0);
+}
+#define R_LIGHT_SHADOW_TAP r_light_tap
+float r_light_tap(vec2 uv, float ref, ivec2 origin, int size) {
+	float edge = 0.5 / float(size);
+	vec2 p = (clamp(uv, edge, 1.0 - edge) * float(size) + vec2(origin)) / vec2(textureSize(u_light_map, 0));
+	return textureLod(u_light_map, vec3(p, ref), 0.0);
 }
 `
 
@@ -291,6 +298,7 @@ void main() {
 @(private)
 SCENE_CASTER_VERTEX :: `
 uniform vec4 u_light[4];
+uniform vec4 u_persp;     // a light's perspective view: its position, 1; the sun's: 0 (u_light then holds the three rows and the viewport)
 out vec3 v_world;
 flat out vec3 v_center;
 flat out vec3 v_axis;
@@ -317,13 +325,18 @@ void main() {
 	v_params = i_params;
 	vec4 w = vec4(world, 1.0);
 	vec3 l = vec3(dot(u_light[0], w), dot(u_light[1], w), dot(u_light[2], w));
-	gl_Position = vec4(l.xy * u_light[3].z + u_light[3].xy, 2.0 * l.z - 1.0, 1.0);
+	if (u_persp.w > 0.5) {
+		gl_Position = vec4(dot(u_light[0], w), dot(u_light[1], w), dot(u_light[2], w), dot(u_light[3], w));
+	} else {
+		gl_Position = vec4(l.xy * u_light[3].z + u_light[3].xy, 2.0 * l.z - 1.0, 1.0);
+	}
 }
 `
 
 @(private)
 SCENE_CASTER_FRAGMENT :: `
 uniform vec4 u_light[4];
+uniform vec4 u_persp;
 in vec3 v_world;
 flat in vec3 v_center;
 flat in vec3 v_axis;
@@ -335,12 +348,16 @@ void main() {
 	// cascade
 	d = gl_FragCoord.z;
 #elif defined(CAPSULE)
-	if (!r_caster_hit(v_world, u_light[2], v_center, v_axis, v_params.x, v_params.y, true, d)) {
+	bool hit = u_persp.w > 0.5 ? r_caster_hit_persp(v_world, u_persp.xyz, u_light[2], u_light[3], v_center, v_axis, v_params.x, v_params.y, true, d)
+		: r_caster_hit(v_world, u_light[2], v_center, v_axis, v_params.x, v_params.y, true, d);
+	if (!hit) {
 		discard;
 	}
 	gl_FragDepth = d;
 #else
-	if (!r_caster_hit(v_world, u_light[2], v_center, v_axis, 0.0, v_params.x, false, d)) {
+	bool hit = u_persp.w > 0.5 ? r_caster_hit_persp(v_world, u_persp.xyz, u_light[2], u_light[3], v_center, v_axis, 0.0, v_params.x, false, d)
+		: r_caster_hit(v_world, u_light[2], v_center, v_axis, 0.0, v_params.x, false, d);
+	if (!hit) {
 		discard;
 	}
 	gl_FragDepth = d;
@@ -354,7 +371,7 @@ SCENE_KIND_DEFINES := [rscene.Kind]string{.CUBE = "#define CUBE\n", .SPHERE = "#
 
 SceneProgram :: struct {
     shader: rl.Shader,
-    view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, shadow, corners, light, ao, ao_on, look, a2c: i32,
+    view_proj, eye, sun_dir, sun, tone, grid, sky, ibl, shadow, corners, light, ao, ao_on, look, a2c, persp, light_map: i32,
 }
 
 SceneDrawer :: struct {
@@ -367,6 +384,8 @@ SceneDrawer :: struct {
     ao:        AmbientOcclusion,
     ao_ok:     bool,                        // its passes compiled (not on the web)
     shadow:    ShadowMap,            // the sun's light depth, cascades in quadrants (1 x 1 while shadows are off)
+    light_shadowed: bool,            // the last draw made views for lights
+    light_map: ShadowMap,            // the views of the lights' shadows side by side (rscene.LightShadows; 1 x 1 without)
     ibl:       u32,                     // the sky atlas of rendering/scene, RGBA32F
     ibl_version: int,
     // rendering's instanced drawing: one buffer of instance rows, the unit cube (impostor boxes too) and the triangle read it
@@ -411,6 +430,8 @@ sceneProgramLoadFrom :: proc(p: ^SceneProgram, vertex_main, fragment_main: strin
     p.corners = rl.GetShaderLocation(p.shader, "u_corners")
     p.shadow = rl.GetShaderLocation(p.shader, "u_shadow")
     p.light = rl.GetShaderLocation(p.shader, "u_light")
+    p.persp = rl.GetShaderLocation(p.shader, "u_persp")
+    p.light_map = rl.GetShaderLocation(p.shader, "u_light_map")
     p.ao = rl.GetShaderLocation(p.shader, "u_ao")
     p.ao_on = rl.GetShaderLocation(p.shader, "u_ao_on")
     p.look = rl.GetShaderLocation(p.shader, "u_look")
@@ -441,7 +462,7 @@ SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
     r.outline_ok = r.ao_ok && HighlightLoad(&r.highlight)
     r.text_ok = len(config.font) > 0 && WorldTextLoad(&r.text, config.font, config.glyphs)
     r.tone_ok = ToneMapLoad(&r.tone)
-    if !ShadowMapResize(&r.shadow, 1) { return false }
+    if !ShadowMapResize(&r.shadow, 1) || !ShadowMapResize(&r.light_map, 1) { return false }
     if !InstanceBufferLoad(&r.instances, config.instance_capacity, size_of(rscene.Instance), 6) { return false }
     corners: [8][3]f32 = rscene.CUBE_CORNERS
     indices: [36]u16 = rscene.CUBE_INDICES
@@ -469,6 +490,7 @@ SceneDrawerUnload :: proc(r: ^SceneDrawer) {
     WorldTextUnload(&r.text)
     ToneMapUnload(&r.tone)
     ShadowMapUnload(&r.shadow)
+    ShadowMapUnload(&r.light_map)
     if r.ibl != 0 { rlgl.UnloadTexture(r.ibl) }
     InstanceShapeUnload(&r.cube)
     InstanceShapeUnload(&r.triangle)
@@ -502,6 +524,10 @@ sceneProgramUse :: proc(r: ^SceneDrawer, p: ^SceneProgram, frame: rscene.Frame, 
     rlgl.EnableTexture(r.shadow.texture)
     shadow_unit: i32 = 1
     rlgl.SetUniform(p.shadow, &shadow_unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
+    rlgl.ActiveTextureSlot(3)
+    rlgl.EnableTexture(r.light_map.texture)
+    light_map_unit: i32 = 3
+    rlgl.SetUniform(p.light_map, &light_map_unit, i32(rl.ShaderUniformDataType.SAMPLER2D), 1)
     // the visibility of this frame; without it the atlas keeps the sampler on a float texture and the shader reads 1
     ao_on: f32 = 1 if r.ao.result != 0 && frame.ao else 0
     rlgl.ActiveTextureSlot(2)
@@ -579,6 +605,8 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneM
             ShadowMapCascade(&r.shadow, c, s.count)
             light: [4][4]f32 = {s.fits[c].rows[0], s.fits[c].rows[1], s.fits[c].rows[2], {0, 0, 1, 0}}
             rlgl.SetUniform(p.light, &light, i32(rl.ShaderUniformDataType.VEC4), 4)
+            ortho: [4]f32
+            rlgl.SetUniform(p.persp, &ortho, i32(rl.ShaderUniformDataType.VEC4), 1)
             sceneDrawInstances(r, kind, count)
         }
         rlgl.DisableShader()
@@ -587,7 +615,7 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneM
         for c in 0 ..< s.count {
             ShadowMapCascade(&r.shadow, c, s.count)
             light: [4][4]f32 = {s.fits[c].rows[0], s.fits[c].rows[1], s.fits[c].rows[2], {0, 0, 1, 0}}
-            sceneModelsCast(r, models, &light)
+            sceneModelsCast(r, models, &light, {})
         }
     }
     if r.hook.draw != nil {
@@ -606,6 +634,51 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneM
     ShadowMapEnd(&r.shadow)
 }
 
+// The views of the lights' shadows (rscene.LightShadowFit): the same casters, drawn once per view with its perspective matrix into the view's square
+// of the map
+@(private)
+sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, frame: rscene.Frame, s: rscene.LightShadows) {
+    if !ShadowMapResizeRect(&r.light_map, rscene.LIGHT_SHADOW_SIZE * rscene.LIGHT_SHADOW_COLUMNS, rscene.LIGHT_SHADOW_SIZE * ((rscene.LIGHT_SHADOW_VIEWS_MAX + rscene.LIGHT_SHADOW_COLUMNS - 1) / rscene.LIGHT_SHADOW_COLUMNS)) || !ShadowMapBegin(&r.light_map) { return }
+    rlgl.DisableBackfaceCulling()
+    for kind in rscene.Kind {
+        opaque, _ := rscene.SceneInstances(scene, kind)
+        count: int = sceneUpload(r, opaque)
+        if count == 0 { continue }
+        p: ^SceneProgram = &r.casters[kind]
+        rlgl.EnableShader(p.shader.id)
+        for v in 0 ..< s.count {
+            origin: [2]int = rscene.LightShadowOrigin(v)
+            ShadowMapRect(&r.light_map, origin.x, origin.y, rscene.LIGHT_SHADOW_SIZE, rscene.LIGHT_SHADOW_SIZE)
+            light, persp := lightViewUniforms(frame, s.views[v])
+            rlgl.SetUniform(p.light, &light, i32(rl.ShaderUniformDataType.VEC4), 4)
+            rlgl.SetUniform(p.persp, &persp, i32(rl.ShaderUniformDataType.VEC4), 1)
+            sceneDrawInstances(r, kind, count)
+        }
+        rlgl.DisableShader()
+    }
+    if len(models) > 0 {
+        for v in 0 ..< s.count {
+            origin: [2]int = rscene.LightShadowOrigin(v)
+            ShadowMapRect(&r.light_map, origin.x, origin.y, rscene.LIGHT_SHADOW_SIZE, rscene.LIGHT_SHADOW_SIZE)
+            light, persp := lightViewUniforms(frame, s.views[v])
+            sceneModelsCast(r, models, &light, persp)
+        }
+    }
+    rlgl.EnableBackfaceCulling()
+    rlgl.DisableDepthTest()
+    ShadowMapEnd(&r.light_map)
+}
+
+// The rows of a view's world to clip matrix for the casters' `u_light`, and its eye with the perspective flag for `u_persp`
+@(private)
+lightViewUniforms :: proc(frame: rscene.Frame, view: rscene.LightShadowView) -> (light: [4][4]f32, persp: [4]f32) {
+    m: matrix[4, 4]f32 = view.clip
+    for row in 0 ..< 4 { light[row] = {m[row, 0], m[row, 1], m[row, 2], m[row, 3]} }
+    l: rscene.Light = frame.lights[view.light]
+    persp = {l.position.x, l.position.y, l.position.z, 1}
+    return
+}
+
 // Waits until the GPU finished the frame sent before (for timing)
 SceneDrawerWait :: proc(r: ^SceneDrawer) {
     GpuWait()
@@ -619,6 +692,11 @@ SceneOcclusion :: proc(r: ^SceneDrawer) -> bool {
 // The last ambient occlusion was made at half resolution (`Settings.ao_resolution`)
 SceneOcclusionHalf :: proc(r: ^SceneDrawer) -> bool {
     return r.ao.result != 0 && r.ao.result_half
+}
+
+// The last `SceneDraw` drew shadow views for lights
+SceneLightShadows :: proc(r: ^SceneDrawer) -> bool {
+    return r.light_shadowed
 }
 
 // The last `SceneDraw` drew the scene into the float target and tone mapped it once
@@ -751,8 +829,13 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     texels: [rscene.SHADOW_TEXELS][4]f32 = rscene.ShadowTexels(shadow, frame)
     rlgl.UpdateTexture(r.ibl, 0, rscene.SHADOW_ROW, rscene.SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
     tiles: rscene.LightTiles = rscene.LightTilesMake(frame, width, height, true, light_tile_texels[:])
-    lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame, tiles)
+    light_shadows: rscene.LightShadows = rscene.LightShadowFit(frame) if SHADOWS_AVAILABLE else {}
+    lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame, tiles, light_shadows.count > 0)
     rlgl.UpdateTexture(r.ibl, 0, rscene.LIGHTS_ROW, rscene.LIGHTS_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &lights)
+    if light_shadows.count > 0 {
+        shadow_texels: [rscene.LIGHT_SHADOW_TEXELS][4]f32 = rscene.LightShadowTexels(light_shadows)
+        rlgl.UpdateTexture(r.ibl, rscene.LIGHT_SHADOW_TEXEL0, rscene.LIGHTS_ROW, rscene.LIGHT_SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &shadow_texels)
+    }
     if tiles.size > 0 {
         rlgl.UpdateTexture(r.ibl, 0, rscene.TILES_ROW, rscene.SKY_WIDTH, i32(tiles.grid_h), i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), raw_data(light_tile_texels[:]))
     }
@@ -763,6 +846,12 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         ibl = r.ibl, shadow_count = shadow.count,
     }
     if shadow.count > 0 { sceneDrawShadows(r, scene, inputs.models, shadow) }
+    r.light_shadowed = light_shadows.count > 0
+    if light_shadows.count > 0 {
+        sceneDrawLightShadows(r, scene, inputs.models, frame, light_shadows)
+    } else if r.light_map.size > 1 {
+        ShadowMapResize(&r.light_map, 1)
+    }
     r.hook_view.shadow = r.shadow.texture
     view_proj: rl.Matrix = rl.Matrix(projection * frame.view)
     r.ao.result = 0
