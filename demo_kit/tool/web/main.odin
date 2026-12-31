@@ -155,8 +155,9 @@ main :: proc() {
         }
         if phone {
             flat_name: string = config.source_directory[len(OUTPUT) + 1:]
-            stored: f32 = phoneShareOf(phone_shares[:], flat_name)
-            ok, report, share := cross.AndroidPageCheck(phone_link.adb, phone_device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory, min_share = stored * PHONE_SHARE_KEPT if !update_phone else 0)
+            stored: cross.Page_Baseline = phoneShareOf(phone_shares[:], flat_name)
+            if update_phone { stored = {} } else { stored.share *= PHONE_SHARE_KEPT }
+            ok, report, share := cross.AndroidPageCheck(phone_link.adb, phone_device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory, stored = stored)
             if ok {
                 fmt.printfln("ok   %-20s phone: %s", library, report)
                 phoneShareSet(&phone_shares, flat_name, share)
@@ -451,14 +452,14 @@ installs_takes_a_bare_call_only :: proc(t: ^testing.T) {
     testing.expect(t, !installs("()"))
 }
 
-// --- the phone: what a page drew when it was last stored (phone_pages.txt: `<page folder name> <share of the page area that is not background>`) ---
+// --- the phone: what a page drew when it was last stored (phone_pages.txt: `<page folder name> <share of the page area that is not background> <hex mask of the 8 x 8 cells that hold ink>`) ---
 
 PHONE_PAGES :: #load("phone_pages.txt", string)
 PHONE_SHARE_KEPT :: 0.5 // a page has to draw at least this part of what is stored: an animation or a changed demo moves it a little, a half drawn page a lot
 
 PhoneShare :: struct {
-    name:  string,
-    share: f32,
+    name:     string,
+    baseline: cross.Page_Baseline,
 }
 
 phoneShares :: proc() -> [dynamic]PhoneShare {
@@ -466,36 +467,38 @@ phoneShares :: proc() -> [dynamic]PhoneShare {
     text: string = PHONE_PAGES
     for line in strings.split_lines_iterator(&text) {
         fields: []string = strings.fields(line, context.temp_allocator)
-        if len(fields) != 2 || strings.has_prefix(fields[0], "#") { continue }
+        if len(fields) < 2 || strings.has_prefix(fields[0], "#") { continue }
         value, _ := strconv.parse_f32(fields[1])
-        append(&shares, PhoneShare{strings.clone(fields[0]), value})
+        cells: u64
+        if len(fields) >= 3 { cells, _ = strconv.parse_u64_of_base(fields[2], 16) } // a line without the mask only holds the share
+        append(&shares, PhoneShare{strings.clone(fields[0]), {value, cells}})
     }
     return shares
 }
 
-phoneShareOf :: proc(shares: []PhoneShare, name: string) -> f32 {
+phoneShareOf :: proc(shares: []PhoneShare, name: string) -> cross.Page_Baseline {
     for entry in shares {
-        if entry.name == name { return entry.share }
+        if entry.name == name { return entry.baseline }
     }
-    return 0 // not stored yet: only "starts and draws" is asked
+    return {} // not stored yet: only "starts and draws" is asked
 }
 
-phoneShareSet :: proc(shares: ^[dynamic]PhoneShare, name: string, share: f32) {
+phoneShareSet :: proc(shares: ^[dynamic]PhoneShare, name: string, baseline: cross.Page_Baseline) {
     for &entry in shares {
         if entry.name == name {
-            entry.share = share
+            entry.baseline = baseline
             return
         }
     }
-    append(shares, PhoneShare{strings.clone(name), share})
+    append(shares, PhoneShare{strings.clone(name), baseline})
 }
 
 phoneSharesWrite :: proc(shares: []PhoneShare) {
     sorted: []PhoneShare = slice.clone(shares, context.temp_allocator)
     slice.sort_by(sorted, proc(a, b: PhoneShare) -> bool { return a.name < b.name })
     out: strings.Builder = strings.builder_make(context.temp_allocator)
-    strings.write_string(&out, "# The share of the page area (below the status bar and the toolbar of Firefox on the phone) that is not the page's background colour, per page. `--phone` holds a page to half of it.\n# Written by `odin run demo_kit/tool/web -- --all --update-phone`.\n")
-    for entry in sorted { fmt.sbprintfln(&out, "%s %.4f", entry.name, entry.share) }
+    strings.write_string(&out, "# The share of the page area (below the status bar and the toolbar of Firefox on the phone) that is not the page's background colour, per page. `--phone` holds a page to half of it. The hex number is the mask of the 8 x 8 cells of that area that hold ink (bit row * 8 + column): 60 % of those cells have to keep ink.\n# Written by `odin run demo_kit/tool/web -- --all --update-phone`.\n")
+    for entry in sorted { fmt.sbprintfln(&out, "%s %.4f %x", entry.name, entry.baseline.share, entry.baseline.cells) }
     if os.write_entire_file(#directory + "phone_pages.txt", strings.to_string(out)) != nil { fail("phone_pages.txt could not be written") }
     fmt.printfln("%d pages stored in phone_pages.txt", len(sorted))
 }
@@ -503,9 +506,9 @@ phoneSharesWrite :: proc(shares: []PhoneShare) {
 @(test)
 test_the_stored_shares_are_read_and_replaced :: proc(t: ^testing.T) {
     shares: [dynamic]PhoneShare
-    phoneShareSet(&shares, "tilemap", 0.1)
-    phoneShareSet(&shares, "tilemap", 0.2)
+    phoneShareSet(&shares, "tilemap", {0.1, 1})
+    phoneShareSet(&shares, "tilemap", {0.2, 0xf0})
     testing.expect_value(t, len(shares), 1)
-    testing.expect_value(t, phoneShareOf(shares[:], "tilemap"), 0.2)
-    testing.expect_value(t, phoneShareOf(shares[:], "other"), 0)
+    testing.expect_value(t, phoneShareOf(shares[:], "tilemap"), cross.Page_Baseline{0.2, 0xf0})
+    testing.expect_value(t, phoneShareOf(shares[:], "other"), cross.Page_Baseline{})
 }
