@@ -1,6 +1,6 @@
 package ui_default
 
-// A Theme as text and back, for styles that are saved and loaded (the files of immediate_ui/styles, the style editor): one line for each field, `name = value`, colors as `#rrggbbaa`, numbers as
+// A Theme as text and back, for styles that are saved and loaded (the files of immediate_ui/styles): one line for each field, `name = value`, colors as `#rrggbbaa`, numbers as
 // they are, a bool as true or false. The fields are found by reflection, so a field that is added to Theme is saved, loaded and editable without a change here. Lines that start with `#` or `//` and
 // empty lines are comments; a name that Theme does not have, or a value that does not read, is skipped (and counted): a file of an older or a newer version still loads what it can, the fields
 // it does not have keep what the theme had.
@@ -22,7 +22,7 @@ ThemeFieldKind :: enum u8 {
     FLAG,
 }
 
-// How many fields Theme has and what the i-th one is: its name, its kind and where it is in the Theme (a pointer to read and write it). For a style editor.
+// How many fields Theme has and what the i-th one is: its name, its kind and where it is in the Theme (a pointer to read and write it). For an editor.
 ThemeFieldCount :: proc() -> int {
     return len(reflect.struct_field_names(Theme))
 }

@@ -68,7 +68,7 @@ depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the 
 depth_choice: int                       // 0 float, 1 16 bit, 2 8 bit: the depth of the clips the host gives the plug-in
 // The text field of the string parameter is a widget of the ui library (caret, selection, words, clipboard, undo and the hotkeys of its key map): the demo has a ui context of its
 // own for it, a floating window at TEXT_RECT, drawn over what the kit drew.
-ui_storage: ui.Storage(512, 1024, 128, 16384)       // the controls of a plug-in with sections (NTSC has 172 and 16 sections) are ui widgets too
+ui_storage: ui.Storage(512, 1024, 512, 16384)       // the controls of a plug-in with sections (NTSC has 172 and 16 sections) are ui widgets too
 ui_context: ui.Context
 ui_painter: ui_default.Painter
 ui_style: ui.Style

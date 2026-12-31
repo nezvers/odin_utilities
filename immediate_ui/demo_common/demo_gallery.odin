@@ -25,7 +25,7 @@ demo_gallery: kit.Demo = {
 }
 
 State :: struct {
-    storage: ui.Storage(3072, 6144, 512, 49152),
+    storage: ui.Storage(3072, 6144, 1536, 49152),
     ctx: ui.Context,
     painter: ui_default.Painter,
     style: ui.Style,
@@ -436,7 +436,6 @@ draw :: proc(ctx: ^kit.Context) {
             }
         }
     }
-    demoStyleEnd(c, &state.painter, ctx)
     ui.UiEnd(c)
     ui.UiRender(c)
 }

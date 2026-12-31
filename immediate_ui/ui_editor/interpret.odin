@@ -26,6 +26,18 @@ InterpreterInit :: proc(interpreter: ^Interpreter, document: ^Document, layout_n
     return interpreter.layout != nil
 }
 
+// Gives a field of the sample state a value. The table owns its names and texts: the ones of the source are gone after the next edit.
+StateSet :: proc(interpreter: ^Interpreter, field: string, value: Value) {
+    kept: Value = value
+    if text, is_text := value.(string); is_text { kept = strings.clone(text) }
+    if old, found := &interpreter.state[field]; found {
+        if text, is_text := old.(string); is_text { delete(text) }
+        old^ = kept
+        return
+    }
+    interpreter.state[strings.clone(field)] = kept
+}
+
 // The source changed: the values of the styles are read again
 StylesForget :: proc(interpreter: ^Interpreter) {
     for _, value in interpreter.styles { free(value) }
@@ -35,6 +47,10 @@ StylesForget :: proc(interpreter: ^Interpreter) {
 InterpreterFree :: proc(interpreter: ^Interpreter) {
     StylesForget(interpreter)
     delete(interpreter.styles)
+    for field, value in interpreter.state {
+        if text, is_text := value.(string); is_text { delete(text) }
+        delete(field)
+    }
     delete(interpreter.state)
     delete(interpreter.element_nodes)
     interpreter^ = {}
@@ -76,7 +92,7 @@ childrenRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, parent: int) {
                 childrenRun(interpreter, ctx, index)
                 ui.ElementClose(ctx)
             } else if node.target != nil && result != nil {
-                if selector, is_field := node.target.derived_expr.(^ast.Selector_Expr); is_field { interpreter.state[selector.field.name] = result }
+                if selector, is_field := node.target.derived_expr.(^ast.Selector_Expr); is_field { StateSet(interpreter, selector.field.name, result) }
             }
         }
     }

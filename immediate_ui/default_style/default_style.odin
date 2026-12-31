@@ -52,7 +52,7 @@ Theme :: struct {
     success: ui.Color,
     shadow: ui.Color,               // under panels and popups (its alpha is the strength: a light theme needs it, a dark one separates by lightness)
     scrim: ui.Color,                // what dims the screen behind a dialog
-    edit_overlay: ui.Color,         // style editing (StyleEditor): the cover over the element under the pointer, drawn above everything (a light veil: alpha 6 of 255 is 0.024)
+    edit_overlay: ui.Color,         // edit mode: the cover over the element under the pointer, drawn above everything (a light veil: alpha 6 of 255 is 0.024)
     edit_selected: ui.Color,        // and over the element that was picked
     hover: f32,                     // how much of the text color is mixed into a control under the pointer
     press: f32,                     // and while it is pressed

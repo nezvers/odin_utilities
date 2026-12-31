@@ -68,7 +68,9 @@ test_the_editor_shows_what_the_program_shows :: proc(t: ^testing.T) {
     clicks: int
     for state in ([]example.LoginState{{title = "Welcome"}, {title = "Try again", failed = true}, {title = "Wait", failed = true, busy = true}}) {
         program: example.LoginState = state
-        interpreter.state["title"], interpreter.state["failed"], interpreter.state["busy"] = state.title, state.failed, state.busy
+        StateSet(&interpreter, "title", state.title)
+        StateSet(&interpreter, "failed", state.failed)
+        StateSet(&interpreter, "busy", state.busy)
         point: ui.Vec2
         for step in 0 ..< 5 {
             input: ui.Input = {mouse_position = point, mouse_down = step == 2, mouse_pressed = step == 2, mouse_released = step == 3}
@@ -99,7 +101,7 @@ test_a_label_inside_of_a_button_is_an_element_of_its_own :: proc(t: ^testing.T) 
     interpreter: Interpreter
     InterpreterInit(&interpreter, &document, "LoginLayout")
     defer InterpreterFree(&interpreter)
-    interpreter.state["title"] = "Welcome"
+    StateSet(&interpreter, "title", "Welcome")
     bench: ^Bench = benchMake()
     defer free(bench)
     ui.UiBegin(&bench.ctx, {}, 1.0 / 60, {400, 300}, &bench.style)
@@ -132,7 +134,7 @@ test_an_edit_changes_only_its_bytes_and_undo_brings_them_back :: proc(t: ^testin
     defer HistoryFree(&history)
     interpreter: Interpreter
     defer InterpreterFree(&interpreter)
-    interpreter.state["title"] = "Welcome"
+    StateSet(&interpreter, "title", "Welcome")
     bench: ^Bench = benchMake()
     defer free(bench)
     show :: proc(bench: ^Bench, interpreter: ^Interpreter, document: ^Document) -> (login: ui.Rect, cancel: ui.Rect) {

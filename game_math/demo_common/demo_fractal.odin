@@ -39,7 +39,7 @@ palette_index: int
 drag_from: kit.Vec2
 dragging: bool
 
-ui_storage: ui.Storage(512, 1024, 128, 8192)
+ui_storage: ui.Storage(512, 1024, 512, 8192)
 ui_context: ui.Context
 ui_painter: ui_default.Painter
 ui_style: ui.Style

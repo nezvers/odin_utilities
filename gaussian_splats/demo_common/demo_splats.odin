@@ -138,7 +138,7 @@ focus: f32              // 0 thins every chunk by the same share, 1 cuts the far
 sh_gpu: bool            // the harmonics are in a GPU texture: the draw shades, the CPU does not
 
 Gui :: struct {
-    storage: ui.Storage(512, 1024, 128, 8192),
+    storage: ui.Storage(512, 1024, 512, 8192),
     ctx: ui.Context,
     painter: ui_default.Painter,
     style: ui.Style,

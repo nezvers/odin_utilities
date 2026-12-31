@@ -207,7 +207,7 @@ script: []kit.Step = {
     }, "a click on the body of another node selected only that one"),
     kit.Click({700, 500}),
     kit.Wait(3),
-    // edit mode (the style editor's Pick element): the nodes are picked like any element, and the press does not select them
+    // edit mode: the nodes are picked like any element, and the press does not select them
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         ui.UiEditMode(&state.app.ctx, true)
         node: ^ui_graph.Node = ui_graph.GraphNode(&state.graph, state.nodes[0])
@@ -227,7 +227,7 @@ script: []kit.Step = {
         ui.UiEditMode(&state.app.ctx, false)
         ui.UiEditClear(&state.app.ctx)
         return found && picked.kind == .GRAPH_NODE && ui_graph.GraphSelectedCount(&state.graph) == 0
-    }, "edit mode: a press picked the node for the style editor and did not select it"),
+    }, "edit mode: a press picked the node and did not select it"),
     // a new cable from the output of Noise to the merging input of the Mixer: it takes any number of cables
     kit.MoveTo({222, 298}),
     kit.Wait(3),

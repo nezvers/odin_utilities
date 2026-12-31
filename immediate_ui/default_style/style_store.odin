@@ -1,6 +1,6 @@
 package ui_default
 
-// Where saved styles live. The style editor (style_editor.odin) talks to a `StyleStore`, a table of four procedures, so an application keeps its styles where it wants (a file, a settings database, a
+// Where saved styles live. A program talks to a `StyleStore`, a table of four procedures, so an application keeps its styles where it wants (a file, a settings database, a
 // server); `FileStyleStore` (style_store_file.odin) is the one that keeps one `<name>.style` file for each style in a folder. Names are short and plain: letters, digits, space, dash and underscore.
 
 STYLE_NAMES :: 64               // how many styles a list holds

@@ -51,7 +51,7 @@ LAYOUTS: [3]string = {"Both", "Original", "Optimized"}
 COLOR_MODES: [3]string = {"Shaded", "Triangles", "Normals"}
 
 State :: struct {
-    storage: ui.Storage(1024, 2048, 256, 16384),
+    storage: ui.Storage(1024, 2048, 1024, 16384),
     ctx: ui.Context,
     painter: ui_default.Painter,
     style: ui.Style,

@@ -1,6 +1,6 @@
 package ui
 
-// Edit mode: the user or the developer points at an element of the ui to choose it for editing (its style, see default_style/style_editor.odin). It needs nothing from the program but
+// Edit mode: the user or the developer points at an element of the ui to choose it for editing (its style). It needs nothing from the program but
 // the call that turns it on:
 //
 //     ui.UiEditMode(&ctx, editing, rect_of_the_editor_panel)     // every frame (the rectangle is the panel's own: the pointer there is for the panel)

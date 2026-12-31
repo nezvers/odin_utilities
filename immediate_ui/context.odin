@@ -3,7 +3,7 @@ package ui
 // The context of a ui: one per ui (a game may have one for the HUD and one for a menu). It owns no memory: the buffers come from a
 // `Storage` of the user, the number of widgets with state is the constant UI_STATES.
 //
-//     storage: ui.Storage(512, 1024, 128, 8192)       // elements, commands, text lines, bytes of formatted text
+//     storage: ui.Storage(512, 1024, 512, 8192)       // elements, commands, text lines, bytes of formatted text
 //     ctx: ui.Context
 //     ui.UiInit(&ctx, &storage, MeasureText)
 //
@@ -34,7 +34,7 @@ Storage :: struct($ELEMENTS: int, $COMMANDS: int, $LINES: int, $TEXT: int) {
     text: [TEXT]u8,
 }
 
-StorageDefault :: Storage(1024, 2048, 256, 16384)
+StorageDefault :: Storage(1024, 2048, 1024, 16384)         // a label of a button is a text line too
 
 // The element that covers the screen: the container every widget of the frame is in, unless it is declared in another one
 ROOT_ID :: Id(0x7a6d426d)       // IdFromString("ui_root"), a test keeps them equal

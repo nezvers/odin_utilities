@@ -28,7 +28,7 @@ TITLE :: "Dear ImGui Demo"
 
 // a bigger storage than the other demos: this window shows a few hundred widgets at once
 Big :: struct {
-    storage: ui.Storage(2048, 4096, 512, 32768),
+    storage: ui.Storage(2048, 4096, 1024, 32768),
     ctx: ui.Context,
     painter: ui_default.Painter,
     style: ui.Style,

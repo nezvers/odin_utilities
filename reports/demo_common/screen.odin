@@ -9,7 +9,7 @@ import ui_kit "../../immediate_ui/kit"
 import kit "../../demo_kit"
 
 Screen :: struct {
-    storage: ui.Storage(6144, 12288, 1024, 65536),
+    storage: ui.Storage(6144, 12288, 3072, 65536),
     ctx: ui.Context,
     painter: ui_default.Painter,
     style: ui.Style,
