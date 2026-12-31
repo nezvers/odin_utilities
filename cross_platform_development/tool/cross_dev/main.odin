@@ -159,7 +159,7 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
     case "page-check":
         // a built web page (a folder with index.html) loaded in Firefox on the phone through the cable
         if len(rest) != 2 && len(rest) != 3 { usage() }
-        passed, report := cross.AndroidPageCheck(adb, cross.AndroidDescribe(adb, device), rest[1], rest[2] if len(rest) == 3 else "")
+        passed, report, _ := cross.AndroidPageCheck(adb, cross.AndroidDescribe(adb, device), rest[1], rest[2] if len(rest) == 3 else "")
         fmt.println(report)
         return 0 if passed else 1
     case "test":
