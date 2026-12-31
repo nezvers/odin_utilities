@@ -10,6 +10,8 @@ import "core:testing"
 import "core:time"
 
 import cross "../../cross_platform_development"
+import dirs "../../make_directories"
+import web_build "../../web_build"
 
 ANDROID_SKIP :: #load("android_skip.txt", string)
 ANDROID_DEMO_SKIP :: #load("android_demo_skip.txt", string)
@@ -100,6 +102,36 @@ androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^
     return 0, 1, 0
 }
 
+// The web build tests start the Odin compiler, which the phone lacks, so what the phone adds is the page: a tiny program is built for the web here, served to the phone over the cable and
+// loaded in Firefox, which must start it (`cross_dev android firefox-install` puts Firefox there). Without Firefox the step is unchecked, not failed.
+androidPlayPage :: proc(link: cross.Termux_Link, dir: string) -> (passed, failed, unchecked: int) {
+    device: cross.Android_Device = {serial = link.serial}
+    if !cross.AndroidFirefoxThere(link.adb, device) {
+        fmt.printfln("skip %-28s web page in Firefox: not installed on the phone (odin run cross_platform_development/tool/cross_dev -- android firefox-install)", dir)
+        return 0, 0, 1
+    }
+    temp, temp_error := os.temp_directory(context.temp_allocator)
+    if temp_error != nil { return 0, 1, 0 }
+    source: string = fmt.tprintf("%s/odin_utilities_android_page_%d", temp, os.get_pid())
+    os.remove_all(source)
+    defer os.remove_all(source)
+    if dirs.DirsMake(source) != nil { return 0, 1, 0 }
+    program :: "package tiny\n\ninit :: proc() {}\n\nstep :: proc() -> bool {\n\treturn true\n}\n\nshutdown :: proc() {}\n"
+    if os.write_entire_file(fmt.tprintf("%s/tiny.odin", source), program) != nil { return 0, 1, 0 }
+    config: web_build.WebBuildConfig = {source_directory = source, title = "Tiny"}
+    if !web_build.WebBuild(config) {
+        fmt.printfln("FAIL %-28s web page in Firefox: the page was not built", dir)
+        return 0, 1, 0
+    }
+    ok, report := cross.AndroidPageCheck(link.adb, device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory)
+    if ok {
+        fmt.printfln("ok   %-28s web page started in Firefox on the phone", dir)
+        return 1, 0, 0
+    }
+    fmt.printfln("FAIL %-28s web page in Firefox: %s", dir, report)
+    return 0, 1, 0
+}
+
 androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick, demos := true, demos_only := false) {
     tools: []cross.Tool = cross.Tools()
     tools_dir: string = cross.ToolsDir()
@@ -122,6 +154,14 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
             passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             if karl2d := androidDemoOf(dir, "karl2d"); karl2d != "" {
                 ok, bad, skipped = androidPlayDemo(link, dir, karl2d, &window_ok, "karl2d")
+                passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
+            }
+            continue
+        }
+        if dir == "web_build" {
+            // its unit tests start the Odin compiler (android_skip.txt): the phone gets the page step instead, also when the package is named
+            if !demos_only {
+                ok, bad, skipped := androidPlayPage(link, dir)
                 passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             }
             continue

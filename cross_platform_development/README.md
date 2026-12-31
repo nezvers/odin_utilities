@@ -23,6 +23,8 @@ odin run tool/cross_dev -- android shell ls /sdcard   # also: push <local> <phon
 odin run tool/cross_dev -- android termux-setup  # Termux on the phone: installs the pinned APK, types the setup line into it, ssh key, sshd, glibc-runner; repeatable
 odin run tool/cross_dev -- android termux-boot   # Termux:Boot + a boot script: sshd and the device start script run after the phone restarts
 odin run tool/cross_dev -- android x11-install    # Termux:X11 (app + X server) and the glibc X libraries; x11-check starts the server and connects a glibc client (the phone must be awake)
+odin run tool/cross_dev -- android firefox-install   # Firefox for Android (pinned release, checked SHA-256); a phone without a browser gets one
+odin run tool/cross_dev -- android page-check <folder>   # a built web page (a folder with index.html) served on loopback, reached over the cable (adb reverse), loaded in Firefox: passes when it sets window.odinStarted
 odin run tool/cross_dev -- android demo tilemap/demo_raylib 15    # a raylib demo built for ARM64 and run in Termux:X11; says whether it was still running when the time ended
 odin run tool/cross_dev -- android demo tilemap/demo_raylib --script    # the same, playing the demo script with simulated input; exit 0 when every check passed
 odin run tool/cross_dev -- android run "grun ./program"   # a command in Termux over ssh (adb forward); put <local> <path> copies a file in
