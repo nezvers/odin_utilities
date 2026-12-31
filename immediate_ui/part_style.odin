@@ -1,5 +1,7 @@
 package ui
 
+import "base:runtime"
+
 // Part styles: what the parts of a widget (its box, its icon, its label) and the elements of a layout function look like, as plain data.
 //
 //     //ui:style
@@ -155,6 +157,16 @@ PartStyles :: struct {
 // A panel by its name and its tags: "tooltip", "menu"... and the tag "popup" are raised, the tag "bubble" (with "mine") is a message of a chat, "code" a block of code
 PanelVariant :: enum u8 { CARD, RAISED, BUBBLE, BUBBLE_MINE, CODE }
 
+// Which of the panel styles a panel has
+PanelVariantOf :: proc(info: ^DrawInfo) -> PanelVariant {
+    if DrawInfoHasTag(info, "bubble") { return .BUBBLE_MINE if DrawInfoHasTag(info, "mine") else .BUBBLE }
+    switch info.name {
+    case "code": return .CODE
+    case "tooltip", "dropdown", "combo", "menu", "drag": return .RAISED
+    }
+    return .RAISED if DrawInfoHasTag(info, "popup") else .CARD
+}
+
 // What a part tells the style proc about itself (DrawInfo.part)
 PartInfo :: struct {
     owner: Id,                      // the widget it is a part of (0: none): the pointer, the press and the focus are the ones of that widget
@@ -272,6 +284,69 @@ layoutOver :: proc(layout: ^Layout, over: ^BoxStyle) {
     if over.height != {} || .HEIGHT in over.zero { layout.size.height = over.height }
     if over.padding != {} || .PADDING in over.zero { layout.padding = over.padding }
     if over.gap != 0 || .GAP in over.zero { layout.gap = over.gap }
+}
+
+// Puts what a style sets over another one of its type: how a program changes a shared style and keeps the rest of it. For the start of the program (it goes over the fields by reflection):
+//
+//     //ui:shared
+//     SharedStyles :: proc(parts: ^ui.PartStyles) {
+//         ui.UiStyleOver(&parts.button[.PRIMARY], &PRIMARY)
+//     }
+UiStyleOver :: proc(under: ^$T, over: ^T) {
+    StyleOver(under, over, T)
+}
+
+// The same for a type that is known only while the program runs
+StyleOver :: proc(under: rawptr, over: rawptr, type: typeid) {
+    styleOver(under, over, type_info_of(type))
+}
+
+@(private)
+styleOver :: proc(under: rawptr, over: rawptr, info: ^runtime.Type_Info) {
+    switch info.id {
+    case BoxStyle:
+        box, above: ^BoxStyle = cast(^BoxStyle)under, cast(^BoxStyle)over
+        zero: PartFields = box.zero
+        // a value over a zero that was meant takes its mark away
+        if above.width != {} { zero -= {.WIDTH} }
+        if above.height != {} { zero -= {.HEIGHT} }
+        if above.padding != {} { zero -= {.PADDING} }
+        if above.gap != 0 { zero -= {.GAP} }
+        if above.border_width != 0 { zero -= {.BORDER_WIDTH} }
+        if above.radius != 0 { zero -= {.RADIUS} }
+        if above.shadow != 0 { zero -= {.SHADOW} }
+        boxOver(box, above)
+        box.zero = zero + above.zero
+        return
+    case TextStyle:
+        (cast(^TextStyle)under)^ = TextResolve({cast(^TextStyle)over, nil}, (cast(^TextStyle)under)^)
+        return
+    case IconStyle:
+        (cast(^IconStyle)under)^ = IconResolve({cast(^IconStyle)over, nil}, (cast(^IconStyle)under)^)
+        return
+    }
+    if structure, is_struct := runtime.type_info_base(info).variant.(^runtime.Type_Info_Struct); is_struct {
+        for i in 0 ..< int(structure.field_count) {
+            styleOver(rawptr(uintptr(under) + structure.offsets[i]), rawptr(uintptr(over) + structure.offsets[i]), structure.types[i])
+        }
+        return
+    }
+    for value in (cast([^]u8)over)[:info.size] {
+        if value == 0 { continue }
+        runtime.mem_copy(under, over, info.size)
+        break
+    }
+}
+
+// A part that is only there for the layout: a box without a fill, a border or a shadow in any state. What picks an element by the pointer looks through it
+UiPartIsEmpty :: proc(info: ^DrawInfo) -> bool {
+    if info.kind != .PART_BOX { return false }
+    style: BoxStyle = BoxResolve({cast(^BoxStyle)info.part.own, cast(^BoxStyle)info.part.base}, {})
+    if PaintIsSet(style.fill) || PaintIsSet(style.border) || PaintIsSet(style.wash) || style.shadow > 0 { return false }
+    for state in style.states {
+        if PaintIsSet(state.fill) || PaintIsSet(state.border) || PaintIsSet(state.wash) { return false }
+    }
+    return true
 }
 
 // The widget and its flags that an element declared now is a part of

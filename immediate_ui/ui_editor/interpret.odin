@@ -1,78 +1,165 @@
 package ui_editor
 
 // Runs a layout function from its source: walks the nodes and calls the real procs of the ui library, so what the editor shows is laid out and drawn by the code the program uses.
-// The state of the function is a table of sample values by field name. Every element the ui makes is noted with the node it came from.
+// The state of the function is a table of sample values by path ("title", "card.count", "items[2].name"). Every element the ui makes is noted with the node it came from.
 
 import ui ".."
+import "core:fmt"
 import "core:odin/ast"
 import "core:strconv"
 import "core:strings"
 
-Value :: union { bool, f64, string }
+// The bytes a text field edits
+SampleText :: struct {
+    bytes: [256]u8,
+    length: int,
+}
+
+// How many elements a slice or an array of the state has; the elements are entries of their own ("items[0]")
+SampleList :: struct { count: int }
+
+Value :: union { bool, f64, string, SampleList, ^SampleText }
+
+// A node of one of the documents
+NodeRef :: struct {
+    document: ^Document,
+    node: int,
+}
+
+// A variable of a loop: a value, or a place in the state
+@(private)
+Local :: struct {
+    name: string,
+    value: Value,
+    path: string,
+}
+
+LAYOUT_DEPTH :: 16          // a layout that calls itself stops here
 
 Interpreter :: struct {
-    document: ^Document,
-    layout: ^LayoutFunction,
+    project: ^Project,
+    document: ^Document,                // the layout that is shown
+    layout: string,
     state: map[string]Value,            // the sample state: read and written by the layout
-    styles: map[string]rawptr,          // the styles of the document as values, made on first use; they live until StylesForget
-    element_nodes: [dynamic]int,        // by element index of the frame: the node, NODE_NONE for none
-    problem: string,                    // the first thing that could not be run in the last frame
+    styles: map[string]any,             // the styles as values, made on first use; they live until StylesForget
+    element_nodes: [dynamic]NodeRef,    // by element index of the frame
+    problem: string,                    // the first thing that could not be run in the last frame (memory of the frame)
+
+    // while it runs
+    now: ^Document,
+    function: ^LayoutFunction,
+    prefix: string,                     // where the state of the running function is in the table: "" or "card"
+    locals: [dynamic]Local,
+    depth: int,
 }
 
-InterpreterInit :: proc(interpreter: ^Interpreter, document: ^Document, layout_name: string) -> bool {
-    interpreter.document = document
-    interpreter.layout = LayoutFind(document, layout_name)
+InterpreterInit :: proc(interpreter: ^Interpreter, project: ^Project, layout_name: string, near: ^Document = nil) -> bool {
+    document, layout := LayoutIn(project, near, layout_name)
+    if layout == nil { return false }
+    interpreter.project, interpreter.document = project, document
+    delete(interpreter.layout)
+    interpreter.layout = strings.clone(layout_name)
     StylesForget(interpreter)
-    return interpreter.layout != nil
+    return true
 }
 
-// Gives a field of the sample state a value. The table owns its names and texts: the ones of the source are gone after the next edit.
-StateSet :: proc(interpreter: ^Interpreter, field: string, value: Value) {
+// Gives a place of the sample state a value. The table owns its names and texts: the ones of the source are gone after the next edit.
+StateSet :: proc(interpreter: ^Interpreter, path: string, value: Value) {
     kept: Value = value
     if text, is_text := value.(string); is_text { kept = strings.clone(text) }
-    if old, found := &interpreter.state[field]; found {
-        if text, is_text := old.(string); is_text { delete(text) }
+    if old, found := &interpreter.state[path]; found {
+        if before, both := old.(^SampleText); both && value == Value(before) { return }
+        valueFree(old^)
         old^ = kept
         return
     }
-    interpreter.state[strings.clone(field)] = kept
+    interpreter.state[strings.clone(path)] = kept
+}
+
+@(private)
+valueFree :: proc(value: Value) {
+    #partial switch held in value {
+    case string: delete(held)
+    case ^SampleText: free(held)
+    }
+}
+
+StateClear :: proc(interpreter: ^Interpreter) {
+    for path, value in interpreter.state {
+        valueFree(value)
+        delete(path)
+    }
+    clear(&interpreter.state)
 }
 
 // The source changed: the values of the styles are read again
 StylesForget :: proc(interpreter: ^Interpreter) {
-    for _, value in interpreter.styles { free(value) }
+    for name, value in interpreter.styles {
+        free(value.data)
+        delete(name)
+    }
     clear(&interpreter.styles)
 }
 
 InterpreterFree :: proc(interpreter: ^Interpreter) {
     StylesForget(interpreter)
+    StateClear(interpreter)
     delete(interpreter.styles)
-    for field, value in interpreter.state {
-        if text, is_text := value.(string); is_text { delete(text) }
-        delete(field)
-    }
     delete(interpreter.state)
     delete(interpreter.element_nodes)
+    delete(interpreter.locals)
+    delete(interpreter.layout)
     interpreter^ = {}
 }
 
-// Declares the layout in a frame that is open (between UiBegin and UiEnd)
+// Declares the layout in a frame that is open (between UiBegin and UiEnd). Uses temporary memory, which has to live until UiRender.
 InterpreterRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context) {
     interpreter.problem = ""
+    interpreter.depth = 0
+    interpreter.prefix = ""
     clear(&interpreter.element_nodes)
-    elementsNote(interpreter, ctx, NODE_NONE)
-    childrenRun(interpreter, ctx, interpreter.layout.root)
+    clear(&interpreter.locals)
+    elementsNote(interpreter, ctx, {nil, NODE_NONE})
+    layout: ^LayoutFunction = LayoutFind(interpreter.document, interpreter.layout)
+    if layout == nil {
+        problemSay(interpreter, interpreter.layout)
+        return
+    }
+    layoutRun(interpreter, ctx, interpreter.document, layout, "")
+}
+
+@(private)
+problemSay :: proc(interpreter: ^Interpreter, what: string) {
+    if interpreter.problem == "" { interpreter.problem = what }
+}
+
+@(private)
+layoutRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, document: ^Document, layout: ^LayoutFunction, prefix: string) {
+    if interpreter.depth >= LAYOUT_DEPTH {
+        problemSay(interpreter, fmt.tprintf("%s calls itself", layout.name))
+        return
+    }
+    // the variables of the caller are not seen inside
+    before_document, before_function, before_prefix := interpreter.now, interpreter.function, interpreter.prefix
+    before_locals: [dynamic]Local = interpreter.locals
+    interpreter.locals = make([dynamic]Local, context.temp_allocator)
+    interpreter.now, interpreter.function, interpreter.prefix = document, layout, prefix
+    interpreter.depth += 1
+    childrenRun(interpreter, ctx, layout.root)
+    interpreter.depth -= 1
+    interpreter.now, interpreter.function, interpreter.prefix = before_document, before_function, before_prefix
+    interpreter.locals = before_locals
 }
 
 // The elements declared since the last note came from this node
 @(private)
-elementsNote :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, node: int) {
+elementsNote :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, node: NodeRef) {
     for len(interpreter.element_nodes) < ctx.element_count { append(&interpreter.element_nodes, node) }
 }
 
 @(private)
 childrenRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, parent: int) {
-    nodes: []Node = interpreter.document.nodes[:]
+    nodes: []Node = interpreter.now.nodes[:]
     taken: bool             // the BRANCH before an OTHERWISE was taken
     for index := nodes[parent].first_child; index != NODE_NONE; index = nodes[index].next {
         node: ^Node = &nodes[index]
@@ -83,130 +170,103 @@ childrenRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, parent: int) {
             if taken { childrenRun(interpreter, ctx, index) }
         case .OTHERWISE:
             if !taken { childrenRun(interpreter, ctx, index) }
+        case .LOOP:
+            loopRun(interpreter, ctx, index)
+        case .LAYOUT:
+            document, layout := LayoutIn(interpreter.project, interpreter.now, node.procedure)
+            if layout == nil {
+                problemSay(interpreter, node.procedure)
+                break
+            }
+            path, _ := statePath(interpreter, node.call.args[1])
+            layoutRun(interpreter, ctx, document, layout, path)
         case .CONTAINER, .WIDGET:
-            call: Call = {interpreter, ctx, node}
-            entry: ^Procedure = procedureFind(node.procedure)
-            result: Value = entry.run(&call)
-            elementsNote(interpreter, ctx, index)
-            if node.kind == .CONTAINER {
-                childrenRun(interpreter, ctx, index)
-                ui.ElementClose(ctx)
-            } else if node.target != nil && result != nil {
-                if selector, is_field := node.target.derived_expr.(^ast.Selector_Expr); is_field { StateSet(interpreter, selector.field.name, result) }
+            call: Call = {interpreter = interpreter, ctx = ctx, node = node, index = index}
+            procedureFind(node.procedure).run(&call)
+            elementsNote(interpreter, ctx, {interpreter.now, index})
+            for target, i in node.targets {
+                if i >= len(call.results) || call.results[i] == nil { continue }
+                if path, is_state := statePath(interpreter, target); is_state { StateSet(interpreter, path, call.results[i]) }
             }
         }
     }
 }
 
-// ------------------------------------------------------------------------------------------------------------------------
-// The procs of the library a layout may call
-
-Call :: struct {
-    interpreter: ^Interpreter,
-    ctx: ^ui.Context,
-    node: ^Node,
-}
-
-Procedure :: struct {
-    name: string,
-    container: bool,                    // it opens an element whose children follow
-    style: typeid,
-    style_argument: int,                // the place of the style among the arguments
-    run: proc(call: ^Call) -> Value,
-}
-
 @(private)
-PROCEDURES := [?]Procedure{
-    {"UiContainer", true, ui.BoxStyle, 2, proc(call: ^Call) -> Value {
-        // the deferred close would run at the end of this proc: the element is opened as UiContainer does and closed by childrenRun
-        ui.UiContainerOpen(call.ctx, argument(call, 1, "name", string), argumentStyle(call, 2, ui.BoxStyle))
-        return nil
-    }},
-    {"UiText", false, ui.TextStyle, 3, proc(call: ^Call) -> Value {
-        ui.UiText(call.ctx, argument(call, 1, "name", string), argument(call, 2, "text", string), argumentStyle(call, 3, ui.TextStyle))
-        return nil
-    }},
-    {"UiButton", false, ui.ButtonStyle, 6, proc(call: ^Call) -> Value {
-        return ui.UiButton(call.ctx, argument(call, 1, "name", string), disabled = argument(call, 3, "disabled", bool), text = argument(call, 5, "text", string), style = argumentStyle(call, 6, ui.ButtonStyle))
-    }},
-}
-
-@(private)
-procedureFind :: proc(name: string) -> ^Procedure {
-    for &entry in PROCEDURES {
-        if entry.name == name { return &entry }
+loopRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, index: int) {
+    node: Node = interpreter.now.nodes[index]
+    first, end: int
+    list: string
+    if range, is_range := node.over.derived_expr.(^ast.Binary_Expr); is_range {
+        first, end = int(number(interpreter, range.left)), int(number(interpreter, range.right))
+        if range.op.kind == .Range_Full { end += 1 }
+    } else {
+        list, _ = statePath(interpreter, node.over)
+        found, is_list := interpreter.state[list].(SampleList)
+        if !is_list { problemSay(interpreter, list) }
+        end = found.count
     }
-    return nil
-}
-
-// The argument at a place or with a name (`disabled = s.busy`), nil when the call does not give it
-ArgumentFind :: proc(call: ^ast.Call_Expr, place: int, name: string) -> ^ast.Expr {
-    for expression, i in call.args {
-        if field, is_field := expression.derived_expr.(^ast.Field_Value); is_field {
-            if lastName(field.field) == name { return field.value }
-        } else if i == place {
-            return expression
-        }
+    kept: int = len(interpreter.locals)
+    for i in first ..< min(end, first + 1000) {
+        element: Local = {name = node.variables[0], value = f64(i)}
+        if list != "" { element = {name = node.variables[0], path = fmt.tprintf("%s[%d]", list, i)} }
+        append(&interpreter.locals, element)
+        if node.variables[1] != "" { append(&interpreter.locals, Local{name = node.variables[1], value = f64(i - first)}) }
+        childrenRun(interpreter, ctx, index)
+        resize(&interpreter.locals, kept)
     }
-    return nil
-}
-
-@(private)
-argument :: proc(call: ^Call, place: int, name: string, $T: typeid) -> T {
-    expression: ^ast.Expr = ArgumentFind(call.node.call, place, name)
-    if expression == nil { return {} }
-    value, ok := evaluate(call.interpreter, expression).(T)
-    if !ok { call.interpreter.problem = SpanText(call.interpreter.document, spanOf(expression.expr_base)) }
-    return value
-}
-
-// The name of the style a call uses: "LOGIN" of `style = &LOGIN`
-CallStyleName :: proc(node: ^Node) -> string {
-    entry: ^Procedure = procedureFind(node.procedure)
-    if entry == nil { return "" }
-    expression: ^ast.Expr = ArgumentFind(node.call, entry.style_argument, "style")
-    if expression == nil { return "" }
-    address, is_address := expression.derived_expr.(^ast.Unary_Expr)
-    if !is_address || address.op.kind != .And { return "" }
-    return lastName(address.expr)
-}
-
-@(private)
-argumentStyle :: proc(call: ^Call, place: int, $T: typeid) -> ^T {
-    name: string = CallStyleName(call.node)
-    if name == "" { return nil }
-    interpreter: ^Interpreter = call.interpreter
-    if value, found := interpreter.styles[name]; found { return cast(^T)value }
-    style: ^StyleValue = StyleFind(interpreter.document, name)
-    if style == nil {
-        interpreter.problem = name
-        return nil
-    }
-    value: ^T = new(T)
-    if !LiteralInto(value^, style.literal) { interpreter.problem = name }
-    interpreter.styles[name] = value
-    return value
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
-// Expressions: literals, fields of the state, not, and, or, comparisons
+// Expressions: literals, places of the state, variables of loops, not, and, or, comparisons, arithmetic, UiFormat
 
+// Is this a form the interpreter runs? (Names are looked up when it runs.)
 @(private)
 expressionKnown :: proc(expression: ^ast.Expr) -> bool {
     #partial switch value in expression.derived_expr {
-    case ^ast.Basic_Lit: return true
-    case ^ast.Ident: return value.name == "true" || value.name == "false"
-    case ^ast.Selector_Expr:
-        _, plain := value.expr.derived_expr.(^ast.Ident)
-        return plain
+    case ^ast.Basic_Lit, ^ast.Ident: return true
+    case ^ast.Selector_Expr: return expressionKnown(value.expr)
+    case ^ast.Index_Expr: return expressionKnown(value.expr) && expressionKnown(value.index)
     case ^ast.Paren_Expr: return expressionKnown(value.expr)
     case ^ast.Unary_Expr: return (value.op.kind == .Not || value.op.kind == .Sub) && expressionKnown(value.expr)
     case ^ast.Binary_Expr:
         #partial switch value.op.kind {
-        case .Cmp_And, .Cmp_Or, .Cmp_Eq, .Not_Eq, .Lt, .Gt, .Lt_Eq, .Gt_Eq: return expressionKnown(value.left) && expressionKnown(value.right)
+        case .Cmp_And, .Cmp_Or, .Cmp_Eq, .Not_Eq, .Lt, .Gt, .Lt_Eq, .Gt_Eq, .Add, .Sub, .Mul, .Quo, .Mod: return expressionKnown(value.left) && expressionKnown(value.right)
         }
     }
     return false
+}
+
+// The place in the table of `s.title`, `&s.card`, `item.name`, `s.items[i]`; false when it is no place of the state
+@(private)
+statePath :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> (path: string, ok: bool) {
+    #partial switch value in expression.derived_expr {
+    case ^ast.Ident:
+        #reverse for local in interpreter.locals {
+            if local.name == value.name { return local.path, local.path != "" }
+        }
+        return interpreter.prefix, value.name == interpreter.function.state_name
+    case ^ast.Selector_Expr:
+        above: string
+        above, ok = statePath(interpreter, value.expr)
+        if !ok { return "", false }
+        return value.field.name if above == "" else fmt.tprintf("%s.%s", above, value.field.name), true
+    case ^ast.Index_Expr:
+        above: string
+        above, ok = statePath(interpreter, value.expr)
+        return fmt.tprintf("%s[%d]", above, int(number(interpreter, value.index))), ok
+    case ^ast.Slice_Expr: return statePath(interpreter, value.expr)
+    case ^ast.Paren_Expr: return statePath(interpreter, value.expr)
+    case ^ast.Unary_Expr:
+        if value.op.kind == .And { return statePath(interpreter, value.expr) }
+    }
+    return "", false
+}
+
+@(private)
+number :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> f64 {
+    result, _ := evaluate(interpreter, expression).(f64)
+    return result
 }
 
 @(private)
@@ -218,16 +278,35 @@ evaluate :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> Value {
             text, _, error := strconv.unquote_string(value.tok.text, allocator = context.temp_allocator)
             return text if error == nil else strings.trim(value.tok.text, "\"`")
         case .Integer, .Float:
-            number, _ := strconv.parse_f64(value.tok.text)
-            return number
+            result, _ := strconv.parse_f64(value.tok.text)
+            return result
         }
     case ^ast.Ident:
         if value.name == "true" { return true }
         if value.name == "false" { return false }
-    case ^ast.Selector_Expr:
-        if lastName(value.expr) == interpreter.layout.state_name { return interpreter.state[value.field.name] }
+        #reverse for local in interpreter.locals {
+            if local.name == value.name { return local.value if local.path == "" else interpreter.state[local.path] }
+        }
+    case ^ast.Selector_Expr, ^ast.Index_Expr:
+        if path, ok := statePath(interpreter, expression); ok { return interpreter.state[path] }
     case ^ast.Paren_Expr:
         return evaluate(interpreter, value.expr)
+    case ^ast.Call_Expr:
+        // the names of a loop: ui.UiFormat(ctx, "row##%d", i)
+        if lastName(value.expr) != "UiFormat" || len(value.args) < 2 { return nil }
+        format, _ := evaluate(interpreter, value.args[1]).(string)
+        arguments: [dynamic]any = make([dynamic]any, context.temp_allocator)
+        for argument in value.args[2:] {
+            #partial switch result in evaluate(interpreter, argument) {
+            case bool: append(&arguments, any(new_clone(result, context.temp_allocator)^))
+            case string: append(&arguments, any(new_clone(result, context.temp_allocator)^))
+            case f64:
+                // a whole number may be meant for %d
+                if result == f64(int(result)) && !strings.contains(format, "f") { append(&arguments, any(new_clone(int(result), context.temp_allocator)^)) } else { append(&arguments, any(new_clone(result, context.temp_allocator)^)) }
+            case: append(&arguments, any(new_clone(string("?"), context.temp_allocator)^))
+            }
+        }
+        return fmt.tprintf(format, ..arguments[:])
     case ^ast.Unary_Expr:
         inner: Value = evaluate(interpreter, value.expr)
         #partial switch value.op.kind {
@@ -235,20 +314,22 @@ evaluate :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> Value {
             truth, _ := inner.(bool)
             return !truth
         case .Sub:
-            number, _ := inner.(f64)
-            return -number
+            result, _ := inner.(f64)
+            return -result
         }
     case ^ast.Binary_Expr:
         left: Value = evaluate(interpreter, value.left)
         #partial switch value.op.kind {
         case .Cmp_And:
             a, _ := left.(bool)
+            if !a { return false }
             b, _ := evaluate(interpreter, value.right).(bool)
-            return a && b
+            return b
         case .Cmp_Or:
             a, _ := left.(bool)
+            if a { return true }
             b, _ := evaluate(interpreter, value.right).(bool)
-            return a || b
+            return b
         }
         right: Value = evaluate(interpreter, value.right)
         a, _ := left.(f64)
@@ -260,6 +341,11 @@ evaluate :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> Value {
         case .Gt: return a > b
         case .Lt_Eq: return a <= b
         case .Gt_Eq: return a >= b
+        case .Add: return a + b
+        case .Sub: return a - b
+        case .Mul: return a * b
+        case .Quo: return a / b if b != 0 else 0
+        case .Mod: return f64(int(a) % int(b)) if int(b) != 0 else 0
         }
     }
     return nil

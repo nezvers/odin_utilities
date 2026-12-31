@@ -111,6 +111,7 @@ editResolve :: proc(ctx: ^Context) {
             case .NONE, .TEXT_CARET, .TEXT_SELECTION, .HIGHLIGHT, .BACKDROP, .GRAPH_OVERLAY, .EDIT_COVER:
                 continue
             }
+            if UiPartIsEmpty(&command.info) { continue }
             area: Rect = command.info.rect
             if clip_count > 0 { area = RectIntersect(clips[clip_count - 1], area) }
             // the picked element is followed by its id when it has one: it moves and resizes with the ui

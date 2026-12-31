@@ -18,6 +18,8 @@ NodeKind :: enum u8 {
     WIDGET,         // a call without children, its result maybe kept in the state
     BRANCH,         // `if condition { ... }`
     OTHERWISE,      // the else of a BRANCH
+    LOOP,           // `for i in 0 ..< s.count { ... }`, `for item, i in s.items { ... }`
+    LAYOUT,         // a call of another layout function: `CardLayout(ctx, &s.card)`
     LOCKED,         // code the editor does not understand: shown, never run, never changed
 }
 
@@ -30,12 +32,14 @@ Node :: struct {
     kind: NodeKind,
     parent, first_child, last_child, next: int,
     procedure: string,          // "UiButton"
-    name: string,               // the name argument: "login"
+    name: string,               // the name argument: "login"; empty when the call has none or makes it while it runs
     span: Span,                 // the whole statement
     body: Span,                 // between the braces
     call: ^ast.Call_Expr,
     condition: ^ast.Expr,
-    target: ^ast.Expr,          // `s.login` of `s.login = ui.UiButton(...)`
+    targets: []^ast.Expr,       // `s.login` of `s.login = ui.UiButton(...)`, two for a text field
+    variables: [2]string,       // of a LOOP: the element, its index
+    over: ^ast.Expr,            // what a LOOP goes over
 }
 
 LayoutFunction :: struct {
@@ -53,6 +57,13 @@ StyleValue :: struct {
     span: Span,
 }
 
+// A struct of the source: the state of a layout, or a part of one
+StructType :: struct {
+    name: string,
+    type: ^ast.Struct_Type,
+    span: Span,
+}
+
 Document :: struct {
     path: string,
     source: string,
@@ -60,7 +71,13 @@ Document :: struct {
     file: ^ast.File,
     layouts: [dynamic]LayoutFunction,
     styles: [dynamic]StyleValue,
+    structs: [dynamic]StructType,
     nodes: [dynamic]Node,
+    shared: [dynamic]SharedStyle,       // shared.odin
+    shared_name: string,                // of the proc, "" without one
+    shared_parameter: string,
+    shared_span: Span,
+    shared_close: int,                  // its last brace
     failed: bool,               // the source has a syntax error: the trees are empty
 }
 
@@ -85,7 +102,11 @@ DocumentRead :: proc(document: ^Document, path: string, source: string) -> bool 
     for statement in file.decls {
         declaration, is_value := statement.derived_stmt.(^ast.Value_Decl)
         if !is_value || len(declaration.names) != 1 || len(declaration.values) != 1 { continue }
+        if type, is_struct := declaration.values[0].derived_expr.(^ast.Struct_Type); is_struct {
+            append(&document.structs, StructType{lastName(declaration.names[0]), type, spanOf(declaration.node)})
+        }
         if hasTag(declaration.docs, TAG_LAYOUT) { layoutRead(document, declaration) }
+        if hasTag(declaration.docs, TAG_SHARED) { sharedRead(document, declaration) }
         if hasTag(declaration.docs, TAG_STYLE) { styleRead(document, declaration) }
     }
     return true
@@ -110,7 +131,14 @@ StyleFind :: proc(document: ^Document, name: string) -> ^StyleValue {
     return nil
 }
 
-// The node at the end of a path of names ("card", "actions", "login"); branches have no name and are looked through. NODE_NONE when there is none.
+StructFind :: proc(document: ^Document, name: string) -> ^StructType {
+    for &type in document.structs {
+        if type.name == name { return &type }
+    }
+    return nil
+}
+
+// The node at the end of a path of names ("card", "actions", "login"); branches, loops and containers without a name are looked through, as the ids of the library do. NODE_NONE when there is none.
 NodePath :: proc(document: ^Document, layout: ^LayoutFunction, names: ..string) -> int {
     at: int = layout.root
     for name in names {
@@ -124,7 +152,7 @@ NodePath :: proc(document: ^Document, layout: ^LayoutFunction, names: ..string) 
 nodeNamed :: proc(document: ^Document, parent: int, name: string) -> int {
     for child := document.nodes[parent].first_child; child != NODE_NONE; child = document.nodes[child].next {
         node: ^Node = &document.nodes[child]
-        if node.kind == .BRANCH || node.kind == .OTHERWISE {
+        if node.kind == .BRANCH || node.kind == .OTHERWISE || node.kind == .LOOP || (node.kind == .CONTAINER && node.name == "") {
             found: int = nodeNamed(document, child, name)
             if found != NODE_NONE { return found }
         } else if node.name == name && name != "" {
@@ -233,27 +261,32 @@ callName :: proc(call: ^ast.Call_Expr) -> string {
 
 @(private)
 statementRead :: proc(document: ^Document, parent: int, statement: ^ast.Stmt) {
+    span: Span = spanOf(statement.stmt_base)
     #partial switch value in statement.derived_stmt {
     case ^ast.Expr_Stmt:
         if call, known := knownCall(value.expr, false); known {
-            nodeAdd(document, parent, {kind = .WIDGET, procedure = lastName(call.expr), name = callName(call), span = spanOf(statement.stmt_base), call = call})
+            nodeAdd(document, parent, {kind = .WIDGET, procedure = lastName(call.expr), name = callName(call), span = span, call = call})
+            return
+        }
+        if call, is_layout := layoutCall(value.expr); is_layout {
+            nodeAdd(document, parent, {kind = .LAYOUT, procedure = lastName(call.expr), span = span, call = call})
             return
         }
     case ^ast.Assign_Stmt:
-        if len(value.lhs) != 1 || len(value.rhs) != 1 || value.op.kind != .Eq { break }
+        if len(value.rhs) != 1 || value.op.kind != .Eq { break }
         if call, known := knownCall(value.rhs[0], false); known {
-            nodeAdd(document, parent, {kind = .WIDGET, procedure = lastName(call.expr), name = callName(call), span = spanOf(statement.stmt_base), call = call, target = value.lhs[0]})
+            nodeAdd(document, parent, {kind = .WIDGET, procedure = lastName(call.expr), name = callName(call), span = span, call = call, targets = value.lhs})
             return
         }
     case ^ast.If_Stmt:
         if value.init != nil || value.label != nil { break }
         if call, known := knownCall(value.cond, true); known && value.else_stmt == nil {
-            index: int = nodeAdd(document, parent, {kind = .CONTAINER, procedure = lastName(call.expr), name = callName(call), span = spanOf(statement.stmt_base), call = call})
+            index: int = nodeAdd(document, parent, {kind = .CONTAINER, procedure = lastName(call.expr), name = callName(call), span = span, call = call})
             blockRead(document, index, value.body)
             return
         }
         if !expressionKnown(value.cond) { break }
-        index: int = nodeAdd(document, parent, {kind = .BRANCH, span = spanOf(statement.stmt_base), condition = value.cond})
+        index: int = nodeAdd(document, parent, {kind = .BRANCH, span = span, condition = value.cond})
         blockRead(document, index, value.body)
         if value.else_stmt != nil {
             other: int = nodeAdd(document, parent, {kind = .OTHERWISE, span = spanOf(value.else_stmt.stmt_base)})
@@ -264,6 +297,42 @@ statementRead :: proc(document: ^Document, parent: int, statement: ^ast.Stmt) {
             }
         }
         return
+    case ^ast.Range_Stmt:
+        if value.label != nil || value.reverse || value.unroll || value.init != nil || len(value.vals) == 0 || len(value.vals) > 2 || !loopKnown(value.expr) { break }
+        node: Node = {kind = .LOOP, span = span, over = value.expr}
+        for variable, i in value.vals {
+            name: ^ast.Expr = variable
+            if address, is_address := name.derived_expr.(^ast.Unary_Expr); is_address { name = address.expr }      // `for &item in s.items`
+            node.variables[i] = lastName(name)
+        }
+        index: int = nodeAdd(document, parent, node)
+        blockRead(document, index, value.body)
+        return
     }
-    nodeAdd(document, parent, {kind = .LOCKED, span = spanOf(statement.stmt_base)})
+    nodeAdd(document, parent, {kind = .LOCKED, span = span})
+}
+
+// `CardLayout(ctx, &s.card)`: a proc that is not one of the library and takes the context and a state. Whether it is a layout of the project is known when it runs.
+@(private)
+layoutCall :: proc(expression: ^ast.Expr) -> (^ast.Call_Expr, bool) {
+    call, is_call := expression.derived_expr.(^ast.Call_Expr)
+    if !is_call || len(call.args) != 2 { return nil, false }
+    _, is_context := call.args[0].derived_expr.(^ast.Ident)
+    state: ^ast.Expr = call.args[1]
+    if address, is_address := state.derived_expr.(^ast.Unary_Expr); is_address && address.op.kind == .And { state = address.expr }
+    #partial switch _ in state.derived_expr {
+    case ^ast.Ident, ^ast.Selector_Expr, ^ast.Index_Expr:
+        return call, is_context && strings.has_suffix(lastName(call.expr), "Layout")
+    }
+    return nil, false
+}
+
+// A range of numbers, or a list of the state
+@(private)
+loopKnown :: proc(over: ^ast.Expr) -> bool {
+    if range, is_range := over.derived_expr.(^ast.Binary_Expr); is_range && (range.op.kind == .Range_Half || range.op.kind == .Range_Full) {
+        return expressionKnown(range.left) && expressionKnown(range.right)
+    }
+    _, is_field := over.derived_expr.(^ast.Selector_Expr)
+    return is_field
 }

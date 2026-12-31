@@ -96,7 +96,7 @@ FILES: [6]File = {
 LABEL_WIDTH :: 96
 // the three columns of the page and what is around them
 MARGIN :: 16
-COLUMN_GAP :: 12
+COLUMN_GAP :: 8
 
 lucide :: ui_default.LucideIcon
 

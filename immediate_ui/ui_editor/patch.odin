@@ -9,6 +9,7 @@ Patch :: struct {
     start: int,
     removed: string,
     added: string,
+    joined: bool,           // one step with the patch before it
 }
 
 History :: struct {
@@ -27,7 +28,7 @@ HistoryFree :: proc(history: ^History) {
 
 // Replaces the bytes of a span. An edit that leaves a source that does not parse is taken back: false, and nothing changed.
 SourceReplace :: proc(document: ^Document, history: ^History, span: Span, text: string) -> bool {
-    patch: Patch = {span.start, strings.clone(document.source[span.start:span.end]), strings.clone(text)}
+    patch: Patch = {start = span.start, removed = strings.clone(document.source[span.start:span.end]), added = strings.clone(text)}
     if !sourceApply(document, patch.start, len(patch.removed), patch.added) {
         sourceApply(document, patch.start, len(patch.added), patch.removed)
         delete(patch.removed)
@@ -47,16 +48,22 @@ SourceReplace :: proc(document: ^Document, history: ^History, span: Span, text: 
 
 Undo :: proc(document: ^Document, history: ^History) -> bool {
     if history.done == 0 { return false }
-    history.done -= 1
-    patch: Patch = history.patches[history.done]
-    return sourceApply(document, patch.start, len(patch.added), patch.removed)
+    for {
+        history.done -= 1
+        patch: Patch = history.patches[history.done]
+        if !sourceApply(document, patch.start, len(patch.added), patch.removed) { return false }
+        if !patch.joined || history.done == 0 { return true }
+    }
 }
 
 Redo :: proc(document: ^Document, history: ^History) -> bool {
     if history.done == len(history.patches) { return false }
-    patch: Patch = history.patches[history.done]
-    history.done += 1
-    return sourceApply(document, patch.start, len(patch.removed), patch.added)
+    for {
+        patch: Patch = history.patches[history.done]
+        history.done += 1
+        if !sourceApply(document, patch.start, len(patch.removed), patch.added) { return false }
+        if history.done == len(history.patches) || !history.patches[history.done].joined { return true }
+    }
 }
 
 @(private)
@@ -71,7 +78,7 @@ sourceApply :: proc(document: ^Document, start: int, length: int, text: string) 
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
-// Fields of a style: a path is "gap" or "box.fill"
+// Fields of a style: a path is "gap", "box.fill" or "box.states.HOVER.fill"
 
 // The expression a style gives a field, nil when it does not set it (the value is inherited). The deepest literal on the way and how much of the path it covers come with it.
 StyleField :: proc(style: ^StyleValue, path: string) -> (value: ^ast.Expr, inside: ^ast.Comp_Lit, rest: string) {
@@ -93,7 +100,9 @@ StyleField :: proc(style: ^StyleValue, path: string) -> (value: ^ast.Expr, insid
 literalField :: proc(literal: ^ast.Comp_Lit, name: string) -> ^ast.Field_Value {
     for element in literal.elems {
         pair, is_pair := element.derived_expr.(^ast.Field_Value)
-        if is_pair && lastName(pair.field) == name { return pair }
+        if !is_pair { continue }
+        if lastName(pair.field) == name { return pair }
+        if implicit, is_implicit := pair.field.derived_expr.(^ast.Implicit_Selector_Expr); is_implicit && implicit.field.name == name { return pair }
     }
     return nil
 }
@@ -110,13 +119,22 @@ StyleSet :: proc(document: ^Document, history: ^History, style_name: string, pat
     depth: int
     for part in strings.split(rest, ".", context.temp_allocator) {
         if depth > 0 { strings.write_string(&builder, "{") }
+        // the states are a list by the names of an enum: `states = #partial {.HOVER = {...}}`
+        if stateName(part) { strings.write_string(&builder, ".") }
         strings.write_string(&builder, part)
         strings.write_string(&builder, " = ")
+        if part == "states" { strings.write_string(&builder, "#partial ") }
         depth += 1
     }
     strings.write_string(&builder, text)
     for _ in 1 ..< depth { strings.write_string(&builder, "}") }
     return literalAppend(document, history, inside, strings.to_string(builder))
+}
+
+// Is this part of a path a state (HOVER)? Fields are written in small letters
+@(private)
+stateName :: proc(part: string) -> bool {
+    return part != "" && part[0] >= 'A' && part[0] <= 'Z'
 }
 
 // Adds a field at the end of a literal: on a line of its own when the literal has one field per line

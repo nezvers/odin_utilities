@@ -671,14 +671,8 @@ textColor :: proc(theme: ^Theme, info: ^ui.DrawInfo) -> ui.Color {
 DrawPanel :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
-    raised: bool = ui.DrawInfoHasTag(info, "popup")
-    switch info.name {
-    case "tooltip", "dropdown", "combo", "menu", "drag":
-        raised = true
-    }
+    variant: ui.PanelVariant = ui.PanelVariantOf(info)
     if .PANEL in ctx.style.parts.kinds {
-        variant: ui.PanelVariant = .RAISED if raised else .CARD
-        if ui.DrawInfoHasTag(info, "bubble") { variant = .BUBBLE_MINE if ui.DrawInfoHasTag(info, "mine") else .BUBBLE } else if info.name == "code" { variant = .CODE }
         DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, &ctx.style.parts.panel[variant]}, flat = ui.DrawInfoHasTag(info, "flat"))
         return
     }
@@ -693,6 +687,7 @@ DrawPanel :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         FillRoundedBorder(painter, info.rect, theme.rounding, theme.track, theme.border_soft, theme.border_width, theme.max_radius)
         return
     }
+    raised: bool = variant == .RAISED
     radius: f32 = ui.RoundedRadius(info.rect, theme.panel_rounding, theme.max_radius if raised else theme.panel_max_radius)
     if !ui.DrawInfoHasTag(info, "flat") { Shadow(painter, info.rect, radius, 1.4 if raised else 1) }
     FillRoundedBorder(painter, info.rect, theme.panel_rounding, theme.surface_high if raised else theme.panel, theme.border if raised else theme.border_soft, theme.border_width, theme.max_radius if raised else theme.panel_max_radius)

@@ -55,11 +55,12 @@ expectSame :: proc(t: ^testing.T, compiled: ^ui.Context, interpreted: ^ui.Contex
 
 @(test)
 test_the_editor_shows_what_the_program_shows :: proc(t: ^testing.T) {
-    document: Document
-    testing.expect(t, DocumentRead(&document, "login.odin", EXAMPLE))
-    defer DocumentFree(&document)
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "login.odin", EXAMPLE)
+    testing.expect(t, !document.failed)
     interpreter: Interpreter
-    testing.expect(t, InterpreterInit(&interpreter, &document, "LoginLayout"))
+    testing.expect(t, InterpreterInit(&interpreter, &project, "LoginLayout"))
     defer InterpreterFree(&interpreter)
     compiled, interpreted: ^Bench = benchMake(), benchMake()
     defer { free(compiled); free(interpreted) }
@@ -95,11 +96,11 @@ test_the_editor_shows_what_the_program_shows :: proc(t: ^testing.T) {
 
 @(test)
 test_a_label_inside_of_a_button_is_an_element_of_its_own :: proc(t: ^testing.T) {
-    document: Document
-    DocumentRead(&document, "login.odin", EXAMPLE)
-    defer DocumentFree(&document)
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "login.odin", EXAMPLE)
     interpreter: Interpreter
-    InterpreterInit(&interpreter, &document, "LoginLayout")
+    InterpreterInit(&interpreter, &project, "LoginLayout")
     defer InterpreterFree(&interpreter)
     StateSet(&interpreter, "title", "Welcome")
     bench: ^Bench = benchMake()
@@ -107,11 +108,11 @@ test_a_label_inside_of_a_button_is_an_element_of_its_own :: proc(t: ^testing.T) 
     ui.UiBegin(&bench.ctx, {}, 1.0 / 60, {400, 300}, &bench.style)
     InterpreterRun(&interpreter, &bench.ctx)
     ui.UiEnd(&bench.ctx)
-    login: int = NodePath(&document, LayoutFind(&document, "LoginLayout"), "card", "actions", "login")
+    login: int = NodePath(document, LayoutFind(document, "LoginLayout"), "card", "actions", "login")
     testing.expect(t, login != NODE_NONE)
     boxes, labels: int
     for node, i in interpreter.element_nodes {
-        if node != login { continue }
+        if node.node != login { continue }
         element: ^ui.Element = &bench.ctx.elements[i]
         if element.is_text {
             labels += 1
@@ -127,9 +128,9 @@ test_a_label_inside_of_a_button_is_an_element_of_its_own :: proc(t: ^testing.T) 
 
 @(test)
 test_an_edit_changes_only_its_bytes_and_undo_brings_them_back :: proc(t: ^testing.T) {
-    document: Document
-    DocumentRead(&document, "login.odin", EXAMPLE)
-    defer DocumentFree(&document)
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "login.odin", EXAMPLE)
     history: History
     defer HistoryFree(&history)
     interpreter: Interpreter
@@ -137,8 +138,8 @@ test_an_edit_changes_only_its_bytes_and_undo_brings_them_back :: proc(t: ^testin
     StateSet(&interpreter, "title", "Welcome")
     bench: ^Bench = benchMake()
     defer free(bench)
-    show :: proc(bench: ^Bench, interpreter: ^Interpreter, document: ^Document) -> (login: ui.Rect, cancel: ui.Rect) {
-        InterpreterInit(interpreter, document, "LoginLayout")
+    show :: proc(bench: ^Bench, interpreter: ^Interpreter, project: ^Project) -> (login: ui.Rect, cancel: ui.Rect) {
+        InterpreterInit(interpreter, project, "LoginLayout")
         ui.UiBegin(&bench.ctx, {}, 1.0 / 60, {400, 300}, &bench.style)
         InterpreterRun(interpreter, &bench.ctx)
         ui.UiEnd(&bench.ctx)
@@ -146,32 +147,32 @@ test_an_edit_changes_only_its_bytes_and_undo_brings_them_back :: proc(t: ^testin
         cancel, _ = ui.UiElementRect(&bench.ctx, ui.UiIdPath("card", "actions", "cancel"))
         return
     }
-    login, cancel := show(bench, &interpreter, &document)
+    login, cancel := show(bench, &interpreter, &project)
     testing.expect(t, cancel.x > login.x && cancel.y == login.y, "side by side")
 
     // a value that is there: horizontal to vertical
-    testing.expect(t, StyleSet(&document, &history, "ACTIONS", "direction", ".VERTICAL"))
-    login, cancel = show(bench, &interpreter, &document)
+    testing.expect(t, StyleSet(document, &history, "ACTIONS", "direction", ".VERTICAL"))
+    login, cancel = show(bench, &interpreter, &project)
     testing.expect(t, cancel.x == login.x && cancel.y > login.y, "one under the other")
     // a value that was inherited: added to the literal on one line, then to one with a line for each field (its comment stays)
-    testing.expect(t, StyleSet(&document, &history, "ACTIONS", "align_x", ".RIGHT"))
-    _, cancel = show(bench, &interpreter, &document)
-    login, _ = show(bench, &interpreter, &document)
+    testing.expect(t, StyleSet(document, &history, "ACTIONS", "align_x", ".RIGHT"))
+    _, cancel = show(bench, &interpreter, &project)
+    login, _ = show(bench, &interpreter, &project)
     testing.expect_value(t, cancel.x + cancel.z, login.x + login.z)
-    testing.expect(t, StyleSet(&document, &history, "LOGIN", "icon.size", "12"))
-    testing.expect(t, StyleSet(&document, &history, "CARD", "gap", "20"))
-    testing.expect(t, StyleReset(&document, &history, "CARD", "shadow"))
-    testing.expect(t, StyleReset(&document, &history, "LOGIN", "box.wash"))
-    testing.expect(t, !StyleReset(&document, &history, "LOGIN", "box.gap"), "it was not set")
+    testing.expect(t, StyleSet(document, &history, "LOGIN", "icon.size", "12"))
+    testing.expect(t, StyleSet(document, &history, "CARD", "gap", "20"))
+    testing.expect(t, StyleReset(document, &history, "CARD", "shadow"))
+    testing.expect(t, StyleReset(document, &history, "LOGIN", "box.wash"))
+    testing.expect(t, !StyleReset(document, &history, "LOGIN", "box.gap"), "it was not set")
     expected: string = "    box = {fill = {role = .ACCENT}, width = {kind = .FIXED, min = 120, max = 120}},      // wider than its text\n    label = {ink = {role = .ACCENT_TEXT}},\n    icon = {size = 12},\n}"
     testing.expect(t, contains(document.source, expected), document.source)
     // an edit that breaks the source is refused
     before: int = len(document.source)
-    testing.expect(t, !StyleSet(&document, &history, "CARD", "gap", "}{"))
+    testing.expect(t, !StyleSet(document, &history, "CARD", "gap", "}{"))
     testing.expect_value(t, len(document.source), before)
-    for Undo(&document, &history) {}
+    for Undo(document, &history) {}
     testing.expect(t, document.source == EXAMPLE, "undo gives the bytes back")
-    for Redo(&document, &history) {}
+    for Redo(document, &history) {}
     testing.expect(t, contains(document.source, expected))
 }
 
