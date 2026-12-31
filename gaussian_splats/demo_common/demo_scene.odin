@@ -29,6 +29,8 @@ demo_scene: kit.Demo = {
 CAST_MEASURE :: #config(CAST_MEASURE, false)
 // with `CAST_MEASURE`: `-define:MEASURE_HALF=true` times the splats at half size against full size instead (shadows on)
 MEASURE_HALF :: #config(MEASURE_HALF, false)
+// with `CAST_MEASURE`: `-define:MEASURE_CULL=true` looks at the garden through a 6 degree field and times the cast set (only the splats whose shadow can fall into the view) against the whole cloud
+MEASURE_CULL :: #config(MEASURE_CULL, false)
 
 CLOUD_MAX :: 12000      // the garden is 11 400 splats
 BACKGROUND :: [4]u8{12, 14, 22, 255}
@@ -37,7 +39,7 @@ VIEW_H :: 720
 SOFTNESS :: 0.3
 NEAR :: 0.1
 FAR :: 200.0
-FOV_DEGREES :: 47.0
+FOV_DEGREES :: 6.0 when MEASURE_CULL else 47.0
 TARGET :: Vec3{0, 1.3, 0}
 DISTANCE :: 9.0
 ELEVATION :: 0.3
@@ -73,6 +75,7 @@ State :: struct {
     soft:         bool,   // S: they fade near the shapes, else they are cut at them
     casting:      bool,   // C: they cast a shadow
     half:         bool,   // H: they go into the half size pass
+    cull:         bool,   // the cast set is the splats whose shadow can fall into the view (else the whole cloud)
     measure:      rscene.CastMeasure,
     measuring:    bool,
     drawer_ready: bool,
@@ -98,7 +101,7 @@ init :: proc(ctx: ^kit.Context) {
     state.settings.dither = false
     state.count = sceneProcedural(cloud[:])
     state.azimuth = 0.6
-    state.splats_on, state.soft, state.casting = true, true, true
+    state.splats_on, state.soft, state.casting, state.cull = true, true, true, true
     state.drawer_ready = splats_scene_drawer.init != nil && splats_scene_drawer.init()
 }
 
@@ -160,10 +163,10 @@ draw :: proc(ctx: ^kit.Context) {
         inputs: SplatsSceneInputs = {
             scene = &state.scene, frame = state.frame, sky = &state.sky, shadow = .CASCADED, ao_auto = &state.ao_auto,
             all = cloud[:state.count], projected = projected[:state.visible], view = splat_view,
-            softness = SOFTNESS if state.soft else 0, casts = state.casting, half = state.half,
+            softness = SOFTNESS if state.soft else 0, casts = state.casting, half = state.half, cull = state.cull,
         }
         if state.splats_on { inputs.order = order[:state.visible] }
-        timed: bool = state.measuring && rscene.CastMeasureBegin(&state.measure, &state.half if MEASURE_HALF else &state.casting)
+        timed: bool = state.measuring && rscene.CastMeasureBegin(&state.measure, &state.half if MEASURE_HALF else &state.cull if MEASURE_CULL else &state.casting)
         inputs.casts = state.casting
         if timed {
             splats_scene_drawer.wait()
@@ -283,7 +286,9 @@ measure_script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         state.measuring = false
         if !state.drawer_ready { return true }
-        if MEASURE_HALF {
+        if MEASURE_CULL {
+            rscene.CastMeasureReport(&state.measure, "splats scene, cast set in a narrow view", splats_scene_drawer.name, {VIEW_W, VIEW_H}, "whole cloud", "in reach of the view")
+        } else if MEASURE_HALF {
             rscene.CastMeasureReport(&state.measure, "splats scene, splats half size", splats_scene_drawer.name, {VIEW_W, VIEW_H}, "full size", "half size")
         } else {
             rscene.CastMeasureReport(&state.measure, "splats scene, splat casting", splats_scene_drawer.name, {VIEW_W, VIEW_H})
