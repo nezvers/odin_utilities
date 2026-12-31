@@ -159,6 +159,12 @@ text :: proc(wanted: string) -> bool {
     return false
 }
 
+// Is there a row with this label, also one that is scrolled out of view?
+hasRow :: proc(label: string) -> bool {
+    for &element in state.ctx.elements[:state.ctx.element_count] { if element.is_text && element.text.text == label { return true } }
+    return false
+}
+
 // Aims at a widget by the end of its name path: `row` is the text of the row it is in, `offset` how far right of that text it is
 beside :: proc(wanted: string, offset: f32) -> bool {
     if !text(wanted) { return false }
@@ -282,10 +288,10 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Tap(.ESCAPE),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("login") && editor_lib.SelectionPart(&state.editor) == "" }, "Escape selects the button"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("login") && editor_lib.SelectionPart(&state.editor) == "" && hasRow("Padding") && !hasRow("Gap") }, "Escape selects the button, which has no children and no gap"),
     kit.Tap(.ESCAPE),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("actions") && rectOf("login").x < rectOf("cancel").x }, "and once more the container of the button"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("actions") && hasRow("Gap") && rectOf("login").x < rectOf("cancel").x }, "and once more the container of the button"),
 
     // direction and alignment
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Vertical") }, "the switch of the direction"),
@@ -760,6 +766,12 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { document := state.editor.interpreter.document; editor_lib.SelectNode(&state.editor, document.nodes[nodeFind("label")].parent); editor_lib.RequestCommand(&state.editor, .MOVE_UP); return rectOf("icon").x < rectOf("label").x }, "the text is moved before the picture"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("label").x < rectOf("icon").x }, "and is there"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for &node, i in state.editor.interpreter.document.nodes { if node.procedure == "UiWidget" { editor_lib.SelectNode(&state.editor, i) } }
+        return true
+    }, "the box around both"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return hasRow("Gap") }, "has the gap between them"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("label")); editor_lib.RequestProperty(&state.editor, "size", f32(20)); return true }, "its size"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("SHARED_BUTTON") && rectOf("label").w >= 20 && source("s.label.own, s.label.base") }, "is the one of every button"),

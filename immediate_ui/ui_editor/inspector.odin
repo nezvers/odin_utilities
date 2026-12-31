@@ -685,7 +685,7 @@ sizeRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string
 @(private)
 boxSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^Node) {
     kind: ui.StyleKind = editor.canvas.elements[part.element].decl.draw.kind if part.element != NODE_NONE else .NONE
-    if !(editor.shared && (kind == .PANEL || kind == .MENU_BAR)) { layoutSections(editor, ctx, part, kind == .SEPARATOR || kind == .TEXT_FIELD || kind == .TEXT_AREA) }
+    if !(editor.shared && (kind == .PANEL || kind == .MENU_BAR)) { layoutSections(editor, ctx, part, node, kind == .SEPARATOR || kind == .TEXT_FIELD || kind == .TEXT_AREA) }
 
     sectionOpen(editor, ctx, "Paint")
     line: bool = kind == .SEPARATOR             // nothing happens to it
@@ -708,13 +708,13 @@ boxSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^No
 }
 
 @(private)
-layoutSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, alone: bool) {
+layoutSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^Node, alone: bool) {
     sectionOpen(editor, ctx, "Layout")
     if alone {
         sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
     } else {
         directionRows(editor, ctx, part)
-        numberRow(editor, ctx, part, "Gap", "gap", help = "The free room between two children")
+        if gapShown(part, node) { numberRow(editor, ctx, part, "Gap", "gap", help = "The free room between two children") }
         sidesRows(editor, ctx, part, "Padding", "padding", 0, "The free room between the edge of the box and what is in it")
         sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
     }
@@ -724,6 +724,15 @@ layoutSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, alone:
     sizeRow(editor, ctx, part, "Height", "height")
     choiceRow(editor, ctx, part, "Place", "place")
     if held, _ := PropertyRead(part, "place"); held.(ui.PartPlace) == .OVER { choiceRow(editor, ctx, part, "Anchor", "anchor", false) }
+}
+
+// The gap is about the children of a container. A widget has none here: the room between its picture and its text is the gap of the box in its own layout ("Made by"), and the box of a
+// section that opens or of a menu is its title. One that the source sets anyway is shown, so that it can be taken away.
+@(private)
+gapShown :: proc(part: ^PartRef, node: ^Node) -> bool {
+    if node.kind == .CONTAINER && (part.path == "" || node.procedure == "UiWidget") { return true }
+    _, origin := PropertyRead(part, "gap")
+    return origin == .OWN
 }
 
 HELP_MARGIN :: "The free room around it, outside of its background and border. Below zero it is pulled over its neighbor"
