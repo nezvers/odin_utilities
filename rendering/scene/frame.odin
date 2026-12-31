@@ -58,6 +58,8 @@ Settings :: struct {
     // is shaded once. Steam Deck, box3d Large Pyramid, AO off / High: raylib 2.82 -> 2.50 / 6.37 -> 6.02 ms, Karl2D GL 2.83 -> 2.45 / 6.61
     // -> 6.27; a desktop GPU 0.03 to 0.05 ms
     msaa_prepass: bool,
+    // true: the drawers write no tile masks for the local lights (lights.odin), every pixel loops over every light (for comparing the two)
+    light_tiles_off: bool,
 }
 
 SETTINGS_DEFAULT :: Settings{sun_dir = SUN_DIRECTION, sun_strength = SUN_STRENGTH, exposure = EXPOSURE_EV, saturation = SATURATION, turbidity = rlight.SKY_TURBIDITY, ibl = true, ao = true, ao_quality = .High, float_target = true, msaa = true, dither = true, msaa_prepass = true}
@@ -107,6 +109,7 @@ Frame :: struct {
     gtao:         rlight.GtaoSettings,
     lights:       [LIGHTS_MAX]Light,    // local lights (lights.odin, `FrameLightAdd`)
     light_count:  int,
+    light_tiles_off: bool,              // `Settings.light_tiles_off`
 }
 
 // The frame of `view` under `settings`; bakes the sky light into `sky` when the sun or the turbidity moved
@@ -134,6 +137,7 @@ FrameMake :: proc(view: View, settings: Settings, sky: ^Sky) -> (frame: Frame) {
     frame.msaa = settings.msaa
     frame.dither = settings.dither
     frame.msaa_prepass = settings.msaa_prepass
+    frame.light_tiles_off = settings.light_tiles_off
     frame.gtao = rlight.GTAO_DEFAULT
     frame.gtao.quality = settings.ao_quality
     frame.ao_resolution = settings.ao_resolution

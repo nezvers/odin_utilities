@@ -451,6 +451,11 @@ sceneDrawSky :: proc(r: ^SceneDrawer, frame: rscene.Frame, aspect: f32) {
     k2.r3d_draw_buffer(r.triangle, material, r.sky_buffer, 1)
 }
 
+// The tile masks of the local lights (rendering/scene lights.odin), rows of the sky atlas written each frame; one set for every drawer, as
+// SceneDraw uploads it at once. Whether the fragment rows count from the bottom of the picture:
+light_tile_texels: [rscene.SKY_WIDTH * rscene.TILES_ROWS_MAX][4]f32
+LIGHT_TILES_FLIP :: k2.RENDER_BACKEND_NAME == "gl"
+
 // Draws the scene of `inputs` into the drawer's render texture of `width` x `height` (made again when the size changes) over `background`
 // and answers its texture (row 0 on top).
 SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, background: k2.Color) -> ^k2.Texture {
@@ -463,8 +468,12 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         r.ibl_version = frame.ibl_version
     }
     // the local lights are a row of the atlas, written every frame
-    lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame)
+    tiles: rscene.LightTiles = rscene.LightTilesMake(frame, width, height, LIGHT_TILES_FLIP, light_tile_texels[:])
+    lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame, tiles)
     k2.update_texture(r.ibl, slice.to_bytes(lights[:]), {0, rscene.LIGHTS_ROW, rscene.LIGHTS_TEXELS, 1})
+    if tiles.size > 0 {
+        k2.update_texture(r.ibl, slice.to_bytes(light_tile_texels[:rscene.SKY_WIDTH * tiles.grid_h]), {0, rscene.TILES_ROW, rscene.SKY_WIDTH, f32(tiles.grid_h)})
+    }
     camera: k2.R3d_Camera = {position = frame.eye, target = frame.target, up = frame.up, fov_y_degrees = frame.fov_degrees, near = frame.near, far = frame.far}
     environment: k2.R3d_Environment = k2.r3d_environment_default()
     environment.sun_direction = frame.sun_dir

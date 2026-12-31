@@ -248,3 +248,37 @@ lightTexelsTest :: proc(t: ^testing.T) {
     testing.expect(t, !FrameLightAdd(&frame, Light{}))
     testing.expect_value(t, frame.light_count, LIGHTS_MAX)
 }
+
+@(test)
+lightTilesTest :: proc(t: ^testing.T) {
+    sky: Sky
+    pixels: [][4]f32 = make([][4]f32, SKY_WIDTH * SKY_HEIGHT)
+    defer delete(pixels)
+    SkyInit(&sky, pixels)
+    view: View = {eye = {0, 0, 0}, right = {1, 0, 0}, up = {0, 1, 0}, back = {0, 0, 1}, fov = 1.0, near = 0.1, far = 100}
+    frame: Frame = FrameMake(view, SETTINGS_DEFAULT, &sky)
+    texels: [][4]f32 = make([][4]f32, SKY_WIDTH * TILES_ROWS_MAX)
+    defer delete(texels)
+    // few lights: no tiles
+    testing.expect(t, FrameLightAdd(&frame, Light{position = {0, 0, -5}, range = 1}))
+    testing.expect_value(t, LightTilesMake(frame, 1280, 720, false, texels).size, 0)
+    // one small light straight ahead lights the middle tiles and none at the corners; a light behind the camera none
+    for _ in 0 ..< TILES_MIN_LIGHTS { _ = FrameLightAdd(&frame, Light{position = {0, 0, 5}, range = 1}) }
+    tiles: LightTiles = LightTilesMake(frame, 1280, 720, false, texels)
+    testing.expect_value(t, tiles.size, TILE_SIZE_MIN)
+    testing.expect_value(t, tiles.grid_w, 80)
+    testing.expect_value(t, tiles.grid_h, 45)
+    centre: [4]f32 = texels[22 * SKY_WIDTH + 40]
+    testing.expect_value(t, centre[0], 1)   // the first light only
+    testing.expect_value(t, texels[0], [4]f32{})
+    testing.expect_value(t, texels[44 * SKY_WIDTH + 79], [4]f32{})
+    // an unlimited light reaches every tile, a light with the tiles switched off gives none
+    frame.light_count = 0
+    _ = FrameLightAdd(&frame, Light{position = {0, 0, 0}})
+    for _ in 0 ..< TILES_MIN_LIGHTS { _ = FrameLightAdd(&frame, Light{position = {0, 0, -5}, range = 1}) }
+    _ = LightTilesMake(frame, 1280, 720, false, texels)
+    testing.expect_value(t, texels[0][0], 1)
+    testing.expect_value(t, texels[44 * SKY_WIDTH + 79][0], 1)
+    frame.light_tiles_off = true
+    testing.expect_value(t, LightTilesMake(frame, 1280, 720, false, texels).size, 0)
+}

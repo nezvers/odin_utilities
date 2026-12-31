@@ -138,7 +138,9 @@ State :: struct {
     walk_time:   f32,
     sample:      rsamples.Sample,  // the Bumpy sample behind the torus model
     hook:        bool,             // the markers drawn through the drawer's hook
-    hook_pixels: [4][]u8,          // the drawer's picture without and with the markers (0, 1), without and with the lamp (2, 3)
+    hook_pixels: [6][]u8,          // the drawer's picture without and with the markers (0, 1), without and with the lamp (2, 3), 16 lights with and without tiles (4, 5)
+    walk_hold:   bool,             // the Adventurer stands still (two pictures to compare)
+    lights_extra: int,             // lights added to the frame for the tile check
     lamp:        bool,             // L: a warm point light above the markers' corner of the ground
 }
 
@@ -252,7 +254,7 @@ modelsLoad :: proc() {
 
 // One frame of the Adventurer's walk, on the CPU and to the drawer
 walkStep :: proc() {
-    if !state.has_animation { return }
+    if !state.has_animation || state.walk_hold { return }
     state.walk_time += 1.0 / 60
     rgltf.ModelAnimate(&state.animated, state.walk, state.walk_time)
     m: ^SceneModelData = &state.models[SLOT_ADVENTURER]
@@ -389,7 +391,7 @@ draw :: proc(ctx: ^kit.Context) {
     timed: bool = state.measuring && rscene.MeasureBegin(&state.measure, &state.settings)
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
     if state.lamp { _ = rscene.FrameLightAdd(&state.frame, LAMP) }
-    for i := 0; i < LIGHTS_STRESS; i += 1 {
+    for i := 0; i < LIGHTS_STRESS + state.lights_extra; i += 1 {
         // a grid of small lights over the ground, for the measure of the plain loop over many lights
         gx: f32 = f32(i % 8) - 3.5
         gz: f32 = f32(i / 8) - 3.5
@@ -620,6 +622,26 @@ script: []kit.Step = {
     kit.Capture("scene_lamp"),
     kit.Wait(1),
     kit.Tap(.L),
+    kit.Wait(2),
+    // many lights: the picture with the screen tiles equals the one of the plain loop over every light
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.lights_extra = 24; state.walk_hold = true; state.settings.light_tiles_off = false; return true }, "24 small lights are added with the tiles on"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.read == nil || hookRead(ctx, 4) }, "the picture with the tiles is read"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.settings.light_tiles_off = true; return true }, "the tiles are switched off"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !ready() || scene_drawer.read == nil { return true }
+        if !hookRead(ctx, 5) { return false }
+        differ, lit: int
+        a, b, c: []u8 = state.hook_pixels[4], state.hook_pixels[5], state.hook_pixels[2]
+        for i in 0 ..< len(a) {
+            if abs(int(a[i]) - int(b[i])) > 1 { differ += 1 }
+            if abs(int(a[i]) - int(c[i])) > 8 { lit += 1 }
+        }
+        fmt.printfln("[DEMO TEST] light tiles: %v of %v bytes differ from the plain loop, %v differ from no lights", differ, len(a), lit)
+        return lit > len(a) / 100 && differ <= len(a) / 2000
+    }, "the lights change the picture, and the screen tiles give the picture of the plain loop"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.lights_extra = 0; state.walk_hold = false; state.settings.light_tiles_off = false; return true }, "the extra lights are taken away"),
     kit.Wait(2),
     // the camera turns with the left button
     kit.Drag({760, 400}, {900, 380}, 20),

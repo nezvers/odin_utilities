@@ -94,27 +94,46 @@ float r_shadow(float3 world, float3 eye, float3 N, float n_dot_l) {
 // The frame's local lights (rendering/scene lights.odin): a row of the atlas, texel 0 the count, then three texels a light. glTF's
 // KHR_lights_punctual: inverse square windowed to the range, a spot's cone smoothed by its angle scale and offset. No shadows.
 static const int R_LIGHTS_ROW = 162;
+static const int R_TILES_ROW = 163;
 
+float3 r_local_light(int i, float3 world, float3 N, float3 V, float3 base, float metallic, float roughness) {
+	float4 a = R_IBL_TEXEL(int2(1 + 3 * i, R_LIGHTS_ROW));
+	float4 b = R_IBL_TEXEL(int2(2 + 3 * i, R_LIGHTS_ROW));
+	float4 c = R_IBL_TEXEL(int2(3 + 3 * i, R_LIGHTS_ROW));
+	float3 to_light = a.xyz - world;
+	float d2 = max(dot(to_light, to_light), 1e-4);
+	float3 L = to_light * rsqrt(d2);
+	float falloff = 1.0 / d2;
+	if (a.w > 0.0) {
+		float ratio = d2 / (a.w * a.w);
+		float window = saturate(1.0 - ratio * ratio);
+		falloff *= window * window;
+	}
+	float cone = saturate(dot(c.xyz, -L) * b.w + c.w);
+	falloff *= b.w > 0.0 ? cone * cone : 1.0;
+	if (falloff > 0.0) {
+		return brdf_evaluate(N, V, L, b.rgb * falloff, base, metallic, roughness);
+	}
+	return float3(0.0, 0.0, 0.0);
+}
+
+// the same as shapes.glsl: texel 0 holds the count, the tile size, the tiles in a row, the height of a bottom up target; `r_pixel` is the pixel
 float3 r_local_lights(float3 world, float3 N, float3 V, float3 base, float metallic, float roughness) {
-	int count = int(R_IBL_TEXEL(int2(0, R_LIGHTS_ROW)).x + 0.5);
+	float4 head = R_IBL_TEXEL(int2(0, R_LIGHTS_ROW));
+	int count = int(head.x + 0.5);
 	float3 total = float3(0.0, 0.0, 0.0);
-	[loop] for (int i = 0; i < count; i++) {
-		float4 a = R_IBL_TEXEL(int2(1 + 3 * i, R_LIGHTS_ROW));
-		float4 b = R_IBL_TEXEL(int2(2 + 3 * i, R_LIGHTS_ROW));
-		float4 c = R_IBL_TEXEL(int2(3 + 3 * i, R_LIGHTS_ROW));
-		float3 to_light = a.xyz - world;
-		float d2 = max(dot(to_light, to_light), 1e-4);
-		float3 L = to_light * rsqrt(d2);
-		float falloff = 1.0 / d2;
-		if (a.w > 0.0) {
-			float ratio = d2 / (a.w * a.w);
-			float window = saturate(1.0 - ratio * ratio);
-			falloff *= window * window;
-		}
-		float cone = saturate(dot(c.xyz, -L) * b.w + c.w);
-		falloff *= b.w > 0.0 ? cone * cone : 1.0;
-		if (falloff > 0.0) {
-			total += brdf_evaluate(N, V, L, b.rgb * falloff, base, metallic, roughness);
+	int tile = int(head.y + 0.5);
+	if (tile == 0) {
+		[loop] for (int i = 0; i < count; i++) { total += r_local_light(i, world, N, V, base, metallic, roughness); }
+		return total;
+	}
+	float y = head.w > 0.0 ? head.w - r_pixel.y : r_pixel.y;
+	int2 t = int2(int(r_pixel.x), int(y)) / tile;
+	float3 words = R_IBL_TEXEL(int2(t.x, R_TILES_ROW + t.y)).xyz;
+	[loop] for (int w = 0; w < 3; w++) {
+		int bits = int(words[w] + 0.5);
+		[loop] for (int i = w * 22; bits != 0; i++, bits >>= 1) {
+			if ((bits & 1) != 0) { total += r_local_light(i, world, N, V, base, metallic, roughness); }
 		}
 	}
 	return total;
