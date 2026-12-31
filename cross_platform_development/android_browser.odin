@@ -126,7 +126,7 @@ AndroidFirefoxFirstRun :: proc(adb: string, device: Android_Device) -> string {
 
 // The page that wraps the built one: same origin (an iframe of `index.html`), it looks every 100 ms at `odinStarted` of the inner window and prints the verdict as one console line
 PageCheckWrapper :: proc(timeout_ms: int) -> string {
-    text :: `<!DOCTYPE html><html><body style="margin:0"><iframe id="page" src="index.html" style="border:0;width:100vw;height:100vh"></iframe><script>
+    text :: `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0"><iframe id="page" src="index.html" style="border:0;width:100vw;height:100vh"></iframe><script>
 var waited = 0;
 var timer = setInterval(function () {
   waited += 100;
