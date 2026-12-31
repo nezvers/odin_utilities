@@ -9,6 +9,7 @@ import "core:fmt"
 import "core:image"
 import "core:image/png"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -26,6 +27,8 @@ PAGE_CHECK_MARK :: "ODIN_PAGE_CHECK"
 PAGE_MIN_COLORS :: 4             // a page that drew something has more colours than its background; the picture of a blank page has one
 PAGE_GRID :: 8                  // the page area is cut into PAGE_GRID x PAGE_GRID cells; a cell has ink when 0.5 % of its pixels are not the background
 PAGE_CELLS_MIN :: 16           // a stored mask with fewer cells is not checked: a few moving dots (a particle demo) land in other cells every time
+PAGE_FRAME_SLOWER :: 1.5         // a page may take this many times the stored frame time (plus PAGE_FRAME_SLACK_MS): the phone's clock speed and the load of its other apps move it a little, a real slowdown a lot
+PAGE_FRAME_SLACK_MS :: 4.0     // added to that, so a page that stores 16.7 ms (the display's rate) is not failed by 25.1 ms alone
 PAGE_CELLS_KEPT :: 0.6          // a page has to have ink in this part of the cells that had ink when its baseline was stored
 PAGE_TOP_SHARE :: 0.15           // the share of the screenshot (from the top) that is the status bar and Firefox's toolbar: not counted
 
@@ -198,6 +201,7 @@ AndroidFirefoxFirstRun :: proc(adb: string, device: Android_Device) -> string {
 Page_Baseline :: struct {
     share: f32,
     cells: u64,
+    frame_ms: f32, // average time between two animation frames of the page after its start (0: not measured); the display's rate is the floor (16.7 ms at 60 Hz), a heavy page is above it
 }
 
 // The cells of `now` that held ink in `stored`, as a share of the cells that held ink there; 1 when nothing, or too little to tell, is stored
@@ -281,9 +285,21 @@ var timer = setInterval(function () {
   waited += 100;
   var started = false;
   try { started = document.getElementById("page").contentWindow.odinStarted === true; } catch (e) {}
-  if (started) { clearInterval(timer); console.log("@MARK@ started after " + waited + " ms"); fetch("/@MARK@?started"); }
+  if (started) { clearInterval(timer); console.log("@MARK@ started after " + waited + " ms"); fetch("/@MARK@?started"); setTimeout(measure, 1000); }
   else if (waited >= @LIMIT@) { clearInterval(timer); console.log("@MARK@ not started after " + waited + " ms"); fetch("/@MARK@?failed"); }
 }, 100);
+// the time between the animation frames of the page, counted a second after its start (the first frames compile shaders and load textures): 90 frames or 4 s
+function measure() {
+  var w = document.getElementById("page").contentWindow;
+  var n = 0, first = 0;
+  function step(now) {
+    if (n === 0) { first = now; }
+    n += 1;
+    if (n < 91 && now - first < 4000) { w.requestAnimationFrame(step); return; }
+    fetch("/@MARK@?frames=" + ((now - first) / (n - 1)).toFixed(2));
+  }
+  w.requestAnimationFrame(step);
+}
 @HOOK@
 </script></body></html>
 `
@@ -319,6 +335,7 @@ setInterval(function () {
 // What the page said: the server of the check sees the request `/ODIN_PAGE_CHECK?started` or `?failed`
 Page_Report :: struct {
     state:      int,    // 0 nothing yet, 1 started, 2 failed (atomic: the server runs on its own thread)
+    frame_x100: int,    // the average frame time of the page in hundredths of a millisecond, 0 until the wrapper has measured it (atomic)
     log_done:   int,    // 1 when the console log is complete: a page whose scripts end in a few frames sends it before it says it started, so it is a flag of its own
     log:        [65536]u8, // what the page printed, in the pieces `?log=` brought (written by the server's thread before state 3, read after it)
     log_length: int,
@@ -364,6 +381,10 @@ pageReport :: proc(target: string, user: rawptr) {
     if target == "/" + PAGE_CHECK_MARK + "?failed" { sync.atomic_store(&report.state, 2) }
     if piece, found := strings.substring_from(target, len("/" + PAGE_CHECK_MARK + "?log=")); found && strings.has_prefix(target, "/" + PAGE_CHECK_MARK + "?log=") {
         report.log_length = PercentDecodeInto(report.log[:], report.log_length, piece)
+    }
+    if value, found := strings.substring_from(target, len("/" + PAGE_CHECK_MARK + "?frames=")); found && strings.has_prefix(target, "/" + PAGE_CHECK_MARK + "?frames=") {
+        ms, _ := strconv.parse_f32(value)
+        sync.atomic_store(&report.frame_x100, int(ms * 100))
     }
     if target == "/" + PAGE_CHECK_MARK + "?logdone" { sync.atomic_store(&report.log_done, 1) }
 }
@@ -463,6 +484,12 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
             if min_colors <= 0 && stored.share <= 0 && stored.cells == 0 && picture == "" && !touch { return true, "the page started in Firefox on the phone", {} }
             // a few frames of the page first: a picture taken at the first frame shows the browser's flash, not the page
             time.sleep(3 * time.Second)
+            // the wrapper measures the frames from a second after the start, 4 s at most
+            for _ in 0 ..< 20 {
+                if sync.atomic_load(&said.frame_x100) != 0 { break }
+                time.sleep(250 * time.Millisecond)
+            }
+            frame_ms: f32 = f32(sync.atomic_load(&said.frame_x100)) / 100
             path: string = picture if picture != "" else fmt.tprintf("%s/odin_page_%d.png", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
             AndroidRun(adb, device.serial, "shell", "screencap", "-p", "/sdcard/odin_page.png")
             AndroidRun(adb, device.serial, "pull", "/sdcard/odin_page.png", path)
@@ -470,11 +497,15 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
             defer if picture == "" { os.remove(path) }
             colors, now, counted := PagePictureStats(path, 64)
             if !counted { return false, "the page started, but its picture could not be read", {} }
+            now.frame_ms = frame_ms
             if colors < min_colors { return false, fmt.tprintf("the page started but shows only %d colours (at least %d expected): it drew nothing", colors, min_colors), now }
             if now.share < stored.share { return false, fmt.tprintf("the page draws less than before: %.4f of its area is not background, the stored value needs %.4f", now.share, stored.share), now }
             kept: f32 = PageCellsKept(stored.cells, now.cells)
             if kept < PAGE_CELLS_KEPT { return false, fmt.tprintf("the page draws in fewer places than before: %.2f of the cells that had ink still have it, %.2f needed", kept, f32(PAGE_CELLS_KEPT)), now }
-            summary: string = fmt.tprintf("the page started in Firefox on the phone; %d or more colours, %.4f of the area drawn, %.2f of the stored cells", colors, now.share, kept)
+            if stored.frame_ms > 0 && frame_ms > stored.frame_ms * PAGE_FRAME_SLOWER + PAGE_FRAME_SLACK_MS {
+                return false, fmt.tprintf("the page is slower than before: %.1f ms per frame, the stored value is %.1f ms (up to %.1f ms is allowed)", frame_ms, stored.frame_ms, stored.frame_ms * PAGE_FRAME_SLOWER + PAGE_FRAME_SLACK_MS), now
+            }
+            summary: string = fmt.tprintf("the page started in Firefox on the phone; %d or more colours, %.4f of the area drawn, %.2f of the stored cells, %.1f ms per frame", colors, now.share, kept, frame_ms)
             if touch {
                 touched, said_touch := AndroidTouchMenu(adb, device, path)
                 if !touched { return false, said_touch, now }

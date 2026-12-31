@@ -486,7 +486,9 @@ phoneShares :: proc() -> [dynamic]PhoneShare {
         value, _ := strconv.parse_f32(fields[1])
         cells: u64
         if len(fields) >= 3 { cells, _ = strconv.parse_u64_of_base(fields[2], 16) } // a line without the mask only holds the share
-        append(&shares, PhoneShare{strings.clone(fields[0]), {value, cells}})
+        frame_ms: f32
+        if len(fields) >= 4 { frame_ms, _ = strconv.parse_f32(fields[3]) } // and one without the frame time asks nothing about it
+        append(&shares, PhoneShare{strings.clone(fields[0]), {value, cells, frame_ms}})
     }
     return shares
 }
@@ -512,8 +514,8 @@ phoneSharesWrite :: proc(shares: []PhoneShare) {
     sorted: []PhoneShare = slice.clone(shares, context.temp_allocator)
     slice.sort_by(sorted, proc(a, b: PhoneShare) -> bool { return a.name < b.name })
     out: strings.Builder = strings.builder_make(context.temp_allocator)
-    strings.write_string(&out, "# The share of the page area (below the status bar and the toolbar of Firefox on the phone) that is not the page's background colour, per page. `--phone` holds a page to half of it. The hex number is the mask of the 8 x 8 cells of that area that hold ink (bit row * 8 + column): 60 % of those cells have to keep ink.\n# Written by `odin run demo_kit/tool/web -- --all --update-phone`.\n")
-    for entry in sorted { fmt.sbprintfln(&out, "%s %.4f %x", entry.name, entry.baseline.share, entry.baseline.cells) }
+    strings.write_string(&out, "# The share of the page area (below the status bar and the toolbar of Firefox on the phone) that is not the page's background colour, per page. `--phone` holds a page to half of it. The hex number is the mask of the 8 x 8 cells of that area that hold ink (bit row * 8 + column): 60 % of those cells have to keep ink. The last number is the average milliseconds between two animation frames (1 s after the start, up to 90 frames): a page may take 1.5 times that plus 4 ms.\n# Written by `odin run demo_kit/tool/web -- --all --update-phone`.\n")
+    for entry in sorted { fmt.sbprintfln(&out, "%s %.4f %x %.1f", entry.name, entry.baseline.share, entry.baseline.cells, entry.baseline.frame_ms) }
     if os.write_entire_file(#directory + "phone_pages.txt", strings.to_string(out)) != nil { fail("phone_pages.txt could not be written") }
     fmt.printfln("%d pages stored in phone_pages.txt", len(sorted))
 }
@@ -521,9 +523,9 @@ phoneSharesWrite :: proc(shares: []PhoneShare) {
 @(test)
 test_the_stored_shares_are_read_and_replaced :: proc(t: ^testing.T) {
     shares: [dynamic]PhoneShare
-    phoneShareSet(&shares, "tilemap", {0.1, 1})
-    phoneShareSet(&shares, "tilemap", {0.2, 0xf0})
+    phoneShareSet(&shares, "tilemap", {0.1, 1, 0})
+    phoneShareSet(&shares, "tilemap", {0.2, 0xf0, 12.5})
     testing.expect_value(t, len(shares), 1)
-    testing.expect_value(t, phoneShareOf(shares[:], "tilemap"), cross.Page_Baseline{0.2, 0xf0})
+    testing.expect_value(t, phoneShareOf(shares[:], "tilemap"), cross.Page_Baseline{0.2, 0xf0, 12.5})
     testing.expect_value(t, phoneShareOf(shares[:], "other"), cross.Page_Baseline{})
 }
