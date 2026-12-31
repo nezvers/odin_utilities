@@ -115,8 +115,15 @@ void main() {
 	}
 
 	vec2 grid = material_user[0].xy;
-	vec2 cells[3] = vec2[3](v_card_a.xy, v_card_a.zw, v_card_b.xy);
-	float w[3] = float[3](v_card_w.x, v_card_w.y, v_card_w.z);
+	// filled one by one: the Mali compiler of the phone refuses array constructors (no default precision for 'vec2[3]')
+	highp vec2 cells[3];
+	cells[0] = v_card_a.xy;
+	cells[1] = v_card_a.zw;
+	cells[2] = v_card_b.xy;
+	highp float w[3];
+	w[0] = v_card_w.x;
+	w[1] = v_card_w.y;
+	w[2] = v_card_w.z;
 	float t = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
 	int pick = t < w[0] ? 0 : (t < w[0] + w[1] ? 1 : 2);
 	vec3 lin = vec3(0.0);

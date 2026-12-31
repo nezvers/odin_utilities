@@ -300,9 +300,17 @@ vec3 r_ibl_specular(vec3 r, float lod) {
 
 // pbrEvaluateShIrradiance: the nine coefficients of the atlas against the basis
 vec3 r_ibl_irradiance(vec3 N) {
-	float basis[9] = float[9](0.282094791773878, -0.488602511902919 * N.y, 0.488602511902919 * N.z, -0.488602511902919 * N.x,
-		1.092548430592079 * N.x * N.y, -1.092548430592079 * N.y * N.z, 0.315391565252520 * (3.0 * N.z * N.z - 1.0),
-		-1.092548430592079 * N.x * N.z, 0.546274215296039 * (N.x * N.x - N.y * N.y));
+	// filled one by one: the Mali compiler of the phone refuses an array constructor `float[9](...)` ("no default precision defined for variable 'float[9]'") even under `precision highp float`
+	highp float basis[9];
+	basis[0] = 0.282094791773878;
+	basis[1] = -0.488602511902919 * N.y;
+	basis[2] = 0.488602511902919 * N.z;
+	basis[3] = -0.488602511902919 * N.x;
+	basis[4] = 1.092548430592079 * N.x * N.y;
+	basis[5] = -1.092548430592079 * N.y * N.z;
+	basis[6] = 0.315391565252520 * (3.0 * N.z * N.z - 1.0);
+	basis[7] = -1.092548430592079 * N.x * N.z;
+	basis[8] = 0.546274215296039 * (N.x * N.x - N.y * N.y);
 	vec3 e = vec3(0.0);
 	for (int i = 0; i < 9; i++) {
 		e += R_IBL_TEXEL(ivec2(i, R_IBL_SH_ROW)).rgb * basis[i];
