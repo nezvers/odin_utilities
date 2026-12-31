@@ -7,7 +7,7 @@
 //   odin run demo_kit/tool/web -- --goldens            (the first screen of the pages of PICTURED has to look as the stored picture; --update-golden writes them)
 //   odin run demo_kit/tool/web -- meshoptimizer --chooser [--browser firefox]   (clicks the open button of a page in a browser and answers its file chooser; CHOOSERS)
 //   odin run demo_kit/tool/web -- --all --pictures web_demos/pictures      (checks, and saves <folder>/<library>.png of each page to look at)
-//   odin run demo_kit/tool/web -- --all --phone                         (loads each page in Firefox on the Android phone over the cable: it has to start and draw at least half of what phone_pages.txt stores; --update-phone writes that file; --touch also taps the demo menu of the page with a finger event and wants the list to open and the demo to change)
+//   odin run demo_kit/tool/web -- --all --phone                         (loads each page in Firefox on the Android phone over the cable: it has to start and draw at least half of what phone_pages.txt stores; --update-phone writes that file; --scripts plays the scripts of every demo of the page on the phone; --touch also taps the demo menu of the page with a finger event and wants the list to open and the demo to change)
 //
 // The desktop demo (demo_karl2d) runs its own loop, which a page cannot: this writes the small package with init, step and shutdown that web_build
 // needs into web_demos/<library>/ (git ignored) and builds it; the page is web_demos/<library>/bin/web, serve it with `odin run web_file_server/tool -- <that folder> --open`.
@@ -152,6 +152,19 @@ main :: proc() {
                 if code == 3 { unchecked += 1 } else if code != 0 { failures += 1 }
             }
             if !found { fail(fmt.tprintf("%s has no chooser check (CHOOSERS in chooser.odin)", library)) }
+            continue
+        }
+        if phone && scripts {
+            // the page was built to play its scripts: the phone plays them and the console comes back through the wrapper page
+            log, ended, report := cross.AndroidPageScripts(phone_link.adb, phone_device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory, kit.TEST_QUEUE_DONE, scriptsMs(library) * PHONE_SCRIPTS_SLOWER)
+            if ended && scriptsPassed(log) {
+                fmt.printfln("ok   %-20s phone scripts passed: %s", library, checksText(log))
+            } else {
+                fmt.printfln("FAIL %-20s phone scripts: %s", library, report if !ended else "a script failed")
+                if ended { printReport(log) }
+                failures += 1
+            }
+            free_all(context.temp_allocator)
             continue
         }
         if phone {
@@ -456,6 +469,7 @@ installs_takes_a_bare_call_only :: proc(t: ^testing.T) {
 // --- the phone: what a page drew when it was last stored (phone_pages.txt: `<page folder name> <share of the page area that is not background> <hex mask of the 8 x 8 cells that hold ink>`) ---
 
 PHONE_PAGES :: #load("phone_pages.txt", string)
+PHONE_SCRIPTS_SLOWER :: 3 // the phone gets this many times the time a script needs on the computer
 PHONE_SHARE_KEPT :: 0.5 // a page has to draw at least this part of what is stored: an animation or a changed demo moves it a little, a half drawn page a lot
 
 PhoneShare :: struct {

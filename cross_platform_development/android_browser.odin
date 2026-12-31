@@ -271,7 +271,9 @@ PageImageStats :: proc(pixels: []u8, width, height, channels, limit: int) -> (co
 }
 
 // The page that wraps the built one: same origin (an iframe of `index.html`), it looks every 100 ms at `odinStarted` of the inner window and prints the verdict as one console line
-PageCheckWrapper :: proc(timeout_ms: int) -> string {
+// With `console_until` the wrapper also takes the console of the page (the same origin: its console functions are replaced as soon as the page's document is there, long before the wasm
+// has run) and, when a line holds that text, sends everything the page printed to the server in pieces (Firefox's release build does not write the page console to logcat).
+PageCheckWrapper :: proc(timeout_ms: int, console_until := "") -> string {
     text :: `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0"><iframe id="page" src="index.html" style="border:0;width:100vw;height:100vh"></iframe><script>
 var waited = 0;
 var timer = setInterval(function () {
@@ -281,22 +283,87 @@ var timer = setInterval(function () {
   if (started) { clearInterval(timer); console.log("@MARK@ started after " + waited + " ms"); fetch("/@MARK@?started"); }
   else if (waited >= @LIMIT@) { clearInterval(timer); console.log("@MARK@ not started after " + waited + " ms"); fetch("/@MARK@?failed"); }
 }, 100);
+@HOOK@
 </script></body></html>
 `
-    marked, _ := strings.replace_all(text, "@MARK@", PAGE_CHECK_MARK, context.temp_allocator)
+    hook :: `var lines = [];
+async function sendAll() {
+  var all = lines.join("\n");
+  for (var i = 0; i < all.length; i += 300) { await fetch("/@MARK@?log=" + encodeURIComponent(all.slice(i, i + 300))); }
+  fetch("/@MARK@?logdone");
+}
+setInterval(function () {
+  try {
+    var w = document.getElementById("page").contentWindow;
+    if (w.__odinHooked || w.location.href.indexOf("index.html") < 0) { return; }
+    w.__odinHooked = true;
+    ["log", "info", "warn", "error"].forEach(function (kind) {
+      var original = w.console[kind].bind(w.console);
+      w.console[kind] = function () {
+        var line = Array.prototype.slice.call(arguments).join(" ");
+        lines.push(line);
+        original.apply(null, arguments);
+        if (line.indexOf("@UNTIL@") >= 0) { sendAll(); }
+      };
+    });
+  } catch (e) {}
+}, 5);`
+    with_hook, _ := strings.replace_all(text, "@HOOK@", hook if console_until != "" else "", context.temp_allocator)
+    with_until, _ := strings.replace_all(with_hook, "@UNTIL@", console_until, context.temp_allocator)
+    marked, _ := strings.replace_all(with_until, "@MARK@", PAGE_CHECK_MARK, context.temp_allocator)
     limited, _ := strings.replace_all(marked, "@LIMIT@", fmt.tprintf("%d", timeout_ms), context.temp_allocator)
     return limited
 }
 
 // What the page said: the server of the check sees the request `/ODIN_PAGE_CHECK?started` or `?failed`
 Page_Report :: struct {
-    state: int, // 0 nothing yet, 1 started, 2 failed (atomic: the server runs on its own thread)
+    state:      int,    // 0 nothing yet, 1 started, 2 failed, 3 the console log is complete (atomic: the server runs on its own thread)
+    log:        [65536]u8, // what the page printed, in the pieces `?log=` brought (written by the server's thread before state 3, read after it)
+    log_length: int,
+}
+
+// The scripts of a page built with DEMO_TEST: `until` is the text of the line that ends them, the log comes back in `log` (a temp allocated copy)
+Page_Scripts :: struct {
+    until:      string,
+    timeout_ms: int,
+    log:        string,
+}
+
+// `text` with its %XX escapes decoded, appended to `buffer` at `at`; returns the new length (what does not fit is dropped)
+PercentDecodeInto :: proc(buffer: []u8, at: int, text: string) -> int {
+    length: int = at
+    hex :: proc(c: u8) -> int {
+        switch {
+        case c >= '0' && c <= '9': return int(c - '0')
+        case c >= 'a' && c <= 'f': return int(c - 'a') + 10
+        case c >= 'A' && c <= 'F': return int(c - 'A') + 10
+        }
+        return -1
+    }
+    i: int
+    for i < len(text) {
+        value: u8 = text[i]
+        if value == '%' && i + 2 < len(text) + 0 && hex(text[i + 1]) >= 0 && hex(text[i + 2]) >= 0 {
+            value = u8(hex(text[i + 1]) * 16 + hex(text[i + 2]))
+            i += 2
+        }
+        if length < len(buffer) {
+            buffer[length] = value
+            length += 1
+        }
+        i += 1
+    }
+    return length
 }
 
 pageReport :: proc(target: string, user: rawptr) {
     report: ^Page_Report = cast(^Page_Report)user
     if target == "/" + PAGE_CHECK_MARK + "?started" { sync.atomic_store(&report.state, 1) }
     if target == "/" + PAGE_CHECK_MARK + "?failed" { sync.atomic_store(&report.state, 2) }
+    if piece, found := strings.substring_from(target, len("/" + PAGE_CHECK_MARK + "?log=")); found && strings.has_prefix(target, "/" + PAGE_CHECK_MARK + "?log=") {
+        report.log_length = PercentDecodeInto(report.log[:], report.log_length, piece)
+    }
+    if target == "/" + PAGE_CHECK_MARK + "?logdone" { sync.atomic_store(&report.state, 3) }
 }
 
 // The verdict line of a logcat dump: the last line that carries the mark. started is false for "not started", ok false when there is no line yet
@@ -321,22 +388,22 @@ ServeJob :: struct {
 // Loads the built page of `directory` (it has an index.html) in Firefox on the phone and says whether it started. report: what happened (the console lines of Firefox when it did not).
 // A page that never started may be held back by the first run screens of a Firefox whose profile was cleared (a VIEW intent does not come to the front then): they are closed
 // once and the page is tried again, so the check does not depend on `firefox-install` having been run since the last reset.
-AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS, stored: Page_Baseline = {}, touch := false) -> (passed: bool, report: string, measured: Page_Baseline) {
-    passed, report, measured = androidPageCheckOnce(adb, device, directory, picture, min_colors, stored, touch)
+AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS, stored: Page_Baseline = {}, touch := false, scripts: ^Page_Scripts = nil) -> (passed: bool, report: string, measured: Page_Baseline) {
+    passed, report, measured = androidPageCheckOnce(adb, device, directory, picture, min_colors, stored, touch, scripts)
     if !passed && strings.has_prefix(report, "the page did not") {
         if failed := AndroidFirefoxFirstRun(adb, device); failed == "" {
-            again, again_report, again_measured := androidPageCheckOnce(adb, device, directory, picture, min_colors, stored, touch)
+            again, again_report, again_measured := androidPageCheckOnce(adb, device, directory, picture, min_colors, stored, touch, scripts)
             if again { return again, fmt.tprintf("%s (after closing the first run screens of Firefox)", again_report), again_measured }
         }
     }
     return
 }
 
-androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: string, picture: string, min_colors: int, stored: Page_Baseline, touch: bool) -> (passed: bool, report: string, measured: Page_Baseline) {
+androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: string, picture: string, min_colors: int, stored: Page_Baseline, touch: bool, scripts: ^Page_Scripts) -> (passed: bool, report: string, measured: Page_Baseline) {
     if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)", {} }
     if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory), {} }
     wrapper_path: string = fmt.tprintf("%s/%s", directory, PAGE_CHECK_FILE)
-    if os.write_entire_file(wrapper_path, PageCheckWrapper(FIREFOX_START_MS)) != nil { return false, "the wrapper page could not be written", {} }
+    if os.write_entire_file(wrapper_path, PageCheckWrapper(FIREFOX_START_MS, scripts.until if scripts != nil else "")) != nil { return false, "the wrapper page could not be written", {} }
     defer os.remove(wrapper_path)
 
     server: web_serve.Server
@@ -375,6 +442,16 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
         time.sleep(200 * time.Millisecond)
         switch sync.atomic_load(&said.state) {
         case 1:
+            if scripts != nil {
+                // the scripts play in the page; its console reaches the server in pieces when the last line has been printed
+                scripts_deadline: time.Time = time.time_add(time.now(), time.Duration(scripts.timeout_ms) * time.Millisecond)
+                for sync.atomic_load(&said.state) != 3 {
+                    if time.diff(time.now(), scripts_deadline) <= 0 { return false, fmt.tprintf("the scripts did not end in %d s on the phone", scripts.timeout_ms / 1000), {} }
+                    time.sleep(500 * time.Millisecond)
+                }
+                scripts.log = strings.clone(string(said.log[:said.log_length]), context.temp_allocator)
+                return true, "the scripts ended", {}
+            }
             if min_colors <= 0 && stored.share <= 0 && stored.cells == 0 && picture == "" && !touch { return true, "the page started in Firefox on the phone", {} }
             // a few frames of the page first: a picture taken at the first frame shows the browser's flash, not the page
             time.sleep(3 * time.Second)
@@ -476,4 +553,25 @@ test_the_lowest_wide_button_is_found_without_words :: proc(t: ^testing.T) {
     testing.expect_value(t, y, 1776)
     _, _, other := UiLowestWideButton(`<hierarchy><node text="" content-desc="" clickable="true" bounds="[294,286][751,814]" /><node text="" content-desc="" clickable="false" bounds="[0,0][1080,2000]" /></hierarchy>`)
     testing.expect(t, !other)
+}
+
+// Plays the scripts of a page that was built with `-define:DEMO_TEST=true` (demo_kit's TestQueue) in Firefox on the phone and returns what the page printed. `passed` says only that the
+// page started and printed its last line (`until`) in time; what the lines say is for the caller.
+AndroidPageScripts :: proc(adb: string, device: Android_Device, directory: string, until: string, timeout_ms: int) -> (log: string, passed: bool, report: string) {
+    request: Page_Scripts = {until = until, timeout_ms = timeout_ms}
+    passed, report, _ = AndroidPageCheck(adb, device, directory, min_colors = 0, scripts = &request)
+    return request.log, passed, report
+}
+
+@(test)
+test_the_console_pieces_of_a_page_are_put_together :: proc(t: ^testing.T) {
+    report: ^Page_Report = new(Page_Report, context.temp_allocator)
+    pageReport("/ODIN_PAGE_CHECK?log=%5BDEMO%20TEST%5D%20done%3A%202%20demos%2C%20", report)
+    pageReport("/ODIN_PAGE_CHECK?log=0%20failed%0Aline%20two", report)
+    testing.expect_value(t, sync.atomic_load(&report.state), 0)
+    pageReport("/ODIN_PAGE_CHECK?logdone", report)
+    testing.expect_value(t, sync.atomic_load(&report.state), 3)
+    testing.expect_value(t, string(report.log[:report.log_length]), "[DEMO TEST] done: 2 demos, 0 failed\nline two")
+    small: [4]u8
+    testing.expect_value(t, PercentDecodeInto(small[:], 0, "abcdef%41"), 4) // what does not fit is dropped
 }
