@@ -259,7 +259,20 @@ ServeJob :: struct {
 }
 
 // Loads the built page of `directory` (it has an index.html) in Firefox on the phone and says whether it started. report: what happened (the console lines of Firefox when it did not).
+// A page that never started may be held back by the first run screens of a Firefox whose profile was cleared (a VIEW intent does not come to the front then): they are closed
+// once and the page is tried again, so the check does not depend on `firefox-install` having been run since the last reset.
 AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS, stored: Page_Baseline = {}) -> (passed: bool, report: string, measured: Page_Baseline) {
+    passed, report, measured = androidPageCheckOnce(adb, device, directory, picture, min_colors, stored)
+    if !passed && strings.has_prefix(report, "the page did not") {
+        if failed := AndroidFirefoxFirstRun(adb, device); failed == "" {
+            again, again_report, again_measured := androidPageCheckOnce(adb, device, directory, picture, min_colors, stored)
+            if again { return again, fmt.tprintf("%s (after closing the first run screens of Firefox)", again_report), again_measured }
+        }
+    }
+    return
+}
+
+androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: string, picture: string, min_colors: int, stored: Page_Baseline) -> (passed: bool, report: string, measured: Page_Baseline) {
     if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)", {} }
     if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory), {} }
     wrapper_path: string = fmt.tprintf("%s/%s", directory, PAGE_CHECK_FILE)
