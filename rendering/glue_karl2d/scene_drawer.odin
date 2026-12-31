@@ -454,7 +454,7 @@ sceneDrawSky :: proc(r: ^SceneDrawer, frame: rscene.Frame, aspect: f32) {
 // The tile masks of the local lights (rendering/scene lights.odin), rows of the sky atlas written each frame; one set for every drawer, as
 // SceneDraw uploads it at once. Whether the fragment rows count from the bottom of the picture:
 light_tile_texels: [rscene.SKY_WIDTH * rscene.TILES_ROWS_MAX][4]f32
-LIGHT_TILES_FLIP :: k2.RENDER_BACKEND_NAME == "gl"
+LIGHT_TILES_FLIP :: k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == "webgl"
 
 // Draws the scene of `inputs` into the drawer's render texture of `width` x `height` (made again when the size changes) over `background`
 // and answers its texture (row 0 on top).
