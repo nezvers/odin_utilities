@@ -11,6 +11,7 @@ Card :: struct {
 
 PageState :: struct {
     name: string,
+    about: string,
     cards: []Card,
     docs: bool,
     source: bool,
@@ -27,7 +28,12 @@ HEAD := ui.BoxStyle{direction = .HORIZONTAL, align_y = .CENTER, gap = 6, width =
 
 //ui:style
 @(rodata)
-NAME := ui.TextStyle{face = .STRONG, size = 20}
+NAME := ui.TextStyle{face = .STRONG, size = 20, letter_spacing = 1.5}
+
+// A paragraph: it breaks where the page ends, with room between its lines
+//ui:style
+@(rodata)
+ABOUT := ui.TextStyle{wrap = .WORDS, line_height = 1.5}
 
 // What stands before the links keeps to the left, they go to the right
 //ui:style
@@ -48,7 +54,7 @@ CARD_TITLE := ui.TextStyle{face = .STRONG}
 
 //ui:style
 @(rodata)
-WORDS := ui.TextStyle{ink = {role = .TEXT_DIM}}
+WORDS := ui.TextStyle{wrap = .WORDS, ink = {role = .TEXT_DIM}}
 
 // At the end of the page, whatever is on it
 //ui:style
@@ -65,6 +71,7 @@ PageLayout :: proc(ctx: ^ui.Context, s: ^PageState) {
                 s.source = ui.UiButton(ctx, "source", text = "Source")
             }
         }
+        ui.UiText(ctx, "about", s.about, &ABOUT)
         if ui.UiContainer(ctx, "cards", &CARDS) {
             for card, i in s.cards {
                 if ui.UiContainer(ctx, ui.UiFormat(ctx, "card%d", i), &CARD_BOX) {

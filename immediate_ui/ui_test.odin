@@ -4130,6 +4130,63 @@ test_the_lines_of_a_row_make_what_holds_it_higher :: proc(t: ^testing.T) {
     testing.expect_value(t, after, Rect{0, 24, 10, 10})
 }
 
+// The font of the tests: a letter is 5 wide at 10
+@(test)
+test_a_style_gives_a_text_its_lines_its_letters_and_its_wrapping :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    ctx: ^Context = &harness.ctx
+    @(static, rodata) page := BoxStyle{width = {kind = .FIXED, min = 60, max = 60}, zero = {.GAP, .PADDING}}
+    @(static, rodata) shared := TextStyle{size = 10, wrap = .WORDS, line_height = 1.5, letter_spacing = 1}
+    @(static, rodata) plain := TextStyle{wrap = .NO, line_height = 1, zero = {.LETTER_SPACING}}
+    @(static, rodata) dots := TextStyle{size = 10, wrap = .DOTS, letter_spacing = -1}
+    @(static, rodata) right := TextStyle{size = 10, align = .RIGHT, letter_spacing = 1, line_height = 2}
+    frame(harness)
+    if UiContainer(ctx, "page", &page) {
+        UiText(ctx, "spaced", "aaaa bbbb cccc", &shared)               // 6 a letter: nine of them and a space are 54
+        UiText(ctx, "plain", "aaaa bbbb cccc", &plain, &shared)        // what the shared style has is taken away: one line of 70
+        UiText(ctx, "dots", "abcdefghijklmnopqrstuvwxyz", &dots)       // 4 a letter: 12 for the dots and twelve letters
+        UiText(ctx, "right", "ab\nabcd", &right)
+        UiText(ctx, "call", "aaaa bbbb cccc", nil, nil, .WORDS)
+    }
+    UiEnd(ctx)
+    texts: []Element = ctx.elements[ctx.element_count - 5:ctx.element_count]
+    line :: proc(ctx: ^Context, element: ^Element, number: int) -> string {
+        found: TextLine = ctx.lines[int(element.text.line_start) + number]
+        return element.text.text[found.start:found.start + found.length]
+    }
+    testing.expect_value(t, texts[0].rect, Rect{0, 0, 60, 30})
+    testing.expect_value(t, texts[0].text.line_count, 2)
+    testing.expect_value(t, line(ctx, &texts[0], 0), "aaaa bbbb")
+    testing.expect_value(t, ctx.lines[texts[0].text.line_start].width, 54)
+    testing.expect_value(t, texts[1].rect, Rect{0, 30, 70, 10})
+    testing.expect_value(t, texts[1].text.line_count, 1)
+    testing.expect_value(t, line(ctx, &texts[2], 0), "abcdefghijkl")
+    testing.expect_value(t, ctx.lines[texts[2].text.line_start].width, 60)
+    testing.expect_value(t, texts[3].rect.w, 40)
+    testing.expect(t, texts[4].text.line_count > 1, "the call decides where no style does")
+    // the glyphs are in the middle of the height of a line, as of CSS, and a line ends at the right with the room of its last letter
+    drawn: int
+    for command in ctx.commands[:ctx.command_count] {
+        if command.info.name != "ab\nabcd" { continue }
+        wanted: Rect = {texts[3].rect.x + texts[3].rect.z - (12 if drawn == 0 else 24), texts[3].rect.y + 5 + f32(drawn) * 20, 12 if drawn == 0 else 24, 10}
+        testing.expect_value(t, command.info.rect, wanted)
+        drawn += 1
+    }
+    testing.expect_value(t, drawn, 2)
+    testing.expect_value(t, ctx.problems, Problems{})
+}
+
+@(test)
+test_a_shared_text_style_takes_the_letters_of_another :: proc(t: ^testing.T) {
+    under: TextStyle = {letter_spacing = 2, line_height = 1.2}
+    UiStyleOver(&under, &TextStyle{zero = {.LETTER_SPACING}, wrap = .WORDS})
+    testing.expect(t, under.letter_spacing == 0 && .LETTER_SPACING in under.zero && under.line_height == 1.2 && under.wrap == .WORDS)
+    UiStyleOver(&under, &TextStyle{letter_spacing = 3, line_height = 2})
+    testing.expect(t, under.letter_spacing == 3 && under.zero == {} && under.line_height == 2 && under.wrap == .WORDS)
+}
+
 @(test)
 test_a_style_spreads_wraps_and_centers :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)

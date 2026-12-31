@@ -94,6 +94,25 @@ sameLook :: proc(t: ^testing.T, declare: proc(ctx: ^ui.Context), still: bool = f
     }
 }
 
+// The font of the tape is as wide for every byte: a letter of two bytes is one letter and twice as wide
+@(test)
+test_a_spaced_text_is_drawn_letter_by_letter :: proc(t: ^testing.T) {
+    scene: ^Scene = new(Scene)
+    defer free(scene)
+    scene.painter = tapePainter(&scene.tape, THEME_DARK)
+    ui.UiInit(&scene.ctx, &scene.storage, Measure, &scene.painter)
+    style: ui.Style = StyleMake()
+    @(static, rodata) spaced := ui.TextStyle{size = 10, letter_spacing = 3}
+    @(static, rodata) together := ui.TextStyle{zero = {.LETTER_SPACING}}
+    ui.UiBegin(&scene.ctx, {}, 0.1, {200, 100}, &style)
+    ui.UiText(&scene.ctx, "a", "a\u00e9b", &spaced)
+    ui.UiText(&scene.ctx, "b", "abc", &together, &spaced)
+    ui.UiEnd(&scene.ctx)
+    ui.UiRender(&scene.ctx)
+    testing.expect_value(t, scene.tape.count, 4)
+    for x, i in ([]f32{0, 8, 21, 0}) { testing.expect_value(t, scene.tape.calls[i].rect.x, x) }
+}
+
 @(test)
 test_a_button_of_parts_looks_like_the_whole_one :: proc(t: ^testing.T) {
     sameLook(t, proc(ctx: ^ui.Context) {
