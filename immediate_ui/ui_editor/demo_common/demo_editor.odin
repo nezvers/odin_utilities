@@ -762,7 +762,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title") }, "the title on the canvas"),
     kit.ClickAt(&target), kit.Wait(3),
     kit.KeyDownStep(.LEFT_CTRL),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { 
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
         // the buttons fill their container: only what is between them is the container itself
         left, right: ui.Rect = rectOf("login"), rectOf("cancel")
         middle: f32 = (left.x + left.z + right.x) * 0.5
