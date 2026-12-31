@@ -308,10 +308,10 @@ script := []kit.Step{
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.drawer_ready || !particles_scene_drawer.casts || particles_scene_seen.shadow_casts >= 3 }, "with C the hook cast into the cascades"),
     // the same smoke in the views of a lamp's shadow
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp = true; state.casting = false; state.lamp_smoke = false; return true }, "a lamp with shadows stands over the smoke, which does not cast into its views"),
-    kit.Wait(3),
+    kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return read_into(3) }, "the picture with the lamp is read"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp_smoke = true; return true }, "the smoke casts into the lamp's views"),
-    kit.Wait(3),
+    kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         if !read_into(4) { return false }
         if state.drawer_ready && particles_scene_drawer.lamp_casts {
