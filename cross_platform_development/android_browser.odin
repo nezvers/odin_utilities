@@ -33,6 +33,97 @@ AndroidFirefoxThere :: proc(adb: string, device: Android_Device) -> bool {
     return ok && strings.contains(text, fmt.tprintf("package:%s", FIREFOX_PACKAGE))
 }
 
+Phone_Screen :: struct {
+    saver_was_on: bool,
+}
+
+// A sleeping screen or the screen saver (an always on clock here) keeps the browser out of the foreground and the page never runs: wake it, keep it on while the cable is in, no screen
+// saver, no keyguard (one without a PIN). `AndroidScreenRestore` puts the settings back.
+AndroidScreenOn :: proc(adb: string, device: Android_Device) -> (screen: Phone_Screen) {
+    AndroidRun(adb, device.serial, "shell", "svc", "power", "stayon", "usb")
+    saver, _ := AndroidRun(adb, device.serial, "shell", "settings", "get", "secure", "screensaver_enabled")
+    if strings.trim_space(saver) == "1" {
+        screen.saver_was_on = true
+        AndroidRun(adb, device.serial, "shell", "settings", "put", "secure", "screensaver_enabled", "0")
+    }
+    AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_MENU") // ends a screen saver that is running
+    AndroidRun(adb, device.serial, "shell", "wm", "dismiss-keyguard")
+    return
+}
+
+AndroidScreenRestore :: proc(adb: string, device: Android_Device, screen: Phone_Screen) {
+    AndroidRun(adb, device.serial, "shell", "svc", "power", "stayon", "false")
+    if screen.saver_was_on { AndroidRun(adb, device.serial, "shell", "settings", "put", "secure", "screensaver_enabled", "1") }
+}
+
+// The buttons that close what Firefox shows on its first start (the default browser question, the welcome and sync offers), in the order they are looked for
+@(rodata)
+FIREFOX_FIRST_RUN_BUTTONS := [?]string{"Cancel", "Not now", "Skip", "No thanks", "Maybe later", "Continue"}
+
+// The middle of the node with `text` in a `uiautomator dump`: found by its text, so no screen size or language of the layout is assumed (English text: the phone's language is)
+UiNodeCenter :: proc(dump, text: string) -> (x, y: int, found: bool) {
+    needle: string = fmt.tprintf("text=\"%s\"", text)
+    at: int = strings.index(dump, needle)
+    if at < 0 { return }
+    node_end: int = strings.index(dump[at:], "/>")
+    node: string = dump[at:] if node_end < 0 else dump[at:][:node_end]
+    marker: string = "bounds=\"["
+    b: int = strings.index(node, marker)
+    if b < 0 { return }
+    numbers: [4]int
+    count: int
+    rest: string = node[b + len(marker) - 1:]
+    value: int
+    digits: bool
+    for character in rest {
+        if character >= '0' && character <= '9' {
+            value = value * 10 + int(character - '0')
+            digits = true
+        } else {
+            if digits && count < 4 {
+                numbers[count] = value
+                count += 1
+            }
+            value, digits = 0, false
+            if character == '"' { break }
+        }
+    }
+    if count < 4 { return }
+    return (numbers[0] + numbers[2]) / 2, (numbers[1] + numbers[3]) / 2, true
+}
+
+// Starts Firefox and closes its first run screens by tapping their dismiss buttons, found in the screen dump by text. Stops when a screen has none of them (or after a few rounds).
+// A Firefox that was used before has no such screen and the call changes nothing.
+AndroidFirefoxFirstRun :: proc(adb: string, device: Android_Device) -> string {
+    screen := AndroidScreenOn(adb, device)
+    defer AndroidScreenRestore(adb, device, screen)
+    AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
+    // the launcher start shows the welcome screens; a VIEW intent opens the page without them (and after a cleared profile does not come to the front at all)
+    if text, ok := AndroidRun(adb, device.serial, "shell", "monkey", "-p", FIREFOX_PACKAGE, "-c", "android.intent.category.LAUNCHER", "1"); !ok {
+        return fmt.tprintf("Firefox did not start: %s", text)
+    }
+    defer AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
+    quiet: int
+    for _ in 0 ..< 12 {
+        time.sleep(2 * time.Second)
+        AndroidRun(adb, device.serial, "shell", "uibuf=/sdcard/odin_ui.xml; uiautomator dump $uibuf >/dev/null 2>&1")
+        dump, _ := AndroidRun(adb, device.serial, "shell", "cat", "/sdcard/odin_ui.xml")
+        tapped: bool
+        for button in FIREFOX_FIRST_RUN_BUTTONS {
+            x, y, found := UiNodeCenter(dump, button)
+            if !found { continue }
+            AndroidRun(adb, device.serial, "shell", "input", "tap", fmt.tprintf("%d", x), fmt.tprintf("%d", y))
+            tapped = true
+            break
+        }
+        quiet = 0 if tapped else quiet + 1
+        if quiet >= 2 { break }
+    }
+    AndroidRun(adb, device.serial, "shell", "rm", "-f", "/sdcard/odin_ui.xml")
+    return ""
+}
+
 // The page that wraps the built one: same origin (an iframe of `index.html`), it looks every 100 ms at `odinStarted` of the inner window and prints the verdict as one console line
 PageCheckWrapper :: proc(timeout_ms: int) -> string {
     text :: `<!DOCTYPE html><html><body style="margin:0"><iframe id="page" src="index.html" style="border:0;width:100vw;height:100vh"></iframe><script>
@@ -106,18 +197,8 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string)
     port: string = fmt.tprintf("tcp:%d", server.port)
     if text, ok := AndroidRun(adb, device.serial, "reverse", port, port); !ok { return false, fmt.tprintf("adb reverse failed: %s", text) }
     defer AndroidRun(adb, device.serial, "reverse", "--remove", port)
-    // a sleeping screen or the screen saver (an always on clock here) keeps the browser out of the foreground and the page never runs: wake it, keep it on while the cable is in, put the setting back after
-    AndroidRun(adb, device.serial, "shell", "svc", "power", "stayon", "usb")
-    defer AndroidRun(adb, device.serial, "shell", "svc", "power", "stayon", "false")
-    saver, _ := AndroidRun(adb, device.serial, "shell", "settings", "get", "secure", "screensaver_enabled")
-    saver = strings.trim_space(saver)
-    if saver == "1" {
-        AndroidRun(adb, device.serial, "shell", "settings", "put", "secure", "screensaver_enabled", "0")
-        defer AndroidRun(adb, device.serial, "shell", "settings", "put", "secure", "screensaver_enabled", "1")
-    }
-    AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
-    AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_MENU") // ends a screen saver that is running
-    AndroidRun(adb, device.serial, "shell", "wm", "dismiss-keyguard")
+    screen := AndroidScreenOn(adb, device)
+    defer AndroidScreenRestore(adb, device, screen)
     AndroidRun(adb, device.serial, "logcat", "-c")
     AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
     url: string = fmt.tprintf("http://127.0.0.1:%d/%s", server.port, PAGE_CHECK_FILE)
@@ -148,4 +229,15 @@ test_the_verdict_of_the_wrapper_page_is_read_from_logcat :: proc(t: ^testing.T) 
     _, _, ok = PageCheckVerdict("I/GeckoConsole(1): nothing\n")
     testing.expect(t, !ok)
     testing.expect(t, strings.contains(PageCheckWrapper(1000), "waited >= 1000"))
+}
+
+@(test)
+test_a_button_is_found_in_the_screen_dump_by_its_text :: proc(t: ^testing.T) {
+    dump: string = `<hierarchy><node index="0" text="Open all your links" bounds="[10,20][30,40]" /><node index="1" text="Not now" resource-id="x" bounds="[120,1572][960,1692]" /></hierarchy>`
+    x, y, found := UiNodeCenter(dump, "Not now")
+    testing.expect(t, found)
+    testing.expect_value(t, x, 540)
+    testing.expect_value(t, y, 1632)
+    _, _, other := UiNodeCenter(dump, "Cancel")
+    testing.expect(t, !other)
 }
