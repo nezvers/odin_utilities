@@ -114,6 +114,8 @@ Layout :: struct {
                                     // counts with its minimum when it has one (`Grow(200)`: as many of at least 200 as fit), a percent is one of the line with its gaps: four of 0.25 fill a line.
     auto_margin: PartEdges,         // these sides of the margin take the room that is left in the parent (`margin: auto` of CSS): LEFT and RIGHT put it in the middle, LEFT alone at the right
                                     // end. They go before `align` and `spread` of the parent; what grows leaves nothing to them. `margin` of the side is the least it is
+    fade: f32,                      // how much is missing of its opacity, 0: nothing, 1: it is not seen (`opacity: 1 - fade` of CSS). For the element with everything in it, not for a popup or a window
+                                    // that floats from it. It still takes the pointer. Every drawing in it is made fainter by itself, so what lies over another lets it shine through
     narrow: bool,                   // the children do not keep it from getting narrower, they stick out then: the box of a widget that takes the width it is given, whatever its text is
 }
 
@@ -303,6 +305,8 @@ CommandKind :: enum u8 {
     CLIP_END,
     ZOOM_BEGIN,         // everything up to ZOOM_END is in the layout space of a zoomed container: `info.rect` is {origin.x, origin.y, factor, 0}; the style moves its painter (Style.zoom)
     ZOOM_END,
+    FADE_BEGIN,         // everything up to FADE_END is fainter: `info.value` is the opacity, times the one around it (Style.fade)
+    FADE_END,
 }
 
 Command :: struct {

@@ -294,3 +294,41 @@ test_a_text_field_with_a_shared_style_looks_like_before :: proc(t: ^testing.T) {
         ui.UiTextField(ctx, "Off", text[:], &length, disabled = true)
     }, still = true)
 }
+
+// The tape has no polygons: a frame is four bars there
+@(test)
+test_the_sides_of_a_border_and_the_opacity_are_drawn :: proc(t: ^testing.T) {
+    scene: ^Scene = new(Scene)
+    defer free(scene)
+    scene.painter = tapePainter(&scene.tape, THEME_DARK)
+    ui.UiInit(&scene.ctx, &scene.storage, Measure, &scene.painter)
+    style: ui.Style = StyleMake()
+    WHITE :: ui.Color{255, 255, 255, 255}
+    RED :: ui.Color{255, 0, 0, 255}
+    @(static, rodata) sides := ui.BoxStyle{width = {kind = .FIXED, min = 100, max = 100}, height = {kind = .FIXED, min = 40, max = 40}, fill = {color = WHITE}, border = {color = RED}, border_widths = {left = 3, bottom = 2}, zero = {.RADIUS}}
+    @(static, rodata) faded := ui.BoxStyle{opacity = 0.5}
+    @(static, rodata) even := ui.BoxStyle{width = {kind = .FIXED, min = 100, max = 100}, height = {kind = .FIXED, min = 40, max = 40}, fill = {color = WHITE}, border = {color = RED}, border_width = 1, zero = {.RADIUS}}
+    ui.UiBegin(&scene.ctx, {}, 0.1, {200, 200}, &style)
+    if ui.UiContainer(&scene.ctx, "sides", &sides) {}
+    if ui.UiContainer(&scene.ctx, "faded", &faded) {
+        if ui.UiContainer(&scene.ctx, "even", &even) {}
+    }
+    ui.UiEnd(&scene.ctx)
+    ui.UiRender(&scene.ctx)
+    HALF_WHITE :: ui.Color{255, 255, 255, 128}
+    HALF_RED :: ui.Color{255, 0, 0, 128}
+    expected := []struct { rect: ui.Rect, color: ui.Color }{
+        {{0, 0, 100, 40}, WHITE}, {{0, 38, 100, 2}, RED}, {{0, 0, 3, 38}, RED},
+        // the fill is only inside of the border, which it would be seen through
+        {{1, 41, 98, 38}, HALF_WHITE}, {{0, 40, 100, 1}, HALF_RED}, {{0, 79, 100, 1}, HALF_RED}, {{0, 41, 1, 38}, HALF_RED}, {{99, 41, 1, 38}, HALF_RED},
+    }
+    testing.expect_value(t, scene.tape.count, len(expected))
+    for wanted, i in expected {
+        testing.expect_value(t, scene.tape.calls[i].rect, wanted.rect)
+        testing.expect_value(t, scene.tape.calls[i].color, wanted.color)
+    }
+    testing.expect(t, scene.painter.fade == 0 && scene.painter.fill_mesh == nil, "the painter is as it was")
+    scene.tape.count = 0
+    scene.painter.fill_rect(&scene.painter, {0, 0, 1, 1}, WHITE)
+    testing.expect_value(t, scene.tape.calls[0].color, WHITE)
+}

@@ -502,7 +502,7 @@ numberDefault :: proc(editor: ^Editor, part: ^PartRef, field: string) -> (value:
     theme, metrics := partTheme(editor, part)
     switch field {
     case "size": return metrics.font_size, "metrics.font_size"
-    case "line_height": return 1, ""
+    case "line_height", "opacity": return 1, ""
     case "border_width": return theme.border_width, "theme.border_width"
     case "radius": return radiusShown(editor, part, 0)
     case "gap":
@@ -545,13 +545,6 @@ numberRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: stri
     from: string
     if origin == .DEFAULT {
         value, from = numberDefault(editor, part, field)
-    } else if field == "radius" {
-        // below zero is less than the theme: shown as what is drawn, and a round end as the half of the box it is
-        if value < 0 { value, _ = radiusShown(editor, part, value) }
-        if origin == .SHARED && part.element != NODE_NONE {
-            rect: ui.Rect = editor.canvas.elements[part.element].rect
-            value = min(value, min(rect.z, rect.w) * 0.5)
-        }
     }
     if row(ctx, label, help = help) {
         if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s", field), &value, speed, least, most, format, 90, step) { RequestProperty(editor, field, value) }
@@ -709,10 +702,12 @@ boxSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^No
         paintRow(editor, ctx, part, "Fill", "fill")
         paintRow(editor, ctx, part, "Border", "border")
         if !line { paintRow(editor, ctx, part, "Wash", "wash") }
-        numberRow(editor, ctx, part, "Border width", "border_width", 0.05, 0, 20, "%.1f", 0.5)
-        numberRow(editor, ctx, part, "Radius", "radius", 0.25, 0, 200)
+        fourRows(editor, ctx, part, "Border width", "border_width", "  l, r, t, b", HELP_BORDER_SIDES, 0.05, 20, "%.1f", 0.5)
+        fourRows(editor, ctx, part, "Radius", "radius", "  corners", HELP_CORNERS, 0.25, 200, "%.0f", 1)
         choiceRow(editor, ctx, part, "Corner", "corner")
         numberRow(editor, ctx, part, "Shadow", "shadow", 0.01, 0, 4, "%.2f", 0.05)
+        // the shared style of these only says how the box is drawn, not what is in it
+        if !(editor.shared && (kind == .PANEL || kind == .MENU_BAR)) { numberRow(editor, ctx, part, "Opacity", "opacity", 0.005, 0, 1, "%.2f", 0.05, HELP_OPACITY) }
         if !line { choiceRow(editor, ctx, part, "Focus ring", "ring") }
     } else {
         state: string = reflect.enum_string(ui.PartState(editor.state_shown - 1))
@@ -756,6 +751,9 @@ HELP_AUTO :: "These sides of the margin take the room that is left in the contai
 HELP_TEXT_WRAP :: "A text without the room for it: goes on, breaks between words, or is one line that ends in dots"
 HELP_LINE_HEIGHT :: "From one line to the next, in sizes of the text (line-height of CSS)"
 HELP_LETTER_SPACING :: "Pixels between the letters, below zero they move together (letter-spacing of CSS)"
+HELP_BORDER_SIDES :: "The width of the border at the left, at the right, at the top and at the bottom (border-width of CSS). 0: none there"
+HELP_CORNERS :: "The radius of the corners: left top, right top, right bottom, left bottom (border-radius of CSS)"
+HELP_OPACITY :: "Of the box with everything in it: 1 as it is, 0 not seen (opacity of CSS)"
 HELP_MARGIN :: "The free room around it, outside of its background and border. Below zero it is pulled over its neighbor"
 
 @(private)
@@ -824,6 +822,47 @@ sidesRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: stri
         if changed { RequestProperty(editor, field, sides) }
     }
     if field == "margin" { autoRow(editor, ctx, part) }
+}
+
+// A number for all sides (or corners) of the box, and one for each of them under it. Four that are the same are written as one.
+@(private)
+fourRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, each_label: string, help: string, speed: f32, most: f32, format: string, step: f32) {
+    values, held, origin := PropertyReadFour(part, field)
+    from: string
+    if origin == .DEFAULT {
+        number: f32
+        number, from = numberDefault(editor, part, field)
+        values = {number, number, number, number}
+    } else if field == "radius" {
+        // below zero is less than the theme: shown as what is drawn, and a round end as the half of the box it is
+        for &value in values {
+            if value < 0 { value, _ = radiusShown(editor, part, value) }
+            if origin == .SHARED && part.element != NODE_NONE {
+                rect: ui.Rect = editor.canvas.elements[part.element].rect
+                value = min(value, min(rect.z, rect.w) * 0.5)
+            }
+        }
+    }
+    if row(ctx, label) {
+        all: f32 = values[0]
+        if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s", field), &all, speed, 0, most, format if values == all else "mixed", 90, step) { RequestProperty(editor, field, all) }
+        originMark(editor, ctx, part, held, origin, from)
+    }
+    if row(ctx, each_label, help = help) {
+        changed: bool
+        for &value, i in values {
+            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s%d", field, i), &value, speed, 0, most, format, 42, step) { changed = true }
+        }
+        if changed {
+            if values == values[0] {
+                RequestProperty(editor, field, values[0])
+            } else if field == "radius" {
+                RequestProperty(editor, "radii", ui.PartCorners{values[0], values[1], values[2], values[3]})
+            } else {
+                RequestProperty(editor, "border_widths", ui.Padding{values[0], values[1], values[2], values[3]})
+            }
+        }
+    }
 }
 
 // Which sides of the margin are `auto`, each under its number

@@ -1001,4 +1001,27 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("about").w == state.row && markIn("Line height", "reset") }, "break it again"),
     kit.ClickAt(&target), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("line_height") && abs(rectOf("about").w - state.row / 1.5) < 1 && numberIn("Line height") == "1.00" }, "without a line height the lines are as close as the font says"),
+
+    // the box of a card: a width for each side, a radius for each corner, and how much is seen of it
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.SelectNode(&state.editor, state.editor.interpreter.document.nodes[nodeFind("title")].parent)
+        target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.7}
+        return true
+    }, "a card"),
+    kit.Wait(3), kit.MoveAt(&target), kit.Scroll(30), kit.Wait(4), kit.Scroll(-30), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return numberIn("Border width") == "mixed" && numberIn("Radius") == "mixed" && numberIn("Opacity") == "1.00" }, "its sides and corners differ"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Opacity", 45) }, "the opacity"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("0.5"), kit.Tap(.ENTER), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("3, 3}, opacity = 0.5}") && numberIn("Opacity") == "0.50" }, "half of the cards is seen"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("  corners", 20) }, "the left top corner"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("20"), kit.Tap(.ENTER), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radii = {left_top = 20, right_top = 12, right_bottom = 3, left_bottom = 3}") }, "is rounder"),
+    kit.Capture("editor_paint"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 45) }, "the radius of all"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("6"), kit.Tap(.ENTER), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radius = 6") && !source("radii") && numberIn("Radius") == "6" }, "takes the place of the four"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("Border width", "reset") }, "the border"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("border_widths = {1, 1, 4, 1}") && markIn("Border width", "theme") }, "is the one of the theme again"),
 }

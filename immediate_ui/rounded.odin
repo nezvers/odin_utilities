@@ -65,6 +65,55 @@ RoundedPoints :: proc(rect: Rect, radii: [4]f32, segments: int, out: []Vec2) -> 
     return out[:count]
 }
 
+// The radii of a rectangle as CSS has them: when two corners do not fit on a side together, all four are made smaller by the same share. Unlike RoundedRadii a corner alone on its side may
+// take all of it.
+CornersFit :: proc(rect: Rect, radii: [4]f32) -> [4]f32 {
+    result: [4]f32
+    for radius, i in radii { result[i] = max(radius, 0) }
+    share: f32 = 1
+    for side in ([4][3]f32{{result[0], result[1], rect.z}, {result[1], result[2], rect.w}, {result[2], result[3], rect.z}, {result[3], result[0], rect.w}}) {
+        if side.x + side.y > side.z { share = min(share, max(side.z, 0) / (side.x + side.y)) }
+    }
+    return result * share
+}
+
+// The rectangle and the corners inside of a border with a width for each side. Between two widths a corner is a part of an ellipse.
+CornersInside :: proc(rect: Rect, radii: [4]f32, widths: Padding) -> (inner: Rect, corners: [4]Vec2) {
+    inner = {rect.x + widths.left, rect.y + widths.top, max(rect.z - widths.left - widths.right, 0), max(rect.w - widths.top - widths.bottom, 0)}
+    sides: [4]Vec2 = {{widths.left, widths.top}, {widths.right, widths.top}, {widths.right, widths.bottom}, {widths.left, widths.bottom}}
+    for i in 0 ..< 4 {
+        corners[i] = {radii[i] - sides[i].x, radii[i] - sides[i].y}
+        if corners[i].x <= 0 || corners[i].y <= 0 { corners[i] = {} }
+    }
+    return
+}
+
+// RoundedPoints with corners that are parts of ellipses, taken as they are (CornersFit, CornersInside)
+CornerPoints :: proc(rect: Rect, radii: [4]Vec2, segments: int, out: []Vec2) -> []Vec2 {
+    assert(segments >= 1 && segments <= ROUNDED_MAX_SEGMENTS)
+    assert(len(out) >= RoundedPointCount(segments))
+    centers: [4]Vec2 = {
+        {rect.x + radii[0].x, rect.y + radii[0].y},
+        {rect.x + rect.z - radii[1].x, rect.y + radii[1].y},
+        {rect.x + rect.z - radii[2].x, rect.y + rect.w - radii[2].y},
+        {rect.x + radii[3].x, rect.y + rect.w - radii[3].y},
+    }
+    count: int
+    for corner in 0 ..< 4 {
+        for step in 0 ..= segments {
+            out[count] = centers[corner] + CornerWay(corner, step, segments) * radii[corner]
+            count += 1
+        }
+    }
+    return out[:count]
+}
+
+// Which way a point of a corner looks from the middle of its arc
+CornerWay :: proc(corner: int, step: int, segments: int) -> Vec2 {
+    angle: f32 = (f32(corner) * 0.5 + 1 + f32(step) / f32(segments) * 0.5) * math.PI
+    return {math.cos(angle), math.sin(angle)}
+}
+
 // The same radius on all corners from a rounding part, the common case
 RoundedPointsUniform :: proc(rect: Rect, rounding: f32, out: []Vec2, max_radius: f32 = 0) -> []Vec2 {
     radius: f32 = RoundedRadius(rect, rounding, max_radius)

@@ -178,6 +178,8 @@ Style :: struct {
     clip: proc(ctx: ^Context, rect: Rect, begin: bool),
     // a zoomed container starts (begin = true: everything up to its end is in its logical space, scaled by `factor` around `origin`) or ends: the style moves its painter. nil: no zoom.
     zoom: proc(ctx: ^Context, origin: Vec2, factor: f32, begin: bool),
+    // what is drawn from here on has this opacity (1: as it is), the one of all containers around it together. nil: containers do not fade.
+    fade: proc(ctx: ^Context, opacity: f32),
     // called when UiRender has gone through its commands: a style that collects something (text for one draw call) draws it. nil: nothing to do.
     render_end: proc(ctx: ^Context),
     // called before every draw command (the procs of the table and custom draws): a style that draws by the tags of a command sets itself up here (the default style:

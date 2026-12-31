@@ -161,8 +161,41 @@ zeroField :: proc(field: string) -> (ui.PartField, bool) {
     case "border_width": return .BORDER_WIDTH, true
     case "radius": return .RADIUS, true
     case "shadow": return .SHADOW, true
+    case "opacity": return .OPACITY, true
     }
     return .WIDTH, false
+}
+
+// The field that says the same for each side or corner, or for all of them: in one style only one of the two counts
+@(private)
+twinField :: proc(field: string) -> string {
+    switch field {
+    case "border_width": return "border_widths"
+    case "border_widths": return "border_width"
+    case "radius": return "radii"
+    case "radii": return "radius"
+    }
+    return ""
+}
+
+// Four numbers that a style may give as one: the sides of the border (left, right, top, bottom), the corners (left top, right top, right bottom, left bottom). `field` is the one of the two that
+// is set (`all` when none is).
+PropertyReadFour :: proc(part: ^PartRef, all: string) -> (values: [4]f32, field: string, origin: Origin) {
+    each: string = twinField(all)
+    for level in ([2]struct { style: any, origin: Origin }{{{part.own, part.type}, .OWN}, {{part.base, part.type}, .SHARED}}) {
+        if setIn(level.style, each) {
+            switch held in ValueAt(level.style, each) {
+            case ui.Padding: values = {held.left, held.right, held.top, held.bottom}
+            case ui.PartCorners: values = {held.left_top, held.right_top, held.right_bottom, held.left_bottom}
+            }
+            return values, each, level.origin
+        }
+        if setIn(level.style, all) {
+            number: f32 = ValueAt(level.style, all).(f32)
+            return {number, number, number, number}, all, level.origin
+        }
+    }
+    return {}, all, .DEFAULT
 }
 
 // Does a style set a field, a zero that is meant counted?
@@ -284,6 +317,7 @@ StylePropertySet :: proc(document: ^Document, history: ^History, style_name: str
     }
     if zero { StyleReset(document, history, style_name, path) } else if !StyleSet(document, history, style_name, path, ValueSource(value)) { return false }
     if can_be_zero { zeroMark(document, history, style_name, part, flag, zero) }
+    if twin := twinField(field); twin != "" { StylePropertyReset(document, history, style_name, part, twin) }
     stepJoin(history, before)
     return true
 }

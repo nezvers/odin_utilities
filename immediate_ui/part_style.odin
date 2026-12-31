@@ -75,8 +75,11 @@ FaceTag :: enum u8 { STRONG, ITALIC, MONO }
 PartState :: enum u8 { HOVER, PRESS, FOCUS, ON, DISABLED, OPEN }
 
 // The fields that can be set to zero on purpose
-PartField :: enum u8 { WIDTH, HEIGHT, PADDING, GAP, BORDER_WIDTH, RADIUS, SHADOW, MARGIN, AUTO_MARGIN, LETTER_SPACING }
+PartField :: enum u8 { WIDTH, HEIGHT, PADDING, GAP, BORDER_WIDTH, RADIUS, SHADOW, MARGIN, AUTO_MARGIN, LETTER_SPACING, OPACITY }
 PartFields :: bit_set[PartField; u16]
+
+// A radius for each corner, in pixels. Two that do not fit on a side together are made smaller by the same share, as in CSS.
+PartCorners :: struct { left_top, right_top, right_bottom, left_bottom: f32 }
 
 BoxPaint :: struct {
     fill: Paint,
@@ -105,7 +108,10 @@ BoxStyle :: struct {
     using paint: BoxPaint,
     border_width: f32,              // not set: the one of the theme
     radius: f32,                    // pixels, not set: the one of the theme, below zero: that much less than the one of the theme (a box inside of the border of another)
+    border_widths: Padding,         // a width for each side, in place of `border_width` and `edges` (a side at zero has no border)
+    radii: PartCorners,             // a radius for each corner, in place of `radius` (zero: sharp, below zero: as `radius`)
     shadow: f32,                    // strength, 1 is the shadow of a card
+    opacity: f32,                   // of the box with everything in it, 0 to 1; not set: 1 (Layout.fade)
     states: [PartState]BoxPaint,    // the border of FOCUS is the ring outside of the box; without one only the outer box of a widget has a ring
 }
 
@@ -258,13 +264,20 @@ boxOver :: proc(result: ^BoxStyle, over: ^BoxStyle) {
     if over.corner != .INHERIT { result.corner = over.corner }
     if over.ring != .INHERIT { result.ring = over.ring }
     if over.edges != {} { result.edges = over.edges }
+    if over.opacity != 0 || .OPACITY in over.zero { result.opacity = over.opacity }
     if over.width != {} || .WIDTH in over.zero { result.width = over.width }
     if over.height != {} || .HEIGHT in over.zero { result.height = over.height }
     if over.padding != {} || .PADDING in over.zero { result.padding = over.padding }
     if over.margin != {} || .MARGIN in over.zero { result.margin = over.margin }
     if over.gap != 0 || .GAP in over.zero { result.gap = over.gap }
-    if over.border_width != 0 || .BORDER_WIDTH in over.zero { result.border_width = over.border_width }
-    if over.radius != 0 || .RADIUS in over.zero { result.radius = over.radius }
+    // one number for all sides goes over the four of the style below it, and the other way round
+    if over.border_width != 0 || .BORDER_WIDTH in over.zero { result.border_width, result.border_widths = over.border_width, {} }
+    if over.border_widths != {} {
+        result.border_widths = over.border_widths
+        if over.edges == {} { result.edges = {} }
+    }
+    if over.radius != 0 || .RADIUS in over.zero { result.radius, result.radii = over.radius, {} }
+    if over.radii != {} { result.radii = over.radii }
     if over.shadow != 0 || .SHADOW in over.zero { result.shadow = over.shadow }
     if PaintIsSet(over.fill) { result.fill = over.fill }
     if PaintIsSet(over.border) { result.border = over.border }
@@ -345,6 +358,7 @@ layoutOver :: proc(layout: ^Layout, over: ^BoxStyle) {
     if over.padding != {} || .PADDING in over.zero { layout.padding = over.padding }
     if over.margin != {} || .MARGIN in over.zero { layout.margin = over.margin }
     if over.gap != 0 || .GAP in over.zero { layout.gap = over.gap }
+    if over.opacity != 0 || .OPACITY in over.zero { layout.fade = 1 - clamp(over.opacity, 0, 1) }
 }
 
 // Puts what a style sets over another one of its type: how a program changes a shared style and keeps the rest of it. For the start of the program (it goes over the fields by reflection):
@@ -375,8 +389,9 @@ styleOver :: proc(under: rawptr, over: rawptr, info: ^runtime.Type_Info) {
         if above.margin != {} { zero -= {.MARGIN} }
         if above.auto_margin != {} { zero -= {.AUTO_MARGIN} }
         if above.gap != 0 { zero -= {.GAP} }
-        if above.border_width != 0 { zero -= {.BORDER_WIDTH} }
-        if above.radius != 0 { zero -= {.RADIUS} }
+        if above.border_width != 0 || above.border_widths != {} { zero -= {.BORDER_WIDTH} }
+        if above.radius != 0 || above.radii != {} { zero -= {.RADIUS} }
+        if above.opacity != 0 { zero -= {.OPACITY} }
         if above.shadow != 0 { zero -= {.SHADOW} }
         boxOver(box, above)
         box.zero = zero + above.zero
@@ -427,6 +442,7 @@ layoutAlone :: proc(layout: ^Layout, size: Size, part: BoxPart) {
         if size.height == {} && over.height != {} { layout.size.height = over.height }
         if over.margin != {} || .MARGIN in over.zero { layout.margin = over.margin }
         if over.auto_margin != {} || .AUTO_MARGIN in over.zero { layout.auto_margin = over.auto_margin }
+        if over.opacity != 0 || .OPACITY in over.zero { layout.fade = 1 - clamp(over.opacity, 0, 1) }
     }
 }
 

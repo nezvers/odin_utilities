@@ -4239,3 +4239,56 @@ test_a_style_gives_a_box_a_text_and_a_line_their_margins :: proc(t: ^testing.T) 
     first: int = harness.ctx.element_count - len(rects)
     for wanted, i in rects { testing.expect_value(t, harness.ctx.elements[first + i].rect, wanted) }
 }
+
+// Every container that fades is announced with its own opacity, the style hears of the one of all around it, and it ends also when the commands are full
+@(test)
+test_containers_fade_with_what_is_in_them :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    @(static) heard: [dynamic; 16]f32
+    clear(&heard)
+    harness.style.fade = proc(ctx: ^Context, opacity: f32) { append(&heard, opacity) }
+    @(static, rodata) half := BoxStyle{opacity = 0.5, fill = {role = .SURFACE}}
+    @(static, rodata) none := BoxStyle{zero = {.OPACITY}}
+    @(static, rodata) solid := BoxStyle{opacity = 1}
+    frame(harness, {})
+    ctx: ^Context = &harness.ctx
+    if UiContainer(ctx, "a", &half) {
+        if UiContainer(ctx, "b", nil, &half) {}
+        if UiContainer(ctx, "c", &none, &half) {}
+        if UiContainer(ctx, "d", &solid, &half) {}
+    }
+    UiEnd(ctx)
+    begins, ends: int
+    for command in UiCommands(ctx) {
+        #partial switch command.kind {
+        case .FADE_BEGIN: begins += 1
+        case .FADE_END: ends += 1
+        }
+    }
+    testing.expect(t, begins == 3 && ends == 3)
+    UiRender(ctx)
+    expected: [6]f32 = {0.5, 0.25, 0.5, 0, 0.5, 1}
+    testing.expect_value(t, len(heard), len(expected))
+    for value, i in expected { testing.expect_value(t, heard[i], value) }
+    // the last end is missing
+    clear(&heard)
+    UiRenderRange(ctx, 0, ctx.command_count - 1)
+    testing.expect_value(t, heard[len(heard) - 1], f32(1))
+}
+
+// One number for all sides and one for each: the style that is nearer wins, and in one style the four do
+@(test)
+test_a_border_is_one_width_or_four :: proc(t: ^testing.T) {
+    base: BoxStyle = {border_widths = {1, 2, 3, 4}, radii = {5, 0, 0, 0}, opacity = 0.5}
+    own: BoxStyle = {border_width = 6, zero = {.RADIUS}}
+    result: BoxStyle = BoxResolve({&own, &base}, {})
+    testing.expect(t, result.border_width == 6 && result.border_widths == {} && result.radii == {} && result.opacity == 0.5)
+    result = BoxResolve({&base, &own}, {})
+    testing.expect(t, result.border_widths == {1, 2, 3, 4} && result.radii == {5, 0, 0, 0})
+    // put over a shared style
+    under: BoxStyle = {border_widths = {left = 1}, zero = {.RADIUS, .OPACITY}}
+    UiStyleOver(&under, &BoxStyle{border_width = 2, radii = {right_top = 3}, opacity = 0.2})
+    testing.expect(t, under.border_widths == {} && under.border_width == 2 && under.radii == {0, 3, 0, 0} && under.opacity == 0.2 && under.zero == {})
+}

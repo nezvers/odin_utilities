@@ -10,6 +10,8 @@ package ui
 //
 //   AaFillConvex       any convex polygon (a corner, an arrow, a handle)
 //   AaRounded          a rounded rectangle, one radius per corner
+//   AaCorners          the same with corners that are parts of ellipses
+//   AaFrame            what is between two rounded rectangles: a border with a width for each side and a radius for each corner
 //   AaRoundedRing      its outline, inside of the rectangle, `width` wide
 //   AaDisc             a circle
 //   AaStroke           a line of any width through points: round, square or butt ends, mitered joins (closed or open)
@@ -124,6 +126,58 @@ AaRounded :: proc(mesh: ^AaMesh, rect: Rect, radii: [4]f32, pixel: f32) {
     buffer: RoundedBuffer
     points: []Vec2 = RoundedPoints(rect, radii, RoundedSegments(biggest / pixel), buffer[:])
     AaFillConvex(mesh, aaDistinct(points, buffer[:]), pixel)
+}
+
+// A rectangle with corners that are parts of ellipses (rounded.odin: CornersInside)
+AaCorners :: proc(mesh: ^AaMesh, rect: Rect, radii: [4]Vec2, segments: int, pixel: f32) {
+    if rect.z <= 0 || rect.w <= 0 { return }
+    buffer: RoundedBuffer
+    AaFillConvex(mesh, aaDistinct(CornerPoints(rect, radii, segments, buffer[:]), buffer[:]), pixel)
+}
+
+AA_CORNER_SIGNS :: [4]Vec2{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}
+
+// What is inside of `outer` and outside of `inner`. A side where the two touch has nothing, and next to it the frame gets thinner around the corner.
+AaFrame :: proc(mesh: ^AaMesh, outer: Rect, outer_radii: [4]Vec2, inner: Rect, inner_radii: [4]Vec2, segments: int, pixel: f32) {
+    if outer.z <= 0 || outer.w <= 0 { return }
+    outer_buffer, inner_buffer: RoundedBuffer
+    outside: []Vec2 = CornerPoints(outer, outer_radii, segments, outer_buffer[:])
+    inside: []Vec2 = CornerPoints(inner, inner_radii, segments, inner_buffer[:])
+    signs: [4]Vec2 = AA_CORNER_SIGNS
+    half: f32 = pixel * 0.5
+    first, previous: [4]AaVertex            // across the frame, from the outside in
+    for point, i in outside {
+        corner: int = i / (segments + 1)
+        way: Vec2 = CornerWay(corner, i % (segments + 1), segments)
+        // a sharp corner keeps its point: the soft edge goes out along both sides at once
+        outer_sharp: bool = outer_radii[corner].x <= 0
+        out: Vec2 = signs[corner] if outer_sharp else way
+        back: Vec2 = signs[corner]
+        if inner_radii[corner].x > 0 { back, _ = aaNormalize(way / inner_radii[corner]) }
+        // how wide it is here, across the edge: thinner than a pixel it is fainter instead
+        width: f32 = max((point.x - inside[i].x) * way.x + (point.y - inside[i].y) * way.y, 0)
+        strength: f32 = min(width / pixel, 1)
+        if strength < 0.001 { strength = 0 }
+        near, far: Vec2 = point - out * half, inside[i] + back * half
+        if width < pixel { near = (point + inside[i]) * 0.5; far = near }
+        across: [4]AaVertex = {{point + out * half, 0}, {near, strength}, {far, strength}, {inside[i] - back * half, 0}}
+        if i == 0 {
+            first = across
+        } else if !(outer_sharp && i % (segments + 1) != 0) {
+            aaFrameJoin(mesh, previous, across)
+        }
+        previous = across
+    }
+    aaFrameJoin(mesh, previous, first)
+}
+
+@(private)
+aaFrameJoin :: proc(mesh: ^AaMesh, a: [4]AaVertex, b: [4]AaVertex) {
+    if a[1].coverage == 0 && b[1].coverage == 0 { return }
+    for i in 0 ..< 3 {
+        aaTriangle(mesh, a[i], b[i], b[i + 1])
+        aaTriangle(mesh, a[i], b[i + 1], a[i + 1])
+    }
 }
 
 // The outline of a rounded rectangle, `width` wide, inside of `rect`

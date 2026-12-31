@@ -219,6 +219,8 @@ Painter :: struct {
     offset: ui.Vec2,              // where the logical origin is on the screen: a zoomed container moves it (Style.zoom); the glue draws a point p at p * scale + offset
     saved_scale: f32,               // what a zoomed container found, put back when it ends
     saved_offset: ui.Vec2,
+    fade: f32,                      // how much is missing of the opacity of what is drawn now (0: nothing): the draw procs below make their color fainter by it (frame.odin)
+    solid: SolidProcs,              // and these are the ones of the glue meanwhile
     face: Face,                     // the face draw_text and measure_text use: a style sets it before a text and puts REGULAR back (the Text... helpers do)
     glue_fonts: [Face]u32,          // for the glue: its fonts by face (0: the face is drawn in the regular one)
     glue_icon_font: u32,            // for the glue: its icon font
@@ -310,6 +312,7 @@ StyleMake :: proc() -> ui.Style {
     style: ui.Style = {
         metrics = ui.DEFAULT_METRICS,
         zoom = Zoom,
+        fade = Fade,
         render_end = proc(ctx: ^ui.Context) {
             painter: ^Painter = painterOf(ctx)
             PainterFlush(painter)
@@ -412,6 +415,12 @@ FillRounded :: proc(painter: ^Painter, rect: ui.Rect, rounding: f32, color: ui.C
 // A rounded rectangle with a border: the border color first, the fill inside of it
 FillRoundedBorder :: proc(painter: ^Painter, rect: ui.Rect, rounding: f32, color: ui.Color, border: ui.Color, border_width: f32, max_radius: f32 = 0) {
     if border_width > 0 && border.a > 0 {
+        if painter.fade != 0 {
+            // the fill does not hide the color of the border under it any more
+            radius: f32 = ui.RoundedRadius(rect, rounding, max_radius)
+            BorderFrame(painter, rect, {radius, radius, radius, radius}, ui.PaddingAll(border_width), color, border)
+            return
+        }
         FillRounded(painter, rect, rounding, border, max_radius)
         inner: ui.Rect = ui.RectShrink(rect, border_width)
         // the inner corners are smaller by the width of the border, so the border has the same width all around
@@ -428,14 +437,26 @@ FillRoundedBorder :: proc(painter: ^Painter, rect: ui.Rect, rounding: f32, color
 Shadow :: proc(painter: ^Painter, rect: ui.Rect, radius: f32, strength: f32 = 1) {
     shadow: ui.Color = painter.theme.shadow
     if shadow.a == 0 || strength <= 0 { return }
-    LAYERS :: 4
-    for layer := LAYERS; layer >= 1; layer -= 1 {
-        grow: f32 = f32(layer) * 1.5
-        alpha: f32 = f32(shadow.a) * strength * 0.11 * f32(LAYERS + 1 - layer) / LAYERS
-        box: ui.Rect = {rect.x - grow, rect.y - grow + f32(layer) * 0.75 + 0.5, rect.z + grow * 2, rect.w + grow * 2}
-        half: f32 = min(box.z, box.w) * 0.5
-        FillRounded(painter, box, (radius + grow) / max(half, 0.001), {shadow.r, shadow.g, shadow.b, u8(clamp(alpha, 0, 255))})
+    if painter.fade != 0 {
+        ShadowAround(painter, rect, {radius, radius, radius, radius}, strength)
+        return
     }
+    LAYERS :: SHADOW_LAYERS
+    for layer := LAYERS; layer >= 1; layer -= 1 {
+        box, grow, color := shadowLayer(rect, shadow, strength, layer)
+        half: f32 = min(box.z, box.w) * 0.5
+        FillRounded(painter, box, (radius + grow) / max(half, 0.001), color)
+    }
+}
+
+SHADOW_LAYERS :: 4
+
+@(private)
+shadowLayer :: proc(rect: ui.Rect, shadow: ui.Color, strength: f32, layer: int) -> (box: ui.Rect, grow: f32, color: ui.Color) {
+    grow = f32(layer) * 1.5
+    alpha: f32 = f32(shadow.a) * strength * 0.11 * f32(SHADOW_LAYERS + 1 - layer) / SHADOW_LAYERS
+    box = {rect.x - grow, rect.y - grow + f32(layer) * 0.75 + 0.5, rect.z + grow * 2, rect.w + grow * 2}
+    return box, grow, {shadow.r, shadow.g, shadow.b, u8(clamp(alpha, 0, 255))}
 }
 
 // The outline of a rounded rectangle, `width` wide, inside of `rect`: a band of quads between the points of the outer and of the inner corners, so what is under it shows

@@ -340,6 +340,14 @@ BoxLook :: struct {
     shadow: f32,
 }
 
+// Are any of the eight numbers set? They are asked for in every box and hardly ever there: one test for all of them.
+@(private)
+boxUneven :: #force_inline proc(style: ^ui.BoxStyle) -> bool {
+    #assert(offset_of(ui.BoxStyle, radii) == offset_of(ui.BoxStyle, border_widths) + size_of(ui.Padding) && size_of(ui.PartCorners) == 16)
+    words: ^[8]u32 = cast(^[8]u32)&style.border_widths
+    return (words[0] | words[1] | words[2] | words[3] | words[4] | words[5] | words[6] | words[7]) != 0
+}
+
 @(private)
 boxLook :: proc(part: ui.BoxPart) -> (look: BoxLook) {
     for over in ([2]^ui.BoxStyle{part.base, part.own}) {
@@ -430,22 +438,55 @@ DrawBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo, part: ui.BoxPart, flat: bo
         ring = info.kind != .PART_BOX || paint != nil
         focus = paintColorOf(theme, paint) if paint != nil else theme.focus
     }
+    if style.edges != {} || (part.base != nil && boxUneven(part.base)) || (part.own != nil && boxUneven(part.own)) {
+        drawBoxFrame(painter, info.rect, part, &style, radius, border_width, fill, border, focus, ring, flat)
+        return
+    }
     if style.shadow > 0 && !flat { Shadow(painter, info.rect, radius, style.shadow) }
     if ring && style.ring != .INSIDE {
         around: ui.Rect = ui.RectShrink(info.rect, -2)
         RingRounded(painter, around, min(radius + 2, min(around.z, around.w) * 0.5), 2, focus)
     }
     half: f32 = max(min(info.rect.z, info.rect.w) * 0.5, 0.001)
-    all_around: bool = style.edges == {}
-    FillRoundedBorder(painter, info.rect, min(radius / half, 1), fill, border, border_width if border.a > 0 && all_around else 0)
-    if !all_around && border.a > 0 && border_width > 0 {
-        rect: ui.Rect = info.rect
-        if .TOP in style.edges { painter.fill_rect(painter, {rect.x, rect.y, rect.z, border_width}, border) }
-        if .BOTTOM in style.edges { painter.fill_rect(painter, {rect.x, rect.y + rect.w - border_width, rect.z, border_width}, border) }
-        if .LEFT in style.edges { painter.fill_rect(painter, {rect.x, rect.y, border_width, rect.w}, border) }
-        if .RIGHT in style.edges { painter.fill_rect(painter, {rect.x + rect.z - border_width, rect.y, border_width, rect.w}, border) }
-    }
+    FillRoundedBorder(painter, info.rect, min(radius / half, 1), fill, border, border_width if border.a > 0 else 0)
     if ring && style.ring == .INSIDE { RingRounded(painter, info.rect, radius, 2, focus) }
+}
+
+// A box whose sides or corners are not all the same. Not inlined: few boxes are like this, and all of them would wait for it.
+@(private)
+drawBoxFrame :: #force_no_inline proc(painter: ^Painter, rect: ui.Rect, part: ui.BoxPart, style: ^BoxLook, radius: f32, border_width: f32, fill: ui.Color, border: ui.Color, focus: ui.Color, ring: bool, flat: bool) {
+    radii: [4]f32 = {radius, radius, radius, radius}
+    widths: ui.Padding = ui.PaddingAll(border_width)
+    edges: ui.PartEdges
+    // as BoxResolve does it: one number goes over the four of the style below it, and the other way round
+    for over in ([2]^ui.BoxStyle{part.base, part.own}) {
+        if over == nil { continue }
+        if over.edges != {} { edges = over.edges }
+        if over.border_widths != {} {
+            widths = over.border_widths
+            if over.edges == {} { edges = {} }
+        } else if over.border_width != 0 || .BORDER_WIDTH in over.zero { widths = ui.PaddingAll(border_width) }
+        if over.radii != {} {
+            radii = {over.radii.left_top, over.radii.right_top, over.radii.right_bottom, over.radii.left_bottom}
+            for &corner in radii { if corner < 0 { corner = ThemeRadius(&painter.theme, rect, style.corner, corner) } }
+        } else if over.radius != 0 || .RADIUS in over.zero { radii = {radius, radius, radius, radius} }
+    }
+    radii = ui.CornersFit(rect, radii)
+    if edges != {} {
+        if .LEFT not_in edges { widths.left = 0 }
+        if .RIGHT not_in edges { widths.right = 0 }
+        if .TOP not_in edges { widths.top = 0 }
+        if .BOTTOM not_in edges { widths.bottom = 0 }
+    }
+    if style.shadow > 0 && !flat { ShadowAround(painter, rect, radii, style.shadow) }
+    if ring && style.ring != .INSIDE {
+        // a sharp corner has a sharp ring
+        around: [4]f32
+        for corner, i in radii { around[i] = corner + 2 if corner > 0 else 0 }
+        BorderFrame(painter, ui.RectShrink(rect, -2), around, {2, 2, 2, 2}, {}, focus)
+    }
+    BorderFrame(painter, rect, radii, widths, fill, border)
+    if ring && style.ring == .INSIDE { BorderFrame(painter, rect, radii, {2, 2, 2, 2}, {}, focus) }
 }
 
 // The states of a text or an icon: of the own style, then of the shared one
