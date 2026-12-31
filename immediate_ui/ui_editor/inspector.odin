@@ -166,83 +166,10 @@ contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
             if text, _, submitted := textEntry(editor, ctx, "##name", node.name, {ui.Grow(), {}}); submitted && text != node.name { RequestRename(editor, text) }
         }
     }
-    library_name: string = node.procedure
-    for expression, i in node.call.args {
-        if i == 0 { continue }
-        place: int = i
-        name: string = argumentName(library_name, i)
-        value: ^ast.Expr = expression
-        if pair, is_pair := expression.derived_expr.(^ast.Field_Value); is_pair {
-            name, value = lastName(pair.field), pair.value
-            place = -1
-        }
-        if name == "name" && !NameShown(node) || name == "style" || name == "base" { continue }
-        // the style of the text decides: the call has no say in it then
-        if name == "wrap" && node.procedure == "UiText" {
-            if part, found := SelectedPart(editor); found && part.type == ui.TextStyle {
-                if _, origin := PropertyRead(&part, "wrap"); origin != .DEFAULT { continue }
-            }
-        }
-        source: string = SpanText(document, spanOf(value.expr_base))
-        if row(ctx, titleOf(name)) {
-            field: string = ui.UiFormat(ctx, "##argument%d", i)
-            if place_expression := stateFieldOf(document, value); place_expression != "" {
-                fieldChoice(editor, ctx, field, place, name, source, place_expression)
-                continue
-            }
-            if literal, is_literal := value.derived_expr.(^ast.Basic_Lit); is_literal && literal.tok.kind == .String {
-                // a text: without its quotes, written while it is typed
-                if text, changed, _ := textEntry(editor, ctx, field, strings.trim(source, "\"`"), {ui.Grow(), {}}); changed { RequestArgument(editor, place, name, fmt.tprintf("%q", text)) }
-            } else {
-                if text, _, submitted := textEntry(editor, ctx, field, source, {ui.Grow(), {}}); submitted && text != source { RequestArgument(editor, place, name, text) }
-            }
-        }
-    }
-    // a widget of a family has no style: what its call leaves out (a size, a range) is set here
-    if entry := ProcedureOf(node); entry != nil && entry.family != "" {
-        for name, i in entry.arguments {
-            if strings.has_prefix(name, "highlight") || ArgumentFind(node.call, i + 1, name) != nil { continue }      // a proc of the program
-            if row(ctx, titleOf(name)) {
-                if text, _, submitted := textEntry(editor, ctx, ui.UiFormat(ctx, "not set##missing_%s", name), "", {ui.Grow(), {}}); submitted && strings.trim_space(text) != "" { RequestArgument(editor, -1, name, text) }
-            }
-        }
-    }
+    argumentRows(editor, ctx, node)
     for target, i in node.targets {
         if row(ctx, "Result" if i == 0 else ("Submitted" if node.procedure == "UiTextField" else "Result 2")) { ui.UiLabel(ctx, SpanText(document, spanOf(target.expr_base))) }
     }
-}
-
-// The names of the arguments without a name in the source, by their place
-@(private)
-argumentName :: proc(procedure: string, place: int) -> string {
-    if entry := procedureFind(procedure); entry != nil && entry.arguments != nil { return entry.arguments[place - 1] if place >= 1 && place <= len(entry.arguments) else "argument" }
-    if place == 1 && procedure != "UiRow" && procedure != "UiColumn" && procedure != "UiSpacer" && procedure != "UiSeparator" { return "name" }
-    names: []string
-    switch procedure {
-    case "UiContainer": names = {"style", "base", "size"}
-    case "UiWidget": return "widget" if place == 1 else "box"
-    case "UiPanel": names = {"layout", "blocks_pointer", "style"}
-    case "UiScroll": names = {"size", "layout"}
-    case "UiCollapsing": names = {"default_open", "tree"}
-    case "UiText": names = {"text", "style", "base", "wrap"}
-    case "UiLabel": names = {"wrap", "align"}
-    case "UiPicture": names = {"icon", "style", "base"}
-    case "UiButton": names = {"size", "disabled", "icon", "text", "style"}
-    case "UiToggle": names = {"value", "size", "disabled", "text", "style"}
-    case "UiRadio": names = {"value", "option", "size", "text", "style"}
-    case "UiSlider": names = {"value", "minimum", "maximum", "size", "format", "disabled"}
-    case "UiProgress": names = {"value", "minimum", "maximum", "size", "format", "style"}
-    case "UiTextField": names = {"buffer", "length", "size", "disabled", "read_only", "style"}
-    case "UiDropdown": names = {"options", "selected", "size", "disabled", "style"}
-    case "UiSelectable": names = {"selected", "size", "disabled", "style"}
-    case "UiTabBar": names = {"labels", "selected", "style"}
-    case "UiMenu": names = {"enabled"}
-    case "UiMenuItem": names = {"shortcut", "checked", "enabled"}
-    case "UiRow", "UiColumn": return "layout"
-    case "UiSpacer": return "size"
-    case "UiSeparator": return "style"
-    }
-    return names[place - 2] if place >= 2 && place - 2 < len(names) else "argument"
 }
 
 @(private)
@@ -408,12 +335,12 @@ partPaths :: proc(info: ^runtime.Type_Info, prefix: string, paths: ^[dynamic]str
     for i in 0 ..< int(structure.field_count) { partPaths(structure.types[i], structure.names[i] if prefix == "" else fmt.tprintf("%s.%s", prefix, structure.names[i]), paths) }
 }
 
-// A number that is dragged in whole steps, or typed after a click. What the pointer moved within a step is kept while it is held, else a slow drag would never get anywhere.
+// A number that is dragged in whole steps, or typed after a click. `typed_step`: what a typed one is rounded to when that is finer. What the pointer moved within a step is kept while it is held, else a slow drag would never get anywhere.
 @(private)
-numberDrag :: proc(editor: ^Editor, ctx: ^ui.Context, name: string, value: ^f32, speed: f32, least: f32, most: f32, format: string, width: f32, step: f32 = 1) -> bool {
+numberDrag :: proc(editor: ^Editor, ctx: ^ui.Context, name: string, value: ^f32, speed: f32, least: f32, most: f32, format: string, width: f32, step: f32 = 1, typed_step: f32 = 0) -> bool {
     id: ui.Id = ui.UiId(ctx, name)
     if editor.number_typing == id {
-        if ctx.focus == id { return numberType(editor, ctx, name, id, value, least, most, width, step) }
+        if ctx.focus == id { return numberType(editor, ctx, name, id, value, least, most, width, typed_step if typed_step > 0 else step) }
         numberTyped(editor, ctx)
     }
     mouse: f32 = ctx.input.mouse_position.x
@@ -431,7 +358,7 @@ numberDrag :: proc(editor: ^Editor, ctx: ^ui.Context, name: string, value: ^f32,
     }
     if clicked {
         entry: ^TextEntry = entryOf(editor, id)
-        entry.length = len(fmt.bprintf(entry.bytes[:], "%.0f" if step >= 1 else ("%.1f" if step >= 0.1 else "%.2f"), value^))
+        entry.length = copy(entry.bytes[:], numberText(value^)) if typed_step > 0 else len(fmt.bprintf(entry.bytes[:], "%.0f" if step >= 1 else ("%.1f" if step >= 0.1 else "%.2f"), value^))
         state: ^ui.WidgetState = ui.stateGet(ctx, id)
         state.anchor, state.cursor = 0, entry.length            // all of it is selected: typing replaces it
         ctx.focus = id
@@ -656,29 +583,10 @@ sizeRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string
             if axis.max == ui.INFINITE { axis.max = 0 }
         }
     }
-    kinds: [4]ui.SizingKind = {.FIT, .GROW, .PERCENT, .FIXED}
-    selected: int
-    for kind, i in kinds { if kind == axis.kind { selected = i } }
+    id: string = ui.UiFormat(ctx, "##%s", field)
     if row(ctx, label) {
-        if ui.UiDropdown(ctx, ui.UiFormat(ctx, "##%s", field), SIZE_LABELS[:], &selected, {ui.Fixed(82), {}}) {
-            measured, _ := selectionRect(editor)
-            pixels: f32 = f32(int((measured.z if field == "width" else measured.w) + 0.5))
-            switch kinds[selected] {
-            case .FIT: axis = ui.Fit()
-            case .GROW: axis = ui.Grow()
-            case .PERCENT: axis = ui.Percent(0.5)
-            case .FIXED: axis = ui.Fixed(max(pixels, 1))
-            }
-            RequestProperty(editor, field, axis)
-        }
-        #partial switch axis.kind {
-        case .FIXED:
-            pixels: f32 = axis.min
-            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_pixels", field), &pixels, 0.5, 0, 4000, "%.0f", 64) { RequestProperty(editor, field, ui.Fixed(pixels)) }
-        case .PERCENT:
-            share: f32 = axis.percent * 100
-            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_percent", field), &share, 0.25, 0, 100, "%.0f %%", 64) { RequestProperty(editor, field, ui.Percent(share / 100)) }
-        }
+        measured, _ := selectionRect(editor)
+        if sizeControls(editor, ctx, id, &axis, measured.z if field == "width" else measured.w, SIZE_LABELS[:]) { RequestProperty(editor, field, axis) }
         from: string
         if origin == .DEFAULT && partIsWidget(editor, part) {
             _, metrics := partTheme(editor, part)
@@ -690,12 +598,50 @@ sizeRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string
     }
     if (axis.kind == .FIT || axis.kind == .GROW) && origin == .OWN {
         if row(ctx, "  least, most") {
-            least, most: f32 = axis.min, axis.max
-            a: bool = numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_least", field), &least, 0.5, 0, 4000, "%.0f", 64)
-            b: bool = numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_most", field), &most, 0.5, 0, 4000, "%.0f", 64)
-            if a || b { RequestProperty(editor, field, ui.Fit(least, most) if axis.kind == .FIT else ui.Grow(least, most)) }
+            if sizeLimits(editor, ctx, id, &axis) { RequestProperty(editor, field, axis) }
         }
     }
+}
+
+// The rule of one side of a box, and the number of that rule. `pixels`: how big it is now, what a fixed one starts with.
+@(private)
+sizeControls :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, axis: ^ui.SizingAxis, pixels: f32, labels: []string) -> (changed: bool) {
+    kinds: [4]ui.SizingKind = {.FIT, .GROW, .PERCENT, .FIXED}
+    selected: int
+    for kind, i in kinds { if kind == axis.kind { selected = i } }
+    if ui.UiDropdown(ctx, id, labels, &selected, {ui.Fixed(82), {}}) {
+        switch kinds[selected] {
+        case .FIT: axis^ = ui.Fit()
+        case .GROW: axis^ = ui.Grow()
+        case .PERCENT: axis^ = ui.Percent(0.5)
+        case .FIXED: axis^ = ui.Fixed(max(math.round(pixels), 1))
+        }
+        changed = true
+    }
+    #partial switch axis.kind {
+    case .FIXED:
+        wanted: f32 = axis.min
+        if numberDrag(editor, ctx, ui.UiFormat(ctx, "%s_pixels", id), &wanted, 0.5, 0, 4000, "%.0f", 64) {
+            axis^ = ui.Fixed(wanted)
+            changed = true
+        }
+    case .PERCENT:
+        share: f32 = axis.percent * 100
+        if numberDrag(editor, ctx, ui.UiFormat(ctx, "%s_percent", id), &share, 0.25, 0, 100, "%.0f %%", 64) {
+            axis^ = ui.Percent(share / 100)
+            changed = true
+        }
+    }
+    return
+}
+
+@(private)
+sizeLimits :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, axis: ^ui.SizingAxis) -> bool {
+    least, most: f32 = axis.min, axis.max
+    a: bool = numberDrag(editor, ctx, ui.UiFormat(ctx, "%s_least", id), &least, 0.5, 0, 4000, "%.0f", 64)
+    b: bool = numberDrag(editor, ctx, ui.UiFormat(ctx, "%s_most", id), &most, 0.5, 0, 4000, "%.0f", 64)
+    if a || b { axis^ = ui.Fit(least, most) if axis.kind == .FIT else ui.Grow(least, most) }
+    return a || b
 }
 
 // ------------------------------------------------------------------------------------------------------------------------

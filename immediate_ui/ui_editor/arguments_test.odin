@@ -1,0 +1,222 @@
+#+build !js
+package ui_editor
+
+// The arguments of a call: the table against the source of the library, taking one out, the values as source, and that every widget lives with any number.
+
+import ui ".."
+import ui_default "../default_style"
+import "base:runtime"
+import "core:fmt"
+import "core:strings"
+import "core:testing"
+
+// The sources of the library, to compare the table with
+@(private = "file") CORE := #load_directory("..")
+@(private = "file") AUDIO := #load_directory("../widgets/audio")
+@(private = "file") CHART := #load_directory("../widgets/chart")
+@(private = "file") COLOR := #load_directory("../widgets/color")
+@(private = "file") DATE := #load_directory("../widgets/date")
+@(private = "file") RICH := #load_directory("../widgets/rich")
+@(private = "file") TERMINAL := #load_directory("../widgets/terminal")
+@(private = "file") TEXT := #load_directory("../widgets/text")
+@(private = "file") TIMELINE := #load_directory("../widgets/timeline")
+@(private = "file") TREE := #load_directory("../widgets/tree")
+
+@(private = "file")
+sourcesOf :: proc(family: string) -> []runtime.Load_Directory_File {
+    switch family {
+    case "audio": return AUDIO
+    case "chart": return CHART
+    case "color": return COLOR
+    case "date": return DATE
+    case "rich": return RICH
+    case "terminal": return TERMINAL
+    case "text": return TEXT
+    case "timeline": return TIMELINE
+    case "tree": return TREE
+    }
+    return CORE
+}
+
+// The arguments between the brackets, apart: "size: Size = {}"
+@(private = "file")
+parametersOf :: proc(files: []runtime.Load_Directory_File, name: string) -> []string {
+    head: string = fmt.tprintf("\n%s :: proc(", name)
+    result: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    for file in files {
+        text: string = string(file.data)
+        found: int = strings.index(text, head)
+        if found < 0 { continue }
+        text = text[found + len(head):]
+        depth, start: int
+        quoted: bool
+        for i := 0; i < len(text); i += 1 {
+            switch text[i] {
+            case '\\': i += 1
+            case '"': quoted = !quoted
+            case '(', '{', '[': if !quoted { depth += 1 }
+            case ')', '}', ']':
+                if quoted { continue }
+                depth -= 1
+                if depth < 0 {
+                    append(&result, strings.trim_space(text[start:i]))
+                    return result[:]
+                }
+            case ',':
+                if quoted || depth > 0 { continue }
+                append(&result, strings.trim_space(text[start:i]))
+                start = i + 1
+            }
+        }
+    }
+    return nil
+}
+
+@(private = "file")
+tableCheck :: proc(t: ^testing.T, table: []Procedure) {
+    for &entry in table {
+        if entry.signature == nil {
+            testing.expect(t, entry.apart, entry.name)
+            continue
+        }
+        parameters: []string = parametersOf(sourcesOf(entry.family), entry.name)
+        if !testing.expectf(t, len(parameters) == ArgumentCount(&entry), "%s is not found in the library", entry.name) { continue }
+        for parameter, place in parameters {
+            about: Argument = ArgumentAt(&entry, place)
+            testing.expectf(t, strings.has_prefix(parameter, fmt.tprintf("%s: ", about.name)), "%s: %s is not %s", entry.name, parameter, about.name)
+            at: int = strings.index(parameter, " = ")
+            testing.expectf(t, about.optional == (at >= 0) && about.default == (parameter[at + 3:] if at >= 0 else ""), "%s: %s, the table has %q", entry.name, parameter, about.default)
+        }
+        for ignored in entry.ignored {
+            found: bool
+            for place in 1 ..< ArgumentCount(&entry) { if ArgumentAt(&entry, place).name == ignored { found = true } }
+            testing.expectf(t, found, "%s has no argument %s", entry.name, ignored)
+        }
+        if entry.style != nil { testing.expectf(t, ArgumentAt(&entry, entry.style_argument).name == "style", "%s: the place of the style", entry.name) }
+    }
+}
+
+@(test)
+test_the_table_of_the_procs_has_the_defaults_of_the_library :: proc(t: ^testing.T) {
+    tableCheck(t, PROCEDURES[:])
+    tableCheck(t, FAMILY_PROCEDURES[:])
+}
+
+@(private = "file")
+KNOBS :: `package a
+import ui "../.."
+import ui_audio "../../widgets/audio"
+State :: struct { gain: f32 }
+//ui:layout
+L :: proc(ctx: ^ui.Context, s: ^State) {
+    if ui.UiContainer(ctx, "all") {
+        ui_audio.UiKnob(ctx, "gain", &s.gain, 0, 10, 5, {ui.Fixed(60), {}}, "%.1f", disabled = true)
+    }
+}
+`
+
+@(test)
+test_an_argument_is_taken_out_and_the_others_keep_their_meaning :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "knobs.odin", KNOBS)
+    history: History
+    defer HistoryFree(&history)
+    take :: proc(t: ^testing.T, document: ^Document, history: ^History, name: string, wanted: string, loc := #caller_location) {
+        testing.expect_value(t, ArgumentTakeOut(document, history, NodePath(document, LayoutFind(document, "L"), "all", "gain"), name), StructureError.NONE, loc = loc)
+        testing.expect(t, strings.contains(document.source, wanted), document.source, loc = loc)
+        Undo(document, history)
+        testing.expect(t, document.source == KNOBS, "one step", loc = loc)
+    }
+    take(t, document, &history, "disabled", `&s.gain, 0, 10, 5, {ui.Fixed(60), {}}, "%.1f")`)
+    take(t, document, &history, "format", `&s.gain, 0, 10, 5, {ui.Fixed(60), {}}, disabled = true)`)
+    // the ones behind it are found by their place: they need their names then
+    take(t, document, &history, "maximum", `&s.gain, 0, default_value = 5, size = {ui.Fixed(60), {}}, format = "%.1f", disabled = true)`)
+    take(t, document, &history, "default_value", `&s.gain, 0, 10, size = {ui.Fixed(60), {}}, format = "%.1f", disabled = true)`)
+    node: int = NodePath(document, LayoutFind(document, "L"), "all", "gain")
+    testing.expect_value(t, ArgumentTakeOut(document, &history, node, "nothing"), StructureError.NOT_POSSIBLE)
+}
+
+@(test)
+test_values_of_arguments_are_written_as_a_person_would :: proc(t: ^testing.T) {
+    testing.expect_value(t, numberText(0.3), "0.3")
+    testing.expect_value(t, numberText(-0.0001), "0")
+    testing.expect_value(t, numberText(100), "100")
+    testing.expect_value(t, numberText(-2.25), "-2.25")
+    testing.expect_value(t, sizeSource({ui.Fixed(90), {}}, "ui."), "{ui.Fixed(90), {}}")
+    testing.expect_value(t, sizeSource({ui.Grow(0, 300), ui.Percent(0.5)}, "gui."), "{gui.Grow(0, 300), gui.Percent(0.5)}")
+    testing.expect_value(t, sizeSource({ui.Grow(20), ui.Fit(0, 5)}, ""), "{Grow(20), Fit(0, 5)}")
+    // the marks of the language stay, what is none stays a backslash
+    testing.expect_value(t, textSource(`# Title\n\x1b[32m`), `"# Title\n\x1b[32m"`)
+    testing.expect_value(t, textSource(`C:\dir "a" \x1`), `"C:\\dir \"a\" \\x1"`)
+    testing.expect_value(t, textSource(`end\`), `"end\\"`)
+    pair: ui.Vec2
+    testing.expect(t, defaultInto(pair, "{0.5, 0.25}") && pair == {0.5, 0.25})
+    number: f32
+    testing.expect(t, !defaultInto(number, "-ui.INFINITE") && defaultInto(number, "-1") && number == -1)
+}
+
+// Says each number before it is tried: which one stops the program
+@(private = "file")
+TRACE_NUMBERS :: #config(TRACE_NUMBERS, false)
+
+// A number that is dragged passes zero, the negative ones and big ones: no widget may stop the editor
+@(test)
+test_every_widget_lives_with_any_number :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "numbers.odin", "package a\nimport ui \"../..\"\nState :: struct {\n}\n//ui:layout\nL :: proc(ctx: ^ui.Context, s: ^State) {\n    if ui.UiContainer(ctx, \"all\") {}\n}\n")
+    history: History
+    defer HistoryFree(&history)
+    names: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    for table in ([][]Procedure{PROCEDURES[:], FAMILY_PROCEDURES[:]}) {
+        for &entry in table {
+            numbers: bool
+            for place in 1 ..< ArgumentCount(&entry) {
+                about: Argument = ArgumentAt(&entry, place)
+                if (about.type == f32 || about.type == int) && !about.ignored { numbers = true }
+            }
+            if !numbers || entry.apart { continue }
+            error: StructureError = ElementInsert(&project, document, &history, "L", NodePath(document, LayoutFind(document, "L"), "all"), NODE_NONE, entry.name)
+            testing.expectf(t, error == .NONE, "%s: %v", entry.name, error)
+            append(&names, entry.name)
+        }
+    }
+    testing.expect(t, len(names) > 12)
+    storage: ^ui.Storage(1024, 2048, 256, 16384) = new(ui.Storage(1024, 2048, 256, 16384))
+    defer free(storage)
+    ctx: ^ui.Context = new(ui.Context)
+    defer free(ctx)
+    style: ui.Style = ui_default.StyleMake()
+    painter: ui_default.Painter = {
+        theme = ui_default.THEME_DARK, fill_rect = proc(painter: ^ui_default.Painter, rect: ui.Rect, color: ui.Color) {}, fill_polygon = proc(painter: ^ui_default.Painter, points: []ui.Vec2, color: ui.Color) {},
+        draw_text = proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {},
+        measure_text = proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 { return {f32(len(text)) * size * 0.5, size} },
+    }
+    ui.UiInit(ctx, storage, proc(ctx: ^ui.Context, text: string, font_size: f32) -> ui.Vec2 { return {f32(len(text)) * font_size * 0.5, font_size} }, &painter)
+    for name in names {
+        entry: ^Procedure = procedureFind(name)
+        for place in 1 ..< ArgumentCount(entry) {
+            about: Argument = ArgumentAt(entry, place)
+            if (about.type != f32 && about.type != int) || about.ignored { continue }
+            for number in ([]string{"0", "-1", "-5000", "0.001", "1", "1000000"}) {
+                if about.type == int && number == "0.001" { continue }
+                node: int = NODE_NONE
+                for &candidate, i in document.nodes { if candidate.procedure == name { node = i } }
+                testing.expect_value(t, ArgumentSet(document, &history, node, place, about.name, number), StructureError.NONE)
+                if TRACE_NUMBERS { fmt.println(name, about.name, number) }
+                interpreter: Interpreter
+                testing.expect(t, InterpreterInit(&interpreter, &project, "L"))
+                SampleMake(&interpreter)
+                for frame in 0 ..< 3 {
+                    ui.UiBegin(ctx, {mouse_position = {60, f32(40 + frame * 30)}, mouse_down = frame == 1, mouse_pressed = frame == 1}, 0.016, {800, 6000}, &style)
+                    InterpreterRun(&interpreter, ctx)
+                    ui.UiEnd(ctx)
+                    ui.UiRender(ctx)
+                }
+                InterpreterFree(&interpreter)
+                Undo(document, &history)
+            }
+        }
+    }
+}

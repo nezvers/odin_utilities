@@ -22,17 +22,17 @@ import "core:strings"
 
 // In the order the panel lists them; a family is written with the names a new import gets (`ui_chart.`), which become the ones of the file
 FAMILY_PROCEDURES := [?]Procedure{
-    {family = "audio", name = "UiKnob", named = true, template = "&%s, 0, 1", field = "f32", arguments = {"name", "value", "minimum", "maximum", "default_value", "size", "format", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiKnob", named = true, template = "&%s, 0, 1", field = "f32", signature = type_of(ui_audio.UiKnob), defaults = {"0", "1", "0", "{}", "\"%.2f\"", "false"}, run = proc(call: ^Call) {
         value: f32 = f32(place(call, 2, "value", f64))
         call.results[0] = ui_audio.UiKnob(call.ctx, name(call), &value, real(call, 3, "minimum"), real(call, 4, "maximum", 1), real(call, 5, "default_value"), argument(call, 6, "size", ui.Size), argument(call, 7, "format", string, "%.2f"), argument(call, 8, "disabled", bool))
         placeSetReal(call, 2, "value", value)
     }},
-    {family = "audio", name = "UiFader", named = true, template = "&%s, 0, 1", field = "f32", arguments = {"name", "value", "minimum", "maximum", "default_value", "size", "format", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiFader", named = true, template = "&%s, 0, 1", field = "f32", signature = type_of(ui_audio.UiFader), defaults = {"0", "1", "0", "{}", "\"%.2f\"", "false"}, run = proc(call: ^Call) {
         value: f32 = f32(place(call, 2, "value", f64))
         call.results[0] = ui_audio.UiFader(call.ctx, name(call), &value, real(call, 3, "minimum"), real(call, 4, "maximum", 1), real(call, 5, "default_value"), argument(call, 6, "size", ui.Size), argument(call, 7, "format", string, "%.2f"), argument(call, 8, "disabled", bool))
         placeSetReal(call, 2, "value", value)
     }},
-    {family = "audio", name = "UiMixerFader", named = true, template = "&%s", field = "f32", arguments = {"name", "value", "levels", "default_db", "size", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiMixerFader", named = true, template = "&%s", field = "f32", signature = type_of(ui_audio.UiMixerFader), defaults = {"nil", "0", "{}", "false"}, run = proc(call: ^Call) {
         // the type of the levels is another name of [4]f32
         levels: ^ui_audio.MixerLevels = new(ui_audio.MixerLevels, context.temp_allocator)
         if !numbersInto(call, 3, "levels", levels[:]) { levels = held(call, 3, "levels", ui_audio.MixerLevels, true) }
@@ -40,10 +40,10 @@ FAMILY_PROCEDURES := [?]Procedure{
         call.results[0] = ui_audio.UiMixerFader(call.ctx, name(call), &value, levels, real(call, 4, "default_db"), argument(call, 5, "size", ui.Size), argument(call, 6, "disabled", bool))
         placeSetReal(call, 2, "value", value)
     }},
-    {family = "audio", name = "UiMeter", named = true, template = "%s", field = "f32", arguments = {"name", "level", "peak", "minimum", "maximum", "size", "horizontal"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiMeter", named = true, template = "%s", field = "f32", signature = type_of(ui_audio.UiMeter), defaults = {"-ui.INFINITE", "0", "1", "{}", "false"}, run = proc(call: ^Call) {
         ui_audio.UiMeter(call.ctx, name(call), real(call, 2, "level"), real(call, 3, "peak", -ui.INFINITE), real(call, 4, "minimum"), real(call, 5, "maximum", 1), argument(call, 6, "size", ui.Size), argument(call, 7, "horizontal", bool))
     }},
-    {family = "audio", name = "UiValueBar", named = true, template = "&%s", field = "f32", arguments = {"name", "value", "spec", "size", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiValueBar", named = true, template = "&%s", field = "f32", signature = type_of(ui_audio.UiValueBar), defaults = {"{}", "{}", "false"}, run = proc(call: ^Call) {
         value: f32 = f32(place(call, 2, "value", f64))
         spec: ui_audio.ValueBarSpec
         lent: [dynamic]Lent = make([dynamic]Lent, context.temp_allocator)
@@ -51,13 +51,13 @@ FAMILY_PROCEDURES := [?]Procedure{
         call.results[0] = ui_audio.UiValueBar(call.ctx, name(call), &value, spec, argument(call, 4, "size", ui.Size), argument(call, 5, "disabled", bool))
         placeSetReal(call, 2, "value", value)
     }},
-    {family = "audio", name = "UiRangeSlider", named = true, template = "&%s[0], &%s[1], 0, 1", field = "[2]f32", arguments = {"name", "low", "high", "minimum", "maximum", "size", "format", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiRangeSlider", named = true, template = "&%s[0], &%s[1], 0, 1", field = "[2]f32", signature = type_of(ui_audio.UiRangeSlider), defaults = {"0", "1", "{}", "\"%.2f\"", "false"}, run = proc(call: ^Call) {
         low, high: f32 = f32(place(call, 2, "low", f64)), f32(place(call, 3, "high", f64))
         call.results[0] = ui_audio.UiRangeSlider(call.ctx, name(call), &low, &high, real(call, 4, "minimum"), real(call, 5, "maximum", 1), argument(call, 6, "size", ui.Size), argument(call, 7, "format", string, "%.2f"), argument(call, 8, "disabled", bool))
         placeSetReal(call, 2, "low", low)
         placeSetReal(call, 3, "high", high)
     }},
-    {family = "audio", name = "UiXYPad", named = true, template = "&%s[0], &%s[1]", field = "[2]f32", arguments = {"name", "x", "y", "default", "ghost", "size", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiXYPad", named = true, template = "&%s[0], &%s[1]", field = "[2]f32", signature = type_of(ui_audio.UiXYPad), defaults = {"{0.5, 0.5}", "nil", "{}", "false"}, run = proc(call: ^Call) {
         x, y: f32 = f32(place(call, 2, "x", f64)), f32(place(call, 3, "y", f64))
         ghost: ^[2]f32 = new([2]f32, context.temp_allocator)           // read when the frame is drawn
         if !numbersInto(call, 5, "ghost", ghost[:]) { ghost = nil }
@@ -65,17 +65,17 @@ FAMILY_PROCEDURES := [?]Procedure{
         placeSetReal(call, 2, "x", x)
         placeSetReal(call, 3, "y", y)
     }},
-    {family = "audio", name = "UiWheel", named = true, template = "&%s", field = "f32", arguments = {"name", "value", "minimum", "maximum", "rest", "spring", "size", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiWheel", named = true, template = "&%s", field = "f32", signature = type_of(ui_audio.UiWheel), defaults = {"-1", "1", "0", "true", "{}", "false"}, run = proc(call: ^Call) {
         value: f32 = f32(place(call, 2, "value", f64))
         call.results[0] = ui_audio.UiWheel(call.ctx, name(call), &value, real(call, 3, "minimum", -1), real(call, 4, "maximum", 1), real(call, 5, "rest"), argument(call, 6, "spring", bool, true), argument(call, 7, "size", ui.Size), argument(call, 8, "disabled", bool))
         placeSetReal(call, 2, "value", value)
     }},
-    {family = "audio", name = "UiPresetSelector", named = true, template = "%s_options, &%s", field = "int", more = {{"_options", "[]string"}}, arguments = {"name", "options", "selected", "size", "wrap", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiPresetSelector", named = true, template = "%s_options, &%s", field = "int", more = {{"_options", "[]string"}}, signature = type_of(ui_audio.UiPresetSelector), defaults = {"{}", "true", "false"}, run = proc(call: ^Call) {
         selected: int = int(place(call, 3, "selected", f64))
         call.results[0] = ui_audio.UiPresetSelector(call.ctx, name(call), argumentTexts(call, 2, "options"), &selected, argument(call, 4, "size", ui.Size), argument(call, 5, "wrap", bool, true), argument(call, 6, "disabled", bool))
         placeSet(call, 3, "selected", f64(selected))
     }},
-    {family = "audio", name = "UiScalePicker", named = true, template = "&%s, &%s_mask", field = "int", more = {{"_mask", "u16"}}, arguments = {"name", "root", "mask", "size", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiScalePicker", named = true, template = "&%s, &%s_mask", field = "int", more = {{"_mask", "u16"}}, signature = type_of(ui_audio.UiScalePicker), defaults = {"{}", "false"}, run = proc(call: ^Call) {
         root: int = int(place(call, 2, "root", f64))
         mask: u16 = u16(place(call, 3, "mask", f64))
         call.results[0] = ui_audio.UiScalePicker(call.ctx, name(call), &root, &mask, argument(call, 4, "size", ui.Size), argument(call, 5, "disabled", bool))
@@ -84,7 +84,7 @@ FAMILY_PROCEDURES := [?]Procedure{
     }},
     {
         family = "audio", name = "UiKeyboard", named = true, template = "48, 72", field = "int", result = true, results = "%s, %s_released", more = {{"_released", "int"}},
-        arguments = {"name", "first", "last", "lit", "root", "size", "disabled", "velocity"}, run = proc(call: ^Call) {
+        signature = type_of(ui_audio.UiKeyboard), defaults = {"nil", "-1", "{}", "false", "nil"}, run = proc(call: ^Call) {
             first: int = clamp(whole(call, 2, "first"), 0, 127)
             last: int = clamp(whole(call, 3, "last"), first, 127)
             lit: [128]bool
@@ -99,7 +99,7 @@ FAMILY_PROCEDURES := [?]Procedure{
             if has_velocity { placeSetReal(call, 8, "velocity", velocity) }
         },
     },
-    {family = "audio", name = "UiStepGrid", named = true, template = "%s[:], 4, 8", field = "[32]f32", arguments = {"name", "cells", "rows", "steps", "playhead", "beat", "on_value", "size", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiStepGrid", named = true, template = "%s[:], 4, 8", field = "[32]f32", signature = type_of(ui_audio.UiStepGrid), defaults = {"-1", "4", "1", "{}", "false", "nil"}, ignored = {"details"}, run = proc(call: ^Call) {
         rows, steps: int = max(whole(call, 3, "rows"), 0), max(whole(call, 4, "steps"), 0)
         path, _ := argumentPath(call, 2, "cells")
         list, _ := call.interpreter.state[path].(SampleList)
@@ -114,26 +114,26 @@ FAMILY_PROCEDURES := [?]Procedure{
         call.results[0] = changed
         if changed { numbersBack(call, 2, "cells", cells) }
     }},
-    {family = "audio", name = "UiFreqGraph", named = true, template = "&%s, &%s_view", field = "ui_audio.FreqGraph", more = {{"_view", "ui_audio.FreqGraphView"}}, arguments = {"name", "graph", "view", "size"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiFreqGraph", named = true, template = "&%s, &%s_view", field = "ui_audio.FreqGraph", more = {{"_view", "ui_audio.FreqGraphView"}}, signature = type_of(ui_audio.UiFreqGraph), defaults = {"{}"}, run = proc(call: ^Call) {
         graph: ^ui_audio.FreqGraph = held(call, 2, "graph", ui_audio.FreqGraph)
         view: ^ui_audio.FreqGraphView = held(call, 3, "view", ui_audio.FreqGraphView)
         if graph != nil && view != nil { call.results[0] = ui_audio.UiFreqGraph(call.ctx, name(call), graph, view, argument(call, 4, "size", ui.Size)) }
     }},
-    {family = "audio", name = "UiWaveform", named = true, template = "&%s, &%s_view", field = "ui_audio.Waveform", more = {{"_view", "ui_audio.WaveformView"}}, arguments = {"name", "wave", "view", "size"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiWaveform", named = true, template = "&%s, &%s_view", field = "ui_audio.Waveform", more = {{"_view", "ui_audio.WaveformView"}}, signature = type_of(ui_audio.UiWaveform), defaults = {"{}"}, run = proc(call: ^Call) {
         wave: ^ui_audio.Waveform = held(call, 2, "wave", ui_audio.Waveform)
         view: ^ui_audio.WaveformView = held(call, 3, "view", ui_audio.WaveformView)
         if wave != nil && view != nil { call.results[0] = ui_audio.UiWaveform(call.ctx, name(call), wave, view, argument(call, 4, "size", ui.Size)) }
     }},
-    {family = "audio", name = "UiPianoRoll", named = true, template = "&%s, &%s_view", field = "ui_audio.PianoRoll", more = {{"_view", "ui_audio.PianoRollView"}}, arguments = {"name", "roll", "view", "size"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiPianoRoll", named = true, template = "&%s, &%s_view", field = "ui_audio.PianoRoll", more = {{"_view", "ui_audio.PianoRollView"}}, signature = type_of(ui_audio.UiPianoRoll), defaults = {"{}"}, run = proc(call: ^Call) {
         roll: ^ui_audio.PianoRoll = held(call, 2, "roll", ui_audio.PianoRoll)
         view: ^ui_audio.PianoRollView = held(call, 3, "view", ui_audio.PianoRollView)
         if roll != nil && view != nil { call.results[0] = ui_audio.UiPianoRoll(call.ctx, name(call), roll, view, argument(call, 4, "size", ui.Size)) }
     }},
-    {family = "audio", name = "UiModMatrix", named = true, template = "&%s", field = "ui_audio.ModMatrix", arguments = {"name", "mm", "size", "disabled"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiModMatrix", named = true, template = "&%s", field = "ui_audio.ModMatrix", signature = type_of(ui_audio.UiModMatrix), defaults = {"{}", "false"}, run = proc(call: ^Call) {
         mm: ^ui_audio.ModMatrix = held(call, 2, "mm", ui_audio.ModMatrix)
         if mm != nil { call.results[0] = ui_audio.UiModMatrix(call.ctx, name(call), mm, argument(call, 3, "size", ui.Size), argument(call, 4, "disabled", bool)) }
     }},
-    {family = "audio", name = "UiDeviceCard", container = true, named = true, template = "{title = \"Device\"}", arguments = {"name", "card", "size"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiDeviceCard", container = true, named = true, template = "{title = \"Device\"}", signature = type_of(ui_audio.UiDeviceCard), defaults = {"{}"}, run = proc(call: ^Call) {
         card: ui_audio.DeviceCard
         lent: [dynamic]Lent = make([dynamic]Lent, context.temp_allocator)
         lend(call, 2, "card", card, &lent)
@@ -143,12 +143,12 @@ FAMILY_PROCEDURES := [?]Procedure{
         }
         lendBack(call, lent[:])
     }},
-    {family = "audio", name = "UiDeviceSection", container = true, named = true, template = "\"Section\"", arguments = {"name", "title", "rule", "size"}, run = proc(call: ^Call) {
+    {family = "audio", name = "UiDeviceSection", container = true, named = true, template = "\"Section\"", signature = type_of(ui_audio.UiDeviceSection), defaults = {"\"\"", "true", "{}"}, run = proc(call: ^Call) {
         if ui_audio.UiDeviceSection(call.ctx, name(call), argument(call, 2, "title", string), argument(call, 3, "rule", bool, true), argument(call, 4, "size", ui.Size)) { inside(call) }
     }},
     {
         family = "audio", name = "UiTrackHeader", named = true, template = "{name = \"Track\", kind = \"Audio\", mute = &%s_mute, solo = &%s_solo, volume = &%s}", field = "f32", more = {{"_mute", "bool"}, {"_solo", "bool"}},
-        arguments = {"name", "header", "size"}, run = proc(call: ^Call) {
+        signature = type_of(ui_audio.UiTrackHeader), defaults = {"{}"}, run = proc(call: ^Call) {
             header: ui_audio.TrackHeader
             lent: [dynamic]Lent = make([dynamic]Lent, context.temp_allocator)
             lend(call, 2, "header", header, &lent)
@@ -156,7 +156,7 @@ FAMILY_PROCEDURES := [?]Procedure{
             lendBack(call, lent[:])
         },
     },
-    {family = "chart", name = "UiChart", named = true, template = "&%s_view, %s", field = "[]ui_chart.ChartSeries", more = {{"_view", "ui_chart.ChartView"}}, arguments = {"name", "view", "series", "kind", "x_labels", "size"}, run = proc(call: ^Call) {
+    {family = "chart", name = "UiChart", named = true, template = "&%s_view, %s", field = "[]ui_chart.ChartSeries", more = {{"_view", "ui_chart.ChartView"}}, signature = type_of(ui_chart.UiChart), defaults = {".LINE", "nil", "{}"}, run = proc(call: ^Call) {
         view: ^ui_chart.ChartView = held(call, 2, "view", ui_chart.ChartView)
         series: ^[]ui_chart.ChartSeries = held(call, 3, "series", []ui_chart.ChartSeries)
         if view == nil || series == nil { return }
@@ -164,7 +164,7 @@ FAMILY_PROCEDURES := [?]Procedure{
         call.native = new_clone(hit, context.temp_allocator)^
         call.results[1] = picked
     }},
-    {family = "color", name = "UiColorPicker", named = true, template = "&%s", field = "[3]f32", arguments = {"name", "color", "alpha", "size"}, run = proc(call: ^Call) {
+    {family = "color", name = "UiColorPicker", named = true, template = "&%s", field = "[3]f32", signature = type_of(ui_color.UiColorPicker), defaults = {"nil", "0"}, run = proc(call: ^Call) {
         color: [3]f32
         if !numbersInto(call, 2, "color", color[:]) { problemSay(call.interpreter, "UiColorPicker needs a [3]f32") }
         alpha: f32
@@ -176,31 +176,31 @@ FAMILY_PROCEDURES := [?]Procedure{
         numbersBack(call, 2, "color", color[:])
         if has_alpha { placeSetReal(call, 3, "alpha", alpha) }
     }},
-    {family = "date", name = "UiDateField", named = true, template = "&%s", field = "ui_date.Date", arguments = {"name", "date", "size", "disabled"}, run = proc(call: ^Call) {
+    {family = "date", name = "UiDateField", named = true, template = "&%s", field = "ui_date.Date", signature = type_of(ui_date.UiDateField), defaults = {"{}", "false"}, run = proc(call: ^Call) {
         date: ^ui_date.Date = held(call, 2, "date", ui_date.Date)
         if date != nil { call.results[0] = ui_date.UiDateField(call.ctx, name(call), date, argument(call, 3, "size", ui.Size), argument(call, 4, "disabled", bool)) }
     }},
-    {family = "date", name = "UiTimeField", named = true, template = "&%s", field = "int", arguments = {"name", "minutes", "step", "size", "disabled"}, run = proc(call: ^Call) {
+    {family = "date", name = "UiTimeField", named = true, template = "&%s", field = "int", signature = type_of(ui_date.UiTimeField), defaults = {"30", "{}", "false"}, run = proc(call: ^Call) {
         minutes: int = int(place(call, 2, "minutes", f64))
         call.results[0] = ui_date.UiTimeField(call.ctx, name(call), &minutes, whole(call, 3, "step", 30), argument(call, 4, "size", ui.Size), argument(call, 5, "disabled", bool))
         placeSet(call, 2, "minutes", f64(minutes))
     }},
-    {family = "rich", name = "UiMarkdown", named = true, name_at = 2, template = "\"# Title\\n\\nSome **bold** words\", \"markdown\"", arguments = {"source", "name"}, run = proc(call: ^Call) {
+    {family = "rich", name = "UiMarkdown", named = true, name_at = 2, template = "\"# Title\\n\\nSome **bold** words\", \"markdown\"", signature = type_of(ui_rich.UiMarkdown), defaults = {"\"markdown\""}, run = proc(call: ^Call) {
         address, clicked := ui_rich.UiMarkdown(call.ctx, argument(call, 1, "source", string), argument(call, 2, "name", string, "markdown"))
         call.results = {address, clicked}
     }},
-    {family = "rich", name = "UiRichText", named = true, template = "\"Some **bold** words\"", arguments = {"name", "source", "scale", "max_width"}, run = proc(call: ^Call) {
+    {family = "rich", name = "UiRichText", named = true, template = "\"Some **bold** words\"", signature = type_of(ui_rich.UiRichText), defaults = {"1", "0"}, run = proc(call: ^Call) {
         address, clicked := ui_rich.UiRichText(call.ctx, name(call), argument(call, 2, "source", string), real(call, 3, "scale", 1), real(call, 4, "max_width"))
         call.results = {address, clicked}
     }},
-    {family = "terminal", name = "UiAnsiText", name_at = -1, template = "\"\\x1b[32mgreen\\x1b[0m and plain\"", arguments = {"text"}, run = proc(call: ^Call) {
+    {family = "terminal", name = "UiAnsiText", name_at = -1, template = "\"\\x1b[32mgreen\\x1b[0m and plain\"", signature = type_of(ui_terminal.UiAnsiText), defaults = {"nil", "{}"}, ignored = {"palette", "start"}, run = proc(call: ^Call) {
         ui_terminal.UiAnsiText(call.ctx, argument(call, 1, "text", string))
     }},
-    {family = "terminal", name = "UiAnsiScreen", named = true, name_at = 3, template = "&%s, false, \"screen\"", field = "ui_terminal.AnsiScreen", arguments = {"screen", "cursor", "name"}, run = proc(call: ^Call) {
+    {family = "terminal", name = "UiAnsiScreen", named = true, name_at = 3, template = "&%s, false, \"screen\"", field = "ui_terminal.AnsiScreen", signature = type_of(ui_terminal.UiAnsiScreen), defaults = {"true", "\"ansi screen\""}, run = proc(call: ^Call) {
         screen: ^ui_terminal.AnsiScreen = held(call, 1, "screen", ui_terminal.AnsiScreen)
         if screen != nil { ui_terminal.UiAnsiScreen(call.ctx, screen, argument(call, 2, "cursor", bool, true), argument(call, 3, "name", string, "ansi screen")) }
     }},
-    {family = "text", name = "UiTextArea", named = true, template = "%s[:], &%s_length", field = "[1024]u8", more = {{"_length", "int"}}, arguments = {"name", "buffer", "length", "size", "wrap", "disabled", "highlight", "highlight_user", "read_only"}, run = proc(call: ^Call) {
+    {family = "text", name = "UiTextArea", named = true, template = "%s[:], &%s_length", field = "[1024]u8", more = {{"_length", "int"}}, signature = type_of(ui_text.UiTextArea), defaults = {"{}", "true", "false", "nil", "nil", "false"}, ignored = {"highlight", "highlight_user"}, run = proc(call: ^Call) {
         path, ok := argumentPath(call, 2, "buffer")
         text, is_text := call.interpreter.state[path].(^SampleText)
         if !ok || !is_text {
@@ -210,12 +210,12 @@ FAMILY_PROCEDURES := [?]Procedure{
         call.results[0] = ui_text.UiTextArea(call.ctx, name(call), text.bytes[:], &text.length, argument(call, 4, "size", ui.Size), argument(call, 5, "wrap", bool, true), argument(call, 6, "disabled", bool), read_only = argument(call, 9, "read_only", bool))
         placeSet(call, 3, "length", f64(text.length))
     }},
-    {family = "timeline", name = "UiTimeline", named = true, template = "&%s, &%s_view", field = "ui_timeline.Timeline", more = {{"_view", "ui_timeline.TimelineView"}}, arguments = {"name", "timeline", "view", "size"}, run = proc(call: ^Call) {
+    {family = "timeline", name = "UiTimeline", named = true, template = "&%s, &%s_view", field = "ui_timeline.Timeline", more = {{"_view", "ui_timeline.TimelineView"}}, signature = type_of(ui_timeline.UiTimeline), defaults = {"{}"}, run = proc(call: ^Call) {
         timeline: ^ui_timeline.Timeline = held(call, 2, "timeline", ui_timeline.Timeline)
         view: ^ui_timeline.TimelineView = held(call, 3, "view", ui_timeline.TimelineView)
         if timeline != nil && view != nil { call.results[0] = ui_timeline.UiTimeline(call.ctx, name(call), timeline, view, argument(call, 4, "size", ui.Size)) }
     }},
-    {family = "tree", name = "UiTree", named = true, template = "&%s, &%s_view", field = "ui_tree.Tree", more = {{"_view", "ui_tree.TreeView"}}, arguments = {"name", "tree", "view", "size", "row_height"}, run = proc(call: ^Call) {
+    {family = "tree", name = "UiTree", named = true, template = "&%s, &%s_view", field = "ui_tree.Tree", more = {{"_view", "ui_tree.TreeView"}}, signature = type_of(ui_tree.UiTree), defaults = {"{}", "0"}, run = proc(call: ^Call) {
         tree: ^ui_tree.Tree = held(call, 2, "tree", ui_tree.Tree)
         view: ^ui_tree.TreeView = held(call, 3, "view", ui_tree.TreeView)
         if tree != nil && view != nil { ui_tree.UiTree(call.ctx, name(call), tree, view, argument(call, 4, "size", ui.Size), real(call, 5, "row_height")) }
