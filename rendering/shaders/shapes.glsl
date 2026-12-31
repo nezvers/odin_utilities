@@ -111,18 +111,21 @@ const int R_TILES_ROW = 163;
 
 // light `i` of the row at `world`
 vec3 r_local_light(int i, vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float roughness) {
+	// the position and range first: beyond the range, or a surface turned away from the light, takes no more texels and no brdf (both add 0)
 	vec4 a = R_IBL_TEXEL(ivec2(1 + 3 * i, R_LIGHTS_ROW));
-	vec4 b = R_IBL_TEXEL(ivec2(2 + 3 * i, R_LIGHTS_ROW));
-	vec4 c = R_IBL_TEXEL(ivec2(3 + 3 * i, R_LIGHTS_ROW));
 	vec3 to_light = a.xyz - world;
 	float d2 = max(dot(to_light, to_light), 1e-4);
 	vec3 L = to_light * inversesqrt(d2);
+	if (dot(N, L) <= 0.0) { return vec3(0.0); }
 	float falloff = 1.0 / d2;
 	if (a.w > 0.0) {
 		float ratio = d2 / (a.w * a.w);
 		float window = clamp(1.0 - ratio * ratio, 0.0, 1.0);
+		if (window <= 0.0) { return vec3(0.0); }
 		falloff *= window * window;
 	}
+	vec4 b = R_IBL_TEXEL(ivec2(2 + 3 * i, R_LIGHTS_ROW));
+	vec4 c = R_IBL_TEXEL(ivec2(3 + 3 * i, R_LIGHTS_ROW));
 	float cone = clamp(dot(c.xyz, -L) * b.w + c.w, 0.0, 1.0);
 	falloff *= b.w > 0.0 ? cone * cone : 1.0;
 	if (falloff > 0.0) {
@@ -147,8 +150,12 @@ vec3 r_local_lights(vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float
 	vec3 words = R_IBL_TEXEL(ivec2(t.x, R_TILES_ROW + t.y)).xyz;
 	for (int w = 0; w < 3; w++) {
 		int bits = int(words[w] + 0.5);
-		for (int i = w * 22; bits != 0; i++, bits >>= 1) {
-			if ((bits & 1) != 0) { total += r_local_light(i, world, N, V, base, metallic, roughness); }
+		// only the set bits: the lowest one is a power of two, whose float exponent is its index
+		while (bits != 0) {
+			int lowest = bits & -bits;
+			int i = w * 22 + (floatBitsToInt(float(lowest)) >> 23) - 127;
+			total += r_local_light(i, world, N, V, base, metallic, roughness);
+			bits ^= lowest;
 		}
 	}
 	return total;

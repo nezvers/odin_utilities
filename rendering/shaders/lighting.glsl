@@ -42,6 +42,11 @@ vec3 r_sun_specular(vec3 N, vec3 V, vec3 L, vec3 f0, float roughness) {
 	return pbrDistributionGGX(max(dot(N, H), 0.0), alpha) * pbrVisibilitySmithCorrelated(n_dot_v, n_dot_l, alpha) * pbrFresnelSchlick(max(dot(V, H), 0.0), f0) * n_dot_l;
 }
 
+float r_pow5(float x) {
+	float x2 = x * x;
+	return x2 * x2 * x;
+}
+
 vec3 brdf_evaluate(vec3 N, vec3 V, vec3 L, vec3 sun_radiance, vec3 base_color, float metallic, float roughness) {
 	float n_dot_l = max(dot(N, L), 0.0);
 	float n_dot_v = max(dot(N, V), 1e-4);
@@ -62,8 +67,8 @@ vec3 brdf_evaluate(vec3 N, vec3 V, vec3 L, vec3 sun_radiance, vec3 base_color, f
 	float energy_bias = 0.5 * perc;
 	float energy_factor = mix(1.0, 1.0 / 1.51, perc);
 	float fd90 = energy_bias + 2.0 * v_dot_h * v_dot_h * perc;
-	float light_scatter = 1.0 + (fd90 - 1.0) * pow(1.0 - n_dot_l, 5.0);
-	float view_scatter = 1.0 + (fd90 - 1.0) * pow(1.0 - n_dot_v, 5.0);
+	float light_scatter = 1.0 + (fd90 - 1.0) * r_pow5(1.0 - n_dot_l);
+	float view_scatter = 1.0 + (fd90 - 1.0) * r_pow5(1.0 - n_dot_v);
 	vec3 diffuse = (light_scatter * view_scatter * energy_factor) * (1.0 - metallic) * base_color / PBR_PI;
 #endif
 	return (diffuse + specular) * sun_radiance * n_dot_l;

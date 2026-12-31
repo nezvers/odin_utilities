@@ -98,17 +98,19 @@ static const int R_TILES_ROW = 163;
 
 float3 r_local_light(int i, float3 world, float3 N, float3 V, float3 base, float metallic, float roughness) {
 	float4 a = R_IBL_TEXEL(int2(1 + 3 * i, R_LIGHTS_ROW));
-	float4 b = R_IBL_TEXEL(int2(2 + 3 * i, R_LIGHTS_ROW));
-	float4 c = R_IBL_TEXEL(int2(3 + 3 * i, R_LIGHTS_ROW));
 	float3 to_light = a.xyz - world;
 	float d2 = max(dot(to_light, to_light), 1e-4);
 	float3 L = to_light * rsqrt(d2);
+	if (dot(N, L) <= 0.0) { return float3(0.0, 0.0, 0.0); }
 	float falloff = 1.0 / d2;
 	if (a.w > 0.0) {
 		float ratio = d2 / (a.w * a.w);
 		float window = saturate(1.0 - ratio * ratio);
+		if (window <= 0.0) { return float3(0.0, 0.0, 0.0); }
 		falloff *= window * window;
 	}
+	float4 b = R_IBL_TEXEL(int2(2 + 3 * i, R_LIGHTS_ROW));
+	float4 c = R_IBL_TEXEL(int2(3 + 3 * i, R_LIGHTS_ROW));
 	float cone = saturate(dot(c.xyz, -L) * b.w + c.w);
 	falloff *= b.w > 0.0 ? cone * cone : 1.0;
 	if (falloff > 0.0) {
@@ -132,8 +134,10 @@ float3 r_local_lights(float3 world, float3 N, float3 V, float3 base, float metal
 	float3 words = R_IBL_TEXEL(int2(t.x, R_TILES_ROW + t.y)).xyz;
 	[loop] for (int w = 0; w < 3; w++) {
 		int bits = int(words[w] + 0.5);
-		[loop] for (int i = w * 22; bits != 0; i++, bits >>= 1) {
-			if ((bits & 1) != 0) { total += r_local_light(i, world, N, V, base, metallic, roughness); }
+		[loop] while (bits != 0) {
+			int lowest = bits & -bits;
+			total += r_local_light(w * 22 + int(firstbitlow(bits)), world, N, V, base, metallic, roughness);
+			bits ^= lowest;
 		}
 	}
 	return total;
