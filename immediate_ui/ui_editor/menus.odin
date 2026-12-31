@@ -210,13 +210,14 @@ toolbar :: proc(editor: ^Editor, ctx: ^ui.Context) {
         mode: int = 1 if editor.interact else 0
         if ui.UiSegmented(ctx, "##mode", {"Edit", "Use"}, &mode) { editor.interact = mode == 1 }
         ui.UiSpacer(ctx)
-        sizes: [len(SCREENS)]string
-        size: int = -1
+        sizes: [len(SCREENS) + 1]string           // the last one is offered only while the numbers beside are none of the others
+        size: int = len(SCREENS)
+        sizes[size] = "Own size"
         for screen, i in SCREENS {
             sizes[i] = screen.name
             if screen.size == editor.canvas_size { size = i }
         }
-        if ui.UiDropdown(ctx, "##screen", sizes[:], &size, {ui.Fixed(150), {}}) {
+        if ui.UiDropdown(ctx, "##screen", sizes[:max(len(SCREENS), size + 1)], &size, {ui.Fixed(150), {}}) && size < len(SCREENS) {
             editor.canvas_size = SCREENS[size].size
             RequestCommand(editor, .ZOOM_FIT)
         }

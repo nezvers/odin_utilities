@@ -20,9 +20,19 @@ odin test demo_common -strict-style -vet                                        
 
 An immediate mode ui for release applications and for test harness tools, with a style callback for every widget.
 The layout is a port of [Clay](https://github.com/nicbarker/clay) (MIT, Nic Barker):
-sizing fit / grow / fixed / percent with min and max, padding, margin (as in CSS), child gap, alignment, floating elements (popups, tooltips, windows), clipping and
+sizing fit / grow / fixed / percent with min and max, padding, margin (as in CSS, also `auto`), child gap, alignment, children spread over the room, rows that wrap, floating elements (popups, tooltips, windows), clipping and
 scrolling containers, text wrapping, aspect ratio. Clay's element ids and its two pass sizing are kept, the macros, transitions and the debug
 view are not, and the output is not rectangles but `DrawInfo` for your style procs.
+
+Boxes follow CSS where it has a word for it (the tests compare with the numbers of Chrome):
+
+| `Layout` / `BoxStyle` | CSS |
+|---|---|
+| `spread = .BETWEEN`, `.AROUND`, `.EVENLY` | `justify-content: space-between`, `space-around`, `space-evenly`; without room that is left the children start at the start |
+| `auto_margin = {.LEFT, .RIGHT}` | `margin: 0 auto`: the sides that take the room that is left. `margin` of such a side is the least it is |
+| `wrap = true` (style: `.YES`) | `flex-wrap: wrap` for a row; `gap` is also between the lines, and `align.y` places a child in its line |
+| `Grow(200)` in a row that wraps | `flex: 1 1 200px`: a new line when less than 200 is left |
+| `Percent(0.25)` in a row that wraps | a quarter of the line with its gaps, so four fill one (CSS leaves the gaps out, and the fourth wraps) |
 
 ## Figma to code
 `figma/` turns the JSON of a Figma file into Odin source that builds the design with this library (layout, panels, labels, buttons, sliders, toggles, text fields): `odin run figma/tool -- --in design.json --out screen.odin --package screen --ui ../immediate_ui`. It imports only `core`, so the folder copies to another project as it is. See `figma/README.md`.

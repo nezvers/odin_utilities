@@ -20,7 +20,7 @@ LoginCard :: proc(c: ^ui.Context, s: ^LoginCardState) {
         _, _ = ui.UiTextField(c, "TextField / Email##1:4", s.textfield_email_text[:], &s.textfield_email_length, ui.Size{width = ui.Grow(), height = ui.Fixed(32)})
         _ = ui.UiSlider(c, "Volume Slider##1:6", &s.volume_slider_value, 0, 1, ui.Size{width = ui.Grow(), height = ui.Fixed(20)})
         ui.UiSeparator(c)
-        if ui.UiRow(c, ui.Layout{size = ui.Size{width = ui.Grow(), height = ui.Fit()}, gap = 8, align = {x = .LEFT, y = .CENTER}, direction = .LEFT_TO_RIGHT, exact = true}) {
+        if ui.UiRow(c, ui.Layout{size = ui.Size{width = ui.Grow(), height = ui.Fit()}, gap = 8, align = {x = .LEFT, y = .CENTER}, direction = .LEFT_TO_RIGHT, spread = .BETWEEN, exact = true}) {
             _ = ui.UiToggle(c, "Remember me##1:9", &s.checkbox_on, ui.Size{width = ui.Fixed(120), height = ui.Fixed(24)})
             s.button_primary_clicked = ui.UiButton(c, "Sign in##1:11", ui.Size{width = ui.Grow(), height = ui.Fixed(32)})
         }

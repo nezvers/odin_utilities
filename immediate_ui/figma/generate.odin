@@ -228,9 +228,13 @@ layoutText :: proc(g: ^Generator, node: Node, parent: ^Node) -> string {
     x_align: Align = node.primary_align if horizontal else node.counter_align
     y_align: Align = node.counter_align if horizontal else node.primary_align
     if node.layout == .NONE { x_align, y_align = .MIN, .MIN }
-    if node.primary_align == .SPACE_BETWEEN { warn(g, "%q: space between is not kept (the children sit at the start); put a Spacer frame between them", node.name) }
     if x_align != .MIN || y_align != .MIN { fmt.sbprintf(&builder, ", align = {{x = %s, y = %s}}", alignText(x_align, true), alignText(y_align, false)) }
     if horizontal { fmt.sbprintf(&builder, ", direction = .LEFT_TO_RIGHT") }
+    if node.layout != .NONE && node.primary_align == .SPACE_BETWEEN { fmt.sbprintf(&builder, ", spread = .BETWEEN") }
+    if node.wrap {
+        fmt.sbprintf(&builder, ", wrap = true")
+        if node.line_spacing != node.spacing { warn(g, "%q: its lines are %v apart, as its children are, not %v", node.name, node.spacing, node.line_spacing) }
+    }
     fmt.sbprintf(&builder, ", exact = true}}")
     return strings.to_string(builder)
 }

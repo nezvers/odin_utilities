@@ -171,6 +171,55 @@ test_lists_nested_layouts_and_widgets_with_a_value_are_shown_the_same :: proc(t:
     testing.expect_value(t, mute, tracks[0].mute)
 }
 
+PAGE :: #load("example/page.odin", string)
+
+// A page of the web: margins that are auto, cards that wrap and a foot that is spread, in a narrow window and in one that is wider than the page
+@(test)
+test_a_page_is_shown_the_same_at_every_width :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    ProjectAdd(&project, "page.odin", PAGE)
+    interpreter: Interpreter
+    testing.expect(t, InterpreterInit(&interpreter, &project, "PageLayout"))
+    defer InterpreterFree(&interpreter)
+    compiled, interpreted: ^ExampleBench = exampleBenchMake(), exampleBenchMake()
+    defer { free(compiled); free(interpreted) }
+    cards: [3]example.Card = {{"Fast", "No hidden work"}, {"Small", "One folder"}, {"Free", "Take it"}}
+    program: example.PageState = {name = "Library", cards = cards[:]}
+    StateSet(&interpreter, "name", program.name)
+    StateSet(&interpreter, "cards", SampleList{len(cards)})
+    for card, i in cards {
+        StateSet(&interpreter, join(elementPath("cards", i), ".title"), card.title)
+        StateSet(&interpreter, join(elementPath("cards", i), ".words"), card.words)
+    }
+    SampleMake(&interpreter)
+    // one, two and three cards in a line; the last window is wider than the page
+    for wanted in ([]struct { width: f32, lines: int, left: f32 }{{260, 3, 0}, {400, 2, 0}, {1000, 1, 220}}) {
+        ui.UiBegin(&compiled.ctx, {}, 0.2, {wanted.width, 400}, &compiled.style)
+        example.PageLayout(&compiled.ctx, &program)
+        ui.UiEnd(&compiled.ctx)
+        ui.UiBegin(&interpreted.ctx, {}, 0.2, {wanted.width, 400}, &interpreted.style)
+        InterpreterRun(&interpreter, &interpreted.ctx)
+        ui.UiEnd(&interpreted.ctx)
+        expectSame(t, &compiled.ctx, &interpreted.ctx)
+        testing.expect_value(t, interpreter.problem, "")
+        site, _ := ui.UiElementRect(&compiled.ctx, ui.UiIdPath("site"))
+        testing.expect_value(t, site.x, wanted.left)
+        lines: int
+        last: f32 = -1
+        for name in ([]string{"card0", "card1", "card2"}) {
+            rect, _ := ui.UiElementRect(&compiled.ctx, ui.UiIdPath("site", "cards", name))
+            if rect.y > last { lines += 1 }
+            last = rect.y
+        }
+        testing.expect_value(t, lines, wanted.lines)
+        foot, _ := ui.UiElementRect(&compiled.ctx, ui.UiIdPath("site", "foot"))
+        testing.expect_value(t, foot.y + foot.w, 400 - 14)
+        links, _ := ui.UiElementRect(&compiled.ctx, ui.UiIdPath("site", "head", "links"))
+        testing.expect_value(t, links.x + links.z, site.x + site.z - 14)
+    }
+}
+
 @(private = "file")
 join :: proc(a: string, b: string) -> string { return strings.concatenate({a, b}, context.temp_allocator) }
 

@@ -56,6 +56,8 @@ Paint :: struct {
 PartFlow :: enum u8 { INHERIT, VERTICAL, HORIZONTAL }
 PartAlignX :: enum u8 { INHERIT, LEFT, CENTER, RIGHT }
 PartAlignY :: enum u8 { INHERIT, TOP, CENTER, BOTTOM }
+PartSpread :: enum u8 { INHERIT, TOGETHER, BETWEEN, AROUND, EVENLY }       // the room that is left along the direction: all in one place (the alignment), or between the children
+PartWrap :: enum u8 { INHERIT, NO, YES }                // a row that starts a new line when there is no room for a child
 PartPlace :: enum u8 { INHERIT, FLOW, OVER }          // OVER: out of the flow, on its parent at `anchor`, drawn in the order it is declared
 PartAnchor :: enum u8 { INHERIT, LEFT_TOP, LEFT_CENTER, LEFT_BOTTOM, CENTER_TOP, CENTER_CENTER, CENTER_BOTTOM, RIGHT_TOP, RIGHT_CENTER, RIGHT_BOTTOM }       // where on its parent a box that is OVER sits
 PartCorner :: enum u8 { INHERIT, CONTROL, PANEL }      // which radius of the theme a box without one of its own has
@@ -72,7 +74,7 @@ FaceTag :: enum u8 { STRONG, ITALIC, MONO }
 PartState :: enum u8 { HOVER, PRESS, FOCUS, ON, DISABLED, OPEN }
 
 // The fields that can be set to zero on purpose
-PartField :: enum u8 { WIDTH, HEIGHT, PADDING, GAP, BORDER_WIDTH, RADIUS, SHADOW, MARGIN }
+PartField :: enum u8 { WIDTH, HEIGHT, PADDING, GAP, BORDER_WIDTH, RADIUS, SHADOW, MARGIN, AUTO_MARGIN }
 PartFields :: bit_set[PartField; u16]
 
 BoxPaint :: struct {
@@ -85,6 +87,9 @@ BoxStyle :: struct {
     direction: PartFlow,
     align_x: PartAlignX,            // where the children sit in the room that is left
     align_y: PartAlignY,
+    spread: PartSpread,             // Layout.spread
+    wrap: PartWrap,                 // Layout.wrap: for a horizontal box
+    auto_margin: PartEdges,         // the sides of the margin that take the room that is left in the parent (Layout.auto_margin)
     place: PartPlace,
     anchor: PartAnchor,
     corner: PartCorner,
@@ -106,7 +111,8 @@ BoxStyle :: struct {
 TextStyle :: struct {
     face: PartFace,
     align: PartAlignX,
-    zero: PartFields,               // only MARGIN
+    auto_margin: PartEdges,
+    zero: PartFields,               // only MARGIN and AUTO_MARGIN
     margin: Padding,
     size: f32,                      // not set: the font size of the style
     ink: Paint,
@@ -114,7 +120,8 @@ TextStyle :: struct {
 }
 
 IconStyle :: struct {
-    zero: PartFields,               // only MARGIN
+    auto_margin: PartEdges,
+    zero: PartFields,               // only MARGIN and AUTO_MARGIN
     margin: Padding,
     size: f32,
     ink: Paint,
@@ -239,6 +246,9 @@ boxOver :: proc(result: ^BoxStyle, over: ^BoxStyle) {
     if over.direction != .INHERIT { result.direction = over.direction }
     if over.align_x != .INHERIT { result.align_x = over.align_x }
     if over.align_y != .INHERIT { result.align_y = over.align_y }
+    if over.spread != .INHERIT { result.spread = over.spread }
+    if over.wrap != .INHERIT { result.wrap = over.wrap }
+    if over.auto_margin != {} || .AUTO_MARGIN in over.zero { result.auto_margin = over.auto_margin }
     if over.place != .INHERIT { result.place = over.place }
     if over.anchor != .INHERIT { result.anchor = over.anchor }
     if over.corner != .INHERIT { result.corner = over.corner }
@@ -269,6 +279,7 @@ TextResolve :: proc(part: TextPart, defaults: TextStyle) -> TextStyle {
         if over.face != .INHERIT { result.face = over.face }
         if over.align != .INHERIT { result.align = over.align }
         if over.margin != {} || .MARGIN in over.zero { result.margin = over.margin }
+        if over.auto_margin != {} || .AUTO_MARGIN in over.zero { result.auto_margin = over.auto_margin }
         if over.size != 0 { result.size = over.size }
         if PaintIsSet(over.ink) { result.ink = over.ink }
         for state in PartState {
@@ -283,6 +294,7 @@ IconResolve :: proc(part: IconPart, defaults: IconStyle) -> IconStyle {
     for over in ([2]^IconStyle{part.base, part.own}) {
         if over == nil { continue }
         if over.margin != {} || .MARGIN in over.zero { result.margin = over.margin }
+        if over.auto_margin != {} || .AUTO_MARGIN in over.zero { result.auto_margin = over.auto_margin }
         if over.size != 0 { result.size = over.size }
         if PaintIsSet(over.ink) { result.ink = over.ink }
         for state in PartState {
@@ -312,6 +324,15 @@ layoutOver :: proc(layout: ^Layout, over: ^BoxStyle) {
     case .CENTER: layout.align.y = .CENTER
     case .BOTTOM: layout.align.y = .BOTTOM
     }
+    switch over.spread {
+    case .INHERIT:
+    case .TOGETHER: layout.spread = .NONE
+    case .BETWEEN: layout.spread = .BETWEEN
+    case .AROUND: layout.spread = .AROUND
+    case .EVENLY: layout.spread = .EVENLY
+    }
+    if over.wrap != .INHERIT { layout.wrap = over.wrap == .YES }
+    if over.auto_margin != {} || .AUTO_MARGIN in over.zero { layout.auto_margin = over.auto_margin }
     if over.width != {} || .WIDTH in over.zero { layout.size.width = over.width }
     if over.height != {} || .HEIGHT in over.zero { layout.size.height = over.height }
     if over.padding != {} || .PADDING in over.zero { layout.padding = over.padding }
@@ -345,6 +366,7 @@ styleOver :: proc(under: rawptr, over: rawptr, info: ^runtime.Type_Info) {
         if above.height != {} { zero -= {.HEIGHT} }
         if above.padding != {} { zero -= {.PADDING} }
         if above.margin != {} { zero -= {.MARGIN} }
+        if above.auto_margin != {} { zero -= {.AUTO_MARGIN} }
         if above.gap != 0 { zero -= {.GAP} }
         if above.border_width != 0 { zero -= {.BORDER_WIDTH} }
         if above.radius != 0 { zero -= {.RADIUS} }
@@ -354,13 +376,13 @@ styleOver :: proc(under: rawptr, over: rawptr, info: ^runtime.Type_Info) {
         return
     case TextStyle:
         text, above: ^TextStyle = cast(^TextStyle)under, cast(^TextStyle)over
-        zero: PartFields = (text.zero if above.margin == {} else {}) + above.zero
+        zero: PartFields = text.zero - ({.MARGIN} if above.margin != {} else {}) - ({.AUTO_MARGIN} if above.auto_margin != {} else {}) + above.zero
         text^ = TextResolve({above, nil}, text^)
         text.zero = zero
         return
     case IconStyle:
         icon, above: ^IconStyle = cast(^IconStyle)under, cast(^IconStyle)over
-        zero: PartFields = (icon.zero if above.margin == {} else {}) + above.zero
+        zero: PartFields = icon.zero - ({.MARGIN} if above.margin != {} else {}) - ({.AUTO_MARGIN} if above.auto_margin != {} else {}) + above.zero
         icon^ = IconResolve({above, nil}, icon^)
         icon.zero = zero
         return
@@ -397,6 +419,7 @@ layoutAlone :: proc(layout: ^Layout, size: Size, part: BoxPart) {
         if size.width == {} && over.width != {} { layout.size.width = over.width }
         if size.height == {} && over.height != {} { layout.size.height = over.height }
         if over.margin != {} || .MARGIN in over.zero { layout.margin = over.margin }
+        if over.auto_margin != {} || .AUTO_MARGIN in over.zero { layout.auto_margin = over.auto_margin }
     }
 }
 
@@ -465,12 +488,14 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
     face: PartFace
     align: PartAlignX
     margin: Padding
+    auto_margin: PartEdges
     for over in ([2]^TextStyle{base, style}) {
         if over == nil { continue }
         if over.size != 0 { size = over.size }
         if over.face != .INHERIT { face = over.face }
         if over.align != .INHERIT { align = over.align }
         if over.margin != {} || .MARGIN in over.zero { margin = over.margin }
+        if over.auto_margin != {} || .AUTO_MARGIN in over.zero { auto_margin = over.auto_margin }
     }
     text_align: TextAlign
     switch align {
@@ -489,7 +514,7 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
         tagPush(ctx, ctx.face_tags[.MONO])
         tagPush(ctx, ctx.face_tags[.STRONG])
     }
-    TextOpen(ctx, text, {font_size = size, wrap = wrap, align = text_align, kind = .PART_TEXT, part = {owner, style, base}, margin = margin, flags = flags})
+    TextOpen(ctx, text, {font_size = size, wrap = wrap, align = text_align, kind = .PART_TEXT, part = {owner, style, base}, margin = margin, auto_margin = auto_margin, flags = flags})
     ctx.tag_count = tags
 }
 
@@ -500,10 +525,12 @@ UiPicture :: proc(ctx: ^Context, name: string, icon: Icon, style: ^IconStyle = n
     if base != nil && base.size != 0 { side = base.size }
     if style != nil && style.size != 0 { side = style.size }
     margin: Padding
-    if base != nil { margin = base.margin }
+    auto_margin: PartEdges
+    if base != nil { margin, auto_margin = base.margin, base.auto_margin }
     if style != nil && (style.margin != {} || .MARGIN in style.zero) { margin = style.margin }
+    if style != nil && (style.auto_margin != {} || .AUTO_MARGIN in style.zero) { auto_margin = style.auto_margin }
     ElementOpen(ctx, {
-        layout = {size = {Fixed(side), Fixed(side)}, margin = margin},
+        layout = {size = {Fixed(side), Fixed(side)}, margin = margin, auto_margin = auto_margin},
         draw = {kind = .PART_ICON, icon = icon, font_size = side, flags = flags, part = {owner, style, base}},
     })
     ElementClose(ctx)

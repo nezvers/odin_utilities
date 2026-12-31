@@ -554,16 +554,16 @@ numberRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: stri
 
 // A choice of an enum. Its first value is INHERIT and is not offered: the reset is that.
 @(private)
-choiceRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, segments: bool = true) {
+choiceRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, segments: bool = true, help: string = "") {
     held, origin := PropertyRead(part, field)
     names: []string = reflect.enum_field_names(held.id)
     number, _ := reflect.as_i64(held)
     selected: int = int(number) - 1
     // what a box does when nobody says it
-    if selected < 0 && (field == "align_x" || field == "align_y" || field == "place") { selected = 0 }
+    if selected < 0 && (field == "align_x" || field == "align_y" || field == "place" || field == "spread" || field == "wrap") { selected = 0 }
     labels: []string = make([]string, len(names) - 1, context.temp_allocator)
     for &shown, i in labels { shown = readable(strings.to_lower(names[i + 1], context.temp_allocator)) }
-    if row(ctx, label) {
+    if row(ctx, label, help = help) {
         id: string = ui.UiFormat(ctx, "##%s", field)
         changed: bool = ui.UiSegmented(ctx, id, labels, &selected) if segments else ui.UiDropdown(ctx, id, labels, &selected, {ui.Fixed(130), {}})
         if changed {
@@ -736,6 +736,9 @@ gapShown :: proc(part: ^PartRef, node: ^Node) -> bool {
     return origin == .OWN
 }
 
+HELP_SPREAD :: "Where the room goes that the children leave along the direction: after them, or between them (justify-content of CSS)"
+HELP_WRAP :: "A child that has no room left starts a new line (flex-wrap of CSS)"
+HELP_AUTO :: "These sides of the margin take the room that is left in the container (margin: auto of CSS): left and right put it in the middle, left alone at the right end"
 HELP_MARGIN :: "The free room around it, outside of its background and border. Below zero it is pulled over its neighbor"
 
 @(private)
@@ -748,9 +751,17 @@ directionRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
             originMark(editor, ctx, part, "direction", origin)
         }
     }
-    alignmentGrid(editor, ctx, part)
-    choiceRow(editor, ctx, part, "Align X", "align_x")
-    choiceRow(editor, ctx, part, "Align Y", "align_y")
+    flow, _ := PropertyRead(part, "direction")
+    horizontal: bool = flow.(ui.PartFlow) == .HORIZONTAL
+    held, _ := PropertyRead(part, "spread")
+    spread: bool = held.(ui.PartSpread) > .TOGETHER
+    // children that are spread have no alignment along the direction
+    if !spread { alignmentGrid(editor, ctx, part) }
+    if !spread || !horizontal { choiceRow(editor, ctx, part, "Align X", "align_x") }
+    if !spread || horizontal { choiceRow(editor, ctx, part, "Align Y", "align_y") }
+    choiceRow(editor, ctx, part, "Spread", "spread", false, HELP_SPREAD)
+    // only a row wraps
+    if _, origin := PropertyRead(part, "wrap"); horizontal || origin == .OWN { choiceRow(editor, ctx, part, "Wrap", "wrap", help = HELP_WRAP) }
 }
 
 // Three by three places: both alignments with one click. The arrow in the middle of the head says which way the children go.
@@ -794,6 +805,31 @@ sidesRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: stri
             if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s%d", field, i), side, 0.25, least, 200, "%.0f", 42) { changed = true }
         }
         if changed { RequestProperty(editor, field, sides) }
+    }
+    if field == "margin" { autoRow(editor, ctx, part) }
+}
+
+// Which sides of the margin are `auto`, each under its number
+@(private)
+autoRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
+    held, origin := PropertyRead(part, "auto_margin")
+    edges: ui.PartEdges = held.(ui.PartEdges) or_else {}
+    // what lies over its container has a place of its own there
+    if part.type == ui.BoxStyle && origin != .OWN {
+        if place, _ := PropertyRead(part, "place"); place.(ui.PartPlace) == .OVER { return }
+    }
+    if row(ctx, "  auto", help = HELP_AUTO) {
+        names: [4]string = {"l", "r", "t", "b"}
+        for side, i in ([4]ui.PartEdge{.LEFT, .RIGHT, .TOP, .BOTTOM}) {
+            if !ui.UiButton(ctx, ui.UiFormat(ctx, "%s##auto%d", names[i], i), {ui.Fixed(42), ui.Fixed(20)}, style = &CELL_ON if side in edges else &CELL) { continue }
+            edges ~= {side}
+            // none is what it is without a word, unless all of its kind have some
+            above: PartRef = part^
+            above.own = nil
+            given, _ := PropertyRead(&above, "auto_margin")
+            if edges == {} && given.(ui.PartEdges) == {} { RequestReset(editor, "auto_margin") } else { RequestProperty(editor, "auto_margin", edges) }
+        }
+        originMark(editor, ctx, part, "auto_margin", origin)
     }
 }
 

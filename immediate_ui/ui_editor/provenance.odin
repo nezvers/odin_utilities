@@ -155,6 +155,7 @@ zeroField :: proc(field: string) -> (ui.PartField, bool) {
     case "height": return .HEIGHT, true
     case "padding": return .PADDING, true
     case "margin": return .MARGIN, true
+    case "auto_margin": return .AUTO_MARGIN, true
     case "gap": return .GAP, true
     case "border_width": return .BORDER_WIDTH, true
     case "radius": return .RADIUS, true

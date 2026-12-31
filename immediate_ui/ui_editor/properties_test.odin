@@ -143,6 +143,56 @@ test_a_property_is_set_reset_and_set_to_zero :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_a_drop_finds_the_line_of_a_row_that_wraps :: proc(t: ^testing.T) {
+    children: []DropChild = {{1, {0, 0, 40, 20}}, {2, {50, 0, 40, 30}}, {3, {0, 40, 40, 20}}, {4, {50, 40, 40, 20}}}
+    cases: []struct { point: ui.Vec2, place: int, after: bool } = {{{5, 5}, 0, false}, {{45, 25}, 1, false}, {{95, 10}, 2, true}, {{5, 35}, 2, false}, {{60, 50}, 3, false}, {{95, 50}, 4, true}, {{5, 90}, 2, false}}
+    for entry in cases {
+        place, after := dropPlace(children, true, entry.point)
+        testing.expectf(t, place == entry.place && after == entry.after, "%v: %d %v", entry.point, place, after)
+    }
+    // a column has one line, also when its children have different places across
+    place, after := dropPlace({{1, {50, 0, 40, 20}}, {2, {0, 30, 40, 20}}}, false, {0, 25})
+    testing.expect(t, place == 1 && !after)
+}
+
+@(test)
+test_the_box_properties_of_css_are_set_and_reset :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    step :: proc(t: ^testing.T, bench: ^Bench, part: PartRef, field: string, value: any, holds: string, loc := #caller_location) {
+        changed: PartRef = part
+        testing.expect_value(t, PropertySet(bench.document, &bench.history, "LoginLayout", &changed, field, value), StructureError.NONE, loc = loc)
+        testing.expect(t, sourceHolds(bench.document.source, holds), bench.document.source, loc = loc)
+        show(bench)
+        testing.expect_value(t, bench.interpreter.problem, "", loc = loc)
+    }
+    layoutOf :: proc(bench: ^Bench, part: PartRef) -> ui.Layout { return bench.ctx.elements[part.element].decl.layout }
+    step(t, bench, partAt(bench, false, "card", "actions"), "spread", ui.PartSpread.BETWEEN, "gap = 6, spread = .BETWEEN}")
+    step(t, bench, partAt(bench, false, "card", "actions"), "wrap", ui.PartWrap.YES, "spread = .BETWEEN, wrap = .YES}")
+    step(t, bench, partAt(bench, false, "card", "actions"), "auto_margin", ui.PartEdges{.LEFT, .RIGHT}, "wrap = .YES, auto_margin = {.LEFT, .RIGHT}}")
+    actions: ui.Layout = layoutOf(bench, partAt(bench, false, "card", "actions"))
+    testing.expect(t, actions.spread == .BETWEEN && actions.wrap && actions.auto_margin == {.LEFT, .RIGHT})
+    // none on purpose, also for a text
+    step(t, bench, partAt(bench, false, "card", "actions"), "auto_margin", ui.PartEdges{}, "wrap = .YES, zero = {.AUTO_MARGIN}}")
+    step(t, bench, partAt(bench, true, "card", "title"), "auto_margin", ui.PartEdges{.LEFT}, "margin = {bottom = 4}, auto_margin = {.LEFT}}")
+    testing.expect(t, StylePropertyReset(bench.document, &bench.history, "ACTIONS", "", "auto_margin"))
+    testing.expect(t, sourceHolds(bench.document.source, "wrap = .YES}"), bench.document.source)
+    for Undo(bench.document, &bench.history) {}
+    testing.expect(t, bench.document.source == EXAMPLE)
+}
+
+@(test)
+test_a_row_that_becomes_a_box_keeps_how_it_places_its_children :: proc(t: ^testing.T) {
+    source: string = "package a\nimport ui \"../..\"\nState :: struct {}\n//ui:layout\nLoginLayout :: proc(ctx: ^ui.Context, s: ^State) {\n    if ui.UiRow(ctx, {wrap = true, spread = .AROUND, auto_margin = {.TOP}, gap = 4}) {\n        ui.UiText(ctx, \"a\", \"A\")\n    }\n}\n"
+    bench: ^Bench = benchMake(source, "LoginLayout")
+    defer benchFree(bench)
+    layout: ^LayoutFunction = LayoutFind(bench.document, "LoginLayout")
+    _, error := rowToBox(bench.document, &bench.history, layout, bench.document.nodes[layout.root].first_child, 4)
+    testing.expect_value(t, error, StructureError.NONE)
+    for wanted in ([]string{"wrap = .YES", "spread = .AROUND", "auto_margin = {.TOP}", "gap = 4"}) { testing.expect(t, strings.contains(bench.document.source, wanted), bench.document.source) }
+}
+
+@(test)
 test_a_shared_style_changes_every_widget_of_its_kind :: proc(t: ^testing.T) {
     bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
     defer benchFree(bench)

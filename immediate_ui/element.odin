@@ -87,6 +87,14 @@ PaddingXY :: proc(x: f32, y: f32) -> Padding {
     return {x, x, y, y}
 }
 
+// How the children of a container use the room that is left along its direction (`justify-content` of CSS). Without room left they start at the start.
+Spread :: enum u8 {
+    NONE,               // together, where `Layout.align` says
+    BETWEEN,            // the first at the start, the last at the end, the same room between all (one child alone: at the start)
+    AROUND,             // the same room on both sides of each: half of it before the first and after the last
+    EVENLY,             // the same room before the first, between all and after the last
+}
+
 ChildAlign :: struct {
     x: AlignX,
     y: AlignY,
@@ -100,6 +108,12 @@ Layout :: struct {
     align: ChildAlign,              // where the children sit in the space that is left
     direction: LayoutDirection,
     exact: bool,                    // the padding and the gap are what they say, also zero: without it a layout with no padding and no gap gets the ones of the style (panels, windows) or the gap (rows, columns)
+    spread: Spread,                 // the room that is left goes between the children instead (along the direction)
+    wrap: bool,                     // LEFT_TO_RIGHT only: a child that has no room left starts a new line, `gap` under the one before. Each line shares its room among its children on its own,
+                                    // `align.y` is inside of the line, and lines that are not as high as the container together get higher by the same amount (as in CSS). A child that grows
+                                    // counts with its minimum when it has one (`Grow(200)`: as many of at least 200 as fit), a percent is one of the line with its gaps: four of 0.25 fill a line.
+    auto_margin: PartEdges,         // these sides of the margin take the room that is left in the parent (`margin: auto` of CSS): LEFT and RIGHT put it in the middle, LEFT alone at the right
+                                    // end. They go before `align` and `spread` of the parent; what grows leaves nothing to them. `margin` of the side is the least it is
     narrow: bool,                   // the children do not keep it from getting narrower, they stick out then: the box of a widget that takes the width it is given, whatever its text is
 }
 
@@ -216,6 +230,7 @@ TextConfig :: struct {
     part: PartInfo,     // a text of a layout function (part_style.odin)
     flags: Flags,       // the flags of the widget it is a part of
     margin: Padding,    // free room around the text (Layout.margin)
+    auto_margin: PartEdges, // Layout.auto_margin
     continues: bool,    // this text goes on the text before it after a break of the line (a paragraph made of several texts): a copy of a selection joins them with a space
 }
 
@@ -253,8 +268,10 @@ Element :: struct {
     min_size: Vec2,
     children_start: i32,            // into Context.children
     children_count: i32,
+    line_size: f32,                 // of the first child of a line: how high the line is
     flow_count: i32,                // the children that take room: not the absolute ones
     is_text: bool,
+    line_start: bool,               // the first child of a line, in a row that wraps
     breaks: bool,                   // a text that gets narrower with its container (WORDS, TRUNCATE)
     decl: Decl,
     id: Id,
