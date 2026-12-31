@@ -134,8 +134,10 @@ float3 r_local_lights(float3 world, float3 N, float3 V, float3 base, float metal
 	float3 words = R_IBL_TEXEL(int2(t.x, R_TILES_ROW + t.y)).xyz;
 	[loop] for (int w = 0; w < 3; w++) {
 		int bits = int(words[w] + 0.5);
-		[loop] for (int i = w * 22; bits != 0; i++, bits >>= 1) {
-			if ((bits & 1) != 0) { total += r_local_light(i, world, N, V, base, metallic, roughness); }
+		[loop] while (bits != 0) {
+			int lowest = bits & -bits;
+			total += r_local_light(w * 22 + int(firstbitlow(bits)), world, N, V, base, metallic, roughness);
+			bits ^= lowest;
 		}
 	}
 	return total;

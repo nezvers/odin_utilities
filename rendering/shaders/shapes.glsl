@@ -150,8 +150,12 @@ vec3 r_local_lights(vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float
 	vec3 words = R_IBL_TEXEL(ivec2(t.x, R_TILES_ROW + t.y)).xyz;
 	for (int w = 0; w < 3; w++) {
 		int bits = int(words[w] + 0.5);
-		for (int i = w * 22; bits != 0; i++, bits >>= 1) {
-			if ((bits & 1) != 0) { total += r_local_light(i, world, N, V, base, metallic, roughness); }
+		// only the set bits: the lowest one is a power of two, whose float exponent is its index
+		while (bits != 0) {
+			int lowest = bits & -bits;
+			int i = w * 22 + (floatBitsToInt(float(lowest)) >> 23) - 127;
+			total += r_local_light(i, world, N, V, base, metallic, roughness);
+			bits ^= lowest;
 		}
 	}
 	return total;
