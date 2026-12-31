@@ -245,14 +245,6 @@ test_an_edit_changes_only_its_bytes_and_undo_brings_them_back :: proc(t: ^testin
     testing.expect(t, sourceHolds(document.source, expected))
 }
 
-@(private = "file")
-contains :: proc(text: string, part: string) -> bool {
-    for i in 0 ..= len(text) - len(part) {
-        if text[i:i + len(part)] == part { return true }
-    }
-    return false
-}
-
 @(test)
 test_code_that_is_not_understood_is_locked :: proc(t: ^testing.T) {
     source: string = "package p\n//ui:layout\nL :: proc(c: ^ui.Context, s: ^S) {\n    count += 1\n    ui.UiText(c, \"a\", \"b\")\n    if compute() { ui.UiText(c, \"x\", \"y\") }\n}\nNot :: proc() {}\n"

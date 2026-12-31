@@ -208,6 +208,24 @@ test_rows_and_lists_of_parts_look_like_the_whole_ones :: proc(t: ^testing.T) {
     })
 }
 
+// A list in a panel of a fixed width, with names that are longer than it: the rows, the scroll bar and what is under the list stay inside
+@(test)
+test_a_long_text_does_not_make_a_growing_widget_wider_than_its_place :: proc(t: ^testing.T) {
+    sameLook(t, proc(ctx: ^ui.Context) {
+        chosen: int
+        on: bool
+        if ui.UiPanel(ctx, "narrow", {size = {ui.Fixed(120), ui.Fixed(200)}, direction = .TOP_TO_BOTTOM}) {
+            if ui.UiScroll(ctx, "list", {ui.Grow(), ui.Fixed(60)}) {
+                for i in 0 ..< 4 { ui.UiSelectable(ctx, ui.UiFormat(ctx, "a name that is much longer than the list##%d", i), i == 1, {ui.Grow(), {}}) }
+            }
+            ui.UiButton(ctx, "a button with a very long text", {ui.Grow(), {}})
+            ui.UiToggle(ctx, "a check box with a very long text", &on, {ui.Grow(), {}})
+            ui.UiDropdown(ctx, "drop", {"an option with a very long text"}, &chosen, {ui.Grow(), {}})
+            ui.UiButton(ctx, "short", {ui.Grow(), {}})
+        }
+    })
+}
+
 @(test)
 test_sections_and_menus_of_parts_look_like_the_whole_ones :: proc(t: ^testing.T) {
     sameLook(t, proc(ctx: ^ui.Context) {

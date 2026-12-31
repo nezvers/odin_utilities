@@ -201,9 +201,10 @@ ElementClose :: proc(ctx: ^Context) {
     // the size limits of the declaration
     if layout.size.width.kind != .PERCENT {
         element.size.x = min(max(element.size.x, layout.size.width.min), layout.size.width.max)
-        element.min_size.x = min(max(element.min_size.x, layout.size.width.min), layout.size.width.max)
+        element.min_size.x = min(max(0 if layout.narrow else element.min_size.x, layout.size.width.min), layout.size.width.max)
     } else {
         element.size.x = 0
+        if layout.narrow { element.min_size.x = 0 }
     }
     if layout.size.height.kind != .PERCENT {
         element.size.y = min(max(element.size.y, layout.size.height.min), layout.size.height.max)

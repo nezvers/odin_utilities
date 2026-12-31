@@ -469,6 +469,8 @@ UiWidget :: proc(ctx: ^Context, widget: ^WidgetPart, box: BoxPart) -> bool {
     layout: Layout = boxLayout(box, widget.fallback.width, widget.fallback.height, {metrics.padding.x, metrics.padding.x, 0, 0}, 6)
     if widget.size.width != {} { layout.size.width = widget.size.width }
     if widget.size.height != {} { layout.size.height = widget.size.height }
+    // a row that takes the width of its list: a long label must not make the list wider than its place
+    layout.narrow = layout.size.width.kind == .GROW || layout.size.width.kind == .PERCENT
     flags: Flags = widget.flags
     if widget.disabled || ctx.disabled_depth > 0 { flags += {.DISABLED} }
     return ElementOpen(ctx, {
