@@ -173,7 +173,7 @@ ServeJob :: struct {
 }
 
 // Loads the built page of `directory` (it has an index.html) in Firefox on the phone and says whether it started. report: what happened (the console lines of Firefox when it did not).
-AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string) -> (passed: bool, report: string) {
+AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "") -> (passed: bool, report: string) {
     if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)" }
     if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory) }
     wrapper_path: string = fmt.tprintf("%s/%s", directory, PAGE_CHECK_FILE)
@@ -205,13 +205,25 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string)
     if text, ok := AndroidRun(adb, device.serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, FIREFOX_PACKAGE); !ok {
         return false, fmt.tprintf("Firefox did not start: %s", text)
     }
-    defer AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
+    defer {
+        AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
+        // without it the window that was in front before (a black Termux:X11) comes back and looks like a failed page
+        AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_HOME")
+    }
 
     deadline: time.Time = time.time_add(time.now(), (FIREFOX_START_MS + 15000) * time.Millisecond)
     for time.diff(time.now(), deadline) > 0 {
         time.sleep(200 * time.Millisecond)
         switch sync.atomic_load(&said.state) {
-        case 1: return true, "the page started in Firefox on the phone"
+        case 1:
+            if picture != "" {
+                // a few frames of the page first: a picture taken at the first frame shows the browser's flash, not the page
+                time.sleep(3 * time.Second)
+                AndroidRun(adb, device.serial, "shell", "screencap", "-p", "/sdcard/odin_page.png")
+                AndroidRun(adb, device.serial, "pull", "/sdcard/odin_page.png", picture)
+                AndroidRun(adb, device.serial, "shell", "rm", "-f", "/sdcard/odin_page.png")
+            }
+            return true, "the page started in Firefox on the phone"
         case 2: return false, "the page did not set window.odinStarted in time (Firefox on the phone)"
         }
     }
