@@ -354,12 +354,13 @@ InputFrom :: proc(ctx: ^kit.Context, scale: f32 = 1) -> ui.Input {
         mouse_released = .LEFT in source.mouse_released,
         middle_down = .MIDDLE in source.mouse_down,
         middle_pressed = .MIDDLE in source.mouse_pressed,
+        right_pressed = .RIGHT in source.mouse_pressed,
         wheel = {0, source.mouse_wheel},
         text_count = source.text_count,
     }
     if ctx.ui_hover {
         result.mouse_position = {-10000, -10000}
-        result.mouse_pressed, result.middle_pressed = false, false
+        result.mouse_pressed, result.middle_pressed, result.right_pressed = false, false, false
     }
     if kit.ShiftDown(source) { result.modifiers += {.SHIFT} }
     if .LEFT_ALT in source.keys_down || .RIGHT_ALT in source.keys_down { result.modifiers += {.ALT} }

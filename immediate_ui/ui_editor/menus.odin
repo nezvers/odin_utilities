@@ -73,12 +73,48 @@ menuCommand :: proc(editor: ^Editor, ctx: ^ui.Context, name: string, command: Co
     if ui.UiMenuItem(ctx, name, keysOf(command), enabled = enabled) { RequestCommand(editor, command) }
 }
 
+// What can be done with the selected elements: in the menu Edit and in the one of the right button
 @(private)
-menuRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
+elementCommands :: proc(editor: ^Editor, ctx: ^ui.Context) {
     document: ^Document = editor.interpreter.document
     node: int = SelectionNode(editor)
     kind: NodeKind = document.nodes[node].kind if node != NODE_NONE else .ROOT
     selected: bool = node != NODE_NONE && kind != .ROOT
+    single: bool = len(SelectionNodes(editor)) == 1
+    menuCommand(editor, ctx, "Cut", .CUT, selected)
+    menuCommand(editor, ctx, "Copy", .COPY, selected)
+    menuCommand(editor, ctx, "Paste", .PASTE, editor.clipboard != "" && node != NODE_NONE)
+    menuCommand(editor, ctx, "Duplicate", .DUPLICATE, selected)
+    menuCommand(editor, ctx, "Delete", .DELETE, selected)
+    ui.UiSeparator(ctx)
+    menuCommand(editor, ctx, "Wrap in a row", .WRAP_ROW, selected)
+    menuCommand(editor, ctx, "Wrap in a column", .WRAP_COLUMN, selected)
+    menuCommand(editor, ctx, "Wrap in a box", .WRAP_BOX, selected)
+    menuCommand(editor, ctx, "Unwrap", .UNWRAP, single && (kind == .CONTAINER || kind == .BRANCH || kind == .LOOP))
+    ui.UiSeparator(ctx)
+    menuCommand(editor, ctx, "Move up", .MOVE_UP, selected)
+    menuCommand(editor, ctx, "Move down", .MOVE_DOWN, selected)
+    menuCommand(editor, ctx, "Select parent", .SELECT_PARENT, selected)
+}
+
+// The menu of the right button over the layers. Declared after everything else: a menu that is closed is an empty element, which would take a gap in the panel
+@(private)
+layerMenu :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    document: ^Document = editor.interpreter.document
+    if document == nil || editor.dialog != .NONE || editor.browsing { editor.layer_menu = false }
+    if ui.UiContextMenu(ctx, "layer menu", &editor.layer_menu, editor.layer_menu_at) {
+        node: int = SelectionNode(editor)
+        named: bool
+        if node != NODE_NONE { _, named = nameSpan(document, node) }
+        if ui.UiMenuItem(ctx, "Rename", "F2", enabled = named && len(SelectionNodes(editor)) == 1) { ui_tree.TreeViewRename(&editor.tree, &editor.tree_view, editor.tree_view.selected) }
+        ui.UiSeparator(ctx)
+        elementCommands(editor, ctx)
+    }
+}
+
+@(private)
+menuRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    document: ^Document = editor.interpreter.document
     if ui.UiMenuBar(ctx) {
         if ui.UiMenu(ctx, "File") {
             menuCommand(editor, ctx, "Open project...", .OPEN)
@@ -100,20 +136,7 @@ menuRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
             menuCommand(editor, ctx, "Undo", .UNDO, editor.steps_done > 0 || editor.project.draft.done > 0)
             menuCommand(editor, ctx, "Redo", .REDO, editor.steps_done < len(editor.steps) || editor.project.draft.done < len(editor.project.draft.edits))
             ui.UiSeparator(ctx)
-            menuCommand(editor, ctx, "Cut", .CUT, selected)
-            menuCommand(editor, ctx, "Copy", .COPY, selected)
-            menuCommand(editor, ctx, "Paste", .PASTE, editor.clipboard != "" && node != NODE_NONE)
-            menuCommand(editor, ctx, "Duplicate", .DUPLICATE, selected)
-            menuCommand(editor, ctx, "Delete", .DELETE, selected)
-            ui.UiSeparator(ctx)
-            menuCommand(editor, ctx, "Wrap in a row", .WRAP_ROW, selected)
-            menuCommand(editor, ctx, "Wrap in a column", .WRAP_COLUMN, selected)
-            menuCommand(editor, ctx, "Wrap in a box", .WRAP_BOX, selected)
-            menuCommand(editor, ctx, "Unwrap", .UNWRAP, kind == .CONTAINER || kind == .BRANCH || kind == .LOOP)
-            ui.UiSeparator(ctx)
-            menuCommand(editor, ctx, "Move up", .MOVE_UP, selected)
-            menuCommand(editor, ctx, "Move down", .MOVE_DOWN, selected)
-            menuCommand(editor, ctx, "Select parent", .SELECT_PARENT, selected)
+            elementCommands(editor, ctx)
             ui.UiSeparator(ctx)
             if ui.UiMenu(ctx, "Layout of a widget", document != nil) {
                 for entry, widget in WIDGETS {
@@ -255,11 +278,18 @@ treeSync :: proc(editor: ^Editor) {
     wanted: int = SelectionNode(editor)
     current: ^ui_tree.TreeNode = ui_tree.TreeGet(&editor.tree, editor.tree_view.selected)
     if current != nil && treeNodeOf(current) == wanted { return }
+    // something else was selected than the tree says: on the canvas, by an edit
+    ui_tree.TreeMarkClear(&editor.tree)
     for at := editor.tree.first; at != {}; {
         node: ^ui_tree.TreeNode = ui_tree.TreeGet(&editor.tree, at)
         if treeNodeOf(node) == wanted {
             editor.tree_view.selected = at
             ui_tree.TreeReveal(&editor.tree, at)
+            for sibling := node; sibling != nil && editor.mark_count > 0; sibling = ui_tree.TreeGet(&editor.tree, sibling.next) {
+                if document.nodes[treeNodeOf(sibling)].kind == .OTHERWISE { continue }
+                sibling.marked = true
+                editor.mark_count -= 1
+            }
             break
         }
         // in the order of the rows
@@ -270,6 +300,7 @@ treeSync :: proc(editor: ^Editor) {
         }
         at = next
     }
+    editor.mark_count = 0
 }
 
 @(private)
@@ -297,7 +328,17 @@ layersPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
     document: ^Document = editor.interpreter.document
     ui_tree.UiTree(ctx, "##tree", &editor.tree, view, {ui.Grow(), ui.Grow()}, 24)
     if node := ui_tree.TreeGet(&editor.tree, view.toggled); node != nil { editor.tree_closed[treeKey(document, treeNodeOf(node))] = !node.expanded }
+    if view.context_node != {} {
+        editor.layer_menu, editor.layer_menu_at = true, ctx.input.mouse_position
+    } else if ctx.input.right_pressed && ctx.hover_root != ui.UiIdPath("layer menu") {
+        editor.layer_menu = false
+    }
     if view.changed && view.moved == {} {
+        // a mark was taken away: one of the others is the selected one
+        if node := ui_tree.TreeGet(&editor.tree, view.selected); node != nil && !node.marked {
+            first: [1]ui_tree.TreeHandle
+            if ui_tree.TreeMarked(&editor.tree, first[:]) > 0 { view.selected = first[0] }
+        }
         if node := ui_tree.TreeGet(&editor.tree, view.selected); node != nil { SelectNode(editor, treeNodeOf(node)) }
     }
     if view.activated {
@@ -320,6 +361,7 @@ layersPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         node: int = treeNodeOf(moved)
         parent: ^ui_tree.TreeNode = ui_tree.TreeGet(&editor.tree, moved.parent)
         next: ^ui_tree.TreeNode = ui_tree.TreeGet(&editor.tree, moved.next)
+        for next != nil && moved.marked && next.marked { next = ui_tree.TreeGet(&editor.tree, next.next) }     // the others that moved with it
         SelectNode(editor, node)
         if parent != nil { RequestMove(editor, treeNodeOf(parent), treeNodeOf(next) if next != nil else NODE_NONE) }
         delete(editor.tree_layout)

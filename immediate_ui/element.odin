@@ -382,6 +382,7 @@ Input :: struct {
     mouse_released: bool,           // went up this frame
     middle_down: bool,              // the middle button is held: no widget of the library uses it, a view may be moved with it
     middle_pressed: bool,           // went down this frame
+    right_pressed: bool,            // the right button went down this frame: for the menu of what is under the pointer (UiContextMenu)
     wheel: Vec2,                    // scrolled lines this frame, up is positive
     keys: Keys,                     // pressed this frame (key repeat counts)
     modifiers: Modifiers,           // held now

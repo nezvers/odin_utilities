@@ -5,6 +5,7 @@ package ui_editor
 
 import ui ".."
 import ui_default "../default_style"
+import ui_tree "../widgets/tree"
 import "core:fmt"
 import "core:math"
 
@@ -188,6 +189,7 @@ selectionRect :: proc(editor: ^Editor) -> (rect: ui.Rect, found: bool) {
 
 // Selects what is at a point: the part of the widget under it
 CanvasSelect :: proc(editor: ^Editor, point: ui.Vec2) {
+    ui_tree.TreeMarkClear(&editor.tree)
     element: int = CanvasPick(editor, point)
     if element == NODE_NONE {
         if layout := layoutNow(editor); layout != nil { SelectNode(editor, layout.root) }
@@ -356,6 +358,11 @@ canvasMarks :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     // the container of the selection, thin: what its alignment is about
     node: int = SelectionNode(editor)
     if node != NODE_NONE && editor.selection.depth > 0 {
+        // the others of a selection of several
+        for other in SelectionNodes(editor) {
+            if other == node { continue }
+            if rect, found := NodeRect(editor, other); found { outline(painter, CanvasToWindow(editor, rect), 2, theme.accent) }
+        }
         if editor.selection.part_length > 0 {
             if rect, found := NodeRect(editor, node); found { outline(painter, CanvasToWindow(editor, rect), 1, {theme.accent.r, theme.accent.g, theme.accent.b, 110}) }
         }

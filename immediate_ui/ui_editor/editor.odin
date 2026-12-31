@@ -94,6 +94,10 @@ Editor :: struct {
     state_shown: int,                   // of the inspector: 0 normal, else a ui.PartState + 1
     panel: int,
     clipboard: string,
+    clipboard_count: int,               // the elements in it
+    mark_count: int,                    // the elements to mark in the tree when it is made anew, from the selected one on: what an edit of several left together
+    layer_menu: bool,                   // the menu of the right button over the layers
+    layer_menu_at: ui.Vec2,
     problems_open: bool,
 
 
@@ -317,6 +321,26 @@ SelectionNode :: proc(editor: ^Editor) -> int {
     return at
 }
 
+// Everything that is selected, for the edits of several: the marks of the tree (Ctrl or Shift and a click) in the order of the source, else the one node. Memory of the frame.
+SelectionNodes :: proc(editor: ^Editor) -> []int {
+    node: int = SelectionNode(editor)
+    if node == NODE_NONE { return nil }
+    found: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    // the rows of a source that changed in this frame name nodes that are gone
+    if !editor.changed {
+        marks: []ui_tree.TreeHandle = make([]ui_tree.TreeHandle, ui_tree.TREE_NODES, context.temp_allocator)
+        for mark in marks[:ui_tree.TreeMarked(&editor.tree, marks)] {
+            place: int = treeNodeOf(ui_tree.TreeGet(&editor.tree, mark))
+            if place >= 0 && place < len(editor.interpreter.document.nodes) { append(&found, place) }
+        }
+    }
+    if len(found) < 2 || !nodesHave(found[:], node) {
+        clear(&found)
+        append(&found, node)
+    }
+    return NodesTop(editor.interpreter.document, found[:])
+}
+
 SelectNode :: proc(editor: ^Editor, node: int, part: string = "") {
     document: ^Document = editor.interpreter.document
     if document == nil || node < 0 || node >= len(document.nodes) { return }
@@ -445,6 +469,7 @@ sayError :: proc(editor: ^Editor, error: StructureError) {
     case .OTHER_FILE: say(editor, "The style is in another file: open a layout of that file to change it", bad = true)
     case .WIDGET_STATE: say(editor, "The layout of a widget has no state for that: only containers, texts and pictures go into it", bad = true)
     case .OTHER_PACKAGE: say(editor, "The theme is in another package, whose names are not known here", bad = true)
+    case .SIBLINGS: say(editor, "Only elements of the same container can do that together", bad = true)
     case .SOURCE: say(editor, "The source would not be valid, nothing was changed", bad = true)
     }
 }
@@ -574,8 +599,10 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         error = NodeRename(document, history, node, edit.text)
     case .MOVE:
         count: int = history.done
-        error = NodeMove(document, history, node, edit.parent, edit.place)
+        moving: []int = SelectionNodes(editor)
+        error = NodesMove(document, history, moving, edit.parent, edit.place)
         select = error == .NONE && history.done > count
+        if select && len(moving) > 1 { editor.mark_count = len(moving) }
     }
     stepsNote(editor, before)
     sayError(editor, error)
@@ -752,6 +779,8 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     before: []int = stepsTake(editor)
     error: StructureError
     select: bool
+    nodes: []int = SelectionNodes(editor)
+    marks: int                                      // how many are selected afterwards, side by side
     #partial switch command {
     case .SELECT_PARENT:
         if editor.theme_open {
@@ -762,35 +791,26 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         if editor.selection.part_length > 0 { editor.selection.part_length = 0 } else if parent := document.nodes[node].parent; parent != NODE_NONE { SelectNode(editor, parent) }
         return
     case .COPY, .CUT:
-        if document.nodes[node].kind == .ROOT { error = .NOT_POSSIBLE; break }
+        if document.nodes[nodes[0]].kind == .ROOT { error = .NOT_POSSIBLE; break }
         delete(editor.clipboard)
-        editor.clipboard = strings.clone(NodeText(document, node))
+        editor.clipboard, editor.clipboard_count = strings.clone(NodesText(document, nodes)), len(nodes)
         ui.UiClipboardSet(ctx, editor.clipboard)
-        if command == .CUT { error = NodeRemove(document, history, node) }
+        if command == .CUT { error = removeRun(editor, document, history, nodes) }
     case .PASTE:
         text: string = editor.clipboard
         if text == "" { error = .NOT_POSSIBLE; break }
         parent, place: int = node, NODE_NONE
         if !NodeHolds(&document.nodes[node]) { parent, place = document.nodes[node].parent, afterOtherwise(document, document.nodes[node].next) }
         error = NodeInsert(document, history, parent, place, text)
-        select = error == .NONE
+        select, marks = error == .NONE, editor.clipboard_count
     case .DUPLICATE:
-        error = NodeDuplicate(document, history, node)
-        select = error == .NONE
-    case .DELETE:
-        // what comes after it, or before it, is selected then
-        after: int = document.nodes[node].next
-        last: bool = after == NODE_NONE
-        error = NodeRemove(document, history, node)
-        if error == .NONE && last {
-            level: int = editor.selection.depth - 1
-            if editor.selection.path[level] > 0 { editor.selection.path[level] -= 1 } else { editor.selection.depth -= 1 }
-        }
-        if error == .NONE { editor.selection.part_length = 0 }
+        error = NodesDuplicate(document, history, nodes)
+        select, marks = error == .NONE, len(nodes)
+    case .DELETE: error = removeRun(editor, document, history, nodes)
     case .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX:
         done: int = history.done
         layout_name: string = strings.clone(layout.name, context.temp_allocator)      // the edit frees the layout
-        error = NodeWrap(document, history, node, node, ElementText(document, layout, "UiContainer") if command == .WRAP_BOX else boxText(document, layout))
+        error = NodesWrap(document, history, nodes, ElementText(document, layout, "UiContainer") if command == .WRAP_BOX else boxText(document, layout))
         if error == .NONE && command != .WRAP_BOX {
             error = boxStyled(document, history, layout_name, command == .WRAP_ROW, editor.canvas_style.metrics.gap)
             if error != .NONE { for history.done > done { Undo(document, history) } }
@@ -800,15 +820,45 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         error = NodeUnwrap(document, history, node)
         select = error == .NONE
     case .MOVE_UP, .MOVE_DOWN:
-        error = NodeMoveBy(document, history, node, command == .MOVE_DOWN)
-        select = error == .NONE
+        error = NodesMoveBy(document, history, nodes, command == .MOVE_DOWN)
+        select, marks = error == .NONE, len(nodes)
     case .STYLE_OWN:
         _, error = NodeStyleOwn(document, history, layout, node)
         editor.shared = false
     }
     stepsNote(editor, before)
     sayError(editor, error)
-    if select { selectPlace(editor, history.place) }
+    if select {
+        selectPlace(editor, history.place)
+        editor.mark_count = marks if marks > 1 else 0
+    }
+}
+
+// Takes elements away. What comes after them is selected then, else what is before them, else their container
+@(private)
+removeRun :: proc(editor: ^Editor, document: ^Document, history: ^History, nodes: []int) -> StructureError {
+    first: int = nodes[0]
+    left: int               // of the siblings
+    if parent := document.nodes[first].parent; parent != NODE_NONE {
+        for child := document.nodes[parent].first_child; child != NODE_NONE; child = document.nodes[child].next {
+            if !nodesHave(nodes, child) && !(document.nodes[child].kind == .OTHERWISE && nodesHave(nodes, nodeBefore(document, child))) { left += 1 }
+        }
+    }
+    before: Selection = editor.selection
+    SelectNode(editor, first)
+    after: Selection = editor.selection
+    error: StructureError = NodesRemove(document, history, nodes)
+    if error != .NONE {
+        editor.selection = before
+        return error
+    }
+    if after.depth > 0 {
+        level: int = after.depth - 1
+        if left == 0 { after.depth = level } else { after.path[level] = min(after.path[level], i16(left - 1)) }
+    }
+    after.part_length = 0
+    editor.selection = after
+    return .NONE
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -839,6 +889,7 @@ EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
         if editor.problems_open { problemsPanel(editor, ctx) }
         statusRow(editor, ctx)
     }
+    layerMenu(editor, ctx)
     dialogs(editor, ctx)
 }
 

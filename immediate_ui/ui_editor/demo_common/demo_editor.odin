@@ -159,6 +159,18 @@ text :: proc(wanted: string) -> bool {
     return false
 }
 
+// Aims at a row of the layers: the list is declared before the inspector, which has the same names in its way up
+row :: proc(name: string) -> bool {
+    for &element in state.ctx.elements[:state.ctx.element_count] {
+        label: string = element.text.text if element.is_text else element.decl.draw.name
+        center: ui.Vec2 = {element.rect.x + element.rect.z * 0.5, element.rect.y + element.rect.w * 0.5}
+        if !strings.has_prefix(label, name) || !ui.RectContains(element.clip_rect, center) { continue }
+        target = center
+        return true
+    }
+    return false
+}
+
 // Is there a row with this label, also one that is scrolled out of view?
 hasRow :: proc(label: string) -> bool {
     for &element in state.ctx.elements[:state.ctx.element_count] { if element.is_text && element.text.text == label { return true } }
@@ -708,6 +720,41 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("padding = {left = 8, right = 8, top = 8, bottom = 8}") && state.editor.interpreter.problem == "" && len(state.editor.problems) == 0 }, "nothing of the program is lost"),
     kit.Capture("editor_background"),
     kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
+
+    // several layers: all of the card go into one container
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("title") }, "the row of the title"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_SHIFT),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("actions") }, "the row of the buttons"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_SHIFT),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 3 && row("title") }, "Shift takes everything between"),
+    kit.ClickAt(&target, .RIGHT), kit.Wait(4),
+    kit.Capture("editor_layer_menu"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.layer_menu && text("Wrap in a column") }, "the right button opens the menu for them"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        document := state.editor.interpreter.document
+        box: int = editor_lib.SelectionNode(&state.editor)
+        return !state.editor.layer_menu && document.nodes[document.nodes[box].parent].name == "card" && document.nodes[box].next == editor_lib.NODE_NONE && document.nodes[nodeFind("title")].parent == box && document.nodes[nodeFind("actions")].parent == box
+    }, "one column holds them all"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !editor_lib.EditorIsDirty(&state.editor) }, "one undo"),
+    kit.Wait(3),
+    // moved down together, still selected, and deleted
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("title") }, "the title"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("actions") }, "and the buttons"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .DUPLICATE); return len(editor_lib.SelectionNodes(&state.editor)) == 2 }, "are copied"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("\"title_2\"") && source("\"actions_2\"") && len(editor_lib.SelectionNodes(&state.editor)) == 2 && selected("title_2") }, "the copies are selected"),
+    kit.Tap(.DELETE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("\"title_2\"") && !source("\"actions_2\"") && selected("actions") }, "and go, both"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
     kit.Wait(3),
 

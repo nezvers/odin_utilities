@@ -18,6 +18,7 @@ StructureError :: enum u8 {
     OTHER_FILE,             // the style is in another file: it is changed there
     WIDGET_STATE,           // the layout of a widget has no state of the program for it
     OTHER_PACKAGE,          // the theme is in another package
+    SIBLINGS,               // elements of several containers cannot go into one new one
     SOURCE,                 // the result does not parse: nothing was changed
 }
 
@@ -372,11 +373,65 @@ removeChange :: proc(document: ^Document, node: int) -> (Change, bool) {
     return {span, ""}, true
 }
 
+// ------------------------------------------------------------------------------------------------------------------------
+// Several nodes at once
+
+// The nodes an edit of several is about: in the order of the source, without the ones that go along with another one (what is inside of it, the else of its condition)
+NodesTop :: proc(document: ^Document, nodes: []int) -> []int {
+    top: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    next: for node in nodes {
+        for other in nodes {
+            if other != node && nodeUnder(document, node, other) { continue next }
+            if document.nodes[node].kind == .OTHERWISE && other == nodeBefore(document, node) { continue next }
+        }
+        append(&top, node)
+        for i := len(top) - 1; i > 0 && document.nodes[top[i]].span.start < document.nodes[top[i - 1]].span.start; i -= 1 { top[i], top[i - 1] = top[i - 1], top[i] }
+    }
+    return top[:]
+}
+
+@(private)
+nodesHave :: proc(nodes: []int, node: int) -> bool {
+    for other in nodes { if other == node { return true } }
+    return false
+}
+
+@(private)
+nodesSiblings :: proc(document: ^Document, nodes: []int) -> bool {
+    for node in nodes { if document.nodes[node].parent != document.nodes[nodes[0]].parent { return false } }
+    return true
+}
+
+// Siblings with nothing between them
+@(private)
+nodesTouch :: proc(document: ^Document, nodes: []int) -> bool {
+    for i in 1 ..< len(nodes) { if afterOtherwise(document, document.nodes[nodes[i - 1]].next) != nodes[i] { return false } }
+    return true
+}
+
+// Their statements one after the other: what copy keeps
+NodesText :: proc(document: ^Document, nodes: []int) -> string {
+    if len(nodes) == 1 { return NodeText(document, nodes[0]) }
+    builder: strings.Builder = strings.builder_make(context.temp_allocator)
+    for node in nodes {
+        text: string = NodeText(document, node)
+        strings.write_string(&builder, text)
+        if !strings.has_suffix(text, "\n") { strings.write_string(&builder, "\n") }
+    }
+    return strings.to_string(builder)
+}
+
 // Removes an element with its children
-NodeRemove :: proc(document: ^Document, history: ^History, node: int) -> StructureError {
-    change, ok := removeChange(document, node)
-    if !ok { return .NOT_POSSIBLE }
-    return .NONE if ChangesApply(document, history, {change}) else .SOURCE
+NodeRemove :: proc(document: ^Document, history: ^History, node: int) -> StructureError { return NodesRemove(document, history, {node}) }
+
+NodesRemove :: proc(document: ^Document, history: ^History, nodes: []int) -> StructureError {
+    changes: [dynamic]Change = make([dynamic]Change, context.temp_allocator)
+    for node in nodes {
+        change, ok := removeChange(document, node)
+        if !ok { return .NOT_POSSIBLE }
+        append(&changes, change)
+    }
+    return .NONE if ChangesApply(document, history, changes[:]) else .SOURCE
 }
 
 // Removes only the container: its children take its place
@@ -445,51 +500,97 @@ NodeWrap :: proc(document: ^Document, history: ^History, first: int, last: int, 
     return .NONE
 }
 
+// The same for any siblings: the ones with others between them come together at the place of the first
+NodesWrap :: proc(document: ^Document, history: ^History, nodes: []int, opening: string) -> StructureError {
+    if !nodesSiblings(document, nodes) { return .SIBLINGS }
+    if nodesTouch(document, nodes) { return NodeWrap(document, history, nodes[0], nodes[len(nodes) - 1], opening) }
+    changes: [dynamic]Change = make([dynamic]Change, context.temp_allocator)
+    for node in nodes {
+        lines, whole := NodeLines(document, node)
+        if !whole || document.nodes[node].kind == .OTHERWISE || document.nodes[node].kind == .ROOT { return .NOT_POSSIBLE }
+        append(&changes, Change{lines, ""})
+    }
+    if !strings.has_suffix(opening, "{}") { return .NOT_POSSIBLE }
+    outer: string = indentAt(document, document.nodes[nodes[0]].span.start)
+    ending: string = lineEnding(document)
+    text: string = strings.concatenate({
+        indented(strings.trim_suffix(opening, "}"), outer, ending),
+        indented(NodesText(document, nodes), strings.concatenate({outer, INDENT}, context.temp_allocator), ending),
+        outer, "}", ending,
+    }, context.temp_allocator)
+    changes[0].text = text
+    start: int = changes[0].span.start
+    if !ChangesApply(document, history, changes[:]) { return .SOURCE }
+    history.place = start
+    namesSettle(document, history, {start, start + len(text)})
+    return .NONE
+}
+
 // ------------------------------------------------------------------------------------------------------------------------
 // Move, duplicate, paste
 
 // Moves an element before a child of a container, or to its end (NODE_NONE). Its own container is fine too: that is how the order changes.
-NodeMove :: proc(document: ^Document, history: ^History, node: int, parent: int, before: int) -> StructureError {
-    if !NodeHolds(&document.nodes[parent]) || document.nodes[node].kind == .ROOT || document.nodes[node].kind == .OTHERWISE || nodeUnder(document, parent, node) { return .NOT_POSSIBLE }
-    if before == node || (document.nodes[node].parent == parent && afterOtherwise(document, document.nodes[node].next) == before) { return .NONE }
-    if before != NODE_NONE && document.nodes[before].kind == .OTHERWISE { return .NOT_POSSIBLE }
-    text: string = NodeText(document, node)
+NodeMove :: proc(document: ^Document, history: ^History, node: int, parent: int, before: int) -> StructureError { return NodesMove(document, history, {node}, parent, before) }
+
+// The same for several, in the order of the source: they are together then
+NodesMove :: proc(document: ^Document, history: ^History, nodes: []int, parent: int, before: int) -> StructureError {
+    if !NodeHolds(&document.nodes[parent]) { return .NOT_POSSIBLE }
+    for node in nodes {
+        if document.nodes[node].kind == .ROOT || document.nodes[node].kind == .OTHERWISE || nodeUnder(document, parent, node) { return .NOT_POSSIBLE }
+    }
+    // not before one that moves too
+    place: int = before
+    for place != NODE_NONE && nodesHave(nodes, place) { place = afterOtherwise(document, document.nodes[place].next) }
+    if document.nodes[nodes[0]].parent == parent && nodesSiblings(document, nodes) && nodesTouch(document, nodes) && afterOtherwise(document, document.nodes[nodes[len(nodes) - 1]].next) == place { return .NONE }
+    if place != NODE_NONE && document.nodes[place].kind == .OTHERWISE { return .NOT_POSSIBLE }
     // out of a loop whose variable it uses
-    for above := document.nodes[node].parent; above != NODE_NONE; above = document.nodes[above].parent {
-        if document.nodes[above].kind != .LOOP || nodeUnder(document, parent, above) { continue }
-        for variable in document.nodes[above].variables {
-            if variable != "" && wordIn(text, variable) { return .LOOP_VARIABLE }
+    for node in nodes {
+        text: string = NodeText(document, node)
+        for above := document.nodes[node].parent; above != NODE_NONE; above = document.nodes[above].parent {
+            if document.nodes[above].kind != .LOOP || nodeUnder(document, parent, above) { continue }
+            for variable in document.nodes[above].variables {
+                if variable != "" && wordIn(text, variable) { return .LOOP_VARIABLE }
+            }
         }
     }
-    removal, removable := removeChange(document, node)
-    if !removable { return .NOT_POSSIBLE }
-    insertion: Change = insertChange(document, parent, before, text)
-    // a body on one line is written anew: when the node comes out of it the two changes would meet
-    if insertion.span.start < removal.span.end && removal.span.start < insertion.span.end { return .NOT_POSSIBLE }
-    if !ChangesApply(document, history, {removal, insertion}) { return .SOURCE }
+    changes: [dynamic]Change = make([dynamic]Change, context.temp_allocator)
+    insertion: Change = insertChange(document, parent, place, NodesText(document, nodes))
+    append(&changes, insertion)
     start: int = insertion.span.start
-    if removal.span.start < start { start -= removal.span.end - removal.span.start }
+    for node in nodes {
+        removal, removable := removeChange(document, node)
+        if !removable { return .NOT_POSSIBLE }
+        // a body on one line is written anew: when the node comes out of it the two changes would meet
+        if insertion.span.start < removal.span.end && removal.span.start < insertion.span.end { return .NOT_POSSIBLE }
+        if removal.span.start < insertion.span.start { start -= removal.span.end - removal.span.start }
+        append(&changes, removal)
+    }
+    if !ChangesApply(document, history, changes[:]) { return .SOURCE }
     history.place = start
     namesSettle(document, history, {start, start + len(insertion.text)})
     return .NONE
 }
 
 // One place up or down among its siblings
-NodeMoveBy :: proc(document: ^Document, history: ^History, node: int, down: bool) -> StructureError {
-    parent: int = document.nodes[node].parent
-    if parent == NODE_NONE || document.nodes[node].kind == .OTHERWISE { return .NOT_POSSIBLE }
+NodeMoveBy :: proc(document: ^Document, history: ^History, node: int, down: bool) -> StructureError { return NodesMoveBy(document, history, {node}, down) }
+
+NodesMoveBy :: proc(document: ^Document, history: ^History, nodes: []int, down: bool) -> StructureError {
+    if !nodesSiblings(document, nodes) { return .SIBLINGS }
+    first, last: int = nodes[0], nodes[len(nodes) - 1]
+    parent: int = document.nodes[first].parent
+    if parent == NODE_NONE || document.nodes[first].kind == .OTHERWISE { return .NOT_POSSIBLE }
     // an else belongs to its condition: it is stepped over
     before: int
     if down {
-        next: int = afterOtherwise(document, document.nodes[node].next)
+        next: int = afterOtherwise(document, document.nodes[last].next)
         if next == NODE_NONE { return .NOT_POSSIBLE }
         before = afterOtherwise(document, document.nodes[next].next)
     } else {
-        before = nodeBefore(document, node)
+        before = nodeBefore(document, first)
         if before != NODE_NONE && document.nodes[before].kind == .OTHERWISE { before = nodeBefore(document, before) }
         if before == NODE_NONE { return .NOT_POSSIBLE }
     }
-    return NodeMove(document, history, node, parent, before)
+    return NodesMove(document, history, nodes, parent, before)
 }
 
 @(private)
@@ -499,9 +600,13 @@ afterOtherwise :: proc(document: ^Document, node: int) -> int {
     return at
 }
 
-NodeDuplicate :: proc(document: ^Document, history: ^History, node: int) -> StructureError {
-    if document.nodes[node].kind == .ROOT || document.nodes[node].kind == .OTHERWISE { return .NOT_POSSIBLE }
-    return NodeInsert(document, history, document.nodes[node].parent, afterOtherwise(document, document.nodes[node].next), NodeText(document, node))
+NodeDuplicate :: proc(document: ^Document, history: ^History, node: int) -> StructureError { return NodesDuplicate(document, history, {node}) }
+
+NodesDuplicate :: proc(document: ^Document, history: ^History, nodes: []int) -> StructureError {
+    if !nodesSiblings(document, nodes) { return .SIBLINGS }
+    for node in nodes { if document.nodes[node].kind == .ROOT || document.nodes[node].kind == .OTHERWISE { return .NOT_POSSIBLE } }
+    last: int = nodes[len(nodes) - 1]
+    return NodeInsert(document, history, document.nodes[last].parent, afterOtherwise(document, document.nodes[last].next), NodesText(document, nodes))
 }
 
 // ------------------------------------------------------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 # ui_editor: notes for agents
 
 - The source is the only truth: an edit replaces bytes (`patch.odin`), then `DocumentRead` reads the file again and every node index and AST pointer is new. Keep a selection as a `Selection` (places in the tree), never as an index over an edit.
+- What is selected for an edit is `SelectionNodes`: the marks of the tree in the order of the source, without what is inside of another one (`NodesTop`), else the one node of `SelectionNode`. An edit of several is one `Nodes...` proc in `structure.odin` and one step; it leaves `mark_count`, so the new rows are marked again (`treeSync`).
 - Everything read from the source lives in `Document.arena`; texts of a frame point into it. So the editor only makes requests while it declares its widgets (`RequestProperty`, `problem_wanted`, ...), and `EditorFinish` draws first and carries them out after `UiRender`. `test_no_text_is_drawn_after_its_memory_was_freed` fails when that order breaks (a test fills freed memory; a window crashed about one time in ten).
 - After an edit the canvas is laid out again at once (`changedLayout`): the inspector of the next frame reads its elements, which name nodes and styles.
 - The styles the interpreter made are on the heap and are read by `UiRender`: `StylesForget` (also in `InterpreterInit`) only between frames.

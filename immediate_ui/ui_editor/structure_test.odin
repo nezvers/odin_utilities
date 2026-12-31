@@ -166,6 +166,38 @@ test_elements_are_wrapped_moved_and_copied :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_several_elements_are_one_edit :: proc(t: ^testing.T) {
+    bed: Bed
+    bedMake(&bed)
+    defer bedFree(&bed)
+    card: int = at(&bed, "card")
+    title, row, loop, branch, otherwise: int = at(&bed, "card", "title"), kindAt(&bed, card, .CONTAINER), kindAt(&bed, card, .LOOP), kindAt(&bed, card, .BRANCH), kindAt(&bed, card, .OTHERWISE)
+    // every row of the card, as a range of the layers has them: what is inside of another one goes along
+    all: []int = NodesTop(bed.document, {otherwise, branch, loop, at(&bed, "card", "left"), row, title, bed.document.nodes[branch].first_child})
+    testing.expect_value(t, len(all), 4)
+    testing.expect(t, all[0] == title && all[1] == row && all[2] == loop && all[3] == branch)
+    expectStep(t, &bed, NodesWrap(bed.document, &bed.history, all, "if ui.UiColumn(ctx) {}"),
+        "&CARD) {\n        if ui.UiColumn(ctx) {\n            // the title of it all\n            ui.UiText(ctx, \"title\", s.title)      // from the program\n            if ui.UiRow(ctx) {")
+    testing.expect_value(t, NodesWrap(bed.document, &bed.history, all, "if ui.UiColumn(ctx) {}"), StructureError.NONE)
+    testing.expect(t, strings.contains(bed.document.source, "\"Few\")\n            }\n        }\n    }\n    if ui.UiContainer(ctx, \"other\")"), bed.document.source)
+    Undo(bed.document, &bed.history)
+    // with others between them they come together at the place of the first
+    expectStep(t, &bed, NodesWrap(bed.document, &bed.history, {title, loop}, "if ui.UiColumn(ctx) {}"), "from the program\n            for item, i in s.items {\n                ui.UiText(ctx, ui.UiFormat(ctx, \"item%d\", i), item.name)\n            }\n        }\n        if ui.UiRow(ctx) {")
+    testing.expect_value(t, NodesWrap(bed.document, &bed.history, {title, at(&bed, "card", "left")}, "if ui.UiColumn(ctx) {}"), StructureError.SIBLINGS)
+    expectStep(t, &bed, NodesRemove(bed.document, &bed.history, {title, loop, branch}), "&CARD) {\n        if ui.UiRow(ctx) {\n            ui.UiText(ctx, \"left\", \"Left\")\n            ui.UiText(ctx, \"right\", \"Right\")\n        }\n    }\n")
+    expectStep(t, &bed, NodesDuplicate(bed.document, &bed.history, {title, row}), "\"right\", \"Right\")\n        }\n        // the title of it all\n        ui.UiText(ctx, \"title_2\", s.title)      // from the program\n        if ui.UiRow(ctx) {\n            ui.UiText(ctx, \"left_2\"")
+    // from two containers into a third, in the order of the source
+    expectStep(t, &bed, NodesMove(bed.document, &bed.history, {title, at(&bed, "card", "right")}, at(&bed, "other"), NODE_NONE), "\"other\") {\n        // the title of it all\n        ui.UiText(ctx, \"title\", s.title)      // from the program\n        ui.UiText(ctx, \"right\", \"Right\")\n    }")
+    // before one that moves too: before what follows it
+    expectStep(t, &bed, NodesMove(bed.document, &bed.history, {title, loop}, card, loop), "        }\n        // the title of it all\n        ui.UiText(ctx, \"title\", s.title)      // from the program\n        for item, i in s.items {\n            ui.UiText(ctx, ui.UiFormat(ctx, \"item%d\", i), item.name)\n        }\n        if s.many {")
+    expectStep(t, &bed, NodesMoveBy(bed.document, &bed.history, {title, row}, true), "&CARD) {\n        for item, i in s.items {\n            ui.UiText(ctx, ui.UiFormat(ctx, \"item%d\", i), item.name)\n        }\n        // the title of it all\n")
+    expectStep(t, &bed, NodesMoveBy(bed.document, &bed.history, {loop, branch}, false), "from the program\n        for item")
+    testing.expect_value(t, NodesMoveBy(bed.document, &bed.history, {title, row}, false), StructureError.NOT_POSSIBLE)
+    testing.expect_value(t, NodesMove(bed.document, &bed.history, {title, row}, card, loop), StructureError.NONE)
+    testing.expect_value(t, bed.history.done, 0)
+}
+
+@(test)
 test_a_row_gets_a_style_when_it_needs_one :: proc(t: ^testing.T) {
     bed: Bed
     bedMake(&bed)

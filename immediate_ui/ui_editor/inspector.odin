@@ -58,6 +58,7 @@ inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         }
         if ui.UiScroll(ctx, "##properties", {ui.Grow(), ui.Grow()}, {padding = ui.PaddingAll(12), gap = 8}) {
             node: ^Node = &document.nodes[node_index]
+            if count := len(SelectionNodes(editor)); count > 1 { ui.UiLabelDim(ctx, ui.UiFormat(ctx, "%d elements are selected. The values here are only of %s.", count, NodeTitle(node)), .WORDS) }
             breadcrumbs(editor, ctx, node_index)
             contentSection(editor, ctx, node_index)
             widgetLayoutRow(editor, ctx, node)

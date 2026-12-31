@@ -344,6 +344,7 @@ TreeView :: struct {
     changed: bool,              // the selection changed in this frame
     activated: bool,            // a double click or Enter on a node in this frame
     toggled: TreeHandle,        // the node that was opened or closed in this frame (by the pointer or the keys): look at TreeGet(...).expanded
+    context_node: TreeHandle,   // the node that was pressed with the right button in this frame, selected already (the marks stay when it is one of them): open a UiContextMenu for it
     moved: TreeHandle,          // the node that was dropped somewhere else in this frame (it is moved already: its `parent` says where)
     renamed: TreeHandle,        // the node whose name was changed in this frame (F2, Enter)
     can_drop: TreeCanDropProc,  // nil: a node may go anywhere that is not under itself
@@ -389,6 +390,15 @@ TreeViewInit :: proc(view: ^TreeView) {
     view.drop_row = ui.VIRTUAL_NONE
 }
 
+// The name of a node becomes a text field in its row, as F2 does: `view.renamed` says when it is done
+TreeViewRename :: proc(tree: ^Tree, view: ^TreeView, handle: TreeHandle) {
+    node: ^TreeNode = TreeGet(tree, handle)
+    if node == nil { return }
+    view.renaming, view.rename_fresh = handle, true
+    view.rename_length = node.name_length
+    copy(view.rename_buffer[:node.name_length], node.name[:node.name_length])
+}
+
 @(private)
 treeRowOf :: proc(view: ^TreeView, handle: TreeHandle) -> int {
     if handle == {} { return ui.VIRTUAL_NONE }
@@ -403,7 +413,7 @@ UiTree :: proc(ctx: ^ui.Context, name: string, tree: ^Tree, view: ^TreeView, siz
     metrics: ^ui.Metrics = &ctx.style.metrics
     height: f32 = row_height if row_height > 0 else metrics.control_height
     id: ui.Id = ui.UiId(ctx, name)
-    view.changed, view.activated, view.toggled, view.moved, view.renamed = false, false, {}, {}, {}
+    view.changed, view.activated, view.toggled, view.moved, view.renamed, view.context_node = false, false, {}, {}, {}, {}
     view.moved_count = 0
     if TreeGet(tree, view.renaming) == nil { view.renaming = {} }
     editing: bool = view.renaming != {}               // the Enter that ends an edit does not also activate the row
@@ -436,9 +446,7 @@ UiTree :: proc(ctx: ^ui.Context, name: string, tree: ^Tree, view: ^TreeView, siz
             }
         }
         if .RENAME in ctx.input.actions && view.renaming == {} {
-            view.renaming, view.rename_fresh = view.selected, true
-            view.rename_length = node.name_length
-            copy(view.rename_buffer[:node.name_length], node.name[:node.name_length])
+            TreeViewRename(tree, view, view.selected)
         }
         view.row_count = treeRows(tree, view)
         view.list.selected = treeRowOf(view, view.selected)
@@ -452,6 +460,8 @@ UiTree :: proc(ctx: ^ui.Context, name: string, tree: ^Tree, view: ^TreeView, siz
             node: ^TreeNode = TreeGet(tree, clicked)
             shift: bool = .SHIFT in ctx.input.modifiers
             ctrl: bool = .CTRL in ctx.input.modifiers
+            // selected by the program or the keys, not by a click: a range starts there
+            if TreeGet(tree, view.selected) != nil && !TreeGet(tree, view.selected).marked && view.selected != clicked { view.anchor = view.selected }
             if ctx.input.mouse_pressed && shift && treeRowOf(view, view.anchor) != ui.VIRTUAL_NONE {
                 // a range of the visible rows, from the anchor to the node
                 TreeMarkClear(tree)
@@ -472,6 +482,16 @@ UiTree :: proc(ctx: ^ui.Context, name: string, tree: ^Tree, view: ^TreeView, siz
             }
             view.selected = clicked
             view.changed = true
+        }
+        if ctx.input.right_pressed && view.list.hover != ui.VIRTUAL_NONE && view.renaming == {} && !view.dragging {
+            pressed: TreeHandle = view.rows[view.list.hover].node
+            if !TreeGet(tree, pressed).marked {
+                TreeMarkClear(tree)
+                view.anchor = pressed
+            }
+            view.selected, view.context_node, view.changed = pressed, pressed, true
+            view.list.selected = view.list.hover
+            ctx.focus = id
         }
         if ctx.input.mouse_released && view.pending_single != {} {
             // a click on a marked node, no drag: only that node is selected
