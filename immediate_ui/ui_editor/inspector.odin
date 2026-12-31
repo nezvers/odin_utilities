@@ -1,0 +1,584 @@
+package ui_editor
+
+// The panel on the right: the properties of the selected part, each with who gives its value. OWN: the style of this element; SHARED: the style of all widgets of its kind; THEME: nobody
+// set it. A click on the mark of a shared value goes to the shared style; the cross takes the own value away.
+
+import ui ".."
+import ui_color "../widgets/color"
+import "base:runtime"
+import "core:fmt"
+import "core:math"
+import "core:odin/ast"
+import "core:reflect"
+import "core:strings"
+
+LABEL_WIDTH :: 88
+
+STATE_LABELS := [?]string{"Normal", "Hover", "Press", "Focus", "On", "Disabled", "Open"}
+
+// The style of a part when the shared style is what is edited: what the project sets is OWN, what the library has is SHARED ("built in" on the mark)
+@(private)
+inspectedPart :: proc(editor: ^Editor) -> (part: PartRef, ok: bool) {
+    part, ok = SelectedPart(editor)
+    if !ok || !editor.shared { return }
+    if part.shared == "" {
+        editor.shared = false
+        return
+    }
+    part.base = ValueAt(ValueAt(editor.canvas_plain, part.shared), part.path).data
+    part.own = nil
+    document, name := SharedStyleName(&editor.project, part.shared)
+    part.style_name = name
+    if name == "" { return }
+    _, style := StyleIn(&editor.project, document, name)
+    if style == nil { return }
+    type: typeid = sharedType(part.shared)
+    memory: rawptr = raw_data(make([]u64, type_info_of(type).size / 8 + 1, context.temp_allocator))
+    LiteralInto({memory, type}, style.literal)
+    part.own = ValueAt(any{memory, type}, part.path).data
+    return
+}
+
+@(private)
+inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    if ui.UiPanel(ctx, "inspector", {size = {ui.Grow(), ui.Grow()}, direction = .TOP_TO_BOTTOM, exact = true}, true, &SIDE) {
+        document: ^Document = editor.interpreter.document
+        node_index: int = SelectionNode(editor)
+        if document == nil || node_index == NODE_NONE { return }
+        if ui.UiScroll(ctx, "##properties", {ui.Grow(), ui.Grow()}, {padding = ui.PaddingAll(12), gap = 8}) {
+            node: ^Node = &document.nodes[node_index]
+            breadcrumbs(editor, ctx, node_index)
+            contentSection(editor, ctx, node_index)
+            part, ok := inspectedPart(editor)
+            #partial switch node.kind {
+            case .CONTAINER:
+                if node.procedure == "UiRow" || node.procedure == "UiColumn" { rowDirection(editor, ctx, node) }
+            case .LOCKED: ui.UiLabelDim(ctx, "This code is kept as it is. It is not shown on the canvas.", .WORDS)
+            case .ROOT: ui.UiLabelDim(ctx, "Select an element on the canvas or in the list to change it.", .WORDS)
+            }
+            if ok {
+                styleHead(editor, ctx, node, &part)
+                switch part.type {
+                case ui.BoxStyle: boxSections(editor, ctx, &part, node)
+                case ui.TextStyle: textSection(editor, ctx, &part)
+                case ui.IconStyle: iconSection(editor, ctx, &part)
+                }
+            }
+        }
+    }
+}
+
+// The way up: each parent can be clicked
+@(private)
+breadcrumbs :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
+    document: ^Document = editor.interpreter.document
+    path: [32]int
+    count: int
+    for at := node_index; at != NODE_NONE && count < len(path); at = document.nodes[at].parent {
+        path[count] = at
+        count += 1
+    }
+    names: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    nodes: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    // the last four: a panel is not wide
+    #reverse for at in path[:min(count, 4)] {
+        append(&names, NodeTitle(&document.nodes[at]))
+        append(&nodes, at)
+    }
+    if part := SelectionPart(editor); part != "" {
+        append(&names, part)
+        append(&nodes, node_index)
+    }
+    if clicked := ui.UiBreadcrumbs(ctx, "##path", names[:]); clicked >= 0 && clicked < len(nodes) { SelectNode(editor, nodes[clicked]) }
+}
+
+// What a node is called in lists
+NodeTitle :: proc(node: ^Node) -> string {
+    switch node.kind {
+    case .ROOT: return node.name
+    case .BRANCH: return "if"
+    case .OTHERWISE: return "else"
+    case .LOOP: return "for"
+    case .LOCKED: return "code"
+    case .LAYOUT: return node.procedure
+    case .CONTAINER, .WIDGET:
+    }
+    return node.name if node.name != "" else strings.trim_prefix(node.procedure, "Ui")
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The content: the name, the arguments of the call, the field of the state
+
+// A text that is typed: the field keeps it while it has the focus, else it shows what the source has. True with every change.
+@(private)
+textEntry :: proc(editor: ^Editor, ctx: ^ui.Context, name: string, current: string, size: ui.Size = {}) -> (text: string, changed: bool, submitted: bool) {
+    id: ui.Id = ui.UiId(ctx, name)
+    if id not_in editor.fields { editor.fields[id] = {} }
+    entry: ^TextEntry = &editor.fields[id]
+    if ctx.focus != id { entry.length = copy(entry.bytes[:], current) }
+    changed, submitted = ui.UiTextField(ctx, name, entry.bytes[:], &entry.length, size)
+    return string(entry.bytes[:entry.length]), changed, submitted
+}
+
+@(private)
+typing :: proc(editor: ^Editor, ctx: ^ui.Context) -> bool {
+    if ctx.focus == 0 { return false }
+    if ctx.focus in editor.fields { return true }
+    for &element in ctx.elements[:ctx.element_count] {
+        if element.id == ctx.focus { return element.decl.draw.kind == .TEXT_FIELD || element.decl.draw.kind == .TEXT_AREA }
+    }
+    return false
+}
+
+@(private)
+contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
+    document: ^Document = editor.interpreter.document
+    node: ^Node = &document.nodes[node_index]
+    if node.call == nil {
+        if node.kind == .BRANCH || node.kind == .LOOP { ui.UiLabelDim(ctx, firstLine(SpanText(document, node.span)), .WORDS) }
+        return
+    }
+    if !sectionOpen(editor, ctx, "Element") { return }
+    if node.name != "" && !NameShown(node) {
+        if row(ctx, "Name") {
+            // the name is one step when Enter is pressed: half a name may be the one of another element
+            if text, _, submitted := textEntry(editor, ctx, "##name", node.name, {ui.Grow(), {}}); submitted && text != node.name { RequestRename(editor, text) }
+        }
+    }
+    library_name: string = node.procedure
+    for expression, i in node.call.args {
+        if i == 0 { continue }
+        place: int = i
+        name: string = argumentName(library_name, i)
+        value: ^ast.Expr = expression
+        if pair, is_pair := expression.derived_expr.(^ast.Field_Value); is_pair {
+            name, value = lastName(pair.field), pair.value
+            place = -1
+        }
+        if name == "name" && !NameShown(node) || name == "style" { continue }
+        source: string = SpanText(document, spanOf(value.expr_base))
+        if row(ctx, titleOf(name)) {
+            field: string = ui.UiFormat(ctx, "##argument%d", i)
+            if place_expression := stateFieldOf(document, value); place_expression != "" {
+                fieldChoice(editor, ctx, field, place, name, source, place_expression)
+                continue
+            }
+            if literal, is_literal := value.derived_expr.(^ast.Basic_Lit); is_literal && literal.tok.kind == .String {
+                // a text: without its quotes, written while it is typed
+                if text, changed, _ := textEntry(editor, ctx, field, strings.trim(source, "\"`"), {ui.Grow(), {}}); changed { RequestArgument(editor, place, name, fmt.tprintf("%q", text)) }
+            } else {
+                if text, _, submitted := textEntry(editor, ctx, field, source, {ui.Grow(), {}}); submitted && text != source { RequestArgument(editor, place, name, text) }
+            }
+        }
+    }
+    for target, i in node.targets {
+        if row(ctx, "Result" if i == 0 else "Submitted") { ui.UiLabel(ctx, SpanText(document, spanOf(target.expr_base))) }
+    }
+}
+
+// The names of the arguments without a name in the source, by their place
+@(private)
+argumentName :: proc(procedure: string, place: int) -> string {
+    if place == 1 && procedure != "UiRow" && procedure != "UiColumn" && procedure != "UiSpacer" && procedure != "UiSeparator" { return "name" }
+    names: []string
+    switch procedure {
+    case "UiContainer": names = {"style"}
+    case "UiPanel": names = {"layout", "blocks_pointer", "style"}
+    case "UiScroll": names = {"size", "layout"}
+    case "UiCollapsing": names = {"default_open", "tree"}
+    case "UiText": names = {"text", "style", "base", "wrap"}
+    case "UiLabel": names = {"wrap", "align"}
+    case "UiPicture": names = {"icon", "style"}
+    case "UiButton": names = {"size", "disabled", "icon", "text", "style"}
+    case "UiToggle": names = {"value", "size", "disabled", "text", "style"}
+    case "UiRadio": names = {"value", "option", "size", "text", "style"}
+    case "UiSlider": names = {"value", "minimum", "maximum", "size", "format", "disabled"}
+    case "UiProgress": names = {"value", "minimum", "maximum", "size", "format", "style"}
+    case "UiTextField": names = {"buffer", "length", "size", "disabled", "read_only", "style"}
+    case "UiDropdown": names = {"options", "selected", "size", "disabled", "style"}
+    case "UiSelectable": names = {"selected", "size", "disabled", "style"}
+    case "UiTabBar": names = {"labels", "selected", "style"}
+    case "UiMenu": names = {"enabled"}
+    case "UiMenuItem": names = {"shortcut", "checked", "enabled"}
+    case "UiRow", "UiColumn": return "layout"
+    case "UiSpacer": return "size"
+    case "UiSeparator": return "style"
+    }
+    return names[place - 2] if place >= 2 && place - 2 < len(names) else "argument"
+}
+
+@(private)
+titleOf :: proc(name: string) -> string { return readable(name) }
+
+// The field of `&s.volume`, "" when the argument is no place of the state
+@(private)
+stateFieldOf :: proc(document: ^Document, value: ^ast.Expr) -> string {
+    address, is_address := value.derived_expr.(^ast.Unary_Expr)
+    if !is_address || address.op.kind != .And { return "" }
+    selector, is_selector := address.expr.derived_expr.(^ast.Selector_Expr)
+    if !is_selector { return "" }
+    _, is_plain := selector.expr.derived_expr.(^ast.Ident)
+    return selector.field.name if is_plain else ""
+}
+
+// The fields of the state with the type of the one that is used now
+@(private)
+fieldChoice :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, place: int, name: string, source: string, now: string) {
+    document: ^Document = editor.interpreter.document
+    layout: ^LayoutFunction = layoutNow(editor)
+    state_document, state := StructIn(&editor.project, document, layout.state_type)
+    options: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    selected: int = -1
+    wanted: string
+    if state != nil {
+        for pass in 0 ..< 2 {
+            for field in state.type.fields.list {
+                type: string = SpanText(state_document, spanOf(field.type.expr_base))
+                for field_name in field.names {
+                    if pass == 0 {
+                        if lastName(field_name) == now { wanted = type }
+                    } else if type == wanted {
+                        if lastName(field_name) == now { selected = len(options) }
+                        append(&options, lastName(field_name))
+                    }
+                }
+            }
+        }
+    }
+    if selected < 0 {
+        ui.UiLabel(ctx, source)
+        return
+    }
+    if ui.UiDropdown(ctx, id, options[:], &selected, {ui.Grow(), {}}) { RequestArgument(editor, place, name, fmt.tprintf("&%s.%s", layout.state_name, options[selected])) }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// Rows
+
+@(private, deferred_in = rowEnd)
+row :: proc(ctx: ^ui.Context, label: string) -> bool {
+    ui.ElementOpen(ctx, {layout = {size = {ui.Grow(), {}}, direction = .LEFT_TO_RIGHT, gap = 6, align = {y = .CENTER}}})
+    ui.ElementOpen(ctx, {layout = {size = {ui.Fixed(LABEL_WIDTH), {}}}})
+    ui.UiLabelDim(ctx, label)
+    ui.ElementClose(ctx)
+    return true
+}
+
+@(private)
+rowEnd :: proc(ctx: ^ui.Context, label: string) { ui.ElementClose(ctx) }
+
+@(private)
+sectionOpen :: proc(editor: ^Editor, ctx: ^ui.Context, name: string) -> bool {
+    ui.UiSeparator(ctx)
+    ui.UiText(ctx, name, name, &SECTION)
+    return true
+}
+
+// The mark at the end of a row: who gives the value, and the way there
+@(private)
+originMark :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, field: string, origin: Origin) {
+    ui.UiSpacer(ctx)
+    switch origin {
+    case .OWN:
+        if ui.UiButton(ctx, ui.UiFormat(ctx, "reset##%s", field), {{}, ui.Fixed(20)}, style = &MARK_OWN) { RequestReset(editor, field) }
+        ui.UiTooltip(ctx, "Set here. Click to take the value away, so it is inherited again" if !editor.shared else "Set by this project for all of them. Click to go back to the built in value")
+    case .SHARED:
+        if editor.shared {
+            ui.UiText(ctx, "origin", "built in", &MARK_TEXT)
+            break
+        }
+        if ui.UiButton(ctx, ui.UiFormat(ctx, "%s##%s", sharedTitle(part.shared), field), {{}, ui.Fixed(20)}, style = &MARK_SHARED) { editor.shared = true }
+        ui.UiTooltip(ctx, "Inherited from the shared style. Click to go there")
+    case .DEFAULT:
+        ui.UiText(ctx, "origin", "theme", &MARK_TEXT)
+    }
+}
+
+// "button[PRIMARY]" is "primary button"
+@(private)
+sharedTitle :: proc(path: string) -> string {
+    open: int = strings.index_byte(path, '[')
+    plain: string = path if open < 0 else path[:open]
+    plain, _ = strings.replace_all(plain, "_", " ", context.temp_allocator)
+    if open < 0 { return plain }
+    variant: string = strings.to_lower(path[open + 1:len(path) - 1], context.temp_allocator)
+    variant, _ = strings.replace_all(variant, "_", " ", context.temp_allocator)
+    return plain if variant == "plain" || variant == "normal" else fmt.tprintf("%s %s", variant, plain)
+}
+
+// What is edited: the parts of the widget, this element or all of its kind, and how many share the style
+@(private)
+styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef) {
+    sectionOpen(editor, ctx, "Style")
+    // the parts of a widget: also the ones that are not on the screen now
+    paths: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    partPaths(type_info_of(part.widget_type), "", &paths)
+    if len(paths) > 1 {
+        if row(ctx, "Part") {
+            selected: int
+            for path, i in paths { if path == part.path { selected = i } }
+            if ui.UiDropdown(ctx, "##part", paths[:], &selected, {ui.Grow(), {}}) {
+                shared: bool = editor.shared
+                SelectNode(editor, SelectionNode(editor), paths[selected])
+                editor.shared = shared
+            }
+        }
+    }
+    if part.shared != "" {
+        if row(ctx, "Applies to") {
+            choice: int = 1 if editor.shared else 0
+            if ui.UiSegmented(ctx, "##target", {"This one", ui.UiFormat(ctx, "All: %s", sharedTitle(part.shared))}, &choice) { editor.shared = choice == 1 }
+        }
+    }
+    if editor.shared { return }
+    if part.style_name != "" {
+        uses: int
+        for document in editor.project.documents { uses += StyleUses(document, part.style_name) }
+        if uses > 1 {
+            ui.UiLabelDim(ctx, ui.UiFormat(ctx, "%s is used by %d elements: they all change.", part.style_name, uses), .WORDS)
+            if ui.UiButton(ctx, "Make own style here") { RequestCommand(editor, .STYLE_OWN) }
+        }
+    }
+}
+
+@(private)
+partPaths :: proc(info: ^runtime.Type_Info, prefix: string, paths: ^[dynamic]string) {
+    if info.id == ui.BoxStyle || info.id == ui.TextStyle || info.id == ui.IconStyle {
+        append(paths, prefix)
+        return
+    }
+    structure, is_struct := reflect.type_info_base(info).variant.(^runtime.Type_Info_Struct)
+    if !is_struct { return }
+    for i in 0 ..< int(structure.field_count) { partPaths(structure.types[i], structure.names[i] if prefix == "" else fmt.tprintf("%s.%s", prefix, structure.names[i]), paths) }
+}
+
+// A number that is dragged, in whole steps. What the pointer moved within a step is kept while it is held, else a slow drag would never get anywhere.
+@(private)
+numberDrag :: proc(editor: ^Editor, ctx: ^ui.Context, name: string, value: ^f32, speed: f32, least: f32, most: f32, format: string, width: f32, step: f32 = 1) -> bool {
+    id: ui.Id = ui.UiId(ctx, name)
+    if ctx.active != id || ctx.input.mouse_pressed { editor.number_raw = value^ }
+    raw: f32 = editor.number_raw if ctx.active == id else value^
+    if !ui.UiDrag(ctx, name, &raw, speed, least, most, format, {ui.Fixed(width), {}}) { return false }
+    editor.number_raw = raw
+    stepped: f32 = math.round(raw / step) * step
+    if stepped == value^ { return false }
+    value^ = stepped
+    return true
+}
+
+@(private)
+numberRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, speed: f32 = 0.25, least: f32 = 0, most: f32 = 1000, format: string = "%.0f", step: f32 = 1) {
+    held, origin := PropertyRead(part, field)
+    value: f32 = held.(f32) or_else 0
+    if row(ctx, label) {
+        if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s", field), &value, speed, least, most, format, 90, step) { RequestProperty(editor, field, value) }
+        originMark(editor, ctx, part, field, origin)
+    }
+}
+
+// A choice of an enum. Its first value is INHERIT and is not offered: the reset is that.
+@(private)
+choiceRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, segments: bool = true) {
+    held, origin := PropertyRead(part, field)
+    names: []string = reflect.enum_field_names(held.id)
+    number, _ := reflect.as_i64(held)
+    selected: int = int(number) - 1
+    labels: []string = make([]string, len(names) - 1, context.temp_allocator)
+    for &shown, i in labels { shown = readable(strings.to_lower(names[i + 1], context.temp_allocator)) }
+    if row(ctx, label) {
+        id: string = ui.UiFormat(ctx, "##%s", field)
+        changed: bool = ui.UiSegmented(ctx, id, labels, &selected) if segments else ui.UiDropdown(ctx, id, labels, &selected, {ui.Fixed(130), {}})
+        if changed {
+            value: u8 = u8(selected + 1)
+            RequestProperty(editor, field, any{&value, held.id})
+        }
+        originMark(editor, ctx, part, field, origin)
+    }
+}
+
+// A color: a role of the theme, or one of its own with the picker under the row
+@(private)
+paintRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string) {
+    held, origin := PropertyRead(part, field)
+    paint: ui.Paint = held.(ui.Paint) or_else {}
+    names: []string = reflect.enum_field_names(ui.Role)
+    options: []string = make([]string, len(names), context.temp_allocator)
+    for name, i in names { options[i] = readable(strings.to_lower(name, context.temp_allocator)) }
+    // the place of INHERIT is the one of a color of its own
+    options[0] = "Own color"
+    own: bool = paint.role == .INHERIT && paint.color != {}
+    selected: int = int(paint.role) if paint.role != .INHERIT else (0 if own else -1)
+    if row(ctx, label) {
+        if ui.UiDropdown(ctx, ui.UiFormat(ctx, "##%s", field), options, &selected, {ui.Fixed(130), {}}) {
+            RequestProperty(editor, field, ui.Paint{role = ui.Role(selected)} if selected > 0 else ui.Paint{color = {128, 128, 128, 255}})
+        }
+        originMark(editor, ctx, part, field, origin)
+    }
+    if own && origin == .OWN {
+        rgb: [3]f32 = {f32(paint.color.r), f32(paint.color.g), f32(paint.color.b)} / 255
+        alpha: f32 = f32(paint.color.a) / 255
+        if ui_color.UiColorPicker(ctx, ui.UiFormat(ctx, "##picker_%s", field), &rgb, &alpha, 150) {
+            RequestProperty(editor, field, ui.Paint{color = {u8(rgb.r * 255 + 0.5), u8(rgb.g * 255 + 0.5), u8(rgb.b * 255 + 0.5), max(u8(alpha * 255 + 0.5), 1)}})
+        }
+    }
+}
+
+SIZE_LABELS := [?]string{"Fit", "Grow", "Percent", "Fixed"}
+
+// How wide or high a box is: its rule, and the numbers of that rule
+@(private)
+sizeRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string) {
+    held, origin := PropertyRead(part, field)
+    axis: ui.SizingAxis = held.(ui.SizingAxis) or_else {}
+    kinds: [4]ui.SizingKind = {.FIT, .GROW, .PERCENT, .FIXED}
+    selected: int
+    for kind, i in kinds { if kind == axis.kind { selected = i } }
+    if row(ctx, label) {
+        if ui.UiDropdown(ctx, ui.UiFormat(ctx, "##%s", field), SIZE_LABELS[:], &selected, {ui.Fixed(82), {}}) {
+            measured, _ := selectionRect(editor)
+            pixels: f32 = f32(int((measured.z if field == "width" else measured.w) + 0.5))
+            switch kinds[selected] {
+            case .FIT: axis = ui.Fit()
+            case .GROW: axis = ui.Grow()
+            case .PERCENT: axis = ui.Percent(0.5)
+            case .FIXED: axis = ui.Fixed(max(pixels, 1))
+            }
+            RequestProperty(editor, field, axis)
+        }
+        #partial switch axis.kind {
+        case .FIXED:
+            pixels: f32 = axis.min
+            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_pixels", field), &pixels, 0.5, 0, 4000, "%.0f", 64) { RequestProperty(editor, field, ui.Fixed(pixels)) }
+        case .PERCENT:
+            share: f32 = axis.percent * 100
+            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_percent", field), &share, 0.25, 0, 100, "%.0f %%", 64) { RequestProperty(editor, field, ui.Percent(share / 100)) }
+        }
+        originMark(editor, ctx, part, field, origin)
+    }
+    if (axis.kind == .FIT || axis.kind == .GROW) && origin == .OWN {
+        if row(ctx, "  least, most") {
+            least, most: f32 = axis.min, axis.max
+            a: bool = numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_least", field), &least, 0.5, 0, 4000, "%.0f", 64)
+            b: bool = numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_most", field), &most, 0.5, 0, 4000, "%.0f", 64)
+            if a || b { RequestProperty(editor, field, ui.Fit(least, most) if axis.kind == .FIT else ui.Grow(least, most)) }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The sections of a box
+
+@(private)
+rowDirection :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node) {
+    sectionOpen(editor, ctx, "Layout")
+    if row(ctx, "Direction") {
+        choice: int = 0 if node.procedure == "UiRow" else 1
+        if ui.UiSegmented(ctx, "##direction", {"Horizontal", "Vertical"}, &choice) { RequestDirection(editor, choice == 0) }
+    }
+}
+
+@(private)
+boxSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^Node) {
+    sectionOpen(editor, ctx, "Layout")
+    if held, origin := PropertyRead(part, "direction"); true {
+        if row(ctx, "Direction") {
+            // a box without a direction is a column
+            choice: int = 0 if held.(ui.PartFlow) == .HORIZONTAL else 1
+            if ui.UiSegmented(ctx, "##direction", {"Horizontal", "Vertical"}, &choice) { RequestProperty(editor, "direction", ui.PartFlow.HORIZONTAL if choice == 0 else ui.PartFlow.VERTICAL) }
+            originMark(editor, ctx, part, "direction", origin)
+        }
+    }
+    alignmentGrid(editor, ctx, part)
+    choiceRow(editor, ctx, part, "Align X", "align_x")
+    choiceRow(editor, ctx, part, "Align Y", "align_y")
+    numberRow(editor, ctx, part, "Gap", "gap")
+    paddingRows(editor, ctx, part)
+
+    sectionOpen(editor, ctx, "Size")
+    sizeRow(editor, ctx, part, "Width", "width")
+    sizeRow(editor, ctx, part, "Height", "height")
+    choiceRow(editor, ctx, part, "Place", "place")
+    if held, _ := PropertyRead(part, "place"); held.(ui.PartPlace) == .OVER { choiceRow(editor, ctx, part, "Anchor", "anchor", false) }
+
+    sectionOpen(editor, ctx, "Paint")
+    ui.UiDropdown(ctx, "##state", STATE_LABELS[:], &editor.state_shown, {ui.Grow(), {}})
+    if editor.state_shown == 0 {
+        paintRow(editor, ctx, part, "Fill", "fill")
+        paintRow(editor, ctx, part, "Border", "border")
+        paintRow(editor, ctx, part, "Wash", "wash")
+        numberRow(editor, ctx, part, "Border width", "border_width", 0.05, 0, 20, "%.1f", 0.5)
+        numberRow(editor, ctx, part, "Radius", "radius", 0.25, -20, 200)
+        choiceRow(editor, ctx, part, "Corner", "corner")
+        numberRow(editor, ctx, part, "Shadow", "shadow", 0.01, 0, 4, "%.2f", 0.05)
+        choiceRow(editor, ctx, part, "Focus ring", "ring")
+    } else {
+        state: string = reflect.enum_string(ui.PartState(editor.state_shown - 1))
+        paintRow(editor, ctx, part, "Fill", fmt.tprintf("states.%s.fill", state))
+        paintRow(editor, ctx, part, "Border", fmt.tprintf("states.%s.border", state))
+        paintRow(editor, ctx, part, "Wash", fmt.tprintf("states.%s.wash", state))
+    }
+}
+
+// Three by three places: both alignments with one click. The arrow in the middle of the head says which way the children go.
+@(private)
+alignmentGrid :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
+    held_x, _ := PropertyRead(part, "align_x")
+    held_y, _ := PropertyRead(part, "align_y")
+    x, y: int = max(int(held_x.(ui.PartAlignX)) - 1, 0), max(int(held_y.(ui.PartAlignY)) - 1, 0)
+    if row(ctx, "Alignment") {
+        ui.ElementOpen(ctx, {id = ui.UiId(ctx, "##alignment"), layout = {direction = .TOP_TO_BOTTOM, gap = 2, exact = true}})
+        for line in 0 ..< 3 {
+            ui.ElementOpen(ctx, {layout = {direction = .LEFT_TO_RIGHT, gap = 2, exact = true}})
+            for column in 0 ..< 3 {
+                chosen: bool = column == x && line == y
+                if ui.UiButton(ctx, ui.UiFormat(ctx, "##align%d%d", column, line), {ui.Fixed(26), ui.Fixed(20)}, style = &CELL_ON if chosen else &CELL) && !chosen {
+                    // two properties, one step: the second waits in the request
+                    editor.edit = {kind = .PROPERTY, field = "align", type = typeid_of([2]u8)}
+                    editor.edit.bytes[0], editor.edit.bytes[1] = u8(column + 1), u8(line + 1)
+                }
+            }
+            ui.ElementClose(ctx)
+        }
+        ui.ElementClose(ctx)
+    }
+}
+
+@(private)
+paddingRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
+    held, origin := PropertyRead(part, "padding")
+    padding: ui.Padding = held.(ui.Padding) or_else {}
+    if row(ctx, "Padding") {
+        all: f32 = padding.left
+        if numberDrag(editor, ctx, "##padding_all", &all, 0.25, 0, 200, "%.0f" if padding == ui.PaddingAll(all) else "mixed", 90) { RequestProperty(editor, "padding", ui.PaddingAll(all)) }
+        originMark(editor, ctx, part, "padding", origin)
+    }
+    if row(ctx, "  l, r, t, b") {
+        changed: bool
+        for side, i in ([4]^f32{&padding.left, &padding.right, &padding.top, &padding.bottom}) {
+            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##padding%d", i), side, 0.25, 0, 200, "%.0f", 44) { changed = true }
+        }
+        if changed { RequestProperty(editor, "padding", padding) }
+    }
+}
+
+@(private)
+textSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
+    sectionOpen(editor, ctx, "Text")
+    choiceRow(editor, ctx, part, "Face", "face", false)
+    numberRow(editor, ctx, part, "Size", "size", 0.1, 0, 200)
+    choiceRow(editor, ctx, part, "Align", "align")
+    inkRows(editor, ctx, part)
+}
+
+@(private)
+iconSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
+    sectionOpen(editor, ctx, "Icon")
+    numberRow(editor, ctx, part, "Size", "size", 0.1, 0, 200)
+    inkRows(editor, ctx, part)
+}
+
+@(private)
+inkRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
+    ui.UiDropdown(ctx, "##state", STATE_LABELS[:], &editor.state_shown, {ui.Grow(), {}})
+    paintRow(editor, ctx, part, "Color", "ink" if editor.state_shown == 0 else fmt.tprintf("states.%s", reflect.enum_string(ui.PartState(editor.state_shown - 1))))
+}

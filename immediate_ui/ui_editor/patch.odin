@@ -15,6 +15,7 @@ Patch :: struct {
 History :: struct {
     patches: [dynamic]Patch,
     done: int,                  // how many of them are in the source; the rest were undone
+    place: int,                 // where the last edit of the structure put its statements: what the editor selects
 }
 
 HistoryFree :: proc(history: ^History) {

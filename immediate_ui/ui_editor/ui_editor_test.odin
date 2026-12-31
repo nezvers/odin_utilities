@@ -3,6 +3,7 @@ package ui_editor
 
 // The proof of the editor: the example is compiled into this program and also read from its source. Both have to give the same elements and the same draw commands.
 
+import "core:strings"
 import "core:testing"
 import ui ".."
 import ui_default "../default_style"
@@ -93,6 +94,65 @@ test_the_editor_shows_what_the_program_shows :: proc(t: ^testing.T) {
     }
     testing.expect_value(t, clicks, 2)          // not while it is busy
 }
+
+SETTINGS :: #load("example/settings.odin", string)
+
+@(test)
+test_lists_nested_layouts_and_widgets_with_a_value_are_shown_the_same :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    ProjectAdd(&project, "settings.odin", SETTINGS)
+    interpreter: Interpreter
+    testing.expect(t, InterpreterInit(&interpreter, &project, "SettingsLayout"))
+    defer InterpreterFree(&interpreter)
+    compiled, interpreted: ^Bench = benchMake(), benchMake()
+    defer { free(compiled); free(interpreted) }
+    tracks: [2]example.Track = {{name = "Drums", volume = 0.25}, {name = "Bass", mute = true, volume = 0.75}}
+    program: example.SettingsState = {pages = {"General", "Mixer"}, qualities = {"Low", "High"}, dark = true, mixer = {master = 0.5, tracks = tracks[:]}}
+    texts :: proc(interpreter: ^Interpreter, path: string, list: []string) {
+        StateSet(interpreter, path, SampleList{len(list)})
+        for text, i in list { StateSet(interpreter, elementPath(path, i), text) }
+    }
+    texts(&interpreter, "pages", program.pages)
+    texts(&interpreter, "qualities", program.qualities)
+    StateSet(&interpreter, "dark", true)
+    StateSet(&interpreter, "mixer.tracks", SampleList{2})
+    for track, i in tracks {
+        place: string = elementPath("mixer.tracks", i)
+        StateSet(&interpreter, join(place, ".name"), track.name)
+        StateSet(&interpreter, join(place, ".mute"), track.mute)
+        StateSet(&interpreter, join(place, ".volume"), f64(track.volume))
+    }
+    SampleMake(&interpreter)
+    // presses: the toggle, the second tab, the first track's toggle, then a point of the slider
+    targets: [4]ui.Id = {ui.UiIdPath("page", "dark"), 0, ui.UiIdPath("page", "track0", "mute"), ui.UiIdPath("page", "master")}
+    targets[1] = ui.IdFromIndex(1, ui.UiIdPath("page", "pages"))
+    for target in targets {
+        point: ui.Vec2
+        for step in 0 ..< 6 {
+            input: ui.Input = {mouse_position = point, mouse_down = step == 3, mouse_pressed = step == 3, mouse_released = step == 4}
+            ui.UiBegin(&compiled.ctx, input, 0.2, {400, 300}, &compiled.style)
+            example.SettingsLayout(&compiled.ctx, &program)
+            ui.UiEnd(&compiled.ctx)
+            ui.UiBegin(&interpreted.ctx, input, 0.2, {400, 300}, &interpreted.style)
+            InterpreterRun(&interpreter, &interpreted.ctx)
+            ui.UiEnd(&interpreted.ctx)
+            expectSame(t, &compiled.ctx, &interpreted.ctx)
+            testing.expect_value(t, interpreter.problem, "")
+            if rect, found := ui.UiElementRect(&compiled.ctx, target); found { point = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5} }
+        }
+    }
+    testing.expect_value(t, program.dark, false)
+    testing.expect_value(t, program.page, 1)
+    testing.expect_value(t, tracks[0].mute, true)
+    page, _ := interpreter.state["page"].(f64)
+    testing.expect_value(t, int(page), program.page)
+    mute, _ := interpreter.state["mixer.tracks[0].mute"].(bool)
+    testing.expect_value(t, mute, tracks[0].mute)
+}
+
+@(private = "file")
+join :: proc(a: string, b: string) -> string { return strings.concatenate({a, b}, context.temp_allocator) }
 
 @(test)
 test_a_label_inside_of_a_button_is_an_element_of_its_own :: proc(t: ^testing.T) {

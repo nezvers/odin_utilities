@@ -263,6 +263,7 @@ NodeInsert :: proc(document: ^Document, history: ^History, parent: int, before: 
     if !NodeHolds(&document.nodes[parent]) { return .NOT_POSSIBLE }
     change: Change = insertChange(document, parent, before, text)
     if !ChangesApply(document, history, {change}) { return .SOURCE }
+    history.place = change.span.start
     namesSettle(document, history, {change.span.start, change.span.start + len(change.text)})
     return .NONE
 }
@@ -397,6 +398,7 @@ NodeUnwrap :: proc(document: ^Document, history: ^History, node: int) -> Structu
     }
     children: string = indented(text, outer, lineEnding(document)) if text != "" else ""
     if !ChangesApply(document, history, {{span, children}}) { return .SOURCE }
+    history.place = span.start
     namesSettle(document, history, {span.start, span.start + len(children)})
     return .NONE
 }
@@ -431,6 +433,7 @@ NodeWrap :: proc(document: ^Document, history: ^History, first: int, last: int, 
         outer, "}", ending,
     }, context.temp_allocator)
     if !ChangesApply(document, history, {{{from.start, to.end}, text}}) { return .SOURCE }
+    history.place = from.start
     namesSettle(document, history, {from.start, from.start + len(text)})
     return .NONE
 }
@@ -459,6 +462,7 @@ NodeMove :: proc(document: ^Document, history: ^History, node: int, parent: int,
     if !ChangesApply(document, history, {removal, insertion}) { return .SOURCE }
     start: int = insertion.span.start
     if removal.span.start < start { start -= removal.span.end - removal.span.start }
+    history.place = start
     namesSettle(document, history, {start, start + len(insertion.text)})
     return .NONE
 }

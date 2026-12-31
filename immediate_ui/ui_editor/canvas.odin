@@ -1,0 +1,342 @@
+package ui_editor
+
+// The canvas: the layout runs in a ui.Context of its own (its ids, its focus and its theme are not the ones of the editor) and is drawn by the painter of the host, moved and zoomed.
+// It is drawn before the editor, whose panels cover what sticks out. The marks over it (the selection, where a drop goes) are an element of the editor.
+
+import ui ".."
+import ui_default "../default_style"
+import "core:fmt"
+import "core:math"
+
+DragKind :: enum u8 { NONE, PENDING, MOVE, WIDTH, HEIGHT, SIZE, PAN }
+
+CanvasDrag :: struct {
+    kind: DragKind,
+    start: ui.Vec2,             // the pointer at the press, in the window
+    rect: ui.Rect,              // the element at the press, on the canvas
+    pan: ui.Vec2,
+    parent, before: int,        // MOVE: where a drop would put it; parent NODE_NONE: nowhere
+    line: ui.Rect,              // and the mark of it, on the canvas
+}
+
+DRAG_START :: 5                 // pixels before a press is a drag
+HANDLE :: 8
+
+// The window position of the corner of the canvas
+@(private)
+canvasOrigin :: proc(editor: ^Editor) -> ui.Vec2 {
+    origin: ui.Vec2 = rectCenter(editor.canvas_view) + editor.pan - editor.canvas_size * editor.zoom * 0.5
+    return {math.round(origin.x), math.round(origin.y)}
+}
+
+@(private)
+toCanvas :: proc(editor: ^Editor, point: ui.Vec2) -> ui.Vec2 { return (point - canvasOrigin(editor)) / editor.zoom }
+
+CanvasToWindow :: proc(editor: ^Editor, rect: ui.Rect) -> ui.Rect {
+    origin: ui.Vec2 = canvasOrigin(editor)
+    return {origin.x + rect.x * editor.zoom, origin.y + rect.y * editor.zoom, rect.z * editor.zoom, rect.w * editor.zoom}
+}
+
+// Zooms and keeps the point under the pointer where it is
+@(private)
+zoomSet :: proc(editor: ^Editor, zoom: f32, around: ui.Vec2) {
+    wanted: f32 = clamp(zoom, ZOOM_LEAST, ZOOM_MOST)
+    if abs(wanted - 1) < 0.04 { wanted = 1 }
+    center: ui.Vec2 = rectCenter(editor.canvas_view)
+    offset: ui.Vec2 = around - center - editor.pan
+    editor.pan = around - center - offset * (wanted / editor.zoom)
+    editor.zoom = wanted
+}
+
+// Runs the layout and draws it. Every frame, after the layout of the editor said where the canvas is.
+@(private)
+canvasRun :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Painter) {
+    if editor.interpreter.document == nil { return }
+    if rect, found := ui.UiElementRect(ctx, ui.UiIdPath("editor", "##canvas")); found { editor.canvas_view = rect }
+    canvas: ^ui_default.Painter = &editor.canvas_painter
+    canvas^ = painter^
+    canvas.theme = ui_default.THEME_LIGHT if editor.canvas_light else ui_default.THEME_DARK
+    scale: f32 = ui_default.PainterScale(painter)
+    origin: ui.Vec2 = canvasOrigin(editor)
+    canvas.scale = scale * editor.zoom
+    canvas.offset = painter.offset + origin * scale
+
+    input: ui.Input = {mouse_position = {-10000, -10000}}
+    if editor.interact {
+        input = ctx.input
+        input.mouse_position = toCanvas(editor, ctx.input.mouse_position)
+        if !ui.UiIsHovered(ctx, ui.UiIdPath("editor", "##canvas")) && editor.canvas.active == 0 {
+            input.mouse_position = {-10000, -10000}
+            input.mouse_pressed = false
+            input.wheel = {}
+        }
+    }
+    ui.UiMeasureCacheScale(&editor.canvas, canvas.scale)
+    ui.UiBegin(&editor.canvas, input, ctx.delta_time, editor.canvas_size, &editor.canvas_style)
+    InterpreterRun(&editor.interpreter, &editor.canvas)
+    ui.UiEnd(&editor.canvas)
+
+    canvas.fill_rect(canvas, {0, 0, editor.canvas_size.x, editor.canvas_size.y}, canvas.theme.background)
+    ui.UiRender(&editor.canvas)
+    ui_default.PainterFlush(canvas)
+}
+
+// The element under a point of the canvas, NODE_NONE for none: the one drawn last, but not a part of a widget that draws nothing
+CanvasPick :: proc(editor: ^Editor, point: ui.Vec2) -> int {
+    picked: int = NODE_NONE
+    layer: i16 = min(i16)
+    for i in 0 ..< min(editor.canvas.element_count, len(editor.interpreter.element_nodes)) {
+        if editor.interpreter.element_owners[i] == NODE_NONE { continue }
+        element: ^ui.Element = &editor.canvas.elements[i]
+        if !ui.RectContains(element.rect, point) || !ui.RectContains(element.clip_rect, point) { continue }
+        ref: NodeRef = editor.interpreter.element_nodes[i]
+        if ref.document.nodes[ref.node].kind == .WIDGET && !element.is_text && ui.UiPartIsEmpty(&element.decl.draw) { continue }
+        depth: i16 = elementLayer(&editor.canvas, i)
+        if depth < layer { continue }
+        picked, layer = i, depth
+    }
+    return picked
+}
+
+// How high above the others the floating element is that an element is in
+@(private)
+elementLayer :: proc(ctx: ^ui.Context, element: int) -> i16 {
+    layer: i16
+    for at := element; at > 0; at = int(ctx.elements[at].parent) {
+        if ctx.elements[at].decl.floating.attach_to != .NONE { layer = max(layer, ctx.elements[at].decl.floating.z_index + 1) }
+        if int(ctx.elements[at].parent) >= at { break }
+    }
+    return layer
+}
+
+// The first element of a node, NODE_NONE when it is not on the screen (a branch that is not taken)
+@(private)
+elementOf :: proc(editor: ^Editor, node: int) -> int {
+    for owner, i in editor.interpreter.element_owners {
+        if owner == node && i < editor.canvas.element_count { return i }
+    }
+    return NODE_NONE
+}
+
+// The rect of a node on the canvas; a branch or a loop has the rect around its children
+NodeRect :: proc(editor: ^Editor, node: int) -> (rect: ui.Rect, found: bool) {
+    document: ^Document = editor.interpreter.document
+    if node == NODE_NONE { return }
+    if document.nodes[node].kind == .ROOT { return {0, 0, editor.canvas_size.x, editor.canvas_size.y}, true }
+    if element := elementOf(editor, node); element != NODE_NONE { return editor.canvas.elements[element].rect, true }
+    for child := document.nodes[node].first_child; child != NODE_NONE; child = document.nodes[child].next {
+        inner, has := NodeRect(editor, child)
+        if !has { continue }
+        if !found { rect, found = inner, true; continue }
+        left, top: f32 = min(rect.x, inner.x), min(rect.y, inner.y)
+        rect = {left, top, max(rect.x + rect.z, inner.x + inner.z) - left, max(rect.y + rect.w, inner.y + inner.w) - top}
+    }
+    return
+}
+
+// The rect of the selected part
+@(private)
+selectionRect :: proc(editor: ^Editor) -> (rect: ui.Rect, found: bool) {
+    node: int = SelectionNode(editor)
+    wanted: string = SelectionPart(editor)
+    if wanted != "" {
+        for ref, i in editor.interpreter.element_nodes {
+            if ref.node != node || ref.document != editor.interpreter.document { continue }
+            part, _ := PartOf(&editor.interpreter, &editor.canvas, i)
+            if part.path == wanted { return editor.canvas.elements[i].rect, true }
+        }
+    }
+    return NodeRect(editor, node)
+}
+
+// Selects what is at a point: the part of the widget under it
+CanvasSelect :: proc(editor: ^Editor, point: ui.Vec2) {
+    element: int = CanvasPick(editor, point)
+    if element == NODE_NONE {
+        if layout := layoutNow(editor); layout != nil { SelectNode(editor, layout.root) }
+        return
+    }
+    owner: int = editor.interpreter.element_owners[element]
+    part: PartRef
+    if editor.interpreter.element_nodes[element].document == editor.interpreter.document && editor.interpreter.element_nodes[element].node == owner { part, _ = PartOf(&editor.interpreter, &editor.canvas, element) }
+    // the outer box of a widget is the widget
+    SelectNode(editor, owner, part.path if element != elementOf(editor, owner) else "")
+}
+
+// The pointer on the canvas, with what the element of it says
+@(private)
+canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    id: ui.Id = ui.UiIdPath("editor", "##canvas")
+    interaction: ui.Interaction = ui.UiInteract(ctx, id)
+    mouse: ui.Vec2 = ctx.input.mouse_position
+    document: ^Document = editor.interpreter.document
+    drag: ^CanvasDrag = &editor.drag
+    editor.hover_element = NODE_NONE
+    if interaction.hovered && ctx.input.wheel.y != 0 {
+        if .CTRL in ctx.input.modifiers || !editor.interact { zoomSet(editor, editor.zoom * math.pow(f32(1.15), ctx.input.wheel.y), mouse) }
+    }
+    if document != nil && !editor.interact && layoutNow(editor) != nil {
+        point: ui.Vec2 = toCanvas(editor, mouse)
+        if interaction.hovered && drag.kind == .NONE { editor.hover_element = CanvasPick(editor, point) }
+        if interaction.hovered && ctx.input.mouse_pressed {
+            handle: DragKind = handleAt(editor, mouse)
+            rect, _ := selectionRect(editor)
+            if .ALT in ctx.input.modifiers {
+                drag^ = {kind = .PAN, start = mouse, pan = editor.pan}
+            } else if handle != .NONE {
+                drag^ = {kind = handle, start = mouse, rect = rect}
+            } else {
+                CanvasSelect(editor, point)
+                drag^ = {kind = .PENDING, start = mouse, parent = NODE_NONE, before = NODE_NONE}
+                // the layout it is a part of opens with a second press
+                node: int = SelectionNode(editor)
+                if interaction.double_clicked && document.nodes[node].kind == .LAYOUT { editor.layout_wanted = clone(document.nodes[node].procedure) }
+            }
+        }
+        moved: ui.Vec2 = mouse - drag.start
+        switch drag.kind {
+        case .NONE:
+        case .PENDING: if abs(moved.x) + abs(moved.y) > DRAG_START && editor.selection.depth > 0 { drag.kind = .MOVE }
+        case .MOVE: dropFind(editor, point)
+        case .PAN: editor.pan = drag.pan + moved
+        case .WIDTH, .SIZE, .HEIGHT:
+            size: ui.Vec2 = {max(math.round(drag.rect.z + moved.x / editor.zoom), 1), max(math.round(drag.rect.w + moved.y / editor.zoom), 1)}
+            if moved != {} {
+                // one property is one edit: the corner takes the axis that moves more
+                wide: bool = drag.kind == .WIDTH || (drag.kind == .SIZE && abs(moved.x) >= abs(moved.y))
+                if wide { RequestProperty(editor, "width", ui.Fixed(size.x)) } else { RequestProperty(editor, "height", ui.Fixed(size.y)) }
+            }
+        }
+        if !ctx.input.mouse_down {
+            if drag.kind == .MOVE && drag.parent != NODE_NONE { RequestMove(editor, drag.parent, drag.before) }
+            drag^ = {}
+        }
+    } else {
+        drag^ = {}
+    }
+    ui.ElementOpen(ctx, {
+        id = id, layout = {size = {ui.Grow(), ui.Grow()}}, hit = {.INTERACTIVE}, clip = {horizontal = true, vertical = true},
+        draw = {kind = .CUSTOM, custom = canvasMarks, user = editor},
+    })
+    if document == nil {
+        ui.ElementOpen(ctx, {layout = {size = {ui.Grow(), ui.Grow()}, align = {.CENTER, .CENTER}, direction = .TOP_TO_BOTTOM, gap = 10}})
+        ui.UiTitle(ctx, "No layout is open")
+        ui.UiLabelDim(ctx, "Open a source file of a project: its folder is searched for //ui:layout")
+        if ui.UiButton(ctx, "Open...##start", {ui.Fixed(140), {}}) { RequestCommand(editor, .OPEN) }
+        ui.ElementClose(ctx)
+    }
+    ui.ElementClose(ctx)
+}
+
+// Can the selected part be made wider or higher by hand?
+@(private)
+handlesShown :: proc(editor: ^Editor) -> (width: bool, height: bool) {
+    part, ok := SelectedPart(editor)
+    if !ok || editor.interact || part.type != ui.BoxStyle || editor.selection.depth == 0 { return }
+    return true, true
+}
+
+@(private)
+handleRects :: proc(rect: ui.Rect) -> [3]ui.Rect {
+    right, bottom: f32 = rect.x + rect.z, rect.y + rect.w
+    half: f32 = HANDLE * 0.5
+    return {{right - half, rect.y + rect.w * 0.5 - half, HANDLE, HANDLE}, {rect.x + rect.z * 0.5 - half, bottom - half, HANDLE, HANDLE}, {right - half, bottom - half, HANDLE, HANDLE}}
+}
+
+@(private)
+handleAt :: proc(editor: ^Editor, mouse: ui.Vec2) -> DragKind {
+    width, height := handlesShown(editor)
+    rect, found := selectionRect(editor)
+    if !found || (!width && !height) { return .NONE }
+    kinds: [3]DragKind = {.WIDTH, .HEIGHT, .SIZE}
+    #reverse for handle, i in handleRects(CanvasToWindow(editor, rect)) {
+        if ui.RectContains({handle.x - 2, handle.y - 2, handle.z + 4, handle.w + 4}, mouse) { return kinds[i] }
+    }
+    return .NONE
+}
+
+// Where the dragged element would go: the container under the pointer, and before which of its children
+@(private)
+dropFind :: proc(editor: ^Editor, point: ui.Vec2) {
+    document: ^Document = editor.interpreter.document
+    dragged: int = SelectionNode(editor)
+    drag: ^CanvasDrag = &editor.drag
+    drag.parent, drag.before = NODE_NONE, NODE_NONE
+    parent: int = LayoutFind(document, editor.interpreter.layout).root
+    // the deepest container that is not the dragged one or inside of it
+    for owner, i in editor.interpreter.element_owners {
+        if owner == NODE_NONE || i >= editor.canvas.element_count || document.nodes[owner].kind != .CONTAINER || elementOf(editor, owner) != i { continue }
+        if !nodeUnder(document, owner, dragged) && ui.RectContains(editor.canvas.elements[i].rect, point) { parent = owner }
+    }
+    horizontal: bool
+    if element := elementOf(editor, parent); element != NODE_NONE { horizontal = editor.canvas.elements[element].decl.layout.direction == .LEFT_TO_RIGHT }
+    outer, _ := NodeRect(editor, parent)
+    last: ui.Rect
+    any_child: bool
+    for child := document.nodes[parent].first_child; child != NODE_NONE; child = document.nodes[child].next {
+        if child == dragged || document.nodes[child].kind == .OTHERWISE { continue }
+        rect, has := NodeRect(editor, child)
+        if !has { continue }
+        center: ui.Vec2 = rectCenter(rect)
+        if (point.x < center.x) if horizontal else (point.y < center.y) {
+            drag.before = child
+            drag.line = {rect.x - 3, rect.y, 0, rect.w} if horizontal else {rect.x, rect.y - 3, rect.z, 0}
+            break
+        }
+        last, any_child = rect, true
+    }
+    drag.parent = parent
+    if drag.before == NODE_NONE {
+        if any_child { drag.line = {last.x + last.z + 3, last.y, 0, last.w} if horizontal else {last.x, last.y + last.w + 3, last.z, 0} } else { drag.line = {outer.x + 4, outer.y + 4, 0, outer.w - 8} if horizontal else {outer.x + 4, outer.y + 4, outer.z - 8, 0} }
+    }
+}
+
+@(private)
+outline :: proc(painter: ^ui_default.Painter, rect: ui.Rect, thickness: f32, color: ui.Color) {
+    painter.fill_rect(painter, {rect.x, rect.y, rect.z, thickness}, color)
+    painter.fill_rect(painter, {rect.x, rect.y + rect.w - thickness, rect.z, thickness}, color)
+    painter.fill_rect(painter, {rect.x, rect.y + thickness, thickness, rect.w - 2 * thickness}, color)
+    painter.fill_rect(painter, {rect.x + rect.z - thickness, rect.y + thickness, thickness, rect.w - 2 * thickness}, color)
+}
+
+@(private)
+canvasMarks :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    editor: ^Editor = cast(^Editor)info.user
+    painter: ^ui_default.Painter = ui_default.PainterOf(ctx)
+    theme: ^ui_default.Theme = &painter.theme
+    if editor.interpreter.document == nil { return }
+    outline(painter, CanvasToWindow(editor, {-1 / editor.zoom, -1 / editor.zoom, editor.canvas_size.x + 2 / editor.zoom, editor.canvas_size.y + 2 / editor.zoom}), 1, theme.accent if editor.interact else theme.border)
+    if editor.interact { return }
+    if editor.hover_element != NODE_NONE && editor.hover_element < editor.canvas.element_count {
+        outline(painter, CanvasToWindow(editor, editor.canvas.elements[editor.hover_element].rect), 1, {theme.accent.r, theme.accent.g, theme.accent.b, 150})
+    }
+    // the container of the selection, thin: what its alignment is about
+    node: int = SelectionNode(editor)
+    if node != NODE_NONE && editor.selection.depth > 0 {
+        if editor.selection.part_length > 0 {
+            if rect, found := NodeRect(editor, node); found { outline(painter, CanvasToWindow(editor, rect), 1, {theme.accent.r, theme.accent.g, theme.accent.b, 110}) }
+        }
+        if rect, found := selectionRect(editor); found {
+            shown: ui.Rect = CanvasToWindow(editor, rect)
+            outline(painter, {shown.x - 1, shown.y - 1, shown.z + 2, shown.w + 2}, 2, theme.accent)
+            if width, _ := handlesShown(editor); width {
+                for handle in handleRects(shown) {
+                    painter.fill_rect(painter, handle, theme.accent)
+                    painter.fill_rect(painter, {handle.x + 1.5, handle.y + 1.5, handle.z - 3, handle.w - 3}, {255, 255, 255, 255})
+                }
+            }
+            // its size under it
+            size: f32 = ctx.style.metrics.font_size * 0.85
+            text: string = fmt.tprintf("%.0f x %.0f", rect.z, rect.w)
+            width: f32 = ui_default.TextWidth(painter, text, size) + 12
+            tag: ui.Rect = {shown.x + shown.z * 0.5 - width * 0.5, shown.y + shown.w + 8, width, size + 6}
+            painter.fill_rect(painter, tag, theme.accent)
+            ui_default.TextCentered(painter, text, tag, size, theme.accent_text)
+        }
+    }
+    if editor.drag.kind == .MOVE && editor.drag.parent != NODE_NONE {
+        if rect, found := NodeRect(editor, editor.drag.parent); found { outline(painter, CanvasToWindow(editor, rect), 1, theme.success) }
+        line: ui.Rect = CanvasToWindow(editor, editor.drag.line)
+        painter.fill_rect(painter, {line.x - 1, line.y - 1, max(line.z, 0) + 3, max(line.w, 0) + 3}, theme.success)
+    }
+}

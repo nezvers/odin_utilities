@@ -43,6 +43,7 @@ Interpreter :: struct {
     state: map[string]Value,            // the sample state: read and written by the layout
     styles: map[string]any,             // the styles as values, made on first use; they live until StylesForget
     element_nodes: [dynamic]NodeRef,    // by element index of the frame
+    element_owners: [dynamic]int,       // the same, as nodes of the layout that is shown: an element of a nested layout belongs to the call of it
     problem: string,                    // the first thing that could not be run in the last frame (memory of the frame)
 
     // while it runs
@@ -51,6 +52,7 @@ Interpreter :: struct {
     prefix: string,                     // where the state of the running function is in the table: "" or "card"
     locals: [dynamic]Local,
     depth: int,
+    top: int,                           // the call in the shown layout that a nested one runs for
 }
 
 InterpreterInit :: proc(interpreter: ^Interpreter, project: ^Project, layout_name: string, near: ^Document = nil) -> bool {
@@ -107,6 +109,7 @@ InterpreterFree :: proc(interpreter: ^Interpreter) {
     delete(interpreter.styles)
     delete(interpreter.state)
     delete(interpreter.element_nodes)
+    delete(interpreter.element_owners)
     delete(interpreter.locals)
     delete(interpreter.layout)
     interpreter^ = {}
@@ -116,7 +119,9 @@ InterpreterFree :: proc(interpreter: ^Interpreter) {
 InterpreterRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context) {
     interpreter.problem = ""
     interpreter.depth = 0
+    interpreter.top = NODE_NONE
     interpreter.prefix = ""
+    clear(&interpreter.element_owners)
     clear(&interpreter.element_nodes)
     clear(&interpreter.locals)
     elementsNote(interpreter, ctx, {nil, NODE_NONE})
@@ -154,7 +159,10 @@ layoutRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, document: ^Docume
 // The elements declared since the last note came from this node
 @(private)
 elementsNote :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, node: NodeRef) {
-    for len(interpreter.element_nodes) < ctx.element_count { append(&interpreter.element_nodes, node) }
+    for len(interpreter.element_nodes) < ctx.element_count {
+        append(&interpreter.element_nodes, node)
+        append(&interpreter.element_owners, interpreter.top if interpreter.top != NODE_NONE else node.node)
+    }
 }
 
 @(private)
@@ -179,7 +187,10 @@ childrenRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, parent: int) {
                 break
             }
             path, _ := statePath(interpreter, node.call.args[1])
+            outer: bool = interpreter.top == NODE_NONE
+            if outer { interpreter.top = index }
             layoutRun(interpreter, ctx, document, layout, path)
+            if outer { interpreter.top = NODE_NONE }
         case .CONTAINER, .WIDGET:
             call: Call = {interpreter = interpreter, ctx = ctx, node = node, index = index}
             procedureFind(node.procedure).run(&call)

@@ -1,0 +1,780 @@
+package ui_editor
+
+// The application: what is open, what is selected, and every change as a request that is carried out at the end of the frame, so nothing the frame is showing goes away under it.
+// It draws through a ui.Context and a painter of the host (`EditorFrame`, then `EditorFinish`), so it runs on every framework the ui library has a glue for.
+
+import ui ".."
+import ui_default "../default_style"
+import fb "../../file_browser"
+import ui_tree "../widgets/tree"
+import "core:fmt"
+import "core:strings"
+
+Command :: enum u8 {
+    NONE,
+    OPEN, RELOAD, SAVE, SAVE_ALL, PREFERENCES, PROJECT_SETTINGS, QUIT,
+    UNDO, REDO, CUT, COPY, PASTE, DUPLICATE, DELETE,
+    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN,
+    ZOOM_IN, ZOOM_OUT, ZOOM_FULL, ZOOM_FIT, INTERACT,
+    BUILD, SHORTCUTS, ABOUT,
+}
+
+EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, DIRECTION, MOVE }
+
+// One change that waits for the end of the frame
+Edit :: struct {
+    kind: EditKind,
+    field: string,              // memory of the frame, as `text`
+    text: string,
+    place: int,                 // ARGUMENT: the place of the argument; MOVE: the node it goes before
+    parent: int,                // MOVE
+    type: typeid,
+    bytes: [96]u8,              // PROPERTY: the value
+}
+
+// A file that is open, with what can be undone in it
+OpenFile :: struct {
+    history: History,
+    saved: string,              // the source as it is on the disk
+}
+
+// What is selected, by its place in the tree: it stays good over an edit that does not change the tree
+Selection :: struct {
+    path: [32]i16,
+    depth: int,                 // 0: the layout itself
+    part: [48]u8,               // "label", "" for the first of the element
+    part_length: int,
+}
+
+Panel :: enum u8 { LAYERS, ADD, STATE }
+
+Editor :: struct {
+    project: Project,
+    files: [dynamic]OpenFile,           // one for each document of the project
+    program: [dynamic]ProgramFile,      // the sources of the program that has no layouts (the ones with layouts are in the project)
+    folder: string,                     // of the project, "" when it was given as text
+    contract: Contract,
+    problems: [dynamic]Problem,
+    interpreter: Interpreter,
+
+    // the layout as the program shows it
+    canvas: ui.Context,
+    canvas_storage: ui.Storage(4096, 8192, 2048, 65536),
+    canvas_style: ui.Style,
+    canvas_plain: ui.PartStyles,        // the shared styles before the ones of the project
+    canvas_painter: ui_default.Painter,
+    canvas_size: ui.Vec2,               // of the screen it shows
+    canvas_view: ui.Rect,               // where the canvas is in the window
+    canvas_light: bool,
+    zoom: f32,
+    pan: ui.Vec2,
+    interact: bool,                     // the widgets work, nothing is selected
+    hover_element: int,                 // NODE_NONE for none
+
+    selection: Selection,
+    shared: bool,                       // the inspector changes the shared style, not the one of the element
+    state_shown: int,                   // of the inspector: 0 normal, else a ui.PartState + 1
+    panel: int,
+    clipboard: string,
+    problems_open: bool,
+
+
+    // dragging on the canvas
+    drag: CanvasDrag,
+
+    edit: Edit,
+    command: Command,
+    number_raw: f32,                    // of the number that is dragged, between two steps
+    gesture: ui.Id,                     // the edit that is going on: a slider that is dragged is one step of the undo
+    gesture_focus: ui.Id,
+    steps: [dynamic]int,                // the files the steps were made in, in order, so undo goes back through all files
+    steps_done: int,
+    changed: bool,                      // the source changed: the canvas, the tree and the problems are made anew
+    layout_wanted: string,
+    open_wanted: string,                // a folder
+
+    tree: ui_tree.Tree,
+    tree_view: ui_tree.TreeView,
+    tree_layout: string,
+    tree_closed: map[ui.Id]bool,
+    fields: map[ui.Id]TextEntry,        // texts that are being typed
+
+    browser: fb.FileBrowser,
+    browser_entries: [4096]fb.Entry,
+    browser_names: [262144]u8,
+    browsing: bool,
+
+    settings: Settings,
+    dialog: Dialog,
+    preference_page: int,
+    save_anyway: bool,                  // the program breaks, the person knows
+    save_over: bool,                    // the file on the disk changed, the person knows
+    message: [512]u8,                   // the last thing that was done or did not work, in the bar at the bottom
+    message_length: int,
+    message_bad: bool,
+    build: Build,
+    quit: bool,                         // the host closes the window
+}
+
+Dialog :: enum u8 { NONE, PREFERENCES, PROJECT, SHORTCUTS, ABOUT, SAVE_BROKEN, SAVE_CONFLICT, QUIT }
+
+@(private)
+TextEntry :: struct {
+    bytes: [512]u8,
+    length: int,
+}
+
+ZOOM_LEAST :: 0.1
+ZOOM_MOST :: 8.0
+
+// `painter` is a painter of the host: its procs draw the canvas too
+EditorInit :: proc(editor: ^Editor, painter: ^ui_default.Painter) {
+    editor.canvas_painter = painter^
+    editor.canvas_style = ui_default.StyleMake()
+    editor.canvas_plain = editor.canvas_style.parts
+    ui.UiInit(&editor.canvas, &editor.canvas_storage, ui_default.Measure, &editor.canvas_painter)
+    editor.canvas_size = {800, 600}
+    editor.zoom = 1
+    editor.hover_element = NODE_NONE
+    ui_tree.TreeInit(&editor.tree)
+    ui_tree.TreeViewInit(&editor.tree_view)
+    fb.FileBrowserInit(&editor.browser, fb.IoPlatform(), editor.browser_entries[:], editor.browser_names[:])
+}
+
+EditorFree :: proc(editor: ^Editor) {
+    EditorClose(editor)
+    delete(editor.project.documents)
+    delete(editor.files)
+    delete(editor.program)
+    delete(editor.problems)
+    delete(editor.steps)
+    delete(editor.tree_closed)
+    delete(editor.fields)
+    delete(editor.clipboard)
+    delete(editor.layout_wanted)
+    delete(editor.open_wanted)
+    delete(editor.tree_layout)
+    InterpreterFree(&editor.interpreter)
+    SettingsFree(&editor.settings)
+    BuildFree(&editor.build)
+}
+
+// Closes what is open, saved or not
+EditorClose :: proc(editor: ^Editor) {
+    for &file in editor.files {
+        HistoryFree(&file.history)
+        delete(file.saved)
+    }
+    clear(&editor.files)
+    for file in editor.program {
+        delete(file.path)
+        delete(file.source)
+    }
+    clear(&editor.program)
+    problemsClear(editor)
+    StylesForget(&editor.interpreter)
+    StateClear(&editor.interpreter)
+    editor.interpreter.document = nil
+    for document in editor.project.documents {
+        DocumentFree(document)
+        free(document)
+    }
+    clear(&editor.project.documents)
+    ContractFree(&editor.contract)
+    clear(&editor.steps)
+    editor.steps_done = 0
+    delete(editor.folder)
+    editor.folder = ""
+    editor.selection = {}
+    editor.changed = true
+}
+
+// Adds a source of the project: with layouts or styles in it it is opened, without it is only looked at for what it uses
+EditorAdd :: proc(editor: ^Editor, path: string, source: string) {
+    if !strings.contains(source, "//ui:") {
+        append(&editor.program, ProgramFile{strings.clone(path), strings.clone(source)})
+        return
+    }
+    ProjectAdd(&editor.project, path, source)
+    append(&editor.files, OpenFile{saved = strings.clone(source)})
+}
+
+// After the sources were added: shows the first layout
+EditorOpened :: proc(editor: ^Editor) {
+    ContractTake(&editor.contract, &editor.project)
+    for document in editor.project.documents {
+        if len(document.layouts) == 0 { continue }
+        EditorShow(editor, document.layouts[0].name)
+        break
+    }
+    editor.changed = true
+}
+
+// Shows another layout. The sample values that both have stay.
+EditorShow :: proc(editor: ^Editor, layout_name: string) -> bool {
+    if !InterpreterInit(&editor.interpreter, &editor.project, layout_name, editor.interpreter.document) { return false }
+    SampleMake(&editor.interpreter)
+    editor.selection = {}
+    editor.shared = false
+    editor.changed = true
+    return true
+}
+
+EditorIsDirty :: proc(editor: ^Editor) -> bool {
+    for document, i in editor.project.documents {
+        if document.source != editor.files[i].saved { return true }
+    }
+    return false
+}
+
+@(private)
+layoutNow :: proc(editor: ^Editor) -> ^LayoutFunction {
+    return LayoutFind(editor.interpreter.document, editor.interpreter.layout) if editor.interpreter.document != nil else nil
+}
+
+@(private)
+fileOf :: proc(editor: ^Editor, document: ^Document) -> int {
+    for candidate, i in editor.project.documents {
+        if candidate == document { return i }
+    }
+    return -1
+}
+
+@(private)
+say :: proc(editor: ^Editor, format: string, args: ..any, bad: bool = false) {
+    editor.message_length = len(fmt.bprintf(editor.message[:], format, ..args))
+    editor.message_bad = bad
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The selection
+
+// The selected node; the nearest one above it when an edit took it away. NODE_NONE when nothing is shown.
+SelectionNode :: proc(editor: ^Editor) -> int {
+    layout: ^LayoutFunction = layoutNow(editor)
+    if layout == nil { return NODE_NONE }
+    nodes: []Node = editor.interpreter.document.nodes[:]
+    at: int = layout.root
+    for i in 0 ..< editor.selection.depth {
+        child: int = nodes[at].first_child
+        for _ in 0 ..< editor.selection.path[i] {
+            if child == NODE_NONE { break }
+            child = nodes[child].next
+        }
+        if child == NODE_NONE {
+            editor.selection.depth = i
+            editor.selection.part_length = 0
+            break
+        }
+        at = child
+    }
+    return at
+}
+
+SelectNode :: proc(editor: ^Editor, node: int, part: string = "") {
+    document: ^Document = editor.interpreter.document
+    if document == nil || node < 0 || node >= len(document.nodes) { return }
+    before: Selection = editor.selection
+    editor.selection = {}
+    for at := node; document.nodes[at].parent != NODE_NONE; at = document.nodes[at].parent { editor.selection.depth += 1 }
+    if editor.selection.depth > len(editor.selection.path) {
+        editor.selection = before
+        return
+    }
+    level: int = editor.selection.depth
+    for at := node; document.nodes[at].parent != NODE_NONE; at = document.nodes[at].parent {
+        level -= 1
+        for child := document.nodes[document.nodes[at].parent].first_child; child != at; child = document.nodes[child].next { editor.selection.path[level] += 1 }
+    }
+    editor.selection.part_length = copy(editor.selection.part[:], part)
+    if editor.selection != before { editor.shared = false }
+}
+
+SelectionPart :: proc(editor: ^Editor) -> string {
+    return string(editor.selection.part[:editor.selection.part_length])
+}
+
+// The first node that starts at a place of the source or after it: what was just put there
+@(private)
+selectPlace :: proc(editor: ^Editor, place: int) {
+    layout: ^LayoutFunction = layoutNow(editor)
+    if layout == nil { return }
+    document: ^Document = editor.interpreter.document
+    best: int = NODE_NONE
+    for node, i in document.nodes {
+        if i == layout.root || node.span.start < place || !nodeUnder(document, i, layout.root) { continue }
+        if best == NODE_NONE || node.span.start < document.nodes[best].span.start { best = i }
+    }
+    if best != NODE_NONE { SelectNode(editor, best) }
+}
+
+// The styles of the selected part, for the inspector
+SelectedPart :: proc(editor: ^Editor) -> (part: PartRef, ok: bool) {
+    node: int = SelectionNode(editor)
+    if node == NODE_NONE { return }
+    wanted: string = SelectionPart(editor)
+    found: bool
+    for ref, i in editor.interpreter.element_nodes {
+        if ref.node != node || ref.document != editor.interpreter.document { continue }
+        candidate, has := PartOf(&editor.interpreter, &editor.canvas, i)
+        if !has { continue }
+        if !found { part, found = candidate, true }
+        if wanted == "" || candidate.path == wanted { return candidate, true }
+    }
+    if !found { return }
+    // a part that is not on the screen now (the icon of a button without one)
+    if wanted != "" { partChoose(editor, &part, wanted) }
+    return part, true
+}
+
+// Another part of the same widget
+@(private)
+partChoose :: proc(editor: ^Editor, part: ^PartRef, path: string) {
+    if part.style_name != "" {
+        if style, has := editor.interpreter.styles[part.style_name]; has {
+            if place := ValueAt(style, path); place != nil { part.own, part.type, part.path = place.data, place.id, path }
+        }
+    }
+    if part.shared != "" {
+        if place := ValueAt(ValueAt(editor.canvas_style.parts, part.shared), path); place != nil { part.base, part.type, part.path = place.data, place.id, path }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// Requests
+
+// A property of the selected part gets a value
+RequestProperty :: proc(editor: ^Editor, field: string, value: any) {
+    size: int = type_info_of(value.id).size
+    if size > len(editor.edit.bytes) { return }
+    editor.edit = {kind = .PROPERTY, field = strings.clone(field, context.temp_allocator), type = value.id}
+    copy(editor.edit.bytes[:size], (cast([^]u8)value.data)[:size])
+}
+
+RequestReset :: proc(editor: ^Editor, field: string) {
+    editor.edit = {kind = .RESET, field = strings.clone(field, context.temp_allocator)}
+}
+
+// A new element of a proc of the library, or a call of another layout: into the selected container, else after what is selected
+RequestInsert :: proc(editor: ^Editor, procedure: string) {
+    editor.edit = {kind = .INSERT, text = strings.clone(procedure, context.temp_allocator)}
+}
+
+RequestArgument :: proc(editor: ^Editor, place: int, name: string, text: string) {
+    editor.edit = {kind = .ARGUMENT, place = place, field = strings.clone(name, context.temp_allocator), text = strings.clone(text, context.temp_allocator)}
+}
+
+RequestRename :: proc(editor: ^Editor, name: string) {
+    editor.edit = {kind = .RENAME, text = strings.clone(name, context.temp_allocator)}
+}
+
+RequestDirection :: proc(editor: ^Editor, horizontal: bool) {
+    editor.edit = {kind = .DIRECTION, place = 1 if horizontal else 0}
+}
+
+RequestMove :: proc(editor: ^Editor, parent: int, before: int) {
+    editor.edit = {kind = .MOVE, parent = parent, place = before}
+}
+
+RequestCommand :: proc(editor: ^Editor, command: Command) { editor.command = command }
+
+// Says how an edit of the structure ended
+@(private)
+sayError :: proc(editor: ^Editor, error: StructureError) {
+    switch error {
+    case .NONE: editor.message_length = 0
+    case .NOT_POSSIBLE: say(editor, "That is not possible here", bad = true)
+    case .LOOP_VARIABLE: say(editor, "It uses the variable of the loop it is in, so it has to stay there", bad = true)
+    case .HAS_OTHERWISE: say(editor, "The condition has an else: remove the else first", bad = true)
+    case .OTHER_FILE: say(editor, "The style is in another file: open a layout of that file to change it", bad = true)
+    case .SOURCE: say(editor, "The source would not be valid, nothing was changed", bad = true)
+    }
+}
+
+@(private)
+stepsNote :: proc(editor: ^Editor, before: []int) {
+    for &file, i in editor.files {
+        steps: int = stepCount(&file.history)
+        for _ in before[i] ..< steps {
+            resize(&editor.steps, editor.steps_done)
+            append(&editor.steps, i)
+            editor.steps_done += 1
+        }
+        if steps != before[i] { editor.changed = true }
+    }
+}
+
+@(private)
+stepCount :: proc(history: ^History) -> (count: int) {
+    for patch in history.patches[:history.done] {
+        if !patch.joined { count += 1 }
+    }
+    return
+}
+
+@(private)
+stepsTake :: proc(editor: ^Editor) -> []int {
+    counts: []int = make([]int, len(editor.files), context.temp_allocator)
+    for &file, i in editor.files { counts[i] = stepCount(&file.history) }
+    return counts
+}
+
+EditorUndo :: proc(editor: ^Editor) -> bool {
+    if editor.steps_done == 0 { return false }
+    editor.steps_done -= 1
+    file: int = editor.steps[editor.steps_done]
+    Undo(editor.project.documents[file], &editor.files[file].history)
+    editor.changed = true
+    return true
+}
+
+EditorRedo :: proc(editor: ^Editor) -> bool {
+    if editor.steps_done == len(editor.steps) { return false }
+    file: int = editor.steps[editor.steps_done]
+    editor.steps_done += 1
+    Redo(editor.project.documents[file], &editor.files[file].history)
+    editor.changed = true
+    return true
+}
+
+// The edit of this frame. A value that is dragged replaces the step it made in the frame before.
+@(private)
+editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    // the last edit is over when nothing is held and the field it came from has lost the focus
+    if editor.gesture != 0 && ctx.active == 0 && (editor.gesture_focus == 0 || ctx.focus != editor.gesture_focus) { editor.gesture = 0 }
+    edit: Edit = editor.edit
+    editor.edit = {}
+    if edit.kind == .NONE { return }
+    document: ^Document = editor.interpreter.document
+    layout: ^LayoutFunction = layoutNow(editor)
+    if layout == nil { return }
+    history: ^History = &editor.files[fileOf(editor, document)].history
+    layout_name: string = strings.clone(layout.name, context.temp_allocator)
+    node: int = SelectionNode(editor)
+
+    gesture: ui.Id
+    if edit.kind == .PROPERTY || edit.kind == .ARGUMENT {
+        gesture = ui.IdFromString(fmt.tprintf("%v %v %v %v %v", edit.kind, edit.field, edit.place, editor.shared, editor.selection.path[:editor.selection.depth]))
+        if gesture == editor.gesture && editor.steps_done > 0 {
+            EditorUndo(editor)
+            resize(&editor.steps, editor.steps_done)
+        }
+    }
+    before: []int = stepsTake(editor)
+    error: StructureError
+    select: bool
+    switch edit.kind {
+    case .NONE:
+    case .PROPERTY:
+        value: any = {&edit.bytes, edit.type}
+        error = propertyApply(editor, layout_name, node, edit.field, value)
+    case .RESET:
+        error = propertyApply(editor, layout_name, node, edit.field, nil)
+    case .INSERT:
+        error = insertApply(editor, document, history, layout_name, node, edit.text)
+        select = error == .NONE
+    case .ARGUMENT:
+        error = ArgumentSet(document, history, node, edit.place, edit.field, edit.text)
+    case .RENAME:
+        error = NodeRename(document, history, node, edit.text)
+    case .DIRECTION:
+        error = ContainerDirectionSet(document, history, layout_name, node, edit.place == 1)
+    case .MOVE:
+        count: int = history.done
+        error = NodeMove(document, history, node, edit.parent, edit.place)
+        select = error == .NONE && history.done > count
+    }
+    stepsNote(editor, before)
+    sayError(editor, error)
+    if select { selectPlace(editor, history.place) }
+    if gesture != 0 && error == .NONE { editor.gesture, editor.gesture_focus = gesture, ctx.focus } else { editor.gesture = 0 }
+    if ctx.active == 0 && ctx.focus == 0 { editor.gesture = 0 }
+}
+
+// Sets a property of the selected part, or takes it out (nil), in its own style or in the shared one, in the file that style is in
+@(private)
+propertyApply :: proc(editor: ^Editor, layout_name: string, node: int, field: string, value: any) -> StructureError {
+    part, ok := SelectedPart(editor)
+    if !ok { return .NOT_POSSIBLE }
+    project: ^Project = &editor.project
+    document: ^Document = editor.interpreter.document
+    if field == "align" && value != nil {
+        // both alignments with one click: one step
+        both: [2]u8 = value.([2]u8)
+        files: []int = make([]int, len(editor.files), context.temp_allocator)
+        for &file, i in editor.files { files[i] = file.history.done }
+        if error := propertyApply(editor, layout_name, node, "align_x", ui.PartAlignX(both[0])); error != .NONE { return error }
+        if error := propertyApply(editor, layout_name, node, "align_y", ui.PartAlignY(both[1])); error != .NONE { return error }
+        for &file, i in editor.files { stepJoin(&file.history, files[i]) }
+        return .NONE
+    }
+    if editor.shared {
+        holder, name := SharedStyleName(project, part.shared)
+        if holder == nil { holder = document }
+        if style_document, style := StyleIn(project, holder, name); style != nil { holder = style_document }
+        history: ^History = &editor.files[fileOf(editor, holder)].history
+        if value == nil { return .NONE if name != "" && StylePropertyReset(holder, history, strings.clone(name, context.temp_allocator), part.path, field) else .NOT_POSSIBLE }
+        return SharedPropertySet(project, holder, history, &part, field, value)
+    }
+    // the name the source has now: an edit that goes on has just been taken back
+    part.style_name = strings.clone(CallStyleName(&document.nodes[node]), context.temp_allocator)
+    part.from = {document, node}
+    if part.style_name != "" {
+        holder, style := StyleIn(project, document, part.style_name)
+        if style == nil { return .NOT_POSSIBLE }
+        history: ^History = &editor.files[fileOf(editor, holder)].history
+        if value == nil { return .NONE if StylePropertyReset(holder, history, part.style_name, part.path, field) else .NOT_POSSIBLE }
+        return .NONE if StylePropertySet(holder, history, part.style_name, part.path, field, value) else .SOURCE
+    }
+    if value == nil { return .NOT_POSSIBLE }
+    return PropertySet(document, &editor.files[fileOf(editor, document)].history, layout_name, &part, field, value)
+}
+
+@(private)
+insertApply :: proc(editor: ^Editor, document: ^Document, history: ^History, layout_name: string, node: int, procedure: string) -> StructureError {
+    before_all: int = history.done
+    parent, before: int = node, NODE_NONE
+    if !NodeHolds(&document.nodes[node]) || document.nodes[node].kind == .OTHERWISE && document.nodes[node].body.end == 0 {
+        parent, before = document.nodes[node].parent, afterOtherwise(document, document.nodes[node].next)
+    }
+    layout: ^LayoutFunction = LayoutFind(document, layout_name)
+    // where, by the place in the tree: a new field of the state moves the bytes, not the tree
+    text: string
+    if entry := procedureFind(procedure); entry != nil {
+        field: string
+        type: string = entry.field if entry.field != "" else ("bool" if entry.result else "")
+        _, state := StructIn(&editor.project, document, layout.state_type)
+        if type != "" && state != nil && StructFind(document, layout.state_type) != nil {
+            field = fieldNameFree(state, strings.to_lower(strings.trim_prefix(entry.name, "Ui"), context.temp_allocator))
+            state_type: string = strings.clone(layout.state_type, context.temp_allocator)
+            if error := StateFieldAdd(document, history, state_type, field, type); error != .NONE { return error }
+            // what else its arguments name
+            for extra in ([][2]string{{"_options", "[]string"}, {"_labels", "[]string"}, {"_length", "int"}}) {
+                if strings.contains(entry.template, extra[0]) { StateFieldAdd(document, history, state_type, fmt.tprintf("%s%s", field, extra[0]), extra[1]) }
+            }
+            layout = LayoutFind(document, layout_name)
+        } else if entry.field != "" {
+            return .OTHER_FILE
+        }
+        text = ElementText(document, layout, procedure, field)
+    } else {
+        // another layout: its state is a field of ours
+        _, called := LayoutIn(&editor.project, document, procedure)
+        if called == nil || called.name == layout_name { return .NOT_POSSIBLE }
+        called_type: string = strings.clone(called.state_type, context.temp_allocator)
+        _, state := StructIn(&editor.project, document, layout.state_type)
+        if state == nil || StructFind(document, layout.state_type) == nil { return .OTHER_FILE }
+        field: string = fieldNameFree(state, strings.to_lower(strings.trim_suffix(procedure, "Layout"), context.temp_allocator))
+        if error := StateFieldAdd(document, history, strings.clone(layout.state_type, context.temp_allocator), field, called_type); error != .NONE { return error }
+        layout = LayoutFind(document, layout_name)
+        text = fmt.tprintf("%s(%s, &%s.%s)", procedure, layout.context_name, layout.state_name, field)
+    }
+    error: StructureError = NodeInsert(document, history, parent, before, text)
+    if error != .NONE {
+        for history.done > before_all { Undo(document, history) }
+        return error
+    }
+    stepJoin(history, before_all)
+    return .NONE
+}
+
+@(private)
+fieldNameFree :: proc(state: ^StructType, wanted: string) -> string {
+    name: string = wanted
+    for i := 2; structHas(state.type, name); i += 1 { name = fmt.tprintf("%s_%d", wanted, i) }
+    return name
+}
+
+@(private)
+commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    command: Command = editor.command
+    editor.command = .NONE
+    if command == .NONE { return }
+    editor.gesture = 0
+    switch command {
+    case .NONE:
+    case .OPEN:
+        fb.FileBrowserOpenPath(&editor.browser, FILTERS[:])
+        editor.browsing = true
+        return
+    case .RELOAD: EditorReload(editor); return
+    case .SAVE, .SAVE_ALL: EditorSave(editor); return
+    case .PREFERENCES: editor.dialog = .PREFERENCES; return
+    case .PROJECT_SETTINGS: editor.dialog = .PROJECT; return
+    case .SHORTCUTS: editor.dialog = .SHORTCUTS; return
+    case .ABOUT: editor.dialog = .ABOUT; return
+    case .QUIT:
+        if EditorIsDirty(editor) { editor.dialog = .QUIT } else { editor.quit = true }
+        return
+    case .BUILD: BuildStart(editor); return
+    case .ZOOM_IN: zoomSet(editor, editor.zoom * 1.25, rectCenter(editor.canvas_view)); return
+    case .ZOOM_OUT: zoomSet(editor, editor.zoom / 1.25, rectCenter(editor.canvas_view)); return
+    case .ZOOM_FULL: editor.zoom, editor.pan = 1, {}; return
+    case .ZOOM_FIT:
+        room: ui.Vec2 = {editor.canvas_view.z - 48, editor.canvas_view.w - 48}
+        editor.zoom, editor.pan = clamp(min(room.x / editor.canvas_size.x, room.y / editor.canvas_size.y), ZOOM_LEAST, ZOOM_MOST), {}
+        return
+    case .INTERACT: editor.interact = !editor.interact; return
+    case .UNDO: if !EditorUndo(editor) { say(editor, "Nothing to undo") }; return
+    case .REDO: if !EditorRedo(editor) { say(editor, "Nothing to redo") }; return
+    case .CUT, .COPY, .PASTE, .DUPLICATE, .DELETE, .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX, .UNWRAP, .MOVE_UP, .MOVE_DOWN, .SELECT_PARENT, .STYLE_OWN:
+    }
+    document: ^Document = editor.interpreter.document
+    layout: ^LayoutFunction = layoutNow(editor)
+    node: int = SelectionNode(editor)
+    if layout == nil || node == NODE_NONE { return }
+    history: ^History = &editor.files[fileOf(editor, document)].history
+    before: []int = stepsTake(editor)
+    error: StructureError
+    select: bool
+    #partial switch command {
+    case .SELECT_PARENT:
+        if editor.selection.part_length > 0 { editor.selection.part_length = 0 } else if parent := document.nodes[node].parent; parent != NODE_NONE { SelectNode(editor, parent) }
+        return
+    case .COPY, .CUT:
+        if document.nodes[node].kind == .ROOT { error = .NOT_POSSIBLE; break }
+        delete(editor.clipboard)
+        editor.clipboard = strings.clone(NodeText(document, node))
+        ui.UiClipboardSet(ctx, editor.clipboard)
+        if command == .CUT { error = NodeRemove(document, history, node) }
+    case .PASTE:
+        text: string = editor.clipboard
+        if text == "" { error = .NOT_POSSIBLE; break }
+        parent, place: int = node, NODE_NONE
+        if !NodeHolds(&document.nodes[node]) { parent, place = document.nodes[node].parent, afterOtherwise(document, document.nodes[node].next) }
+        error = NodeInsert(document, history, parent, place, text)
+        select = error == .NONE
+    case .DUPLICATE:
+        error = NodeDuplicate(document, history, node)
+        select = error == .NONE
+    case .DELETE:
+        // what comes after it, or before it, is selected then
+        after: int = document.nodes[node].next
+        last: bool = after == NODE_NONE
+        error = NodeRemove(document, history, node)
+        if error == .NONE && last {
+            level: int = editor.selection.depth - 1
+            if editor.selection.path[level] > 0 { editor.selection.path[level] -= 1 } else { editor.selection.depth -= 1 }
+        }
+        if error == .NONE { editor.selection.part_length = 0 }
+    case .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX:
+        procedure: string = "UiRow" if command == .WRAP_ROW else ("UiColumn" if command == .WRAP_COLUMN else "UiContainer")
+        error = NodeWrap(document, history, node, node, ElementText(document, layout, procedure))
+        select = error == .NONE
+    case .UNWRAP:
+        error = NodeUnwrap(document, history, node)
+        select = error == .NONE
+    case .MOVE_UP, .MOVE_DOWN:
+        error = NodeMoveBy(document, history, node, command == .MOVE_DOWN)
+        select = error == .NONE
+    case .STYLE_OWN:
+        _, error = NodeStyleOwn(document, history, layout, node)
+        editor.shared = false
+    }
+    stepsNote(editor, before)
+    sayError(editor, error)
+    if select { selectPlace(editor, history.place) }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The frame
+
+// Declares the editor in a frame of `ctx` that is open (after UiBegin). EditorFinish ends the frame.
+EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    treeSync(editor)
+    shortcutsRead(editor, ctx)
+    if ui.UiPanel(ctx, "editor", {size = {ui.Fixed(ctx.screen.x), ui.Fixed(ctx.screen.y)}, direction = .TOP_TO_BOTTOM, exact = true}, false, &WINDOW) {
+        menuRow(editor, ctx)
+        toolbar(editor, ctx)
+        if ui.UiSplit(ctx, "##left_split", min_first = 180, min_second = 420, first_size = 250) {
+            if ui.UiSplitFirst(ctx) { leftPanel(editor, ctx) }
+            if ui.UiSplitSecond(ctx) {
+                if ui.UiSplit(ctx, "##right_split", min_first = 200, min_second = 260, first_size = max(ctx.screen.x - 250 - 330, 200)) {
+                    if ui.UiSplitFirst(ctx) { canvasPanel(editor, ctx) }
+                    if ui.UiSplitSecond(ctx) { inspectorPanel(editor, ctx) }
+                }
+            }
+        }
+        if editor.problems_open { problemsPanel(editor, ctx) }
+        statusRow(editor, ctx)
+    }
+    dialogs(editor, ctx)
+}
+
+// Lays the frame out, carries out what was asked for, and draws the canvas and the editor over it
+EditorFinish :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Painter) {
+    ui.UiEnd(ctx)
+    // an Escape that closed no list, no menu and no dialog, and left no field
+    if ctx.cancel_pending && !editor.browsing && editor.dialog == .NONE && !editor.interact && (editor.selection.depth > 0 || editor.selection.part_length > 0) {
+        ctx.cancel_pending = false
+        RequestCommand(editor, .SELECT_PARENT)
+    }
+    BuildPoll(editor)
+    editRun(editor, ctx)
+    commandRun(editor, ctx)
+    if editor.layout_wanted != "" {
+        EditorShow(editor, editor.layout_wanted)
+        delete(editor.layout_wanted)
+        editor.layout_wanted = ""
+    }
+    if editor.open_wanted != "" {
+        EditorOpenFolder(editor, editor.open_wanted)
+        delete(editor.open_wanted)
+        editor.open_wanted = ""
+    }
+    if editor.changed { changedRead(editor) }
+    canvasRun(editor, ctx, painter)
+    ui.UiRender(ctx)
+}
+
+// The source is not what it was: the values of the styles, new fields of the state, the problems
+@(private)
+changedRead :: proc(editor: ^Editor) {
+    editor.changed = false
+    StylesForget(&editor.interpreter)
+    editor.canvas_style.parts = editor.canvas_plain
+    SharedApply(&editor.project, &editor.canvas_style.parts)
+    if layoutNow(editor) == nil && editor.interpreter.document != nil {
+        // the layout got another name or is gone
+        for document in editor.project.documents {
+            if len(document.layouts) > 0 && EditorShow(editor, strings.clone(document.layouts[0].name, context.temp_allocator)) { break }
+        }
+        editor.changed = false
+    }
+    if layoutNow(editor) != nil { SampleMake(&editor.interpreter) }
+    delete(editor.tree_layout)
+    editor.tree_layout = ""
+    problemsClear(editor)
+    program: [dynamic]ProgramFile = make([dynamic]ProgramFile, context.temp_allocator)
+    for file in editor.program { append(&program, file) }
+    for document in editor.project.documents { append(&program, ProgramFile{document.path, document.source}) }
+    for problem in ProblemsFind(&editor.project, &editor.contract, program[:]) {
+        kept: Problem = problem
+        kept.path, kept.text, kept.layout = strings.clone(problem.path), strings.clone(problem.text), strings.clone(problem.layout)
+        append(&editor.problems, kept)
+    }
+}
+
+@(private)
+problemsClear :: proc(editor: ^Editor) {
+    for problem in editor.problems {
+        delete(problem.path)
+        delete(problem.text)
+        delete(problem.layout)
+    }
+    clear(&editor.problems)
+}
+
+// Does the program lose something by what is in the source now?
+@(private)
+programBroken :: proc(editor: ^Editor) -> (count: int) {
+    for problem in editor.problems {
+        #partial switch problem.kind {
+        case .RESULT_LOST, .ELEMENT_LOST, .LAYOUT_LOST, .SIGNATURE: count += 1
+        }
+    }
+    return
+}
+
+@(private)
+rectCenter :: proc(rect: ui.Rect) -> ui.Vec2 { return {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5} }
