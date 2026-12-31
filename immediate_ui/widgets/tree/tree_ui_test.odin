@@ -409,3 +409,49 @@ test_a_tree_row_shows_an_icon_before_the_name_and_a_program_can_declare_the_row 
     // the pictures of the library are drawn for the icons it has, and the numbers above are the program's
     testing.expect(t, ui.Icon.USER > ui.Icon.AUDIO)
 }
+
+@(test)
+test_the_right_button_selects_a_row_and_keeps_the_marks_it_is_one_of :: proc(t: ^testing.T) {
+    storage: ^th.InspectorStorage = new(th.InspectorStorage)
+    ctx: ^ui.Context = new(ui.Context)
+    tree: ^Tree = new(Tree)
+    view: ^TreeView = new(TreeView)
+    defer { free(storage); free(ctx); free(tree); free(view) }
+    style: ui.Style = th.makeStyle()
+    ui.UiInit(ctx, storage, th.testMeasure)
+    TreeInit(tree)
+    TreeViewInit(view)
+    rows: [4]TreeHandle
+    names: [4]string = {"a", "b", "c", "d"}
+    for &row, i in rows { row, _ = TreeAdd(tree, {}, names[i]) }
+    press :: proc(ctx: ^ui.Context, style: ^ui.Style, tree: ^Tree, view: ^TreeView, row: int) {
+        at: ui.Vec2 = {120, f32(row) * 20 + 10}
+        treeFrame(ctx, style, tree, view, th.pointerAt(at))
+        input: ui.Input = th.pointerAt(at)
+        input.right_pressed = true
+        treeFrame(ctx, style, tree, view, input)
+    }
+    treeFrame(ctx, &style, tree, view, th.pointerAt({-10, -10}))
+    press(ctx, &style, tree, view, 2)
+    testing.expect(t, view.context_node == rows[2] && view.selected == rows[2] && view.changed)
+    treeFrame(ctx, &style, tree, view, th.pointerAt({120, 50}))
+    testing.expect(t, view.context_node == {}, "for one frame")
+    TreeGet(tree, rows[0]).marked, TreeGet(tree, rows[1]).marked = true, true
+    press(ctx, &style, tree, view, 1)
+    marks: [4]TreeHandle
+    testing.expect(t, view.context_node == rows[1] && TreeMarked(tree, marks[:]) == 2, "a marked row: all marks stay")
+    press(ctx, &style, tree, view, 3)
+    testing.expect(t, view.context_node == rows[3] && TreeMarked(tree, marks[:]) == 0, "another row: only that one")
+    // a range from the row the program selected, that was never clicked
+    TreeMarkClear(tree)
+    view.selected = rows[0]
+    treeFrame(ctx, &style, tree, view, th.pointerAt({120, 50}))
+    shift: ui.Input = th.pointerAt({120, 50})
+    shift.mouse_pressed, shift.mouse_down, shift.modifiers = true, true, {.SHIFT}
+    treeFrame(ctx, &style, tree, view, shift)
+    testing.expect_value(t, TreeMarked(tree, marks[:]), 3)
+    treeFrame(ctx, &style, tree, view, th.pointerAt({120, 50}))
+    TreeViewRename(tree, view, rows[3])
+    for _ in 0 ..< 2 { treeFrame(ctx, &style, tree, view, th.pointerAt({-10, -10})) }
+    testing.expect(t, view.renaming == rows[3] && ctx.focus != 0, "the name is a field")
+}

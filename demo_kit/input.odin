@@ -56,6 +56,7 @@ Input :: struct {
     pad_right: Vec2,
     text: [TEXT_CAPACITY]u8,            // characters typed this frame (ASCII), for text fields
     text_count: u8,
+    close: bool,                        // the close button of the window (or Alt+F4) was used in this frame: the runner ends the program, unless `Demo.closing` says no
 }
 
 KEY_REPEAT_DELAY :: 0.4                 // seconds a key is held before it repeats

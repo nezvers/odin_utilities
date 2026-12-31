@@ -218,7 +218,7 @@ EditorRequest :: enum {
 EDITOR_ZOOMS := [?]string{"Fit", "1:1", "2:1", "4:1"}
 
 EditorState :: struct {
-    storage: ui.Storage(512, 1024, 128, 16384),     // the controls of a plug-in with sections (NTSC has 207 and 16 sections) are ui widgets too
+    storage: ui.Storage(512, 1024, 512, 16384),     // the controls of a plug-in with sections (NTSC has 207 and 16 sections) are ui widgets too
     ctx: ui.Context,
     painter: ui_default.Painter,
     style: ui.Style,

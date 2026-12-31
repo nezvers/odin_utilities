@@ -8,6 +8,8 @@ package ui
 // walked by recursion instead of an explicit stack, no text measure cache (the words are measured when needed), no transitions, no
 // debug view, and the output is not a list of rectangles but a list of DrawInfo for the style procs.
 
+import "core:strings"
+
 LAYOUT_EPSILON :: f32(0.01)
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -16,32 +18,48 @@ LAYOUT_EPSILON :: f32(0.01)
 // Opens an element: everything declared until the matching ElementClose is inside of it. False when a limit was hit (see UiProblems),
 // the frame then shows nothing but the program carries on.
 ElementOpen :: proc(ctx: ^Context, decl: Decl) -> bool {
-    if ctx.overflow { return false }
+    element: ^Element = elementTake(ctx)
+    if element == nil { return false }
+    element.decl = decl
+    return elementOpened(ctx, element)
+}
+
+// The place of the next element, nil when a limit was hit. Its `decl` is what the last frame left: the caller writes all of it and calls elementOpened. For the containers of a layout
+// function, which are most of the elements of a frame: a Decl is big, and one that is made first and copied then was half of what they cost.
+@(private)
+elementTake :: proc(ctx: ^Context) -> ^Element {
+    if ctx.overflow { return nil }
     if ctx.element_count >= len(ctx.elements) || ctx.open_count >= UI_MAX_DEPTH - 1 || ctx.clip_count >= len(ctx.clip_stack) - 2 {
         ctx.problems += {.ELEMENTS_FULL}
         ctx.overflow = true
-        return false
+        return nil
     }
-    index: i32 = i32(ctx.element_count)
+    element: ^Element = &ctx.elements[ctx.element_count]
     ctx.element_count += 1
+    elementReset(element)
+    return element
+}
+
+// Opens the element that elementTake gave, once its `decl` is written
+@(private)
+elementOpened :: proc(ctx: ^Context, element: ^Element) -> bool {
+    decl: ^Decl = &element.decl
+    index: i32 = i32(ctx.element_count - 1)
     parent: i32 = -1
     seed: Id = 0
     if ctx.open_count > 0 {
         parent = ctx.open_stack[ctx.open_count - 1]
         seed = ctx.seed_stack[ctx.open_count - 1]
     }
-    element: ^Element = &ctx.elements[index]
-    element^ = {
-        id = decl.id,
-        decl = decl,
-        parent = parent,
-        clip = elementClipTop(ctx),
-        root = ctx.root_stack[ctx.root_stack_count - 1] if ctx.root_stack_count > 0 else 0,
-    }
+    element.id = decl.id
+    element.parent = parent
+    element.clip = elementClipTop(ctx)
+    element.root = ctx.root_stack[ctx.root_stack_count - 1] if ctx.root_stack_count > 0 else 0
     // the tags that are pushed now, innermost first
     for i in 0 ..< min(ctx.tag_count, DRAW_TAGS) {
         element.decl.draw.tags[i] = ctx.tag_stack[ctx.tag_count - 1 - i]
     }
+    element.decl.draw.section = ctx.section
     // inside of a UiDisabled scope nothing takes the pointer or the focus and everything is drawn disabled
     if ctx.disabled_depth > 0 {
         if .INTERACTIVE in element.decl.hit { element.decl.cursor = .NOT_ALLOWED }
@@ -101,12 +119,24 @@ ElementOpen :: proc(ctx: ^Context, decl: Decl) -> bool {
         ctx.clip_stack[ctx.clip_count] = index
         ctx.clip_count += 1
     }
+    if decl.aspect_ratio != 0 { ctx.aspect_count += 1 }
     return true
+}
+
+// What the frame adds to an element, back to zero. Field by field: an element is big, and building a whole one to copy it over the old was a third of the cost of a declaration.
+// The text is only read when `is_text`, which writes all of it.
+@(private)
+elementReset :: proc(element: ^Element) {
+    element.is_text, element.breaks = false, false
+    element.size, element.min_size, element.content_size = {}, {}, {}
+    element.children_start, element.children_count, element.flow_count, element.floating_children = 0, 0, 0, 0
+    element.rect, element.clip_rect = {}, {}
+    element.transform, element.child_transform = {}, {}
 }
 
 @(private)
 limitSizing :: proc(axis: ^SizingAxis) {
-    if axis.kind != .PERCENT && axis.max <= 0 {
+    if axis.kind != .PERCENT && axis.kind != .FIXED && axis.max <= 0 {
         axis.max = INFINITE
     }
 }
@@ -156,11 +186,12 @@ ElementClose :: proc(ctx: ^Context) {
             ctx.children_count += 1
             if child.decl.absolute.enabled { continue }
             flow_count += 1
-            element.size.x += child.size.x
-            element.size.y = max(element.size.y, child.size.y + padding_y)
+            margin: Vec2 = marginOf(child)
+            element.size.x += child.size.x + margin.x
+            element.size.y = max(element.size.y, child.size.y + margin.y + padding_y)
             // a clipping container can shrink, so what its children need does not count
-            if !clip_horizontal { element.min_size.x += child.min_size.x }
-            if !clip_vertical { element.min_size.y = max(element.min_size.y, child.min_size.y + padding_y) }
+            if !clip_horizontal { element.min_size.x += child.min_size.x + margin.x }
+            if !clip_vertical { element.min_size.y = max(element.min_size.y, child.min_size.y + margin.y + padding_y) }
         }
         gap: f32 = f32(max(flow_count - 1, 0)) * layout.gap
         element.size.x += gap
@@ -175,23 +206,26 @@ ElementClose :: proc(ctx: ^Context) {
             ctx.children_count += 1
             if child.decl.absolute.enabled { continue }
             flow_count += 1
-            element.size.y += child.size.y
-            element.size.x = max(element.size.x, child.size.x + padding_x)
-            if !clip_vertical { element.min_size.y += child.min_size.y }
-            if !clip_horizontal { element.min_size.x = max(element.min_size.x, child.min_size.x + padding_x) }
+            margin: Vec2 = marginOf(child)
+            element.size.y += child.size.y + margin.y
+            element.size.x = max(element.size.x, child.size.x + margin.x + padding_x)
+            if !clip_vertical { element.min_size.y += child.min_size.y + margin.y }
+            if !clip_horizontal { element.min_size.x = max(element.min_size.x, child.min_size.x + margin.x + padding_x) }
         }
         gap: f32 = f32(max(flow_count - 1, 0)) * layout.gap
         element.size.y += gap
         if !clip_vertical { element.min_size.y += gap }
     }
     ctx.child_buffer_count -= count
+    element.flow_count = i32(flow_count)
 
     // the size limits of the declaration
     if layout.size.width.kind != .PERCENT {
         element.size.x = min(max(element.size.x, layout.size.width.min), layout.size.width.max)
-        element.min_size.x = min(max(element.min_size.x, layout.size.width.min), layout.size.width.max)
+        element.min_size.x = min(max(0 if layout.narrow else element.min_size.x, layout.size.width.min), layout.size.width.max)
     } else {
         element.size.x = 0
+        if layout.narrow { element.min_size.x = 0 }
     }
     if layout.size.height.kind != .PERCENT {
         element.size.y = min(max(element.size.y, layout.size.height.min), layout.size.height.max)
@@ -227,22 +261,33 @@ TextOpen :: proc(ctx: ^Context, text: string, config: TextConfig = {}) {
     parent_index: i32 = ctx.open_stack[ctx.open_count - 1]
     parent: ^Element = &ctx.elements[parent_index]
 
-    text_config: TextConfig = config
+    element: ^Element = &ctx.elements[index]
+    elementReset(element)
+    element.id = 0
+    // all of the declaration but what the style gets: a text has that in its config, only the tags and the section are read here
+    decl: ^Decl = &element.decl
+    decl.id = 0
+    decl.layout = {margin = config.margin}
+    decl.absolute, decl.zoom, decl.clip, decl.aspect_ratio, decl.hit, decl.cursor, decl.floating = {}, 0, {}, 0, {}, .ARROW, {}
+    decl.draw.kind, decl.draw.id, decl.draw.flags, decl.draw.name, decl.draw.text, decl.draw.part = .NONE, 0, {}, "", "", {}
+    decl.draw.tags = {}
+    element.is_text = true
+    element.breaks = config.wrap == .WORDS || config.wrap == .TRUNCATE
+    element.parent = parent_index
+    element.clip = elementClipTop(ctx)
+    element.root = ctx.root_stack[ctx.root_stack_count - 1] if ctx.root_stack_count > 0 else 0
+    element.text.text = text
+    element.text.config = config
+    element.text.line_start, element.text.line_count = 0, 0
+    element.text.select_group, element.text.select_row, element.text.select_cell = ctx.select.row_group, ctx.select.row_index, 0
+    text_config: ^TextConfig = &element.text.config
     if text_config.font_size <= 0 { text_config.font_size = ctx.style.metrics.font_size if ctx.style != nil else 16 }
     if text_config.kind == .NONE { text_config.kind = .LABEL }
-
-    element: ^Element = &ctx.elements[index]
-    element^ = {
-        is_text = true,
-        parent = parent_index,
-        clip = elementClipTop(ctx),
-        root = ctx.root_stack[ctx.root_stack_count - 1] if ctx.root_stack_count > 0 else 0,
-        text = {text = text, config = text_config, select_group = ctx.select.row_group, select_row = ctx.select.row_index},
-    }
     // a text carries the tags that are pushed now, as every element does (a style draws a "title" or a "dim" text by them)
     for i in 0 ..< min(ctx.tag_count, DRAW_TAGS) {
         element.decl.draw.tags[i] = ctx.tag_stack[ctx.tag_count - 1 - i]
     }
+    element.decl.draw.section = ctx.section
     // the cell of a row of a list that is told to the selection (UiSelectRow): the selectable texts of a row are numbered in the order they are declared
     if ctx.select.row_group != 0 {
         element.text.select_cell = -1
@@ -257,9 +302,10 @@ TextOpen :: proc(ctx: ^Context, text: string, config: TextConfig = {}) {
     // measured with its tags: a style that draws a tagged text in another face measures it in that face
     // (what was set before comes back: a text area measures its rows with its own tags around the texts it declares)
     outer_tags: [DRAW_TAGS]Id = ctx.measure_tags
-    ctx.measure_tags = element.decl.draw.tags
+    // (one by one, as they were just written: a copy of all four waits for them to arrive in memory)
+    for i in 0 ..< DRAW_TAGS { ctx.measure_tags[i] = ctx.tag_stack[ctx.tag_count - 1 - i] if i < ctx.tag_count else 0 }
     defer ctx.measure_tags = outer_tags
-    preferred, min_width, newlines := textMeasure(ctx, text, text_config)
+    preferred, min_width, newlines := textMeasure(ctx, text, text_config^)
     line_height: f32 = text_config.line_height if text_config.line_height > 0 else preferred.y
     element.text.preferred = preferred
     element.text.contains_newlines = newlines
@@ -365,6 +411,11 @@ textMeasure :: proc(ctx: ^Context, text: string, config: TextConfig) -> (preferr
         ctx.problems += {.NO_MEASURE}
         return {}, 0, false
     }
+    if config.kind == .PART_TEXT && config.wrap == .NONE && strings.index_byte(text, '\n') < 0 {
+        // a label of a widget is never broken: measured as the one piece it is drawn as
+        preferred = measureText(ctx, text, config.font_size)
+        return preferred, preferred.x, false
+    }
     space_width: f32 = textSpaceWidth(ctx, config.font_size)
     line_width: f32 = 0
     widest: f32 = 0
@@ -393,15 +444,34 @@ textMeasure :: proc(ctx: ^Context, text: string, config: TextConfig) -> (preferr
 // ------------------------------------------------------------------------------------------------------------------------
 // The calculation of the frame: sizes, text lines, positions, commands
 
+// What the margin of an element takes, both sides together
 @(private)
-sizingOf :: proc(element: ^Element, x_axis: bool) -> SizingAxis {
-    if element.is_text { return {} }
-    return element.decl.layout.size.width if x_axis else element.decl.layout.size.height
+marginOf :: #force_inline proc(element: ^Element) -> Vec2 {
+    margin: ^Padding = &element.decl.layout.margin
+    return {margin.left + margin.right, margin.top + margin.bottom}
 }
 
 @(private)
-sizeAxisOf :: proc(element: ^Element, x_axis: bool) -> ^f32 {
+marginAxis :: #force_inline proc(element: ^Element, x_axis: bool) -> f32 {
+    margin: ^Padding = &element.decl.layout.margin
+    return margin.left + margin.right if x_axis else margin.top + margin.bottom
+}
+
+// The size a text is declared with is all zero: FIT
+@(private)
+sizingOf :: #force_inline proc(element: ^Element, x_axis: bool) -> ^SizingAxis {
+    return &element.decl.layout.size.width if x_axis else &element.decl.layout.size.height
+}
+
+@(private)
+sizeAxisOf :: #force_inline proc(element: ^Element, x_axis: bool) -> ^f32 {
     return &element.size.x if x_axis else &element.size.y
+}
+
+// A percent of `room`, inside of its limits: `rest` is kept free first, so the minimum wins in a room that is too small for both
+@(private)
+percentSize :: proc(sizing: ^SizingAxis, room: f32) -> f32 {
+    return max(min(room * sizing.percent, room - sizing.rest), sizing.min)
 }
 
 @(private)
@@ -426,50 +496,71 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
     along_axis: bool = (x_axis && layout.direction == .LEFT_TO_RIGHT) || (!x_axis && layout.direction == .TOP_TO_BOTTOM)
     clips_axis: bool = !parent.decl.clip.cut && ((x_axis && parent.decl.clip.horizontal) || (!x_axis && parent.decl.clip.vertical))
     grow_count: int = 0
+    percent_count: int = 0
+    margins: f32 = 0                // along the axis
     resizable: []i32 = ctx.scratch
     resizable_count: int = 0
     first: bool = true
 
     for child_index in children {
         child: ^Element = &ctx.elements[child_index]
-        sizing: SizingAxis = sizingOf(child, x_axis)
+        sizing: ^SizingAxis = sizingOf(child, x_axis)
         if child.decl.absolute.enabled {
             // out of the flow: what grows or is a percent takes the size of the parent
             size: ^f32 = sizeAxisOf(child, x_axis)
             #partial switch sizing.kind {
-            case .GROW: size^ = max(min(parent_size, sizing.max), child.min_size.x if x_axis else child.min_size.y)
-            case .PERCENT: size^ = parent_size * sizing.percent
+            case .GROW: size^ = max(min(parent_size - marginAxis(child, x_axis), sizing.max), child.min_size.x if x_axis else child.min_size.y)
+            case .PERCENT: size^ = percentSize(sizing, parent_size)
             }
             aspectUpdate(child)
             continue
         }
         child_size: f32 = sizeAxisOf(child, x_axis)^
-        if sizing.kind != .PERCENT && sizing.kind != .FIXED && (!child.is_text || child.text.config.wrap == .WORDS || child.text.config.wrap == .TRUNCATE) {
+        margin: f32 = marginAxis(child, x_axis)
+        if sizing.kind != .PERCENT && sizing.kind != .FIXED && (!child.is_text || child.breaks) {
             resizable[resizable_count] = child_index
             resizable_count += 1
         }
         if along_axis {
-            inner_content += 0 if sizing.kind == .PERCENT else child_size
+            inner_content += margin if sizing.kind == .PERCENT else child_size + margin
+            margins += margin
             if sizing.kind == .GROW { grow_count += 1 }
             if !first {
                 inner_content += layout.gap
                 padding_and_gaps += layout.gap
             }
         } else {
-            inner_content = max(child_size, inner_content)
+            inner_content = max(child_size + margin, inner_content)
         }
+        if sizing.kind == .PERCENT { percent_count += 1 }
         first = false
     }
 
-    // percentages of what is inside
-    for child_index in children {
+    // percentages of what is inside, the margins not taken off first (as in CSS). When the parts and the margins are more than there is, the parts get smaller together.
+    fitting: f32 = 1
+    if along_axis && margins > 0 && percent_count > 0 {
+        parts: f32 = 0
+        for child_index in children {
+            child: ^Element = &ctx.elements[child_index]
+            sizing: ^SizingAxis = sizingOf(child, x_axis)
+            if !child.decl.absolute.enabled && sizing.kind == .PERCENT { parts += percentSize(sizing, parent_size - padding_and_gaps) }
+        }
+        room: f32 = max(parent_size - padding_and_gaps - margins, 0)
+        if parts > room { fitting = room / parts }
+    }
+    for child_index in (children if percent_count > 0 else nil) {
         child: ^Element = &ctx.elements[child_index]
         if child.decl.absolute.enabled { continue }
-        sizing: SizingAxis = sizingOf(child, x_axis)
+        sizing: ^SizingAxis = sizingOf(child, x_axis)
         if sizing.kind == .PERCENT {
             size: ^f32 = sizeAxisOf(child, x_axis)
-            size^ = (parent_size - padding_and_gaps) * sizing.percent
-            if along_axis { inner_content += size^ }
+            size^ = percentSize(sizing, parent_size - padding_and_gaps)
+            if along_axis {
+                if fitting < 1 { size^ = max(size^ * fitting, sizing.min) }
+                inner_content += size^
+            } else if margin := marginAxis(child, x_axis); margin > 0 {
+                size^ = max(min(size^, parent_size - padding - margin), sizing.min, 0)
+            }
             aspectUpdate(child)
         }
     }
@@ -571,11 +662,12 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
         // across the layout direction: grow takes all the room, everything stays inside (a clipping container may be exceeded)
         for i in 0 ..< resizable_count {
             child: ^Element = &ctx.elements[resizable[i]]
-            sizing: SizingAxis = sizingOf(child, x_axis)
+            sizing: ^SizingAxis = sizingOf(child, x_axis)
             min_size: f32 = child.min_size.x if x_axis else child.min_size.y
             size: ^f32 = sizeAxisOf(child, x_axis)
             max_size: f32 = parent_size - padding
             if clips_axis { max_size = max(max_size, inner_content) }
+            max_size -= marginAxis(child, x_axis)
             if sizing.kind == .GROW {
                 size^ = min(max_size, sizing.max)
             }
@@ -597,14 +689,13 @@ sizeAxis :: proc(ctx: ^Context, x_axis: bool) {
     for r in 0 ..< ctx.root_count {
         root: Root = ctx.roots[r]
         element: ^Element = &ctx.elements[root.element]
-        layout: ^Layout = &element.decl.layout
-        sizing: SizingAxis = layout.size.width if x_axis else layout.size.height
+        sizing: ^SizingAxis = sizingOf(element, x_axis)
         size: ^f32 = sizeAxisOf(element, x_axis)
         if element.decl.floating.attach_to != .NONE && root.parent >= 0 {
             parent_size: f32 = sizeAxisOf(&ctx.elements[root.parent], x_axis)^
             #partial switch sizing.kind {
             case .GROW: size^ = parent_size
-            case .PERCENT: size^ = parent_size * sizing.percent
+            case .PERCENT: size^ = percentSize(sizing, parent_size)
             }
         }
         if sizing.kind != .PERCENT {
@@ -739,7 +830,7 @@ heightsPropagate :: proc(ctx: ^Context, index: i32) {
     count: int = int(element.children_count)
     children: []i32 = ctx.children[element.children_start:int(element.children_start) + count]
     for child_index in children {
-        heightsPropagate(ctx, child_index)
+        if ctx.elements[child_index].children_count > 0 { heightsPropagate(ctx, child_index) }
     }
     layout: ^Layout = &element.decl.layout
     padding_y: f32 = layout.padding.top + layout.padding.bottom
@@ -747,7 +838,7 @@ heightsPropagate :: proc(ctx: ^Context, index: i32) {
         for child_index in children {
             child: ^Element = &ctx.elements[child_index]
             if child.decl.absolute.enabled { continue }
-            with_padding: f32 = max(child.size.y + padding_y, element.size.y)
+            with_padding: f32 = max(child.size.y + marginAxis(child, false) + padding_y, element.size.y)
             element.size.y = min(max(with_padding, layout.size.height.min), layout.size.height.max)
         }
     } else {
@@ -755,7 +846,7 @@ heightsPropagate :: proc(ctx: ^Context, index: i32) {
         flow_count: int
         for child_index in children {
             if ctx.elements[child_index].decl.absolute.enabled { continue }
-            content += ctx.elements[child_index].size.y
+            content += ctx.elements[child_index].size.y + marginAxis(&ctx.elements[child_index], false)
             flow_count += 1
         }
         content += f32(max(flow_count - 1, 0)) * layout.gap
@@ -783,7 +874,7 @@ attachFactor :: proc(point: AttachPoint) -> Vec2 {
 LayoutCalculate :: proc(ctx: ^Context) {
     sizeAxis(ctx, true)
     textWrapAll(ctx)
-    for i in 0 ..< ctx.element_count {
+    for i in 0 ..< (ctx.element_count if ctx.aspect_count > 0 else 0) {
         element: ^Element = &ctx.elements[i]
         if !element.is_text && element.decl.aspect_ratio != 0 {
             element.size.y = element.size.x / element.decl.aspect_ratio
@@ -794,7 +885,7 @@ LayoutCalculate :: proc(ctx: ^Context) {
         heightsPropagate(ctx, ctx.roots[r].element)
     }
     sizeAxis(ctx, false)
-    for i in 0 ..< ctx.element_count {
+    for i in 0 ..< (ctx.element_count if ctx.aspect_count > 0 else 0) {
         element: ^Element = &ctx.elements[i]
         if !element.is_text && element.decl.aspect_ratio != 0 {
             element.size.x = element.decl.aspect_ratio * element.size.y
@@ -814,6 +905,7 @@ LayoutCalculate :: proc(ctx: ^Context) {
 
     ctx.command_count = 0
     ctx.hit_count = 0
+    ctx.placed_id, ctx.placed_state = 0, nil
     screen_rect: Rect = {0, 0, ctx.screen.x, ctx.screen.y}
     for r in 0 ..< ctx.root_count {
         root: Root = ctx.roots[r]
@@ -875,7 +967,7 @@ layoutPopClip :: proc(ctx: ^Context) {
 }
 
 @(private)
-layoutCommand :: proc(ctx: ^Context, command: Command) {
+layoutCommand :: proc(ctx: ^Context, #by_ptr command: Command) {
     if ctx.command_count >= len(ctx.commands) {
         ctx.problems += {.COMMANDS_FULL}
         return
@@ -939,7 +1031,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     }
     // a floating element is bigger than its content by `expand`: the children stay where they are
     shown: Rect = rect
-    floating: Floating = element.decl.floating
+    floating: ^Floating = &element.decl.floating
     if floating.attach_to != .NONE {
         shown = {rect.x - floating.expand.x, rect.y - floating.expand.y, rect.z + floating.expand.x * 2, rect.w + floating.expand.y * 2}
         element.rect = transformRect(transform, shown)
@@ -955,17 +1047,25 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         ctx.hit_count += 1
     }
 
-    info: DrawInfo = element.decl.draw
+    kind: StyleKind = element.decl.draw.kind
     visible: bool = !ctx.culling || RectOverlaps(shown_screen, RectIntersect(clip_screen, {0, 0, ctx.screen.x, ctx.screen.y}))
     if clips {
         // inside of a zoom the clip is in logical units: the screen is not its limit
         layoutPushClip(ctx, own_clip if transform.active else RectIntersect(own_clip, screen_rect))
     }
-    if info.kind != .NONE && visible {
-        info.id = element.id
-        info.rect = shown
-        drawInfoInteraction(ctx, &info)
-        layoutCommand(ctx, {kind = .DRAW, info = info})
+    if kind != .NONE && visible {
+        // written where it stays
+        if ctx.command_count >= len(ctx.commands) {
+            ctx.problems += {.COMMANDS_FULL}
+        } else {
+            command: ^Command = &ctx.commands[ctx.command_count]
+            ctx.command_count += 1
+            command.kind = .DRAW
+            command.info = element.decl.draw
+            command.info.id = element.id
+            command.info.rect = shown
+            drawInfoInteraction(ctx, &command.info)
+        }
     }
 
     // a zoomed container: from here on its children are in logical units
@@ -981,33 +1081,40 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     }
     element.child_transform = child_transform
 
+    if element.children_count == 0 && !clips && !zoom_active {
+        // a leaf (the fill of a bar, a knob, a whole widget)
+        element.content_size = {layout.padding.left + layout.padding.right, layout.padding.top + layout.padding.bottom}
+        stateOfPlace(ctx, element, shown_screen)
+        return
+    }
+
     // children: the alignment of the free room, then one after the other
     count: int = int(element.children_count)
     children: []i32 = ctx.children[element.children_start:int(element.children_start) + count]
-    flow_count: int
-    for child_index in children {
-        if !ctx.elements[child_index].decl.absolute.enabled { flow_count += 1 }
-    }
-    gap_total: f32 = f32(max(flow_count - 1, 0)) * layout.gap
+    gap_total: f32 = f32(max(element.flow_count - 1, 0)) * layout.gap
     content: Vec2 = {}
     if layout.direction == .LEFT_TO_RIGHT {
         for child_index in children {
             child: ^Element = &ctx.elements[child_index]
             if child.decl.absolute.enabled { continue }
-            content.x += child.size.x
-            content.y = max(content.y, child.size.y)
+            margin: Vec2 = marginOf(child)
+            content.x += child.size.x + margin.x
+            content.y = max(content.y, child.size.y + margin.y)
         }
         content.x += gap_total
     } else {
         for child_index in children {
             child: ^Element = &ctx.elements[child_index]
             if child.decl.absolute.enabled { continue }
-            content.x = max(content.x, child.size.x)
-            content.y += child.size.y
+            margin: Vec2 = marginOf(child)
+            content.x = max(content.x, child.size.x + margin.x)
+            content.y += child.size.y + margin.y
         }
         content.y += gap_total
     }
     next: Vec2 = {layout.padding.left, layout.padding.top}
+    // parts stay in the middle of a box that is smaller than they and its padding are (a square button with an icon, the knob on the thin line of a slider); other content starts at the padding
+    is_part: bool = kind == .PART_BOX || (element.id != 0 && element.decl.draw.part.owner == element.id)
     if layout.direction == .LEFT_TO_RIGHT {
         extra: f32 = inner.x - layout.padding.left - layout.padding.right - content.x
         switch layout.align.x {
@@ -1015,7 +1122,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         case .CENTER: extra *= 0.5
         case .RIGHT:
         }
-        next.x += max(0, extra)
+        next.x += extra if is_part && layout.align.x == .CENTER else max(0, extra)
     } else {
         extra: f32 = inner.y - layout.padding.top - layout.padding.bottom - content.y
         switch layout.align.y {
@@ -1023,27 +1130,27 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         case .CENTER: extra *= 0.5
         case .BOTTOM:
         }
-        next.y += max(0, extra)
+        next.y += extra if is_part && layout.align.y == .CENTER else max(0, extra)
     }
     element.content_size = {content.x + layout.padding.left + layout.padding.right, content.y + layout.padding.top + layout.padding.bottom}
-    state: ^WidgetState = stateFind(ctx, element.id)
-    if state != nil {
-        state.rect = shown_screen
-        state.content_size = element.content_size * transform.factor if transform.active else element.content_size
-        state.zoom = child_transform.factor if child_transform.active else 1
-    }
+    stateOfPlace(ctx, element, shown_screen)
 
     scroll: Vec2 = element.decl.clip.offset if clips else {}
     for child_index in children {
         child: ^Element = &ctx.elements[child_index]
+        margin: Padding = child.decl.layout.margin
+        margins: Vec2 = {margin.left + margin.right, margin.top + margin.bottom}
         if child.decl.absolute.enabled {
-            placeElement(ctx, child_index, {rect.x + child.decl.absolute.offset.x + scroll.x, rect.y + child.decl.absolute.offset.y + scroll.y}, child_clip, root_id, child_transform)
+            // LEFT, CENTER, RIGHT by TOP, CENTER, BOTTOM: the free room in halves
+            anchor: int = int(child.decl.absolute.anchor)
+            joined: Vec2 = (inner - child.size - margins) * {f32(anchor / 3), f32(anchor % 3)} * 0.5 + {margin.left, margin.top}
+            placeElement(ctx, child_index, Vec2{rect.x, rect.y} + joined + child.decl.absolute.offset + scroll, child_clip, root_id, child_transform)
             continue
         }
         // across the direction of the layout: the alignment inside of the free room
         if layout.direction == .LEFT_TO_RIGHT {
             next.y = layout.padding.top
-            around: f32 = inner.y - layout.padding.top - layout.padding.bottom - child.size.y
+            around: f32 = inner.y - layout.padding.top - layout.padding.bottom - child.size.y - margins.y
             switch layout.align.y {
             case .TOP:
             case .CENTER: next.y += around * 0.5
@@ -1051,19 +1158,19 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
             }
         } else {
             next.x = layout.padding.left
-            around: f32 = inner.x - layout.padding.left - layout.padding.right - child.size.x
+            around: f32 = inner.x - layout.padding.left - layout.padding.right - child.size.x - margins.x
             switch layout.align.x {
             case .LEFT:
             case .CENTER: next.x += around * 0.5
             case .RIGHT: next.x += around
             }
         }
-        child_position: Vec2 = {rect.x + next.x + scroll.x, rect.y + next.y + scroll.y}
+        child_position: Vec2 = {rect.x + next.x + margin.left + scroll.x, rect.y + next.y + margin.top + scroll.y}
         placeElement(ctx, child_index, child_position, child_clip, root_id, child_transform)
         if layout.direction == .LEFT_TO_RIGHT {
-            next.x += child.size.x + layout.gap
+            next.x += child.size.x + margins.x + layout.gap
         } else {
-            next.y += child.size.y + layout.gap
+            next.y += child.size.y + margins.y + layout.gap
         }
     }
 
@@ -1072,13 +1179,14 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     }
 
     // a scrolling area shows how far it is scrolled, inside of its own clip
-    if info.kind == .SCROLL_AREA && clips && element.decl.clip.vertical && visible {
+    if kind == .SCROLL_AREA && clips && element.decl.clip.vertical && visible {
         view: f32 = shown.w
         content_height: f32 = element.content_size.y
         if content_height > view + LAYOUT_EPSILON {
             width: f32 = ctx.style.metrics.scrollbar_width
             range: f32 = content_height - view
             bar: DrawInfo = {
+                section = element.decl.draw.section,
                 kind = .SCROLLBAR,
                 id = element.id,
                 rect = {shown.x + shown.z - width, shown.y, width, shown.w},
@@ -1099,14 +1207,28 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     }
 }
 
+// The state of a widget learns where its element is
+@(private)
+stateOfPlace :: proc(ctx: ^Context, element: ^Element, shown: Rect) {
+    state: ^WidgetState = ctx.placed_state if element.id == ctx.placed_id else stateFind(ctx, element.id)
+    if state == nil { return }
+    state.rect = shown
+    state.content_size = element.content_size * element.transform.factor if element.transform.active else element.content_size
+    state.zoom = element.child_transform.factor if element.child_transform.active else 1
+}
+
 // What the context knows of a widget that the declaration does not: the pointer, the keyboard and the fades
 @(private)
 drawInfoInteraction :: proc(ctx: ^Context, info: ^DrawInfo) {
-    if info.id == 0 { return }
-    if ctx.hover == info.id && (ctx.active == 0 || ctx.active == info.id) { info.flags += {.HOVERED} }
-    if ctx.active == info.id { info.flags += {.PRESSED} }
-    if ctx.focus == info.id { info.flags += {.FOCUSED} }
-    state: ^WidgetState = stateFind(ctx, info.id)
+    // a part looks like the widget it belongs to: hovered when that one is
+    id: Id = info.part.owner if info.part.owner != 0 else info.id
+    if id == 0 { return }
+    if ctx.hover == id && (ctx.active == 0 || ctx.active == id) { info.flags += {.HOVERED} }
+    if ctx.active == id { info.flags += {.PRESSED} }
+    if ctx.focus == id { info.flags += {.FOCUSED} }
+    // the parts of a widget come one after the other: its state is looked up once
+    if id != ctx.placed_id { ctx.placed_id, ctx.placed_state = id, stateFind(ctx, id) }
+    state: ^WidgetState = ctx.placed_state
     if state != nil {
         info.hover = state.hover
         info.press = state.press
@@ -1119,7 +1241,7 @@ textCommands :: proc(ctx: ^Context, element: ^Element, rect: Rect, clip_rect: Re
     data: ^TextData = &element.text
     visible: bool = !ctx.culling || RectOverlaps(transformRect(transform, rect), RectIntersect(transformRect(transform, clip_rect), {0, 0, ctx.screen.x, ctx.screen.y}))
     if !visible { return }
-    config: TextConfig = data.config
+    config: ^TextConfig = &data.config
     natural_height: f32 = data.preferred.y
     line_height: f32 = config.line_height if config.line_height > 0 else natural_height
     y: f32 = (line_height - natural_height) * 0.5
@@ -1136,14 +1258,22 @@ textCommands :: proc(ctx: ^Context, element: ^Element, rect: Rect, clip_rect: Re
         case .RIGHT:
         }
         text: string = data.text[line.start:line.start + line.length]
-        flags: Flags = {}
+        flags: Flags = config.flags
         if line.ellipsis {
             text = UiFormat(ctx, "%s...", text)
             flags += {.TRUNCATED}
         }
         // the selected part of the line is drawn under it
         selectLineCommand(ctx, element, line, {rect.x + offset, rect.y + y, line.width, natural_height})
-        layoutCommand(ctx, {kind = .DRAW, info = {
+        // written where it stays
+        if ctx.command_count >= len(ctx.commands) {
+            ctx.problems += {.COMMANDS_FULL}
+            return
+        }
+        command: ^Command = &ctx.commands[ctx.command_count]
+        ctx.command_count += 1
+        command.kind = .DRAW
+        command.info = {
             kind = config.kind,
             rect = {rect.x + offset, rect.y + y, line.width, natural_height},
             flags = flags,
@@ -1154,7 +1284,10 @@ textCommands :: proc(ctx: ^Context, element: ^Element, rect: Rect, clip_rect: Re
             color = config.color,
             user = config.user,
             tags = element.decl.draw.tags,
-        }})
+            section = element.decl.draw.section,
+            part = config.part,
+        }
+        if config.part.owner != 0 { drawInfoInteraction(ctx, &command.info) }
         y += line_height
     }
 }

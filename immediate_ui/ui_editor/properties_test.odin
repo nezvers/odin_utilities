@@ -1,0 +1,421 @@
+#+build !js
+package ui_editor
+
+// Where properties come from and how they are changed, the shared styles, and what a changed layout breaks in a program.
+
+import "core:strings"
+import "core:testing"
+import ui ".."
+import ui_default "../default_style"
+
+@(private = "file")
+Bench :: struct {
+    storage: ui.Storage(128, 256, 64, 4096),
+    ctx: ui.Context,
+    style: ui.Style,
+    project: Project,
+    document: ^Document,
+    history: History,
+    interpreter: Interpreter,
+}
+
+@(private = "file")
+benchMake :: proc(source: string, layout: string) -> ^Bench {
+    bench: ^Bench = new(Bench)
+    ui.UiInit(&bench.ctx, &bench.storage, proc(ctx: ^ui.Context, text: string, font_size: f32) -> ui.Vec2 { return {f32(len(text)) * 8, font_size} })
+    bench.document = ProjectAdd(&bench.project, "login.odin", source)
+    InterpreterInit(&bench.interpreter, &bench.project, layout)
+    SampleMake(&bench.interpreter)
+    show(bench)
+    return bench
+}
+
+@(private = "file")
+benchFree :: proc(bench: ^Bench) {
+    HistoryFree(&bench.history)
+    InterpreterFree(&bench.interpreter)
+    ProjectFree(&bench.project)
+    free(bench)
+}
+
+@(private = "file")
+show :: proc(bench: ^Bench) {
+    StylesForget(&bench.interpreter)
+    bench.style = ui_default.StyleMake()
+    SharedApply(&bench.project, &bench.style.parts)
+    ui.UiBegin(&bench.ctx, {}, 1.0 / 60, {400, 300}, &bench.style)
+    InterpreterRun(&bench.interpreter, &bench.ctx)
+    ui.UiEnd(&bench.ctx)
+}
+
+// A part of a widget: its box, or its text
+@(private = "file")
+partAt :: proc(bench: ^Bench, text: bool, names: ..string) -> PartRef {
+    node: int = NodePath(bench.document, LayoutFind(bench.document, bench.interpreter.layout), ..names)
+    for ref, i in bench.interpreter.element_nodes {
+        if ref.node == node && ref.document == bench.document && bench.ctx.elements[i].is_text == text {
+            part, _ := PartOf(&bench.interpreter, &bench.ctx, i)
+            return part
+        }
+    }
+    return {}
+}
+
+@(private = "file")
+expectOrigin :: proc(t: ^testing.T, part: PartRef, field: string, source: string, origin: Origin, loc := #caller_location) {
+    looked: PartRef = part
+    value, from := PropertyRead(&looked, field)
+    testing.expect_value(t, from, origin, loc = loc)
+    testing.expect_value(t, ValueSource(value), source, loc = loc)
+}
+
+@(test)
+test_a_property_says_who_gives_it :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    login, label: PartRef = partAt(bench, false, "card", "actions", "login"), partAt(bench, true, "card", "actions", "login")
+    testing.expect_value(t, login.style_name, "LOGIN")
+    testing.expect_value(t, login.path, "box")
+    testing.expect_value(t, login.shared, "button[PLAIN]")
+    testing.expect_value(t, login.widget_type, typeid_of(ui.ButtonStyle))
+    testing.expect_value(t, label.path, "label")
+    testing.expect_value(t, label.style_name, "LOGIN")
+    expectOrigin(t, login, "fill", "{role = .ACCENT}", .OWN)
+    expectOrigin(t, login, "width", "{kind = .FIXED, min = 120, max = 120}", .OWN)
+    expectOrigin(t, login, "direction", ".HORIZONTAL", .SHARED)
+    expectOrigin(t, login, "radius", "0", .DEFAULT)
+    expectOrigin(t, label, "ink", "{role = .ACCENT_TEXT}", .OWN)
+    // without a style of its own: the names of the shared one
+    cancel: PartRef = partAt(bench, true, "card", "actions", "cancel")
+    testing.expect_value(t, cancel.style_name, "")
+    testing.expect_value(t, cancel.path, "label")
+    testing.expect_value(t, cancel.shared, "button[PLAIN]")
+    card: PartRef = partAt(bench, false, "card")
+    testing.expect_value(t, card.path, "")
+    testing.expect_value(t, card.shared, "")
+    expectOrigin(t, card, "gap", "8", .OWN)
+    hint: PartRef = partAt(bench, true, "card", "hint")
+    expectOrigin(t, hint, "size", "0", .DEFAULT)
+}
+
+@(test)
+test_a_property_is_set_reset_and_set_to_zero :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    steps: int
+    step :: proc(t: ^testing.T, bench: ^Bench, part: PartRef, field: string, value: any, holds: string, loc := #caller_location) {
+        changed: PartRef = part
+        testing.expect_value(t, PropertySet(bench.document, &bench.history, "LoginLayout", &changed, field, value), StructureError.NONE, loc = loc)
+        testing.expect(t, sourceHolds(bench.document.source, holds), bench.document.source, loc = loc)
+        show(bench)
+        testing.expect_value(t, bench.interpreter.problem, "", loc = loc)
+    }
+    // a button without a style: one is made for it
+    step(t, bench, partAt(bench, true, "card", "actions", "cancel"), "size", f32(18), "CANCEL := ui.ButtonStyle{label = {size = 18}}")
+    cancel: PartRef = partAt(bench, true, "card", "actions", "cancel")
+    testing.expect_value(t, cancel.style_name, "CANCEL")
+    expectOrigin(t, cancel, "size", "18", .OWN)
+    // a zero that is meant, then a value again
+    step(t, bench, partAt(bench, false, "card"), "gap", f32(0), "    zero = {.GAP},\n}")
+    expectOrigin(t, partAt(bench, false, "card"), "gap", "0", .OWN)
+    step(t, bench, partAt(bench, false, "card"), "padding", ui.Padding{}, "    zero = {.PADDING, .GAP},\n}")
+    step(t, bench, partAt(bench, false, "card"), "gap", f32(3), "    zero = {.PADDING},\n    gap = 3,\n}")
+    // a state of a box
+    step(t, bench, partAt(bench, false, "card", "actions", "cancel"), "states.HOVER.fill", ui.Paint{role = .DANGER}, "box = {states = #partial {.HOVER = {fill = {role = .DANGER}}}}")
+    expectOrigin(t, partAt(bench, false, "card", "actions", "cancel"), "states.HOVER.fill", "{role = .DANGER}", .OWN)
+    step(t, bench, partAt(bench, false, "card", "actions", "cancel"), "states.PRESS.fill", ui.Paint{color = {1, 2, 3, 255}}, "{.HOVER = {fill = {role = .DANGER}}, .PRESS = {fill = {color = {1, 2, 3, 255}}}}")
+    // no call: the style is a constant of the program
+    step(t, bench, partAt(bench, false, "card", "actions", "cancel"), "width", ui.Fixed(90), "width = {kind = .FIXED, min = 90, max = 90}")
+    // the margin of a text, and one that is none on purpose
+    step(t, bench, partAt(bench, true, "card", "actions", "cancel"), "margin", ui.Padding{left = 3, right = -2}, "label = {size = 18, margin = {left = 3, right = -2}}")
+    step(t, bench, partAt(bench, true, "card", "actions", "cancel"), "margin", ui.Padding{}, "label = {size = 18, zero = {.MARGIN}}")
+    expectOrigin(t, partAt(bench, true, "card", "actions", "cancel"), "margin", "{}", .OWN)
+    testing.expect(t, StylePropertyReset(bench.document, &bench.history, "CANCEL", "label", "margin"))
+    steps = 10
+    testing.expect(t, StylePropertyReset(bench.document, &bench.history, "CARD", "", "padding"))
+    show(bench)
+    expectOrigin(t, partAt(bench, false, "card"), "padding", "{}", .DEFAULT)
+    testing.expect(t, !strings.contains(bench.document.source, "zero ="))
+    // each of them is one step
+    for Undo(bench.document, &bench.history) { steps -= 1 }
+    testing.expect_value(t, steps, -1)
+    testing.expect(t, bench.document.source == EXAMPLE)
+}
+
+@(test)
+test_a_shared_style_changes_every_widget_of_its_kind :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    cancel: PartRef = partAt(bench, true, "card", "actions", "cancel")
+    testing.expect_value(t, SharedPropertySet(&bench.project, bench.document, &bench.history, &cancel, "ink", ui.Paint{role = .DANGER}), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, "//ui:style\n@(rodata)\nSHARED_BUTTON := ui.ButtonStyle{label = {ink = {role = .DANGER}}}\n\n//ui:shared\nSharedStyles :: proc(parts: ^ui.PartStyles) {\n    ui.UiStyleOver(&parts.button[.PLAIN], &SHARED_BUTTON)\n}\n"), bench.document.source)
+    show(bench)
+    expectOrigin(t, partAt(bench, true, "card", "actions", "cancel"), "ink", "{role = .DANGER}", .SHARED)
+    expectOrigin(t, partAt(bench, true, "card", "actions", "login"), "ink", "{role = .ACCENT_TEXT}", .OWN)
+    // the same one again, then one more
+    testing.expect_value(t, SharedPropertySet(&bench.project, bench.document, &bench.history, &cancel, "size", f32(9)), StructureError.NONE)
+    testing.expect_value(t, strings.count(bench.document.source, "UiStyleOver"), 1)
+    login: PartRef = partAt(bench, false, "card", "actions", "login")
+    login.shared, login.path = "panel[CARD]", ""
+    testing.expect_value(t, SharedPropertySet(&bench.project, bench.document, &bench.history, &login, "gap", f32(2)), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, "SHARED_BUTTON)\n    ui.UiStyleOver(&parts.panel[.CARD], &SHARED_PANEL_CARD)\n}"), bench.document.source)
+    show(bench)
+    testing.expect_value(t, bench.style.parts.panel[.CARD].gap, 2)
+    for Undo(bench.document, &bench.history) {}
+    testing.expect(t, bench.document.source == EXAMPLE)
+}
+
+@(private = "file")
+MAIN :: "MainTheme"
+
+@(test)
+test_the_theme_of_a_project_is_changed_in_its_source :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    dark, light: ui_default.Theme = ui_default.THEME_DARK, ui_default.THEME_LIGHT
+    metrics: ui.Metrics = ui.DEFAULT_METRICS
+    apply :: proc(bench: ^Bench, dark: ^ui_default.Theme, light: ^ui_default.Theme, metrics: ^ui.Metrics) -> bool {
+        dark^, light^, metrics^ = ui_default.THEME_DARK, ui_default.THEME_LIGHT, ui.DEFAULT_METRICS
+        return ThemeApply(&bench.project, dark, metrics) && ThemeApply(&bench.project, light, metrics)
+    }
+    // the first theme of a project is the one of the program: with the name it is called by and the import it needs, one step
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, "MainTheme", "", true), StructureError.NONE)
+    testing.expect(t, Undo(bench.document, &bench.history) && bench.document.source == EXAMPLE)
+    testing.expect(t, Redo(bench.document, &bench.history))
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.max_radius", true, f32(4)), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, "import ui \"../..\"\nimport ui_default \"../../default_style\"\n"), bench.document.source)
+    testing.expect(t, sourceHolds(bench.document.source, "//ui:theme\nMainTheme :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {\n    theme.max_radius = 4\n}\n"), bench.document.source)
+    testing.expect(t, sourceHolds(bench.document.source, "//ui:theme_default\nDefaultTheme :: MainTheme\n"), bench.document.source)
+    testing.expect(t, apply(bench, &dark, &light, &metrics) && dark.max_radius == 4 && light.max_radius == 4)
+    // the same field again is the same line; a color is of one theme
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.max_radius", false, f32(0)), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.accent", true, ui.Color{1, 2, 3, 255}), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.accent", false, ui.Color{4, 5, 6, 255}), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "metrics.padding", false, ui.Vec2{12, 0}), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, "    theme.max_radius = 0\n    if theme.dark { theme.accent = {1, 2, 3, 255} }\n    if !theme.dark { theme.accent = {4, 5, 6, 255} }\n    metrics.padding = {12, 0}\n}"), bench.document.source)
+    testing.expect(t, apply(bench, &dark, &light, &metrics))
+    testing.expect_value(t, dark.max_radius, 0)
+    testing.expect_value(t, dark.accent, ui.Color{1, 2, 3, 255})
+    testing.expect_value(t, light.accent, ui.Color{4, 5, 6, 255})
+    testing.expect_value(t, metrics.padding, ui.Vec2{12, 0})
+    // taking one away leaves the other lines
+    testing.expect_value(t, ThemeReset(bench.document, &bench.history, MAIN, "theme.accent", true), StructureError.NONE)
+    testing.expect_value(t, ThemeReset(bench.document, &bench.history, MAIN, "theme.accent", true), StructureError.NOT_POSSIBLE)
+    testing.expect(t, sourceHolds(bench.document.source, "    theme.max_radius = 0\n    if !theme.dark { theme.accent"), bench.document.source)
+    // a program that never asks for it, and one that does
+    contract: Contract
+    defer ContractFree(&contract)
+    ContractTake(&contract, &bench.project)
+    count, _ := countOf(ProblemsFind(&bench.project, &contract, {{"main.odin", PROGRAM}}), .THEME_UNUSED)
+    testing.expect_value(t, count, 1)
+    with_call, _ := strings.replace_all(PROGRAM, "    print", "    login.DefaultTheme(&painter.theme, &style.metrics)\n    print", context.temp_allocator)
+    testing.expect_value(t, len(ProblemsFind(&bench.project, &contract, {{"main.odin", with_call}})), 0)
+    for Undo(bench.document, &bench.history) {}
+    testing.expect(t, bench.document.source == EXAMPLE)
+}
+
+@(test)
+test_changes_of_a_theme_wait_and_are_written_as_one_step :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    plain: ui.Metrics = ui.DEFAULT_METRICS
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, MAIN, "", true), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.max_radius", true, f32(4)), StructureError.NONE)
+    source: string = strings.clone(bench.document.source, context.temp_allocator)
+    draft: ^ThemeDraft = &bench.project.draft
+    draft.name = strings.clone(MAIN)
+    radius :: proc(bench: ^Bench) -> f32 {
+        theme, _ := ThemeMake(&bench.project, ui.DEFAULT_METRICS, "", true)
+        return theme.max_radius
+    }
+    set :: proc(draft: ^ThemeDraft, value: f32, again: bool = false) { DraftAdd(draft, "theme.max_radius", true, f32, value, again) }
+    testing.expect(t, !DraftChanges(&bench.project, plain))
+    set(draft, 9)
+    set(draft, 12, true)
+    testing.expect_value(t, draft.done, 1)
+    testing.expect(t, DraftChanges(&bench.project, plain) && radius(bench) == 12 && bench.document.source == source)
+    // back to what it is: nothing to apply
+    set(draft, 4)
+    testing.expect(t, !DraftChanges(&bench.project, plain))
+    // the line taken away, then what is built in is set by hand: it is the last that counts
+    DraftAdd(draft, "theme.max_radius", true, f32, nil)
+    testing.expect(t, DraftChanges(&bench.project, plain))
+    testing.expect_value(t, radius(bench), ui_default.THEME_DARK.max_radius)
+    set(draft, 6)
+    // a color is of the dark or of the light one
+    DraftAdd(draft, "theme.accent", false, ui.Color, ui.Color{1, 2, 3, 255})
+    dark, _ := ThemeMake(&bench.project, plain, "", true)
+    light, _ := ThemeMake(&bench.project, plain, "", false)
+    testing.expect_value(t, dark.accent, ui_default.THEME_DARK.accent)
+    testing.expect_value(t, light.accent, ui.Color{1, 2, 3, 255})
+    // written into a copy: the first one stays
+    from: int = bench.history.done
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, "NightTheme", MAIN), StructureError.NONE)
+    testing.expect_value(t, DraftWrite(bench.document, &bench.history, draft, "NightTheme", from), StructureError.NONE)
+    DraftClear(draft)
+    testing.expect(t, sourceHolds(bench.document.source, "    theme.max_radius = 4\n}\n\n//ui:theme\nNightTheme :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {\n    theme.max_radius = 6\n    if !theme.dark { theme.accent = {1, 2, 3, 255} }\n}\n"), bench.document.source)
+    testing.expect_value(t, radius(bench), 4)
+    // the program gets the other one by the name it calls already
+    testing.expect_value(t, ThemeDefaultSet(bench.document, &bench.history, "NightTheme"), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, "DefaultTheme :: NightTheme\n") && radius(bench) == 6)
+    Undo(bench.document, &bench.history)
+    Undo(bench.document, &bench.history)
+    testing.expect(t, bench.document.source == source)
+    testing.expect_value(t, ThemeNameOf("night shift 2"), "NightShift2Theme")
+    testing.expect_value(t, ThemeNameOf("DarkTheme"), "DarkTheme")
+    testing.expect_value(t, ThemeNameOf(" 3-!"), "")
+}
+
+@(test)
+test_a_section_of_a_layout_gets_a_theme :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, "WarningTheme"), StructureError.NONE)
+    source: string = strings.clone(bench.document.source, context.temp_allocator)
+    at :: proc(bench: ^Bench, names: ..string) -> int { return NodePath(bench.document, LayoutFind(bench.document, "LoginLayout"), ..names) }
+    set :: proc(bench: ^Bench, node: int, name: string) -> SectionChange {
+        change, error := SectionSet(bench.document, &bench.history, "LoginLayout", node, name)
+        return change if error == .NONE else .NONE
+    }
+    // one of two buttons, by the names it had
+    testing.expect_value(t, set(bench, at(bench, "card", "actions", "login"), "WarningTheme"), SectionChange.WRAPPED)
+    testing.expect(t, sourceHolds(bench.document.source, "            if ui_default.UiThemed(ctx, WarningTheme) {\n                s.login = ui.UiButton("), bench.document.source)
+    testing.expect(t, SectionOf(bench.document, at(bench, "card", "actions", "login")) != NODE_NONE)
+    testing.expect_value(t, SectionOf(bench.document, at(bench, "card", "actions", "cancel")), NODE_NONE)
+    count, _ := countOf(ProblemsFind(&bench.project), .THEME_MISSING)
+    testing.expect_value(t, count, 0)
+    testing.expect_value(t, set(bench, at(bench, "card", "actions", "login"), "GoneTheme"), SectionChange.NAMED)
+    count, _ = countOf(ProblemsFind(&bench.project), .THEME_MISSING)
+    testing.expect_value(t, count, 1)
+    testing.expect_value(t, set(bench, at(bench, "card", "actions", "login"), ""), SectionChange.UNWRAPPED)
+    testing.expect(t, bench.document.source == source, bench.document.source)
+    // the whole layout
+    root: int = LayoutFind(bench.document, "LoginLayout").root
+    testing.expect_value(t, set(bench, root, "WarningTheme"), SectionChange.WRAPPED)
+    testing.expect(t, sourceHolds(bench.document.source, "    if ui_default.UiThemed(ctx, WarningTheme) {\n        if ui.UiContainer(ctx, \"card\""), bench.document.source)
+    testing.expect_value(t, set(bench, LayoutFind(bench.document, "LoginLayout").root, ""), SectionChange.UNWRAPPED)
+    testing.expect(t, bench.document.source == source, bench.document.source)
+    for Undo(bench.document, &bench.history) {}
+    testing.expect(t, bench.document.source == EXAMPLE)
+}
+
+@(test)
+test_a_line_of_the_theme_that_is_not_understood_is_kept_and_named :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    ProjectAdd(&project, "p.odin", "package p\n//ui:theme\nT :: proc(t: ^d.Theme, m: ^ui.Metrics) {\n    t.rounding = 0.5\n    t.press += 1\n    if t.dark { t.hover = 0.2; run() }\n}\n")
+    theme: ui_default.Theme = ui_default.THEME_DARK
+    metrics: ui.Metrics = ui.DEFAULT_METRICS
+    testing.expect(t, ThemeApply(&project, &theme, &metrics))
+    testing.expect_value(t, theme.rounding, 0.5)
+    count, line := countOf(ProblemsFind(&project), .LOCKED)
+    testing.expect_value(t, count, 2)
+    testing.expect_value(t, line, 6)
+}
+
+@(test)
+test_a_number_never_becomes_the_zero_below_zero :: proc(t: ^testing.T) {
+    value: f32 = 1
+    testing.expect(t, numberTake(&value, -0.2, 1))
+    testing.expect(t, isZero(value))
+    testing.expect(t, !numberTake(&value, -0.4, 1))
+}
+
+@(private = "file")
+PROGRAM :: `package main
+
+import ui "ui"
+import login "login"
+
+frame :: proc(ctx: ^ui.Context, style: ^ui.Style, app: ^App) {
+    app.login.busy = app.waiting
+    login.LoginLayout(ctx, &app.login)
+    if app.login.login { start(app) }        // login is what it is about: "login"
+    app.login.cancel = false
+    ui.UiFocusSet(ctx, ui.UiIdPath("card", "actions", "cancel"))
+    print("cancel")
+}
+`
+
+@(private = "file")
+countOf :: proc(problems: []Problem, kind: ProblemKind) -> (count: int, line: int) {
+    for problem in problems {
+        if problem.kind == kind {
+            count += 1
+            line = problem.line
+        }
+    }
+    return
+}
+
+@(test)
+test_what_the_program_loses_is_found :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    contract: Contract
+    defer ContractFree(&contract)
+    ContractTake(&contract, &bench.project)
+    program: []ProgramFile = {{"main.odin", PROGRAM}}
+    testing.expect_value(t, len(ProblemsFind(&bench.project, &contract, program)), 0)
+    layout :: proc(bench: ^Bench) -> ^LayoutFunction { return LayoutFind(bench.document, "LoginLayout") }
+
+    // the button goes: its result is read, its name is not used
+    NodeRemove(bench.document, &bench.history, NodePath(bench.document, layout(bench), "card", "actions", "login"))
+    problems: []Problem = ProblemsFind(&bench.project, &contract, program)
+    count, line := countOf(problems, .RESULT_LOST)
+    testing.expect_value(t, count, 1)
+    testing.expect_value(t, line, 9)
+    testing.expect_value(t, len(problems), 1)
+    // through another name, in another file, and a field of the same name of something else
+    other: string = "package main\nafter :: proc(state: ^login.LoginState, window: ^Window) {\n    again := state\n    if again.login {}\n    if window.login {}\n}\n"
+    count, _ = countOf(ProblemsFind(&bench.project, &contract, {{"main.odin", PROGRAM}, {"other.odin", other}}), .RESULT_LOST)
+    testing.expect_value(t, count, 2)
+    Undo(bench.document, &bench.history)
+
+    // the other one: its name is used, its result is only written by the program
+    NodeRemove(bench.document, &bench.history, NodePath(bench.document, layout(bench), "card", "actions", "cancel"))
+    problems = ProblemsFind(&bench.project, &contract, program)
+    count, line = countOf(problems, .ELEMENT_LOST)
+    testing.expect_value(t, count, 1)
+    testing.expect_value(t, line, 11)
+    testing.expect_value(t, len(problems), 1)
+    Undo(bench.document, &bench.history)
+
+    // the function gets another name, or another state
+    replace :: proc(bench: ^Bench, old: string, new: string) {
+        at: int = strings.index(bench.document.source, old)
+        SourceReplace(bench.document, &bench.history, {at, at + len(old)}, new)
+    }
+    replace(bench, "LoginLayout ::", "EnterLayout ::")
+    problems = ProblemsFind(&bench.project, &contract, program)
+    count, line = countOf(problems, .LAYOUT_LOST)
+    testing.expect_value(t, count, 1)
+    testing.expect_value(t, line, 8)
+    Undo(bench.document, &bench.history)
+    replace(bench, "s: ^LoginState) {", "s: ^OtherState) {")
+    count, _ = countOf(ProblemsFind(&bench.project, &contract, program), .SIGNATURE)
+    testing.expect_value(t, count, 1)
+    Undo(bench.document, &bench.history)
+
+    // a shared style that the program never asks for
+    cancel: PartRef = partAt(bench, true, "card", "actions", "cancel")
+    SharedPropertySet(&bench.project, bench.document, &bench.history, &cancel, "size", f32(9))
+    count, _ = countOf(ProblemsFind(&bench.project, &contract, program), .SHARED_UNUSED)
+    testing.expect_value(t, count, 1)
+    with_call, _ := strings.replace_all(PROGRAM, "    print", "    login.SharedStyles(&style.parts)\n    print", context.temp_allocator)
+    testing.expect_value(t, len(ProblemsFind(&bench.project, &contract, {{"main.odin", with_call}})), 0)
+}
+
+@(test)
+test_problems_inside_of_a_layout_are_found :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    ProjectAdd(&project, "p.odin", "package p\nS :: struct { on: bool }\n//ui:style\nT := ui.TextStyle{}\n//ui:layout\nL :: proc(c: ^ui.Context, s: ^S) {\n    s.off = ui.UiButton(c, \"a\", style = &T)\n    ui.UiButton(c, \"a\", style = &NONE)\n    if s.gone { OtherLayout(c, s) }\n    // s.comment\n    ui.UiText(c, \"x\", \"s.text\")\n    run()\n}\n")
+    ProjectAdd(&project, "q.odin", "package p\nbroken :: proc( {")
+    problems: []Problem = ProblemsFind(&project)
+    expected: [ProblemKind][2]int = #partial {.SYNTAX = {1, 1}, .NAME_TWICE = {1, 8}, .LOCKED = {1, 12}, .STYLE_MISSING = {1, 8}, .STYLE_TYPE = {1, 7}, .FIELD_MISSING = {2, 9}, .LAYOUT_MISSING = {1, 9}}
+    for kind in ProblemKind {
+        count, line := countOf(problems, kind)
+        testing.expectf(t, count == expected[kind][0] && line == expected[kind][1], "%v: %d, last on line %d", kind, count, line)
+    }
+}

@@ -94,6 +94,9 @@ StyleKind :: enum u8 {
     CUSTOM,             // DrawInfo.custom is called instead of a table entry
     FILL,               // a plain rectangle in `color` (the ground of a piece of text)
     EDIT_COVER,         // edit mode (edit.odin): a veil over the element under the pointer, rect = the element, flags SELECTED for the picked one; the last commands of the frame
+    PART_BOX,           // a box of a layout function or of a widget made of parts (part_style.odin): part.own and part.base are ^BoxStyle
+    PART_TEXT,          // one line of a text of them: ^TextStyle
+    PART_ICON,          // an icon of them: ^IconStyle
 }
 
 Flag :: enum u8 {
@@ -135,6 +138,7 @@ DrawInfo :: struct {
     scroll: f32,            // text field: how many pixels the text is moved to the left, so that a text longer than the field shows the part with the caret (the style clips to the field)
     anchor: int,            // text field: the other end of the selection (the same as `cursor`: nothing is selected)
     tags: [DRAW_TAGS]Id,    // the tags that were pushed when the widget was declared, the innermost first (UiPushTag); DrawInfoHasTag
+    section: u8,            // the section of the ui with a theme of its own it was declared in (Context.section), 0: none
     values: []f32,          // plots: the numbers (they have to live until the frame is rendered)
     color: Color,           // swatches and colored text
     texture: u32,           // GLYPH: the program's picture (a handle of the glue), 0: none
@@ -142,6 +146,7 @@ DrawInfo :: struct {
     icon: Icon,             // buttons, chips: a picture before the name (NONE: no picture)
     custom: StyleProc,      // kind == .CUSTOM: the user's own draw proc
     user: rawptr,           // anything of the user: it is passed through to the style
+    part: PartInfo,         // the styles of a part and the widget it belongs to (part_style.odin); a widget made of parts has them on its own command too
 }
 
 // Draws one element. `ctx.user` is where a glue keeps its painter (the thing that knows the framework).
@@ -179,5 +184,6 @@ Style :: struct {
     // the theme of an area). nil: nothing to do.
     before_draw: proc(ctx: ^Context, info: ^DrawInfo),
     metrics: Metrics,
+    parts: PartStyles,               // the shared styles of the widgets that are made of parts (part_style.odin)
     extensions: StyleExtensions,     // the tables of widget families: ui_graph.StyleOf, ui_timeline.StyleOf (extension.odin)
 }

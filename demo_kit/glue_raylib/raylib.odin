@@ -280,8 +280,8 @@ shutdown :: proc(backend: ^kit.Backend) {
 @(private)
 beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, delta_time: f32) {
     state: ^State = cast(^State)backend.state
-    if rl.WindowShouldClose() { return false, 0 }
     input^ = {}
+    input.close = rl.WindowShouldClose()        // true for one frame: raylib takes the request back when it reads the events
     if rl.IsFileDropped() {
         files: rl.FilePathList = rl.LoadDroppedFiles()
         for i in 0 ..< int(files.count) { kit.DropPush(backend, string(files.paths[i])) }

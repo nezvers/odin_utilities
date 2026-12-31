@@ -4,7 +4,6 @@ package ui_default
 // The style without a window: a frame with the widgets of the library is rendered into a painter that only writes down what it was asked to draw. The pictures of the
 // demos check how it looks; this checks that every kind draws, with and without icons, in both themes, and leaves the painter as it found it.
 
-import "core:fmt"
 import "core:math"
 import "core:testing"
 import ui ".."
@@ -380,58 +379,75 @@ test_icons_of_the_ui_have_their_lucide_pictures :: proc(t: ^testing.T) {
     }
 }
 
+// What a program changes for a section of its ui
+@(private = "file")
+LoudTheme :: proc(theme: ^Theme, metrics: ^ui.Metrics) {
+    theme.text = {200, 10, 20, 255} if theme.dark else {90, 10, 20, 255}
+    metrics.control_height = 50
+}
+
+@(private = "file")
+QuietTheme :: proc(theme: ^Theme, metrics: ^ui.Metrics) { theme.text_dim = {1, 2, 3, 255} }
+
 @(test)
-test_an_area_is_drawn_in_its_own_theme :: proc(t: ^testing.T) {
+test_a_section_has_a_theme_of_its_own :: proc(t: ^testing.T) {
     Test :: struct {
         storage: ui.Storage(128, 256, 64, 2048),
         ctx: ui.Context,
         style: ui.Style,
         painter: Painter,
         recorder: Recorder,
+        sepia: Theme,
+        height: [3]f32,         // of a button before, inside and after
     }
     test: ^Test = new(Test)
     defer free(test)
     recorderPainter(&test.painter, &test.recorder, THEME_DARK, false)
     test.style = StyleMake()
+    test.sepia = THEME_LIGHT
+    test.sepia.text = {91, 70, 54, 255}
     ui.UiInit(&test.ctx, &test.storage, Measure, &test.painter)
     frame :: proc(test: ^Test) {
         test.recorder = {wanted = {0 = "before", 1 = "inside", 2 = "deeper", 3 = "after", 4 = "other"}}
         ui.UiBegin(&test.ctx, {mouse_position = {-100, -100}}, 1.0 / 60, {800, 600}, &test.style)
         if ui.UiWindow(&test.ctx, "window", {0, 0}, {ui.Fixed(400), {}}) {
             ui.UiLabel(&test.ctx, "before")
-            if ui.UiTagged(&test.ctx, ThemeAreaTag(0)) {
+            ui.UiButton(&test.ctx, "first")
+            if UiThemed(&test.ctx, LoudTheme) {
                 ui.UiLabel(&test.ctx, "inside")
-                if ui.UiTagged(&test.ctx, "flat") {
-                    if ui.UiPanel(&test.ctx, "panel") { ui.UiLabel(&test.ctx, "deeper") }
-                }
+                ui.UiButton(&test.ctx, "second")
+                // in a section, and under more tags than a draw command carries
+                if ui.UiTagged(&test.ctx, "a") { if ui.UiTagged(&test.ctx, "b") { if ui.UiTagged(&test.ctx, "c") { if ui.UiTagged(&test.ctx, "d") {
+                    if UiThemed(&test.ctx, QuietTheme) { if ui.UiPanel(&test.ctx, "panel") { ui.UiLabel(&test.ctx, "deeper") } }
+                } } } }
             }
             ui.UiLabel(&test.ctx, "after")
-            if ui.UiTagged(&test.ctx, ThemeAreaTag(2)) { ui.UiLabelDim(&test.ctx, "other") }
+            ui.UiButton(&test.ctx, "third")
+            if UiThemedAs(&test.ctx, &test.sepia) { ui.UiLabel(&test.ctx, "other") }
+            // the same theme at another place is not made again
+            if UiThemed(&test.ctx, LoudTheme) { ui.UiSpacer(&test.ctx) }
         }
         ui.UiEnd(&test.ctx)
         ui.UiRender(&test.ctx)
+        for name, i in ([3]string{"first", "second", "third"}) {
+            rect, _ := ui.UiElementRect(&test.ctx, ui.UiIdPath("window", name))
+            test.height[i] = rect.w
+        }
     }
-    // no area is set: the tags mean nothing
-    for _ in 0 ..< 2 { frame(test) }
-    for i in 0 ..< 4 { testing.expect_value(t, test.recorder.colors[i], THEME_DARK.text) }
-    sepia: Theme = THEME_LIGHT
-    sepia.text, sepia.text_dim = {91, 70, 54, 255}, {140, 120, 100, 255}
-    ThemeAreaSet(&test.painter, 0, sepia)
-    ThemeAreaSet(&test.painter, 2, THEME_LIGHT)
-    frame(test)
-    testing.expect_value(t, test.recorder.colors[0], THEME_DARK.text)
-    testing.expect_value(t, test.recorder.colors[1], sepia.text)
-    testing.expect_value(t, test.recorder.colors[2], sepia.text)
-    testing.expect_value(t, test.recorder.colors[3], THEME_DARK.text)
-    testing.expect_value(t, test.recorder.colors[4], THEME_LIGHT.text_dim)
-    // after the frame the painter has its own theme again
-    testing.expect_value(t, test.painter.theme.text, THEME_DARK.text)
-    testing.expect_value(t, test.painter.area_now, 0)
-    ThemeAreaClear(&test.painter, 0)
-    frame(test)
-    testing.expect_value(t, test.recorder.colors[1], THEME_DARK.text)
-    testing.expect_value(t, test.recorder.colors[4], THEME_LIGHT.text_dim)
-    testing.expect_value(t, ui.UiProblems(&test.ctx), ui.Problems{})
+    for dark in ([2]bool{true, false}) {
+        test.painter.theme = THEME_DARK if dark else THEME_LIGHT
+        text: ui.Color = test.painter.theme.text
+        loud: ui.Color = {200, 10, 20, 255} if dark else {90, 10, 20, 255}
+        for _ in 0 ..< 2 { frame(test) }
+        for wanted, i in ([5]ui.Color{text, loud, loud, text, test.sepia.text}) { testing.expect_value(t, test.recorder.colors[i], wanted) }
+        testing.expect_value(t, test.height, [3]f32{28, 50, 28})
+        testing.expect_value(t, test.ctx.section_count, 3)
+        testing.expect_value(t, test.painter.sections[1].theme.text_dim, ui.Color{1, 2, 3, 255})
+        // after the frame the painter and the style have their own again
+        testing.expect_value(t, test.painter.theme.text, text)
+        testing.expect_value(t, test.style.metrics, ui.DEFAULT_METRICS)
+        testing.expect_value(t, ui.UiProblems(&test.ctx), ui.Problems{})
+    }
 }
 
 @(test)
@@ -588,103 +604,20 @@ test_a_dropdown_item_draws_the_part_that_matched_in_the_strong_face :: proc(t: ^
 }
 
 @(test)
-test_the_style_editor_loads_saves_and_deletes_styles_edits_fields_and_picks_elements :: proc(t: ^testing.T) {
-    Test :: struct {
-        storage: ui.Storage(1024, 2048, 256, 16384),
-        ctx: ui.Context,
-        style: ui.Style,
-        painter: Painter,
-        recorder: Recorder,
-        editor: StyleEditor,
-        memory: MemoryStyles,
-        store: StyleStore,
-        clicked: int,
-        changed: int,
-    }
-    test: ^Test = new(Test)
-    defer free(test)
-    recorderPainter(&test.painter, &test.recorder, THEME_DARK, false)
-    test.style = StyleMake()
-    ui.UiInit(&test.ctx, &test.storage, Measure, &test.painter)
-    test.store = MemoryStyleStoreMake(&test.memory)
-    StyleEditorInit(&test.editor, THEME_DARK)
-    test.editor.name_length = copy(test.editor.name[:], "mine")
-    frame :: proc(test: ^Test, input: ui.Input) {
-        ui.UiBegin(&test.ctx, input, 1.0 / 60, {1000, 900}, &test.style)
-        ui.ElementOpen(&test.ctx, {id = 7, layout = {size = {ui.Fixed(60), ui.Fixed(20)}}, draw = {kind = .BUTTON, name = "page"}})
-        ui.ElementClose(&test.ctx)
-        if UiStyleEditor(&test.ctx, &test.editor, &test.store) { test.changed += 1 }
-        ui.UiEnd(&test.ctx)
-        ui.UiRender(&test.ctx)
-    }
-    pointer :: proc(position: ui.Vec2, down: bool = false, pressed: bool = false, released: bool = false) -> ui.Input {
-        return {mouse_position = position, mouse_down = down, mouse_pressed = pressed, mouse_released = released}
-    }
-    click :: proc(test: ^Test, path: ..string) -> bool {
-        id: ui.Id = ui.UiIdPath(..path)
-        rect, found := ui.UiElementRect(&test.ctx, id)
-        if !found || rect.z <= 0 { return false }
-        at: ui.Vec2 = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}
-        frame(test, pointer(at))
-        frame(test, pointer(at, true, true))
-        frame(test, pointer(at, false, false, true))
-        frame(test, pointer({-50, -50}))
-        return true
-    }
-    for _ in 0 ..< 4 { frame(test, pointer({-50, -50})) }
-    // a style is saved under the name in the box, then listed
-    testing.expect(t, click(test, STYLE_EDITOR_TITLE, "Save"), "the Save button is there")
-    testing.expect_value(t, test.memory.count, 1)
-    testing.expect(t, test.memory.themes[0] == THEME_DARK)
-    // a field is edited: the number slider of border_width, by a click in the middle of it (the range of the field is 0 .. 6)
-    test.editor.selected = ThemeFieldFind("border_width")
-    for _ in 0 ..< 3 { frame(test, pointer({-50, -50})) }
-    full: string = fmt.tprintf("border_width##number%d", test.editor.selected)
-    rect, found := ui.UiElementRect(&test.ctx, ui.UiIdPath(STYLE_EDITOR_TITLE, full))
-    testing.expect(t, found && rect.z > 0, "the slider of a number field")
-    middle: ui.Vec2 = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}
-    frame(test, pointer(middle))
-    frame(test, pointer(middle, true, true))
-    frame(test, pointer(middle, false, false, true))
-    testing.expect(t, test.changed > 0 && abs(test.editor.theme.border_width - 3) < 0.4, "the slider changed the theme")
-    // loading the saved style brings the old value back
-    frame(test, pointer({-50, -50}))
-    testing.expect(t, click(test, STYLE_EDITOR_TITLE, "Load"))
-    testing.expect_value(t, test.editor.theme.border_width, THEME_DARK.border_width)
-    // delete takes it out of the list
-    testing.expect(t, click(test, STYLE_EDITOR_TITLE, "Delete"))
-    testing.expect_value(t, test.memory.count, 0)
-    for _ in 0 ..< 2 { frame(test, pointer({-50, -50})) }
-    testing.expect_value(t, test.editor.names.count, 0)
-    // edit mode: the toggle turns the mask on, the element under the pointer is covered and a press picks it and puts the fields it uses first
-    testing.expect(t, click(test, STYLE_EDITOR_TITLE, "Pick element"))
-    testing.expect(t, test.editor.pick && test.ctx.edit.on)
-    testing.expect(t, test.ctx.edit.panel.z > 100 && test.ctx.edit.panel.w > 100, "the panel is the window: the library found its rectangle")
-    page: ui.Vec2 = {30, 10}
-    frame(test, pointer(page))
-    hover, hovering := ui.UiEditHover(&test.ctx)
-    testing.expect(t, hovering && hover.kind == .BUTTON, "the element under the pointer")
-    // the cover is behind the editing panel: it comes before the first command of the window in the list, and the panel is drawn over it
-    window: ui.Id = ui.UiId(&test.ctx, STYLE_EDITOR_TITLE)
-    cover_at, window_at: int = -1, -1
-    for command, i in ui.UiCommands(&test.ctx) {
-        if command.kind == .DRAW && command.info.kind == .EDIT_COVER && cover_at < 0 { cover_at = i }
-        if command.kind == .DRAW && command.info.id == window && window_at < 0 { window_at = i }
-    }
-    testing.expect(t, cover_at >= 0 && window_at > cover_at, "the cover is drawn behind the editor")
-    frame(test, pointer(page, true, true))
-    frame(test, pointer(page, false, false, true))
-    picked, was_picked := ui.UiEditPicked(&test.ctx)
-    testing.expect(t, was_picked && picked.kind == .BUTTON)
-    testing.expect(t, styleFieldUsed(.BUTTON, "control_hover") && !styleFieldUsed(.BUTTON, "scrim") && styleFieldUsed(.EDIT_COVER, "edit_overlay"))
-    // a panel that the style draws as a well (the code block) lists the radius of the controls, not the one of the panels; a plain panel the other way round
-    testing.expect(t, styleFieldUsed(.PANEL, "max_radius", "code") && !styleFieldUsed(.PANEL, "panel_max_radius", "code") && styleFieldUsed(.PANEL, "panel_max_radius", "") && styleFieldUsed(.PANEL, "panel_max_radius", "something else"))
-    testing.expect(t, THEME_DARK.edit_overlay.a == 6 && THEME_LIGHT.edit_overlay.a == 6, "the veil is half of what it was")
-    // the cover is drawn in the color of the theme: the last rectangle of the frame is the picked one in `edit_selected`
-    testing.expect_value(t, test.recorder.fill_count > 0, true)
-    // off again: no mask
-    testing.expect(t, click(test, STYLE_EDITOR_TITLE, "Pick element"))
-    testing.expect(t, !test.editor.pick && !test.ctx.edit.on)
+test_a_memory_store_saves_loads_and_deletes_a_style :: proc(t: ^testing.T) {
+    memory: ^MemoryStyles = new(MemoryStyles)
+    defer free(memory)
+    store: StyleStore = MemoryStyleStoreMake(memory)
+    theme: Theme = THEME_DARK
+    theme.border_width = 3
+    testing.expect(t, store.save(&store, "mine", &theme))
+    testing.expect_value(t, memory.count, 1)
+    loaded: Theme = THEME_LIGHT
+    testing.expect(t, store.load(&store, "mine", &loaded))
+    testing.expect(t, loaded == theme)
+    testing.expect(t, store.delete(&store, "mine"))
+    testing.expect_value(t, memory.count, 0)
+    testing.expect(t, !store.load(&store, "mine", &loaded))
 }
 
 @(private = "file")

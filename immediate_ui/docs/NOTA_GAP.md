@@ -53,7 +53,7 @@ The demo `nota` (`demo_common/demo_nota.odin`) recreates four screens (arrangeme
 | Node graph nodes with an on/off switch in the header, CV ports (diamond), edge colours by signal kind, a minimap | `ModularView` | `UiGraph` (round pins, no header widgets) | medium |
 
 ## Look
-- Nota's skin system (`Skins`, accent colours, `token-roles.json`): `immediate_ui` has `ThemeFromAccent` and the style editor; no skin files with fonts.
+- Nota's skin system (`Skins`, accent colours, `token-roles.json`): `immediate_ui` has `ThemeFromAccent` and saved styles; no skin files with fonts.
 - Hatched fills (modulation), dashed rings (channel marks), inner clipping of rounded borders (`BorderInnerClip`): a pattern fill and a clip to a rounded rectangle are missing in the painter.
 
 ## Order that gives the most

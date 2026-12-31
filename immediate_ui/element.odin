@@ -38,7 +38,7 @@ SizingKind :: enum u8 {
     FIT,        // as big as the children (or the text) need, between min and max
     GROW,       // takes what the parent has left, between min and max
     FIXED,      // exactly this
-    PERCENT,    // a part of the parent (0..1) after its padding and gaps
+    PERCENT,    // a part of the parent (0..1) after its padding and gaps, at least `min`, and at least `rest` of the parent is left over
 }
 
 SizingAxis :: struct {
@@ -46,6 +46,7 @@ SizingAxis :: struct {
     min: f32,
     max: f32,           // 0 means no limit
     percent: f32,
+    rest: f32,          // PERCENT only: the fill of a slider stops this far from the end
     shrink: i8,         // when the container is too small: the elements with the lowest number shrink first, the others only once those are at their minimum (default 0)
 }
 
@@ -94,10 +95,12 @@ ChildAlign :: struct {
 Layout :: struct {
     size: Size,
     padding: Padding,
+    margin: Padding,                // free room around the element, outside of its box: the parent counts it, the drawing and the pointer do not. As in CSS it is not merged with the one of a neighbor, and one below zero pulls
     gap: f32,                       // between the children
     align: ChildAlign,              // where the children sit in the space that is left
     direction: LayoutDirection,
     exact: bool,                    // the padding and the gap are what they say, also zero: without it a layout with no padding and no gap gets the ones of the style (panels, windows) or the gap (rows, columns)
+    narrow: bool,                   // the children do not keep it from getting narrower, they stick out then: the box of a widget that takes the width it is given, whatever its text is
 }
 
 // Where on the parent / on the floating element the two are joined: (LEFT, BOTTOM) of the parent on (LEFT, TOP) of the element puts it under
@@ -142,6 +145,7 @@ Floating :: struct {
 // of ordinary children cost. A size that grows or is a percent takes the size of the parent.
 Absolute :: struct {
     enabled: bool,
+    anchor: AttachPoint,            // where on the parent, and the same point of the child, the two are joined (RIGHT_CENTER: at the right edge, in the middle)
     offset: Vec2,
 }
 
@@ -179,7 +183,6 @@ HitKinds :: bit_set[HitKind; u8]
 Decl :: struct {
     id: Id,                         // 0: anonymous (cannot be looked up, no state)
     layout: Layout,
-    floating: Floating,
     absolute: Absolute,
     zoom: f32,                      // 0 or 1: none. Else the children are laid out in logical units (the room they have is the size of this element divided by `zoom`, the origin is its top left corner)
                                     // and everything of them is shown `zoom` times bigger around that corner: drawing (through Style.zoom), hit boxes and UiElementRect are in screen space.
@@ -188,6 +191,7 @@ Decl :: struct {
     aspect_ratio: f32,              // width / height, 0 for none
     hit: HitKinds,
     cursor: Cursor,                 // while the pointer is over it (an interactive element)
+    floating: Floating,
     draw: DrawInfo,                 // what the style gets (rect, id and the interaction flags are filled by the context)
 }
 
@@ -209,6 +213,9 @@ TextConfig :: struct {
     kind: StyleKind,    // .LABEL when left as it is
     color: Color,       // alpha 0: the color of the style
     user: rawptr,
+    part: PartInfo,     // a text of a layout function (part_style.odin)
+    flags: Flags,       // the flags of the widget it is a part of
+    margin: Padding,    // free room around the text (Layout.margin)
     continues: bool,    // this text goes on the text before it after a break of the line (a paragraph made of several texts): a copy of a selection joins them with a space
 }
 
@@ -239,15 +246,18 @@ TextData :: struct {
 // ------------------------------------------------------------------------------------------------------------------------
 // What the context keeps of an element during one frame
 
+// The order of the fields is the order of their use: the passes of the layout walk over the children of every element again and again and read only the first lines of the cache of each
+// (up to Decl.absolute). An element is ten lines long, and with the sizes at its end the walks were a third of a frame.
 Element :: struct {
-    id: Id,
-    decl: Decl,
-    is_text: bool,
-    text: TextData,
     size: Vec2,
     min_size: Vec2,
     children_start: i32,            // into Context.children
     children_count: i32,
+    flow_count: i32,                // the children that take room: not the absolute ones
+    is_text: bool,
+    breaks: bool,                   // a text that gets narrower with its container (WORDS, TRUNCATE)
+    decl: Decl,
+    id: Id,
     floating_children: i32,
     parent: i32,
     clip: i32,                      // the element that clips this one, -1 for none
@@ -257,6 +267,7 @@ Element :: struct {
     content_size: Vec2,             // a clipping container: how big its children are together
     transform: Transform,           // the zoom it was placed in (inactive: none): its rect is on the screen, its place and size are in logical units of this
     child_transform: Transform,     // the zoom of its children: the same, or the one of the container when this one is zoomed (a floating child is placed in it)
+    text: TextData,                 // of a text, else what an earlier frame left
 }
 
 @(private)
@@ -369,6 +380,9 @@ Input :: struct {
     mouse_down: bool,               // the left button is held
     mouse_pressed: bool,            // went down this frame
     mouse_released: bool,           // went up this frame
+    middle_down: bool,              // the middle button is held: no widget of the library uses it, a view may be moved with it
+    middle_pressed: bool,           // went down this frame
+    right_pressed: bool,            // the right button went down this frame: for the menu of what is under the pointer (UiContextMenu)
     wheel: Vec2,                    // scrolled lines this frame, up is positive
     keys: Keys,                     // pressed this frame (key repeat counts)
     modifiers: Modifiers,           // held now

@@ -109,6 +109,7 @@ State :: struct {
     replies: int,
     // 33_reading
     paper: int,
+    paper_theme: ui_default.Theme,
     page: int,
     // 34_mentions
     mention: [256]u8,
@@ -722,7 +723,7 @@ chat :: proc(c: ^ui.Context) {
 }
 
 // 33_reading: a page in colors of its own, its controls included. The window keeps its theme; the bar, the text and the buttons of the page are declared inside of
-// a theme area (ui_default.ThemeAreaSet), so a button of the page hovers in the colors of the page.
+// a section with a theme of its own (ui_default.UiThemedAs), so a button of the page hovers in the colors of the page.
 PAPERS: [4]string = {"Paper", "Sepia", "Dusk", "Night"}
 PAGES: [2]string = {
     "# On margins\n\nA page is read by its **edges** as much as by its words. The eye comes back to the left side of a line some thousands of times in an hour, and every time it has to find the next line; a margin is what it finds it by.\n\n> Sixty to seventy letters in a line: fewer and the eye turns too often, more and it loses the line.\n\nThe color of the paper is a part of it. *Sepia* takes the glare from a white page, a dark page at night keeps the room dark.",
@@ -751,7 +752,7 @@ reading_theme :: proc(paper: int) -> ui_default.Theme {
 reading :: proc(c: ^ui.Context) {
     if stage(c, "reading", {620, 520}, {direction = .TOP_TO_BOTTOM, gap = 12, padding = ui.PaddingAll(20)}) {
         ui.UiTitle(c, "Reading", 1.25)
-        if ui.UiTagged(c, ui_default.ThemeAreaTag(0)) {
+        if ui_default.UiThemedAs(c, &state.paper_theme) {
             ui.UiPushTag(c, "flat")
             ui.ElementOpen(c, {layout = {size = {ui.Grow(), ui.Grow()}, direction = .TOP_TO_BOTTOM, gap = 14, padding = {28, 28, 18, 18}}, draw = {kind = .PANEL}})
             ui.UiPopTag(c)
@@ -1453,7 +1454,7 @@ drawRebind :: proc(ctx: ^kit.Context) {
 draw :: proc(ctx: ^kit.Context) {
     state.app.painter.theme = ui_default.THEME_DARK if state.dark else ui_default.THEME_LIGHT
     if state.example == 5 { state.app.painter.theme = ui_default.ThemeFromAccent(state.accent, state.mode == 0) }
-    ui_default.ThemeAreaSet(&state.app.painter, 0, reading_theme(state.paper))
+    state.paper_theme = reading_theme(state.paper)
     ctx.background = kit.Color(state.app.painter.theme.background)
     ui_demo_begin(&state.app, ctx)
     c: ^ui.Context = &state.app.ctx
@@ -2060,7 +2061,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return drawn(.SEGMENT, "Night") }, "the papers are in the bar of the page"),
     kit.ClickAt(&target),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.paper == 3 && state.app.painter.areas[0].panel.r < 20 && !state.app.painter.theme.dark == !state.dark }, "the page is dark, the window kept its theme"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.paper == 3 && state.paper_theme.panel.r < 20 && !state.app.painter.theme.dark == !state.dark }, "the page is dark, the window kept its theme"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return drawn(.BUTTON, "Next") }, "the buttons of the page"),
     kit.ClickAt(&target),
     kit.MoveTo({640, 700}),

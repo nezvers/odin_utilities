@@ -62,8 +62,12 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         row, found := ui_inspect.UiInspectorSelected(&state.app.ctx)
-        return found && row.kind == .SLIDER && abs(row.rect.x - 20) < 1 && abs(row.rect.z - 200) < 1
-    }, "the press picked the slider: its kind and place are in the tree"),
+        if !found || row.kind != .PART_BOX { return false }
+        for around in ui_inspect.InspectorRows(&state.app.ctx) {
+            if around.kind == .SLIDER && abs(around.rect.x - 20) < 1 && abs(around.rect.z - 200) < 1 { return ui.RectOverlaps(around.rect, row.rect) }
+        }
+        return false
+    }, "the press picked the part of the slider under it, and the slider is in the tree"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.volume == 0.6 }, "the press did not reach the slider: it was a pick"),
     kit.Capture("inspector"),
     kit.Wait(1),

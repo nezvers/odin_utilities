@@ -74,6 +74,8 @@ needsMissingKarl2d :: proc(packages: map[string]^Package, dir: string, seen: ^ma
 // a guard on them says nothing, so the list and its "not guarded" notes leave them out. Karl2D demos and glue are real web code and stay.
 webVacuous :: proc(dir: string) -> bool {
     if strings.has_prefix(dir, "tool/") || strings.contains(dir, "/tool/") { return true }
+    // a program for the desktop: it opens folders and starts a compiler
+    if dir == "immediate_ui/ui_editor" || strings.has_prefix(dir, "immediate_ui/ui_editor/") { return true }
     return strings.has_suffix(dir, "/demo_raylib") || strings.has_suffix(dir, "/host_raylib")
 }
 

@@ -150,9 +150,9 @@ findLibraries :: proc(folder: string, deeper: int, libraries: ^[dynamic]string) 
         path: string = strings.clone(entry.name) if folder == "." else fmt.aprintf("%s/%s", folder, entry.name)
         if os.is_directory(fmt.tprintf("%s/demo_common", path)) {
             append(libraries, path)
-        } else if deeper > 0 {
-            findLibraries(path, deeper - 1, libraries)
         }
+        // a library with demos can hold another one (immediate_ui/ui_editor)
+        if deeper > 0 { findLibraries(path, deeper - 1, libraries) }
     }
 }
 

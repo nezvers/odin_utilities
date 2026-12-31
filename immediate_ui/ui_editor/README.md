@@ -1,0 +1,67 @@
+# ui_editor: edit the layout functions of a program
+
+## Build and run
+```
+odin run demo_raylib                        # opens a copy of the example (my_example, kept; delete it to start again)
+odin run demo_raylib -- <folder>            # opens the layouts of a project
+odin run demo_karl2d -- <folder>
+odin test . -strict-style -vet
+odin test demo_common -strict-style -vet
+```
+
+<img src="demo_common/captures/karl2d/editor_container.png" alt="A container of the example is selected: its direction and the alignment of its children are changed in the inspector" width="480">
+
+Opens the Odin source of a program, shows its layout functions with the real `immediate_ui` library while they are edited, and writes the changes back into the source. The program never needs the editor: its layouts stay compiled immediate mode code.
+
+## A layout function
+See `example/login.odin` and `example/settings.odin`. A comment marks what the editor may open:
+
+- `//ui:layout` above a procedure `proc(ctx: ^ui.Context, s: ^State)`. It reads what it shows from the state and writes results into it (`s.login = ui.UiButton(...)`). The logic of the program is elsewhere.
+- `//ui:style` above a package variable with a style (`ui.BoxStyle`, `ui.TextStyle`, `ui.ButtonStyle`, ...).
+- `//ui:shared` above a procedure `proc(parts: ^ui.PartStyles)`: the styles of all widgets of a kind, and their layouts. The program calls it once after it made its style. The editor writes it when a shared style is changed for the first time.
+
+- `//ui:theme` above a procedure `proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics)`: a theme, which is what it changes of the built in one. A project can have several. A color is set for the dark or the light theme, the one the canvas shows (View, Light canvas); the rest for both.
+- `//ui:theme_default` above `DefaultTheme :: MainTheme`: the theme of the whole program. The program calls `DefaultTheme(&painter.theme, &style.metrics)` whenever it has chosen dark or light, and never has to change that call: the editor changes the name behind it.
+
+See `example/theme.odin`. The editor writes all of this itself when it is needed first.
+
+## The layout of the widgets
+A button is a layout function too: a box with a picture and a text. The library has one for each kind of widget (`ui.ButtonLayout`, in `part_style.odin` and `part_widgets.odin`), and a program can put its own in its place, for every button it has:
+
+```odin
+//ui:shared
+SharedStyles :: proc(parts: ^ui.PartStyles) {
+    parts.layouts.toggle = SwitchLayout         // proc(ctx: ^ui.Context, s: ^ui.ToggleState), see example/widgets.odin
+}
+```
+
+In the editor select a widget and look at the row **Made by**: `edit` opens its layout. The library itself is never changed: the first time its function is copied into the project. The list chooses another one with the same state, `New copy...` makes one from what is there, `Built in` goes back to the library (the function stays in the source). **Edit, Layout of a widget** leads to all kinds, also to the ones that are not in the layout that is open. What a widget does stays in the library; the layout gets its state (`s.text`, `s.on`) and has one `ui.UiWidget` with the parts in it.
+
+<img src="demo_common/captures/karl2d/widget_layout.png" alt="The layout of every button of the program: its label is an element of its own" width="480">
+
+## Which theme is where
+- **The whole program** has the default theme.
+- **A section** of a layout has another one: `if ui_default.UiThemed(ctx, WarningTheme) { ... }`. Inside of it everything has the theme around it with the changes of `WarningTheme`. In the editor select an element, or the layout itself, and choose a theme in the row **Theme**; "New theme..." makes one for it and opens it; "The one around it" takes the section away.
+- The compiler knows both, so a theme that is gone is an error of the build, and Problems says it before.
+
+Inside of a layout: calls of the widgets in the Add panel, calls of other layouts, sections with a theme, `if` with an `else`, `for` over a list of the state, fields of the state, literals, comparisons, `!`, `&&` and `||`. Any other statement is shown as code and is kept as it is.
+
+## The window
+- **Canvas**: a click selects the part under the pointer (the label of a button), Escape its widget, then the container of it. Ctrl or Shift and a click takes another element into the selection or out of it, and the right button opens the menu of what can be done with it, as in the layers. Drag moves what is selected, the handles set its size, the wheel zooms, the middle button (or Alt and drag) moves the canvas. **Use** in the bar lets the widgets work instead.
+- **Left**: the layers (drag to move, F2 to rename, the right button for the menu of what can be done; Ctrl or Shift and a click selects several, which are then moved, copied, deleted or wrapped together as one undo), what can be added, and the sample values the canvas shows.
+- **Inspector**: direction, alignment, gap, padding, margin, size and paint of the selected part; only what does something for it is there (a line has no padding, and only a container has a gap: the one between the picture and the text of a button is in the layout of the button). The boxes follow CSS: the gap is between the children, the padding inside of the box, the margin around it, outside of its background. The mark at the end of a row says who gives the value: `reset` it is set here (a click takes it away), `shared` the style of all widgets of the kind gives it (a click goes there), `theme` nobody set it and the theme gives it (a click opens the theme at that value), `default` it is how a box is without it. A number is dragged, or typed after a click (Enter keeps it, Escape takes it back). It shows what the canvas draws, also when nobody set it. The small color beside a role leads to that color of the theme.
+- **Themes** (Edit, Themes, or a mark `theme`): the theme that is shown is chosen at the top, with its file and line under it. Changes are seen on the canvas at once and wait: **Apply** puts them into the theme (one undo, written to the disk by File, Save like every edit), **Cancel** (**Back** without changes) drops them. **Apply as new...** keeps the theme as it was and makes another one with the changes. "Used in" lists where the theme is applied, a click goes there; "Make it the default" gives it to the whole program. **Rename...** changes the name everywhere it is used, **Delete** takes the theme out and gives its sections the theme around them (not for the theme of the program); both are one undo. File, Save applies what waits too.
+- **Background for a few elements**: Edit, Wrap in a row or in a column puts one box with a style around everything that is selected in one container (elements with others between them come together at the place of the first), so fill, border and padding can be set at once. It has no name, so the paths of the elements in it (`UiIdPath`) stay. A `UiRow` or `UiColumn` of the source becomes such a box when something is set that it cannot say.
+- **Menus**: File, Edit, Insert, View, Build, Help. Every change can be undone, over all files. Quit, the close button of the window, opening another project and reading again from the disk ask first when something is not saved; Escape with nothing left to go out of always asks.
+- **Problems**: what the program uses of a layout and does not get any more (a result that is read, an element that is looked up by name), with the file and line. Saving asks first when there is one. A build command (Project settings) shows its errors there too.
+
+## Known limits
+- The widgets of the core only: the families in `widgets/` cannot be added yet, a call of one is shown as code.
+- The layout of a widget is one for all widgets of its kind, not for a single one. Containers, texts, pictures and conditions go into it; a widget that keeps a value does not, since the state of the widget has no field for it.
+- With several elements selected the inspector changes one of them. No frame can be drawn around elements to select them.
+- The parts a text field, a plot or a family of `widgets/` draws itself cannot be opened.
+- In `//ui:theme` one field is set per line, with a plain value, for both themes or inside of `if theme.dark` / `if !theme.dark`. Other lines are kept and named in the problems.
+- A theme and the layouts that name it have to be in one package. A theme that a file without layouts or themes names is not renamed or deleted: the file is named, to change it there first. A section cannot start from the other built in theme (a light part in a dark program): its colors are changed one by one.
+- Of CSS there is no `margin: auto`, no `space-between`, no rows that wrap, no width of the border per side, no radius per corner, no opacity, no line height and no letter spacing.
+- A file with a syntax error is not opened.
+- Desktop only.

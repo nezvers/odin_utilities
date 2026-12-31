@@ -6,6 +6,7 @@ package ui
 // keyboard are the ones of the last frame.
 
 import "core:math"
+import "core:strings"
 
 // ------------------------------------------------------------------------------------------------------------------------
 // Sections
@@ -33,13 +34,18 @@ collapsingBegin :: proc(ctx: ^Context, name: string, default_open: bool, tree: b
     metrics: ^Metrics = &ctx.style.metrics
     ElementOpen(ctx, {layout = {size = {Grow(), Fit()}, direction = .TOP_TO_BOTTOM}})
     flags: Flags = {.OPEN} if state.open else {}
-    ElementOpen(ctx, {
-        id = id,
-        layout = {size = {Grow(), Fixed(metrics.control_height)}},
-        hit = {.INTERACTIVE},
-        draw = {kind = .COLLAPSING, name = IdSplitName(name), actual = 1 if tree else 0, font_size = metrics.font_size, flags = flags},
-    })
-    ElementClose(ctx)
+    if .COLLAPSING in ctx.style.parts.kinds {
+        header: CollapsingState = collapsingStateMake(ctx, id, IdSplitName(name), state.open, tree)
+        layoutOr(ctx.style.parts.layouts.collapsing, CollapsingLayout)(ctx, &header)
+    } else {
+        ElementOpen(ctx, {
+            id = id,
+            layout = {size = {Grow(), Fixed(metrics.control_height)}},
+            hit = {.INTERACTIVE},
+            draw = {kind = .COLLAPSING, name = IdSplitName(name), actual = 1 if tree else 0, font_size = metrics.font_size, flags = flags},
+        })
+        ElementClose(ctx)
+    }
     if ctx.fold_count < len(ctx.fold_stack) {
         ctx.fold_stack[ctx.fold_count] = id
         ctx.fold_count += 1
@@ -101,7 +107,7 @@ UiSeparatorText :: proc(ctx: ^Context, name: string) {
 // Choices
 
 // One of several options: `value` is the chosen one, this button is `option`. True in the frame it was chosen.
-UiRadio :: proc(ctx: ^Context, name: string, value: ^int, option: int, size: Size = {}) -> (changed: bool) {
+UiRadio :: proc(ctx: ^Context, name: string, value: ^int, option: int, size: Size = {}, text: string = "", style: ^RadioStyle = nil) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     _ = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id)
@@ -110,7 +116,12 @@ UiRadio :: proc(ctx: ^Context, name: string, value: ^int, option: int, size: Siz
         changed = true
     }
     metrics: ^Metrics = &ctx.style.metrics
-    shown: string = IdSplitName(name)
+    shown: string = text if text != "" else IdSplitName(name)
+    if .RADIO in ctx.style.parts.kinds {
+        state: RadioState = radioStateMake(ctx, id, shown, value^ == option, size, style)
+        layoutOr(ctx.style.parts.layouts.radio, RadioLayout)(ctx, &state)
+        return
+    }
     ElementOpen(ctx, {
         id = id,
         layout = {size = widgetSize(size, metrics.control_height + metrics.padding.x + textWidth(ctx, shown), metrics.control_height)},
@@ -122,7 +133,7 @@ UiRadio :: proc(ctx: ^Context, name: string, value: ^int, option: int, size: Siz
 }
 
 // A row of a list that can be selected: as wide as its container unless the size says otherwise. True when it was clicked.
-UiSelectable :: proc(ctx: ^Context, name: string, selected: bool, size: Size = {}, disabled: bool = false) -> (clicked: bool) {
+UiSelectable :: proc(ctx: ^Context, name: string, selected: bool, size: Size = {}, disabled: bool = false, style: ^RowStyle = nil) -> (clicked: bool) {
     id: Id = UiId(ctx, name)
     _ = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -130,13 +141,8 @@ UiSelectable :: proc(ctx: ^Context, name: string, selected: bool, size: Size = {
     flags: Flags = {}
     if selected { flags += {.SELECTED} }
     if disabled { flags += {.DISABLED} }
-    ElementOpen(ctx, {
-        id = id,
-        layout = {size = {size.width if size.width != {} else Grow(), size.height if size.height != {} else Fixed(metrics.control_height * 0.85)}},
-        hit = {} if disabled else {.INTERACTIVE},
-        draw = {kind = .SELECTABLE, name = IdSplitName(name), font_size = metrics.font_size, flags = flags},
-    })
-    ElementClose(ctx)
+    row: Size = {size.width if size.width != {} else Grow(), size.height if size.height != {} else Fixed(metrics.control_height * 0.85)}
+    listRow(ctx, id, .SELECTABLE, IdSplitName(name), row, flags, disabled = disabled, style = style)
     return interaction.clicked
 }
 
@@ -171,7 +177,7 @@ UiListBox :: proc(ctx: ^Context, name: string, items: []string, selected: ^int, 
 }
 
 // A strip of tabs: `selected` is the index of the one that is on, the program shows its content. True in the frame it changed.
-UiTabBar :: proc(ctx: ^Context, name: string, labels: []string, selected: ^int) -> (changed: bool) {
+UiTabBar :: proc(ctx: ^Context, name: string, labels: []string, selected: ^int, style: ^TabStyle = nil) -> (changed: bool) {
     bar: Id = UiId(ctx, name)
     metrics: ^Metrics = &ctx.style.metrics
     selected^ = clamp(selected^, 0, max(len(labels) - 1, 0))
@@ -185,6 +191,11 @@ UiTabBar :: proc(ctx: ^Context, name: string, labels: []string, selected: ^int) 
             changed = true
         }
         shown: string = IdSplitName(label)
+        if .TAB in ctx.style.parts.kinds {
+            state: TabState = tabStateMake(ctx, tab, shown, selected^ == i, style)
+            layoutOr(ctx.style.parts.layouts.tab, TabLayout)(ctx, &state)
+            continue
+        }
         ElementOpen(ctx, {
             id = tab,
             layout = {size = {Fit(textWidth(ctx, shown) + metrics.padding.x * 2), Fixed(metrics.control_height)}},
@@ -270,7 +281,7 @@ dragBox :: proc(ctx: ^Context, id: Id, value: ^f32, speed: f32, minimum: f32, ma
         hit = {} if disabled else {.INTERACTIVE},
         cursor = .RESIZE_HORIZONTAL,
         draw = {
-            kind = .DRAG, text = UiFormat(ctx, format, value^), value = clamp((value^ - minimum) / (maximum - minimum), 0, 1) if ranged else 0.5,
+            kind = .DRAG, text = UiFormat(ctx, format, value^) if strings.contains_rune(format, '%') else UiFormat(ctx, "%s", format), value = clamp((value^ - minimum) / (maximum - minimum), 0, 1) if ranged else 0.5,
             actual = value^, minimum = minimum, maximum = maximum, font_size = metrics.font_size, flags = flags,
         },
     })
@@ -476,7 +487,7 @@ UiTooltip :: proc(ctx: ^Context, text: string) {
 tooltipBox :: proc(ctx: ^Context, text: string) {
     ElementOpen(ctx, {
         layout = {padding = PaddingXY(8, 5)},
-        floating = {attach_to = .ROOT, offset = ctx.input.mouse_position + {14, 18}, z_index = 400},
+        floating = {attach_to = .ROOT, offset = ctx.input.mouse_position + {14, 18}, z_index = 400, keep_inside_x = true},
         draw = {kind = .PANEL, name = "tooltip", font_size = ctx.style.metrics.font_size},
     })
     TextOpen(ctx, text)
@@ -540,13 +551,18 @@ UiMenu :: proc(ctx: ^Context, name: string, enabled: bool = true) -> bool {
     width: SizingAxis = Fit(textWidth(ctx, shown) + metrics.padding.x * 2) if top else Grow(textWidth(ctx, shown) + metrics.padding.x * 3)
     flags: Flags = {.OPEN} if open else {}
     if !enabled { flags += {.DISABLED} }
-    ElementOpen(ctx, {
-        id = id,
-        layout = {size = {width, Fixed(metrics.control_height * (1.0 if top else 0.9))}},
-        hit = {} if !enabled else {.INTERACTIVE},
-        draw = {kind = .MENU, name = shown, actual = 0 if top else 1, font_size = metrics.font_size, flags = flags},
-    })
-    ElementClose(ctx)
+    if .MENU in ctx.style.parts.kinds {
+        title: MenuState = menuStateMake(ctx, id, shown, open, top, enabled)
+        layoutOr(ctx.style.parts.layouts.menu, MenuLayout)(ctx, &title)
+    } else {
+        ElementOpen(ctx, {
+            id = id,
+            layout = {size = {width, Fixed(metrics.control_height * (1.0 if top else 0.9))}},
+            hit = {} if !enabled else {.INTERACTIVE},
+            draw = {kind = .MENU, name = shown, actual = 0 if top else 1, font_size = metrics.font_size, flags = flags},
+        })
+        ElementClose(ctx)
+    }
     if ctx.menu_depth < len(ctx.menu_opened) { ctx.menu_opened[ctx.menu_depth] = open }
     if ctx.menu_depth < len(ctx.menu_popups) { ctx.menu_popups[ctx.menu_depth] = popup if open else 0 }
     if open {
@@ -676,6 +692,11 @@ UiMenuItem :: proc(ctx: ^Context, name: string, shortcut: string = "", checked: 
     flags: Flags = {}
     if checked != nil && checked^ { flags += {.ON} }
     if !enabled { flags += {.DISABLED} }
+    if .MENU_ITEM in ctx.style.parts.kinds {
+        entry: MenuItemState = menuItemStateMake(ctx, id, shown, shortcut, .ON in flags, enabled)
+        layoutOr(ctx.style.parts.layouts.menu_item, MenuItemLayout)(ctx, &entry)
+        return
+    }
     ElementOpen(ctx, {
         id = id,
         layout = {size = {Grow(textWidth(ctx, shown) + textWidth(ctx, shortcut) + metrics.padding.x * 4), Fixed(metrics.control_height * 0.9)}},
@@ -756,13 +777,7 @@ UiWindowTitled :: proc(ctx: ^Context, title: string, position: ^Vec2, size: Size
         hit = {.BLOCKER},
         draw = {kind = .PANEL, name = IdSplitName(title), font_size = metrics.font_size},
     })
-    ElementOpen(ctx, {
-        id = title_id,
-        layout = {size = {Grow(), Fixed(metrics.control_height)}},
-        hit = {.INTERACTIVE},
-        draw = {kind = .WINDOW_TITLE, name = IdSplitName(title), font_size = metrics.font_size, flags = {.FOCUSED} if ctx.focus == title_id else {}},
-    })
-    ElementClose(ctx)
+    windowTitle(ctx, title_id, IdSplitName(title))
     body: Layout = layoutOrDefault(ctx, layout)
     body.size = {Grow(), Grow() if size.height != {} else Fit()}
     return ElementOpen(ctx, {layout = body})

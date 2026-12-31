@@ -45,7 +45,7 @@ Request :: enum {
 }
 
 State :: struct {
-    storage: ui.Storage(512, 1024, 128, 8192),
+    storage: ui.Storage(512, 1024, 512, 8192),
     ctx: ui.Context,
     painter: ui_default.Painter,
     style: ui.Style,

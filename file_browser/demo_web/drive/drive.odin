@@ -158,6 +158,8 @@ ClickThrough :: proc(directory: string, browser: browser_drive.Browser, screensh
 	waitDownload(driver, "player_sheet_inverted.png:")
 	downloads = browser_drive.DriverDownloads(driver)
 	check(&failures, strings.contains(downloads, "player_sheet_inverted.png:"), "the inverted picture is saved under its new name", downloads)
+	// the buttons fade from hover to rest: a picture taken before they are done is another one every run
+	browser_drive.DriverWaitStable(driver, 200, WAIT_MS)
 	shot(driver, screenshots, name, "4_inverted")
 
 	// the last picture is the same in every browser (the page draws its own font): a stored one catches a page that draws the wrong thing

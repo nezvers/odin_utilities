@@ -263,7 +263,7 @@ selectLineCommand :: proc(ctx: ^Context, element: ^Element, line: TextLine, line
     x0: f32 = measureText(ctx, text[line.start:from], font_size).x
     x1: f32 = measureText(ctx, text[line.start:to], font_size).x
     ctx.measure_tags = outer_tags
-    layoutCommand(ctx, {kind = .DRAW, info = {kind = .TEXT_SELECTION, rect = {line_rect.x + x0, line_rect.y, x1 - x0, line_rect.w}}})
+    layoutCommand(ctx, {kind = .DRAW, info = {kind = .TEXT_SELECTION, section = element.decl.draw.section, rect = {line_rect.x + x0, line_rect.y, x1 - x0, line_rect.w}}})
 }
 
 // After the layout: where the pointer is in the selectable text, what a press, a drag and the keys do to the selection, and the selected text for a copy

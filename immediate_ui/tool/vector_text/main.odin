@@ -34,7 +34,7 @@ main :: proc() {
     ui_raylib.PainterInit(&painter)
     ui_raylib.PainterUseVectorText(&painter, system)
     style: ui.Style = ui_default.StyleMake()
-    storage: ^ui.Storage(512, 1024, 128, 8192) = new(ui.Storage(512, 1024, 128, 8192))
+    storage: ^ui.Storage(512, 1024, 512, 8192) = new(ui.Storage(512, 1024, 512, 8192))
     ctx: ^ui.Context = new(ui.Context)
     ui.UiInit(ctx, storage, ui_default.Measure, &painter)
 

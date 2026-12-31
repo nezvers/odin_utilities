@@ -37,6 +37,7 @@ InspectorRow :: struct {
     is_text: bool,
     floating: bool,
     clips: bool,
+    empty: bool,                // draws nothing: the pointer picks what is under it
     children: i32,
     label: [INSPECTOR_LABEL]u8, // its name, or the start of its text
     label_length: u8,
@@ -206,7 +207,7 @@ inspectorCapture :: proc(ctx: ^ui.Context) {
         row^ = {
             depth = depth, index = i32(stable(i, inspector.first, inspector.end)), id = element.id, rect = element.rect, kind = element.decl.draw.kind, hit = element.decl.hit,
             is_text = element.is_text, floating = element.decl.floating.attach_to != .NONE,
-            clips = element.decl.clip.horizontal || element.decl.clip.vertical, children = element.children_count,
+            clips = element.decl.clip.horizontal || element.decl.clip.vertical, children = element.children_count, empty = ui.UiPartIsEmpty(&element.decl.draw),
         }
         label: string = element.decl.draw.name
         if label == "" && element.is_text { label = element.text.text }
@@ -253,7 +254,7 @@ inspectorRowAt :: proc(ctx: ^ui.Context, point: ui.Vec2) -> int {
     found: int = ui.VIRTUAL_NONE
     for i in 0 ..< inspectorState(ctx).row_count {
         row: ^InspectorRow = &inspectorState(ctx).rows[i]
-        if row.kind != .NONE && ui.RectContains(row.rect, point) { found = i }
+        if row.kind != .NONE && !row.empty && ui.RectContains(row.rect, point) { found = i }
     }
     return found
 }

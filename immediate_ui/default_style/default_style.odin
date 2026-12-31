@@ -52,7 +52,7 @@ Theme :: struct {
     success: ui.Color,
     shadow: ui.Color,               // under panels and popups (its alpha is the strength: a light theme needs it, a dark one separates by lightness)
     scrim: ui.Color,                // what dims the screen behind a dialog
-    edit_overlay: ui.Color,         // style editing (StyleEditor): the cover over the element under the pointer, drawn above everything (a light veil: alpha 6 of 255 is 0.024)
+    edit_overlay: ui.Color,         // edit mode: the cover over the element under the pointer, drawn above everything (a light veil: alpha 6 of 255 is 0.024)
     edit_selected: ui.Color,        // and over the element that was picked
     hover: f32,                     // how much of the text color is mixed into a control under the pointer
     press: f32,                     // and while it is pressed
@@ -210,10 +210,11 @@ Painter :: struct {
     flush: proc(painter: ^Painter),  // draws what the painter has collected (the text of the font library is batched: every draw of a shape calls PainterFlush first, so the order stays right); nil: nothing is collected
     vector_text: rawptr,            // the glue's text system when the text is drawn from outlines by the font library (the glue's PainterUseVectorText sets it and the text procs)
     theme: Theme,
-    areas: [THEME_AREAS]Theme,      // themes of parts of the ui (ThemeAreaSet): what is declared inside of the tag of an area is drawn in its theme
-    area_ids: [THEME_AREAS]ui.Id,   // the tags of the areas that are set (0: not set)
-    area_now: int,                  // while rendering: the area whose theme is in `theme` (0: none, else its number + 1)
-    area_saved: Theme,              // the theme of the painter while an area has its own in `theme`
+    sections: [THEME_SECTIONS]ThemeSection,     // themes of parts of the ui (theme_section.odin)
+    section_stack: [16]u8,          // the ones around the one that is declared
+    section_metrics: ui.Metrics,    // the measures of the style while a section has its own there
+    section_now: u8,                // while rendering: the section whose theme is in `theme` (0: none, else its number + 1)
+    section_theme: Theme,           // and the theme of the painter meanwhile
     scale: f32,                     // UI scale (0 is 1): the layout and the styles work in logical units, the glue multiplies what it draws by this and divides the pointer by it
     offset: ui.Vec2,              // where the logical origin is on the screen: a zoomed container moves it (Style.zoom); the glue draws a point p at p * scale + offset
     saved_scale: f32,               // what a zoomed container found, put back when it ends
@@ -304,53 +305,6 @@ Measure :: proc(ctx: ^ui.Context, text: string, font_size: f32) -> ui.Vec2 {
     return size
 }
 
-// A part of the ui in a theme of its own (a page in sepia inside of a dark window, a preview of another theme): give the painter the theme of an area and declare
-// the part inside of the tag of that area:
-//     ui_default.ThemeAreaSet(&painter, 0, sepia)
-//     if ui.UiTagged(&ctx, ui_default.ThemeAreaTag(0)) { ... }
-// Everything declared there is drawn with that theme, the controls and a popup that is declared there too. A draw command carries the innermost ui.DRAW_TAGS tags:
-// deeper than that inside of other tags the area is not seen.
-THEME_AREAS :: 4
-THEME_AREA_TAGS: [THEME_AREAS]string = {"theme area 0", "theme area 1", "theme area 2", "theme area 3"}
-
-ThemeAreaTag :: proc(area: int) -> string {
-    return THEME_AREA_TAGS[area]
-}
-
-ThemeAreaSet :: proc(painter: ^Painter, area: int, theme: Theme) {
-    painter.areas[area] = theme
-    painter.area_ids[area] = ui.IdFromString(THEME_AREA_TAGS[area])
-}
-
-// The area is drawn in the theme of the painter again
-ThemeAreaClear :: proc(painter: ^Painter, area: int) {
-    painter.area_ids[area] = 0
-}
-
-// Style.before_draw: the theme of the painter is the one of the area the command was declared in
-@(private)
-themeAreaBefore :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
-    painter: ^Painter = painterOf(ctx)
-    wanted: int
-    for tag in info.tags {
-        if tag == 0 { continue }
-        for id, i in painter.area_ids {
-            if id == tag { wanted = i + 1 }
-        }
-    }
-    if wanted == painter.area_now { return }
-    if painter.area_now == 0 { painter.area_saved = painter.theme }
-    painter.theme = painter.area_saved if wanted == 0 else painter.areas[wanted - 1]
-    painter.area_now = wanted
-}
-
-@(private)
-themeAreaLeave :: proc(painter: ^Painter) {
-    if painter.area_now == 0 { return }
-    painter.theme = painter.area_saved
-    painter.area_now = 0
-}
-
 // The style: the table of procs below with the metrics of the theme
 StyleMake :: proc() -> ui.Style {
     style: ui.Style = {
@@ -359,9 +313,9 @@ StyleMake :: proc() -> ui.Style {
         render_end = proc(ctx: ^ui.Context) {
             painter: ^Painter = painterOf(ctx)
             PainterFlush(painter)
-            themeAreaLeave(painter)
+            sectionLeave(ctx)
         },
-        before_draw = themeAreaBefore,
+        before_draw = sectionBefore,
         clip = proc(ctx: ^ui.Context, rect: ui.Rect, begin: bool) {
             painter: ^Painter = painterOf(ctx)
             if painter.clip != nil { painter.clip(painter, rect, begin) }
@@ -422,6 +376,7 @@ StyleMake :: proc() -> ui.Style {
     TimelineStyleInstall(&style)
     ExtraStyleInstall(&style)
     ChartStyleInstall(&style)
+    partStylesInstall(&style)
     return style
 }
 
@@ -670,10 +625,10 @@ textColor :: proc(theme: ^Theme, info: ^ui.DrawInfo) -> ui.Color {
 DrawPanel :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
-    raised: bool = ui.DrawInfoHasTag(info, "popup")
-    switch info.name {
-    case "tooltip", "dropdown", "combo", "menu", "drag":
-        raised = true
+    variant: ui.PanelVariant = ui.PanelVariantOf(info)
+    if .PANEL in ctx.style.parts.kinds {
+        DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, &ctx.style.parts.panel[variant]}, flat = ui.DrawInfoHasTag(info, "flat"))
+        return
     }
     if ui.DrawInfoHasTag(info, "bubble") {
         // a message of a chat: one's own in the soft accent, the others a step above the panel
@@ -686,6 +641,7 @@ DrawPanel :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         FillRoundedBorder(painter, info.rect, theme.rounding, theme.track, theme.border_soft, theme.border_width, theme.max_radius)
         return
     }
+    raised: bool = variant == .RAISED
     radius: f32 = ui.RoundedRadius(info.rect, theme.panel_rounding, theme.max_radius if raised else theme.panel_max_radius)
     if !ui.DrawInfoHasTag(info, "flat") { Shadow(painter, info.rect, radius, 1.4 if raised else 1) }
     FillRoundedBorder(painter, info.rect, theme.panel_rounding, theme.surface_high if raised else theme.panel, theme.border if raised else theme.border_soft, theme.border_width, theme.max_radius if raised else theme.panel_max_radius)
@@ -757,6 +713,7 @@ IconAndLabel :: proc(painter: ^Painter, info: ^ui.DrawInfo, ink: ui.Color, face:
 }
 
 DrawButton :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     fill, ink, border := ButtonColors(theme, info)
@@ -767,6 +724,7 @@ DrawButton :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // A check box: a small box on the left that fills with the accent and gets a check mark, the name next to it
 DrawToggle :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     side: f32 = min(info.rect.w, 18)
@@ -792,6 +750,7 @@ DrawToggle :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // A slider is a well that fills up to the value, with its name and its number in it. With the tag "thin" it is a line with a round handle.
 DrawSlider :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     rect: ui.Rect = info.rect
@@ -824,6 +783,7 @@ DrawSlider :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // A progress bar: a well with the fill in the accent and the name on it. With the tag "thin" it is a line.
 DrawProgress :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     rect: ui.Rect = info.rect
@@ -853,6 +813,15 @@ FieldBox :: proc(painter: ^Painter, rect: ui.Rect, focused: bool, disabled: bool
     }
 }
 
+// The box of the field `info` is of: from the shared style of the fields and the one of its own
+DrawFieldBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if .TEXT_FIELD in ctx.style.parts.kinds {
+        DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, &ctx.style.parts.field})
+        return
+    }
+    FieldBox(painterOf(ctx), info.rect, .FOCUSED in info.flags, .DISABLED in info.flags)
+}
+
 // A strip of `width` at one side of `rect` that goes from the color of the box (opaque at the edge) to nothing, in steps of a pixel pair
 FadeEdge :: proc(painter: ^Painter, rect: ui.Rect, width: f32, box: ui.Color, right: bool) {
     steps: int = max(int(width * 0.5), 2)
@@ -870,7 +839,7 @@ DrawTextField :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     focused: bool = .FOCUSED in info.flags
-    FieldBox(painter, info.rect, focused, .DISABLED in info.flags)
+    DrawFieldBox(ctx, info)
     padding: f32 = ctx.style.metrics.padding.x
     if info.text == "" && !focused {
         TextLeft(painter, info.name, info.rect, info.font_size, padding, theme.text_dim)
@@ -905,12 +874,17 @@ DrawTextField :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 DrawSeparator :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if .SEPARATOR in ctx.style.parts.kinds {
+        DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, &ctx.style.parts.separator})
+        return
+    }
     painter: ^Painter = painterOf(ctx)
     painter.fill_rect(painter, info.rect, painter.theme.border_soft)
 }
 
 // The closed box of a dropdown: the surface of a card with an outline, the chosen option and a chevron that turns when the list is open
 DrawDropdown :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     FocusRing(painter, info)
@@ -942,6 +916,7 @@ RowBox :: proc(painter: ^Painter, info: ^ui.DrawInfo, selected: bool) -> (ink: u
 }
 
 DrawDropdownItem :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     ink: ui.Color = RowBox(painter, info, .SELECTED in info.flags)
     padding: f32 = ctx.style.metrics.padding.x
@@ -980,6 +955,7 @@ DrawScrollbar :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // The header of a section: a chevron and the name. A section (not a tree node) has a quiet fill.
 DrawCollapsing :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     open: bool = .OPEN in info.flags
@@ -995,6 +971,7 @@ DrawCollapsing :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 DrawRadio :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     side: f32 = min(info.rect.w, 18)
@@ -1007,6 +984,7 @@ DrawRadio :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 DrawSelectable :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     ink: ui.Color = RowBox(painter, info, .SELECTED in info.flags)
     TextLeft(painter, info.name, info.rect, info.font_size, 8, ink)
@@ -1014,6 +992,7 @@ DrawSelectable :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // A tab: its name, strong and with a line of the accent under it when it is the chosen one
 DrawTab :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     selected: bool = .SELECTED in info.flags
@@ -1085,6 +1064,10 @@ DrawSwatch :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 DrawMenuBar :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if .MENU_BAR in ctx.style.parts.kinds {
+        DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, &ctx.style.parts.menu_bar})
+        return
+    }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     painter.fill_rect(painter, info.rect, theme.track)
@@ -1094,6 +1077,7 @@ DrawMenuBar :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 // The title of a menu: its name with a wash while it is open or under the pointer. With a button tag around it ("outline", "primary"...) it is that button: a menu that
 // opens from a button, not from a bar.
 DrawMenu :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     FocusRing(painter, info)
@@ -1119,6 +1103,7 @@ DrawMenu :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 DrawMenuItem :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     ink: ui.Color = RowBox(painter, info, false)
@@ -1141,18 +1126,24 @@ DrawWindowTitle :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     theme: ^Theme = &painter.theme
     if !ui.DrawInfoHasTag(info, "bare") {
         // the band sits inside of the outline of the panel it is in (which is drawn first) and has the corners of the panel at the top, a pixel radius smaller by the width of the border
-        TitleBand(painter, info.rect, theme.panel_max_radius, theme.border_width)
+        fill: ui.Color
+        if info.part.base != nil {
+            fill = PaintColor(theme, ui.BoxResolve({cast(^ui.BoxStyle)info.part.own, cast(^ui.BoxStyle)info.part.base}, {}).fill)
+        }
+        TitleBand(painter, info.rect, theme.panel_max_radius, theme.border_width, fill = fill)
     }
+    if info.part.base != nil { return }     // its title is a part
     TextLeft(painter, info.name, info.rect, info.font_size, 10, theme.text if .FOCUSED in info.flags else theme.text_dim, .STRONG)
 }
 
 // The band of a title at the top of a panel of `rect` (the panel's rectangle: its top and its sides): inside of the border of `border` pixels, the top corners round with the radius of the panel
 // less the border (`radius` is the radius of the panel in pixels: not a part of the title's own size), the bottom corners square.
-TitleBand :: proc(painter: ^Painter, rect: ui.Rect, radius: f32, border: f32, height: f32 = 0) {
+// `fill` without alpha: the wells' color of the theme.
+TitleBand :: proc(painter: ^Painter, rect: ui.Rect, radius: f32, border: f32, height: f32 = 0, fill: ui.Color = {}) {
     theme: ^Theme = &painter.theme
     band: ui.Rect = {rect.x + border, rect.y + border, rect.z - 2 * border, (height if height > 0 else rect.w) - border}
     inner: f32 = max(radius - border, 0)
-    FillRoundedCorners(painter, band, {inner, inner, 0, 0}, theme.track)
+    FillRoundedCorners(painter, band, {inner, inner, 0, 0}, fill if fill.a > 0 else theme.track)
 }
 
 // A filled rectangle with a radius in pixels for each corner (top left, top right, bottom right, bottom left); each is kept to what fits.
@@ -1246,7 +1237,7 @@ DrawTextArea :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     focused: bool = .FOCUSED in info.flags
-    FieldBox(painter, info.rect, focused, .DISABLED in info.flags)
+    DrawFieldBox(ctx, info)
     if info.text == "" && !focused {
         metrics: ^ui.Metrics = &ctx.style.metrics
         painter.draw_text(painter, info.name, {info.rect.x + metrics.padding.x, info.rect.y + metrics.padding.y}, info.font_size, theme.text_dim)

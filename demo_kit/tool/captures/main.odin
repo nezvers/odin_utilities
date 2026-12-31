@@ -148,6 +148,8 @@ find_libraries :: proc(folder: string, deeper: int, libraries: ^[dynamic]string)
             if deeper > 0 { find_libraries(path, deeper - 1, libraries) }
             continue
         }
+        // a library with demos can hold another one (immediate_ui/ui_editor)
+        if deeper > 0 { find_libraries(path, deeper - 1, libraries) }
         files, demos_error := os.read_all_directory_by_path(demos, context.temp_allocator)
         if demos_error != nil { continue }
         for file in files {

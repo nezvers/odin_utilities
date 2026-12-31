@@ -1,7 +1,7 @@
 package main
 
 // Writes the styles that come with the library into odin_utilities/immediate_ui/styles: `odin run immediate_ui/tool/styles`. `dark.style` and `light.style` are the two default themes as text (the files the demos and
-// the style editor load), nothing else in the folder is touched. Run it again after a field is added to Theme, then commit the files.
+// a `StyleStore` loads), nothing else in the folder is touched. Run it again after a field is added to Theme, then commit the files.
 
 import "core:fmt"
 import "core:os"

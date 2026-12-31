@@ -116,19 +116,22 @@ textWidth :: proc(ctx: ^Context, text: string) -> f32 {
 
 // A background with children. A zero layout is a column with the padding and the gap of the style; `exact = true` keeps a zero padding and gap (panels that sit flush against each other).
 @(deferred_in = UiPanelEnd)
-UiPanel :: proc(ctx: ^Context, name: string = "", layout: Layout = {}, blocks_pointer: bool = true) -> bool {
+UiPanel :: proc(ctx: ^Context, name: string = "", layout: Layout = {}, blocks_pointer: bool = true, style: ^BoxStyle = nil) -> bool {
     id: Id = UiId(ctx, name) if name != "" else 0
     if id != 0 { _ = stateGet(ctx, id) }
     hit: HitKinds = {.BLOCKER} if blocks_pointer else {}
+    result: Layout = layoutOrDefault(ctx, layout)
+    if style != nil { layoutOver(&result, style) }
     return ElementOpen(ctx, {
         id = id,
-        layout = layoutOrDefault(ctx, layout),
+        layout = result,
+        absolute = boxAbsolute({own = style}),
         hit = hit,
-        draw = {kind = .PANEL, name = IdSplitName(name), font_size = ctx.style.metrics.font_size},
+        draw = {kind = .PANEL, name = IdSplitName(name), font_size = ctx.style.metrics.font_size, part = {own = style}},
     })
 }
 
-UiPanelEnd :: proc(ctx: ^Context, name: string = "", layout: Layout = {}, blocks_pointer: bool = true) {
+UiPanelEnd :: proc(ctx: ^Context, name: string = "", layout: Layout = {}, blocks_pointer: bool = true, style: ^BoxStyle = nil) {
     ElementClose(ctx)
 }
 
@@ -386,14 +389,17 @@ UiLabelf :: proc(ctx: ^Context, format: string, args: ..any) {
     UiLabel(ctx, UiFormat(ctx, format, ..args))
 }
 
-// A line across the container it is in
-UiSeparator :: proc(ctx: ^Context) {
+// A line across the container it is in. Its style may give it another thickness, a length and a margin.
+UiSeparator :: proc(ctx: ^Context, style: ^BoxStyle = nil) {
     horizontal: bool = true
     if ctx.open_count > 0 {
         horizontal = ctx.elements[ctx.open_stack[ctx.open_count - 1]].decl.layout.direction == .TOP_TO_BOTTOM
     }
     size: Size = {Grow(), Fixed(2)} if horizontal else {Fixed(2), Grow()}
-    ElementOpen(ctx, {layout = {size = size}, draw = {kind = .SEPARATOR}})
+    layout: Layout = {size = size}
+    part: BoxPart = {style, &ctx.style.parts.separator}
+    layoutAlone(&layout, {}, part)
+    ElementOpen(ctx, {layout = layout, absolute = boxAbsolute(part), draw = {kind = .SEPARATOR, part = {own = style}}})
     ElementClose(ctx)
 }
 
@@ -412,12 +418,19 @@ UiSpacer :: proc(ctx: ^Context, size: Size = {}) {
 
 // True in the frame the button was clicked (pressed on it and let go on it). An `icon` is drawn before the name; a button with an icon and no shown name ("##save") is a square.
 // The style picks the look by the tags around it (the default style: "primary", "secondary", "outline", "ghost", "danger").
-UiButton :: proc(ctx: ^Context, name: string, size: Size = {}, disabled: bool = false, icon: Icon = .NONE) -> (clicked: bool) {
+// `text` is shown in place of the name (a layout function names its elements apart from what they say), `style` is the look of this one (part_style.odin).
+UiButton :: proc(ctx: ^Context, name: string, size: Size = {}, disabled: bool = false, icon: Icon = .NONE, text: string = "", style: ^ButtonStyle = nil) -> (clicked: bool) {
     id: Id = UiId(ctx, name)
     _ = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
     metrics: ^Metrics = &ctx.style.metrics
-    shown: string = IdSplitName(name)
+    shown: string = text if text != "" else IdSplitName(name)
+    if .BUTTON in ctx.style.parts.kinds {
+        state: ButtonState = buttonStateMake(ctx, id, shown, size, disabled, icon, style)
+        layoutOr(ctx.style.parts.layouts.button, ButtonLayout)(ctx, &state)
+        return interaction.clicked
+    }
+    // the style draws the whole button itself
     flags: Flags = {.DISABLED} if disabled else {}
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
     width: f32 = textWidth(ctx, shown) + metrics.padding.x * 2
@@ -433,7 +446,7 @@ UiButton :: proc(ctx: ^Context, name: string, size: Size = {}, disabled: bool = 
 }
 
 // A box that is on or off. True in the frame it was flipped.
-UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, disabled: bool = false) -> (changed: bool) {
+UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, disabled: bool = false, text: string = "", style: ^ToggleStyle = nil) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     _ = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -442,9 +455,14 @@ UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, dis
         changed = true
     }
     metrics: ^Metrics = &ctx.style.metrics
-    shown: string = IdSplitName(name)
+    shown: string = text if text != "" else IdSplitName(name)
     flags: Flags = {}
     if value^ { flags += {.ON} }
+    if .TOGGLE in ctx.style.parts.kinds {
+        state: ToggleState = toggleStateMake(ctx, id, shown, value^, size, disabled, flags, style)
+        layoutOr(ctx.style.parts.layouts.toggle, ToggleLayout)(ctx, &state)
+        return
+    }
     if disabled { flags += {.DISABLED} }
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
     // a square for the box, then the name
@@ -463,7 +481,7 @@ UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, dis
 // The style gets value 0..1, the real number (`actual`) and its text made with `format`. Dragging with Shift held moves the value at a tenth of the speed (KNOB_FINE_FACTOR, from
 // where it is, not to the pointer, until the button goes up); with a `default_value` a Ctrl + click sets it.
 // `text` is shown in place of the formatted number, for a slider over a position whose value reads differently ("-3.0 dB", "1.2 kHz"); it is copied, so it may be a local buffer.
-UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.2f", disabled: bool = false, default_value: Maybe(f32) = nil, text: string = "") -> (changed: bool) {
+UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.2f", disabled: bool = false, default_value: Maybe(f32) = nil, text: string = "", style: ^SliderStyle = nil) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -522,6 +540,15 @@ UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, max
     } else if format != "" {
         shown = UiFormat(ctx, format, value^)
     }
+    if .SLIDER in ctx.style.parts.kinds {
+        widget: WidgetPart = {
+            id = id, kind = .SLIDER, name = IdSplitName(name), text = shown, size = size, disabled = disabled, cursor = .RESIZE_HORIZONTAL,
+            value = normalized, actual = value^, minimum = minimum, maximum = maximum,
+        }
+        slider: SliderState = sliderStateMake(ctx, widget, style)
+        layoutOr(ctx.style.parts.layouts.slider, SliderLayout)(ctx, &slider)
+        return
+    }
     ElementOpen(ctx, {
         id = id,
         layout = {size = widgetSize(size, metrics.control_width, metrics.control_height)},
@@ -538,11 +565,20 @@ UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, max
 }
 
 // Shows how far something is: `value` between `minimum` and `maximum`. Nothing to click.
-UiProgress :: proc(ctx: ^Context, name: string, value: f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.0f") {
+UiProgress :: proc(ctx: ^Context, name: string, value: f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.0f", style: ^ProgressStyle = nil) {
     metrics: ^Metrics = &ctx.style.metrics
     range: f32 = maximum - minimum
     normalized: f32 = 0
     if range != 0 { normalized = clamp((value - minimum) / range, 0, 1) }
+    if .PROGRESS in ctx.style.parts.kinds {
+        widget: WidgetPart = {
+            id = UiId(ctx, name), kind = .PROGRESS, name = IdSplitName(name), text = UiFormat(ctx, format, value), size = size, passive = true,
+            value = normalized, actual = value, minimum = minimum, maximum = maximum,
+        }
+        progress: ProgressState = progressStateMake(ctx, widget, style)
+        layoutOr(ctx.style.parts.layouts.progress, ProgressLayout)(ctx, &progress)
+        return
+    }
     ElementOpen(ctx, {
         id = UiId(ctx, name),
         layout = {size = widgetSize(size, metrics.control_width, metrics.control_height * 0.75)},
@@ -559,7 +595,7 @@ UiProgress :: proc(ctx: ^Context, name: string, value: f32, minimum: f32 = 0, ma
 // content changed, `submitted` in the frame Enter was pressed. The text starts `metrics.padding.x` from the left edge of the rect.
 // A text longer than the field moves to the left to keep the caret in view (and is clipped to the field); for a long text that people read or paste (a code, an address, a token) a `UiTextArea`
 // wraps it instead. `read_only`: the text can be selected and copied but not changed.
-UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, size: Size = {}, disabled: bool = false, read_only: bool = false) -> (changed: bool, submitted: bool) {
+UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, size: Size = {}, disabled: bool = false, read_only: bool = false, style: ^BoxStyle = nil) -> (changed: bool, submitted: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -626,14 +662,18 @@ UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, siz
 
     flags: Flags = {.DISABLED} if disabled else {}
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
+    layout: Layout = {size = widgetSize(size, metrics.control_width, metrics.control_height)}
+    part: BoxPart = {style, &ctx.style.parts.field}
+    layoutAlone(&layout, size, part)
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, metrics.control_width, metrics.control_height)},
+        layout = layout,
+        absolute = boxAbsolute(part),
         hit = hit,
         cursor = .TEXT,
         draw = {
             kind = .TEXT_FIELD, name = IdSplitName(name), text = string(buffer[:length^]),
-            cursor = state.cursor, anchor = state.anchor, scroll = state.scroll.x, font_size = metrics.font_size, flags = flags,
+            cursor = state.cursor, anchor = state.anchor, scroll = state.scroll.x, font_size = metrics.font_size, flags = flags, part = {own = style},
         },
     })
     ElementClose(ctx)
@@ -660,7 +700,7 @@ textFieldCursorAt :: proc(ctx: ^Context, text: string, x: f32) -> int {
 
 // A box that opens a list of options below it. `selected` is an index of `options`, true in the frame it changed.
 // The list is a floating element: it is above everything and closes with a click anywhere else or Escape.
-UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, size: Size = {}, disabled: bool = false) -> (changed: bool) {
+UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, size: Size = {}, disabled: bool = false, style: ^DropdownStyle = nil) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -683,19 +723,8 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
     for option in options {
         widest = max(widest, textWidth(ctx, option))
     }
-    flags: Flags = {.DISABLED} if disabled else {}
-    if state.open { flags += {.OPEN} }
-    hit: HitKinds = {} if disabled else {.INTERACTIVE}
     // an open list can sit over its own box (a tall one is pushed up on the screen): the keyboard walks the options, not back to the box under them
-    if state.open && !disabled { hit += {.NO_FOCUS} }
-    ElementOpen(ctx, {
-        id = id,
-        layout = {size = widgetSize(size, widest + metrics.padding.x * 2 + metrics.control_height, metrics.control_height)},
-        hit = hit,
-        draw = {kind = .DROPDOWN, name = IdSplitName(name), text = current, value = 1 if state.open else 0, font_size = metrics.font_size, flags = flags},
-    })
-    ElementClose(ctx)
-
+    dropdownBox(ctx, id, IdSplitName(name), current, size, widest + metrics.padding.x * 2 + metrics.control_height, state.open, disabled, state.open, style)
     ctx.last_id = id
     if !state.open { return }
     popup_state: ^WidgetState = stateGet(ctx, popup_id)
@@ -818,14 +847,7 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
             ctx.focus = id
             ctx.dropdown_picked = id
         }
-        item_flags: Flags = {.SELECTED} if i == selected^ else {}
-        ElementOpen(ctx, {
-            id = item_id,
-            layout = {size = {Grow(), Fixed(item_height)}},
-            hit = {.INTERACTIVE},
-            draw = {kind = .DROPDOWN_ITEM, name = option, font_size = metrics.font_size, flags = item_flags, value = f32(i), actual = f32(i)},
-        })
-        ElementClose(ctx)
+        listRow(ctx, item_id, .DROPDOWN_ITEM, option, {Grow(), Fixed(item_height)}, {.SELECTED} if i == selected^ else {}, index = f32(i))
     }
     if columns > 1 { ElementClose(ctx) }
     if scrolls {
@@ -871,8 +893,13 @@ UiCustom :: proc(ctx: ^Context, name: string, draw: StyleProc, size: Size, user:
 // Tags for styles: everything declared until UiPopTag carries the tag (nested tags are all kept, the innermost first, up to DRAW_TAGS).
 //     ui.UiPushTag(&ctx, "danger"); ui.UiButton(&ctx, "Delete"); ui.UiPopTag(&ctx)
 UiPushTag :: proc(ctx: ^Context, name: string) {
+    tagPush(ctx, IdFromString(name))
+}
+
+@(private)
+tagPush :: proc(ctx: ^Context, tag: Id) {
     if ctx.tag_count < len(ctx.tag_stack) {
-        ctx.tag_stack[ctx.tag_count] = IdFromString(name)
+        ctx.tag_stack[ctx.tag_count] = tag
         ctx.tag_count += 1
     }
 }

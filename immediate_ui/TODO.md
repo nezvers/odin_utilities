@@ -78,7 +78,7 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] Colors in a text area (`TextHighlight`, `HighlightCode`) and Baldr's 07_code
 - [x] Highlighting that knows the lines before a row (block comments, raw strings): a state per row that the area keeps while the text does not change
 - [x] A shortcut field (`UiShortcutField`, `Chord`) and Baldr's 20_shortcuts
-- [x] A part of the ui in a theme of its own (`ThemeAreaSet`, `Style.before_draw`) and Baldr's 33_reading
+- [x] A part of the ui in a theme of its own (`UiThemed`, `Style.before_draw`) and Baldr's 33_reading
 - [x] Links of a rich text can be clicked (`address, clicked := UiRichText(...)`, the same from `UiMarkdown`)
 - [x] (was) Runs of several styles in one wrapped text (bold, italic, code and links inside of a paragraph: the measure proc needs the face, the wrap has to break between runs); `UiMarkdown` would then draw emphasis instead of only taking its marks away
 - [x] The desktop shell examples of Baldr (15_control_centre, 16_launcher, 18_dock, 13_taskbar, 24_desktop, 12_applet) remade as the `shell` demo: the windows, workspaces and applets are plain data, not a compositor
@@ -105,7 +105,7 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] Invalid UTF-8 in `AnsiScreenWrite`: one U+FFFD per maximal subpart (Unicode table 3-7) by `simd_utils.Utf8Decode` / `Utf8ContinuationOk`, a sequence that is valid so far at the end of a write waits for the next one, an invalid one (a start byte C0, C1, F5 and above, a continuation byte alone, a start that the next byte cannot continue) is replaced at once; the same in one write, in pieces and a byte at a time (a test of ten cases in the three modes, and the random stream equivalence test). It used to drop the bad bytes without a trace
 - [x] Print by slices: `AnsiScreenWrite` once per chunk is how the demo does it; documented in README (the cost is per byte and per control sequence, not per call)
 - [x] Edit mode picked nothing in the graph demo: the overlay layer of the canvas (`GRAPH_OVERLAY`, one rectangle over everything) was the topmost drawn element; it is skipped now. The demo script clicks nodes (title, body) in normal mode and picks one in edit mode, a test plays the click the way a device delivers it (`demo_common_test.odin`)
-- [x] Style editing: edit mode (`immediate_ui/edit.odin`, hover veil `Theme.edit_overlay` alpha 6 of 255 white by default and `edit_selected`, press picks, the library masks the ui), `ui_default.UiStyleEditor` (every Theme field by reflection, the picked kind's fields first, load / save / delete through a `StyleStore`: files or memory), `ThemeText` / `ThemeParse`, `immediate_ui/styles` (dark, light, current), the `Style` button in every demo and the persistent current style, the `style editor` demo with masked captures
+- [x] Style editing: edit mode (`immediate_ui/edit.odin`, hover veil `Theme.edit_overlay` alpha 6 of 255 white by default and `edit_selected`, press picks, the library masks the ui), a window for the fields of the theme (gone since: `ui_editor/` changes themes in the source; `StyleStore` stays), `ThemeText` / `ThemeParse`, `immediate_ui/styles` (dark, light, current) and the persistent current style
 - [x] Graph node: the title band is drawn by the node inside of its outline (and the selection outline) with the top corners of the node (a radius in pixels less the border, not a part of the title's own size); `ui_default.TitleBand` / `FillRoundedCorners`, the window title uses the band too; found by a masking frame capture (`kit.CaptureAt`), which compares a small region with no pixel allowed to differ: the whole picture compare let 452 pixels (0.05 percent) pass
 - [x] Review of the demos (2026-11-21): a node of the graph is dragged by its body as well as its title (the selected ones go with it); the handle of a timeline curve is pulled along the segment (right: fast at the end, left: fast at the start, equal for a rise and a fall); the inspector shows the measure cache of the last frame (a quiet ui is hits, the panel's own counters are the misses); the colour picker has HSV, HSL, RGB and OKLCH bars and no stepping; the slider has a round knob where the pointer is; the rebinding page is its own demo and the Baldr demos are named so in the menu
 - [x] Baldr examples 14_bar_applets, 23_chrome and 38_windows: the `windows` demo (`demo_windows.odin`): windows that draw their own frame (title bar with icon and minimise / maximise / close, a double click on the title maximises, the right edge, the bottom edge and the corner resize, a press raises), a main and a Preferences window of one state (the theme switch changes the main window), a bar of applet slots where a stopped applet leaves a Restart button; the floating windows stand in for operating system windows (the kit has one) and the applets are plain data
@@ -162,3 +162,21 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] (medium) Clip bodies (`clip_body.odin`: notes, peaks, cells inside a clip), arrangement overview strip, `overview.odin` (sections are shown, and marked with Shift + drag when the program gives a buffer; parameter picker and command palette are done: `picker.odin`; range slider, XY pad, wheel, thin scroll bar, step grid and keyboard are done: `widgets_pads.odin`)
 - [x] Skins with fonts: a style names a font file for each face (`default_style/skin.odin`, the editor's Fonts section, the stores, `kit.UseSkinFonts`, `FontsLoad(..., skin)` of both glue packages)
 - [ ] (low) What is left of the windows (`dialogs.odin`): icons on the buttons, pictures; skins: a font per size or script, fonts embedded in the style file, a size scale
+
+## Boxes as in CSS (`ui_editor` also makes static web page designs)
+- [x] Margin of boxes, texts, pictures, lines and text fields, below zero too
+- [ ] (high) Children spread over the room (`justify-content: space-between`, `space-around`) and `margin: auto`
+- [ ] (high) Rows that wrap to the next line (`flex-wrap`)
+- [ ] (high) Text: line height, letter spacing, wrapping as part of the style
+- [ ] Border width per side, radius per corner, opacity
+- [ ] A child that aligns itself (`align-self`, stretch)
+
+## Layout editor (`ui_editor`)
+- [x] Opens the layout functions of a project, shows them without compiling, adds, removes, moves and wraps elements, changes styles, themes and the layouts of widgets in the source
+- [x] Several elements at once and a menu of the right button, in the layers and on the canvas
+- [ ] (high) The widget families of `widgets/` can be added to a layout
+- [ ] A property is changed for all selected elements at once
+- [ ] A frame drawn on the canvas selects what is in it; an element is dragged from the Add panel onto the canvas
+- [ ] Direction and Alignment are hidden where they do nothing
+- [ ] A section starts from the light or the dark theme of the library
+- [ ] (low) The argument names of a call (`argumentName`) are read from the source of the core instead of a second list

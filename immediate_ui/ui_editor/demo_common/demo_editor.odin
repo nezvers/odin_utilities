@@ -1,0 +1,954 @@
+#+build !js
+#+private file
+package demo_common
+
+// The host of the editor: a context with room for many rows, a painter, the keys the ui library has no action for, and what to open first.
+
+import ui "../.."
+import ui_default "../../default_style"
+import ui_kit "../../kit"
+import kit "../../../demo_kit"
+import editor_lib ".."
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+
+@(private = "package")
+demo_editor: kit.Demo = {
+    name = "ui editor",
+    init = init,
+    finit = finit,
+    draw = draw,
+    closing = proc(ctx: ^kit.Context) -> bool {
+        editor_lib.RequestClose(&state.editor)
+        return false        // draw ends the program when `quit` is set
+    },
+    script = script,
+}
+
+LOGIN :: #load("../example/login.odin", string)
+SETTINGS :: #load("../example/settings.odin", string)
+THEMES :: #load("../example/theme.odin", string)
+// A program that uses the first layout: what it reads must not go away unnoticed
+PROGRAM :: `package ui_editor_example
+
+import ui "../.."
+import ui_default "../../default_style"
+
+programTheme :: proc(painter: ^ui_default.Painter, style: ^ui.Style) { DefaultTheme(&painter.theme, &style.metrics) }
+
+programFrame :: proc(ctx: ^ui.Context, login: ^LoginState) {
+    LoginLayout(ctx, login)
+    if login.login { login.busy = true }
+    if login.cancel { login.failed = false }
+}
+`
+
+State :: struct {
+    storage: ui.Storage(4096, 8192, 4096, 65536),
+    ctx: ui.Context,
+    painter: ui_default.Painter,
+    style: ui.Style,
+    editor: editor_lib.Editor,
+    before: ui.Vec2,            // of the script: where the canvas was
+    row: f32,                   // and of a number that is dragged: where it is, how much it was
+    number: int,
+    folder: string,             // of the script: a copy of the example that it may write
+}
+
+state: ^State
+target: ui.Vec2
+
+// A test keeps nothing on the computer of the person and does not read their settings
+scripted :: proc(ctx: ^kit.Context) -> bool {
+    when kit.DEMO_TEST { return true } else { return ctx.backend.name == "headless" }
+}
+
+init :: proc(ctx: ^kit.Context) {
+    state = new(State)
+    ui_kit.PainterInit(&state.painter)
+    state.style = ui_default.StyleMake()
+    ui.UiInit(&state.ctx, &state.storage, ui_default.Measure, &state.painter)
+    editor_lib.EditorInit(&state.editor, &state.painter)
+    state.editor.no_disk = scripted(ctx)
+    if !scripted(ctx) {
+        editor_lib.SettingsLoad(&state.editor)
+        if len(os.args) <= 1 && exampleOpen() { return }
+        if len(os.args) > 1 {
+            folder, error := os.get_absolute_path(os.args[1], context.temp_allocator)
+            if error == nil && editor_lib.EditorOpenFolder(&state.editor, folder) { return }
+        }
+    }
+    editor_lib.EditorAdd(&state.editor, "login.odin", LOGIN)
+    editor_lib.EditorAdd(&state.editor, "settings.odin", SETTINGS)
+    editor_lib.EditorAdd(&state.editor, "theme.odin", THEMES)
+    editor_lib.EditorAdd(&state.editor, "program.odin", PROGRAM)
+    editor_lib.EditorOpened(&state.editor)
+}
+
+// The person works on a copy of the example that is kept, so what is saved is there the next time. It is beside the example: its imports hold and it can be compiled. Delete the folder to start again.
+exampleOpen :: proc() -> bool {
+    folder: string = #directory + "../my_example"
+    if !os.exists(folder) {
+        if !os.exists(#directory + "../example") { return false }          // the program runs somewhere else than it was built
+        if os.make_directory_all(folder) != nil { return false }
+        if !exampleWrite(folder) { return false }
+    }
+    path, error := os.get_absolute_path(folder, context.temp_allocator)
+    return error == nil && editor_lib.EditorOpenFolder(&state.editor, path) && editor_lib.EditorShow(&state.editor, "LoginLayout")
+}
+
+exampleWrite :: proc(folder: string) -> bool {
+    for file in ([][2]string{{"login.odin", LOGIN}, {"settings.odin", SETTINGS}, {"theme.odin", THEMES}, {"program.odin", PROGRAM}}) {
+        if os.write_entire_file(fmt.tprintf("%s/%s", folder, file[0]), transmute([]u8)file[1]) != nil { return false }
+    }
+    return true
+}
+
+finit :: proc(ctx: ^kit.Context) {
+    editor_lib.EditorFree(&state.editor)
+    if state.folder != "" {
+        for name in ([]string{"login.odin", "settings.odin", "theme.odin", "program.odin"}) { os.remove(fmt.tprintf("%s/%s", state.folder, name)) }
+        os.remove(state.folder)
+        delete(state.folder)
+    }
+    free(state)
+    state = nil
+}
+
+keysRead :: proc(ctx: ^kit.Context) {
+    input: ^kit.Input = &ctx.input
+    if !kit.CtrlDown(input) { return }
+    pairs: [11]struct { key: kit.Key, command: editor_lib.Command } = {
+        {.O, .OPEN}, {.S, .SAVE}, {.G, .WRAP_BOX}, {.U, .UNWRAP}, {.I, .INTERACT}, {.B, .BUILD}, {.EQUAL, .ZOOM_IN}, {.MINUS, .ZOOM_OUT}, {.N0, .ZOOM_FULL}, {.Q, .QUIT}, {.COMMA, .PREFERENCES},
+    }
+    for pair in pairs {
+        if pair.key in input.keys_pressed { editor_lib.RequestKey(&state.editor, &state.ctx, pair.command) }
+    }
+}
+
+draw :: proc(ctx: ^kit.Context) {
+    editor: ^editor_lib.Editor = &state.editor
+    state.painter.theme = ui_default.THEME_LIGHT if editor.settings.light else ui_default.THEME_DARK
+    ctx.background = kit.Color(state.painter.theme.background)
+    ctx.escape_taken = true         // Escape goes up in the tree: one too many asks, and does not end the editor
+    ui_kit.Begin(&state.ctx, &state.painter, &state.style, ctx)
+    keysRead(ctx)
+    editor_lib.EditorFrame(editor, &state.ctx)
+    editor_lib.EditorFinish(editor, &state.ctx, &state.painter)
+    if problems := ui.UiProblems(&editor.canvas); problems != {} { kit.Emit(ctx, "canvas problem") }
+    if editor.quit && !scripted(ctx) {
+        editor_lib.EditorFree(editor)
+        os.exit(0)
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The script
+
+// Aims at a text of the editor, from the last one that is on the screen (a list that is open is drawn last)
+text :: proc(wanted: string) -> bool {
+    #reverse for &element in state.ctx.elements[:state.ctx.element_count] {
+        if (element.text.text if element.is_text else element.decl.draw.name) != wanted { continue }
+        center: ui.Vec2 = {element.rect.x + element.rect.z * 0.5, element.rect.y + element.rect.w * 0.5}
+        if !ui.RectContains(element.clip_rect, center) { continue }
+        target = center
+        return true
+    }
+    return false
+}
+
+// Aims at a row of the layers: the list is declared before the inspector, which has the same names in its way up
+row :: proc(name: string) -> bool {
+    for &element in state.ctx.elements[:state.ctx.element_count] {
+        label: string = element.text.text if element.is_text else element.decl.draw.name
+        center: ui.Vec2 = {element.rect.x + element.rect.z * 0.5, element.rect.y + element.rect.w * 0.5}
+        if !strings.has_prefix(label, name) || !ui.RectContains(element.clip_rect, center) { continue }
+        target = center
+        return true
+    }
+    return false
+}
+
+// Is there a row with this label, also one that is scrolled out of view?
+hasRow :: proc(label: string) -> bool {
+    for &element in state.ctx.elements[:state.ctx.element_count] { if element.is_text && element.text.text == label { return true } }
+    return false
+}
+
+// Aims at a widget by the end of its name path: `row` is the text of the row it is in, `offset` how far right of that text it is
+beside :: proc(wanted: string, offset: f32) -> bool {
+    if !text(wanted) { return false }
+    // from the left edge of the label, which is as wide for every row
+    for &element in state.ctx.elements[:state.ctx.element_count] {
+        if element.is_text && element.text.text == wanted && ui.RectContains(element.clip_rect, target) && ui.RectContains(element.rect, target) { target.x = element.rect.x + 94 + offset }
+    }
+    return true
+}
+
+// The element of the row a label is in: a number by its look, a button by its name
+inRow :: proc(label: string, kind: ui.StyleKind, name: string = "") -> ^ui.Element {
+    if !text(label) { return nil }
+    #reverse for &element in state.ctx.elements[:state.ctx.element_count] {
+        if element.is_text || element.decl.draw.kind != kind { continue }
+        if element.rect.x < target.x || abs(element.rect.y + element.rect.w * 0.5 - target.y) > 6 { continue }
+        if name != "" && !strings.has_prefix(element.decl.draw.name, name) { continue }
+        return &element
+    }
+    return nil
+}
+
+// The number of a row. What is aimed at stays.
+numberIn :: proc(label: string) -> string {
+    aimed: ui.Vec2 = target
+    defer target = aimed
+    element: ^ui.Element = inRow(label, .DRAG)
+    return element.decl.draw.text if element != nil else ""
+}
+
+// Aims at the mark at the end of a row
+markIn :: proc(label: string, name: string) -> bool {
+    element: ^ui.Element = inRow(label, .BUTTON, name)
+    if element == nil { return false }
+    target = {element.rect.x + element.rect.z * 0.5, element.rect.y + element.rect.w * 0.5}
+    return true
+}
+
+nodeFind :: proc(name: string) -> int {
+    document := state.editor.interpreter.document
+    for &node, i in document.nodes {
+        if node.name == name { return i }
+    }
+    return editor_lib.NODE_NONE
+}
+
+// Aims at an element of the canvas
+element :: proc(name: string, at: ui.Vec2 = {0.5, 0.5}) -> bool {
+    rect, found := editor_lib.NodeRect(&state.editor, nodeFind(name))
+    if !found { return false }
+    shown: ui.Rect = editor_lib.CanvasToWindow(&state.editor, rect)
+    target = {shown.x + shown.z * at.x, shown.y + shown.w * at.y}
+    return true
+}
+
+rectOf :: proc(name: string) -> ui.Rect {
+    rect, _ := editor_lib.NodeRect(&state.editor, nodeFind(name))
+    return rect
+}
+
+source :: proc(wanted: string) -> bool { return strings.contains(state.editor.interpreter.document.source, wanted) }
+
+// The same in the file with the themes
+themes :: proc(wanted: string) -> bool {
+    for document in state.editor.project.documents { if strings.has_suffix(document.path, "theme.odin") { return strings.contains(document.source, wanted) } }
+    return false
+}
+
+// Aims at a button that can be pressed
+enabled :: proc(name: string) -> bool {
+    #reverse for &element in state.ctx.elements[:state.ctx.element_count] {
+        if element.is_text || element.decl.draw.kind != .BUTTON || element.decl.draw.name != name { continue }
+        target = {element.rect.x + element.rect.z * 0.5, element.rect.y + element.rect.w * 0.5}
+        return .DISABLED not_in element.decl.draw.flags
+    }
+    return false
+}
+
+selected :: proc(name: string) -> bool {
+    node: int = editor_lib.SelectionNode(&state.editor)
+    return node != editor_lib.NODE_NONE && state.editor.interpreter.document.nodes[node].name == name
+}
+
+// Puts the example into a folder of this run and opens it there
+folderOpen :: proc() -> bool {
+    state.editor.no_disk = false
+    base, _ := os.temp_dir(context.temp_allocator)
+    state.folder = fmt.aprintf("%s/odin_ui_editor_demo_%d", base, os.get_pid())
+    if !os.exists(state.folder) && os.make_directory_all(state.folder) != nil { return false }
+    if !exampleWrite(state.folder) { return false }
+    return editor_lib.EditorOpenFolder(&state.editor, state.folder) && editor_lib.EditorShow(&state.editor, "LoginLayout")
+}
+
+// The number of the margin after a move of the pointer: more than before, in the row it was in. The next move is 8 further.
+marginGrows :: proc(ctx: ^kit.Context) -> bool {
+    number: int = strconv.parse_int(numberIn("Margin")) or_else 0
+    aimed: ui.Vec2 = target
+    defer target = aimed + {8, 0}
+    if !text("Margin") || abs(target.y - state.row) > 1 || number <= state.number { return false }
+    state.number = number
+    return true
+}
+
+onDisk :: proc(wanted: string, file: string = "login.odin") -> bool {
+    data, error := os.read_entire_file(fmt.tprintf("%s/%s", state.folder, file), context.temp_allocator)
+    return error == nil && strings.contains(string(data), wanted)
+}
+
+script: []kit.Step = {
+    kit.Never("canvas problem", "the layout on the canvas has no problem"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.interpreter.problem == "" && element("login") }, "the example is shown"),
+    kit.Capture("editor_start"),
+    kit.Wait(2),
+
+    // a press on the text of a button selects its label, Escape the button, and once more the container
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("login") && editor_lib.SelectionPart(&state.editor) == "label" }, "a click on the text of a button selects the label"),
+    kit.Capture("editor_label"),
+    kit.Wait(2),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("login") && editor_lib.SelectionPart(&state.editor) == "" && hasRow("Padding") && !hasRow("Gap") }, "Escape selects the button, which has no children and no gap"),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("actions") && hasRow("Gap") && rectOf("login").x < rectOf("cancel").x }, "and once more the container of the button"),
+
+    // direction and alignment
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Vertical") }, "the switch of the direction"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("direction = .VERTICAL") && rectOf("login").y < rectOf("cancel").y }, "Vertical puts the buttons under each other"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Alignment", 26 + 2 + 26 + 2 + 13) }, "the right column of the grid of alignments"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("align_x = .RIGHT") && rectOf("cancel").x > rectOf("login").x }, "the grid sets the alignment of the children"),
+    kit.Capture("editor_container"),
+    kit.Wait(2),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Tap(.Z),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("align_x = .RIGHT") && source("direction = .VERTICAL") }, "one undo takes both alignments back"),
+    kit.Tap(.Z),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.interpreter.document.source == LOGIN }, "the next one the direction: every byte is as it was"),
+
+    // the padding of the card, by dragging its number
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("card", {0.5, 0.02}) }, "the card"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("card") && beside("Padding", 40) }, "the padding of the card"),
+    kit.MoveAt(&target),
+    kit.MouseDownStep(),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target.x += 40; return true }, "the pointer goes right"),
+    kit.MoveAt(&target),
+    kit.Wait(3),
+    kit.MouseUpStep(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("padding = {16, 16, 12, 12}") && state.editor.steps_done == 1 }, "a drag changes the padding in one step"),
+
+    // adding and removing
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Add") }, "the tab Add"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Toggle") }, "Toggle can be added"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("ui.UiToggle(ctx, \"toggle\", &s.toggle") && source("toggle: bool") && selected("toggle") }, "it is in the card, with a field of the state, and selected"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Layers") }, "the tab Layers"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Capture("editor_added"),
+    kit.Wait(2),
+    kit.Tap(.DELETE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("UiToggle") }, "Delete removes it"),
+
+    // dragging an element to another place
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title") }, "the title"),
+    kit.MoveAt(&target),
+    kit.MouseDownStep(),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("card", {0.3, 0.98}) }, "the bottom of the card"),
+    kit.MoveAt(&target),
+    kit.Wait(3),
+    kit.Capture("editor_drop"),
+    kit.Wait(2),
+    kit.MouseUpStep(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("title") && rectOf("title").y > rectOf("actions").y }, "the title went under the buttons"),
+
+    // the shared style: all buttons at once
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("cancel") }, "the second button"),
+    kit.ClickAt(&target),
+    kit.Wait(2),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("All: button") }, "the choice of all buttons"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.shared }, "the inspector is about all buttons now"),
+    kit.Capture("editor_shared"),
+    kit.Wait(2),
+
+    // the alignment of a text is a property of its own, not the one of the grid
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title") }, "the title again"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("title") && text("Right") }, "the alignments of a text"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("align = .RIGHT") }, "the text is aligned"),
+
+    // a number nobody set shows what the canvas has, follows the pointer from there and stops at zero
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("login", {0.03, 0.5}) }, "the box of the button"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("login") && text("Made by") }, "its properties"),
+    kit.MoveAt(&target),
+    kit.Scroll(-30),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.SelectionPart(&state.editor) == "" && numberIn("Radius") == "8" && markIn("Radius", "theme") }, "the radius shows the one of the theme"),
+    kit.Capture("editor_theme_mark"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 45) }, "the number"),
+    kit.MoveAt(&target),
+    kit.MouseDownStep(),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target.x += 16; return true }, "a little to the right"),
+    kit.MoveAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radius = 12") && numberIn("Radius") == "12" }, "it goes on from the value of the theme"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target.x -= 90; return true }, "far to the left"),
+    kit.MoveAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("zero = {.RADIUS}") && !source("radius =") && numberIn("Radius") == "0" }, "it stops at a zero that is set"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target.x -= 9; return true }, "and further"),
+    kit.MoveAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("zero = {.RADIUS}") && numberIn("Radius") == "0" }, "it stays there"),
+    kit.MouseUpStep(),
+    kit.Wait(3),
+
+    // a click on a number types it
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 45) }, "the number again"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("5"),
+    kit.Wait(3),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radius = 5") && !source("zero =") && numberIn("Radius") == "5" }, "what is typed is the radius"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 45) }, "once more"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("77"),
+    kit.Wait(3),
+    kit.Tap(.ESCAPE),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radius = 5") && selected("login") && numberIn("Radius") == "5" }, "Escape takes what was typed back"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("Radius", "reset") }, "the mark of a value that is set"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("radius =") && markIn("Radius", "theme") }, "a click on it gives the one of the theme back"),
+
+    // the mark of the theme leads to the field that gives the value
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.theme_open && numberIn("Radius") == "8" }, "the theme is open at its radius"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !enabled("Apply") && enabled("Back") && !text("Cancel") }, "nothing to apply yet"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 50 + 45) }, "the number of the theme"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("3"),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Apply") && enabled("Cancel") && !text("Back") && themes("theme.max_radius = 8") && state.editor.canvas_themes[0].max_radius == 3 }, "the canvas has the change, the source not yet"),
+    kit.Capture("editor_theme"),
+    kit.Wait(2),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.theme_open && enabled("Cancel") }, "Escape does not throw it away"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.theme_open && selected("login") && numberIn("Radius") == "8" && markIn("Radius", "theme") }, "Cancel drops it and goes back to the button"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 50 + 45) }, "once more"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("3"),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Apply") }, "Apply"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("theme.max_radius = 3") && state.editor.theme_open && !enabled("Apply") && enabled("Back") && numberIn("Radius") == "3" }, "it is in the source, and Cancel is Back again"),
+
+    // a new theme from this one, which stays as it is
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 50 + 45) }, "the number"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("5"),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Apply as new...") }, "Apply as new"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("New name", 40) }, "its name"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("night"),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("theme.max_radius = 3") && themes("NightTheme ::") && themes("theme.max_radius = 5") && state.editor.project.draft.name == "NightTheme" && enabled("Back") }, "the new theme has the change, the first one not"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.canvas_themes[0].max_radius == 3 && enabled("Make it the default") }, "it is used nowhere yet"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("DefaultTheme :: NightTheme") && state.editor.canvas_themes[0].max_radius == 5 }, "the program gets the new one"),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.theme_open && selected("login") && numberIn("Radius") == "5" }, "Escape goes back to the button, which follows the theme"),
+
+    // a theme for one element
+    kit.MoveAt(&target),
+    kit.Scroll(30),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("The one around it") }, "it has the theme around it"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("MixerTheme") }, "another one is chosen"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("if ui_default.UiThemed(ctx, MixerTheme) {") && selected("login") && state.editor.canvas_painter.sections[0].theme.max_radius == 2 && rectOf("login").w == 24 }, "the button has the shapes of that theme and is still selected"),
+    kit.Capture("editor_section"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("Theme", "edit") }, "from there to the theme"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.project.draft.name == "MixerTheme" && text("MixerLayout: master and more") }, "it says where it is used"),
+    kit.Capture("editor_theme_places"),
+    kit.Wait(2),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.interpreter.layout == "MixerLayout" && selected("master") && state.editor.theme_open }, "a click goes there"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.RequestCommand(&state.editor, .THEME_CLOSE)
+        return editor_lib.EditorShow(&state.editor, "LoginLayout")
+    }, "back to the first layout"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("login", {0.03, 0.5}) }, "and its button"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("login") && text("MixerTheme") }, "the theme of it"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("The one around it") }, "is taken away"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("UiThemed") && selected("login") }, "the section is gone"),
+
+    // the middle button moves the canvas
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.before = state.editor.pan; return element("card", {0.5, 0.02}) }, "the card"),
+    kit.MoveAt(&target),
+    kit.MouseDownStep(.MIDDLE),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target += {60, -25}; return true }, "it is dragged"),
+    kit.MoveAt(&target),
+    kit.Wait(3),
+    kit.MouseUpStep(.MIDDLE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.pan == state.before + {60, -25} && selected("login") }, "the canvas went with the pointer, the selection stays"),
+    kit.MoveTo({700, 300}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.pan == state.before + {60, -25} }, "and it is let go"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .ZOOM_FIT); return true }, "back to the middle"),
+    kit.Wait(3),
+
+    // using the layout: the widgets work and nothing is selected
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Use") }, "the switch to use the layout"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.interact && text("Edit") }, "it is used"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.interact = false; return true }, "back to editing"),
+    kit.Wait(2),
+
+    // the menus
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("File") }, "the menu File"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Capture("editor_menu"),
+    kit.Wait(2),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+
+    // saving, and a program that would break
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return folderOpen() }, "a copy of the example is opened from its folder"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !editor_lib.EditorIsDirty(&state.editor) && element("cancel", {0.1, 0.5}) }, "nothing is changed yet"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Tap(.DELETE),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(state.editor.problems) == 1 && state.editor.problems[0].kind == .RESULT_LOST }, "the program reads the click of the button that is gone"),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Tap(.S),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.problems_open = true; return state.editor.dialog == .SAVE_BROKEN && onDisk("\"cancel\"") }, "saving asks first"),
+    kit.Wait(3),
+    kit.Capture("editor_broken"),
+    kit.Wait(2),
+    kit.Tap(.ESCAPE),
+    kit.Wait(4),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Tap(.Z),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(state.editor.problems) == 0 && element("actions", {0.99, 0.5}) }, "undo brings the button back and the problem goes"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("actions")); return true }, "the buttons are selected"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Vertical") }, "the switch of the direction"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Tap(.S),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !editor_lib.EditorIsDirty(&state.editor) && onDisk("direction = .VERTICAL") }, "saving writes the file"),
+
+    // the theme of a project on the disk: Apply is a step of the undo, Save writes the files
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Horizontal") }, "a change of the layout"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .THEME); return source("direction = .HORIZONTAL") }, "and the theme"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 50 + 45) }, "its radius"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("6"),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Apply") && onDisk("theme.max_radius = 8", "theme.odin") }, "Apply"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("theme.max_radius = 6") && onDisk("theme.max_radius = 8", "theme.odin") && onDisk("direction = .VERTICAL") && !enabled("Apply") && text("Not saved: login.odin, theme.odin") }, "it is in the theme, no file is written"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("theme.max_radius = 8") && state.editor.canvas_themes[0].max_radius == 8 && numberIn("Radius") == "8" && state.editor.theme_open && text("Not saved: login.odin") }, "undo takes it back, in the panel and on the canvas"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Y), kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("theme.max_radius = 6") && numberIn("Radius") == "6" && onDisk("theme.max_radius = 8", "theme.odin") }, "redo gives it again"),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Tap(.S),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !editor_lib.EditorIsDirty(&state.editor) && onDisk("direction = .HORIZONTAL") && onDisk("theme.max_radius = 6", "theme.odin") }, "Save writes both"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        place: string = fmt.tprintf("theme.odin:9  in %s", state.folder)
+        place, _ = strings.replace_all(place, "\\", "/", context.temp_allocator)
+        return text(place)
+    }, "the theme says where it is"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        folder: string = strings.clone(state.folder, context.temp_allocator)
+        return editor_lib.EditorOpenFolder(&state.editor, folder) && editor_lib.EditorShow(&state.editor, "LoginLayout")
+    }, "opened again, as by the next start"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.canvas_themes[0].max_radius == 6 && !editor_lib.EditorIsDirty(&state.editor) }, "the theme is as it was left"),
+    kit.Wait(3),
+
+    // a new theme for one element
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("card")); return true }, "the card is selected"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("The one around it") }, "it has the theme around it"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("New theme...") }, "a new one"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return source("    if ui_default.UiThemed(ctx, CardTheme) {") && source("//ui:theme") && source("CardTheme :: proc(") && state.editor.theme_open && state.editor.project.draft.name == "CardTheme" && len(state.editor.problems) == 0
+    }, "the section and its theme are made, and the theme is open"),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.theme_open && selected("card") }, "back at the card"),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Tap(.Z),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("CardTheme") && !source("UiThemed") }, "one undo takes both away"),
+
+    // another layout, with a list and a layout in it
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorShow(&state.editor, "SettingsLayout") }, "the other layout"),
+    kit.Wait(4),
+    kit.Capture("editor_settings"),
+    kit.Wait(2),
+
+    // the line: it has no children, so nothing about them is offered. A value that is dragged from nothing goes up frame by frame, and its row stays under the pointer.
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for &node, i in state.editor.interpreter.document.nodes { if node.procedure == "UiSeparator" { editor_lib.SelectNode(&state.editor, i) } }
+        return true
+    }, "the line is selected"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !text("Gap") && !text("Padding") && !text("Alignment") && text("none yet, a change makes one") && beside("Margin", 45) }, "it has a margin, no gap"),
+    kit.MoveAt(&target), kit.MouseDownStep(), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.row, state.number = target.y, 0; target.x += 8; return true }, "the pointer goes right"),
+    kit.MoveAt(&target), kit.Wait(2), kit.Check(marginGrows, "the margin grows"),
+    kit.MoveAt(&target), kit.Wait(2), kit.Check(marginGrows, "and grows"),
+    kit.MoveAt(&target), kit.Wait(2), kit.Check(marginGrows, "and grows, no frame without it"),
+    kit.MoveAt(&target), kit.Wait(2), kit.Check(marginGrows, "to the end"),
+    kit.MouseUpStep(), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("SEPARATOR := ui.BoxStyle{margin = {left = ") && !text("none yet, a change makes one") && state.editor.steps_done == 1 }, "one step, with a style"),
+    kit.Capture("editor_margin"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Margin") }, "the word"),
+    kit.MoveAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text(editor_lib.HELP_MARGIN) }, "tells what it is"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !editor_lib.EditorIsDirty(&state.editor) }, "it is taken back"),
+    kit.Wait(3),
+
+    // a title with a background: the column around it is a box like any other
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.EditorShow(&state.editor, "LoginLayout"); editor_lib.SelectNode(&state.editor, nodeFind("title")); editor_lib.RequestCommand(&state.editor, .WRAP_COLUMN); return true }, "a column around the title"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("COLUMN := ui.BoxStyle{direction = .VERTICAL, gap = ") && source("if ui.UiContainer(ctx, \"\", style = &COLUMN) {") && text("Alignment") }, "it is a box with a style"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.RequestProperty(&state.editor, "fill", ui.Paint{role = .ACCENT_SOFT})
+        return true
+    }, "a color"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestProperty(&state.editor, "padding", ui.PaddingAll(8)); return source("fill = {role = .ACCENT_SOFT}") }, "and room"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("padding = {left = 8, right = 8, top = 8, bottom = 8}") && state.editor.interpreter.problem == "" && len(state.editor.problems) == 0 }, "nothing of the program is lost"),
+    kit.Capture("editor_background"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
+
+    // several layers: all of the card go into one container
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("title") }, "the row of the title"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_SHIFT),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("actions") }, "the row of the buttons"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_SHIFT),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 3 && row("title") }, "Shift takes everything between"),
+    kit.ClickAt(&target, .RIGHT), kit.Wait(4),
+    kit.Capture("editor_layer_menu"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.element_menu && text("Wrap in a column") }, "the right button opens the menu for them"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        document := state.editor.interpreter.document
+        box: int = editor_lib.SelectionNode(&state.editor)
+        return !state.editor.element_menu && document.nodes[document.nodes[box].parent].name == "card" && document.nodes[box].next == editor_lib.NODE_NONE && document.nodes[nodeFind("title")].parent == box && document.nodes[nodeFind("actions")].parent == box
+    }, "one column holds them all"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !editor_lib.EditorIsDirty(&state.editor) }, "one undo"),
+    kit.Wait(3),
+    // moved down together, still selected, and deleted
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("title") }, "the title"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("actions") }, "and the buttons"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .DUPLICATE); return len(editor_lib.SelectionNodes(&state.editor)) == 2 }, "are copied"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("\"title_2\"") && source("\"actions_2\"") && len(editor_lib.SelectionNodes(&state.editor)) == 2 && selected("title_2") }, "the copies are selected"),
+    kit.Tap(.DELETE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("\"title_2\"") && !source("\"actions_2\"") && selected("actions") }, "and go, both"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
+
+    // the same on the canvas
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title") }, "the title on the canvas"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // the buttons fill their container: only what is between them is the container itself
+        left, right: ui.Rect = rectOf("login"), rectOf("cancel")
+        middle: f32 = (left.x + left.z + right.x) * 0.5
+        return selected("title") && element("actions", {(middle - rectOf("actions").x) / rectOf("actions").z, 0.5})
+    }, "is selected"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 2 && selected("actions") && element("title") }, "Ctrl takes the buttons too"),
+    kit.Wait(3),
+    kit.ClickAt(&target, .RIGHT), kit.Wait(4),
+    kit.Capture("editor_canvas_menu"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 2 && text("Wrap in a column") }, "the menu is for both"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        document := state.editor.interpreter.document
+        return !state.editor.element_menu && document.nodes[nodeFind("title")].parent == editor_lib.SelectionNode(&state.editor) && document.nodes[nodeFind("actions")].parent == editor_lib.SelectionNode(&state.editor)
+    }, "one column holds both"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !editor_lib.EditorIsDirty(&state.editor) }, "one undo"),
+    kit.Wait(3),
+    // Shift takes one out again
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("login") }, "a button"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_SHIFT),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("cancel") }, "and the other"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 2 }, "are two"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 1 && selected("login") && element("cancel") }, "one again"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_SHIFT),
+    // a drag of one of them moves both, above the title
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("login") }, "take hold of one"),
+    kit.MoveAt(&target), kit.Wait(2), kit.MouseDownStep(), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title", {0.5, 0.1}) }, "to the title"),
+    kit.MoveAt(&target), kit.Wait(3), kit.MouseUpStep(), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        document := state.editor.interpreter.document
+        login, cancel, title: int = nodeFind("login"), nodeFind("cancel"), nodeFind("title")
+        return document.nodes[login].parent == nodeFind("card") && document.nodes[login].next == cancel && document.nodes[cancel].next == title && len(editor_lib.SelectionNodes(&state.editor)) == 2
+    }, "both are before it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !editor_lib.EditorIsDirty(&state.editor) }, "undone at once"),
+    kit.Wait(3),
+    // a click on one of several is that one, and its name is changed from the menu
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title") }, "the title"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.panel = int(editor_lib.Panel.STATE); return len(editor_lib.SelectionNodes(&state.editor)) == 1 && element("title") }, "alone"),
+    kit.Wait(3),
+    kit.ClickAt(&target, .RIGHT), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Rename") }, "Rename"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Type("heading"), kit.Wait(2), kit.Tap(.ENTER), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("ctx, \"heading\"") && selected("heading") }, "is done in its row"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
+
+    // a theme gets another name and goes, in the files that name it: one step of the undo each
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        shown: bool = editor_lib.EditorShow(&state.editor, "MixerLayout")
+        editor_lib.SelectNode(&state.editor, nodeFind("master"))
+        editor_lib.ThemeShow(&state.editor, "", "MixerTheme")
+        return shown
+    }, "the theme of the mixer"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Delete") && enabled("Rename...") }, "Rename"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("desk"),
+    kit.Wait(3),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("DeskTheme ::") && !themes("MixerTheme") && source("UiThemed(ctx, DeskTheme)") && state.editor.project.draft.name == "DeskTheme" && len(state.editor.problems) == 0 && !text("New name") }, "it has the new name in both files"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("MixerTheme ::") && source("UiThemed(ctx, MixerTheme)") && !editor_lib.EditorIsDirty(&state.editor) }, "one undo takes it back in both"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.theme_open && state.editor.project.draft.name == "MainTheme" && !enabled("Delete") }, "the theme of the program cannot go"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.ThemeShow(&state.editor, "", "MixerTheme"); return true }, "the other one"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Delete") }, "Delete"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !themes("MixerTheme") && !source("UiThemed") && !source("import ui_default") && selected("master") && state.editor.theme_open && state.editor.project.draft.name == "MainTheme" && len(state.editor.problems) == 0 }, "the theme and its section are gone, the element is still selected"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .RELOAD); return true }, "read again from the disk"),
+    kit.Wait(3),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .RELOAD); return state.editor.dialog == .NONE && !themes("MixerTheme") }, "asks first"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Read again") }, "Read again"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("MixerTheme") && !editor_lib.EditorIsDirty(&state.editor) && state.editor.interpreter.layout == "MixerLayout" }, "it is as on the disk"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorShow(&state.editor, "SettingsLayout") }, "the settings again"),
+    kit.Wait(3),
+
+    // the layout of the widgets themselves: a copy of the one of the library, for every button of the program
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.EditorShow(&state.editor, "LoginLayout"); editor_lib.SelectNode(&state.editor, nodeFind("login")); return true }, "the login button"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Built in") && markIn("Made by", "edit") }, "its layout is the one of the library"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.interpreter.layout == "ButtonLayout" && source("//ui:layout") && source("parts.layouts.button = ButtonLayout") && source("ui.UiWidget(ctx, &s.widget, s.box)") && state.editor.interpreter.problem == "" }, "a copy is in the project, and open"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("label") }, "its label"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("label") && text("Every button has it: a change is one of all.") && !text("Applies to") }, "is an element of its own"),
+    kit.Capture("widget_layout"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { document := state.editor.interpreter.document; editor_lib.SelectNode(&state.editor, document.nodes[nodeFind("label")].parent); editor_lib.RequestCommand(&state.editor, .MOVE_UP); return rectOf("icon").x < rectOf("label").x }, "the text is moved before the picture"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("label").x < rectOf("icon").x }, "and is there"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for &node, i in state.editor.interpreter.document.nodes { if node.procedure == "UiWidget" { editor_lib.SelectNode(&state.editor, i) } }
+        return true
+    }, "the box around both"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return hasRow("Gap") }, "has the gap between them"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("label")); editor_lib.RequestProperty(&state.editor, "size", f32(20)); return true }, "its size"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("SHARED_BUTTON") && rectOf("label").w >= 20 && source("s.label.own, s.label.base") }, "is the one of every button"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, 0 + nodeFind("label")); editor_lib.RequestInsert(&state.editor, "UiToggle"); return true }, "a check box in a button"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("UiToggle") && state.editor.message_bad }, "cannot be"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestInsert(&state.editor, "UiContainer"); return true }, "a box"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("if ui.UiContainer(ctx, \"container\")") && state.editor.interpreter.problem == "" }, "can"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorShow(&state.editor, "LoginLayout") }, "the layout with the buttons"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("cancel")); return state.editor.interpreter.problem == "" && rectOf("cancel").z > 0 }, "its buttons are made by it"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Made by", 60) }, "which one"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Built in") }, "Built in"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("parts.layouts.button") && source("ButtonLayout ::") }, "the library again, and the function stays"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) && editor_lib.EditorShow(&state.editor, "SettingsLayout") }, "all of it is undone"),
+    kit.Wait(3),
+
+    // nothing that is not saved is lost without a question: the close button of the window, another project
+    kit.CloseWindow(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { closed: bool = state.editor.quit && state.editor.dialog == .NONE; state.editor.quit = false; return closed }, "saved: the window closes"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("quality")); return true }, "something is selected"),
+    kit.Wait(3),
+    kit.Tap(.ESCAPE), kit.Wait(3), kit.Tap(.ESCAPE), kit.Wait(3), kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.dialog == .NONE && state.editor.selection.depth == 0 }, "Escape goes up"),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.quit && text("Everything is saved.") && !text("Save and quit") }, "at the top it asks, also when all is saved"),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.quit && state.editor.dialog == .NONE }, "the next one closes the question"),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Quit") }, "Quit"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { closed: bool = state.editor.quit && state.editor.dialog == .NONE; state.editor.quit = false; return closed }, "ends it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .INTERACT); return true }, "in use"),
+    kit.Wait(3), kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.dialog == .QUIT }, "it asks too"),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .INTERACT); return state.editor.dialog == .NONE }, "back to editing"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("quality")); return true }, "the quality"),
+    kit.Wait(3),
+    kit.Tap(.DELETE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorIsDirty(&state.editor) }, "is taken away"),
+    kit.CloseWindow(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.quit && text("Some changes are not saved.") && text("Save and quit") }, "not saved: it asks"),
+    kit.CloseWindow(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.quit && text("Save and quit") }, "and stays when the window is closed again"),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.quit && state.editor.dialog == .NONE && editor_lib.EditorIsDirty(&state.editor) }, "Escape goes on working"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.open_wanted = strings.clone(state.folder); return true }, "another project"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Save and open") }, "asks too"),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.open_wanted == "" && editor_lib.EditorIsDirty(&state.editor) }, "it was not opened"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.open_wanted = strings.clone(state.folder); return true }, "once more"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Save and open") }, "Save and open"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.open_wanted == "" && !editor_lib.EditorIsDirty(&state.editor) && !onDisk(`"quality"`, "settings.odin") }, "saved, and opened"),
+}

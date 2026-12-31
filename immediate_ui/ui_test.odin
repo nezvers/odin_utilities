@@ -1222,6 +1222,27 @@ test_fades_are_frame_rate_independent_and_report_animating :: proc(t: ^testing.T
 }
 
 @(test)
+test_a_tooltip_stays_inside_of_the_right_edge :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    ctx: ^Context = &harness.ctx
+    screen: Vec2 = {300, 200}
+    shown: Rect
+    for _ in 0 ..< 3 {
+        frame(harness, {mouse_position = {250, 20}}, screen)
+        if UiColumn(ctx, {padding = {left = 200, top = 10}}) {
+            UiButton(ctx, "Delete", {Fixed(90), {}})
+            UiTooltip(ctx, "a text that is too long for here")
+        }
+        UiEnd(ctx)
+        for &element in ctx.elements[:ctx.element_count] { if element.decl.draw.name == "tooltip" { shown = element.rect } }
+        UiRender(ctx)
+    }
+    testing.expect(t, shown.z > 50 && shown.x >= 0 && shown.x + shown.z <= screen.x && shown.y > 20)
+}
+
+@(test)
 test_a_truncated_text_ends_in_dots_and_shows_itself_in_a_tooltip :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)
@@ -3926,4 +3947,105 @@ test_a_combo_box_that_reports_the_same_option_does_so_for_enter_and_a_click_only
         combo(harness, options, &selected, report_same, away)
     }
     testing.expect_value(t, harness.ctx.problems, Problems{})
+}
+
+@(test)
+test_a_program_gives_all_widgets_of_a_kind_its_own_layout :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    harness.style.parts.kinds = {.TOGGLE}
+    value: bool
+    toggle :: proc(harness: ^Harness, value: ^bool, input: Input) -> (changed: bool, elements: int) {
+        frame(harness, input)
+        changed = UiToggle(&harness.ctx, "own", value, text = "Own")
+        UiEnd(&harness.ctx)
+        return changed, harness.ctx.element_count
+    }
+    _, built_in := toggle(harness, &value, {})
+    // without the mark, the text twice: the widget works as before
+    harness.style.parts.layouts.toggle = proc(ctx: ^Context, s: ^ToggleState) {
+        if UiWidget(ctx, &s.widget, s.box) {
+            UiText(ctx, "first", s.text, s.label.own, s.label.base)
+            UiText(ctx, "second", s.text)
+        }
+    }
+    _, own := toggle(harness, &value, {})
+    testing.expect_value(t, own, built_in)
+    rect, found := UiElementRect(&harness.ctx, UiIdPath("own"))
+    testing.expect(t, found)
+    point: Vec2 = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}
+    toggle(harness, &value, pointerAt(point))
+    toggle(harness, &value, pointerAt(point, true, true))
+    changed, _ := toggle(harness, &value, pointerAt(point, false, false, true))
+    testing.expect(t, changed && value)
+}
+
+// The rectangles are the ones Chrome gives the same boxes in a flex container (box-sizing: border-box, what is fixed here has flex: none there)
+@(test)
+test_margins_place_children_as_css_does :: proc(t: ^testing.T) {
+    Box :: struct { layout: Layout, rect: Rect }
+    Case :: struct { parent: Box, children: []Box }
+    sized :: proc(width: SizingAxis, height: SizingAxis, margin: Padding) -> Layout { return {size = {width, height}, margin = margin} }
+    room: Size = {Fixed(200), Fixed(100)}
+    row: LayoutDirection = .LEFT_TO_RIGHT
+    cases: []Case = {
+        // what grows takes what the margins leave
+        {{{size = room, direction = row, padding = PaddingAll(5), gap = 10}, {0, 0, 200, 100}}, {{sized(Fixed(40), Fixed(20), {3, 4, 5, 6}), {8, 10, 40, 20}}, {sized(Grow(), Grow(), PaddingAll(2)), {64, 7, 129, 86}}}},
+        // a parent that fits counts them
+        {{{padding = PaddingAll(5), gap = 3}, {0, 0, 70, 54}}, {{sized(Fixed(40), Fixed(20), {4, 2, 1, 3}), {9, 6, 40, 20}}, {sized(Fixed(30), Fixed(10), {30, 0, 0, 7}), {35, 32, 30, 10}}}},
+        {{{size = room, direction = row, align = {.CENTER, .CENTER}}, {0, 0, 200, 100}}, {{sized(Fixed(40), Fixed(20), {left = 20, top = 10}), {90, 45, 40, 20}}}},
+        // two halves and their margins are more than there is
+        {{{size = room, direction = row}, {0, 0, 200, 100}}, {{sized(Percent(0.5), Fixed(20), PaddingAll(10)), {10, 10, 80, 20}}, {sized(Percent(0.5), Fixed(20), PaddingAll(10)), {110, 10, 80, 20}}}},
+        {{{size = room, direction = row}, {0, 0, 200, 100}}, {{sized(Percent(0.5), Fixed(20), PaddingAll(10)), {10, 10, 100, 20}}}},
+        // one below zero pulls over the neighbor
+        {{{size = room, direction = row}, {0, 0, 200, 100}}, {{sized(Fixed(40), Fixed(20), {}), {0, 0, 40, 20}}, {sized(Fixed(40), Fixed(20), {left = -10}), {30, 0, 40, 20}}}},
+        {{{size = room, direction = row, align = {.RIGHT, .BOTTOM}}, {0, 0, 200, 100}}, {{sized(Fixed(40), Fixed(20), {right = 6, bottom = 8}), {154, 72, 40, 20}}}},
+    }
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    for entry, number in cases {
+        frame(harness)
+        ElementOpen(&harness.ctx, {id = 10, layout = entry.parent.layout})
+        for child, i in entry.children {
+            ElementOpen(&harness.ctx, {id = Id(11 + i), layout = child.layout})
+            ElementClose(&harness.ctx)
+        }
+        ElementClose(&harness.ctx)
+        UiEnd(&harness.ctx)
+        parent, _ := UiElementRect(&harness.ctx, 10)
+        testing.expectf(t, parent == entry.parent.rect, "case %d: %v", number, parent)
+        for child, i in entry.children {
+            rect, _ := UiElementRect(&harness.ctx, Id(11 + i))
+            testing.expectf(t, rect == child.rect, "case %d, child %d: %v, not %v", number, i, rect, child.rect)
+        }
+    }
+    testing.expect_value(t, harness.ctx.problems, Problems{})
+}
+
+@(test)
+test_a_style_gives_a_box_a_text_and_a_line_their_margins :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    @(static, rodata) box := BoxStyle{width = {kind = .FIXED, min = 100, max = 100}}
+    @(static, rodata) words := TextStyle{margin = {4, 0, 2, 0}}
+    @(static, rodata) sign := IconStyle{margin = {5, 0, 1, 0}, size = 10}
+    @(static, rodata) thick := BoxStyle{height = {kind = .FIXED, min = 6, max = 6}, margin = {10, 10, 3, 3}}
+    @(static, rodata) over := BoxStyle{place = .OVER, anchor = .RIGHT_BOTTOM, width = {kind = .FIXED, min = 10, max = 10}, height = {kind = .FIXED, min = 10, max = 10}, margin = {0, 2, 0, 3}}
+    @(static, rodata) none := BoxStyle{zero = {.MARGIN}}
+    @(static, rodata) shared := BoxStyle{margin = {9, 9, 9, 9}}
+    frame(harness)
+    if UiContainer(&harness.ctx, "box", &box) {
+        UiText(&harness.ctx, "words", "ab", &words)
+        UiPicture(&harness.ctx, "sign", .FOLDER, &sign)
+        UiSeparator(&harness.ctx, &thick)
+        if UiContainer(&harness.ctx, "over", &over) {}
+        if UiContainer(&harness.ctx, "none", &none, &shared, {Fixed(1), Fixed(1)}) {}
+    }
+    UiEnd(&harness.ctx)
+    rects: [6]Rect = {{0, 0, 100, 42}, {4, 2, 16, 16}, {5, 19, 10, 10}, {10, 32, 80, 6}, {88, 29, 10, 10}, {0, 41, 1, 1}}
+    first: int = harness.ctx.element_count - len(rects)
+    for wanted, i in rects { testing.expect_value(t, harness.ctx.elements[first + i].rect, wanted) }
 }

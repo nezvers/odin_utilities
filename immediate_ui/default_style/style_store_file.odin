@@ -17,7 +17,7 @@ FileStore :: struct {
     length: int,
 }
 
-// A store over the folder (it is copied: a literal or a temporary string will do). Give the `StyleStore` to the style editor; the `FileStore` has to live as long as it is used.
+// A store over the folder (it is copied: a literal or a temporary string will do). The `FileStore` has to live as long as it is used.
 FileStyleStoreMake :: proc(file_store: ^FileStore, folder: string) -> StyleStore {
     file_store.length = copy(file_store.folder[:], folder)
     return {user = file_store, list = fileList, load = fileLoad, save = fileSave, delete = fileDelete, load_fonts = fileLoadFonts, save_fonts = fileSaveFonts}
