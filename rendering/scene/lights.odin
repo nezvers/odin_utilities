@@ -51,9 +51,10 @@ FrameLightAdd :: proc(frame: ^Frame, light: Light) -> bool {
 
 // The texels of LIGHTS_ROW: texel 0 holds the count, then three texels a light:
 //   (position, range)  (color, spot angle scale)  (direction, spot angle offset, 0 for a point light: scale 0 and offset 1)
-LightTexels :: proc "contextless" (frame: Frame, tiles: LightTiles = {}) -> (texels: [LIGHTS_TEXELS][4]f32) {
+LightTexels :: proc "contextless" (frame: Frame, tiles: LightTiles = {}, shadowed: bool = false) -> (texels: [LIGHTS_TEXELS][4]f32) {
     // the target's height only when its rows count from the bottom, else 0
-    texels[0] = {f32(frame.light_count), f32(tiles.size), f32(tiles.grid_w), f32(tiles.height) if tiles.flip else 0}
+    // texel 0: the count, plus 128 when views of light shadows follow the lights (light_shadow.odin)
+    texels[0] = {f32(frame.light_count) + (128 if shadowed else 0), f32(tiles.size), f32(tiles.grid_w), f32(tiles.height) if tiles.flip else 0}
     for i in 0 ..< frame.light_count {
         l: Light = frame.lights[i]
         scale: f32 = 0

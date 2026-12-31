@@ -20,6 +20,7 @@ ShadowMap :: struct {
     texture:     u32,       // the depth texture, `size` texels a side
     framebuffer: u32,
     size:        int,
+    height:      int,       // `size` for a square map
     // the framebuffer and viewport that were current at Begin, put back by End (a drawer may be called inside of BeginTextureMode)
     saved_framebuffer: u32,
     saved_viewport:    [4]i32,
@@ -28,22 +29,28 @@ ShadowMap :: struct {
 // Makes the texture at `size` (nothing when it has that size); the framebuffer that was bound stays bound (a drawer may be inside of BeginTextureMode). False when the
 // framebuffer is not complete or shadows are not available.
 ShadowMapResize :: proc(m: ^ShadowMap, size: int) -> bool {
-    assert(size > 0)
+    return ShadowMapResizeRect(m, size, size)
+}
+
+// The same for a map `width` x `height` texels (the light shadows' views side by side)
+ShadowMapResizeRect :: proc(m: ^ShadowMap, width, height: int) -> bool {
+    assert(width > 0 && height > 0)
     when !SHADOWS_AVAILABLE {
         return false
     } else {
-        return shadowMapMake(m, size)
+        return shadowMapMake(m, width, height)
     }
 }
 
 @(private)
-shadowMapMake :: proc(m: ^ShadowMap, size: int) -> bool {
-    if m.size == size && m.framebuffer != 0 { return true }
+shadowMapMake :: proc(m: ^ShadowMap, size, height: int) -> bool {
+    if m.size == size && m.height == height && m.framebuffer != 0 { return true }
     rlgl.DrawRenderBatchActive()
     bound, _ := currentTarget()
     shadowTextureFree(m.texture)
-    m.texture = shadowTextureMake(size)
+    m.texture = shadowTextureMake(size, height)
     m.size = size
+    m.height = height
     if m.framebuffer == 0 { m.framebuffer = rlgl.LoadFramebuffer() }
     rlgl.FramebufferAttach(m.framebuffer, m.texture, i32(rlgl.FramebufferAttachType.DEPTH), i32(rlgl.FramebufferAttachTextureType.TEXTURE2D), 0)
     rlgl.EnableFramebuffer(m.framebuffer)
@@ -70,7 +77,7 @@ ShadowMapBegin :: proc(m: ^ShadowMap) -> bool {
     rlgl.DrawRenderBatchActive()
     m.saved_framebuffer, m.saved_viewport = currentTarget()
     rlgl.EnableFramebuffer(m.framebuffer)
-    rlgl.Viewport(0, 0, i32(m.size), i32(m.size))
+    rlgl.Viewport(0, 0, i32(m.size), i32(m.height))
     rlgl.EnableDepthMask()
     rlgl.ClearScreenBuffers()
     rlgl.EnableDepthTest()
@@ -86,6 +93,11 @@ ShadowMapCascade :: proc(m: ^ShadowMap, c, count: int) {
     }
     half: int = m.size / 2
     rlgl.Viewport(i32((c % 2) * half), i32((c / 2) * half), i32(half), i32(half))
+}
+
+// The viewport of a rectangle of the map (the light shadows' views), from the bottom left
+ShadowMapRect :: proc(m: ^ShadowMap, x, y, width, height: int) {
+    rlgl.Viewport(i32(x), i32(y), i32(width), i32(height))
 }
 
 // Draws what is batched and puts back the framebuffer and viewport of Begin

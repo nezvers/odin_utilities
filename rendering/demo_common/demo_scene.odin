@@ -140,8 +140,10 @@ State :: struct {
     walk_time:   f32,
     sample:      rsamples.Sample,  // the Bumpy sample behind the torus model
     hook:        bool,             // the markers drawn through the drawer's hook
-    hook_pixels: [6][]u8,          // the drawer's picture without and with the markers (0, 1), without and with the lamp (2, 3), 16 lights with and without tiles (4, 5)
+    hook_pixels: [7][]u8,          // the drawer's picture without and with the markers (0, 1), without and with the lamp (2, 3), 16 lights with and without tiles (4, 5)
     walk_hold:   bool,             // the Adventurer stands still (two pictures to compare)
+    lamp_box:    bool,             // a box and a sphere under the lamp
+    lamp_shadow: bool,             // the lamp asks for shadows
     lights_extra: int,             // lights added to the frame for the tile check
     lamp:        bool,             // L: a warm point light above the markers' corner of the ground
 }
@@ -322,6 +324,11 @@ buildScene :: proc(eye: Vec3) {
     plain: [4]f32 = rscene.InstanceMaterial(0, 0.55)
     ground_axes: [3]Vec3 = {{40, 0, 0}, {0, 0.5, 0}, {0, 0, 40}}
     rscene.SceneAppend(scene, .CUBE, rscene.InstanceBox(ground_axes, {0, -0.25, 0}, rscene.ColorLinear({0.62, 0.64, 0.66, 1}), rscene.InstanceMaterial(0, 0.9, rscene.GRID_CELL)))
+    if state.lamp_box {
+        // under the lamp of key L, for the check of its shadows: a box and a sphere that hide the ground from it
+        rscene.SceneAppend(scene, .CUBE, yawBox({2.0, 0.45, 2.6}, {0.5, 0.5, 0.5}, 0.3, rscene.ColorLinear({0.7, 0.7, 0.7, 1}), plain))
+        rscene.SceneAppend(scene, .SPHERE, rscene.InstanceSphere(IDENTITY, {2.9, 0.3, 2.0}, 0.3, rscene.ColorLinear({0.7, 0.7, 0.7, 1}), plain))
+    }
     // a stack of boxes at the left, turned so the sun grazes their faces
     rscene.SceneAppend(scene, .CUBE, yawBox({-2.6, 0.5, 0.4}, {1, 1, 1}, 0.3, rscene.ColorLinear({0.85, 0.45, 0.25, 1}), plain))
     rscene.SceneAppend(scene, .CUBE, yawBox({-2.5, 1.3, 0.4}, {0.6, 0.6, 0.6}, 0.9, rscene.ColorLinear({0.95, 0.8, 0.3, 1}), plain))
@@ -393,7 +400,11 @@ draw :: proc(ctx: ^kit.Context) {
     timed: bool = state.measuring && rscene.MeasureBegin(&state.measure, &state.settings)
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
     if LIGHTS_TILES_OFF { state.frame.light_tiles_off = true }
-    if state.lamp { _ = rscene.FrameLightAdd(&state.frame, LAMP) }
+    if state.lamp {
+        lamp: rscene.Light = LAMP
+        lamp.shadow = state.lamp_shadow
+        _ = rscene.FrameLightAdd(&state.frame, lamp)
+    }
     for i := 0; i < LIGHTS_STRESS + state.lights_extra; i += 1 {
         // a grid of small lights over the ground, for the measure of the plain loop over many lights
         gx: f32 = f32(i % 8) - 3.5
@@ -624,6 +635,29 @@ script: []kit.Step = {
     }, "the lamp lights the ground under it, warm, and leaves what is beyond its range as it was"),
     kit.Capture("scene_lamp"),
     kit.Wait(1),
+    // the lamp's shadows: the same view with them darkens what a shape hides from the lamp and lights nothing more
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp_box = true; state.walk_hold = true; return true }, "a box and a sphere stand under the lamp"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.read == nil || hookRead(ctx, 3) }, "the picture with the lamp and the shapes is read"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp_shadow = true; return true }, "the lamp asks for shadows"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !ready() || scene_drawer.read == nil || scene_drawer.light_shadows == nil || !scene_drawer.light_shadows() { return true }
+        if !hookRead(ctx, 6) { return false }
+        darker, lighter: int
+        a, b: []u8 = state.hook_pixels[3], state.hook_pixels[6]
+        for i in 0 ..< len(a) {
+            if int(b[i]) < int(a[i]) - 6 { darker += 1 }
+            if int(b[i]) > int(a[i]) + 2 { lighter += 1 }
+        }
+        fmt.printfln("[DEMO TEST] lamp shadow: %v bytes darker, %v lighter than without", darker, lighter)
+        return darker > 300 && lighter <= darker / 50
+    }, "the lamp's shadows darken what the shapes hide from it"),
+    kit.Wait(2),
+    kit.Capture("scene_lamp_shadow"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp_shadow = false; state.lamp_box = false; state.walk_hold = false; return true }, "the lamp's shadows and shapes are taken away"),
+    kit.Wait(2),
     kit.Tap(.L),
     kit.Wait(2),
     // many lights: the picture with the screen tiles equals the one of the plain loop over every light

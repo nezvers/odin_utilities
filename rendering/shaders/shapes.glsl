@@ -109,8 +109,39 @@ float r_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
 const int R_LIGHTS_ROW = 162;
 const int R_TILES_ROW = 163;
 
-// light `i` of the row at `world`
-vec3 r_local_light(int i, vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float roughness) {
+#ifdef R_LIGHT_SHADOW_TAP
+// The shadow of light `i` (rendering/scene light_shadow.odin): its view (a point light: the face of the largest axis of the way from the light), the
+// pixel moved off the surface and toward the light by a part of its distance, looked up in the views' map with one hardware compare. `spot`: the
+// light has a cone (one view); `to_light` points from the pixel to the light, `dist` is its length.
+const int R_LIGHT_SHADOW_TEXEL0 = 193;
+const int R_LIGHT_SHADOW_INDEX0 = 225;
+const int R_LIGHT_SHADOW_SIZE = 1024;
+const int R_LIGHT_SHADOW_COLUMNS = 4;
+float r_light_shadow(int i, vec3 world, vec3 N, vec3 to_light, float dist, bool spot) {
+	float first = R_IBL_TEXEL(ivec2(R_LIGHT_SHADOW_INDEX0 + i / 4, R_LIGHTS_ROW))[i - (i / 4) * 4];
+	if (first < 0.5) { return 1.0; }
+	int view = int(first - 0.5);
+	if (!spot) {
+		vec3 d = -to_light;
+		vec3 a = abs(d);
+		int face = a.x >= a.y && a.x >= a.z ? (d.x < 0.0 ? 1 : 0) : (a.y >= a.z ? (d.y < 0.0 ? 3 : 2) : (d.z < 0.0 ? 5 : 4));
+		view += face;
+	}
+	vec3 p = world + N * (0.02 * dist) + to_light * (0.01);
+	int t0 = R_LIGHT_SHADOW_TEXEL0 + 4 * view;
+	vec4 p4 = vec4(p, 1.0);
+	vec4 clip = vec4(dot(R_IBL_TEXEL(ivec2(t0, R_LIGHTS_ROW)), p4), dot(R_IBL_TEXEL(ivec2(t0 + 1, R_LIGHTS_ROW)), p4),
+		dot(R_IBL_TEXEL(ivec2(t0 + 2, R_LIGHTS_ROW)), p4), dot(R_IBL_TEXEL(ivec2(t0 + 3, R_LIGHTS_ROW)), p4));
+	if (clip.w <= 0.0) { return 1.0; }
+	vec3 ndc = clip.xyz / clip.w;
+	if (any(greaterThan(abs(ndc.xy), vec2(1.0)))) { return 1.0; }
+	ivec2 origin = ivec2((view - (view / R_LIGHT_SHADOW_COLUMNS) * R_LIGHT_SHADOW_COLUMNS) * R_LIGHT_SHADOW_SIZE, (view / R_LIGHT_SHADOW_COLUMNS) * R_LIGHT_SHADOW_SIZE);
+	return R_LIGHT_SHADOW_TAP(ndc.xy * 0.5 + 0.5, ndc.z * 0.5 + 0.5, origin, R_LIGHT_SHADOW_SIZE);
+}
+#endif
+
+// light `i` of the row at `world`; `shadowed`: the frame has light shadows to look up
+vec3 r_local_light(int i, bool shadowed, vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float roughness) {
 	// the position and range first: beyond the range, or a surface turned away from the light, takes no more texels and no brdf (both add 0)
 	vec4 a = R_IBL_TEXEL(ivec2(1 + 3 * i, R_LIGHTS_ROW));
 	vec3 to_light = a.xyz - world;
@@ -129,6 +160,9 @@ vec3 r_local_light(int i, vec3 world, vec3 N, vec3 V, vec3 base, float metallic,
 	float cone = clamp(dot(c.xyz, -L) * b.w + c.w, 0.0, 1.0);
 	falloff *= b.w > 0.0 ? cone * cone : 1.0;
 	if (falloff > 0.0) {
+#ifdef R_LIGHT_SHADOW_TAP
+		if (shadowed) { falloff *= r_light_shadow(i, world, N, L, sqrt(d2), b.w > 0.0); }
+#endif
 		return brdf_evaluate(N, V, L, b.rgb * falloff, base, metallic, roughness);
 	}
 	return vec3(0.0);
@@ -138,11 +172,12 @@ vec3 r_local_light(int i, vec3 world, vec3 N, vec3 V, vec3 base, float metallic,
 // With tiles the pixel's tile holds three words of 22 bits, one for each light (rendering/scene lights.odin `LightTilesMake`)
 vec3 r_local_lights(vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float roughness) {
 	vec4 head = R_IBL_TEXEL(ivec2(0, R_LIGHTS_ROW));
-	int count = int(head.x + 0.5);
+	bool shadowed = head.x >= 128.0;
+	int count = int(head.x - (shadowed ? 128.0 : 0.0) + 0.5);
 	vec3 total = vec3(0.0);
 	int tile = int(head.y + 0.5);
 	if (tile == 0) {
-		for (int i = 0; i < count; i++) { total += r_local_light(i, world, N, V, base, metallic, roughness); }
+		for (int i = 0; i < count; i++) { total += r_local_light(i, shadowed, world, N, V, base, metallic, roughness); }
 		return total;
 	}
 	float y = head.w > 0.0 ? head.w - gl_FragCoord.y : gl_FragCoord.y;
@@ -154,7 +189,7 @@ vec3 r_local_lights(vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float
 		while (bits != 0) {
 			int lowest = bits & -bits;
 			int i = w * 22 + (floatBitsToInt(float(lowest)) >> 23) - 127;
-			total += r_local_light(i, world, N, V, base, metallic, roughness);
+			total += r_local_light(i, shadowed, world, N, V, base, metallic, roughness);
 			bits ^= lowest;
 		}
 	}
@@ -292,6 +327,24 @@ vec3 r_ground(vec3 world_pos, vec3 n, vec3 base_color, vec4 material, vec4 grid_
 	}
 	vec3 grid_color = proceduralGrid(world_pos.xz + grid_offset.xy, world_pos.xz + grid_offset.zw, base_color, material.w);
 	return mix(base_color, grid_color, pow(clamp(n.y, 0.0, 1.0), 8.0));
+}
+
+// The same for a perspective light view at `eye` (rows 2 and 3 of its world to clip matrix): the ray from the light through the proxy fragment;
+// answers the window depth of the hit
+bool r_caster_hit_persp(vec3 proxy, vec3 eye, vec4 row2, vec4 row3, vec3 center, vec3 axis, float half_length, float radius, bool capsule, out float depth) {
+	vec3 rd = normalize(proxy - eye);
+	float t;
+	float coverage;
+	bool hit;
+	if (capsule) {
+		vec3 n;
+		hit = r_capsule_hit(eye, rd, center, axis, half_length, radius, t, n, coverage) && t > 0.0;
+	} else {
+		hit = r_sphere_hit(eye, rd, center, radius, t, coverage);
+	}
+	vec4 h = vec4(eye + t * rd, 1.0);
+	depth = (dot(row2, h) / dot(row3, h)) * 0.5 + 0.5;
+	return hit;
 }
 
 // An impostor caster: the ray along the light through the proxy box fragment `proxy` against the sphere (capsule: `axis`, `half_length`

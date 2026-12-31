@@ -78,6 +78,7 @@ SceneDrawer :: struct {
     occlusion:      proc() -> bool,
     occlusion_half: proc() -> bool,
     tone_mapped:    proc() -> bool,
+    light_shadows:  proc() -> bool,   // the last render drew shadow views for lights
     multisampled:   proc() -> bool,
     prepassed:      proc() -> bool,
     // waits until the GPU finished what was sent before (timing)

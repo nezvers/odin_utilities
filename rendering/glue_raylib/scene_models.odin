@@ -34,6 +34,7 @@ layout(location = 4) in vec4 in_tangent;
 uniform mat4 u_view_proj;
 uniform mat4 u_model;
 uniform vec4 u_light[4];
+uniform vec4 u_persp;
 out vec3 v_world;
 out vec2 v_uv;
 out vec3 v_normal;
@@ -48,7 +49,11 @@ void main() {
 	v_tangent = vec4(m * in_tangent.xyz, in_tangent.w);
 #ifdef R_CASTER
 	vec3 l = vec3(dot(u_light[0], world), dot(u_light[1], world), dot(u_light[2], world));
-	gl_Position = vec4(l.xy * u_light[3].z + u_light[3].xy, 2.0 * l.z - 1.0, 1.0);
+	if (u_persp.w > 0.5) {
+		gl_Position = vec4(dot(u_light[0], world), dot(u_light[1], world), dot(u_light[2], world), dot(u_light[3], world));
+	} else {
+		gl_Position = vec4(l.xy * u_light[3].z + u_light[3].xy, 2.0 * l.z - 1.0, 1.0);
+	}
 #else
 	gl_Position = u_view_proj * world;
 #endif
@@ -150,9 +155,9 @@ SceneModelPass :: enum {
     BLEND,      // the blended chunks, far to near
 }
 
-// The texture units of the parts: 0 to 2 are the scene's (sky atlas, shadow map, AO)
+// The texture units of the parts: 0 to 3 are the scene's (sky atlas, shadow map, AO, the lights' shadow map)
 @(private)
-SCENE_MODEL_UNIT :: 3
+SCENE_MODEL_UNIT :: 4
 
 @(private)
 sceneModelProgramLoad :: proc(p: ^SceneModelProgram, define: string) -> bool {
@@ -317,10 +322,12 @@ sceneModelsDraw :: proc(r: ^SceneDrawer, models: []SceneModel, pass: SceneModelP
 
 // The opaque and masked chunks into the shadow map's cascade that is bound (`light`: the rows and the viewport of `sceneDrawShadows`)
 @(private)
-sceneModelsCast :: proc(r: ^SceneDrawer, models: []SceneModel, light: ^[4][4]f32) {
+sceneModelsCast :: proc(r: ^SceneDrawer, models: []SceneModel, light: ^[4][4]f32, persp: [4]f32) {
     p: ^SceneModelProgram = &r.model_caster
     rlgl.EnableShader(p.shader.id)
     rlgl.SetUniform(p.light, light, i32(rl.ShaderUniformDataType.VEC4), 4)
+    persp_value: [4]f32 = persp
+    rlgl.SetUniform(p.persp, &persp_value, i32(rl.ShaderUniformDataType.VEC4), 1)
     for m in models {
         transform: matrix[4, 4]f32 = m.transform
         rlgl.SetUniformMatrix(p.model, rl.Matrix(transform))
