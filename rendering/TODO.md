@@ -91,6 +91,7 @@ build on it.
   (decided 2026-12-29, no deferred).
 
 The notes below are decided limits, kept so nobody picks them up as tasks.
+- The Karl2D half pass makes the sun's shadows twice (2026-12-31, measured +0.58 ms on a Steam Deck): the layer's scene of the half pass consumes the shadow map, and the half colour must be made outside the main scene, so the drawer makes the map again for its own. No way around it without a fork change (a scene that keeps the map); the raylib half pass has no such cost (+0.13 ms).
 
 ## Rendering's own demos (decided 2026-12-30)
 
