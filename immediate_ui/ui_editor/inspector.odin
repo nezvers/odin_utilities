@@ -48,6 +48,7 @@ inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
     if ui.UiPanel(ctx, "inspector", {size = {ui.Grow(), ui.Grow()}, direction = .TOP_TO_BOTTOM, exact = true}, true, &SIDE) {
         document: ^Document = editor.interpreter.document
         node_index: int = SelectionNode(editor)
+        editor.others = nil
         if document == nil || node_index == NODE_NONE { return }
         if editor.theme_open {
             themeHead(editor, ctx)
@@ -58,7 +59,9 @@ inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         }
         if ui.UiScroll(ctx, "##properties", {ui.Grow(), ui.Grow()}, {padding = ui.PaddingAll(12), gap = 8}) {
             node: ^Node = &document.nodes[node_index]
-            if count := len(SelectionNodes(editor)); count > 1 { ui.UiLabelDim(ctx, ui.UiFormat(ctx, "%d elements are selected. The values here are only of %s.", count, NodeTitle(node)), .WORDS) }
+            count: int              // a condition or a loop has nothing to change
+            for one in selectionAll(editor) { if document.nodes[one].call != nil { count += 1 } }
+            if count > 1 { ui.UiLabelDim(ctx, ui.UiFormat(ctx, "%d elements are selected: a change is one of all that have the value. Name and text are those of %s.", count, NodeTitle(node)), .WORDS) }
             breadcrumbs(editor, ctx, node_index)
             contentSection(editor, ctx, node_index)
             widgetLayoutRow(editor, ctx, node)
@@ -69,6 +72,7 @@ inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
             case .ROOT: ui.UiLabelDim(ctx, "Select an element on the canvas or in the list to change it.", .WORDS)
             }
             if ok {
+                editor.others = othersOf(editor, &part)
                 styleHead(editor, ctx, node, &part)
                 switch part.type {
                 case ui.BoxStyle: boxSections(editor, ctx, &part, node)
@@ -249,6 +253,20 @@ sectionOpen :: proc(editor: ^Editor, ctx: ^ui.Context, name: string) -> bool {
 @(private)
 originMark :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, field: string, origin: Origin, from: string = "") {
     ui.UiSpacer(ctx)
+    if len(editor.others) > 0 {
+        own, mixed := othersRead(editor, part, field)
+        if mixed {
+            ui.UiText(ctx, "mixed", "mixed", &MARK_TEXT)
+            ui.UiTooltip(ctx, "The selected elements have different values here. A change gives all of them the same")
+        }
+        if own && origin != .OWN {
+            // set in one of the others
+            if ui.UiButton(ctx, ui.UiFormat(ctx, "reset##%s", field), {{}, ui.Fixed(20)}, style = &MARK_OWN) { RequestReset(editor, field) }
+            ui.UiTooltip(ctx, "Set in others that are selected. Click to take the value away there")
+            return
+        }
+        if mixed && origin != .OWN { return }
+    }
     switch origin {
     case .OWN:
         if ui.UiButton(ctx, ui.UiFormat(ctx, "reset##%s", field), {{}, ui.Fixed(20)}, style = &MARK_OWN) { RequestReset(editor, field) }
@@ -310,7 +328,7 @@ styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef
     if part.shared != "" && !of_kind {
         if row(ctx, "Applies to") {
             choice: int = 1 if editor.shared else 0
-            if ui.UiSegmented(ctx, "##target", {"This one", ui.UiFormat(ctx, "All: %s", sharedTitle(part.shared))}, &choice) { editor.shared = choice == 1 }
+            if ui.UiSegmented(ctx, "##target", {"This one" if len(editor.others) == 0 else "Selected", ui.UiFormat(ctx, "All: %s", sharedTitle(part.shared))}, &choice) { editor.shared = choice == 1 }
         }
     }
     if editor.shared { return }
@@ -777,32 +795,20 @@ alignmentGrid :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     }
 }
 
+// The four sides as they are shown: a padding nobody set is the one the canvas has
 @(private)
-sidesRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, least: f32, help: string) {
-    held, origin := PropertyRead(part, field)
-    sides: ui.Padding = held.(ui.Padding) or_else {}
-    from: string
+sidesShown :: proc(editor: ^Editor, part: ^PartRef, field: string) -> (sides: ui.Padding, origin: Origin, from: string) {
+    held: any
+    held, origin = PropertyRead(part, field)
+    sides = held.(ui.Padding) or_else {}
     if origin == .DEFAULT && field == "padding" { sides, from = paddingDefault(editor, part) }
-    if row(ctx, label, help = help) {
-        all: f32 = sides.left
-        if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_all", field), &all, 0.25, least, 200, "%.0f" if sides == ui.PaddingAll(all) else "mixed", 90) { RequestProperty(editor, field, ui.PaddingAll(all)) }
-        originMark(editor, ctx, part, field, origin, from)
-    }
-    if row(ctx, "  l, r, t, b") {
-        changed: bool
-        for side, i in ([4]^f32{&sides.left, &sides.right, &sides.top, &sides.bottom}) {
-            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s%d", field, i), side, 0.25, least, 200, "%.0f", 42) { changed = true }
-        }
-        if changed { RequestProperty(editor, field, sides) }
-    }
-    if field == "margin" { autoRow(editor, ctx, part) }
+    return
 }
 
-// A number for all sides (or corners) of the box, and one for each of them under it. Four that are the same are written as one.
+// The widths of the border or the corners, as they are drawn. `held`: which of the two fields they are in.
 @(private)
-fourRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, each_label: string, help: string, speed: f32, most: f32, format: string, step: f32) {
-    values, held, origin := PropertyReadFour(part, field)
-    from: string
+fourShown :: proc(editor: ^Editor, part: ^PartRef, field: string) -> (values: [4]f32, held: string, origin: Origin, from: string) {
+    values, held, origin = PropertyReadFour(part, field)
     if origin == .DEFAULT {
         number: f32
         number, from = numberDefault(editor, part, field)
@@ -817,17 +823,45 @@ fourRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: strin
             }
         }
     }
+    return
+}
+
+@(private)
+sidesRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, least: f32, help: string) {
+    sides, origin, from := sidesShown(editor, part, field)
+    if row(ctx, label, help = help) {
+        all: f32 = sides.left
+        if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_all", field), &all, 0.25, least, 200, "%.0f" if sides == ui.PaddingAll(all) else "mixed", 90) { RequestProperty(editor, field, ui.PaddingAll(all)) }
+        originMark(editor, ctx, part, field, origin, from)
+    }
+    if row(ctx, "  l, r, t, b") {
+        changed: int
+        for side, i in ([4]^f32{&sides.left, &sides.right, &sides.top, &sides.bottom}) {
+            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s%d", field, i), side, 0.25, least, 200, "%.0f", 42) { changed = i + 1 }
+        }
+        if changed > 0 {
+            RequestProperty(editor, field, sides)
+            editor.edit.side = changed
+        }
+    }
+    if field == "margin" { autoRow(editor, ctx, part) }
+}
+
+// A number for all sides (or corners) of the box, and one for each of them under it. Four that are the same are written as one.
+@(private)
+fourRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, each_label: string, help: string, speed: f32, most: f32, format: string, step: f32) {
+    values, held, origin, from := fourShown(editor, part, field)
     if row(ctx, label) {
         all: f32 = values[0]
         if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s", field), &all, speed, 0, most, format if values == all else "mixed", 90, step) { RequestProperty(editor, field, all) }
         originMark(editor, ctx, part, held, origin, from)
     }
     if row(ctx, each_label, help = help) {
-        changed: bool
+        changed: int
         for &value, i in values {
-            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s%d", field, i), &value, speed, 0, most, format, 42, step) { changed = true }
+            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s%d", field, i), &value, speed, 0, most, format, 42, step) { changed = i + 1 }
         }
-        if changed {
+        if changed > 0 {
             if values == values[0] {
                 RequestProperty(editor, field, values[0])
             } else if field == "radius" {
@@ -835,9 +869,13 @@ fourRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: strin
             } else {
                 RequestProperty(editor, "border_widths", ui.Padding{values[0], values[1], values[2], values[3]})
             }
+            editor.edit.side = changed
         }
     }
 }
+
+@(private, rodata)
+AUTO_SIDES := [4]ui.PartEdge{.LEFT, .RIGHT, .TOP, .BOTTOM}
 
 // Which sides of the margin are `auto`, each under its number
 @(private)
@@ -850,7 +888,7 @@ autoRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     }
     if row(ctx, "  auto", help = HELP_AUTO) {
         names: [4]string = {"l", "r", "t", "b"}
-        for side, i in ([4]ui.PartEdge{.LEFT, .RIGHT, .TOP, .BOTTOM}) {
+        for side, i in AUTO_SIDES {
             if !ui.UiButton(ctx, ui.UiFormat(ctx, "%s##auto%d", names[i], i), {ui.Fixed(42), ui.Fixed(20)}, style = &CELL_ON if side in edges else &CELL) { continue }
             edges ~= {side}
             // none is what it is without a word, unless all of its kind have some
@@ -858,6 +896,7 @@ autoRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
             above.own = nil
             given, _ := PropertyRead(&above, "auto_margin")
             if edges == {} && given.(ui.PartEdges) == {} { RequestReset(editor, "auto_margin") } else { RequestProperty(editor, "auto_margin", edges) }
+            editor.edit.side = i + 1
         }
         originMark(editor, ctx, part, "auto_margin", origin)
     }

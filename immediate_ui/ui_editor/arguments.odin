@@ -327,23 +327,27 @@ argumentRange :: proc(node: ^Node) -> f32 {
 @(private)
 argumentSize :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, now: ui.Size, given: bool, id: string) {
     size: ui.Size = now
-    changed: bool
+    changed: int                // the side + 1
     measured, _ := selectionRect(editor)
     axes: [2]^ui.SizingAxis = {&size.width, &size.height}
     pixels: [2]f32 = {measured.z, measured.w}
     labels: [4]string = {"Default", "Grow", "Percent", "Fixed"}
     for axis, i in axes {
         if row(ctx, "Width" if i == 0 else "Height") {
-            if sizeControls(editor, ctx, ui.UiFormat(ctx, "%s_%d", id, i), axis, pixels[i], labels[:]) { changed = true }
+            if sizeControls(editor, ctx, ui.UiFormat(ctx, "%s_%d", id, i), axis, pixels[i], labels[:]) { changed = i + 1 }
             if i == 0 { argumentMark(editor, ctx, about, given, true) }
         }
         if axis.kind == .GROW || (axis.kind == .FIT && (axis.min != 0 || axis.max != 0)) {
             if row(ctx, "  least, most") {
-                if sizeLimits(editor, ctx, ui.UiFormat(ctx, "%s_%d", id, i), axis) { changed = true }
+                if sizeLimits(editor, ctx, ui.UiFormat(ctx, "%s_%d", id, i), axis) { changed = i + 1 }
             }
         }
     }
-    if changed { argumentGive(editor, about, sizeSource(size, libraryName(editor.interpreter.document))) }
+    if changed > 0 {
+        argumentGive(editor, about, sizeSource(size, libraryName(editor.interpreter.document)))
+        editor.edit.side = changed
+        (cast(^ui.Size)&editor.edit.bytes)^ = size
+    }
 }
 
 // A value that was chosen. The default needs no argument.
@@ -383,6 +387,11 @@ argumentMark :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, given: 
             editor.argument_focused = false
         }
         ui.UiTooltip(ctx, "Type Odin source instead, such as a field of the state")
+    }
+    if argumentMixed(editor, about) {
+        ui.UiText(ctx, "mixed", "mixed", &MARK_TEXT)
+        ui.UiTooltip(ctx, "The selected elements have different values here. A change gives all of them the same")
+        if !given { return }
     }
     if !about.optional { return }
     if given {

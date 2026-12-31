@@ -291,11 +291,15 @@ treeSync :: proc(editor: ^Editor) {
     }
     wanted: int = SelectionNode(editor)
     current: ^ui_tree.TreeNode = ui_tree.TreeGet(&editor.tree, editor.tree_view.selected)
-    if current != nil && treeNodeOf(current) == wanted { return }
+    if current != nil && treeNodeOf(current) == wanted {
+        clear(&editor.marks_kept)           // an edit that changed nothing
+        return
+    }
     // something else was selected than the tree says: on the canvas, by an edit
     ui_tree.TreeMarkClear(&editor.tree)
     if at := treeHandleOf(editor, wanted); at != {} {
         treeSelect(editor, at)
+        marksBack(editor)
         for sibling := ui_tree.TreeGet(&editor.tree, at); sibling != nil && editor.mark_count > 0; sibling = ui_tree.TreeGet(&editor.tree, sibling.next) {
             if document.nodes[treeNodeOf(sibling)].kind == .OTHERWISE { continue }
             sibling.marked = true
@@ -303,6 +307,7 @@ treeSync :: proc(editor: ^Editor) {
         }
     }
     editor.mark_count = 0
+    clear(&editor.marks_kept)
 }
 
 // The row of a node, scrolled into view
