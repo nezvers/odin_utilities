@@ -19,6 +19,7 @@ import web_serve "../web_file_server"
 FIREFOX_VERSION :: "162.0.2"
 FIREFOX_PACKAGE :: "org.mozilla.firefox"
 FIREFOX_ARM64_SHA256 :: "1443acb8c0fdb4eb47252d44baf71a9b3fb17506f58bbb731a1d748f60aad13d" // measured on the download of 2026-12-31 (Mozilla publishes no checksum beside the APK)
+FIREFOX_SCRIPTS_START_MS :: 150000 // the same for a page that plays its scripts (spatial/geometry3d and web_build did not start in 45 s)
 FIREFOX_START_MS :: 30000       // the longest a page gets to start, the first launch of the browser included
 PAGE_CHECK_FILE :: "phone_page_check.html"
 PAGE_CHECK_MARK :: "ODIN_PAGE_CHECK"
@@ -317,7 +318,8 @@ setInterval(function () {
 
 // What the page said: the server of the check sees the request `/ODIN_PAGE_CHECK?started` or `?failed`
 Page_Report :: struct {
-    state:      int,    // 0 nothing yet, 1 started, 2 failed, 3 the console log is complete (atomic: the server runs on its own thread)
+    state:      int,    // 0 nothing yet, 1 started, 2 failed (atomic: the server runs on its own thread)
+    log_done:   int,    // 1 when the console log is complete: a page whose scripts end in a few frames sends it before it says it started, so it is a flag of its own
     log:        [65536]u8, // what the page printed, in the pieces `?log=` brought (written by the server's thread before state 3, read after it)
     log_length: int,
 }
@@ -363,7 +365,7 @@ pageReport :: proc(target: string, user: rawptr) {
     if piece, found := strings.substring_from(target, len("/" + PAGE_CHECK_MARK + "?log=")); found && strings.has_prefix(target, "/" + PAGE_CHECK_MARK + "?log=") {
         report.log_length = PercentDecodeInto(report.log[:], report.log_length, piece)
     }
-    if target == "/" + PAGE_CHECK_MARK + "?logdone" { sync.atomic_store(&report.state, 3) }
+    if target == "/" + PAGE_CHECK_MARK + "?logdone" { sync.atomic_store(&report.log_done, 1) }
 }
 
 // The verdict line of a logcat dump: the last line that carries the mark. started is false for "not started", ok false when there is no line yet
@@ -403,7 +405,9 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
     if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)", {} }
     if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory), {} }
     wrapper_path: string = fmt.tprintf("%s/%s", directory, PAGE_CHECK_FILE)
-    if os.write_entire_file(wrapper_path, PageCheckWrapper(FIREFOX_START_MS, scripts.until if scripts != nil else "")) != nil { return false, "the wrapper page could not be written", {} }
+    // a page that plays its scripts runs several frames of them before its first frame is shown: it gets longer to start
+    start_ms: int = FIREFOX_START_MS if scripts == nil else FIREFOX_SCRIPTS_START_MS
+    if os.write_entire_file(wrapper_path, PageCheckWrapper(start_ms, scripts.until if scripts != nil else "")) != nil { return false, "the wrapper page could not be written", {} }
     defer os.remove(wrapper_path)
 
     server: web_serve.Server
@@ -437,15 +441,19 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
         AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_HOME")
     }
 
-    deadline: time.Time = time.time_add(time.now(), (FIREFOX_START_MS + 15000) * time.Millisecond)
+    deadline: time.Time = time.time_add(time.now(), time.Duration(start_ms + 15000) * time.Millisecond)
     for time.diff(time.now(), deadline) > 0 {
         time.sleep(200 * time.Millisecond)
+        if scripts != nil && sync.atomic_load(&said.log_done) == 1 {
+            scripts.log = strings.clone(string(said.log[:said.log_length]), context.temp_allocator)
+            return true, "the scripts ended", {}
+        }
         switch sync.atomic_load(&said.state) {
         case 1:
             if scripts != nil {
                 // the scripts play in the page; its console reaches the server in pieces when the last line has been printed
                 scripts_deadline: time.Time = time.time_add(time.now(), time.Duration(scripts.timeout_ms) * time.Millisecond)
-                for sync.atomic_load(&said.state) != 3 {
+                for sync.atomic_load(&said.log_done) != 1 {
                     if time.diff(time.now(), scripts_deadline) <= 0 { return false, fmt.tprintf("the scripts did not end in %d s on the phone", scripts.timeout_ms / 1000), {} }
                     time.sleep(500 * time.Millisecond)
                 }
@@ -568,9 +576,11 @@ test_the_console_pieces_of_a_page_are_put_together :: proc(t: ^testing.T) {
     report: ^Page_Report = new(Page_Report, context.temp_allocator)
     pageReport("/ODIN_PAGE_CHECK?log=%5BDEMO%20TEST%5D%20done%3A%202%20demos%2C%20", report)
     pageReport("/ODIN_PAGE_CHECK?log=0%20failed%0Aline%20two", report)
-    testing.expect_value(t, sync.atomic_load(&report.state), 0)
+    testing.expect_value(t, sync.atomic_load(&report.log_done), 0)
     pageReport("/ODIN_PAGE_CHECK?logdone", report)
-    testing.expect_value(t, sync.atomic_load(&report.state), 3)
+    pageReport("/ODIN_PAGE_CHECK?started", report) // after the log: the log is still complete
+    testing.expect_value(t, sync.atomic_load(&report.log_done), 1)
+    testing.expect_value(t, sync.atomic_load(&report.state), 1)
     testing.expect_value(t, string(report.log[:report.log_length]), "[DEMO TEST] done: 2 demos, 0 failed\nline two")
     small: [4]u8
     testing.expect_value(t, PercentDecodeInto(small[:], 0, "abcdef%41"), 4) // what does not fit is dropped
