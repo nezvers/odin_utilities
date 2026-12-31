@@ -93,7 +93,8 @@ script: []kit.Step = {
     kit.Tap(.SPACE), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return view.section == keyboard_from }, "Shift+Tab and Space come back to the section before"),
     // the filter field of the left side
-    kit.Click({156, 692}),
+    // focused by id: a click at a fixed place misses the field on a page of another size (a phone)
+    kit.Check(proc(ctx: ^kit.Context) -> bool { ui.UiFocus(&screen.ctx, view.filter_id); return true }, "focus the filter field"),
     kit.Wait(2),
     kit.Type("saw"),
     kit.Wait(3),

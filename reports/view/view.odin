@@ -32,6 +32,7 @@ View :: struct {
     section: int,                           // the chosen section, -1 for all of them
     filter: [VIEW_FILTER_MAX]u8,            // keeps the rows of a table whose first cell contains this
     filter_length: int,
+    filter_id: ui.Id,                       // the filter field of the last frame (a script on a page of another size focuses it instead of clicking a fixed place)
     sort_block: int,                        // which table is sorted (see blockKey), -1 for none
     sort_column: int,
     sort_descending: bool,
@@ -134,6 +135,7 @@ drawSidebar :: proc(c: ^ui.Context, view: ^View, report: ^reports.Report) {
     }
     ui.UiSeparator(c)
     ui.UiLabel(c, "filter rows")
+    view.filter_id = ui.UiId(c, "filter")
     _, _ = ui.UiTextField(c, "filter", view.filter[:], &view.filter_length, {ui.Grow(), {}})
 }
 
