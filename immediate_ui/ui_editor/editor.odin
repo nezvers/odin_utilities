@@ -787,8 +787,9 @@ EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
 EditorFinish :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Painter) {
     ui.UiEnd(ctx)
     // an Escape that closed no list, no menu and no dialog, and left no field
-    if ctx.cancel_pending && !editor.browsing && editor.dialog == .NONE && !editor.interact && (editor.theme_open || editor.selection.depth > 0 || editor.selection.part_length > 0) {
-        ctx.cancel_pending = false
+    leaving: bool = ctx.cancel_pending && !editor.browsing && editor.dialog == .NONE
+    if leaving && !editor.interact && (editor.theme_open || editor.selection.depth > 0 || editor.selection.part_length > 0) {
+        ctx.cancel_pending, leaving = false, false
         RequestCommand(editor, .SELECT_PARENT)
     }
     canvasPlace(editor, ctx)
@@ -796,6 +797,11 @@ EditorFinish :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Pai
     canvasLayout(editor, canvasInput(editor, ctx), ctx.delta_time)
     canvasDraw(editor)
     ui.UiRender(ctx)
+    // nothing is left to go out of but the editor: it asks, also when all is saved, since the key is pressed once too often easily. In use the widgets of the canvas come first
+    if leaving && ctx.active == 0 && editor.canvas.active == 0 && (!editor.interact || editor.canvas.cancel_pending) {
+        ctx.cancel_pending = false
+        editor.dialog = .QUIT
+    }
 
     BuildPoll(editor)
     editRun(editor, ctx)

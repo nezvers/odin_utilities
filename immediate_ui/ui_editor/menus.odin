@@ -498,7 +498,12 @@ dialogs :: proc(editor: ^Editor, ctx: ^ui.Context) {
             RequestCommand(editor, .SAVE)
         } else if button == 1 { RequestCommand(editor, .RELOAD) }
     })
-    ask(editor, ctx, .QUIT, "Quit", "Some changes are not saved.", {"Save and quit", "Quit", "Cancel"}, proc(editor: ^Editor, button: int) {
+    dirty: bool = EditorIsDirty(editor)
+    ask(editor, ctx, .QUIT, "Quit", "Some changes are not saved." if dirty else "Everything is saved.", {"Save and quit", "Quit", "Cancel"} if dirty else {"Quit", "Cancel"}, proc(editor: ^Editor, button: int) {
+        if !EditorIsDirty(editor) {
+            editor.quit = button == 0
+            return
+        }
         switch button {
         case 0: RequestCommand(editor, .SAVE_QUIT)
         case 1: editor.quit = true

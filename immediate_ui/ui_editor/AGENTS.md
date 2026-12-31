@@ -18,4 +18,4 @@
 - `themeWrite` and everything else that changes a source runs after `UiRender` (requests and commands), never from a dialog or a button: "Save and quit" is a command for that reason.
 - A section (`UiThemed`) is a container without an element and without a name: ids, names and layout look through it. `SectionOf` says when it belongs to one element only.
 - What was learned from other editors: `docs/REFERENCES.md`.
-- Nothing may drop changes without the question: the close button of the window comes in through `RequestClose` (`Demo.closing` of the kit), another project waits in `open_wanted` until `open_sure`. A new way out goes the same way. Escape never ends the editor (`ctx.escape_taken`): it goes up in the tree, and one too many would.
+- Nothing may drop changes without the question: the close button of the window comes in through `RequestClose` (`Demo.closing` of the kit), another project waits in `open_wanted` until `open_sure`. A new way out goes the same way. Escape never ends the editor by itself (`ctx.escape_taken`): it goes up in the tree, and at the top it opens the same question, also when all is saved.

@@ -129,7 +129,7 @@ draw :: proc(ctx: ^kit.Context) {
     editor: ^editor_lib.Editor = &state.editor
     state.painter.theme = ui_default.THEME_LIGHT if editor.settings.light else ui_default.THEME_DARK
     ctx.background = kit.Color(state.painter.theme.background)
-    ctx.escape_taken = true         // Escape goes up in the tree: one too many must not end the editor
+    ctx.escape_taken = true         // Escape goes up in the tree: one too many asks, and does not end the editor
     ui_kit.Begin(&state.ctx, &state.painter, &state.style, ctx)
     keysRead(ctx)
     editor_lib.EditorFrame(editor, &state.ctx)
@@ -650,6 +650,24 @@ script: []kit.Step = {
     kit.CloseWindow(),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { closed: bool = state.editor.quit && state.editor.dialog == .NONE; state.editor.quit = false; return closed }, "saved: the window closes"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("quality")); return true }, "something is selected"),
+    kit.Wait(3),
+    kit.Tap(.ESCAPE), kit.Wait(3), kit.Tap(.ESCAPE), kit.Wait(3), kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.dialog == .NONE && state.editor.selection.depth == 0 }, "Escape goes up"),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.quit && text("Everything is saved.") && !text("Save and quit") }, "at the top it asks, also when all is saved"),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.quit && state.editor.dialog == .NONE }, "the next one closes the question"),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Quit") }, "Quit"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { closed: bool = state.editor.quit && state.editor.dialog == .NONE; state.editor.quit = false; return closed }, "ends it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .INTERACT); return true }, "in use"),
+    kit.Wait(3), kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.dialog == .QUIT }, "it asks too"),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .INTERACT); return state.editor.dialog == .NONE }, "back to editing"),
+    kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("quality")); return true }, "the quality"),
     kit.Wait(3),
     kit.Tap(.DELETE),
