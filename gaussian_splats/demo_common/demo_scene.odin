@@ -27,6 +27,8 @@ demo_scene: kit.Demo = {
 
 // `-define:CAST_MEASURE=true` (with `DEMO_TEST`, `DEMO_VSYNC=false`, `-o:speed`) plays the cost of the splats' shadow casting instead of the script
 CAST_MEASURE :: #config(CAST_MEASURE, false)
+// with `CAST_MEASURE`: `-define:MEASURE_HALF=true` times the splats at half size against full size instead (shadows on)
+MEASURE_HALF :: #config(MEASURE_HALF, false)
 
 CLOUD_MAX :: 12000      // the garden is 11 400 splats
 BACKGROUND :: [4]u8{12, 14, 22, 255}
@@ -161,7 +163,7 @@ draw :: proc(ctx: ^kit.Context) {
             softness = SOFTNESS if state.soft else 0, casts = state.casting, half = state.half,
         }
         if state.splats_on { inputs.order = order[:state.visible] }
-        timed: bool = state.measuring && rscene.CastMeasureBegin(&state.measure, &state.casting)
+        timed: bool = state.measuring && rscene.CastMeasureBegin(&state.measure, &state.half if MEASURE_HALF else &state.casting)
         inputs.casts = state.casting
         if timed {
             splats_scene_drawer.wait()
@@ -281,7 +283,11 @@ measure_script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         state.measuring = false
         if !state.drawer_ready { return true }
-        rscene.CastMeasureReport(&state.measure, "splats scene, splat casting", splats_scene_drawer.name, {VIEW_W, VIEW_H})
+        if MEASURE_HALF {
+            rscene.CastMeasureReport(&state.measure, "splats scene, splats half size", splats_scene_drawer.name, {VIEW_W, VIEW_H}, "full size", "half size")
+        } else {
+            rscene.CastMeasureReport(&state.measure, "splats scene, splat casting", splats_scene_drawer.name, {VIEW_W, VIEW_H})
+        }
         return rscene.CastMeasureDone(&state.measure)
     }, "both cases were timed and the medians are printed"),
 }
