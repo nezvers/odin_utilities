@@ -23,6 +23,7 @@ Part :: struct {
     emissive:     [3]f32,
     alpha_mode:   PartAlpha,
     alpha_cutoff: f32,        // for .Mask
+    depth_first:  bool,       // for .Blend: draw the part as one surface, depth first then colour with an equal test (only the nearest layer shows), instead of back faces then front faces; not stored in a file
     double_sided: bool,
     // the other textures of the material: 1 + an image index like `image`, 0 for none; the scales are 0 for "the glTF default of 1"
     maps:               [PartMap]int,

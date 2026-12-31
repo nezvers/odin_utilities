@@ -64,6 +64,7 @@ Chunk :: struct {
     normal_scale: f32,
     alpha_mode: rmesh.PartAlpha,
     alpha_cutoff: f32,
+    depth_first: bool,            // a blended chunk drawn as one surface: depth first, then colour where it is equal (`rmesh.Part.depth_first`)
     emissive: [3]f32,             // display space, added after the shading
     emissive_map: int,
     occlusion_map: int,
@@ -237,6 +238,7 @@ out vec2 uv;
 out vec3 normal;
 out vec4 tangent;
 out vec3 world;
+invariant gl_Position;
 void main() {
     uv = vertexTexCoord;
     world = vertexPosition;
@@ -597,7 +599,7 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
             start += n * 3
             sources, clone_err := slice.clone(chunk_sources[:vertex_count], allocator)
             if clone_err != nil { break }
-            model.chunks[made] = {sources = sources, mesh = chunkMesh(vertices, sources, chunk_local[:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, emissive = {srgbFloat(part.emissive[0]), srgbFloat(part.emissive[1]), srgbFloat(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, metal_map = metal_map, metallic = part.metallic, roughness = part.roughness, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1, center = triangleCenter(vertices, sources)}
+            model.chunks[made] = {sources = sources, mesh = chunkMesh(vertices, sources, chunk_local[:n * 3], frames if normal_map != NO_TEXTURE else nil), color = color, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale if part.normal_scale > 0 else 1, alpha_mode = part.alpha_mode, depth_first = part.depth_first, alpha_cutoff = part.alpha_cutoff if part.alpha_cutoff > 0 else 0.5, emissive = {srgbFloat(part.emissive[0]), srgbFloat(part.emissive[1]), srgbFloat(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, metal_map = metal_map, metallic = part.metallic, roughness = part.roughness, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1, center = triangleCenter(vertices, sources)}
             made += 1
         }
     }
@@ -814,9 +816,30 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
         for side in ([2]f32{1, 2}) {
             pass_side: f32 = side
             rl.SetShaderValue(renderer.shader, renderer.blend_side_loc, &pass_side, .FLOAT)
-            for i in order[:blended] { drawChunk(renderer, model, model.chunks[i], default_texture, normal_maps, material_maps) }
+            for i in order[:blended] {
+                if model.chunks[i].depth_first { continue }
+                drawChunk(renderer, model, model.chunks[i], default_texture, normal_maps, material_maps)
+            }
         }
         every_side: f32 = 0
+        // the depth first chunks: the nearest surface of all of them into the depth buffer (no colour), then their colour far to near where the depth is equal
+        rl.SetShaderValue(renderer.shader, renderer.blend_side_loc, &every_side, .FLOAT)
+        rl.EndBlendMode()
+        rlgl.SetBlendFactorsSeparate(rlgl.ZERO, rlgl.ONE, rlgl.ZERO, rlgl.ONE, rlgl.FUNC_ADD, rlgl.FUNC_ADD)
+        rl.BeginBlendMode(.CUSTOM_SEPARATE)
+        rlgl.EnableDepthMask()
+        for i in order[:blended] {
+            if !model.chunks[i].depth_first { continue }
+            drawChunk(renderer, model, model.chunks[i], default_texture, normal_maps, material_maps)
+        }
+        rl.EndBlendMode()
+        rlgl.SetBlendFactorsSeparate(rlgl.SRC_ALPHA, rlgl.ONE_MINUS_SRC_ALPHA, rlgl.ZERO, rlgl.ONE, rlgl.FUNC_ADD, rlgl.FUNC_ADD)
+        rl.BeginBlendMode(.CUSTOM_SEPARATE)
+        rlgl.DisableDepthMask()
+        for i in order[:blended] {
+            if !model.chunks[i].depth_first { continue }
+            drawChunk(renderer, model, model.chunks[i], default_texture, normal_maps, material_maps)
+        }
         rl.SetShaderValue(renderer.shader, renderer.blend_side_loc, &every_side, .FLOAT)
         rlgl.EnableDepthMask()
         rl.EndBlendMode()

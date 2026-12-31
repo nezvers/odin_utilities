@@ -114,12 +114,20 @@ unloadSample :: proc() {
     rsamples.SampleDestroy(&state.sample)
 }
 
+// The next sample that is loaded draws its blended parts as one surface (`Part.depth_first`): the glassy sample's depth first picture
+glass_depth_first: bool
+
+glass_two_pass: []u8     // the two pass glass picture the one surface picture is compared with
+
 // Takes a sample as the mesh that is drawn
 loadSample :: proc(kind: rsamples.SampleKind) {
     unloadSample()
     state.kind = kind
     state.from_file = false
     state.sample = rsamples.SampleMake(kind, context.allocator)
+    if glass_depth_first {
+        for &part in state.sample.parts { if part.alpha_mode == .Blend { part.depth_first = true } }
+    }
     state.name_length = copy(state.name[:], rsamples.SAMPLE_NAMES[kind])
     state.notice_length = 0
     adopt()
@@ -633,6 +641,35 @@ script: []kit.Step = {
     }, "the glass has no thin streaks: back faces are blended before front faces"),
     kit.Capture("renderers_glassy"),
     kit.Wait(1),
+
+    // the same glass as one surface: depth first, then the colour where the depth is equal, so only the nearest layer shows (a thick glass object, not a shell
+    // meant to show its inside): the picture is not the two pass one, it covers the same pixels, and it has no streaks either
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        glass_two_pass = make([]u8, len(state.pixels[1]))
+        copy(glass_two_pass, state.pixels[1])
+        glass_depth_first = true
+        loadSample(.Glassy)
+        glass_depth_first = false
+        return true
+    }, "the glassy sample is loaded with its glass as one surface"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        defer { delete(glass_two_pass); glass_two_pass = nil }
+        if !state.gpu_ready || !gpu_drawer.blends { return true }
+        same: Comparison = compare(glass_two_pass, state.pixels[1])
+        fmt.printfln("[DEMO TEST] glass as one surface against two passes: mean %.2f of 255 over %d pixels, %d only in one", same.mean, same.both, same.only_one)
+        return same.both > 1000 && same.only_one * 50 < same.both && same.mean > 1
+    }, "the glass as one surface covers the pixels of the two pass glass and differs from it (one layer shows, not all)"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !state.gpu_ready || !gpu_drawer.blends { return true }
+        streaks: int = streakPixels(state.pixels[1], VIEW_WIDTH, VIEW_HEIGHT)
+        fmt.printfln("[DEMO TEST] glass as one surface, streak pixels %d (limit %d)", streaks, STREAK_LIMIT)
+        return streaks <= STREAK_LIMIT
+    }, "the glass as one surface has no thin streaks: the equal test lets one layer through"),
+    kit.Capture("renderers_glassy_one_surface"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { loadSample(.Glassy); return true }, "the glassy sample is back with two passes"),
+    kit.Wait(3),
 
     // a model file dropped on the window: the Adventurer has several materials and a palette texture
     kit.Check(proc(ctx: ^kit.Context) -> bool {

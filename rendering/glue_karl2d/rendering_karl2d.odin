@@ -45,6 +45,7 @@ Chunk :: struct {
     normal_scale: f32,
     cutout:  f32,                 // 0 for an opaque part
     blend:   bool,
+    depth_first: bool,            // a blended piece drawn as one surface: its depth first, then its colour where the depth is equal (`rmesh.Part.depth_first`)
     double_sided: bool,
     nearest: bool,
     emissive: [3]f32,             // display space, added after the shading
@@ -274,7 +275,7 @@ ModelUpload :: proc(model: ^Model, vertices: []rmesh.Vertex, indices: []u32, par
             }
             sources, sources_err := slice.clone(piece_sources[:piece_used], allocator)
             if sources_err != nil { k2.r3d_mesh_destroy(mesh); if back != {} { k2.r3d_mesh_destroy(back) }; continue }
-            model.chunks[made] = {sources = sources, mesh = mesh, back = back, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, double_sided = true, nearest = nearest,
+            model.chunks[made] = {sources = sources, mesh = mesh, back = back, tint = tint, texture = texture, normal_map = normal_map, normal_scale = part.normal_scale, cutout = cutout, blend = part.alpha_mode == .Blend, depth_first = part.depth_first, double_sided = true, nearest = nearest,
                 emissive = {srgb(part.emissive[0]), srgb(part.emissive[1]), srgb(part.emissive[2])}, emissive_map = emissive_map, occlusion_map = occlusion_map, occlusion_strength = part.occlusion_strength if part.occlusion_strength > 0 else 1,
                 metallic = part.metallic, roughness = part.roughness, metal_map = metal_map, center = (low + high) * 0.5}
             made += 1
@@ -459,12 +460,29 @@ ModelDraw :: proc(renderer: ^Renderer, model: Model, camera: rcam.Camera, normal
     }
     // the blended pieces: all back faces far to near, then all front faces far to near; not in the prepass, so without the AO
     for front in ([2]bool{false, true}) {
+        if front {
+            // the depth first pieces: the nearest layer of all of them into the depth buffer (no colour), so their colour below passes the equal test once
+            for index in order[opaque:count] {
+                chunk: Chunk = model.chunks[index]
+                if !chunk.depth_first { continue }
+                chunkMaterial(&material, model, chunk, normal_maps, material_maps)
+                material.user[0].y = 0
+                material.user_texture = k2.TEXTURE_NONE
+                material.blend, material.depth_only, material.double_sided = false, true, true
+                k2.r3d_draw_one(chunk.mesh, material, 1)
+            }
+        }
         for index in order[opaque:count] {
             chunk: Chunk = model.chunks[index]
             chunkMaterial(&material, model, chunk, normal_maps, material_maps)
             material.user[0].y = 0
             material.user_texture = k2.TEXTURE_NONE
             material.double_sided = false
+            if chunk.depth_first {
+                // one surface: its colour in the front pass where the depth is equal (the layer's test passes equal)
+                if !front { continue }
+                material.double_sided = true
+            }
             k2.r3d_draw_one(chunk.mesh if front else chunk.back, material, 1)
         }
     }
