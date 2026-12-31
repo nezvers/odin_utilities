@@ -13,6 +13,10 @@
 // texture and the ambient occlusion the user texture, since the albedo and occlusion slots are the part's. Its light is the shapes' r_shade
 // with the part's maps, as glue_raylib/scene_models.odin; its casters are the layer's own (they cut Mask parts).
 
+// the head texel of the lights row (count, tile size, flip), set once a frame by the drawer: see R_LIGHT_HEAD in shapes.glsl
+uniform vec4 shader_uniforms[1];
+#define R_LIGHT_HEAD shader_uniforms[0]
+
 VARYING vec3 v_world;
 FLAT_VARYING vec3 v_center;
 FLAT_VARYING vec4 v_params;
