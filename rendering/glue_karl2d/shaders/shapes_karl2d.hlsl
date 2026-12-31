@@ -478,6 +478,10 @@ SHAPE_OUT vs_main(VS_IN v) {
 	o.row2 = r2.xyz;
 	o.color = fetch_instance(v.instance, 3);
 	o.material = fetch_instance(v.instance, 5);
+#if defined(R_TILE_CLEAR)
+	// as shapes_karl2d.glsl: a triangle that covers the tile, the clear of its depth and colour
+	o.clip = float4((v.position.y * 4.0 - 1.0) * material_user[0].w / material_user[0].z, v.position.z * 4.0 - 1.0, 0.0, 1.0);
+#endif
 #if defined(R_LIGHT_VIEW)
 	// as shapes_karl2d.glsl: the view of a light goes into its tile of the atlas, material_user[0] = tile origin, atlas size
 	float4 tile = material_user[0];
@@ -507,6 +511,9 @@ struct SHAPE_PIXEL {
 float4 ps_main(SHAPE_OUT i) : SV_Target {
 #if defined(R_LIGHT_VIEW)
 	if (any(abs(i.lightclip.xy) > i.lightclip.z)) { discard; }
+#if defined(R_TILE_CLEAR)
+	return float4(0.0, 0.0, 0.0, 0.0);
+#endif
 	return r_light_pack(length(i.world - camera_position.xyz));
 #else
 	return float4(0.0, 0.0, 0.0, 0.0);

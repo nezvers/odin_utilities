@@ -396,6 +396,9 @@ SceneDrawer :: struct {
     light_shadowed: bool,            // the last draw made views for lights
     light_key:      u64,             // what the light map shows (rscene.LightShadowKey), 0 when it holds nothing: an unchanged scene keeps it
     light_drawn:    int,             // views drawn by the last draw, 0 when the map was kept
+    light_view_keys: [rscene.LIGHT_SHADOW_VIEWS_MAX]u64,   // what each view of the map shows (rscene.LightShadowViewKeys): a view whose key stays is not drawn again
+    light_hook_version: u64,
+    light_map_size: int,
     light_map: ShadowMap,            // the views of the lights' shadows side by side (rscene.LightShadows; 1 x 1 without)
     ibl:       u32,                     // the sky atlas of rendering/scene, RGBA32F
     ibl_version: int,
@@ -648,8 +651,16 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneM
 // The views of the lights' shadows (rscene.LightShadowFit): the same casters, drawn once per view with its perspective matrix into the view's square
 // of the map
 @(private)
-sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, frame: rscene.Frame, s: rscene.LightShadows) {
-    if !ShadowMapResizeRect(&r.light_map, rscene.LIGHT_SHADOW_SIZE * rscene.LIGHT_SHADOW_COLUMNS, rscene.LIGHT_SHADOW_SIZE * ((rscene.LIGHT_SHADOW_VIEWS_MAX + rscene.LIGHT_SHADOW_COLUMNS - 1) / rscene.LIGHT_SHADOW_COLUMNS)) || !ShadowMapBegin(&r.light_map) { return }
+sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, frame: rscene.Frame, s: rscene.LightShadows, redraw: [rscene.LIGHT_SHADOW_VIEWS_MAX]bool, whole: bool) {
+    if !ShadowMapResizeRect(&r.light_map, rscene.LIGHT_SHADOW_SIZE * rscene.LIGHT_SHADOW_COLUMNS, rscene.LIGHT_SHADOW_SIZE * ((rscene.LIGHT_SHADOW_VIEWS_MAX + rscene.LIGHT_SHADOW_COLUMNS - 1) / rscene.LIGHT_SHADOW_COLUMNS)) || !ShadowMapBegin(&r.light_map, whole) { return }
+    if !whole {
+        // only the views that changed: their tiles are cleared, the others stay
+        for v in 0 ..< s.count {
+            if !redraw[v] { continue }
+            origin: [2]int = rscene.LightShadowOrigin(v)
+            ShadowMapClearRect(&r.light_map, origin.x, origin.y, rscene.LIGHT_SHADOW_SIZE, rscene.LIGHT_SHADOW_SIZE)
+        }
+    }
     rlgl.DisableBackfaceCulling()
     for kind in rscene.Kind {
         opaque, _ := rscene.SceneInstances(scene, kind)
@@ -658,6 +669,7 @@ sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []S
         p: ^SceneProgram = &r.casters[kind]
         rlgl.EnableShader(p.shader.id)
         for v in 0 ..< s.count {
+            if !redraw[v] { continue }
             origin: [2]int = rscene.LightShadowOrigin(v)
             ShadowMapRect(&r.light_map, origin.x, origin.y, rscene.LIGHT_SHADOW_SIZE, rscene.LIGHT_SHADOW_SIZE)
             light, persp := lightViewUniforms(frame, s.views[v])
@@ -669,6 +681,7 @@ sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []S
     }
     if len(models) > 0 {
         for v in 0 ..< s.count {
+            if !redraw[v] { continue }
             origin: [2]int = rscene.LightShadowOrigin(v)
             ShadowMapRect(&r.light_map, origin.x, origin.y, rscene.LIGHT_SHADOW_SIZE, rscene.LIGHT_SHADOW_SIZE)
             light, persp := lightViewUniforms(frame, s.views[v])
@@ -677,6 +690,7 @@ sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []S
     }
     if r.hook.draw != nil && r.hook.light_cast {
         for v in 0 ..< s.count {
+            if !redraw[v] { continue }
             origin: [2]int = rscene.LightShadowOrigin(v)
             ShadowMapRect(&r.light_map, origin.x, origin.y, rscene.LIGHT_SHADOW_SIZE, rscene.LIGHT_SHADOW_SIZE)
             view: SceneHookView = r.hook_view
@@ -880,8 +894,21 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         key: u64 = rscene.LightShadowKey(scene, light_shadows, sceneModelsLightKey(inputs.models) ~ inputs.hook.light_version * 0x9E3779B97F4A7C15)
         hook_moves: bool = inputs.hook.light_cast && inputs.hook.light_version == 0
         if key != r.light_key || r.light_map.size <= 1 || hook_moves {
-            sceneDrawLightShadows(r, scene, inputs.models, frame, light_shadows)
-            r.light_key, r.light_drawn = key, light_shadows.count
+            // a view whose own key stayed keeps its tile (the hook's casts are in no key: the whole map when it moves or it changed its version)
+            caster_store: [16]rscene.LightCaster
+            view_keys: [rscene.LIGHT_SHADOW_VIEWS_MAX]u64
+            rscene.LightShadowViewKeys(scene, light_shadows, sceneModelsLightCasters(inputs.models, caster_store[:]), inputs.hook.light_version * 0x9E3779B97F4A7C15, &view_keys)
+            whole: bool = r.light_key == 0 || r.light_map.size <= 1 || hook_moves || len(inputs.models) > len(caster_store) || inputs.hook.light_cast && inputs.hook.light_version != r.light_hook_version
+            redraw: [rscene.LIGHT_SHADOW_VIEWS_MAX]bool
+            drawn: int
+            for v in 0 ..< light_shadows.count {
+                redraw[v] = whole || view_keys[v] != r.light_view_keys[v]
+                if redraw[v] { drawn += 1 }
+            }
+            whole = whole || drawn == light_shadows.count
+            sceneDrawLightShadows(r, scene, inputs.models, frame, light_shadows, redraw, whole)
+            r.light_view_keys = view_keys
+            r.light_key, r.light_drawn, r.light_hook_version = key, drawn, inputs.hook.light_version
         }
     } else {
         r.light_key = 0

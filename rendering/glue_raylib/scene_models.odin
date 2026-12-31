@@ -340,6 +340,28 @@ sceneModelsCast :: proc(r: ^SceneDrawer, models: []SceneModel, light: ^[4][4]f32
     rlgl.DisableShader()
 }
 
+// The models as casters of the light views: a sphere round each (the radius of the bind pose, twice, since a pose reaches further) and the word
+// that changes with its placement and pose, so a view that cannot see a model keeps its key while the model moves
+sceneModelsLightCasters :: proc(models: []SceneModel, out: []rscene.LightCaster) -> []rscene.LightCaster {
+    n: int = min(len(models), len(out))
+    for i in 0 ..< n {
+        m: SceneModel = models[i]
+        t: matrix[4, 4]f32 = m.transform
+        c: [3]f32 = m.model.center
+        scale: f32 = math.sqrt(t[0, 0] * t[0, 0] + t[1, 0] * t[1, 0] + t[2, 0] * t[2, 0])
+        h: u64 = 0xcbf29ce484222325
+        words: [^]u64 = cast([^]u64)&t
+        for k in 0 ..< size_of(t) / 8 { h = (h ~ words[k]) * 0x100000001b3 }
+        h = (h ~ u64(uintptr(m.model)) ~ u64(m.model.pose_version) << 32) * 0x100000001b3
+        out[i] = {
+            centre = {t[0, 0] * c.x + t[0, 1] * c.y + t[0, 2] * c.z + t[0, 3], t[1, 0] * c.x + t[1, 1] * c.y + t[1, 2] * c.z + t[1, 3], t[2, 0] * c.x + t[2, 1] * c.y + t[2, 2] * c.z + t[2, 3]},
+            radius = 2 * m.model.radius * scale,
+            key = h,
+        }
+    }
+    return out[:n]
+}
+
 // What the light views of the models depend on: where each stands and its pose
 sceneModelsLightKey :: proc(models: []SceneModel) -> u64 {
     h: u64 = u64(len(models))
