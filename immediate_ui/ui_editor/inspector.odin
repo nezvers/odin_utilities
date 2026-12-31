@@ -198,14 +198,24 @@ contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
             }
         }
     }
+    // a widget of a family has no style: what its call leaves out (a size, a range) is set here
+    if entry := ProcedureOf(node); entry != nil && entry.family != "" {
+        for name, i in entry.arguments {
+            if strings.has_prefix(name, "highlight") || ArgumentFind(node.call, i + 1, name) != nil { continue }      // a proc of the program
+            if row(ctx, titleOf(name)) {
+                if text, _, submitted := textEntry(editor, ctx, ui.UiFormat(ctx, "not set##missing_%s", name), "", {ui.Grow(), {}}); submitted && strings.trim_space(text) != "" { RequestArgument(editor, -1, name, text) }
+            }
+        }
+    }
     for target, i in node.targets {
-        if row(ctx, "Result" if i == 0 else "Submitted") { ui.UiLabel(ctx, SpanText(document, spanOf(target.expr_base))) }
+        if row(ctx, "Result" if i == 0 else ("Submitted" if node.procedure == "UiTextField" else "Result 2")) { ui.UiLabel(ctx, SpanText(document, spanOf(target.expr_base))) }
     }
 }
 
 // The names of the arguments without a name in the source, by their place
 @(private)
 argumentName :: proc(procedure: string, place: int) -> string {
+    if entry := procedureFind(procedure); entry != nil && entry.arguments != nil { return entry.arguments[place - 1] if place >= 1 && place <= len(entry.arguments) else "argument" }
     if place == 1 && procedure != "UiRow" && procedure != "UiColumn" && procedure != "UiSpacer" && procedure != "UiSeparator" { return "name" }
     names: []string
     switch procedure {

@@ -176,9 +176,11 @@ Tick an item when it is done and verified (tests pass, committed).
 ## Layout editor (`ui_editor`)
 - [x] Opens the layout functions of a project, shows them without compiling, adds, removes, moves and wraps elements, changes styles, themes and the layouts of widgets in the source
 - [x] Several elements at once and a menu of the right button, in the layers and on the canvas
-- [ ] (high) The widget families of `widgets/` can be added to a layout
+- [x] The widget families of `widgets/` can be added to a layout (audio, chart, color, date, rich, terminal, text, timeline, tree)
+- [ ] (low) The families that need procs or children of the program: the node graph, docking, the picker and its dialogs, the shortcut editor, the inspector
+- [ ] Numbers and switches of a call are dragged and clicked instead of typed as source
 - [ ] A property is changed for all selected elements at once
 - [ ] A frame drawn on the canvas selects what is in it; an element is dragged from the Add panel onto the canvas
 - [ ] Direction and Alignment are hidden where they do nothing
 - [ ] A section starts from the light or the dark theme of the library
-- [ ] (low) The argument names of a call (`argumentName`) are read from the source of the core instead of a second list
+- [ ] (low) The argument names of a call (`argumentName`, `Procedure.arguments`) are read from the source of the library instead of a second list

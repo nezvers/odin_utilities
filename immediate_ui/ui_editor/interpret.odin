@@ -5,20 +5,21 @@ package ui_editor
 
 import ui ".."
 import "core:fmt"
+import "core:mem"
 import "core:odin/ast"
 import "core:strconv"
 import "core:strings"
 
 // The bytes a text field edits
 SampleText :: struct {
-    bytes: [256]u8,
+    bytes: [1024]u8,
     length: int,
 }
 
 // How many elements a slice or an array of the state has; the elements are entries of their own ("items[0]")
 SampleList :: struct { count: int }
 
-Value :: union { bool, f64, string, SampleList, ^SampleText }
+Value :: union { bool, f64, string, SampleList, ^SampleText, ^Native }
 
 // A node of one of the documents
 NodeRef :: struct {
@@ -86,6 +87,7 @@ valueFree :: proc(value: Value) {
     #partial switch held in value {
     case string: delete(held)
     case ^SampleText: free(held)
+    case ^Native: nativeFree(held)
     }
 }
 
@@ -211,6 +213,10 @@ childrenRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, parent: int) {
             procedureFind(node.procedure).run(&call)
             elementsNote(interpreter, ctx, {interpreter.now, index})
             for target, i in node.targets {
+                if i == 0 && call.native.data != nil {
+                    path, _ := statePath(interpreter, target)
+                    if native, is_native := interpreter.state[path].(^Native); is_native && native.value.id == call.native.id { mem.copy(native.value.data, call.native.data, type_info_of(call.native.id).size) }
+                }
                 if i >= len(call.results) || call.results[i] == nil { continue }
                 if path, is_state := statePath(interpreter, target); is_state { StateSet(interpreter, path, call.results[i]) }
             }
@@ -331,7 +337,7 @@ evaluate :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> Value {
         }
     case ^ast.Selector_Expr, ^ast.Index_Expr:
         if held, is_native := nativeAt(interpreter, expression); is_native { return nativeValue(held) }
-        if path, ok := statePath(interpreter, expression); ok { return interpreter.state[path] }
+        if path, ok := statePath(interpreter, expression); ok { return stateValue(interpreter, path) }
     case ^ast.Implicit_Selector_Expr: return value.field.name        // a choice of an enum is its name
     case ^ast.Ternary_If_Expr: return evaluate(interpreter, chosen(interpreter, expression))
     case ^ast.Paren_Expr:

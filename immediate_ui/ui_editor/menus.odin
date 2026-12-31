@@ -4,6 +4,7 @@ package ui_editor
 
 import ui ".."
 import ui_picker "../widgets/picker"
+import ui_date "../widgets/date"
 import ui_tree "../widgets/tree"
 import fb "../../file_browser"
 import "core:fmt"
@@ -160,6 +161,14 @@ menuRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
             if ui.UiMenu(ctx, "Widget") {
                 for entry in PROCEDURES {
                     if !entry.container && ui.UiMenuItem(ctx, strings.trim_prefix(entry.name, "Ui")) { RequestInsert(editor, entry.name) }
+                }
+            }
+            for entry, i in FAMILY_PROCEDURES {
+                if i > 0 && FAMILY_PROCEDURES[i - 1].family == entry.family { continue }
+                if ui.UiMenu(ctx, titleOf(entry.family)) {
+                    for other in FAMILY_PROCEDURES {
+                        if other.family == entry.family && ui.UiMenuItem(ctx, strings.trim_prefix(other.name, "Ui")) { RequestInsert(editor, other.name) }
+                    }
                 }
             }
             if ui.UiMenu(ctx, "Layout") {
@@ -387,22 +396,34 @@ layersPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
 @(private)
 addPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
     ui.UiLabelDim(ctx, "Goes into the selected container, else after the selected element.", .WORDS)
+    ui.UiTextField(ctx, "Find##add_find", editor.find[:], &editor.find_length, {ui.Grow(), {}})
     if ui.UiScroll(ctx, "##add", {ui.Grow(), ui.Grow()}, {gap = 4}) {
+        head: string
         for pass in 0 ..< 2 {
-            ui.UiText(ctx, "head", "Containers" if pass == 0 else "Widgets", &SECTION)
             for entry in PROCEDURES {
-                if entry.container != (pass == 0) || entry.apart { continue }
-                if ui.UiSelectable(ctx, ui.UiFormat(ctx, "%s##add_%s", strings.trim_prefix(entry.name, "Ui"), entry.name), false, {ui.Grow(), {}}) { RequestInsert(editor, entry.name) }
+                if entry.container == (pass == 0) && !entry.apart { addRow(editor, ctx, "Containers" if pass == 0 else "Widgets", &head, strings.trim_prefix(entry.name, "Ui"), entry.name) }
             }
         }
-        ui.UiText(ctx, "head", "Layouts of the project", &SECTION)
+        for entry in FAMILY_PROCEDURES { addRow(editor, ctx, titleOf(entry.family), &head, strings.trim_prefix(entry.name, "Ui"), entry.name) }
         for document in editor.project.documents {
             for layout in document.layouts {
-                if layout.name == editor.interpreter.layout || layout.state_library { continue }
-                if ui.UiSelectable(ctx, ui.UiFormat(ctx, "%s##add_layout", layout.name), false, {ui.Grow(), {}}) { RequestInsert(editor, layout.name) }
+                if layout.name != editor.interpreter.layout && !layout.state_library { addRow(editor, ctx, "Layouts of the project", &head, layout.name, layout.name) }
             }
         }
+        if head == "" { ui.UiLabelDim(ctx, "Nothing has that name", .WORDS) }
     }
+}
+
+// One thing that can be added, when it is looked for: by its name or by the one of its group ("audio")
+@(private)
+addRow :: proc(editor: ^Editor, ctx: ^ui.Context, group: string, head: ^string, title: string, procedure: string) {
+    wanted: string = string(editor.find[:editor.find_length])
+    if wanted != "" && !ui.UiMatchText(title, wanted) && !ui.UiMatchText(group, wanted) { return }
+    if head^ != group {
+        head^ = group
+        ui.UiText(ctx, "head", group, &SECTION)
+    }
+    if ui.UiSelectable(ctx, ui.UiFormat(ctx, "%s##add_%s", title, procedure), false, {ui.Grow(), {}}) { RequestInsert(editor, procedure) }
 }
 
 // The sample values the canvas shows. They are of the editor, not of the source.
@@ -435,6 +456,9 @@ statePanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
                         editor.changed = true
                     }
                 case ^SampleText: ui.UiLabelDim(ctx, "typed on the canvas")
+                case ^Native:
+                    // the widget itself changes it, with Use the layout
+                    if date := StateNative(&editor.interpreter, path, ui_date.Date); date != nil { ui_date.UiDateField(ctx, id, date, {ui.Grow(), {}}) } else { ui.UiLabelDim(ctx, ui.UiFormat(ctx, "sample of %v", value.value.id)) }
                 }
             }
         }
