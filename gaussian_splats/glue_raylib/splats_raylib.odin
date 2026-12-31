@@ -177,6 +177,8 @@ layout(location = INSTANCE_AT) in mat4 instanceTransform;
 uniform vec4 light0;   // the cascade's rows: clip x, clip y and (before 2 z - 1) depth, as the shapes' casters take them
 uniform vec4 light1;
 uniform vec4 light2;
+uniform mat4 lightClip;     // a local light's view: the world to clip matrix of its perspective camera (lightPersp = 1)
+uniform float lightPersp;
 out vec2 corner;
 flat out float opacity;
 void main() {
@@ -186,8 +188,22 @@ void main() {
     vec4 centre = vec4(instanceTransform[3].xyz, 1.0);
     opacity = instanceTransform[1].w;
     corner = vertexPosition.xy;
-    vec3 u = vec3(dot(light0.xyz, axis0), dot(light0.xyz, axis1), dot(light0.xyz, axis2));
-    vec3 v = vec3(dot(light1.xyz, axis0), dot(light1.xyz, axis1), dot(light1.xyz, axis2));
+    vec4 lx = light0;
+    vec4 ly = light1;
+    vec4 lw = vec4(0.0);
+    float cw = 1.0;
+    vec2 ndc = vec2(0.0);
+    if (lightPersp > 0.5) {
+        // perspective: the axes project through the derivative of x / w at the centre
+        lx = vec4(lightClip[0][0], lightClip[1][0], lightClip[2][0], lightClip[3][0]);
+        ly = vec4(lightClip[0][1], lightClip[1][1], lightClip[2][1], lightClip[3][1]);
+        lw = vec4(lightClip[0][3], lightClip[1][3], lightClip[2][3], lightClip[3][3]);
+        cw = max(dot(lw, centre), 1e-4);
+        ndc = vec2(dot(lx, centre), dot(ly, centre)) / cw;
+    }
+    vec3 wa = vec3(dot(lw.xyz, axis0), dot(lw.xyz, axis1), dot(lw.xyz, axis2));
+    vec3 u = (vec3(dot(lx.xyz, axis0), dot(lx.xyz, axis1), dot(lx.xyz, axis2)) - ndc.x * wa) / cw;
+    vec3 v = (vec3(dot(ly.xyz, axis0), dot(ly.xyz, axis1), dot(ly.xyz, axis2)) - ndc.y * wa) / cw;
     // the least size keeps a thin splat from vanishing between the map's texels
     float a = dot(u, u) + 1e-6;
     float b = dot(u, v);
@@ -199,6 +215,11 @@ void main() {
     vec2 dir = abs(b) > 1e-12 ? normalize(vec2(b, l1 - a)) : (a >= c ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
     vec2 major = dir * 2.0 * sqrt(l1);
     vec2 minor = vec2(-dir.y, dir.x) * 2.0 * sqrt(l2);
+    if (lightPersp > 0.5) {
+        vec2 pxy = ndc + corner.x * major + corner.y * minor;
+        gl_Position = vec4(pxy, dot(vec4(lightClip[0][2], lightClip[1][2], lightClip[2][2], lightClip[3][2]), centre) / cw, 1.0);
+        return;
+    }
     vec2 xy = vec2(dot(light0, centre), dot(light1, centre)) + corner.x * major + corner.y * minor;
     gl_Position = vec4(xy, 2.0 * dot(light2, centre) - 1.0, 1.0);
 }
@@ -222,6 +243,8 @@ Drawer :: struct {
     cast_shader: rl.Shader,
     cast_light:  [3]i32,
     cast_cut:    i32,
+    cast_clip:   i32,
+    cast_persp:  i32,
     shader:   rl.Shader,
     material: rl.Material,
     quad:     rr.InstanceShape,    // the corners -1..1, the instance matrix as four rows at the location of `instanceTransform`
@@ -272,6 +295,8 @@ DrawerInit :: proc(d: ^Drawer) -> bool {
     } else {
         d.cast_light = {rl.GetShaderLocation(d.cast_shader, "light0"), rl.GetShaderLocation(d.cast_shader, "light1"), rl.GetShaderLocation(d.cast_shader, "light2")}
         d.cast_cut = rl.GetShaderLocation(d.cast_shader, "castCut")
+        d.cast_clip = rl.GetShaderLocation(d.cast_shader, "lightClip")
+        d.cast_persp = rl.GetShaderLocation(d.cast_shader, "lightPersp")
     }
     return true
 }
@@ -454,13 +479,13 @@ instancesPrepare :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Pr
     return shaded, true
 }
 
-// Draws `casters` into the shadow cascade of `view` (the `.SHADOW` stage of rendering's scene drawer, `rr.SceneInputs.hook`): depth only, each splat
+// Draws `casters` into the shadow cascade of `view` (the `.SHADOW` stage (or a local light's view in the `.LIGHT_SHADOW` stage: its perspective matrix) of rendering's scene drawer, `rr.SceneInputs.hook`): depth only, each splat
 // where it is at least `cutoff` opaque (0.5 casts the solid core of a cloud), placed by the cascade's own rows. The caller chooses the set: the whole
 // cloud casts onto what the camera sees even from behind it or out of its view (the sort and projection of the colour pass cull those). `refill`
 // makes the instances: the first cascade of a frame does, the others take the buffer as it is (nothing draws splats between them). `scratch` takes
 // one matrix a splat.
 DrawerCast :: proc(d: ^Drawer, casters: []splats.Splat, scratch: []rl.Matrix, view: rr.SceneHookView, cutoff: f32, refill: bool) {
-    if len(casters) == 0 || d.cast_shader.id == 0 || view.stage != .SHADOW { return }
+    if len(casters) == 0 || d.cast_shader.id == 0 || (view.stage != .SHADOW && view.stage != .LIGHT_SHADOW) { return }
     assert(len(scratch) >= len(casters))
     if refill || d.instances.capacity == 0 {
         if !instanceBufferEnsure(d, len(scratch)) { return }
@@ -481,6 +506,9 @@ DrawerCast :: proc(d: ^Drawer, casters: []splats.Splat, scratch: []rl.Matrix, vi
     }
     cut: f32 = cutoff
     rl.SetShaderValue(d.cast_shader, d.cast_cut, &cut, .FLOAT)
+    persp: f32 = 1 if view.stage == .LIGHT_SHADOW else 0
+    rl.SetShaderValue(d.cast_shader, d.cast_persp, &persp, .FLOAT)
+    if view.stage == .LIGHT_SHADOW { rl.SetShaderValueMatrix(d.cast_shader, d.cast_clip, rl.Matrix(view.light_clip)) }
     rlgl.EnableDepthTest()
     rlgl.EnableDepthMask()
     rlgl.EnableShader(d.cast_shader.id)

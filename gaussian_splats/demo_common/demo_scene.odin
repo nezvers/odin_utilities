@@ -88,7 +88,12 @@ State :: struct {
     differ_soft:  int,    // pixels that the soft fade changes against the cut
     differ_cast:  int,    // pixels that their shadow changes
     differ_half:  int,    // pixels that the half size pass changes against full size
+    lamp:         bool,   // L: a shadowed lamp beside the garden
+    differ_lamp:  int,    // pixels that the splats' shadow changes under the lamp
+    lamp_views:   int,    // most views of the lamp the splats were drawn into in one frame
 }
+
+LAMP :: rscene.Light{position = {5.0, 4.0, 2.0}, range = 20, color = {260, 230, 170}, shadow = true}
 
 state: ^State
 
@@ -122,6 +127,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .S) { state.soft = !state.soft }
     if kit.KeyPressed(&ctx.input, .C) { state.casting = !state.casting }
     if kit.KeyPressed(&ctx.input, .H) { state.half = !state.half }
+    if kit.KeyPressed(&ctx.input, .L) { state.lamp = !state.lamp }
     if kit.KeyDown(&ctx.input, .LEFT) { state.azimuth -= dt }
     if kit.KeyDown(&ctx.input, .RIGHT) { state.azimuth += dt }
 }
@@ -159,6 +165,7 @@ draw :: proc(ctx: ^kit.Context) {
     build_scene(eye)
     view: rscene.View = {eye = eye, right = right, up = up, back = -forward, fov = FOV_DEGREES * math.RAD_PER_DEG, near = NEAR, far = FAR}
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
+    if state.lamp { _ = rscene.FrameLightAdd(&state.frame, LAMP) }
     // the splats' own camera is the scene's: the same eye, target and vertical field at the picture's size
     splat_view: splats.View = splats.ViewMake(eye, CAMERA_AIM, {0, 1, 0}, VIEW_W, VIEW_H, FOV_DEGREES, NEAR)
     state.visible = splats.SplatsProject(cloud[:state.count], splat_view, projected[:])
@@ -177,6 +184,8 @@ draw :: proc(ctx: ^kit.Context) {
             state.measure.start = time.tick_now()
         }
         native, flipped := splats_scene_drawer.render(inputs, VIEW_W, VIEW_H, BACKGROUND)
+        // the lamp's views are kept while nothing moves, so only the frame that made them calls the stage
+        state.lamp_views = max(state.lamp_views, splats_scene_seen.light_casts)
         if timed {
             splats_scene_drawer.wait()
             rscene.CastMeasureEnd(&state.measure)
@@ -260,6 +269,25 @@ script := []kit.Step{
         if state.drawer_ready && splats_scene_drawer.casts { fmt.printfln("[DEMO TEST] %d of %d splats cast, %d are in view", splats_scene_seen.cast_splats, state.count, state.visible) }
         return !state.drawer_ready || !splats_scene_drawer.casts || (splats_scene_seen.shadow_casts >= 3 && splats_scene_seen.cast_splats > state.visible && splats_scene_seen.cast_splats <= state.count)
     }, "with C the hook cast the whole cloud into the cascades, the ones out of the camera's view whose shadow falls into it too"),
+    kit.Tap(.L),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return read_into(3)
+    }, "L: a shadowed lamp, the splats cast into its views"),
+    kit.Tap(.C),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !read_into(4) { return false }
+        if state.drawer_ready && splats_scene_drawer.casts {
+            state.differ_lamp = differing(3, 4)
+            fmt.printfln("[DEMO TEST] the splats' shadow under the lamp changes %d pixels, %d view calls", state.differ_lamp, state.lamp_views)
+            return state.differ_lamp > 30 && state.lamp_views >= 6 && splats_scene_seen.light_casts == 0
+        }
+        return true
+    }, "C takes the splats' shadow under the lamp away"),
+    kit.Tap(.C),
+    kit.Tap(.L),
+    kit.Wait(2),
     kit.Tap(.H),
     kit.Wait(2),
     kit.Capture("splats_scene_half"),
