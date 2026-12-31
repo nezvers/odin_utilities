@@ -85,9 +85,9 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
         // outside the layer's scene: the splats into the half size target, in a scene of its own
         scene_half_drawn = false
         f: demo_common.SplatsSceneInputs = scene_frame
-        if len(f.order) > 0 && rk.HookHalfBegin(&scene_half, view) {
+        if len(f.order) > 0 && (!demo_common.HALF_EMPTY || demo_common.HALF_PARTS & 1 != 0) && rk.HookHalfBegin(&scene_half, view) {
             k2.r3d_begin_scene(view.camera, view.environment)
-            sk.DrawerDraw(scene_splats, f.all, f.projected, f.order, splats.ViewHalf(f.view), scratch[:], nil, f.softness, sk.HookSceneHalf(&scene_half, view))
+            if !demo_common.HALF_EMPTY { sk.DrawerDraw(scene_splats, f.all, f.projected, f.order, splats.ViewHalf(f.view), scratch[:], nil, f.softness, sk.HookSceneHalf(&scene_half, view)) }
             k2.r3d_end_scene()
             scene_half_drawn = true
         }
@@ -99,9 +99,10 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
     if len(f.order) == 0 { return }
     seen.drawn = len(f.order)
     if scene_half_drawn {
-        rk.HookHalfComposite(&scene_half)
+        if !demo_common.HALF_EMPTY || demo_common.HALF_PARTS & 2 != 0 { rk.HookHalfComposite(&scene_half) }
         seen.half = true
         return
     }
+    if demo_common.HALF_EMPTY { return }
     sk.DrawerDraw(scene_splats, f.all, f.projected, f.order, f.view, scratch[:], nil, f.softness, sk.HookSceneOf(view))
 }

@@ -38,6 +38,13 @@ SplatsSceneSeen :: struct {
     cast_splats:  int,   // splats the last of them drew: the ones whose shadow can fall into the view, out of the camera's view too
 }
 
+// `-define:HALF_EMPTY=true` (with `CAST_MEASURE` and `MEASURE_HALF`, Karl2D demo): no splats are drawn in either case, so the difference is what the half
+// size pass costs by itself: the downsample, the second shadow pass, the half scene and target, the composite
+HALF_EMPTY :: #config(HALF_EMPTY, false)
+// with `HALF_EMPTY`: `-define:HALF_PARTS=<bits>` leaves parts of the half size pass out: 1 the half scene (target set, cleared), 2 the composite; the downsample and the second
+// shadow pass of the drawer stay (0 times them alone)
+HALF_PARTS :: #config(HALF_PARTS, 3)
+
 splats_scene_seen: SplatsSceneSeen
 
 cast_buffer: [dynamic]splats.Splat
