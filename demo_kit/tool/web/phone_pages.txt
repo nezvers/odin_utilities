@@ -1,47 +1,47 @@
-# The share of the page area (below the status bar and the toolbar of Firefox on the phone) that is not the page's background colour, per page. `--phone` holds a page to half of it. The hex number is the mask of the 8 x 8 cells of that area that hold ink (bit row * 8 + column): 60 % of those cells have to keep ink.
+# The share of the page area (below the status bar and the toolbar of Firefox on the phone) that is not the page's background colour, per page. `--phone` holds a page to half of it. The hex number is the mask of the 8 x 8 cells of that area that hold ink (bit row * 8 + column): 60 % of those cells have to keep ink. The last number is the average milliseconds between two animation frames (1 s after the start, up to 90 frames): a page may take 1.5 times that plus 4 ms.
 # Written by `odin run demo_kit/tool/web -- --all --update-phone`.
-atlas_packer 0.1536 1f0f3f
-box2d_physics 0.4836 c3e7fffff3c3c3c3
-box3d_physics 0.7904 ffffffffffffc3c3
-drag_drop 0.0020 c1
-event_signals 0.0185 1f7f
-file_browser 0.1215 8181818181ffffff
-first_person_controller 0.1254 ffff818181c3
-game_math 0.0195 ff00df
-gaussian_splats 0.4522 707070707ffffff
-gltf_models 0.1689 1c3c78f0f7030303
-input_binding 0.0063 807
-localization 0.0295 f0f0f0f0f
-meshoptimizer 0.2594 101010107ffffff
-microui_glue 0.1509 1f1f1f
-noise 0.2702 1f1fffff
-particles_particles_cpu_2d 0.0030 881002000407
-particles_particles_gpu_2d 0.0046 5eacff
-particles_particles_gpu_3d 0.7937 ffffffffffffffff
-peer_to_peer 0.0274 1c3c3f
-property_tween 0.0269 ece
-rendering 0.3091 ffffffff
-reports 0.1808 ffffffffffffffff
-sound_effects 0.0163 3f
-spatial_bsp2d 0.0835 80feffff
-spatial_bsp3d 0.1130 fefeffff
-spatial_csg3d 0.1337 fcfcff
-spatial_foliage 0.2372 1f1fffff
-spatial_geometry3d 0.0147 486f1f
-spatial_grid_collision2d 0.0528 ffffffff
-spatial_grid_collision3d 0.0192 287c781f
-spatial_grid_pathfinding 0.0256 7c7
-spatial_heightmap 0.3084 bfffffff
-spatial_impostor 0.1045 3fff
-spatial_isosurface3d 0.1562 30fcfeff
-spatial_marching_squares 0.0512 cdccf
-spatial_navmesh 0.2560 1f1fffff
-spatial_octree 0.0454 7c7c7cff
-spatial_quadtree 0.0034 10101cf
-spatial_terrain_lod 0.2377 1f1fffff
-sprite_animation 0.0059 1c1
-state_machine 0.0090 3c003c3c0000
-tilemap 0.0078 c3
-timer 0.0567 ffff3c000000
-vector_font 0.0138 1818181818187ffb
-web_build 0.0456 3f0f81ff
+atlas_packer 0.1536 1f0f3f 17.5
+box2d_physics 0.4836 c3e7fffff3c3c3c3 19.1
+box3d_physics 0.9196 ffffffffffffffff 550.5
+drag_drop 0.0020 c1 17.3
+event_signals 0.0185 1f7f 16.9
+file_browser 0.1217 8181818181ffffff 16.9
+first_person_controller 0.1254 ffff818181c3 26.4
+game_math 0.0195 ff00df 17.6
+gaussian_splats 0.4522 707070707ffffff 853.1
+gltf_models 0.1717 1c3c78f0f7030303 78.1
+input_binding 0.0063 807 17.3
+localization 0.0295 f0f0f0f0f 17.1
+meshoptimizer 0.2596 101010107ffffff 19.7
+microui_glue 0.1509 1f1f1f 19.7
+noise 0.2702 1f1fffff 16.7
+particles_particles_cpu_2d 0.0030 4030100000184007 17.3
+particles_particles_gpu_2d 0.0046 56adff 17.1
+particles_particles_gpu_3d 0.8134 ffffffffffffffff 26.6
+peer_to_peer 0.0274 1c3c3f 17.1
+property_tween 0.0269 ece 17.1
+rendering 0.3091 ffffffff 17.1
+reports 0.1808 ffffffffffffffff 75.1
+sound_effects 0.0163 3f 17.3
+spatial_bsp2d 0.0835 80feffff 17.1
+spatial_bsp3d 0.1130 fefeffff 16.9
+spatial_csg3d 0.1337 fcfcff 17.6
+spatial_foliage 0.2373 1f1fffff 47.9
+spatial_geometry3d 0.0147 486f1f 17.3
+spatial_grid_collision2d 0.0528 ffffffff 16.9
+spatial_grid_collision3d 0.0192 287c781f 17.3
+spatial_grid_pathfinding 0.0256 7c7 16.9
+spatial_heightmap 0.3084 bfffffff 16.9
+spatial_impostor 0.1045 3fff 32.1
+spatial_isosurface3d 0.1562 30fcfeff 17.7
+spatial_marching_squares 0.0485 1cdccf 18.4
+spatial_navmesh 0.2560 1f1fffff 16.9
+spatial_octree 0.0454 7c7c7cff 18.6
+spatial_quadtree 0.0034 10101cf 17.1
+spatial_terrain_lod 0.2377 1f1fffff 29.9
+sprite_animation 0.0059 1c1 17.5
+state_machine 0.0090 3c003c3c0000 16.9
+tilemap 0.0078 c3 16.7
+timer 0.0567 ffff3c000000 16.9
+vector_font 0.0138 1818181818187ffb 17.3
+web_build 0.0456 3f0f81ff 17.1
