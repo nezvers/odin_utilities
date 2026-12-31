@@ -3,6 +3,7 @@ package ui_editor
 // The procs of the library a layout may call: how the interpreter calls each, and what the editor knows of it when it adds one or shows its properties.
 
 import ui ".."
+import ui_default "../default_style"
 import "core:odin/ast"
 
 Call :: struct {
@@ -22,6 +23,7 @@ Procedure :: struct {
     run: proc(call: ^Call),
     template: string,           // the arguments after the name of a new one; %s is the field of the state it gets
     field: string,              // the type of that field, "" when it needs none
+    apart: bool,                // it is not in the lists of what can be added
     result: bool,               // it returns that it was used: the new one keeps that in a field
 }
 
@@ -43,6 +45,24 @@ PROCEDURES := [?]Procedure{
     }},
     {name = "UiCollapsing", container = true, named = true, template = "true", run = proc(call: ^Call) {
         if ui.UiCollapsing(call.ctx, name(call), argument(call, 2, "default_open", bool), argument(call, 3, "tree", bool)) { inside(call) }
+    }},
+    {name = "UiThemed", container = true, apart = true, run = proc(call: ^Call) {
+        // the theme of the source, with the changes that are not applied yet
+        Themed :: struct { project: ^Project, theme: ^ThemeFunction }
+        wanted: string = sectionName(call.node)
+        _, theme := ThemeIn(call.interpreter.project, call.interpreter.now, wanted)
+        if theme == nil {
+            problemSay(call.interpreter, wanted)
+            inside(call)
+            return
+        }
+        themed: ^Themed = new_clone(Themed{call.interpreter.project, theme}, context.temp_allocator)
+        ui_default.ThemeSectionBegin(call.ctx, theme, proc(data: rawptr, theme: ^ui_default.Theme, metrics: ^ui.Metrics) {
+            themed: ^Themed = cast(^Themed)data
+            ThemeFunctionApply(themed.project, themed.theme, theme, metrics)
+        }, themed)
+        inside(call)
+        ui_default.ThemeSectionEnd(call.ctx)
     }},
     {name = "UiMenuBar", container = true, run = proc(call: ^Call) {
         if ui.UiMenuBar(call.ctx) { inside(call) }

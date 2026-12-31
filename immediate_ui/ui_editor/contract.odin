@@ -23,7 +23,8 @@ ProblemKind :: enum u8 {
     LAYOUT_LOST,            // the program calls a layout function that is gone
     SIGNATURE,              // the parameters of a layout function changed
     SHARED_UNUSED,          // the shared styles are not given to the program's style
-    THEME_UNUSED,           // what is changed of the theme is not given to the program's theme
+    THEME_UNUSED,           // the theme of the program is not given to its painter
+    THEME_MISSING,          // a section names a theme that is not in the project
 }
 
 Problem :: struct {
@@ -104,9 +105,9 @@ ProblemsFind :: proc(project: ^Project, before: ^Contract = nil, program: []Prog
             continue
         }
         for &layout in document.layouts { layoutProblems(&problems, project, document, &layout) }
-        for span in document.theme_unknown {
+        for theme in document.themes { for span in theme.unknown {
             append(&problems, Problem{kind = .LOCKED, path = document.path, line = lineOf(document.source, span.start), span = span, text = fmt.tprintf("This code is kept but not shown: %s", firstLine(SpanText(document, span)))})
-        }
+        } }
     }
     if before != nil { programProblems(&problems, project, before, program) }
     return problems[:]
@@ -131,6 +132,9 @@ layoutProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, document:
         case .LAYOUT:
             if _, called := LayoutIn(project, document, node.procedure); called == nil { problemAdd(problems, document, layout, .LAYOUT_MISSING, node.span, "%s is no layout function of this project", node.procedure) }
         case .CONTAINER, .WIDGET:
+            if node.procedure == THEME_SECTION {
+                if _, theme := ThemeIn(project, document, sectionName(&node)); theme == nil { problemAdd(problems, document, layout, .THEME_MISSING, node.span, "The theme %s is not in this project", sectionName(&node)) }
+            }
             style_name: string = CallStyleName(&node)
             if style_name != "" {
                 _, style := StyleIn(project, document, style_name)
@@ -240,6 +244,7 @@ programProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, before: 
         }
     }
     uses_shared, has_shared, uses_theme: bool
+    main_document, main := ThemeDefault(project)
     for document in project.documents { has_shared ||= document.shared_name != "" }
     arena: virtual.Arena
     if virtual.arena_init_growing(&arena) != nil { return }
@@ -252,9 +257,10 @@ programProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, before: 
     for file, i in program {
         calls: []UseOf = uses[i]
         for use in calls {
+            if main != nil && use.kind == .CALL && use.name == main.name { uses_theme = true }
             for document in project.documents {
                 if document.shared_name != "" && use.kind == .CALL && use.name == document.shared_name { uses_shared = true }
-                if document.theme_name != "" && use.kind == .CALL && use.name == document.theme_name { uses_theme = true }
+                if document.theme_alias != "" && use.kind == .CALL && use.name == document.theme_alias { uses_theme = true }
             }
             for gone in lost {
                 text: string
@@ -271,8 +277,8 @@ programProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, before: 
             }
         }
     }
-    if document := ThemeDocument(project); document != nil && !uses_theme && len(program) > 0 {
-        append(problems, Problem{kind = .THEME_UNUSED, path = document.path, line = lineOf(document.source, document.theme_span.start), span = document.theme_span, text = fmt.tprintf("The program does not call %s(&painter.theme, &style.metrics), so it does not have this theme", document.theme_name)})
+    if document := main_document; document != nil && !uses_theme && len(program) > 0 {
+        append(problems, Problem{kind = .THEME_UNUSED, path = document.path, line = lineOf(document.source, main.span.start), span = main.span, text = fmt.tprintf("The program does not call %s(&painter.theme, &style.metrics), so it does not have its theme", themeCalled(project, main))})
     }
     if has_shared && !uses_shared && len(program) > 0 {
         for document in project.documents {
@@ -280,6 +286,13 @@ programProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, before: 
             append(problems, Problem{kind = .SHARED_UNUSED, path = document.path, line = lineOf(document.source, document.shared_span.start), span = document.shared_span, text = fmt.tprintf("The program does not call %s(&style.parts), so it does not have these styles", document.shared_name)})
         }
     }
+}
+
+// The name the program should call its theme by: the one that stays when another theme becomes the default
+@(private)
+themeCalled :: proc(project: ^Project, main: ^ThemeFunction) -> string {
+    for document in project.documents { if document.theme_alias != "" { return document.theme_alias } }
+    return main.name
 }
 
 // Does a name of the program hold the state of a layout? It is given to the layout, or declared with the type of the state, or made from a name that does

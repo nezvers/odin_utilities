@@ -261,7 +261,7 @@ by side, with `ui_text.UiTextArea` and `ui_rich.UiMarkdown`; the original is an 
 as it arrives, some characters a frame; the buttons over the source are `08_rich`: Bold, Italic, Code, Link, Heading and List write their marks into the text) and `32_chat` with the bubbles of `29_styled_text`
 (bubbles as wide as their text with styles inside, a list that stays at its newest message, a field that sends; the messages are one selectable text, which is
 `27_conversation`; the panel tags "bubble" and "mine" of the default style) and `33_reading` (a page in Paper, Sepia, Dusk or Night with its
-controls in the same colors, inside of a window that keeps its theme: a theme area) `20_shortcuts` (shortcuts that are set by pressing them) `07_code` (the text area with a highlighter for Odin) and `37_custom` (a star rating made in the demo: the pattern for a widget of one's own, with
+controls in the same colors, inside of a window that keeps its theme: a section) `20_shortcuts` (shortcuts that are set by pressing them) `07_code` (the text area with a highlighter for Odin) and `37_custom` (a star rating made in the demo: the pattern for a widget of one's own, with
 `ui.UiInteract`, an element of the kind CUSTOM whose draw proc uses `ui_default.PainterOf(ctx)`, and `ui.UiNavBlock` for the arrows it takes itself) `34_mentions` (a text whose `@` offers the files of a project) and `35_spring` (folders that open under a file that is dragged and held over them:
 `ui.UiDragRest(&ctx, kind, seconds)` after a widget is true once when a drag has stood still over it) and `28_lines` (the overlays of an image editor in one
 CUSTOM element: a selection in dashes that march, a crop frame with its thirds, a transform box turned with its layer; `ui_default.LineDashed`, `PathDashed`,
@@ -466,11 +466,19 @@ shortcuts off. What the operating system takes for itself (Alt+Tab) never arrive
 `ui.VirtualList.text = true` (a `ui.Table` has one: `table.list.text`): the list takes the wheel and the bar but not the pointer or the keys (no row is picked), so a press on a row is for the selection of text.
 See the selection below.
 
-## A part in a theme of its own
-`ui_default.ThemeAreaSet(&painter, 0, theme)` and `if ui.UiTagged(&ctx, ui_default.ThemeAreaTag(0)) { ... }`: everything declared inside is drawn with that theme (a
-page in sepia inside of a dark window, a preview of a theme), its controls and a popup declared there too. Up to `THEME_AREAS` (4) areas; `ThemeAreaClear` ends one. It
-works through `Style.before_draw`, a proc the renderer calls before every draw command, where the default style swaps the theme of the painter by the tags of the
-command. A command carries its innermost `ui.DRAW_TAGS` (4) tags: deeper inside of other tags the area is not seen.
+## Themes: the program, and sections of it
+A program has one theme, the one of its painter. What it changes of it is a proc, which it calls whenever it has chosen the dark or the light one:
+```odin
+MainTheme :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {
+    theme.max_radius = 4
+    if theme.dark { theme.accent = {90, 160, 250, 255} }
+}
+MainTheme(&painter.theme, &style.metrics)       // before UiBegin
+```
+A section of the ui has another one with `if ui_default.UiThemed(ctx, WarningTheme) { ... }`: what is declared inside has the theme around it with the changes of `WarningTheme`, its colors, shapes and measures, its
+controls and a popup declared there too. Sections can be in each other. `UiThemedAs(ctx, &theme)` takes a whole `Theme` the program has made (a page in sepia, a preview). Up to `THEME_SECTIONS` (16,
+`-define:UI_THEME_SECTIONS`) different ones in a frame. `ui_editor/` writes both and changes which theme is where. It works through `Style.before_draw`, a proc the renderer calls before every draw command, and
+`DrawInfo.section`.
 
 ## Measuring text
 A text is measured with the tags it was declared in (`ctx.measure_tags`, `ui.UiMeasureHasTag(&ctx, "mono")` for a measure proc): the default style measures a "title" in its
@@ -610,7 +618,7 @@ ticked off in `TODO.md`. Look here before relying on a widget for something it m
 - **Pads** (`widgets/audio/widgets_pads.odin`): no keyboard control of the handles of a range slider (use two `UiSlider`s), the XY pad is 0..1 on both axes, the keyboard has no multitouch and its velocity is the height of the press, the step grid keeps one value per step and, with `details`, a length and a ratchet (up to 4) each: no ratchet timing or velocity shape.
 - **UiPicker and dialogs** (`widgets/picker/picker.odin`, `dialogs.odin`): the match list holds at most PICKER_MATCHES (128) items, PICKER_ROWS (10) are in view; ASCII letters match without regard to case, no fuzzy matching of letters that are apart, no groups or headings between rows, an anchored picker does not flip above its anchor. Dialogs have one row of buttons (no wrap), one icon, a welcome screen of at most WELCOME_RECENT (8) entries, preferences without search or "apply", one bar and one message in the progress dialog, a what is new window without images or "do not show again".
 - **UiShortcutEditor** (`widgets/shortcut/shortcut_editor.odin`, `keymap_chords.odin`): one chord for a command, no sequences, no groups or headings (the list is flat), a conflict is shown and not refused, the filter matches the name only, at most SHORTCUT_EDITOR_ROWS (256) commands are shown; Shift is "any" for the text editing actions and "must not be down" for the others when a key map is carried over.
-- **Theme areas** (`default_style`): four areas (`THEME_AREAS`); a draw command carries its innermost `ui.DRAW_TAGS` tags, so an area tag with three tags inside of it is not seen; a popup is in the area only when it is declared inside of it.
+- **Themes of sections** (`default_style/theme_section.odin`): `THEME_SECTIONS` (16) different ones in a frame, one after that has the theme around it; the width of the scroll bars is the one of the program.
 - **Lines** (`default_style/lines.odin`): dashes are cut at their ends, no round caps or joins on dashed paths; the pattern is by length along the path.
 - **Skins** (`default_style/skin.odin`): the layout measures every text in the regular face (the context has one measure proc), so a much wider strong face overflows buttons that are sized by their text (give such a control a size); a font per face, not per size or script; the icons are always Lucide; no font is embedded in the style file (only its name), so a moved skin takes its font files with it; a file that cannot be read or is not a font leaves the built in face.
 - **Faces** (`default_style`): the vector text of the standalone glues has 8 faces for the ui; a face a glue lacks is drawn in the nearest one it has (`FaceFallback`).

@@ -20,14 +20,23 @@ See `example/login.odin` and `example/settings.odin`. A comment marks what the e
 - `//ui:style` above a package variable with a style (`ui.BoxStyle`, `ui.TextStyle`, `ui.ButtonStyle`, ...).
 - `//ui:shared` above a procedure `proc(parts: ^ui.PartStyles)`: the styles of all widgets of a kind. The program calls it once after it made its style. The editor writes it when a shared style is changed for the first time.
 
-- `//ui:theme` above a procedure `proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics)`: what the project changes of the theme. The program calls it with the theme of its painter and the measures of its style (`ThemeStyles(&painter.theme, &style.metrics)`) whenever it has chosen a theme. The editor writes it when a value of the theme is changed for the first time (Edit, Theme, or the mark `theme`). A color is set for the dark or the light theme, the one the canvas shows (View, Light canvas); the rest for both.
+- `//ui:theme` above a procedure `proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics)`: a theme, which is what it changes of the built in one. A project can have several. A color is set for the dark or the light theme, the one the canvas shows (View, Light canvas); the rest for both.
+- `//ui:theme_default` above `DefaultTheme :: MainTheme`: the theme of the whole program. The program calls `DefaultTheme(&painter.theme, &style.metrics)` whenever it has chosen dark or light, and never has to change that call: the editor changes the name behind it.
 
-Inside of a layout: calls of the widgets in the Add panel, calls of other layouts, `if` with an `else`, `for` over a list of the state, fields of the state, literals, comparisons, `!`, `&&` and `||`. Any other statement is shown as code and is kept as it is.
+See `example/theme.odin`. The editor writes all of this itself when it is needed first.
+
+## Which theme is where
+- **The whole program** has the default theme.
+- **A section** of a layout has another one: `if ui_default.UiThemed(ctx, WarningTheme) { ... }`. Inside of it everything has the theme around it with the changes of `WarningTheme`. In the editor select an element, or the layout itself, and choose a theme in the row **Theme**; "New theme..." makes one for it and opens it; "The one around it" takes the section away.
+- The compiler knows both, so a theme that is gone is an error of the build, and Problems says it before.
+
+Inside of a layout: calls of the widgets in the Add panel, calls of other layouts, sections with a theme, `if` with an `else`, `for` over a list of the state, fields of the state, literals, comparisons, `!`, `&&` and `||`. Any other statement is shown as code and is kept as it is.
 
 ## The window
 - **Canvas**: a click selects the part under the pointer (the label of a button), Escape its widget, then the container of it. Drag moves an element, the handles set its size, the wheel zooms, the middle button (or Alt and drag) moves the canvas. **Use** in the bar lets the widgets work instead.
 - **Left**: the layers (drag to move, F2 to rename), what can be added, and the sample values the canvas shows.
 - **Inspector**: direction, alignment, spacing, size and paint of the selected part. The mark at the end of a row says who gives the value: `reset` it is set here (a click takes it away), `shared` the style of all widgets of the kind gives it (a click goes there), `theme` nobody set it and the theme gives it (a click opens the theme at that value), `default` it is how a box is without it. A number is dragged, or typed after a click (Enter keeps it, Escape takes it back). It shows what the canvas draws, also when nobody set it. The small color beside a role leads to that color of the theme.
+- **Themes** (Edit, Themes, or a mark `theme`): the theme that is shown is chosen at the top. Changes are seen on the canvas at once and wait: **Apply** writes them into the theme and saves its file, **Cancel** (**Back** without changes) drops them. **Save as new...** keeps the theme as it was and makes another one with the changes. "Used in" lists where the theme is applied, a click goes there; "Make it the default" gives it to the whole program. File, Save applies what waits too.
 - **Menus**: File, Edit, Insert, View, Build, Help. Every change can be undone, over all files.
 - **Problems**: what the program uses of a layout and does not get any more (a result that is read, an element that is looked up by name), with the file and line. Saving asks first when there is one. A build command (Project settings) shows its errors there too.
 
@@ -35,6 +44,7 @@ Inside of a layout: calls of the widgets in the Add panel, calls of other layout
 - The widgets of the core only: the families in `widgets/` cannot be added yet, a call of one is shown as code.
 - The layouts of the library's own widgets cannot be opened. Their parts can be styled, not moved.
 - In `//ui:theme` one field is set per line, with a plain value, for both themes or inside of `if theme.dark` / `if !theme.dark`. Other lines are kept and named in the problems.
+- A theme and the layouts that name it have to be in one package. A theme cannot be renamed or deleted here, and a section cannot start from the other built in theme (a light part in a dark program): its colors are changed one by one.
 - A file with a syntax error is not opened.
 - Closing the window with its own close button does not ask about changes that are not saved; File, Quit does.
 - Desktop only.

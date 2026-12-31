@@ -49,6 +49,7 @@ inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         node_index: int = SelectionNode(editor)
         if document == nil || node_index == NODE_NONE { return }
         if editor.theme_open {
+            themeHead(editor, ctx)
             // a scroll of its own: it starts at the top, and the one of the element stays where it was (asked for, else it is forgotten)
             _ = ui.stateGet(ctx, ui.UiId(ctx, "##properties"))
             if ui.UiScroll(ctx, "##theme", {ui.Grow(), ui.Grow()}, {padding = ui.PaddingAll(12), gap = 8}) { themePanel(editor, ctx) }
@@ -58,6 +59,7 @@ inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
             node: ^Node = &document.nodes[node_index]
             breadcrumbs(editor, ctx, node_index)
             contentSection(editor, ctx, node_index)
+            sectionRow(editor, ctx, node_index)
             part, ok := inspectedPart(editor)
             #partial switch node.kind {
             case .CONTAINER:
@@ -95,7 +97,7 @@ breadcrumbs :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
         append(&nodes, at)
     }
     if part := SelectionPart(editor); part != "" {
-        append(&names, part)
+        append(&names, strings.clone(part, context.temp_allocator))         // a click in this frame may select another one
         append(&nodes, node_index)
     }
     if clicked := ui.UiBreadcrumbs(ctx, "##path", names[:]); clicked >= 0 && clicked < len(nodes) { SelectNode(editor, nodes[clicked]) }
@@ -111,6 +113,7 @@ NodeTitle :: proc(node: ^Node) -> string {
     case .LOCKED: return "code"
     case .LAYOUT: return node.procedure
     case .CONTAINER, .WIDGET:
+        if node.procedure == THEME_SECTION { return fmt.tprintf("theme %s", sectionName(node)) }
     }
     return node.name if node.name != "" else strings.trim_prefix(node.procedure, "Ui")
 }
@@ -147,6 +150,7 @@ contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
         return
     }
     if !sectionOpen(editor, ctx, "Element") { return }
+    if node.procedure == THEME_SECTION { return }
     if node.name != "" && !NameShown(node) {
         if row(ctx, "Name") {
             // the name is one step when Enter is pressed: half a name may be the one of another element
@@ -302,7 +306,7 @@ originMark :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, field: str
             ui.UiText(ctx, "origin", "default", &MARK_TEXT)
             break
         }
-        if ui.UiButton(ctx, ui.UiFormat(ctx, "theme##%s", field), {{}, ui.Fixed(20)}, style = &MARK_SHARED) { ThemeShow(editor, from) }
+        if ui.UiButton(ctx, ui.UiFormat(ctx, "theme##%s", field), {{}, ui.Fixed(20)}, style = &MARK_SHARED) { themeShowGiving(editor, from) }
         ui.UiTooltip(ctx, "The theme gives this value. Click to change it there, for everything that has none of its own")
     }
 }
@@ -467,10 +471,10 @@ layoutUnset :: proc(editor: ^Editor, part: ^PartRef, field: string) -> ^ui.Layou
 // The number the canvas draws where nobody set one, and the field of the theme it is from
 @(private)
 numberDefault :: proc(editor: ^Editor, part: ^PartRef, field: string) -> (value: f32, from: string) {
-    metrics: ^ui.Metrics = &editor.canvas_style.metrics
+    theme, metrics := partTheme(editor, part)
     switch field {
     case "size": return metrics.font_size, "metrics.font_size"
-    case "border_width": return canvasTheme(editor).border_width, "theme.border_width"
+    case "border_width": return theme.border_width, "theme.border_width"
     case "radius": return radiusShown(editor, part, 0)
     case "gap":
         if partIsWidget(editor, part) { return ui.WIDGET_GAP, "" }
@@ -483,7 +487,7 @@ numberDefault :: proc(editor: ^Editor, part: ^PartRef, field: string) -> (value:
 
 @(private)
 paddingDefault :: proc(editor: ^Editor, part: ^PartRef) -> (padding: ui.Padding, from: string) {
-    metrics: ^ui.Metrics = &editor.canvas_style.metrics
+    _, metrics := partTheme(editor, part)
     if partIsWidget(editor, part) { return {left = metrics.padding.x, right = metrics.padding.x}, "metrics.padding" }
     layout: ^ui.Layout = layoutUnset(editor, part, "padding")
     if layout == nil { return }
@@ -493,7 +497,7 @@ paddingDefault :: proc(editor: ^Editor, part: ^PartRef) -> (padding: ui.Padding,
 // The radius that is drawn for one that is not set or below zero (less than the one of the theme), and the field of the theme that decides
 @(private)
 radiusShown :: proc(editor: ^Editor, part: ^PartRef, radius: f32) -> (f32, string) {
-    theme: ^ui_default.Theme = canvasTheme(editor)
+    theme, _ := partTheme(editor, part)
     held, _ := PropertyRead(part, "corner")
     corner: ui.PartCorner = held.(ui.PartCorner) or_else .INHERIT
     rect: ui.Rect = editor.canvas.elements[part.element].rect if part.element != NODE_NONE else {0, 0, 1000, 1000}
@@ -576,8 +580,9 @@ paintRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: strin
         }
         // the color of the role is one of the theme: from here to there
         if selected > int(ui.Role.NONE) && selected < len(names) {
+            theme, _ := partTheme(editor, part)
             role: ui.Role = ui.Role(selected)
-            if swatch(ctx, ui.UiFormat(ctx, "##color_%s", field), ui_default.RoleColor(canvasTheme(editor), role), 28) { ThemeShow(editor, ROLE_PATHS[role]) }
+            if swatch(ctx, ui.UiFormat(ctx, "##color_%s", field), ui_default.RoleColor(theme, role), 28) { themeShowGiving(editor, ROLE_PATHS[role]) }
             ui.UiTooltip(ctx, ui.UiFormat(ctx, "%s of the theme. Click to change the color there", roleTitle(role)))
         }
         originMark(editor, ctx, part, field, origin, from)
@@ -628,9 +633,10 @@ sizeRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string
         }
         from: string
         if origin == .DEFAULT && partIsWidget(editor, part) {
+            _, metrics := partTheme(editor, part)
             rect: ui.Rect = editor.canvas.elements[part.element].rect
-            if field == "height" && rect.w == editor.canvas_style.metrics.control_height { from = "metrics.control_height" }
-            if field == "width" && rect.z == editor.canvas_style.metrics.control_width { from = "metrics.control_width" }
+            if field == "height" && rect.w == metrics.control_height { from = "metrics.control_height" }
+            if field == "width" && rect.z == metrics.control_width { from = "metrics.control_width" }
         }
         originMark(editor, ctx, part, field, origin, from)
     }

@@ -12,14 +12,14 @@ import "core:strings"
 
 Command :: enum u8 {
     NONE,
-    OPEN, RELOAD, SAVE, SAVE_ALL, PREFERENCES, PROJECT_SETTINGS, QUIT,
+    OPEN, RELOAD, SAVE, SAVE_ALL, SAVE_QUIT, PREFERENCES, PROJECT_SETTINGS, QUIT,
     UNDO, REDO, CUT, COPY, PASTE, DUPLICATE, DELETE,
-    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, THEME,
+    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, THEME, THEME_APPLY, THEME_CLOSE,
     ZOOM_IN, ZOOM_OUT, ZOOM_FULL, ZOOM_FIT, INTERACT,
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, DIRECTION, MOVE, THEME, THEME_RESET }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, DIRECTION, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_DEFAULT, THEME_SECTION }
 
 // One change that waits for the end of the frame
 Edit :: struct {
@@ -79,6 +79,9 @@ Editor :: struct {
     selection: Selection,
     shared: bool,                       // the inspector changes the shared style, not the one of the element
     theme_open: bool,                   // the inspector shows the theme
+    theme_shown: ui_default.Theme,      // the one that is edited, of this frame
+    theme_metrics: ui.Metrics,
+    theme_naming: bool,                 // a name for a new one is typed
     theme_field: string,                // the one that is first there, a constant
     theme_color: ui.Role,               // whose picker is open
     state_shown: int,                   // of the inspector: 0 normal, else a ui.PartState + 1
@@ -104,6 +107,7 @@ Editor :: struct {
     steps_done: int,
     changed: bool,                      // the source changed: the canvas, the tree and the problems are made anew
     layout_wanted: string,
+    place_wanted: int,                  // and what to select there: its place in the source + 1
     open_wanted: string,                // a folder
     problem_wanted: int,                // a problem that was clicked + 1
 
@@ -198,6 +202,8 @@ EditorClose :: proc(editor: ^Editor) {
         free(document)
     }
     clear(&editor.project.documents)
+    DraftFree(&editor.project.draft)
+    editor.theme_open, editor.theme_naming = false, false
     ContractFree(&editor.contract)
     clear(&editor.steps)
     editor.steps_done = 0
@@ -240,6 +246,7 @@ EditorShow :: proc(editor: ^Editor, layout_name: string) -> bool {
 }
 
 EditorIsDirty :: proc(editor: ^Editor) -> bool {
+    if themeChanged(editor) { return true }
     for document, i in editor.project.documents {
         if document.source != editor.files[i].saved { return true }
     }
@@ -306,7 +313,10 @@ SelectNode :: proc(editor: ^Editor, node: int, part: string = "") {
         for child := document.nodes[document.nodes[at].parent].first_child; child != at; child = document.nodes[child].next { editor.selection.path[level] += 1 }
     }
     editor.selection.part_length = copy(editor.selection.part[:], part)
-    if editor.selection != before { editor.shared, editor.theme_open = false, false }
+    if editor.selection == before { return }
+    editor.shared = false
+    // changes of a theme stay in view until they are applied or dropped
+    if editor.theme_open && !themeChanged(editor) { themeClose(editor) }
 }
 
 SelectionPart :: proc(editor: ^Editor) -> string {
@@ -417,6 +427,7 @@ sayError :: proc(editor: ^Editor, error: StructureError) {
     case .LOOP_VARIABLE: say(editor, "It uses the variable of the loop it is in, so it has to stay there", bad = true)
     case .HAS_OTHERWISE: say(editor, "The condition has an else: remove the else first", bad = true)
     case .OTHER_FILE: say(editor, "The style is in another file: open a layout of that file to change it", bad = true)
+    case .OTHER_PACKAGE: say(editor, "The theme is in another package, whose names are not known here", bad = true)
     case .SOURCE: say(editor, "The source would not be valid, nothing was changed", bad = true)
     }
 }
@@ -450,6 +461,11 @@ stepsTake :: proc(editor: ^Editor) -> []int {
 }
 
 EditorUndo :: proc(editor: ^Editor) -> bool {
+    if editor.theme_open && editor.project.draft.done > 0 {
+        editor.project.draft.done -= 1
+        themesMake(editor)
+        return true
+    }
     if editor.steps_done == 0 { return false }
     editor.steps_done -= 1
     file: int = editor.steps[editor.steps_done]
@@ -459,6 +475,11 @@ EditorUndo :: proc(editor: ^Editor) -> bool {
 }
 
 EditorRedo :: proc(editor: ^Editor) -> bool {
+    if editor.theme_open && editor.project.draft.done < len(editor.project.draft.edits) {
+        editor.project.draft.done += 1
+        themesMake(editor)
+        return true
+    }
     if editor.steps_done == len(editor.steps) { return false }
     file: int = editor.steps[editor.steps_done]
     editor.steps_done += 1
@@ -474,7 +495,13 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     if editor.gesture != 0 && ctx.active == 0 && (editor.gesture_focus == 0 || ctx.focus != editor.gesture_focus) { editor.gesture = 0 }
     edit: Edit = editor.edit
     editor.edit = {}
-    if edit.kind == .NONE { return }
+    #partial switch edit.kind {
+    case .NONE: return
+    case .THEME, .THEME_RESET: if editor.theme_open { themeEdit(editor, ctx, &edit) }; return
+    case .THEME_OPEN: ThemeShow(editor, "", edit.text); return
+    case .THEME_COPY: themeWrite(editor, edit.text); return
+    case .THEME_DEFAULT: themeDefaultMake(editor, edit.text); return
+    }
     document: ^Document = editor.interpreter.document
     layout: ^LayoutFunction = layoutNow(editor)
     if layout == nil { return }
@@ -483,7 +510,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     node: int = SelectionNode(editor)
 
     gesture: ui.Id
-    if edit.kind == .PROPERTY || edit.kind == .ARGUMENT || edit.kind == .THEME {
+    if edit.kind == .PROPERTY || edit.kind == .ARGUMENT {
         gesture = ui.IdFromString(fmt.tprintf("%v %v %v %v %v", edit.kind, edit.field, edit.place, editor.shared, editor.selection.path[:editor.selection.depth]))
         if gesture == editor.gesture && editor.steps_done > 0 {
             EditorUndo(editor)
@@ -494,17 +521,16 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     error: StructureError
     select: bool
     switch edit.kind {
-    case .NONE:
+    case .NONE, .THEME, .THEME_RESET, .THEME_OPEN, .THEME_COPY, .THEME_DEFAULT:
+    case .THEME_SECTION:
+        sectionApply(editor, document, history, layout_name, node, edit.text)
+        editor.gesture = 0
+        return
     case .PROPERTY:
         value: any = {&edit.bytes, edit.type}
         error = propertyApply(editor, layout_name, node, edit.field, value)
     case .RESET:
         error = propertyApply(editor, layout_name, node, edit.field, nil)
-    case .THEME, .THEME_RESET:
-        holder: ^Document = ThemeDocument(&editor.project)
-        if holder == nil { holder = document }
-        theme_history: ^History = &editor.files[fileOf(editor, holder)].history
-        if edit.kind == .THEME { error = ThemeSet(holder, theme_history, edit.field, !editor.canvas_light, any{&edit.bytes, edit.type}) } else { error = ThemeReset(holder, theme_history, edit.field, !editor.canvas_light) }
     case .INSERT:
         error = insertApply(editor, document, history, layout_name, node, edit.text)
         select = error == .NONE
@@ -626,7 +652,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     editor.command = .NONE
     if command == .NONE { return }
     editor.gesture = 0
-    if editor.no_disk && (command == .OPEN || command == .RELOAD || command == .SAVE || command == .SAVE_ALL || command == .BUILD) { return }
+    if editor.no_disk && (command == .OPEN || command == .RELOAD || command == .SAVE || command == .SAVE_ALL || command == .SAVE_QUIT || command == .BUILD) { return }
     switch command {
     case .NONE:
     case .OPEN:
@@ -635,6 +661,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         return
     case .RELOAD: EditorReload(editor); return
     case .SAVE, .SAVE_ALL: EditorSave(editor); return
+    case .SAVE_QUIT: if EditorSave(editor) { editor.quit = true }; return
     case .PREFERENCES: editor.dialog = .PREFERENCES; return
     case .PROJECT_SETTINGS: editor.dialog = .PROJECT; return
     case .SHORTCUTS: editor.dialog = .SHORTCUTS; return
@@ -649,6 +676,8 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .ZOOM_FIT: editor.fitted = true; return
     case .INTERACT: editor.interact = !editor.interact; return
     case .THEME: ThemeShow(editor); return
+    case .THEME_APPLY: if themeChanged(editor) { themeWrite(editor) }; return
+    case .THEME_CLOSE: themeClose(editor); return
     case .UNDO: if !EditorUndo(editor) { say(editor, "Nothing to undo") }; return
     case .REDO: if !EditorRedo(editor) { say(editor, "Nothing to redo") }; return
     case .CUT, .COPY, .PASTE, .DUPLICATE, .DELETE, .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX, .UNWRAP, .MOVE_UP, .MOVE_DOWN, .SELECT_PARENT, .STYLE_OWN:
@@ -663,7 +692,11 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     select: bool
     #partial switch command {
     case .SELECT_PARENT:
-        if editor.theme_open { editor.theme_open = false; return }
+        if editor.theme_open {
+            // a key does not throw work away
+            if themeChanged(editor) { say(editor, "The changes of the theme wait: Apply or Cancel", bad = true) } else { themeClose(editor) }
+            return
+        }
         if editor.selection.part_length > 0 { editor.selection.part_length = 0 } else if parent := document.nodes[node].parent; parent != NODE_NONE { SelectNode(editor, parent) }
         return
     case .COPY, .CUT:
@@ -760,9 +793,16 @@ EditorFinish :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Pai
     editRun(editor, ctx)
     commandRun(editor, ctx)
     if editor.layout_wanted != "" {
-        EditorShow(editor, editor.layout_wanted)
+        if editor.interpreter.layout != editor.layout_wanted || editor.place_wanted == 0 { EditorShow(editor, editor.layout_wanted) }
         delete(editor.layout_wanted)
         editor.layout_wanted = ""
+        if editor.place_wanted > 0 {
+            // from the list of a theme, which stays open
+            name: string = strings.clone(editor.project.draft.name, context.temp_allocator)
+            selectPlace(editor, editor.place_wanted - 1)
+            if !editor.theme_open { ThemeShow(editor, "", name) }
+            editor.place_wanted = 0
+        }
     }
     if editor.open_wanted != "" {
         if !editor.no_disk { EditorOpenFolder(editor, editor.open_wanted) }
@@ -790,6 +830,12 @@ changedRead :: proc(editor: ^Editor) {
     StylesForget(&editor.interpreter)
     editor.canvas_style.parts = editor.canvas_plain
     SharedApply(&editor.project, &editor.canvas_style.parts)
+    if _, theme := ThemeIn(&editor.project, nil, editor.project.draft.name); theme == nil && editor.project.draft.done == 0 {
+        // the theme that was edited is gone: an undo took it back
+        kept: string = strings.clone(ThemeDefaultName(&editor.project))
+        delete(editor.project.draft.name)
+        editor.project.draft.name = kept
+    }
     themesMake(editor)
     if layoutNow(editor) == nil && editor.interpreter.document != nil {
         // the layout got another name or is gone
@@ -824,8 +870,10 @@ problemsClear :: proc(editor: ^Editor) {
 
 // Does the program lose something by what is in the source now?
 @(private)
-programBroken :: proc(editor: ^Editor) -> (count: int) {
+programBroken :: proc(editor: ^Editor, only: ^Document = nil) -> (count: int) {
     for problem in editor.problems {
+        // of one file: a layout that is still in it
+        if only != nil && LayoutFind(only, problem.layout) == nil { continue }
         #partial switch problem.kind {
         case .RESULT_LOST, .ELEMENT_LOST, .LAYOUT_LOST, .SIGNATURE: count += 1
         }

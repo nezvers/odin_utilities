@@ -16,6 +16,7 @@ Bench :: struct {
     storage: ui.Storage(128, 256, 64, 4096),
     ctx: ui.Context,
     style: ui.Style,
+    painter: ui_default.Painter,        // the themes of the sections are in it
 }
 
 @(private = "file")
@@ -25,7 +26,9 @@ benchMake :: proc() -> ^Bench {
     ui.UiInit(&bench.ctx, &bench.storage, proc(ctx: ^ui.Context, text: string, font_size: f32) -> ui.Vec2 {
         // a strong text is wider: a face that gets lost on the way shows
         return {f32(len(text)) * font_size * (0.6 if ui.UiMeasureHasTag(ctx, "strong") else 0.5), font_size}
-    })
+    }, &bench.painter)
+    bench.painter.theme = ui_default.THEME_DARK
+    example.DefaultTheme(&bench.painter.theme, &bench.style.metrics)
     return bench
 }
 
@@ -45,6 +48,10 @@ expectSame :: proc(t: ^testing.T, compiled: ^ui.Context, interpreted: ^ui.Contex
         testing.expect_value(t, b.rect, a.rect)
         testing.expect_value(t, b.flags, a.flags)
         testing.expect_value(t, b.text, a.text)
+        testing.expect_value(t, b.section, a.section)
+        theme, metrics := ui_default.SectionTheme(interpreted, b.section)
+        wanted_theme, wanted_metrics := ui_default.SectionTheme(compiled, a.section)
+        testing.expect(t, theme^ == wanted_theme^ && metrics^ == wanted_metrics^, "the theme of the section is not the one of the program")
         #partial switch a.kind {
         case .PART_BOX, .BUTTON:
             testing.expect_value(t, ui.BoxResolve({cast(^ui.BoxStyle)b.part.own, cast(^ui.BoxStyle)b.part.base}, {}), ui.BoxResolve({cast(^ui.BoxStyle)a.part.own, cast(^ui.BoxStyle)a.part.base}, {}))
@@ -105,12 +112,14 @@ sourceHolds :: proc(source: string, wanted: string) -> bool {
 }
 
 SETTINGS :: #load("example/settings.odin", string)
+THEMES :: #load("example/theme.odin", string)
 
 @(test)
 test_lists_nested_layouts_and_widgets_with_a_value_are_shown_the_same :: proc(t: ^testing.T) {
     project: Project
     defer ProjectFree(&project)
     ProjectAdd(&project, "settings.odin", SETTINGS)
+    ProjectAdd(&project, "theme.odin", THEMES)
     interpreter: Interpreter
     testing.expect(t, InterpreterInit(&interpreter, &project, "SettingsLayout"))
     defer InterpreterFree(&interpreter)
@@ -154,6 +163,8 @@ test_lists_nested_layouts_and_widgets_with_a_value_are_shown_the_same :: proc(t:
     testing.expect_value(t, program.dark, false)
     testing.expect_value(t, program.page, 1)
     testing.expect_value(t, tracks[0].mute, true)
+    testing.expect_value(t, compiled.ctx.section_count, 1)
+    testing.expect_value(t, compiled.painter.sections[0].theme.max_radius, 2)
     page, _ := interpreter.state["page"].(f64)
     testing.expect_value(t, int(page), program.page)
     mute, _ := interpreter.state["mixer.tracks[0].mute"].(bool)

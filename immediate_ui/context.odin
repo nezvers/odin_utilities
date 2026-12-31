@@ -118,6 +118,9 @@ Context :: struct {
     press_position: Vec2,           // where the last press was (a drag starts some pixels from it)
     tag_stack: [16]Id,
     tag_count: int,
+    section: u8,                    // the section that is open: every element declared now carries its number to the style, which may have a theme of its own for it (default_style/theme_section.odin). 0: none
+    section_count: int,             // how many the frame has so far
+    section_depth: int,
     measure_tags: [DRAW_TAGS]Id,    // the tags of the text that is measured right now (all 0: none): a measure proc reads them to measure in the face the style draws that text in (UiMeasureHasTag)
     disabled_depth: int,            // UiDisabled scopes that are open
     animating: bool,                // some fade of the last frame had not arrived yet (UiAnimating)
@@ -195,6 +198,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.activate = false
     ctx.disabled_depth = 0
     ctx.tag_count = 0
+    ctx.section, ctx.section_count, ctx.section_depth = 0, 0, 0
     ctx.menu_close = false
     ctx.menu_depth = 0
     ctx.fold_count = 0

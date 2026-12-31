@@ -14,4 +14,7 @@
 - Texts that are typed (`Editor.fields`) are on the heap one by one: the frame points into them, and a map moves its values when it grows.
 - Numbers go through `numberTake`: a rounded `-0.2` is the zero below zero, whose bytes are not zero, so it was written as a value and the theme came back.
 - A value nobody set is shown as it is drawn (`numberDefault`, `paddingDefault`): when the core or `default_style` changes a fallback, change it there. `theme.odin` names a field of the theme by its path (`theme.max_radius`, `metrics.gap`).
+- Themes: `theme.odin` reads and writes them, `theme_panel.odin` is the inspector. A change of a theme is not an edit of the source: it goes into `Project.draft` (`ThemeDraft`), which `ThemeFunctionApply` puts over what the source says, for the canvas and the sections; `themeWrite` makes it one step of the undo and saves only that file. While a draft is open undo and redo are its own.
+- `themeWrite` and everything else that changes a source runs after `UiRender` (requests and commands), never from a dialog or a button: "Save and quit" is a command for that reason.
+- A section (`UiThemed`) is a container without an element and without a name: ids, names and layout look through it. `SectionOf` says when it belongs to one element only.
 - What was learned from other editors: `docs/REFERENCES.md`.

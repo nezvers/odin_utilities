@@ -3,6 +3,7 @@ package ui_editor_example
 // A layout with what the other one has not: widgets that change the state, a list, and a layout that is used in another one.
 
 import ui "../.."
+import ui_default "../../default_style"
 
 Track :: struct {
     name: string,
@@ -54,12 +55,14 @@ SettingsLayout :: proc(ctx: ^ui.Context, s: ^SettingsState) {
 
 //ui:layout
 MixerLayout :: proc(ctx: ^ui.Context, s: ^MixerState) {
-    ui.UiSlider(ctx, "master", &s.master, 0, 1, text = "Master")
-    for &track, i in s.tracks {
-        if ui.UiContainer(ctx, ui.UiFormat(ctx, "track%d", i), &TRACK) {
-            ui.UiText(ctx, "name", track.name)
-            ui.UiToggle(ctx, "mute", &track.mute, text = "Mute")
-            ui.UiProgress(ctx, "volume", track.volume, size = {ui.Fixed(120), {}})
+    if ui_default.UiThemed(ctx, MixerTheme) {
+        ui.UiSlider(ctx, "master", &s.master, 0, 1, text = "Master")
+        for &track, i in s.tracks {
+            if ui.UiContainer(ctx, ui.UiFormat(ctx, "track%d", i), &TRACK) {
+                ui.UiText(ctx, "name", track.name)
+                ui.UiToggle(ctx, "mute", &track.mute, text = "Mute")
+                ui.UiProgress(ctx, "volume", track.volume, size = {ui.Fixed(120), {}})
+            }
         }
     }
 }

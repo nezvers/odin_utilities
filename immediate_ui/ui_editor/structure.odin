@@ -15,6 +15,7 @@ StructureError :: enum u8 {
     LOOP_VARIABLE,          // it uses the variable of the loop it would leave
     HAS_OTHERWISE,          // the condition has an else: which children stay is not clear
     OTHER_FILE,             // the style is in another file: it is changed there
+    OTHER_PACKAGE,          // the theme is in another package
     SOURCE,                 // the result does not parse: nothing was changed
 }
 
@@ -337,7 +338,7 @@ ElementText :: proc(document: ^Document, layout: ^LayoutFunction, procedure: str
 @(private)
 libraryName :: proc(document: ^Document) -> string {
     for node in document.nodes {
-        if node.call == nil || node.kind == .LAYOUT { continue }
+        if node.call == nil || node.kind == .LAYOUT || node.procedure == THEME_SECTION { continue }
         if selector, is_selector := node.call.expr.derived_expr.(^ast.Selector_Expr); is_selector { return fmt.tprintf("%s.", lastName(selector.expr)) }
         return ""
     }

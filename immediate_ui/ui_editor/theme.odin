@@ -1,13 +1,19 @@
 package ui_editor
 
-// What the project changes of the theme and of the measures: the values of everything that sets none of its own. One proc of the source, which the program calls once with its painter's theme
-// and its style. A line of it sets one field, for both themes or, a color, for the dark or the light one:
+// The themes of the project. A theme is a proc that changes the built in one (or, in a section, the one around it). A line of it sets one field, for both or, a color, for the dark or the light one:
 //
 //     //ui:theme
-//     ThemeStyles :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {
+//     MainTheme :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {
 //         theme.max_radius = 4
 //         if theme.dark { theme.accent = {90, 160, 250, 255} }
 //     }
+//
+// Where they are applied is in the source too, so the program has what the editor shows:
+//
+//     //ui:theme_default
+//     DefaultTheme :: MainTheme                                  // the program calls DefaultTheme(&painter.theme, &style.metrics)
+//
+//     if ui_default.UiThemed(ctx, WarningTheme) { ... }          // in a layout: this section has another one
 //
 // A field is named by its path: "theme.max_radius", "metrics.font_size".
 
@@ -18,6 +24,9 @@ import "core:odin/ast"
 import "core:strings"
 
 TAG_THEME :: "ui:theme"
+TAG_THEME_DEFAULT :: "ui:theme_default"
+THEME_FIRST :: "MainTheme"          // what the first theme of a project is called
+THEME_SECTION :: "UiThemed"
 
 ThemeMode :: enum u8 { BOTH, DARK, LIGHT }
 
@@ -28,43 +37,62 @@ ThemeSetting :: struct {
     span: Span,             // of the statement that goes with it
 }
 
+ThemeFunction :: struct {
+    name: string,
+    parameters: [2]string,
+    span: Span,
+    name_end: int,
+    close: int,                         // its last brace
+    settings: [dynamic]ThemeSetting,
+    unknown: [dynamic]Span,             // lines that are kept and not shown
+}
+
 @(private)
 themeRead :: proc(document: ^Document, declaration: ^ast.Value_Decl) {
     literal, is_procedure := declaration.values[0].derived_expr.(^ast.Proc_Lit)
     if !is_procedure || literal.body == nil { return }
     block, is_block := literal.body.derived_stmt.(^ast.Block_Stmt)
     if !is_block { return }
+    theme: ThemeFunction = {name = lastName(declaration.names[0]), span = spanOf(declaration.node), name_end = declaration.names[0].end.offset, close = block.close.offset}
+    theme.settings, theme.unknown = make([dynamic]ThemeSetting), make([dynamic]Span)
     count: int
     for field in literal.type.params.list {
         for name in field.names {
-            if count < 2 { document.theme_parameters[count] = lastName(name) }
+            if count < 2 { theme.parameters[count] = lastName(name) }
             count += 1
         }
     }
     if count != 2 { return }
-    document.theme_name = lastName(declaration.names[0])
-    document.theme_span = spanOf(declaration.node)
-    document.theme_close = block.close.offset
     for statement in block.stmts {
-        if !themeLineRead(document, statement) { append(&document.theme_unknown, spanOf(statement.stmt_base)) }
+        if !themeLineRead(&theme, statement) { append(&theme.unknown, spanOf(statement.stmt_base)) }
     }
+    append(&document.themes, theme)
+}
+
+// `DefaultTheme :: MainTheme`
+@(private)
+themeDefaultRead :: proc(document: ^Document, declaration: ^ast.Value_Decl) {
+    if _, is_name := declaration.values[0].derived_expr.(^ast.Ident); !is_name { return }
+    document.theme_alias = lastName(declaration.names[0])
+    document.theme_default = lastName(declaration.values[0])
+    document.theme_default_span = spanOf(declaration.values[0].expr_base)
 }
 
 @(private)
-themeLineRead :: proc(document: ^Document, statement: ^ast.Stmt) -> bool {
+themeLineRead :: proc(theme: ^ThemeFunction, statement: ^ast.Stmt) -> bool {
     #partial switch value in statement.derived_stmt {
-    case ^ast.Assign_Stmt: return themeSettingRead(document, value, .BOTH, spanOf(value.node))
+    case ^ast.Assign_Stmt: return themeSettingRead(theme, value, .BOTH, spanOf(value.node))
     case ^ast.If_Stmt:
         if value.init != nil || value.else_stmt != nil { return false }
         condition: ^ast.Expr = value.cond
         mode: ThemeMode = .DARK
         if negated, is_negated := condition.derived_expr.(^ast.Unary_Expr); is_negated && negated.op.kind == .Not { condition, mode = negated.expr, .LIGHT }
-        if themePath(document, condition) != "theme.dark" { return false }
+        if themePath(theme, condition) != "theme.dark" { return false }
         block, is_block := value.body.derived_stmt.(^ast.Block_Stmt)
         if !is_block { return false }
         for inner in block.stmts {
             assign, is_assign := inner.derived_stmt.(^ast.Assign_Stmt)
-            if !is_assign || !themeSettingRead(document, assign, mode, spanOf(value.node) if len(block.stmts) == 1 else spanOf(assign.node)) { return false }
+            if !is_assign || !themeSettingRead(theme, assign, mode, spanOf(value.node) if len(block.stmts) == 1 else spanOf(assign.node)) { return false }
         }
         return true
     }
@@ -72,24 +100,24 @@ themeLineRead :: proc(document: ^Document, statement: ^ast.Stmt) -> bool {
 }
 
 @(private)
-themeSettingRead :: proc(document: ^Document, assign: ^ast.Assign_Stmt, mode: ThemeMode, span: Span) -> bool {
+themeSettingRead :: proc(theme: ^ThemeFunction, assign: ^ast.Assign_Stmt, mode: ThemeMode, span: Span) -> bool {
     if assign.op.kind != .Eq || len(assign.lhs) != 1 || len(assign.rhs) != 1 { return false }
-    path: string = themePath(document, assign.lhs[0])
+    path: string = themePath(theme, assign.lhs[0])
     if path == "" { return false }
-    append(&document.theme, ThemeSetting{path, mode, assign.rhs[0], span})
+    append(&theme.settings, ThemeSetting{path, mode, assign.rhs[0], span})
     return true
 }
 
 // "theme.accent" for `t.accent` when the parameter is called t
 @(private)
-themePath :: proc(document: ^Document, expression: ^ast.Expr) -> string {
+themePath :: proc(theme: ^ThemeFunction, expression: ^ast.Expr) -> string {
     selector, is_selector := expression.derived_expr.(^ast.Selector_Expr)
     if !is_selector { return "" }
     holder, is_name := selector.expr.derived_expr.(^ast.Ident)
     if !is_name { return "" }
     switch holder.name {
-    case document.theme_parameters[0]: return strings.concatenate({"theme.", selector.field.name})
-    case document.theme_parameters[1]: return strings.concatenate({"metrics.", selector.field.name})
+    case theme.parameters[0]: return strings.concatenate({"theme.", selector.field.name})
+    case theme.parameters[1]: return strings.concatenate({"metrics.", selector.field.name})
     }
     return ""
 }
@@ -101,64 +129,298 @@ ThemeValueAt :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics, path: strin
     return nil
 }
 
-// Puts what the project changes over a theme and its measures. False when a line is not understood.
-ThemeApply :: proc(project: ^Project, theme: ^ui_default.Theme, metrics: ^ui.Metrics) -> bool {
-    ok: bool = true
+// ------------------------------------------------------------------------------------------------------------------------
+// The themes of a project, and what they make
+
+ThemeFind :: proc(document: ^Document, name: string) -> ^ThemeFunction {
+    for &theme in document.themes { if theme.name == name { return &theme } }
+    return nil
+}
+
+ThemeIn :: proc(project: ^Project, near: ^Document, name: string) -> (^Document, ^ThemeFunction) { return inProject(project, near, name, ThemeFind) }
+
+// The theme of the program: the one the project says, else its first. nil when it has none.
+ThemeDefault :: proc(project: ^Project) -> (^Document, ^ThemeFunction) {
     for document in project.documents {
-        for setting in document.theme {
-            if !themeModeHas(setting.mode, theme.dark) { continue }
+        if document.theme_default == "" { continue }
+        if holder, theme := ThemeIn(project, document, document.theme_default); theme != nil { return holder, theme }
+    }
+    for document in project.documents { if len(document.themes) > 0 { return document, &document.themes[0] } }
+    return nil, nil
+}
+
+ThemeDefaultName :: proc(project: ^Project) -> string {
+    _, theme := ThemeDefault(project)
+    return theme.name if theme != nil else ""
+}
+
+// Puts the theme of the program over a built in one and its measures, with the changes that are not applied yet. False when a line is not understood.
+ThemeApply :: proc(project: ^Project, theme: ^ui_default.Theme, metrics: ^ui.Metrics, drafted: bool = true) -> bool {
+    _, main := ThemeDefault(project)
+    return ThemeFunctionApply(project, main, theme, metrics, drafted)
+}
+
+// The same for one of them. `change` may be nil: the theme the project does not have yet, of which there is only the draft.
+ThemeFunctionApply :: proc(project: ^Project, change: ^ThemeFunction, theme: ^ui_default.Theme, metrics: ^ui.Metrics, drafted: bool = true) -> bool {
+    ok: bool = true
+    draft: ^ThemeDraft = &project.draft
+    of_draft: bool = drafted && draft.name == (change.name if change != nil else "")
+    if change != nil {
+        for setting in change.settings {
+            if !themeModeHas(setting.mode, theme.dark) || (of_draft && DraftLast(draft, setting.path, theme.dark) != nil) { continue }
             place: any = ThemeValueAt(theme, metrics, setting.path)
             if place.data == nil || !LiteralInto(place, setting.value) { ok = false }
         }
     }
+    if !of_draft { return ok }
+    for &edit in draft.edits[:draft.done] {
+        if edit.reset || DraftLast(draft, edit.path, theme.dark) != &edit { continue }
+        if place: any = ThemeValueAt(theme, metrics, edit.path); place.id == edit.type { copy((cast([^]u8)place.data)[:type_info_of(place.id).size], edit.bytes[:]) }
+    }
     return ok
+}
+
+// A theme as the program has it: the built in one, the one of the program and, for another one, its changes over that
+ThemeMake :: proc(project: ^Project, plain: ui.Metrics, name: string, dark: bool, drafted: bool = true) -> (theme: ui_default.Theme, metrics: ui.Metrics) {
+    theme, metrics = ui_default.THEME_DARK if dark else ui_default.THEME_LIGHT, plain
+    ThemeApply(project, &theme, &metrics, drafted)
+    if _, change := ThemeIn(project, nil, name); change != nil && name != ThemeDefaultName(project) { ThemeFunctionApply(project, change, &theme, &metrics, drafted) }
+    return
 }
 
 @(private)
 themeModeHas :: proc(mode: ThemeMode, dark: bool) -> bool { return mode == .BOTH || (mode == .DARK) == dark }
 
 // The line that gives a field its value in a theme: the last one wins
-ThemeSettingFind :: proc(document: ^Document, path: string, dark: bool) -> ^ThemeSetting {
-    #reverse for &setting in document.theme {
+ThemeSettingFind :: proc(theme: ^ThemeFunction, path: string, dark: bool) -> ^ThemeSetting {
+    if theme == nil { return nil }
+    #reverse for &setting in theme.settings {
         if setting.path == path && themeModeHas(setting.mode, dark) { return &setting }
     }
     return nil
 }
 
-// The file with the proc, nil when the project has none
-ThemeDocument :: proc(project: ^Project) -> ^Document {
-    for document in project.documents { if document.theme_name != "" { return document } }
+// ------------------------------------------------------------------------------------------------------------------------
+// Changes that wait for Apply: they are on the canvas and not in the source
+
+ThemeEdit :: struct {
+    path: string,
+    dark: bool,             // of a color: the theme it is for
+    reset: bool,            // the line goes
+    type: typeid,
+    bytes: [16]u8,
+}
+
+ThemeDraft :: struct {
+    name: string,                   // the theme that is edited, "" when the project has none
+    edits: [dynamic]ThemeEdit,      // in order, the last one of a field counts
+    done: int,                      // the rest were undone
+}
+
+DraftClear :: proc(draft: ^ThemeDraft) {
+    for edit in draft.edits { delete(edit.path) }
+    clear(&draft.edits)
+    draft.done = 0
+}
+
+DraftFree :: proc(draft: ^ThemeDraft) {
+    DraftClear(draft)
+    delete(draft.edits)
+    delete(draft.name)
+    draft^ = {}
+}
+
+// `value` nil takes the line away. `again`: in place of the last one (a number that is dragged)
+DraftAdd :: proc(draft: ^ThemeDraft, path: string, dark: bool, type: typeid, value: any, again: bool = false) {
+    if again && draft.done > 0 { draft.done -= 1 }
+    for edit in draft.edits[draft.done:] { delete(edit.path) }
+    resize(&draft.edits, draft.done)
+    edit: ThemeEdit = {path = strings.clone(path), dark = dark, reset = value == nil, type = type}
+    if value != nil { copy(edit.bytes[:], (cast([^]u8)value.data)[:type_info_of(value.id).size]) }
+    append(&draft.edits, edit)
+    draft.done += 1
+}
+
+// What was last said of a field in a theme, nil for nothing
+DraftLast :: proc(draft: ^ThemeDraft, path: string, dark: bool) -> ^ThemeEdit {
+    #reverse for &edit in draft.edits[:draft.done] {
+        if edit.path == path && (edit.type != ui.Color || edit.dark == dark) { return &edit }
+    }
     return nil
 }
 
-// Sets a field of the theme. A color is set for the theme that is shown only: the dark and the light one have different ones. The proc is made in `document` when it has none. One step of the undo.
-ThemeSet :: proc(document: ^Document, history: ^History, path: string, dark: bool, value: any) -> StructureError {
-    library: string = libraryName(document)
-    text: string = ValueSource(value, library)
-    if setting := ThemeSettingFind(document, path, dark); setting != nil {
-        return .NONE if SourceReplace(document, history, spanOf(setting.value.expr_base), text) else .SOURCE
+// Would applying it change something? Not when a number was put back to what it was.
+DraftChanges :: proc(project: ^Project, plain: ui.Metrics) -> bool {
+    draft: ^ThemeDraft = &project.draft
+    if draft.done == 0 { return false }
+    _, change := ThemeIn(project, nil, draft.name)
+    for dark in ([2]bool{true, false}) {
+        theme, metrics := ThemeMake(project, plain, draft.name, dark, false)
+        for &edit in draft.edits[:draft.done] {
+            if edit.dark != dark || DraftLast(draft, edit.path, dark) != &edit { continue }
+            if edit.reset {
+                if ThemeSettingFind(change, edit.path, dark) != nil { return true }
+                continue
+            }
+            place: any = ThemeValueAt(&theme, &metrics, edit.path)
+            size: int = type_info_of(edit.type).size
+            if place.id == edit.type && string((cast([^]u8)place.data)[:size]) != string(edit.bytes[:size]) { return true }
+        }
     }
-    parameters: [2]string = document.theme_parameters if document.theme_name != "" else {"theme", "metrics"}
-    dot: int = strings.index_byte(path, '.')
-    if dot < 0 { return .NOT_POSSIBLE }
-    ending: string = lineEnding(document)
-    line: string = fmt.tprintf("%s.%s = %s", parameters[0] if path[:dot] == "theme" else parameters[1], path[dot + 1:], text)
-    if value.id == ui.Color { line = fmt.tprintf("if %s%s.dark %s %s %s", "" if dark else "!", parameters[0], "{", line, "}") }
-    line = strings.concatenate({INDENT, line, ending}, context.temp_allocator)
-    if document.theme_name != "" {
-        close: int = lineStart(document, document.theme_close)
-        if close <= document.theme_span.start { return .NONE if SourceReplace(document, history, {document.theme_close, document.theme_close}, strings.concatenate({ending, line}, context.temp_allocator)) else .SOURCE }
-        return .NONE if SourceReplace(document, history, {close, close}, line) else .SOURCE
-    }
+    return false
+}
 
-    // a new proc at the end of the file, and the import of the theme it names
+// Writes the changes into a theme of the source, one step of the undo with what was done since `from`
+DraftWrite :: proc(document: ^Document, history: ^History, draft: ^ThemeDraft, name: string, from: int) -> StructureError {
+    for &edit in draft.edits[:draft.done] {
+        if DraftLast(draft, edit.path, edit.dark) != &edit { continue }
+        error: StructureError
+        if edit.reset { ThemeReset(document, history, name, edit.path, edit.dark) } else { error = ThemeSet(document, history, name, edit.path, edit.dark, any{&edit.bytes, edit.type}) }
+        if error != .NONE {
+            for history.done > from { Undo(document, history) }
+            return error
+        }
+    }
+    stepJoin(history, from)
+    return .NONE
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// Edits of the source
+
+// Sets a field of a theme. A color is set for the dark or the light one: they have different ones.
+ThemeSet :: proc(document: ^Document, history: ^History, name: string, path: string, dark: bool, value: any) -> StructureError {
+    theme: ^ThemeFunction = ThemeFind(document, name)
+    dot: int = strings.index_byte(path, '.')
+    if theme == nil || dot < 0 { return .NOT_POSSIBLE }
+    text: string = ValueSource(value, libraryName(document))
+    if setting := ThemeSettingFind(theme, path, dark); setting != nil { return .NONE if SourceReplace(document, history, spanOf(setting.value.expr_base), text) else .SOURCE }
+    ending: string = lineEnding(document)
+    line: string = fmt.tprintf("%s.%s = %s", theme.parameters[0] if path[:dot] == "theme" else theme.parameters[1], path[dot + 1:], text)
+    if value.id == ui.Color { line = fmt.tprintf("if %s%s.dark %s %s %s", "" if dark else "!", theme.parameters[0], "{", line, "}") }
+    line = strings.concatenate({INDENT, line, ending}, context.temp_allocator)
+    close: int = lineStart(document, theme.close)
+    if close <= theme.span.start { return .NONE if SourceReplace(document, history, {theme.close, theme.close}, strings.concatenate({ending, line}, context.temp_allocator)) else .SOURCE }
+    return .NONE if SourceReplace(document, history, {close, close}, line) else .SOURCE
+}
+
+// Takes the line of a field out, so the theme has its own value again
+ThemeReset :: proc(document: ^Document, history: ^History, name: string, path: string, dark: bool) -> StructureError {
+    setting: ^ThemeSetting = ThemeSettingFind(ThemeFind(document, name), path, dark)
+    if setting == nil { return .NOT_POSSIBLE }
+    span: Span = setting.span
+    whole: Span = lineSpan(document, span)
+    after: string = strings.trim_space(document.source[span.end:whole.end])
+    if strings.trim_space(document.source[whole.start:span.start]) == "" && (after == "" || strings.has_prefix(after, "//")) { span = whole }
+    return .NONE if SourceReplace(document, history, span, "") else .SOURCE
+}
+
+// A new theme: a copy of another one of the file right after it (`from`), else an empty one at the end of the file with the import it needs. `main`: the program gets it, by the name DefaultTheme.
+ThemeAdd :: proc(document: ^Document, history: ^History, name: string, from: string = "", main: bool = false) -> StructureError {
+    if document.failed { return .NOT_POSSIBLE }
+    ending: string = lineEnding(document)
+    if copied := ThemeFind(document, from); copied != nil {
+        place: int = lineSpan(document, copied.span).end
+        gap: string = ending if strings.has_suffix(document.source[:place], "\n") else strings.concatenate({ending, ending}, context.temp_allocator)
+        text: string = strings.concatenate({gap, "//", TAG_THEME, ending, name, document.source[copied.name_end:copied.span.end], ending}, context.temp_allocator)
+        return .NONE if SourceReplace(document, history, {place, place}, text) else .SOURCE
+    }
+    library: string = libraryName(document)
     alias, change, needed, found := themeImport(document, library)
     if !found { return .NOT_POSSIBLE }
     end: int = len(document.source)
     gap: string = ending if strings.has_suffix(document.source, "\n") else strings.concatenate({ending, ending}, context.temp_allocator)
-    added: string = strings.concatenate({gap, "//", TAG_THEME, ending, "ThemeStyles :: proc(theme: ^", alias, ".Theme, metrics: ^", library, "Metrics) {", ending, line, "}", ending}, context.temp_allocator)
+    added: string = strings.concatenate({gap, "//", TAG_THEME, ending, name, " :: proc(theme: ^", alias, ".Theme, metrics: ^", library, "Metrics) {", ending, "}", ending}, context.temp_allocator)
+    if main { added = strings.concatenate({added, ending, themeAlias(name, ending)}, context.temp_allocator) }
     changes: []Change = {change, {{end, end}, added}} if needed else {{{end, end}, added}}
     return .NONE if ChangesApply(document, history, changes) else .SOURCE
+}
+
+@(private)
+themeAlias :: proc(name: string, ending: string) -> string {
+    return strings.concatenate({"// The program calls it for its whole ui: DefaultTheme(&painter.theme, &style.metrics)", ending, "//", TAG_THEME_DEFAULT, ending, "DefaultTheme :: ", name, ending}, context.temp_allocator)
+}
+
+// Makes a theme the one of the program. `document` is the file that says which it is, else the one of the theme.
+ThemeDefaultSet :: proc(document: ^Document, history: ^History, name: string) -> StructureError {
+    if document.theme_default != "" { return .NONE if SourceReplace(document, history, document.theme_default_span, name) else .SOURCE }
+    theme: ^ThemeFunction = ThemeFind(document, name)
+    if theme == nil { return .NOT_POSSIBLE }
+    place: int = lineSpan(document, theme.span).end
+    ending: string = lineEnding(document)
+    gap: string = ending if strings.has_suffix(document.source[:place], "\n") else strings.concatenate({ending, ending}, context.temp_allocator)
+    return .NONE if SourceReplace(document, history, {place, place}, strings.concatenate({gap, themeAlias(name, ending)}, context.temp_allocator)) else .SOURCE
+}
+
+// "night shift" is NightShiftTheme; "" when nothing of it can be a name
+ThemeNameOf :: proc(text: string) -> string {
+    builder: strings.Builder = strings.builder_make(context.temp_allocator)
+    start: bool = true
+    for letter in transmute([]u8)text {
+        small, big: bool = letter >= 'a' && letter <= 'z', letter >= 'A' && letter <= 'Z'
+        digit: bool = letter >= '0' && letter <= '9' && strings.builder_len(builder) > 0
+        if small || big || digit { strings.write_byte(&builder, letter - 32 if small && start else letter) }
+        start = !(small || big || digit)
+    }
+    name: string = strings.to_string(builder)
+    if name == "" || strings.has_suffix(name, "Theme") { return name if name != "Theme" else "" }
+    return strings.concatenate({name, "Theme"}, context.temp_allocator)
+}
+
+// Are two files in one folder, so in one package? A name of another package is not known without its import.
+@(private)
+samePackage :: proc(a: string, b: string) -> bool { return a[:len(a) - len(fileName(a))] == b[:len(b) - len(fileName(b))] }
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The sections of a layout
+
+SectionChange :: enum u8 { NONE, NAMED, WRAPPED, UNWRAPPED }
+
+// The theme a `UiThemed` names
+@(private)
+sectionName :: proc(node: ^Node) -> string { return lastName(node.call.args[1]) if node.procedure == THEME_SECTION && len(node.call.args) > 1 else "" }
+
+// The section that is there for one element only: the element itself, or what is right around it and nothing else. For a layout what is around all of it. NODE_NONE for none.
+SectionOf :: proc(document: ^Document, node: int) -> int {
+    alone :: proc(document: ^Document, parent: int) -> bool { return document.nodes[parent].first_child != NODE_NONE && document.nodes[parent].first_child == document.nodes[parent].last_child }
+    if document.nodes[node].procedure == THEME_SECTION { return node }
+    if document.nodes[node].kind == .ROOT {
+        child: int = document.nodes[node].first_child
+        return child if alone(document, node) && document.nodes[child].procedure == THEME_SECTION else NODE_NONE
+    }
+    parent: int = document.nodes[node].parent
+    return parent if parent != NODE_NONE && document.nodes[parent].procedure == THEME_SECTION && alone(document, parent) else NODE_NONE
+}
+
+// Gives an element, or a whole layout, a theme of its own; "" gives it the one around it again. One step of the undo.
+SectionSet :: proc(document: ^Document, history: ^History, layout_name: string, node: int, name: string) -> (change: SectionChange, error: StructureError) {
+    section: int = SectionOf(document, node)
+    if section != NODE_NONE {
+        if name != "" { return .NAMED, .NONE if SourceReplace(document, history, spanOf(document.nodes[section].call.args[1].expr_base), name) else .SOURCE }
+        return .UNWRAPPED, NodeUnwrap(document, history, section)
+    }
+    if name == "" { return .NONE, .NONE }
+    from: int = history.done
+    alias, import_change, needed, found := themeImport(document, libraryName(document))
+    if !found { return .NONE, .NOT_POSSIBLE }
+    alias = strings.clone(alias, context.temp_allocator)
+    if needed && !ChangesApply(document, history, {import_change}) { return .NONE, .SOURCE }
+    first, last: int = node, node
+    if document.nodes[node].kind == .ROOT {
+        first, last = document.nodes[node].first_child, document.nodes[node].last_child
+        // the else of a condition is a part of it
+        for last != NODE_NONE && document.nodes[last].kind == .OTHERWISE { last = nodeBefore(document, last) }
+    }
+    error = .NOT_POSSIBLE
+    if first != NODE_NONE && last != NODE_NONE {
+        error = NodeWrap(document, history, first, last, fmt.tprintf("if %s.%s(%s, %s) %s", alias, THEME_SECTION, LayoutFind(document, layout_name).context_name, name, "{}"))
+    }
+    if error != .NONE {
+        for history.done > from { Undo(document, history) }
+        return .NONE, error
+    }
+    stepJoin(history, from)
+    return .WRAPPED, .NONE
 }
 
 // The name the file has for the default style, or the import that has to be added: beside the one of the ui library
@@ -177,149 +439,4 @@ themeImport :: proc(document: ^Document, library: string) -> (alias: string, cha
         alias, needed, found = "ui_default", true, true
     }
     return
-}
-
-// Takes the line of a field out, so the theme has its own value again
-ThemeReset :: proc(document: ^Document, history: ^History, path: string, dark: bool) -> StructureError {
-    setting: ^ThemeSetting = ThemeSettingFind(document, path, dark)
-    if setting == nil { return .NOT_POSSIBLE }
-    span: Span = setting.span
-    whole: Span = lineSpan(document, span)
-    after: string = strings.trim_space(document.source[span.end:whole.end])
-    if strings.trim_space(document.source[whole.start:span.start]) == "" && (after == "" || strings.has_prefix(after, "//")) { span = whole }
-    return .NONE if SourceReplace(document, history, span, "") else .SOURCE
-}
-
-// ------------------------------------------------------------------------------------------------------------------------
-// The inspector of the theme
-
-@(private)
-ThemeRow :: struct {
-    path: string,
-    label: string,
-    speed, least, most, step: f32,
-    format: string,
-}
-
-@(private, rodata)
-THEME_NUMBERS := [?]ThemeRow{
-    {"theme.max_radius", "Radius", 0.25, 0, 200, 1, "%.0f"},
-    {"theme.panel_max_radius", "Radius of panels", 0.25, 0, 200, 1, "%.0f"},
-    {"theme.rounding", "Rounding", 0.01, 0, 1, 0.05, "%.2f"},
-    {"theme.panel_rounding", "Rounding of panels", 0.01, 0, 1, 0.05, "%.2f"},
-    {"theme.border_width", "Border width", 0.05, 0, 20, 0.5, "%.1f"},
-    {"theme.hover", "Hover strength", 0.005, 0, 1, 0.01, "%.2f"},
-    {"theme.press", "Press strength", 0.005, 0, 1, 0.01, "%.2f"},
-    {"metrics.font_size", "Text size", 0.1, 4, 100, 1, "%.0f"},
-    {"metrics.gap", "Gap", 0.1, 0, 100, 1, "%.0f"},
-    {"metrics.control_height", "Control height", 0.1, 8, 200, 1, "%.0f"},
-    {"metrics.control_width", "Control width", 0.5, 8, 1000, 1, "%.0f"},
-}
-
-THEME_LABEL_WIDTH :: 130
-
-// The field of the theme a role takes its color from
-@(private, rodata)
-ROLE_PATHS := [ui.Role]string{
-    .INHERIT = "", .NONE = "", .BACKGROUND = "theme.background", .SURFACE = "theme.panel", .SURFACE_HIGH = "theme.surface_high", .CONTROL = "theme.control", .TRACK = "theme.track",
-    .TRACK_STRONG = "theme.track_strong", .BORDER = "theme.border", .BORDER_SOFT = "theme.border_soft", .TEXT = "theme.text", .TEXT_DIM = "theme.text_dim", .ACCENT = "theme.accent",
-    .ACCENT_TEXT = "theme.accent_text", .ACCENT_SOFT = "theme.accent_soft", .ACCENT_SOFT_TEXT = "theme.accent_soft_text", .FOCUS = "theme.focus", .DANGER = "theme.danger",
-    .DANGER_TEXT = "theme.danger_text", .WARNING = "theme.warning", .SUCCESS = "theme.success",
-}
-
-// Opens the theme in the inspector with one of its fields first. `path` is a constant: it is kept.
-ThemeShow :: proc(editor: ^Editor, path: string = "") {
-    editor.theme_open = true
-    editor.theme_field = path
-    editor.theme_color = {}
-    for role in ui.Role { if path != "" && ROLE_PATHS[role] == path { editor.theme_color = role } }
-}
-
-// The themes of the canvas with what the project changes, dark first, and the measures
-@(private)
-themesMake :: proc(editor: ^Editor) {
-    editor.canvas_themes = {ui_default.THEME_DARK, ui_default.THEME_LIGHT}
-    for &theme in editor.canvas_themes {
-        editor.canvas_style.metrics = editor.canvas_metrics
-        ThemeApply(&editor.project, &theme, &editor.canvas_style.metrics)
-    }
-}
-
-@(private)
-canvasTheme :: proc(editor: ^Editor) -> ^ui_default.Theme { return &editor.canvas_themes[1 if editor.canvas_light else 0] }
-
-@(private)
-themePanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
-    if row(ctx, "Theme") {
-        if ui.UiButton(ctx, "Back to the element") { editor.theme_open = false }
-    }
-    ui.UiLabelDim(ctx, "What everything has that sets no value of its own. A change here is seen everywhere.", .WORDS)
-    first: string = editor.theme_field
-    if first != "" {
-        sectionOpen(editor, ctx, "Gives the value you clicked")
-        themeRow(editor, ctx, first)
-    }
-    sectionOpen(editor, ctx, "Shapes and sizes")
-    for entry in THEME_NUMBERS { if entry.path != first { themeRow(editor, ctx, entry.path) } }
-    if first != "metrics.padding" { themeRow(editor, ctx, "metrics.padding") }
-    sectionOpen(editor, ctx, "Colors of the light theme" if editor.canvas_light else "Colors of the dark theme")
-    for path in ROLE_PATHS { if path != "" && path != first { themeRow(editor, ctx, path) } }
-}
-
-@(private)
-themeRow :: proc(editor: ^Editor, ctx: ^ui.Context, path: string) {
-    value: any = ThemeValueAt(canvasTheme(editor), &editor.canvas_style.metrics, path)
-    switch held in value {
-    case f32:
-        for entry in THEME_NUMBERS {
-            if entry.path != path { continue }
-            if row(ctx, entry.label, THEME_LABEL_WIDTH) {
-                number: f32 = held
-                if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s", path), &number, entry.speed, entry.least, entry.most, entry.format, 90, entry.step) { RequestTheme(editor, path, number) }
-                themeMark(editor, ctx, path)
-            }
-        }
-    case ui.Vec2:
-        if row(ctx, "Padding x, y", THEME_LABEL_WIDTH) {
-            numbers: ui.Vec2 = held
-            x: bool = numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_x", path), &numbers.x, 0.1, 0, 100, "%.0f", 50)
-            y: bool = numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_y", path), &numbers.y, 0.1, 0, 100, "%.0f", 50)
-            if x || y { RequestTheme(editor, path, numbers) }
-            themeMark(editor, ctx, path)
-        }
-    case ui.Color:
-        role: ui.Role
-        for candidate, i in ROLE_PATHS { if candidate == path { role = i } }
-        if row(ctx, roleTitle(role), THEME_LABEL_WIDTH) {
-            if swatch(ctx, ui.UiFormat(ctx, "##swatch_%s", path), held, 90) { editor.theme_color = {} if editor.theme_color == role else role }
-            themeMark(editor, ctx, path)
-        }
-        if editor.theme_color == role {
-            if color, changed := colorPicker(ctx, ui.UiFormat(ctx, "##picker_%s", path), held); changed { RequestTheme(editor, path, color) }
-        }
-    }
-}
-
-@(private)
-themeMark :: proc(editor: ^Editor, ctx: ^ui.Context, path: string) {
-    ui.UiSpacer(ctx)
-    document: ^Document = ThemeDocument(&editor.project)
-    if document == nil || ThemeSettingFind(document, path, !editor.canvas_light) == nil {
-        ui.UiText(ctx, "origin", "built in", &MARK_TEXT)
-        return
-    }
-    if ui.UiButton(ctx, ui.UiFormat(ctx, "reset##%s", path), {{}, ui.Fixed(20)}, style = &MARK_OWN) { RequestThemeReset(editor, path) }
-    ui.UiTooltip(ctx, "Set by this project. Click to go back to the built in value")
-}
-
-@(private)
-roleTitle :: proc(role: ui.Role) -> string { return readable(strings.to_lower(fmt.tprint(role), context.temp_allocator)) }
-
-// A color that can be clicked
-@(private)
-swatch :: proc(ctx: ^ui.Context, name: string, color: ui.Color, width: f32) -> bool {
-    // read again when it is drawn: it lives as long as the frame
-    style: ^ui.ButtonStyle = new(ui.ButtonStyle, context.temp_allocator)
-    style.box = {fill = {color = color}, border = {role = .BORDER}, radius = 4, padding = {left = 1, right = 1}}
-    return ui.UiButton(ctx, name, {ui.Fixed(width), ui.Fixed(20)}, style = style)
 }

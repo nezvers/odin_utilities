@@ -78,7 +78,7 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] Colors in a text area (`TextHighlight`, `HighlightCode`) and Baldr's 07_code
 - [x] Highlighting that knows the lines before a row (block comments, raw strings): a state per row that the area keeps while the text does not change
 - [x] A shortcut field (`UiShortcutField`, `Chord`) and Baldr's 20_shortcuts
-- [x] A part of the ui in a theme of its own (`ThemeAreaSet`, `Style.before_draw`) and Baldr's 33_reading
+- [x] A part of the ui in a theme of its own (`UiThemed`, `Style.before_draw`) and Baldr's 33_reading
 - [x] Links of a rich text can be clicked (`address, clicked := UiRichText(...)`, the same from `UiMarkdown`)
 - [x] (was) Runs of several styles in one wrapped text (bold, italic, code and links inside of a paragraph: the measure proc needs the face, the wrap has to break between runs); `UiMarkdown` would then draw emphasis instead of only taking its marks away
 - [x] The desktop shell examples of Baldr (15_control_centre, 16_launcher, 18_dock, 13_taskbar, 24_desktop, 12_applet) remade as the `shell` demo: the windows, workspaces and applets are plain data, not a compositor

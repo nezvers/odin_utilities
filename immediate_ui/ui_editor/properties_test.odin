@@ -158,6 +158,9 @@ test_a_shared_style_changes_every_widget_of_its_kind :: proc(t: ^testing.T) {
     testing.expect(t, bench.document.source == EXAMPLE)
 }
 
+@(private = "file")
+MAIN :: "MainTheme"
+
 @(test)
 test_the_theme_of_a_project_is_changed_in_its_source :: proc(t: ^testing.T) {
     bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
@@ -168,18 +171,20 @@ test_the_theme_of_a_project_is_changed_in_its_source :: proc(t: ^testing.T) {
         dark^, light^, metrics^ = ui_default.THEME_DARK, ui_default.THEME_LIGHT, ui.DEFAULT_METRICS
         return ThemeApply(&bench.project, dark, metrics) && ThemeApply(&bench.project, light, metrics)
     }
-    // the first change makes the proc and the import it needs, and is one step
-    testing.expect_value(t, ThemeSet(bench.document, &bench.history, "theme.max_radius", true, f32(4)), StructureError.NONE)
-    testing.expect(t, sourceHolds(bench.document.source, "import ui \"../..\"\nimport ui_default \"../../default_style\"\n"), bench.document.source)
-    testing.expect(t, sourceHolds(bench.document.source, "//ui:theme\nThemeStyles :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {\n    theme.max_radius = 4\n}\n"), bench.document.source)
-    testing.expect(t, apply(bench, &dark, &light, &metrics) && dark.max_radius == 4 && light.max_radius == 4)
+    // the first theme of a project is the one of the program: with the name it is called by and the import it needs, one step
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, "MainTheme", "", true), StructureError.NONE)
     testing.expect(t, Undo(bench.document, &bench.history) && bench.document.source == EXAMPLE)
     testing.expect(t, Redo(bench.document, &bench.history))
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.max_radius", true, f32(4)), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, "import ui \"../..\"\nimport ui_default \"../../default_style\"\n"), bench.document.source)
+    testing.expect(t, sourceHolds(bench.document.source, "//ui:theme\nMainTheme :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {\n    theme.max_radius = 4\n}\n"), bench.document.source)
+    testing.expect(t, sourceHolds(bench.document.source, "//ui:theme_default\nDefaultTheme :: MainTheme\n"), bench.document.source)
+    testing.expect(t, apply(bench, &dark, &light, &metrics) && dark.max_radius == 4 && light.max_radius == 4)
     // the same field again is the same line; a color is of one theme
-    testing.expect_value(t, ThemeSet(bench.document, &bench.history, "theme.max_radius", false, f32(0)), StructureError.NONE)
-    testing.expect_value(t, ThemeSet(bench.document, &bench.history, "theme.accent", true, ui.Color{1, 2, 3, 255}), StructureError.NONE)
-    testing.expect_value(t, ThemeSet(bench.document, &bench.history, "theme.accent", false, ui.Color{4, 5, 6, 255}), StructureError.NONE)
-    testing.expect_value(t, ThemeSet(bench.document, &bench.history, "metrics.padding", false, ui.Vec2{12, 0}), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.max_radius", false, f32(0)), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.accent", true, ui.Color{1, 2, 3, 255}), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.accent", false, ui.Color{4, 5, 6, 255}), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "metrics.padding", false, ui.Vec2{12, 0}), StructureError.NONE)
     testing.expect(t, sourceHolds(bench.document.source, "    theme.max_radius = 0\n    if theme.dark { theme.accent = {1, 2, 3, 255} }\n    if !theme.dark { theme.accent = {4, 5, 6, 255} }\n    metrics.padding = {12, 0}\n}"), bench.document.source)
     testing.expect(t, apply(bench, &dark, &light, &metrics))
     testing.expect_value(t, dark.max_radius, 0)
@@ -187,8 +192,8 @@ test_the_theme_of_a_project_is_changed_in_its_source :: proc(t: ^testing.T) {
     testing.expect_value(t, light.accent, ui.Color{4, 5, 6, 255})
     testing.expect_value(t, metrics.padding, ui.Vec2{12, 0})
     // taking one away leaves the other lines
-    testing.expect_value(t, ThemeReset(bench.document, &bench.history, "theme.accent", true), StructureError.NONE)
-    testing.expect_value(t, ThemeReset(bench.document, &bench.history, "theme.accent", true), StructureError.NOT_POSSIBLE)
+    testing.expect_value(t, ThemeReset(bench.document, &bench.history, MAIN, "theme.accent", true), StructureError.NONE)
+    testing.expect_value(t, ThemeReset(bench.document, &bench.history, MAIN, "theme.accent", true), StructureError.NOT_POSSIBLE)
     testing.expect(t, sourceHolds(bench.document.source, "    theme.max_radius = 0\n    if !theme.dark { theme.accent"), bench.document.source)
     // a program that never asks for it, and one that does
     contract: Contract
@@ -196,8 +201,93 @@ test_the_theme_of_a_project_is_changed_in_its_source :: proc(t: ^testing.T) {
     ContractTake(&contract, &bench.project)
     count, _ := countOf(ProblemsFind(&bench.project, &contract, {{"main.odin", PROGRAM}}), .THEME_UNUSED)
     testing.expect_value(t, count, 1)
-    with_call, _ := strings.replace_all(PROGRAM, "    print", "    login.ThemeStyles(&painter.theme, &style.metrics)\n    print", context.temp_allocator)
+    with_call, _ := strings.replace_all(PROGRAM, "    print", "    login.DefaultTheme(&painter.theme, &style.metrics)\n    print", context.temp_allocator)
     testing.expect_value(t, len(ProblemsFind(&bench.project, &contract, {{"main.odin", with_call}})), 0)
+    for Undo(bench.document, &bench.history) {}
+    testing.expect(t, bench.document.source == EXAMPLE)
+}
+
+@(test)
+test_changes_of_a_theme_wait_and_are_written_as_one_step :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    plain: ui.Metrics = ui.DEFAULT_METRICS
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, MAIN, "", true), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.max_radius", true, f32(4)), StructureError.NONE)
+    source: string = strings.clone(bench.document.source, context.temp_allocator)
+    draft: ^ThemeDraft = &bench.project.draft
+    draft.name = strings.clone(MAIN)
+    radius :: proc(bench: ^Bench) -> f32 {
+        theme, _ := ThemeMake(&bench.project, ui.DEFAULT_METRICS, "", true)
+        return theme.max_radius
+    }
+    set :: proc(draft: ^ThemeDraft, value: f32, again: bool = false) { DraftAdd(draft, "theme.max_radius", true, f32, value, again) }
+    testing.expect(t, !DraftChanges(&bench.project, plain))
+    set(draft, 9)
+    set(draft, 12, true)
+    testing.expect_value(t, draft.done, 1)
+    testing.expect(t, DraftChanges(&bench.project, plain) && radius(bench) == 12 && bench.document.source == source)
+    // back to what it is: nothing to apply
+    set(draft, 4)
+    testing.expect(t, !DraftChanges(&bench.project, plain))
+    // the line taken away, then what is built in is set by hand: it is the last that counts
+    DraftAdd(draft, "theme.max_radius", true, f32, nil)
+    testing.expect(t, DraftChanges(&bench.project, plain))
+    testing.expect_value(t, radius(bench), ui_default.THEME_DARK.max_radius)
+    set(draft, 6)
+    // a color is of the dark or of the light one
+    DraftAdd(draft, "theme.accent", false, ui.Color, ui.Color{1, 2, 3, 255})
+    dark, _ := ThemeMake(&bench.project, plain, "", true)
+    light, _ := ThemeMake(&bench.project, plain, "", false)
+    testing.expect_value(t, dark.accent, ui_default.THEME_DARK.accent)
+    testing.expect_value(t, light.accent, ui.Color{1, 2, 3, 255})
+    // written into a copy: the first one stays
+    from: int = bench.history.done
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, "NightTheme", MAIN), StructureError.NONE)
+    testing.expect_value(t, DraftWrite(bench.document, &bench.history, draft, "NightTheme", from), StructureError.NONE)
+    DraftClear(draft)
+    testing.expect(t, sourceHolds(bench.document.source, "    theme.max_radius = 4\n}\n\n//ui:theme\nNightTheme :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {\n    theme.max_radius = 6\n    if !theme.dark { theme.accent = {1, 2, 3, 255} }\n}\n"), bench.document.source)
+    testing.expect_value(t, radius(bench), 4)
+    // the program gets the other one by the name it calls already
+    testing.expect_value(t, ThemeDefaultSet(bench.document, &bench.history, "NightTheme"), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, "DefaultTheme :: NightTheme\n") && radius(bench) == 6)
+    Undo(bench.document, &bench.history)
+    Undo(bench.document, &bench.history)
+    testing.expect(t, bench.document.source == source)
+    testing.expect_value(t, ThemeNameOf("night shift 2"), "NightShift2Theme")
+    testing.expect_value(t, ThemeNameOf("DarkTheme"), "DarkTheme")
+    testing.expect_value(t, ThemeNameOf(" 3-!"), "")
+}
+
+@(test)
+test_a_section_of_a_layout_gets_a_theme :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, "WarningTheme"), StructureError.NONE)
+    source: string = strings.clone(bench.document.source, context.temp_allocator)
+    at :: proc(bench: ^Bench, names: ..string) -> int { return NodePath(bench.document, LayoutFind(bench.document, "LoginLayout"), ..names) }
+    set :: proc(bench: ^Bench, node: int, name: string) -> SectionChange {
+        change, error := SectionSet(bench.document, &bench.history, "LoginLayout", node, name)
+        return change if error == .NONE else .NONE
+    }
+    // one of two buttons, by the names it had
+    testing.expect_value(t, set(bench, at(bench, "card", "actions", "login"), "WarningTheme"), SectionChange.WRAPPED)
+    testing.expect(t, sourceHolds(bench.document.source, "            if ui_default.UiThemed(ctx, WarningTheme) {\n                s.login = ui.UiButton("), bench.document.source)
+    testing.expect(t, SectionOf(bench.document, at(bench, "card", "actions", "login")) != NODE_NONE)
+    testing.expect_value(t, SectionOf(bench.document, at(bench, "card", "actions", "cancel")), NODE_NONE)
+    count, _ := countOf(ProblemsFind(&bench.project), .THEME_MISSING)
+    testing.expect_value(t, count, 0)
+    testing.expect_value(t, set(bench, at(bench, "card", "actions", "login"), "GoneTheme"), SectionChange.NAMED)
+    count, _ = countOf(ProblemsFind(&bench.project), .THEME_MISSING)
+    testing.expect_value(t, count, 1)
+    testing.expect_value(t, set(bench, at(bench, "card", "actions", "login"), ""), SectionChange.UNWRAPPED)
+    testing.expect(t, bench.document.source == source, bench.document.source)
+    // the whole layout
+    root: int = LayoutFind(bench.document, "LoginLayout").root
+    testing.expect_value(t, set(bench, root, "WarningTheme"), SectionChange.WRAPPED)
+    testing.expect(t, sourceHolds(bench.document.source, "    if ui_default.UiThemed(ctx, WarningTheme) {\n        if ui.UiContainer(ctx, \"card\""), bench.document.source)
+    testing.expect_value(t, set(bench, LayoutFind(bench.document, "LoginLayout").root, ""), SectionChange.UNWRAPPED)
+    testing.expect(t, bench.document.source == source, bench.document.source)
     for Undo(bench.document, &bench.history) {}
     testing.expect(t, bench.document.source == EXAMPLE)
 }

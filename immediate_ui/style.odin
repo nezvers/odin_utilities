@@ -138,6 +138,7 @@ DrawInfo :: struct {
     scroll: f32,            // text field: how many pixels the text is moved to the left, so that a text longer than the field shows the part with the caret (the style clips to the field)
     anchor: int,            // text field: the other end of the selection (the same as `cursor`: nothing is selected)
     tags: [DRAW_TAGS]Id,    // the tags that were pushed when the widget was declared, the innermost first (UiPushTag); DrawInfoHasTag
+    section: u8,            // the section of the ui with a theme of its own it was declared in (Context.section), 0: none
     values: []f32,          // plots: the numbers (they have to live until the frame is rendered)
     color: Color,           // swatches and colored text
     texture: u32,           // GLYPH: the program's picture (a handle of the glue), 0: none

@@ -379,58 +379,75 @@ test_icons_of_the_ui_have_their_lucide_pictures :: proc(t: ^testing.T) {
     }
 }
 
+// What a program changes for a section of its ui
+@(private = "file")
+LoudTheme :: proc(theme: ^Theme, metrics: ^ui.Metrics) {
+    theme.text = {200, 10, 20, 255} if theme.dark else {90, 10, 20, 255}
+    metrics.control_height = 50
+}
+
+@(private = "file")
+QuietTheme :: proc(theme: ^Theme, metrics: ^ui.Metrics) { theme.text_dim = {1, 2, 3, 255} }
+
 @(test)
-test_an_area_is_drawn_in_its_own_theme :: proc(t: ^testing.T) {
+test_a_section_has_a_theme_of_its_own :: proc(t: ^testing.T) {
     Test :: struct {
         storage: ui.Storage(128, 256, 64, 2048),
         ctx: ui.Context,
         style: ui.Style,
         painter: Painter,
         recorder: Recorder,
+        sepia: Theme,
+        height: [3]f32,         // of a button before, inside and after
     }
     test: ^Test = new(Test)
     defer free(test)
     recorderPainter(&test.painter, &test.recorder, THEME_DARK, false)
     test.style = StyleMake()
+    test.sepia = THEME_LIGHT
+    test.sepia.text = {91, 70, 54, 255}
     ui.UiInit(&test.ctx, &test.storage, Measure, &test.painter)
     frame :: proc(test: ^Test) {
         test.recorder = {wanted = {0 = "before", 1 = "inside", 2 = "deeper", 3 = "after", 4 = "other"}}
         ui.UiBegin(&test.ctx, {mouse_position = {-100, -100}}, 1.0 / 60, {800, 600}, &test.style)
         if ui.UiWindow(&test.ctx, "window", {0, 0}, {ui.Fixed(400), {}}) {
             ui.UiLabel(&test.ctx, "before")
-            if ui.UiTagged(&test.ctx, ThemeAreaTag(0)) {
+            ui.UiButton(&test.ctx, "first")
+            if UiThemed(&test.ctx, LoudTheme) {
                 ui.UiLabel(&test.ctx, "inside")
-                if ui.UiTagged(&test.ctx, "flat") {
-                    if ui.UiPanel(&test.ctx, "panel") { ui.UiLabel(&test.ctx, "deeper") }
-                }
+                ui.UiButton(&test.ctx, "second")
+                // in a section, and under more tags than a draw command carries
+                if ui.UiTagged(&test.ctx, "a") { if ui.UiTagged(&test.ctx, "b") { if ui.UiTagged(&test.ctx, "c") { if ui.UiTagged(&test.ctx, "d") {
+                    if UiThemed(&test.ctx, QuietTheme) { if ui.UiPanel(&test.ctx, "panel") { ui.UiLabel(&test.ctx, "deeper") } }
+                } } } }
             }
             ui.UiLabel(&test.ctx, "after")
-            if ui.UiTagged(&test.ctx, ThemeAreaTag(2)) { ui.UiLabelDim(&test.ctx, "other") }
+            ui.UiButton(&test.ctx, "third")
+            if UiThemedAs(&test.ctx, &test.sepia) { ui.UiLabel(&test.ctx, "other") }
+            // the same theme at another place is not made again
+            if UiThemed(&test.ctx, LoudTheme) { ui.UiSpacer(&test.ctx) }
         }
         ui.UiEnd(&test.ctx)
         ui.UiRender(&test.ctx)
+        for name, i in ([3]string{"first", "second", "third"}) {
+            rect, _ := ui.UiElementRect(&test.ctx, ui.UiIdPath("window", name))
+            test.height[i] = rect.w
+        }
     }
-    // no area is set: the tags mean nothing
-    for _ in 0 ..< 2 { frame(test) }
-    for i in 0 ..< 4 { testing.expect_value(t, test.recorder.colors[i], THEME_DARK.text) }
-    sepia: Theme = THEME_LIGHT
-    sepia.text, sepia.text_dim = {91, 70, 54, 255}, {140, 120, 100, 255}
-    ThemeAreaSet(&test.painter, 0, sepia)
-    ThemeAreaSet(&test.painter, 2, THEME_LIGHT)
-    frame(test)
-    testing.expect_value(t, test.recorder.colors[0], THEME_DARK.text)
-    testing.expect_value(t, test.recorder.colors[1], sepia.text)
-    testing.expect_value(t, test.recorder.colors[2], sepia.text)
-    testing.expect_value(t, test.recorder.colors[3], THEME_DARK.text)
-    testing.expect_value(t, test.recorder.colors[4], THEME_LIGHT.text_dim)
-    // after the frame the painter has its own theme again
-    testing.expect_value(t, test.painter.theme.text, THEME_DARK.text)
-    testing.expect_value(t, test.painter.area_now, 0)
-    ThemeAreaClear(&test.painter, 0)
-    frame(test)
-    testing.expect_value(t, test.recorder.colors[1], THEME_DARK.text)
-    testing.expect_value(t, test.recorder.colors[4], THEME_LIGHT.text_dim)
-    testing.expect_value(t, ui.UiProblems(&test.ctx), ui.Problems{})
+    for dark in ([2]bool{true, false}) {
+        test.painter.theme = THEME_DARK if dark else THEME_LIGHT
+        text: ui.Color = test.painter.theme.text
+        loud: ui.Color = {200, 10, 20, 255} if dark else {90, 10, 20, 255}
+        for _ in 0 ..< 2 { frame(test) }
+        for wanted, i in ([5]ui.Color{text, loud, loud, text, test.sepia.text}) { testing.expect_value(t, test.recorder.colors[i], wanted) }
+        testing.expect_value(t, test.height, [3]f32{28, 50, 28})
+        testing.expect_value(t, test.ctx.section_count, 3)
+        testing.expect_value(t, test.painter.sections[1].theme.text_dim, ui.Color{1, 2, 3, 255})
+        // after the frame the painter and the style have their own again
+        testing.expect_value(t, test.painter.theme.text, text)
+        testing.expect_value(t, test.style.metrics, ui.DEFAULT_METRICS)
+        testing.expect_value(t, ui.UiProblems(&test.ctx), ui.Problems{})
+    }
 }
 
 @(test)

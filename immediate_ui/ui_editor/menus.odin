@@ -94,8 +94,8 @@ menuRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
             menuCommand(editor, ctx, "Quit", .QUIT)
         }
         if ui.UiMenu(ctx, "Edit") {
-            menuCommand(editor, ctx, "Undo", .UNDO, editor.steps_done > 0)
-            menuCommand(editor, ctx, "Redo", .REDO, editor.steps_done < len(editor.steps))
+            menuCommand(editor, ctx, "Undo", .UNDO, editor.steps_done > 0 || editor.project.draft.done > 0)
+            menuCommand(editor, ctx, "Redo", .REDO, editor.steps_done < len(editor.steps) || editor.project.draft.done < len(editor.project.draft.edits))
             ui.UiSeparator(ctx)
             menuCommand(editor, ctx, "Cut", .CUT, selected)
             menuCommand(editor, ctx, "Copy", .COPY, selected)
@@ -112,12 +112,12 @@ menuRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
             menuCommand(editor, ctx, "Move down", .MOVE_DOWN, selected)
             menuCommand(editor, ctx, "Select parent", .SELECT_PARENT, selected)
             ui.UiSeparator(ctx)
-            menuCommand(editor, ctx, "Theme", .THEME, document != nil)
+            menuCommand(editor, ctx, "Themes...", .THEME, document != nil)
         }
         if ui.UiMenu(ctx, "Insert", document != nil) {
             if ui.UiMenu(ctx, "Container") {
                 for entry in PROCEDURES {
-                    if entry.container && ui.UiMenuItem(ctx, strings.trim_prefix(entry.name, "Ui")) { RequestInsert(editor, entry.name) }
+                    if entry.container && !entry.apart && ui.UiMenuItem(ctx, strings.trim_prefix(entry.name, "Ui")) { RequestInsert(editor, entry.name) }
                 }
             }
             if ui.UiMenu(ctx, "Widget") {
@@ -323,7 +323,7 @@ addPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         for pass in 0 ..< 2 {
             ui.UiText(ctx, "head", "Containers" if pass == 0 else "Widgets", &SECTION)
             for entry in PROCEDURES {
-                if entry.container != (pass == 0) { continue }
+                if entry.container != (pass == 0) || entry.apart { continue }
                 if ui.UiSelectable(ctx, ui.UiFormat(ctx, "%s##add_%s", strings.trim_prefix(entry.name, "Ui"), entry.name), false, {ui.Grow(), {}}) { RequestInsert(editor, entry.name) }
             }
         }
@@ -497,7 +497,7 @@ dialogs :: proc(editor: ^Editor, ctx: ^ui.Context) {
     })
     ask(editor, ctx, .QUIT, "Quit", "Some changes are not saved.", {"Save and quit", "Quit", "Cancel"}, proc(editor: ^Editor, button: int) {
         switch button {
-        case 0: if EditorSave(editor) { editor.quit = true }
+        case 0: RequestCommand(editor, .SAVE_QUIT)
         case 1: editor.quit = true
         }
     })

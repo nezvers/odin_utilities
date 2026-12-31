@@ -145,8 +145,11 @@ EditorReload :: proc(editor: ^Editor) {
 }
 
 // Writes the changed files. Asks first when the program would break, or when a file is not what it was when it was opened.
-EditorSave :: proc(editor: ^Editor) -> bool {
+// `only`: one of them, for the theme that is applied; the rest waits for its own save.
+EditorSave :: proc(editor: ^Editor, only: ^Document = nil) -> bool {
     if editor.no_disk { return false }
+    // what is seen is saved: also the changes of a theme that wait for Apply
+    if only == nil && themeChanged(editor) && !themeWrite(editor, to_disk = false) { return false }
     if !EditorIsDirty(editor) {
         say(editor, "Everything is saved")
         return true
@@ -158,12 +161,12 @@ EditorSave :: proc(editor: ^Editor) -> bool {
         return false
     }
     if editor.changed { changedRead(editor) }
-    if !anyway && programBroken(editor) > 0 {
+    if !anyway && programBroken(editor, only) > 0 {
         editor.dialog = .SAVE_BROKEN
         return false
     }
     for document, i in editor.project.documents {
-        if document.source == editor.files[i].saved || over { continue }
+        if document.source == editor.files[i].saved || over || (only != nil && document != only) { continue }
         data, error := os.read_entire_file(document.path, context.temp_allocator)
         if error == nil && string(data) != editor.files[i].saved {
             editor.dialog = .SAVE_CONFLICT
@@ -172,7 +175,7 @@ EditorSave :: proc(editor: ^Editor) -> bool {
     }
     count: int
     for document, i in editor.project.documents {
-        if document.source == editor.files[i].saved { continue }
+        if document.source == editor.files[i].saved || (only != nil && document != only) { continue }
         if os.write_entire_file(document.path, transmute([]u8)document.source) != nil {
             say(editor, "%s could not be written", document.path, bad = true)
             return false
@@ -182,7 +185,7 @@ EditorSave :: proc(editor: ^Editor) -> bool {
         count += 1
     }
     // what the program loses is counted from here on only for new changes, unless it still loses something
-    if programBroken(editor) == 0 { ContractTake(&editor.contract, &editor.project) }
+    if programBroken(editor) == 0 && !EditorIsDirty(editor) { ContractTake(&editor.contract, &editor.project) }
     say(editor, "Saved %s", counted(count, "file"))
     if editor.settings.build_after_save && projectBuild(editor) != "" { BuildStart(editor) }
     return true

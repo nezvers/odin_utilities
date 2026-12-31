@@ -43,6 +43,7 @@ ElementOpen :: proc(ctx: ^Context, decl: Decl) -> bool {
     for i in 0 ..< min(ctx.tag_count, DRAW_TAGS) {
         element.decl.draw.tags[i] = ctx.tag_stack[ctx.tag_count - 1 - i]
     }
+    element.decl.draw.section = ctx.section
     // inside of a UiDisabled scope nothing takes the pointer or the focus and everything is drawn disabled
     if ctx.disabled_depth > 0 {
         if .INTERACTIVE in element.decl.hit { element.decl.cursor = .NOT_ALLOWED }
@@ -257,6 +258,7 @@ TextOpen :: proc(ctx: ^Context, text: string, config: TextConfig = {}) {
     for i in 0 ..< min(ctx.tag_count, DRAW_TAGS) {
         element.decl.draw.tags[i] = ctx.tag_stack[ctx.tag_count - 1 - i]
     }
+    element.decl.draw.section = ctx.section
     // the cell of a row of a list that is told to the selection (UiSelectRow): the selectable texts of a row are numbered in the order they are declared
     if ctx.select.row_group != 0 {
         element.text.select_cell = -1
@@ -1117,6 +1119,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
             width: f32 = ctx.style.metrics.scrollbar_width
             range: f32 = content_height - view
             bar: DrawInfo = {
+                section = element.decl.draw.section,
                 kind = .SCROLLBAR,
                 id = element.id,
                 rect = {shown.x + shown.z - width, shown.y, width, shown.w},
@@ -1194,6 +1197,7 @@ textCommands :: proc(ctx: ^Context, element: ^Element, rect: Rect, clip_rect: Re
             color = config.color,
             user = config.user,
             tags = element.decl.draw.tags,
+            section = element.decl.draw.section,
             part = config.part,
         }
         if info.part.owner != 0 { drawInfoInteraction(ctx, &info) }
