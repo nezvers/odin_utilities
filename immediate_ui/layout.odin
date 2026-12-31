@@ -8,6 +8,8 @@ package ui
 // walked by recursion instead of an explicit stack, no text measure cache (the words are measured when needed), no transitions, no
 // debug view, and the output is not a list of rectangles but a list of DrawInfo for the style procs.
 
+import "core:strings"
+
 LAYOUT_EPSILON :: f32(0.01)
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -31,13 +33,12 @@ ElementOpen :: proc(ctx: ^Context, decl: Decl) -> bool {
         seed = ctx.seed_stack[ctx.open_count - 1]
     }
     element: ^Element = &ctx.elements[index]
-    element^ = {
-        id = decl.id,
-        decl = decl,
-        parent = parent,
-        clip = elementClipTop(ctx),
-        root = ctx.root_stack[ctx.root_stack_count - 1] if ctx.root_stack_count > 0 else 0,
-    }
+    elementReset(element)
+    element.id = decl.id
+    element.decl = decl
+    element.parent = parent
+    element.clip = elementClipTop(ctx)
+    element.root = ctx.root_stack[ctx.root_stack_count - 1] if ctx.root_stack_count > 0 else 0
     // the tags that are pushed now, innermost first
     for i in 0 ..< min(ctx.tag_count, DRAW_TAGS) {
         element.decl.draw.tags[i] = ctx.tag_stack[ctx.tag_count - 1 - i]
@@ -102,6 +103,17 @@ ElementOpen :: proc(ctx: ^Context, decl: Decl) -> bool {
         ctx.clip_count += 1
     }
     return true
+}
+
+// What the frame adds to an element, back to zero. Field by field: an element is big, and building a whole one to copy it over the old was a third of the cost of a declaration.
+// The text is only read when `is_text`, which writes all of it.
+@(private)
+elementReset :: proc(element: ^Element) {
+    element.is_text = false
+    element.size, element.min_size, element.content_size = {}, {}, {}
+    element.children_start, element.children_count, element.floating_children = 0, 0, 0
+    element.rect, element.clip_rect = {}, {}
+    element.transform, element.child_transform = {}, {}
 }
 
 @(private)
@@ -232,13 +244,14 @@ TextOpen :: proc(ctx: ^Context, text: string, config: TextConfig = {}) {
     if text_config.kind == .NONE { text_config.kind = .LABEL }
 
     element: ^Element = &ctx.elements[index]
-    element^ = {
-        is_text = true,
-        parent = parent_index,
-        clip = elementClipTop(ctx),
-        root = ctx.root_stack[ctx.root_stack_count - 1] if ctx.root_stack_count > 0 else 0,
-        text = {text = text, config = text_config, select_group = ctx.select.row_group, select_row = ctx.select.row_index},
-    }
+    elementReset(element)
+    element.id = 0
+    element.decl = {}
+    element.is_text = true
+    element.parent = parent_index
+    element.clip = elementClipTop(ctx)
+    element.root = ctx.root_stack[ctx.root_stack_count - 1] if ctx.root_stack_count > 0 else 0
+    element.text = {text = text, config = text_config, select_group = ctx.select.row_group, select_row = ctx.select.row_index}
     // a text carries the tags that are pushed now, as every element does (a style draws a "title" or a "dim" text by them)
     for i in 0 ..< min(ctx.tag_count, DRAW_TAGS) {
         element.decl.draw.tags[i] = ctx.tag_stack[ctx.tag_count - 1 - i]
@@ -364,6 +377,11 @@ textMeasure :: proc(ctx: ^Context, text: string, config: TextConfig) -> (preferr
     if ctx.measure == nil {
         ctx.problems += {.NO_MEASURE}
         return {}, 0, false
+    }
+    if config.kind == .PART_TEXT && config.wrap == .NONE && strings.index_byte(text, '\n') < 0 {
+        // a label of a widget is never broken: measured as the one piece it is drawn as
+        preferred = measureText(ctx, text, config.font_size)
+        return preferred, preferred.x, false
     }
     space_width: f32 = textSpaceWidth(ctx, config.font_size)
     line_width: f32 = 0
@@ -875,7 +893,7 @@ layoutPopClip :: proc(ctx: ^Context) {
 }
 
 @(private)
-layoutCommand :: proc(ctx: ^Context, command: Command) {
+layoutCommand :: proc(ctx: ^Context, #by_ptr command: Command) {
     if ctx.command_count >= len(ctx.commands) {
         ctx.problems += {.COMMANDS_FULL}
         return
@@ -955,17 +973,25 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         ctx.hit_count += 1
     }
 
-    info: DrawInfo = element.decl.draw
+    kind: StyleKind = element.decl.draw.kind
     visible: bool = !ctx.culling || RectOverlaps(shown_screen, RectIntersect(clip_screen, {0, 0, ctx.screen.x, ctx.screen.y}))
     if clips {
         // inside of a zoom the clip is in logical units: the screen is not its limit
         layoutPushClip(ctx, own_clip if transform.active else RectIntersect(own_clip, screen_rect))
     }
-    if info.kind != .NONE && visible {
-        info.id = element.id
-        info.rect = shown
-        drawInfoInteraction(ctx, &info)
-        layoutCommand(ctx, {kind = .DRAW, info = info})
+    if kind != .NONE && visible {
+        // written where it stays
+        if ctx.command_count >= len(ctx.commands) {
+            ctx.problems += {.COMMANDS_FULL}
+        } else {
+            command: ^Command = &ctx.commands[ctx.command_count]
+            ctx.command_count += 1
+            command.kind = .DRAW
+            command.info = element.decl.draw
+            command.info.id = element.id
+            command.info.rect = shown
+            drawInfoInteraction(ctx, &command.info)
+        }
     }
 
     // a zoomed container: from here on its children are in logical units
@@ -1009,7 +1035,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     }
     next: Vec2 = {layout.padding.left, layout.padding.top}
     // the parts of a widget stay in its middle when it is narrower than they and its padding are (a square button with an icon); other content starts at the padding
-    is_widget: bool = info.part.owner != 0 && info.part.owner == element.id
+    is_widget: bool = element.id != 0 && element.decl.draw.part.owner == element.id
     if layout.direction == .LEFT_TO_RIGHT {
         extra: f32 = inner.x - layout.padding.left - layout.padding.right - content.x
         switch layout.align.x {
@@ -1074,7 +1100,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     }
 
     // a scrolling area shows how far it is scrolled, inside of its own clip
-    if info.kind == .SCROLL_AREA && clips && element.decl.clip.vertical && visible {
+    if kind == .SCROLL_AREA && clips && element.decl.clip.vertical && visible {
         view: f32 = shown.w
         content_height: f32 = element.content_size.y
         if content_height > view + LAYOUT_EPSILON {
