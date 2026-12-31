@@ -35,6 +35,7 @@ sceneInstall :: proc() {
         multisampled = proc() -> bool { return rk.SceneMultisampled(&scene_drawer) },
         prepassed = proc() -> bool { return rk.ScenePrepassed(&scene_drawer) },
         light_shadows = proc() -> bool { return rk.SceneLightShadows(&scene_drawer) },
+        light_views = proc() -> int { return rk.SceneLightViewsDrawn(&scene_drawer) },
         wait = proc() { rk.SceneDrawerWait(&scene_drawer) },
         read = proc(pixels: []u8) -> bool { return rk.TargetRead(&scene_drawer.target, pixels, true) },
     }

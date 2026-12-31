@@ -66,6 +66,7 @@ Model :: struct {
     center:    [3]f32,        // the bounding sphere of the vertices: the shadow map reaches to its far side
     radius:    f32,
     allocator: runtime.Allocator,
+    pose_version: u32,        // counts `ModelPose` calls: the scene drawer redraws the light views when it changes
 }
 
 SKY_GLSL :: #load("shaders/model_sky.glsl", string)
@@ -320,6 +321,7 @@ textureUpload :: proc(image: rtex.Texture) -> k2.Texture {
 // memory); the bounds for the shadow map and the blend order follow. The winding chosen at the upload stays.
 ModelPose :: proc(model: ^Model, vertices: []rmesh.Vertex) {
     if len(vertices) == 0 { return }
+    model.pose_version += 1
     low, high: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
     for &chunk in model.chunks {
         posed: []k2.R3d_Vertex = make([]k2.R3d_Vertex, len(chunk.sources), context.temp_allocator)
