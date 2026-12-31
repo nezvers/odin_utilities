@@ -440,7 +440,7 @@ UiButton :: proc(ctx: ^Context, name: string, size: Size = {}, disabled: bool = 
 }
 
 // A box that is on or off. True in the frame it was flipped.
-UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, disabled: bool = false) -> (changed: bool) {
+UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, disabled: bool = false, text: string = "", style: ^ToggleStyle = nil) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     _ = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -449,9 +449,14 @@ UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, dis
         changed = true
     }
     metrics: ^Metrics = &ctx.style.metrics
-    shown: string = IdSplitName(name)
+    shown: string = text if text != "" else IdSplitName(name)
     flags: Flags = {}
     if value^ { flags += {.ON} }
+    if .TOGGLE in ctx.style.parts.kinds {
+        state: ToggleState = toggleStateMake(ctx, id, shown, value^, size, disabled, flags, style)
+        ToggleLayout(ctx, &state)
+        return
+    }
     if disabled { flags += {.DISABLED} }
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
     // a square for the box, then the name
@@ -470,7 +475,7 @@ UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, dis
 // The style gets value 0..1, the real number (`actual`) and its text made with `format`. Dragging with Shift held moves the value at a tenth of the speed (KNOB_FINE_FACTOR, from
 // where it is, not to the pointer, until the button goes up); with a `default_value` a Ctrl + click sets it.
 // `text` is shown in place of the formatted number, for a slider over a position whose value reads differently ("-3.0 dB", "1.2 kHz"); it is copied, so it may be a local buffer.
-UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.2f", disabled: bool = false, default_value: Maybe(f32) = nil, text: string = "") -> (changed: bool) {
+UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.2f", disabled: bool = false, default_value: Maybe(f32) = nil, text: string = "", style: ^SliderStyle = nil) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -529,6 +534,15 @@ UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, max
     } else if format != "" {
         shown = UiFormat(ctx, format, value^)
     }
+    if .SLIDER in ctx.style.parts.kinds {
+        widget: WidgetPart = {
+            id = id, kind = .SLIDER, name = IdSplitName(name), text = shown, size = size, disabled = disabled, cursor = .RESIZE_HORIZONTAL,
+            value = normalized, actual = value^, minimum = minimum, maximum = maximum,
+        }
+        slider: SliderState = sliderStateMake(ctx, widget, style)
+        SliderLayout(ctx, &slider)
+        return
+    }
     ElementOpen(ctx, {
         id = id,
         layout = {size = widgetSize(size, metrics.control_width, metrics.control_height)},
@@ -545,11 +559,20 @@ UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, max
 }
 
 // Shows how far something is: `value` between `minimum` and `maximum`. Nothing to click.
-UiProgress :: proc(ctx: ^Context, name: string, value: f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.0f") {
+UiProgress :: proc(ctx: ^Context, name: string, value: f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.0f", style: ^ProgressStyle = nil) {
     metrics: ^Metrics = &ctx.style.metrics
     range: f32 = maximum - minimum
     normalized: f32 = 0
     if range != 0 { normalized = clamp((value - minimum) / range, 0, 1) }
+    if .PROGRESS in ctx.style.parts.kinds {
+        widget: WidgetPart = {
+            id = UiId(ctx, name), kind = .PROGRESS, name = IdSplitName(name), text = UiFormat(ctx, format, value), size = size, passive = true,
+            value = normalized, actual = value, minimum = minimum, maximum = maximum,
+        }
+        progress: ProgressState = progressStateMake(ctx, widget, style)
+        ProgressLayout(ctx, &progress)
+        return
+    }
     ElementOpen(ctx, {
         id = UiId(ctx, name),
         layout = {size = widgetSize(size, metrics.control_width, metrics.control_height * 0.75)},

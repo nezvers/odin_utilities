@@ -758,10 +758,7 @@ IconAndLabel :: proc(painter: ^Painter, info: ^ui.DrawInfo, ink: ui.Color, face:
 }
 
 DrawButton :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
-    if info.part.base != nil {
-        DrawPartBox(ctx, info)      // the button is made of parts: this is its box
-        return
-    }
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     fill, ink, border := ButtonColors(theme, info)
@@ -772,6 +769,7 @@ DrawButton :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // A check box: a small box on the left that fills with the accent and gets a check mark, the name next to it
 DrawToggle :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     side: f32 = min(info.rect.w, 18)
@@ -797,6 +795,7 @@ DrawToggle :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // A slider is a well that fills up to the value, with its name and its number in it. With the tag "thin" it is a line with a round handle.
 DrawSlider :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     rect: ui.Rect = info.rect
@@ -829,6 +828,7 @@ DrawSlider :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // A progress bar: a well with the fill in the accent and the name on it. With the tag "thin" it is a line.
 DrawProgress :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     rect: ui.Rect = info.rect
@@ -1000,6 +1000,7 @@ DrawCollapsing :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 DrawRadio :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     side: f32 = min(info.rect.w, 18)

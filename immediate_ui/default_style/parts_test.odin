@@ -37,7 +37,7 @@ tapePainter :: proc(tape: ^Tape, theme: Theme) -> Painter {
         theme = theme,
         fill_rect = proc(painter: ^Painter, rect: ui.Rect, color: ui.Color) { tapeAdd(painter, {what = .FILL, rect = rect, color = color}) },
         fill_rounded = proc(painter: ^Painter, rect: ui.Rect, radius: f32, color: ui.Color) { tapeAdd(painter, {what = .FILL, rect = rect, radius = radius, color = color}) },
-        draw_text = proc(painter: ^Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) { tapeAdd(painter, {what = .TEXT, rect = {position.x, position.y, size, 0}, color = color, face = painter.face}) },
+        draw_text = proc(painter: ^Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) { if text != "" { tapeAdd(painter, {what = .TEXT, rect = {position.x, position.y, size, 0}, color = color, face = painter.face}) } },
         // every face is as wide: the whole button gave itself the width of its label in the regular face and drew it in the strong one, the parts measure what they draw
         measure_text = proc(painter: ^Painter, text: string, size: f32) -> ui.Vec2 { return {f32(len(text)) * size * 0.5, size} },
         draw_icon = proc(painter: ^Painter, icon: icons.Icon, rect: ui.Rect, color: ui.Color) { tapeAdd(painter, {what = .ICON, rect = rect, color = color}) },
@@ -52,54 +52,135 @@ Scene :: struct {
     tape: Tape,
 }
 
-@(test)
-test_a_button_of_parts_looks_like_the_whole_one :: proc(t: ^testing.T) {
+// Plays `declare` with a style of parts and with one that draws whole widgets, in both themes, with the pointer and a press over one widget after the other (not when `still`): the painter
+// has to be told the same
+@(private = "file")
+sameLook :: proc(t: ^testing.T, declare: proc(ctx: ^ui.Context), still: bool = false, location := #caller_location) {
     looks: [2]ui.Style = {StyleMake(), StyleMake()}
     looks[1].parts.kinds = {}
     for theme in ([]Theme{THEME_DARK, THEME_LIGHT}) {
-        // the labels are text elements: each takes a line of the storage
         scenes: [2]^Scene = {new(Scene), new(Scene)}
         defer { free(scenes[0]); free(scenes[1]) }
         for scene in scenes {
             scene.painter = tapePainter(&scene.tape, theme)
             ui.UiInit(&scene.ctx, &scene.storage, Measure, &scene.painter)
         }
-        point: ui.Vec2
-        for step in 0 ..< 40 {
+        point: ui.Vec2 = {-1, -1}
+        for step in 0 ..< 60 {
             for scene, look in scenes {
                 ctx: ^ui.Context = &scene.ctx
                 scene.tape.count = 0
-                // over one button after the other, every second time pressed
                 ui.UiBegin(ctx, {mouse_position = point, mouse_down = step % 4 == 2, mouse_pressed = step % 4 == 2, mouse_released = step % 4 == 3}, 1.0 / 30, {800, 600}, &looks[look])
-                for tag in ([]string{"plain", "primary", "secondary", "outline", "ghost", "danger"}) {
-                    if ui.UiRow(ctx) {
-                        ui.UiPushTag(ctx, tag)
-                        ui.UiButton(ctx, tag)
-                        ui.UiButton(ctx, "Icon", icon = .FOLDER)
-                        ui.UiButton(ctx, "##only", icon = .FILE)
-                        ui.UiButton(ctx, "Wide", {ui.Fixed(140), ui.Fixed(40)})
-                        ui.UiButton(ctx, "Too long for it", {width = ui.Fixed(60)})
-                        ui.UiButton(ctx, "Off", disabled = true)
-                        ui.UiPopTag(ctx)
-                    }
-                    ui.UiSpacer(ctx, {ui.Fixed(1), ui.Fixed(4)})
-                }
+                declare(ctx)
                 ui.UiEnd(ctx)
+                if !testing.expect_value(t, ctx.problems, ui.Problems{}, loc = location) { return }
                 ui.UiRender(ctx)
             }
             parts, whole: ^Tape = &scenes[0].tape, &scenes[1].tape
-            if !testing.expect_value(t, parts.count, whole.count) { return }
-            for i in 0 ..< parts.count {
+            for i in 0 ..< min(parts.count, whole.count) {
                 a, b: Drawn = whole.calls[i], parts.calls[i]
                 same: bool = a.what == b.what && a.color == b.color && a.face == b.face && abs(a.radius - b.radius) < 0.01
                 for axis in 0 ..< 4 { same &&= abs(a.rect[axis] - b.rect[axis]) < 0.01 }
-                if !testing.expectf(t, same, "step %d, call %d: %v became %v", step, i, a, b) { return }
+                if !testing.expectf(t, same, "step %d, call %d: %v became %v", step, i, a, b, loc = location) { return }
             }
-            // the next button that takes the pointer
-            if step % 4 == 3 {
-                hit: ui.HitBox = scenes[0].ctx.hits[(step / 4 * 3) % scenes[0].ctx.hit_count]
+            if !testing.expect_value(t, parts.count, whole.count, loc = location) { return }
+            // the next widget that takes the pointer
+            if !still && step % 4 == 3 && scenes[0].ctx.hit_count > 0 {
+                hit: ui.HitBox = scenes[0].ctx.hits[(step / 4) % scenes[0].ctx.hit_count]
                 point = {hit.rect.x + 5, hit.rect.y + 5}
             }
         }
     }
+}
+
+@(test)
+test_a_button_of_parts_looks_like_the_whole_one :: proc(t: ^testing.T) {
+    sameLook(t, proc(ctx: ^ui.Context) {
+        for tag in ([]string{"plain", "primary", "secondary", "outline", "ghost", "danger"}) {
+            if ui.UiRow(ctx) {
+                ui.UiPushTag(ctx, tag)
+                ui.UiButton(ctx, tag)
+                ui.UiButton(ctx, ui.UiFormat(ctx, "Icon##%s", tag), icon = .FOLDER)
+                ui.UiButton(ctx, ui.UiFormat(ctx, "##only%s", tag), icon = .FILE)
+                ui.UiButton(ctx, ui.UiFormat(ctx, "Wide##%s", tag), {ui.Fixed(140), ui.Fixed(40)})
+                ui.UiButton(ctx, ui.UiFormat(ctx, "Too long for it##%s", tag), {width = ui.Fixed(60)})
+                ui.UiButton(ctx, ui.UiFormat(ctx, "Off##%s", tag), disabled = true)
+                ui.UiPopTag(ctx)
+            }
+            ui.UiSpacer(ctx, {ui.Fixed(1), ui.Fixed(4)})
+        }
+    })
+}
+
+@(test)
+test_a_check_box_and_a_radio_button_of_parts_look_like_the_whole_ones :: proc(t: ^testing.T) {
+    sameLook(t, proc(ctx: ^ui.Context) {
+        for on, i in ([]bool{false, true}) {
+            value: bool = on
+            chosen: int = i
+            ui.UiToggle(ctx, "Snap##on" if on else "Snap", &value)
+            value = on
+            ui.UiToggle(ctx, "Off##on" if on else "Off", &value, disabled = true)
+            value = on
+            ui.UiToggle(ctx, "Wide##on" if on else "Wide", &value, {width = ui.Fixed(200)})
+            ui.UiRadio(ctx, "Left##on" if on else "Left", &chosen, 1)
+        }
+    })
+}
+
+@(test)
+test_a_slider_of_parts_looks_like_the_whole_one :: proc(t: ^testing.T) {
+    // still: the knob gets a wash of the accent under the pointer, as every other control does; the whole slider tinted it only while it was pressed
+    sameLook(t, proc(ctx: ^ui.Context) {
+        for part, i in ([]f32{0, 0.03, 0.4, 0.97, 1}) {
+            value: f32 = part
+            ui.UiSlider(ctx, ui.UiFormat(ctx, "Attack##%d", i), &value)
+            value = part
+            ui.UiSlider(ctx, ui.UiFormat(ctx, "Low##%d", i), &value, size = {ui.Fixed(120), ui.Fixed(20)}, format = "")
+            value = part
+            ui.UiSlider(ctx, ui.UiFormat(ctx, "Off##%d", i), &value, disabled = true)
+        }
+    }, still = true)
+}
+
+@(test)
+test_a_progress_bar_of_parts_looks_like_the_whole_one :: proc(t: ^testing.T) {
+    sameLook(t, proc(ctx: ^ui.Context) {
+        for part, i in ([]f32{0, 0.03, 0.4, 0.6, 1}) {
+            ui.UiProgress(ctx, ui.UiFormat(ctx, "Loading##%d", i), part)
+            ui.UiProgress(ctx, ui.UiFormat(ctx, "Low##%d", i), part, size = {ui.Grow(), ui.Fixed(12)})
+            ui.UiPushTag(ctx, "thin")
+            ui.UiProgress(ctx, ui.UiFormat(ctx, "Line##%d", i), part)
+            ui.UiPopTag(ctx)
+        }
+    })
+}
+
+// The thin slider has its handle where the pointer is, in the middle of its line
+@(test)
+test_the_handle_of_a_thin_slider_is_where_the_pointer_is :: proc(t: ^testing.T) {
+    style: ui.Style = StyleMake()
+    scene: ^Scene = new(Scene)
+    defer free(scene)
+    scene.painter = tapePainter(&scene.tape, THEME_DARK)
+    ctx: ^ui.Context = &scene.ctx
+    ui.UiInit(ctx, &scene.storage, Measure, &scene.painter)
+    value: f32
+    id: ui.Id
+    for step in 0 ..< 4 {
+        scene.tape.count = 0
+        ui.UiBegin(ctx, {mouse_position = {60, 10}, mouse_down = step == 2, mouse_pressed = step == 2}, 1.0 / 30, {800, 600}, &style)
+        ui.UiPushTag(ctx, "thin")
+        ui.UiSlider(ctx, "Pan", &value, size = {ui.Fixed(160), {}})
+        ui.UiPopTag(ctx)
+        id = ui.UiIdPath("Pan", "room", "grip", "knob")
+        ui.UiEnd(ctx)
+        ui.UiRender(ctx)
+    }
+    row, found := ui.UiElementRect(ctx, ui.UiIdPath("Pan"))
+    testing.expect(t, found && value > 0.2)
+    knob, knob_found := ui.UiElementRect(ctx, id)
+    testing.expect(t, knob_found)
+    testing.expectf(t, abs(knob.x + knob.z * 0.5 - 60) < 0.01, "the handle %v is not at the pointer", knob)
+    testing.expectf(t, abs(knob.y + knob.w * 0.5 - (row.y + row.w * 0.5)) < 0.01, "the handle %v is not on the line of %v", knob, row)
 }

@@ -101,7 +101,7 @@ UiSeparatorText :: proc(ctx: ^Context, name: string) {
 // Choices
 
 // One of several options: `value` is the chosen one, this button is `option`. True in the frame it was chosen.
-UiRadio :: proc(ctx: ^Context, name: string, value: ^int, option: int, size: Size = {}) -> (changed: bool) {
+UiRadio :: proc(ctx: ^Context, name: string, value: ^int, option: int, size: Size = {}, text: string = "", style: ^RadioStyle = nil) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     _ = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id)
@@ -110,7 +110,12 @@ UiRadio :: proc(ctx: ^Context, name: string, value: ^int, option: int, size: Siz
         changed = true
     }
     metrics: ^Metrics = &ctx.style.metrics
-    shown: string = IdSplitName(name)
+    shown: string = text if text != "" else IdSplitName(name)
+    if .RADIO in ctx.style.parts.kinds {
+        state: RadioState = radioStateMake(ctx, id, shown, value^ == option, size, style)
+        RadioLayout(ctx, &state)
+        return
+    }
     ElementOpen(ctx, {
         id = id,
         layout = {size = widgetSize(size, metrics.control_height + metrics.padding.x + textWidth(ctx, shown), metrics.control_height)},

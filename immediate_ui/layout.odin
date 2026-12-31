@@ -118,7 +118,7 @@ elementReset :: proc(element: ^Element) {
 
 @(private)
 limitSizing :: proc(axis: ^SizingAxis) {
-    if axis.kind != .PERCENT && axis.max <= 0 {
+    if axis.kind != .PERCENT && axis.kind != .FIXED && axis.max <= 0 {
         axis.max = INFINITE
     }
 }
@@ -422,6 +422,12 @@ sizeAxisOf :: proc(element: ^Element, x_axis: bool) -> ^f32 {
     return &element.size.x if x_axis else &element.size.y
 }
 
+// A percent of `room`, inside of its limits: `rest` is kept free first, so the minimum wins in a room that is too small for both
+@(private)
+percentSize :: proc(sizing: SizingAxis, room: f32) -> f32 {
+    return max(min(room * sizing.percent, room - sizing.rest), sizing.min)
+}
+
 @(private)
 floatEqual :: proc(a: f32, b: f32) -> bool {
     return abs(a - b) < LAYOUT_EPSILON
@@ -456,7 +462,7 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
             size: ^f32 = sizeAxisOf(child, x_axis)
             #partial switch sizing.kind {
             case .GROW: size^ = max(min(parent_size, sizing.max), child.min_size.x if x_axis else child.min_size.y)
-            case .PERCENT: size^ = parent_size * sizing.percent
+            case .PERCENT: size^ = percentSize(sizing, parent_size)
             }
             aspectUpdate(child)
             continue
@@ -486,7 +492,7 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
         sizing: SizingAxis = sizingOf(child, x_axis)
         if sizing.kind == .PERCENT {
             size: ^f32 = sizeAxisOf(child, x_axis)
-            size^ = (parent_size - padding_and_gaps) * sizing.percent
+            size^ = percentSize(sizing, parent_size - padding_and_gaps)
             if along_axis { inner_content += size^ }
             aspectUpdate(child)
         }
@@ -622,7 +628,7 @@ sizeAxis :: proc(ctx: ^Context, x_axis: bool) {
             parent_size: f32 = sizeAxisOf(&ctx.elements[root.parent], x_axis)^
             #partial switch sizing.kind {
             case .GROW: size^ = parent_size
-            case .PERCENT: size^ = parent_size * sizing.percent
+            case .PERCENT: size^ = percentSize(sizing, parent_size)
             }
         }
         if sizing.kind != .PERCENT {
@@ -1034,8 +1040,8 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         content.y += gap_total
     }
     next: Vec2 = {layout.padding.left, layout.padding.top}
-    // the parts of a widget stay in its middle when it is narrower than they and its padding are (a square button with an icon); other content starts at the padding
-    is_widget: bool = element.id != 0 && element.decl.draw.part.owner == element.id
+    // parts stay in the middle of a box that is smaller than they and its padding are (a square button with an icon, the knob on the thin line of a slider); other content starts at the padding
+    is_part: bool = kind == .PART_BOX || (element.id != 0 && element.decl.draw.part.owner == element.id)
     if layout.direction == .LEFT_TO_RIGHT {
         extra: f32 = inner.x - layout.padding.left - layout.padding.right - content.x
         switch layout.align.x {
@@ -1043,7 +1049,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         case .CENTER: extra *= 0.5
         case .RIGHT:
         }
-        next.x += extra if is_widget && layout.align.x == .CENTER else max(0, extra)
+        next.x += extra if is_part && layout.align.x == .CENTER else max(0, extra)
     } else {
         extra: f32 = inner.y - layout.padding.top - layout.padding.bottom - content.y
         switch layout.align.y {
@@ -1051,7 +1057,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         case .CENTER: extra *= 0.5
         case .BOTTOM:
         }
-        next.y += extra if is_widget && layout.align.y == .CENTER else max(0, extra)
+        next.y += extra if is_part && layout.align.y == .CENTER else max(0, extra)
     }
     element.content_size = {content.x + layout.padding.left + layout.padding.right, content.y + layout.padding.top + layout.padding.bottom}
     state: ^WidgetState = stateFind(ctx, element.id)

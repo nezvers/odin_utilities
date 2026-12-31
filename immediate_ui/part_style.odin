@@ -54,6 +54,7 @@ Paint :: struct {
 PartFlow :: enum u8 { INHERIT, VERTICAL, HORIZONTAL }
 PartAlignX :: enum u8 { INHERIT, LEFT, CENTER, RIGHT }
 PartAlignY :: enum u8 { INHERIT, TOP, CENTER, BOTTOM }
+PartPlace :: enum u8 { INHERIT, FLOW, OVER }          // OVER: out of the flow, on its parent from the top left corner, in the order it is declared
 PartFace :: enum u8 { INHERIT, REGULAR, STRONG, ITALIC, MONO, MONO_STRONG }
 
 // The states of the widget a part belongs to that may have paints of their own; without them the default style mixes them from the normal ones
@@ -66,23 +67,24 @@ PartFields :: bit_set[PartField; u16]
 BoxPaint :: struct {
     fill: Paint,
     border: Paint,
+    wash: Paint,                    // what is mixed into the fill under the pointer and under a press, when `states` has no paint for it
 }
 
 BoxStyle :: struct {
     direction: PartFlow,
     align_x: PartAlignX,            // where the children sit in the room that is left
     align_y: PartAlignY,
+    place: PartPlace,
     zero: PartFields,
     width: SizingAxis,
     height: SizingAxis,
     padding: Padding,
     gap: f32,
     using paint: BoxPaint,
-    wash: Paint,                    // what is mixed into the fill under the pointer and under a press, when `states` has no paint for it
     border_width: f32,              // not set: the one of the theme
-    radius: f32,                    // pixels, not set: the one of the theme
+    radius: f32,                    // pixels, not set: the one of the theme, below zero: that much less than the one of the theme (a box inside of the border of another)
     shadow: f32,                    // strength, 1 is the shadow of a card
-    states: [PartState]BoxPaint,
+    states: [PartState]BoxPaint,    // the border of FOCUS is the ring outside of the box; without one only the outer box of a widget has a ring
 }
 
 TextStyle :: struct {
@@ -120,6 +122,10 @@ VARIANT_NAMES := [ButtonVariant]string{.PLAIN = "", .DANGER = "danger", .PRIMARY
 PartStyles :: struct {
     kinds: bit_set[StyleKind; u128],            // the widgets that are made of parts in this style. A style with a proc of its own for a whole widget takes its kind out: the widget is one element again
     button: [ButtonVariant]ButtonStyle,
+    toggle: ToggleStyle,
+    radio: RadioStyle,
+    slider: [BarVariant]SliderStyle,
+    progress: [BarVariant]ProgressStyle,
 }
 
 // What a part tells the style proc about itself (DrawInfo.part)
@@ -164,6 +170,7 @@ boxOver :: proc(result: ^BoxStyle, over: ^BoxStyle) {
     if over.direction != .INHERIT { result.direction = over.direction }
     if over.align_x != .INHERIT { result.align_x = over.align_x }
     if over.align_y != .INHERIT { result.align_y = over.align_y }
+    if over.place != .INHERIT { result.place = over.place }
     if over.width != {} || .WIDTH in over.zero { result.width = over.width }
     if over.height != {} || .HEIGHT in over.zero { result.height = over.height }
     if over.padding != {} || .PADDING in over.zero { result.padding = over.padding }
@@ -177,6 +184,7 @@ boxOver :: proc(result: ^BoxStyle, over: ^BoxStyle) {
     for state in PartState {
         if PaintIsSet(over.states[state].fill) { result.states[state].fill = over.states[state].fill }
         if PaintIsSet(over.states[state].border) { result.states[state].border = over.states[state].border }
+        if PaintIsSet(over.states[state].wash) { result.states[state].wash = over.states[state].wash }
     }
 }
 
@@ -253,23 +261,37 @@ partScope :: proc(ctx: ^Context) -> (owner: Id, flags: Flags) {
 // ------------------------------------------------------------------------------------------------------------------------
 // The elements of a layout function
 
+// Out of the flow of its parent, when a style says so
+@(private)
+boxAbsolute :: proc(part: BoxPart) -> Absolute {
+    place: PartPlace
+    if part.base != nil { place = part.base.place }
+    if part.own != nil && part.own.place != .INHERIT { place = part.own.place }
+    return {enabled = place == .OVER}
+}
+
 // A box with children: a column unless its style says otherwise, nothing drawn unless its style has a fill, a border or a shadow. `base` is for the parts of a widget.
+// `size` is a size that changes while the program runs (the fill of a bar): it wins over the styles.
 @(deferred_in = UiContainerEnd)
-UiContainer :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil) -> bool {
-    return UiContainerOpen(ctx, name, style, base)
+UiContainer :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil, size: Size = {}) -> bool {
+    return UiContainerOpen(ctx, name, style, base, size)
 }
 
 // UiContainer without the close at the end of the block: an ElementClose has to follow its children
-UiContainerOpen :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil) -> bool {
+UiContainerOpen :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil, size: Size = {}) -> bool {
     owner, flags := partScope(ctx)
+    layout: Layout = boxLayout({style, base}, {}, {}, {}, 0)
+    if size.width != {} { layout.size.width = size.width }
+    if size.height != {} { layout.size.height = size.height }
     return ElementOpen(ctx, {
         id = UiId(ctx, name) if name != "" else 0,
-        layout = boxLayout({style, base}, {}, {}, {}, 0),
+        layout = layout,
+        absolute = boxAbsolute({style, base}),
         draw = {kind = .PART_BOX, name = IdSplitName(name), flags = flags, part = {owner, style, base}},
     })
 }
 
-UiContainerEnd :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil) {
+UiContainerEnd :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil, size: Size = {}) {
     ElementClose(ctx)
 }
 
@@ -329,6 +351,10 @@ WidgetPart :: struct {
     disabled: bool,
     flags: Flags,
     cursor: Cursor,
+    passive: bool,                  // it only shows something: the pointer and the keyboard pass it
+    // what a screen reader and a script read of it (DrawInfo)
+    text: string,
+    value, actual, minimum, maximum: f32,
 }
 
 // The outer box of a widget: it takes the pointer, and everything declared inside is a part of the widget
@@ -343,9 +369,12 @@ UiWidget :: proc(ctx: ^Context, widget: ^WidgetPart, box: BoxPart) -> bool {
     return ElementOpen(ctx, {
         id = widget.id,
         layout = layout,
-        hit = {} if widget.disabled else {.INTERACTIVE},
+        hit = {} if widget.disabled || widget.passive else {.INTERACTIVE},
         cursor = widget.cursor,
-        draw = {kind = widget.kind, name = widget.name, font_size = metrics.font_size, flags = flags, part = {widget.id, box.own, box.base}},
+        draw = {
+            kind = widget.kind, name = widget.name, text = widget.text, font_size = metrics.font_size, flags = flags, part = {widget.id, box.own, box.base},
+            value = widget.value, actual = widget.actual, minimum = widget.minimum, maximum = widget.maximum,
+        },
     })
 }
 

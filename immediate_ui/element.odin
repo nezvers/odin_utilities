@@ -38,7 +38,7 @@ SizingKind :: enum u8 {
     FIT,        // as big as the children (or the text) need, between min and max
     GROW,       // takes what the parent has left, between min and max
     FIXED,      // exactly this
-    PERCENT,    // a part of the parent (0..1) after its padding and gaps
+    PERCENT,    // a part of the parent (0..1) after its padding and gaps, at least `min`, and at least `rest` of the parent is left over
 }
 
 SizingAxis :: struct {
@@ -46,6 +46,7 @@ SizingAxis :: struct {
     min: f32,
     max: f32,           // 0 means no limit
     percent: f32,
+    rest: f32,          // PERCENT only: the fill of a slider stops this far from the end
     shrink: i8,         // when the container is too small: the elements with the lowest number shrink first, the others only once those are at their minimum (default 0)
 }
 
