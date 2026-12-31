@@ -97,6 +97,10 @@ void main() {
 	v_color = fetch_instance(gl_InstanceID, 3);
 	v_material = fetch_instance(gl_InstanceID, 5);
 	gl_Position = view_proj * vec4(world, 1.0);
+#if defined(R_TILE_CLEAR)
+	// the clear of a tile (KIND_TRIANGLE's mesh, one corner of a triangle that covers the tile a vertex): x is divided by the remap's aspect factor
+	gl_Position = vec4((a_position.y * 4.0 - 1.0) * material_user[0].w / material_user[0].z, a_position.z * 4.0 - 1.0, 0.0, 1.0);
+#endif
 #if defined(R_LIGHT_VIEW)
 	r_light_remap();
 #endif
@@ -246,6 +250,10 @@ void main() {
 	if (any(greaterThan(abs(v_light_clip.xy), vec2(v_light_clip.z)))) {
 		discard;
 	}
+#if defined(R_TILE_CLEAR)
+	frag_color = vec4(0.0);
+	return;
+#endif
 	// the view of a local light: the camera is the light, the colour is the distance of the surface from it
 	vec3 light_pos = camera_position.xyz;
 	float light_dist = length(v_world - light_pos);

@@ -47,6 +47,84 @@ LightShadowKey :: proc(scene: ^Scene, s: LightShadows, extra: u64) -> u64 {
     return h if h != 0 else 1
 }
 
+// What can cast into a view: a bounding sphere of a caster that is not an instance of the scene (a model), and a word that changes with
+// its transform and pose
+LightCaster :: struct {
+    centre: Vec3,
+    radius: f32,
+    key:    u64,
+}
+
+// A bounding sphere of an instance: the cube's rows give its corners at most sqrt 3 times the rows' norm away, the triangle's rows are its corners
+InstanceBounds :: proc "contextless" (kind: Kind, i: Instance) -> (centre: Vec3, radius: f32) {
+    switch kind {
+    case .TRIANGLE:
+        centre = (Vec3{i.row0.x, i.row0.y, i.row0.z} + Vec3{i.row1.x, i.row1.y, i.row1.z} + Vec3{i.row2.x, i.row2.y, i.row2.z}) / 3
+        for row in ([3][4]f32{i.row0, i.row1, i.row2}) {
+            d: Vec3 = Vec3{row.x, row.y, row.z} - centre
+            radius = max(radius, math.sqrt(dot(d, d)))
+        }
+    case .CUBE:
+        centre = {i.row0.w, i.row1.w, i.row2.w}
+        sum: f32
+        for row in ([3][4]f32{i.row0, i.row1, i.row2}) { sum += row.x * row.x + row.y * row.y + row.z * row.z }
+        radius = math.sqrt(3 * sum)
+    case .SPHERE:
+        centre = {i.row0.w, i.row1.w, i.row2.w}
+        radius = i.params.x
+    case .CAPSULE:
+        centre = {i.row0.w, i.row1.w, i.row2.w}
+        radius = i.params.x + i.params.y
+    }
+    return
+}
+
+// A sphere that touches the volume of a view's world to clip matrix (its six planes, with a little margin): a caster that can show in the view
+LightViewSees :: proc "contextless" (clip: matrix[4, 4]f32, centre: Vec3, radius: f32) -> bool {
+    r3: [4]f32 = {clip[3, 0], clip[3, 1], clip[3, 2], clip[3, 3]}
+    for axis in 0 ..< 3 {
+        row: [4]f32 = {clip[axis, 0], clip[axis, 1], clip[axis, 2], clip[axis, 3]}
+        for sign in ([2]f32{1, -1}) {
+            if axis == 2 && sign > 0 { continue }   // no near plane: the side planes already cull what is behind the eye (their w is negative there)
+            p: [4]f32
+            for k in 0 ..< 4 { p[k] = r3[k] + sign * row[k] }
+            len: f32 = math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2])
+            if p[0] * centre.x + p[1] * centre.y + p[2] * centre.z + p[3] < -(radius + 0.5) * len { return false }
+        }
+    }
+    return true
+}
+
+// One fingerprint a view: its matrix, the opaque instances and `casters` that can show in it, and `extra`. A view whose key stays is
+// kept when another one changed, so a model that walks on one side of a lamp redraws only the views that look that way. Never 0.
+LightShadowViewKeys :: proc(scene: ^Scene, s: LightShadows, casters: []LightCaster, extra: u64, keys: ^[LIGHT_SHADOW_VIEWS_MAX]u64) {
+    mix :: proc "contextless" (h: u64, word: u64) -> u64 {
+        x: u64 = (h ~ word) * 0x100000001b3
+        return x ~ (x >> 29)
+    }
+    for v in 0 ..< s.count {
+        view: LightShadowView = s.views[v]
+        h: u64 = 0xcbf29ce484222325
+        words: [^]u64 = cast([^]u64)&view
+        for i in 0 ..< size_of(LightShadowView) / 8 { h = mix(h, words[i]) }
+        for kind in Kind {
+            opaque, _ := SceneInstances(scene, kind)
+            for k in 0 ..< len(opaque) {
+                c, r := InstanceBounds(kind, opaque[k])
+                if !LightViewSees(view.clip, c, r) { continue }
+                iw: [^]u64 = cast([^]u64)&opaque[k]
+                h = mix(h, u64(k))
+                for i in 0 ..< size_of(Instance) / 8 { h = mix(h, iw[i]) }
+            }
+        }
+        for c in casters {
+            if LightViewSees(view.clip, c.centre, c.radius) { h = mix(h, c.key) }
+        }
+        h = mix(h, extra)
+        keys[v] = h if h != 0 else 1
+    }
+}
+
 LightShadowView :: struct {
     clip:  matrix[4, 4]f32,   // world to clip (OpenGL depth range)
     light: int,

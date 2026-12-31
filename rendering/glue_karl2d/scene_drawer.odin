@@ -120,8 +120,12 @@ SceneDrawer :: struct {
     light_casters: [rscene.Kind]k2.R3d_Shader,  // the casters into a local light's view: R_LIGHT_VIEW, the colour is the distance from the light
     light_atlas: RenderTarget,                  // the views side by side (rscene.LightShadowOrigin), 8 bit with the distance from the light packed into the colour; the shapes read it as their emissive map
     light_shadowed: bool,                       // the last SceneDraw drew views
+    light_clear:    k2.R3d_Shader,              // clears one tile of the atlas by a draw that always passes the depth test (R_TILE_CLEAR, R3d_Material.depth_always)
+    light_clear_buffer: k2.R3d_Instance_Buffer,
+    light_view_keys: [rscene.LIGHT_SHADOW_VIEWS_MAX]u64,   // what each view of the atlas shows (rscene.LightShadowViewKeys): a view whose key stays is not drawn again
     light_key:      u64,                        // what the atlas shows (rscene.LightShadowKey), 0 when it holds nothing: an unchanged scene keeps it
     light_key_size: [2]int,
+    light_hook_version: u64,
     light_drawn:    int,                        // views drawn by the last SceneDraw, 0 when the atlas was kept
     depths:      [rscene.Kind]k2.R3d_Shader,   // the prepass of the ambient occlusion: the shape shaders with R_DEPTH_ONLY
     ao:          AmbientOcclusion,
@@ -190,6 +194,13 @@ SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
         r.depths[kind], ok = shader(strings.concatenate({"#define R_DEPTH_ONLY\n", SCENE_KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
         if !ok { return false }
     }
+    clear_ok: bool
+    r.light_clear, clear_ok = shader("#define R_LAYER_CASTER\n#define R_LIGHT_VIEW\n#define R_TILE_CLEAR\n#define KIND_TRIANGLE\n", glsl_body, hlsl_body)
+    if !clear_ok { return false }
+    r.light_clear_buffer, clear_ok = k2.r3d_instance_buffer_create(1, SCENE_INSTANCE_TEXELS)
+    if !clear_ok { return false }
+    clear_rows: [SCENE_INSTANCE_TEXELS][4]f32
+    k2.r3d_instance_buffer_update(r.light_clear_buffer, 0, &clear_rows, 1)
     // a model is one instance of the layer's own layout (`r3d_instance_from_matrix`)
     model_shader :: proc(define, glsl_body, hlsl_body: string) -> (k2.R3d_Shader, bool) {
         return k2.r3d_shader_create({
@@ -267,6 +278,8 @@ SceneDrawerUnload :: proc(r: ^SceneDrawer) {
     for shader in r.light_casters {
         if shader != {} { k2.r3d_shader_destroy(shader) }
     }
+    if r.light_clear != {} { k2.r3d_shader_destroy(r.light_clear) }
+    if r.light_clear_buffer != {} { k2.r3d_instance_buffer_destroy(r.light_clear_buffer) }
     TargetUnload(&r.light_atlas)
     AoUnload(&r.ao)
     OverlaysUnload(&r.edges)
@@ -372,11 +385,12 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneM
 // (a perspective view; the casters write their distance from it, packed into the colour) into the view's tile of one atlas target: the layer has no
 // viewport, so the casters' vertex shader moves the clip position into the tile (`R_LIGHT_VIEW`, material.user[0]). Models cast too (scene_models.odin).
 @(private)
-sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, model_count: int, frame: rscene.Frame, s: rscene.LightShadows) {
+sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, model_count: int, frame: rscene.Frame, s: rscene.LightShadows, redraw: [rscene.LIGHT_SHADOW_VIEWS_MAX]bool, whole: bool) {
     atlas: [2]int = r.light_atlas.size
     k2.set_render_texture(r.light_atlas.texture)
-    k2.clear({0, 0, 0, 0})
+    if whole { k2.clear({0, 0, 0, 0}) }
     for v in 0 ..< s.count {
+        if !redraw[v] { continue }
         view: rscene.LightShadowView = s.views[v]
         light: rscene.Light = frame.lights[view.light]
         camera: k2.R3d_Camera = {
@@ -385,6 +399,16 @@ sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []S
         }
         origin: [2]int = rscene.LightShadowOrigin(v)
         k2.r3d_begin_scene(camera, k2.r3d_environment_default())
+        if !whole {
+            // only this view is drawn again: its tile goes back to the cleared colour and the far depth, the other tiles stay
+            clear: k2.R3d_Material = k2.r3d_material_default()
+            clear.shader = r.light_clear
+            clear.unlit = true
+            clear.double_sided = true
+            clear.depth_always = true
+            clear.user[0] = {f32(origin.x), f32(origin.y), f32(atlas.x), f32(atlas.y)}
+            k2.r3d_draw_buffer(r.triangle, clear, r.light_clear_buffer, 1)
+        }
         for kind in rscene.Kind {
             opaque, _ := rscene.SceneInstances(scene, kind)
             if len(opaque) == 0 { continue }
@@ -652,8 +676,22 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         key: u64 = rscene.LightShadowKey(scene, light_shadows, sceneModelsLightKey(models[:model_count]) ~ r.hook.light_version * 0x9E3779B97F4A7C15)
         hook_moves: bool = r.hook.light_cast && r.hook.light_version == 0
         if key != r.light_key || r.light_atlas.size != r.light_key_size || hook_moves {
-            sceneDrawLightShadows(r, scene, models, model_count, frame, light_shadows)
-            r.light_key, r.light_key_size, r.light_drawn = key, r.light_atlas.size, light_shadows.count
+            // a view whose own key stayed keeps its tile (the hook's casts are in no key: the whole atlas when it moves or it changed its version)
+            caster_store: [SCENE_MODELS_MAX]rscene.LightCaster
+            view_keys: [rscene.LIGHT_SHADOW_VIEWS_MAX]u64
+            rscene.LightShadowViewKeys(scene, light_shadows, sceneModelsLightCasters(models[:model_count], caster_store[:]), r.hook.light_version * 0x9E3779B97F4A7C15, &view_keys)
+            whole: bool = r.light_key == 0 || r.light_atlas.size != r.light_key_size || hook_moves || r.hook.light_cast && r.hook.light_version != r.light_hook_version
+            redraw: [rscene.LIGHT_SHADOW_VIEWS_MAX]bool
+            drawn: int
+            for v in 0 ..< light_shadows.count {
+                redraw[v] = whole || view_keys[v] != r.light_view_keys[v]
+                if redraw[v] { drawn += 1 }
+            }
+            // every view again: the clear of the whole target is cheaper than a clear by a draw for each
+            whole = whole || drawn == light_shadows.count
+            sceneDrawLightShadows(r, scene, models, model_count, frame, light_shadows, redraw, whole)
+            r.light_view_keys = view_keys
+            r.light_key, r.light_key_size, r.light_drawn, r.light_hook_version = key, r.light_atlas.size, drawn, r.hook.light_version
         }
     }
     k2.set_render_texture(r.tone.scene.texture if hdr else r.target.texture)

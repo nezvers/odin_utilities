@@ -72,16 +72,24 @@ ShadowMapUnload :: proc(m: ^ShadowMap) {
 
 // Draws what is batched, keeps the current framebuffer and viewport, binds the map with its whole viewport, clears it to the far depth and turns on the
 // depth test and depth writes (left on by End: the caller turns them off when it wants). False (and nothing changed) when the map has no framebuffer.
-ShadowMapBegin :: proc(m: ^ShadowMap) -> bool {
+ShadowMapBegin :: proc(m: ^ShadowMap, clear: bool = true) -> bool {
     if m.framebuffer == 0 { return false }
     rlgl.DrawRenderBatchActive()
     m.saved_framebuffer, m.saved_viewport = currentTarget()
     rlgl.EnableFramebuffer(m.framebuffer)
     rlgl.Viewport(0, 0, i32(m.size), i32(m.height))
     rlgl.EnableDepthMask()
-    rlgl.ClearScreenBuffers()
+    if clear { rlgl.ClearScreenBuffers() }
     rlgl.EnableDepthTest()
     return true
+}
+
+// Clears a rectangle of the map (colour and depth) and nothing else: a view of a map that holds several is made again while the others stay
+ShadowMapClearRect :: proc(m: ^ShadowMap, x, y, width, height: int) {
+    rlgl.EnableScissorTest()
+    rlgl.Scissor(i32(x), i32(y), i32(width), i32(height))
+    rlgl.ClearScreenBuffers()
+    rlgl.DisableScissorTest()
 }
 
 // The viewport of cascade `c` of `count`: the whole map for one, else its quadrant
