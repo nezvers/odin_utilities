@@ -32,6 +32,19 @@ VARYING vec3 v_light_clip;
 
 #ifdef R3D_VERTEX
 
+#if defined(R_LIGHT_VIEW)
+// The view of a local light is drawn into its tile of the atlas (the layer has no viewport): material_user[0] = tile origin x and y in texels,
+// atlas width and height. The layer's camera takes the aspect of the atlas, the view needs a square one.
+void r_light_remap() {
+	vec4 tile = material_user[0];
+	gl_Position.x *= tile.z / tile.w;
+	v_light_clip = vec3(gl_Position.xy, gl_Position.w);
+	float tile_size = 1024.0;
+	gl_Position.xy = gl_Position.xy * vec2(tile_size / tile.z, tile_size / tile.w)
+		+ gl_Position.w * vec2(tile_size / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - tile_size / tile.w - 2.0 * tile.y / tile.w);
+}
+#endif
+
 void main() {
 #if defined(KIND_MODEL)
 	vec4 m0 = fetch_instance(gl_InstanceID, 0);
@@ -41,6 +54,9 @@ void main() {
 	v_normal = transform_direction(m0, m1, m2, a_normal);
 	v_uv = a_uv;
 	gl_Position = view_proj * vec4(v_world, 1.0);
+#if defined(R_LIGHT_VIEW)
+	r_light_remap();
+#endif
 	return;
 #endif
 #if defined(KIND_SKY)
@@ -78,14 +94,7 @@ void main() {
 	v_material = fetch_instance(gl_InstanceID, 5);
 	gl_Position = view_proj * vec4(world, 1.0);
 #if defined(R_LIGHT_VIEW)
-	// the view of a local light is drawn into its tile of the atlas: material_user[0] = tile origin x and y in texels, atlas width and height
-	// the layer's camera takes the aspect of the atlas, the view needs a square one
-	vec4 tile = material_user[0];
-	gl_Position.x *= tile.z / tile.w;
-	v_light_clip = vec3(gl_Position.xy, gl_Position.w);
-	float tile_size = 1024.0;
-	gl_Position.xy = gl_Position.xy * vec2(tile_size / tile.z, tile_size / tile.w)
-		+ gl_Position.w * vec2(tile_size / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - tile_size / tile.w - 2.0 * tile.y / tile.w);
+	r_light_remap();
 #endif
 }
 
@@ -128,20 +137,29 @@ vec4 r_light_pack(float d) {
 	e -= e.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0);
 	return vec4(e, 1.0);
 }
-#if !defined(KIND_MODEL)
+// The atlas of the light views: the emissive map of a shape; a model's part has its own emissive map, so the glue puts the atlas in its occlusion map
+// (occlusion strength tiny: the part's shading does not read it) when the part has none, and says so in material_user[2].w; other parts are lit
+#if defined(KIND_MODEL)
+#define R_LIGHT_ATLAS occlusion_tex
+#else
+#define R_LIGHT_ATLAS emissive_tex
+#endif
 // The shadows of the local lights (rendering/scene light_shadow.odin): the views' distances from the light, copied side by side into the
 // emissive map (a float target, row 0 on top, 0 where nothing was drawn); a manual compare of the four texels around the pixel, weighted
 // bilinearly, since a layer texture is no comparison sampler. `dist` is the distance of the moved pixel from the light.
 #define R_LIGHT_SHADOW_TAP r_light_tap
 float r_light_lit(ivec2 at, ivec2 origin, int size, float dist, float bias) {
-	vec3 e = texelFetch(emissive_tex, origin + clamp(at, ivec2(0), ivec2(size - 1)), 0).rgb;
+	vec3 e = texelFetch(R_LIGHT_ATLAS, origin + clamp(at, ivec2(0), ivec2(size - 1)), 0).rgb;
 	float stored = dot(e, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0)) * R_LIGHT_DIST_MAX;
 	return (stored <= 0.0 || dist <= stored + bias) ? 1.0 : 0.0;
 }
 float r_light_tap(vec2 uv, float ref, float dist, ivec2 origin, int size) {
+#if defined(KIND_MODEL)
+	if (material_user[2].w < 0.5) { return 1.0; }
+#endif
 #ifdef R_LIGHT_ATLAS_UP
 	// rows count from the bottom of the atlas: the view's tile is mirrored with it
-	origin.y = textureSize(emissive_tex, 0).y - size - origin.y;
+	origin.y = textureSize(R_LIGHT_ATLAS, 0).y - size - origin.y;
 	vec2 p = uv * float(size) - 0.5;
 #else
 	vec2 p = vec2(uv.x, 1.0 - uv.y) * float(size) - 0.5;
@@ -153,7 +171,6 @@ float r_light_tap(vec2 uv, float ref, float dist, ivec2 origin, int size) {
 	float b = mix(r_light_lit(at + ivec2(0, 1), origin, size, dist, bias), r_light_lit(at + ivec2(1, 1), origin, size, dist, bias), f.x);
 	return mix(a, b, f.y);
 }
-#endif
 
 float r_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size);
 
@@ -220,6 +237,12 @@ void main() {
 	// the view of a local light: the camera is the light, the colour is the distance of the surface from it
 	vec3 light_pos = camera_position.xyz;
 	float light_dist = length(v_world - light_pos);
+#if defined(KIND_MODEL)
+	// a Mask part is cut by its alpha
+	vec4 cut = tint;
+	if (flags.x > 0.5) { cut *= vec4(1.0, 1.0, 1.0, texture(albedo_tex, v_uv).a); }
+	if (flags.z > 0.0 && cut.a < flags.z) { discard; }
+#endif
 #endif
 #if defined(KIND_SPHERE) || defined(KIND_CAPSULE)
 #if defined(R_LIGHT_VIEW)

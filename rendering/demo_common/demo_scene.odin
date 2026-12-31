@@ -57,6 +57,7 @@ TORUS_MINOR :: 24
 ADVENTURER :: #load("../../assets/gltf/Adventurer.glb")
 ADVENTURER_HEIGHT :: 1.7       // scaled to this height
 ADVENTURER_AT :: Vec3{-0.4, 0, 3.6}
+ADVENTURER_BY_LAMP :: Vec3{3.0, 0, -1.3}   // the move that puts him next to the lamp (LAMP), for the check of the lamp shadows on a model
 ADVENTURER_WALK :: "CharacterArmature|Walk"
 ADVENTURER_YAW :: 0.9          // turned toward the camera's side
 MODEL_TORUS_WIDTH :: 1.3
@@ -254,6 +255,14 @@ modelsLoad :: proc() {
         }
     }
     free_all(context.temp_allocator)
+}
+
+// Moves the Adventurer by `by` (world units), his transform keeps its scale and turn
+moveAdventurer :: proc(by: Vec3) {
+    m: ^SceneModelData = &state.models[SLOT_ADVENTURER]
+    m.transform[0, 3] += by.x
+    m.transform[1, 3] += by.y
+    m.transform[2, 3] += by.z
 }
 
 // One frame of the Adventurer's walk, on the CPU and to the drawer
@@ -657,6 +666,29 @@ script: []kit.Step = {
     kit.Capture("scene_lamp_shadow"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp_shadow = false; state.lamp_box = false; state.walk_hold = false; return true }, "the lamp's shadows and shapes are taken away"),
+    kit.Wait(2),
+    // a model in the lamp's light: the Adventurer stands under it, the lamp's shadows darken the ground behind him and the side he turns away
+    kit.Check(proc(ctx: ^kit.Context) -> bool { moveAdventurer(ADVENTURER_BY_LAMP); state.walk_hold = true; return true }, "the Adventurer stands by the lamp"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ready() || scene_drawer.read == nil || hookRead(ctx, 3) }, "the picture with the Adventurer by the lamp is read"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp_shadow = true; return true }, "the lamp asks for shadows"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !ready() || scene_drawer.read == nil || scene_drawer.light_shadows == nil || !scene_drawer.light_shadows() { return true }
+        if !hookRead(ctx, 6) { return false }
+        darker, lighter: int
+        a, b: []u8 = state.hook_pixels[3], state.hook_pixels[6]
+        for i in 0 ..< len(a) {
+            if int(b[i]) < int(a[i]) - 6 { darker += 1 }
+            if int(b[i]) > int(a[i]) + 2 { lighter += 1 }
+        }
+        fmt.printfln("[DEMO TEST] model lamp shadow: %v bytes darker, %v lighter than without", darker, lighter)
+        return darker > 300 && lighter <= darker / 50
+    }, "the lamp's shadows darken the ground and the Adventurer by the lamp"),
+    kit.Wait(2),
+    kit.Capture("scene_lamp_model"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp_shadow = false; moveAdventurer(-ADVENTURER_BY_LAMP); state.walk_hold = false; return true }, "the Adventurer goes back"),
     kit.Wait(2),
     kit.Tap(.L),
     kit.Wait(2),

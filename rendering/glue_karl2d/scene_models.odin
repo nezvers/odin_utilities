@@ -85,7 +85,13 @@ sceneModelMaterial :: proc(r: ^SceneDrawer, model: ^Model, chunk: Chunk, frame: 
     material.user[0] = {frame.sun_dir.x, frame.sun_dir.y, frame.sun_dir.z, 0}
     material.user[1] = frame.sun
     use_ao: bool = ao && !chunk.blend
-    material.user[2] = {frame.tone.x, frame.tone.y, 1 if use_ao else 0, 0}
+    // the light views' atlas goes where the part has no map of its own (the occlusion map, its strength tiny, so the shading barely reads it): w says it is there
+    light: bool = r.light_shadowed && chunk.occlusion_map == NO_TEXTURE && !chunk.blend
+    if light {
+        material.occlusion_map = r.light_atlas.texture.texture
+        material.occlusion_strength = 1e-7 // the layer turns 0 into 1: this keeps the read (and its effect) far below one 8 bit step
+    }
+    material.user[2] = {frame.tone.x, frame.tone.y, 1 if use_ao else 0, 1 if light else 0}
     if use_ao { material.user_texture = r.ao.result }
     return material
 }
@@ -155,6 +161,24 @@ sceneModelsDraw :: proc(r: ^SceneDrawer, models: []SceneModel, count: int, pass:
                 material.double_sided = true
             }
             k2.r3d_draw_buffer(chunk.mesh if front else chunk.back, material, r.model_buffers[b.model], 1)
+        }
+    }
+}
+
+// The models into a local light's view: their distance from the light into the tile of `tile` (origin, atlas size), parts cut by their alpha
+@(private)
+sceneModelsLightCast :: proc(r: ^SceneDrawer, models: []SceneModel, count: int, tile: [4]f32) {
+    for i in 0 ..< count {
+        model: ^Model = models[i].model
+        for chunk in model.chunks {
+            if chunk.blend { continue }
+            material: k2.R3d_Material = k2.r3d_material_default()
+            chunkMaterial(&material, model^, chunk, false, false)
+            material.shader = r.model_light
+            material.unlit = true
+            material.double_sided = true
+            material.user[0] = tile
+            k2.r3d_draw_buffer(chunk.mesh, material, r.model_buffers[i], 1)
         }
     }
 }
