@@ -28,6 +28,8 @@ log.txt
 /demo_kit/test_settings.txt
 
 immediate_ui/styles/current.style
+# the copy of the example a person works on in the demo
+/immediate_ui/ui_editor/my_example/
 spacetimedb_test_server_*/
 arena_server/
 arena_test_*/

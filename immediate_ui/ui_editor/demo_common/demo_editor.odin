@@ -67,6 +67,7 @@ init :: proc(ctx: ^kit.Context) {
     state.editor.no_disk = scripted(ctx)
     if !scripted(ctx) {
         editor_lib.SettingsLoad(&state.editor)
+        if len(os.args) <= 1 && exampleOpen() { return }
         if len(os.args) > 1 {
             folder, error := os.get_absolute_path(os.args[1], context.temp_allocator)
             if error == nil && editor_lib.EditorOpenFolder(&state.editor, folder) { return }
@@ -77,6 +78,25 @@ init :: proc(ctx: ^kit.Context) {
     editor_lib.EditorAdd(&state.editor, "theme.odin", THEMES)
     editor_lib.EditorAdd(&state.editor, "program.odin", PROGRAM)
     editor_lib.EditorOpened(&state.editor)
+}
+
+// The person works on a copy of the example that is kept, so what is saved is there the next time. It is beside the example: its imports hold and it can be compiled. Delete the folder to start again.
+exampleOpen :: proc() -> bool {
+    folder: string = #directory + "../my_example"
+    if !os.exists(folder) {
+        if !os.exists(#directory + "../example") { return false }          // the program runs somewhere else than it was built
+        if os.make_directory_all(folder) != nil { return false }
+        if !exampleWrite(folder) { return false }
+    }
+    path, error := os.get_absolute_path(folder, context.temp_allocator)
+    return error == nil && editor_lib.EditorOpenFolder(&state.editor, path) && editor_lib.EditorShow(&state.editor, "LoginLayout")
+}
+
+exampleWrite :: proc(folder: string) -> bool {
+    for file in ([][2]string{{"login.odin", LOGIN}, {"settings.odin", SETTINGS}, {"theme.odin", THEMES}, {"program.odin", PROGRAM}}) {
+        if os.write_entire_file(fmt.tprintf("%s/%s", folder, file[0]), transmute([]u8)file[1]) != nil { return false }
+    }
+    return true
 }
 
 finit :: proc(ctx: ^kit.Context) {
@@ -220,9 +240,7 @@ folderOpen :: proc() -> bool {
     base, _ := os.temp_dir(context.temp_allocator)
     state.folder = fmt.aprintf("%s/odin_ui_editor_demo_%d", base, os.get_pid())
     if !os.exists(state.folder) && os.make_directory_all(state.folder) != nil { return false }
-    for file in ([][2]string{{"login.odin", LOGIN}, {"settings.odin", SETTINGS}, {"theme.odin", THEMES}, {"program.odin", PROGRAM}}) {
-        if os.write_entire_file(fmt.tprintf("%s/%s", state.folder, file[0]), transmute([]u8)file[1]) != nil { return false }
-    }
+    if !exampleWrite(state.folder) { return false }
     return editor_lib.EditorOpenFolder(&state.editor, state.folder) && editor_lib.EditorShow(&state.editor, "LoginLayout")
 }
 
@@ -583,7 +601,17 @@ script: []kit.Step = {
     kit.KeyUpStep(.LEFT_CTRL),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !editor_lib.EditorIsDirty(&state.editor) && onDisk("direction = .HORIZONTAL") }, "Save writes the rest"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .THEME_CLOSE); return true }, "the theme is closed"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        place: string = fmt.tprintf("theme.odin:9  in %s", state.folder)
+        place, _ = strings.replace_all(place, "\\", "/", context.temp_allocator)
+        return text(place)
+    }, "the theme says where it is"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        folder: string = strings.clone(state.folder, context.temp_allocator)
+        return editor_lib.EditorOpenFolder(&state.editor, folder) && editor_lib.EditorShow(&state.editor, "LoginLayout")
+    }, "opened again, as by the next start"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.canvas_themes[0].max_radius == 6 && !editor_lib.EditorIsDirty(&state.editor) }, "the theme is as it was left"),
     kit.Wait(3),
 
     // a new theme for one element

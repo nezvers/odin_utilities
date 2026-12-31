@@ -2,7 +2,7 @@
 
 ## Build and run
 ```
-odin run demo_raylib                        # opens the example
+odin run demo_raylib                        # opens a copy of the example (my_example, kept; delete it to start again)
 odin run demo_raylib -- <folder>            # opens the layouts of a project
 odin run demo_karl2d -- <folder>
 odin test . -strict-style -vet
@@ -36,7 +36,7 @@ Inside of a layout: calls of the widgets in the Add panel, calls of other layout
 - **Canvas**: a click selects the part under the pointer (the label of a button), Escape its widget, then the container of it. Drag moves an element, the handles set its size, the wheel zooms, the middle button (or Alt and drag) moves the canvas. **Use** in the bar lets the widgets work instead.
 - **Left**: the layers (drag to move, F2 to rename), what can be added, and the sample values the canvas shows.
 - **Inspector**: direction, alignment, spacing, size and paint of the selected part. The mark at the end of a row says who gives the value: `reset` it is set here (a click takes it away), `shared` the style of all widgets of the kind gives it (a click goes there), `theme` nobody set it and the theme gives it (a click opens the theme at that value), `default` it is how a box is without it. A number is dragged, or typed after a click (Enter keeps it, Escape takes it back). It shows what the canvas draws, also when nobody set it. The small color beside a role leads to that color of the theme.
-- **Themes** (Edit, Themes, or a mark `theme`): the theme that is shown is chosen at the top. Changes are seen on the canvas at once and wait: **Apply** writes them into the theme and saves its file, **Cancel** (**Back** without changes) drops them. **Save as new...** keeps the theme as it was and makes another one with the changes. "Used in" lists where the theme is applied, a click goes there; "Make it the default" gives it to the whole program. File, Save applies what waits too.
+- **Themes** (Edit, Themes, or a mark `theme`): the theme that is shown is chosen at the top, with its file and line under it. Changes are seen on the canvas at once and wait: **Apply** writes them into the theme and saves its file, **Cancel** (**Back** without changes) drops them. **Save as new...** keeps the theme as it was and makes another one with the changes. "Used in" lists where the theme is applied, a click goes there; "Make it the default" gives it to the whole program. File, Save applies what waits too.
 - **Menus**: File, Edit, Insert, View, Build, Help. Every change can be undone, over all files.
 - **Problems**: what the program uses of a layout and does not get any more (a result that is read, an element that is looked up by name), with the file and line. Saving asks first when there is one. A build command (Project settings) shows its errors there too.
 

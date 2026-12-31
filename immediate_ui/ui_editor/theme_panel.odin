@@ -158,7 +158,7 @@ themeWrite :: proc(editor: ^Editor, new_name: string = "", to_disk: bool = true)
     editor.changed = true
     if !to_disk { return true }
     if editor.no_disk || editor.folder == "" {
-        say(editor, "%s is changed. This project has no folder, so no file was written", name)
+        say(editor, "%s is changed in memory only: this project has no folder, so it is lost at the end", name, bad = true)
         return true
     }
     if EditorSave(editor, holder) { say(editor, "%s is saved in %s", name, fileName(holder.path)) }
@@ -277,6 +277,7 @@ themeHead :: proc(editor: ^Editor, ctx: ^ui.Context) {
             }
             if ui.UiDropdown(ctx, "##theme_shown", names[:], &selected, {ui.Grow(), {}}, changed) { editor.edit = {kind = .THEME_OPEN, text = values[selected]} }
         }
+        if row(ctx, "Location") { ui.UiLabelTruncated(ctx, themeLocation(editor)) }
         if ui.UiRow(ctx, {gap = 8}) {
             if ui.UiTagged(ctx, "primary") { if ui.UiButton(ctx, "Apply", {}, !changed) { RequestCommand(editor, .THEME_APPLY) } }
             ui.UiTooltip(ctx, "Writes the changes into the theme and saves its file")
@@ -295,6 +296,20 @@ themeHead :: proc(editor: ^Editor, ctx: ^ui.Context) {
             }
         }
     }
+}
+
+// The file and the line of the theme that is edited. The file first: a long path is cut at its end, and the pointer over it shows all of it.
+@(private)
+themeLocation :: proc(editor: ^Editor) -> string {
+    document, theme := ThemeIn(&editor.project, nil, editor.project.draft.name)
+    if theme == nil {
+        if editor.interpreter.document == nil { return "" }
+        return fmt.tprintf("%s, made by Apply", fileName(editor.interpreter.document.path))
+    }
+    place: string = fmt.tprintf("%s:%d", fileName(document.path), lineOf(document.source, theme.span.start))
+    if editor.folder == "" { return fmt.tprintf("%s, only in memory", place) }
+    folder, _ := strings.replace_all(strings.trim_right(document.path[:len(document.path) - len(fileName(document.path))], "/\\"), "\\", "/", context.temp_allocator)
+    return fmt.tprintf("%s  in %s", place, folder)
 }
 
 @(private)
