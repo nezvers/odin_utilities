@@ -146,9 +146,11 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         described := cross.AndroidDescribe(adb, device)
         if cross.AndroidFirefoxThere(adb, described) {
             fmt.println("Firefox is on the phone already")
-            return 0
+        } else if failed := cross.AndroidFirefoxInstall(adb, described, dir); failed != "" {
+            fmt.eprintln(failed)
+            return 1
         }
-        if failed := cross.AndroidFirefoxInstall(adb, described, dir); failed != "" {
+        if failed := cross.AndroidFirefoxFirstRun(adb, described); failed != "" {
             fmt.eprintln(failed)
             return 1
         }
