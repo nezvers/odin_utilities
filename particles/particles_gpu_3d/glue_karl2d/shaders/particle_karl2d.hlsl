@@ -15,6 +15,7 @@ struct V2P {
 	float2 corner : TEXCOORD5;
 	nointerpolation float size : TEXCOORD6;
 	float3 world : TEXCOORD7;
+	float3 lightclip : TEXCOORD8;
 };
 
 float4 particle_curve(Texture2D atlas, float2 origin, float id, float life) {
@@ -132,10 +133,22 @@ V2P vs_main(VS_IN v) {
 		o.corner = float2(0, 0);
 		o.size = 0;
 		o.world = float3(0, 0, 0);
+		o.lightclip = float3(0, 0, 1);
 		return o;
 	}
 	o.world = world;
 	o.clip = mul(view_proj, float4(world, 1));
+	o.lightclip = float3(0, 0, 1);
+	if (material_user[2].w > 4.5) {
+		// the view of a local light goes into its tile of the atlas as the shapes' casters do: material_user[0].yzw = tile origin x and y,
+		// atlas width; material_user[1].y = atlas height
+		float4 tile = float4(material_user[0].yzw, material_user[1].y);
+		o.clip.x *= tile.z / tile.w;
+		o.lightclip = float3(o.clip.xy, o.clip.w);
+		float tile_size = 1024.0;
+		o.clip.xy = o.clip.xy * float2(tile_size / tile.z, tile_size / tile.w)
+			+ o.clip.w * float2(tile_size / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - tile_size / tile.w - 2.0 * tile.y / tile.w);
+	}
 	o.uv = uv;
 	o.colour = colour;
 	o.additive = additive;
@@ -156,6 +169,14 @@ float4 ps_main(V2P i) : SV_Target {
 	if (material_user[2].w > 3.5) {
 		// a shadow cascade (the layer's camera is the light): only the solid blended part writes depth
 		if (c.a * (1.0 - i.additive) < material_user[1].x) discard;
+		if (material_user[2].w > 4.5) {
+			// a light's view: only what falls in the tile counts, the colour is the distance from the light (r_light_pack)
+			if (any(abs(i.lightclip.xy) > i.lightclip.z)) discard;
+			float v = clamp(length(i.world - camera_position.xyz) / 1024.0, 0.0, 0.99999);
+			float3 e = frac(v * float3(1.0, 255.0, 65025.0));
+			e -= e.yzz * float3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+			return float4(e, 1.0);
+		}
 		return float4(0, 0, 0, 0);
 	}
 	if (material_user[1].z > 0.5) {

@@ -67,6 +67,10 @@ SceneStage :: enum {
                     // `view.depth`: the hook may `set_render_texture` and run scenes (a scene consumes the layer's shadow map, which is why this is first)
     HALF,           // only with `SceneHook.half`: outside any scene, after the shadows of the frame: a scene the hook runs with `view.camera` and
                     // `view.environment` receives the sun's shadow. The drawer sets its own target again after and makes the shadows again for its scene
+    LIGHT_SHADOW,   // once per view of a light's shadow (only when a light asks for shadows and `SceneHook.light_cast`), inside the scene of the view whose
+                    // camera is the light (`view.camera`): the layer has no viewport, so a hook's shader moves the clip position into the view's tile
+                    // (`view.light_tile`) and writes the distance from the light packed into the colour, as the casters of shapes_karl2d.glsl do
+                    // (`R_LIGHT_VIEW`: r_light_remap, r_light_pack, a discard outside the tile). A hook's casters are opaque draws
 }
 
 // What the hook draws with: it is called inside the layer's scene of the target (`r3d_begin_scene` with `camera` and `environment`), so
@@ -83,6 +87,8 @@ SceneHookView :: struct {
     multisampled: bool,
     depth:        k2.Texture,               // the linear view depth of the opaque shapes (R32F, the AO prepass, 0 is the sky) for soft edges; zero when the frame made none
     cascade:      int,                      // stage SHADOW: the cascade being drawn
+    light_view:   int,                      // stage LIGHT_SHADOW: which view of the frame's `LightShadows`
+    light_tile:   [4]f32,                   // and its tile of the atlas: origin x and y in texels, the atlas width and height
 }
 
 // The caller's own draws inside the scene, called once per stage
@@ -91,6 +97,11 @@ SceneHook :: struct {
     data:  rawptr,
     depth: bool,                            // make the linear depth even when neither the occlusion nor overlays ask for it
     half:  bool,                            // call the `.HALF` stage too (it needs `depth`)
+    // the hook casts into the views of the lights' shadows (stage `.LIGHT_SHADOW`). The views are kept while nothing moved (rscene.LightShadowKey),
+    // and the drawer cannot see what the hook draws: `light_version` says it, a number the caller changes whenever what the hook casts
+    // changes; 0 means it always may have, so the views are drawn every frame
+    light_cast:    bool,
+    light_version: u64,
 }
 
 @(private)
@@ -386,6 +397,14 @@ sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []S
             k2.r3d_draw_buffer(mesh, material, r.opaque[kind], len(opaque))
         }
         sceneModelsLightCast(r, models, model_count, {f32(origin.x), f32(origin.y), f32(atlas.x), f32(atlas.y)})
+        if r.hook.draw != nil && r.hook.light_cast {
+            hook_view: SceneHookView = r.hook_view
+            hook_view.stage = .LIGHT_SHADOW
+            hook_view.camera = camera
+            hook_view.light_view = v
+            hook_view.light_tile = {f32(origin.x), f32(origin.y), f32(atlas.x), f32(atlas.y)}
+            r.hook.draw(r.hook.data, hook_view)
+        }
         k2.r3d_end_scene()
     }
     k2.set_render_texture(nil)
@@ -626,8 +645,9 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     }
     r.light_drawn = 0
     if r.light_shadowed {
-        key: u64 = rscene.LightShadowKey(scene, light_shadows, sceneModelsLightKey(models[:model_count]))
-        if key != r.light_key || r.light_atlas.size != r.light_key_size {
+        key: u64 = rscene.LightShadowKey(scene, light_shadows, sceneModelsLightKey(models[:model_count]) ~ r.hook.light_version * 0x9E3779B97F4A7C15)
+        hook_moves: bool = r.hook.light_cast && r.hook.light_version == 0
+        if key != r.light_key || r.light_atlas.size != r.light_key_size || hook_moves {
             sceneDrawLightShadows(r, scene, models, model_count, frame, light_shadows)
             r.light_key, r.light_key_size, r.light_drawn = key, r.light_atlas.size, light_shadows.count
         }

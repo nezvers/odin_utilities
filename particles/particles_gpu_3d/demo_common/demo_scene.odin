@@ -53,7 +53,7 @@ sky_pixels: [rscene.SKY_WIDTH * rscene.SKY_HEIGHT][4]f32
 
 main_ring: [MAIN_CAPACITY]gp.GpuParticle
 smoke_ring: [SMOKE_CAPACITY]gp.GpuParticle
-pixels: [6][VIEW_W * VIEW_H * 4]u8      // the picture with the particles, without them, with the hard cut, and without the sun's shadow on them
+pixels: [8][VIEW_W * VIEW_H * 4]u8      // the picture with the particles, without them, with the hard cut, and without the sun's shadow on them
 
 State :: struct {
     scene:          rscene.Scene,
@@ -72,6 +72,9 @@ State :: struct {
     particles:      bool,   // P: the hook draws the particles
     soft:           bool,   // S: they fade near the shapes, else the hard cut of the depth test
     casting:        bool,   // C: the smoke casts a shadow
+    lamp_smoke:     bool,   // the smoke casts into the lamp's views
+    lamp:           bool,   // a lamp with shadows stands by the smoke (the script turns it on)
+    differ_lamp:    int,    // pixels that the smoke's shadow from the lamp changes
     half:           bool,   // R: the smoke in the half resolution pass
     differ_half:    int,    // pixels that the half resolution pass changes
     shaded:         bool,   // H: the sun's shadow falls on the smoke and the fountain
@@ -152,6 +155,9 @@ yaw_box :: proc(center, size: Vec3, yaw: f32, color, material: [4]f32) -> rscene
 
 IDENTITY :: [3]Vec3{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
 
+// A lamp above and beside the smoke: its shadow is the smoke's on the ground and the plank
+LAMP :: rscene.Light{position = {9.0, 5.0, 1.0}, range = 20, color = {260, 230, 170}, shadow = true}
+
 // The shapes: the crate by the fire and the plank the smoke rises through stand where the effects demo has them (the spawns are shared)
 build_scene :: proc(eye: Vec3) {
     scene: ^rscene.Scene = &state.scene
@@ -176,13 +182,14 @@ draw :: proc(ctx: ^kit.Context) {
     build_scene(eye)
     view: rscene.View = {eye = eye, right = right, up = up, back = -forward, fov = FOV_DEGREES * math.RAD_PER_DEG, near = NEAR, far = FAR}
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
+    if state.lamp { _ = rscene.FrameLightAdd(&state.frame, LAMP) }
     if state.drawer_ready {
         inputs: ParticlesSceneInputs = {
             scene = &state.scene, frame = state.frame, sky = &state.sky, shadow = .CASCADED, ao_auto = &state.ao_auto,
             softness = SOFTNESS if state.soft else 0, thickness = THICKNESS,
             light = rscene.FrameDiffuseLight(state.frame, &state.sky) if state.lit else {},
             sun = rscene.FrameSunDiffuse(state.frame) if state.lit && state.shaded else {},
-            casts = state.casting, half = state.half,
+            casts = state.casting, lamp_casts = state.lamp_smoke, half = state.half,
         }
         if state.particles { inputs.systems = {&state.smoke, &state.main} }
         timed: bool = state.measuring && rscene.CastMeasureBegin(&state.measure, &state.half if MEASURE_HALF else &state.casting)
@@ -299,6 +306,23 @@ script := []kit.Step{
     kit.Tap(.C),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.drawer_ready || !particles_scene_drawer.casts || particles_scene_seen.shadow_casts >= 3 }, "with C the hook cast into the cascades"),
+    // the same smoke in the views of a lamp's shadow
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp = true; state.casting = false; state.lamp_smoke = false; return true }, "a lamp with shadows stands over the smoke, which does not cast into its views"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return read_into(6) }, "the picture with the lamp is read"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp_smoke = true; return true }, "the smoke casts into the lamp's views"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !read_into(7) { return false }
+        if state.drawer_ready && particles_scene_drawer.lamp_casts {
+            state.differ_lamp = differing(6, 7)
+            fmt.printfln("[DEMO TEST] the smoke's shadow from the lamp changes %d pixels (%d view calls)", state.differ_lamp, particles_scene_seen.light_casts)
+            return state.differ_lamp > 30 && particles_scene_seen.light_casts >= 6
+        }
+        return true
+    }, "the smoke shadows the ground and the plank from the lamp"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp = false; state.lamp_smoke = false; state.casting = true; return true }, "the lamp goes away"),
+    kit.Wait(2),
     kit.Tap(.R),
     kit.Wait(2),
     kit.Capture("particles_gpu_3d_scene_half"),

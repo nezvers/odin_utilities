@@ -20,7 +20,7 @@ scene_half: rr.HookHalf
 
 sceneInstall :: proc() {
     demo_common.particles_scene_drawer = {
-        name = "raylib", receives = true, casts = true, halves = rr.AO_AVAILABLE, wait = proc() { rr.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "raylib", receives = true, casts = true, lamp_casts = rr.SHADOWS_AVAILABLE, halves = rr.AO_AVAILABLE, wait = proc() { rr.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rr.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -53,7 +53,7 @@ sceneRender :: proc(inputs: demo_common.ParticlesSceneInputs, width, height: int
     demo_common.particles_scene_seen = {}
     scene_inputs: rr.SceneInputs = {
         scene = inputs.scene, frame = inputs.frame, sky = inputs.sky, shadow = inputs.shadow, ao_auto = inputs.ao_auto,
-        hook = {draw = sceneHookDraw, depth = true},
+        hook = {draw = sceneHookDraw, depth = true, light_cast = true},
     }
     return rr.SceneDraw(&scene_drawer, scene_inputs, width, height, {background.r, background.g, background.b, background.a}), true
 }
@@ -70,6 +70,17 @@ sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
                 if s != nil { gr.DrawerDraw(&scene_particles[i], s, scene_atlas, shade) }
             }
             seen.shadow_casts += 1
+        }
+        return
+    }
+    if view.stage == .LIGHT_SHADOW {
+        // the same smoke casts into the views of a lamp's shadow
+        if scene_frame.lamp_casts {
+            shade: gr.SceneDepth = gr.SceneCastFromHook(view, 0.4)
+            for s, i in scene_frame.systems {
+                if s != nil { gr.DrawerDraw(&scene_particles[i], s, scene_atlas, shade) }
+            }
+            seen.light_casts += 1
         }
         return
     }

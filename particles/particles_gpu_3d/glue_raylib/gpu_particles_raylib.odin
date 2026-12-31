@@ -187,6 +187,8 @@ SceneDepthFromHook :: proc(view: rr.SceneHookView, softness, thickness: f32, lig
 // What the particles draw in the SHADOW stage of rendering's scene drawer (`rr.SceneInputs.hook`): the cascade of `view`, the blended particles
 // whose alpha is at least `cutoff` (smoke at 0.4 casts its core; additive ones such as fire cast nothing), billboards facing the camera.
 SceneCastFromHook :: proc(view: rr.SceneHookView, cutoff: f32) -> SceneDepth {
+    // a light's view (`.LIGHT_SHADOW`) is a perspective matrix that already gives clip and depth
+    if view.stage == .LIGHT_SHADOW { return {casting = true, cast_cutoff = cutoff, cast_matrix = rl.Matrix(view.light_clip)} }
     r0, r1, r2 := view.light[0], view.light[1], view.light[2]
     // the rows as the shapes' casters take them: clip xy = r0, r1 . world, depth 2 z - 1
     m: matrix[4, 4]f32 = {
