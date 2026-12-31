@@ -25,11 +25,14 @@ poisonProc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int,
 
 @(private = "file")
 stale_text: bool
+@(private = "file")
+bad_format: bool        // a text with a mark of fmt in it: an argument too many or too few
 
 // The headless backend measures and does not look at the letters: this one reads them, as a window does
 @(private = "file")
 textCheck :: proc(backend: ^kit.Backend, font: kit.Font, text: string, position: kit.Vec2, size: f32, color: kit.Color) {
     if strings.index_byte(text, FREED) >= 0 || strings.index_byte(text, 0) >= 0 { stale_text = true }
+    if strings.contains(text, "%!") { bad_format = true }
 }
 
 // Every edit frees what was read from the source and reads it again. No label of the frame may still point there when it is drawn.
@@ -43,7 +46,7 @@ test_no_text_is_drawn_after_its_memory_was_freed :: proc(t: ^testing.T) {
     backend: kit.Backend
     kit.HeadlessInit(&backend, &state)
     backend.draw_text_font = textCheck
-    stale_text = false
+    stale_text, bad_format = false, false
     for demo in demos { kit.TestDemo(demo, &backend) }
     testing.expect(t, !stale_text, "a text of the script was drawn after an edit freed it")
     // and what nobody thought of
@@ -55,6 +58,7 @@ test_no_text_is_drawn_after_its_memory_was_freed :: proc(t: ^testing.T) {
         random.script = script[:]
         kit.TestDemo(random, &backend)
     }
+    testing.expect(t, !bad_format, "a text was made with a wrong format")
     testing.expect(t, !stale_text, "a text was drawn after an edit freed it")
 }
 

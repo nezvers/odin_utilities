@@ -52,6 +52,18 @@
             }
         },
         {
+            "label": "Run UI Editor",
+            "type": "shell",
+            "command": "odin run ui_editor/demo_raylib -strict-style -vet -out:ui_editor/${config:project_name}.exe",
+            "group": "build"
+        },
+        {
+            "label": "Run UI Editor Karl2D",
+            "type": "shell",
+            "command": "odin run ui_editor/demo_karl2d -strict-style -vet -out:ui_editor/${config:project_name}.exe",
+            "group": "build"
+        },
+        {
             "label": "Test Figma",
             "type": "shell",
             "command": "odin test figma -strict-style -vet && odin test figma/tool -strict-style -vet",

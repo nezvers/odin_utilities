@@ -6,6 +6,7 @@ package ui
 // keyboard are the ones of the last frame.
 
 import "core:math"
+import "core:strings"
 
 // ------------------------------------------------------------------------------------------------------------------------
 // Sections
@@ -280,7 +281,7 @@ dragBox :: proc(ctx: ^Context, id: Id, value: ^f32, speed: f32, minimum: f32, ma
         hit = {} if disabled else {.INTERACTIVE},
         cursor = .RESIZE_HORIZONTAL,
         draw = {
-            kind = .DRAG, text = UiFormat(ctx, format, value^), value = clamp((value^ - minimum) / (maximum - minimum), 0, 1) if ranged else 0.5,
+            kind = .DRAG, text = UiFormat(ctx, format, value^) if strings.contains_rune(format, '%') else UiFormat(ctx, "%s", format), value = clamp((value^ - minimum) / (maximum - minimum), 0, 1) if ranged else 0.5,
             actual = value^, minimum = minimum, maximum = maximum, font_size = metrics.font_size, flags = flags,
         },
     })

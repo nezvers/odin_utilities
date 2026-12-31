@@ -106,7 +106,7 @@ test_a_property_is_set_reset_and_set_to_zero :: proc(t: ^testing.T) {
     step :: proc(t: ^testing.T, bench: ^Bench, part: PartRef, field: string, value: any, holds: string, loc := #caller_location) {
         changed: PartRef = part
         testing.expect_value(t, PropertySet(bench.document, &bench.history, "LoginLayout", &changed, field, value), StructureError.NONE, loc = loc)
-        testing.expect(t, strings.contains(bench.document.source, holds), bench.document.source, loc = loc)
+        testing.expect(t, sourceHolds(bench.document.source, holds), bench.document.source, loc = loc)
         show(bench)
         testing.expect_value(t, bench.interpreter.problem, "", loc = loc)
     }
@@ -141,7 +141,7 @@ test_a_shared_style_changes_every_widget_of_its_kind :: proc(t: ^testing.T) {
     defer benchFree(bench)
     cancel: PartRef = partAt(bench, true, "card", "actions", "cancel")
     testing.expect_value(t, SharedPropertySet(&bench.project, bench.document, &bench.history, &cancel, "ink", ui.Paint{role = .DANGER}), StructureError.NONE)
-    testing.expect(t, strings.has_suffix(bench.document.source, "//ui:style\n@(rodata)\nSHARED_BUTTON := ui.ButtonStyle{label = {ink = {role = .DANGER}}}\n\n//ui:shared\nSharedStyles :: proc(parts: ^ui.PartStyles) {\n    ui.UiStyleOver(&parts.button[.PLAIN], &SHARED_BUTTON)\n}\n"), bench.document.source)
+    testing.expect(t, sourceHolds(bench.document.source, "//ui:style\n@(rodata)\nSHARED_BUTTON := ui.ButtonStyle{label = {ink = {role = .DANGER}}}\n\n//ui:shared\nSharedStyles :: proc(parts: ^ui.PartStyles) {\n    ui.UiStyleOver(&parts.button[.PLAIN], &SHARED_BUTTON)\n}\n"), bench.document.source)
     show(bench)
     expectOrigin(t, partAt(bench, true, "card", "actions", "cancel"), "ink", "{role = .DANGER}", .SHARED)
     expectOrigin(t, partAt(bench, true, "card", "actions", "login"), "ink", "{role = .ACCENT_TEXT}", .OWN)
@@ -151,7 +151,7 @@ test_a_shared_style_changes_every_widget_of_its_kind :: proc(t: ^testing.T) {
     login: PartRef = partAt(bench, false, "card", "actions", "login")
     login.shared, login.path = "panel[CARD]", ""
     testing.expect_value(t, SharedPropertySet(&bench.project, bench.document, &bench.history, &login, "gap", f32(2)), StructureError.NONE)
-    testing.expect(t, strings.contains(bench.document.source, "SHARED_BUTTON)\n    ui.UiStyleOver(&parts.panel[.CARD], &SHARED_PANEL_CARD)\n}"), bench.document.source)
+    testing.expect(t, sourceHolds(bench.document.source, "SHARED_BUTTON)\n    ui.UiStyleOver(&parts.panel[.CARD], &SHARED_PANEL_CARD)\n}"), bench.document.source)
     show(bench)
     testing.expect_value(t, bench.style.parts.panel[.CARD].gap, 2)
     for Undo(bench.document, &bench.history) {}

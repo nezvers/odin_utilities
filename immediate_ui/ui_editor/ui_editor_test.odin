@@ -95,6 +95,15 @@ test_the_editor_shows_what_the_program_shows :: proc(t: ^testing.T) {
     testing.expect_value(t, clicks, 2)          // not while it is busy
 }
 
+// Is a text (lines ended by \n) in a source, whose lines end as they did in the file: git gives the example out with \r\n on Windows? An edit never mixes the two.
+@(private)
+sourceHolds :: proc(source: string, wanted: string) -> bool {
+    windows: int = strings.count(source, "\r\n")
+    if windows != 0 && windows != strings.count(source, "\n") { return false }
+    plain, _ := strings.remove_all(source, "\r", context.temp_allocator)
+    return strings.contains(plain, wanted)
+}
+
 SETTINGS :: #load("example/settings.odin", string)
 
 @(test)
@@ -225,7 +234,7 @@ test_an_edit_changes_only_its_bytes_and_undo_brings_them_back :: proc(t: ^testin
     testing.expect(t, StyleReset(document, &history, "LOGIN", "box.wash"))
     testing.expect(t, !StyleReset(document, &history, "LOGIN", "box.gap"), "it was not set")
     expected: string = "    box = {fill = {role = .ACCENT}, width = {kind = .FIXED, min = 120, max = 120}},      // wider than its text\n    label = {ink = {role = .ACCENT_TEXT}},\n    icon = {size = 12},\n}"
-    testing.expect(t, contains(document.source, expected), document.source)
+    testing.expect(t, sourceHolds(document.source, expected), document.source)
     // an edit that breaks the source is refused
     before: int = len(document.source)
     testing.expect(t, !StyleSet(document, &history, "CARD", "gap", "}{"))
@@ -233,7 +242,7 @@ test_an_edit_changes_only_its_bytes_and_undo_brings_them_back :: proc(t: ^testin
     for Undo(document, &history) {}
     testing.expect(t, document.source == EXAMPLE, "undo gives the bytes back")
     for Redo(document, &history) {}
-    testing.expect(t, contains(document.source, expected))
+    testing.expect(t, sourceHolds(document.source, expected))
 }
 
 @(private = "file")
