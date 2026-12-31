@@ -91,11 +91,19 @@ LightTilesMake :: proc(frame: Frame, width, height: int, flip: bool, texels: [][
         bit: f32 = f32(int(1) << uint(li % TILE_WORD_BITS))
         x0, x1, y0, y1: int = 0, gw - 1, 0, gh - 1
         if l.range > 0 {
-            rel: Vec3 = l.position - frame.eye
+            centre: Vec3 = l.position
+            r: f32 = l.range
+            if l.outer > 0 && l.outer < math.PI / 3 {
+                // a spot: the smallest sphere through its apex and the rim of its cone (apex to rim `range` long), centred on the axis
+                length: f32 = math.sqrt(l.direction.x * l.direction.x + l.direction.y * l.direction.y + l.direction.z * l.direction.z)
+                axis: Vec3 = l.direction / length if length > 1e-6 else Vec3{0, -1, 0}
+                r = l.range / (2 * math.cos(l.outer))
+                centre = l.position + axis * r
+            }
+            rel: Vec3 = centre - frame.eye
             cx: f32 = dot(rel, frame.right)
             cy: f32 = dot(rel, frame.up)
             cz: f32 = dot(rel, frame.look)
-            r: f32 = l.range
             if cz + r <= frame.near { continue }
             zn: f32 = cz - r
             zf: f32 = cz + r
