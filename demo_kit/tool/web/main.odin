@@ -164,8 +164,7 @@ main :: proc() {
                 if ended { printReport(log) }
                 failures += 1
             }
-            free_all(context.temp_allocator)
-            continue
+            continue // no free_all of the temp memory here: the path of adb lives in it
         }
         if phone {
             flat_name: string = config.source_directory[len(OUTPUT) + 1:]
