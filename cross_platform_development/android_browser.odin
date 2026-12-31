@@ -101,6 +101,58 @@ UiNodeCenter :: proc(dump, text: string) -> (x, y: int, found: bool) {
     return (numbers[0] + numbers[2]) / 2, (numbers[1] + numbers[3]) / 2, true
 }
 
+// The middle of the lowest wide button of a screen in a `uiautomator dump`: a clickable node without a description that is at least 60 % of the screen wide and starts in its lower
+// half. The first run screens of Firefox (Compose, no resource ids, text in the phone's language) end in such a button; used when none of the known words is on the screen.
+UiLowestWideButton :: proc(dump: string) -> (x, y: int, found: bool) {
+    Box :: struct { left, top, right, bottom: int }
+    screen, best: Box
+    candidates: [128]Box // the clickable ones; a screen has a few dozen nodes
+    candidate_count: int
+    rest: string = dump
+    for {
+        at: int = strings.index(rest, "<node ")
+        if at < 0 { break }
+        rest = rest[at + 1:]
+        end: int = strings.index(rest, ">")
+        if end < 0 { break }
+        node: string = rest[:end]
+        b: int = strings.index(node, "bounds=\"[")
+        if b < 0 { continue }
+        numbers: [4]int
+        count: int
+        value: int
+        digits: bool
+        for character in node[b + len("bounds=\"["):] {
+            if character >= '0' && character <= '9' {
+                value = value * 10 + int(character - '0')
+                digits = true
+                continue
+            }
+            if digits && count < 4 {
+                numbers[count] = value
+                count += 1
+            }
+            value, digits = 0, false
+            if character == '"' || count == 4 { break }
+        }
+        if count < 4 { continue }
+        box: Box = {numbers[0], numbers[1], numbers[2], numbers[3]}
+        screen.right = max(screen.right, box.right)
+        screen.bottom = max(screen.bottom, box.bottom)
+        if !strings.contains(node, "clickable=\"true\"") || !strings.contains(node, "content-desc=\"\"") { continue }
+        if candidate_count < len(candidates) {
+            candidates[candidate_count] = box
+            candidate_count += 1
+        }
+    }
+    // a root view that covers the screen is clickable too: only wide boxes that start in the lower half count
+    for box in candidates[:candidate_count] {
+        if (box.right - box.left) * 10 >= screen.right * 6 && box.top * 2 >= screen.bottom && box.bottom > best.bottom { best = box }
+    }
+    if best.bottom == 0 { return }
+    return (best.left + best.right) / 2, (best.top + best.bottom) / 2, true
+}
+
 // Starts Firefox and closes its first run screens by tapping their dismiss buttons, found in the screen dump by text. Stops when a screen has none of them (or after a few rounds).
 // A Firefox that was used before has no such screen and the call changes nothing.
 AndroidFirefoxFirstRun :: proc(adb: string, device: Android_Device) -> string {
@@ -112,7 +164,7 @@ AndroidFirefoxFirstRun :: proc(adb: string, device: Android_Device) -> string {
         return fmt.tprintf("Firefox did not start: %s", text)
     }
     defer AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
-    quiet: int
+    quiet, fallbacks: int
     for _ in 0 ..< 12 {
         time.sleep(2 * time.Second)
         AndroidRun(adb, device.serial, "shell", "uibuf=/sdcard/odin_ui.xml; uiautomator dump $uibuf >/dev/null 2>&1")
@@ -124,6 +176,14 @@ AndroidFirefoxFirstRun :: proc(adb: string, device: Android_Device) -> string {
             AndroidRun(adb, device.serial, "shell", "input", "tap", fmt.tprintf("%d", x), fmt.tprintf("%d", y))
             tapped = true
             break
+        }
+        if !tapped && fallbacks < 3 {
+            // the phone is not in English: the lowest wide button is the way on
+            if x, y, found := UiLowestWideButton(dump); found {
+                AndroidRun(adb, device.serial, "shell", "input", "tap", fmt.tprintf("%d", x), fmt.tprintf("%d", y))
+                tapped = true
+                fallbacks += 1
+            }
         }
         quiet = 0 if tapped else quiet + 1
         if quiet >= 2 { break }
@@ -399,4 +459,15 @@ test_the_ink_cells_tell_where_the_page_draws :: proc(t: ^testing.T) {
     testing.expect_value(t, PageCellsKept(0x7fff, 0), 1) // fifteen cells: too few to tell
     half: u64 = measured.cells & 0xffff_0000_0000_0000
     testing.expect(t, PageCellsKept(measured.cells, half) < PAGE_CELLS_KEPT)
+}
+
+@(test)
+test_the_lowest_wide_button_is_found_without_words :: proc(t: ^testing.T) {
+    dump: string = `<hierarchy><node text="" content-desc="" clickable="true" bounds="[294,286][751,814]" /><node text="" content-desc="legal" clickable="true" bounds="[144,1700][900,1900]" /><node text="" content-desc="" clickable="true" bounds="[120,1704][960,1848]"><node text="x" clickable="false" bounds="[453,1751][628,1801]" /></node><node text="" content-desc="" clickable="true" bounds="[0,0][1080,2000]" /></hierarchy>`
+    x, y, found := UiLowestWideButton(dump)
+    testing.expect(t, found)
+    testing.expect_value(t, x, 540)
+    testing.expect_value(t, y, 1776)
+    _, _, other := UiLowestWideButton(`<hierarchy><node text="" content-desc="" clickable="true" bounds="[294,286][751,814]" /><node text="" content-desc="" clickable="false" bounds="[0,0][1080,2000]" /></hierarchy>`)
+    testing.expect(t, !other)
 }
