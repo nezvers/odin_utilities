@@ -31,6 +31,7 @@ LOGIN :: #load("../example/login.odin", string)
 SETTINGS :: #load("../example/settings.odin", string)
 THEMES :: #load("../example/theme.odin", string)
 PAGE :: #load("../example/page.odin", string)
+DASHBOARD :: #load("../example/dashboard.odin", string)
 // A program that uses the first layout: what it reads must not go away unnoticed
 PROGRAM :: `package ui_editor_example
 
@@ -85,6 +86,7 @@ init :: proc(ctx: ^kit.Context) {
     editor_lib.EditorAdd(&state.editor, "settings.odin", SETTINGS)
     editor_lib.EditorAdd(&state.editor, "theme.odin", THEMES)
     editor_lib.EditorAdd(&state.editor, "page.odin", PAGE)
+    editor_lib.EditorAdd(&state.editor, "dashboard.odin", DASHBOARD)
     editor_lib.EditorAdd(&state.editor, "program.odin", PROGRAM)
     editor_lib.EditorOpened(&state.editor)
 }
@@ -102,7 +104,7 @@ exampleOpen :: proc() -> bool {
 }
 
 exampleWrite :: proc(folder: string) -> bool {
-    for file in ([][2]string{{"login.odin", LOGIN}, {"settings.odin", SETTINGS}, {"theme.odin", THEMES}, {"page.odin", PAGE}, {"program.odin", PROGRAM}}) {
+    for file in ([][2]string{{"login.odin", LOGIN}, {"settings.odin", SETTINGS}, {"theme.odin", THEMES}, {"page.odin", PAGE}, {"dashboard.odin", DASHBOARD}, {"program.odin", PROGRAM}}) {
         if os.write_entire_file(fmt.tprintf("%s/%s", folder, file[0]), transmute([]u8)file[1]) != nil { return false }
     }
     return true
@@ -111,7 +113,7 @@ exampleWrite :: proc(folder: string) -> bool {
 finit :: proc(ctx: ^kit.Context) {
     editor_lib.EditorFree(&state.editor)
     if state.folder != "" {
-        for name in ([]string{"login.odin", "settings.odin", "theme.odin", "page.odin", "program.odin"}) { os.remove(fmt.tprintf("%s/%s", state.folder, name)) }
+        for name in ([]string{"login.odin", "settings.odin", "theme.odin", "page.odin", "dashboard.odin", "program.odin"}) { os.remove(fmt.tprintf("%s/%s", state.folder, name)) }
         os.remove(state.folder)
         delete(state.folder)
     }
@@ -1046,5 +1048,40 @@ script: []kit.Step = {
     kit.ClickAt(&target), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("align_self = .END") && rectOf("cards").w == state.row }, "puts it at the end of its line"),
     kit.Capture("editor_self"),
+    kit.Wait(2),
+
+    // the widget families: a layout with some of them, one more is added with its import, and goes with it
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !editor_lib.EditorShow(&state.editor, "DashboardLayout") { return false }
+        editor_lib.SelectNode(&state.editor, nodeFind("board"))
+        return true
+    }, "the dashboard is opened"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.interpreter.problem == "" && rectOf("sales").w == 160 && text("Add") && !source("ui_audio") }, "its widgets are shown"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Find") }, "the list of what can be added"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("kno"), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !text("Containers") && text("Knob") }, "Knob is found"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return source("import ui_audio \"../../widgets/audio\"") && source("knob: f32") && source("ui_audio.UiKnob(ctx, \"knob\", &s.knob, 0, 1)") && selected("knob") && state.editor.interpreter.problem == ""
+    }, "it is in the layout, with the import and a field of the state"),
+    kit.Capture("editor_family"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.row = rectOf("knob").z; return beside("Size", 45) }, "its size is not set"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("{ui.Fixed(90),"), kit.Wait(1), kit.Type(" ui.Fixed(90)}"), kit.Tap(.ENTER), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("&s.knob, 0, 1, size = {ui.Fixed(90), ui.Fixed(90)})") && state.row != 90 && rectOf("knob").z == 90 }, "it is given one"),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("knob") }, "the knob"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Tap(.DELETE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("UiKnob") && !source("ui_audio") }, "Delete takes the import with it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .INTERACT); return element("tint", {0.3, 0.2}) }, "Use the layout"),
+    kit.Wait(3), kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        red, _ := state.editor.interpreter.state["tint[0]"].(f64)
+        blue, _ := state.editor.interpreter.state["tint[2]"].(f64)
+        editor_lib.RequestCommand(&state.editor, .INTERACT)
+        return red != blue
+    }, "a click chooses a color"),
     kit.Wait(2),
 }

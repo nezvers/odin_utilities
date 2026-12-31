@@ -15,7 +15,7 @@ clone :: proc(text: string) -> string { return strings.clone(text) }
 @(private)
 elementPath :: proc(path: string, index: int) -> string { return fmt.tprintf("%s[%d]", path, index) }
 
-// Gives every field of the state that has no value yet a sample. A field whose type is not known here (a type of another package, a pointer to the program's data) is left out: a layout that
+// Gives every field of the state that has no value yet a sample. A struct of a widget family is made by families.odin. A field whose type is not known here (a type of another package, a pointer to the program's data) is left out: a layout that
 // reads it says so in Interpreter.problem.
 SampleMake :: proc(interpreter: ^Interpreter) {
     layout: ^LayoutFunction = LayoutFind(interpreter.document, interpreter.layout)
@@ -49,11 +49,21 @@ fieldSample :: proc(interpreter: ^Interpreter, document: ^Document, type: ^ast.E
             in_document, found := StructIn(interpreter.project, document, value.name)
             if found != nil { structSample(interpreter, in_document, found.type, path, depth + 1) }
         }
+    case ^ast.Selector_Expr:
+        if entry := nativeEntry(document, type); entry != nil { nativeSample(interpreter, path, entry) }
     case ^ast.Pointer_Type:
         fieldSample(interpreter, document, value.elem, path, name, depth)
     case ^ast.Dynamic_Array_Type:
+        if entry := nativeEntry(document, value.elem, true); entry != nil {
+            nativeSample(interpreter, path, entry)
+            return
+        }
         listSample(interpreter, document, value.elem, path, name, depth, SAMPLE_ITEMS)
     case ^ast.Array_Type:
+        if entry := nativeEntry(document, value.elem, true); entry != nil {
+            nativeSample(interpreter, path, entry)
+            return
+        }
         // bytes are the buffer of a text field
         if lastName(value.elem) == "u8" {
             if !known { StateSet(interpreter, path, new(SampleText)) }

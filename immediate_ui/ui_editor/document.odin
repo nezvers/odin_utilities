@@ -263,19 +263,33 @@ blockRead :: proc(document: ^Document, parent: int, body: ^ast.Stmt) {
     for statement in block.stmts { statementRead(document, parent, statement) }
 }
 
-// A call the editor can run
+// A call the editor can run. One of a widget family has to be of the package the file imports: a program may have a UiChart of its own.
 @(private)
-knownCall :: proc(expression: ^ast.Expr, container: bool) -> (^ast.Call_Expr, bool) {
+knownCall :: proc(document: ^Document, expression: ^ast.Expr, container: bool) -> (^ast.Call_Expr, bool) {
     call, is_call := expression.derived_expr.(^ast.Call_Expr)
     if !is_call { return nil, false }
     entry := procedureFind(lastName(call.expr))
-    return call, entry != nil && entry.container == container
+    if entry == nil || entry.container != container { return call, false }
+    if entry.family == "" { return call, true }
+    selector, is_selector := call.expr.derived_expr.(^ast.Selector_Expr)
+    alias, imported := familyAlias(document, entry.family)
+    return call, is_selector && imported && lastName(selector.expr) == alias
+}
+
+// The argument that is the name, nil when the call has none
+@(private)
+nameArgument :: proc(call: ^ast.Call_Expr) -> ^ast.Expr {
+    entry: ^Procedure = procedureFind(lastName(call.expr))
+    place: int = entry.name_at if entry != nil && entry.name_at != 0 else 1
+    if place == 1 { return call.args[1] if len(call.args) > 1 else nil }
+    return ArgumentFind(call, place, "name") if place > 0 else nil
 }
 
 @(private)
 callName :: proc(call: ^ast.Call_Expr) -> string {
-    if len(call.args) < 2 { return "" }
-    literal, is_literal := call.args[1].derived_expr.(^ast.Basic_Lit)
+    expression: ^ast.Expr = nameArgument(call)
+    if expression == nil { return "" }
+    literal, is_literal := expression.derived_expr.(^ast.Basic_Lit)
     if !is_literal || literal.tok.kind != .String { return "" }
     return strings.trim(literal.tok.text, "\"`")
 }
@@ -285,7 +299,7 @@ statementRead :: proc(document: ^Document, parent: int, statement: ^ast.Stmt) {
     span: Span = spanOf(statement.stmt_base)
     #partial switch value in statement.derived_stmt {
     case ^ast.Expr_Stmt:
-        if call, known := knownCall(value.expr, false); known {
+        if call, known := knownCall(document, value.expr, false); known {
             nodeAdd(document, parent, {kind = .WIDGET, procedure = lastName(call.expr), name = callName(call), span = span, call = call})
             return
         }
@@ -295,13 +309,13 @@ statementRead :: proc(document: ^Document, parent: int, statement: ^ast.Stmt) {
         }
     case ^ast.Assign_Stmt:
         if len(value.rhs) != 1 || value.op.kind != .Eq { break }
-        if call, known := knownCall(value.rhs[0], false); known {
+        if call, known := knownCall(document, value.rhs[0], false); known {
             nodeAdd(document, parent, {kind = .WIDGET, procedure = lastName(call.expr), name = callName(call), span = span, call = call, targets = value.lhs})
             return
         }
     case ^ast.If_Stmt:
         if value.init != nil || value.label != nil { break }
-        if call, known := knownCall(value.cond, true); known && value.else_stmt == nil {
+        if call, known := knownCall(document, value.cond, true); known && value.else_stmt == nil {
             index: int = nodeAdd(document, parent, {kind = .CONTAINER, procedure = lastName(call.expr), name = callName(call), span = span, call = call})
             blockRead(document, index, value.body)
             return

@@ -248,12 +248,12 @@ nodeUnder :: proc(document: ^Document, node: int, above: int) -> bool {
 @(private)
 nameSpan :: proc(document: ^Document, node: int) -> (span: Span, ok: bool) {
     call: ^ast.Call_Expr = document.nodes[node].call
-    if call == nil || len(call.args) < 2 { return {}, false }
+    if call == nil || len(call.args) < 2 || nameArgument(call) == nil { return {}, false }
     if document.nodes[node].name == "" {
         entry: ^Procedure = ProcedureOf(&document.nodes[node])
         if entry == nil || !entry.named { return {}, false }
     }
-    return spanOf(call.args[1].expr_base), true
+    return spanOf(nameArgument(call).expr_base), true
 }
 
 NodeRename :: proc(document: ^Document, history: ^History, node: int, wanted: string) -> StructureError {
@@ -279,7 +279,7 @@ NodeInsert :: proc(document: ^Document, history: ^History, parent: int, before: 
 // Is the name of the call also what it shows?
 NameShown :: proc(node: ^Node) -> bool {
     switch node.procedure {
-    case "UiLabel", "UiMenu", "UiMenuItem", "UiSelectable", "UiCollapsing": return true
+    case "UiLabel", "UiMenu", "UiMenuItem", "UiSelectable", "UiCollapsing", "UiValueBar": return true
     case "UiButton": return ArgumentFind(node.call, 5, "text") == nil
     case "UiToggle", "UiRadio": return ArgumentFind(node.call, 5, "text") == nil
     case "UiSlider": return ArgumentFind(node.call, 9, "text") == nil
@@ -329,9 +329,12 @@ ElementText :: proc(document: ^Document, layout: ^LayoutFunction, procedure: str
     state: string = fmt.tprintf("%s.%s", layout.state_name, field)
     builder: strings.Builder = strings.builder_make(context.temp_allocator)
     if entry.container { strings.write_string(&builder, "if ") }
-    if entry.result && field != "" { fmt.sbprintf(&builder, "%s = ", state) }
-    fmt.sbprintf(&builder, "%s%s(%s", package_name, entry.name, layout.context_name)
-    if entry.named { fmt.sbprintf(&builder, ", \"%s\"", strings.to_lower(strings.trim_prefix(entry.name, "Ui"), context.temp_allocator)) }
+    if entry.result && field != "" {
+        results, _ := strings.replace_all(entry.results if entry.results != "" else "%s", "%s", state, context.temp_allocator)
+        fmt.sbprintf(&builder, "%s = ", results)
+    }
+    fmt.sbprintf(&builder, "%s%s(%s", package_name if entry.family == "" else familyText(document, strings.concatenate({"ui_", entry.family, "."}, context.temp_allocator), entry.family), entry.name, layout.context_name)
+    if entry.named && entry.name_at == 0 { fmt.sbprintf(&builder, ", \"%s\"", strings.to_lower(strings.trim_prefix(entry.name, "Ui"), context.temp_allocator)) }
     if entry.template != "" {
         arguments, _ := strings.replace_all(entry.template, "%s", state, context.temp_allocator)
         if package_name != "ui." { arguments, _ = strings.replace_all(arguments, "ui.", package_name, context.temp_allocator) }
@@ -341,11 +344,43 @@ ElementText :: proc(document: ^Document, layout: ^LayoutFunction, procedure: str
     return strings.to_string(builder)
 }
 
+// Puts a new element of the library into a container of a layout, before a child or at its end (NODE_NONE), with what it needs: the import of its family and fields of the state. One step of
+// the undo.
+ElementInsert :: proc(project: ^Project, document: ^Document, history: ^History, layout_name: string, parent: int, before: int, procedure: string) -> StructureError {
+    entry: ^Procedure = procedureFind(procedure)
+    layout: ^LayoutFunction = LayoutFind(document, layout_name)
+    if entry == nil || layout == nil { return .NOT_POSSIBLE }
+    before_all: int = history.done
+    error: StructureError = elementInsert(project, document, history, layout_name, parent, before, entry)
+    if error != .NONE { for history.done > before_all { Undo(document, history) } } else { stepJoin(history, before_all) }
+    return error
+}
+
+@(private)
+elementInsert :: proc(project: ^Project, document: ^Document, history: ^History, layout_name: string, parent: int, before: int, entry: ^Procedure) -> StructureError {
+    if error := FamilyImport(document, history, entry.family); error != .NONE { return error }
+    // where, by the place in the tree: an import and a new field of the state move the bytes, not the tree
+    layout: ^LayoutFunction = LayoutFind(document, layout_name)
+    state_type: string = strings.clone(layout.state_type, context.temp_allocator)
+    field: string
+    type: string = entry.field if entry.field != "" else ("bool" if entry.result else "")
+    _, state := StructIn(project, document, state_type)
+    if type != "" && state != nil && StructFind(document, state_type) != nil {
+        field = fieldNameFree(state, strings.to_lower(strings.trim_prefix(entry.name, "Ui"), context.temp_allocator))
+        if error := StateFieldAdd(document, history, state_type, field, familyText(document, type, entry.family)); error != .NONE { return error }
+        // what else its arguments name
+        for extra in entry.more { StateFieldAdd(document, history, state_type, fmt.tprintf("%s%s", field, extra[0]), familyText(document, extra[1], entry.family)) }
+    } else if entry.field != "" {
+        return .OTHER_FILE
+    }
+    return NodeInsert(document, history, parent, before, ElementText(document, LayoutFind(document, layout_name), entry.name, field))
+}
+
 // What the file calls the library: "ui." from the first call or style in it, "" inside of the library itself
 @(private)
 libraryName :: proc(document: ^Document) -> string {
     for node in document.nodes {
-        if node.call == nil || node.kind == .LAYOUT || node.procedure == THEME_SECTION { continue }
+        if node.call == nil || node.kind == .LAYOUT || node.procedure == THEME_SECTION || procedureFind(node.procedure).family != "" { continue }
         if selector, is_selector := node.call.expr.derived_expr.(^ast.Selector_Expr); is_selector { return fmt.tprintf("%s.", lastName(selector.expr)) }
         return ""
     }

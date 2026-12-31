@@ -1,0 +1,223 @@
+#+build !js
+package ui_editor
+
+// The widget families: every one is added to a layout by the editor, the source that comes out is an example that is compiled, and both show the same.
+
+import "base:runtime"
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:reflect"
+import "core:strings"
+import "core:testing"
+import ui ".."
+import ui_default "../default_style"
+import ui_chart "../widgets/chart"
+import ui_date "../widgets/date"
+import example "example"
+
+ADDED :: #load("example/added.odin", string)
+DASHBOARD :: #load("example/dashboard.odin", string)
+
+// Writes example/added.odin anew after a change of the table: odin test . -define:ADDED_WRITE=true, then look at it and run the tests again
+ADDED_WRITE :: #config(ADDED_WRITE, false)
+
+@(private = "file")
+EMPTY :: `package ui_editor_example
+
+// One of every widget of the families, as the editor adds it (families_test.odin writes and compares this file).
+
+import ui "../.."
+
+AddedState :: struct {
+}
+
+//ui:layout
+AddedLayout :: proc(ctx: ^ui.Context, s: ^AddedState) {
+    if ui.UiContainer(ctx, "all") {}
+}
+`
+
+@(private = "file")
+FamilyBench :: struct {
+    storage: ui.Storage(1024, 2048, 256, 16384),
+    ctx: ui.Context,
+    style: ui.Style,
+    painter: ui_default.Painter,
+}
+
+@(private = "file")
+familyBenchMake :: proc() -> ^FamilyBench {
+    bench: ^FamilyBench = new(FamilyBench)
+    bench.style = ui_default.StyleMake()
+    bench.painter.theme = ui_default.THEME_DARK
+    ui.UiInit(&bench.ctx, &bench.storage, proc(ctx: ^ui.Context, text: string, font_size: f32) -> ui.Vec2 { return {f32(len(text)) * font_size * 0.5, font_size} }, &bench.painter)
+    return bench
+}
+
+// The sample values of the editor as the state of the program
+@(private = "file")
+stateInto :: proc(interpreter: ^Interpreter, program: any) {
+    for field in reflect.struct_fields_zipped(program.id) {
+        path: string = field.name
+        place: any = reflect.struct_field_value(program, field)
+        switch &value in place {
+        case bool: value, _ = interpreter.state[path].(bool)
+        case int: value = int(interpreter.state[path].(f64) or_else 0)
+        case u16: value = u16(interpreter.state[path].(f64) or_else 0)
+        case f32: value = f32(interpreter.state[path].(f64) or_else 0)
+        case []string:
+            list, _ := interpreter.state[path].(SampleList)
+            value = make([]string, list.count, context.temp_allocator)
+            for &text, i in value { text, _ = interpreter.state[elementPath(path, i)].(string) }
+        case:
+            if native, is_native := interpreter.state[path].(^Native); is_native {
+                mem.copy(place.data, native.value.data, field.type.size)
+            } else if array, is_array := field.type.variant.(^runtime.Type_Info_Array); is_array && array.elem.id == f32 {
+                for i in 0 ..< array.count { (cast([^]f32)place.data)[i] = f32(interpreter.state[elementPath(path, i)].(f64) or_else 0) }
+            }
+        }
+    }
+}
+
+@(private = "file")
+Run :: struct($T: typeid) {
+    program: ^T,
+    layout: proc(ctx: ^ui.Context, s: ^T),
+    interpreter: ^Interpreter,
+    compiled, interpreted: ^FamilyBench,
+}
+
+@(private = "file")
+frameBoth :: proc(t: ^testing.T, run: ^Run($T), input: ui.Input) {
+    ui.UiBegin(&run.compiled.ctx, input, 0.4, {900, 5000}, &run.compiled.style)
+    run.layout(&run.compiled.ctx, run.program)
+    ui.UiEnd(&run.compiled.ctx)
+    ui.UiBegin(&run.interpreted.ctx, input, 0.4, {900, 5000}, &run.interpreted.style)
+    InterpreterRun(run.interpreter, &run.interpreted.ctx)
+    ui.UiEnd(&run.interpreted.ctx)
+    expectSame(t, &run.compiled.ctx, &run.interpreted.ctx)
+    testing.expect_value(t, run.interpreter.problem, "")
+    testing.expect(t, run.compiled.ctx.problems == {}, "the frame has a problem")
+}
+
+// Presses and lets go in the middle of an element, then a frame to settle
+@(private = "file")
+clickBoth :: proc(t: ^testing.T, run: ^Run($T), id: ui.Id, place: ui.Vec2 = {0.5, 0.5}) {
+    rect, found := ui.UiElementRect(&run.compiled.ctx, id)
+    testing.expect(t, found, "the element to click is not there")
+    point: ui.Vec2 = {rect.x + rect.z * place.x, rect.y + rect.w * place.y}
+    for step in 0 ..< 4 { frameBoth(t, run, {mouse_position = point, mouse_down = step == 1, mouse_pressed = step == 1, mouse_released = step == 2}) }
+}
+
+@(test)
+test_every_family_widget_is_added_as_it_compiles_and_shown_the_same :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "added.odin", EMPTY)
+    history: History
+    defer HistoryFree(&history)
+    for &entry in FAMILY_PROCEDURES {
+        done: int = history.done
+        before: string = strings.clone(document.source, context.temp_allocator)
+        error: StructureError = ElementInsert(&project, document, &history, "AddedLayout", NodePath(document, LayoutFind(document, "AddedLayout"), "all"), NODE_NONE, entry.name)
+        testing.expectf(t, error == .NONE, "%s: %v", entry.name, error)
+        after: string = strings.clone(document.source, context.temp_allocator)
+        // one step
+        Undo(document, &history)
+        testing.expect_value(t, history.done, done)
+        testing.expect_value(t, document.source, before)
+        Redo(document, &history)
+        testing.expect_value(t, document.source, after)
+    }
+    for node in document.nodes { testing.expect(t, node.kind != .LOCKED, "a widget came out as code") }
+    if ADDED_WRITE { _ = os.write_entire_file(#directory + "example/added.odin", transmute([]u8)document.source) }
+    stored, _ := strings.remove_all(ADDED, "\r", context.temp_allocator)
+    testing.expect(t, document.source == stored, "example/added.odin is not what the editor writes: see ADDED_WRITE")
+
+    interpreter: Interpreter
+    testing.expect(t, InterpreterInit(&interpreter, &project, "AddedLayout"))
+    defer InterpreterFree(&interpreter)
+    SampleMake(&interpreter)
+    program: ^example.AddedState = new(example.AddedState)
+    defer free(program)
+    stateInto(&interpreter, program^)
+    run: Run(example.AddedState) = {program, example.AddedLayout, &interpreter, familyBenchMake(), familyBenchMake()}
+    defer { free(run.compiled); free(run.interpreted) }
+    for _ in 0 ..< 3 { frameBoth(t, &run, {}) }
+    // what the widgets change arrives in the state
+    clickBoth(t, &run, ui.UiIdPath("all", "trackheader", "M##m"))
+    testing.expect(t, program.trackheader_mute, "the click reaches the button")
+    mute, _ := interpreter.state["trackheader_mute"].(bool)
+    testing.expect_value(t, mute, true)
+    clickBoth(t, &run, ui.UiIdPath("all", "xypad"), {0.25, 0.25})
+    testing.expect(t, program.xypad[0] < 0.4, "the pad moved")
+    for value, i in program.xypad { testing.expect_value(t, f32(interpreter.state[elementPath("xypad", i)].(f64) or_else -1), value) }
+    clickBoth(t, &run, ui.UiIdPath("all", "stepgrid"), {0.05, 0.1})
+    testing.expect(t, program.stepgrid[0] == 0, "the step is off")
+    testing.expect_value(t, f32(interpreter.state["stepgrid[0]"].(f64) or_else -1), 0)
+}
+
+@(test)
+test_a_dashboard_is_shown_the_same_and_its_values_change :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "dashboard.odin", DASHBOARD)
+    for node in document.nodes { testing.expect(t, node.kind != .LOCKED, "all of it is understood") }
+    interpreter: Interpreter
+    testing.expect(t, InterpreterInit(&interpreter, &project, "DashboardLayout"))
+    defer InterpreterFree(&interpreter)
+    SampleMake(&interpreter)
+    program: example.DashboardState
+    stateInto(&interpreter, program)
+    run: Run(example.DashboardState) = {&program, example.DashboardLayout, &interpreter, familyBenchMake(), familyBenchMake()}
+    defer { free(run.compiled); free(run.interpreted) }
+    for _ in 0 ..< 3 { frameBoth(t, &run, {}) }
+    // a field of a value of the library is read by the layout
+    count: int = run.compiled.ctx.element_count
+    program.until.year = 2020
+    StateNative(&interpreter, "until", ui_date.Date).year = 2020
+    frameBoth(t, &run, {})
+    testing.expect_value(t, run.interpreted.ctx.element_count, count + 1)
+    // the month opens, and its arrow shows another one
+    clickBoth(t, &run, ui.UiIdPath("board", "dates", "since"))
+    testing.expect(t, run.interpreted.ctx.element_count > count + 30, "the month is open")
+    clickBoth(t, &run, ui.UiIdPath("board", "dates", "since"))
+    // a bar is picked: a struct and a bool come back
+    clickBoth(t, &run, ui.UiIdPath("board", "sales"), {0.56, 0.8})
+    testing.expect(t, program.sales_view.picked.series != ui_chart.CHART_NONE, "a bar was picked")
+    testing.expect_value(t, StateNative(&interpreter, "sales_view", ui_chart.ChartView).picked, program.sales_view.picked)
+    testing.expect_value(t, StateNative(&interpreter, "hit", ui_chart.ChartHit)^, program.hit)
+}
+
+// A layout that calls a proc with the name of a widget is not run as one, a family under another name is, and what an edit no longer needs goes
+@(test)
+test_a_family_is_known_by_its_import :: proc(t: ^testing.T) {
+    source :: proc(imports: string, call: string) -> string {
+        return fmt.tprintf("package p\n\nimport ui \"utilities:immediate_ui\"\n%s\nS :: struct {{ value: f32 }}\n\n//ui:layout\nL :: proc(ctx: ^ui.Context, s: ^S) {{\n    if ui.UiContainer(ctx, \"box\") {{\n        %s(ctx, \"one\", &s.value)\n    }}\n}}\n", imports, call)
+    }
+    for wanted in ([]struct { imports, call: string, known: bool }{
+        {"", "UiKnob", false},
+        {"", "ui_audio.UiKnob", false},
+        {"import mine \"../mine\"\nimport ui_audio \"utilities:immediate_ui/widgets/audio\"\n", "mine.UiKnob", false},
+        {"import ui_audio \"utilities:immediate_ui/widgets/audio\"\n", "ui_audio.UiKnob", true},
+        {"import sound \"utilities:immediate_ui/widgets/audio\"\n", "sound.UiKnob", true},
+    }) {
+        project: Project
+        defer ProjectFree(&project)
+        document: ^Document = ProjectAdd(&project, "p.odin", source(wanted.imports, wanted.call))
+        box: int = NodePath(document, LayoutFind(document, "L"), "box")
+        testing.expectf(t, (document.nodes[document.nodes[box].first_child].kind == .WIDGET) == wanted.known, "%s", wanted.call)
+        history: History
+        defer HistoryFree(&history)
+        testing.expect_value(t, ElementInsert(&project, document, &history, "L", box, NODE_NONE, "UiFader"), StructureError.NONE)
+        // the name the file has, and one import
+        alias: string = "sound" if strings.has_prefix(wanted.call, "sound") else "ui_audio"
+        testing.expect(t, strings.contains(document.source, fmt.tprintf("%s.UiFader(ctx, \"fader\", &s.fader, 0, 1)", alias)), document.source)
+        testing.expect_value(t, strings.count(document.source, "immediate_ui/widgets/audio\""), 1)
+        // statements of another file bring the import they need, once; it goes when nothing uses it
+        for _ in 0 ..< 2 { testing.expect_value(t, familiesOfText(document, &history, "ui_date.UiDateField(ctx, \"day\", &s.day)"), StructureError.NONE) }
+        testing.expect_value(t, strings.count(document.source, "import ui_date \"utilities:immediate_ui/widgets/date\""), 1)
+        testing.expect(t, importsDrop(document, &history, {"ui_date"}) && !strings.contains(document.source, "ui_date"), document.source)
+    }
+}

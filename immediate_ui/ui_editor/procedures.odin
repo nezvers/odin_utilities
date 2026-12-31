@@ -12,6 +12,7 @@ Call :: struct {
     node: ^Node,
     index: int,
     results: [2]Value,          // what the proc returned
+    native: any,                // the first result when it is a struct of the library
 }
 
 Procedure :: struct {
@@ -24,7 +25,12 @@ Procedure :: struct {
     template: string,           // the arguments after the name of a new one; %s is the field of the state it gets
     field: string,              // the type of that field, "" when it needs none
     apart: bool,                // it is not in the lists of what can be added
-    result: bool,               // it returns that it was used: the new one keeps that in a field
+    result: bool,               // it returns what was done with it: the new one keeps that in a field
+    results: string,            // the fields that keep it, "%s" when empty
+    more: [][2]string,          // the other fields a new one needs: what is put behind the name of the field, and the type
+    name_at: int,               // where the name is among the arguments when it is not the first; -1: it has none
+    family: string,             // the folder in `widgets/` it is from, "" for the core (families.odin)
+    arguments: []string,        // of a family: the names of the arguments after the context
 }
 
 PROCEDURES := [?]Procedure{
@@ -118,7 +124,7 @@ PROCEDURES := [?]Procedure{
             argument(call, 6, "format", string, "%.0f"), argumentStyle(call, ui.ProgressStyle),
         )
     }},
-    {name = "UiTextField", named = true, style = ui.BoxStyle, style_argument = 7, template = "%s[:], &%s_length", field = "[64]u8", run = proc(call: ^Call) {
+    {name = "UiTextField", named = true, style = ui.BoxStyle, style_argument = 7, template = "%s[:], &%s_length", field = "[64]u8", more = {{"_length", "int"}}, run = proc(call: ^Call) {
         path, ok := argumentPath(call, 2, "buffer")
         text, is_text := call.interpreter.state[path].(^SampleText)
         if !ok || !is_text {
@@ -129,7 +135,7 @@ PROCEDURES := [?]Procedure{
         call.results = {changed, submitted}
         placeSet(call, 3, "length", f64(text.length))
     }},
-    {name = "UiDropdown", named = true, style = ui.DropdownStyle, style_argument = 6, template = "%s_options, &%s", field = "int", run = proc(call: ^Call) {
+    {name = "UiDropdown", named = true, style = ui.DropdownStyle, style_argument = 6, template = "%s_options, &%s", field = "int", more = {{"_options", "[]string"}}, run = proc(call: ^Call) {
         value: int = int(place(call, 3, "selected", f64))
         call.results[0] = ui.UiDropdown(call.ctx, name(call), argumentTexts(call, 2, "options"), &value, argument(call, 4, "size", ui.Size), argument(call, 5, "disabled", bool), argumentStyle(call, ui.DropdownStyle))
         placeSet(call, 3, "selected", f64(value))
@@ -137,7 +143,7 @@ PROCEDURES := [?]Procedure{
     {name = "UiSelectable", named = true, style = ui.RowStyle, style_argument = 5, template = "false", result = true, run = proc(call: ^Call) {
         call.results[0] = ui.UiSelectable(call.ctx, name(call), argument(call, 2, "selected", bool), argument(call, 3, "size", ui.Size), argument(call, 4, "disabled", bool), argumentStyle(call, ui.RowStyle))
     }},
-    {name = "UiTabBar", named = true, style = ui.TabStyle, style_argument = 4, template = "%s_labels, &%s", field = "int", run = proc(call: ^Call) {
+    {name = "UiTabBar", named = true, style = ui.TabStyle, style_argument = 4, template = "%s_labels, &%s", field = "int", more = {{"_labels", "[]string"}}, run = proc(call: ^Call) {
         value: int = int(place(call, 3, "selected", f64))
         call.results[0] = ui.UiTabBar(call.ctx, name(call), argumentTexts(call, 2, "labels"), &value, argumentStyle(call, ui.TabStyle))
         placeSet(call, 3, "selected", f64(value))
@@ -159,6 +165,9 @@ PROCEDURES := [?]Procedure{
 @(private)
 procedureFind :: proc(name: string) -> ^Procedure {
     for &entry in PROCEDURES {
+        if entry.name == name { return &entry }
+    }
+    for &entry in FAMILY_PROCEDURES {
         if entry.name == name { return &entry }
     }
     return nil
@@ -236,7 +245,11 @@ placeSet :: proc(call: ^Call, position: int, name: string, value: Value) {
 @(private)
 argumentTexts :: proc(call: ^Call, position: int, name: string) -> []string {
     expression: ^ast.Expr = ArgumentFind(call.node.call, position, name)
-    if expression == nil { return nil }
+    return textsOf(call, expression, name) if expression != nil else nil
+}
+
+@(private)
+textsOf :: proc(call: ^Call, expression: ^ast.Expr, name: string) -> []string {
     if literal, is_literal := expression.derived_expr.(^ast.Comp_Lit); is_literal {
         texts: []string = make([]string, len(literal.elems), context.temp_allocator)
         for element, i in literal.elems { texts[i], _ = evaluate(call.interpreter, element).(string) }

@@ -93,6 +93,8 @@ Editor :: struct {
     theme_color: ui.Role,               // whose picker is open
     state_shown: int,                   // of the inspector: 0 normal, else a ui.PartState + 1
     panel: int,
+    find: [32]u8,                       // what is looked for in the Add panel
+    find_length: int,
     clipboard: string,
     clipboard_count: int,               // the elements in it
     mark_count: int,                    // the elements to mark in the tree when it is made anew, from the selected one on: what an edit of several left together
@@ -678,26 +680,11 @@ insertApply :: proc(editor: ^Editor, document: ^Document, history: ^History, lay
         if document.nodes[parent].kind == .ROOT && document.nodes[parent].first_child != NODE_NONE { parent, before = document.nodes[parent].first_child, NODE_NONE }
         if !NodeHolds(&document.nodes[parent]) { return .NOT_POSSIBLE }
     }
-    // where, by the place in the tree: a new field of the state moves the bytes, not the tree
-    text: string
     line: bool = procedure == "UiRow" || procedure == "UiColumn"          // a box with a style: a row or a column that can have a background
-    if entry := procedureFind(procedure); entry != nil {
-        field: string
-        type: string = entry.field if entry.field != "" else ("bool" if entry.result else "")
-        _, state := StructIn(&editor.project, document, layout.state_type)
-        if type != "" && state != nil && StructFind(document, layout.state_type) != nil {
-            field = fieldNameFree(state, strings.to_lower(strings.trim_prefix(entry.name, "Ui"), context.temp_allocator))
-            state_type: string = strings.clone(layout.state_type, context.temp_allocator)
-            if error := StateFieldAdd(document, history, state_type, field, type); error != .NONE { return error }
-            // what else its arguments name
-            for extra in ([][2]string{{"_options", "[]string"}, {"_labels", "[]string"}, {"_length", "int"}}) {
-                if strings.contains(entry.template, extra[0]) { StateFieldAdd(document, history, state_type, fmt.tprintf("%s%s", field, extra[0]), extra[1]) }
-            }
-            layout = LayoutFind(document, layout_name)
-        } else if entry.field != "" {
-            return .OTHER_FILE
-        }
-        text = boxText(document, layout) if line else ElementText(document, layout, procedure, field)
+    text: string
+    if procedureFind(procedure) != nil {
+        if !line { return ElementInsert(&editor.project, document, history, layout_name, parent, before, procedure) }
+        text = boxText(document, layout)
     } else {
         // another layout: its state is a field of ours
         _, called := LayoutIn(&editor.project, document, procedure)
@@ -801,7 +788,11 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         if text == "" { error = .NOT_POSSIBLE; break }
         parent, place: int = node, NODE_NONE
         if !NodeHolds(&document.nodes[node]) { parent, place = document.nodes[node].parent, afterOtherwise(document, document.nodes[node].next) }
-        error = NodeInsert(document, history, parent, place, text)
+        // it may come from another file: the imports of its widgets come with it
+        start: int = history.done
+        error = familiesOfText(document, history, text)
+        if error == .NONE { error = NodeInsert(document, history, parent, place, text) }
+        if error != .NONE { for history.done > start { Undo(document, history) } } else { stepJoin(history, start) }
         select, marks = error == .NONE, editor.clipboard_count
     case .DUPLICATE:
         error = NodesDuplicate(document, history, nodes)
@@ -817,7 +808,16 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         }
         select = error == .NONE
     case .UNWRAP:
+        start: int = history.done
+        used: []string = importsUsed(document)
         error = NodeUnwrap(document, history, node)
+        if error == .NONE {
+            length: int = len(document.source)
+            if !importsDrop(document, history, used) { error = .SOURCE }
+            history.place += len(document.source) - length          // the imports are above it
+            stepJoin(history, start)
+        }
+        if error != .NONE { for history.done > start { Undo(document, history) } }
         select = error == .NONE
     case .MOVE_UP, .MOVE_DOWN:
         error = NodesMoveBy(document, history, nodes, command == .MOVE_DOWN)
@@ -847,8 +847,13 @@ removeRun :: proc(editor: ^Editor, document: ^Document, history: ^History, nodes
     before: Selection = editor.selection
     SelectNode(editor, first)
     after: Selection = editor.selection
+    start: int = history.done
+    used: []string = importsUsed(document)
     error: StructureError = NodesRemove(document, history, nodes)
+    if error == .NONE && !importsDrop(document, history, used) { error = .SOURCE }
+    stepJoin(history, start)
     if error != .NONE {
+        for history.done > start { Undo(document, history) }
         editor.selection = before
         return error
     }

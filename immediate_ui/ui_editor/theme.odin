@@ -429,20 +429,26 @@ SectionSet :: proc(document: ^Document, history: ^History, layout_name: string, 
     return .WRAPPED, .NONE
 }
 
-// The name the file has for the default style, or the import that has to be added: beside the one of the ui library
 @(private)
-themeImport :: proc(document: ^Document, library: string) -> (alias: string, change: Change, needed: bool, found: bool) {
+themeImport :: proc(document: ^Document, library: string) -> (alias: string, change: Change, needed: bool, found: bool) { return libraryImport(document, library, "", "default_style", "ui_default") }
+
+// The name the file has for a package in a folder of the ui library, or the import that has to be added: beside the one of the library
+@(private)
+libraryImport :: proc(document: ^Document, library: string, folder: string, base: string, wanted: string) -> (alias: string, change: Change, needed: bool, found: bool) {
+    path: string                // of the library
+    place: int                  // below it and the packages of its folders that are there
     for statement in document.file.decls {
         declaration, is_import := statement.derived_stmt.(^ast.Import_Decl)
         if !is_import { continue }
-        path: string = strings.trim(declaration.relpath.text, "\"`")
-        base: string = path[max(strings.last_index_byte(path, '/'), strings.last_index_byte(path, ':')) + 1:]
-        name: string = declaration.name.text if declaration.name.text != "" else base
-        if base == "default_style" { return name, {}, false, true }
-        if name != strings.trim_suffix(library, ".") || library == "" { continue }
-        place: int = lineSpan(document, spanOf(declaration.node)).end
-        change = {{place, place}, fmt.tprintf("import ui_default \"%s/default_style\"%s", path, lineEnding(document))}
-        alias, needed, found = "ui_default", true, true
+        if importIs(declaration, folder, base) { return importName(declaration), {}, false, true }
+        own: string = strings.trim(declaration.relpath.text, "\"`")
+        if library != "" && importName(declaration) == strings.trim_suffix(library, ".") {
+            path = own
+        } else if path == "" || !strings.has_prefix(own, path) || !strings.has_prefix(own[len(path):], "/") {
+            continue
+        }
+        place = lineSpan(document, spanOf(declaration.node)).end
     }
-    return
+    if path == "" { return }
+    return wanted, {{place, place}, fmt.tprintf("import %s \"%s/%s%s\"%s", wanted, path, folder, base, lineEnding(document))}, true, true
 }
