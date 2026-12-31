@@ -37,6 +37,8 @@ demo_scene: kit.Demo = {
 
 @(private = "package")
 R_MEASURE :: #config(R_MEASURE, false)
+LIGHTS_STRESS_RANGE :: #config(LIGHTS_STRESS_RANGE, 2.5)   // their reach: the smaller, the fewer overlap
+LIGHTS_TILES_OFF :: #config(LIGHTS_TILES_OFF, false)       // measure only: the plain loop over every light
 LIGHTS_STRESS :: #config(LIGHTS_STRESS, 0)   // measure only: this many small lights in the frame (at most LIGHTS_MAX)
 
 Vec3 :: rscene.Vec3
@@ -390,12 +392,13 @@ draw :: proc(ctx: ^kit.Context) {
     view: rscene.View = {eye = basis.eye, right = basis.right, up = basis.up, back = -basis.forward, fov = state.camera.fov, near = NEAR, far = FAR}
     timed: bool = state.measuring && rscene.MeasureBegin(&state.measure, &state.settings)
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
+    if LIGHTS_TILES_OFF { state.frame.light_tiles_off = true }
     if state.lamp { _ = rscene.FrameLightAdd(&state.frame, LAMP) }
     for i := 0; i < LIGHTS_STRESS + state.lights_extra; i += 1 {
         // a grid of small lights over the ground, for the measure of the plain loop over many lights
         gx: f32 = f32(i % 8) - 3.5
         gz: f32 = f32(i / 8) - 3.5
-        _ = rscene.FrameLightAdd(&state.frame, {position = {gx * 1.2, 0.8, gz * 1.2 + 2}, range = 2.5, color = {1.2, 1.0, 0.8}})
+        _ = rscene.FrameLightAdd(&state.frame, {position = {gx * 1.2, 0.8, gz * 1.2 + 2}, range = LIGHTS_STRESS_RANGE, color = {1.2, 1.0, 0.8}})
     }
     if kit.KeyPressed(&ctx.input, .L) { state.lamp = !state.lamp }
     if state.drawer_ready {
