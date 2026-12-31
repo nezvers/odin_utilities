@@ -133,7 +133,7 @@ flat in float depthZ;
 flat in float depthExtent;
 flat in vec2 depthSlope;
 uniform vec4 lens;          // as in the vertex shader: the width and height of the picture are z and w
-uniform vec4 sceneInfo;     // x = the softness of the fade at the objects (0 = no objects), see objects.odin; y = 1: the depth is rendering's (HookScene); z = 1: write linear light
+uniform vec4 sceneInfo;     // x = the softness of the fade at the objects (0 = no objects), see objects.odin; y = 1: the depth is rendering's (HookScene); z = 1: write linear light; w = 1: premultiplied (the half pass)
 uniform sampler2D sceneDepth; // the distance of the objects along the view direction, one float a pixel, row 0 on top (rendering's: rows as the target's)
 out vec4 finalColor;
 const float EDGE = 0.1353352832366127;
@@ -163,7 +163,8 @@ void main() {
         alpha *= fade * fade * (3.0 - 2.0 * fade);
     }
     if (alpha < 1.0 / 255.0) discard;
-    finalColor = vec4(sceneInfo.z > 0.5 ? srgbDecode(colour.rgb) : colour.rgb, alpha);
+    vec3 rgb = sceneInfo.z > 0.5 ? srgbDecode(colour.rgb) : colour.rgb;
+    finalColor = vec4(sceneInfo.w > 0.5 ? rgb * alpha : rgb, alpha);
 }
 `
 
@@ -398,10 +399,16 @@ instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, shaded: bool, id: u
 HookScene :: struct {
     depth:  u32,   // the texture id; 0: no fade (the frame made no depth)
     linear: bool,  // the target is linear light: the colours (display colours) are decoded
+    half:   bool,  // the draw goes into the half pass's target (`HookSceneHalf`): premultiplied, the alpha is the coverage; the `View` is `splats.ViewHalf`
 }
 
 HookSceneOf :: proc(view: rr.SceneHookView) -> HookScene {
     return {depth = view.depth, linear = view.linear}
+}
+
+// The draw between `rr.HookHalfBegin` and `HookHalfEnd`: the fade reads the half depth, the half target takes the splats premultiplied with their coverage
+HookSceneHalf :: proc(h: ^rr.HookHalf, view: rr.SceneHookView) -> HookScene {
+    return {depth = h.depth.texture, linear = view.linear, half = true}
 }
 
 // The instance buffer is made at the first draw for the length of `scratch`, and again only when a longer one comes
@@ -500,7 +507,7 @@ DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projecte
     drawn_depth: bool = hook.depth != 0
     scene_on: bool = drawn_depth || (softness > 0 && d.scene_texture.id != 0)
     scene_id: u32 = hook.depth if drawn_depth else d.scene_texture.id
-    scene_info: [4]f32 = {softness if scene_on else 0, 1 if drawn_depth else 0, 1 if hook.linear else 0, 0}
+    scene_info: [4]f32 = {softness if scene_on else 0, 1 if drawn_depth else 0, 1 if hook.linear else 0, 1 if hook.half else 0}
     rl.SetShaderValue(d.shader, d.scene_info, &scene_info, .VEC4)
     if shaded {
         frame: splats.ShFrame = sh.frame
@@ -514,7 +521,11 @@ DrawerDraw :: proc(d: ^Drawer, all: []splats.Splat, projected: []splats.Projecte
     rlgl.DisableBackfaceCulling()
     rlgl.DisableDepthTest()
     // alpha over for the colour, the alpha of the target stays as it was (opaque): the target can be shown as it is, without a read of its pixels
-    rlgl.SetBlendFactorsSeparate(0x0302, 0x0303, 0, 1, 0x8006, 0x8006) // SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ZERO, ONE, FUNC_ADD
+    if hook.half {
+        rlgl.SetBlendFactorsSeparate(1, 0x0303, 1, 0x0303, 0x8006, 0x8006) // ONE, ONE_MINUS_SRC_ALPHA both: premultiplied, the alpha accumulates the coverage
+    } else {
+        rlgl.SetBlendFactorsSeparate(0x0302, 0x0303, 0, 1, 0x8006, 0x8006) // SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ZERO, ONE, FUNC_ADD
+    }
     rl.BeginBlendMode(.CUSTOM_SEPARATE)
     rlgl.EnableShader(d.shader.id)
     // the units by hand, as DrawMeshInstanced bound the material's maps: the harmonics (or white) at 0, the depth of the objects at 1

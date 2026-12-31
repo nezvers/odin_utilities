@@ -161,6 +161,7 @@ float4 ps_main(SPLAT_OUT i) : SV_Target {
 		alpha *= fade * fade * (3.0 - 2.0 * fade);
 	}
 	if (alpha < 1.0 / 255.0) discard;
-	// emissive.z = 1: the target is linear light (rendering's float target), the colours are display colours
-	return float4(emissive_params.z > 0.5 ? srgb_decode(i.colour.rgb) : i.colour.rgb, alpha);
+	// emissive.z = 1: the target is linear light (rendering's float target), the colours are display colours; 2: premultiplied (the half pass's target)
+	float3 rgb = fmod(emissive_params.z, 2.0) > 0.5 ? srgb_decode(i.colour.rgb) : i.colour.rgb;
+	return float4(emissive_params.z > 1.5 ? rgb * alpha : rgb, alpha);
 }

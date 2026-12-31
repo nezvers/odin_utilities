@@ -185,10 +185,16 @@ instanceOf :: proc(s: splats.Splat, color: [4]u8, grow: f32, sh: ^splats.ShView,
 HookScene :: struct {
     depth:  k2.Texture,   // TEXTURE_NONE: no fade (the frame made no depth)
     linear: bool,         // the target is linear light: the colours (display colours) are decoded
+    half:   bool,         // the draw goes into the half pass's target (`HookSceneHalf`): premultiplied, the alpha is the coverage; the `View` is `splats.ViewHalf`
 }
 
 HookSceneOf :: proc(view: rk.SceneHookView) -> HookScene {
     return {depth = view.depth, linear = view.linear}
+}
+
+// The draw of the `.HALF` stage (`rk.HookHalf`): the fade reads the half depth, the half target takes the splats premultiplied with their coverage
+HookSceneHalf :: proc(h: ^rk.HookHalf, view: rk.SceneHookView) -> HookScene {
+    return {depth = h.depth.texture.texture, linear = view.linear, half = true}
 }
 
 // Draws `casters` into the shadow cascade the hook's `.SHADOW` stage is in (`rk.SceneInputs.hook`, inside the layer's shadow pass): depth only, each
@@ -272,6 +278,10 @@ DrawerDraw :: proc(d: Drawer, all: []splats.Splat, projected: []splats.Projected
     }
     if hook.linear {
         material.emissive.z = 1
+    }
+    if hook.half {
+        material.emissive.z += 2
+        material.blend_mode = .Premultiplied_Coverage
     }
     material.user[0] = {r[0, 0], r[0, 1], r[0, 2], view.focal.x}
     material.user[1] = {r[1, 0], r[1, 1], r[1, 2], view.focal.y}
