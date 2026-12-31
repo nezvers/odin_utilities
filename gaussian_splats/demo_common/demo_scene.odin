@@ -39,7 +39,9 @@ VIEW_H :: 720
 SOFTNESS :: 0.3
 NEAR :: 0.1
 FAR :: 200.0
-FOV_DEGREES :: 47.0
+// the vertical field: a smaller one fills more of the picture with the same splats (`-define:SCENE_FOV=15` for the half size measure at a bigger fill)
+SCENE_FOV :: #config(SCENE_FOV, 47.0)
+FOV_DEGREES :: SCENE_FOV
 TARGET :: Vec3{0, 1.3, 0}
 // with MEASURE_CULL the camera looks away from the garden: a tenth of it is in view
 CAMERA_AIM :: Vec3{-12, 1.3, 12} when MEASURE_CULL else TARGET
