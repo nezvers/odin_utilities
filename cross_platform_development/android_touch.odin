@@ -11,6 +11,7 @@ import "core:testing"
 import "core:time"
 
 MENU_COLOR :: [3]u8{200, 200, 200} // demo_kit LIGHT_GRAY: the box and the rows that are not the running demo
+MENU_CURRENT_COLOR :: [3]u8{80, 80, 80} // demo_kit DARK_GRAY: the row of the running demo
 TOUCH_SETTLE_MS :: 2000            // a frame of a page in software GL can take a third of a second
 
 Menu_Box :: struct {
@@ -52,9 +53,12 @@ MenuFindBox :: proc(p: PagePixels) -> (box: Menu_Box, found: bool) {
         }
         // the box is 170 pixels wide on a page that draws one pixel per pixel (the phone's: 1080 wide), so an eighth of the width is the least
         if best_length * 12 < p.width { continue }
+        if y > 0 && pixelAt(p, best_start + 3, y - 1) == MENU_COLOR { continue } // not the top edge: a lower row of a wider or taller thing would measure a shorter box
         bottom: int = y
         for bottom < p.height && pixelAt(p, best_start + 3, bottom) == MENU_COLOR { bottom += 1 }
-        if bottom - y < 10 { continue }
+        // 170 x 24 in the demo kit (MENU_WIDTH, MENU_BUTTON_HEIGHT): another gray widget of a page (a button of a ui demo, 103 x 18 on one) is not the menu
+        box_height: int = bottom - y
+        if box_height < 10 || best_length * 24 < box_height * 170 * 85 / 100 || best_length * 24 > box_height * 170 * 115 / 100 { continue }
         return {best_start, best_start + best_length, y, bottom}, true
     }
     return
@@ -98,6 +102,16 @@ PixelsDiffer :: proc(a, b: PagePixels, box: Menu_Box) -> int {
     return count
 }
 
+// Whether the list is under the box: the first row (the one of the demo that runs, drawn dark; in a box height and two pixels below the top of the box) has one of the two menu colors in its
+// middle. Scanning the column for rows would take a gray part of the demo itself for a row.
+MenuListShown :: proc(p: PagePixels, box: Menu_Box) -> bool {
+    height: int = box.bottom - box.top
+    y: int = box.top + height + 2 + height / 2
+    if y >= p.height { return false }
+    color: [3]u8 = pixelAt(p, box.left + 3, y)
+    return color == MENU_COLOR || color == MENU_CURRENT_COLOR
+}
+
 phoneShot :: proc(adb: string, device: Android_Device, path: string) -> bool {
     AndroidRun(adb, device.serial, "shell", "screencap", "-p", "/sdcard/odin_touch.png")
     _, ok := AndroidRun(adb, device.serial, "pull", "/sdcard/odin_touch.png", path)
@@ -128,48 +142,58 @@ AndroidTouchMenu :: proc(adb: string, device: Android_Device, first: string) -> 
     count: int = MenuRows(opened, box.left + 3, box.bottom, height + 4, &rows) if opened.data != nil else 0
     if count == 0 { return false, "touch: a tap on the demo menu did not open its list" }
 
+    // a tap on a row starts the other demo, which a heavy page (models, textures) loads for several seconds before its first frame shows the closed list: look again for a while
     phoneTap(adb, device, (box.left + box.right) / 2, (rows[0][0] + rows[0][1]) / 2)
-    if !phoneShot(adb, device, shot) { return false, "touch: no screenshot after the second tap" }
-    after, _ := PagePixelsLoad(shot)
-    if after.data == nil { return false, "touch: the last picture could not be read" }
-    still: [16][2]int
-    if MenuRows(after, box.left + 3, box.bottom, height + 4, &still) > 0 { return false, "touch: a tap on a row of the list left the list open" }
+    after: PagePixels
+    for _ in 0 ..< TOUCH_SWITCH_LOOKS {
+        if !phoneShot(adb, device, shot) { return false, "touch: no screenshot after the second tap" }
+        loaded_after, _ := PagePixelsLoad(shot)
+        if loaded_after.data == nil { return false, "touch: the last picture could not be read" }
+        after = loaded_after
+        if !MenuListShown(after, box) { break }
+        time.sleep(TOUCH_SETTLE_MS * time.Millisecond)
+    }
+    if MenuListShown(after, box) { return false, "touch: a tap on a row of the list left the list open" }
     changed: int = PixelsDiffer(before, after, box)
     if changed < TOUCH_MIN_CHANGED { return false, fmt.tprintf("touch: the name of the demo did not change (%d pixels of the menu box differ, %d needed)", changed, TOUCH_MIN_CHANGED) }
     return true, fmt.tprintf("touch: the menu opened with %d more rows and a tap on the first changed the demo", count)
 }
 
 TOUCH_MIN_CHANGED :: 20
+TOUCH_SWITCH_LOOKS :: 10 // looks, TOUCH_SETTLE_MS apart, at the page after the tap on a row
 
 @(test)
 test_the_menu_is_found_and_its_rows_counted :: proc(t: ^testing.T) {
-    // 100 x 100, three channels, background black; page area starts at row 15; the box is 40 wide, 6 high at x 55..95, y 20..26; a row below it at y 28..34
-    width, height: int = 100, 100
+    // 400 x 300, background black; the box is 170 x 24 at x 220..390, y 60..84, as the demo kit draws it; its list: the running demo's row (dark) and two light rows, 26 pixels apart
+    width, height: int = 400, 300
     data: []u8 = make([]u8, width * height * 3, context.temp_allocator)
-    fill :: proc(data: []u8, width, x0, x1, y0, y1: int) {
+    fill :: proc(data: []u8, width, x0, x1, y0, y1: int, value: u8) {
         for y in y0 ..< y1 {
             for x in x0 ..< x1 {
                 at: int = (y * width + x) * 3
-                data[at], data[at + 1], data[at + 2] = 200, 200, 200
+                data[at], data[at + 1], data[at + 2] = value, value, value
             }
         }
     }
-    fill(data, width, 55, 95, 20, 32)
+    fill(data, width, 220, 390, 60, 84, 200)
     pixels: PagePixels = {data, width, height, 3}
     box, found := MenuFindBox(pixels)
     testing.expect(t, found)
-    testing.expect_value(t, box, Menu_Box{55, 95, 20, 32})
+    testing.expect_value(t, box, Menu_Box{220, 390, 60, 84})
     rows: [16][2]int
-    testing.expect_value(t, MenuRows(pixels, box.left + 3, box.bottom, 4, &rows), 0)
-    fill(data, width, 55, 95, 34, 40)
-    testing.expect_value(t, MenuRows(pixels, box.left + 3, box.bottom, 4, &rows), 1)
-    testing.expect_value(t, rows[0], [2]int{34, 40})
-    fill(data, width, 55, 95, 42, 48)
-    testing.expect_value(t, MenuRows(pixels, box.left + 3, box.bottom, 4, &rows), 2)
-    // a gray area that is not a box of the right size is not the menu
-    blank: []u8 = make([]u8, width * height * 3, context.temp_allocator)
-    fill(blank, width, 0, 10, 20, 32)
-    _, other := MenuFindBox({blank, width, height, 3})
-    testing.expect(t, !other)
-    testing.expect_value(t, PixelsDiffer(pixels, {blank, width, height, 3}, box), 40 * 12)
+    testing.expect_value(t, MenuRows(pixels, box.left + 3, box.bottom, 28, &rows), 0)
+    testing.expect(t, !MenuListShown(pixels, box))
+    fill(data, width, 220, 390, 86, 110, 80)
+    fill(data, width, 220, 390, 112, 136, 200)
+    fill(data, width, 220, 390, 138, 162, 200)
+    testing.expect(t, MenuListShown(pixels, box))
+    testing.expect_value(t, MenuRows(pixels, box.left + 3, box.bottom, 28, &rows), 2)
+    testing.expect_value(t, rows[0], [2]int{112, 136})
+    // another gray widget (103 x 18) is not the menu, and neither is a gray area on the left
+    other: []u8 = make([]u8, width * height * 3, context.temp_allocator)
+    fill(other, width, 250, 353, 60, 78, 200)
+    fill(other, width, 0, 100, 60, 84, 200)
+    _, wrong := MenuFindBox({other, width, height, 3})
+    testing.expect(t, !wrong)
+    testing.expect_value(t, PixelsDiffer(pixels, {other, width, height, 3}, box), 170 * 24 - 103 * 18 + 0)
 }
