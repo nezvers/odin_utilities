@@ -389,7 +389,7 @@ draw :: proc(ctx: ^kit.Context) {
     timed: bool = state.measuring && rscene.MeasureBegin(&state.measure, &state.settings)
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
     if state.lamp { _ = rscene.FrameLightAdd(&state.frame, LAMP) }
-    for i in 0 ..< LIGHTS_STRESS {
+    for i := 0; i < LIGHTS_STRESS; i += 1 {
         // a grid of small lights over the ground, for the measure of the plain loop over many lights
         gx: f32 = f32(i % 8) - 3.5
         gz: f32 = f32(i / 8) - 3.5
