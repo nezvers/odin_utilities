@@ -172,6 +172,11 @@ test_the_box_properties_of_css_are_set_and_reset :: proc(t: ^testing.T) {
     step(t, bench, partAt(bench, false, "card", "actions"), "auto_margin", ui.PartEdges{.LEFT, .RIGHT}, "wrap = .YES, auto_margin = {.LEFT, .RIGHT}}")
     actions: ui.Layout = layoutOf(bench, partAt(bench, false, "card", "actions"))
     testing.expect(t, actions.spread == .BETWEEN && actions.wrap && actions.auto_margin == {.LEFT, .RIGHT})
+    step(t, bench, partAt(bench, false, "card", "actions"), "align_self", ui.PartAlignSelf.STRETCH, "align_self = .STRETCH}")
+    step(t, bench, partAt(bench, false, "card", "actions"), "stretch", ui.PartSwitch.YES, "stretch = .YES}")
+    actions = layoutOf(bench, partAt(bench, false, "card", "actions"))
+    testing.expect(t, actions.align_self == .STRETCH && actions.stretch)
+    testing.expect(t, StylePropertyReset(bench.document, &bench.history, "ACTIONS", "", "align_self") && StylePropertyReset(bench.document, &bench.history, "ACTIONS", "", "stretch"))
     // none on purpose, also for a text
     step(t, bench, partAt(bench, false, "card", "actions"), "auto_margin", ui.PartEdges{}, "wrap = .YES, zero = {.AUTO_MARGIN}}")
     step(t, bench, partAt(bench, true, "card", "title"), "auto_margin", ui.PartEdges{.LEFT}, "margin = {bottom = 4}, auto_margin = {.LEFT}}")

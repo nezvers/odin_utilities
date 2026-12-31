@@ -171,7 +171,7 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] Text: line height, letter spacing, wrapping as part of the style
 - [x] Border width per side, radius per corner, opacity
 - [ ] (low) A color for each side of the border; a container that fades as one picture (needs a render target in the glue)
-- [ ] A child that aligns itself (`align-self`, stretch)
+- [x] A child that aligns itself (`align-self`, stretch)
 
 ## Layout editor (`ui_editor`)
 - [x] Opens the layout functions of a project, shows them without compiling, adds, removes, moves and wraps elements, changes styles, themes and the layouts of widgets in the source

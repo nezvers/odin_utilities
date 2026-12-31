@@ -560,7 +560,7 @@ choiceRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: stri
     number, _ := reflect.as_i64(held)
     selected: int = int(number) - 1
     // what a box does when nobody says it
-    if selected < 0 && (field == "align_x" || field == "align_y" || field == "place" || field == "spread" || field == "wrap") { selected = 0 }
+    if selected < 0 && (field == "align_x" || field == "align_y" || field == "place" || field == "spread" || field == "wrap" || field == "stretch" || field == "align_self") { selected = 0 }
     // the call of a text may say it where the style does not
     if origin == .DEFAULT && part.type == ui.TextStyle && field == "wrap" && part.element != NODE_NONE {
         #partial switch editor.canvas.elements[part.element].text.config.wrap {
@@ -569,6 +569,8 @@ choiceRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: stri
         }
     }
     labels: []string = make([]string, len(names) - 1, context.temp_allocator)
+    // an icon has a size: nothing stretches it
+    if field == "align_self" && part.type == ui.IconStyle { labels = labels[:len(labels) - 1] }
     for &shown, i in labels { shown = readable(strings.to_lower(names[i + 1], context.temp_allocator)) }
     if row(ctx, label, help = help) {
         id: string = ui.UiFormat(ctx, "##%s", field)
@@ -723,7 +725,7 @@ layoutSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: 
     if alone {
         sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
     } else {
-        directionRows(editor, ctx, part)
+        directionRows(editor, ctx, part, node)
         if gapShown(part, node) { numberRow(editor, ctx, part, "Gap", "gap", help = "The free room between two children") }
         sidesRows(editor, ctx, part, "Padding", "padding", 0, "The free room between the edge of the box and what is in it")
         sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
@@ -732,6 +734,7 @@ layoutSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: 
     sectionOpen(editor, ctx, "Size")
     sizeRow(editor, ctx, part, "Width", "width")
     sizeRow(editor, ctx, part, "Height", "height")
+    selfRow(editor, ctx, part)
     choiceRow(editor, ctx, part, "Place", "place")
     if held, _ := PropertyRead(part, "place"); held.(ui.PartPlace) == .OVER { choiceRow(editor, ctx, part, "Anchor", "anchor", false) }
 }
@@ -740,12 +743,17 @@ layoutSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: 
 // section that opens or of a menu is its title. One that the source sets anyway is shown, so that it can be taken away.
 @(private)
 gapShown :: proc(part: ^PartRef, node: ^Node) -> bool {
-    if node.kind == .CONTAINER && (part.path == "" || node.procedure == "UiWidget") { return true }
+    if holdsChildren(part, node) { return true }
     _, origin := PropertyRead(part, "gap")
     return origin == .OWN
 }
 
+@(private)
+holdsChildren :: proc(part: ^PartRef, node: ^Node) -> bool { return node.kind == .CONTAINER && (part.path == "" || node.procedure == "UiWidget") }
+
 HELP_SPREAD :: "Where the room goes that the children leave along the direction: after them, or between them (justify-content of CSS)"
+HELP_SELF :: "Where this one sits across the direction of its container, whatever the container says (align-self of CSS). Start is the left in a column and the top in a row"
+HELP_STRETCH :: "The children without a size of their own take all the room across the direction (align-items: stretch of CSS)"
 HELP_WRAP :: "A child that has no room left starts a new line (flex-wrap of CSS)"
 HELP_AUTO :: "These sides of the margin take the room that is left in the container (margin: auto of CSS): left and right put it in the middle, left alone at the right end"
 HELP_TEXT_WRAP :: "A text without the room for it: goes on, breaks between words, or is one line that ends in dots"
@@ -757,7 +765,7 @@ HELP_OPACITY :: "Of the box with everything in it: 1 as it is, 0 not seen (opaci
 HELP_MARGIN :: "The free room around it, outside of its background and border. Below zero it is pulled over its neighbor"
 
 @(private)
-directionRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
+directionRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^Node) {
     if held, origin := PropertyRead(part, "direction"); true {
         if row(ctx, "Direction") {
             // a box without a direction is a column
@@ -774,9 +782,19 @@ directionRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     if !spread { alignmentGrid(editor, ctx, part) }
     if !spread || !horizontal { choiceRow(editor, ctx, part, "Align X", "align_x") }
     if !spread || horizontal { choiceRow(editor, ctx, part, "Align Y", "align_y") }
+    if _, origin := PropertyRead(part, "stretch"); origin == .OWN || holdsChildren(part, node) { choiceRow(editor, ctx, part, "Stretch", "stretch", help = HELP_STRETCH) }
     choiceRow(editor, ctx, part, "Spread", "spread", false, HELP_SPREAD)
     // only a row wraps
     if _, origin := PropertyRead(part, "wrap"); horizontal || origin == .OWN { choiceRow(editor, ctx, part, "Wrap", "wrap", help = HELP_WRAP) }
+}
+
+// Where the element sits across the direction of its container. What lies over its container has a place of its own there.
+@(private)
+selfRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
+    if part.type == ui.BoxStyle {
+        if place, _ := PropertyRead(part, "place"); place.(ui.PartPlace) == .OVER { return }
+    }
+    choiceRow(editor, ctx, part, "Align self", "align_self", false, HELP_SELF)
 }
 
 // Three by three places: both alignments with one click. The arrow in the middle of the head says which way the children go.
@@ -899,6 +917,7 @@ textSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     numberRow(editor, ctx, part, "Line height", "line_height", 0.01, 0.1, 10, "%.2f", 0.05, HELP_LINE_HEIGHT)
     numberRow(editor, ctx, part, "Spacing", "letter_spacing", 0.05, -50, 200, "%.1f", 0.5, HELP_LETTER_SPACING)
     sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
+    selfRow(editor, ctx, part)
     inkRows(editor, ctx, part)
 }
 
@@ -907,6 +926,7 @@ iconSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     sectionOpen(editor, ctx, "Icon")
     numberRow(editor, ctx, part, "Size", "size", 0.1, 1, 200)
     sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
+    selfRow(editor, ctx, part)
     inkRows(editor, ctx, part)
 }
 

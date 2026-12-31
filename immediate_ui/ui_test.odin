@@ -4292,3 +4292,69 @@ test_a_border_is_one_width_or_four :: proc(t: ^testing.T) {
     UiStyleOver(&under, &BoxStyle{border_width = 2, radii = {right_top = 3}, opacity = 0.2})
     testing.expect(t, under.border_widths == {} && under.border_width == 2 && under.radii == {0, 3, 0, 0} && under.opacity == 0.2 && under.zero == {})
 }
+
+// The numbers are the ones of Chrome for the same boxes (`align-self` and `align-items: stretch`)
+@(test)
+test_a_child_aligns_itself_as_css_does :: proc(t: ^testing.T) {
+    box :: proc(self: AlignSelf = .AUTO, width: f32 = 40, height: f32 = 20, auto_margin: PartEdges = {}, margin: Padding = {}) -> Layout {
+        return {size = {Fixed(width), Fixed(height)}, align_self = self, auto_margin = auto_margin, margin = margin}
+    }
+    high :: proc(least: f32 = 0, most: f32 = 0, self: AlignSelf = .AUTO, width: f32 = 40, auto_margin: PartEdges = {}) -> Layout { return {size = {Fixed(width), Fit(least, most)}, align_self = self, auto_margin = auto_margin} }
+    room: Size = {Fixed(200), Fixed(100)}
+    wide: Size = {width = Fixed(200)}
+    row: LayoutDirection = .LEFT_TO_RIGHT
+    expectPlaced(t, {
+        {"a row", {{size = room, direction = row, gap = 10}, {0, 0, 200, 100}}, {{box(.START), {0, 0, 40, 20}}, {box(.CENTER), {50, 40, 40, 20}}, {box(.END), {100, 80, 40, 20}}, {high(self = .STRETCH), {150, 0, 40, 100}}}},
+        {"before the parent", {{size = room, direction = row, align = {.LEFT, .CENTER}}, {0, 0, 200, 100}}, {{box(), {0, 40, 40, 20}}, {box(.START), {40, 0, 40, 20}}, {box(.END, margin = {bottom = 10}), {80, 70, 40, 20}}}},
+        {"a column", {{size = room, padding = PaddingAll(10)}, {0, 0, 200, 100}}, {{box(), {10, 10, 40, 20}}, {box(.CENTER), {80, 30, 40, 20}}, {box(.END), {150, 50, 40, 20}}, {{size = {height = Fixed(20)}, align_self = .STRETCH, margin = {5, 5, 0, 0}}, {15, 70, 170, 20}}}},
+        {"all stretched", {{size = room, direction = row, stretch = true, gap = 10}, {0, 0, 200, 100}}, {{high(), {0, 0, 40, 100}}, {box(), {50, 0, 40, 20}}, {high(20, self = .CENTER), {100, 40, 40, 20}}, {high(0, 50), {150, 0, 40, 50}}, {high(120), {200, 0, 40, 120}}}},
+        {"as high as the highest", {{size = wide, direction = row, stretch = true}, {0, 0, 200, 60}}, {{high(20), {0, 0, 40, 60}}, {box(height = 60), {40, 0, 40, 60}}}},
+        {"auto margins do not stretch", {{size = room, direction = row, stretch = true}, {0, 0, 200, 100}}, {{high(20, auto_margin = {.TOP}), {0, 80, 40, 20}}}},
+        {"in its line", {{size = wide, direction = row, wrap = true, gap = 10}, {0, 0, 200, 80}}, {{box(width = 120, height = 40), {0, 0, 120, 40}}, {box(.END, 60), {130, 20, 60, 20}}, {box(width = 120, height = 30), {0, 50, 120, 30}}, {high(self = .STRETCH, width = 60), {130, 50, 60, 30}}}},
+        {"auto margins before it", {{size = room, direction = row}, {0, 0, 200, 100}}, {{box(.END, auto_margin = {.BOTTOM}), {0, 0, 40, 20}}}},
+        {"with the spread", {{size = room, direction = row, spread = .BETWEEN}, {0, 0, 200, 100}}, {{box(), {0, 0, 40, 20}}, {box(.CENTER), {160, 40, 40, 20}}}},
+    })
+}
+
+// A text that is stretched has room to be aligned in, one that breaks too; the style of a widget and of a picture says it as well
+@(test)
+test_a_style_aligns_and_stretches :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    @(static, rodata) column := BoxStyle{width = {kind = .FIXED, min = 200, max = 200}, height = {kind = .FIXED, min = 200, max = 200}, stretch = .YES}
+    @(static, rodata) right := TextStyle{align = .RIGHT}
+    @(static, rodata) breaks := TextStyle{align = .RIGHT, wrap = .WORDS}
+    @(static, rodata) start := TextStyle{align = .RIGHT, align_self = .START}
+    @(static, rodata) icon := IconStyle{size = 10, align_self = .END}
+    harness.style.parts.kinds = {.BUTTON}
+    @(static, rodata) button := ButtonStyle{box = {align_self = .CENTER, width = {kind = .FIXED, min = 50, max = 50}}}
+    frame(harness)
+    ctx: ^Context = &harness.ctx
+    first: int
+    if UiContainer(ctx, "column", &column) {
+        first = ctx.element_count
+        UiText(ctx, "a", "abc", &right)
+        UiText(ctx, "b", "abc", &breaks)
+        UiText(ctx, "c", "abc", &start)
+        UiPicture(ctx, "d", .CHECK, &icon)
+        UiButton(ctx, "e", style = &button)
+        UiButton(ctx, "f")
+    }
+    UiEnd(ctx)
+    lefts: [3]f32
+    count: int
+    for command in UiCommands(ctx) {
+        if command.kind == .DRAW && command.info.kind == .PART_TEXT && command.info.text == "abc" {
+            lefts[count] = command.info.rect.x
+            count += 1
+        }
+    }
+    width: f32 = ctx.elements[first].text.preferred.x
+    testing.expect_value(t, lefts, [3]f32{200 - width, 200 - width, 0})
+    testing.expect_value(t, ctx.elements[first + 3].rect.x, f32(190))
+    centered, _ := UiElementRect(ctx, UiIdPath("column", "e"))
+    testing.expectf(t, centered.x == 75 && centered.z == 50, "%v", centered)
+    stretched, _ := UiElementRect(ctx, UiIdPath("column", "f"))
+    testing.expectf(t, stretched.x == 0 && stretched.z == 200, "%v", stretched)
+}
