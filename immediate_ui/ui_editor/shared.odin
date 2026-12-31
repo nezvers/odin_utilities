@@ -31,6 +31,7 @@ sharedRead :: proc(document: ^Document, declaration: ^ast.Value_Decl) {
     if fields := literal.type.params.list; len(fields) > 0 && len(fields[0].names) > 0 { document.shared_parameter = lastName(fields[0].names[0]) }
     document.shared_close = block.close.offset
     for statement in block.stmts {
+        if assignment, is_assignment := statement.derived_stmt.(^ast.Assign_Stmt); is_assignment { widgetLayoutRead(document, assignment) }
         expression, is_expression := statement.derived_stmt.(^ast.Expr_Stmt)
         if !is_expression { continue }
         call, is_call := expression.expr.derived_expr.(^ast.Call_Expr)
@@ -114,23 +115,33 @@ sharedAdd :: proc(document: ^Document, history: ^History, path: string, style_na
     ending: string = lineEnding(document)
     place: string = path
     if open := strings.index_byte(path, '['); open >= 0 { place = fmt.tprintf("%s[.%s", path[:open], path[open + 1:]) }
-    // the name of the parameter is the one the proc has; a new one is called parts
+    style: string = strings.concatenate({"//", TAG_STYLE, ending, "@(rodata)", ending, style_name, " := ", library, fmt.tprint(type), "{}", ending, ending}, context.temp_allocator)
+    return sharedLineAdd(document, history, style, fmt.tprintf("%sUiStyleOver(&PARTS.%s, &%s)", library, place, style_name))
+}
+
+// Adds a line at the end of the proc, and what it names (`above`) before it. PARTS in the line is what the proc calls its parameter; a line that starts with a field is one of it.
+@(private)
+sharedLineAdd :: proc(document: ^Document, history: ^History, above_text: string, wanted: string) -> bool {
+    library: string = libraryName(document)
+    ending: string = lineEnding(document)
+    // a new proc calls its parameter parts
     parameter: string = "parts"
     if document.shared_name != "" { parameter = document.shared_parameter }
-    line: string = fmt.tprintf("%s%sUiStyleOver(&%s.%s, &%s)%s", INDENT, library, parameter, place, style_name, ending)
-    style: string = strings.concatenate({"//", TAG_STYLE, ending, "@(rodata)", ending, style_name, " := ", library, fmt.tprint(type), "{}", ending, ending}, context.temp_allocator)
+    text_line, _ := strings.replace_all(wanted, "PARTS", parameter, context.temp_allocator)
+    if strings.has_prefix(wanted, "layouts.") { text_line = fmt.tprintf("%s.%s", parameter, wanted) }
+    line: string = strings.concatenate({INDENT, text_line, ending}, context.temp_allocator)
     if document.shared_name != "" {
         above: int = declarationStart(document, document.shared_span.start)
         close: int = lineStart(document, document.shared_close)
         // `{}` on one line
         if close <= document.shared_span.start {
-            return ChangesApply(document, history, {{{above, above}, style}, {{document.shared_close, document.shared_close}, strings.concatenate({ending, line}, context.temp_allocator)}})
+            return ChangesApply(document, history, {{{above, above}, above_text}, {{document.shared_close, document.shared_close}, strings.concatenate({ending, line}, context.temp_allocator)}})
         }
-        return ChangesApply(document, history, {{{above, above}, style}, {{close, close}, line}})
+        return ChangesApply(document, history, {{{above, above}, above_text}, {{close, close}, line}})
     }
     // a new proc at the end of the file
     end: int = len(document.source)
     gap: string = ending if strings.has_suffix(document.source, "\n") else strings.concatenate({ending, ending}, context.temp_allocator)
-    text: string = strings.concatenate({gap, style, "//", TAG_SHARED, ending, "SharedStyles :: proc(parts: ^", library, "PartStyles) {", ending, line, "}", ending}, context.temp_allocator)
+    text: string = strings.concatenate({gap, above_text, "//", TAG_SHARED, ending, "SharedStyles :: proc(parts: ^", library, "PartStyles) {", ending, line, "}", ending}, context.temp_allocator)
     return SourceReplace(document, history, {end, end}, text)
 }

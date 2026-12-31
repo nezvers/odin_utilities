@@ -36,7 +36,7 @@ collapsingBegin :: proc(ctx: ^Context, name: string, default_open: bool, tree: b
     flags: Flags = {.OPEN} if state.open else {}
     if .COLLAPSING in ctx.style.parts.kinds {
         header: CollapsingState = collapsingStateMake(ctx, id, IdSplitName(name), state.open, tree)
-        CollapsingLayout(ctx, &header)
+        layoutOr(ctx.style.parts.layouts.collapsing, CollapsingLayout)(ctx, &header)
     } else {
         ElementOpen(ctx, {
             id = id,
@@ -119,7 +119,7 @@ UiRadio :: proc(ctx: ^Context, name: string, value: ^int, option: int, size: Siz
     shown: string = text if text != "" else IdSplitName(name)
     if .RADIO in ctx.style.parts.kinds {
         state: RadioState = radioStateMake(ctx, id, shown, value^ == option, size, style)
-        RadioLayout(ctx, &state)
+        layoutOr(ctx.style.parts.layouts.radio, RadioLayout)(ctx, &state)
         return
     }
     ElementOpen(ctx, {
@@ -193,7 +193,7 @@ UiTabBar :: proc(ctx: ^Context, name: string, labels: []string, selected: ^int, 
         shown: string = IdSplitName(label)
         if .TAB in ctx.style.parts.kinds {
             state: TabState = tabStateMake(ctx, tab, shown, selected^ == i, style)
-            TabLayout(ctx, &state)
+            layoutOr(ctx.style.parts.layouts.tab, TabLayout)(ctx, &state)
             continue
         }
         ElementOpen(ctx, {
@@ -553,7 +553,7 @@ UiMenu :: proc(ctx: ^Context, name: string, enabled: bool = true) -> bool {
     if !enabled { flags += {.DISABLED} }
     if .MENU in ctx.style.parts.kinds {
         title: MenuState = menuStateMake(ctx, id, shown, open, top, enabled)
-        MenuLayout(ctx, &title)
+        layoutOr(ctx.style.parts.layouts.menu, MenuLayout)(ctx, &title)
     } else {
         ElementOpen(ctx, {
             id = id,
@@ -694,7 +694,7 @@ UiMenuItem :: proc(ctx: ^Context, name: string, shortcut: string = "", checked: 
     if !enabled { flags += {.DISABLED} }
     if .MENU_ITEM in ctx.style.parts.kinds {
         entry: MenuItemState = menuItemStateMake(ctx, id, shown, shortcut, .ON in flags, enabled)
-        MenuItemLayout(ctx, &entry)
+        layoutOr(ctx.style.parts.layouts.menu_item, MenuItemLayout)(ctx, &entry)
         return
     }
     ElementOpen(ctx, {

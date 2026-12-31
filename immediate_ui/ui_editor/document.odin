@@ -48,6 +48,7 @@ LayoutFunction :: struct {
     context_name: string,       // the names of the two parameters
     state_name: string,
     state_type: string,
+    state_library: bool,        // the type is one of another package (`ui.ButtonState`)
     root: int,
 }
 
@@ -75,6 +76,7 @@ Document :: struct {
     structs: [dynamic]StructType,
     nodes: [dynamic]Node,
     shared: [dynamic]SharedStyle,       // shared.odin
+    widget_layouts: [dynamic]WidgetLayoutUse,       // widget_layouts.odin
     shared_name: string,                // of the proc, "" without one
     shared_parameter: string,
     shared_span: Span,
@@ -226,7 +228,10 @@ layoutRead :: proc(document: ^Document, declaration: ^ast.Value_Decl) {
             case 0: layout.context_name = lastName(name)
             case 1:
                 layout.state_name = lastName(name)
-                if pointer, is_pointer := field.type.derived_expr.(^ast.Pointer_Type); is_pointer { layout.state_type = lastName(pointer.elem) }
+                if pointer, is_pointer := field.type.derived_expr.(^ast.Pointer_Type); is_pointer {
+                    layout.state_type = lastName(pointer.elem)
+                    _, layout.state_library = pointer.elem.derived_expr.(^ast.Selector_Expr)
+                }
             }
             parameter += 1
         }

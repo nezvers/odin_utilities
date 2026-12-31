@@ -423,7 +423,7 @@ UiButton :: proc(ctx: ^Context, name: string, size: Size = {}, disabled: bool = 
     shown: string = text if text != "" else IdSplitName(name)
     if .BUTTON in ctx.style.parts.kinds {
         state: ButtonState = buttonStateMake(ctx, id, shown, size, disabled, icon, style)
-        ButtonLayout(ctx, &state)
+        layoutOr(ctx.style.parts.layouts.button, ButtonLayout)(ctx, &state)
         return interaction.clicked
     }
     // the style draws the whole button itself
@@ -456,7 +456,7 @@ UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, dis
     if value^ { flags += {.ON} }
     if .TOGGLE in ctx.style.parts.kinds {
         state: ToggleState = toggleStateMake(ctx, id, shown, value^, size, disabled, flags, style)
-        ToggleLayout(ctx, &state)
+        layoutOr(ctx.style.parts.layouts.toggle, ToggleLayout)(ctx, &state)
         return
     }
     if disabled { flags += {.DISABLED} }
@@ -542,7 +542,7 @@ UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, max
             value = normalized, actual = value^, minimum = minimum, maximum = maximum,
         }
         slider: SliderState = sliderStateMake(ctx, widget, style)
-        SliderLayout(ctx, &slider)
+        layoutOr(ctx.style.parts.layouts.slider, SliderLayout)(ctx, &slider)
         return
     }
     ElementOpen(ctx, {
@@ -572,7 +572,7 @@ UiProgress :: proc(ctx: ^Context, name: string, value: f32, minimum: f32 = 0, ma
             value = normalized, actual = value, minimum = minimum, maximum = maximum,
         }
         progress: ProgressState = progressStateMake(ctx, widget, style)
-        ProgressLayout(ctx, &progress)
+        layoutOr(ctx.style.parts.layouts.progress, ProgressLayout)(ctx, &progress)
         return
     }
     ElementOpen(ctx, {

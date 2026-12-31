@@ -15,6 +15,7 @@ StructureError :: enum u8 {
     LOOP_VARIABLE,          // it uses the variable of the loop it would leave
     HAS_OTHERWISE,          // the condition has an else: which children stay is not clear
     OTHER_FILE,             // the style is in another file: it is changed there
+    WIDGET_STATE,           // the layout of a widget has no state of the program for it
     OTHER_PACKAGE,          // the theme is in another package
     SOURCE,                 // the result does not parse: nothing was changed
 }

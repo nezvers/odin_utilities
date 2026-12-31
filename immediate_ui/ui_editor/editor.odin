@@ -19,7 +19,7 @@ Command :: enum u8 {
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, DIRECTION, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, DIRECTION, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
 
 // A step of the undo of one file
 EditorStep :: struct {
@@ -79,6 +79,7 @@ Editor :: struct {
     panning: bool,                      // with the middle button
     pan_from: ui.Vec2,                  // the pan less the pointer, at the press
     fitted: bool,                       // the whole screen of the canvas is kept in view, until the person zooms or moves it
+    widget_near: bool,                  // the layout of a widget was opened: the canvas goes near to it once
     interact: bool,                     // the widgets work, nothing is selected
     hover_element: int,                 // NODE_NONE for none
 
@@ -234,18 +235,30 @@ EditorAdd :: proc(editor: ^Editor, path: string, source: string) {
 EditorOpened :: proc(editor: ^Editor) {
     ContractTake(&editor.contract, &editor.project)
     for document in editor.project.documents {
-        if len(document.layouts) == 0 { continue }
-        EditorShow(editor, document.layouts[0].name)
-        break
+        if first := layoutFirst(document); first != "" {
+            EditorShow(editor, first)
+            break
+        }
     }
     editor.fitted = true
     editor.changed = true
 }
 
+// The first layout of a file that is one of the program, not of a widget
+@(private)
+layoutFirst :: proc(document: ^Document) -> string {
+    for &layout in document.layouts {
+        if _, is_widget := WidgetKindOf(&layout); !is_widget { return layout.name }
+    }
+    return ""
+}
+
 // Shows another layout. The sample values that both have stay.
 EditorShow :: proc(editor: ^Editor, layout_name: string) -> bool {
+    _, was_widget := WidgetKindOf(layoutNow(editor))
     if !InterpreterInit(&editor.interpreter, &editor.project, layout_name, editor.interpreter.document) { return false }
     SampleMake(&editor.interpreter)
+    if _, is_widget := WidgetKindOf(layoutNow(editor)); is_widget { editor.widget_near = true } else if was_widget { editor.fitted = true }
     editor.selection = {}
     editor.shared = false
     editor.changed = true
@@ -434,6 +447,7 @@ sayError :: proc(editor: ^Editor, error: StructureError) {
     case .LOOP_VARIABLE: say(editor, "It uses the variable of the loop it is in, so it has to stay there", bad = true)
     case .HAS_OTHERWISE: say(editor, "The condition has an else: remove the else first", bad = true)
     case .OTHER_FILE: say(editor, "The style is in another file: open a layout of that file to change it", bad = true)
+    case .WIDGET_STATE: say(editor, "The layout of a widget has no state for that: only containers, texts and pictures go into it", bad = true)
     case .OTHER_PACKAGE: say(editor, "The theme is in another package, whose names are not known here", bad = true)
     case .SOURCE: say(editor, "The source would not be valid, nothing was changed", bad = true)
     }
@@ -548,6 +562,8 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         error = propertyApply(editor, layout_name, node, edit.field, value)
     case .RESET:
         error = propertyApply(editor, layout_name, node, edit.field, nil)
+    case .WIDGET_LAYOUT:
+        error = widgetLayoutApply(editor, document, WidgetKind(edit.place), edit.text)
     case .INSERT:
         error = insertApply(editor, document, history, layout_name, node, edit.text)
         select = error == .NONE
@@ -616,6 +632,13 @@ insertApply :: proc(editor: ^Editor, document: ^Document, history: ^History, lay
         parent, before = document.nodes[node].parent, afterOtherwise(document, document.nodes[node].next)
     }
     layout: ^LayoutFunction = LayoutFind(document, layout_name)
+    if _, is_widget := WidgetKindOf(layout); is_widget {
+        entry: ^Procedure = procedureFind(procedure)
+        if _, made := WidgetKindMade(procedure); entry == nil || entry.field != "" || entry.result || made { return .WIDGET_STATE }
+        // beside its box nothing belongs to the widget
+        if document.nodes[parent].kind == .ROOT && document.nodes[parent].first_child != NODE_NONE { parent, before = document.nodes[parent].first_child, NODE_NONE }
+        if !NodeHolds(&document.nodes[parent]) { return .NOT_POSSIBLE }
+    }
     // where, by the place in the tree: a new field of the state moves the bytes, not the tree
     text: string
     if entry := procedureFind(procedure); entry != nil {
@@ -638,7 +661,7 @@ insertApply :: proc(editor: ^Editor, document: ^Document, history: ^History, lay
     } else {
         // another layout: its state is a field of ours
         _, called := LayoutIn(&editor.project, document, procedure)
-        if called == nil || called.name == layout_name { return .NOT_POSSIBLE }
+        if called == nil || called.name == layout_name || called.state_library { return .NOT_POSSIBLE }
         called_type: string = strings.clone(called.state_type, context.temp_allocator)
         _, state := StructIn(&editor.project, document, layout.state_type)
         if state == nil || StructFind(document, layout.state_type) == nil { return .OTHER_FILE }
@@ -779,6 +802,7 @@ EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
         canvasPainter(editor, ui_default.PainterOf(ctx))
         changedLayout(editor)
     }
+    if partOfKind(editor) { editor.shared = true }
     treeSync(editor)
     shortcutsRead(editor, ctx)
     if ui.UiPanel(ctx, "editor", {size = {ui.Fixed(ctx.screen.x), ui.Fixed(ctx.screen.y)}, direction = .TOP_TO_BOTTOM, exact = true}, false, &WINDOW) {
@@ -876,7 +900,7 @@ changedRead :: proc(editor: ^Editor) {
     if layoutNow(editor) == nil && editor.interpreter.document != nil {
         // the layout got another name or is gone
         for document in editor.project.documents {
-            if len(document.layouts) > 0 && EditorShow(editor, strings.clone(document.layouts[0].name, context.temp_allocator)) { break }
+            if first := layoutFirst(document); first != "" && EditorShow(editor, strings.clone(first, context.temp_allocator)) { break }
         }
         editor.changed = false
     }
@@ -909,7 +933,7 @@ problemsClear :: proc(editor: ^Editor) {
 programBroken :: proc(editor: ^Editor) -> (count: int) {
     for problem in editor.problems {
         #partial switch problem.kind {
-        case .RESULT_LOST, .ELEMENT_LOST, .LAYOUT_LOST, .SIGNATURE: count += 1
+        case .RESULT_LOST, .ELEMENT_LOST, .LAYOUT_LOST, .SIGNATURE, .WIDGET_LOST, .WIDGET_LOOP: count += 1
         }
     }
     return

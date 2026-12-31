@@ -152,6 +152,35 @@ PartStyles :: struct {
     separator: BoxStyle,
     menu_bar: BoxStyle,
     field: BoxStyle,                            // of a text field and a text area; the text in it is drawn by the style
+    layouts: WidgetLayouts,
+}
+
+// Layout functions of the program in place of the ones of the library, for every widget of a kind; nil: the one of the library. The widget keeps its behavior and gives its layout the same state:
+//
+//     //ui:shared
+//     SharedStyles :: proc(parts: ^ui.PartStyles) {
+//         parts.layouts.toggle = ToggleLayout             // proc(ctx: ^ui.Context, s: ^ui.ToggleState) of the program
+//     }
+//
+// Such a function declares one UiWidget with the parts inside, and never the widget it is the layout of: that would not end.
+WidgetLayouts :: struct {
+    button: proc(ctx: ^Context, s: ^ButtonState),
+    toggle: proc(ctx: ^Context, s: ^ToggleState),
+    radio: proc(ctx: ^Context, s: ^RadioState),
+    slider: proc(ctx: ^Context, s: ^SliderState),
+    progress: proc(ctx: ^Context, s: ^ProgressState),
+    row: proc(ctx: ^Context, s: ^RowState),                     // UiSelectable and the options of a list
+    dropdown: proc(ctx: ^Context, s: ^DropdownState),
+    tab: proc(ctx: ^Context, s: ^TabState),
+    collapsing: proc(ctx: ^Context, s: ^CollapsingState),       // also the nodes of a tree
+    menu: proc(ctx: ^Context, s: ^MenuState),                   // a title in a bar and an entry that opens another menu
+    menu_item: proc(ctx: ^Context, s: ^MenuItemState),
+    window_title: proc(ctx: ^Context, s: ^WindowTitleState),
+}
+
+@(private)
+layoutOr :: #force_inline proc(own: proc(ctx: ^Context, s: ^$S), library: proc(ctx: ^Context, s: ^S)) -> proc(ctx: ^Context, s: ^S) {
+    return own if own != nil else library
 }
 
 // A panel by its name and its tags: "tooltip", "menu"... and the tag "popup" are raised, the tag "bubble" (with "mine") is a message of a chat, "code" a block of code

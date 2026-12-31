@@ -53,6 +53,9 @@ Interpreter :: struct {
     locals: [dynamic]Local,
     depth: int,
     top: int,                           // the call in the shown layout that a nested one runs for
+    native: any,                        // the real state of the widget whose layout runs, nil for a layout of the program (widget_layouts.odin)
+    quiet: bool,                        // the elements belong to the call of the widget: they are not noted one by one
+    replacements: [WidgetKind]Replacement,
 }
 
 InterpreterInit :: proc(interpreter: ^Interpreter, project: ^Project, layout_name: string, near: ^Document = nil) -> bool {
@@ -121,6 +124,8 @@ InterpreterRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context) {
     interpreter.depth = 0
     interpreter.top = NODE_NONE
     interpreter.prefix = ""
+    interpreter.quiet = false
+    interpreter.native = nil
     clear(&interpreter.element_owners)
     clear(&interpreter.element_nodes)
     clear(&interpreter.locals)
@@ -130,7 +135,13 @@ InterpreterRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context) {
         problemSay(interpreter, interpreter.layout)
         return
     }
-    layoutRun(interpreter, ctx, interpreter.document, layout, "")
+    // the widgets of the frame get the layouts of the project; the style is as it was afterwards, since these procs work only here
+    kept: ui.WidgetLayouts = ctx.style.parts.layouts
+    defer ctx.style.parts.layouts = kept
+    replacementsFind(interpreter, layout)
+    for entry, kind in WIDGETS { if interpreter.replacements[kind].layout != nil { entry.install(&ctx.style.parts.layouts) } }
+    context.user_ptr = interpreter
+    if kind, is_widget := WidgetKindOf(layout); is_widget { previewRun(interpreter, ctx, kind) } else { layoutRun(interpreter, ctx, interpreter.document, layout, "") }
 }
 
 @(private)
@@ -139,7 +150,7 @@ problemSay :: proc(interpreter: ^Interpreter, what: string) {
 }
 
 @(private)
-layoutRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, document: ^Document, layout: ^LayoutFunction, prefix: string) {
+layoutRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, document: ^Document, layout: ^LayoutFunction, prefix: string, native: any = nil) {
     if interpreter.depth >= LAYOUT_DEPTH {
         problemSay(interpreter, fmt.tprintf("%s calls itself", layout.name))
         return
@@ -147,6 +158,8 @@ layoutRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, document: ^Docume
     // the variables of the caller are not seen inside
     before_document, before_function, before_prefix := interpreter.now, interpreter.function, interpreter.prefix
     before_locals: [dynamic]Local = interpreter.locals
+    before_native: any = interpreter.native
+    interpreter.native = native
     interpreter.locals = make([dynamic]Local, context.temp_allocator)
     interpreter.now, interpreter.function, interpreter.prefix = document, layout, prefix
     interpreter.depth += 1
@@ -154,11 +167,13 @@ layoutRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, document: ^Docume
     interpreter.depth -= 1
     interpreter.now, interpreter.function, interpreter.prefix = before_document, before_function, before_prefix
     interpreter.locals = before_locals
+    interpreter.native = before_native
 }
 
 // The elements declared since the last note came from this node
 @(private)
 elementsNote :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, node: NodeRef) {
+    if interpreter.quiet { return }
     for len(interpreter.element_nodes) < ctx.element_count {
         append(&interpreter.element_nodes, node)
         append(&interpreter.element_owners, interpreter.top if interpreter.top != NODE_NONE else node.node)
@@ -235,7 +250,8 @@ loopRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, index: int) {
 @(private)
 expressionKnown :: proc(expression: ^ast.Expr) -> bool {
     #partial switch value in expression.derived_expr {
-    case ^ast.Basic_Lit, ^ast.Ident: return true
+    case ^ast.Basic_Lit, ^ast.Ident, ^ast.Implicit_Selector_Expr: return true
+    case ^ast.Ternary_If_Expr: return expressionKnown(value.cond) && expressionKnown(value.x) && expressionKnown(value.y)
     case ^ast.Selector_Expr: return expressionKnown(value.expr)
     case ^ast.Index_Expr: return expressionKnown(value.expr) && expressionKnown(value.index)
     case ^ast.Paren_Expr: return expressionKnown(value.expr)
@@ -256,7 +272,7 @@ statePath :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> (path: st
         #reverse for local in interpreter.locals {
             if local.name == value.name { return local.path, local.path != "" }
         }
-        return interpreter.prefix, value.name == interpreter.function.state_name
+        return interpreter.prefix, value.name == interpreter.function.state_name && interpreter.native.data == nil
     case ^ast.Selector_Expr:
         above: string
         above, ok = statePath(interpreter, value.expr)
@@ -272,6 +288,21 @@ statePath :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> (path: st
         if value.op.kind == .And { return statePath(interpreter, value.expr) }
     }
     return "", false
+}
+
+// What `a if condition else b` is now; another expression is itself
+@(private)
+chosen :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> ^ast.Expr {
+    at: ^ast.Expr = expression
+    for {
+        #partial switch value in at.derived_expr {
+        case ^ast.Paren_Expr: at = value.expr
+        case ^ast.Ternary_If_Expr:
+            truth, _ := evaluate(interpreter, value.cond).(bool)
+            at = value.x if truth else value.y
+        case: return at
+        }
+    }
 }
 
 @(private)
@@ -299,7 +330,10 @@ evaluate :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> Value {
             if local.name == value.name { return local.value if local.path == "" else interpreter.state[local.path] }
         }
     case ^ast.Selector_Expr, ^ast.Index_Expr:
+        if held, is_native := nativeAt(interpreter, expression); is_native { return nativeValue(held) }
         if path, ok := statePath(interpreter, expression); ok { return interpreter.state[path] }
+    case ^ast.Implicit_Selector_Expr: return value.field.name        // a choice of an enum is its name
+    case ^ast.Ternary_If_Expr: return evaluate(interpreter, chosen(interpreter, expression))
     case ^ast.Paren_Expr:
         return evaluate(interpreter, value.expr)
     case ^ast.Call_Expr:
@@ -343,6 +377,7 @@ evaluate :: proc(interpreter: ^Interpreter, expression: ^ast.Expr) -> Value {
             return b
         }
         right: Value = evaluate(interpreter, value.right)
+        if _, is_choice := value.right.derived_expr.(^ast.Implicit_Selector_Expr); is_choice && left == nil { problemSay(interpreter, SpanText(interpreter.now, spanOf(value.left.expr_base))) }
         a, _ := left.(f64)
         b, _ := right.(f64)
         #partial switch value.op.kind {

@@ -18,12 +18,26 @@ See `example/login.odin` and `example/settings.odin`. A comment marks what the e
 
 - `//ui:layout` above a procedure `proc(ctx: ^ui.Context, s: ^State)`. It reads what it shows from the state and writes results into it (`s.login = ui.UiButton(...)`). The logic of the program is elsewhere.
 - `//ui:style` above a package variable with a style (`ui.BoxStyle`, `ui.TextStyle`, `ui.ButtonStyle`, ...).
-- `//ui:shared` above a procedure `proc(parts: ^ui.PartStyles)`: the styles of all widgets of a kind. The program calls it once after it made its style. The editor writes it when a shared style is changed for the first time.
+- `//ui:shared` above a procedure `proc(parts: ^ui.PartStyles)`: the styles of all widgets of a kind, and their layouts. The program calls it once after it made its style. The editor writes it when a shared style is changed for the first time.
 
 - `//ui:theme` above a procedure `proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics)`: a theme, which is what it changes of the built in one. A project can have several. A color is set for the dark or the light theme, the one the canvas shows (View, Light canvas); the rest for both.
 - `//ui:theme_default` above `DefaultTheme :: MainTheme`: the theme of the whole program. The program calls `DefaultTheme(&painter.theme, &style.metrics)` whenever it has chosen dark or light, and never has to change that call: the editor changes the name behind it.
 
 See `example/theme.odin`. The editor writes all of this itself when it is needed first.
+
+## The layout of the widgets
+A button is a layout function too: a box with a picture and a text. The library has one for each kind of widget (`ui.ButtonLayout`, in `part_style.odin` and `part_widgets.odin`), and a program can put its own in its place, for every button it has:
+
+```odin
+//ui:shared
+SharedStyles :: proc(parts: ^ui.PartStyles) {
+    parts.layouts.toggle = SwitchLayout         // proc(ctx: ^ui.Context, s: ^ui.ToggleState), see example/widgets.odin
+}
+```
+
+In the editor select a widget and look at the row **Made by**: `edit` opens its layout. The library itself is never changed: the first time its function is copied into the project. The list chooses another one with the same state, `New copy...` makes one from what is there, `Built in` goes back to the library (the function stays in the source). **Edit, Layout of a widget** leads to all kinds, also to the ones that are not in the layout that is open. What a widget does stays in the library; the layout gets its state (`s.text`, `s.on`) and has one `ui.UiWidget` with the parts in it.
+
+<img src="demo_common/captures/karl2d/widget_layout.png" alt="The layout of every button of the program: its label is an element of its own" width="480">
 
 ## Which theme is where
 - **The whole program** has the default theme.
@@ -42,7 +56,8 @@ Inside of a layout: calls of the widgets in the Add panel, calls of other layout
 
 ## Known limits
 - The widgets of the core only: the families in `widgets/` cannot be added yet, a call of one is shown as code.
-- The layouts of the library's own widgets cannot be opened. Their parts can be styled, not moved.
+- The layout of a widget is one for all widgets of its kind, not for a single one. Containers, texts, pictures and conditions go into it; a widget that keeps a value does not, since the state of the widget has no field for it.
+- The parts a text field, a plot or a family of `widgets/` draws itself cannot be opened.
 - In `//ui:theme` one field is set per line, with a plain value, for both themes or inside of `if theme.dark` / `if !theme.dark`. Other lines are kept and named in the problems.
 - A theme and the layouts that name it have to be in one package. A theme that a file without layouts or themes names is not renamed or deleted: the file is named, to change it there first. A section cannot start from the other built in theme (a light part in a dark program): its colors are changed one by one.
 - A file with a syntax error is not opened.

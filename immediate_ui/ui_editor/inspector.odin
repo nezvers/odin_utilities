@@ -22,6 +22,7 @@ STATE_LABELS := [?]string{"Normal", "Hover", "Press", "Focus", "On", "Disabled",
 // The style of a part when the shared style is what is edited: what the project sets is OWN, what the library has is SHARED ("built in" on the mark)
 @(private)
 inspectedPart :: proc(editor: ^Editor) -> (part: PartRef, ok: bool) {
+    if partOfKind(editor) { editor.shared = true }
     part, ok = SelectedPart(editor)
     if !ok || !editor.shared { return }
     if part.shared == "" {
@@ -59,6 +60,7 @@ inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
             node: ^Node = &document.nodes[node_index]
             breadcrumbs(editor, ctx, node_index)
             contentSection(editor, ctx, node_index)
+            widgetLayoutRow(editor, ctx, node)
             sectionRow(editor, ctx, node_index)
             part, ok := inspectedPart(editor)
             #partial switch node.kind {
@@ -151,6 +153,10 @@ contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
     }
     if !sectionOpen(editor, ctx, "Element") { return }
     if node.procedure == THEME_SECTION { return }
+    if node.procedure == "UiWidget" {
+        ui.UiLabelDim(ctx, "The widget itself: the pointer and the keyboard use this box. What is in it are its parts.", .WORDS)
+        return
+    }
     if node.name != "" && !NameShown(node) {
         if row(ctx, "Name") {
             // the name is one step when Enter is pressed: half a name may be the one of another element
@@ -167,7 +173,7 @@ contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
             name, value = lastName(pair.field), pair.value
             place = -1
         }
-        if name == "name" && !NameShown(node) || name == "style" { continue }
+        if name == "name" && !NameShown(node) || name == "style" || name == "base" { continue }
         source: string = SpanText(document, spanOf(value.expr_base))
         if row(ctx, titleOf(name)) {
             field: string = ui.UiFormat(ctx, "##argument%d", i)
@@ -194,13 +200,14 @@ argumentName :: proc(procedure: string, place: int) -> string {
     if place == 1 && procedure != "UiRow" && procedure != "UiColumn" && procedure != "UiSpacer" && procedure != "UiSeparator" { return "name" }
     names: []string
     switch procedure {
-    case "UiContainer": names = {"style"}
+    case "UiContainer": names = {"style", "base", "size"}
+    case "UiWidget": return "widget" if place == 1 else "box"
     case "UiPanel": names = {"layout", "blocks_pointer", "style"}
     case "UiScroll": names = {"size", "layout"}
     case "UiCollapsing": names = {"default_open", "tree"}
     case "UiText": names = {"text", "style", "base", "wrap"}
     case "UiLabel": names = {"wrap", "align"}
-    case "UiPicture": names = {"icon", "style"}
+    case "UiPicture": names = {"icon", "style", "base"}
     case "UiButton": names = {"size", "disabled", "icon", "text", "style"}
     case "UiToggle": names = {"value", "size", "disabled", "text", "style"}
     case "UiRadio": names = {"value", "option", "size", "text", "style"}
@@ -331,7 +338,10 @@ styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef
     partPaths(type_info_of(part.widget_type), "", &paths)
     if len(paths) > 1 || part.shared != "" || part.style_name != "" { sectionOpen(editor, ctx, "Style") }
     if part.style_name != "" && !editor.shared { if row(ctx, "Name") { ui.UiLabel(ctx, part.style_name) } }
-    if len(paths) > 1 {
+    // a part of the layout of a widget is an element of its own here, and always one of all of them
+    of_kind: bool = partOfKind(editor)
+    if of_kind { ui.UiLabelDim(ctx, ui.UiFormat(ctx, "Every %s has it: a change is one of all.", sharedTitle(part.shared)), .WORDS) }
+    if len(paths) > 1 && !of_kind {
         if row(ctx, "Part") {
             selected: int
             for path, i in paths { if path == part.path { selected = i } }
@@ -342,7 +352,7 @@ styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef
             }
         }
     }
-    if part.shared != "" {
+    if part.shared != "" && !of_kind {
         if row(ctx, "Applies to") {
             choice: int = 1 if editor.shared else 0
             if ui.UiSegmented(ctx, "##target", {"This one", ui.UiFormat(ctx, "All: %s", sharedTitle(part.shared))}, &choice) { editor.shared = choice == 1 }

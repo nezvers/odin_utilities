@@ -29,7 +29,18 @@ Procedure :: struct {
 
 PROCEDURES := [?]Procedure{
     {name = "UiContainer", container = true, named = true, style = ui.BoxStyle, style_argument = 2, run = proc(call: ^Call) {
-        if ui.UiContainer(call.ctx, name(call), argumentStyle(call, ui.BoxStyle)) { inside(call) }
+        if ui.UiContainer(call.ctx, name(call), argumentStyle(call, ui.BoxStyle), argumentBase(call, 3, ui.BoxStyle), argument(call, 4, "size", ui.Size)) { inside(call) }
+    }},
+    // the outer box of a widget, in the layout of one
+    {name = "UiWidget", container = true, apart = true, run = proc(call: ^Call) {
+        widget, is_widget := argumentNative(call, 1, "widget").(ui.WidgetPart)
+        box, is_box := argumentNative(call, 2, "box").(ui.BoxPart)
+        if !is_widget || !is_box {
+            problemSay(call.interpreter, SpanText(call.interpreter.now, spanOf(call.node.call.expr_base)))
+            inside(call)
+            return
+        }
+        if ui.UiWidget(call.ctx, &widget, box) { inside(call) }
     }},
     {name = "UiPanel", container = true, named = true, style = ui.BoxStyle, style_argument = 4, run = proc(call: ^Call) {
         if ui.UiPanel(call.ctx, name(call), argument(call, 2, "layout", ui.Layout), argument(call, 3, "blocks_pointer", bool, true), argumentStyle(call, ui.BoxStyle)) { inside(call) }
@@ -71,13 +82,13 @@ PROCEDURES := [?]Procedure{
         if ui.UiMenu(call.ctx, name(call), argument(call, 2, "enabled", bool, true)) { inside(call) }
     }},
     {name = "UiText", named = true, style = ui.TextStyle, style_argument = 3, template = "\"Text\"", run = proc(call: ^Call) {
-        ui.UiText(call.ctx, name(call), argument(call, 2, "text", string), argumentStyle(call, ui.TextStyle), wrap = argument(call, 5, "wrap", ui.TextWrap, .NONE))
+        ui.UiText(call.ctx, name(call), argument(call, 2, "text", string), argumentStyle(call, ui.TextStyle), argumentBase(call, 4, ui.TextStyle), argument(call, 5, "wrap", ui.TextWrap, .NONE))
     }},
     {name = "UiLabel", named = true, run = proc(call: ^Call) {
         ui.UiLabel(call.ctx, name(call), argument(call, 2, "wrap", ui.TextWrap, .NONE), argument(call, 3, "align", ui.TextAlign))
     }},
     {name = "UiPicture", named = true, style = ui.IconStyle, style_argument = 3, template = ".FOLDER", run = proc(call: ^Call) {
-        ui.UiPicture(call.ctx, name(call), argument(call, 2, "icon", ui.Icon), argumentStyle(call, ui.IconStyle))
+        ui.UiPicture(call.ctx, name(call), argument(call, 2, "icon", ui.Icon), argumentStyle(call, ui.IconStyle), argumentBase(call, 4, ui.IconStyle))
     }},
     {name = "UiButton", named = true, style = ui.ButtonStyle, style_argument = 6, template = "text = \"Button\"", result = true, run = proc(call: ^Call) {
         call.results[0] = ui.UiButton(call.ctx, name(call), argument(call, 2, "size", ui.Size), argument(call, 3, "disabled", bool), argument(call, 4, "icon", ui.Icon), argument(call, 5, "text", string), argumentStyle(call, ui.ButtonStyle))
@@ -187,12 +198,14 @@ argument :: proc(call: ^Call, position: int, name: string, $T: typeid, default: 
     expression: ^ast.Expr = ArgumentFind(call.node.call, position, name)
     if expression == nil && name == "name" { expression = ArgumentFind(call.node.call, position, "text") }      // a label is its own name
     if expression == nil { return default }
+    expression = chosen(call.interpreter, expression)
     result: T = default
     ok: bool
     when T == bool || T == f64 || T == string {
         result, ok = evaluate(call.interpreter, expression).(T)
     } else {
-        ok = LiteralInto(result, expression)
+        held, is_native := nativeAt(call.interpreter, expression)
+        if is_native { result, ok = held.(T) } else { ok = LiteralInto(result, expression) }
     }
     if !ok { problemSay(call.interpreter, SpanText(call.interpreter.now, spanOf(expression.expr_base))) }
     return result
@@ -251,8 +264,24 @@ CallStyleName :: proc(node: ^Node) -> string {
     return lastName(address.expr)
 }
 
+// An argument that is a place in the real state of a widget, nil when it is none
+@(private)
+argumentNative :: proc(call: ^Call, position: int, name: string) -> any {
+    expression: ^ast.Expr = ArgumentFind(call.node.call, position, name)
+    held, _ := nativeAt(call.interpreter, expression)
+    return held
+}
+
+// The style a part falls back to: `s.mark.base`
+@(private)
+argumentBase :: proc(call: ^Call, position: int, $T: typeid) -> ^T {
+    style, _ := argumentNative(call, position, "base").(^T)
+    return style
+}
+
 @(private)
 argumentStyle :: proc(call: ^Call, $T: typeid) -> ^T {
+    if style, is_native := argumentNative(call, procedureFind(call.node.procedure).style_argument, "style").(^T); is_native { return style }
     style_name: string = CallStyleName(call.node)
     if style_name == "" { return nil }
     interpreter: ^Interpreter = call.interpreter

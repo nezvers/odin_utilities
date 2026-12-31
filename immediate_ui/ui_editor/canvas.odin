@@ -21,6 +21,7 @@ CanvasDrag :: struct {
 
 DRAG_START :: 5                 // pixels before a press is a drag
 HANDLE :: 8
+WIDGET_ZOOM :: 4                // the most a widget is blown up when its layout is opened
 
 // The window position of the corner of the canvas
 @(private)
@@ -53,6 +54,15 @@ zoomSet :: proc(editor: ^Editor, zoom: f32, around: ui.Vec2) {
 @(private)
 canvasPlace :: proc(editor: ^Editor, ctx: ^ui.Context) {
     if rect, found := ui.UiElementRect(ctx, ui.UiIdPath("editor", "##canvas")); found { editor.canvas_view = rect }
+    if editor.widget_near && editor.canvas_view.z > 0 {
+        // one widget is small: big enough to take hold of its parts, in the middle. Only once, else it would move while its size is dragged
+        layout: ^LayoutFunction = layoutNow(editor)
+        if rect, found := NodeRect(editor, editor.interpreter.document.nodes[layout.root].first_child if layout != nil else NODE_NONE); found && rect.z > 0 && rect.w > 0 {
+            editor.zoom = clamp(min(editor.canvas_view.z * 0.7 / rect.z, editor.canvas_view.w * 0.7 / rect.w), 1, WIDGET_ZOOM)
+            editor.pan = (editor.canvas_size * 0.5 - rectCenter(rect)) * editor.zoom
+            editor.fitted, editor.widget_near = false, false
+        }
+    }
     if editor.fitted && editor.canvas_view.z > 0 {
         // never bigger than it is: a small layout is not blown up
         room: ui.Vec2 = {editor.canvas_view.z - 48, editor.canvas_view.w - 48}
@@ -110,12 +120,14 @@ canvasDraw :: proc(editor: ^Editor) {
 CanvasPick :: proc(editor: ^Editor, point: ui.Vec2) -> int {
     picked: int = NODE_NONE
     layer: i16 = min(i16)
+    // in the layout of a widget a box over all of it, for what sits at its end, is in the way of the rest
+    _, of_widget := WidgetKindOf(layoutNow(editor))
     for i in 0 ..< min(editor.canvas.element_count, len(editor.interpreter.element_nodes)) {
         if editor.interpreter.element_owners[i] == NODE_NONE { continue }
         element: ^ui.Element = &editor.canvas.elements[i]
         if !ui.RectContains(element.rect, point) || !ui.RectContains(element.clip_rect, point) { continue }
         ref: NodeRef = editor.interpreter.element_nodes[i]
-        if ref.document.nodes[ref.node].kind == .WIDGET && !element.is_text && ui.UiPartIsEmpty(&element.decl.draw) { continue }
+        if (ref.document.nodes[ref.node].kind == .WIDGET || of_widget) && !element.is_text && ui.UiPartIsEmpty(&element.decl.draw) { continue }
         depth: i16 = elementLayer(&editor.canvas, i)
         if depth < layer { continue }
         picked, layer = i, depth

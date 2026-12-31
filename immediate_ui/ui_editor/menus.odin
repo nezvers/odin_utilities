@@ -115,6 +115,13 @@ menuRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
             menuCommand(editor, ctx, "Move down", .MOVE_DOWN, selected)
             menuCommand(editor, ctx, "Select parent", .SELECT_PARENT, selected)
             ui.UiSeparator(ctx)
+            if ui.UiMenu(ctx, "Layout of a widget", document != nil) {
+                for entry, widget in WIDGETS {
+                    _, use := WidgetLayoutFind(&editor.project, widget)
+                    own: bool = use != nil
+                    if ui.UiMenuItem(ctx, titleOf(entry.title), checked = &own) { RequestWidgetOpen(editor, widget) }
+                }
+            }
             menuCommand(editor, ctx, "Themes...", .THEME, document != nil)
         }
         if ui.UiMenu(ctx, "Insert", document != nil) {
@@ -131,6 +138,7 @@ menuRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
             if ui.UiMenu(ctx, "Layout") {
                 for other in editor.project.documents {
                     for layout in other.layouts {
+                        if layout.state_library { continue }
                         if ui.UiMenuItem(ctx, layout.name, enabled = layout.name != editor.interpreter.layout) { RequestInsert(editor, layout.name) }
                     }
                 }
@@ -333,7 +341,7 @@ addPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         ui.UiText(ctx, "head", "Layouts of the project", &SECTION)
         for document in editor.project.documents {
             for layout in document.layouts {
-                if layout.name == editor.interpreter.layout { continue }
+                if layout.name == editor.interpreter.layout || layout.state_library { continue }
                 if ui.UiSelectable(ctx, ui.UiFormat(ctx, "%s##add_layout", layout.name), false, {ui.Grow(), {}}) { RequestInsert(editor, layout.name) }
             }
         }

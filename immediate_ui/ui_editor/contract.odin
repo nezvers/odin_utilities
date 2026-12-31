@@ -4,6 +4,7 @@ package ui_editor
 // (UiIdPath, focus). The code of the program is read as source, never run; it is compared with what the layout was when it was opened or saved last.
 
 import "core:fmt"
+import "core:reflect"
 import "core:mem/virtual"
 import "core:odin/ast"
 import "core:odin/parser"
@@ -24,6 +25,8 @@ ProblemKind :: enum u8 {
     SIGNATURE,              // the parameters of a layout function changed
     SHARED_UNUSED,          // the shared styles are not given to the program's style
     THEME_UNUSED,           // the theme of the program is not given to its painter
+    WIDGET_LOST,            // the layout of a widget has no box that takes the pointer
+    WIDGET_LOOP,            // it has the widget in it that it is the layout of
     THEME_MISSING,          // a section names a theme that is not in the project
 }
 
@@ -71,6 +74,8 @@ ContractTake :: proc(contract: ^Contract, project: ^Project) {
 promiseMake :: proc(document: ^Document, layout: ^LayoutFunction) -> LayoutPromise {
     writes: [dynamic]string = make([dynamic]string)
     names: [dynamic]string = make([dynamic]string)
+    // the program calls the widget, not its layout
+    if _, is_widget := WidgetKindOf(layout); is_widget { return {name = strings.clone(layout.name), state_type = strings.clone(layout.state_type)} }
     for &node, i in document.nodes {
         if !nodeUnder(document, i, layout.root) { continue }
         if node.name != "" && node.kind != .ROOT { append(&names, strings.clone(node.name)) }
@@ -105,6 +110,13 @@ ProblemsFind :: proc(project: ^Project, before: ^Contract = nil, program: []Prog
             continue
         }
         for &layout in document.layouts { layoutProblems(&problems, project, document, &layout) }
+        for use in document.widget_layouts {
+            text: string
+            _, layout := LayoutIn(project, document, use.layout_name)
+            kind, is_widget := WidgetKindOf(layout)
+            if layout == nil { text = fmt.tprintf("%s is no layout function of this project", use.layout_name) } else if !is_widget || WIDGETS[kind].field != use.field { text = fmt.tprintf("%s is no layout for a %s", use.layout_name, use.field) }
+            if text != "" { append(&problems, Problem{kind = .LAYOUT_MISSING, path = document.path, line = lineOf(document.source, use.span.start), span = use.span, text = text}) }
+        }
         for theme in document.themes { for span in theme.unknown {
             append(&problems, Problem{kind = .LOCKED, path = document.path, line = lineOf(document.source, span.start), span = span, text = fmt.tprintf("This code is kept but not shown: %s", firstLine(SpanText(document, span)))})
         } }
@@ -124,8 +136,21 @@ problemAdd :: proc(problems: ^[dynamic]Problem, document: ^Document, layout: ^La
 @(private)
 layoutProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, document: ^Document, layout: ^LayoutFunction) {
     state_document, state := StructIn(project, document, layout.state_type)
+    kind, is_widget := WidgetKindOf(layout)
+    has_box: bool
     for &node, i in document.nodes {
         if !nodeUnder(document, i, layout.root) { continue }
+        if is_widget {
+            has_box ||= node.procedure == "UiWidget"
+            if made, makes := WidgetKindMade(node.procedure); makes && made == kind {
+                problemAdd(problems, document, layout, .WIDGET_LOOP, node.span, "%s is the layout of every %s, and has one in it: that would never end", layout.name, WIDGETS[kind].title)
+            }
+            if node.kind != .LOCKED && node.kind != .ROOT && node.kind != .OTHERWISE {
+                for field in fieldsOf(document.source, {node.span.start, node.body.start if node.body.start > 0 else node.span.end}, layout.state_name) {
+                    if reflect.struct_field_by_name(WIDGETS[kind].state, field.name) == {} { problemAdd(problems, document, layout, .FIELD_MISSING, field.span, "%s has no field %s", layout.state_type, field.name) }
+                }
+            }
+        }
         #partial switch node.kind {
         case .LOCKED:
             problemAdd(problems, document, layout, .LOCKED, node.span, "This code is kept but not shown: %s", firstLine(SpanText(document, node.span)))
@@ -146,7 +171,7 @@ layoutProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, document:
                 }
             }
         }
-        if state != nil && node.kind != .LOCKED {
+        if state != nil && !is_widget && node.kind != .LOCKED {
             // every `s.field` of the statement itself, not of its children
             head: Span = {node.span.start, node.body.start if node.body.start > 0 else node.span.end}
             if node.kind == .ROOT || node.kind == .OTHERWISE { continue }
@@ -158,6 +183,7 @@ layoutProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, document:
         }
     }
     _ = state_document
+    if is_widget && !has_box { problemAdd(problems, document, layout, .WIDGET_LOST, document.nodes[layout.root].span, "%s has no UiWidget any more: a %s is not seen and takes no click", layout.name, WIDGETS[kind].title) }
     if node, twice := NameDuplicate(document, layout); twice {
         problemAdd(problems, document, layout, .NAME_TWICE, document.nodes[node].span, "Two elements beside each other are named \"%s\"", document.nodes[node].name)
     }

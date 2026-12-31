@@ -3948,3 +3948,35 @@ test_a_combo_box_that_reports_the_same_option_does_so_for_enter_and_a_click_only
     }
     testing.expect_value(t, harness.ctx.problems, Problems{})
 }
+
+@(test)
+test_a_program_gives_all_widgets_of_a_kind_its_own_layout :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    harness.style.parts.kinds = {.TOGGLE}
+    value: bool
+    toggle :: proc(harness: ^Harness, value: ^bool, input: Input) -> (changed: bool, elements: int) {
+        frame(harness, input)
+        changed = UiToggle(&harness.ctx, "own", value, text = "Own")
+        UiEnd(&harness.ctx)
+        return changed, harness.ctx.element_count
+    }
+    _, built_in := toggle(harness, &value, {})
+    // without the mark, the text twice: the widget works as before
+    harness.style.parts.layouts.toggle = proc(ctx: ^Context, s: ^ToggleState) {
+        if UiWidget(ctx, &s.widget, s.box) {
+            UiText(ctx, "first", s.text, s.label.own, s.label.base)
+            UiText(ctx, "second", s.text)
+        }
+    }
+    _, own := toggle(harness, &value, {})
+    testing.expect_value(t, own, built_in)
+    rect, found := UiElementRect(&harness.ctx, UiIdPath("own"))
+    testing.expect(t, found)
+    point: Vec2 = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}
+    toggle(harness, &value, pointerAt(point))
+    toggle(harness, &value, pointerAt(point, true, true))
+    changed, _ := toggle(harness, &value, pointerAt(point, false, false, true))
+    testing.expect(t, changed && value)
+}

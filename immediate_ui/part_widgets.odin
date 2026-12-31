@@ -294,7 +294,7 @@ listRow :: proc(ctx: ^Context, id: Id, kind: StyleKind, text: string, size: Size
         // an option starts where the text of its box starts
         if kind == .DROPDOWN_ITEM { state.box.base, state.label.base = &ctx.style.parts.option.box, &ctx.style.parts.option.label }
         if style != nil { state.box.own, state.label.own = &style.box, &style.label }
-        RowLayout(ctx, &state)
+        layoutOr(ctx.style.parts.layouts.row, RowLayout)(ctx, &state)
         return
     }
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
@@ -358,7 +358,7 @@ dropdownBox :: proc(ctx: ^Context, id: Id, name: string, text: string, size: Siz
             arrow = {base = &shared.arrow},
         }
         if style != nil { state.box.own, state.end.own, state.label.own, state.arrow.own = &style.box, &style.end, &style.label, &style.arrow }
-        DropdownLayout(ctx, &state)
+        layoutOr(ctx.style.parts.layouts.dropdown, DropdownLayout)(ctx, &state)
         return
     }
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
@@ -600,7 +600,7 @@ windowTitle :: proc(ctx: ^Context, id: Id, text: string, no_focus: bool = false)
             box = {base = &shared.box},
             label = {base = &shared.label},
         }
-        WindowTitleLayout(ctx, &state)
+        layoutOr(ctx.style.parts.layouts.window_title, WindowTitleLayout)(ctx, &state)
         return
     }
     ElementOpen(ctx, {

@@ -11,17 +11,17 @@ import example "example"
 
 EXAMPLE :: #load("example/login.odin", string)
 
-@(private = "file")
-Bench :: struct {
+@(private)
+ExampleBench :: struct {
     storage: ui.Storage(128, 256, 64, 4096),
     ctx: ui.Context,
     style: ui.Style,
     painter: ui_default.Painter,        // the themes of the sections are in it
 }
 
-@(private = "file")
-benchMake :: proc() -> ^Bench {
-    bench: ^Bench = new(Bench)
+@(private)
+exampleBenchMake :: proc() -> ^ExampleBench {
+    bench: ^ExampleBench = new(ExampleBench)
     bench.style = ui_default.StyleMake()
     ui.UiInit(&bench.ctx, &bench.storage, proc(ctx: ^ui.Context, text: string, font_size: f32) -> ui.Vec2 {
         // a strong text is wider: a face that gets lost on the way shows
@@ -33,7 +33,7 @@ benchMake :: proc() -> ^Bench {
 }
 
 // What the program shows and what the editor shows, for the same state
-@(private = "file")
+@(private)
 expectSame :: proc(t: ^testing.T, compiled: ^ui.Context, interpreted: ^ui.Context) {
     testing.expect_value(t, interpreted.element_count, compiled.element_count)
     testing.expect_value(t, interpreted.command_count, compiled.command_count)
@@ -70,7 +70,7 @@ test_the_editor_shows_what_the_program_shows :: proc(t: ^testing.T) {
     interpreter: Interpreter
     testing.expect(t, InterpreterInit(&interpreter, &project, "LoginLayout"))
     defer InterpreterFree(&interpreter)
-    compiled, interpreted: ^Bench = benchMake(), benchMake()
+    compiled, interpreted: ^ExampleBench = exampleBenchMake(), exampleBenchMake()
     defer { free(compiled); free(interpreted) }
 
     // the hint, then the error, then busy (the button is disabled); the third frame of each presses the button and the fourth lets it go
@@ -123,7 +123,7 @@ test_lists_nested_layouts_and_widgets_with_a_value_are_shown_the_same :: proc(t:
     interpreter: Interpreter
     testing.expect(t, InterpreterInit(&interpreter, &project, "SettingsLayout"))
     defer InterpreterFree(&interpreter)
-    compiled, interpreted: ^Bench = benchMake(), benchMake()
+    compiled, interpreted: ^ExampleBench = exampleBenchMake(), exampleBenchMake()
     defer { free(compiled); free(interpreted) }
     tracks: [2]example.Track = {{name = "Drums", volume = 0.25}, {name = "Bass", mute = true, volume = 0.75}}
     program: example.SettingsState = {pages = {"General", "Mixer"}, qualities = {"Low", "High"}, dark = true, mixer = {master = 0.5, tracks = tracks[:]}}
@@ -183,7 +183,7 @@ test_a_label_inside_of_a_button_is_an_element_of_its_own :: proc(t: ^testing.T) 
     InterpreterInit(&interpreter, &project, "LoginLayout")
     defer InterpreterFree(&interpreter)
     StateSet(&interpreter, "title", "Welcome")
-    bench: ^Bench = benchMake()
+    bench: ^ExampleBench = exampleBenchMake()
     defer free(bench)
     ui.UiBegin(&bench.ctx, {}, 1.0 / 60, {400, 300}, &bench.style)
     InterpreterRun(&interpreter, &bench.ctx)
@@ -216,9 +216,9 @@ test_an_edit_changes_only_its_bytes_and_undo_brings_them_back :: proc(t: ^testin
     interpreter: Interpreter
     defer InterpreterFree(&interpreter)
     StateSet(&interpreter, "title", "Welcome")
-    bench: ^Bench = benchMake()
+    bench: ^ExampleBench = exampleBenchMake()
     defer free(bench)
-    show :: proc(bench: ^Bench, interpreter: ^Interpreter, project: ^Project) -> (login: ui.Rect, cancel: ui.Rect) {
+    show :: proc(bench: ^ExampleBench, interpreter: ^Interpreter, project: ^Project) -> (login: ui.Rect, cancel: ui.Rect) {
         InterpreterInit(interpreter, project, "LoginLayout")
         ui.UiBegin(&bench.ctx, {}, 1.0 / 60, {400, 300}, &bench.style)
         InterpreterRun(interpreter, &bench.ctx)

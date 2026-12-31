@@ -51,9 +51,12 @@ PartOf :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, element_index: int) 
     }
     if part.base != nil { part.shared, part.path, part.widget_type = SharedPathOf(parts, part.base, part.type) }
     if part.own != nil {
+        used: string = CallStyleName(&part.from.document.nodes[part.from.node])
         for name, value in interpreter.styles {
             offset: int = int(uintptr(part.own)) - int(uintptr(value.data))
             if offset < 0 || offset >= type_info_of(value.id).size { continue }
+            // an element that the layout of the widget has with a style of its own: it is changed in that layout, not at the call
+            if name != used { return part, false }
             part.style_name = name
             part.path, _ = fieldAt(type_info_of(value.id), offset, part.type)
             part.widget_type = value.id
