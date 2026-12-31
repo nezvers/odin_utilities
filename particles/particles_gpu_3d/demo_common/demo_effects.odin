@@ -34,8 +34,10 @@ demo_smoke_measure: kit.Demo = {
 // its particles (SpawnParams), so the effects differ only in data. The smoke is a second system with the same atlas, drawn in the glue's
 // half resolution pass (key H: at full size): big soft sprites cost their area, and a quarter of it looks the same, while the sparks would
 // lose their sharpness there. A system per kind, not a split inside one ring: that would draw the whole ring twice.
-// DEMO_SHORT: half the ring, so the lap that a check waits for takes half the frames (a lap is about 10 s of spawns then)
-CAPACITY :: 8192 when kit.DEMO_SHORT else 16384
+// DEMO_SHORT: half the ring, so the lap that a check waits for takes half the frames (a lap is about 10 s of spawns then). A page does it too: its
+// software renderer plays about 12 frames a second, and the lap was most of the 240 s the page scripts get.
+SHORT :: kit.DEMO_SHORT || ODIN_OS == .JS
+CAPACITY :: 8192 when SHORT else 16384
 SMOKE_CAPACITY :: 2048    // 16 fires x 22 a second x 4 s of life, and room
 BACKGROUND :: [3]u8{12, 14, 22}
 VIEW_W :: 1280
@@ -453,7 +455,7 @@ measure_report :: proc(ctx: ^kit.Context) -> bool {
     return !drawer_ready || (measure_count[0] > 0 && measure_count[1] > 0)
 }
 
-LAP_FRAMES :: 750 when kit.DEMO_SHORT else 1500
+LAP_FRAMES :: 750 when SHORT else 1500
 
 smoke_measure_script: []kit.Step = {
     kit.Wait(60),
