@@ -419,7 +419,7 @@ statusRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
         }
         ui.UiSpacer(ctx)
         if editor.interpreter.problem != "" { ui.UiLabelColored(ctx, ui.UiFormat(ctx, "Not known here: %s", editor.interpreter.problem), {230, 170, 70, 255}) }
-        if document := editor.interpreter.document; document != nil { ui.UiLabelDim(ctx, ui.UiFormat(ctx, "%s%s", fileName(document.path), " (changed)" if EditorIsDirty(editor) else "")) }
+        if document := editor.interpreter.document; document != nil { ui.UiLabelDim(ctx, fileName(document.path) if !EditorIsDirty(editor) else unsaved(editor)) }
     }
 }
 
@@ -518,6 +518,24 @@ dialogs :: proc(editor: ^Editor, ctx: ^ui.Context) {
         case 1: editor.open_sure = true
         }
     })
+}
+
+// Which files wait for Save: a theme and the layout that is shown are often in two
+@(private)
+unsaved :: proc(editor: ^Editor) -> string {
+    holder: ^Document
+    if themeChanged(editor) {
+        holder, _ = ThemeIn(&editor.project, nil, editor.project.draft.name)
+        if holder == nil { holder = editor.interpreter.document }
+    }
+    count: int
+    names: string
+    for document, i in editor.project.documents {
+        if document.source == editor.files[i].saved && document != holder { continue }
+        count += 1
+        names = fileName(document.path) if count == 1 else fmt.tprintf("%s, %s", names, fileName(document.path))
+    }
+    return fmt.tprintf("Not saved: %s", names if count < 4 else counted(count, "file"))
 }
 
 @(private)

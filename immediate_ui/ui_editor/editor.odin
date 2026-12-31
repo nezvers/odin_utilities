@@ -906,10 +906,8 @@ problemsClear :: proc(editor: ^Editor) {
 
 // Does the program lose something by what is in the source now?
 @(private)
-programBroken :: proc(editor: ^Editor, only: ^Document = nil) -> (count: int) {
+programBroken :: proc(editor: ^Editor) -> (count: int) {
     for problem in editor.problems {
-        // of one file: a layout that is still in it
-        if only != nil && LayoutFind(only, problem.layout) == nil { continue }
         #partial switch problem.kind {
         case .RESULT_LOST, .ELEMENT_LOST, .LAYOUT_LOST, .SIGNATURE: count += 1
         }

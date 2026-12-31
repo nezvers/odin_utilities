@@ -1,6 +1,6 @@
 package ui_editor
 
-// The themes in the inspector: one of them is edited, its changes are seen on the canvas at once and wait for Apply, which writes them into the source and saves the file.
+// The themes in the inspector: one of them is edited, its changes are seen on the canvas at once and wait for Apply, which writes them into the source: a step of the undo like any other edit, that Save writes to the disk.
 
 import ui ".."
 import ui_default "../default_style"
@@ -119,9 +119,9 @@ themeEdit :: proc(editor: ^Editor, ctx: ^ui.Context, edit: ^Edit) {
     themesMake(editor)
 }
 
-// Writes the changes into the source and that file to the disk. With a name they become a new theme, a copy of this one with them; this one stays as it was.
+// Writes the changes into the source. With a name they become a new theme, a copy of this one with them; this one stays as it was.
 @(private)
-themeWrite :: proc(editor: ^Editor, new_name: string = "", to_disk: bool = true) -> bool {
+themeWrite :: proc(editor: ^Editor, new_name: string = "") -> bool {
     project: ^Project = &editor.project
     draft: ^ThemeDraft = &project.draft
     holder, theme := ThemeIn(project, nil, draft.name)
@@ -149,12 +149,6 @@ themeWrite :: proc(editor: ^Editor, new_name: string = "", to_disk: bool = true)
     editor.gesture = 0
     changedRead(editor)
     editor.changed = true
-    if !to_disk { return true }
-    if editor.no_disk || editor.folder == "" {
-        say(editor, "%s is changed in memory only: this project has no folder, so it is lost at the end", name, bad = true)
-        return true
-    }
-    if EditorSave(editor, holder) { say(editor, "%s is saved in %s", name, fileName(holder.path)) }
     return true
 }
 
@@ -273,14 +267,14 @@ themeHead :: proc(editor: ^Editor, ctx: ^ui.Context) {
         if row(ctx, "Location") { ui.UiLabelTruncated(ctx, themeLocation(editor)) }
         if ui.UiRow(ctx, {gap = 8}) {
             if ui.UiTagged(ctx, "primary") { if ui.UiButton(ctx, "Apply", {}, !changed) { RequestCommand(editor, .THEME_APPLY) } }
-            ui.UiTooltip(ctx, "Writes the changes into the theme and saves its file")
+            ui.UiTooltip(ctx, "Puts the changes into the theme. Save writes the file")
             if ui.UiButton(ctx, "Cancel" if changed else "Back") { RequestCommand(editor, .THEME_CLOSE) }
             ui.UiTooltip(ctx, "Drops the changes" if changed else "To the element")
         }
         naming: ThemeNaming = editor.theme_naming
         _, theme := ThemeIn(&editor.project, nil, draft.name)
         if ui.UiRow(ctx, {gap = 8}) {
-            if ui.UiButton(ctx, "Save as new...") { naming = .COPY if naming != .COPY else .NONE }
+            if ui.UiButton(ctx, "Apply as new...") { naming = .COPY if naming != .COPY else .NONE }
             ui.UiTooltip(ctx, "Keeps this theme as it was and makes another one with the changes")
             if ui.UiButton(ctx, "Rename...", {}, changed || theme == nil) { naming = .RENAME if naming != .RENAME else .NONE }
             ui.UiTooltip(ctx, "Apply or cancel the changes first" if changed else "Another name, also where the theme is used")
@@ -302,7 +296,7 @@ themeHead :: proc(editor: ^Editor, ctx: ^ui.Context) {
                 }
                 _, submitted := ui.UiTextField(ctx, "##theme_name", entry.bytes[:], &entry.length, {ui.Grow(), {}})
                 name: string = ThemeNameOf(string(entry.bytes[:entry.length]))
-                if (ui.UiButton(ctx, "Save##theme_as" if naming == .COPY else "Rename##theme_as", {}, name == "") || submitted) && name != "" { editor.edit = {kind = .THEME_COPY if naming == .COPY else .THEME_RENAME, text = name} }
+                if (ui.UiButton(ctx, "Add##theme_as" if naming == .COPY else "Rename##theme_as", {}, name == "") || submitted) && name != "" { editor.edit = {kind = .THEME_COPY if naming == .COPY else .THEME_RENAME, text = name} }
                 if name != "" { ui.UiTooltip(ctx, ui.UiFormat(ctx, "Makes %s in the source" if naming == .COPY else "It will be %s", name)) }
             }
         }

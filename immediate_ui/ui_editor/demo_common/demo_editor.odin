@@ -456,7 +456,7 @@ script: []kit.Step = {
     kit.Type("5"),
     kit.Tap(.ENTER),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Save as new...") }, "Save as new"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Apply as new...") }, "Apply as new"),
     kit.ClickAt(&target),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("New name", 40) }, "its name"),
@@ -585,7 +585,7 @@ script: []kit.Step = {
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !editor_lib.EditorIsDirty(&state.editor) && onDisk("direction = .VERTICAL") }, "saving writes the file"),
 
-    // the theme of a project on the disk: Apply writes its file and leaves the others for Save
+    // the theme of a project on the disk: Apply is a step of the undo, Save writes the files
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Horizontal") }, "a change of the layout"),
     kit.ClickAt(&target),
     kit.Wait(3),
@@ -600,12 +600,18 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Apply") && onDisk("theme.max_radius = 8", "theme.odin") }, "Apply"),
     kit.ClickAt(&target),
     kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return onDisk("theme.max_radius = 6", "theme.odin") && onDisk("direction = .VERTICAL") && editor_lib.EditorIsDirty(&state.editor) }, "the theme is saved, the layout waits"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("theme.max_radius = 6") && onDisk("theme.max_radius = 8", "theme.odin") && onDisk("direction = .VERTICAL") && !enabled("Apply") && text("Not saved: login.odin, theme.odin") }, "it is in the theme, no file is written"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("theme.max_radius = 8") && state.editor.canvas_themes[0].max_radius == 8 && numberIn("Radius") == "8" && state.editor.theme_open && text("Not saved: login.odin") }, "undo takes it back, in the panel and on the canvas"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Y), kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("theme.max_radius = 6") && numberIn("Radius") == "6" && onDisk("theme.max_radius = 8", "theme.odin") }, "redo gives it again"),
     kit.KeyDownStep(.LEFT_CTRL),
     kit.Tap(.S),
     kit.KeyUpStep(.LEFT_CTRL),
     kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !editor_lib.EditorIsDirty(&state.editor) && onDisk("direction = .HORIZONTAL") }, "Save writes the rest"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !editor_lib.EditorIsDirty(&state.editor) && onDisk("direction = .HORIZONTAL") && onDisk("theme.max_radius = 6", "theme.odin") }, "Save writes both"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         place: string = fmt.tprintf("theme.odin:9  in %s", state.folder)
         place, _ = strings.replace_all(place, "\\", "/", context.temp_allocator)
