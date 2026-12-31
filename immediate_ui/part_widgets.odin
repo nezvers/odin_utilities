@@ -257,3 +257,357 @@ progressStateMake :: proc(ctx: ^Context, widget: WidgetPart, style: ^ProgressSty
     state.fill_size.width = {kind = .PERCENT, percent = widget.value, min = height}
     return state
 }
+
+// ------------------------------------------------------------------------------------------------------------------------
+// A row that can be chosen: UiSelectable, an option of a list
+
+RowStyle :: struct {
+    box: BoxStyle,
+    label: TextStyle,
+}
+
+RowState :: struct {
+    widget: WidgetPart,
+    text: string,
+    box: BoxPart,
+    label: TextPart,
+}
+
+//ui:layout
+RowLayout :: proc(ctx: ^Context, s: ^RowState) {
+    if UiWidget(ctx, &s.widget, s.box) {
+        if s.text != "" { UiText(ctx, "label", s.text, s.label.own, s.label.base) }
+    }
+}
+
+// Declares a row, made of parts or whole as the style says
+@(private)
+listRow :: proc(ctx: ^Context, id: Id, kind: StyleKind, text: string, size: Size, flags: Flags, index: f32 = 0, disabled: bool = false, no_focus: bool = false, style: ^RowStyle = nil) {
+    if kind in ctx.style.parts.kinds {
+        shared: ^RowStyle = &ctx.style.parts.row
+        state: RowState = {
+            widget = {id = id, kind = kind, name = text, size = size, disabled = disabled, no_focus = no_focus, flags = flags, value = index, actual = index},
+            text = text,
+            box = {base = &shared.box},
+            label = {base = &shared.label},
+        }
+        // an option starts where the text of its box starts
+        if kind == .DROPDOWN_ITEM { state.box.base, state.label.base = &ctx.style.parts.option.box, &ctx.style.parts.option.label }
+        if style != nil { state.box.own, state.label.own = &style.box, &style.label }
+        RowLayout(ctx, &state)
+        return
+    }
+    hit: HitKinds = {} if disabled else {.INTERACTIVE}
+    if no_focus && !disabled { hit += {.NO_FOCUS} }
+    ElementOpen(ctx, {
+        id = id,
+        layout = {size = size},
+        hit = hit,
+        draw = {kind = kind, name = text, font_size = ctx.style.metrics.font_size, flags = flags, value = index, actual = index},
+    })
+    ElementClose(ctx)
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The box of a list that opens: UiDropdown, UiCombo, UiDropList
+
+DropdownStyle :: struct {
+    box: BoxStyle,
+    label: TextStyle,       // the chosen option
+    end: BoxStyle,          // over the whole box, with the arrow at its right end
+    arrow: IconStyle,
+}
+
+DropdownState :: struct {
+    widget: WidgetPart,
+    text: string,
+    open: bool,
+    box, end: BoxPart,
+    label: TextPart,
+    arrow: IconPart,
+}
+
+//ui:layout
+DropdownLayout :: proc(ctx: ^Context, s: ^DropdownState) {
+    if UiWidget(ctx, &s.widget, s.box) {
+        if s.text != "" { UiText(ctx, "label", s.text, s.label.own, s.label.base) }
+        if UiContainer(ctx, "end", s.end.own, s.end.base) {
+            UiPicture(ctx, "arrow", .CHEVRON_UP if s.open else .CHEVRON_DOWN, s.arrow.own, s.arrow.base)
+        }
+    }
+}
+
+// Declares the closed box, made of parts or whole as the style says. `width` is what it takes when `size` says nothing
+@(private)
+dropdownBox :: proc(ctx: ^Context, id: Id, name: string, text: string, size: Size, width: f32, open: bool, disabled: bool, no_focus: bool = false, style: ^DropdownStyle = nil) {
+    metrics: ^Metrics = &ctx.style.metrics
+    flags: Flags = {.OPEN} if open else {}
+    if disabled { flags += {.DISABLED} }
+    if .DROPDOWN in ctx.style.parts.kinds {
+        shared: ^DropdownStyle = &ctx.style.parts.dropdown
+        state: DropdownState = {
+            widget = {
+                id = id, kind = .DROPDOWN, name = name, text = text, size = size, fallback = {Fit(width), Fit(metrics.control_height)},
+                disabled = disabled, no_focus = no_focus, flags = flags, value = 1 if open else 0,
+            },
+            text = text,
+            open = open,
+            box = {base = &shared.box},
+            end = {base = &shared.end},
+            label = {base = &shared.label},
+            arrow = {base = &shared.arrow},
+        }
+        if style != nil { state.box.own, state.end.own, state.label.own, state.arrow.own = &style.box, &style.end, &style.label, &style.arrow }
+        DropdownLayout(ctx, &state)
+        return
+    }
+    hit: HitKinds = {} if disabled else {.INTERACTIVE}
+    if no_focus && !disabled { hit += {.NO_FOCUS} }
+    ElementOpen(ctx, {
+        id = id,
+        layout = {size = widgetSize(size, width, metrics.control_height)},
+        hit = hit,
+        draw = {kind = .DROPDOWN, name = name, text = text, value = 1 if open else 0, font_size = metrics.font_size, flags = flags},
+    })
+    ElementClose(ctx)
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// A tab
+
+TabStyle :: struct {
+    box: BoxStyle,
+    label: TextStyle,
+    line: BoxStyle,         // under the name of the chosen one
+}
+
+TabState :: struct {
+    widget: WidgetPart,
+    text: string,
+    selected: bool,
+    box, line: BoxPart,
+    label: TextPart,
+}
+
+//ui:layout
+TabLayout :: proc(ctx: ^Context, s: ^TabState) {
+    if UiWidget(ctx, &s.widget, s.box) {
+        UiText(ctx, "label", s.text, s.label.own, s.label.base)
+        if s.selected {
+            if UiContainer(ctx, "line", s.line.own, s.line.base) {}
+        }
+    }
+}
+
+@(private)
+tabStateMake :: proc(ctx: ^Context, id: Id, text: string, selected: bool, style: ^TabStyle) -> TabState {
+    shared: ^TabStyle = &ctx.style.parts.tab
+    state: TabState = {
+        widget = {id = id, kind = .TAB, name = text, fallback = {{}, Fixed(ctx.style.metrics.control_height)}, flags = {.SELECTED} if selected else {}},
+        text = text,
+        selected = selected,
+        box = {base = &shared.box},
+        line = {base = &shared.line},
+        label = {base = &shared.label},
+    }
+    if style != nil { state.box.own, state.line.own, state.label.own = &style.box, &style.line, &style.label }
+    return state
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The header of a section or a tree node
+
+CollapsingStyle :: struct {
+    box: BoxStyle,
+    arrow: IconStyle,
+    label: TextStyle,
+}
+
+CollapsingState :: struct {
+    widget: WidgetPart,
+    text: string,
+    open: bool,
+    box: BoxPart,
+    arrow: IconPart,
+    label: TextPart,
+}
+
+//ui:layout
+CollapsingLayout :: proc(ctx: ^Context, s: ^CollapsingState) {
+    if UiWidget(ctx, &s.widget, s.box) {
+        UiPicture(ctx, "arrow", .CHEVRON_DOWN if s.open else .CHEVRON_RIGHT, s.arrow.own, s.arrow.base)
+        UiText(ctx, "label", s.text, s.label.own, s.label.base)
+    }
+}
+
+@(private)
+collapsingStateMake :: proc(ctx: ^Context, id: Id, text: string, open: bool, tree: bool) -> CollapsingState {
+    shared: ^CollapsingStyle = &ctx.style.parts.tree_node if tree else &ctx.style.parts.collapsing
+    return {
+        widget = {
+            id = id, kind = .COLLAPSING, name = text, fallback = {Grow(), Fixed(ctx.style.metrics.control_height)}, flags = {.OPEN} if open else {},
+            actual = 1 if tree else 0,
+        },
+        text = text,
+        open = open,
+        box = {base = &shared.box},
+        arrow = {base = &shared.arrow},
+        label = {base = &shared.label},
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The title of a menu, and an entry of a menu that opens another one
+
+MenuStyle :: struct {
+    box: BoxStyle,
+    label: TextStyle,
+    end: BoxStyle,          // over the whole entry, with the arrow at its right end
+    arrow: IconStyle,
+}
+
+MenuState :: struct {
+    widget: WidgetPart,
+    text: string,
+    opens_beside: bool,     // an entry of a menu: it has an arrow
+    box, end: BoxPart,
+    label: TextPart,
+    arrow: IconPart,
+}
+
+//ui:layout
+MenuLayout :: proc(ctx: ^Context, s: ^MenuState) {
+    if UiWidget(ctx, &s.widget, s.box) {
+        UiText(ctx, "label", s.text, s.label.own, s.label.base)
+        if s.opens_beside {
+            if UiContainer(ctx, "end", s.end.own, s.end.base) { UiPicture(ctx, "arrow", .CHEVRON_RIGHT, s.arrow.own, s.arrow.base) }
+        }
+    }
+}
+
+@(private)
+menuStateMake :: proc(ctx: ^Context, id: Id, text: string, open: bool, top: bool, enabled: bool) -> MenuState {
+    metrics: ^Metrics = &ctx.style.metrics
+    shared: ^MenuStyle = &ctx.style.parts.menu if top else &ctx.style.parts.submenu
+    state: MenuState = {
+        widget = {
+            id = id, kind = .MENU, name = text, fallback = {{}, Fixed(metrics.control_height)}, disabled = !enabled, flags = {.OPEN} if open else {}, actual = 0 if top else 1,
+        },
+        text = text,
+        opens_beside = !top,
+        box = {base = &shared.box},
+        end = {base = &shared.end},
+        label = {base = &shared.label},
+        arrow = {base = &shared.arrow},
+    }
+    if !top { state.widget.fallback = {Grow(textWidth(ctx, text) + metrics.padding.x * 3), Fixed(metrics.control_height * 0.9)} }
+    // inside of a button tag the title is that button
+    if top {
+        if variant := buttonVariant(ctx); variant != .PLAIN && variant != .GHOST {
+            state.box.base, state.label.base = &ctx.style.parts.button[variant].box, &ctx.style.parts.button[variant].label
+        }
+    }
+    return state
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// An entry of a menu
+
+MenuItemStyle :: struct {
+    box: BoxStyle,
+    slot: BoxStyle,         // the room of the check mark, also when there is none: the names of a menu line up
+    check: IconStyle,
+    label: TextStyle,
+    end: BoxStyle,          // over the whole entry, with the shortcut at its right end
+    shortcut: TextStyle,
+}
+
+MenuItemState :: struct {
+    widget: WidgetPart,
+    text: string,
+    shortcut_text: string,
+    checked: bool,
+    box, slot, end: BoxPart,
+    check: IconPart,
+    label, shortcut: TextPart,
+}
+
+//ui:layout
+MenuItemLayout :: proc(ctx: ^Context, s: ^MenuItemState) {
+    if UiWidget(ctx, &s.widget, s.box) {
+        if UiContainer(ctx, "slot", s.slot.own, s.slot.base) {
+            if s.checked { UiPicture(ctx, "check", .CHECK, s.check.own, s.check.base) }
+        }
+        UiText(ctx, "label", s.text, s.label.own, s.label.base)
+        if s.shortcut_text != "" {
+            if UiContainer(ctx, "end", s.end.own, s.end.base) { UiText(ctx, "shortcut", s.shortcut_text, s.shortcut.own, s.shortcut.base) }
+        }
+    }
+}
+
+@(private)
+menuItemStateMake :: proc(ctx: ^Context, id: Id, text: string, shortcut: string, checked: bool, enabled: bool) -> MenuItemState {
+    metrics: ^Metrics = &ctx.style.metrics
+    shared: ^MenuItemStyle = &ctx.style.parts.menu_item
+    return {
+        widget = {
+            id = id, kind = .MENU_ITEM, name = text, text = shortcut, disabled = !enabled, flags = {.ON} if checked else {},
+            fallback = {Grow(textWidth(ctx, text) + textWidth(ctx, shortcut) + metrics.padding.x * 4), Fixed(metrics.control_height * 0.9)},
+        },
+        text = text,
+        shortcut_text = shortcut,
+        checked = checked,
+        box = {base = &shared.box},
+        slot = {base = &shared.slot},
+        end = {base = &shared.end},
+        check = {base = &shared.check},
+        label = {base = &shared.label},
+        shortcut = {base = &shared.shortcut},
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The title bar of a window
+
+WindowTitleStyle :: struct {
+    box: BoxStyle,          // its corners at the top are the ones of the panel it is in, less the border: they are not in the style
+    label: TextStyle,
+}
+
+WindowTitleState :: struct {
+    widget: WidgetPart,
+    text: string,
+    box: BoxPart,
+    label: TextPart,
+}
+
+//ui:layout
+WindowTitleLayout :: proc(ctx: ^Context, s: ^WindowTitleState) {
+    if UiWidget(ctx, &s.widget, s.box) {
+        UiText(ctx, "label", s.text, s.label.own, s.label.base)
+    }
+}
+
+@(private)
+windowTitle :: proc(ctx: ^Context, id: Id, text: string, no_focus: bool = false) {
+    metrics: ^Metrics = &ctx.style.metrics
+    flags: Flags = {.FOCUSED} if ctx.focus == id else {}
+    if .WINDOW_TITLE in ctx.style.parts.kinds {
+        shared: ^WindowTitleStyle = &ctx.style.parts.window_title
+        state: WindowTitleState = {
+            widget = {id = id, kind = .WINDOW_TITLE, name = text, fallback = {Grow(), Fixed(metrics.control_height)}, no_focus = no_focus, flags = flags},
+            text = text,
+            box = {base = &shared.box},
+            label = {base = &shared.label},
+        }
+        WindowTitleLayout(ctx, &state)
+        return
+    }
+    ElementOpen(ctx, {
+        id = id,
+        layout = {size = {Grow(), Fixed(metrics.control_height)}},
+        hit = {.INTERACTIVE, .NO_FOCUS} if no_focus else {.INTERACTIVE},
+        draw = {kind = .WINDOW_TITLE, name = text, font_size = metrics.font_size, flags = flags},
+    })
+    ElementClose(ctx)
+}

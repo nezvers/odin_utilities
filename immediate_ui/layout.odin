@@ -1071,7 +1071,10 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     for child_index in children {
         child: ^Element = &ctx.elements[child_index]
         if child.decl.absolute.enabled {
-            placeElement(ctx, child_index, {rect.x + child.decl.absolute.offset.x + scroll.x, rect.y + child.decl.absolute.offset.y + scroll.y}, child_clip, root_id, child_transform)
+            // LEFT, CENTER, RIGHT by TOP, CENTER, BOTTOM: the free room in halves
+            anchor: int = int(child.decl.absolute.anchor)
+            joined: Vec2 = (inner - child.size) * {f32(anchor / 3), f32(anchor % 3)} * 0.5
+            placeElement(ctx, child_index, Vec2{rect.x, rect.y} + joined + child.decl.absolute.offset + scroll, child_clip, root_id, child_transform)
             continue
         }
         // across the direction of the layout: the alignment inside of the free room

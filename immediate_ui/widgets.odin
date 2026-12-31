@@ -116,19 +116,21 @@ textWidth :: proc(ctx: ^Context, text: string) -> f32 {
 
 // A background with children. A zero layout is a column with the padding and the gap of the style; `exact = true` keeps a zero padding and gap (panels that sit flush against each other).
 @(deferred_in = UiPanelEnd)
-UiPanel :: proc(ctx: ^Context, name: string = "", layout: Layout = {}, blocks_pointer: bool = true) -> bool {
+UiPanel :: proc(ctx: ^Context, name: string = "", layout: Layout = {}, blocks_pointer: bool = true, style: ^BoxStyle = nil) -> bool {
     id: Id = UiId(ctx, name) if name != "" else 0
     if id != 0 { _ = stateGet(ctx, id) }
     hit: HitKinds = {.BLOCKER} if blocks_pointer else {}
+    result: Layout = layoutOrDefault(ctx, layout)
+    if style != nil { layoutOver(&result, style) }
     return ElementOpen(ctx, {
         id = id,
-        layout = layoutOrDefault(ctx, layout),
+        layout = result,
         hit = hit,
-        draw = {kind = .PANEL, name = IdSplitName(name), font_size = ctx.style.metrics.font_size},
+        draw = {kind = .PANEL, name = IdSplitName(name), font_size = ctx.style.metrics.font_size, part = {own = style}},
     })
 }
 
-UiPanelEnd :: proc(ctx: ^Context, name: string = "", layout: Layout = {}, blocks_pointer: bool = true) {
+UiPanelEnd :: proc(ctx: ^Context, name: string = "", layout: Layout = {}, blocks_pointer: bool = true, style: ^BoxStyle = nil) {
     ElementClose(ctx)
 }
 
@@ -387,13 +389,13 @@ UiLabelf :: proc(ctx: ^Context, format: string, args: ..any) {
 }
 
 // A line across the container it is in
-UiSeparator :: proc(ctx: ^Context) {
+UiSeparator :: proc(ctx: ^Context, style: ^BoxStyle = nil) {
     horizontal: bool = true
     if ctx.open_count > 0 {
         horizontal = ctx.elements[ctx.open_stack[ctx.open_count - 1]].decl.layout.direction == .TOP_TO_BOTTOM
     }
     size: Size = {Grow(), Fixed(2)} if horizontal else {Fixed(2), Grow()}
-    ElementOpen(ctx, {layout = {size = size}, draw = {kind = .SEPARATOR}})
+    ElementOpen(ctx, {layout = {size = size}, draw = {kind = .SEPARATOR, part = {own = style}}})
     ElementClose(ctx)
 }
 
@@ -589,7 +591,7 @@ UiProgress :: proc(ctx: ^Context, name: string, value: f32, minimum: f32 = 0, ma
 // content changed, `submitted` in the frame Enter was pressed. The text starts `metrics.padding.x` from the left edge of the rect.
 // A text longer than the field moves to the left to keep the caret in view (and is clipped to the field); for a long text that people read or paste (a code, an address, a token) a `UiTextArea`
 // wraps it instead. `read_only`: the text can be selected and copied but not changed.
-UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, size: Size = {}, disabled: bool = false, read_only: bool = false) -> (changed: bool, submitted: bool) {
+UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, size: Size = {}, disabled: bool = false, read_only: bool = false, style: ^BoxStyle = nil) -> (changed: bool, submitted: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -663,7 +665,7 @@ UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, siz
         cursor = .TEXT,
         draw = {
             kind = .TEXT_FIELD, name = IdSplitName(name), text = string(buffer[:length^]),
-            cursor = state.cursor, anchor = state.anchor, scroll = state.scroll.x, font_size = metrics.font_size, flags = flags,
+            cursor = state.cursor, anchor = state.anchor, scroll = state.scroll.x, font_size = metrics.font_size, flags = flags, part = {own = style},
         },
     })
     ElementClose(ctx)
@@ -690,7 +692,7 @@ textFieldCursorAt :: proc(ctx: ^Context, text: string, x: f32) -> int {
 
 // A box that opens a list of options below it. `selected` is an index of `options`, true in the frame it changed.
 // The list is a floating element: it is above everything and closes with a click anywhere else or Escape.
-UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, size: Size = {}, disabled: bool = false) -> (changed: bool) {
+UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, size: Size = {}, disabled: bool = false, style: ^DropdownStyle = nil) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -713,19 +715,8 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
     for option in options {
         widest = max(widest, textWidth(ctx, option))
     }
-    flags: Flags = {.DISABLED} if disabled else {}
-    if state.open { flags += {.OPEN} }
-    hit: HitKinds = {} if disabled else {.INTERACTIVE}
     // an open list can sit over its own box (a tall one is pushed up on the screen): the keyboard walks the options, not back to the box under them
-    if state.open && !disabled { hit += {.NO_FOCUS} }
-    ElementOpen(ctx, {
-        id = id,
-        layout = {size = widgetSize(size, widest + metrics.padding.x * 2 + metrics.control_height, metrics.control_height)},
-        hit = hit,
-        draw = {kind = .DROPDOWN, name = IdSplitName(name), text = current, value = 1 if state.open else 0, font_size = metrics.font_size, flags = flags},
-    })
-    ElementClose(ctx)
-
+    dropdownBox(ctx, id, IdSplitName(name), current, size, widest + metrics.padding.x * 2 + metrics.control_height, state.open, disabled, state.open, style)
     ctx.last_id = id
     if !state.open { return }
     popup_state: ^WidgetState = stateGet(ctx, popup_id)
@@ -848,14 +839,7 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
             ctx.focus = id
             ctx.dropdown_picked = id
         }
-        item_flags: Flags = {.SELECTED} if i == selected^ else {}
-        ElementOpen(ctx, {
-            id = item_id,
-            layout = {size = {Grow(), Fixed(item_height)}},
-            hit = {.INTERACTIVE},
-            draw = {kind = .DROPDOWN_ITEM, name = option, font_size = metrics.font_size, flags = item_flags, value = f32(i), actual = f32(i)},
-        })
-        ElementClose(ctx)
+        listRow(ctx, item_id, .DROPDOWN_ITEM, option, {Grow(), Fixed(item_height)}, {.SELECTED} if i == selected^ else {}, index = f32(i))
     }
     if columns > 1 { ElementClose(ctx) }
     if scrolls {

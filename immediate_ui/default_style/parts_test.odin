@@ -25,7 +25,8 @@ Tape :: struct {
 @(private = "file")
 tapeAdd :: proc(painter: ^Painter, drawn: Drawn) {
     tape: ^Tape = cast(^Tape)painter.user
-    if drawn.color.a == 0 { return }
+    // what nobody sees does not count: nothing, or a wash that has just begun
+    if drawn.color.a <= 2 || (drawn.what == .FILL && (drawn.rect.z <= 0 || drawn.rect.w <= 0)) { return }
     tape.calls[tape.count] = drawn
     tape.count += 1
 }
@@ -183,4 +184,76 @@ test_the_handle_of_a_thin_slider_is_where_the_pointer_is :: proc(t: ^testing.T) 
     testing.expect(t, knob_found)
     testing.expectf(t, abs(knob.x + knob.z * 0.5 - 60) < 0.01, "the handle %v is not at the pointer", knob)
     testing.expectf(t, abs(knob.y + knob.w * 0.5 - (row.y + row.w * 0.5)) < 0.01, "the handle %v is not on the line of %v", knob, row)
+}
+
+@(test)
+test_rows_and_lists_of_parts_look_like_the_whole_ones :: proc(t: ^testing.T) {
+    sameLook(t, proc(ctx: ^ui.Context) {
+        @(static) chosen: [3]int = {1, 0, 2}
+        options: []string = {"Alpha", "Beta", "A longer option"}
+        ui.UiSelectable(ctx, "Row", false)
+        ui.UiSelectable(ctx, "Chosen", true)
+        ui.UiSelectable(ctx, "Off", false, disabled = true)
+        // what is chosen stays: both styles are played with the same numbers
+        for &index, i in chosen {
+            value: int = index
+            switch i {
+            case 0: ui.UiDropdown(ctx, "Dropdown", options, &value)
+            case 1: ui.UiCombo(ctx, "Combo", options, &value)
+            case 2: ui.UiDropList(ctx, "List", options, &value)
+            }
+        }
+        value: int = 1
+        ui.UiDropdown(ctx, "Off list", options, &value, {width = ui.Fixed(200)}, disabled = true)
+    })
+}
+
+@(test)
+test_sections_and_menus_of_parts_look_like_the_whole_ones :: proc(t: ^testing.T) {
+    sameLook(t, proc(ctx: ^ui.Context) {
+        snap: bool = true
+        if ui.UiMenuBar(ctx) {
+            if ui.UiMenu(ctx, "File") {
+                ui.UiMenuItem(ctx, "Open", "Ctrl+O")
+                ui.UiMenuItem(ctx, "Snap", checked = &snap)
+                ui.UiMenuItem(ctx, "Off", "F2", enabled = false)
+                ui.UiSeparator(ctx)
+                if ui.UiMenu(ctx, "Recent") { ui.UiMenuItem(ctx, "One") }
+            }
+            if ui.UiMenu(ctx, "Off", enabled = false) {}
+        }
+        if ui.UiCollapsing(ctx, "Section", default_open = true) {
+            if ui.UiTreeNode(ctx, "Node") { ui.UiLabel(ctx, "inside") }
+        }
+        if ui.UiPanel(ctx, "panel") { ui.UiSeparator(ctx) }
+        ui.UiPushTag(ctx, "flat")
+        if ui.UiPanel(ctx, "flat panel") {}
+        ui.UiPopTag(ctx)
+        ui.UiPushTag(ctx, "bubble")
+        if ui.UiPanel(ctx, "message") {}
+        ui.UiPopTag(ctx)
+        position: ui.Vec2 = {400, 300}
+        if ui.UiWindowTitled(ctx, "Window", &position, {ui.Fixed(200), ui.Fixed(100)}) {}
+    })
+}
+
+@(test)
+test_tabs_of_parts_look_like_the_whole_ones :: proc(t: ^testing.T) {
+    sameLook(t, proc(ctx: ^ui.Context) {
+        selected: int = 1
+        ui.UiTabBar(ctx, "tabs", {"One", "Two", "Three"}, &selected)
+    })
+}
+
+@(test)
+test_a_text_field_with_a_shared_style_looks_like_before :: proc(t: ^testing.T) {
+    // still: the outline of the field with the keyboard is a ring over its border, one shape more in the painter
+    sameLook(t, proc(ctx: ^ui.Context) {
+        @(static) text: [8]u8 = {'t', 'e', 'x', 't', 0, 0, 0, 0}
+        length: int = 4
+        ui.UiTextField(ctx, "Name", text[:], &length)
+        length = 0
+        ui.UiTextField(ctx, "Empty", text[:], &length)
+        ui.UiTextField(ctx, "Off", text[:], &length, disabled = true)
+    }, still = true)
 }

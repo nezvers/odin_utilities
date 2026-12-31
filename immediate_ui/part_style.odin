@@ -54,11 +54,16 @@ Paint :: struct {
 PartFlow :: enum u8 { INHERIT, VERTICAL, HORIZONTAL }
 PartAlignX :: enum u8 { INHERIT, LEFT, CENTER, RIGHT }
 PartAlignY :: enum u8 { INHERIT, TOP, CENTER, BOTTOM }
-PartPlace :: enum u8 { INHERIT, FLOW, OVER }          // OVER: out of the flow, on its parent from the top left corner, in the order it is declared
+PartPlace :: enum u8 { INHERIT, FLOW, OVER }          // OVER: out of the flow, on its parent at `anchor`, drawn in the order it is declared
+PartAnchor :: enum u8 { INHERIT, LEFT_TOP, LEFT_CENTER, LEFT_BOTTOM, CENTER_TOP, CENTER_CENTER, CENTER_BOTTOM, RIGHT_TOP, RIGHT_CENTER, RIGHT_BOTTOM }       // where on its parent a box that is OVER sits
+PartCorner :: enum u8 { INHERIT, CONTROL, PANEL }      // which radius of the theme a box without one of its own has
+PartRing :: enum u8 { INHERIT, OUTSIDE, INSIDE }       // where the ring of the focus is: inside when boxes touch each other (rows)
+PartEdge :: enum u8 { LEFT, RIGHT, TOP, BOTTOM }
+PartEdges :: bit_set[PartEdge; u8]
 PartFace :: enum u8 { INHERIT, REGULAR, STRONG, ITALIC, MONO, MONO_STRONG }
 
 // The states of the widget a part belongs to that may have paints of their own; without them the default style mixes them from the normal ones
-PartState :: enum u8 { HOVER, PRESS, FOCUS, ON, DISABLED }
+PartState :: enum u8 { HOVER, PRESS, FOCUS, ON, DISABLED, OPEN }
 
 // The fields that can be set to zero on purpose
 PartField :: enum u8 { WIDTH, HEIGHT, PADDING, GAP, BORDER_WIDTH, RADIUS, SHADOW }
@@ -75,6 +80,10 @@ BoxStyle :: struct {
     align_x: PartAlignX,            // where the children sit in the room that is left
     align_y: PartAlignY,
     place: PartPlace,
+    anchor: PartAnchor,
+    corner: PartCorner,
+    ring: PartRing,
+    edges: PartEdges,               // the sides that have the border, not set: all
     zero: PartFields,
     width: SizingAxis,
     height: SizingAxis,
@@ -126,7 +135,25 @@ PartStyles :: struct {
     radio: RadioStyle,
     slider: [BarVariant]SliderStyle,
     progress: [BarVariant]ProgressStyle,
+    row: RowStyle,                              // UiSelectable
+    option: RowStyle,                           // of a list that opens
+    dropdown: DropdownStyle,
+    tab: TabStyle,
+    collapsing: CollapsingStyle,
+    tree_node: CollapsingStyle,
+    menu: MenuStyle,                            // a title in a bar
+    submenu: MenuStyle,                         // an entry that opens another menu
+    menu_item: MenuItemStyle,
+    window_title: WindowTitleStyle,
+    // boxes that are looked up when they are drawn: also the ones a program declares by their kind have these
+    panel: [PanelVariant]BoxStyle,
+    separator: BoxStyle,
+    menu_bar: BoxStyle,
+    field: BoxStyle,                            // of a text field and a text area; the text in it is drawn by the style
 }
+
+// A panel by its name and its tags: "tooltip", "menu"... and the tag "popup" are raised, the tag "bubble" (with "mine") is a message of a chat, "code" a block of code
+PanelVariant :: enum u8 { CARD, RAISED, BUBBLE, BUBBLE_MINE, CODE }
 
 // What a part tells the style proc about itself (DrawInfo.part)
 PartInfo :: struct {
@@ -149,14 +176,6 @@ PaintFirst :: proc "contextless" (own: Paint, base: Paint, default: Paint = {}) 
     return default
 }
 
-// A number of a box: set in the own style, else in the base, else `default`
-@(private)
-boxNumber :: proc "contextless" (part: BoxPart, field: PartField, own: f32, base: f32, default: f32) -> f32 {
-    if part.own != nil && (own != 0 || field in part.own.zero) { return own }
-    if part.base != nil && (base != 0 || field in part.base.zero) { return base }
-    return default
-}
-
 // The style of a box with every field looked up (`defaults` for what nobody set). The states are looked up one by one.
 BoxResolve :: proc(part: BoxPart, defaults: BoxStyle) -> BoxStyle {
     result: BoxStyle = defaults
@@ -171,6 +190,10 @@ boxOver :: proc(result: ^BoxStyle, over: ^BoxStyle) {
     if over.align_x != .INHERIT { result.align_x = over.align_x }
     if over.align_y != .INHERIT { result.align_y = over.align_y }
     if over.place != .INHERIT { result.place = over.place }
+    if over.anchor != .INHERIT { result.anchor = over.anchor }
+    if over.corner != .INHERIT { result.corner = over.corner }
+    if over.ring != .INHERIT { result.ring = over.ring }
+    if over.edges != {} { result.edges = over.edges }
     if over.width != {} || .WIDTH in over.zero { result.width = over.width }
     if over.height != {} || .HEIGHT in over.zero { result.height = over.height }
     if over.padding != {} || .PADDING in over.zero { result.padding = over.padding }
@@ -219,35 +242,36 @@ IconResolve :: proc(part: IconPart, defaults: IconStyle) -> IconStyle {
 // The layout a box style asks for
 @(private)
 boxLayout :: proc(part: BoxPart, default_width: SizingAxis, default_height: SizingAxis, default_padding: Padding, default_gap: f32) -> Layout {
-    layout: Layout = {size = {default_width, default_height}, padding = default_padding, exact = true}
-    own_gap, base_gap: f32
-    for over in ([2]^BoxStyle{part.base, part.own}) {
-        if over == nil { continue }
-        switch over.direction {
-        case .INHERIT:
-        case .VERTICAL: layout.direction = .TOP_TO_BOTTOM
-        case .HORIZONTAL: layout.direction = .LEFT_TO_RIGHT
-        }
-        switch over.align_x {
-        case .INHERIT:
-        case .LEFT: layout.align.x = .LEFT
-        case .CENTER: layout.align.x = .CENTER
-        case .RIGHT: layout.align.x = .RIGHT
-        }
-        switch over.align_y {
-        case .INHERIT:
-        case .TOP: layout.align.y = .TOP
-        case .CENTER: layout.align.y = .CENTER
-        case .BOTTOM: layout.align.y = .BOTTOM
-        }
-        if over.width != {} || .WIDTH in over.zero { layout.size.width = over.width }
-        if over.height != {} || .HEIGHT in over.zero { layout.size.height = over.height }
-        if over.padding != {} || .PADDING in over.zero { layout.padding = over.padding }
-    }
-    if part.own != nil { own_gap = part.own.gap }
-    if part.base != nil { base_gap = part.base.gap }
-    layout.gap = boxNumber(part, .GAP, own_gap, base_gap, default_gap)
+    layout: Layout = {size = {default_width, default_height}, padding = default_padding, gap = default_gap, exact = true}
+    if part.base != nil { layoutOver(&layout, part.base) }
+    if part.own != nil { layoutOver(&layout, part.own) }
     return layout
+}
+
+// What a style says about the layout, over what is there
+@(private)
+layoutOver :: proc(layout: ^Layout, over: ^BoxStyle) {
+    switch over.direction {
+    case .INHERIT:
+    case .VERTICAL: layout.direction = .TOP_TO_BOTTOM
+    case .HORIZONTAL: layout.direction = .LEFT_TO_RIGHT
+    }
+    switch over.align_x {
+    case .INHERIT:
+    case .LEFT: layout.align.x = .LEFT
+    case .CENTER: layout.align.x = .CENTER
+    case .RIGHT: layout.align.x = .RIGHT
+    }
+    switch over.align_y {
+    case .INHERIT:
+    case .TOP: layout.align.y = .TOP
+    case .CENTER: layout.align.y = .CENTER
+    case .BOTTOM: layout.align.y = .BOTTOM
+    }
+    if over.width != {} || .WIDTH in over.zero { layout.size.width = over.width }
+    if over.height != {} || .HEIGHT in over.zero { layout.size.height = over.height }
+    if over.padding != {} || .PADDING in over.zero { layout.padding = over.padding }
+    if over.gap != 0 || .GAP in over.zero { layout.gap = over.gap }
 }
 
 // The widget and its flags that an element declared now is a part of
@@ -265,9 +289,14 @@ partScope :: proc(ctx: ^Context) -> (owner: Id, flags: Flags) {
 @(private)
 boxAbsolute :: proc(part: BoxPart) -> Absolute {
     place: PartPlace
-    if part.base != nil { place = part.base.place }
-    if part.own != nil && part.own.place != .INHERIT { place = part.own.place }
-    return {enabled = place == .OVER}
+    anchor: PartAnchor
+    if part.base != nil { place, anchor = part.base.place, part.base.anchor }
+    if part.own != nil {
+        if part.own.place != .INHERIT { place = part.own.place }
+        if part.own.anchor != .INHERIT { anchor = part.own.anchor }
+    }
+    if place != .OVER { return {} }
+    return {enabled = true, anchor = .LEFT_TOP if anchor == .INHERIT else AttachPoint(int(anchor) - 1)}
 }
 
 // A box with children: a column unless its style says otherwise, nothing drawn unless its style has a fill, a border or a shadow. `base` is for the parts of a widget.
@@ -351,6 +380,7 @@ WidgetPart :: struct {
     disabled: bool,
     flags: Flags,
     cursor: Cursor,
+    no_focus: bool,                 // the pointer only
     passive: bool,                  // it only shows something: the pointer and the keyboard pass it
     // what a screen reader and a script read of it (DrawInfo)
     text: string,
@@ -369,7 +399,7 @@ UiWidget :: proc(ctx: ^Context, widget: ^WidgetPart, box: BoxPart) -> bool {
     return ElementOpen(ctx, {
         id = widget.id,
         layout = layout,
-        hit = {} if widget.disabled || widget.passive else {.INTERACTIVE},
+        hit = {} if widget.disabled || widget.passive else (HitKinds{.INTERACTIVE, .NO_FOCUS} if widget.no_focus else HitKinds{.INTERACTIVE}),
         cursor = widget.cursor,
         draw = {
             kind = widget.kind, name = widget.name, text = widget.text, font_size = metrics.font_size, flags = flags, part = {widget.id, box.own, box.base},

@@ -60,17 +60,7 @@ UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, 
     current: string = options[selected^] if len(options) > 0 else ""
     widest: f32 = 0
     for option in options { widest = max(widest, textWidth(ctx, option)) }
-    flags: Flags = {.DISABLED} if disabled else {}
-    if state.open { flags += {.OPEN} }
-    hit: HitKinds = {} if disabled else {.INTERACTIVE}
-    ElementOpen(ctx, {
-        id = id,
-        layout = {size = widgetSize(size, widest + metrics.padding.x * 2 + metrics.control_height, metrics.control_height)},
-        hit = hit,
-        draw = {kind = .DROPDOWN, name = IdSplitName(name), text = current, value = 1 if state.open else 0, font_size = metrics.font_size, flags = flags},
-    })
-    ElementClose(ctx)
-
+    dropdownBox(ctx, id, IdSplitName(name), current, size, widest + metrics.padding.x * 2 + metrics.control_height, state.open, disabled)
     ctx.last_id = id
     if !state.open { return }
     _ = stateGet(ctx, popup_id)
@@ -141,13 +131,7 @@ UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, 
         item_flags: Flags = {}
         if i == selected^ { item_flags += {.SELECTED} }
         if position == state.cursor { item_flags += {.FOCUSED} }
-        ElementOpen(ctx, {
-            id = item_id,
-            layout = {size = {Grow(), Fixed(metrics.control_height)}},
-            hit = {.INTERACTIVE, .NO_FOCUS},
-            draw = {kind = .DROPDOWN_ITEM, name = options[i], font_size = metrics.font_size, flags = item_flags, value = f32(i), actual = f32(i)},
-        })
-        ElementClose(ctx)
+        listRow(ctx, item_id, .DROPDOWN_ITEM, options[i], {Grow(), Fixed(metrics.control_height)}, item_flags, index = f32(i), no_focus = true)
     }
     if len(matches) == 0 {
         TextOpen(ctx, "no match", {color = {150, 150, 160, 255}})

@@ -676,6 +676,12 @@ DrawPanel :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     case "tooltip", "dropdown", "combo", "menu", "drag":
         raised = true
     }
+    if .PANEL in ctx.style.parts.kinds {
+        variant: ui.PanelVariant = .RAISED if raised else .CARD
+        if ui.DrawInfoHasTag(info, "bubble") { variant = .BUBBLE_MINE if ui.DrawInfoHasTag(info, "mine") else .BUBBLE } else if info.name == "code" { variant = .CODE }
+        DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, &ctx.style.parts.panel[variant]}, flat = ui.DrawInfoHasTag(info, "flat"))
+        return
+    }
     if ui.DrawInfoHasTag(info, "bubble") {
         // a message of a chat: one's own in the soft accent, the others a step above the panel
         fill: ui.Color = theme.accent_soft if ui.DrawInfoHasTag(info, "mine") else theme.surface_high
@@ -858,6 +864,15 @@ FieldBox :: proc(painter: ^Painter, rect: ui.Rect, focused: bool, disabled: bool
     }
 }
 
+// The box of the field `info` is of: from the shared style of the fields and the one of its own
+DrawFieldBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if .TEXT_FIELD in ctx.style.parts.kinds {
+        DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, &ctx.style.parts.field})
+        return
+    }
+    FieldBox(painterOf(ctx), info.rect, .FOCUSED in info.flags, .DISABLED in info.flags)
+}
+
 // A strip of `width` at one side of `rect` that goes from the color of the box (opaque at the edge) to nothing, in steps of a pixel pair
 FadeEdge :: proc(painter: ^Painter, rect: ui.Rect, width: f32, box: ui.Color, right: bool) {
     steps: int = max(int(width * 0.5), 2)
@@ -875,7 +890,7 @@ DrawTextField :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     focused: bool = .FOCUSED in info.flags
-    FieldBox(painter, info.rect, focused, .DISABLED in info.flags)
+    DrawFieldBox(ctx, info)
     padding: f32 = ctx.style.metrics.padding.x
     if info.text == "" && !focused {
         TextLeft(painter, info.name, info.rect, info.font_size, padding, theme.text_dim)
@@ -910,12 +925,17 @@ DrawTextField :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 DrawSeparator :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if .SEPARATOR in ctx.style.parts.kinds {
+        DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, &ctx.style.parts.separator})
+        return
+    }
     painter: ^Painter = painterOf(ctx)
     painter.fill_rect(painter, info.rect, painter.theme.border_soft)
 }
 
 // The closed box of a dropdown: the surface of a card with an outline, the chosen option and a chevron that turns when the list is open
 DrawDropdown :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     FocusRing(painter, info)
@@ -947,6 +967,7 @@ RowBox :: proc(painter: ^Painter, info: ^ui.DrawInfo, selected: bool) -> (ink: u
 }
 
 DrawDropdownItem :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     ink: ui.Color = RowBox(painter, info, .SELECTED in info.flags)
     padding: f32 = ctx.style.metrics.padding.x
@@ -985,6 +1006,7 @@ DrawScrollbar :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // The header of a section: a chevron and the name. A section (not a tree node) has a quiet fill.
 DrawCollapsing :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     open: bool = .OPEN in info.flags
@@ -1013,6 +1035,7 @@ DrawRadio :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 DrawSelectable :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     ink: ui.Color = RowBox(painter, info, .SELECTED in info.flags)
     TextLeft(painter, info.name, info.rect, info.font_size, 8, ink)
@@ -1020,6 +1043,7 @@ DrawSelectable :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 
 // A tab: its name, strong and with a line of the accent under it when it is the chosen one
 DrawTab :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     selected: bool = .SELECTED in info.flags
@@ -1091,6 +1115,10 @@ DrawSwatch :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 DrawMenuBar :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if .MENU_BAR in ctx.style.parts.kinds {
+        DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, &ctx.style.parts.menu_bar})
+        return
+    }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     painter.fill_rect(painter, info.rect, theme.track)
@@ -1100,6 +1128,7 @@ DrawMenuBar :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 // The title of a menu: its name with a wash while it is open or under the pointer. With a button tag around it ("outline", "primary"...) it is that button: a menu that
 // opens from a button, not from a bar.
 DrawMenu :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     FocusRing(painter, info)
@@ -1125,6 +1154,7 @@ DrawMenu :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
 }
 
 DrawMenuItem :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    if DrawnAsParts(ctx, info) { return }
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     ink: ui.Color = RowBox(painter, info, false)
@@ -1147,18 +1177,24 @@ DrawWindowTitle :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     theme: ^Theme = &painter.theme
     if !ui.DrawInfoHasTag(info, "bare") {
         // the band sits inside of the outline of the panel it is in (which is drawn first) and has the corners of the panel at the top, a pixel radius smaller by the width of the border
-        TitleBand(painter, info.rect, theme.panel_max_radius, theme.border_width)
+        fill: ui.Color
+        if info.part.base != nil {
+            fill = PaintColor(theme, ui.BoxResolve({cast(^ui.BoxStyle)info.part.own, cast(^ui.BoxStyle)info.part.base}, {}).fill)
+        }
+        TitleBand(painter, info.rect, theme.panel_max_radius, theme.border_width, fill = fill)
     }
+    if info.part.base != nil { return }     // its title is a part
     TextLeft(painter, info.name, info.rect, info.font_size, 10, theme.text if .FOCUSED in info.flags else theme.text_dim, .STRONG)
 }
 
 // The band of a title at the top of a panel of `rect` (the panel's rectangle: its top and its sides): inside of the border of `border` pixels, the top corners round with the radius of the panel
 // less the border (`radius` is the radius of the panel in pixels: not a part of the title's own size), the bottom corners square.
-TitleBand :: proc(painter: ^Painter, rect: ui.Rect, radius: f32, border: f32, height: f32 = 0) {
+// `fill` without alpha: the wells' color of the theme.
+TitleBand :: proc(painter: ^Painter, rect: ui.Rect, radius: f32, border: f32, height: f32 = 0, fill: ui.Color = {}) {
     theme: ^Theme = &painter.theme
     band: ui.Rect = {rect.x + border, rect.y + border, rect.z - 2 * border, (height if height > 0 else rect.w) - border}
     inner: f32 = max(radius - border, 0)
-    FillRoundedCorners(painter, band, {inner, inner, 0, 0}, theme.track)
+    FillRoundedCorners(painter, band, {inner, inner, 0, 0}, fill if fill.a > 0 else theme.track)
 }
 
 // A filled rectangle with a radius in pixels for each corner (top left, top right, bottom right, bottom left); each is kept to what fits.
@@ -1252,7 +1288,7 @@ DrawTextArea :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     focused: bool = .FOCUSED in info.flags
-    FieldBox(painter, info.rect, focused, .DISABLED in info.flags)
+    DrawFieldBox(ctx, info)
     if info.text == "" && !focused {
         metrics: ^ui.Metrics = &ctx.style.metrics
         painter.draw_text(painter, info.name, {info.rect.x + metrics.padding.x, info.rect.y + metrics.padding.y}, info.font_size, theme.text_dim)

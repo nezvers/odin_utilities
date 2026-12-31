@@ -314,13 +314,7 @@ UiWindowResizable :: proc(ctx: ^Context, title: string, position: ^Vec2 = nil, s
         draw = {kind = .PANEL, name = IdSplitName(title), font_size = metrics.font_size},
     })
     windowGrips(ctx, id, where_, how_big, min_size, largest)
-    ElementOpen(ctx, {
-        id = title_id,
-        layout = {size = {Grow(), Fixed(metrics.control_height)}},
-        hit = {.INTERACTIVE, .NO_FOCUS},
-        draw = {kind = .WINDOW_TITLE, name = IdSplitName(title), font_size = metrics.font_size, flags = {.FOCUSED} if ctx.focus == title_id else {}},
-    })
-    ElementClose(ctx)
+    windowTitle(ctx, title_id, IdSplitName(title), no_focus = true)
     body: Layout = layoutOrDefault(ctx, layout)
     body.size = {Grow(), Grow()}
     return ElementOpen(ctx, {layout = body, clip = {horizontal = true, vertical = true, cut = true}})

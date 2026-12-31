@@ -143,6 +143,7 @@ Floating :: struct {
 // of ordinary children cost. A size that grows or is a percent takes the size of the parent.
 Absolute :: struct {
     enabled: bool,
+    anchor: AttachPoint,            // where on the parent, and the same point of the child, the two are joined (RIGHT_CENTER: at the right edge, in the middle)
     offset: Vec2,
 }
 

@@ -42,7 +42,36 @@ partStylesInstall :: proc(style: ^ui.Style) {
     style.procs[.PART_BOX] = DrawPartBox
     style.procs[.PART_TEXT] = DrawPartText
     style.procs[.PART_ICON] = DrawPartIcon
-    style.parts.kinds = {.BUTTON, .TOGGLE, .RADIO, .SLIDER, .PROGRESS}
+    style.parts.kinds = {
+        .BUTTON, .TOGGLE, .RADIO, .SLIDER, .PROGRESS, .SELECTABLE, .DROPDOWN, .DROPDOWN_ITEM, .TAB, .COLLAPSING, .MENU, .MENU_ITEM, .MENU_BAR, .WINDOW_TITLE,
+        .PANEL, .SEPARATOR, .TEXT_FIELD,
+    }
+    style.parts.row = rowLook(8)
+    style.parts.option = rowLook(style.metrics.padding.x)
+    style.parts.dropdown = dropdownLook(style.metrics.padding.x)
+    style.parts.tab = tabLook()
+    style.parts.collapsing = collapsingLook(false)
+    style.parts.tree_node = collapsingLook(true)
+    style.parts.menu = menuLook(true)
+    style.parts.submenu = menuLook(false)
+    style.parts.menu_item = menuItemLook()
+    style.parts.window_title = {
+        box = {direction = .HORIZONTAL, align_y = .CENTER, padding = {left = 10, right = 10}, fill = {role = .TRACK}},
+        label = {face = .STRONG, ink = {role = .TEXT_DIM}, states = #partial {.FOCUS = {role = .TEXT}}},
+    }
+    style.parts.panel = {
+        .CARD = {corner = .PANEL, shadow = 1, fill = {role = .SURFACE}, border = {role = .BORDER_SOFT}},
+        .RAISED = {shadow = 1.4, fill = {role = .SURFACE_HIGH}, border = {role = .BORDER}},
+        .BUBBLE = {corner = .PANEL, fill = {role = .SURFACE_HIGH}},
+        .BUBBLE_MINE = {corner = .PANEL, fill = {role = .ACCENT_SOFT}},
+        .CODE = {fill = {role = .TRACK}, border = {role = .BORDER_SOFT}},
+    }
+    style.parts.separator = {fill = {role = .BORDER_SOFT}, zero = {.RADIUS}}
+    style.parts.menu_bar = {fill = {role = .TRACK}, border = {role = .BORDER_SOFT}, border_width = 1, edges = {.BOTTOM}, zero = {.RADIUS}}
+    style.parts.field = {
+        ring = .INSIDE, fill = {role = .TRACK}, border = {role = .BORDER},
+        states = #partial {.FOCUS = {border = {role = .ACCENT}}, .DISABLED = {border = {role = .BORDER}}},
+    }
     style.parts.toggle = toggleLook()
     style.parts.radio = radioLook()
     style.parts.slider = sliderLook()
@@ -60,7 +89,7 @@ partStylesInstall :: proc(style: ^ui.Style) {
 @(private)
 buttonLook :: proc(fill: ui.Role, border: ui.Role, ink: ui.Role) -> ui.ButtonStyle {
     return {
-        box = {direction = .HORIZONTAL, align_x = .CENTER, align_y = .CENTER, gap = 6, fill = {role = fill}, border = {role = border}, wash = {role = ink}},
+        box = {direction = .HORIZONTAL, align_x = .CENTER, align_y = .CENTER, gap = 6, fill = {role = fill}, border = {role = border}, wash = {role = ink}, states = #partial {.OPEN = {wash = {role = ink}}}},
         icon = {ink = {role = ink}},
         label = {ink = {role = ink}, face = .STRONG},
     }
@@ -174,6 +203,93 @@ progressLook :: proc() -> (look: [ui.BarVariant]ui.ProgressStyle) {
     return
 }
 
+// Rows touch each other: their focus ring is inside
+@(private)
+rowBox :: proc() -> ui.BoxStyle {
+    return {
+        direction = .HORIZONTAL, align_x = .LEFT, align_y = .CENTER, radius = -2, ring = .INSIDE, wash = {role = .TEXT},
+        states = #partial {.ON = {fill = {role = .ACCENT_SOFT}, wash = {role = .ACCENT_SOFT_TEXT}}},
+    }
+}
+
+@(private)
+rowLook :: proc(padding: f32) -> ui.RowStyle {
+    look: ui.RowStyle = {box = rowBox(), label = labelLook(.REGULAR)}
+    look.box.padding = {left = padding, right = padding}
+    look.label.states[.ON] = {role = .ACCENT_SOFT_TEXT}
+    return look
+}
+
+// The right end of a control, over it: what is there does not push the name
+@(private)
+endBox :: proc(right: f32) -> ui.BoxStyle {
+    return {place = .OVER, direction = .HORIZONTAL, align_x = .RIGHT, align_y = .CENTER, width = ui.Grow(), height = ui.Grow(), padding = {right = right}}
+}
+
+@(private)
+ARROW :: ui.IconStyle{ink = {role = .TEXT_DIM}, states = #partial {.DISABLED = {role = .TEXT_DIM}}}
+
+@(private)
+dropdownLook :: proc(padding: f32) -> ui.DropdownStyle {
+    return {
+        box = {
+            direction = .HORIZONTAL, align_x = .LEFT, align_y = .CENTER, padding = {left = padding, right = padding}, fill = {role = .SURFACE}, border = {role = .BORDER}, wash = {role = .TEXT},
+            states = #partial {.OPEN = {border = {role = .ACCENT}}, .DISABLED = {border = {role = .BORDER}}},
+        },
+        label = labelLook(.REGULAR),
+        end = endBox(6),
+        arrow = ARROW,
+    }
+}
+
+@(private)
+tabLook :: proc() -> ui.TabStyle {
+    return {
+        box = {direction = .HORIZONTAL, align_x = .CENTER, align_y = .CENTER, radius = -2, wash = {role = .TEXT}, states = #partial {.ON = {wash = {role = .NONE}}}},
+        label = {face = .STRONG, ink = {role = .TEXT_DIM}, states = #partial {.HOVER = {role = .TEXT}, .ON = {role = .TEXT}}},
+        line = {place = .OVER, anchor = .CENTER_BOTTOM, width = {kind = .PERCENT, percent = 1, rest = 8}, height = ui.Fixed(2), radius = ROUND, fill = {role = .ACCENT}},
+    }
+}
+
+@(private)
+collapsingLook :: proc(tree: bool) -> ui.CollapsingStyle {
+    look: ui.CollapsingStyle = {
+        box = {direction = .HORIZONTAL, align_x = .LEFT, align_y = .CENTER, padding = {left = 6, right = 6}, gap = 6, wash = {role = .TEXT}},
+        arrow = ARROW,
+        label = {face = .REGULAR if tree else .STRONG, ink = {role = .TEXT}},
+    }
+    if tree { look.box.radius = -2 } else { look.box.fill = {role = .TRACK} }
+    return look
+}
+
+@(private)
+menuLook :: proc(top: bool) -> ui.MenuStyle {
+    look: ui.MenuStyle = {
+        box = {direction = .HORIZONTAL, align_x = .CENTER, align_y = .CENTER, radius = -2, wash = {role = .TEXT}, states = #partial {.OPEN = {wash = {role = .TEXT}}}},
+        label = labelLook(.STRONG if top else .REGULAR),
+        end = endBox(4),
+        arrow = ARROW,
+    }
+    if !top { look.box.align_x, look.box.padding = .LEFT, {left = 8, right = 8} }
+    return look
+}
+
+@(private)
+menuItemLook :: proc() -> ui.MenuItemStyle {
+    look: ui.MenuItemStyle = {
+        box = rowBox(),
+        slot = {width = ui.Fixed(16), height = ui.Fixed(16)},
+        check = {ink = {role = .ACCENT}, states = #partial {.DISABLED = {role = .ACCENT}}},
+        label = labelLook(.REGULAR),
+        end = endBox(10),
+        shortcut = {ink = {role = .TEXT_DIM}, states = #partial {.DISABLED = {role = .TEXT_DIM}}},
+    }
+    look.box.padding, look.box.gap = {left = 5, right = 10}, 5
+    // checked is not chosen: only the mark tells
+    look.box.states[.ON] = {}
+    return look
+}
+
 // A paint through the states of the widget: the paint the state has of its own, else what `automatic` made of the normal one
 @(private)
 stateMix :: proc(theme: ^Theme, normal: ui.Color, automatic: ui.Color, hover: ui.Paint, press: ui.Paint, info: ^ui.DrawInfo) -> ui.Color {
@@ -184,52 +300,89 @@ stateMix :: proc(theme: ^Theme, normal: ui.Color, automatic: ui.Color, hover: ui
     return result
 }
 
-// A box: shadow, focus ring (the outer box of a widget only), fill and border
+// A box that is a part, or the outer box of a widget
 DrawPartBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, cast(^ui.BoxStyle)info.part.base})
+}
+
+// A box as its styles say: shadow, ring of the focus, fill and border. `flat`: no shadow whatever they say
+DrawBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo, part: ui.BoxPart, flat: bool = false) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
-    style: ui.BoxStyle = ui.BoxResolve({cast(^ui.BoxStyle)info.part.own, cast(^ui.BoxStyle)info.part.base}, {})
+    style: ui.BoxStyle = ui.BoxResolve(part, {})
     set: ui.PartFields
-    if info.part.own != nil { set += (cast(^ui.BoxStyle)info.part.own).zero }
-    if info.part.base != nil { set += (cast(^ui.BoxStyle)info.part.base).zero }
+    if part.own != nil { set += part.own.zero }
+    if part.base != nil { set += part.base.zero }
     radius: f32 = style.radius
-    if radius < 0 || (radius == 0 && .RADIUS not_in set) { radius = ui.RoundedRadius(info.rect, theme.rounding, max(theme.max_radius + radius, 0.01)) }
+    if radius < 0 || (radius == 0 && .RADIUS not_in set) {
+        rounding: f32 = theme.panel_rounding if style.corner == .PANEL else theme.rounding
+        biggest: f32 = theme.panel_max_radius if style.corner == .PANEL else theme.max_radius
+        radius = ui.RoundedRadius(info.rect, rounding, max(biggest + radius, 0.01))
+    }
     border_width: f32 = style.border_width
     if border_width == 0 && .BORDER_WIDTH not_in set { border_width = theme.border_width }
 
     fill: ui.Color = PaintColor(theme, style.fill)
     border: ui.Color = PaintColor(theme, style.border)
     wash: ui.Color = PaintColor(theme, style.wash)
+    rest: f32                                   // how much of the wash is there without the pointer
     if .ON in info.flags || .SELECTED in info.flags {
-        if ui.PaintIsSet(style.states[.ON].fill) { fill = PaintColor(theme, style.states[.ON].fill) }
-        if ui.PaintIsSet(style.states[.ON].border) { border = PaintColor(theme, style.states[.ON].border) }
-        if ui.PaintIsSet(style.states[.ON].wash) { wash = PaintColor(theme, style.states[.ON].wash) }
+        on: ^ui.BoxPaint = &style.states[.ON]
+        if ui.PaintIsSet(on.fill) { fill = PaintColor(theme, on.fill) }
+        if ui.PaintIsSet(on.border) { border = PaintColor(theme, on.border) }
+        if ui.PaintIsSet(on.wash) { wash = PaintColor(theme, on.wash) }
+    }
+    if .OPEN in info.flags {
+        open: ^ui.BoxPaint = &style.states[.OPEN]
+        if ui.PaintIsSet(open.fill) { fill = PaintColor(theme, open.fill) }
+        if ui.PaintIsSet(open.border) { border = PaintColor(theme, open.border) }
+        if ui.PaintIsSet(open.wash) { wash, rest = PaintColor(theme, open.wash), theme.press }
     }
     if .DISABLED in info.flags {
-        disabled: ui.BoxPaint = style.states[.DISABLED]
+        disabled: ^ui.BoxPaint = &style.states[.DISABLED]
         fill = PaintColor(theme, disabled.fill) if ui.PaintIsSet(disabled.fill) else Faded(theme, fill)
         border = PaintColor(theme, disabled.border) if ui.PaintIsSet(disabled.border) else Faded(theme, border)
     } else {
         automatic: ui.Color = fill
-        if wash.a > 0 { automatic = StateColor(theme, fill, wash, info) if fill.a > 0 else StateWash(theme, wash, info) }
+        if wash.a > 0 {
+            // over a fill the wash is mixed in, without one it is the fill
+            automatic = StateWash(theme, wash, info, rest)
+            if fill.a > 0 {
+                automatic = ui.ColorLerp(fill, wash, f32(automatic.a) / 255) if rest > 0 else StateColor(theme, fill, wash, info)
+                automatic.a = fill.a
+            }
+        }
         fill = stateMix(theme, fill, automatic, style.states[.HOVER].fill, style.states[.PRESS].fill, info)
         border = stateMix(theme, border, border, style.states[.HOVER].border, style.states[.PRESS].border, info)
     }
 
-    if style.shadow > 0 { Shadow(painter, info.rect, radius, style.shadow) }
-    if .FOCUSED in info.flags && (info.kind != .PART_BOX || ui.PaintIsSet(style.states[.FOCUS].border)) {
-        ring: ui.Rect = ui.RectShrink(info.rect, -2)
-        focus: ui.Paint = ui.PaintFirst(style.states[.FOCUS].border, {role = .FOCUS})
-        RingRounded(painter, ring, min(radius + 2, min(ring.z, ring.w) * 0.5), 2, PaintColor(theme, focus))
+    // the outer box of a widget has a ring, a part only when its style gives it one
+    ring: bool = .FOCUSED in info.flags && (info.kind != .PART_BOX || ui.PaintIsSet(style.states[.FOCUS].border))
+    focus: ui.Color = PaintColor(theme, ui.PaintFirst(style.states[.FOCUS].border, {role = .FOCUS})) if ring else {}
+    if style.shadow > 0 && !flat { Shadow(painter, info.rect, radius, style.shadow) }
+    if ring && style.ring != .INSIDE {
+        around: ui.Rect = ui.RectShrink(info.rect, -2)
+        RingRounded(painter, around, min(radius + 2, min(around.z, around.w) * 0.5), 2, focus)
     }
     half: f32 = max(min(info.rect.z, info.rect.w) * 0.5, 0.001)
-    FillRoundedBorder(painter, info.rect, min(radius / half, 1), fill, border, border_width if border.a > 0 else 0)
+    all_around: bool = style.edges == {}
+    FillRoundedBorder(painter, info.rect, min(radius / half, 1), fill, border, border_width if border.a > 0 && all_around else 0)
+    if !all_around && border.a > 0 && border_width > 0 {
+        rect: ui.Rect = info.rect
+        if .TOP in style.edges { painter.fill_rect(painter, {rect.x, rect.y, rect.z, border_width}, border) }
+        if .BOTTOM in style.edges { painter.fill_rect(painter, {rect.x, rect.y + rect.w - border_width, rect.z, border_width}, border) }
+        if .LEFT in style.edges { painter.fill_rect(painter, {rect.x, rect.y, border_width, rect.w}, border) }
+        if .RIGHT in style.edges { painter.fill_rect(painter, {rect.x + rect.z - border_width, rect.y, border_width, rect.w}, border) }
+    }
+    if ring && style.ring == .INSIDE { RingRounded(painter, info.rect, radius, 2, focus) }
 }
 
 @(private)
 inkOf :: proc(theme: ^Theme, ink: ui.Paint, states: ^[ui.PartState]ui.Paint, info: ^ui.DrawInfo) -> ui.Color {
     color: ui.Color = PaintColor(theme, ink)
     if (.ON in info.flags || .SELECTED in info.flags) && ui.PaintIsSet(states[.ON]) { color = PaintColor(theme, states[.ON]) }
+    if .OPEN in info.flags && ui.PaintIsSet(states[.OPEN]) { color = PaintColor(theme, states[.OPEN]) }
+    if .FOCUSED in info.flags && ui.PaintIsSet(states[.FOCUS]) { color = PaintColor(theme, states[.FOCUS]) }
     if .DISABLED in info.flags {
         return PaintColor(theme, states[.DISABLED]) if ui.PaintIsSet(states[.DISABLED]) else Faded(theme, color)
     }

@@ -57,18 +57,9 @@ UiDropList :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
 
     box_width: f32 = UiDropListWidth(ctx, options)
     width: f32 = box_width
-    flags: Flags = {.DISABLED} if disabled else {}
-    if state.open { flags += {.OPEN} }
-    hit: HitKinds = {} if disabled else {.INTERACTIVE}
-    size_used: Size = widgetSize(size, box_width, metrics.control_height)
     if size.width.kind == .FIXED { width = size.width.min }
-    ElementOpen(ctx, {
-        id = id,
-        layout = {size = size_used},
-        hit = hit,
-        draw = {kind = .DROPDOWN, name = IdSplitName(name), text = dropListText(ctx, options[selected^], width) if len(options) > 0 else "", value = 1 if state.open else 0, font_size = metrics.font_size, flags = flags},
-    })
-    ElementClose(ctx)
+    shown: string = dropListText(ctx, options[selected^], width) if len(options) > 0 else ""
+    dropdownBox(ctx, id, IdSplitName(name), shown, size, box_width, state.open, disabled)
     ctx.last_id = id
     if !state.open { return }
 
@@ -144,13 +135,7 @@ UiDropList :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
                 ctx.dropdown_picked = id
             }
             item_flags: Flags = {.SELECTED} if i == state.cursor else {}
-            ElementOpen(ctx, {
-                id = item_id,
-                layout = {size = {Grow(), Fixed(item_height)}},
-                hit = {.INTERACTIVE},
-                draw = {kind = .DROPDOWN_ITEM, name = option, font_size = metrics.font_size, flags = item_flags, value = f32(i), actual = f32(i)},
-            })
-            ElementClose(ctx)
+            listRow(ctx, item_id, .DROPDOWN_ITEM, option, {Grow(), Fixed(item_height)}, item_flags, index = f32(i))
         }
     }
     ElementClose(ctx)
