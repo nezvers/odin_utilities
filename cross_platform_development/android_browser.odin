@@ -4,6 +4,7 @@
 // page has set `window.odinStarted` (or when it did not in time), and Firefox's console goes to logcat (`GeckoConsole`), which is read from the computer.
 package cross_dev
 
+import "base:intrinsics"
 import "core:fmt"
 import "core:image"
 import "core:image/png"
@@ -22,6 +23,9 @@ FIREFOX_START_MS :: 30000       // the longest a page gets to start, the first l
 PAGE_CHECK_FILE :: "phone_page_check.html"
 PAGE_CHECK_MARK :: "ODIN_PAGE_CHECK"
 PAGE_MIN_COLORS :: 4             // a page that drew something has more colours than its background; the picture of a blank page has one
+PAGE_GRID :: 8                  // the page area is cut into PAGE_GRID x PAGE_GRID cells; a cell has ink when 0.5 % of its pixels are not the background
+PAGE_CELLS_MIN :: 16           // a stored mask with fewer cells is not checked: a few moving dots (a particle demo) land in other cells every time
+PAGE_CELLS_KEPT :: 0.6          // a page has to have ink in this part of the cells that had ink when its baseline was stored
 PAGE_TOP_SHARE :: 0.15           // the share of the screenshot (from the top) that is the status bar and Firefox's toolbar: not counted
 
 // Firefox for the phone, from Mozilla's archive (only the arm64 build is pinned: the phones here are arm64)
@@ -128,22 +132,37 @@ AndroidFirefoxFirstRun :: proc(adb: string, device: Android_Device) -> string {
     return ""
 }
 
-// What a screenshot of the phone says about the page: the number of different colours (counted up to `limit`) and the share of the page area (below the status bar and the browser's
-// toolbar) that is not the page's most common colour, its "ink". A blank or black page has one colour and no ink; the share is the baseline a demo is held to.
-PagePictureStats :: proc(path: string, limit: int) -> (colors: int, share: f32, ok: bool) {
-    picture, error := png.load_from_file(path, allocator = context.temp_allocator)
-    if error != nil || picture == nil { return 0, 0, false }
-    defer image.destroy(picture, context.temp_allocator)
-    colors, share = PageImageStats(picture.pixels[:], picture.width, picture.height, picture.channels, limit)
-    return colors, share, true
+// What is stored of a page and compared again: how much of the page area is ink and which cells of a coarse grid hold ink (bit y * PAGE_GRID + x), so a half drawn page
+// loses whole cells even when it draws a lot in total (a demo that draws little has a small share, but its cells still tell where it draws)
+Page_Baseline :: struct {
+    share: f32,
+    cells: u64,
 }
 
-PageImageStats :: proc(pixels: []u8, width, height, channels, limit: int) -> (colors: int, share: f32) {
-    if channels < 3 || width <= 0 || height <= 0 { return 0, 0 }
+// The cells of `now` that held ink in `stored`, as a share of the cells that held ink there; 1 when nothing, or too little to tell, is stored
+PageCellsKept :: proc(stored, now: u64) -> f32 {
+    wanted: int = int(intrinsics.count_ones(stored))
+    if wanted < PAGE_CELLS_MIN { return 1 }
+    return f32(intrinsics.count_ones(stored & now)) / f32(wanted)
+}
+
+// What a screenshot of the phone says about the page: the number of different colours (counted up to `limit`), the share of the page area (below the status bar and the browser's
+// toolbar) that is not the page's most common colour, its "ink", and the grid of cells that hold ink. A blank or black page has one colour and no ink.
+PagePictureStats :: proc(path: string, limit: int) -> (colors: int, measured: Page_Baseline, ok: bool) {
+    picture, error := png.load_from_file(path, allocator = context.temp_allocator)
+    if error != nil || picture == nil { return 0, {}, false }
+    defer image.destroy(picture, context.temp_allocator)
+    colors, measured = PageImageStats(picture.pixels[:], picture.width, picture.height, picture.channels, limit)
+    return colors, measured, true
+}
+
+PageImageStats :: proc(pixels: []u8, width, height, channels, limit: int) -> (colors: int, measured: Page_Baseline) {
+    if channels < 3 || width <= 0 || height <= 0 { return 0, {} }
     seen: [64][3]u8
     counts: [64]int
     overflow, total: int
-    for y in int(f32(height) * PAGE_TOP_SHARE) ..< height {
+    top: int = int(f32(height) * PAGE_TOP_SHARE)
+    for y in top ..< height {
         for x in 0 ..< width {
             at: int = (y * width + x) * channels
             color: [3]u8 = {pixels[at], pixels[at + 1], pixels[at + 2]}
@@ -166,11 +185,29 @@ PageImageStats :: proc(pixels: []u8, width, height, channels, limit: int) -> (co
             colors += 1
         }
     }
-    if total == 0 { return 0, 0 }
-    background: int
-    for i in 0 ..< colors { background = max(background, counts[i]) }
+    if total == 0 { return 0, {} }
+    background, background_at: int
+    for i in 0 ..< colors {
+        if counts[i] > background { background, background_at = counts[i], i }
+    }
+    measured.share = f32(total - background) / f32(total)
+    // the grid: a second pass, the cells of the page area
+    ink: [PAGE_GRID * PAGE_GRID]int
+    for y in top ..< height {
+        cell_y: int = (y - top) * PAGE_GRID / (height - top)
+        for x in 0 ..< width {
+            at: int = (y * width + x) * channels
+            color: [3]u8 = {pixels[at], pixels[at + 1], pixels[at + 2]}
+            if color == seen[background_at] { continue }
+            ink[cell_y * PAGE_GRID + x * PAGE_GRID / width] += 1
+        }
+    }
+    cell_pixels: int = max(1, total / (PAGE_GRID * PAGE_GRID))
+    for count, i in ink {
+        if count * 200 >= cell_pixels && count > 0 { measured.cells |= u64(1) << u64(i) }
+    }
     if overflow > 0 { colors = max(colors, limit) }
-    return colors, f32(total - background) / f32(total)
+    return
 }
 
 // The page that wraps the built one: same origin (an iframe of `index.html`), it looks every 100 ms at `odinStarted` of the inner window and prints the verdict as one console line
@@ -222,16 +259,16 @@ ServeJob :: struct {
 }
 
 // Loads the built page of `directory` (it has an index.html) in Firefox on the phone and says whether it started. report: what happened (the console lines of Firefox when it did not).
-AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS, min_share: f32 = 0) -> (passed: bool, report: string, share: f32) {
-    if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)", 0 }
-    if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory), 0 }
+AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS, stored: Page_Baseline = {}) -> (passed: bool, report: string, measured: Page_Baseline) {
+    if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)", {} }
+    if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory), {} }
     wrapper_path: string = fmt.tprintf("%s/%s", directory, PAGE_CHECK_FILE)
-    if os.write_entire_file(wrapper_path, PageCheckWrapper(FIREFOX_START_MS)) != nil { return false, "the wrapper page could not be written", 0 }
+    if os.write_entire_file(wrapper_path, PageCheckWrapper(FIREFOX_START_MS)) != nil { return false, "the wrapper page could not be written", {} }
     defer os.remove(wrapper_path)
 
     server: web_serve.Server
     said: Page_Report
-    if !web_serve.ServerInit(&server, {directory = directory, port = 0, on_request = pageReport, user = &said}) { return false, "no free port on the loopback address", 0 }
+    if !web_serve.ServerInit(&server, {directory = directory, port = 0, on_request = pageReport, user = &said}) { return false, "no free port on the loopback address", {} }
     defer web_serve.ServerShutdown(&server)
     job: ServeJob = {server = &server}
     runner: ^thread.Thread = thread.create_and_start_with_poly_data(&job, proc(job: ^ServeJob) {
@@ -244,7 +281,7 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
     }
 
     port: string = fmt.tprintf("tcp:%d", server.port)
-    if text, ok := AndroidRun(adb, device.serial, "reverse", port, port); !ok { return false, fmt.tprintf("adb reverse failed: %s", text), 0 }
+    if text, ok := AndroidRun(adb, device.serial, "reverse", port, port); !ok { return false, fmt.tprintf("adb reverse failed: %s", text), {} }
     defer AndroidRun(adb, device.serial, "reverse", "--remove", port)
     screen := AndroidScreenOn(adb, device)
     defer AndroidScreenRestore(adb, device, screen)
@@ -252,7 +289,7 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
     AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
     url: string = fmt.tprintf("http://127.0.0.1:%d/%s", server.port, PAGE_CHECK_FILE)
     if text, ok := AndroidRun(adb, device.serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, FIREFOX_PACKAGE); !ok {
-        return false, fmt.tprintf("Firefox did not start: %s", text), 0
+        return false, fmt.tprintf("Firefox did not start: %s", text), {}
     }
     defer {
         AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
@@ -265,7 +302,7 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
         time.sleep(200 * time.Millisecond)
         switch sync.atomic_load(&said.state) {
         case 1:
-            if min_colors <= 0 && min_share <= 0 && picture == "" { return true, "the page started in Firefox on the phone", 0 }
+            if min_colors <= 0 && stored.share <= 0 && stored.cells == 0 && picture == "" { return true, "the page started in Firefox on the phone", {} }
             // a few frames of the page first: a picture taken at the first frame shows the browser's flash, not the page
             time.sleep(3 * time.Second)
             path: string = picture if picture != "" else fmt.tprintf("%s/odin_page_%d.png", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
@@ -273,16 +310,18 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
             AndroidRun(adb, device.serial, "pull", "/sdcard/odin_page.png", path)
             AndroidRun(adb, device.serial, "shell", "rm", "-f", "/sdcard/odin_page.png")
             defer if picture == "" { os.remove(path) }
-            colors, ink, counted := PagePictureStats(path, 64)
-            if !counted { return false, "the page started, but its picture could not be read", 0 }
-            if colors < min_colors { return false, fmt.tprintf("the page started but shows only %d colours (at least %d expected): it drew nothing", colors, min_colors), ink }
-            if ink < min_share { return false, fmt.tprintf("the page draws less than before: %.4f of its area is not background, the stored value needs %.4f", ink, min_share), ink }
-            return true, fmt.tprintf("the page started in Firefox on the phone; %d or more colours, %.4f of the area drawn", colors, ink), ink
-        case 2: return false, "the page did not set window.odinStarted in time (Firefox on the phone)", 0
+            colors, now, counted := PagePictureStats(path, 64)
+            if !counted { return false, "the page started, but its picture could not be read", {} }
+            if colors < min_colors { return false, fmt.tprintf("the page started but shows only %d colours (at least %d expected): it drew nothing", colors, min_colors), now }
+            if now.share < stored.share { return false, fmt.tprintf("the page draws less than before: %.4f of its area is not background, the stored value needs %.4f", now.share, stored.share), now }
+            kept: f32 = PageCellsKept(stored.cells, now.cells)
+            if kept < PAGE_CELLS_KEPT { return false, fmt.tprintf("the page draws in fewer places than before: %.2f of the cells that had ink still have it, %.2f needed", kept, f32(PAGE_CELLS_KEPT)), now }
+            return true, fmt.tprintf("the page started in Firefox on the phone; %d or more colours, %.4f of the area drawn, %.2f of the stored cells", colors, now.share, kept), now
+        case 2: return false, "the page did not set window.odinStarted in time (Firefox on the phone)", {}
         }
     }
     dump, _ := AndroidRun(adb, device.serial, "logcat", "-d", "-s", "GeckoSession", "GeckoRuntime", "Gecko")
-    return false, fmt.tprintf("the page did not report in time (%d requests reached the server); log of Firefox:\n%s", server.request_count, dump), 0
+    return false, fmt.tprintf("the page did not report in time (%d requests reached the server); log of Firefox:\n%s", server.request_count, dump), {}
 }
 
 @(test)
@@ -311,17 +350,40 @@ test_a_button_is_found_in_the_screen_dump_by_its_text :: proc(t: ^testing.T) {
 @(test)
 test_a_blank_picture_has_one_colour_and_no_ink :: proc(t: ^testing.T) {
     blank: [10 * 20 * 3]u8
-    colors, share := PageImageStats(blank[:], 10, 20, 3, 4)
+    colors, measured := PageImageStats(blank[:], 10, 20, 3, 4)
     testing.expect_value(t, colors, 1)
-    testing.expect_value(t, share, 0)
+    testing.expect_value(t, measured.share, 0)
+    testing.expect_value(t, measured.cells, 0)
     drawn: [10 * 20 * 3]u8
     for i in 0 ..< 10 { drawn[(10 * 20 * 3) - 3 * (i + 1)] = u8(i * 20 + 20) } // the last ten pixels differ
-    colors, share = PageImageStats(drawn[:], 10, 20, 3, 4)
+    colors, measured = PageImageStats(drawn[:], 10, 20, 3, 4)
     testing.expect(t, colors >= 4)
     rows: f32 = 20 - f32(int(f32(20) * PAGE_TOP_SHARE)) // the rows that are counted
-    testing.expect(t, abs(share - 10 / (rows * 10)) < 0.0001)
+    testing.expect(t, abs(measured.share - 10 / (rows * 10)) < 0.0001)
     top_only: [10 * 20 * 3]u8
     top_only[0] = 255 // inside the part that is not counted
-    _, share = PageImageStats(top_only[:], 10, 20, 3, 4)
-    testing.expect_value(t, share, 0)
+    _, measured = PageImageStats(top_only[:], 10, 20, 3, 4)
+    testing.expect_value(t, measured.share, 0)
+}
+
+@(test)
+test_the_ink_cells_tell_where_the_page_draws :: proc(t: ^testing.T) {
+    // 80 x 80 pixels, the lower right quarter of the page area is ink
+    pixels: [80 * 80 * 3]u8
+    top: int = int(f32(80) * PAGE_TOP_SHARE)
+    for y in top + (80 - top) / 2 ..< 80 {
+        for x in 40 ..< 80 {
+            pixels[(y * 80 + x) * 3] = 200
+        }
+    }
+    _, measured := PageImageStats(pixels[:], 80, 80, 3, 4)
+    testing.expect(t, intrinsics.count_ones(measured.cells) >= 12 && intrinsics.count_ones(measured.cells) <= 20)
+    testing.expect_value(t, measured.cells & 1, 0) // the upper left cell is empty
+    testing.expect_value(t, measured.cells >> 63, 1) // the lower right one is not
+    testing.expect_value(t, PageCellsKept(measured.cells, measured.cells), 1)
+    testing.expect_value(t, PageCellsKept(measured.cells, 0), 0)
+    testing.expect_value(t, PageCellsKept(0, 0), 1) // nothing stored: nothing asked
+    testing.expect_value(t, PageCellsKept(0x7fff, 0), 1) // fifteen cells: too few to tell
+    half: u64 = measured.cells & 0xffff_0000_0000_0000
+    testing.expect(t, PageCellsKept(measured.cells, half) < PAGE_CELLS_KEPT)
 }
