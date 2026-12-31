@@ -36,6 +36,9 @@ Boxes follow CSS where it has a word for it (the tests compare with the numbers 
 | `TextStyle.line_height = 1.5` | `line-height: 1.5`; the size of a text here is the height of its line in the font, so 1 is what CSS calls `normal` |
 | `TextStyle.letter_spacing = 1` | `letter-spacing: 1px`, after the last letter too. A mark that goes with a letter (combining) counts as one of its own |
 | `TextStyle.wrap = .WORDS`, `.NO`, `.DOTS` | `white-space: normal`, `pre`, `text-overflow: ellipsis`; it goes before the `wrap` of the call of `UiText` |
+| `BoxStyle.border_widths = {left = 3}` | `border-width` per side (left, right, top, bottom). The border is drawn inside of the box and takes no room from what is in it: that is the padding |
+| `BoxStyle.radii = {12, 12, 0, 0}` | `border-radius` per corner (left top, right top, right bottom, left bottom); corners that do not fit together get smaller by the same share |
+| `BoxStyle.opacity = 0.5` (`Layout.fade = 0.5`) | `opacity: 0.5`, for the box with everything in it; at 0 it still takes the pointer. CSS fades the box as one picture, here every drawing gets fainter by itself: a text over a button lets the button through, and popups and windows that open from it do not fade |
 
 ## Figma to code
 `figma/` turns the JSON of a Figma file into Odin source that builds the design with this library (layout, panels, labels, buttons, sliders, toggles, text fields): `odin run figma/tool -- --in design.json --out screen.odin --package screen --ui ../immediate_ui`. It imports only `core`, so the folder copies to another project as it is. See `figma/README.md`.

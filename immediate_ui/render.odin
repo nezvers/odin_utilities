@@ -19,7 +19,14 @@ UiRenderRange :: proc(ctx: ^Context, from: int, to: int) {
     zoom_origin: Vec2
     zoom_factor: f32 = 1
     zoom_pushed: bool
-    defer { if style.render_end != nil { style.render_end(ctx) } }
+    fades: [UI_MAX_DEPTH]f32            // the opacity around each container that fades
+    fade_count: int
+    opacity: f32 = 1
+    defer {
+        // the end of one is missing when the commands were full
+        if opacity != 1 && style.fade != nil { style.fade(ctx, 1) }
+        if style.render_end != nil { style.render_end(ctx) }
+    }
     for i in from ..< min(to, ctx.command_count) {
         command: ^Command = &ctx.commands[i]
         switch command.kind {
@@ -64,6 +71,16 @@ UiRenderRange :: proc(ctx: ^Context, from: int, to: int) {
                 }
             }
             zoom_pushed = false
+        case .FADE_BEGIN:
+            if fade_count < len(fades) { fades[fade_count] = opacity }
+            fade_count += 1
+            opacity *= command.info.value
+            if style.fade != nil { style.fade(ctx, opacity) }
+        case .FADE_END:
+            if fade_count == 0 { continue }
+            fade_count -= 1
+            if fade_count < len(fades) { opacity = fades[fade_count] }
+            if style.fade != nil { style.fade(ctx, opacity) }
         case .CLIP_END:
             if clip_count > 0 { clip_count -= 1 }
             if style.clip != nil {

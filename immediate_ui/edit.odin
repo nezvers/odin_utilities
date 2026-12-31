@@ -122,7 +122,7 @@ editResolve :: proc(ctx: ^Context) {
             if area.z > 0 && area.w > 0 && !RectContains(edit.panel, point) && RectContains(area, point) {
                 edit.hover = editTargetOf(command, area)
             }
-        case .ZOOM_BEGIN, .ZOOM_END:
+        case .ZOOM_BEGIN, .ZOOM_END, .FADE_BEGIN, .FADE_END:
         }
     }
     _ = picked_seen

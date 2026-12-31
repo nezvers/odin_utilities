@@ -475,3 +475,35 @@ test_problems_inside_of_a_layout_are_found :: proc(t: ^testing.T) {
         testing.expectf(t, count == expected[kind][0] && line == expected[kind][1], "%v: %d, last on line %d", kind, count, line)
     }
 }
+
+// One number and the four of the sides are two fields of a style: setting one takes the other away, in one step
+@(test)
+test_sides_corners_and_opacity_are_set_and_reset :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    has :: proc(bench: ^Bench, text: string) -> bool { return strings.contains(bench.document.source, text) }
+    before: string = strings.clone(bench.document.source, context.temp_allocator)
+    testing.expect(t, StylePropertySet(bench.document, &bench.history, "CARD", "", "border_width", f32(2)))
+    testing.expect(t, StylePropertySet(bench.document, &bench.history, "CARD", "", "border_widths", ui.Padding{top = 3}))
+    testing.expect(t, has(bench, "border_widths = {top = 3}") && !has(bench, "border_width ="))
+    testing.expect(t, StylePropertySet(bench.document, &bench.history, "CARD", "", "border_width", f32(0)))
+    testing.expect(t, !has(bench, "border_widths") && has(bench, ".BORDER_WIDTH"))
+    testing.expect(t, StylePropertySet(bench.document, &bench.history, "CARD", "", "radii", ui.PartCorners{8, 8, 0, 0}))
+    testing.expect(t, has(bench, "radii = {left_top = 8, right_top = 8}"))
+    testing.expect(t, StylePropertySet(bench.document, &bench.history, "CARD", "", "opacity", f32(0)))
+    testing.expect(t, has(bench, ".OPACITY"))
+    testing.expect(t, StylePropertySet(bench.document, &bench.history, "CARD", "", "opacity", f32(0.5)))
+    testing.expect(t, has(bench, "opacity = 0.5") && !has(bench, ".OPACITY"))
+    for Undo(bench.document, &bench.history) {}
+    testing.expect_value(t, bench.document.source, before)
+
+    own, base: ui.BoxStyle = {border_width = 2, zero = {.RADIUS}}, {border_widths = {1, 2, 3, 4}, radii = {5, 6, 7, 8}}
+    part: PartRef = {type = ui.BoxStyle, own = &own, base = &base}
+    values, field, origin := PropertyReadFour(&part, "border_width")
+    testing.expect(t, values == {2, 2, 2, 2} && field == "border_width" && origin == .OWN)
+    values, field, origin = PropertyReadFour(&part, "radius")
+    testing.expect(t, values == {} && field == "radius" && origin == .OWN)
+    part.own = nil
+    values, field, origin = PropertyReadFour(&part, "radius")
+    testing.expect(t, values == {5, 6, 7, 8} && field == "radii" && origin == .SHARED)
+}

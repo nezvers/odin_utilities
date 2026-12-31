@@ -22,9 +22,10 @@ PageState :: struct {
 @(rodata)
 SITE := ui.BoxStyle{padding = {14, 14, 14, 14}, gap = 14, width = {kind = .GROW, max = 560}, height = {kind = .GROW}, auto_margin = {.LEFT, .RIGHT}}
 
+// Only a line under it
 //ui:style
 @(rodata)
-HEAD := ui.BoxStyle{direction = .HORIZONTAL, align_y = .CENTER, gap = 6, width = {kind = .GROW}}
+HEAD := ui.BoxStyle{direction = .HORIZONTAL, align_y = .CENTER, padding = {bottom = 8}, gap = 6, width = {kind = .GROW}, border = {role = .BORDER}, border_widths = {bottom = 1}, zero = {.RADIUS}}
 
 //ui:style
 @(rodata)
@@ -44,9 +45,10 @@ LINKS := ui.BoxStyle{direction = .HORIZONTAL, gap = 6, auto_margin = {.LEFT}}
 @(rodata)
 CARDS := ui.BoxStyle{direction = .HORIZONTAL, wrap = .YES, gap = 10, width = {kind = .GROW}}
 
+// A thick edge at the top, and round only there
 //ui:style
 @(rodata)
-CARD_BOX := ui.BoxStyle{padding = {12, 12, 10, 10}, gap = 4, width = {kind = .GROW, min = 150}, fill = {role = .SURFACE}, border = {role = .BORDER_SOFT}}
+CARD_BOX := ui.BoxStyle{padding = {12, 12, 10, 10}, gap = 4, width = {kind = .GROW, min = 150}, fill = {role = .SURFACE}, border = {role = .ACCENT}, border_widths = {1, 1, 4, 1}, radii = {12, 12, 3, 3}}
 
 //ui:style
 @(rodata)
@@ -56,10 +58,10 @@ CARD_TITLE := ui.TextStyle{face = .STRONG}
 @(rodata)
 WORDS := ui.TextStyle{wrap = .WORDS, ink = {role = .TEXT_DIM}}
 
-// At the end of the page, whatever is on it
+// At the end of the page, whatever is on it, and fainter than the rest
 //ui:style
 @(rodata)
-FOOT := ui.BoxStyle{direction = .HORIZONTAL, spread = .BETWEEN, width = {kind = .GROW}, auto_margin = {.TOP}}
+FOOT := ui.BoxStyle{direction = .HORIZONTAL, spread = .BETWEEN, width = {kind = .GROW}, auto_margin = {.TOP}, opacity = 0.6}
 
 //ui:layout
 PageLayout :: proc(ctx: ^ui.Context, s: ^PageState) {

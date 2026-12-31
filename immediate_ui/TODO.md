@@ -169,7 +169,8 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] Rows that wrap to the next line (`flex-wrap`)
 - [ ] (low) Lines of a row that wraps: placed in the middle or at the end instead of sharing the height (`align-content`), a gap of their own (`row-gap`), columns that wrap
 - [x] Text: line height, letter spacing, wrapping as part of the style
-- [ ] Border width per side, radius per corner, opacity
+- [x] Border width per side, radius per corner, opacity
+- [ ] (low) A color for each side of the border; a container that fades as one picture (needs a render target in the glue)
 - [ ] A child that aligns itself (`align-self`, stretch)
 
 ## Layout editor (`ui_editor`)

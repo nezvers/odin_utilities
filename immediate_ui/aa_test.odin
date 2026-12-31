@@ -117,3 +117,43 @@ AaMeshOverflowTest :: proc(t: ^testing.T) {
     testing.expect(t, mesh.overflow, "a full storage drops the rest and says so")
     testing.expect(t, mesh.count <= 30 && mesh.count % 3 == 0)
 }
+
+@(test)
+AaFrameTest :: proc(t: ^testing.T) {
+    storage: [8192]AaVertex
+    mesh: AaMesh
+    AaMeshInit(&mesh, storage[:])
+    rect: Rect = {0, 0, 80, 60}
+    // a radius for each corner, a width for each side: the area is the one of the outer shape less the one of the inner
+    cases := []struct { radii: [4]f32, widths: Padding }{
+        {{12, 12, 12, 12}, {2, 2, 2, 2}},
+        {{20, 0, 8, 30}, {4, 1, 2, 6}},
+        {{12, 12, 0, 0}, {0, 0, 5, 0}},             // a border on one side gets thinner around the corners
+        {{10, 10, 10, 10}, {3, 0, 0, 0}},
+        {{4, 4, 4, 4}, {8, 8, 8, 8}},               // sharp inside
+    }
+    for wanted in cases {
+        AaMeshClear(&mesh)
+        inner, inner_radii := CornersInside(rect, wanted.radii, wanted.widths)
+        outer_radii: [4]Vec2
+        for radius, i in wanted.radii { outer_radii[i] = {radius, radius} }
+        AaFrame(&mesh, rect, outer_radii, inner, inner_radii, 16, 1)
+        expected: f32 = rect.z * rect.w - inner.z * inner.w
+        for i in 0 ..< 4 { expected -= (1 - math.PI / 4) * (outer_radii[i].x * outer_radii[i].y - inner_radii[i].x * inner_radii[i].y) }
+        testing.expect(t, sane(&mesh) && !mesh.overflow)
+        testing.expectf(t, abs(covered(&mesh) - expected) < expected * 0.03, "%v: %f, not %f", wanted, covered(&mesh), expected)
+        // nothing where there is no border
+        if wanted.widths == {3, 0, 0, 0} {
+            for vertex in AaMeshTriangles(&mesh) { testing.expect(t, vertex.coverage == 0 || vertex.position.x <= 10.01) }
+        }
+    }
+}
+
+// The numbers of the rule in CSS: every radius times the smallest of side / (sum of its two corners)
+@(test)
+CornersFitTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, CornersFit({0, 0, 100, 30}, {20, 20, 0, 0}), [4]f32{20, 20, 0, 0})
+    testing.expect_value(t, CornersFit({0, 0, 100, 40}, {40, 40, 40, 40}), [4]f32{20, 20, 20, 20})
+    testing.expect_value(t, CornersFit({0, 0, 100, 40}, {80, 0, 0, 0}), [4]f32{40, 0, 0, 0})
+    testing.expect_value(t, CornersFit({0, 0, 60, 100}, {90, 30, 10, -5}), [4]f32{45, 15, 5, 0})
+}

@@ -1222,6 +1222,8 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     }
 
     layout: ^Layout = &element.decl.layout
+    if layout.fade != 0 { layoutCommand(ctx, {kind = .FADE_BEGIN, info = {value = 1 - layout.fade}}) }
+    defer if layout.fade != 0 { layoutCommand(ctx, {kind = .FADE_END}) }
     clips: bool = element.decl.clip.horizontal || element.decl.clip.vertical
     own_clip: Rect = clip_rect
     if clips {
