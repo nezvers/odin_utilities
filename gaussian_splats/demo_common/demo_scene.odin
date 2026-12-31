@@ -29,7 +29,7 @@ demo_scene: kit.Demo = {
 CAST_MEASURE :: #config(CAST_MEASURE, false)
 // with `CAST_MEASURE`: `-define:MEASURE_HALF=true` times the splats at half size against full size instead (shadows on)
 MEASURE_HALF :: #config(MEASURE_HALF, false)
-// with `CAST_MEASURE`: `-define:MEASURE_CULL=true` looks at the garden through a 6 degree field and times the cast set (only the splats whose shadow can fall into the view) against the whole cloud
+// with `CAST_MEASURE`: `-define:MEASURE_CULL=true` looks away from the garden (a tenth of it in view) and times the cast set (only the splats whose shadow can fall into the view) against the whole cloud
 MEASURE_CULL :: #config(MEASURE_CULL, false)
 
 CLOUD_MAX :: 12000      // the garden is 11 400 splats
@@ -39,8 +39,10 @@ VIEW_H :: 720
 SOFTNESS :: 0.3
 NEAR :: 0.1
 FAR :: 200.0
-FOV_DEGREES :: 6.0 when MEASURE_CULL else 47.0
+FOV_DEGREES :: 47.0
 TARGET :: Vec3{0, 1.3, 0}
+// with MEASURE_CULL the camera looks away from the garden: a tenth of it is in view
+CAMERA_AIM :: Vec3{-12, 1.3, 12} when MEASURE_CULL else TARGET
 DISTANCE :: 9.0
 ELEVATION :: 0.3
 
@@ -149,14 +151,14 @@ build_scene :: proc(eye: Vec3) {
 
 draw :: proc(ctx: ^kit.Context) {
     eye: Vec3 = TARGET + Vec3{math.cos(f32(ELEVATION)) * math.cos(state.azimuth), math.sin(f32(ELEVATION)), math.cos(f32(ELEVATION)) * math.sin(state.azimuth)} * DISTANCE
-    forward: Vec3 = linalg.normalize(TARGET - eye)
+    forward: Vec3 = linalg.normalize(CAMERA_AIM - eye)
     right: Vec3 = linalg.normalize(linalg.cross(forward, Vec3{0, 1, 0}))
     up: Vec3 = linalg.cross(right, forward)
     build_scene(eye)
     view: rscene.View = {eye = eye, right = right, up = up, back = -forward, fov = FOV_DEGREES * math.RAD_PER_DEG, near = NEAR, far = FAR}
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
     // the splats' own camera is the scene's: the same eye, target and vertical field at the picture's size
-    splat_view: splats.View = splats.ViewMake(eye, TARGET, {0, 1, 0}, VIEW_W, VIEW_H, FOV_DEGREES, NEAR)
+    splat_view: splats.View = splats.ViewMake(eye, CAMERA_AIM, {0, 1, 0}, VIEW_W, VIEW_H, FOV_DEGREES, NEAR)
     state.visible = splats.SplatsProject(cloud[:state.count], splat_view, projected[:])
     splats.SplatsSort(projected[:state.visible], order[:], keys[:], &counts)
     if state.drawer_ready {
