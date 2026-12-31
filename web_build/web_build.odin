@@ -17,6 +17,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import dirs "../make_directories"
 import capture "../process_capture"
 
 WEB_ENTRY_TEMPLATE :: #load("templates/web_entry_template.odin.txt")
@@ -197,7 +198,7 @@ test_build_a_web_version :: proc(t: ^testing.T) {
     }
     directory: string = fmt.tprintf("%s/odin_utilities_web_build_test_%d", temp, os.get_pid())
     os.remove_all(directory)
-    os.make_directory_all(directory)
+    dirs.DirsMake(directory)
     defer os.remove_all(directory)
 
     // the smallest program of the entry contract
@@ -261,7 +262,7 @@ test_a_program_that_uses_simd_or_font_links_without_the_simd128_flag :: proc(t: 
     for probe in probes {
         directory: string = fmt.tprintf("%s/odin_utilities_web_build_probe_%s", temp, probe.name)
         os.remove_all(directory)
-        os.make_directory_all(directory)
+        dirs.DirsMake(directory)
         defer os.remove_all(directory)
         source: string = fmt.tprintf("package probe\n\n%s\n\nmain :: proc() {{\n\t%s\n}}\n", probe.imports, probe.body)
         testing.expect_value(t, os.write_entire_file(fmt.tprintf("%s/probe.odin", directory), source), nil)
