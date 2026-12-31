@@ -562,6 +562,10 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     if !r.light_shadowed { r.light_key = 0 }
     lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame, tiles, r.light_shadowed)
     k2.update_texture(r.ibl, slice.to_bytes(lights[:]), {0, rscene.LIGHTS_ROW, rscene.LIGHTS_TEXELS, 1})
+    // the head of the row also as a uniform of the shading programs (R_LIGHT_HEAD), where the layer has them (D3D11 reads the texel)
+    head: [1][4]f32 = {lights[0]}
+    for kind in rscene.Kind { k2.r3d_shader_set_uniforms(r.shaders[kind], head[:]) }
+    k2.r3d_shader_set_uniforms(r.model_shader, head[:])
     if r.light_shadowed {
         shadow_texels: [rscene.LIGHT_SHADOW_TEXELS][4]f32 = rscene.LightShadowTexels(light_shadows)
         k2.update_texture(r.ibl, slice.to_bytes(shadow_texels[:]), {rscene.LIGHT_SHADOW_TEXEL0, rscene.LIGHTS_ROW, rscene.LIGHT_SHADOW_TEXELS, 1})

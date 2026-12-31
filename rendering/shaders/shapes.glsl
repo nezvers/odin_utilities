@@ -178,8 +178,13 @@ vec3 r_local_light(int i, bool shadowed, vec3 world, vec3 N, vec3 V, vec3 base, 
 #else
 #define R_FRAG_XY gl_FragCoord.xy
 #endif
+// The head texel of the lights row. A drawer may hand it over as a plain uniform instead (`R_LIGHT_HEAD` defined in front): the Mali compiler of the
+// phone failed to link a program whose loop bound, tile and light shadows all hang on a texel fetched in the same function.
+#ifndef R_LIGHT_HEAD
+#define R_LIGHT_HEAD R_IBL_TEXEL(ivec2(0, R_LIGHTS_ROW))
+#endif
 vec3 r_local_lights(vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float roughness) {
-	vec4 head = R_IBL_TEXEL(ivec2(0, R_LIGHTS_ROW));
+	vec4 head = R_LIGHT_HEAD;
 	bool shadowed = head.x >= 128.0;
 	int count = int(head.x - (shadowed ? 128.0 : 0.0) + 0.5);
 	vec3 total = vec3(0.0);
