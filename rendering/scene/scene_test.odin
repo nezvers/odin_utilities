@@ -347,3 +347,37 @@ lightTilesTimeTest :: proc(t: ^testing.T) {
     fmt.printfln("[light tiles] 64 lights at 3840 x 2160: %.3f ms a frame", per)
     testing.expect(t, per < 5.0)
 }
+
+@(test)
+lightShadowTest :: proc(t: ^testing.T) {
+    frame: Frame
+    frame.eye = {0, 0, 0}
+    // a spot, a point light farther away and one nearer, none asking, the point lights too many for the budget together
+    _ = FrameLightAdd(&frame, Light{position = {10, 0, 0}, range = 5, color = {1, 1, 1}, shadow = true})                           // 0: far point light
+    _ = FrameLightAdd(&frame, Light{position = {0, 0, 3}, range = 5, color = {1, 1, 1}})                                           // 1: no shadow asked
+    _ = FrameLightAdd(&frame, Light{position = {2, 0, 0}, range = 4, color = {1, 1, 1}, shadow = true})                            // 2: near point light
+    _ = FrameLightAdd(&frame, Light{position = {0, 5, 0}, range = 8, direction = {0, -1, 0}, inner = 0.2, outer = 0.4, shadow = true}) // 3: spot
+    shadows: LightShadows = LightShadowFit(frame)
+    testing.expect_value(t, shadows.first[2], 0)    // the nearest first: six views
+    testing.expect_value(t, shadows.first[3], 6)    // then the spot, one view
+    testing.expect_value(t, shadows.first[0], -1)   // the far point light does not fit the budget of 8
+    testing.expect_value(t, shadows.first[1], -1)
+    testing.expect_value(t, shadows.count, 7)
+    // the point light's faces: a point 2 units along +x of the light sits at the middle of face 0 and inside the depth range
+    centre: [4]f32 = shadows.views[0].clip * [4]f32{4, 0, 0, 1}
+    testing.expect(t, abs(centre.x / centre.w) < 1e-5 && abs(centre.y / centre.w) < 1e-5)
+    depth: f32 = centre.z / centre.w
+    testing.expect(t, depth > -1 && depth < 1)
+    beyond: [4]f32 = shadows.views[0].clip * [4]f32{7, 0, 0, 1}   // 5 units from the light, past its range of 4
+    testing.expect(t, beyond.z / beyond.w > 1)
+    // the spot looks down: a point under it is in the middle
+    under: [4]f32 = shadows.views[6].clip * [4]f32{0, 1, 0, 1}
+    testing.expect(t, abs(under.x / under.w) < 1e-5 && abs(under.y / under.w) < 1e-5 && under.w > 0)
+    // the texels: the matrix rows and the lights' first views + 1
+    texels: [LIGHT_SHADOW_TEXELS][4]f32 = LightShadowTexels(shadows)
+    testing.expect_value(t, texels[4 * 6][0], shadows.views[6].clip[0, 0])
+    testing.expect_value(t, texels[4 * LIGHT_SHADOW_VIEWS_MAX + 0][2], 1)   // light 2: first view 0
+    testing.expect_value(t, texels[4 * LIGHT_SHADOW_VIEWS_MAX + 0][3], 7)   // light 3: first view 6
+    testing.expect_value(t, texels[4 * LIGHT_SHADOW_VIEWS_MAX + 0][0], 0)
+    testing.expect_value(t, LightShadowOrigin(5), [2]int{LIGHT_SHADOW_SIZE, LIGHT_SHADOW_SIZE})
+}
