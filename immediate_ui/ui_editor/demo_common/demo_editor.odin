@@ -734,12 +734,12 @@ script: []kit.Step = {
     kit.ClickAt(&target, .RIGHT), kit.Wait(4),
     kit.Capture("editor_layer_menu"),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.layer_menu && text("Wrap in a column") }, "the right button opens the menu for them"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.element_menu && text("Wrap in a column") }, "the right button opens the menu for them"),
     kit.ClickAt(&target), kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         document := state.editor.interpreter.document
         box: int = editor_lib.SelectionNode(&state.editor)
-        return !state.editor.layer_menu && document.nodes[document.nodes[box].parent].name == "card" && document.nodes[box].next == editor_lib.NODE_NONE && document.nodes[nodeFind("title")].parent == box && document.nodes[nodeFind("actions")].parent == box
+        return !state.editor.element_menu && document.nodes[document.nodes[box].parent].name == "card" && document.nodes[box].next == editor_lib.NODE_NONE && document.nodes[nodeFind("title")].parent == box && document.nodes[nodeFind("actions")].parent == box
     }, "one column holds them all"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !editor_lib.EditorIsDirty(&state.editor) }, "one undo"),
     kit.Wait(3),
@@ -755,6 +755,67 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("\"title_2\"") && source("\"actions_2\"") && len(editor_lib.SelectionNodes(&state.editor)) == 2 && selected("title_2") }, "the copies are selected"),
     kit.Tap(.DELETE), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("\"title_2\"") && !source("\"actions_2\"") && selected("actions") }, "and go, both"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
+
+    // the same on the canvas
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title") }, "the title on the canvas"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { 
+        // the buttons fill their container: only what is between them is the container itself
+        left, right: ui.Rect = rectOf("login"), rectOf("cancel")
+        middle: f32 = (left.x + left.z + right.x) * 0.5
+        return selected("title") && element("actions", {(middle - rectOf("actions").x) / rectOf("actions").z, 0.5})
+    }, "is selected"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 2 && selected("actions") && element("title") }, "Ctrl takes the buttons too"),
+    kit.Wait(3),
+    kit.ClickAt(&target, .RIGHT), kit.Wait(4),
+    kit.Capture("editor_canvas_menu"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 2 && text("Wrap in a column") }, "the menu is for both"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        document := state.editor.interpreter.document
+        return !state.editor.element_menu && document.nodes[nodeFind("title")].parent == editor_lib.SelectionNode(&state.editor) && document.nodes[nodeFind("actions")].parent == editor_lib.SelectionNode(&state.editor)
+    }, "one column holds both"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !editor_lib.EditorIsDirty(&state.editor) }, "one undo"),
+    kit.Wait(3),
+    // Shift takes one out again
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("login") }, "a button"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_SHIFT),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("cancel") }, "and the other"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 2 }, "are two"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 1 && selected("login") && element("cancel") }, "one again"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_SHIFT),
+    // a drag of one of them moves both, above the title
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("login") }, "take hold of one"),
+    kit.MoveAt(&target), kit.Wait(2), kit.MouseDownStep(), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title", {0.5, 0.1}) }, "to the title"),
+    kit.MoveAt(&target), kit.Wait(3), kit.MouseUpStep(), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        document := state.editor.interpreter.document
+        login, cancel, title: int = nodeFind("login"), nodeFind("cancel"), nodeFind("title")
+        return document.nodes[login].parent == nodeFind("card") && document.nodes[login].next == cancel && document.nodes[cancel].next == title && len(editor_lib.SelectionNodes(&state.editor)) == 2
+    }, "both are before it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !editor_lib.EditorIsDirty(&state.editor) }, "undone at once"),
+    kit.Wait(3),
+    // a click on one of several is that one, and its name is changed from the menu
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title") }, "the title"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.panel = int(editor_lib.Panel.STATE); return len(editor_lib.SelectionNodes(&state.editor)) == 1 && element("title") }, "alone"),
+    kit.Wait(3),
+    kit.ClickAt(&target, .RIGHT), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Rename") }, "Rename"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Type("heading"), kit.Wait(2), kit.Tap(.ENTER), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("ctx, \"heading\"") && selected("heading") }, "is done in its row"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
     kit.Wait(3),
 

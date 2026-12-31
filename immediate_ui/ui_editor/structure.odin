@@ -396,6 +396,13 @@ nodesHave :: proc(nodes: []int, node: int) -> bool {
     return false
 }
 
+// Is `node` one of them or inside of one?
+@(private)
+nodesHold :: proc(document: ^Document, nodes: []int, node: int) -> bool {
+    for other in nodes { if nodeUnder(document, node, other) { return true } }
+    return false
+}
+
 @(private)
 nodesSiblings :: proc(document: ^Document, nodes: []int) -> bool {
     for node in nodes { if document.nodes[node].parent != document.nodes[nodes[0]].parent { return false } }

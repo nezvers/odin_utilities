@@ -18,6 +18,7 @@ CanvasDrag :: struct {
     pan: ui.Vec2,
     parent, before: int,        // MOVE: where a drop would put it; parent NODE_NONE: nowhere
     line: ui.Rect,              // and the mark of it, on the canvas
+    several: bool,              // PENDING: pressed on one of several selected elements, which stay selected when it becomes a drag
 }
 
 DRAG_START :: 5                 // pixels before a press is a drag
@@ -202,6 +203,39 @@ CanvasSelect :: proc(editor: ^Editor, point: ui.Vec2) {
     SelectNode(editor, owner, part.path if element != elementOf(editor, owner) else "")
 }
 
+// Ctrl or Shift and a click: takes the element at a point into the selection or out of it. The marks of the layers are the selection of several, so they are set here too
+CanvasMark :: proc(editor: ^Editor, point: ui.Vec2) {
+    element: int = CanvasPick(editor, point)
+    if element == NODE_NONE { return }
+    owner: int = editor.interpreter.element_owners[element]
+    clicked: ui_tree.TreeHandle = treeHandleOf(editor, owner)
+    row: ^ui_tree.TreeNode = ui_tree.TreeGet(&editor.tree, clicked)
+    if row == nil { return }
+    first: [1]ui_tree.TreeHandle
+    node: int = SelectionNode(editor)
+    if ui_tree.TreeMarked(&editor.tree, first[:]) == 0 {
+        if node == owner { return }         // the only one stays
+        // the selected one is the first of several, but not the whole layout, which has all the others inside
+        if before := ui_tree.TreeGet(&editor.tree, treeHandleOf(editor, node)); before != nil && editor.selection.depth > 0 { before.marked = true }
+    }
+    row.marked = !row.marked
+    if !row.marked {
+        if ui_tree.TreeMarked(&editor.tree, first[:]) == 0 { return }
+        clicked = first[0]
+    }
+    SelectNode(editor, treeNodeOf(ui_tree.TreeGet(&editor.tree, clicked)))
+    treeSelect(editor, clicked)
+}
+
+// Is a point on one of several selected elements?
+@(private)
+canvasOnSeveral :: proc(editor: ^Editor, point: ui.Vec2) -> bool {
+    nodes: []int = SelectionNodes(editor)
+    element: int = CanvasPick(editor, point)
+    if len(nodes) < 2 || element == NODE_NONE { return false }
+    return nodesHold(editor.interpreter.document, nodes, editor.interpreter.element_owners[element])
+}
+
 // The pointer on the canvas, with what the element of it says
 @(private)
 canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
@@ -228,13 +262,20 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
                 drag^ = {kind = .PAN, start = mouse, pan = editor.pan}
             } else if handle != .NONE {
                 drag^ = {kind = handle, start = mouse, rect = rect}
+            } else if .CTRL in ctx.input.modifiers || .SHIFT in ctx.input.modifiers {
+                CanvasMark(editor, point)
             } else {
-                CanvasSelect(editor, point)
-                drag^ = {kind = .PENDING, start = mouse, parent = NODE_NONE, before = NODE_NONE}
+                several: bool = canvasOnSeveral(editor, point)
+                if !several { CanvasSelect(editor, point) }
+                drag^ = {kind = .PENDING, start = mouse, parent = NODE_NONE, before = NODE_NONE, several = several}
                 // the layout it is a part of opens with a second press
                 node: int = SelectionNode(editor)
                 if interaction.double_clicked && document.nodes[node].kind == .LAYOUT { editor.layout_wanted = clone(document.nodes[node].procedure) }
             }
+        }
+        if interaction.hovered && ctx.input.right_pressed && drag.kind == .NONE && !editor.panning {
+            if !canvasOnSeveral(editor, point) { CanvasSelect(editor, point) }
+            editor.element_menu, editor.element_menu_at = true, mouse
         }
         moved: ui.Vec2 = mouse - drag.start
         switch drag.kind {
@@ -252,6 +293,7 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         }
         if !ctx.input.mouse_down {
             if drag.kind == .MOVE && drag.parent != NODE_NONE { RequestMove(editor, drag.parent, drag.before) }
+            if drag.kind == .PENDING && drag.several { CanvasSelect(editor, point) }       // a click, no drag: only that one
             drag^ = {}
         }
     } else {
@@ -275,7 +317,7 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
 @(private)
 handlesShown :: proc(editor: ^Editor) -> (width: bool, height: bool) {
     part, ok := SelectedPart(editor)
-    if !ok || editor.interact || part.type != ui.BoxStyle || editor.selection.depth == 0 { return }
+    if !ok || editor.interact || part.type != ui.BoxStyle || editor.selection.depth == 0 || len(SelectionNodes(editor)) > 1 { return }
     return true, true
 }
 
@@ -302,14 +344,14 @@ handleAt :: proc(editor: ^Editor, mouse: ui.Vec2) -> DragKind {
 @(private)
 dropFind :: proc(editor: ^Editor, point: ui.Vec2) {
     document: ^Document = editor.interpreter.document
-    dragged: int = SelectionNode(editor)
+    dragged: []int = SelectionNodes(editor)
     drag: ^CanvasDrag = &editor.drag
     drag.parent, drag.before = NODE_NONE, NODE_NONE
     parent: int = LayoutFind(document, editor.interpreter.layout).root
-    // the deepest container that is not the dragged one or inside of it
+    // the deepest container that is not dragged or inside of what is
     for owner, i in editor.interpreter.element_owners {
         if owner == NODE_NONE || i >= editor.canvas.element_count || document.nodes[owner].kind != .CONTAINER || elementOf(editor, owner) != i { continue }
-        if !nodeUnder(document, owner, dragged) && ui.RectContains(editor.canvas.elements[i].rect, point) { parent = owner }
+        if !nodesHold(document, dragged, owner) && ui.RectContains(editor.canvas.elements[i].rect, point) { parent = owner }
     }
     horizontal: bool
     if element := elementOf(editor, parent); element != NODE_NONE { horizontal = editor.canvas.elements[element].decl.layout.direction == .LEFT_TO_RIGHT }
@@ -317,7 +359,7 @@ dropFind :: proc(editor: ^Editor, point: ui.Vec2) {
     last: ui.Rect
     any_child: bool
     for child := document.nodes[parent].first_child; child != NODE_NONE; child = document.nodes[child].next {
-        if child == dragged || document.nodes[child].kind == .OTHERWISE { continue }
+        if nodesHave(dragged, child) || document.nodes[child].kind == .OTHERWISE { continue }
         rect, has := NodeRect(editor, child)
         if !has { continue }
         center: ui.Vec2 = rectCenter(rect)

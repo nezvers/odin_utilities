@@ -96,8 +96,8 @@ Editor :: struct {
     clipboard: string,
     clipboard_count: int,               // the elements in it
     mark_count: int,                    // the elements to mark in the tree when it is made anew, from the selected one on: what an edit of several left together
-    layer_menu: bool,                   // the menu of the right button over the layers
-    layer_menu_at: ui.Vec2,
+    element_menu: bool,                   // the menu of the right button, over the layers and the canvas
+    element_menu_at: ui.Vec2,
     problems_open: bool,
 
 
@@ -321,7 +321,7 @@ SelectionNode :: proc(editor: ^Editor) -> int {
     return at
 }
 
-// Everything that is selected, for the edits of several: the marks of the tree (Ctrl or Shift and a click) in the order of the source, else the one node. Memory of the frame.
+// Everything that is selected, for the edits of several: the marks of the tree (Ctrl or Shift and a click, there or on the canvas) in the order of the source, else the one node. Memory of the frame.
 SelectionNodes :: proc(editor: ^Editor) -> []int {
     node: int = SelectionNode(editor)
     if node == NODE_NONE { return nil }
@@ -873,6 +873,8 @@ EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
     }
     if partOfKind(editor) { editor.shared = true }
     treeSync(editor)
+    // a right press closes it, and opens it again where there is an element
+    if ctx.input.right_pressed && ctx.hover_root != ui.UiIdPath("element menu") { editor.element_menu = false }
     shortcutsRead(editor, ctx)
     if ui.UiPanel(ctx, "editor", {size = {ui.Fixed(ctx.screen.x), ui.Fixed(ctx.screen.y)}, direction = .TOP_TO_BOTTOM, exact = true}, false, &WINDOW) {
         menuRow(editor, ctx)
@@ -889,7 +891,7 @@ EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
         if editor.problems_open { problemsPanel(editor, ctx) }
         statusRow(editor, ctx)
     }
-    layerMenu(editor, ctx)
+    elementMenu(editor, ctx)
     dialogs(editor, ctx)
 }
 

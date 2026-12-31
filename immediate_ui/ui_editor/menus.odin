@@ -97,16 +97,20 @@ elementCommands :: proc(editor: ^Editor, ctx: ^ui.Context) {
     menuCommand(editor, ctx, "Select parent", .SELECT_PARENT, selected)
 }
 
-// The menu of the right button over the layers. Declared after everything else: a menu that is closed is an empty element, which would take a gap in the panel
+// The menu of the right button, over the layers and the canvas. Declared after everything else: a menu that is closed is an empty element, which would take a gap in the panel
 @(private)
-layerMenu :: proc(editor: ^Editor, ctx: ^ui.Context) {
+elementMenu :: proc(editor: ^Editor, ctx: ^ui.Context) {
     document: ^Document = editor.interpreter.document
-    if document == nil || editor.dialog != .NONE || editor.browsing { editor.layer_menu = false }
-    if ui.UiContextMenu(ctx, "layer menu", &editor.layer_menu, editor.layer_menu_at) {
+    if document == nil || editor.dialog != .NONE || editor.browsing { editor.element_menu = false }
+    if ui.UiContextMenu(ctx, "element menu", &editor.element_menu, editor.element_menu_at) {
         node: int = SelectionNode(editor)
         named: bool
         if node != NODE_NONE { _, named = nameSpan(document, node) }
-        if ui.UiMenuItem(ctx, "Rename", "F2", enabled = named && len(SelectionNodes(editor)) == 1) { ui_tree.TreeViewRename(&editor.tree, &editor.tree_view, editor.tree_view.selected) }
+        if ui.UiMenuItem(ctx, "Rename", "F2", enabled = named && len(SelectionNodes(editor)) == 1) {
+            // in the row of it, wherever the menu was opened
+            editor.panel, editor.tree_view.list.reveal = int(Panel.LAYERS), true
+            ui_tree.TreeViewRename(&editor.tree, &editor.tree_view, editor.tree_view.selected)
+        }
         ui.UiSeparator(ctx)
         elementCommands(editor, ctx)
     }
@@ -280,18 +284,30 @@ treeSync :: proc(editor: ^Editor) {
     if current != nil && treeNodeOf(current) == wanted { return }
     // something else was selected than the tree says: on the canvas, by an edit
     ui_tree.TreeMarkClear(&editor.tree)
+    if at := treeHandleOf(editor, wanted); at != {} {
+        treeSelect(editor, at)
+        for sibling := ui_tree.TreeGet(&editor.tree, at); sibling != nil && editor.mark_count > 0; sibling = ui_tree.TreeGet(&editor.tree, sibling.next) {
+            if document.nodes[treeNodeOf(sibling)].kind == .OTHERWISE { continue }
+            sibling.marked = true
+            editor.mark_count -= 1
+        }
+    }
+    editor.mark_count = 0
+}
+
+// The row of a node, scrolled into view
+@(private)
+treeSelect :: proc(editor: ^Editor, row: ui_tree.TreeHandle) {
+    editor.tree_view.selected, editor.tree_view.anchor = row, row
+    editor.tree_view.list.reveal = true
+    ui_tree.TreeReveal(&editor.tree, row)
+}
+
+@(private)
+treeHandleOf :: proc(editor: ^Editor, wanted: int) -> ui_tree.TreeHandle {
     for at := editor.tree.first; at != {}; {
         node: ^ui_tree.TreeNode = ui_tree.TreeGet(&editor.tree, at)
-        if treeNodeOf(node) == wanted {
-            editor.tree_view.selected = at
-            ui_tree.TreeReveal(&editor.tree, at)
-            for sibling := node; sibling != nil && editor.mark_count > 0; sibling = ui_tree.TreeGet(&editor.tree, sibling.next) {
-                if document.nodes[treeNodeOf(sibling)].kind == .OTHERWISE { continue }
-                sibling.marked = true
-                editor.mark_count -= 1
-            }
-            break
-        }
+        if treeNodeOf(node) == wanted { return at }
         // in the order of the rows
         next: ui_tree.TreeHandle = node.first_child
         for next == {} && node != nil {
@@ -300,7 +316,7 @@ treeSync :: proc(editor: ^Editor) {
         }
         at = next
     }
-    editor.mark_count = 0
+    return {}
 }
 
 @(private)
@@ -329,9 +345,7 @@ layersPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
     ui_tree.UiTree(ctx, "##tree", &editor.tree, view, {ui.Grow(), ui.Grow()}, 24)
     if node := ui_tree.TreeGet(&editor.tree, view.toggled); node != nil { editor.tree_closed[treeKey(document, treeNodeOf(node))] = !node.expanded }
     if view.context_node != {} {
-        editor.layer_menu, editor.layer_menu_at = true, ctx.input.mouse_position
-    } else if ctx.input.right_pressed && ctx.hover_root != ui.UiIdPath("layer menu") {
-        editor.layer_menu = false
+        editor.element_menu, editor.element_menu_at = true, ctx.input.mouse_position
     }
     if view.changed && view.moved == {} {
         // a mark was taken away: one of the others is the selected one
