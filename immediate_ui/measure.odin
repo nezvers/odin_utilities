@@ -1,5 +1,7 @@
 package ui
 
+import "core:unicode/utf8"
+
 // A cache for the sizes of texts. Measuring is the most repeated work of a frame (every word of every wrapped text, the width of every label, the prefixes of a text field or area),
 // and the same texts come back every frame, so the answer is kept: a table of UI_MEASURE_CACHE slots in the context, found by a 64 bit hash of the bytes, the length and the font size
 // (a slot is overwritten by a text that lands on it: no growing, no aging). The measure proc is only called for a text the table does not hold.
@@ -52,6 +54,14 @@ measureText :: proc(ctx: ^Context, text: string, font_size: f32) -> Vec2 {
     result: Vec2 = ctx.measure(ctx, text, font_size)
     entry^ = {key = hash, size = font_size, length = u32(len(text)), result = result}
     return result
+}
+
+// The width of a piece of a text element. The room after each letter is added to what the font measures, so the pieces of a line add up to the line.
+@(private)
+textPieceWidth :: proc(ctx: ^Context, text: string, config: ^TextConfig) -> f32 {
+    width: f32 = measureText(ctx, text, config.font_size).x
+    if config.letter_spacing != 0 { width += config.letter_spacing * f32(utf8.rune_count_in_string(text)) }
+    return width
 }
 
 // For a measure proc: the text it is asked for right now was declared inside of a tag of this name (`ui.UiTagged(&ctx, "mono")`), so the style will draw it in the face of

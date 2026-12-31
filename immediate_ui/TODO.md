@@ -168,7 +168,7 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] Children spread over the room (`justify-content: space-between`, `space-around`) and `margin: auto`
 - [x] Rows that wrap to the next line (`flex-wrap`)
 - [ ] (low) Lines of a row that wraps: placed in the middle or at the end instead of sharing the height (`align-content`), a gap of their own (`row-gap`), columns that wrap
-- [ ] (high) Text: line height, letter spacing, wrapping as part of the style
+- [x] Text: line height, letter spacing, wrapping as part of the style
 - [ ] Border width per side, radius per corner, opacity
 - [ ] A child that aligns itself (`align-self`, stretch)
 

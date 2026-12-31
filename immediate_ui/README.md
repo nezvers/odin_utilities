@@ -33,6 +33,9 @@ Boxes follow CSS where it has a word for it (the tests compare with the numbers 
 | `wrap = true` (style: `.YES`) | `flex-wrap: wrap` for a row; `gap` is also between the lines, and `align.y` places a child in its line |
 | `Grow(200)` in a row that wraps | `flex: 1 1 200px`: a new line when less than 200 is left |
 | `Percent(0.25)` in a row that wraps | a quarter of the line with its gaps, so four fill one (CSS leaves the gaps out, and the fourth wraps) |
+| `TextStyle.line_height = 1.5` | `line-height: 1.5`; the size of a text here is the height of its line in the font, so 1 is what CSS calls `normal` |
+| `TextStyle.letter_spacing = 1` | `letter-spacing: 1px`, after the last letter too. A mark that goes with a letter (combining) counts as one of its own |
+| `TextStyle.wrap = .WORDS`, `.NO`, `.DOTS` | `white-space: normal`, `pre`, `text-overflow: ellipsis`; it goes before the `wrap` of the call of `UiText` |
 
 ## Figma to code
 `figma/` turns the JSON of a Figma file into Odin source that builds the design with this library (layout, panels, labels, buttons, sliders, toggles, text fields): `odin run figma/tool -- --in design.json --out screen.odin --package screen --ui ../immediate_ui`. It imports only `core`, so the folder copies to another project as it is. See `figma/README.md`.

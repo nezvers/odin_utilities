@@ -58,6 +58,7 @@ PartAlignX :: enum u8 { INHERIT, LEFT, CENTER, RIGHT }
 PartAlignY :: enum u8 { INHERIT, TOP, CENTER, BOTTOM }
 PartSpread :: enum u8 { INHERIT, TOGETHER, BETWEEN, AROUND, EVENLY }       // the room that is left along the direction: all in one place (the alignment), or between the children
 PartWrap :: enum u8 { INHERIT, NO, YES }                // a row that starts a new line when there is no room for a child
+PartTextWrap :: enum u8 { INHERIT, NO, WORDS, DOTS }     // a text without the room for it: goes on (a new line only where the text has one), breaks between words, or is one line that ends in "..."
 PartPlace :: enum u8 { INHERIT, FLOW, OVER }          // OVER: out of the flow, on its parent at `anchor`, drawn in the order it is declared
 PartAnchor :: enum u8 { INHERIT, LEFT_TOP, LEFT_CENTER, LEFT_BOTTOM, CENTER_TOP, CENTER_CENTER, CENTER_BOTTOM, RIGHT_TOP, RIGHT_CENTER, RIGHT_BOTTOM }       // where on its parent a box that is OVER sits
 PartCorner :: enum u8 { INHERIT, CONTROL, PANEL }      // which radius of the theme a box without one of its own has
@@ -74,7 +75,7 @@ FaceTag :: enum u8 { STRONG, ITALIC, MONO }
 PartState :: enum u8 { HOVER, PRESS, FOCUS, ON, DISABLED, OPEN }
 
 // The fields that can be set to zero on purpose
-PartField :: enum u8 { WIDTH, HEIGHT, PADDING, GAP, BORDER_WIDTH, RADIUS, SHADOW, MARGIN, AUTO_MARGIN }
+PartField :: enum u8 { WIDTH, HEIGHT, PADDING, GAP, BORDER_WIDTH, RADIUS, SHADOW, MARGIN, AUTO_MARGIN, LETTER_SPACING }
 PartFields :: bit_set[PartField; u16]
 
 BoxPaint :: struct {
@@ -112,9 +113,12 @@ TextStyle :: struct {
     face: PartFace,
     align: PartAlignX,
     auto_margin: PartEdges,
-    zero: PartFields,               // only MARGIN and AUTO_MARGIN
+    wrap: PartTextWrap,             // not set: what the call of UiText says
+    zero: PartFields,               // only MARGIN, AUTO_MARGIN and LETTER_SPACING
     margin: Padding,
     size: f32,                      // not set: the font size of the style
+    line_height: f32,               // from one line to the next, in sizes of the text (`line-height: 1.5` of CSS), not set: 1
+    letter_spacing: f32,            // pixels of free room after every letter, below zero they move together (`letter-spacing`)
     ink: Paint,
     states: [PartState]Paint,
 }
@@ -281,6 +285,9 @@ TextResolve :: proc(part: TextPart, defaults: TextStyle) -> TextStyle {
         if over.margin != {} || .MARGIN in over.zero { result.margin = over.margin }
         if over.auto_margin != {} || .AUTO_MARGIN in over.zero { result.auto_margin = over.auto_margin }
         if over.size != 0 { result.size = over.size }
+        if over.wrap != .INHERIT { result.wrap = over.wrap }
+        if over.line_height != 0 { result.line_height = over.line_height }
+        if over.letter_spacing != 0 || .LETTER_SPACING in over.zero { result.letter_spacing = over.letter_spacing }
         if PaintIsSet(over.ink) { result.ink = over.ink }
         for state in PartState {
             if PaintIsSet(over.states[state]) { result.states[state] = over.states[state] }
@@ -376,7 +383,7 @@ styleOver :: proc(under: rawptr, over: rawptr, info: ^runtime.Type_Info) {
         return
     case TextStyle:
         text, above: ^TextStyle = cast(^TextStyle)under, cast(^TextStyle)over
-        zero: PartFields = text.zero - ({.MARGIN} if above.margin != {} else {}) - ({.AUTO_MARGIN} if above.auto_margin != {} else {}) + above.zero
+        zero: PartFields = text.zero - ({.MARGIN} if above.margin != {} else {}) - ({.AUTO_MARGIN} if above.auto_margin != {} else {}) - ({.LETTER_SPACING} if above.letter_spacing != 0 else {}) + above.zero
         text^ = TextResolve({above, nil}, text^)
         text.zero = zero
         return
@@ -484,9 +491,10 @@ UiContainerEnd :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base
 // A text with a style. `name` tells it apart in the source and in the editor, it is no id: a text has no state.
 UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = nil, base: ^TextStyle = nil, wrap: TextWrap = .NONE) {
     owner, flags := partScope(ctx)
-    size: f32
+    size, line_height, letter_spacing: f32
     face: PartFace
     align: PartAlignX
+    breaks: PartTextWrap
     margin: Padding
     auto_margin: PartEdges
     for over in ([2]^TextStyle{base, style}) {
@@ -494,6 +502,9 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
         if over.size != 0 { size = over.size }
         if over.face != .INHERIT { face = over.face }
         if over.align != .INHERIT { align = over.align }
+        if over.wrap != .INHERIT { breaks = over.wrap }
+        if over.line_height != 0 { line_height = over.line_height }
+        if over.letter_spacing != 0 || .LETTER_SPACING in over.zero { letter_spacing = over.letter_spacing }
         if over.margin != {} || .MARGIN in over.zero { margin = over.margin }
         if over.auto_margin != {} || .AUTO_MARGIN in over.zero { auto_margin = over.auto_margin }
     }
@@ -503,6 +514,14 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
     case .CENTER: text_align = .CENTER
     case .RIGHT: text_align = .RIGHT
     }
+    text_wrap: TextWrap = wrap
+    switch breaks {
+    case .INHERIT:
+    case .NO: text_wrap = .NONE
+    case .WORDS: text_wrap = .WORDS
+    case .DOTS: text_wrap = .TRUNCATE
+    }
+    if line_height != 0 { line_height *= size if size > 0 else (ctx.style.metrics.font_size if ctx.style != nil else 16) }
     // the measure proc knows the face by the tags of the text
     tags: int = ctx.tag_count
     switch face {
@@ -514,7 +533,7 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
         tagPush(ctx, ctx.face_tags[.MONO])
         tagPush(ctx, ctx.face_tags[.STRONG])
     }
-    TextOpen(ctx, text, {font_size = size, wrap = wrap, align = text_align, kind = .PART_TEXT, part = {owner, style, base}, margin = margin, auto_margin = auto_margin, flags = flags})
+    TextOpen(ctx, text, {font_size = size, line_height = line_height, letter_spacing = letter_spacing, wrap = text_wrap, align = text_align, kind = .PART_TEXT, part = {owner, style, base}, margin = margin, auto_margin = auto_margin, flags = flags})
     ctx.tag_count = tags
 }
 

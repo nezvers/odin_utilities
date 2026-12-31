@@ -222,6 +222,7 @@ TextWrap :: enum u8 {
 TextConfig :: struct {
     font_size: f32,     // 0: the one of the style
     line_height: f32,   // 0: what the text measures
+    letter_spacing: f32, // free room after every letter, also the last one (as in CSS)
     wrap: TextWrap,
     align: TextAlign,
     kind: StyleKind,    // .LABEL when left as it is

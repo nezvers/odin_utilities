@@ -175,6 +175,12 @@ test_the_box_properties_of_css_are_set_and_reset :: proc(t: ^testing.T) {
     // none on purpose, also for a text
     step(t, bench, partAt(bench, false, "card", "actions"), "auto_margin", ui.PartEdges{}, "wrap = .YES, zero = {.AUTO_MARGIN}}")
     step(t, bench, partAt(bench, true, "card", "title"), "auto_margin", ui.PartEdges{.LEFT}, "margin = {bottom = 4}, auto_margin = {.LEFT}}")
+    step(t, bench, partAt(bench, true, "card", "title"), "letter_spacing", f32(1.5), "auto_margin = {.LEFT}, letter_spacing = 1.5}")
+    step(t, bench, partAt(bench, true, "card", "title"), "wrap", ui.PartTextWrap.WORDS, "letter_spacing = 1.5, wrap = .WORDS}")
+    step(t, bench, partAt(bench, true, "card", "title"), "line_height", f32(1.4), "wrap = .WORDS, line_height = 1.4}")
+    title: ui.TextConfig = bench.ctx.elements[partAt(bench, true, "card", "title").element].text.config
+    testing.expect(t, title.letter_spacing == 1.5 && title.wrap == .WORDS && abs(title.line_height - 28) < 0.01)
+    step(t, bench, partAt(bench, true, "card", "title"), "letter_spacing", f32(0), "zero = {.LETTER_SPACING}")
     testing.expect(t, StylePropertyReset(bench.document, &bench.history, "ACTIONS", "", "auto_margin"))
     testing.expect(t, sourceHolds(bench.document.source, "wrap = .YES}"), bench.document.source)
     for Undo(bench.document, &bench.history) {}

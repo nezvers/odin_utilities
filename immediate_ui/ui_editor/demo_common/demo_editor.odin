@@ -982,4 +982,23 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("foot").y > 400 && markIn("  auto", "t") }, "the foot is at the end of the page"),
     kit.ClickAt(&target), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("auto_margin = {.TOP}") && rectOf("foot").y < 400 }, "without the margin above it follows the cards"),
+
+    // the paragraph: where it breaks, the room between its lines and its letters
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.StateSet(&state.editor.interpreter, "about", "Boxes, colors and texts of a page are changed here, and the source of the program says the same a moment later.")
+        editor_lib.SelectNode(&state.editor, nodeFind("about"))
+        return true
+    }, "the paragraph"),
+    kit.Wait(3), kit.Scroll(30), kit.Wait(4), kit.Scroll(-2), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.row = rectOf("about").w; return state.row > 40 && numberIn("Line height") == "1.50" && numberIn("Spacing") == "0.0" }, "it has several lines"),
+    kit.Capture("editor_text"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Dots") }, "Dots"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("wrap = .DOTS, line_height = 1.5") && rectOf("about").w < state.row * 0.6 }, "cut it to one line"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Words") }, "Words"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("about").w == state.row && markIn("Line height", "reset") }, "break it again"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("line_height") && abs(rectOf("about").w - state.row / 1.5) < 1 && numberIn("Line height") == "1.00" }, "without a line height the lines are as close as the font says"),
 }

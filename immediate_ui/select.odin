@@ -257,11 +257,10 @@ selectLineCommand :: proc(ctx: ^Context, element: ^Element, line: TextLine, line
     from, to := selectRange(select, element, index, len(text))
     from, to = max(from, int(line.start)), min(to, int(line.start + line.length))
     if to <= from { return }
-    font_size: f32 = element.text.config.font_size
     outer_tags: [DRAW_TAGS]Id = ctx.measure_tags
     ctx.measure_tags = element.decl.draw.tags
-    x0: f32 = measureText(ctx, text[line.start:from], font_size).x
-    x1: f32 = measureText(ctx, text[line.start:to], font_size).x
+    x0: f32 = textPieceWidth(ctx, text[line.start:from], &element.text.config)
+    x1: f32 = textPieceWidth(ctx, text[line.start:to], &element.text.config)
     ctx.measure_tags = outer_tags
     layoutCommand(ctx, {kind = .DRAW, info = {kind = .TEXT_SELECTION, section = element.decl.draw.section, rect = {line_rect.x + x0, line_rect.y, x1 - x0, line_rect.w}}})
 }
@@ -354,7 +353,7 @@ selectAfterLayout :: proc(ctx: ^Context) {
         for at < len(text) {
             _, width := utf8.decode_rune_in_string(text[at:])
             at += width
-            distance: f32 = abs(best.x - measureText(ctx, text[:at], element.text.config.font_size).x)
+            distance: f32 = abs(best.x - textPieceWidth(ctx, text[:at], &element.text.config))
             if distance < nearest {
                 nearest = distance
                 offset = at
@@ -620,7 +619,7 @@ selectLineOf :: proc(ctx: ^Context, place: SelectPoint) -> (line: TextLine, top:
         }
         outer_tags: [DRAW_TAGS]Id = ctx.measure_tags
         ctx.measure_tags = element.decl.draw.tags
-        x = element.rect.x + shift + measureText(ctx, data.text[candidate.start:place.offset], data.config.font_size).x
+        x = element.rect.x + shift + textPieceWidth(ctx, data.text[candidate.start:place.offset], &data.config)
         ctx.measure_tags = outer_tags
         return candidate, element.rect.y + f32(l) * height, x, height, true
     }
@@ -677,7 +676,7 @@ selectOffsetAt :: proc(ctx: ^Context, index: i32, line: TextLine, x: f32) -> i32
     for at < len(text) {
         _, width := utf8.decode_rune_in_string(text[at:])
         at += width
-        distance: f32 = abs(x - measureText(ctx, text[:at], element.text.config.font_size).x)
+        distance: f32 = abs(x - textPieceWidth(ctx, text[:at], &element.text.config))
         if distance < nearest {
             nearest = distance
             offset = at

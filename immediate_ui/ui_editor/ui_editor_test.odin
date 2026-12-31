@@ -185,7 +185,8 @@ test_a_page_is_shown_the_same_at_every_width :: proc(t: ^testing.T) {
     compiled, interpreted: ^ExampleBench = exampleBenchMake(), exampleBenchMake()
     defer { free(compiled); free(interpreted) }
     cards: [3]example.Card = {{"Fast", "No hidden work"}, {"Small", "One folder"}, {"Free", "Take it"}}
-    program: example.PageState = {name = "Library", cards = cards[:]}
+    program: example.PageState = {name = "Library", about = "Everything a small page needs, in one place and without a word too many", cards = cards[:]}
+    StateSet(&interpreter, "about", program.about)
     StateSet(&interpreter, "name", program.name)
     StateSet(&interpreter, "cards", SampleList{len(cards)})
     for card, i in cards {

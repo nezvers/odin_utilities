@@ -306,14 +306,14 @@ TextOpen :: proc(ctx: ^Context, text: string, config: TextConfig = {}) {
     // (one by one, as they were just written: a copy of all four waits for them to arrive in memory)
     for i in 0 ..< DRAW_TAGS { ctx.measure_tags[i] = ctx.tag_stack[ctx.tag_count - 1 - i] if i < ctx.tag_count else 0 }
     defer ctx.measure_tags = outer_tags
-    preferred, min_width, newlines := textMeasure(ctx, text, text_config^)
+    preferred, min_width, newlines := textMeasure(ctx, text, text_config)
     line_height: f32 = text_config.line_height if text_config.line_height > 0 else preferred.y
     element.text.preferred = preferred
     element.text.contains_newlines = newlines
     element.size = {preferred.x, line_height}
     element.min_size = {min_width, line_height}
     if text_config.wrap == .TRUNCATE {
-        element.min_size.x = measureText(ctx, "...", text_config.font_size).x         // it can shrink down to the dots
+        element.min_size.x = textPieceWidth(ctx, "...", text_config)         // it can shrink down to the dots
     }
     parent.children_count += 1
 }
@@ -373,7 +373,7 @@ Word :: struct {
 // The next word of a text from `position`, or false at the end. A word ends at a space (the space is part of it) or at a new line
 // (which is a word of length 0). Words are measured when they are needed: there is no cache.
 @(private)
-textNextWord :: proc(ctx: ^Context, text: string, position: int, font_size: f32, space_width: f32) -> (word: Word, position_after: int, ok: bool) {
+textNextWord :: proc(ctx: ^Context, text: string, position: int, config: ^TextConfig, space_width: f32) -> (word: Word, position_after: int, ok: bool) {
     if position >= len(text) { return {}, position, false }
     end: int = position
     for end < len(text) && text[end] != ' ' && text[end] != '\n' {
@@ -381,7 +381,7 @@ textNextWord :: proc(ctx: ^Context, text: string, position: int, font_size: f32,
     }
     measured: f32 = 0
     if end > position {
-        measured = measureText(ctx, text[position:end], font_size).x
+        measured = textPieceWidth(ctx, text[position:end], config)
     }
     if end >= len(text) {
         return {start = position, length = end - position, width = measured}, end, true
@@ -400,14 +400,15 @@ textNextWord :: proc(ctx: ^Context, text: string, position: int, font_size: f32,
 // loses the spacing after its last letter too), so a line that is the sum of its words came out a few percent narrower than it is drawn and ran over the
 // edge of its container. The difference with two letters around the space is what it really adds.
 @(private)
-textSpaceWidth :: proc(ctx: ^Context, font_size: f32) -> f32 {
+textSpaceWidth :: proc(ctx: ^Context, config: ^TextConfig) -> f32 {
+    font_size: f32 = config.font_size
     letter: f32 = measureText(ctx, "A", font_size).x
-    return max(measureText(ctx, "A A", font_size).x - 2 * letter, measureText(ctx, " ", font_size).x)
+    return max(measureText(ctx, "A A", font_size).x - 2 * letter, measureText(ctx, " ", font_size).x) + config.letter_spacing
 }
 
 // How a text measures as one line (the longest line when it has new lines), and the width of its longest word
 @(private)
-textMeasure :: proc(ctx: ^Context, text: string, config: TextConfig) -> (preferred: Vec2, min_width: f32, newlines: bool) {
+textMeasure :: proc(ctx: ^Context, text: string, config: ^TextConfig) -> (preferred: Vec2, min_width: f32, newlines: bool) {
     if ctx.measure == nil {
         ctx.problems += {.NO_MEASURE}
         return {}, 0, false
@@ -415,15 +416,16 @@ textMeasure :: proc(ctx: ^Context, text: string, config: TextConfig) -> (preferr
     if config.kind == .PART_TEXT && config.wrap == .NONE && strings.index_byte(text, '\n') < 0 {
         // a label of a widget is never broken: measured as the one piece it is drawn as
         preferred = measureText(ctx, text, config.font_size)
+        if config.letter_spacing != 0 { preferred.x = textPieceWidth(ctx, text, config) }
         return preferred, preferred.x, false
     }
-    space_width: f32 = textSpaceWidth(ctx, config.font_size)
+    space_width: f32 = textSpaceWidth(ctx, config)
     line_width: f32 = 0
     widest: f32 = 0
     height: f32 = measureText(ctx, "A", config.font_size).y
     position: int = 0
     for {
-        word, next, ok := textNextWord(ctx, text, position, config.font_size, space_width)
+        word, next, ok := textNextWord(ctx, text, position, config, space_width)
         if !ok { break }
         position = next
         if word.length == 0 {
@@ -835,7 +837,7 @@ textWrapAll :: proc(ctx: ^Context) {
         element: ^Element = &ctx.elements[i]
         if !element.is_text { continue }
         data: ^TextData = &element.text
-        config: TextConfig = data.config
+        config: ^TextConfig = &data.config
         ctx.measure_tags = element.decl.draw.tags
         defer ctx.measure_tags = {}
         data.line_start = i32(ctx.line_count)
@@ -859,12 +861,12 @@ textWrapAll :: proc(ctx: ^Context) {
             continue
         }
 
-        space_width: f32 = textSpaceWidth(ctx, config.font_size)
+        space_width: f32 = textSpaceWidth(ctx, config)
         line_width: f32 = 0
         line_length: int = 0
         line_start: int = 0
         position: int = 0
-        word, next, has_word := textNextWord(ctx, data.text, 0, config.font_size, space_width)
+        word, next, has_word := textNextWord(ctx, data.text, 0, config, space_width)
         position = next
         for has_word {
             if ctx.line_count >= len(ctx.lines) {
@@ -875,7 +877,7 @@ textWrapAll :: proc(ctx: ^Context) {
                 // one word that is wider than the line: shown anyway
                 textAddLine(ctx, data, word.start, word.length, word.width)
                 line_start = word.start + word.length
-                word, next, has_word = textNextWord(ctx, data.text, position, config.font_size, space_width)
+                word, next, has_word = textNextWord(ctx, data.text, position, config, space_width)
                 position = next
             } else if word.length == 0 || line_width + word.width > element.size.x {
                 // the line is full (or ends with a new line): written without the space at its end
@@ -883,7 +885,7 @@ textWrapAll :: proc(ctx: ^Context) {
                 textAddLine(ctx, data, line_start, line_length - (1 if final_space else 0), line_width - (space_width if final_space else 0))
                 line_start = word.start
                 if line_length == 0 || word.length == 0 {
-                    word, next, has_word = textNextWord(ctx, data.text, position, config.font_size, space_width)
+                    word, next, has_word = textNextWord(ctx, data.text, position, config, space_width)
                     position = next
                 }
                 line_width = 0
@@ -891,7 +893,7 @@ textWrapAll :: proc(ctx: ^Context) {
             } else {
                 line_width += word.width
                 line_length += word.length
-                word, next, has_word = textNextWord(ctx, data.text, position, config.font_size, space_width)
+                word, next, has_word = textNextWord(ctx, data.text, position, config, space_width)
                 position = next
             }
         }
@@ -907,20 +909,20 @@ textWrapAll :: proc(ctx: ^Context) {
 @(private)
 textTruncate :: proc(ctx: ^Context, element: ^Element) {
     data: ^TextData = &element.text
-    config: TextConfig = data.config
+    config: ^TextConfig = &data.config
     element.size.y = config.line_height if config.line_height > 0 else data.preferred.y
     fits: bool = data.preferred.x <= element.size.x + LAYOUT_EPSILON
     line: TextLine = {start = 0, length = i32(len(data.text)), width = data.preferred.x}
     if !fits {
-        dots: f32 = measureText(ctx, "...", config.font_size).x
+        dots: f32 = textPieceWidth(ctx, "...", config)
         end: int = len(data.text)
         for end > 0 {
             // one character less (a character is one rune: a UTF-8 continuation byte is not the start of one)
             end -= 1
             for end > 0 && data.text[end] & 0xC0 == 0x80 { end -= 1 }
-            if measureText(ctx, data.text[:end], config.font_size).x + dots <= element.size.x { break }
+            if textPieceWidth(ctx, data.text[:end], config) + dots <= element.size.x { break }
         }
-        line = {start = 0, length = i32(end), width = measureText(ctx, data.text[:end], config.font_size).x + dots, ellipsis = true}
+        line = {start = 0, length = i32(end), width = textPieceWidth(ctx, data.text[:end], config) + dots, ellipsis = true}
     }
     data.line_start = i32(ctx.line_count)
     data.line_count = 0

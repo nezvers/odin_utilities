@@ -4,6 +4,7 @@ package ui_default
 // shared styles of the widgets that are made of them.
 
 import ui ".."
+import "core:unicode/utf8"
 
 // The color a role has in a theme. NONE and INHERIT are nothing (alpha 0).
 RoleColor :: proc(theme: ^Theme, role: ui.Role) -> ui.Color {
@@ -482,8 +483,10 @@ DrawPartText :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     face: ui.PartFace
     ink: ^ui.Paint
     states: InkStates
-    if base := cast(^ui.TextStyle)info.part.base; base != nil { face, ink, states.base = base.face, paintSet(&base.ink), &base.states }
+    letter_spacing: f32
+    if base := cast(^ui.TextStyle)info.part.base; base != nil { face, ink, states.base, letter_spacing = base.face, paintSet(&base.ink), &base.states, base.letter_spacing }
     if own := cast(^ui.TextStyle)info.part.own; own != nil {
+        if own.letter_spacing != 0 || .LETTER_SPACING in own.zero { letter_spacing = own.letter_spacing }
         if own.face != .INHERIT { face = own.face }
         if paint := paintSet(&own.ink); paint != nil { ink = paint }
         states.own = &own.states
@@ -496,8 +499,25 @@ DrawPartText :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         // a painter without a code face draws numbers in the regular one
         if painter.glue_fonts[.MONO] != 0 { painter.face = .MONO if face == .MONO else .MONO_STRONG } else { painter.face = .REGULAR }
     }
-    painter.draw_text(painter, info.text, {info.rect.x, info.rect.y}, info.font_size, inkOf(&painter.theme, ink, states, info))
+    color: ui.Color = inkOf(&painter.theme, ink, states, info)
+    if letter_spacing == 0 { painter.draw_text(painter, info.text, {info.rect.x, info.rect.y}, info.font_size, color) } else { textSpaced(painter, info.text, {info.rect.x, info.rect.y}, info.font_size, letter_spacing, color) }
     painter.face = .REGULAR
+}
+
+// Letter by letter, so that no glue has to know about the room between them. What a letter takes is what it adds to the next one: the font may pull a pair together (kerning).
+// Not inlined: in the proc of every text it made the drawing of a check box a tenth slower.
+@(private)
+textSpaced :: #force_no_inline proc(painter: ^Painter, text: string, position: ui.Vec2, size: f32, letter_spacing: f32, color: ui.Color) {
+    x: f32 = position.x
+    at: int
+    _, length := utf8.decode_rune_in_string(text)
+    for at < len(text) {
+        _, next := utf8.decode_rune_in_string(text[at + length:])
+        painter.draw_text(painter, text[at:at + length], {x, position.y}, size, color)
+        if next > 0 { x += painter.measure_text(painter, text[at:at + length + next], size).x - painter.measure_text(painter, text[at + length:at + length + next], size).x + letter_spacing }
+        at += length
+        length = next
+    }
 }
 
 DrawPartIcon :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {

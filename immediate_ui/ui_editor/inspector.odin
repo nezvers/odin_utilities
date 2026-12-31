@@ -177,6 +177,12 @@ contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
             place = -1
         }
         if name == "name" && !NameShown(node) || name == "style" || name == "base" { continue }
+        // the style of the text decides: the call has no say in it then
+        if name == "wrap" && node.procedure == "UiText" {
+            if part, found := SelectedPart(editor); found && part.type == ui.TextStyle {
+                if _, origin := PropertyRead(&part, "wrap"); origin != .DEFAULT { continue }
+            }
+        }
         source: string = SpanText(document, spanOf(value.expr_base))
         if row(ctx, titleOf(name)) {
             field: string = ui.UiFormat(ctx, "##argument%d", i)
@@ -496,6 +502,7 @@ numberDefault :: proc(editor: ^Editor, part: ^PartRef, field: string) -> (value:
     theme, metrics := partTheme(editor, part)
     switch field {
     case "size": return metrics.font_size, "metrics.font_size"
+    case "line_height": return 1, ""
     case "border_width": return theme.border_width, "theme.border_width"
     case "radius": return radiusShown(editor, part, 0)
     case "gap":
@@ -561,6 +568,13 @@ choiceRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: stri
     selected: int = int(number) - 1
     // what a box does when nobody says it
     if selected < 0 && (field == "align_x" || field == "align_y" || field == "place" || field == "spread" || field == "wrap") { selected = 0 }
+    // the call of a text may say it where the style does not
+    if origin == .DEFAULT && part.type == ui.TextStyle && field == "wrap" && part.element != NODE_NONE {
+        #partial switch editor.canvas.elements[part.element].text.config.wrap {
+        case .WORDS: selected = int(ui.PartTextWrap.WORDS) - 1
+        case .TRUNCATE: selected = int(ui.PartTextWrap.DOTS) - 1
+        }
+    }
     labels: []string = make([]string, len(names) - 1, context.temp_allocator)
     for &shown, i in labels { shown = readable(strings.to_lower(names[i + 1], context.temp_allocator)) }
     if row(ctx, label, help = help) {
@@ -739,6 +753,9 @@ gapShown :: proc(part: ^PartRef, node: ^Node) -> bool {
 HELP_SPREAD :: "Where the room goes that the children leave along the direction: after them, or between them (justify-content of CSS)"
 HELP_WRAP :: "A child that has no room left starts a new line (flex-wrap of CSS)"
 HELP_AUTO :: "These sides of the margin take the room that is left in the container (margin: auto of CSS): left and right put it in the middle, left alone at the right end"
+HELP_TEXT_WRAP :: "A text without the room for it: goes on, breaks between words, or is one line that ends in dots"
+HELP_LINE_HEIGHT :: "From one line to the next, in sizes of the text (line-height of CSS)"
+HELP_LETTER_SPACING :: "Pixels between the letters, below zero they move together (letter-spacing of CSS)"
 HELP_MARGIN :: "The free room around it, outside of its background and border. Below zero it is pulled over its neighbor"
 
 @(private)
@@ -839,6 +856,9 @@ textSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     choiceRow(editor, ctx, part, "Face", "face", false)
     numberRow(editor, ctx, part, "Size", "size", 0.1, 1, 200)
     choiceRow(editor, ctx, part, "Align", "align")
+    choiceRow(editor, ctx, part, "Wrap", "wrap", help = HELP_TEXT_WRAP)
+    numberRow(editor, ctx, part, "Line height", "line_height", 0.01, 0.1, 10, "%.2f", 0.05, HELP_LINE_HEIGHT)
+    numberRow(editor, ctx, part, "Spacing", "letter_spacing", 0.05, -50, 200, "%.1f", 0.5, HELP_LETTER_SPACING)
     sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
     inkRows(editor, ctx, part)
 }
