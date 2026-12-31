@@ -7,12 +7,13 @@ VARYING vec3 v_world_pos;
 VARYING vec3 v_normal;
 VARYING vec2 v_uv;
 VARYING vec4 v_color;
+VARYING vec3 v_light_clip;
 FLAT_VARYING vec2 v_fade;
 
 #ifdef R3D_VERTEX
 
 vec3 cast_eye() {
-	return (material_user[0].w > 0.5 && material_user[0].w < 1.5) ? material_user[0].xyz : camera_position.xyz;
+	return ((material_user[0].w > 0.5 && material_user[0].w < 1.5) || material_user[0].w > 2.5) ? material_user[0].xyz : camera_position.xyz;
 }
 
 void main() {
@@ -37,6 +38,15 @@ void main() {
 
 	v_fade = vec2(visibility, params.z);
 	gl_Position = view_proj * vec4(world, 1.0);
+	v_light_clip = vec3(0.0, 0.0, 1.0);
+	if (material_user[0].w > 2.5) {
+		// mode 3: a local light's view moves into its tile of the atlas as the shapes' casters do (shapes_karl2d.glsl r_light_remap); material_user[1] = tile x, y, atlas width, height
+		vec4 tile = material_user[1];
+		gl_Position.x *= tile.z / tile.w;
+		v_light_clip = vec3(gl_Position.xy, gl_Position.w);
+		gl_Position.xy = gl_Position.xy * vec2(1024.0 / tile.z, 1024.0 / tile.w)
+			+ gl_Position.w * vec2(1024.0 / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - 1024.0 / tile.w - 2.0 * tile.y / tile.w);
+	}
 }
 
 #endif
@@ -65,6 +75,15 @@ void main() {
 	if (flags.y > 0.5) base *= v_color;
 	if (flags.z > 0.0 && base.a < flags.z) discard;
 
+	if (cast_mode > 2.5) {
+		// a light's view: the neighbours of the tile are in reach of a big quad; the colour is the distance from the light (r_light_pack)
+		if (any(greaterThan(abs(v_light_clip.xy), vec2(v_light_clip.z)))) discard;
+		float packed_v = clamp(length(v_world_pos - camera_position.xyz) / 1024.0, 0.0, 0.99999);
+		vec3 e = fract(packed_v * vec3(1.0, 255.0, 65025.0));
+		e -= e.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+		frag_color = vec4(e, 1.0);
+		return;
+	}
 	if (cast_mode > 0.5) {
 		frag_color = vec4(cast_mode > 1.5 ? -(view * vec4(v_world_pos, 1.0)).z : 0.0);
 		return;

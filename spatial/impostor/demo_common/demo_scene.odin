@@ -86,6 +86,9 @@ State :: struct {
     differ_hook:   int,    // pixels that the plants change
     differ_sun:    int,    // pixels that the sun on the plants changes
     differ_shadow: int,    // pixels that the plants' shadows change
+    lamp:          bool,   // M: a shadowed lamp in the clearing
+    differ_lamp:   int,    // pixels that the plants' shadow under the lamp changes
+    lamp_views:    int,    // most views of the lamp the plants were drawn into in one frame
 }
 
 state: ^State
@@ -144,6 +147,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .L) { state.sunlit = !state.sunlit }
     if kit.KeyPressed(&ctx.input, .K) { state.casts = !state.casts }
     if kit.KeyPressed(&ctx.input, .T) { state.takes = !state.takes }
+    if kit.KeyPressed(&ctx.input, .M) { state.lamp = !state.lamp }
     if kit.KeyDown(&ctx.input, .LEFT) { state.azimuth -= dt }
     if kit.KeyDown(&ctx.input, .RIGHT) { state.azimuth += dt }
 }
@@ -155,6 +159,8 @@ yaw_box :: proc(center, size: Vec3, yaw: f32, color, material: [4]f32) -> rscene
     axes: [3]Vec3 = {Vec3{c, 0, -s} * size.x, Vec3{0, 1, 0} * size.y, Vec3{s, 0, c} * size.z}
     return rscene.InstanceBox(axes, center, color, material)
 }
+
+LAMP :: rscene.Light{position = {9.0, 5.0, 0.0}, range = 30, color = {260, 230, 170}, shadow = true}
 
 IDENTITY :: [3]Vec3{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
 
@@ -204,6 +210,7 @@ draw :: proc(ctx: ^kit.Context) {
     build_scene(eye)
     view: rscene.View = {eye = eye, right = right, up = up, back = -forward, fov = FOV_DEGREES * math.RAD_PER_DEG, near = NEAR, far = FAR}
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
+    if state.lamp { _ = rscene.FrameLightAdd(&state.frame, LAMP) }
     select_plants(eye)
     if state.drawer_ready {
         inputs: ImpostorSceneInputs = {
@@ -215,6 +222,8 @@ draw :: proc(ctx: ^kit.Context) {
             inputs.meshes = meshes[:state.mesh_count]
         }
         native, flipped := impostor_scene_drawer.render(inputs, VIEW_W, VIEW_H, BACKGROUND)
+        // the lamp's views are kept while nothing moves, so only the frame that made them calls the stage
+        state.lamp_views = max(state.lamp_views, impostor_scene_seen.light_casts)
         kit.TextureUnload(ctx, state.texture)
         state.texture = kit.TextureWrap(ctx, native, flipped)
         kit.DrawTexture(ctx, state.texture, {0, 0, VIEW_W, VIEW_H})
@@ -304,6 +313,23 @@ script := []kit.Step{
         return true
     }, "the plants take the sun's shadow (T off lights them as in the open)"),
     kit.Tap(.T),
+    kit.Wait(2),
+    kit.Tap(.M),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return read_into(3) }, "M: a shadowed lamp, the plants cast into its views"),
+    kit.Tap(.K),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !read_into(4) { return false }
+        if state.drawer_ready && impostor_scene_drawer.render != nil {
+            state.differ_lamp = differing(3, 4)
+            fmt.printfln("[DEMO TEST] the plants' shadow under the lamp changes %d pixels, %d view calls", state.differ_lamp, state.lamp_views)
+            return state.differ_lamp > 200 && state.lamp_views >= 6 && impostor_scene_seen.light_casts == 0
+        }
+        return true
+    }, "K takes the plants' shadow under the lamp away"),
+    kit.Tap(.K),
+    kit.Tap(.M),
     kit.Wait(2),
     kit.Hold(.RIGHT, 20),
     kit.Wait(2),
