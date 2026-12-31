@@ -128,33 +128,49 @@ AndroidFirefoxFirstRun :: proc(adb: string, device: Android_Device) -> string {
     return ""
 }
 
-// The number of different colours (counted up to `limit`) in the page area of a screenshot of the phone: below the status bar and the browser's toolbar. A blank or black page has one.
-PagePictureColors :: proc(path: string, limit: int) -> (colors: int, ok: bool) {
+// What a screenshot of the phone says about the page: the number of different colours (counted up to `limit`) and the share of the page area (below the status bar and the browser's
+// toolbar) that is not the page's most common colour, its "ink". A blank or black page has one colour and no ink; the share is the baseline a demo is held to.
+PagePictureStats :: proc(path: string, limit: int) -> (colors: int, share: f32, ok: bool) {
     picture, error := png.load_from_file(path, allocator = context.temp_allocator)
-    if error != nil || picture == nil { return 0, false }
+    if error != nil || picture == nil { return 0, 0, false }
     defer image.destroy(picture, context.temp_allocator)
-    return PageImageColors(picture.pixels[:], picture.width, picture.height, picture.channels, limit), true
+    colors, share = PageImageStats(picture.pixels[:], picture.width, picture.height, picture.channels, limit)
+    return colors, share, true
 }
 
-PageImageColors :: proc(pixels: []u8, width, height, channels, limit: int) -> int {
-    if channels < 3 || width <= 0 || height <= 0 { return 0 }
+PageImageStats :: proc(pixels: []u8, width, height, channels, limit: int) -> (colors: int, share: f32) {
+    if channels < 3 || width <= 0 || height <= 0 { return 0, 0 }
     seen: [64][3]u8
-    count: int
+    counts: [64]int
+    overflow, total: int
     for y in int(f32(height) * PAGE_TOP_SHARE) ..< height {
         for x in 0 ..< width {
             at: int = (y * width + x) * channels
             color: [3]u8 = {pixels[at], pixels[at + 1], pixels[at + 2]}
-            known: bool
-            for i in 0 ..< count {
-                if seen[i] == color { known = true; break }
+            total += 1
+            found: bool
+            for i in 0 ..< colors {
+                if seen[i] == color {
+                    counts[i] += 1
+                    found = true
+                    break
+                }
             }
-            if known { continue }
-            seen[count] = color
-            count += 1
-            if count >= limit || count >= len(seen) { return count }
+            if found { continue }
+            if colors >= len(seen) {
+                overflow += 1 // many more colours than the table holds: all of them are ink
+                continue
+            }
+            seen[colors] = color
+            counts[colors] = 1
+            colors += 1
         }
     }
-    return count
+    if total == 0 { return 0, 0 }
+    background: int
+    for i in 0 ..< colors { background = max(background, counts[i]) }
+    if overflow > 0 { colors = max(colors, limit) }
+    return colors, f32(total - background) / f32(total)
 }
 
 // The page that wraps the built one: same origin (an iframe of `index.html`), it looks every 100 ms at `odinStarted` of the inner window and prints the verdict as one console line
@@ -206,16 +222,16 @@ ServeJob :: struct {
 }
 
 // Loads the built page of `directory` (it has an index.html) in Firefox on the phone and says whether it started. report: what happened (the console lines of Firefox when it did not).
-AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS) -> (passed: bool, report: string) {
-    if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)" }
-    if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory) }
+AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS, min_share: f32 = 0) -> (passed: bool, report: string, share: f32) {
+    if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)", 0 }
+    if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory), 0 }
     wrapper_path: string = fmt.tprintf("%s/%s", directory, PAGE_CHECK_FILE)
-    if os.write_entire_file(wrapper_path, PageCheckWrapper(FIREFOX_START_MS)) != nil { return false, "the wrapper page could not be written" }
+    if os.write_entire_file(wrapper_path, PageCheckWrapper(FIREFOX_START_MS)) != nil { return false, "the wrapper page could not be written", 0 }
     defer os.remove(wrapper_path)
 
     server: web_serve.Server
     said: Page_Report
-    if !web_serve.ServerInit(&server, {directory = directory, port = 0, on_request = pageReport, user = &said}) { return false, "no free port on the loopback address" }
+    if !web_serve.ServerInit(&server, {directory = directory, port = 0, on_request = pageReport, user = &said}) { return false, "no free port on the loopback address", 0 }
     defer web_serve.ServerShutdown(&server)
     job: ServeJob = {server = &server}
     runner: ^thread.Thread = thread.create_and_start_with_poly_data(&job, proc(job: ^ServeJob) {
@@ -228,7 +244,7 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
     }
 
     port: string = fmt.tprintf("tcp:%d", server.port)
-    if text, ok := AndroidRun(adb, device.serial, "reverse", port, port); !ok { return false, fmt.tprintf("adb reverse failed: %s", text) }
+    if text, ok := AndroidRun(adb, device.serial, "reverse", port, port); !ok { return false, fmt.tprintf("adb reverse failed: %s", text), 0 }
     defer AndroidRun(adb, device.serial, "reverse", "--remove", port)
     screen := AndroidScreenOn(adb, device)
     defer AndroidScreenRestore(adb, device, screen)
@@ -236,7 +252,7 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
     AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
     url: string = fmt.tprintf("http://127.0.0.1:%d/%s", server.port, PAGE_CHECK_FILE)
     if text, ok := AndroidRun(adb, device.serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, FIREFOX_PACKAGE); !ok {
-        return false, fmt.tprintf("Firefox did not start: %s", text)
+        return false, fmt.tprintf("Firefox did not start: %s", text), 0
     }
     defer {
         AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
@@ -249,7 +265,7 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
         time.sleep(200 * time.Millisecond)
         switch sync.atomic_load(&said.state) {
         case 1:
-            if min_colors <= 0 && picture == "" { return true, "the page started in Firefox on the phone" }
+            if min_colors <= 0 && min_share <= 0 && picture == "" { return true, "the page started in Firefox on the phone", 0 }
             // a few frames of the page first: a picture taken at the first frame shows the browser's flash, not the page
             time.sleep(3 * time.Second)
             path: string = picture if picture != "" else fmt.tprintf("%s/odin_page_%d.png", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
@@ -257,16 +273,16 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
             AndroidRun(adb, device.serial, "pull", "/sdcard/odin_page.png", path)
             AndroidRun(adb, device.serial, "shell", "rm", "-f", "/sdcard/odin_page.png")
             defer if picture == "" { os.remove(path) }
-            if min_colors <= 0 { return true, "the page started in Firefox on the phone" }
-            colors, counted := PagePictureColors(path, min_colors)
-            if !counted { return false, "the page started, but its picture could not be read" }
-            if colors < min_colors { return false, fmt.tprintf("the page started but shows only %d colours (at least %d expected): it drew nothing", colors, min_colors) }
-            return true, fmt.tprintf("the page started in Firefox on the phone and shows %d or more colours", colors)
-        case 2: return false, "the page did not set window.odinStarted in time (Firefox on the phone)"
+            colors, ink, counted := PagePictureStats(path, 64)
+            if !counted { return false, "the page started, but its picture could not be read", 0 }
+            if colors < min_colors { return false, fmt.tprintf("the page started but shows only %d colours (at least %d expected): it drew nothing", colors, min_colors), ink }
+            if ink < min_share { return false, fmt.tprintf("the page draws less than before: %.4f of its area is not background, the stored value needs %.4f", ink, min_share), ink }
+            return true, fmt.tprintf("the page started in Firefox on the phone; %d or more colours, %.4f of the area drawn", colors, ink), ink
+        case 2: return false, "the page did not set window.odinStarted in time (Firefox on the phone)", 0
         }
     }
     dump, _ := AndroidRun(adb, device.serial, "logcat", "-d", "-s", "GeckoSession", "GeckoRuntime", "Gecko")
-    return false, fmt.tprintf("the page did not report in time (%d requests reached the server); log of Firefox:\n%s", server.request_count, dump)
+    return false, fmt.tprintf("the page did not report in time (%d requests reached the server); log of Firefox:\n%s", server.request_count, dump), 0
 }
 
 @(test)
@@ -293,13 +309,19 @@ test_a_button_is_found_in_the_screen_dump_by_its_text :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_a_blank_picture_has_one_colour_and_a_drawn_one_more :: proc(t: ^testing.T) {
+test_a_blank_picture_has_one_colour_and_no_ink :: proc(t: ^testing.T) {
     blank: [10 * 20 * 3]u8
-    testing.expect_value(t, PageImageColors(blank[:], 10, 20, 3, 4), 1)
+    colors, share := PageImageStats(blank[:], 10, 20, 3, 4)
+    testing.expect_value(t, colors, 1)
+    testing.expect_value(t, share, 0)
     drawn: [10 * 20 * 3]u8
-    for i in 0 ..< 10 { drawn[(10 * 20 * 3) - 3 * (i + 1)] = u8(i * 20) }
-    testing.expect_value(t, PageImageColors(drawn[:], 10, 20, 3, 4), 4) // stops counting at the limit
+    for i in 0 ..< 10 { drawn[(10 * 20 * 3) - 3 * (i + 1)] = u8(i * 20 + 20) } // the last ten pixels differ
+    colors, share = PageImageStats(drawn[:], 10, 20, 3, 4)
+    testing.expect(t, colors >= 4)
+    rows: f32 = 20 - f32(int(f32(20) * PAGE_TOP_SHARE)) // the rows that are counted
+    testing.expect(t, abs(share - 10 / (rows * 10)) < 0.0001)
     top_only: [10 * 20 * 3]u8
     top_only[0] = 255 // inside the part that is not counted
-    testing.expect_value(t, PageImageColors(top_only[:], 10, 20, 3, 4), 1)
+    _, share = PageImageStats(top_only[:], 10, 20, 3, 4)
+    testing.expect_value(t, share, 0)
 }

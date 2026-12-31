@@ -7,6 +7,7 @@
 //   odin run demo_kit/tool/web -- --goldens            (the first screen of the pages of PICTURED has to look as the stored picture; --update-golden writes them)
 //   odin run demo_kit/tool/web -- meshoptimizer --chooser [--browser firefox]   (clicks the open button of a page in a browser and answers its file chooser; CHOOSERS)
 //   odin run demo_kit/tool/web -- --all --pictures web_demos/pictures      (checks, and saves <folder>/<library>.png of each page to look at)
+//   odin run demo_kit/tool/web -- --all --phone                         (loads each page in Firefox on the Android phone over the cable: it has to start and draw at least half of what phone_pages.txt stores; --update-phone writes that file)
 //
 // The desktop demo (demo_karl2d) runs its own loop, which a page cannot: this writes the small package with init, step and shutdown that web_build
 // needs into web_demos/<library>/ (git ignored) and builds it; the page is web_demos/<library>/bin/web, serve it with `odin run web_file_server/tool -- <that folder> --open`.
@@ -28,6 +29,7 @@ import "core:strconv"
 import "core:strings"
 import "core:testing"
 import kit "../.."
+import cross "../../../cross_platform_development"
 import browser_drive "../../../browser_automation"
 import web_build "../../../web_build"
 
@@ -57,7 +59,7 @@ main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     libraries: [dynamic]string
     odin_arguments: [dynamic]string
-    all, list, check, scripts, goldens, update_golden, chooser: bool
+    all, list, check, scripts, goldens, update_golden, chooser, phone, update_phone: bool
     browser: Maybe(browser_drive.Browser)
     pictures: string
     arguments: []string = os.args[1:]
@@ -68,6 +70,8 @@ main :: proc() {
         case "--check": check = true
         case "--scripts": scripts, check = true, true
         case "--chooser": chooser = true
+        case "--phone": phone = true
+        case "--update-phone": phone, update_phone = true, true
         case "--goldens": goldens, check = true, true
         case "--update-golden": goldens, check, update_golden = true, true, true
         case "--pictures":
@@ -121,6 +125,15 @@ main :: proc() {
     }
 
     failures, unchecked: int
+    phone_link: cross.Termux_Link
+    phone_device: cross.Android_Device
+    phone_shares: [dynamic]PhoneShare
+    if phone {
+        problem: string
+        phone_link, phone_device, problem = cross.AndroidLink(cross.Tools(), cross.ToolsDir())
+        if problem != "" { fail(problem) }
+        phone_shares = phoneShares()
+    }
     for library in libraries {
         config: web_build.WebBuildConfig = hostWrite(library, odin_arguments[:])
         built: web_build.WebBuildResult = web_build.WebBuildTry(config)
@@ -139,6 +152,19 @@ main :: proc() {
             }
             if !found { fail(fmt.tprintf("%s has no chooser check (CHOOSERS in chooser.odin)", library)) }
             continue
+        }
+        if phone {
+            flat_name: string = config.source_directory[len(OUTPUT) + 1:]
+            stored: f32 = phoneShareOf(phone_shares[:], flat_name)
+            ok, report, share := cross.AndroidPageCheck(phone_link.adb, phone_device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory, min_share = stored * PHONE_SHARE_KEPT if !update_phone else 0)
+            if ok {
+                fmt.printfln("ok   %-20s phone: %s", library, report)
+                phoneShareSet(&phone_shares, flat_name, share)
+            } else {
+                fmt.printfln("FAIL %-20s phone: %s", library, report)
+                failures += 1
+            }
+            if !check { continue }
         }
         if !check {
             fmt.printfln("ok   %-20s %s", library, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory)
@@ -166,6 +192,7 @@ main :: proc() {
         if !passed && scripts { printReport(result.log) }
         free_all(context.temp_allocator)
     }
+    if update_phone && failures == 0 { phoneSharesWrite(phone_shares[:]) }
     if failures > 0 {
         fmt.printfln("FAILED: %d of %d pages", failures, len(libraries))
         os.exit(1)
@@ -422,4 +449,63 @@ installs_takes_a_bare_call_only :: proc(t: ^testing.T) {
     testing.expect(t, !installs("kit_karl2d.Run(\"x\", demo_common.demos[:])"))
     testing.expect(t, !installs("setup(arguments)"))
     testing.expect(t, !installs("()"))
+}
+
+// --- the phone: what a page drew when it was last stored (phone_pages.txt: `<page folder name> <share of the page area that is not background>`) ---
+
+PHONE_PAGES :: #load("phone_pages.txt", string)
+PHONE_SHARE_KEPT :: 0.5 // a page has to draw at least this part of what is stored: an animation or a changed demo moves it a little, a half drawn page a lot
+
+PhoneShare :: struct {
+    name:  string,
+    share: f32,
+}
+
+phoneShares :: proc() -> [dynamic]PhoneShare {
+    shares: [dynamic]PhoneShare
+    text: string = PHONE_PAGES
+    for line in strings.split_lines_iterator(&text) {
+        fields: []string = strings.fields(line, context.temp_allocator)
+        if len(fields) != 2 || strings.has_prefix(fields[0], "#") { continue }
+        value, _ := strconv.parse_f32(fields[1])
+        append(&shares, PhoneShare{strings.clone(fields[0]), value})
+    }
+    return shares
+}
+
+phoneShareOf :: proc(shares: []PhoneShare, name: string) -> f32 {
+    for entry in shares {
+        if entry.name == name { return entry.share }
+    }
+    return 0 // not stored yet: only "starts and draws" is asked
+}
+
+phoneShareSet :: proc(shares: ^[dynamic]PhoneShare, name: string, share: f32) {
+    for &entry in shares {
+        if entry.name == name {
+            entry.share = share
+            return
+        }
+    }
+    append(shares, PhoneShare{strings.clone(name), share})
+}
+
+phoneSharesWrite :: proc(shares: []PhoneShare) {
+    sorted: []PhoneShare = slice.clone(shares, context.temp_allocator)
+    slice.sort_by(sorted, proc(a, b: PhoneShare) -> bool { return a.name < b.name })
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    strings.write_string(&out, "# The share of the page area (below the status bar and the toolbar of Firefox on the phone) that is not the page's background colour, per page. `--phone` holds a page to half of it.\n# Written by `odin run demo_kit/tool/web -- --all --update-phone`.\n")
+    for entry in sorted { fmt.sbprintfln(&out, "%s %.4f", entry.name, entry.share) }
+    if os.write_entire_file(#directory + "phone_pages.txt", strings.to_string(out)) != nil { fail("phone_pages.txt could not be written") }
+    fmt.printfln("%d pages stored in phone_pages.txt", len(sorted))
+}
+
+@(test)
+test_the_stored_shares_are_read_and_replaced :: proc(t: ^testing.T) {
+    shares: [dynamic]PhoneShare
+    phoneShareSet(&shares, "tilemap", 0.1)
+    phoneShareSet(&shares, "tilemap", 0.2)
+    testing.expect_value(t, len(shares), 1)
+    testing.expect_value(t, phoneShareOf(shares[:], "tilemap"), 0.2)
+    testing.expect_value(t, phoneShareOf(shares[:], "other"), 0)
 }
