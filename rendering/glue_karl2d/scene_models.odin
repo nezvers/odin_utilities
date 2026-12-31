@@ -133,11 +133,27 @@ sceneModelsDraw :: proc(r: ^SceneDrawer, models: []SceneModel, count: int, pass:
     }
     // back faces first (the mirror of each piece, rendering_karl2d.odin), then front faces, one sided
     for front in ([2]bool{false, true}) {
+        if front {
+            // the depth first pieces: the nearest layer of all of them into the depth buffer (the depth shader, no colour) before any of their colour
+            for b in order {
+                model: ^Model = models[b.model].model
+                chunk: Chunk = model.chunks[b.chunk]
+                if !chunk.depth_first { continue }
+                depth: k2.R3d_Material = sceneModelMaterial(r, model, chunk, frame, r.model_depth, ao)
+                depth.blend, depth.depth_only, depth.double_sided = false, true, true
+                k2.r3d_draw_buffer(chunk.mesh, depth, r.model_buffers[b.model], 1)
+            }
+        }
         for b in order {
             model: ^Model = models[b.model].model
             chunk: Chunk = model.chunks[b.chunk]
             material: k2.R3d_Material = sceneModelMaterial(r, model, chunk, frame, shader, ao)
             material.double_sided = false
+            if chunk.depth_first {
+                // one surface: its colour in the front pass where the depth is equal
+                if !front { continue }
+                material.double_sided = true
+            }
             k2.r3d_draw_buffer(chunk.mesh if front else chunk.back, material, r.model_buffers[b.model], 1)
         }
     }

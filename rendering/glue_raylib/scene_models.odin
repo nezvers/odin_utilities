@@ -280,6 +280,7 @@ sceneModelsDraw :: proc(r: ^SceneDrawer, models: []SceneModel, pass: SceneModelP
             rlgl.SetUniform(p.side, &pass_side, i32(rl.ShaderUniformDataType.FLOAT), 1)
             for b in order {
                 m: SceneModel = models[b.model]
+                if m.model.chunks[b.chunk].depth_first { continue }
                 transform: matrix[4, 4]f32 = m.transform
                 rlgl.SetUniformMatrix(p.model, rl.Matrix(transform))
                 sceneModelChunkUse(p, m.model, m.model.chunks[b.chunk])
@@ -287,6 +288,28 @@ sceneModelsDraw :: proc(r: ^SceneDrawer, models: []SceneModel, pass: SceneModelP
             }
         }
         rlgl.SetUniform(p.side, &every_side, i32(rl.ShaderUniformDataType.FLOAT), 1)
+        // the depth first chunks: the nearest surface of all of them into the depth buffer with the colour kept (factors zero and one), then their colour far
+        // to near where the depth is equal, premultiplied as the caller set it up
+        rl.EndBlendMode()
+        rlgl.SetBlendFactorsSeparate(rlgl.ZERO, rlgl.ONE, rlgl.ZERO, rlgl.ONE, rlgl.FUNC_ADD, rlgl.FUNC_ADD)
+        rl.BeginBlendMode(.CUSTOM_SEPARATE)
+        rlgl.EnableDepthMask()
+        for pass in 0 ..< 2 {
+            if pass == 1 {
+                rl.EndBlendMode()
+                rl.BeginBlendMode(.ALPHA_PREMULTIPLY)
+                rlgl.DisableDepthMask()
+            }
+            for b in order {
+                m: SceneModel = models[b.model]
+                chunk: Chunk = m.model.chunks[b.chunk]
+                if !chunk.depth_first { continue }
+                transform: matrix[4, 4]f32 = m.transform
+                rlgl.SetUniformMatrix(p.model, rl.Matrix(transform))
+                sceneModelChunkUse(p, m.model, chunk)
+                sceneChunkDraw(chunk)
+            }
+        }
     }
     rlgl.EnableBackfaceCulling()
     rlgl.DisableShader()
