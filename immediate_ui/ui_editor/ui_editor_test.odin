@@ -184,7 +184,7 @@ test_a_page_is_shown_the_same_at_every_width :: proc(t: ^testing.T) {
     defer InterpreterFree(&interpreter)
     compiled, interpreted: ^ExampleBench = exampleBenchMake(), exampleBenchMake()
     defer { free(compiled); free(interpreted) }
-    cards: [3]example.Card = {{"Fast", "No hidden work"}, {"Small", "One folder"}, {"Free", "Take it"}}
+    cards: [3]example.Card = {{"Fast", "No hidden work, and nothing that a page has to wait for"}, {"Small", "One folder"}, {"Free", "Take it"}}
     program: example.PageState = {name = "Library", about = "Everything a small page needs, in one place and without a word too many", cards = cards[:]}
     StateSet(&interpreter, "about", program.about)
     StateSet(&interpreter, "name", program.name)
@@ -196,10 +196,10 @@ test_a_page_is_shown_the_same_at_every_width :: proc(t: ^testing.T) {
     SampleMake(&interpreter)
     // one, two and three cards in a line; the last window is wider than the page
     for wanted in ([]struct { width: f32, lines: int, left: f32 }{{260, 3, 0}, {400, 2, 0}, {1000, 1, 220}}) {
-        ui.UiBegin(&compiled.ctx, {}, 0.2, {wanted.width, 400}, &compiled.style)
+        ui.UiBegin(&compiled.ctx, {}, 0.2, {wanted.width, 500}, &compiled.style)
         example.PageLayout(&compiled.ctx, &program)
         ui.UiEnd(&compiled.ctx)
-        ui.UiBegin(&interpreted.ctx, {}, 0.2, {wanted.width, 400}, &interpreted.style)
+        ui.UiBegin(&interpreted.ctx, {}, 0.2, {wanted.width, 500}, &interpreted.style)
         InterpreterRun(&interpreter, &interpreted.ctx)
         ui.UiEnd(&interpreted.ctx)
         expectSame(t, &compiled.ctx, &interpreted.ctx)
@@ -214,8 +214,14 @@ test_a_page_is_shown_the_same_at_every_width :: proc(t: ^testing.T) {
             last = rect.y
         }
         testing.expect_value(t, lines, wanted.lines)
+        if lines == 2 {
+            long, _ := ui.UiElementRect(&compiled.ctx, ui.UiIdPath("site", "cards", "card0"))
+            short, _ := ui.UiElementRect(&compiled.ctx, ui.UiIdPath("site", "cards", "card1"))
+            alone, _ := ui.UiElementRect(&compiled.ctx, ui.UiIdPath("site", "cards", "card2"))
+            testing.expect(t, long.w == short.w && alone.w < long.w, "the cards of a line are as high as the highest")
+        }
         foot, _ := ui.UiElementRect(&compiled.ctx, ui.UiIdPath("site", "foot"))
-        testing.expect_value(t, foot.y + foot.w, 400 - 14)
+        testing.expect_value(t, foot.y + foot.w, 500 - 14)
         links, _ := ui.UiElementRect(&compiled.ctx, ui.UiIdPath("site", "head", "links"))
         testing.expect_value(t, links.x + links.z, site.x + site.z - 14)
     }

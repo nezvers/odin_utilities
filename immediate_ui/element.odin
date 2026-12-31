@@ -95,6 +95,15 @@ Spread :: enum u8 {
     EVENLY,             // the same room before the first, between all and after the last
 }
 
+// Where a child sits across the direction of its container (`align-self` of CSS): START is the left in a column and the top in a row
+AlignSelf :: enum u8 {
+    AUTO,               // where the container says (`Layout.align`, `Layout.stretch`)
+    START,
+    CENTER,
+    END,
+    STRETCH,            // as wide (or high) as the container or its line, within the limits of its size. Only what fits its content is: a fixed size stays
+}
+
 ChildAlign :: struct {
     x: AlignX,
     y: AlignY,
@@ -114,6 +123,8 @@ Layout :: struct {
                                     // counts with its minimum when it has one (`Grow(200)`: as many of at least 200 as fit), a percent is one of the line with its gaps: four of 0.25 fill a line.
     auto_margin: PartEdges,         // these sides of the margin take the room that is left in the parent (`margin: auto` of CSS): LEFT and RIGHT put it in the middle, LEFT alone at the right
                                     // end. They go before `align` and `spread` of the parent; what grows leaves nothing to them. `margin` of the side is the least it is
+    align_self: AlignSelf,          // for this element alone, in place of `align` and `stretch` of its parent. Margins that are auto across the direction go before it
+    stretch: bool,                  // the children take all the room across the direction, as with AlignSelf.STRETCH (`align-items: stretch`); the ones with a size of their own are placed by `align`
     fade: f32,                      // how much is missing of its opacity, 0: nothing, 1: it is not seen (`opacity: 1 - fade` of CSS). For the element with everything in it, not for a popup or a window
                                     // that floats from it. It still takes the pointer. Every drawing in it is made fainter by itself, so what lies over another lets it shine through
     narrow: bool,                   // the children do not keep it from getting narrower, they stick out then: the box of a widget that takes the width it is given, whatever its text is
@@ -234,6 +245,7 @@ TextConfig :: struct {
     flags: Flags,       // the flags of the widget it is a part of
     margin: Padding,    // free room around the text (Layout.margin)
     auto_margin: PartEdges, // Layout.auto_margin
+    align_self: AlignSelf,  // Layout.align_self; a text that is stretched has the width to be aligned in
     continues: bool,    // this text goes on the text before it after a break of the line (a paragraph made of several texts): a copy of a selection joins them with a space
 }
 

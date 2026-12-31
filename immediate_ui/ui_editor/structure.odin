@@ -704,6 +704,8 @@ rowStyle :: proc(node: ^Node) -> (style: ui.BoxStyle, ok: bool) {
     if argument := ArgumentFind(node.call, 1, "layout"); argument != nil { ok = LiteralInto(layout, argument) && !layout.narrow }
     style = {direction = .HORIZONTAL if node.procedure == "UiRow" else .VERTICAL, width = layout.size.width, height = layout.size.height, padding = layout.padding, margin = layout.margin, gap = layout.gap, auto_margin = layout.auto_margin}
     if layout.wrap { style.wrap = .YES }
+    if layout.stretch { style.stretch = .YES }
+    if layout.align_self != .AUTO { style.align_self = ui.PartAlignSelf(int(layout.align_self) + 1) }
     switch layout.spread {
     case .NONE:
     case .BETWEEN: style.spread = .BETWEEN

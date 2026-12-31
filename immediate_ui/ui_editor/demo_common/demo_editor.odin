@@ -1024,4 +1024,27 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("Border width", "reset") }, "the border"),
     kit.ClickAt(&target), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("border_widths = {1, 1, 4, 1}") && markIn("Border width", "theme") }, "is the one of the theme again"),
+
+    // cards of one line: as high as the highest, and one that goes its own way
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.StateSet(&state.editor.interpreter, "cards[0].words", "More words than the card beside it has")
+        editor_lib.SelectNode(&state.editor, nodeFind("cards"))
+        return true
+    }, "the cards again"),
+    kit.Wait(3), kit.Check(proc(ctx: ^kit.Context) -> bool { target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.7}; return true }, "the inspector"),
+    kit.MoveAt(&target), kit.Scroll(30), kit.Wait(4), kit.Scroll(-3), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.row = rectOf("cards").w; return hasRow("Stretch") && source("stretch = .YES") }, "they are stretched"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.SelectNode(&state.editor, state.editor.interpreter.document.nodes[nodeFind("title")].parent)
+        target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.7}
+        return true
+    }, "a card"),
+    kit.Wait(3), kit.MoveAt(&target), kit.Scroll(30), kit.Wait(4), kit.Scroll(-10), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Align self", 45) }, "Align self"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("End") }, "End"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("align_self = .END") && rectOf("cards").w == state.row }, "puts it at the end of its line"),
+    kit.Capture("editor_self"),
+    kit.Wait(2),
 }

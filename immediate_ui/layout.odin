@@ -268,7 +268,7 @@ TextOpen :: proc(ctx: ^Context, text: string, config: TextConfig = {}) {
     // all of the declaration but what the style gets: a text has that in its config, only the tags and the section are read here
     decl: ^Decl = &element.decl
     decl.id = 0
-    decl.layout = {margin = config.margin, auto_margin = config.auto_margin}
+    decl.layout = {margin = config.margin, auto_margin = config.auto_margin, align_self = config.align_self}
     decl.absolute, decl.zoom, decl.clip, decl.aspect_ratio, decl.hit, decl.cursor, decl.floating = {}, 0, {}, 0, {}, .ARROW, {}
     decl.draw.kind, decl.draw.id, decl.draw.flags, decl.draw.name, decl.draw.text, decl.draw.part = .NONE, 0, {}, "", "", {}
     decl.draw.tags = {}
@@ -581,6 +581,14 @@ roomGive :: proc(ctx: ^Context, resizable: []i32, room: f32, x_axis: bool) {
     }
 }
 
+// Does a child take all the room across the direction of its parent, without growing by its own size?
+@(private)
+stretches :: #force_inline proc(parent: ^Layout, child: ^Element, x_axis: bool) -> bool {
+    layout: ^Layout = &child.decl.layout
+    if layout.align_self != .STRETCH && !(parent.stretch && layout.align_self == .AUTO) { return false }
+    return sizingOf(child, x_axis).kind == .FIT && layout.auto_margin & ({.LEFT, .RIGHT} if x_axis else {.TOP, .BOTTOM}) == {}
+}
+
 // A child out of the flow: what grows or is a percent takes the size of the parent
 @(private)
 sizeAbsolute :: proc(child: ^Element, parent_size: f32, x_axis: bool) {
@@ -679,7 +687,10 @@ sizeLinesY :: proc(ctx: ^Context, parent: ^Element, children: []i32, parent_size
             line = child.line_size
         }
         sizing: ^SizingAxis = &child.decl.layout.size.height
-        if sizing.kind == .GROW { child.size.y = max(min(line - marginOf(child).y, sizing.max), child.min_size.y) }
+        if sizing.kind == .GROW || stretches(layout, child, false) {
+            // (a text has no limits)
+            child.size.y = max(min(line - marginOf(child).y, INFINITE if child.is_text else sizing.max), child.min_size.y)
+        }
     }
 }
 
@@ -720,7 +731,7 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
         }
         child_size: f32 = sizeAxisOf(child, x_axis)^
         margin: f32 = marginAxis(child, x_axis)
-        if sizing.kind != .PERCENT && sizing.kind != .FIXED && (!child.is_text || child.breaks) {
+        if sizing.kind != .PERCENT && sizing.kind != .FIXED && (!child.is_text || child.breaks || (!along_axis && stretches(layout, child, x_axis))) {
             resizable[resizable_count] = child_index
             resizable_count += 1
         }
@@ -790,6 +801,9 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
             max_size -= marginAxis(child, x_axis)
             if sizing.kind == .GROW {
                 size^ = min(max_size, sizing.max)
+            } else if stretches(layout, child, x_axis) {
+                // (a text has no limits)
+                size^ = max_size if child.is_text else min(max_size, sizing.max)
             }
             size^ = max(min_size, min(size^, max_size))
         }
@@ -1324,6 +1338,12 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     line_room: f32 = room.y
     first_line: bool = true
     scroll: Vec2 = element.decl.clip.offset if clips else {}
+    align_all: AlignSelf = .START
+    if row {
+        if layout.align.y == .CENTER { align_all = .CENTER } else if layout.align.y == .BOTTOM { align_all = .END }
+    } else {
+        if layout.align.x == .CENTER { align_all = .CENTER } else if layout.align.x == .RIGHT { align_all = .END }
+    }
     for child_index, i in children {
         child: ^Element = &ctx.elements[child_index]
         margin: Padding = child.decl.layout.margin
@@ -1344,6 +1364,8 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
             next.x = layout.padding.left + line.start
         }
         auto_margin: PartEdges = child.decl.layout.auto_margin
+        across: AlignSelf = child.decl.layout.align_self
+        if across == .AUTO { across = align_all }
         // across the direction of the layout: the alignment inside of the free room
         if row {
             next.y = line_top
@@ -1351,10 +1373,9 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
             if auto_margin & {.TOP, .BOTTOM} != {} {
                 next.y += max(around, 0) * autoPart(.TOP in auto_margin, .BOTTOM in auto_margin)
             } else {
-                switch layout.align.y {
-                case .TOP:
+                #partial switch across {
                 case .CENTER: next.y += around * 0.5
-                case .BOTTOM: next.y += around
+                case .END: next.y += around
                 }
             }
             if .LEFT in auto_margin { next.x += line.auto }
@@ -1364,10 +1385,9 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
             if auto_margin & {.LEFT, .RIGHT} != {} {
                 next.x += max(around, 0) * autoPart(.LEFT in auto_margin, .RIGHT in auto_margin)
             } else {
-                switch layout.align.x {
-                case .LEFT:
+                #partial switch across {
                 case .CENTER: next.x += around * 0.5
-                case .RIGHT: next.x += around
+                case .END: next.x += around
                 }
             }
             if .TOP in auto_margin { next.y += line.auto }

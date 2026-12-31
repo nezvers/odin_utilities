@@ -57,7 +57,9 @@ PartFlow :: enum u8 { INHERIT, VERTICAL, HORIZONTAL }
 PartAlignX :: enum u8 { INHERIT, LEFT, CENTER, RIGHT }
 PartAlignY :: enum u8 { INHERIT, TOP, CENTER, BOTTOM }
 PartSpread :: enum u8 { INHERIT, TOGETHER, BETWEEN, AROUND, EVENLY }       // the room that is left along the direction: all in one place (the alignment), or between the children
-PartWrap :: enum u8 { INHERIT, NO, YES }                // a row that starts a new line when there is no room for a child
+PartAlignSelf :: enum u8 { INHERIT, AUTO, START, CENTER, END, STRETCH }        // AlignSelf
+PartSwitch :: enum u8 { INHERIT, NO, YES }
+PartWrap :: PartSwitch                                  // a row that starts a new line when there is no room for a child
 PartTextWrap :: enum u8 { INHERIT, NO, WORDS, DOTS }     // a text without the room for it: goes on (a new line only where the text has one), breaks between words, or is one line that ends in "..."
 PartPlace :: enum u8 { INHERIT, FLOW, OVER }          // OVER: out of the flow, on its parent at `anchor`, drawn in the order it is declared
 PartAnchor :: enum u8 { INHERIT, LEFT_TOP, LEFT_CENTER, LEFT_BOTTOM, CENTER_TOP, CENTER_CENTER, CENTER_BOTTOM, RIGHT_TOP, RIGHT_CENTER, RIGHT_BOTTOM }       // where on its parent a box that is OVER sits
@@ -93,6 +95,8 @@ BoxStyle :: struct {
     align_y: PartAlignY,
     spread: PartSpread,             // Layout.spread
     wrap: PartWrap,                 // Layout.wrap: for a horizontal box
+    stretch: PartSwitch,            // Layout.stretch: the children take all the room across the direction
+    align_self: PartAlignSelf,      // where this box sits across the direction of its parent (Layout.align_self)
     auto_margin: PartEdges,         // the sides of the margin that take the room that is left in the parent (Layout.auto_margin)
     place: PartPlace,
     anchor: PartAnchor,
@@ -119,6 +123,7 @@ TextStyle :: struct {
     face: PartFace,
     align: PartAlignX,
     auto_margin: PartEdges,
+    align_self: PartAlignSelf,      // stretched it is as wide as its column, and `align` places the lines in that
     wrap: PartTextWrap,             // not set: what the call of UiText says
     zero: PartFields,               // only MARGIN, AUTO_MARGIN and LETTER_SPACING
     margin: Padding,
@@ -131,6 +136,7 @@ TextStyle :: struct {
 
 IconStyle :: struct {
     auto_margin: PartEdges,
+    align_self: PartAlignSelf,
     zero: PartFields,               // only MARGIN and AUTO_MARGIN
     margin: Padding,
     size: f32,
@@ -258,6 +264,8 @@ boxOver :: proc(result: ^BoxStyle, over: ^BoxStyle) {
     if over.align_y != .INHERIT { result.align_y = over.align_y }
     if over.spread != .INHERIT { result.spread = over.spread }
     if over.wrap != .INHERIT { result.wrap = over.wrap }
+    if over.stretch != .INHERIT { result.stretch = over.stretch }
+    if over.align_self != .INHERIT { result.align_self = over.align_self }
     if over.auto_margin != {} || .AUTO_MARGIN in over.zero { result.auto_margin = over.auto_margin }
     if over.place != .INHERIT { result.place = over.place }
     if over.anchor != .INHERIT { result.anchor = over.anchor }
@@ -299,6 +307,7 @@ TextResolve :: proc(part: TextPart, defaults: TextStyle) -> TextStyle {
         if over.auto_margin != {} || .AUTO_MARGIN in over.zero { result.auto_margin = over.auto_margin }
         if over.size != 0 { result.size = over.size }
         if over.wrap != .INHERIT { result.wrap = over.wrap }
+        if over.align_self != .INHERIT { result.align_self = over.align_self }
         if over.line_height != 0 { result.line_height = over.line_height }
         if over.letter_spacing != 0 || .LETTER_SPACING in over.zero { result.letter_spacing = over.letter_spacing }
         if PaintIsSet(over.ink) { result.ink = over.ink }
@@ -316,6 +325,7 @@ IconResolve :: proc(part: IconPart, defaults: IconStyle) -> IconStyle {
         if over.margin != {} || .MARGIN in over.zero { result.margin = over.margin }
         if over.auto_margin != {} || .AUTO_MARGIN in over.zero { result.auto_margin = over.auto_margin }
         if over.size != 0 { result.size = over.size }
+        if over.align_self != .INHERIT { result.align_self = over.align_self }
         if PaintIsSet(over.ink) { result.ink = over.ink }
         for state in PartState {
             if PaintIsSet(over.states[state]) { result.states[state] = over.states[state] }
@@ -352,6 +362,8 @@ layoutOver :: proc(layout: ^Layout, over: ^BoxStyle) {
     case .EVENLY: layout.spread = .EVENLY
     }
     if over.wrap != .INHERIT { layout.wrap = over.wrap == .YES }
+    if over.stretch != .INHERIT { layout.stretch = over.stretch == .YES }
+    if over.align_self != .INHERIT { layout.align_self = alignSelfOf(over.align_self) }
     if over.auto_margin != {} || .AUTO_MARGIN in over.zero { layout.auto_margin = over.auto_margin }
     if over.width != {} || .WIDTH in over.zero { layout.size.width = over.width }
     if over.height != {} || .HEIGHT in over.zero { layout.size.height = over.height }
@@ -433,6 +445,9 @@ UiPartIsEmpty :: proc(info: ^DrawInfo) -> bool {
     return true
 }
 
+@(private)
+alignSelfOf :: #force_inline proc(value: PartAlignSelf) -> AlignSelf { return AlignSelf(max(int(value) - 1, 0)) }
+
 // The size and the margin a style gives an element that has no children: the line, a text field. `size` is what the caller asked for, it wins.
 @(private)
 layoutAlone :: proc(layout: ^Layout, size: Size, part: BoxPart) {
@@ -442,6 +457,7 @@ layoutAlone :: proc(layout: ^Layout, size: Size, part: BoxPart) {
         if size.height == {} && over.height != {} { layout.size.height = over.height }
         if over.margin != {} || .MARGIN in over.zero { layout.margin = over.margin }
         if over.auto_margin != {} || .AUTO_MARGIN in over.zero { layout.auto_margin = over.auto_margin }
+        if over.align_self != .INHERIT { layout.align_self = alignSelfOf(over.align_self) }
         if over.opacity != 0 || .OPACITY in over.zero { layout.fade = 1 - clamp(over.opacity, 0, 1) }
     }
 }
@@ -513,6 +529,7 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
     breaks: PartTextWrap
     margin: Padding
     auto_margin: PartEdges
+    align_self: AlignSelf
     for over in ([2]^TextStyle{base, style}) {
         if over == nil { continue }
         if over.size != 0 { size = over.size }
@@ -523,6 +540,7 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
         if over.letter_spacing != 0 || .LETTER_SPACING in over.zero { letter_spacing = over.letter_spacing }
         if over.margin != {} || .MARGIN in over.zero { margin = over.margin }
         if over.auto_margin != {} || .AUTO_MARGIN in over.zero { auto_margin = over.auto_margin }
+        if over.align_self != .INHERIT { align_self = alignSelfOf(over.align_self) }
     }
     text_align: TextAlign
     switch align {
@@ -549,7 +567,7 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
         tagPush(ctx, ctx.face_tags[.MONO])
         tagPush(ctx, ctx.face_tags[.STRONG])
     }
-    TextOpen(ctx, text, {font_size = size, line_height = line_height, letter_spacing = letter_spacing, wrap = text_wrap, align = text_align, kind = .PART_TEXT, part = {owner, style, base}, margin = margin, auto_margin = auto_margin, flags = flags})
+    TextOpen(ctx, text, {font_size = size, line_height = line_height, letter_spacing = letter_spacing, wrap = text_wrap, align = text_align, kind = .PART_TEXT, part = {owner, style, base}, margin = margin, auto_margin = auto_margin, align_self = align_self, flags = flags})
     ctx.tag_count = tags
 }
 
@@ -561,11 +579,13 @@ UiPicture :: proc(ctx: ^Context, name: string, icon: Icon, style: ^IconStyle = n
     if style != nil && style.size != 0 { side = style.size }
     margin: Padding
     auto_margin: PartEdges
-    if base != nil { margin, auto_margin = base.margin, base.auto_margin }
+    align_self: AlignSelf
+    if base != nil { margin, auto_margin, align_self = base.margin, base.auto_margin, alignSelfOf(base.align_self) }
+    if style != nil && style.align_self != .INHERIT { align_self = alignSelfOf(style.align_self) }
     if style != nil && (style.margin != {} || .MARGIN in style.zero) { margin = style.margin }
     if style != nil && (style.auto_margin != {} || .AUTO_MARGIN in style.zero) { auto_margin = style.auto_margin }
     ElementOpen(ctx, {
-        layout = {size = {Fixed(side), Fixed(side)}, margin = margin, auto_margin = auto_margin},
+        layout = {size = {Fixed(side), Fixed(side)}, margin = margin, auto_margin = auto_margin, align_self = align_self},
         draw = {kind = .PART_ICON, icon = icon, font_size = side, flags = flags, part = {owner, style, base}},
     })
     ElementClose(ctx)
