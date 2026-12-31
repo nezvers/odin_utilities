@@ -27,7 +27,7 @@ test_the_fixture_generates_the_committed_source_and_it_compiles :: proc(t: ^test
     testing.expect(t, golden_error == nil)
     normalized, _ := strings.replace_all(string(golden), "\r\n", "\n", context.temp_allocator)
     testing.expect(t, source == normalized, "the generated source is the committed one (run: odin run immediate_ui/figma/tool -- --in immediate_ui/figma/fixtures/login.json --package login --ui ../../../.. --out immediate_ui/figma/fixtures/generated/login/login.odin)")
-    testing.expect_value(t, len(warnings), 3)
+    testing.expect_value(t, len(warnings), 2)
     check, _, check_errors, check_error := pcap.Exec({command = {"odin", "check", FIXTURES + "generated/login", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
     testing.expect(t, check_error == nil && check.exit_code == 0, string(check_errors))
 }
@@ -60,11 +60,13 @@ test_text_colors_and_the_frame_filter :: proc(t: ^testing.T) {
 @(test)
 test_a_nodes_answer_and_an_old_file_without_layout_sizing :: proc(t: ^testing.T) {
     text := `{"nodes": {"1:2": {"document": {"id": "1:2", "name": "Bar", "type": "FRAME", "layoutMode": "HORIZONTAL", "primaryAxisSizingMode": "AUTO", "counterAxisSizingMode": "FIXED",
-        "absoluteBoundingBox": {"width": 200, "height": 40},
+        "primaryAxisAlignItems": "SPACE_BETWEEN", "layoutWrap": "WRAP", "itemSpacing": 4, "counterAxisSpacing": 6, "absoluteBoundingBox": {"width": 200, "height": 40},
         "children": [{"id": "1:3", "name": "Fill", "type": "RECTANGLE", "layoutGrow": 1, "layoutAlign": "STRETCH", "absoluteBoundingBox": {"width": 10, "height": 10}}]}}}}`
     document, parsed := Parse(transmute([]u8)text, context.temp_allocator)
     testing.expect(t, parsed)
-    source, _ := Generate(document, {}, context.temp_allocator)
+    source, warnings := Generate(document, {}, context.temp_allocator)
+    testing.expect(t, strings.contains(source, "direction = .LEFT_TO_RIGHT, spread = .BETWEEN, wrap = true"), source)
+    testing.expect(t, len(warnings) == 1 && strings.contains(warnings[0], "not 6"), "lines with a room of their own")
     testing.expect(t, strings.contains(source, "Bar :: proc(c: ^ui.Context)"), "no state struct without widgets")
     testing.expect(t, strings.contains(source, `size = ui.Size{width = ui.Fit(), height = ui.Fixed(40)}`), "automatic length along the layout")
     testing.expect(t, strings.contains(source, `size = ui.Size{width = ui.Grow(), height = ui.Grow()}`), "layoutGrow and STRETCH of old files")

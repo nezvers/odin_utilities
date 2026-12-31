@@ -58,7 +58,7 @@ A widget is recognised by the letters at the start of the name (or, when none st
 ## Limits
 
 - Colors, fonts, shadows, images, vectors, ellipses and boolean operations are not carried over: the style of the ui library draws, the generator keeps the structure. Text colors only with `--text-colors`.
-- Free positions (frames without auto layout) are lost: the children are stacked in a column (warning). Space between is not kept (put a spacer frame between). Wrapping/clipping, min and max sizes, constraints, rotation and effects are ignored.
+- Free positions (frames without auto layout) are lost: the children are stacked in a column (warning). The lines of a frame that wraps are as far apart as its children (warning when the design says otherwise). Clipping, min and max sizes, constraints, rotation and effects are ignored.
 - Hidden layers are left out. Variables, styles and component variants are not read; an instance is its own tree.
 - One top level frame is one procedure; nested components are inlined, not turned into procedures of their own.
 

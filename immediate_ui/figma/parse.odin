@@ -58,6 +58,8 @@ Node :: struct {
     spacing: f32,
     padding: [4]f32,            // left, right, top, bottom
     primary_align: Align,
+    wrap: bool,                 // layoutWrap WRAP: children without room start a new line
+    line_spacing: f32,          // and the room between two lines
     counter_align: Align,
     primary_auto: bool,         // primaryAxisSizingMode AUTO: the frame shrinks to its children along the layout
     counter_auto: bool,
@@ -200,6 +202,8 @@ nodeRead :: proc(value: json.Value, allocator := context.allocator) -> Node {
     node.padding = {number_of(value, "paddingLeft"), number_of(value, "paddingRight"), number_of(value, "paddingTop"), number_of(value, "paddingBottom")}
     node.primary_align = align_of(value, "primaryAxisAlignItems")
     node.counter_align = align_of(value, "counterAxisAlignItems")
+    node.wrap = node.layout == .HORIZONTAL && text_of(value, "layoutWrap", context.temp_allocator) == "WRAP"
+    node.line_spacing = number_of(value, "counterAxisSpacing")
     node.primary_auto = text_of(value, "primaryAxisSizingMode", context.temp_allocator) == "AUTO"
     node.counter_auto = text_of(value, "counterAxisSizingMode", context.temp_allocator) == "AUTO"
     node.sizing_horizontal = sizing_of(value, "layoutSizingHorizontal")

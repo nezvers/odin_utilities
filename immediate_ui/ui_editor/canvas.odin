@@ -355,25 +355,55 @@ dropFind :: proc(editor: ^Editor, point: ui.Vec2) {
     }
     horizontal: bool
     if element := elementOf(editor, parent); element != NODE_NONE { horizontal = editor.canvas.elements[element].decl.layout.direction == .LEFT_TO_RIGHT }
-    outer, _ := NodeRect(editor, parent)
-    last: ui.Rect
-    any_child: bool
+    drag.parent = parent
+    children: [dynamic]DropChild = make([dynamic]DropChild, context.temp_allocator)
     for child := document.nodes[parent].first_child; child != NODE_NONE; child = document.nodes[child].next {
         if nodesHave(dragged, child) || document.nodes[child].kind == .OTHERWISE { continue }
-        rect, has := NodeRect(editor, child)
-        if !has { continue }
-        center: ui.Vec2 = rectCenter(rect)
-        if (point.x < center.x) if horizontal else (point.y < center.y) {
-            drag.before = child
-            drag.line = {rect.x - 3, rect.y, 0, rect.w} if horizontal else {rect.x, rect.y - 3, rect.z, 0}
-            break
+        if rect, has := NodeRect(editor, child); has { append(&children, DropChild{child, rect}) }
+    }
+    if len(children) == 0 {
+        outer, _ := NodeRect(editor, parent)
+        drag.line = {outer.x + 4, outer.y + 4, 0, outer.w - 8} if horizontal else {outer.x + 4, outer.y + 4, outer.z - 8, 0}
+        return
+    }
+    place, after := dropPlace(children[:], horizontal, point)
+    if place < len(children) { drag.before = children[place].node }
+    // behind the last one of a line the mark stays in that line
+    rect: ui.Rect = children[place - 1 if after else place].rect
+    if horizontal { drag.line = {rect.x + rect.z + 3 if after else rect.x - 3, rect.y, 0, rect.w} } else { drag.line = {rect.x, rect.y + rect.w + 3 if after else rect.y - 3, rect.z, 0} }
+}
+
+@(private)
+DropChild :: struct { node: int, rect: ui.Rect }
+
+// Before which of the children a point is (their count: behind all of them), and if that is behind the last one of its line. A row that wraps has several lines: one starts where a child is not right of
+// the one before it and under it.
+@(private)
+dropPlace :: proc(children: []DropChild, horizontal: bool, point: ui.Vec2) -> (place: int, after: bool) {
+    first: int
+    for first < len(children) {
+        end: int = len(children)
+        bottom: f32 = children[first].rect.y + children[first].rect.w
+        if horizontal {
+            for i in first + 1 ..< len(children) {
+                rect: ui.Rect = children[i].rect
+                if rect.x < children[i - 1].rect.x + children[i - 1].rect.z && rect.y >= bottom {
+                    end = i
+                    break
+                }
+                bottom = max(bottom, rect.y + rect.w)
+            }
         }
-        last, any_child = rect, true
+        if end == len(children) || point.y < bottom {
+            for child, i in children[first:end] {
+                center: ui.Vec2 = rectCenter(child.rect)
+                if (point.x < center.x) if horizontal else (point.y < center.y) { return first + i, false }
+            }
+            return end, true
+        }
+        first = end
     }
-    drag.parent = parent
-    if drag.before == NODE_NONE {
-        if any_child { drag.line = {last.x + last.z + 3, last.y, 0, last.w} if horizontal else {last.x, last.y + last.w + 3, last.z, 0} } else { drag.line = {outer.x + 4, outer.y + 4, 0, outer.w - 8} if horizontal else {outer.x + 4, outer.y + 4, outer.z - 8, 0} }
-    }
+    return len(children), true
 }
 
 @(private)

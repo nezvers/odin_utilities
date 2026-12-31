@@ -30,6 +30,7 @@ demo_editor: kit.Demo = {
 LOGIN :: #load("../example/login.odin", string)
 SETTINGS :: #load("../example/settings.odin", string)
 THEMES :: #load("../example/theme.odin", string)
+PAGE :: #load("../example/page.odin", string)
 // A program that uses the first layout: what it reads must not go away unnoticed
 PROGRAM :: `package ui_editor_example
 
@@ -83,6 +84,7 @@ init :: proc(ctx: ^kit.Context) {
     editor_lib.EditorAdd(&state.editor, "login.odin", LOGIN)
     editor_lib.EditorAdd(&state.editor, "settings.odin", SETTINGS)
     editor_lib.EditorAdd(&state.editor, "theme.odin", THEMES)
+    editor_lib.EditorAdd(&state.editor, "page.odin", PAGE)
     editor_lib.EditorAdd(&state.editor, "program.odin", PROGRAM)
     editor_lib.EditorOpened(&state.editor)
 }
@@ -100,7 +102,7 @@ exampleOpen :: proc() -> bool {
 }
 
 exampleWrite :: proc(folder: string) -> bool {
-    for file in ([][2]string{{"login.odin", LOGIN}, {"settings.odin", SETTINGS}, {"theme.odin", THEMES}, {"program.odin", PROGRAM}}) {
+    for file in ([][2]string{{"login.odin", LOGIN}, {"settings.odin", SETTINGS}, {"theme.odin", THEMES}, {"page.odin", PAGE}, {"program.odin", PROGRAM}}) {
         if os.write_entire_file(fmt.tprintf("%s/%s", folder, file[0]), transmute([]u8)file[1]) != nil { return false }
     }
     return true
@@ -109,7 +111,7 @@ exampleWrite :: proc(folder: string) -> bool {
 finit :: proc(ctx: ^kit.Context) {
     editor_lib.EditorFree(&state.editor)
     if state.folder != "" {
-        for name in ([]string{"login.odin", "settings.odin", "theme.odin", "program.odin"}) { os.remove(fmt.tprintf("%s/%s", state.folder, name)) }
+        for name in ([]string{"login.odin", "settings.odin", "theme.odin", "page.odin", "program.odin"}) { os.remove(fmt.tprintf("%s/%s", state.folder, name)) }
         os.remove(state.folder)
         delete(state.folder)
     }
@@ -951,4 +953,33 @@ script: []kit.Step = {
     kit.ClickAt(&target),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.open_wanted == "" && !editor_lib.EditorIsDirty(&state.editor) && !onDisk(`"quality"`, "settings.odin") }, "saved, and opened"),
+
+    // a page as of the web, in a narrow window: the cards wrap, and what is auto and spread can be changed
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.canvas_size = {420, 560}; return editor_lib.EditorShow(&state.editor, "PageLayout") }, "the page is opened"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("cards")); return state.editor.interpreter.problem == "" }, "the cards"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Own size") && hasRow("Wrap") && hasRow("Alignment") && rectOf("cards").w > 90 }, "they are a row that wraps"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.7}; return true }, "the inspector"),
+    kit.MoveAt(&target), kit.Scroll(30), kit.Wait(4), kit.Scroll(-3), kit.Wait(4),
+    kit.Capture("editor_page"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.row = rectOf("cards").w; return text("No") }, "No for the wrapping"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("wrap = .NO") && rectOf("cards").w < state.row }, "puts them in one line"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Yes") }, "Yes"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("wrap = .YES") && rectOf("cards").w == state.row }, "wraps them again"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("foot")); return true }, "the foot"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !hasRow("Alignment") && !hasRow("Align X") && hasRow("Align Y") && beside("Spread", 60) }, "children that are spread have no alignment along the row"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Evenly") }, "Evenly"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("spread = .EVENLY") && rectOf("left").x > rectOf("foot").x + 10 }, "leaves room before the first one too"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.7}; return true }, "the inspector"),
+    kit.MoveAt(&target), kit.Scroll(-4), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("foot").y > 400 && markIn("  auto", "t") }, "the foot is at the end of the page"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("auto_margin = {.TOP}") && rectOf("foot").y < 400 }, "without the margin above it follows the cards"),
 }

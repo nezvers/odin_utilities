@@ -127,7 +127,7 @@ elementOpened :: proc(ctx: ^Context, element: ^Element) -> bool {
 // The text is only read when `is_text`, which writes all of it.
 @(private)
 elementReset :: proc(element: ^Element) {
-    element.is_text, element.breaks = false, false
+    element.is_text, element.breaks, element.line_start = false, false, false
     element.size, element.min_size, element.content_size = {}, {}, {}
     element.children_start, element.children_count, element.flow_count, element.floating_children = 0, 0, 0, 0
     element.rect, element.clip_rect = {}, {}
@@ -190,12 +190,13 @@ ElementClose :: proc(ctx: ^Context) {
             element.size.x += child.size.x + margin.x
             element.size.y = max(element.size.y, child.size.y + margin.y + padding_y)
             // a clipping container can shrink, so what its children need does not count
-            if !clip_horizontal { element.min_size.x += child.min_size.x + margin.x }
+            // (and in a row that wraps the widest child is enough)
+            if !clip_horizontal { element.min_size.x = max(element.min_size.x, child.min_size.x + margin.x + padding_x) if layout.wrap else element.min_size.x + child.min_size.x + margin.x }
             if !clip_vertical { element.min_size.y = max(element.min_size.y, child.min_size.y + margin.y + padding_y) }
         }
         gap: f32 = f32(max(flow_count - 1, 0)) * layout.gap
         element.size.x += gap
-        if !clip_horizontal { element.min_size.x += gap }
+        if !clip_horizontal && !layout.wrap { element.min_size.x += gap }
     } else {
         element.size.y = padding_y
         element.min_size.y = padding_y
@@ -267,7 +268,7 @@ TextOpen :: proc(ctx: ^Context, text: string, config: TextConfig = {}) {
     // all of the declaration but what the style gets: a text has that in its config, only the tags and the section are read here
     decl: ^Decl = &element.decl
     decl.id = 0
-    decl.layout = {margin = config.margin}
+    decl.layout = {margin = config.margin, auto_margin = config.auto_margin}
     decl.absolute, decl.zoom, decl.clip, decl.aspect_ratio, decl.hit, decl.cursor, decl.floating = {}, 0, {}, 0, {}, .ARROW, {}
     decl.draw.kind, decl.draw.id, decl.draw.flags, decl.draw.name, decl.draw.text, decl.draw.part = .NONE, 0, {}, "", "", {}
     decl.draw.tags = {}
@@ -479,6 +480,207 @@ floatEqual :: proc(a: f32, b: f32) -> bool {
     return abs(a - b) < LAYOUT_EPSILON
 }
 
+// Too much content (`missing` is below zero): shrinks what may shrink, the biggest first. The order of `resizable` is lost.
+@(private)
+roomTake :: proc(ctx: ^Context, resizable: []i32, missing: f32, x_axis: bool) {
+    to_distribute: f32 = missing
+    resizable_count: int = len(resizable)
+    for to_distribute < -LAYOUT_EPSILON && resizable_count > 0 {
+        // the elements that give way first: the lowest shrink number among those that can still shrink
+        first_group: i8 = 127
+        for i in 0 ..< resizable_count {
+            first_group = min(first_group, sizingOf(&ctx.elements[resizable[i]], x_axis).shrink)
+        }
+        largest: f32 = 0
+        second_largest: f32 = 0
+        to_add: f32 = to_distribute
+        group_count: int = 0
+        for i in 0 ..< resizable_count {
+            if sizingOf(&ctx.elements[resizable[i]], x_axis).shrink != first_group { continue }
+            group_count += 1
+            child_size: f32 = sizeAxisOf(&ctx.elements[resizable[i]], x_axis)^
+            if floatEqual(child_size, largest) { continue }
+            if child_size > largest {
+                second_largest = largest
+                largest = child_size
+            }
+            if child_size < largest {
+                second_largest = max(second_largest, child_size)
+                to_add = second_largest - largest
+            }
+        }
+        to_add = max(to_add, to_distribute / f32(group_count))
+        for i := 0; i < resizable_count; i += 1 {
+            child: ^Element = &ctx.elements[resizable[i]]
+            if sizingOf(child, x_axis).shrink != first_group { continue }
+            size: ^f32 = sizeAxisOf(child, x_axis)
+            min_size: f32 = child.min_size.x if x_axis else child.min_size.y
+            previous: f32 = size^
+            if floatEqual(size^, largest) {
+                size^ += to_add
+                if size^ <= min_size {
+                    size^ = min_size
+                    resizable_count -= 1
+                    resizable[i] = resizable[resizable_count]
+                    i -= 1
+                }
+                to_distribute -= size^ - previous
+            }
+        }
+    }
+}
+
+// Room that is left goes to the children that grow
+@(private)
+roomGive :: proc(ctx: ^Context, resizable: []i32, room: f32, x_axis: bool) {
+    to_distribute: f32 = room
+    resizable_count: int = len(resizable)
+    // room left: the smallest grow elements grow first, until all are even or at their max
+    for i := 0; i < resizable_count; i += 1 {
+        if sizingOf(&ctx.elements[resizable[i]], x_axis).kind != .GROW {
+            resizable_count -= 1
+            resizable[i] = resizable[resizable_count]
+            i -= 1
+        }
+    }
+    for to_distribute > LAYOUT_EPSILON && resizable_count > 0 {
+        smallest: f32 = INFINITE
+        second_smallest: f32 = INFINITE
+        to_add: f32 = to_distribute
+        for i in 0 ..< resizable_count {
+            child_size: f32 = sizeAxisOf(&ctx.elements[resizable[i]], x_axis)^
+            if floatEqual(child_size, smallest) { continue }
+            if child_size < smallest {
+                second_smallest = smallest
+                smallest = child_size
+            }
+            if child_size > smallest {
+                second_smallest = min(second_smallest, child_size)
+                to_add = second_smallest - smallest
+            }
+        }
+        to_add = min(to_add, to_distribute / f32(resizable_count))
+        for i := 0; i < resizable_count; i += 1 {
+            child: ^Element = &ctx.elements[resizable[i]]
+            size: ^f32 = sizeAxisOf(child, x_axis)
+            max_size: f32 = sizingOf(child, x_axis).max
+            previous: f32 = size^
+            if floatEqual(size^, smallest) {
+                size^ += to_add
+                if size^ >= max_size {
+                    size^ = max_size
+                    resizable_count -= 1
+                    resizable[i] = resizable[resizable_count]
+                    i -= 1
+                }
+                to_distribute -= size^ - previous
+            }
+        }
+    }
+}
+
+// A child out of the flow: what grows or is a percent takes the size of the parent
+@(private)
+sizeAbsolute :: proc(child: ^Element, parent_size: f32, x_axis: bool) {
+    sizing: ^SizingAxis = sizingOf(child, x_axis)
+    size: ^f32 = sizeAxisOf(child, x_axis)
+    #partial switch sizing.kind {
+    case .GROW: size^ = max(min(parent_size - marginAxis(child, x_axis), sizing.max), child.min_size.x if x_axis else child.min_size.y)
+    case .PERCENT: size^ = percentSize(sizing, parent_size)
+    }
+    aspectUpdate(child)
+}
+
+@(private)
+layoutWraps :: #force_inline proc(layout: ^Layout) -> bool { return layout.wrap && layout.direction == .LEFT_TO_RIGHT }
+
+// The widths in a row that wraps: which child starts a line is decided by what each asks for, then every line shares its own room
+@(private)
+sizeLinesX :: proc(ctx: ^Context, parent: ^Element, children: []i32, parent_size: f32) {
+    layout: ^Layout = &parent.decl.layout
+    room: f32 = parent_size - layout.padding.left - layout.padding.right
+    clips: bool = parent.decl.clip.horizontal && !parent.decl.clip.cut
+    resizable: []i32 = ctx.scratch
+    resizable_count, grow_count, line_count: int
+    used: f32
+    line_end :: proc(ctx: ^Context, resizable: []i32, grow_count: int, room: f32, clips: bool) {
+        if room < 0 && !clips { roomTake(ctx, resizable, room, true) } else if room > 0 && grow_count > 0 { roomGive(ctx, resizable, room, true) }
+    }
+    for child_index in children {
+        child: ^Element = &ctx.elements[child_index]
+        if child.decl.absolute.enabled { sizeAbsolute(child, parent_size, true); continue }
+        sizing: ^SizingAxis = &child.decl.layout.size.width
+        #partial switch sizing.kind {
+        case .PERCENT:
+            // of a line that is full of such parts and the gaps between them
+            child.size.x = max(min((room + layout.gap) * sizing.percent - layout.gap, room - sizing.rest), sizing.min, 0)
+            aspectUpdate(child)
+        case .GROW: if sizing.min > 0 { child.size.x = child.min_size.x }
+        }
+        width: f32 = child.size.x + marginOf(child).x
+        if line_count > 0 && used + layout.gap + width > room + LAYOUT_EPSILON {
+            line_end(ctx, resizable[:resizable_count], grow_count, room - used, clips)
+            resizable_count, grow_count, line_count, used = 0, 0, 0, 0
+        }
+        child.line_start = line_count == 0
+        used += width if line_count == 0 else layout.gap + width
+        line_count += 1
+        if sizing.kind != .PERCENT && sizing.kind != .FIXED && (!child.is_text || child.breaks) {
+            resizable[resizable_count] = child_index
+            resizable_count += 1
+        }
+        if sizing.kind == .GROW { grow_count += 1 }
+    }
+    line_end(ctx, resizable[:resizable_count], grow_count, room - used, clips)
+}
+
+// How high the lines of a row that wraps are together with the gaps. Each line keeps its height at its first child.
+@(private)
+linesHeight :: proc(ctx: ^Context, layout: ^Layout, children: []i32) -> (height: f32, count: int) {
+    first: ^Element
+    for child_index in children {
+        child: ^Element = &ctx.elements[child_index]
+        if child.decl.absolute.enabled { continue }
+        if child.line_start || first == nil {
+            if first != nil { height += first.line_size + layout.gap }
+            first = child
+            first.line_size = 0
+            count += 1
+        }
+        first.line_size = max(first.line_size, child.size.y + marginOf(child).y)
+    }
+    if first != nil { height += first.line_size }
+    return
+}
+
+// The heights in a row that wraps: what the lines leave of the container is shared by them, and what grows is as high as its line
+@(private)
+sizeLinesY :: proc(ctx: ^Context, parent: ^Element, children: []i32, parent_size: f32) {
+    layout: ^Layout = &parent.decl.layout
+    room: f32 = parent_size - layout.padding.top - layout.padding.bottom
+    for child_index in children {
+        child: ^Element = &ctx.elements[child_index]
+        if child.decl.absolute.enabled { sizeAbsolute(child, parent_size, false); continue }
+        if child.decl.layout.size.height.kind == .PERCENT {
+            child.size.y = max(percentSize(&child.decl.layout.size.height, room), 0)
+            aspectUpdate(child)
+        }
+    }
+    height, count := linesHeight(ctx, layout, children)
+    share: f32 = max(room - height, 0) / f32(max(count, 1))
+    line: f32
+    for child_index in children {
+        child: ^Element = &ctx.elements[child_index]
+        if child.decl.absolute.enabled { continue }
+        if child.line_start {
+            child.line_size += share
+            line = child.line_size
+        }
+        sizing: ^SizingAxis = &child.decl.layout.size.height
+        if sizing.kind == .GROW { child.size.y = max(min(line - marginOf(child).y, sizing.max), child.min_size.y) }
+    }
+}
+
 // Sizes the children of `parent_index` along one axis and then the children of those: fit stays, percent takes its part, grow takes the
 // rest, and when there is too little room everything that may shrink does (the biggest first)
 @(private)
@@ -490,6 +692,11 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
 
     parent_size: f32 = sizeAxisOf(parent, x_axis)^
     if parent.decl.zoom > 0 && parent.decl.zoom != 1 { parent_size /= parent.decl.zoom }      // the children of a zoomed container have its size in logical units
+    if layoutWraps(layout) {
+        if x_axis { sizeLinesX(ctx, parent, children, parent_size) } else { sizeLinesY(ctx, parent, children, parent_size) }
+        sizeDeeper(ctx, children, x_axis)
+        return
+    }
     padding: f32 = layout.padding.left + layout.padding.right if x_axis else layout.padding.top + layout.padding.bottom
     inner_content: f32 = 0
     padding_and_gaps: f32 = padding
@@ -506,13 +713,7 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
         child: ^Element = &ctx.elements[child_index]
         sizing: ^SizingAxis = sizingOf(child, x_axis)
         if child.decl.absolute.enabled {
-            // out of the flow: what grows or is a percent takes the size of the parent
-            size: ^f32 = sizeAxisOf(child, x_axis)
-            #partial switch sizing.kind {
-            case .GROW: size^ = max(min(parent_size - marginAxis(child, x_axis), sizing.max), child.min_size.x if x_axis else child.min_size.y)
-            case .PERCENT: size^ = percentSize(sizing, parent_size)
-            }
-            aspectUpdate(child)
+            sizeAbsolute(child, parent_size, x_axis)
             continue
         }
         child_size: f32 = sizeAxisOf(child, x_axis)^
@@ -570,93 +771,10 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
         if to_distribute < 0 {
             // too much content: shrink what may shrink, the biggest first. A clipping container lets its content be bigger.
             if !clips_axis {
-                for to_distribute < -LAYOUT_EPSILON && resizable_count > 0 {
-                    // the elements that give way first: the lowest shrink number among those that can still shrink
-                    first_group: i8 = 127
-                    for i in 0 ..< resizable_count {
-                        first_group = min(first_group, sizingOf(&ctx.elements[resizable[i]], x_axis).shrink)
-                    }
-                    largest: f32 = 0
-                    second_largest: f32 = 0
-                    to_add: f32 = to_distribute
-                    group_count: int = 0
-                    for i in 0 ..< resizable_count {
-                        if sizingOf(&ctx.elements[resizable[i]], x_axis).shrink != first_group { continue }
-                        group_count += 1
-                        child_size: f32 = sizeAxisOf(&ctx.elements[resizable[i]], x_axis)^
-                        if floatEqual(child_size, largest) { continue }
-                        if child_size > largest {
-                            second_largest = largest
-                            largest = child_size
-                        }
-                        if child_size < largest {
-                            second_largest = max(second_largest, child_size)
-                            to_add = second_largest - largest
-                        }
-                    }
-                    to_add = max(to_add, to_distribute / f32(group_count))
-                    for i := 0; i < resizable_count; i += 1 {
-                        child: ^Element = &ctx.elements[resizable[i]]
-                        if sizingOf(child, x_axis).shrink != first_group { continue }
-                        size: ^f32 = sizeAxisOf(child, x_axis)
-                        min_size: f32 = child.min_size.x if x_axis else child.min_size.y
-                        previous: f32 = size^
-                        if floatEqual(size^, largest) {
-                            size^ += to_add
-                            if size^ <= min_size {
-                                size^ = min_size
-                                resizable_count -= 1
-                                resizable[i] = resizable[resizable_count]
-                                i -= 1
-                            }
-                            to_distribute -= size^ - previous
-                        }
-                    }
-                }
+                roomTake(ctx, resizable[:resizable_count], to_distribute, x_axis)
             }
         } else if to_distribute > 0 && grow_count > 0 {
-            // room left: the smallest grow elements grow first, until all are even or at their max
-            for i := 0; i < resizable_count; i += 1 {
-                if sizingOf(&ctx.elements[resizable[i]], x_axis).kind != .GROW {
-                    resizable_count -= 1
-                    resizable[i] = resizable[resizable_count]
-                    i -= 1
-                }
-            }
-            for to_distribute > LAYOUT_EPSILON && resizable_count > 0 {
-                smallest: f32 = INFINITE
-                second_smallest: f32 = INFINITE
-                to_add: f32 = to_distribute
-                for i in 0 ..< resizable_count {
-                    child_size: f32 = sizeAxisOf(&ctx.elements[resizable[i]], x_axis)^
-                    if floatEqual(child_size, smallest) { continue }
-                    if child_size < smallest {
-                        second_smallest = smallest
-                        smallest = child_size
-                    }
-                    if child_size > smallest {
-                        second_smallest = min(second_smallest, child_size)
-                        to_add = second_smallest - smallest
-                    }
-                }
-                to_add = min(to_add, to_distribute / f32(resizable_count))
-                for i := 0; i < resizable_count; i += 1 {
-                    child: ^Element = &ctx.elements[resizable[i]]
-                    size: ^f32 = sizeAxisOf(child, x_axis)
-                    max_size: f32 = sizingOf(child, x_axis).max
-                    previous: f32 = size^
-                    if floatEqual(size^, smallest) {
-                        size^ += to_add
-                        if size^ >= max_size {
-                            size^ = max_size
-                            resizable_count -= 1
-                            resizable[i] = resizable[resizable_count]
-                            i -= 1
-                        }
-                        to_distribute -= size^ - previous
-                    }
-                }
-            }
+            roomGive(ctx, resizable[:resizable_count], to_distribute, x_axis)
         }
     } else {
         // across the layout direction: grow takes all the room, everything stays inside (a clipping container may be exceeded)
@@ -675,6 +793,11 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
         }
     }
 
+    sizeDeeper(ctx, children, x_axis)
+}
+
+@(private)
+sizeDeeper :: #force_inline proc(ctx: ^Context, children: []i32, x_axis: bool) {
     for child_index in children {
         child: ^Element = &ctx.elements[child_index]
         if !child.is_text && child.children_count > 0 {
@@ -834,7 +957,12 @@ heightsPropagate :: proc(ctx: ^Context, index: i32) {
     }
     layout: ^Layout = &element.decl.layout
     padding_y: f32 = layout.padding.top + layout.padding.bottom
-    if layout.direction == .LEFT_TO_RIGHT {
+    if layoutWraps(layout) {
+        lines, _ := linesHeight(ctx, layout, children)
+        element.size.y = min(max(lines + padding_y, layout.size.height.min), layout.size.height.max)
+        // the lines are known only now: it does not get lower than they are
+        if !element.decl.clip.vertical { element.min_size.y = element.size.y }
+    } else if layout.direction == .LEFT_TO_RIGHT {
         for child_index in children {
             child: ^Element = &ctx.elements[child_index]
             if child.decl.absolute.enabled { continue }
@@ -1004,6 +1132,79 @@ transformRectInverse :: proc(transform: Transform, rect: Rect) -> Rect {
     }
 }
 
+// Where the children of a line go along the direction of the layout (all children of a container that does not wrap)
+@(private)
+LinePlace :: struct {
+    content: Vec2,          // the size of the children with their margins and the gaps
+    count: int,             // the children in the flow
+    autos: int,             // their margins along the direction that take the free room
+    start: f32,             // the room before the first
+    step: f32,              // from the end of one to the start of the next
+    auto: f32,              // the room each of `autos` gets
+}
+
+// Adds up the children to the end of the line
+@(private)
+lineMeasure :: proc(ctx: ^Context, layout: ^Layout, children: []i32) -> (line: LinePlace) {
+    row: bool = layout.direction == .LEFT_TO_RIGHT
+    wraps: bool = layoutWraps(layout)
+    ends: PartEdges = {.LEFT, .RIGHT} if row else {.TOP, .BOTTOM}
+    along, across: f32
+    count, autos: int
+    for child_index in children {
+        child: ^Element = &ctx.elements[child_index]
+        if child.decl.absolute.enabled { continue }
+        if wraps && child.line_start && count > 0 { break }
+        margin: Vec2 = marginOf(child)
+        if row {
+            along += child.size.x + margin.x
+            across = max(across, child.size.y + margin.y)
+        } else {
+            along += child.size.y + margin.y
+            across = max(across, child.size.x + margin.x)
+        }
+        count += 1
+        if child.decl.layout.auto_margin != {} { autos += card(child.decl.layout.auto_margin & ends) }
+    }
+    along += f32(max(count - 1, 0)) * layout.gap
+    line.count, line.autos = count, autos
+    line.content = {along, across} if row else {across, along}
+    return
+}
+
+// Shares what the line leaves of `room`: the margins that are auto take it first, then the spread, then the alignment moves all of them
+@(private)
+lineShare :: proc(line: ^LinePlace, layout: ^Layout, room: f32, is_part: bool) {
+    row: bool = layout.direction == .LEFT_TO_RIGHT
+    extra: f32 = room - (line.content.x if row else line.content.y)
+    line.step = layout.gap
+    if line.autos > 0 && extra > 0 {
+        line.auto = extra / f32(line.autos)
+        return
+    }
+    if layout.spread != .NONE {
+        if extra <= 0 || line.count == 0 { return }
+        switch layout.spread {
+        case .NONE:
+        case .BETWEEN: if line.count > 1 { line.step += extra / f32(line.count - 1) }
+        case .AROUND:
+            line.step += extra / f32(line.count)
+            line.start = extra / f32(line.count) * 0.5
+        case .EVENLY:
+            line.step += extra / f32(line.count + 1)
+            line.start = extra / f32(line.count + 1)
+        }
+        return
+    }
+    centered: bool = layout.align.x == .CENTER if row else layout.align.y == .CENTER
+    at_end: bool = layout.align.x == .RIGHT if row else layout.align.y == .BOTTOM
+    if centered { line.start = extra * 0.5 if is_part else max(extra * 0.5, 0) } else if at_end { line.start = max(extra, 0) }
+}
+
+// The part of the free room that is before an element with margins that take it
+@(private)
+autoPart :: proc(before: bool, after: bool) -> f32 { return 0.5 if before && after else (1 if before else 0) }
+
 @(private)
 placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect, root_id: Id, transform: Transform) {
     element: ^Element = &ctx.elements[index]
@@ -1091,52 +1292,35 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     // children: the alignment of the free room, then one after the other
     count: int = int(element.children_count)
     children: []i32 = ctx.children[element.children_start:int(element.children_start) + count]
-    gap_total: f32 = f32(max(element.flow_count - 1, 0)) * layout.gap
-    content: Vec2 = {}
-    if layout.direction == .LEFT_TO_RIGHT {
-        for child_index in children {
-            child: ^Element = &ctx.elements[child_index]
-            if child.decl.absolute.enabled { continue }
-            margin: Vec2 = marginOf(child)
-            content.x += child.size.x + margin.x
-            content.y = max(content.y, child.size.y + margin.y)
-        }
-        content.x += gap_total
-    } else {
-        for child_index in children {
-            child: ^Element = &ctx.elements[child_index]
-            if child.decl.absolute.enabled { continue }
-            margin: Vec2 = marginOf(child)
-            content.x = max(content.x, child.size.x + margin.x)
-            content.y += child.size.y + margin.y
-        }
-        content.y += gap_total
-    }
-    next: Vec2 = {layout.padding.left, layout.padding.top}
+    row: bool = layout.direction == .LEFT_TO_RIGHT
+    wraps: bool = layoutWraps(layout)
+    room: Vec2 = inner - {layout.padding.left + layout.padding.right, layout.padding.top + layout.padding.bottom}
     // parts stay in the middle of a box that is smaller than they and its padding are (a square button with an icon, the knob on the thin line of a slider); other content starts at the padding
     is_part: bool = kind == .PART_BOX || (element.id != 0 && element.decl.draw.part.owner == element.id)
-    if layout.direction == .LEFT_TO_RIGHT {
-        extra: f32 = inner.x - layout.padding.left - layout.padding.right - content.x
-        switch layout.align.x {
-        case .LEFT: extra = 0
-        case .CENTER: extra *= 0.5
-        case .RIGHT:
+    content: Vec2
+    line: LinePlace
+    if wraps {
+        for child_index, i in children {
+            child: ^Element = &ctx.elements[child_index]
+            if child.decl.absolute.enabled || !child.line_start { continue }
+            content.x = max(content.x, lineMeasure(ctx, layout, children[i:]).content.x)
+            content.y += child.line_size + (layout.gap if content.y > 0 else 0)
         }
-        next.x += extra if is_part && layout.align.x == .CENTER else max(0, extra)
     } else {
-        extra: f32 = inner.y - layout.padding.top - layout.padding.bottom - content.y
-        switch layout.align.y {
-        case .TOP: extra = 0
-        case .CENTER: extra *= 0.5
-        case .BOTTOM:
-        }
-        next.y += extra if is_part && layout.align.y == .CENTER else max(0, extra)
+        line = lineMeasure(ctx, layout, children)
+        content = line.content
+        lineShare(&line, layout, room.x if row else room.y, is_part)
     }
     element.content_size = {content.x + layout.padding.left + layout.padding.right, content.y + layout.padding.top + layout.padding.bottom}
     stateOfPlace(ctx, element, shown_screen)
 
+    next: Vec2 = {layout.padding.left, layout.padding.top}
+    if row { next.x += line.start } else { next.y += line.start }
+    line_top: f32 = layout.padding.top
+    line_room: f32 = room.y
+    first_line: bool = true
     scroll: Vec2 = element.decl.clip.offset if clips else {}
-    for child_index in children {
+    for child_index, i in children {
         child: ^Element = &ctx.elements[child_index]
         margin: Padding = child.decl.layout.margin
         margins: Vec2 = {margin.left + margin.right, margin.top + margin.bottom}
@@ -1147,30 +1331,49 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
             placeElement(ctx, child_index, Vec2{rect.x, rect.y} + joined + child.decl.absolute.offset + scroll, child_clip, root_id, child_transform)
             continue
         }
+        if wraps && child.line_start {
+            if !first_line { line_top += line_room + layout.gap }
+            first_line = false
+            line_room = child.line_size
+            line = lineMeasure(ctx, layout, children[i:])
+            lineShare(&line, layout, room.x, is_part)
+            next.x = layout.padding.left + line.start
+        }
+        auto_margin: PartEdges = child.decl.layout.auto_margin
         // across the direction of the layout: the alignment inside of the free room
-        if layout.direction == .LEFT_TO_RIGHT {
-            next.y = layout.padding.top
-            around: f32 = inner.y - layout.padding.top - layout.padding.bottom - child.size.y - margins.y
-            switch layout.align.y {
-            case .TOP:
-            case .CENTER: next.y += around * 0.5
-            case .BOTTOM: next.y += around
+        if row {
+            next.y = line_top
+            around: f32 = line_room - child.size.y - margins.y
+            if auto_margin & {.TOP, .BOTTOM} != {} {
+                next.y += max(around, 0) * autoPart(.TOP in auto_margin, .BOTTOM in auto_margin)
+            } else {
+                switch layout.align.y {
+                case .TOP:
+                case .CENTER: next.y += around * 0.5
+                case .BOTTOM: next.y += around
+                }
             }
+            if .LEFT in auto_margin { next.x += line.auto }
         } else {
             next.x = layout.padding.left
-            around: f32 = inner.x - layout.padding.left - layout.padding.right - child.size.x - margins.x
-            switch layout.align.x {
-            case .LEFT:
-            case .CENTER: next.x += around * 0.5
-            case .RIGHT: next.x += around
+            around: f32 = room.x - child.size.x - margins.x
+            if auto_margin & {.LEFT, .RIGHT} != {} {
+                next.x += max(around, 0) * autoPart(.LEFT in auto_margin, .RIGHT in auto_margin)
+            } else {
+                switch layout.align.x {
+                case .LEFT:
+                case .CENTER: next.x += around * 0.5
+                case .RIGHT: next.x += around
+                }
             }
+            if .TOP in auto_margin { next.y += line.auto }
         }
         child_position: Vec2 = {rect.x + next.x + margin.left + scroll.x, rect.y + next.y + margin.top + scroll.y}
         placeElement(ctx, child_index, child_position, child_clip, root_id, child_transform)
-        if layout.direction == .LEFT_TO_RIGHT {
-            next.x += child.size.x + margins.x + layout.gap
+        if row {
+            next.x += child.size.x + margins.x + line.step + (line.auto if .RIGHT in auto_margin else 0)
         } else {
-            next.y += child.size.y + margins.y + layout.gap
+            next.y += child.size.y + margins.y + line.step + (line.auto if .BOTTOM in auto_margin else 0)
         }
     }
 

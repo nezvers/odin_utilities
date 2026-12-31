@@ -702,7 +702,14 @@ rowStyle :: proc(node: ^Node) -> (style: ui.BoxStyle, ok: bool) {
     layout: ui.Layout
     ok = true
     if argument := ArgumentFind(node.call, 1, "layout"); argument != nil { ok = LiteralInto(layout, argument) && !layout.narrow }
-    style = {direction = .HORIZONTAL if node.procedure == "UiRow" else .VERTICAL, width = layout.size.width, height = layout.size.height, padding = layout.padding, margin = layout.margin, gap = layout.gap}
+    style = {direction = .HORIZONTAL if node.procedure == "UiRow" else .VERTICAL, width = layout.size.width, height = layout.size.height, padding = layout.padding, margin = layout.margin, gap = layout.gap, auto_margin = layout.auto_margin}
+    if layout.wrap { style.wrap = .YES }
+    switch layout.spread {
+    case .NONE:
+    case .BETWEEN: style.spread = .BETWEEN
+    case .AROUND: style.spread = .AROUND
+    case .EVENLY: style.spread = .EVENLY
+    }
     switch layout.align.x {
     case .LEFT:
     case .CENTER: style.align_x = .CENTER

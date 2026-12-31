@@ -4024,6 +4024,139 @@ test_margins_place_children_as_css_does :: proc(t: ^testing.T) {
     testing.expect_value(t, harness.ctx.problems, Problems{})
 }
 
+// Boxes in a box, and where each has to be
+@(private = "file")
+PlacedBox :: struct { layout: Layout, rect: Rect }
+@(private = "file")
+PlacedCase :: struct { name: string, parent: PlacedBox, children: []PlacedBox }
+
+@(private = "file")
+expectPlaced :: proc(t: ^testing.T, cases: []PlacedCase) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    for entry in cases {
+        frame(harness)
+        ElementOpen(&harness.ctx, {id = 10, layout = entry.parent.layout})
+        for child, i in entry.children {
+            ElementOpen(&harness.ctx, {id = Id(11 + i), layout = child.layout})
+            ElementClose(&harness.ctx)
+        }
+        ElementClose(&harness.ctx)
+        UiEnd(&harness.ctx)
+        parent, _ := UiElementRect(&harness.ctx, 10)
+        testing.expectf(t, parent == entry.parent.rect, "%s: %v", entry.name, parent)
+        for child, i in entry.children {
+            rect, _ := UiElementRect(&harness.ctx, Id(11 + i))
+            off: Rect = rect - child.rect
+            testing.expectf(t, max(abs(off.x), abs(off.y), abs(off.z), abs(off.w)) < 0.01, "%s, child %d: %v, not %v", entry.name, i, rect, child.rect)
+        }
+    }
+    testing.expect_value(t, harness.ctx.problems, Problems{})
+}
+
+// The numbers are the ones of Chrome for the same boxes (`justify-content` and `margin: auto`)
+@(test)
+test_the_room_that_is_left_is_spread_as_css_does :: proc(t: ^testing.T) {
+    box :: proc(width: f32 = 40, height: f32 = 20, auto_margin: PartEdges = {}) -> Layout { return {size = {Fixed(width), Fixed(height)}, auto_margin = auto_margin} }
+    room: Size = {Fixed(200), Fixed(100)}
+    row: LayoutDirection = .LEFT_TO_RIGHT
+    expectPlaced(t, {
+        {"between", {{size = room, direction = row, padding = PaddingAll(10), spread = .BETWEEN}, {0, 0, 200, 100}}, {{box(), {10, 10, 40, 20}}, {box(30), {95, 10, 30, 20}}, {box(20), {170, 10, 20, 20}}}},
+        {"between, one grows", {{size = room, direction = row, gap = 10, spread = .BETWEEN}, {0, 0, 200, 100}}, {{box(), {0, 0, 40, 20}}, {{size = {Grow(), Fixed(20)}}, {50, 0, 150, 20}}}},
+        {"between, one child", {{size = room, direction = row, spread = .BETWEEN}, {0, 0, 200, 100}}, {{box(), {0, 0, 40, 20}}}},
+        {"around", {{size = room, direction = row, spread = .AROUND}, {0, 0, 200, 100}}, {{box(), {30, 0, 40, 20}}, {box(), {130, 0, 40, 20}}}},
+        {"evenly", {{size = room, direction = row, gap = 6, spread = .EVENLY}, {0, 0, 200, 100}}, {{box(), {38, 0, 40, 20}}, {box(), {122, 0, 40, 20}}}},
+        {"between, too much", {{size = room, direction = row, spread = .BETWEEN}, {0, 0, 200, 100}}, {{box(150), {0, 0, 150, 20}}, {box(150), {150, 0, 150, 20}}}},
+        {"between, a column", {{size = room, align = {.CENTER, .TOP}, spread = .BETWEEN}, {0, 0, 200, 100}}, {{box(), {80, 0, 40, 20}}, {box(40, 30), {80, 70, 40, 30}}}},
+        {"auto, all sides", {{size = room, direction = row}, {0, 0, 200, 100}}, {{box(auto_margin = {.LEFT, .TOP, .RIGHT, .BOTTOM}), {80, 40, 40, 20}}}},
+        {"auto, left", {{size = room, direction = row, gap = 10, align = {.LEFT, .CENTER}}, {0, 0, 200, 100}}, {{box(), {0, 40, 40, 20}}, {box(auto_margin = {.LEFT}), {110, 40, 40, 20}}, {box(), {160, 40, 40, 20}}}},
+        {"auto before the spread", {{size = room, direction = row, spread = .BETWEEN}, {0, 0, 200, 100}}, {{box(), {0, 0, 40, 20}}, {box(auto_margin = {.RIGHT}), {40, 0, 40, 20}}, {box(), {120, 0, 40, 20}}, {box(), {160, 0, 40, 20}}}},
+        {"auto, a column", {{size = room}, {0, 0, 200, 100}}, {{box(auto_margin = {.LEFT, .RIGHT}), {80, 0, 40, 20}}, {box(auto_margin = {.LEFT, .TOP}), {160, 80, 40, 20}}}},
+        {"auto, a page of a greatest width", {{size = room}, {0, 0, 200, 100}}, {{{size = {Grow(0, 120), Fixed(20)}, auto_margin = {.LEFT, .RIGHT}}, {40, 0, 120, 20}}}},
+        {"auto, too wide", {{size = room}, {0, 0, 200, 100}}, {{box(240, 20, {.LEFT, .RIGHT}), {0, 0, 240, 20}}}},
+    })
+}
+
+// The numbers are the ones of Chrome for the same boxes (`flex-wrap: wrap`), but for the shares in percent: see `Layout.wrap`
+@(test)
+test_a_row_wraps_as_css_does :: proc(t: ^testing.T) {
+    box :: proc(width: f32, height: f32 = 20, auto_margin: PartEdges = {}, margin: Padding = {}) -> Layout { return {size = {Fixed(width), Fixed(height)}, auto_margin = auto_margin, margin = margin} }
+    wide: Size = {width = Fixed(200)}
+    room: Size = {Fixed(200), Fixed(100)}
+    row: LayoutDirection = .LEFT_TO_RIGHT
+    grows: Layout = {size = {Grow(60), Fixed(20)}}
+    quarter: Layout = {size = {Percent(0.25), Fixed(20)}}
+    expectPlaced(t, {
+        {"wrap", {{size = wide, direction = row, wrap = true, gap = 10}, {0, 0, 200, 60}}, {{box(90), {0, 0, 90, 20}}, {box(90), {100, 0, 90, 20}}, {box(90, 30), {0, 30, 90, 30}}, {box(50), {100, 30, 50, 20}}}},
+        {"lines share the height", {{size = room, direction = row, wrap = true, gap = 10, align = {.LEFT, .CENTER}}, {0, 0, 200, 100}}, {{box(120), {0, 10, 120, 20}}, {box(120, 30), {0, 60, 120, 30}}, {box(60, 10), {130, 70, 60, 10}}}},
+        {"each line grows", {{size = wide, direction = row, wrap = true, gap = 10}, {0, 0, 200, 50}}, {{grows, {0, 0, 60, 20}}, {grows, {70, 0, 60, 20}}, {grows, {140, 0, 60, 20}}, {grows, {0, 30, 95, 20}}, {grows, {105, 30, 95, 20}}}},
+        {"each line spreads", {{size = wide, direction = row, wrap = true, gap = 10, spread = .BETWEEN}, {0, 0, 200, 50}}, {{box(80), {0, 0, 80, 20}}, {box(80), {120, 0, 80, 20}}, {box(80), {0, 30, 80, 20}}}},
+        {"auto margins", {{size = wide, direction = row, wrap = true}, {0, 0, 200, 40}}, {{box(80), {0, 0, 80, 20}}, {box(80, 20, {.LEFT}), {120, 0, 80, 20}}, {box(80, 20, {.LEFT, .RIGHT}), {60, 20, 80, 20}}}},
+        {"margins", {{size = wide, direction = row, wrap = true, padding = PaddingAll(5)}, {0, 0, 200, 70}}, {{box(80, margin = PaddingAll(5)), {10, 10, 80, 20}}, {box(80, margin = PaddingAll(5)), {100, 10, 80, 20}}, {box(80, margin = PaddingAll(5)), {10, 40, 80, 20}}}},
+        {"one as high as its line", {{size = room, direction = row, wrap = true, gap = 10}, {0, 0, 200, 100}}, {{{size = {Fixed(120), Grow(20)}}, {0, 0, 120, 45}}, {box(120), {0, 55, 120, 20}}}},
+        {"one too wide", {{size = wide, direction = row, wrap = true}, {0, 0, 200, 60}}, {{box(40), {0, 0, 40, 20}}, {box(240), {0, 20, 240, 20}}, {box(40), {0, 40, 40, 20}}}},
+        {"four quarters fill a line", {{size = wide, direction = row, wrap = true, gap = 8}, {0, 0, 200, 48}}, {{quarter, {0, 0, 44, 20}}, {quarter, {52, 0, 44, 20}}, {quarter, {104, 0, 44, 20}}, {quarter, {156, 0, 44, 20}}, {quarter, {0, 28, 44, 20}}}},
+        {"nothing to wrap", {{size = wide, direction = row, wrap = true, gap = 8}, {0, 0, 200, 20}}, {{box(40), {0, 0, 40, 20}}}},
+    })
+}
+
+// What is around the row: a column that fits counts the lines, a text wraps before the lines break, a child of its own place is in no line, and a scrolling box knows how far it goes
+@(test)
+test_the_lines_of_a_row_make_what_holds_it_higher :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    frame(harness)
+    ctx: ^Context = &harness.ctx
+    ElementOpen(ctx, {id = 10, layout = {size = {width = Fixed(100)}}, clip = {vertical = true}})
+    ElementOpen(ctx, {id = 11, layout = {size = {width = Grow()}, direction = .LEFT_TO_RIGHT, wrap = true, gap = 4}})
+    for i in 0 ..< 5 {
+        ElementOpen(ctx, {id = Id(20 + i), layout = {size = {Fixed(30), Fixed(10)}}})
+        ElementClose(ctx)
+    }
+    ElementOpen(ctx, {id = 30, layout = {size = {Fixed(90), Fixed(90)}}, absolute = {enabled = true}})
+    ElementClose(ctx)
+    ElementClose(ctx)
+    ElementOpen(ctx, {id = 12, layout = {size = {Fixed(10), Fixed(10)}}})
+    ElementClose(ctx)
+    ElementClose(ctx)
+    UiEnd(ctx)
+    inner, _ := UiElementRect(ctx, 11)
+    testing.expect_value(t, inner, Rect{0, 0, 100, 24})
+    last, _ := UiElementRect(ctx, 24)
+    testing.expect_value(t, last, Rect{34, 14, 30, 10})
+    after, _ := UiElementRect(ctx, 12)
+    testing.expect_value(t, after, Rect{0, 24, 10, 10})
+}
+
+@(test)
+test_a_style_spreads_wraps_and_centers :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    @(static, rodata) page := BoxStyle{direction = .HORIZONTAL, wrap = .YES, spread = .BETWEEN, width = {kind = .FIXED, min = 100, max = 100}, zero = {.GAP, .PADDING}}
+    @(static, rodata) item := BoxStyle{width = {kind = .FIXED, min = 40, max = 40}, height = {kind = .FIXED, min = 10, max = 10}, auto_margin = {.LEFT, .RIGHT}}
+    @(static, rodata) plain := BoxStyle{zero = {.AUTO_MARGIN}}
+    @(static, rodata) sign := IconStyle{size = 10, auto_margin = {.LEFT}}
+    frame(harness)
+    if UiContainer(&harness.ctx, "page", &page) {
+        if UiContainer(&harness.ctx, "a", &plain, &item) {}
+        if UiContainer(&harness.ctx, "b", &plain, &item) {}
+        if UiContainer(&harness.ctx, "c", &item) {}
+        UiPicture(&harness.ctx, "sign", .FOLDER, &sign)
+    }
+    UiEnd(&harness.ctx)
+    // the third line of room is in three equal shares: two at the box, one before the sign
+    third: f32 = 50.0 / 3
+    rects: [5]Rect = {{0, 0, 100, 20}, {0, 0, 40, 10}, {60, 0, 40, 10}, {third, 10, 40, 10}, {90, 10, 10, 10}}
+    first: int = harness.ctx.element_count - len(rects)
+    for wanted, i in rects {
+        off: Rect = harness.ctx.elements[first + i].rect - wanted
+        testing.expectf(t, max(abs(off.x), abs(off.y), abs(off.z), abs(off.w)) < 0.01, "%d: %v, not %v", i, harness.ctx.elements[first + i].rect, wanted)
+    }
+}
+
 @(test)
 test_a_style_gives_a_box_a_text_and_a_line_their_margins :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
