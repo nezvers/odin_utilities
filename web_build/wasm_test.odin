@@ -4,6 +4,7 @@ package web_build
 import "core:fmt"
 import "core:os"
 import "core:testing"
+import dirs "../make_directories"
 
 @(test)
 test_a_wasm_binary_is_read_for_its_imports_and_exports :: proc(t: ^testing.T) {
@@ -40,7 +41,7 @@ test_a_freestanding_module_is_built_and_checked :: proc(t: ^testing.T) {
     if temp_error != nil { testing.fail_now(t, "no temp directory") }
     directory: string = fmt.tprintf("%s/odin_utilities_wasm_build_test_%d", temp, os.get_pid())
     os.remove_all(directory)
-    os.make_directory_all(directory)
+    dirs.DirsMake(directory)
     defer os.remove_all(directory)
     source :: `package module
 
@@ -66,7 +67,7 @@ run :: proc "c" (value: u32) {
     refused: WasmBuildResult = WasmBuild({source_directory = directory, output = output, allowed_import_modules = {"spacetime_10.0"}})
     testing.expect(t, !refused.ok && refused.message == "the module imports host_functions.host_log, which the host does not offer")
     broken_directory: string = fmt.tprintf("%s/broken", directory)
-    os.make_directory_all(broken_directory)
+    dirs.DirsMake(broken_directory)
     broken_write := os.write_entire_file(fmt.tprintf("%s/broken.odin", broken_directory), "package broken\nthis is not odin\n")
     testing.expect_value(t, broken_write, nil)
     broken: WasmBuildResult = WasmBuild({source_directory = broken_directory, output = output})

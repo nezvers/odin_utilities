@@ -4,6 +4,7 @@ package web_build
 import "core:fmt"
 import "core:os"
 import "core:testing"
+import dirs "../make_directories"
 
 // Read a whole file. The bytes are allocated with `allocator`
 ResourceLoadFile :: proc(path: string, allocator := context.allocator) -> (data: []byte, ok: bool) {
@@ -20,7 +21,7 @@ test_load_from_disk_then_embedded_then_nothing :: proc(t: ^testing.T) {
         testing.fail_now(t, "no temp directory")
     }
     directory: string = fmt.tprintf("%s/odin_utilities_resource_test_%d", temp, os.get_pid())
-    os.make_directory_all(fmt.tprintf("%s/sub", directory))
+    dirs.DirsMake(fmt.tprintf("%s/sub", directory))
     defer os.remove_all(directory)
     testing.expect_value(t, os.write_entire_file(fmt.tprintf("%s/sub/disk.txt", directory), "from disk"), nil)
 

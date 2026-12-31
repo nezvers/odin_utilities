@@ -16,6 +16,7 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 import "core:thread"
+import dirs "../make_directories"
 import browser_drive "../browser_automation"
 import web_serve "../web_file_server"
 
@@ -153,7 +154,7 @@ checkTinyPage :: proc(t: ^testing.T, name: string, imports_js: string, browser: 
     if temp_error != nil { return {}, false }
     directory: string = fmt.tprintf("%s/odin_utilities_web_build_check_%s", temp, name)
     os.remove_all(directory)
-    os.make_directory_all(directory)
+    dirs.DirsMake(directory)
     source :: `package tiny
 
 init :: proc() {}
