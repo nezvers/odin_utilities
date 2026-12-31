@@ -1,8 +1,10 @@
 #+build !js
 package render_scene
 
+import "core:fmt"
 import "core:math"
 import "core:testing"
+import "core:time"
 import rlight "../lighting"
 
 @(private="file")
@@ -281,4 +283,67 @@ lightTilesTest :: proc(t: ^testing.T) {
     testing.expect_value(t, texels[44 * SKY_WIDTH + 79][0], 1)
     frame.light_tiles_off = true
     testing.expect_value(t, LightTilesMake(frame, 1280, 720, false, texels).size, 0)
+}
+
+// The tile masks keep every pixel a spot can light: points inside its cone, projected, sit in tiles that hold its bit
+@(test)
+lightTilesSpotTest :: proc(t: ^testing.T) {
+    sky: Sky
+    pixels: [][4]f32 = make([][4]f32, SKY_WIDTH * SKY_HEIGHT)
+    defer delete(pixels)
+    SkyInit(&sky, pixels)
+    view: View = {eye = {0, 0, 0}, right = {1, 0, 0}, up = {0, 1, 0}, back = {0, 0, 1}, fov = 1.0, near = 0.1, far = 100}
+    frame: Frame = FrameMake(view, SETTINGS_DEFAULT, &sky)
+    texels: [][4]f32 = make([][4]f32, SKY_WIDTH * TILES_ROWS_MAX)
+    defer delete(texels)
+    spot: Light = {position = {1, 0.5, -3}, range = 4, direction = {0.6, -0.3, -1}, inner = 0.2, outer = 0.5, color = {1, 1, 1}}
+    _ = FrameLightAdd(&frame, spot)
+    for _ in 0 ..< TILES_MIN_LIGHTS { _ = FrameLightAdd(&frame, Light{position = {50, 50, 50}, range = 1}) }
+    tiles: LightTiles = LightTilesMake(frame, 1280, 720, false, texels)
+    axis: Vec3 = normalize(spot.direction)
+    side: Vec3 = normalize(cross(axis, {0, 1, 0}))
+    other: Vec3 = cross(axis, side)
+    tan_y: f32 = frame.tan_half_fov
+    tan_x: f32 = tan_y * 1280.0 / 720.0
+    checked, missed: int
+    for ai in 0 ..< 8 {
+        for ri in 1 ..= 5 {
+            for di in 1 ..= 8 {
+                angle: f32 = f32(ai) * math.PI / 4
+                off: f32 = spot.outer * f32(ri) / 5
+                dist: f32 = spot.range * f32(di) / 8
+                dir: Vec3 = normalize(axis * math.cos(off) + (side * math.cos(angle) + other * math.sin(angle)) * math.sin(off))
+                p: Vec3 = spot.position + dir * dist
+                z: f32 = -p.z
+                if z <= frame.near { continue }
+                px: int = int((p.x / z / tan_x * 0.5 + 0.5) * 1280)
+                py: int = int((0.5 - p.y / z / tan_y * 0.5) * 720)
+                if px < 0 || px >= 1280 || py < 0 || py >= 720 { continue }
+                checked += 1
+                if int(texels[(py / tiles.size) * SKY_WIDTH + px / tiles.size][0]) & 1 == 0 { missed += 1 }
+            }
+        }
+    }
+    testing.expect(t, checked > 100)
+    testing.expect_value(t, missed, 0)
+}
+
+// The cull of 64 lights at 4K stays far below a frame
+@(test)
+lightTilesTimeTest :: proc(t: ^testing.T) {
+    sky: Sky
+    pixels: [][4]f32 = make([][4]f32, SKY_WIDTH * SKY_HEIGHT)
+    defer delete(pixels)
+    SkyInit(&sky, pixels)
+    view: View = {eye = {0, 2, 8}, right = {1, 0, 0}, up = {0, 1, 0}, back = {0, 0, 1}, fov = 0.8, near = 0.1, far = 100}
+    frame: Frame = FrameMake(view, SETTINGS_DEFAULT, &sky)
+    texels: [][4]f32 = make([][4]f32, SKY_WIDTH * TILES_ROWS_MAX)
+    defer delete(texels)
+    for i in 0 ..< LIGHTS_MAX { _ = FrameLightAdd(&frame, Light{position = {f32(i % 8) - 3.5, 1, -f32(i / 8)}, range = 6}) }
+    start: time.Tick = time.tick_now()
+    runs :: 20
+    for _ in 0 ..< runs { _ = LightTilesMake(frame, 3840, 2160, false, texels) }
+    per: f64 = time.duration_milliseconds(time.tick_since(start)) / runs
+    fmt.printfln("[light tiles] 64 lights at 3840 x 2160: %.3f ms a frame", per)
+    testing.expect(t, per < 5.0)
 }
