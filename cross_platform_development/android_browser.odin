@@ -296,10 +296,22 @@ function measure() {
     if (n === 0) { first = now; }
     n += 1;
     if (n < 91 && now - first < 4000) { w.requestAnimationFrame(step); return; }
+    var canvas = w.document.getElementById("webgl-canvas");
+    if (canvas) { fetch("/@MARK@?canvas=" + canvas.width + "x" + canvas.height + "@" + w.devicePixelRatio); }
     fetch("/@MARK@?frames=" + ((now - first) / (n - 1)).toFixed(2));
   }
   w.requestAnimationFrame(step);
 }
+// DEMO_PHONE_DPR=1 renders the page at fewer pixels (the phone's ratio is 3: 9 times the pixels of 1), to tell a page that waits for the fill rate from one that waits for the CPU
+var dprTimer = setInterval(function () {
+  try {
+    var w = document.getElementById("page").contentWindow;
+    if (w.__dprSet || w.location.href.indexOf("index.html") < 0) { return; }
+    w.__dprSet = true;
+    Object.defineProperty(w, "devicePixelRatio", { value: @DPR@ });
+    clearInterval(dprTimer);
+  } catch (e) {}
+}, 5);
 @HOOK@
 </script></body></html>
 `
@@ -328,13 +340,16 @@ setInterval(function () {
     with_hook, _ := strings.replace_all(text, "@HOOK@", hook if console_until != "" else "", context.temp_allocator)
     with_until, _ := strings.replace_all(with_hook, "@UNTIL@", console_until, context.temp_allocator)
     marked, _ := strings.replace_all(with_until, "@MARK@", PAGE_CHECK_MARK, context.temp_allocator)
-    limited, _ := strings.replace_all(marked, "@LIMIT@", fmt.tprintf("%d", timeout_ms), context.temp_allocator)
+    dpr_env: string = os.get_env("DEMO_PHONE_DPR", context.temp_allocator)
+    with_dpr, _ := strings.replace_all(marked, "@DPR@", dpr_env if dpr_env != "" else "w.devicePixelRatio", context.temp_allocator)
+    limited, _ := strings.replace_all(with_dpr, "@LIMIT@", fmt.tprintf("%d", timeout_ms), context.temp_allocator)
     return limited
 }
 
 // What the page said: the server of the check sees the request `/ODIN_PAGE_CHECK?started` or `?failed`
 Page_Report :: struct {
     state:      int,    // 0 nothing yet, 1 started, 2 failed (atomic: the server runs on its own thread)
+    canvas:     [48]u8, // "<width>x<height>@<device pixel ratio>" of the page's canvas, what it renders at (written before frame_x100, which is the flag that it is there)
     frame_x100: int,    // the average frame time of the page in hundredths of a millisecond, 0 until the wrapper has measured it (atomic)
     log_done:   int,    // 1 when the console log is complete: a page whose scripts end in a few frames sends it before it says it started, so it is a flag of its own
     log:        [65536]u8, // what the page printed, in the pieces `?log=` brought (written by the server's thread before state 3, read after it)
@@ -381,6 +396,9 @@ pageReport :: proc(target: string, user: rawptr) {
     if target == "/" + PAGE_CHECK_MARK + "?failed" { sync.atomic_store(&report.state, 2) }
     if piece, found := strings.substring_from(target, len("/" + PAGE_CHECK_MARK + "?log=")); found && strings.has_prefix(target, "/" + PAGE_CHECK_MARK + "?log=") {
         report.log_length = PercentDecodeInto(report.log[:], report.log_length, piece)
+    }
+    if value, found := strings.substring_from(target, len("/" + PAGE_CHECK_MARK + "?canvas=")); found && strings.has_prefix(target, "/" + PAGE_CHECK_MARK + "?canvas=") {
+        PercentDecodeInto(report.canvas[:], 0, value)
     }
     if value, found := strings.substring_from(target, len("/" + PAGE_CHECK_MARK + "?frames=")); found && strings.has_prefix(target, "/" + PAGE_CHECK_MARK + "?frames=") {
         ms, _ := strconv.parse_f32(value)
@@ -490,6 +508,7 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
                 time.sleep(250 * time.Millisecond)
             }
             frame_ms: f32 = f32(sync.atomic_load(&said.frame_x100)) / 100
+            canvas: string = strings.clone_from_cstring(cstring(raw_data(said.canvas[:])), context.temp_allocator)
             path: string = picture if picture != "" else fmt.tprintf("%s/odin_page_%d.png", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
             AndroidRun(adb, device.serial, "shell", "screencap", "-p", "/sdcard/odin_page.png")
             AndroidRun(adb, device.serial, "pull", "/sdcard/odin_page.png", path)
@@ -505,7 +524,7 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
             if stored.frame_ms > 0 && frame_ms > stored.frame_ms * PAGE_FRAME_SLOWER + PAGE_FRAME_SLACK_MS {
                 return false, fmt.tprintf("the page is slower than before: %.1f ms per frame, the stored value is %.1f ms (up to %.1f ms is allowed)", frame_ms, stored.frame_ms, stored.frame_ms * PAGE_FRAME_SLOWER + PAGE_FRAME_SLACK_MS), now
             }
-            summary: string = fmt.tprintf("the page started in Firefox on the phone; %d or more colours, %.4f of the area drawn, %.2f of the stored cells, %.1f ms per frame", colors, now.share, kept, frame_ms)
+            summary: string = fmt.tprintf("the page started in Firefox on the phone; %d or more colours, %.4f of the area drawn, %.2f of the stored cells, %.1f ms per frame, canvas %s", colors, now.share, kept, frame_ms, canvas)
             if touch {
                 touched, said_touch := AndroidTouchMenu(adb, device, path)
                 if !touched { return false, said_touch, now }
