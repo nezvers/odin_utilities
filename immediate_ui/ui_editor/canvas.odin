@@ -361,6 +361,7 @@ canvasMarks :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         }
         if rect, found := selectionRect(editor); found {
             shown: ui.Rect = CanvasToWindow(editor, rect)
+            marginMark(editor, painter, rect)
             outline(painter, {shown.x - 1, shown.y - 1, shown.z + 2, shown.w + 2}, 2, theme.accent)
             // a line of the ground around it, else it is not seen on something with the accent color
             outline(painter, {shown.x - 2, shown.y - 2, shown.z + 4, shown.w + 4}, 1, theme.background)
@@ -380,6 +381,23 @@ canvasMarks :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
             ui_default.TextCentered(painter, text, tag, size, theme.accent_text)
         }
     }
+}
+
+// The free room around the selection, tinted
+@(private)
+marginMark :: proc(editor: ^Editor, painter: ^ui_default.Painter, rect: ui.Rect) {
+    part, ok := SelectedPart(editor)
+    if !ok || part.element == NODE_NONE { return }
+    margin: ui.Padding = editor.canvas.elements[part.element].decl.layout.margin
+    margin = {max(margin.left, 0), max(margin.right, 0), max(margin.top, 0), max(margin.bottom, 0)}
+    if margin == {} { return }
+    color: ui.Color = painter.theme.warning
+    color.a = 70
+    width: f32 = rect.z + margin.left + margin.right
+    painter.fill_rect(painter, CanvasToWindow(editor, {rect.x - margin.left, rect.y - margin.top, width, margin.top}), color)
+    painter.fill_rect(painter, CanvasToWindow(editor, {rect.x - margin.left, rect.y + rect.w, width, margin.bottom}), color)
+    painter.fill_rect(painter, CanvasToWindow(editor, {rect.x - margin.left, rect.y, margin.left, rect.w}), color)
+    painter.fill_rect(painter, CanvasToWindow(editor, {rect.x + rect.z, rect.y, margin.right, rect.w}), color)
 }
 
 // Where a drop would put the dragged element

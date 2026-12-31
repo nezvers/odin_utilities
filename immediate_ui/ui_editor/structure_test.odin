@@ -166,6 +166,36 @@ test_elements_are_wrapped_moved_and_copied :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_a_row_gets_a_style_when_it_needs_one :: proc(t: ^testing.T) {
+    bed: Bed
+    bedMake(&bed)
+    defer bedFree(&bed)
+    // around an element: a box without a name, so the paths of what is in it stay
+    testing.expect_value(t, NodeWrap(bed.document, &bed.history, at(&bed, "card", "title"), at(&bed, "card", "title"), boxText(bed.document, LayoutFind(bed.document, "L"))), StructureError.NONE)
+    testing.expect_value(t, boxStyled(bed.document, &bed.history, "L", false, 6), StructureError.NONE)
+    testing.expect(t, strings.contains(bed.document.source, "COLUMN := ui.BoxStyle{direction = .VERTICAL, gap = 6}\n\n//ui:layout"), bed.document.source)
+    testing.expect(t, strings.contains(bed.document.source, "        if ui.UiContainer(ctx, \"\", style = &COLUMN) {\n            // the title of it all\n"), bed.document.source)
+    box: int = nodeFrom(bed.document, LayoutFind(bed.document, "L"), bed.history.place)
+    testing.expect_value(t, NodeTitle(&bed.document.nodes[box]), "Column")
+    testing.expect_value(t, NodeRename(bed.document, &bed.history, box, "head"), StructureError.NONE)
+    testing.expect(t, strings.contains(bed.document.source, "ui.UiContainer(ctx, \"head\", style = &COLUMN)"), bed.document.source)
+    testing.expect(t, Undo(bed.document, &bed.history) && Undo(bed.document, &bed.history))
+    testing.expect(t, bed.document.source == SOURCE, bed.document.source)
+    // the row that is there already: its gap is the one of the theme until now
+    row: int = kindAt(&bed, at(&bed, "card"), .CONTAINER)
+    style_name, error := rowToBox(bed.document, &bed.history, LayoutFind(bed.document, "L"), row, 5)
+    testing.expect_value(t, error, StructureError.NONE)
+    testing.expect_value(t, style_name, "ROW")
+    expectStep(t, &bed, .NONE, "ROW := ui.BoxStyle{direction = .HORIZONTAL, gap = 5}\n\n//ui:layout")
+    // with what it says of its layout
+    testing.expect_value(t, ArgumentSet(bed.document, &bed.history, row, 1, "layout", "{exact = true, padding = {1, 2, 3, 4}, align = {y = .CENTER}, size = {ui.Grow(), {}}}"), StructureError.NONE)
+    _, error = rowToBox(bed.document, &bed.history, LayoutFind(bed.document, "L"), row, 5)
+    testing.expect_value(t, error, StructureError.NONE)
+    testing.expect(t, strings.contains(bed.document.source, "ROW := ui.BoxStyle{direction = .HORIZONTAL, align_y = .CENTER, zero = {.GAP}, width = {kind = .GROW}, padding = {left = 1, right = 2, top = 3, bottom = 4}}"), bed.document.source)
+    testing.expect(t, strings.contains(bed.document.source, "if ui.UiContainer(ctx, \"\", style = &ROW) {"), bed.document.source)
+}
+
+@(test)
 test_a_container_changes_its_direction_and_a_style_is_made :: proc(t: ^testing.T) {
     bed: Bed
     bedMake(&bed)

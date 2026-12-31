@@ -81,7 +81,7 @@ test_a_property_says_who_gives_it :: proc(t: ^testing.T) {
     testing.expect_value(t, label.path, "label")
     testing.expect_value(t, label.style_name, "LOGIN")
     expectOrigin(t, login, "fill", "{role = .ACCENT}", .OWN)
-    expectOrigin(t, login, "width", "ui.Fixed(120)", .OWN)
+    expectOrigin(t, login, "width", "{kind = .FIXED, min = 120, max = 120}", .OWN)
     expectOrigin(t, login, "direction", ".HORIZONTAL", .SHARED)
     expectOrigin(t, login, "radius", "0", .DEFAULT)
     expectOrigin(t, label, "ink", "{role = .ACCENT_TEXT}", .OWN)
@@ -124,7 +124,14 @@ test_a_property_is_set_reset_and_set_to_zero :: proc(t: ^testing.T) {
     step(t, bench, partAt(bench, false, "card", "actions", "cancel"), "states.HOVER.fill", ui.Paint{role = .DANGER}, "box = {states = #partial {.HOVER = {fill = {role = .DANGER}}}}")
     expectOrigin(t, partAt(bench, false, "card", "actions", "cancel"), "states.HOVER.fill", "{role = .DANGER}", .OWN)
     step(t, bench, partAt(bench, false, "card", "actions", "cancel"), "states.PRESS.fill", ui.Paint{color = {1, 2, 3, 255}}, "{.HOVER = {fill = {role = .DANGER}}, .PRESS = {fill = {color = {1, 2, 3, 255}}}}")
-    steps = 6
+    // no call: the style is a constant of the program
+    step(t, bench, partAt(bench, false, "card", "actions", "cancel"), "width", ui.Fixed(90), "width = {kind = .FIXED, min = 90, max = 90}")
+    // the margin of a text, and one that is none on purpose
+    step(t, bench, partAt(bench, true, "card", "actions", "cancel"), "margin", ui.Padding{left = 3, right = -2}, "label = {size = 18, margin = {left = 3, right = -2}}")
+    step(t, bench, partAt(bench, true, "card", "actions", "cancel"), "margin", ui.Padding{}, "label = {size = 18, zero = {.MARGIN}}")
+    expectOrigin(t, partAt(bench, true, "card", "actions", "cancel"), "margin", "{}", .OWN)
+    testing.expect(t, StylePropertyReset(bench.document, &bench.history, "CANCEL", "label", "margin"))
+    steps = 10
     testing.expect(t, StylePropertyReset(bench.document, &bench.history, "CARD", "", "padding"))
     show(bench)
     expectOrigin(t, partAt(bench, false, "card"), "padding", "{}", .DEFAULT)

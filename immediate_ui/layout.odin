@@ -169,11 +169,12 @@ ElementClose :: proc(ctx: ^Context) {
             ctx.children_count += 1
             if child.decl.absolute.enabled { continue }
             flow_count += 1
-            element.size.x += child.size.x
-            element.size.y = max(element.size.y, child.size.y + padding_y)
+            margin: Vec2 = marginOf(child)
+            element.size.x += child.size.x + margin.x
+            element.size.y = max(element.size.y, child.size.y + margin.y + padding_y)
             // a clipping container can shrink, so what its children need does not count
-            if !clip_horizontal { element.min_size.x += child.min_size.x }
-            if !clip_vertical { element.min_size.y = max(element.min_size.y, child.min_size.y + padding_y) }
+            if !clip_horizontal { element.min_size.x += child.min_size.x + margin.x }
+            if !clip_vertical { element.min_size.y = max(element.min_size.y, child.min_size.y + margin.y + padding_y) }
         }
         gap: f32 = f32(max(flow_count - 1, 0)) * layout.gap
         element.size.x += gap
@@ -188,10 +189,11 @@ ElementClose :: proc(ctx: ^Context) {
             ctx.children_count += 1
             if child.decl.absolute.enabled { continue }
             flow_count += 1
-            element.size.y += child.size.y
-            element.size.x = max(element.size.x, child.size.x + padding_x)
-            if !clip_vertical { element.min_size.y += child.min_size.y }
-            if !clip_horizontal { element.min_size.x = max(element.min_size.x, child.min_size.x + padding_x) }
+            margin: Vec2 = marginOf(child)
+            element.size.y += child.size.y + margin.y
+            element.size.x = max(element.size.x, child.size.x + margin.x + padding_x)
+            if !clip_vertical { element.min_size.y += child.min_size.y + margin.y }
+            if !clip_horizontal { element.min_size.x = max(element.min_size.x, child.min_size.x + margin.x + padding_x) }
         }
         gap: f32 = f32(max(flow_count - 1, 0)) * layout.gap
         element.size.y += gap
@@ -249,6 +251,7 @@ TextOpen :: proc(ctx: ^Context, text: string, config: TextConfig = {}) {
     elementReset(element)
     element.id = 0
     element.decl = {}
+    element.decl.layout.margin = config.margin
     element.is_text = true
     element.parent = parent_index
     element.clip = elementClipTop(ctx)
@@ -414,6 +417,19 @@ textMeasure :: proc(ctx: ^Context, text: string, config: TextConfig) -> (preferr
 // ------------------------------------------------------------------------------------------------------------------------
 // The calculation of the frame: sizes, text lines, positions, commands
 
+// What the margin of an element takes, both sides together
+@(private)
+marginOf :: #force_inline proc(element: ^Element) -> Vec2 {
+    margin: ^Padding = &element.decl.layout.margin
+    return {margin.left + margin.right, margin.top + margin.bottom}
+}
+
+@(private)
+marginAxis :: #force_inline proc(element: ^Element, x_axis: bool) -> f32 {
+    margin: ^Padding = &element.decl.layout.margin
+    return margin.left + margin.right if x_axis else margin.top + margin.bottom
+}
+
 @(private)
 sizingOf :: proc(element: ^Element, x_axis: bool) -> SizingAxis {
     if element.is_text { return {} }
@@ -453,6 +469,7 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
     along_axis: bool = (x_axis && layout.direction == .LEFT_TO_RIGHT) || (!x_axis && layout.direction == .TOP_TO_BOTTOM)
     clips_axis: bool = !parent.decl.clip.cut && ((x_axis && parent.decl.clip.horizontal) || (!x_axis && parent.decl.clip.vertical))
     grow_count: int = 0
+    margins: f32 = 0                // along the axis
     resizable: []i32 = ctx.scratch
     resizable_count: int = 0
     first: bool = true
@@ -464,31 +481,44 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
             // out of the flow: what grows or is a percent takes the size of the parent
             size: ^f32 = sizeAxisOf(child, x_axis)
             #partial switch sizing.kind {
-            case .GROW: size^ = max(min(parent_size, sizing.max), child.min_size.x if x_axis else child.min_size.y)
+            case .GROW: size^ = max(min(parent_size - marginAxis(child, x_axis), sizing.max), child.min_size.x if x_axis else child.min_size.y)
             case .PERCENT: size^ = percentSize(sizing, parent_size)
             }
             aspectUpdate(child)
             continue
         }
         child_size: f32 = sizeAxisOf(child, x_axis)^
+        margin: f32 = marginAxis(child, x_axis)
         if sizing.kind != .PERCENT && sizing.kind != .FIXED && (!child.is_text || child.text.config.wrap == .WORDS || child.text.config.wrap == .TRUNCATE) {
             resizable[resizable_count] = child_index
             resizable_count += 1
         }
         if along_axis {
-            inner_content += 0 if sizing.kind == .PERCENT else child_size
+            inner_content += margin if sizing.kind == .PERCENT else child_size + margin
+            margins += margin
             if sizing.kind == .GROW { grow_count += 1 }
             if !first {
                 inner_content += layout.gap
                 padding_and_gaps += layout.gap
             }
         } else {
-            inner_content = max(child_size, inner_content)
+            inner_content = max(child_size + margin, inner_content)
         }
         first = false
     }
 
-    // percentages of what is inside
+    // percentages of what is inside, the margins not taken off first (as in CSS). When the parts and the margins are more than there is, the parts get smaller together.
+    fitting: f32 = 1
+    if along_axis && margins > 0 {
+        parts: f32 = 0
+        for child_index in children {
+            child: ^Element = &ctx.elements[child_index]
+            sizing: SizingAxis = sizingOf(child, x_axis)
+            if !child.decl.absolute.enabled && sizing.kind == .PERCENT { parts += percentSize(sizing, parent_size - padding_and_gaps) }
+        }
+        room: f32 = max(parent_size - padding_and_gaps - margins, 0)
+        if parts > room { fitting = room / parts }
+    }
     for child_index in children {
         child: ^Element = &ctx.elements[child_index]
         if child.decl.absolute.enabled { continue }
@@ -496,7 +526,12 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
         if sizing.kind == .PERCENT {
             size: ^f32 = sizeAxisOf(child, x_axis)
             size^ = percentSize(sizing, parent_size - padding_and_gaps)
-            if along_axis { inner_content += size^ }
+            if along_axis {
+                if fitting < 1 { size^ = max(size^ * fitting, sizing.min) }
+                inner_content += size^
+            } else if margin := marginAxis(child, x_axis); margin > 0 {
+                size^ = max(min(size^, parent_size - padding - margin), sizing.min, 0)
+            }
             aspectUpdate(child)
         }
     }
@@ -603,6 +638,7 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, x_axis: bool) {
             size: ^f32 = sizeAxisOf(child, x_axis)
             max_size: f32 = parent_size - padding
             if clips_axis { max_size = max(max_size, inner_content) }
+            max_size -= marginAxis(child, x_axis)
             if sizing.kind == .GROW {
                 size^ = min(max_size, sizing.max)
             }
@@ -774,7 +810,7 @@ heightsPropagate :: proc(ctx: ^Context, index: i32) {
         for child_index in children {
             child: ^Element = &ctx.elements[child_index]
             if child.decl.absolute.enabled { continue }
-            with_padding: f32 = max(child.size.y + padding_y, element.size.y)
+            with_padding: f32 = max(child.size.y + marginAxis(child, false) + padding_y, element.size.y)
             element.size.y = min(max(with_padding, layout.size.height.min), layout.size.height.max)
         }
     } else {
@@ -782,7 +818,7 @@ heightsPropagate :: proc(ctx: ^Context, index: i32) {
         flow_count: int
         for child_index in children {
             if ctx.elements[child_index].decl.absolute.enabled { continue }
-            content += ctx.elements[child_index].size.y
+            content += ctx.elements[child_index].size.y + marginAxis(&ctx.elements[child_index], false)
             flow_count += 1
         }
         content += f32(max(flow_count - 1, 0)) * layout.gap
@@ -1029,16 +1065,18 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         for child_index in children {
             child: ^Element = &ctx.elements[child_index]
             if child.decl.absolute.enabled { continue }
-            content.x += child.size.x
-            content.y = max(content.y, child.size.y)
+            margin: Vec2 = marginOf(child)
+            content.x += child.size.x + margin.x
+            content.y = max(content.y, child.size.y + margin.y)
         }
         content.x += gap_total
     } else {
         for child_index in children {
             child: ^Element = &ctx.elements[child_index]
             if child.decl.absolute.enabled { continue }
-            content.x = max(content.x, child.size.x)
-            content.y += child.size.y
+            margin: Vec2 = marginOf(child)
+            content.x = max(content.x, child.size.x + margin.x)
+            content.y += child.size.y + margin.y
         }
         content.y += gap_total
     }
@@ -1073,17 +1111,19 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     scroll: Vec2 = element.decl.clip.offset if clips else {}
     for child_index in children {
         child: ^Element = &ctx.elements[child_index]
+        margin: Padding = child.decl.layout.margin
+        margins: Vec2 = {margin.left + margin.right, margin.top + margin.bottom}
         if child.decl.absolute.enabled {
             // LEFT, CENTER, RIGHT by TOP, CENTER, BOTTOM: the free room in halves
             anchor: int = int(child.decl.absolute.anchor)
-            joined: Vec2 = (inner - child.size) * {f32(anchor / 3), f32(anchor % 3)} * 0.5
+            joined: Vec2 = (inner - child.size - margins) * {f32(anchor / 3), f32(anchor % 3)} * 0.5 + {margin.left, margin.top}
             placeElement(ctx, child_index, Vec2{rect.x, rect.y} + joined + child.decl.absolute.offset + scroll, child_clip, root_id, child_transform)
             continue
         }
         // across the direction of the layout: the alignment inside of the free room
         if layout.direction == .LEFT_TO_RIGHT {
             next.y = layout.padding.top
-            around: f32 = inner.y - layout.padding.top - layout.padding.bottom - child.size.y
+            around: f32 = inner.y - layout.padding.top - layout.padding.bottom - child.size.y - margins.y
             switch layout.align.y {
             case .TOP:
             case .CENTER: next.y += around * 0.5
@@ -1091,19 +1131,19 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
             }
         } else {
             next.x = layout.padding.left
-            around: f32 = inner.x - layout.padding.left - layout.padding.right - child.size.x
+            around: f32 = inner.x - layout.padding.left - layout.padding.right - child.size.x - margins.x
             switch layout.align.x {
             case .LEFT:
             case .CENTER: next.x += around * 0.5
             case .RIGHT: next.x += around
             }
         }
-        child_position: Vec2 = {rect.x + next.x + scroll.x, rect.y + next.y + scroll.y}
+        child_position: Vec2 = {rect.x + next.x + margin.left + scroll.x, rect.y + next.y + margin.top + scroll.y}
         placeElement(ctx, child_index, child_position, child_clip, root_id, child_transform)
         if layout.direction == .LEFT_TO_RIGHT {
-            next.x += child.size.x + layout.gap
+            next.x += child.size.x + margins.x + layout.gap
         } else {
-            next.y += child.size.y + layout.gap
+            next.y += child.size.y + margins.y + layout.gap
         }
     }
 

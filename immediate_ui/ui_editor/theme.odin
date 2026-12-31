@@ -294,7 +294,7 @@ ThemeSet :: proc(document: ^Document, history: ^History, name: string, path: str
     theme: ^ThemeFunction = ThemeFind(document, name)
     dot: int = strings.index_byte(path, '.')
     if theme == nil || dot < 0 { return .NOT_POSSIBLE }
-    text: string = ValueSource(value, libraryName(document))
+    text: string = ValueSource(value)
     if setting := ThemeSettingFind(theme, path, dark); setting != nil { return .NONE if SourceReplace(document, history, spanOf(setting.value.expr_base), text) else .SOURCE }
     ending: string = lineEnding(document)
     line: string = fmt.tprintf("%s.%s = %s", theme.parameters[0] if path[:dot] == "theme" else theme.parameters[1], path[dot + 1:], text)

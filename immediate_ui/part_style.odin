@@ -68,7 +68,7 @@ PartFace :: enum u8 { INHERIT, REGULAR, STRONG, ITALIC, MONO, MONO_STRONG }
 PartState :: enum u8 { HOVER, PRESS, FOCUS, ON, DISABLED, OPEN }
 
 // The fields that can be set to zero on purpose
-PartField :: enum u8 { WIDTH, HEIGHT, PADDING, GAP, BORDER_WIDTH, RADIUS, SHADOW }
+PartField :: enum u8 { WIDTH, HEIGHT, PADDING, GAP, BORDER_WIDTH, RADIUS, SHADOW, MARGIN }
 PartFields :: bit_set[PartField; u16]
 
 BoxPaint :: struct {
@@ -90,7 +90,8 @@ BoxStyle :: struct {
     width: SizingAxis,
     height: SizingAxis,
     padding: Padding,
-    gap: f32,
+    margin: Padding,                // the free room around the box, outside of what is drawn (Layout.margin)
+    gap: f32,                       // the free room between two children
     using paint: BoxPaint,
     border_width: f32,              // not set: the one of the theme
     radius: f32,                    // pixels, not set: the one of the theme, below zero: that much less than the one of the theme (a box inside of the border of another)
@@ -101,12 +102,16 @@ BoxStyle :: struct {
 TextStyle :: struct {
     face: PartFace,
     align: PartAlignX,
+    zero: PartFields,               // only MARGIN
+    margin: Padding,
     size: f32,                      // not set: the font size of the style
     ink: Paint,
     states: [PartState]Paint,
 }
 
 IconStyle :: struct {
+    zero: PartFields,               // only MARGIN
+    margin: Padding,
     size: f32,
     ink: Paint,
     states: [PartState]Paint,
@@ -238,6 +243,7 @@ boxOver :: proc(result: ^BoxStyle, over: ^BoxStyle) {
     if over.width != {} || .WIDTH in over.zero { result.width = over.width }
     if over.height != {} || .HEIGHT in over.zero { result.height = over.height }
     if over.padding != {} || .PADDING in over.zero { result.padding = over.padding }
+    if over.margin != {} || .MARGIN in over.zero { result.margin = over.margin }
     if over.gap != 0 || .GAP in over.zero { result.gap = over.gap }
     if over.border_width != 0 || .BORDER_WIDTH in over.zero { result.border_width = over.border_width }
     if over.radius != 0 || .RADIUS in over.zero { result.radius = over.radius }
@@ -258,6 +264,7 @@ TextResolve :: proc(part: TextPart, defaults: TextStyle) -> TextStyle {
         if over == nil { continue }
         if over.face != .INHERIT { result.face = over.face }
         if over.align != .INHERIT { result.align = over.align }
+        if over.margin != {} || .MARGIN in over.zero { result.margin = over.margin }
         if over.size != 0 { result.size = over.size }
         if PaintIsSet(over.ink) { result.ink = over.ink }
         for state in PartState {
@@ -271,6 +278,7 @@ IconResolve :: proc(part: IconPart, defaults: IconStyle) -> IconStyle {
     result: IconStyle = defaults
     for over in ([2]^IconStyle{part.base, part.own}) {
         if over == nil { continue }
+        if over.margin != {} || .MARGIN in over.zero { result.margin = over.margin }
         if over.size != 0 { result.size = over.size }
         if PaintIsSet(over.ink) { result.ink = over.ink }
         for state in PartState {
@@ -312,6 +320,7 @@ layoutOver :: proc(layout: ^Layout, over: ^BoxStyle) {
     if over.width != {} || .WIDTH in over.zero { layout.size.width = over.width }
     if over.height != {} || .HEIGHT in over.zero { layout.size.height = over.height }
     if over.padding != {} || .PADDING in over.zero { layout.padding = over.padding }
+    if over.margin != {} || .MARGIN in over.zero { layout.margin = over.margin }
     if over.gap != 0 || .GAP in over.zero { layout.gap = over.gap }
 }
 
@@ -340,6 +349,7 @@ styleOver :: proc(under: rawptr, over: rawptr, info: ^runtime.Type_Info) {
         if above.width != {} { zero -= {.WIDTH} }
         if above.height != {} { zero -= {.HEIGHT} }
         if above.padding != {} { zero -= {.PADDING} }
+        if above.margin != {} { zero -= {.MARGIN} }
         if above.gap != 0 { zero -= {.GAP} }
         if above.border_width != 0 { zero -= {.BORDER_WIDTH} }
         if above.radius != 0 { zero -= {.RADIUS} }
@@ -348,10 +358,16 @@ styleOver :: proc(under: rawptr, over: rawptr, info: ^runtime.Type_Info) {
         box.zero = zero + above.zero
         return
     case TextStyle:
-        (cast(^TextStyle)under)^ = TextResolve({cast(^TextStyle)over, nil}, (cast(^TextStyle)under)^)
+        text, above: ^TextStyle = cast(^TextStyle)under, cast(^TextStyle)over
+        zero: PartFields = (text.zero if above.margin == {} else {}) + above.zero
+        text^ = TextResolve({above, nil}, text^)
+        text.zero = zero
         return
     case IconStyle:
-        (cast(^IconStyle)under)^ = IconResolve({cast(^IconStyle)over, nil}, (cast(^IconStyle)under)^)
+        icon, above: ^IconStyle = cast(^IconStyle)under, cast(^IconStyle)over
+        zero: PartFields = (icon.zero if above.margin == {} else {}) + above.zero
+        icon^ = IconResolve({above, nil}, icon^)
+        icon.zero = zero
         return
     }
     if structure, is_struct := runtime.type_info_base(info).variant.(^runtime.Type_Info_Struct); is_struct {
@@ -376,6 +392,17 @@ UiPartIsEmpty :: proc(info: ^DrawInfo) -> bool {
         if PaintIsSet(state.fill) || PaintIsSet(state.border) || PaintIsSet(state.wash) { return false }
     }
     return true
+}
+
+// The size and the margin a style gives an element that has no children: the line, a text field. `size` is what the caller asked for, it wins.
+@(private)
+layoutAlone :: proc(layout: ^Layout, size: Size, part: BoxPart) {
+    for over in ([2]^BoxStyle{part.base, part.own}) {
+        if over == nil { continue }
+        if size.width == {} && over.width != {} { layout.size.width = over.width }
+        if size.height == {} && over.height != {} { layout.size.height = over.height }
+        if over.margin != {} || .MARGIN in over.zero { layout.margin = over.margin }
+    }
 }
 
 // The widget and its flags that an element declared now is a part of
@@ -434,11 +461,13 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
     size: f32
     face: PartFace
     align: PartAlignX
+    margin: Padding
     for over in ([2]^TextStyle{base, style}) {
         if over == nil { continue }
         if over.size != 0 { size = over.size }
         if over.face != .INHERIT { face = over.face }
         if over.align != .INHERIT { align = over.align }
+        if over.margin != {} || .MARGIN in over.zero { margin = over.margin }
     }
     text_align: TextAlign
     switch align {
@@ -457,7 +486,7 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
         UiPushTag(ctx, "mono")
         UiPushTag(ctx, "strong")
     }
-    TextOpen(ctx, text, {font_size = size, wrap = wrap, align = text_align, kind = .PART_TEXT, part = {owner, style, base}, flags = flags})
+    TextOpen(ctx, text, {font_size = size, wrap = wrap, align = text_align, kind = .PART_TEXT, part = {owner, style, base}, margin = margin, flags = flags})
     ctx.tag_count = tags
 }
 
@@ -467,8 +496,11 @@ UiPicture :: proc(ctx: ^Context, name: string, icon: Icon, style: ^IconStyle = n
     side: f32 = ctx.style.metrics.font_size
     if base != nil && base.size != 0 { side = base.size }
     if style != nil && style.size != 0 { side = style.size }
+    margin: Padding
+    if base != nil { margin = base.margin }
+    if style != nil && (style.margin != {} || .MARGIN in style.zero) { margin = style.margin }
     ElementOpen(ctx, {
-        layout = {size = {Fixed(side), Fixed(side)}},
+        layout = {size = {Fixed(side), Fixed(side)}, margin = margin},
         draw = {kind = .PART_ICON, icon = icon, font_size = side, flags = flags, part = {owner, style, base}},
     })
     ElementClose(ctx)
@@ -508,6 +540,7 @@ UiWidget :: proc(ctx: ^Context, widget: ^WidgetPart, box: BoxPart) -> bool {
     return ElementOpen(ctx, {
         id = widget.id,
         layout = layout,
+        absolute = boxAbsolute(box),
         hit = {} if widget.disabled || widget.passive else (HitKinds{.INTERACTIVE, .NO_FOCUS} if widget.no_focus else HitKinds{.INTERACTIVE}),
         cursor = widget.cursor,
         draw = {

@@ -3,6 +3,7 @@ package ui_editor
 // Edits of the tree: add, remove, unwrap, wrap, move, duplicate, paste, rename. Each is one step of the undo, works on whole statements with the comments above them, keeps every other byte,
 // and leaves the names of a container unique.
 
+import ui ".."
 import "core:fmt"
 import "core:odin/ast"
 import "core:strings"
@@ -246,7 +247,11 @@ nodeUnder :: proc(document: ^Document, node: int, above: int) -> bool {
 @(private)
 nameSpan :: proc(document: ^Document, node: int) -> (span: Span, ok: bool) {
     call: ^ast.Call_Expr = document.nodes[node].call
-    if call == nil || document.nodes[node].name == "" || len(call.args) < 2 { return {}, false }
+    if call == nil || len(call.args) < 2 { return {}, false }
+    if document.nodes[node].name == "" {
+        entry: ^Procedure = ProcedureOf(&document.nodes[node])
+        if entry == nil || !entry.named { return {}, false }
+    }
     return spanOf(call.args[1].expr_base), true
 }
 
@@ -529,13 +534,14 @@ styleNameFree :: proc(document: ^Document, wanted: string) -> string {
 }
 
 // Gives an element a style of its own: a new constant before the layout function, empty or a copy of the shared one it uses now, and the call uses it. The name of the style comes back.
-NodeStyleOwn :: proc(document: ^Document, history: ^History, layout: ^LayoutFunction, node: int) -> (style_name: string, error: StructureError) {
+// `fields` is what a new one says ("gap = 8"), `wanted` what it is called when the element has no name.
+NodeStyleOwn :: proc(document: ^Document, history: ^History, layout: ^LayoutFunction, node: int, fields: string = "", wanted: string = "") -> (style_name: string, error: StructureError) {
     entry: ^Procedure = ProcedureOf(&document.nodes[node])
     if entry == nil || entry.style == nil { return "", .NOT_POSSIBLE }
     ending: string = lineEnding(document)
-    base: string = document.nodes[node].name if document.nodes[node].name != "" else strings.trim_prefix(entry.name, "Ui")
+    base: string = document.nodes[node].name if document.nodes[node].name != "" else (wanted if wanted != "" else strings.trim_prefix(entry.name, "Ui"))
     style_name = styleNameFree(document, base)
-    literal: string = fmt.tprintf("%s%v{{}}", libraryName(document), entry.style)
+    literal: string = fmt.tprintf("%s%v{{%s}}", libraryName(document), entry.style, fields)
     if now := StyleFind(document, CallStyleName(&document.nodes[node])); now != nil { literal = SpanText(document, spanOf(now.literal.expr_base)) }
     // before the function, above its own comments and its tag
     start: int = declarationStart(document, document.nodes[layout.root].span.start)
@@ -544,6 +550,85 @@ NodeStyleOwn :: proc(document: ^Document, history: ^History, layout: ^LayoutFunc
     if !ok { return "", .NOT_POSSIBLE }
     if !ChangesApply(document, history, {declaration, use}) { return "", .SOURCE }
     return style_name, .NONE
+}
+
+// The source of an empty box without a name: it is no scope, so the paths of the elements that come into it stay (`UiIdPath("card", "login")`). Its style tells it apart.
+@(private)
+boxText :: proc(document: ^Document, layout: ^LayoutFunction) -> string { return fmt.tprintf("if %sUiContainer(%s, \"\") {{}}", libraryName(document), layout.context_name) }
+
+// The first node that starts at a place of the source or after it: what was just put there
+@(private)
+nodeFrom :: proc(document: ^Document, layout: ^LayoutFunction, place: int) -> int {
+    best: int = NODE_NONE
+    for node, i in document.nodes {
+        if i == layout.root || node.span.start < place || !nodeUnder(document, i, layout.root) { continue }
+        if best == NODE_NONE || node.span.start < document.nodes[best].span.start { best = i }
+    }
+    return best
+}
+
+// The box that was just put into the source becomes a row or a column with a style, in the same step
+@(private)
+boxStyled :: proc(document: ^Document, history: ^History, layout_name: string, horizontal: bool, gap: f32) -> StructureError {
+    before: int = history.done
+    layout: ^LayoutFunction = LayoutFind(document, layout_name)
+    node: int = nodeFrom(document, layout, history.place)
+    if node == NODE_NONE { return .SOURCE }
+    _, error := NodeStyleOwn(document, history, layout, node, fmt.tprintf("direction = %s, gap = %v", ".HORIZONTAL" if horizontal else ".VERTICAL", gap), "row" if horizontal else "column")
+    if error != .NONE { return error }
+    history.patches[before].joined = true
+    history.place = document.nodes[node].span.start       // the style came before it
+    return .NONE
+}
+
+// UiRow and UiColumn draw nothing and have no style: what they have of a layout, as a style
+@(private)
+nodeIsRow :: proc(node: ^Node) -> bool { return node.kind == .CONTAINER && (node.procedure == "UiRow" || node.procedure == "UiColumn") }
+
+@(private)
+rowStyle :: proc(node: ^Node) -> (style: ui.BoxStyle, ok: bool) {
+    layout: ui.Layout
+    ok = true
+    if argument := ArgumentFind(node.call, 1, "layout"); argument != nil { ok = LiteralInto(layout, argument) && !layout.narrow }
+    style = {direction = .HORIZONTAL if node.procedure == "UiRow" else .VERTICAL, width = layout.size.width, height = layout.size.height, padding = layout.padding, margin = layout.margin, gap = layout.gap}
+    switch layout.align.x {
+    case .LEFT:
+    case .CENTER: style.align_x = .CENTER
+    case .RIGHT: style.align_x = .RIGHT
+    }
+    switch layout.align.y {
+    case .TOP:
+    case .CENTER: style.align_y = .CENTER
+    case .BOTTOM: style.align_y = .BOTTOM
+    }
+    if layout.exact && layout.gap == 0 { style.zero = {.GAP} }
+    return
+}
+
+// Makes a box with a style of a UiRow or a UiColumn, so it can have a background and all the rest. `gap` is what the canvas has between its children: the call may have left it to the theme.
+@(private)
+rowToBox :: proc(document: ^Document, history: ^History, layout: ^LayoutFunction, node: int, gap: f32) -> (style_name: string, error: StructureError) {
+    style, ok := rowStyle(&document.nodes[node])
+    if !ok { return "", .NOT_POSSIBLE }
+    if style.gap == 0 && .GAP not_in style.zero { style.gap = gap }
+    literal: string = ValueSource(style)
+    wanted: string = "row" if style.direction == .HORIZONTAL else "column"
+    before: int = history.done
+    text: string = boxText(document, layout)
+    if !SourceReplace(document, history, spanOf(document.nodes[node].call.expr_base), text[len("if "):len(text) - len(" {}")]) { return "", .SOURCE }
+    style_name, error = NodeStyleOwn(document, history, layoutOfNode(document, node), node, literal[1:len(literal) - 1], wanted)
+    if error != .NONE {
+        for history.done > before { Undo(document, history) }
+        return
+    }
+    stepJoin(history, before)
+    return
+}
+
+@(private)
+layoutOfNode :: proc(document: ^Document, node: int) -> ^LayoutFunction {
+    for &layout in document.layouts { if nodeUnder(document, node, layout.root) { return &layout } }
+    return nil
 }
 
 // Where a declaration starts with the comments, tags and attributes above it

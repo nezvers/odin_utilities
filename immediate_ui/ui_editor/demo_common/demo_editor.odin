@@ -11,6 +11,7 @@ import kit "../../../demo_kit"
 import editor_lib ".."
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 
 @(private = "package")
@@ -51,6 +52,8 @@ State :: struct {
     style: ui.Style,
     editor: editor_lib.Editor,
     before: ui.Vec2,            // of the script: where the canvas was
+    row: f32,                   // and of a number that is dragged: where it is, how much it was
+    number: int,
     folder: string,             // of the script: a copy of the example that it may write
 }
 
@@ -247,6 +250,16 @@ folderOpen :: proc() -> bool {
     if !os.exists(state.folder) && os.make_directory_all(state.folder) != nil { return false }
     if !exampleWrite(state.folder) { return false }
     return editor_lib.EditorOpenFolder(&state.editor, state.folder) && editor_lib.EditorShow(&state.editor, "LoginLayout")
+}
+
+// The number of the margin after a move of the pointer: more than before, in the row it was in. The next move is 8 further.
+marginGrows :: proc(ctx: ^kit.Context) -> bool {
+    number: int = strconv.parse_int(numberIn("Margin")) or_else 0
+    aimed: ui.Vec2 = target
+    defer target = aimed + {8, 0}
+    if !text("Margin") || abs(target.y - state.row) > 1 || number <= state.number { return false }
+    state.number = number
+    return true
 }
 
 onDisk :: proc(wanted: string, file: string = "login.odin") -> bool {
@@ -651,6 +664,46 @@ script: []kit.Step = {
     kit.Wait(4),
     kit.Capture("editor_settings"),
     kit.Wait(2),
+
+    // the line: it has no children, so nothing about them is offered. A value that is dragged from nothing goes up frame by frame, and its row stays under the pointer.
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for &node, i in state.editor.interpreter.document.nodes { if node.procedure == "UiSeparator" { editor_lib.SelectNode(&state.editor, i) } }
+        return true
+    }, "the line is selected"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !text("Gap") && !text("Padding") && !text("Alignment") && text("none yet, a change makes one") && beside("Margin", 45) }, "it has a margin, no gap"),
+    kit.MoveAt(&target), kit.MouseDownStep(), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.row, state.number = target.y, 0; target.x += 8; return true }, "the pointer goes right"),
+    kit.MoveAt(&target), kit.Wait(2), kit.Check(marginGrows, "the margin grows"),
+    kit.MoveAt(&target), kit.Wait(2), kit.Check(marginGrows, "and grows"),
+    kit.MoveAt(&target), kit.Wait(2), kit.Check(marginGrows, "and grows, no frame without it"),
+    kit.MoveAt(&target), kit.Wait(2), kit.Check(marginGrows, "to the end"),
+    kit.MouseUpStep(), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("SEPARATOR := ui.BoxStyle{margin = {left = ") && !text("none yet, a change makes one") && state.editor.steps_done == 1 }, "one step, with a style"),
+    kit.Capture("editor_margin"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Margin") }, "the word"),
+    kit.MoveAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text(editor_lib.HELP_MARGIN) }, "tells what it is"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !editor_lib.EditorIsDirty(&state.editor) }, "it is taken back"),
+    kit.Wait(3),
+
+    // a title with a background: the column around it is a box like any other
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.EditorShow(&state.editor, "LoginLayout"); editor_lib.SelectNode(&state.editor, nodeFind("title")); editor_lib.RequestCommand(&state.editor, .WRAP_COLUMN); return true }, "a column around the title"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("COLUMN := ui.BoxStyle{direction = .VERTICAL, gap = ") && source("if ui.UiContainer(ctx, \"\", style = &COLUMN) {") && text("Alignment") }, "it is a box with a style"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.RequestProperty(&state.editor, "fill", ui.Paint{role = .ACCENT_SOFT})
+        return true
+    }, "a color"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestProperty(&state.editor, "padding", ui.PaddingAll(8)); return source("fill = {role = .ACCENT_SOFT}") }, "and room"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("padding = {left = 8, right = 8, top = 8, bottom = 8}") && state.editor.interpreter.problem == "" && len(state.editor.problems) == 0 }, "nothing of the program is lost"),
+    kit.Capture("editor_background"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
 
     // a theme gets another name and goes, in the files that name it: one step of the undo each
     kit.Check(proc(ctx: ^kit.Context) -> bool {

@@ -162,3 +162,11 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] (medium) Clip bodies (`clip_body.odin`: notes, peaks, cells inside a clip), arrangement overview strip, `overview.odin` (sections are shown, and marked with Shift + drag when the program gives a buffer; parameter picker and command palette are done: `picker.odin`; range slider, XY pad, wheel, thin scroll bar, step grid and keyboard are done: `widgets_pads.odin`)
 - [x] Skins with fonts: a style names a font file for each face (`default_style/skin.odin`, the editor's Fonts section, the stores, `kit.UseSkinFonts`, `FontsLoad(..., skin)` of both glue packages)
 - [ ] (low) What is left of the windows (`dialogs.odin`): icons on the buttons, pictures; skins: a font per size or script, fonts embedded in the style file, a size scale
+
+## Boxes as in CSS (`ui_editor` also makes static web page designs)
+- [x] Margin of boxes, texts, pictures, lines and text fields, below zero too
+- [ ] (high) Children spread over the room (`justify-content: space-between`, `space-around`) and `margin: auto`
+- [ ] (high) Rows that wrap to the next line (`flex-wrap`)
+- [ ] (high) Text: line height, letter spacing, wrapping as part of the style
+- [ ] Border width per side, radius per corner, opacity
+- [ ] A child that aligns itself (`align-self`, stretch)

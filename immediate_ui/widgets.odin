@@ -125,6 +125,7 @@ UiPanel :: proc(ctx: ^Context, name: string = "", layout: Layout = {}, blocks_po
     return ElementOpen(ctx, {
         id = id,
         layout = result,
+        absolute = boxAbsolute({own = style}),
         hit = hit,
         draw = {kind = .PANEL, name = IdSplitName(name), font_size = ctx.style.metrics.font_size, part = {own = style}},
     })
@@ -388,14 +389,17 @@ UiLabelf :: proc(ctx: ^Context, format: string, args: ..any) {
     UiLabel(ctx, UiFormat(ctx, format, ..args))
 }
 
-// A line across the container it is in
+// A line across the container it is in. Its style may give it another thickness, a length and a margin.
 UiSeparator :: proc(ctx: ^Context, style: ^BoxStyle = nil) {
     horizontal: bool = true
     if ctx.open_count > 0 {
         horizontal = ctx.elements[ctx.open_stack[ctx.open_count - 1]].decl.layout.direction == .TOP_TO_BOTTOM
     }
     size: Size = {Grow(), Fixed(2)} if horizontal else {Fixed(2), Grow()}
-    ElementOpen(ctx, {layout = {size = size}, draw = {kind = .SEPARATOR, part = {own = style}}})
+    layout: Layout = {size = size}
+    part: BoxPart = {style, &ctx.style.parts.separator}
+    layoutAlone(&layout, {}, part)
+    ElementOpen(ctx, {layout = layout, absolute = boxAbsolute(part), draw = {kind = .SEPARATOR, part = {own = style}}})
     ElementClose(ctx)
 }
 
@@ -658,9 +662,13 @@ UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, siz
 
     flags: Flags = {.DISABLED} if disabled else {}
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
+    layout: Layout = {size = widgetSize(size, metrics.control_width, metrics.control_height)}
+    part: BoxPart = {style, &ctx.style.parts.field}
+    layoutAlone(&layout, size, part)
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, metrics.control_width, metrics.control_height)},
+        layout = layout,
+        absolute = boxAbsolute(part),
         hit = hit,
         cursor = .TEXT,
         draw = {

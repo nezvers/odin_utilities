@@ -20,7 +20,7 @@ odin test demo_common -strict-style -vet                                        
 
 An immediate mode ui for release applications and for test harness tools, with a style callback for every widget.
 The layout is a port of [Clay](https://github.com/nicbarker/clay) (MIT, Nic Barker):
-sizing fit / grow / fixed / percent with min and max, padding, child gap, alignment, floating elements (popups, tooltips, windows), clipping and
+sizing fit / grow / fixed / percent with min and max, padding, margin (as in CSS), child gap, alignment, floating elements (popups, tooltips, windows), clipping and
 scrolling containers, text wrapping, aspect ratio. Clay's element ids and its two pass sizing are kept, the macros, transitions and the debug
 view are not, and the output is not rectangles but `DrawInfo` for your style procs.
 

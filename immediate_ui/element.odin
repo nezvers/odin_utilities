@@ -95,6 +95,7 @@ ChildAlign :: struct {
 Layout :: struct {
     size: Size,
     padding: Padding,
+    margin: Padding,                // free room around the element, outside of its box: the parent counts it, the drawing and the pointer do not. As in CSS it is not merged with the one of a neighbor, and one below zero pulls
     gap: f32,                       // between the children
     align: ChildAlign,              // where the children sit in the space that is left
     direction: LayoutDirection,
@@ -214,6 +215,7 @@ TextConfig :: struct {
     user: rawptr,
     part: PartInfo,     // a text of a layout function (part_style.odin)
     flags: Flags,       // the flags of the widget it is a part of
+    margin: Padding,    // free room around the text (Layout.margin)
     continues: bool,    // this text goes on the text before it after a break of the line (a paragraph made of several texts): a copy of a selection joins them with a space
 }
 

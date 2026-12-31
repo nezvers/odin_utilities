@@ -64,8 +64,6 @@ inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
             sectionRow(editor, ctx, node_index)
             part, ok := inspectedPart(editor)
             #partial switch node.kind {
-            case .CONTAINER:
-                if node.procedure == "UiRow" || node.procedure == "UiColumn" { rowDirection(editor, ctx, node) }
             case .LOCKED: ui.UiLabelDim(ctx, "This code is kept as it is. It is not shown on the canvas.", .WORDS)
             case .ROOT: ui.UiLabelDim(ctx, "Select an element on the canvas or in the list to change it.", .WORDS)
             }
@@ -117,6 +115,10 @@ NodeTitle :: proc(node: ^Node) -> string {
     case .CONTAINER, .WIDGET:
         if node.procedure == THEME_SECTION { return fmt.tprintf("theme %s", sectionName(node)) }
     }
+    if node.name == "" {
+        // a box without a name is known by its style
+        if style_name := CallStyleName(node); node.kind == .CONTAINER && style_name != "" { return readable(strings.to_lower(style_name, context.temp_allocator)) }
+    }
     return node.name if node.name != "" else strings.trim_prefix(node.procedure, "Ui")
 }
 
@@ -157,7 +159,7 @@ contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
         ui.UiLabelDim(ctx, "The widget itself: the pointer and the keyboard use this box. What is in it are its parts.", .WORDS)
         return
     }
-    if node.name != "" && !NameShown(node) {
+    if entry := ProcedureOf(node); (node.name != "" || (entry != nil && entry.named)) && !NameShown(node) {
         if row(ctx, "Name") {
             // the name is one step when Enter is pressed: half a name may be the one of another element
             if text, _, submitted := textEntry(editor, ctx, "##name", node.name, {ui.Grow(), {}}); submitted && text != node.name { RequestRename(editor, text) }
@@ -275,16 +277,22 @@ fieldChoice :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, place: int, n
 // Rows
 
 @(private, deferred_in = rowEnd)
-row :: proc(ctx: ^ui.Context, label: string, width: f32 = LABEL_WIDTH) -> bool {
+row :: proc(ctx: ^ui.Context, label: string, width: f32 = LABEL_WIDTH, help: string = "") -> bool {
     ui.ElementOpen(ctx, {layout = {size = {ui.Grow(), {}}, direction = .LEFT_TO_RIGHT, gap = 6, align = {y = .CENTER}}})
-    ui.ElementOpen(ctx, {layout = {size = {ui.Fixed(width), {}}}})
+    // what a word means is told at the word: over the number it would cover the rows under it
+    id: ui.Id = ui.UiId(ctx, ui.UiFormat(ctx, "##help_%s", label)) if help != "" else 0
+    ui.ElementOpen(ctx, {id = id, layout = {size = {ui.Fixed(width), {}}}, hit = {.INTERACTIVE, .NO_FOCUS} if help != "" else {}})
     ui.UiLabelDim(ctx, label)
     ui.ElementClose(ctx)
+    if help != "" {
+        ctx.last_id = id
+        ui.UiTooltip(ctx, help)
+    }
     return true
 }
 
 @(private)
-rowEnd :: proc(ctx: ^ui.Context, label: string, width: f32 = LABEL_WIDTH) { ui.ElementClose(ctx) }
+rowEnd :: proc(ctx: ^ui.Context, label: string, width: f32 = LABEL_WIDTH, help: string = "") { ui.ElementClose(ctx) }
 
 @(private)
 sectionOpen :: proc(editor: ^Editor, ctx: ^ui.Context, name: string) -> bool {
@@ -336,8 +344,11 @@ styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef
     // the parts of a widget: also the ones that are not on the screen now
     paths: [dynamic]string = make([dynamic]string, context.temp_allocator)
     partPaths(type_info_of(part.widget_type), "", &paths)
-    if len(paths) > 1 || part.shared != "" || part.style_name != "" { sectionOpen(editor, ctx, "Style") }
-    if part.style_name != "" && !editor.shared { if row(ctx, "Name") { ui.UiLabel(ctx, part.style_name) } }
+    sectionOpen(editor, ctx, "Style")
+    // the row is there before the style is: the first change of a value must not move the rows under the pointer
+    if !editor.shared {
+        if row(ctx, "Name") { if part.style_name != "" { ui.UiLabel(ctx, part.style_name) } else { ui.UiLabelDim(ctx, "none yet, a change makes one") } }
+    }
     // a part of the layout of a widget is an element of its own here, and always one of all of them
     of_kind: bool = partOfKind(editor)
     if of_kind { ui.UiLabelDim(ctx, ui.UiFormat(ctx, "Every %s has it: a change is one of all.", sharedTitle(part.shared)), .WORDS) }
@@ -520,7 +531,7 @@ radiusShown :: proc(editor: ^Editor, part: ^PartRef, radius: f32) -> (f32, strin
 }
 
 @(private)
-numberRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, speed: f32 = 0.25, least: f32 = 0, most: f32 = 1000, format: string = "%.0f", step: f32 = 1) {
+numberRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, speed: f32 = 0.25, least: f32 = 0, most: f32 = 1000, format: string = "%.0f", step: f32 = 1, help: string = "") {
     held, origin := PropertyRead(part, field)
     value: f32 = held.(f32) or_else 0
     from: string
@@ -534,7 +545,7 @@ numberRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: stri
             value = min(value, min(rect.z, rect.w) * 0.5)
         }
     }
-    if row(ctx, label) {
+    if row(ctx, label, help = help) {
         if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s", field), &value, speed, least, most, format, 90, step) { RequestProperty(editor, field, value) }
         originMark(editor, ctx, part, field, origin, from)
     }
@@ -618,6 +629,13 @@ SIZE_LABELS := [?]string{"Fit", "Grow", "Percent", "Fixed"}
 sizeRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string) {
     held, origin := PropertyRead(part, field)
     axis: ui.SizingAxis = held.(ui.SizingAxis) or_else {}
+    if origin == .DEFAULT && !partIsWidget(editor, part) {
+        // the rule the canvas has: a line grows without being told
+        if layout := layoutUnset(editor, part, field); layout != nil {
+            axis = layout.size.width if field == "width" else layout.size.height
+            if axis.max == ui.INFINITE { axis.max = 0 }
+        }
+    }
     kinds: [4]ui.SizingKind = {.FIT, .GROW, .PERCENT, .FIXED}
     selected: int
     for kind, i in kinds { if kind == axis.kind { selected = i } }
@@ -663,18 +681,55 @@ sizeRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string
 // ------------------------------------------------------------------------------------------------------------------------
 // The sections of a box
 
+// Only what does something is offered: a line and a text field have no children, and the shared style of a panel only says how it is drawn
 @(private)
-rowDirection :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node) {
-    sectionOpen(editor, ctx, "Layout")
-    if row(ctx, "Direction") {
-        choice: int = 0 if node.procedure == "UiRow" else 1
-        if ui.UiSegmented(ctx, "##direction", {"Horizontal", "Vertical"}, &choice) { RequestDirection(editor, choice == 0) }
+boxSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^Node) {
+    kind: ui.StyleKind = editor.canvas.elements[part.element].decl.draw.kind if part.element != NODE_NONE else .NONE
+    if !(editor.shared && (kind == .PANEL || kind == .MENU_BAR)) { layoutSections(editor, ctx, part, kind == .SEPARATOR || kind == .TEXT_FIELD || kind == .TEXT_AREA) }
+
+    sectionOpen(editor, ctx, "Paint")
+    line: bool = kind == .SEPARATOR             // nothing happens to it
+    if !line { ui.UiDropdown(ctx, "##state", STATE_LABELS[:], &editor.state_shown, {ui.Grow(), {}}) }
+    if editor.state_shown == 0 || line {
+        paintRow(editor, ctx, part, "Fill", "fill")
+        paintRow(editor, ctx, part, "Border", "border")
+        if !line { paintRow(editor, ctx, part, "Wash", "wash") }
+        numberRow(editor, ctx, part, "Border width", "border_width", 0.05, 0, 20, "%.1f", 0.5)
+        numberRow(editor, ctx, part, "Radius", "radius", 0.25, 0, 200)
+        choiceRow(editor, ctx, part, "Corner", "corner")
+        numberRow(editor, ctx, part, "Shadow", "shadow", 0.01, 0, 4, "%.2f", 0.05)
+        if !line { choiceRow(editor, ctx, part, "Focus ring", "ring") }
+    } else {
+        state: string = reflect.enum_string(ui.PartState(editor.state_shown - 1))
+        paintRow(editor, ctx, part, "Fill", fmt.tprintf("states.%s.fill", state))
+        paintRow(editor, ctx, part, "Border", fmt.tprintf("states.%s.border", state))
+        paintRow(editor, ctx, part, "Wash", fmt.tprintf("states.%s.wash", state))
     }
 }
 
 @(private)
-boxSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^Node) {
+layoutSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, alone: bool) {
     sectionOpen(editor, ctx, "Layout")
+    if alone {
+        sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
+    } else {
+        directionRows(editor, ctx, part)
+        numberRow(editor, ctx, part, "Gap", "gap", help = "The free room between two children")
+        sidesRows(editor, ctx, part, "Padding", "padding", 0, "The free room between the edge of the box and what is in it")
+        sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
+    }
+
+    sectionOpen(editor, ctx, "Size")
+    sizeRow(editor, ctx, part, "Width", "width")
+    sizeRow(editor, ctx, part, "Height", "height")
+    choiceRow(editor, ctx, part, "Place", "place")
+    if held, _ := PropertyRead(part, "place"); held.(ui.PartPlace) == .OVER { choiceRow(editor, ctx, part, "Anchor", "anchor", false) }
+}
+
+HELP_MARGIN :: "The free room around it, outside of its background and border. Below zero it is pulled over its neighbor"
+
+@(private)
+directionRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     if held, origin := PropertyRead(part, "direction"); true {
         if row(ctx, "Direction") {
             // a box without a direction is a column
@@ -686,32 +741,6 @@ boxSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^No
     alignmentGrid(editor, ctx, part)
     choiceRow(editor, ctx, part, "Align X", "align_x")
     choiceRow(editor, ctx, part, "Align Y", "align_y")
-    numberRow(editor, ctx, part, "Gap", "gap")
-    paddingRows(editor, ctx, part)
-
-    sectionOpen(editor, ctx, "Size")
-    sizeRow(editor, ctx, part, "Width", "width")
-    sizeRow(editor, ctx, part, "Height", "height")
-    choiceRow(editor, ctx, part, "Place", "place")
-    if held, _ := PropertyRead(part, "place"); held.(ui.PartPlace) == .OVER { choiceRow(editor, ctx, part, "Anchor", "anchor", false) }
-
-    sectionOpen(editor, ctx, "Paint")
-    ui.UiDropdown(ctx, "##state", STATE_LABELS[:], &editor.state_shown, {ui.Grow(), {}})
-    if editor.state_shown == 0 {
-        paintRow(editor, ctx, part, "Fill", "fill")
-        paintRow(editor, ctx, part, "Border", "border")
-        paintRow(editor, ctx, part, "Wash", "wash")
-        numberRow(editor, ctx, part, "Border width", "border_width", 0.05, 0, 20, "%.1f", 0.5)
-        numberRow(editor, ctx, part, "Radius", "radius", 0.25, 0, 200)
-        choiceRow(editor, ctx, part, "Corner", "corner")
-        numberRow(editor, ctx, part, "Shadow", "shadow", 0.01, 0, 4, "%.2f", 0.05)
-        choiceRow(editor, ctx, part, "Focus ring", "ring")
-    } else {
-        state: string = reflect.enum_string(ui.PartState(editor.state_shown - 1))
-        paintRow(editor, ctx, part, "Fill", fmt.tprintf("states.%s.fill", state))
-        paintRow(editor, ctx, part, "Border", fmt.tprintf("states.%s.border", state))
-        paintRow(editor, ctx, part, "Wash", fmt.tprintf("states.%s.wash", state))
-    }
 }
 
 // Three by three places: both alignments with one click. The arrow in the middle of the head says which way the children go.
@@ -739,22 +768,22 @@ alignmentGrid :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
 }
 
 @(private)
-paddingRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
-    held, origin := PropertyRead(part, "padding")
-    padding: ui.Padding = held.(ui.Padding) or_else {}
+sidesRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, least: f32, help: string) {
+    held, origin := PropertyRead(part, field)
+    sides: ui.Padding = held.(ui.Padding) or_else {}
     from: string
-    if origin == .DEFAULT { padding, from = paddingDefault(editor, part) }
-    if row(ctx, "Padding") {
-        all: f32 = padding.left
-        if numberDrag(editor, ctx, "##padding_all", &all, 0.25, 0, 200, "%.0f" if padding == ui.PaddingAll(all) else "mixed", 90) { RequestProperty(editor, "padding", ui.PaddingAll(all)) }
-        originMark(editor, ctx, part, "padding", origin, from)
+    if origin == .DEFAULT && field == "padding" { sides, from = paddingDefault(editor, part) }
+    if row(ctx, label, help = help) {
+        all: f32 = sides.left
+        if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_all", field), &all, 0.25, least, 200, "%.0f" if sides == ui.PaddingAll(all) else "mixed", 90) { RequestProperty(editor, field, ui.PaddingAll(all)) }
+        originMark(editor, ctx, part, field, origin, from)
     }
     if row(ctx, "  l, r, t, b") {
         changed: bool
-        for side, i in ([4]^f32{&padding.left, &padding.right, &padding.top, &padding.bottom}) {
-            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##padding%d", i), side, 0.25, 0, 200, "%.0f", 42) { changed = true }
+        for side, i in ([4]^f32{&sides.left, &sides.right, &sides.top, &sides.bottom}) {
+            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s%d", field, i), side, 0.25, least, 200, "%.0f", 42) { changed = true }
         }
-        if changed { RequestProperty(editor, "padding", padding) }
+        if changed { RequestProperty(editor, field, sides) }
     }
 }
 
@@ -764,6 +793,7 @@ textSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     choiceRow(editor, ctx, part, "Face", "face", false)
     numberRow(editor, ctx, part, "Size", "size", 0.1, 1, 200)
     choiceRow(editor, ctx, part, "Align", "align")
+    sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
     inkRows(editor, ctx, part)
 }
 
@@ -771,6 +801,7 @@ textSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
 iconSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     sectionOpen(editor, ctx, "Icon")
     numberRow(editor, ctx, part, "Size", "size", 0.1, 1, 200)
+    sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
     inkRows(editor, ctx, part)
 }
 

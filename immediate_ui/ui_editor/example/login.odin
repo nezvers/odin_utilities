@@ -28,7 +28,7 @@ ACTIONS := ui.BoxStyle{direction = .HORIZONTAL, gap = 6}
 
 //ui:style
 @(rodata)
-TITLE := ui.TextStyle{face = .STRONG, size = 20}
+TITLE := ui.TextStyle{face = .STRONG, size = 20, margin = {bottom = 4}}
 
 //ui:style
 @(rodata)

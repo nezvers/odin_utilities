@@ -19,7 +19,7 @@ Command :: enum u8 {
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, DIRECTION, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
 
 // A step of the undo of one file
 EditorStep :: struct {
@@ -349,12 +349,7 @@ selectPlace :: proc(editor: ^Editor, place: int) {
     layout: ^LayoutFunction = layoutNow(editor)
     if layout == nil { return }
     document: ^Document = editor.interpreter.document
-    best: int = NODE_NONE
-    for node, i in document.nodes {
-        if i == layout.root || node.span.start < place || !nodeUnder(document, i, layout.root) { continue }
-        if best == NODE_NONE || node.span.start < document.nodes[best].span.start { best = i }
-    }
-    if best != NODE_NONE { SelectNode(editor, best) }
+    if node := nodeFrom(document, layout, place); node != NODE_NONE { SelectNode(editor, node) }
 }
 
 // The styles of the selected part, for the inspector
@@ -369,6 +364,11 @@ SelectedPart :: proc(editor: ^Editor) -> (part: PartRef, ok: bool) {
         if !has { continue }
         if !found { part, found = candidate, true }
         if wanted == "" || candidate.path == wanted { return candidate, true }
+    }
+    if !found && nodeIsRow(&editor.interpreter.document.nodes[node]) {
+        // it has no style until something is set: then it becomes a box (rowToBox)
+        style, _ := rowStyle(&editor.interpreter.document.nodes[node])
+        return {from = {editor.interpreter.document, node}, element = elementOf(editor, node), type = ui.BoxStyle, widget_type = ui.BoxStyle, own = rawptr(new_clone(style, context.temp_allocator))}, true
     }
     if !found { return }
     // a part that is not on the screen now (the icon of a button without one)
@@ -426,10 +426,6 @@ RequestArgument :: proc(editor: ^Editor, place: int, name: string, text: string)
 
 RequestRename :: proc(editor: ^Editor, name: string) {
     editor.edit = {kind = .RENAME, text = strings.clone(name, context.temp_allocator)}
-}
-
-RequestDirection :: proc(editor: ^Editor, horizontal: bool) {
-    editor.edit = {kind = .DIRECTION, place = 1 if horizontal else 0}
 }
 
 RequestMove :: proc(editor: ^Editor, parent: int, before: int) {
@@ -540,6 +536,11 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     layout_name: string = strings.clone(layout.name, context.temp_allocator)
     node: int = SelectionNode(editor)
 
+    // before the edit that goes on is taken back: then the canvas names a style that is gone
+    part: PartRef
+    part_found: bool
+    if edit.kind == .PROPERTY || edit.kind == .RESET { part, part_found = SelectedPart(editor) }
+
     gesture: ui.Id
     if edit.kind == .PROPERTY || edit.kind == .ARGUMENT {
         gesture = ui.IdFromString(fmt.tprintf("%v %v %v %v %v", edit.kind, edit.field, edit.place, editor.shared, editor.selection.path[:editor.selection.depth]))
@@ -559,9 +560,9 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         return
     case .PROPERTY:
         value: any = {&edit.bytes, edit.type}
-        error = propertyApply(editor, layout_name, node, edit.field, value)
+        error = propertyApply(editor, layout_name, node, part, edit.field, value) if part_found else .NOT_POSSIBLE
     case .RESET:
-        error = propertyApply(editor, layout_name, node, edit.field, nil)
+        error = propertyApply(editor, layout_name, node, part, edit.field, nil) if part_found else .NOT_POSSIBLE
     case .WIDGET_LAYOUT:
         error = widgetLayoutApply(editor, document, WidgetKind(edit.place), edit.text)
     case .INSERT:
@@ -571,8 +572,6 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         error = ArgumentSet(document, history, node, edit.place, edit.field, edit.text)
     case .RENAME:
         error = NodeRename(document, history, node, edit.text)
-    case .DIRECTION:
-        error = ContainerDirectionSet(document, history, layout_name, node, edit.place == 1)
     case .MOVE:
         count: int = history.done
         error = NodeMove(document, history, node, edit.parent, edit.place)
@@ -587,9 +586,8 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
 
 // Sets a property of the selected part, or takes it out (nil), in its own style or in the shared one, in the file that style is in
 @(private)
-propertyApply :: proc(editor: ^Editor, layout_name: string, node: int, field: string, value: any) -> StructureError {
-    part, ok := SelectedPart(editor)
-    if !ok { return .NOT_POSSIBLE }
+propertyApply :: proc(editor: ^Editor, layout_name: string, node: int, selected: PartRef, field: string, value: any) -> StructureError {
+    part: PartRef = selected
     project: ^Project = &editor.project
     document: ^Document = editor.interpreter.document
     if field == "align_both" && value != nil {
@@ -597,8 +595,8 @@ propertyApply :: proc(editor: ^Editor, layout_name: string, node: int, field: st
         both: [2]u8 = value.([2]u8)
         files: []int = make([]int, len(editor.files), context.temp_allocator)
         for &file, i in editor.files { files[i] = file.history.done }
-        if error := propertyApply(editor, layout_name, node, "align_x", ui.PartAlignX(both[0])); error != .NONE { return error }
-        if error := propertyApply(editor, layout_name, node, "align_y", ui.PartAlignY(both[1])); error != .NONE { return error }
+        if error := propertyApply(editor, layout_name, node, part, "align_x", ui.PartAlignX(both[0])); error != .NONE { return error }
+        if error := propertyApply(editor, layout_name, node, part, "align_y", ui.PartAlignY(both[1])); error != .NONE { return error }
         for &file, i in editor.files { stepJoin(&file.history, files[i]) }
         return .NONE
     }
@@ -613,6 +611,20 @@ propertyApply :: proc(editor: ^Editor, layout_name: string, node: int, field: st
     // the name the source has now: an edit that goes on has just been taken back
     part.style_name = strings.clone(CallStyleName(&document.nodes[node]), context.temp_allocator)
     part.from = {document, node}
+    if nodeIsRow(&document.nodes[node]) {
+        history: ^History = &editor.files[fileOf(editor, document)].history
+        if direction, is_direction := value.(ui.PartFlow); is_direction && field == "direction" { return ContainerDirectionSet(document, history, layout_name, node, direction == .HORIZONTAL) }
+        before: int = history.done
+        gap: f32 = editor.canvas.elements[part.element].decl.layout.gap if part.element != NODE_NONE else editor.canvas_style.metrics.gap
+        style_name, error := rowToBox(document, history, LayoutFind(document, layout_name), node, gap)
+        if error != .NONE { return error }
+        if value == nil { StylePropertyReset(document, history, style_name, "", field) } else if !StylePropertySet(document, history, style_name, "", field, value) {
+            for history.done > before { Undo(document, history) }
+            return .SOURCE
+        }
+        stepJoin(history, before)
+        return .NONE
+    }
     if part.style_name != "" {
         holder, style := StyleIn(project, document, part.style_name)
         if style == nil { return .NOT_POSSIBLE }
@@ -641,6 +653,7 @@ insertApply :: proc(editor: ^Editor, document: ^Document, history: ^History, lay
     }
     // where, by the place in the tree: a new field of the state moves the bytes, not the tree
     text: string
+    line: bool = procedure == "UiRow" || procedure == "UiColumn"          // a box with a style: a row or a column that can have a background
     if entry := procedureFind(procedure); entry != nil {
         field: string
         type: string = entry.field if entry.field != "" else ("bool" if entry.result else "")
@@ -657,7 +670,7 @@ insertApply :: proc(editor: ^Editor, document: ^Document, history: ^History, lay
         } else if entry.field != "" {
             return .OTHER_FILE
         }
-        text = ElementText(document, layout, procedure, field)
+        text = boxText(document, layout) if line else ElementText(document, layout, procedure, field)
     } else {
         // another layout: its state is a field of ours
         _, called := LayoutIn(&editor.project, document, procedure)
@@ -671,6 +684,7 @@ insertApply :: proc(editor: ^Editor, document: ^Document, history: ^History, lay
         text = fmt.tprintf("%s(%s, &%s.%s)", procedure, layout.context_name, layout.state_name, field)
     }
     error: StructureError = NodeInsert(document, history, parent, before, text)
+    if error == .NONE && line { error = boxStyled(document, history, layout_name, procedure == "UiRow", editor.canvas_style.metrics.gap) }
     if error != .NONE {
         for history.done > before_all { Undo(document, history) }
         return error
@@ -774,8 +788,13 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         }
         if error == .NONE { editor.selection.part_length = 0 }
     case .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX:
-        procedure: string = "UiRow" if command == .WRAP_ROW else ("UiColumn" if command == .WRAP_COLUMN else "UiContainer")
-        error = NodeWrap(document, history, node, node, ElementText(document, layout, procedure))
+        done: int = history.done
+        layout_name: string = strings.clone(layout.name, context.temp_allocator)      // the edit frees the layout
+        error = NodeWrap(document, history, node, node, ElementText(document, layout, "UiContainer") if command == .WRAP_BOX else boxText(document, layout))
+        if error == .NONE && command != .WRAP_BOX {
+            error = boxStyled(document, history, layout_name, command == .WRAP_ROW, editor.canvas_style.metrics.gap)
+            if error != .NONE { for history.done > done { Undo(document, history) } }
+        }
         select = error == .NONE
     case .UNWRAP:
         error = NodeUnwrap(document, history, node)

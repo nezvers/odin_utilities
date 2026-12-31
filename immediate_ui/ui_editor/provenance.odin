@@ -154,6 +154,7 @@ zeroField :: proc(field: string) -> (ui.PartField, bool) {
     case "width": return .WIDTH, true
     case "height": return .HEIGHT, true
     case "padding": return .PADDING, true
+    case "margin": return .MARGIN, true
     case "gap": return .GAP, true
     case "border_width": return .BORDER_WIDTH, true
     case "radius": return .RADIUS, true
@@ -166,8 +167,8 @@ zeroField :: proc(field: string) -> (ui.PartField, bool) {
 @(private)
 setIn :: proc(style: any, field: string) -> bool {
     if style.data == nil { return false }
-    if box, is_box := style.(ui.BoxStyle); is_box {
-        if flag, can := zeroField(field); can && flag in box.zero { return true }
+    if flag, can := zeroField(field); can {
+        if zero, has := ValueAt(style, "zero").(ui.PartFields); has && flag in zero { return true }
     }
     value: any = ValueAt(style, field)
     return value != nil && !isZero(value)
@@ -191,34 +192,23 @@ PropertyRead :: proc(part: ^PartRef, field: string) -> (value: any, origin: Orig
 // ------------------------------------------------------------------------------------------------------------------------
 // Values as source, and the edits of a property
 
-// A value as Odin source, as short as a person would write it: fields that are zero are left out
-ValueSource :: proc(value: any, library: string = "ui.") -> string {
+// A value as Odin source, as short as a person would write it: fields that are zero are left out. Never a call (`ui.Fixed(120)`): a style is a constant of the program, which may not have one.
+ValueSource :: proc(value: any) -> string {
     builder: strings.Builder = strings.builder_make(context.temp_allocator)
-    valueWrite(&builder, value, library)
+    valueWrite(&builder, value)
     return strings.to_string(builder)
 }
 
 @(private)
-valueWrite :: proc(builder: ^strings.Builder, value: any, library: string) {
-    if axis, is_axis := value.(ui.SizingAxis); is_axis && axis.rest == 0 && axis.shrink == 0 {
-        limits: string = fmt.tprintf("%v, %v", axis.min, axis.max) if axis.max != 0 else (fmt.tprintf("%v", axis.min) if axis.min != 0 else "")
-        switch {
-        case axis == ui.Fit(axis.min, axis.max): fmt.sbprintf(builder, "%sFit(%s)", library, limits)
-        case axis == ui.Grow(axis.min, axis.max): fmt.sbprintf(builder, "%sGrow(%s)", library, limits)
-        case axis == ui.Fixed(axis.min): fmt.sbprintf(builder, "%sFixed(%v)", library, axis.min)
-        case axis == ui.Percent(axis.percent): fmt.sbprintf(builder, "%sPercent(%v)", library, axis.percent)
-        case: structWrite(builder, value, library)
-        }
-        return
-    }
+valueWrite :: proc(builder: ^strings.Builder, value: any) {
     info: ^runtime.Type_Info = reflect.type_info_base(type_info_of(value.id))
     #partial switch variant in info.variant {
-    case ^runtime.Type_Info_Struct: structWrite(builder, value, library)
+    case ^runtime.Type_Info_Struct: structWrite(builder, value)
     case ^runtime.Type_Info_Array:
         strings.write_string(builder, "{")
         for i in 0 ..< variant.count {
             if i > 0 { strings.write_string(builder, ", ") }
-            valueWrite(builder, {rawptr(uintptr(value.data) + uintptr(i * variant.elem_size)), variant.elem.id}, library)
+            valueWrite(builder, {rawptr(uintptr(value.data) + uintptr(i * variant.elem_size)), variant.elem.id})
         }
         strings.write_string(builder, "}")
     case ^runtime.Type_Info_Enumerated_Array:
@@ -229,7 +219,7 @@ valueWrite :: proc(builder: ^strings.Builder, value: any, library: string) {
             if isZero(element) { continue }
             if count > 0 { strings.write_string(builder, ", ") }
             fmt.sbprintf(builder, ".%s = ", enumName(variant.index, i64(i) + i64(variant.min_value)))
-            valueWrite(builder, element, library)
+            valueWrite(builder, element)
             count += 1
         }
         strings.write_string(builder, "}")
@@ -254,28 +244,28 @@ valueWrite :: proc(builder: ^strings.Builder, value: any, library: string) {
 }
 
 @(private)
-structWrite :: proc(builder: ^strings.Builder, value: any, library: string) {
+structWrite :: proc(builder: ^strings.Builder, value: any) {
     structure: ^runtime.Type_Info_Struct = reflect.type_info_base(type_info_of(value.id)).variant.(^runtime.Type_Info_Struct)
     strings.write_string(builder, "{")
     count: int
-    write :: proc(builder: ^strings.Builder, structure: ^runtime.Type_Info_Struct, data: rawptr, count: ^int, library: string) {
+    write :: proc(builder: ^strings.Builder, structure: ^runtime.Type_Info_Struct, data: rawptr, count: ^int) {
         for i in 0 ..< int(structure.field_count) {
             field: any = {rawptr(uintptr(data) + structure.offsets[i]), structure.types[i].id}
             if isZero(field) { continue }
             if .Using in structure.field_flags[i] {
                 // `using paint`: its fields are written as the ones of the outer struct
                 if inner, is_struct := reflect.type_info_base(structure.types[i]).variant.(^runtime.Type_Info_Struct); is_struct {
-                    write(builder, inner, field.data, count, library)
+                    write(builder, inner, field.data, count)
                     continue
                 }
             }
             if count^ > 0 { strings.write_string(builder, ", ") }
             fmt.sbprintf(builder, "%s = ", structure.names[i])
-            valueWrite(builder, field, library)
+            valueWrite(builder, field)
             count^ += 1
         }
     }
-    write(builder, structure, value.data, &count, library)
+    write(builder, structure, value.data, &count)
     strings.write_string(builder, "}")
 }
 
@@ -290,7 +280,7 @@ StylePropertySet :: proc(document: ^Document, history: ^History, style_name: str
         StyleReset(document, history, style_name, path)
         return true
     }
-    if zero { StyleReset(document, history, style_name, path) } else if !StyleSet(document, history, style_name, path, ValueSource(value, libraryName(document))) { return false }
+    if zero { StyleReset(document, history, style_name, path) } else if !StyleSet(document, history, style_name, path, ValueSource(value)) { return false }
     if can_be_zero { zeroMark(document, history, style_name, part, flag, zero) }
     stepJoin(history, before)
     return true
