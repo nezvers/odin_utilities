@@ -16,6 +16,7 @@ import k2 "../../../karl2d"
 import "core:slice"
 import "core:strings"
 import gp ".."
+import rsh "../../../rendering/shaders"
 import rk "../../../rendering/glue_karl2d"
 
 PARTICLE_KARL2D_GLSL :: #load("shaders/particle_karl2d.glsl", string)
@@ -23,7 +24,6 @@ PARTICLE_KARL2D_HLSL :: #load("shaders/particle_karl2d.hlsl", string)
 PARTICLE_DEPTH_HLSL :: #load("shaders/particle_depth.hlsl", string)
 DEPTH_KARL2D_GLSL :: #load("shaders/depth_karl2d.glsl", string)
 DEPTH_KARL2D_HLSL :: #load("shaders/depth_karl2d.hlsl", string)
-PARTICLE_HALF_HLSL :: #load("shaders/particle_half.hlsl", string)
 
 // What the particles fade against: `texture` a depth texture made with `DepthMaterial` (the size of the picture), `far` the range given
 // to it, `softness` how far in front of the scene (world units) a sprite starts to fade, `thickness` how deep a sprite's puff is as a share
@@ -94,9 +94,9 @@ DrawerInit :: proc(d: ^Drawer, capacity: int) -> bool {
     d^ = {}
     glsl, _ := strings.replace(PARTICLE_KARL2D_GLSL, "//PARTICLE_VERTEX", gp.PARTICLE_GLSL, 1, context.temp_allocator)
     glsl, _ = strings.replace(glsl, "//PARTICLE_DEPTH", gp.PARTICLE_DEPTH_GLSL, 1, context.temp_allocator)
-    glsl, _ = strings.replace(glsl, "//PARTICLE_HALF", gp.PARTICLE_HALF_GLSL, 1, context.temp_allocator)
+    glsl, _ = strings.replace(glsl, "//PARTICLE_HALF", rsh.HALF_GLSL, 1, context.temp_allocator)
     hlsl, _ := strings.replace(PARTICLE_KARL2D_HLSL, "//PARTICLE_DEPTH", PARTICLE_DEPTH_HLSL, 1, context.temp_allocator)
-    hlsl, _ = strings.replace(hlsl, "//PARTICLE_HALF", PARTICLE_HALF_HLSL, 1, context.temp_allocator)
+    hlsl, _ = strings.replace(hlsl, "//PARTICLE_HALF", rsh.HALF_HLSL, 1, context.temp_allocator)
     shader, shader_ok := k2.r3d_shader_create({glsl = glsl, hlsl = hlsl})
     if !shader_ok {
         return false

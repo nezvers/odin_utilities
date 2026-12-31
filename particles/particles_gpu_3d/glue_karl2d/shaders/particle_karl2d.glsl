@@ -88,7 +88,7 @@ void main() {
 		vec4 texel = texelFetch(emissive_tex, ivec2(gl_FragCoord.xy), 0);
 		float scene = particle_scene_depth(texel, material_user[1].z, material_user[1].x);
 		// the half pass has no depth buffer of the scene: what the fade does not hide is tested here
-		if (material_user[2].z > 0.5 && (v_soft < 0.5 || material_user[1].y <= 0.0) && particle_half_hidden(scene, v_depth)) {
+		if (material_user[2].z > 0.5 && (v_soft < 0.5 || material_user[1].y <= 0.0) && r_half_hidden(scene, v_depth)) {
 			discard;
 		}
 		if (v_soft > 0.5) {

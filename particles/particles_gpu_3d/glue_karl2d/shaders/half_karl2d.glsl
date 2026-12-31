@@ -55,7 +55,7 @@ void main() {
 	}
 	float depth = half_depth(emissive_tex, ivec2(gl_FragCoord.xy));
 	vec4 depths = vec4(half_depth(occlusion_tex, i00), half_depth(occlusion_tex, i10), half_depth(occlusion_tex, i01), half_depth(occlusion_tex, i11));
-	frag_color = particle_half_upsample(depth, depths, c00, c10, c01, c11, f);
+	frag_color = r_half_upsample(depth, depths, c00, c10, c01, c11, f);
 }
 
 #endif
