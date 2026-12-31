@@ -15,6 +15,9 @@ cast_select_keeps_what_can_shade_the_view :: proc(t: ^testing.T) {
     identity: matrix[4, 4]f32 = 1
     kept := CastSelect(all[:], identity, 1, 1, 1, 50, {0, 1, 0}, 60, out[:])
     testing.expect_value(t, len(kept), 2)
+    // the splat above the view (30 up, its ray falls 60 deep): a floor at 28 ends the ray 2 below the splat, before it reaches the view
+    short := CastSelect(all[:], identity, 1, 1, 1, 50, {0, 1, 0}, 60, out[:], 28)
+    testing.expect_value(t, len(short), 1)
     if len(kept) == 2 {
         testing.expect_value(t, kept[0].position, all[0].position)
         testing.expect_value(t, kept[1].position, all[1].position)

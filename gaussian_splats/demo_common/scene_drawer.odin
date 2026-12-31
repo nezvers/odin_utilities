@@ -24,6 +24,7 @@ SplatsSceneInputs :: struct {
     softness:  f32,            // the soft fade against the scene's depth; 0 the cut at the shapes
     casts:     bool,           // the splats cast into the sun's cascades (the hook's SHADOW stage)
     half:      bool,           // the splats go into the half size pass of the hook (drawers with `halves`)
+    cull:      bool,           // the cast set is the splats whose shadow can fall into the view (`splats.CastSelect`), else the whole cloud
 }
 
 // What the framework's hook was handed in the last frame
@@ -45,9 +46,11 @@ cast_set:    []splats.Splat
 // The splats that cast this frame: the ones whose light ray can reach the camera's frustum (`splats.CastSelect`; the rest shade nothing the
 // camera sees). Chosen with `refresh` (the first cascade), the later cascades reuse the set.
 SplatsSceneCastSet :: proc(f: SplatsSceneInputs, width, height: int, refresh: bool) -> []splats.Splat {
-    if refresh {
+    if refresh && !f.cull {
+        cast_set = f.all
+    } else if refresh {
         resize(&cast_buffer, len(f.all))
-        cast_set = splats.CastSelect(f.all, f.frame.view, f.frame.tan_half_fov, f32(width) / f32(max(height, 1)), f.frame.near, f.frame.far, f.frame.sun_dir, f.frame.far, cast_buffer[:])
+        cast_set = splats.CastSelect(f.all, f.frame.view, f.frame.tan_half_fov, f32(width) / f32(max(height, 1)), f.frame.near, min(f.frame.far, rscene.SHADOW_SPLIT_FAR), f.frame.sun_dir, rscene.SHADOW_SPLIT_FAR, cast_buffer[:], 0)
     }
     return cast_set
 }
