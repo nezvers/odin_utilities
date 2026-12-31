@@ -30,15 +30,17 @@ Procedure :: struct {
     more: [][2]string,          // the other fields a new one needs: what is put behind the name of the field, and the type
     name_at: int,               // where the name is among the arguments when it is not the first; -1: it has none
     family: string,             // the folder in `widgets/` it is from, "" for the core (families.odin)
-    arguments: []string,        // of a family: the names of the arguments after the context
+    signature: typeid,          // of the proc: the names and the types of its arguments
+    defaults: []string,         // of its last arguments, as the library writes them: the ones a call may leave out
+    ignored: []string,          // arguments `run` does not read
 }
 
 PROCEDURES := [?]Procedure{
-    {name = "UiContainer", container = true, named = true, style = ui.BoxStyle, style_argument = 2, run = proc(call: ^Call) {
+    {name = "UiContainer", container = true, named = true, style = ui.BoxStyle, style_argument = 2, signature = type_of(ui.UiContainer), defaults = {"nil", "nil", "{}"}, run = proc(call: ^Call) {
         if ui.UiContainer(call.ctx, name(call), argumentStyle(call, ui.BoxStyle), argumentBase(call, 3, ui.BoxStyle), argument(call, 4, "size", ui.Size)) { inside(call) }
     }},
     // the outer box of a widget, in the layout of one
-    {name = "UiWidget", container = true, apart = true, run = proc(call: ^Call) {
+    {name = "UiWidget", container = true, apart = true, signature = type_of(ui.UiWidget), run = proc(call: ^Call) {
         widget, is_widget := argumentNative(call, 1, "widget").(ui.WidgetPart)
         box, is_box := argumentNative(call, 2, "box").(ui.BoxPart)
         if !is_widget || !is_box {
@@ -48,19 +50,19 @@ PROCEDURES := [?]Procedure{
         }
         if ui.UiWidget(call.ctx, &widget, box) { inside(call) }
     }},
-    {name = "UiPanel", container = true, named = true, style = ui.BoxStyle, style_argument = 4, run = proc(call: ^Call) {
+    {name = "UiPanel", container = true, named = true, style = ui.BoxStyle, style_argument = 4, signature = type_of(ui.UiPanel), defaults = {"\"\"", "{}", "true", "nil"}, run = proc(call: ^Call) {
         if ui.UiPanel(call.ctx, name(call), argument(call, 2, "layout", ui.Layout), argument(call, 3, "blocks_pointer", bool, true), argumentStyle(call, ui.BoxStyle)) { inside(call) }
     }},
-    {name = "UiRow", container = true, run = proc(call: ^Call) {
+    {name = "UiRow", container = true, signature = type_of(ui.UiRow), defaults = {"{}"}, run = proc(call: ^Call) {
         if ui.UiRow(call.ctx, argument(call, 1, "layout", ui.Layout)) { inside(call) }
     }},
-    {name = "UiColumn", container = true, run = proc(call: ^Call) {
+    {name = "UiColumn", container = true, signature = type_of(ui.UiColumn), defaults = {"{}"}, run = proc(call: ^Call) {
         if ui.UiColumn(call.ctx, argument(call, 1, "layout", ui.Layout)) { inside(call) }
     }},
-    {name = "UiScroll", container = true, named = true, template = "{ui.Grow(), ui.Grow()}", run = proc(call: ^Call) {
+    {name = "UiScroll", container = true, named = true, template = "{ui.Grow(), ui.Grow()}", signature = type_of(ui.UiScroll), defaults = {"{}", "{}"}, run = proc(call: ^Call) {
         if ui.UiScroll(call.ctx, name(call), argument(call, 2, "size", ui.Size), argument(call, 3, "layout", ui.Layout)) { inside(call) }
     }},
-    {name = "UiCollapsing", container = true, named = true, template = "true", run = proc(call: ^Call) {
+    {name = "UiCollapsing", container = true, named = true, template = "true", signature = type_of(ui.UiCollapsing), defaults = {"false", "false"}, run = proc(call: ^Call) {
         if ui.UiCollapsing(call.ctx, name(call), argument(call, 2, "default_open", bool), argument(call, 3, "tree", bool)) { inside(call) }
     }},
     {name = "UiThemed", container = true, apart = true, run = proc(call: ^Call) {
@@ -81,35 +83,35 @@ PROCEDURES := [?]Procedure{
         inside(call)
         ui_default.ThemeSectionEnd(call.ctx)
     }},
-    {name = "UiMenuBar", container = true, run = proc(call: ^Call) {
+    {name = "UiMenuBar", container = true, signature = type_of(ui.UiMenuBar), run = proc(call: ^Call) {
         if ui.UiMenuBar(call.ctx) { inside(call) }
     }},
-    {name = "UiMenu", container = true, named = true, run = proc(call: ^Call) {
+    {name = "UiMenu", container = true, named = true, signature = type_of(ui.UiMenu), defaults = {"true"}, run = proc(call: ^Call) {
         if ui.UiMenu(call.ctx, name(call), argument(call, 2, "enabled", bool, true)) { inside(call) }
     }},
-    {name = "UiText", named = true, style = ui.TextStyle, style_argument = 3, template = "\"Text\"", run = proc(call: ^Call) {
+    {name = "UiText", named = true, style = ui.TextStyle, style_argument = 3, template = "\"Text\"", signature = type_of(ui.UiText), defaults = {"nil", "nil", ".NONE"}, run = proc(call: ^Call) {
         ui.UiText(call.ctx, name(call), argument(call, 2, "text", string), argumentStyle(call, ui.TextStyle), argumentBase(call, 4, ui.TextStyle), argument(call, 5, "wrap", ui.TextWrap, .NONE))
     }},
-    {name = "UiLabel", named = true, run = proc(call: ^Call) {
+    {name = "UiLabel", named = true, signature = type_of(ui.UiLabel), defaults = {".NONE", ".LEFT"}, run = proc(call: ^Call) {
         ui.UiLabel(call.ctx, name(call), argument(call, 2, "wrap", ui.TextWrap, .NONE), argument(call, 3, "align", ui.TextAlign))
     }},
-    {name = "UiPicture", named = true, style = ui.IconStyle, style_argument = 3, template = ".FOLDER", run = proc(call: ^Call) {
+    {name = "UiPicture", named = true, style = ui.IconStyle, style_argument = 3, template = ".FOLDER", signature = type_of(ui.UiPicture), defaults = {"nil", "nil"}, run = proc(call: ^Call) {
         ui.UiPicture(call.ctx, name(call), argument(call, 2, "icon", ui.Icon), argumentStyle(call, ui.IconStyle), argumentBase(call, 4, ui.IconStyle))
     }},
-    {name = "UiButton", named = true, style = ui.ButtonStyle, style_argument = 6, template = "text = \"Button\"", result = true, run = proc(call: ^Call) {
+    {name = "UiButton", named = true, style = ui.ButtonStyle, style_argument = 6, template = "text = \"Button\"", result = true, signature = type_of(ui.UiButton), defaults = {"{}", "false", ".NONE", "\"\"", "nil"}, run = proc(call: ^Call) {
         call.results[0] = ui.UiButton(call.ctx, name(call), argument(call, 2, "size", ui.Size), argument(call, 3, "disabled", bool), argument(call, 4, "icon", ui.Icon), argument(call, 5, "text", string), argumentStyle(call, ui.ButtonStyle))
     }},
-    {name = "UiToggle", named = true, style = ui.ToggleStyle, style_argument = 6, template = "&%s, text = \"Toggle\"", field = "bool", run = proc(call: ^Call) {
+    {name = "UiToggle", named = true, style = ui.ToggleStyle, style_argument = 6, template = "&%s, text = \"Toggle\"", field = "bool", signature = type_of(ui.UiToggle), defaults = {"{}", "false", "\"\"", "nil"}, run = proc(call: ^Call) {
         value: bool = place(call, 2, "value", bool)
         call.results[0] = ui.UiToggle(call.ctx, name(call), &value, argument(call, 3, "size", ui.Size), argument(call, 4, "disabled", bool), argument(call, 5, "text", string), argumentStyle(call, ui.ToggleStyle))
         placeSet(call, 2, "value", value)
     }},
-    {name = "UiRadio", named = true, style = ui.RadioStyle, style_argument = 6, template = "&%s, 0, text = \"Choice\"", field = "int", run = proc(call: ^Call) {
+    {name = "UiRadio", named = true, style = ui.RadioStyle, style_argument = 6, template = "&%s, 0, text = \"Choice\"", field = "int", signature = type_of(ui.UiRadio), defaults = {"{}", "\"\"", "nil"}, run = proc(call: ^Call) {
         value: int = int(place(call, 2, "value", f64))
         call.results[0] = ui.UiRadio(call.ctx, name(call), &value, int(argument(call, 3, "option", f64)), argument(call, 4, "size", ui.Size), argument(call, 5, "text", string), argumentStyle(call, ui.RadioStyle))
         placeSet(call, 2, "value", f64(value))
     }},
-    {name = "UiSlider", named = true, style = ui.SliderStyle, style_argument = 10, template = "&%s, 0, 1", field = "f32", run = proc(call: ^Call) {
+    {name = "UiSlider", named = true, style = ui.SliderStyle, style_argument = 10, template = "&%s, 0, 1", field = "f32", signature = type_of(ui.UiSlider), defaults = {"0", "1", "{}", "\"%.2f\"", "false", "nil", "\"\"", "nil"}, ignored = {"default_value"}, run = proc(call: ^Call) {
         value: f32 = f32(place(call, 2, "value", f64))
         before: f32 = value
         call.results[0] = ui.UiSlider(
@@ -118,13 +120,13 @@ PROCEDURES := [?]Procedure{
         )
         if value != before { placeSet(call, 2, "value", f64(value)) }
     }},
-    {name = "UiProgress", named = true, style = ui.ProgressStyle, style_argument = 7, template = "%s", field = "f32", run = proc(call: ^Call) {
+    {name = "UiProgress", named = true, style = ui.ProgressStyle, style_argument = 7, template = "%s", field = "f32", signature = type_of(ui.UiProgress), defaults = {"0", "1", "{}", "\"%.0f\"", "nil"}, run = proc(call: ^Call) {
         ui.UiProgress(
             call.ctx, name(call), f32(argument(call, 2, "value", f64)), f32(argument(call, 3, "minimum", f64, 0)), f32(argument(call, 4, "maximum", f64, 1)), argument(call, 5, "size", ui.Size),
             argument(call, 6, "format", string, "%.0f"), argumentStyle(call, ui.ProgressStyle),
         )
     }},
-    {name = "UiTextField", named = true, style = ui.BoxStyle, style_argument = 7, template = "%s[:], &%s_length", field = "[64]u8", more = {{"_length", "int"}}, run = proc(call: ^Call) {
+    {name = "UiTextField", named = true, style = ui.BoxStyle, style_argument = 7, template = "%s[:], &%s_length", field = "[64]u8", more = {{"_length", "int"}}, signature = type_of(ui.UiTextField), defaults = {"{}", "false", "false", "nil"}, run = proc(call: ^Call) {
         path, ok := argumentPath(call, 2, "buffer")
         text, is_text := call.interpreter.state[path].(^SampleText)
         if !ok || !is_text {
@@ -135,20 +137,20 @@ PROCEDURES := [?]Procedure{
         call.results = {changed, submitted}
         placeSet(call, 3, "length", f64(text.length))
     }},
-    {name = "UiDropdown", named = true, style = ui.DropdownStyle, style_argument = 6, template = "%s_options, &%s", field = "int", more = {{"_options", "[]string"}}, run = proc(call: ^Call) {
+    {name = "UiDropdown", named = true, style = ui.DropdownStyle, style_argument = 6, template = "%s_options, &%s", field = "int", more = {{"_options", "[]string"}}, signature = type_of(ui.UiDropdown), defaults = {"{}", "false", "nil"}, run = proc(call: ^Call) {
         value: int = int(place(call, 3, "selected", f64))
         call.results[0] = ui.UiDropdown(call.ctx, name(call), argumentTexts(call, 2, "options"), &value, argument(call, 4, "size", ui.Size), argument(call, 5, "disabled", bool), argumentStyle(call, ui.DropdownStyle))
         placeSet(call, 3, "selected", f64(value))
     }},
-    {name = "UiSelectable", named = true, style = ui.RowStyle, style_argument = 5, template = "false", result = true, run = proc(call: ^Call) {
+    {name = "UiSelectable", named = true, style = ui.RowStyle, style_argument = 5, template = "false", result = true, signature = type_of(ui.UiSelectable), defaults = {"{}", "false", "nil"}, run = proc(call: ^Call) {
         call.results[0] = ui.UiSelectable(call.ctx, name(call), argument(call, 2, "selected", bool), argument(call, 3, "size", ui.Size), argument(call, 4, "disabled", bool), argumentStyle(call, ui.RowStyle))
     }},
-    {name = "UiTabBar", named = true, style = ui.TabStyle, style_argument = 4, template = "%s_labels, &%s", field = "int", more = {{"_labels", "[]string"}}, run = proc(call: ^Call) {
+    {name = "UiTabBar", named = true, style = ui.TabStyle, style_argument = 4, template = "%s_labels, &%s", field = "int", more = {{"_labels", "[]string"}}, signature = type_of(ui.UiTabBar), defaults = {"nil"}, run = proc(call: ^Call) {
         value: int = int(place(call, 3, "selected", f64))
         call.results[0] = ui.UiTabBar(call.ctx, name(call), argumentTexts(call, 2, "labels"), &value, argumentStyle(call, ui.TabStyle))
         placeSet(call, 3, "selected", f64(value))
     }},
-    {name = "UiMenuItem", named = true, result = true, run = proc(call: ^Call) {
+    {name = "UiMenuItem", named = true, result = true, signature = type_of(ui.UiMenuItem), defaults = {"\"\"", "nil", "true"}, run = proc(call: ^Call) {
         checked: ^bool
         value: bool
         if ArgumentFind(call.node.call, 3, "checked") != nil {
@@ -158,8 +160,8 @@ PROCEDURES := [?]Procedure{
         call.results[0] = ui.UiMenuItem(call.ctx, name(call), argument(call, 2, "shortcut", string), checked, argument(call, 4, "enabled", bool, true))
         if checked != nil { placeSet(call, 3, "checked", value) }
     }},
-    {name = "UiSeparator", style = ui.BoxStyle, style_argument = 1, run = proc(call: ^Call) { ui.UiSeparator(call.ctx, argumentStyle(call, ui.BoxStyle)) }},
-    {name = "UiSpacer", run = proc(call: ^Call) { ui.UiSpacer(call.ctx, argument(call, 1, "size", ui.Size)) }},
+    {name = "UiSeparator", style = ui.BoxStyle, style_argument = 1, signature = type_of(ui.UiSeparator), defaults = {"nil"}, run = proc(call: ^Call) { ui.UiSeparator(call.ctx, argumentStyle(call, ui.BoxStyle)) }},
+    {name = "UiSpacer", signature = type_of(ui.UiSpacer), defaults = {"{}"}, run = proc(call: ^Call) { ui.UiSpacer(call.ctx, argument(call, 1, "size", ui.Size)) }},
 }
 
 @(private)

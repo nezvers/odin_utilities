@@ -178,9 +178,9 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] Several elements at once and a menu of the right button, in the layers and on the canvas
 - [x] The widget families of `widgets/` can be added to a layout (audio, chart, color, date, rich, terminal, text, timeline, tree)
 - [ ] (low) The families that need procs or children of the program: the node graph, docking, the picker and its dialogs, the shortcut editor, the inspector
-- [ ] Numbers and switches of a call are dragged and clicked instead of typed as source
+- [x] The arguments of a call are switches, numbers, sizes and choices instead of source, also the ones it leaves out
 - [ ] A property is changed for all selected elements at once
 - [ ] A frame drawn on the canvas selects what is in it; an element is dragged from the Add panel onto the canvas
 - [ ] Direction and Alignment are hidden where they do nothing
 - [ ] A section starts from the light or the dark theme of the library
-- [ ] (low) The argument names of a call (`argumentName`, `Procedure.arguments`) are read from the source of the library instead of a second list
+- [ ] (low) An argument that is a pointer and left out (`alpha`, `checked`) is chosen from the fields of the state instead of typed

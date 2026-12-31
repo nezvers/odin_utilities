@@ -19,7 +19,7 @@ Command :: enum u8 {
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, ARGUMENT_RESET, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
 
 // A step of the undo of one file
 EditorStep :: struct {
@@ -108,6 +108,8 @@ Editor :: struct {
 
     edit: Edit,
     command: Command,
+    argument_typed: ui.Id,              // the argument that is typed as source though it has a control
+    argument_focused: bool,             // its field got the keys
     number_raw: f32,                    // of the number that is dragged, between two steps
     number_held: ui.Id,                 // the one that was pressed last
     number_press: f32,                  // where the pointer went down on it
@@ -437,6 +439,10 @@ RequestThemeReset :: proc(editor: ^Editor, path: string) {
     editor.edit = {kind = .THEME_RESET, field = strings.clone(path, context.temp_allocator)}
 }
 
+RequestArgumentReset :: proc(editor: ^Editor, name: string) {
+    editor.edit = {kind = .ARGUMENT_RESET, field = strings.clone(name, context.temp_allocator)}
+}
+
 RequestReset :: proc(editor: ^Editor, field: string) {
     editor.edit = {kind = .RESET, field = strings.clone(field, context.temp_allocator)}
 }
@@ -597,6 +603,8 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         select = error == .NONE
     case .ARGUMENT:
         error = ArgumentSet(document, history, node, edit.place, edit.field, edit.text)
+    case .ARGUMENT_RESET:
+        error = ArgumentTakeOut(document, history, node, edit.field)
     case .RENAME:
         error = NodeRename(document, history, node, edit.text)
     case .MOVE:
