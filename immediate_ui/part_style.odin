@@ -462,11 +462,14 @@ WidgetPart :: struct {
     value, actual, minimum, maximum: f32,
 }
 
+// Between the parts of a widget whose styles do not say it
+WIDGET_GAP :: f32(6)
+
 // The outer box of a widget: it takes the pointer, and everything declared inside is a part of the widget
 @(deferred_in = UiWidgetEnd)
 UiWidget :: proc(ctx: ^Context, widget: ^WidgetPart, box: BoxPart) -> bool {
     metrics: ^Metrics = &ctx.style.metrics
-    layout: Layout = boxLayout(box, widget.fallback.width, widget.fallback.height, {metrics.padding.x, metrics.padding.x, 0, 0}, 6)
+    layout: Layout = boxLayout(box, widget.fallback.width, widget.fallback.height, {metrics.padding.x, metrics.padding.x, 0, 0}, WIDGET_GAP)
     if widget.size.width != {} { layout.size.width = widget.size.width }
     if widget.size.height != {} { layout.size.height = widget.size.height }
     // a row that takes the width of its list: a long label must not make the list wider than its place

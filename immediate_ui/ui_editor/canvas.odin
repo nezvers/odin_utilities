@@ -90,7 +90,7 @@ canvasLayout :: proc(editor: ^Editor, input: ui.Input, delta_time: f32) {
 canvasPainter :: proc(editor: ^Editor, painter: ^ui_default.Painter) {
     canvas: ^ui_default.Painter = &editor.canvas_painter
     canvas^ = painter^
-    canvas.theme = ui_default.THEME_LIGHT if editor.canvas_light else ui_default.THEME_DARK
+    canvas.theme = canvasTheme(editor)^
     scale: f32 = ui_default.PainterScale(painter)
     origin: ui.Vec2 = canvasOrigin(editor)
     canvas.scale = scale * editor.zoom
@@ -200,10 +200,14 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
     if interaction.hovered && ctx.input.wheel.y != 0 {
         if .CTRL in ctx.input.modifiers || !editor.interact { zoomSet(editor, editor.zoom * math.pow(f32(1.15), ctx.input.wheel.y), mouse) }
     }
+    // the middle button moves the canvas, also while the layout is used and wherever the pointer goes with it
+    if interaction.hovered && ctx.input.middle_pressed && drag.kind == .NONE { editor.panning, editor.pan_from = true, editor.pan - mouse }
+    if !ctx.input.middle_down { editor.panning = false }
+    if editor.panning && editor.pan != editor.pan_from + mouse { editor.pan, editor.fitted = editor.pan_from + mouse, false }
     if document != nil && !editor.interact && layoutNow(editor) != nil {
         point: ui.Vec2 = toCanvas(editor, mouse)
         if interaction.hovered && drag.kind == .NONE { editor.hover_element = CanvasPick(editor, point) }
-        if interaction.hovered && ctx.input.mouse_pressed {
+        if interaction.hovered && ctx.input.mouse_pressed && !editor.panning {
             handle: DragKind = handleAt(editor, mouse)
             rect, _ := selectionRect(editor)
             if .ALT in ctx.input.modifiers {
@@ -335,6 +339,8 @@ canvasMarks :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     if editor.hover_element != NODE_NONE && editor.hover_element < editor.canvas.element_count {
         outline(painter, CanvasToWindow(editor, editor.canvas.elements[editor.hover_element].rect), 1, {theme.accent.r, theme.accent.g, theme.accent.b, 150})
     }
+    // while a number is changed nothing covers what it changes: a square line hides round corners
+    if editor.number_typing != 0 || (ctx.active != 0 && ctx.active == editor.number_held && editor.number_dragged) { return }
     // the container of the selection, thin: what its alignment is about
     node: int = SelectionNode(editor)
     if node != NODE_NONE && editor.selection.depth > 0 {

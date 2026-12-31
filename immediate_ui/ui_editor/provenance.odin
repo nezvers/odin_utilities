@@ -18,6 +18,7 @@ Origin :: enum u8 {
 // The styles behind one element
 PartRef :: struct {
     from: NodeRef,
+    element: int,               // on the canvas, NODE_NONE for a part that is not on the screen
     type: typeid,               // BoxStyle, TextStyle or IconStyle
     path: string,               // of the part in the style of its widget: "label"; "" when the style is the one of the part itself
     widget_type: typeid,        // ButtonStyle for the label of a button
@@ -30,7 +31,7 @@ PartRef :: struct {
 PartOf :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, element_index: int) -> (part: PartRef, ok: bool) {
     if element_index < 0 || element_index >= min(ctx.element_count, len(interpreter.element_nodes)) { return }
     element: ^ui.Element = &ctx.elements[element_index]
-    part.from = interpreter.element_nodes[element_index]
+    part.from, part.element = interpreter.element_nodes[element_index], element_index
     if part.from.document == nil { return }
     info: ui.PartInfo = element.text.config.part if element.is_text else element.decl.draw.part
     part.own, part.base = info.own, info.base

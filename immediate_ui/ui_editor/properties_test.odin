@@ -158,6 +158,72 @@ test_a_shared_style_changes_every_widget_of_its_kind :: proc(t: ^testing.T) {
     testing.expect(t, bench.document.source == EXAMPLE)
 }
 
+@(test)
+test_the_theme_of_a_project_is_changed_in_its_source :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    dark, light: ui_default.Theme = ui_default.THEME_DARK, ui_default.THEME_LIGHT
+    metrics: ui.Metrics = ui.DEFAULT_METRICS
+    apply :: proc(bench: ^Bench, dark: ^ui_default.Theme, light: ^ui_default.Theme, metrics: ^ui.Metrics) -> bool {
+        dark^, light^, metrics^ = ui_default.THEME_DARK, ui_default.THEME_LIGHT, ui.DEFAULT_METRICS
+        return ThemeApply(&bench.project, dark, metrics) && ThemeApply(&bench.project, light, metrics)
+    }
+    // the first change makes the proc and the import it needs, and is one step
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, "theme.max_radius", true, f32(4)), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, "import ui \"../..\"\nimport ui_default \"../../default_style\"\n"), bench.document.source)
+    testing.expect(t, sourceHolds(bench.document.source, "//ui:theme\nThemeStyles :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {\n    theme.max_radius = 4\n}\n"), bench.document.source)
+    testing.expect(t, apply(bench, &dark, &light, &metrics) && dark.max_radius == 4 && light.max_radius == 4)
+    testing.expect(t, Undo(bench.document, &bench.history) && bench.document.source == EXAMPLE)
+    testing.expect(t, Redo(bench.document, &bench.history))
+    // the same field again is the same line; a color is of one theme
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, "theme.max_radius", false, f32(0)), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, "theme.accent", true, ui.Color{1, 2, 3, 255}), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, "theme.accent", false, ui.Color{4, 5, 6, 255}), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, "metrics.padding", false, ui.Vec2{12, 0}), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, "    theme.max_radius = 0\n    if theme.dark { theme.accent = {1, 2, 3, 255} }\n    if !theme.dark { theme.accent = {4, 5, 6, 255} }\n    metrics.padding = {12, 0}\n}"), bench.document.source)
+    testing.expect(t, apply(bench, &dark, &light, &metrics))
+    testing.expect_value(t, dark.max_radius, 0)
+    testing.expect_value(t, dark.accent, ui.Color{1, 2, 3, 255})
+    testing.expect_value(t, light.accent, ui.Color{4, 5, 6, 255})
+    testing.expect_value(t, metrics.padding, ui.Vec2{12, 0})
+    // taking one away leaves the other lines
+    testing.expect_value(t, ThemeReset(bench.document, &bench.history, "theme.accent", true), StructureError.NONE)
+    testing.expect_value(t, ThemeReset(bench.document, &bench.history, "theme.accent", true), StructureError.NOT_POSSIBLE)
+    testing.expect(t, sourceHolds(bench.document.source, "    theme.max_radius = 0\n    if !theme.dark { theme.accent"), bench.document.source)
+    // a program that never asks for it, and one that does
+    contract: Contract
+    defer ContractFree(&contract)
+    ContractTake(&contract, &bench.project)
+    count, _ := countOf(ProblemsFind(&bench.project, &contract, {{"main.odin", PROGRAM}}), .THEME_UNUSED)
+    testing.expect_value(t, count, 1)
+    with_call, _ := strings.replace_all(PROGRAM, "    print", "    login.ThemeStyles(&painter.theme, &style.metrics)\n    print", context.temp_allocator)
+    testing.expect_value(t, len(ProblemsFind(&bench.project, &contract, {{"main.odin", with_call}})), 0)
+    for Undo(bench.document, &bench.history) {}
+    testing.expect(t, bench.document.source == EXAMPLE)
+}
+
+@(test)
+test_a_line_of_the_theme_that_is_not_understood_is_kept_and_named :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    ProjectAdd(&project, "p.odin", "package p\n//ui:theme\nT :: proc(t: ^d.Theme, m: ^ui.Metrics) {\n    t.rounding = 0.5\n    t.press += 1\n    if t.dark { t.hover = 0.2; run() }\n}\n")
+    theme: ui_default.Theme = ui_default.THEME_DARK
+    metrics: ui.Metrics = ui.DEFAULT_METRICS
+    testing.expect(t, ThemeApply(&project, &theme, &metrics))
+    testing.expect_value(t, theme.rounding, 0.5)
+    count, line := countOf(ProblemsFind(&project), .LOCKED)
+    testing.expect_value(t, count, 2)
+    testing.expect_value(t, line, 6)
+}
+
+@(test)
+test_a_number_never_becomes_the_zero_below_zero :: proc(t: ^testing.T) {
+    value: f32 = 1
+    testing.expect(t, numberTake(&value, -0.2, 1))
+    testing.expect(t, isZero(value))
+    testing.expect(t, !numberTake(&value, -0.4, 1))
+}
+
 @(private = "file")
 PROGRAM :: `package main
 

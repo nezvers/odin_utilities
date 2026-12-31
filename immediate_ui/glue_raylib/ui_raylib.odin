@@ -344,6 +344,8 @@ InputPoll :: proc(scale: f32 = 1) -> ui.Input {
         mouse_down = rl.IsMouseButtonDown(.LEFT),
         mouse_pressed = rl.IsMouseButtonPressed(.LEFT),
         mouse_released = rl.IsMouseButtonReleased(.LEFT),
+        middle_down = rl.IsMouseButtonDown(.MIDDLE),
+        middle_pressed = rl.IsMouseButtonPressed(.MIDDLE),
         wheel = rl.GetMouseWheelMoveV(),
     }
     ctrl: bool = rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL) || rl.IsKeyDown(.LEFT_SUPER) || rl.IsKeyDown(.RIGHT_SUPER)

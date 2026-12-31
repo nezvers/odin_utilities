@@ -374,6 +374,8 @@ Input :: struct {
     mouse_down: bool,               // the left button is held
     mouse_pressed: bool,            // went down this frame
     mouse_released: bool,           // went up this frame
+    middle_down: bool,              // the middle button is held: no widget of the library uses it, a view may be moved with it
+    middle_pressed: bool,           // went down this frame
     wheel: Vec2,                    // scrolled lines this frame, up is positive
     keys: Keys,                     // pressed this frame (key repeat counts)
     modifiers: Modifiers,           // held now

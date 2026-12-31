@@ -42,6 +42,7 @@ State :: struct {
     painter: ui_default.Painter,
     style: ui.Style,
     editor: editor_lib.Editor,
+    before: ui.Vec2,            // of the script: where the canvas was
     folder: string,             // of the script: a copy of the example that it may write
 }
 
@@ -132,6 +133,34 @@ beside :: proc(wanted: string, offset: f32) -> bool {
     for &element in state.ctx.elements[:state.ctx.element_count] {
         if element.is_text && element.text.text == wanted && ui.RectContains(element.clip_rect, target) && ui.RectContains(element.rect, target) { target.x = element.rect.x + 94 + offset }
     }
+    return true
+}
+
+// The element of the row a label is in: a number by its look, a button by its name
+inRow :: proc(label: string, kind: ui.StyleKind, name: string = "") -> ^ui.Element {
+    if !text(label) { return nil }
+    #reverse for &element in state.ctx.elements[:state.ctx.element_count] {
+        if element.is_text || element.decl.draw.kind != kind { continue }
+        if element.rect.x < target.x || abs(element.rect.y + element.rect.w * 0.5 - target.y) > 6 { continue }
+        if name != "" && !strings.has_prefix(element.decl.draw.name, name) { continue }
+        return &element
+    }
+    return nil
+}
+
+// The number of a row. What is aimed at stays.
+numberIn :: proc(label: string) -> string {
+    aimed: ui.Vec2 = target
+    defer target = aimed
+    element: ^ui.Element = inRow(label, .DRAG)
+    return element.decl.draw.text if element != nil else ""
+}
+
+// Aims at the mark at the end of a row
+markIn :: proc(label: string, name: string) -> bool {
+    element: ^ui.Element = inRow(label, .BUTTON, name)
+    if element == nil { return false }
+    target = {element.rect.x + element.rect.z * 0.5, element.rect.y + element.rect.w * 0.5}
     return true
 }
 
@@ -288,6 +317,92 @@ script: []kit.Step = {
     kit.ClickAt(&target),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("align = .RIGHT") }, "the text is aligned"),
+
+    // a number nobody set shows what the canvas has, follows the pointer from there and stops at zero
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("login", {0.03, 0.5}) }, "the box of the button"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("login") && text("Gap") }, "its properties"),
+    kit.MoveAt(&target),
+    kit.Scroll(-30),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.SelectionPart(&state.editor) == "" && numberIn("Radius") == "8" && markIn("Radius", "theme") }, "the radius shows the one of the theme"),
+    kit.Capture("editor_theme_mark"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 45) }, "the number"),
+    kit.MoveAt(&target),
+    kit.MouseDownStep(),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target.x += 16; return true }, "a little to the right"),
+    kit.MoveAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radius = 12") && numberIn("Radius") == "12" }, "it goes on from the value of the theme"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target.x -= 90; return true }, "far to the left"),
+    kit.MoveAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("zero = {.RADIUS}") && !source("radius =") && numberIn("Radius") == "0" }, "it stops at a zero that is set"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target.x -= 9; return true }, "and further"),
+    kit.MoveAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("zero = {.RADIUS}") && numberIn("Radius") == "0" }, "it stays there"),
+    kit.MouseUpStep(),
+    kit.Wait(3),
+
+    // a click on a number types it
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 45) }, "the number again"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("5"),
+    kit.Wait(3),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radius = 5") && !source("zero =") && numberIn("Radius") == "5" }, "what is typed is the radius"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 45) }, "once more"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("77"),
+    kit.Wait(3),
+    kit.Tap(.ESCAPE),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radius = 5") && selected("login") && numberIn("Radius") == "5" }, "Escape takes what was typed back"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("Radius", "reset") }, "the mark of a value that is set"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("radius =") && markIn("Radius", "theme") }, "a click on it gives the one of the theme back"),
+
+    // the mark of the theme leads to the field that gives the value
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.theme_open && numberIn("Radius") == "8" }, "the theme is open at its radius"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 50 + 45) }, "the number of the theme"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("3"),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("theme.max_radius = 3") && source("import ui_default") }, "the source sets the radius of the theme"),
+    kit.Capture("editor_theme"),
+    kit.Wait(2),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.theme_open && selected("login") && numberIn("Radius") == "3" }, "Escape goes back to the button, which follows the theme"),
+
+    // the middle button moves the canvas
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.before = state.editor.pan; return element("card", {0.5, 0.02}) }, "the card"),
+    kit.MoveAt(&target),
+    kit.MouseDownStep(.MIDDLE),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target += {60, -25}; return true }, "it is dragged"),
+    kit.MoveAt(&target),
+    kit.Wait(3),
+    kit.MouseUpStep(.MIDDLE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.pan == state.before + {60, -25} && selected("login") }, "the canvas went with the pointer, the selection stays"),
+    kit.MoveTo({700, 300}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.pan == state.before + {60, -25} }, "and it is let go"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .ZOOM_FIT); return true }, "back to the middle"),
+    kit.Wait(3),
 
     // using the layout: the widgets work and nothing is selected
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Use") }, "the switch to use the layout"),

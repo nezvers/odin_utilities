@@ -4,12 +4,14 @@ package ui_editor
 // set it. A click on the mark of a shared value goes to the shared style; the cross takes the own value away.
 
 import ui ".."
+import ui_default "../default_style"
 import ui_color "../widgets/color"
 import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:odin/ast"
 import "core:reflect"
+import "core:strconv"
 import "core:strings"
 
 LABEL_WIDTH :: 80
@@ -46,6 +48,12 @@ inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         document: ^Document = editor.interpreter.document
         node_index: int = SelectionNode(editor)
         if document == nil || node_index == NODE_NONE { return }
+        if editor.theme_open {
+            // a scroll of its own: it starts at the top, and the one of the element stays where it was (asked for, else it is forgotten)
+            _ = ui.stateGet(ctx, ui.UiId(ctx, "##properties"))
+            if ui.UiScroll(ctx, "##theme", {ui.Grow(), ui.Grow()}, {padding = ui.PaddingAll(12), gap = 8}) { themePanel(editor, ctx) }
+            return
+        }
         if ui.UiScroll(ctx, "##properties", {ui.Grow(), ui.Grow()}, {padding = ui.PaddingAll(12), gap = 8}) {
             node: ^Node = &document.nodes[node_index]
             breadcrumbs(editor, ctx, node_index)
@@ -114,8 +122,7 @@ NodeTitle :: proc(node: ^Node) -> string {
 @(private)
 textEntry :: proc(editor: ^Editor, ctx: ^ui.Context, name: string, current: string, size: ui.Size = {}) -> (text: string, changed: bool, submitted: bool) {
     id: ui.Id = ui.UiId(ctx, name)
-    if id not_in editor.fields { editor.fields[id] = {} }
-    entry: ^TextEntry = &editor.fields[id]
+    entry: ^TextEntry = entryOf(editor, id)
     if ctx.focus != id { entry.length = copy(entry.bytes[:], current) }
     changed, submitted = ui.UiTextField(ctx, name, entry.bytes[:], &entry.length, size)
     return string(entry.bytes[:entry.length]), changed, submitted
@@ -257,16 +264,16 @@ fieldChoice :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, place: int, n
 // Rows
 
 @(private, deferred_in = rowEnd)
-row :: proc(ctx: ^ui.Context, label: string) -> bool {
+row :: proc(ctx: ^ui.Context, label: string, width: f32 = LABEL_WIDTH) -> bool {
     ui.ElementOpen(ctx, {layout = {size = {ui.Grow(), {}}, direction = .LEFT_TO_RIGHT, gap = 6, align = {y = .CENTER}}})
-    ui.ElementOpen(ctx, {layout = {size = {ui.Fixed(LABEL_WIDTH), {}}}})
+    ui.ElementOpen(ctx, {layout = {size = {ui.Fixed(width), {}}}})
     ui.UiLabelDim(ctx, label)
     ui.ElementClose(ctx)
     return true
 }
 
 @(private)
-rowEnd :: proc(ctx: ^ui.Context, label: string) { ui.ElementClose(ctx) }
+rowEnd :: proc(ctx: ^ui.Context, label: string, width: f32 = LABEL_WIDTH) { ui.ElementClose(ctx) }
 
 @(private)
 sectionOpen :: proc(editor: ^Editor, ctx: ^ui.Context, name: string) -> bool {
@@ -275,9 +282,9 @@ sectionOpen :: proc(editor: ^Editor, ctx: ^ui.Context, name: string) -> bool {
     return true
 }
 
-// The mark at the end of a row: who gives the value, and the way there
+// The mark at the end of a row: who gives the value, and the way there. `from`: the field of the theme that gives what nobody set, "" when it is no value of the theme.
 @(private)
-originMark :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, field: string, origin: Origin) {
+originMark :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, field: string, origin: Origin, from: string = "") {
     ui.UiSpacer(ctx)
     switch origin {
     case .OWN:
@@ -291,7 +298,12 @@ originMark :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, field: str
         if ui.UiButton(ctx, ui.UiFormat(ctx, "shared##%s", field), {{}, ui.Fixed(20)}, style = &MARK_SHARED) { editor.shared = true }
         ui.UiTooltip(ctx, ui.UiFormat(ctx, "Inherited from the style of every %s. Click to go there", sharedTitle(part.shared)))
     case .DEFAULT:
-        ui.UiText(ctx, "origin", "theme", &MARK_TEXT)
+        if from == "" {
+            ui.UiText(ctx, "origin", "default", &MARK_TEXT)
+            break
+        }
+        if ui.UiButton(ctx, ui.UiFormat(ctx, "theme##%s", field), {{}, ui.Fixed(20)}, style = &MARK_SHARED) { ThemeShow(editor, from) }
+        ui.UiTooltip(ctx, "The theme gives this value. Click to change it there, for everything that has none of its own")
     }
 }
 
@@ -354,30 +366,163 @@ partPaths :: proc(info: ^runtime.Type_Info, prefix: string, paths: ^[dynamic]str
     for i in 0 ..< int(structure.field_count) { partPaths(structure.types[i], structure.names[i] if prefix == "" else fmt.tprintf("%s.%s", prefix, structure.names[i]), paths) }
 }
 
-// A number that is dragged, in whole steps. What the pointer moved within a step is kept while it is held, else a slow drag would never get anywhere.
+// A number that is dragged in whole steps, or typed after a click. What the pointer moved within a step is kept while it is held, else a slow drag would never get anywhere.
 @(private)
 numberDrag :: proc(editor: ^Editor, ctx: ^ui.Context, name: string, value: ^f32, speed: f32, least: f32, most: f32, format: string, width: f32, step: f32 = 1) -> bool {
     id: ui.Id = ui.UiId(ctx, name)
-    if ctx.active != id || ctx.input.mouse_pressed { editor.number_raw = value^ }
-    raw: f32 = editor.number_raw if ctx.active == id else value^
-    if !ui.UiDrag(ctx, name, &raw, speed, least, most, format, {ui.Fixed(width), {}}) { return false }
+    if editor.number_typing == id {
+        if ctx.focus == id { return numberType(editor, ctx, name, id, value, least, most, width, step) }
+        numberTyped(editor, ctx)
+    }
+    mouse: f32 = ctx.input.mouse_position.x
+    held: bool = ctx.active == id
+    if held && abs(mouse - editor.number_press) > CLICK_MOST { editor.number_dragged = true }
+    clicked: bool = held && ctx.input.mouse_released && !editor.number_dragged && ctx.hover == id
+    raw: f32 = editor.number_raw if held else value^
+    // what the source has, not what the pointer has within a step. A format with a percent sign cannot be made beforehand.
+    shown: string = fmt.tprintf(format, value^) if strings.contains_rune(format, '%') && !strings.contains(format, "%%") else format
+    changed: bool = ui.UiDrag(ctx, name, &raw, speed, least, most, shown, {ui.Fixed(width), {}})
+    // pressed in this frame
+    if !held && ctx.active == id {
+        editor.number_held, editor.number_raw, editor.number_press, editor.number_dragged = id, value^, mouse, false
+        editor.gesture = 0          // a step of its own, also when the last one was made here
+    }
+    if clicked {
+        entry: ^TextEntry = entryOf(editor, id)
+        entry.length = len(fmt.bprintf(entry.bytes[:], "%.0f" if step >= 1 else ("%.1f" if step >= 0.1 else "%.2f"), value^))
+        state: ^ui.WidgetState = ui.stateGet(ctx, id)
+        state.anchor, state.cursor = 0, entry.length            // all of it is selected: typing replaces it
+        ctx.focus = id
+        editor.number_typing, editor.number_typed = id, false
+        return false
+    }
+    // a hand that trembles in a click changes nothing; the keyboard has no press
+    if !changed || (held && !editor.number_dragged) { return false }
     editor.number_raw = raw
-    stepped: f32 = math.round(raw / step) * step
+    return numberTake(value, raw, step)
+}
+
+CLICK_MOST :: 3             // pixels a press may move and still be a click
+
+@(private)
+entryOf :: proc(editor: ^Editor, id: ui.Id) -> ^TextEntry {
+    if id not_in editor.fields { editor.fields[id] = new(TextEntry) }
+    return editor.fields[id]
+}
+
+@(private)
+numberType :: proc(editor: ^Editor, ctx: ^ui.Context, name: string, id: ui.Id, value: ^f32, least: f32, most: f32, width: f32, step: f32) -> bool {
+    entry: ^TextEntry = entryOf(editor, id)
+    changed, submitted := ui.UiTextField(ctx, name, entry.bytes[:], &entry.length, {ui.Fixed(width), {}})
+    if submitted {
+        editor.number_typing = 0
+        ui.stateGet(ctx, id).editing = false            // the number has the focus again, and its arrows
+    } else if ctx.focus != id {
+        numberTyped(editor, ctx)
+        return false
+    }
+    if !changed { return false }
+    number, ok := strconv.parse_f32(strings.trim_space(string(entry.bytes[:entry.length])))
+    if !ok || number != number || !numberTake(value, clamp(number, least, most), step) { return false }
+    editor.number_typed = true
+    return true
+}
+
+// The field was left: Escape takes back what was typed, a click elsewhere keeps it
+@(private)
+numberTyped :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    if editor.number_typed && editor.gesture != 0 && (.ESCAPE in ctx.input.keys || .CANCEL in ctx.input.actions) { RequestCommand(editor, .UNDO) }
+    ui.stateGet(ctx, editor.number_typing).editing = false
+    editor.number_typing = 0
+}
+
+// The number in whole steps. Never the zero below zero: its bytes are not zero, so it would be taken for a value that is set.
+@(private)
+numberTake :: proc(value: ^f32, wanted: f32, step: f32) -> bool {
+    stepped: f32 = math.round(wanted / step) * step
+    if stepped == 0 { stepped = 0 }
     if stepped == value^ { return false }
     value^ = stepped
     return true
 }
 
+// Is the element of a part a widget of its own, with the room the library gives one?
 @(private)
-numberRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, speed: f32 = 0.25, least: f32 = 0, most: f32 = 1000, format: string = "%.0f", step: f32 = 1, shown: f32 = 0) {
+partIsWidget :: proc(editor: ^Editor, part: ^PartRef) -> bool {
+    if part.element == NODE_NONE || editor.canvas.elements[part.element].is_text { return false }
+    #partial switch kind := editor.canvas.elements[part.element].decl.draw.kind; kind {
+    case .PART_BOX, .PANEL, .SEPARATOR, .MENU_BAR, .TEXT_FIELD, .TEXT_AREA: return false
+    case: return editor.canvas.elements[part.element].decl.draw.part.owner != 0
+    }
+}
+
+// The room of a box nobody gave one: what the canvas has, when the element itself says nothing (the shared style may be what is looked at)
+@(private)
+layoutUnset :: proc(editor: ^Editor, part: ^PartRef, field: string) -> ^ui.Layout {
+    if part.element == NODE_NONE || editor.canvas.elements[part.element].is_text { return nil }
+    decl: ^ui.Decl = &editor.canvas.elements[part.element].decl
+    return nil if setIn({decl.draw.part.own, part.type}, field) else &decl.layout
+}
+
+// The number the canvas draws where nobody set one, and the field of the theme it is from
+@(private)
+numberDefault :: proc(editor: ^Editor, part: ^PartRef, field: string) -> (value: f32, from: string) {
+    metrics: ^ui.Metrics = &editor.canvas_style.metrics
+    switch field {
+    case "size": return metrics.font_size, "metrics.font_size"
+    case "border_width": return canvasTheme(editor).border_width, "theme.border_width"
+    case "radius": return radiusShown(editor, part, 0)
+    case "gap":
+        if partIsWidget(editor, part) { return ui.WIDGET_GAP, "" }
+        layout: ^ui.Layout = layoutUnset(editor, part, field)
+        if layout == nil { return 0, "" }
+        return layout.gap, "metrics.gap" if !layout.exact && layout.gap == metrics.gap else ""
+    }
+    return 0, ""
+}
+
+@(private)
+paddingDefault :: proc(editor: ^Editor, part: ^PartRef) -> (padding: ui.Padding, from: string) {
+    metrics: ^ui.Metrics = &editor.canvas_style.metrics
+    if partIsWidget(editor, part) { return {left = metrics.padding.x, right = metrics.padding.x}, "metrics.padding" }
+    layout: ^ui.Layout = layoutUnset(editor, part, "padding")
+    if layout == nil { return }
+    return layout.padding, "metrics.gap" if !layout.exact && layout.padding != {} else ""
+}
+
+// The radius that is drawn for one that is not set or below zero (less than the one of the theme), and the field of the theme that decides
+@(private)
+radiusShown :: proc(editor: ^Editor, part: ^PartRef, radius: f32) -> (f32, string) {
+    theme: ^ui_default.Theme = canvasTheme(editor)
+    held, _ := PropertyRead(part, "corner")
+    corner: ui.PartCorner = held.(ui.PartCorner) or_else .INHERIT
+    rect: ui.Rect = editor.canvas.elements[part.element].rect if part.element != NODE_NONE else {0, 0, 1000, 1000}
+    rounding: f32 = theme.panel_rounding if corner == .PANEL else theme.rounding
+    biggest: f32 = theme.panel_max_radius if corner == .PANEL else theme.max_radius
+    from: string = "theme.panel_max_radius" if corner == .PANEL else "theme.max_radius"
+    // a small box is as round as `rounding` says, before the biggest radius counts
+    if rounding < 1 && min(rect.z, rect.w) * 0.5 * rounding < biggest { from = "theme.panel_rounding" if corner == .PANEL else "theme.rounding" }
+    return ui_default.ThemeRadius(theme, rect, corner, radius), from
+}
+
+@(private)
+numberRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, speed: f32 = 0.25, least: f32 = 0, most: f32 = 1000, format: string = "%.0f", step: f32 = 1) {
     held, origin := PropertyRead(part, field)
     value: f32 = held.(f32) or_else 0
-    // what nobody set is what the canvas has, when that can be told
-    automatic: bool = value == 0 && origin == .DEFAULT
-    if automatic { value = shown }
+    from: string
+    if origin == .DEFAULT {
+        value, from = numberDefault(editor, part, field)
+    } else if field == "radius" {
+        // below zero is less than the theme: shown as what is drawn, and a round end as the half of the box it is
+        if value < 0 { value, _ = radiusShown(editor, part, value) }
+        if origin == .SHARED && part.element != NODE_NONE {
+            rect: ui.Rect = editor.canvas.elements[part.element].rect
+            value = min(value, min(rect.z, rect.w) * 0.5)
+        }
+    }
     if row(ctx, label) {
-        if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s", field), &value, speed, least, most, "auto" if automatic && shown == 0 else format, 90, step) { RequestProperty(editor, field, value) }
-        originMark(editor, ctx, part, field, origin)
+        if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s", field), &value, speed, least, most, format, 90, step) { RequestProperty(editor, field, value) }
+        originMark(editor, ctx, part, field, origin, from)
     }
 }
 
@@ -415,6 +560,12 @@ paintRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: strin
     options[len(names)] = "Own color"
     own: bool = paint.role == .INHERIT && paint.color != {}
     selected: int = len(names) if own else int(paint.role)
+    from: string
+    if origin == .DEFAULT {
+        // what is drawn without a paint
+        if field == "ink" { selected, from = int(ui.Role.TEXT), ROLE_PATHS[.TEXT] }
+        if field == "states.FOCUS.border" && partIsWidget(editor, part) { selected, from = int(ui.Role.FOCUS), ROLE_PATHS[.FOCUS] }
+    }
     if row(ctx, label) {
         if ui.UiDropdown(ctx, ui.UiFormat(ctx, "##%s", field), options, &selected, {ui.Fixed(130), {}}) {
             switch selected {
@@ -423,15 +574,26 @@ paintRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: strin
             case: RequestProperty(editor, field, ui.Paint{role = ui.Role(selected)})
             }
         }
-        originMark(editor, ctx, part, field, origin)
+        // the color of the role is one of the theme: from here to there
+        if selected > int(ui.Role.NONE) && selected < len(names) {
+            role: ui.Role = ui.Role(selected)
+            if swatch(ctx, ui.UiFormat(ctx, "##color_%s", field), ui_default.RoleColor(canvasTheme(editor), role), 28) { ThemeShow(editor, ROLE_PATHS[role]) }
+            ui.UiTooltip(ctx, ui.UiFormat(ctx, "%s of the theme. Click to change the color there", roleTitle(role)))
+        }
+        originMark(editor, ctx, part, field, origin, from)
     }
     if own && origin == .OWN {
-        rgb: [3]f32 = {f32(paint.color.r), f32(paint.color.g), f32(paint.color.b)} / 255
-        alpha: f32 = f32(paint.color.a) / 255
-        if ui_color.UiColorPicker(ctx, ui.UiFormat(ctx, "##picker_%s", field), &rgb, &alpha, 150) {
-            RequestProperty(editor, field, ui.Paint{color = {u8(rgb.r * 255 + 0.5), u8(rgb.g * 255 + 0.5), u8(rgb.b * 255 + 0.5), max(u8(alpha * 255 + 0.5), 1)}})
-        }
+        if color, changed := colorPicker(ctx, ui.UiFormat(ctx, "##picker_%s", field), paint.color); changed { RequestProperty(editor, field, ui.Paint{color = color}) }
     }
+}
+
+@(private)
+colorPicker :: proc(ctx: ^ui.Context, name: string, color: ui.Color) -> (ui.Color, bool) {
+    rgb: [3]f32 = {f32(color.r), f32(color.g), f32(color.b)} / 255
+    alpha: f32 = f32(color.a) / 255
+    if !ui_color.UiColorPicker(ctx, name, &rgb, &alpha, 150) { return color, false }
+    // all zero is a color that is not set
+    return {u8(rgb.r * 255 + 0.5), u8(rgb.g * 255 + 0.5), u8(rgb.b * 255 + 0.5), max(u8(alpha * 255 + 0.5), 1)}, true
 }
 
 SIZE_LABELS := [?]string{"Fit", "Grow", "Percent", "Fixed"}
@@ -464,7 +626,13 @@ sizeRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string
             share: f32 = axis.percent * 100
             if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s_percent", field), &share, 0.25, 0, 100, "%.0f %%", 64) { RequestProperty(editor, field, ui.Percent(share / 100)) }
         }
-        originMark(editor, ctx, part, field, origin)
+        from: string
+        if origin == .DEFAULT && partIsWidget(editor, part) {
+            rect: ui.Rect = editor.canvas.elements[part.element].rect
+            if field == "height" && rect.w == editor.canvas_style.metrics.control_height { from = "metrics.control_height" }
+            if field == "width" && rect.z == editor.canvas_style.metrics.control_width { from = "metrics.control_width" }
+        }
+        originMark(editor, ctx, part, field, origin, from)
     }
     if (axis.kind == .FIT || axis.kind == .GROW) && origin == .OWN {
         if row(ctx, "  least, most") {
@@ -518,7 +686,7 @@ boxSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^No
         paintRow(editor, ctx, part, "Border", "border")
         paintRow(editor, ctx, part, "Wash", "wash")
         numberRow(editor, ctx, part, "Border width", "border_width", 0.05, 0, 20, "%.1f", 0.5)
-        numberRow(editor, ctx, part, "Radius", "radius", 0.25, -20, 200)
+        numberRow(editor, ctx, part, "Radius", "radius", 0.25, 0, 200)
         choiceRow(editor, ctx, part, "Corner", "corner")
         numberRow(editor, ctx, part, "Shadow", "shadow", 0.01, 0, 4, "%.2f", 0.05)
         choiceRow(editor, ctx, part, "Focus ring", "ring")
@@ -558,10 +726,12 @@ alignmentGrid :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
 paddingRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     held, origin := PropertyRead(part, "padding")
     padding: ui.Padding = held.(ui.Padding) or_else {}
+    from: string
+    if origin == .DEFAULT { padding, from = paddingDefault(editor, part) }
     if row(ctx, "Padding") {
         all: f32 = padding.left
         if numberDrag(editor, ctx, "##padding_all", &all, 0.25, 0, 200, "%.0f" if padding == ui.PaddingAll(all) else "mixed", 90) { RequestProperty(editor, "padding", ui.PaddingAll(all)) }
-        originMark(editor, ctx, part, "padding", origin)
+        originMark(editor, ctx, part, "padding", origin, from)
     }
     if row(ctx, "  l, r, t, b") {
         changed: bool
@@ -576,13 +746,7 @@ paddingRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
 textSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     sectionOpen(editor, ctx, "Text")
     choiceRow(editor, ctx, part, "Face", "face", false)
-    size: f32
-    for ref, i in editor.interpreter.element_nodes {
-        if ref != part.from || i >= editor.canvas.element_count || !editor.canvas.elements[i].is_text { continue }
-        size = editor.canvas.elements[i].text.config.font_size
-        break
-    }
-    numberRow(editor, ctx, part, "Size", "size", 0.1, 0, 200, shown = math.round(size))
+    numberRow(editor, ctx, part, "Size", "size", 0.1, 1, 200)
     choiceRow(editor, ctx, part, "Align", "align")
     inkRows(editor, ctx, part)
 }
@@ -590,7 +754,7 @@ textSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
 @(private)
 iconSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     sectionOpen(editor, ctx, "Icon")
-    numberRow(editor, ctx, part, "Size", "size", 0.1, 0, 200)
+    numberRow(editor, ctx, part, "Size", "size", 0.1, 1, 200)
     inkRows(editor, ctx, part)
 }
 

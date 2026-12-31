@@ -14,12 +14,12 @@ Command :: enum u8 {
     NONE,
     OPEN, RELOAD, SAVE, SAVE_ALL, PREFERENCES, PROJECT_SETTINGS, QUIT,
     UNDO, REDO, CUT, COPY, PASTE, DUPLICATE, DELETE,
-    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN,
+    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, THEME,
     ZOOM_IN, ZOOM_OUT, ZOOM_FULL, ZOOM_FIT, INTERACT,
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, DIRECTION, MOVE }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, DIRECTION, MOVE, THEME, THEME_RESET }
 
 // One change that waits for the end of the frame
 Edit :: struct {
@@ -66,14 +66,21 @@ Editor :: struct {
     canvas_size: ui.Vec2,               // of the screen it shows
     canvas_view: ui.Rect,               // where the canvas is in the window
     canvas_light: bool,
+    canvas_themes: [2]ui_default.Theme, // dark and light, with what the project changes
+    canvas_metrics: ui.Metrics,         // the ones of the style before the project
     zoom: f32,
     pan: ui.Vec2,
+    panning: bool,                      // with the middle button
+    pan_from: ui.Vec2,                  // the pan less the pointer, at the press
     fitted: bool,                       // the whole screen of the canvas is kept in view, until the person zooms or moves it
     interact: bool,                     // the widgets work, nothing is selected
     hover_element: int,                 // NODE_NONE for none
 
     selection: Selection,
     shared: bool,                       // the inspector changes the shared style, not the one of the element
+    theme_open: bool,                   // the inspector shows the theme
+    theme_field: string,                // the one that is first there, a constant
+    theme_color: ui.Role,               // whose picker is open
     state_shown: int,                   // of the inspector: 0 normal, else a ui.PartState + 1
     panel: int,
     clipboard: string,
@@ -86,6 +93,11 @@ Editor :: struct {
     edit: Edit,
     command: Command,
     number_raw: f32,                    // of the number that is dragged, between two steps
+    number_held: ui.Id,                 // the one that was pressed last
+    number_press: f32,                  // where the pointer went down on it
+    number_dragged: bool,               // it moved: else the press is a click, to type
+    number_typing: ui.Id,               // the number that is typed, its text is in `fields`
+    number_typed: bool,                 // and changed something
     gesture: ui.Id,                     // the edit that is going on: a slider that is dragged is one step of the undo
     gesture_focus: ui.Id,
     steps: [dynamic]int,                // the files the steps were made in, in order, so undo goes back through all files
@@ -99,7 +111,7 @@ Editor :: struct {
     tree_view: ui_tree.TreeView,
     tree_layout: string,
     tree_closed: map[ui.Id]bool,
-    fields: map[ui.Id]TextEntry,        // texts that are being typed
+    fields: map[ui.Id]^TextEntry,       // texts that are being typed. One by one on the heap: the frame points into them, and a map moves what it holds when it grows
 
     browser: fb.FileBrowser,
     browser_entries: [4096]fb.Entry,
@@ -135,6 +147,8 @@ EditorInit :: proc(editor: ^Editor, painter: ^ui_default.Painter) {
     editor.canvas_painter = painter^
     editor.canvas_style = ui_default.StyleMake()
     editor.canvas_plain = editor.canvas_style.parts
+    editor.canvas_metrics = editor.canvas_style.metrics
+    themesMake(editor)
     ui.UiInit(&editor.canvas, &editor.canvas_storage, ui_default.Measure, &editor.canvas_painter)
     editor.canvas_size = {800, 600}
     editor.zoom = 1
@@ -152,6 +166,7 @@ EditorFree :: proc(editor: ^Editor) {
     delete(editor.problems)
     delete(editor.steps)
     delete(editor.tree_closed)
+    for _, entry in editor.fields { free(entry) }
     delete(editor.fields)
     delete(editor.clipboard)
     delete(editor.layout_wanted)
@@ -291,7 +306,7 @@ SelectNode :: proc(editor: ^Editor, node: int, part: string = "") {
         for child := document.nodes[document.nodes[at].parent].first_child; child != at; child = document.nodes[child].next { editor.selection.path[level] += 1 }
     }
     editor.selection.part_length = copy(editor.selection.part[:], part)
-    if editor.selection != before { editor.shared = false }
+    if editor.selection != before { editor.shared, editor.theme_open = false, false }
 }
 
 SelectionPart :: proc(editor: ^Editor) -> string {
@@ -334,6 +349,7 @@ SelectedPart :: proc(editor: ^Editor) -> (part: PartRef, ok: bool) {
 // Another part of the same widget
 @(private)
 partChoose :: proc(editor: ^Editor, part: ^PartRef, path: string) {
+    part.element = NODE_NONE
     if part.style_name != "" {
         if style, has := editor.interpreter.styles[part.style_name]; has {
             if place := ValueAt(style, path); place != nil { part.own, part.type, part.path = place.data, place.id, path }
@@ -353,6 +369,16 @@ RequestProperty :: proc(editor: ^Editor, field: string, value: any) {
     if size > len(editor.edit.bytes) { return }
     editor.edit = {kind = .PROPERTY, field = strings.clone(field, context.temp_allocator), type = value.id}
     copy(editor.edit.bytes[:size], (cast([^]u8)value.data)[:size])
+}
+
+// A field of the theme gets a value (theme.odin)
+RequestTheme :: proc(editor: ^Editor, path: string, value: any) {
+    RequestProperty(editor, path, value)
+    editor.edit.kind = .THEME
+}
+
+RequestThemeReset :: proc(editor: ^Editor, path: string) {
+    editor.edit = {kind = .THEME_RESET, field = strings.clone(path, context.temp_allocator)}
 }
 
 RequestReset :: proc(editor: ^Editor, field: string) {
@@ -457,7 +483,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     node: int = SelectionNode(editor)
 
     gesture: ui.Id
-    if edit.kind == .PROPERTY || edit.kind == .ARGUMENT {
+    if edit.kind == .PROPERTY || edit.kind == .ARGUMENT || edit.kind == .THEME {
         gesture = ui.IdFromString(fmt.tprintf("%v %v %v %v %v", edit.kind, edit.field, edit.place, editor.shared, editor.selection.path[:editor.selection.depth]))
         if gesture == editor.gesture && editor.steps_done > 0 {
             EditorUndo(editor)
@@ -474,6 +500,11 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         error = propertyApply(editor, layout_name, node, edit.field, value)
     case .RESET:
         error = propertyApply(editor, layout_name, node, edit.field, nil)
+    case .THEME, .THEME_RESET:
+        holder: ^Document = ThemeDocument(&editor.project)
+        if holder == nil { holder = document }
+        theme_history: ^History = &editor.files[fileOf(editor, holder)].history
+        if edit.kind == .THEME { error = ThemeSet(holder, theme_history, edit.field, !editor.canvas_light, any{&edit.bytes, edit.type}) } else { error = ThemeReset(holder, theme_history, edit.field, !editor.canvas_light) }
     case .INSERT:
         error = insertApply(editor, document, history, layout_name, node, edit.text)
         select = error == .NONE
@@ -617,6 +648,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .ZOOM_FULL: editor.zoom, editor.pan, editor.fitted = 1, {}, false; return
     case .ZOOM_FIT: editor.fitted = true; return
     case .INTERACT: editor.interact = !editor.interact; return
+    case .THEME: ThemeShow(editor); return
     case .UNDO: if !EditorUndo(editor) { say(editor, "Nothing to undo") }; return
     case .REDO: if !EditorRedo(editor) { say(editor, "Nothing to redo") }; return
     case .CUT, .COPY, .PASTE, .DUPLICATE, .DELETE, .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX, .UNWRAP, .MOVE_UP, .MOVE_DOWN, .SELECT_PARENT, .STYLE_OWN:
@@ -631,6 +663,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     select: bool
     #partial switch command {
     case .SELECT_PARENT:
+        if editor.theme_open { editor.theme_open = false; return }
         if editor.selection.part_length > 0 { editor.selection.part_length = 0 } else if parent := document.nodes[node].parent; parent != NODE_NONE { SelectNode(editor, parent) }
         return
     case .COPY, .CUT:
@@ -713,7 +746,7 @@ EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
 EditorFinish :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Painter) {
     ui.UiEnd(ctx)
     // an Escape that closed no list, no menu and no dialog, and left no field
-    if ctx.cancel_pending && !editor.browsing && editor.dialog == .NONE && !editor.interact && (editor.selection.depth > 0 || editor.selection.part_length > 0) {
+    if ctx.cancel_pending && !editor.browsing && editor.dialog == .NONE && !editor.interact && (editor.theme_open || editor.selection.depth > 0 || editor.selection.part_length > 0) {
         ctx.cancel_pending = false
         RequestCommand(editor, .SELECT_PARENT)
     }
@@ -757,6 +790,7 @@ changedRead :: proc(editor: ^Editor) {
     StylesForget(&editor.interpreter)
     editor.canvas_style.parts = editor.canvas_plain
     SharedApply(&editor.project, &editor.canvas_style.parts)
+    themesMake(editor)
     if layoutNow(editor) == nil && editor.interpreter.document != nil {
         // the layout got another name or is gone
         for document in editor.project.documents {

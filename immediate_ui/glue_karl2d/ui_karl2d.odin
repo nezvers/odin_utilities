@@ -226,6 +226,8 @@ InputPoll :: proc(scale: f32 = 1) -> ui.Input {
         mouse_down = karl2d.mouse_button_is_held(.Left),
         mouse_pressed = karl2d.mouse_button_went_down(.Left),
         mouse_released = karl2d.mouse_button_went_up(.Left),
+        middle_down = karl2d.mouse_button_is_held(.Middle),
+        middle_pressed = karl2d.mouse_button_went_down(.Middle),
     }
     ctrl: bool = karl2d.key_is_held(.Left_Control) || karl2d.key_is_held(.Right_Control) || karl2d.key_is_held(.Left_Super) || karl2d.key_is_held(.Right_Super)
     if karl2d.key_is_held(.Left_Shift) || karl2d.key_is_held(.Right_Shift) { input.modifiers += {.SHIFT} }

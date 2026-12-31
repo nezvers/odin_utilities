@@ -11,4 +11,7 @@
 - A request with a field name that is no property (`align_both`) must not be the name of one: `align` is a field of `TextStyle`.
 - A demo or test opens nothing of the person: `Editor.no_disk` is on in a scripted run (random input would open and save files), the script turns it off for its own temp folder.
 - More random play, split over programs: `odin test demo_common -define:RANDOM_SEED=100 -define:RANDOM_SEEDS=15`.
+- Texts that are typed (`Editor.fields`) are on the heap one by one: the frame points into them, and a map moves its values when it grows.
+- Numbers go through `numberTake`: a rounded `-0.2` is the zero below zero, whose bytes are not zero, so it was written as a value and the theme came back.
+- A value nobody set is shown as it is drawn (`numberDefault`, `paddingDefault`): when the core or `default_style` changes a fallback, change it there. `theme.odin` names a field of the theme by its path (`theme.max_radius`, `metrics.gap`).
 - What was learned from other editors: `docs/REFERENCES.md`.

@@ -300,6 +300,13 @@ stateMix :: proc(theme: ^Theme, normal: ui.Color, automatic: ui.Color, hover: ui
     return result
 }
 
+// The radius of a box that has none of its own, or one below zero: that much less than the one of the theme
+ThemeRadius :: proc(theme: ^Theme, rect: ui.Rect, corner: ui.PartCorner, less: f32 = 0) -> f32 {
+    rounding: f32 = theme.panel_rounding if corner == .PANEL else theme.rounding
+    biggest: f32 = theme.panel_max_radius if corner == .PANEL else theme.max_radius
+    return ui.RoundedRadius(rect, rounding, max(biggest + less, 0.01))
+}
+
 // A box that is a part, or the outer box of a widget
 DrawPartBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, cast(^ui.BoxStyle)info.part.base})
@@ -314,11 +321,7 @@ DrawBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo, part: ui.BoxPart, flat: bo
     if part.own != nil { set += part.own.zero }
     if part.base != nil { set += part.base.zero }
     radius: f32 = style.radius
-    if radius < 0 || (radius == 0 && .RADIUS not_in set) {
-        rounding: f32 = theme.panel_rounding if style.corner == .PANEL else theme.rounding
-        biggest: f32 = theme.panel_max_radius if style.corner == .PANEL else theme.max_radius
-        radius = ui.RoundedRadius(info.rect, rounding, max(biggest + radius, 0.01))
-    }
+    if radius < 0 || (radius == 0 && .RADIUS not_in set) { radius = ThemeRadius(theme, info.rect, style.corner, radius) }
     border_width: f32 = style.border_width
     if border_width == 0 && .BORDER_WIDTH not_in set { border_width = theme.border_width }
 

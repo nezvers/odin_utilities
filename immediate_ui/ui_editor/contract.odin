@@ -23,6 +23,7 @@ ProblemKind :: enum u8 {
     LAYOUT_LOST,            // the program calls a layout function that is gone
     SIGNATURE,              // the parameters of a layout function changed
     SHARED_UNUSED,          // the shared styles are not given to the program's style
+    THEME_UNUSED,           // what is changed of the theme is not given to the program's theme
 }
 
 Problem :: struct {
@@ -103,6 +104,9 @@ ProblemsFind :: proc(project: ^Project, before: ^Contract = nil, program: []Prog
             continue
         }
         for &layout in document.layouts { layoutProblems(&problems, project, document, &layout) }
+        for span in document.theme_unknown {
+            append(&problems, Problem{kind = .LOCKED, path = document.path, line = lineOf(document.source, span.start), span = span, text = fmt.tprintf("This code is kept but not shown: %s", firstLine(SpanText(document, span)))})
+        }
     }
     if before != nil { programProblems(&problems, project, before, program) }
     return problems[:]
@@ -235,7 +239,7 @@ programProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, before: 
             if !elsewhere { append(&lost, Lost{.ELEMENT_LOST, name, old.name, old.state_type}) }
         }
     }
-    uses_shared, has_shared: bool
+    uses_shared, has_shared, uses_theme: bool
     for document in project.documents { has_shared ||= document.shared_name != "" }
     arena: virtual.Arena
     if virtual.arena_init_growing(&arena) != nil { return }
@@ -250,6 +254,7 @@ programProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, before: 
         for use in calls {
             for document in project.documents {
                 if document.shared_name != "" && use.kind == .CALL && use.name == document.shared_name { uses_shared = true }
+                if document.theme_name != "" && use.kind == .CALL && use.name == document.theme_name { uses_theme = true }
             }
             for gone in lost {
                 text: string
@@ -265,6 +270,9 @@ programProblems :: proc(problems: ^[dynamic]Problem, project: ^Project, before: 
                 if !known { append(problems, Problem{gone.kind, file.path, lineOf(file.source, use.span.start), use.span, text, strings.clone(gone.layout, context.temp_allocator)}) }
             }
         }
+    }
+    if document := ThemeDocument(project); document != nil && !uses_theme && len(program) > 0 {
+        append(problems, Problem{kind = .THEME_UNUSED, path = document.path, line = lineOf(document.source, document.theme_span.start), span = document.theme_span, text = fmt.tprintf("The program does not call %s(&painter.theme, &style.metrics), so it does not have this theme", document.theme_name)})
     }
     if has_shared && !uses_shared && len(program) > 0 {
         for document in project.documents {

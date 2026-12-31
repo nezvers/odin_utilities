@@ -79,6 +79,12 @@ Document :: struct {
     shared_parameter: string,
     shared_span: Span,
     shared_close: int,                  // its last brace
+    theme: [dynamic]ThemeSetting,       // theme.odin
+    theme_name: string,                 // of the proc, "" without one
+    theme_parameters: [2]string,
+    theme_span: Span,
+    theme_close: int,
+    theme_unknown: [dynamic]Span,       // lines that are kept and not shown
     failed: bool,               // the source has a syntax error: the trees are empty
 }
 
@@ -108,6 +114,7 @@ DocumentRead :: proc(document: ^Document, path: string, source: string) -> bool 
         }
         if hasTag(declaration.docs, TAG_LAYOUT) { layoutRead(document, declaration) }
         if hasTag(declaration.docs, TAG_SHARED) { sharedRead(document, declaration) }
+        if hasTag(declaration.docs, TAG_THEME) { themeRead(document, declaration) }
         if hasTag(declaration.docs, TAG_STYLE) { styleRead(document, declaration) }
     }
     return true

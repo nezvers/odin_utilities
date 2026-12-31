@@ -111,6 +111,8 @@ menuRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
             menuCommand(editor, ctx, "Move up", .MOVE_UP, selected)
             menuCommand(editor, ctx, "Move down", .MOVE_DOWN, selected)
             menuCommand(editor, ctx, "Select parent", .SELECT_PARENT, selected)
+            ui.UiSeparator(ctx)
+            menuCommand(editor, ctx, "Theme", .THEME, document != nil)
         }
         if ui.UiMenu(ctx, "Insert", document != nil) {
             if ui.UiMenu(ctx, "Container") {
