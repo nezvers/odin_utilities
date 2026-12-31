@@ -385,6 +385,8 @@ SceneDrawer :: struct {
     ao_ok:     bool,                        // its passes compiled (not on the web)
     shadow:    ShadowMap,            // the sun's light depth, cascades in quadrants (1 x 1 while shadows are off)
     light_shadowed: bool,            // the last draw made views for lights
+    light_key:      u64,             // what the light map shows (rscene.LightShadowKey), 0 when it holds nothing: an unchanged scene keeps it
+    light_drawn:    int,             // views drawn by the last draw, 0 when the map was kept
     light_map: ShadowMap,            // the views of the lights' shadows side by side (rscene.LightShadows; 1 x 1 without)
     ibl:       u32,                     // the sky atlas of rendering/scene, RGBA32F
     ibl_version: int,
@@ -694,6 +696,11 @@ SceneOcclusionHalf :: proc(r: ^SceneDrawer) -> bool {
     return r.ao.result != 0 && r.ao.result_half
 }
 
+// How many light views the last `SceneDraw` drew: 0 when nothing that they show had moved and the map of the frame before was kept
+SceneLightViewsDrawn :: proc(r: ^SceneDrawer) -> int {
+    return r.light_drawn
+}
+
 // The last `SceneDraw` drew shadow views for lights
 SceneLightShadows :: proc(r: ^SceneDrawer) -> bool {
     return r.light_shadowed
@@ -847,10 +854,16 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     }
     if shadow.count > 0 { sceneDrawShadows(r, scene, inputs.models, shadow) }
     r.light_shadowed = light_shadows.count > 0
+    r.light_drawn = 0
     if light_shadows.count > 0 {
-        sceneDrawLightShadows(r, scene, inputs.models, frame, light_shadows)
-    } else if r.light_map.size > 1 {
-        ShadowMapResize(&r.light_map, 1)
+        key: u64 = rscene.LightShadowKey(scene, light_shadows, sceneModelsLightKey(inputs.models))
+        if key != r.light_key || r.light_map.size <= 1 {
+            sceneDrawLightShadows(r, scene, inputs.models, frame, light_shadows)
+            r.light_key, r.light_drawn = key, light_shadows.count
+        }
+    } else {
+        r.light_key = 0
+        if r.light_map.size > 1 { ShadowMapResize(&r.light_map, 1) }
     }
     r.hook_view.shadow = r.shadow.texture
     view_proj: rl.Matrix = rl.Matrix(projection * frame.view)

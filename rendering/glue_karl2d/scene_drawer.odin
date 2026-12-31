@@ -109,6 +109,9 @@ SceneDrawer :: struct {
     light_casters: [rscene.Kind]k2.R3d_Shader,  // the casters into a local light's view: R_LIGHT_VIEW, the colour is the distance from the light
     light_atlas: RenderTarget,                  // the views side by side (rscene.LightShadowOrigin), 8 bit with the distance from the light packed into the colour; the shapes read it as their emissive map
     light_shadowed: bool,                       // the last SceneDraw drew views
+    light_key:      u64,                        // what the atlas shows (rscene.LightShadowKey), 0 when it holds nothing: an unchanged scene keeps it
+    light_key_size: [2]int,
+    light_drawn:    int,                        // views drawn by the last SceneDraw, 0 when the atlas was kept
     depths:      [rscene.Kind]k2.R3d_Shader,   // the prepass of the ambient occlusion: the shape shaders with R_DEPTH_ONLY
     ao:          AmbientOcclusion,
     ao_ok:       bool,
@@ -388,6 +391,11 @@ sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []S
     k2.set_render_texture(nil)
 }
 
+// How many light views the last `SceneDraw` drew: 0 when nothing that they show had moved and the atlas of the frame before was kept
+SceneLightViewsDrawn :: proc(r: ^SceneDrawer) -> int {
+    return r.light_drawn
+}
+
 // The last `SceneDraw` drew shadow views for lights
 SceneLightShadows :: proc(r: ^SceneDrawer) -> bool {
     return r.light_shadowed
@@ -532,6 +540,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         }
     }
     r.light_shadowed = light_shadows.count > 0
+    if !r.light_shadowed { r.light_key = 0 }
     lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame, tiles, r.light_shadowed)
     k2.update_texture(r.ibl, slice.to_bytes(lights[:]), {0, rscene.LIGHTS_ROW, rscene.LIGHTS_TEXELS, 1})
     if r.light_shadowed {
@@ -615,7 +624,14 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         }
         inputs.hook.draw(inputs.hook.data, depth_view)
     }
-    if r.light_shadowed { sceneDrawLightShadows(r, scene, models, model_count, frame, light_shadows) }
+    r.light_drawn = 0
+    if r.light_shadowed {
+        key: u64 = rscene.LightShadowKey(scene, light_shadows, sceneModelsLightKey(models[:model_count]))
+        if key != r.light_key || r.light_atlas.size != r.light_key_size {
+            sceneDrawLightShadows(r, scene, models, model_count, frame, light_shadows)
+            r.light_key, r.light_key_size, r.light_drawn = key, r.light_atlas.size, light_shadows.count
+        }
+    }
     k2.set_render_texture(r.tone.scene.texture if hdr else r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target (both are the size of the view)
     if environment.shadow.mode != .Off && !sceneDrawShadows(r, scene, models, model_count, camera, environment) { environment.shadow = {} }

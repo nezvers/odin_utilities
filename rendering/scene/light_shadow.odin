@@ -24,6 +24,29 @@ LIGHT_SHADOW_TEXELS :: 4 * LIGHT_SHADOW_VIEWS_MAX + LIGHTS_MAX / 4
 
 LIGHT_FACE_AXES :: [6]Vec3{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
 
+// A fingerprint of what the views show: each view's matrix, axis and angle, every opaque instance of the scene and `extra` (the caller's own
+// casters, such as models). Equal keys mean the views would come out the same, so a drawer keeps last frame's depth; never 0 (0 means none).
+LightShadowKey :: proc(scene: ^Scene, s: LightShadows, extra: u64) -> u64 {
+    h: u64 = 0xcbf29ce484222325
+    mix :: proc "contextless" (h: u64, word: u64) -> u64 {
+        x: u64 = (h ~ word) * 0x100000001b3
+        return x ~ (x >> 29)
+    }
+    for v in 0 ..< s.count {
+        view: LightShadowView = s.views[v]
+        words: [^]u64 = cast([^]u64)&view
+        for i in 0 ..< size_of(LightShadowView) / 8 { h = mix(h, words[i]) }
+    }
+    for kind in Kind {
+        opaque, _ := SceneInstances(scene, kind)
+        h = mix(h, u64(len(opaque)))
+        words: [^]u64 = cast([^]u64)raw_data(opaque)
+        for i in 0 ..< len(opaque) * size_of(Instance) / 8 { h = mix(h, words[i]) }
+    }
+    h = mix(h, extra)
+    return h if h != 0 else 1
+}
+
 LightShadowView :: struct {
     clip:  matrix[4, 4]f32,   // world to clip (OpenGL depth range)
     light: int,

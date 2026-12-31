@@ -381,3 +381,27 @@ lightShadowTest :: proc(t: ^testing.T) {
     testing.expect_value(t, texels[4 * LIGHT_SHADOW_VIEWS_MAX + 0][0], 0)
     testing.expect_value(t, LightShadowOrigin(5), [2]int{LIGHT_SHADOW_SIZE, LIGHT_SHADOW_SIZE})
 }
+
+// The views' fingerprint: the same scene gives the same key, a moved instance or light gives another, and it is never 0
+@(test)
+lightShadowKeyTest :: proc(t: ^testing.T) {
+    s: TestStorage
+    scene: Scene
+    testScene(&scene, &s)
+    SceneAppend(&scene, .CUBE, InstanceBox(AXES, {0, 0, 1}, {1, 0, 0, 1}, {}))
+    frame: Frame
+    testing.expect(t, FrameLightAdd(&frame, Light{position = {1, 2, 3}, range = 5, color = {1, 1, 1}, shadow = true}))
+    shadows: LightShadows = LightShadowFit(frame)
+    testing.expect(t, shadows.count > 0)
+    key: u64 = LightShadowKey(&scene, shadows, 7)
+    testing.expect(t, key != 0)
+    testing.expect_value(t, LightShadowKey(&scene, shadows, 7), key)
+    testing.expect(t, LightShadowKey(&scene, shadows, 8) != key)
+    opaque, _ := SceneInstances(&scene, .CUBE)
+    opaque[0].row2.w += 0.5
+    testing.expect(t, LightShadowKey(&scene, shadows, 7) != key)
+    opaque[0].row2.w -= 0.5
+    testing.expect_value(t, LightShadowKey(&scene, shadows, 7), key)
+    frame.lights[0].position.x += 1
+    testing.expect(t, LightShadowKey(&scene, LightShadowFit(frame), 7) != key)
+}

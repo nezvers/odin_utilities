@@ -30,13 +30,14 @@ sceneInstall :: proc() {
         occlusion_half = proc() -> bool { return rr.SceneOcclusionHalf(&scene_drawer) },
         tone_mapped = proc() -> bool { return rr.SceneToneMapped(&scene_drawer) },
         light_shadows = proc() -> bool { return rr.SceneLightShadows(&scene_drawer) },
+        light_views = proc() -> int { return rr.SceneLightViewsDrawn(&scene_drawer) },
         multisampled = proc() -> bool { return rr.SceneMultisampled(&scene_drawer) },
         prepassed = proc() -> bool { return rr.ScenePrepassed(&scene_drawer) },
         wait = proc() { rr.SceneDrawerWait(&scene_drawer) },
         read = proc(pixels: []u8) -> bool { return rr.TargetRead(&scene_drawer.target, pixels, true) },
     }
     // the web build of the glue has no float target (its stub fails the load) and tone maps per fragment
-    when ODIN_OS == .JS { demo_common.scene_drawer.tone_mapped = nil; demo_common.scene_drawer.multisampled = nil; demo_common.scene_drawer.prepassed = nil; demo_common.scene_drawer.light_shadows = nil }
+    when ODIN_OS == .JS { demo_common.scene_drawer.tone_mapped = nil; demo_common.scene_drawer.multisampled = nil; demo_common.scene_drawer.prepassed = nil; demo_common.scene_drawer.light_shadows = nil; demo_common.scene_drawer.light_views = nil }
 }
 
 sceneInit :: proc() -> (ok: bool, extras: demo_common.SceneExtras) {

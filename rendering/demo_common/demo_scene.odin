@@ -688,6 +688,27 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("scene_lamp_model"),
     kit.Wait(1),
+    // nothing moved: the views of the frame before stay; a model that moves makes them again, then they stay again
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !ready() || scene_drawer.light_views == nil || !scene_drawer.light_shadows() { return true }
+        drawn: int = scene_drawer.light_views()
+        fmt.printfln("[DEMO TEST] light views drawn while still: %v", drawn)
+        moveAdventurer({0.1, 0, 0})
+        return drawn == 0
+    }, "a still scene draws no light views again"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !ready() || scene_drawer.light_views == nil || !scene_drawer.light_shadows() { return true }
+        drawn: int = scene_drawer.light_views()
+        fmt.printfln("[DEMO TEST] light views drawn after a move: %v", drawn)
+        moveAdventurer({-0.1, 0, 0})
+        return drawn > 0
+    }, "a moved model draws the light views again"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !ready() || scene_drawer.light_views == nil || !scene_drawer.light_shadows() { return true }
+        return scene_drawer.light_views() == 0
+    }, "and a still scene again keeps them"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp_shadow = false; moveAdventurer(-ADVENTURER_BY_LAMP); state.walk_hold = false; return true }, "the Adventurer goes back"),
     kit.Wait(2),
     kit.Tap(.L),

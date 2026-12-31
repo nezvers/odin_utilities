@@ -82,6 +82,7 @@ Model :: struct {
     center:    [3]f32,            // the bounding sphere of the vertices, for the shadow map
     radius:    f32,
     allocator: runtime.Allocator,
+    pose_version: u32,                // counts `ModelPose` calls: the scene drawer redraws the light views when it changes
 }
 
 // The flat ambient light of the plain look; the sky light is scaled to it (rlight.EnvironmentAmbientScale)
@@ -685,6 +686,7 @@ chunkMesh :: proc(vertices: []rmesh.Vertex, sources: []u32, local: []u16, frames
 // (temporary memory for the copies), the bounds for the shadow map and the blend order follow. A normal map keeps the tangents of the upload.
 ModelPose :: proc(model: ^Model, vertices: []rmesh.Vertex) {
     if len(vertices) == 0 { return }
+    model.pose_version += 1
     low, high: [3]f32 = {max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}
     for &chunk in model.chunks {
         count: int = len(chunk.sources)

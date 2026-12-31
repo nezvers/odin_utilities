@@ -197,3 +197,15 @@ sceneModelsCast :: proc(r: ^SceneDrawer, models: []SceneModel, count: int) {
         }
     }
 }
+
+// What the light views of the models depend on: where each stands and its pose
+sceneModelsLightKey :: proc(models: []SceneModel) -> u64 {
+    h: u64 = u64(len(models))
+    for m in models {
+        t: matrix[4, 4]f32 = m.transform
+        words: [^]u64 = cast([^]u64)&t
+        for i in 0 ..< size_of(t) / 8 { h = (h ~ words[i]) * 0x100000001b3 }
+        h = (h ~ u64(uintptr(m.model)) ~ u64(m.model.pose_version) << 32) * 0x100000001b3
+    }
+    return h
+}
