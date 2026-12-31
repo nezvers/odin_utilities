@@ -430,6 +430,7 @@ ServeJob :: struct {
 // A page that never started may be held back by the first run screens of a Firefox whose profile was cleared (a VIEW intent does not come to the front then): they are closed
 // once and the page is tried again, so the check does not depend on `firefox-install` having been run since the last reset.
 AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS, stored: Page_Baseline = {}, touch := false, scripts: ^Page_Scripts = nil) -> (passed: bool, report: string, measured: Page_Baseline) {
+    uptime_before: f64 = AndroidUptime(adb, device)
     passed, report, measured = androidPageCheckOnce(adb, device, directory, picture, min_colors, stored, touch, scripts)
     if !passed && strings.has_prefix(report, "the page did not") {
         if failed := AndroidFirefoxFirstRun(adb, device); failed == "" {
@@ -437,7 +438,26 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
             if again { return again, fmt.tprintf("%s (after closing the first run screens of Firefox)", again_report), again_measured }
         }
     }
+    // the phone restarted by itself during a check (2026-12-31: a kernel panic in the Mali driver while Firefox was stopped; `dumpsys dropbox --print SYSTEM_LAST_KMSG` has the dump): the page's verdict means nothing then
+    if uptime_after: f64 = AndroidUptime(adb, device); uptime_before > 0 && uptime_after > 0 && uptime_after < uptime_before {
+        return false, fmt.tprintf("the phone restarted during the check (up %.0f s before, %.0f s after): %s", uptime_before, uptime_after, report), measured
+    }
     return
+}
+
+// Seconds the phone has been up (/proc/uptime), 0 when it does not answer
+AndroidUptime :: proc(adb: string, device: Android_Device) -> f64 {
+    text, ok := AndroidRun(adb, device.serial, "shell", "cat", "/proc/uptime")
+    if !ok { return 0 }
+    seconds, _ := strconv.parse_f64(strings.fields(text, context.temp_allocator)[0] if len(strings.fields(text, context.temp_allocator)) > 0 else "")
+    return seconds
+}
+
+@(test)
+test_the_uptime_text_of_the_phone_is_one_number :: proc(t: ^testing.T) {
+    fields: []string = strings.fields("223847.21 700000.50\n", context.temp_allocator)
+    seconds, ok := strconv.parse_f64(fields[0])
+    testing.expect(t, ok && seconds > 223847 && seconds < 223848)
 }
 
 androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: string, picture: string, min_colors: int, stored: Page_Baseline, touch: bool, scripts: ^Page_Scripts) -> (passed: bool, report: string, measured: Page_Baseline) {
