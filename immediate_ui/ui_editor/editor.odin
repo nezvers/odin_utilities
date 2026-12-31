@@ -25,6 +25,7 @@ EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, ARGUMENT_RESET, R
 EditorStep :: struct {
     file: int,
     joined: bool,           // one step with the one before it, in another file
+    kept: bool,             // it leaves the elements where they are: what is marked stays marked
 }
 
 // One change that waits for the end of the frame
@@ -34,8 +35,9 @@ Edit :: struct {
     text: string,
     place: int,                 // ARGUMENT: the place of the argument; MOVE: the node it goes before
     parent: int,                // MOVE
+    side: int,                  // PROPERTY, ARGUMENT: the one side or corner that was changed + 1, 0: all of it is meant (several.odin)
     type: typeid,
-    bytes: [96]u8,              // PROPERTY: the value
+    bytes: [96]u8,              // PROPERTY: the value; ARGUMENT: the size
 }
 
 // A file that is open, with what can be undone in it
@@ -98,6 +100,8 @@ Editor :: struct {
     clipboard: string,
     clipboard_count: int,               // the elements in it
     mark_count: int,                    // the elements to mark in the tree when it is made anew, from the selected one on: what an edit of several left together
+    marks_kept: [dynamic]ui.Id,         // and the ones an edit leaves where they are, by their keys (several.odin)
+    others: []OtherPart,                // memory of the frame: the other selected elements, for the inspector
     element_menu: bool,                   // the menu of the right button, over the layers and the canvas
     element_menu_at: ui.Vec2,
     problems_open: bool,
@@ -185,6 +189,7 @@ EditorFree :: proc(editor: ^Editor) {
     delete(editor.program)
     delete(editor.problems)
     delete(editor.steps)
+    delete(editor.marks_kept)
     delete(editor.tree_closed)
     for _, entry in editor.fields { free(entry) }
     delete(editor.fields)
@@ -327,22 +332,8 @@ SelectionNode :: proc(editor: ^Editor) -> int {
 
 // Everything that is selected, for the edits of several: the marks of the tree (Ctrl or Shift and a click, there or on the canvas) in the order of the source, else the one node. Memory of the frame.
 SelectionNodes :: proc(editor: ^Editor) -> []int {
-    node: int = SelectionNode(editor)
-    if node == NODE_NONE { return nil }
-    found: [dynamic]int = make([dynamic]int, context.temp_allocator)
-    // the rows of a source that changed in this frame name nodes that are gone
-    if !editor.changed {
-        marks: []ui_tree.TreeHandle = make([]ui_tree.TreeHandle, ui_tree.TREE_NODES, context.temp_allocator)
-        for mark in marks[:ui_tree.TreeMarked(&editor.tree, marks)] {
-            place: int = treeNodeOf(ui_tree.TreeGet(&editor.tree, mark))
-            if place >= 0 && place < len(editor.interpreter.document.nodes) { append(&found, place) }
-        }
-    }
-    if len(found) < 2 || !nodesHave(found[:], node) {
-        clear(&found)
-        append(&found, node)
-    }
-    return NodesTop(editor.interpreter.document, found[:])
+    nodes: []int = selectionAll(editor)
+    return NodesTop(editor.interpreter.document, nodes) if nodes != nil else nil
 }
 
 SelectNode :: proc(editor: ^Editor, node: int, part: string = "") {
@@ -384,7 +375,12 @@ selectPlace :: proc(editor: ^Editor, place: int) {
 SelectedPart :: proc(editor: ^Editor) -> (part: PartRef, ok: bool) {
     node: int = SelectionNode(editor)
     if node == NODE_NONE { return }
-    wanted: string = SelectionPart(editor)
+    return nodePart(editor, node, SelectionPart(editor))
+}
+
+// The part of an element with a path, "" for its outer one
+@(private)
+nodePart :: proc(editor: ^Editor, node: int, wanted: string) -> (part: PartRef, ok: bool) {
     found: bool
     for ref, i in editor.interpreter.element_nodes {
         if ref.node != node || ref.document != editor.interpreter.document { continue }
@@ -489,7 +485,7 @@ stepsNote :: proc(editor: ^Editor, before: []int) {
         steps: int = stepCount(&file.history)
         for _ in before[i] ..< steps {
             resize(&editor.steps, editor.steps_done)
-            append(&editor.steps, EditorStep{i, joined})
+            append(&editor.steps, EditorStep{file = i, joined = joined})
             editor.steps_done += 1
             joined = true
         }
@@ -519,6 +515,7 @@ EditorUndo :: proc(editor: ^Editor) -> bool {
         return true
     }
     if editor.steps_done == 0 { return false }
+    if editor.steps[editor.steps_done - 1].kept { marksKeep(editor) }
     for {
         editor.steps_done -= 1
         step: EditorStep = editor.steps[editor.steps_done]
@@ -536,6 +533,7 @@ EditorRedo :: proc(editor: ^Editor) -> bool {
         return true
     }
     if editor.steps_done == len(editor.steps) { return false }
+    if editor.steps[editor.steps_done].kept { marksKeep(editor) }
     for {
         step: EditorStep = editor.steps[editor.steps_done]
         editor.steps_done += 1
@@ -574,6 +572,16 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     part_found: bool
     if edit.kind == .PROPERTY || edit.kind == .RESET { part, part_found = SelectedPart(editor) }
 
+    // a change of a value is one of all selected elements that have it
+    keeps: bool = edit.kind == .PROPERTY || edit.kind == .RESET || edit.kind == .ARGUMENT || edit.kind == .ARGUMENT_RESET
+    others: []OtherEdit
+    nodes: []int
+    if keeps {
+        marksKeep(editor)
+        nodes = selectionAll(editor)
+        if part_found && (edit.kind == .PROPERTY || edit.kind == .RESET) { others = othersEdit(editor, &edit, &part) }
+    }
+
     gesture: ui.Id
     if edit.kind == .PROPERTY || edit.kind == .ARGUMENT {
         gesture = ui.IdFromString(fmt.tprintf("%v %v %v %v %v", edit.kind, edit.field, edit.place, editor.shared, editor.selection.path[:editor.selection.depth]))
@@ -583,6 +591,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         }
     }
     before: []int = stepsTake(editor)
+    first_step: int = editor.steps_done
     error: StructureError
     select: bool
     switch edit.kind {
@@ -593,18 +602,16 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         return
     case .PROPERTY:
         value: any = {&edit.bytes, edit.type}
-        error = propertyApply(editor, layout_name, node, part, edit.field, value) if part_found else .NOT_POSSIBLE
+        error = propertyApplyAll(editor, layout_name, node, part, edit.field, value, others) if part_found else .NOT_POSSIBLE
     case .RESET:
-        error = propertyApply(editor, layout_name, node, part, edit.field, nil) if part_found else .NOT_POSSIBLE
+        error = propertyApplyAll(editor, layout_name, node, part, edit.field, nil, others) if part_found else .NOT_POSSIBLE
     case .WIDGET_LAYOUT:
         error = widgetLayoutApply(editor, document, WidgetKind(edit.place), edit.text)
     case .INSERT:
         error = insertApply(editor, document, history, layout_name, node, edit.text)
         select = error == .NONE
-    case .ARGUMENT:
-        error = ArgumentSet(document, history, node, edit.place, edit.field, edit.text)
-    case .ARGUMENT_RESET:
-        error = ArgumentTakeOut(document, history, node, edit.field)
+    case .ARGUMENT, .ARGUMENT_RESET:
+        error = argumentApplyAll(editor, document, history, node, nodes, &edit)
     case .RENAME:
         error = NodeRename(document, history, node, edit.text)
     case .MOVE:
@@ -615,6 +622,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         if select && len(moving) > 1 { editor.mark_count = len(moving) }
     }
     stepsNote(editor, before)
+    if keeps { for &step in editor.steps[first_step:editor.steps_done] { step.kept = true } }
     sayError(editor, error)
     if select { selectPlace(editor, history.place) }
     if gesture != 0 && error == .NONE { editor.gesture, editor.gesture_focus = gesture, ctx.focus } else { editor.gesture = 0 }

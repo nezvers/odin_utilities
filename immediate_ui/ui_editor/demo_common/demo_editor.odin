@@ -191,6 +191,8 @@ beside :: proc(wanted: string, offset: f32) -> bool {
     return true
 }
 
+both :: proc() -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 2 }
+
 // The element of the row a label is in: a number by its look, a button by its name
 inRow :: proc(label: string, kind: ui.StyleKind, name: string = "") -> ^ui.Element {
     if !text(label) { return nil }
@@ -820,6 +822,92 @@ script: []kit.Step = {
     kit.ClickAt(&target), kit.Wait(4),
     kit.Type("heading"), kit.Wait(2), kit.Tap(.ENTER), kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("ctx, \"heading\"") && selected("heading") }, "is done in its row"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
+
+    // a change of a value is one of all that are selected: one step, and they stay selected
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("login") }, "a button"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("cancel") }, "and the other"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return both() && selected("cancel") && beside("Disabled", 15) }, "both are selected"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("text = \"Log in\", disabled = true") && source("text = \"Cancel\", disabled = true") && state.editor.steps_done == 1 && both() }, "both are disabled, in one step"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && source("disabled = s.busy") && !editor_lib.EditorIsDirty(&state.editor) }, "one undo"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.7}; return both() && selected("cancel") }, "they are still selected"),
+    kit.MoveAt(&target), kit.Scroll(-15), kit.Wait(4),
+    kit.Capture("editor_several"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return hasRow("mixed") && markIn("Width", "reset") && beside("Padding", 45) }, "their padding"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("9"), kit.Tap(.ENTER), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return strings.count(state.editor.interpreter.document.source, "padding = {left = 9, right = 9, top = 9, bottom = 9}") == 2 && state.editor.steps_done == 1 && both() }, "is set in both"),
+    // one side of one of them, then the same side of both: the rest stays what it is in each
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("login") }, "one alone"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { aimed: bool = !both() && beside("Padding", 20); target.y += 36; return aimed }, "its left side"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("30"), kit.Tap(.ENTER), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("padding = {left = 30, right = 9, top = 9, bottom = 9}") }, "is wider"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("login") }, "it again"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("cancel") }, "with the other"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.row = f32(state.editor.steps_done); aimed: bool = both() && beside("Padding", 68); target.y += 36; return aimed }, "the right side of both"),
+    kit.MoveAt(&target), kit.Wait(1), kit.MouseDownStep(), kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target.x += 12; return true }, "it is dragged"), kit.MoveAt(&target), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target.x += 12; return true }, "it is dragged"), kit.MoveAt(&target), kit.Wait(2),
+    kit.MouseUpStep(), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return source("padding = {left = 30, right = 15, top = 9, bottom = 9}") && source("padding = {left = 9, right = 15, top = 9, bottom = 9}") && f32(state.editor.steps_done) == state.row + 1 && both()
+    }, "each keeps its other sides, and the drag is one step"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("Padding", "reset") }, "taken away"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("right = 15") && both() }, "from both"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
+    // a text and a button: the margin is the one of the whole button, the size the one of its label
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("cancel") }, "a button"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title") }, "and a text"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.7}; return both() && selected("title") }, "are selected"),
+    kit.MoveAt(&target), kit.Scroll(30), kit.Wait(4), kit.Scroll(-30), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Margin", 45) }, "the margin"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("7"), kit.Tap(.ENTER), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("size = 20, margin = {left = 7, right = 7, top = 7, bottom = 7}") && source("CANCEL := ui.ButtonStyle{box = {margin = {left = 7, right = 7, top = 7, bottom = 7}}}") }, "of the button is around it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Size", 45) }, "the size"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("18"), kit.Tap(.ENTER), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("size = 18, margin") && source("label = {size = 18}") && both() }, "is the one of its label"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "undone"),
+    kit.Wait(3),
+    // a container and one that is inside of it: both are meant. One corner of the radius: the others stay.
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("card") }, "the card"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("actions") }, "and the buttons in it"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestProperty(&state.editor, "gap", f32(11)); return hasRow("mixed") }, "have different gaps"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return strings.count(state.editor.interpreter.document.source, "gap = 11") == 2 && !hasRow("Result") }, "and one after the change"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.RequestProperty(&state.editor, "radii", ui.PartCorners{1, 2, 3, 4})
+        state.editor.edit.side = 3
+        return true
+    }, "a corner"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return source("radii = {left_top = 1, right_top = 2, right_bottom = 3, left_bottom = 4}") && strings.count(state.editor.interpreter.document.source, "right_bottom = 3") == 2 && strings.count(state.editor.interpreter.document.source, "right_top = 2") == 1
+    }, "is changed in both, the others are not"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestReset(&state.editor, "radii"); return true }, "it goes"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("radii") && strings.count(state.editor.interpreter.document.source, "gap = 11") == 2 }, "from both"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
     kit.Wait(3),
 

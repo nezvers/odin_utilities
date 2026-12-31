@@ -179,7 +179,7 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] The widget families of `widgets/` can be added to a layout (audio, chart, color, date, rich, terminal, text, timeline, tree)
 - [ ] (low) The families that need procs or children of the program: the node graph, docking, the picker and its dialogs, the shortcut editor, the inspector
 - [x] The arguments of a call are switches, numbers, sizes and choices instead of source, also the ones it leaves out
-- [ ] A property is changed for all selected elements at once
+- [x] A property is changed for all selected elements at once
 - [ ] A frame drawn on the canvas selects what is in it; an element is dragged from the Add panel onto the canvas
 - [ ] Direction and Alignment are hidden where they do nothing
 - [ ] A section starts from the light or the dark theme of the library
