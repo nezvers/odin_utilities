@@ -107,8 +107,7 @@ SceneDrawer :: struct {
     sky:         k2.R3d_Shader,
     casters:     [rscene.Kind]k2.R3d_Shader,
     light_casters: [rscene.Kind]k2.R3d_Shader,  // the casters into a local light's view: R_LIGHT_VIEW, the colour is the distance from the light
-    light_view:  RenderTarget,                  // one view of a light (R32F, LIGHT_SHADOW_SIZE square), copied into the atlas
-    light_atlas: RenderTarget,                  // the views side by side (rscene.LightShadowOrigin), the shapes read it as their emissive map
+    light_atlas: RenderTarget,                  // the views side by side (rscene.LightShadowOrigin), 8 bit with the distance from the light packed into the colour; the shapes read it as their emissive map
     light_shadowed: bool,                       // the last SceneDraw drew views
     depths:      [rscene.Kind]k2.R3d_Shader,   // the prepass of the ambient occlusion: the shape shaders with R_DEPTH_ONLY
     ao:          AmbientOcclusion,
@@ -251,7 +250,6 @@ SceneDrawerUnload :: proc(r: ^SceneDrawer) {
     for shader in r.light_casters {
         if shader != {} { k2.r3d_shader_destroy(shader) }
     }
-    TargetUnload(&r.light_view)
     TargetUnload(&r.light_atlas)
     AoUnload(&r.ao)
     OverlaysUnload(&r.edges)
@@ -352,10 +350,14 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneM
     return true
 }
 
-// The views of the lights' shadows (rscene.LightShadowFit): every opaque shape once per view, drawn by a scene of the layer whose camera is the
-// light (a perspective view, the casters write their distance from it), copied into the atlas side by side. Models neither cast nor receive.
+// The views of the lights' shadows (rscene.LightShadowFit): every opaque shape once per view, drawn by a scene of the layer whose camera is the light
+// (a perspective view; the casters write their distance from it, packed into the colour) into the view's tile of one atlas target: the layer has no
+// viewport, so the casters' vertex shader moves the clip position into the tile (`R_LIGHT_VIEW`, material.user[0]). Models neither cast nor receive.
 @(private)
 sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rscene.Frame, s: rscene.LightShadows) {
+    atlas: [2]int = r.light_atlas.size
+    k2.set_render_texture(r.light_atlas.texture)
+    k2.clear({0, 0, 0, 0})
     for v in 0 ..< s.count {
         view: rscene.LightShadowView = s.views[v]
         light: rscene.Light = frame.lights[view.light]
@@ -363,8 +365,7 @@ sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rsce
             position = light.position, target = light.position + view.axis, up = rscene.LightViewUp(view.axis),
             fov_y_degrees = view.fov * 180 / math.PI, near = rscene.LIGHT_SHADOW_NEAR, far = light.range,
         }
-        k2.set_render_texture(r.light_view.texture)
-        k2.clear({0, 0, 0, 0})
+        origin: [2]int = rscene.LightShadowOrigin(v)
         k2.r3d_begin_scene(camera, k2.r3d_environment_default())
         for kind in rscene.Kind {
             opaque, _ := rscene.SceneInstances(scene, kind)
@@ -373,13 +374,11 @@ sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rsce
             material.shader = r.light_casters[kind]
             material.unlit = true
             material.double_sided = true
+            material.user[0] = {f32(origin.x), f32(origin.y), f32(atlas.x), f32(atlas.y)}
             mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
             k2.r3d_draw_buffer(mesh, material, r.opaque[kind], len(opaque))
         }
         k2.r3d_end_scene()
-        origin: [2]int = rscene.LightShadowOrigin(v)
-        k2.set_render_texture(r.light_atlas.texture)
-        k2.draw_texture_rect(r.light_view.texture.texture, {0, 0, rscene.LIGHT_SHADOW_SIZE, rscene.LIGHT_SHADOW_SIZE}, {f32(origin.x), f32(origin.y)})
     }
     k2.set_render_texture(nil)
 }
@@ -523,7 +522,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     if light_shadows.count > 0 {
         size: int = rscene.LIGHT_SHADOW_SIZE
         rows: int = (rscene.LIGHT_SHADOW_VIEWS_MAX + rscene.LIGHT_SHADOW_COLUMNS - 1) / rscene.LIGHT_SHADOW_COLUMNS
-        if !TargetFit(&r.light_view, size, size, .R_32_Float) || !TargetFit(&r.light_atlas, size * rscene.LIGHT_SHADOW_COLUMNS, size * rows, .R_32_Float) {
+        if !TargetFit(&r.light_atlas, size * rscene.LIGHT_SHADOW_COLUMNS, size * rows, .RGBA_8_Norm) {
             light_shadows = {}
         }
     }

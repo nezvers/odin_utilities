@@ -96,6 +96,14 @@ float r_shadow(float3 world, float3 eye, float3 N, float n_dot_l) {
 static const int R_LIGHTS_ROW = 162;
 static const int R_TILES_ROW = 163;
 
+// a distance from a light in the colour of an 8 bit target, as r_light_pack of shapes_karl2d.glsl
+static const float R_LIGHT_DIST_MAX = 1024.0;
+float4 r_light_pack(float d) {
+	float v = clamp(d / R_LIGHT_DIST_MAX, 0.0, 0.99999);
+	float3 e = frac(v * float3(1.0, 255.0, 65025.0));
+	e -= e.yzz * float3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+	return float4(e, 1.0);
+}
 #if !defined(KIND_MODEL)
 // The shadow of light `i`, as r_light_shadow of shapes.glsl and r_light_tap of shapes_karl2d.glsl (change all three): the distances of the
 // views are in the emissive map, side by side, row 0 on top, 0 where nothing was drawn.
@@ -104,7 +112,8 @@ static const int R_LIGHT_SHADOW_INDEX0 = 225;
 static const int R_LIGHT_SHADOW_SIZE = 1024;
 static const int R_LIGHT_SHADOW_COLUMNS = 4;
 float r_light_lit(int2 at, int2 origin, float dist, float bias) {
-	float stored = emissive_tex.Load(int3(origin + clamp(at, int2(0, 0), int2(R_LIGHT_SHADOW_SIZE - 1, R_LIGHT_SHADOW_SIZE - 1)), 0)).r;
+	float3 e = emissive_tex.Load(int3(origin + clamp(at, int2(0, 0), int2(R_LIGHT_SHADOW_SIZE - 1, R_LIGHT_SHADOW_SIZE - 1)), 0)).rgb;
+	float stored = dot(e, float3(1.0, 1.0 / 255.0, 1.0 / 65025.0)) * R_LIGHT_DIST_MAX;
 	return (stored <= 0.0 || dist <= stored + bias) ? 1.0 : 0.0;
 }
 float r_light_shadow(int i, float3 world, float3 N, float3 to_light, float dist, bool spot) {
@@ -406,6 +415,9 @@ struct SHAPE_OUT {
 	nointerpolation float3 row2 : TEXCOORD5;
 	nointerpolation float4 color : TEXCOORD6;
 	nointerpolation float4 material : TEXCOORD7;
+#if defined(R_LIGHT_VIEW)
+	float3 lightclip : TEXCOORD8;
+#endif
 };
 
 SHAPE_OUT vs_main(VS_IN v) {
@@ -445,6 +457,15 @@ SHAPE_OUT vs_main(VS_IN v) {
 	o.row2 = r2.xyz;
 	o.color = fetch_instance(v.instance, 3);
 	o.material = fetch_instance(v.instance, 5);
+#if defined(R_LIGHT_VIEW)
+	// as shapes_karl2d.glsl: the view of a light goes into its tile of the atlas, material_user[0] = tile origin, atlas size
+	float4 tile = material_user[0];
+	o.clip.x *= tile.z / tile.w;
+	o.lightclip = float3(o.clip.xy, o.clip.w);
+	float tile_size = 1024.0;
+	o.clip.xy = o.clip.xy * float2(tile_size / tile.z, tile_size / tile.w)
+		+ o.clip.w * float2(tile_size / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - tile_size / tile.w - 2.0 * tile.y / tile.w);
+#endif
 	return o;
 #endif
 }
@@ -464,7 +485,8 @@ struct SHAPE_PIXEL {
 #if defined(KIND_CUBE) || defined(KIND_TRIANGLE)
 float4 ps_main(SHAPE_OUT i) : SV_Target {
 #if defined(R_LIGHT_VIEW)
-	return length(i.world - camera_position.xyz).xxxx;
+	if (any(abs(i.lightclip.xy) > i.lightclip.z)) { discard; }
+	return r_light_pack(length(i.world - camera_position.xyz));
 #else
 	return float4(0.0, 0.0, 0.0, 0.0);
 #endif
@@ -472,6 +494,7 @@ float4 ps_main(SHAPE_OUT i) : SV_Target {
 #else
 SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 #if defined(R_LIGHT_VIEW)
+	if (any(abs(i.lightclip.xy) > i.lightclip.z)) { discard; }
 	// the view of a local light: the camera is the light, the colour is the distance of the surface from it
 	float3 ro = camera_position.xyz;
 	float3 rd = normalize(i.world - ro);
@@ -499,7 +522,7 @@ SHAPE_PIXEL ps_main(SHAPE_OUT i) {
 	SHAPE_PIXEL o;
 	o.depth = clip.z / clip.w;
 #if defined(R_LIGHT_VIEW)
-	o.color = t.xxxx;
+	o.color = r_light_pack(t);
 #else
 	o.color = float4(0.0, 0.0, 0.0, 0.0);
 #endif

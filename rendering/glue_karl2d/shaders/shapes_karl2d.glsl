@@ -25,6 +25,10 @@ FLAT_VARYING vec4 v_material;
 VARYING vec3 v_normal;
 VARYING vec2 v_uv;
 #endif
+#if defined(R_LIGHT_VIEW)
+// the clip position of the view before it moves into its tile: x, y and w, interpolated so that the pixel can tell where it left the tile
+VARYING vec3 v_light_clip;
+#endif
 
 #ifdef R3D_VERTEX
 
@@ -73,6 +77,16 @@ void main() {
 	v_color = fetch_instance(gl_InstanceID, 3);
 	v_material = fetch_instance(gl_InstanceID, 5);
 	gl_Position = view_proj * vec4(world, 1.0);
+#if defined(R_LIGHT_VIEW)
+	// the view of a local light is drawn into its tile of the atlas: material_user[0] = tile origin x and y in texels, atlas width and height
+	// the layer's camera takes the aspect of the atlas, the view needs a square one
+	vec4 tile = material_user[0];
+	gl_Position.x *= tile.z / tile.w;
+	v_light_clip = vec3(gl_Position.xy, gl_Position.w);
+	float tile_size = 1024.0;
+	gl_Position.xy = gl_Position.xy * vec2(tile_size / tile.z, tile_size / tile.w)
+		+ gl_Position.w * vec2(tile_size / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - tile_size / tile.w - 2.0 * tile.y / tile.w);
+#endif
 }
 
 #endif
@@ -105,13 +119,23 @@ float r_layer_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	return textureLod(shadow_map, vec3((clamp(uv, edge, 1.0 - edge) + quadrant) * sun_shadow_info.z, ref), 0.0);
 }
 
+// A distance from a light in the colour of an 8 bit target (24 bits in red, green and blue, alpha 1 so that the copy into the atlas blends
+// nothing): a float target would need float blending in a browser. 0 stays "nothing drawn".
+const float R_LIGHT_DIST_MAX = 1024.0;
+vec4 r_light_pack(float d) {
+	float v = clamp(d / R_LIGHT_DIST_MAX, 0.0, 0.99999);
+	vec3 e = fract(v * vec3(1.0, 255.0, 65025.0));
+	e -= e.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+	return vec4(e, 1.0);
+}
 #if !defined(KIND_MODEL)
 // The shadows of the local lights (rendering/scene light_shadow.odin): the views' distances from the light, copied side by side into the
 // emissive map (a float target, row 0 on top, 0 where nothing was drawn); a manual compare of the four texels around the pixel, weighted
 // bilinearly, since a layer texture is no comparison sampler. `dist` is the distance of the moved pixel from the light.
 #define R_LIGHT_SHADOW_TAP r_light_tap
 float r_light_lit(ivec2 at, ivec2 origin, int size, float dist, float bias) {
-	float stored = texelFetch(emissive_tex, origin + clamp(at, ivec2(0), ivec2(size - 1)), 0).r;
+	vec3 e = texelFetch(emissive_tex, origin + clamp(at, ivec2(0), ivec2(size - 1)), 0).rgb;
+	float stored = dot(e, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0)) * R_LIGHT_DIST_MAX;
 	return (stored <= 0.0 || dist <= stored + bias) ? 1.0 : 0.0;
 }
 float r_light_tap(vec2 uv, float ref, float dist, ivec2 origin, int size) {
@@ -189,6 +213,10 @@ bool r_layer_shadow(vec3 world, vec3 N, float n_dot_l, out float value) {
 #if defined(R_LAYER_CASTER)
 void main() {
 #if defined(R_LIGHT_VIEW)
+	// the tile's neighbours are in reach of a big triangle: only what falls in the tile counts
+	if (any(greaterThan(abs(v_light_clip.xy), vec2(v_light_clip.z)))) {
+		discard;
+	}
 	// the view of a local light: the camera is the light, the colour is the distance of the surface from it
 	vec3 light_pos = camera_position.xyz;
 	float light_dist = length(v_world - light_pos);
@@ -228,7 +256,7 @@ void main() {
 #endif
 #endif
 #if defined(R_LIGHT_VIEW)
-	frag_color = vec4(light_dist);
+	frag_color = r_light_pack(light_dist);
 #else
 	frag_color = vec4(0.0);
 #endif
