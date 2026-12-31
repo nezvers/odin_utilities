@@ -6,6 +6,9 @@ FLAT_VARYING vec4 v_colour;
 FLAT_VARYING float v_depth;
 FLAT_VARYING float v_extent;
 FLAT_VARYING vec2 v_slope;
+// a local light's view (material_user[1].x = 1 in a cascade): the clip position before it moves into its tile (x, y, w), the splat's centre for the distance
+VARYING vec3 v_light_clip;
+FLAT_VARYING vec3 v_centre;
 
 #ifdef R3D_VERTEX
 
@@ -81,6 +84,37 @@ void main() {
 		vec2 cmajor = cdir * 2.0 * sqrt(cl1);
 		vec2 cminor = vec2(-cdir.y, cdir.x) * 2.0 * sqrt(cl2);
 		vec4 c4 = vec4(centre, 1.0);
+		v_light_clip = vec3(0.0, 0.0, 1.0);
+		v_centre = centre;
+		if (material_user[1].x > 0.5) {
+			// a light's view: perspective, so the axes project through the derivative of x / w; the quad is laid out in the view's NDC and given its w back,
+			// then moves into its tile as the shapes' casters do (shapes_karl2d.glsl r_light_remap): material_user[0].yzw = origin x, y and atlas width, [1].y = height
+			vec4 lw = vec4(view_proj[0][3], view_proj[1][3], view_proj[2][3], view_proj[3][3]);
+			float cw = max(dot(lw, c4), 1e-4);
+			vec2 ndc = vec2(dot(lx, c4), dot(ly, c4)) / cw;
+			vec3 wa = vec3(dot(lw.xyz, axis0), dot(lw.xyz, axis1), dot(lw.xyz, axis2));
+			vec3 pu = (cu - ndc.x * wa) / cw;
+			vec3 pv = (cv - ndc.y * wa) / cw;
+			float pa = dot(pu, pu) + 1e-6;
+			float pb = dot(pu, pv);
+			float pc = dot(pv, pv) + 1e-6;
+			float pmid = 0.5 * (pa + pc);
+			float pradius = sqrt(0.25 * (pa - pc) * (pa - pc) + pb * pb);
+			float pl1 = pmid + pradius;
+			float pl2 = max(pmid - pradius, 1e-9);
+			vec2 pdir = abs(pb) > 1e-12 ? normalize(vec2(pb, pl1 - pa)) : (pa >= pc ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+			vec2 pmajor = pdir * 2.0 * sqrt(pl1);
+			vec2 pminor = vec2(-pdir.y, pdir.x) * 2.0 * sqrt(pl2);
+			vec2 xy = ndc + v_corner.x * pmajor + v_corner.y * pminor;
+			gl_Position = vec4(xy * cw, dot(lz, c4), cw);
+			vec4 tile = vec4(material_user[0].yzw, material_user[1].y);
+			gl_Position.x *= tile.z / tile.w;
+			v_light_clip = vec3(gl_Position.xy, gl_Position.w);
+			float tile_size = 1024.0;
+			gl_Position.xy = gl_Position.xy * vec2(tile_size / tile.z, tile_size / tile.w)
+				+ gl_Position.w * vec2(tile_size / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - tile_size / tile.w - 2.0 * tile.y / tile.w);
+			return;
+		}
 		gl_Position = vec4(vec2(dot(lx, c4), dot(ly, c4)) + v_corner.x * cmajor + v_corner.y * cminor, dot(lz, c4), 1.0);
 		return;
 	}
@@ -144,6 +178,15 @@ void main() {
 	if (material_user[3].w == 0.0) {
 		// a shadow cascade: depth only, where the splat is at least the cutoff opaque
 		if (alpha < material_user[3].x) discard;
+		if (material_user[1].x > 0.5) {
+			// a light's view: the neighbours of the tile are in reach of a big quad, and the colour is the distance from the light (r_light_pack)
+			if (any(greaterThan(abs(v_light_clip.xy), vec2(v_light_clip.z)))) discard;
+			float v = clamp(length(v_centre - camera_position.xyz) / 1024.0, 0.0, 0.99999);
+			vec3 e = fract(v * vec3(1.0, 255.0, 65025.0));
+			e -= e.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+			frag_color = vec4(e, 1.0);
+			return;
+		}
 		frag_color = vec4(0.0);
 		return;
 	}

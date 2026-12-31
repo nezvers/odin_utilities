@@ -35,6 +35,7 @@ SplatsSceneSeen :: struct {
     drawn:       int,    // splats it drew
     shadow_casts: int,   // calls of the SHADOW stage that drew the splats
     half:         bool,  // the last frame drew the splats in the half pass
+    light_casts:  int,   // calls of the LIGHT_SHADOW stage that drew the splats (one a view of a local light)
     cast_splats:  int,   // splats the last of them drew: the ones whose shadow can fall into the view, out of the camera's view too
 }
 

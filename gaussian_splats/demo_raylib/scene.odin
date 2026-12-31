@@ -44,7 +44,7 @@ sceneRender :: proc(inputs: demo_common.SplatsSceneInputs, width, height: int, b
     demo_common.splats_scene_seen = {}
     scene_inputs: rr.SceneInputs = {
         scene = inputs.scene, frame = inputs.frame, sky = inputs.sky, shadow = inputs.shadow, ao_auto = inputs.ao_auto,
-        hook = {draw = sceneHookDraw, depth = true},
+        hook = {draw = sceneHookDraw, depth = true, light_cast = true, light_version = 1 if inputs.casts else 2},
     }
     return rr.SceneDraw(&scene_drawer, scene_inputs, width, height, {background.r, background.g, background.b, background.a}), true
 }
@@ -61,6 +61,15 @@ sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
             sr.DrawerCast(&scene_splats, casters, scratch[:], view, 0.5, view.cascade == 0)
             seen.shadow_casts += 1
             seen.cast_splats = len(casters)
+        }
+        return
+    }
+    if view.stage == .LIGHT_SHADOW {
+        // the whole cloud casts into the views of the local lights; the first view fills the instance buffer
+        f: demo_common.SplatsSceneInputs = scene_frame
+        if f.casts && len(f.all) > 0 {
+            sr.DrawerCast(&scene_splats, f.all, scratch[:], view, 0.5, view.light_view == 0)
+            seen.light_casts += 1
         }
         return
     }

@@ -7,6 +7,8 @@ struct SPLAT_OUT {
 	nointerpolation float depth : TEXCOORD2;
 	nointerpolation float extent : TEXCOORD3;
 	nointerpolation float2 slope : TEXCOORD4;
+	float3 lightclip : TEXCOORD5;
+	nointerpolation float3 centre : TEXCOORD6;
 };
 
 // Spherical harmonics (sh.odin): see splat.glsl. The coefficients are 12 RGBA texels of the albedo texture a splat.
@@ -66,6 +68,8 @@ SPLAT_OUT vs_main(VS_IN v) {
 	o.depth = 0.0;
 	o.extent = 0.0;
 	o.slope = float2(0.0, 0.0);
+	o.lightclip = float3(0.0, 0.0, 1.0);
+	o.centre = centre;
 	// a shadow cascade (material_user[3].w = 0, the cutoff in material_user[3].x): the layer's camera is the light and its projection orthographic, so the
 	// covariance projects through the rows of view_proj with no perspective term; depth only
 	if (material_user[3].w == 0.0) {
@@ -83,6 +87,33 @@ SPLAT_OUT vs_main(VS_IN v) {
 		float2 cminor = float2(-cdir.y, cdir.x) * 2.0 * sqrt(cl2);
 		float4 c4 = float4(centre, 1.0);
 		float4 lit = mul(view_proj, c4);
+		if (material_user[1].x > 0.5) {
+			// a light's view: see splat.glsl
+			float cw = max(lit.w, 1e-4);
+			float2 ndc = lit.xy / cw;
+			float3 wa = float3(dot(view_proj[3].xyz, axis0), dot(view_proj[3].xyz, axis1), dot(view_proj[3].xyz, axis2));
+			float3 pu = (cu - ndc.x * wa) / cw;
+			float3 pv = (cv - ndc.y * wa) / cw;
+			float pa = dot(pu, pu) + 1e-6;
+			float pb = dot(pu, pv);
+			float pc = dot(pv, pv) + 1e-6;
+			float pmid = 0.5 * (pa + pc);
+			float pradius = sqrt(0.25 * (pa - pc) * (pa - pc) + pb * pb);
+			float pl1 = pmid + pradius;
+			float pl2 = max(pmid - pradius, 1e-9);
+			float2 pdir = abs(pb) > 1e-12 ? normalize(float2(pb, pl1 - pa)) : (pa >= pc ? float2(1.0, 0.0) : float2(0.0, 1.0));
+			float2 pmajor = pdir * 2.0 * sqrt(pl1);
+			float2 pminor = float2(-pdir.y, pdir.x) * 2.0 * sqrt(pl2);
+			float2 xy = ndc + o.corner.x * pmajor + o.corner.y * pminor;
+			o.clip = float4(xy * cw, lit.z, cw);
+			float4 tile = float4(material_user[0].yzw, material_user[1].y);
+			o.clip.x *= tile.z / tile.w;
+			o.lightclip = float3(o.clip.xy, o.clip.w);
+			float tile_size = 1024.0;
+			o.clip.xy = o.clip.xy * float2(tile_size / tile.z, tile_size / tile.w)
+				+ o.clip.w * float2(tile_size / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - tile_size / tile.w - 2.0 * tile.y / tile.w);
+			return o;
+		}
 		o.clip = float4(lit.xy + o.corner.x * cmajor + o.corner.y * cminor, lit.z, 1.0);
 		return o;
 	}
@@ -140,6 +171,13 @@ float4 ps_main(SPLAT_OUT i) : SV_Target {
 	if (material_user[3].w == 0.0) {
 		// a shadow cascade: depth only, where the splat is at least the cutoff opaque
 		if (alpha < material_user[3].x) discard;
+		if (material_user[1].x > 0.5) {
+			if (any(abs(i.lightclip.xy) > i.lightclip.z)) discard;
+			float v = clamp(length(i.centre - camera_position.xyz) / 1024.0, 0.0, 0.99999);
+			float3 e = frac(v * float3(1.0, 255.0, 65025.0));
+			e -= e.yzz * float3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+			return float4(e, 1.0);
+		}
 		return float4(0.0, 0.0, 0.0, 0.0);
 	}
 	// the fade at the objects (objects.odin): their depth is the emissive map (one float a pixel, row 0 on top), the softness is material.emissive.x;

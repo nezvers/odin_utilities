@@ -203,7 +203,9 @@ HookSceneHalf :: proc(h: ^rk.HookHalf, view: rk.SceneHookView) -> HookScene {
 // of the colour pass cull those). The layer drops blended materials from its shadow pass, so the draw is an opaque one that the shader cuts out
 // (material.user[3].w = 0 is the flag, the cutoff in user[3].x). `scratch` takes one instance a splat. The instances live in a buffer of the drawer
 // (`r3d_instance_buffer`): `refill` makes them (the first cascade of a frame does; the others draw the buffer as it is, nothing else writes it between them).
-DrawerCast :: proc(d: ^Drawer, casters: []splats.Splat, scratch: []SplatInstance, cutoff: f32, refill: bool) {
+// `light_tile` over zero in w (the `.LIGHT_SHADOW` stage, `view.light_tile`): the cast is into a local light's view, a perspective camera, and the quads move into the
+// light's tile of the atlas; the colour written is the distance from the light.
+DrawerCast :: proc(d: ^Drawer, casters: []splats.Splat, scratch: []SplatInstance, cutoff: f32, refill: bool, light_tile: [4]f32 = {}) {
     if len(casters) == 0 { return }
     assert(len(scratch) >= len(casters))
     fill: bool = refill
@@ -234,6 +236,10 @@ DrawerCast :: proc(d: ^Drawer, casters: []splats.Splat, scratch: []SplatInstance
     material.unlit = true
     material.double_sided = true
     material.user[3] = {cutoff, 0, 0, 0}
+    if light_tile.w > 0 {
+        material.user[0] = {0, light_tile.x, light_tile.y, light_tile.z}
+        material.user[1] = {1, light_tile.w, 0, 0}
+    }
     k2.r3d_draw_buffer(d.mesh, material, d.cast_buffer, len(casters))
 }
 
