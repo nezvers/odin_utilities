@@ -95,7 +95,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|firefox-install|page-check <built page folder>|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -158,8 +158,8 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         return 0
     case "page-check":
         // a built web page (a folder with index.html) loaded in Firefox on the phone through the cable
-        if len(rest) != 2 { usage() }
-        passed, report := cross.AndroidPageCheck(adb, cross.AndroidDescribe(adb, device), rest[1])
+        if len(rest) != 2 && len(rest) != 3 { usage() }
+        passed, report := cross.AndroidPageCheck(adb, cross.AndroidDescribe(adb, device), rest[1], rest[2] if len(rest) == 3 else "")
         fmt.println(report)
         return 0 if passed else 1
     case "test":
