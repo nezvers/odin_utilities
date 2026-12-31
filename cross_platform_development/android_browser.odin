@@ -1,0 +1,151 @@
+#+build !js
+// A browser on the phone, to load a built web page there: Firefox for Android (Mozilla's release APK, pinned version and checksum) and the check of a page. The page is served from the
+// computer on loopback and reaches the phone through `adb reverse` (the cable, so no LAN address and no firewall question); a wrapper page around it prints one line to the console when the
+// page has set `window.odinStarted` (or when it did not in time), and Firefox's console goes to logcat (`GeckoConsole`), which is read from the computer.
+package cross_dev
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:sync"
+import "core:testing"
+import "core:thread"
+import "core:time"
+import web_serve "../web_file_server"
+
+FIREFOX_VERSION :: "162.0.2"
+FIREFOX_PACKAGE :: "org.mozilla.firefox"
+FIREFOX_ARM64_SHA256 :: "1443acb8c0fdb4eb47252d44baf71a9b3fb17506f58bbb731a1d748f60aad13d" // measured on the download of 2026-12-31 (Mozilla publishes no checksum beside the APK)
+FIREFOX_START_MS :: 30000       // the longest a page gets to start, the first launch of the browser included
+PAGE_CHECK_FILE :: "phone_page_check.html"
+PAGE_CHECK_MARK :: "ODIN_PAGE_CHECK"
+
+// Firefox for the phone, from Mozilla's archive (only the arm64 build is pinned: the phones here are arm64)
+AndroidFirefoxInstall :: proc(adb: string, device: Android_Device, dir: string) -> string {
+    if device.abi != "arm64-v8a" { return fmt.tprintf("no Firefox build is pinned for the CPU %q", device.abi) }
+    file: string = fmt.tprintf("fenix-%s.multi.android-arm64-v8a.apk", FIREFOX_VERSION)
+    url: string = fmt.tprintf("https://archive.mozilla.org/pub/fenix/releases/%s/android/fenix-%s-android-arm64-v8a/%s", FIREFOX_VERSION, FIREFOX_VERSION, file)
+    return AndroidInstallFile(adb, device, dir, fmt.tprintf("firefox/%s", FIREFOX_VERSION), file, url, FIREFOX_ARM64_SHA256)
+}
+
+AndroidFirefoxThere :: proc(adb: string, device: Android_Device) -> bool {
+    text, ok := AndroidRun(adb, device.serial, "shell", "pm", "list", "packages", FIREFOX_PACKAGE)
+    return ok && strings.contains(text, fmt.tprintf("package:%s", FIREFOX_PACKAGE))
+}
+
+// The page that wraps the built one: same origin (an iframe of `index.html`), it looks every 100 ms at `odinStarted` of the inner window and prints the verdict as one console line
+PageCheckWrapper :: proc(timeout_ms: int) -> string {
+    text :: `<!DOCTYPE html><html><body style="margin:0"><iframe id="page" src="index.html" style="border:0;width:100vw;height:100vh"></iframe><script>
+var waited = 0;
+var timer = setInterval(function () {
+  waited += 100;
+  var started = false;
+  try { started = document.getElementById("page").contentWindow.odinStarted === true; } catch (e) {}
+  if (started) { clearInterval(timer); console.log("@MARK@ started after " + waited + " ms"); fetch("/@MARK@?started"); }
+  else if (waited >= @LIMIT@) { clearInterval(timer); console.log("@MARK@ not started after " + waited + " ms"); fetch("/@MARK@?failed"); }
+}, 100);
+</script></body></html>
+`
+    marked, _ := strings.replace_all(text, "@MARK@", PAGE_CHECK_MARK, context.temp_allocator)
+    limited, _ := strings.replace_all(marked, "@LIMIT@", fmt.tprintf("%d", timeout_ms), context.temp_allocator)
+    return limited
+}
+
+// What the page said: the server of the check sees the request `/ODIN_PAGE_CHECK?started` or `?failed`
+Page_Report :: struct {
+    state: int, // 0 nothing yet, 1 started, 2 failed (atomic: the server runs on its own thread)
+}
+
+pageReport :: proc(target: string, user: rawptr) {
+    report: ^Page_Report = cast(^Page_Report)user
+    if target == "/" + PAGE_CHECK_MARK + "?started" { sync.atomic_store(&report.state, 1) }
+    if target == "/" + PAGE_CHECK_MARK + "?failed" { sync.atomic_store(&report.state, 2) }
+}
+
+// The verdict line of a logcat dump: the last line that carries the mark. started is false for "not started", ok false when there is no line yet
+PageCheckVerdict :: proc(logcat: string) -> (started: bool, line: string, ok: bool) {
+    rest: string = logcat
+    for text in strings.split_lines_iterator(&rest) {
+        at: int = strings.index(text, PAGE_CHECK_MARK)
+        if at < 0 { continue }
+        line = strings.trim_space(text[at:])
+        started = !strings.contains(line, "not started")
+        ok = true
+    }
+    return
+}
+
+@(private = "file")
+ServeJob :: struct {
+    server: ^web_serve.Server,
+    stop:   bool,
+}
+
+// Loads the built page of `directory` (it has an index.html) in Firefox on the phone and says whether it started. report: what happened (the console lines of Firefox when it did not).
+AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string) -> (passed: bool, report: string) {
+    if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)" }
+    if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory) }
+    wrapper_path: string = fmt.tprintf("%s/%s", directory, PAGE_CHECK_FILE)
+    if os.write_entire_file(wrapper_path, PageCheckWrapper(FIREFOX_START_MS)) != nil { return false, "the wrapper page could not be written" }
+    defer os.remove(wrapper_path)
+
+    server: web_serve.Server
+    said: Page_Report
+    if !web_serve.ServerInit(&server, {directory = directory, port = 0, on_request = pageReport, user = &said}) { return false, "no free port on the loopback address" }
+    defer web_serve.ServerShutdown(&server)
+    job: ServeJob = {server = &server}
+    runner: ^thread.Thread = thread.create_and_start_with_poly_data(&job, proc(job: ^ServeJob) {
+        web_serve.ServerRun(job.server, &job.stop)
+    })
+    defer {
+        sync.atomic_store(&job.stop, true)
+        thread.join(runner)
+        thread.destroy(runner)
+    }
+
+    port: string = fmt.tprintf("tcp:%d", server.port)
+    if text, ok := AndroidRun(adb, device.serial, "reverse", port, port); !ok { return false, fmt.tprintf("adb reverse failed: %s", text) }
+    defer AndroidRun(adb, device.serial, "reverse", "--remove", port)
+    // a sleeping screen or the screen saver (an always on clock here) keeps the browser out of the foreground and the page never runs: wake it, keep it on while the cable is in, put the setting back after
+    AndroidRun(adb, device.serial, "shell", "svc", "power", "stayon", "usb")
+    defer AndroidRun(adb, device.serial, "shell", "svc", "power", "stayon", "false")
+    saver, _ := AndroidRun(adb, device.serial, "shell", "settings", "get", "secure", "screensaver_enabled")
+    saver = strings.trim_space(saver)
+    if saver == "1" {
+        AndroidRun(adb, device.serial, "shell", "settings", "put", "secure", "screensaver_enabled", "0")
+        defer AndroidRun(adb, device.serial, "shell", "settings", "put", "secure", "screensaver_enabled", "1")
+    }
+    AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_MENU") // ends a screen saver that is running
+    AndroidRun(adb, device.serial, "shell", "wm", "dismiss-keyguard")
+    AndroidRun(adb, device.serial, "logcat", "-c")
+    AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
+    url: string = fmt.tprintf("http://127.0.0.1:%d/%s", server.port, PAGE_CHECK_FILE)
+    if text, ok := AndroidRun(adb, device.serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, FIREFOX_PACKAGE); !ok {
+        return false, fmt.tprintf("Firefox did not start: %s", text)
+    }
+    defer AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
+
+    deadline: time.Time = time.time_add(time.now(), (FIREFOX_START_MS + 15000) * time.Millisecond)
+    for time.diff(time.now(), deadline) > 0 {
+        time.sleep(200 * time.Millisecond)
+        switch sync.atomic_load(&said.state) {
+        case 1: return true, "the page started in Firefox on the phone"
+        case 2: return false, "the page did not set window.odinStarted in time (Firefox on the phone)"
+        }
+    }
+    dump, _ := AndroidRun(adb, device.serial, "logcat", "-d", "-s", "GeckoSession", "GeckoRuntime", "Gecko")
+    return false, fmt.tprintf("the page did not report in time (%d requests reached the server); log of Firefox:\n%s", server.request_count, dump)
+}
+
+@(test)
+test_the_verdict_of_the_wrapper_page_is_read_from_logcat :: proc(t: ^testing.T) {
+    started, line, ok := PageCheckVerdict("I/GeckoConsole(1): x\nI/GeckoConsole(1): ODIN_PAGE_CHECK started after 300 ms\n")
+    testing.expect(t, ok && started)
+    testing.expect_value(t, line, "ODIN_PAGE_CHECK started after 300 ms")
+    started, _, ok = PageCheckVerdict("I/GeckoConsole(1): ODIN_PAGE_CHECK not started after 30000 ms\n")
+    testing.expect(t, ok && !started)
+    _, _, ok = PageCheckVerdict("I/GeckoConsole(1): nothing\n")
+    testing.expect(t, !ok)
+    testing.expect(t, strings.contains(PageCheckWrapper(1000), "waited >= 1000"))
+}

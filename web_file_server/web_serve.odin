@@ -46,6 +46,8 @@ ServerConfig :: struct {
     address: net.Address,           // nil - loopback (127.0.0.1). net.IP4_Any makes it reachable from other devices
     cross_origin_isolated: bool,    // send COOP and COEP, needed for SharedArrayBuffer (threads in wasm)
     log: bool,                      // print one line per request
+    on_request: proc(target: string, user: rawptr), // called after each answered request with its target (the server's thread; `target` is valid only during the call): a page reports to its test by a request
+    user: rawptr,                   // handed to on_request
 }
 
 Connection :: struct {
@@ -432,6 +434,7 @@ ServerPoll :: proc(server: ^Server) -> int {
             if server.config.log {
                 fmt.printfln("%s %s -> %d", method, target, int(status))
             }
+            if server.config.on_request != nil { server.config.on_request(target, server.config.user) }
             net.close(connection.socket)
             connection.active = false
             server.request_count += 1
@@ -743,4 +746,27 @@ test_serves_byte_ranges :: proc(t: ^testing.T) {
     testing.expect(t, strings.has_prefix(header, "HTTP/1.1 200"))
     testing.expect(t, strings.contains(header, "Accept-Ranges: bytes"))
     testing.expect_value(t, len(body), 18)
+}
+
+@(private="file")
+Seen :: struct {
+    target: [64]u8,
+    length: int,
+}
+
+@(private="file")
+see :: proc(target: string, user: rawptr) {
+    seen: ^Seen = cast(^Seen)user
+    seen.length = copy(seen.target[:], target)
+}
+
+@(test)
+test_tells_the_caller_which_target_was_asked :: proc(t: ^testing.T) {
+    seen: Seen
+    site: TestSite
+    if !make_test_site(&site, {on_request = see, user = &seen}) { testing.fail_now(t, "could not start the server") }
+    defer remove_test_site(&site)
+    header, _ := split_response(fetch(&site, "GET /report?started HTTP/1.1\r\n\r\n"))
+    testing.expect(t, strings.has_prefix(header, "HTTP/1.1 404"), header)
+    testing.expect_value(t, string(seen.target[:seen.length]), "/report?started")
 }

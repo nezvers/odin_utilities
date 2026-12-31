@@ -25,7 +25,7 @@ box3d_physics/samples  its samples are windows
 sdl3_vulkan/          needs SDL3 and Vulkan windows
 file_browser         its tests read sources of the checkout, and a phone has no drives to list
 hot_reload           its tests build a game with the Odin compiler, which is not on the phone
-web_build            its tests build web programs with the Odin compiler, which is not on the phone
+web_build            its tests build web programs with the Odin compiler, which is not on the phone (the phone step loads a built page in Firefox instead)
 process_capture      its tests run `odin version`: the compiler is not on the phone
 openfx   its tests build a plug-in with the Odin compiler, which is not on the phone
 immediate_ui/figma   its test compiles the generated source with the Odin compiler, which is not on the phone
