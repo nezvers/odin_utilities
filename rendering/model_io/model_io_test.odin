@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:math/linalg"
 import "core:testing"
+import dirs "../../make_directories"
 import rmesh "../mesh"
 import models3d "../gltf"
 
@@ -203,7 +204,7 @@ ExternalFilesTest :: proc(t: ^testing.T) {
 
     folder, folder_err := os.join_path({os.temp_dir(context.temp_allocator) or_else ".", "meshopt_external_files_test"}, context.temp_allocator)
     testing.expect(t, folder_err == nil)
-    if !os.exists(folder) { testing.expect(t, os.make_directory_all(folder) == nil || os.exists(folder)) }
+    if !os.exists(folder) { testing.expect(t, dirs.DirsMake(folder) == nil) }
     model_path, _ := os.join_path({folder, "quad.gltf"}, context.temp_allocator)
     bin_path, _ := os.join_path({folder, "mesh.bin"}, context.temp_allocator)
     png_path, _ := os.join_path({folder, "tex.png"}, context.temp_allocator)
