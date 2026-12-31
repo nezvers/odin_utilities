@@ -53,7 +53,7 @@ sky_pixels: [rscene.SKY_WIDTH * rscene.SKY_HEIGHT][4]f32
 
 main_ring: [MAIN_CAPACITY]gp.GpuParticle
 smoke_ring: [SMOKE_CAPACITY]gp.GpuParticle
-pixels: [8][VIEW_W * VIEW_H * 4]u8      // the picture with the particles, without them, with the hard cut, and without the sun's shadow on them
+pixels: [6][VIEW_W * VIEW_H * 4]u8      // the picture with the particles, without them, with the hard cut, and without the sun's shadow on them
 
 State :: struct {
     scene:          rscene.Scene,
@@ -309,13 +309,13 @@ script := []kit.Step{
     // the same smoke in the views of a lamp's shadow
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp = true; state.casting = false; state.lamp_smoke = false; return true }, "a lamp with shadows stands over the smoke, which does not cast into its views"),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return read_into(6) }, "the picture with the lamp is read"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return read_into(3) }, "the picture with the lamp is read"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { state.lamp_smoke = true; return true }, "the smoke casts into the lamp's views"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        if !read_into(7) { return false }
+        if !read_into(4) { return false }
         if state.drawer_ready && particles_scene_drawer.lamp_casts {
-            state.differ_lamp = differing(6, 7)
+            state.differ_lamp = differing(3, 4)
             fmt.printfln("[DEMO TEST] the smoke's shadow from the lamp changes %d pixels (%d view calls)", state.differ_lamp, particles_scene_seen.light_casts)
             return state.differ_lamp > 30 && particles_scene_seen.light_casts >= 6
         }
