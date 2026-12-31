@@ -400,7 +400,7 @@ layersPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
 
 @(private)
 addPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
-    ui.UiLabelDim(ctx, "Goes into the selected container, else after the selected element.", .WORDS)
+    ui.UiLabelDim(ctx, "A click adds it in or after what is selected, a drag puts it anywhere.", .WORDS)
     ui.UiTextField(ctx, "Find##add_find", editor.find[:], &editor.find_length, {ui.Grow(), {}})
     if ui.UiScroll(ctx, "##add", {ui.Grow(), ui.Grow()}, {gap = 4}) {
         head: string
@@ -429,6 +429,14 @@ addRow :: proc(editor: ^Editor, ctx: ^ui.Context, group: string, head: ^string, 
         ui.UiText(ctx, "head", group, &SECTION)
     }
     if ui.UiSelectable(ctx, ui.UiFormat(ctx, "%s##add_%s", title, procedure), false, {ui.Grow(), {}}) { RequestInsert(editor, procedure) }
+    dragged: bool = ctx.drag.active
+    if ui.UiDragSource(ctx, ADD_DRAG, nil) {
+        if !dragged {
+            clear(&editor.adding)
+            append(&editor.adding, procedure)
+        }
+        ui.UiDragPreview(ctx, title)
+    }
 }
 
 // The sample values the canvas shows. They are of the editor, not of the source.

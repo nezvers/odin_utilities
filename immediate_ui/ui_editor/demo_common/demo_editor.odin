@@ -11,6 +11,7 @@ import kit "../../../demo_kit"
 import editor_lib ".."
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 
@@ -244,6 +245,10 @@ rectOf :: proc(name: string) -> ui.Rect {
 }
 
 source :: proc(wanted: string) -> bool { return strings.contains(state.editor.interpreter.document.source, wanted) }
+
+// Has a widget of the layout a format of its own?
+@(private = "package")
+formatTyped :: proc() -> bool { return source("format = \"") }
 
 // The same in the file with the themes
 themes :: proc(wanted: string) -> bool {
@@ -909,6 +914,76 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("radii") && strings.count(state.editor.interpreter.document.source, "gap = 11") == 2 }, "from both"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
+
+    // a frame from beside the card: a widget it touches, a container that is in it as a whole
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.SelectNode(&state.editor, nodeFind("title"))
+        return element("card", {-0.1, 0.02})
+    }, "beside the card"),
+    kit.Wait(3),
+    kit.MoveAt(&target), kit.Wait(2), kit.MouseDownStep(), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title", {0.1, 0.5}) }, "to the title"),
+    kit.MoveAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(editor_lib.SelectionNodes(&state.editor)) == 1 && selected("title") }, "the title is in it, the card around it is not"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("login") }, "down to a button"),
+    kit.MoveAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        nodes: []int = editor_lib.SelectionNodes(&state.editor)
+        return len(nodes) >= 3 && slice.contains(nodes, nodeFind("title")) && slice.contains(nodes, nodeFind("login")) && !slice.contains(nodes, nodeFind("actions")) && !slice.contains(nodes, nodeFind("cancel"))
+    }, "everything down to it, and one of the two buttons"),
+    kit.Capture("editor_frame"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("card", {0.99, 0.97}) }, "and around the row of the buttons"),
+    kit.MoveAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return slice.contains(editor_lib.SelectionNodes(&state.editor), nodeFind("actions")) && !slice.contains(editor_lib.SelectionNodes(&state.editor), nodeFind("login")) }, "which is one then"),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.drag.kind == .NONE && len(editor_lib.SelectionNodes(&state.editor)) <= 1 && state.editor.dialog == .NONE }, "Escape takes it back"),
+    kit.MouseUpStep(), kit.Wait(3),
+    // Ctrl starts one on an element too, and what was selected stays
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("title")); return element("login", {0.1, 0.2}) }, "the title, then from a button"),
+    kit.Wait(3),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.MoveAt(&target), kit.Wait(2), kit.MouseDownStep(), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("title") && element("cancel", {0.3, 0.7}) }, "to the other"),
+    kit.MoveAt(&target), kit.Wait(3), kit.MouseUpStep(), kit.Wait(3),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        nodes: []int = editor_lib.SelectionNodes(&state.editor)
+        return len(nodes) == 3 && slice.contains(nodes, nodeFind("title")) && slice.contains(nodes, nodeFind("login")) && slice.contains(nodes, nodeFind("cancel")) && !editor_lib.EditorIsDirty(&state.editor)
+    }, "all three"),
+
+    // an element is dragged from the list to its place
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.panel = int(editor_lib.Panel.ADD); return true }, "what can be added"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Find") }, "by its name"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("toggle"), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Toggle") }, "a check box"),
+    kit.MoveAt(&target), kit.Wait(2), kit.MouseDownStep(), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title", {0.5, 0.1}) }, "above the title"),
+    kit.MoveAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.drag.kind == .ADD && state.editor.drag.parent == nodeFind("card") && state.editor.drag.before == nodeFind("title") }, "a line shows where"),
+    kit.Capture("editor_add_drag"),
+    kit.Wait(2),
+    kit.Tap(.ESCAPE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.drag.kind == .NONE && !state.ctx.drag.active && state.editor.dialog == .NONE }, "Escape lets go of it"),
+    kit.MouseUpStep(), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !editor_lib.EditorIsDirty(&state.editor) && len(editor_lib.SelectionNodes(&state.editor)) == 3 && text("Toggle") }, "nothing was added"),
+    kit.MoveAt(&target), kit.Wait(2), kit.MouseDownStep(), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("title", {0.5, 0.1}) }, "again"),
+    kit.MoveAt(&target), kit.Wait(3), kit.MouseUpStep(), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        document := state.editor.interpreter.document
+        added: int = editor_lib.SelectionNode(&state.editor)
+        return document.nodes[added].procedure == "UiToggle" && document.nodes[added].next == nodeFind("title") && document.nodes[added].parent == nodeFind("card") && state.editor.steps_done == 1 && state.editor.interpreter.problem == ""
+    }, "it is before the title, and selected"),
+    // let go beside the canvas it is nothing
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && text("Toggle") }, "one undo"),
+    kit.Wait(3),
+    kit.MoveAt(&target), kit.Wait(2), kit.MouseDownStep(), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.7}; return true }, "over the inspector"),
+    kit.MoveAt(&target), kit.Wait(3), kit.MouseUpStep(), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.editor.panel, state.editor.find_length = int(editor_lib.Panel.LAYERS), 0; return !editor_lib.EditorIsDirty(&state.editor) && state.editor.drag.kind == .NONE }, "nothing happens"),
     kit.Wait(3),
 
     // a theme gets another name and goes, in the files that name it: one step of the undo each

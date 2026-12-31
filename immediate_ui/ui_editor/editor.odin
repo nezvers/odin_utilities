@@ -33,8 +33,9 @@ Edit :: struct {
     kind: EditKind,
     field: string,              // memory of the frame, as `text`
     text: string,
-    place: int,                 // ARGUMENT: the place of the argument; MOVE: the node it goes before
-    parent: int,                // MOVE
+    place: int,                 // ARGUMENT: the place of the argument; MOVE, INSERT: the node it goes before
+    parent: int,                // MOVE, INSERT
+    at: bool,                   // INSERT: at `parent` and `place`, not at the selection
     side: int,                  // PROPERTY, ARGUMENT: the one side or corner that was changed + 1, 0: all of it is meant (several.odin)
     type: typeid,
     bytes: [96]u8,              // PROPERTY: the value; ARGUMENT: the size
@@ -109,6 +110,9 @@ Editor :: struct {
 
     // dragging on the canvas
     drag: CanvasDrag,
+    frame_before: [dynamic]int,         // FRAME: what was selected before it, which stays
+    drag_left: bool,                    // Escape took a drag back in this frame: it does nothing else then
+    adding: [dynamic]u8,                // ADD: the name of the proc or the layout
 
     edit: Edit,
     command: Command,
@@ -189,6 +193,8 @@ EditorFree :: proc(editor: ^Editor) {
     delete(editor.program)
     delete(editor.problems)
     delete(editor.steps)
+    delete(editor.frame_before)
+    delete(editor.adding)
     delete(editor.marks_kept)
     delete(editor.tree_closed)
     for _, entry in editor.fields { free(entry) }
@@ -448,6 +454,12 @@ RequestInsert :: proc(editor: ^Editor, procedure: string) {
     editor.edit = {kind = .INSERT, text = strings.clone(procedure, context.temp_allocator)}
 }
 
+// The same at a place: into `parent`, before one of its children (NODE_NONE: behind them)
+RequestInsertAt :: proc(editor: ^Editor, procedure: string, parent: int, before: int) {
+    RequestInsert(editor, procedure)
+    editor.edit.at, editor.edit.parent, editor.edit.place = true, parent, before
+}
+
 RequestArgument :: proc(editor: ^Editor, place: int, name: string, text: string) {
     editor.edit = {kind = .ARGUMENT, place = place, field = strings.clone(name, context.temp_allocator), text = strings.clone(text, context.temp_allocator)}
 }
@@ -608,7 +620,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .WIDGET_LAYOUT:
         error = widgetLayoutApply(editor, document, WidgetKind(edit.place), edit.text)
     case .INSERT:
-        error = insertApply(editor, document, history, layout_name, node, edit.text)
+        error = insertApply(editor, document, history, layout_name, edit.parent if edit.at else node, edit.text, edit.at, edit.place)
         select = error == .NONE
     case .ARGUMENT, .ARGUMENT_RESET:
         error = argumentApplyAll(editor, document, history, node, nodes, &edit)
@@ -682,10 +694,12 @@ propertyApply :: proc(editor: ^Editor, layout_name: string, node: int, selected:
 }
 
 @(private)
-insertApply :: proc(editor: ^Editor, document: ^Document, history: ^History, layout_name: string, node: int, procedure: string) -> StructureError {
+insertApply :: proc(editor: ^Editor, document: ^Document, history: ^History, layout_name: string, node: int, procedure: string, at: bool = false, place: int = NODE_NONE) -> StructureError {
     before_all: int = history.done
     parent, before: int = node, NODE_NONE
-    if !NodeHolds(&document.nodes[node]) || document.nodes[node].kind == .OTHERWISE && document.nodes[node].body.end == 0 {
+    if at {
+        before = place
+    } else if !NodeHolds(&document.nodes[node]) || document.nodes[node].kind == .OTHERWISE && document.nodes[node].body.end == 0 {
         parent, before = document.nodes[node].parent, afterOtherwise(document, document.nodes[node].next)
     }
     layout: ^LayoutFunction = LayoutFind(document, layout_name)
@@ -922,6 +936,7 @@ EditorFinish :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Pai
     ui.UiEnd(ctx)
     // an Escape that closed no list, no menu and no dialog, and left no field
     leaving: bool = ctx.cancel_pending && !editor.browsing && editor.dialog == .NONE
+    if editor.drag_left { ctx.cancel_pending, leaving, editor.drag_left = false, false, false }
     if leaving && !editor.interact && (editor.theme_open || editor.selection.depth > 0 || editor.selection.part_length > 0) {
         ctx.cancel_pending, leaving = false, false
         RequestCommand(editor, .SELECT_PARENT)

@@ -32,7 +32,8 @@ bad_format: bool        // a text with a mark of fmt in it: an argument too many
 @(private = "file")
 textCheck :: proc(backend: ^kit.Backend, font: kit.Font, text: string, position: kit.Vec2, size: f32, color: kit.Color) {
     if strings.index_byte(text, FREED) >= 0 || strings.index_byte(text, 0) >= 0 { stale_text = true }
-    if strings.contains(text, "%!") { bad_format = true }
+    // a format that random keys left unfinished in the source (`format = "%.2"`) is shown as the program would show it
+    if strings.contains(text, "%!") && !formatTyped() { bad_format = true }
 }
 
 // Every edit frees what was read from the source and reads it again. No label of the frame may still point there when it is drawn.

@@ -180,7 +180,7 @@ Tick an item when it is done and verified (tests pass, committed).
 - [ ] (low) The families that need procs or children of the program: the node graph, docking, the picker and its dialogs, the shortcut editor, the inspector
 - [x] The arguments of a call are switches, numbers, sizes and choices instead of source, also the ones it leaves out
 - [x] A property is changed for all selected elements at once
-- [ ] A frame drawn on the canvas selects what is in it; an element is dragged from the Add panel onto the canvas
+- [x] A frame drawn on the canvas selects what is in it; an element is dragged from the Add panel onto the canvas
 - [ ] Direction and Alignment are hidden where they do nothing
 - [ ] A section starts from the light or the dark theme of the library
 - [ ] (low) An argument that is a pointer and left out (`alpha`, `checked`) is chosen from the fields of the state instead of typed
