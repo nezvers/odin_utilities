@@ -19,7 +19,7 @@ scene_atlas: k2.Texture
 @(private = "file")
 scene_frame: demo_common.ParticlesSceneInputs   // what the hook of the frame being drawn draws
 @(private = "file")
-scene_half: gk.HalfPass
+scene_half: rk.HookHalf
 @(private = "file")
 scene_half_ready: bool
 @(private = "file")
@@ -49,14 +49,14 @@ sceneInit :: proc(pixels: []u8, width, height: int, capacities: [demo_common.SCE
         shape_capacity = demo_common.SCENE_SHAPES, triangle_capacity = 1, highlight_capacity = 1, highlight_triangle_capacity = 1,
         overlay_capacity = 16, edge_capacity = 16,
     }
-    scene_half_ready = gk.HalfPassLoad(&scene_half)
+    scene_half_ready = rk.HookHalfLoad(&scene_half)
     return rk.SceneDrawerInit(&scene_drawer, config)
 }
 
 @(private = "file")
 sceneUnload :: proc() {
     rk.SceneDrawerUnload(&scene_drawer)
-    gk.HalfPassUnload(&scene_half)
+    rk.HookHalfUnload(&scene_half)
     for &d in scene_particles { if d.capacity > 0 { gk.DrawerUnload(&d) } }
     if scene_atlas != k2.TEXTURE_NONE { k2.destroy_texture(scene_atlas) }
     scene_atlas = k2.TEXTURE_NONE
@@ -89,17 +89,17 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
         return
     }
     if view.stage == .HALF_DEPTH {
-        gk.HookHalfDepth(&scene_half, &scene_particles[0], view)
+        rk.HookHalfDepth(&scene_half, view)
         return
     }
     if view.stage == .HALF {
         // outside the layer's scene: the smoke into the half size target, in a scene of its own
         scene_half_drawn = false
         smoke: ^gp.ParticleSystem = scene_frame.systems[0]
-        if smoke != nil && gk.HookHalfBegin(&scene_half, view) {
+        if smoke != nil && rk.HookHalfBegin(&scene_half, view) {
             full: gk.SceneDepth = gk.SceneDepthFromHook(view, scene_frame.softness, scene_frame.thickness, scene_frame.light, scene_frame.sun)
             k2.r3d_begin_scene(view.camera, view.environment)
-            gk.DrawerDraw(&scene_particles[0], smoke, scene_atlas, scene = gk.HalfPassScene(&scene_half, full))
+            gk.DrawerDraw(&scene_particles[0], smoke, scene_atlas, scene = gk.HookHalfScene(&scene_half, full))
             k2.r3d_end_scene()
             scene_half_drawn = true
         }
@@ -110,7 +110,7 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
     scene: gk.SceneDepth = gk.SceneDepthFromHook(view, scene_frame.softness, scene_frame.thickness, scene_frame.light, scene_frame.sun)
     // the half size smoke laid over the picture first, the rest at full size over it
     if scene_half_drawn {
-        gk.HalfPassComposite(&scene_half, &scene_particles[0])
+        rk.HookHalfComposite(&scene_half)
         seen.drawn += 1
     }
     seen.half = scene_half_drawn
