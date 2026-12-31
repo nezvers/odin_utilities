@@ -132,6 +132,44 @@ androidPlayPage :: proc(link: cross.Termux_Link, dir: string) -> (passed, failed
     return 0, 1, 0
 }
 
+// The libraries that have a demo for the web (`demo_kit/tool/web -- --list`), asked once per run
+androidWebList :: proc() -> []string {
+    code, output, err := runToFile({command = {"odin", "run", "demo_kit/tool/web", "--", "--list"}}, "android_web_list.txt")
+    if err != nil || code != 0 { return nil }
+    return strings.split_lines(output, context.temp_allocator)
+}
+
+// The web page of the demo of a library, built here and loaded in Firefox on the phone: it has to start and draw at least half of what `demo_kit/tool/web/phone_pages.txt` stores
+// (`demo_kit/tool/web -- <library> --phone` does it; this runs it). A library without a web demo is not part of this step, and without Firefox on the phone it is unchecked.
+androidPlayWebDemo :: proc(link: cross.Termux_Link, dir: string, web_list: ^[]string, firefox: ^int) -> (passed, failed, unchecked: int) {
+    library: string = strings.trim_suffix(dir, "/demo_common")
+    if web_list^ == nil { web_list^ = androidWebList() }
+    listed: bool
+    for entry in web_list^ {
+        if entry == library { listed = true }
+    }
+    if !listed { return }
+    if firefox^ == 0 { firefox^ = 1 if cross.AndroidFirefoxThere(link.adb, {serial = link.serial}) else -1 }
+    if firefox^ < 0 {
+        fmt.printfln("skip %-28s web page in Firefox: not installed on the phone (odin run cross_platform_development/tool/cross_dev -- android firefox-install)", dir)
+        return 0, 0, 1
+    }
+    code, output, err := runToFile({command = {"odin", "run", "demo_kit/tool/web", "--", library, "--phone"}}, "android_web_page.txt")
+    if err == nil && code == 0 {
+        fmt.printfln("ok   %-28s web page started and drew in Firefox on the phone", dir)
+        return 1, 0, 0
+    }
+    fmt.printfln("FAIL %-28s web page in Firefox on the phone", dir)
+    printed: int
+    for line in strings.split_lines(output, context.temp_allocator) {
+        if !strings.contains(line, "FAIL") && !strings.contains(line, "phone:") && !strings.contains(line, "rror") { continue }
+        fmt.printfln("     %s", strings.trim_right(line, " "))
+        printed += 1
+        if printed >= MAX_ERROR_LINES { break }
+    }
+    return 0, 1, 0
+}
+
 androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick, demos := true, demos_only := false) {
     tools: []cross.Tool = cross.Tools()
     tools_dir: string = cross.ToolsDir()
@@ -144,6 +182,8 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
     fmt.printfln("phone %s", device.model)
     failures, unchecked, passed: int
     window_ok: int          // 0: not tried yet, 1: Termux:X11 answers, -1: it does not
+    web_list: []string      // the libraries that have a demo for the web, asked at the first demo
+    firefox: int            // 0: not asked yet, 1: Firefox is on the phone, -1: it is not
     for dir in order {
         package_found: ^Package = packages[dir]
         // the scripts of the demos of a library are played in a window, instead of the unit tests of its demo_common package
@@ -156,6 +196,8 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
                 ok, bad, skipped = androidPlayDemo(link, dir, karl2d, &window_ok, "karl2d")
                 passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             }
+            ok, bad, skipped = androidPlayWebDemo(link, dir, &web_list, &firefox)
+            passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             continue
         }
         if dir == "web_build" {
