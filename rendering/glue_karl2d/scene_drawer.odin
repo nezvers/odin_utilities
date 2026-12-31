@@ -134,6 +134,7 @@ SceneDrawer :: struct {
     prepass_used: bool,                                 // and the rasterized opaque shapes went depth only into its samples first
     model_shader: k2.R3d_Shader,                        // the models' shading (KIND_MODEL) and their depth (R_DEPTH_ONLY)
     model_depth:  k2.R3d_Shader,
+    model_light:  k2.R3d_Shader,                        // the casters of a model into a local light's view (R_LIGHT_VIEW)
     model_buffers: [SCENE_MODELS_MAX]k2.R3d_Instance_Buffer,   // one instance each: the placement of a model of this frame
     model_capacity: int,
     hook:        SceneHook,                             // of the running SceneDraw, for the stages inside the shadow and depth passes
@@ -178,7 +179,7 @@ SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
     // a model is one instance of the layer's own layout (`r3d_instance_from_matrix`)
     model_shader :: proc(define, glsl_body, hlsl_body: string) -> (k2.R3d_Shader, bool) {
         return k2.r3d_shader_create({
-            glsl = strings.concatenate({"#define KIND_MODEL\n", define, glsl_body}, context.temp_allocator),
+            glsl = strings.concatenate({"#define R_LIGHT_ATLAS_UP\n" if LIGHT_TILES_FLIP else "", "#define KIND_MODEL\n", define, glsl_body}, context.temp_allocator),
             hlsl = strings.concatenate({"#define KIND_MODEL\n", define, hlsl_body}, context.temp_allocator),
         })
     }
@@ -186,6 +187,8 @@ SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
     r.model_shader, model_ok = model_shader("", glsl_body, hlsl_body)
     if !model_ok { return false }
     r.model_depth, model_ok = model_shader("#define R_DEPTH_ONLY\n", glsl_body, hlsl_body)
+    if !model_ok { return false }
+    r.model_light, model_ok = model_shader("#define R_LAYER_CASTER\n#define R_LIGHT_VIEW\n", glsl_body, hlsl_body)
     if !model_ok { return false }
     assert(config.model_capacity >= 0 && config.model_capacity <= SCENE_MODELS_MAX)
     for i in 0 ..< config.model_capacity {
@@ -273,6 +276,7 @@ SceneDrawerUnload :: proc(r: ^SceneDrawer) {
     if r.sky_buffer != {} { k2.r3d_instance_buffer_destroy(r.sky_buffer) }
     if r.model_shader != {} { k2.r3d_shader_destroy(r.model_shader) }
     if r.model_depth != {} { k2.r3d_shader_destroy(r.model_depth) }
+    if r.model_light != {} { k2.r3d_shader_destroy(r.model_light) }
     for buffer in r.model_buffers[:r.model_capacity] {
         if buffer != {} { k2.r3d_instance_buffer_destroy(buffer) }
     }
@@ -352,9 +356,9 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneM
 
 // The views of the lights' shadows (rscene.LightShadowFit): every opaque shape once per view, drawn by a scene of the layer whose camera is the light
 // (a perspective view; the casters write their distance from it, packed into the colour) into the view's tile of one atlas target: the layer has no
-// viewport, so the casters' vertex shader moves the clip position into the tile (`R_LIGHT_VIEW`, material.user[0]). Models neither cast nor receive.
+// viewport, so the casters' vertex shader moves the clip position into the tile (`R_LIGHT_VIEW`, material.user[0]). Models cast too (scene_models.odin).
 @(private)
-sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rscene.Frame, s: rscene.LightShadows) {
+sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneModel, model_count: int, frame: rscene.Frame, s: rscene.LightShadows) {
     atlas: [2]int = r.light_atlas.size
     k2.set_render_texture(r.light_atlas.texture)
     k2.clear({0, 0, 0, 0})
@@ -378,6 +382,7 @@ sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rsce
             mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
             k2.r3d_draw_buffer(mesh, material, r.opaque[kind], len(opaque))
         }
+        sceneModelsLightCast(r, models, model_count, {f32(origin.x), f32(origin.y), f32(atlas.x), f32(atlas.y)})
         k2.r3d_end_scene()
     }
     k2.set_render_texture(nil)
@@ -610,7 +615,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         }
         inputs.hook.draw(inputs.hook.data, depth_view)
     }
-    if r.light_shadowed { sceneDrawLightShadows(r, scene, frame, light_shadows) }
+    if r.light_shadowed { sceneDrawLightShadows(r, scene, models, model_count, frame, light_shadows) }
     k2.set_render_texture(r.tone.scene.texture if hdr else r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target (both are the size of the view)
     if environment.shadow.mode != .Off && !sceneDrawShadows(r, scene, models, model_count, camera, environment) { environment.shadow = {} }
