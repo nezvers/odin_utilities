@@ -27,6 +27,15 @@ View :: struct {
     near:     f32,
 }
 
+// The same camera for a target of half the width and height (the half pass of a hook draws into one): the focal length and the viewport halve
+ViewHalf :: proc(view: View) -> View {
+    half: View = view
+    half.focal *= 0.5
+    half.centre *= 0.5
+    half.size *= 0.5
+    return half
+}
+
 // A camera looking from `eye` at `target`, `up` is the world up (not parallel to the view direction).
 ViewMake :: proc(eye, target, up: [3]f32, width, height: int, fov_y_degrees: f32, near: f32 = 0.1) -> View {
     forward: [3]f32 = target - eye

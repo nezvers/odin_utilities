@@ -56,7 +56,7 @@ projected: [CLOUD_MAX]splats.Projected
 order: [CLOUD_MAX]u32
 keys: [CLOUD_MAX]u16
 counts: [splats.SORT_BUCKETS]u32
-pixels: [4][VIEW_W * VIEW_H * 4]u8      // the picture with the splats, without them, and with the cut instead of the soft fade
+pixels: [5][VIEW_W * VIEW_H * 4]u8      // the picture with the splats, without them, with the cut instead of the soft fade, without their shadow, at half size
 
 State :: struct {
     scene:        rscene.Scene,
@@ -70,6 +70,7 @@ State :: struct {
     splats_on:    bool,   // P: the hook draws the splats
     soft:         bool,   // S: they fade near the shapes, else they are cut at them
     casting:      bool,   // C: they cast a shadow
+    half:         bool,   // H: they go into the half size pass
     measure:      rscene.CastMeasure,
     measuring:    bool,
     drawer_ready: bool,
@@ -77,6 +78,7 @@ State :: struct {
     differ_hook:  int,    // pixels that the splats change
     differ_soft:  int,    // pixels that the soft fade changes against the cut
     differ_cast:  int,    // pixels that their shadow changes
+    differ_half:  int,    // pixels that the half size pass changes against full size
 }
 
 state: ^State
@@ -110,6 +112,7 @@ update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .P) { state.splats_on = !state.splats_on }
     if kit.KeyPressed(&ctx.input, .S) { state.soft = !state.soft }
     if kit.KeyPressed(&ctx.input, .C) { state.casting = !state.casting }
+    if kit.KeyPressed(&ctx.input, .H) { state.half = !state.half }
     if kit.KeyDown(&ctx.input, .LEFT) { state.azimuth -= dt }
     if kit.KeyDown(&ctx.input, .RIGHT) { state.azimuth += dt }
 }
@@ -155,7 +158,7 @@ draw :: proc(ctx: ^kit.Context) {
         inputs: SplatsSceneInputs = {
             scene = &state.scene, frame = state.frame, sky = &state.sky, shadow = .CASCADED, ao_auto = &state.ao_auto,
             all = cloud[:state.count], projected = projected[:state.visible], view = splat_view,
-            softness = SOFTNESS if state.soft else 0, casts = state.casting,
+            softness = SOFTNESS if state.soft else 0, casts = state.casting, half = state.half,
         }
         if state.splats_on { inputs.order = order[:state.visible] }
         timed: bool = state.measuring && rscene.CastMeasureBegin(&state.measure, &state.casting)
@@ -248,6 +251,19 @@ script := []kit.Step{
         if state.drawer_ready && splats_scene_drawer.casts { fmt.printfln("[DEMO TEST] %d of %d splats cast, %d are in view", splats_scene_seen.cast_splats, state.count, state.visible) }
         return !state.drawer_ready || !splats_scene_drawer.casts || (splats_scene_seen.shadow_casts >= 3 && splats_scene_seen.cast_splats > state.visible && splats_scene_seen.cast_splats <= state.count)
     }, "with C the hook cast the whole cloud into the cascades, the ones out of the camera's view whose shadow falls into it too"),
+    kit.Tap(.H),
+    kit.Wait(2),
+    kit.Capture("splats_scene_half"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if !read_into(4) { return false }
+        if !state.drawer_ready || !splats_scene_drawer.halves { return true }
+        state.differ_half = differing(0, 4)
+        fmt.printfln("[DEMO TEST] the splats at half size change %d pixels against full size (the splats change %d)", state.differ_half, state.differ_hook)
+        // a quarter of the fill, so it is not the same picture, but it is the same look: far fewer pixels than the splats themselves change
+        return splats_scene_seen.half && state.differ_half < state.differ_hook / 20
+    }, "H: the splats at half size stay close to the full size picture"),
+    kit.Tap(.H),
     kit.Hold(.RIGHT, 20),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {

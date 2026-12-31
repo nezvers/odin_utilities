@@ -5,6 +5,7 @@ import splats ".."
 import demo_common "../demo_common"
 import sk "../glue_karl2d"
 import rk "../../rendering/glue_karl2d"
+import k2 "../../karl2d"
 
 // The scene demo on the Karl2D fork's 3D layer: rendering's scene drawer, and the splats drawn by this library's glue in its transparent
 // stage (the hook runs inside the drawer's scene, so the glue's draw goes into its target; the instance scratch is the splat demo's: one
@@ -16,10 +17,16 @@ scene_drawer: rk.SceneDrawer
 scene_splats: sk.Drawer
 @(private = "file")
 scene_frame: demo_common.SplatsSceneInputs   // what the hook of the frame being drawn draws
+@(private = "file")
+scene_half: rk.HookHalf
+@(private = "file")
+scene_half_ready: bool
+@(private = "file")
+scene_half_drawn: bool   // the .HALF stage of this frame drew the splats
 
 sceneInstall :: proc() {
     demo_common.splats_scene_drawer = {
-        name = "Karl2D 3D layer", casts = true, wait = proc() { rk.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "Karl2D 3D layer", casts = true, halves = true, wait = proc() { rk.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rk.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -29,6 +36,7 @@ sceneInit :: proc() -> bool {
     // started once per process, whichever demo needs it first (demo_kit/glue_karl2d)
     if !kit_karl2d.R3dStart() { return false }
     if !sk.DrawerInit(&scene_splats) { return false }
+    scene_half_ready = rk.HookHalfLoad(&scene_half)
     config: rk.SceneConfig = {
         shape_capacity = demo_common.SCENE_SHAPES, triangle_capacity = 1, highlight_capacity = 1, highlight_triangle_capacity = 1,
         overlay_capacity = 16, edge_capacity = 16,
@@ -38,6 +46,7 @@ sceneInit :: proc() -> bool {
 
 @(private = "file")
 sceneUnload :: proc() {
+    rk.HookHalfUnload(&scene_half)
     rk.SceneDrawerUnload(&scene_drawer)
     sk.DrawerUnload(&scene_splats)
 }
@@ -46,9 +55,10 @@ sceneUnload :: proc() {
 sceneRender :: proc(inputs: demo_common.SplatsSceneInputs, width, height: int, background: [4]u8) -> (native: rawptr, flipped: bool) {
     scene_frame = inputs
     demo_common.splats_scene_seen = {}
+    scene_half_drawn = false
     scene_inputs: rk.SceneInputs = {
         scene = inputs.scene, frame = inputs.frame, sky = inputs.sky, shadow = inputs.shadow, ao_auto = inputs.ao_auto,
-        hook = {draw = sceneHookDraw, depth = true},
+        hook = {draw = sceneHookDraw, depth = true, half = inputs.half && scene_half_ready},
     }
     return rk.SceneDraw(&scene_drawer, scene_inputs, width, height, {background.r, background.g, background.b, background.a}), false
 }
@@ -67,10 +77,31 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
         }
         return
     }
+    if view.stage == .HALF_DEPTH {
+        rk.HookHalfDepth(&scene_half, view)
+        return
+    }
+    if view.stage == .HALF {
+        // outside the layer's scene: the splats into the half size target, in a scene of its own
+        scene_half_drawn = false
+        f: demo_common.SplatsSceneInputs = scene_frame
+        if len(f.order) > 0 && rk.HookHalfBegin(&scene_half, view) {
+            k2.r3d_begin_scene(view.camera, view.environment)
+            sk.DrawerDraw(scene_splats, f.all, f.projected, f.order, splats.ViewHalf(f.view), scratch[:], nil, f.softness, sk.HookSceneHalf(&scene_half, view))
+            k2.r3d_end_scene()
+            scene_half_drawn = true
+        }
+        return
+    }
     if view.stage != .TRANSPARENT { return }
     seen.transparent, seen.linear, seen.depth = true, view.linear, view.depth != {}
     f: demo_common.SplatsSceneInputs = scene_frame
     if len(f.order) == 0 { return }
-    sk.DrawerDraw(scene_splats, f.all, f.projected, f.order, f.view, scratch[:], nil, f.softness, sk.HookSceneOf(view))
     seen.drawn = len(f.order)
+    if scene_half_drawn {
+        rk.HookHalfComposite(&scene_half)
+        seen.half = true
+        return
+    }
+    sk.DrawerDraw(scene_splats, f.all, f.projected, f.order, f.view, scratch[:], nil, f.softness, sk.HookSceneOf(view))
 }

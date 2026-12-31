@@ -14,10 +14,12 @@ scene_drawer: rr.SceneDrawer
 scene_splats: sr.Drawer
 @(private = "file")
 scene_frame: demo_common.SplatsSceneInputs   // what the hook of the frame being drawn draws
+@(private = "file")
+scene_half: rr.HookHalf
 
 sceneInstall :: proc() {
     demo_common.splats_scene_drawer = {
-        name = "raylib", casts = true, wait = proc() { rr.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "raylib", casts = true, halves = rr.AO_AVAILABLE, wait = proc() { rr.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rr.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -25,11 +27,13 @@ sceneInstall :: proc() {
 @(private = "file")
 sceneInit :: proc() -> bool {
     if !sr.DrawerInit(&scene_splats) { return false }
+    if rr.AO_AVAILABLE { _ = rr.HookHalfLoad(&scene_half) }
     return rr.SceneDrawerInit(&scene_drawer, {instance_capacity = demo_common.SCENE_SHAPES, overlay_capacity = 16})
 }
 
 @(private = "file")
 sceneUnload :: proc() {
+    rr.HookHalfUnload(&scene_half)
     rr.SceneDrawerUnload(&scene_drawer)
     sr.DrawerUnload(&scene_splats)
 }
@@ -64,6 +68,14 @@ sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
     seen.transparent, seen.linear, seen.depth = true, view.linear, view.depth != 0
     f: demo_common.SplatsSceneInputs = scene_frame
     if len(f.order) == 0 { return }
-    sr.DrawerDraw(&scene_splats, f.all, f.projected, f.order, f.view, scratch[:], nil, f.softness, sr.HookSceneOf(view))
     seen.drawn = len(f.order)
+    // a quarter of the fill: the splats into a target of half the size, laid over the picture with the depth aware upsample
+    if f.half && rr.HookHalfBegin(&scene_half, view) {
+        sr.DrawerDraw(&scene_splats, f.all, f.projected, f.order, splats.ViewHalf(f.view), scratch[:], nil, f.softness, sr.HookSceneHalf(&scene_half, view))
+        rr.HookHalfEnd(&scene_half, view)
+        rr.HookHalfComposite(&scene_half, view)
+        seen.half = true
+        return
+    }
+    sr.DrawerDraw(&scene_splats, f.all, f.projected, f.order, f.view, scratch[:], nil, f.softness, sr.HookSceneOf(view))
 }

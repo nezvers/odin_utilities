@@ -23,6 +23,7 @@ SplatsSceneInputs :: struct {
     view:      splats.View,    // the scene's camera at the picture's size
     softness:  f32,            // the soft fade against the scene's depth; 0 the cut at the shapes
     casts:     bool,           // the splats cast into the sun's cascades (the hook's SHADOW stage)
+    half:      bool,           // the splats go into the half size pass of the hook (drawers with `halves`)
 }
 
 // What the framework's hook was handed in the last frame
@@ -32,6 +33,7 @@ SplatsSceneSeen :: struct {
     depth:       bool,   // with the scene's linear depth
     drawn:       int,    // splats it drew
     shadow_casts: int,   // calls of the SHADOW stage that drew the splats
+    half:         bool,  // the last frame drew the splats in the half pass
     cast_splats:  int,   // splats the last of them drew: the ones whose shadow can fall into the view, out of the camera's view too
 }
 
@@ -55,6 +57,7 @@ SplatsSceneCastSet :: proc(f: SplatsSceneInputs, width, height: int, refresh: bo
 SplatsSceneDrawer :: struct {
     name:   string,
     casts:  bool,             // the splats cast into the sun's cascades (not every framework's glue does yet)
+    halves: bool,             // the splats can go into the half pass of the hook (the web has no depth for it)
     init:   proc() -> bool,   // false when a shader did not compile
     unload: proc(),
     // draws into a render target and answers its colour texture for `kit.TextureWrap` (valid until the next call)

@@ -167,8 +167,9 @@ void main() {
 		alpha *= fade * fade * (3.0 - 2.0 * fade);
 	}
 	if (alpha < 1.0 / 255.0) discard;
-	// emissive.z = 1: the target is linear light (rendering's float target), the colours are display colours
-	frag_color = vec4(emissive_params.z > 0.5 ? srgb_decode(v_colour.rgb) : v_colour.rgb, alpha);
+	// emissive.z = 1: the target is linear light (rendering's float target), the colours are display colours; 2: premultiplied (the half pass's target)
+	vec3 rgb = mod(emissive_params.z, 2.0) > 0.5 ? srgb_decode(v_colour.rgb) : v_colour.rgb;
+	frag_color = vec4(emissive_params.z > 1.5 ? rgb * alpha : rgb, alpha);
 }
 
 #endif
