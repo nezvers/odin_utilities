@@ -487,7 +487,7 @@ UiTooltip :: proc(ctx: ^Context, text: string) {
 tooltipBox :: proc(ctx: ^Context, text: string) {
     ElementOpen(ctx, {
         layout = {padding = PaddingXY(8, 5)},
-        floating = {attach_to = .ROOT, offset = ctx.input.mouse_position + {14, 18}, z_index = 400},
+        floating = {attach_to = .ROOT, offset = ctx.input.mouse_position + {14, 18}, z_index = 400, keep_inside_x = true},
         draw = {kind = .PANEL, name = "tooltip", font_size = ctx.style.metrics.font_size},
     })
     TextOpen(ctx, text)

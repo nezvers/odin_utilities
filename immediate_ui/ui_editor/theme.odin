@@ -41,6 +41,7 @@ ThemeFunction :: struct {
     name: string,
     parameters: [2]string,
     span: Span,
+    docs_start: int,                    // of the comment with its tag
     name_end: int,
     close: int,                         // its last brace
     settings: [dynamic]ThemeSetting,
@@ -53,7 +54,7 @@ themeRead :: proc(document: ^Document, declaration: ^ast.Value_Decl) {
     if !is_procedure || literal.body == nil { return }
     block, is_block := literal.body.derived_stmt.(^ast.Block_Stmt)
     if !is_block { return }
-    theme: ThemeFunction = {name = lastName(declaration.names[0]), span = spanOf(declaration.node), name_end = declaration.names[0].end.offset, close = block.close.offset}
+    theme: ThemeFunction = {name = lastName(declaration.names[0]), span = spanOf(declaration.node), docs_start = declaration.docs.list[0].pos.offset, name_end = declaration.names[0].end.offset, close = block.close.offset}
     theme.settings, theme.unknown = make([dynamic]ThemeSetting), make([dynamic]Span)
     count: int
     for field in literal.type.params.list {
@@ -397,7 +398,12 @@ SectionSet :: proc(document: ^Document, history: ^History, layout_name: string, 
     section: int = SectionOf(document, node)
     if section != NODE_NONE {
         if name != "" { return .NAMED, .NONE if SourceReplace(document, history, spanOf(document.nodes[section].call.args[1].expr_base), name) else .SOURCE }
-        return .UNWRAPPED, NodeUnwrap(document, history, section)
+        start: int = history.done
+        used: []string = importsUsed(document)
+        error = NodeUnwrap(document, history, section)
+        if error == .NONE && !importsDrop(document, history, used) { error = .SOURCE }
+        if error != .NONE { for history.done > start { Undo(document, history) } } else { stepJoin(history, start) }
+        return .UNWRAPPED, error
     }
     if name == "" { return .NONE, .NONE }
     from: int = history.done

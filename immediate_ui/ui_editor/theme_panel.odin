@@ -54,7 +54,7 @@ ThemeShow :: proc(editor: ^Editor, path: string = "", name: string = "") {
         kept: string = strings.clone(wanted)
         delete(draft.name)
         draft.name = kept
-        editor.theme_naming = false
+        editor.theme_naming = .NONE
     }
     editor.theme_open = true
     editor.theme_field = path
@@ -66,7 +66,7 @@ ThemeShow :: proc(editor: ^Editor, path: string = "", name: string = "") {
 @(private)
 themeClose :: proc(editor: ^Editor) {
     DraftClear(&editor.project.draft)
-    editor.theme_open, editor.theme_naming = false, false
+    editor.theme_open, editor.theme_naming = false, .NONE
     themesMake(editor)
 }
 
@@ -128,14 +128,7 @@ themeWrite :: proc(editor: ^Editor, new_name: string = "", to_disk: bool = true)
     first: bool = theme == nil
     if first { holder = editor.interpreter.document }
     if holder == nil { return false }
-    if new_name != "" {
-        for document in project.documents {
-            if samePackage(document.path, holder.path) && declared(document.source, new_name) { say(editor, "%s has a %s already", fileName(document.path), new_name, bad = true); return false }
-        }
-        for file in editor.program {
-            if samePackage(file.path, holder.path) && declared(file.source, new_name) { say(editor, "%s has a %s already", fileName(file.path), new_name, bad = true); return false }
-        }
-    }
+    if new_name != "" && !themeNameFree(editor, holder, new_name) { return false }
     before: []int = stepsTake(editor)
     history: ^History = &editor.files[fileOf(editor, holder)].history
     from: int = history.done
@@ -152,7 +145,7 @@ themeWrite :: proc(editor: ^Editor, new_name: string = "", to_disk: bool = true)
     DraftClear(draft)
     delete(draft.name)
     draft.name = name
-    editor.theme_naming = false
+    editor.theme_naming = .NONE
     editor.gesture = 0
     changedRead(editor)
     editor.changed = true
@@ -283,16 +276,34 @@ themeHead :: proc(editor: ^Editor, ctx: ^ui.Context) {
             ui.UiTooltip(ctx, "Writes the changes into the theme and saves its file")
             if ui.UiButton(ctx, "Cancel" if changed else "Back") { RequestCommand(editor, .THEME_CLOSE) }
             ui.UiTooltip(ctx, "Drops the changes" if changed else "To the element")
-            if ui.UiButton(ctx, "Save as new...") { editor.theme_naming = !editor.theme_naming }
-            ui.UiTooltip(ctx, "Keeps this theme as it was and makes another one with the changes")
         }
-        if editor.theme_naming {
+        naming: ThemeNaming = editor.theme_naming
+        _, theme := ThemeIn(&editor.project, nil, draft.name)
+        if ui.UiRow(ctx, {gap = 8}) {
+            if ui.UiButton(ctx, "Save as new...") { naming = .COPY if naming != .COPY else .NONE }
+            ui.UiTooltip(ctx, "Keeps this theme as it was and makes another one with the changes")
+            if ui.UiButton(ctx, "Rename...", {}, changed || theme == nil) { naming = .RENAME if naming != .RENAME else .NONE }
+            ui.UiTooltip(ctx, "Apply or cancel the changes first" if changed else "Another name, also where the theme is used")
+            if ui.UiButton(ctx, "Delete", {}, changed || theme == nil || draft.name == main) { editor.edit = {kind = .THEME_DELETE} }
+            ui.UiTooltip(ctx, "The program has this theme: make another one the default first" if draft.name == main else ("Apply or cancel the changes first" if changed else "Takes the theme out of the source. Its sections get the theme around them"))
+        }
+        opened: bool = naming != editor.theme_naming
+        editor.theme_naming = naming
+        if naming != .NONE {
             if row(ctx, "New name") {
                 entry: ^TextEntry = entryOf(editor, ui.UiId(ctx, "##theme_name"))
+                if opened {
+                    entry.length = copy(entry.bytes[:], draft.name) if naming == .RENAME else 0
+                    // all of it is selected: typing replaces it
+                    id: ui.Id = ui.UiId(ctx, "##theme_name")
+                    state: ^ui.WidgetState = ui.stateGet(ctx, id)
+                    state.anchor, state.cursor = 0, entry.length
+                    ui.UiFocus(ctx, id)
+                }
                 _, submitted := ui.UiTextField(ctx, "##theme_name", entry.bytes[:], &entry.length, {ui.Grow(), {}})
                 name: string = ThemeNameOf(string(entry.bytes[:entry.length]))
-                if (ui.UiButton(ctx, "Save##theme_as", {}, name == "") || submitted) && name != "" { editor.edit = {kind = .THEME_COPY, text = name} }
-                if name != "" { ui.UiTooltip(ctx, ui.UiFormat(ctx, "Makes %s in the source", name)) }
+                if (ui.UiButton(ctx, "Save##theme_as" if naming == .COPY else "Rename##theme_as", {}, name == "") || submitted) && name != "" { editor.edit = {kind = .THEME_COPY if naming == .COPY else .THEME_RENAME, text = name} }
+                if name != "" { ui.UiTooltip(ctx, ui.UiFormat(ctx, "Makes %s in the source" if naming == .COPY else "It will be %s", name)) }
             }
         }
     }

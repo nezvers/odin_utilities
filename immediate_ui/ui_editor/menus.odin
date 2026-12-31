@@ -496,7 +496,7 @@ dialogs :: proc(editor: ^Editor, ctx: ^ui.Context) {
             editor.save_over = true
             editor.save_anyway = true
             RequestCommand(editor, .SAVE)
-        } else if button == 1 { RequestCommand(editor, .RELOAD) }
+        } else if button == 1 { RequestCommand(editor, .RELOAD_NOW) }
     })
     dirty: bool = EditorIsDirty(editor)
     ask(editor, ctx, .QUIT, "Quit", "Some changes are not saved." if dirty else "Everything is saved.", {"Save and quit", "Quit", "Cancel"} if dirty else {"Quit", "Cancel"}, proc(editor: ^Editor, button: int) {
@@ -508,6 +508,9 @@ dialogs :: proc(editor: ^Editor, ctx: ^ui.Context) {
         case 0: RequestCommand(editor, .SAVE_QUIT)
         case 1: editor.quit = true
         }
+    })
+    ask(editor, ctx, .RELOAD, "Read again from the disk", "The changes that are not saved would be lost.", {"Read again", "Cancel"}, proc(editor: ^Editor, button: int) {
+        if button == 0 { RequestCommand(editor, .RELOAD_NOW) }
     })
     ask(editor, ctx, .OPEN, "Open another project", "Some changes are not saved.", {"Save and open", "Open", "Cancel"}, proc(editor: ^Editor, button: int) {
         switch button {

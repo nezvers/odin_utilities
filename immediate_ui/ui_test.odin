@@ -1222,6 +1222,27 @@ test_fades_are_frame_rate_independent_and_report_animating :: proc(t: ^testing.T
 }
 
 @(test)
+test_a_tooltip_stays_inside_of_the_right_edge :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    ctx: ^Context = &harness.ctx
+    screen: Vec2 = {300, 200}
+    shown: Rect
+    for _ in 0 ..< 3 {
+        frame(harness, {mouse_position = {250, 20}}, screen)
+        if UiColumn(ctx, {padding = {left = 200, top = 10}}) {
+            UiButton(ctx, "Delete", {Fixed(90), {}})
+            UiTooltip(ctx, "a text that is too long for here")
+        }
+        UiEnd(ctx)
+        for &element in ctx.elements[:ctx.element_count] { if element.decl.draw.name == "tooltip" { shown = element.rect } }
+        UiRender(ctx)
+    }
+    testing.expect(t, shown.z > 50 && shown.x >= 0 && shown.x + shown.z <= screen.x && shown.y > 20)
+}
+
+@(test)
 test_a_truncated_text_ends_in_dots_and_shows_itself_in_a_tooltip :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)

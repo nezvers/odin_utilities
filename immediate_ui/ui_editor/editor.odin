@@ -12,14 +12,20 @@ import "core:strings"
 
 Command :: enum u8 {
     NONE,
-    OPEN, RELOAD, SAVE, SAVE_ALL, SAVE_QUIT, SAVE_OPEN, PREFERENCES, PROJECT_SETTINGS, QUIT,
+    OPEN, RELOAD, RELOAD_NOW, SAVE, SAVE_ALL, SAVE_QUIT, SAVE_OPEN, PREFERENCES, PROJECT_SETTINGS, QUIT,
     UNDO, REDO, CUT, COPY, PASTE, DUPLICATE, DELETE,
     WRAP_ROW, WRAP_COLUMN, WRAP_BOX, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, THEME, THEME_APPLY, THEME_CLOSE,
     ZOOM_IN, ZOOM_OUT, ZOOM_FULL, ZOOM_FIT, INTERACT,
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, DIRECTION, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_DEFAULT, THEME_SECTION }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, RENAME, DIRECTION, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION }
+
+// A step of the undo of one file
+EditorStep :: struct {
+    file: int,
+    joined: bool,           // one step with the one before it, in another file
+}
 
 // One change that waits for the end of the frame
 Edit :: struct {
@@ -81,7 +87,7 @@ Editor :: struct {
     theme_open: bool,                   // the inspector shows the theme
     theme_shown: ui_default.Theme,      // the one that is edited, of this frame
     theme_metrics: ui.Metrics,
-    theme_naming: bool,                 // a name for a new one is typed
+    theme_naming: ThemeNaming,                 // a name for a new one is typed
     theme_field: string,                // the one that is first there, a constant
     theme_color: ui.Role,               // whose picker is open
     state_shown: int,                   // of the inspector: 0 normal, else a ui.PartState + 1
@@ -103,7 +109,7 @@ Editor :: struct {
     number_typed: bool,                 // and changed something
     gesture: ui.Id,                     // the edit that is going on: a slider that is dragged is one step of the undo
     gesture_focus: ui.Id,
-    steps: [dynamic]int,                // the files the steps were made in, in order, so undo goes back through all files
+    steps: [dynamic]EditorStep,         // in order, so undo goes back through all files
     steps_done: int,
     changed: bool,                      // the source changed: the canvas, the tree and the problems are made anew
     layout_wanted: string,
@@ -136,7 +142,7 @@ Editor :: struct {
     quit: bool,                         // the host closes the window
 }
 
-Dialog :: enum u8 { NONE, PREFERENCES, PROJECT, SHORTCUTS, ABOUT, SAVE_BROKEN, SAVE_CONFLICT, QUIT, OPEN }
+Dialog :: enum u8 { NONE, PREFERENCES, PROJECT, SHORTCUTS, ABOUT, SAVE_BROKEN, SAVE_CONFLICT, QUIT, OPEN, RELOAD }
 
 @(private)
 TextEntry :: struct {
@@ -204,7 +210,7 @@ EditorClose :: proc(editor: ^Editor) {
     }
     clear(&editor.project.documents)
     DraftFree(&editor.project.draft)
-    editor.theme_open, editor.theme_naming = false, false
+    editor.theme_open, editor.theme_naming = false, .NONE
     ContractFree(&editor.contract)
     clear(&editor.steps)
     editor.steps_done = 0
@@ -435,12 +441,14 @@ sayError :: proc(editor: ^Editor, error: StructureError) {
 
 @(private)
 stepsNote :: proc(editor: ^Editor, before: []int) {
+    joined: bool            // what one edit did in several files is one step
     for &file, i in editor.files {
         steps: int = stepCount(&file.history)
         for _ in before[i] ..< steps {
             resize(&editor.steps, editor.steps_done)
-            append(&editor.steps, i)
+            append(&editor.steps, EditorStep{i, joined})
             editor.steps_done += 1
+            joined = true
         }
         if steps != before[i] { editor.changed = true }
     }
@@ -468,9 +476,12 @@ EditorUndo :: proc(editor: ^Editor) -> bool {
         return true
     }
     if editor.steps_done == 0 { return false }
-    editor.steps_done -= 1
-    file: int = editor.steps[editor.steps_done]
-    Undo(editor.project.documents[file], &editor.files[file].history)
+    for {
+        editor.steps_done -= 1
+        step: EditorStep = editor.steps[editor.steps_done]
+        Undo(editor.project.documents[step.file], &editor.files[step.file].history)
+        if !step.joined || editor.steps_done == 0 { break }
+    }
     editor.changed = true
     return true
 }
@@ -482,9 +493,12 @@ EditorRedo :: proc(editor: ^Editor) -> bool {
         return true
     }
     if editor.steps_done == len(editor.steps) { return false }
-    file: int = editor.steps[editor.steps_done]
-    editor.steps_done += 1
-    Redo(editor.project.documents[file], &editor.files[file].history)
+    for {
+        step: EditorStep = editor.steps[editor.steps_done]
+        editor.steps_done += 1
+        Redo(editor.project.documents[step.file], &editor.files[step.file].history)
+        if editor.steps_done == len(editor.steps) || !editor.steps[editor.steps_done].joined { break }
+    }
     editor.changed = true
     return true
 }
@@ -501,6 +515,8 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .THEME, .THEME_RESET: if editor.theme_open { themeEdit(editor, ctx, &edit) }; return
     case .THEME_OPEN: ThemeShow(editor, "", edit.text); return
     case .THEME_COPY: themeWrite(editor, edit.text); return
+    case .THEME_RENAME: themeRenameRun(editor, edit.text); return
+    case .THEME_DELETE: themeDeleteRun(editor); return
     case .THEME_DEFAULT: themeDefaultMake(editor, edit.text); return
     }
     document: ^Document = editor.interpreter.document
@@ -522,7 +538,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     error: StructureError
     select: bool
     switch edit.kind {
-    case .NONE, .THEME, .THEME_RESET, .THEME_OPEN, .THEME_COPY, .THEME_DEFAULT:
+    case .NONE, .THEME, .THEME_RESET, .THEME_OPEN, .THEME_COPY, .THEME_RENAME, .THEME_DELETE, .THEME_DEFAULT:
     case .THEME_SECTION:
         sectionApply(editor, document, history, layout_name, node, edit.text)
         editor.gesture = 0
@@ -653,14 +669,15 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     editor.command = .NONE
     if command == .NONE { return }
     editor.gesture = 0
-    if editor.no_disk && (command == .OPEN || command == .RELOAD || command == .SAVE || command == .SAVE_ALL || command == .SAVE_QUIT || command == .SAVE_OPEN || command == .BUILD) { return }
+    if editor.no_disk && (command == .OPEN || command == .RELOAD || command == .RELOAD_NOW || command == .SAVE || command == .SAVE_ALL || command == .SAVE_QUIT || command == .SAVE_OPEN || command == .BUILD) { return }
     switch command {
     case .NONE:
     case .OPEN:
         fb.FileBrowserOpenPath(&editor.browser, FILTERS[:])
         editor.browsing = true
         return
-    case .RELOAD: EditorReload(editor); return
+    case .RELOAD: if EditorIsDirty(editor) { editor.dialog = .RELOAD } else { EditorReload(editor) }; return
+    case .RELOAD_NOW: EditorReload(editor); return
     case .SAVE, .SAVE_ALL: EditorSave(editor); return
     case .SAVE_QUIT: if EditorSave(editor) { editor.quit = true }; return
     case .SAVE_OPEN: if EditorSave(editor) { editor.open_sure = true }; return

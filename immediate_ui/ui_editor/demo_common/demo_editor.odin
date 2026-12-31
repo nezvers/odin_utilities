@@ -646,6 +646,45 @@ script: []kit.Step = {
     kit.Capture("editor_settings"),
     kit.Wait(2),
 
+    // a theme gets another name and goes, in the files that name it: one step of the undo each
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        shown: bool = editor_lib.EditorShow(&state.editor, "MixerLayout")
+        editor_lib.SelectNode(&state.editor, nodeFind("master"))
+        editor_lib.ThemeShow(&state.editor, "", "MixerTheme")
+        return shown
+    }, "the theme of the mixer"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Delete") && enabled("Rename...") }, "Rename"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Type("desk"),
+    kit.Wait(3),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("DeskTheme ::") && !themes("MixerTheme") && source("UiThemed(ctx, DeskTheme)") && state.editor.project.draft.name == "DeskTheme" && len(state.editor.problems) == 0 && !text("New name") }, "it has the new name in both files"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("MixerTheme ::") && source("UiThemed(ctx, MixerTheme)") && !editor_lib.EditorIsDirty(&state.editor) }, "one undo takes it back in both"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.theme_open && state.editor.project.draft.name == "MainTheme" && !enabled("Delete") }, "the theme of the program cannot go"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.ThemeShow(&state.editor, "", "MixerTheme"); return true }, "the other one"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Delete") }, "Delete"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !themes("MixerTheme") && !source("UiThemed") && !source("import ui_default") && selected("master") && state.editor.theme_open && state.editor.project.draft.name == "MainTheme" && len(state.editor.problems) == 0 }, "the theme and its section are gone, the element is still selected"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .RELOAD); return true }, "read again from the disk"),
+    kit.Wait(3),
+    kit.Tap(.ESCAPE),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestCommand(&state.editor, .RELOAD); return state.editor.dialog == .NONE && !themes("MixerTheme") }, "asks first"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return enabled("Read again") }, "Read again"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return themes("MixerTheme") && !editor_lib.EditorIsDirty(&state.editor) && state.editor.interpreter.layout == "MixerLayout" }, "it is as on the disk"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorShow(&state.editor, "SettingsLayout") }, "the settings again"),
+    kit.Wait(3),
+
     // nothing that is not saved is lost without a question: the close button of the window, another project
     kit.CloseWindow(),
     kit.Wait(3),
