@@ -12,6 +12,20 @@
 		<!-- tabindex lets the canvas take the keyboard focus, touch-action keeps the browser from scrolling or zooming on touches -->
 		<canvas id="webgl-canvas" tabindex="0" style="touch-action: none; outline: none;" oncontextmenu="return false;" onmousedown="event.target.focus()"></canvas>
 {{SCRIPTS}}
+		<script type="text/javascript">
+			// A pixel ratio cap: the canvas has devicePixelRatio device pixels per CSS pixel, so a phone at 3 draws 9 times the pixels of a screen at 1, and a page bound by fill rate
+			// (3D with shadows) takes a frame time that follows them. The cap (the config's max_pixel_ratio, 0 = none) is set before the runtime reads the ratio; `?dpr=1.5` in the
+			// address asks for another one. The canvas keeps its CSS size, the picture is only drawn with fewer pixels and scaled up by the browser.
+			(function () {
+				const real = window.devicePixelRatio || 1;
+				const cap = {{MAX_PIXEL_RATIO}};
+				const asked = parseFloat(new URLSearchParams(window.location.search).get("dpr"));
+				const use = asked > 0 ? asked : (cap > 0 ? Math.min(real, cap) : real);
+				if (use !== real) {
+					Object.defineProperty(window, "devicePixelRatio", { get: () => use, configurable: true });
+				}
+			})();
+		</script>
 		<script type="text/javascript" src="odin.js"></script>
 		<script type="text/javascript">
 			// Keys that the browser would use for scrolling or focus, taken away from it while the canvas has the focus
