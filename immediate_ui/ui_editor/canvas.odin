@@ -9,18 +9,20 @@ import ui_tree "../widgets/tree"
 import "core:fmt"
 import "core:math"
 
-DragKind :: enum u8 { NONE, PENDING, MOVE, WIDTH, HEIGHT, SIZE, PAN }
+DragKind :: enum u8 { NONE, PENDING, MOVE, WIDTH, HEIGHT, SIZE, PAN, FRAME, ADD }
 
 CanvasDrag :: struct {
     kind: DragKind,
     start: ui.Vec2,             // the pointer at the press, in the window
     rect: ui.Rect,              // the element at the press, on the canvas
     pan: ui.Vec2,
-    parent, before: int,        // MOVE: where a drop would put it; parent NODE_NONE: nowhere
+    parent, before: int,        // MOVE, ADD: where a drop would put it; parent NODE_NONE: nowhere
     line: ui.Rect,              // and the mark of it, on the canvas
     several: bool,              // PENDING: pressed on one of several selected elements, which stay selected when it becomes a drag
+    marking: bool,              // PENDING: with Ctrl or Shift, a click takes one element in or out; FRAME: what was selected before stays
 }
 
+ADD_DRAG :: "ui_editor add"     // what is dragged from the list of what can be added; its name is in Editor.adding
 DRAG_START :: 5                 // pixels before a press is a drag
 HANDLE :: 8
 WIDGET_ZOOM :: 4                // the most a widget is blown up when its layout is opened
@@ -227,6 +229,75 @@ CanvasMark :: proc(editor: ^Editor, point: ui.Vec2) {
     treeSelect(editor, clicked)
 }
 
+// Selects these, the first one is the one the inspector shows. None: the layout itself.
+@(private)
+selectSeveral :: proc(editor: ^Editor, nodes: []int) {
+    for node in nodes { if node >= len(editor.interpreter.document.nodes) { return } }      // the file was read again meanwhile
+    if editor.selection.depth > 0 && editor.selection.part_length == 0 {
+        selected: []int = selectionAll(editor)
+        same: bool = len(selected) == len(nodes)
+        for node in nodes { same &&= nodesHave(selected, node) }
+        if same { return }
+    }
+    ui_tree.TreeMarkClear(&editor.tree)
+    if len(nodes) == 0 {
+        if layout := layoutNow(editor); layout != nil { SelectNode(editor, layout.root) }
+        return
+    }
+    first: ui_tree.TreeHandle = treeHandleOf(editor, nodes[0])
+    if first == {} { return }
+    SelectNode(editor, nodes[0])
+    if editor.tree_view.selected != first { treeSelect(editor, first) }
+    if len(nodes) == 1 { return }
+    for node in nodes { if row := ui_tree.TreeGet(&editor.tree, treeHandleOf(editor, node)); row != nil { row.marked = true } }
+}
+
+// What a frame on the canvas is around, in the order of the source: a widget it touches, a container that is in it as a whole. Of a container it only covers a part of it is what is inside: a page
+// is one container in another, and nobody means the outer one. Memory of the frame.
+FrameNodes :: proc(editor: ^Editor, frame: ui.Rect) -> []int {
+    document: ^Document = editor.interpreter.document
+    found: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    layout: ^LayoutFunction = layoutNow(editor)
+    if layout == nil { return nil }
+    touched: []bool = make([]bool, len(document.nodes), context.temp_allocator)
+    whole: []bool = make([]bool, len(document.nodes), context.temp_allocator)
+    for owner, i in editor.interpreter.element_owners {
+        if owner == NODE_NONE || i >= editor.canvas.element_count { continue }
+        rect: ui.Rect = editor.canvas.elements[i].rect
+        seen: ui.Rect = ui.RectIntersect(rect, editor.canvas.elements[i].clip_rect)
+        if seen.x >= frame.x + frame.z || seen.y >= frame.y + frame.w || seen.x + seen.z <= frame.x || seen.y + seen.w <= frame.y || seen.z <= 0 || seen.w <= 0 { continue }
+        touched[owner] = true
+        if rect.x >= frame.x && rect.y >= frame.y && rect.x + rect.z <= frame.x + frame.z && rect.y + rect.w <= frame.y + frame.w { whole[owner] = true }
+    }
+    walk :: proc(document: ^Document, parent: int, touched: []bool, whole: []bool, found: ^[dynamic]int) {
+        for child := document.nodes[parent].first_child; child != NODE_NONE; child = document.nodes[child].next {
+            #partial switch document.nodes[child].kind {
+            case .WIDGET, .LAYOUT: if touched[child] { append(found, child) }
+            case .CONTAINER:
+                // an empty one has nothing else to take hold of
+                if whole[child] || (touched[child] && document.nodes[child].first_child == NODE_NONE) { append(found, child) } else { walk(document, child, touched, whole, found) }
+            case: walk(document, child, touched, whole, found)
+            }
+        }
+    }
+    walk(document, layout.root, touched, whole, &found)
+    return found[:]
+}
+
+// The frame from the press to the pointer, in the window
+@(private)
+frameRect :: proc(from: ui.Vec2, to: ui.Vec2) -> ui.Rect { return {min(from.x, to.x), min(from.y, to.y), abs(to.x - from.x), abs(to.y - from.y)} }
+
+@(private)
+frameSelect :: proc(editor: ^Editor, mouse: ui.Vec2) {
+    window: ui.Rect = frameRect(editor.drag.start, mouse)
+    corner: ui.Vec2 = toCanvas(editor, {window.x, window.y})
+    nodes: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    append(&nodes, ..editor.frame_before[:])
+    for node in FrameNodes(editor, {corner.x, corner.y, window.z / editor.zoom, window.w / editor.zoom}) { if !nodesHave(nodes[:], node) { append(&nodes, node) } }
+    selectSeveral(editor, nodes[:])
+}
+
 // Is a point on one of several selected elements?
 @(private)
 canvasOnSeveral :: proc(editor: ^Editor, point: ui.Vec2) -> bool {
@@ -255,6 +326,14 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
     if document != nil && !editor.interact && layoutNow(editor) != nil {
         point: ui.Vec2 = toCanvas(editor, mouse)
         if interaction.hovered && drag.kind == .NONE { editor.hover_element = CanvasPick(editor, point) }
+        // Escape takes a drag back while the button is still held
+        adding: bool = ctx.drag.active && ctx.drag.kind == ui.IdFromString(ADD_DRAG)
+        if (.ESCAPE in ctx.input.keys || .CANCEL in ctx.input.actions) && (drag.kind == .FRAME || drag.kind == .MOVE || adding) {
+            if drag.kind == .FRAME { selectSeveral(editor, editor.frame_before[:]) }
+            if adding { ctx.active = 0 }        // else the row, which is still pressed, starts the next drag
+            drag^, ctx.drag = {}, {}
+            editor.drag_left = true
+        }
         if interaction.hovered && ctx.input.mouse_pressed && !editor.panning {
             handle: DragKind = handleAt(editor, mouse)
             rect, _ := selectionRect(editor)
@@ -263,7 +342,7 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
             } else if handle != .NONE {
                 drag^ = {kind = handle, start = mouse, rect = rect}
             } else if .CTRL in ctx.input.modifiers || .SHIFT in ctx.input.modifiers {
-                CanvasMark(editor, point)
+                drag^ = {kind = .PENDING, start = mouse, parent = NODE_NONE, before = NODE_NONE, marking = true}
             } else {
                 several: bool = canvasOnSeveral(editor, point)
                 if !several { CanvasSelect(editor, point) }
@@ -280,8 +359,20 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         moved: ui.Vec2 = mouse - drag.start
         switch drag.kind {
         case .NONE:
-        case .PENDING: if abs(moved.x) + abs(moved.y) > DRAG_START && editor.selection.depth > 0 { drag.kind = .MOVE }
-        case .MOVE: dropFind(editor, point)
+        case .PENDING:
+            if abs(moved.x) + abs(moved.y) <= DRAG_START { break }
+            // from where nothing is, or with Ctrl or Shift from anywhere
+            if editor.selection.depth > 0 && !drag.marking {
+                drag.kind = .MOVE
+                break
+            }
+            drag.kind = .FRAME
+            clear(&editor.frame_before)
+            if editor.selection.depth > 0 { append(&editor.frame_before, ..selectionAll(editor)) }
+            frameSelect(editor, mouse)
+        case .FRAME: frameSelect(editor, mouse)
+        case .ADD:              // below: the canvas has to be declared first
+        case .MOVE: dropFind(editor, point, SelectionNodes(editor))
         case .PAN: editor.pan, editor.fitted = drag.pan + moved, false
         case .WIDTH, .SIZE, .HEIGHT:
             size: ui.Vec2 = {max(math.round(drag.rect.z + moved.x / editor.zoom), 1), max(math.round(drag.rect.w + moved.y / editor.zoom), 1)}
@@ -294,6 +385,7 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         if !ctx.input.mouse_down {
             if drag.kind == .MOVE && drag.parent != NODE_NONE { RequestMove(editor, drag.parent, drag.before) }
             if drag.kind == .PENDING && drag.several { CanvasSelect(editor, point) }       // a click, no drag: only that one
+            if drag.kind == .PENDING && drag.marking { CanvasMark(editor, point) }
             drag^ = {}
         }
     } else {
@@ -311,6 +403,18 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         ui.ElementClose(ctx)
     }
     ui.ElementClose(ctx)
+    ctx.last_id = id
+    if document == nil || editor.interact || layoutNow(editor) == nil { return }
+    if ui.UiDropHover(ctx, ADD_DRAG) {
+        drag^ = {kind = .ADD}
+        dropFind(editor, toCanvas(editor, mouse), nil)
+        if _, dropped := ui.UiDropTarget(ctx, ADD_DRAG); dropped {
+            if drag.parent != NODE_NONE { RequestInsertAt(editor, string(editor.adding[:]), drag.parent, drag.before) }
+            drag^ = {}
+        }
+    } else if drag.kind == .ADD {
+        drag^ = {}
+    }
 }
 
 // Can the selected part be made wider or higher by hand?
@@ -340,11 +444,10 @@ handleAt :: proc(editor: ^Editor, mouse: ui.Vec2) -> DragKind {
     return .NONE
 }
 
-// Where the dragged element would go: the container under the pointer, and before which of its children
+// Where what is dragged (`dragged`: the elements that move, none for a new one) would go: the container under the pointer, and before which of its children
 @(private)
-dropFind :: proc(editor: ^Editor, point: ui.Vec2) {
+dropFind :: proc(editor: ^Editor, point: ui.Vec2, dragged: []int) {
     document: ^Document = editor.interpreter.document
-    dragged: []int = SelectionNodes(editor)
     drag: ^CanvasDrag = &editor.drag
     drag.parent, drag.before = NODE_NONE, NODE_NONE
     parent: int = LayoutFind(document, editor.interpreter.layout).root
@@ -424,6 +527,20 @@ canvasMarks :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     if editor.interact { return }
     if editor.hover_element != NODE_NONE && editor.hover_element < editor.canvas.element_count {
         outline(painter, CanvasToWindow(editor, editor.canvas.elements[editor.hover_element].rect), 1, {theme.accent.r, theme.accent.g, theme.accent.b, 150})
+    }
+    if editor.drag.kind == .ADD {
+        dropMark(editor, painter)
+        return
+    }
+    if editor.drag.kind == .FRAME {
+        for node in selectionAll(editor) {
+            if editor.selection.depth == 0 { break }
+            if rect, found := NodeRect(editor, node); found { outline(painter, CanvasToWindow(editor, rect), 2, theme.accent) }
+        }
+        frame: ui.Rect = frameRect(editor.drag.start, ctx.input.mouse_position)
+        painter.fill_rect(painter, frame, {theme.accent.r, theme.accent.g, theme.accent.b, 40})
+        outline(painter, frame, 1, theme.accent)
+        return
     }
     // while a number is changed nothing covers what it changes: a square line hides round corners
     if editor.number_typing != 0 || (ctx.active != 0 && ctx.active == editor.number_held && editor.number_dragged) { return }
