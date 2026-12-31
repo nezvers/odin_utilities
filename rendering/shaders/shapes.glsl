@@ -178,22 +178,34 @@ vec3 r_local_lights(vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float
 	int count = int(head.x - (shadowed ? 128.0 : 0.0) + 0.5);
 	vec3 total = vec3(0.0);
 	int tile = int(head.y + 0.5);
-	if (tile == 0) {
-		for (int i = 0; i < count; i++) { total += r_local_light(i, shadowed, world, N, V, base, metallic, roughness); }
-		return total;
+	vec3 words = vec3(0.0);
+	if (tile != 0) {
+		// head.w is the target height when its rows count from the bottom, else 0: abs(0 - y) is y. A branch that assigns y made the program of the phone's Mali
+		// compiler fail to link (empty log), found by taking the program apart
+		float y = abs(head.w - gl_FragCoord.y);
+		ivec2 t = ivec2(int(gl_FragCoord.x), int(y)) / tile;
+		words = R_IBL_TEXEL(ivec2(t.x, R_TILES_ROW + t.y)).xyz;
 	}
-	float y = head.w > 0.0 ? head.w - gl_FragCoord.y : gl_FragCoord.y;
-	ivec2 t = ivec2(int(gl_FragCoord.x), int(y)) / tile;
-	vec3 words = R_IBL_TEXEL(ivec2(t.x, R_TILES_ROW + t.y)).xyz;
-	for (int w = 0; w < 3; w++) {
-		int bits = int(words[w] + 0.5);
-		// only the set bits: the lowest one is a power of two, whose float exponent is its index
-		while (bits != 0) {
+	int w = 0;
+	int bits = int(words.x + 0.5);
+	// one loop with one call of r_local_light: the Mali compiler of the phone inlines every call site, and two of them (a plain loop and a tile loop)
+	// on top of the sun's brdf and the cascaded shadow kernels made the program fail to link
+	for (int k = 0; k < 64; k++) {
+		int i = k;
+		if (tile == 0) {
+			if (k >= count) { break; }
+		} else {
+			while (bits == 0 && w < 2) {
+				w++;
+				bits = int(words[w] + 0.5);
+			}
+			if (bits == 0) { break; }
+			// only the set bits: the lowest one is a power of two, whose float exponent is its index
 			int lowest = bits & -bits;
-			int i = w * 22 + (floatBitsToInt(float(lowest)) >> 23) - 127;
-			total += r_local_light(i, shadowed, world, N, V, base, metallic, roughness);
+			i = w * 22 + (floatBitsToInt(float(lowest)) >> 23) - 127;
 			bits ^= lowest;
 		}
+		total += r_local_light(i, shadowed, world, N, V, base, metallic, roughness);
 	}
 	return total;
 }

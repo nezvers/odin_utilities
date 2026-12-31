@@ -183,7 +183,7 @@ script_head: []kit.Step = {
     }, "the ambient occlusion of the pictures is at full resolution, the pictures are not dithered"),
     // select what is in the middle of the view the way a click does, the outline is in the picture of this step
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        origin, direction := b3_odin.CameraPickRay(&host.ctx.camera, {640, 360})
+        origin, direction := b3_odin.CameraPickRay(&host.ctx.camera, host.ctx.camera.size * 0.5)
         result: b3.RayResult = b3.World_CastRayClosest(host.ctx.world, origin, direction * 2000, b3.DefaultQueryFilter())
         if result.hit { host.ctx.selected_body = b3.Shape_GetBody(result.shapeId) }
         return result.hit

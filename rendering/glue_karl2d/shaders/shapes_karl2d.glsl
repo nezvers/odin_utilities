@@ -209,19 +209,27 @@ bool r_layer_shadow(vec3 world, vec3 N, float n_dot_l, out float value) {
 		return true;
 	}
 	float view_z = -(view * vec4(world, 1.0)).z;
-	if (count == 1) {
-		value = r_layer_cascade(0, world, N, n_dot_l, false);
-		return true;
-	}
-	int c = r3d_sun_shadow_cascade(view_z);
-	value = r_layer_cascade(c, world, N, n_dot_l, true);
-	if (c < count - 1) {
-		float far_z = sun_shadow_splits[c];
-		float near_z = c == 0 ? 0.0 : sun_shadow_splits[max(c - 1, 0)];
-		float blend_start = mix(far_z, near_z, 0.1);
-		if (view_z > blend_start) {
-			value = mix(value, r_layer_cascade(min(c + 1, 3), world, N, n_dot_l, true), (view_z - blend_start) / (far_z - blend_start));
+	// one call site of the cascade kernel, in a loop of one or two turns (the second is the blend into the next cascade): the Mali compiler of the
+	// phone inlines every call site and failed to link the program with three
+	int c = 0;
+	int turns = 1;
+	float blend = 0.0;
+	bool pcf = count > 1;
+	if (pcf) {
+		c = r3d_sun_shadow_cascade(view_z);
+		if (c < count - 1) {
+			float far_z = sun_shadow_splits[c];
+			float near_z = c == 0 ? 0.0 : sun_shadow_splits[max(c - 1, 0)];
+			float blend_start = mix(far_z, near_z, 0.1);
+			if (view_z > blend_start) {
+				turns = 2;
+				blend = (view_z - blend_start) / (far_z - blend_start);
+			}
 		}
+	}
+	for (int k = 0; k < turns; k++) {
+		float v = r_layer_cascade(min(c + k, 3), world, N, n_dot_l, pcf);
+		value = k == 0 ? v : mix(value, v, blend);
 	}
 	return true;
 }

@@ -162,6 +162,7 @@ main :: proc() {
             } else {
                 fmt.printfln("FAIL %-20s phone scripts: %s", library, report if !ended else "a script failed")
                 if ended { printReport(log) }
+                if os.get_env("DEMO_PHONE_LOG", context.temp_allocator) != "" { fmt.println(log) } // everything the page printed: shader logs and errors too
                 failures += 1
             }
             continue // no free_all of the temp memory here: the path of adb lives in it
