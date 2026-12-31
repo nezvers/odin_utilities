@@ -3,6 +3,7 @@ package ui_editor
 // A source file with layout functions, as the editor sees it: the tagged functions as trees of nodes, the tagged styles, and for each the bytes of the source it came from.
 // The source is the only truth. An edit replaces bytes (patch.odin) and the file is read again; nodes are indices, valid until the next edit, and NodePath finds one again by its names.
 
+@(require) import "core:mem"         // only in a test
 import "core:mem/virtual"
 import "core:odin/ast"
 import "core:odin/parser"
@@ -83,7 +84,7 @@ Document :: struct {
 
 // Reads a source. The document keeps a copy of it. False when it does not parse.
 DocumentRead :: proc(document: ^Document, path: string, source: string) -> bool {
-    virtual.arena_destroy(&document.arena)
+    arenaFree(document)
     document^ = {}
     if virtual.arena_init_growing(&document.arena) != nil { return false }
     context.allocator = virtual.arena_allocator(&document.arena)
@@ -112,8 +113,17 @@ DocumentRead :: proc(document: ^Document, path: string, source: string) -> bool 
     return true
 }
 
-DocumentFree :: proc(document: ^Document) {
+@(private)
+arenaFree :: proc(document: ^Document) {
+    // the system gives the same place out again: in a test what was there is made unreadable first, so a pointer that was kept is noticed
+    when ODIN_TEST {
+        for block := document.arena.curr_block; block != nil; block = block.prev { mem.set(block.base, 0xDD, int(block.used)) }
+    }
     virtual.arena_destroy(&document.arena)
+}
+
+DocumentFree :: proc(document: ^Document) {
+    arenaFree(document)
     document^ = {}
 }
 

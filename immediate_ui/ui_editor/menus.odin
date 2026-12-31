@@ -33,7 +33,7 @@ SHORTCUTS := [?]Shortcut{
     {.PASTE, "Ctrl+V", "Paste into the container, or after the element"}, {.DUPLICATE, "Ctrl+D", "Duplicate"}, {.DELETE, "Delete", "Delete"}, {.WRAP_BOX, "Ctrl+G", "Put a box around it"},
     {.UNWRAP, "Ctrl+U", "Take the container away, keep its children"}, {.MOVE_UP, "Alt+Left", "Earlier among its siblings"}, {.MOVE_DOWN, "Alt+Right", "Later among its siblings"},
     {.SELECT_PARENT, "Escape", "Select the parent"}, {.INTERACT, "Ctrl+I", "Use the layout / edit it"}, {.ZOOM_IN, "Ctrl++", "Zoom in"}, {.ZOOM_OUT, "Ctrl+-", "Zoom out"}, {.ZOOM_FULL, "Ctrl+0", "Zoom 100 %"},
-    {.BUILD, "Ctrl+B", "Build the program"},
+    {.BUILD, "Ctrl+B", "Build the program"}, {.PREFERENCES, "Ctrl+,", "Preferences"}, {.QUIT, "Ctrl+Q", "Quit"},
 }
 
 @(private)
@@ -55,6 +55,14 @@ shortcutsRead :: proc(editor: ^Editor, ctx: ^ui.Context) {
     for pair in pairs {
         if pair.action in actions { RequestCommand(editor, pair.command) }
     }
+}
+
+// A key of the host: not while something is typed or asked. Saving, opening and quitting work from a text field too.
+RequestKey :: proc(editor: ^Editor, ctx: ^ui.Context, command: Command) {
+    if editor.browsing || editor.dialog != .NONE { return }
+    anywhere: bool = command == .SAVE || command == .OPEN || command == .QUIT || command == .PREFERENCES || command == .INTERACT
+    if !anywhere && typing(editor, ctx) { return }
+    RequestCommand(editor, command)
 }
 
 @(private)
@@ -372,7 +380,7 @@ problemsPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         if ui.UiScroll(ctx, "##problems", {ui.Grow(), ui.Grow()}, {gap = 2}) {
             if len(editor.problems) == 0 && len(editor.build.lines) == 0 { ui.UiLabelDim(ctx, "No problems") }
             for problem, i in editor.problems {
-                if ui.UiSelectable(ctx, ui.UiFormat(ctx, "%s:%d  %s##problem%d", fileName(problem.path), problem.line, problem.text, i), false, {ui.Grow(), {}}) { problemShow(editor, problem) }
+                if ui.UiSelectable(ctx, ui.UiFormat(ctx, "%s:%d  %s##problem%d", fileName(problem.path), problem.line, problem.text, i), false, {ui.Grow(), {}}) { editor.problem_wanted = i + 1 }
             }
             for line, i in editor.build.lines { ui.UiSelectable(ctx, ui.UiFormat(ctx, "%s##build%d", line, i), false, {ui.Grow(), {}}) }
         }
@@ -399,7 +407,7 @@ fileName :: proc(path: string) -> string {
 statusRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
     if ui.UiPanel(ctx, "status", {size = {ui.Grow(), {}}, direction = .LEFT_TO_RIGHT, padding = ui.PaddingXY(10, 4), gap = 10, align = {y = .CENTER}}, true, &SIDE) {
         broken: int = programBroken(editor)
-        text: string = ui.UiFormat(ctx, "%d problems", len(editor.problems)) if broken == 0 else ui.UiFormat(ctx, "%d problems, %d in the program", len(editor.problems), broken)
+        text: string = counted(len(editor.problems), "problem") if broken == 0 else ui.UiFormat(ctx, "%s, %d in the program", counted(len(editor.problems), "problem"), broken)
         if ui.UiButton(ctx, "##problems_open", text = text, style = nil) { editor.problems_open = !editor.problems_open }
         if editor.message_length > 0 {
             if editor.message_bad { ui.UiLabelColored(ctx, string(editor.message[:editor.message_length]), {230, 110, 90, 255}) } else { ui.UiLabelDim(ctx, string(editor.message[:editor.message_length])) }
@@ -472,20 +480,20 @@ dialogs :: proc(editor: ^Editor, ctx: ^ui.Context) {
         SettingsSave(editor)
     }
 
-    ask(editor, ctx, .SAVE_BROKEN, ui.UiFormat(ctx, "The program uses %d things these layouts do not give any more (see Problems). Save anyway?", programBroken(editor)), {"Save", "Cancel"}, proc(editor: ^Editor, button: int) {
+    ask(editor, ctx, .SAVE_BROKEN, "The program would break", ui.UiFormat(ctx, "It uses %s that the layouts do not have any more: see Problems. Save anyway?", counted(programBroken(editor), "thing")), {"Save", "Cancel"}, proc(editor: ^Editor, button: int) {
         if button == 0 {
             editor.save_anyway = true
             RequestCommand(editor, .SAVE)
         } else { editor.problems_open = true }
     })
-    ask(editor, ctx, .SAVE_CONFLICT, "A file was changed on the disk by another program since it was opened. Saving would lose that change.", {"Overwrite", "Read it again", "Cancel"}, proc(editor: ^Editor, button: int) {
+    ask(editor, ctx, .SAVE_CONFLICT, "The file is not what it was", "A file was changed on the disk by another program since it was opened. Saving would lose that change.", {"Overwrite", "Read it again", "Cancel"}, proc(editor: ^Editor, button: int) {
         if button == 0 {
             editor.save_over = true
             editor.save_anyway = true
             RequestCommand(editor, .SAVE)
         } else if button == 1 { RequestCommand(editor, .RELOAD) }
     })
-    ask(editor, ctx, .QUIT, "Some changes are not saved.", {"Save and quit", "Quit", "Cancel"}, proc(editor: ^Editor, button: int) {
+    ask(editor, ctx, .QUIT, "Quit", "Some changes are not saved.", {"Save and quit", "Quit", "Cancel"}, proc(editor: ^Editor, button: int) {
         switch button {
         case 0: if EditorSave(editor) { editor.quit = true }
         case 1: editor.quit = true
@@ -494,9 +502,9 @@ dialogs :: proc(editor: ^Editor, ctx: ^ui.Context) {
 }
 
 @(private)
-ask :: proc(editor: ^Editor, ctx: ^ui.Context, dialog: Dialog, message: string, buttons: []string, answer: proc(editor: ^Editor, button: int)) {
+ask :: proc(editor: ^Editor, ctx: ^ui.Context, dialog: Dialog, title: string, message: string, buttons: []string, answer: proc(editor: ^Editor, button: int)) {
     open: bool = editor.dialog == dialog
-    clicked: int = ui_picker.UiConfirm(ctx, ui.UiFormat(ctx, "Not so fast##%v", dialog), &open, message, buttons)
+    clicked: int = ui_picker.UiConfirm(ctx, title, &open, message, buttons)
     if editor.dialog != dialog { return }
     if clicked >= 0 {
         editor.dialog = .NONE

@@ -12,7 +12,8 @@ import "core:odin/ast"
 import "core:reflect"
 import "core:strings"
 
-LABEL_WIDTH :: 88
+LABEL_WIDTH :: 80
+INSPECTOR_WIDTH :: 380          // the widest row with its mark fits
 
 STATE_LABELS := [?]string{"Normal", "Hover", "Press", "Focus", "On", "Disabled", "Open"}
 
@@ -287,8 +288,8 @@ originMark :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, field: str
             ui.UiText(ctx, "origin", "built in", &MARK_TEXT)
             break
         }
-        if ui.UiButton(ctx, ui.UiFormat(ctx, "%s##%s", sharedTitle(part.shared), field), {{}, ui.Fixed(20)}, style = &MARK_SHARED) { editor.shared = true }
-        ui.UiTooltip(ctx, "Inherited from the shared style. Click to go there")
+        if ui.UiButton(ctx, ui.UiFormat(ctx, "shared##%s", field), {{}, ui.Fixed(20)}, style = &MARK_SHARED) { editor.shared = true }
+        ui.UiTooltip(ctx, ui.UiFormat(ctx, "Inherited from the style of every %s. Click to go there", sharedTitle(part.shared)))
     case .DEFAULT:
         ui.UiText(ctx, "origin", "theme", &MARK_TEXT)
     }
@@ -309,10 +310,11 @@ sharedTitle :: proc(path: string) -> string {
 // What is edited: the parts of the widget, this element or all of its kind, and how many share the style
 @(private)
 styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef) {
-    sectionOpen(editor, ctx, "Style")
     // the parts of a widget: also the ones that are not on the screen now
     paths: [dynamic]string = make([dynamic]string, context.temp_allocator)
     partPaths(type_info_of(part.widget_type), "", &paths)
+    if len(paths) > 1 || part.shared != "" || part.style_name != "" { sectionOpen(editor, ctx, "Style") }
+    if part.style_name != "" && !editor.shared { if row(ctx, "Name") { ui.UiLabel(ctx, part.style_name) } }
     if len(paths) > 1 {
         if row(ctx, "Part") {
             selected: int
@@ -367,11 +369,14 @@ numberDrag :: proc(editor: ^Editor, ctx: ^ui.Context, name: string, value: ^f32,
 }
 
 @(private)
-numberRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, speed: f32 = 0.25, least: f32 = 0, most: f32 = 1000, format: string = "%.0f", step: f32 = 1) {
+numberRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string, field: string, speed: f32 = 0.25, least: f32 = 0, most: f32 = 1000, format: string = "%.0f", step: f32 = 1, shown: f32 = 0) {
     held, origin := PropertyRead(part, field)
     value: f32 = held.(f32) or_else 0
+    // what nobody set is what the canvas has, when that can be told
+    automatic: bool = value == 0 && origin == .DEFAULT
+    if automatic { value = shown }
     if row(ctx, label) {
-        if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s", field), &value, speed, least, most, format, 90, step) { RequestProperty(editor, field, value) }
+        if numberDrag(editor, ctx, ui.UiFormat(ctx, "##%s", field), &value, speed, least, most, "auto" if automatic && shown == 0 else format, 90, step) { RequestProperty(editor, field, value) }
         originMark(editor, ctx, part, field, origin)
     }
 }
@@ -383,6 +388,8 @@ choiceRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: stri
     names: []string = reflect.enum_field_names(held.id)
     number, _ := reflect.as_i64(held)
     selected: int = int(number) - 1
+    // what a box does when nobody says it
+    if selected < 0 && (field == "align_x" || field == "align_y" || field == "place") { selected = 0 }
     labels: []string = make([]string, len(names) - 1, context.temp_allocator)
     for &shown, i in labels { shown = readable(strings.to_lower(names[i + 1], context.temp_allocator)) }
     if row(ctx, label) {
@@ -402,15 +409,19 @@ paintRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: strin
     held, origin := PropertyRead(part, field)
     paint: ui.Paint = held.(ui.Paint) or_else {}
     names: []string = reflect.enum_field_names(ui.Role)
-    options: []string = make([]string, len(names), context.temp_allocator)
+    options: []string = make([]string, len(names) + 1, context.temp_allocator)
     for name, i in names { options[i] = readable(strings.to_lower(name, context.temp_allocator)) }
-    // the place of INHERIT is the one of a color of its own
-    options[0] = "Own color"
+    options[0] = "Inherited"
+    options[len(names)] = "Own color"
     own: bool = paint.role == .INHERIT && paint.color != {}
-    selected: int = int(paint.role) if paint.role != .INHERIT else (0 if own else -1)
+    selected: int = len(names) if own else int(paint.role)
     if row(ctx, label) {
         if ui.UiDropdown(ctx, ui.UiFormat(ctx, "##%s", field), options, &selected, {ui.Fixed(130), {}}) {
-            RequestProperty(editor, field, ui.Paint{role = ui.Role(selected)} if selected > 0 else ui.Paint{color = {128, 128, 128, 255}})
+            switch selected {
+            case 0: if origin == .OWN { RequestReset(editor, field) }
+            case len(names): RequestProperty(editor, field, ui.Paint{color = {128, 128, 128, 255}})
+            case: RequestProperty(editor, field, ui.Paint{role = ui.Role(selected)})
+            }
         }
         originMark(editor, ctx, part, field, origin)
     }
@@ -533,7 +544,7 @@ alignmentGrid :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
                 chosen: bool = column == x && line == y
                 if ui.UiButton(ctx, ui.UiFormat(ctx, "##align%d%d", column, line), {ui.Fixed(26), ui.Fixed(20)}, style = &CELL_ON if chosen else &CELL) && !chosen {
                     // two properties, one step: the second waits in the request
-                    editor.edit = {kind = .PROPERTY, field = "align", type = typeid_of([2]u8)}
+                    editor.edit = {kind = .PROPERTY, field = "align_both", type = typeid_of([2]u8)}
                     editor.edit.bytes[0], editor.edit.bytes[1] = u8(column + 1), u8(line + 1)
                 }
             }
@@ -555,7 +566,7 @@ paddingRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     if row(ctx, "  l, r, t, b") {
         changed: bool
         for side, i in ([4]^f32{&padding.left, &padding.right, &padding.top, &padding.bottom}) {
-            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##padding%d", i), side, 0.25, 0, 200, "%.0f", 44) { changed = true }
+            if numberDrag(editor, ctx, ui.UiFormat(ctx, "##padding%d", i), side, 0.25, 0, 200, "%.0f", 42) { changed = true }
         }
         if changed { RequestProperty(editor, "padding", padding) }
     }
@@ -565,7 +576,13 @@ paddingRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
 textSection :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
     sectionOpen(editor, ctx, "Text")
     choiceRow(editor, ctx, part, "Face", "face", false)
-    numberRow(editor, ctx, part, "Size", "size", 0.1, 0, 200)
+    size: f32
+    for ref, i in editor.interpreter.element_nodes {
+        if ref != part.from || i >= editor.canvas.element_count || !editor.canvas.elements[i].is_text { continue }
+        size = editor.canvas.elements[i].text.config.font_size
+        break
+    }
+    numberRow(editor, ctx, part, "Size", "size", 0.1, 0, 200, shown = math.round(size))
     choiceRow(editor, ctx, part, "Align", "align")
     inkRows(editor, ctx, part)
 }

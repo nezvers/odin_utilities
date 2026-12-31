@@ -46,21 +46,23 @@ zoomSet :: proc(editor: ^Editor, zoom: f32, around: ui.Vec2) {
     offset: ui.Vec2 = around - center - editor.pan
     editor.pan = around - center - offset * (wanted / editor.zoom)
     editor.zoom = wanted
+    editor.fitted = false
 }
 
-// Runs the layout and draws it. Every frame, after the layout of the editor said where the canvas is.
+// Where the canvas is, after the layout of the editor said it
 @(private)
-canvasRun :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Painter) {
-    if editor.interpreter.document == nil { return }
+canvasPlace :: proc(editor: ^Editor, ctx: ^ui.Context) {
     if rect, found := ui.UiElementRect(ctx, ui.UiIdPath("editor", "##canvas")); found { editor.canvas_view = rect }
-    canvas: ^ui_default.Painter = &editor.canvas_painter
-    canvas^ = painter^
-    canvas.theme = ui_default.THEME_LIGHT if editor.canvas_light else ui_default.THEME_DARK
-    scale: f32 = ui_default.PainterScale(painter)
-    origin: ui.Vec2 = canvasOrigin(editor)
-    canvas.scale = scale * editor.zoom
-    canvas.offset = painter.offset + origin * scale
+    if editor.fitted && editor.canvas_view.z > 0 {
+        // never bigger than it is: a small layout is not blown up
+        room: ui.Vec2 = {editor.canvas_view.z - 48, editor.canvas_view.w - 48}
+        editor.zoom, editor.pan = clamp(min(room.x / editor.canvas_size.x, room.y / editor.canvas_size.y), ZOOM_LEAST, 1), {}
+    }
+}
 
+// The input of the layout: of the frame while it is used, none while it is edited
+@(private)
+canvasInput :: proc(editor: ^Editor, ctx: ^ui.Context) -> ui.Input {
     input: ui.Input = {mouse_position = {-10000, -10000}}
     if editor.interact {
         input = ctx.input
@@ -71,11 +73,34 @@ canvasRun :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Painte
             input.wheel = {}
         }
     }
-    ui.UiMeasureCacheScale(&editor.canvas, canvas.scale)
-    ui.UiBegin(&editor.canvas, input, ctx.delta_time, editor.canvas_size, &editor.canvas_style)
+    return input
+}
+
+@(private)
+canvasLayout :: proc(editor: ^Editor, input: ui.Input, delta_time: f32) {
+    if editor.interpreter.document == nil { return }
+    ui.UiMeasureCacheScale(&editor.canvas, ui_default.PainterScale(&editor.canvas_painter))
+    ui.UiBegin(&editor.canvas, input, delta_time, editor.canvas_size, &editor.canvas_style)
     InterpreterRun(&editor.interpreter, &editor.canvas)
     ui.UiEnd(&editor.canvas)
+}
 
+// Before the layout, which measures with it, and for the drawing
+@(private)
+canvasPainter :: proc(editor: ^Editor, painter: ^ui_default.Painter) {
+    canvas: ^ui_default.Painter = &editor.canvas_painter
+    canvas^ = painter^
+    canvas.theme = ui_default.THEME_LIGHT if editor.canvas_light else ui_default.THEME_DARK
+    scale: f32 = ui_default.PainterScale(painter)
+    origin: ui.Vec2 = canvasOrigin(editor)
+    canvas.scale = scale * editor.zoom
+    canvas.offset = painter.offset + origin * scale
+}
+
+@(private)
+canvasDraw :: proc(editor: ^Editor) {
+    if editor.interpreter.document == nil { return }
+    canvas: ^ui_default.Painter = &editor.canvas_painter
     canvas.fill_rect(canvas, {0, 0, editor.canvas_size.x, editor.canvas_size.y}, canvas.theme.background)
     ui.UiRender(&editor.canvas)
     ui_default.PainterFlush(canvas)
@@ -198,7 +223,7 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
         case .NONE:
         case .PENDING: if abs(moved.x) + abs(moved.y) > DRAG_START && editor.selection.depth > 0 { drag.kind = .MOVE }
         case .MOVE: dropFind(editor, point)
-        case .PAN: editor.pan = drag.pan + moved
+        case .PAN: editor.pan, editor.fitted = drag.pan + moved, false
         case .WIDTH, .SIZE, .HEIGHT:
             size: ui.Vec2 = {max(math.round(drag.rect.z + moved.x / editor.zoom), 1), max(math.round(drag.rect.w + moved.y / editor.zoom), 1)}
             if moved != {} {
@@ -319,6 +344,9 @@ canvasMarks :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         if rect, found := selectionRect(editor); found {
             shown: ui.Rect = CanvasToWindow(editor, rect)
             outline(painter, {shown.x - 1, shown.y - 1, shown.z + 2, shown.w + 2}, 2, theme.accent)
+            // a line of the ground around it, else it is not seen on something with the accent color
+            outline(painter, {shown.x - 2, shown.y - 2, shown.z + 4, shown.w + 4}, 1, theme.background)
+            if editor.drag.kind == .MOVE { dropMark(editor, painter); return }
             if width, _ := handlesShown(editor); width {
                 for handle in handleRects(shown) {
                     painter.fill_rect(painter, handle, theme.accent)
@@ -334,7 +362,13 @@ canvasMarks :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
             ui_default.TextCentered(painter, text, tag, size, theme.accent_text)
         }
     }
-    if editor.drag.kind == .MOVE && editor.drag.parent != NODE_NONE {
+}
+
+// Where a drop would put the dragged element
+@(private)
+dropMark :: proc(editor: ^Editor, painter: ^ui_default.Painter) {
+    theme: ^ui_default.Theme = &painter.theme
+    if editor.drag.parent != NODE_NONE {
         if rect, found := NodeRect(editor, editor.drag.parent); found { outline(painter, CanvasToWindow(editor, rect), 1, theme.success) }
         line: ui.Rect = CanvasToWindow(editor, editor.drag.line)
         painter.fill_rect(painter, {line.x - 1, line.y - 1, max(line.z, 0) + 3, max(line.w, 0) + 3}, theme.success)

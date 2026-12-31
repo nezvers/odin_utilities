@@ -75,8 +75,14 @@ listSample :: proc(interpreter: ^Interpreter, document: ^Document, element: ^ast
         StateSet(interpreter, path, list)
     }
     for i in 0 ..< list.count {
-        fieldSample(interpreter, document, element, elementPath(path, i), fmt.tprintf("%s_%d", strings.trim_suffix(name, "s"), i + 1), depth + 1)
+        fieldSample(interpreter, document, element, elementPath(path, i), fmt.tprintf("%s_%d", singular(name), i + 1), depth + 1)
     }
+}
+
+@(private)
+singular :: proc(name: string) -> string {
+    if strings.has_suffix(name, "ies") { return fmt.tprintf("%sy", name[:len(name) - 3]) }
+    return strings.trim_suffix(name, "s")
 }
 
 // "last_name" is shown as "Last name"

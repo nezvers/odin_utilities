@@ -102,7 +102,7 @@ EditorOpenFolder :: proc(editor: ^Editor, folder: string) -> bool {
     EditorOpened(editor)
     layouts: int
     for document in editor.project.documents { layouts += len(document.layouts) }
-    say(editor, "%d layouts in %d files", layouts, len(editor.project.documents))
+    say(editor, "%s in %s", counted(layouts, "layout"), counted(len(editor.project.documents), "file"))
     for recent, i in editor.settings.recent {
         if recent != path { continue }
         delete(recent)
@@ -146,6 +146,7 @@ EditorReload :: proc(editor: ^Editor) {
 
 // Writes the changed files. Asks first when the program would break, or when a file is not what it was when it was opened.
 EditorSave :: proc(editor: ^Editor) -> bool {
+    if editor.no_disk { return false }
     if !EditorIsDirty(editor) {
         say(editor, "Everything is saved")
         return true
@@ -182,7 +183,7 @@ EditorSave :: proc(editor: ^Editor) -> bool {
     }
     // what the program loses is counted from here on only for new changes, unless it still loses something
     if programBroken(editor) == 0 { ContractTake(&editor.contract, &editor.project) }
-    say(editor, "Saved %d files", count)
+    say(editor, "Saved %s", counted(count, "file"))
     if editor.settings.build_after_save && projectBuild(editor) != "" { BuildStart(editor) }
     return true
 }

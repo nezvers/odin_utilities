@@ -68,6 +68,7 @@ Editor :: struct {
     canvas_light: bool,
     zoom: f32,
     pan: ui.Vec2,
+    fitted: bool,                       // the whole screen of the canvas is kept in view, until the person zooms or moves it
     interact: bool,                     // the widgets work, nothing is selected
     hover_element: int,                 // NODE_NONE for none
 
@@ -92,6 +93,7 @@ Editor :: struct {
     changed: bool,                      // the source changed: the canvas, the tree and the problems are made anew
     layout_wanted: string,
     open_wanted: string,                // a folder
+    problem_wanted: int,                // a problem that was clicked + 1
 
     tree: ui_tree.Tree,
     tree_view: ui_tree.TreeView,
@@ -113,6 +115,7 @@ Editor :: struct {
     message_length: int,
     message_bad: bool,
     build: Build,
+    no_disk: bool,                      // opens, saves and builds nothing: random input of a test must not reach the files of the person
     quit: bool,                         // the host closes the window
 }
 
@@ -207,6 +210,7 @@ EditorOpened :: proc(editor: ^Editor) {
         EditorShow(editor, document.layouts[0].name)
         break
     }
+    editor.fitted = true
     editor.changed = true
 }
 
@@ -498,7 +502,7 @@ propertyApply :: proc(editor: ^Editor, layout_name: string, node: int, field: st
     if !ok { return .NOT_POSSIBLE }
     project: ^Project = &editor.project
     document: ^Document = editor.interpreter.document
-    if field == "align" && value != nil {
+    if field == "align_both" && value != nil {
         // both alignments with one click: one step
         both: [2]u8 = value.([2]u8)
         files: []int = make([]int, len(editor.files), context.temp_allocator)
@@ -591,6 +595,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     editor.command = .NONE
     if command == .NONE { return }
     editor.gesture = 0
+    if editor.no_disk && (command == .OPEN || command == .RELOAD || command == .SAVE || command == .SAVE_ALL || command == .BUILD) { return }
     switch command {
     case .NONE:
     case .OPEN:
@@ -609,11 +614,8 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .BUILD: BuildStart(editor); return
     case .ZOOM_IN: zoomSet(editor, editor.zoom * 1.25, rectCenter(editor.canvas_view)); return
     case .ZOOM_OUT: zoomSet(editor, editor.zoom / 1.25, rectCenter(editor.canvas_view)); return
-    case .ZOOM_FULL: editor.zoom, editor.pan = 1, {}; return
-    case .ZOOM_FIT:
-        room: ui.Vec2 = {editor.canvas_view.z - 48, editor.canvas_view.w - 48}
-        editor.zoom, editor.pan = clamp(min(room.x / editor.canvas_size.x, room.y / editor.canvas_size.y), ZOOM_LEAST, ZOOM_MOST), {}
-        return
+    case .ZOOM_FULL: editor.zoom, editor.pan, editor.fitted = 1, {}, false; return
+    case .ZOOM_FIT: editor.fitted = true; return
     case .INTERACT: editor.interact = !editor.interact; return
     case .UNDO: if !EditorUndo(editor) { say(editor, "Nothing to undo") }; return
     case .REDO: if !EditorRedo(editor) { say(editor, "Nothing to redo") }; return
@@ -681,6 +683,11 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
 
 // Declares the editor in a frame of `ctx` that is open (after UiBegin). EditorFinish ends the frame.
 EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    // something was opened between two frames
+    if editor.changed {
+        canvasPainter(editor, ui_default.PainterOf(ctx))
+        changedLayout(editor)
+    }
     treeSync(editor)
     shortcutsRead(editor, ctx)
     if ui.UiPanel(ctx, "editor", {size = {ui.Fixed(ctx.screen.x), ui.Fixed(ctx.screen.y)}, direction = .TOP_TO_BOTTOM, exact = true}, false, &WINDOW) {
@@ -689,7 +696,7 @@ EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
         if ui.UiSplit(ctx, "##left_split", min_first = 180, min_second = 420, first_size = 250) {
             if ui.UiSplitFirst(ctx) { leftPanel(editor, ctx) }
             if ui.UiSplitSecond(ctx) {
-                if ui.UiSplit(ctx, "##right_split", min_first = 200, min_second = 260, first_size = max(ctx.screen.x - 250 - 330, 200)) {
+                if ui.UiSplit(ctx, "##right_split", min_first = 200, min_second = 260, first_size = max(ctx.screen.x - 250 - INSPECTOR_WIDTH, 200)) {
                     if ui.UiSplitFirst(ctx) { canvasPanel(editor, ctx) }
                     if ui.UiSplitSecond(ctx) { inspectorPanel(editor, ctx) }
                 }
@@ -701,7 +708,8 @@ EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
     dialogs(editor, ctx)
 }
 
-// Lays the frame out, carries out what was asked for, and draws the canvas and the editor over it
+// Lays the frame out, draws the canvas and the editor over it, and then carries out what was asked for. In this order: the texts of the frame point into the source and into what was
+// read from it, and an edit frees both.
 EditorFinish :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Painter) {
     ui.UiEnd(ctx)
     // an Escape that closed no list, no menu and no dialog, and left no field
@@ -709,6 +717,12 @@ EditorFinish :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Pai
         ctx.cancel_pending = false
         RequestCommand(editor, .SELECT_PARENT)
     }
+    canvasPlace(editor, ctx)
+    canvasPainter(editor, painter)
+    canvasLayout(editor, canvasInput(editor, ctx), ctx.delta_time)
+    canvasDraw(editor)
+    ui.UiRender(ctx)
+
     BuildPoll(editor)
     editRun(editor, ctx)
     commandRun(editor, ctx)
@@ -718,13 +732,22 @@ EditorFinish :: proc(editor: ^Editor, ctx: ^ui.Context, painter: ^ui_default.Pai
         editor.layout_wanted = ""
     }
     if editor.open_wanted != "" {
-        EditorOpenFolder(editor, editor.open_wanted)
+        if !editor.no_disk { EditorOpenFolder(editor, editor.open_wanted) }
         delete(editor.open_wanted)
         editor.open_wanted = ""
     }
-    if editor.changed { changedRead(editor) }
-    canvasRun(editor, ctx, painter)
-    ui.UiRender(ctx)
+    if editor.problem_wanted > 0 {
+        if editor.problem_wanted <= len(editor.problems) { problemShow(editor, editor.problems[editor.problem_wanted - 1]) }
+        editor.problem_wanted = 0
+    }
+    if editor.changed { changedLayout(editor) }
+}
+
+// What the canvas has from before is about the old source: its elements name nodes and styles that are gone. It is laid out again, without the clicks of the frame.
+@(private)
+changedLayout :: proc(editor: ^Editor) {
+    changedRead(editor)
+    canvasLayout(editor, {mouse_position = {-10000, -10000}}, 0)
 }
 
 // The source is not what it was: the values of the styles, new fields of the state, the problems
@@ -775,6 +798,9 @@ programBroken :: proc(editor: ^Editor) -> (count: int) {
     }
     return
 }
+
+@(private)
+counted :: proc(count: int, name: string) -> string { return fmt.tprintf("%d %s%s", count, name, "" if count == 1 else "s") }
 
 @(private)
 rectCenter :: proc(rect: ui.Rect) -> ui.Vec2 { return {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5} }
