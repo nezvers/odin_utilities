@@ -87,7 +87,7 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
         f: demo_common.SplatsSceneInputs = scene_frame
         if len(f.order) > 0 && rk.HookHalfBegin(&scene_half, view) {
             k2.r3d_begin_scene(view.camera, view.environment)
-            sk.DrawerDraw(scene_splats, f.all, f.projected, f.order, splats.ViewHalf(f.view), scratch[:], nil, f.softness, sk.HookSceneHalf(&scene_half, view))
+            if !demo_common.HALF_EMPTY { sk.DrawerDraw(scene_splats, f.all, f.projected, f.order, splats.ViewHalf(f.view), scratch[:], nil, f.softness, sk.HookSceneHalf(&scene_half, view)) }
             k2.r3d_end_scene()
             scene_half_drawn = true
         }
@@ -103,5 +103,6 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
         seen.half = true
         return
     }
+    if demo_common.HALF_EMPTY { return }
     sk.DrawerDraw(scene_splats, f.all, f.projected, f.order, f.view, scratch[:], nil, f.softness, sk.HookSceneOf(view))
 }
