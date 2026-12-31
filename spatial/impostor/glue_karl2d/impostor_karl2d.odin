@@ -135,8 +135,9 @@ LightOfHook :: proc(view: rk.SceneHookView, sky: ^rscene.Sky) -> Light {
 // scene drawer). The shaders cut out at half visibility instead of the dither, a cascade is drawn from the light so the viewer's position travels
 // in the material, and the depth prepass writes the linear view depth. A card's silhouette faces the camera, not the light.
 Pass :: struct {
-    mode: enum {COLOR, SHADOW, DEPTH},
+    mode: enum {COLOR, SHADOW, DEPTH, LIGHT},
     eye:  [3]f32,   // the camera's position (the hand over and the view of a card read it)
+    tile: [4]f32,   // LIGHT: the view's tile of the atlas, `view.light_tile` (origin x and y, atlas width and height)
 }
 
 // The cast of a hook stage: the colour pass for any stage but `.SHADOW` and `.DEPTH`
@@ -144,6 +145,7 @@ PassOfHook :: proc(view: rk.SceneHookView) -> Pass {
     #partial switch view.stage {
     case .SHADOW: return {mode = .SHADOW, eye = view.camera.position}
     case .DEPTH: return {mode = .DEPTH, eye = view.camera.position}
+    case .LIGHT_SHADOW: return {mode = .LIGHT, eye = view.frame.eye, tile = view.light_tile} // the layer's camera is the light: the viewer is the frame's
     }
     return {}
 }
@@ -155,6 +157,7 @@ passSetCard :: proc(material: ^k2.R3d_Material, pass: Pass) {
     material.user[0].z, material.user[0].w = pass.eye.x, pass.eye.y
     material.user[2].w = pass.eye.z
     material.user[3].w = mode
+    if pass.mode == .LIGHT { material.user[1] = pass.tile }
 }
 
 // material.user[1] = (sun, linear), [2] = (ambient, takes the sun's shadow), [3] = (direction toward the sun, 0)
@@ -331,6 +334,7 @@ TreesDraw :: proc(trees: Trees, instances: []im.MeshInstance, scratch: []k2.R3d_
         material.shader = trees.shader
         lightSet(&material, light)
         if pass.mode != .COLOR { material.user[0] = {pass.eye.x, pass.eye.y, pass.eye.z, f32(int(pass.mode))} }
+        if pass.mode == .LIGHT { material.user[1] = pass.tile }
         k2.r3d_draw(part.mesh, material, scratch[:len(instances)])
     }
 }

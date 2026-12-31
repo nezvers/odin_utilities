@@ -5,6 +5,7 @@
 
 VARYING vec2 v_uv;
 VARYING vec3 v_card_world;
+VARYING vec3 v_light_clip;
 FLAT_VARYING vec4 v_card_a;
 FLAT_VARYING vec4 v_card_b;
 FLAT_VARYING vec4 v_card_w;
@@ -15,7 +16,7 @@ FLAT_VARYING vec4 v_card_t;
 // Impostor cards: the views a card reads and how visible it is, found once per instance from the viewer in the plant's frame. Instance texel 6 is
 // (turn, hand over distance, dither phase, 0); normal_params is not used here, material_user[0].xy is the grid of the atlas.
 vec3 card_eye() {
-	return (material_user[3].w > 0.5 && material_user[3].w < 1.5) ? vec3(material_user[0].z, material_user[0].w, material_user[2].w) : camera_position.xyz;
+	return ((material_user[3].w > 0.5 && material_user[3].w < 1.5) || material_user[3].w > 2.5) ? vec3(material_user[0].z, material_user[0].w, material_user[2].w) : camera_position.xyz;
 }
 
 void card_setup(vec4 r0, vec4 r1, vec4 r2, vec4 params) {
@@ -79,6 +80,15 @@ void main() {
 	v_uv = a_uv;
 	v_card_world = world;
 	gl_Position = view_proj * vec4(world, 1.0);
+	v_light_clip = vec3(0.0, 0.0, 1.0);
+	if (material_user[3].w > 2.5) {
+		// mode 3: a local light's view moves into its tile of the atlas as the shapes' casters do (shapes_karl2d.glsl r_light_remap); material_user[1] = tile x, y, atlas width, height
+		vec4 tile = material_user[1];
+		gl_Position.x *= tile.z / tile.w;
+		v_light_clip = vec3(gl_Position.xy, gl_Position.w);
+		gl_Position.xy = gl_Position.xy * vec2(1024.0 / tile.z, 1024.0 / tile.w)
+			+ gl_Position.w * vec2(1024.0 / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - 1024.0 / tile.w - 2.0 * tile.y / tile.w);
+	}
 	card_setup(r0, r1, r2, fetch_instance(gl_InstanceID, 6));
 }
 
@@ -151,6 +161,15 @@ void main() {
 
 	if (alpha < 0.5) discard;
 
+	if (cast_mode > 2.5) {
+		// a light's view: the neighbours of the tile are in reach of a big quad; the colour is the distance from the light (r_light_pack)
+		if (any(greaterThan(abs(v_light_clip.xy), vec2(v_light_clip.z)))) discard;
+		float packed_v = clamp(length(v_card_world - camera_position.xyz) / 1024.0, 0.0, 0.99999);
+		vec3 e = fract(packed_v * vec3(1.0, 255.0, 65025.0));
+		e -= e.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+		frag_color = vec4(e, 1.0);
+		return;
+	}
 	if (cast_mode > 0.5) {
 		frag_color = vec4(cast_mode > 1.5 ? -(view * vec4(v_card_world, 1.0)).z : 0.0);
 		return;

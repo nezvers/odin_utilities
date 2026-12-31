@@ -36,6 +36,7 @@ ImpostorSceneSeen :: struct {
     meshes: int,
     shadow_casts: int,   // calls of the SHADOW stage (one a cascade) and of the DEPTH stage that drew the plants
     depth_casts:  int,
+    light_casts:  int,   // calls of the LIGHT_SHADOW stage (one a view of a local light)
 }
 
 impostor_scene_seen: ImpostorSceneSeen

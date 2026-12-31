@@ -1,7 +1,7 @@
 package impostor_raylib
 
 // The plants as shadow casters and in the ambient occlusion's depth prepass of rendering's scene drawer (`rr.SceneInputs.hook`, stages
-// `.SHADOW` and `.DEPTH`). The vertex text of the shading is reused (the same placement, the same hand over), only the position (the light's
+// `.SHADOW`, `.LIGHT_SHADOW` and `.DEPTH`). The vertex text of the shading is reused (the same placement, the same hand over), only the position (the light's
 // rows, or the scene's matrices) and the fragment differ: a texel cut out as the shading cuts it, nothing else. The card's cell is the one
 // of the biggest weight (the shading picks one of the three by noise), and its silhouette is the card quad's, which faces the camera, not
 // the light: a card's shadow is thin from the side, the mesh near it casts the real one.
@@ -14,7 +14,7 @@ import rr "../../../rendering/glue_raylib"
 import im ".."
 
 @(private)
-CAST_SHADOW_POSITION :: `{ vec4 w4 = vec4(WORLD, 1.0); vec3 l = vec3(dot(lightRows[0], w4), dot(lightRows[1], w4), dot(lightRows[2], w4)); gl_Position = vec4(l.xy, 2.0 * l.z - 1.0, 1.0); }`
+CAST_SHADOW_POSITION :: `{ vec4 w4 = vec4(WORLD, 1.0); vec3 l = vec3(dot(lightRows[0], w4), dot(lightRows[1], w4), dot(lightRows[2], w4)); gl_Position = vec4(l.xy, 2.0 * l.z - 1.0, 1.0); if (lightPersp > 0.5) { gl_Position = lightClip * w4; } }`
 @(private)
 CAST_DEPTH_POSITION :: `gl_Position = mvp * vec4(WORLD, 1.0);`
 
@@ -66,7 +66,7 @@ void main() {
 // A caster program: the stage's position text over the shading's vertex text; the attributes at the locations the shapes were made with
 Caster :: struct {
     shader: rl.Shader,
-    mvp, light, eye, look, texture, grid, tint, cutoff: i32,
+    mvp, light, eye, look, texture, grid, tint, cutoff, clip, persp: i32,
 }
 
 // `world` is the name of the vertex shader's world position variable, `from` the line that gave gl_Position
@@ -79,7 +79,7 @@ casterLoad :: proc(c: ^Caster, vertex, fragment: string, position_line, world: s
     // a tree vertex also declares the normal and the color (the locations the shapes were made with); the card vertex has neither
     text, _ = strings.replace(text, "in vec3 vertexNormal;", "layout(location = 2) in vec3 vertexNormal;", 1, context.temp_allocator)
     text, _ = strings.replace(text, "in vec4 vertexColor;", "layout(location = 3) in vec4 vertexColor;", 1, context.temp_allocator)
-    text, _ = strings.replace(text, "uniform mat4 mvp;", "uniform mat4 mvp;\nuniform vec4 lightRows[3];", 1, context.temp_allocator)
+    text, _ = strings.replace(text, "uniform mat4 mvp;", "uniform mat4 mvp;\nuniform vec4 lightRows[3];\nuniform mat4 lightClip;\nuniform float lightPersp;", 1, context.temp_allocator)
     position: string = CAST_SHADOW_POSITION if shadow else CAST_DEPTH_POSITION
     position, _ = strings.replace(position, "WORLD", world, -1, context.temp_allocator)
     assert(strings.contains(text, position_line))
@@ -93,6 +93,8 @@ casterLoad :: proc(c: ^Caster, vertex, fragment: string, position_line, world: s
     if c.shader.id == 0 { return false }
     c.mvp = rl.GetShaderLocation(c.shader, "mvp")
     c.light = rl.GetShaderLocation(c.shader, "lightRows")
+    c.clip = rl.GetShaderLocation(c.shader, "lightClip")
+    c.persp = rl.GetShaderLocation(c.shader, "lightPersp")
     c.eye = rl.GetShaderLocation(c.shader, "eye")
     c.look = rl.GetShaderLocation(c.shader, "look")
     c.texture = rl.GetShaderLocation(c.shader, "texture0")
@@ -105,7 +107,7 @@ casterLoad :: proc(c: ^Caster, vertex, fragment: string, position_line, world: s
 // The shadow (index 0) and depth (index 1) programs of a stage
 @(private)
 casterIndex :: proc(stage: rr.SceneStage) -> int {
-    return 0 if stage == .SHADOW else 1
+    return 0 if stage == .SHADOW || stage == .LIGHT_SHADOW else 1
 }
 
 // Binds the stage's uniforms; `eye` is the camera's (the hand over and the linear depth read it)
@@ -116,6 +118,10 @@ casterBegin :: proc(c: ^Caster, view: rr.SceneHookView, eye: [3]f32) {
     rlgl.SetUniformMatrix(c.mvp, mvp)
     rows: [3][4]f32 = {view.light[0], view.light[1], view.light[2]}
     rlgl.SetUniform(c.light, &rows, i32(rl.ShaderUniformDataType.VEC4), 3)
+    // a local light's view is a perspective camera: its world to clip matrix replaces the rows
+    persp: f32 = 1 if view.stage == .LIGHT_SHADOW else 0
+    rlgl.SetUniform(c.persp, &persp, i32(rl.ShaderUniformDataType.FLOAT), 1)
+    if view.stage == .LIGHT_SHADOW { rlgl.SetUniformMatrix(c.clip, rlgl.Matrix(view.light_clip)) }
     eye_value: [3]f32 = eye
     look: [3]f32 = view.frame.look
     rlgl.SetUniform(c.eye, &eye_value, i32(rl.ShaderUniformDataType.VEC3), 1)
@@ -125,7 +131,7 @@ casterBegin :: proc(c: ^Caster, view: rr.SceneHookView, eye: [3]f32) {
 // The meshes of `instances` into the shadow map's cascade or the depth prepass (stage `.SHADOW` or `.DEPTH` of `view`). `eye` is the viewer the
 // hand over reads (the camera's, not the light's).
 TreesCast :: proc(trees: ^Trees, instances: []im.MeshInstance, scratch: []rl.Matrix, eye: [3]f32, view: rr.SceneHookView) {
-    if len(instances) == 0 || (view.stage != .SHADOW && view.stage != .DEPTH) { return }
+    if len(instances) == 0 || (view.stage != .SHADOW && view.stage != .DEPTH && view.stage != .LIGHT_SHADOW) { return }
     assert(len(scratch) >= len(instances), "scratch is shorter than the instances")
     caster: ^Caster = &trees.casters[casterIndex(view.stage)]
     if caster.shader.id == 0 { return }
@@ -152,7 +158,7 @@ TreesCast :: proc(trees: ^Trees, instances: []im.MeshInstance, scratch: []rl.Mat
 
 // The blend mode cards into the shadow map's cascade or the depth prepass (see `TreesCast`); the single view mode has none.
 CardsCast :: proc(cards: ^Cards, quads: []im.CardQuad, starts: []int, scratch: []rl.Matrix, eye: [3]f32, view: rr.SceneHookView) {
-    if !cards.blend || (view.stage != .SHADOW && view.stage != .DEPTH) { return }
+    if !cards.blend || (view.stage != .SHADOW && view.stage != .DEPTH && view.stage != .LIGHT_SHADOW) { return }
     caster: ^Caster = &cards.casters[casterIndex(view.stage)]
     if caster.shader.id == 0 { return }
     views: int = im.GridViews(cards.grid)

@@ -45,7 +45,7 @@ sceneRender :: proc(inputs: demo_common.ImpostorSceneInputs, width, height: int,
     demo_common.impostor_scene_seen = {}
     scene_inputs: rr.SceneInputs = {
         scene = inputs.scene, frame = inputs.frame, sky = inputs.sky, shadow = inputs.shadow, ao_auto = inputs.ao_auto,
-        hook = {draw = sceneHookDraw},
+        hook = {draw = sceneHookDraw, light_cast = true, light_version = 1 if inputs.casts else 2},
     }
     return rr.SceneDraw(&scene_drawer, scene_inputs, width, height, {background.r, background.g, background.b, background.a}), true
 }
@@ -62,6 +62,14 @@ sceneHookDraw :: proc(data: rawptr, view: rr.SceneHookView) {
             ir.TreesCast(&scene_trees, f.meshes, trees_scratch[:], f.eye, view)
             if len(f.quads) > 0 { ir.CardsCast(&scene_cards, f.quads, f.starts, cards_scratch[:], f.eye, view) }
             seen.shadow_casts += 1
+        }
+        return
+    case .LIGHT_SHADOW:
+        // the plants cast into the views of the local lights (the cards' silhouette faces the camera)
+        if f.casts {
+            ir.TreesCast(&scene_trees, f.meshes, trees_scratch[:], f.eye, view)
+            if len(f.quads) > 0 { ir.CardsCast(&scene_cards, f.quads, f.starts, cards_scratch[:], f.eye, view) }
+            seen.light_casts += 1
         }
         return
     case .DEPTH:

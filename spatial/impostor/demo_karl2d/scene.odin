@@ -53,7 +53,7 @@ sceneRender :: proc(inputs: demo_common.ImpostorSceneInputs, width, height: int,
     demo_common.impostor_scene_seen = {}
     scene_inputs: rk.SceneInputs = {
         scene = inputs.scene, frame = inputs.frame, sky = inputs.sky, shadow = inputs.shadow, ao_auto = inputs.ao_auto,
-        hook = {draw = sceneHookDraw},
+        hook = {draw = sceneHookDraw, light_cast = true, light_version = 1 if inputs.casts else 2},
     }
     return rk.SceneDraw(&scene_drawer, scene_inputs, width, height, {background.r, background.g, background.b, background.a}), false
 }
@@ -63,13 +63,17 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
     f: demo_common.ImpostorSceneInputs = scene_frame
     seen: ^demo_common.ImpostorSceneSeen = &demo_common.impostor_scene_seen
     #partial switch view.stage {
-    case .SHADOW, .DEPTH:
+    case .SHADOW, .DEPTH, .LIGHT_SHADOW:
         // the plants cast into every cascade and enter the occlusion's depth (the cards' silhouette faces the camera)
         if f.casts {
             pass: ik.Pass = ik.PassOfHook(view)
             ik.TreesDraw(scene_trees, f.meshes, trees_scratch[:], pass = pass)
             if len(f.quads) > 0 { ik.CardsDraw(scene_cards, f.quads, f.starts, cards_scratch[:], pass = pass) }
-            if view.stage == .SHADOW { seen.shadow_casts += 1 } else { seen.depth_casts += 1 }
+            #partial switch view.stage {
+            case .SHADOW: seen.shadow_casts += 1
+            case .LIGHT_SHADOW: seen.light_casts += 1
+            case: seen.depth_casts += 1
+            }
         }
         return
     case .OPAQUE:

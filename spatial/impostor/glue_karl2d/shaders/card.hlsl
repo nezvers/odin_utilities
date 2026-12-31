@@ -10,12 +10,13 @@ struct CARD_OUT {
 	nointerpolation float4 card_w : TEXCOORD3;
 	nointerpolation float4 card_t : TEXCOORD4;
 	float3 world : TEXCOORD5;
+	float3 lightclip : TEXCOORD6;
 };
 
 // Impostor cards: the views a card reads and how visible it is, found once per instance from the viewer in the plant's frame. Instance texel 6 is
 // (turn, hand over distance, dither phase, 0); material_user[0].xy is the grid of the atlas.
 float3 card_eye() {
-	return (material_user[3].w > 0.5 && material_user[3].w < 1.5) ? float3(material_user[0].z, material_user[0].w, material_user[2].w) : camera_position.xyz;
+	return ((material_user[3].w > 0.5 && material_user[3].w < 1.5) || material_user[3].w > 2.5) ? float3(material_user[0].z, material_user[0].w, material_user[2].w) : camera_position.xyz;
 }
 
 void card_setup(float4 r0, float4 r1, float4 r2, float4 params, inout CARD_OUT o) {
@@ -77,6 +78,15 @@ CARD_OUT vs_main(VS_IN v) {
 
 	CARD_OUT o;
 	o.clip = mul(view_proj, float4(world, 1));
+	o.lightclip = float3(0, 0, 1);
+	if (material_user[3].w > 2.5) {
+		// mode 3: a local light's view moves into its tile of the atlas as the shapes' casters do (material_user[1] = tile x, y, atlas width, height)
+		float4 tile = material_user[1];
+		o.clip.x *= tile.z / tile.w;
+		o.lightclip = float3(o.clip.xy, o.clip.w);
+		o.clip.xy = o.clip.xy * float2(1024.0 / tile.z, 1024.0 / tile.w)
+			+ o.clip.w * float2(1024.0 / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - 1024.0 / tile.w - 2.0 * tile.y / tile.w);
+	}
 	o.uv = v.uv;
 	o.world = world;
 	o.card_a = float4(0, 0, 0, 0);
@@ -143,6 +153,14 @@ float4 ps_main(CARD_OUT i) : SV_Target {
 
 	if (alpha < 0.5) discard;
 
+	if (cast_mode > 2.5) {
+		// a light's view: only what falls in the tile counts, the colour is the distance from the light (r_light_pack)
+		if (any(abs(i.lightclip.xy) > i.lightclip.z)) discard;
+		float packed_v = clamp(length(i.world - camera_position.xyz) / 1024.0, 0.0, 0.99999);
+		float3 e = frac(packed_v * float3(1.0, 255.0, 65025.0));
+		e -= e.yzz * float3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+		return float4(e, 1.0);
+	}
 	if (cast_mode > 0.5) {
 		return float4(cast_mode > 1.5 ? -mul(view, float4(i.world, 1.0)).z : 0.0, 0.0, 0.0, 1.0);
 	}
