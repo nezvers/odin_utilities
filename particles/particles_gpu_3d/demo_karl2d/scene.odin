@@ -27,7 +27,7 @@ scene_half_drawn: bool   // the .HALF stage of this frame drew the smoke
 
 sceneInstall :: proc() {
     demo_common.particles_scene_drawer = {
-        name = "Karl2D 3D layer", receives = true, casts = true, halves = true, wait = proc() { rk.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
+        name = "Karl2D 3D layer", receives = true, casts = true, lamp_casts = true, halves = true, wait = proc() { rk.SceneDrawerWait(&scene_drawer) }, init = sceneInit, unload = sceneUnload, render = sceneRender,
         read = proc(pixels: []u8) -> bool { return rk.TargetRead(&scene_drawer.target, pixels, true) },
     }
 }
@@ -69,7 +69,7 @@ sceneRender :: proc(inputs: demo_common.ParticlesSceneInputs, width, height: int
     scene_half_drawn = false
     scene_inputs: rk.SceneInputs = {
         scene = inputs.scene, frame = inputs.frame, sky = inputs.sky, shadow = inputs.shadow, ao_auto = inputs.ao_auto,
-        hook = {draw = sceneHookDraw, depth = true, half = inputs.half && scene_half_ready},
+        hook = {draw = sceneHookDraw, depth = true, half = inputs.half && scene_half_ready, light_cast = true},
     }
     return rk.SceneDraw(&scene_drawer, scene_inputs, width, height, {background.r, background.g, background.b, background.a}), false
 }
@@ -85,6 +85,17 @@ sceneHookDraw :: proc(data: rawptr, view: rk.SceneHookView) {
                 if s != nil { gk.DrawerDraw(&scene_particles[i], s, scene_atlas, scene = shade) }
             }
             seen.shadow_casts += 1
+        }
+        return
+    }
+    if view.stage == .LIGHT_SHADOW {
+        // the same smoke casts into the views of a lamp's shadow
+        if scene_frame.lamp_casts {
+            shade: gk.SceneDepth = gk.SceneCastFromHook(view, 0.4)
+            for s, i in scene_frame.systems {
+                if s != nil { gk.DrawerDraw(&scene_particles[i], s, scene_atlas, scene = shade) }
+            }
+            seen.light_casts += 1
         }
         return
     }

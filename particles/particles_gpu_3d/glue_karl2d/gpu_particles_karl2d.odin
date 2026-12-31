@@ -51,6 +51,7 @@ SceneDepth :: struct {
     // a shadow cascade (`SceneCastFromHook`): the blended particles at least `cast_cutoff` opaque write depth, the layer's camera is the light
     casting:      bool,
     cast_cutoff:  f32,
+    light_tile:   [4]f32,   // over zero in w: the cast is into a light's view and tile (`SceneCastFromHook` with the stage LIGHT_SHADOW): origin x and y, atlas width and height
 }
 
 // What the particles fade against and write in the TRANSPARENT stage of rendering's scene drawer (`rk.SceneInputs.hook`, with `depth`
@@ -66,6 +67,7 @@ SceneDepthFromHook :: proc(view: rk.SceneHookView, softness, thickness: f32, lig
 // What the particles draw in the `.SHADOW` stage of rendering's scene drawer (`rk.SceneInputs.hook`), inside the layer's shadow pass: the blended
 // particles whose alpha is at least `cutoff` (smoke at 0.4 casts its core; additive ones such as fire cast nothing), billboards facing the light.
 SceneCastFromHook :: proc(view: rk.SceneHookView, cutoff: f32) -> SceneDepth {
+    if view.stage == .LIGHT_SHADOW { return {casting = true, cast_cutoff = cutoff, light_tile = view.light_tile} }
     return {casting = true, cast_cutoff = cutoff}
 }
 
@@ -220,6 +222,12 @@ drawInstances :: proc(d: ^Drawer, s: ^gp.ParticleSystem, ranges: [][2]int, atlas
         material.blend = false
         material.user[1].x = scene.cast_cutoff
         material.user[2].w = 4
+        if scene.light_tile.w > 0 {
+            // the view of a local light: its tile in user[0].yzw and the atlas height in user[1].y (mode 5 of the shader)
+            material.user[0] = {s.time, scene.light_tile.x, scene.light_tile.y, scene.light_tile.z}
+            material.user[1].y = scene.light_tile.w
+            material.user[2].w = 5
+        }
     }
     if sorted {
         material.occlusion_map = d.order

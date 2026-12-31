@@ -33,7 +33,7 @@ float r_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
 ` + rshaders.LIGHTING_GLSL + rshaders.SHAPES_GLSL
 
 // The same text for a vertex shader: the derivatives the shapes' text calls do not exist there and are zero
-SCENE_HOOK_SHADOW_VERTEX_GLSL :: "#define fwidth(x) ((x) * 0.0)\n#define dFdx(x) ((x) * 0.0)\n#define dFdy(x) ((x) * 0.0)\n" + SCENE_HOOK_SHADOW_GLSL
+SCENE_HOOK_SHADOW_VERTEX_GLSL :: "#define R_NO_FRAGCOORD\n#define fwidth(x) ((x) * 0.0)\n#define dFdx(x) ((x) * 0.0)\n#define dFdy(x) ((x) * 0.0)\n" + SCENE_HOOK_SHADOW_GLSL
 
 // Tells the two samplers their units and binds the atlas and the shadow map of a hook view; false without shadows (nothing bound: the shader
 // should not call `r_shadow`)

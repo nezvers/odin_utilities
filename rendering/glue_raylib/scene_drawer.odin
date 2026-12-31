@@ -53,6 +53,8 @@ SceneStage :: enum {
                     // depth only with `view.light` as the shapes' casters do (clip xy = rows 0 and 1 . world, depth 2 z - 1 with z = row 2 . world)
     DEPTH,          // in the ambient occlusion's depth prepass (only when the frame makes one: `hook.depth`, the occlusion or overlays), the scene's
                     // matrices set: write the linear view depth, `dot(world - eye, look)` of `frame`, as the colour (the depth test and writes are on)
+    LIGHT_SHADOW,   // once per view of a light's shadow (only when a light asks for shadows), its viewport bound on the light map: draw the casters
+                    // depth only placed by `view.light_clip` (a perspective view: clip = light_clip . (world, 1), the hardware depth is compared)
 }
 
 // What the hook draws with. rlgl's projection and modelview are the scene's, so raylib's 3D calls (`DrawCube`, a mesh with its own
@@ -74,6 +76,8 @@ SceneHookView :: struct {
     shadow_count: int,                  // cascades of this frame, 0: no shadows (the map is 1 x 1)
     light:        [4][4]f32,            // stage SHADOW: the rows of the cascade `cascade` (row 3 is 0, 0, 1, 0 as the shapes' casters take it)
     cascade:      int,
+    light_clip:   matrix[4, 4]f32,      // stage LIGHT_SHADOW: the view's world to clip matrix (OpenGL depth range)
+    light_view:   int,                  // and which view of the frame's `LightShadows` it is
     framebuffer:  u32,                  // the framebuffer the stage draws into: a hook that binds its own targets (`HookSurfaceBegin`) ends with `HookSurfaceEnd`
 }
 
@@ -82,6 +86,11 @@ SceneHook :: struct {
     draw:  proc(data: rawptr, view: SceneHookView),
     data:  rawptr,
     depth: bool,                        // make the linear depth even when neither the occlusion nor overlays ask for it
+    // the hook casts into the views of the lights' shadows (stage `.LIGHT_SHADOW`). The views are kept while nothing moved (rscene.LightShadowKey),
+    // and the drawer cannot see what the hook draws: `light_version` says it, a number the caller changes whenever what the hook casts
+    // changes; 0 means it always may have, so the views are drawn every frame
+    light_cast:    bool,
+    light_version: u64,
 }
 
 @(private)
@@ -666,6 +675,18 @@ sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []S
             sceneModelsCast(r, models, &light, persp)
         }
     }
+    if r.hook.draw != nil && r.hook.light_cast {
+        for v in 0 ..< s.count {
+            origin: [2]int = rscene.LightShadowOrigin(v)
+            ShadowMapRect(&r.light_map, origin.x, origin.y, rscene.LIGHT_SHADOW_SIZE, rscene.LIGHT_SHADOW_SIZE)
+            view: SceneHookView = r.hook_view
+            view.stage = .LIGHT_SHADOW
+            view.light_clip = s.views[v].clip
+            view.light_view = v
+            rlgl.DisableBackfaceCulling()
+            sceneHookCall(r, r.hook, view)
+        }
+    }
     rlgl.EnableBackfaceCulling()
     rlgl.DisableDepthTest()
     ShadowMapEnd(&r.light_map)
@@ -801,7 +822,7 @@ sceneHookCall :: proc(r: ^SceneDrawer, hook: SceneHook, view: SceneHookView) {
     rlgl.DisableShader()
     rlgl.EnableDepthTest()
     rlgl.EnableBackfaceCulling()
-    if view.stage == .SHADOW || view.stage == .DEPTH { return }
+    if view.stage == .SHADOW || view.stage == .DEPTH || view.stage == .LIGHT_SHADOW { return }
     if view.stage == .OPAQUE {
         rl.EndBlendMode()
         rlgl.EnableDepthMask()
@@ -856,8 +877,9 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     r.light_shadowed = light_shadows.count > 0
     r.light_drawn = 0
     if light_shadows.count > 0 {
-        key: u64 = rscene.LightShadowKey(scene, light_shadows, sceneModelsLightKey(inputs.models))
-        if key != r.light_key || r.light_map.size <= 1 {
+        key: u64 = rscene.LightShadowKey(scene, light_shadows, sceneModelsLightKey(inputs.models) ~ inputs.hook.light_version * 0x9E3779B97F4A7C15)
+        hook_moves: bool = inputs.hook.light_cast && inputs.hook.light_version == 0
+        if key != r.light_key || r.light_map.size <= 1 || hook_moves {
             sceneDrawLightShadows(r, scene, inputs.models, frame, light_shadows)
             r.light_key, r.light_drawn = key, light_shadows.count
         }

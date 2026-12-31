@@ -14,6 +14,8 @@ FLAT_VARYING float v_soft;
 VARYING vec2 v_corner;
 FLAT_VARYING float v_size;
 VARYING vec3 v_world;
+// mode 5 (a light's view): the clip position before it moves into its tile, x, y and w
+VARYING vec3 v_light_clip;
 
 //PARTICLE_DEPTH
 //PARTICLE_HALF
@@ -56,6 +58,16 @@ void main() {
 	v_colour = colour;
 	v_additive = additive;
 	gl_Position = view_proj * vec4(world, 1.0);
+	if (material_user[2].w > 4.5) {
+		// the view of a local light goes into its tile of the atlas as the shapes' casters do (shapes_karl2d.glsl r_light_remap):
+		// material_user[0].yzw = tile origin x and y, atlas width; material_user[1].y = atlas height
+		vec4 tile = vec4(material_user[0].yzw, material_user[1].y);
+		gl_Position.x *= tile.z / tile.w;
+		v_light_clip = vec3(gl_Position.xy, gl_Position.w);
+		float tile_size = 1024.0;
+		gl_Position.xy = gl_Position.xy * vec2(tile_size / tile.z, tile_size / tile.w)
+			+ gl_Position.w * vec2(tile_size / tile.z + 2.0 * tile.x / tile.z - 1.0, 1.0 - tile_size / tile.w - 2.0 * tile.y / tile.w);
+	}
 	v_depth = gl_Position.w;
 	// GROUND facing lies on the surface: a decal would fade away
 	v_soft = facing > 1.5 ? 0.0 : 1.0;
@@ -81,6 +93,15 @@ void main() {
 	if (material_user[2].w > 3.5) {
 		// a shadow cascade (the layer's camera is the light): only the solid blended part writes depth
 		if (c.a * (1.0 - v_additive) < material_user[1].x) discard;
+		if (material_user[2].w > 4.5) {
+			// a light's view: the neighbours of the tile are in reach of a big quad, and the colour is the distance from the light (r_light_pack)
+			if (any(greaterThan(abs(v_light_clip.xy), vec2(v_light_clip.z)))) discard;
+			float v = clamp(length(v_world - camera_position.xyz) / 1024.0, 0.0, 0.99999);
+			vec3 e = fract(v * vec3(1.0, 255.0, 65025.0));
+			e -= e.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0);
+			frag_color = vec4(e, 1.0);
+			return;
+		}
 		frag_color = vec4(0.0);
 		return;
 	}

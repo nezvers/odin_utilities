@@ -172,6 +172,12 @@ vec3 r_local_light(int i, bool shadowed, vec3 world, vec3 N, vec3 V, vec3 base, 
 
 // texel 0: the count, the tile size in pixels (0: no tiles), the tiles in a row, the target height when its rows count from the bottom.
 // With tiles the pixel's tile holds three words of 22 bits, one for each light (rendering/scene lights.odin `LightTilesMake`)
+// A vertex shader that takes this text defines R_NO_FRAGCOORD: gl_FragCoord does not exist there, even in a function nothing calls
+#ifdef R_NO_FRAGCOORD
+#define R_FRAG_XY vec2(0.0)
+#else
+#define R_FRAG_XY gl_FragCoord.xy
+#endif
 vec3 r_local_lights(vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float roughness) {
 	vec4 head = R_IBL_TEXEL(ivec2(0, R_LIGHTS_ROW));
 	bool shadowed = head.x >= 128.0;
@@ -182,8 +188,8 @@ vec3 r_local_lights(vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float
 	if (tile != 0) {
 		// head.w is the target height when its rows count from the bottom, else 0: abs(0 - y) is y. A branch that assigns y made the program of the phone's Mali
 		// compiler fail to link (empty log), found by taking the program apart
-		float y = abs(head.w - gl_FragCoord.y);
-		ivec2 t = ivec2(int(gl_FragCoord.x), int(y)) / tile;
+		float y = abs(head.w - R_FRAG_XY.y);
+		ivec2 t = ivec2(int(R_FRAG_XY.x), int(y)) / tile;
 		words = R_IBL_TEXEL(ivec2(t.x, R_TILES_ROW + t.y)).xyz;
 	}
 	int w = 0;
