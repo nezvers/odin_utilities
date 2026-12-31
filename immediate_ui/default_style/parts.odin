@@ -290,13 +290,26 @@ menuItemLook :: proc() -> ui.MenuItemStyle {
     return look
 }
 
+// Paints are handed around by pointer while a part is drawn (nil: not set). One is five bytes, and a copy of it that is read back right away waits for its bytes to arrive in memory: with
+// paints by value those waits were half of what a box cost.
+@(private)
+paintSet :: #force_inline proc(paint: ^ui.Paint) -> ^ui.Paint {
+    return paint if paint.role != .INHERIT || transmute(u32)paint.color != 0 else nil
+}
+
+@(private)
+paintColorOf :: #force_inline proc(theme: ^Theme, paint: ^ui.Paint) -> ui.Color {
+    if paint == nil { return {} }
+    return paint.color if paint.role == .INHERIT else RoleColor(theme, paint.role)
+}
+
 // A paint through the states of the widget: the paint the state has of its own, else what `automatic` made of the normal one
 @(private)
-stateMix :: proc(theme: ^Theme, normal: ui.Color, automatic: ui.Color, hover: ui.Paint, press: ui.Paint, info: ^ui.DrawInfo) -> ui.Color {
-    if !ui.PaintIsSet(hover) && !ui.PaintIsSet(press) { return automatic }
+stateMix :: proc(theme: ^Theme, normal: ui.Color, automatic: ui.Color, hover: ^ui.Paint, press: ^ui.Paint, info: ^ui.DrawInfo) -> ui.Color {
+    if hover == nil && press == nil { return automatic }
     result: ui.Color = normal
-    if ui.PaintIsSet(hover) { result = ui.ColorLerp(result, PaintColor(theme, hover), info.hover) }
-    if ui.PaintIsSet(press) { result = ui.ColorLerp(result, PaintColor(theme, press), info.press) }
+    if hover != nil { result = ui.ColorLerp(result, paintColorOf(theme, hover), info.hover) }
+    if press != nil { result = ui.ColorLerp(result, paintColorOf(theme, press), info.press) }
     return result
 }
 
@@ -312,39 +325,88 @@ DrawPartBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     DrawBox(ctx, info, {cast(^ui.BoxStyle)info.part.own, cast(^ui.BoxStyle)info.part.base})
 }
 
+// What a box style says about the drawing, looked up in the own style and then in the shared one. The paints of the states are asked for one by one (boxStateFill...): a box is drawn in one or
+// two of them, and to put together all six was half of what a box cost.
+@(private)
+BoxLook :: struct {
+    fill, border, wash: ^ui.Paint,
+    corner: ui.PartCorner,
+    ring: ui.PartRing,
+    edges: ui.PartEdges,
+    zero: ui.PartFields,
+    border_width: f32,
+    radius: f32,
+    shadow: f32,
+}
+
+@(private)
+boxLook :: proc(part: ui.BoxPart) -> (look: BoxLook) {
+    for over in ([2]^ui.BoxStyle{part.base, part.own}) {
+        if over == nil { continue }
+        look.zero += over.zero
+        if over.corner != .INHERIT { look.corner = over.corner }
+        if over.ring != .INHERIT { look.ring = over.ring }
+        if over.edges != {} { look.edges = over.edges }
+        if over.border_width != 0 || .BORDER_WIDTH in over.zero { look.border_width = over.border_width }
+        if over.radius != 0 || .RADIUS in over.zero { look.radius = over.radius }
+        if over.shadow != 0 || .SHADOW in over.zero { look.shadow = over.shadow }
+        if paint := paintSet(&over.fill); paint != nil { look.fill = paint }
+        if paint := paintSet(&over.border); paint != nil { look.border = paint }
+        if paint := paintSet(&over.wash); paint != nil { look.wash = paint }
+    }
+    return
+}
+
+// The paints of a state: of the own style, else of the shared one, nil when neither has one
+@(private)
+boxStateFill :: #force_inline proc(part: ui.BoxPart, state: ui.PartState) -> (paint: ^ui.Paint) {
+    if part.own != nil { paint = paintSet(&part.own.states[state].fill) }
+    if paint == nil && part.base != nil { paint = paintSet(&part.base.states[state].fill) }
+    return
+}
+
+@(private)
+boxStateBorder :: #force_inline proc(part: ui.BoxPart, state: ui.PartState) -> (paint: ^ui.Paint) {
+    if part.own != nil { paint = paintSet(&part.own.states[state].border) }
+    if paint == nil && part.base != nil { paint = paintSet(&part.base.states[state].border) }
+    return
+}
+
+@(private)
+boxStateWash :: #force_inline proc(part: ui.BoxPart, state: ui.PartState) -> (paint: ^ui.Paint) {
+    if part.own != nil { paint = paintSet(&part.own.states[state].wash) }
+    if paint == nil && part.base != nil { paint = paintSet(&part.base.states[state].wash) }
+    return
+}
+
 // A box as its styles say: shadow, ring of the focus, fill and border. `flat`: no shadow whatever they say
 DrawBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo, part: ui.BoxPart, flat: bool = false) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
-    style: ui.BoxStyle = ui.BoxResolve(part, {})
-    set: ui.PartFields
-    if part.own != nil { set += part.own.zero }
-    if part.base != nil { set += part.base.zero }
+    style: BoxLook = boxLook(part)
     radius: f32 = style.radius
-    if radius < 0 || (radius == 0 && .RADIUS not_in set) { radius = ThemeRadius(theme, info.rect, style.corner, radius) }
+    if radius < 0 || (radius == 0 && .RADIUS not_in style.zero) { radius = ThemeRadius(theme, info.rect, style.corner, radius) }
     border_width: f32 = style.border_width
-    if border_width == 0 && .BORDER_WIDTH not_in set { border_width = theme.border_width }
+    if border_width == 0 && .BORDER_WIDTH not_in style.zero { border_width = theme.border_width }
 
-    fill: ui.Color = PaintColor(theme, style.fill)
-    border: ui.Color = PaintColor(theme, style.border)
-    wash: ui.Color = PaintColor(theme, style.wash)
+    fill: ui.Color = paintColorOf(theme, style.fill)
+    border: ui.Color = paintColorOf(theme, style.border)
+    wash: ui.Color = paintColorOf(theme, style.wash)
     rest: f32                                   // how much of the wash is there without the pointer
     if .ON in info.flags || .SELECTED in info.flags {
-        on: ^ui.BoxPaint = &style.states[.ON]
-        if ui.PaintIsSet(on.fill) { fill = PaintColor(theme, on.fill) }
-        if ui.PaintIsSet(on.border) { border = PaintColor(theme, on.border) }
-        if ui.PaintIsSet(on.wash) { wash = PaintColor(theme, on.wash) }
+        if paint := boxStateFill(part, .ON); paint != nil { fill = paintColorOf(theme, paint) }
+        if paint := boxStateBorder(part, .ON); paint != nil { border = paintColorOf(theme, paint) }
+        if paint := boxStateWash(part, .ON); paint != nil { wash = paintColorOf(theme, paint) }
     }
     if .OPEN in info.flags {
-        open: ^ui.BoxPaint = &style.states[.OPEN]
-        if ui.PaintIsSet(open.fill) { fill = PaintColor(theme, open.fill) }
-        if ui.PaintIsSet(open.border) { border = PaintColor(theme, open.border) }
-        if ui.PaintIsSet(open.wash) { wash, rest = PaintColor(theme, open.wash), theme.press }
+        if paint := boxStateFill(part, .OPEN); paint != nil { fill = paintColorOf(theme, paint) }
+        if paint := boxStateBorder(part, .OPEN); paint != nil { border = paintColorOf(theme, paint) }
+        if paint := boxStateWash(part, .OPEN); paint != nil { wash, rest = paintColorOf(theme, paint), theme.press }
     }
     if .DISABLED in info.flags {
-        disabled: ^ui.BoxPaint = &style.states[.DISABLED]
-        fill = PaintColor(theme, disabled.fill) if ui.PaintIsSet(disabled.fill) else Faded(theme, fill)
-        border = PaintColor(theme, disabled.border) if ui.PaintIsSet(disabled.border) else Faded(theme, border)
+        disabled_fill, disabled_border: ^ui.Paint = boxStateFill(part, .DISABLED), boxStateBorder(part, .DISABLED)
+        fill = paintColorOf(theme, disabled_fill) if disabled_fill != nil else Faded(theme, fill)
+        border = paintColorOf(theme, disabled_border) if disabled_border != nil else Faded(theme, border)
     } else {
         automatic: ui.Color = fill
         if wash.a > 0 {
@@ -355,13 +417,18 @@ DrawBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo, part: ui.BoxPart, flat: bo
                 automatic.a = fill.a
             }
         }
-        fill = stateMix(theme, fill, automatic, style.states[.HOVER].fill, style.states[.PRESS].fill, info)
-        border = stateMix(theme, border, border, style.states[.HOVER].border, style.states[.PRESS].border, info)
+        fill = stateMix(theme, fill, automatic, boxStateFill(part, .HOVER), boxStateFill(part, .PRESS), info)
+        border = stateMix(theme, border, border, boxStateBorder(part, .HOVER), boxStateBorder(part, .PRESS), info)
     }
 
     // the outer box of a widget has a ring, a part only when its style gives it one
-    ring: bool = .FOCUSED in info.flags && (info.kind != .PART_BOX || ui.PaintIsSet(style.states[.FOCUS].border))
-    focus: ui.Color = PaintColor(theme, ui.PaintFirst(style.states[.FOCUS].border, {role = .FOCUS})) if ring else {}
+    ring: bool
+    focus: ui.Color
+    if .FOCUSED in info.flags {
+        paint: ^ui.Paint = boxStateBorder(part, .FOCUS)
+        ring = info.kind != .PART_BOX || paint != nil
+        focus = paintColorOf(theme, paint) if paint != nil else theme.focus
+    }
     if style.shadow > 0 && !flat { Shadow(painter, info.rect, radius, style.shadow) }
     if ring && style.ring != .INSIDE {
         around: ui.Rect = ui.RectShrink(info.rect, -2)
@@ -380,37 +447,69 @@ DrawBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo, part: ui.BoxPart, flat: bo
     if ring && style.ring == .INSIDE { RingRounded(painter, info.rect, radius, 2, focus) }
 }
 
+// The states of a text or an icon: of the own style, then of the shared one
 @(private)
-inkOf :: proc(theme: ^Theme, ink: ui.Paint, states: ^[ui.PartState]ui.Paint, info: ^ui.DrawInfo) -> ui.Color {
-    color: ui.Color = PaintColor(theme, ink)
-    if (.ON in info.flags || .SELECTED in info.flags) && ui.PaintIsSet(states[.ON]) { color = PaintColor(theme, states[.ON]) }
-    if .OPEN in info.flags && ui.PaintIsSet(states[.OPEN]) { color = PaintColor(theme, states[.OPEN]) }
-    if .FOCUSED in info.flags && ui.PaintIsSet(states[.FOCUS]) { color = PaintColor(theme, states[.FOCUS]) }
-    if .DISABLED in info.flags {
-        return PaintColor(theme, states[.DISABLED]) if ui.PaintIsSet(states[.DISABLED]) else Faded(theme, color)
+InkStates :: struct { own, base: ^[ui.PartState]ui.Paint }
+
+@(private)
+inkState :: #force_inline proc(states: InkStates, state: ui.PartState) -> (paint: ^ui.Paint) {
+    if states.own != nil { paint = paintSet(&states.own[state]) }
+    if paint == nil && states.base != nil { paint = paintSet(&states.base[state]) }
+    return
+}
+
+@(private)
+inkOf :: proc(theme: ^Theme, ink: ^ui.Paint, states: InkStates, info: ^ui.DrawInfo) -> ui.Color {
+    color: ui.Color = paintColorOf(theme, ink) if ink != nil else theme.text
+    if .ON in info.flags || .SELECTED in info.flags {
+        if paint := inkState(states, .ON); paint != nil { color = paintColorOf(theme, paint) }
     }
-    return stateMix(theme, color, color, states[.HOVER], states[.PRESS], info)
+    if .OPEN in info.flags {
+        if paint := inkState(states, .OPEN); paint != nil { color = paintColorOf(theme, paint) }
+    }
+    if .FOCUSED in info.flags {
+        if paint := inkState(states, .FOCUS); paint != nil { color = paintColorOf(theme, paint) }
+    }
+    if .DISABLED in info.flags {
+        paint: ^ui.Paint = inkState(states, .DISABLED)
+        return paintColorOf(theme, paint) if paint != nil else Faded(theme, color)
+    }
+    return stateMix(theme, color, color, inkState(states, .HOVER), inkState(states, .PRESS), info)
 }
 
 DrawPartText :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
-    style: ui.TextStyle = ui.TextResolve({cast(^ui.TextStyle)info.part.own, cast(^ui.TextStyle)info.part.base}, {face = .REGULAR, ink = {role = .TEXT}})
-    switch style.face {
+    face: ui.PartFace
+    ink: ^ui.Paint
+    states: InkStates
+    if base := cast(^ui.TextStyle)info.part.base; base != nil { face, ink, states.base = base.face, paintSet(&base.ink), &base.states }
+    if own := cast(^ui.TextStyle)info.part.own; own != nil {
+        if own.face != .INHERIT { face = own.face }
+        if paint := paintSet(&own.ink); paint != nil { ink = paint }
+        states.own = &own.states
+    }
+    switch face {
     case .INHERIT, .REGULAR: painter.face = .REGULAR
     case .STRONG: painter.face = .STRONG
     case .ITALIC: painter.face = .ITALIC
     case .MONO, .MONO_STRONG:
         // a painter without a code face draws numbers in the regular one
-        if painter.glue_fonts[.MONO] != 0 { painter.face = .MONO if style.face == .MONO else .MONO_STRONG } else { painter.face = .REGULAR }
+        if painter.glue_fonts[.MONO] != 0 { painter.face = .MONO if face == .MONO else .MONO_STRONG } else { painter.face = .REGULAR }
     }
-    painter.draw_text(painter, info.text, {info.rect.x, info.rect.y}, info.font_size, inkOf(&painter.theme, style.ink, &style.states, info))
+    painter.draw_text(painter, info.text, {info.rect.x, info.rect.y}, info.font_size, inkOf(&painter.theme, ink, states, info))
     painter.face = .REGULAR
 }
 
 DrawPartIcon :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     painter: ^Painter = painterOf(ctx)
-    style: ui.IconStyle = ui.IconResolve({cast(^ui.IconStyle)info.part.own, cast(^ui.IconStyle)info.part.base}, {ink = {role = .TEXT}})
-    ink: ui.Color = inkOf(&painter.theme, style.ink, &style.states, info)
+    paint: ^ui.Paint
+    states: InkStates
+    if base := cast(^ui.IconStyle)info.part.base; base != nil { paint, states.base = paintSet(&base.ink), &base.states }
+    if own := cast(^ui.IconStyle)info.part.own; own != nil {
+        if set := paintSet(&own.ink); set != nil { paint = set }
+        states.own = &own.states
+    }
+    ink: ui.Color = inkOf(&painter.theme, paint, states, info)
     center: ui.Vec2 = ui.RectCenter(info.rect)
     if painter.draw_icon != nil {
         IconAt(painter, IconToLucide(info.icon), center, info.rect.z, ink)

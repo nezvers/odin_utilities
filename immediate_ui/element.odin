@@ -183,7 +183,6 @@ HitKinds :: bit_set[HitKind; u8]
 Decl :: struct {
     id: Id,                         // 0: anonymous (cannot be looked up, no state)
     layout: Layout,
-    floating: Floating,
     absolute: Absolute,
     zoom: f32,                      // 0 or 1: none. Else the children are laid out in logical units (the room they have is the size of this element divided by `zoom`, the origin is its top left corner)
                                     // and everything of them is shown `zoom` times bigger around that corner: drawing (through Style.zoom), hit boxes and UiElementRect are in screen space.
@@ -192,6 +191,7 @@ Decl :: struct {
     aspect_ratio: f32,              // width / height, 0 for none
     hit: HitKinds,
     cursor: Cursor,                 // while the pointer is over it (an interactive element)
+    floating: Floating,
     draw: DrawInfo,                 // what the style gets (rect, id and the interaction flags are filled by the context)
 }
 
@@ -246,15 +246,18 @@ TextData :: struct {
 // ------------------------------------------------------------------------------------------------------------------------
 // What the context keeps of an element during one frame
 
+// The order of the fields is the order of their use: the passes of the layout walk over the children of every element again and again and read only the first lines of the cache of each
+// (up to Decl.absolute). An element is ten lines long, and with the sizes at its end the walks were a third of a frame.
 Element :: struct {
-    id: Id,
-    decl: Decl,
-    is_text: bool,
-    text: TextData,
     size: Vec2,
     min_size: Vec2,
     children_start: i32,            // into Context.children
     children_count: i32,
+    flow_count: i32,                // the children that take room: not the absolute ones
+    is_text: bool,
+    breaks: bool,                   // a text that gets narrower with its container (WORDS, TRUNCATE)
+    decl: Decl,
+    id: Id,
     floating_children: i32,
     parent: i32,
     clip: i32,                      // the element that clips this one, -1 for none
@@ -264,6 +267,7 @@ Element :: struct {
     content_size: Vec2,             // a clipping container: how big its children are together
     transform: Transform,           // the zoom it was placed in (inactive: none): its rect is on the screen, its place and size are in logical units of this
     child_transform: Transform,     // the zoom of its children: the same, or the one of the container when this one is zoomed (a floating child is placed in it)
+    text: TextData,                 // of a text, else what an earlier frame left
 }
 
 @(private)

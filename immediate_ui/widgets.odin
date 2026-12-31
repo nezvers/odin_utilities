@@ -893,8 +893,13 @@ UiCustom :: proc(ctx: ^Context, name: string, draw: StyleProc, size: Size, user:
 // Tags for styles: everything declared until UiPopTag carries the tag (nested tags are all kept, the innermost first, up to DRAW_TAGS).
 //     ui.UiPushTag(&ctx, "danger"); ui.UiButton(&ctx, "Delete"); ui.UiPopTag(&ctx)
 UiPushTag :: proc(ctx: ^Context, name: string) {
+    tagPush(ctx, IdFromString(name))
+}
+
+@(private)
+tagPush :: proc(ctx: ^Context, tag: Id) {
     if ctx.tag_count < len(ctx.tag_stack) {
-        ctx.tag_stack[ctx.tag_count] = IdFromString(name)
+        ctx.tag_stack[ctx.tag_count] = tag
         ctx.tag_count += 1
     }
 }

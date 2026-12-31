@@ -64,6 +64,10 @@ PartEdge :: enum u8 { LEFT, RIGHT, TOP, BOTTOM }
 PartEdges :: bit_set[PartEdge; u8]
 PartFace :: enum u8 { INHERIT, REGULAR, STRONG, ITALIC, MONO, MONO_STRONG }
 
+// The faces as tags ("strong", "italic", "mono"): what a measure proc asks for
+@(private)
+FaceTag :: enum u8 { STRONG, ITALIC, MONO }
+
 // The states of the widget a part belongs to that may have paints of their own; without them the default style mixes them from the normal ones
 PartState :: enum u8 { HOVER, PRESS, FOCUS, ON, DISABLED, OPEN }
 
@@ -288,15 +292,6 @@ IconResolve :: proc(part: IconPart, defaults: IconStyle) -> IconStyle {
     return result
 }
 
-// The layout a box style asks for
-@(private)
-boxLayout :: proc(part: BoxPart, default_width: SizingAxis, default_height: SizingAxis, default_padding: Padding, default_gap: f32) -> Layout {
-    layout: Layout = {size = {default_width, default_height}, padding = default_padding, gap = default_gap, exact = true}
-    if part.base != nil { layoutOver(&layout, part.base) }
-    if part.own != nil { layoutOver(&layout, part.own) }
-    return layout
-}
-
 // What a style says about the layout, over what is there
 @(private)
 layoutOver :: proc(layout: ^Layout, over: ^BoxStyle) {
@@ -440,15 +435,23 @@ UiContainer :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^
 // UiContainer without the close at the end of the block: an ElementClose has to follow its children
 UiContainerOpen :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil, size: Size = {}) -> bool {
     owner, flags := partScope(ctx)
-    layout: Layout = boxLayout({style, base}, {}, {}, {}, 0)
+    id: Id = UiId(ctx, name) if name != "" else 0
+    element: ^Element = elementTake(ctx)
+    if element == nil { return false }
+    // written where it stays (elementTake)
+    decl: ^Decl = &element.decl
+    decl^ = {}
+    decl.id = id
+    layout: ^Layout = &decl.layout
+    layout.exact = true
+    if base != nil { layoutOver(layout, base) }
+    if style != nil { layoutOver(layout, style) }
     if size.width != {} { layout.size.width = size.width }
     if size.height != {} { layout.size.height = size.height }
-    return ElementOpen(ctx, {
-        id = UiId(ctx, name) if name != "" else 0,
-        layout = layout,
-        absolute = boxAbsolute({style, base}),
-        draw = {kind = .PART_BOX, name = IdSplitName(name), flags = flags, part = {owner, style, base}},
-    })
+    decl.absolute = boxAbsolute({style, base})
+    decl.draw.kind, decl.draw.name, decl.draw.flags = .PART_BOX, IdSplitName(name), flags
+    decl.draw.part = {owner, style, base}
+    return elementOpened(ctx, element)
 }
 
 UiContainerEnd :: proc(ctx: ^Context, name: string, style: ^BoxStyle = nil, base: ^BoxStyle = nil, size: Size = {}) {
@@ -479,12 +482,12 @@ UiText :: proc(ctx: ^Context, name: string, text: string, style: ^TextStyle = ni
     tags: int = ctx.tag_count
     switch face {
     case .INHERIT, .REGULAR:
-    case .STRONG: UiPushTag(ctx, "strong")
-    case .ITALIC: UiPushTag(ctx, "italic")
-    case .MONO: UiPushTag(ctx, "mono")
+    case .STRONG: tagPush(ctx, ctx.face_tags[.STRONG])
+    case .ITALIC: tagPush(ctx, ctx.face_tags[.ITALIC])
+    case .MONO: tagPush(ctx, ctx.face_tags[.MONO])
     case .MONO_STRONG:
-        UiPushTag(ctx, "mono")
-        UiPushTag(ctx, "strong")
+        tagPush(ctx, ctx.face_tags[.MONO])
+        tagPush(ctx, ctx.face_tags[.STRONG])
     }
     TextOpen(ctx, text, {font_size = size, wrap = wrap, align = text_align, kind = .PART_TEXT, part = {owner, style, base}, margin = margin, flags = flags})
     ctx.tag_count = tags
@@ -530,24 +533,28 @@ WIDGET_GAP :: f32(6)
 @(deferred_in = UiWidgetEnd)
 UiWidget :: proc(ctx: ^Context, widget: ^WidgetPart, box: BoxPart) -> bool {
     metrics: ^Metrics = &ctx.style.metrics
-    layout: Layout = boxLayout(box, widget.fallback.width, widget.fallback.height, {metrics.padding.x, metrics.padding.x, 0, 0}, WIDGET_GAP)
+    element: ^Element = elementTake(ctx)
+    if element == nil { return false }
+    decl: ^Decl = &element.decl
+    decl^ = {}
+    decl.id = widget.id
+    layout: ^Layout = &decl.layout
+    layout.size, layout.padding, layout.gap, layout.exact = widget.fallback, {metrics.padding.x, metrics.padding.x, 0, 0}, WIDGET_GAP, true
+    if box.base != nil { layoutOver(layout, box.base) }
+    if box.own != nil { layoutOver(layout, box.own) }
     if widget.size.width != {} { layout.size.width = widget.size.width }
     if widget.size.height != {} { layout.size.height = widget.size.height }
     // a row that takes the width of its list: a long label must not make the list wider than its place
     layout.narrow = layout.size.width.kind == .GROW || layout.size.width.kind == .PERCENT
-    flags: Flags = widget.flags
-    if widget.disabled || ctx.disabled_depth > 0 { flags += {.DISABLED} }
-    return ElementOpen(ctx, {
-        id = widget.id,
-        layout = layout,
-        absolute = boxAbsolute(box),
-        hit = {} if widget.disabled || widget.passive else (HitKinds{.INTERACTIVE, .NO_FOCUS} if widget.no_focus else HitKinds{.INTERACTIVE}),
-        cursor = widget.cursor,
-        draw = {
-            kind = widget.kind, name = widget.name, text = widget.text, font_size = metrics.font_size, flags = flags, part = {widget.id, box.own, box.base},
-            value = widget.value, actual = widget.actual, minimum = widget.minimum, maximum = widget.maximum,
-        },
-    })
+    decl.absolute = boxAbsolute(box)
+    if !widget.disabled && !widget.passive { decl.hit = {.INTERACTIVE, .NO_FOCUS} if widget.no_focus else {.INTERACTIVE} }
+    decl.cursor = widget.cursor
+    draw: ^DrawInfo = &decl.draw
+    draw.kind, draw.name, draw.text, draw.font_size, draw.flags = widget.kind, widget.name, widget.text, metrics.font_size, widget.flags
+    if widget.disabled || ctx.disabled_depth > 0 { draw.flags += {.DISABLED} }
+    draw.part = {widget.id, box.own, box.base}
+    draw.value, draw.actual, draw.minimum, draw.maximum = widget.value, widget.actual, widget.minimum, widget.maximum
+    return elementOpened(ctx, element)
 }
 
 UiWidgetEnd :: proc(ctx: ^Context, widget: ^WidgetPart, box: BoxPart) {

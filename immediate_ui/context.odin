@@ -19,6 +19,7 @@ package ui
 import hm "core:container/handle_map"
 import "core:fmt"
 import "core:math"
+import "core:mem"
 
 // The memory of a context, sized by the user. `ELEMENTS` is the most elements (a widget is one or two, a text line is one) in a frame,
 // `COMMANDS` the most things to draw, `LINES` the most wrapped text lines, `TEXT` the bytes UiFormat may use in a frame.
@@ -88,6 +89,9 @@ Context :: struct {
     measure_cache: MeasureCache,                    // sizes of texts already measured (measure.odin)
     roots: [UI_MAX_ROOTS]Root,
     root_count: int,
+    aspect_count: int,              // the elements of the frame with an aspect ratio: without any their passes are left out
+    placed_id: Id,                  // while the elements get their places: the widget whose parts are drawn, and its state
+    placed_state: ^WidgetState,
 
     // widgets that remember something between frames
     states: hm.Static_Handle_Map(UI_STATES, WidgetState, StateHandle),
@@ -118,6 +122,7 @@ Context :: struct {
     press_position: Vec2,           // where the last press was (a drag starts some pixels from it)
     tag_stack: [16]Id,
     tag_count: int,
+    face_tags: [FaceTag]Id,         // the names of the faces as tags, for the texts of layout functions
     section: u8,                    // the section that is open: every element declared now carries its number to the style, which may have a theme of its own for it (default_style/theme_section.odin). 0: none
     section_count: int,             // how many the frame has so far
     section_depth: int,
@@ -164,6 +169,7 @@ UiInit :: proc(ctx: ^Context, storage: ^Storage($E, $C, $L, $T), measure: Measur
     ctx.lines = storage.lines[:]
     ctx.text_buffer = storage.text[:]
     ctx.measure = measure
+    ctx.face_tags = {.STRONG = IdFromString("strong"), .ITALIC = IdFromString("italic"), .MONO = IdFromString("mono")}
     ctx.user = user
     ctx.culling = true
 }
@@ -193,6 +199,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.split_count = 0
     ctx.split_lost = 0
     ctx.root_count = 0
+    ctx.aspect_count = 0
     ctx.problems = {}
     ctx.overflow = false
     ctx.activate = false
@@ -206,9 +213,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.dropdown_picked = 0
     ctx.reveal = ctx.reveal_next
     ctx.reveal_next = false
-    for i in 0 ..< len(ctx.element_slots) {
-        ctx.element_slots[i] = 0
-    }
+    mem.zero_slice(ctx.element_slots)
 
     // the pointer of this frame against the layout of the last one
     hoverUpdate(ctx)
