@@ -321,18 +321,18 @@ ServeJob :: struct {
 // Loads the built page of `directory` (it has an index.html) in Firefox on the phone and says whether it started. report: what happened (the console lines of Firefox when it did not).
 // A page that never started may be held back by the first run screens of a Firefox whose profile was cleared (a VIEW intent does not come to the front then): they are closed
 // once and the page is tried again, so the check does not depend on `firefox-install` having been run since the last reset.
-AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS, stored: Page_Baseline = {}) -> (passed: bool, report: string, measured: Page_Baseline) {
-    passed, report, measured = androidPageCheckOnce(adb, device, directory, picture, min_colors, stored)
+AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string, picture := "", min_colors := PAGE_MIN_COLORS, stored: Page_Baseline = {}, touch := false) -> (passed: bool, report: string, measured: Page_Baseline) {
+    passed, report, measured = androidPageCheckOnce(adb, device, directory, picture, min_colors, stored, touch)
     if !passed && strings.has_prefix(report, "the page did not") {
         if failed := AndroidFirefoxFirstRun(adb, device); failed == "" {
-            again, again_report, again_measured := androidPageCheckOnce(adb, device, directory, picture, min_colors, stored)
+            again, again_report, again_measured := androidPageCheckOnce(adb, device, directory, picture, min_colors, stored, touch)
             if again { return again, fmt.tprintf("%s (after closing the first run screens of Firefox)", again_report), again_measured }
         }
     }
     return
 }
 
-androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: string, picture: string, min_colors: int, stored: Page_Baseline) -> (passed: bool, report: string, measured: Page_Baseline) {
+androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: string, picture: string, min_colors: int, stored: Page_Baseline, touch: bool) -> (passed: bool, report: string, measured: Page_Baseline) {
     if !AndroidFirefoxThere(adb, device) { return false, "Firefox is not on the phone (odin run tool/cross_dev -- android firefox-install)", {} }
     if !os.exists(fmt.tprintf("%s/index.html", directory)) { return false, fmt.tprintf("%s has no index.html: build the page first", directory), {} }
     wrapper_path: string = fmt.tprintf("%s/%s", directory, PAGE_CHECK_FILE)
@@ -375,7 +375,7 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
         time.sleep(200 * time.Millisecond)
         switch sync.atomic_load(&said.state) {
         case 1:
-            if min_colors <= 0 && stored.share <= 0 && stored.cells == 0 && picture == "" { return true, "the page started in Firefox on the phone", {} }
+            if min_colors <= 0 && stored.share <= 0 && stored.cells == 0 && picture == "" && !touch { return true, "the page started in Firefox on the phone", {} }
             // a few frames of the page first: a picture taken at the first frame shows the browser's flash, not the page
             time.sleep(3 * time.Second)
             path: string = picture if picture != "" else fmt.tprintf("%s/odin_page_%d.png", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
@@ -389,7 +389,13 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
             if now.share < stored.share { return false, fmt.tprintf("the page draws less than before: %.4f of its area is not background, the stored value needs %.4f", now.share, stored.share), now }
             kept: f32 = PageCellsKept(stored.cells, now.cells)
             if kept < PAGE_CELLS_KEPT { return false, fmt.tprintf("the page draws in fewer places than before: %.2f of the cells that had ink still have it, %.2f needed", kept, f32(PAGE_CELLS_KEPT)), now }
-            return true, fmt.tprintf("the page started in Firefox on the phone; %d or more colours, %.4f of the area drawn, %.2f of the stored cells", colors, now.share, kept), now
+            summary: string = fmt.tprintf("the page started in Firefox on the phone; %d or more colours, %.4f of the area drawn, %.2f of the stored cells", colors, now.share, kept)
+            if touch {
+                touched, said_touch := AndroidTouchMenu(adb, device, path)
+                if !touched { return false, said_touch, now }
+                summary = fmt.tprintf("%s; %s", summary, said_touch)
+            }
+            return true, summary, now
         case 2: return false, "the page did not set window.odinStarted in time (Firefox on the phone)", {}
         }
     }

@@ -7,7 +7,7 @@
 //   odin run demo_kit/tool/web -- --goldens            (the first screen of the pages of PICTURED has to look as the stored picture; --update-golden writes them)
 //   odin run demo_kit/tool/web -- meshoptimizer --chooser [--browser firefox]   (clicks the open button of a page in a browser and answers its file chooser; CHOOSERS)
 //   odin run demo_kit/tool/web -- --all --pictures web_demos/pictures      (checks, and saves <folder>/<library>.png of each page to look at)
-//   odin run demo_kit/tool/web -- --all --phone                         (loads each page in Firefox on the Android phone over the cable: it has to start and draw at least half of what phone_pages.txt stores; --update-phone writes that file)
+//   odin run demo_kit/tool/web -- --all --phone                         (loads each page in Firefox on the Android phone over the cable: it has to start and draw at least half of what phone_pages.txt stores; --update-phone writes that file; --touch also taps the demo menu of the page with a finger event and wants the list to open and the demo to change)
 //
 // The desktop demo (demo_karl2d) runs its own loop, which a page cannot: this writes the small package with init, step and shutdown that web_build
 // needs into web_demos/<library>/ (git ignored) and builds it; the page is web_demos/<library>/bin/web, serve it with `odin run web_file_server/tool -- <that folder> --open`.
@@ -59,7 +59,7 @@ main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     libraries: [dynamic]string
     odin_arguments: [dynamic]string
-    all, list, check, scripts, goldens, update_golden, chooser, phone, update_phone: bool
+    all, list, check, scripts, goldens, update_golden, chooser, phone, update_phone, touch: bool
     browser: Maybe(browser_drive.Browser)
     pictures: string
     arguments: []string = os.args[1:]
@@ -71,6 +71,7 @@ main :: proc() {
         case "--scripts": scripts, check = true, true
         case "--chooser": chooser = true
         case "--phone": phone = true
+        case "--touch": phone, touch = true, true
         case "--update-phone": phone, update_phone = true, true
         case "--goldens": goldens, check = true, true
         case "--update-golden": goldens, check, update_golden = true, true, true
@@ -157,7 +158,7 @@ main :: proc() {
             flat_name: string = config.source_directory[len(OUTPUT) + 1:]
             stored: cross.Page_Baseline = phoneShareOf(phone_shares[:], flat_name)
             if update_phone { stored = {} } else { stored.share *= PHONE_SHARE_KEPT }
-            ok, report, share := cross.AndroidPageCheck(phone_link.adb, phone_device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory, stored = stored)
+            ok, report, share := cross.AndroidPageCheck(phone_link.adb, phone_device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory, stored = stored, touch = touch)
             if ok {
                 fmt.printfln("ok   %-20s phone: %s", library, report)
                 phoneShareSet(&phone_shares, flat_name, share)
