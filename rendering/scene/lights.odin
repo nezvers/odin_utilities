@@ -7,9 +7,10 @@ package render_scene
 
 import "core:math"
 
-LIGHTS_MAX :: 8
+LIGHTS_MAX :: 64   // 1 + 3 * 64 texels fit the 256 texel wide row
 LIGHTS_ROW :: SKY_HEIGHT - 1
 LIGHTS_TEXELS :: 1 + 3 * LIGHTS_MAX
+#assert(LIGHTS_TEXELS <= SKY_WIDTH)
 
 Light :: struct {
     position:  Vec3,
