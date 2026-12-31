@@ -35,6 +35,9 @@ odin run ../web_build/demo_karl2d/build_web -- -o:size      (from ../web_build/)
 odin run tool -- ../web_build/demo_karl2d/game/bin/web --open
 ```
 
+## On an Android phone
+The server also runs on the phone (tried 2026-12-31 over Wi-Fi): build the tool for Linux ARM64 (`odin run ../cross_platform_development/tool/cross_dev -- linux-build --arch arm64 web_file_server/tool <out>`, from odin_utilities), copy it and the folder to serve with `cross_dev android put`, and start it in Termux through `grun` with `--any --port 8099`. Another computer on the same network then opens `http://<phone address>:8099/`.
+
 ## Tests
 `odin test . -strict-style -vet`. The tests use real sockets on the loopback address with a free port: files and folders, a wasm larger than one chunk byte for byte,
 404/403/405/400, HEAD, an idle connection next to a normal one, isolation headers.
