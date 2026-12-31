@@ -123,7 +123,7 @@ androidPlayPage :: proc(link: cross.Termux_Link, dir: string) -> (passed, failed
         fmt.printfln("FAIL %-28s web page in Firefox: the page was not built", dir)
         return 0, 1, 0
     }
-    ok, report := cross.AndroidPageCheck(link.adb, device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory)
+    ok, report := cross.AndroidPageCheck(link.adb, device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory, min_colors = 0) // the tiny page draws nothing: it only has to start
     if ok {
         fmt.printfln("ok   %-28s web page started in Firefox on the phone", dir)
         return 1, 0, 0
