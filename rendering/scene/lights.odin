@@ -20,6 +20,7 @@ Light :: struct {
     direction: Vec3,       // a spot's axis, from the light toward where it shines (normalized by `LightTexels`)
     inner:     f32,        // spot cone half angles in radians: full inside `inner`, none beyond `outer`; outer 0: a point light
     outer:     f32,
+    shadow:    bool,       // asks for shadows (light_shadow.odin): the few nearest of these get a depth view or six
 }
 
 // With more than TILES_MIN_LIGHTS the drawers also write a mask of the lights that reach each square tile of the screen (`LightTilesMake`,
