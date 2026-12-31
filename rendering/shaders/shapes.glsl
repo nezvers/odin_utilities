@@ -136,7 +136,9 @@ float r_light_shadow(int i, vec3 world, vec3 N, vec3 to_light, float dist, bool 
 	vec3 ndc = clip.xyz / clip.w;
 	if (any(greaterThan(abs(ndc.xy), vec2(1.0)))) { return 1.0; }
 	ivec2 origin = ivec2((view - (view / R_LIGHT_SHADOW_COLUMNS) * R_LIGHT_SHADOW_COLUMNS) * R_LIGHT_SHADOW_SIZE, (view / R_LIGHT_SHADOW_COLUMNS) * R_LIGHT_SHADOW_SIZE);
-	return R_LIGHT_SHADOW_TAP(ndc.xy * 0.5 + 0.5, ndc.z * 0.5 + 0.5, origin, R_LIGHT_SHADOW_SIZE);
+	// the distance from the light of the moved pixel, for a map that stores distances (Karl2D's) instead of depths
+	float ref_dist = length(p - (world + to_light * dist));
+	return R_LIGHT_SHADOW_TAP(ndc.xy * 0.5 + 0.5, ndc.z * 0.5 + 0.5, ref_dist, origin, R_LIGHT_SHADOW_SIZE);
 }
 #endif
 

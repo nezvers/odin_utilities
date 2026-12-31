@@ -105,6 +105,32 @@ float r_layer_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	return textureLod(shadow_map, vec3((clamp(uv, edge, 1.0 - edge) + quadrant) * sun_shadow_info.z, ref), 0.0);
 }
 
+#if !defined(KIND_MODEL)
+// The shadows of the local lights (rendering/scene light_shadow.odin): the views' distances from the light, copied side by side into the
+// emissive map (a float target, row 0 on top, 0 where nothing was drawn); a manual compare of the four texels around the pixel, weighted
+// bilinearly, since a layer texture is no comparison sampler. `dist` is the distance of the moved pixel from the light.
+#define R_LIGHT_SHADOW_TAP r_light_tap
+float r_light_lit(ivec2 at, ivec2 origin, int size, float dist, float bias) {
+	float stored = texelFetch(emissive_tex, origin + clamp(at, ivec2(0), ivec2(size - 1)), 0).r;
+	return (stored <= 0.0 || dist <= stored + bias) ? 1.0 : 0.0;
+}
+float r_light_tap(vec2 uv, float ref, float dist, ivec2 origin, int size) {
+#ifdef R_LIGHT_ATLAS_UP
+	// rows count from the bottom of the atlas: the view's tile is mirrored with it
+	origin.y = textureSize(emissive_tex, 0).y - size - origin.y;
+	vec2 p = uv * float(size) - 0.5;
+#else
+	vec2 p = vec2(uv.x, 1.0 - uv.y) * float(size) - 0.5;
+#endif
+	ivec2 at = ivec2(floor(p));
+	vec2 f = p - floor(p);
+	float bias = 0.01 + 0.004 * dist;
+	float a = mix(r_light_lit(at, origin, size, dist, bias), r_light_lit(at + ivec2(1, 0), origin, size, dist, bias), f.x);
+	float b = mix(r_light_lit(at + ivec2(0, 1), origin, size, dist, bias), r_light_lit(at + ivec2(1, 1), origin, size, dist, bias), f.x);
+	return mix(a, b, f.y);
+}
+#endif
+
 float r_shadow_pcf(vec2 uv, float ref, float scale, ivec2 origin, int size);
 
 // r_shadow_cascade of shapes.glsl on the layer's cascade c: `pcf` false is SIMPLE's single tap with its offset of one texel
@@ -162,15 +188,28 @@ bool r_layer_shadow(vec3 world, vec3 N, float n_dot_l, out float value) {
 
 #if defined(R_LAYER_CASTER)
 void main() {
+#if defined(R_LIGHT_VIEW)
+	// the view of a local light: the camera is the light, the colour is the distance of the surface from it
+	vec3 light_pos = camera_position.xyz;
+	float light_dist = length(v_world - light_pos);
+#endif
 #if defined(KIND_SPHERE) || defined(KIND_CAPSULE)
+#if defined(R_LIGHT_VIEW)
+	vec3 rd = (v_world - light_pos) / max(light_dist, 1e-6);
+#else
 	vec3 rd = -sun_direction.xyz;
+#endif
 #if defined(KIND_CAPSULE)
 	float extent = v_params.x + v_params.y;
 #else
 	float extent = v_params.x;
 #endif
 	// from outside of the proxy box: without culling its back faces are drawn too
+#if defined(R_LIGHT_VIEW)
+	vec3 ro = light_pos;
+#else
 	vec3 ro = v_world - rd * (4.0 * extent);
+#endif
 	float t;
 	float coverage;
 #if defined(KIND_CAPSULE)
@@ -184,8 +223,15 @@ void main() {
 	}
 	vec4 clip = view_proj * vec4(ro + t * rd, 1.0);
 	gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
+#if defined(R_LIGHT_VIEW)
+	light_dist = t;
 #endif
+#endif
+#if defined(R_LIGHT_VIEW)
+	frag_color = vec4(light_dist);
+#else
 	frag_color = vec4(0.0);
+#endif
 }
 #else
 void main() {

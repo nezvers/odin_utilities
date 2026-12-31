@@ -28,6 +28,8 @@ LightShadowView :: struct {
     clip:  matrix[4, 4]f32,   // world to clip (OpenGL depth range)
     light: int,
     face:  int,               // 0 for a spot
+    axis:  Vec3,              // the way the view looks
+    fov:   f32,               // its full angle (radians)
 }
 
 LightShadows :: struct {
@@ -89,16 +91,21 @@ LightShadowFit :: proc "contextless" (frame: Frame) -> (shadows: LightShadows) {
         shadows.first[i] = shadows.count
         if spot {
             fov: f32 = min(2 * l.outer + 0.05, 160 * math.PI / 180)
-            shadows.views[shadows.count] = {clip = LightViewMatrix(l.position, l.direction, fov, l.range), light = i}
+            shadows.views[shadows.count] = {clip = LightViewMatrix(l.position, l.direction, fov, l.range), light = i, axis = l.direction, fov = fov}
             shadows.count += 1
         } else {
             for face in 0 ..< 6 {
-                shadows.views[shadows.count] = {clip = LightViewMatrix(l.position, axes[face], LIGHT_SHADOW_CUBE_FOV, l.range), light = i, face = face}
+                shadows.views[shadows.count] = {clip = LightViewMatrix(l.position, axes[face], LIGHT_SHADOW_CUBE_FOV, l.range), light = i, face = face, axis = axes[face], fov = LIGHT_SHADOW_CUBE_FOV}
                 shadows.count += 1
             }
         }
     }
     return
+}
+
+// The "up" that LightViewMatrix uses for a view along `axis`: the layer's camera takes it to build the same basis
+LightViewUp :: proc "contextless" (axis: Vec3) -> Vec3 {
+    return {0, 0, 1} if abs(normalize(axis).y) > 0.99 else {0, 1, 0}
 }
 
 // The view of a view index in the depth map, as its first texel

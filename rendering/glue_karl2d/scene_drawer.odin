@@ -14,6 +14,7 @@ package render_karl2d
 // (`SceneInputs.models`, scene_models.odin), and the caller draws its own things after the opaque and after the transparent shapes
 // (`SceneInputs.hook`).
 
+import "core:math"
 import "core:slice"
 import "core:strings"
 import "core:time"
@@ -105,6 +106,10 @@ SceneDrawer :: struct {
     shaders:     [rscene.Kind]k2.R3d_Shader,
     sky:         k2.R3d_Shader,
     casters:     [rscene.Kind]k2.R3d_Shader,
+    light_casters: [rscene.Kind]k2.R3d_Shader,  // the casters into a local light's view: R_LIGHT_VIEW, the colour is the distance from the light
+    light_view:  RenderTarget,                  // one view of a light (R32F, LIGHT_SHADOW_SIZE square), copied into the atlas
+    light_atlas: RenderTarget,                  // the views side by side (rscene.LightShadowOrigin), the shapes read it as their emissive map
+    light_shadowed: bool,                       // the last SceneDraw drew views
     depths:      [rscene.Kind]k2.R3d_Shader,   // the prepass of the ambient occlusion: the shape shaders with R_DEPTH_ONLY
     ao:          AmbientOcclusion,
     ao_ok:       bool,
@@ -149,7 +154,7 @@ SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
     hlsl_body: string = strings.concatenate({hlsl[:hlsl_at], rshaders.LIGHTING_HLSL, hlsl[hlsl_at + len(LIGHTING_MARKER):]}, context.temp_allocator)
     shader :: proc(define, glsl_body, hlsl_body: string) -> (k2.R3d_Shader, bool) {
         return k2.r3d_shader_create({
-            glsl = strings.concatenate({define, glsl_body}, context.temp_allocator),
+            glsl = strings.concatenate({"#define R_LIGHT_ATLAS_UP\n" if LIGHT_TILES_FLIP else "", define, glsl_body}, context.temp_allocator),
             hlsl = strings.concatenate({define, hlsl_body}, context.temp_allocator),
             instance_texels = SCENE_INSTANCE_TEXELS,
         })
@@ -165,6 +170,8 @@ SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
     for kind in rscene.Kind {
         ok: bool
         r.casters[kind], ok = shader(strings.concatenate({"#define R_LAYER_CASTER\n", SCENE_KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
+        if !ok { return false }
+        r.light_casters[kind], ok = shader(strings.concatenate({"#define R_LAYER_CASTER\n#define R_LIGHT_VIEW\n", SCENE_KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
         if !ok { return false }
         r.depths[kind], ok = shader(strings.concatenate({"#define R_DEPTH_ONLY\n", SCENE_KIND_DEFINES[kind]}, context.temp_allocator), glsl_body, hlsl_body)
         if !ok { return false }
@@ -241,6 +248,11 @@ SceneDrawerUnload :: proc(r: ^SceneDrawer) {
     for shader in r.depths {
         if shader != {} { k2.r3d_shader_destroy(shader) }
     }
+    for shader in r.light_casters {
+        if shader != {} { k2.r3d_shader_destroy(shader) }
+    }
+    TargetUnload(&r.light_view)
+    TargetUnload(&r.light_atlas)
     AoUnload(&r.ao)
     OverlaysUnload(&r.edges)
     OverlaysUnload(&r.overlays)
@@ -281,6 +293,7 @@ sceneDrawKind :: proc(r: ^SceneDrawer, kind: rscene.Kind, instances: []rscene.In
     // the atlas is read with texel fetches; a NEAREST sampler also keeps the float texture complete in WebGL without float filtering
     material.albedo = r.ibl
     material.nearest = true
+    if r.light_shadowed { material.emissive_map = r.light_atlas.texture.texture }
     // impostor boxes from the inside too (the eye may sit in one), mesh triangles from both sides; a cube only from the front, as
     // raylib's drawer: without a depth prepass (no MSAA, no float target) its back faces were shaded too, and the Karl2D GL scene took
     // about 1 ms more on a Steam Deck than with the prepass. A transparent cube too: the official renderer's cube_pipeline_xp culls its
@@ -337,6 +350,43 @@ sceneDrawShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, models: []SceneM
     }
     k2.r3d_shadow_end()
     return true
+}
+
+// The views of the lights' shadows (rscene.LightShadowFit): every opaque shape once per view, drawn by a scene of the layer whose camera is the
+// light (a perspective view, the casters write their distance from it), copied into the atlas side by side. Models neither cast nor receive.
+@(private)
+sceneDrawLightShadows :: proc(r: ^SceneDrawer, scene: ^rscene.Scene, frame: rscene.Frame, s: rscene.LightShadows) {
+    for v in 0 ..< s.count {
+        view: rscene.LightShadowView = s.views[v]
+        light: rscene.Light = frame.lights[view.light]
+        camera: k2.R3d_Camera = {
+            position = light.position, target = light.position + view.axis, up = rscene.LightViewUp(view.axis),
+            fov_y_degrees = view.fov * 180 / math.PI, near = rscene.LIGHT_SHADOW_NEAR, far = light.range,
+        }
+        k2.set_render_texture(r.light_view.texture)
+        k2.clear({0, 0, 0, 0})
+        k2.r3d_begin_scene(camera, k2.r3d_environment_default())
+        for kind in rscene.Kind {
+            opaque, _ := rscene.SceneInstances(scene, kind)
+            if len(opaque) == 0 { continue }
+            material: k2.R3d_Material = k2.r3d_material_default()
+            material.shader = r.light_casters[kind]
+            material.unlit = true
+            material.double_sided = true
+            mesh: k2.R3d_Mesh = r.triangle if kind == .TRIANGLE else r.cube
+            k2.r3d_draw_buffer(mesh, material, r.opaque[kind], len(opaque))
+        }
+        k2.r3d_end_scene()
+        origin: [2]int = rscene.LightShadowOrigin(v)
+        k2.set_render_texture(r.light_atlas.texture)
+        k2.draw_texture_rect(r.light_view.texture.texture, {0, 0, rscene.LIGHT_SHADOW_SIZE, rscene.LIGHT_SHADOW_SIZE}, {f32(origin.x), f32(origin.y)})
+    }
+    k2.set_render_texture(nil)
+}
+
+// The last `SceneDraw` drew shadow views for lights
+SceneLightShadows :: proc(r: ^SceneDrawer) -> bool {
+    return r.light_shadowed
 }
 
 // Waits until the GPU finished the frame sent before (for timing)
@@ -469,8 +519,21 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     }
     // the local lights are a row of the atlas, written every frame
     tiles: rscene.LightTiles = rscene.LightTilesMake(frame, width, height, LIGHT_TILES_FLIP, light_tile_texels[:])
-    lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame, tiles)
+    light_shadows: rscene.LightShadows = rscene.LightShadowFit(frame)
+    if light_shadows.count > 0 {
+        size: int = rscene.LIGHT_SHADOW_SIZE
+        rows: int = (rscene.LIGHT_SHADOW_VIEWS_MAX + rscene.LIGHT_SHADOW_COLUMNS - 1) / rscene.LIGHT_SHADOW_COLUMNS
+        if !TargetFit(&r.light_view, size, size, .R_32_Float) || !TargetFit(&r.light_atlas, size * rscene.LIGHT_SHADOW_COLUMNS, size * rows, .R_32_Float) {
+            light_shadows = {}
+        }
+    }
+    r.light_shadowed = light_shadows.count > 0
+    lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame, tiles, r.light_shadowed)
     k2.update_texture(r.ibl, slice.to_bytes(lights[:]), {0, rscene.LIGHTS_ROW, rscene.LIGHTS_TEXELS, 1})
+    if r.light_shadowed {
+        shadow_texels: [rscene.LIGHT_SHADOW_TEXELS][4]f32 = rscene.LightShadowTexels(light_shadows)
+        k2.update_texture(r.ibl, slice.to_bytes(shadow_texels[:]), {rscene.LIGHT_SHADOW_TEXEL0, rscene.LIGHTS_ROW, rscene.LIGHT_SHADOW_TEXELS, 1})
+    }
     if tiles.size > 0 {
         k2.update_texture(r.ibl, slice.to_bytes(light_tile_texels[:rscene.SKY_WIDTH * tiles.grid_h]), {0, rscene.TILES_ROW, rscene.SKY_WIDTH, f32(tiles.grid_h)})
     }
@@ -548,6 +611,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         }
         inputs.hook.draw(inputs.hook.data, depth_view)
     }
+    if r.light_shadowed { sceneDrawLightShadows(r, scene, frame, light_shadows) }
     k2.set_render_texture(r.tone.scene.texture if hdr else r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target (both are the size of the view)
     if environment.shadow.mode != .Off && !sceneDrawShadows(r, scene, models, model_count, camera, environment) { environment.shadow = {} }

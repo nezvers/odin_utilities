@@ -132,7 +132,7 @@ float r_hardware_tap(vec2 uv, float ref, ivec2 origin, int size) {
 	return textureLod(u_shadow, vec3(p, ref), 0.0);
 }
 #define R_LIGHT_SHADOW_TAP r_light_tap
-float r_light_tap(vec2 uv, float ref, ivec2 origin, int size) {
+float r_light_tap(vec2 uv, float ref, float dist, ivec2 origin, int size) {
 	float edge = 0.5 / float(size);
 	vec2 p = (clamp(uv, edge, 1.0 - edge) * float(size) + vec2(origin)) / vec2(textureSize(u_light_map, 0));
 	return textureLod(u_light_map, vec3(p, ref), 0.0);
