@@ -32,13 +32,15 @@ demo_scene: kit.Demo = {
     finit = finit,
     update = update,
     draw = draw,
-    script = measure_script when R_MEASURE else script,
+    script = measure_script_lamp when LAMP_MEASURE else measure_script when R_MEASURE else script,
 }
 
 @(private = "package")
 R_MEASURE :: #config(R_MEASURE, false)
 LIGHTS_STRESS_RANGE :: #config(LIGHTS_STRESS_RANGE, 2.5)   // their reach: the smaller, the fewer overlap
 LIGHTS_TILES_OFF :: #config(LIGHTS_TILES_OFF, false)       // measure only: the plain loop over every light
+LAMP_MEASURE :: #config(LAMP_MEASURE, false)   // measure only (with R_MEASURE's defines): the lamp's shadows off and on in turns, `CastMeasure`
+LAMP_WALK :: #config(LAMP_WALK, false)       // with it the Adventurer keeps walking (the light views are drawn every frame), else he stands (they are kept)
 LIGHTS_STRESS :: #config(LIGHTS_STRESS, 0)   // measure only: this many small lights in the frame (at most LIGHTS_MAX)
 
 Vec3 :: rscene.Vec3
@@ -133,6 +135,7 @@ State :: struct {
     dragging:    bool,
     drawn:       int,              // frames drawn by the drawer
     measure:     rscene.Measure,
+    lamp_measure: rscene.CastMeasure,
     measuring:   bool,
     models:      [SCENE_MODELS]SceneModelData,
     animated:    rgltf.Model,      // the Adventurer as rendering/gltf reads it, for its animation
@@ -406,7 +409,15 @@ draw :: proc(ctx: ^kit.Context) {
         place_count += 1
     }
     view: rscene.View = {eye = basis.eye, right = basis.right, up = basis.up, back = -basis.forward, fov = state.camera.fov, near = NEAR, far = FAR}
-    timed: bool = state.measuring && rscene.MeasureBegin(&state.measure, &state.settings)
+    timed: bool = false
+    when LAMP_MEASURE {
+        if state.measuring {
+            state.lamp, state.walk_hold = true, !LAMP_WALK
+            timed = rscene.CastMeasureBegin(&state.lamp_measure, &state.lamp_shadow)
+        }
+    } else {
+        timed = state.measuring && rscene.MeasureBegin(&state.measure, &state.settings)
+    }
     state.frame = rscene.FrameMake(view, state.settings, &state.sky)
     if LIGHTS_TILES_OFF { state.frame.light_tiles_off = true }
     if state.lamp {
@@ -434,12 +445,12 @@ draw :: proc(ctx: ^kit.Context) {
         if timed {
             // what was queued before is not counted, the GPU work of the render is
             scene_drawer.wait()
-            state.measure.start = time.tick_now()
+            when LAMP_MEASURE { state.lamp_measure.start = time.tick_now() } else { state.measure.start = time.tick_now() }
         }
         native, flipped := scene_drawer.render(inputs, int(ctx.screen.x), int(ctx.screen.y), BACKGROUND)
         if timed {
             scene_drawer.wait()
-            rscene.MeasureEnd(&state.measure, int(ctx.screen.x), int(ctx.screen.y))
+            when LAMP_MEASURE { rscene.CastMeasureEnd(&state.lamp_measure) } else { rscene.MeasureEnd(&state.measure, int(ctx.screen.x), int(ctx.screen.y)) }
         }
         kit.TextureUnload(ctx, state.texture)
         state.texture = kit.TextureWrap(ctx, native, flipped)
@@ -741,6 +752,18 @@ script: []kit.Step = {
 }
 
 // The measure (rendering/scene measure.odin) on this scene: the warm frames run the defaults (AUTO decides the AO resolution), then the cases
+measure_script_lamp: []kit.Step = {
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ready() && scene_drawer.wait != nil }, "the scene drawer started and can wait for the GPU"),
+    kit.Wait(rscene.CAST_WARM),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.measuring = true; return true }, "the measure starts"),
+    kit.Wait(rscene.CAST_FRAMES + 2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.measuring = false
+        rscene.CastMeasureReport(&state.lamp_measure, "rendering scene, a lamp with the Adventurer walking" if LAMP_WALK else "rendering scene, a lamp with everything still", scene_drawer.name, {int(ctx.screen.x), int(ctx.screen.y)}, "lamp without shadows", "lamp with shadows")
+        return rscene.CastMeasureDone(&state.lamp_measure)
+    }, "both cases were timed and the medians are printed"),
+}
+
 measure_script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ready() && scene_drawer.wait != nil }, "the scene drawer started and can wait for the GPU"),
     kit.Wait(rscene.MEASURE_WARM),
