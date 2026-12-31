@@ -6,9 +6,10 @@ package render_scene
 // (LIGHTS_ROW, `LightTexels`), the shaders read them with texel fetches (rendering/shaders `r_local_lights`).
 
 import "core:math"
+import rlight "../lighting"
 
 LIGHTS_MAX :: 64   // 1 + 3 * 64 texels fit the 256 texel wide row
-LIGHTS_ROW :: SKY_HEIGHT - 1
+LIGHTS_ROW :: rlight.ENVIRONMENT_HEIGHT + 1
 LIGHTS_TEXELS :: 1 + 3 * LIGHTS_MAX
 #assert(LIGHTS_TEXELS <= SKY_WIDTH)
 
@@ -21,6 +22,24 @@ Light :: struct {
     outer:     f32,
 }
 
+// With more than TILES_MIN_LIGHTS the drawers also write a mask of the lights that reach each square tile of the screen (`LightTilesMake`,
+// rows from TILES_ROW, one texel a tile: three floats of TILE_WORD_BITS lights each, exact integers), and the shaders visit only the lights
+// of their pixel's tile. A light whose range ends in front of a tile costs that tile nothing. Spots count as spheres of their range.
+TILES_ROW :: LIGHTS_ROW + 1
+TILES_ROWS_MAX :: 64
+TILES_MIN_LIGHTS :: 4
+TILE_SIZE_MIN :: 16
+TILE_WORD_BITS :: 22
+#assert(LIGHTS_MAX <= 3 * TILE_WORD_BITS)
+
+LightTiles :: struct {
+    size:   int,     // pixels a side; 0: no tiles, the shaders loop over every light
+    grid_w: int,
+    grid_h: int,
+    height: int,     // the target's height, for a drawer whose row 0 is at the bottom (`flip`)
+    flip:   bool,    // fragment y counts from the bottom of the picture (OpenGL's own targets)
+}
+
 // Adds a light to the frame; false when LIGHTS_MAX are there
 FrameLightAdd :: proc(frame: ^Frame, light: Light) -> bool {
     if frame.light_count >= LIGHTS_MAX { return false }
@@ -31,8 +50,9 @@ FrameLightAdd :: proc(frame: ^Frame, light: Light) -> bool {
 
 // The texels of LIGHTS_ROW: texel 0 holds the count, then three texels a light:
 //   (position, range)  (color, spot angle scale)  (direction, spot angle offset, 0 for a point light: scale 0 and offset 1)
-LightTexels :: proc "contextless" (frame: Frame) -> (texels: [LIGHTS_TEXELS][4]f32) {
-    texels[0] = {f32(frame.light_count), 0, 0, 0}
+LightTexels :: proc "contextless" (frame: Frame, tiles: LightTiles = {}) -> (texels: [LIGHTS_TEXELS][4]f32) {
+    // the target's height only when its rows count from the bottom, else 0
+    texels[0] = {f32(frame.light_count), f32(tiles.size), f32(tiles.grid_w), f32(tiles.height) if tiles.flip else 0}
     for i in 0 ..< frame.light_count {
         l: Light = frame.lights[i]
         scale: f32 = 0
@@ -50,4 +70,55 @@ LightTexels :: proc "contextless" (frame: Frame) -> (texels: [LIGHTS_TEXELS][4]f
         texels[3 + 3 * i] = {dir.x, dir.y, dir.z, offset}
     }
     return
+}
+
+// The tile masks of the frame's lights for a target of `width` x `height`, written into `texels` (SKY_WIDTH wide rows from the first tile row, at
+// least SKY_WIDTH * grid_h texels; the drawer uploads those rows to TILES_ROW). Answers no tiles (size 0) when the lights are few.
+LightTilesMake :: proc(frame: Frame, width, height: int, flip: bool, texels: [][4]f32) -> (tiles: LightTiles) {
+    if frame.light_tiles_off || frame.light_count < TILES_MIN_LIGHTS || width <= 0 || height <= 0 { return }
+    size: int = max(TILE_SIZE_MIN, (width + SKY_WIDTH - 1) / SKY_WIDTH, (height + TILES_ROWS_MAX - 1) / TILES_ROWS_MAX)
+    gw: int = (width + size - 1) / size
+    gh: int = (height + size - 1) / size
+    assert(len(texels) >= SKY_WIDTH * gh, "the tile rows need SKY_WIDTH * TILES_ROWS_MAX texels")
+    for i in 0 ..< SKY_WIDTH * gh { texels[i] = {} }
+    tan_y: f32 = frame.tan_half_fov
+    tan_x: f32 = tan_y * f32(width) / f32(height)
+    w: f32 = f32(width)
+    h: f32 = f32(height)
+    for li in 0 ..< frame.light_count {
+        l: Light = frame.lights[li]
+        word: int = li / TILE_WORD_BITS
+        bit: f32 = f32(int(1) << uint(li % TILE_WORD_BITS))
+        x0, x1, y0, y1: int = 0, gw - 1, 0, gh - 1
+        if l.range > 0 {
+            rel: Vec3 = l.position - frame.eye
+            cx: f32 = dot(rel, frame.right)
+            cy: f32 = dot(rel, frame.up)
+            cz: f32 = dot(rel, frame.look)
+            r: f32 = l.range
+            if cz + r <= frame.near { continue }
+            zn: f32 = cz - r
+            zf: f32 = cz + r
+            if zn > frame.near {
+                // the sphere sits inside the box [c - r, c + r] in x and y over the depths zn .. zf; the box's corners bound its picture
+                nx0: f32 = ((cx - r) / zf if cx - r >= 0 else (cx - r) / zn) / tan_x
+                nx1: f32 = ((cx + r) / zn if cx + r >= 0 else (cx + r) / zf) / tan_x
+                ny0: f32 = ((cy - r) / zf if cy - r >= 0 else (cy - r) / zn) / tan_y
+                ny1: f32 = ((cy + r) / zn if cy + r >= 0 else (cy + r) / zf) / tan_y
+                px0: f32 = (nx0 * 0.5 + 0.5) * w
+                px1: f32 = (nx1 * 0.5 + 0.5) * w
+                py0: f32 = (0.5 - ny1 * 0.5) * h   // from the top
+                py1: f32 = (0.5 - ny0 * 0.5) * h
+                if px1 < 0 || px0 >= w || py1 < 0 || py0 >= h { continue }
+                x0 = clamp(int(math.floor(px0 / f32(size))), 0, gw - 1)
+                x1 = clamp(int(math.floor(px1 / f32(size))), 0, gw - 1)
+                y0 = clamp(int(math.floor(py0 / f32(size))), 0, gh - 1)
+                y1 = clamp(int(math.floor(py1 / f32(size))), 0, gh - 1)
+            }
+        }
+        for ty in y0 ..= y1 {
+            for tx in x0 ..= x1 { texels[ty * SKY_WIDTH + tx][word] += bit }
+        }
+    }
+    return {size = size, grid_w = gw, grid_h = gh, height = height, flip = flip}
 }

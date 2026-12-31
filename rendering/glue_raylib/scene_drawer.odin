@@ -726,6 +726,10 @@ sceneHookCall :: proc(r: ^SceneDrawer, hook: SceneHook, view: SceneHookView) {
     }
 }
 
+// The tile masks of the local lights (rendering/scene lights.odin), rows of the sky atlas written each frame; one set for every drawer, as
+// SceneDraw uploads it at once
+light_tile_texels: [rscene.SKY_WIDTH * rscene.TILES_ROWS_MAX][4]f32
+
 // Draws the scene of `inputs` into the drawer's render texture of `width` x `height` (made again when the size changes) over `background`.
 // Answers the texture, upside down as OpenGL render textures are.
 SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, background: rl.Color) -> ^rl.Texture2D {
@@ -746,8 +750,12 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     shadow: rscene.Shadow = rscene.ShadowFit(frame, aspect, inputs.shadow)
     texels: [rscene.SHADOW_TEXELS][4]f32 = rscene.ShadowTexels(shadow, frame)
     rlgl.UpdateTexture(r.ibl, 0, rscene.SHADOW_ROW, rscene.SHADOW_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &texels)
-    lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame)
+    tiles: rscene.LightTiles = rscene.LightTilesMake(frame, width, height, true, light_tile_texels[:])
+    lights: [rscene.LIGHTS_TEXELS][4]f32 = rscene.LightTexels(frame, tiles)
     rlgl.UpdateTexture(r.ibl, 0, rscene.LIGHTS_ROW, rscene.LIGHTS_TEXELS, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), &lights)
+    if tiles.size > 0 {
+        rlgl.UpdateTexture(r.ibl, 0, rscene.TILES_ROW, rscene.SKY_WIDTH, i32(tiles.grid_h), i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), raw_data(light_tile_texels[:]))
+    }
     projection: matrix[4, 4]f32 = scenePerspective(frame.fov_degrees, aspect, frame.near, frame.far)
     r.hook = inputs.hook
     r.hook_view = {
