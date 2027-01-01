@@ -138,6 +138,8 @@ Tools :: proc(allocator := context.temp_allocator) -> []Tool {
     append(&tools, Tool{
         id = "adb", name = "adb (Android platform-tools)", purpose = "talks to an Android phone over USB: shell, files, port forwarding", kind = .DOWNLOAD,
         programs = slice_of({"adb"}, allocator), variables = slice_of({"CROSS_DEV_ADB", "ANDROID_PLATFORM_TOOLS"}, allocator), version = "version",
+        // the platform-tools of the Android SDK in the folder for compilers (android_sdk.odin) are the same program
+        standard = slice_of({fmt.tprintf("%s/android/sdk/platform-tools", CompilersDir())}, allocator) if CompilersDir() != "" else nil,
         pinned = ADB_PINNED, downloads = ADB_DOWNLOADS[:], page = "https://developer.android.com/tools/releases/platform-tools",
     })
     append(&tools, Tool{
@@ -158,6 +160,8 @@ slice_of :: proc(items: []string, allocator := context.temp_allocator) -> []stri
 ToolsDir :: proc(override := "", allocator := context.temp_allocator) -> string {
     if override != "" { return strings.clone(override, allocator) }
     if set := os.get_env("CROSS_DEV_DIR", allocator); set != "" { return set }
+    // the folder for compilers of this computer holds what is downloaded, beside the other compilers
+    if compilers := CompilersDir(allocator); compilers != "" { return compilers }
     base, error := os.user_cache_dir(context.temp_allocator)
     if error != nil { return "" }
     return fmt.aprintf("%s/odin_utilities/cross_dev", base, allocator = allocator)

@@ -24,6 +24,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:time"
 import "core:strconv"
 import "core:strings"
@@ -96,7 +97,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|monitor [seconds] [interval]|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] toolchain [--setup] [--accept-licenses]|apk <karl2d program folder>|status|monitor [seconds] [interval]|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -113,6 +114,26 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         }
     }
     command: string = rest[0] if len(rest) > 0 else "status"
+    if command == "toolchain" {
+        // the compilers an APK needs (JDK, Android SDK with NDK, debug key): what is there, and with --setup what is missing is downloaded into the folder for compilers
+        setup, accept: bool
+        for argument in rest[1:] {
+            if argument == "--setup" { setup = true }
+            if argument == "--accept-licenses" { accept = true }
+        }
+        report: strings.Builder = strings.builder_make(context.temp_allocator)
+        if setup {
+            if failed := cross.AndroidToolchainSetup(dir, accept, &report); failed != "" {
+                fmt.print(strings.to_string(report))
+                fmt.eprintln(failed)
+                return 1
+            }
+        }
+        chain: cross.Android_Toolchain = cross.AndroidToolchainFind(dir)
+        cross.AndroidToolchainReport(chain, &report)
+        fmt.print(strings.to_string(report))
+        return 0 if len(chain.missing) == 0 else 1
+    }
     adb: string = fmt.tprintf("%s/adb", need(tools, "adb", dir))
     when ODIN_OS == .Windows { adb = fmt.tprintf("%s.exe", adb) }
     device, problem := cross.AndroidPick(cross.AndroidList(adb), serial)
@@ -131,6 +152,18 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         return 1
     }
     switch command {
+    case "apk":
+        // a Karl2D program (a folder of Odin files, relative to this checkout) built as an APK, installed, started and looked at on the phone: android apk karl2d/examples/touch
+        if len(rest) != 2 { usage() }
+        root: string = strings.trim_suffix(strings.trim_suffix(#directory, "/"), "\\")
+        root, _ = filepath.abs(fmt.tprintf("%s/../../..", root), context.temp_allocator)
+        if failed := cross.AndroidApkRun(adb, device, root, dir, rest[1], &out); failed != "" {
+            fmt.print(strings.to_string(out))
+            fmt.eprintln(failed)
+            return 1
+        }
+        fmt.print(strings.to_string(out))
+        return 0
     case "termux-install":
         described := cross.AndroidDescribe(adb, device)
         if described.termux {

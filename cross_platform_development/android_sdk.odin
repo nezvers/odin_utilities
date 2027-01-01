@@ -1,0 +1,304 @@
+#+build !js
+// The toolchain that builds an Android program (an APK) of Karl2D: Java (a JDK), the Android SDK with its NDK, and a debug key to sign with. Everything lives in the folder for compilers
+// of this computer (`CompilersDir`: `O:/compilers`, `C:/compilers`, `~/compilers`, or CROSS_DEV_COMPILERS), next to the other compilers: `<compilers>/java/...`,
+// `<compilers>/android/sdk`, `<compilers>/android/debug.keystore`. What is there is used as it is (an older SDK or NDK is fine, Karl2D's `build_android` takes the newest NDK it finds);
+// what is missing is downloaded by `AndroidToolchainSetup` (`cross_dev android toolchain --setup`), with the checksum of every archive checked. The licence of the Android SDK is
+// accepted by the person (`--accept-licenses`), never by this program on its own.
+package cross_dev
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "core:time"
+
+// The packages of the SDK that a Karl2D build needs. The NDK is the one Karl2D's build tool was tried with; any installed NDK is used when it is newer.
+ANDROID_SDK_PACKAGES :: []string{"platform-tools", "build-tools;36.0.0", "platforms;android-36", "ndk;29.0.14206865"}
+
+// Google's command line tools (sdkmanager): SHA-256 of the files of repository2-3.xml (which lists SHA-1s), version 17093898 = "latest" of 2026-12
+CMDLINE_TOOLS_VERSION :: "17093898"
+CMDLINE_TOOLS_BASE :: "https://dl.google.com/android/repository/commandlinetools-"
+
+@(rodata)
+CMDLINE_TOOLS_DOWNLOADS := [?]Download{
+    {.Windows, .amd64, CMDLINE_TOOLS_BASE + "win-" + CMDLINE_TOOLS_VERSION + "_latest.zip", "38b020bc7228564ced7ca5657410569f2528e1a64d4987d9a3eb5ca19c2fdf4a"},
+    {.Linux, .amd64, CMDLINE_TOOLS_BASE + "linux-" + CMDLINE_TOOLS_VERSION + "_latest.zip", "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3"},
+    {.Darwin, .amd64, CMDLINE_TOOLS_BASE + "mac_x86_64-" + CMDLINE_TOOLS_VERSION + "_latest.zip", "68fff08b9029a454da85def3ecba2063853e59ec68895734ab64bee222d83bda"},
+    {.Darwin, .arm64, CMDLINE_TOOLS_BASE + "mac_arm64-" + CMDLINE_TOOLS_VERSION + "_latest.zip", "ad8b5eb52d4c3138caa7cc23533d6ac2fb2768276c4c2ccf903965e89a39bb9a"},
+}
+
+// Temurin (Eclipse Adoptium) JDK 21: the checksums are the ones of the release's assets
+JDK_VERSION :: "21.0.13.1"
+JDK_BASE :: "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_"
+
+@(rodata)
+JDK_DOWNLOADS := [?]Download{
+    {.Windows, .amd64, JDK_BASE + "x64_windows_hotspot_21.0.13.1_2.zip", "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2"},
+    {.Linux, .amd64, JDK_BASE + "x64_linux_hotspot_21.0.13.1_2.tar.gz", "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"},
+    {.Linux, .arm64, JDK_BASE + "aarch64_linux_hotspot_21.0.13.1_2.tar.gz", "8c72816a6b308842d5ed1f13e5826b69c567da4784f7238d7e800efa71fe54b1"},
+    {.Darwin, .amd64, JDK_BASE + "x64_mac_hotspot_21.0.13.1_2.tar.gz", "1b5eff1741bb83d32e2e19aade71452bb42e40f047c01d3e178d438304c9a26d"},
+    {.Darwin, .arm64, JDK_BASE + "aarch64_mac_hotspot_21.0.13.1_2.tar.gz", "48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14"},
+}
+
+// The hashes that the SDK manager writes into `<sdk>/licenses/android-sdk-license` when the licence is accepted (they name the text of the licence, they are not secret)
+ANDROID_LICENSE_HASHES :: []string{"24333f8a63b6825ea9c5514f83c2829b004d1fee", "d56f5187479451eabf01fb78af6dfcb131a6481e", "84831b9409646a918e30573bab4c9c91346d8abd"}
+
+Android_Toolchain :: struct {
+    compilers: string,      // the folder for compilers ("" when this computer has none: everything goes under ToolsDir)
+    sdk:       string,      // the SDK folder that is complete (platform-tools, build-tools, a platform, an NDK), "" when none is
+    sdk_goes:  string,      // where a new one is made
+    jdk:       string,      // the JDK folder (bin/java and bin/keytool)
+    keystore:  string,      // the debug key (an existing one, or where it is made)
+    missing:   [dynamic]string,
+}
+
+// The folder for compilers: CROSS_DEV_COMPILERS, else the first `<drive>:/compilers` that exists (Windows), `~/compilers` or `/opt/compilers`. "" when there is none.
+CompilersDir :: proc(allocator := context.temp_allocator) -> string {
+    if set := os.get_env("CROSS_DEV_COMPILERS", allocator); set != "" { return set }
+    when ODIN_OS == .Windows {
+        for letter in 'A' ..= 'Z' {
+            path: string = fmt.tprintf("%c:/compilers", letter)
+            if os.is_directory(path) { return strings.clone(path, allocator) }
+        }
+    } else {
+        home: string = os.get_env("HOME", context.temp_allocator)
+        for path in ([]string{fmt.tprintf("%s/compilers", home), "/opt/compilers"}) {
+            if os.is_directory(path) { return strings.clone(path, allocator) }
+        }
+    }
+    return ""
+}
+
+// Where the downloads go: the folder for compilers when there is one, else ToolsDir
+AndroidBase :: proc(dir: string) -> string {
+    if compilers := CompilersDir(); compilers != "" { return compilers }
+    return dir
+}
+
+@(private)
+hasEntryStarting :: proc(folder, prefix: string) -> bool {
+    entries, error := os.read_directory_by_path(folder, -1, context.temp_allocator)
+    if error != nil { return false }
+    for entry in entries {
+        if entry.type == .Directory && strings.has_prefix(entry.name, prefix) { return true }
+    }
+    return false
+}
+
+// An SDK that can build: the tools for the phone, build tools, a platform and an NDK
+AndroidSdkComplete :: proc(sdk: string) -> bool {
+    if sdk == "" { return false }
+    adb: string = fmt.tprintf("%s/platform-tools/adb%s", sdk, ".exe" if ODIN_OS == .Windows else "")
+    return os.is_file(adb) && hasEntryStarting(fmt.tprintf("%s/build-tools", sdk), "") && hasEntryStarting(fmt.tprintf("%s/platforms", sdk), "android-") && hasEntryStarting(fmt.tprintf("%s/ndk", sdk), "")
+}
+
+// A JDK: bin/java and bin/keytool (a JRE has no keytool on some builds, and the signing needs it)
+@(private)
+jdkFolder :: proc(root: string) -> string {
+    return FolderUnder(root, {"java", "keytool"}, 4) if root != "" else ""
+}
+
+// The JDK folder (the one that holds bin) under the candidates, "" when none
+AndroidJdkFind :: proc(base: string, dir: string, allocator := context.temp_allocator) -> string {
+    roots: [dynamic]string
+    roots.allocator = context.temp_allocator
+    if set := os.get_env("JAVA_HOME", context.temp_allocator); set != "" { append(&roots, set) }
+    append(&roots, fmt.tprintf("%s/java", base), fmt.tprintf("%s/jdk", base), fmt.tprintf("%s/java", dir))
+    for root in roots {
+        if bin := jdkFolder(root); bin != "" {
+            // FolderUnder answers the bin folder: the JDK is its parent
+            return strings.clone(strings.trim_suffix(strings.trim_suffix(bin, "/bin"), "\\bin"), allocator)
+        }
+    }
+    return ""
+}
+
+// What this computer has of the toolchain and where the rest goes
+AndroidToolchainFind :: proc(dir: string) -> (chain: Android_Toolchain) {
+    chain.missing.allocator = context.temp_allocator
+    chain.compilers = CompilersDir()
+    base: string = AndroidBase(dir)
+    candidates: [dynamic]string
+    candidates.allocator = context.temp_allocator
+    for variable in ([]string{"ODIN_ANDROID_SDK", "ANDROID_HOME", "ANDROID_SDK_ROOT"}) {
+        if set := os.get_env(variable, context.temp_allocator); set != "" { append(&candidates, set) }
+    }
+    chain.sdk_goes = fmt.tprintf("%s/android/sdk", base)
+    append(&candidates, chain.sdk_goes)
+    for candidate in candidates {
+        if AndroidSdkComplete(candidate) {
+            chain.sdk = candidate
+            break
+        }
+    }
+    chain.jdk = AndroidJdkFind(base, dir)
+    chain.keystore = fmt.tprintf("%s/android/debug.keystore", base)
+    if chain.sdk == "" { append(&chain.missing, "the Android SDK with an NDK") }
+    if chain.jdk == "" { append(&chain.missing, "a JDK") }
+    if !os.is_file(chain.keystore) { append(&chain.missing, "the debug key") }
+    return
+}
+
+AndroidToolchainReport :: proc(chain: Android_Toolchain, out: ^strings.Builder) {
+    fmt.sbprintfln(out, "folder for compilers: %s", chain.compilers if chain.compilers != "" else "none (downloads go to the per user folder)")
+    fmt.sbprintfln(out, "Android SDK: %s", chain.sdk if chain.sdk != "" else fmt.tprintf("missing (it goes to %s)", chain.sdk_goes))
+    fmt.sbprintfln(out, "JDK:         %s", chain.jdk if chain.jdk != "" else "missing")
+    fmt.sbprintfln(out, "debug key:   %s%s", chain.keystore, "" if os.is_file(chain.keystore) else " (not made yet)")
+}
+
+@(private)
+unpackInto :: proc(archive_tool: Tool, dir: string) -> string {
+    download, ok := DownloadFor(archive_tool)
+    if !ok { return fmt.tprintf("there is no download of %s for this system", archive_tool.name) }
+    return Fetch(archive_tool, download, dir)
+}
+
+// Makes the toolchain complete: a JDK, the SDK (through Google's `sdkmanager`), the debug key. `accept_licenses`: the person accepted the Android SDK licence
+// (https://developer.android.com/studio/terms); without it the SDK is not downloaded. "" when the toolchain is complete afterwards, else what is missing and why.
+AndroidToolchainSetup :: proc(dir: string, accept_licenses: bool, out: ^strings.Builder) -> string {
+    base: string = AndroidBase(dir)
+    chain: Android_Toolchain = AndroidToolchainFind(dir)
+    if len(chain.missing) == 0 { return "" }
+
+    if chain.jdk == "" {
+        fmt.sbprintfln(out, "downloading a JDK (Temurin %s) into %s/java ...", JDK_VERSION, base)
+        jdk: Tool = {id = "java", name = "JDK (Temurin 21)", pinned = JDK_VERSION, downloads = JDK_DOWNLOADS[:]}
+        if problem := unpackInto(jdk, base); problem != "" { return problem }
+        chain.jdk = AndroidJdkFind(base, dir)
+        if chain.jdk == "" { return "the JDK was unpacked but has no bin/java" }
+    }
+
+    if chain.sdk == "" {
+        licence: string = fmt.tprintf("%s/licenses/android-sdk-license", chain.sdk_goes)
+        if !os.is_file(licence) {
+            if !accept_licenses {
+                return "the Android SDK licence is not accepted on this computer: read https://developer.android.com/studio/terms and run again with --accept-licenses"
+            }
+            if !os.exists(fmt.tprintf("%s/licenses", chain.sdk_goes)) && os.make_directory_all(fmt.tprintf("%s/licenses", chain.sdk_goes)) != nil { return "cannot make the licenses folder" }
+            text: strings.Builder = strings.builder_make(context.temp_allocator)
+            for hash in ANDROID_LICENSE_HASHES { fmt.sbprintf(&text, "\n%s", hash) }
+            if os.write_entire_file(licence, transmute([]u8)strings.to_string(text)) != nil { return "cannot write the licence file" }
+        }
+        // Google's command line tools, then the packages through them
+        cmdline: Tool = {id = "android_cmdline", name = "Android command line tools", pinned = CMDLINE_TOOLS_VERSION, downloads = CMDLINE_TOOLS_DOWNLOADS[:]}
+        // a .bat file is no .exe: FolderUnder does not see it, so the file is looked for by name
+        manager_folder: string = findFile(fmt.tprintf("%s/android_cmdline", base), "sdkmanager.bat" if ODIN_OS == .Windows else "sdkmanager", 5)
+        if manager_folder == "" {
+            fmt.sbprintfln(out, "downloading the Android command line tools into %s/android_cmdline ...", base)
+            if problem := unpackInto(cmdline, base); problem != "" { return problem }
+            manager_folder = findFile(fmt.tprintf("%s/android_cmdline", base), "sdkmanager.bat" if ODIN_OS == .Windows else "sdkmanager", 5)
+            if manager_folder == "" { return "the command line tools were unpacked but have no sdkmanager" }
+        }
+        manager: string = fmt.tprintf("%s/%s", manager_folder, "sdkmanager.bat" if ODIN_OS == .Windows else "sdkmanager")
+        command: [dynamic]string
+        command.allocator = context.temp_allocator
+        if ODIN_OS == .Windows { append(&command, "cmd", "/c") }
+        append(&command, manager, fmt.tprintf("--sdk_root=%s", chain.sdk_goes))
+        append(&command, ..ANDROID_SDK_PACKAGES)
+        fmt.sbprintfln(out, "installing the SDK packages into %s (a few hundred megabytes) ...", chain.sdk_goes)
+        ran := Run(command[:], {timeout = 3600 * time.Second, env = {fmt.tprintf("JAVA_HOME=%s", chain.jdk)}})
+        if ran.code != 0 || !AndroidSdkComplete(chain.sdk_goes) { return fmt.tprintf("sdkmanager did not finish:\n%s", ran.text) }
+        chain.sdk = chain.sdk_goes
+    }
+
+    if !os.is_file(chain.keystore) {
+        keytool: string = fmt.tprintf("%s/bin/keytool%s", chain.jdk, ".exe" if ODIN_OS == .Windows else "")
+        parent: string = fmt.tprintf("%s/android", base)
+        if !os.exists(parent) && os.make_directory_all(parent) != nil { return fmt.tprintf("cannot make %s", parent) }
+        ran := Run({keytool, "-genkeypair", "-keystore", chain.keystore, "-alias", "androiddebugkey", "-storepass", "android", "-keypass", "android", "-keyalg", "RSA", "-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US"}, {timeout = 120 * time.Second})
+        if ran.code != 0 { return fmt.tprintf("the debug key was not made:\n%s", ran.text) }
+    }
+    return ""
+}
+
+// The folder that holds a file of this name, `depth` folders down
+@(private)
+findFile :: proc(root, name: string, depth: int) -> string {
+    if os.is_file(fmt.tprintf("%s/%s", root, name)) { return strings.clone(root, context.temp_allocator) }
+    if depth == 0 { return "" }
+    entries, error := os.read_directory_by_path(root, -1, context.temp_allocator)
+    if error != nil { return "" }
+    for entry in entries {
+        if entry.type != .Directory || entry.name == UNPACKING { continue }
+        if found := findFile(fmt.tprintf("%s/%s", root, entry.name), name, depth - 1); found != "" { return found }
+    }
+    return ""
+}
+
+// Builds the Karl2D program in `program_folder` (a folder of Odin files for Karl2D, relative to the odin_utilities checkout that `karl2d/build_android` is in) as an APK with the
+// toolchain above and returns the path of the APK, and the package name. `root` is the checkout. "" in `problem` when it worked.
+AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {}) -> (apk, package_name, problem: string) {
+    chain: Android_Toolchain = AndroidToolchainFind(dir)
+    if len(chain.missing) > 0 { return "", "", fmt.tprintf("the Android toolchain is not complete (%s missing): run `cross_dev android toolchain --setup`", strings.join(chain.missing[:], ", ", context.temp_allocator)) }
+    jdk_bin: string = fmt.tprintf("%s/bin", chain.jdk)
+    path: string = os.get_env("PATH", context.temp_allocator)
+    separator: string = ";" if ODIN_OS == .Windows else ":"
+    command: [dynamic]string
+    command.allocator = context.temp_allocator
+    out: string = fmt.tprintf("%s/cross_dev_build_android_%d%s", temp_dir(), os.get_pid(), ".exe" if ODIN_OS == .Windows else "")
+    append(&command, "odin", "run", fmt.tprintf("%s/karl2d/build_android", root), fmt.tprintf("-out:%s", out), "--", program_folder)
+    append(&command, fmt.tprintf("-android-keystore:%s", chain.keystore), "-android-keystore-alias:androiddebugkey", "-android-keystore-password:android")
+    append(&command, ..extra)
+    defer os.remove(out)
+    ran := Run(command[:], {working_dir = root, timeout = 1800 * time.Second, env = {
+        fmt.tprintf("ODIN_ANDROID_SDK=%s", chain.sdk),
+        fmt.tprintf("JAVA_HOME=%s", chain.jdk),
+        fmt.tprintf("PATH=%s%s%s", jdk_bin, separator, path),
+    }})
+    if ran.code != 0 { return "", "", fmt.tprintf("the APK did not build:\n%s", ran.text) }
+    marker :: "The apk is at `"
+    at: int = strings.index(ran.text, marker)
+    if at < 0 { return "", "", fmt.tprintf("build_android gave no APK:\n%s", ran.text) }
+    rest: string = ran.text[at + len(marker):]
+    end: int = strings.index_byte(rest, '`')
+    if end < 0 { return "", "", "build_android named no APK" }
+    apk = strings.clone(strings.trim_space(rest[:end]), context.temp_allocator)
+    apk, _ = strings.replace_all(apk, "\\", "/", context.temp_allocator)
+    base: string = apk[strings.last_index_byte(apk, '/') + 1:]
+    // Karl2D's build tool names the package com.karl2d.<program name>
+    package_name = fmt.tprintf("com.karl2d.%s", strings.trim_suffix(base, ".apk"))
+    return apk, package_name, ""
+}
+
+// Builds the Karl2D program in `program_folder`, installs it on the phone, starts it and reads a screenshot: it has to show at least two colours (a started program that draws
+// nothing is one colour). `out` gets the steps. "" when it runs and draws, else what failed.
+AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_folder: string, out: ^strings.Builder) -> string {
+    apk, package_name, problem := AndroidApkBuild(root, dir, program_folder)
+    if problem != "" { return problem }
+    fmt.sbprintfln(out, "built %s", apk)
+    text, ok := AndroidRun(adb, device.serial, "install", "-r", apk)
+    if strings.contains(text, "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+        // an older build signed with another debug key (another computer's toolchain): the phone keeps no data of a test program, so it goes and the new one comes
+        AndroidRun(adb, device.serial, "uninstall", package_name)
+        text, ok = AndroidRun(adb, device.serial, "install", "-r", apk)
+    }
+    if !ok || !strings.contains(text, "Success") { return fmt.tprintf("the APK was not installed: %s", text) }
+    screen: Phone_Screen = AndroidScreenOn(adb, device)
+    defer AndroidScreenRestore(adb, device, screen)
+    AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+    started, started_ok := AndroidRun(adb, device.serial, "shell", "am", "start", "-n", fmt.tprintf("%s/org.odin_lang.OdinActivity", package_name))
+    if !started_ok || strings.contains(started, "Error") { return fmt.tprintf("the program did not start: %s", started) }
+    time.sleep(5 * time.Second)
+    shot: string = fmt.tprintf("%s/cross_dev_apk_%d.png", temp_dir(), os.get_pid())
+    defer os.remove(shot)
+    if !phoneShot(adb, device, shot) { return "no screenshot of the phone" }
+    colors, _, counted := PagePictureStats(shot, 64)
+    AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+    if !counted { return "the screenshot could not be read" }
+    if colors < 2 { return fmt.tprintf("%s started but the screen shows %d colour (it drew nothing, or the phone is locked)", package_name, colors) }
+    fmt.sbprintfln(out, "%s runs on the phone and draws (%d or more colours)", package_name, colors)
+    return ""
+}
+
+@(test)
+test_an_sdk_is_complete_with_platform_tools_build_tools_a_platform_and_an_ndk :: proc(t: ^testing.T) {
+    root: string = fmt.tprintf("%s/cross_dev_sdk_test_%d", temp_dir(), os.get_pid())
+    defer os.remove_all(root)
+    testing.expect(t, !AndroidSdkComplete(root), "nothing there")
+    suffix: string = ".exe" if ODIN_OS == .Windows else ""
+    for folder in ([]string{"platform-tools", "build-tools/36.0.0", "platforms/android-36"}) { _ = os.make_directory_all(fmt.tprintf("%s/%s", root, folder)) }
+    _ = os.write_entire_file(fmt.tprintf("%s/platform-tools/adb%s", root, suffix), []u8{0})
+    testing.expect(t, !AndroidSdkComplete(root), "no NDK yet")
+    _ = os.make_directory_all(fmt.tprintf("%s/ndk/29.0.1", root))
+    testing.expect(t, AndroidSdkComplete(root), "everything there")
+}

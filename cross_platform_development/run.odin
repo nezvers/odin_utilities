@@ -17,6 +17,7 @@ Run_Options :: struct {
     working_dir: string,
     timeout: time.Duration,     // 0: none
     odin_root: string,          // ODIN_ROOT for this run (a copy of Odin with the libraries of another system)
+    env: []string,              // "NAME=value" entries that replace the same names of the environment of this run
 }
 
 // The output goes to a file, not a pipe: a pipe is inherited by programs started meanwhile and is only read to its end when they end too
@@ -27,12 +28,23 @@ Run :: proc(command: []string, options := Run_Options{}, allocator := context.te
     if open_error != nil { return }
     defer os.remove(log)
     environment: []string
-    if options.odin_root != "" {
+    if options.odin_root != "" || len(options.env) > 0 {
         current, _ := os.environ(context.temp_allocator)
+        replaced: [dynamic]string
+        replaced.allocator = context.temp_allocator
+        if options.odin_root != "" { append(&replaced, fmt.tprintf("ODIN_ROOT=%s", options.odin_root)) }
+        append(&replaced, ..options.env)
         list: [dynamic]string
         list.allocator = context.temp_allocator
-        for entry in current { if !strings.has_prefix(entry, "ODIN_ROOT=") { append(&list, entry) } }
-        append(&list, fmt.tprintf("ODIN_ROOT=%s", options.odin_root))
+        for entry in current {
+            name: string = entry[:strings.index_byte(entry, '=') + 1] if strings.contains_rune(entry, '=') else entry
+            overridden: bool
+            for new in replaced {
+                if strings.equal_fold(new[:min(len(name), len(new))], name) && len(new) >= len(name) { overridden = true }
+            }
+            if !overridden { append(&list, entry) }
+        }
+        append(&list, ..replaced[:])
         environment = list[:]
     }
     process, start_error := os.process_start({command = command, working_dir = options.working_dir, stdout = file, stderr = file, env = environment})

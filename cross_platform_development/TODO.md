@@ -1,6 +1,7 @@
 # cross_platform_development TODO
 
 ## Android phone
+- [ ] (high) Native Android programs (APK) as the test path beside Termux: `android apk <folder>` builds, installs and starts a Karl2D program (tried with `karl2d/examples/touch`, 2027-01-01, toolchain set up by `android toolchain --setup` from nothing). Next: the demo kit runner as an APK (`demo_karl2d` programs: assets folder, no `core:os` window calls), the `touch` demo with real touch events and the system keyboard, and the scripted demo checks run inside the APK. Needs the fork commit that leaves `platform_linux_embed.odin` out of Android builds in the pin.
 - [ ] (high) Device checks for the packages that have a device facility but no `test_device_` test yet: `rendering` and the window demos (GL limits, shader compile, texture formats). Each pins a value made on x86 and the phone must give it. Done 2027-01-01: `peer_to_peer` (loopback links, LAN address, pinned math bits, crypto reference; more later for the phone as a second network), `timed_wait`, `thread_lanes`, `scratch_memory`, `make_directories`, `binary_serialization`, `noise`, `game_math` (clock, threads, folders, byte order, reference values, threaded fractal).
 - [x] (medium) A demo start that checks the picture: done 2027-01-01 (screenshot of the phone display at 5, 8, 11 s, fails under 2 colours).
 
