@@ -1,6 +1,7 @@
 #+build !js
 package ui_editor
 
+import ui ".."
 import ui_default "../default_style"
 import "core:strings"
 import "core:testing"
@@ -92,4 +93,55 @@ test_one_style_is_given_to_several_and_parted_again :: proc(t: ^testing.T) {
     testing.expect(t, styles.source == STYLES)
     back(editor)
     testing.expect(t, document.source == LAYOUT)
+}
+
+@(test)
+test_a_style_is_chosen_and_renamed :: proc(t: ^testing.T) {
+    painter: ^ui_default.Painter = new(ui_default.Painter)
+    editor: ^Editor = new(Editor)
+    defer { EditorFree(editor); free(editor); free(painter) }
+    EditorInit(editor, painter)
+    EditorAdd(editor, "layout.odin", LAYOUT)
+    EditorAdd(editor, "styles.odin", STYLES + "\nmore :: proc() -> f32 { return FIRST.size }\nKind :: enum { NAMED_KIND, FAR_KIND }\n")
+    EditorAdd(editor, "program.odin", PROGRAM)
+    EditorAdd(editor, "other/styles.odin", "package other\n\nimport ui \"../../immediate_ui\"\n\n//ui:style\n@(rodata)\nABROAD := ui.TextStyle{}\n")
+    EditorOpened(editor)
+    document, _ := LayoutIn(&editor.project, nil, "L")
+    styles, _ := StyleIn(&editor.project, nil, "FAR")
+    node :: proc(document: ^Document, name: string) -> int { return NodePath(document, LayoutFind(document, "L"), name) }
+
+    names: []string = stylesFor(editor, document, ui.TextStyle)
+    testing.expect_value(t, strings.join(names, " ", context.temp_allocator), "FIRST NAMED FAR TEXT")
+    testing.expect_value(t, len(stylesFor(editor, document, ui.ButtonStyle)), 0)
+
+    testing.expect_value(t, StyleNameOf(" primary button "), "PRIMARY_BUTTON")
+    testing.expect_value(t, StyleNameOf("Primary Button"), "PRIMARY_BUTTON")
+    testing.expect_value(t, StyleNameOf("cardStyle"), "cardStyle")
+    testing.expect_value(t, StyleNameOf("2nd"), "")
+    testing.expect_value(t, StyleNameOf("a+b"), "")
+    testing.expect_value(t, StyleNameOf(" "), "")
+
+    // in the file of the style and in the one that reads it, as one step
+    SelectNode(editor, node(document, "a"))
+    styleRenameRun(editor, "heading")
+    testing.expect(t, strings.contains(document.source, "HEADING := ") && strings.contains(document.source, `"A", &HEADING)`) && strings.contains(styles.source, "return HEADING.size"), document.source)
+    testing.expect(t, EditorUndo(editor) && editor.steps_done == 0)
+    testing.expect(t, document.source == LAYOUT && strings.contains(styles.source, "return FIRST.size"))
+    // a name that is there
+    styleRenameRun(editor, "far")
+    testing.expect(t, document.source == LAYOUT && editor.message_bad)
+    // the program names it
+    SelectNode(editor, node(document, "b"))
+    styleRenameRun(editor, "second")
+    testing.expect(t, document.source == LAYOUT && editor.message_bad)
+
+    // the same word as something else
+    at, found := styleWordApart(styles, "FAR_KIND")
+    testing.expect(t, found && strings.has_prefix(styles.source[at:], "FAR_KIND }"))
+    _, found = styleWordApart(styles, "FAR")
+    testing.expect(t, !found)
+
+    // taken away, from the ones that have one
+    testing.expect_value(t, StyleTakeOut(document, &editor.files[0].history, {node(document, "a"), node(document, "d")}), StructureError.NONE)
+    testing.expect(t, strings.contains(document.source, `"A")`) && strings.contains(document.source, "FIRST := "), document.source)
 }

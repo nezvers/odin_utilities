@@ -363,3 +363,27 @@ test_a_drag_that_rests_over_a_widget_fires_once :: proc(t: ^testing.T) {
     _, dragging = UiDragging(&test.ctx)
     testing.expect(t, !dragging)
 }
+
+// In a narrow panel the path goes on in the next line instead of making the panel wider
+@(test)
+test_breadcrumbs_with_a_width_wrap :: proc(t: ^testing.T) {
+    extra: ^Extra = new(Extra)
+    defer free(extra)
+    extraInit(extra)
+    ctx: ^Context = &extra.ctx
+    parts: [4]string = {"project", "a folder", "another folder", "the file"}
+    for _ in 0 ..< 2 {
+        UiBegin(ctx, {}, 1.0 / 60, {600, 600}, &extra.style)
+        if UiColumn(ctx, {size = {Fixed(150), {}}}) {
+            UiBreadcrumbs(ctx, "narrow", parts[:], Grow())
+            UiBreadcrumbs(ctx, "free", parts[:])
+        }
+        UiEnd(ctx)
+    }
+    crumbs: [dynamic]Rect = make([dynamic]Rect, context.temp_allocator)
+    for &element in ctx.elements[:ctx.element_count] { if element.decl.draw.kind == .BREADCRUMB { append(&crumbs, element.rect) } }
+    if !testing.expect_value(t, len(crumbs), 8) { return }
+    for crumb in crumbs[:4] { testing.expect(t, crumb.x + crumb.z <= 150) }
+    testing.expect(t, crumbs[3].y > crumbs[0].y, "the last one is in another line")
+    testing.expect(t, crumbs[7].x + crumbs[7].z > 150 && crumbs[7].y == crumbs[4].y, "without a width it is one line")
+}

@@ -19,7 +19,7 @@ Command :: enum u8 {
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, INSERT, ARGUMENT, ARGUMENT_RESET, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, STYLE, STYLE_RENAME, INSERT, ARGUMENT, ARGUMENT_RESET, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
 
 // A step of the undo of one file
 EditorStep :: struct {
@@ -91,6 +91,7 @@ Editor :: struct {
     theme_open: bool,                   // the inspector shows the theme
     theme_shown: ui_default.Theme,      // the one that is edited, of this frame
     theme_metrics: ui.Metrics,
+    style_naming: ui.Id,                       // the style a new name is typed for, by its name. 0: none
     theme_naming: ThemeNaming,                 // a name for a new one is typed
     theme_field: string,                // the one that is first there, a constant
     theme_color: ui.Role,               // whose picker is open
@@ -445,6 +446,12 @@ RequestArgumentReset :: proc(editor: ^Editor, name: string) {
     editor.edit = {kind = .ARGUMENT_RESET, field = strings.clone(name, context.temp_allocator)}
 }
 
+// Gives the selected elements a style of the source by its name, "" takes the one they have away
+RequestStyle :: proc(editor: ^Editor, name: string) { editor.edit = {kind = .STYLE, text = strings.clone(name, context.temp_allocator)} }
+
+// Another name for the style of the selected element, everywhere
+RequestStyleRename :: proc(editor: ^Editor, name: string) { editor.edit = {kind = .STYLE_RENAME, text = strings.clone(name, context.temp_allocator)} }
+
 RequestReset :: proc(editor: ^Editor, field: string) {
     editor.edit = {kind = .RESET, field = strings.clone(field, context.temp_allocator)}
 }
@@ -568,6 +575,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .THEME, .THEME_RESET: if editor.theme_open { themeEdit(editor, ctx, &edit) }; return
     case .THEME_OPEN: ThemeShow(editor, "", edit.text); return
     case .THEME_COPY: themeWrite(editor, edit.text); return
+    case .STYLE_RENAME: styleRenameRun(editor, edit.text); editor.gesture = 0; return
     case .THEME_RENAME: themeRenameRun(editor, edit.text); return
     case .THEME_DELETE: themeDeleteRun(editor); return
     case .THEME_DEFAULT: themeDefaultMake(editor, edit.text); return
@@ -585,7 +593,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     if edit.kind == .PROPERTY || edit.kind == .RESET { part, part_found = SelectedPart(editor) }
 
     // a change of a value is one of all selected elements that have it
-    keeps: bool = edit.kind == .PROPERTY || edit.kind == .RESET || edit.kind == .ARGUMENT || edit.kind == .ARGUMENT_RESET
+    keeps: bool = edit.kind == .PROPERTY || edit.kind == .RESET || edit.kind == .ARGUMENT || edit.kind == .ARGUMENT_RESET || edit.kind == .STYLE
     others: []OtherEdit
     nodes: []int
     if keeps {
@@ -607,7 +615,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     error: StructureError
     select: bool
     switch edit.kind {
-    case .NONE, .THEME, .THEME_RESET, .THEME_OPEN, .THEME_COPY, .THEME_RENAME, .THEME_DELETE, .THEME_DEFAULT:
+    case .NONE, .STYLE_RENAME, .THEME, .THEME_RESET, .THEME_OPEN, .THEME_COPY, .THEME_RENAME, .THEME_DELETE, .THEME_DEFAULT:
     case .THEME_SECTION:
         sectionApply(editor, document, history, layout_name, node, edit.text)
         editor.gesture = 0
@@ -617,6 +625,9 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         error = propertyApplyAll(editor, layout_name, node, part, edit.field, value, others) if part_found else .NOT_POSSIBLE
     case .RESET:
         error = propertyApplyAll(editor, layout_name, node, part, edit.field, nil, others) if part_found else .NOT_POSSIBLE
+    case .STYLE:
+        // the style they had stays, also when nothing has it now: it is in the list, to go back to
+        if group, has := styleGroup(editor); !has { error = .NOT_POSSIBLE } else if edit.text == "" { error = StyleTakeOut(document, history, group.nodes) } else { error = StyleShare(editor, document, layout_name, group.nodes, edit.text, drop = false) }
     case .WIDGET_LAYOUT:
         error = widgetLayoutApply(editor, document, WidgetKind(edit.place), edit.text)
     case .INSERT:

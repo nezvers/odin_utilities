@@ -105,7 +105,7 @@ breadcrumbs :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
         append(&names, strings.clone(part, context.temp_allocator))         // a click in this frame may select another one
         append(&nodes, node_index)
     }
-    if clicked := ui.UiBreadcrumbs(ctx, "##path", names[:]); clicked >= 0 && clicked < len(nodes) { SelectNode(editor, nodes[clicked]) }
+    if clicked := ui.UiBreadcrumbs(ctx, "##path", names[:], ui.Grow()); clicked >= 0 && clicked < len(nodes) { SelectNode(editor, nodes[clicked]) }
 }
 
 // What a node is called in lists
@@ -300,6 +300,50 @@ sharedTitle :: proc(path: string) -> string {
     return plain if variant == "plain" || variant == "normal" else fmt.tprintf("%s %s", variant, plain)
 }
 
+// Which style the element has, out of the ones of its kind, and another name for it
+@(private)
+styleNameRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
+    document: ^Document = editor.interpreter.document
+    now: string = CallStyleName(&document.nodes[SelectionNode(editor)])
+    names: []string = stylesFor(editor, document, ProcedureOf(&document.nodes[SelectionNode(editor)]).style)
+    options: [dynamic]string = make([dynamic]string, 0, len(names) + 2, context.temp_allocator)
+    append(&options, "none yet")
+    append(&options, ..names)
+    selected: int
+    for name, i in options { if i > 0 && name == now { selected = i } }
+    if now != "" && selected == 0 {         // of another package
+        append(&options, now)
+        selected = len(options) - 1
+    }
+    naming: ui.Id = ui.IdFromString(now) if now != "" else 0
+    opened: bool
+    if row(ctx, "Name") {
+        if ui.UiDropdown(ctx, "##style_name", options[:], &selected, {ui.Grow(), {}}) { RequestStyle(editor, options[selected] if selected > 0 else "") }
+        if ui.UiButton(ctx, "Rename...##style_rename", {}, now == "") {
+            opened = editor.style_naming != naming
+            editor.style_naming = naming if opened else 0
+        }
+        // over the row under it the tip would cover what is typed
+        if editor.style_naming != naming || naming == 0 { ui.UiTooltip(ctx, "Another name for the style, everywhere it is used" if now != "" else "There is no style yet: a change of a value makes one") }
+    }
+    if naming == 0 || editor.style_naming != naming { return }
+    if row(ctx, "New name") {
+        id: ui.Id = ui.UiId(ctx, "##style_new_name")
+        entry: ^TextEntry = entryOf(editor, id)
+        if opened {
+            entry.length = copy(entry.bytes[:], now)
+            // all of it is selected: typing replaces it
+            state: ^ui.WidgetState = ui.stateGet(ctx, id)
+            state.anchor, state.cursor = 0, entry.length
+            ui.UiFocus(ctx, id)
+        }
+        _, submitted := ui.UiTextField(ctx, "##style_new_name", entry.bytes[:], &entry.length, {ui.Grow(), {}})
+        name: string = StyleNameOf(string(entry.bytes[:entry.length]))
+        if (ui.UiButton(ctx, "Rename##style_as", {}, name == "") || submitted) && name != "" { RequestStyleRename(editor, name) }
+        if name != "" { ui.UiTooltip(ctx, ui.UiFormat(ctx, "It will be %s", name)) }
+    }
+}
+
 // What is edited: the parts of the widget, this element or all of its kind, and how many share the style
 @(private)
 styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef) {
@@ -309,7 +353,7 @@ styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef
     sectionOpen(editor, ctx, "Style")
     // the row is there before the style is: the first change of a value must not move the rows under the pointer
     if !editor.shared {
-        if row(ctx, "Name") { if part.style_name != "" { ui.UiLabel(ctx, part.style_name) } else { ui.UiLabelDim(ctx, "none yet, a change makes one") } }
+        if _, ours := styleGroup(editor); ours { styleNameRow(editor, ctx, part) } else if row(ctx, "Name") { if part.style_name != "" { ui.UiLabel(ctx, part.style_name) } else { ui.UiLabelDim(ctx, "none yet, a change makes one") } }
     }
     // a part of the layout of a widget is an element of its own here, and always one of all of them
     of_kind: bool = partOfKind(editor)
