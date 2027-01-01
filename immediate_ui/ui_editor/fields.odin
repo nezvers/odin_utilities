@@ -7,7 +7,6 @@ import ui ".."
 import "base:runtime"
 import "core:fmt"
 import "core:odin/ast"
-import "core:odin/tokenizer"
 import "core:reflect"
 import "core:strings"
 
@@ -88,9 +87,7 @@ fieldNameFor :: proc(node: ^Node, about: Argument) -> string {
     entry: ^Procedure = ProcedureOf(node)
     for place in 1 ..< about.place { if argumentPoints(ArgumentAt(entry, place)) { return fmt.tprintf("%s_%s", name, about.name) } }
     if about.optional { return fmt.tprintf("%s_%s", name, about.name) }
-    for kind in tokenizer.Token_Kind.B_Keyword_Begin ..= tokenizer.Token_Kind.B_Keyword_End {
-        if tokenizer.tokens[kind] == name { return fmt.tprintf("%s_%s", name, about.name) }
-    }
+    if isKeyword(name) { return fmt.tprintf("%s_%s", name, about.name) }
     return name
 }
 
@@ -345,26 +342,37 @@ ArgumentFieldAdd :: proc(project: ^Project, document: ^Document, history: ^Histo
     about: Argument = ArgumentAt(entry, place)
     type: string = fieldType(document, entry, about)
     if type == "" { return "", .NOT_POSSIBLE }
-    holder, held := StructIn(project, document, layout.state_type)
-    variable: string = layout.state_name
-    if loop != NODE_NONE {
-        element: LoopElement = loopElement(project, document, layout, loop)
-        if element.type == nil { return "", .NOT_POSSIBLE }
-        holder, held = structOf(project, element.document, element.type)
-        variable = document.nodes[loop].variables[0]
-    }
-    if held == nil || holder != document { return "", .OTHER_FILE }
-    // memory of its own: each edit reads the document again
-    field: string = strings.clone(fieldNameFree(held, fieldNameFor(&document.nodes[node], about)), context.temp_allocator)
-    written: string = fmt.tprintf("%s.%s", variable, field)
-    struct_name: string = strings.clone(held.name, context.temp_allocator)
     before: int = history.done
-    error = StateFieldAdd(document, history, struct_name, field, type)
+    written: string
+    written, error = fieldMake(project, document, history, layout_name, loop, fieldNameFor(&document.nodes[node], about), type)
     if error != .NONE { return "", error }
     // the field moved the bytes, not the tree; the file says how the type is used: a list with a length is cut
-    text = fieldSource(document, about, fieldTypeIn(StructFind(document, struct_name), field), written)
+    _, held := fieldHolder(project, document, LayoutFind(document, layout_name), loop)
+    text = fieldSource(document, about, fieldTypeIn(held, written[strings.last_index_byte(written, '.') + 1:]), written)
     if loop != NODE_NONE && strings.has_prefix(text, "&") { loopRefer(document, history, loop) }
     error = ArgumentSet(document, history, node, place, about.name, text) if text != "" else .NOT_POSSIBLE
     if error != .NONE { for history.done > before { Undo(document, history) } } else { stepJoin(history, before) }
     return text, error
+}
+
+// The struct of the state, or of the element of a loop
+@(private)
+fieldHolder :: proc(project: ^Project, document: ^Document, layout: ^LayoutFunction, loop: int) -> (^Document, ^StructType) {
+    if loop == NODE_NONE { return StructIn(project, document, layout.state_type) }
+    element: LoopElement = loopElement(project, document, layout, loop)
+    if element.type == nil { return nil, nil }
+    return structOf(project, element.document, element.type)
+}
+
+// Adds a field to it and says how the layout writes it: `s.login_disabled`, `card.title_text`. The name gets a number when it is there already.
+@(private)
+fieldMake :: proc(project: ^Project, document: ^Document, history: ^History, layout_name: string, loop: int, wanted: string, type: string) -> (written: string, error: StructureError) {
+    layout: ^LayoutFunction = LayoutFind(document, layout_name)
+    holder, held := fieldHolder(project, document, layout, loop)
+    if held == nil || holder != document { return "", .OTHER_FILE }
+    variable: string = layout.state_name if loop == NODE_NONE else document.nodes[loop].variables[0]
+    // memory of its own: the edit reads the document again
+    field: string = strings.clone(fieldNameFree(held, wanted), context.temp_allocator)
+    written = fmt.tprintf("%s.%s", variable, field)
+    return written, StateFieldAdd(document, history, strings.clone(held.name, context.temp_allocator), field, type)
 }

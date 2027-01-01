@@ -19,6 +19,7 @@ StructureError :: enum u8 {
     WIDGET_STATE,           // the layout of a widget has no state of the program for it
     OTHER_PACKAGE,          // the theme is in another package
     SIBLINGS,               // elements of several containers cannot go into one new one
+    UNKNOWN,                // a condition or a loop the canvas cannot work out
     SOURCE,                 // the result does not parse: nothing was changed
 }
 

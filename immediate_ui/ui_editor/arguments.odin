@@ -361,6 +361,12 @@ argumentGive :: proc(editor: ^Editor, about: Argument, text: string) {
 // The source of an argument, written with Enter
 @(private)
 argumentTyped :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, source: string) {
+    if text, done := sourceTyped(editor, ctx, about, source); done { RequestArgument(editor, about.place, about.name, text) }
+}
+
+// The field for it. True when Enter gave another text.
+@(private)
+sourceTyped :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, source: string) -> (string, bool) {
     name: string = ui.UiFormat(ctx, "##source_%s_%d", about.name, about.place)
     id: ui.Id = ui.UiId(ctx, name)
     text, _, submitted := textEntry(editor, ctx, name, source, {ui.Grow(), {}})
@@ -375,7 +381,7 @@ argumentTyped :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, source
     } else if submitted || (wanted && ctx.focus != id) {
         editor.argument_typed = 0
     }
-    if submitted && strings.trim_space(text) != "" && text != source { RequestArgument(editor, about.place, about.name, text) }
+    return text, submitted && strings.trim_space(text) != "" && text != source
 }
 
 @(private)
