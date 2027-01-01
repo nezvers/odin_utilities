@@ -83,17 +83,9 @@ MatmulCpu :: proc(a, b, bias: []f32, c: []f32, m, n, kk: int, use_bias: bool = f
     }
 }
 
+// The activation every fused kernel applies (matmul and gemv), one text.
 @(private)
-MATMUL_WGSL :: `
-struct Params { m: u32, n: u32, k: u32, use_bias: u32, act: u32 }
-@group(0) @binding(0) var<storage, read> a: array<f32>;
-@group(0) @binding(1) var<storage, read> b: array<f32>;
-@group(0) @binding(2) var<storage, read> bias: array<f32>;
-@group(0) @binding(3) var<storage, read_write> c: array<f32>;
-@group(0) @binding(4) var<storage, read> p: Params;
-// a_tile[m][k] of the 64 x 16 tile of A, b_tile[k][n / 4] of the 16 x 64 tile of B as vec4 (a thread reads its four columns in one go).
-var<workgroup> a_tile: array<f32, 1024>;
-var<workgroup> b_tile: array<vec4<f32>, 256>;
+ACTIVATION_WGSL :: `
 fn activate(x: f32, mode: u32) -> f32 {
     if (mode == 1u) { return max(x, 0.0); }
     if (mode == 2u) {
@@ -103,6 +95,19 @@ fn activate(x: f32, mode: u32) -> f32 {
     if (mode == 3u) { return tanh(clamp(x, -10.0, 10.0)); }
     return x;
 }
+`
+
+@(private)
+MATMUL_WGSL :: ACTIVATION_WGSL + `
+struct Params { m: u32, n: u32, k: u32, use_bias: u32, act: u32 }
+@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read> b: array<f32>;
+@group(0) @binding(2) var<storage, read> bias: array<f32>;
+@group(0) @binding(3) var<storage, read_write> c: array<f32>;
+@group(0) @binding(4) var<storage, read> p: Params;
+// a_tile[m][k] of the 64 x 16 tile of A, b_tile[k][n / 4] of the 16 x 64 tile of B as vec4 (a thread reads its four columns in one go).
+var<workgroup> a_tile: array<f32, 1024>;
+var<workgroup> b_tile: array<vec4<f32>, 256>;
 fn store_row(row: u32, col: u32, v: vec4<f32>) {
     if (row >= p.m) { return; }
     for (var j = 0u; j < 4u; j++) {

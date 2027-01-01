@@ -60,7 +60,7 @@ main :: proc() {
 
     if realtime { measureRealtime(&d, p, runs) }
     if throughput { measureThroughput(&d, p, sk, runs) }
-    if matmul { measureMatmul(&d, &timer, timed, runs) }
+    if matmul { measureMatmul(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
     gpu := make([]f64, runs)
     for n in sizes {
@@ -323,6 +323,54 @@ measureMatmul :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, ru
         }
         compute.MatmulFinit(&mm)
         compute.BufferFinit(&a); compute.BufferFinit(&b); compute.BufferFinit(&bias); compute.BufferFinit(&c)
+        delete(host)
+    }
+}
+
+// A few rows through a layer: the GEMV kernel against the tile kernel on the same shapes, in GB/s of weights read (the limit of both).
+measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    gk: compute.GemvKernel
+    mk: compute.MatmulKernel
+    assert(compute.GemvKernelInit(d, &gk) && compute.MatmulKernelInit(d, &mk))
+    defer { compute.GemvKernelFinit(&gk); compute.MatmulKernelFinit(&mk) }
+    Shape :: struct { m, n, k: int }
+    shapes := []Shape{{1, 256, 256}, {1, 1024, 1024}, {1, 4096, 4096}, {1, 512, 2048}, {1, 2048, 512}, {4, 1024, 1024}, {8, 1024, 1024}, {8, 4096, 4096}}
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for sh in shapes {
+        x, _ := compute.BufferInit(d, u64(sh.m * sh.k) * 4)
+        w, _ := compute.BufferInit(d, u64(sh.k * sh.n) * 4)
+        bias, _ := compute.BufferInit(d, u64(sh.n) * 4)
+        y, _ := compute.BufferInit(d, u64(sh.m * sh.n) * 4)
+        host := make([]f32, sh.k * sh.n)
+        v: u32 = 88172645
+        for &e in host { v ~= v << 13; v ~= v >> 17; v ~= v << 5; e = f32(v % 2001) / 1000 - 1 }
+        compute.BufferWriteSlice(d, x, 0, host[:sh.m * sh.k])
+        compute.BufferWriteSlice(d, w, 0, host)
+        compute.BufferWriteSlice(d, bias, 0, host[:sh.n])
+        steps: [2]compute.Step
+        g: compute.Graph
+        gv: compute.Gemv
+        mm: compute.Matmul
+        bytes := f64(sh.k * sh.n) * 4
+        for which in 0 ..< 2 {
+            compute.GraphInit(&g, steps[:])
+            if which == 0 {
+                assert(compute.GemvInit(d, &gv, gk, x, w, bias, y, sh.m, sh.n, sh.k, true, .Relu) && compute.GemvAdd(&g, gv))
+            } else {
+                assert(compute.MatmulInit(d, &mm, mk, x, w, bias, y, sh.m, sh.n, sh.k, true, .Relu) && compute.MatmulAdd(&g, mm))
+            }
+            compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
+            ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+            name := which == 0 ? "gemv" : "tile"
+            if timed {
+                fmt.printfln("[MEASURE] %s %d x %d x %d: GPU %.4f ms = %.0f GB/s, wall %.3f ms, p99 wall %.3f ms", name, sh.m, sh.n, sh.k, gs.median, bytes / gs.median / 1e6, ws.median, ws.p99)
+            } else {
+                fmt.printfln("[MEASURE] %s %d x %d x %d: wall %.3f ms = %.0f GB/s, p99 %.3f ms", name, sh.m, sh.n, sh.k, ws.median, bytes / ws.median / 1e6, ws.p99)
+            }
+            if which == 0 { compute.GemvFinit(&gv) } else { compute.MatmulFinit(&mm) }
+        }
+        compute.BufferFinit(&x); compute.BufferFinit(&w); compute.BufferFinit(&bias); compute.BufferFinit(&y)
         delete(host)
     }
 }
