@@ -27,7 +27,8 @@ ProblemKind :: enum u8 {
     THEME_UNUSED,           // the theme of the program is not given to its painter
     WIDGET_LOST,            // the layout of a widget has no box that takes the pointer
     WIDGET_LOOP,            // it has the widget in it that it is the layout of
-    THEME_MISSING,          // a section names a theme that is not in the project
+    THEME_MISSING,          // a section or another theme names a theme that is not in the project
+    THEME_LOOP,             // a theme has itself in it
 }
 
 Problem :: struct {
@@ -120,6 +121,13 @@ ProblemsFind :: proc(project: ^Project, before: ^Contract = nil, program: []Prog
         for theme in document.themes { for span in theme.unknown {
             append(&problems, Problem{kind = .LOCKED, path = document.path, line = lineOf(document.source, span.start), span = span, text = fmt.tprintf("This code is kept but not shown: %s", firstLine(SpanText(document, span)))})
         } }
+        for &theme in document.themes {
+            included, named := ThemeIncluded(project, &theme, false)
+            kind: ProblemKind = .THEME_MISSING
+            text: string
+            if named && included == nil { text = fmt.tprintf("The theme %s is not in this project", theme.include) } else if ThemeHas(project, &theme, &theme) { kind, text = .THEME_LOOP, fmt.tprintf("%s has itself in it: that would never end", theme.name) }
+            if text != "" { append(&problems, Problem{kind = kind, path = document.path, line = lineOf(document.source, theme.include_span.start), span = theme.include_span, text = text}) }
+        }
     }
     if before != nil { programProblems(&problems, project, before, program) }
     return problems[:]

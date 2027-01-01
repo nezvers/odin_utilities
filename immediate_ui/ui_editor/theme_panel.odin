@@ -31,6 +31,7 @@ THEME_NUMBERS := [?]ThemeRow{
 }
 
 THEME_LABEL_WIDTH :: 130
+HELP_THEME_INCLUDE :: "Everything that theme sets is set here too, and follows it when it changes: the accent and the radius of the program in a light card. What is set here wins"
 HELP_THEME_BASE :: "A built in theme gives all colors and shapes that are not set here, whatever is around: a light card in a dark program. Text sizes and gaps stay those around it"
 
 // The field of the theme a role takes its color from
@@ -103,12 +104,19 @@ themeShowGiving :: proc(editor: ^Editor, path: string) {
     for at := SelectionNode(editor); at != NODE_NONE; at = document.nodes[at].parent {
         name: string = sectionName(&document.nodes[at])
         if name == "" { continue }
-        if _, theme := ThemeIn(&editor.project, document, name); ThemeSettingFind(theme, path, dark) != nil || (theme != nil && ThemeBaseOf(&editor.project, theme) != .AROUND && strings.has_prefix(path, "theme.")) {
-            ThemeShow(editor, path, name)
-            return
-        }
+        if _, theme := ThemeIn(&editor.project, document, name); theme != nil && show(editor, theme, path, dark) { return }
     }
+    if _, main := ThemeDefault(&editor.project); main != nil && show(editor, main, path, dark) { return }
     ThemeShow(editor, path)
+
+    // the theme itself, or one that is in it
+    show :: proc(editor: ^Editor, theme: ^ThemeFunction, path: string, dark: bool) -> bool {
+        giver: ^ThemeFunction = theme
+        if ThemeSettingFind(theme, path, dark) == nil { giver, _ = ThemeGivesBelow(&editor.project, theme, path, dark) }
+        if giver == nil { return false }
+        ThemeShow(editor, path, giver.name)
+        return true
+    }
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -335,6 +343,7 @@ themeLocation :: proc(editor: ^Editor) -> string {
 themePanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
     editor.theme_shown, editor.theme_metrics = ThemeMake(&editor.project, editor.canvas_metrics, editor.project.draft.name, !editor.canvas_light)
     baseRow(editor, ctx)
+    includeRow(editor, ctx)
     whereSection(editor, ctx)
     first: string = editor.theme_field
     if first != "" {
@@ -361,6 +370,34 @@ baseRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
     }
 }
 
+// The theme of the project that is in it, out of the ones that would not have it in them
+@(private)
+includeRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    project: ^Project = &editor.project
+    holder, theme := ThemeIn(project, nil, project.draft.name)
+    if theme == nil { return }
+    included, named := ThemeIncluded(project, theme)
+    names: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    append(&names, "No other theme")
+    selected: int
+    for document in project.documents {
+        if !samePackage(document.path, holder.path) { continue }
+        for &other in document.themes {
+            if &other == theme || (&other != included && ThemeHas(project, &other, theme)) { continue }
+            if &other == included { selected = len(names) }
+            append(&names, other.name)
+        }
+    }
+    if named && included == nil {           // one that is gone
+        append(&names, themeEditText(DraftLast(&project.draft, THEME_INCLUDE, false)) if DraftLast(&project.draft, THEME_INCLUDE, false) != nil else theme.include)
+        selected = len(names) - 1
+    }
+    if len(names) == 1 { return }
+    if row(ctx, "With all of", THEME_LABEL_WIDTH, HELP_THEME_INCLUDE) {
+        if ui.UiDropdown(ctx, "##theme_include", names[:], &selected, {ui.Grow(), {}}) { RequestTheme(editor, THEME_INCLUDE, names[selected] if selected > 0 else "") }
+    }
+}
+
 // Where the theme is applied: the whole program, and the sections of the layouts that name it
 @(private)
 whereSection :: proc(editor: ^Editor, ctx: ^ui.Context) {
@@ -381,6 +418,13 @@ whereSection :: proc(editor: ^Editor, ctx: ^ui.Context) {
                 editor.layout_wanted = strings.clone(document.nodes[root].name)
                 editor.place_wanted = (document.nodes[node.first_child].span.start if node.first_child != NODE_NONE else node.span.start) + 1
             }
+            count += 1
+        }
+    }
+    for document in editor.project.documents {
+        for &theme in document.themes {
+            if theme.include != name || name == "" { continue }
+            if ui.UiSelectable(ctx, ui.UiFormat(ctx, "%s has all of it##included_%s", theme.name, theme.name), false, {ui.Grow(), {}}, themeChanged(editor)) { editor.edit = {kind = .THEME_OPEN, text = theme.name} }
             count += 1
         }
     }
@@ -467,7 +511,15 @@ themeMark :: proc(editor: ^Editor, ctx: ^ui.Context, path: string) {
     if !set {
         main_name: string = ThemeDefaultName(&editor.project)
         _, main := ThemeIn(&editor.project, nil, main_name)
-        ui.UiText(ctx, "origin", "default theme" if draft.name != main_name && !(ThemeBaseOf(&editor.project, theme) != .AROUND && strings.has_prefix(path, "theme.")) && ThemeSettingFind(main, path, dark) != nil else "built in", &MARK_TEXT)
+        giver, built_in := ThemeGivesBelow(&editor.project, theme, path, dark)
+        origin: string = "built in"
+        if giver != nil {
+            if !built_in { origin = giver.name }
+        } else if draft.name != main_name {
+            giver, built_in = ThemeGivesBelow(&editor.project, main, path, dark)
+            if ThemeSettingFind(main, path, dark) != nil || (giver != nil && !built_in) { origin = "default theme" }
+        }
+        ui.UiText(ctx, "origin", origin, &MARK_TEXT)
         return
     }
     if ui.UiButton(ctx, ui.UiFormat(ctx, "reset##%s", path), {{}, ui.Fixed(20)}, style = &MARK_OWN) { RequestThemeReset(editor, path) }

@@ -19,7 +19,11 @@ package ui_editor
 //
 //     theme^ = ui_default.THEME_LIGHT
 //
-// A field is named by its path: "theme.max_radius", "metrics.font_size"; what a theme starts from is THEME_BASE.
+// And it can have all of another theme of the package under its own lines (the accent and the radius of the program in that light card), above every line that sets a field:
+//
+//     MainTheme(theme, metrics)
+//
+// A field is named by its path: "theme.max_radius", "metrics.font_size"; what a theme starts from is THEME_BASE, the theme that is in it THEME_INCLUDE.
 
 import ui ".."
 import ui_default "../default_style"
@@ -33,6 +37,8 @@ THEME_FIRST :: "MainTheme"          // what the first theme of a project is call
 THEME_SECTION :: "UiThemed"
 
 THEME_BASE :: "base"
+THEME_INCLUDE :: "include"
+THEME_DEPTH :: 8                    // themes in each other; more is one that has itself in it
 
 ThemeMode :: enum u8 { BOTH, DARK, LIGHT }
 
@@ -58,6 +64,8 @@ ThemeFunction :: struct {
     open, close: int,                   // its braces
     base: ThemeBase,
     base_span: Span,                    // of the line that says it
+    include: string,                    // the theme whose changes it has too, "" for none
+    include_span: Span,
     settings: [dynamic]ThemeSetting,
     unknown: [dynamic]Span,             // lines that are kept and not shown
 }
@@ -96,6 +104,7 @@ themeDefaultRead :: proc(document: ^Document, declaration: ^ast.Value_Decl) {
 @(private)
 themeLineRead :: proc(theme: ^ThemeFunction, statement: ^ast.Stmt) -> bool {
     #partial switch value in statement.derived_stmt {
+    case ^ast.Expr_Stmt: return themeIncludeRead(theme, value)
     case ^ast.Assign_Stmt:
         if themeBaseRead(theme, value) { return true }
         return themeSettingRead(theme, value, .BOTH, spanOf(value.node))
@@ -119,7 +128,7 @@ themeLineRead :: proc(theme: ^ThemeFunction, statement: ^ast.Stmt) -> bool {
 // `theme^ = ui_default.THEME_LIGHT`. Below a line that sets a field it would take that back: such a one is not read.
 @(private)
 themeBaseRead :: proc(theme: ^ThemeFunction, assign: ^ast.Assign_Stmt) -> bool {
-    if assign.op.kind != .Eq || len(assign.lhs) != 1 || len(assign.rhs) != 1 || len(theme.settings) > 0 || theme.base != .AROUND { return false }
+    if assign.op.kind != .Eq || len(assign.lhs) != 1 || len(assign.rhs) != 1 || len(theme.settings) > 0 || theme.include != "" || theme.base != .AROUND { return false }
     target, is_deref := assign.lhs[0].derived_expr.(^ast.Deref_Expr)
     if !is_deref || lastName(target.expr) != theme.parameters[0] { return false }
     name: string = lastName(assign.rhs[0])
@@ -129,6 +138,21 @@ themeBaseRead :: proc(theme: ^ThemeFunction, assign: ^ast.Assign_Stmt) -> bool {
         return true
     }
     return false
+}
+
+// `MainTheme(theme, metrics)`, above the lines that set a field
+@(private)
+themeIncludeRead :: proc(theme: ^ThemeFunction, statement: ^ast.Expr_Stmt) -> bool {
+    call, is_call := statement.expr.derived_expr.(^ast.Call_Expr)
+    if !is_call || len(call.args) != 2 || len(theme.settings) > 0 || theme.include != "" { return false }
+    callee, is_name := call.expr.derived_expr.(^ast.Ident)
+    if !is_name { return false }
+    for argument, i in call.args {
+        given, is_parameter := argument.derived_expr.(^ast.Ident)
+        if !is_parameter || given.name != theme.parameters[i] { return false }
+    }
+    theme.include, theme.include_span = callee.name, spanOf(statement.node)
+    return true
 }
 
 @(private)
@@ -193,7 +217,7 @@ ThemeApply :: proc(project: ^Project, theme: ^ui_default.Theme, metrics: ^ui.Met
 }
 
 // The same for one of them. `change` may be nil: the theme the project does not have yet, of which there is only the draft.
-ThemeFunctionApply :: proc(project: ^Project, change: ^ThemeFunction, theme: ^ui_default.Theme, metrics: ^ui.Metrics, drafted: bool = true) -> bool {
+ThemeFunctionApply :: proc(project: ^Project, change: ^ThemeFunction, theme: ^ui_default.Theme, metrics: ^ui.Metrics, drafted: bool = true, depth: int = 0) -> bool {
     ok: bool = true
     draft: ^ThemeDraft = &project.draft
     of_draft: bool = drafted && draft.name == (change.name if change != nil else "")
@@ -201,6 +225,9 @@ ThemeFunctionApply :: proc(project: ^Project, change: ^ThemeFunction, theme: ^ui
     case .LIGHT: theme^ = ui_default.THEME_LIGHT
     case .DARK: theme^ = ui_default.THEME_DARK
     }
+    if included, named := ThemeIncluded(project, change, drafted); included != nil && depth < THEME_DEPTH {
+        ok = ThemeFunctionApply(project, included, theme, metrics, drafted, depth + 1)
+    } else if named { ok = false }
     if change != nil {
         for setting in change.settings {
             if !themeModeHas(setting.mode, theme.dark) || (of_draft && DraftLast(draft, setting.path, theme.dark) != nil) { continue }
@@ -223,6 +250,46 @@ ThemeBaseOf :: proc(project: ^Project, theme: ^ThemeFunction, drafted: bool = tr
         if edit := DraftLast(draft, THEME_BASE, false); edit != nil { return (cast(^ThemeBase)&edit.bytes)^ }
     }
     return theme.base if theme != nil else .AROUND
+}
+
+// The theme whose changes a theme has too, with the change that is not applied yet. `named`: it says one, which may be gone.
+ThemeIncluded :: proc(project: ^Project, theme: ^ThemeFunction, drafted: bool = true) -> (included: ^ThemeFunction, named: bool) {
+    draft: ^ThemeDraft = &project.draft
+    name: string = theme.include if theme != nil else ""
+    if drafted && draft.name == (theme.name if theme != nil else "") {
+        if edit := DraftLast(draft, THEME_INCLUDE, false); edit != nil { name = themeEditText(edit) }
+    }
+    if name == "" { return nil, false }
+    _, included = ThemeIn(project, themeHolder(project, theme), name)
+    return included, true
+}
+
+// Has the theme another one in it, or in one of those?
+ThemeHas :: proc(project: ^Project, theme: ^ThemeFunction, other: ^ThemeFunction) -> bool {
+    at: ^ThemeFunction = theme
+    for _ in 0 ..< THEME_DEPTH {
+        at, _ = ThemeIncluded(project, at)
+        if at == nil { return false }
+        if at == other { return true }
+    }
+    return false
+}
+
+@(private)
+themeHolder :: proc(project: ^Project, theme: ^ThemeFunction) -> ^Document {
+    for document in project.documents { for &other in document.themes { if &other == theme { return document } } }
+    return nil
+}
+
+// Who gives a field that the lines of a theme do not set: a theme in it, or (`built_in`) the one that starts from a built in theme. nil: what is around it.
+ThemeGivesBelow :: proc(project: ^Project, theme: ^ThemeFunction, path: string, dark: bool, depth: int = 0) -> (giver: ^ThemeFunction, built_in: bool) {
+    if theme == nil || depth >= THEME_DEPTH { return nil, false }
+    if included, _ := ThemeIncluded(project, theme); included != nil {
+        if ThemeSettingFind(included, path, dark) != nil { return included, false }
+        if giver, built_in = ThemeGivesBelow(project, included, path, dark, depth + 1); giver != nil { return }
+    }
+    if ThemeBaseOf(project, theme) != .AROUND && strings.has_prefix(path, "theme.") { return theme, true }
+    return nil, false
 }
 
 // A theme as the program has it: the built in one, the one of the program and, for another one, its changes over that
@@ -253,7 +320,19 @@ ThemeEdit :: struct {
     dark: bool,             // of a color: the theme it is for
     reset: bool,            // the line goes
     type: typeid,
-    bytes: [16]u8,
+    bytes: [16]u8,          // a text has memory of its own
+}
+
+@(private)
+themeEditText :: proc(edit: ^ThemeEdit) -> (text: string) {
+    if edit.type == string { copy((cast([^]u8)&text)[:size_of(string)], edit.bytes[:]) }
+    return
+}
+
+@(private)
+themeEditFree :: proc(edit: ^ThemeEdit) {
+    delete(edit.path)
+    delete(themeEditText(edit))
 }
 
 ThemeDraft :: struct {
@@ -263,7 +342,7 @@ ThemeDraft :: struct {
 }
 
 DraftClear :: proc(draft: ^ThemeDraft) {
-    for edit in draft.edits { delete(edit.path) }
+    for &edit in draft.edits { themeEditFree(&edit) }
     clear(&draft.edits)
     draft.done = 0
 }
@@ -278,10 +357,13 @@ DraftFree :: proc(draft: ^ThemeDraft) {
 // `value` nil takes the line away. `again`: in place of the last one (a number that is dragged)
 DraftAdd :: proc(draft: ^ThemeDraft, path: string, dark: bool, type: typeid, value: any, again: bool = false) {
     if again && draft.done > 0 { draft.done -= 1 }
-    for edit in draft.edits[draft.done:] { delete(edit.path) }
+    for &edit in draft.edits[draft.done:] { themeEditFree(&edit) }
     resize(&draft.edits, draft.done)
     edit: ThemeEdit = {path = strings.clone(path), dark = dark, reset = value == nil, type = type}
-    if value != nil { copy(edit.bytes[:], (cast([^]u8)value.data)[:type_info_of(value.id).size]) }
+    if text, is_text := value.(string); is_text {
+        kept: string = strings.clone(text)
+        copy(edit.bytes[:], (cast([^]u8)&kept)[:size_of(string)])
+    } else if value != nil { copy(edit.bytes[:], (cast([^]u8)value.data)[:type_info_of(value.id).size]) }
     append(&draft.edits, edit)
     draft.done += 1
 }
@@ -300,10 +382,11 @@ DraftChanges :: proc(project: ^Project, plain: ui.Metrics) -> bool {
     if draft.done == 0 { return false }
     _, change := ThemeIn(project, nil, draft.name)
     if ThemeBaseOf(project, change) != ThemeBaseOf(project, change, false) { return true }
+    if edit := DraftLast(draft, THEME_INCLUDE, false); edit != nil && themeEditText(edit) != (change.include if change != nil else "") { return true }
     for dark in ([2]bool{true, false}) {
         theme, metrics := ThemeMake(project, plain, draft.name, dark, false)
         for &edit in draft.edits[:draft.done] {
-            if edit.path == THEME_BASE || edit.dark != dark || DraftLast(draft, edit.path, dark) != &edit { continue }
+            if edit.path == THEME_BASE || edit.path == THEME_INCLUDE || edit.dark != dark || DraftLast(draft, edit.path, dark) != &edit { continue }
             if edit.reset {
                 if ThemeSettingFind(change, edit.path, dark) != nil { return true }
                 continue
@@ -321,7 +404,7 @@ DraftWrite :: proc(document: ^Document, history: ^History, draft: ^ThemeDraft, n
     for &edit in draft.edits[:draft.done] {
         if DraftLast(draft, edit.path, edit.dark) != &edit { continue }
         error: StructureError
-        if edit.path == THEME_BASE { error = ThemeBaseSet(document, history, name, (cast(^ThemeBase)&edit.bytes)^) } else if edit.reset { ThemeReset(document, history, name, edit.path, edit.dark) } else { error = ThemeSet(document, history, name, edit.path, edit.dark, any{&edit.bytes, edit.type}) }
+        if edit.path == THEME_BASE { error = ThemeBaseSet(document, history, name, (cast(^ThemeBase)&edit.bytes)^) } else if edit.path == THEME_INCLUDE { error = ThemeIncludeSet(document, history, name, themeEditText(&edit)) } else if edit.reset { ThemeReset(document, history, name, edit.path, edit.dark) } else { error = ThemeSet(document, history, name, edit.path, edit.dark, any{&edit.bytes, edit.type}) }
         if error != .NONE {
             for history.done > from { Undo(document, history) }
             return error
@@ -358,24 +441,35 @@ ThemeBaseSet :: proc(document: ^Document, history: ^History, name: string, base:
     if base == .AROUND { return themeLineDrop(document, history, theme.base_span) }
     alias, change, needed, found := themeImport(document, libraryName(document))
     if !found { return .NOT_POSSIBLE }
-    ending: string = lineEnding(document)
     line: string = fmt.tprintf("%s^ = %s.%s", theme.parameters[0], alias, THEME_BASES[base])
     place: Span = theme.base_span
-    if theme.base == .AROUND {
-        place = {theme.open + 1, theme.open + 1}
-        // what is behind the brace (a comment, the rest of a theme on one line) stays behind it, or comes after this line
-        rest: Span = lineSpan(document, place)
-        after: string = strings.trim_space(document.source[place.start:rest.end])
-        if after == "" || strings.has_prefix(after, "//") {
-            place = {rest.end, rest.end}
-            line = strings.concatenate({INDENT, line, ending}, context.temp_allocator)
-        } else {
-            for document.source[place.end] == ' ' { place.end += 1 }
-            line = strings.concatenate({ending, INDENT, line, ending, INDENT if after != "}" else ""}, context.temp_allocator)
-        }
-    }
+    if theme.base == .AROUND { place, line = themeLineAfter(document, theme.open + 1, line) }
     changes: []Change = {change, {place, line}} if needed else {{place, line}}
     return .NONE if ChangesApply(document, history, changes) else .SOURCE
+}
+
+// Says which other theme is in a theme, "" for none. Below what it starts from, above the rest.
+ThemeIncludeSet :: proc(document: ^Document, history: ^History, name: string, include: string) -> StructureError {
+    theme: ^ThemeFunction = ThemeFind(document, name)
+    if theme == nil || include == name { return .NOT_POSSIBLE }
+    if theme.include == include { return .NONE }
+    if include == "" { return themeLineDrop(document, history, theme.include_span) }
+    line: string = fmt.tprintf("%s(%s, %s)", include, theme.parameters[0], theme.parameters[1])
+    place: Span = theme.include_span
+    if theme.include == "" { place, line = themeLineAfter(document, theme.base_span.end if theme.base != .AROUND else theme.open + 1, line) }
+    return .NONE if SourceReplace(document, history, place, line) else .SOURCE
+}
+
+// Where a new line goes that has to come right after `at`, and its text. A comment there stays where it is; the rest of a theme on one line comes after the new one.
+@(private)
+themeLineAfter :: proc(document: ^Document, at: int, line: string) -> (place: Span, text: string) {
+    ending: string = lineEnding(document)
+    rest: Span = lineSpan(document, {at, at})
+    after: string = strings.trim_space(document.source[at:rest.end])
+    if after == "" || strings.has_prefix(after, "//") { return {rest.end, rest.end}, strings.concatenate({INDENT, line, ending}, context.temp_allocator) }
+    place = {at, at}
+    for document.source[place.end] == ' ' || document.source[place.end] == ';' { place.end += 1 }
+    return place, strings.concatenate({ending, INDENT, line, ending, INDENT if after != "}" else ""}, context.temp_allocator)
 }
 
 // Takes the line of a field out, so the theme has its own value again

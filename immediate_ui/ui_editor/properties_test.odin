@@ -635,6 +635,92 @@ test_a_theme_starts_from_a_built_in_one :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_a_theme_has_all_of_another_one :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    plain: ui.Metrics = ui.DEFAULT_METRICS
+    CARD :: "CardTheme"
+    HEAD :: "CardTheme :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {\n"
+    project: ^Project = &bench.project
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, MAIN, "", true), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.max_radius", true, f32(4)), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.accent", true, ui.Color{9, 9, 9, 255}), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.accent", false, ui.Color{1, 2, 3, 255}), StructureError.NONE)
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, CARD), StructureError.NONE)
+    source: string = strings.clone(bench.document.source, context.temp_allocator)
+    draft: ^ThemeDraft = &project.draft
+    draft.name = strings.clone(CARD)
+
+    // a light card with the radius and the light accent of the program, before and after it is written
+    DraftAdd(draft, THEME_INCLUDE, false, string, MAIN)
+    DraftAdd(draft, THEME_BASE, false, ThemeBase, ThemeBase.LIGHT)
+    DraftAdd(draft, "theme.border_width", false, f32, f32(2))
+    testing.expect(t, DraftChanges(project, plain))
+    wanted: ui_default.Theme = ui_default.THEME_LIGHT
+    wanted.max_radius, wanted.accent, wanted.border_width = 4, {1, 2, 3, 255}, 2
+    made, _ := ThemeMake(project, plain, CARD, true)
+    testing.expect(t, made == wanted)
+    from: int = bench.history.done
+    testing.expect_value(t, DraftWrite(bench.document, &bench.history, draft, CARD, from), StructureError.NONE)
+    DraftClear(draft)
+    testing.expect(t, sourceHolds(bench.document.source, HEAD + "    theme^ = ui_default.THEME_LIGHT\n    MainTheme(theme, metrics)\n    theme.border_width = 2\n}\n"), bench.document.source)
+    made, _ = ThemeMake(project, plain, CARD, true)
+    testing.expect(t, made == wanted)
+    main, card: ^ThemeFunction = ThemeFind(bench.document, MAIN), ThemeFind(bench.document, CARD)
+    testing.expect_value(t, len(card.unknown), 0)
+    testing.expect(t, ThemeHas(project, card, main) && !ThemeHas(project, main, card))
+
+    // who gives what
+    giver, built_in := ThemeGivesBelow(project, card, "theme.max_radius", false)
+    testing.expect(t, giver == main && !built_in)
+    giver, built_in = ThemeGivesBelow(project, card, "theme.text", false)
+    testing.expect(t, giver == card && built_in)
+    giver, _ = ThemeGivesBelow(project, card, "metrics.gap", false)
+    testing.expect(t, giver == nil)
+
+    // the other theme changes: so does this one. Another name for it is one here too, and it is not deleted while it is needed.
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.max_radius", true, f32(6)), StructureError.NONE)
+    made, _ = ThemeMake(project, plain, CARD, false)
+    testing.expect_value(t, made.max_radius, 6)
+    _, _, held := ThemeHeldBy(project, nil, bench.document, MAIN, true)
+    testing.expect(t, held)
+    testing.expect_value(t, ThemeRename(bench.document, &bench.history, MAIN, "BrandTheme"), StructureError.NONE)
+    testing.expect_value(t, ThemeFind(bench.document, CARD).include, "BrandTheme")
+    Undo(bench.document, &bench.history)
+
+    // taken away, and back to where it was
+    DraftAdd(draft, THEME_INCLUDE, false, string, "")
+    testing.expect(t, DraftChanges(project, plain))
+    DraftAdd(draft, THEME_INCLUDE, false, string, MAIN)
+    testing.expect(t, !DraftChanges(project, plain))
+    DraftClear(draft)
+    testing.expect_value(t, ThemeIncludeSet(bench.document, &bench.history, CARD, ""), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, HEAD + "    theme^ = ui_default.THEME_LIGHT\n    theme.border_width = 2\n}\n"), bench.document.source)
+    for bench.document.source != source && Undo(bench.document, &bench.history) {}
+    testing.expect(t, bench.document.source == source)
+}
+
+@(test)
+test_a_theme_in_a_theme_that_is_gone_or_has_it_is_a_problem :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    HEAD :: " :: proc(t: ^d.Theme, m: ^ui.Metrics) {\n    "
+    document: ^Document = ProjectAdd(&project, "p.odin", "package p\n//ui:theme\nA" + HEAD + "B(t, m)\n}\n//ui:theme\nB" + HEAD + "A(t, m)\n    t.rounding = 0.5\n}\n//ui:theme\nC" + HEAD + "GoneTheme(t, m)\n}\n//ui:theme\nD" + HEAD + "t.rounding = 0.1\n    A(t, m)\n}\n")
+    count, line := countOf(ProblemsFind(&project), .THEME_LOOP)
+    testing.expect_value(t, count, 2)
+    testing.expect_value(t, line, 8)
+    count, line = countOf(ProblemsFind(&project), .THEME_MISSING)
+    testing.expect_value(t, count, 1)
+    testing.expect_value(t, line, 13)
+    testing.expect(t, ThemeFind(document, "D").include == "" && len(ThemeFind(document, "D").unknown) == 1, "it would take the line above back")
+    // it ends all the same
+    theme, _ := ThemeMake(&project, ui.DEFAULT_METRICS, "A", true)
+    testing.expect_value(t, theme.rounding, 0.5)
+    giver, _ := ThemeGivesBelow(&project, ThemeFind(document, "A"), "theme.hover", true)
+    testing.expect(t, giver == nil)
+}
+
+@(test)
 test_the_line_a_theme_starts_from_has_to_be_the_first :: proc(t: ^testing.T) {
     project: Project
     defer ProjectFree(&project)

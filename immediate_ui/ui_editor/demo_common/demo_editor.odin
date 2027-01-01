@@ -277,6 +277,13 @@ sectionTheme :: proc() -> ui_default.Theme {
     return {}
 }
 
+// The light theme with what the theme of the program changes
+lightWithMain :: proc() -> bool {
+    wanted: ui_default.Theme = ui_default.THEME_LIGHT
+    wanted.max_radius = state.editor.canvas_themes[1].max_radius
+    return wanted.max_radius != ui_default.THEME_LIGHT.max_radius && sectionTheme() == wanted
+}
+
 selected :: proc(name: string) -> bool {
     node: int = editor_lib.SelectionNode(&state.editor)
     return node != editor_lib.NODE_NONE && state.editor.interpreter.document.nodes[node].name == name
@@ -698,10 +705,17 @@ script: []kit.Step = {
     kit.ClickAt(&target),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return sectionTheme() == ui_default.THEME_LIGHT && !state.editor.canvas_light && !state.editor.theme_shown.dark && !source("THEME_LIGHT") && enabled("Apply") }, "the card is light at once, and nothing is written"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("No other theme") }, "and it can have the changes of the program"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("MainTheme") }, "the other theme"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return lightWithMain() && !source("MainTheme(theme") && enabled("Apply") }, "its radius is that of the program now"),
     // no picture here: the panel says the folder the project is in
     kit.ClickAt(&target),
     kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("    theme^ = ui_default.THEME_LIGHT") && sectionTheme() == ui_default.THEME_LIGHT && len(state.editor.problems) == 0 && !enabled("Apply") }, "it is in the source"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("    theme^ = ui_default.THEME_LIGHT") && source("    MainTheme(theme, metrics)") && lightWithMain() && len(state.editor.problems) == 0 && !enabled("Apply") }, "it is in the source"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !source("THEME_LIGHT") }, "and taken back"),
     kit.Wait(3),
     kit.Tap(.ESCAPE),
