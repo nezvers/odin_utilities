@@ -15,6 +15,7 @@ main :: proc() {
     sizes := []int{1 << 16, 1 << 20, 1 << 24}
     want: [3]bool // reduce, scan, sort
     realtime := false
+    throughput := false
     any_case := false
     i := 1
     for i < len(os.args) {
@@ -31,6 +32,7 @@ main :: proc() {
         case "scan": want[1], any_case = true, true
         case "sort": want[2], any_case = true, true
         case "realtime": realtime, any_case = true, true
+        case "throughput": throughput, any_case = true, true
         case:
             fmt.eprintln("usage: measure [--runs N] [--sizes a,b,c] [reduce] [scan] [sort]")
             os.exit(2)
@@ -38,7 +40,7 @@ main :: proc() {
         i += 1
     }
     if !any_case { want = {true, true, true} }
-    if realtime && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
+    if (realtime || throughput) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
 
     d: compute.Device
     if !compute.DeviceInit(&d) {
@@ -55,6 +57,7 @@ main :: proc() {
     assert(compute.PrimitivesInit(&d, &p) && compute.SortKernelsInit(&d, &sk))
 
     if realtime { measureRealtime(&d, p, runs) }
+    if throughput { measureThroughput(&d, p, sk, runs) }
     wall := make([]f64, runs)
     gpu := make([]f64, runs)
     for n in sizes {
@@ -145,5 +148,97 @@ measureRealtime :: proc(d: ^compute.Device, p: compute.Primitives, blocks: int) 
         compute.RingFinit(&ring)
         compute.ScanFinit(&job); compute.ScanFinit(&tiny)
         compute.BufferFinit(&input); compute.BufferFinit(&output); compute.BufferFinit(&tiny_in); compute.BufferFinit(&tiny_out)
+    }
+}
+
+// Jobs of three sizes, submitted with 1 to 4 in flight: how much of the GPU's own time survives the trip through the CPU. `efficiency` is
+// the rate against one over the GPU time of a job alone (the timestamps), so 1.0 is a GPU that never waits.
+measureThroughput :: proc(d: ^compute.Device, p: compute.Primitives, sk: compute.SortKernels, jobs: int) {
+    timer: compute.Timer
+    timed := compute.TimerInit(d, &timer)
+    defer if timed { compute.TimerFinit(&timer) }
+    Workload :: enum { Scan_64K, Sort_1M, Fft_256x1024 }
+    fk: compute.FftKernel
+    assert(compute.FftKernelInit(d, &fk))
+    for w in Workload {
+        n: int
+        switch w {
+        case .Scan_64K: n = 1 << 16
+        case .Sort_1M: n = 1 << 20
+        case .Fft_256x1024: n = 256 * 1024 * 2
+        }
+        a, _ := compute.BufferInit(d, u64(n) * 4)
+        b, _ := compute.BufferInit(d, u64(n) * 4)
+        host := make([]u32, n)
+        x: u32 = 88172645
+        for &v in host {
+            x ~= x << 13; x ~= x >> 17; x ~= x << 5
+            v = w == .Fft_256x1024 ? transmute(u32)(f32(x % 2001) / 1000 - 1) : x
+        }
+        compute.BufferWriteSlice(d, a, 0, host)
+        compute.BufferWriteSlice(d, b, 0, host)
+        steps := make([]compute.Step, 256)
+        g: compute.Graph
+        compute.GraphInit(&g, steps)
+        scan: compute.Scan
+        sort: compute.SortPairs
+        fft: compute.Fft
+        source := b
+        switch w {
+        case .Scan_64K:
+            assert(compute.ScanInit(d, &scan, p, a, b, n) && compute.ScanAdd(&g, scan))
+        case .Sort_1M:
+            assert(compute.SortPairsInit(d, &sort, p, sk, a, b, n) && compute.SortPairsAdd(&g, sort))
+            source = a
+        case .Fft_256x1024:
+            assert(compute.FftInit(d, &fft, fk, a, 1024, 256) && compute.FftAdd(&g, fft))
+            source = a
+        }
+        // The read back is the first 64 KB: a result a job of this kind would hand on (a spectrum slice, the top of a sort).
+        bytes := u64(64 * 1024)
+        wall, gpu := make([]f64, 30), make([]f64, 30)
+        alone: f64
+        if timed {
+            compute.MeasureGraph(d, g, &timer, 10, wall, gpu)
+            alone = compute.StatsOf(gpu).median
+        }
+        latencies := make([]f64, jobs)
+        for in_flight in 1 ..= 4 {
+            ring: compute.Ring
+            slots: [4]compute.Slot
+            assert(compute.RingInit(d, &ring, slots[:in_flight], bytes))
+            for _ in 0 ..< 20 { compute.ThroughputRun(&ring, g, source, bytes, 4, in_flight, latencies) }
+            r := compute.ThroughputRun(&ring, g, source, bytes, jobs, in_flight, latencies)
+            fmt.printfln("[MEASURE] throughput %v, %d in flight: %.0f jobs/s (%.3f ms a job), latency median %.3f p99 %.3f ms; GPU alone %.3f ms, efficiency %.2f",
+                w, in_flight, r.jobs_per_s, r.total_ms / f64(r.jobs), r.latency.median, r.latency.p99, alone, alone > 0 ? r.jobs_per_s * alone / 1000 : 0)
+            compute.RingFinit(&ring)
+        }
+        // Several jobs in one submission: the CPU cost of a submit, a map and a poll is paid once for the batch (two in flight).
+        if w != .Sort_1M {
+            for copies in ([]int{4, 16}) {
+                batched: compute.Graph
+                compute.GraphInit(&batched, steps)
+                for _ in 0 ..< copies {
+                    switch w {
+                    case .Scan_64K: assert(compute.ScanAdd(&batched, scan))
+                    case .Fft_256x1024: assert(compute.FftAdd(&batched, fft))
+                    case .Sort_1M:
+                    }
+                }
+                ring: compute.Ring
+                slots: [2]compute.Slot
+                assert(compute.RingInit(d, &ring, slots[:], bytes))
+                for _ in 0 ..< 20 { compute.ThroughputRun(&ring, batched, source, bytes, 4, 2, latencies) }
+                r := compute.ThroughputRun(&ring, batched, source, bytes, max(jobs / copies, 20), 2, latencies)
+                rate := r.jobs_per_s * f64(copies)
+                fmt.printfln("[MEASURE] throughput %v, %d jobs a submission, 2 in flight: %.0f jobs/s (%.3f ms a job), latency of a batch median %.3f p99 %.3f ms; efficiency %.2f",
+                    w, copies, rate, 1000 / rate, r.latency.median, r.latency.p99, alone > 0 ? rate * alone / 1000 : 0)
+                compute.RingFinit(&ring)
+            }
+        }
+        delete(latencies); delete(wall); delete(gpu)
+        compute.ScanFinit(&scan); compute.SortPairsFinit(&sort); compute.FftFinit(&fft)
+        compute.BufferFinit(&a); compute.BufferFinit(&b)
+        delete(steps); delete(host)
     }
 }

@@ -87,6 +87,15 @@ Radix 4 passes (two stages a pass, 2027-01-01) took the full batch to 9 000 M po
 
 Ablations of the radix 4 kernel (1 024 points, batch 4 096, 0.53 ms): no barriers 0.53, no store 0.52 (the kernel is not memory bound), twiddles a constant 0.36, so the three twiddle reads of each group cost a third of the time. Taking one table value a group and deriving the others (W(2m)^j is the square of W(4m)^j, W(4m)^(j+m) is it times -i) gave 0.40 ms: 10 000 M points/s at 256, 10 200 at 1 024 and 9 500 at 2 048 points (7 900 before at 1 024), 2 to 3 times one core of the CPU transform. What is left is shared memory traffic and arithmetic: radix 8 (fewer passes) and a padded layout are next.
 
+### Throughput mode (`tool/measure throughput`, `throughput.odin`, 2027-01-01, PC, wgpu; each job is a graph plus a 64 KB read back on the ring)
+| job (GPU time alone) | 1 in flight | 2 | 4 | 4 jobs a submission | 16 jobs a submission |
+|---|---|---|---|---|---|
+| scan of 64 K words (0.013 ms) | 6 900 jobs/s | 10 100 | 13 900 | 27 700 | 57 900 (efficiency 0.77) |
+| FFT 256 x 1 024 points (0.027 ms) | 7 100 | 10 400 | 11 300 | 20 100 | 33 600 (efficiency 0.90) |
+| sort of 1 M pairs (0.92 ms) | 876 (0.80) | 899 | 899 (0.83) | | |
+
+Reading: a job costs the CPU about 70 microseconds whatever it is (encode, submit, map, poll), so small jobs run at 7 000 to 14 000 a second however many are in flight (a second job in flight helps 1.5 times, more than two adds little) and the GPU is idle 80 percent of the time; what lifts them is putting several jobs in one submission (16 scans in one graph: 8.5 times the rate, 0.77 of what the GPU alone could do), at the price of latency (a batch comes back together). Big jobs (1 ms and up) are already at 0.8 of the GPU's rate with one in flight and gain nothing from more, only a longer wait per result (4 in flight: 4.2 ms latency against 1.0). So the rule for the library: the throughput mode batches jobs into one graph up to the latency the caller allows, and keeps two submissions in flight; deeper queues only add latency.
+
 ## Open (each becomes a measurement in `TODO.md`)
 1. (answered on the PC above, the Deck waits for a library that starts there) How fast is a round trip through `vendor:wgpu` on this PC and on the Steam Deck: submit one small kernel, read 1 KB back, median and 99.9th percentile, with the GPU warm and after an idle? Against a native Vulkan path of the same kernel.
 2. (answered: one submission is cheap, 2 to 2.5 microseconds a dispatch, 25 microseconds a submission) Does `wgpu` re-encode a command list each time (no pre recorded compute)? How much is that for a chain of 8 and of 32 kernels?
