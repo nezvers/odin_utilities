@@ -37,6 +37,23 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_wgpu_spike.bin"
             }
+        },
+        {
+            "name": "Run vulkan spike",
+            "request": "launch",
+            "preLaunchTask": "Build Vulkan Spike",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_vulkan_spike.exe",
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_vulkan_spike.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_vulkan_spike.bin"
+            }
         }
     ]
 }
