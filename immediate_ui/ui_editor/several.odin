@@ -91,7 +91,8 @@ othersOf :: proc(editor: ^Editor, part: ^PartRef) -> []OtherPart {
     selected: int = SelectionNode(editor)
     others: [dynamic]OtherPart = make([dynamic]OtherPart, 0, len(nodes), context.temp_allocator)
     for node in nodes {
-        if node == selected { continue }
+        // what has no style of its own is not changed with the others
+        if node == selected || styleless(&editor.interpreter.document.nodes[node]) { continue }
         other: OtherPart
         other.outer, other.has_outer = nodePart(editor, node, "")
         if !other.has_outer { continue }

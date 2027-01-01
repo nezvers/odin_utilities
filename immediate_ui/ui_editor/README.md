@@ -79,7 +79,7 @@ The windows (`ui_picker`: a searchable list, a question, about, welcome, progres
 ## Known limits
 - A canvas of a graph that a program declares from its parts (`UiGraph`, `UiGraphNode`, `UiGraphPin`) is shown as code, `UiGraphCanvas` is the one that can be added. `UiOverview` of the timeline is shown as code too.
 - The shortcut editor listens on the canvas but hears no keys, and the sample shortcuts are called by letters: which key went down (`s.shortcuteditor_pressed`) and what a key is called (`s.shortcuteditor_key_name`) are fields the program fills. A picker with an `anchor` of the program (`s.button_rect`) is at the top of the canvas.
-- A widget of a family has no style of its own: its arguments are changed, its colors are those of the theme. A struct among them (`card`) is typed as Odin source. The highlighting of a text area is not shown.
+- A widget of a family has no style of its own, nor has a menu: its arguments are changed, its colors are those of the theme. Where it is drawn as a panel, as a dock or a window, the inspector has the style of all such panels. A struct among them (`card`) is typed as Odin source. The highlighting of a text area is not shown.
 - The layout of a widget is one for all widgets of its kind, not for a single one. Containers, texts, pictures and conditions go into it; a widget that keeps a value does not, since the state of the widget has no field for it.
 - The parts a text field, a plot or a family of `widgets/` draws itself cannot be opened.
 - In `//ui:theme` one field is set per line, with a plain value, for both themes or inside of `if theme.dark` / `if !theme.dark`. Other lines are kept and named in the problems.
