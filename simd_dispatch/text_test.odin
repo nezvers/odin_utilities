@@ -62,7 +62,7 @@ makeText :: proc(random: ^Random, length: int, damage: u32) -> [dynamic]u8 {
 }
 
 @(test)
-test_every_text_kernel_of_every_level_agrees_with_the_scalar_one :: proc(t: ^testing.T) {
+test_device_every_text_kernel_of_every_level_agrees_with_the_scalar_one :: proc(t: ^testing.T) {
     random: Random = {7}
     levels := levelsToTest()
     defer delete(levels)

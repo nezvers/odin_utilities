@@ -6,7 +6,7 @@ import "core:testing"
 import b3 "../box3d"
 
 @(test)
-FallingHingesDeterminismTest :: proc(t: ^testing.T) {
+test_device_falling_hinges_follow_the_pinned_hash :: proc(t: ^testing.T) {
     sync.guard(&ScenarioTestLock)
     worldDef: b3.WorldDef = b3.DefaultWorldDef()
     worldDef.workerCount = 1
@@ -63,7 +63,7 @@ WavePileAndQuerySpawnTest :: proc(t: ^testing.T) {
 
 // The step is deterministic whatever the number of worker threads: the same pinned hash with 1, 2 and 4 workers
 @(test)
-WorkerCountDeterminismTest :: proc(t: ^testing.T) {
+test_device_worker_threads_give_the_pinned_hash :: proc(t: ^testing.T) {
     sync.guard(&ScenarioTestLock)
     for workers in ([?]u32{1, 2, 4}) {
         worldDef: b3.WorldDef = b3.DefaultWorldDef()

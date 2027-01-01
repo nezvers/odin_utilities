@@ -15,6 +15,7 @@ import web_build "../../web_build"
 
 ANDROID_SKIP :: #load("android_skip.txt", string)
 ANDROID_DEMO_SKIP :: #load("android_demo_skip.txt", string)
+ANDROID_DEMO_SMOKE_SECONDS :: 15        // a demo that is started and still runs after this long: the window, the GL context, the shaders and the files of the device work
 ANDROID_DEMO_SECONDS :: 1500            // the script of a demo must end within this (software OpenGL: about 0.3 s a frame of a 3D demo, first_person_controller on Karl2D needs 13 minutes)
 ANDROID_DEMO_DEFINES :: #load("android_demo_defines.txt", string)
 
@@ -61,6 +62,37 @@ androidDemoDefines :: proc(dir: string) -> []string {
     return found[:]
 }
 
+// The tests of a package that are about the device, not about the code: procs named `test_device_...` in the package folder (the code is tested where it is written, the phone adds
+// what only a device shows: the processor (SIMD, floats, threads), a C library built for ARM64, the file system, the clock, the GPU). "package.name" for the runner's names.
+androidDeviceChecks :: proc(dir: string) -> []string {
+    entries, error := os.read_all_directory_by_path(dir, context.temp_allocator)
+    if error != nil { return nil }
+    names: [dynamic]string
+    names.allocator = context.temp_allocator
+    for entry in entries {
+        if entry.type == .Directory || !strings.has_suffix(entry.name, ".odin") { continue }
+        data, read_error := os.read_entire_file(entry.fullpath, context.temp_allocator)
+        if read_error != nil { continue }
+        append(&names, ..androidDeviceCheckNames(string(data)))
+    }
+    return names[:]
+}
+
+// The names of the device checks in one source text, each with the name of the package of that file
+androidDeviceCheckNames :: proc(source: string) -> []string {
+    package_name: string
+    found: [dynamic]string
+    found.allocator = context.temp_allocator
+    rest: string = source
+    for line in strings.split_lines_iterator(&rest) {
+        if strings.has_prefix(line, "package ") { package_name = strings.trim_space(line[len("package "):]) }
+        if !strings.has_prefix(line, "test_device_") { continue }
+        end: int = strings.index_any(line, " :")
+        if end > 0 && package_name != "" { append(&found, fmt.tprintf("%s.%s", package_name, line[:end])) }
+    }
+    return found[:]
+}
+
 // The demo whose script plays on the phone for a selected `<library>/demo_common` package: `<library>/demo_raylib` (the same demos, in a window of Termux:X11). "" for any other package.
 androidDemoOf :: proc(dir: string, framework := "raylib") -> string {
     if !strings.has_suffix(dir, "/demo_common") { return "" }
@@ -69,7 +101,7 @@ androidDemoOf :: proc(dir: string, framework := "raylib") -> string {
 }
 
 // Plays the script of one demo on the phone. The window system is tried once (`window_ok`): without it every demo is unchecked, not failed.
-androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^int, framework := "raylib", again := false) -> (passed, failed, unchecked: int) {
+androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^int, framework := "raylib", again := false, full := false) -> (passed, failed, unchecked: int) {
     reason: string = androidSkipReason(dir, ANDROID_DEMO_SKIP)
     if framework == "karl2d" && reason == "" { reason = androidSkipReason(fmt.tprintf("%s#karl2d", dir), ANDROID_DEMO_SKIP) }
     if reason != "" {
@@ -82,13 +114,16 @@ androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^
         if problem != "" { fmt.printfln("no window system on the phone, the demo scripts are unchecked: %s %s", problem, report) }
     }
     if window_ok^ < 0 { return 0, 0, 1 }
-    played: cross.Phone_Demo = cross.AndroidRunDemo(link, demo, ANDROID_DEMO_SECONDS, true, androidDemoDefines(dir), again)
+    // by default the demo is only started (the device part: window, GL, shaders, files) and has to be still running after a while; the script plays with `--full`
+    script: bool = full
+    played: cross.Phone_Demo = cross.AndroidRunDemo(link, demo, ANDROID_DEMO_SECONDS if script else ANDROID_DEMO_SMOKE_SECONDS, script, androidDemoDefines(dir), again)
+    what: string = "demo script" if script else "demo start"
     if played.ran {
         if played.kept {
-            fmt.printfln("ok   %-28s %s demo script unchanged since it passed on this phone (not played; --again plays it)", dir, framework)
+            fmt.printfln("ok   %-28s %s %s unchanged since it passed on this phone (not run; --again runs it)", dir, framework, what)
             return 1, 0, 0
         }
-        fmt.printfln("ok   %-28s %s demo script played on the phone", dir, framework)
+        fmt.printfln("ok   %-28s %s %s on the phone", dir, framework, what)
         return 1, 0, 0
     }
     if !played.built && strings.contains(played.output, "Compile time panic") {
@@ -174,7 +209,7 @@ androidPlayWebDemo :: proc(link: cross.Termux_Link, dir: string, web_list: ^[]st
     return 0, 1, 0
 }
 
-androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick, demos := true, demos_only := false, again := false) {
+androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick, demos := true, demos_only := false, again := false, full := false) {
     tools: []cross.Tool = cross.Tools()
     tools_dir: string = cross.ToolsDir()
     if tools_dir == "" { fail("no folder for the tools: set CROSS_DEV_DIR") }
@@ -186,7 +221,7 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
     fmt.printfln("phone %s", device.model)
     watch: Phone_Watch
     phoneWatchStart(&watch, link)
-    failures, unchecked, passed: int
+    failures, unchecked, passed, only_built: int
     window_ok: int          // 0: not tried yet, 1: Termux:X11 answers, -1: it does not
     web_list: []string      // the libraries that have a demo for the web, asked at the first demo
     firefox: int            // 0: not asked yet, 1: Firefox is on the phone, -1: it is not
@@ -196,10 +231,10 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         // --demos-only: a package without a demo is not part of this run (not counted either)
         if demos_only && androidDemoOf(dir) == "" { continue }
         if demo := androidDemoOf(dir); demo != "" && demos {
-            ok, bad, skipped := androidPlayDemo(link, dir, demo, &window_ok, again = again)
+            ok, bad, skipped := androidPlayDemo(link, dir, demo, &window_ok, again = again, full = full)
             passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             if karl2d := androidDemoOf(dir, "karl2d"); karl2d != "" {
-                ok, bad, skipped = androidPlayDemo(link, dir, karl2d, &window_ok, "karl2d", again)
+                ok, bad, skipped = androidPlayDemo(link, dir, karl2d, &window_ok, "karl2d", again, full)
                 passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             }
             ok, bad, skipped = androidPlayWebDemo(link, dir, &web_list, &firefox)
@@ -236,10 +271,14 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
             continue
         }
         files, inside := androidFiles(dir)
-        result: cross.Android_Test = cross.AndroidTestPackage(link, dir, files = files, inside = inside)
+        // the phone is for what only a device shows: the tests named test_device_ run, a package without one is built and linked for the phone (`--full`: every test)
+        device_checks: []string = androidDeviceChecks(dir) if !full else nil
+        build_only: bool = !full && len(device_checks) == 0
+        result: cross.Android_Test = cross.AndroidTestPackage(link, dir, files = files, inside = inside, names = device_checks, build_only = build_only)
         if result.passed {
             fmt.printfln("ok   %-28s %s (%s)", dir, result.summary, result.timing)
             passed += 1
+            if build_only { only_built += 1 }
             continue
         }
         if !result.built && strings.contains(result.output, "Compile time panic") {
@@ -270,7 +309,20 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         fmt.printfln("FAILED: %d of %d packages fail on the phone (%d passed, %d unchecked, %.1f s)", failures, len(order), passed, unchecked, seconds)
         os.exit(1)
     }
-    fmt.printfln("%d packages pass on the phone, %d are unchecked (%.1f s)", passed, unchecked, seconds)
+    fmt.printfln("%d packages pass on the phone (%d of them only build for it: no device checks), %d are unchecked (%.1f s)", passed, only_built, unchecked, seconds)
+}
+
+@(test)
+androidDeviceCheckNamesTest :: proc(t: ^testing.T) {
+    source: string = "#+build !js\npackage box2d_odin\n\n@(test)\ntest_device_a_stack_settles :: proc(t: ^testing.T) {\n}\n\n@(test)\ntest_world_steps :: proc(t: ^testing.T) {\n}\n\n@(test)\ntest_device_threads:: proc(t: ^testing.T) {\n}\n"
+    names: []string = androidDeviceCheckNames(source)
+    testing.expect_value(t, len(names), 2)
+    if len(names) == 2 {
+        testing.expect_value(t, names[0], "box2d_odin.test_device_a_stack_settles")
+        testing.expect_value(t, names[1], "box2d_odin.test_device_threads")
+    }
+    testing.expect_value(t, len(androidDeviceCheckNames("test_device_x :: proc() {}\n")), 0)   // no package line: no name the runner could find
+    testing.expect_value(t, len(androidDeviceCheckNames("package x\n    test_device_indented :: proc() {}\n")), 0)
 }
 
 @(test)

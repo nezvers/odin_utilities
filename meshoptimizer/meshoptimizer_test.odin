@@ -23,7 +23,7 @@ gridMake :: proc(n: int, positions: ^[dynamic][3]f32, indices: ^[dynamic]u32) {
 }
 
 @(test)
-AbiTest :: proc(t: ^testing.T) {
+test_device_abi_matches_the_c_structs :: proc(t: ^testing.T) {
     testing.expect_value(t, size_of(Stream), 24)
     testing.expect_value(t, size_of(Meshlet), 16)
     testing.expect_value(t, size_of(Bounds), 48)
@@ -95,7 +95,7 @@ CacheOptimizeImprovesTest :: proc(t: ^testing.T) {
 }
 
 @(test)
-CodecRoundTripTest :: proc(t: ^testing.T) {
+test_device_codec_round_trips_with_the_native_decoder :: proc(t: ^testing.T) {
     positions: [dynamic][3]f32
     indices: [dynamic]u32
     defer delete(positions)
