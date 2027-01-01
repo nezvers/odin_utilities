@@ -95,6 +95,17 @@ Spread :: enum u8 {
     EVENLY,             // the same room before the first, between all and after the last
 }
 
+// Where the lines of a container that wraps are when together they are not as high as it (in a column: not as wide), `align-content` of CSS. Without room left they start at the start.
+AlignLines :: enum u8 {
+    STRETCH,            // they share the room: each gets higher by the same amount
+    START,
+    CENTER,
+    END,
+    BETWEEN,            // as for `Spread`
+    AROUND,
+    EVENLY,
+}
+
 // Where a child sits across the direction of its container (`align-self` of CSS): START is the left in a column and the top in a row
 AlignSelf :: enum u8 {
     AUTO,               // where the container says (`Layout.align`, `Layout.stretch`)
@@ -114,14 +125,17 @@ Layout :: struct {
     padding: Padding,
     margin: Padding,                // free room around the element, outside of its box: the parent counts it, the drawing and the pointer do not. As in CSS it is not merged with the one of a neighbor, and one below zero pulls
     gap: f32,                       // between the children
-    line_gap: f32,                  // between the lines of a row that wraps (`row-gap` of CSS), 0: as `gap`, below zero: none
+    line_gap: f32,                  // between the lines of a container that wraps (`row-gap` of CSS for a row, `column-gap` for a column), 0: as `gap`, below zero: none
     align: ChildAlign,              // where the children sit in the space that is left
     direction: LayoutDirection,
     exact: bool,                    // the padding and the gap are what they say, also zero: without it a layout with no padding and no gap gets the ones of the style (panels, windows) or the gap (rows, columns)
     spread: Spread,                 // the room that is left goes between the children instead (along the direction)
-    wrap: bool,                     // LEFT_TO_RIGHT only: a child that has no room left starts a new line, `line_gap` under the one before. Each line shares its room among its children on its own,
-                                    // `align.y` is inside of the line, and lines that are not as high as the container together get higher by the same amount (as in CSS). A child that grows
-                                    // counts with its minimum when it has one (`Grow(200)`: as many of at least 200 as fit), a percent is one of the line with its gaps: four of 0.25 fill a line.
+    wrap: bool,                     // a child that has no room left starts a new line, `line_gap` under the one before. Each line shares its room among its children on its own, `align.y` is inside of
+                                    // the line, and `align_lines` says what happens when the lines are not as high as the container together. A child that grows counts with its minimum when it
+                                    // has one (`Grow(200)`: as many of at least 200 as fit), a percent is one of the line with its gaps: four of 0.25 fill a line.
+                                    // TOP_TO_BOTTOM: the same turned, the lines are columns side by side. It needs a height that ends somewhere (fixed, a greatest one, or what the parent has left).
+                                    // One that fits its content is as wide as its lines when it says that height itself; where the parent decides the height it is as wide as its widest child only.
+    align_lines: AlignLines,
     auto_margin: PartEdges,         // these sides of the margin take the room that is left in the parent (`margin: auto` of CSS): LEFT and RIGHT put it in the middle, LEFT alone at the right
                                     // end. They go before `align` and `spread` of the parent; what grows leaves nothing to them. `margin` of the side is the least it is
     align_self: AlignSelf,          // for this element alone, in place of `align` and `stretch` of its parent. Margins that are auto across the direction go before it
@@ -284,10 +298,10 @@ Element :: struct {
     min_size: Vec2,
     children_start: i32,            // into Context.children
     children_count: i32,
-    line_size: f32,                 // of the first child of a line: how high the line is
+    line_size: f32,                 // of the first child of a line: how high the line is (in a column: how wide)
     flow_count: i32,                // the children that take room: not the absolute ones
     is_text: bool,
-    line_start: bool,               // the first child of a line, in a row that wraps
+    line_start: bool,               // the first child of a line, in a container that wraps
     breaks: bool,                   // a text that gets narrower with its container (WORDS, TRUNCATE)
     decl: Decl,
     id: Id,

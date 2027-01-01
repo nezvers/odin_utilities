@@ -543,7 +543,7 @@ choiceRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: stri
     number, _ := reflect.as_i64(held)
     selected: int = int(number) - 1
     // what a box does when nobody says it
-    if selected < 0 && (field == "align_x" || field == "align_y" || field == "place" || field == "spread" || field == "wrap" || field == "stretch" || field == "align_self") { selected = 0 }
+    if selected < 0 && (field == "align_x" || field == "align_y" || field == "place" || field == "spread" || field == "wrap" || field == "align_lines" || field == "stretch" || field == "align_self") { selected = 0 }
     // the call of a text may say it where the style does not
     if origin == .DEFAULT && part.type == ui.TextStyle && field == "wrap" && part.element != NODE_NONE {
         #partial switch editor.canvas.elements[part.element].text.config.wrap {
@@ -757,6 +757,7 @@ layoutSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: 
         if gapShown(part, node) { numberRow(editor, ctx, part, "Gap", "gap", help = "The free room between two children") }
         wrap, _ := PropertyRead(part, "wrap")
         if _, origin := PropertyRead(part, "line_gap"); origin == .OWN || (wrap.(ui.PartWrap) == .YES && gapShown(part, node)) { numberRow(editor, ctx, part, "Line gap", "line_gap", help = HELP_LINE_GAP) }
+        if _, origin := PropertyRead(part, "align_lines"); origin == .OWN || (wrap.(ui.PartWrap) == .YES && gapShown(part, node)) { choiceRow(editor, ctx, part, "Align lines", "align_lines", false, HELP_ALIGN_LINES) }
         sidesRows(editor, ctx, part, "Padding", "padding", 0, "The free room between the edge of the box and what is in it")
         sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
     }
@@ -784,8 +785,9 @@ holdsChildren :: proc(part: ^PartRef, node: ^Node) -> bool { return node.kind ==
 HELP_SPREAD :: "Where the room goes that the children leave along the direction: after them, or between them (justify-content of CSS)"
 HELP_SELF :: "Where this one sits across the direction of its container, whatever the container says (align-self of CSS). Start is the left in a column and the top in a row"
 HELP_STRETCH :: "The children without a size of their own take all the room across the direction (align-items: stretch of CSS)"
-HELP_WRAP :: "A child that has no room left starts a new line (flex-wrap of CSS)"
-HELP_LINE_GAP :: "The free room between two lines of a row that wraps (row-gap of CSS). Not set it is the gap"
+HELP_WRAP :: "A child that has no room left starts a new line (flex-wrap of CSS). In a column the lines stand side by side: it needs a height, or a greatest one"
+HELP_ALIGN_LINES :: "Where the lines are when they leave room in the container (align-content of CSS). Stretch: they share it"
+HELP_LINE_GAP :: "The free room between two lines when it wraps (row-gap of CSS, in a column column-gap). Not set it is the gap"
 HELP_AUTO :: "These sides of the margin take the room that is left in the container (margin: auto of CSS): left and right put it in the middle, left alone at the right end"
 HELP_TEXT_WRAP :: "A text without the room for it: goes on, breaks between words, or is one line that ends in dots"
 HELP_LINE_HEIGHT :: "From one line to the next, in sizes of the text (line-height of CSS)"
@@ -830,8 +832,7 @@ directionRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^
     if align_y && (!spread || horizontal) { choiceRow(editor, ctx, part, "Align Y", "align_y") }
     if _, origin := PropertyRead(part, "stretch"); origin == .OWN || holdsChildren(part, node) { choiceRow(editor, ctx, part, "Stretch", "stretch", help = HELP_STRETCH) }
     if childrenProperty(part, "spread", children) { choiceRow(editor, ctx, part, "Spread", "spread", false, HELP_SPREAD) }
-    // only a row wraps
-    if _, origin := PropertyRead(part, "wrap"); origin == .OWN || (horizontal && children.count > 1) { choiceRow(editor, ctx, part, "Wrap", "wrap", help = HELP_WRAP) }
+    if _, origin := PropertyRead(part, "wrap"); origin == .OWN || children.count > 1 { choiceRow(editor, ctx, part, "Wrap", "wrap", help = HELP_WRAP) }
 }
 
 // Where the element sits across the direction of its container. What lies over its container has a place of its own there.

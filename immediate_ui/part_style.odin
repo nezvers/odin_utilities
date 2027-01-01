@@ -59,7 +59,8 @@ PartAlignY :: enum u8 { INHERIT, TOP, CENTER, BOTTOM }
 PartSpread :: enum u8 { INHERIT, TOGETHER, BETWEEN, AROUND, EVENLY }       // the room that is left along the direction: all in one place (the alignment), or between the children
 PartAlignSelf :: enum u8 { INHERIT, AUTO, START, CENTER, END, STRETCH }        // AlignSelf
 PartSwitch :: enum u8 { INHERIT, NO, YES }
-PartWrap :: PartSwitch                                  // a row that starts a new line when there is no room for a child
+PartWrap :: PartSwitch                                  // a row or a column that starts a new line when there is no room for a child
+PartAlignLines :: enum u8 { INHERIT, STRETCH, START, CENTER, END, BETWEEN, AROUND, EVENLY }        // AlignLines
 PartTextWrap :: enum u8 { INHERIT, NO, WORDS, DOTS }     // a text without the room for it: goes on (a new line only where the text has one), breaks between words, or is one line that ends in "..."
 PartPlace :: enum u8 { INHERIT, FLOW, OVER }          // OVER: out of the flow, on its parent at `anchor`, drawn in the order it is declared
 PartAnchor :: enum u8 { INHERIT, LEFT_TOP, LEFT_CENTER, LEFT_BOTTOM, CENTER_TOP, CENTER_CENTER, CENTER_BOTTOM, RIGHT_TOP, RIGHT_CENTER, RIGHT_BOTTOM }       // where on its parent a box that is OVER sits
@@ -97,7 +98,8 @@ BoxStyle :: struct {
     align_x: PartAlignX,            // where the children sit in the room that is left
     align_y: PartAlignY,
     spread: PartSpread,             // Layout.spread
-    wrap: PartWrap,                 // Layout.wrap: for a horizontal box
+    wrap: PartWrap,                 // Layout.wrap
+    align_lines: PartAlignLines,    // Layout.align_lines: for a box that wraps
     stretch: PartSwitch,            // Layout.stretch: the children take all the room across the direction
     align_self: PartAlignSelf,      // where this box sits across the direction of its parent (Layout.align_self)
     auto_margin: PartEdges,         // the sides of the margin that take the room that is left in the parent (Layout.auto_margin)
@@ -269,6 +271,7 @@ boxOver :: proc(result: ^BoxStyle, over: ^BoxStyle) {
     if over.align_y != .INHERIT { result.align_y = over.align_y }
     if over.spread != .INHERIT { result.spread = over.spread }
     if over.wrap != .INHERIT { result.wrap = over.wrap }
+    if over.align_lines != .INHERIT { result.align_lines = over.align_lines }
     if over.stretch != .INHERIT { result.stretch = over.stretch }
     if over.align_self != .INHERIT { result.align_self = over.align_self }
     if over.auto_margin != {} || .AUTO_MARGIN in over.zero { result.auto_margin = over.auto_margin }
@@ -374,6 +377,7 @@ layoutOver :: proc(layout: ^Layout, over: ^BoxStyle) {
     case .EVENLY: layout.spread = .EVENLY
     }
     if over.wrap != .INHERIT { layout.wrap = over.wrap == .YES }
+    if over.align_lines != .INHERIT { layout.align_lines = AlignLines(int(over.align_lines) - 1) }
     if over.stretch != .INHERIT { layout.stretch = over.stretch == .YES }
     if over.align_self != .INHERIT { layout.align_self = alignSelfOf(over.align_self) }
     if over.auto_margin != {} || .AUTO_MARGIN in over.zero { layout.auto_margin = over.auto_margin }
