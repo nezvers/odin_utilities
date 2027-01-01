@@ -364,6 +364,16 @@ AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {})
     return apk, package_name, ""
 }
 
+// Stops a program of ours on the phone: it goes to the background first and gets a moment to finish what the GPU has in flight. A force stop of a program that is drawing
+// restarted the phone by itself (Mali-T830, kernel driver, found 2027-01-01 with the GPU drawer of `box3d_physics`; a force stop of the same program in the background did not).
+AndroidAppStop :: proc(adb: string, device: Android_Device, package_name: string) {
+    if pid, _ := AndroidRun(adb, device.serial, "shell", "pidof", package_name); strings.trim_space(pid) != "" {
+        AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_HOME")
+        time.sleep(3 * time.Second)
+    }
+    AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+}
+
 // Builds the Karl2D program in `program_folder`, installs it on the phone, starts it and reads a screenshot: it has to show at least two colours (a started program that draws
 // nothing is one colour). `out` gets the steps. "" when it runs and draws, else what failed.
 AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_folder: string, out: ^strings.Builder, extra: []string = {}, keyboard: bool = false, script_seconds: int = 0) -> string {
@@ -390,26 +400,32 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     if !ok || !strings.contains(text, "Success") { return fmt.tprintf("the APK was not installed: %s", text) }
     screen: Phone_Screen = AndroidScreenOn(adb, device)
     defer AndroidScreenRestore(adb, device, screen)
-    AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+    AndroidAppStop(adb, device, package_name)
     if script_seconds > 0 { AndroidRun(adb, device.serial, "logcat", "-c") }
     started, started_ok := AndroidRun(adb, device.serial, "shell", "am", "start", "-n", fmt.tprintf("%s/org.odin_lang.OdinActivity", package_name))
     if !started_ok || strings.contains(started, "Error") { return fmt.tprintf("the program did not start: %s", started) }
     if script_seconds > 0 { return AndroidApkScriptResult(adb, device, package_name, script_seconds, out) }
-    time.sleep(5 * time.Second)
     shot: string = fmt.tprintf("%s/cross_dev_apk_%d.png", temp_dir(), os.get_pid())
     defer os.remove(shot)
-    if !phoneShot(adb, device, shot) { return "no screenshot of the phone" }
-    colors, counted := PictureColorsWhole(shot, 64)
+    // a heavy program (the 3D layer: shaders compile, its first frame takes seconds on the phone's GPU) draws late: look again every 5 s, for 30 s at most
+    colors: int
+    counted: bool
+    for _ in 0 ..< 6 {
+        time.sleep(5 * time.Second)
+        if !phoneShot(adb, device, shot) { return "no screenshot of the phone" }
+        colors, counted = PictureColorsWhole(shot, 64)
+        if !counted || colors >= 2 { break }
+    }
     if keyboard && counted && colors >= 2 {
         // the touch demo with its text field: a tap shows the system keyboard, the field rises above it, typing arrives, Back hides it (the same check as the web page has)
         keyed, said := AndroidTouchKeyboard(adb, device, shot)
         fmt.sbprintfln(out, "%s", said)
         if !keyed {
-            AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+            AndroidAppStop(adb, device, package_name)
             return said
         }
     }
-    AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+    AndroidAppStop(adb, device, package_name)
     if !counted { return "the screenshot could not be read" }
     if colors < 2 { return fmt.tprintf("%s started but the screen shows %d colour (it drew nothing, or the phone is locked)", package_name, colors) }
     fmt.sbprintfln(out, "%s runs on the phone and draws (%d or more colours)", package_name, colors)
@@ -442,7 +458,7 @@ AndroidApkScriptResult :: proc(adb: string, device: Android_Device, package_name
         log, _ = AndroidRun(adb, device.serial, "logcat", "-d", "-s", "demo_kit:I")
         if strings.contains(log, "DEMO_TEST_RESULT") { break }
     }
-    AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+    AndroidAppStop(adb, device, package_name)
     passed: bool = strings.contains(log, "DEMO_TEST_RESULT PASSED")
     finished: bool = strings.contains(log, "DEMO_TEST_RESULT")
     rest: string = log
