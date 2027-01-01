@@ -20,6 +20,23 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_references.bin"
             }
+        },
+        {
+            "name": "Run wgpu spike",
+            "request": "launch",
+            "preLaunchTask": "Build wgpu Spike",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_wgpu_spike.exe",
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_wgpu_spike.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_wgpu_spike.bin"
+            }
         }
     ]
 }
