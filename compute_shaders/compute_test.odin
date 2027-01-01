@@ -4,6 +4,7 @@ package compute
 // Tests run the kernels on the adapter of the machine and compare with the CPU reference. Without an adapter they say SKIPPED.
 
 import "core:fmt"
+import "core:slice"
 import "core:testing"
 
 ADD_WGSL :: `
@@ -171,4 +172,103 @@ test_device_reduce_and_scan_match_the_cpu_reference :: proc(t: ^testing.T) {
     }
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
+
+@(test)
+test_device_radix_sort_is_stable_and_matches_the_cpu_reference :: proc(t: ^testing.T) {
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    p: Primitives
+    testing.expect(t, PrimitivesInit(&d, &p))
+    defer PrimitivesFinit(&p)
+    k: SortKernels
+    testing.expect(t, SortKernelsInit(&d, &k))
+    defer SortKernelsFinit(&k)
+
+    Case :: struct { n, key_bits: int, modulo: u32 }
+    // Full range keys, few distinct keys (stability: equal keys keep the order of their values), 8 and 16 bit keys, tile edges.
+    for c in ([]Case{{1, 32, 0}, {7, 32, 0}, {511, 32, 0}, {512, 32, 0}, {513, 32, 0}, {5000, 32, 0}, {5000, 32, 5}, {100_000, 32, 0}, {100_000, 16, 0}, {70_000, 8, 0}, {1 << 20 + 3, 32, 0}, {1 << 20 + 3, 32, 3}}) {
+        keys, values: Buffer
+        ok: bool
+        keys, ok = BufferInit(&d, u64(c.n) * 4); testing.expect(t, ok)
+        values, ok = BufferInit(&d, u64(c.n) * 4); testing.expect(t, ok)
+        host_keys := make([]u32, c.n)
+        host_values := make([]u32, c.n)
+        scratch_keys := make([]u32, c.n)
+        scratch_values := make([]u32, c.n)
+        x := u32(c.n) * 2654435761 + 1
+        for i in 0 ..< c.n {
+            x ~= x << 13; x ~= x >> 17; x ~= x << 5
+            host_keys[i] = c.modulo > 0 ? x % c.modulo : x
+            host_values[i] = u32(i)
+        }
+        BufferWriteSlice(&d, keys, 0, host_keys)
+        BufferWriteSlice(&d, values, 0, host_values)
+        SortPairsCpu(host_keys, host_values, scratch_keys, scratch_values, c.key_bits)
+
+        s: SortPairs
+        testing.expect(t, SortPairsInit(&d, &s, p, k, keys, values, c.n, c.key_bits))
+        steps := make([]Step, SortPairsSteps(s))
+        g: Graph
+        GraphInit(&g, steps)
+        testing.expect(t, SortPairsAdd(&g, s))
+        ring_keys, ring_values: Ring
+        slot_keys, slot_values: [1]Slot
+        testing.expect(t, RingInit(&d, &ring_keys, slot_keys[:], u64(c.n) * 4))
+        testing.expect(t, RingInit(&d, &ring_values, slot_values[:], u64(c.n) * 4))
+        _, submitted := RingSubmit(&ring_keys, g, keys, u64(c.n) * 4)
+        testing.expect(t, submitted)
+        _, submitted = RingSubmit(&ring_values, {}, values, u64(c.n) * 4)
+        testing.expect(t, submitted)
+        slot, ready := RingPoll(&ring_keys, true)
+        testing.expect(t, ready)
+        got_keys := (cast([^]u32)raw_data(RingData(&ring_keys, slot)))[:c.n]
+        slot, ready = RingPoll(&ring_values, true)
+        testing.expect(t, ready)
+        got_values := (cast([^]u32)raw_data(RingData(&ring_values, slot)))[:c.n]
+        wrong := 0
+        first := -1
+        for i in 0 ..< c.n {
+            if got_keys[i] != host_keys[i] || got_values[i] != host_values[i] {
+                wrong += 1
+                if first < 0 { first = i }
+            }
+        }
+        testing.expectf(t, wrong == 0, "n = %d, %d bits, modulo %d: %d of the pairs differ, the first at %d", c.n, c.key_bits, c.modulo, wrong, first)
+
+        RingFinit(&ring_keys)
+        RingFinit(&ring_values)
+        SortPairsFinit(&s)
+        BufferFinit(&keys)
+        BufferFinit(&values)
+        delete(steps)
+        delete(host_keys); delete(host_values); delete(scratch_keys); delete(scratch_values)
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
+
+// The CPU reference itself against the standard library's stable sort, so the GPU is not judged by a wrong judge.
+@(test)
+test_sort_pairs_cpu_is_a_stable_sort :: proc(t: ^testing.T) {
+    N :: 3000
+    Pair :: struct { key, value: u32 }
+    keys, values, scratch_keys, scratch_values: [N]u32
+    pairs: [N]Pair
+    x: u32 = 12345
+    for i in 0 ..< N {
+        x ~= x << 13; x ~= x >> 17; x ~= x << 5
+        keys[i] = x % 40
+        values[i] = u32(i)
+        pairs[i] = {keys[i], values[i]}
+    }
+    slice.stable_sort_by(pairs[:], proc(a, b: Pair) -> bool { return a.key < b.key })
+    SortPairsCpu(keys[:], values[:], scratch_keys[:], scratch_values[:])
+    for i in 0 ..< N {
+        testing.expectf(t, keys[i] == pairs[i].key && values[i] == pairs[i].value, "pair %d differs", i) or_break
+    }
 }

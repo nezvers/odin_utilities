@@ -18,6 +18,7 @@ and latency both count: a network wants sustained speed, an audio block wants a 
 |---|---|
 | `device.odin`, `buffer.odin`, `kernel.odin`, `ring.odin` | the library (package `compute`, WGSL over `vendor:wgpu`; not for the web yet) |
 | `primitives.odin`, `reduce.odin`, `scan.odin` | u32 sum reduce and exclusive scan (reduce then scan, blocks of 512, no subgroups) |
+| `sort.odin` | stable radix sort of u32 key and value pairs (4 bit digits, tile count, scan of the counts, scatter) and its CPU reference |
 | `compute_test.odin` | the tests (a chain and a ring against the CPU reference) |
 | `tool/wgpu_spike`, `tool/vulkan_spike` | the latency measurements behind the design |
 | `docs/REFERENCES.md` | verified links (specs, papers, code) and what to read in each cloned repository |
