@@ -23,6 +23,7 @@ and latency both count: a network wants sustained speed, an audio block wants a 
 | `realtime.odin` | the real time mode: a job every block period, deadline misses counted, optional keep warm work |
 | `tool/elf_version` | patches the glibc version a program asks of libm (the prebuilt Linux wgpu-native on an older glibc) |
 | `fft.odin` | complex FFT of 2 to 2 048 points, a batch at a time, in workgroup memory, with its f64 CPU reference |
+| `matmul.odin` | matrix multiply C = act(A * B + bias), row major f32, 64 x 64 tiles, bias and Relu, Gelu or Tanh fused, with its f64 CPU reference |
 | `throughput.odin` | the throughput mode: jobs in flight on the ring, jobs a second and latency per job |
 | `compute_test.odin` | the tests (a chain and a ring against the CPU reference) |
 | `tool/wgpu_spike`, `tool/vulkan_spike` | the latency measurements behind the design |
