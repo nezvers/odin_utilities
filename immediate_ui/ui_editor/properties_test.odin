@@ -4,6 +4,7 @@ package ui_editor
 // Where properties come from and how they are changed, the shared styles, and what a changed layout breaks in a program.
 
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import ui ".."
@@ -172,6 +173,114 @@ test_an_element_that_is_not_on_the_canvas_has_the_same_styles :: proc(t: ^testin
         checked += 1
     }
     testing.expect_value(t, checked, 18)
+}
+
+@(private = "file")
+WIDGETS_WITH_ROOM :: `package p
+S :: struct { on: bool, choice: int, number: f32, options: []string }
+//ui:layout
+L :: proc(ctx: ^ui.Context, s: ^S) {
+    ui.UiButton(ctx, "button", text = "Button", style = &A)
+    ui.UiButton(ctx, "picture", icon = .FOLDER, text = "Button", style = &B)
+    ui.UiToggle(ctx, "toggle", &s.on, text = "Toggle", style = &C)
+    ui.UiRadio(ctx, "radio", &s.choice, 0, text = "Radio", style = &D)
+    ui.UiSlider(ctx, "slider", &s.number, 0, 1, text = "Slider", style = &E)
+    ui.UiProgress(ctx, "progress", s.number, style = &F)
+    ui.UiDropdown(ctx, "dropdown", s.options, &s.choice, style = &G)
+    ui.UiSelectable(ctx, "row", s.on, style = &H)
+    ui.UiTabBar(ctx, "tabs", s.options, &s.choice, style = &I)
+}
+//ui:style
+A := ui.ButtonStyle{}
+//ui:style
+B := ui.ButtonStyle{}
+//ui:style
+C := ui.ToggleStyle{}
+//ui:style
+D := ui.RadioStyle{}
+//ui:style
+E := ui.SliderStyle{}
+//ui:style
+F := ui.ProgressStyle{}
+//ui:style
+G := ui.DropdownStyle{}
+//ui:style
+H := ui.RowStyle{}
+//ui:style
+I := ui.TabStyle{}
+`
+
+// Every box of every widget gets each direction and alignment: one that the inspector shows changes the canvas, one that it leaves out changes nothing
+@(test)
+test_what_is_about_children_is_shown_where_it_does_something :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(WIDGETS_WITH_ROOM, "L")
+    defer benchFree(bench)
+    StateSet(&bench.interpreter, "on", true)
+    show(bench)
+    testing.expect_value(t, bench.interpreter.problem, "")
+    rects :: proc(bench: ^Bench) -> []ui.Rect {
+        list: []ui.Rect = make([]ui.Rect, bench.ctx.element_count, context.temp_allocator)
+        for &rect, i in list { rect = bench.ctx.elements[i].rect }
+        return list
+    }
+    Value :: struct { field: string, value: any }
+    values: []Value = {
+        {"direction", ui.PartFlow.HORIZONTAL}, {"direction", ui.PartFlow.VERTICAL}, {"align_x", ui.PartAlignX.LEFT}, {"align_x", ui.PartAlignX.CENTER},
+        {"align_x", ui.PartAlignX.RIGHT}, {"align_y", ui.PartAlignY.TOP}, {"align_y", ui.PartAlignY.CENTER}, {"align_y", ui.PartAlignY.BOTTOM},
+        {"spread", ui.PartSpread.BETWEEN},
+    }
+    counted: [3]int
+    for index in 0 ..< len(bench.document.nodes) {
+        entry: ^Procedure = ProcedureOf(&bench.document.nodes[index])
+        if entry == nil || entry.style == nil { continue }
+        paths: [dynamic]string = make([dynamic]string, context.temp_allocator)
+        partPaths(type_info_of(entry.style), "", &paths)
+        for path in paths {
+            if partType(entry.style, path) != ui.BoxStyle { continue }
+            label: string = fmt.tprintf("%s %s", bench.document.nodes[index].name, path)
+            // the source is read again after every change: the part too
+            look :: proc(bench: ^Bench, index: int, path: string) -> PartRef {
+                show(bench)
+                part, _ := PartUnseen(&bench.interpreter, &bench.style.parts, bench.document, index)
+                part.path, part.type = path, ui.BoxStyle
+                part.own = ValueAt(styleHeld(&bench.interpreter, bench.document, part.style_name, part.widget_type), path).data
+                part.base = ValueAt(ValueAt(bench.style.parts, part.shared), path).data
+                return part
+            }
+            change :: proc(t: ^testing.T, bench: ^Bench, index: int, path: string, field: string, value: any, label: string) -> []ui.Rect {
+                part: PartRef = look(bench, index, path)
+                testing.expect_value(t, PropertySet(bench.document, &bench.history, "L", &part, field, value), StructureError.NONE)
+                show(bench)
+                testing.expect_value(t, bench.interpreter.problem, "")
+                return rects(bench)
+            }
+            start: int = bench.history.done
+            // room in which an alignment is seen
+            change(t, bench, index, path, "width", ui.Fixed(200), label)
+            plain: []ui.Rect = change(t, bench, index, path, "height", ui.Fixed(70), label)
+            part: PartRef = look(bench, index, path)
+            children: BoxChildren = PartChildren(&bench.interpreter, &bench.style.parts, &part)
+            counted[children.count] += 1
+            does: map[string]bool = make(map[string]bool, context.temp_allocator)
+            aligned: [dynamic][]ui.Rect = make([dynamic][]ui.Rect, context.temp_allocator)
+            for value in values {
+                made: []ui.Rect = change(t, bench, index, path, value.field, value.value, label)
+                if strings.has_prefix(value.field, "align") { append(&aligned, made) }
+                // what an alignment does too is not missed
+                same: bool = slice.equal(made, plain)
+                if value.field == "spread" && children.count == 1 { for other in aligned { same |= slice.equal(made, other) } }
+                if !same { does[value.field] = true }
+                Undo(bench.document, &bench.history)
+            }
+            part = look(bench, index, path)
+            for field in ([]string{"direction", "spread", "align_x", "align_y"}) {
+                shown: bool = childrenProperty(&part, field, children)
+                testing.expectf(t, does[field] == shown, "%s %s: shown %v, does something %v (%v)", label, field, shown, does[field], children)
+            }
+            for bench.history.done > start { Undo(bench.document, &bench.history) }
+        }
+    }
+    testing.expect_value(t, counted, [3]int{5, 12, 4})      // boxes with no, one and several children
 }
 
 @(private = "file")
