@@ -119,6 +119,80 @@ phoneShot :: proc(adb: string, device: Android_Device, path: string) -> bool {
     return ok
 }
 
+phoneSwipe :: proc(adb: string, device: Android_Device, x0, y0, x1, y1, duration_ms: int) {
+    AndroidRun(adb, device.serial, "shell", "input", "swipe", fmt.tprintf("%d", x0), fmt.tprintf("%d", y0), fmt.tprintf("%d", x1), fmt.tprintf("%d", y1), fmt.tprintf("%d", duration_ms))
+    time.sleep(TOUCH_SETTLE_MS * time.Millisecond)
+}
+
+DRAG_COLOR :: [3]u8{0, 200, 70}       // demo_kit GREEN: the square of the `drag_drop` demo that is dragged
+DRAG_OTHER_COLOR :: [3]u8{0, 117, 44} // demo_kit DARK_GREEN: its other square, which must stay where it is (a page that scrolled under the finger would move both)
+
+Color_Box :: struct {
+    left, right, top, bottom: int, // pixels of the screenshot, right and bottom not included
+    count:                    int, // pixels of the color inside the box
+}
+
+// The box around all pixels of one exact color and how many there are: a solid square has count == width * height
+ColorFindBox :: proc(p: PagePixels, color: [3]u8) -> (box: Color_Box, found: bool) {
+    box = {left = p.width, top = p.height}
+    for y in 0 ..< p.height {
+        for x in 0 ..< p.width {
+            if pixelAt(p, x, y) != color { continue }
+            box.left, box.right = min(box.left, x), max(box.right, x + 1)
+            box.top, box.bottom = min(box.top, y), max(box.bottom, y + 1)
+            box.count += 1
+        }
+    }
+    return box, box.count > 0
+}
+
+// A solid square of a sensible size: the only kind of blob a drag can be checked on (text or a gradient that happens to hold the color is not one)
+ColorBoxIsSquare :: proc(box: Color_Box) -> bool {
+    width, height: int = box.right - box.left, box.bottom - box.top
+    if width < 20 || height < 20 || width > 400 || height > 400 { return false }
+    return box.count * 10 >= width * height * 9 && width * 10 <= height * 12 && height * 10 <= width * 12
+}
+
+// Drags the green square of the `drag_drop` demo (found in the screenshot `first`, which is the page as it started) across the page with a swipe: the square has to follow the finger, the
+// other square has to stay (the page did not scroll or zoom). A page with no such square passes with a note.
+AndroidTouchDrag :: proc(adb: string, device: Android_Device, first: string) -> (passed: bool, report: string) {
+    before, loaded := PagePixelsLoad(first)
+    if !loaded { return false, "drag: the first picture could not be read" }
+    square, found := ColorFindBox(before, DRAG_COLOR)
+    if !found || !ColorBoxIsSquare(square) { return true, "no square to drag on the page: no drag check" }
+    other_before, other_found := ColorFindBox(before, DRAG_OTHER_COLOR)
+    start_x, start_y: int = (square.left + square.right) / 2, (square.top + square.bottom) / 2
+    dx, dy: int = before.width / 5, before.height / 10
+    after: PagePixels
+    shot: string = fmt.tprintf("%s/odin_drag_%d.png", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
+    defer os.remove(shot)
+
+    // the first touch after a page start may only focus the canvas or wake the page: a swipe that moved nothing is made once more, and the report says so
+    moved: Color_Box
+    got_x, got_y, swipes: int
+    for swipes = 1; swipes <= 2; swipes += 1 {
+        phoneSwipe(adb, device, start_x, start_y, start_x + dx, start_y + dy, DRAG_SWIPE_MS)
+        if !phoneShot(adb, device, shot) { return false, "drag: no screenshot after the swipe" }
+        after_swipe, ok := PagePixelsLoad(shot)
+        if !ok { return false, "drag: the picture after the swipe could not be read" }
+        after = after_swipe
+        box, box_found := ColorFindBox(after, DRAG_COLOR)
+        if !box_found { return false, "drag: the green square is gone after the swipe" }
+        moved = box
+        got_x, got_y = (moved.left + moved.right) / 2 - start_x, (moved.top + moved.bottom) / 2 - start_y
+        if abs(got_x) > 4 || abs(got_y) > 4 { break }
+    }
+    slack: int = dx / 6 + 12
+    if abs(got_x - dx) > slack || abs(got_y - dy) > slack { return false, fmt.tprintf("drag: a swipe of %d, %d moved the square by %d, %d (up to %d off is allowed)", dx, dy, got_x, got_y, slack) }
+    other_after, other_after_found := ColorFindBox(after, DRAG_OTHER_COLOR)
+    if other_found && (!other_after_found || abs(other_after.left - other_before.left) > 4 || abs(other_after.top - other_before.top) > 4) {
+        return false, "drag: the other square moved too: the page scrolled or zoomed under the finger"
+    }
+    return true, fmt.tprintf("drag: a swipe of %d, %d moved the square by %d, %d and the page stayed%s", dx, dy, got_x, got_y, " (the second swipe: the first moved nothing)" if swipes == 2 else "")
+}
+
+DRAG_SWIPE_MS :: 700 // slow enough for several frames of a slow page
+
 phoneTap :: proc(adb: string, device: Android_Device, x, y: int) {
     AndroidRun(adb, device.serial, "shell", "input", "tap", fmt.tprintf("%d", x), fmt.tprintf("%d", y))
     time.sleep(TOUCH_SETTLE_MS * time.Millisecond)
@@ -161,6 +235,31 @@ AndroidTouchMenu :: proc(adb: string, device: Android_Device, first: string) -> 
 
 TOUCH_MIN_CHANGED :: 20
 TOUCH_SWITCH_LOOKS :: 10 // looks, TOUCH_SETTLE_MS apart, at the page after the tap on a row
+
+@(test)
+test_a_solid_square_is_found_and_text_is_not :: proc(t: ^testing.T) {
+    width, height: int = 200, 200
+    data: []u8 = make([]u8, width * height * 3, context.temp_allocator)
+    for y in 40 ..< 72 {
+        for x in 30 ..< 62 {
+            at: int = (y * width + x) * 3
+            data[at], data[at + 1], data[at + 2] = DRAG_COLOR.r, DRAG_COLOR.g, DRAG_COLOR.b
+        }
+    }
+    box, found := ColorFindBox({data, width, height, 3}, DRAG_COLOR)
+    testing.expect(t, found && ColorBoxIsSquare(box))
+    testing.expect_value(t, box, Color_Box{30, 62, 40, 72, 32 * 32})
+    // a few scattered pixels of the color (anti aliased text) are no square
+    sparse: []u8 = make([]u8, width * height * 3, context.temp_allocator)
+    for i in 0 ..< 30 {
+        at: int = ((10 + i * 5) * width + (10 + i * 5)) * 3
+        sparse[at], sparse[at + 1], sparse[at + 2] = DRAG_COLOR.r, DRAG_COLOR.g, DRAG_COLOR.b
+    }
+    scattered, scattered_found := ColorFindBox({sparse, width, height, 3}, DRAG_COLOR)
+    testing.expect(t, scattered_found && !ColorBoxIsSquare(scattered))
+    _, none := ColorFindBox({make([]u8, 12, context.temp_allocator), 2, 2, 3}, DRAG_COLOR)
+    testing.expect(t, !none)
+}
 
 @(test)
 test_the_menu_is_found_and_its_rows_counted :: proc(t: ^testing.T) {
