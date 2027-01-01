@@ -681,6 +681,16 @@ test_a_text_field_draws_a_long_text_moved_and_clipped :: proc(t: ^testing.T) {
     testing.expect(t, recorder.caret.x >= inside.x && recorder.caret.x + recorder.caret.z <= inside.x + inside.z, "the caret is in view")
     testing.expect(t, abs(recorder.caret.x - (box.x + padding + visible - 2)) < 0.01, "at the right edge of the text area of the box")
 
+    // in a list that is scrolled: what the list hides of the field stays hidden, and the clip of the list is back behind it
+    recorder = {}
+    around: ui.Rect = {0, 60, 400, 300}
+    painter.clip_around, painter.clip_held = around, true
+    DrawTextField(ctx, &info)
+    testing.expect_value(t, recorder.clip_count, 2)
+    testing.expect_value(t, recorder.clip_rects[0], ui.Rect{101, 60, 198, 17})
+    testing.expect(t, recorder.clip_rects[1] == around && recorder.clip_begins[1], "the clip of the list is back")
+    painter.clip_around, painter.clip_held = {}, false
+
     // no scroll: the start of the text, the caret at its place in the text (outside of the view: the clip hides it)
     recorder = {}
     info.scroll, info.cursor, info.anchor = 0, 3, 3

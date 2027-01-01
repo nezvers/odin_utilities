@@ -24,8 +24,8 @@ DrawModMatrix :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     stride: int = len(mm.targets)
     hover_row, hover_column: int = -1, -1
     if info.anchor > 0 { hover_row, hover_column = (info.anchor - 1) / columns, (info.anchor - 1) % columns }
-    if painter.clip != nil { painter.clip(painter, rect, true) }
-    defer if painter.clip != nil { painter.clip(painter, rect, false) }
+    ClipInside(painter, rect)
+    defer ClipInsideEnd(painter, rect)
     for column in 0 ..< columns {
         label: ui.Rect = {header.x + f32(column) * width, header.y, width, header.w}
         TextCentered(painter, mm.targets[column], label, small, theme.accent if column == hover_column else theme.text_dim)

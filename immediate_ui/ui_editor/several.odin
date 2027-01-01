@@ -298,7 +298,7 @@ propertyApplyAll :: proc(editor: ^Editor, layout_name: string, node: int, part: 
 @(private)
 argumentForAll :: proc(about: Argument) -> bool {
     switch about.type {
-    case bool, f32, ui.Size: return true
+    case bool, f32, ui.Size, ui.Color: return true
     case int: return about.name != "option"
     case string: return shortName(about.name) == "format"
     }

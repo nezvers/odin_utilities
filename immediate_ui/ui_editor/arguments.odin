@@ -225,12 +225,14 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int, about: A
     typed: ui.Id = ui.UiId(ctx, ui.UiFormat(ctx, "##source_%s", about.name))
     if about.type == []ui.Icon && editor.argument_typed != typed && iconRows(editor, ctx, node_index, about, value) { return }
     if editor.argument_typed != typed && structRows(editor, ctx, node_index, about, value) { return }
-    // a list that is written out in the call is no place of the state
-    if argumentPoints(about) && editor.argument_typed != typed && !strings.has_prefix(source, "{") {
+    // a list that is written out in the call is no place of the state; one of texts has a row for each
+    texts: ^ast.Comp_Lit = textLiteral(about, value)
+    if argumentPoints(about) && editor.argument_typed != typed && (!strings.has_prefix(source, "{") || texts != nil) {
         if row(ctx, title) {
             fieldChoice(editor, ctx, id, node_index, about, source)
             argumentMark(editor, ctx, about, value != nil, true, true)
         }
+        if texts != nil { textRows(editor, ctx, about, texts) }
         return
     }
     if argumentReads(about) && editor.argument_typed != typed && valueRow(editor, ctx, title, node_index, about, value, source) { return }
@@ -255,7 +257,7 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int, about: A
             size: ^ui.Size = cast(^ui.Size)&data
             for axis in ([2]ui.SizingAxis{size.width, size.height}) { if axis.rest != 0 || axis.shrink != 0 { plain = false } }
         }
-    case ^runtime.Type_Info_Array: plain = plain && variant.elem.id == f32 && variant.count == 2
+    case ^runtime.Type_Info_Array: plain = plain && ((variant.elem.id == f32 && variant.count == 2) || about.type == ui.Color)
     case: plain = false
     }
     if info.id != string && value != nil && !known { plain = false }
@@ -268,6 +270,21 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int, about: A
     }
     if about.type == ui.Size {
         argumentSize(editor, ctx, about, (cast(^ui.Size)&data)^, value != nil, id)
+        return
+    }
+    if about.type == ui.Color {
+        color: ui.Color = (cast(^ui.Color)&data)^
+        picker: ui.Id = ui.UiId(ctx, id)
+        if row(ctx, title) {
+            if swatch(ctx, id, color, 42) { editor.argument_color = picker if editor.argument_color != picker else 0 }
+            ui.UiTooltip(ctx, "Click to change the color")
+            argumentMark(editor, ctx, about, value != nil, true)
+        }
+        if editor.argument_color == picker {
+            if wanted, changed := colorPicker(ctx, ui.UiFormat(ctx, "##picker_%s", about.name), color if color != {} else {128, 128, 128, 255}); changed {
+                RequestArgument(editor, about.place, about.name, fmt.tprintf("{{%d, %d, %d, %d}}", wanted.r, wanted.g, wanted.b, wanted.a))
+            }
+        }
         return
     }
     if row(ctx, title) {

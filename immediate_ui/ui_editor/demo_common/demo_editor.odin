@@ -222,6 +222,28 @@ markIn :: proc(label: string, name: string) -> bool {
     return true
 }
 
+// Aims at a button with a picture in a row
+chevronIn :: proc(label: string, icon: ui.Icon) -> bool {
+    if !text(label) { return false }
+    height: f32 = target.y
+    for &element in state.ctx.elements[:state.ctx.element_count] {
+        if element.is_text || element.decl.draw.kind != .PART_ICON || element.decl.draw.icon != icon || height < element.rect.y || height > element.rect.y + element.rect.w || element.rect.x < 1000 { continue }
+        target = {element.rect.x + element.rect.z * 0.5, element.rect.y + element.rect.w * 0.5}
+        return true
+    }
+    return false
+}
+
+// Aims into the field of the color picker of the inspector
+colorAim :: proc() -> bool {
+    for &element in state.ctx.elements[:state.ctx.element_count] {
+        if element.is_text || element.decl.draw.kind != .COLOR_FIELD || element.rect.x < 900 { continue }
+        target = {element.rect.x + element.rect.z * 0.7, element.rect.y + element.rect.w * 0.3}
+        return true
+    }
+    return false
+}
+
 nodeFind :: proc(name: string) -> int {
     document := state.editor.interpreter.document
     for &node, i in document.nodes {
@@ -1803,7 +1825,7 @@ script: []kit.Step = {
     }, "a question is added"),
     kit.Wait(5),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("confirm") && hasRow("Show it") }, "it is selected"),
-    kit.MoveTo({1080, 400}), kit.Wait(2), kit.Scroll(-6), kit.Wait(12),
+    kit.MoveTo({1080, 400}), kit.Wait(2), kit.Scroll(-9), kit.Wait(12),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Icons") }, "its icons are further down"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("  Cancel", 20) }, "each button has a row for its icon"),
     kit.ClickAt(&target), kit.Wait(4),
@@ -1864,4 +1886,43 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text("New field") }, "in a new field of the state"),
     kit.ClickAt(&target), kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("description = s.aboutdialog_description") && source("aboutdialog_description: string") && state.editor.interpreter.problem == "" }, "the struct reads it"),
+
+    // the buttons of a question are a list of texts: a row for each
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.SelectNode(&state.editor, nodeFind("sales"))
+        editor_lib.RequestInsert(&state.editor, "UiConfirm")
+        return true
+    }, "another question"),
+    kit.Wait(5), kit.MoveTo({1080, 400}), kit.Wait(2), kit.Scroll(-5), kit.Wait(12),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return hasRow("Buttons") && text("Plain texts") && text("Add a text") }, "its buttons are written out"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`{"OK", "Cancel", "Text"}`) && beside("  3", 60) }, "one more"),
+    kit.ClickAt(&target), kit.Wait(2), kit.Tap(.END), kit.Type("s"), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`{"OK", "Cancel", "Texts"}`) && state.editor.interpreter.problem == "" }, "is written while it is typed"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return chevronIn("  3", .CHEVRON_UP) }, "its place"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`{"OK", "Texts", "Cancel"}`) }, "is before the other now"),
+    kit.MoveTo({600, 700}), kit.Wait(3),
+    kit.Capture("editor_texts"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return chevronIn("  1", .CLOSE) }, "the first"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`{"Texts", "Cancel"}`) && !hasRow("  3") && state.editor.interpreter.problem == "" }, "is taken out"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`{"OK", "Texts", "Cancel"}`) }, "one undo brings it back"),
+
+    // a color of a struct
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.SelectNode(&state.editor, nodeFind("sales"))
+        editor_lib.RequestInsert(&state.editor, "UiTrackHeader")
+        return true
+    }, "a track"),
+    kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("  Color", 20) }, "has a color"),
+    kit.ClickAt(&target), kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return colorAim() }, "the picker is under it"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(", color = {") && state.editor.interpreter.problem == "" && markIn("  Color", "reset") }, "a click in it sets the color"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source(", color = {") }, "reset takes it out"),
 }

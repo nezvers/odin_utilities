@@ -236,10 +236,22 @@ Painter :: struct {
     draw_text: proc(painter: ^Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color),
     measure_text: proc(painter: ^Painter, text: string, size: f32) -> ui.Vec2,
     draw_icon: proc(painter: ^Painter, icon: icons.Icon, rect: ui.Rect, color: ui.Color),      // a Lucide icon in a square; nil: the style draws what it can with rectangles and triangles
-    clip: proc(painter: ^Painter, rect: ui.Rect, begin: bool),
+    clip: proc(painter: ^Painter, rect: ui.Rect, begin: bool),      // takes the place of the one before it, or ends it: a style that clips its own drawing uses ClipInside
+    clip_around: ui.Rect,           // the clip of the containers around what is drawn now
+    clip_held: bool,                // there is one
     group_begin: proc(painter: ^Painter, rect: ui.Rect) -> bool,      // what is drawn until group_end is blended as one picture, all of it is in `rect`; false: it cannot be done now. nil: each drawing of a container that fades gets fainter by itself
     group_end: proc(painter: ^Painter, opacity: f32),
     draw_texture: proc(painter: ^Painter, texture: u32, source: ui.Rect, destination: ui.Rect, tint: ui.Color),    // a picture of the program's own (a glyph of a gamepad button); nil: the glyph is drawn from shapes
+}
+
+// A style clips what it draws to a part of its widget: what the containers around it hide (a list that is scrolled) stays hidden, and their clip is back behind it
+ClipInside :: proc(painter: ^Painter, rect: ui.Rect) {
+    if painter.clip != nil { painter.clip(painter, ui.RectIntersect(rect, painter.clip_around) if painter.clip_held else rect, true) }
+}
+
+ClipInsideEnd :: proc(painter: ^Painter, rect: ui.Rect) {
+    if painter.clip == nil { return }
+    if painter.clip_held { painter.clip(painter, painter.clip_around, true) } else { painter.clip(painter, rect, false) }
 }
 
 // The scale of a painter, 1 when it was left at 0. For the glue: every coordinate and size that goes to the framework is multiplied by it, the size of a measured
@@ -324,6 +336,7 @@ StyleMake :: proc() -> ui.Style {
         before_draw = sectionBefore,
         clip = proc(ctx: ^ui.Context, rect: ui.Rect, begin: bool) {
             painter: ^Painter = painterOf(ctx)
+            painter.clip_around, painter.clip_held = rect, begin
             if painter.clip != nil { painter.clip(painter, rect, begin) }
         },
     }
@@ -871,8 +884,8 @@ DrawTextField :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     }
     // a text longer than the field is clipped to it and moved to the left by `info.scroll` (the widget keeps the caret in view); the box and its border are drawn before the clip
     inside: ui.Rect = {info.rect.x + 1, info.rect.y + 1, max(info.rect.z - 2, 0), max(info.rect.w - 2, 0)}
-    if painter.clip != nil { painter.clip(painter, inside, true) }
-    defer if painter.clip != nil { painter.clip(painter, inside, false) }
+    ClipInside(painter, inside)
+    defer ClipInsideEnd(painter, inside)
     shift: f32 = padding - info.scroll
     // the selection under the text: the accent, with the text of the selection drawn over it in the color that reads on the accent
     low: int = clamp(min(info.anchor, info.cursor), 0, len(info.text))
