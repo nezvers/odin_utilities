@@ -74,6 +74,26 @@ LightTexels :: proc "contextless" (frame: Frame, tiles: LightTiles = {}, shadowe
     return
 }
 
+// Whether the ray from the origin along (ex, ey, 1) passes farther than r from the point c
+rayFar :: proc "contextless" (c: Vec3, ex, ey, r: f32) -> bool {
+    e: Vec3 = {ex, ey, 1}
+    e = e / math.sqrt(dot(e, e))
+    along: f32 = dot(c, e)
+    off: Vec3 = c - e * max(along, 0)
+    return dot(off, off) > r * r
+}
+
+// Whether the sphere (centre c in the camera's axes, radius r) misses a tile's pyramid, given its distances to the four side planes (normals
+// pointing inside): outside one plane by more than r, or outside two at once and farther than r from the edge ray between them
+tileMisses :: proc "contextless" (c: Vec3, r, d_left, d_right, d_low, d_up, col_l, col_r, row_l, row_u: f32) -> bool {
+    if d_left < -r || d_right < -r || d_low < -r || d_up < -r { return true }
+    if d_left < 0 && d_low < 0 && rayFar(c, col_l, row_l, r) { return true }
+    if d_left < 0 && d_up < 0 && rayFar(c, col_l, row_u, r) { return true }
+    if d_right < 0 && d_low < 0 && rayFar(c, col_r, row_l, r) { return true }
+    if d_right < 0 && d_up < 0 && rayFar(c, col_r, row_u, r) { return true }
+    return false
+}
+
 // The tile masks of the frame's lights for a target of `width` x `height`, written into `texels` (SKY_WIDTH wide rows from the first tile row, at
 // least SKY_WIDTH * grid_h texels; the drawer uploads those rows to TILES_ROW). Answers no tiles (size 0) when the lights are few.
 LightTilesMake :: proc(frame: Frame, width, height: int, flip: bool, texels: [][4]f32) -> (tiles: LightTiles) {
@@ -87,14 +107,43 @@ LightTilesMake :: proc(frame: Frame, width, height: int, flip: bool, texels: [][
     tan_x: f32 = tan_y * f32(width) / f32(height)
     w: f32 = f32(width)
     h: f32 = f32(height)
+    // the side planes of the tiles' pyramids through the eye: the left and right edge of column tx, the lower and upper edge of row ty, as the
+    // normalized 2D normals (x or y, z) of the planes (normals point inside); a light reaches a tile only when its sphere meets all four
+    left, right: [SKY_WIDTH][2]f32
+    lower, upper: [TILES_ROWS_MAX][2]f32
+    col_l, col_r: [SKY_WIDTH]f32      // the same edges as x over z, for the edge rays of the corners
+    row_l, row_u: [TILES_ROWS_MAX]f32
+    for tx in 0 ..< gw {
+        a: f32 = (f32(tx * size) / w * 2 - 1) * tan_x
+        b: f32 = (f32(min((tx + 1) * size, width)) / w * 2 - 1) * tan_x
+        la: f32 = 1 / math.sqrt(1 + a * a)
+        lb: f32 = 1 / math.sqrt(1 + b * b)
+        left[tx] = {la, -a * la}
+        col_l[tx] = a
+        col_r[tx] = b
+        right[tx] = {-lb, b * lb}
+    }
+    for ty in 0 ..< gh {
+        a: f32 = (1 - f32(min((ty + 1) * size, height)) / h * 2) * tan_y   // the lower edge
+        b: f32 = (1 - f32(ty * size) / h * 2) * tan_y                      // the upper edge
+        la: f32 = 1 / math.sqrt(1 + a * a)
+        lb: f32 = 1 / math.sqrt(1 + b * b)
+        lower[ty] = {la, -a * la}
+        row_l[ty] = a
+        row_u[ty] = b
+        upper[ty] = {-lb, b * lb}
+    }
+    d_left, d_right: [SKY_WIDTH]f32   // a light's distances to the column planes, once for all its rows
     for li in 0 ..< frame.light_count {
         l: Light = frame.lights[li]
         word: int = li / TILE_WORD_BITS
         bit: f32 = f32(int(1) << uint(li % TILE_WORD_BITS))
         x0, x1, y0, y1: int = 0, gw - 1, 0, gh - 1
+        sphere: bool
+        cx, cy, cz, r: f32
         if l.range > 0 {
             centre: Vec3 = l.position
-            r: f32 = l.range
+            r = l.range
             if l.outer > 0 && l.outer < math.PI / 3 {
                 // a spot: the smallest sphere through its apex and the rim of its cone (apex to rim `range` long), centred on the axis
                 length: f32 = math.sqrt(l.direction.x * l.direction.x + l.direction.y * l.direction.y + l.direction.z * l.direction.z)
@@ -103,9 +152,10 @@ LightTilesMake :: proc(frame: Frame, width, height: int, flip: bool, texels: [][
                 centre = l.position + axis * r
             }
             rel: Vec3 = centre - frame.eye
-            cx: f32 = dot(rel, frame.right)
-            cy: f32 = dot(rel, frame.up)
-            cz: f32 = dot(rel, frame.look)
+            cx = dot(rel, frame.right)
+            cy = dot(rel, frame.up)
+            cz = dot(rel, frame.look)
+            sphere = true
             if cz + r <= frame.near { continue }
             zn: f32 = cz - r
             zf: f32 = cz + r
@@ -126,8 +176,25 @@ LightTilesMake :: proc(frame: Frame, width, height: int, flip: bool, texels: [][
                 y1 = clamp(int(math.floor(py1 / f32(size))), 0, gh - 1)
             }
         }
+        if sphere {
+            for tx in x0 ..= x1 {
+                d_left[tx] = left[tx].x * cx + left[tx].y * cz
+                d_right[tx] = right[tx].x * cx + right[tx].y * cz
+            }
+        }
         for ty in y0 ..= y1 {
-            for tx in x0 ..= x1 { texels[ty * SKY_WIDTH + tx][word] += bit }
+            d_low: f32 = lower[ty].x * cy + lower[ty].y * cz
+            d_up: f32 = upper[ty].x * cy + upper[ty].y * cz
+            if sphere && (d_low < -r || d_up < -r) { continue }
+            lo, hi: int = x0, x1
+            if sphere {
+                // the box above is only a range to visit: the tiles a sphere's picture leaves out sit at the two ends of a row (the picture is convex), so the
+                // row is trimmed from both ends until a tile is met that the sphere reaches, and the middle is taken as it is
+                for lo <= x1 && tileMisses({cx, cy, cz}, r, d_left[lo], d_right[lo], d_low, d_up, col_l[lo], col_r[lo], row_l[ty], row_u[ty]) { lo += 1 }
+                if lo > x1 { continue }
+                for hi > lo && tileMisses({cx, cy, cz}, r, d_left[hi], d_right[hi], d_low, d_up, col_l[hi], col_r[hi], row_l[ty], row_u[ty]) { hi -= 1 }
+            }
+            for tx in lo ..= hi { texels[ty * SKY_WIDTH + tx][word] += bit }
         }
     }
     return {size = size, grid_w = gw, grid_h = gh, height = height, flip = flip}
