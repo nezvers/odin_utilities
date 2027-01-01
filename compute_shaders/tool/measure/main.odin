@@ -356,29 +356,34 @@ measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
         compute.BufferWriteSlice(d, x, 0, host[:sh.m * sh.k])
         compute.BufferWriteSlice(d, w, 0, host)
         compute.BufferWriteSlice(d, bias, 0, host[:sh.n])
+        wh, _ := compute.BufferInit(d, u64(sh.k * sh.n) * 2)
+        hp := make([]f32, sh.k * sh.n / 2)
+        compute.GemvPackWeights(host, hp, sh.n, sh.k)
+        compute.BufferWriteSlice(d, wh, 0, hp)
+        delete(hp)
         steps: [2]compute.Step
         g: compute.Graph
         gv: compute.Gemv
         mm: compute.Matmul
         bytes := f64(sh.k * sh.n) * 4
-        for which in 0 ..< 3 {
+        for which in 0 ..< 4 {
             compute.GraphInit(&g, steps[:])
-            if which < 2 {
-                assert(compute.GemvInit(d, &gv, gk, x, w, bias, y, sh.m, sh.n, sh.k, true, .Relu, which == 1 ? .Wide : .Scalar) && compute.GemvAdd(&g, gv))
+            if which < 3 {
+                assert(compute.GemvInit(d, &gv, gk, x, which == 2 ? wh : w, bias, y, sh.m, sh.n, sh.k, true, .Relu, which == 0 ? .Scalar : which == 1 ? .Wide : .Half) && compute.GemvAdd(&g, gv))
             } else {
                 assert(compute.MatmulInit(d, &mm, mk, x, w, bias, y, sh.m, sh.n, sh.k, true, .Relu) && compute.MatmulAdd(&g, mm))
             }
             compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
             ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
-            name := which == 0 ? "gemv" : which == 1 ? "gemv4" : "tile"
+            name := which == 0 ? "gemv" : which == 1 ? "gemv4" : which == 2 ? "gemv16" : "tile"
             if timed {
                 fmt.printfln("[MEASURE] %s %d x %d x %d: GPU %.4f ms = %.0f GB/s, wall %.3f ms, p99 wall %.3f ms", name, sh.m, sh.n, sh.k, gs.median, bytes / gs.median / 1e6, ws.median, ws.p99)
             } else {
                 fmt.printfln("[MEASURE] %s %d x %d x %d: wall %.3f ms = %.0f GB/s, p99 %.3f ms", name, sh.m, sh.n, sh.k, ws.median, bytes / ws.median / 1e6, ws.p99)
             }
-            if which < 2 { compute.GemvFinit(&gv) } else { compute.MatmulFinit(&mm) }
+            if which < 3 { compute.GemvFinit(&gv) } else { compute.MatmulFinit(&mm) }
         }
-        compute.BufferFinit(&x); compute.BufferFinit(&w); compute.BufferFinit(&bias); compute.BufferFinit(&y)
+        compute.BufferFinit(&x); compute.BufferFinit(&w); compute.BufferFinit(&wh); compute.BufferFinit(&bias); compute.BufferFinit(&y)
         delete(host)
     }
 }
