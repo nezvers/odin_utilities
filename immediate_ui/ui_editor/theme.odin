@@ -15,7 +15,11 @@ package ui_editor
 //
 //     if ui_default.UiThemed(ctx, WarningTheme) { ... }          // in a layout: this section has another one
 //
-// A field is named by its path: "theme.max_radius", "metrics.font_size".
+// A theme can start from a built in one, whatever is around it (a light card in a dark program). Then it is the first line, and the others are changes of that:
+//
+//     theme^ = ui_default.THEME_LIGHT
+//
+// A field is named by its path: "theme.max_radius", "metrics.font_size"; what a theme starts from is THEME_BASE.
 
 import ui ".."
 import ui_default "../default_style"
@@ -28,7 +32,15 @@ TAG_THEME_DEFAULT :: "ui:theme_default"
 THEME_FIRST :: "MainTheme"          // what the first theme of a project is called
 THEME_SECTION :: "UiThemed"
 
+THEME_BASE :: "base"
+
 ThemeMode :: enum u8 { BOTH, DARK, LIGHT }
+
+// What a theme starts from
+ThemeBase :: enum u8 { AROUND, LIGHT, DARK }
+
+@(private, rodata)
+THEME_BASES := [ThemeBase]string{.AROUND = "", .LIGHT = "THEME_LIGHT", .DARK = "THEME_DARK"}
 
 ThemeSetting :: struct {
     path: string,
@@ -43,7 +55,9 @@ ThemeFunction :: struct {
     span: Span,
     docs_start: int,                    // of the comment with its tag
     name_end: int,
-    close: int,                         // its last brace
+    open, close: int,                   // its braces
+    base: ThemeBase,
+    base_span: Span,                    // of the line that says it
     settings: [dynamic]ThemeSetting,
     unknown: [dynamic]Span,             // lines that are kept and not shown
 }
@@ -54,7 +68,7 @@ themeRead :: proc(document: ^Document, declaration: ^ast.Value_Decl) {
     if !is_procedure || literal.body == nil { return }
     block, is_block := literal.body.derived_stmt.(^ast.Block_Stmt)
     if !is_block { return }
-    theme: ThemeFunction = {name = lastName(declaration.names[0]), span = spanOf(declaration.node), docs_start = declaration.docs.list[0].pos.offset, name_end = declaration.names[0].end.offset, close = block.close.offset}
+    theme: ThemeFunction = {name = lastName(declaration.names[0]), span = spanOf(declaration.node), docs_start = declaration.docs.list[0].pos.offset, name_end = declaration.names[0].end.offset, open = block.open.offset, close = block.close.offset}
     theme.settings, theme.unknown = make([dynamic]ThemeSetting), make([dynamic]Span)
     count: int
     for field in literal.type.params.list {
@@ -82,7 +96,9 @@ themeDefaultRead :: proc(document: ^Document, declaration: ^ast.Value_Decl) {
 @(private)
 themeLineRead :: proc(theme: ^ThemeFunction, statement: ^ast.Stmt) -> bool {
     #partial switch value in statement.derived_stmt {
-    case ^ast.Assign_Stmt: return themeSettingRead(theme, value, .BOTH, spanOf(value.node))
+    case ^ast.Assign_Stmt:
+        if themeBaseRead(theme, value) { return true }
+        return themeSettingRead(theme, value, .BOTH, spanOf(value.node))
     case ^ast.If_Stmt:
         if value.init != nil || value.else_stmt != nil { return false }
         condition: ^ast.Expr = value.cond
@@ -95,6 +111,21 @@ themeLineRead :: proc(theme: ^ThemeFunction, statement: ^ast.Stmt) -> bool {
             assign, is_assign := inner.derived_stmt.(^ast.Assign_Stmt)
             if !is_assign || !themeSettingRead(theme, assign, mode, spanOf(value.node) if len(block.stmts) == 1 else spanOf(assign.node)) { return false }
         }
+        return true
+    }
+    return false
+}
+
+// `theme^ = ui_default.THEME_LIGHT`. Below a line that sets a field it would take that back: such a one is not read.
+@(private)
+themeBaseRead :: proc(theme: ^ThemeFunction, assign: ^ast.Assign_Stmt) -> bool {
+    if assign.op.kind != .Eq || len(assign.lhs) != 1 || len(assign.rhs) != 1 || len(theme.settings) > 0 || theme.base != .AROUND { return false }
+    target, is_deref := assign.lhs[0].derived_expr.(^ast.Deref_Expr)
+    if !is_deref || lastName(target.expr) != theme.parameters[0] { return false }
+    name: string = lastName(assign.rhs[0])
+    for known, base in THEME_BASES {
+        if base == .AROUND || known != name { continue }
+        theme.base, theme.base_span = base, spanOf(assign.node)
         return true
     }
     return false
@@ -166,6 +197,10 @@ ThemeFunctionApply :: proc(project: ^Project, change: ^ThemeFunction, theme: ^ui
     ok: bool = true
     draft: ^ThemeDraft = &project.draft
     of_draft: bool = drafted && draft.name == (change.name if change != nil else "")
+    #partial switch ThemeBaseOf(project, change, drafted) {
+    case .LIGHT: theme^ = ui_default.THEME_LIGHT
+    case .DARK: theme^ = ui_default.THEME_DARK
+    }
     if change != nil {
         for setting in change.settings {
             if !themeModeHas(setting.mode, theme.dark) || (of_draft && DraftLast(draft, setting.path, theme.dark) != nil) { continue }
@@ -179,6 +214,15 @@ ThemeFunctionApply :: proc(project: ^Project, change: ^ThemeFunction, theme: ^ui
         if place: any = ThemeValueAt(theme, metrics, edit.path); place.id == edit.type { copy((cast([^]u8)place.data)[:type_info_of(place.id).size], edit.bytes[:]) }
     }
     return ok
+}
+
+// What a theme starts from, with the change that is not applied yet
+ThemeBaseOf :: proc(project: ^Project, theme: ^ThemeFunction, drafted: bool = true) -> ThemeBase {
+    draft: ^ThemeDraft = &project.draft
+    if drafted && draft.name == (theme.name if theme != nil else "") {
+        if edit := DraftLast(draft, THEME_BASE, false); edit != nil { return (cast(^ThemeBase)&edit.bytes)^ }
+    }
+    return theme.base if theme != nil else .AROUND
 }
 
 // A theme as the program has it: the built in one, the one of the program and, for another one, its changes over that
@@ -255,10 +299,11 @@ DraftChanges :: proc(project: ^Project, plain: ui.Metrics) -> bool {
     draft: ^ThemeDraft = &project.draft
     if draft.done == 0 { return false }
     _, change := ThemeIn(project, nil, draft.name)
+    if ThemeBaseOf(project, change) != ThemeBaseOf(project, change, false) { return true }
     for dark in ([2]bool{true, false}) {
         theme, metrics := ThemeMake(project, plain, draft.name, dark, false)
         for &edit in draft.edits[:draft.done] {
-            if edit.dark != dark || DraftLast(draft, edit.path, dark) != &edit { continue }
+            if edit.path == THEME_BASE || edit.dark != dark || DraftLast(draft, edit.path, dark) != &edit { continue }
             if edit.reset {
                 if ThemeSettingFind(change, edit.path, dark) != nil { return true }
                 continue
@@ -276,7 +321,7 @@ DraftWrite :: proc(document: ^Document, history: ^History, draft: ^ThemeDraft, n
     for &edit in draft.edits[:draft.done] {
         if DraftLast(draft, edit.path, edit.dark) != &edit { continue }
         error: StructureError
-        if edit.reset { ThemeReset(document, history, name, edit.path, edit.dark) } else { error = ThemeSet(document, history, name, edit.path, edit.dark, any{&edit.bytes, edit.type}) }
+        if edit.path == THEME_BASE { error = ThemeBaseSet(document, history, name, (cast(^ThemeBase)&edit.bytes)^) } else if edit.reset { ThemeReset(document, history, name, edit.path, edit.dark) } else { error = ThemeSet(document, history, name, edit.path, edit.dark, any{&edit.bytes, edit.type}) }
         if error != .NONE {
             for history.done > from { Undo(document, history) }
             return error
@@ -305,11 +350,45 @@ ThemeSet :: proc(document: ^Document, history: ^History, name: string, path: str
     return .NONE if SourceReplace(document, history, {close, close}, line) else .SOURCE
 }
 
+// Says what a theme starts from, in its first line
+ThemeBaseSet :: proc(document: ^Document, history: ^History, name: string, base: ThemeBase) -> StructureError {
+    theme: ^ThemeFunction = ThemeFind(document, name)
+    if theme == nil { return .NOT_POSSIBLE }
+    if theme.base == base { return .NONE }
+    if base == .AROUND { return themeLineDrop(document, history, theme.base_span) }
+    alias, change, needed, found := themeImport(document, libraryName(document))
+    if !found { return .NOT_POSSIBLE }
+    ending: string = lineEnding(document)
+    line: string = fmt.tprintf("%s^ = %s.%s", theme.parameters[0], alias, THEME_BASES[base])
+    place: Span = theme.base_span
+    if theme.base == .AROUND {
+        place = {theme.open + 1, theme.open + 1}
+        // what is behind the brace (a comment, the rest of a theme on one line) stays behind it, or comes after this line
+        rest: Span = lineSpan(document, place)
+        after: string = strings.trim_space(document.source[place.start:rest.end])
+        if after == "" || strings.has_prefix(after, "//") {
+            place = {rest.end, rest.end}
+            line = strings.concatenate({INDENT, line, ending}, context.temp_allocator)
+        } else {
+            for document.source[place.end] == ' ' { place.end += 1 }
+            line = strings.concatenate({ending, INDENT, line, ending, INDENT if after != "}" else ""}, context.temp_allocator)
+        }
+    }
+    changes: []Change = {change, {place, line}} if needed else {{place, line}}
+    return .NONE if ChangesApply(document, history, changes) else .SOURCE
+}
+
 // Takes the line of a field out, so the theme has its own value again
 ThemeReset :: proc(document: ^Document, history: ^History, name: string, path: string, dark: bool) -> StructureError {
     setting: ^ThemeSetting = ThemeSettingFind(ThemeFind(document, name), path, dark)
     if setting == nil { return .NOT_POSSIBLE }
-    span: Span = setting.span
+    return themeLineDrop(document, history, setting.span)
+}
+
+// A statement, and its line when it is alone there
+@(private)
+themeLineDrop :: proc(document: ^Document, history: ^History, statement: Span) -> StructureError {
+    span: Span = statement
     whole: Span = lineSpan(document, span)
     after: string = strings.trim_space(document.source[span.end:whole.end])
     if strings.trim_space(document.source[whole.start:span.start]) == "" && (after == "" || strings.has_prefix(after, "//")) { span = whole }

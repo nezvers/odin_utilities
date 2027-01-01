@@ -583,6 +583,72 @@ test_changes_of_a_theme_wait_and_are_written_as_one_step :: proc(t: ^testing.T) 
 }
 
 @(test)
+test_a_theme_starts_from_a_built_in_one :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    plain: ui.Metrics = ui.DEFAULT_METRICS
+    CARD :: "CardTheme"
+    HEAD :: "CardTheme :: proc(theme: ^ui_default.Theme, metrics: ^ui.Metrics) {\n"
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, MAIN, "", true), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "theme.max_radius", true, f32(4)), StructureError.NONE)
+    testing.expect_value(t, ThemeSet(bench.document, &bench.history, MAIN, "metrics.gap", true, f32(3)), StructureError.NONE)
+    testing.expect_value(t, ThemeAdd(bench.document, &bench.history, CARD), StructureError.NONE)
+    source: string = strings.clone(bench.document.source, context.temp_allocator)
+
+    // it waits like every change, and is seen at once: all of the theme is the built in one, the measures are those around it
+    draft: ^ThemeDraft = &bench.project.draft
+    draft.name = strings.clone(CARD)
+    DraftAdd(draft, THEME_BASE, false, ThemeBase, ThemeBase.LIGHT)
+    testing.expect(t, DraftChanges(&bench.project, plain))
+    DraftAdd(draft, "theme.accent", false, ui.Color, ui.Color{1, 2, 3, 255})
+    wanted: ui_default.Theme = ui_default.THEME_LIGHT
+    wanted.accent = {1, 2, 3, 255}
+    for dark in ([2]bool{true, false}) {
+        theme, metrics := ThemeMake(&bench.project, plain, CARD, dark)
+        testing.expect(t, theme == wanted)
+        testing.expect_value(t, metrics.gap, 3)
+        theme, _ = ThemeMake(&bench.project, plain, "", dark)
+        testing.expect(t, theme.dark == dark && theme.max_radius == 4, "the one of the program stays")
+    }
+    from: int = bench.history.done
+    testing.expect_value(t, DraftWrite(bench.document, &bench.history, draft, CARD, from), StructureError.NONE)
+    DraftClear(draft)
+    testing.expect(t, sourceHolds(bench.document.source, HEAD + "    theme^ = ui_default.THEME_LIGHT\n    if !theme.dark { theme.accent = {1, 2, 3, 255} }\n}\n"), bench.document.source)
+    theme, _ := ThemeMake(&bench.project, plain, CARD, true)
+    testing.expect(t, theme == wanted, "the source says the same")
+    testing.expect_value(t, len(ThemeFind(bench.document, CARD).unknown), 0)
+
+    // the other one, chosen and taken back: nothing to apply. Then it is written in the same line, and the line goes.
+    DraftAdd(draft, THEME_BASE, false, ThemeBase, ThemeBase.DARK)
+    testing.expect(t, DraftChanges(&bench.project, plain))
+    DraftAdd(draft, THEME_BASE, false, ThemeBase, ThemeBase.LIGHT)
+    testing.expect(t, !DraftChanges(&bench.project, plain))
+    DraftClear(draft)
+    testing.expect_value(t, ThemeBaseSet(bench.document, &bench.history, CARD, .DARK), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, HEAD + "    theme^ = ui_default.THEME_DARK\n    if !theme.dark"), bench.document.source)
+    theme, _ = ThemeMake(&bench.project, plain, CARD, false)
+    testing.expect(t, theme == ui_default.THEME_DARK, "the color of the light one is not its")
+    testing.expect_value(t, ThemeBaseSet(bench.document, &bench.history, CARD, .AROUND), StructureError.NONE)
+    testing.expect(t, sourceHolds(bench.document.source, HEAD + "    if !theme.dark"), bench.document.source)
+    for bench.document.source != source && Undo(bench.document, &bench.history) {}
+    testing.expect(t, bench.document.source == source)
+}
+
+@(test)
+test_the_line_a_theme_starts_from_has_to_be_the_first :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "p.odin", "package p\nimport ui \"ui\"\nimport d \"ui/default_style\"\n//ui:theme\nT :: proc(t: ^d.Theme, m: ^ui.Metrics) {\n    t.rounding = 0.5\n    t^ = d.THEME_LIGHT\n}\n//ui:theme\nShort :: proc(t: ^d.Theme, m: ^ui.Metrics) { t.rounding = 0.5 }\n//ui:theme\nNone :: proc(t: ^d.Theme, m: ^ui.Metrics) {}\n")
+    testing.expect(t, ThemeFind(document, "T").base == .AROUND && len(ThemeFind(document, "T").unknown) == 1, "it would take the line above back")
+    history: History
+    defer HistoryFree(&history)
+    testing.expect_value(t, ThemeBaseSet(document, &history, "Short", .LIGHT), StructureError.NONE)
+    testing.expect_value(t, ThemeBaseSet(document, &history, "None", .DARK), StructureError.NONE)
+    testing.expect(t, sourceHolds(document.source, "Metrics) {\n    t^ = d.THEME_LIGHT\n    t.rounding = 0.5 }\n") && sourceHolds(document.source, "Metrics) {\n    t^ = d.THEME_DARK\n}\n"), document.source)
+    testing.expect(t, ThemeFind(document, "Short").base == .LIGHT && len(ThemeFind(document, "Short").settings) == 1 && ThemeFind(document, "None").base == .DARK)
+}
+
+@(test)
 test_a_section_of_a_layout_gets_a_theme :: proc(t: ^testing.T) {
     bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
     defer benchFree(bench)

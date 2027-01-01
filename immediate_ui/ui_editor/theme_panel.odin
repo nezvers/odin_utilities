@@ -31,6 +31,7 @@ THEME_NUMBERS := [?]ThemeRow{
 }
 
 THEME_LABEL_WIDTH :: 130
+HELP_THEME_BASE :: "A built in theme gives all colors and shapes that are not set here, whatever is around: a light card in a dark program. Text sizes and gaps stay those around it"
 
 // The field of the theme a role takes its color from
 @(private, rodata)
@@ -93,10 +94,16 @@ partTheme :: proc(editor: ^Editor, part: ^PartRef) -> (^ui_default.Theme, ^ui.Me
 @(private)
 themeShowGiving :: proc(editor: ^Editor, path: string) {
     document: ^Document = editor.interpreter.document
+    part, selected := SelectedPart(editor)
+    dark: bool = canvasTheme(editor).dark
+    if selected {
+        drawn, _ := partTheme(editor, &part)
+        dark = drawn.dark
+    }
     for at := SelectionNode(editor); at != NODE_NONE; at = document.nodes[at].parent {
         name: string = sectionName(&document.nodes[at])
         if name == "" { continue }
-        if _, theme := ThemeIn(&editor.project, document, name); ThemeSettingFind(theme, path, !editor.canvas_light) != nil {
+        if _, theme := ThemeIn(&editor.project, document, name); ThemeSettingFind(theme, path, dark) != nil || (theme != nil && ThemeBaseOf(&editor.project, theme) != .AROUND && strings.has_prefix(path, "theme.")) {
             ThemeShow(editor, path, name)
             return
         }
@@ -107,13 +114,20 @@ themeShowGiving :: proc(editor: ^Editor, path: string) {
 // ------------------------------------------------------------------------------------------------------------------------
 // What the buttons do, at the end of the frame
 
+// Is the theme in the panel a dark one? The canvas decides, unless the theme (or the one of the program) starts from a built in one.
+@(private)
+themeIsDark :: proc(editor: ^Editor) -> bool {
+    theme, _ := ThemeMake(&editor.project, editor.canvas_metrics, editor.project.draft.name, !editor.canvas_light)
+    return theme.dark
+}
+
 @(private)
 themeEdit :: proc(editor: ^Editor, ctx: ^ui.Context, edit: ^Edit) {
     gesture: ui.Id = ui.IdFromString(fmt.tprintf("theme %v", edit.field)) if edit.kind == .THEME else 0
     value: any = any{&edit.bytes, edit.type} if edit.kind == .THEME else nil
     theme: ui_default.Theme
     metrics: ui.Metrics
-    DraftAdd(&editor.project.draft, edit.field, !editor.canvas_light, ThemeValueAt(&theme, &metrics, edit.field).id, value, gesture != 0 && gesture == editor.gesture)
+    DraftAdd(&editor.project.draft, edit.field, edit.field != THEME_BASE && themeIsDark(editor), value.id if value != nil else ThemeValueAt(&theme, &metrics, edit.field).id, value, gesture != 0 && gesture == editor.gesture)
     editor.gesture, editor.gesture_focus = gesture, ctx.focus
     if ctx.active == 0 && ctx.focus == 0 { editor.gesture = 0 }
     themesMake(editor)
@@ -320,6 +334,7 @@ themeLocation :: proc(editor: ^Editor) -> string {
 @(private)
 themePanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
     editor.theme_shown, editor.theme_metrics = ThemeMake(&editor.project, editor.canvas_metrics, editor.project.draft.name, !editor.canvas_light)
+    baseRow(editor, ctx)
     whereSection(editor, ctx)
     first: string = editor.theme_field
     if first != "" {
@@ -329,8 +344,21 @@ themePanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
     sectionOpen(editor, ctx, "Shapes and sizes")
     for entry in THEME_NUMBERS { if entry.path != first { themeRow(editor, ctx, entry.path) } }
     if first != "metrics.padding" { themeRow(editor, ctx, "metrics.padding") }
-    sectionOpen(editor, ctx, "Colors of the light theme" if editor.canvas_light else "Colors of the dark theme")
+    sectionOpen(editor, ctx, "Colors of the dark theme" if editor.theme_shown.dark else "Colors of the light theme")
     for path in ROLE_PATHS { if path != "" && path != first { themeRow(editor, ctx, path) } }
+}
+
+// What the theme starts from
+@(private)
+baseRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
+    name: string = editor.project.draft.name
+    _, theme := ThemeIn(&editor.project, nil, name)
+    main: bool = name == ThemeDefaultName(&editor.project)
+    if row(ctx, "Starts from", THEME_LABEL_WIDTH, HELP_THEME_BASE) {
+        names: []string = {"What the program chose" if main else "The theme around it", "Built in, light", "Built in, dark"}
+        selected: int = int(ThemeBaseOf(&editor.project, theme))
+        if ui.UiDropdown(ctx, "##theme_base", names, &selected, {ui.Grow(), {}}) { RequestTheme(editor, THEME_BASE, ThemeBase(selected)) }
+    }
 }
 
 // Where the theme is applied: the whole program, and the sections of the layouts that name it
@@ -431,7 +459,7 @@ themeRow :: proc(editor: ^Editor, ctx: ^ui.Context, path: string) {
 @(private)
 themeMark :: proc(editor: ^Editor, ctx: ^ui.Context, path: string) {
     ui.UiSpacer(ctx)
-    dark: bool = !editor.canvas_light
+    dark: bool = editor.theme_shown.dark
     draft: ^ThemeDraft = &editor.project.draft
     _, theme := ThemeIn(&editor.project, nil, draft.name)
     set: bool = ThemeSettingFind(theme, path, dark) != nil
@@ -439,7 +467,7 @@ themeMark :: proc(editor: ^Editor, ctx: ^ui.Context, path: string) {
     if !set {
         main_name: string = ThemeDefaultName(&editor.project)
         _, main := ThemeIn(&editor.project, nil, main_name)
-        ui.UiText(ctx, "origin", "default theme" if draft.name != main_name && ThemeSettingFind(main, path, dark) != nil else "built in", &MARK_TEXT)
+        ui.UiText(ctx, "origin", "default theme" if draft.name != main_name && !(ThemeBaseOf(&editor.project, theme) != .AROUND && strings.has_prefix(path, "theme.")) && ThemeSettingFind(main, path, dark) != nil else "built in", &MARK_TEXT)
         return
     }
     if ui.UiButton(ctx, ui.UiFormat(ctx, "reset##%s", path), {{}, ui.Fixed(20)}, style = &MARK_OWN) { RequestThemeReset(editor, path) }
