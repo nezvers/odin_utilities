@@ -782,7 +782,7 @@ test_device_gru_block_matches_the_cpu_reference_and_continues_across_blocks :: p
         STREAMS :: 3
         T :: 16
         gx, _ := BufferInit(&d, u64(STREAMS * T * 3 * h) * 4)
-        wh, _ := BufferInit(&d, u64(3 * h * h) * 4)
+        wh, _ := BufferInit(&d, u64(GruWeightWords(h)) * 4)
         bh, _ := BufferInit(&d, u64(3 * h) * 4)
         state, _ := BufferInit(&d, u64(STREAMS * h) * 4)
         out, _ := BufferInit(&d, u64(STREAMS * T * h) * 4)
@@ -796,7 +796,10 @@ test_device_gru_block_matches_the_cpu_reference_and_continues_across_blocks :: p
         for &v in hbh { v = next(&s) * 0.2 }
         for &v in hstate { v = next(&s) * 0.5 }
         BufferWriteSlice(&d, gx, 0, hgx)
-        BufferWriteSlice(&d, wh, 0, hwh)
+        packed := make([]f32, GruWeightWords(h))
+        GruPackWeights(hwh, packed, h)
+        BufferWriteSlice(&d, wh, 0, packed)
+        delete(packed)
         BufferWriteSlice(&d, bh, 0, hbh)
         BufferWriteSlice(&d, state, 0, hstate)
         gru: Gru
