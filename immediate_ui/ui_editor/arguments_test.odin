@@ -17,7 +17,9 @@ import "core:testing"
 @(private = "file") CHART := #load_directory("../widgets/chart")
 @(private = "file") COLOR := #load_directory("../widgets/color")
 @(private = "file") DATE := #load_directory("../widgets/date")
+@(private = "file") PICKER := #load_directory("../widgets/picker")
 @(private = "file") RICH := #load_directory("../widgets/rich")
+@(private = "file") SHORTCUT := #load_directory("../widgets/shortcut")
 @(private = "file") TERMINAL := #load_directory("../widgets/terminal")
 @(private = "file") TEXT := #load_directory("../widgets/text")
 @(private = "file") TIMELINE := #load_directory("../widgets/timeline")
@@ -30,7 +32,9 @@ sourcesOf :: proc(family: string) -> []runtime.Load_Directory_File {
     case "chart": return CHART
     case "color": return COLOR
     case "date": return DATE
+    case "picker": return PICKER
     case "rich": return RICH
+    case "shortcut": return SHORTCUT
     case "terminal": return TERMINAL
     case "text": return TEXT
     case "timeline": return TIMELINE

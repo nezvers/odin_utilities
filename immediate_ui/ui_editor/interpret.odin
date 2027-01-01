@@ -192,7 +192,12 @@ elementsNote :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, node: NodeRef)
 
 // Has this condition, loop or closed section, which would leave the forced node out, to give way for it?
 @(private)
-forcedGives :: proc(interpreter: ^Interpreter, index: int) -> bool {
+forcedGives :: proc(interpreter: ^Interpreter, index: int, itself: bool = false) -> bool {
+    // a window that is closed is not there itself: it opens for itself too (the node was seen just before it runs)
+    if itself && index == interpreter.forced && interpreter.forced_wait == 0 && interpreter.depth == 1 && interpreter.now == interpreter.document && interpreter.native.data == nil {
+        if interpreter.forced_hidden == NODE_NONE { interpreter.forced_hidden = index }
+        return true
+    }
     if interpreter.forced <= 0 || interpreter.forced_seen || interpreter.forced_wait > 0 { return false }
     // only in the shown layout itself, not in one that it calls
     if interpreter.depth != 1 || interpreter.now != interpreter.document || interpreter.native.data != nil { return false }

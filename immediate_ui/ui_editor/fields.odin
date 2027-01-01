@@ -64,7 +64,12 @@ fieldType :: proc(document: ^Document, entry: ^Procedure, about: Argument) -> st
     case ^runtime.Type_Info_Slice:
         if variant.elem.id == string { return "[]string" }
         // the list a widget is made of: what a new one gets ("[64]u8")
-        return familyText(document, entry.field, entry.family) if strings.has_prefix(entry.field, "[") else ""
+        element: string = fmt.tprintf("%v", variant.elem.id)
+        element = element[strings.last_index_byte(element, '.') + 1:]
+        fits :: proc(type: string, element: string) -> bool { return strings.has_prefix(type, "[") && type[max(strings.index_byte(type, ']'), strings.last_index_byte(type, '.')) + 1:] == element }
+        if fits(entry.field, element) { return familyText(document, entry.field, entry.family) }
+        for extra in entry.more { if fits(extra[1], element) { return familyText(document, extra[1], entry.family) } }
+        return ""
     }
     return ""
 }

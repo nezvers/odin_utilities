@@ -1709,4 +1709,32 @@ script: []kit.Step = {
         return red != blue
     }, "a click chooses a color"),
     kit.Wait(2),
+
+    // a window of the picker family: closed in the state, shown while it is selected, and what is beside it can be clicked as if it was not there
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.editor.canvas_size, state.editor.fitted = {800, 560}, true
+        editor_lib.SelectNode(&state.editor, nodeFind("board"))
+        editor_lib.RequestInsert(&state.editor, "UiPreferences")
+        return true
+    }, "Preferences is added"),
+    kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        open, _ := state.editor.interpreter.state["preferences"].(bool)
+        return source("import ui_picker \"../../widgets/picker\"") && source("preferences_page: int") && selected("preferences") && !open && rectOf("preferences").z > 200 && state.editor.interpreter.problem == ""
+    }, "it is on the canvas although it is closed"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return hasRow("Show it") }, "and the inspector says so"),
+    kit.Capture("editor_window"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("since") }, "a date beside it"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("since") && rectOf("preferences") == {} }, "is selected, and the window is gone"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.SelectNode(&state.editor, nodeFind("sales"))
+        editor_lib.RequestInsert(&state.editor, "UiShortcutEditor")
+        return true
+    }, "a shortcut editor is added"),
+    kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("shortcuteditor_key_name: proc(key: u16) -> string,") && selected("shortcuteditor") && rectOf("shortcuteditor").w > 100 && state.editor.interpreter.problem == "" }, "it has sample commands"),
+    kit.Capture("editor_shortcuts"),
+    kit.Wait(2),
 }

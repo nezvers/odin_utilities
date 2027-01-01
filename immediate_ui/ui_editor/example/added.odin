@@ -7,7 +7,9 @@ import ui_audio "../../widgets/audio"
 import ui_chart "../../widgets/chart"
 import ui_color "../../widgets/color"
 import ui_date "../../widgets/date"
+import ui_picker "../../widgets/picker"
 import ui_rich "../../widgets/rich"
+import ui_shortcut "../../widgets/shortcut"
 import ui_terminal "../../widgets/terminal"
 import ui_text "../../widgets/text"
 import ui_timeline "../../widgets/timeline"
@@ -44,6 +46,33 @@ AddedState :: struct {
     colorpicker: [3]f32,
     datefield: ui_date.Date,
     timefield: int,
+    picker: []ui_picker.PickerItem,
+    picker_open: bool,
+    picker_query: [64]u8,
+    picker_query_length: int,
+    picker_matches: [32]int,
+    picker_chosen: int,
+    confirm: bool,
+    confirm_clicked: int,
+    aboutdialog: bool,
+    welcome: bool,
+    welcome_recent_files: []string,
+    welcome_action: int,
+    welcome_recent: int,
+    progressdialog: bool,
+    progressdialog_fraction: f32,
+    progressdialog_cancelled: bool,
+    preferences: bool,
+    preferences_page: int,
+    whatsnew: bool,
+    whatsnew_releases: []ui_picker.Release,
+    shortcuteditor: []ui_shortcut.ShortcutCommand,
+    shortcuteditor_pressed: ui.Chord,
+    shortcuteditor_key_name: proc(key: u16) -> string,
+    shortcuteditor_filter: [64]u8,
+    shortcuteditor_filter_length: int,
+    shortcuteditor_changed: int,
+    shortcuteditor_listening: bool,
     ansiscreen: ui_terminal.AnsiScreen,
     textarea: [1024]u8,
     textarea_length: int,
@@ -79,8 +108,16 @@ AddedLayout :: proc(ctx: ^ui.Context, s: ^AddedState) {
         ui_color.UiColorPicker(ctx, "colorpicker", &s.colorpicker)
         ui_date.UiDateField(ctx, "datefield", &s.datefield)
         ui_date.UiTimeField(ctx, "timefield", &s.timefield)
+        s.picker_chosen = ui_picker.UiPicker(ctx, "picker", &s.picker_open, s.picker, s.picker_query[:], &s.picker_query_length, s.picker_matches[:])
+        s.confirm_clicked = ui_picker.UiConfirm(ctx, "confirm", &s.confirm, "Are you sure?", {"OK", "Cancel"})
+        ui_picker.UiAboutDialog(ctx, "aboutdialog", &s.aboutdialog, {name = "Program", version = "1.0", description = "What it does."})
+        s.welcome_action, s.welcome_recent = ui_picker.UiWelcome(ctx, "welcome", &s.welcome, {headline = "Program", tagline = "Pick up where you left off.", actions = {"New", "Open..."}, recent = s.welcome_recent_files})
+        s.progressdialog_cancelled = ui_picker.UiProgressDialog(ctx, "progressdialog", &s.progressdialog, "Writing the file...", s.progressdialog_fraction)
+        if ui_picker.UiPreferences(ctx, "preferences", &s.preferences, {"General", "Audio"}, &s.preferences_page) {}
+        ui_picker.UiWhatsNew(ctx, "whatsnew", &s.whatsnew, s.whatsnew_releases, 1)
         ui_rich.UiMarkdown(ctx, "# Title\n\nSome **bold** words", "markdown")
         ui_rich.UiRichText(ctx, "richtext", "Some **bold** words")
+        s.shortcuteditor_changed, s.shortcuteditor_listening = ui_shortcut.UiShortcutEditor(ctx, "shortcuteditor", s.shortcuteditor[:], s.shortcuteditor_pressed, s.shortcuteditor_key_name, s.shortcuteditor_filter[:], &s.shortcuteditor_filter_length)
         ui_terminal.UiAnsiText(ctx, "\x1b[32mgreen\x1b[0m and plain")
         ui_terminal.UiAnsiScreen(ctx, &s.ansiscreen, false, "screen")
         ui_text.UiTextArea(ctx, "textarea", s.textarea[:], &s.textarea_length)

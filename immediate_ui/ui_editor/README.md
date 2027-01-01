@@ -47,11 +47,15 @@ In the editor select a widget and look at the row **Made by**: `edit` opens its 
 Inside of a layout: calls of the widgets in the Add panel, calls of other layouts, sections with a theme, `if` with an `else`, `for` over a list of the state, fields of the state, literals, comparisons, `!`, `&&` and `||`. Any other statement is shown as code and is kept as it is.
 
 ## The widget families
-The widgets of `immediate_ui/widgets/` (knobs and meters, a chart, a color picker, dates, a tree, a timeline, ...) are in the Add panel under the name of their family. Adding one writes the import of its package (`import ui_chart "../../widgets/chart"`, beside the one of the library), the fields of the state it needs and the call; removing the last one takes the import away again. A family may have another name in the file, a call is known by what is imported.
+The widgets of `immediate_ui/widgets/` (knobs and meters, a chart, a color picker, dates, a tree, a timeline, dialogs, a shortcut editor, ...) are in the Add panel under the name of their family. Adding one writes the import of its package (`import ui_chart "../../widgets/chart"`, beside the one of the library), the fields of the state it needs and the call; removing the last one takes the import away again. A family may have another name in the file, a call is known by what is imported.
 
 <img src="demo_common/captures/karl2d/editor_family.png" alt="A layout with dates, a chart and a color picker, and a knob that was just added from the panel" width="480">
 
 A field with a type of a family (`sales: []ui_chart.ChartSeries`, `since: ui_date.Date`) has a sample value on the canvas. The program fills its own: a `ui_chart.ChartView` starts with `ChartViewInit`, a `ui_tree.TreeView` with `TreeViewInit`, and a state with a `ui_tree.Tree` or a `ui_timeline.Timeline` in it is big: it belongs on the heap, not on the stack. See `example/dashboard.odin`, and `example/added.odin` for one of each.
+
+The windows (`ui_picker`: a searchable list, a question, about, welcome, progress, preferences, what is new) are there while a switch of the state is on, which the program sets (`s.confirm = true`). The switch is off in the sample values: with **Show it** in the inspector, which adding one turns on, a window is on the canvas while it, or something in it, is selected, and a click beside it takes what is under it. The pages of `UiPreferences` are conditions in it: `if s.preferences_page == 0 { ... }`.
+
+<img src="demo_common/captures/karl2d/editor_window.png" alt="A preferences window that was just added, over the layout it belongs to" width="480">
 
 ## The window
 - **Canvas**: a click selects the part under the pointer (the label of a button), Escape its widget, then the container of it. Ctrl or Shift and a click takes another element into the selection or out of it, and the right button opens the menu of what can be done with it, as in the layers. A drag that starts beside the elements draws a frame, which selects the widgets it touches and the containers that are in it as a whole; with Ctrl or Shift it starts anywhere and adds to what is selected. Drag moves what is selected (Escape takes a drag back), the handles set its size, the wheel zooms, the middle button (or Alt and drag) moves the canvas. **Use** in the bar lets the widgets work instead.
@@ -69,7 +73,8 @@ A field with a type of a family (`sales: []ui_chart.ChartSeries`, `since: ui_dat
 - **Problems**: what the program uses of a layout and does not get any more (a result that is read, an element that is looked up by name), with the file and line. Saving asks first when there is one. A build command (Project settings) shows its errors there too.
 
 ## Known limits
-- Of the families in `widgets/` the node graph, docking, the picker and its dialogs, the shortcut editor and the inspector cannot be added: they need procedures or children of the program. A call of one is shown as code. So is `UiOverview` of the timeline.
+- Of the families in `widgets/` the node graph, docking and the inspector cannot be added: they need procedures or children of the program. A call of one is shown as code. So is `UiOverview` of the timeline.
+- The shortcut editor listens on the canvas but hears no keys, and the sample shortcuts are called by letters: which key went down (`s.shortcuteditor_pressed`) and what a key is called (`s.shortcuteditor_key_name`) are fields the program fills. A picker with an `anchor` of the program (`s.button_rect`) is at the top of the canvas.
 - A widget of a family has no style of its own: its arguments are changed, its colors are those of the theme. A struct among them (`card`) is typed as Odin source. The highlighting of a text area is not shown.
 - The layout of a widget is one for all widgets of its kind, not for a single one. Containers, texts, pictures and conditions go into it; a widget that keeps a value does not, since the state of the widget has no field for it.
 - The parts a text field, a plot or a family of `widgets/` draws itself cannot be opened.

@@ -82,7 +82,7 @@ widgetUnseen :: proc(part: ^PartRef) -> bool {
 // Does this container leave out what is in it while it is closed?
 @(private)
 opensAndCloses :: proc(node: ^Node) -> bool {
-    return node.procedure == "UiCollapsing" || node.procedure == "UiMenu" || node.procedure == "UiDeviceCard"
+    return isWindow(node) || node.procedure == "UiCollapsing" || node.procedure == "UiMenu" || node.procedure == "UiDeviceCard"
 }
 
 // Why the selected element is not on the canvas, and the way to the values that decide it
@@ -97,7 +97,7 @@ unseenNote :: proc(editor: ^Editor, ctx: ^ui.Context, node: int) {
         if editor.interpreter.forced != node || editor.interpreter.forced_hidden == NODE_NONE { return }
         hidden = editor.interpreter.forced_hidden
     } else {
-        for at := document.nodes[node].parent; at != NODE_NONE; at = document.nodes[at].parent {
+        for at := node if isWindow(&document.nodes[node]) else document.nodes[node].parent; at != NODE_NONE; at = document.nodes[at].parent {
             _, above := NodeRect(editor, at)
             // a closed section is there itself, only what is in it is not
             if opensAndCloses(&document.nodes[at]) && !slice.contains(editor.interpreter.opened[:], at) { hidden = at }
@@ -116,7 +116,12 @@ unseenNote :: proc(editor: ^Editor, ctx: ^ui.Context, node: int) {
             if before := nodeBefore(document, hidden); before != NODE_NONE && document.nodes[before].condition != nil {
                 why = ui.UiFormat(ctx, "Shown here although this is true: %s." if shown else "Not on the canvas now: it is shown when this is false: %s.", SpanText(document, spanOf(document.nodes[before].condition.expr_base)))
             }
-        case .CONTAINER:
+        case .CONTAINER, .WIDGET:
+            if isWindow(&document.nodes[hidden]) {
+                open: string = SpanText(document, spanOf(ArgumentFind(document.nodes[hidden].call, 2, "open").expr_base))
+                why = ui.UiFormat(ctx, "Shown here although the window is closed: %s is false." if shown else "Not on the canvas now: the window is closed, %s is false.", strings.trim_prefix(open, "&"))
+                break
+            }
             what: string = "menu" if document.nodes[hidden].procedure == "UiMenu" else "card" if document.nodes[hidden].procedure == "UiDeviceCard" else "section"
             name, _, _ := strings.partition(document.nodes[hidden].name, "##")
             why = ui.UiFormat(ctx, "Shown here although the %s around it is closed: %s." if shown else "Not on the canvas now: the %s around it is closed: %s.", what, name if name != "" else "its name is made while it runs")
