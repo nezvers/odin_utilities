@@ -1044,6 +1044,18 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.StateSet(&state.editor.interpreter, "failed", false); state.editor.panel = int(editor_lib.Panel.LAYERS); for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
     kit.Wait(3),
 
+    // a button without a picture has one text to place, a container has children in a direction
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("login")); target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.6}; return true }, "a button"),
+    kit.Wait(3),
+    kit.MoveAt(&target), kit.Scroll(30), kit.Wait(12), kit.Scroll(-4), kit.Wait(12),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return hasRow("Alignment") && hasRow("Padding") && !hasRow("Direction") && !hasRow("Spread") }, "only what does something for it"),
+    kit.Capture("editor_one_child"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("actions")); return true }, "the container around it"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return hasRow("Alignment") && hasRow("Direction") }, "has a direction"),
+    kit.Scroll(30), kit.Wait(12),
+
     // a frame from beside the card: a widget it touches, a container that is in it as a whole
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         editor_lib.SelectNode(&state.editor, nodeFind("title"))

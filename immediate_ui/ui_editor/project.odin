@@ -5,6 +5,7 @@ package ui_editor
 Project :: struct {
     documents: [dynamic]^Document,      // on the heap one by one: a pointer to one stays good
     draft: ThemeDraft,                  // changes of a theme that are not in its source yet
+    library: [dynamic]^Document,        // the layouts of the library's own widgets, to read only (holds.odin)
 }
 
 // Adds a source; the document is kept also when it does not parse (`failed`), so the editor can say so
@@ -20,6 +21,11 @@ ProjectFree :: proc(project: ^Project) {
         DocumentFree(document)
         free(document)
     }
+    for document in project.library {
+        DocumentFree(document)
+        free(document)
+    }
+    delete(project.library)
     delete(project.documents)
     DraftFree(&project.draft)
     project^ = {}

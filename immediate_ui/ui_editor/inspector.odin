@@ -794,28 +794,42 @@ HELP_CORNERS :: "The radius of the corners: left top, right top, right bottom, l
 HELP_OPACITY :: "Of the box with everything in it: 1 as it is, 0 not seen (opacity of CSS)"
 HELP_MARGIN :: "The free room around it, outside of its background and border. Below zero it is pulled over its neighbor"
 
+// Does a property about the children of a box do something? To spread one child is to align it. One that the source sets anyway is shown, so that it can be taken away.
+@(private)
+childrenProperty :: proc(part: ^PartRef, field: string, children: BoxChildren) -> bool {
+    if _, origin := PropertyRead(part, field); origin == .OWN { return true }
+    switch field {
+    case "align_x": return children.place_x
+    case "align_y": return children.place_y
+    case "direction", "spread": return children.count > 1
+    }
+    return false
+}
+
 @(private)
 directionRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^Node) {
-    if held, origin := PropertyRead(part, "direction"); true {
+    children: BoxChildren = PartChildren(&editor.interpreter, &editor.canvas_style.parts, part, editor.shared)
+    flow, flow_origin := PropertyRead(part, "direction")
+    horizontal: bool = flow.(ui.PartFlow) == .HORIZONTAL
+    if childrenProperty(part, "direction", children) {
         if row(ctx, "Direction") {
             // a box without a direction is a column
-            choice: int = 0 if held.(ui.PartFlow) == .HORIZONTAL else 1
+            choice: int = 0 if horizontal else 1
             if ui.UiSegmented(ctx, "##direction", {"Horizontal", "Vertical"}, &choice) { RequestProperty(editor, "direction", ui.PartFlow.HORIZONTAL if choice == 0 else ui.PartFlow.VERTICAL) }
-            originMark(editor, ctx, part, "direction", origin)
+            originMark(editor, ctx, part, "direction", flow_origin)
         }
     }
-    flow, _ := PropertyRead(part, "direction")
-    horizontal: bool = flow.(ui.PartFlow) == .HORIZONTAL
     held, _ := PropertyRead(part, "spread")
     spread: bool = held.(ui.PartSpread) > .TOGETHER
+    align_x, align_y: bool = childrenProperty(part, "align_x", children), childrenProperty(part, "align_y", children)
     // children that are spread have no alignment along the direction
-    if !spread { alignmentGrid(editor, ctx, part) }
-    if !spread || !horizontal { choiceRow(editor, ctx, part, "Align X", "align_x") }
-    if !spread || horizontal { choiceRow(editor, ctx, part, "Align Y", "align_y") }
+    if !spread && align_x && align_y { alignmentGrid(editor, ctx, part) }
+    if align_x && (!spread || !horizontal) { choiceRow(editor, ctx, part, "Align X", "align_x") }
+    if align_y && (!spread || horizontal) { choiceRow(editor, ctx, part, "Align Y", "align_y") }
     if _, origin := PropertyRead(part, "stretch"); origin == .OWN || holdsChildren(part, node) { choiceRow(editor, ctx, part, "Stretch", "stretch", help = HELP_STRETCH) }
-    choiceRow(editor, ctx, part, "Spread", "spread", false, HELP_SPREAD)
+    if childrenProperty(part, "spread", children) { choiceRow(editor, ctx, part, "Spread", "spread", false, HELP_SPREAD) }
     // only a row wraps
-    if _, origin := PropertyRead(part, "wrap"); horizontal || origin == .OWN { choiceRow(editor, ctx, part, "Wrap", "wrap", help = HELP_WRAP) }
+    if _, origin := PropertyRead(part, "wrap"); origin == .OWN || (horizontal && children.count > 1) { choiceRow(editor, ctx, part, "Wrap", "wrap", help = HELP_WRAP) }
 }
 
 // Where the element sits across the direction of its container. What lies over its container has a place of its own there.
