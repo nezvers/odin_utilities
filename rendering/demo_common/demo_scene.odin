@@ -41,6 +41,7 @@ LIGHTS_STRESS_RANGE :: #config(LIGHTS_STRESS_RANGE, 2.5)   // their reach: the s
 LIGHTS_TILES_OFF :: #config(LIGHTS_TILES_OFF, false)       // measure only: the plain loop over every light
 LAMP_MEASURE :: #config(LAMP_MEASURE, false)   // measure only (with R_MEASURE's defines): the lamp's shadows off and on in turns, `CastMeasure`
 LAMP_WALK :: #config(LAMP_WALK, false)       // with it the Adventurer keeps walking (the light views are drawn every frame), else he stands (they are kept)
+LIGHTS_AUDIT :: #config(LIGHTS_AUDIT, false)   // measure only: prints how many lights the tiles visit per pixel against the ones that reach it (`LightsAuditRun`), on the ground plane
 LIGHTS_STRESS :: #config(LIGHTS_STRESS, 0)   // measure only: this many small lights in the frame (at most LIGHTS_MAX)
 
 Vec3 :: rscene.Vec3
@@ -430,6 +431,16 @@ draw :: proc(ctx: ^kit.Context) {
         gx: f32 = f32(i % 8) - 3.5
         gz: f32 = f32(i / 8) - 3.5
         _ = rscene.FrameLightAdd(&state.frame, {position = {gx * 1.2, 0.8, gz * 1.2 + 2}, range = LIGHTS_STRESS_RANGE, color = {1.2, 1.0, 0.8}})
+    }
+    when LIGHTS_AUDIT {
+        @(static) audit_texels: [rscene.SKY_WIDTH * rscene.TILES_ROWS_MAX][4]f32
+        @(static) audit_done: bool
+        if !audit_done && state.frame.light_count >= rscene.TILES_MIN_LIGHTS {
+            audit_done = true
+            size: [2]int = {int(ctx.screen.x), int(ctx.screen.y)}
+            audit, ok := rscene.LightsAuditRun(state.frame, size.x, size.y, 0, 2, audit_texels[:])
+            if ok { rscene.LightsAuditReport(audit, "rendering scene, lights of the stress grid over the ground", size) }
+        }
     }
     if kit.KeyPressed(&ctx.input, .L) { state.lamp = !state.lamp }
     if state.drawer_ready {
