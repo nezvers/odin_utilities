@@ -661,6 +661,7 @@ NodesDuplicate :: proc(document: ^Document, history: ^History, nodes: []int) -> 
 
 // Gives an argument of the call another text, or adds it by name when the call does not have it
 ArgumentSet :: proc(document: ^Document, history: ^History, node: int, place: int, name: string, text: string) -> StructureError {
+    if strings.contains(name, ".") { return structFieldSet(document, history, node, place, name, text) }
     change, ok := argumentChange(document, node, place, name, text)
     if !ok { return .NOT_POSSIBLE }
     return .NONE if ChangesApply(document, history, {change}) else .SOURCE

@@ -161,7 +161,12 @@ StyleReset :: proc(document: ^Document, history: ^History, style_name: string, p
     style: ^StyleValue = StyleFind(document, style_name)
     if style == nil { return false }
     value, inside, _ := StyleField(style, path)
-    if value == nil { return false }
+    return value != nil && literalTakeOut(document, history, inside, value)
+}
+
+// Takes the field with this value out of a literal
+@(private)
+literalTakeOut :: proc(document: ^Document, history: ^History, inside: ^ast.Comp_Lit, value: ^ast.Expr) -> bool {
     for element, i in inside.elems {
         pair, is_pair := element.derived_expr.(^ast.Field_Value)
         if !is_pair || pair.value != value { continue }

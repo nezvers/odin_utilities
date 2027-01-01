@@ -43,6 +43,7 @@ argumentsOf :: proc(entry: ^Procedure) -> ^runtime.Type_Info_Parameters {
 
 // Takes an argument out of a call. The ones after it that were found by their place get their names.
 ArgumentTakeOut :: proc(document: ^Document, history: ^History, node: int, name: string) -> StructureError {
+    if strings.contains(name, ".") { return structFieldTakeOut(document, history, node, name) }
     call: ^ast.Call_Expr = document.nodes[node].call
     entry: ^Procedure = ProcedureOf(&document.nodes[node])
     count: int = ArgumentCount(entry)
@@ -220,8 +221,10 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int, about: A
     source: string = SpanText(document, spanOf(value.expr_base)) if value != nil else ""
     id: string = ui.UiFormat(ctx, "##argument_%s", about.name)
     title: string = titleOf(about.name)
+    if short := shortName(about.name); short != about.name { title = ui.UiFormat(ctx, "  %s", titleOf(short)) }
     typed: ui.Id = ui.UiId(ctx, ui.UiFormat(ctx, "##source_%s", about.name))
     if about.type == []ui.Icon && editor.argument_typed != typed && iconRows(editor, ctx, node_index, about, value) { return }
+    if editor.argument_typed != typed && structRows(editor, ctx, node_index, about, value) { return }
     // a list that is written out in the call is no place of the state
     if argumentPoints(about) && editor.argument_typed != typed && !strings.has_prefix(source, "{") {
         if row(ctx, title) {
@@ -298,7 +301,8 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int, about: A
             if numberDrag(editor, ctx, id, &number, 0.25, -NUMBER_MOST, NUMBER_MOST, "%.0f", 90) { RequestArgument(editor, about.place, about.name, numberText(number)) }
         case ^runtime.Type_Info_Float:
             number: f32 = (cast(^f32)&data)^
-            step: f32 = numberStep(max(abs(number), argumentRange(node)) if about.name != "minimum" && about.name != "maximum" else number)
+            short_name: string = shortName(about.name)
+            step: f32 = numberStep(max(abs(number), argumentRange(node, about)) if short_name != "minimum" && short_name != "maximum" else number)
             if numberDrag(editor, ctx, id, &number, step * 0.5, -NUMBER_MOST, NUMBER_MOST, numberText(number) if known else "not set", 90, step, NUMBER_TYPED) { RequestArgument(editor, about.place, about.name, numberText(number)) }
         case ^runtime.Type_Info_Array:
             numbers: ^[2]f32 = cast(^[2]f32)&data
@@ -315,16 +319,16 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int, about: A
 NUMBER_MOST :: 1000000
 NUMBER_TYPED :: 0.001           // what a number that is typed is rounded to, also where a drag goes in whole ones
 
-// The range the widget of a call has, 0 when it says none: its other numbers are in it
+// The range the widget of a call has, 0 when it says none: its other numbers are in it. That of a field is in the same struct.
 @(private)
-argumentRange :: proc(node: ^Node) -> f32 {
+argumentRange :: proc(node: ^Node, of: Argument) -> f32 {
     entry: ^Procedure = ProcedureOf(node)
     most: f32
-    for place in 1 ..< ArgumentCount(entry) {
-        about: Argument = ArgumentAt(entry, place)
-        if about.name != "minimum" && about.name != "maximum" { continue }
+    for name in ([2]string{"minimum", "maximum"}) {
+        about, has := argumentNamed(entry, strings.concatenate({of.name[:len(of.name) - len(shortName(of.name))], name}, context.temp_allocator))
+        if !has { continue }
         value: f32
-        if given := ArgumentFind(node.call, place, about.name); given != nil { LiteralInto(value, given) } else { defaultInto(value, about.default) }
+        if given := ArgumentFind(node.call, about.place, about.name); given != nil { LiteralInto(value, given) } else { defaultInto(value, about.default) }
         most = max(most, abs(value))
     }
     return most

@@ -5,6 +5,7 @@ package ui_editor
 import ui ".."
 import ui_default "../default_style"
 import "core:odin/ast"
+import "core:strings"
 
 Call :: struct {
     interpreter: ^Interpreter,
@@ -215,6 +216,15 @@ inside :: proc(call: ^Call) {
 
 // The argument at a place or with a name (`disabled = s.busy`), nil when the call does not give it
 ArgumentFind :: proc(call: ^ast.Call_Expr, place: int, name: string) -> ^ast.Expr {
+    if dot := strings.index_byte(name, '.'); dot >= 0 {
+        // a field of a struct ("card.disabled")
+        value: ^ast.Expr = ArgumentFind(call, place, name[:dot])
+        if value == nil { return nil }
+        literal, is_literal := value.derived_expr.(^ast.Comp_Lit)
+        if !is_literal { return nil }
+        pair: ^ast.Field_Value = literalField(literal, name[dot + 1:])
+        return pair.value if pair != nil else nil
+    }
     for expression, i in call.args {
         if field, is_field := expression.derived_expr.(^ast.Field_Value); is_field {
             if lastName(field.field) == name { return field.value }
