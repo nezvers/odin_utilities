@@ -997,3 +997,77 @@ test_device_softmax_and_norms_match_the_cpu_reference :: proc(t: ^testing.T) {
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
+
+@(test)
+test_device_batched_and_transposed_matmul_match_the_cpu_reference :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    k: MatmulKernel
+    testing.expect(t, MatmulKernelInit(&d, &k))
+    defer MatmulKernelFinit(&k)
+    Case :: struct { m, n, k: int, opts: MatmulOptions, bias: bool }
+    cases := []Case{
+        {m = 10, n = 20, k = 30, opts = {batch = 3}},
+        {m = 70, n = 65, k = 17, opts = {trans_a = true}},
+        {m = 70, n = 65, k = 17, opts = {trans_b = true}, bias = true},
+        {m = 33, n = 100, k = 64, opts = {trans_a = true, trans_b = true}},
+        {m = 64, n = 64, k = 64, opts = {batch = 8, trans_b = true, alpha = 0.125}},
+        {m = 5, n = 9, k = 3, opts = {batch = 4, stride_a = 20, stride_b = 40, stride_c = 50, trans_a = true}, bias = true},
+        {m = 128, n = 128, k = 32, opts = {batch = 2, trans_a = true, trans_b = true, alpha = 2}},
+    }
+    for cs in cases {
+        batch := max(cs.opts.batch, 1)
+        sa, sb, sc := cs.opts.stride_a > 0 ? cs.opts.stride_a : cs.m * cs.k, cs.opts.stride_b > 0 ? cs.opts.stride_b : cs.k * cs.n, cs.opts.stride_c > 0 ? cs.opts.stride_c : cs.m * cs.n
+        na, nb, nc := (batch - 1) * sa + cs.m * cs.k, (batch - 1) * sb + cs.k * cs.n, (batch - 1) * sc + cs.m * cs.n
+        a, _ := BufferInit(&d, u64(na) * 4)
+        b, _ := BufferInit(&d, u64(nb) * 4)
+        bias, _ := BufferInit(&d, u64(cs.n) * 4)
+        c, _ := BufferInit(&d, u64(nc) * 4)
+        ha, hb, hbias := make([]f32, na), make([]f32, nb), make([]f32, cs.n)
+        x: u32 = u32(cs.m * 31 + cs.n * 7 + cs.k) + 88172645
+        next := proc(x: ^u32) -> f32 { x^ ~= x^ << 13; x^ ~= x^ >> 17; x^ ~= x^ << 5; return f32(x^ % 2001) / 1000 - 1 }
+        for &v in ha { v = next(&x) }
+        for &v in hb { v = next(&x) }
+        for &v in hbias { v = next(&x) }
+        BufferWriteSlice(&d, a, 0, ha)
+        BufferWriteSlice(&d, b, 0, hb)
+        BufferWriteSlice(&d, bias, 0, hbias)
+        want := make([]f32, nc)
+        MatmulCpu(ha, hb, hbias, want, cs.m, cs.n, cs.k, cs.bias, .None, cs.opts)
+        mm: Matmul
+        testing.expect(t, MatmulInit(&d, &mm, k, a, b, bias, c, cs.m, cs.n, cs.k, cs.bias, .None, cs.opts))
+        steps: [1]Step
+        g: Graph
+        GraphInit(&g, steps[:])
+        testing.expect(t, MatmulAdd(&g, mm))
+        ring: Ring
+        slots: [1]Slot
+        bytes := u64(nc) * 4
+        testing.expect(t, RingInit(&d, &ring, slots[:], bytes))
+        _, submitted := RingSubmit(&ring, g, c, bytes)
+        testing.expect(t, submitted)
+        slot, ready := RingPoll(&ring, true)
+        testing.expect(t, ready)
+        got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:nc]
+        tolerance := 1e-5 * f32(cs.k) * max(cs.opts.alpha, 1)
+        worst: f32
+        // Only the floats a product writes count: the gaps between padded strides stay as they were (zero in the buffer, and in the reference).
+        for z in 0 ..< batch {
+            for i in 0 ..< cs.m * cs.n { worst = max(worst, abs(got[z * sc + i] - want[z * sc + i])) }
+        }
+        testing.expectf(t, worst <= tolerance, "%d x %d x %d %v: largest difference %g over %g", cs.m, cs.n, cs.k, cs.opts, worst, tolerance)
+        RingRelease(&ring, slot)
+        RingFinit(&ring)
+        MatmulFinit(&mm)
+        BufferFinit(&a); BufferFinit(&b); BufferFinit(&bias); BufferFinit(&c)
+        delete(ha); delete(hb); delete(hbias); delete(want)
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}

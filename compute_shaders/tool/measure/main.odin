@@ -71,7 +71,7 @@ main :: proc() {
     if recurrent { measureRecurrent(&d, &timer, timed, runs); measureLstm(&d, &timer, timed, runs) }
     if norm { measureNorm(&d, &timer, timed, runs) }
     if network { measureNetwork(&d, &timer, timed, runs) }
-    if matmul { measureMatmul(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
+    if matmul { measureMatmul(&d, &timer, timed, runs); measureMatmulVariants(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
     gpu := make([]f64, runs)
     for n in sizes {
@@ -645,6 +645,49 @@ measureNorm :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
             compute.NormFinit(&nm)
         }
         compute.BufferFinit(&x); compute.BufferFinit(&gamma); compute.BufferFinit(&beta); compute.BufferFinit(&y)
+        delete(host)
+    }
+}
+
+// The plain, transposed and batched products side by side in one run (the GPU clock moves between runs): 1024 and 2048 cubed with every flag
+// combination, and the two products of attention for 16 heads (Q K^T: the second matrix stored n x k, then the scores times V).
+measureMatmulVariants :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    k: compute.MatmulKernel
+    assert(compute.MatmulKernelInit(d, &k))
+    defer compute.MatmulKernelFinit(&k)
+    Case :: struct { name: string, m, n, kk: int, opts: compute.MatmulOptions }
+    cases := []Case{
+        {"plain", 1024, 1024, 1024, {}}, {"trans_a", 1024, 1024, 1024, {trans_a = true}}, {"trans_b", 1024, 1024, 1024, {trans_b = true}}, {"both", 1024, 1024, 1024, {trans_a = true, trans_b = true}},
+        {"plain", 2048, 2048, 2048, {}}, {"trans_a", 2048, 2048, 2048, {trans_a = true}}, {"trans_b", 2048, 2048, 2048, {trans_b = true}}, {"both", 2048, 2048, 2048, {trans_a = true, trans_b = true}},
+        {"16 x QK^T", 256, 256, 64, {batch = 16, trans_b = true, alpha = 0.125}}, {"16 x PV", 256, 64, 256, {batch = 16}},
+        {"64 x QK^T", 128, 128, 64, {batch = 64, trans_b = true, alpha = 0.125}}, {"64 x PV", 128, 64, 128, {batch = 64}},
+    }
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for cs in cases {
+        batch := max(cs.opts.batch, 1)
+        a, _ := compute.BufferInit(d, u64(batch * cs.m * cs.kk) * 4)
+        b, _ := compute.BufferInit(d, u64(batch * cs.kk * cs.n) * 4)
+        bias, _ := compute.BufferInit(d, u64(cs.n) * 4)
+        c, _ := compute.BufferInit(d, u64(batch * cs.m * cs.n) * 4)
+        host := make([]f32, batch * max(cs.m * cs.kk, cs.kk * cs.n))
+        v: u32 = 88172645
+        for &e in host { v ~= v << 13; v ~= v >> 17; v ~= v << 5; e = f32(v % 2001) / 1000 - 1 }
+        compute.BufferWriteSlice(d, a, 0, host[:batch * cs.m * cs.kk])
+        compute.BufferWriteSlice(d, b, 0, host[:batch * cs.kk * cs.n])
+        mm: compute.Matmul
+        assert(compute.MatmulInit(d, &mm, k, a, b, bias, c, cs.m, cs.n, cs.kk, false, .None, cs.opts))
+        steps: [1]compute.Step
+        g: compute.Graph
+        compute.GraphInit(&g, steps[:])
+        assert(compute.MatmulAdd(&g, mm))
+        compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
+        flops := 2 * f64(batch) * f64(cs.m) * f64(cs.n) * f64(cs.kk)
+        ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+        ms := timed ? gs.median : ws.median
+        fmt.printfln("[MEASURE] matmul variant %s %d x %d x %d: %s %.4f ms = %.0f GFLOP/s", cs.name, cs.m, cs.n, cs.kk, timed ? "GPU" : "wall", ms, flops / ms / 1e6)
+        compute.MatmulFinit(&mm)
+        compute.BufferFinit(&a); compute.BufferFinit(&b); compute.BufferFinit(&bias); compute.BufferFinit(&c)
         delete(host)
     }
 }
