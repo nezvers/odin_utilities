@@ -4,6 +4,8 @@ package ui_editor
 // field that is added to a style needs nothing here.
 
 import ui ".."
+import ui_default "../default_style"
+import icons "../../icon_font"
 import "base:runtime"
 import "core:odin/ast"
 import "core:reflect"
@@ -120,6 +122,13 @@ bytesInto :: proc(target: any, number: i64, size: int) -> bool {
 
 @(private)
 helperInto :: proc(target: any, call: ^ast.Call_Expr) -> bool {
+    if target.id == ui.Icon {
+        // ui_default.LucideIcon(.SAVE)
+        picture: icons.Icon
+        if lastName(call.expr) != "LucideIcon" || len(call.args) != 1 || !LiteralInto(picture, call.args[0]) { return false }
+        (cast(^ui.Icon)target.data)^ = ui_default.LucideIcon(picture)
+        return true
+    }
     numbers: [2]f32
     for expression, i in call.args {
         place: int = i

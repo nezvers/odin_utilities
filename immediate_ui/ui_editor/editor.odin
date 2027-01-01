@@ -877,6 +877,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         // it may come from another file: the imports of its widgets come with it
         start: int = history.done
         error = familiesOfText(document, history, text)
+        if error == .NONE { error = lookImport(document, history, text) }
         if error == .NONE { error = NodeInsert(document, history, parent, place, text) }
         if error != .NONE { for history.done > start { Undo(document, history) } } else { stepJoin(history, start) }
         select, marks = error == .NONE, editor.clipboard_count

@@ -345,27 +345,29 @@ argumentApplyAll :: proc(editor: ^Editor, document: ^Document, history: ^History
     // the one that is shown may leave out what another has
     has_mine: bool = document.nodes[node].call != nil && ArgumentFind(document.nodes[node].call, about.place if known else edit.place, edit.field) != nil
     several: bool = known && len(nodes) > 1 && argumentForAll(about)
-    error: StructureError
-    if !remove { error = ArgumentSet(document, history, node, edit.place, edit.field, edit.text) } else if has_mine || !several { error = ArgumentTakeOut(document, history, node, edit.field) }
+    given, error := lookText(document, edit.text)
+    if error != .NONE { return error }
+    if !remove { error = ArgumentSet(document, history, node, edit.place, edit.field, given) } else if has_mine || !several { error = ArgumentTakeOut(document, history, node, edit.field) }
     if several {
         for one in nodes {
             if error != .NONE { break }
             other, has := argumentAlike(&document.nodes[one], about)
             if one == node || !has { continue }
             value := ArgumentFind(document.nodes[one].call, other.place, other.name)
-            text: string = edit.text
+            text: string = given
             out: bool = remove
             if edit.side > 0 {
                 theirs: ui.Size
                 if value == nil || LiteralInto(theirs, value) {
-                    given: ^ui.Size = cast(^ui.Size)&edit.bytes
-                    if edit.side == 1 { theirs.width = given.width } else { theirs.height = given.height }
+                    wanted: ^ui.Size = cast(^ui.Size)&edit.bytes
+                    if edit.side == 1 { theirs.width = wanted.width } else { theirs.height = wanted.height }
                     text, out = sizeSource(theirs, libraryName(document)), other.optional && theirs == {}
                 }
             }
             if !out { error = ArgumentSet(document, history, one, other.place, other.name, text) } else if value != nil { error = ArgumentTakeOut(document, history, one, other.name) }
         }
     }
+    if error == .NONE && !remove { error = lookImport(document, history, edit.text) }
     if error != .NONE { for history.done > start { Undo(document, history) } } else { stepJoin(history, start) }
     return error
 }

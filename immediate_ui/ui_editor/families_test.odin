@@ -12,6 +12,7 @@ import "core:strings"
 import "core:testing"
 import ui ".."
 import ui_default "../default_style"
+import icons "../../icon_font"
 import ui_chart "../widgets/chart"
 import ui_date "../widgets/date"
 import ui_dock "../widgets/dock"
@@ -259,9 +260,48 @@ test_the_icons_of_the_buttons_of_a_window :: proc(t: ^testing.T) {
     pictures, problem = shown(t, "{.FILE}")
     testing.expect_value(t, pictures, [2]ui.Icon{.FILE, .NONE})
     testing.expect_value(t, problem, "")
+    pictures, problem = shown(t, "{ui_default.LucideIcon(.SAVE), .CLOSE}")
+    testing.expect_value(t, pictures, [2]ui.Icon{ui_default.LucideIcon(.SAVE), .CLOSE})
+    testing.expect_value(t, problem, "")
     pictures, problem = shown(t, "{MINE, .CLOSE}")
     testing.expect_value(t, pictures, [2]ui.Icon{.NONE, .CLOSE})
     testing.expect_value(t, problem, "MINE")
+}
+
+// An icon of Lucide is read from its call, each one of the list is what its source says, and the file gets the import with the first one
+@(test)
+test_an_icon_of_lucide_is_chosen_with_its_import :: proc(t: ^testing.T) {
+    list: IconList = iconList()
+    testing.expect(t, len(list.icons) > 180 && len(list.icons) == len(list.sources) && len(list.icons) == len(list.labels))
+    seen: map[icons.Icon]bool = make(map[icons.Icon]bool, context.temp_allocator)
+    for icon, i in list.icons {
+        picture: icons.Icon = ui_default.IconToLucide(icon)
+        testing.expectf(t, i == 0 || (picture != .NONE && !seen[picture]), "%s is there once, with a picture", list.labels[i])
+        seen[picture] = true
+    }
+    source: string = "package p\n\nimport ui \"utilities:immediate_ui\"\n\nS :: struct { a: bool }\n\n//ui:layout\nL :: proc(ctx: ^ui.Context, s: ^S) {\n    if ui.UiContainer(ctx, \"box\") {\n        s.a = ui.UiButton(ctx, \"save\")\n    }\n}\n"
+    editor: ^Editor = new(Editor)
+    defer free(editor)
+    defer ProjectFree(&editor.project)
+    document: ^Document = ProjectAdd(&editor.project, "p.odin", source)
+    history: History
+    defer HistoryFree(&history)
+    for wanted, i in list.icons {
+        node: int = NodePath(document, LayoutFind(document, "L"), "box", "save")
+        edit: Edit = {kind = .ARGUMENT, place = 4, field = "icon", text = list.sources[i]}
+        testing.expect_value(t, argumentApplyAll(editor, document, &history, node, {node}, &edit), StructureError.NONE)
+        testing.expect_value(t, strings.contains(document.source, "import ui_default \"utilities:immediate_ui/default_style\""), strings.contains(list.sources[i], "ui_default"))
+        icon: ui.Icon = .USER
+        testing.expect(t, LiteralInto(icon, ArgumentFind(document.nodes[NodePath(document, LayoutFind(document, "L"), "box", "save")].call, 4, "icon")), list.sources[i])
+        testing.expect_value(t, icon, wanted)
+        Undo(document, &history)
+        testing.expect(t, document.source == source, "one step")
+    }
+    // the name the file has for the package
+    named, _ := strings.replace(source, "\n\nS ::", "\nimport look \"utilities:immediate_ui/default_style\"\n\nS ::", 1, context.temp_allocator)
+    given, error := lookText(ProjectAdd(&editor.project, "q.odin", named), "{.CHECK, ui_default.LucideIcon(.SAVE)}")
+    testing.expect_value(t, error, StructureError.NONE)
+    testing.expect_value(t, given, "{.CHECK, look.LucideIcon(.SAVE)}")
 }
 
 // The rows of the icons are those of the buttons, wherever the call has them

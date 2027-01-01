@@ -281,6 +281,10 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int, about: A
                 RequestArgument(editor, about.place, about.name, fmt.tprintf("`%s`", text) if raw && !strings.contains(text, "`") else textSource(text))
             }
         case ^runtime.Type_Info_Enum:
+            if about.type == ui.Icon {
+                if text, changed := iconChoice(ctx, id, iconList(), (cast(^ui.Icon)&data)^, true, source); changed { argumentGive(editor, about, text) }
+                break
+            }
             labels: []string = make([]string, len(variant.names), context.temp_allocator)
             selected: int = -1
             number, _ := reflect.as_i64(held)

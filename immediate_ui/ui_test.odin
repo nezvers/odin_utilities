@@ -2863,6 +2863,53 @@ test_the_match_of_a_search_ignores_case_and_wants_the_whole_text :: proc(t: ^tes
     testing.expect(t, UiMatchText("", ""))
 }
 
+// The pictures follow the matches, lie in their rows and take no click from them
+@(test)
+test_a_combo_box_shows_icons_in_its_rows :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    selected: int = 0
+    combo :: proc(harness: ^Harness, selected: ^int, input: Input) -> bool {
+        frame(harness, input)
+        changed: bool = UiCombo(&harness.ctx, "Greek", {"Alpha", "Beta", "Gamma", "Delta"}, selected, {Fixed(150), {}}, 4, icons = {.NONE, .FILE, .CHECK})
+        UiEnd(&harness.ctx)
+        return changed
+    }
+    pictures :: proc(ctx: ^Context, rects: ^[4]Rect) -> (found: [4]Icon, count: int) {
+        for &element in ctx.elements[:ctx.element_count] {
+            if element.is_text || element.decl.draw.kind != .ICON { continue }
+            found[count], rects[count] = cast(Icon)u16(element.decl.draw.actual), element.rect
+            count += 1
+        }
+        return
+    }
+    rects: [4]Rect
+    for _ in 0 ..< 3 { combo(harness, &selected, pointerAt({20, 10})) }
+    combo(harness, &selected, pointerAt({20, 10}, true, true))
+    combo(harness, &selected, pointerAt({20, 10}, false, false, true))
+    combo(harness, &selected, pointerAt({-50, -50}))
+    found, count := pictures(&harness.ctx, &rects)
+    testing.expect_value(t, count, 2)
+    testing.expect_value(t, found, [4]Icon{.FILE, .CHECK, .NONE, .NONE})
+    row, _ := UiElementRect(&harness.ctx, IdFromIndex(1, IdFromString("popup", UiIdPath("Greek"))))
+    middle: Vec2 = {rects[0].x + rects[0].z * 0.5, rects[0].y + rects[0].w * 0.5}
+    testing.expect(t, RectContains(row, middle) && abs(row.y + row.w * 0.5 - middle.y) < 1, "in its row")
+    typed: Input = pointerAt({-50, -50})
+    typed.text[0], typed.text_count = 'g', 1
+    combo(harness, &selected, typed)
+    combo(harness, &selected, pointerAt({-50, -50}))
+    found, count = pictures(&harness.ctx, &rects)
+    testing.expect(t, count == 1 && found[0] == .CHECK, "the one of Gamma")
+    // a click on the picture is one on the row
+    at: Vec2 = {rects[0].x + 2, rects[0].y + 2}
+    combo(harness, &selected, pointerAt(at))
+    changed: bool = combo(harness, &selected, pointerAt(at, true, true))
+    changed |= combo(harness, &selected, pointerAt(at, false, false, true))
+    testing.expect(t, changed && selected == 2)
+    testing.expect_value(t, UiProblems(&harness.ctx), Problems{})
+}
+
 @(test)
 test_a_combo_box_narrows_its_options_by_typing_and_takes_enter_a_click_and_escape :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
