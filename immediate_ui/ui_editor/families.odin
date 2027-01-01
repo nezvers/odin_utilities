@@ -137,7 +137,11 @@ FAMILY_PROCEDURES := [?]Procedure{
         card: ui_audio.DeviceCard
         lent: [dynamic]Lent = make([dynamic]Lent, context.temp_allocator)
         lend(call, 2, "card", card, &lent)
+        // folded in the state: unfolded for what is shown in it, the value stays
+        forced: bool = card.folded != nil && card.folded^ && forcedGives(call.interpreter, call.index)
+        if forced { card.folded = new_clone(false, context.temp_allocator) }
         if ui_audio.UiDeviceCard(call.ctx, name(call), card, argument(call, 3, "size", ui.Size)) {
+            if !forced { openedNote(call) }
             lendBack(call, lent[:])         // before the children: they read what the header changed
             inside(call)
         }

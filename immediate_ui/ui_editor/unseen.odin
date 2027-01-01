@@ -4,6 +4,8 @@ package ui_editor
 
 import ui ".."
 import "core:fmt"
+import "core:slice"
+import "core:strings"
 
 // Its outer part, as PartOf says it for an element that is there. False for one without a style, and for one whose style the program decides.
 @(private)
@@ -77,6 +79,12 @@ widgetUnseen :: proc(part: ^PartRef) -> bool {
     return len(paths) > 0 && paths[0] == part.path
 }
 
+// Does this container leave out what is in it while it is closed?
+@(private)
+opensAndCloses :: proc(node: ^Node) -> bool {
+    return node.procedure == "UiCollapsing" || node.procedure == "UiMenu" || node.procedure == "UiDeviceCard"
+}
+
 // Why the selected element is not on the canvas, and the way to the values that decide it
 @(private)
 unseenNote :: proc(editor: ^Editor, ctx: ^ui.Context, node: int) {
@@ -90,7 +98,10 @@ unseenNote :: proc(editor: ^Editor, ctx: ^ui.Context, node: int) {
         hidden = editor.interpreter.forced_hidden
     } else {
         for at := document.nodes[node].parent; at != NODE_NONE; at = document.nodes[at].parent {
-            if _, above := NodeRect(editor, at); above { break }
+            _, above := NodeRect(editor, at)
+            // a closed section is there itself, only what is in it is not
+            if opensAndCloses(&document.nodes[at]) && !slice.contains(editor.interpreter.opened[:], at) { hidden = at }
+            if above { break }
             #partial switch document.nodes[at].kind {
             case .BRANCH, .OTHERWISE, .LOOP: hidden = at
             }
@@ -105,11 +116,17 @@ unseenNote :: proc(editor: ^Editor, ctx: ^ui.Context, node: int) {
             if before := nodeBefore(document, hidden); before != NODE_NONE && document.nodes[before].condition != nil {
                 why = ui.UiFormat(ctx, "Shown here although this is true: %s." if shown else "Not on the canvas now: it is shown when this is false: %s.", SpanText(document, spanOf(document.nodes[before].condition.expr_base)))
             }
+        case .CONTAINER:
+            what: string = "menu" if document.nodes[hidden].procedure == "UiMenu" else "card" if document.nodes[hidden].procedure == "UiDeviceCard" else "section"
+            name, _, _ := strings.partition(document.nodes[hidden].name, "##")
+            why = ui.UiFormat(ctx, "Shown here although the %s around it is closed: %s." if shown else "Not on the canvas now: the %s around it is closed: %s.", what, name if name != "" else "its name is made while it runs")
         case .LOOP: why = "Shown here although the list of the loop around it is empty." if shown else "Not on the canvas now: the list of the loop around it is empty."
         }
     }
     ui.UiLabelDim(ctx, why, .WORDS)
     if hidden == NODE_NONE { return }
     if row(ctx, "Show it") { ui.UiSwitch(ctx, "##show_hidden", &editor.show_hidden) }
+    // whether a section or a menu is open is no value of the program
+    if procedure := document.nodes[hidden].procedure; procedure == "UiCollapsing" || procedure == "UiMenu" { return }
     if ui.UiButton(ctx, "Sample values") { editor.panel = int(Panel.STATE) }
 }

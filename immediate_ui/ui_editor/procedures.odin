@@ -63,7 +63,18 @@ PROCEDURES := [?]Procedure{
         if ui.UiScroll(call.ctx, name(call), argument(call, 2, "size", ui.Size), argument(call, 3, "layout", ui.Layout)) { inside(call) }
     }},
     {name = "UiCollapsing", container = true, named = true, template = "true", signature = type_of(ui.UiCollapsing), defaults = {"false", "false"}, run = proc(call: ^Call) {
-        if ui.UiCollapsing(call.ctx, name(call), argument(call, 2, "default_open", bool), argument(call, 3, "tree", bool)) { inside(call) }
+        id: ui.Id = ui.UiId(call.ctx, name(call))
+        default_open: bool = argument(call, 2, "default_open", bool)
+        before, known := ui.UiOpenSet(call.ctx, id, true)
+        if !known { before = default_open }
+        // open for what is shown in it, in this frame only: behind the block it is closed again
+        forced: bool = !before && forcedGives(call.interpreter, call.index)
+        if !forced { ui.UiOpenSet(call.ctx, id, before) }
+        if ui.UiCollapsing(call.ctx, name(call), default_open, argument(call, 3, "tree", bool)) {
+            if !forced { openedNote(call) }
+            inside(call)
+        }
+        if forced { ui.UiOpenSet(call.ctx, id, false) }
     }},
     {name = "UiThemed", container = true, apart = true, run = proc(call: ^Call) {
         // the theme of the source, with the changes that are not applied yet
@@ -87,7 +98,23 @@ PROCEDURES := [?]Procedure{
         if ui.UiMenuBar(call.ctx) { inside(call) }
     }},
     {name = "UiMenu", container = true, named = true, signature = type_of(ui.UiMenu), defaults = {"true"}, run = proc(call: ^Call) {
-        if ui.UiMenu(call.ctx, name(call), argument(call, 2, "enabled", bool, true)) { inside(call) }
+        id: ui.Id = ui.UiId(call.ctx, name(call))
+        enabled: bool = argument(call, 2, "enabled", bool, true)
+        // one in the bar is open when the ui says so, one in another menu by itself
+        in_bar: bool = call.ctx.menu_depth == 0
+        bar_menu: ui.Id = call.ctx.open_menu
+        forced: bool = !(bar_menu == id if in_bar else ui.UiIsOpen(call.ctx, id) && enabled) && forcedGives(call.interpreter, call.index)
+        if forced {
+            enabled = true
+            if in_bar { call.ctx.open_menu = id } else { ui.UiOpenSet(call.ctx, id, true) }
+        }
+        if ui.UiMenu(call.ctx, name(call), enabled) {
+            if !forced { openedNote(call) }
+            inside(call)
+        }
+        if forced {
+            if in_bar { call.ctx.open_menu = bar_menu } else { ui.UiOpenSet(call.ctx, id, false) }
+        }
     }},
     {name = "UiText", named = true, style = ui.TextStyle, style_argument = 3, template = "\"Text\"", signature = type_of(ui.UiText), defaults = {"nil", "nil", ".NONE"}, run = proc(call: ^Call) {
         ui.UiText(call.ctx, name(call), argument(call, 2, "text", string), argumentStyle(call, ui.TextStyle), argumentBase(call, 4, ui.TextStyle), argument(call, 5, "wrap", ui.TextWrap, .NONE))

@@ -230,6 +230,22 @@ nodeFind :: proc(name: string) -> int {
     return editor_lib.NODE_NONE
 }
 
+// The section that the script adds, the text in it and where that is on the canvas
+sectionNode :: proc() -> int {
+    for &node, i in state.editor.interpreter.document.nodes { if node.procedure == "UiCollapsing" { return i } }
+    return editor_lib.NODE_NONE
+}
+
+sectionText :: proc() -> int {
+    section: int = sectionNode()
+    return state.editor.interpreter.document.nodes[section].first_child if section != editor_lib.NODE_NONE else section
+}
+
+sectionTextRect :: proc() -> ui.Rect {
+    rect, _ := editor_lib.NodeRect(&state.editor, sectionText())
+    return rect
+}
+
 // Aims at an element of the canvas
 element :: proc(name: string, at: ui.Vec2 = {0.5, 0.5}) -> bool {
     rect, found := editor_lib.NodeRect(&state.editor, nodeFind(name))
@@ -1104,6 +1120,36 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("error").w >= 26 && !text("Sample values") }, "it is as it was made"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.StateSet(&state.editor.interpreter, "failed", false); state.editor.panel = int(editor_lib.Panel.LAYERS); for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
+
+    // what a closed section holds: it opens for it
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestInsertAt(&state.editor, "UiCollapsing", nodeFind("card"), nodeFind("actions")); return true }, "a section"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestInsertAt(&state.editor, "UiText", sectionNode(), editor_lib.NODE_NONE); return sectionNode() != editor_lib.NODE_NONE }, "with a text"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        there: bool = sectionText() != editor_lib.NODE_NONE && sectionTextRect() != {}
+        for &element in state.editor.canvas.elements[:state.editor.canvas.element_count] { if ui.UiIsOpen(&state.editor.canvas, element.decl.id) { ui.UiOpenSet(&state.editor.canvas, element.decl.id, false) } }
+        editor_lib.SelectNode(&state.editor, sectionText())
+        return there
+    }, "the section is closed"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        note: bool = text(fmt.tprintf("Not on the canvas now: the section around it is closed: %s.", state.editor.interpreter.document.nodes[sectionNode()].name))
+        return note && sectionTextRect() == {} && !text("Sample values") && beside("Show it", 8)
+    }, "says so"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return sectionTextRect() != {} && state.editor.show_hidden }, "it opens for the text"),
+    kit.Capture("editor_shown_section"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("title")); return true }, "another one"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        closed: bool = sectionTextRect() == {}
+        state.editor.show_hidden = false
+        for editor_lib.EditorUndo(&state.editor) {}
+        return closed && !editor_lib.EditorIsDirty(&state.editor)
+    }, "it is closed again, and all of it is undone"),
     kit.Wait(3),
 
     // a button without a picture has one text to place, a container has children in a direction
