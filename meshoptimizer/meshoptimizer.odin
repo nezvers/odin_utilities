@@ -13,7 +13,8 @@ VERSION :: 1030 // MESHOPTIMIZER_VERSION, 1.3
 
 @(private)
 LIB_PATH :: (
-	     "lib/meshoptimizer_windows_amd64.lib" when ODIN_OS == .Windows && ODIN_ARCH == .amd64
+	     "lib/meshoptimizer_android_arm64.a"   when ODIN_PLATFORM_SUBTARGET == .Android && ODIN_ARCH == .arm64
+	else "lib/meshoptimizer_windows_amd64.lib" when ODIN_OS == .Windows && ODIN_ARCH == .amd64
 	else "lib/meshoptimizer_linux_amd64.a"     when ODIN_OS == .Linux && ODIN_ARCH == .amd64
 	else "lib/meshoptimizer_linux_arm64.a"     when ODIN_OS == .Linux && ODIN_ARCH == .arm64
 	else "lib/meshoptimizer_darwin_arm64.a"    when ODIN_OS == .Darwin && ODIN_ARCH == .arm64

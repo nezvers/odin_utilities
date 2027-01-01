@@ -9,7 +9,8 @@ ENABLE_VALIDATION :: false
 
 @(private)
 LIB_PATH :: (
-	     "lib/box3d_windows_amd64.lib" when ODIN_OS == .Windows && ODIN_ARCH == .amd64
+	     "lib/box3d_android_arm64.a"   when ODIN_PLATFORM_SUBTARGET == .Android && ODIN_ARCH == .arm64
+	else "lib/box3d_windows_amd64.lib" when ODIN_OS == .Windows && ODIN_ARCH == .amd64
 	else "lib/box3d_linux_amd64.a"     when ODIN_OS == .Linux && ODIN_ARCH == .amd64
 	else "lib/box3d_linux_arm64.a"     when ODIN_OS == .Linux && ODIN_ARCH == .arm64
 	else "lib/box3d_darwin_arm64.a"    when ODIN_OS == .Darwin && ODIN_ARCH == .arm64

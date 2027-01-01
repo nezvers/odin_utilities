@@ -38,7 +38,13 @@ ArmSysroot :: proc(arm_root: string) -> string {
 }
 
 // Compiles C (or C++) sources to ARM64 objects in `object_dir` and archives them into `library`. `include` and `flags` are added to the command line. "" when it worked.
-NativeLibraryBuild :: proc(sources: []string, object_dir, library, sysroot: string, flags: []string, cxx := false) -> string {
+// With `ndk` (the NDK folder) the clang and llvm-ar of the NDK build it for Android (bionic, target aarch64-linux-android29) and `sysroot` is not used.
+NativeLibraryBuild :: proc(sources: []string, object_dir, library, sysroot: string, flags: []string, cxx := false, ndk := "") -> string {
+    compiler, archiver: string = "clang++" if cxx else "clang", "llvm-ar"
+    if ndk != "" {
+        compiler, archiver = NdkTools(ndk, cxx)
+        if compiler == "" { return fmt.tprintf("the NDK %s has no host tools", ndk) }
+    }
     if !os.exists(object_dir) && os.make_directory_all(object_dir) != nil { return fmt.tprintf("cannot make %s", object_dir) }
     objects: [dynamic]string
     objects.allocator = context.temp_allocator
@@ -46,7 +52,11 @@ NativeLibraryBuild :: proc(sources: []string, object_dir, library, sysroot: stri
         object: string = fmt.tprintf("%s/%s.o", object_dir, filepath.base(source))
         command: [dynamic]string
         command.allocator = context.temp_allocator
-        append(&command, "clang++" if cxx else "clang", "-c", "--target=aarch64-linux-gnu", fmt.tprintf("--sysroot=%s", sysroot), "-O2", "-fPIC")
+        if ndk != "" {
+            append(&command, compiler, "-c", "--target=aarch64-linux-android29", "-O2", "-fPIC")
+        } else {
+            append(&command, compiler, "-c", "--target=aarch64-linux-gnu", fmt.tprintf("--sysroot=%s", sysroot), "-O2", "-fPIC")
+        }
         append(&command, ..flags)
         append(&command, source, "-o", object)
         if ran := Run(command[:], {timeout = 300 * time.Second}); ran.code != 0 { return fmt.tprintf("%s did not compile:\n%s", source, ran.text) }
@@ -55,11 +65,61 @@ NativeLibraryBuild :: proc(sources: []string, object_dir, library, sysroot: stri
     os.remove(library)
     archive: [dynamic]string
     archive.allocator = context.temp_allocator
-    append(&archive, "llvm-ar", "rcs", library)
+    append(&archive, archiver, "rcs", library)
     append(&archive, ..objects[:])
     if ran := Run(archive[:], {timeout = 300 * time.Second}); ran.code != 0 { return fmt.tprintf("%s was not archived:\n%s", library, ran.text) }
     for object in objects { os.remove(object) }
     return ""
+}
+
+// The clang (or clang++) and llvm-ar of an Android NDK, "" when it has no tools for this computer
+NdkTools :: proc(ndk: string, cxx: bool) -> (compiler, archiver: string) {
+    prebuilt: string = fmt.tprintf("%s/toolchains/llvm/prebuilt", ndk)
+    entries, _ := os.read_all_directory_by_path(prebuilt, context.temp_allocator)
+    for entry in entries {
+        if entry.type != .Directory { continue }
+        bin: string = fmt.tprintf("%s/%s/bin", prebuilt, entry.name)
+        suffix: string = ".exe" if ODIN_OS == .Windows else ""
+        return fmt.tprintf("%s/clang%s%s", bin, "++" if cxx else "", suffix), fmt.tprintf("%s/llvm-ar%s", bin, suffix)
+    }
+    return "", ""
+}
+
+// The newest NDK of an SDK folder, "" when there is none
+NdkFind :: proc(sdk: string) -> string {
+    entries, _ := os.read_all_directory_by_path(fmt.tprintf("%s/ndk", sdk), context.temp_allocator)
+    best: string
+    for entry in entries { if entry.type == .Directory && entry.name > best { best = entry.name } }
+    return fmt.tprintf("%s/ndk/%s", sdk, best) if best != "" else ""
+}
+
+// A copy of Odin's folder for APK builds (`AndroidApkBuild` uses it when a build stops at a vendor library Odin has not compiled for Linux ARM64): `vendor/box2d/lib/box2d_other.a`,
+// the archive Odin looks for on Linux ARM64, made by the NDK so that it links into an Android program. Made once in the tools folder.
+AndroidApkOdinRoot :: proc(dir, ndk: string, say: proc(line: string) = nil) -> (root, problem: string) {
+    original: string = strings.trim_right(ODIN_ROOT, "/\\")
+    root = fmt.tprintf("%s/android/odin_root_apk", dir)
+    done: string = fmt.tprintf("%s/libraries_done.txt", root)
+    if os.exists(done) { return root, "" }
+    tell :: proc(say: proc(line: string), line: string) { if say != nil { say(line) } }
+    tell(say, "copying Odin (core, base, vendor without the large unused packages)")
+    if !os.exists(root) && os.make_directory_all(root) != nil { return "", "cannot make the folder for the copy of Odin" }
+    for folder in ([]string{"core", "base", "shared", "bin"}) {
+        if !os.exists(fmt.tprintf("%s/%s", original, folder)) { continue }
+        if text, ok := CopyTree(fmt.tprintf("%s/%s", original, folder), fmt.tprintf("%s/%s", root, folder), nil); !ok { return "", text }
+    }
+    if text, ok := CopyTree(fmt.tprintf("%s/vendor", original), fmt.tprintf("%s/vendor", root), ANDROID_ROOT_SKIP); !ok { return "", text }
+    tell(say, fmt.tprintf("compiling box2d %s for Android (downloads the sources)", BOX2D_VERSION))
+    tmp, _ := os.temp_dir(context.temp_allocator)
+    work: string = fmt.tprintf("%s/cross_dev_box2d_apk_%d", tmp, os.get_pid())
+    os.make_directory_all(work)
+    defer os.remove_all(work)
+    if ran := Run({"curl", "-L", "-s", "-o", fmt.tprintf("%s/box2d.tar.gz", work), BOX2D_URL}, {timeout = 300 * time.Second}); ran.code != 0 { return "", fmt.tprintf("box2d was not downloaded:\n%s", ran.text) }
+    if ran := Run({"tar", "-xzf", fmt.tprintf("%s/box2d.tar.gz", work), "-C", work}, {timeout = 120 * time.Second}); ran.code != 0 { return "", fmt.tprintf("box2d was not unpacked:\n%s", ran.text) }
+    source: string = fmt.tprintf("%s/box2d-%s", work, BOX2D_VERSION)
+    if failed := NativeLibraryBuild(NativeSources(fmt.tprintf("%s/src", source)), fmt.tprintf("%s/objects", work), fmt.tprintf("%s/vendor/box2d/lib/box2d_other.a", root), "",
+        {"-DNDEBUG", "-ffp-contract=off", "-std=gnu17", fmt.tprintf("-I%s/include", source), fmt.tprintf("-I%s/src", source)}, false, ndk); failed != "" { return "", failed }
+    _ = os.write_entire_file(done, transmute([]byte)string("box2d for android arm64\n"))
+    return root, ""
 }
 
 // The .c files of a folder, sorted

@@ -51,6 +51,12 @@ KEYSTORE_PASSWORD_VARIABLE :: "CROSS_DEV_KEYSTORE_PASSWORD"
 // The hashes that the SDK manager writes into `<sdk>/licenses/android-sdk-license` when the licence is accepted (they name the text of the licence, they are not secret)
 ANDROID_LICENSE_HASHES :: []string{"24333f8a63b6825ea9c5514f83c2829b004d1fee", "d56f5187479451eabf01fb78af6dfcb131a6481e", "84831b9409646a918e30573bab4c9c91346d8abd"}
 
+// The C libraries of this repository that an APK links: the text of the compile time panic that asks for one, the tool that builds it (`--android-ndk`)
+ANDROID_REPOSITORY_LIBRARIES :: []struct{ name, panic, tool: string }{
+    {"box3d", "Could not find the compiled Box3D library", "box3d_physics/box3d/tool/build_lib"},
+    {"meshoptimizer", "Could not find the compiled meshoptimizer library", "meshoptimizer/tool/build_lib"},
+}
+
 Android_Toolchain :: struct {
     compilers: string,      // the folder for compilers ("" when this computer has none: everything goes under ToolsDir)
     sdk:       string,      // the SDK folder that is complete (platform-tools, build-tools, a platform, an NDK), "" when none is
@@ -328,6 +334,21 @@ AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {})
     }
     defer os.remove(out)
     ran := Run(command[:], {working_dir = root, timeout = 1800 * time.Second, env = env[:]})
+    // Odin has no Box2D archive for Linux ARM64: the build runs again with a copy of Odin's folder that has one made by the NDK
+    if ran.code != 0 && strings.contains(ran.text, "Could not find the compiled box2d") {
+        odin_root, made := AndroidApkOdinRoot(ToolsDir(), NdkFind(chain.sdk))
+        if made != "" { return "", "", fmt.tprintf("the APK needs Box2D for Android: %s", made) }
+        append(&env, fmt.tprintf("ODIN_ROOT=%s", odin_root))
+        ran = Run(command[:], {working_dir = root, timeout = 1800 * time.Second, env = env[:]})
+    }
+    // the libraries of this repository for Android (Box3D, meshoptimizer) are made by their own tools with the NDK, once, when a build asks for them
+    for library in ANDROID_REPOSITORY_LIBRARIES {
+        if ran.code == 0 || !strings.contains(ran.text, library.panic) || !strings.contains(ran.text, "_android_arm64.a") { continue }
+        made := Run({"odin", "run", fmt.tprintf("%s/%s", root, library.tool), fmt.tprintf("-out:%s_%s", out, library.name), "--", "--android-ndk", NdkFind(chain.sdk)}, {working_dir = root, timeout = 1800 * time.Second})
+        os.remove(fmt.tprintf("%s_%s", out, library.name))
+        if made.code != 0 { return "", "", fmt.tprintf("%s for Android was not built:\n%s", library.name, made.text) }
+        ran = Run(command[:], {working_dir = root, timeout = 1800 * time.Second, env = env[:]})
+    }
     if ran.code != 0 { return "", "", fmt.tprintf("the APK did not build:\n%s", ran.text) }
     marker: string = "The aab is at `" if app_bundle else "The apk is at `"
     at: int = strings.index(ran.text, marker)

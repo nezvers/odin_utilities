@@ -54,6 +54,10 @@ main :: proc() {
     cross_sysroot: string
     for i in 1 ..< len(os.args) { if os.args[i] == "--arm64-linux" && i + 1 < len(os.args) { cross_sysroot = os.args[i + 1] } }
     if cross_sysroot != "" { name = "meshoptimizer_linux_arm64.a" }
+    // `--android-ndk <ndk>`: the library an APK links (bionic), compiled by the clang++ of the NDK
+    ndk: string
+    for i in 1 ..< len(os.args) { if os.args[i] == "--android-ndk" && i + 1 < len(os.args) { ndk = os.args[i + 1] } }
+    if ndk != "" { name = "meshoptimizer_android_arm64.a" }
     lib_dir: string = fmt.tprintf("%s../../lib", here)
     object_dir: string = fmt.tprintf("%s/objects", lib_dir)
     if !os.exists(object_dir) { _ = os.make_directory_all(object_dir) }
@@ -65,7 +69,13 @@ main :: proc() {
         compiler = "c++"
         archiver = "ar"
     }
-    if !have(compiler) {
+    ndk_flags: []string
+    if ndk != "" {
+        compiler, archiver = ndkTools(ndk, true)
+        ndk_flags = NDK_FLAGS
+        if compiler == "" { fmt.eprintln("no host tools in the NDK:", ndk); os.exit(1) }
+    }
+    if ndk == "" && !have(compiler) {
         fmt.eprintfln("no C++ compiler (%s) in the PATH", compiler)
         os.exit(1)
     }
@@ -81,6 +91,7 @@ main :: proc() {
         command: [dynamic]string
         append(&command, compiler)
         if cross_sysroot != "" { append(&command, "--target=aarch64-linux-gnu", fmt.tprintf("--sysroot=%s", cross_sysroot), "-fPIC") }
+        append(&command, ..ndk_flags)
         append(&command, ..COMMON_FLAGS)
         append(&command, fmt.tprintf("-I%s/src", source), input, "-o", object)
         if !run(command[:]) { os.exit(1) }
@@ -95,7 +106,25 @@ main :: proc() {
     for object in objects { _ = os.remove(object) }
     _ = os.remove(shim)
     fmt.println("built", library)
-    if cross_sysroot == "" { buildWasm(source, lib_dir, object_dir) }
+    if cross_sysroot == "" && ndk == "" { buildWasm(source, lib_dir, object_dir) }
+}
+
+NDK_FLAGS :: []string{"--target=aarch64-linux-android29", "-fPIC"}
+
+// The tools of an Android NDK (`--android-ndk <ndk folder>`): its clang for the target aarch64 bionic, so a library that an APK links needs no glibc symbol
+// (`bcmp`, `__isoc99_fscanf` of the Linux ARM64 build are not in bionic). Returns the compiler and the archiver, "" when the NDK has no host tools.
+ndkTools :: proc(ndk: string, cxx: bool) -> (compiler, archiver: string) {
+    prebuilt: string = fmt.tprintf("%s/toolchains/llvm/prebuilt", ndk)
+    entries, _ := os.read_all_directory_by_path(prebuilt, context.temp_allocator)
+    for entry in entries {
+        if entry.type != .Directory { continue }
+        bin: string = fmt.tprintf("%s/%s/bin", prebuilt, entry.name)
+        suffix: string = ".exe" when ODIN_OS == .Windows else ""
+        compiler = fmt.tprintf("%s/clang%s%s", bin, "++" if cxx else "", suffix)
+        archiver = fmt.tprintf("%s/llvm-ar%s", bin, suffix)
+        return
+    }
+    return
 }
 
 // The .cpp files of src/
