@@ -41,6 +41,17 @@ The Steam Deck could not run it: the prebuilt wgpu-native Linux library (v29.0.1
 
 Reading: wgpu costs about 0.05 ms a round trip over native (0.114 against 0.065) and about 6 microseconds more a dispatch in a chain, most of it its per submission encoding and validation; the submission cost itself (25 microseconds) is the driver's, native has it too. The tail is not wgpu's: the PC's 2 to 5 ms p99.9 shows in native Vulkan too (a desktop GPU that draws the screen and is shared with other programs), while the Steam Deck's tail is tight (p99.9 0.13 ms at a single dispatch), the better place for a real time deadline. A run after an idle costs 0.7 ms on the PC and 1.4 ms on the Deck (clocks ramp): a real time job keeps the GPU busy or accepts the first block late. Decision: wgpu stays backend 1 (the median is well inside a 128 sample block); a native Vulkan backend is worth building only when a measured deadline (blocks of 64 at 96 kHz, 0.67 ms) fails on wgpu on the Deck, which the wgpu library build there (glibc) has to show first.
 
+### Real time mode, first numbers (`tool/measure realtime`, 2027-01-01, wgpu on the PC's shared desktop GPU; a scan of one block of samples each period, one block in flight, 1 000 blocks, a miss is a latency over the period)
+| block, rate (period) | keep warm off: median / p99 / missed | keep warm every 1 ms: median / p99 / missed |
+|---|---|---|
+| 64 at 96 kHz (0.67 ms) | 0.13 / 0.36 / 3 | 0.14 / 0.53 / 4 |
+| 64 at 48 kHz (1.33 ms) | 0.18 / 1.25 / 8 | 0.20 / 2.1 / 91 |
+| 128 at 48 kHz (2.67 ms) | 0.23 / 1.44 / 0 | 0.21 / 1.9 / 0 |
+| 256 at 48 kHz (5.33 ms) | 0.80 / 1.66 / 0 | 0.19 / 4.5 / 5 |
+| 512 at 48 kHz (10.7 ms) | 1.6 / 150 / 287 | 92 / 6 400 / 753 (the machine stalled: another program had the GPU or the cores) |
+
+Reading, with the warning that this PC is shared with other agents and a desktop (the tails are its load, the 512 row is a stall of seconds): with a period of 5 ms and more a first block after the wait costs 0.8 ms cold and 0.17 ms with a tiny job every 1 ms, so keep warm pays exactly where the GPU would idle long enough to drop its clocks; below 2 ms the median is the same and the extra submissions only add to the tail, so it stays off there. The misses at 64 samples and 48 kHz (8 of 1 000 cold) are single 2 to 4 ms stalls (the same tail as the spikes), which no block of a millisecond survives on this machine; a real time path must run on a device whose tail was measured, the Steam Deck's native Vulkan path had p99.9 0.13 ms. Decision open until wgpu runs on the Deck: which block sizes the wgpu path promises.
+
 ## Open (each becomes a measurement in `TODO.md`)
 1. (answered on the PC above, the Deck waits for a library that starts there) How fast is a round trip through `vendor:wgpu` on this PC and on the Steam Deck: submit one small kernel, read 1 KB back, median and 99.9th percentile, with the GPU warm and after an idle? Against a native Vulkan path of the same kernel.
 2. (answered: one submission is cheap, 2 to 2.5 microseconds a dispatch, 25 microseconds a submission) Does `wgpu` re-encode a command list each time (no pre recorded compute)? How much is that for a chain of 8 and of 32 kernels?

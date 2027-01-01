@@ -14,6 +14,7 @@ main :: proc() {
     runs := 50
     sizes := []int{1 << 16, 1 << 20, 1 << 24}
     want: [3]bool // reduce, scan, sort
+    realtime := false
     any_case := false
     i := 1
     for i < len(os.args) {
@@ -29,6 +30,7 @@ main :: proc() {
         case "reduce": want[0], any_case = true, true
         case "scan": want[1], any_case = true, true
         case "sort": want[2], any_case = true, true
+        case "realtime": realtime, any_case = true, true
         case:
             fmt.eprintln("usage: measure [--runs N] [--sizes a,b,c] [reduce] [scan] [sort]")
             os.exit(2)
@@ -36,6 +38,7 @@ main :: proc() {
         i += 1
     }
     if !any_case { want = {true, true, true} }
+    if realtime && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
 
     d: compute.Device
     if !compute.DeviceInit(&d) {
@@ -51,6 +54,7 @@ main :: proc() {
     sk: compute.SortKernels
     assert(compute.PrimitivesInit(&d, &p) && compute.SortKernelsInit(&d, &sk))
 
+    if realtime { measureRealtime(&d, p, runs) }
     wall := make([]f64, runs)
     gpu := make([]f64, runs)
     for n in sizes {
@@ -103,5 +107,43 @@ main :: proc() {
         delete(steps)
         delete(host)
         compute.BufferFinit(&input); compute.BufferFinit(&output); compute.BufferFinit(&values)
+    }
+}
+
+// A stand-in audio job (a scan of a block of samples, 4 bytes each) every block period, with and without keep warm work, at the block sizes
+// and sample rates that matter. The misses against the period are the number an audio kernel has to beat.
+measureRealtime :: proc(d: ^compute.Device, p: compute.Primitives, blocks: int) {
+    Case :: struct { samples: int, rate: f64 }
+    for c in ([]Case{{64, 96000}, {64, 48000}, {128, 48000}, {256, 48000}, {512, 48000}}) {
+        period := f64(c.samples) / c.rate * 1000
+        input, _ := compute.BufferInit(d, u64(c.samples) * 4)
+        output, _ := compute.BufferInit(d, u64(c.samples) * 4)
+        tiny_in, _ := compute.BufferInit(d, 64 * 4)
+        tiny_out, _ := compute.BufferInit(d, 64 * 4)
+        job: compute.Scan
+        tiny: compute.Scan
+        assert(compute.ScanInit(d, &job, p, input, output, c.samples) && compute.ScanInit(d, &tiny, p, tiny_in, tiny_out, 64))
+        steps: [16]compute.Step
+        warm_steps: [16]compute.Step
+        g, warm: compute.Graph
+        compute.GraphInit(&g, steps[:])
+        compute.GraphInit(&warm, warm_steps[:])
+        assert(compute.ScanAdd(&g, job) && compute.ScanAdd(&warm, tiny))
+        ring: compute.Ring
+        slots: [1]compute.Slot
+        assert(compute.RingInit(d, &ring, slots[:], u64(c.samples) * 4))
+        n := max(blocks, 500)
+        latencies := make([]f64, n)
+        for warm_ms in ([]f64{0, 0.25, 1}) {
+            for _ in 0 ..< 200 { compute.GraphSubmit(d, g); compute.DeviceWait(d) }
+            cfg := compute.RealtimeConfig{period_ms = period, deadline_ms = period, blocks = n, warm_ms = warm_ms}
+            r := compute.RealtimeRun(d, &ring, g, output, u64(c.samples) * 4, warm, cfg, latencies)
+            fmt.printfln("[MEASURE] realtime block %d at %.0f Hz (%.3f ms), keep warm %s: latency median %.3f, p99 %.3f, p99.9 %.3f, max %.3f ms, missed %d of %d",
+                c.samples, c.rate, period, warm_ms > 0 ? fmt.tprintf("every %v ms", warm_ms) : "off", r.latency.median, r.latency.p99, r.latency.p999, r.latency.max, r.misses, n)
+        }
+        delete(latencies)
+        compute.RingFinit(&ring)
+        compute.ScanFinit(&job); compute.ScanFinit(&tiny)
+        compute.BufferFinit(&input); compute.BufferFinit(&output); compute.BufferFinit(&tiny_in); compute.BufferFinit(&tiny_out)
     }
 }

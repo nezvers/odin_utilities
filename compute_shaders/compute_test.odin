@@ -311,3 +311,41 @@ test_device_timestamps_measure_the_pass :: proc(t: ^testing.T) {
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
+
+@(test)
+test_device_realtime_run_counts_every_block :: proc(t: ^testing.T) {
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    p: Primitives
+    testing.expect(t, PrimitivesInit(&d, &p))
+    defer PrimitivesFinit(&p)
+    input, output: Buffer
+    ok: bool
+    input, ok = BufferInit(&d, 256 * 4); testing.expect(t, ok)
+    output, ok = BufferInit(&d, 256 * 4); testing.expect(t, ok)
+    defer { BufferFinit(&input); BufferFinit(&output) }
+    scan: Scan
+    testing.expect(t, ScanInit(&d, &scan, p, input, output, 256))
+    defer ScanFinit(&scan)
+    steps: [2 * LEVELS_MAX]Step
+    g, none: Graph
+    GraphInit(&g, steps[:])
+    testing.expect(t, ScanAdd(&g, scan))
+    ring: Ring
+    slots: [1]Slot
+    testing.expect(t, RingInit(&d, &ring, slots[:], 256 * 4))
+    defer RingFinit(&ring)
+    latencies: [40]f64
+    // A deadline of an hour is never missed, one of a nanosecond always is: the counter has to tell them apart.
+    relaxed := RealtimeRun(&d, &ring, g, output, 256 * 4, none, {period_ms = 1, deadline_ms = 3_600_000, blocks = 40}, latencies[:])
+    testing.expect_value(t, relaxed.misses, 0)
+    testing.expect_value(t, relaxed.first_miss, -1)
+    testing.expect_value(t, relaxed.latency.count, 40)
+    strict := RealtimeRun(&d, &ring, g, output, 256 * 4, none, {period_ms = 1, deadline_ms = 0.000001, blocks = 40}, latencies[:])
+    testing.expect_value(t, strict.misses, 40)
+    testing.expect_value(t, strict.first_miss, 0)
+}
