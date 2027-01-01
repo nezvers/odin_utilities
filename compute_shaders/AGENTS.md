@@ -1,6 +1,8 @@
 # compute_shaders: notes for agents
 
-Generic GPU compute for odin_utilities (neural networks, audio DSP, data parallel primitives; throughput and latency). Rules for every library: [../AGENTS.md](../AGENTS.md). Started 2027-01-01 at the reference stage: no library code yet.
+Generic GPU compute for odin_utilities (neural networks, audio DSP, data parallel primitives; throughput and latency). Rules for every library: [../AGENTS.md](../AGENTS.md). Started 2027-01-01; package `compute` (import as `compute`), WGSL over `vendor:wgpu` (decided by the measurements in `docs/DESIGN.md`).
+- Shape of the API: `DeviceInit` (caps as data, errors counted in `DeviceErrors`), `BufferInit` (fixed size, host writes with `BufferWrite`), `KernelInit` (WGSL + access per binding, at most `BINDINGS_MAX`), `StepInit` (binds buffers, workgroup counts), `Graph` on caller storage (one pass, one submission), `Ring` of staging slots (`RingSubmit` refuses when full, `RingPoll` returns in order). Nothing allocates after init. `Device` must not move after `DeviceInit` (the error callback keeps its address). The tests are named `test_device_...` (device tests, root AGENTS), say SKIPPED without an adapter.
+- The prebuilt wgpu-native Linux library needs glibc 2.44 (the Steam Deck has 2.43): the package builds and runs on Windows only until a Linux library is sorted out (TODO).
 
 - Read `docs/DESIGN.md` (decisions, open questions) and `docs/REFERENCES.md` (verified links and the findings that shaped the design) before designing anything; `TODO.md` has the order.
 - The reference sources are cloned by `odin run tool/references` into `odin_utilities/references/` (git ignored, shallow and sparse). They are there to read and port from, never to vendor: check a licence before taking code (llama.cpp, ncnn, VkFFT, vello, wgpu_sort and the Mesa sort are permissive; the GPU Audio SDK is not, and `GPUSorting` carries one LGPL file, `bb_segsort`).

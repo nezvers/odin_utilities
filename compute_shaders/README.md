@@ -5,9 +5,10 @@
 Run from this folder (`cd compute_shaders`).
 
 ```
+odin test . -strict-style -vet       # the kernels on this machine's GPU against their CPU references (SKIPPED without an adapter)
 odin run tool/references             # clones the reference sources into odin_utilities/references (shallow, sparse; -- --list says what; -- --update pulls)
 ```
-No code yet: the library is at the reference and design stage (`docs/REFERENCES.md`, `docs/DESIGN.md`, `TODO.md`).
+The core is there (2027-01-01): `Device`, `Buffer`, `Kernel`, `Step` / `Graph`, `Ring`. Primitives and kernels come next (`TODO.md`); the design and its numbers are in `docs/DESIGN.md`.
 
 A generic compute library for odin_utilities: run data parallel work on the GPU without a window or a graphics framework. The users it is meant for:
 neural network inference, audio DSP (FFT, convolution, filters, models) and data parallel primitives (reduce, scan, sort, histogram). Throughput
@@ -15,6 +16,9 @@ and latency both count: a network wants sustained speed, an audio block wants a 
 
 | File | What |
 |---|---|
+| `device.odin`, `buffer.odin`, `kernel.odin`, `ring.odin` | the library (package `compute`, WGSL over `vendor:wgpu`; not for the web yet) |
+| `compute_test.odin` | the tests (a chain and a ring against the CPU reference) |
+| `tool/wgpu_spike`, `tool/vulkan_spike` | the latency measurements behind the design |
 | `docs/REFERENCES.md` | verified links (specs, papers, code) and what to read in each cloned repository |
 | `docs/DESIGN.md` | the decisions taken and the questions open |
 | `TODO.md` | the order of work |

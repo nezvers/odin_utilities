@@ -40,9 +40,27 @@
             }
         },
         {
+            "label": "Build Tests",
+            "type": "shell",
+            "command": "odin build . -build-mode:test -debug -strict-style -vet -out:${config:project_name}_test.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build . -build-mode:test -debug -strict-style -vet -out:${config:project_name}_test.bin"
+            },
+            "osx": {
+                "command": "odin build . -build-mode:test -debug -strict-style -vet -out:${config:project_name}_test.bin"
+            }
+        },
+        {
+            "label": "Test",
+            "type": "shell",
+            "command": "odin test . -strict-style -vet",
+            "group": "test"
+        },
+        {
             "label": "Check",
             "type": "shell",
-            "command": "odin check tool/references -strict-style -vet && odin check tool/wgpu_spike -strict-style -vet && odin check tool/vulkan_spike -strict-style -vet",
+            "command": "odin check . -no-entry-point -strict-style -vet && odin check tool/references -strict-style -vet && odin check tool/wgpu_spike -strict-style -vet && odin check tool/vulkan_spike -strict-style -vet",
             "group": "test"
         }
     ]
