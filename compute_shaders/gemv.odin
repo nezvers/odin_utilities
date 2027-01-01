@@ -10,8 +10,15 @@ package compute
 GEMV_ROWS_MAX :: 8
 GEMV_TARGET_WORKGROUPS :: 256
 
+GemvPath :: enum {
+    Auto,
+    Scalar,
+    Wide,
+}
+
 GemvKernel :: struct {
     partial: Kernel, // x (read), w (read), partial (read_write), params (read)
+    wide:    Kernel, // the same bindings, a thread owns four neighbouring columns and reads the weights as vec4 (n a multiple of 4)
     reduce:  Kernel, // partial (read), bias (read), y (read_write), params (read)
 }
 
@@ -19,11 +26,13 @@ GemvKernelInit :: proc(d: ^Device, k: ^GemvKernel) -> bool {
     assert(d.caps.max_invocations >= 256 && d.caps.max_workgroup_memory >= 8192, "the adapter is too small for the GEMV")
     if !KernelInit(d, &k.partial, GEMV_WGSL, "partial_main", {.Read, .Read, .Read_Write, .Read}) { return false }
     if !KernelInit(d, &k.reduce, GEMV_WGSL, "reduce_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
+    if !KernelInit(d, &k.wide, GEMV_WIDE_WGSL, "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
     return true
 }
 
 GemvKernelFinit :: proc(k: ^GemvKernel) {
     KernelFinit(&k.partial)
+    KernelFinit(&k.wide)
     KernelFinit(&k.reduce)
 }
 
@@ -33,11 +42,12 @@ Gemv :: struct {
     steps:   [2]Step,
 }
 
-// `bias` is read only with `use_bias` (pass `x` otherwise). `y` is a buffer of its own.
-GemvInit :: proc(d: ^Device, gv: ^Gemv, k: GemvKernel, x, w, bias, y: Buffer, m, n, kk: int, use_bias: bool = false, act: Activation = .None) -> bool {
+// `bias` is read only with `use_bias` (pass `x` otherwise). `y` is a buffer of its own. `path` picks the kernel: `.Auto` takes the vec4 one when n is a multiple of 4 and the matrix has at least 2^19 weights (below that its slices of k are too few and it is 1 to 2 microseconds slower), `.Scalar` and `.Wide` force one.
+GemvInit :: proc(d: ^Device, gv: ^Gemv, k: GemvKernel, x, w, bias, y: Buffer, m, n, kk: int, use_bias: bool = false, act: Activation = .None, path: GemvPath = .Auto) -> bool {
     assert(m >= 1 && m <= GEMV_ROWS_MAX && n > 0 && kk > 0)
     assert(x.size >= u64(m * kk) * 4 && w.size >= u64(kk * n) * 4 && y.size >= u64(m * n) * 4 && (!use_bias || bias.size >= u64(n) * 4))
-    columns := (n + 31) / 32
+    vec4 := n % 4 == 0 && (path == .Wide || (path == .Auto && n * kk >= 1 << 19))
+    columns := vec4 ? (n / 4 + 31) / 32 : (n + 31) / 32
     want := clamp((GEMV_TARGET_WORKGROUPS + columns - 1) / columns, 1, max((kk + 63) / 64, 1))
     chunk := (kk + want - 1) / want
     chunks := (kk + chunk - 1) / chunk
@@ -50,7 +60,7 @@ GemvInit :: proc(d: ^Device, gv: ^Gemv, k: GemvKernel, x, w, bias, y: Buffer, m,
     if !ok { GemvFinit(gv); return false }
     words := [8]u32{u32(m), u32(n), u32(kk), use_bias ? 1 : 0, u32(act), u32(chunk), u32(chunks), 0}
     BufferWriteSlice(d, gv.params, 0, words[:])
-    if !StepInit(d, &gv.steps[0], k.partial, {x, w, gv.partial, gv.params}, u32(columns), u32(chunks)) { GemvFinit(gv); return false }
+    if !StepInit(d, &gv.steps[0], vec4 ? k.wide : k.partial, {x, w, gv.partial, gv.params}, u32(columns), u32(chunks)) { GemvFinit(gv); return false }
     if !StepInit(d, &gv.steps[1], k.reduce, {gv.partial, bias, y, gv.params}, u32((m * n + 63) / 64)) { GemvFinit(gv); return false }
     return true
 }
@@ -117,5 +127,73 @@ fn reduce_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     for (var kc = 0u; kc < p.chunks; kc++) { v += a[(kc * p.m + r) * p.n + col]; }
     if (p.use_bias != 0u) { v += b[col]; }
     c[i] = activate(v, p.act);
+}
+`
+
+// The same as `partial_main` above, a thread owns four neighbouring columns (a vec4 load of the weights: a quarter of the load instructions, 16 bytes
+// a lane), 32 columns of vec4 by 4 slices of k, and the reduction goes four rows at a time to keep the workgroup memory at 8 KB.
+@(private)
+GEMV_WIDE_WGSL :: `
+struct Params { m: u32, n: u32, k: u32, use_bias: u32, act: u32, chunk: u32, chunks: u32 }
+@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read> b: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> c: array<f32>;
+@group(0) @binding(3) var<storage, read> p: Params;
+var<workgroup> red: array<vec4<f32>, 512>;
+fn xrow(r: u32, kk: u32) -> f32 { return a[r * p.k + kk]; }
+@compute @workgroup_size(32, 4)
+fn partial_main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
+    let n4 = p.n / 4u;
+    let c4 = wid.x * 32u + lid.x;
+    let begin = wid.y * p.chunk;
+    let end = min(begin + p.chunk, p.k);
+    var r0 = vec4<f32>(0.0);
+    var r1 = vec4<f32>(0.0);
+    var r2 = vec4<f32>(0.0);
+    var r3 = vec4<f32>(0.0);
+    var r4 = vec4<f32>(0.0);
+    var r5 = vec4<f32>(0.0);
+    var r6 = vec4<f32>(0.0);
+    var r7 = vec4<f32>(0.0);
+    if (c4 < n4) {
+        for (var kk = begin + lid.y; kk < end; kk += 4u) {
+            let wv = b[kk * n4 + c4];
+            r0 += xrow(0u, kk) * wv;
+            if (p.m > 1u) { r1 += xrow(1u, kk) * wv; }
+            if (p.m > 2u) { r2 += xrow(2u, kk) * wv; }
+            if (p.m > 3u) { r3 += xrow(3u, kk) * wv; }
+            if (p.m > 4u) {
+                r4 += xrow(4u, kk) * wv;
+                if (p.m > 5u) { r5 += xrow(5u, kk) * wv; }
+                if (p.m > 6u) { r6 += xrow(6u, kk) * wv; }
+                if (p.m > 7u) { r7 += xrow(7u, kk) * wv; }
+            }
+        }
+    }
+    for (var half = 0u; half < 2u; half++) {
+        // p.m is the same for the whole workgroup, so leaving here is uniform control flow.
+        if (half * 4u >= p.m) { break; }
+        {
+            let at = (lid.y * 32u + lid.x) * 4u;
+            if (half == 0u) { red[at] = r0; red[at + 1u] = r1; red[at + 2u] = r2; red[at + 3u] = r3; }
+            else { red[at] = r4; red[at + 1u] = r5; red[at + 2u] = r6; red[at + 3u] = r7; }
+        }
+        workgroupBarrier();
+        if (half * 4u < p.m && lid.y == 0u && c4 < n4) {
+            for (var j = 0u; j < 4u; j++) {
+                let row = half * 4u + j;
+                if (row < p.m) {
+                    var sum = vec4<f32>(0.0);
+                    for (var t = 0u; t < 4u; t++) { sum += red[(t * 32u + lid.x) * 4u + j]; }
+                    let o = (wid.y * p.m + row) * p.n + c4 * 4u;
+                    c[o] = sum.x;
+                    c[o + 1u] = sum.y;
+                    c[o + 2u] = sum.z;
+                    c[o + 3u] = sum.w;
+                }
+            }
+        }
+        workgroupBarrier();
+    }
 }
 `
