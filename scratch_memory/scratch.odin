@@ -129,7 +129,7 @@ test_a_conflict_gets_the_other_arena :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_every_thread_has_its_own_scratch :: proc(t: ^testing.T) {
+test_device_every_thread_has_its_own_scratch :: proc(t: ^testing.T) {
     defer ScratchRelease()
     mine := ScratchBegin()
     defer ScratchEnd(mine)

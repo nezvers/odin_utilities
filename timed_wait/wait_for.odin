@@ -98,7 +98,7 @@ test_the_scale_is_a_number_of_one_or_more :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_a_deadline_is_a_time_and_follows_the_scale :: proc(t: ^testing.T) {
+test_device_a_deadline_is_a_time_and_follows_the_scale :: proc(t: ^testing.T) {
     deadline: Deadline = DeadlineStart(0.05)
     testing.expect(t, !DeadlineExpired(&deadline), "not yet")
     testing.expect(t, abs(DeadlineLimit(&deadline) - 0.05 * Scale()) < 0.001, "the limit is the seconds times the scale")
@@ -116,7 +116,7 @@ Counter :: struct {
 }
 
 @(test)
-test_until_stops_when_it_happens_and_when_the_time_is_over :: proc(t: ^testing.T) {
+test_device_until_stops_when_it_happens_and_when_the_time_is_over :: proc(t: ^testing.T) {
     counter: Counter = {until = 5}
     happened: bool = Until(5, proc(user: rawptr) -> bool {
         c: ^Counter = cast(^Counter)user
