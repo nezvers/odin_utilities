@@ -14,7 +14,8 @@
 //   odin run demo_kit/tool/captures -- --vector-text slug ui    the text is drawn by the font library (odin_utilities/font) with that method (slug or scanline); the pictures are in captures/raylib_slug and so on
 //
 // The display: --monitor, else the environment variable DEMO_MONITOR, else `monitor` in demo_kit/test_settings.txt (a local file, git ignored: write the name of the
-// display your pictures are tested on once). The window is moved there and its drawing area is made exactly the size the demo asked for, whatever the scaling of that display
+// display your pictures are tested on once). With several displays connected and none named the tool stops (`any` says that the system may choose); it also stops when it was
+// built in a checkout that is gone, where that file cannot be read any more. The window is moved there and its drawing area is made exactly the size the demo asked for, whatever the scaling of that display
 // is, so the pictures always have the size of the stored ones; the report says which display and scale a run had. See demo_kit/display.odin.
 //
 // Run it from the odin_utilities folder. A window opens for every demo program. Exit codes: 0 every picture is as stored, 1 a picture changed or a program
@@ -246,22 +247,22 @@ number_after :: proc(text: string, marker: string) -> int {
 
 // The display of the test windows: the option, else what the environment already says, else the local file; the demo programs read it from DEMO_MONITOR.
 choose_display :: proc(option: string) {
-    name: string = strings.trim_space(option)
-    if name == "" { name = strings.trim_space(os.get_env("DEMO_MONITOR", context.temp_allocator)) }
-    if name == "" { name = kit.TestSetting("monitor") }
-    if name == "" { return }
     // the name is looked up here (Karl2D reads the real names of the displays): the demo programs get the name and where the display is on the desktop
     monitors: []karl2d.Monitor_Info = karl2d.get_monitors(context.temp_allocator)
-    for monitor in monitors {
-        if !strings.contains(strings.to_lower(monitor.name, context.temp_allocator), strings.to_lower(name, context.temp_allocator)) { continue }
-        os.set_env("DEMO_MONITOR", monitor.name)
-        os.set_env("DEMO_MONITOR_RECT", fmt.tprintf("%d,%d,%d,%d", monitor.position[0], monitor.position[1], monitor.size[0], monitor.size[1]))
-        fmt.printfln("captures: windows on the display \"%s\" (%d x %d at %d, %d, scale %.2f)", monitor.name, monitor.size[0], monitor.size[1], monitor.position[0], monitor.position[1], monitor.scale)
+    names: []string = make([]string, len(monitors), context.temp_allocator)
+    for monitor, k in monitors { names[k] = monitor.name }
+    index, problem := kit.TestDisplayFind(kit.TestDisplayRequest(option), names)
+    if problem != "" {
+        fmt.eprintfln("captures: %s", problem)
+        os.exit(2)
+    }
+    if index < 0 {
+        os.unset_env("DEMO_MONITOR")
+        fmt.println("captures: no display named, the windows open where the system puts them")
         return
     }
-    listed: [dynamic]string
-    listed.allocator = context.temp_allocator
-    for monitor in monitors { append(&listed, fmt.tprintf("\"%s\"", monitor.name)) }
-    fmt.eprintfln("captures: no connected display has \"%s\" in its name. Connected: %s", name, strings.join(listed[:], ", ", context.temp_allocator))
-    os.exit(2)
+    monitor: karl2d.Monitor_Info = monitors[index]
+    os.set_env("DEMO_MONITOR", monitor.name)
+    os.set_env("DEMO_MONITOR_RECT", fmt.tprintf("%d,%d,%d,%d", monitor.position[0], monitor.position[1], monitor.size[0], monitor.size[1]))
+    fmt.printfln("captures: windows on the display \"%s\" (%d x %d at %d, %d, scale %.2f)", monitor.name, monitor.size[0], monitor.size[1], monitor.position[0], monitor.position[1], monitor.scale)
 }

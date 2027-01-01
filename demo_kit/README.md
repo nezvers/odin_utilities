@@ -162,7 +162,8 @@ A host is built once per library and its seeds run beside each other (`--jobs`).
 - **Which display.** The environment variable `DEMO_MONITOR` (a part of the name of the display, without regard to case) moves the test window to that display (`kit.DisplayRequest`, `glue_raylib`, `glue_karl2d`); the tool sets it from
   `-- --monitor <name>`, else the variable, else the first line of the local file `demo_kit/test_settings.txt` (git ignored: write the name of your test display there once). The tool looks the name up with Karl2D (raylib only knows
   "Generic PnP Monitor") and tells raylib where the display is (`DEMO_MONITOR_RECT`); a name nobody has stops the tool with the list of the connected displays. Each line of its report says where the run was
-  (`on <display name>, scale 1.00, window 1280 x 720`). Without a request the window opens where the operating system puts it.
+  (`on <display name>, scale 1.00, window 1280 x 720`). Without a request the window opens where the operating system puts it when one display is connected; with several the tool stops and lists them
+  (say `any` to let the system choose), so that test windows never cover the display somebody works on.
 - **Screen asleep** (Linux desktop, a Steam Deck): a test window first wakes a powered down screen (`kit.ScreenWake`, `kit.ScreenAsleep`), nothing would be drawn to see otherwise.
 - Karl2D reads the screen back through the 3D layer of the fork, so `DEMO_CAPTURE` makes `Run` start Karl2D with `depth_test`.
 - `CaptureFrame` (pixels of the frame), `PngWrite`/`PngRead` (the writer compresses flat areas, a ui frame is about 50 KB) and `ImageDifference` are plain procs for your own checks.
