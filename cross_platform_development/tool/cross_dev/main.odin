@@ -154,10 +154,17 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
     switch command {
     case "apk":
         // a Karl2D program (a folder of Odin files, relative to this checkout) built as an APK, installed, started and looked at on the phone: android apk karl2d/examples/touch
-        if len(rest) != 2 { usage() }
+        // `--keyboard` runs the keyboard check of the touch demo (build it with -define:DEMO_FIRST=touch: further arguments go to the build)
+        if len(rest) < 2 { usage() }
+        keyboard: bool
+        extra: [dynamic]string
+        extra.allocator = context.temp_allocator
+        for argument in rest[2:] {
+            if argument == "--keyboard" { keyboard = true } else { append(&extra, argument) }
+        }
         root: string = strings.trim_suffix(strings.trim_suffix(#directory, "/"), "\\")
         root, _ = filepath.abs(fmt.tprintf("%s/../../..", root), context.temp_allocator)
-        if failed := cross.AndroidApkRun(adb, device, root, dir, rest[1], &out); failed != "" {
+        if failed := cross.AndroidApkRun(adb, device, root, dir, rest[1], &out, extra[:], keyboard); failed != "" {
             fmt.print(strings.to_string(out))
             fmt.eprintln(failed)
             return 1
