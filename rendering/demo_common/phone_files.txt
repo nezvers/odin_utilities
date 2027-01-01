@@ -1,0 +1,2 @@
+# files of the checkout the demo reads: packed into the APK (tool/test --android, cross_dev android apk) at the same path from the checkout's root
+assets/gltf/Adventurer.glb
