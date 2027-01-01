@@ -14,6 +14,9 @@ import ui ".."
 import ui_default "../default_style"
 import ui_chart "../widgets/chart"
 import ui_date "../widgets/date"
+import ui_dock "../widgets/dock"
+import ui_graph "../widgets/graph"
+import ui_inspect "../widgets/inspect"
 import example "example"
 
 ADDED :: #load("example/added.odin", string)
@@ -143,8 +146,12 @@ test_every_family_widget_is_added_as_it_compiles_and_shown_the_same :: proc(t: ^
     defer free(program)
     stateInto(&interpreter, program^)
     program.shortcuteditor_key_name = sampleKeyName
+    program.dock_content = sampleDockContent
     run: Run(example.AddedState) = {program, example.AddedLayout, &interpreter, familyBenchMake(), familyBenchMake()}
     defer { free(run.compiled); free(run.interpreted) }
+    // the time a frame took is another one in each
+    ui_inspect.UiInspectorFixedTime(&run.compiled.ctx, 0.25)
+    ui_inspect.UiInspectorFixedTime(&run.interpreted.ctx, 0.25)
     for _ in 0 ..< 3 { frameBoth(t, &run, {}) }
     // what the widgets change arrives in the state
     clickBoth(t, &run, ui.UiIdPath("all", "trackheader", "M##m"))
@@ -159,6 +166,17 @@ test_every_family_widget_is_added_as_it_compiles_and_shown_the_same :: proc(t: ^
     testing.expect_value(t, f32(interpreter.state["stepgrid[0]"].(f64) or_else -1), 0)
     clickBoth(t, &run, ui.UiIdPath("all", "shortcuteditor"), {0.5, 0.04})
     testing.expect(t, !program.shortcuteditor_listening, "the filter is no chord")
+    // the second tab of the right place of the dock, and a node of the graph that is pressed
+    dock_id: ui.Id = ui.UiIdPath("all", "dock")
+    place: int = ui_dock.DockLeafOf(&program.dock, 2)
+    testing.expect_value(t, program.dock.nodes[place].active, StateNative(&interpreter, "dock", ui_dock.Dock).nodes[place].active)
+    shown: int = program.dock.nodes[place].active
+    clickBoth(t, &run, ui.IdFromIndex(u32(program.dock.nodes[place].panels[1 - shown]), ui.IdFromString("tab", dock_id)))
+    testing.expect_value(t, program.dock.nodes[place].active, 1 - shown)
+    testing.expect_value(t, StateNative(&interpreter, "dock", ui_dock.Dock).nodes[place].active, 1 - shown)
+    clickBoth(t, &run, ui.UiIdPath("all", "graphcanvas"), {(20 + 30) / f32(900), (30 + 10) / f32(240)})
+    testing.expect_value(t, ui_graph.GraphSelectedCount(&program.graphcanvas), 1)
+    testing.expect_value(t, ui_graph.GraphSelectedCount(StateNative(&interpreter, "graphcanvas", ui_graph.Graph)), 1)
 
     // the windows, one after the other: open they are the same, and a button in them, or a click outside, closes both
     for window in ([]struct { open: ^bool, path: string, id: ui.Id }{

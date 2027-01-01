@@ -338,3 +338,46 @@ test_a_press_on_a_node_selects_it_and_a_press_on_another_selects_only_that_one :
     coveredGraphFrame(harness, graph, &view, th.pointerAt({-50, -50}))
     testing.expect(t, !a.selected && b.selected, "a press on the body of another node selects only that one")
 }
+
+// The whole graph in one call declares what the parts do, in the same places
+@(test)
+test_the_canvas_in_one_call_is_the_one_made_of_its_parts :: proc(t: ^testing.T) {
+    content :: proc(ctx: ^ui.Context, graph: ^Graph, node: NodeHandle, user: rawptr) {
+        (cast(^int)user)^ += 1
+        ui.UiLabel(ctx, "of the program")
+    }
+    parts, whole: ^th.Harness = new(th.Harness), new(th.Harness)
+    graph: ^Graph = new(Graph)
+    defer { free(parts); free(whole); free(graph) }
+    th.harnessInit(parts)
+    th.harnessInit(whole)
+    GraphInit(graph)
+    a, _ := GraphNodeAdd(graph, "A", {10, 10})
+    b, _ := GraphNodeAdd(graph, "B", {220, 60})
+    out, _ := GraphPortAdd(graph, a, "out", .OUTPUT, 1)
+    into, _ := GraphPortAdd(graph, b, "in", .INPUT, 1)
+    GraphConnect(graph, out, into)
+    views: [2]GraphView
+    frame_whole :: proc(harness: ^th.Harness, graph: ^Graph, view: ^GraphView, content: GraphNodeContentProc, user: rawptr) {
+        th.frame(harness, {})
+        UiGraphCanvas(&harness.ctx, "g", graph, view, {ui.Fixed(400), ui.Fixed(300)}, content, user)
+        ui.UiEnd(&harness.ctx)
+    }
+    for _ in 0 ..< 3 {
+        coveredGraphFrame(parts, graph, &views[0], {})
+        frame_whole(whole, graph, &views[1], nil, nil)
+    }
+    testing.expect_value(t, whole.ctx.problems, ui.Problems{})
+    testing.expect_value(t, whole.ctx.element_count, parts.ctx.element_count)
+    for i in 0 ..< min(whole.ctx.element_count, parts.ctx.element_count) {
+        testing.expect_value(t, whole.ctx.elements[i].id, parts.ctx.elements[i].id)
+        testing.expect_value(t, whole.ctx.elements[i].rect, parts.ctx.elements[i].rect)
+    }
+    // the program adds to every node, except to one that shows only its title
+    calls: int
+    frame_whole(whole, graph, &views[1], content, &calls)
+    testing.expect_value(t, calls, 2)
+    GraphNodeCollapse(graph, b)
+    frame_whole(whole, graph, &views[1], content, &calls)
+    testing.expect_value(t, calls, 3)
+}

@@ -378,7 +378,8 @@ DockZoneRect :: proc(rect: ui.Rect, zone: DockZone) -> ui.Rect {
 
 DOCK_DRAG_KIND :: "dock_panel"
 
-// The dock fills the room it is given (`size` says otherwise). Every shown panel's `content` is called inside of its place (a column that cuts what does not fit).
+// The dock fills the room it is given (`size` says otherwise). Every shown panel's `content` is called inside of its place (a column that cuts what does not fit); without one the
+// panels are empty.
 UiDock :: proc(ctx: ^ui.Context, name: string, dock: ^Dock, content: DockContentProc, user: rawptr = nil, size: ui.Size = {}) {
     id: ui.Id = ui.UiId(ctx, name)
     dock.pending = {panel = -1, index = -1}
@@ -510,7 +511,7 @@ dockBuild :: proc(ctx: ^ui.Context, dock: ^Dock, node_index: int, dock_id: ui.Id
         if ctx.input.mouse_released { dock.pending = {panel = (^int)(raw_data(ui.UiDragPayload(ctx)))^, target = node_index, index = place} }
     }
     ui.ElementOpen(ctx, {layout = {size = {ui.Grow(), ui.Grow()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingXY(metrics.padding.x, metrics.padding.y)}, clip = {horizontal = true, vertical = true, cut = true}})
-    if node.panel_count > 0 { content(ctx, dock, int(node.panels[node.active]), user) }
+    if node.panel_count > 0 && content != nil { content(ctx, dock, int(node.panels[node.active]), user) }
     ui.ElementClose(ctx)
     // a tab is over this place: show where it would go, and take the drop
     if _, dragging := ui.UiDragging(ctx); dragging && !over_bar && !dock.over_floating && ctx.drag.kind == ui.IdFromString(DOCK_DRAG_KIND) && ui.RectContains(state.rect, ctx.input.mouse_position) {
@@ -617,7 +618,7 @@ dockFloating :: proc(ctx: ^ui.Context, dock: ^Dock, panel: int, dock_id: ui.Id, 
     ctx.last_id = title_id
     ui.UiDragSourceValue(ctx, DOCK_DRAG_KIND, &moved)
     ui.ElementOpen(ctx, {layout = {size = {ui.Grow(), ui.Grow()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingXY(metrics.padding.x, metrics.padding.y)}, clip = {horizontal = true, vertical = true, cut = true}})
-    content(ctx, dock, panel, user)
+    if content != nil { content(ctx, dock, panel, user) }
     ui.ElementClose(ctx)
     ui.ElementClose(ctx)
 }

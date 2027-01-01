@@ -1737,4 +1737,36 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("shortcuteditor_key_name: proc(key: u16) -> string,") && selected("shortcuteditor") && rectOf("shortcuteditor").w > 100 && state.editor.interpreter.problem == "" }, "it has sample commands"),
     kit.Capture("editor_shortcuts"),
     kit.Wait(2),
+
+    // the widgets that work on data of the program: a graph and a dock with samples, the inspector with the elements of the canvas
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        gone: bool = !source("shortcuteditor")
+        editor_lib.SelectNode(&state.editor, nodeFind("sales"))
+        editor_lib.RequestInsert(&state.editor, "UiGraphCanvas")
+        return gone
+    }, "the shortcut editor is undone, and a graph is added"),
+    kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("graphcanvas_view: ui_graph.GraphView") && selected("graphcanvas") && rectOf("graphcanvas").w > 100 && state.editor.interpreter.problem == "" }, "it has sample nodes"),
+    kit.Capture("editor_graph"),
+    kit.Wait(2),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.SelectNode(&state.editor, nodeFind("sales"))
+        editor_lib.RequestInsert(&state.editor, "UiDock")
+        return true
+    }, "a dock is added"),
+    kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("dock_content: ui_dock.DockContentProc") && selected("dock") && rectOf("dock").w > 100 && state.editor.interpreter.problem == "" }, "it has sample panels"),
+    kit.Capture("editor_dock"),
+    kit.Wait(2),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.SelectNode(&state.editor, nodeFind("sales"))
+        editor_lib.RequestInsert(&state.editor, "UiInspector")
+        return true
+    }, "an inspector is added"),
+    kit.Wait(5),
+    // no picture of it: it shows times, which are others in every run
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("import ui_inspect \"../../widgets/inspect\"") && selected("inspector") && rectOf("inspector").w > 100 && state.editor.interpreter.problem == "" }, "it is on the canvas"),
 }

@@ -53,6 +53,10 @@ The widgets of `immediate_ui/widgets/` (knobs and meters, a chart, a color picke
 
 A field with a type of a family (`sales: []ui_chart.ChartSeries`, `since: ui_date.Date`) has a sample value on the canvas. The program fills its own: a `ui_chart.ChartView` starts with `ChartViewInit`, a `ui_tree.TreeView` with `TreeViewInit`, and a state with a `ui_tree.Tree` or a `ui_timeline.Timeline` in it is big: it belongs on the heap, not on the stack. See `example/dashboard.odin`, and `example/added.odin` for one of each.
 
+A node graph (`UiGraphCanvas`), its minimap and its history each come with a graph of their own; for a map of the graph beside it choose the fields of that graph in the inspector. A `ui_graph.Graph` is big too, and the program fills a history with `GraphHistoryInit`. What is in the panels of a `UiDock` is a procedure of the program (`s.dock_content`), which may call a layout for each panel; the canvas shows the name of the panel there. The same goes for the widgets a program adds to the nodes of a graph. `UiInspector` shows the elements of the canvas it is on.
+
+<img src="demo_common/captures/karl2d/editor_graph.png" alt="A node graph that was just added from the panel, with sample nodes" width="480">
+
 The windows (`ui_picker`: a searchable list, a question, about, welcome, progress, preferences, what is new) are there while a switch of the state is on, which the program sets (`s.confirm = true`). The switch is off in the sample values: with **Show it** in the inspector, which adding one turns on, a window is on the canvas while it, or something in it, is selected, and a click beside it takes what is under it. The pages of `UiPreferences` are conditions in it: `if s.preferences_page == 0 { ... }`.
 
 <img src="demo_common/captures/karl2d/editor_window.png" alt="A preferences window that was just added, over the layout it belongs to" width="480">
@@ -73,7 +77,7 @@ The windows (`ui_picker`: a searchable list, a question, about, welcome, progres
 - **Problems**: what the program uses of a layout and does not get any more (a result that is read, an element that is looked up by name), with the file and line. Saving asks first when there is one. A build command (Project settings) shows its errors there too.
 
 ## Known limits
-- Of the families in `widgets/` the node graph, docking and the inspector cannot be added: they need procedures or children of the program. A call of one is shown as code. So is `UiOverview` of the timeline.
+- A canvas of a graph that a program declares from its parts (`UiGraph`, `UiGraphNode`, `UiGraphPin`) is shown as code, `UiGraphCanvas` is the one that can be added. `UiOverview` of the timeline is shown as code too.
 - The shortcut editor listens on the canvas but hears no keys, and the sample shortcuts are called by letters: which key went down (`s.shortcuteditor_pressed`) and what a key is called (`s.shortcuteditor_key_name`) are fields the program fills. A picker with an `anchor` of the program (`s.button_rect`) is at the top of the canvas.
 - A widget of a family has no style of its own: its arguments are changed, its colors are those of the theme. A struct among them (`card`) is typed as Odin source. The highlighting of a text area is not shown.
 - The layout of a widget is one for all widgets of its kind, not for a single one. Containers, texts, pictures and conditions go into it; a widget that keeps a value does not, since the state of the widget has no field for it.
