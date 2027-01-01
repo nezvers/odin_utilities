@@ -1,0 +1,105 @@
+package ui_editor
+
+// An element that is not on the canvas now: its condition is false, its list is empty, the section around it is closed. What it is made of is read from its call instead of from the canvas.
+
+import ui ".."
+import "core:fmt"
+
+// Its outer part, as PartOf says it for an element that is there. False for one without a style, and for one whose style the program decides.
+@(private)
+PartUnseen :: proc(interpreter: ^Interpreter, parts: ^ui.PartStyles, document: ^Document, node: int) -> (part: PartRef, ok: bool) {
+    called: ^Node = &document.nodes[node]
+    entry: ^Procedure = ProcedureOf(called)
+    if entry == nil || entry.style == nil || !styleIsOurs(interpreter.project, document, node) { return }
+    part = {from = {document, node}, element = NODE_NONE, type = entry.style, widget_type = entry.style, style_name = CallStyleName(called), shared = sharedOfCall(called)}
+    paths: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    partPaths(type_info_of(entry.style), "", &paths)
+    if len(paths) == 0 { return }
+    part.path, part.type = paths[0], partType(entry.style, paths[0])
+    if part.shared != "" { part.base = ValueAt(ValueAt(parts^, part.shared), part.path).data }
+    if part.style_name != "" {
+        if value := styleHeld(interpreter, document, part.style_name, entry.style); value != nil { part.own = ValueAt(value, part.path).data }
+    }
+    return part, true
+}
+
+// A style of the source as a value. The canvas reads the ones of the elements it shows: another one is read here, into memory of the frame. nil when it is of another type.
+@(private)
+styleHeld :: proc(interpreter: ^Interpreter, document: ^Document, name: string, type: typeid) -> any {
+    if value, has := interpreter.styles[name]; has { return value if value.id == type else nil }
+    _, style := StyleIn(interpreter.project, document, name)
+    if style == nil || style.type != fmt.tprint(type) { return nil }
+    memory: rawptr = raw_data(make([]u64, type_info_of(type).size / 8 + 1, context.temp_allocator))
+    LiteralInto({memory, type}, style.literal)
+    return {memory, type}
+}
+
+// Where the style is that every widget of the kind has. A variant comes from a tag of the program, which a layout cannot give: the plain one.
+@(private)
+sharedOfCall :: proc(node: ^Node) -> string {
+    switch node.procedure {
+    case "UiButton": return fmt.tprintf("button[%v]", ui.ButtonVariant(0))
+    case "UiToggle": return "toggle"
+    case "UiRadio": return "radio"
+    case "UiSlider": return fmt.tprintf("slider[%v]", ui.BarVariant(0))
+    case "UiProgress": return fmt.tprintf("progress[%v]", ui.BarVariant(0))
+    case "UiTextField": return "field"
+    case "UiDropdown": return "dropdown"
+    case "UiSelectable": return "row"
+    case "UiTabBar": return "tab"
+    case "UiSeparator": return "separator"
+    case "UiPanel":
+        info: ui.DrawInfo = {name = node.name}
+        return fmt.tprintf("panel[%v]", ui.PanelVariantOf(&info))
+    }
+    return ""
+}
+
+// What kind of box a part is: the one on the canvas, else what its call makes
+@(private)
+partKind :: proc(editor: ^Editor, part: ^PartRef) -> ui.StyleKind {
+    if part.element != NODE_NONE { return editor.canvas.elements[part.element].decl.draw.kind }
+    if part.path != "" || part.from.document == nil { return .NONE }
+    switch part.from.document.nodes[part.from.node].procedure {
+    case "UiPanel": return .PANEL
+    case "UiSeparator": return .SEPARATOR
+    case "UiTextField": return .TEXT_FIELD
+    }
+    return .NONE
+}
+
+// Is a part that is not on the canvas the box of a widget, which has room of its own?
+@(private)
+widgetUnseen :: proc(part: ^PartRef) -> bool {
+    if part.element != NODE_NONE || part.type != ui.BoxStyle || part.widget_type == ui.BoxStyle || part.widget_type == nil { return false }
+    paths: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    partPaths(type_info_of(part.widget_type), "", &paths)
+    return len(paths) > 0 && paths[0] == part.path
+}
+
+// Why the selected element is not on the canvas, and the way to the values that decide it
+@(private)
+unseenNote :: proc(editor: ^Editor, ctx: ^ui.Context, node: int) {
+    document: ^Document = editor.interpreter.document
+    if document.nodes[node].call == nil { return }
+    if _, shown := NodeRect(editor, node); shown { return }
+    // the outermost one that is not there decides
+    hidden: int = NODE_NONE
+    for at := document.nodes[node].parent; at != NODE_NONE; at = document.nodes[at].parent {
+        if _, shown := NodeRect(editor, at); shown { break }
+        #partial switch document.nodes[at].kind {
+        case .BRANCH, .OTHERWISE, .LOOP: hidden = at
+        }
+    }
+    why: string = "Not on the canvas now. A change is seen when it is."
+    if hidden != NODE_NONE {
+        #partial switch document.nodes[hidden].kind {
+        case .BRANCH: why = ui.UiFormat(ctx, "Not on the canvas now: it is shown when %s.", SpanText(document, spanOf(document.nodes[hidden].condition.expr_base)))
+        case .OTHERWISE:
+            if before := nodeBefore(document, hidden); before != NODE_NONE && document.nodes[before].condition != nil { why = ui.UiFormat(ctx, "Not on the canvas now: it is shown when this is false: %s.", SpanText(document, spanOf(document.nodes[before].condition.expr_base))) }
+        case .LOOP: why = "Not on the canvas now: the list of the loop around it is empty."
+        }
+    }
+    ui.UiLabelDim(ctx, why, .WORDS)
+    if hidden != NODE_NONE && ui.UiButton(ctx, "Sample values") { editor.panel = int(Panel.STATE) }
+}

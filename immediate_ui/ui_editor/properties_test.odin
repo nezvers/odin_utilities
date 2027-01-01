@@ -3,6 +3,7 @@ package ui_editor
 
 // Where properties come from and how they are changed, the shared styles, and what a changed layout breaks in a program.
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import ui ".."
@@ -96,6 +97,81 @@ test_a_property_says_who_gives_it :: proc(t: ^testing.T) {
     expectOrigin(t, card, "gap", "8", .OWN)
     hint: PartRef = partAt(bench, true, "card", "hint")
     expectOrigin(t, hint, "size", "0", .DEFAULT)
+}
+
+@(private = "file")
+EVERY_KIND :: `package p
+
+import ui "../immediate_ui"
+
+S :: struct { on: bool, choice: int, number: f32, text: [64]u8, text_length: int, options: []string, hidden: bool }
+
+//ui:style
+@(rodata)
+BUTTON := ui.ButtonStyle{box = {gap = 3}, label = {size = 19}}
+
+//ui:style
+@(rodata)
+BOX := ui.BoxStyle{gap = 5}
+
+//ui:style
+@(rodata)
+WORDS := ui.TextStyle{size = 21}
+
+//ui:style
+@(rodata)
+NEVER := ui.SliderStyle{label = {size = 22}}
+
+//ui:layout
+L :: proc(ctx: ^ui.Context, s: ^S) {
+    if ui.UiContainer(ctx, "box", &BOX) { ui.UiText(ctx, "words", "Words", &WORDS) }
+    if ui.UiContainer(ctx, "plain") { ui.UiText(ctx, "bare", "Words") }
+    if ui.UiPanel(ctx, "card") { ui.UiLabel(ctx, "label") }
+    if ui.UiPanel(ctx, "code", style = &BOX) { ui.UiLabel(ctx, "label") }
+    ui.UiPicture(ctx, "picture", .FOLDER)
+    ui.UiButton(ctx, "styled", text = "Button", style = &BUTTON)
+    ui.UiButton(ctx, "button", text = "Button")
+    ui.UiToggle(ctx, "toggle", &s.on, text = "Toggle")
+    ui.UiRadio(ctx, "radio", &s.choice, 0, text = "Radio")
+    ui.UiSlider(ctx, "slider", &s.number, 0, 1, text = "Slider")
+    ui.UiProgress(ctx, "progress", s.number)
+    ui.UiTextField(ctx, "field", s.text[:], &s.text_length)
+    ui.UiDropdown(ctx, "dropdown", s.options, &s.choice)
+    ui.UiSelectable(ctx, "row", s.on)
+    ui.UiTabBar(ctx, "tabs", s.options, &s.choice)
+    ui.UiSeparator(ctx)
+    if s.hidden { ui.UiSlider(ctx, "unseen", &s.number, 0, 1, style = &NEVER) }
+}
+`
+
+// What the call of an element says is what its element on the canvas says: so the ones that are not there can be trusted
+@(test)
+test_an_element_that_is_not_on_the_canvas_has_the_same_styles :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EVERY_KIND, "L")
+    defer benchFree(bench)
+    testing.expect_value(t, bench.interpreter.problem, "")
+    checked: int
+    for &node, i in bench.document.nodes {
+        if entry := ProcedureOf(&node); entry == nil || entry.style == nil { continue }
+        unseen, ok := PartUnseen(&bench.interpreter, &bench.style.parts, bench.document, i)
+        testing.expect(t, ok, node.name)
+        if node.name == "unseen" {
+            // its style has not been read by the canvas
+            testing.expect(t, unseen.own != nil && unseen.shared == fmt.tprintf("slider[%v]", ui.BarVariant(0)) && "NEVER" not_in bench.interpreter.styles)
+            continue
+        }
+        seen: PartRef
+        found: bool
+        for ref, place in bench.interpreter.element_nodes { if !found && ref.node == i && ref.document == bench.document { seen, found = PartOf(&bench.interpreter, &bench.ctx, place) } }
+        if !testing.expect(t, found, node.procedure) { continue }
+        kind: ui.StyleKind = bench.ctx.elements[seen.element].decl.draw.kind if !bench.ctx.elements[seen.element].is_text else .NONE
+        name: string = node.procedure if node.name == "" else node.name
+        testing.expectf(t, unseen.shared == seen.shared && unseen.path == seen.path && unseen.type == seen.type, "%s: %q %q %v, on the canvas %q %q %v", name, unseen.shared, unseen.path, unseen.type, seen.shared, seen.path, seen.type)
+        testing.expectf(t, unseen.widget_type == seen.widget_type && unseen.style_name == seen.style_name && unseen.own == seen.own && unseen.base == seen.base, "%s: another style", name)
+        if kind == .PANEL || kind == .SEPARATOR || kind == .TEXT_FIELD { testing.expectf(t, partKind(nil, &unseen) == kind, "%s: another kind of box", name) }
+        checked += 1
+    }
+    testing.expect_value(t, checked, 18)
 }
 
 @(test)

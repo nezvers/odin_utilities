@@ -63,6 +63,7 @@ inspectorPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
             for one in selectionAll(editor) { if document.nodes[one].call != nil { count += 1 } }
             if count > 1 { ui.UiLabelDim(ctx, ui.UiFormat(ctx, "%d elements are selected: a change is one of all that have the value. Name and text are those of %s.", count, NodeTitle(node)), .WORDS) }
             breadcrumbs(editor, ctx, node_index)
+            unseenNote(editor, ctx, node_index)
             contentSection(editor, ctx, node_index)
             widgetLayoutRow(editor, ctx, node)
             sectionRow(editor, ctx, node_index)
@@ -489,7 +490,8 @@ numberTake :: proc(value: ^f32, wanted: f32, step: f32) -> bool {
 // Is the element of a part a widget of its own, with the room the library gives one?
 @(private)
 partIsWidget :: proc(editor: ^Editor, part: ^PartRef) -> bool {
-    if part.element == NODE_NONE || editor.canvas.elements[part.element].is_text { return false }
+    if part.element == NODE_NONE { return widgetUnseen(part) }
+    if editor.canvas.elements[part.element].is_text { return false }
     #partial switch kind := editor.canvas.elements[part.element].decl.draw.kind; kind {
     case .PART_BOX, .PANEL, .SEPARATOR, .MENU_BAR, .TEXT_FIELD, .TEXT_AREA: return false
     case: return editor.canvas.elements[part.element].decl.draw.part.owner != 0
@@ -656,10 +658,11 @@ sizeRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: string
     }
     id: string = ui.UiFormat(ctx, "##%s", field)
     if row(ctx, label) {
-        measured, _ := selectionRect(editor)
+        measured, seen := selectionRect(editor)
+        if !seen { measured = {0, 0, 120, 32} }         // a start for a fixed size, when there is none to take over
         if sizeControls(editor, ctx, id, &axis, measured.z if field == "width" else measured.w, SIZE_LABELS[:]) { RequestProperty(editor, field, axis) }
         from: string
-        if origin == .DEFAULT && partIsWidget(editor, part) {
+        if origin == .DEFAULT && part.element != NODE_NONE && partIsWidget(editor, part) {
             _, metrics := partTheme(editor, part)
             rect: ui.Rect = editor.canvas.elements[part.element].rect
             if field == "height" && rect.w == metrics.control_height { from = "metrics.control_height" }
@@ -721,7 +724,7 @@ sizeLimits :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, axis: ^ui.Sizi
 // Only what does something is offered: a line and a text field have no children, and the shared style of a panel only says how it is drawn
 @(private)
 boxSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^Node) {
-    kind: ui.StyleKind = editor.canvas.elements[part.element].decl.draw.kind if part.element != NODE_NONE else .NONE
+    kind: ui.StyleKind = partKind(editor, part)
     if !(editor.shared && (kind == .PANEL || kind == .MENU_BAR)) { layoutSections(editor, ctx, part, node, kind == .SEPARATOR || kind == .TEXT_FIELD || kind == .TEXT_AREA) }
 
     sectionOpen(editor, ctx, "Paint")
