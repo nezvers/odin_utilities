@@ -132,7 +132,7 @@ test_the_seed_orbit_and_the_iteration_count :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_threads_make_the_same_picture :: proc(t: ^testing.T) {
+test_device_threads_make_the_same_picture :: proc(t: ^testing.T) {
     f: Fractal = FractalDefaults()
     f.iterations = 80
     f.outline = 1.5
