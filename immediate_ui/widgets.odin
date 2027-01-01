@@ -752,6 +752,9 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
     if columns > 1 {
         popup_layout.size.width = Fixed(ctx.screen.x) if scrolls else Fixed(content_width + 4)
         popup_layout.direction = .TOP_TO_BOTTOM if scrolls else .LEFT_TO_RIGHT
+    } else if state.rect.z > 0 && widest + metrics.padding.x * 2 + 4 > state.rect.z {
+        // a box that was given less width than its longest option: the list is as wide as that needs, else as wide as the box
+        popup_layout.size.width = Fixed(min(column_width + 4, ctx.screen.x))
     }
     ElementOpen(ctx, {
         id = popup_id,

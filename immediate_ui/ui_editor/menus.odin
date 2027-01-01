@@ -152,6 +152,14 @@ menuRow :: proc(editor: ^Editor, ctx: ^ui.Context) {
                     if ui.UiMenuItem(ctx, titleOf(entry.title), checked = &own) { RequestWidgetOpen(editor, widget) }
                 }
             }
+            unused: []string = stylesUnused(editor, document, nil) if document != nil else nil
+            if ui.UiMenu(ctx, "Delete unused styles", len(unused) > 0) {
+                for name in unused { if ui.UiMenuItem(ctx, name) { RequestStyleDelete(editor, name) } }
+                if len(unused) > 1 {
+                    ui.UiSeparator(ctx)
+                    if ui.UiMenuItem(ctx, ui.UiFormat(ctx, "All %d", len(unused))) { RequestStyleDelete(editor, strings.join(unused, " ", context.temp_allocator)) }
+                }
+            }
             menuCommand(editor, ctx, "Themes...", .THEME, document != nil)
         }
         if ui.UiMenu(ctx, "Insert", document != nil) {
