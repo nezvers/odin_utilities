@@ -6,6 +6,7 @@ package compute
 import "core:fmt"
 import "core:slice"
 import "core:testing"
+import "core:time"
 
 ADD_WGSL :: `
 @group(0) @binding(0) var<storage, read> a: array<f32>;
@@ -527,6 +528,8 @@ test_device_batcher_returns_each_jobs_own_result :: proc(t: ^testing.T) {
     testing.expect_value(t, (cast([^]u32)raw_data(data))[1023], 2046)
     BatcherRelease(&b, slot)
 
+    // A short budget for the run: with 1 s a partial batch behind a busy GPU waits a second each time round, which is slow, not wrong.
+    b.budget = 200 * time.Microsecond
     latencies: [200]f64
     for copies in ([]int{1, 2, 4}) {
         r := BatcherRun(&b, graphs[0], outputs[0], 200, copies * 4, latencies[:])
