@@ -104,7 +104,10 @@ androidDemoOf :: proc(dir: string, framework := "raylib") -> string {
 // The Karl2D demo of a library as a native Android program (an APK, real touch, the phone's own GL and window system, no Termux): built, installed and started; it has to draw
 // (`full`: its scripts play inside the program, minus the demos of `<library>/demo_common/phone_skip.txt`). A demo that does not build for Android is a failure: it is the device part.
 androidPlayApk :: proc(link: cross.Termux_Link, device: cross.Android_Device, dir, demo: string, full: bool) -> (passed, failed, unchecked: int) {
-    if reason := androidSkipReason(fmt.tprintf("%s#karl2d", dir), ANDROID_DEMO_SKIP); reason != "" {
+    // the plain entries of the list (a demo that needs the Odin compiler or a desktop) hold for the APK too; `<dir>#karl2d` is for a reason that is the APK's own
+    reason: string = androidSkipReason(dir, ANDROID_DEMO_SKIP)
+    if reason == "" { reason = androidSkipReason(fmt.tprintf("%s#karl2d", dir), ANDROID_DEMO_SKIP) }
+    if reason != "" {
         fmt.printfln("skip %-28s karl2d apk: %s", dir, reason)
         return 0, 0, 1
     }
@@ -127,7 +130,9 @@ androidPlayApk :: proc(link: cross.Termux_Link, device: cross.Android_Device, di
     }
     fmt.printfln("FAIL %-28s karl2d %s did not pass on the phone: %s", dir, what, failure)
     lines: []string = strings.split_lines(strings.to_string(report), context.temp_allocator)
-    for line in lines[max(0, len(lines) - 12):] { if line != "" { fmt.printfln("     %s", line) } }
+    // the failed checks first (they may be far above the end of a long report), then the last lines for the context
+    for line in lines { if strings.contains(line, "failed on") || strings.contains(line, "check failed") || strings.contains(line, "FAILED") { fmt.printfln("     %s", strings.trim_space(line)) } }
+    for line in lines[max(0, len(lines) - 6):] { if line != "" { fmt.printfln("     %s", line) } }
     return 0, 1, 0
 }
 
