@@ -1152,6 +1152,29 @@ script: []kit.Step = {
     }, "it is closed again, and all of it is undone"),
     kit.Wait(3),
 
+    // what an argument points at is chosen from the fields of the state, or a new one is made
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestInsertAt(&state.editor, "UiMenuItem", nodeFind("card"), nodeFind("actions")); return true }, "a menu item"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("none") && beside("Checked", 8) }, "its mark points at nothing"),
+    kit.ClickAt(&target), kit.Wait(6),
+    kit.Capture("editor_field_choice"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("busy") && text("New field") }, "the fields that fit, and a new one"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        source: string = state.editor.interpreter.document.source
+        return strings.contains(source, "    menuitem_checked: bool,") && strings.contains(source, `"menuitem", checked = &s.menuitem_checked)`) && text("menuitem_checked") && beside("Checked", 8)
+    }, "the field is in the state and in the call"),
+    kit.ClickAt(&target), kit.Wait(6),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("none") }, "the list again"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        taken: bool = !strings.contains(state.editor.interpreter.document.source, "checked =")
+        for editor_lib.EditorUndo(&state.editor) {}
+        return taken && !editor_lib.EditorIsDirty(&state.editor)
+    }, "none takes it out of the call, and all of it is undone"),
+    kit.Wait(3),
+
     // a button without a picture has one text to place, a container has children in a direction
     kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("login")); target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.6}; return true }, "a button"),
     kit.Wait(3),

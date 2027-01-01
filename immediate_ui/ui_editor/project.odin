@@ -21,14 +21,20 @@ ProjectFree :: proc(project: ^Project) {
         DocumentFree(document)
         free(document)
     }
+    LibraryFree(project)
+    delete(project.documents)
+    DraftFree(&project.draft)
+    project^ = {}
+}
+
+@(private)
+LibraryFree :: proc(project: ^Project) {
     for document in project.library {
         DocumentFree(document)
         free(document)
     }
     delete(project.library)
-    delete(project.documents)
-    DraftFree(&project.draft)
-    project^ = {}
+    project.library = {}
 }
 
 @(private)

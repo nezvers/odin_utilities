@@ -19,7 +19,7 @@ Command :: enum u8 {
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, STYLE, STYLE_RENAME, STYLE_DELETE, INSERT, ARGUMENT, ARGUMENT_RESET, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, STYLE, STYLE_RENAME, STYLE_DELETE, INSERT, ARGUMENT, ARGUMENT_RESET, ARGUMENT_FIELD, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
 
 // A step of the undo of one file
 EditorStep :: struct {
@@ -33,7 +33,7 @@ Edit :: struct {
     kind: EditKind,
     field: string,              // memory of the frame, as `text`
     text: string,
-    place: int,                 // ARGUMENT: the place of the argument; MOVE, INSERT: the node it goes before
+    place: int,                 // ARGUMENT, ARGUMENT_FIELD: the place of the argument; MOVE, INSERT: the node it goes before
     parent: int,                // MOVE, INSERT
     at: bool,                   // INSERT: at `parent` and `place`, not at the selection
     side: int,                  // PROPERTY, ARGUMENT: the one side or corner that was changed + 1, 0: all of it is meant (several.odin)
@@ -190,6 +190,7 @@ EditorInit :: proc(editor: ^Editor, painter: ^ui_default.Painter) {
 
 EditorFree :: proc(editor: ^Editor) {
     EditorClose(editor)
+    LibraryFree(&editor.project)        // another project that is opened uses it again
     delete(editor.project.documents)
     delete(editor.files)
     delete(editor.program)
@@ -600,7 +601,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     if edit.kind == .PROPERTY || edit.kind == .RESET { part, part_found = SelectedPart(editor) }
 
     // a change of a value is one of all selected elements that have it
-    keeps: bool = edit.kind == .PROPERTY || edit.kind == .RESET || edit.kind == .ARGUMENT || edit.kind == .ARGUMENT_RESET || edit.kind == .STYLE
+    keeps: bool = edit.kind == .PROPERTY || edit.kind == .RESET || edit.kind == .ARGUMENT || edit.kind == .ARGUMENT_RESET || edit.kind == .ARGUMENT_FIELD || edit.kind == .STYLE
     others: []OtherEdit
     nodes: []int
     if keeps {
@@ -642,6 +643,8 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         select = error == .NONE
     case .ARGUMENT, .ARGUMENT_RESET:
         error = argumentApplyAll(editor, document, history, node, nodes, &edit)
+    case .ARGUMENT_FIELD:
+        error = ArgumentFieldAdd(&editor.project, document, history, layout_name, node, edit.place)
     case .RENAME:
         error = NodeRename(document, history, node, edit.text)
     case .MOVE:
