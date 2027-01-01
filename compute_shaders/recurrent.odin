@@ -8,16 +8,27 @@ package compute
 // n = tanh(gx_n + r * (W_h,n h + b_h,n)), h' = (1 - z) n + z h, gate order r, z, n.
 
 import "core:math"
+import "core:strings"
 
 GRU_HIDDEN_MAX :: 256
 
-GruKernel :: struct {
-    kernel: Kernel, // gx (read), wh (read), bh (read), state (read_write), out (read_write), params (read)
+// How the recurrent weights are stored: F16 halves the bytes read a step (the weights are what the step time is made of from h 64 up) and is
+// read with `unpack2x16float`, so it needs no shader feature; the arithmetic stays f32, only the weights are rounded to half precision.
+GruWeights :: enum {
+    F32,
+    F16,
 }
 
-GruKernelInit :: proc(d: ^Device, k: ^GruKernel) -> bool {
+GruKernel :: struct {
+    kernel:  Kernel, // gx (read), wh (read), bh (read), state (read_write), out (read_write), params (read)
+    weights: GruWeights,
+}
+
+GruKernelInit :: proc(d: ^Device, k: ^GruKernel, weights: GruWeights = .F32) -> bool {
     assert(d.caps.max_invocations >= 256 && d.caps.max_workgroup_memory >= GRU_HIDDEN_MAX * 4, "the adapter is too small for the GRU")
-    return KernelInit(d, &k.kernel, GRU_WGSL, "main", {.Read, .Read, .Read, .Read_Write, .Read_Write, .Read})
+    k.weights = weights
+    source := strings.concatenate({GRU_WGSL_HEAD, weights == .F16 ? GRU_WGSL_LOAD_F16 : GRU_WGSL_LOAD_F32, GRU_WGSL_BODY}, context.temp_allocator)
+    return KernelInit(d, &k.kernel, source, "main", {.Read, .Read, .Read, .Read_Write, .Read_Write, .Read})
 }
 
 GruKernelFinit :: proc(k: ^GruKernel) {
@@ -30,11 +41,11 @@ Gru :: struct {
 }
 
 // Buffers (f32): `gx` [streams][t][3h] the input side for the block (gate order r, z, n, b_ih included), `wh` the recurrent weights packed by
-// `GruPackWeights` (`GruWeightWords(h)` words: four hidden units k of one weight in one vec4, so a thread reads 16 bytes and neighbouring threads
+// `GruPackWeights` (`GruWeightWords(h, weights)` words: four hidden units k of one weight in one vec4, so a thread reads 16 bytes and neighbouring threads
 // neighbouring vec4s), `bh` [3h], `state` [streams][h] in and out (the h that continues into the next block), `out` [streams][t][h].
 GruInit :: proc(d: ^Device, gru: ^Gru, k: GruKernel, gx, wh, bh, state, out: Buffer, h, t, streams: int) -> bool {
     assert(h >= 1 && h <= GRU_HIDDEN_MAX && t >= 1 && streams >= 1 && u32(streams) <= d.caps.max_workgroups)
-    assert(gx.size >= u64(streams * t * 3 * h) * 4 && wh.size >= u64(GruWeightWords(h)) * 4 && bh.size >= u64(3 * h) * 4)
+    assert(gx.size >= u64(streams * t * 3 * h) * 4 && wh.size >= u64(GruWeightWords(h, k.weights)) * 4 && bh.size >= u64(3 * h) * 4)
     assert(state.size >= u64(streams * h) * 4 && out.size >= u64(streams * t * h) * 4)
     gru^ = {}
     ok: bool
@@ -56,25 +67,38 @@ GruAdd :: proc(g: ^Graph, gru: Gru) -> bool {
     return GraphAdd(g, gru.step)
 }
 
-GruWeightWords :: proc(h: int) -> int {
-    return 3 * ((h + 3) / 4) * h * 4
+GruWeightWords :: proc(h: int, weights: GruWeights = .F32) -> int {
+    return 3 * ((h + 3) / 4) * h * (weights == .F16 ? 2 : 4)
 }
 
 // `plain` is [3][h][h] with `plain[g][k][u]` the weight from hidden unit k to the gate g of unit u; `packed` (GruWeightWords(h) words) is
 // [3][ceil(h / 4)][h] vec4s, component j of the vec4 (k4, u) the weight from unit 4 * k4 + j (zero past h).
-GruPackWeights :: proc(plain, packed: []f32, h: int) {
+// With `.F16` a vec4 is two words of two halves each (the lower k in the low half); `packed` is then the words, viewed as f32 bits.
+GruPackWeights :: proc(plain: []f32, packed: []f32, h: int, weights: GruWeights = .F32) {
     hp := (h + 3) / 4
-    assert(len(plain) >= 3 * h * h && len(packed) >= GruWeightWords(h))
+    assert(len(plain) >= 3 * h * h && len(packed) >= GruWeightWords(h, weights))
+    at :: proc(plain: []f32, h, g, k, u: int) -> f32 { return k < h ? plain[g * h * h + k * h + u] : 0 }
     for g in 0 ..< 3 {
         for k4 in 0 ..< hp {
             for u in 0 ..< h {
-                for j in 0 ..< 4 {
-                    k := 4 * k4 + j
-                    packed[((g * hp + k4) * h + u) * 4 + j] = k < h ? plain[g * h * h + k * h + u] : 0
+                base := (g * hp + k4) * h + u
+                if weights == .F16 {
+                    for pair in 0 ..< 2 {
+                        lo := transmute(u16)f16(at(plain, h, g, 4 * k4 + 2 * pair, u))
+                        hi := transmute(u16)f16(at(plain, h, g, 4 * k4 + 2 * pair + 1, u))
+                        packed[base * 2 + pair] = transmute(f32)(u32(lo) | u32(hi) << 16)
+                    }
+                } else {
+                    for j in 0 ..< 4 { packed[base * 4 + j] = at(plain, h, g, 4 * k4 + j, u) }
                 }
             }
         }
     }
+}
+
+// The weights as the f16 kernel sees them, for the CPU reference.
+GruRoundWeights :: proc(plain: []f32) {
+    for &v in plain { v = f32(f16(v)) }
 }
 
 // The reference, f64 arithmetic, plain weight layout.
@@ -105,14 +129,29 @@ GruCpu :: proc(gx, wh, bh: []f32, state, out: []f32, h, t, streams: int) {
 }
 
 @(private)
-GRU_WGSL :: `
+GRU_WGSL_HEAD :: `
 struct Params { h: u32, t: u32, streams: u32 }
 @group(0) @binding(0) var<storage, read> gx: array<f32>;
-@group(0) @binding(1) var<storage, read> wh: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> bh: array<f32>;
 @group(0) @binding(3) var<storage, read_write> state: array<f32>;
 @group(0) @binding(4) var<storage, read_write> result: array<f32>;
 @group(0) @binding(5) var<storage, read> p: Params;
+`
+
+@(private)
+GRU_WGSL_LOAD_F32 :: `
+@group(0) @binding(1) var<storage, read> wh: array<vec4<f32>>;
+fn wload(i: u32) -> vec4<f32> { return wh[i]; }
+`
+
+@(private)
+GRU_WGSL_LOAD_F16 :: `
+@group(0) @binding(1) var<storage, read> wh: array<vec2<u32>>;
+fn wload(i: u32) -> vec4<f32> { let w = wh[i]; return vec4<f32>(unpack2x16float(w.x), unpack2x16float(w.y)); }
+`
+
+@(private)
+GRU_WGSL_BODY :: `
 var<workgroup> hs: array<vec4<f32>, 64>;
 fn sigmoid(x: f32) -> f32 { return 1.0 / (1.0 + exp(-clamp(x, -40.0, 40.0))); }
 @compute @workgroup_size(256)
@@ -138,9 +177,9 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid
             for (var k = 0u; k < hp; k++) {
                 let hk = hs[k];
                 let at = k * h + u;
-                ar += wh[at] * hk;
-                az += wh[gstride + at] * hk;
-                an += wh[2u * gstride + at] * hk;
+                ar += wload(at) * hk;
+                az += wload(gstride + at) * hk;
+                an += wload(2u * gstride + at) * hk;
             }
             let sr = ar.x + ar.y + ar.z + ar.w;
             let sz = az.x + az.y + az.z + az.w;

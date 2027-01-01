@@ -463,13 +463,17 @@ measureNetwork :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, r
 // obvious one (an axpy a weight row), not RTNeural's.
 measureRecurrent :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
     mk: compute.MatmulKernel
-    gk: compute.GruKernel
-    assert(compute.MatmulKernelInit(d, &mk) && compute.GruKernelInit(d, &gk))
-    defer { compute.MatmulKernelFinit(&mk); compute.GruKernelFinit(&gk) }
+    assert(compute.MatmulKernelInit(d, &mk))
+    defer compute.MatmulKernelFinit(&mk)
+    gks: [compute.GruWeights]compute.GruKernel
+    for w in compute.GruWeights { assert(compute.GruKernelInit(d, &gks[w], w)) }
+    defer { for &k in gks { compute.GruKernelFinit(&k) } }
     wall, gpu := make([]f64, runs), make([]f64, runs)
     defer { delete(wall); delete(gpu) }
     T :: 64
     for h in ([]int{16, 32, 64, 128, 256}) {
+      for weights in compute.GruWeights {
+        gk := gks[weights]
         for streams in ([]int{1, 8, 64}) {
             v: u32 = u32(h * 131 + streams) + 88172645
             next := proc(v: ^u32) -> f32 { v^ ~= v^ << 13; v^ ~= v^ >> 17; v^ ~= v^ << 5; return f32(v^ % 2001) / 1000 - 1 }
@@ -488,15 +492,16 @@ measureRecurrent :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool,
             b_wx, _ := compute.BufferInit(d, u64(3 * h) * 4)
             b_bx, _ := compute.BufferInit(d, u64(3 * h) * 4)
             b_gx, _ := compute.BufferInit(d, u64(streams * T * 3 * h) * 4)
-            b_wh, _ := compute.BufferInit(d, u64(compute.GruWeightWords(h)) * 4)
+            b_wh, _ := compute.BufferInit(d, u64(compute.GruWeightWords(h, weights)) * 4)
             b_bh, _ := compute.BufferInit(d, u64(3 * h) * 4)
             b_state, _ := compute.BufferInit(d, u64(streams * h) * 4)
             b_out, _ := compute.BufferInit(d, u64(streams * T * h) * 4)
             compute.BufferWriteSlice(d, b_x, 0, x_in)
             compute.BufferWriteSlice(d, b_wx, 0, wx)
             compute.BufferWriteSlice(d, b_bx, 0, bx)
-            wh_packed := make([]f32, compute.GruWeightWords(h))
-            compute.GruPackWeights(wh_host, wh_packed, h)
+            wh_packed := make([]f32, compute.GruWeightWords(h, weights))
+            if weights == .F16 { compute.GruRoundWeights(wh_host) }
+            compute.GruPackWeights(wh_host, wh_packed, h, weights)
             compute.BufferWriteSlice(d, b_wh, 0, wh_packed)
             delete(wh_packed)
             compute.BufferWriteSlice(d, b_bh, 0, bh_host)
@@ -538,12 +543,13 @@ measureRecurrent :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool,
                 if r >= 10 { cpu[r - 10] = f64(time.tick_since(start)) / 1e6 }
             }
             cs := compute.StatsOf(cpu)
-            fmt.printfln("[MEASURE] gru h %d, %d streams x %d samples: GPU %.4f ms, GPU round trip %.3f ms (p99 %.3f), CPU one thread %.4f ms (p99 %.4f); %s",
-                h, streams, T, gs.median, ws.median, ws.p99, cs.median, cs.p99, ws.median < cs.median ? "GPU faster by the wall clock" : "CPU faster by the wall clock")
+            fmt.printfln("[MEASURE] gru %v weights h %d, %d streams x %d samples: GPU %.4f ms, GPU round trip %.3f ms (p99 %.3f), CPU one thread %.4f ms (p99 %.4f); %s",
+                weights, h, streams, T, gs.median, ws.median, ws.p99, cs.median, cs.p99, ws.median < cs.median ? "GPU faster by the wall clock" : "CPU faster by the wall clock")
             delete(cpu); delete(hs); delete(ar); delete(az); delete(an)
             compute.MatmulFinit(&mm); compute.GruFinit(&gru)
             for bf in ([]^compute.Buffer{&b_x, &b_wx, &b_bx, &b_gx, &b_wh, &b_bh, &b_state, &b_out}) { compute.BufferFinit(bf) }
             delete(x_in); delete(wx); delete(bx); delete(wh_host); delete(bh_host)
         }
+      }
     }
 }
