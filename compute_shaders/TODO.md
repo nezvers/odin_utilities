@@ -1,0 +1,13 @@
+# compute_shaders TODO
+
+- [x] (done 2027-01-01) Collect the references: `docs/REFERENCES.md` (verified links, findings that shape the design) and `tool/references` (clones the source files into `references/`).
+- [ ] (high) Feasibility spike on `vendor:wgpu`: a headless device, one storage buffer, one WGSL kernel (add two vectors), dispatch, read back; print the adapter, its limits and features (subgroups, f16, timestamps). Answers open question 1 to 3 of `docs/DESIGN.md` as numbers: the round trip median and 99.9th percentile, the cost of a chain of 8 and 32 dispatches in one submission against one each, `mapAsync` with polling. PC first, then the Steam Deck (Vulkan) through `test_devices`.
+- [ ] (high) A native Vulkan spike of the same kernel (recorded command buffer replayed, a fence or timeline wait, a persistently mapped buffer), so backend 1 has a number to be judged against. Decide backend 2 from both.
+- [ ] (high) The API on the decided backend: `Device`, `Buffer` (fixed capacity, caller given), `Kernel` (a pipeline made once), `Graph` (passes recorded once, replayed), `Readback` ring, timestamps; capabilities and limits as data; every call fails instead of allocating. Tests with the CPU reference of each kernel, silent.
+- [ ] (high) The primitives, each with a CPU reference and a test: reduce, exclusive and inclusive scan (reduce then scan first, as vello does, everywhere portable; decoupled look back only behind a capability), histogram, radix sort (from `wgpu_sort` and the Mesa sort).
+- [ ] (medium) The measurement harness: warm up, median and tail of many runs, GPU timestamps against the wall clock, a keep warm option, a report in the repository's `[MEASURE]` form.
+- [ ] (medium) Neural network kernels: matmul (naive, shared memory tiled, cooperative where present), GEMV for batch 1, int8 and int4 dequantized matmul, convolution and depthwise, softmax and normalisation, attention. Against `llama.cpp` and `onnxruntime` shaders as the references to beat or match, and RTNeural on the CPU as the latency baseline for small audio models.
+- [ ] (medium) Audio kernels: FFT (Stockham, from VkFFT's design), uniformly partitioned convolution, FIR, IIR as a scan of state matrices; the realtime mode and its jitter report at 64 to 512 sample blocks.
+- [ ] (medium) The web: the same kernels through `wgpu_js`, a page test with `demo_kit/tool/web`.
+- [ ] (low) A glue to `rendering`: hand a buffer or a texture to the scene drawers (lights culling, skinning, particles) after the first users exist.
+- [ ] (low) The phone (Vulkan on Mali): limits and the cost of a round trip, once the desktop numbers exist.

@@ -1,0 +1,25 @@
+{
+    "version": "2.0.0",
+    "command": "",
+    "args": [],
+    "tasks": [
+        {
+            "label": "Build References Tool",
+            "type": "shell",
+            "command": "odin build tool/references -strict-style -vet -out:${config:project_name}_references.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/references -strict-style -vet -out:${config:project_name}_references.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/references -strict-style -vet -out:${config:project_name}_references.bin -debug"
+            }
+        },
+        {
+            "label": "Check",
+            "type": "shell",
+            "command": "odin check tool/references -strict-style -vet",
+            "group": "test"
+        }
+    ]
+}

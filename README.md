@@ -53,7 +53,7 @@ flowchart LR
     TERM["<b>Terminal</b>"] --> TERML["terminal_ui · virtual_terminal<br/>terminal_multiplexer"]
     PLUG["<b>Plug-ins</b>"] --> PLUGL["godot_extension · openfx"]
     DEV["<b>Dev tools</b>"] --> DEVL["hot_reload · project_automation · demo_kit<br/>reports · cross_platform_development<br/>device_monitoring"]
-    LOW["<b>Low level</b>"] --> LOWL["scratch_memory · thread_lanes · simd_dispatch<br/>timed_wait · binary_serialization · make_directories"]
+    LOW["<b>Low level</b>"] --> LOWL["scratch_memory · thread_lanes · simd_dispatch<br/>timed_wait · binary_serialization · make_directories<br/>compute_shaders"]
 
     G2L & G3L & GWL & GPL & UIL --> FRAME(["<b>raylib</b> or <b>Karl2D</b><br/>on the desktop,<br/>Karl2D in the browser"])
     NETL --> PEERS(["direct, by relay or<br/>SpacetimeDB server"])
