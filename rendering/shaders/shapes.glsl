@@ -108,6 +108,7 @@ float r_shadow(vec3 world, vec3 eye, vec3 N, float n_dot_l) {
 // KHR_lights_punctual: inverse square windowed to the range, a spot's cone smoothed by its angle scale and offset. No shadows.
 const int R_LIGHTS_ROW = 162;
 const int R_TILES_ROW = 163;
+const int R_BINS_ROW = 226;   // R_TILES_ROW + 63, rendering/scene lights.odin BINS_ROW
 
 #ifdef R_LIGHT_SHADOW_TAP
 // The shadow of light `i` (rendering/scene light_shadow.odin): its view (a point light: the face of the largest axis of the way from the light), the
@@ -196,6 +197,13 @@ vec3 r_local_lights(vec3 world, vec3 N, vec3 V, vec3 base, float metallic, float
 		float y = abs(head.w - R_FRAG_XY.y);
 		ivec2 t = ivec2(int(R_FRAG_XY.x), int(y)) / tile;
 		words = R_IBL_TEXEL(ivec2(t.x, R_TILES_ROW + t.y)).xyz;
+		// the depth bin of the pixel: only the lights that also reach its depth (bin = log2(depth) * scale + offset, texels 32 and 33 of the bins row)
+		vec4 pe = R_IBL_TEXEL(ivec2(32, R_BINS_ROW));
+		vec4 pl = R_IBL_TEXEL(ivec2(33, R_BINS_ROW));
+		int bin = clamp(int(floor(log2(max(dot(world - pe.xyz, pl.xyz), 1e-4)) * pe.w + pl.w)), 0, 31);
+		ivec3 bw = ivec3(R_IBL_TEXEL(ivec2(bin, R_BINS_ROW)).xyz + 0.5);
+		ivec3 tw = ivec3(words + 0.5) & bw;
+		words = vec3(tw);
 	}
 	int w = 0;
 	int bits = int(words.x + 0.5);

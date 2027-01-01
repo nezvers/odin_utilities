@@ -866,6 +866,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     }
     if tiles.size > 0 {
         rlgl.UpdateTexture(r.ibl, 0, rscene.TILES_ROW, rscene.SKY_WIDTH, i32(tiles.grid_h), i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), raw_data(light_tile_texels[:]))
+        rlgl.UpdateTexture(r.ibl, 0, rscene.BINS_ROW, rscene.SKY_WIDTH, 1, i32(rl.PixelFormat.UNCOMPRESSED_R32G32B32A32), raw_data(light_tile_texels[rscene.SKY_WIDTH * (rscene.TILES_ROWS_MAX - 1):]))
     }
     projection: matrix[4, 4]f32 = scenePerspective(frame.fov_degrees, aspect, frame.near, frame.far)
     r.hook = inputs.hook
