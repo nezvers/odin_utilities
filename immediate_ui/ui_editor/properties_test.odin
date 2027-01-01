@@ -489,16 +489,17 @@ test_the_box_properties_of_css_are_set_and_reset :: proc(t: ^testing.T) {
     layoutOf :: proc(bench: ^Bench, part: PartRef) -> ui.Layout { return bench.ctx.elements[part.element].decl.layout }
     step(t, bench, partAt(bench, false, "card", "actions"), "spread", ui.PartSpread.BETWEEN, "gap = 6, spread = .BETWEEN}")
     step(t, bench, partAt(bench, false, "card", "actions"), "wrap", ui.PartWrap.YES, "spread = .BETWEEN, wrap = .YES}")
-    step(t, bench, partAt(bench, false, "card", "actions"), "auto_margin", ui.PartEdges{.LEFT, .RIGHT}, "wrap = .YES, auto_margin = {.LEFT, .RIGHT}}")
+    step(t, bench, partAt(bench, false, "card", "actions"), "line_gap", f32(14), "wrap = .YES, line_gap = 14}")
+    step(t, bench, partAt(bench, false, "card", "actions"), "auto_margin", ui.PartEdges{.LEFT, .RIGHT}, "line_gap = 14, auto_margin = {.LEFT, .RIGHT}}")
     actions: ui.Layout = layoutOf(bench, partAt(bench, false, "card", "actions"))
-    testing.expect(t, actions.spread == .BETWEEN && actions.wrap && actions.auto_margin == {.LEFT, .RIGHT})
+    testing.expect(t, actions.spread == .BETWEEN && actions.wrap && actions.line_gap == 14 && actions.auto_margin == {.LEFT, .RIGHT})
     step(t, bench, partAt(bench, false, "card", "actions"), "align_self", ui.PartAlignSelf.STRETCH, "align_self = .STRETCH}")
     step(t, bench, partAt(bench, false, "card", "actions"), "stretch", ui.PartSwitch.YES, "stretch = .YES}")
     actions = layoutOf(bench, partAt(bench, false, "card", "actions"))
     testing.expect(t, actions.align_self == .STRETCH && actions.stretch)
     testing.expect(t, StylePropertyReset(bench.document, &bench.history, "ACTIONS", "", "align_self") && StylePropertyReset(bench.document, &bench.history, "ACTIONS", "", "stretch"))
     // none on purpose, also for a text
-    step(t, bench, partAt(bench, false, "card", "actions"), "auto_margin", ui.PartEdges{}, "wrap = .YES, zero = {.AUTO_MARGIN}}")
+    step(t, bench, partAt(bench, false, "card", "actions"), "auto_margin", ui.PartEdges{}, "line_gap = 14, zero = {.AUTO_MARGIN}}")
     step(t, bench, partAt(bench, true, "card", "title"), "auto_margin", ui.PartEdges{.LEFT}, "margin = {bottom = 4}, auto_margin = {.LEFT}}")
     step(t, bench, partAt(bench, true, "card", "title"), "letter_spacing", f32(1.5), "auto_margin = {.LEFT}, letter_spacing = 1.5}")
     step(t, bench, partAt(bench, true, "card", "title"), "wrap", ui.PartTextWrap.WORDS, "letter_spacing = 1.5, wrap = .WORDS}")
@@ -507,20 +508,20 @@ test_the_box_properties_of_css_are_set_and_reset :: proc(t: ^testing.T) {
     testing.expect(t, title.letter_spacing == 1.5 && title.wrap == .WORDS && abs(title.line_height - 28) < 0.01)
     step(t, bench, partAt(bench, true, "card", "title"), "letter_spacing", f32(0), "zero = {.LETTER_SPACING}")
     testing.expect(t, StylePropertyReset(bench.document, &bench.history, "ACTIONS", "", "auto_margin"))
-    testing.expect(t, sourceHolds(bench.document.source, "wrap = .YES}"), bench.document.source)
+    testing.expect(t, sourceHolds(bench.document.source, "wrap = .YES, line_gap = 14}"), bench.document.source)
     for Undo(bench.document, &bench.history) {}
     testing.expect(t, bench.document.source == EXAMPLE)
 }
 
 @(test)
 test_a_row_that_becomes_a_box_keeps_how_it_places_its_children :: proc(t: ^testing.T) {
-    source: string = "package a\nimport ui \"../..\"\nState :: struct {}\n//ui:layout\nLoginLayout :: proc(ctx: ^ui.Context, s: ^State) {\n    if ui.UiRow(ctx, {wrap = true, spread = .AROUND, auto_margin = {.TOP}, gap = 4}) {\n        ui.UiText(ctx, \"a\", \"A\")\n    }\n}\n"
+    source: string = "package a\nimport ui \"../..\"\nState :: struct {}\n//ui:layout\nLoginLayout :: proc(ctx: ^ui.Context, s: ^State) {\n    if ui.UiRow(ctx, {wrap = true, spread = .AROUND, auto_margin = {.TOP}, gap = 4, line_gap = 9}) {\n        ui.UiText(ctx, \"a\", \"A\")\n    }\n}\n"
     bench: ^Bench = benchMake(source, "LoginLayout")
     defer benchFree(bench)
     layout: ^LayoutFunction = LayoutFind(bench.document, "LoginLayout")
     _, error := rowToBox(bench.document, &bench.history, layout, bench.document.nodes[layout.root].first_child, 4)
     testing.expect_value(t, error, StructureError.NONE)
-    for wanted in ([]string{"wrap = .YES", "spread = .AROUND", "auto_margin = {.TOP}", "gap = 4"}) { testing.expect(t, strings.contains(bench.document.source, wanted), bench.document.source) }
+    for wanted in ([]string{"wrap = .YES", "spread = .AROUND", "auto_margin = {.TOP}", "gap = 4", "line_gap = 9"}) { testing.expect(t, strings.contains(bench.document.source, wanted), bench.document.source) }
 }
 
 @(test)
@@ -1008,5 +1009,12 @@ test_a_side_of_the_border_gets_a_color :: proc(t: ^testing.T) {
     testing.expect_value(t, origin, Origin.SHARED)
     own.border = {role = .DANGER}
     _, origin = PropertyRead(&part, "border_colors.top")
+    testing.expect_value(t, origin, Origin.DEFAULT)
+    // the same for the gap between lines
+    base.line_gap = 4
+    _, origin = PropertyRead(&part, "line_gap")
+    testing.expect_value(t, origin, Origin.SHARED)
+    own.gap = 2
+    _, origin = PropertyRead(&part, "line_gap")
     testing.expect_value(t, origin, Origin.DEFAULT)
 }

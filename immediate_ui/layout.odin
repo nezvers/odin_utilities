@@ -651,6 +651,10 @@ sizeLinesX :: proc(ctx: ^Context, parent: ^Element, children: []i32, parent_size
     line_end(ctx, resizable[:resizable_count], grow_count, room - used, clips)
 }
 
+// The room between two lines of a row that wraps
+@(private)
+lineGap :: #force_inline proc(layout: ^Layout) -> f32 { return layout.gap if layout.line_gap == 0 else larger(layout.line_gap, 0) }
+
 // How high the lines of a row that wraps are together with the gaps. Each line keeps its height at its first child.
 @(private)
 linesHeight :: proc(ctx: ^Context, layout: ^Layout, children: []i32) -> (height: f32, count: int) {
@@ -659,7 +663,7 @@ linesHeight :: proc(ctx: ^Context, layout: ^Layout, children: []i32) -> (height:
         child: ^Element = &ctx.elements[child_index]
         if child.decl.absolute.enabled { continue }
         if child.line_start || first == nil {
-            if first != nil { height += first.line_size + layout.gap }
+            if first != nil { height += first.line_size + lineGap(layout) }
             first = child
             first.line_size = 0
             count += 1
@@ -1334,7 +1338,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
             if child.decl.absolute.enabled || !child.line_start { continue }
             lineMeasure(ctx, layout, children[i:], &line, true)
             content.x = larger(content.x, line.along)
-            content.y += child.line_size + (layout.gap if content.y > 0 else 0)
+            content.y += child.line_size + (lineGap(layout) if content.y > 0 else 0)
         }
     } else {
         lineMeasure(ctx, layout, children, &line, false)
@@ -1368,7 +1372,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
             continue
         }
         if wraps && child.line_start {
-            if !first_line { line_top += line_room + layout.gap }
+            if !first_line { line_top += line_room + lineGap(layout) }
             first_line = false
             line_room = child.line_size
             lineMeasure(ctx, layout, children[i:], &line, true)

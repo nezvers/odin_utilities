@@ -4116,6 +4116,9 @@ test_a_row_wraps_as_css_does :: proc(t: ^testing.T) {
     quarter: Layout = {size = {Percent(0.25), Fixed(20)}}
     expectPlaced(t, {
         {"wrap", {{size = wide, direction = row, wrap = true, gap = 10}, {0, 0, 200, 60}}, {{box(90), {0, 0, 90, 20}}, {box(90), {100, 0, 90, 20}}, {box(90, 30), {0, 30, 90, 30}}, {box(50), {100, 30, 50, 20}}}},
+        {"lines further apart", {{size = wide, direction = row, wrap = true, gap = 10, line_gap = 25}, {0, 0, 200, 65}}, {{box(120), {0, 0, 120, 20}}, {box(120), {0, 45, 120, 20}}}},
+        {"lines that touch", {{size = wide, direction = row, wrap = true, gap = 10, line_gap = -1}, {0, 0, 200, 40}}, {{box(95), {0, 0, 95, 20}}, {box(95), {105, 0, 95, 20}}, {box(95), {0, 20, 95, 20}}}},
+        {"lines share what the gap leaves", {{size = room, direction = row, wrap = true, gap = 10, line_gap = 30}, {0, 0, 200, 100}}, {{box(120), {0, 0, 120, 20}}, {box(120), {0, 65, 120, 20}}}},
         {"lines share the height", {{size = room, direction = row, wrap = true, gap = 10, align = {.LEFT, .CENTER}}, {0, 0, 200, 100}}, {{box(120), {0, 10, 120, 20}}, {box(120, 30), {0, 60, 120, 30}}, {box(60, 10), {130, 70, 60, 10}}}},
         {"each line grows", {{size = wide, direction = row, wrap = true, gap = 10}, {0, 0, 200, 50}}, {{grows, {0, 0, 60, 20}}, {grows, {70, 0, 60, 20}}, {grows, {140, 0, 60, 20}}, {grows, {0, 30, 95, 20}}, {grows, {105, 30, 95, 20}}}},
         {"each line spreads", {{size = wide, direction = row, wrap = true, gap = 10, spread = .BETWEEN}, {0, 0, 200, 50}}, {{box(80), {0, 0, 80, 20}}, {box(80), {120, 0, 80, 20}}, {box(80), {0, 30, 80, 20}}}},
@@ -4126,6 +4129,24 @@ test_a_row_wraps_as_css_does :: proc(t: ^testing.T) {
         {"four quarters fill a line", {{size = wide, direction = row, wrap = true, gap = 8}, {0, 0, 200, 48}}, {{quarter, {0, 0, 44, 20}}, {quarter, {52, 0, 44, 20}}, {quarter, {104, 0, 44, 20}}, {quarter, {156, 0, 44, 20}}, {quarter, {0, 28, 44, 20}}}},
         {"nothing to wrap", {{size = wide, direction = row, wrap = true, gap = 8}, {0, 0, 200, 20}}, {{box(40), {0, 0, 40, 20}}}},
     })
+}
+
+// The gap of the lines is the one of the children until a style says it, and a nearer `gap` is one for both
+@(test)
+test_a_style_gives_the_lines_a_gap :: proc(t: ^testing.T) {
+    base: BoxStyle = {gap = 4, line_gap = 9}
+    zero: BoxStyle = {zero = {.LINE_GAP}}
+    layout: Layout
+    layoutOver(&layout, &base)
+    testing.expect_value(t, lineGap(&layout), 9)
+    layoutOver(&layout, &zero)
+    testing.expect_value(t, lineGap(&layout), 0)
+    layoutOver(&layout, &BoxStyle{gap = 6})
+    testing.expect_value(t, lineGap(&layout), 6)
+    testing.expect_value(t, BoxResolve({&BoxStyle{gap = 6}, &base}, {}).line_gap, 0)
+    testing.expect_value(t, BoxResolve({&zero, &base}, {}).line_gap, 0)
+    UiStyleOver(&zero, &base)
+    testing.expect(t, zero.line_gap == 9 && zero.zero == {})
 }
 
 // What is around the row: a column that fits counts the lines, a text wraps before the lines break, a child of its own place is in no line, and a scrolling box knows how far it goes

@@ -114,11 +114,12 @@ Layout :: struct {
     padding: Padding,
     margin: Padding,                // free room around the element, outside of its box: the parent counts it, the drawing and the pointer do not. As in CSS it is not merged with the one of a neighbor, and one below zero pulls
     gap: f32,                       // between the children
+    line_gap: f32,                  // between the lines of a row that wraps (`row-gap` of CSS), 0: as `gap`, below zero: none
     align: ChildAlign,              // where the children sit in the space that is left
     direction: LayoutDirection,
     exact: bool,                    // the padding and the gap are what they say, also zero: without it a layout with no padding and no gap gets the ones of the style (panels, windows) or the gap (rows, columns)
     spread: Spread,                 // the room that is left goes between the children instead (along the direction)
-    wrap: bool,                     // LEFT_TO_RIGHT only: a child that has no room left starts a new line, `gap` under the one before. Each line shares its room among its children on its own,
+    wrap: bool,                     // LEFT_TO_RIGHT only: a child that has no room left starts a new line, `line_gap` under the one before. Each line shares its room among its children on its own,
                                     // `align.y` is inside of the line, and lines that are not as high as the container together get higher by the same amount (as in CSS). A child that grows
                                     // counts with its minimum when it has one (`Grow(200)`: as many of at least 200 as fit), a percent is one of the line with its gaps: four of 0.25 fill a line.
     auto_margin: PartEdges,         // these sides of the margin take the room that is left in the parent (`margin: auto` of CSS): LEFT and RIGHT put it in the middle, LEFT alone at the right

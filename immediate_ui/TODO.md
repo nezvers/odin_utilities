@@ -175,8 +175,8 @@ Tick an item when it is done and verified (tests pass, committed).
 ## Boxes as in CSS (`ui_editor` also makes static web page designs)
 - [x] Margin of boxes, texts, pictures, lines and text fields, below zero too
 - [x] Children spread over the room (`justify-content: space-between`, `space-around`) and `margin: auto`
-- [x] Rows that wrap to the next line (`flex-wrap`)
-- [ ] (low) Lines of a row that wraps: placed in the middle or at the end instead of sharing the height (`align-content`), a gap of their own (`row-gap`), columns that wrap
+- [x] Rows that wrap to the next line (`flex-wrap`), with a gap of their own between the lines (`row-gap`)
+- [ ] (low) Lines of a row that wraps: placed in the middle or at the end instead of sharing the height (`align-content`), columns that wrap
 - [x] Text: line height, letter spacing, wrapping as part of the style
 - [x] Border width per side, radius per corner, opacity
 - [x] A color for each side of the border
