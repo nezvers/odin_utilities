@@ -366,12 +366,25 @@ AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {})
 
 // Stops a program of ours on the phone: it goes to the background first and gets a moment to finish what the GPU has in flight. A force stop of a program that is drawing
 // restarted the phone by itself (Mali-T830, kernel driver, found 2027-01-01 with the GPU drawer of `box3d_physics`; a force stop of the same program in the background did not).
+// This is the only place of the library that force stops a program: a test (`test_no_program_is_force_stopped_while_it_draws`) fails on any other `force-stop`, and a
+// program that is installed over a running one (`install -r` kills it) is stopped here first.
 AndroidAppStop :: proc(adb: string, device: Android_Device, package_name: string) {
     if pid, _ := AndroidRun(adb, device.serial, "shell", "pidof", package_name); strings.trim_space(pid) != "" {
         AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_HOME")
         time.sleep(3 * time.Second)
     }
     AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+}
+
+// Stops every Karl2D program of ours that is on the phone (package names `com.karl2d.*`), gently: what an earlier run left drawing (a tool that was stopped by a time limit
+// leaves its program running), before anything else is installed or started. Called at the start of every phone run.
+AndroidStopOurs :: proc(adb: string, device: Android_Device) {
+    text, _ := AndroidRun(adb, device.serial, "shell", "pm", "list", "packages", "com.karl2d.")
+    rest: string = text
+    for line in strings.split_lines_iterator(&rest) {
+        name: string = strings.trim_space(strings.trim_prefix(strings.trim_space(line), "package:"))
+        if strings.has_prefix(name, "com.karl2d.") { AndroidAppStop(adb, device, name) }
+    }
 }
 
 // Builds the Karl2D program in `program_folder`, installs it on the phone, starts it and reads a screenshot: it has to show at least two colours (a started program that draws
@@ -391,6 +404,8 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     apk, package_name, problem := AndroidApkBuild(root, dir, program_folder, build_extra[:])
     if problem != "" { return problem }
     fmt.sbprintfln(out, "built %s", apk)
+    // an install over the running program kills it where it stands: stop it gently first
+    AndroidAppStop(adb, device, package_name)
     text, ok := AndroidRun(adb, device.serial, "install", "-r", apk)
     if strings.contains(text, "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
         // an older build signed with another debug key (another computer's toolchain): the phone keeps no data of a test program, so it goes and the new one comes
@@ -509,4 +524,28 @@ test_a_phone_skip_file_gives_the_names_before_the_reasons :: proc(t: ^testing.T)
     defer os.remove(path)
     testing.expect_value(t, AndroidDemoSkips(path), "skin,baldr shell")
     testing.expect_value(t, AndroidDemoSkips("does/not/exist.txt"), "")
+}
+
+// A program that draws must never be force stopped (it restarted the phone, see `AndroidAppStop`): this is the only `force-stop` of the library, and an install over a
+// running program (which kills it) comes after a stop. A new command that needs to stop a program calls `AndroidAppStop`.
+@(test)
+test_no_program_is_force_stopped_while_it_draws :: proc(t: ^testing.T) {
+    entries, _ := os.read_all_directory_by_path(#directory, context.temp_allocator)
+    count: int
+    for entry in entries {
+        if !strings.has_suffix(entry.name, ".odin") { continue }
+        data, error := os.read_entire_file(entry.fullpath, context.temp_allocator)
+        if error != nil { continue }
+        // the quoted word, so this test's own comment and the name above do not count
+        found: int = strings.count(string(data), "\"force-" + "stop\"")
+        count += found
+        testing.expectf(t, found == 0 || entry.name == "android_sdk.odin", "%s calls force-stop itself: use AndroidAppStop", entry.name)
+    }
+    testing.expect_value(t, count, 1)
+    sdk, _ := os.read_entire_file(fmt.tprintf("%s/android_sdk.odin", #directory), context.temp_allocator)
+    run: string = string(sdk)
+    start: int = strings.index(run, "AndroidApkRun :: proc")
+    stop_at: int = strings.index(run[start:], "AndroidAppStop(adb, device, package_name)")
+    install_at: int = strings.index(run[start:], "\"install\", \"-r\"")
+    testing.expect(t, stop_at >= 0 && install_at >= 0 && stop_at < install_at, "the APK is installed over a program that was not stopped first")
 }

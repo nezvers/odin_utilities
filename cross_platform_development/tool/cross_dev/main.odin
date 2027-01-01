@@ -97,7 +97,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] toolchain [--setup] [--accept-licenses]|apk <karl2d program folder> [--keyboard|--script] [build arguments]|release-key --keystore <file> [--alias <name>] [--dname <DN>]|aab <karl2d program folder> --keystore <file> [--alias <name>] [build arguments]|status|monitor [seconds] [interval]|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] toolchain [--setup] [--accept-licenses]|apk <karl2d program folder> [--keyboard|--script] [build arguments]|release-key --keystore <file> [--alias <name>] [--dname <DN>]|aab <karl2d program folder> --keystore <file> [--alias <name>] [build arguments]|status|stop [package]|monitor [seconds] [interval]|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -292,6 +292,11 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
             return 1
         }
         fmt.println("Termux:Boot is installed and opened, the boot script is in ~/.termux/boot (it runs after the next start of the phone and its first unlock)")
+        return 0
+    case "stop":
+        // the programs of ours that are on the phone (`com.karl2d.*`, or the package named), stopped gently: never `adb shell am force-stop` on a program that draws
+        if len(rest) > 1 { cross.AndroidAppStop(adb, device, rest[1]) } else { cross.AndroidStopOurs(adb, device) }
+        fmt.println("stopped")
         return 0
     case "native-libs":
         // the libraries of this repository that a phone build links (Box3D, meshoptimizer): their build tools cross compile for ARM64 against the headers of the ARM64 root

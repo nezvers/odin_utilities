@@ -268,6 +268,9 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         os.exit(1)
     }
     fmt.printfln("phone %s", device.model)
+    // what an earlier run left drawing is moved to the background first: killing a drawing program restarted the phone
+    cross.AndroidStopOurs(link.adb, device)
+    defer cross.AndroidStopOurs(link.adb, device)
     watch: Phone_Watch
     phoneWatchStart(&watch, link)
     failures, unchecked, passed, only_built: int

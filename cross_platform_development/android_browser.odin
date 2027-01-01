@@ -163,12 +163,12 @@ UiLowestWideButton :: proc(dump: string) -> (x, y: int, found: bool) {
 AndroidFirefoxFirstRun :: proc(adb: string, device: Android_Device) -> string {
     screen := AndroidScreenOn(adb, device)
     defer AndroidScreenRestore(adb, device, screen)
-    AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
+    AndroidAppStop(adb, device, FIREFOX_PACKAGE)
     // the launcher start shows the welcome screens; a VIEW intent opens the page without them (and after a cleared profile does not come to the front at all)
     if text, ok := AndroidRun(adb, device.serial, "shell", "monkey", "-p", FIREFOX_PACKAGE, "-c", "android.intent.category.LAUNCHER", "1"); !ok {
         return fmt.tprintf("Firefox did not start: %s", text)
     }
-    defer AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
+    defer AndroidAppStop(adb, device, FIREFOX_PACKAGE)
     quiet, fallbacks: int
     for _ in 0 ..< 12 {
         time.sleep(2 * time.Second)
@@ -510,13 +510,13 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
     screen := AndroidScreenOn(adb, device)
     defer AndroidScreenRestore(adb, device, screen)
     AndroidRun(adb, device.serial, "logcat", "-c")
-    AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
+    AndroidAppStop(adb, device, FIREFOX_PACKAGE)
     url: string = fmt.tprintf("http://127.0.0.1:%d/%s", server.port, PAGE_CHECK_FILE)
     if text, ok := AndroidRun(adb, device.serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, FIREFOX_PACKAGE); !ok {
         return false, fmt.tprintf("Firefox did not start: %s", text), {}
     }
     defer {
-        AndroidRun(adb, device.serial, "shell", "am", "force-stop", FIREFOX_PACKAGE)
+        AndroidAppStop(adb, device, FIREFOX_PACKAGE)
         // without it the window that was in front before (a black Termux:X11) comes back and looks like a failed page
         AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_HOME")
     }
