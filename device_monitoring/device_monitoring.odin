@@ -271,6 +271,8 @@ History :: struct {
     misses: int,                    // polls in a row without an answer now
     total: [Event]int,              // how often each event happened since HistoryInit
     polls: int,                     // samples plus misses
+    answered: int,                  // samples kept since the start (the ring holds only the last ones)
+    extremes: Summary,              // the peaks since the start, so a run longer than the ring still has them
 }
 
 HistoryInit :: proc(history: ^History, buffer: []Sample, limits: Limits = LIMITS_DEFAULT) {
@@ -318,10 +320,12 @@ HistoryAdd :: proc(history: ^History, sample: Sample) -> (events: Events) {
     if .BATTERY in sample.known && sample.battery_percent <= history.limits.battery_low_percent && sample.charging != .CHARGING && sample.charging != .FULL { events += {.BATTERY_LOW} }
     if .MEMORY in sample.known && f32(sample.memory_available_kb) < history.limits.memory_low_share * f32(sample.memory_total_kb) { events += {.MEMORY_LOW} }
 
+    historyExtremes(history, added)
     history.samples[history.head] = added
     history.head = (history.head + 1) % len(history.samples)
     history.count = min(history.count + 1, len(history.samples))
     history.polls += 1
+    history.answered += 1
     historyCount(history, events)
     return
 }
@@ -381,7 +385,7 @@ HistoryPoints :: proc(history: ^History, series: Series, points: [][2]f32) -> in
     return written
 }
 
-// The extremes of the samples in the ring, for a line at the end of a test run
+// The extremes since the start, for a line at the end of a test run
 Summary :: struct {
     samples: int,
     polls: int,
@@ -389,38 +393,47 @@ Summary :: struct {
     restarts: int,
     cpu_peak_percent: f32,
     temperature_peak_c: f32,
+    battery_temperature_peak_c: f32,
     battery_first_percent: f32,
     battery_last_percent: f32,
     memory_available_min_kb: i64,
     known: Fields,                  // which of the numbers above mean something
 }
 
+// The peaks since the start (not only the samples still in the ring)
 HistorySummary :: proc(history: ^History) -> (summary: Summary) {
-    summary.samples = history.count
+    summary = history.extremes
+    summary.samples = history.answered
     summary.polls = history.polls
     summary.restarts = history.total[.RESTARTED]
-    summary.misses_total = history.polls - history.count
-    for index in 0 ..< history.count {
-        sample: Sample = HistoryGet(history, index)
-        if .CPU_PERCENT in sample.known {
-            summary.cpu_peak_percent = max(summary.cpu_peak_percent, sample.cpu_percent)
-            summary.known += {.CPU_PERCENT}
-        }
-        if .TEMPERATURE in sample.known {
-            summary.temperature_peak_c = max(summary.temperature_peak_c, sample.temperature_c)
-            summary.known += {.TEMPERATURE}
-        }
-        if .BATTERY in sample.known {
-            if .BATTERY not_in summary.known { summary.battery_first_percent = sample.battery_percent }
-            summary.battery_last_percent = sample.battery_percent
-            summary.known += {.BATTERY}
-        }
-        if .MEMORY in sample.known {
-            summary.memory_available_min_kb = sample.memory_available_kb if .MEMORY not_in summary.known else min(summary.memory_available_min_kb, sample.memory_available_kb)
-            summary.known += {.MEMORY}
-        }
-    }
+    summary.misses_total = history.polls - history.answered
     return
+}
+
+@(private)
+historyExtremes :: proc(history: ^History, sample: Sample) {
+    extremes: ^Summary = &history.extremes
+    if .CPU_PERCENT in sample.known {
+        extremes.cpu_peak_percent = max(extremes.cpu_peak_percent, sample.cpu_percent)
+        extremes.known += {.CPU_PERCENT}
+    }
+    if .TEMPERATURE in sample.known {
+        extremes.temperature_peak_c = max(extremes.temperature_peak_c, sample.temperature_c)
+        extremes.known += {.TEMPERATURE}
+    }
+    if .BATTERY_TEMPERATURE in sample.known {
+        extremes.battery_temperature_peak_c = max(extremes.battery_temperature_peak_c, sample.battery_temperature_c)
+        extremes.known += {.BATTERY_TEMPERATURE}
+    }
+    if .BATTERY in sample.known {
+        if .BATTERY not_in extremes.known { extremes.battery_first_percent = sample.battery_percent }
+        extremes.battery_last_percent = sample.battery_percent
+        extremes.known += {.BATTERY}
+    }
+    if .MEMORY in sample.known {
+        extremes.memory_available_min_kb = sample.memory_available_kb if .MEMORY not_in extremes.known else min(extremes.memory_available_min_kb, sample.memory_available_kb)
+        extremes.known += {.MEMORY}
+    }
 }
 
 // One line: "12 samples, restarts 1, cpu peak 88 %, 52.0 °C at most, battery 93 -> 91 %, 1.2 GB memory at least"
@@ -431,6 +444,7 @@ SummaryText :: proc(summary: Summary, buffer: []u8) -> string {
     fmt.sbprintf(&builder, ", restarts %d", summary.restarts)
     if .CPU_PERCENT in summary.known { fmt.sbprintf(&builder, ", cpu peak %.0f %%", summary.cpu_peak_percent) }
     if .TEMPERATURE in summary.known { fmt.sbprintf(&builder, ", %.1f C at most", summary.temperature_peak_c) }
+    if .BATTERY_TEMPERATURE in summary.known { fmt.sbprintf(&builder, ", battery %.1f C at most", summary.battery_temperature_peak_c) }
     if .BATTERY in summary.known { fmt.sbprintf(&builder, ", battery %.0f -> %.0f %%", summary.battery_first_percent, summary.battery_last_percent) }
     if .MEMORY in summary.known { fmt.sbprintf(&builder, ", %.1f GB memory available at least", f64(summary.memory_available_min_kb) / 1048576) }
     return strings.to_string(builder)

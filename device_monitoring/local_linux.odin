@@ -3,6 +3,7 @@ package device_monitor
 
 import "core:fmt"
 import "core:os"
+import "core:sys/linux"
 
 @(private)
 localRead :: proc(path: string) -> string {
@@ -14,7 +15,14 @@ localRead :: proc(path: string) -> string {
 @(private)
 localLinux :: proc(time_s: f64) -> (sample: Sample, ok: bool) {
     sample.time_s = time_s
-    if value, parsed := ParseUptime(localRead("/proc/uptime")); parsed { sample.uptime_s = value; sample.known += {.UPTIME} }
+    if value, parsed := ParseUptime(localRead("/proc/uptime")); parsed {
+        sample.uptime_s = value
+        sample.known += {.UPTIME}
+    } else if boot, err := linux.clock_gettime(.BOOTTIME); err == nil {
+        // an app on Android may not read /proc/uptime (nor /proc/stat and /proc/loadavg: only /proc/meminfo); the kernel's boot clock is open to everyone
+        sample.uptime_s = f64(boot.time_sec) + f64(boot.time_nsec) / 1e9
+        sample.known += {.UPTIME}
+    }
     if busy, total, parsed := ParseCpuTimes(localRead("/proc/stat")); parsed { sample.cpu_busy = busy; sample.cpu_total = total; sample.known += {.CPU} }
     if total, available, parsed := ParseMemInfo(localRead("/proc/meminfo")); parsed { sample.memory_total_kb = total; sample.memory_available_kb = available; sample.known += {.MEMORY} }
     if value, parsed := ParseLoadAvg(localRead("/proc/loadavg")); parsed { sample.load_1 = value; sample.known += {.LOAD} }
