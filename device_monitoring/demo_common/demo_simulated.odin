@@ -19,7 +19,7 @@ demo_simulated: kit.Demo = {
 }
 
 STEP_S :: 0.5           // device seconds that pass in a frame: a minute of history in a second, so that heating and a battery show
-LIMITS :: dm.Limits{temperature_c = 60, battery_low_percent = 15, memory_low_share = 0.05, misses = 3}
+LIMITS :: dm.Limits{temperature_c = 60, battery_low_percent = 15, memory_low_share = 0.05, misses = 3, throttled_share = 0.7, throttled_busy_percent = 50}
 
 screen: Screen
 sim: dm.Simulated
@@ -106,6 +106,8 @@ script: []kit.Step = {
         sample, _ := dm.HistoryLast(&history)
         return .CPU_PERCENT in sample.known && sample.cpu_percent > 90
     }, "the processor chart shows the load the counters gave"),
+    kit.Wait(40),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return history.total[.THROTTLED] >= 1 }, "a hot device that is held back is called throttled"),
     kit.Capture("heated_device"),
     kit.Wait(1),        // input of the same frame would be in the picture
     kit.Check(proc(ctx: ^kit.Context) -> bool { ui.UiFocus(&screen.ctx, ids.restart); return true }, "focus the restart button"),
