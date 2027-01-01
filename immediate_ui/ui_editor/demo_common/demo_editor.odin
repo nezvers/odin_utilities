@@ -1008,6 +1008,23 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
     kit.Wait(3),
 
+    // a text whose condition is false has a style too: it is there when the text comes
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return row("error") }, "the text of a refused try"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.6}; return selected("error") && rectOf("error") == {} }, "is not on the canvas"),
+    kit.MoveAt(&target), kit.Scroll(30), kit.Wait(12),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Not on the canvas now: it is shown when s.failed && !s.busy.") && hasRow("Face") && beside("Size", 45) }, "says why, and has its style"),
+    kit.Capture("editor_unseen"),
+    kit.Wait(2),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("26"), kit.Tap(.ENTER), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("ERROR := ui.TextStyle{ink = {role = .DANGER}, size = 26}") && state.editor.steps_done == 1 && text("Sample values") }, "its size"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.StateSet(&state.editor.interpreter, "failed", true); return state.editor.panel == int(editor_lib.Panel.STATE) }, "the values of the canvas"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("error").w >= 26 && !text("Sample values") }, "it is as it was made"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.StateSet(&state.editor.interpreter, "failed", false); state.editor.panel = int(editor_lib.Panel.LAYERS); for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
+    kit.Wait(3),
+
     // a frame from beside the card: a widget it touches, a container that is in it as a whole
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         editor_lib.SelectNode(&state.editor, nodeFind("title"))

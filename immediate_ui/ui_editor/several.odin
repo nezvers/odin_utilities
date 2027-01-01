@@ -94,7 +94,6 @@ othersOf :: proc(editor: ^Editor, part: ^PartRef) -> []OtherPart {
         if node == selected { continue }
         other: OtherPart
         other.outer, other.has_outer = nodePart(editor, node, "")
-        if !other.has_outer { other.outer, other.has_outer = nodePartUnseen(editor, node) }
         if !other.has_outer { continue }
         // the same part of a widget of the same kind, else the first one of the type: a text and the label of a button
         path, has := "", other.outer.type == part.type
@@ -132,21 +131,6 @@ partType :: proc(widget_type: typeid, path: string) -> typeid {
         at = field.type
     }
     return at.id
-}
-
-// An element that is not on the canvas now (its condition is false): what its call says
-@(private)
-nodePartUnseen :: proc(editor: ^Editor, node: int) -> (part: PartRef, ok: bool) {
-    called: ^Node = &editor.interpreter.document.nodes[node]
-    entry: ^Procedure = ProcedureOf(called)
-    if entry == nil || entry.style == nil { return }
-    part = {from = {editor.interpreter.document, node}, element = NODE_NONE, type = entry.style, widget_type = entry.style, style_name = CallStyleName(called)}
-    paths: [dynamic]string = make([dynamic]string, context.temp_allocator)
-    partPaths(type_info_of(entry.style), "", &paths)
-    if len(paths) == 0 { return }
-    part.path, part.type = paths[0], partType(entry.style, paths[0])
-    if style, has := editor.interpreter.styles[part.style_name]; has { part.own = ValueAt(style, part.path).data }
-    return part, true
 }
 
 // Which part of another element a field is for. nil when it has none with such a field.

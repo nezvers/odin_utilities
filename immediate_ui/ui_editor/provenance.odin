@@ -65,9 +65,9 @@ PartOf :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, element_index: int) 
     }
     if part.widget_type == nil { part.widget_type = part.type }
     if part.widget_type == ui.BoxStyle || part.widget_type == ui.TextStyle || part.widget_type == ui.IconStyle { part.path = "" }
-    // an element that has no style at all (the text of a UiLabel) cannot be given one
+    // an element that has no style at all (the text of a UiLabel) cannot be given one, and the box around the tabs of a bar is none of the parts of their style
     entry: ^Procedure = ProcedureOf(&part.from.document.nodes[part.from.node])
-    return part, part.own != nil || part.base != nil || (entry != nil && entry.style != nil)
+    return part, part.own != nil || part.base != nil || (entry != nil && entry.style == part.type)
 }
 
 // The path of the field of a type at an offset: "box", "label", "knob"

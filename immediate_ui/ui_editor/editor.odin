@@ -388,10 +388,11 @@ SelectedPart :: proc(editor: ^Editor) -> (part: PartRef, ok: bool) {
 // The part of an element with a path, "" for its outer one
 @(private)
 nodePart :: proc(editor: ^Editor, node: int, wanted: string) -> (part: PartRef, ok: bool) {
-    found: bool
+    found, seen: bool
     for ref, i in editor.interpreter.element_nodes {
         if ref.node != node || ref.document != editor.interpreter.document { continue }
         candidate, has := PartOf(&editor.interpreter, &editor.canvas, i)
+        seen ||= candidate.own != nil || candidate.base != nil
         if !has { continue }
         if !found { part, found = candidate, true }
         if wanted == "" || candidate.path == wanted { return candidate, true }
@@ -401,9 +402,10 @@ nodePart :: proc(editor: ^Editor, node: int, wanted: string) -> (part: PartRef, 
         style, _ := rowStyle(&editor.interpreter.document.nodes[node])
         return {from = {editor.interpreter.document, node}, element = elementOf(editor, node), type = ui.BoxStyle, widget_type = ui.BoxStyle, own = rawptr(new_clone(style, context.temp_allocator))}, true
     }
+    if !found && !seen { part, found = PartUnseen(&editor.interpreter, &editor.canvas_style.parts, editor.interpreter.document, node) }
     if !found { return }
     // a part that is not on the screen now (the icon of a button without one)
-    if wanted != "" { partChoose(editor, &part, wanted) }
+    if wanted != "" && wanted != part.path { partChoose(editor, &part, wanted) }
     return part, true
 }
 
@@ -412,7 +414,7 @@ nodePart :: proc(editor: ^Editor, node: int, wanted: string) -> (part: PartRef, 
 partChoose :: proc(editor: ^Editor, part: ^PartRef, path: string) {
     part.element = NODE_NONE
     if part.style_name != "" {
-        if style, has := editor.interpreter.styles[part.style_name]; has {
+        if style := styleHeld(&editor.interpreter, part.from.document, part.style_name, part.widget_type); style != nil {
             if place := ValueAt(style, path); place != nil { part.own, part.type, part.path = place.data, place.id, path }
         }
     }
