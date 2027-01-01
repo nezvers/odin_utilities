@@ -399,6 +399,12 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     append(&build_extra, ..extra)
     // the keyboard check measures the phone held upright: the system keyboard and the text field are placed for a portrait screen
     if keyboard { append(&build_extra, "-orientation:portrait") }
+    // the files of the checkout the demo reads (`<library>/demo_common/phone_files.txt`, one path per line): packed into the APK at the same path from the checkout's root, where the demo's
+    // file reads look for them (`/android_asset/<path>`)
+    if files := AndroidDemoFiles(fmt.tprintf("%s/%s/../demo_common/phone_files.txt", root, program_folder)); len(files) > 0 {
+        append(&build_extra, fmt.tprintf("-assets-root:%s", root))
+        for file in files { append(&build_extra, fmt.tprintf("-assets:%s", file)) }
+    }
     // a scripted run: the demos play their scripts with simulated input inside the program and report through the system log (glue_karl2d/stdio_android.odin)
     if script_seconds > 0 {
         append(&build_extra, "-define:DEMO_TEST=true")
@@ -451,6 +457,21 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     if colors < 2 { return fmt.tprintf("%s started but the screen shows %d colour (it drew nothing, or the phone is locked)", package_name, colors) }
     fmt.sbprintfln(out, "%s runs on the phone and draws (%d or more colours)", package_name, colors)
     return ""
+}
+
+// The paths of `phone_files.txt` (a file or folder of the checkout per line; `#` starts a comment; the word `inside` is for the unit tests and means nothing here)
+AndroidDemoFiles :: proc(path: string) -> []string {
+    data, error := os.read_entire_file(path, context.temp_allocator)
+    if error != nil { return nil }
+    files: [dynamic]string
+    files.allocator = context.temp_allocator
+    text: string = string(data)
+    for line in strings.split_lines_iterator(&text) {
+        trimmed: string = strings.trim_space(line)
+        if trimmed == "" || strings.has_prefix(trimmed, "#") || trimmed == "inside" { continue }
+        append(&files, trimmed)
+    }
+    return files[:]
 }
 
 // The names of `phone_skip.txt` (`<name>  <why>` per line, two spaces between; `#` starts a comment) as a list for -define:DEMO_SKIP, "" when there is no file
@@ -510,6 +531,21 @@ AndroidApkScriptResult :: proc(adb: string, device: Android_Device, package_name
     if passed { return "" }
     if !finished { return fmt.tprintf("%s did not finish its scripts in %d s (no result in the log of demo_kit)", package_name, seconds) }
     return fmt.tprintf("%s: a script failed (the failed checks are listed below)", package_name)
+}
+
+@(test)
+test_the_files_of_a_demo_are_the_paths_of_its_list :: proc(t: ^testing.T) {
+    folder, _ := os.make_directory_temp("", "cross_dev_files", context.temp_allocator)
+    defer os.remove_all(folder)
+    list: string = fmt.tprintf("%s/phone_files.txt", folder)
+    _ = os.write_entire_file(list, "# a comment\nassets/gltf/A.glb\n\ninside\n  box3d_physics/data  \n")
+    files: []string = AndroidDemoFiles(list)
+    testing.expect_value(t, len(files), 2)
+    if len(files) == 2 {
+        testing.expect_value(t, files[0], "assets/gltf/A.glb")
+        testing.expect_value(t, files[1], "box3d_physics/data")
+    }
+    testing.expect_value(t, len(AndroidDemoFiles(fmt.tprintf("%s/none.txt", folder))), 0)
 }
 
 @(test)
