@@ -157,12 +157,19 @@ Linux_Build :: struct {
     tests:      bool,           // the unit tests of the package as a program (`odin test`), not the package itself
     odin_root:  string,         // a copy of Odin with the libraries for this system (AndroidOdinRoot), "" for the normal one
     archive_roots: []string,    // folders searched for the static libraries the build needs (NativeArchives); they are linked before link_flags
+    cache:      bool,           // keep the program between builds of this out_dir: a build whose sources, libraries and command line did not change is not made again (build_cache.odin)
 }
 
 // A program (or the tests of a package) for Linux, linked against the system's glibc on the Linux side. ARM64 programs run on an Android phone through glibc-runner (`grun`) as well as
 // under qemu. Returns the path of the executable on this computer; `text` holds what went wrong.
 LinuxBuild :: proc(build: Linux_Build, allocator := context.temp_allocator) -> (path, text: string) {
     if !os.exists(build.out_dir) && os.make_directory_all(build.out_dir) != nil { return "", fmt.aprintf("cannot make %s", build.out_dir, allocator = allocator) }
+    if build.cache {
+        directory, _ := filepath.abs(build.out_dir, context.temp_allocator)
+        kept: string = fmt.tprintf("%s/%s%s", directory, ProjectName(build.package_), "_test" if build.tests else "")
+        if BuildIsCurrent(build, kept) { return fmt.aprintf("%s", kept, allocator = allocator), "" }
+        os.remove(stampPath(build))
+    }
     if entries, error := os.read_all_directory_by_path(build.out_dir, context.temp_allocator); error == nil {
         for entry in entries { if strings.has_suffix(entry.name, ".o") { os.remove(entry.fullpath) } }
     }
@@ -199,6 +206,7 @@ $CC "$d"/"$n"*.o -o "$d"/"$n" -lm -ldl -lpthread "$@"
     append(&arguments, ..build.link_flags)
     linked: Ran = LinuxScript(fmt.tprintf("%s/link.sh", build.out_dir), script, arguments[:], {timeout = 300 * time.Second}, allocator)
     if linked.code != 0 { return "", linked.text }
+    if build.cache { BuildStamp(build) }
     return fmt.aprintf("%s/%s", directory, name, allocator = allocator), ""
 }
 

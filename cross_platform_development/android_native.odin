@@ -125,33 +125,10 @@ AndroidOdinRoot :: proc(dir, arm_root: string, say: proc(line: string) = nil) ->
 // (`dependencies.json`); a library `<owner>/lib/<name>.a` (or `lib/linux-arm64/<name>.a`) is linked when a source file of the build is inside `<owner>`: the stb archives when
 // `vendor:stb` is imported, `box3d_linux_arm64.a` of a repository folder when its bindings are. Archives for other systems are left out by their names.
 NativeArchives :: proc(dependencies: string, roots: []string) -> []string {
-    data, error := os.read_entire_file(dependencies, context.temp_allocator)
-    if error != nil { return nil }
-    sources: [dynamic]string
-    sources.allocator = context.temp_allocator
-    text: string = string(data)
-    // "source_files": [ "path", ... ] : the quoted strings up to the closing bracket
-    if start := strings.index(text, "\"source_files\""); start >= 0 {
-        rest: string = text[start:]
-        if open := strings.index_byte(rest, '['); open >= 0 {
-            rest = rest[open + 1:]
-            end: int = strings.index_byte(rest, ']')
-            if end >= 0 { rest = rest[:end] }
-            for len(rest) > 0 {
-                a: int = strings.index_byte(rest, '"')
-                if a < 0 { break }
-                b: int = strings.index_byte(rest[a + 1:], '"')
-                if b < 0 { break }
-                path, _ := strings.replace_all(rest[a + 1:][:b], "\\\\", "/", context.temp_allocator)
-                path, _ = strings.replace_all(path, "\\", "/", context.temp_allocator)
-                append(&sources, path)
-                rest = rest[a + 1 + b + 1:]
-            }
-        }
-    }
+    sources: []string = DependencySources(dependencies)
     found: [dynamic]string
     found.allocator = context.temp_allocator
-    for root in roots { nativeArchivesIn(root, 0, sources[:], &found) }
+    for root in roots { nativeArchivesIn(root, 0, sources, &found) }
     return found[:]
 }
 

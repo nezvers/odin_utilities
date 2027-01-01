@@ -234,7 +234,7 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         files, inside := androidFiles(dir)
         result: cross.Android_Test = cross.AndroidTestPackage(link, dir, files = files, inside = inside)
         if result.passed {
-            fmt.printfln("ok   %-28s %s", dir, result.summary)
+            fmt.printfln("ok   %-28s %s (%s)", dir, result.summary, result.timing)
             passed += 1
             continue
         }
