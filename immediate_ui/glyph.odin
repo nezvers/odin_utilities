@@ -136,7 +136,7 @@ UiBindingField :: proc(ctx: ^Context, name: string, binding: ^Binding, pressed: 
     UiPushTag(ctx, "primary" if listening else "outline")
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, width, metrics.control_height), align = {x = .CENTER, y = .CENTER}, direction = .LEFT_TO_RIGHT},
+        layout = {size = widgetSize(size, width, UiControlHeight(ctx)), align = {x = .CENTER, y = .CENTER}, direction = .LEFT_TO_RIGHT},
         hit = {} if disabled else {.INTERACTIVE},
         draw = {kind = .BUTTON, name = "", font_size = metrics.font_size, flags = {.DISABLED} if disabled else {}},
     })

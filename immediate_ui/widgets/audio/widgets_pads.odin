@@ -56,7 +56,7 @@ UiRangeSlider :: proc(ctx: ^ui.Context, name: string, low: ^f32, high: ^f32, min
     flags: ui.Flags = {.DISABLED} if disabled else {}
     ui.ElementOpen(ctx, {
         id = id,
-        layout = {size = ui.widgetSize(size, metrics.control_width, metrics.control_height)},
+        layout = {size = ui.widgetSize(size, metrics.control_width, ui.UiControlHeight(ctx))},
         hit = {} if disabled else {.INTERACTIVE},
         cursor = .RESIZE_HORIZONTAL,
         draw = {

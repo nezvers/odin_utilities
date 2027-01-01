@@ -59,7 +59,7 @@ toggleStateMake :: proc(ctx: ^Context, id: Id, text: string, on: bool, size: Siz
     number: f32 = 1 if on else 0
     state: ToggleState = {
         widget = {
-            id = id, kind = .TOGGLE, name = text, size = size, fallback = {{}, Fit(ctx.style.metrics.control_height)}, disabled = disabled, flags = flags,
+            id = id, kind = .TOGGLE, name = text, size = size, fallback = {{}, Fit(UiControlHeight(ctx))}, disabled = disabled, flags = flags,
             value = number, actual = number, maximum = 1,
         },
         text = text,
@@ -107,7 +107,7 @@ RadioLayout :: proc(ctx: ^Context, s: ^RadioState) {
 radioStateMake :: proc(ctx: ^Context, id: Id, text: string, on: bool, size: Size, style: ^RadioStyle) -> RadioState {
     shared: ^RadioStyle = &ctx.style.parts.radio
     state: RadioState = {
-        widget = {id = id, kind = .RADIO, name = text, size = size, fallback = {{}, Fit(ctx.style.metrics.control_height)}, flags = {.ON} if on else {}},
+        widget = {id = id, kind = .RADIO, name = text, size = size, fallback = {{}, Fit(UiControlHeight(ctx))}, flags = {.ON} if on else {}},
         text = text,
         on = on,
         box = {base = &shared.box},
@@ -175,19 +175,19 @@ sliderStateMake :: proc(ctx: ^Context, widget: WidgetPart, style: ^SliderStyle) 
         label = {base = &shared.label},
         value = {base = &shared.value},
     }
-    state.widget.fallback = {Fit(metrics.control_width), Fit(metrics.control_height)}
+    state.widget.fallback = {Fit(metrics.control_width), Fit(UiControlHeight(ctx))}
     if style != nil {
         state.box.own, state.room.own, state.fill.own, state.grip.own, state.knob.own = &style.box, &style.room, &style.fill, &style.grip, &style.knob
         state.end.own, state.label.own, state.value.own = &style.end, &style.label, &style.value
     }
     knob: f32 = fixedOr(style.knob.width if style != nil else {}, shared.knob.width, 16)
-    height: f32 = widget.size.height.min if widget.size.height.kind == .FIXED else metrics.control_height
+    height: f32 = widget.size.height.min if widget.size.height.kind == .FIXED else UiControlHeight(ctx)
     margin: f32 = 0                                     // between the knob and the ends of the room
     if variant == .PLAIN {
         margin = 4
         state.label_text, state.value_text = widget.name, widget.text
     }
-    if height != metrics.control_height {
+    if height != UiControlHeight(ctx) {
         // a low or a high slider: the knob follows it
         fitting: f32 = max(height - 10, 8) if variant == .PLAIN else min(height, knob)
         if fitting != knob {
@@ -347,7 +347,7 @@ dropdownBox :: proc(ctx: ^Context, id: Id, name: string, text: string, size: Siz
         shared: ^DropdownStyle = &ctx.style.parts.dropdown
         state: DropdownState = {
             widget = {
-                id = id, kind = .DROPDOWN, name = name, text = text, size = size, fallback = {Fit(width), Fit(metrics.control_height)},
+                id = id, kind = .DROPDOWN, name = name, text = text, size = size, fallback = {Fit(width), Fit(UiControlHeight(ctx))},
                 disabled = disabled, no_focus = no_focus, flags = flags, value = 1 if open else 0,
             },
             text = text,
@@ -365,7 +365,7 @@ dropdownBox :: proc(ctx: ^Context, id: Id, name: string, text: string, size: Siz
     if no_focus && !disabled { hit += {.NO_FOCUS} }
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, width, metrics.control_height)},
+        layout = {size = widgetSize(size, width, UiControlHeight(ctx))},
         hit = hit,
         draw = {kind = .DROPDOWN, name = name, text = text, value = 1 if open else 0, font_size = metrics.font_size, flags = flags},
     })
@@ -403,7 +403,7 @@ TabLayout :: proc(ctx: ^Context, s: ^TabState) {
 tabStateMake :: proc(ctx: ^Context, id: Id, text: string, selected: bool, style: ^TabStyle) -> TabState {
     shared: ^TabStyle = &ctx.style.parts.tab
     state: TabState = {
-        widget = {id = id, kind = .TAB, name = text, fallback = {{}, Fixed(ctx.style.metrics.control_height)}, flags = {.SELECTED} if selected else {}},
+        widget = {id = id, kind = .TAB, name = text, fallback = {{}, Fixed(UiControlHeight(ctx))}, flags = {.SELECTED} if selected else {}},
         text = text,
         selected = selected,
         box = {base = &shared.box},
@@ -445,7 +445,7 @@ collapsingStateMake :: proc(ctx: ^Context, id: Id, text: string, open: bool, tre
     shared: ^CollapsingStyle = &ctx.style.parts.tree_node if tree else &ctx.style.parts.collapsing
     return {
         widget = {
-            id = id, kind = .COLLAPSING, name = text, fallback = {Grow(), Fixed(ctx.style.metrics.control_height)}, flags = {.OPEN} if open else {},
+            id = id, kind = .COLLAPSING, name = text, fallback = {Grow(), Fixed(UiControlHeight(ctx))}, flags = {.OPEN} if open else {},
             actual = 1 if tree else 0,
         },
         text = text,
@@ -491,7 +491,7 @@ menuStateMake :: proc(ctx: ^Context, id: Id, text: string, open: bool, top: bool
     shared: ^MenuStyle = &ctx.style.parts.menu if top else &ctx.style.parts.submenu
     state: MenuState = {
         widget = {
-            id = id, kind = .MENU, name = text, fallback = {{}, Fixed(metrics.control_height)}, disabled = !enabled, flags = {.OPEN} if open else {}, actual = 0 if top else 1,
+            id = id, kind = .MENU, name = text, fallback = {{}, Fixed(UiControlHeight(ctx))}, disabled = !enabled, flags = {.OPEN} if open else {}, actual = 0 if top else 1,
         },
         text = text,
         opens_beside = !top,
@@ -500,7 +500,7 @@ menuStateMake :: proc(ctx: ^Context, id: Id, text: string, open: bool, top: bool
         label = {base = &shared.label},
         arrow = {base = &shared.arrow},
     }
-    if !top { state.widget.fallback = {Grow(textWidth(ctx, text) + metrics.padding.x * 3), Fixed(metrics.control_height * 0.9)} }
+    if !top { state.widget.fallback = {Grow(textWidth(ctx, text) + metrics.padding.x * 3), Fixed(UiControlHeight(ctx, 0.9))} }
     // inside of a button tag the title is that button
     if top {
         if variant := buttonVariant(ctx); variant != .PLAIN && variant != .GHOST {
@@ -552,7 +552,7 @@ menuItemStateMake :: proc(ctx: ^Context, id: Id, text: string, shortcut: string,
     return {
         widget = {
             id = id, kind = .MENU_ITEM, name = text, text = shortcut, disabled = !enabled, flags = {.ON} if checked else {},
-            fallback = {Grow(textWidth(ctx, text) + textWidth(ctx, shortcut) + metrics.padding.x * 4), Fixed(metrics.control_height * 0.9)},
+            fallback = {Grow(textWidth(ctx, text) + textWidth(ctx, shortcut) + metrics.padding.x * 4), Fixed(UiControlHeight(ctx, 0.9))},
         },
         text = text,
         shortcut_text = shortcut,
@@ -595,7 +595,7 @@ windowTitle :: proc(ctx: ^Context, id: Id, text: string, no_focus: bool = false)
     if .WINDOW_TITLE in ctx.style.parts.kinds {
         shared: ^WindowTitleStyle = &ctx.style.parts.window_title
         state: WindowTitleState = {
-            widget = {id = id, kind = .WINDOW_TITLE, name = text, fallback = {Grow(), Fixed(metrics.control_height)}, no_focus = no_focus, flags = flags},
+            widget = {id = id, kind = .WINDOW_TITLE, name = text, fallback = {Grow(), Fixed(UiControlHeight(ctx))}, no_focus = no_focus, flags = flags},
             text = text,
             box = {base = &shared.box},
             label = {base = &shared.label},
@@ -605,7 +605,7 @@ windowTitle :: proc(ctx: ^Context, id: Id, text: string, no_focus: bool = false)
     }
     ElementOpen(ctx, {
         id = id,
-        layout = {size = {Grow(), Fixed(metrics.control_height)}},
+        layout = {size = {Grow(), Fixed(UiControlHeight(ctx))}},
         hit = {.INTERACTIVE, .NO_FOCUS} if no_focus else {.INTERACTIVE},
         draw = {kind = .WINDOW_TITLE, name = text, font_size = metrics.font_size, flags = flags},
     })

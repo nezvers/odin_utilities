@@ -169,7 +169,7 @@ UiPicker :: proc(ctx: ^ui.Context, name: string, open: ^bool, items: []PickerIte
             found: int = ui.completeFind(item.name, word) if word != "" else -1
             ui.ElementOpen(ctx, {
                 id = row_id,
-                layout = {size = {ui.Grow(), ui.Fixed(metrics.control_height)}, direction = .LEFT_TO_RIGHT, padding = ui.PaddingXY(metrics.padding.x, 0), align = {y = .CENTER}},
+                layout = {size = {ui.Grow(), ui.Fixed(ui.UiControlHeight(ctx))}, direction = .LEFT_TO_RIGHT, padding = ui.PaddingXY(metrics.padding.x, 0), align = {y = .CENTER}},
                 hit = {.INTERACTIVE, .NO_FOCUS},            // a click on a row leaves the focus in the field
                 draw = {kind = .DROPDOWN_ITEM, name = item.name, font_size = metrics.font_size, flags = {.SELECTED} if row == state.cursor else {}, value = f32(view), actual = f32(row), cursor = max(found, 0), anchor = max(found, 0) + len(word) if found >= 0 else 0},
             })

@@ -681,9 +681,8 @@ ButtonLayout :: proc(ctx: ^Context, s: ^ButtonState) {
 @(private)
 buttonStateMake :: proc(ctx: ^Context, id: Id, text: string, size: Size, disabled: bool, icon: Icon, style: ^ButtonStyle) -> ButtonState {
     shared: ^ButtonStyle = &ctx.style.parts.button[buttonVariant(ctx)]
-    metrics: ^Metrics = &ctx.style.metrics
     state: ButtonState = {
-        widget = {id = id, kind = .BUTTON, name = text, size = size, fallback = {{}, Fit(metrics.control_height)}, disabled = disabled},
+        widget = {id = id, kind = .BUTTON, name = text, size = size, fallback = {{}, Fit(UiControlHeight(ctx))}, disabled = disabled},
         text = text,
         icon = icon,
         box = {base = &shared.box},
@@ -691,7 +690,7 @@ buttonStateMake :: proc(ctx: ^Context, id: Id, text: string, size: Size, disable
         label = {base = &shared.label},
     }
     // an icon alone is a square
-    if icon != .NONE && text == "" { state.widget.fallback.width = Fixed(metrics.control_height) }
+    if icon != .NONE && text == "" { state.widget.fallback.width = Fixed(UiControlHeight(ctx)) }
     if style != nil { state.box.own, state.picture.own, state.label.own = &style.box, &style.icon, &style.label }
     return state
 }

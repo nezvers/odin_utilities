@@ -31,7 +31,7 @@ UiSwitch :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, dis
     width: f32 = track + (metrics.padding.x + textWidth(ctx, shown) if shown != "" else 0)
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, width, metrics.control_height)},
+        layout = {size = widgetSize(size, width, UiControlHeight(ctx))},
         hit = {} if disabled else {.INTERACTIVE},
         // `value` slides from 0 to 1 over a few frames, so the style can draw the knob on its way
         draw = {kind = .SWITCH, name = shown, value = UiAnimate(ctx, id, 1 if value^ else 0), actual = 1 if value^ else 0, ratio = track, font_size = metrics.font_size, flags = flags},
@@ -67,7 +67,7 @@ UiChip :: proc(ctx: ^Context, name: string, selected: bool, icon: Icon = .NONE, 
     flags: Flags = {}
     if selected { flags += {.SELECTED} }
     if disabled { flags += {.DISABLED} }
-    height: f32 = metrics.control_height * 0.82
+    height: f32 = UiControlHeight(ctx, 0.82)
     // a chosen chip shows a check mark before its name when it has no icon of its own
     mark: f32 = metrics.font_size + 4 if icon != .NONE || selected else 0
     ElementOpen(ctx, {
@@ -87,7 +87,7 @@ UiTag :: proc(ctx: ^Context, name: string, icon: Icon = .NONE) -> (clicked: bool
     interaction: Interaction = widgetBehavior(ctx, id)
     metrics: ^Metrics = &ctx.style.metrics
     shown: string = IdSplitName(name)
-    height: f32 = metrics.control_height * 0.82
+    height: f32 = UiControlHeight(ctx, 0.82)
     mark: f32 = metrics.font_size + 4 if icon != .NONE else 0
     cross: f32 = metrics.font_size + 6
     if interaction.clicked {
@@ -137,7 +137,7 @@ UiSegmented :: proc(ctx: ^Context, name: string, labels: []string, selected: ^in
         shown: string = IdSplitName(label)
         ElementOpen(ctx, {
             id = segment,
-            layout = {size = {Fixed(textWidth(ctx, shown) + metrics.padding.x * 2), Fixed(metrics.control_height - 6)}},
+            layout = {size = {Fixed(textWidth(ctx, shown) + metrics.padding.x * 2), Fixed(max(metrics.control_height - 6, ctx.tap_height))}},
             hit = {.INTERACTIVE},
             draw = {kind = .SEGMENT, name = shown, font_size = metrics.font_size, flags = {.SELECTED} if selected^ == i else {}},
         })
@@ -164,7 +164,7 @@ UiBreadcrumbs :: proc(ctx: ^Context, name: string, parts: []string, width: Sizin
         shown: string = IdSplitName(part)
         ElementOpen(ctx, {
             id = crumb,
-            layout = {size = {Fixed(textWidth(ctx, shown) + metrics.padding.x), Fixed(metrics.control_height * 0.82)}},
+            layout = {size = {Fixed(textWidth(ctx, shown) + metrics.padding.x), Fixed(UiControlHeight(ctx, 0.82))}},
             hit = {} if last else {.INTERACTIVE},
             draw = {kind = .BREADCRUMB, name = shown, font_size = metrics.font_size, flags = {.SELECTED} if last else {}},
         })

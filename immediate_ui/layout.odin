@@ -1426,7 +1426,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
         view: f32 = shown.w
         content_height: f32 = element.content_size.y
         if content_height > view + LAYOUT_EPSILON {
-            width: f32 = ctx.style.metrics.scrollbar_width
+            width: f32 = UiScrollbarWidth(ctx)
             range: f32 = content_height - view
             bar: DrawInfo = {
                 section = element.decl.draw.section,
@@ -1440,7 +1440,15 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
             // the bar takes the pointer (UiScroll drags with it): a little wider than it is drawn, so it is easy to catch
             if ctx.hit_count < len(ctx.hits) {
                 grab: f32 = larger(width, 14)
-                ctx.hits[ctx.hit_count] = {id = scrollbarId(element.id), rect = {shown.x + shown.z - grab, shown.y, grab, shown.w}, clip_rect = own_clip, kinds = {.INTERACTIVE, .NO_FOCUS}, root = root_id}
+                place: Rect = {shown.x + shown.z - grab, shown.y, grab, shown.w}
+                if ctx.tap_height > 0 {
+                    // for a finger only the thumb: a tap at the right end of a row is for the row
+                    thumb: f32 = clamp(larger(view * bar.ratio, width * 2), 0, view)
+                    high: f32 = clamp(larger(thumb, ctx.tap_height), 0, view)
+                    top: f32 = shown.y + (view - thumb) * bar.value + (thumb - high) * 0.5
+                    place = {shown.x + shown.z - TOUCH_BAR_GRAB, clamp(top, shown.y, shown.y + view - high), TOUCH_BAR_GRAB, high}
+                }
+                ctx.hits[ctx.hit_count] = {id = scrollbarId(element.id), draw_kind = .SCROLLBAR, rect = place, clip_rect = own_clip, kinds = {.INTERACTIVE, .NO_FOCUS}, root = root_id}
                 ctx.hit_count += 1
             }
         }

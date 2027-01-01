@@ -64,7 +64,7 @@ UiDropList :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
     if !state.open { return }
 
     // the size of the list: as high as the options, as high as the room on its side of the box when that is less (then it scrolls)
-    item_height: f32 = metrics.control_height
+    item_height: f32 = UiControlHeight(ctx)
     margin: f32 = 2
     edge: f32 = 4                                   // it keeps this far from the edge of the screen: its outline and its shadow are seen
     wanted: f32 = f32(len(options)) * item_height + margin * 2
@@ -75,7 +75,7 @@ UiDropList :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
     scrolls: bool = height < wanted
     widest: f32 = 0
     for option in options { widest = max(widest, textWidth(ctx, option)) }
-    list_width: f32 = max(widest + metrics.padding.x * 2 + (metrics.scrollbar_width + 2 if scrolls else 0) + margin * 2, max(state.rect.z, width))
+    list_width: f32 = max(widest + metrics.padding.x * 2 + (UiScrollbarWidth(ctx) + 2 if scrolls else 0) + margin * 2, max(state.rect.z, width))
     // joined at the left edge of the box, at the right edge when the list would leave the screen on the right
     right: bool = state.rect.x + list_width > ctx.screen.x - edge && state.rect.x + state.rect.z - list_width >= 0
     parent_point: AttachPoint = (.RIGHT_BOTTOM if right else .LEFT_BOTTOM) if below else (.RIGHT_TOP if right else .LEFT_TOP)

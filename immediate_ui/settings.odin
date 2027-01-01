@@ -18,6 +18,14 @@ Settings :: struct {
     drag_start_distance: f32,       // pixels the pointer moves from a press before it is a drag (drag and drop)
     drag_rest_distance: f32,        // pixels a drag may move and still stand still (UiDragRest)
     extend_modifier: Modifier,      // held with a click or an arrow it extends a selection of read text (Shift)
+    touch_size: TouchSize,          // when what is tapped gets the size of a finger (AUTO: after the first touch)
+    touch_height: f32,              // the least height of it then, in pixels of the layout: 44. A program that scales its measures by hand scales this one too
+}
+
+TouchSize :: enum u8 {
+    AUTO,       // after the first finger left the screen, until the mouse moves
+    ALWAYS,     // from the first frame: a device that has nothing but a touch screen, so that the layout does not grow under the first tap
+    NEVER,
 }
 
 // The defaults of every context (UiInit sets them)
@@ -28,6 +36,7 @@ SettingsDefault :: proc "contextless" () -> Settings {
         drag_start_distance = DRAG_START_DISTANCE,
         drag_rest_distance = DRAG_REST_DISTANCE,
         extend_modifier = .SHIFT,
+        touch_height = TOUCH_HEIGHT,
     }
 }
 

@@ -114,6 +114,7 @@ Context :: struct {
     hover_scroll: Id,               // the scrolling container the wheel is for
     hover_kind: StyleKind,          // what the hovered element draws
     touch: Touch,                   // the finger: see touch.odin
+    tap_height: f32,                // the least height of what is tapped in this frame, 0 with a mouse (UiControlHeight)
     pointer_over_ui: bool,          // the pointer is over something of the ui: a game should not take the click
     active: Id,                     // the widget that holds the mouse press
     focus: Id,                      // the widget that gets the keyboard, the gamepad and the navigation (see nav.odin)
@@ -238,6 +239,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
         ctx.active = 0
     }
     touchUpdate(ctx)
+    touchSizeUpdate(ctx)
 
     // the default actions of this frame move the focus before any widget is declared, so the widgets of this frame see it
     ctx.cancel_pending = .CANCEL in input.actions || .ESCAPE in input.keys

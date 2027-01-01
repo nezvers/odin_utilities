@@ -40,7 +40,7 @@ collapsingBegin :: proc(ctx: ^Context, name: string, default_open: bool, tree: b
     } else {
         ElementOpen(ctx, {
             id = id,
-            layout = {size = {Grow(), Fixed(metrics.control_height)}},
+            layout = {size = {Grow(), Fixed(UiControlHeight(ctx))}},
             hit = {.INTERACTIVE},
             draw = {kind = .COLLAPSING, name = IdSplitName(name), actual = 1 if tree else 0, font_size = metrics.font_size, flags = flags},
         })
@@ -133,7 +133,7 @@ UiRadio :: proc(ctx: ^Context, name: string, value: ^int, option: int, size: Siz
     }
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, metrics.control_height + metrics.padding.x + textWidth(ctx, shown), metrics.control_height)},
+        layout = {size = widgetSize(size, metrics.control_height + metrics.padding.x + textWidth(ctx, shown), UiControlHeight(ctx))},
         hit = {.INTERACTIVE},
         draw = {kind = .RADIO, name = shown, font_size = metrics.font_size, flags = {.ON} if value^ == option else {}},
     })
@@ -146,11 +146,10 @@ UiSelectable :: proc(ctx: ^Context, name: string, selected: bool, size: Size = {
     id: Id = UiId(ctx, name)
     _ = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
-    metrics: ^Metrics = &ctx.style.metrics
     flags: Flags = {}
     if selected { flags += {.SELECTED} }
     if disabled { flags += {.DISABLED} }
-    row: Size = {size.width if size.width != {} else Grow(), size.height if size.height != {} else Fixed(metrics.control_height * 0.85)}
+    row: Size = {size.width if size.width != {} else Grow(), size.height if size.height != {} else Fixed(UiControlHeight(ctx, 0.85))}
     listRow(ctx, id, .SELECTABLE, IdSplitName(name), row, flags, disabled = disabled, style = style)
     return interaction.clicked
 }
@@ -158,7 +157,7 @@ UiSelectable :: proc(ctx: ^Context, name: string, selected: bool, size: Size = {
 // A box with a column of selectable rows that scrolls: `selected` is the index chosen, `visible_items` is how many rows are shown
 UiListBox :: proc(ctx: ^Context, name: string, items: []string, selected: ^int, visible_items: int = 5) -> (changed: bool) {
     metrics: ^Metrics = &ctx.style.metrics
-    height: f32 = (metrics.control_height * 0.85 + metrics.gap) * f32(visible_items) + metrics.gap * 2
+    height: f32 = (UiControlHeight(ctx, 0.85) + metrics.gap) * f32(visible_items) + metrics.gap * 2
     if UiScroll(ctx, name, {Fixed(metrics.control_width * 1.4), Fixed(height)}, {padding = PaddingAll(4), gap = 2}) {
         // type-ahead: a letter moves the focus to the next item that starts with it (after the focused one, wrapping), like in a dropdown
         typed: MenuTypeAhead
@@ -207,7 +206,7 @@ UiTabBar :: proc(ctx: ^Context, name: string, labels: []string, selected: ^int, 
         }
         ElementOpen(ctx, {
             id = tab,
-            layout = {size = {Fit(textWidth(ctx, shown) + metrics.padding.x * 2), Fixed(metrics.control_height)}},
+            layout = {size = {Fit(textWidth(ctx, shown) + metrics.padding.x * 2), Fixed(UiControlHeight(ctx))}},
             hit = {.INTERACTIVE},
             draw = {kind = .TAB, name = shown, font_size = metrics.font_size, flags = {.SELECTED} if selected^ == i else {}},
         })
@@ -241,7 +240,7 @@ UiArrowButton :: proc(ctx: ^Context, name: string, direction: Direction, repeat:
     metrics: ^Metrics = &ctx.style.metrics
     ElementOpen(ctx, {
         id = id,
-        layout = {size = {Fixed(metrics.control_height), Fixed(metrics.control_height)}},
+        layout = {size = {Fixed(UiControlHeight(ctx)), Fixed(UiControlHeight(ctx))}},
         hit = {.INTERACTIVE},
         draw = {kind = .ARROW, name = IdSplitName(name), actual = f32(int(direction)), font_size = metrics.font_size},
     })
@@ -286,7 +285,7 @@ dragBox :: proc(ctx: ^Context, id: Id, value: ^f32, speed: f32, minimum: f32, ma
     flags: Flags = {.DISABLED} if disabled else {}
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, metrics.control_width, metrics.control_height)},
+        layout = {size = widgetSize(size, metrics.control_width, UiControlHeight(ctx))},
         hit = {} if disabled else {.INTERACTIVE},
         cursor = .RESIZE_HORIZONTAL,
         draw = {
@@ -349,7 +348,7 @@ UiInputInt :: proc(ctx: ^Context, name: string, value: ^int, step: int = 1) -> (
     ElementOpen(ctx, {id = id, layout = {direction = .LEFT_TO_RIGHT, gap = 2, align = {y = .CENTER}}})
     if UiArrowButton(ctx, "-##minus", .LEFT, true) { value^ -= step; changed = true }
     ElementOpen(ctx, {
-        layout = {size = {Fixed(metrics.control_width * 0.5), Fixed(metrics.control_height)}},
+        layout = {size = {Fixed(metrics.control_width * 0.5), Fixed(UiControlHeight(ctx))}},
         draw = {kind = .TEXT_FIELD, text = UiFormat(ctx, "%d", value^), font_size = metrics.font_size},
     })
     ElementClose(ctx)
@@ -365,7 +364,7 @@ UiInputFloat :: proc(ctx: ^Context, name: string, value: ^f32, step: f32 = 0.1, 
     ElementOpen(ctx, {id = id, layout = {direction = .LEFT_TO_RIGHT, gap = 2, align = {y = .CENTER}}})
     if UiArrowButton(ctx, "-##minus", .LEFT, true) { value^ -= step; changed = true }
     ElementOpen(ctx, {
-        layout = {size = {Fixed(metrics.control_width * 0.5), Fixed(metrics.control_height)}},
+        layout = {size = {Fixed(metrics.control_width * 0.5), Fixed(UiControlHeight(ctx))}},
         draw = {kind = .TEXT_FIELD, text = UiFormat(ctx, format, value^), font_size = metrics.font_size},
     })
     ElementClose(ctx)
@@ -424,7 +423,7 @@ UiColorEdit3 :: proc(ctx: ^Context, name: string, color: ^[3]f32) -> (changed: b
         if dragBox(ctx, IdFromIndex(u32(channel), id), &color[channel], 0.005, 0, 1, "%.2f", {Fixed(metrics.control_width * 0.4), {}}, false) { changed = true }
     }
     ElementOpen(ctx, {
-        layout = {size = {Fixed(metrics.control_height), Fixed(metrics.control_height)}},
+        layout = {size = {Fixed(UiControlHeight(ctx)), Fixed(UiControlHeight(ctx))}},
         draw = {kind = .SWATCH, color = colorBytes(color^)},
     })
     ElementClose(ctx)
@@ -509,9 +508,8 @@ tooltipBox :: proc(ctx: ^Context, text: string) {
 // The strip of a menu bar: UiMenu entries go in it
 @(deferred_in = UiMenuBarEnd)
 UiMenuBar :: proc(ctx: ^Context) -> bool {
-    metrics: ^Metrics = &ctx.style.metrics
     return ElementOpen(ctx, {
-        layout = {size = {Grow(), Fixed(metrics.control_height)}, direction = .LEFT_TO_RIGHT, padding = PaddingXY(4, 2), gap = 2, align = {y = .CENTER}},
+        layout = {size = {Grow(), Fixed(UiControlHeight(ctx))}, direction = .LEFT_TO_RIGHT, padding = PaddingXY(4, 2), gap = 2, align = {y = .CENTER}},
         draw = {kind = .MENU_BAR},
     })
 }
@@ -566,7 +564,7 @@ UiMenu :: proc(ctx: ^Context, name: string, enabled: bool = true) -> bool {
     } else {
         ElementOpen(ctx, {
             id = id,
-            layout = {size = {width, Fixed(metrics.control_height * (1.0 if top else 0.9))}},
+            layout = {size = {width, Fixed(UiControlHeight(ctx, 1.0 if top else 0.9))}},
             hit = {} if !enabled else {.INTERACTIVE},
             draw = {kind = .MENU, name = shown, actual = 0 if top else 1, font_size = metrics.font_size, flags = flags},
         })
@@ -708,7 +706,7 @@ UiMenuItem :: proc(ctx: ^Context, name: string, shortcut: string = "", checked: 
     }
     ElementOpen(ctx, {
         id = id,
-        layout = {size = {Grow(textWidth(ctx, shown) + textWidth(ctx, shortcut) + metrics.padding.x * 4), Fixed(metrics.control_height * 0.9)}},
+        layout = {size = {Grow(textWidth(ctx, shown) + textWidth(ctx, shortcut) + metrics.padding.x * 4), Fixed(UiControlHeight(ctx, 0.9))}},
         hit = {} if !enabled else {.INTERACTIVE},
         draw = {kind = .MENU_ITEM, name = shown, text = shortcut, font_size = metrics.font_size, flags = flags},
     })

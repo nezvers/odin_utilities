@@ -44,7 +44,7 @@ virtualOpen :: proc(ctx: ^Context, id: Id, list: ^VirtualList, count: int, row_h
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id)
     metrics: ^Metrics = &ctx.style.metrics
-    height: f32 = max(row_height, 1)
+    height: f32 = max(row_height, 1 if list.text else ctx.tap_height, 1)        // rows that are only read are not tapped
     list.row_height, list.count, list.row_width = height, count, content_width
     list.changed, list.activated = false, false
     list.hover = VIRTUAL_NONE
@@ -253,7 +253,7 @@ UiTable :: proc(ctx: ^Context, name: string, table: ^Table, count: int, row_heig
     // the widths of this frame: the columns, the last one wider when it fills the room (from the last frame); the table scrolls sideways when they are more than the room
     body: ^WidgetState = stateFind(ctx, id)
     scroll_x: f32 = body.scroll.x if body != nil else 0
-    room: f32 = body.rect.z - metrics.scrollbar_width if body != nil else 0
+    room: f32 = body.rect.z - UiScrollbarWidth(ctx) if body != nil else 0
     table.content_width = 0
     for i in 0 ..< table.column_count {
         column: ^TableColumn = &table.columns[i]
@@ -269,7 +269,7 @@ UiTable :: proc(ctx: ^Context, name: string, table: ^Table, count: int, row_heig
         id = IdFromString("table", id),
         layout = {size = {size.width if size.width != {} else Grow(), size.height if size.height != {} else Grow()}, direction = .TOP_TO_BOTTOM},
     })
-    ElementOpen(ctx, {layout = {size = {Grow(), Fixed(metrics.control_height)}}, clip = {horizontal = true, cut = true, offset = {scroll_x, 0}}})
+    ElementOpen(ctx, {layout = {size = {Grow(), Fixed(UiControlHeight(ctx))}}, clip = {horizontal = true, cut = true, offset = {scroll_x, 0}}})
     ElementOpen(ctx, {layout = {size = {Fixed(table.content_width), Grow()}, direction = .LEFT_TO_RIGHT}})
     for place in 0 ..< table.column_count {
         i: int = table.order[place] if table.reorderable else place
@@ -328,7 +328,7 @@ UiTable :: proc(ctx: ^Context, name: string, table: ^Table, count: int, row_heig
     ElementClose(ctx)
     ElementClose(ctx)
     tableReorder(ctx, table, id)
-    fixed_body: f32 = size.height.min - metrics.control_height if size.height.kind == .FIXED else 0
+    fixed_body: f32 = size.height.min - UiControlHeight(ctx) if size.height.kind == .FIXED else 0
     if table.cells && table.column_count > 0 {
         table.cell = clamp(table.cell, 0, table.column_count - 1)
         place: int
@@ -418,7 +418,6 @@ UiTableEnd :: proc(ctx: ^Context, name: string, table: ^Table, count: int, row_h
     id: Id = table.body_id
     body: ^WidgetState = stateFind(ctx, id)
     if body != nil && body.rect.z > 0 && table.content_width > body.rect.z + 0.5 {
-        metrics: ^Metrics = &ctx.style.metrics
         bar_id: Id = IdFromString("sideways", id)
         bar_state: ^WidgetState = stateGet(ctx, bar_id)
         bar: Interaction = widgetBehavior(ctx, bar_id)
@@ -426,7 +425,7 @@ UiTableEnd :: proc(ctx: ^Context, name: string, table: ^Table, count: int, row_h
         limit: f32 = table.content_width - body.rect.z
         ratio: f32 = clamp(body.rect.z / table.content_width, 0, 1)
         track: Rect = bar_state.rect
-        thumb: f32 = max(track.z * ratio, metrics.scrollbar_width * 2)
+        thumb: f32 = max(track.z * ratio, UiScrollbarWidth(ctx) * 2)
         free: f32 = track.z - thumb
         if bar.pressed && (ctx.input.mouse_down || ctx.input.mouse_released) && free > 0 {
             if ctx.input.mouse_pressed {
@@ -438,7 +437,7 @@ UiTableEnd :: proc(ctx: ^Context, name: string, table: ^Table, count: int, row_h
         }
         ElementOpen(ctx, {
             id = bar_id,
-            layout = {size = {Grow(), Fixed(metrics.scrollbar_width + 2)}},
+            layout = {size = {Grow(), Fixed(UiScrollbarWidth(ctx) + 2)}},
             hit = {.INTERACTIVE, .NO_FOCUS},
             draw = {kind = .SCROLLBAR, actual = 1, value = clamp(-body.scroll.x / limit, 0, 1), ratio = ratio},
         })

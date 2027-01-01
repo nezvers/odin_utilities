@@ -87,7 +87,7 @@ UiDateField :: proc(ctx: ^ui.Context, name: string, date: ^Date, size: ui.Size =
     text: string = ui.UiFormat(ctx, "%02d/%02d/%04d", date.day, date.month, date.year)
     ui.ElementOpen(ctx, {
         id = id,
-        layout = {size = ui.widgetSize(size, ui.textWidth(ctx, text) + metrics.padding.x * 2 + metrics.control_height, metrics.control_height)},
+        layout = {size = ui.widgetSize(size, ui.textWidth(ctx, text) + metrics.padding.x * 2 + metrics.control_height, ui.UiControlHeight(ctx))},
         hit = {} if disabled else {.INTERACTIVE},
         draw = {kind = .DROPDOWN, name = ui.IdSplitName(name), text = text, icon = .CALENDAR, font_size = metrics.font_size, flags = flags},
     })
@@ -96,7 +96,7 @@ UiDateField :: proc(ctx: ^ui.Context, name: string, date: ^Date, size: ui.Size =
     if !state.open { return }
 
     shown: Date = {year = state.cursor / 12, month = state.cursor % 12 + 1, day = 1}
-    cell: f32 = metrics.control_height
+    cell: f32 = ui.UiControlHeight(ctx)
     _ = ui.stateGet(ctx, popup_id)
     ui.ElementOpen(ctx, {
         id = popup_id,

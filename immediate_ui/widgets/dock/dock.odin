@@ -435,10 +435,10 @@ dockBuild :: proc(ctx: ^ui.Context, dock: ^Dock, node_index: int, dock_id: ui.Id
             layout = {size = size, direction = .LEFT_TO_RIGHT if horizontal else .TOP_TO_BOTTOM},
             clip = {horizontal = true, vertical = true, cut = true},
         })
-        if extent > 0 { node.ratio = clamp(node.ratio, DOCK_MIN_SIZE / extent, max((extent - ui.SPLITTER_THICKNESS - DOCK_MIN_SIZE) / extent, DOCK_MIN_SIZE / extent)) }
+        if extent > 0 { node.ratio = clamp(node.ratio, DOCK_MIN_SIZE / extent, max((extent - ui.UiSplitterThickness(ctx) - DOCK_MIN_SIZE) / extent, DOCK_MIN_SIZE / extent)) }
         first: ui.SizingAxis = ui.Percent(node.ratio)
         first.min = DOCK_MIN_SIZE
-        second: ui.SizingAxis = ui.Percent(max(1 - node.ratio - ui.SPLITTER_THICKNESS / extent, 0)) if extent > 0 else ui.Grow(DOCK_MIN_SIZE)
+        second: ui.SizingAxis = ui.Percent(max(1 - node.ratio - ui.UiSplitterThickness(ctx) / extent, 0)) if extent > 0 else ui.Grow(DOCK_MIN_SIZE)
         dockBuild(ctx, dock, node.first, dock_id, {first, ui.Grow()} if horizontal else {ui.Grow(), first}, content, user)
         dockHandle(ctx, dock, node, node_id, extent)
         dockBuild(ctx, dock, node.second, dock_id, {second, ui.Grow()} if horizontal else {ui.Grow(), second}, content, user)
@@ -464,7 +464,7 @@ dockBuild :: proc(ctx: ^ui.Context, dock: ^Dock, node_index: int, dock_id: ui.Id
         shown: string = DockPanelName(dock, panel)
         ui.ElementOpen(ctx, {
             id = tab,
-            layout = {size = {ui.Fit(ui.textWidth(ctx, shown) + metrics.padding.x * 2), ui.Fixed(metrics.control_height)}},
+            layout = {size = {ui.Fit(ui.textWidth(ctx, shown) + metrics.padding.x * 2), ui.Fixed(ui.UiControlHeight(ctx))}},
             hit = {.INTERACTIVE},
             draw = {kind = .TAB, name = shown, font_size = metrics.font_size, flags = {.SELECTED} if node.active == i else {}},
         })
@@ -479,7 +479,7 @@ dockBuild :: proc(ctx: ^ui.Context, dock: ^Dock, node_index: int, dock_id: ui.Id
             if close.clicked { dock.pending = {panel = panel, index = -1, close = true} }
             ui.ElementOpen(ctx, {
                 id = close_id,
-                layout = {size = {ui.Fixed(metrics.control_height * 0.7), ui.Fixed(metrics.control_height)}},
+                layout = {size = {ui.Fixed(ui.UiControlHeight(ctx, 0.7)), ui.Fixed(ui.UiControlHeight(ctx))}},
                 hit = {.INTERACTIVE},
                 draw = {kind = .BUTTON, name = "x", font_size = metrics.font_size},
             })
@@ -541,7 +541,7 @@ dockHandle :: proc(ctx: ^ui.Context, dock: ^Dock, node: ^DockNode, node_id: ui.I
         } else {
             shown: f32 = node.ratio * extent
             wanted: f32 = shown + (ctx.input.mouse_position[axis] - state.drag[axis])
-            applied: f32 = clamp(wanted, DOCK_MIN_SIZE, max(extent - ui.SPLITTER_THICKNESS - DOCK_MIN_SIZE, DOCK_MIN_SIZE))
+            applied: f32 = clamp(wanted, DOCK_MIN_SIZE, max(extent - ui.UiSplitterThickness(ctx) - DOCK_MIN_SIZE, DOCK_MIN_SIZE))
             state.drag[axis] += applied - shown
             node.ratio = clamp(applied / extent, ui.SPLIT_RATIO_MIN, 1 - ui.SPLIT_RATIO_MIN)
             dock.serial += 1
@@ -552,7 +552,7 @@ dockHandle :: proc(ctx: ^ui.Context, dock: ^Dock, node: ^DockNode, node_id: ui.I
     if interaction.pressed { flags += {.PRESSED} }
     ui.ElementOpen(ctx, {
         id = id,
-        layout = {size = {ui.Fixed(ui.SPLITTER_THICKNESS), ui.Grow()} if horizontal else {ui.Grow(), ui.Fixed(ui.SPLITTER_THICKNESS)}},
+        layout = {size = {ui.Fixed(ui.UiSplitterThickness(ctx)), ui.Grow()} if horizontal else {ui.Grow(), ui.Fixed(ui.UiSplitterThickness(ctx))}},
         hit = {.INTERACTIVE},
         cursor = .RESIZE_HORIZONTAL if horizontal else .RESIZE_VERTICAL,
         draw = {kind = .SPLITTER, name = "dock", actual = f32(node.direction), flags = flags, font_size = ctx.style.metrics.font_size},
@@ -593,7 +593,7 @@ dockFloating :: proc(ctx: ^ui.Context, dock: ^Dock, panel: int, dock_id: ui.Id, 
     if old_size != entry.float_size || old_position != entry.float_position { dock.serial += 1 }
     ui.ElementOpen(ctx, {
         id = title_id,
-        layout = {size = {ui.Grow(), ui.Fixed(metrics.control_height)}, direction = .LEFT_TO_RIGHT, align = {y = .CENTER}},
+        layout = {size = {ui.Grow(), ui.Fixed(ui.UiControlHeight(ctx))}, direction = .LEFT_TO_RIGHT, align = {y = .CENTER}},
         hit = {.INTERACTIVE, .NO_FOCUS},
         draw = {kind = .WINDOW_TITLE, name = DockPanelName(dock, panel), font_size = metrics.font_size},
     })
@@ -606,7 +606,7 @@ dockFloating :: proc(ctx: ^ui.Context, dock: ^Dock, panel: int, dock_id: ui.Id, 
         if close.clicked { dock.pending = {panel = panel, index = -1, close = true} }
         ui.ElementOpen(ctx, {
             id = close_id,
-            layout = {size = {ui.Fixed(metrics.control_height * 0.7), ui.Fixed(metrics.control_height)}},
+            layout = {size = {ui.Fixed(ui.UiControlHeight(ctx, 0.7)), ui.Fixed(ui.UiControlHeight(ctx))}},
             hit = {.INTERACTIVE},
             draw = {kind = .BUTTON, name = "x", font_size = metrics.font_size},
         })

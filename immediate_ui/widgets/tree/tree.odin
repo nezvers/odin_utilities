@@ -411,7 +411,7 @@ treeRowOf :: proc(view: ^TreeView, handle: TreeHandle) -> int {
 // The tree as a list of rows with arrows. `row_height` 0: the control height of the style.
 UiTree :: proc(ctx: ^ui.Context, name: string, tree: ^Tree, view: ^TreeView, size: ui.Size = {}, row_height: f32 = 0) {
     metrics: ^ui.Metrics = &ctx.style.metrics
-    height: f32 = row_height if row_height > 0 else metrics.control_height
+    height: f32 = row_height if row_height > 0 else ui.UiControlHeight(ctx)
     id: ui.Id = ui.UiId(ctx, name)
     view.changed, view.activated, view.toggled, view.moved, view.renamed, view.context_node = false, false, {}, {}, {}, {}
     view.moved_count = 0

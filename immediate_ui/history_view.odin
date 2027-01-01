@@ -24,7 +24,7 @@ HistoryLabelProc :: proc(user: rawptr, index: int) -> string
 UiHistoryList :: proc(ctx: ^Context, name: string, count: int, current: int, label_of: HistoryLabelProc, user: rawptr, visible_rows: int = 8, size: Size = {}) -> (clicked: int) {
     clicked = -1
     metrics: ^Metrics = &ctx.style.metrics
-    row_height: f32 = metrics.control_height * 0.85
+    row_height: f32 = UiControlHeight(ctx, 0.85)
     height: f32 = (row_height + 2) * f32(visible_rows) + 8
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)

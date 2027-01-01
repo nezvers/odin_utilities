@@ -49,7 +49,7 @@ UiScrollBar :: proc(ctx: ^Context, name: string, offset: ^f32, content: f32, vis
             changed = set(offset, offset^ - ctx.input.wheel.y * visible * 0.1, max_offset) || changed
         }
     }
-    thickness: f32 = SCROLL_BAR_THICKNESS
+    thickness: f32 = touchOr(ctx, SCROLL_BAR_THICKNESS, TOUCH_SPLITTER)
     flags: Flags = {.DISABLED} if disabled || max_offset <= 0 else {}
     ElementOpen(ctx, {
         id = id,
