@@ -17,6 +17,7 @@ Android_Test :: struct {
     passed:  bool,
     summary: string,    // "Finished 26 tests in ..." or why it did not finish
     output:  string,    // the last lines the program printed, or the build errors
+    timing:  string,    // where the time went: "build 12.3 s, copy 1.1 s, run 0.4 s" ("kept" for a build that was not made again)
 }
 
 // The folder of a downloadable tool: found, else fetched (pinned version, checked hash). "" folder and the reason when that cannot be done.
@@ -67,9 +68,11 @@ AndroidTestPackage :: proc(link: Termux_Link, package_: string, seconds := 600, 
     root, root_problem := AndroidOdinRoot(link.dir, LinuxArmRoot(link.dir))
     if root_problem != "" { return {output = root_problem, summary = "no Odin root for ARM64"} }
     cwd, _ := os.get_working_directory(context.temp_allocator)
-    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), tests = true, odin_flags = {"-strict-style", "-vet"}, odin_root = root,
+    started: time.Tick = time.tick_now()
+    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), tests = true, odin_flags = {"-strict-style", "-vet"}, odin_root = root, cache = true,
         archive_roots = {fmt.tprintf("%s/vendor", root), cwd}, out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone", tmp, ProjectName(package_))})
     if path == "" { return {output = text, summary = "does not build"} }
+    built_at: time.Tick = time.tick_now()
     remote: string = fmt.tprintf("%s/%s_test", ANDROID_TESTS_FOLDER, ProjectName(package_))
     if copied, ok := TermuxPut(link, path, remote); !ok { return {built = true, summary = "copy failed", output = copied} }
     command: string = fmt.tprintf("chmod +x %s && timeout %d grun ./%s 2>&1 | tail -n 40; rm -f %s", remote, seconds, remote, remote)
@@ -77,9 +80,11 @@ AndroidTestPackage :: proc(link: Termux_Link, package_: string, seconds := 600, 
         if problem := AndroidPutFiles(link, ProjectName(package_), files); problem != "" { return {built = true, summary = "its files were not copied", output = problem} }
         command = fmt.tprintf("chmod +x %s && %s && timeout %d grun \"$HOME/%s\" 2>&1 | tail -n 40; cd \"$HOME\"; rm -f %s", remote, AndroidFilesPlace(package_ if inside else ""), seconds, remote, remote)
     }
+    copied_at: time.Tick = time.tick_now()
     output, ok := TermuxRun(link, command, time.Duration(seconds + 60) * time.Second)
     summary: string = TestSummary(output)
-    return {built = true, passed = ok && strings.contains(summary, "successful"), summary = summary if summary != "" else "did not finish", output = output}
+    timing: string = fmt.tprintf("build %.1f s, copy and files %.1f s, run %.1f s", time.duration_seconds(time.tick_diff(started, built_at)), time.duration_seconds(time.tick_diff(built_at, copied_at)), time.duration_seconds(time.tick_since(copied_at)))
+    return {built = true, passed = ok && strings.contains(summary, "successful"), summary = summary if summary != "" else "did not finish", output = output, timing = timing}
 }
 
 // A program of the repository built for the phone and left in Termux's temporary folder as `<name>`: a script that starts `<name>.bin` with grun, so a test that starts it by path

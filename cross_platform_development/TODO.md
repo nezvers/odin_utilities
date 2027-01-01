@@ -14,7 +14,8 @@ Every task about the phone is in this list (written down 2026-12-31, most valuab
 - [x] (medium) A swipe drags the square of `drag_drop` on the phone (found by colour, checked by how far it moved).
 - [ ] (medium) More touch tests on pages with a scroll, a slider or a map (`immediate_ui`, `file_browser`, `tilemap`): they need a place the picture tells, as the menu and the green square have; or the page reports what it received. Pinches are out of reach without root (one finger only through `input`).
 - [ ] (medium) The phone as a second network for peer to peer tests: a page on the computer and one in the phone's Firefox over Wi-Fi (WebRTC, `peer_to_peer`). Needs a rendezvous server both can reach.
-- [ ] (medium) Faster phone test runs: a full run is about 35 minutes of unit tests and about 3 hours of demos. Cache the ARM64 builds by source hash and skip what did not change.
+- [x] (medium) Faster phone test runs: the ARM64 test builds are kept by a hash of their sources (`build_cache.odin`); the line of each package says where the time went.
+- [ ] (medium) Faster phone test runs, the rest: every package still pays about 2 s to copy and 2 s to start a run over ssh and `grun`; run several packages in one ssh session, and skip the demo scripts whose sources did not change (the demos take about 3 hours of a full run).
 - [ ] (low) Set up a second phone from nothing, to prove the setup steps and the docs (only one phone has been through them).
 - [ ] (later) A hardware GPU path for the demos (they draw with software OpenGL, so 3D scripts are slow): Mesa has no driver for this phone's Mali and Odin has no Android app target. Large and uncertain.
 - [ ] (low) The first run screens of Firefox are closed by `AndroidFirefoxFirstRun` (known words, else the lowest wide button): tried in English only; try a phone set to another language.
