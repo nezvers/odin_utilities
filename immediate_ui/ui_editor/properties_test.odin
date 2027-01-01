@@ -174,6 +174,76 @@ test_an_element_that_is_not_on_the_canvas_has_the_same_styles :: proc(t: ^testin
     testing.expect_value(t, checked, 18)
 }
 
+@(private = "file")
+HIDDEN :: `package p
+Item :: struct { name: string, on: bool }
+S :: struct { a: bool, b: bool, items: []Item }
+//ui:layout
+L :: proc(ctx: ^ui.Context, s: ^S) {
+    if s.a {
+        ui.UiText(ctx, "first", "first")
+        if s.b { ui.UiText(ctx, "inner", "inner") } else { ui.UiText(ctx, "inner_else", "inner_else") }
+    } else {
+        ui.UiText(ctx, "other", "other")
+    }
+    for item, i in s.items {
+        ui.UiText(ctx, ui.UiFormat(ctx, "item%d", i), item.name)
+        if item.on { ui.UiText(ctx, ui.UiFormat(ctx, "on%d", i), "on") }
+    }
+}
+`
+
+// The editor shows an element whose condition is false while it is selected: what is around it is as it would be then, and the state is not touched
+@(test)
+test_a_hidden_element_can_be_shown :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(HIDDEN, "L")
+    defer benchFree(bench)
+    texts :: proc(bench: ^Bench, label: string) -> string {
+        bench.interpreter.forced = NODE_NONE
+        for &node, i in bench.document.nodes {
+            if label != "" && node.call != nil && strings.contains(SpanText(bench.document, spanOf(node.call.expr_base)), label) { bench.interpreter.forced = i }
+        }
+        show(bench)
+        list: [dynamic]string = make([dynamic]string, context.temp_allocator)
+        for element in bench.ctx.elements[:bench.ctx.element_count] { if element.is_text { append(&list, element.text.text) } }
+        return strings.join(list[:], ",", context.temp_allocator)
+    }
+    hiddenKind :: proc(bench: ^Bench) -> NodeKind {
+        return bench.document.nodes[bench.interpreter.forced_hidden].kind if bench.interpreter.forced_hidden != NODE_NONE else .ROOT
+    }
+    StateSet(&bench.interpreter, "items", SampleList{0})
+    testing.expect_value(t, texts(bench, ""), "other")
+    testing.expect_value(t, texts(bench, `"first"`), "first,inner_else")
+    testing.expect_value(t, hiddenKind(bench), NodeKind.BRANCH)
+    testing.expect_value(t, texts(bench, `"inner"`), "first,inner")
+    // one that is there anyway changes nothing
+    testing.expect_value(t, texts(bench, `"other"`), "other")
+    testing.expect_value(t, hiddenKind(bench), NodeKind.ROOT)
+    // an empty list shows one element
+    testing.expect_value(t, texts(bench, `"item%d"`), "other,Name")
+    testing.expect_value(t, hiddenKind(bench), NodeKind.LOOP)
+    testing.expect_value(t, texts(bench, `"on%d"`), "other,Name,on")
+    testing.expect_value(t, bench.interpreter.problem, "")
+
+    StateSet(&bench.interpreter, "a", true)
+    StateSet(&bench.interpreter, "b", true)
+    testing.expect_value(t, texts(bench, `"other"`), "other")
+    testing.expect_value(t, hiddenKind(bench), NodeKind.OTHERWISE)
+    testing.expect_value(t, texts(bench, `"inner_else"`), "first,inner_else")
+    testing.expect_value(t, texts(bench, ""), "first,inner")
+
+    // in a list only the last element gives way, and none when one has it by itself
+    StateSet(&bench.interpreter, "a", false)
+    StateSet(&bench.interpreter, "items", SampleList{2})
+    SampleMake(&bench.interpreter)
+    testing.expect_value(t, texts(bench, `"on%d"`), "other,Name,Name,on")
+    StateSet(&bench.interpreter, "items[0].on", true)
+    testing.expect_value(t, texts(bench, `"on%d"`), "other,Name,on,Name")
+    testing.expect_value(t, hiddenKind(bench), NodeKind.ROOT)
+    on, _ := bench.interpreter.state["items[1].on"].(bool)
+    testing.expect(t, !on)
+}
+
 @(test)
 test_a_property_is_set_reset_and_set_to_zero :: proc(t: ^testing.T) {
     bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")

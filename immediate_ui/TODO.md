@@ -184,6 +184,8 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] Several elements get one shared style, and some of them one of their own again
 - [x] A style is chosen from a list by its name, and renamed everywhere
 - [x] The section Style for elements that are not on the canvas (their condition is false)
+- [x] Show a hidden element on the canvas while it is selected, without changing the sample values
+- [ ] (low) Show it also opens a closed section or menu around the selected element
 - [ ] Direction and Alignment are hidden where they do nothing
 - [ ] A section starts from the light or the dark theme of the library
 - [ ] (low) An argument that is a pointer and left out (`alpha`, `checked`) is chosen from the fields of the state instead of typed

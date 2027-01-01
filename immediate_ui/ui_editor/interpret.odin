@@ -46,6 +46,8 @@ Interpreter :: struct {
     element_nodes: [dynamic]NodeRef,    // by element index of the frame
     element_owners: [dynamic]int,       // the same, as nodes of the layout that is shown: an element of a nested layout belongs to the call of it
     problem: string,                    // the first thing that could not be run in the last frame (memory of the frame)
+    forced: int,                        // a node of the shown layout that is run although its conditions are false or its list is empty; 0 or NODE_NONE for none. The state stays as it is
+    forced_hidden: int,                 // the outermost condition or loop that had to give way for it in the last frame, NODE_NONE when it is there anyway
 
     // while it runs
     now: ^Document,
@@ -55,6 +57,8 @@ Interpreter :: struct {
     depth: int,
     top: int,                           // the call in the shown layout that a nested one runs for
     native: any,                        // the real state of the widget whose layout runs, nil for a layout of the program (widget_layouts.odin)
+    forced_seen: bool,                  // the forced node ran
+    forced_wait: int,                   // loops around that have more elements to come: one of them may show the forced node by itself
     quiet: bool,                        // the elements belong to the call of the widget: they are not noted one by one
     replacements: [WidgetKind]Replacement,
 }
@@ -127,6 +131,7 @@ InterpreterRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context) {
     interpreter.top = NODE_NONE
     interpreter.prefix = ""
     interpreter.quiet = false
+    interpreter.forced_hidden, interpreter.forced_seen, interpreter.forced_wait = NODE_NONE, false, 0
     interpreter.native = nil
     clear(&interpreter.element_owners)
     clear(&interpreter.element_nodes)
@@ -182,16 +187,33 @@ elementsNote :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, node: NodeRef)
     }
 }
 
+// Has this condition or loop, which would leave the forced node out, to give way for it?
+@(private)
+forcedGives :: proc(interpreter: ^Interpreter, index: int) -> bool {
+    if interpreter.forced <= 0 || interpreter.forced_seen || interpreter.forced_wait > 0 { return false }
+    // only in the shown layout itself, not in one that it calls
+    if interpreter.depth != 1 || interpreter.now != interpreter.document || interpreter.native.data != nil { return false }
+    if !nodeUnder(interpreter.document, interpreter.forced, index) { return false }
+    if interpreter.forced_hidden == NODE_NONE { interpreter.forced_hidden = index }
+    return true
+}
+
 @(private)
 childrenRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, parent: int) {
     nodes: []Node = interpreter.now.nodes[:]
     taken: bool             // the BRANCH before an OTHERWISE was taken
     for index := nodes[parent].first_child; index != NODE_NONE; index = nodes[index].next {
         node: ^Node = &nodes[index]
+        if index == interpreter.forced && interpreter.depth == 1 && interpreter.now == interpreter.document { interpreter.forced_seen = true }
         switch node.kind {
         case .ROOT, .LOCKED:
         case .BRANCH:
             taken, _ = evaluate(interpreter, node.condition).(bool)
+            if !taken {
+                taken = forcedGives(interpreter, index)
+            } else if node.next != NODE_NONE && nodes[node.next].kind == .OTHERWISE && forcedGives(interpreter, node.next) {
+                taken = false
+            }
             if taken { childrenRun(interpreter, ctx, index) }
         case .OTHERWISE:
             if !taken { childrenRun(interpreter, ctx, index) }
@@ -238,8 +260,13 @@ loopRun :: proc(interpreter: ^Interpreter, ctx: ^ui.Context, index: int) {
         if !is_list { problemSay(interpreter, list) }
         end = found.count
     }
+    if end <= first && forcedGives(interpreter, index) { end = first + 1 }
     kept: int = len(interpreter.locals)
-    for i in first ..< min(end, first + 1000) {
+    end = min(end, first + 1000)
+    for i in first ..< end {
+        last: bool = i == end - 1
+        if !last { interpreter.forced_wait += 1 }
+        defer if !last { interpreter.forced_wait -= 1 }
         element: Local = {name = node.variables[0], value = f64(i)}
         if list != "" { element = {name = node.variables[0], path = fmt.tprintf("%s[%d]", list, i)} }
         append(&interpreter.locals, element)

@@ -84,7 +84,8 @@ listSample :: proc(interpreter: ^Interpreter, document: ^Document, element: ^ast
         list = {count}
         StateSet(interpreter, path, list)
     }
-    for i in 0 ..< list.count {
+    // an empty list has the values of one element: what is in its loop can be shown (Interpreter.forced)
+    for i in 0 ..< max(list.count, 1) {
         fieldSample(interpreter, document, element, elementPath(path, i), fmt.tprintf("%s_%d", singular(name), i + 1), depth + 1)
     }
 }
