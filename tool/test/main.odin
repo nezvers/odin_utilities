@@ -1025,7 +1025,7 @@ runCapturePass :: proc(pass: string, update: bool, libraries: []string) -> bool 
     for line in strings.split_lines(output, context.temp_allocator) {
         text: string = strings.trim_space(line)
         if text == "every picture is as stored" { clean = true }
-        if strings.contains(text, " compared, ") || strings.has_prefix(text, "capture ") || strings.has_prefix(text, "and ") || strings.contains(text, "ERROR") && !strings.contains(text, "COMDAT") {
+        if strings.contains(text, " compared, ") || strings.has_prefix(text, "capture ") || strings.has_prefix(text, "captures: ") || strings.has_prefix(text, "and ") || strings.contains(text, "ERROR") && !strings.contains(text, "COMDAT") {
             fmt.printfln("     %s", text)
         }
     }

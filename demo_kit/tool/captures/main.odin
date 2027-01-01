@@ -3,15 +3,15 @@
 // program does: it finds the libraries whose demos have Capture steps, runs their demo programs with the right defines, and prints one line per library.
 //
 //   odin run demo_kit/tool/captures                      every library with Capture steps, on raylib
-//   odin run demo_kit/tool/captures -- ui reports        only these libraries
+//   odin run demo_kit/tool/captures -- immediate_ui reports   only these libraries (the folder; one that does not exist, or has no demo to run, stops the tool)
 //   odin run demo_kit/tool/captures -- --update --all    every library, also for replacing the pictures
 //   odin run demo_kit/tool/captures -- --karl2d          also the Karl2D demos (their pictures are separate: raylib and Karl2D draw text differently)
 //   odin run demo_kit/tool/captures -- --gl              the Karl2D demos on its GL backend (the default on Windows is D3D11): a picture GL draws differently is kept in
 //                                                         captures/karl2d_gl, the others are compared with captures/karl2d (--update writes only the differences)
-//   odin run demo_kit/tool/captures -- --update ui       replace the stored pictures of a library with the current frames (look at them, commit what changed)
+//   odin run demo_kit/tool/captures -- --update immediate_ui   replace the stored pictures of a library with the current frames (look at them, commit what changed)
 //   odin run demo_kit/tool/captures -- --allow-new       a picture that did not exist is written as the new stored picture: that is fine
 //   odin run demo_kit/tool/captures -- --monitor dell    the windows open on the display whose name holds "dell" (without regard to case)
-//   odin run demo_kit/tool/captures -- --vector-text slug ui    the text is drawn by the font library (odin_utilities/font) with that method (slug or scanline); the pictures are in captures/raylib_slug and so on
+//   odin run demo_kit/tool/captures -- --vector-text slug immediate_ui    the text is drawn by the font library (odin_utilities/font) with that method (slug or scanline); the pictures are in captures/raylib_slug and so on
 //
 // The display: --monitor, else the environment variable DEMO_MONITOR, else `monitor` in demo_kit/test_settings.txt (a local file, git ignored: write the name of the
 // display your pictures are tested on once). With several displays connected and none named the tool stops (`any` says that the system may choose); it also stops when it was
@@ -27,6 +27,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:testing"
 import "../../../karl2d"
 import kit "../.."
 import pcap "../../../process_capture"
@@ -89,12 +90,21 @@ main :: proc() {
                 fmt.eprintfln("captures: unknown option %s", argument)
                 os.exit(2)
             }
-            append(&libraries, argument)
+            append(&libraries, library_path(argument))
         }
     }
+    // a name that runs nothing would end as "every picture is as stored": all names are looked at before a window opens
+    unknown: bool
+    for library in libraries {
+        problem: string = library_problem(library, karl2d, gl)
+        if problem == "" { continue }
+        fmt.eprintfln("captures: %s", problem)
+        unknown = true
+    }
+    if unknown { os.exit(2) }
     choose_display(monitor)
     if update && len(libraries) == 0 && !all {
-        fmt.eprintln("captures: --update replaces stored pictures: name the libraries (captures --update ui) or say --all")
+        fmt.eprintln("captures: --update replaces stored pictures: name the libraries (captures --update immediate_ui) or say --all")
         os.exit(2)
     }
     if len(libraries) == 0 {
@@ -134,6 +144,29 @@ main :: proc() {
         os.exit(2)
     }
     fmt.println("\nevery picture is as stored")
+}
+
+// The folder of a library as it was typed (or completed by a shell): "spatial\\quadtree/" is spatial/quadtree
+library_path :: proc(argument: string) -> string {
+    path, _ := strings.replace_all(argument, "\\", "/")
+    return strings.trim_right(strings.trim_prefix(path, "./"), "/")
+}
+
+// Why a named library would run no demo program, "" when it runs one. `root` is the odin_utilities folder.
+library_problem :: proc(library: string, karl2d: bool, gl: bool, root: string = ".") -> string {
+    has_raylib: bool = os.is_directory(fmt.tprintf("%s/%s/demo_raylib", root, library))
+    has_karl2d: bool = os.is_directory(fmt.tprintf("%s/%s/demo_karl2d", root, library))
+    if (has_raylib && !gl) || (has_karl2d && karl2d) { return "" }
+    if has_karl2d { return fmt.tprintf("%s has only a Karl2D demo: add --karl2d", library) }
+    if has_raylib { return fmt.tprintf("%s has only a raylib demo: leave --gl out", library) }
+    if library != "" && os.is_directory(fmt.tprintf("%s/%s", root, library)) { return fmt.tprintf("%s has no demo_raylib or demo_karl2d folder", library) }
+    known: [dynamic]string
+    find_libraries(root, 1, &known)
+    near: [dynamic]string
+    near.allocator = context.temp_allocator
+    for name in known { if library != "" && strings.contains(name, library) { append(&near, name) } }
+    hint: string = fmt.tprintf(". Libraries with that in their name: %s", strings.join(near[:], ", ", context.temp_allocator)) if len(near) > 0 else ""
+    return fmt.tprintf("there is no library folder \"%s\" (the folder from odin_utilities is wanted, such as spatial/quadtree)%s", library, hint)
 }
 
 // The libraries whose demo scripts hold Capture steps: a folder with demo_common/ that has a `Capture("` or `CaptureIn("` in one of its files, also one folder down
@@ -265,4 +298,18 @@ choose_display :: proc(option: string) {
     os.set_env("DEMO_MONITOR", monitor.name)
     os.set_env("DEMO_MONITOR_RECT", fmt.tprintf("%d,%d,%d,%d", monitor.position[0], monitor.position[1], monitor.size[0], monitor.size[1]))
     fmt.printfln("captures: windows on the display \"%s\" (%d x %d at %d, %d, scale %.2f)", monitor.name, monitor.size[0], monitor.size[1], monitor.position[0], monitor.position[1], monitor.scale)
+}
+
+@(test)
+test_a_name_that_runs_no_demo_is_a_problem :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    root: string = #directory + "../../.."
+    testing.expect_value(t, library_path(".\\spatial\\quadtree\\"), "spatial/quadtree")
+    testing.expect_value(t, library_problem("spatial/quadtree", false, false, root), "")
+    testing.expect_value(t, library_problem("spatial/quadtree", true, true, root), "")
+    testing.expect(t, strings.contains(library_problem("quadtree", false, false, root), "/quadtree"), "the library that was meant is named")
+    testing.expect(t, strings.contains(library_problem("no_such_library", true, false, root), "there is no library folder"))
+    testing.expect(t, strings.contains(library_problem("", true, false, root), "there is no library folder"), "an empty name is no library")
+    testing.expect(t, strings.contains(library_problem("spatial", true, false, root), "has no demo_raylib"), "a folder of libraries is none itself")
+    testing.expect(t, strings.contains(library_problem("microphone_meter", false, false, root), "add --karl2d"), "a demo on the other backend")
 }
