@@ -25,7 +25,7 @@ FromHex :: proc(text: string, out: []byte) {
 // Values computed by the derpnet C reference (derpnet.h compiled on its own) for fixed keys, a fixed nonce and four message sizes:
 // the same bytes must come out of this implementation (and the live DERP servers accept it, see tool/derp).
 @(test)
-BoxReferenceTest :: proc(t: ^testing.T) {
+test_device_the_box_matches_the_reference_bytes :: proc(t: ^testing.T) {
     alice, bob: BoxKey
     for i in 0 ..< 32 {
         alice[i] = u8(i + 1)

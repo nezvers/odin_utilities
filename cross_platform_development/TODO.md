@@ -1,7 +1,7 @@
 # cross_platform_development TODO
 
 ## Android phone
-- [ ] (high) Device checks for the packages that have a device facility but no `test_device_` test yet: `peer_to_peer` (sockets, the network of the phone), `rendering` and the window demos (GL limits, shader compile, texture formats). Each pins a value made on x86 and the phone must give it. Done 2027-01-01: `timed_wait`, `thread_lanes`, `scratch_memory`, `make_directories`, `binary_serialization`, `noise`, `game_math` (clock, threads, folders, byte order, reference values, threaded fractal).
+- [ ] (high) Device checks for the packages that have a device facility but no `test_device_` test yet: `rendering` and the window demos (GL limits, shader compile, texture formats). Each pins a value made on x86 and the phone must give it. Done 2027-01-01: `peer_to_peer` (loopback links, LAN address, pinned math bits, crypto reference; more later for the phone as a second network), `timed_wait`, `thread_lanes`, `scratch_memory`, `make_directories`, `binary_serialization`, `noise`, `game_math` (clock, threads, folders, byte order, reference values, threaded fractal).
 - [x] (medium) A demo start that checks the picture: done 2027-01-01 (screenshot of the phone display at 5, 8, 11 s, fails under 2 colours).
 
 Every task about the phone is in this list (written down 2026-12-31, most valuable first). Done so far: unit tests, demo scripts (raylib, Karl2D) and a start-and-draw check of every web demo page in Firefox, with a stored ink share and an 8 x 8 cell mask per page (`demo_kit/tool/web/phone_pages.txt`).
