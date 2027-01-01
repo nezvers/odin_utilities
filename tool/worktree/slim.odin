@@ -266,6 +266,7 @@ worktreeEdit :: proc(folder: string) -> int {
     plan: SlimPlan = slimPlan(main_checkout, named[:])
     if !slimApply(path, plan) { return 1 }
     slimStateWrite(path, plan)
+    localFilesCopy(main_checkout, path)
     fmt.printfln("%s is checked out; with it: %s", wanted, strings.join(plan.files[:], ", ", context.temp_allocator))
     return 0
 }

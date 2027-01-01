@@ -9,7 +9,7 @@ package main
 // A test is not heard: the scene gets Godot's dummy audio driver unless --sound says that it has to be listened to.
 //
 // The display: --monitor, else the environment variable DEMO_MONITOR, else `monitor` of demo_kit/test_settings.txt (a local, git ignored file; `test_settings.default.txt` is the committed default, `wake_screen` and `on_top` live there too), as the window captures of demo_kit. A name that no
-// connected display has ends the run: a window never goes to another display instead. The scene is told where it has to be in the environment variable WINDOW_TEST_RECT ("screen,x,y,width,height":
+// connected display has ends the run, and so does no name at all when several are connected (`any`: where Godot puts it): a window never goes to another display instead. The scene is told where it has to be in the environment variable WINDOW_TEST_RECT ("screen,x,y,width,height":
 // Godot's number of the screen and the place of the display in real pixels, or "any" when no display is named) and has to refuse to run elsewhere (godot_ntsc/godot_project/test_display.gd).
 // `godot_console` or `godot` in PATH, or the environment variable GODOT.
 
@@ -82,26 +82,12 @@ overrideText :: proc(viewport: string, allocator := context.temp_allocator) -> (
     return strings.to_string(b), true
 }
 
-// The first connected display whose name holds `name` (any case): its index (Godot and Karl2D both number the displays as Windows lists them) and where it is from the corner of all displays: its desktop starts at the top left corner of all displays together
-findDisplay :: proc(monitors: []karl2d.Monitor_Info, name: string) -> (index: int, rect: [4]int, found: bool) {
-    origin: [2]int
-    for monitor, k in monitors {
-        if k == 0 { origin = monitor.position }
-        origin = {min(origin.x, monitor.position.x), min(origin.y, monitor.position.y)}
-    }
-    wanted: string = strings.to_lower(name, context.temp_allocator)
-    for monitor, k in monitors {
-        if !strings.contains(strings.to_lower(monitor.name, context.temp_allocator), wanted) { continue }
-        return k, {monitor.position.x - origin.x, monitor.position.y - origin.y, monitor.size.x, monitor.size.y}, true
-    }
-    return -1, {}, false
-}
-
-displayName :: proc(option: string) -> string {
-    name: string = strings.trim_space(option)
-    if name == "" { name = strings.trim_space(os.get_env("DEMO_MONITOR", context.temp_allocator)) }
-    if name == "" { name = kit.TestSetting("monitor") }
-    return name
+// Where a connected display is from the corner of all displays (a desktop starts at the top left corner of all displays together). Its index is Godot's number too: both number the displays as Windows lists them
+displayRect :: proc(monitors: []karl2d.Monitor_Info, index: int) -> [4]int {
+    origin: [2]int = monitors[index].position
+    for monitor in monitors { origin = {min(origin.x, monitor.position.x), min(origin.y, monitor.position.y)} }
+    chosen: karl2d.Monitor_Info = monitors[index]
+    return {chosen.position.x - origin.x, chosen.position.y - origin.y, chosen.size.x, chosen.size.y}
 }
 
 main :: proc() {
@@ -114,18 +100,19 @@ main :: proc() {
 
     rect_text: string = "any"
     screen: int = -1
-    if name: string = displayName(options.monitor); name != "" {
-        monitors: []karl2d.Monitor_Info = karl2d.get_monitors(context.temp_allocator)
-        index, rect, found := findDisplay(monitors, name)
-        if !found {
-            fmt.eprintf("window_test: no connected display has \"%s\" in its name. Connected:", name)
-            for monitor in monitors { fmt.eprintf(" \"%s\"", monitor.name) }
-            fmt.eprintln()
-            os.exit(2)
-        }
+    monitors: []karl2d.Monitor_Info = karl2d.get_monitors(context.temp_allocator)
+    names: []string = make([]string, len(monitors), context.temp_allocator)
+    for monitor, k in monitors { names[k] = monitor.name }
+    index, problem := kit.TestDisplayFind(kit.TestDisplayRequest(options.monitor), names)
+    if problem != "" {
+        fmt.eprintfln("window_test: %s", problem)
+        os.exit(2)
+    }
+    if index >= 0 {
+        rect: [4]int = displayRect(monitors, index)
         rect_text = fmt.tprintf("%d,%d,%d,%d,%d", index, rect[0], rect[1], rect[2], rect[3])
         screen = index
-        fmt.printfln("window_test: windows on the display \"%s\" (%d x %d at %d, %d)", name, rect[2], rect[3], rect[0], rect[1])
+        fmt.printfln("window_test: windows on the display \"%s\" (%d x %d at %d, %d)", names[index], rect[2], rect[3], rect[0], rect[1])
     } else {
         fmt.println("window_test: no display named (monitor in demo_kit/test_settings.txt): the window goes where Godot puts it")
     }
@@ -205,14 +192,8 @@ test_the_options_and_the_settings_of_a_run :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_a_display_is_found_by_a_part_of_its_name_from_the_corner_of_all_displays :: proc(t: ^testing.T) {
+test_a_display_is_measured_from_the_corner_of_all_displays :: proc(t: ^testing.T) {
     monitors: []karl2d.Monitor_Info = {{name = "UV320K", position = {0, 0}, size = {3840, 2160}}, {name = "Acme X270", position = {-1920, 500}, size = {1920, 1080}}}
-    index, rect, found := findDisplay(monitors, "acme")
-    testing.expect(t, found)
-    testing.expect_value(t, index, 1)
-    testing.expect_value(t, rect, [4]int{0, 500, 1920, 1080})
-    index, rect, found = findDisplay(monitors, "UV32")
-    testing.expect_value(t, rect, [4]int{1920, 0, 3840, 2160})
-    _, _, found = findDisplay(monitors, "Dell")
-    testing.expect(t, !found)
+    testing.expect_value(t, displayRect(monitors, 1), [4]int{0, 500, 1920, 1080})
+    testing.expect_value(t, displayRect(monitors, 0), [4]int{1920, 0, 3840, 2160})
 }

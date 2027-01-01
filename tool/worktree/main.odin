@@ -3,6 +3,7 @@
 //
 //     odin run tool/worktree -- new <name>       a worktree beside the checkout, `<checkout>.worktrees/<name>`, on a new branch agent/<name> from origin/main,
 //                                                with the setup that git does not keep linked from the main checkout (see SHARED)
+//                                                and the local settings of this machine copied (LOCAL_FILES: the display of the test windows)
 //     odin run tool/worktree -- new <name> <folder>...   a slim worktree: the folders of the task whole, what they import with its own files only
 //                                                (slim.odin: why not links), the rest of the repository not checked out
 //     odin run tool/worktree -- edit <folder>    in a slim worktree: the folder (and what it imports) is added to the checkout
@@ -38,6 +39,10 @@ import "core:time"
 
 BRANCH_PREFIX :: "agent/"
 NAME_MAX :: 40
+
+// Small files of this machine that git ignores and a tool in the worktree reads: copied, so that a change there stays there. Without the test settings the window tools
+// do not know the display of the test windows. An entry whose folder a slim worktree left out is not copied; `edit` copies it when the folder comes.
+LOCAL_FILES :: []string{"demo_kit/test_settings.txt"}
 
 // The submodules a slim worktree links: Karl2D is what every window program needs
 SLIM_SUBMODULE_WANTED :: []string{"karl2d"}
@@ -252,6 +257,7 @@ worktreeNew :: proc(name: string, folders: []string) -> int {
         }
         fmt.printfln("linked %s", entry)
     }
+    localFilesCopy(main_checkout, path)
     fmt.printfln("%s on branch %s%s from origin/main\nwork and commit there; then: odin run tool/worktree -- sync, the tests, git push -u origin %s%s, gh pr create, gh pr merge N --merge, odin run tool/worktree -- remove %s",
         path, BRANCH_PREFIX, name, BRANCH_PREFIX, name, name)
     return 0
@@ -302,6 +308,22 @@ linkMake :: proc(source, target: string) -> string {
     } else {
         if error: os.Error = os.symlink(source, target); error != nil { return fmt.tprintf("%v", error) }
         return ""
+    }
+}
+
+// LOCAL_FILES of the main checkout that the worktree lacks; one that is there is its own
+localFilesCopy :: proc(main_checkout, path: string) {
+    for entry in LOCAL_FILES {
+        source: string = fmt.tprintf("%s/%s", main_checkout, entry)
+        target: string = fmt.tprintf("%s/%s", path, entry)
+        if !os.exists(source) || os.exists(target) || !os.is_dir(target[:strings.last_index_byte(target, '/')]) { continue }
+        data, read_error := os.read_entire_file(source, context.temp_allocator)
+        if read_error == nil { read_error = os.write_entire_file(target, data) }
+        if read_error != nil {
+            fmt.eprintfln("not copied: %s (%v)", entry, read_error)
+            continue
+        }
+        fmt.printfln("copied %s", entry)
     }
 }
 
@@ -748,4 +770,26 @@ test_the_worktree_list_is_read :: proc(t: ^testing.T) {
     testing.expect_value(t, list[1].path, "/a/main.worktrees/x")
     testing.expect_value(t, list[1].branch, "agent/x")
     testing.expect_value(t, list[2].branch, "")
+}
+
+@(test)
+test_local_files_are_copied_once_and_only_into_a_folder_that_is_there :: proc(t: ^testing.T) {
+    temp, temp_error := os.temp_dir(context.temp_allocator)
+    if !testing.expect(t, temp_error == nil) { return }
+    root: string = fmt.tprintf("%s/worktree_local_files_%d", temp, os.get_pid())
+    defer os.remove_all(root)
+    for folder in ([]string{"main/demo_kit", "full/demo_kit", "slim"}) { testing.expect(t, os.make_directory_all(fmt.tprintf("%s/%s", root, folder)) == nil) }
+    entry: string = LOCAL_FILES[0]
+    main_checkout: string = fmt.tprintf("%s/main", root)
+    copied: string = fmt.tprintf("%s/full/%s", root, entry)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/%s", main_checkout, entry), "monitor: Acme\n") == nil)
+    localFilesCopy(main_checkout, fmt.tprintf("%s/full", root))
+    data, read_error := os.read_entire_file(copied, context.temp_allocator)
+    testing.expect(t, read_error == nil && string(data) == "monitor: Acme\n", "the file is copied")
+    testing.expect(t, os.write_entire_file(copied, "monitor: Other\n") == nil)
+    localFilesCopy(main_checkout, fmt.tprintf("%s/full", root))
+    data, _ = os.read_entire_file(copied, context.temp_allocator)
+    testing.expect(t, string(data) == "monitor: Other\n", "the worktree keeps its own")
+    localFilesCopy(main_checkout, fmt.tprintf("%s/slim", root))
+    testing.expect(t, !os.exists(fmt.tprintf("%s/slim/demo_kit", root)), "no folder is made for it")
 }

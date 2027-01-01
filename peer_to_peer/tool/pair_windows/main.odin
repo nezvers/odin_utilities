@@ -88,17 +88,19 @@ main :: proc() {
 
 // The display of the windows, as the captures tool does it: the programs read DEMO_MONITOR and DEMO_MONITOR_RECT.
 choose_display :: proc(option: string) {
-    name: string = strings.trim_space(option)
-    if name == "" { name = strings.trim_space(os.get_env("DEMO_MONITOR", context.temp_allocator)) }
-    if name == "" { name = kit.TestSetting("monitor") }
-    if name == "" { return }
     monitors: []karl2d.Monitor_Info = karl2d.get_monitors(context.temp_allocator)
-    for monitor in monitors {
-        if !strings.contains(strings.to_lower(monitor.name, context.temp_allocator), strings.to_lower(name, context.temp_allocator)) { continue }
-        os.set_env("DEMO_MONITOR", monitor.name)
-        os.set_env("DEMO_MONITOR_RECT", fmt.tprintf("%d,%d,%d,%d", monitor.position[0], monitor.position[1], monitor.size[0], monitor.size[1]))
+    names: []string = make([]string, len(monitors), context.temp_allocator)
+    for monitor, k in monitors { names[k] = monitor.name }
+    index, problem := kit.TestDisplayFind(kit.TestDisplayRequest(option), names)
+    if problem != "" {
+        fmt.eprintfln("pair_windows: %s", problem)
+        os.exit(2)
+    }
+    if index < 0 {
+        os.unset_env("DEMO_MONITOR")
         return
     }
-    fmt.eprintfln("no connected display has \"%s\" in its name", name)
-    os.exit(2)
+    monitor: karl2d.Monitor_Info = monitors[index]
+    os.set_env("DEMO_MONITOR", monitor.name)
+    os.set_env("DEMO_MONITOR_RECT", fmt.tprintf("%d,%d,%d,%d", monitor.position[0], monitor.position[1], monitor.size[0], monitor.size[1]))
 }
