@@ -7,6 +7,7 @@ import ui ".."
 import ui_default "../default_style"
 import "base:runtime"
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 
@@ -219,4 +220,126 @@ test_every_widget_lives_with_any_number :: proc(t: ^testing.T) {
             }
         }
     }
+}
+
+// Writes what the test below makes of every widget, to compile it by hand: a file in a folder beside this one (`-define:FIELDS_WRITE=<path>`)
+@(private = "file")
+FIELDS_WRITE :: #config(FIELDS_WRITE, "")
+
+// A new field for each pointer and each list of every widget: the source names it in the right form, the canvas can show it, and it is one step
+@(test)
+test_every_pointer_can_get_a_new_field :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "fields.odin", "package fields\nimport ui \"../..\"\nState :: struct {\n}\n//ui:layout\nL :: proc(ctx: ^ui.Context, s: ^State) {\n    if ui.UiContainer(ctx, \"all\") {}\n}\n")
+    history: History
+    defer HistoryFree(&history)
+    made: int
+    for table in ([][]Procedure{PROCEDURES[:], FAMILY_PROCEDURES[:]}) {
+        for &entry in table {
+            if entry.apart || entry.signature == nil { continue }
+            inserted: bool
+            for place in 1 ..< ArgumentCount(&entry) {
+                about: Argument = ArgumentAt(&entry, place)
+                if about.ignored || about.name == "style" || about.name == "base" || !argumentPoints(about) { continue }
+                if !inserted { testing.expect_value(t, ElementInsert(&project, document, &history, "L", NodePath(document, LayoutFind(document, "L"), "all"), NODE_NONE, entry.name), StructureError.NONE) }
+                inserted = true
+                node: int = NODE_NONE
+                for &candidate, i in document.nodes { if candidate.procedure == entry.name { node = i } }
+                before: string = strings.clone(document.source, context.temp_allocator)
+                steps: int = history.done
+                testing.expectf(t, ArgumentFieldAdd(&project, document, &history, "L", node, place) == .NONE, "%s %s", entry.name, about.name)
+                for patch in history.patches[steps + 1:history.done] { testing.expect(t, patch.joined, entry.name) }
+                after: string = strings.clone(document.source, context.temp_allocator)
+                for history.done > steps { Undo(document, &history) }
+                testing.expect(t, document.source == before, entry.name)
+                for history.done < len(history.patches) { Redo(document, &history) }
+                testing.expect(t, document.source == after, entry.name)
+                made += 1
+            }
+        }
+    }
+    testing.expect(t, made > 35)
+    if FIELDS_WRITE != "" { testing.expect(t, os.write_entire_file(FIELDS_WRITE, transmute([]u8)document.source) == nil) }
+    fieldsRun(t, &project)
+}
+
+// Draws the layout and expects no complaint of the interpreter
+@(private = "file")
+fieldsRun :: proc(t: ^testing.T, project: ^Project) {
+    storage: ^ui.Storage(1024, 2048, 256, 16384) = new(ui.Storage(1024, 2048, 256, 16384))
+    defer free(storage)
+    ctx: ^ui.Context = new(ui.Context)
+    defer free(ctx)
+    style: ui.Style = ui_default.StyleMake()
+    ui.UiInit(ctx, storage, proc(ctx: ^ui.Context, text: string, font_size: f32) -> ui.Vec2 { return {f32(len(text)) * font_size * 0.5, font_size} })
+    interpreter: Interpreter
+    defer InterpreterFree(&interpreter)
+    testing.expect(t, InterpreterInit(&interpreter, project, "L"))
+    SampleMake(&interpreter)
+    for _ in 0 ..< 2 {
+        ui.UiBegin(ctx, {}, 0.016, {800, 6000}, &style)
+        InterpreterRun(&interpreter, ctx)
+        ui.UiEnd(ctx)
+        testing.expect_value(t, interpreter.problem, "")
+    }
+}
+
+@(private = "file")
+STATE_FIELDS :: `package a
+import ui "../.."
+import ui_date "../../widgets/date"
+State :: struct {
+    bold, italic: bool,
+    size: f32,
+    names: []string,
+    more: [4]string,
+    grown: [dynamic]string,
+    day: ui_date.Date,
+}
+//ui:layout
+L :: proc(ctx: ^ui.Context, s: ^State) {
+    ui.UiMenuItem(ctx, "Bold text##2")
+    ui.UiMenuItem(ctx, "for")
+    ui.UiToggle(ctx, "switch", &s.bold)
+    ui.UiTextField(ctx, "email", nil, nil)
+}
+`
+
+@(test)
+test_the_fields_that_fit_an_argument :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "state.odin", STATE_FIELDS)
+    history: History
+    defer HistoryFree(&history)
+    fitting :: proc(document: ^Document, procedure: string, name: string) -> string {
+        entry: ^Procedure = procedureFind(procedure)
+        about: Argument
+        for place in 1 ..< ArgumentCount(entry) { if one := ArgumentAt(entry, place); one.name == name { about = one } }
+        found: [dynamic]string = make([dynamic]string, context.temp_allocator)
+        for field in StructFind(document, "State").type.fields.list {
+            for field_name in field.names { if source := fieldSource(document, about, field.type, "s", lastName(field_name)); source != "" { append(&found, source) } }
+        }
+        return strings.join(found[:], " ", context.temp_allocator)
+    }
+    testing.expect_value(t, fitting(document, "UiMenuItem", "checked"), "&s.bold &s.italic")
+    testing.expect_value(t, fitting(document, "UiSlider", "value"), "&s.size")
+    testing.expect_value(t, fitting(document, "UiDropdown", "options"), "s.names s.more[:] s.grown[:]")
+    testing.expect_value(t, fitting(document, "UiDateField", "date"), "&s.day")
+    testing.expect_value(t, fitting(document, "UiTextField", "buffer"), "")
+    // the names
+    first: int = LayoutFind(document, "L").root
+    first = document.nodes[first].first_child
+    checked: Argument = ArgumentAt(procedureFind("UiMenuItem"), 3)
+    value: Argument = ArgumentAt(procedureFind("UiToggle"), 2)
+    testing.expect_value(t, fieldNameFor(&document.nodes[first], checked), "bold_text_checked")
+    testing.expect_value(t, fieldNameFor(&document.nodes[document.nodes[first].next], value), "for_value")
+    email: ^Node = &document.nodes[NodePath(document, LayoutFind(document, "L"), "email")]
+    testing.expect_value(t, fieldNameFor(email, ArgumentAt(procedureFind("UiTextField"), 2)), "email")
+    testing.expect_value(t, fieldNameFor(email, ArgumentAt(procedureFind("UiTextField"), 3)), "email_length")
+    testing.expect_value(t, ArgumentFieldAdd(&project, document, &history, "L", first, 3), StructureError.NONE)
+    testing.expect(t, strings.contains(document.source, "    bold_text_checked: bool,\n}") && strings.contains(document.source, `"Bold text##2", checked = &s.bold_text_checked)`), document.source)
+    // a text is no pointer
+    testing.expect_value(t, ArgumentFieldAdd(&project, document, &history, "L", first, 2), StructureError.NOT_POSSIBLE)
 }

@@ -206,7 +206,7 @@ argumentOffered :: proc(entry: ^Procedure, about: Argument) -> bool {
     if about.type == ui.Size { return entry.style == nil }
     info: ^runtime.Type_Info = reflect.type_info_base(type_info_of(about.type))
     #partial switch _ in info.variant {
-    case ^runtime.Type_Info_Struct, ^runtime.Type_Info_Pointer, ^runtime.Type_Info_Slice, ^runtime.Type_Info_Union: return false
+    case ^runtime.Type_Info_Struct, ^runtime.Type_Info_Slice, ^runtime.Type_Info_Union: return false
     }
     // UiText: its style has it
     return !(entry.style == ui.TextStyle && about.name == "wrap")
@@ -218,14 +218,14 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, about: Argum
     source: string = SpanText(document, spanOf(value.expr_base)) if value != nil else ""
     id: string = ui.UiFormat(ctx, "##argument_%s", about.name)
     title: string = titleOf(about.name)
-    if value != nil {
-        if field := stateFieldOf(document, value); field != "" {
-            if row(ctx, title) {
-                fieldChoice(editor, ctx, id, about.place, about.name, source, field)
-                argumentMark(editor, ctx, about, true, false)
-            }
-            return
+    typed: ui.Id = ui.UiId(ctx, ui.UiFormat(ctx, "##source_%s", about.name))
+    // a list that is written out in the call is no place of the state
+    if argumentPoints(about) && editor.argument_typed != typed && !strings.has_prefix(source, "{") {
+        if row(ctx, title) {
+            fieldChoice(editor, ctx, id, node, about, source)
+            argumentMark(editor, ctx, about, value != nil, true, true)
         }
+        return
     }
     // typed as source: chosen with the button of the row, or because it is no plain value
     info: ^runtime.Type_Info = reflect.type_info_base(type_info_of(about.type))
@@ -252,7 +252,6 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, about: Argum
     case: plain = false
     }
     if info.id != string && value != nil && !known { plain = false }
-    typed: ui.Id = ui.UiId(ctx, ui.UiFormat(ctx, "##source_%s", about.name))
     if !plain || editor.argument_typed == typed {
         if row(ctx, title) {
             argumentTyped(editor, ctx, about, source)
@@ -376,11 +375,11 @@ argumentTyped :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, source
     if submitted && strings.trim_space(text) != "" && text != source { RequestArgument(editor, about.place, about.name, text) }
 }
 
-// The end of a row: `=` to type the source instead (a field of the state), and the way back to the default
+// The end of a row: `=` to type the source instead (a field of the state), and the way back to the default. `filled`: the control takes the row up to here.
 @(private)
-argumentMark :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, given: bool, typing: bool) {
-    // a text and a source fill the row up to here
-    if typing && about.type != string { ui.UiSpacer(ctx) }
+argumentMark :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, given: bool, typing: bool, filled: bool = false) {
+    // a text and a source do too
+    if typing && !filled && about.type != string { ui.UiSpacer(ctx) }
     if typing {
         if ui.UiButton(ctx, ui.UiFormat(ctx, "=##type_%s", about.name), {{}, ui.Fixed(20)}, style = &MARK_SHARED) {
             editor.argument_typed = ui.UiId(ctx, ui.UiFormat(ctx, "##source_%s", about.name))

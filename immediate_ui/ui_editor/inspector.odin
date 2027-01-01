@@ -9,7 +9,6 @@ import ui_color "../widgets/color"
 import "base:runtime"
 import "core:fmt"
 import "core:math"
-import "core:odin/ast"
 import "core:reflect"
 import "core:slice"
 import "core:strconv"
@@ -180,48 +179,6 @@ contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
 
 @(private)
 titleOf :: proc(name: string) -> string { return readable(name) }
-
-// The field of `&s.volume`, "" when the argument is no place of the state
-@(private)
-stateFieldOf :: proc(document: ^Document, value: ^ast.Expr) -> string {
-    address, is_address := value.derived_expr.(^ast.Unary_Expr)
-    if !is_address || address.op.kind != .And { return "" }
-    selector, is_selector := address.expr.derived_expr.(^ast.Selector_Expr)
-    if !is_selector { return "" }
-    _, is_plain := selector.expr.derived_expr.(^ast.Ident)
-    return selector.field.name if is_plain else ""
-}
-
-// The fields of the state with the type of the one that is used now
-@(private)
-fieldChoice :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, place: int, name: string, source: string, now: string) {
-    document: ^Document = editor.interpreter.document
-    layout: ^LayoutFunction = layoutNow(editor)
-    state_document, state := StructIn(&editor.project, document, layout.state_type)
-    options: [dynamic]string = make([dynamic]string, context.temp_allocator)
-    selected: int = -1
-    wanted: string
-    if state != nil {
-        for pass in 0 ..< 2 {
-            for field in state.type.fields.list {
-                type: string = SpanText(state_document, spanOf(field.type.expr_base))
-                for field_name in field.names {
-                    if pass == 0 {
-                        if lastName(field_name) == now { wanted = type }
-                    } else if type == wanted {
-                        if lastName(field_name) == now { selected = len(options) }
-                        append(&options, lastName(field_name))
-                    }
-                }
-            }
-        }
-    }
-    if selected < 0 {
-        ui.UiLabel(ctx, source)
-        return
-    }
-    if ui.UiDropdown(ctx, id, options[:], &selected, {ui.Grow(), {}}) { RequestArgument(editor, place, name, fmt.tprintf("&%s.%s", layout.state_name, options[selected])) }
-}
 
 // ------------------------------------------------------------------------------------------------------------------------
 // Rows
