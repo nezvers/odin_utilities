@@ -78,6 +78,6 @@ test_page_scripts_follow_the_changed_libraries :: proc(t: ^testing.T) {
     // a name that only starts like a library is another folder
     expect_pages(t, {"tilemap_extra"}, {})
     expect_pages(t, {"demo_kit/glue_karl2d"}, {"first_person_controller", "sound_effects", "tilemap"})
-    expect_pages(t, {"immediate_ui"}, {})
+    expect_pages(t, {"immediate_ui"}, {"immediate_ui"})      // its demos build for the web since the touch work
     testing.expect(t, len(pageScriptLibraries(nil, true)) == len(pages))
 }
