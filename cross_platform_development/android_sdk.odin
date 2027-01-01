@@ -345,8 +345,13 @@ AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {})
 
 // Builds the Karl2D program in `program_folder`, installs it on the phone, starts it and reads a screenshot: it has to show at least two colours (a started program that draws
 // nothing is one colour). `out` gets the steps. "" when it runs and draws, else what failed.
-AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_folder: string, out: ^strings.Builder, extra: []string = {}, keyboard: bool = false) -> string {
-    apk, package_name, problem := AndroidApkBuild(root, dir, program_folder, extra)
+AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_folder: string, out: ^strings.Builder, extra: []string = {}, keyboard: bool = false, script_seconds: int = 0) -> string {
+    build_extra: [dynamic]string
+    build_extra.allocator = context.temp_allocator
+    append(&build_extra, ..extra)
+    // a scripted run: the demos play their scripts with simulated input inside the program and report through the system log (glue_karl2d/stdio_android.odin)
+    if script_seconds > 0 { append(&build_extra, "-define:DEMO_TEST=true") }
+    apk, package_name, problem := AndroidApkBuild(root, dir, program_folder, build_extra[:])
     if problem != "" { return problem }
     fmt.sbprintfln(out, "built %s", apk)
     text, ok := AndroidRun(adb, device.serial, "install", "-r", apk)
@@ -359,8 +364,10 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     screen: Phone_Screen = AndroidScreenOn(adb, device)
     defer AndroidScreenRestore(adb, device, screen)
     AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+    if script_seconds > 0 { AndroidRun(adb, device.serial, "logcat", "-c") }
     started, started_ok := AndroidRun(adb, device.serial, "shell", "am", "start", "-n", fmt.tprintf("%s/org.odin_lang.OdinActivity", package_name))
     if !started_ok || strings.contains(started, "Error") { return fmt.tprintf("the program did not start: %s", started) }
+    if script_seconds > 0 { return AndroidApkScriptResult(adb, device, package_name, script_seconds, out) }
     time.sleep(5 * time.Second)
     shot: string = fmt.tprintf("%s/cross_dev_apk_%d.png", temp_dir(), os.get_pid())
     defer os.remove(shot)
@@ -380,6 +387,31 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     if colors < 2 { return fmt.tprintf("%s started but the screen shows %d colour (it drew nothing, or the phone is locked)", package_name, colors) }
     fmt.sbprintfln(out, "%s runs on the phone and draws (%d or more colours)", package_name, colors)
     return ""
+}
+
+// Waits for the end of the scripts of a demo program that runs on the phone (`DEMO_TEST_RESULT` in the log of `demo_kit`), up to `seconds`, and reports them: the result lines of every
+// demo and every failed check. "" when they all passed.
+AndroidApkScriptResult :: proc(adb: string, device: Android_Device, package_name: string, seconds: int, out: ^strings.Builder) -> string {
+    deadline: time.Time = time.time_add(time.now(), time.Duration(seconds) * time.Second)
+    log: string
+    for time.diff(time.now(), deadline) > 0 {
+        time.sleep(2 * time.Second)
+        log, _ = AndroidRun(adb, device.serial, "logcat", "-d", "-s", "demo_kit:I")
+        if strings.contains(log, "DEMO_TEST_RESULT") { break }
+    }
+    AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+    passed: bool = strings.contains(log, "DEMO_TEST_RESULT PASSED")
+    finished: bool = strings.contains(log, "DEMO_TEST_RESULT")
+    rest: string = log
+    for line in strings.split_lines_iterator(&rest) {
+        at: int = strings.index(line, "demo_kit: ")
+        if at < 0 { continue }
+        text: string = line[at + len("demo_kit: "):]
+        if strings.contains(text, "[DEMO TEST]") || strings.contains(text, "check failed") || strings.contains(text, "DEMO_TEST_RESULT") { fmt.sbprintfln(out, "%s", text) }
+    }
+    if passed { return "" }
+    if !finished { return fmt.tprintf("%s did not finish its scripts in %d s (no result in the log of demo_kit)", package_name, seconds) }
+    return fmt.tprintf("%s: a script failed (see the lines above)", package_name)
 }
 
 @(test)

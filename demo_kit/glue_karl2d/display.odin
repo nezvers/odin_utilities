@@ -23,6 +23,11 @@ findDisplay :: proc(request: string) -> (id: karl2d.Monitor_Id, found: bool) {
 // After init: the drawing area has to be `width` x `height` (Karl2D asked for the size without the scaling of the display, see Init_Options.disable_auto_scale_hint); one try to
 // set it when it is not. Prints one line that says where the window is. False, with the reason printed, when the pictures would not fit the stored ones.
 checkDisplay :: proc(width: int, height: int) -> bool {
+    // a phone has the one screen, as large as it is: its run checks what the device does, no picture is compared
+    when ODIN_PLATFORM_SUBTARGET == .Android {
+        fmt.printfln("[DEMO TEST] display: the screen of the device, window %d x %d", karl2d.get_screen_width(), karl2d.get_screen_height())
+        return true
+    }
     if karl2d.get_screen_width() != width || karl2d.get_screen_height() != height {
         karl2d.set_screen_size(width, height)
     }
