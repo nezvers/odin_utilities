@@ -5,6 +5,7 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:testing"
+import firewall_asked "../firewall/asked"
 
 // Everything a run builds or logs goes into a folder of its own in the temp folder of the system (`os.temp_dir`, on every platform), never into the
 // checkout: two runs at once (agents sharing a checkout, a push hook beside a run by hand) built `<package>_test_run.exe`, `web_stream.exe` and the
@@ -15,6 +16,9 @@ work_folder: string
 @(private = "file")
 out_count: int
 
+@(private = "file")
+asked_before: []string
+
 // Makes the folder of this run; called once by `main` before any thread starts.
 workStart :: proc() {
     temp, _ := os.temp_dir(context.allocator)
@@ -22,6 +26,20 @@ workStart :: proc() {
     if !os.exists(work_folder) && os.make_directory_all(work_folder) != nil {
         fmt.eprintln("cannot make the folder of this run:", work_folder)
         os.exit(2)
+    }
+    asked_before = firewall_asked.Programs(firewallPart())
+}
+
+@(private = "file")
+firewallPart :: proc() -> string {
+    return fmt.tprintf("\\odin_utilities_test_%d\\", os.get_pid())
+}
+
+// The programs of this run that made Windows ask the person about the firewall: each is a failure
+workFirewall :: proc(failures: ^int) {
+    for program in firewall_asked.New(asked_before, firewall_asked.Programs(firewallPart())) {
+        fmt.printfln("FAIL firewall: Windows asked the person about %s: it listens on all interfaces, a test has to bind 127.0.0.1 (AGENTS.md)", program)
+        failures^ += 1
     }
 }
 

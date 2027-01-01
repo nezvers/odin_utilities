@@ -42,7 +42,7 @@ Config :: struct {
     root: string,           // the folder of the server of a host
     port: int,
     sleep_ms: int,          // a test sleeps in each frame: the network needs real time while a headless run has none
-    loopback: bool,         // a test: also offer 127.0.0.1 in the p2p codes
+    loopback: bool,         // a test: both sides are on this computer, nothing listens on the network
     idle_host: ^session.Host,   // a test that hosts in the same process: stepped while the guest waits in a blocking call
     signin_providers: []Provider,   // the accounts the start screen offers (a test or a script); empty: the ones of openid_connect/providers/providers.local.txt
     signin_store: string,           // the file that remembers the sign in between runs ("": it does not); the program sets the one of the user's configuration folder, a test its own
@@ -241,7 +241,7 @@ launch :: proc(mode: Mode) {
     case .SOLO, .HOST:
         state.host = new(session.Host)
         root: string = config.root if config.root != "" else "arena_server"
-        if !session.HostBegin(state.host, {root = root, port = config.port, name = name, internet = mode == .HOST && state.stun, derp = mode == .HOST && state.relay}) {
+        if !session.HostBegin(state.host, {root = root, port = config.port, name = name, internet = mode == .HOST && state.stun, derp = mode == .HOST && state.relay, loopback = config.loopback || mode == .SOLO}) {
             fail(state.host.error)
             return
         }

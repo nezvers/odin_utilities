@@ -5,10 +5,10 @@ import "core:time"
 
 // Non blocking sockets of the kind a LAN game uses. Everything is non blocking: the engine is pumped from a frame loop.
 
-// Where the sockets bind: every interface, so that a game on this computer and the network both reach them. A test build binds the loopback address
-// only (its traffic is all loopback): a socket on all interfaces makes Windows ask the person about the firewall, once per exe path, and a test
+// Where the sockets bind: every interface, so that a game on this computer and the network both reach them. A test build (`odin test`, or a demo
+// that plays its script in a window) binds the loopback address only (its traffic is all loopback): a socket on all interfaces makes Windows ask the person about the firewall, once per exe path, and a test
 // program has a new path every run.
-BIND_ADDRESS :: net.IP4_Loopback when ODIN_TEST else net.IP4_Any
+BIND_ADDRESS :: net.IP4_Loopback when ODIN_TEST || #config(DEMO_TEST, false) else net.IP4_Any
 
 // A UDP socket bound to `port` on every interface, sharing the port with the game that uses it too (a broadcast reaches every socket bound to it), able to send broadcasts. `group` (not
 // all zero) joins that multicast group. Port 0 = any port.
