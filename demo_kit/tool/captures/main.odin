@@ -36,6 +36,7 @@ import "core:time"
 import "../../../karl2d"
 import kit "../.."
 import pcap "../../../process_capture"
+import firewall_asked "../../../tool/firewall/asked"
 
 Result :: struct {
     library: string,
@@ -146,8 +147,14 @@ main :: proc() {
         os.exit(2)
     }
     queue: Queue = {libraries = libraries[:], karl2d = karl2d, gl = gl, update = update, vector_text = vector_text, run = run_library}
+    part: string = fmt.tprintf("\\captures_%d_", os.get_pid())
+    asked_before: []string = firewall_asked.Programs(part)
     queue_run(&queue, jobs)
     failed, created: bool = queue.failed, queue.created
+    for program in firewall_asked.New(asked_before, firewall_asked.Programs(part)) {
+        fmt.printfln("ERROR: Windows asked about the firewall for %s: the demo listens on all interfaces, a test has to bind 127.0.0.1 (the number behind the process id is the library: %s)", program, asked_library(program, libraries[:]))
+        failed = true
+    }
     switch {
     case failed:
         fmt.println("\nsome pictures changed (or a demo failed): look at the .actual.png files, fix the code or update the stored pictures (--update)")
@@ -202,6 +209,14 @@ run_library :: proc(queue: ^Queue, index: int) {
         if len(result.failures) > 0 || len(result.checks) > 0 || result.error != "" { queue.failed = true }
         if result.new_images > 0 && !queue.update { queue.created = true }
     }
+}
+
+// The library of a program "...captures_<pid>_<index>_<backend>.exe"
+asked_library :: proc(program: string, libraries: []string) -> string {
+    parts: []string = strings.split(program[strings.last_index_byte(program, '\\') + 1:], "_", context.temp_allocator)
+    if len(parts) < 4 { return "?" }
+    index, ok := strconv.parse_int(parts[2])
+    return libraries[index] if ok && index >= 0 && index < len(libraries) else "?"
 }
 
 // The folder of a library as it was typed (or completed by a shell): "spatial\\quadtree/" is spatial/quadtree
@@ -401,6 +416,12 @@ test_a_script_beside_its_program_is_found_too :: proc(t: ^testing.T) {
     find_libraries(root, 1, &found)
     testing.expect_value(t, len(found), 2)
     for library in found { testing.expect(t, strings.has_suffix(library, "/group/both") || strings.has_suffix(library, "/alone"), library) }
+}
+
+@(test)
+test_the_library_of_a_program_windows_asked_about :: proc(t: ^testing.T) {
+    testing.expect_value(t, asked_library(`C:\temp\captures_22080_1_karl2d.exe`, {"tilemap", "virtual_lan"}), "virtual_lan")
+    testing.expect_value(t, asked_library(`C:\temp\captures_22080_7_karl2d.exe`, {"tilemap"}), "?")
 }
 
 @(test)

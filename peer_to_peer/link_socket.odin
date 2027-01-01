@@ -15,9 +15,16 @@ LinkBindAddress :: proc(config: LinkConfig) -> net.IP4_Address {
     return net.IP4_Loopback if config.loopback_only else net.IP4_Any
 }
 
+// A demo that plays its script in a window (demo_kit) is a test program too: a new path every run, so Windows would ask about the firewall every time. Its links stay on the loopback
+// address whatever the demo asks for.
+@(private)
+DEMO_TEST :: #config(DEMO_TEST, false)
+
 // Opens the socket (non blocking). Returns false when the port cannot be bound.
 LinkInit :: proc(link: ^Link, config: LinkConfig = {}) -> bool {
     LinkClear(link)
+    config: LinkConfig = config
+    when DEMO_TEST { config.loopback_only = true }
     link.config = config
     socket, make_error := net.make_unbound_udp_socket(.IP4)
     if make_error == nil {

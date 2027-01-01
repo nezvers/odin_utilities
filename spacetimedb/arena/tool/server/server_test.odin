@@ -23,9 +23,12 @@ test_a_guest_joins_the_server_without_window :: proc(t: ^testing.T) {
         return
     }
     folder: string = "arena_server_tool_test"
-    program: string = fmt.tprintf("%s/server.exe" if ODIN_OS == .Windows else "%s/server.bin", folder)
     os.make_directory_all(folder)
     defer os.remove_all(folder)
+    // the whole path: Windows does not start "folder/server.exe" ("Not_Exist")
+    absolute, path_error := os.get_absolute_path(folder, context.temp_allocator)
+    if !testing.expect(t, path_error == nil) { return }
+    program: string = fmt.tprintf("%s/server.exe" if ODIN_OS == .Windows else "%s/server.bin", absolute)
     build_state, _, build_text, build_error := pcap.Exec({command = {"odin", "build", #directory, "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}}, context.temp_allocator)
     if !testing.expectf(t, build_error == nil && build_state.exit_code == 0, "the server does not build: %s", string(build_text)) { return }
 

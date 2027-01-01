@@ -341,8 +341,8 @@ test_a_tcp_connection_goes_through_a_p2p_link :: proc(t: ^testing.T) {
     host_tunnel := new(Tunnel)
     guest_tunnel := new(Tunnel)
     defer { free(host); free(guest); free(host_tunnel); free(guest_tunnel) }
-    testing.expect(t, p2p.LinkInit(host, {include_loopback = true}))
-    testing.expect(t, p2p.LinkInit(guest, {include_loopback = true}))
+    testing.expect(t, p2p.LinkInit(host, {loopback_only = true}))
+    testing.expect(t, p2p.LinkInit(guest, {loopback_only = true}))
     defer p2p.LinkClose(host)
     defer p2p.LinkClose(guest)
     now: i64
@@ -412,8 +412,8 @@ test_a_new_guest_does_not_inherit_the_connections_of_the_one_that_left :: proc(t
     host_tunnel := new(Tunnel)
     guest_tunnel := new(Tunnel)
     defer { free(host); free(guest); free(host_tunnel); free(guest_tunnel) }
-    testing.expect(t, p2p.LinkInit(host, {include_loopback = true}))
-    testing.expect(t, p2p.LinkInit(guest, {include_loopback = true}))
+    testing.expect(t, p2p.LinkInit(host, {loopback_only = true}))
+    testing.expect(t, p2p.LinkInit(guest, {loopback_only = true}))
     defer p2p.LinkClose(host)
     defer p2p.LinkClose(guest)
     now: i64
@@ -466,8 +466,8 @@ test_a_guest_that_closes_tells_the_host :: proc(t: ^testing.T) {
     host_tunnel := new(Tunnel)
     guest_tunnel := new(Tunnel)
     defer { free(host); free(guest); free(host_tunnel); free(guest_tunnel) }
-    testing.expect(t, p2p.LinkInit(host, {include_loopback = true}))
-    testing.expect(t, p2p.LinkInit(guest, {include_loopback = true}))
+    testing.expect(t, p2p.LinkInit(host, {loopback_only = true}))
+    testing.expect(t, p2p.LinkInit(guest, {loopback_only = true}))
     defer p2p.LinkClose(host)
     defer p2p.LinkClose(guest)
     now: i64

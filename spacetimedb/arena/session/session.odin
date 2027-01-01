@@ -276,7 +276,7 @@ test_a_player_who_comes_back_is_not_removed_by_the_old_connection :: proc(t: ^te
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = st.PORT_FREE, name = "Host"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Host"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
 
     // one identity for both connections: a token that the server made
@@ -656,7 +656,7 @@ test_a_person_keeps_a_record_over_sessions :: proc(t: ^testing.T) {
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = st.PORT_FREE, name = "Host"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Host"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
     response := make([]u8, 4096)
     defer delete(response)
@@ -739,7 +739,7 @@ test_a_round_ends_with_a_winner_and_only_the_owner_sets_its_length :: proc(t: ^t
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = st.PORT_FREE, name = "Host"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Host"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
     owner_token, token_error := os.read_entire_file(fmt.tprintf("%s/owner.token", root), context.temp_allocator)
     testing.expect(t, token_error == nil)
@@ -828,7 +828,7 @@ test_a_dash_costs_a_coin_and_jumps :: proc(t: ^testing.T) {
     defer st.ServerRemove(root)
     host := new(Host)
     defer free(host)
-    if !HostStart(host, {root = root, port = st.PORT_FREE, name = "Host"}) { testing.fail_now(t, host.error) }
+    if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Host"}) { testing.fail_now(t, host.error) }
     defer HostStop(host)
     game := new(game_lib.Game)
     defer free(game)
@@ -880,30 +880,32 @@ test_a_dash_costs_a_coin_and_jumps :: proc(t: ^testing.T) {
     if !found || me.score < 1 { return }
 
     // The player keeps walking after the coin, so the room for the jump is judged where it stands just before the dash (judging it where the coin was taken
-    // left a wall in the way about one run in three): hold a direction, wait until the row shows it, and take the other one when a wall is close.
+    // left a wall in the way about one run in three): hold a direction, wait until the row shows it, and take the next one when a wall is close (up and down too: a coin
+    // can lie where walls are near on the left and on the right).
     // 160 is the jump (120) plus what is walked before the dash arrives.
-    direction: i8 = 1 if me.x < game_lib.FIELD_WIDTH / 2 else -1
+    side: i8 = 1 if me.x < game_lib.FIELD_WIDTH / 2 else -1
+    room: f32
     x_before, y_before, score_before: f32
-    for candidate in ([?]i8{direction, -direction}) {
-        game_lib.GameInput(game, candidate, 0)
+    for candidate in ([?][2]i8{{side, 0}, {-side, 0}, {0, 1}, {0, -1}}) {
+        game_lib.GameInput(game, candidate.x, candidate.y)
         for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
             game_lib.GamePoll(game)
             time.sleep(time.Millisecond)
-            if mine, has := game_lib.GameMe(game); has && mine.dx == candidate && mine.dy == 0 { break }
+            if mine, has := game_lib.GameMe(game); has && mine.dx == candidate.x && mine.dy == candidate.y { break }
         }
         if mine, has := game_lib.GameMe(game); has { x_before, y_before, score_before = mine.x, mine.y, f32(mine.score) }
-        reached, _ := field.Move(x_before, y_before, f32(candidate) * 300, 0)
-        direction = candidate
-        if abs(reached - x_before) >= 160 { break }
+        x_reached, y_reached := field.Move(x_before, y_before, f32(candidate.x) * 300, f32(candidate.y) * 300)
+        room = abs(x_reached - x_before) + abs(y_reached - y_before)
+        if room >= 160 { break }
     }
     game_lib.GameDash(game)
     jumped: bool
     for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
         game_lib.GamePoll(game)
         time.sleep(time.Millisecond)
-        if mine, has := game_lib.GameMe(game); has && abs(mine.x - x_before) >= 100 { jumped = true; break }
+        if mine, has := game_lib.GameMe(game); has && abs(mine.x - x_before) + abs(mine.y - y_before) >= 100 { jumped = true; break }
     }
-    testing.expect(t, jumped, "the player jumped at least 100 units")
+    testing.expectf(t, jumped, "the player jumped at least 100 units (room for %.0f, %s)", room, game.error)
     after, _ := game_lib.GameMe(game)
     testing.expect(t, f32(after.score) <= score_before, "the coin was paid (a coin at the landing may give it back)")
     testing.expect_value(t, game.error, "")

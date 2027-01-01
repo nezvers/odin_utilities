@@ -304,6 +304,7 @@ main :: proc() {
     failures += browser_run.failures
     randomEnd(&random_run, random_thread, &failures)
     freenetLive(selected, affected[:], &failures)
+    workFirewall(&failures)
     // where a long run went (the packages that import a changed one are often the slow ones: --direct leaves them out)
     if len(timings) >= 4 {
         slice.sort_by(timings[:], proc(a, b: Timing) -> bool { return a.seconds > b.seconds })
@@ -833,6 +834,15 @@ runToFile :: proc(description: os.Process_Desc, log_file_name: string) -> (exit_
     return int(state.exit_code), string(data), nil
 }
 
+// The tests of these packages (the folder and what is in it) start a database server each. The runner uses every processor by default: 14 servers started at once on a computer with 32,
+// some did not answer within their 30 s, and nothing was left for anybody else.
+SERVER_PACKAGES :: "spacetimedb"
+SERVER_TEST_THREADS :: 3
+
+startsServers :: proc(dir: string) -> bool {
+    return dir == SERVER_PACKAGES || strings.has_prefix(dir, SERVER_PACKAGES + "/")
+}
+
 runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder, skips: ^int) -> bool {
     start: time.Tick = time.tick_now()
     inside: bool
@@ -842,7 +852,11 @@ runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder, skips: ^in
     // a name of its own: `tool.exe` of immediate_ui/figma/tool is also the name of a tool that may be running (it could not be overwritten)
     flat, _ := strings.replace_all(dir, "/", "_", context.temp_allocator)
     program: string = workPath(fmt.tprintf("%s_test_run.exe", flat))
-    description: os.Process_Desc = {command = {"odin", "test", "." if inside else dir, "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}, working_dir = dir if inside else ""}
+    command: [dynamic]string
+    command.allocator = context.temp_allocator
+    append(&command, "odin", "test", "." if inside else dir, "-strict-style", "-vet", fmt.tprintf("-out:%s", program))
+    if startsServers(dir) { append(&command, fmt.tprintf("-define:ODIN_TEST_THREADS=%d", SERVER_TEST_THREADS)) }
+    description: os.Process_Desc = {command = command[:], working_dir = dir if inside else ""}
     // the output goes to a file, not a pipe: on Windows a child started while another pipe is open inherits its handle, and the read of that pipe then ends only when this child ends too
     // (a fast package was reported as slow as the slowest one that ran beside it)
     log_name: string = fmt.tprintf("%s_test_run.log", flat)
