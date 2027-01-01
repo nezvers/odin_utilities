@@ -300,7 +300,7 @@ argumentForAll :: proc(about: Argument) -> bool {
     switch about.type {
     case bool, f32, ui.Size: return true
     case int: return about.name != "option"
-    case string: return about.name == "format"
+    case string: return shortName(about.name) == "format"
     }
     return reflect.is_enum(type_info_of(about.type))
 }
@@ -308,12 +308,8 @@ argumentForAll :: proc(about: Argument) -> bool {
 // The same argument of another element. False when its proc has none.
 @(private)
 argumentAlike :: proc(node: ^Node, about: Argument) -> (Argument, bool) {
-    entry: ^Procedure = ProcedureOf(node)
-    for place in 1 ..< ArgumentCount(entry) {
-        other: Argument = ArgumentAt(entry, place)
-        if other.name == about.name && other.type == about.type && !other.ignored { return other, true }
-    }
-    return {}, false
+    other, has := argumentNamed(ProcedureOf(node), about.name)
+    return other, has && other.type == about.type && !other.ignored
 }
 
 // Is the argument the same in all selected elements, as it is written?
@@ -338,9 +334,7 @@ argumentMixed :: proc(editor: ^Editor, about: Argument) -> bool {
 @(private)
 argumentApplyAll :: proc(editor: ^Editor, document: ^Document, history: ^History, node: int, nodes: []int, edit: ^Edit) -> StructureError {
     remove: bool = edit.kind == .ARGUMENT_RESET
-    about, known := Argument{}, false
-    entry: ^Procedure = ProcedureOf(&document.nodes[node])
-    for place in 1 ..< ArgumentCount(entry) { if one := ArgumentAt(entry, place); one.name == edit.field { about, known = one, true } }
+    about, known := argumentNamed(ProcedureOf(&document.nodes[node]), edit.field)
     start: int = history.done
     // the one that is shown may leave out what another has
     has_mine: bool = document.nodes[node].call != nil && ArgumentFind(document.nodes[node].call, about.place if known else edit.place, edit.field) != nil

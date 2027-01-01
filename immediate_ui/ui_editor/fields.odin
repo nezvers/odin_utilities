@@ -23,7 +23,7 @@ argumentPoints :: proc(about: Argument) -> bool {
 // Is it a value the state can hold: a switch, a number, a text? Not what tells the element apart, and not a format, which has to fit its number.
 @(private)
 argumentReads :: proc(about: Argument) -> bool {
-    if about.name == "name" || about.name == "format" { return false }
+    if about.name == "name" || shortName(about.name) == "format" { return false }
     return about.type == bool || about.type == f32 || about.type == int || about.type == string
 }
 
@@ -87,12 +87,13 @@ fieldNameFor :: proc(node: ^Node, about: Argument) -> string {
         }
     }
     name: string = strings.trim_suffix(strings.to_string(builder), "_")
-    if name == "" || name == about.name || (name[0] >= '0' && name[0] <= '9') { return about.name }
-    if argumentReads(about) { return fmt.tprintf("%s_%s", name, about.name) }
+    about_name: string = shortName(about.name)
+    if name == "" || name == about_name || (name[0] >= '0' && name[0] <= '9') { return about_name }
+    if argumentReads(about) { return fmt.tprintf("%s_%s", name, about_name) }
     entry: ^Procedure = ProcedureOf(node)
-    for place in 1 ..< about.place { if argumentPoints(ArgumentAt(entry, place)) { return fmt.tprintf("%s_%s", name, about.name) } }
-    if about.optional { return fmt.tprintf("%s_%s", name, about.name) }
-    if isKeyword(name) { return fmt.tprintf("%s_%s", name, about.name) }
+    for place in 1 ..< about.place { if argumentPoints(ArgumentAt(entry, place)) { return fmt.tprintf("%s_%s", name, about_name) } }
+    if about.optional { return fmt.tprintf("%s_%s", name, about_name) }
+    if isKeyword(name) { return fmt.tprintf("%s_%s", name, about_name) }
     return name
 }
 
@@ -339,12 +340,17 @@ fieldChoice :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, node_index: i
     if option.source == "" && !option.adds { RequestArgumentReset(editor, about.name) } else { fieldTake(editor, about, option) }
 }
 
-// Makes a field for an argument of an element and gives it to the call, as one step: in the state, or in the element of a loop around it
-ArgumentFieldAdd :: proc(project: ^Project, document: ^Document, history: ^History, layout_name: string, node: int, place: int, loop: int = NODE_NONE) -> (text: string, error: StructureError) {
+// Makes a field for an argument of an element and gives it to the call, as one step: in the state, or in the element of a loop around it. `name`: of a field of the argument ("card.folded").
+ArgumentFieldAdd :: proc(project: ^Project, document: ^Document, history: ^History, layout_name: string, node: int, place: int, loop: int = NODE_NONE, name: string = "") -> (text: string, error: StructureError) {
     entry: ^Procedure = ProcedureOf(&document.nodes[node])
     layout: ^LayoutFunction = LayoutFind(document, layout_name)
     if layout == nil || place < 1 || place >= ArgumentCount(entry) { return "", .NOT_POSSIBLE }
     about: Argument = ArgumentAt(entry, place)
+    if name != "" {
+        known: bool
+        about, known = argumentNamed(entry, name)
+        if !known { return "", .NOT_POSSIBLE }
+    }
     type: string = fieldType(document, entry, about)
     if type == "" { return "", .NOT_POSSIBLE }
     before: int = history.done

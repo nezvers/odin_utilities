@@ -654,7 +654,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         if error != .NONE { for history.done > before_all { Undo(document, history) } } else { stepJoin(history, before_all) }
     case .ARGUMENT_FIELD:
         before_all: int = history.done
-        edit.text, error = ArgumentFieldAdd(&editor.project, document, history, layout_name, node, edit.place, edit.parent)
+        edit.text, error = ArgumentFieldAdd(&editor.project, document, history, layout_name, node, edit.place, edit.parent, edit.field)
         if error == .NONE && len(nodes) > 1 {
             // the others that are selected read the same one
             edit.kind = .ARGUMENT

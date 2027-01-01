@@ -204,7 +204,7 @@ row :: proc(ctx: ^ui.Context, label: string, width: f32 = LABEL_WIDTH, help: str
     ui.ElementOpen(ctx, {layout = {size = {ui.Grow(), {}}, direction = .LEFT_TO_RIGHT, gap = 6, align = {y = .CENTER}}})
     // what a word means is told at the word: over the number it would cover the rows under it
     id: ui.Id = ui.UiId(ctx, ui.UiFormat(ctx, "##help_%s", label)) if help != "" else 0
-    ui.ElementOpen(ctx, {id = id, layout = {size = {ui.Fixed(width), {}}}, hit = {.INTERACTIVE, .NO_FOCUS} if help != "" else {}})
+    ui.ElementOpen(ctx, {id = id, layout = {size = {ui.Fit(width), {}}}, hit = {.INTERACTIVE, .NO_FOCUS} if help != "" else {}})
     ui.UiLabelDim(ctx, label)
     ui.ElementClose(ctx)
     if help != "" {

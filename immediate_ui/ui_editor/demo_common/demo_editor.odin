@@ -1836,4 +1836,32 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("confirm") && hasRow("Save") }, "and the row says it"),
     kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("icons =") && !source("ui_default") }, "one undo takes both out"),
+
+    // the about window gets a struct: each of its fields has a row
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.SelectNode(&state.editor, nodeFind("sales"))
+        editor_lib.RequestInsert(&state.editor, "UiAboutDialog")
+        return true
+    }, "an about window is added"),
+    kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("aboutdialog") && hasRow("Info") && hasRow("  Name") && hasRow("  Credits") && hasRow("  Icon") }, "its texts have a row each"),
+    kit.MoveTo({1080, 400}), kit.Wait(2), kit.Scroll(-6), kit.Wait(12),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("  Copyright", 40) }, "an empty one"),
+    kit.ClickAt(&target), kit.Wait(3), kit.Type("2026 Me"), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`description = "What it does.", copyright = "2026 Me"}`) && state.editor.interpreter.problem == "" }, "is written while it is typed"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("  Icon", 20) }, "the picture"),
+    kit.ClickAt(&target), kit.Wait(4), kit.Type("save"), kit.Wait(3), kit.Tap(.ENTER), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`copyright = "2026 Me", icon = ui_default.LucideIcon(.SAVE)}`) && source("import ui_default \"../../default_style\"") && state.editor.interpreter.problem == "" }, "is chosen from the list"),
+    kit.MoveTo({600, 700}), kit.Wait(3),
+    kit.Capture("editor_struct"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("  Version", "reset") }, "a field that is given"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`{name = "Program", description = `) && !source("version = ") && hasRow("  Version") }, "can be left out"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("  Description", "=") }, "a text can be one of the program"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("New field") }, "in a new field of the state"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("description = s.aboutdialog_description") && source("aboutdialog_description: string") && state.editor.interpreter.problem == "" }, "the struct reads it"),
 }

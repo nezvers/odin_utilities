@@ -167,6 +167,18 @@ test_values_of_arguments_are_written_as_a_person_would :: proc(t: ^testing.T) {
     testing.expect(t, !defaultInto(number, "-ui.INFINITE") && defaultInto(number, "-1") && number == -1)
 }
 
+// The arguments of a proc behind the context, with the fields of the structs among them
+@(private = "file")
+argumentsAll :: proc(entry: ^Procedure) -> []Argument {
+    all: [dynamic]Argument = make([dynamic]Argument, context.temp_allocator)
+    for place in 1 ..< ArgumentCount(entry) {
+        about: Argument = ArgumentAt(entry, place)
+        append(&all, about)
+        if held := structOfArgument(about); held != nil { for i in 0 ..< int(held.field_count) { append(&all, argumentField(about, held, i)) } }
+    }
+    return all[:]
+}
+
 // Says each number before it is tried: which one stops the program
 @(private = "file")
 TRACE_NUMBERS :: #config(TRACE_NUMBERS, false)
@@ -183,8 +195,7 @@ test_every_widget_lives_with_any_number :: proc(t: ^testing.T) {
     for table in ([][]Procedure{PROCEDURES[:], FAMILY_PROCEDURES[:]}) {
         for &entry in table {
             numbers: bool
-            for place in 1 ..< ArgumentCount(&entry) {
-                about: Argument = ArgumentAt(&entry, place)
+            for about in argumentsAll(&entry) {
                 if (about.type == f32 || about.type == int) && !about.ignored { numbers = true }
             }
             if !numbers || entry.apart { continue }
@@ -207,14 +218,13 @@ test_every_widget_lives_with_any_number :: proc(t: ^testing.T) {
     ui.UiInit(ctx, storage, proc(ctx: ^ui.Context, text: string, font_size: f32) -> ui.Vec2 { return {f32(len(text)) * font_size * 0.5, font_size} }, &painter)
     for name in names {
         entry: ^Procedure = procedureFind(name)
-        for place in 1 ..< ArgumentCount(entry) {
-            about: Argument = ArgumentAt(entry, place)
+        for about in argumentsAll(entry) {
             if (about.type != f32 && about.type != int) || about.ignored { continue }
             for number in ([]string{"0", "-1", "-5000", "0.001", "1", "1000000"}) {
                 if about.type == int && number == "0.001" { continue }
                 node: int = NODE_NONE
                 for &candidate, i in document.nodes { if candidate.procedure == name { node = i } }
-                testing.expect_value(t, ArgumentSet(document, &history, node, place, about.name, number), StructureError.NONE)
+                testing.expect_value(t, ArgumentSet(document, &history, node, about.place, about.name, number), StructureError.NONE)
                 if TRACE_NUMBERS { fmt.println(name, about.name, number) }
                 interpreter: Interpreter
                 testing.expect(t, InterpreterInit(&interpreter, &project, "L"))
@@ -249,8 +259,7 @@ test_every_pointer_and_value_can_get_a_new_field :: proc(t: ^testing.T) {
         for &entry in table {
             if entry.apart || entry.signature == nil { continue }
             inserted: bool
-            for place in 1 ..< ArgumentCount(&entry) {
-                about: Argument = ArgumentAt(&entry, place)
+            for about in argumentsAll(&entry) {
                 if about.ignored || about.name == "style" || about.name == "base" || !(argumentPoints(about) || argumentReads(about)) { continue }
                 if !inserted { testing.expect_value(t, ElementInsert(&project, document, &history, "L", NodePath(document, LayoutFind(document, "L"), "all"), NODE_NONE, entry.name), StructureError.NONE) }
                 inserted = true
@@ -258,7 +267,7 @@ test_every_pointer_and_value_can_get_a_new_field :: proc(t: ^testing.T) {
                 for &candidate, i in document.nodes { if candidate.procedure == entry.name { node = i } }
                 before: string = strings.clone(document.source, context.temp_allocator)
                 steps: int = history.done
-                _, error := ArgumentFieldAdd(&project, document, &history, "L", node, place)
+                _, error := ArgumentFieldAdd(&project, document, &history, "L", node, about.place, name = about.name)
                 testing.expectf(t, error == .NONE, "%s %s: %v", entry.name, about.name, error)
                 for patch in history.patches[steps + 1:history.done] { testing.expect(t, patch.joined, entry.name) }
                 after: string = strings.clone(document.source, context.temp_allocator)
@@ -270,7 +279,7 @@ test_every_pointer_and_value_can_get_a_new_field :: proc(t: ^testing.T) {
             }
         }
     }
-    testing.expect(t, made > 100)
+    testing.expect(t, made > 130, fmt.tprint(made))
     if FIELDS_WRITE != "" { testing.expect(t, os.write_entire_file(FIELDS_WRITE, transmute([]u8)document.source) == nil) }
     fieldsRun(t, &project)
 }
