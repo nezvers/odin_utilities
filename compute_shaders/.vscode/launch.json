@@ -88,6 +88,23 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_measure.bin"
             }
+        },
+        {
+            "name": "Run elf_version",
+            "request": "launch",
+            "preLaunchTask": "Build ELF Version Tool",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_elf_version.exe",
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_elf_version.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_elf_version.bin"
+            }
         }
     ]
 }
