@@ -762,7 +762,12 @@ insertApply :: proc(editor: ^Editor, document: ^Document, history: ^History, lay
     line: bool = procedure == "UiRow" || procedure == "UiColumn"          // a box with a style: a row or a column that can have a background
     text: string
     if procedureFind(procedure) != nil {
-        if !line { return ElementInsert(&editor.project, document, history, layout_name, parent, before, procedure) }
+        if !line {
+            error: StructureError = ElementInsert(&editor.project, document, history, layout_name, parent, before, procedure)
+            // a new window is closed: it is looked at all the same
+            if error == .NONE && procedureFind(procedure).family == WINDOW_FAMILY { editor.show_hidden = true }
+            return error
+        }
         text = boxText(document, layout)
     } else {
         // another layout: its state is a field of ours

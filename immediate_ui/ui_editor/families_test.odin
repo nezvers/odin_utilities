@@ -142,6 +142,7 @@ test_every_family_widget_is_added_as_it_compiles_and_shown_the_same :: proc(t: ^
     program: ^example.AddedState = new(example.AddedState)
     defer free(program)
     stateInto(&interpreter, program^)
+    program.shortcuteditor_key_name = sampleKeyName
     run: Run(example.AddedState) = {program, example.AddedLayout, &interpreter, familyBenchMake(), familyBenchMake()}
     defer { free(run.compiled); free(run.interpreted) }
     for _ in 0 ..< 3 { frameBoth(t, &run, {}) }
@@ -156,6 +157,100 @@ test_every_family_widget_is_added_as_it_compiles_and_shown_the_same :: proc(t: ^
     clickBoth(t, &run, ui.UiIdPath("all", "stepgrid"), {0.05, 0.1})
     testing.expect(t, program.stepgrid[0] == 0, "the step is off")
     testing.expect_value(t, f32(interpreter.state["stepgrid[0]"].(f64) or_else -1), 0)
+    clickBoth(t, &run, ui.UiIdPath("all", "shortcuteditor"), {0.5, 0.04})
+    testing.expect(t, !program.shortcuteditor_listening, "the filter is no chord")
+
+    // the windows, one after the other: open they are the same, and a button in them, or a click outside, closes both
+    for window in ([]struct { open: ^bool, path: string, id: ui.Id }{
+        {&program.picker_open, "picker_open", ui.IdFromIndex(1, ui.UiIdPath("all", "picker"))},
+        {&program.confirm, "confirm", ui.UiIdPath("all", "confirm", "OK")},
+        {&program.aboutdialog, "aboutdialog", ui.UiIdPath("all", "aboutdialog", "Close")},
+        {&program.welcome, "welcome", ui.UiIdPath("all", "welcome", "Open...")},
+        {&program.progressdialog, "progressdialog", ui.UiIdPath("all", "progressdialog", "Cancel")},
+        {&program.preferences, "preferences", ui.UiIdPath("all", "preferences", "Close")},
+        {&program.whatsnew, "whatsnew", ui.UiIdPath("all", "whatsnew", "Close")},
+    }) {
+        count: int = run.compiled.ctx.element_count
+        window.open^ = true
+        StateSet(&interpreter, window.path, true)
+        for _ in 0 ..< 3 { frameBoth(t, &run, {}) }
+        testing.expectf(t, run.interpreted.ctx.element_count > count, "%s is open", window.path)
+        clickBoth(t, &run, window.id)
+        open, _ := interpreter.state[window.path].(bool)
+        testing.expectf(t, open == window.open^ && open == (window.path == "progressdialog"), "%s is closed by the click", window.path)
+        window.open^ = false
+        StateSet(&interpreter, window.path, false)
+        for _ in 0 ..< 2 { frameBoth(t, &run, {}) }
+        testing.expect_value(t, run.interpreted.ctx.element_count, count)
+    }
+}
+
+@(private = "file")
+WINDOWS :: `package p
+
+import ui "utilities:immediate_ui"
+import ui_picker "utilities:immediate_ui/widgets/picker"
+
+S :: struct { sure, prefs, on: bool, page, clicked: int }
+
+//ui:layout
+L :: proc(ctx: ^ui.Context, s: ^S) {
+    if ui.UiContainer(ctx, "box") {
+        ui.UiToggle(ctx, "under", &s.on)
+        s.clicked = ui_picker.UiConfirm(ctx, "Sure?", &s.sure, "Words", {"Yes", "No"})
+        if ui_picker.UiPreferences(ctx, "Prefs", &s.prefs, {"One", "Two"}, &s.page) {
+            if s.page == 1 { ui.UiToggle(ctx, "second", &s.on) }
+        }
+    }
+}
+`
+
+// A closed window is shown while it is selected, or something in it, and the state stays; what it is over can be picked beside it
+@(test)
+test_a_closed_window_is_shown_while_it_is_selected :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "p.odin", WINDOWS)
+    interpreter: Interpreter
+    testing.expect(t, InterpreterInit(&interpreter, &project, "L"))
+    defer InterpreterFree(&interpreter)
+    SampleMake(&interpreter)
+    bench: ^FamilyBench = familyBenchMake()
+    defer free(bench)
+    layout: ^LayoutFunction = LayoutFind(document, "L")
+    box: int = NodePath(document, layout, "box")
+    confirm: int = document.nodes[document.nodes[box].first_child].next
+    prefs: int = document.nodes[confirm].next
+    second: int = document.nodes[document.nodes[prefs].first_child].first_child
+    there :: proc(interpreter: ^Interpreter, bench: ^FamilyBench, forced: int) -> (sizes: [3]bool) {
+        interpreter.forced = forced
+        for _ in 0 ..< 2 {
+            ui.UiBegin(&bench.ctx, {}, 0.1, {800, 600}, &bench.style)
+            InterpreterRun(interpreter, &bench.ctx)
+            ui.UiEnd(&bench.ctx)
+        }
+        for name, i in ([]ui.Id{ui.UiIdPath("box", "Sure?"), ui.UiIdPath("box", "Prefs"), ui.UiIdPath("box", "Prefs", "second")}) { _, sizes[i] = ui.UiElementRect(&bench.ctx, name) }
+        return
+    }
+    testing.expect_value(t, there(&interpreter, bench, NODE_NONE), [3]bool{false, false, false})
+    for owner in interpreter.element_owners { testing.expect(t, owner != confirm && owner != prefs, "a closed window has nothing on the canvas") }
+    testing.expect_value(t, there(&interpreter, bench, confirm), [3]bool{true, false, false})
+    testing.expect_value(t, interpreter.forced_hidden, confirm)
+    for owner, i in interpreter.element_owners {
+        if bench.ctx.elements[i].decl.draw.kind == .BACKDROP { testing.expect_value(t, owner, NODE_NONE) }
+    }
+    testing.expect_value(t, there(&interpreter, bench, prefs), [3]bool{false, true, false})
+    testing.expect_value(t, there(&interpreter, bench, second), [3]bool{false, true, true})
+    testing.expect_value(t, interpreter.forced_hidden, prefs)
+    for path in ([]string{"sure", "prefs"}) {
+        open, _ := interpreter.state[path].(bool)
+        testing.expect(t, !open, "the value stays")
+    }
+    // one that is open needs no force
+    StateSet(&interpreter, "sure", true)
+    testing.expect_value(t, there(&interpreter, bench, confirm), [3]bool{true, false, false})
+    testing.expect_value(t, interpreter.forced_hidden, NODE_NONE)
+    testing.expect_value(t, interpreter.problem, "")
 }
 
 @(test)

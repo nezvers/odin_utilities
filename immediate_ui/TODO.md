@@ -185,8 +185,8 @@ What is left for the phone and for fingers is in `cross_platform_development/TOD
 ## Layout editor (`ui_editor`)
 - [x] Opens the layout functions of a project, shows them without compiling, adds, removes, moves and wraps elements, changes styles, themes and the layouts of widgets in the source
 - [x] Several elements at once and a menu of the right button, in the layers and on the canvas
-- [x] The widget families of `widgets/` can be added to a layout (audio, chart, color, date, rich, terminal, text, timeline, tree)
-- [ ] (low) The families that need procs or children of the program: the node graph, docking, the picker and its dialogs, the shortcut editor, the inspector
+- [x] The widget families of `widgets/` can be added to a layout (audio, chart, color, date, picker, rich, shortcut, terminal, text, timeline, tree)
+- [ ] (low) The families that need procs or children of the program: the node graph, docking, the inspector
 - [x] The arguments of a call are switches, numbers, sizes and choices instead of source, also the ones it leaves out
 - [x] A property is changed for all selected elements at once
 - [x] A frame drawn on the canvas selects what is in it; an element is dragged from the Add panel onto the canvas

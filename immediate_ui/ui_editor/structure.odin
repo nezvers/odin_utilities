@@ -370,7 +370,11 @@ elementInsert :: proc(project: ^Project, document: ^Document, history: ^History,
         field = fieldNameFree(state, strings.to_lower(strings.trim_prefix(entry.name, "Ui"), context.temp_allocator))
         if error := StateFieldAdd(document, history, state_type, field, familyText(document, type, entry.family)); error != .NONE { return error }
         // what else its arguments name
-        for extra in entry.more { StateFieldAdd(document, history, state_type, fmt.tprintf("%s%s", field, extra[0]), familyText(document, extra[1], entry.family)) }
+        for extra in entry.more {
+            extra_type: string = familyText(document, extra[1], entry.family)
+            if strings.has_prefix(extra_type, "ui.") { extra_type = strings.concatenate({libraryName(document), extra_type[len("ui."):]}, context.temp_allocator) }
+            StateFieldAdd(document, history, state_type, fmt.tprintf("%s%s", field, extra[0]), extra_type)
+        }
     } else if entry.field != "" {
         return .OTHER_FILE
     }

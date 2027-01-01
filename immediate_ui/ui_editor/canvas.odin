@@ -456,10 +456,13 @@ dropFind :: proc(editor: ^Editor, point: ui.Vec2, dragged: []int) {
     drag: ^CanvasDrag = &editor.drag
     drag.parent, drag.before = NODE_NONE, NODE_NONE
     parent: int = LayoutFind(document, editor.interpreter.layout).root
+    layer: i16 = min(i16)
     // the deepest container that is not dragged or inside of what is
     for owner, i in editor.interpreter.element_owners {
         if owner == NODE_NONE || i >= editor.canvas.element_count || document.nodes[owner].kind != .CONTAINER || elementOf(editor, owner) != i { continue }
-        if !nodesHold(document, dragged, owner) && ui.RectContains(editor.canvas.elements[i].rect, point) { parent = owner }
+        if nodesHold(document, dragged, owner) || !ui.RectContains(editor.canvas.elements[i].rect, point) { continue }
+        // a window is over what comes after it
+        if depth: i16 = elementLayer(&editor.canvas, i); depth >= layer { parent, layer = owner, depth }
     }
     horizontal: bool
     if element := elementOf(editor, parent); element != NODE_NONE { horizontal = editor.canvas.elements[element].decl.layout.direction == .LEFT_TO_RIGHT }

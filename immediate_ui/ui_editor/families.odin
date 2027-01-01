@@ -8,12 +8,15 @@ import ui_audio "../widgets/audio"
 import ui_chart "../widgets/chart"
 import ui_color "../widgets/color"
 import ui_date "../widgets/date"
+import ui_picker "../widgets/picker"
 import ui_rich "../widgets/rich"
+import ui_shortcut "../widgets/shortcut"
 import ui_terminal "../widgets/terminal"
 import ui_text "../widgets/text"
 import ui_timeline "../widgets/timeline"
 import ui_tree "../widgets/tree"
 import "base:runtime"
+import "core:fmt"
 import "core:math"
 import "core:mem"
 import "core:odin/ast"
@@ -189,6 +192,89 @@ FAMILY_PROCEDURES := [?]Procedure{
         call.results[0] = ui_date.UiTimeField(call.ctx, name(call), &minutes, whole(call, 3, "step", 30), argument(call, 4, "size", ui.Size), argument(call, 5, "disabled", bool))
         placeSet(call, 2, "minutes", f64(minutes))
     }},
+    {
+        family = "picker", name = "UiPicker", named = true, template = "&%s_open, %s, %s_query[:], &%s_query_length, %s_matches[:]", field = "[]ui_picker.PickerItem", result = true, results = "%s_chosen",
+        more = {{"_open", "bool"}, {"_query", "[64]u8"}, {"_query_length", "int"}, {"_matches", "[32]int"}, {"_chosen", "int"}}, signature = type_of(ui_picker.UiPicker), defaults = {"{}", "0"}, run = proc(call: ^Call) {
+            items: ^[]ui_picker.PickerItem = held(call, 3, "items", []ui_picker.PickerItem)
+            text: ^SampleText = textHeld(call, 4, "query")
+            matches, _ := argumentPath(call, 6, "matches")
+            list, is_list := call.interpreter.state[matches].(SampleList)
+            if !is_list { problemSay(call.interpreter, matches if matches != "" else "matches") }
+            if items == nil || text == nil || !is_list { return }
+            // where the button is that it opens under is known to the program only
+            anchor: ui.Rect
+            if expression := ArgumentFind(call.node.call, 7, "anchor"); expression != nil { if _, is_literal := expression.derived_expr.(^ast.Comp_Lit); is_literal { anchor = argument(call, 7, "anchor", ui.Rect) } }
+            window: WindowShown = windowBegin(call)
+            call.results[0] = f64(ui_picker.UiPicker(call.ctx, name(call), &window.open, items^, text.bytes[:], &text.length, make([]int, list.count, context.temp_allocator), anchor, real(call, 8, "width")))
+            placeSet(call, 5, "query_length", f64(text.length))
+            windowEnd(call, &window)
+        },
+    },
+    {
+        family = "picker", name = "UiConfirm", named = true, template = "&%s, \"Are you sure?\", {\"OK\", \"Cancel\"}", field = "bool", result = true, results = "%s_clicked", more = {{"_clicked", "int"}},
+        signature = type_of(ui_picker.UiConfirm), defaults = {"380", "-1", ".NONE"}, run = proc(call: ^Call) {
+            window: WindowShown = windowBegin(call)
+            call.results[0] = f64(ui_picker.UiConfirm(call.ctx, name(call), &window.open, argument(call, 3, "message", string), argumentTexts(call, 4, "buttons"), real(call, 5, "width", 380), whole(call, 6, "danger", -1), argument(call, 7, "icon", ui.Icon)))
+            windowEnd(call, &window)
+        },
+    },
+    {
+        family = "picker", name = "UiAboutDialog", named = true, template = "&%s, {name = \"Program\", version = \"1.0\", description = \"What it does.\"}", field = "bool",
+        signature = type_of(ui_picker.UiAboutDialog), defaults = {"380"}, run = proc(call: ^Call) {
+            window: WindowShown = windowBegin(call)
+            info: ui_picker.AboutInfo
+            lent: [dynamic]Lent = make([dynamic]Lent, context.temp_allocator)
+            lend(call, 3, "info", info, &lent)
+            ui_picker.UiAboutDialog(call.ctx, name(call), &window.open, info, real(call, 4, "width", 380))
+            windowEnd(call, &window)
+        },
+    },
+    {
+        family = "picker", name = "UiWelcome", named = true, template = "&%s, {headline = \"Program\", tagline = \"Pick up where you left off.\", actions = {\"New\", \"Open...\"}, recent = %s_recent_files}", field = "bool", result = true,
+        results = "%s_action, %s_recent", more = {{"_recent_files", "[]string"}, {"_action", "int"}, {"_recent", "int"}}, signature = type_of(ui_picker.UiWelcome), defaults = {"460"}, run = proc(call: ^Call) {
+            window: WindowShown = windowBegin(call)
+            info: ui_picker.WelcomeInfo
+            lent: [dynamic]Lent = make([dynamic]Lent, context.temp_allocator)
+            lend(call, 3, "info", info, &lent)
+            action, recent := ui_picker.UiWelcome(call.ctx, name(call), &window.open, info, real(call, 4, "width", 460))
+            call.results = {f64(action), f64(recent)}
+            windowEnd(call, &window)
+        },
+    },
+    {
+        family = "picker", name = "UiProgressDialog", named = true, template = "&%s, \"Writing the file...\", %s_fraction", field = "bool", result = true, results = "%s_cancelled", more = {{"_fraction", "f32"}, {"_cancelled", "bool"}},
+        signature = type_of(ui_picker.UiProgressDialog), defaults = {"\"Cancel\"", "380"}, run = proc(call: ^Call) {
+            window: WindowShown = windowBegin(call)
+            call.results[0] = ui_picker.UiProgressDialog(call.ctx, name(call), &window.open, argument(call, 3, "message", string), real(call, 4, "fraction"), argument(call, 5, "cancel_label", string, "Cancel"), real(call, 6, "width", 380))
+            windowEnd(call, &window)
+        },
+    },
+    {
+        family = "picker", name = "UiPreferences", container = true, named = true, template = "&%s, {\"General\", \"Audio\"}, &%s_page", field = "bool", more = {{"_page", "int"}},
+        signature = type_of(ui_picker.UiPreferences), defaults = {"{}"}, run = proc(call: ^Call) {
+            window: WindowShown = windowBegin(call)
+            page: int = int(place(call, 4, "selected", f64))
+            {
+                // the end of it, at the end of this block, closes the window too
+                if ui_picker.UiPreferences(call.ctx, name(call), &window.open, argumentTexts(call, 3, "categories"), &page, argument(call, 5, "size", ui.Size)) {
+                    placeSet(call, 4, "selected", f64(page))            // before the children: the page is one of their conditions
+                    if !window.forced { openedNote(call) }
+                    inside(call)
+                }
+            }
+            windowEnd(call, &window)
+        },
+    },
+    {
+        family = "picker", name = "UiWhatsNew", named = true, template = "&%s, %s_releases, 1", field = "bool", more = {{"_releases", "[]ui_picker.Release"}},
+        signature = type_of(ui_picker.UiWhatsNew), defaults = {"0", "480", "360"}, run = proc(call: ^Call) {
+            releases: ^[]ui_picker.Release = held(call, 3, "releases", []ui_picker.Release)
+            if releases == nil { return }
+            window: WindowShown = windowBegin(call)
+            ui_picker.UiWhatsNew(call.ctx, name(call), &window.open, releases^, whole(call, 4, "unseen"), real(call, 5, "width", 480), real(call, 6, "height", 360))
+            windowEnd(call, &window)
+        },
+    },
     {family = "rich", name = "UiMarkdown", named = true, name_at = 2, template = "\"# Title\\n\\nSome **bold** words\", \"markdown\"", signature = type_of(ui_rich.UiMarkdown), defaults = {"\"markdown\""}, run = proc(call: ^Call) {
         address, clicked := ui_rich.UiMarkdown(call.ctx, argument(call, 1, "source", string), argument(call, 2, "name", string, "markdown"))
         call.results = {address, clicked}
@@ -197,6 +283,19 @@ FAMILY_PROCEDURES := [?]Procedure{
         address, clicked := ui_rich.UiRichText(call.ctx, name(call), argument(call, 2, "source", string), real(call, 3, "scale", 1), real(call, 4, "max_width"))
         call.results = {address, clicked}
     }},
+    {
+        // the keys are the program's: which one went down and what it is called are fields it fills, the canvas has names of its own
+        family = "shortcut", name = "UiShortcutEditor", named = true, template = "%s[:], %s_pressed, %s_key_name, %s_filter[:], &%s_filter_length", field = "[]ui_shortcut.ShortcutCommand", result = true, results = "%s_changed, %s_listening",
+        more = {{"_pressed", "ui.Chord"}, {"_key_name", "proc(key: u16) -> string"}, {"_filter", "[64]u8"}, {"_filter_length", "int"}, {"_changed", "int"}, {"_listening", "bool"}},
+        signature = type_of(ui_shortcut.UiShortcutEditor), defaults = {"{}"}, ignored = {"pressed", "key_name"}, run = proc(call: ^Call) {
+            commands: ^[]ui_shortcut.ShortcutCommand = held(call, 2, "commands", []ui_shortcut.ShortcutCommand)
+            text: ^SampleText = textHeld(call, 5, "filter")
+            if commands == nil || text == nil { return }
+            changed, listening := ui_shortcut.UiShortcutEditor(call.ctx, name(call), commands^, {}, sampleKeyName, text.bytes[:], &text.length, argument(call, 7, "size", ui.Size))
+            call.results = {f64(changed), listening}
+            placeSet(call, 6, "filter_length", f64(text.length))
+        },
+    },
     {family = "terminal", name = "UiAnsiText", name_at = -1, template = "\"\\x1b[32mgreen\\x1b[0m and plain\"", signature = type_of(ui_terminal.UiAnsiText), defaults = {"nil", "{}"}, ignored = {"palette", "start"}, run = proc(call: ^Call) {
         ui_terminal.UiAnsiText(call.ctx, argument(call, 1, "text", string))
     }},
@@ -284,6 +383,24 @@ NATIVES := [?]NativeEntry{
     {"chart", "ChartView", ui_chart.ChartView, false, proc(value: rawptr) { ui_chart.ChartViewInit(cast(^ui_chart.ChartView)value) }},
     {"chart", "ChartHit", ui_chart.ChartHit, false, proc(value: rawptr) { (cast(^ui_chart.ChartHit)value).series = ui_chart.CHART_NONE }},
     {"date", "Date", ui_date.Date, false, proc(value: rawptr) { (cast(^ui_date.Date)value)^ = {2026, 1, 15} }},
+    {"picker", "PickerItem", []ui_picker.PickerItem, true, proc(value: rawptr) {
+        items: []ui_picker.PickerItem = make([]ui_picker.PickerItem, 5)
+        copy(items, []ui_picker.PickerItem{{"Cutoff", "Filter"}, {"Resonance", "Filter"}, {"Attack", "Envelope"}, {"Release", "Envelope"}, {"Gain", "Output"}})
+        (cast(^[]ui_picker.PickerItem)value)^ = items
+    }},
+    {"picker", "Release", []ui_picker.Release, true, proc(value: rawptr) {
+        releases: []ui_picker.Release = make([]ui_picker.Release, 2)
+        copy(releases, []ui_picker.Release{{"1.1", "2026-02-01", "- Something **new**\n- Something faster"}, {"1.0", "2026-01-15", "The first one."}})
+        (cast(^[]ui_picker.Release)value)^ = releases
+    }},
+    {"shortcut", "ShortcutCommand", []ui_shortcut.ShortcutCommand, true, proc(value: rawptr) {
+        commands: []ui_shortcut.ShortcutCommand = make([]ui_shortcut.ShortcutCommand, 4)
+        for label, i in ([]string{"New", "Open", "Save", "Undo"}) {
+            chord: ui.Chord = {{.CTRL}, u16(label[0]) if label != "Undo" else 'Z'}
+            commands[i] = {label, chord, chord}
+        }
+        (cast(^[]ui_shortcut.ShortcutCommand)value)^ = commands
+    }},
     {"terminal", "AnsiScreen", ui_terminal.AnsiScreen, false, proc(value: rawptr) {
         screen: ^ui_terminal.AnsiScreen = cast(^ui_terminal.AnsiScreen)value
         screen^ = ui_terminal.AnsiScreenMake(make([]ui_terminal.AnsiCell, 40 * 6), 40, 6)
@@ -370,8 +487,62 @@ stateValue :: proc(interpreter: ^Interpreter, path: string) -> Value {
     return nil
 }
 
+// What the sample shortcuts call their keys: the number of a key is its letter
+@(private)
+sampleKeyName :: proc(key: u16) -> string { return fmt.tprintf("%c", rune(key)) if key > ' ' && key < 127 else fmt.tprintf("Key %d", key) }
+
+// ------------------------------------------------------------------------------------------------------------------------
+// Windows: what is there only while a switch of the state is on, over everything else
+
+@(private)
+WindowShown :: struct {
+    open: bool,
+    forced: bool,                   // it is closed, and shown because it is selected, or something in it
+    before: bool,
+    first: int,                     // its first element
+}
+
+// The family of the windows that the program opens
+@(private)
+WINDOW_FAMILY :: "picker"
+
+@(private)
+isWindow :: proc(node: ^Node) -> bool {
+    entry: ^Procedure = ProcedureOf(node)
+    return entry != nil && entry.family == WINDOW_FAMILY
+}
+
+@(private)
+windowBegin :: proc(call: ^Call) -> (window: WindowShown) {
+    window.open = place(call, 2, "open", bool)
+    if !window.open { window.forced = forcedGives(call.interpreter, call.index, itself = true) }
+    window.open ||= window.forced
+    window.before = window.open
+    window.first = call.ctx.element_count
+    return
+}
+
+// The dimmed screen behind a window is nobody's: what is under it is picked with the pointer as without the window. Nor is what the library leaves for a closed one.
+@(private)
+windowEnd :: proc(call: ^Call, window: ^WindowShown) {
+    interpreter: ^Interpreter = call.interpreter
+    elementsNote(interpreter, call.ctx, {interpreter.now, call.index})
+    end: int = window.first + 1 if window.before else call.ctx.element_count
+    for i in window.first ..< min(end, len(interpreter.element_nodes)) { interpreter.element_nodes[i], interpreter.element_owners[i] = {nil, NODE_NONE}, NODE_NONE }
+    if window.open != window.before && !window.forced { placeSet(call, 2, "open", window.open) }
+}
+
 // ------------------------------------------------------------------------------------------------------------------------
 // Arguments
+
+// The bytes of a text field of the state. nil and a problem when the argument is none.
+@(private)
+textHeld :: proc(call: ^Call, position: int, name: string) -> ^SampleText {
+    path, _ := argumentPath(call, position, name)
+    text, is_text := call.interpreter.state[path].(^SampleText)
+    if !is_text { problemSay(call.interpreter, path if path != "" else name) }
+    return text
+}
 
 @(private)
 real :: proc(call: ^Call, position: int, name: string, default: f32 = 0) -> f32 { return f32(argument(call, position, name, f64, f64(default))) }
