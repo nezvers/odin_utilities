@@ -68,17 +68,26 @@ GruAdd :: proc(g: ^Graph, gru: Gru) -> bool {
 }
 
 GruWeightWords :: proc(h: int, weights: GruWeights = .F32) -> int {
-    return 3 * ((h + 3) / 4) * h * (weights == .F16 ? 2 : 4)
+    return GatesWeightWords(h, 3, weights)
+}
+
+// The same for a recurrent layer with `gates` gates (3 for the GRU, 4 for the LSTM).
+GatesWeightWords :: proc(h, gates: int, weights: GruWeights) -> int {
+    return gates * ((h + 3) / 4) * h * (weights == .F16 ? 2 : 4)
 }
 
 // `plain` is [3][h][h] with `plain[g][k][u]` the weight from hidden unit k to the gate g of unit u; `packed` (GruWeightWords(h) words) is
 // [3][ceil(h / 4)][h] vec4s, component j of the vec4 (k4, u) the weight from unit 4 * k4 + j (zero past h).
 // With `.F16` a vec4 is two words of two halves each (the lower k in the low half); `packed` is then the words, viewed as f32 bits.
 GruPackWeights :: proc(plain: []f32, packed: []f32, h: int, weights: GruWeights = .F32) {
+    GatesPackWeights(plain, packed, h, 3, weights)
+}
+
+GatesPackWeights :: proc(plain: []f32, packed: []f32, h, gates: int, weights: GruWeights) {
     hp := (h + 3) / 4
-    assert(len(plain) >= 3 * h * h && len(packed) >= GruWeightWords(h, weights))
+    assert(len(plain) >= gates * h * h && len(packed) >= GatesWeightWords(h, gates, weights))
     at :: proc(plain: []f32, h, g, k, u: int) -> f32 { return k < h ? plain[g * h * h + k * h + u] : 0 }
-    for g in 0 ..< 3 {
+    for g in 0 ..< gates {
         for k4 in 0 ..< hp {
             for u in 0 ..< h {
                 base := (g * hp + k4) * h + u

@@ -66,7 +66,7 @@ main :: proc() {
 
     if realtime { measureRealtime(&d, p, runs) }
     if throughput { measureThroughput(&d, p, sk, runs) }
-    if recurrent { measureRecurrent(&d, &timer, timed, runs) }
+    if recurrent { measureRecurrent(&d, &timer, timed, runs); measureLstm(&d, &timer, timed, runs) }
     if network { measureNetwork(&d, &timer, timed, runs) }
     if matmul { measureMatmul(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
@@ -551,5 +551,53 @@ measureRecurrent :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool,
             delete(x_in); delete(wx); delete(bx); delete(wh_host); delete(bh_host)
         }
       }
+    }
+}
+
+// The recurrent kernels alone (no input projection), GRU and LSTM of one size side by side in the same run, 64 streams of 64 samples: the GPU clock of
+// a PC moves the absolute times between runs, so only the pairs of one run say how much an LSTM costs more than a GRU.
+measureLstm :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    T :: 64
+    STREAMS :: 64
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for weights in compute.GruWeights {
+        gk: compute.GruKernel
+        lk: compute.LstmKernel
+        assert(compute.GruKernelInit(d, &gk, weights) && compute.LstmKernelInit(d, &lk, weights))
+        defer { compute.GruKernelFinit(&gk); compute.LstmKernelFinit(&lk) }
+        for h in ([]int{64, 128, 256}) {
+            for gates in ([]int{3, 4}) {
+                b_gx, _ := compute.BufferInit(d, u64(STREAMS * T * gates * h) * 4)
+                b_wh, _ := compute.BufferInit(d, u64(compute.GatesWeightWords(h, gates, weights)) * 4)
+                b_bh, _ := compute.BufferInit(d, u64(gates * h) * 4)
+                b_state, _ := compute.BufferInit(d, u64(STREAMS * 2 * h) * 4)
+                b_out, _ := compute.BufferInit(d, u64(STREAMS * T * h) * 4)
+                v: u32 = u32(h * 7 + gates) + 88172645
+                host := make([]f32, max(STREAMS * T * gates * h, gates * h * h))
+                for &e in host { v ~= v << 13; v ~= v >> 17; v ~= v << 5; e = (f32(v % 2001) / 1000 - 1) * 0.1 }
+                compute.BufferWriteSlice(d, b_gx, 0, host[:STREAMS * T * gates * h])
+                packed := make([]f32, compute.GatesWeightWords(h, gates, weights))
+                compute.GatesPackWeights(host[:gates * h * h], packed, h, gates, weights)
+                compute.BufferWriteSlice(d, b_wh, 0, packed)
+                steps: [1]compute.Step
+                g: compute.Graph
+                compute.GraphInit(&g, steps[:])
+                gru: compute.Gru
+                lstm: compute.Lstm
+                if gates == 3 {
+                    assert(compute.GruInit(d, &gru, gk, b_gx, b_wh, b_bh, b_state, b_out, h, T, STREAMS) && compute.GruAdd(&g, gru))
+                } else {
+                    assert(compute.LstmInit(d, &lstm, lk, b_gx, b_wh, b_bh, b_state, b_out, h, T, STREAMS) && compute.LstmAdd(&g, lstm))
+                }
+                compute.MeasureGraph(d, g, timed ? timer : nil, 20, wall, gpu)
+                ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+                fmt.printfln("[MEASURE] %s %v weights h %d, %d streams x %d samples, recurrent kernel alone: GPU %.4f ms, round trip %.3f ms",
+                    gates == 3 ? "gru " : "lstm", weights, h, STREAMS, T, gs.median, ws.median)
+                if gates == 3 { compute.GruFinit(&gru) } else { compute.LstmFinit(&lstm) }
+                for bf in ([]^compute.Buffer{&b_gx, &b_wh, &b_bh, &b_state, &b_out}) { compute.BufferFinit(bf) }
+                delete(host); delete(packed)
+            }
+        }
     }
 }
