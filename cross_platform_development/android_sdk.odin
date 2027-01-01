@@ -317,10 +317,14 @@ AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {})
     // the debug key signs unless the caller brings a key of its own (a release build)
     own_key: bool
     app_bundle: bool
+    has_orientation: bool
     for argument in extra {
         if strings.has_prefix(argument, "-android-keystore:") { own_key = true }
         if argument == "-aab" { app_bundle = true }
+        if strings.has_prefix(argument, "-orientation:") { has_orientation = true }
     }
+    // the demos are made for a wide window (the desktop look): a test build is landscape unless the caller says otherwise; a release bundle leaves the choice to the app
+    if !has_orientation && !app_bundle { append(&command, "-orientation:landscape") }
     if !own_key { append(&command, fmt.tprintf("-android-keystore:%s", chain.keystore), "-android-keystore-alias:androiddebugkey", "-android-keystore-password:android") }
     append(&command, ..extra)
     env: [dynamic]string
@@ -393,6 +397,8 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     build_extra: [dynamic]string
     build_extra.allocator = context.temp_allocator
     append(&build_extra, ..extra)
+    // the keyboard check measures the phone held upright: the system keyboard and the text field are placed for a portrait screen
+    if keyboard { append(&build_extra, "-orientation:portrait") }
     // a scripted run: the demos play their scripts with simulated input inside the program and report through the system log (glue_karl2d/stdio_android.odin)
     if script_seconds > 0 {
         append(&build_extra, "-define:DEMO_TEST=true")
@@ -468,10 +474,28 @@ AndroidDemoSkips :: proc(path: string) -> string {
 AndroidApkScriptResult :: proc(adb: string, device: Android_Device, package_name: string, seconds: int, out: ^strings.Builder) -> string {
     deadline: time.Time = time.time_add(time.now(), time.Duration(seconds) * time.Second)
     log: string
+    dead: int
     for time.diff(time.now(), deadline) > 0 {
         time.sleep(2 * time.Second)
         log, _ = AndroidRun(adb, device.serial, "logcat", "-d", "-s", "demo_kit:I")
         if strings.contains(log, "DEMO_TEST_RESULT") { break }
+        // a program that died (a crash, a null function pointer of a GL entry point that OpenGL ES lacks) never writes a result: waiting out the limit took 25 minutes
+        if pids, _ := AndroidRun(adb, device.serial, "shell", "pidof", package_name); strings.trim_space(pids) == "" {
+            dead += 1
+            if dead >= 2 {
+                crash, _ := AndroidRun(adb, device.serial, "logcat", "-d", "-b", "crash")
+                cut: string = crash
+                lines: int
+                for line in strings.split_lines_iterator(&cut) {
+                    if strings.contains(line, package_name) || strings.contains(line, "Fatal signal") || strings.contains(line, "backtrace") || strings.contains(line, "#0") {
+                        fmt.sbprintfln(out, "%s", strings.trim_space(line))
+                        lines += 1
+                        if lines >= 8 { break }
+                    }
+                }
+                return fmt.tprintf("%s ended without a result: it crashed or was closed (the log lines are listed below)", package_name)
+            }
+        } else { dead = 0 }
     }
     AndroidAppStop(adb, device, package_name)
     passed: bool = strings.contains(log, "DEMO_TEST_RESULT PASSED")
@@ -485,7 +509,7 @@ AndroidApkScriptResult :: proc(adb: string, device: Android_Device, package_name
     }
     if passed { return "" }
     if !finished { return fmt.tprintf("%s did not finish its scripts in %d s (no result in the log of demo_kit)", package_name, seconds) }
-    return fmt.tprintf("%s: a script failed (see the lines above)", package_name)
+    return fmt.tprintf("%s: a script failed (the failed checks are listed below)", package_name)
 }
 
 @(test)
