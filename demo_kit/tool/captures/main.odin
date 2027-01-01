@@ -169,32 +169,31 @@ library_problem :: proc(library: string, karl2d: bool, gl: bool, root: string = 
     return fmt.tprintf("there is no library folder \"%s\" (the folder from odin_utilities is wanted, such as spatial/quadtree)%s", library, hint)
 }
 
-// The libraries whose demo scripts hold Capture steps: a folder with demo_common/ that has a `Capture("` or `CaptureIn("` in one of its files, also one folder down
-// (spacetimedb/arena).
+// The libraries whose demo scripts hold Capture steps, also one folder down (spacetimedb/arena, and immediate_ui/ui_editor inside a library with demos of its own).
 find_libraries :: proc(folder: string, deeper: int, libraries: ^[dynamic]string) {
     entries, read_error := os.read_all_directory_by_path(folder, context.allocator)
     if read_error != nil { return }
     for entry in entries {
         if entry.type != .Directory || strings.has_prefix(entry.name, ".") { continue }
         path: string = strings.clone(entry.name) if folder == "." else fmt.aprintf("%s/%s", folder, entry.name)
-        demos: string = fmt.tprintf("%s/demo_common", path)
-        if !os.is_directory(demos) {
-            if deeper > 0 { find_libraries(path, deeper - 1, libraries) }
-            continue
-        }
-        // a library with demos can hold another one (immediate_ui/ui_editor)
         if deeper > 0 { find_libraries(path, deeper - 1, libraries) }
-        files, demos_error := os.read_all_directory_by_path(demos, context.temp_allocator)
-        if demos_error != nil { continue }
+        if has_captures(path) { append(libraries, path) }
+    }
+}
+
+// Does a demo of the library have a `Capture("` or `CaptureIn("` in one of its files? The script is in demo_common/, or beside the program when there is one backend only
+// (scene_prefabs/demo_karl2d).
+has_captures :: proc(library: string) -> bool {
+    for demo in ([]string{"demo_common", "demo_raylib", "demo_karl2d"}) {
+        files, read_error := os.read_all_directory_by_path(fmt.tprintf("%s/%s", library, demo), context.temp_allocator)
+        if read_error != nil { continue }
         for file in files {
             if !strings.has_suffix(file.name, ".odin") { continue }
-            data, err := os.read_entire_file(fmt.tprintf("%s/%s", demos, file.name), context.temp_allocator)
-            if err == nil && (strings.contains(string(data), "Capture(\"") || strings.contains(string(data), "CaptureIn(\"")) {
-                append(libraries, path)
-                break
-            }
+            data, err := os.read_entire_file(fmt.tprintf("%s/%s/%s", library, demo, file.name), context.temp_allocator)
+            if err == nil && (strings.contains(string(data), "Capture(\"") || strings.contains(string(data), "CaptureIn(\"")) { return true }
         }
     }
+    return false
 }
 
 // One demo program of one library: its output says how many pictures were compared and which failed.
@@ -300,16 +299,48 @@ choose_display :: proc(option: string) {
     fmt.printfln("captures: windows on the display \"%s\" (%d x %d at %d, %d, scale %.2f)", monitor.name, monitor.size[0], monitor.size[1], monitor.position[0], monitor.position[1], monitor.scale)
 }
 
+// A small odin_utilities of its own: in a slim worktree the real libraries are not there
+@(private = "file")
+test_tree :: proc(t: ^testing.T, name: string) -> string {
+    temp, temp_error := os.temp_dir(context.temp_allocator)
+    testing.expect(t, temp_error == nil)
+    root: string = fmt.tprintf("%s/captures_test_%d_%s", temp, os.get_pid(), name)
+    CAPTURE :: "kit.Capture(\"start\")\n"
+    for file in ([][2]string{
+        {"group/both/demo_common/script.odin", CAPTURE}, {"group/both/demo_raylib/main.odin", ""}, {"group/both/demo_karl2d/main.odin", ""},
+        {"alone/demo_karl2d/script.odin", CAPTURE},
+        {"quiet/demo_common/script.odin", "kit.Wait(1)\n"}, {"quiet/demo_raylib/main.odin", ""},
+    }) {
+        path: string = fmt.tprintf("%s/%s", root, file[0])
+        testing.expect(t, os.make_directory_all(path[:strings.last_index_byte(path, '/')]) == nil)
+        testing.expect(t, os.write_entire_file(path, file[1]) == nil)
+    }
+    return root
+}
+
 @(test)
 test_a_name_that_runs_no_demo_is_a_problem :: proc(t: ^testing.T) {
     context.allocator = context.temp_allocator
-    root: string = #directory + "../../.."
+    root: string = test_tree(t, "names")
+    defer os.remove_all(root)
     testing.expect_value(t, library_path(".\\spatial\\quadtree\\"), "spatial/quadtree")
-    testing.expect_value(t, library_problem("spatial/quadtree", false, false, root), "")
-    testing.expect_value(t, library_problem("spatial/quadtree", true, true, root), "")
-    testing.expect(t, strings.contains(library_problem("quadtree", false, false, root), "/quadtree"), "the library that was meant is named")
+    testing.expect_value(t, library_problem("group/both", false, false, root), "")
+    testing.expect_value(t, library_problem("group/both", true, true, root), "")
+    testing.expect(t, strings.contains(library_problem("both", false, false, root), "group/both"), "the library that was meant is named")
     testing.expect(t, strings.contains(library_problem("no_such_library", true, false, root), "there is no library folder"))
     testing.expect(t, strings.contains(library_problem("", true, false, root), "there is no library folder"), "an empty name is no library")
-    testing.expect(t, strings.contains(library_problem("spatial", true, false, root), "has no demo_raylib"), "a folder of libraries is none itself")
-    testing.expect(t, strings.contains(library_problem("microphone_meter", false, false, root), "add --karl2d"), "a demo on the other backend")
+    testing.expect(t, strings.contains(library_problem("group", true, false, root), "has no demo_raylib"), "a folder of libraries is none itself")
+    testing.expect(t, strings.contains(library_problem("alone", false, false, root), "add --karl2d"), "a demo on the other backend")
+    testing.expect(t, strings.contains(library_problem("quiet", true, true, root), "leave --gl out"))
+}
+
+@(test)
+test_a_script_beside_its_program_is_found_too :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    root: string = test_tree(t, "find")
+    defer os.remove_all(root)
+    found: [dynamic]string
+    find_libraries(root, 1, &found)
+    testing.expect_value(t, len(found), 2)
+    for library in found { testing.expect(t, strings.has_suffix(library, "/group/both") || strings.has_suffix(library, "/alone"), library) }
 }
