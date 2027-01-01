@@ -89,6 +89,7 @@ case "$GL" in *Device:*) echo GL_OK;; esac`
 Phone_Demo :: struct {
     built:  bool,
     ran:    bool,       // still running when the time ended (a script run: the script played to its end, exit code 0)
+    colors: int,        // a start (not a script): the colours in the screenshot of the window while the demo ran; a flat one means it drew nothing
     kept:   bool,       // `ran` without a new play: nothing the demo uses changed since it passed on this phone (`again` plays it anyway)
     output: string,     // what it printed (the last 30 lines), or the build errors
 }
@@ -150,15 +151,60 @@ AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, scrip
     if !again && DemoPassRead(build, pass_key) { return {built = true, ran = true, kept = true, output = "unchanged since it passed on this phone"} }
     AndroidX11Show(link)
     if started, ok := TermuxRun(link, X11StartScript(), 60 * time.Second); !ok { return {built = true, output = fmt.tprintf("the X server did not start:\n%s", started)} }
+    AndroidX11Show(link) // again: a server the check had to start again (the last client of the demo before ended) shows nothing in an app that was brought up before it
     if files_problem := AndroidPutDemoFiles(link, package_); files_problem != "" { return {built = true, output = files_problem} }
     remote: string = "$TMPDIR/phone_demo.bin"
     if copied, ok := TermuxPut(link, path, "phone_demo.bin"); !ok { return {built = true, output = fmt.tprintf("copy failed: %s", copied)} }
+    if !script { return androidDemoStart(link, remote, path, seconds, build, pass_key, package_) }
     command: string = fmt.tprintf(`mv phone_demo.bin %s && chmod +x %s && cd "$TMPDIR/demo_files" && export DISPLAY=:0 XDG_RUNTIME_DIR="$TMPDIR" LIBGL_ALWAYS_SOFTWARE=1; timeout %d grun %s >"$TMPDIR/phone_demo.log" 2>&1; rc=$?; grep -E "failed on|check failed|panic|Assertion" "$TMPDIR/phone_demo.log" | grep -v " 0 failed" | head -n 20; tail -n 30 "$TMPDIR/phone_demo.log"; echo "EXIT=$rc"; rm -f %s "$TMPDIR/phone_demo.log"`,
         remote, remote, seconds, remote, remote)
     output, _ := TermuxRun(link, command, time.Duration(seconds + 90) * time.Second)
     passed: bool = strings.contains(output, "EXIT=0" if script else "EXIT=124")
     DemoPassWrite(build, pass_key, passed)
     return {built = true, ran = passed, output = output}
+}
+
+DEMO_BLANK_COLORS :: 2      // a window with one colour drew nothing (a black X display, a cleared frame)
+DEMO_LOOK_FIRST_S :: 5      // the first screenshot is taken this long after the start, then every 3 s while the window is flat and the run has time left: a window of Karl2D once
+DEMO_LOOK_EVERY_S :: 3      // needed longer than 8 s to show its first frame (software GL), and a demo that draws nothing at all stays flat for all of them
+
+// A demo that is started and has to be still running when the time ends, and whose window must not be blank: the demo runs in the background of the phone's shell, the screenshot of the
+// phone (Termux:X11 is in front) is taken while it runs, and a second call waits for the end and reads the exit code of `timeout` (124: still running).
+androidDemoStart :: proc(link: Termux_Link, remote, path: string, seconds: int, build: Linux_Build, pass_key, package_: string, retries := 0) -> Phone_Demo {
+    start: string = fmt.tprintf(`mv phone_demo.bin %s && chmod +x %s && cd "$TMPDIR/demo_files" && export DISPLAY=:0 XDG_RUNTIME_DIR="$TMPDIR" LIBGL_ALWAYS_SOFTWARE=1; rm -f "$TMPDIR/phone_demo.rc"; ( timeout %d grun %s >"$TMPDIR/phone_demo.log" 2>&1; echo $? >"$TMPDIR/phone_demo.rc" ) >/dev/null 2>&1 </dev/null & echo started`,
+        remote, remote, seconds, remote)
+    if started, ok := TermuxRun(link, start, 60 * time.Second); !ok || !strings.contains(started, "started") { return {built = true, output = fmt.tprintf("the demo did not start:\n%s", started)} }
+    colors: int = -1
+    tmp, _ := os.temp_dir(context.temp_allocator)
+    shot: string = fmt.tprintf("%s/odin_demo_look_%d.png", tmp, os.get_pid())
+    defer os.remove(shot)
+    looked: int
+    for at := DEMO_LOOK_FIRST_S; at <= max(seconds - 2, DEMO_LOOK_FIRST_S); at += DEMO_LOOK_EVERY_S {
+        time.sleep(time.Duration(DEMO_LOOK_FIRST_S if looked == 0 else DEMO_LOOK_EVERY_S) * time.Second)
+        looked += 1
+        if !phoneShot(link.adb, Android_Device{serial = link.serial}, shot) { continue }
+        if found, _, counted := PagePictureStats(shot, 64); counted { colors = max(colors, found) }
+        // a person who doubts what the check saw asks for the picture: CROSS_DEV_KEEP_LOOK=<file.png>
+        if keep := os.get_env("CROSS_DEV_KEEP_LOOK", context.temp_allocator); keep != "" { _ = os.copy_file(fmt.tprintf("%s.%s.png", keep, ProjectName(package_)), shot) }
+        if colors >= DEMO_BLANK_COLORS { break }
+    }
+    wait: string = fmt.tprintf(`i=0; while [ ! -f "$TMPDIR/phone_demo.rc" ] && [ $i -lt %d ]; do sleep 1; i=$((i+1)); done; tail -n 30 "$TMPDIR/phone_demo.log"; echo "EXIT=$(cat "$TMPDIR/phone_demo.rc" 2>/dev/null)"; rm -f %s "$TMPDIR/phone_demo.log" "$TMPDIR/phone_demo.rc"`, seconds + 60, remote)
+    output, _ := TermuxRun(link, wait, time.Duration(seconds + 120) * time.Second)
+    running: bool = strings.contains(output, "EXIT=124")
+    drew: bool = colors >= DEMO_BLANK_COLORS
+    look: string = fmt.tprintf("the window showed %d colours", colors) if colors >= 0 else "the window could not be photographed"
+    // the first window after another demo's client ended is sometimes black (the display of Termux:X11 is not ready again): one more start tells a flaky display from a demo that draws nothing
+    if running && !drew && colors >= 0 && retries < 2 {
+        if copied, ok := TermuxPut(link, path, "phone_demo.bin"); !ok { return {built = true, output = fmt.tprintf("copy failed: %s", copied)} }
+        AndroidX11Show(link)
+        time.sleep(2 * time.Second)
+        again := androidDemoStart(link, remote, path, seconds, build, pass_key, package_, retries + 1)
+        again.output = fmt.tprintf("%s\nstart %d showed a blank window (%d colours), started again\n", again.output, retries + 1, colors)
+        return again
+    }
+    passed: bool = running && (drew || colors < 0)       // a screenshot that failed says nothing: only a picture that was taken and is flat fails
+    DemoPassWrite(build, pass_key, passed)
+    return {built = true, ran = passed, colors = colors, output = fmt.tprintf("%s\n%s", output, look)}
 }
 
 // The folder that holds `demo_raylib` or `demo_karl2d` of a package (`tilemap` for `tilemap/demo_raylib`), the second folder AndroidPutDemoFiles sends
