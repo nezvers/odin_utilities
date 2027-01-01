@@ -328,31 +328,31 @@ lightTilesSpotTest :: proc(t: ^testing.T) {
     testing.expect_value(t, missed, 0)
 }
 
-// The depth bins: a pixel at any depth inside a light's sphere sits in a bin that holds the light's bit, and a far light's bit is missing from the
-// near bins (the shader's bin formula: log2(depth) * scale + offset, texels BINS and BINS + 1 of the row)
-@(test)
-lightBinsTest :: proc(t: ^testing.T) {
-    sky: Sky
-    pixels: [][4]f32 = make([][4]f32, SKY_WIDTH * SKY_HEIGHT)
-    defer delete(pixels)
-    SkyInit(&sky, pixels)
-    view: View = {eye = {0, 0, 0}, right = {1, 0, 0}, up = {0, 1, 0}, back = {0, 0, 1}, fov = 1.0, near = 0.1, far = 100}
-    frame: Frame = FrameMake(view, SETTINGS_DEFAULT, &sky)
-    texels: [][4]f32 = make([][4]f32, SKY_WIDTH * TILES_ROWS_MAX)
-    defer delete(texels)
-    _ = FrameLightAdd(&frame, Light{position = {0, 0, -5}, range = 2, color = {1, 1, 1}})
-    _ = FrameLightAdd(&frame, Light{position = {0, 0, -30}, range = 4, color = {1, 1, 1}})
-    for _ in 0 ..< TILES_MIN_LIGHTS { _ = FrameLightAdd(&frame, Light{position = {0, 0, -60}, range = 1, color = {1, 1, 1}}) }
-    _ = LightTilesMake(frame, 1280, 720, false, texels)
-    row: []([4]f32) = texels[SKY_WIDTH * (TILES_ROWS_MAX - 1):][:SKY_WIDTH]
-    scale, offset: f32 = row[BINS].w, row[BINS + 1].w
-    binOf :: proc(depth, scale, offset: f32) -> int { return clamp(int(math.floor(math.log2(depth) * scale + offset)), 0, BINS - 1) }
-    for z: f32 = 3; z <= 7; z += 0.25 { testing.expect(t, int(row[binOf(z, scale, offset)][0]) & 1 != 0) }
-    for z: f32 = 26; z <= 34; z += 0.25 { testing.expect(t, int(row[binOf(z, scale, offset)][0]) & 2 != 0) }
-    testing.expect(t, int(row[binOf(1, scale, offset)][0]) & 3 == 0)
-    testing.expect(t, int(row[binOf(15, scale, offset)][0]) & 3 == 0)
-}
-
+// The depth bins: a pixel at any depth inside a light's sphere sits in a bin that holds the light's bit, and a far light's bit is missing from the
+// near bins (the shader's bin formula: log2(depth) * scale + offset, texels BINS and BINS + 1 of the row)
+@(test)
+lightBinsTest :: proc(t: ^testing.T) {
+    sky: Sky
+    pixels: [][4]f32 = make([][4]f32, SKY_WIDTH * SKY_HEIGHT)
+    defer delete(pixels)
+    SkyInit(&sky, pixels)
+    view: View = {eye = {0, 0, 0}, right = {1, 0, 0}, up = {0, 1, 0}, back = {0, 0, 1}, fov = 1.0, near = 0.1, far = 100}
+    frame: Frame = FrameMake(view, SETTINGS_DEFAULT, &sky)
+    texels: [][4]f32 = make([][4]f32, SKY_WIDTH * TILES_ROWS_MAX)
+    defer delete(texels)
+    _ = FrameLightAdd(&frame, Light{position = {0, 0, -5}, range = 2, color = {1, 1, 1}})
+    _ = FrameLightAdd(&frame, Light{position = {0, 0, -30}, range = 4, color = {1, 1, 1}})
+    for _ in 0 ..< TILES_MIN_LIGHTS { _ = FrameLightAdd(&frame, Light{position = {0, 0, -60}, range = 1, color = {1, 1, 1}}) }
+    _ = LightTilesMake(frame, 1280, 720, false, texels)
+    row: []([4]f32) = texels[SKY_WIDTH * (TILES_ROWS_MAX - 1):][:SKY_WIDTH]
+    scale, offset: f32 = row[BINS].w, row[BINS + 1].w
+    binOf :: proc(depth, scale, offset: f32) -> int { return clamp(int(math.floor(math.log2(depth) * scale + offset)), 0, BINS - 1) }
+    for z: f32 = 3; z <= 7; z += 0.25 { testing.expect(t, int(row[binOf(z, scale, offset)][0]) & 1 != 0) }
+    for z: f32 = 26; z <= 34; z += 0.25 { testing.expect(t, int(row[binOf(z, scale, offset)][0]) & 2 != 0) }
+    testing.expect(t, int(row[binOf(1, scale, offset)][0]) & 3 == 0)
+    testing.expect(t, int(row[binOf(15, scale, offset)][0]) & 3 == 0)
+}
+
 // A point light's tiles are those its sphere meets: every pixel inside the sphere sits in a tile with its bit, and the corners of the box around
 // the sphere's picture, which the sphere does not reach, are left out
 @(test)
