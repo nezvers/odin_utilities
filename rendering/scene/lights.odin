@@ -27,7 +27,9 @@ Light :: struct {
 // rows from TILES_ROW, one texel a tile: three floats of TILE_WORD_BITS lights each, exact integers), and the shaders visit only the lights
 // of their pixel's tile. A light whose range ends in front of a tile costs that tile nothing. Spots count as spheres of their range.
 TILES_ROW :: LIGHTS_ROW + 1
-TILES_ROWS_MAX :: 64
+TILES_ROWS_MAX :: 64   // the last row holds the depth bins, so the tiles use at most one less
+BINS :: 32             // depth bins, logarithmic from the near plane: the lights of each, ANDed with the tile's in the shader
+BINS_ROW :: TILES_ROW + TILES_ROWS_MAX - 1
 TILES_MIN_LIGHTS :: 4
 TILE_SIZE_MIN :: 16
 TILE_WORD_BITS :: 22
@@ -94,15 +96,65 @@ tileMisses :: proc "contextless" (c: Vec3, r, d_left, d_right, d_low, d_up, col_
     return false
 }
 
+// The depth bins: texels 0 .. BINS-1 hold the mask of the lights whose sphere meets the bin (the words as in a tile), texel BINS the eye and the
+// scale, texel BINS + 1 the viewing direction and the offset of bin = log2(depth) * scale + offset. The far end is where the farthest light ends.
+LightBinsMake :: proc(frame: Frame, row: [][4]f32) {
+    for i in 0 ..< SKY_WIDTH { row[i] = {} }
+    near: f32 = max(frame.near, 1e-3)
+    far: f32 = near * 2
+    for li in 0 ..< frame.light_count {
+        l: Light = frame.lights[li]
+        if l.range <= 0 { far = frame.far; break }
+        centre, r := lightBound(l)
+        far = max(far, dot(centre - frame.eye, frame.look) + r)
+    }
+    far = min(far, max(frame.far, near * 2))
+    scale: f32 = f32(BINS) / math.log2(far / near)
+    offset: f32 = -math.log2(near) * scale
+    bin :: proc "contextless" (z, scale, offset, near: f32) -> int {
+        return clamp(int(math.floor(math.log2(max(z, near)) * scale + offset)), 0, BINS - 1)
+    }
+    for li in 0 ..< frame.light_count {
+        l: Light = frame.lights[li]
+        b0, b1: int = 0, BINS - 1
+        if l.range > 0 {
+            centre, r := lightBound(l)
+            cz: f32 = dot(centre - frame.eye, frame.look)
+            if cz + r <= near { continue }
+            b0 = bin(cz - r, scale, offset, near)
+            b1 = bin(cz + r, scale, offset, near)
+        }
+        word: int = li / TILE_WORD_BITS
+        bit: f32 = f32(int(1) << uint(li % TILE_WORD_BITS))
+        for b in b0 ..= b1 { row[b][word] += bit }
+    }
+    row[BINS] = {frame.eye.x, frame.eye.y, frame.eye.z, scale}
+    row[BINS + 1] = {frame.look.x, frame.look.y, frame.look.z, offset}
+}
+
+// The sphere a light's reach fits in: a point light's range, or for a spot the smallest sphere through its apex and the rim of its cone
+lightBound :: proc "contextless" (l: Light) -> (centre: Vec3, r: f32) {
+    centre = l.position
+    r = l.range
+    if l.outer > 0 && l.outer < math.PI / 3 {
+        length: f32 = math.sqrt(l.direction.x * l.direction.x + l.direction.y * l.direction.y + l.direction.z * l.direction.z)
+        axis: Vec3 = l.direction / length if length > 1e-6 else Vec3{0, -1, 0}
+        r = l.range / (2 * math.cos(l.outer))
+        centre = l.position + axis * r
+    }
+    return
+}
+
 // The tile masks of the frame's lights for a target of `width` x `height`, written into `texels` (SKY_WIDTH wide rows from the first tile row, at
 // least SKY_WIDTH * grid_h texels; the drawer uploads those rows to TILES_ROW). Answers no tiles (size 0) when the lights are few.
 LightTilesMake :: proc(frame: Frame, width, height: int, flip: bool, texels: [][4]f32) -> (tiles: LightTiles) {
     if frame.light_tiles_off || frame.light_count < TILES_MIN_LIGHTS || width <= 0 || height <= 0 { return }
-    size: int = max(TILE_SIZE_MIN, (width + SKY_WIDTH - 1) / SKY_WIDTH, (height + TILES_ROWS_MAX - 1) / TILES_ROWS_MAX)
+    size: int = max(TILE_SIZE_MIN, (width + SKY_WIDTH - 1) / SKY_WIDTH, (height + TILES_ROWS_MAX - 2) / (TILES_ROWS_MAX - 1))
     gw: int = (width + size - 1) / size
     gh: int = (height + size - 1) / size
-    assert(len(texels) >= SKY_WIDTH * gh, "the tile rows need SKY_WIDTH * TILES_ROWS_MAX texels")
+    assert(len(texels) >= SKY_WIDTH * TILES_ROWS_MAX, "the tile rows need SKY_WIDTH * TILES_ROWS_MAX texels")
     for i in 0 ..< SKY_WIDTH * gh { texels[i] = {} }
+    LightBinsMake(frame, texels[SKY_WIDTH * (TILES_ROWS_MAX - 1):][:SKY_WIDTH])
     tan_y: f32 = frame.tan_half_fov
     tan_x: f32 = tan_y * f32(width) / f32(height)
     w: f32 = f32(width)
@@ -142,15 +194,8 @@ LightTilesMake :: proc(frame: Frame, width, height: int, flip: bool, texels: [][
         sphere: bool
         cx, cy, cz, r: f32
         if l.range > 0 {
-            centre: Vec3 = l.position
-            r = l.range
-            if l.outer > 0 && l.outer < math.PI / 3 {
-                // a spot: the smallest sphere through its apex and the rim of its cone (apex to rim `range` long), centred on the axis
-                length: f32 = math.sqrt(l.direction.x * l.direction.x + l.direction.y * l.direction.y + l.direction.z * l.direction.z)
-                axis: Vec3 = l.direction / length if length > 1e-6 else Vec3{0, -1, 0}
-                r = l.range / (2 * math.cos(l.outer))
-                centre = l.position + axis * r
-            }
+            centre: Vec3
+            centre, r = lightBound(l)
             rel: Vec3 = centre - frame.eye
             cx = dot(rel, frame.right)
             cy = dot(rel, frame.up)

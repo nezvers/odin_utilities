@@ -95,6 +95,7 @@ float r_shadow(float3 world, float3 eye, float3 N, float n_dot_l) {
 // KHR_lights_punctual: inverse square windowed to the range, a spot's cone smoothed by its angle scale and offset. No shadows.
 static const int R_LIGHTS_ROW = 162;
 static const int R_TILES_ROW = 163;
+static const int R_BINS_ROW = 226;   // R_TILES_ROW + 63, rendering/scene lights.odin BINS_ROW
 
 // a distance from a light in the colour of an 8 bit target, as r_light_pack of shapes_karl2d.glsl
 static const float R_LIGHT_DIST_MAX = 1024.0;
@@ -191,6 +192,12 @@ float3 r_local_lights(float3 world, float3 N, float3 V, float3 base, float metal
 	float y = head.w > 0.0 ? head.w - r_pixel.y : r_pixel.y;
 	int2 t = int2(int(r_pixel.x), int(y)) / tile;
 	float3 words = R_IBL_TEXEL(int2(t.x, R_TILES_ROW + t.y)).xyz;
+	// the depth bin of the pixel, as shapes.glsl: only the lights that also reach its depth
+	float4 pe = R_IBL_TEXEL(int2(32, R_BINS_ROW));
+	float4 pl = R_IBL_TEXEL(int2(33, R_BINS_ROW));
+	int bin = clamp(int(floor(log2(max(dot(world - pe.xyz, pl.xyz), 1e-4)) * pe.w + pl.w)), 0, 31);
+	int3 bw = int3(R_IBL_TEXEL(int2(bin, R_BINS_ROW)).xyz + 0.5);
+	words = float3(int3(words + 0.5) & bw);
 	[loop] for (int w = 0; w < 3; w++) {
 		int bits = int(words[w] + 0.5);
 		[loop] while (bits != 0) {

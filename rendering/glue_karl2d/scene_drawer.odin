@@ -597,6 +597,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     }
     if tiles.size > 0 {
         k2.update_texture(r.ibl, slice.to_bytes(light_tile_texels[:rscene.SKY_WIDTH * tiles.grid_h]), {0, rscene.TILES_ROW, rscene.SKY_WIDTH, f32(tiles.grid_h)})
+        k2.update_texture(r.ibl, slice.to_bytes(light_tile_texels[rscene.SKY_WIDTH * (rscene.TILES_ROWS_MAX - 1):]), {0, rscene.BINS_ROW, rscene.SKY_WIDTH, 1})
     }
     camera: k2.R3d_Camera = {position = frame.eye, target = frame.target, up = frame.up, fov_y_degrees = frame.fov_degrees, near = frame.near, far = frame.far}
     environment: k2.R3d_Environment = k2.r3d_environment_default()
