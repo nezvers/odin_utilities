@@ -89,6 +89,7 @@ case "$GL" in *Device:*) echo GL_OK;; esac`
 Phone_Demo :: struct {
     built:  bool,
     ran:    bool,       // still running when the time ended (a script run: the script played to its end, exit code 0)
+    kept:   bool,       // `ran` without a new play: nothing the demo uses changed since it passed on this phone (`again` plays it anyway)
     output: string,     // what it printed (the last 30 lines), or the build errors
 }
 
@@ -122,7 +123,8 @@ DemoLinkFlags :: proc(raylib, libs: string, archives: []string) -> []string {
 }
 
 // `defines`: more `-define:NAME=value` for the build (a demo whose script has a shorter variant for a slow display).
-AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, script := false, defines: []string = nil) -> Phone_Demo {
+// `again`: play a script even when the program and its files are those of the last pass on this phone (else the pass is taken as it is and `kept` says so).
+AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, script := false, defines: []string = nil, again := false) -> Phone_Demo {
     tmp, _ := os.temp_dir(context.temp_allocator)
     libs, problem := AndroidLinkLibs(link)
     if problem != "" { return {output = problem} }
@@ -135,11 +137,19 @@ AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, scrip
     append(&odin_flags, "-strict-style", "-vet")
     if script { append(&odin_flags, "-define:DEMO_TEST=true") }
     for define in defines { append(&odin_flags, fmt.tprintf("-define:%s", define)) }
-    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_root = root, odin_flags = odin_flags[:],
-        link_flags = DemoLinkFlags(raylib, libs, nil), archive_roots = {fmt.tprintf("%s/vendor", root), cwd}, out_dir = out_dir})
+    build: Linux_Build = {package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), odin_root = root, odin_flags = odin_flags[:],
+        link_flags = DemoLinkFlags(raylib, libs, nil), archive_roots = {fmt.tprintf("%s/vendor", root), cwd}, out_dir = out_dir, cache = true}
+    path, text := LinuxBuild(build)
     if path == "" {
         hint: string = "\nthe libraries of this repository for ARM64 are made by: odin run tool/cross_dev -- android native-libs" if strings.contains(text, "Could not find the compiled") else ""
         return {output = strings.concatenate({text, hint}, context.temp_allocator)}
+    }
+    // a script that passed with this program, these files, on this phone, played this way: only `script` runs are taken as passes (a timed run says whether it still ran)
+    pass_key: string
+    if script {
+        folders: [2]string = {"assets", demoLibraryFolder(package_)}
+        pass_key = DemoPassKey(build, FilesFingerprint(strings.trim_right(strings.replace_all(cwd, "\\", "/", context.temp_allocator) or_else cwd, "/"), folders[:]), link.serial, fmt.tprintf("%d", seconds))
+        if !again && DemoPassRead(build, pass_key) { return {built = true, ran = true, kept = true, output = "unchanged since it passed on this phone"} }
     }
     AndroidX11Show(link)
     if started, ok := TermuxRun(link, X11StartScript(), 60 * time.Second); !ok { return {built = true, output = fmt.tprintf("the X server did not start:\n%s", started)} }
@@ -149,7 +159,20 @@ AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, scrip
     command: string = fmt.tprintf(`mv phone_demo.bin %s && chmod +x %s && cd "$TMPDIR/demo_files" && export DISPLAY=:0 XDG_RUNTIME_DIR="$TMPDIR" LIBGL_ALWAYS_SOFTWARE=1; timeout %d grun %s >"$TMPDIR/phone_demo.log" 2>&1; rc=$?; grep -E "failed on|check failed|panic|Assertion" "$TMPDIR/phone_demo.log" | grep -v " 0 failed" | head -n 20; tail -n 30 "$TMPDIR/phone_demo.log"; echo "EXIT=$rc"; rm -f %s "$TMPDIR/phone_demo.log"`,
         remote, remote, seconds, remote, remote)
     output, _ := TermuxRun(link, command, time.Duration(seconds + 90) * time.Second)
-    return {built = true, ran = strings.contains(output, "EXIT=0" if script else "EXIT=124"), output = output}
+    passed: bool = strings.contains(output, "EXIT=0" if script else "EXIT=124")
+    if script { DemoPassWrite(build, pass_key, passed) }
+    return {built = true, ran = passed, output = output}
+}
+
+// The folder that holds `demo_raylib` or `demo_karl2d` of a package (`tilemap` for `tilemap/demo_raylib`), the second folder AndroidPutDemoFiles sends
+demoLibraryFolder :: proc(package_: string) -> string {
+    root, _ := os.get_working_directory(context.temp_allocator)
+    root, _ = strings.replace_all(root, "\\", "/", context.temp_allocator)
+    absolute, _ := filepath.abs(package_, context.temp_allocator)
+    absolute, _ = strings.replace_all(absolute, "\\", "/", context.temp_allocator)
+    relative: string = strings.trim_prefix(strings.trim_prefix(absolute, root), "/")
+    parts := strings.split(relative, "/", context.temp_allocator)
+    return strings.join(parts[:max(len(parts) - 1, 0)], "/", context.temp_allocator)
 }
 
 // The files a demo reads. Its paths are made at build time from `#directory` (the absolute path of the checkout it was built in), so the files go to the phone under that same path,

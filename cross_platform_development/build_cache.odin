@@ -164,7 +164,97 @@ BuildStamp :: proc(build: Linux_Build) {
     _ = os.write_entire_file(stampPath(build), fmt.tprintf("%x\n", value))
 }
 
+// The hash of the files a program is given to read: every file below the folders (paths relative to `root`) by its path, size and time of the last write, without the folders and
+// file names that the copy to the phone leaves out too. A link is taken by its name only (a worktree links shared folders, and a link could loop).
+FilesFingerprint :: proc(root: string, folders: []string) -> u64 {
+    state: u64 = 0xcbf29ce484222325
+    for folder in folders { filesFingerprintIn(&state, fmt.tprintf("%s/%s", root, folder), folder, 0) }
+    return state
+}
+
+@(private)
+filesFingerprintIn :: proc(state: ^u64, path, shown: string, depth: int) {
+    hashText(state, shown)
+    if depth > 12 { return }
+    entries, error := os.read_all_directory_by_path(path, context.temp_allocator)
+    if error != nil { hashText(state, "unlisted"); return }
+    lines: [dynamic]string
+    lines.allocator = context.temp_allocator
+    for entry in entries {
+        switch entry.name {
+        case "captures", ".git", "demo.bin": continue
+        }
+        if strings.has_suffix(entry.name, ".exe") || strings.has_suffix(entry.name, ".pdb") { continue }
+        append(&lines, entry.name)
+    }
+    slice.sort(lines[:])
+    for name in lines {
+        full: string = fmt.tprintf("%s/%s", path, name)
+        info, stat_error := os.lstat(full, context.temp_allocator)
+        if stat_error != nil { hashText(state, name); continue }
+        if info.type == .Directory {
+            filesFingerprintIn(state, full, fmt.tprintf("%s/%s", shown, name), depth + 1)
+        } else {
+            hashText(state, fmt.tprintf("%s %d %v", name, info.size, info.modification_time._nsec))
+        }
+    }
+}
+
+// What a played demo script stands for: the build (its stamp), the files it read, the phone and the way it was played. It is written beside the program after a pass and read
+// before the next play, so a script of a demo that did not change is not played again (`--again` of tool/test plays it anyway).
+DemoPassKey :: proc(build: Linux_Build, files: u64, phone, how: string) -> string {
+    stamp, error := os.read_entire_file(stampPath(build), context.temp_allocator)
+    if error != nil { return "" }
+    return fmt.tprintf("%s|%x|%s|%s", strings.trim_space(string(stamp)), files, phone, how)
+}
+
+DemoPassRead :: proc(build: Linux_Build, key: string) -> bool {
+    if key == "" { return false }
+    data, error := os.read_entire_file(fmt.tprintf("%s/demo.passed", build.out_dir), context.temp_allocator)
+    return error == nil && strings.trim_space(string(data)) == key
+}
+
+DemoPassWrite :: proc(build: Linux_Build, key: string, passed: bool) {
+    path: string = fmt.tprintf("%s/demo.passed", build.out_dir)
+    if passed && key != "" { _ = os.write_entire_file(path, key) } else { os.remove(path) }
+}
+
 // -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+@(test)
+test_the_files_fingerprint_follows_sizes_and_new_files :: proc(t: ^testing.T) {
+    root: string = fmt.tprintf("%s/cross_dev_files_fingerprint_%d", temp_dir(), os.get_pid())
+    testing.expect(t, os.make_directory(root) == nil)
+    defer os.remove_all(root)
+    testing.expect(t, os.make_directory(fmt.tprintf("%s/lib", root)) == nil)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/lib/a.txt", root), "one") == nil)
+    first: u64 = FilesFingerprint(root, {"lib"})
+    testing.expect_value(t, FilesFingerprint(root, {"lib"}), first)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/lib/a.txt", root), "three") == nil)
+    testing.expect(t, FilesFingerprint(root, {"lib"}) != first, "a file of another size")
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/lib/a.txt", root), "one") == nil)
+    testing.expect(t, os.make_directory(fmt.tprintf("%s/lib/captures", root)) == nil)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/lib/captures/x.png", root), "picture") == nil)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/lib/x.exe", root), "program") == nil)
+    testing.expect(t, FilesFingerprint(root, {"lib"}) != 0)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/lib/b.txt", root), "new") == nil)
+    testing.expect(t, FilesFingerprint(root, {"lib"}) != first, "a new file")
+}
+
+@(test)
+test_a_demo_that_passed_is_found_again_until_its_key_changes :: proc(t: ^testing.T) {
+    folder: string = fmt.tprintf("%s/cross_dev_demo_pass_%d", temp_dir(), os.get_pid())
+    testing.expect(t, os.make_directory(folder) == nil)
+    defer os.remove_all(folder)
+    build: Linux_Build = {out_dir = folder}
+    testing.expect(t, !DemoPassRead(build, "key"), "nothing written yet")
+    DemoPassWrite(build, "key", true)
+    testing.expect(t, DemoPassRead(build, "key"))
+    testing.expect(t, !DemoPassRead(build, "other"), "another key is another demo")
+    testing.expect(t, !DemoPassRead(build, ""), "no key, no pass")
+    DemoPassWrite(build, "key", false)
+    testing.expect(t, !DemoPassRead(build, "key"), "a failed play clears it")
+}
 
 @(test)
 test_the_fingerprint_follows_content_and_the_files_of_a_folder :: proc(t: ^testing.T) {

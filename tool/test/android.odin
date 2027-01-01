@@ -69,7 +69,7 @@ androidDemoOf :: proc(dir: string, framework := "raylib") -> string {
 }
 
 // Plays the script of one demo on the phone. The window system is tried once (`window_ok`): without it every demo is unchecked, not failed.
-androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^int, framework := "raylib") -> (passed, failed, unchecked: int) {
+androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^int, framework := "raylib", again := false) -> (passed, failed, unchecked: int) {
     reason: string = androidSkipReason(dir, ANDROID_DEMO_SKIP)
     if framework == "karl2d" && reason == "" { reason = androidSkipReason(fmt.tprintf("%s#karl2d", dir), ANDROID_DEMO_SKIP) }
     if reason != "" {
@@ -82,8 +82,12 @@ androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^
         if problem != "" { fmt.printfln("no window system on the phone, the demo scripts are unchecked: %s %s", problem, report) }
     }
     if window_ok^ < 0 { return 0, 0, 1 }
-    played: cross.Phone_Demo = cross.AndroidRunDemo(link, demo, ANDROID_DEMO_SECONDS, true, androidDemoDefines(dir))
+    played: cross.Phone_Demo = cross.AndroidRunDemo(link, demo, ANDROID_DEMO_SECONDS, true, androidDemoDefines(dir), again)
     if played.ran {
+        if played.kept {
+            fmt.printfln("ok   %-28s %s demo script unchanged since it passed on this phone (not played; --again plays it)", dir, framework)
+            return 1, 0, 0
+        }
         fmt.printfln("ok   %-28s %s demo script played on the phone", dir, framework)
         return 1, 0, 0
     }
@@ -170,7 +174,7 @@ androidPlayWebDemo :: proc(link: cross.Termux_Link, dir: string, web_list: ^[]st
     return 0, 1, 0
 }
 
-androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick, demos := true, demos_only := false) {
+androidRun :: proc(order: []string, packages: map[string]^Package, serial: string, forced: bool, start: time.Tick, demos := true, demos_only := false, again := false) {
     tools: []cross.Tool = cross.Tools()
     tools_dir: string = cross.ToolsDir()
     if tools_dir == "" { fail("no folder for the tools: set CROSS_DEV_DIR") }
@@ -192,10 +196,10 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         // --demos-only: a package without a demo is not part of this run (not counted either)
         if demos_only && androidDemoOf(dir) == "" { continue }
         if demo := androidDemoOf(dir); demo != "" && demos {
-            ok, bad, skipped := androidPlayDemo(link, dir, demo, &window_ok)
+            ok, bad, skipped := androidPlayDemo(link, dir, demo, &window_ok, again = again)
             passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             if karl2d := androidDemoOf(dir, "karl2d"); karl2d != "" {
-                ok, bad, skipped = androidPlayDemo(link, dir, karl2d, &window_ok, "karl2d")
+                ok, bad, skipped = androidPlayDemo(link, dir, karl2d, &window_ok, "karl2d", again)
                 passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             }
             ok, bad, skipped = androidPlayWebDemo(link, dir, &web_list, &firefox)
