@@ -327,7 +327,12 @@ signin_script: []kit.Step = {
         return state.phase == .SIGNING_IN && found && token == "old-single-file-token" && !os.exists(config.signin_store)
     }, "the old file is moved to the file of its provider"),
     kit.WaitUntil(restoreEnded, "the restore of the old file's token ended", 60),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { removeStores(); return true }, "the stores are emptied"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        removeStores()
+        // without a store (Linux) the steps above did nothing and the account of the last sign in is still there
+        return true if oidc.StoreAvailable() else restart(ctx)
+    }, "the stores are emptied"),
+    kit.Wait(3),                                                // the start screen is drawn
     // a login that is cancelled
     kit.Check(aimSignIn, "the start screen has Sign in"),
     kit.ClickAt(&target),

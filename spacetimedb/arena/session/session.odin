@@ -421,7 +421,7 @@ test_how_the_host_frame_rate_changes_the_time_to_the_field :: proc(t: ^testing.T
         defer st.ServerRemove(root)
         host := new(Host)
         defer free(host)
-        if !HostStart(host, {root = root, port = st.PORT_FREE + round, loopback = true, name = "Ada"}) { testing.fail_now(t, host.error) }
+        if !HostStart(host, {root = root, port = st.PORT_FREE, loopback = true, name = "Ada"}) { testing.fail_now(t, host.error) }
         defer HostStop(host)
         guest := new(Guest)
         defer free(guest)
