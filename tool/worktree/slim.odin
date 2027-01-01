@@ -306,6 +306,7 @@ worktreeEdit :: proc(folder: string) -> int {
     slimStateWrite(path, plan)
     slimSharedLink(main_checkout, path, plan)
     localFilesCopy(main_checkout, path)
+    handedFoldersFill(main_checkout, path)
     fmt.printfln("%s is checked out; with it: %s", wanted, strings.join(plan.files[:], ", ", context.temp_allocator))
     return 0
 }
