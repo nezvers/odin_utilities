@@ -71,6 +71,23 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_test.bin"
             }
+        },
+        {
+            "name": "Run measure",
+            "request": "launch",
+            "preLaunchTask": "Build Measure Tool",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_measure.exe",
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_measure.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_measure.bin"
+            }
         }
     ]
 }

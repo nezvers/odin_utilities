@@ -58,9 +58,21 @@
             "group": "test"
         },
         {
+            "label": "Build Measure Tool",
+            "type": "shell",
+            "command": "odin build tool/measure -strict-style -vet -o:speed -out:${config:project_name}_measure.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/measure -strict-style -vet -o:speed -out:${config:project_name}_measure.bin"
+            },
+            "osx": {
+                "command": "odin build tool/measure -strict-style -vet -o:speed -out:${config:project_name}_measure.bin"
+            }
+        },
+        {
             "label": "Check",
             "type": "shell",
-            "command": "odin check . -no-entry-point -strict-style -vet && odin check tool/references -strict-style -vet && odin check tool/wgpu_spike -strict-style -vet && odin check tool/vulkan_spike -strict-style -vet",
+            "command": "odin check . -no-entry-point -strict-style -vet && odin check tool/references -strict-style -vet && odin check tool/wgpu_spike -strict-style -vet && odin check tool/vulkan_spike -strict-style -vet && odin check tool/measure -strict-style -vet",
             "group": "test"
         }
     ]

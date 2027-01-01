@@ -113,7 +113,7 @@ test_device_reduce_and_scan_match_the_cpu_reference :: proc(t: ^testing.T) {
     defer PrimitivesFinit(&p)
 
     // Around the block size (512), the second level (513 .. 262 144) and the third (262 145 up).
-    for n in ([]int{1, 2, 5, 511, 512, 513, 1000, 1024, 100_000, 262_144, 262_145, 1 << 22 + 7}) {
+    for n in ([]int{1, 2, 5, 511, 512, 513, 1000, 1024, 100_000, 262_144, 262_145, 1 << 22 + 7, 1 << 24}) {
         input, output: Buffer
         ok: bool
         input, ok = BufferInit(&d, u64(n) * 4); testing.expect(t, ok)
@@ -271,4 +271,43 @@ test_sort_pairs_cpu_is_a_stable_sort :: proc(t: ^testing.T) {
     for i in 0 ..< N {
         testing.expectf(t, keys[i] == pairs[i].key && values[i] == pairs[i].value, "pair %d differs", i) or_break
     }
+}
+
+@(test)
+test_device_timestamps_measure_the_pass :: proc(t: ^testing.T) {
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    timer: Timer
+    if !TimerInit(&d, &timer) {
+        fmt.println("SKIPPED: the adapter has no timestamp queries")
+        return
+    }
+    defer TimerFinit(&timer)
+    p: Primitives
+    testing.expect(t, PrimitivesInit(&d, &p))
+    defer PrimitivesFinit(&p)
+    N :: 1 << 20
+    input, output: Buffer
+    ok: bool
+    input, ok = BufferInit(&d, N * 4); testing.expect(t, ok)
+    output, ok = BufferInit(&d, N * 4); testing.expect(t, ok)
+    defer { BufferFinit(&input); BufferFinit(&output) }
+    scan: Scan
+    testing.expect(t, ScanInit(&d, &scan, p, input, output, N))
+    defer ScanFinit(&scan)
+    steps: [2 * LEVELS_MAX]Step
+    g: Graph
+    GraphInit(&g, steps[:])
+    testing.expect(t, ScanAdd(&g, scan))
+    wall, gpu: [20]f64
+    MeasureGraph(&d, g, &timer, 5, wall[:], gpu[:])
+    w, s := StatsOf(wall[:]), StatsOf(gpu[:])
+    // The GPU time is positive and cannot be longer than the wall time of the same runs (by more than a clock granule).
+    testing.expectf(t, s.median > 0 && s.median <= w.median + 0.01, "GPU median %v ms, wall median %v ms", s.median, w.median)
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }

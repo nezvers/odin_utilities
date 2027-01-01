@@ -7,7 +7,7 @@ package compute
 
 BLOCK :: 512
 LEVELS_MAX :: 4
-PRIMITIVE_N_MAX :: 1 << 24 // the dispatches of the first level stay under the 65 535 workgroups per dimension
+PRIMITIVE_N_MAX :: 1 << 25 // the blocks of the first level stay under the 65 535 workgroups per dimension (65 535 * 512 = 33.5 M)
 
 Primitives :: struct {
     reduce:  Kernel, // input (read), sums (read_write), params (read)
@@ -34,7 +34,7 @@ PrimitivesFinit :: proc(p: ^Primitives) {
 // levels that have more than one block plus the top one (the last count is at most BLOCK).
 @(private)
 levelCounts :: proc(n: int) -> (counts: [LEVELS_MAX + 1]int, levels: int) {
-    assert(n > 0 && n <= PRIMITIVE_N_MAX)
+    assert(n > 0 && n <= 65535 * BLOCK, "too many elements for one dispatch dimension")
     counts[0] = n
     for counts[levels] > BLOCK {
         counts[levels + 1] = (counts[levels] + BLOCK - 1) / BLOCK
@@ -126,7 +126,11 @@ struct Params { n: u32 }
 @group(0) @binding(1) var<storage, read> offsets: array<u32>;
 @group(0) @binding(2) var<storage, read> p: Params;
 @compute @workgroup_size(256)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x < p.n) { output[id.x] += offsets[id.x / 512u]; }
+fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
+    let off = offsets[wid.x];
+    let i0 = wid.x * 512u + lid.x;
+    let i1 = i0 + 256u;
+    if (i0 < p.n) { output[i0] += off; }
+    if (i1 < p.n) { output[i1] += off; }
 }
 `

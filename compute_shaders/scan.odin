@@ -35,7 +35,7 @@ ScanInit :: proc(d: ^Device, s: ^Scan, p: Primitives, input: Buffer, output: Buf
         source = s.sums[l]
     }
     for l in 0 ..< levels - 1 {
-        if !StepInit(d, &s.adds[l], p.offsets, {s.output[l], s.output[l + 1], s.params[l]}, u32((counts[l] + 255) / 256)) { ScanFinit(s); return false }
+        if !StepInit(d, &s.adds[l], p.offsets, {s.output[l], s.output[l + 1], s.params[l]}, u32(counts[l + 1])) { ScanFinit(s); return false }
     }
     return true
 }
