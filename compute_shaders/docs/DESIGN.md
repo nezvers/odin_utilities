@@ -74,6 +74,15 @@ Real time mode on the Deck (wgpu, 1 000 blocks of a scan of one block, a miss is
 
 Reading: on the quiet Deck the tail is a fraction of the PC's (p99.9 under 1 ms warm against 2 to 5 ms), and keep warm pays from a period of about 1.3 ms and longer (the median latency drops 4 to 10 times, and the tail with it); at 0.67 ms the extra submissions of the warm job cost more than the idle, so it stays off there. wgpu adds about 0.045 ms to a round trip over native Vulkan and about 2.4 times to a chain of submissions; a native Vulkan backend is not needed for blocks of 64 samples at 48 kHz and longer, and at 64 samples and 96 kHz wgpu had no miss cold (0 of 1 000, latency p99.9 0.64 ms): decision taken, backend 1 stays wgpu, the native path is only for a kernel whose own time leaves no room.
 
+### FFT, first GPU kernel against the fast CPU transform (`fft.odin`, 2027-01-01; one workgroup a transform in workgroup memory, radix 2 with a bit reversal, f32 interleaved, in place; PC: RTX 2070 SUPER, GPU time by timestamps; the CPU is the audio DSP library's single thread transform of this PC, AVX2 and AVX-512 kernels)
+| n | CPU one transform | GPU batch 1 (GPU / wall) | batch 16 | batch 256 | batch 4 096 |
+|---|---|---|---|---|---|
+| 256 | 0.054 us (4 760 M points/s) | 5.8 us / 141 us | 5.8 us | 13 us (5 040 M/s) | 142 us (7 400 M/s) |
+| 1 024 | 0.201 us (5 080 M/s) | 8.7 us / 124 us | 8.9 us | 49 us (5 360 M/s) | 670 us (6 260 M/s) |
+| 2 048 | 0.633 us (3 240 M/s) | 13.5 us / 147 us | 13.7 us | 107 us (4 900 M/s) | 1 775 us (4 730 M/s) |
+
+Reading: one core of the CPU does a transform of an audio block in 0.05 to 0.6 microseconds, which the GPU cannot beat as a service (its round trip is 0.12 ms, 200 to 2 000 times the transform); the GPU's radix 2 kernel at a full batch reaches the speed of one CPU core (4 700 to 7 400 M points/s), the memory bandwidth of the card allows about 28 000 M points/s for data that leaves and returns to memory, so a radix 4 or 8 kernel has about four times to gain and is still only worth it for batches of hundreds (many channels, many partitions of a convolution) or data that already lives on the GPU (a neural network stage, a renderer's texture). The single block FFT of an audio thread stays on the CPU; the GPU FFT is a building block for big partitioned convolution and batches.
+
 ## Open (each becomes a measurement in `TODO.md`)
 1. (answered on the PC above, the Deck waits for a library that starts there) How fast is a round trip through `vendor:wgpu` on this PC and on the Steam Deck: submit one small kernel, read 1 KB back, median and 99.9th percentile, with the GPU warm and after an idle? Against a native Vulkan path of the same kernel.
 2. (answered: one submission is cheap, 2 to 2.5 microseconds a dispatch, 25 microseconds a submission) Does `wgpu` re-encode a command list each time (no pre recorded compute)? How much is that for a chain of 8 and of 32 kernels?
