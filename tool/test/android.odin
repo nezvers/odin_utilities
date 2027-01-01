@@ -123,20 +123,27 @@ androidPlayDemo :: proc(link: cross.Termux_Link, dir, demo: string, window_ok: ^
             fmt.printfln("ok   %-28s %s %s unchanged since it passed on this phone (not run; --again runs it)", dir, framework, what)
             return 1, 0, 0
         }
-        fmt.printfln("ok   %-28s %s %s on the phone", dir, framework, what)
+        fmt.printfln("ok   %-28s %s %s on the phone%s", dir, framework, what, fmt.tprintf(" (the window showed %d colours)", played.colors) if !script && played.colors >= 0 else "")
         return 1, 0, 0
     }
     if !played.built && strings.contains(played.output, "Compile time panic") {
         fmt.printfln("skip %-28s %s: a vendor or C library of the demo is not built for ARM64", dir, framework)
         return 0, 0, 1
     }
-    fmt.printfln("FAIL %-28s %s demo script did not pass on the phone", dir, framework)
+    fmt.printfln("FAIL %-28s %s %s did not pass on the phone", dir, framework, what)
+    // the verdict lines first (the exit code, what the window showed), then errors without the audio noise of a phone that has no sound card
     printed: int
-    for line in strings.split_lines(played.output, context.temp_allocator) {
-        if !strings.contains(line, "rror") && !strings.contains(line, "failed") && !strings.contains(line, "EXIT=") && !strings.contains(line, "panic") { continue }
-        fmt.printfln("     %s", strings.trim_right(line, " "))
-        printed += 1
-        if printed >= MAX_ERROR_LINES { break }
+    lines: []string = strings.split_lines(played.output, context.temp_allocator)
+    for pass in 0 ..< 2 {
+        for line in lines {
+            verdict: bool = strings.contains(line, "EXIT=") || strings.contains(line, "the window")
+            noise: bool = strings.contains(line, "ALSA lib") || strings.contains(line, "pcm_open") || strings.contains(line, "gamepad hotplugging")
+            wanted: bool = verdict if pass == 0 else (!verdict && !noise && (strings.contains(line, "rror") || strings.contains(line, "failed") || strings.contains(line, "panic")))
+            if !wanted { continue }
+            fmt.printfln("     %s", strings.trim_right(line, " "))
+            printed += 1
+            if printed >= MAX_ERROR_LINES { break }
+        }
     }
     return 0, 1, 0
 }
