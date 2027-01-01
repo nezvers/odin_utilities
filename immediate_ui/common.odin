@@ -19,11 +19,11 @@ RectContains :: proc(rect: Rect, point: Vec2) -> bool {
 
 // The overlap of two rectangles, width or height 0 when they only touch or do not meet
 RectIntersect :: proc(a: Rect, b: Rect) -> Rect {
-    left: f32 = max(a.x, b.x)
-    top: f32 = max(a.y, b.y)
-    right: f32 = min(a.x + a.z, b.x + b.z)
-    bottom: f32 = min(a.y + a.w, b.y + b.w)
-    return {left, top, max(right - left, 0), max(bottom - top, 0)}
+    left: f32 = larger(a.x, b.x)
+    top: f32 = larger(a.y, b.y)
+    right: f32 = smaller(a.x + a.z, b.x + b.z)
+    bottom: f32 = smaller(a.y + a.w, b.y + b.w)
+    return {left, top, larger(right - left, 0), larger(bottom - top, 0)}
 }
 
 RectOverlaps :: proc(a: Rect, b: Rect) -> bool {

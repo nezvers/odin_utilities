@@ -332,3 +332,35 @@ test_the_sides_of_a_border_and_the_opacity_are_drawn :: proc(t: ^testing.T) {
     scene.painter.fill_rect(&scene.painter, {0, 0, 1, 1}, WHITE)
     testing.expect_value(t, scene.tape.calls[0].color, WHITE)
 }
+
+// A box with nothing to paint is left at once: one that has a paint only for a state is not such a box
+@(test)
+test_a_box_with_a_paint_for_one_state_is_drawn_in_it :: proc(t: ^testing.T) {
+    scene: ^Scene = new(Scene)
+    defer free(scene)
+    scene.painter = tapePainter(&scene.tape, THEME_DARK)
+    ui.UiInit(&scene.ctx, &scene.storage, Measure, &scene.painter)
+    WHITE :: ui.Color{255, 255, 255, 255}
+    drawn :: proc(scene: ^Scene, part: ui.BoxPart, info: ui.DrawInfo) -> int {
+        drawn: ui.DrawInfo = info
+        drawn.kind, drawn.rect = .PART_BOX, {0, 0, 50, 20}
+        scene.tape.count = 0
+        DrawBox(&scene.ctx, &drawn, part)
+        return scene.tape.count
+    }
+    empty: ui.BoxStyle = {gap = 4}
+    testing.expect_value(t, drawn(scene, {&empty, nil}, {}), 0)
+    hovers: ui.BoxStyle
+    hovers.states[.HOVER].fill = {color = WHITE}
+    rings: ui.BoxStyle
+    rings.states[.FOCUS].border = {color = WHITE}
+    chosen: ui.BoxStyle
+    chosen.states[.ON].border = {color = WHITE}
+    // as the style of the box and as the shared one under it
+    for part in ([][3]ui.BoxPart{{{&hovers, nil}, {&rings, nil}, {&chosen, nil}}, {{&empty, &hovers}, {&empty, &rings}, {nil, &chosen}}}) {
+        testing.expect_value(t, drawn(scene, part[0], {}), 0)
+        testing.expect(t, drawn(scene, part[0], {hover = 1, flags = {.HOVERED}}) > 0)
+        testing.expect(t, drawn(scene, part[1], {flags = {.FOCUSED}}) > 0)
+        testing.expect(t, drawn(scene, part[2], {flags = {.ON}}) > 0)
+    }
+}
