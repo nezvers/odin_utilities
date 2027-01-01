@@ -334,6 +334,7 @@ HitBox :: struct {
     kinds: HitKinds,
     cursor: Cursor,
     root: Id,                       // the floating element it lives in (0: the main layer): what tells that the pointer is inside of a popup
+    draw_kind: StyleKind,           // what the element draws: a finger that lands on a tap kind (button, row, label) may scroll the container under it, one that lands on a slider drags it
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -417,6 +418,7 @@ Input :: struct {
     middle_down: bool,              // the middle button is held: no widget of the library uses it, a view may be moved with it
     middle_pressed: bool,           // went down this frame
     right_pressed: bool,            // the right button went down this frame: for the menu of what is under the pointer (UiContextMenu)
+    touch: bool,                    // the pointer is a finger this frame (a touch is down or went up): the ui then has no hover, scrolls by dragging and opens the context menu by a long press (touch.odin)
     wheel: Vec2,                    // scrolled lines this frame, up is positive
     keys: Keys,                     // pressed this frame (key repeat counts)
     modifiers: Modifiers,           // held now

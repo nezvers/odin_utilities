@@ -315,6 +315,7 @@ beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, 
         if rl.IsMouseButtonReleased(mouse_buttons[button]) { input.mouse_released += {button} }
     }
     input.mouse_position = rl.GetMousePosition()
+    input.touch = rl.GetTouchPointCount() > 0
     input.mouse_delta = rl.GetMouseDelta()
     state.last_mouse = input.mouse_position
     input.mouse_wheel = rl.GetMouseWheelMove()

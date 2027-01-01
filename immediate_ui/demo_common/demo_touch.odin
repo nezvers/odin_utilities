@@ -1,0 +1,116 @@
+#+private file
+package demo_common
+
+// A finger on the ui (touch.odin): a list of buttons in a scroll area and a slider. The script plays a finger (`kit.Finger`): a tap clicks a row, a drag over the rows scrolls the
+// list and clicks nothing, a drag on the slider moves the slider and leaves the list, a held finger is a right press. On a phone the same happens with a real finger.
+
+import ui ".."
+import kit "../../demo_kit"
+
+@(private="package")
+demo_touch: kit.Demo = {
+    name = "touch",
+    init = init,
+    draw = draw,
+    script = script,
+}
+
+ROWS :: 30
+
+// Two solid squares for a check that looks at the picture (cross_platform_development/android_touch.odin finds them by these exact colors): one is the sixth row of the list and
+// scrolls with it, the other stands above the list
+SCROLL_MARK :: ui.Color{200, 0, 200, 255}
+STAND_MARK :: ui.Color{255, 160, 0, 255}
+
+State :: struct {
+    app: UiDemo,
+    clicks: int,
+    last_row: int,
+    volume: f32,
+    right: int,
+    list: ui.Id,
+    row_ids: [ROWS]ui.Id,
+    slider: ui.Id,
+    target: kit.Vec2,
+}
+
+state: State
+
+init :: proc(ctx: ^kit.Context) {
+    state = {volume = 0.2, last_row = -1}
+    ui_demo_init(&state.app)
+    ctx.background = {17, 19, 21, 255}        // the background of the dark theme (ui_default.THEME_DARK)
+}
+
+draw :: proc(ctx: ^kit.Context) {
+    ui_demo_begin(&state.app, ctx)
+    c: ^ui.Context = &state.app.ctx
+    if c.input.right_pressed { state.right += 1 }
+    if ui.UiWindow(c, "Touch", {40, 40}, {ui.Fixed(320), {}}) {
+        ui.UiLabelf(c, "clicked: %d (row %d), pressed long: %d", state.clicks, state.last_row, state.right)
+        ui.ElementOpen(c, {id = ui.UiId(c, "stand"), layout = {size = {ui.Fixed(40), ui.Fixed(24)}}, draw = {kind = .FILL, color = STAND_MARK}})
+        ui.ElementClose(c)
+        state.list = ui.UiId(c, "rows")
+        if ui.UiScroll(c, "rows", {ui.Fixed(320), ui.Fixed(200)}) {
+            for i in 0 ..< ROWS {
+                if i == 5 {
+                    ui.ElementOpen(c, {id = ui.UiId(c, "mark"), layout = {size = {ui.Fixed(60), ui.Fixed(40)}}, draw = {kind = .FILL, color = SCROLL_MARK}})
+                    ui.ElementClose(c)
+                }
+                name: string = ui.UiFormat(c, "Row %d", i + 1)
+                state.row_ids[i] = ui.UiId(c, name)
+                if ui.UiButton(c, name, {ui.Grow(), {}}) { state.clicks, state.last_row = state.clicks + 1, i }
+            }
+        }
+        state.slider = ui.UiId(c, "Volume")
+        ui.UiSlider(c, "Volume", &state.volume, 0, 1, {ui.Fixed(320), {}})
+    }
+    ui_demo_end(&state.app)
+}
+
+aimAt :: proc(id: ui.Id, at_x: f32 = 0.5) -> bool {
+    rect, found := ui.UiElementRect(&state.app.ctx, id)
+    state.target = {rect.x + rect.z * at_x, rect.y + rect.w * 0.5}
+    return found && rect.z > 0
+}
+
+script: []kit.Step = {
+    kit.Finger(),
+    kit.Wait(4),
+    // a tap on a row clicks it and the list stays
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(state.row_ids[1]) }, "the second row"),
+    kit.ClickAt(&state.target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.clicks == 1 && state.last_row == 1 }, "a tap clicked the row"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiScrollGet(&state.app.ctx, state.list) == 0 }, "and the list did not move"),
+    // a drag over the rows scrolls: the content follows the finger up, nothing is clicked
+    kit.Drag({150, 200}, {150, 100}, 10),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiScrollGet(&state.app.ctx, state.list) > 60 }, "a drag over the rows scrolled the list"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.clicks == 1 }, "and clicked nothing"),
+    kit.Wait(60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiScrollGet(&state.app.ctx, state.list) > 100 }, "the fling went on"),
+    // the slider takes the finger
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(state.slider, 0.1) }, "the slider"),
+    kit.MoveAt(&state.target),
+    kit.Wait(2),
+    kit.MouseDownStep(),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(state.slider, 0.9) }, "the right end of the slider"),
+    kit.MoveAt(&state.target),
+    kit.Wait(3),
+    kit.MouseUpStep(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.volume > 0.7 }, "the slider followed the finger"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiScrollGet(&state.app.ctx, state.list) > 100 }, "and the list stayed"),
+    // a finger held still is a right press and no click
+    kit.MoveTo({150, 150}),
+    kit.Wait(2),
+    kit.MouseDownStep(),
+    kit.Wait(40),
+    kit.MouseUpStep(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.right == 1 }, "a held finger is a right press"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.clicks == 1 }, "and no click"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiProblems(&state.app.ctx) == {} }, "the frames had no problems"),
+}

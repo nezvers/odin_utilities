@@ -1,3 +1,4 @@
+#+build !js
 package demo_common
 
 // The style of the ui demos: the file `current.style` of immediate_ui/styles, when it is there, is the look of every demo (the names of its fonts too). A copy of one of the files beside it

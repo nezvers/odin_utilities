@@ -356,6 +356,7 @@ InputFrom :: proc(ctx: ^kit.Context, scale: f32 = 1) -> ui.Input {
         middle_pressed = .MIDDLE in source.mouse_pressed,
         right_pressed = .RIGHT in source.mouse_pressed,
         wheel = {0, source.mouse_wheel},
+        touch = source.touch,
         text_count = source.text_count,
     }
     if ctx.ui_hover {

@@ -229,6 +229,7 @@ InputPoll :: proc(scale: f32 = 1) -> ui.Input {
         middle_down = karl2d.mouse_button_is_held(.Middle),
         middle_pressed = karl2d.mouse_button_went_down(.Middle),
         right_pressed = karl2d.mouse_button_went_down(.Right),
+        touch = len(karl2d.get_touches()) > 0,      // a finger (Karl2D also makes it the left button): the ui has no hover, scrolls by dragging and opens the context menu by a long press (ui touch.odin)
     }
     ctrl: bool = karl2d.key_is_held(.Left_Control) || karl2d.key_is_held(.Right_Control) || karl2d.key_is_held(.Left_Super) || karl2d.key_is_held(.Right_Super)
     if karl2d.key_is_held(.Left_Shift) || karl2d.key_is_held(.Right_Shift) { input.modifiers += {.SHIFT} }

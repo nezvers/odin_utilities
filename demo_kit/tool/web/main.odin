@@ -183,11 +183,14 @@ main :: proc() {
         if phone {
             flat_name: string = config.source_directory[len(OUTPUT) + 1:]
             stored: cross.Page_Baseline = phoneShareOf(phone_shares[:], flat_name)
-            if update_phone { stored = {} } else { stored.share *= PHONE_SHARE_KEPT }
+            // a page that starts with another demo than the stored one (-define:DEMO_FIRST) has its own picture: nothing stored fits it
+            other_demo: bool
+            for argument in odin_arguments { if strings.has_prefix(argument, "-define:DEMO_FIRST=") { other_demo = true } }
+            if update_phone || other_demo { stored = {} } else { stored.share *= PHONE_SHARE_KEPT }
             ok, report, share := cross.AndroidPageCheck(phone_link.adb, phone_device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory, stored = stored, touch = touch)
             if ok {
                 fmt.printfln("ok   %-20s phone: %s", library, report)
-                phoneShareSet(&phone_shares, flat_name, share)
+                if !other_demo { phoneShareSet(&phone_shares, flat_name, share) }
             } else {
                 fmt.printfln("FAIL %-20s phone: %s", library, report)
                 failures += 1

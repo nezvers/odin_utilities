@@ -191,6 +191,46 @@ AndroidTouchDrag :: proc(adb: string, device: Android_Device, first: string) -> 
     return true, fmt.tprintf("drag: a swipe of %d, %d moved the square by %d, %d and the page stayed%s", dx, dy, got_x, got_y, " (the second swipe: the first moved nothing)" if swipes == 2 else "")
 }
 
+// A scrolling list under a finger (immediate_ui: the `touch` demo, which draws a SCROLL_COLOR square as a row of its list and a STAND_COLOR one above the list): a swipe up over the
+// list has to move the first square up by the swipe (the list follows the finger) and leave the second one where it is. A page
+// without the squares has no such list and passes with a note.
+SCROLL_COLOR :: [3]u8{200, 0, 200}
+STAND_COLOR :: [3]u8{255, 160, 0}
+
+AndroidTouchScroll :: proc(adb: string, device: Android_Device, first: string) -> (passed: bool, report: string) {
+    before, loaded := PagePixelsLoad(first)
+    if !loaded { return false, "scroll: the first picture could not be read" }
+    mark, found := ColorFindBox(before, SCROLL_COLOR)
+    if !found { return true, "no scrolling list on the page: no scroll check" }
+    stand_before, stand_found := ColorFindBox(before, STAND_COLOR)
+    // slow and short enough to leave no fling (under TOUCH_FLING_MIN in immediate_ui: 100 pixels in 700 ms), so the list stops where the finger lifts
+    swipe: int = 100
+    x, y: int = (mark.left + mark.right) / 2, (mark.top + mark.bottom) / 2        // on the square: it is no widget, the list under it takes the finger
+    shot: string = fmt.tprintf("%s/odin_scroll_%d.png", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
+    defer os.remove(shot)
+    moved_by: int
+    swipes: int
+    for swipes = 1; swipes <= 2; swipes += 1 {
+        phoneSwipe(adb, device, x, y, x, y - swipe, DRAG_SWIPE_MS)
+        time.sleep(500 * time.Millisecond)
+        if !phoneShot(adb, device, shot) { return false, "scroll: no screenshot after the swipe" }
+        after, ok := PagePixelsLoad(shot)
+        if !ok { return false, "scroll: the picture after the swipe could not be read" }
+        now, now_found := ColorFindBox(after, SCROLL_COLOR)
+        if !now_found { return false, "scroll: the square is gone after the swipe" }
+        moved_by = mark.top - now.top
+        if stand_found {
+            stand_after, stand_after_found := ColorFindBox(after, STAND_COLOR)
+            if !stand_after_found || abs(stand_after.top - stand_before.top) > 4 || abs(stand_after.left - stand_before.left) > 4 {
+                return false, "scroll: the square that stands above the list moved too: the page scrolled or zoomed under the finger"
+            }
+        }
+        if moved_by > 4 { break }
+    }
+    if abs(moved_by - swipe) > swipe / 4 { return false, fmt.tprintf("scroll: a swipe of %d pixels up moved the list by %d (%d to %d expected)", swipe, moved_by, swipe * 3 / 4, swipe * 5 / 4) }
+    return true, fmt.tprintf("scroll: a swipe of %d pixels moved the list by %d%s", swipe, moved_by, " (the second swipe: the first moved nothing)" if swipes == 2 else "")
+}
+
 DRAG_SWIPE_MS :: 700 // slow enough for several frames of a slow page
 
 phoneTap :: proc(adb: string, device: Android_Device, x, y: int) {

@@ -61,7 +61,11 @@ Runner :: struct {
 }
 
 // `demos` has to live as long as the runner. With playing = false the devices drive the demo.
-RunnerInit :: proc(runner: ^Runner, demos: []Demo, backend: ^Backend, first: int = 0) {
+RunnerInit :: proc(runner: ^Runner, demos: []Demo, backend: ^Backend, first_demo: int = 0) {
+    first: int = first_demo
+    when DEMO_FIRST != "" {
+        for demo, i in demos { if demo.name == DEMO_FIRST { first = i } }
+    }
     runner^ = {demos = demos, backend = backend, current = first, show_menu = len(demos) > 1, escape_exits = !DEMO_TEST}      // a test plays Escape itself (a dialog, a menu): it must not close the window
     runner.ctx.backend = backend
     runner.record = RecorderOpen()
@@ -501,6 +505,9 @@ DEMO_TEST :: #config(DEMO_TEST, false)
 // measurement whose GPU sync would otherwise wait for the refresh (particles_gpu_3d measured 16.6 ms for an empty sync on Karl2D GL at
 // 60 Hz) or whose GPU idles between paced frames
 DEMO_VSYNC :: #config(DEMO_VSYNC, true)
+
+// `-define:DEMO_FIRST=<name>`: the window starts with the demo of that name (a page of a phone check that needs one demo, `tool/web -- <library> --touch -define:DEMO_FIRST=touch`)
+DEMO_FIRST :: #config(DEMO_FIRST, "")
 
 // `-define:DEMO_SHORT=true`: a demo whose script is long (hundreds of frames of random input, a lap of a particle ring) plays a shorter one, for a display that
 // draws a frame in a third of a second (the software OpenGL of a phone). The same checks run; only the waits and the random play are shorter. A demo whose

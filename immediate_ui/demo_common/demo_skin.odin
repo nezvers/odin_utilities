@@ -1,3 +1,4 @@
+#+build !js
 #+private file
 package demo_common
 

@@ -2,6 +2,7 @@
 
 package ui
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 
@@ -4383,4 +4384,136 @@ test_a_style_aligns_and_stretches :: proc(t: ^testing.T) {
     testing.expectf(t, centered.x == 75 && centered.z == 50, "%v", centered)
     stretched, _ := UiElementRect(ctx, UiIdPath("column", "f"))
     testing.expectf(t, stretched.x == 0 && stretched.z == 200, "%v", stretched)
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// A finger (touch.odin)
+
+@(private = "file")
+TouchScene :: struct {
+    clicks: int,
+    slider: f32,
+    right: bool,
+}
+
+@(private = "file")
+touchFrame :: proc(harness: ^Harness, scene: ^TouchScene, input: Input) {
+    input: Input = input
+    input.touch = true
+    frame(harness, input)
+    ctx: ^Context = &harness.ctx
+    scene.right = scene.right || ctx.input.right_pressed
+    if UiScroll(ctx, "list", {Fixed(150), Fixed(120)}) {
+        for i in 0 ..< 20 {
+            if UiButton(ctx, fmt.tprintf("row %d", i)) { scene.clicks += 1 }
+        }
+    }
+    _ = UiSlider(ctx, "volume", &scene.slider, 0, 1, {Fixed(150), Fixed(20)})
+    UiEnd(ctx)
+}
+
+@(private = "file")
+touchScroll :: proc(harness: ^Harness) -> f32 {
+    state: ^WidgetState = stateFind(&harness.ctx, UiId(&harness.ctx, "list"))
+    return state.scroll.y if state != nil else 0
+}
+
+@(test)
+test_a_tap_clicks_and_leaves_the_scroll_area_where_it_is :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: TouchScene
+    for _ in 0 ..< 3 { touchFrame(harness, &scene, pointerAt({40, 15})) }
+    touchFrame(harness, &scene, pointerAt({40, 15}, true, true))
+    touchFrame(harness, &scene, pointerAt({40, 15}, false, false, true))
+    touchFrame(harness, &scene, pointerAt({40, 15}))
+    testing.expect_value(t, scene.clicks, 1)
+    testing.expect_value(t, touchScroll(harness), 0)
+    testing.expect_value(t, harness.ctx.hover, Id(0))       // a finger that is up is over nothing
+}
+
+@(test)
+test_a_finger_that_moves_over_buttons_scrolls_the_container_and_clicks_nothing :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: TouchScene
+    for _ in 0 ..< 3 { touchFrame(harness, &scene, pointerAt({40, 100})) }
+    touchFrame(harness, &scene, pointerAt({40, 100}, true, true))
+    for y: f32 = 96; y >= 40; y -= 4 { touchFrame(harness, &scene, pointerAt({40, y}, true)) }
+    touchFrame(harness, &scene, pointerAt({40, 40}, false, false, true))
+    testing.expect_value(t, scene.clicks, 0)
+    testing.expect(t, touchScroll(harness) < -40, "the content followed the finger up")
+    testing.expect(t, touchScroll(harness) > -80, "and not much further")
+}
+
+@(test)
+test_a_fling_goes_on_after_the_finger_leaves_and_stops :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: TouchScene
+    for _ in 0 ..< 3 { touchFrame(harness, &scene, pointerAt({40, 110})) }
+    touchFrame(harness, &scene, pointerAt({40, 110}, true, true))
+    for y: f32 = 102; y >= 30; y -= 8 { touchFrame(harness, &scene, pointerAt({40, y}, true)) }
+    touchFrame(harness, &scene, pointerAt({40, 30}, false, false, true))
+    at_release: f32 = touchScroll(harness)
+    for _ in 0 ..< 30 { touchFrame(harness, &scene, pointerAt({40, 30})) }
+    testing.expect(t, touchScroll(harness) < at_release - 5, "the list kept going")
+    settled: f32 = touchScroll(harness)
+    for _ in 0 ..< 600 { touchFrame(harness, &scene, pointerAt({40, 30})) }
+    testing.expect(t, touchScroll(harness) <= settled && !harness.ctx.touch.fling, "and came to rest")
+    testing.expect_value(t, scene.clicks, 0)
+}
+
+@(test)
+test_a_finger_on_a_slider_drags_the_slider_and_does_not_scroll :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: TouchScene
+    slider_y: f32 = 130
+    for _ in 0 ..< 3 { touchFrame(harness, &scene, pointerAt({20, slider_y})) }
+    touchFrame(harness, &scene, pointerAt({20, slider_y}, true, true))
+    for x: f32 = 30; x <= 120; x += 10 { touchFrame(harness, &scene, pointerAt({x, slider_y}, true)) }
+    touchFrame(harness, &scene, pointerAt({120, slider_y}, false, false, true))
+    testing.expect(t, scene.slider > 0.6, "the slider followed the finger")
+    testing.expect_value(t, touchScroll(harness), 0)
+}
+
+@(test)
+test_a_long_press_is_a_right_press_and_no_click :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: TouchScene
+    for _ in 0 ..< 3 { touchFrame(harness, &scene, pointerAt({40, 15})) }
+    touchFrame(harness, &scene, pointerAt({40, 15}, true, true))
+    for _ in 0 ..< 40 { touchFrame(harness, &scene, pointerAt({41, 15}, true)) }      // 0.67 s
+    touchFrame(harness, &scene, pointerAt({41, 15}, false, false, true))
+    testing.expect(t, scene.right, "the context menu of what is under the finger")
+    testing.expect_value(t, scene.clicks, 0)
+}
+
+@(test)
+test_the_mouse_has_hover_again_when_it_moves :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: TouchScene
+    touchFrame(harness, &scene, pointerAt({40, 15}))
+    touchFrame(harness, &scene, pointerAt({40, 15}))
+    mouse_frame :: proc(harness: ^Harness, scene: ^TouchScene, position: Vec2) {
+        frame(harness, pointerAt(position))
+        ctx: ^Context = &harness.ctx
+        if UiScroll(ctx, "list", {Fixed(150), Fixed(120)}) {
+            for i in 0 ..< 20 { _ = UiButton(ctx, fmt.tprintf("row %d", i)) }
+        }
+        UiEnd(ctx)
+    }
+    mouse_frame(harness, &scene, {40, 15})
+    mouse_frame(harness, &scene, {42, 16})
+    mouse_frame(harness, &scene, {43, 16})
+    testing.expect(t, harness.ctx.hover != 0, "a moving mouse hovers")
 }

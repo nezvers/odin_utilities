@@ -548,12 +548,14 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
             }
             summary: string = fmt.tprintf("the page started in Firefox on the phone; %d or more colours, %.4f of the area drawn, %.2f of the stored cells, %.1f ms per frame, canvas %s", colors, now.share, kept, frame_ms, canvas)
             if touch {
+                scrolled, said_scroll := AndroidTouchScroll(adb, device, path)
+                if !scrolled { return false, said_scroll, now }
                 // the drag first: the menu check switches to another demo
                 dragged, said_drag := AndroidTouchDrag(adb, device, path)
                 if !dragged { return false, said_drag, now }
                 touched, said_touch := AndroidTouchMenu(adb, device, path)
                 if !touched { return false, said_touch, now }
-                summary = fmt.tprintf("%s; %s; %s", summary, said_drag, said_touch)
+                summary = fmt.tprintf("%s; %s; %s; %s", summary, said_scroll, said_drag, said_touch)
             }
             return true, summary, now
         case 2: return false, "the page did not set window.odinStarted in time (Firefox on the phone)", {}

@@ -200,7 +200,12 @@ androidPlayWebDemo :: proc(link: cross.Termux_Link, dir: string, web_list: ^[]st
         fmt.printfln("skip %-28s web page in Firefox: not installed on the phone (odin run cross_platform_development/tool/cross_dev -- android firefox-install)", dir)
         return 0, 0, 1
     }
-    code, output, err := runToFile({command = {"odin", "run", "demo_kit/tool/web", "--", library, "--phone"}}, "android_web_page.txt")
+    command: [dynamic]string
+    command.allocator = context.temp_allocator
+    append(&command, "odin", "run", "demo_kit/tool/web", "--", library, "--phone")
+    // a page that has a finger test of its own starts with that demo and gets the touch checks (swipe over a list, drag, the demo menu): immediate_ui has the `touch` demo
+    if library == "immediate_ui" { append(&command, "--touch", "-define:DEMO_FIRST=touch") }
+    code, output, err := runToFile({command = command[:]}, "android_web_page.txt")
     if err == nil && code == 0 {
         fmt.printfln("ok   %-28s web page started and drew in Firefox on the phone", dir)
         return 1, 0, 0

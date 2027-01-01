@@ -2,6 +2,13 @@
 
 Tick an item when it is done and verified (tests pass, committed).
 
+- [x] Touch screens (2027-01-01, touch.odin): a finger has no hover, drags scroll containers (fling), a long press is a right press; the glue of Karl2D, raylib and the demo kit set `Input.touch`; the `touch` demo runs on the phone in Firefox (real swipe)
+- [ ] (high) The on-screen keyboard: a text field that takes the focus by touch asks the glue to show it (web: a hidden `<input>` that Karl2D focuses; Android: the platform's keyboard), and gives it up again; the typed text already arrives as `Input.text`
+- [ ] (medium) Touch sized widgets: a `Style` scale for touch mode (`Touch.mode`) so buttons, sliders, scroll bars and rows are at least 44 logical pixels; a scroll bar thumb that a finger can take
+- [ ] (medium) Two fingers: pinch to zoom the views that zoom with the wheel (graph, timeline, waveform, piano roll, chart) and two finger scroll; needs `Input` to carry a second touch (Karl2D has `get_touches`) and a way to test it (adb `input` has one finger only)
+- [ ] (medium) Selecting text by a finger: a long press selects a word, handles move the ends (now a drag selects like the mouse); a tap in a text field places the caret
+- [ ] (low) A scroll gesture that reaches the end of an inner container goes on in the container around it
+
 - [x] Wrapped text: the width of a space is measured between two letters (`textSpaceWidth`): a line that is the sum of its words, measured one by one, came out a few percent narrower than it is drawn (the spacing of the font is lost at every word) and ran over the edge of its container
 - [x] Resizing by the pointer, automatic: `UiSplit` (two sections and the handle, the proportion kept by the split, minimum sizes, misuse stays laid out) and `UiWindowResizable` (edges and corners, keeps its own position and size, stays on the screen, the body grows with it); `Clip.cut`
 - [x] Widget state survives one absent frame: state is dropped after 3 frames without a declaration

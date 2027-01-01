@@ -112,6 +112,8 @@ Context :: struct {
     // who has the pointer and the keyboard
     hover: Id,                      // the interactive element under the pointer (from the layout of the last frame)
     hover_scroll: Id,               // the scrolling container the wheel is for
+    hover_kind: StyleKind,          // what the hovered element draws
+    touch: Touch,                   // the finger: see touch.odin
     pointer_over_ui: bool,          // the pointer is over something of the ui: a game should not take the click
     active: Id,                     // the widget that holds the mouse press
     focus: Id,                      // the widget that gets the keyboard, the gamepad and the navigation (see nav.odin)
@@ -223,6 +225,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     if !input.mouse_down && !input.mouse_released {
         ctx.active = 0
     }
+    touchUpdate(ctx)
 
     // the default actions of this frame move the focus before any widget is declared, so the widgets of this frame see it
     ctx.cancel_pending = .CANCEL in input.actions || .ESCAPE in input.keys
@@ -318,6 +321,7 @@ hoverUpdate :: proc(ctx: ^Context) {
     ctx.cursor = .ARROW
     ctx.hover_root = 0
     ctx.hover_scroll = 0
+    ctx.hover_kind = .NONE
     ctx.pointer_over_ui = false
     point: Vec2 = ctx.input.mouse_position
     i: int = ctx.hit_count - 1
@@ -328,6 +332,7 @@ hoverUpdate :: proc(ctx: ^Context) {
         if .HOVER in box.kinds && ctx.hover_info == 0 { ctx.hover_info = box.id }
         if .INTERACTIVE in box.kinds && ctx.hover == 0 {
             ctx.hover = box.id
+            ctx.hover_kind = box.draw_kind
             ctx.hover_root = box.root
             ctx.cursor = box.cursor
         }
