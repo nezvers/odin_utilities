@@ -20,6 +20,7 @@ and latency both count: a network wants sustained speed, an audio block wants a 
 | `primitives.odin`, `reduce.odin`, `scan.odin` | u32 sum reduce and exclusive scan (reduce then scan, blocks of 512, no subgroups) |
 | `sort.odin` | stable radix sort of u32 key and value pairs (4 bit digits, tile count, scan of the counts, scatter) and its CPU reference |
 | `timing.odin`, `tool/measure` | GPU timestamps, wall and GPU statistics per run, the `[MEASURE]` report; the tool times the primitives (`odin run tool/measure -o:speed`) |
+| `realtime.odin` | the real time mode: a job every block period, deadline misses counted, optional keep warm work |
 | `compute_test.odin` | the tests (a chain and a ring against the CPU reference) |
 | `tool/wgpu_spike`, `tool/vulkan_spike` | the latency measurements behind the design |
 | `docs/REFERENCES.md` | verified links (specs, papers, code) and what to read in each cloned repository |
