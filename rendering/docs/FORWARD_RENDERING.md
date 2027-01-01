@@ -59,7 +59,7 @@ renderers demo's `streakPixels`: about 110 streak pixels with one pass, 0 Karl2D
 - Does the Karl2D fork's 3D layer blend into two render targets at once (needed for weighted blended OIT)?
 - A depth first option per Blend part (Filament `twoPassesOneSide`, Godot's Depth Pre-Pass): `rendering/TODO.md` has it (medium).
 - Per object sort offsets like Godot's `sorting_offset` for scene models: not needed yet.
-- When local lights come: tiled or clustered forward, measured against a plain loop over a fixed array first.
+- Local lights (2026-12-31 on): tiled forward exists, measured against the plain loop. What is open is the per tile data (bitmask or index list) and the depth dimension: see "Many lights in forward: culling and light lists" below.
 
 ## Sources
 
@@ -97,3 +97,27 @@ Forward renderers in shipped games (collected in earlier sessions, not summarise
 - [El Mansouri: Rendering Rainbow Six Siege, GDC 2016](https://ubm-twvideo01.s3.amazonaws.com/o1/vault/gdc2016/Presentations/El_Mansouri_Jalal_Rendering_Rainbow_Six.pdf)
 - [Aalto: Towards cinematic quality, GDC Europe 2016](https://media.gdcvault.com/gdceurope2016/presentations/Aalto_Tatu_Towards_Cinematic_Quality.pdf)
 - [Wicked Engine](https://wickedengine.net/) ([source](https://github.com/turanszkij/WickedEngine)): an open source tiled forward engine
+
+## Many lights in forward: culling and light lists
+
+Collected 2027-01-01 to check the direction of the local light work (tiles of 16 px, a bitmask of 22 lights a float, built on the CPU, read by a fragment shader loop; GL 3.3, WebGL 2 and D3D11, no compute shaders). Search summaries, not read in full: read a source before quoting it.
+
+What the sources say, and what it means for us:
+- **Index list per tile is the standard form.** Forward+ (Harada, McKee, Yang) builds a per tile list of light indices and the final shader loops it; Olsson's clustered shading and Arm's forward clustered study do the same with a (offset, count) head per tile or cluster and a big list behind it; the Godot, Filament and three.js clustered lights follow it. Our Deck measurement (64 lights, reach 2.5: the bit decode costs about 1.0 ms a frame) agrees with building the list.
+- **A bitmask is the cheap to build form.** The arguments for it: one bit a light per tile, no prefix sum or atomics on the GPU, fixed size (a Blender task calls it the most straightforward way and notes the limit on the light count; a clustered forward write-up names the storage as its reason). Its cost is the decode in the shader (and register use on AMD: Drobot's slides and the write-up suggest making the mask uniform over the wave, which GL 3.3 cannot ask for). We build on the CPU, so the build argument does not apply to us.
+- **Depth matters more than the tile size.** Tiles alone (2D) over-assign lights to pixels at other depths. Fixes in the sources: min/max depth per tile (Harada; needs the depth prepass, which the drawers have), 2.5D culling with a depth mask per tile (Harada, SIGGRAPH Asia 2012), Drobot's "modified HalfZ with AABBs" (Activision, SIGGRAPH 2017: best overall in their measures, clusters cost too much memory at high depth complexity), and clusters or z-bins (Doom 2016: 16 x 8 x 24 logarithmic slices; Unity URP Forward+: tiles plus z-bins of lights). Our tiles are 2D: the depth dimension is the part of the published work we do not have yet.
+- **Storage is the practical limit.** A 16-bit index list with an (offset, count) head costs a few bytes a light per tile; Doom and Unity cap the lights per cluster. Our 22 bit floats carry 66 lights a texel; a list area needs a budget (about 25 000 texels at reach 2.5 against the 16 384 of the tile rows) and a rule for a full tile (drop the farthest, like Doom's cap).
+- **Tile based mobile GPUs** (Arm Mali and the like) shade a 16 x 16 tile at a time; Arm's 2018 deck lists forward clustered with an on-tile depth prepass as a variant and finds list and mask style lookups about equal in shading cost, so the simpler build wins there. Nothing there says to use compute.
+- **Scalar reads:** the idTech work wanted the light data read through scalar registers (uniform per wave). On a 16 px tile the light list is uniform per tile but the compiler cannot know it on GL 3.3; reading a whole tile's data from one texel row keeps the fetches cheap.
+
+Sources:
+- Harada, McKee, Yang: [Forward+: Bringing Deferred Lighting to the Next Level, Eurographics 2012 short papers](https://diglib.eg.org/items/1db2c4c6-dcab-42ea-8c0a-6805d781759e/full); [Harada's page](https://takahiroharada.github.io/forward+); [A 2.5D culling for Forward+, SIGGRAPH Asia 2012](https://es.slideshare.net/takahiroharada/a-25d-culling-for-forward-siggraph-asia-2012)
+- Olsson, Billeter, Assarsson: [Clustered Deferred and Forward Shading, HPG 2012](https://www.cse.chalmers.se/~uffe/clustered_shading_preprint.pdf); [with shadows, SIGGRAPH talk 2014](https://www.cse.chalmers.se/~uffe/ClusteredWithShadowsSiggraphTalk2014.pdf)
+- Persson: [Practical Clustered Shading](https://www.humus.name/Articles/PracticalClusteredShading.pdf)
+- Drobot, Activision: [Improved Culling for Tiled and Clustered Rendering, SIGGRAPH 2017](https://www.advances.realtimerendering.com/s2017/2017_Sig_Improved_Culling_final.pdf)
+- Wicked Engine: [Optimizing tile-based light culling](https://wickedengine.net/2018/01/optimizing-tile-based-light-culling)
+- Sousa, Geffroy: idTech 666 (SIGGRAPH 2016; the slides were not found, summaries: [Courreges: Doom 2016 graphics study](https://www.adriancourreges.com/blog/2016/09/09/doom-2016-graphics-study/), [Doom Eternal, SIGGRAPH 2020](https://advances.realtimerendering.com/s2020/RenderingDoomEternal.pdf))
+- Arm: [Mali forward clustered study, SIGGRAPH 2018 deck](https://community.arm.com:443/cfs-file/__key/communityserver-blogs-components-weblogfiles/00-00-00-20-66/5127.siggraph_2D00_2018_2D00_mmg_2D00_3_2D00_rendering_2D00_hanskristian.pdf); [Forward or deferred: lighting performance on mobile](https://developer.arm.com/community/arm-community-blogs/b/mobile-graphics-and-gaming-blog/posts/forward-or-deferred-measuring-real-time-lighting-performance-on-mobile)
+- Unity: [URP Forward+ rendering path](https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@17.0/manual/rendering/forward-plus-rendering-path.html)
+- Bitmask or list discussions: [themaister, clustered shading notes](https://themaister.net/blog/2020/01/), [Blender clustered light task](https://developer.blender.org/T68474), [Operation Black Mesa renderer, part 4](https://sears2424.github.io/posts/obm-part4), [kvark froxel gist](https://gist.github.com/kvark/4d400632714011f80ff1)
+- Not found yet, worth reading next: the Filament `Froxelizer` source, Bevy's `cluster` module ([docs.rs](https://docs.rs/crate/bevy_light/latest/source/src/cluster/mod.rs)), the Godot clustered forward light code, the idTech 666 slides themselves.
