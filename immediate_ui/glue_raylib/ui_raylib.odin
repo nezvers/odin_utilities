@@ -348,6 +348,7 @@ InputPoll :: proc(scale: f32 = 1) -> ui.Input {
         middle_pressed = rl.IsMouseButtonPressed(.MIDDLE),
         right_pressed = rl.IsMouseButtonPressed(.RIGHT),
         wheel = rl.GetMouseWheelMoveV(),
+        touch = rl.GetTouchPointCount() > 0,     // a finger: the ui has no hover, scrolls by dragging and opens the context menu by a long press (ui touch.odin)
     }
     ctrl: bool = rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL) || rl.IsKeyDown(.LEFT_SUPER) || rl.IsKeyDown(.RIGHT_SUPER)
     if rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT) { input.modifiers += {.SHIFT} }

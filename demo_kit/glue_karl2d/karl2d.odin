@@ -352,6 +352,7 @@ beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, 
         if karl2d.mouse_button_went_up(mouse_buttons[button]) { input.mouse_released += {button} }
     }
     input.mouse_position = karl2d.get_mouse_position()
+    input.touch = len(karl2d.get_touches()) > 0
     input.mouse_delta = karl2d.get_mouse_delta()
     state.last_mouse = input.mouse_position
     for event in karl2d.get_events() {

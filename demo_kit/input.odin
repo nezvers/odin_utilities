@@ -50,6 +50,7 @@ Input :: struct {
     mouse_down: MouseButtons,
     mouse_pressed: MouseButtons,
     mouse_released: MouseButtons,
+    touch: bool,                        // the pointer is a finger (a touch is down or went up this frame; it is also the left mouse button): a ui has no hover then and scrolls by dragging
     pad_down: PadButtons,               // buttons of the first gamepad: held now
     pad_pressed: PadButtons,            // went down this frame
     pad_left: Vec2,                     // the sticks of that pad, -1..1, right and down are positive

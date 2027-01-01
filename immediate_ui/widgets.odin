@@ -265,8 +265,8 @@ UiScrollX :: proc(ctx: ^Context, name: string, size: Size = {}, layout: Layout =
     area: Id = IdFromString("##area", box)
     state: ^WidgetState = stateGet(ctx, area)
     limit: f32 = max(state.content_size.x - state.rect.z, 0)
-    if ctx.hover_scroll == area && ctx.input.wheel.y != 0 {
-        state.scroll.x += ctx.input.wheel.y * scrollStep(ctx, state)
+    if ctx.hover_scroll == area && (ctx.input.wheel.y != 0 || ctx.input.wheel.x != 0) {
+        state.scroll.x += (ctx.input.wheel.y + ctx.input.wheel.x) * scrollStep(ctx, state)
     }
     state.scroll.x = clamp(state.scroll.x, -limit, 0)
     ElementOpen(ctx, {id = box, layout = {size = {size.width if size.width != {} else Grow(), size.height if size.height != {} else Grow()}, direction = .TOP_TO_BOTTOM, exact = true}})

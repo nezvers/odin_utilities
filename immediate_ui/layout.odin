@@ -1272,7 +1272,7 @@ placeElement :: proc(ctx: ^Context, index: i32, position: Vec2, clip_rect: Rect,
     kinds: HitKinds = element.decl.hit
     if floating.attach_to != .NONE && floating.capture { kinds += {.BLOCKER} }
     if kinds != {} && ctx.hit_count < len(ctx.hits) {
-        ctx.hits[ctx.hit_count] = {id = element.id, rect = shown_screen, clip_rect = clip_screen, kinds = kinds, cursor = element.decl.cursor, root = root_id}
+        ctx.hits[ctx.hit_count] = {id = element.id, rect = shown_screen, clip_rect = clip_screen, kinds = kinds, cursor = element.decl.cursor, root = root_id, draw_kind = element.decl.draw.kind}
         ctx.hit_count += 1
     }
 

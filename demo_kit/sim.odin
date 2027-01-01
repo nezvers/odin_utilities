@@ -34,6 +34,7 @@ StepKind :: enum u8 {
     MOUSE_CLICK,
     MOUSE_DRAG,
     WHEEL,
+    FINGER,
     MOUSE_DELTA,
     TEXT,
     CHECK,
@@ -92,6 +93,8 @@ MoveAt :: proc "contextless" (target: ^Vec2) -> Step { return {kind = .MOUSE_MOV
 Drag :: proc "contextless" (from: Vec2, to: Vec2, frames: u32, button: MouseButton = .LEFT) -> Step { return {kind = .MOUSE_DRAG, from = from, position = to, frames = frames, button = button} }
 // The mouse moves by this much in this frame (a captured mouse, a first person look) without a position
 LookBy :: proc "contextless" (delta: Vec2) -> Step { return {kind = .MOUSE_DELTA, position = delta} }
+// From here on the script plays a finger and not a mouse: `Input.touch` is set, the left button is the touch (a ui has no hover, scrolls by dragging, long press is a right click)
+Finger :: proc "contextless" (on: bool = true) -> Step { return {kind = .FINGER, click = on} }
 Scroll :: proc "contextless" (amount: f32) -> Step { return {kind = .WHEEL, amount = amount} }
 Type :: proc "contextless" (text: string) -> Step { return {kind = .TEXT, text = text} }
 // The close button of the window: ends the script unless the demo has a `closing` that says no
@@ -205,6 +208,7 @@ Player :: struct {
     held_buttons: MouseButtons,
     pad_now: PadButtons,        // a PadTap of this frame
     mouse_position: Vec2,
+    finger: bool,               // the script plays a finger (Finger): the input says so
     release_next: KeySet,       // taps end on the frame after they began
     release_buttons_next: MouseButtons,
     drag_from: Vec2,
@@ -406,6 +410,8 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
             player.drag_total = max(step.frames, 1)
             player.active = true
             player.wait_left = player.drag_total
+        case .FINGER:
+            player.finger = step.click
         case .WHEEL:
             input.mouse_wheel += step.amount
         case .CLOSE:
@@ -454,6 +460,7 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
     input.pad_down = player.pad_now
     input.keys_down = player.held_keys
     input.mouse_down = player.held_buttons
+    input.touch = player.finger
     input.mouse_position = player.mouse_position
     input.mouse_delta = player.mouse_position - previous_position + extra_delta
     InputFromHeld(input, previous_keys, previous_buttons)
