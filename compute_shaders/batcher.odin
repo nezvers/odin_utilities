@@ -21,6 +21,7 @@ Batcher :: struct {
     ring:         ^Ring, // slots of at least `max_jobs * result_bytes`
     graph:        Graph, // the steps of the jobs collected so far
     sources:      [BATCH_JOBS_MAX]Buffer,
+    job_steps:    [BATCH_JOBS_MAX]int, // steps of each collected job, to cut the batch at a job
     count:        int,   // jobs collected, not yet submitted
     max_jobs:     int,
     result_bytes: u64,
@@ -31,8 +32,9 @@ Batcher :: struct {
     batches:      [IN_FLIGHT_MAX]Batch, // by ring slot
 }
 
-// `steps` is the storage of the collected graph (the steps of `max_jobs` jobs).
-BatcherInit :: proc(b: ^Batcher, ring: ^Ring, steps: []Step, result_bytes: u64, max_jobs: int, budget_ms: f64, in_flight: int = 2) {
+// `budget_ms` 0 (the default) sends what is collected as soon as a slot is free: a budget only holds jobs back to make batches bigger, and it cost
+// 10 to 30 % at few waiting jobs without gaining at many (PC, 2027-01-01). `steps` is the storage of the collected graph (the steps of `max_jobs` jobs).
+BatcherInit :: proc(b: ^Batcher, ring: ^Ring, steps: []Step, result_bytes: u64, max_jobs: int, budget_ms: f64 = 0, in_flight: int = 2) {
     assert(max_jobs >= 1 && max_jobs <= BATCH_JOBS_MAX && in_flight >= 1 && in_flight <= len(ring.slots) && in_flight <= IN_FLIGHT_MAX)
     assert(result_bytes * u64(max_jobs) <= ring.size, "a ring slot holds the results of a whole batch")
     b^ = {ring = ring, max_jobs = max_jobs, result_bytes = result_bytes, budget = time.Duration(budget_ms * 1e6), in_flight = in_flight}
@@ -45,6 +47,7 @@ BatcherAdd :: proc(b: ^Batcher, g: Graph, source: Buffer) -> (job: int, ok: bool
     if b.count == b.max_jobs || g.count > len(b.graph.steps) - b.graph.count { return -1, false }
     assert(source.size >= b.result_bytes)
     for s in g.steps[:g.count] { GraphAdd(&b.graph, s) }
+    b.job_steps[b.count] = g.count
     if b.count == 0 { b.first_tick = time.tick_now() }
     b.sources[b.count] = source
     b.count += 1
@@ -53,15 +56,28 @@ BatcherAdd :: proc(b: ^Batcher, g: Graph, source: Buffer) -> (job: int, ok: bool
     return job, true
 }
 
-// Submits the collected jobs when the rule above says so. Call it every time round the caller's loop.
+// Submits the collected jobs when the rule above says so. The jobs are divided among the free slots (two waiting jobs and two free slots are
+// two batches of one, not one batch of two: a single batch in flight leaves the GPU idle while its results are read and the next one is sent;
+// measured 10 to 30 % slower than plain jobs at two waiting). Call it every time round the caller's loop.
 BatcherPump :: proc(b: ^Batcher) -> (submitted: bool) {
     if b.count == 0 || b.ring.in_use >= b.in_flight { return false }
     if b.ring.in_use != 0 && b.count < b.max_jobs && time.tick_since(b.first_tick) < b.budget { return false }
-    slot, ok := RingSubmitMany(b.ring, b.graph, b.sources[:b.count], b.result_bytes)
-    assert(ok)
-    b.batches[slot] = {first = b.next_job - b.count, count = b.count}
-    GraphClear(&b.graph)
-    b.count = 0
+    batches := min(b.in_flight - b.ring.in_use, b.count)
+    total := b.count
+    for k in 0 ..< batches {
+        jobs := total / batches + (k < total % batches ? 1 : 0)
+        steps: int
+        for j in 0 ..< jobs { steps += b.job_steps[j] }
+        slot, ok := RingSubmitMany(b.ring, Graph{steps = b.graph.steps[:steps], count = steps}, b.sources[:jobs], b.result_bytes)
+        assert(ok)
+        b.batches[slot] = {first = b.next_job - b.count, count = jobs}
+        // The jobs still waiting move to the front.
+        copy(b.graph.steps, b.graph.steps[steps:b.graph.count])
+        copy(b.sources[:], b.sources[jobs:b.count])
+        copy(b.job_steps[:], b.job_steps[jobs:b.count])
+        b.graph.count -= steps
+        b.count -= jobs
+    }
     return true
 }
 
