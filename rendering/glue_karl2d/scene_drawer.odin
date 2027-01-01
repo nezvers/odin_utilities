@@ -126,6 +126,7 @@ SceneDrawer :: struct {
     light_key:      u64,                        // what the atlas shows (rscene.LightShadowKey), 0 when it holds nothing: an unchanged scene keeps it
     light_key_size: [2]int,
     light_hook_version: u64,
+    light_scene_key: u64,                       // the opaque instances the atlas was drawn for: a change makes every view again
     light_drawn:    int,                        // views drawn by the last SceneDraw, 0 when the atlas was kept
     depths:      [rscene.Kind]k2.R3d_Shader,   // the prepass of the ambient occlusion: the shape shaders with R_DEPTH_ONLY
     ao:          AmbientOcclusion,
@@ -673,14 +674,15 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     }
     r.light_drawn = 0
     if r.light_shadowed {
-        key: u64 = rscene.LightShadowKey(scene, light_shadows, sceneModelsLightKey(models[:model_count]) ~ r.hook.light_version * 0x9E3779B97F4A7C15)
+        scene_key: u64 = rscene.LightShadowSceneKey(scene)
+        key: u64 = rscene.LightShadowKeyOf(scene_key, light_shadows, sceneModelsLightKey(models[:model_count]) ~ r.hook.light_version * 0x9E3779B97F4A7C15)
         hook_moves: bool = r.hook.light_cast && r.hook.light_version == 0
         if key != r.light_key || r.light_atlas.size != r.light_key_size || hook_moves {
             // a view whose own key stayed keeps its tile (the hook's casts are in no key: the whole atlas when it moves or it changed its version)
             caster_store: [SCENE_MODELS_MAX]rscene.LightCaster
             view_keys: [rscene.LIGHT_SHADOW_VIEWS_MAX]u64
-            rscene.LightShadowViewKeys(scene, light_shadows, sceneModelsLightCasters(models[:model_count], caster_store[:]), r.hook.light_version * 0x9E3779B97F4A7C15, &view_keys)
-            whole: bool = r.light_key == 0 || r.light_atlas.size != r.light_key_size || hook_moves || r.hook.light_cast && r.hook.light_version != r.light_hook_version
+            rscene.LightShadowViewKeys(light_shadows, sceneModelsLightCasters(models[:model_count], caster_store[:]), r.hook.light_version * 0x9E3779B97F4A7C15, &view_keys)
+            whole: bool = r.light_key == 0 || r.light_atlas.size != r.light_key_size || hook_moves || scene_key != r.light_scene_key || r.hook.light_cast && r.hook.light_version != r.light_hook_version
             redraw: [rscene.LIGHT_SHADOW_VIEWS_MAX]bool
             drawn: int
             for v in 0 ..< light_shadows.count {
@@ -691,6 +693,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
             whole = whole || drawn == light_shadows.count
             sceneDrawLightShadows(r, scene, models, model_count, frame, light_shadows, redraw, whole)
             r.light_view_keys = view_keys
+            r.light_scene_key = scene_key
             r.light_key, r.light_key_size, r.light_drawn, r.light_hook_version = key, r.light_atlas.size, drawn, r.hook.light_version
         }
     }

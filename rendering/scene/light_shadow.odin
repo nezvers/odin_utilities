@@ -27,23 +27,37 @@ LIGHT_FACE_AXES :: [6]Vec3{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 
 // A fingerprint of what the views show: each view's matrix, axis and angle, every opaque instance of the scene and `extra` (the caller's own
 // casters, such as models). Equal keys mean the views would come out the same, so a drawer keeps last frame's depth; never 0 (0 means none).
 LightShadowKey :: proc(scene: ^Scene, s: LightShadows, extra: u64) -> u64 {
+    return LightShadowKeyOf(LightShadowSceneKey(scene), s, extra)
+}
+
+lightMix :: proc "contextless" (h: u64, word: u64) -> u64 {
+    x: u64 = (h ~ word) * 0x100000001b3
+    return x ~ (x >> 29)
+}
+
+// The opaque instances alone: one pass over them. A drawer keeps it from the frame before, and when it changed it draws every view again
+// (instances that move are a simulation, which moves most of them), so no view looks at them one by one
+LightShadowSceneKey :: proc(scene: ^Scene) -> u64 {
     h: u64 = 0xcbf29ce484222325
-    mix :: proc "contextless" (h: u64, word: u64) -> u64 {
-        x: u64 = (h ~ word) * 0x100000001b3
-        return x ~ (x >> 29)
+    for kind in Kind {
+        opaque, _ := SceneInstances(scene, kind)
+        h = lightMix(h, u64(len(opaque)))
+        words: [^]u64 = cast([^]u64)raw_data(opaque)
+        for i in 0 ..< len(opaque) * size_of(Instance) / 8 { h = lightMix(h, words[i]) }
     }
+    return h
+}
+
+// `LightShadowKey` from a scene key made by `LightShadowSceneKey`
+LightShadowKeyOf :: proc(scene_key: u64, s: LightShadows, extra: u64) -> u64 {
+    h: u64 = 0xcbf29ce484222325
     for v in 0 ..< s.count {
         view: LightShadowView = s.views[v]
         words: [^]u64 = cast([^]u64)&view
-        for i in 0 ..< size_of(LightShadowView) / 8 { h = mix(h, words[i]) }
+        for i in 0 ..< size_of(LightShadowView) / 8 { h = lightMix(h, words[i]) }
     }
-    for kind in Kind {
-        opaque, _ := SceneInstances(scene, kind)
-        h = mix(h, u64(len(opaque)))
-        words: [^]u64 = cast([^]u64)raw_data(opaque)
-        for i in 0 ..< len(opaque) * size_of(Instance) / 8 { h = mix(h, words[i]) }
-    }
-    h = mix(h, extra)
+    h = lightMix(h, scene_key)
+    h = lightMix(h, extra)
     return h if h != 0 else 1
 }
 
@@ -53,30 +67,6 @@ LightCaster :: struct {
     centre: Vec3,
     radius: f32,
     key:    u64,
-}
-
-// A bounding sphere of an instance: the cube's rows give its corners at most sqrt 3 times the rows' norm away, the triangle's rows are its corners
-InstanceBounds :: proc "contextless" (kind: Kind, i: Instance) -> (centre: Vec3, radius: f32) {
-    switch kind {
-    case .TRIANGLE:
-        centre = (Vec3{i.row0.x, i.row0.y, i.row0.z} + Vec3{i.row1.x, i.row1.y, i.row1.z} + Vec3{i.row2.x, i.row2.y, i.row2.z}) / 3
-        for row in ([3][4]f32{i.row0, i.row1, i.row2}) {
-            d: Vec3 = Vec3{row.x, row.y, row.z} - centre
-            radius = max(radius, math.sqrt(dot(d, d)))
-        }
-    case .CUBE:
-        centre = {i.row0.w, i.row1.w, i.row2.w}
-        sum: f32
-        for row in ([3][4]f32{i.row0, i.row1, i.row2}) { sum += row.x * row.x + row.y * row.y + row.z * row.z }
-        radius = math.sqrt(3 * sum)
-    case .SPHERE:
-        centre = {i.row0.w, i.row1.w, i.row2.w}
-        radius = i.params.x
-    case .CAPSULE:
-        centre = {i.row0.w, i.row1.w, i.row2.w}
-        radius = i.params.x + i.params.y
-    }
-    return
 }
 
 // A sphere that touches the volume of a view's world to clip matrix (its six planes, with a little margin): a caster that can show in the view
@@ -95,32 +85,19 @@ LightViewSees :: proc "contextless" (clip: matrix[4, 4]f32, centre: Vec3, radius
     return true
 }
 
-// One fingerprint a view: its matrix, the opaque instances and `casters` that can show in it, and `extra`. A view whose key stays is
-// kept when another one changed, so a model that walks on one side of a lamp redraws only the views that look that way. Never 0.
-LightShadowViewKeys :: proc(scene: ^Scene, s: LightShadows, casters: []LightCaster, extra: u64, keys: ^[LIGHT_SHADOW_VIEWS_MAX]u64) {
-    mix :: proc "contextless" (h: u64, word: u64) -> u64 {
-        x: u64 = (h ~ word) * 0x100000001b3
-        return x ~ (x >> 29)
-    }
+// One fingerprint a view: its matrix, the `casters` that can show in it and `extra`. A view whose key stays is kept when another one changed,
+// so a model that walks on one side of a lamp redraws only the views that look that way. The instances of the scene are not in it (see
+// `LightShadowSceneKey`). Never 0.
+LightShadowViewKeys :: proc(s: LightShadows, casters: []LightCaster, extra: u64, keys: ^[LIGHT_SHADOW_VIEWS_MAX]u64) {
     for v in 0 ..< s.count {
         view: LightShadowView = s.views[v]
         h: u64 = 0xcbf29ce484222325
         words: [^]u64 = cast([^]u64)&view
-        for i in 0 ..< size_of(LightShadowView) / 8 { h = mix(h, words[i]) }
-        for kind in Kind {
-            opaque, _ := SceneInstances(scene, kind)
-            for k in 0 ..< len(opaque) {
-                c, r := InstanceBounds(kind, opaque[k])
-                if !LightViewSees(view.clip, c, r) { continue }
-                iw: [^]u64 = cast([^]u64)&opaque[k]
-                h = mix(h, u64(k))
-                for i in 0 ..< size_of(Instance) / 8 { h = mix(h, iw[i]) }
-            }
-        }
+        for i in 0 ..< size_of(LightShadowView) / 8 { h = lightMix(h, words[i]) }
         for c in casters {
-            if LightViewSees(view.clip, c.centre, c.radius) { h = mix(h, c.key) }
+            if LightViewSees(view.clip, c.centre, c.radius) { h = lightMix(h, c.key) }
         }
-        h = mix(h, extra)
+        h = lightMix(h, extra)
         keys[v] = h if h != 0 else 1
     }
 }
