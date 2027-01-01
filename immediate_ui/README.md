@@ -32,7 +32,7 @@ Boxes follow CSS where it has a word for it (the tests compare with the numbers 
 | `auto_margin = {.LEFT, .RIGHT}` | `margin: 0 auto`: the sides that take the room that is left. `margin` of such a side is the least it is |
 | `align_self = .CENTER`, `.START`, `.END`, `.STRETCH` | `align-self`: where one child sits across the direction, whatever `align` of the container says |
 | `stretch = true` (style: `.YES`) | `align-items: stretch` (what CSS does without a word, here it has to be said). A child with a fixed size stays as it is and is placed by `align`; a text that is stretched is aligned in the whole width |
-| `wrap = true` (style: `.YES`) | `flex-wrap: wrap` for a row; `gap` is also between the lines, and `align.y` places a child in its line |
+| `wrap = true` (style: `.YES`) | `flex-wrap: wrap` for a row; `gap` is also between the lines unless `line_gap` (`row-gap`) says otherwise, and `align.y` places a child in its line |
 | `Grow(200)` in a row that wraps | `flex: 1 1 200px`: a new line when less than 200 is left |
 | `Percent(0.25)` in a row that wraps | a quarter of the line with its gaps, so four fill one (CSS leaves the gaps out, and the fourth wraps) |
 | `TextStyle.line_height = 1.5` | `line-height: 1.5`; the size of a text here is the height of its line in the font, so 1 is what CSS calls `normal` |

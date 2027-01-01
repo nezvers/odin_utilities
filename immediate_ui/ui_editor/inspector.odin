@@ -489,6 +489,10 @@ numberDefault :: proc(editor: ^Editor, part: ^PartRef, field: string) -> (value:
         layout: ^ui.Layout = layoutUnset(editor, part, field)
         if layout == nil { return 0, "" }
         return layout.gap, "metrics.gap" if !layout.exact && layout.gap == metrics.gap else ""
+    case "line_gap":
+        // the one of the children
+        if held, origin := PropertyRead(part, "gap"); origin != .DEFAULT { return held.(f32), "" }
+        return numberDefault(editor, part, "gap")
     }
     return 0, ""
 }
@@ -751,6 +755,8 @@ layoutSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: 
     } else {
         directionRows(editor, ctx, part, node)
         if gapShown(part, node) { numberRow(editor, ctx, part, "Gap", "gap", help = "The free room between two children") }
+        wrap, _ := PropertyRead(part, "wrap")
+        if _, origin := PropertyRead(part, "line_gap"); origin == .OWN || (wrap.(ui.PartWrap) == .YES && gapShown(part, node)) { numberRow(editor, ctx, part, "Line gap", "line_gap", help = HELP_LINE_GAP) }
         sidesRows(editor, ctx, part, "Padding", "padding", 0, "The free room between the edge of the box and what is in it")
         sidesRows(editor, ctx, part, "Margin", "margin", -200, HELP_MARGIN)
     }
@@ -779,6 +785,7 @@ HELP_SPREAD :: "Where the room goes that the children leave along the direction:
 HELP_SELF :: "Where this one sits across the direction of its container, whatever the container says (align-self of CSS). Start is the left in a column and the top in a row"
 HELP_STRETCH :: "The children without a size of their own take all the room across the direction (align-items: stretch of CSS)"
 HELP_WRAP :: "A child that has no room left starts a new line (flex-wrap of CSS)"
+HELP_LINE_GAP :: "The free room between two lines of a row that wraps (row-gap of CSS). Not set it is the gap"
 HELP_AUTO :: "These sides of the margin take the room that is left in the container (margin: auto of CSS): left and right put it in the middle, left alone at the right end"
 HELP_TEXT_WRAP :: "A text without the room for it: goes on, breaks between words, or is one line that ends in dots"
 HELP_LINE_HEIGHT :: "From one line to the next, in sizes of the text (line-height of CSS)"

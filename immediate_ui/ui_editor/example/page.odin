@@ -41,10 +41,10 @@ ABOUT := ui.TextStyle{wrap = .WORDS, line_height = 1.5}
 @(rodata)
 LINKS := ui.BoxStyle{direction = .HORIZONTAL, gap = 6, auto_margin = {.LEFT}}
 
-// The cards of a line are as high as the highest of them
+// The cards of a line are as high as the highest of them, and the lines further apart than the cards
 //ui:style
 @(rodata)
-CARDS := ui.BoxStyle{direction = .HORIZONTAL, wrap = .YES, stretch = .YES, gap = 10, width = {kind = .GROW}}
+CARDS := ui.BoxStyle{direction = .HORIZONTAL, wrap = .YES, stretch = .YES, gap = 10, line_gap = 16, width = {kind = .GROW}}
 
 // A thick edge at the top in a color of its own, and round only there
 //ui:style

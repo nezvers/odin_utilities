@@ -159,6 +159,7 @@ zeroField :: proc(field: string) -> (ui.PartField, bool) {
     case "auto_margin": return .AUTO_MARGIN, true
     case "letter_spacing": return .LETTER_SPACING, true
     case "gap": return .GAP, true
+    case "line_gap": return .LINE_GAP, true
     case "border_width": return .BORDER_WIDTH, true
     case "radius": return .RADIUS, true
     case "shadow": return .SHADOW, true
@@ -218,8 +219,9 @@ SIDE_COLORS :: "border_colors."
 PropertyRead :: proc(part: ^PartRef, field: string) -> (value: any, origin: Origin) {
     own, base: any = {part.own, part.type}, {part.base, part.type}
     if setIn(own, field) { return ValueAt(own, field), .OWN }
-    // a border of its own is one for all sides: the ones of the shared style are under it
-    if setIn(base, field) && !(strings.has_prefix(field, SIDE_COLORS) && setIn(own, "border")) { return ValueAt(base, field), .SHARED }
+    // a border of its own is one for all sides, a gap one for the lines too: the ones of the shared style are under it
+    covered: bool = (strings.has_prefix(field, SIDE_COLORS) && setIn(own, "border")) || (field == "line_gap" && setIn(own, "gap"))
+    if setIn(base, field) && !covered { return ValueAt(base, field), .SHARED }
     @(static, rodata) box: ui.BoxStyle
     @(static, rodata) text: ui.TextStyle
     @(static, rodata) icon: ui.IconStyle
