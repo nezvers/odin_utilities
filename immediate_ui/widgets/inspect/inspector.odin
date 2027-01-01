@@ -312,14 +312,14 @@ UiInspector :: proc(ctx: ^ui.Context, name: string, size: ui.Size = {}) {
             ui.UiPlotLines(ctx, "commands##inspector history", inspector.command_history[:], ui.UiFormat(ctx, "%d commands", int(inspector.command_history[INSPECTOR_HISTORY - 1])), 0, 0, {ui.Fixed(300), ui.Fixed(36)})
         }
         if inspector.show_commands {
-            inspectorCommandList(ctx, inspector, metrics.control_height * 0.8)
+            inspectorCommandList(ctx, inspector, ui.UiControlHeight(ctx, 0.8))
             ui.ElementClose(ctx)
             inspector.end = ctx.element_count
             return
         }
         list: ^ui.VirtualList = &inspector.list
         ui.UiTextField(ctx, "Filter##inspector filter", inspector.filter[:], &inspector.filter_length, {ui.Grow(), {}})
-        if ui.UiVirtual(ctx, "tree", list, inspector.row_count, metrics.control_height * 0.8, {ui.Grow(), ui.Grow()}) {
+        if ui.UiVirtual(ctx, "tree", list, inspector.row_count, ui.UiControlHeight(ctx, 0.8), {ui.Grow(), ui.Grow()}) {
             if list.changed && list.selected != ui.VIRTUAL_NONE && list.selected < inspector.row_count { inspector.selected_element = inspector.rows[list.selected].index + 1 }
             // a double click or Enter opens and closes the element: its children are left out of the tree (the table of the next frame)
             if list.activated && list.selected != ui.VIRTUAL_NONE && list.selected < inspector.row_count {

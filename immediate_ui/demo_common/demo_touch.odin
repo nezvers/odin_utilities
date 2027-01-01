@@ -2,7 +2,8 @@
 package demo_common
 
 // A finger on the ui (touch.odin): a list of buttons in a scroll area and a slider. The script plays a finger (`kit.Finger`): a tap clicks a row, a drag over the rows scrolls the
-// list and clicks nothing, a drag on the slider moves the slider and leaves the list, a held finger is a right press. On a phone the same happens with a real finger.
+// list and clicks nothing, a drag on the slider moves the slider and leaves the list, a drag on the scroll bar moves its thumb, a held finger is a right press. What is tapped has the size
+// of a finger from the first frame (`touch_size`). On a phone the same happens with a real finger.
 
 import ui ".."
 import kit "../../demo_kit"
@@ -16,8 +17,9 @@ demo_touch: kit.Demo = {
 }
 
 ROWS :: 30
+LIST_HEIGHT :: 260
 
-// Two solid squares for a check that looks at the picture (cross_platform_development/android_touch.odin finds them by these exact colors): one is the sixth row of the list and
+// Two solid squares for a check that looks at the picture (cross_platform_development/android_touch.odin finds them by these exact colors): one is the fourth row of the list and
 // scrolls with it, the other stands above the list
 SCROLL_MARK :: ui.Color{200, 0, 200, 255}
 STAND_MARK :: ui.Color{255, 160, 0, 255}
@@ -37,6 +39,7 @@ State :: struct {
     text: [48]u8,
     text_length: int,
     target: kit.Vec2,
+    dragged: f32,
 }
 
 state: State
@@ -44,6 +47,7 @@ state: State
 init :: proc(ctx: ^kit.Context) {
     state = {volume = 0.2, last_row = -1}
     ui_demo_init(&state.app)
+    ui.UiSettings(&state.app.ctx).touch_size = .ALWAYS
     ctx.background = {17, 19, 21, 255}        // the background of the dark theme (ui_default.THEME_DARK)
 }
 
@@ -56,9 +60,9 @@ draw :: proc(ctx: ^kit.Context) {
         ui.ElementOpen(c, {id = ui.UiId(c, "stand"), layout = {size = {ui.Fixed(40), ui.Fixed(24)}}, draw = {kind = .FILL, color = STAND_MARK}})
         ui.ElementClose(c)
         state.list = ui.UiId(c, "rows")
-        if ui.UiScroll(c, "rows", {ui.Fixed(320), ui.Fixed(200)}) {
+        if ui.UiScroll(c, "rows", {ui.Grow(), ui.Fixed(LIST_HEIGHT)}) {
             for i in 0 ..< ROWS {
-                if i == 5 {
+                if i == 3 {
                     ui.ElementOpen(c, {id = ui.UiId(c, "mark"), layout = {size = {ui.Fixed(60), ui.Fixed(40)}}, draw = {kind = .FILL, color = SCROLL_MARK}})
                     ui.ElementClose(c)
                 }
@@ -68,10 +72,10 @@ draw :: proc(ctx: ^kit.Context) {
             }
         }
         state.slider = ui.UiId(c, "Volume")
-        ui.UiSlider(c, "Volume", &state.volume, 0, 1, {ui.Fixed(320), {}})
+        ui.UiSlider(c, "Volume", &state.volume, 0, 1, {ui.Grow(), {}})
     }
     // at the bottom of the page: the on-screen keyboard (UiKeyboardWanted) must not cover it, the window moves up above the keyboard
-    if ui.UiWindow(c, "Name", {40, max(c.screen.y - 300, 40)}, {ui.Fixed(320), {}}) {
+    if ui.UiWindow(c, "Name", {40, max(c.screen.y - 190, 40)}, {ui.Fixed(320), {}}) {
         if ui.UiRow(c) {
             ui.ElementOpen(c, {id = ui.UiId(c, "field mark"), layout = {size = {ui.Fixed(24), ui.Fixed(24)}}, draw = {kind = .FILL, color = FIELD_MARK}})
             ui.ElementClose(c)
@@ -88,11 +92,32 @@ aimAt :: proc(id: ui.Id, at_x: f32 = 0.5) -> bool {
     return found && rect.z > 0
 }
 
+aimAtThumb :: proc() -> bool {
+    c: ^ui.Context = &state.app.ctx
+    for command in ui.UiCommands(c) {
+        if command.kind != .DRAW || command.info.kind != .SCROLLBAR || command.info.id != state.list { continue }
+        track: ui.Rect = command.info.rect
+        thumb: f32 = max(track.w * command.info.ratio, track.z * 2)
+        state.target = {track.x + track.z * 0.5, track.y + (track.w - thumb) * command.info.value + thumb * 0.5}
+        return true
+    }
+    return false
+}
+
 script: []kit.Step = {
     kit.Finger(),
     kit.Wait(4),
     // a tap on a row clicks it and the list stays
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(state.row_ids[1]) }, "the second row"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for id in ([]ui.Id{state.row_ids[1], state.slider, state.field}) {
+            rect, found := ui.UiElementRect(&state.app.ctx, id)
+            if !found || rect.w < ui.TOUCH_HEIGHT { return false }
+        }
+        return true
+    }, "a row, the slider and the field are as high as a finger needs"),
+    kit.Capture("touch"),
+    kit.Wait(1),
     kit.ClickAt(&state.target),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.clicks == 1 && state.last_row == 1 }, "a tap clicked the row"),
@@ -104,6 +129,18 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.clicks == 1 }, "and clicked nothing"),
     kit.Wait(60),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiScrollGet(&state.app.ctx, state.list) > 100 }, "the fling went on"),
+    // the thumb of the scroll bar takes the finger
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAtThumb() }, "the thumb of the scroll bar"),
+    kit.MoveAt(&state.target),
+    kit.Wait(2),
+    kit.MouseDownStep(),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.dragged = ui.UiScrollGet(&state.app.ctx, state.list); state.target.y += 60; return true }, "further down"),
+    kit.MoveAt(&state.target),
+    kit.Wait(3),
+    kit.MouseUpStep(),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiScrollGet(&state.app.ctx, state.list) > state.dragged + 300 && state.clicks == 1 }, "the thumb followed the finger and the list moved on"),
     // the slider takes the finger
     kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(state.slider, 0.1) }, "the slider"),
     kit.MoveAt(&state.target),

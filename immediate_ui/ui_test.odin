@@ -4552,6 +4552,128 @@ test_the_mouse_has_hover_again_when_it_moves :: proc(t: ^testing.T) {
     testing.expect(t, harness.ctx.hover != 0, "a moving mouse hovers")
 }
 
+// What is tapped is big enough for a finger (Settings.touch_size)
+
+@(private = "file")
+touchHigh :: proc(harness: ^Harness, name: string) -> f32 {
+    rect, _ := UiElementRect(&harness.ctx, UiId(&harness.ctx, name))
+    return rect.w
+}
+
+@(test)
+test_controls_grow_for_a_finger_between_two_touches :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    ctx: ^Context = &harness.ctx
+    Scene :: struct { clicks: int, value: f32, on: bool, text: [8]u8, length: int }
+    scene: Scene
+    step :: proc(harness: ^Harness, scene: ^Scene, input: Input, touch: bool = true) {
+        input: Input = input
+        input.touch = touch
+        frame(harness, input)
+        ctx: ^Context = &harness.ctx
+        _ = UiButton(ctx, "above")
+        if UiButton(ctx, "button") { scene.clicks += 1 }
+        _ = UiSlider(ctx, "slider", &scene.value, 0, 1)
+        _ = UiToggle(ctx, "toggle", &scene.on)
+        _ = UiSelectable(ctx, "row", false)
+        _ = UiChip(ctx, "chip", false)
+        _, _ = UiTextField(ctx, "field", scene.text[:], &scene.length)
+        _ = UiButton(ctx, "given", {{}, Fixed(20)})
+        UiProgress(ctx, "progress", 0.5)
+        UiEnd(ctx)
+    }
+    names: []string = {"button", "slider", "toggle", "row", "chip", "field"}
+    for _ in 0 ..< 3 { step(harness, &scene, pointerAt({20, 45}), false) }
+    plain: [6]f32
+    for name, i in names { plain[i] = touchHigh(harness, name); testing.expect(t, plain[i] > 0 && plain[i] < TOUCH_HEIGHT, name) }
+    progress: f32 = touchHigh(harness, "progress")
+    place, _ := UiElementRect(ctx, UiId(ctx, "button"))
+    at: Vec2 = {place.x + 10, place.y + place.w - 4}         // its lower edge: where the button would be gone when it grew now
+    step(harness, &scene, pointerAt(at, true, true))
+    for _ in 0 ..< 5 { step(harness, &scene, pointerAt(at, true)) }
+    testing.expect_value(t, touchHigh(harness, "button"), plain[0])
+    step(harness, &scene, pointerAt(at, false, false, true))
+    testing.expect_value(t, scene.clicks, 1)
+    step(harness, &scene, pointerAt(at))
+    for name in names { testing.expect(t, touchHigh(harness, name) >= TOUCH_HEIGHT, name) }
+    testing.expect_value(t, touchHigh(harness, "given"), 20)
+    testing.expect_value(t, touchHigh(harness, "progress"), progress)
+    testing.expect_value(t, UiProblems(ctx), Problems{})
+    // the mouse is back
+    step(harness, &scene, pointerAt({30, 60}), false)
+    for name, i in names { testing.expect_value(t, touchHigh(harness, name), plain[i]) }
+    // from the first frame, never, and another height
+    UiSettings(ctx).touch_size = .ALWAYS
+    UiSettings(ctx).touch_height = 60
+    step(harness, &scene, pointerAt({30, 60}), false)
+    for name in names { testing.expect_value(t, touchHigh(harness, name), 60) }
+    UiSettings(ctx).touch_size = .NEVER
+    for _ in 0 ..< 2 { step(harness, &scene, pointerAt({30, 60})) }
+    for name, i in names { testing.expect_value(t, touchHigh(harness, name), plain[i]) }
+}
+
+@(test)
+test_a_finger_drags_the_thumb_of_a_scroll_bar_and_taps_the_row_beside_it :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    UiSettings(&harness.ctx).touch_size = .ALWAYS
+    scene: TouchScene
+    // the list is 150 x 120 at the origin, its content about 1000 high: the thumb is at the top, 28 high
+    for _ in 0 ..< 3 { touchFrame(harness, &scene, pointerAt({135, 12})) }
+    touchFrame(harness, &scene, pointerAt({135, 12}, true, true))
+    testing.expect_value(t, touchScroll(harness), 0)             // it is taken where the finger is
+    for y: f32 = 16; y <= 60; y += 4 { touchFrame(harness, &scene, pointerAt({135, y}, true)) }
+    touchFrame(harness, &scene, pointerAt({135, 60}, false, false, true))
+    dragged: f32 = touchScroll(harness)
+    testing.expect(t, dragged < -300, "the thumb followed the finger down, the content went up")
+    for _ in 0 ..< 3 { touchFrame(harness, &scene, pointerAt({135, 60})) }
+    testing.expect_value(t, touchScroll(harness), dragged)       // no fling
+    testing.expect_value(t, scene.clicks, 0)
+    // a tap in the lane of the bar, away from the thumb: the list stays
+    touchFrame(harness, &scene, pointerAt({145, 6}, true, true))
+    touchFrame(harness, &scene, pointerAt({145, 6}, false, false, true))
+    testing.expect_value(t, touchScroll(harness), dragged)
+}
+
+@(test)
+test_the_rows_of_a_list_fit_a_finger_and_read_rows_stay :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    ctx: ^Context = &harness.ctx
+    UiSettings(ctx).touch_size = .ALWAYS
+    picked, read: VirtualList
+    read.text = true
+    for _ in 0 ..< 3 {
+        frame(harness)
+        if UiVirtual(ctx, "picked", &picked, 100, 20, {Fixed(100), Fixed(100)}) { for row in picked.first ..< picked.last { if UiVirtualRow(ctx, &picked, row) {} } }
+        if UiVirtual(ctx, "read", &read, 100, 20, {Fixed(100), Fixed(100)}) { for row in read.first ..< read.last { if UiVirtualRow(ctx, &read, row) {} } }
+        UiEnd(ctx)
+    }
+    testing.expect_value(t, picked.row_height, TOUCH_HEIGHT)
+    testing.expect_value(t, read.row_height, 20)
+    testing.expect_value(t, UiProblems(ctx), Problems{})
+}
+
+// A split and the edges of a window are wide enough to take, and the two sides still fill the container
+@(test)
+test_the_handle_of_a_split_is_wider_for_a_finger :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    ctx: ^Context = &harness.ctx
+    testing.expect_value(t, UiSplitterThickness(ctx), 6)
+    testing.expect_value(t, touchOr(ctx, GRIP_CORNER, TOUCH_GRIP_CORNER), GRIP_CORNER)
+    UiSettings(ctx).touch_size = .ALWAYS
+    frame(harness)
+    UiEnd(ctx)
+    testing.expect_value(t, UiSplitterThickness(ctx), TOUCH_SPLITTER)
+    testing.expect_value(t, touchOr(ctx, GRIP_CORNER, TOUCH_GRIP_CORNER), TOUCH_GRIP_CORNER)
+}
+
 // ------------------------------------------------------------------------------------------------------------------------
 // The on-screen keyboard (touch.odin)
 

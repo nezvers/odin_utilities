@@ -245,7 +245,7 @@ UiScroll :: proc(ctx: ^Context, name: string, size: Size = {}, layout: Layout = 
     }
     // the bar gets a lane of its own while the content overflows (known from the last frame), so it never covers a child
     if limit > 0.5 {
-        result.padding.right += ctx.style.metrics.scrollbar_width + 2
+        result.padding.right += UiScrollbarWidth(ctx) + 2
     }
     return ElementOpen(ctx, {
         id = id,
@@ -285,7 +285,7 @@ UiScrollXEnd :: proc(ctx: ^Context, name: string, size: Size = {}, layout: Layou
     state: ^WidgetState = stateGet(ctx, UiId(ctx, "##area"))
     if state.content_size.x - state.rect.z > 0.5 {
         offset: f32 = -state.scroll.x
-        if UiScrollBar(ctx, "##bar", &offset, state.content_size.x, state.rect.z, true, {Grow(), Fixed(ctx.style.metrics.scrollbar_width + 2)}) {
+        if UiScrollBar(ctx, "##bar", &offset, state.content_size.x, state.rect.z, true, {Grow(), Fixed(UiScrollbarWidth(ctx) + 2)}) {
             state.scroll.x = -offset
         }
     }
@@ -309,13 +309,13 @@ scrollbarDrag :: proc(ctx: ^Context, id: Id, state: ^WidgetState) {
     bar: Interaction = widgetBehavior(ctx, scrollbarId(id))
     if bar.pressed && ctx.input.mouse_pressed { UiTextSelectionKeep(ctx) }
     if !bar.pressed || !ctx.input.mouse_down { return }
-    thumb: f32 = clamp(max(view * clamp(view / content, 0, 1), ctx.style.metrics.scrollbar_width * 2), 0, view)
+    thumb: f32 = clamp(max(view * clamp(view / content, 0, 1), UiScrollbarWidth(ctx) * 2), 0, view)
     free: f32 = view - thumb
     if free <= 0 { return }
     if ctx.input.mouse_pressed {
         top: f32 = state.rect.y + free * clamp(-state.scroll.y / range, 0, 1)
         y: f32 = ctx.input.mouse_position.y
-        state.drag.y = y - top if y >= top && y <= top + thumb else thumb * 0.5
+        state.drag.y = y - top if (y >= top && y <= top + thumb) || ctx.tap_height > 0 else thumb * 0.5      // a finger only gets here near the thumb
     }
     value: f32 = clamp((ctx.input.mouse_position.y - state.drag.y - state.rect.y) / free, 0, 1)
     state.scroll.y = -value * range
@@ -365,7 +365,7 @@ scrollRevealBody :: proc(ctx: ^Context, state: ^WidgetState) {
     // the body has to be inside of this container, and so it is when it starts inside of the view's width
     if place.x < view.x - 1 || place.x > view.x + view.z { return }
     margin: f32 = 4
-    header_top: f32 = place.y - ctx.style.metrics.control_height - 4
+    header_top: f32 = place.y - UiControlHeight(ctx) - 4
     overflow: f32 = place.y + place.w - (view.y + view.w - margin)
     if overflow > 0 {
         // down as far as the bottom of the body needs, not so far that the header leaves the view
@@ -449,10 +449,10 @@ UiButton :: proc(ctx: ^Context, name: string, size: Size = {}, disabled: bool = 
     flags: Flags = {.DISABLED} if disabled else {}
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
     width: f32 = textWidth(ctx, shown) + metrics.padding.x * 2
-    if icon != .NONE { width = metrics.control_height if shown == "" else width + metrics.font_size + 6 }
+    if icon != .NONE { width = UiControlHeight(ctx) if shown == "" else width + metrics.font_size + 6 }
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, width, metrics.control_height)},
+        layout = {size = widgetSize(size, width, UiControlHeight(ctx))},
         hit = hit,
         draw = {kind = .BUTTON, name = shown, icon = icon, font_size = metrics.font_size, flags = flags},
     })
@@ -484,7 +484,7 @@ UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, dis
     width: f32 = metrics.control_height + metrics.padding.x + textWidth(ctx, shown)
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, width, metrics.control_height)},
+        layout = {size = widgetSize(size, width, UiControlHeight(ctx))},
         hit = hit,
         draw = {kind = .TOGGLE, name = shown, value = 1 if value^ else 0, actual = 1 if value^ else 0, minimum = 0, maximum = 1, font_size = metrics.font_size, flags = flags},
     })
@@ -566,7 +566,7 @@ UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, max
     }
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, metrics.control_width, metrics.control_height)},
+        layout = {size = widgetSize(size, metrics.control_width, UiControlHeight(ctx))},
         hit = hit,
         cursor = .RESIZE_HORIZONTAL,
         draw = {
@@ -669,7 +669,7 @@ UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, siz
             state.scroll.x = clamp(state.scroll.x, 0, max(0, total - visible + room))
         }
         // where the caret is in the field, under the text: a list that opens at the caret (UiComplete) is placed by it
-        state.caret = {metrics.padding.x + caret_x - state.scroll.x, max(state.rect.w, metrics.control_height)}
+        state.caret = {metrics.padding.x + caret_x - state.scroll.x, max(state.rect.w, UiControlHeight(ctx))}
         state.caret_top = 0
     } else {
         state.scroll.x = 0
@@ -677,7 +677,7 @@ UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, siz
 
     flags: Flags = {.DISABLED} if disabled else {}
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
-    layout: Layout = {size = widgetSize(size, metrics.control_width, metrics.control_height)}
+    layout: Layout = {size = widgetSize(size, metrics.control_width, UiControlHeight(ctx))}
     part: BoxPart = {style, &ctx.style.parts.field}
     layoutAlone(&layout, size, part)
     ElementOpen(ctx, {
@@ -746,7 +746,7 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
 
     // The list is one column while it fits on the taller side of the box (the popup opens on that side); else columns as high as the screen, and when the columns are
     // wider than the screen too, they scroll sideways (wheel, the bar under them).
-    item_height: f32 = metrics.control_height
+    item_height: f32 = UiControlHeight(ctx)
     count: int = len(options)
     rows: int = max(count, 1)
     if state.rect.z > 0 && f32(count) * item_height + 4 > max(ctx.screen.y - (state.rect.y + state.rect.w), state.rect.y) {
@@ -900,7 +900,7 @@ UiCustom :: proc(ctx: ^Context, name: string, draw: StyleProc, size: Size, user:
     }
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, ctx.style.metrics.control_width, ctx.style.metrics.control_height)},
+        layout = {size = widgetSize(size, ctx.style.metrics.control_width, UiControlHeight(ctx))},
         hit = hit,
         draw = {kind = .CUSTOM, name = IdSplitName(name), value = value, actual = value, custom = draw, user = user, font_size = ctx.style.metrics.font_size},
     })

@@ -111,7 +111,7 @@ UiComplete :: proc(ctx: ^ui.Context, area_name: string, buffer: []u8, length: ^i
     // the list, under the caret of the last frame. It is placed on the screen by the rectangle the area had then: the area is declared after this, an element
     // cannot be attached to one that comes later. Where it would end below the screen and there is room above the row of the caret, it stands above it.
     metrics: ^ui.Metrics = &ctx.style.metrics
-    list_height: f32 = f32(rows) * metrics.control_height + 4
+    list_height: f32 = f32(rows) * ui.UiControlHeight(ctx) + 4
     below: f32 = state.rect.y + state.caret.y
     above: f32 = state.rect.y + state.caret_top
     flip: bool = below + list_height > ctx.screen.y && above >= list_height
@@ -132,7 +132,7 @@ UiComplete :: proc(ctx: ^ui.Context, area_name: string, buffer: []u8, length: ^i
         found: int = ui.completeFind(items[matches[row]], query) if len(query) > 0 else 0
         ui.ElementOpen(ctx, {
             id = row_id,
-            layout = {size = {ui.Grow(), ui.Fixed(metrics.control_height)}},
+            layout = {size = {ui.Grow(), ui.Fixed(ui.UiControlHeight(ctx))}},
             hit = {.INTERACTIVE, .NO_FOCUS},            // a click on a row leaves the focus in the area
             draw = {kind = .DROPDOWN_ITEM, name = items[matches[row]], font_size = metrics.font_size, flags = {.SELECTED} if row == own.cursor else {}, value = f32(view), actual = f32(row), cursor = max(found, 0), anchor = max(found, 0) + len(query)},
         })

@@ -82,7 +82,7 @@ UiSplit :: proc(ctx: ^Context, name: string, direction: SplitDirection = .HORIZO
     frame.pixels = state.split_pixels
     if extent > 0 {
         low: f32 = frame.min_first / extent
-        high: f32 = max((extent - SPLITTER_THICKNESS - frame.min_second) / extent, low)
+        high: f32 = max((extent - UiSplitterThickness(ctx) - frame.min_second) / extent, low)
         frame.ratio = clamp(state.ratio, low, high)
     }
     return open
@@ -193,7 +193,7 @@ splitSectionOpen :: proc(ctx: ^Context, frame: ^SplitFrame, second: bool) -> boo
     along: SizingAxis
     if second {
         if frame.extent > 0 {
-            along = Percent(max(1 - frame.ratio - SPLITTER_THICKNESS / frame.extent, 0))
+            along = Percent(max(1 - frame.ratio - UiSplitterThickness(ctx) / frame.extent, 0))
         } else {
             along = Grow(frame.min_second)
         }
@@ -221,7 +221,7 @@ splitHandle :: proc(ctx: ^Context, frame: ^SplitFrame) {
     if container != nil && extent > 0 {
         shown: f32 = frame.ratio * extent
         smallest: f32 = frame.min_first
-        largest: f32 = max(extent - SPLITTER_THICKNESS - frame.min_second, smallest)
+        largest: f32 = max(extent - UiSplitterThickness(ctx) - frame.min_second, smallest)
         wanted: f32 = shown
         if interaction.pressed && (ctx.input.mouse_down || ctx.input.mouse_released) {
             if ctx.input.mouse_pressed {
@@ -251,7 +251,7 @@ splitHandle :: proc(ctx: ^Context, frame: ^SplitFrame) {
     if ctx.focus == id { flags += {.FOCUSED} }
     ElementOpen(ctx, {
         id = id,
-        layout = {size = {Fixed(SPLITTER_THICKNESS), Grow()} if horizontal else {Grow(), Fixed(SPLITTER_THICKNESS)}},
+        layout = {size = {Fixed(UiSplitterThickness(ctx)), Grow()} if horizontal else {Grow(), Fixed(UiSplitterThickness(ctx))}},
         hit = {.INTERACTIVE},
         cursor = .RESIZE_HORIZONTAL if horizontal else .RESIZE_VERTICAL,
         draw = {kind = .SPLITTER, name = "split", actual = f32(frame.direction), flags = flags, font_size = ctx.style.metrics.font_size},
@@ -352,7 +352,7 @@ windowKeepOnScreen :: proc(ctx: ^Context, position: ^Vec2, size: Vec2) {
     if ctx.screen.x <= 0 || ctx.screen.y <= 0 { return }
     keep: f32 = min(WINDOW_KEEP_VISIBLE, size.x)
     position.x = clamp(position.x, keep - size.x, max(ctx.screen.x - keep, keep - size.x))
-    position.y = clamp(position.y, 0, max(ctx.screen.y - ctx.style.metrics.control_height, 0))
+    position.y = clamp(position.y, 0, max(ctx.screen.y - UiControlHeight(ctx), 0))
 }
 
 windowAxis :: proc(value: f32, minimum: f32, maximum: f32) -> f32 {
@@ -371,15 +371,17 @@ windowGrips :: proc(ctx: ^Context, window: Id, position: ^Vec2, size: ^Vec2, min
         size: Size,
         cursor: Cursor,
     }
+    edge: f32 = touchOr(ctx, GRIP_EDGE, TOUCH_GRIP_EDGE)
+    corner: f32 = touchOr(ctx, GRIP_CORNER, TOUCH_GRIP_CORNER)
     grips: [8]Grip = {
-        {"grip.left", {.LEFT}, .LEFT_TOP, {Fixed(GRIP_EDGE), Grow()}, .RESIZE_HORIZONTAL},
-        {"grip.right", {.RIGHT}, .RIGHT_TOP, {Fixed(GRIP_EDGE), Grow()}, .RESIZE_HORIZONTAL},
-        {"grip.top", {.TOP}, .LEFT_TOP, {Grow(), Fixed(GRIP_EDGE)}, .RESIZE_VERTICAL},
-        {"grip.bottom", {.BOTTOM}, .LEFT_BOTTOM, {Grow(), Fixed(GRIP_EDGE)}, .RESIZE_VERTICAL},
-        {"grip.top_left", {.TOP, .LEFT}, .LEFT_TOP, {Fixed(GRIP_CORNER), Fixed(GRIP_CORNER)}, .RESIZE_DIAGONAL_NWSE},
-        {"grip.top_right", {.TOP, .RIGHT}, .RIGHT_TOP, {Fixed(GRIP_CORNER), Fixed(GRIP_CORNER)}, .RESIZE_DIAGONAL_NESW},
-        {"grip.bottom_left", {.BOTTOM, .LEFT}, .LEFT_BOTTOM, {Fixed(GRIP_CORNER), Fixed(GRIP_CORNER)}, .RESIZE_DIAGONAL_NESW},
-        {"grip.bottom_right", {.BOTTOM, .RIGHT}, .RIGHT_BOTTOM, {Fixed(GRIP_CORNER), Fixed(GRIP_CORNER)}, .RESIZE_DIAGONAL_NWSE},
+        {"grip.left", {.LEFT}, .LEFT_TOP, {Fixed(edge), Grow()}, .RESIZE_HORIZONTAL},
+        {"grip.right", {.RIGHT}, .RIGHT_TOP, {Fixed(edge), Grow()}, .RESIZE_HORIZONTAL},
+        {"grip.top", {.TOP}, .LEFT_TOP, {Grow(), Fixed(edge)}, .RESIZE_VERTICAL},
+        {"grip.bottom", {.BOTTOM}, .LEFT_BOTTOM, {Grow(), Fixed(edge)}, .RESIZE_VERTICAL},
+        {"grip.top_left", {.TOP, .LEFT}, .LEFT_TOP, {Fixed(corner), Fixed(corner)}, .RESIZE_DIAGONAL_NWSE},
+        {"grip.top_right", {.TOP, .RIGHT}, .RIGHT_TOP, {Fixed(corner), Fixed(corner)}, .RESIZE_DIAGONAL_NESW},
+        {"grip.bottom_left", {.BOTTOM, .LEFT}, .LEFT_BOTTOM, {Fixed(corner), Fixed(corner)}, .RESIZE_DIAGONAL_NESW},
+        {"grip.bottom_right", {.BOTTOM, .RIGHT}, .RIGHT_BOTTOM, {Fixed(corner), Fixed(corner)}, .RESIZE_DIAGONAL_NWSE},
     }
     for grip in grips {
         id: Id = IdFromString(grip.name, window)

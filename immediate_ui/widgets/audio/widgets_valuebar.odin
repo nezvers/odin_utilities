@@ -158,7 +158,7 @@ UiValueBar :: proc(ctx: ^ui.Context, name: string, value: ^f32, spec: ValueBarSp
     flags: ui.Flags = {.DISABLED} if disabled else {}
     ui.ElementOpen(ctx, {
         id = id,
-        layout = {size = ui.widgetSize(size, metrics.control_width, metrics.control_height)},
+        layout = {size = ui.widgetSize(size, metrics.control_width, ui.UiControlHeight(ctx))},
         hit = {} if disabled else {.INTERACTIVE},
         cursor = .RESIZE_HORIZONTAL,
         draw = {
@@ -175,7 +175,7 @@ UiValueBar :: proc(ctx: ^ui.Context, name: string, value: ^f32, spec: ValueBarSp
 @(private)
 valueBarType :: proc(ctx: ^ui.Context, id: ui.Id, value: ^f32, spec: ValueBarSpec, size: ui.Size, start: bool, low: f32, high: f32, disabled: bool) -> (changed: bool) {
     metrics: ^ui.Metrics = &ctx.style.metrics
-    ui.ElementOpen(ctx, {id = id, layout = {size = ui.widgetSize(size, metrics.control_width, metrics.control_height)}})
+    ui.ElementOpen(ctx, {id = id, layout = {size = ui.widgetSize(size, metrics.control_width, ui.UiControlHeight(ctx))}})
     defer ui.ElementClose(ctx)
     field: ui.Id = ui.UiId(ctx, "##entry")
     if start {

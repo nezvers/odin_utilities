@@ -66,9 +66,9 @@ UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, 
     _ = stateGet(ctx, popup_id)
     // fewer rows when the list would leave the screen: what fits on the taller side of the box, or the whole screen when that is too little to be useful
     if state.rect.z > 0 {
-        pitch: f32 = metrics.control_height + 2
-        fit: int = int((max(ctx.screen.y - (state.rect.y + state.rect.w), state.rect.y) - 8 - metrics.control_height) / pitch)
-        if fit < min(rows, 3) { fit = int((ctx.screen.y - 8 - metrics.control_height) / pitch) }
+        pitch: f32 = UiControlHeight(ctx) + 2
+        fit: int = int((max(ctx.screen.y - (state.rect.y + state.rect.w), state.rect.y) - 8 - UiControlHeight(ctx)) / pitch)
+        if fit < min(rows, 3) { fit = int((ctx.screen.y - 8 - UiControlHeight(ctx)) / pitch) }
         rows = min(rows, max(fit, 1))
     }
     ElementOpen(ctx, {
@@ -131,7 +131,7 @@ UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, 
         item_flags: Flags = {}
         if i == selected^ { item_flags += {.SELECTED} }
         if position == state.cursor { item_flags += {.FOCUSED} }
-        listRow(ctx, item_id, .DROPDOWN_ITEM, options[i], {Grow(), Fixed(metrics.control_height)}, item_flags, index = f32(i), no_focus = true)
+        listRow(ctx, item_id, .DROPDOWN_ITEM, options[i], {Grow(), Fixed(UiControlHeight(ctx))}, item_flags, index = f32(i), no_focus = true)
     }
     if len(matches) == 0 {
         TextOpen(ctx, "no match", {color = {150, 150, 160, 255}})

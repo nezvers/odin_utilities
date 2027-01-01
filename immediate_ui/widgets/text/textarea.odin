@@ -212,7 +212,7 @@ UiTextArea :: proc(ctx: ^ui.Context, name: string, buffer: []u8, length: ^int, s
     padding: ui.Vec2 = {metrics.padding.x, metrics.padding.y}
     line_height: f32 = max(ui.measureText(ctx, "A", metrics.font_size).y, metrics.font_size) * 1.1
     view: ui.Rect = state.rect
-    bar_width: f32 = metrics.scrollbar_width
+    bar_width: f32 = ui.UiScrollbarWidth(ctx)
     room: f32 = view.z - 2 * padding.x - bar_width                 // from the last frame: the first one has no wrap
     text: string = string(buffer[:length^])
     count: int = areaLinesCached(ctx, id, text, room if view.z > 0 else 0, wrap)

@@ -434,7 +434,7 @@ UiColorPicker :: proc(ctx: ^ui.Context, name: string, color: ^[3]f32, alpha: ^f3
     preview: ui.Color = ui.colorBytes(color^)
     if alpha != nil { preview.a = u8(clamp(alpha^, 0, 1) * 255 + 0.5) }
     ui.ElementOpen(ctx, {
-        layout = {size = {ui.Fixed(metrics.control_height), ui.Fixed(metrics.control_height)}},
+        layout = {size = {ui.Fixed(ui.UiControlHeight(ctx)), ui.Fixed(ui.UiControlHeight(ctx))}},
         draw = {kind = .SWATCH, color = preview},
     })
     ui.ElementClose(ctx)

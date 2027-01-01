@@ -78,7 +78,7 @@ UiShortcutField :: proc(ctx: ^Context, name: string, chord: ^Chord, pressed: Cho
     UiPushTag(ctx, "primary" if listening else "outline")
     ElementOpen(ctx, {
         id = id,
-        layout = {size = widgetSize(size, max(textWidth(ctx, shown), textWidth(ctx, SHORTCUT_LISTENING)) + metrics.padding.x * 2, metrics.control_height)},
+        layout = {size = widgetSize(size, max(textWidth(ctx, shown), textWidth(ctx, SHORTCUT_LISTENING)) + metrics.padding.x * 2, UiControlHeight(ctx))},
         hit = {} if disabled else {.INTERACTIVE},
         draw = {kind = .BUTTON, name = shown, font_size = metrics.font_size, flags = {.DISABLED} if disabled else {}},
     })
