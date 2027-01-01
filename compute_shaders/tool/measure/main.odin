@@ -5,6 +5,7 @@ package main
 // has them. Medians and tails, a warm GPU (warm-up runs first). Say which device the numbers came from when they are written down.
 
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -19,6 +20,7 @@ main :: proc() {
     throughput := false
     matmul := false
     network := false
+    recurrent := false
     any_case := false
     i := 1
     for i < len(os.args) {
@@ -38,6 +40,7 @@ main :: proc() {
         case "throughput": throughput, any_case = true, true
         case "matmul": matmul, any_case = true, true
         case "network": network, any_case = true, true
+        case "recurrent": recurrent, any_case = true, true
         case:
             fmt.eprintln("usage: measure [--runs N] [--sizes a,b,c] [reduce] [scan] [sort]")
             os.exit(2)
@@ -45,7 +48,7 @@ main :: proc() {
         i += 1
     }
     if !any_case { want = {true, true, true} }
-    if (realtime || throughput || matmul || network) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
+    if (realtime || throughput || matmul || network || recurrent) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
 
     d: compute.Device
     if !compute.DeviceInit(&d) {
@@ -63,6 +66,7 @@ main :: proc() {
 
     if realtime { measureRealtime(&d, p, runs) }
     if throughput { measureThroughput(&d, p, sk, runs) }
+    if recurrent { measureRecurrent(&d, &timer, timed, runs) }
     if network { measureNetwork(&d, &timer, timed, runs) }
     if matmul { measureMatmul(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
@@ -451,5 +455,92 @@ measureNetwork :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, r
             delete(host_w[l]); delete(host_b[l])
         }
         for &x in acts { compute.BufferFinit(&x) }
+    }
+}
+
+// A GRU over a block of 64 samples of one input (an audio block), `streams` independent streams at once: the GPU is the input projection (a matrix
+// multiply over the whole block) and the recurrent kernel in one graph, the CPU is plain loops on one thread, stream after stream. The CPU loop is the
+// obvious one (an axpy a weight row), not RTNeural's.
+measureRecurrent :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    mk: compute.MatmulKernel
+    gk: compute.GruKernel
+    assert(compute.MatmulKernelInit(d, &mk) && compute.GruKernelInit(d, &gk))
+    defer { compute.MatmulKernelFinit(&mk); compute.GruKernelFinit(&gk) }
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    T :: 64
+    for h in ([]int{16, 32, 64, 128, 256}) {
+        for streams in ([]int{1, 8, 64}) {
+            v: u32 = u32(h * 131 + streams) + 88172645
+            next := proc(v: ^u32) -> f32 { v^ ~= v^ << 13; v^ ~= v^ >> 17; v^ ~= v^ << 5; return f32(v^ % 2001) / 1000 - 1 }
+            scale := 2 / math.sqrt(f32(h))
+            x_in := make([]f32, streams * T)
+            wx := make([]f32, 3 * h)
+            bx := make([]f32, 3 * h)
+            wh_host := make([]f32, 3 * h * h)
+            bh_host := make([]f32, 3 * h)
+            for &e in x_in { e = next(&v) }
+            for &e in wx { e = next(&v) }
+            for &e in bx { e = next(&v) * 0.1 }
+            for &e in wh_host { e = next(&v) * scale }
+            for &e in bh_host { e = next(&v) * 0.1 }
+            b_x, _ := compute.BufferInit(d, u64(streams * T) * 4)
+            b_wx, _ := compute.BufferInit(d, u64(3 * h) * 4)
+            b_bx, _ := compute.BufferInit(d, u64(3 * h) * 4)
+            b_gx, _ := compute.BufferInit(d, u64(streams * T * 3 * h) * 4)
+            b_wh, _ := compute.BufferInit(d, u64(3 * h * h) * 4)
+            b_bh, _ := compute.BufferInit(d, u64(3 * h) * 4)
+            b_state, _ := compute.BufferInit(d, u64(streams * h) * 4)
+            b_out, _ := compute.BufferInit(d, u64(streams * T * h) * 4)
+            compute.BufferWriteSlice(d, b_x, 0, x_in)
+            compute.BufferWriteSlice(d, b_wx, 0, wx)
+            compute.BufferWriteSlice(d, b_bx, 0, bx)
+            compute.BufferWriteSlice(d, b_wh, 0, wh_host)
+            compute.BufferWriteSlice(d, b_bh, 0, bh_host)
+            mm: compute.Matmul
+            gru: compute.Gru
+            steps: [2]compute.Step
+            g: compute.Graph
+            compute.GraphInit(&g, steps[:])
+            assert(compute.MatmulInit(d, &mm, mk, b_x, b_wx, b_bx, b_gx, streams * T, 3 * h, 1, true) && compute.MatmulAdd(&g, mm))
+            assert(compute.GruInit(d, &gru, gk, b_gx, b_wh, b_bh, b_state, b_out, h, T, streams) && compute.GruAdd(&g, gru))
+            compute.MeasureGraph(d, g, timed ? timer : nil, 20, wall, gpu)
+            ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+
+            cpu := make([]f64, runs)
+            hs := make([]f32, h)
+            ar, az, an := make([]f32, h), make([]f32, h), make([]f32, h)
+            for r in 0 ..< runs + 10 {
+                start := time.tick_now()
+                for b in 0 ..< streams {
+                    for u in 0 ..< h { hs[u] = 0 }
+                    for st in 0 ..< T {
+                        xv := x_in[b * T + st]
+                        for u in 0 ..< h { ar[u] = bh_host[u]; az[u] = bh_host[h + u]; an[u] = bh_host[2 * h + u] }
+                        for kk in 0 ..< h {
+                            hk := hs[kk]
+                            rr := wh_host[kk * h:(kk + 1) * h]
+                            rz := wh_host[h * h + kk * h:h * h + (kk + 1) * h]
+                            rn := wh_host[2 * h * h + kk * h:2 * h * h + (kk + 1) * h]
+                            for u in 0 ..< h { ar[u] += rr[u] * hk; az[u] += rz[u] * hk; an[u] += rn[u] * hk }
+                        }
+                        for u in 0 ..< h {
+                            rg := 1 / (1 + math.exp(-(xv * wx[u] + bx[u] + ar[u])))
+                            zg := 1 / (1 + math.exp(-(xv * wx[h + u] + bx[h + u] + az[u])))
+                            ng := math.tanh(xv * wx[2 * h + u] + bx[2 * h + u] + rg * an[u])
+                            hs[u] = (1 - zg) * ng + zg * hs[u]
+                        }
+                    }
+                }
+                if r >= 10 { cpu[r - 10] = f64(time.tick_since(start)) / 1e6 }
+            }
+            cs := compute.StatsOf(cpu)
+            fmt.printfln("[MEASURE] gru h %d, %d streams x %d samples: GPU %.4f ms, GPU round trip %.3f ms (p99 %.3f), CPU one thread %.4f ms (p99 %.4f); %s",
+                h, streams, T, gs.median, ws.median, ws.p99, cs.median, cs.p99, ws.median < cs.median ? "GPU faster by the wall clock" : "CPU faster by the wall clock")
+            delete(cpu); delete(hs); delete(ar); delete(az); delete(an)
+            compute.MatmulFinit(&mm); compute.GruFinit(&gru)
+            for bf in ([]^compute.Buffer{&b_x, &b_wx, &b_bx, &b_gx, &b_wh, &b_bh, &b_state, &b_out}) { compute.BufferFinit(bf) }
+            delete(x_in); delete(wx); delete(bx); delete(wh_host); delete(bh_host)
+        }
     }
 }

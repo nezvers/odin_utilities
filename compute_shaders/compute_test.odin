@@ -4,6 +4,7 @@ package compute
 // Tests run the kernels on the adapter of the machine and compare with the CPU reference. Without an adapter they say SKIPPED.
 
 import "core:fmt"
+import "core:math"
 import "core:slice"
 import "core:sync"
 import "core:testing"
@@ -759,6 +760,73 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
         GemvFinit(&gv)
         BufferFinit(&x); BufferFinit(&w); BufferFinit(&bias); BufferFinit(&y)
         delete(hx); delete(hw); delete(hbias); delete(want)
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
+
+@(test)
+test_device_gru_block_matches_the_cpu_reference_and_continues_across_blocks :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    k: GruKernel
+    testing.expect(t, GruKernelInit(&d, &k))
+    defer GruKernelFinit(&k)
+    for h in ([]int{1, 8, 33, 64, 128, 256}) {
+        STREAMS :: 3
+        T :: 16
+        gx, _ := BufferInit(&d, u64(STREAMS * T * 3 * h) * 4)
+        wh, _ := BufferInit(&d, u64(3 * h * h) * 4)
+        bh, _ := BufferInit(&d, u64(3 * h) * 4)
+        state, _ := BufferInit(&d, u64(STREAMS * h) * 4)
+        out, _ := BufferInit(&d, u64(STREAMS * T * h) * 4)
+        hgx, hwh, hbh := make([]f32, STREAMS * T * 3 * h), make([]f32, 3 * h * h), make([]f32, 3 * h)
+        hstate, hout := make([]f32, STREAMS * h), make([]f32, STREAMS * T * h)
+        s: u32 = u32(h) * 2654435761 + 12345
+        next := proc(s: ^u32) -> f32 { s^ ~= s^ << 13; s^ ~= s^ >> 17; s^ ~= s^ << 5; return f32(s^ % 2001) / 1000 - 1 }
+        scale := 1 / math.sqrt(f32(h))
+        for &v in hgx { v = next(&s) }
+        for &v in hwh { v = next(&s) * scale * 2 }
+        for &v in hbh { v = next(&s) * 0.2 }
+        for &v in hstate { v = next(&s) * 0.5 }
+        BufferWriteSlice(&d, gx, 0, hgx)
+        BufferWriteSlice(&d, wh, 0, hwh)
+        BufferWriteSlice(&d, bh, 0, hbh)
+        BufferWriteSlice(&d, state, 0, hstate)
+        gru: Gru
+        testing.expect(t, GruInit(&d, &gru, k, gx, wh, bh, state, out, h, T, STREAMS))
+        steps: [1]Step
+        g: Graph
+        GraphInit(&g, steps[:])
+        testing.expect(t, GruAdd(&g, gru))
+        ring: Ring
+        slots: [1]Slot
+        testing.expect(t, RingInit(&d, &ring, slots[:], u64(STREAMS * T * h) * 4))
+        defer RingFinit(&ring)
+        // Two blocks in a row over the same gx: the second starts from the state the first left, in the buffer.
+        for block in 0 ..< 2 {
+            want := make([]f32, len(hout))
+            GruCpu(hgx, hwh, hbh, hstate, want, h, T, STREAMS)
+            _, submitted := RingSubmit(&ring, g, out, u64(STREAMS * T * h) * 4)
+            testing.expect(t, submitted)
+            slot, ready := RingPoll(&ring, true)
+            testing.expect(t, ready)
+            got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:len(want)]
+            worst: f32
+            for i in 0 ..< len(want) { worst = max(worst, abs(got[i] - want[i])) }
+            testing.expectf(t, worst <= 2e-4, "h %d block %d: largest difference %g", h, block, worst)
+            RingRelease(&ring, slot)
+            delete(want)
+        }
+        GruFinit(&gru)
+        BufferFinit(&gx); BufferFinit(&wh); BufferFinit(&bh); BufferFinit(&state); BufferFinit(&out)
+        delete(hgx); delete(hwh); delete(hbh); delete(hstate); delete(hout)
     }
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
