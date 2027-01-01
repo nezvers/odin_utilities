@@ -349,3 +349,64 @@ test_device_realtime_run_counts_every_block :: proc(t: ^testing.T) {
     testing.expect_value(t, strict.misses, 40)
     testing.expect_value(t, strict.first_miss, 0)
 }
+
+@(test)
+test_device_fft_matches_the_cpu_reference :: proc(t: ^testing.T) {
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    k: FftKernel
+    testing.expect(t, FftKernelInit(&d, &k))
+    defer FftKernelFinit(&k)
+    for n in ([]int{2, 4, 8, 64, 256, 512, 1024, 2048}) {
+        for inverse in ([]bool{false, true}) {
+            BATCH :: 3
+            data, ok := BufferInit(&d, u64(n * BATCH) * 8)
+            testing.expect(t, ok)
+            host := make([][2]f32, n * BATCH)
+            x: u32 = u32(n) * 7919 + 1
+            for &v in host {
+                x ~= x << 13; x ~= x >> 17; x ~= x << 5
+                v[0] = f32(x % 2001) / 1000 - 1
+                x ~= x << 13; x ~= x >> 17; x ~= x << 5
+                v[1] = f32(x % 2001) / 1000 - 1
+            }
+            BufferWriteSlice(&d, data, 0, host)
+            want := make([][2]f32, n * BATCH)
+            copy(want, host)
+            for b in 0 ..< BATCH { FftCpu(want[b * n:(b + 1) * n], inverse) }
+
+            f: Fft
+            testing.expect(t, FftInit(&d, &f, k, data, n, BATCH, inverse))
+            steps: [1]Step
+            g: Graph
+            GraphInit(&g, steps[:])
+            testing.expect(t, FftAdd(&g, f))
+            ring: Ring
+            slots: [1]Slot
+            testing.expect(t, RingInit(&d, &ring, slots[:], u64(n * BATCH) * 8))
+            _, submitted := RingSubmit(&ring, g, data, u64(n * BATCH) * 8)
+            testing.expect(t, submitted)
+            slot, ready := RingPoll(&ring, true)
+            testing.expect(t, ready)
+            got := (cast([^][2]f32)raw_data(RingData(&ring, slot)))[:n * BATCH]
+            // Relative to the largest magnitude of the transform: f32 arithmetic of log2 n passes.
+            scale: f32
+            for v in want { scale = max(scale, abs(v[0]), abs(v[1])) }
+            worst: f32
+            for i in 0 ..< n * BATCH { worst = max(worst, abs(got[i][0] - want[i][0]), abs(got[i][1] - want[i][1])) }
+            testing.expectf(t, worst <= scale * 2e-5, "n = %d, inverse %v: largest error %v of %v", n, inverse, worst, scale)
+
+            RingFinit(&ring)
+            FftFinit(&f)
+            BufferFinit(&data)
+            delete(host)
+            delete(want)
+        }
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
