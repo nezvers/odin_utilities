@@ -328,6 +328,57 @@ lightTilesSpotTest :: proc(t: ^testing.T) {
     testing.expect_value(t, missed, 0)
 }
 
+// A point light's tiles are those its sphere meets: every pixel inside the sphere sits in a tile with its bit, and the corners of the box around
+// the sphere's picture, which the sphere does not reach, are left out
+@(test)
+lightTilesSphereTest :: proc(t: ^testing.T) {
+    sky: Sky
+    pixels: [][4]f32 = make([][4]f32, SKY_WIDTH * SKY_HEIGHT)
+    defer delete(pixels)
+    SkyInit(&sky, pixels)
+    view: View = {eye = {0, 0, 0}, right = {1, 0, 0}, up = {0, 1, 0}, back = {0, 0, 1}, fov = 1.0, near = 0.1, far = 100}
+    frame: Frame = FrameMake(view, SETTINGS_DEFAULT, &sky)
+    texels: [][4]f32 = make([][4]f32, SKY_WIDTH * TILES_ROWS_MAX)
+    defer delete(texels)
+    light: Light = {position = {1.2, 0.6, -9}, range = 4, color = {1, 1, 1}}
+    _ = FrameLightAdd(&frame, light)
+    for _ in 0 ..< TILES_MIN_LIGHTS { _ = FrameLightAdd(&frame, Light{position = {50, 50, 50}, range = 1}) }
+    tiles: LightTiles = LightTilesMake(frame, 1280, 720, false, texels)
+    tan_y: f32 = frame.tan_half_fov
+    tan_x: f32 = tan_y * 1280.0 / 720.0
+    checked, missed: int
+    for xi in -8 ..= 8 {
+        for yi in -8 ..= 8 {
+            for zi in -8 ..= 8 {
+                p: Vec3 = light.position + Vec3{f32(xi), f32(yi), f32(zi)} * (light.range / 8)
+                if dot(p - light.position, p - light.position) > light.range * light.range { continue }
+                z: f32 = -p.z
+                if z <= frame.near { continue }
+                px: int = int((p.x / z / tan_x * 0.5 + 0.5) * 1280)
+                py: int = int((0.5 - p.y / z / tan_y * 0.5) * 720)
+                if px < 0 || px >= 1280 || py < 0 || py >= 720 { continue }
+                checked += 1
+                if int(texels[(py / tiles.size) * SKY_WIDTH + px / tiles.size][0]) & 1 == 0 { missed += 1 }
+            }
+        }
+    }
+    testing.expect(t, checked > 1000)
+    testing.expect_value(t, missed, 0)
+    // the sphere's picture is round, so fewer tiles than the box around it holds
+    set, box_x0, box_x1, box_y0, box_y1: int = 0, tiles.grid_w, -1, tiles.grid_h, -1
+    for ty in 0 ..< tiles.grid_h {
+        for tx in 0 ..< tiles.grid_w {
+            if int(texels[ty * SKY_WIDTH + tx][0]) & 1 != 0 {
+                set += 1
+                box_x0, box_x1 = min(box_x0, tx), max(box_x1, tx)
+                box_y0, box_y1 = min(box_y0, ty), max(box_y1, ty)
+            }
+        }
+    }
+    box: int = (box_x1 - box_x0 + 1) * (box_y1 - box_y0 + 1)
+    testing.expect(t, set > 0 && set < box * 9 / 10, "the tiles of a light leave the corners of its box out")
+}
+
 // The cull of 64 lights at 4K stays far below a frame
 @(test)
 lightTilesTimeTest :: proc(t: ^testing.T) {
@@ -345,7 +396,9 @@ lightTilesTimeTest :: proc(t: ^testing.T) {
     for _ in 0 ..< runs { _ = LightTilesMake(frame, 3840, 2160, false, texels) }
     per: f64 = time.duration_milliseconds(time.tick_since(start)) / runs
     fmt.printfln("[light tiles] 64 lights at 3840 x 2160: %.3f ms a frame", per)
-    testing.expect(t, per < 5.0)
+    // a build without optimization runs this loop about ten times slower (the default -o:minimal too) (13 ms against 1.4 ms at -o:speed, 2027-01-01)
+    limit: f64 = 5.0 when ODIN_OPTIMIZATION_MODE >= .Size else 30.0
+    testing.expect(t, per < limit)
 }
 
 @(test)
