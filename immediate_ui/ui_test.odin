@@ -4131,6 +4131,104 @@ test_a_row_wraps_as_css_does :: proc(t: ^testing.T) {
     })
 }
 
+// The numbers are the ones of Chrome for the same boxes (`align-content`)
+@(test)
+test_the_lines_are_placed_as_css_does :: proc(t: ^testing.T) {
+    box :: proc(width: f32, height: f32 = 20) -> Layout { return {size = {Fixed(width), Fixed(height)}} }
+    lines :: proc(place: AlignLines, height: f32 = 100, direction: LayoutDirection = .LEFT_TO_RIGHT) -> PlacedBox {
+        size: Size = {Fixed(200), Fixed(height)} if direction == .LEFT_TO_RIGHT else {Fixed(height), Fixed(200)}
+        return {{size = size, direction = direction, wrap = true, gap = 10, align_lines = place}, {0, 0, size.width.min, size.height.min}}
+    }
+    expectPlaced(t, {
+        {"start", lines(.START), {{box(120), {0, 0, 120, 20}}, {box(120, 30), {0, 30, 120, 30}}}},
+        {"center", lines(.CENTER), {{box(120), {0, 20, 120, 20}}, {box(120, 30), {0, 50, 120, 30}}}},
+        {"end", lines(.END), {{box(120), {0, 40, 120, 20}}, {box(120, 30), {0, 70, 120, 30}}}},
+        {"between", lines(.BETWEEN), {{box(120), {0, 0, 120, 20}}, {box(120, 30), {0, 70, 120, 30}}}},
+        {"between, one line", lines(.BETWEEN), {{box(120), {0, 0, 120, 20}}}},
+        {"around", lines(.AROUND), {{box(120), {0, 10, 120, 20}}, {box(120, 30), {0, 60, 120, 30}}}},
+        {"evenly", lines(.EVENLY, 105), {{box(120), {0, 15, 120, 20}}, {box(120, 30), {0, 60, 120, 30}}}},
+        {"center, one line", lines(.CENTER), {{box(120), {0, 40, 120, 20}}}},
+        {"a row that does not wrap has none", {{size = {Fixed(200), Fixed(100)}, direction = .LEFT_TO_RIGHT, align_lines = .END}, {0, 0, 200, 100}}, {{box(120), {0, 0, 120, 20}}}},
+        {"too high", lines(.EVENLY, 40), {{box(120), {0, 0, 120, 20}}, {box(120), {0, 30, 120, 20}}}},
+        {"what grows is as high as its line", lines(.CENTER), {{{size = {Fixed(80), Grow()}}, {0, 30, 80, 40}}, {box(80, 40), {90, 30, 80, 40}}}},
+        {"columns in the middle", lines(.CENTER, 100, .TOP_TO_BOTTOM), {{box(20, 120), {20, 0, 20, 120}}, {box(30, 120), {50, 0, 30, 120}}}},
+        {"columns at the ends", lines(.BETWEEN, 100, .TOP_TO_BOTTOM), {{box(20, 120), {0, 0, 20, 120}}, {box(30, 120), {70, 0, 30, 120}}}},
+    })
+}
+
+// The numbers are the ones of Chrome for the same boxes (`flex-flow: column wrap`), but for the shares in percent
+@(test)
+test_a_column_wraps_as_css_does :: proc(t: ^testing.T) {
+    box :: proc(width: f32, height: f32, align_self: AlignSelf = .AUTO, auto_margin: PartEdges = {}, margin: Padding = {}) -> Layout { return {size = {Fixed(width), Fixed(height)}, align_self = align_self, auto_margin = auto_margin, margin = margin} }
+    room: Size = {Fixed(200), Fixed(100)}
+    half: Layout = {size = {Fixed(40), Percent(0.5)}}
+    expectPlaced(t, {
+        {"wrap", {{size = room, wrap = true, gap = 10, align_lines = .START}, {0, 0, 200, 100}}, {{box(40, 45), {0, 0, 40, 45}}, {box(60, 45), {0, 55, 60, 45}}, {box(30, 45), {70, 0, 30, 45}}}},
+        {"lines further apart", {{size = room, wrap = true, gap = 10, line_gap = 25, align_lines = .START}, {0, 0, 200, 100}}, {{box(40, 60), {0, 0, 40, 60}}, {box(40, 60), {65, 0, 40, 60}}}},
+        {"lines share the width", {{size = room, wrap = true, gap = 10, align = {.CENTER, .TOP}}, {0, 0, 200, 100}}, {{box(40, 60), {27.5, 0, 40, 60}}, {box(40, 60), {132.5, 0, 40, 60}}}},
+        {"as wide as its line", {{size = room, wrap = true, gap = 10}, {0, 0, 200, 100}}, {{{size = {Grow(), Fixed(60)}}, {0, 0, 75, 60}}, {{size = {height = Fixed(60)}, align_self = .STRETCH}, {85, 0, 115, 60}}, {box(40, 30), {85, 70, 40, 30}}}},
+        {"no wider than it may be", {{size = room, wrap = true}, {0, 0, 200, 100}}, {{{size = {Grow(0, 50), Fixed(60)}}, {0, 0, 50, 60}}, {box(0, 60), {100, 0, 0, 60}}}},
+        {"each line grows", {{size = room, wrap = true, gap = 10, align_lines = .START}, {0, 0, 200, 100}}, {{{size = {Fixed(40), Grow(40)}}, {0, 0, 40, 45}}, {{size = {Fixed(40), Grow(40)}}, {0, 55, 40, 45}}, {{size = {Fixed(40), Grow(40)}}, {50, 0, 40, 100}}}},
+        {"each line spreads", {{size = room, wrap = true, spread = .BETWEEN, align_lines = .START}, {0, 0, 200, 100}}, {{box(40, 40), {0, 0, 40, 40}}, {box(40, 40), {0, 60, 40, 40}}, {box(40, 40), {40, 0, 40, 40}}}},
+        {"auto margins", {{size = room, wrap = true, align_lines = .START}, {0, 0, 200, 100}}, {{box(40, 60), {0, 0, 40, 60}}, {box(40, 60, auto_margin = {.TOP}), {40, 40, 40, 60}}}},
+        {"margins and a padding", {{size = room, wrap = true, padding = PaddingAll(5), align_lines = .START}, {0, 0, 200, 100}}, {{box(40, 50, margin = PaddingAll(5)), {10, 10, 40, 50}}, {box(40, 50, margin = PaddingAll(5)), {60, 10, 40, 50}}}},
+        {"at the end of its line", {{size = room, wrap = true, align_lines = .START}, {0, 0, 200, 100}}, {{box(40, 50), {0, 0, 40, 50}}, {box(20, 50, .END), {20, 50, 20, 50}}, {box(40, 50), {40, 0, 40, 50}}}},
+        {"one too high", {{size = room, wrap = true, align_lines = .START}, {0, 0, 200, 100}}, {{box(40, 40), {0, 0, 40, 40}}, {box(40, 140), {40, 0, 40, 140}}, {box(40, 40), {80, 0, 40, 40}}}},
+        {"a height that is not limited", {{size = {width = Fixed(200)}, wrap = true}, {0, 0, 200, 120}}, {{box(40, 60), {0, 0, 40, 60}}, {box(40, 60), {0, 60, 40, 60}}}},
+        {"a greatest height", {{size = {Fixed(200), Fit(0, 100)}, wrap = true, align_lines = .START}, {0, 0, 200, 60}}, {{box(40, 60), {0, 0, 40, 60}}, {box(40, 60), {40, 0, 40, 60}}}},
+        {"as wide as its lines", {{size = {height = Fixed(100)}, wrap = true, gap = 10, padding = PaddingAll(5)}, {0, 0, 90, 100}}, {{box(40, 60), {5, 5, 40, 60}}, {box(30, 60), {55, 5, 30, 60}}}},
+        {"as wide and as high as its lines", {{size = {height = Fit(0, 100)}, wrap = true}, {0, 0, 60, 90}}, {{box(40, 30), {0, 0, 40, 30}}, {box(40, 60), {0, 30, 40, 60}}, {box(20, 70), {40, 0, 20, 70}}}},
+        {"two halves fill a line", {{size = room, wrap = true, gap = 10, align_lines = .START}, {0, 0, 200, 100}}, {{half, {0, 0, 40, 45}}, {half, {0, 55, 40, 45}}, {half, {50, 0, 40, 45}}}},
+    })
+}
+
+// What has the width of its line gives it to what is in it, a text breaks for the width there is before the lines do, and a column gets only the height its parent has left
+@(test)
+test_what_is_in_a_column_that_wraps_follows_its_line :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    frame(harness)
+    ctx: ^Context = &harness.ctx
+    ElementOpen(ctx, {id = 10, layout = {size = {Fixed(200), Fixed(120)}}})
+    ElementOpen(ctx, {id = 11, layout = {size = {Fixed(200), Fixed(20)}}})
+    ElementClose(ctx)
+    ElementOpen(ctx, {id = 12, layout = {size = {width = Grow(), height = Grow()}, wrap = true, stretch = true}})
+    for i in 0 ..< 3 {
+        ElementOpen(ctx, {id = Id(20 + i), layout = {direction = .LEFT_TO_RIGHT}})
+        ElementOpen(ctx, {id = Id(30 + i), layout = {size = {Fixed(10), Fixed(50)}}})
+        ElementClose(ctx)
+        ElementOpen(ctx, {id = Id(40 + i), layout = {size = {width = Grow(), height = Grow()}}})
+        ElementClose(ctx)
+        ElementClose(ctx)
+    }
+    ElementOpen(ctx, {id = 50, layout = {size = {Fixed(90), Fixed(90)}}, absolute = {enabled = true}})
+    ElementClose(ctx)
+    ElementClose(ctx)
+    ElementClose(ctx)
+    UiEnd(ctx)
+    for wanted in ([]struct { id: Id, rect: Rect }{{12, {0, 20, 200, 100}}, {20, {0, 20, 100, 50}}, {21, {0, 70, 100, 50}}, {22, {100, 20, 100, 50}}, {40, {10, 20, 90, 50}}, {42, {110, 20, 90, 50}}, {50, {0, 20, 90, 90}}}) {
+        rect, _ := UiElementRect(ctx, wanted.id)
+        testing.expect_value(t, rect, wanted.rect)
+    }
+
+    // the font of the tests: a letter is 5 wide at 10
+    @(static, rodata) columns := BoxStyle{wrap = .YES, align_lines = .START, width = {kind = .FIXED, min = 60, max = 60}, height = {kind = .FIXED, min = 30, max = 30}, zero = {.GAP, .PADDING}}
+    @(static, rodata) words := TextStyle{size = 10, wrap = .WORDS}
+    frame(harness)
+    if UiContainer(ctx, "columns", &columns) {
+        UiText(ctx, "two lines", "aaaa bbbb cccc", &words)
+        UiText(ctx, "one", "aaaa", &words)
+        UiText(ctx, "next", "aaaa", &words)
+    }
+    UiEnd(ctx)
+    texts: []Element = ctx.elements[ctx.element_count - 3:ctx.element_count]
+    testing.expect_value(t, texts[0].text.line_count, 2)
+    testing.expect_value(t, texts[1].rect, Rect{0, 20, 20, 10})
+    testing.expect_value(t, texts[2].rect, Rect{60, 0, 20, 10})
+    testing.expect_value(t, ctx.problems, Problems{})
+}
+
 // The gap of the lines is the one of the children until a style says it, and a nearer `gap` is one for both
 @(test)
 test_a_style_gives_the_lines_a_gap :: proc(t: ^testing.T) {

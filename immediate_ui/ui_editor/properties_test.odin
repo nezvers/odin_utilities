@@ -473,6 +473,12 @@ test_a_drop_finds_the_line_of_a_row_that_wraps :: proc(t: ^testing.T) {
     // a column has one line, also when its children have different places across
     place, after := dropPlace({{1, {50, 0, 40, 20}}, {2, {0, 30, 40, 20}}}, false, {0, 25})
     testing.expect(t, place == 1 && !after)
+    // one that wraps has them side by side
+    columns: []DropChild = {{1, {0, 0, 40, 20}}, {2, {0, 30, 60, 20}}, {3, {70, 0, 40, 20}}}
+    for entry in ([]struct { point: ui.Vec2, place: int, after: bool }{{{10, 5}, 0, false}, {{10, 30}, 1, false}, {{50, 90}, 2, true}, {{80, 5}, 2, false}, {{80, 50}, 3, true}}) {
+        place, after = dropPlace(columns, false, entry.point)
+        testing.expectf(t, place == entry.place && after == entry.after, "a column, %v: %d %v", entry.point, place, after)
+    }
 }
 
 @(test)
@@ -497,6 +503,9 @@ test_the_box_properties_of_css_are_set_and_reset :: proc(t: ^testing.T) {
     step(t, bench, partAt(bench, false, "card", "actions"), "stretch", ui.PartSwitch.YES, "stretch = .YES}")
     actions = layoutOf(bench, partAt(bench, false, "card", "actions"))
     testing.expect(t, actions.align_self == .STRETCH && actions.stretch)
+    step(t, bench, partAt(bench, false, "card", "actions"), "align_lines", ui.PartAlignLines.BETWEEN, "align_lines = .BETWEEN}")
+    testing.expect_value(t, layoutOf(bench, partAt(bench, false, "card", "actions")).align_lines, ui.AlignLines.BETWEEN)
+    testing.expect(t, StylePropertyReset(bench.document, &bench.history, "ACTIONS", "", "align_lines"))
     testing.expect(t, StylePropertyReset(bench.document, &bench.history, "ACTIONS", "", "align_self") && StylePropertyReset(bench.document, &bench.history, "ACTIONS", "", "stretch"))
     // none on purpose, also for a text
     step(t, bench, partAt(bench, false, "card", "actions"), "auto_margin", ui.PartEdges{}, "line_gap = 14, zero = {.AUTO_MARGIN}}")
@@ -515,13 +524,13 @@ test_the_box_properties_of_css_are_set_and_reset :: proc(t: ^testing.T) {
 
 @(test)
 test_a_row_that_becomes_a_box_keeps_how_it_places_its_children :: proc(t: ^testing.T) {
-    source: string = "package a\nimport ui \"../..\"\nState :: struct {}\n//ui:layout\nLoginLayout :: proc(ctx: ^ui.Context, s: ^State) {\n    if ui.UiRow(ctx, {wrap = true, spread = .AROUND, auto_margin = {.TOP}, gap = 4, line_gap = 9}) {\n        ui.UiText(ctx, \"a\", \"A\")\n    }\n}\n"
+    source: string = "package a\nimport ui \"../..\"\nState :: struct {}\n//ui:layout\nLoginLayout :: proc(ctx: ^ui.Context, s: ^State) {\n    if ui.UiRow(ctx, {wrap = true, spread = .AROUND, auto_margin = {.TOP}, gap = 4, line_gap = 9, align_lines = .END}) {\n        ui.UiText(ctx, \"a\", \"A\")\n    }\n}\n"
     bench: ^Bench = benchMake(source, "LoginLayout")
     defer benchFree(bench)
     layout: ^LayoutFunction = LayoutFind(bench.document, "LoginLayout")
     _, error := rowToBox(bench.document, &bench.history, layout, bench.document.nodes[layout.root].first_child, 4)
     testing.expect_value(t, error, StructureError.NONE)
-    for wanted in ([]string{"wrap = .YES", "spread = .AROUND", "auto_margin = {.TOP}", "gap = 4", "line_gap = 9"}) { testing.expect(t, strings.contains(bench.document.source, wanted), bench.document.source) }
+    for wanted in ([]string{"wrap = .YES", "spread = .AROUND", "auto_margin = {.TOP}", "gap = 4", "line_gap = 9", "align_lines = .END"}) { testing.expect(t, strings.contains(bench.document.source, wanted), bench.document.source) }
 }
 
 @(test)

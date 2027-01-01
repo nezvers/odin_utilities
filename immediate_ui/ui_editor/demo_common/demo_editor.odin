@@ -267,6 +267,22 @@ rectOf :: proc(name: string) -> ui.Rect {
     return rect
 }
 
+// The first and the last card of the page on the canvas: one call in a loop makes them all
+cardEnds :: proc() -> (first: ui.Rect, last: ui.Rect) {
+    node: int = state.editor.interpreter.document.nodes[nodeFind("title")].parent
+    for owner, i in state.editor.interpreter.element_owners {
+        if owner != node || i >= state.editor.canvas.element_count || state.editor.canvas.elements[i].is_text { continue }
+        if first == {} { first = state.editor.canvas.elements[i].rect }
+        last = state.editor.canvas.elements[i].rect
+    }
+    return
+}
+
+cardsTop :: proc() -> f32 {
+    first, _ := cardEnds()
+    return first.y
+}
+
 source :: proc(wanted: string) -> bool { return strings.contains(state.editor.interpreter.document.source, wanted) }
 
 // Has a widget of the layout a format of its own?
@@ -1512,6 +1528,26 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("Line gap", "reset") }, "without one"),
     kit.ClickAt(&target), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("line_gap") && numberIn("Line gap") == "10" && abs(rectOf("cards").w - state.row + 6) < 0.1 }, "it is the gap"),
+
+    // higher than its lines: they share the room until one says where they are, and as a column the cards go on beside each other
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestProperty(&state.editor, "height", ui.Fixed(300)); return true }, "a height"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.row = cardsTop(); return hasRow("Align lines") && beside("Align lines", 60) }, "the lines leave room"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("End") }, "End"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("align_lines = .END") && cardsTop() > state.row + 10 }, "they are at the end"),
+    kit.Capture("editor_align_lines"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestProperty(&state.editor, "height", ui.Fixed(150)); return true }, "less height"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.RequestProperty(&state.editor, "direction", ui.PartFlow.VERTICAL); return true }, "and a column"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { first, last := cardEnds(); return hasRow("Wrap") && last.x >= first.x + first.z + 5 && last.y < first.y + first.w }, "goes on beside itself"),
+    kit.Capture("editor_columns"),
+    kit.Wait(2),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.Wait(3), kit.Tap(.Z), kit.Wait(3), kit.Tap(.Z), kit.Wait(3), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("align_lines") && !source("height = {kind = .FIXED, min = 150") && abs(rectOf("cards").w - 300) > 1 }, "as it was"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("foot")); return true }, "the foot"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !hasRow("Alignment") && !hasRow("Align X") && hasRow("Align Y") && beside("Spread", 60) }, "children that are spread have no alignment along the row"),

@@ -484,28 +484,28 @@ dropFind :: proc(editor: ^Editor, point: ui.Vec2, dragged: []int) {
 @(private)
 DropChild :: struct { node: int, rect: ui.Rect }
 
-// Before which of the children a point is (their count: behind all of them), and if that is behind the last one of its line. A row that wraps has several lines: one starts where a child is not right of
-// the one before it and under it.
+// Before which of the children a point is (their count: behind all of them), and if that is behind the last one of its line. A container that wraps has several lines: in a row one
+// starts where a child is not right of the one before it and under it, in a column where it is not under the one before it and right of it.
 @(private)
 dropPlace :: proc(children: []DropChild, horizontal: bool, point: ui.Vec2) -> (place: int, after: bool) {
+    along, across: int = 0 if horizontal else 1, 1 if horizontal else 0
     first: int
     for first < len(children) {
         end: int = len(children)
-        bottom: f32 = children[first].rect.y + children[first].rect.w
-        if horizontal {
-            for i in first + 1 ..< len(children) {
-                rect: ui.Rect = children[i].rect
-                if rect.x < children[i - 1].rect.x + children[i - 1].rect.z && rect.y >= bottom {
-                    end = i
-                    break
-                }
-                bottom = max(bottom, rect.y + rect.w)
+        // where the line ends, across
+        edge: f32 = children[first].rect[across] + children[first].rect[across + 2]
+        for i in first + 1 ..< len(children) {
+            rect, before: ui.Rect = children[i].rect, children[i - 1].rect
+            if rect[along] < before[along] + before[along + 2] && rect[across] >= edge {
+                end = i
+                break
             }
+            edge = max(edge, rect[across] + rect[across + 2])
         }
-        if end == len(children) || point.y < bottom {
+        if end == len(children) || point[across] < edge {
             for child, i in children[first:end] {
                 center: ui.Vec2 = rectCenter(child.rect)
-                if (point.x < center.x) if horizontal else (point.y < center.y) { return first + i, false }
+                if point[along] < center[along] { return first + i, false }
             }
             return end, true
         }
