@@ -5,6 +5,7 @@ package compute
 
 import "core:fmt"
 import "core:slice"
+import "core:sync"
 import "core:testing"
 import "core:time"
 
@@ -18,8 +19,15 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 `
 
+// One device at a time in the whole package: the test runner runs tests on several threads, and now and then a run stood for good with a
+// worker spinning in the runner's event channel while the driver's threads waited (three times in one day, at the end of a test run on a busy PC);
+// making and dropping wgpu devices on several threads at once is the suspect, and the lock makes the package take 3.4 s instead of 1.3.
+gpu_test_lock: sync.Mutex
+
 @(test)
 test_device_chain_and_ring_match_the_cpu_reference :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
     if !DeviceInit(&d) {
         fmt.println("SKIPPED: no GPU adapter")
@@ -103,6 +111,8 @@ testValues :: proc(data: []u32, seed: u32) {
 
 @(test)
 test_device_reduce_and_scan_match_the_cpu_reference :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
     if !DeviceInit(&d) {
         fmt.println("SKIPPED: no GPU adapter")
@@ -177,6 +187,8 @@ test_device_reduce_and_scan_match_the_cpu_reference :: proc(t: ^testing.T) {
 
 @(test)
 test_device_radix_sort_is_stable_and_matches_the_cpu_reference :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
     if !DeviceInit(&d) {
         fmt.println("SKIPPED: no GPU adapter")
@@ -276,6 +288,8 @@ test_sort_pairs_cpu_is_a_stable_sort :: proc(t: ^testing.T) {
 
 @(test)
 test_device_timestamps_measure_the_pass :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
     if !DeviceInit(&d) {
         fmt.println("SKIPPED: no GPU adapter")
@@ -315,6 +329,8 @@ test_device_timestamps_measure_the_pass :: proc(t: ^testing.T) {
 
 @(test)
 test_device_realtime_run_counts_every_block :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
     if !DeviceInit(&d) {
         fmt.println("SKIPPED: no GPU adapter")
@@ -353,6 +369,8 @@ test_device_realtime_run_counts_every_block :: proc(t: ^testing.T) {
 
 @(test)
 test_device_fft_matches_the_cpu_reference :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
     if !DeviceInit(&d) {
         fmt.println("SKIPPED: no GPU adapter")
@@ -414,6 +432,8 @@ test_device_fft_matches_the_cpu_reference :: proc(t: ^testing.T) {
 
 @(test)
 test_device_throughput_run_finishes_every_job :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
     if !DeviceInit(&d) {
         fmt.println("SKIPPED: no GPU adapter")
@@ -466,6 +486,8 @@ test_device_throughput_run_finishes_every_job :: proc(t: ^testing.T) {
 
 @(test)
 test_device_batcher_returns_each_jobs_own_result :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
     if !DeviceInit(&d) {
         fmt.println("SKIPPED: no GPU adapter")
@@ -551,6 +573,8 @@ test_device_batcher_returns_each_jobs_own_result :: proc(t: ^testing.T) {
 
 @(test)
 test_device_batcher_keeps_results_on_the_gpu_for_the_next_job :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
     if !DeviceInit(&d) {
         fmt.println("SKIPPED: no GPU adapter")
