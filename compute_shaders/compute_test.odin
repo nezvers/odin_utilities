@@ -722,9 +722,10 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
         {6, 128, 300, true, .Relu}, {7, 100, 33, false, .None}, {8, 4096, 257, true, .Tanh}, {2, 4, 5, true, .None},
     }
     for cs in cases {
-      for path in ([]GemvPath{.Scalar, .Wide}) {
+      for path in ([]GemvPath{.Scalar, .Wide, .Half}) {
+        if path == .Half && cs.n % 4 != 0 { continue }
         x, _ := BufferInit(&d, u64(cs.m * cs.k) * 4)
-        w, _ := BufferInit(&d, u64(cs.k * cs.n) * 4)
+        w, _ := BufferInit(&d, u64(cs.k * cs.n) * (path == .Half ? 2 : 4))
         bias, _ := BufferInit(&d, u64(cs.n) * 4)
         y, _ := BufferInit(&d, u64(cs.m * cs.n) * 4)
         hx, hw, hbias := make([]f32, cs.m * cs.k), make([]f32, cs.k * cs.n), make([]f32, cs.n)
@@ -734,7 +735,16 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
         for &v in hw { v = next(&s) }
         for &v in hbias { v = next(&s) }
         BufferWriteSlice(&d, x, 0, hx)
-        BufferWriteSlice(&d, w, 0, hw)
+        if path == .Half {
+            // The reference sees the weights the kernel sees: rounded to half precision.
+            for &v in hw { v = f32(f16(v)) }
+            packed := make([]f32, cs.k * cs.n / 2)
+            GemvPackWeights(hw, packed, cs.n, cs.k)
+            BufferWriteSlice(&d, w, 0, packed)
+            delete(packed)
+        } else {
+            BufferWriteSlice(&d, w, 0, hw)
+        }
         BufferWriteSlice(&d, bias, 0, hbias)
         want := make([]f32, cs.m * cs.n)
         MatmulCpu(hx, hw, hbias, want, cs.m, cs.n, cs.k, cs.bias, cs.act)

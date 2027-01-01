@@ -1,6 +1,8 @@
 #+build !js
 package compute
 
+import "core:strings"
+
 // y[m x n] = act(x[m x k] * W[k x n] + bias[n]) for a few rows (m of 1 to 8: one sample, or a small batch, through a layer). With so few rows
 // every weight is read once and used m times, so the work is bandwidth bound, and the 64 x 64 tile kernel of `matmul.odin` (16 workgroups for a
 // 1024 wide layer, 26 GB/s) leaves the memory system idle. Here a workgroup is 32 columns by 8 slices of k, so a row of the weights is read
@@ -14,10 +16,12 @@ GemvPath :: enum {
     Auto,
     Scalar,
     Wide,
+    Half, // the weights are halves packed by `GemvPackWeights` (n a multiple of 4): half the bytes, read with `unpack2x16float`
 }
 
 GemvKernel :: struct {
     partial: Kernel, // x (read), w (read), partial (read_write), params (read)
+    half:    Kernel, // the wide kernel over half precision weights
     wide:    Kernel, // the same bindings, a thread owns four neighbouring columns and reads the weights as vec4 (n a multiple of 4)
     reduce:  Kernel, // partial (read), bias (read), y (read_write), params (read)
 }
@@ -27,12 +31,15 @@ GemvKernelInit :: proc(d: ^Device, k: ^GemvKernel) -> bool {
     if !KernelInit(d, &k.partial, GEMV_WGSL, "partial_main", {.Read, .Read, .Read_Write, .Read}) { return false }
     if !KernelInit(d, &k.reduce, GEMV_WGSL, "reduce_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
     if !KernelInit(d, &k.wide, GEMV_WIDE_WGSL, "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
+    half_source := strings.concatenate({GEMV_WIDE_HEAD, GEMV_LOAD_F16, GEMV_WIDE_BODY}, context.temp_allocator)
+    if !KernelInit(d, &k.half, half_source, "partial_main", {.Read, .Read, .Read_Write, .Read}) { GemvKernelFinit(k); return false }
     return true
 }
 
 GemvKernelFinit :: proc(k: ^GemvKernel) {
     KernelFinit(&k.partial)
     KernelFinit(&k.wide)
+    KernelFinit(&k.half)
     KernelFinit(&k.reduce)
 }
 
@@ -42,11 +49,22 @@ Gemv :: struct {
     steps:   [2]Step,
 }
 
+// The weights of a `.Half` GEMV: `plain` is k x n f32 row major, `packed` (k * n / 2 words) holds two halves a word, the lower column in the low half.
+GemvPackWeights :: proc(plain: []f32, packed: []f32, n, kk: int) {
+    assert(n % 4 == 0 && len(plain) >= n * kk && len(packed) >= n * kk / 2)
+    for i in 0 ..< n * kk / 2 {
+        lo := transmute(u16)f16(plain[2 * i])
+        hi := transmute(u16)f16(plain[2 * i + 1])
+        packed[i] = transmute(f32)(u32(lo) | u32(hi) << 16)
+    }
+}
+
 // `bias` is read only with `use_bias` (pass `x` otherwise). `y` is a buffer of its own. `path` picks the kernel: `.Auto` takes the vec4 one when n is a multiple of 4 and the matrix has at least 2^19 weights (below that its slices of k are too few and it is 1 to 2 microseconds slower), `.Scalar` and `.Wide` force one.
 GemvInit :: proc(d: ^Device, gv: ^Gemv, k: GemvKernel, x, w, bias, y: Buffer, m, n, kk: int, use_bias: bool = false, act: Activation = .None, path: GemvPath = .Auto) -> bool {
     assert(m >= 1 && m <= GEMV_ROWS_MAX && n > 0 && kk > 0)
-    assert(x.size >= u64(m * kk) * 4 && w.size >= u64(kk * n) * 4 && y.size >= u64(m * n) * 4 && (!use_bias || bias.size >= u64(n) * 4))
-    vec4 := n % 4 == 0 && (path == .Wide || (path == .Auto && n * kk >= 1 << 19))
+    assert(x.size >= u64(m * kk) * 4 && w.size >= u64(kk * n) * (path == .Half ? 2 : 4) && y.size >= u64(m * n) * 4 && (!use_bias || bias.size >= u64(n) * 4))
+    assert(path != .Half || n % 4 == 0, "half weights need n to be a multiple of 4")
+    vec4 := path == .Half || (n % 4 == 0 && (path == .Wide || (path == .Auto && n * kk >= 1 << 19)))
     columns := vec4 ? (n / 4 + 31) / 32 : (n + 31) / 32
     want := clamp((GEMV_TARGET_WORKGROUPS + columns - 1) / columns, 1, max((kk + 63) / 64, 1))
     chunk := (kk + want - 1) / want
@@ -60,7 +78,7 @@ GemvInit :: proc(d: ^Device, gv: ^Gemv, k: GemvKernel, x, w, bias, y: Buffer, m,
     if !ok { GemvFinit(gv); return false }
     words := [8]u32{u32(m), u32(n), u32(kk), use_bias ? 1 : 0, u32(act), u32(chunk), u32(chunks), 0}
     BufferWriteSlice(d, gv.params, 0, words[:])
-    if !StepInit(d, &gv.steps[0], vec4 ? k.wide : k.partial, {x, w, gv.partial, gv.params}, u32(columns), u32(chunks)) { GemvFinit(gv); return false }
+    if !StepInit(d, &gv.steps[0], path == .Half ? k.half : vec4 ? k.wide : k.partial, {x, w, gv.partial, gv.params}, u32(columns), u32(chunks)) { GemvFinit(gv); return false }
     if !StepInit(d, &gv.steps[1], k.reduce, {gv.partial, bias, y, gv.params}, u32((m * n + 63) / 64)) { GemvFinit(gv); return false }
     return true
 }
@@ -133,12 +151,27 @@ fn reduce_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 // The same as `partial_main` above, a thread owns four neighbouring columns (a vec4 load of the weights: a quarter of the load instructions, 16 bytes
 // a lane), 32 columns of vec4 by 4 slices of k, and the reduction goes four rows at a time to keep the workgroup memory at 8 KB.
 @(private)
-GEMV_WIDE_WGSL :: `
+GEMV_WIDE_HEAD :: `
 struct Params { m: u32, n: u32, k: u32, use_bias: u32, act: u32, chunk: u32, chunks: u32 }
 @group(0) @binding(0) var<storage, read> a: array<f32>;
-@group(0) @binding(1) var<storage, read> b: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> c: array<f32>;
 @group(0) @binding(3) var<storage, read> p: Params;
+`
+
+@(private)
+GEMV_LOAD_F32 :: `
+@group(0) @binding(1) var<storage, read> b: array<vec4<f32>>;
+fn wload(i: u32) -> vec4<f32> { return b[i]; }
+`
+
+@(private)
+GEMV_LOAD_F16 :: `
+@group(0) @binding(1) var<storage, read> b: array<vec2<u32>>;
+fn wload(i: u32) -> vec4<f32> { let w = b[i]; return vec4<f32>(unpack2x16float(w.x), unpack2x16float(w.y)); }
+`
+
+@(private)
+GEMV_WIDE_BODY :: `
 var<workgroup> red: array<vec4<f32>, 512>;
 fn xrow(r: u32, kk: u32) -> f32 { return a[r * p.k + kk]; }
 @compute @workgroup_size(32, 4)
@@ -157,7 +190,7 @@ fn partial_main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup
     var r7 = vec4<f32>(0.0);
     if (c4 < n4) {
         for (var kk = begin + lid.y; kk < end; kk += 4u) {
-            let wv = b[kk * n4 + c4];
+            let wv = wload(kk * n4 + c4);
             r0 += xrow(0u, kk) * wv;
             if (p.m > 1u) { r1 += xrow(1u, kk) * wv; }
             if (p.m > 2u) { r2 += xrow(2u, kk) * wv; }
@@ -197,3 +230,6 @@ fn partial_main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup
     }
 }
 `
+
+@(private)
+GEMV_WIDE_WGSL :: GEMV_WIDE_HEAD + GEMV_LOAD_F32 + GEMV_WIDE_BODY
