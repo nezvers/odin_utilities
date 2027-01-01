@@ -280,3 +280,65 @@ test_the_summary_keeps_the_peaks_of_samples_the_ring_has_dropped :: proc(t: ^tes
     testing.expect_value(t, summary.battery_first_percent, f32(90))
     testing.expect_value(t, summary.battery_last_percent, f32(83))
 }
+
+@(test)
+test_the_processor_frequency_is_read_from_cpufreq_lines :: proc(t: ^testing.T) {
+    sample: Sample
+    ParseCpuFrequency("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq:1200000\n/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq:2002000\n", &sample)
+    testing.expect(t, .CPU_FREQUENCY in sample.known)
+    testing.expect_value(t, sample.cpu_mhz, f32(1200))
+    testing.expect_value(t, sample.cpu_max_mhz, f32(2002))
+    lone: Sample
+    ParseCpuFrequency("/x/scaling_cur_freq:1200000\n", &lone)
+    testing.expect(t, .CPU_FREQUENCY not_in lone.known, "a current frequency without a maximum says nothing about throttling")
+}
+
+@(test)
+test_the_graphics_chip_is_read_from_the_formats_of_amd_qualcomm_and_devfreq :: proc(t: ^testing.T) {
+    amd: Sample
+    ParseGpu("/sys/class/drm/card0/device/gpu_busy_percent:37\n/sys/class/drm/card0/device/pp_dpm_sclk:0: 200Mhz \n/sys/class/drm/card0/device/pp_dpm_sclk:1: 1600Mhz *\n", &amd)
+    testing.expect_value(t, amd.gpu_percent, f32(37))
+    testing.expect_value(t, amd.gpu_mhz, f32(1600))
+    adreno: Sample
+    ParseGpu("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage:12 %\n/sys/class/kgsl/kgsl-3d0/gpuclk:587000000\n", &adreno)
+    testing.expect(t, .GPU_LOAD in adreno.known && .GPU_FREQUENCY in adreno.known)
+    testing.expect_value(t, adreno.gpu_mhz, f32(587))
+    mali: Sample
+    ParseGpu("/sys/class/devfreq/11400000.mali/cur_freq:450000000\n", &mali)
+    testing.expect_value(t, mali.gpu_mhz, f32(450))
+    none: Sample
+    ParseGpu("", &none)
+    testing.expect_value(t, none.known, Fields{})
+}
+
+@(test)
+test_a_busy_processor_far_under_its_top_frequency_is_throttled :: proc(t: ^testing.T) {
+    buffer: [4]Sample
+    history: History
+    HistoryInit(&history, buffer[:], LIMITS_DEFAULT)
+    HistoryAdd(&history, {time_s = 0, known = {.CPU, .CPU_FREQUENCY}, cpu_busy = 0, cpu_total = 100, cpu_mhz = 2000, cpu_max_mhz = 2000})
+    slow_idle: Events = HistoryAdd(&history, {time_s = 1, known = {.CPU, .CPU_FREQUENCY}, cpu_busy = 10, cpu_total = 200, cpu_mhz = 500, cpu_max_mhz = 2000})
+    testing.expect(t, .THROTTLED not_in slow_idle, "a low clock at rest is the governor saving power")
+    slow_busy: Events = HistoryAdd(&history, {time_s = 2, known = {.CPU, .CPU_FREQUENCY}, cpu_busy = 190, cpu_total = 300, cpu_mhz = 800, cpu_max_mhz = 2000})
+    testing.expect(t, .THROTTLED in slow_busy)
+    fast_busy: Events = HistoryAdd(&history, {time_s = 3, known = {.CPU, .CPU_FREQUENCY}, cpu_busy = 290, cpu_total = 400, cpu_mhz = 2000, cpu_max_mhz = 2000})
+    testing.expect(t, .THROTTLED not_in fast_busy)
+}
+
+@(test)
+test_a_hot_simulated_device_is_throttled_and_its_frequency_survives_the_probe_text :: proc(t: ^testing.T) {
+    sim: Simulated
+    SimulatedInit(&sim)
+    buffer: [8]Sample
+    history: History
+    HistoryInit(&history, buffer[:], LIMITS_DEFAULT)
+    sim.load = 1
+    for _ in 0 ..< 120 {
+        SimulatedStep(&sim, 1)
+        MonitorPoll(&history, SimulatedRunner, &sim, sim.time_s)
+    }
+    testing.expect(t, history.total[.THROTTLED] > 0, "a device held back by heat says so")
+    last, ok := HistoryLast(&history)
+    testing.expect(t, ok && .CPU_FREQUENCY in last.known && last.cpu_mhz < last.cpu_max_mhz)
+    testing.expect(t, .GPU_LOAD in last.known)
+}

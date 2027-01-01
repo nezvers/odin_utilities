@@ -30,7 +30,7 @@ status_buffer: [160]u8
 
 init :: proc(ctx: ^kit.Context) {
     screen_init(&screen)
-    dm.HistoryInit(&history, buffer[:], {temperature_c = 85, battery_low_percent = 10, memory_low_share = 0.05, misses = 3})
+    dm.HistoryInit(&history, buffer[:], {temperature_c = 85, battery_low_percent = 10, memory_low_share = 0.05, misses = 3, throttled_share = 0.7, throttled_busy_percent = 50})
     events_log = {}
     frames = 0
     for &panel in panels { panel_init(&panel) }

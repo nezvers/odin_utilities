@@ -31,6 +31,9 @@ Field :: enum u8 {
     BATTERY,
     BATTERY_TEMPERATURE,
     CHARGING,
+    CPU_FREQUENCY,          // `cpu_mhz` and `cpu_max_mhz` of the first processor
+    GPU_LOAD,               // `gpu_percent`
+    GPU_FREQUENCY,          // `gpu_mhz`
 }
 Fields :: bit_set[Field]
 
@@ -56,6 +59,10 @@ Sample :: struct {
     battery_percent: f32,
     battery_temperature_c: f32,
     charging: Charging,
+    cpu_mhz: f32,                   // the first processor now, and the most it may run at: well under the maximum while it is busy is a throttled device
+    cpu_max_mhz: f32,
+    gpu_percent: f32,
+    gpu_mhz: f32,
 }
 
 // --- Parsers ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -189,6 +196,66 @@ ParsePowerSupply :: proc(text: string, sample: ^Sample) {
     }
 }
 
+// `grep -H .` of the cpufreq files of the first processor: "<path>/scaling_cur_freq:2002000" (kHz) and "<path>/cpuinfo_max_freq:2002000". An Android shell reads the
+// current one of cpu0 only.
+ParseCpuFrequency :: proc(text: string, sample: ^Sample) {
+    remaining: string = text
+    for line in strings.split_lines_iterator(&remaining) {
+        name, value, ok := lastPathAndValue(line)
+        if !ok { continue }
+        number, parsed := strconv.parse_f32(value)
+        if !parsed || number <= 0 { continue }
+        switch name {
+        case "scaling_cur_freq", "cpuinfo_cur_freq": sample.cpu_mhz = number / 1000; sample.known += {.CPU_FREQUENCY}
+        case "cpuinfo_max_freq": sample.cpu_max_mhz = number / 1000
+        }
+    }
+    if .CPU_FREQUENCY in sample.known && sample.cpu_max_mhz <= 0 { sample.known -= {.CPU_FREQUENCY} }
+}
+
+// The graphics chip where the system says, whatever it is called: AMD (`gpu_busy_percent`, `pp_dpm_sclk` with a `*` at the clock in use), Qualcomm (`gpu_busy_percentage`,
+// `gpuclk` in Hz), a devfreq node (`cur_freq` in Hz). Lines are "<path>:<value>" of `grep -H .`. Not seen on a real device by this library yet: the test phone keeps all of
+// these from its shell (SELinux), so the parser is tried on text of the formats only.
+ParseGpu :: proc(text: string, sample: ^Sample) {
+    remaining: string = text
+    for line in strings.split_lines_iterator(&remaining) {
+        name, value, ok := lastPathAndValue(line)
+        if !ok { continue }
+        switch name {
+        case "gpu_busy_percent", "gpu_busy_percentage":
+            number, parsed := strconv.parse_f32(strings.trim_space(strings.trim_right(value, "% ")))
+            if parsed && number >= 0 && number <= 100 { sample.gpu_percent = number; sample.known += {.GPU_LOAD} }
+        case "pp_dpm_sclk":
+            // "1: 1600Mhz *": the star marks the clock in use. The line is "<path>:1: 1600Mhz *", so the value starts after the path's colon
+            if !strings.has_suffix(strings.trim_space(value), "*") { continue }
+            fields: []string = strings.fields(value, context.temp_allocator)
+            for field in fields {
+                if strings.has_suffix(strings.to_lower(field, context.temp_allocator), "mhz") {
+                    number, parsed := strconv.parse_f32(field[:len(field) - 3])
+                    if parsed { sample.gpu_mhz = number; sample.known += {.GPU_FREQUENCY} }
+                }
+            }
+        case "gpuclk", "cur_freq":
+            number, parsed := strconv.parse_f32(strings.trim_space(value))
+            if !parsed || number <= 0 { continue }
+            // Hz on these nodes; a node in kHz or MHz is told apart by its size
+            sample.gpu_mhz = number / 1e6 if number >= 1e7 else (number / 1e3 if number >= 1e4 else number)
+            sample.known += {.GPU_FREQUENCY}
+        }
+    }
+}
+
+// "<dir>/<name>:<value>" of a `grep -H .` line: the last path part and what follows the colon after it (the value may hold colons and spaces)
+@(private)
+lastPathAndValue :: proc(line: string) -> (name: string, value: string, ok: bool) {
+    trimmed: string = strings.trim_space(line)
+    slash: int = strings.last_index_byte(trimmed, '/')
+    if slash < 0 { return }
+    colon: int = strings.index_byte(trimmed[slash:], ':')
+    if colon < 0 { return }
+    return trimmed[slash + 1:slash + colon], strings.trim_space(trimmed[slash + colon + 1:]), true
+}
+
 // What a `Runner` runs on the device: one shell script, so one round trip through adb or ssh gives a whole sample. The sections are cut at the `##` lines; a command
 // that the device lacks prints nothing and its section is left out of `known`. It ends with `true`: adb gives back the exit code of the last command.
 PROBE_SCRIPT :: "echo '##uptime'; cat /proc/uptime; " +
@@ -198,6 +265,8 @@ PROBE_SCRIPT :: "echo '##uptime'; cat /proc/uptime; " +
     "echo '##thermal'; cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null; " +
     "echo '##dumpsys'; dumpsys battery 2>/dev/null; " +
     "echo '##power'; grep -H . /sys/class/power_supply/BAT*/capacity /sys/class/power_supply/BAT*/status 2>/dev/null; " +
+    "echo '##cpufreq'; grep -H . /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null; " +
+    "echo '##gpu'; grep -H . /sys/class/drm/card*/device/gpu_busy_percent /sys/class/drm/card*/device/pp_dpm_sclk /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage /sys/class/kgsl/kgsl-3d0/gpuclk /sys/class/devfreq/*mali*/cur_freq /sys/class/devfreq/*gpu*/cur_freq 2>/dev/null; " +
     "true"       // the exit code of the last command is the one adb gives back: a phone without sysfs batteries (grep finds no file) would count as a failed run
 
 // The text that PROBE_SCRIPT printed as a sample
@@ -222,6 +291,10 @@ ParseProbe :: proc(text: string, time_s: f64 = 0) -> Sample {
         case "power":
             // Android has both: the numbers of dumpsys win
             if .BATTERY not_in sample.known { ParsePowerSupply(body, sample) }
+        case "cpufreq":
+            ParseCpuFrequency(body, sample)
+        case "gpu":
+            ParseGpu(body, sample)
         }
     }
     offset: int
@@ -246,6 +319,7 @@ Event :: enum u8 {
     HOT,                    // the hottest zone is over the limit
     BATTERY_LOW,            // under the limit and not charging
     MEMORY_LOW,             // the available share of the memory is under the limit
+    THROTTLED,              // the processor runs well under its top frequency while it is busy: heat or the battery saver holds it back
     UNREACHABLE,            // `misses` polls in a row got no answer
     REACHABLE_AGAIN,        // an answer after UNREACHABLE
 }
@@ -257,10 +331,12 @@ Limits :: struct {
     battery_low_percent: f32,
     memory_low_share: f32,          // of the whole memory
     misses: int,                    // polls in a row without an answer before UNREACHABLE
+    throttled_share: f32,           // 0: no check. THROTTLED when the frequency is under this share of the top one while the processor is over `throttled_busy_percent`
+    throttled_busy_percent: f32,
 }
 
 // Good for a phone in a test run: a phone throttles from about 45 °C at the battery and 70 °C inside, a computer is hotter (pass its own limits)
-LIMITS_DEFAULT :: Limits{temperature_c = 60, battery_temperature_c = 45, battery_low_percent = 15, memory_low_share = 0.05, misses = 3}
+LIMITS_DEFAULT :: Limits{temperature_c = 60, battery_temperature_c = 45, battery_low_percent = 15, memory_low_share = 0.05, misses = 3, throttled_share = 0.7, throttled_busy_percent = 50}
 
 // The last samples in a ring the caller owns (`buffer`), the limits and a count of every event since the start
 History :: struct {
@@ -319,6 +395,8 @@ HistoryAdd :: proc(history: ^History, sample: Sample) -> (events: Events) {
     if history.limits.battery_temperature_c > 0 && .BATTERY_TEMPERATURE in sample.known && sample.battery_temperature_c >= history.limits.battery_temperature_c { events += {.HOT} }
     if .BATTERY in sample.known && sample.battery_percent <= history.limits.battery_low_percent && sample.charging != .CHARGING && sample.charging != .FULL { events += {.BATTERY_LOW} }
     if .MEMORY in sample.known && f32(sample.memory_available_kb) < history.limits.memory_low_share * f32(sample.memory_total_kb) { events += {.MEMORY_LOW} }
+    // low frequency alone is the governor saving power: it counts only while the processor is busy
+    if history.limits.throttled_share > 0 && .CPU_FREQUENCY in sample.known && .CPU_PERCENT in added.known && added.cpu_percent >= history.limits.throttled_busy_percent && sample.cpu_mhz < history.limits.throttled_share * sample.cpu_max_mhz { events += {.THROTTLED} }
 
     historyExtremes(history, added)
     history.samples[history.head] = added
@@ -351,6 +429,9 @@ Series :: enum u8 {
     TEMPERATURE,
     BATTERY_PERCENT,
     LOAD,
+    CPU_MHZ,
+    GPU_PERCENT,
+    GPU_MHZ,
 }
 
 // The points of one series for a chart, x in seconds before the newest sample (so x <= 0), samples without that number left out; returns how many were written
@@ -378,6 +459,15 @@ HistoryPoints :: proc(history: ^History, series: Series, points: [][2]f32) -> in
         case .LOAD:
             if .LOAD not_in sample.known { continue }
             value = sample.load_1
+        case .CPU_MHZ:
+            if .CPU_FREQUENCY not_in sample.known { continue }
+            value = sample.cpu_mhz
+        case .GPU_PERCENT:
+            if .GPU_LOAD not_in sample.known { continue }
+            value = sample.gpu_percent
+        case .GPU_MHZ:
+            if .GPU_FREQUENCY not_in sample.known { continue }
+            value = sample.gpu_mhz
         }
         points[written] = {f32(sample.time_s - newest), value}
         written += 1
@@ -392,6 +482,7 @@ Summary :: struct {
     misses_total: int,
     restarts: int,
     cpu_peak_percent: f32,
+    gpu_peak_percent: f32,
     temperature_peak_c: f32,
     battery_temperature_peak_c: f32,
     battery_first_percent: f32,
@@ -416,6 +507,10 @@ historyExtremes :: proc(history: ^History, sample: Sample) {
     if .CPU_PERCENT in sample.known {
         extremes.cpu_peak_percent = max(extremes.cpu_peak_percent, sample.cpu_percent)
         extremes.known += {.CPU_PERCENT}
+    }
+    if .GPU_LOAD in sample.known {
+        extremes.gpu_peak_percent = max(extremes.gpu_peak_percent, sample.gpu_percent)
+        extremes.known += {.GPU_LOAD}
     }
     if .TEMPERATURE in sample.known {
         extremes.temperature_peak_c = max(extremes.temperature_peak_c, sample.temperature_c)
@@ -443,6 +538,7 @@ SummaryText :: proc(summary: Summary, buffer: []u8) -> string {
     if summary.misses_total > 0 { fmt.sbprintf(&builder, ", %d polls without an answer", summary.misses_total) }
     fmt.sbprintf(&builder, ", restarts %d", summary.restarts)
     if .CPU_PERCENT in summary.known { fmt.sbprintf(&builder, ", cpu peak %.0f %%", summary.cpu_peak_percent) }
+    if .GPU_LOAD in summary.known { fmt.sbprintf(&builder, ", gpu peak %.0f %%", summary.gpu_peak_percent) }
     if .TEMPERATURE in summary.known { fmt.sbprintf(&builder, ", %.1f C at most", summary.temperature_peak_c) }
     if .BATTERY_TEMPERATURE in summary.known { fmt.sbprintf(&builder, ", battery %.1f C at most", summary.battery_temperature_peak_c) }
     if .BATTERY in summary.known { fmt.sbprintf(&builder, ", battery %.0f -> %.0f %%", summary.battery_first_percent, summary.battery_last_percent) }
@@ -455,6 +551,10 @@ SampleText :: proc(sample: Sample, buffer: []u8) -> string {
     builder: strings.Builder = strings.builder_from_bytes(buffer)
     if .UPTIME in sample.known { fmt.sbprintf(&builder, "up %.0f s   ", sample.uptime_s) }
     if .CPU_PERCENT in sample.known { fmt.sbprintf(&builder, "cpu %.0f %%   ", sample.cpu_percent) }
+    if .CPU_FREQUENCY in sample.known { fmt.sbprintf(&builder, "%.0f/%.0f MHz   ", sample.cpu_mhz, sample.cpu_max_mhz) }
+    if .GPU_LOAD in sample.known { fmt.sbprintf(&builder, "gpu %.0f %%", sample.gpu_percent) }
+    if .GPU_FREQUENCY in sample.known { fmt.sbprintf(&builder, " %.0f MHz", sample.gpu_mhz) }
+    if .GPU_LOAD in sample.known || .GPU_FREQUENCY in sample.known { strings.write_string(&builder, "   ") }
     if .TEMPERATURE in sample.known { fmt.sbprintf(&builder, "%.1f C   ", sample.temperature_c) }
     if .BATTERY in sample.known { fmt.sbprintf(&builder, "battery %.0f %%%s", sample.battery_percent, " (charging)" if sample.charging == .CHARGING else "") }
     if .BATTERY_TEMPERATURE in sample.known { fmt.sbprintf(&builder, " %.1f C", sample.battery_temperature_c) }
@@ -469,6 +569,7 @@ EventText :: proc(event: Event) -> string {
     case .HOT: return "hot"
     case .BATTERY_LOW: return "battery low"
     case .MEMORY_LOW: return "memory low"
+    case .THROTTLED: return "throttled"
     case .UNREACHABLE: return "unreachable"
     case .REACHABLE_AGAIN: return "answers again"
     }

@@ -28,6 +28,8 @@ Simulated :: struct {
 SIMULATED_AMBIENT_C :: 26
 SIMULATED_HEAT_C :: 44                  // the rise at full load
 SIMULATED_COOLING_S :: 25               // time constant of the temperature
+SIMULATED_MAX_MHZ :: 2000
+SIMULATED_THROTTLE_C :: 55              // above this the simulated governor holds the processor back, as a hot phone does
 
 SimulatedInit :: proc(sim: ^Simulated) {
     sim^ = {
@@ -66,7 +68,7 @@ SimulatedSample :: proc(sim: ^Simulated) -> (sample: Sample, ok: bool) {
     total: i64 = sim.memory_total_kb
     sample = {
         time_s = sim.time_s,
-        known = {.UPTIME, .CPU, .LOAD, .MEMORY, .TEMPERATURE, .BATTERY, .CHARGING},
+        known = {.UPTIME, .CPU, .LOAD, .MEMORY, .TEMPERATURE, .BATTERY, .CHARGING, .CPU_FREQUENCY, .GPU_LOAD},
         uptime_s = sim.time_s - sim.boot_s,
         cpu_busy = u64(sim.cpu_busy),
         cpu_total = u64(sim.cpu_total),
@@ -76,6 +78,9 @@ SimulatedSample :: proc(sim: ^Simulated) -> (sample: Sample, ok: bool) {
         temperature_c = sim.temperature_c,
         battery_percent = sim.battery_percent,
         charging = .CHARGING if sim.charging else .DISCHARGING,
+        cpu_max_mhz = SIMULATED_MAX_MHZ,
+        cpu_mhz = SIMULATED_MAX_MHZ * (0.5 if sim.temperature_c > SIMULATED_THROTTLE_C else (0.4 + 0.6 * sim.load)),
+        gpu_percent = sim.load * 80,
     }
     return sample, true
 }
@@ -110,5 +115,9 @@ ProbeText :: proc(sample: Sample) -> string {
         }
         fmt.sbprintf(&builder, "##dumpsys\nCurrent Battery Service state:\n  status: %d\n  level: %d\n  temperature: %d\n", status, int(sample.battery_percent), int(sample.battery_temperature_c * 10) if .BATTERY_TEMPERATURE in sample.known else 300)
     }
+    if .CPU_FREQUENCY in sample.known {
+        fmt.sbprintf(&builder, "##cpufreq\n/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq:%d\n/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq:%d\n", int(sample.cpu_mhz * 1000), int(sample.cpu_max_mhz * 1000))
+    }
+    if .GPU_LOAD in sample.known { fmt.sbprintf(&builder, "##gpu\n/sys/class/drm/card0/device/gpu_busy_percent:%d\n", int(sample.gpu_percent)) }
     return strings.to_string(builder)
 }
