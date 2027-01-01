@@ -112,6 +112,37 @@ test_a_condition_is_put_around_elements :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_an_else_is_added_to_a_condition :: proc(t: ^testing.T) {
+    flow: Flow
+    defer { HistoryFree(&flow.history); ProjectFree(&flow.project) }
+    flow.document = ProjectAdd(&flow.project, "flow.odin", FLOW)
+    document: ^Document = flow.document
+    testing.expect_value(t, ElseAdd(&flow.project, document, &flow.history, "L", named(document, "a")), StructureError.NOT_POSSIBLE)
+    NodesWrap(document, &flow.history, {named(document, "b")}, "if true {}")
+    // from the condition or from what is in it, one step
+    has(t, &flow, ElseAdd(&flow.project, document, &flow.history, "L", named(document, "b")), "            if true {\n                ui.UiText(ctx, \"b\", \"B\")\n            } else {\n                ui.UiText(ctx, \"text\", \"Text\")\n            }\n")
+    testing.expect_value(t, document.nodes[nodeFrom(document, LayoutFind(document, "L"), flow.history.place)].name, "text")
+    runs(t, &flow)
+    // only one
+    testing.expect_value(t, ElseAdd(&flow.project, document, &flow.history, "L", kindOf(document, .BRANCH)), StructureError.NOT_POSSIBLE)
+    // what the condition asks changes as before, and the else can have a condition with an else of its own (only one of the two is shown, so both can have the name)
+    has(t, &flow, ConditionSet(document, &flow.history, kindOf(document, .BRANCH), "s.failed"), "if s.failed {")
+    NodesWrap(document, &flow.history, {named(document, "text")}, "if s.count > 3 {}")
+    has(t, &flow, ElseAdd(&flow.project, document, &flow.history, "L", named(document, "text")), "                } else {\n                    ui.UiText(ctx, \"text\", \"Text\")\n                }\n            }\n")
+    runs(t, &flow)
+    back(t, &flow, 5)
+    // a comment behind the brace stays there, an `else if` gets one too
+    source: string = "package a\nimport ui \"../..\"\nS :: struct { a, b: bool }\n//ui:layout\nM :: proc(ctx: ^ui.Context, s: ^S) {\n    if s.a { ui.UiText(ctx, \"x\", \"X\") } else if s.b {\n        ui.UiText(ctx, \"y\", \"Y\")\n    } // note\n}\n"
+    flow.document = ProjectAdd(&flow.project, "chain.odin", source)
+    history: History
+    defer HistoryFree(&history)
+    testing.expect_value(t, ElseAdd(&flow.project, flow.document, &history, "M", named(flow.document, "x")), StructureError.NOT_POSSIBLE)
+    has(t, &flow, ElseAdd(&flow.project, flow.document, &history, "M", named(flow.document, "y")), "    } else {\n        ui.UiText(ctx, \"text\", \"Text\")\n    } // note\n}")
+    Undo(flow.document, &history)
+    testing.expect_value(t, flow.document.source, source)
+}
+
+@(test)
 test_a_loop_is_put_around_elements :: proc(t: ^testing.T) {
     flow: Flow
     defer { HistoryFree(&flow.history); ProjectFree(&flow.project) }

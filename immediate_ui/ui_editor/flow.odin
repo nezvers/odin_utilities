@@ -87,6 +87,36 @@ flowKept :: proc(document: ^Document, history: ^History, node: int, kind: NodeKi
     return .UNKNOWN
 }
 
+// The condition an else can be added to: the node itself or the one it is directly in. NODE_NONE: there is none, or it has an else.
+@(private)
+branchWithoutElse :: proc(document: ^Document, node: int) -> int {
+    if node == NODE_NONE { return NODE_NONE }
+    branch: int = node if document.nodes[node].kind == .BRANCH else document.nodes[node].parent
+    if branch == NODE_NONE || document.nodes[branch].kind != .BRANCH || document.nodes[branch].body.end == 0 || elseOf(document, branch) != NODE_NONE { return NODE_NONE }
+    return branch
+}
+
+@(private)
+elseOf :: proc(document: ^Document, branch: int) -> int {
+    next: int = document.nodes[branch].next
+    return next if next != NODE_NONE && document.nodes[next].kind == .OTHERWISE else NODE_NONE
+}
+
+// Gives a condition an else with a text in it: an empty one would show nothing to go on with. One step.
+ElseAdd :: proc(project: ^Project, document: ^Document, history: ^History, layout_name: string, node: int) -> StructureError {
+    branch: int = branchWithoutElse(document, node)
+    if branch == NODE_NONE { return .NOT_POSSIBLE }
+    before: int = history.done
+    at: int = document.nodes[branch].body.end + 1          // behind the brace, before a comment there
+    text: string = strings.concatenate({" else {", lineEnding(document), indentAt(document, document.nodes[branch].span.start), "}"}, context.temp_allocator)
+    if !SourceReplace(document, history, {at, at}, text) { return .SOURCE }
+    // the else comes after the condition and what is in it: their indexes stay
+    other: int = elseOf(document, branch)
+    error: StructureError = ElementInsert(project, document, history, layout_name, other, NODE_NONE, "UiText") if other != NODE_NONE else .NOT_POSSIBLE
+    if error != .NONE { for history.done > before { Undo(document, history) } } else { stepJoin(history, before) }
+    return error
+}
+
 // What a loop goes over: a list of the state (`s.cards`) or a range (`0 ..< 3`). Its variables stay, where one becomes the other they get what they need: `for i in 0 ..< 3`, `for card, i in s.cards`.
 LoopSet :: proc(document: ^Document, history: ^History, layout_name: string, node: int, over: string) -> StructureError {
     loop: Node = document.nodes[node]
@@ -228,10 +258,29 @@ flowRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
             }
         }
     }
+    if node.kind == .BRANCH {
+        if row(ctx, "Otherwise") {
+            other: int = elseOf(document, node_index)
+            if other != NODE_NONE {
+                if ui.UiButton(ctx, "Select else") { SelectNode(editor, other) }
+            } else if ui.UiButton(ctx, "Show something else") { RequestCommand(editor, .ADD_ELSE) }
+        }
+    }
     if node.kind == .LOOP {
         names: string = node.variables[0] if node.variables[1] == "" else fmt.tprintf("%s, %s", node.variables[0], node.variables[1])
         if row(ctx, "Names") { ui.UiLabel(ctx, names) }
     }
+}
+
+// The row of an else: what it is the other side of, and the way there
+@(private)
+elseRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
+    document: ^Document = editor.interpreter.document
+    branch: int = nodeBefore(document, node_index)
+    if branch == NODE_NONE || document.nodes[branch].condition == nil { return }
+    if !sectionOpen(editor, ctx, "Else") { return }
+    ui.UiLabelDim(ctx, ui.UiFormat(ctx, "Shown when this is false: %s.", SpanText(document, spanOf(document.nodes[branch].condition.expr_base))), .WORDS)
+    if ui.UiButton(ctx, "Select condition") { SelectNode(editor, branch) }
 }
 
 // Changes what the selected condition asks or what the selected loop goes over

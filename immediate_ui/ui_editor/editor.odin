@@ -14,7 +14,7 @@ Command :: enum u8 {
     NONE,
     OPEN, RELOAD, RELOAD_NOW, SAVE, SAVE_ALL, SAVE_QUIT, SAVE_OPEN, PREFERENCES, PROJECT_SETTINGS, QUIT,
     UNDO, REDO, CUT, COPY, PASTE, DUPLICATE, DELETE,
-    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, WRAP_IF, WRAP_FOR, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, STYLE_SHARE, THEME, THEME_APPLY, THEME_CLOSE,
+    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, WRAP_IF, WRAP_FOR, ADD_ELSE, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, STYLE_SHARE, THEME, THEME_APPLY, THEME_CLOSE,
     ZOOM_IN, ZOOM_OUT, ZOOM_FULL, ZOOM_FIT, INTERACT,
     BUILD, SHORTCUTS, ABOUT,
 }
@@ -834,7 +834,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .THEME_CLOSE: themeClose(editor); return
     case .UNDO: if !EditorUndo(editor) { say(editor, "Nothing to undo") }; return
     case .REDO: if !EditorRedo(editor) { say(editor, "Nothing to redo") }; return
-    case .CUT, .COPY, .PASTE, .DUPLICATE, .DELETE, .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX, .WRAP_IF, .WRAP_FOR, .UNWRAP, .MOVE_UP, .MOVE_DOWN, .SELECT_PARENT, .STYLE_OWN, .STYLE_SHARE:
+    case .CUT, .COPY, .PASTE, .DUPLICATE, .DELETE, .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX, .WRAP_IF, .WRAP_FOR, .ADD_ELSE, .UNWRAP, .MOVE_UP, .MOVE_DOWN, .SELECT_PARENT, .STYLE_OWN, .STYLE_SHARE:
     }
     document: ^Document = editor.interpreter.document
     layout: ^LayoutFunction = layoutNow(editor)
@@ -890,6 +890,11 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         error = NodesWrap(document, history, nodes, "if true {}") if command == .WRAP_IF else NodesRepeat(document, history, strings.clone(layout.name, context.temp_allocator), nodes)
         select = error == .NONE
         editor.flow_made = select
+    case .ADD_ELSE:
+        error = ElseAdd(&editor.project, document, history, strings.clone(layout.name, context.temp_allocator), node)
+        select = error == .NONE
+        // the condition may be true now: what was just made is looked at all the same
+        if select { editor.show_hidden = true }
     case .UNWRAP:
         start: int = history.done
         used: []string = importsUsed(document)

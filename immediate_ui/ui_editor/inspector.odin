@@ -156,7 +156,7 @@ contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
     document: ^Document = editor.interpreter.document
     node: ^Node = &document.nodes[node_index]
     if node.call == nil {
-        if node.kind == .BRANCH || node.kind == .LOOP { flowRow(editor, ctx, node_index) }
+        if node.kind == .BRANCH || node.kind == .LOOP { flowRow(editor, ctx, node_index) } else if node.kind == .OTHERWISE { elseRow(editor, ctx, node_index) }
         return
     }
     if !sectionOpen(editor, ctx, "Element") { return }
