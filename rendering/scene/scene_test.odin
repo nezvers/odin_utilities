@@ -406,7 +406,8 @@ lightShadowKeyTest :: proc(t: ^testing.T) {
     testing.expect(t, LightShadowKey(&scene, LightShadowFit(frame), 7) != key)
 }
 
-// A point light's six views: a caster that moves on one side changes the key of the views that see it, not of the ones that look away
+// A point light's six views: a caster that moves on one side changes the key of the views that see it, not of the ones that look away; the
+// instances are in the scene key
 @(test)
 lightShadowViewKeysTest :: proc(t: ^testing.T) {
     s: TestStorage
@@ -417,19 +418,17 @@ lightShadowViewKeysTest :: proc(t: ^testing.T) {
     testing.expect(t, FrameLightAdd(&frame, Light{position = {0, 0, 0}, range = 20, color = {1, 1, 1}, shadow = true}))
     shadows: LightShadows = LightShadowFit(frame)
     testing.expect_value(t, shadows.count, 6)
-    before, after: [LIGHT_SHADOW_VIEWS_MAX]u64
-    LightShadowViewKeys(&scene, shadows, nil, 3, &before)
-    for v in 0 ..< 6 { testing.expect(t, before[v] != 0) }
+    scene_key: u64 = LightShadowSceneKey(&scene)
+    testing.expect_value(t, LightShadowKey(&scene, shadows, 3), LightShadowKeyOf(scene_key, shadows, 3))
     opaque, _ := SceneInstances(&scene, .CUBE)
     opaque[0].row1.w += 0.5
-    LightShadowViewKeys(&scene, shadows, nil, 3, &after)
+    testing.expect(t, LightShadowSceneKey(&scene) != scene_key)
+    before, after: [LIGHT_SHADOW_VIEWS_MAX]u64
+    c: [1]LightCaster = {{centre = {6, 0, 0}, radius = 1, key = 11}}
+    LightShadowViewKeys(shadows, c[:], 3, &before)
+    for v in 0 ..< 6 { testing.expect(t, before[v] != 0) }
+    c[0].key = 12
+    LightShadowViewKeys(shadows, c[:], 3, &after)
     testing.expect(t, after[0] != before[0])   // +x sees it
     testing.expect_value(t, after[1], before[1])   // -x looks away
-    // a model-like caster behind the light
-    c: [1]LightCaster = {{centre = {-8, 0, 0}, radius = 1, key = 11}}
-    LightShadowViewKeys(&scene, shadows, c[:], 3, &before)
-    c[0].key = 12
-    LightShadowViewKeys(&scene, shadows, c[:], 3, &after)
-    testing.expect(t, after[1] != before[1])
-    testing.expect_value(t, after[0], before[0])
 }
