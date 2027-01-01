@@ -30,7 +30,8 @@ UiMatchText :: proc(text: string, filter: string) -> bool {
 
 // `selected` is an index of `options`, true in the frame it changed. The box looks like the one of UiDropdown.
 // `report_same`: taking the option that is chosen already is true too, for a list whose entries do something when taken (load the preset again).
-UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, size: Size = {}, max_rows: int = 8, disabled: bool = false, report_same: bool = false) -> (changed: bool) {
+// `icons`: a picture at the right end of each row, in the order of the options (a shorter list leaves the last ones without). The box shows the text only.
+UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, size: Size = {}, max_rows: int = 8, disabled: bool = false, report_same: bool = false, icons: []Icon = nil) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -132,6 +133,15 @@ UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, 
         if i == selected^ { item_flags += {.SELECTED} }
         if position == state.cursor { item_flags += {.FOCUSED} }
         listRow(ctx, item_id, .DROPDOWN_ITEM, options[i], {Grow(), Fixed(UiControlHeight(ctx))}, item_flags, index = f32(i), no_focus = true)
+        // over the row, so the whole of it is still one thing to click
+        if i < len(icons) && icons[i] != .NONE {
+            ElementOpen(ctx, {
+                layout = {size = {Fixed(metrics.font_size), Fixed(metrics.font_size)}},
+                floating = {attach_to = .ELEMENT_WITH_ID, parent = item_id, parent_point = .RIGHT_CENTER, element_point = .RIGHT_CENTER, offset = {-metrics.padding.x, 0}, z_index = 101},
+                draw = {kind = .ICON, actual = f32(icons[i]), font_size = metrics.font_size},
+            })
+            ElementClose(ctx)
+        }
     }
     if len(matches) == 0 {
         TextOpen(ctx, "no match", {color = {150, 150, 160, 255}})

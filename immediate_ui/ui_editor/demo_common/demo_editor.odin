@@ -1823,5 +1823,17 @@ script: []kit.Step = {
     kit.ClickAt(&target), kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("icons = {.CHECK})") && markIn("Icons", "reset") }, "an empty place at the end is not written"),
     kit.ClickAt(&target), kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`{"OK", "Cancel"})`) && !source("icons =") }, "reset takes the list out"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`{"OK", "Cancel"})`) && !source("icons =") && !source("ui_default") && beside("  OK", 20) }, "reset takes the list out"),
+
+    // one of Lucide is found by typing, and the file gets the import for it
+    kit.ClickAt(&target), kit.Wait(4), kit.Type("sa"), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Save") && !text("Check") }, "the list is narrowed"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.ctx.time = 0; return true }, "the caret is shown"),
+    kit.Capture("editor_icon_search"),
+    kit.Wait(2),
+    kit.Type("ve"), kit.Wait(3), kit.Tap(.ENTER), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("icons = {ui_default.LucideIcon(.SAVE)})") && source("import ui_default \"../../default_style\"") && state.editor.interpreter.problem == "" }, "it is in the source and on the canvas"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("confirm") && hasRow("Save") }, "and the row says it"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("icons =") && !source("ui_default") }, "one undo takes both out"),
 }
