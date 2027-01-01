@@ -10,7 +10,7 @@
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
 //     odin run tool/test -- --check-goldens    what --update-goldens would change: draws the pages again and tells, for each stored picture, the share of pixels that differ; the stored pictures are kept
-//     odin run tool/test -- --captures-only    only the window captures of every library, or of the libraries named after it (`--captures-only gaussian_splats`, raylib and Karl2D, on Windows Karl2D GL too, about 11 minutes for all before the GL pass); with --update-goldens it writes them again
+//     odin run tool/test -- --captures-only    only the window captures of every library, or of the libraries named after it (`--captures-only gaussian_splats`, raylib and Karl2D, on Windows Karl2D GL too, about 18 minutes for all before the GL pass); with --update-goldens it writes them again
 //     odin run tool/test -- immediate_ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run

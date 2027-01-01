@@ -13,6 +13,8 @@
 //   odin run demo_kit/tool/captures -- --monitor dell    the windows open on the display whose name holds "dell" (without regard to case)
 //   odin run demo_kit/tool/captures -- --vector-text slug immediate_ui    the text is drawn by the font library (odin_utilities/font) with that method (slug or scanline); the pictures are in captures/raylib_slug and so on
 //
+//   odin run demo_kit/tool/captures -- --jobs 1          one library at a time (two are run side by side, so the lines come in the order the libraries finish)
+//
 // The display: --monitor, else the environment variable DEMO_MONITOR, else `monitor` in demo_kit/test_settings.txt (a local file, git ignored: write the name of the
 // display your pictures are tested on once). With several displays connected and none named the tool stops (`any` says that the system may choose); it also stops when it was
 // built in a checkout that is gone, where that file cannot be read any more. The window is moved there and its drawing area is made exactly the size the demo asked for, whatever the scaling of that display
@@ -27,7 +29,10 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:sync"
 import "core:testing"
+import "core:thread"
+import "core:time"
 import "../../../karl2d"
 import kit "../.."
 import pcap "../../../process_capture"
@@ -45,6 +50,23 @@ Result :: struct {
     display: string,                    // where the window was: "<display name>, scale 1.00, window 1280 x 720"
 }
 
+// Libraries run side by side. Every run compiles a program and draws in a window, so two already keep a computer busy that others work on too.
+MAX_JOBS :: 2
+
+// The libraries of a run; the workers take the next one until none is left
+Queue :: struct {
+    libraries: []string,
+    karl2d: bool,
+    gl: bool,
+    update: bool,
+    vector_text: string,
+    run: proc(queue: ^Queue, index: int),       // runs libraries[index]; a field so that a test can count instead
+    next: int,                                  // atomic
+    lock: sync.Mutex,                           // for what follows, and for printing: the lines of a library stay together
+    failed: bool,                               // a picture changed or a program failed
+    created: bool,                              // a new picture was written
+}
+
 main :: proc() {
     libraries: [dynamic]string
     karl2d: bool
@@ -53,6 +75,7 @@ main :: proc() {
     allow_new: bool
     all: bool
     monitor: string
+    jobs: int = MAX_JOBS
     vector_text: string                 // "slug" or "scanline": the text is drawn by the font library (the pictures are stored apart)
     arguments: []string = os.args[1:]
     for index := 0; index < len(arguments); index += 1 {
@@ -65,6 +88,14 @@ main :: proc() {
                 os.exit(2)
             }
             monitor = arguments[index]
+        case "--jobs":
+            index += 1
+            value, is_number := strconv.parse_int(arguments[index] if index < len(arguments) else "")
+            if !is_number || value < 1 || value > MAX_JOBS {
+                fmt.eprintfln("captures: --jobs wants a number from 1 to %d", MAX_JOBS)
+                os.exit(2)
+            }
+            jobs = value
         case "--vector-text":
             index += 1
             if index >= len(arguments) || (arguments[index] != "slug" && arguments[index] != "scanline") {
@@ -83,7 +114,7 @@ main :: proc() {
         case "--allow-new":
             allow_new = true
         case "--help", "-h":
-            fmt.println("captures [--karl2d] [--gl] [--vector-text slug|scanline] [--update] [--allow-new] [--all] [--monitor name] [library...]   (see the top of demo_kit/tool/captures/main.odin)")
+            fmt.println("captures [--karl2d] [--gl] [--vector-text slug|scanline] [--update] [--allow-new] [--all] [--jobs 1|2] [--monitor name] [library...]   (see the top of demo_kit/tool/captures/main.odin)")
             return
         case:
             if strings.has_prefix(argument, "--") {
@@ -114,27 +145,9 @@ main :: proc() {
         fmt.eprintln("captures: no library with Capture steps found (run it from the odin_utilities folder)")
         os.exit(2)
     }
-    failed, created: bool
-    for library in libraries {
-        backends: [2]string = {"raylib", "karl2d"}
-        for backend in backends {
-            if backend == "karl2d" && !karl2d { continue }
-            if backend == "raylib" && gl { continue }
-            program: string = fmt.tprintf("%s/demo_%s", library, backend)
-            if !os.is_directory(program) { continue }
-            result: Result = run(library, backend, program, update, vector_text, gl && backend == "karl2d")
-            fmt.printfln("%-14s %-9s %d compared, %d new, %d failed%s%s", library, result.backend, result.compared, result.new_images, len(result.failures) + result.unlisted, fmt.tprintf("  on %s", result.display) if result.display != "" else "", fmt.tprintf("  ERROR: %s", result.error) if result.error != "" else "")
-            for failure in result.failures {
-                fmt.printfln("    %s", failure)
-            }
-            for check in result.checks {
-                fmt.printfln("    check failed on %s", check)
-            }
-            if result.unlisted > 0 { fmt.printfln("    and %d more", result.unlisted) }
-            if len(result.failures) > 0 || len(result.checks) > 0 || result.error != "" { failed = true }
-            if result.new_images > 0 && !update { created = true }
-        }
-    }
+    queue: Queue = {libraries = libraries[:], karl2d = karl2d, gl = gl, update = update, vector_text = vector_text, run = run_library}
+    queue_run(&queue, jobs)
+    failed, created: bool = queue.failed, queue.created
     switch {
     case failed:
         fmt.println("\nsome pictures changed (or a demo failed): look at the .actual.png files, fix the code or update the stored pictures (--update)")
@@ -144,6 +157,51 @@ main :: proc() {
         os.exit(2)
     }
     fmt.println("\nevery picture is as stored")
+}
+
+// Run every library, `jobs` at the same time
+queue_run :: proc(queue: ^Queue, jobs: int) {
+    workers: [MAX_JOBS]^thread.Thread
+    for &worker in workers[:clamp(jobs, 1, MAX_JOBS)] { worker = thread.create_and_start_with_data(queue, queue_worker) }
+    for worker in workers {
+        if worker == nil { continue }
+        thread.join(worker)
+        thread.destroy(worker)
+    }
+}
+
+queue_worker :: proc(data: rawptr) {
+    queue: ^Queue = cast(^Queue)data
+    for {
+        index: int = sync.atomic_add(&queue.next, 1)
+        if index >= len(queue.libraries) { return }
+        queue.run(queue, index)
+        free_all(context.temp_allocator)
+    }
+}
+
+// The demo programs of one library, one after the other (they share the library's folder), then its lines
+run_library :: proc(queue: ^Queue, index: int) {
+    library: string = queue.libraries[index]
+    results: [2]Result
+    count: int
+    for backend in ([2]string{"raylib", "karl2d"}) {
+        if backend == "karl2d" && !queue.karl2d { continue }
+        if backend == "raylib" && queue.gl { continue }
+        program: string = fmt.tprintf("%s/demo_%s", library, backend)
+        if !os.is_directory(program) { continue }
+        results[count] = run(library, index, backend, program, queue.update, queue.vector_text, queue.gl && backend == "karl2d")
+        count += 1
+    }
+    sync.mutex_guard(&queue.lock)
+    for result in results[:count] {
+        fmt.printfln("%-14s %-9s %d compared, %d new, %d failed%s%s", library, result.backend, result.compared, result.new_images, len(result.failures) + result.unlisted, fmt.tprintf("  on %s", result.display) if result.display != "" else "", fmt.tprintf("  ERROR: %s", result.error) if result.error != "" else "")
+        for failure in result.failures { fmt.printfln("    %s", failure) }
+        for check in result.checks { fmt.printfln("    check failed on %s", check) }
+        if result.unlisted > 0 { fmt.printfln("    and %d more", result.unlisted) }
+        if len(result.failures) > 0 || len(result.checks) > 0 || result.error != "" { queue.failed = true }
+        if result.new_images > 0 && !queue.update { queue.created = true }
+    }
 }
 
 // The folder of a library as it was typed (or completed by a shell): "spatial\\quadtree/" is spatial/quadtree
@@ -196,8 +254,8 @@ has_captures :: proc(library: string) -> bool {
     return false
 }
 
-// One demo program of one library: its output says how many pictures were compared and which failed.
-run :: proc(library: string, backend: string, program: string, update: bool, vector_text: string, gl: bool = false) -> (result: Result) {
+// One demo program of one library (`index`: its place in the list, for a file name of its own): its output says how many pictures were compared and which failed.
+run :: proc(library: string, index: int, backend: string, program: string, update: bool, vector_text: string, gl: bool = false) -> (result: Result) {
     result = {library = library, backend = "karl2d_gl" if gl else backend}
     command: [dynamic]string
     // every run builds to a file of its own: two runs at once (another agent, the push hook) wrote the same demo_raylib.exe into the
@@ -207,10 +265,10 @@ run :: proc(library: string, backend: string, program: string, update: bool, vec
         result.error = fmt.aprintf("no temporary folder: %v", temp_err)
         return
     }
-    out: string = fmt.tprintf("%s/captures_%d_%s.exe", temp, os.get_pid(), backend)
+    out: string = fmt.tprintf("%s/captures_%d_%d_%s.exe", temp, os.get_pid(), index, backend)
     defer {
         os.remove(out)
-        os.remove(fmt.tprintf("%s/captures_%d_%s.pdb", temp, os.get_pid(), backend))
+        os.remove(fmt.tprintf("%s/captures_%d_%d_%s.pdb", temp, os.get_pid(), index, backend))
     }
     append(&command, "odin", "run", program, fmt.tprintf("-out:%s", out), "-define:DEMO_TEST=true", "-define:DEMO_CAPTURE=true")
     if update { append(&command, "-define:DEMO_CAPTURE_UPDATE=true") }
@@ -343,4 +401,32 @@ test_a_script_beside_its_program_is_found_too :: proc(t: ^testing.T) {
     find_libraries(root, 1, &found)
     testing.expect_value(t, len(found), 2)
     for library in found { testing.expect(t, strings.has_suffix(library, "/group/both") || strings.has_suffix(library, "/alone"), library) }
+}
+
+@(test)
+test_every_library_runs_once_and_no_more_than_the_jobs_at_a_time :: proc(t: ^testing.T) {
+    Counter :: struct {
+        using queue: Queue,
+        runs: [9]int,
+        now: int,
+        most: int,
+    }
+    for jobs in 1..=MAX_JOBS {
+        counter: Counter
+        names: [9]string
+        counter.libraries = names[:]
+        counter.run = proc(queue: ^Queue, index: int) {
+            counter: ^Counter = cast(^Counter)queue     // the queue is its first field
+            if sync.mutex_guard(&queue.lock) {
+                counter.runs[index] += 1
+                counter.now += 1
+                counter.most = max(counter.most, counter.now)
+            }
+            time.sleep(5 * time.Millisecond)
+            if sync.mutex_guard(&queue.lock) { counter.now -= 1 }
+        }
+        queue_run(&counter.queue, jobs)
+        for runs in counter.runs { testing.expect_value(t, runs, 1) }
+        testing.expect(t, counter.most <= jobs, "more at a time than asked for")
+    }
 }

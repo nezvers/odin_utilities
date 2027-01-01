@@ -12,8 +12,25 @@ import win "core:sys/windows"
 
 DEMO_ON_TOP :: #config(DEMO_ON_TOP, false)
 
+foreign import kernel32 "system:Kernel32.lib"
+
+// Not in core:sys/windows
+@(private = "file", default_calling_convention = "system")
+foreign kernel32 {
+    CreateMutexW :: proc(attributes: rawptr, initial_owner: win.BOOL, name: cstring16) -> win.HANDLE ---
+    ReleaseMutex :: proc(mutex: win.HANDLE) -> win.BOOL ---
+}
+
+// Held from PassiveWindowBegin to PassiveWindowEnd by one test program of the computer at a time: a second one that opened its window in between would remember the window of
+// the first as the focused one and hand the focus to it at the end, away from the person.
+@(private = "file")
+opening: win.HANDLE
+
 // The window that has the focus now
 PassiveWindowBegin :: proc() -> rawptr {
+    opening = CreateMutexW(nil, false, win.L("odin_utilities_demo_test_window"))
+    // a program that ended in between gives it up by itself; after the time limit the run goes on, a focus that may be lost is better than no test
+    if opening != nil { win.WaitForSingleObject(opening, 20_000) }
     return rawptr(win.GetForegroundWindow())
 }
 
@@ -45,6 +62,11 @@ PassiveWindowEnd :: proc(previous: rawptr) {
     if previous != nil {
         win.SetForegroundWindow(win.HWND(previous))
         kept = win.GetForegroundWindow() == win.HWND(previous)
+    }
+    if opening != nil {
+        ReleaseMutex(opening)
+        win.CloseHandle(opening)
+        opening = nil
     }
     fmt.printfln("[DEMO TEST] window made passive (%d)%s, focus %s", search.count, ", behind the others" if search.behind else "", "given back" if kept else "NOT given back")
 }
