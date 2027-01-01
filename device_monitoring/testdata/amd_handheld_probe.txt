@@ -1,0 +1,81 @@
+##uptime
+3667.49 27442.56
+##stat
+cpu  129075 1125 61338 2744258 3173 22282 9657 0 0 0
+##mem
+MemTotal:       15153340 kB
+MemFree:        10022852 kB
+MemAvailable:   13148456 kB
+Buffers:          257344 kB
+Cached:          3171712 kB
+SwapCached:            0 kB
+Active:          1176952 kB
+Inactive:        3301852 kB
+Active(anon):    1176952 kB
+Inactive(anon):        0 kB
+Active(file):          0 kB
+Inactive(file):  3301852 kB
+Unevictable:       33176 kB
+Mlocked:           33176 kB
+SwapTotal:       8625144 kB
+SwapFree:        8625144 kB
+Zswap:                 0 kB
+Zswapped:              0 kB
+Dirty:              4100 kB
+Writeback:             0 kB
+AnonPages:       1081580 kB
+Mapped:           577344 kB
+Shmem:            114956 kB
+KReclaimable:     153596 kB
+Slab:             282640 kB
+SReclaimable:     153596 kB
+SUnreclaim:       129044 kB
+KernelStack:       10592 kB
+PageTables:        19872 kB
+SecPageTables:         0 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:    16201812 kB
+Committed_AS:    5176324 kB
+VmallocTotal:   34359738367 kB
+VmallocUsed:       96652 kB
+VmallocChunk:          0 kB
+Percpu:             5472 kB
+HardwareCorrupted:     0 kB
+AnonHugePages:    587776 kB
+ShmemHugePages:        0 kB
+ShmemPmdMapped:        0 kB
+FileHugePages:    106496 kB
+FilePmdMapped:     34816 kB
+CmaTotal:              0 kB
+CmaFree:               0 kB
+Unaccepted:            0 kB
+Balloon:               0 kB
+GPUActive:         71584 kB
+GPUReclaim:        45468 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+HugePages_Surp:        0
+Hugepagesize:       2048 kB
+Hugetlb:               0 kB
+DirectMap4k:      292728 kB
+DirectMap2M:    10035200 kB
+DirectMap1G:     5242880 kB
+##load
+0.26 0.57 0.68 1/664 7681
+##thermal
+54000
+##dumpsys
+##power
+/sys/class/power_supply/BAT1/capacity:98
+/sys/class/power_supply/BAT1/status:Not charging
+##cpufreq
+/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq:2424703
+/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq:3501250
+##gpu
+/sys/class/drm/card0/device/gpu_busy_percent:0
+/sys/class/drm/card0/device/pp_dpm_sclk:0: 200Mhz *
+/sys/class/drm/card0/device/pp_dpm_sclk:1: 1100Mhz 
+/sys/class/drm/card0/device/pp_dpm_sclk:2: 1600Mhz 

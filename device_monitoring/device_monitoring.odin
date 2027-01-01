@@ -34,6 +34,7 @@ Field :: enum u8 {
     CPU_FREQUENCY,          // `cpu_mhz` and `cpu_max_mhz` of the first processor
     GPU_LOAD,               // `gpu_percent`
     GPU_FREQUENCY,          // `gpu_mhz`
+    THERMAL_STATUS,         // `thermal_status`
 }
 Fields :: bit_set[Field]
 
@@ -63,6 +64,7 @@ Sample :: struct {
     cpu_max_mhz: f32,
     gpu_percent: f32,
     gpu_mhz: f32,
+    thermal_status: int,            // Android's own verdict (0 none, 1 light, 2 moderate, 3 severe, ...): what the system does against heat, readable without root
 }
 
 // --- Parsers ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -213,6 +215,19 @@ ParseCpuFrequency :: proc(text: string, sample: ^Sample) {
     if .CPU_FREQUENCY in sample.known && sample.cpu_max_mhz <= 0 { sample.known -= {.CPU_FREQUENCY} }
 }
 
+// "Thermal Status: 2" from `dumpsys thermalservice`
+ParseThermalStatus :: proc(text: string, sample: ^Sample) {
+    remaining: string = text
+    for line in strings.split_lines_iterator(&remaining) {
+        trimmed: string = strings.trim_space(line)
+        PREFIX :: "Thermal Status:"
+        if !strings.has_prefix(trimmed, PREFIX) { continue }
+        number, ok := strconv.parse_int(strings.trim_space(trimmed[len(PREFIX):]))
+        if ok && number >= 0 { sample.thermal_status = number; sample.known += {.THERMAL_STATUS} }
+        return
+    }
+}
+
 // The graphics chip where the system says, whatever it is called: AMD (`gpu_busy_percent`, `pp_dpm_sclk` with a `*` at the clock in use), Qualcomm (`gpu_busy_percentage`,
 // `gpuclk` in Hz), a devfreq node (`cur_freq` in Hz). Lines are "<path>:<value>" of `grep -H .`. Not seen on a real device by this library yet: the test phone keeps all of
 // these from its shell (SELinux), so the parser is tried on text of the formats only.
@@ -267,6 +282,7 @@ PROBE_SCRIPT :: "echo '##uptime'; cat /proc/uptime; " +
     "echo '##power'; grep -H . /sys/class/power_supply/BAT*/capacity /sys/class/power_supply/BAT*/status 2>/dev/null; " +
     "echo '##cpufreq'; grep -H . /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null; " +
     "echo '##gpu'; grep -H . /sys/class/drm/card*/device/gpu_busy_percent /sys/class/drm/card*/device/pp_dpm_sclk /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage /sys/class/kgsl/kgsl-3d0/gpuclk /sys/class/devfreq/*mali*/cur_freq /sys/class/devfreq/*gpu*/cur_freq 2>/dev/null; " +
+    "echo '##thermalstatus'; dumpsys thermalservice 2>/dev/null | grep -m1 'Thermal Status'; " +
     "true"       // the exit code of the last command is the one adb gives back: a phone without sysfs batteries (grep finds no file) would count as a failed run
 
 // The text that PROBE_SCRIPT printed as a sample
@@ -295,6 +311,8 @@ ParseProbe :: proc(text: string, time_s: f64 = 0) -> Sample {
             ParseCpuFrequency(body, sample)
         case "gpu":
             ParseGpu(body, sample)
+        case "thermalstatus":
+            ParseThermalStatus(body, sample)
         }
     }
     offset: int
@@ -397,6 +415,8 @@ HistoryAdd :: proc(history: ^History, sample: Sample) -> (events: Events) {
     if .MEMORY in sample.known && f32(sample.memory_available_kb) < history.limits.memory_low_share * f32(sample.memory_total_kb) { events += {.MEMORY_LOW} }
     // low frequency alone is the governor saving power: it counts only while the processor is busy
     if history.limits.throttled_share > 0 && .CPU_FREQUENCY in sample.known && .CPU_PERCENT in added.known && added.cpu_percent >= history.limits.throttled_busy_percent && sample.cpu_mhz < history.limits.throttled_share * sample.cpu_max_mhz { events += {.THROTTLED} }
+    // the system itself says it holds the device back (moderate or worse), busy or not
+    if history.limits.throttled_share > 0 && .THERMAL_STATUS in sample.known && sample.thermal_status >= 2 { events += {.THROTTLED} }
 
     historyExtremes(history, added)
     history.samples[history.head] = added
@@ -555,6 +575,7 @@ SampleText :: proc(sample: Sample, buffer: []u8) -> string {
     if .GPU_LOAD in sample.known { fmt.sbprintf(&builder, "gpu %.0f %%", sample.gpu_percent) }
     if .GPU_FREQUENCY in sample.known { fmt.sbprintf(&builder, " %.0f MHz", sample.gpu_mhz) }
     if .GPU_LOAD in sample.known || .GPU_FREQUENCY in sample.known { strings.write_string(&builder, "   ") }
+    if .THERMAL_STATUS in sample.known && sample.thermal_status > 0 { fmt.sbprintf(&builder, "thermal status %d   ", sample.thermal_status) }
     if .TEMPERATURE in sample.known { fmt.sbprintf(&builder, "%.1f C   ", sample.temperature_c) }
     if .BATTERY in sample.known { fmt.sbprintf(&builder, "battery %.0f %%%s", sample.battery_percent, " (charging)" if sample.charging == .CHARGING else "") }
     if .BATTERY_TEMPERATURE in sample.known { fmt.sbprintf(&builder, " %.1f C", sample.battery_temperature_c) }

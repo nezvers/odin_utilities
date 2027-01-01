@@ -342,3 +342,35 @@ test_a_hot_simulated_device_is_throttled_and_its_frequency_survives_the_probe_te
     testing.expect(t, ok && .CPU_FREQUENCY in last.known && last.cpu_mhz < last.cpu_max_mhz)
     testing.expect(t, .GPU_LOAD in last.known)
 }
+
+// What PROBE_SCRIPT printed on a real AMD handheld (Linux, GPU through amdgpu): the formats are those of the machine, not of a guess
+AMD_HANDHELD_PROBE :: #load("testdata/amd_handheld_probe.txt", string)
+
+@(test)
+test_the_probe_text_of_a_real_amd_handheld_gives_clock_and_graphics_numbers :: proc(t: ^testing.T) {
+    sample: Sample = ParseProbe(AMD_HANDHELD_PROBE)
+    testing.expect(t, .CPU_FREQUENCY in sample.known)
+    testing.expect_value(t, sample.cpu_max_mhz, f32(3501.25))
+    testing.expect(t, sample.cpu_mhz > 0 && sample.cpu_mhz <= sample.cpu_max_mhz)
+    testing.expect(t, .GPU_LOAD in sample.known)
+    testing.expect_value(t, sample.gpu_percent, f32(0))
+    testing.expect(t, .GPU_FREQUENCY in sample.known)
+    testing.expect_value(t, sample.gpu_mhz, f32(200))      // the starred line of pp_dpm_sclk
+    testing.expect(t, .BATTERY in sample.known && .TEMPERATURE in sample.known && .MEMORY in sample.known)
+}
+
+@(test)
+test_the_thermal_status_of_android_is_read_and_moderate_is_throttled :: proc(t: ^testing.T) {
+    sample: Sample
+    ParseThermalStatus("Thermal Status: 0\n", &sample)
+    testing.expect(t, .THERMAL_STATUS in sample.known && sample.thermal_status == 0)
+    buffer: [4]Sample
+    history: History
+    HistoryInit(&history, buffer[:], LIMITS_DEFAULT)
+    calm: Events = HistoryAdd(&history, {known = {.THERMAL_STATUS}, thermal_status = 1})
+    testing.expect(t, .THROTTLED not_in calm)
+    held: Events = HistoryAdd(&history, {known = {.THERMAL_STATUS}, thermal_status = 2})
+    testing.expect(t, .THROTTLED in held)
+    parsed: Sample = ParseProbe("##thermalstatus\nThermal Status: 3\n")
+    testing.expect_value(t, parsed.thermal_status, 3)
+}
