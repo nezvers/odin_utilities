@@ -57,7 +57,7 @@ test_values_round_trip_exactly :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_bytes_are_little_endian_on_any_machine :: proc(t: ^testing.T) {
+test_device_bytes_are_little_endian_on_any_machine :: proc(t: ^testing.T) {
     buffer: [8]byte
     writer: Writer
     WriterInit(&writer, buffer[:])

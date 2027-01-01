@@ -5,7 +5,7 @@ import "core:os"
 import "core:testing"
 
 @(test)
-DirsMakeTest :: proc(t: ^testing.T) {
+test_device_folders_are_made_one_level_at_a_time :: proc(t: ^testing.T) {
     temp, temp_error := os.temp_dir(context.temp_allocator)
     testing.expect_value(t, temp_error, nil)
     root: string = os.join_path({temp, "odin_utilities_make_directories_test"}, context.temp_allocator) or_else ""

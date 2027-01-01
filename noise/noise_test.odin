@@ -33,7 +33,7 @@ close :: proc(a, b: f32, limit: f32 = 2e-4) -> bool {
 
 // Every node kind in every configuration the reference was asked for gives its values
 @(test)
-test_the_values_of_the_reference :: proc(t: ^testing.T) {
+test_device_the_values_of_the_reference :: proc(t: ^testing.T) {
     nodes: [32]Node
     tree: Noise
     for c in GOLDEN_CASES {
