@@ -226,9 +226,9 @@ test_every_widget_lives_with_any_number :: proc(t: ^testing.T) {
 @(private = "file")
 FIELDS_WRITE :: #config(FIELDS_WRITE, "")
 
-// A new field for each pointer and each list of every widget: the source names it in the right form, the canvas can show it, and it is one step
+// A new field for each pointer, each list and each plain value of every widget: the source names it in the right form, the canvas can show it, and it is one step
 @(test)
-test_every_pointer_can_get_a_new_field :: proc(t: ^testing.T) {
+test_every_pointer_and_value_can_get_a_new_field :: proc(t: ^testing.T) {
     project: Project
     defer ProjectFree(&project)
     document: ^Document = ProjectAdd(&project, "fields.odin", "package fields\nimport ui \"../..\"\nState :: struct {\n}\n//ui:layout\nL :: proc(ctx: ^ui.Context, s: ^State) {\n    if ui.UiContainer(ctx, \"all\") {}\n}\n")
@@ -241,14 +241,15 @@ test_every_pointer_can_get_a_new_field :: proc(t: ^testing.T) {
             inserted: bool
             for place in 1 ..< ArgumentCount(&entry) {
                 about: Argument = ArgumentAt(&entry, place)
-                if about.ignored || about.name == "style" || about.name == "base" || !argumentPoints(about) { continue }
+                if about.ignored || about.name == "style" || about.name == "base" || !(argumentPoints(about) || argumentReads(about)) { continue }
                 if !inserted { testing.expect_value(t, ElementInsert(&project, document, &history, "L", NodePath(document, LayoutFind(document, "L"), "all"), NODE_NONE, entry.name), StructureError.NONE) }
                 inserted = true
                 node: int = NODE_NONE
                 for &candidate, i in document.nodes { if candidate.procedure == entry.name { node = i } }
                 before: string = strings.clone(document.source, context.temp_allocator)
                 steps: int = history.done
-                testing.expectf(t, ArgumentFieldAdd(&project, document, &history, "L", node, place) == .NONE, "%s %s", entry.name, about.name)
+                _, error := ArgumentFieldAdd(&project, document, &history, "L", node, place)
+                testing.expectf(t, error == .NONE, "%s %s: %v", entry.name, about.name, error)
                 for patch in history.patches[steps + 1:history.done] { testing.expect(t, patch.joined, entry.name) }
                 after: string = strings.clone(document.source, context.temp_allocator)
                 for history.done > steps { Undo(document, &history) }
@@ -259,7 +260,7 @@ test_every_pointer_can_get_a_new_field :: proc(t: ^testing.T) {
             }
         }
     }
-    testing.expect(t, made > 35)
+    testing.expect(t, made > 100)
     if FIELDS_WRITE != "" { testing.expect(t, os.write_entire_file(FIELDS_WRITE, transmute([]u8)document.source) == nil) }
     fieldsRun(t, &project)
 }
@@ -328,6 +329,9 @@ test_the_fields_that_fit_an_argument :: proc(t: ^testing.T) {
     testing.expect_value(t, fitting(document, "UiDropdown", "options"), "s.names s.more[:] s.grown[:]")
     testing.expect_value(t, fitting(document, "UiDateField", "date"), "&s.day")
     testing.expect_value(t, fitting(document, "UiTextField", "buffer"), "")
+    testing.expect_value(t, fitting(document, "UiButton", "disabled"), "s.bold s.italic")
+    testing.expect_value(t, fitting(document, "UiSlider", "maximum"), "s.size")
+    testing.expect_value(t, fitting(document, "UiSlider", "format"), "")
     // the names
     first: int = LayoutFind(document, "L").root
     first = document.nodes[first].first_child
@@ -338,8 +342,16 @@ test_the_fields_that_fit_an_argument :: proc(t: ^testing.T) {
     email: ^Node = &document.nodes[NodePath(document, LayoutFind(document, "L"), "email")]
     testing.expect_value(t, fieldNameFor(email, ArgumentAt(procedureFind("UiTextField"), 2)), "email")
     testing.expect_value(t, fieldNameFor(email, ArgumentAt(procedureFind("UiTextField"), 3)), "email_length")
-    testing.expect_value(t, ArgumentFieldAdd(&project, document, &history, "L", first, 3), StructureError.NONE)
+    _, error := ArgumentFieldAdd(&project, document, &history, "L", first, 3)
+    testing.expect_value(t, error, StructureError.NONE)
     testing.expect(t, strings.contains(document.source, "    bold_text_checked: bool,\n}") && strings.contains(document.source, `"Bold text##2", checked = &s.bold_text_checked)`), document.source)
-    // a text is no pointer
-    testing.expect_value(t, ArgumentFieldAdd(&project, document, &history, "L", first, 2), StructureError.NOT_POSSIBLE)
+    // a value is read, not pointed at
+    _, error = ArgumentFieldAdd(&project, document, &history, "L", first, 2)
+    testing.expect(t, error == .NONE && strings.contains(document.source, "    bold_text_shortcut: string,\n}") && strings.contains(document.source, "shortcut = s.bold_text_shortcut"), document.source)
+    _, error = ArgumentFieldAdd(&project, document, &history, "L", first, 1)
+    testing.expect_value(t, error, StructureError.NOT_POSSIBLE)
+    // and is written out again as it was
+    for pair in ([]struct { value: Value, type: typeid, text: string }{{true, bool, "true"}, {nil, bool, "false"}, {f64(0.25), f32, "0.25"}, {f64(3), int, "3"}, {"a \"b\"", string, `"a \"b\""`}, {nil, string, `""`}, {nil, int, "0"}}) {
+        testing.expect_value(t, valueText(pair.value, {type = pair.type}), pair.text)
+    }
 }

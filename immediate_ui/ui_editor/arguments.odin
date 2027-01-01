@@ -227,6 +227,7 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, about: Argum
         }
         return
     }
+    if argumentReads(about) && editor.argument_typed != typed && valueRow(editor, ctx, title, node, about, value, source) { return }
     // typed as source: chosen with the button of the row, or because it is no plain value
     info: ^runtime.Type_Info = reflect.type_info_base(type_info_of(about.type))
     data: [8]u64
@@ -255,7 +256,7 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, about: Argum
     if !plain || editor.argument_typed == typed {
         if row(ctx, title) {
             argumentTyped(editor, ctx, about, source)
-            argumentMark(editor, ctx, about, value != nil, false)
+            argumentMark(editor, ctx, about, value != nil, argumentReads(about) && editor.argument_typed != typed, true)
         }
         return
     }
@@ -375,27 +376,40 @@ argumentTyped :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, source
     if submitted && strings.trim_space(text) != "" && text != source { RequestArgument(editor, about.place, about.name, text) }
 }
 
-// The end of a row: `=` to type the source instead (a field of the state), and the way back to the default. `filled`: the control takes the row up to here.
 @(private)
-argumentMark :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, given: bool, typing: bool, filled: bool = false) {
+argumentTypeStart :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument) {
+    editor.argument_typed = ui.UiId(ctx, ui.UiFormat(ctx, "##source_%s", about.name))
+    editor.argument_focused = false
+}
+
+// The end of a row: `=` for a field of the state or typed source, and the way back to the default. `filled`: the control takes the row up to here; `bound`: it is the list of the fields.
+@(private)
+argumentMark :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, given: bool, typing: bool, filled: bool = false, bound: bool = false) {
+    quiet: bool = editor.argument_fields != 0        // the list of the fields is open: a tooltip would cover it
     // a text and a source do too
     if typing && !filled && about.type != string { ui.UiSpacer(ctx) }
     if typing {
         if ui.UiButton(ctx, ui.UiFormat(ctx, "=##type_%s", about.name), {{}, ui.Fixed(20)}, style = &MARK_SHARED) {
-            editor.argument_typed = ui.UiId(ctx, ui.UiFormat(ctx, "##source_%s", about.name))
-            editor.argument_focused = false
+            // a value that is no field of the state yet: first the list of them, with typing at its end
+            list: ui.Id = ui.UiId(ctx, ui.UiFormat(ctx, "##field_%s", about.name))
+            if argumentReads(about) && !bound {
+                editor.argument_fields = list
+                ui.UiOpenSet(ctx, list, true)
+            } else {
+                argumentTypeStart(editor, ctx, about)
+            }
         }
-        ui.UiTooltip(ctx, "Type Odin source instead, such as a field of the state")
+        if !quiet { ui.UiTooltip(ctx, "Take a field of the state, or type Odin source" if argumentReads(about) && !bound else "Type Odin source instead") }
     }
     if argumentMixed(editor, about) {
         ui.UiText(ctx, "mixed", "mixed", &MARK_TEXT)
-        ui.UiTooltip(ctx, "The selected elements have different values here. A change gives all of them the same")
+        if !quiet { ui.UiTooltip(ctx, "The selected elements have different values here. A change gives all of them the same") }
         if !given { return }
     }
     if !about.optional { return }
     if given {
         if ui.UiButton(ctx, ui.UiFormat(ctx, "reset##argument_%s", about.name), {{}, ui.Fixed(20)}, style = &MARK_OWN) { RequestArgumentReset(editor, about.name) }
-        ui.UiTooltip(ctx, "Given by the call. Click to leave it out, so the widget takes its default")
+        if !quiet { ui.UiTooltip(ctx, "Given by the call. Click to leave it out, so the widget takes its default") }
     } else {
         ui.UiText(ctx, "origin", "default", &MARK_TEXT)
     }

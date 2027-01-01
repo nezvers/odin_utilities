@@ -120,6 +120,7 @@ Editor :: struct {
     command: Command,
     argument_typed: ui.Id,              // the argument that is typed as source though it has a control
     argument_focused: bool,             // its field got the keys
+    argument_fields: ui.Id,             // the list of the fields of the state that was opened for a plain value
     number_raw: f32,                    // of the number that is dragged, between two steps
     number_held: ui.Id,                 // the one that was pressed last
     number_press: f32,                  // where the pointer went down on it
@@ -644,7 +645,14 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .ARGUMENT, .ARGUMENT_RESET:
         error = argumentApplyAll(editor, document, history, node, nodes, &edit)
     case .ARGUMENT_FIELD:
-        error = ArgumentFieldAdd(&editor.project, document, history, layout_name, node, edit.place)
+        before_all: int = history.done
+        edit.text, error = ArgumentFieldAdd(&editor.project, document, history, layout_name, node, edit.place)
+        if error == .NONE && len(nodes) > 1 {
+            // the others that are selected read the same one
+            edit.kind = .ARGUMENT
+            error = argumentApplyAll(editor, document, history, node, nodes, &edit)
+            if error != .NONE { for history.done > before_all { Undo(document, history) } } else { stepJoin(history, before_all) }
+        }
     case .RENAME:
         error = NodeRename(document, history, node, edit.text)
     case .MOVE:
