@@ -73,6 +73,15 @@ UiIsOpen :: proc(ctx: ^Context, id: Id) -> bool {
     return state != nil && state.open
 }
 
+// Opens or closes the section of a header (or a menu inside of another menu) from the program, also before it was declared the first time: `default_open` does not count then.
+// Returns how it was; `known` is false when it was not declared yet.
+UiOpenSet :: proc(ctx: ^Context, id: Id, open: bool) -> (before: bool, known: bool) {
+    state: ^WidgetState = stateGet(ctx, id)
+    before, known = state.open, state.initialized
+    state.initialized, state.open = true, open
+    return
+}
+
 // The id that the widgets in the body of a header (or a menu popup) are scoped by: UiIdPath cannot name it, it is not a widget
 UiBodyId :: proc(header: Id) -> Id {
     return IdFromString("body", header)

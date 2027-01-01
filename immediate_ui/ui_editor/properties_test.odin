@@ -353,6 +353,71 @@ test_a_hidden_element_can_be_shown :: proc(t: ^testing.T) {
     testing.expect(t, !on)
 }
 
+@(private = "file")
+CLOSED :: `package p
+import ui_audio "utilities:immediate_ui/widgets/audio"
+S :: struct { a: bool, folded: bool }
+//ui:layout
+L :: proc(ctx: ^ui.Context, s: ^S) {
+    if ui.UiMenuBar(ctx) {
+        if ui.UiMenu(ctx, "File") {
+            ui.UiText(ctx, "open", "open")
+            if ui.UiMenu(ctx, "Recent", false) { ui.UiText(ctx, "recent", "recent") }
+        }
+    }
+    if ui.UiCollapsing(ctx, "Outer") {
+        ui.UiText(ctx, "outer", "outer")
+        if ui.UiCollapsing(ctx, "Inner") { if s.a { ui.UiText(ctx, "inner", "inner") } }
+    }
+    if ui.UiCollapsing(ctx, "Ready", true) { ui.UiText(ctx, "ready", "ready") }
+    if ui_audio.UiDeviceCard(ctx, "card", {title = "Card", folded = &s.folded}) { ui.UiText(ctx, "body", "body") }
+}
+`
+
+// A closed section or menu around the element opens for it, and is closed again when it is not selected any more
+@(test)
+test_what_a_closed_section_holds_can_be_shown :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(CLOSED, "L")
+    defer benchFree(bench)
+    StateSet(&bench.interpreter, "folded", true)
+    there :: proc(bench: ^Bench, label: string) -> string {
+        bench.interpreter.forced = NODE_NONE
+        for &node, i in bench.document.nodes {
+            if label != "" && (node.kind == .WIDGET || node.kind == .CONTAINER) && node.name == label { bench.interpreter.forced = i }
+        }
+        show(bench)
+        list: [dynamic]string = make([dynamic]string, context.temp_allocator)
+        for word in ([]string{"open", "recent", "outer", "inner", "ready", "body"}) {
+            for element in bench.ctx.elements[:bench.ctx.element_count] { if element.is_text && element.text.text == word { append(&list, word) } }
+        }
+        return strings.join(list[:], ",", context.temp_allocator)
+    }
+    hidden :: proc(bench: ^Bench) -> string {
+        return bench.document.nodes[bench.interpreter.forced_hidden].name if bench.interpreter.forced_hidden != NODE_NONE else ""
+    }
+    // the first frame too: a section that starts open is not closed by it
+    testing.expect_value(t, there(bench, "ready"), "ready")
+    testing.expect_value(t, hidden(bench), "")
+    testing.expect_value(t, there(bench, "outer"), "outer,ready")
+    testing.expect_value(t, hidden(bench), "Outer")
+    testing.expect_value(t, there(bench, "inner"), "outer,inner,ready")
+    testing.expect_value(t, hidden(bench), "Outer")
+    testing.expect_value(t, there(bench, "Inner"), "outer,ready")
+    testing.expect_value(t, there(bench, "Outer"), "ready")
+    testing.expect_value(t, there(bench, "open"), "open,ready")
+    testing.expect_value(t, hidden(bench), "File")
+    // also in a menu that is switched off
+    testing.expect_value(t, there(bench, "recent"), "open,recent,ready")
+    testing.expect_value(t, there(bench, "body"), "ready,body")
+    testing.expect_value(t, hidden(bench), "card")
+    folded, _ := bench.interpreter.state["folded"].(bool)
+    testing.expect(t, folded, "the value stays")
+    testing.expect_value(t, there(bench, ""), "ready")
+    testing.expect_value(t, bench.ctx.open_menu, ui.Id(0))
+    testing.expect_value(t, len(bench.interpreter.opened), 1)
+    testing.expect_value(t, bench.interpreter.problem, "")
+}
+
 @(test)
 test_a_property_is_set_reset_and_set_to_zero :: proc(t: ^testing.T) {
     bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
