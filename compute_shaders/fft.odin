@@ -5,7 +5,7 @@ package compute
 // (`FFT_MAX` points of 8 bytes must fit in the adapter's workgroup memory: 2 048 points in the 16 KB every adapter has). In place,
 // natural order, interleaved complex f32 (`[2]f32`), the conventions of FFTW and the audio DSP library: forward is exp(-2 pi i n k / N),
 // neither direction scales. The twiddles come from a table made on the CPU in f64, so they are exact to f32 (the shader's `sin` and
-// `cos` are not). The first version is radix 2 with a bit reversal on load; radix 4 and 8 passes are next (`TODO.md`).
+// `cos` are not). Two stages run as one radix 4 pass (four values in registers, one barrier), plus a radix 2 pass when log2 n is odd; the bit reversal is done into shared memory while loading.
 
 import "core:math"
 
@@ -99,6 +99,7 @@ struct Params { n: u32, log2n: u32, inverse: u32, pad: u32 }
 @group(0) @binding(1) var<storage, read> tw: array<vec2<f32>>;
 @group(0) @binding(2) var<storage, read> p: Params;
 var<workgroup> buf: array<vec2<f32>, 2048>;
+fn cmul(a: vec2<f32>, w: vec2<f32>) -> vec2<f32> { return vec2<f32>(a.x * w.x - a.y * w.y, a.x * w.y + a.y * w.x); }
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
     let t = lid.x;
@@ -106,10 +107,43 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid
     let base = wid.x * n;
     let sign = select(1.0, -1.0, p.inverse != 0u);
     for (var i = t; i < n; i += 256u) {
-        buf[i] = data[base + (reverseBits(i) >> (32u - p.log2n))];
+        buf[reverseBits(i) >> (32u - p.log2n)] = data[base + i];
     }
     workgroupBarrier();
-    for (var s = 0u; s < p.log2n; s++) {
+    // Two stages a pass: a group of four values j, j + m, j + 2m, j + 3m meets in both stages, so it is read once, both stages run in
+    // registers and it is written once, with one barrier instead of two.
+    var s = 0u;
+    for (; s + 1u < p.log2n; s += 2u) {
+        let m = 1u << s;
+        for (var g = t; g < n / 4u; g += 256u) {
+            let j = g & (m - 1u);
+            let i0 = ((g >> s) << (s + 2u)) + j;
+            let i1 = i0 + m;
+            let i2 = i1 + m;
+            let i3 = i2 + m;
+            let wa0 = tw[j * (n >> (s + 1u))];
+            let wb0 = tw[j * (n >> (s + 2u))];
+            let wb1 = tw[(j + m) * (n >> (s + 2u))];
+            let wa = vec2<f32>(wa0.x, wa0.y * sign);
+            let wc = vec2<f32>(wb0.x, wb0.y * sign);
+            let wd = vec2<f32>(wb1.x, wb1.y * sign);
+            let x0 = buf[i0];
+            let x1 = cmul(buf[i1], wa);
+            let x2 = buf[i2];
+            let x3 = cmul(buf[i3], wa);
+            let y0 = x0 + x1;
+            let y1 = x0 - x1;
+            let y2 = cmul(x2 + x3, wc);
+            let y3 = cmul(x2 - x3, wd);
+            buf[i0] = y0 + y2;
+            buf[i2] = y0 - y2;
+            buf[i1] = y1 + y3;
+            buf[i3] = y1 - y3;
+        }
+        workgroupBarrier();
+    }
+    if (s < p.log2n) {
+        // An odd number of stages leaves one of radix 2.
         let m = 1u << s;
         for (var k = t; k < n / 2u; k += 256u) {
             let j = k & (m - 1u);
@@ -118,8 +152,7 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid
             let w0 = tw[j * (n >> (s + 1u))];
             let w = vec2<f32>(w0.x, w0.y * sign);
             let a = buf[i0];
-            let b = buf[i1];
-            let c = vec2<f32>(b.x * w.x - b.y * w.y, b.x * w.y + b.y * w.x);
+            let c = cmul(buf[i1], w);
             buf[i0] = a + c;
             buf[i1] = a - c;
         }
