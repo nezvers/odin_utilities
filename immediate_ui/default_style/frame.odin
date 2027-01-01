@@ -75,22 +75,66 @@ FillFrame :: proc(painter: ^Painter, outer: ui.Rect, outer_radii: [4]f32, inner:
     }
 }
 
-// A box with a radius for each corner (they fit: ui.CornersFit) and a border with a width for each side
-BorderFrame :: proc(painter: ^Painter, rect: ui.Rect, radii: [4]f32, widths: ui.Padding, fill: ui.Color, border: ui.Color) {
+// FillFrame with a color for each side
+FillFrameSides :: proc(painter: ^Painter, outer: ui.Rect, outer_radii: [4]f32, inner: ui.Rect, inner_radii: [4]ui.Vec2, colors: [ui.PartEdge]ui.Color) {
+    if outer.z <= 0 || outer.w <= 0 { return }
+    right, bottom: f32 = inner.x + inner.z, inner.y + inner.w
+    widths: [ui.PartEdge]f32 = {.LEFT = inner.x - outer.x, .RIGHT = outer.x + outer.z - right, .TOP = inner.y - outer.y, .BOTTOM = outer.y + outer.w - bottom}
+    radii: [4]ui.Vec2 = cornersOf(outer_radii)
+    biggest: f32 = max(cornersBiggest(radii), cornersBiggest(inner_radii))
+    // two sides of different colors meet: on a slanted line
+    meets :: proc(widths: [ui.PartEdge]f32, colors: [ui.PartEdge]ui.Color, a: ui.PartEdge, b: ui.PartEdge) -> bool { return widths[a] > 0 && widths[b] > 0 && colors[a] != colors[b] }
+    left_top, top_right, right_bottom, bottom_left: bool = meets(widths, colors, .LEFT, .TOP), meets(widths, colors, .TOP, .RIGHT), meets(widths, colors, .RIGHT, .BOTTOM), meets(widths, colors, .BOTTOM, .LEFT)
+    smooth: bool = SmoothReady(painter)
+    if (biggest <= 0.5 && !left_top && !top_right && !right_bottom && !bottom_left) || (painter.fill_polygon == nil && !smooth) {
+        bars: [ui.PartEdge]ui.Rect = {
+            .TOP = {outer.x, outer.y, outer.z, widths[.TOP]},
+            .BOTTOM = {outer.x, bottom, outer.z, widths[.BOTTOM]},
+            .LEFT = {outer.x, inner.y, widths[.LEFT], inner.w},
+            .RIGHT = {right, inner.y, widths[.RIGHT], inner.w},
+        }
+        for bar, side in bars { if bar.z > 0 && bar.w > 0 && colors[side].a > 0 { painter.fill_rect(painter, bar, colors[side]) } }
+        return
+    }
+    steps: [ui.FRAME_SIDE_STEPS]ui.FrameStep
+    for side in ([4]ui.PartEdge{.LEFT, .TOP, .RIGHT, .BOTTOM}) {
+        if widths[side] <= 0 || colors[side].a == 0 { continue }
+        if smooth {
+            pixel: f32 = SmoothPixel(painter)
+            edge: []ui.FrameStep = ui.FrameSide(outer, radii, inner, inner_radii, side, ui.RoundedSegments(biggest / pixel), steps[:])
+            // a side goes over the ones that were drawn before it
+            over_start: bool = (side == .TOP && left_top) || (side == .RIGHT && top_right) || (side == .BOTTOM && right_bottom)
+            ui.AaFrameSide(smoothBegin(painter), edge, over_start, side == .BOTTOM && bottom_left, pixel)
+            smoothEnd(painter, colors[side])
+            continue
+        }
+        edge: []ui.FrameStep = ui.FrameSide(outer, radii, inner, inner_radii, side, ui.RoundedSegments(biggest), steps[:])
+        for i in 0 ..< len(edge) - 1 {
+            a, b: ^ui.FrameStep = &edge[i], &edge[i + 1]
+            across, back: ui.Vec2 = b.inside - a.outside, a.inside - b.outside
+            if abs(across.x * back.y - across.y * back.x) < 0.001 { continue }
+            quad: [4]ui.Vec2 = {a.outside, b.outside, b.inside, a.inside}
+            painter.fill_polygon(painter, quad[:], colors[side])
+        }
+    }
+}
+
+// A box with a radius for each corner (they fit: ui.CornersFit) and a border with a width for each side. `colors`: one for each side, in place of `border`
+BorderFrame :: proc(painter: ^Painter, rect: ui.Rect, radii: [4]f32, widths: ui.Padding, fill: ui.Color, border: ui.Color, colors: ^[ui.PartEdge]ui.Color = nil) {
     // a border is never thinner than a pixel of the screen, as in a browser: in a view that is zoomed out it would fall between two of them
     pixel: f32 = SmoothPixel(painter)
     sides: ui.Padding
     for width, i in ([4]f32{widths.left, widths.right, widths.top, widths.bottom}) {
         if width > 0 { (cast(^[4]f32)&sides)[i] = max(width, pixel) }
     }
-    if border.a == 0 || sides == {} {
+    if (border.a == 0 && colors == nil) || sides == {} {
         FillCorners(painter, rect, cornersOf(radii), fill)
         return
     }
     inner, corners := ui.CornersInside(rect, radii, sides)
     // the fill goes on under the border, as in CSS. What fades is one picture there: the fill must not be seen through the border
     if painter.fade == 0 { FillCorners(painter, rect, cornersOf(radii), fill) } else { FillCorners(painter, inner, corners, fill) }
-    FillFrame(painter, rect, radii, inner, corners, border)
+    if colors != nil { FillFrameSides(painter, rect, radii, inner, corners, colors^) } else { FillFrame(painter, rect, radii, inner, corners, border) }
 }
 
 // Shadow with a radius for each corner, and only around the box: one that lets through does not show it

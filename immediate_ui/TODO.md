@@ -179,7 +179,8 @@ Tick an item when it is done and verified (tests pass, committed).
 - [ ] (low) Lines of a row that wraps: placed in the middle or at the end instead of sharing the height (`align-content`), a gap of their own (`row-gap`), columns that wrap
 - [x] Text: line height, letter spacing, wrapping as part of the style
 - [x] Border width per side, radius per corner, opacity
-- [ ] (low) A color for each side of the border; a container that fades as one picture (needs a render target in the glue)
+- [x] A color for each side of the border
+- [ ] (low) A container that fades as one picture (needs a render target in the glue)
 - [x] A child that aligns itself (`align-self`, stretch)
 - [x] The time these features cost (5 % of a frame of 200 widgets) is won back: layout as fast as before them, sliders drawn 18 % faster, rows and columns declared 9 % faster
 

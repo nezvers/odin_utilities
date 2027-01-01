@@ -83,6 +83,9 @@ PartFields :: bit_set[PartField; u16]
 // A radius for each corner, in pixels. Two that do not fit on a side together are made smaller by the same share, as in CSS.
 PartCorners :: struct { left_top, right_top, right_bottom, left_bottom: f32 }
 
+// A paint for each side, in the order of Padding
+PartSides :: struct { left, right, top, bottom: Paint }
+
 BoxPaint :: struct {
     fill: Paint,
     border: Paint,
@@ -114,6 +117,7 @@ BoxStyle :: struct {
     radius: f32,                    // pixels, not set: the one of the theme, below zero: that much less than the one of the theme (a box inside of the border of another)
     border_widths: Padding,         // a width for each side, in place of `border_width` and `edges` (a side at zero has no border)
     radii: PartCorners,             // a radius for each corner, in place of `radius` (zero: sharp, below zero: as `radius`)
+    border_colors: PartSides,       // the sides of the border that have a color of their own, the others have `border` (without one they are not there). A border of a state is one for all sides
     shadow: f32,                    // strength, 1 is the shadow of a card
     opacity: f32,                   // of the box with everything in it, 0 to 1; not set: 1 (Layout.fade)
     states: [PartState]BoxPaint,    // the border of FOCUS is the ring outside of the box; without one only the outer box of a widget has a ring
@@ -288,7 +292,12 @@ boxOver :: proc(result: ^BoxStyle, over: ^BoxStyle) {
     if over.radii != {} { result.radii = over.radii }
     if over.shadow != 0 || .SHADOW in over.zero { result.shadow = over.shadow }
     if PaintIsSet(over.fill) { result.fill = over.fill }
-    if PaintIsSet(over.border) { result.border = over.border }
+    // a color for the border is one for all its sides, in the same style the sides go before it
+    if PaintIsSet(over.border) { result.border, result.border_colors = over.border, {} }
+    if over.border_colors != {} {
+        sides, above: ^[PartEdge]Paint = cast(^[PartEdge]Paint)&result.border_colors, cast(^[PartEdge]Paint)&over.border_colors
+        for paint, side in above { if PaintIsSet(paint) { sides[side] = paint } }
+    }
     if PaintIsSet(over.wash) { result.wash = over.wash }
     for state in PartState {
         if PaintIsSet(over.states[state].fill) { result.states[state].fill = over.states[state].fill }

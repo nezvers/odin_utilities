@@ -1550,12 +1550,36 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radii = {left_top = 20, right_top = 12, right_bottom = 3, left_bottom = 3}") }, "is rounder"),
     kit.Capture("editor_paint"),
     kit.Wait(2),
+    // the left side of the border gets a color of its own: the swatches are the sides, the one that is clicked has a row
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // wide, to see how two colors meet
+        editor_lib.RequestProperty(&state.editor, "border_widths", ui.Padding{8, 1, 4, 1})
+        return !text("  Left")
+    }, "no side is open"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("  sides", 20) }, "the left side"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("  Left", 45) }, "has a row now"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Warning") }, "the colors of the theme"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("border_colors = {top = {role = .ACCENT}, left = {role = .WARNING}}") }, "the left side is in another color"),
+    kit.Capture("editor_border_colors"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("  Left", "reset") }, "and back"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.editor.border_side = 0
+        editor_lib.RequestProperty(&state.editor, "border_widths", ui.Padding{1, 1, 4, 1})
+        return source("border_colors = {top = {role = .ACCENT}}")
+    }, "it has the one of the border"),
+    kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("Radius", 45) }, "the radius of all"),
     kit.ClickAt(&target), kit.Wait(3), kit.Type("6"), kit.Tap(.ENTER), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radius = 6") && !source("radii") && numberIn("Radius") == "6" }, "takes the place of the four"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("Border width", "reset") }, "the border"),
     kit.ClickAt(&target), kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("border_widths = {1, 1, 4, 1}") && markIn("Border width", "theme") }, "is the one of the theme again"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("top = 4, bottom = 1}") && markIn("Border width", "theme") }, "is the one of the theme again"),
 
     // cards of one line: as high as the highest, and one that goes its own way
     kit.Check(proc(ctx: ^kit.Context) -> bool {

@@ -984,3 +984,29 @@ test_sides_corners_and_opacity_are_set_and_reset :: proc(t: ^testing.T) {
     values, field, origin = PropertyReadFour(&part, "radius")
     testing.expect(t, values == {5, 6, 7, 8} && field == "radii" && origin == .SHARED)
 }
+
+@(test)
+test_a_side_of_the_border_gets_a_color :: proc(t: ^testing.T) {
+    bench: ^Bench = benchMake(EXAMPLE, "LoginLayout")
+    defer benchFree(bench)
+    has :: proc(bench: ^Bench, text: string) -> bool { return strings.contains(bench.document.source, text) }
+    before: string = strings.clone(bench.document.source, context.temp_allocator)
+    testing.expect(t, StylePropertySet(bench.document, &bench.history, "CARD", "", "border_colors.top", ui.Paint{role = .ACCENT}))
+    testing.expect(t, has(bench, "border_colors = {top = {role = .ACCENT}}"), bench.document.source)
+    testing.expect(t, StylePropertySet(bench.document, &bench.history, "CARD", "", "border_colors.left", ui.Paint{color = {1, 2, 3, 255}}))
+    testing.expect(t, has(bench, "border_colors = {top = {role = .ACCENT}, left = {color = {1, 2, 3, 255}}}"), bench.document.source)
+    testing.expect(t, StylePropertyReset(bench.document, &bench.history, "CARD", "", "border_colors.top"))
+    testing.expect(t, has(bench, "border_colors = {left = {color = {1, 2, 3, 255}}}"), bench.document.source)
+    testing.expect(t, StylePropertyReset(bench.document, &bench.history, "CARD", "", "border_colors.left"))
+    testing.expect(t, !has(bench, "border_colors"), bench.document.source)
+    for Undo(bench.document, &bench.history) {}
+    testing.expect_value(t, bench.document.source, before)
+
+    own, base: ui.BoxStyle = {}, {border_colors = {top = {role = .ACCENT}}}
+    part: PartRef = {type = ui.BoxStyle, own = &own, base = &base}
+    _, origin := PropertyRead(&part, "border_colors.top")
+    testing.expect_value(t, origin, Origin.SHARED)
+    own.border = {role = .DANGER}
+    _, origin = PropertyRead(&part, "border_colors.top")
+    testing.expect_value(t, origin, Origin.DEFAULT)
+}

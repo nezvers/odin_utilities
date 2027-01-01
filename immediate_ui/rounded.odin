@@ -114,6 +114,87 @@ CornerWay :: proc(corner: int, step: int, segments: int) -> Vec2 {
     return {math.cos(angle), math.sin(angle)}
 }
 
+// A place on one side of a frame: a point of its outer edge, the one of its inner edge, which way each edge looks, and how wide the frame is there
+FrameStep :: struct {
+    outside, inside: Vec2,
+    way_out, way_in: Vec2,
+    past_out, past_in: Vec2,            // from the first and the last step: where the edges go on into the side beside this one
+    width: f32,
+}
+
+FRAME_SIDE_STEPS :: 2 * (ROUNDED_MAX_SEGMENTS + 1)
+
+@(private, rodata)
+SIDE_CORNER := [PartEdge]int{.TOP = 0, .RIGHT = 1, .BOTTOM = 2, .LEFT = 3}        // where a side begins, clockwise
+
+// One side of the frame between two rectangles (CornersFit, CornersInside), clockwise. It meets the sides beside it on the line from the corner of the outer rectangle to the one of the inner, as the
+// border of CSS does: at a round corner that line cuts both arcs, each at a place of its own.
+FrameSide :: proc(outer: Rect, outer_radii: [4]Vec2, inner: Rect, inner_radii: [4]Vec2, side: PartEdge, segments: int, out: []FrameStep) -> []FrameStep {
+    assert(segments >= 1 && segments <= ROUNDED_MAX_SEGMENTS && len(out) >= FRAME_SIDE_STEPS)
+    corner_of :: proc(rect: Rect, corner: int) -> Vec2 { return {rect.x + (rect.z if corner == 1 || corner == 2 else 0), rect.y + (rect.w if corner >= 2 else 0)} }
+    // the way a side goes on, and the way it looks, by the corner it begins at
+    along: [4]Vec2 = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}}
+    looks: [4]Vec2 = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}}
+    signs: [4]Vec2 = AA_CORNER_SIGNS
+    begin: int = SIDE_CORNER[side]
+    count: int
+    for end in 0 ..< 2 {
+        corner: int = (begin + end) % 4
+        // into the side beside: back along the one before, on along the one after
+        past: Vec2 = -along[(begin + 3) % 4] if end == 0 else along[corner]
+        outer_point, inner_point: Vec2 = corner_of(outer, corner), corner_of(inner, corner)
+        outer_radius, inner_radius: Vec2 = outer_radii[corner], inner_radii[corner]
+        if outer_radius.x <= 0 || outer_radius.y <= 0 {
+            step: FrameStep = {outside = outer_point, inside = inner_point, way_out = signs[corner], way_in = signs[corner], past_out = past, past_in = past}
+            step.width = max((outer_point.x - inner_point.x) * looks[begin].x + (outer_point.y - inner_point.y) * looks[begin].y, 0)
+            out[count] = step
+            count += 1
+            continue
+        }
+        widths: Vec2 = {abs(inner_point.x - outer_point.x), abs(inner_point.y - outer_point.y)}
+        outer_cut, inner_cut: f32 = cornerCut(corner, outer_radius, widths), cornerCut(corner, inner_radius, widths)
+        steps: int = (segments + 1) / 2 if outer_cut > 0.001 && outer_cut < 0.999 else segments
+        // all of the corner is the one of the side beside
+        if (end == 0 && outer_cut >= 0.999) || (end == 1 && outer_cut <= 0.001) { steps = 0 }
+        for i in 0 ..= steps {
+            part: f32 = f32(i) / f32(steps) if steps > 0 else f32(1 - end)
+            outer_at: f32 = outer_cut + (1 - outer_cut) * part if end == 0 else outer_cut * part
+            inner_at: f32 = inner_cut + (1 - inner_cut) * part if end == 0 else inner_cut * part
+            way, inner_way: Vec2 = cornerWayAt(corner, outer_at), cornerWayAt(corner, inner_at)
+            turn: f32 = -1 if end == 0 else 1
+            step: FrameStep = {way_out = way, past_out = Vec2{-way.y, way.x} * turn, inside = inner_point, way_in = signs[corner], past_in = past}
+            step.outside = outer_point + (way - signs[corner]) * outer_radius
+            if inner_radius.x > 0 && inner_radius.y > 0 {
+                step.inside = inner_point + (inner_way - signs[corner]) * inner_radius
+                step.way_in, _ = aaNormalize(inner_way / inner_radius)
+                step.past_in = Vec2{-step.way_in.y, step.way_in.x} * turn
+            }
+            step.width = max((step.outside.x - step.inside.x) * way.x + (step.outside.y - step.inside.y) * way.y, 0)
+            out[count] = step
+            count += 1
+        }
+    }
+    return out[:count]
+}
+
+// How far along the arc of a corner (0 to 1, clockwise) the line between two sides of a border is. With the angle from the end that looks left or right, the line cuts the arc where
+// radius.x * (1 - cos) * width.y = radius.y * (1 - sin) * width.x
+@(private)
+cornerCut :: proc(corner: int, radius: Vec2, widths: Vec2) -> f32 {
+    a, b: f32 = radius.x * widths.y, radius.y * widths.x
+    reach: f32 = math.sqrt(a * a + b * b)
+    if reach <= 0 { return 0.5 }
+    angle: f32 = math.acos(clamp((a - b) / reach, -1, 1)) - math.atan2(b, a)
+    part: f32 = clamp(angle / (math.PI * 0.5), 0, 1)
+    return part if corner % 2 == 0 else 1 - part
+}
+
+@(private)
+cornerWayAt :: proc(corner: int, part: f32) -> Vec2 {
+    angle: f32 = (f32(corner) * 0.5 + 1 + part * 0.5) * math.PI
+    return {math.cos(angle), math.sin(angle)}
+}
+
 // The same radius on all corners from a rounding part, the common case
 RoundedPointsUniform :: proc(rect: Rect, rounding: f32, out: []Vec2, max_radius: f32 = 0) -> []Vec2 {
     radius: f32 = RoundedRadius(rect, rounding, max_radius)
