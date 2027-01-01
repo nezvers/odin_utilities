@@ -342,7 +342,7 @@ measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
     assert(compute.GemvKernelInit(d, &gk) && compute.MatmulKernelInit(d, &mk))
     defer { compute.GemvKernelFinit(&gk); compute.MatmulKernelFinit(&mk) }
     Shape :: struct { m, n, k: int }
-    shapes := []Shape{{1, 256, 256}, {1, 1024, 1024}, {1, 4096, 4096}, {1, 512, 2048}, {1, 2048, 512}, {4, 1024, 1024}, {8, 1024, 1024}, {8, 4096, 4096}}
+    shapes := []Shape{{1, 256, 256}, {1, 1024, 1024}, {1, 4096, 4096}, {1, 512, 2048}, {1, 2048, 512}, {4, 1024, 1024}, {8, 1024, 1024}, {8, 4096, 4096}, {1, 64, 64}, {1, 128, 128}, {1, 8192, 1024}}
     wall, gpu := make([]f64, runs), make([]f64, runs)
     defer { delete(wall); delete(gpu) }
     for sh in shapes {
@@ -361,22 +361,22 @@ measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
         gv: compute.Gemv
         mm: compute.Matmul
         bytes := f64(sh.k * sh.n) * 4
-        for which in 0 ..< 2 {
+        for which in 0 ..< 3 {
             compute.GraphInit(&g, steps[:])
-            if which == 0 {
-                assert(compute.GemvInit(d, &gv, gk, x, w, bias, y, sh.m, sh.n, sh.k, true, .Relu) && compute.GemvAdd(&g, gv))
+            if which < 2 {
+                assert(compute.GemvInit(d, &gv, gk, x, w, bias, y, sh.m, sh.n, sh.k, true, .Relu, which == 1 ? .Wide : .Scalar) && compute.GemvAdd(&g, gv))
             } else {
                 assert(compute.MatmulInit(d, &mm, mk, x, w, bias, y, sh.m, sh.n, sh.k, true, .Relu) && compute.MatmulAdd(&g, mm))
             }
             compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
             ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
-            name := which == 0 ? "gemv" : "tile"
+            name := which == 0 ? "gemv" : which == 1 ? "gemv4" : "tile"
             if timed {
                 fmt.printfln("[MEASURE] %s %d x %d x %d: GPU %.4f ms = %.0f GB/s, wall %.3f ms, p99 wall %.3f ms", name, sh.m, sh.n, sh.k, gs.median, bytes / gs.median / 1e6, ws.median, ws.p99)
             } else {
                 fmt.printfln("[MEASURE] %s %d x %d x %d: wall %.3f ms = %.0f GB/s, p99 %.3f ms", name, sh.m, sh.n, sh.k, ws.median, bytes / ws.median / 1e6, ws.p99)
             }
-            if which == 0 { compute.GemvFinit(&gv) } else { compute.MatmulFinit(&mm) }
+            if which < 2 { compute.GemvFinit(&gv) } else { compute.MatmulFinit(&mm) }
         }
         compute.BufferFinit(&x); compute.BufferFinit(&w); compute.BufferFinit(&bias); compute.BufferFinit(&y)
         delete(host)

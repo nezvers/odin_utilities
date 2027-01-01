@@ -719,8 +719,10 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
     cases := []Case{
         {1, 1, 1, false, .None}, {1, 1024, 1024, true, .Relu}, {3, 33, 17, true, .None}, {4, 1000, 300, false, .Tanh},
         {5, 64, 4096, true, .Gelu}, {8, 257, 513, true, .Relu}, {1, 5000, 64, false, .None}, {2, 32, 2048, true, .None},
+        {6, 128, 300, true, .Relu}, {7, 100, 33, false, .None}, {8, 4096, 257, true, .Tanh}, {2, 4, 5, true, .None},
     }
     for cs in cases {
+      for path in ([]GemvPath{.Scalar, .Wide}) {
         x, _ := BufferInit(&d, u64(cs.m * cs.k) * 4)
         w, _ := BufferInit(&d, u64(cs.k * cs.n) * 4)
         bias, _ := BufferInit(&d, u64(cs.n) * 4)
@@ -737,7 +739,7 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
         want := make([]f32, cs.m * cs.n)
         MatmulCpu(hx, hw, hbias, want, cs.m, cs.n, cs.k, cs.bias, cs.act)
         gv: Gemv
-        testing.expect(t, GemvInit(&d, &gv, k, x, w, bias, y, cs.m, cs.n, cs.k, cs.bias, cs.act))
+        testing.expect(t, GemvInit(&d, &gv, k, x, w, bias, y, cs.m, cs.n, cs.k, cs.bias, cs.act, path))
         steps: [2]Step
         g: Graph
         GraphInit(&g, steps[:])
@@ -754,12 +756,13 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
         tolerance := 1e-5 * f32(cs.k)
         worst: f32
         for i in 0 ..< len(want) { worst = max(worst, abs(got[i] - want[i])) }
-        testing.expectf(t, worst <= tolerance, "%d x %d x %d: largest difference %g over %g", cs.m, cs.n, cs.k, worst, tolerance)
+        testing.expectf(t, worst <= tolerance, "%v %d x %d x %d: largest difference %g over %g", path, cs.m, cs.n, cs.k, worst, tolerance)
         RingRelease(&ring, slot)
         RingFinit(&ring)
         GemvFinit(&gv)
         BufferFinit(&x); BufferFinit(&w); BufferFinit(&bias); BufferFinit(&y)
         delete(hx); delete(hw); delete(hbias); delete(want)
+      }
     }
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
