@@ -222,6 +222,25 @@ PagePictureStats :: proc(path: string, limit: int) -> (colors: int, measured: Pa
     return colors, measured, true
 }
 
+// The number of different colours of the whole screenshot (up to `limit`): a native program owns the screen, no browser bars to skip
+PictureColorsWhole :: proc(path: string, limit: int) -> (colors: int, ok: bool) {
+    picture, error := png.load_from_file(path, allocator = context.temp_allocator)
+    if error != nil || picture == nil || picture.channels < 3 { return 0, false }
+    defer image.destroy(picture, context.temp_allocator)
+    seen: [dynamic][3]u8
+    seen.allocator = context.temp_allocator
+    for at := 0; at + 2 < len(picture.pixels); at += picture.channels {
+        color: [3]u8 = {picture.pixels[at], picture.pixels[at + 1], picture.pixels[at + 2]}
+        found: bool
+        for known in seen { if known == color { found = true; break } }
+        if !found {
+            append(&seen, color)
+            if len(seen) >= limit { break }
+        }
+    }
+    return len(seen), true
+}
+
 PageImageStats :: proc(pixels: []u8, width, height, channels, limit: int) -> (colors: int, measured: Page_Baseline) {
     if channels < 3 || width <= 0 || height <= 0 { return 0, {} }
     seen: [64][3]u8

@@ -144,7 +144,7 @@ main :: proc() {
     phone_shares: [dynamic]PhoneShare
     if phone {
         problem: string
-        phone_link, phone_device, problem = cross.AndroidLink(cross.Tools(), cross.ToolsDir())
+        phone_link, phone_device, problem = cross.AndroidLinkAdb(cross.Tools(), cross.ToolsDir())
         if problem != "" { fail(problem) }
         phone_shares = phoneShares()
     }

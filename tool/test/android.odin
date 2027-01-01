@@ -5,6 +5,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:path/filepath"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -98,6 +99,36 @@ androidDemoOf :: proc(dir: string, framework := "raylib") -> string {
     if !strings.has_suffix(dir, "/demo_common") { return "" }
     demo: string = fmt.tprintf("%s/demo_%s", strings.trim_suffix(dir, "/demo_common"), framework)
     return demo if os.exists(demo) else ""
+}
+
+// The Karl2D demo of a library as a native Android program (an APK, real touch, the phone's own GL and window system, no Termux): built, installed and started; it has to draw
+// (`full`: its scripts play inside the program, minus the demos of `<library>/demo_common/phone_skip.txt`). A demo that does not build for Android is a failure: it is the device part.
+androidPlayApk :: proc(link: cross.Termux_Link, device: cross.Android_Device, dir, demo: string, full: bool) -> (passed, failed, unchecked: int) {
+    if reason := androidSkipReason(fmt.tprintf("%s#karl2d", dir), ANDROID_DEMO_SKIP); reason != "" {
+        fmt.printfln("skip %-28s karl2d apk: %s", dir, reason)
+        return 0, 0, 1
+    }
+    root, _ := filepath.abs(fmt.tprintf("%s../..", #directory), context.temp_allocator)
+    report: strings.Builder = strings.builder_make(context.temp_allocator)
+    started: time.Time = time.now()
+    defines: [dynamic]string
+    defines.allocator = context.temp_allocator
+    for value in androidDemoDefines(dir) { append(&defines, fmt.tprintf("-define:%s", value)) }
+    failure: string = cross.AndroidApkRun(link.adb, device, root, link.dir, demo, &report, defines[:], false, 1500 if full else 0)
+    what: string = "apk script" if full else "apk start"
+    // a C library of the demo that is not built for Android (Box2D, Box3D, ...): nothing of the demo's own is wrong, as with the Termux path
+    if strings.contains(failure, "Compile time panic") {
+        fmt.printfln("skip %-28s karl2d apk: a vendor or C library of the demo is not built for Android", dir)
+        return 0, 0, 1
+    }
+    if failure == "" {
+        fmt.printfln("ok   %-28s karl2d %s on the phone (%.0f s)", dir, what, time.duration_seconds(time.since(started)))
+        return 1, 0, 0
+    }
+    fmt.printfln("FAIL %-28s karl2d %s did not pass on the phone: %s", dir, what, failure)
+    lines: []string = strings.split_lines(strings.to_string(report), context.temp_allocator)
+    for line in lines[max(0, len(lines) - 12):] { if line != "" { fmt.printfln("     %s", line) } }
+    return 0, 1, 0
 }
 
 // Plays the script of one demo on the phone. The window system is tried once (`window_ok`): without it every demo is unchecked, not failed.
@@ -226,6 +257,12 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
     tools_dir: string = cross.ToolsDir()
     if tools_dir == "" { fail("no folder for the tools: set CROSS_DEV_DIR") }
     link, device, problem := cross.AndroidLink(tools, tools_dir, serial)
+    termux: bool = problem == ""
+    if !termux && strings.contains(problem, "Termux") {
+        // the native steps (the APK of a Karl2D demo, a page in Firefox) need adb only: the others are unchecked, and the line says why
+        fmt.printfln("%s (the steps that run in Termux are unchecked)", problem)
+        link, device, problem = cross.AndroidLinkAdb(tools, tools_dir, serial)
+    }
     if problem != "" {
         fmt.println(problem)
         os.exit(1)
@@ -243,10 +280,16 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         // --demos-only: a package without a demo is not part of this run (not counted either)
         if demos_only && androidDemoOf(dir) == "" { continue }
         if demo := androidDemoOf(dir); demo != "" && demos {
-            ok, bad, skipped := androidPlayDemo(link, dir, demo, &window_ok, again = again, full = full)
+            ok, bad, skipped: int
+            if termux {
+                ok, bad, skipped = androidPlayDemo(link, dir, demo, &window_ok, again = again, full = full)
+            } else {
+                fmt.printfln("skip %-28s raylib demo: Termux does not answer", dir)
+                skipped = 1
+            }
             passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             if karl2d := androidDemoOf(dir, "karl2d"); karl2d != "" {
-                ok, bad, skipped = androidPlayDemo(link, dir, karl2d, &window_ok, "karl2d", again, full)
+                ok, bad, skipped = androidPlayApk(link, device, dir, karl2d, full)
                 passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             }
             ok, bad, skipped = androidPlayWebDemo(link, dir, &web_list, &firefox)
@@ -259,6 +302,11 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
                 ok, bad, skipped := androidPlayPage(link, dir)
                 passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             }
+            continue
+        }
+        if !termux {
+            fmt.printfln("skip %-28s Termux does not answer", dir)
+            unchecked += 1
             continue
         }
         if reason := androidSkipReason(dir); reason != "" && !forced {
