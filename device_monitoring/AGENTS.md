@@ -11,5 +11,5 @@ What is not obvious from the code of this library. The rules that hold for every
 - A restart is `uptime < previous - 1`: one second of slack for a clock that is read a little unevenly.
 - `LocalSample` on Windows: kernel time includes idle time; the 100 ns units are turned to hundredths of a second so that Linux and Windows counters mean the same. No temperature there.
 - `tool/test` starts a sampling thread for a run (`tool/test/machine.odin`) and prints one line at the end when the run took 20 s or more. It is the computer as a whole, not the test processes: 4 jobs on a machine of 32 processors read about 12 %.
-- Demos: `simulated device` (heat, plug in, restart, cut the connection; the script does each with the keyboard by the id of the control, never a fixed pixel) and `this computer`. The web page has the simulated one only (`demos_web.odin`).
+- Demos: `simulated device` (heat, plug in, restart, cut the connection; the script does each with the keyboard by the id of the control, never a fixed pixel) and `this computer`. The web page has the simulated one only.
 - `demo_kit/tool/random` skips a library that has file or process calls; this library's `LocalSample` reads files, so the random play of the demos may be left out for it.

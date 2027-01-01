@@ -12,6 +12,8 @@ odin run tool/monitor -- 10 1             # this computer for 10 seconds, a samp
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
+<img src="demo_common/captures/karl2d/heated_device.png" alt="The made up device under load: the processor and the temperature charts climb, the list names the events the history found (Karl2D)." width="480">
+
 The health of a machine that code is tried on: uptime, processor, memory, temperature, battery, as numbers over time and as events (it restarted, it is hot, its battery is low, it
 stopped answering). For the phones, handhelds and old computers of a test setup, and for the computer the tests run on.
 

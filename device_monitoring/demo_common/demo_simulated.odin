@@ -106,6 +106,8 @@ script: []kit.Step = {
         sample, _ := dm.HistoryLast(&history)
         return .CPU_PERCENT in sample.known && sample.cpu_percent > 90
     }, "the processor chart shows the load the counters gave"),
+    kit.Capture("heated_device"),
+    kit.Wait(1),        // input of the same frame would be in the picture
     kit.Check(proc(ctx: ^kit.Context) -> bool { ui.UiFocus(&screen.ctx, ids.restart); return true }, "focus the restart button"),
     kit.Wait(2), kit.Tap(.SPACE), kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return history.total[.RESTARTED] == 1 }, "a restart is found from the uptime going down"),

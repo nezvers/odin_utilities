@@ -3,6 +3,7 @@
 atlas_packer 0.1536 1f0f3f 17.5
 box2d_physics 0.4836 c3e7fffff3c3c3c3 19.1
 box3d_physics 0.9513 ffffffffffffffff 150.4
+device_monitoring 0.1807 8181fdfd8181ffff 42.2
 drag_drop 0.0020 c1 17.3
 event_signals 0.0185 1f7f 16.9
 file_browser 0.1217 8181818181ffffff 16.9
