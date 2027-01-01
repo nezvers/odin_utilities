@@ -19,7 +19,7 @@ Command :: enum u8 {
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, STYLE, STYLE_RENAME, STYLE_DELETE, INSERT, ARGUMENT, ARGUMENT_RESET, ARGUMENT_FIELD, FLOW, FLOW_FIELD, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, STYLE, STYLE_RENAME, STYLE_DELETE, INSERT, ARGUMENT, ARGUMENT_RESET, ARGUMENT_FIELD, TEXT_SET, TEXT_ADD, TEXT_MOVE, TEXT_REMOVE, FLOW, FLOW_FIELD, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
 
 // A step of the undo of one file
 EditorStep :: struct {
@@ -33,8 +33,8 @@ Edit :: struct {
     kind: EditKind,
     field: string,              // memory of the frame, as `text`
     text: string,
-    place: int,                 // ARGUMENT, ARGUMENT_FIELD: the place of the argument; MOVE, INSERT: the node it goes before
-    parent: int,                // MOVE, INSERT; ARGUMENT_FIELD, FLOW_FIELD: the loop whose element gets the field, NODE_NONE for the state
+    place: int,                 // ARGUMENT, ARGUMENT_FIELD: the place of the argument; TEXT_...: which text; MOVE, INSERT: the node it goes before
+    parent: int,                // MOVE, INSERT; ARGUMENT_FIELD, FLOW_FIELD: the loop whose element gets the field, NODE_NONE for the state; TEXT_MOVE: where it goes
     refer: int,                 // ARGUMENT: the loop + 1 whose element the widget writes into
     at: bool,                   // INSERT: at `parent` and `place`, not at the selection
     side: int,                  // PROPERTY, ARGUMENT: the one side or corner that was changed + 1, 0: all of it is meant (several.odin)
@@ -123,6 +123,7 @@ Editor :: struct {
     command: Command,
     argument_typed: ui.Id,              // the argument that is typed as source though it has a control
     argument_focused: bool,             // its field got the keys
+    argument_color: ui.Id,              // the color of a struct whose picker is open
     flow_made: bool,                    // a condition or a loop was just put around something: its list opens
     argument_fields: ui.Id,             // the list of the fields of the state that was opened for a plain value
     number_raw: f32,                    // of the number that is dragged, between two steps
@@ -607,7 +608,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     if edit.kind == .PROPERTY || edit.kind == .RESET { part, part_found = SelectedPart(editor) }
 
     // a change of a value is one of all selected elements that have it
-    keeps: bool = edit.kind == .PROPERTY || edit.kind == .RESET || edit.kind == .ARGUMENT || edit.kind == .ARGUMENT_RESET || edit.kind == .ARGUMENT_FIELD || edit.kind == .STYLE
+    keeps: bool = edit.kind == .PROPERTY || edit.kind == .RESET || edit.kind == .ARGUMENT || edit.kind == .ARGUMENT_RESET || edit.kind == .ARGUMENT_FIELD || edit.kind == .STYLE || (edit.kind >= .TEXT_SET && edit.kind <= .TEXT_REMOVE)
     others: []OtherEdit
     nodes: []int
     if keeps {
@@ -617,7 +618,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     }
 
     gesture: ui.Id
-    if edit.kind == .PROPERTY || edit.kind == .ARGUMENT {
+    if edit.kind == .PROPERTY || edit.kind == .ARGUMENT || edit.kind == .TEXT_SET {
         gesture = ui.IdFromString(fmt.tprintf("%v %v %v %v %v", edit.kind, edit.field, edit.place, editor.shared, editor.selection.path[:editor.selection.depth]))
         if gesture == editor.gesture && editor.steps_done > 0 {
             EditorUndo(editor)
@@ -661,6 +662,8 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
             error = argumentApplyAll(editor, document, history, node, nodes, &edit)
             if error != .NONE { for history.done > before_all { Undo(document, history) } } else { stepJoin(history, before_all) }
         }
+    case .TEXT_SET, .TEXT_ADD, .TEXT_MOVE, .TEXT_REMOVE:
+        if node != NODE_NONE { error = TextsEdit(document, history, node, edit.field, edit.kind, edit.place, edit.parent, edit.text) }
     case .FLOW:
         if node == NODE_NONE { break }
         error = ConditionSet(document, history, node, edit.text) if document.nodes[node].kind == .BRANCH else LoopSet(document, history, layout_name, node, edit.text)

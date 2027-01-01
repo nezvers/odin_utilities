@@ -119,10 +119,16 @@ iconRows :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int, about: Argu
 // Writes the list without the empty places at its end, none at all when nothing is left
 @(private)
 RequestIcons :: proc(editor: ^Editor, about: Argument, sources: []string) {
+    text: string = iconsText(sources)
+    if text == "" { RequestArgumentReset(editor, about.name) } else { RequestArgument(editor, about.place, about.name, text) }
+}
+
+// "" when no button has an icon
+@(private)
+iconsText :: proc(sources: []string) -> string {
     count: int = len(sources)
     for count > 0 && strings.trim_prefix(sources[count - 1], "ui.Icon") == ".NONE" { count -= 1 }
-    if count == 0 { RequestArgumentReset(editor, about.name); return }
-    RequestArgument(editor, about.place, about.name, fmt.tprintf("{{%s}}", strings.join(sources[:count], ", ", context.temp_allocator)))
+    return fmt.tprintf("{{%s}}", strings.join(sources[:count], ", ", context.temp_allocator)) if count > 0 else ""
 }
 
 // The texts of the buttons a call makes, nil when they are not known

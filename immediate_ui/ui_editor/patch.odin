@@ -169,24 +169,26 @@ StyleReset :: proc(document: ^Document, history: ^History, style_name: string, p
 literalTakeOut :: proc(document: ^Document, history: ^History, inside: ^ast.Comp_Lit, value: ^ast.Expr) -> bool {
     for element, i in inside.elems {
         pair, is_pair := element.derived_expr.(^ast.Field_Value)
-        if !is_pair || pair.value != value { continue }
-        span: Span = spanOf(element.expr_base)
-        if i + 1 < len(inside.elems) {
-            // up to the next field on the same line, else its own line
-            next: ^ast.Expr = inside.elems[i + 1]
-            if next.pos.line == element.end.line {
-                span.end = next.pos.offset
-            } else {
-                span = lineSpan(document, span)
-            }
-        } else if inside.close.line == element.end.line {
-            if i > 0 { span.start = inside.elems[i - 1].end.offset }
-        } else {
-            span = lineSpan(document, span)
-        }
-        return SourceReplace(document, history, span, "")
+        if is_pair && pair.value == value { return literalElementOut(document, history, inside, i) }
     }
     return false
+}
+
+// Takes one element out of a literal, with its line when it is alone there
+@(private)
+literalElementOut :: proc(document: ^Document, history: ^History, inside: ^ast.Comp_Lit, i: int) -> bool {
+    element: ^ast.Expr = inside.elems[i]
+    span: Span = spanOf(element.expr_base)
+    if i + 1 < len(inside.elems) && inside.elems[i + 1].pos.line == element.end.line {
+        span.end = inside.elems[i + 1].pos.offset
+    } else if i > 0 && inside.elems[i - 1].end.line == element.pos.line {
+        span.start = inside.elems[i - 1].end.offset
+    } else if i + 1 == len(inside.elems) && inside.close.line == element.end.line {
+        if i > 0 { span.start = inside.elems[i - 1].end.offset }
+    } else {
+        span = lineSpan(document, span)
+    }
+    return SourceReplace(document, history, span, "")
 }
 
 // The whole lines a span is on

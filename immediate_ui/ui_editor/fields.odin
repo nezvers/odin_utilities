@@ -189,6 +189,7 @@ FieldOption :: struct {
     loop: int,                  // the loop whose element it is in, NODE_NONE for the state
     adds: bool,                 // a new field
     refer: bool,                // the loop has to give its element by reference first
+    plain: bool,                // texts that are written out in the call
 }
 
 // What fits an argument: the elements of the loops around it, the inner one first, then the state, then the new fields
@@ -324,9 +325,12 @@ valueText :: proc(value: Value, about: Argument) -> string {
 fieldChoice :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, node_index: int, about: Argument, source: string) {
     options: [dynamic]FieldOption = make([dynamic]FieldOption, context.temp_allocator)
     if about.optional { append(&options, FieldOption{label = "none"}) }
+    if about.type == []string { append(&options, FieldOption{label = "Plain texts", plain = true}) }
     fieldsFitting(editor, node_index, about, &options)
     selected: int = optionOf(options[:], source)
     if about.optional && (source == "" || source == "nil") { selected = 0 }
+    node: ^Node = &editor.interpreter.document.nodes[node_index]
+    if textLiteral(about, ArgumentFind(node.call, about.place, about.name)) != nil { for option, i in options { if option.plain { selected = i } } }
     if selected < 0 && source != "" {
         // something else, such as `&s.items[0].done`
         selected = 0
@@ -337,7 +341,9 @@ fieldChoice :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, node_index: i
     before: int = selected
     if !ui.UiDropdown(ctx, id, labels, &selected, {ui.Grow(), {}}) || selected == before { return }
     option: FieldOption = options[selected]
-    if option.source == "" && !option.adds { RequestArgumentReset(editor, about.name) } else { fieldTake(editor, about, option) }
+    if option.plain {
+        RequestArgument(editor, about.place, about.name, textsPlain(&editor.interpreter, options[before].path if before >= 0 else ""))
+    } else if option.source == "" && !option.adds { RequestArgumentReset(editor, about.name) } else { fieldTake(editor, about, option) }
 }
 
 // Makes a field for an argument of an element and gives it to the call, as one step: in the state, or in the element of a loop around it. `name`: of a field of the argument ("card.folded").
