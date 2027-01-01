@@ -50,6 +50,8 @@ Input :: struct {
     mouse_down: MouseButtons,
     mouse_pressed: MouseButtons,
     mouse_released: MouseButtons,
+    keyboard_height: f32,               // pixels of the window the on-screen keyboard covers at the bottom (a touch device; the glue reads it from the system, 0 without one): a ui lays out above it
+    keyboard_hide: bool,                // the person closed the on-screen keyboard (Back, its own button) this frame
     touch: bool,                        // the pointer is a finger (a touch is down or went up this frame; it is also the left mouse button): a ui has no hover then and scrolls by dragging
     pad_down: PadButtons,               // buttons of the first gamepad: held now
     pad_pressed: PadButtons,            // went down this frame

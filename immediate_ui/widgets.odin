@@ -330,7 +330,7 @@ scrollReveal :: proc(ctx: ^Context, state: ^WidgetState) {
     for i in 0 ..< ctx.hit_count {
         box: ^HitBox = &ctx.hits[i]
         if box.id != ctx.focus { continue }
-        if abs(box.clip_rect.y - view.y) > 0.5 || abs(box.clip_rect.w - view.w) > 0.5 { return }       // another container's
+        if abs(box.clip_rect.y - view.y) > 0.5 || abs(box.clip_rect.w - view.w) > 0.5 { break }       // another container's (or the view changed size: the fallback below)
         margin: f32 = 4
         top: f32 = box.rect.y
         bottom: f32 = box.rect.y + box.rect.w
@@ -340,6 +340,14 @@ scrollReveal :: proc(ctx: ^Context, state: ^WidgetState) {
             state.scroll.y -= bottom - (view.y + view.w - margin)
         }
         return
+    }
+    // the field is culled (it is below the shorter view the keyboard left): the rectangle the field had in the last frame says where it is, when it is in this container's content
+    if ctx.keyboard_before {
+        place: Rect = ctx.keyboard_rect
+        content_top: f32 = view.y + state.scroll.y
+        inside: bool = place.x >= view.x - 0.5 && place.x + place.z <= view.x + view.z + 0.5 && place.y >= content_top - 0.5 && place.y + place.w <= content_top + state.content_size.y + 0.5
+        if !inside { return }
+        if place.y + place.w > view.y + view.w - 4 { state.scroll.y -= place.y + place.w - (view.y + view.w - 4) }
     }
 }
 

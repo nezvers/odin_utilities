@@ -12,6 +12,14 @@ import "core:math"
 // Limits: one finger (no pinch, no two finger scroll), a scroll gesture does not pass on to the container around when the inner one is at its end, a list row is selected when the
 // finger lands (not when it leaves), the on-screen keyboard is the glue's.
 
+// The on-screen keyboard. A text field or area that can be typed into and has the focus sets `keyboard_wanted` (`UiKeyboardWanted`, read after `UiEnd`): the glue shows the system
+// keyboard while it is true and hides it when it turns false. The glue reports the keyboard's height in `Input.keyboard_height`: `UiBegin` makes the ui that much shorter, so the
+// layout, the windows (`keep_inside`) and a scrolling container that reveals the focused field all stay above the keyboard, at the bottom of a page too. `Input.keyboard_hide` (the
+// keyboard was closed by the person, or Android Back) drops the focus of the field; Escape does the same through the cancel action of the field.
+UiKeyboardWanted :: proc(ctx: ^Context) -> (wanted: bool, field: Rect) {
+    return ctx.keyboard_wanted, ctx.keyboard_rect
+}
+
 TOUCH_SLOP :: 10                // logical pixels a finger may move and still be a tap
 TOUCH_LONG_SECONDS :: 0.5
 TOUCH_FLING_MIN :: 200          // pixels per second: slower leaves no fling

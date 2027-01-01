@@ -151,6 +151,11 @@ Context :: struct {
     dropdown_picked: Id,            // the dropdown whose option was clicked this frame, also when it was the chosen one already (UiDropdownPicked)
     cancel_pending: bool,           // the cancel action came this frame and nothing took it yet (a dropdown, a text field: UiCancelled is what is left)
     reveal_next: bool,              // the focus moved late in the last frame (type-ahead): `reveal` in this one
+    keyboard_wanted: bool,          // a text field that can be typed into has the focus this frame: the glue shows the on-screen keyboard (UiKeyboardWanted)
+    keyboard_before: bool,          // keyboard_wanted of the frame before (a container opens before the field is declared)
+    keyboard_rect: Rect,            // that field (x, y, width, height), from the last frame
+    keyboard_reveal: int,           // frames left that show the focused field after the keyboard changed its height
+    keyboard_last: f32,             // Input.keyboard_height of the frame before: a change reveals the focused field
     reveal: bool,                   // the focus moved this frame: a scrolling container shows the focused widget
     last_id: Id,                    // the last widget declared (UiNavLink works on it)
     problems: Problems,
@@ -183,7 +188,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.frame += 1
     ctx.time += f64(delta_time)
     ctx.delta_time = delta_time
-    ctx.screen = screen
+    ctx.screen = {screen.x, max(screen.y - max(input.keyboard_height, 0), 0)}      // the ui lays out above the keyboard: windows keep inside and a field is never under it
     ctx.style = style
     ctx.input = input
     typeAheadUpdate(ctx)
@@ -213,7 +218,14 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.fold_count = 0
     ctx.cancel_pending = false
     ctx.dropdown_picked = 0
-    ctx.reveal = ctx.reveal_next
+    // a container learns its new (shorter) size one frame late: the focused field is shown for a few frames after the keyboard's height changed
+    if input.keyboard_height != ctx.keyboard_last { ctx.keyboard_reveal = 3 }
+    ctx.reveal = ctx.reveal_next || ctx.keyboard_reveal > 0
+    ctx.keyboard_reveal = max(ctx.keyboard_reveal - 1, 0)
+    ctx.keyboard_last = input.keyboard_height
+    if input.keyboard_hide && ctx.keyboard_wanted { ctx.focus = 0 }      // closed by the person: the field lets go (focus is cleared again by nothing else, so it stays closed)
+    ctx.keyboard_before = ctx.keyboard_wanted
+    ctx.keyboard_wanted = false
     ctx.reveal_next = false
     mem.zero_slice(ctx.element_slots)
 
@@ -240,7 +252,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     // the root covers the screen, every other element is inside of it
     ElementOpen(ctx, {
         id = ROOT_ID,
-        layout = {size = {Fixed(screen.x), Fixed(screen.y)}},
+        layout = {size = {Fixed(ctx.screen.x), Fixed(ctx.screen.y)}},
     })
     ctx.roots[0] = {element = 0, parent = -1, clip = -1}
     ctx.root_count = 1

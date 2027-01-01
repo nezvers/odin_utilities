@@ -418,6 +418,8 @@ Input :: struct {
     middle_down: bool,              // the middle button is held: no widget of the library uses it, a view may be moved with it
     middle_pressed: bool,           // went down this frame
     right_pressed: bool,            // the right button went down this frame: for the menu of what is under the pointer (UiContextMenu)
+    keyboard_hide: bool,            // the person closed the on-screen keyboard (Back, the keyboard's own button): the field that wanted it lets go of the focus
+    keyboard_height: f32,           // the on-screen keyboard covers this many pixels at the bottom of the window (the glue reads it from the system): the ui lays out above it (touch.odin)
     touch: bool,                    // the pointer is a finger this frame (a touch is down or went up): the ui then has no hover, scrolls by dragging and opens the context menu by a long press (touch.odin)
     wheel: Vec2,                    // scrolled lines this frame, up is positive
     keys: Keys,                     // pressed this frame (key repeat counts)

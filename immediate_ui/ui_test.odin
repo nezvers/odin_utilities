@@ -4517,3 +4517,75 @@ test_the_mouse_has_hover_again_when_it_moves :: proc(t: ^testing.T) {
     mouse_frame(harness, &scene, {43, 16})
     testing.expect(t, harness.ctx.hover != 0, "a moving mouse hovers")
 }
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The on-screen keyboard (touch.odin)
+
+@(private = "file")
+KeyboardScene :: struct {
+    buffer: [32]u8,
+    length: int,
+    id: Id,
+}
+
+@(private = "file")
+keyboardFrame :: proc(harness: ^Harness, scene: ^KeyboardScene, input: Input) {
+    frame(harness, input)
+    ctx: ^Context = &harness.ctx
+    if UiScroll(ctx, "page", {Fixed(200), Fixed(ctx.screen.y)}) {
+        for i in 0 ..< 12 { UiLabel(ctx, fmt.tprintf("line %d", i)) }
+        scene.id = UiId(ctx, "name")
+        _, _ = UiTextField(ctx, "name", scene.buffer[:], &scene.length, {Fixed(150), Fixed(24)})
+    }
+    UiEnd(ctx)
+}
+
+@(test)
+test_a_text_field_asks_for_the_keyboard_and_closing_it_drops_the_focus :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: KeyboardScene
+    for _ in 0 ..< 3 { keyboardFrame(harness, &scene, {touch = true}) }
+    wanted, _ := UiKeyboardWanted(&harness.ctx)
+    testing.expect(t, !wanted, "no field has the focus: no keyboard")
+    harness.ctx.focus = scene.id
+    keyboardFrame(harness, &scene, {touch = true})
+    wanted, _ = UiKeyboardWanted(&harness.ctx)
+    testing.expect(t, wanted, "a focused text field wants the keyboard")
+    keyboardFrame(harness, &scene, {touch = true, keyboard_hide = true})
+    wanted, _ = UiKeyboardWanted(&harness.ctx)
+    testing.expect(t, !wanted, "the keyboard was closed: the field lets go")
+    testing.expect_value(t, harness.ctx.focus, Id(0))
+}
+
+@(test)
+test_escape_in_a_text_field_drops_the_keyboard :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: KeyboardScene
+    keyboardFrame(harness, &scene, {})
+    harness.ctx.focus = scene.id
+    keyboardFrame(harness, &scene, {})
+    keyboardFrame(harness, &scene, {actions = {.CANCEL}})
+    wanted, _ := UiKeyboardWanted(&harness.ctx)
+    keyboardFrame(harness, &scene, {})
+    wanted, _ = UiKeyboardWanted(&harness.ctx)
+    testing.expect(t, !wanted, "escape left the field")
+}
+
+@(test)
+test_the_ui_lays_out_above_the_keyboard_and_shows_the_focused_field :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: KeyboardScene
+    for _ in 0 ..< 3 { keyboardFrame(harness, &scene, {touch = true}) }
+    harness.ctx.focus = scene.id
+    for _ in 0 ..< 3 { keyboardFrame(harness, &scene, {touch = true, keyboard_height = 200}) }
+    testing.expect_value(t, harness.ctx.screen.y, 100)
+    field, found := UiElementRect(&harness.ctx, scene.id)
+    testing.expect(t, found)
+    testing.expectf(t, field.y + field.w <= 100.5 && field.y >= 0, "the field is above the keyboard: %v", field)
+}

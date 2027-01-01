@@ -553,9 +553,11 @@ androidPageCheckOnce :: proc(adb: string, device: Android_Device, directory: str
                 // the drag first: the menu check switches to another demo
                 dragged, said_drag := AndroidTouchDrag(adb, device, path)
                 if !dragged { return false, said_drag, now }
+                keyed, said_key := AndroidTouchKeyboard(adb, device, path)
+                if !keyed { return false, said_key, now }
                 touched, said_touch := AndroidTouchMenu(adb, device, path)
                 if !touched { return false, said_touch, now }
-                summary = fmt.tprintf("%s; %s; %s; %s", summary, said_scroll, said_drag, said_touch)
+                summary = fmt.tprintf("%s; %s; %s; %s; %s", summary, said_scroll, said_drag, said_key, said_touch)
             }
             return true, summary, now
         case 2: return false, "the page did not set window.odinStarted in time (Firefox on the phone)", {}

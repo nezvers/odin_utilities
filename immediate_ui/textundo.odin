@@ -102,6 +102,10 @@ textFieldEdit :: proc(ctx: ^Context, state: ^WidgetState, buffer: []u8, length: 
     delete: bool = .TEXT_DELETE in input.actions || .TEXT_DELETE_WORD in input.actions
     typed: bool = input.text_count > 0 && .PASTE not_in input.actions && .CUT not_in input.actions && !backspace && !delete
     erased: bool = input.text_count == 0 && backspace && !delete && .PASTE not_in input.actions && .CUT not_in input.actions
+    if !read_only && !ctx.input.keyboard_hide {
+        ctx.keyboard_wanted = true
+        ctx.keyboard_rect = state.rect
+    }
     changed, submitted = textFieldEditKeys(ctx, state, buffer, length, multiline, read_only)
     if changed && undo.count > 0 {
         kind: TextUndoKind = .NONE

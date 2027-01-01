@@ -14,6 +14,7 @@ Every task about the phone is in this list (written down 2026-12-31, most valuab
 - [ ] (low) `gaussian_splats` starts on the CPU reference (860 ms per frame on the phone, in wasm); a web page could start with the graphics card switch on.
 - [x] (medium) A frame time baseline per web page: `phone_pages.txt` stores it, `--phone` fails a page that needs 1.5 times it plus 4 ms.
 - [x] (medium) A swipe scrolls the list of the `touch` demo of `immediate_ui` on the phone in Firefox (`AndroidTouchScroll`, 99 of 100 pixels). Open: a slider and a map (`tilemap`, `file_browser`) by a finger.
+- [x] (high) The on-screen keyboard on the `touch` page of `immediate_ui` (`AndroidTouchKeyboard`): a tap on the text field at the bottom shows the keyboard (`dumpsys input_method`), the field sits above it (the colour square beside it moved up by 880 px), `input text` reaches the field, Back hides the keyboard and the field comes back down.
 - [x] (medium) A swipe drags the square of `drag_drop` on the phone (found by colour, checked by how far it moved).
 - [ ] (medium) More touch tests on pages with a scroll, a slider or a map (`immediate_ui`, `file_browser`, `tilemap`): they need a place the picture tells, as the menu and the green square have; or the page reports what it received. Pinches are out of reach without root (one finger only through `input`).
 - [ ] (medium) The phone as a second network for peer to peer tests: a page on the computer and one in the phone's Firefox over Wi-Fi (WebRTC, `peer_to_peer`). Needs a rendezvous server both can reach.
