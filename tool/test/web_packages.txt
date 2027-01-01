@@ -55,6 +55,9 @@ cross_platform_development
 demo_kit
 demo_kit/glue_karl2d
 demo_kit/glue_raylib
+device_monitoring
+device_monitoring/demo_common
+device_monitoring/demo_karl2d
 drag_drop
 drag_drop/demo_common
 drag_drop/demo_karl2d

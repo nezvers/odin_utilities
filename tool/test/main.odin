@@ -245,6 +245,8 @@ main :: proc() {
 
     failures: int
     start: time.Tick = time.tick_now()
+    machine: Machine_Watch
+    machineStart(&machine)
     if !cross && !android && portClashes() { failures += 1 }
     if docs_bad { failures += 1 }
     if local_bad { failures += 1 }
@@ -312,6 +314,7 @@ main :: proc() {
         }
     }
     seconds: f64 = time.duration_seconds(time.tick_since(start))
+    machineEnd(&machine, seconds)
     if failures > 0 {
         fmt.printfln("FAILED: %d failures in %d packages and browser checks (%.1f s)", failures, len(order), seconds)
         workEnd(true)

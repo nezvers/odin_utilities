@@ -29,6 +29,7 @@ import "core:strconv"
 import "core:strings"
 
 import cross "../.."
+import dm "../../../device_monitoring"
 
 main :: proc() {
     command: string = os.args[1] if len(os.args) > 1 else "status"
@@ -95,7 +96,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] status|monitor [seconds] [interval]|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -162,6 +163,29 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         passed, report, _ := cross.AndroidPageCheck(adb, cross.AndroidDescribe(adb, device), rest[1], rest[2] if len(rest) == 3 else "")
         fmt.println(report)
         return 0 if passed else 1
+    case "monitor":
+        // the health of the phone for a while: uptime, processor, memory, temperature, battery (device_monitoring); exit 1 when it restarted or stopped answering
+        seconds: f64 = 10
+        interval: f64 = 1
+        if len(rest) > 1 { seconds, _ = strconv.parse_f64(rest[1]) }
+        if len(rest) > 2 { interval, _ = strconv.parse_f64(rest[2]) }
+        buffer: [512]dm.Sample
+        history: dm.History
+        dm.HistoryInit(&history, buffer[:])
+        monitor: cross.Android_Monitor = {adb = adb, serial = device.serial}
+        started: time.Tick = time.tick_now()
+        for {
+            now: f64 = time.duration_seconds(time.tick_since(started))
+            events: dm.Events = dm.MonitorPoll(&history, cross.AndroidMonitorRunner, &monitor, now)
+            line, words: [160]u8
+            sample, has := dm.HistoryLast(&history)
+            fmt.printfln("%6.1f s  %s%s", now, dm.SampleText(sample, line[:]) if has else "no answer", fmt.tprintf("   <- %s", dm.EventsText(events, words[:])) if events != {} else "")
+            if now >= seconds { break }
+            time.sleep(time.Duration(interval * f64(time.Second)))
+        }
+        summary: [200]u8
+        fmt.println(dm.SummaryText(dm.HistorySummary(&history), summary[:]))
+        return 1 if history.total[.RESTARTED] > 0 || history.total[.UNREACHABLE] > 0 else 0
     case "test":
         // the unit tests of packages on the phone: built here for Linux ARM64, copied into Termux, run with grun (a time limit of 10 minutes each)
         if len(rest) < 2 { usage() }

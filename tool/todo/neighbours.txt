@@ -5,6 +5,7 @@ vector_font: immediate_ui icon_font atlas_packer
 icon_font: immediate_ui vector_font
 atlas_packer: vector_font sprite_animation tilemap
 demo_kit: immediate_ui reports input_binding
+device_monitoring: cross_platform_development demo_kit
 reports: immediate_ui demo_kit
 input_binding: immediate_ui demo_kit first_person_controller
 peer_to_peer: web_file_server virtual_lan
