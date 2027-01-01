@@ -82,24 +82,34 @@ widgetUnseen :: proc(part: ^PartRef) -> bool {
 unseenNote :: proc(editor: ^Editor, ctx: ^ui.Context, node: int) {
     document: ^Document = editor.interpreter.document
     if document.nodes[node].call == nil { return }
-    if _, shown := NodeRect(editor, node); shown { return }
+    _, shown := NodeRect(editor, node)
     // the outermost one that is not there decides
     hidden: int = NODE_NONE
-    for at := document.nodes[node].parent; at != NODE_NONE; at = document.nodes[at].parent {
-        if _, shown := NodeRect(editor, at); shown { break }
-        #partial switch document.nodes[at].kind {
-        case .BRANCH, .OTHERWISE, .LOOP: hidden = at
+    if shown {
+        if editor.interpreter.forced != node || editor.interpreter.forced_hidden == NODE_NONE { return }
+        hidden = editor.interpreter.forced_hidden
+    } else {
+        for at := document.nodes[node].parent; at != NODE_NONE; at = document.nodes[at].parent {
+            if _, above := NodeRect(editor, at); above { break }
+            #partial switch document.nodes[at].kind {
+            case .BRANCH, .OTHERWISE, .LOOP: hidden = at
+            }
         }
     }
     why: string = "Not on the canvas now. A change is seen when it is."
     if hidden != NODE_NONE {
         #partial switch document.nodes[hidden].kind {
-        case .BRANCH: why = ui.UiFormat(ctx, "Not on the canvas now: it is shown when %s.", SpanText(document, spanOf(document.nodes[hidden].condition.expr_base)))
+        case .BRANCH:
+            why = ui.UiFormat(ctx, "Shown here although this is false: %s." if shown else "Not on the canvas now: it is shown when %s.", SpanText(document, spanOf(document.nodes[hidden].condition.expr_base)))
         case .OTHERWISE:
-            if before := nodeBefore(document, hidden); before != NODE_NONE && document.nodes[before].condition != nil { why = ui.UiFormat(ctx, "Not on the canvas now: it is shown when this is false: %s.", SpanText(document, spanOf(document.nodes[before].condition.expr_base))) }
-        case .LOOP: why = "Not on the canvas now: the list of the loop around it is empty."
+            if before := nodeBefore(document, hidden); before != NODE_NONE && document.nodes[before].condition != nil {
+                why = ui.UiFormat(ctx, "Shown here although this is true: %s." if shown else "Not on the canvas now: it is shown when this is false: %s.", SpanText(document, spanOf(document.nodes[before].condition.expr_base)))
+            }
+        case .LOOP: why = "Shown here although the list of the loop around it is empty." if shown else "Not on the canvas now: the list of the loop around it is empty."
         }
     }
     ui.UiLabelDim(ctx, why, .WORDS)
-    if hidden != NODE_NONE && ui.UiButton(ctx, "Sample values") { editor.panel = int(Panel.STATE) }
+    if hidden == NODE_NONE { return }
+    if row(ctx, "Show it") { ui.UiSwitch(ctx, "##show_hidden", &editor.show_hidden) }
+    if ui.UiButton(ctx, "Sample values") { editor.panel = int(Panel.STATE) }
 }

@@ -95,6 +95,11 @@ canvasLayout :: proc(editor: ^Editor, input: ui.Input, delta_time: f32) {
     if editor.interpreter.document == nil { return }
     ui.UiMeasureCacheScale(&editor.canvas, ui_default.PainterScale(&editor.canvas_painter))
     ui.UiBegin(&editor.canvas, input, delta_time, editor.canvas_size, &editor.canvas_style)
+    editor.interpreter.forced = NODE_NONE
+    if editor.show_hidden && !editor.interact {
+        // a condition itself has no style to look at
+        if node := SelectionNode(editor); node != NODE_NONE && editor.interpreter.document.nodes[node].call != nil { editor.interpreter.forced = node }
+    }
     InterpreterRun(&editor.interpreter, &editor.canvas)
     ui.UiEnd(&editor.canvas)
 }

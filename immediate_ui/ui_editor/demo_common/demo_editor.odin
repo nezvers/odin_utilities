@@ -1017,7 +1017,26 @@ script: []kit.Step = {
     kit.Capture("editor_unseen"),
     kit.Wait(2),
     kit.ClickAt(&target), kit.Wait(3), kit.Type("26"), kit.Tap(.ENTER), kit.Wait(4),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("ERROR := ui.TextStyle{ink = {role = .DANGER}, size = 26}") && state.editor.steps_done == 1 && text("Sample values") }, "its size"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("ERROR := ui.TextStyle{ink = {role = .DANGER}, size = 26}") && state.editor.steps_done == 1 && beside("Show it", 8) }, "its size"),
+    // it can be on the canvas while it is selected, and the values stay
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        failed, _ := state.editor.interpreter.state["failed"].(bool)
+        return !failed && rectOf("error").w >= 26 && rectOf("hint") == {} && text("Shown here although this is false: s.failed && !s.busy.")
+    }, "it is shown in the place of the hint"),
+    kit.Capture("editor_shown"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("title")); return true }, "another one"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        gone: bool = rectOf("error") == {} && rectOf("hint") != {} && !text("Show it")
+        editor_lib.SelectNode(&state.editor, nodeFind("error"))
+        return gone
+    }, "only while it is selected"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("error") != {} && beside("Show it", 8) }, "it is back"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("error") == {} && !state.editor.show_hidden && text("Sample values") }, "until it is switched off"),
     kit.ClickAt(&target), kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.StateSet(&state.editor.interpreter, "failed", true); return state.editor.panel == int(editor_lib.Panel.STATE) }, "the values of the canvas"),
     kit.Wait(3),

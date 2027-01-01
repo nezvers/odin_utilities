@@ -84,6 +84,7 @@ Editor :: struct {
     fitted: bool,                       // the whole screen of the canvas is kept in view, until the person zooms or moves it
     widget_near: bool,                  // the layout of a widget was opened: the canvas goes near to it once
     interact: bool,                     // the widgets work, nothing is selected
+    show_hidden: bool,                  // the selected element is on the canvas although its condition is false or its list is empty
     hover_element: int,                 // NODE_NONE for none
 
     selection: Selection,
