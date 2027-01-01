@@ -45,7 +45,7 @@ RingFinit :: proc(r: ^Ring) {
     for &s in r.slots {
         if s.staging == nil { continue }
         if s.state != .Free { wgpu.DevicePoll(r.device.device, true) }
-        if s.state == .Done { wgpu.BufferUnmap(s.staging) }
+        if s.state == .Done && s.bytes > 0 { wgpu.BufferUnmap(s.staging) }
         wgpu.BufferRelease(s.staging)
     }
     r^ = {}
@@ -57,10 +57,12 @@ RingSubmit :: proc(r: ^Ring, g: Graph, source: Buffer, bytes: u64) -> (slot: int
     return RingSubmitMany(r, g, one[:], bytes)
 }
 
-// As `RingSubmit` with one copy per source: the first `bytes` of `sources[i]` land at `i * bytes` of the slot (the `Batcher` does this, one result per job).
+// As `RingSubmit` with one copy per source: the first `bytes` of `sources[i]` land at `i * bytes` of the slot (the `Batcher` does this, one result
+// per job). With no source (or `bytes` 0) the results stay on the GPU: the slot only says the work is done (the queue's work done callback)
+// and `RingData` is empty.
 RingSubmitMany :: proc(r: ^Ring, g: Graph, sources: []Buffer, bytes: u64) -> (slot: int, ok: bool) {
     total := bytes * u64(len(sources))
-    assert(len(sources) > 0 && total <= r.size && bytes % 4 == 0)
+    assert(total <= r.size && bytes % 4 == 0)
     if r.in_use == len(r.slots) { return -1, false }
     slot = r.submit
     s := &r.slots[slot]
@@ -68,6 +70,7 @@ RingSubmitMany :: proc(r: ^Ring, g: Graph, sources: []Buffer, bytes: u64) -> (sl
     encoder := wgpu.DeviceCreateCommandEncoder(r.device.device)
     graphEncode(encoder, g)
     for src, i in sources {
+        if bytes == 0 { break }
         assert(bytes <= src.size)
         wgpu.CommandEncoderCopyBufferToBuffer(encoder, src.handle, 0, s.staging, u64(i) * bytes, bytes)
     }
@@ -75,7 +78,11 @@ RingSubmitMany :: proc(r: ^Ring, g: Graph, sources: []Buffer, bytes: u64) -> (sl
     wgpu.QueueSubmit(r.device.queue, {cb})
     wgpu.CommandBufferRelease(cb)
     wgpu.CommandEncoderRelease(encoder)
-    wgpu.BufferMapAsync(s.staging, {.Read}, 0, uint(total), {mode = .AllowSpontaneos, callback = onMap, userdata1 = s})
+    if total == 0 {
+        wgpu.QueueOnSubmittedWorkDone(r.device.queue, {mode = .AllowSpontaneos, callback = onWorkDone, userdata1 = s})
+    } else {
+        wgpu.BufferMapAsync(s.staging, {.Read}, 0, uint(total), {mode = .AllowSpontaneos, callback = onMap, userdata1 = s})
+    }
     r.submit = (r.submit + 1) % len(r.slots)
     r.in_use += 1
     return slot, true
@@ -114,19 +121,26 @@ RingPoll :: proc(r: ^Ring, wait: bool) -> (slot: int, ok: bool) {
 RingData :: proc(r: ^Ring, slot: int) -> []byte {
     s := r.slots[slot]
     assert(s.state == .Done)
+    if s.bytes == 0 { return nil }
     return wgpu.BufferGetConstMappedRange(s.staging, 0, uint(s.bytes))
 }
 
 RingRelease :: proc(r: ^Ring, slot: int) {
     s := &r.slots[slot]
     assert(s.state == .Done)
-    wgpu.BufferUnmap(s.staging)
+    if s.bytes > 0 { wgpu.BufferUnmap(s.staging) }
     s.state = .Free
     r.in_use -= 1
 }
 
 @(private)
 onMap :: proc "c" (status: wgpu.MapAsyncStatus, message: string, u1, u2: rawptr) {
+    s := cast(^Slot)u1
+    s.state = status == .Success ? .Done : .Failed
+}
+
+@(private)
+onWorkDone :: proc "c" (status: wgpu.QueueWorkDoneStatus, message: wgpu.StringView, u1, u2: rawptr) {
     s := cast(^Slot)u1
     s.state = status == .Success ? .Done : .Failed
 }

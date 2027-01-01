@@ -548,3 +548,67 @@ test_device_batcher_returns_each_jobs_own_result :: proc(t: ^testing.T) {
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
+
+@(test)
+test_device_batcher_keeps_results_on_the_gpu_for_the_next_job :: proc(t: ^testing.T) {
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    p: Primitives
+    testing.expect(t, PrimitivesInit(&d, &p))
+    defer PrimitivesFinit(&p)
+    buffers: [3]Buffer
+    for &b in buffers { ok: bool; b, ok = BufferInit(&d, 1024 * 4); testing.expect(t, ok) }
+    defer for &b in buffers { BufferFinit(&b) }
+    ones: [1024]u32
+    for &v in ones { v = 1 }
+    BufferWriteSlice(&d, buffers[0], 0, ones[:])
+    // Job 1 scans the ones into buffers[1]; job 2 scans that into buffers[2]. Neither result is copied out by the batcher.
+    scans: [2]Scan
+    graphs: [2]Graph
+    storage: [2][2 * LEVELS_MAX]Step
+    testing.expect(t, ScanInit(&d, &scans[0], p, buffers[0], buffers[1], 1024))
+    testing.expect(t, ScanInit(&d, &scans[1], p, buffers[1], buffers[2], 1024))
+    defer for &s in scans { ScanFinit(&s) }
+    for i in 0 ..< 2 {
+        GraphInit(&graphs[i], storage[i][:])
+        testing.expect(t, ScanAdd(&graphs[i], scans[i]))
+    }
+    ring: Ring
+    slots: [2]Slot
+    testing.expect(t, RingInit(&d, &ring, slots[:], 4))
+    defer RingFinit(&ring)
+    steps: [2 * 2 * LEVELS_MAX]Step
+    b: Batcher
+    BatcherInit(&b, &ring, steps[:], 0, 2)
+    for i in 0 ..< 2 {
+        _, ok := BatcherAdd(&b, graphs[i], Buffer{})
+        testing.expect(t, ok)
+    }
+    testing.expect(t, BatcherPump(&b))
+    for ring.in_use > 0 {
+        slot, batch, data, ready := BatcherPoll(&b, true)
+        testing.expect(t, ready)
+        testing.expect_value(t, len(data), 0)
+        testing.expect(t, batch.count >= 1)
+        BatcherRelease(&b, slot)
+    }
+    // Read the last buffer back through a ring: the scan of the scan of ones, i * (i - 1) / 2.
+    back: Ring
+    back_slots: [1]Slot
+    testing.expect(t, RingInit(&d, &back, back_slots[:], 1024 * 4))
+    defer RingFinit(&back)
+    empty: Graph
+    slot, submitted := RingSubmit(&back, empty, buffers[2], 1024 * 4)
+    testing.expect(t, submitted)
+    slot, _ = RingPoll(&back, true)
+    got := (cast([^]u32)raw_data(RingData(&back, slot)))[:1024]
+    testing.expect_value(t, got[1023], u32(1023 * 1022 / 2))
+    testing.expect_value(t, got[2], u32(1))
+    RingRelease(&back, slot)
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}

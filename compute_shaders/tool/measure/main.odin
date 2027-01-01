@@ -259,6 +259,24 @@ measureThroughput :: proc(d: ^compute.Device, p: compute.Primitives, sk: compute
                 }
             }
         }
+        // The same with the results left on the GPU (a job whose output the next job reads): no copy, no map, the queue's work done callback.
+        if w != .Sort_1M {
+            for outstanding in ([]int{2, 4, 16, 64}) {
+                ring: compute.Ring
+                slots: [2]compute.Slot
+                assert(compute.RingInit(d, &ring, slots[:], 4))
+                bsteps := make([]compute.Step, 16 * 16)
+                bt: compute.Batcher
+                compute.BatcherInit(&bt, &ring, bsteps, 0, 16)
+                lat := make([]f64, 1000)
+                for _ in 0 ..< 5 { compute.BatcherRun(&bt, g, source, 64, outstanding, lat) }
+                r := compute.BatcherRun(&bt, g, source, 1000, outstanding, lat)
+                fmt.printfln("[MEASURE] batcher resident %v, %d outstanding: %.0f jobs/s (%.3f ms a job), latency median %.3f p99 %.3f ms",
+                    w, outstanding, r.jobs_per_s, 1000 / r.jobs_per_s, r.latency.median, r.latency.p99)
+                delete(lat); delete(bsteps)
+                compute.RingFinit(&ring)
+            }
+        }
         delete(latencies); delete(wall); delete(gpu)
         compute.ScanFinit(&scan); compute.SortPairsFinit(&sort); compute.FftFinit(&fft)
         compute.BufferFinit(&a); compute.BufferFinit(&b)

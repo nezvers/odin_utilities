@@ -6,7 +6,8 @@ package compute
 // `in_flight` such batches are on the GPU at once. Nothing waits for a fixed count: a batch goes at once when the GPU has a free slot and
 // nothing in flight (an idle GPU is never kept waiting), else when it is full or its first job has waited `budget`. So a lone job pays no
 // batching latency, and under load the batches grow by themselves while the earlier ones run.
-// Every job gives `result_bytes` of one buffer; the results of a batch come back in one slot, job i of it at `i * result_bytes`.
+// Every job gives `result_bytes` of one buffer (0: the results stay on the GPU for the next job to read, nothing is copied and `BatcherPoll` only says
+// the batch is done; the ring then needs slots of any size, 4 bytes will do); the results of a batch come back in one slot, job i of it at `i * result_bytes`.
 
 import "core:time"
 
