@@ -180,6 +180,8 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         os.exit(1)
     }
     fmt.printfln("phone %s", device.model)
+    watch: Phone_Watch
+    phoneWatchStart(&watch, link)
     failures, unchecked, passed: int
     window_ok: int          // 0: not tried yet, 1: Termux:X11 answers, -1: it does not
     web_list: []string      // the libraries that have a demo for the web, asked at the first demo
@@ -259,6 +261,7 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
         }
     }
     seconds: f64 = time.duration_seconds(time.tick_since(start))
+    failures += phoneWatchEnd(&watch)
     if failures > 0 {
         fmt.printfln("FAILED: %d of %d packages fail on the phone (%d passed, %d unchecked, %.1f s)", failures, len(order), passed, unchecked, seconds)
         os.exit(1)
