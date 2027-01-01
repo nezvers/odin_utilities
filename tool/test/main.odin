@@ -19,8 +19,9 @@
 //                                           the output of each package is printed whole when it is done. Timings of the slowest packages are then of a loaded machine
 //     odin run tool/test -- --verbose       print the whole output of a failing package, not only its errors
 //     odin run tool/test -- --cross         instead of the tests: `odin check` the selected packages (with or without tests) for linux_amd64 and darwin_arm64, which finds what only Windows
-//                                           compiles (an import that is used only in a `when ODIN_OS == .Windows` branch, a Windows only call). A package that stops at a missing vendor library
-//                                           ("Compile time panic") or builds only for the web is said to be unchecked, not failed
+//                                           compiles (an import that is used only in a `when ODIN_OS == .Windows` branch, a Windows only call). A vendor library that is not compiled for
+//                                           the other system hides nothing: its "Compile time panic: Could not find the compiled ..." is left out, every other error counts. A package that builds only for the web is said to be
+//                                           unchecked, not failed
 //     odin run tool/test -- --android       instead of the tests here: the tests of the selected packages on the Android phone on the cable (the library cross_platform_development makes adb, the phone and
 //                                           its Termux link ready; the tests are built for Linux ARM64, run there with glibc-runner and removed again). A package that builds only for the web or
 //                                           needs a vendor library other than stb, box2d and box3d (the phone's copy of Odin has those for ARM64) is said to be unchecked, as is one of tool/test/android_skip.txt (unless named). For a selected `<library>/demo_common` the script of its demo is played on the phone in Termux:X11 (`<library>/demo_raylib`, software OpenGL, 400 s at most; `tool/test/android_demo_skip.txt` lists the ones that are too slow; `--no-demos` leaves the step out, `--full` runs every test and plays every demo script (else only the `test_device_` tests run, a package without one is built for the phone, and a demo is started and has to be still running after 15 s), `--again` plays a script even when the demo and its files are those of its last pass on this phone (else it is not played again and the line says so), `--demos-only` (implies `--android`) plays only the demo scripts and leaves the unit tests out: the demos are most of the time of a full run). `--serial <serial>` names one phone when several are listed
@@ -531,8 +532,29 @@ CROSS_WEB_ONLY :: [?]string{"browser_extension/runtime", "browser_extension/demo
 
 CrossResult :: enum { OK, FAILED, UNCHECKED }
 
-// `odin check` of a package for the other systems. Errors that are not the program's: a vendor library that is not compiled here ("Compile time panic"), a package that builds only for the web (every
-// file says `#+build js`) are reported as unchecked.
+// The errors in the output of `odin check` that are the program's. A C library that is not compiled for the other system stops the build with a "Compile time panic" that says so, but the compiler
+// checks everything else all the same: with that panic alone the package checks. Another panic is an error (a callback that does not fit its signal).
+crossErrors :: proc(output: string) -> []string {
+    errors: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    for raw in strings.split_lines(output, context.temp_allocator) {
+        if strings.contains(raw, "Error:") && !strings.contains(raw, LIBRARY_MISSING) { append(&errors, strings.trim_space(raw)) }
+    }
+    return errors[:]
+}
+
+LIBRARY_MISSING :: "Compile time panic: Could not find the compiled"      // how the packages of Odin and ours begin it
+
+@(test)
+test_a_c_library_that_is_missing_hides_no_error :: proc(t: ^testing.T) {
+    MISSING :: "C:/Odin/vendor/stb/truetype/stb_truetype.odin(25:4) Error: Compile time panic: Could not find the compiled STB libraries\n\t#panic(...\n"
+    testing.expect_value(t, len(crossErrors(MISSING)), 0)
+    errors: []string = crossErrors(MISSING + "C:/work/a.odin(3:8) Error: 'fmt' declared but not used \r\n")
+    testing.expect_value(t, len(errors), 1)
+    if len(errors) == 1 { testing.expect_value(t, errors[0], "C:/work/a.odin(3:8) Error: 'fmt' declared but not used") }
+    testing.expect_value(t, len(crossErrors("C:/work/a.odin(3:8) Error: Compile time panic: SignalConnect: the callback returns something\n")), 1)
+}
+
+// `odin check` of a package for the other systems. A package that builds only for the web (every file says `#+build js`) is reported as unchecked.
 crossCheck :: proc(dir: string, package_found: ^Package) -> CrossResult {
     if buildsOnlyForWeb(dir, package_found) {
         fmt.printfln("skip %-28s builds only for the web", dir)
@@ -546,19 +568,11 @@ crossCheck :: proc(dir: string, package_found: ^Package) -> CrossResult {
             return .FAILED
         }
         if exit_code == 0 { continue }
-        if strings.contains(output, "Compile time panic") {
-            fmt.printfln("skip %-28s %s: a vendor library is not compiled here", dir, target)
-            if result == .OK { result = .UNCHECKED }
-            continue
-        }
+        errors: []string = crossErrors(output)
+        if len(errors) == 0 && strings.contains(output, LIBRARY_MISSING) { continue }
         fmt.printfln("FAIL %-28s %s", dir, target)
-        printed: int
-        for line in strings.split_lines(output, context.temp_allocator) {
-            if !strings.contains(line, "Error") { continue }
-            fmt.printfln("     %s", strings.trim_right(line, " "))
-            printed += 1
-            if printed >= MAX_ERROR_LINES { break }
-        }
+        if len(errors) == 0 { fmt.printfln("     %s", strings.trim_space(output)) }         // the compiler itself failed
+        for line in errors[:min(len(errors), MAX_ERROR_LINES)] { fmt.printfln("     %s", line) }
         return .FAILED
     }
     if result == .OK { fmt.printfln("ok   %-28s %s", dir, "linux_amd64, darwin_arm64") }

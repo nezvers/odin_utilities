@@ -5,6 +5,7 @@ package ui_editor
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 
 RECENT_MOST :: 8
@@ -115,11 +116,26 @@ EditorOpenFolder :: proc(editor: ^Editor, folder: string) -> bool {
     return layouts > 0
 }
 
+// By name without regard to case, the order Windows lists a folder in. Linux lists it in the order of the disk: the files and layouts stood in another order on every machine.
+@(private)
+entriesSort :: proc(entries: []os.File_Info) {
+    slice.sort_by(entries, proc(a: os.File_Info, b: os.File_Info) -> bool {
+        upper :: proc(letter: u8) -> u8 { return letter - 32 if letter >= 'a' && letter <= 'z' else letter }
+        for i in 0 ..< min(len(a.name), len(b.name)) {
+            x, y: u8 = upper(a.name[i]), upper(b.name[i])
+            if x != y { return x < y }
+        }
+        // names that differ only in case (two files on Linux) keep one order too
+        return len(a.name) < len(b.name) if len(a.name) != len(b.name) else a.name < b.name
+    })
+}
+
 @(private)
 folderRead :: proc(editor: ^Editor, folder: string, count: ^int, depth: int) {
     if depth > 12 { return }
     entries, error := os.read_all_directory_by_path(folder, context.temp_allocator)
     if error != nil { return }
+    entriesSort(entries)
     for entry in entries {
         path: string = fmt.tprintf("%s/%s", folder, entry.name)
         #partial switch entry.type {

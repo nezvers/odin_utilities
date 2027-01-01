@@ -3,6 +3,7 @@ package ui_editor
 
 // The proof of the editor: the example is compiled into this program and also read from its source. Both have to give the same elements and the same draw commands.
 
+import "core:os"
 import "core:strings"
 import "core:testing"
 import ui ".."
@@ -328,4 +329,13 @@ test_code_that_is_not_understood_is_locked :: proc(t: ^testing.T) {
     testing.expect_value(t, count, 3)
     testing.expect_value(t, kinds, [3]NodeKind{.LOCKED, .WIDGET, .LOCKED})
     testing.expect_value(t, SpanText(&document, document.nodes[document.nodes[document.layouts[0].root].first_child].span), "count += 1")
+}
+
+@(test)
+test_the_files_of_a_folder_are_read_in_the_order_of_their_names :: proc(t: ^testing.T) {
+    entries: [6]os.File_Info = {{name = "theme.odin"}, {name = "a_b.odin"}, {name = "Login.odin"}, {name = "ab.odin"}, {name = "login.odin"}, {name = "login"}}
+    entriesSort(entries[:])
+    for name, i in ([6]string{"ab.odin", "a_b.odin", "login", "Login.odin", "login.odin", "theme.odin"}) {
+        testing.expect_value(t, entries[i].name, name)
+    }
 }
