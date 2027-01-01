@@ -1,0 +1,3 @@
+# Demos whose scripts `cross_dev android apk immediate_ui/demo_karl2d --script` does not play (`<name>  <why>`, the name as in the demo menu)
+skin  reads font files of the checkout, which an APK does not have
+popups  its type-ahead check assumes a window of 1280 x 720 (the columns of a long list differ on a phone screen)

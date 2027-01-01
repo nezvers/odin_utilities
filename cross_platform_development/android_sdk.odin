@@ -350,7 +350,13 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     build_extra.allocator = context.temp_allocator
     append(&build_extra, ..extra)
     // a scripted run: the demos play their scripts with simulated input inside the program and report through the system log (glue_karl2d/stdio_android.odin)
-    if script_seconds > 0 { append(&build_extra, "-define:DEMO_TEST=true") }
+    if script_seconds > 0 {
+        append(&build_extra, "-define:DEMO_TEST=true")
+        // the demos of the library that do not belong on a phone: `phone_skip.txt` in its demo_common, lines `<name>  <why>`
+        if skipped := AndroidDemoSkips(fmt.tprintf("%s/%s/../demo_common/phone_skip.txt", root, program_folder)); skipped != "" {
+            append(&build_extra, fmt.tprintf("-define:DEMO_SKIP=%s", skipped))
+        }
+    }
     apk, package_name, problem := AndroidApkBuild(root, dir, program_folder, build_extra[:])
     if problem != "" { return problem }
     fmt.sbprintfln(out, "built %s", apk)
@@ -387,6 +393,22 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     if colors < 2 { return fmt.tprintf("%s started but the screen shows %d colour (it drew nothing, or the phone is locked)", package_name, colors) }
     fmt.sbprintfln(out, "%s runs on the phone and draws (%d or more colours)", package_name, colors)
     return ""
+}
+
+// The names of `phone_skip.txt` (`<name>  <why>` per line, two spaces between; `#` starts a comment) as a list for -define:DEMO_SKIP, "" when there is no file
+AndroidDemoSkips :: proc(path: string) -> string {
+    data, error := os.read_entire_file(path, context.temp_allocator)
+    if error != nil { return "" }
+    names: [dynamic]string
+    names.allocator = context.temp_allocator
+    text: string = string(data)
+    for line in strings.split_lines_iterator(&text) {
+        trimmed: string = strings.trim_space(line)
+        if trimmed == "" || strings.has_prefix(trimmed, "#") { continue }
+        at: int = strings.index(trimmed, "  ")
+        append(&names, trimmed if at < 0 else trimmed[:at])
+    }
+    return strings.join(names[:], ",", context.temp_allocator)
 }
 
 // Waits for the end of the scripts of a demo program that runs on the phone (`DEMO_TEST_RESULT` in the log of `demo_kit`), up to `seconds`, and reports them: the result lines of every
@@ -441,4 +463,13 @@ test_bundletool_is_pinned_and_found_by_its_variable :: proc(t: ^testing.T) {
     found, problem := AndroidBundletool("", false, &sink)
     testing.expect_value(t, problem, "")
     testing.expect_value(t, found, jar)
+}
+
+@(test)
+test_a_phone_skip_file_gives_the_names_before_the_reasons :: proc(t: ^testing.T) {
+    path: string = fmt.tprintf("%s/cross_dev_skip_test_%d.txt", temp_dir(), os.get_pid())
+    _ = os.write_entire_file(path, transmute([]u8)string("# comment\nskin  reads files\n\nbaldr shell  why\n"))
+    defer os.remove(path)
+    testing.expect_value(t, AndroidDemoSkips(path), "skin,baldr shell")
+    testing.expect_value(t, AndroidDemoSkips("does/not/exist.txt"), "")
 }

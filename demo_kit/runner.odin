@@ -518,10 +518,30 @@ DEMO_SHORT :: #config(DEMO_SHORT, false)
 // framework's own text. The pictures of such a run are stored apart (`captures/<backend>_<method>`, see backend names). Empty: the framework's text.
 DEMO_VECTOR_TEXT :: #config(DEMO_VECTOR_TEXT, "")
 
+// `-define:DEMO_SKIP=<name>,<name>`: the scripts of these demos are not played (a phone run: a demo that reads files of the checkout, or assumes a window of 1280 x 720; the list is
+// `phone_skip.txt` in the library's `demo_common`, read by `cross_dev android apk --script`)
+DEMO_SKIP :: #config(DEMO_SKIP, "")
+
+@(private)
+demoSkipped :: proc(name: string) -> bool {
+    rest: string = DEMO_SKIP
+    for rest != "" {
+        end: int = len(rest)
+        for i in 0 ..< len(rest) { if rest[i] == ',' { end = i; break } }
+        if rest[:end] == name { return true }
+        rest = rest[min(end + 1, len(rest)):]
+    }
+    return false
+}
+
 // Play the scripts of every demo on this backend and print what happened. Returns true when everything passed.
 RunTests :: proc(demos: []Demo, backend: ^Backend) -> bool {
     all_passed: bool = true
     for demo in demos {
+        if demoSkipped(demo.name) {
+            fmt.printfln("[DEMO TEST] %s: skipped (DEMO_SKIP)", demo.name)
+            continue
+        }
         report: Report = TestDemo(demo, backend)
         PrintReport(demo.name, report)
         if report.failed > 0 || !report.finished { all_passed = false }
