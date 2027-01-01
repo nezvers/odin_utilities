@@ -241,6 +241,13 @@ sectionText :: proc() -> int {
     return state.editor.interpreter.document.nodes[section].first_child if section != editor_lib.NODE_NONE else section
 }
 
+// The row "Text" of an element, which is over the one of the theme: a section has that name too
+besideText :: proc() -> bool {
+    found: bool = beside("Theme", 8)
+    target.y -= 36
+    return found
+}
+
 sectionTextRect :: proc() -> ui.Rect {
     rect, _ := editor_lib.NodeRect(&state.editor, sectionText())
     return rect
@@ -1196,6 +1203,32 @@ script: []kit.Step = {
         for editor_lib.EditorUndo(&state.editor) {}
         return taken && !editor_lib.EditorIsDirty(&state.editor)
     }, "none takes it out of the call, and all of it is undone"),
+    kit.Wait(3),
+
+    // in a loop the fields of its element are in the list, and get new ones
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorShow(&state.editor, "PageLayout") }, "a layout with a list"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("title")); return nodeFind("title") != editor_lib.NODE_NONE }, "the title of a card"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("card.title") && besideText() }, "is the one of the element"),
+    kit.ClickAt(&target), kit.Wait(6),
+    kit.Capture("editor_loop_fields"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("about") && text("New field of card") && text("card.words") }, "what the element has, then the state"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("\"title\", card.words, &CARD_TITLE)") && text("card.words") && besideText() }, "another field"),
+    kit.ClickAt(&target), kit.Wait(6),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("New field of card") }, "a new one"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("    title_text: string,") && source("\"title\", card.title_text, &CARD_TITLE)") && state.editor.interpreter.problem == "" && besideText() }, "is in the struct of the element"),
+    kit.ClickAt(&target), kit.Wait(6),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Plain value") }, "no field"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        plain: bool = source("\"title\", \"Title text\", &CARD_TITLE)")
+        for editor_lib.EditorUndo(&state.editor) {}
+        return plain && !editor_lib.EditorIsDirty(&state.editor) && editor_lib.EditorShow(&state.editor, "LoginLayout")
+    }, "what the first one shows is written out, and all of it is undone"),
     kit.Wait(3),
 
     // a button without a picture has one text to place, a container has children in a direction

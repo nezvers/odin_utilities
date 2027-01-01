@@ -1,6 +1,7 @@
 package ui_editor
 
 // An argument that points at the state (`&s.volume`, `s.names[:]`) or reads a value of it (`s.busy`) is chosen from the fields of the state that have its type, or a new field is made for it.
+// In a loop the fields of its element (`track.name`) come first.
 
 import ui ".."
 import "base:runtime"
@@ -27,24 +28,24 @@ argumentReads :: proc(about: Argument) -> bool {
     return about.type == bool || about.type == f32 || about.type == int || about.type == string
 }
 
-// What a call writes for a field of the state, "" when the type of the field does not fit
+// What a call writes for a place of the state (`s.busy`, `track.name`), "" when the type of the field does not fit
 @(private)
-fieldSource :: proc(document: ^Document, about: Argument, type: ^ast.Expr, state: string, field: string) -> string {
+fieldSource :: proc(document: ^Document, about: Argument, type: ^ast.Expr, place: string) -> string {
     fits :: proc(document: ^Document, type: ^ast.Expr, wanted: typeid, list: typeid) -> bool {
         if SpanText(document, spanOf(type.expr_base)) == fmt.tprintf("%v", wanted) { return true }
         entry: ^NativeEntry = nativeEntry(document, type, list != nil)
         return entry != nil && entry.type == (list if list != nil else wanted)
     }
-    if argumentReads(about) { return fmt.tprintf("%s.%s", state, field) if fits(document, type, about.type, nil) else "" }
+    if argumentReads(about) { return place if fits(document, type, about.type, nil) else "" }
     #partial switch variant in reflect.type_info_base(type_info_of(about.type)).variant {
     case ^runtime.Type_Info_Pointer:
-        if fits(document, type, variant.elem.id, nil) { return fmt.tprintf("&%s.%s", state, field) }
+        if fits(document, type, variant.elem.id, nil) { return fmt.tprintf("&%s", place) }
     case ^runtime.Type_Info_Slice:
         #partial switch value in type.derived_expr {
         case ^ast.Array_Type:
-            if fits(document, value.elem, variant.elem.id, about.type) { return fmt.tprintf("%s.%s" if value.len == nil else "%s.%s[:]", state, field) }
+            if fits(document, value.elem, variant.elem.id, about.type) { return place if value.len == nil else fmt.tprintf("%s[:]", place) }
         case ^ast.Dynamic_Array_Type:
-            if fits(document, value.elem, variant.elem.id, about.type) { return fmt.tprintf("%s.%s[:]", state, field) }
+            if fits(document, value.elem, variant.elem.id, about.type) { return fmt.tprintf("%s[:]", place) }
         }
     }
     return ""
@@ -93,64 +94,206 @@ fieldNameFor :: proc(node: ^Node, about: Argument) -> string {
     return name
 }
 
-// The fields of the state that fit an argument, and which one `source` is, -1 for none. `made`: a new one can be added.
+// The struct a type names, also through a pointer, and the document it is in
 @(private)
-fieldsFitting :: proc(editor: ^Editor, node: ^Node, about: Argument, source: string, labels: ^[dynamic]string, sources: ^[dynamic]string) -> (selected: int, made: bool) {
-    document: ^Document = editor.interpreter.document
-    layout: ^LayoutFunction = layoutNow(editor)
-    state_document, state := StructIn(&editor.project, document, layout.state_type)
-    selected = -1
-    if state == nil { return }
-    for field in state.type.fields.list {
-        for field_name in field.names {
-            written: string = fieldSource(state_document, about, field.type, layout.state_name, lastName(field_name))
-            if written == "" { continue }
-            if written == source { selected = len(labels) }
-            append(labels, lastName(field_name))
-            append(sources, written)
-        }
+structOf :: proc(project: ^Project, document: ^Document, type: ^ast.Expr) -> (^Document, ^StructType) {
+    #partial switch value in type.derived_expr {
+    case ^ast.Ident: return StructIn(project, document, value.name)
+    case ^ast.Pointer_Type: return structOf(project, document, value.elem)
     }
-    return selected, state_document == document && fieldType(document, ProcedureOf(node), about) != ""
+    return nil, nil
+}
+
+// The element of a loop over a list: its type and where the first one is among the sample values. nil for a range and for what is not known.
+@(private)
+LoopElement :: struct {
+    document: ^Document,            // where the type is written
+    type: ^ast.Expr,
+    path: string,
 }
 
 @(private)
-RequestArgumentField :: proc(editor: ^Editor, about: Argument) {
-    editor.edit = {kind = .ARGUMENT_FIELD, field = strings.clone(about.name, context.temp_allocator), place = about.place}
+loopElement :: proc(project: ^Project, document: ^Document, layout: ^LayoutFunction, loop: int) -> LoopElement {
+    over, is_field := document.nodes[loop].over.derived_expr.(^ast.Selector_Expr)
+    if !is_field { return {} }
+    path: string
+    holder: ^Document
+    held: ^StructType
+    #partial switch base in over.expr.derived_expr {
+    case ^ast.Ident:
+        above: int = loopOf(document, document.nodes[loop].parent, base.name)
+        if above != NODE_NONE {
+            if document.nodes[above].variables[0] != base.name { return {} }        // its index
+            outer: LoopElement = loopElement(project, document, layout, above)
+            if outer.type == nil { return {} }
+            holder, held = structOf(project, outer.document, outer.type)
+            path = fmt.tprintf("%s.", outer.path)
+        } else if base.name == layout.state_name {
+            holder, held = StructIn(project, document, layout.state_type)
+        }
+    case ^ast.Selector_Expr:
+        // `s.mixer.tracks`
+        names: [dynamic]string = make([dynamic]string, context.temp_allocator)
+        at: ^ast.Expr = over.expr
+        for {
+            selector, is_selector := at.derived_expr.(^ast.Selector_Expr)
+            if !is_selector { break }
+            append(&names, selector.field.name)
+            at = selector.expr
+        }
+        if root, is_name := at.derived_expr.(^ast.Ident); !is_name || root.name != layout.state_name || loopOf(document, document.nodes[loop].parent, root.name) != NODE_NONE { return {} }
+        holder, held = StructIn(project, document, layout.state_type)
+        #reverse for name in names {
+            type: ^ast.Expr = fieldTypeIn(held, name)
+            if type == nil { return {} }
+            holder, held = structOf(project, holder, type)
+            path = fmt.tprintf("%s%s.", path, name)
+        }
+    }
+    type: ^ast.Expr = fieldTypeIn(held, over.field.name)
+    if type == nil { return {} }
+    path = elementPath(fmt.tprintf("%s%s", path, over.field.name), 0)
+    #partial switch list in type.derived_expr {
+    case ^ast.Array_Type: return {holder, list.elem, path}
+    case ^ast.Dynamic_Array_Type: return {holder, list.elem, path}
+    }
+    return {}
+}
+
+@(private)
+fieldTypeIn :: proc(held: ^StructType, name: string) -> ^ast.Expr {
+    if held == nil { return nil }
+    for field in held.type.fields.list { for field_name in field.names { if lastName(field_name) == name { return field.type } } }
+    return nil
+}
+
+// The loop a name is a variable of, looked for from `from` outwards
+@(private)
+loopOf :: proc(document: ^Document, from: int, name: string) -> int {
+    for at := from; at != NODE_NONE; at = document.nodes[at].parent {
+        node: ^Node = &document.nodes[at]
+        if node.kind == .LOOP && (node.variables[0] == name || node.variables[1] == name) { return at }
+    }
+    return NODE_NONE
+}
+
+// One line of the list of a row
+@(private)
+FieldOption :: struct {
+    label: string,
+    source: string,             // what the call gets
+    path: string,               // of the sample value
+    loop: int,                  // the loop whose element it is in, NODE_NONE for the state
+    adds: bool,                 // a new field
+    refer: bool,                // the loop has to give its element by reference first
+}
+
+// What fits an argument: the elements of the loops around it, the inner one first, then the state, then the new fields
+@(private)
+fieldsFitting :: proc(editor: ^Editor, node_index: int, about: Argument, options: ^[dynamic]FieldOption) {
+    document: ^Document = editor.interpreter.document
+    fieldsOffered(&editor.project, document, layoutNow(editor), node_index, selectionAll(editor), about, options)
+}
+
+@(private)
+fieldsOffered :: proc(project: ^Project, document: ^Document, layout: ^LayoutFunction, node_index: int, nodes: []int, about: Argument, options: ^[dynamic]FieldOption) {
+    points: bool = false
+    if _, is_pointer := reflect.type_info_base(type_info_of(about.type)).variant.(^runtime.Type_Info_Pointer); is_pointer { points = true }
+    makes: bool = fieldType(document, ProcedureOf(&document.nodes[node_index]), about) != ""
+    added: [dynamic]FieldOption = make([dynamic]FieldOption, context.temp_allocator)
+    loops: for loop := document.nodes[node_index].parent; loop != NODE_NONE; loop = document.nodes[loop].parent {
+        node: ^Node = &document.nodes[loop]
+        if node.kind != .LOOP { continue }
+        // an element outside of the loop would not know the name
+        for other in nodes { if !nodeUnder(document, other, loop) { continue loops } }
+        seen :: proc(document: ^Document, from: int, name: string, loop: int) -> bool { return name != "" && name != "_" && loopOf(document, from, name) == loop }
+        name: string = node.variables[0]
+        if seen(document, node_index, name, loop) {
+            element: LoopElement = loopElement(project, document, layout, loop)
+            if element.type != nil {
+                _, is_pointer := element.type.derived_expr.(^ast.Pointer_Type)
+                if written := fieldSource(element.document, about, element.type, name); written != "" { append(options, FieldOption{label = name, source = written, path = element.path, loop = loop, refer = points && !node.by_reference}) }
+                refer: bool = points && !node.by_reference && !is_pointer
+                holder, held := structOf(project, element.document, element.type)
+                if held != nil {
+                    for field in held.type.fields.list {
+                        for field_name in field.names {
+                            place: string = fmt.tprintf("%s.%s", name, lastName(field_name))
+                            if written := fieldSource(holder, about, field.type, place); written != "" { append(options, FieldOption{label = place, source = written, path = fmt.tprintf("%s.%s", element.path, lastName(field_name)), loop = loop, refer = refer}) }
+                        }
+                    }
+                    if makes && holder == document { append(&added, FieldOption{label = fmt.tprintf("New field of %s", name), loop = loop, adds = true}) }
+                }
+            } else if _, is_range := node.over.derived_expr.(^ast.Binary_Expr); is_range && about.type == int {
+                append(options, FieldOption{label = name, source = name, loop = loop})
+            }
+        }
+        if index := node.variables[1]; about.type == int && seen(document, node_index, index, loop) { append(options, FieldOption{label = index, source = index, loop = loop}) }
+    }
+    holder, state := StructIn(project, document, layout.state_type)
+    if state != nil {
+        for field in state.type.fields.list {
+            for field_name in field.names {
+                name: string = lastName(field_name)
+                if written := fieldSource(holder, about, field.type, fmt.tprintf("%s.%s", layout.state_name, name)); written != "" { append(options, FieldOption{label = name, source = written, path = name, loop = NODE_NONE}) }
+            }
+        }
+        if makes && holder == document { append(&added, FieldOption{label = "New field", loop = NODE_NONE, adds = true}) }
+    }
+    append(options, ..added[:])
+}
+
+@(private)
+optionOf :: proc(options: []FieldOption, source: string) -> int {
+    for option, i in options { if !option.adds && option.source == source && source != "" { return i } }
+    return -1
+}
+
+// A widget that writes into the element of a loop needs it by reference: `for item in s.items` becomes `for &item in s.items`
+@(private)
+loopRefer :: proc(document: ^Document, history: ^History, loop: int) {
+    node: ^Node = &document.nodes[loop]
+    if !node.by_reference { SourceReplace(document, history, {node.variable_at, node.variable_at}, "&") }
+}
+
+@(private)
+fieldTake :: proc(editor: ^Editor, about: Argument, option: FieldOption) {
+    if option.adds {
+        editor.edit = {kind = .ARGUMENT_FIELD, field = strings.clone(about.name, context.temp_allocator), place = about.place, parent = option.loop}
+        return
+    }
+    RequestArgument(editor, about.place, about.name, option.source)
+    if option.refer { editor.edit.refer = option.loop + 1 }
 }
 
 // The row of a value that is a field of the state, or that one is looked for (`=`). False: it has another control.
 @(private)
-valueRow :: proc(editor: ^Editor, ctx: ^ui.Context, title: string, node: ^Node, about: Argument, value: ^ast.Expr, source: string) -> bool {
+valueRow :: proc(editor: ^Editor, ctx: ^ui.Context, title: string, node_index: int, about: Argument, value: ^ast.Expr, source: string) -> bool {
     id: string = ui.UiFormat(ctx, "##field_%s", about.name)
     looked: bool = editor.argument_fields != 0 && editor.argument_fields == ui.UiId(ctx, id)
     if looked && !ui.UiIsOpen(ctx, ui.UiId(ctx, id)) {
         // closed without a choice
         editor.argument_fields, looked = 0, false
     }
-    labels: [dynamic]string = make([dynamic]string, context.temp_allocator)
-    sources: [dynamic]string = make([dynamic]string, context.temp_allocator)
-    append(&labels, "")
-    append(&sources, "")
-    field, made := fieldsFitting(editor, node, about, source, &labels, &sources)
+    options: [dynamic]FieldOption = make([dynamic]FieldOption, context.temp_allocator)
+    fieldsFitting(editor, node_index, about, &options)
+    field: int = optionOf(options[:], source)
     if field < 0 && !looked { return false }
-    labels[0] = "Plain value" if field >= 0 else (source if value != nil else "default")
-    fields: int = len(labels)
-    if made { append(&labels, "New field") }
-    typed: int = len(labels)
+    labels: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    append(&labels, "Plain value" if field >= 0 else (source if value != nil else "default"))
+    for option in options { append(&labels, option.label) }
     append(&labels, "Type source")
-    selected: int = max(field, 0)
+    selected: int = field + 1
     if row(ctx, title) {
-        if ui.UiDropdown(ctx, id, labels[:], &selected, {ui.Grow(), {}}) && selected != max(field, 0) {
+        if ui.UiDropdown(ctx, id, labels[:], &selected, {ui.Grow(), {}}) && selected != field + 1 {
             editor.argument_fields = 0
-            if selected == typed {
+            if selected > len(options) {
                 argumentTypeStart(editor, ctx, about)
             } else if selected == 0 {
-                // what it is now stays
-                RequestArgument(editor, about.place, about.name, valueText(stateValue(&editor.interpreter, labels[field]), about))
-            } else if selected < fields {
-                RequestArgument(editor, about.place, about.name, sources[selected])
+                // what it is now stays, in a loop what the first one has
+                RequestArgument(editor, about.place, about.name, valueText(stateValue(&editor.interpreter, options[field].path), about))
             } else {
-                RequestArgumentField(editor, about)
+                fieldTake(editor, about, options[selected - 1])
             }
         }
         argumentMark(editor, ctx, about, value != nil, true, true, true)
@@ -175,53 +318,52 @@ valueText :: proc(value: Value, about: Argument) -> string {
 
 // The list of a row that points at the state: what the call has now, the fields that fit, nothing when it can be left out, and a new one
 @(private)
-fieldChoice :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, node: ^Node, about: Argument, source: string) {
-    labels: [dynamic]string = make([dynamic]string, context.temp_allocator)
-    sources: [dynamic]string = make([dynamic]string, context.temp_allocator)
-    if about.optional {
-        append(&labels, "none")
-        append(&sources, "")
-    }
-    selected, made := fieldsFitting(editor, node, about, source, &labels, &sources)
+fieldChoice :: proc(editor: ^Editor, ctx: ^ui.Context, id: string, node_index: int, about: Argument, source: string) {
+    options: [dynamic]FieldOption = make([dynamic]FieldOption, context.temp_allocator)
+    if about.optional { append(&options, FieldOption{label = "none"}) }
+    fieldsFitting(editor, node_index, about, &options)
+    selected: int = optionOf(options[:], source)
     if about.optional && (source == "" || source == "nil") { selected = 0 }
     if selected < 0 && source != "" {
-        // something else, such as `&item.done` of a loop
-        selected = len(labels)
-        append(&labels, source)
-        append(&sources, source)
+        // something else, such as `&s.items[0].done`
+        selected = 0
+        inject_at(&options, 0, FieldOption{label = source, source = source})
     }
-    fields: int = len(labels)
-    if made { append(&labels, "New field") }
+    labels: []string = make([]string, len(options), context.temp_allocator)
+    for option, i in options { labels[i] = option.label }
     before: int = selected
-    if !ui.UiDropdown(ctx, id, labels[:], &selected, {ui.Grow(), {}}) || selected == before { return }
-    if selected == fields {
-        RequestArgumentField(editor, about)
-    } else if sources[selected] == "" {
-        RequestArgumentReset(editor, about.name)
-    } else {
-        RequestArgument(editor, about.place, about.name, sources[selected])
-    }
+    if !ui.UiDropdown(ctx, id, labels, &selected, {ui.Grow(), {}}) || selected == before { return }
+    option: FieldOption = options[selected]
+    if option.source == "" && !option.adds { RequestArgumentReset(editor, about.name) } else { fieldTake(editor, about, option) }
 }
 
-// Makes a field of the state for an argument of an element and gives it to the call: one step
-ArgumentFieldAdd :: proc(project: ^Project, document: ^Document, history: ^History, layout_name: string, node: int, place: int) -> (text: string, error: StructureError) {
+// Makes a field for an argument of an element and gives it to the call, as one step: in the state, or in the element of a loop around it
+ArgumentFieldAdd :: proc(project: ^Project, document: ^Document, history: ^History, layout_name: string, node: int, place: int, loop: int = NODE_NONE) -> (text: string, error: StructureError) {
     entry: ^Procedure = ProcedureOf(&document.nodes[node])
     layout: ^LayoutFunction = LayoutFind(document, layout_name)
     if layout == nil || place < 1 || place >= ArgumentCount(entry) { return "", .NOT_POSSIBLE }
     about: Argument = ArgumentAt(entry, place)
     type: string = fieldType(document, entry, about)
     if type == "" { return "", .NOT_POSSIBLE }
-    _, state := StructIn(project, document, layout.state_type)
-    if state == nil || StructFind(document, layout.state_type) == nil { return "", .OTHER_FILE }
-    field: string = fieldNameFree(state, fieldNameFor(&document.nodes[node], about))
-    state_name: string = strings.clone(layout.state_name, context.temp_allocator)
+    holder, held := StructIn(project, document, layout.state_type)
+    variable: string = layout.state_name
+    if loop != NODE_NONE {
+        element: LoopElement = loopElement(project, document, layout, loop)
+        if element.type == nil { return "", .NOT_POSSIBLE }
+        holder, held = structOf(project, element.document, element.type)
+        variable = document.nodes[loop].variables[0]
+    }
+    if held == nil || holder != document { return "", .OTHER_FILE }
+    // memory of its own: each edit reads the document again
+    field: string = strings.clone(fieldNameFree(held, fieldNameFor(&document.nodes[node], about)), context.temp_allocator)
+    written: string = fmt.tprintf("%s.%s", variable, field)
+    struct_name: string = strings.clone(held.name, context.temp_allocator)
     before: int = history.done
-    error = StateFieldAdd(document, history, strings.clone(layout.state_type, context.temp_allocator), field, type)
+    error = StateFieldAdd(document, history, struct_name, field, type)
     if error != .NONE { return "", error }
     // the field moved the bytes, not the tree; the file says how the type is used: a list with a length is cut
-    for known in StructFind(document, LayoutFind(document, layout_name).state_type).type.fields.list {
-        for name in known.names { if lastName(name) == field { text = fieldSource(document, about, known.type, state_name, field) } }
-    }
+    text = fieldSource(document, about, fieldTypeIn(StructFind(document, struct_name), field), written)
+    if loop != NODE_NONE && strings.has_prefix(text, "&") { loopRefer(document, history, loop) }
     error = ArgumentSet(document, history, node, place, about.name, text) if text != "" else .NOT_POSSIBLE
     if error != .NONE { for history.done > before { Undo(document, history) } } else { stepJoin(history, before) }
     return text, error

@@ -170,8 +170,9 @@ numberStep :: proc(value: f32) -> f32 {
 // The rows
 
 @(private)
-argumentRows :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node) {
+argumentRows :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
     document: ^Document = editor.interpreter.document
+    node: ^Node = &document.nodes[node_index]
     entry: ^Procedure = ProcedureOf(node)
     count: int = ArgumentCount(entry)
     for place in 1 ..< count {
@@ -185,7 +186,7 @@ argumentRows :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node) {
                 if _, origin := PropertyRead(&part, "wrap"); origin != .DEFAULT { continue }
             }
         }
-        argumentRow(editor, ctx, node, about, value)
+        argumentRow(editor, ctx, node_index, about, value)
     }
     if count > 0 { return }
     // a call of another layout of the project
@@ -213,8 +214,9 @@ argumentOffered :: proc(entry: ^Procedure, about: Argument) -> bool {
 }
 
 @(private)
-argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, about: Argument, value: ^ast.Expr) {
+argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int, about: Argument, value: ^ast.Expr) {
     document: ^Document = editor.interpreter.document
+    node: ^Node = &document.nodes[node_index]
     source: string = SpanText(document, spanOf(value.expr_base)) if value != nil else ""
     id: string = ui.UiFormat(ctx, "##argument_%s", about.name)
     title: string = titleOf(about.name)
@@ -222,12 +224,12 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, about: Argum
     // a list that is written out in the call is no place of the state
     if argumentPoints(about) && editor.argument_typed != typed && !strings.has_prefix(source, "{") {
         if row(ctx, title) {
-            fieldChoice(editor, ctx, id, node, about, source)
+            fieldChoice(editor, ctx, id, node_index, about, source)
             argumentMark(editor, ctx, about, value != nil, true, true)
         }
         return
     }
-    if argumentReads(about) && editor.argument_typed != typed && valueRow(editor, ctx, title, node, about, value, source) { return }
+    if argumentReads(about) && editor.argument_typed != typed && valueRow(editor, ctx, title, node_index, about, value, source) { return }
     // typed as source: chosen with the button of the row, or because it is no plain value
     info: ^runtime.Type_Info = reflect.type_info_base(type_info_of(about.type))
     data: [8]u64

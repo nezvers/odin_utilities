@@ -34,7 +34,8 @@ Edit :: struct {
     field: string,              // memory of the frame, as `text`
     text: string,
     place: int,                 // ARGUMENT, ARGUMENT_FIELD: the place of the argument; MOVE, INSERT: the node it goes before
-    parent: int,                // MOVE, INSERT
+    parent: int,                // MOVE, INSERT; ARGUMENT_FIELD: the loop whose element gets the field, NODE_NONE for the state
+    refer: int,                 // ARGUMENT: the loop + 1 whose element the widget writes into
     at: bool,                   // INSERT: at `parent` and `place`, not at the selection
     side: int,                  // PROPERTY, ARGUMENT: the one side or corner that was changed + 1, 0: all of it is meant (several.odin)
     type: typeid,
@@ -643,10 +644,13 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         error = insertApply(editor, document, history, layout_name, edit.parent if edit.at else node, edit.text, edit.at, edit.place)
         select = error == .NONE
     case .ARGUMENT, .ARGUMENT_RESET:
+        before_all: int = history.done
+        if edit.refer > 0 { loopRefer(document, history, edit.refer - 1) }
         error = argumentApplyAll(editor, document, history, node, nodes, &edit)
+        if error != .NONE { for history.done > before_all { Undo(document, history) } } else { stepJoin(history, before_all) }
     case .ARGUMENT_FIELD:
         before_all: int = history.done
-        edit.text, error = ArgumentFieldAdd(&editor.project, document, history, layout_name, node, edit.place)
+        edit.text, error = ArgumentFieldAdd(&editor.project, document, history, layout_name, node, edit.place, edit.parent)
         if error == .NONE && len(nodes) > 1 {
             // the others that are selected read the same one
             edit.kind = .ARGUMENT
