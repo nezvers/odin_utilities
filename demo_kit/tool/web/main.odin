@@ -442,7 +442,13 @@ hostWrite :: proc(library: string, odin_arguments: []string) -> web_build.WebBui
     scripts: [dynamic]string
     append(&copy_files, "karl2d/audio_backend_web_audio.js", "karl2d/audio_backend_web_audio_processor.js")
     append(&scripts, "audio_backend_web_audio.js")
-    imports: string = "...karl2dAudioJsImports"
+    // the on-screen keyboard of a touch device: a hidden input, see glue_karl2d/keyboard_web.js
+    append(&copy_files, "demo_kit/glue_karl2d/keyboard_web.js")
+    append(&scripts, "keyboard_web.js")
+    arguments: [dynamic]string
+    append(&arguments, ..odin_arguments)
+    append(&arguments, "-define:DEMO_WEB_KEYBOARD=true")
+    imports: string = "...karl2dAudioJsImports, ...demoKitKeyboardJsImports"
     start: string = "setKarl2dAudioWasmMemory(exports.memory);"
     for script in SCRIPTS {
         if script.library != library { continue }
@@ -458,7 +464,7 @@ hostWrite :: proc(library: string, odin_arguments: []string) -> web_build.WebBui
         scripts = scripts[:],
         imports_js = fmt.aprintf("{{ %s }}", imports),
         start_js = start,
-        odin_arguments = odin_arguments,
+        odin_arguments = arguments[:],
         max_pixel_ratio = pixelRatioCap(library),
     }
 }

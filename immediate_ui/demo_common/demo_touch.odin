@@ -21,6 +21,8 @@ ROWS :: 30
 // scrolls with it, the other stands above the list
 SCROLL_MARK :: ui.Color{200, 0, 200, 255}
 STAND_MARK :: ui.Color{255, 160, 0, 255}
+// a square beside the text field at the bottom of the page: the phone check taps the field next to it and looks for the square above the on-screen keyboard
+FIELD_MARK :: ui.Color{0, 200, 255, 255}
 
 State :: struct {
     app: UiDemo,
@@ -31,6 +33,9 @@ State :: struct {
     list: ui.Id,
     row_ids: [ROWS]ui.Id,
     slider: ui.Id,
+    field: ui.Id,
+    text: [48]u8,
+    text_length: int,
     target: kit.Vec2,
 }
 
@@ -64,6 +69,15 @@ draw :: proc(ctx: ^kit.Context) {
         }
         state.slider = ui.UiId(c, "Volume")
         ui.UiSlider(c, "Volume", &state.volume, 0, 1, {ui.Fixed(320), {}})
+    }
+    // at the bottom of the page: the on-screen keyboard (UiKeyboardWanted) must not cover it, the window moves up above the keyboard
+    if ui.UiWindow(c, "Name", {40, max(c.screen.y - 300, 40)}, {ui.Fixed(320), {}}) {
+        if ui.UiRow(c) {
+            ui.ElementOpen(c, {id = ui.UiId(c, "field mark"), layout = {size = {ui.Fixed(24), ui.Fixed(24)}}, draw = {kind = .FILL, color = FIELD_MARK}})
+            ui.ElementClose(c)
+            state.field = ui.UiId(c, "name")
+            ui.UiTextField(c, "name", state.text[:], &state.text_length, {ui.Fixed(270), {}})
+        }
     }
     ui_demo_end(&state.app)
 }
@@ -112,5 +126,10 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.right == 1 }, "a held finger is a right press"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.clicks == 1 }, "and no click"),
+    // a finger on the text field asks for the on-screen keyboard
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return aimAt(state.field, 0.5) }, "the text field"),
+    kit.ClickAt(&state.target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { wanted, _ := ui.UiKeyboardWanted(&state.app.ctx); return wanted }, "a tap on a text field wants the keyboard"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiProblems(&state.app.ctx) == {} }, "the frames had no problems"),
 }

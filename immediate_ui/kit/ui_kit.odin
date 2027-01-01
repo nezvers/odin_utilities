@@ -357,6 +357,8 @@ InputFrom :: proc(ctx: ^kit.Context, scale: f32 = 1) -> ui.Input {
         right_pressed = .RIGHT in source.mouse_pressed,
         wheel = {0, source.mouse_wheel},
         touch = source.touch,
+        keyboard_height = source.keyboard_height / scale,
+        keyboard_hide = source.keyboard_hide,
         text_count = source.text_count,
     }
     if ctx.ui_hover {
@@ -405,6 +407,7 @@ Begin :: proc(ui_ctx: ^ui.Context, painter: ^ui_default.Painter, style: ^ui.Styl
     // Escape is the ui's when it closes a list or a window or leaves a field (it clears `cancel_pending`, read at the end of the frame) or ends a drag
     kit_ctx.escape_left = &ui_ctx.cancel_pending
     kit_ctx.escape_taken ||= ui_ctx.active != 0
+    if wanted, _ := ui.UiKeyboardWanted(ui_ctx); wanted { kit_ctx.backend.keyboard_wanted = true }
     fontsEnsure(painter, kit_ctx)
     scale: f32 = ui_default.PainterScale(painter)
     ui.UiMeasureCacheScale(ui_ctx, scale)

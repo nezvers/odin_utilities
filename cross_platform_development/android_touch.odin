@@ -7,6 +7,7 @@ package cross_dev
 import "core:fmt"
 import "core:image/png"
 import "core:os"
+import "core:strings"
 import "core:testing"
 import "core:time"
 
@@ -229,6 +230,65 @@ AndroidTouchScroll :: proc(adb: string, device: Android_Device, first: string) -
     }
     if abs(moved_by - swipe) > swipe / 4 { return false, fmt.tprintf("scroll: a swipe of %d pixels up moved the list by %d (%d to %d expected)", swipe, moved_by, swipe * 3 / 4, swipe * 5 / 4) }
     return true, fmt.tprintf("scroll: a swipe of %d pixels moved the list by %d%s", swipe, moved_by, " (the second swipe: the first moved nothing)" if swipes == 2 else "")
+}
+
+FIELD_COLOR :: [3]u8{0, 200, 255}
+
+// A text field at the bottom of the page (the square beside it is FIELD_COLOR): a tap on it has to show the on-screen keyboard with the field above it, and Back has to hide the
+// keyboard again, leave the page where it is and bring the field back down. Looks at `dumpsys input_method` for the keyboard and at screenshots for the field (the picture shows the
+// keyboard's window too, so a field under it is a field that is gone).
+AndroidTouchKeyboard :: proc(adb: string, device: Android_Device, first: string) -> (passed: bool, report: string) {
+    before, loaded := PagePixelsLoad(first)
+    if !loaded { return false, "keyboard: the first picture could not be read" }
+    mark, found := ColorFindBox(before, FIELD_COLOR)
+    if !found { return true, "no text field on the page: no keyboard check" }
+    shot: string = fmt.tprintf("%s/odin_keyboard_%d.png", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
+    defer os.remove(shot)
+    shown :: proc(adb: string, device: Android_Device) -> bool {
+        text, _ := AndroidRun(adb, device.serial, "shell", "dumpsys", "input_method")
+        return strings.contains(text, "mInputShown=true")
+    }
+    // the page lays out again (the visible area) after the first touches: look where the field is now
+    if !phoneShot(adb, device, shot) { return false, "keyboard: no screenshot before the tap" }
+    current, current_ok := PagePixelsLoad(shot)
+    if !current_ok { return false, "keyboard: the picture before the tap could not be read" }
+    mark, found = ColorFindBox(current, FIELD_COLOR)
+    if !found { return false, "keyboard: the text field is not on the screen before the tap" }
+    height: int = mark.bottom - mark.top
+    phoneTap(adb, device, mark.right + height * 3, (mark.top + mark.bottom) / 2)
+    time.sleep(1500 * time.Millisecond)
+    if !shown(adb, device) { return false, "keyboard: a tap on the text field did not show the on-screen keyboard" }
+    if !phoneShot(adb, device, shot) { return false, "keyboard: no screenshot with the keyboard" }
+    up, ok := PagePixelsLoad(shot)
+    if !ok { return false, "keyboard: the picture with the keyboard could not be read" }
+    now, now_found := ColorFindBox(up, FIELD_COLOR)
+    if !now_found { return false, "keyboard: the text field is not on the screen while the keyboard is shown (under it)" }
+    raised: int = mark.top - now.top
+    if raised < height * 2 { return false, fmt.tprintf("keyboard: the text field did not move up (by %d pixels) when the keyboard came", raised) }
+
+    // what is typed reaches the field: its pixels change (the page has the keys through the hidden input)
+    AndroidRun(adb, device.serial, "shell", "input", "text", "hello")
+    time.sleep(800 * time.Millisecond)
+    if !phoneShot(adb, device, shot) { return false, "keyboard: no screenshot after typing" }
+    typed, typed_ok := PagePixelsLoad(shot)
+    if !typed_ok { return false, "keyboard: the picture after typing could not be read" }
+    changed: int
+    for y in now.top ..< min(now.bottom, typed.height) {
+        for x in now.right ..< min(now.right + height * 8, typed.width) {
+            if pixelAt(typed, x, y) != pixelAt(up, x, y) { changed += 1 }
+        }
+    }
+    if changed < 100 { return false, fmt.tprintf("keyboard: typing into the text field changed %d pixels of it (the keys did not arrive)", changed) }
+
+    AndroidRun(adb, device.serial, "shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1500 * time.Millisecond)
+    if shown(adb, device) { return false, "keyboard: Back did not hide the on-screen keyboard" }
+    if !phoneShot(adb, device, shot) { return false, "keyboard: no screenshot after Back" }
+    down, ok_down := PagePixelsLoad(shot)
+    if !ok_down { return false, "keyboard: the picture after Back could not be read" }
+    back, back_found := ColorFindBox(down, FIELD_COLOR)
+    if !back_found { return false, "keyboard: after Back the page is gone (Back left the page instead of closing the keyboard)" }
+    return true, fmt.tprintf("keyboard: the field moved up by %d pixels above the keyboard, typing reached it (%d pixels changed), Back hid it%s", raised, changed, "" if back.top > now.top else " (but the field stayed up)")
 }
 
 DRAG_SWIPE_MS :: 700 // slow enough for several frames of a slow page
