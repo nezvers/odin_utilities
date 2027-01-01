@@ -98,9 +98,14 @@ NdkFind :: proc(sdk: string) -> string {
 AndroidApkOdinRoot :: proc(dir, ndk: string, say: proc(line: string) = nil) -> (root, problem: string) {
     original: string = strings.trim_right(ODIN_ROOT, "/\\")
     root = fmt.tprintf("%s/android/odin_root_apk", dir)
-    done: string = fmt.tprintf("%s/libraries_done.txt", root)
-    if os.exists(done) { return root, "" }
     tell :: proc(say: proc(line: string), line: string) { if say != nil { say(line) } }
+    box2d_lib: string = fmt.tprintf("%s/vendor/box2d/lib/box2d_other.a", root)
+    stb_lib: string = fmt.tprintf("%s/vendor/stb/lib/android/arm64-v8a", root)
+    box3d_lib: string = fmt.tprintf("%s/vendor/box3d/lib/linux-arm64/libbox3d.a", root)
+    libraries: []string = STB_LIBRARIES
+    stb_last: string = libraries[len(libraries) - 1]
+    // each archive has its own check, so a root made before an archive was added gets only that one
+    if os.exists(box2d_lib) && os.exists(box3d_lib) && os.exists(fmt.tprintf("%s/%s.a", stb_lib, stb_last)) { return root, "" }
     tell(say, "copying Odin (core, base, vendor without the large unused packages)")
     if !os.exists(root) && os.make_directory_all(root) != nil { return "", "cannot make the folder for the copy of Odin" }
     for folder in ([]string{"core", "base", "shared", "bin"}) {
@@ -108,18 +113,43 @@ AndroidApkOdinRoot :: proc(dir, ndk: string, say: proc(line: string) = nil) -> (
         if text, ok := CopyTree(fmt.tprintf("%s/%s", original, folder), fmt.tprintf("%s/%s", root, folder), nil); !ok { return "", text }
     }
     if text, ok := CopyTree(fmt.tprintf("%s/vendor", original), fmt.tprintf("%s/vendor", root), ANDROID_ROOT_SKIP); !ok { return "", text }
-    tell(say, fmt.tprintf("compiling box2d %s for Android (downloads the sources)", BOX2D_VERSION))
     tmp, _ := os.temp_dir(context.temp_allocator)
     work: string = fmt.tprintf("%s/cross_dev_box2d_apk_%d", tmp, os.get_pid())
     os.make_directory_all(work)
     defer os.remove_all(work)
-    if ran := Run({"curl", "-L", "-s", "-o", fmt.tprintf("%s/box2d.tar.gz", work), BOX2D_URL}, {timeout = 300 * time.Second}); ran.code != 0 { return "", fmt.tprintf("box2d was not downloaded:\n%s", ran.text) }
-    if ran := Run({"tar", "-xzf", fmt.tprintf("%s/box2d.tar.gz", work), "-C", work}, {timeout = 120 * time.Second}); ran.code != 0 { return "", fmt.tprintf("box2d was not unpacked:\n%s", ran.text) }
-    source: string = fmt.tprintf("%s/box2d-%s", work, BOX2D_VERSION)
-    if failed := NativeLibraryBuild(NativeSources(fmt.tprintf("%s/src", source)), fmt.tprintf("%s/objects", work), fmt.tprintf("%s/vendor/box2d/lib/box2d_other.a", root), "",
-        {"-DNDEBUG", "-ffp-contract=off", "-std=gnu17", fmt.tprintf("-I%s/include", source), fmt.tprintf("-I%s/src", source)}, false, ndk); failed != "" { return "", failed }
-    _ = os.write_entire_file(done, transmute([]byte)string("box2d for android arm64\n"))
+
+    if !os.exists(fmt.tprintf("%s/%s.a", stb_lib, stb_last)) {
+        // the folder Odin's stb packages look in on Android (`vendor/stb/src/build_stb_android.sh` makes the same), one archive per library
+        tell(say, "compiling stb for Android")
+        if !os.exists(stb_lib) && os.make_directory_all(stb_lib) != nil { return "", "cannot make the stb library folder" }
+        for name in STB_LIBRARIES {
+            objects: string = fmt.tprintf("%s/objects_%s", work, name)
+            if failed := NativeLibraryBuild({fmt.tprintf("%s/vendor/stb/src/%s.c", root, name)}, objects, fmt.tprintf("%s/%s.a", stb_lib, name), "", nil, false, ndk); failed != "" { return "", failed }
+        }
+    }
+    if !os.exists(box3d_lib) {
+        // Odin's own Box3D (vendor:box3d), as `AndroidOdinRoot` makes it for the Termux programs
+        tell(say, "compiling box3d (the vendor one) for Android")
+        box3d: string = fmt.tprintf("%s/vendor/box3d/src", root)
+        if !os.exists(fmt.tprintf("%s/vendor/box3d/lib/linux-arm64", root)) && os.make_directory_all(fmt.tprintf("%s/vendor/box3d/lib/linux-arm64", root)) != nil { return "", "cannot make the box3d library folder" }
+        if failed := NativeLibraryBuild(NativeSources(fmt.tprintf("%s/src", box3d)), fmt.tprintf("%s/objects_box3d", work), box3d_lib, "",
+            {"-std=c17", fmt.tprintf("-I%s/include", box3d)}, false, ndk); failed != "" { return "", failed }
+    }
+    if !os.exists(box2d_lib) {
+        tell(say, fmt.tprintf("compiling box2d %s for Android (downloads the sources)", BOX2D_VERSION))
+        if ran := Run({"curl", "-L", "-s", "-o", fmt.tprintf("%s/box2d.tar.gz", work), BOX2D_URL}, {timeout = 300 * time.Second}); ran.code != 0 { return "", fmt.tprintf("box2d was not downloaded:\n%s", ran.text) }
+        if ran := Run({"tar", "-xzf", fmt.tprintf("%s/box2d.tar.gz", work), "-C", work}, {timeout = 120 * time.Second}); ran.code != 0 { return "", fmt.tprintf("box2d was not unpacked:\n%s", ran.text) }
+        source: string = fmt.tprintf("%s/box2d-%s", work, BOX2D_VERSION)
+        if failed := NativeLibraryBuild(NativeSources(fmt.tprintf("%s/src", source)), fmt.tprintf("%s/objects", work), box2d_lib, "",
+            {"-DNDEBUG", "-ffp-contract=off", "-std=gnu17", fmt.tprintf("-I%s/include", source), fmt.tprintf("-I%s/src", source)}, false, ndk); failed != "" { return "", failed }
+    }
     return root, ""
+}
+
+// Whether the text of a failed APK build asks for a library that `AndroidApkOdinRoot` makes: Box2D, the STB archives or Odin's Box3D
+AndroidNeedsApkOdinRoot :: proc(text: string) -> bool {
+    return strings.contains(text, "Could not find the compiled box2d") || strings.contains(text, "Could not find the compiled STB libraries for Android") ||
+        strings.contains(text, "Could not find the compiled Box3D library at \"lib/linux-arm64")
 }
 
 // The .c files of a folder, sorted
