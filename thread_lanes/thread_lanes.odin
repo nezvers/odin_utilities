@@ -171,7 +171,7 @@ LaneBroadcast :: proc(lane: ^Lane, value: ^$T, source: int) where size_of(T) <= 
 // ---------------------------------------------------------------- Tests
 
 @(test)
-test_lanes_split_the_items_and_sum_them :: proc(t: ^testing.T) {
+test_device_lanes_split_the_items_and_sum_them :: proc(t: ^testing.T) {
     Shared :: struct { items: [1000]int, partial: [LANES_MAX]int, total: [LANES_MAX]int }
     shared: ^Shared = new(Shared)
     defer free(shared)
@@ -211,7 +211,7 @@ test_ranges_cover_everything_once :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_many_syncs_and_one_lane :: proc(t: ^testing.T) {
+test_device_many_syncs_and_one_lane :: proc(t: ^testing.T) {
     Shared :: struct { stages: [8]int }
     shared: Shared
     Run(4, proc(lane: ^Lane, user: rawptr) {
@@ -233,7 +233,7 @@ test_many_syncs_and_one_lane :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_a_pool_runs_many_times_on_the_same_threads :: proc(t: ^testing.T) {
+test_device_a_pool_runs_many_times_on_the_same_threads :: proc(t: ^testing.T) {
     pool: ^Pool = new(Pool)
     defer free(pool)
     if !testing.expect(t, PoolInit(pool, 5)) { return }
@@ -271,7 +271,7 @@ test_a_pool_runs_many_times_on_the_same_threads :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_a_pool_of_one_is_the_caller_alone :: proc(t: ^testing.T) {
+test_device_a_pool_of_one_is_the_caller_alone :: proc(t: ^testing.T) {
     pool: ^Pool = new(Pool)
     defer free(pool)
     testing.expect(t, PoolInit(pool, 1))
