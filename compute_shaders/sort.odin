@@ -121,73 +121,110 @@ SortPairsCpu :: proc(keys, values, scratch_keys, scratch_values: []u32, key_bits
     }
 }
 
+// Shared by the two kernels. A thread owns four consecutive keys and counts their digits packed, 4 bits a bin in two words (a count is
+// at most 4), so nothing is indexed by a digit in registers. The counts go to shared memory as a 16 bin by 128 thread matrix, and
+// every bin's column of 128 is scanned by eight threads (16 entries each, then the eight partial sums): 16 + 7 + 16 steps instead of
+// 128 on one thread. A slot is padded by one word every 16 entries so the eight chunks of a bin sit in different banks.
 @(private)
-SORT_COUNT_WGSL :: `
+SORT_COMMON_WGSL :: `
 struct Params { n: u32, shift: u32, tiles: u32, pad: u32 }
+var<workgroup> sm: array<u32, 2176>;
+var<workgroup> psum: array<u32, 128>;
+fn slot(bin: u32, t: u32) -> u32 { return bin * 136u + t + (t >> 4u); }
+fn inc(d: u32, valid: bool) -> vec2<u32> {
+    let one = select(0u, 1u, valid);
+    let sh = (d & 7u) * 4u;
+    return vec2<u32>(select(0u, one << sh, d < 8u), select(one << sh, 0u, d < 8u));
+}
+fn bin_count(w: vec2<u32>, b: u32) -> u32 { return (select(w.y, w.x, b < 8u) >> ((b & 7u) * 4u)) & 15u; }
+`
+
+@(private)
+SORT_COUNT_WGSL :: SORT_COMMON_WGSL + `
 @group(0) @binding(0) var<storage, read> keys: array<u32>;
 @group(0) @binding(1) var<storage, read_write> histogram: array<u32>;
 @group(0) @binding(2) var<storage, read> p: Params;
-var<workgroup> sm: array<u32, 2048>;
 @compute @workgroup_size(128)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
     let t = lid.x;
     let base = wid.x * 512u + t * 4u;
-    var c: array<u32, 16>;
-    for (var k = 0u; k < 4u; k++) {
-        let i = base + k;
-        if (i < p.n) { c[(keys[i] >> p.shift) & 15u] += 1u; }
-    }
-    for (var b = 0u; b < 16u; b++) { sm[b * 128u + t] = c[b]; }
+    let v0 = base < p.n; let v1 = base + 1u < p.n; let v2 = base + 2u < p.n; let v3 = base + 3u < p.n;
+    let d0 = (select(0u, keys[base], v0) >> p.shift) & 15u;
+    let d1 = (select(0u, keys[base + 1u], v1) >> p.shift) & 15u;
+    let d2 = (select(0u, keys[base + 2u], v2) >> p.shift) & 15u;
+    let d3 = (select(0u, keys[base + 3u], v3) >> p.shift) & 15u;
+    let w = inc(d0, v0) + inc(d1, v1) + inc(d2, v2) + inc(d3, v3);
+    for (var b = 0u; b < 16u; b++) { sm[slot(b, t)] = bin_count(w, b); }
     workgroupBarrier();
-    if (t < 16u) {
-        var run = 0u;
-        for (var j = 0u; j < 128u; j++) { run += sm[t * 128u + j]; }
-        histogram[t * p.tiles + wid.x] = run;
+    let bin = t >> 3u;
+    let part = t & 7u;
+    var run = 0u;
+    for (var j = 0u; j < 16u; j++) { run += sm[slot(bin, part * 16u + j)]; }
+    psum[t] = run;
+    workgroupBarrier();
+    if (part == 7u) {
+        var total = run;
+        for (var q = 0u; q < 7u; q++) { total += psum[bin * 8u + q]; }
+        histogram[bin * p.tiles + wid.x] = total;
     }
 }
 `
 
 @(private)
-SORT_SCATTER_WGSL :: `
-struct Params { n: u32, shift: u32, tiles: u32, pad: u32 }
+SORT_SCATTER_WGSL :: SORT_COMMON_WGSL + `
 @group(0) @binding(0) var<storage, read> keys_in: array<u32>;
 @group(0) @binding(1) var<storage, read> values_in: array<u32>;
 @group(0) @binding(2) var<storage, read> offsets: array<u32>;
 @group(0) @binding(3) var<storage, read_write> keys_out: array<u32>;
 @group(0) @binding(4) var<storage, read_write> values_out: array<u32>;
 @group(0) @binding(5) var<storage, read> p: Params;
-var<workgroup> sm: array<u32, 2048>;
 @compute @workgroup_size(128)
 fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
     let t = lid.x;
     let base = wid.x * 512u + t * 4u;
-    var c: array<u32, 16>;
-    for (var k = 0u; k < 4u; k++) {
-        let i = base + k;
-        if (i < p.n) { c[(keys_in[i] >> p.shift) & 15u] += 1u; }
-    }
-    for (var b = 0u; b < 16u; b++) { sm[b * 128u + t] = c[b]; }
+    let v0 = base < p.n; let v1 = base + 1u < p.n; let v2 = base + 2u < p.n; let v3 = base + 3u < p.n;
+    let k0 = select(0u, keys_in[base], v0);
+    let k1 = select(0u, keys_in[base + 1u], v1);
+    let k2 = select(0u, keys_in[base + 2u], v2);
+    let k3 = select(0u, keys_in[base + 3u], v3);
+    let d0 = (k0 >> p.shift) & 15u; let d1 = (k1 >> p.shift) & 15u; let d2 = (k2 >> p.shift) & 15u; let d3 = (k3 >> p.shift) & 15u;
+    let w = inc(d0, v0) + inc(d1, v1) + inc(d2, v2) + inc(d3, v3);
+    for (var b = 0u; b < 16u; b++) { sm[slot(b, t)] = bin_count(w, b); }
     workgroupBarrier();
-    if (t < 16u) {
-        var run = 0u;
-        for (var j = 0u; j < 128u; j++) {
-            let v = sm[t * 128u + j];
-            sm[t * 128u + j] = run;
-            run += v;
-        }
+    let bin = t >> 3u;
+    let part = t & 7u;
+    var run = 0u;
+    for (var j = 0u; j < 16u; j++) { run += sm[slot(bin, part * 16u + j)]; }
+    psum[t] = run;
+    workgroupBarrier();
+    var acc = 0u;
+    for (var q = 0u; q < part; q++) { acc += psum[bin * 8u + q]; }
+    for (var j = 0u; j < 16u; j++) {
+        let idx = slot(bin, part * 16u + j);
+        let v = sm[idx];
+        sm[idx] = acc;
+        acc += v;
     }
     workgroupBarrier();
-    var seen: array<u32, 16>;
-    for (var k = 0u; k < 4u; k++) {
-        let i = base + k;
-        if (i < p.n) {
-            let key = keys_in[i];
-            let d = (key >> p.shift) & 15u;
-            let dest = offsets[d * p.tiles + wid.x] + sm[d * 128u + t] + seen[d];
-            seen[d] += 1u;
-            keys_out[dest] = key;
-            values_out[dest] = values_in[i];
-        }
+    // Rank among my own keys of the same digit, then the tile's offset for the digit and the threads before me.
+    let r1 = select(0u, 1u, d1 == d0 && v0);
+    let r2 = select(0u, 1u, d2 == d0 && v0) + select(0u, 1u, d2 == d1 && v1);
+    let r3 = select(0u, 1u, d3 == d0 && v0) + select(0u, 1u, d3 == d1 && v1) + select(0u, 1u, d3 == d2 && v2);
+    if (v0) {
+        let dest = offsets[d0 * p.tiles + wid.x] + sm[slot(d0, t)];
+        keys_out[dest] = k0; values_out[dest] = values_in[base];
+    }
+    if (v1) {
+        let dest = offsets[d1 * p.tiles + wid.x] + sm[slot(d1, t)] + r1;
+        keys_out[dest] = k1; values_out[dest] = values_in[base + 1u];
+    }
+    if (v2) {
+        let dest = offsets[d2 * p.tiles + wid.x] + sm[slot(d2, t)] + r2;
+        keys_out[dest] = k2; values_out[dest] = values_in[base + 2u];
+    }
+    if (v3) {
+        let dest = offsets[d3 * p.tiles + wid.x] + sm[slot(d3, t)] + r3;
+        keys_out[dest] = k3; values_out[dest] = values_in[base + 3u];
     }
 }
 `

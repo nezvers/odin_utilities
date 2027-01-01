@@ -24,6 +24,7 @@ Kernel :: struct {
 KernelInit :: proc(d: ^Device, k: ^Kernel, source: string, entry: string, access: []Access) -> bool {
     assert(len(access) > 0 && len(access) <= BINDINGS_MAX)
     k^ = {}
+    errors_before := d.error_count
     module := wgpu.DeviceCreateShaderModule(d.device, &{nextInChain = &wgpu.ShaderSourceWGSL{sType = .ShaderSourceWGSL, code = source}})
     defer wgpu.ShaderModuleRelease(module)
     entries: [BINDINGS_MAX]wgpu.BindGroupLayoutEntry
@@ -35,7 +36,14 @@ KernelInit :: proc(d: ^Device, k: ^Kernel, source: string, entry: string, access
     defer wgpu.PipelineLayoutRelease(pipeline_layout)
     k.pipeline = wgpu.DeviceCreateComputePipeline(d.device, &{layout = pipeline_layout, compute = {module = module, entryPoint = entry}})
     k.bindings = len(access)
-    return k.pipeline != nil
+    // A shader that does not compile gives a pipeline handle all the same and the error comes to the callback: wait for it, so a
+    // broken kernel fails here and not at the first submit.
+    DeviceWait(d)
+    if k.pipeline == nil || d.error_count != errors_before {
+        KernelFinit(k)
+        return false
+    }
+    return true
 }
 
 KernelFinit :: proc(k: ^Kernel) {
