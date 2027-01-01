@@ -1,6 +1,7 @@
 package demo_kit_karl2d
 
 import kit "../../demo_kit"
+import "../../karl2d"
 
 // The on-screen keyboard of a touch device in a web page (keyboard_web.js, added to a page by `demo_kit/tool/web`, which sets this define). A page built without it, and every desktop
 // program, has no keyboard to show: `keyboardSync` does nothing there.
@@ -26,6 +27,17 @@ keyboardSync :: proc(backend: ^kit.Backend, input: ^kit.Input, screen_height: f3
         input.keyboard_height = keyboard_height(screen_height)
         input.keyboard_hide = keyboard_closed() != 0
     } else {
+        // Karl2D's own keyboard (Android; a no-op elsewhere): its height is what the window's visible part leaves. The person closes it with Back, which the app never sees, so a
+        // keyboard that went away while a field still wanted it is the same as `keyboard_hide`
+        wanted: bool = backend.keyboard_wanted
         backend.keyboard_wanted = false
+        karl2d.set_soft_keyboard_visible(wanted)
+        height: f32 = karl2d.get_soft_keyboard_height()
+        input.keyboard_height = height
+        input.keyboard_hide = wanted && native_keyboard_was_up && height == 0
+        native_keyboard_was_up = height > 0 && !input.keyboard_hide
     }
 }
+
+@(private)
+native_keyboard_was_up: bool

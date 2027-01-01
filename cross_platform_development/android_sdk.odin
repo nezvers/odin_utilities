@@ -262,8 +262,8 @@ AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {})
 
 // Builds the Karl2D program in `program_folder`, installs it on the phone, starts it and reads a screenshot: it has to show at least two colours (a started program that draws
 // nothing is one colour). `out` gets the steps. "" when it runs and draws, else what failed.
-AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_folder: string, out: ^strings.Builder) -> string {
-    apk, package_name, problem := AndroidApkBuild(root, dir, program_folder)
+AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_folder: string, out: ^strings.Builder, extra: []string = {}, keyboard: bool = false) -> string {
+    apk, package_name, problem := AndroidApkBuild(root, dir, program_folder, extra)
     if problem != "" { return problem }
     fmt.sbprintfln(out, "built %s", apk)
     text, ok := AndroidRun(adb, device.serial, "install", "-r", apk)
@@ -283,6 +283,15 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     defer os.remove(shot)
     if !phoneShot(adb, device, shot) { return "no screenshot of the phone" }
     colors, _, counted := PagePictureStats(shot, 64)
+    if keyboard && counted && colors >= 2 {
+        // the touch demo with its text field: a tap shows the system keyboard, the field rises above it, typing arrives, Back hides it (the same check as the web page has)
+        keyed, said := AndroidTouchKeyboard(adb, device, shot)
+        fmt.sbprintfln(out, "%s", said)
+        if !keyed {
+            AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
+            return said
+        }
+    }
     AndroidRun(adb, device.serial, "shell", "am", "force-stop", package_name)
     if !counted { return "the screenshot could not be read" }
     if colors < 2 { return fmt.tprintf("%s started but the screen shows %d colour (it drew nothing, or the phone is locked)", package_name, colors) }
