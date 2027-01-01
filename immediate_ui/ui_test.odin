@@ -4320,6 +4320,19 @@ test_a_border_is_one_width_or_four :: proc(t: ^testing.T) {
     testing.expect(t, under.border_widths == {} && under.border_width == 2 && under.radii == {0, 3, 0, 0} && under.opacity == 0.2 && under.zero == {})
 }
 
+// A color for the border is one for all sides and goes over the ones of the sides in the style below it; in one style the sides go before it
+@(test)
+test_a_border_has_a_color_for_each_side :: proc(t: ^testing.T) {
+    red, green, blue: Paint = {color = {255, 0, 0, 255}}, {color = {0, 255, 0, 255}}, {role = .ACCENT}
+    base: BoxStyle = {border = red, border_colors = {top = green, left = blue}}
+    result: BoxStyle = BoxResolve({nil, &base}, {})
+    testing.expect(t, result.border == red && result.border_colors == {top = green, left = blue})
+    result = BoxResolve({&BoxStyle{border_colors = {top = blue}}, &base}, {})
+    testing.expect(t, result.border == red && result.border_colors == {top = blue, left = blue})
+    result = BoxResolve({&BoxStyle{border = green, border_colors = {bottom = red}}, &base}, {})
+    testing.expect(t, result.border == green && result.border_colors == {bottom = red})
+}
+
 // The numbers are the ones of Chrome for the same boxes (`align-self` and `align-items: stretch`)
 @(test)
 test_a_child_aligns_itself_as_css_does :: proc(t: ^testing.T) {

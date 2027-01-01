@@ -46,10 +46,10 @@ LINKS := ui.BoxStyle{direction = .HORIZONTAL, gap = 6, auto_margin = {.LEFT}}
 @(rodata)
 CARDS := ui.BoxStyle{direction = .HORIZONTAL, wrap = .YES, stretch = .YES, gap = 10, width = {kind = .GROW}}
 
-// A thick edge at the top, and round only there
+// A thick edge at the top in a color of its own, and round only there
 //ui:style
 @(rodata)
-CARD_BOX := ui.BoxStyle{padding = {12, 12, 10, 10}, gap = 4, width = {kind = .GROW, min = 150}, fill = {role = .SURFACE}, border = {role = .ACCENT}, border_widths = {1, 1, 4, 1}, radii = {12, 12, 3, 3}}
+CARD_BOX := ui.BoxStyle{padding = {12, 12, 10, 10}, gap = 4, width = {kind = .GROW, min = 150}, fill = {role = .SURFACE}, border = {role = .BORDER}, border_colors = {top = {role = .ACCENT}}, border_widths = {1, 1, 4, 1}, radii = {12, 12, 3, 3}}
 
 //ui:style
 @(rodata)

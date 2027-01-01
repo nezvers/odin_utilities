@@ -340,12 +340,20 @@ BoxLook :: struct {
     shadow: f32,
 }
 
-// Are any of the eight numbers set? They are asked for in every box and hardly ever there: one test for all of them.
+// Is anything set that is not the same on all sides or corners? It is asked for in every box and hardly ever there: one test for all of it.
 @(private)
 boxUneven :: #force_inline proc(style: ^ui.BoxStyle) -> bool {
     #assert(offset_of(ui.BoxStyle, radii) == offset_of(ui.BoxStyle, border_widths) + size_of(ui.Padding) && size_of(ui.PartCorners) == 16)
     words: ^[8]u32 = cast(^[8]u32)&style.border_widths
-    return (words[0] | words[1] | words[2] | words[3] | words[4] | words[5] | words[6] | words[7]) != 0
+    return (words[0] | words[1] | words[2] | words[3] | words[4] | words[5] | words[6] | words[7]) != 0 || boxSided(style)
+}
+
+// Has a side of the border a color of its own?
+@(private)
+boxSided :: #force_inline proc(style: ^ui.BoxStyle) -> bool {
+    #assert(size_of(ui.PartSides) == 20 && offset_of(ui.BoxStyle, border_colors) % 4 == 0)
+    words: ^[5]u32 = cast(^[5]u32)&style.border_colors
+    return (words[0] | words[1] | words[2] | words[3] | words[4]) != 0
 }
 
 // Has a style no paint for any state? (Asked for a box that has none without a state.)
@@ -404,7 +412,7 @@ DrawBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo, part: ui.BoxPart, flat: bo
     theme: ^Theme = &painter.theme
     style: BoxLook = boxLook(part)
     // a part that only holds others, as half of the boxes of a slider do: nothing to draw
-    if style.fill == nil && style.border == nil && style.wash == nil && style.shadow == 0 && info.kind == .PART_BOX && boxStatesEmpty(part.base) && boxStatesEmpty(part.own) { return }
+    if style.fill == nil && style.border == nil && style.wash == nil && style.shadow == 0 && info.kind == .PART_BOX && boxStatesEmpty(part.base) && boxStatesEmpty(part.own) && (part.base == nil || !boxSided(part.base)) && (part.own == nil || !boxSided(part.own)) { return }
     radius: f32 = style.radius
     if radius < 0 || (radius == 0 && .RADIUS not_in style.zero) { radius = ThemeRadius(theme, info.rect, style.corner, radius) }
     border_width: f32 = style.border_width
@@ -451,7 +459,7 @@ DrawBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo, part: ui.BoxPart, flat: bo
         focus = paintColorOf(theme, paint) if paint != nil else theme.focus
     }
     if style.edges != {} || (part.base != nil && boxUneven(part.base)) || (part.own != nil && boxUneven(part.own)) {
-        drawBoxFrame(painter, info.rect, part, &style, radius, border_width, fill, border, focus, ring, flat)
+        drawBoxFrame(painter, info, part, &style, radius, border_width, fill, border, focus, ring, flat)
         return
     }
     if style.shadow > 0 && !flat { Shadow(painter, info.rect, radius, style.shadow) }
@@ -464,9 +472,54 @@ DrawBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo, part: ui.BoxPart, flat: bo
     if ring && style.ring == .INSIDE { RingRounded(painter, info.rect, radius, 2, focus) }
 }
 
+// The colors of the sides of a border, false when they are all `border`. A side nobody gave a color, on a box without a border, is not there: its width is taken away
+@(private)
+sideColors :: proc(theme: ^Theme, info: ^ui.DrawInfo, part: ui.BoxPart, border: ui.Color, widths: ^ui.Padding, colors: ^[ui.PartEdge]ui.Color) -> bool {
+    paints: [ui.PartEdge]^ui.Paint
+    any_set: bool
+    // as BoxResolve does it: a border of the own style is one for all sides
+    for over in ([2]^ui.BoxStyle{part.base, part.own}) {
+        if over == nil { continue }
+        if ui.PaintIsSet(over.border) { paints, any_set = {}, false }
+        if !boxSided(over) { continue }
+        for &paint, side in cast(^[ui.PartEdge]ui.Paint)&over.border_colors {
+            if set := paintSet(&paint); set != nil { paints[side], any_set = set, true }
+        }
+    }
+    if !any_set { return false }
+    wide: ^[ui.PartEdge]f32 = cast(^[ui.PartEdge]f32)widths
+    for paint, side in paints {
+        if paint != nil {
+            colors[side] = borderInState(theme, info, part, paintColorOf(theme, paint))
+        } else {
+            colors[side] = border
+            if border.a == 0 { wide[side] = 0 }
+        }
+    }
+    return true
+}
+
+// The color of a side in the state of the box, as DrawBox has it for the whole border
+@(private)
+borderInState :: proc(theme: ^Theme, info: ^ui.DrawInfo, part: ui.BoxPart, color: ui.Color) -> ui.Color {
+    border: ui.Color = color
+    if .ON in info.flags || .SELECTED in info.flags {
+        if paint := boxStateBorder(part, .ON); paint != nil { border = paintColorOf(theme, paint) }
+    }
+    if .OPEN in info.flags {
+        if paint := boxStateBorder(part, .OPEN); paint != nil { border = paintColorOf(theme, paint) }
+    }
+    if .DISABLED in info.flags {
+        paint: ^ui.Paint = boxStateBorder(part, .DISABLED)
+        return paintColorOf(theme, paint) if paint != nil else Faded(theme, border)
+    }
+    return stateMix(theme, border, border, boxStateBorder(part, .HOVER), boxStateBorder(part, .PRESS), info)
+}
+
 // A box whose sides or corners are not all the same. Not inlined: few boxes are like this, and all of them would wait for it.
 @(private)
-drawBoxFrame :: #force_no_inline proc(painter: ^Painter, rect: ui.Rect, part: ui.BoxPart, style: ^BoxLook, radius: f32, border_width: f32, fill: ui.Color, border: ui.Color, focus: ui.Color, ring: bool, flat: bool) {
+drawBoxFrame :: #force_no_inline proc(painter: ^Painter, info: ^ui.DrawInfo, part: ui.BoxPart, style: ^BoxLook, radius: f32, border_width: f32, fill: ui.Color, border: ui.Color, focus: ui.Color, ring: bool, flat: bool) {
+    rect: ui.Rect = info.rect
     radii: [4]f32 = {radius, radius, radius, radius}
     widths: ui.Padding = ui.PaddingAll(border_width)
     edges: ui.PartEdges
@@ -497,7 +550,9 @@ drawBoxFrame :: #force_no_inline proc(painter: ^Painter, rect: ui.Rect, part: ui
         for corner, i in radii { around[i] = corner + 2 if corner > 0 else 0 }
         BorderFrame(painter, ui.RectShrink(rect, -2), around, {2, 2, 2, 2}, {}, focus)
     }
-    BorderFrame(painter, rect, radii, widths, fill, border)
+    colors: [ui.PartEdge]ui.Color
+    sided: bool = sideColors(&painter.theme, info, part, border, &widths, &colors)
+    BorderFrame(painter, rect, radii, widths, fill, border, &colors if sided else nil)
     if ring && style.ring == .INSIDE { BorderFrame(painter, rect, radii, {2, 2, 2, 2}, {}, focus) }
 }
 

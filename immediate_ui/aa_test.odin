@@ -149,6 +149,59 @@ AaFrameTest :: proc(t: ^testing.T) {
     }
 }
 
+// The four sides are the frame: together as much as it, each one what CSS gives it
+@(test)
+AaFrameSideTest :: proc(t: ^testing.T) {
+    storage: [8192]AaVertex
+    mesh: AaMesh
+    AaMeshInit(&mesh, storage[:])
+    rect: Rect = {0, 0, 80, 60}
+    steps: [FRAME_SIDE_STEPS]FrameStep
+    cases := []struct { radii: [4]f32, widths: Padding }{
+        {{0, 0, 0, 0}, {4, 6, 10, 2}},
+        {{12, 12, 12, 12}, {2, 2, 2, 2}},
+        {{20, 0, 8, 30}, {4, 1, 2, 6}},
+        {{12, 12, 0, 0}, {0, 0, 5, 0}},
+        {{10, 10, 10, 10}, {3, 0, 8, 0}},
+        {{4, 4, 4, 4}, {8, 8, 8, 8}},
+        {{30, 30, 30, 30}, {5, 5, 20, 5}},
+    }
+    for wanted, number in cases {
+        inner, inner_radii := CornersInside(rect, wanted.radii, wanted.widths)
+        outer_radii: [4]Vec2
+        for radius, i in wanted.radii { outer_radii[i] = {radius, radius} }
+        expected: f32 = rect.z * rect.w - inner.z * inner.w
+        for i in 0 ..< 4 { expected -= (1 - math.PI / 4) * (outer_radii[i].x * outer_radii[i].y - inner_radii[i].x * inner_radii[i].y) }
+        total: f32
+        widths: [4]f32 = transmute([4]f32)wanted.widths
+        for side in PartEdge {
+            if widths[int(side)] == 0 { continue }
+            AaMeshClear(&mesh)
+            edge: []FrameStep = FrameSide(rect, outer_radii, inner, inner_radii, side, 16, steps[:])
+            AaFrameSide(&mesh, edge, false, false, 1)
+            testing.expect(t, sane(&mesh) && !mesh.overflow)
+            area: f32 = covered(&mesh)
+            total += area
+            // a trapezoid between the corners of the two rectangles
+            if number == 0 {
+                long: f32 = (rect.z + inner.z) * 0.5 if side == .TOP || side == .BOTTOM else (rect.w + inner.w) * 0.5
+                testing.expectf(t, abs(area - long * widths[int(side)]) < 1, "%v: %f, not %f", side, area, long * widths[int(side)])
+            }
+            // the ends are on the line between the corners: at the left top one for the side above
+            if side == .TOP && widths[0] > 0 {
+                for point in ([2]Vec2{edge[0].outside, edge[0].inside}) { testing.expectf(t, abs(point.x * widths[2] - point.y * widths[0]) < 0.05, "%v: %v", wanted, point) }
+            }
+            // drawn over its neighbors it gets a soft end (where there are any)
+            if min(widths[0], widths[1], widths[2], widths[3]) == 0 { continue }
+            before: int = mesh.count
+            AaMeshClear(&mesh)
+            AaFrameSide(&mesh, edge, true, true, 1)
+            testing.expect(t, sane(&mesh) && mesh.count > before)
+        }
+        testing.expectf(t, abs(total - expected) < expected * 0.03, "%v: %f, not %f", wanted, total, expected)
+    }
+}
+
 // The numbers of the rule in CSS: every radius times the smallest of side / (sum of its two corners)
 @(test)
 CornersFitTest :: proc(t: ^testing.T) {

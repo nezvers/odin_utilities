@@ -171,6 +171,33 @@ AaFrame :: proc(mesh: ^AaMesh, outer: Rect, outer_radii: [4]Vec2, inner: Rect, i
     aaFrameJoin(mesh, previous, first)
 }
 
+// One side of a frame (FrameSide). Where it meets another one the edge is hard, so that nothing of what is behind the two comes through; the one that is drawn later can go on over the other for a
+// pixel and fade there (`over_start`, `over_end`), which makes the line between two colors soft.
+AaFrameSide :: proc(mesh: ^AaMesh, steps: []FrameStep, over_start: bool, over_end: bool, pixel: f32) {
+    across :: proc(step: ^FrameStep, pixel: f32) -> [4]AaVertex {
+        half: f32 = pixel * 0.5
+        strength: f32 = min(step.width / pixel, 1)
+        if strength < 0.001 { strength = 0 }
+        near, far: Vec2 = step.outside - step.way_out * half, step.inside + step.way_in * half
+        if step.width < pixel { near = (step.outside + step.inside) * 0.5; far = near }
+        return {{step.outside + step.way_out * half, 0}, {near, strength}, {far, strength}, {step.inside - step.way_in * half, 0}}
+    }
+    faded :: proc(from: [4]AaVertex, step: ^FrameStep, pixel: f32) -> [4]AaVertex {
+        result: [4]AaVertex
+        for vertex, i in from { result[i] = {vertex.position + (step.past_out if i < 2 else step.past_in) * pixel, 0} }
+        return result
+    }
+    if len(steps) < 2 { return }
+    previous: [4]AaVertex = across(&steps[0], pixel)
+    if over_start { aaFrameJoin(mesh, faded(previous, &steps[0], pixel), previous) }
+    for &step in steps[1:] {
+        next: [4]AaVertex = across(&step, pixel)
+        aaFrameJoin(mesh, previous, next)
+        previous = next
+    }
+    if over_end { aaFrameJoin(mesh, previous, faded(previous, &steps[len(steps) - 1], pixel)) }
+}
+
 @(private)
 aaFrameJoin :: proc(mesh: ^AaMesh, a: [4]AaVertex, b: [4]AaVertex) {
     if a[1].coverage == 0 && b[1].coverage == 0 { return }

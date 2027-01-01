@@ -39,6 +39,7 @@ Boxes follow CSS where it has a word for it (the tests compare with the numbers 
 | `TextStyle.letter_spacing = 1` | `letter-spacing: 1px`, after the last letter too. A mark that goes with a letter (combining) counts as one of its own |
 | `TextStyle.wrap = .WORDS`, `.NO`, `.DOTS` | `white-space: normal`, `pre`, `text-overflow: ellipsis`; it goes before the `wrap` of the call of `UiText` |
 | `BoxStyle.border_widths = {left = 3}` | `border-width` per side (left, right, top, bottom). The border is drawn inside of the box and takes no room from what is in it: that is the padding |
+| `BoxStyle.border_colors = {bottom = {role = .ACCENT}}` | `border-color` per side; the others have `border`, and without one they are not there. Two colors meet on the slanted line from corner to corner. A border of a state (`states`) is one for all sides |
 | `BoxStyle.radii = {12, 12, 0, 0}` | `border-radius` per corner (left top, right top, right bottom, left bottom); corners that do not fit together get smaller by the same share |
 | `BoxStyle.opacity = 0.5` (`Layout.fade = 0.5`) | `opacity: 0.5`, for the box with everything in it; at 0 it still takes the pointer. CSS fades the box as one picture, here every drawing gets fainter by itself: a text over a button lets the button through, and popups and windows that open from it do not fade |
 

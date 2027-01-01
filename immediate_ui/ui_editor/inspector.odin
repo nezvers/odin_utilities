@@ -602,6 +602,30 @@ paintRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, label: strin
     }
 }
 
+@(private, rodata)
+SIDE_NAMES := [ui.PartEdge]string{.LEFT = "Left", .RIGHT = "Right", .TOP = "Top", .BOTTOM = "Bottom"}
+
+// The color of each side of the border as it is drawn. A click opens the row of that side.
+@(private)
+sideColorRows :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
+    theme, _ := partTheme(editor, part)
+    all, _ := PropertyRead(part, "border")
+    fields: [ui.PartEdge]string = {.LEFT = SIDE_COLORS + "left", .RIGHT = SIDE_COLORS + "right", .TOP = SIDE_COLORS + "top", .BOTTOM = SIDE_COLORS + "bottom"}
+    if row(ctx, "  sides", help = HELP_BORDER_COLORS) {
+        for side, i in AUTO_SIDES {
+            held, origin := PropertyRead(part, fields[side])
+            paint: ui.Paint = (held.(ui.Paint) or_else {}) if origin != .DEFAULT else (all.(ui.Paint) or_else {})
+            color: ui.Color = paint.color if paint.role == .INHERIT else ui_default.RoleColor(theme, paint.role)
+            if swatch(ctx, ui.UiFormat(ctx, "##border_side%d", i), color, 42) { editor.border_side = i + 1 if editor.border_side != i + 1 else 0 }
+            ui.UiTooltip(ctx, SIDE_NAMES[side])
+        }
+    }
+    if editor.border_side > 0 {
+        side: ui.PartEdge = AUTO_SIDES[editor.border_side - 1]
+        paintRow(editor, ctx, part, ui.UiFormat(ctx, "  %s", SIDE_NAMES[side]), fields[side])
+    }
+}
+
 @(private)
 colorPicker :: proc(ctx: ^ui.Context, name: string, color: ui.Color) -> (ui.Color, bool) {
     rgb: [3]f32 = {f32(color.r), f32(color.g), f32(color.b)} / 255
@@ -702,6 +726,7 @@ boxSections :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef, node: ^No
     if editor.state_shown == 0 || line {
         paintRow(editor, ctx, part, "Fill", "fill")
         paintRow(editor, ctx, part, "Border", "border")
+        sideColorRows(editor, ctx, part)
         if !line { paintRow(editor, ctx, part, "Wash", "wash") }
         fourRows(editor, ctx, part, "Border width", "border_width", "  l, r, t, b", HELP_BORDER_SIDES, 0.05, 20, "%.1f", 0.5)
         fourRows(editor, ctx, part, "Radius", "radius", "  corners", HELP_CORNERS, 0.25, 200, "%.0f", 1)
@@ -759,6 +784,7 @@ HELP_TEXT_WRAP :: "A text without the room for it: goes on, breaks between words
 HELP_LINE_HEIGHT :: "From one line to the next, in sizes of the text (line-height of CSS)"
 HELP_LETTER_SPACING :: "Pixels between the letters, below zero they move together (letter-spacing of CSS)"
 HELP_BORDER_SIDES :: "The width of the border at the left, at the right, at the top and at the bottom (border-width of CSS). 0: none there"
+HELP_BORDER_COLORS :: "The color of the border at the left, at the right, at the top and at the bottom (border-color of CSS). Click one to change it; without a color of its own a side has the one of the border"
 HELP_CORNERS :: "The radius of the corners: left top, right top, right bottom, left bottom (border-radius of CSS)"
 HELP_OPACITY :: "Of the box with everything in it: 1 as it is, 0 not seen (opacity of CSS)"
 HELP_MARGIN :: "The free room around it, outside of its background and border. Below zero it is pulled over its neighbor"

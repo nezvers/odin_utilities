@@ -6,6 +6,7 @@ package ui_editor
 import ui ".."
 import "base:runtime"
 import "core:fmt"
+import "core:odin/ast"
 import "core:reflect"
 import "core:strings"
 
@@ -209,11 +210,16 @@ setIn :: proc(style: any, field: string) -> bool {
     return value != nil && !isZero(value)
 }
 
+// The color of one side of the border: "border_colors.left"
+@(private)
+SIDE_COLORS :: "border_colors."
+
 // The value of a field of a part and who gives it. DEFAULT: nobody set it, the value is zero and the theme or the layout decides.
 PropertyRead :: proc(part: ^PartRef, field: string) -> (value: any, origin: Origin) {
     own, base: any = {part.own, part.type}, {part.base, part.type}
     if setIn(own, field) { return ValueAt(own, field), .OWN }
-    if setIn(base, field) { return ValueAt(base, field), .SHARED }
+    // a border of its own is one for all sides: the ones of the shared style are under it
+    if setIn(base, field) && !(strings.has_prefix(field, SIDE_COLORS) && setIn(own, "border")) { return ValueAt(base, field), .SHARED }
     @(static, rodata) box: ui.BoxStyle
     @(static, rodata) text: ui.TextStyle
     @(static, rodata) icon: ui.IconStyle
@@ -325,7 +331,18 @@ StylePropertySet :: proc(document: ^Document, history: ^History, style_name: str
 // Takes a field out of a style, with the mark of a zero that was meant
 StylePropertyReset :: proc(document: ^Document, history: ^History, style_name: string, part: string, field: string) -> bool {
     before: int = history.done
-    StyleReset(document, history, style_name, field if part == "" else fmt.tprintf("%s.%s", part, field))
+    path: string = field if part == "" else fmt.tprintf("%s.%s", part, field)
+    StyleReset(document, history, style_name, path)
+    // the last side takes the empty braces with it
+    if strings.has_prefix(field, SIDE_COLORS) {
+        sides: string = path[:strings.last_index_byte(path, '.')]
+        if style := StyleFind(document, style_name); style != nil {
+            value, _, _ := StyleField(style, sides)
+            if value != nil {
+                if literal, is_literal := value.derived_expr.(^ast.Comp_Lit); is_literal && len(literal.elems) == 0 { StyleReset(document, history, style_name, sides) }
+            }
+        }
+    }
     if flag, can_be_zero := zeroField(field); can_be_zero { zeroMark(document, history, style_name, part, flag, false) }
     stepJoin(history, before)
     return history.done > before

@@ -97,6 +97,7 @@ Editor :: struct {
     theme_naming: ThemeNaming,                 // a name for a new one is typed
     theme_field: string,                // the one that is first there, a constant
     theme_color: ui.Role,               // whose picker is open
+    border_side: int,                   // of the inspector: the side of the border whose color is shown + 1, 0: none
     state_shown: int,                   // of the inspector: 0 normal, else a ui.PartState + 1
     panel: int,
     find: [32]u8,                       // what is looked for in the Add panel

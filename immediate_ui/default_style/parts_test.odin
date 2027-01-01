@@ -333,6 +333,38 @@ test_the_sides_of_a_border_and_the_opacity_are_drawn :: proc(t: ^testing.T) {
     testing.expect_value(t, scene.tape.calls[0].color, WHITE)
 }
 
+@(test)
+test_a_side_of_a_border_has_its_own_color :: proc(t: ^testing.T) {
+    scene: ^Scene = new(Scene)
+    defer free(scene)
+    scene.painter = tapePainter(&scene.tape, THEME_DARK)
+    ui.UiInit(&scene.ctx, &scene.storage, Measure, &scene.painter)
+    RED :: ui.Color{255, 0, 0, 255}
+    BLUE :: ui.Color{0, 0, 255, 255}
+    GREEN :: ui.Color{0, 255, 0, 255}
+    drawn :: proc(scene: ^Scene, style: ^ui.BoxStyle, flags: ui.Flags = {}, base: ^ui.BoxStyle = nil) -> []Drawn {
+        scene.tape.count = 0
+        info: ui.DrawInfo = {kind = .PART_BOX, rect = {0, 0, 100, 40}, flags = flags}
+        DrawBox(&scene.ctx, &info, {style, base})
+        return scene.tape.calls[:scene.tape.count]
+    }
+    // only the side that has a color is there when the border has none
+    line: ui.BoxStyle = {border_colors = {bottom = {color = BLUE}}, border_width = 2, zero = {.RADIUS}}
+    calls: []Drawn = drawn(scene, &line)
+    testing.expect(t, len(calls) == 1 && calls[0].rect == {0, 38, 100, 2} && calls[0].color == BLUE)
+    // beside the ones of the border, a side at NONE keeps its place
+    both: ui.BoxStyle = {border = {color = RED}, border_colors = {top = {color = BLUE}, left = {role = .NONE}}, border_width = 2, zero = {.RADIUS}, states = #partial {.ON = {border = {color = GREEN}}}}
+    calls = drawn(scene, &both)
+    testing.expect_value(t, len(calls), 3)
+    for call in calls { testing.expect(t, call.color == (BLUE if call.rect == {0, 0, 100, 2} else RED) && call.rect.x != 0 || call.rect.z == 100) }
+    // the color of a state is one for all sides, so is a border of the own style
+    for call in drawn(scene, &both, {.ON}) { testing.expect_value(t, call.color, GREEN) }
+    plain: ui.BoxStyle = {border = {color = GREEN}}
+    calls = drawn(scene, &plain, base = &both)
+    testing.expect_value(t, len(calls), 4)
+    for call in calls { testing.expect_value(t, call.color, GREEN) }
+}
+
 // A box with nothing to paint is left at once: one that has a paint only for a state is not such a box
 @(test)
 test_a_box_with_a_paint_for_one_state_is_drawn_in_it :: proc(t: ^testing.T) {
