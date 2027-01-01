@@ -25,6 +25,7 @@ odin run tool/cross_dev -- android termux-boot   # Termux:Boot + a boot script: 
 odin run tool/cross_dev -- android x11-install    # Termux:X11 (app + X server) and the glibc X libraries; x11-check starts the server and connects a glibc client (the phone must be awake)
 odin run tool/cross_dev -- android toolchain [--setup] [--accept-licenses]   # JDK, Android SDK with NDK and a debug key in the folder for compilers (O:/compilers, C:/compilers, ~/compilers): what is there, with --setup the rest is downloaded (the SDK licence is yours to accept)
 odin run tool/cross_dev -- android apk karl2d/examples/touch   # a Karl2D program as a native Android APK: built, installed, started and looked at on the phone
+odin run tool/cross_dev -- android aab karl2d/examples/touch --keystore <file> --alias upload   # a release .aab for Google Play, signed and checked (release-key makes the key once, password in CROSS_DEV_KEYSTORE_PASSWORD): docs/ANDROID_RELEASE.md
 odin run tool/cross_dev -- android firefox-install   # Firefox for Android (pinned release, checked SHA-256); a phone without a browser gets one
 odin run tool/cross_dev -- android monitor [seconds] [interval]   # the phone's health: uptime, processor, memory, battery (device_monitoring); exit 1 when it restarted
 odin run tool/cross_dev -- android page-check <folder>   # a built web page (a folder with index.html) served on loopback, reached over the cable (adb reverse), loaded in Firefox: passes when it sets window.odinStarted

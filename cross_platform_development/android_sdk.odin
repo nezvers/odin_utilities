@@ -40,6 +40,14 @@ JDK_DOWNLOADS := [?]Download{
     {.Darwin, .arm64, JDK_BASE + "aarch64_mac_hotspot_21.0.13.1_2.tar.gz", "48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14"},
 }
 
+// bundletool (Google): makes an .aab (the upload format of Google Play) from the module that `odin bundle android` writes; a single jar, so it is downloaded as a file, not unpacked
+BUNDLETOOL_VERSION :: "1.18.3"
+BUNDLETOOL_URL :: "https://github.com/google/bundletool/releases/download/" + BUNDLETOOL_VERSION + "/bundletool-all-" + BUNDLETOOL_VERSION + ".jar"
+BUNDLETOOL_SHA256 :: "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
+
+// The environment variable that holds the password of the release key (never a command line argument of ours, never a file of the repository)
+KEYSTORE_PASSWORD_VARIABLE :: "CROSS_DEV_KEYSTORE_PASSWORD"
+
 // The hashes that the SDK manager writes into `<sdk>/licenses/android-sdk-license` when the licence is accepted (they name the text of the licence, they are not secret)
 ANDROID_LICENSE_HASHES :: []string{"24333f8a63b6825ea9c5514f83c2829b004d1fee", "d56f5187479451eabf01fb78af6dfcb131a6481e", "84831b9409646a918e30573bab4c9c91346d8abd"}
 
@@ -211,6 +219,69 @@ AndroidToolchainSetup :: proc(dir: string, accept_licenses: bool, out: ^strings.
     return ""
 }
 
+// The bundletool jar: ODIN_ANDROID_BUNDLETOOL when it names a file, else `<compilers>/bundletool/<version>/`, downloaded (checksum checked) when `fetch` and it is not there.
+AndroidBundletool :: proc(dir: string, fetch: bool, out: ^strings.Builder) -> (jar, problem: string) {
+    if set := os.get_env("ODIN_ANDROID_BUNDLETOOL", context.temp_allocator); set != "" && os.is_file(set) { return set, "" }
+    folder: string = fmt.tprintf("%s/bundletool/%s", AndroidBase(dir), BUNDLETOOL_VERSION)
+    jar = fmt.tprintf("%s/bundletool-all-%s.jar", folder, BUNDLETOOL_VERSION)
+    if os.is_file(jar) { return jar, "" }
+    if !fetch { return "", "bundletool is not there: run `cross_dev android toolchain --setup`" }
+    if !os.exists(folder) && os.make_directory_all(folder) != nil { return "", fmt.tprintf("cannot make %s", folder) }
+    fmt.sbprintfln(out, "downloading bundletool %s into %s ...", BUNDLETOOL_VERSION, folder)
+    partial: string = fmt.tprintf("%s.part", jar)
+    defer os.remove(partial)
+    if problem = DownloadFile(BUNDLETOOL_URL, BUNDLETOOL_SHA256, partial); problem != "" { return "", problem }
+    if os.rename(partial, jar) != nil { return "", fmt.tprintf("cannot rename %s", partial) }
+    return jar, ""
+}
+
+// A release key (an upload key for Google Play): made once with `keytool`, its password is read from KEYSTORE_PASSWORD_VARIABLE (keytool takes it from the environment, so it is not
+// on a command line). The file goes where the person says (outside of every repository; back it up: Google Play accepts only updates signed by the same key, or by the upload key
+// that was registered). "" when the key is there afterwards.
+AndroidReleaseKeyMake :: proc(dir, keystore, alias, distinguished_name: string) -> string {
+    if os.is_file(keystore) { return fmt.tprintf("%s is there already: a key is never replaced", keystore) }
+    if os.get_env(KEYSTORE_PASSWORD_VARIABLE, context.temp_allocator) == "" { return fmt.tprintf("set %s to the password of the new key first", KEYSTORE_PASSWORD_VARIABLE) }
+    jdk: string = AndroidJdkFind(AndroidBase(dir), dir)
+    if jdk == "" { return "no JDK: run `cross_dev android toolchain --setup`" }
+    keytool: string = fmt.tprintf("%s/bin/keytool%s", jdk, ".exe" if ODIN_OS == .Windows else "")
+    ran := Run({keytool, "-genkeypair", "-keystore", keystore, "-alias", alias, "-storepass:env", KEYSTORE_PASSWORD_VARIABLE, "-keypass:env", KEYSTORE_PASSWORD_VARIABLE, "-keyalg", "RSA", "-keysize", "4096", "-validity", "9125", "-dname", distinguished_name}, {timeout = 120 * time.Second})
+    if ran.code != 0 { return fmt.tprintf("the key was not made:\n%s", ran.text) }
+    return ""
+}
+
+// Builds the Karl2D program in `program_folder` as a signed Android App Bundle with the release key in `keystore` (alias `alias`, password in KEYSTORE_PASSWORD_VARIABLE), checks it
+// (`AndroidAabVerify`) and returns its path. `extra` goes to the build (`-define:...`, `-o:speed`, `-minimum-os-version:...`, `-abis:...`).
+AndroidAabBuild :: proc(root, dir, program_folder, keystore, alias: string, out: ^strings.Builder, extra: []string = {}) -> (aab, problem: string) {
+    if !os.is_file(keystore) { return "", fmt.tprintf("the key %s is not there: `cross_dev android release-key --keystore %s --alias %s` makes one", keystore, keystore, alias) }
+    password: string = os.get_env(KEYSTORE_PASSWORD_VARIABLE, context.temp_allocator)
+    if password == "" { return "", fmt.tprintf("set %s to the password of the key", KEYSTORE_PASSWORD_VARIABLE) }
+    arguments: [dynamic]string
+    arguments.allocator = context.temp_allocator
+    append(&arguments, "-aab", fmt.tprintf("-android-keystore:%s", keystore), fmt.tprintf("-android-keystore-alias:%s", alias), fmt.tprintf("-android-keystore-password:%s", password))
+    append(&arguments, ..extra)
+    built, _, failed := AndroidApkBuild(root, dir, program_folder, arguments[:])
+    if failed != "" { replaced, _ := strings.replace_all(failed, password, "***", context.temp_allocator)
+        return "", replaced
+    }
+    fmt.sbprintfln(out, "built %s", built)
+    if failed = AndroidAabVerify(dir, built, out); failed != "" { return "", failed }
+    return built, ""
+}
+
+// What `AndroidAabBuild` checks afterwards: bundletool accepts the bundle, and the signature is the one of the key that was asked for (`jarsigner -verify`)
+AndroidAabVerify :: proc(dir, aab: string, out: ^strings.Builder) -> string {
+    jar, problem := AndroidBundletool(dir, false, out)
+    if problem != "" { return problem }
+    jdk: string = AndroidJdkFind(AndroidBase(dir), dir)
+    if jdk == "" { return "no JDK" }
+    suffix: string = ".exe" if ODIN_OS == .Windows else ""
+    if ran := Run({fmt.tprintf("%s/bin/java%s", jdk, suffix), "-jar", jar, "validate", fmt.tprintf("--bundle=%s", aab)}, {timeout = 300 * time.Second}); ran.code != 0 { return fmt.tprintf("bundletool does not accept the bundle:\n%s", ran.text) }
+    ran := Run({fmt.tprintf("%s/bin/jarsigner%s", jdk, suffix), "-verify", aab}, {timeout = 300 * time.Second})
+    if ran.code != 0 || !strings.contains(ran.text, "jar verified") { return fmt.tprintf("the bundle is not signed:\n%s", ran.text) }
+    fmt.sbprintfln(out, "%s is valid and signed", aab)
+    return ""
+}
+
 // The folder that holds a file of this name, `depth` folders down
 @(private)
 findFile :: proc(root, name: string, depth: int) -> string {
@@ -237,16 +308,28 @@ AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {})
     command.allocator = context.temp_allocator
     out: string = fmt.tprintf("%s/cross_dev_build_android_%d%s", temp_dir(), os.get_pid(), ".exe" if ODIN_OS == .Windows else "")
     append(&command, "odin", "run", fmt.tprintf("%s/karl2d/build_android", root), fmt.tprintf("-out:%s", out), "--", program_folder)
-    append(&command, fmt.tprintf("-android-keystore:%s", chain.keystore), "-android-keystore-alias:androiddebugkey", "-android-keystore-password:android")
+    // the debug key signs unless the caller brings a key of its own (a release build)
+    own_key: bool
+    app_bundle: bool
+    for argument in extra {
+        if strings.has_prefix(argument, "-android-keystore:") { own_key = true }
+        if argument == "-aab" { app_bundle = true }
+    }
+    if !own_key { append(&command, fmt.tprintf("-android-keystore:%s", chain.keystore), "-android-keystore-alias:androiddebugkey", "-android-keystore-password:android") }
     append(&command, ..extra)
+    env: [dynamic]string
+    env.allocator = context.temp_allocator
+    append(&env, fmt.tprintf("ODIN_ANDROID_SDK=%s", chain.sdk), fmt.tprintf("JAVA_HOME=%s", chain.jdk), fmt.tprintf("PATH=%s%s%s", jdk_bin, separator, path))
+    if app_bundle {
+        sink: strings.Builder = strings.builder_make(context.temp_allocator)
+        bundletool, bundletool_problem := AndroidBundletool(dir, true, &sink)
+        if bundletool_problem != "" { return "", "", bundletool_problem }
+        append(&env, fmt.tprintf("ODIN_ANDROID_BUNDLETOOL=%s", bundletool))
+    }
     defer os.remove(out)
-    ran := Run(command[:], {working_dir = root, timeout = 1800 * time.Second, env = {
-        fmt.tprintf("ODIN_ANDROID_SDK=%s", chain.sdk),
-        fmt.tprintf("JAVA_HOME=%s", chain.jdk),
-        fmt.tprintf("PATH=%s%s%s", jdk_bin, separator, path),
-    }})
+    ran := Run(command[:], {working_dir = root, timeout = 1800 * time.Second, env = env[:]})
     if ran.code != 0 { return "", "", fmt.tprintf("the APK did not build:\n%s", ran.text) }
-    marker :: "The apk is at `"
+    marker: string = "The aab is at `" if app_bundle else "The apk is at `"
     at: int = strings.index(ran.text, marker)
     if at < 0 { return "", "", fmt.tprintf("build_android gave no APK:\n%s", ran.text) }
     rest: string = ran.text[at + len(marker):]
@@ -310,4 +393,20 @@ test_an_sdk_is_complete_with_platform_tools_build_tools_a_platform_and_an_ndk ::
     testing.expect(t, !AndroidSdkComplete(root), "no NDK yet")
     _ = os.make_directory_all(fmt.tprintf("%s/ndk/29.0.1", root))
     testing.expect(t, AndroidSdkComplete(root), "everything there")
+}
+
+@(test)
+test_bundletool_is_pinned_and_found_by_its_variable :: proc(t: ^testing.T) {
+    testing.expect_value(t, len(BUNDLETOOL_SHA256), 64)
+    testing.expect(t, strings.contains(BUNDLETOOL_URL, BUNDLETOOL_VERSION), "the address names the pinned version")
+    jar: string = fmt.tprintf("%s/cross_dev_bundletool_test_%d.jar", temp_dir(), os.get_pid())
+    _ = os.write_entire_file(jar, []u8{0})
+    defer os.remove(jar)
+    previous: string = os.get_env("ODIN_ANDROID_BUNDLETOOL", context.temp_allocator)
+    _ = os.set_env("ODIN_ANDROID_BUNDLETOOL", jar)
+    defer os.set_env("ODIN_ANDROID_BUNDLETOOL", previous)
+    sink: strings.Builder = strings.builder_make(context.temp_allocator)
+    found, problem := AndroidBundletool("", false, &sink)
+    testing.expect_value(t, problem, "")
+    testing.expect_value(t, found, jar)
 }

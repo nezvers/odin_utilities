@@ -97,7 +97,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] toolchain [--setup] [--accept-licenses]|apk <karl2d program folder>|status|monitor [seconds] [interval]|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] toolchain [--setup] [--accept-licenses]|apk <karl2d program folder> [--keyboard] [build arguments]|release-key --keystore <file> [--alias <name>] [--dname <DN>]|aab <karl2d program folder> --keystore <file> [--alias <name>] [build arguments]|status|monitor [seconds] [interval]|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -133,6 +133,44 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         cross.AndroidToolchainReport(chain, &report)
         fmt.print(strings.to_string(report))
         return 0 if len(chain.missing) == 0 else 1
+    }
+    if command == "release-key" || command == "aab" {
+        // the upload of a program to Google Play: a release key (made once, password in CROSS_DEV_KEYSTORE_PASSWORD) and an .aab signed with it; no phone needed
+        keystore, alias, dname: string
+        alias = "upload"
+        dname = "CN=Upload,O=Unknown,C=US"
+        folder: string
+        extra: [dynamic]string
+        extra.allocator = context.temp_allocator
+        given: []string = rest[1:]
+        for i := 0; i < len(given); i += 1 {
+            switch given[i] {
+            case "--keystore": if i + 1 < len(given) { i += 1; keystore = given[i] }
+            case "--alias": if i + 1 < len(given) { i += 1; alias = given[i] }
+            case "--dname": if i + 1 < len(given) { i += 1; dname = given[i] }
+            case: if strings.has_prefix(given[i], "-") { append(&extra, given[i]) } else { folder = given[i] }
+            }
+        }
+        if keystore == "" || (command == "aab" && folder == "") { usage() }
+        if command == "release-key" {
+            if failed := cross.AndroidReleaseKeyMake(dir, keystore, alias, dname); failed != "" {
+                fmt.eprintln(failed)
+                return 1
+            }
+            fmt.printfln("made %s (alias %s): keep it and its password safe, outside of every repository; Google Play accepts only updates signed by it", keystore, alias)
+            return 0
+        }
+        root: string = strings.trim_suffix(strings.trim_suffix(#directory, "/"), "\\")
+        root, _ = filepath.abs(fmt.tprintf("%s/../../..", root), context.temp_allocator)
+        report: strings.Builder = strings.builder_make(context.temp_allocator)
+        aab, failed := cross.AndroidAabBuild(root, dir, folder, keystore, alias, &report, extra[:])
+        fmt.print(strings.to_string(report))
+        if failed != "" {
+            fmt.eprintln(failed)
+            return 1
+        }
+        fmt.printfln("the bundle is %s", aab)
+        return 0
     }
     adb: string = fmt.tprintf("%s/adb", need(tools, "adb", dir))
     when ODIN_OS == .Windows { adb = fmt.tprintf("%s.exe", adb) }
