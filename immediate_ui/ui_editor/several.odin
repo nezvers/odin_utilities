@@ -279,8 +279,7 @@ otherGive :: proc(wanted: ^OtherEdit, value: any) {
 propertyApplyAll :: proc(editor: ^Editor, layout_name: string, node: int, part: PartRef, field: string, value: any, others: []OtherEdit) -> StructureError {
     if len(others) == 0 { return propertyApply(editor, layout_name, node, part, field, value) }
     document: ^Document = editor.interpreter.document
-    starts: []int = make([]int, len(editor.files), context.temp_allocator)
-    for &file, i in editor.files { starts[i] = file.history.done }
+    starts: []int = historiesTake(editor)
     // a style that several of them share is changed once
     Changed :: struct { style_name, path: string }
     changed: [dynamic]Changed = make([dynamic]Changed, context.temp_allocator)
@@ -303,13 +302,7 @@ propertyApplyAll :: proc(editor: ^Editor, layout_name: string, node: int, part: 
         given: any = {&other.bytes, other.type} if other.type != nil else nil
         error = propertyApply(editor, layout_name, other.node, other.part, other.field, given)
     }
-    for &file, i in editor.files {
-        if error != .NONE {
-            for file.history.done > starts[i] { Undo(editor.project.documents[i], &file.history) }
-        } else {
-            stepJoin(&file.history, starts[i])
-        }
-    }
+    historiesEnd(editor, starts, error)
     return error
 }
 

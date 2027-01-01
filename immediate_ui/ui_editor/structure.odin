@@ -681,13 +681,13 @@ styleNameFree :: proc(document: ^Document, wanted: string) -> string {
 }
 
 // Gives an element a style of its own: a new constant before the layout function, empty or a copy of the shared one it uses now, and the call uses it. The name of the style comes back.
-// `fields` is what a new one says ("gap = 8"), `wanted` what it is called when the element has no name.
-NodeStyleOwn :: proc(document: ^Document, history: ^History, layout: ^LayoutFunction, node: int, fields: string = "", wanted: string = "") -> (style_name: string, error: StructureError) {
+// `fields` is what a new one says ("gap = 8"), `wanted` what it is called when the element has no name, `called` whatever its name is.
+NodeStyleOwn :: proc(document: ^Document, history: ^History, layout: ^LayoutFunction, node: int, fields: string = "", wanted: string = "", called: string = "") -> (style_name: string, error: StructureError) {
     entry: ^Procedure = ProcedureOf(&document.nodes[node])
     if entry == nil || entry.style == nil { return "", .NOT_POSSIBLE }
     ending: string = lineEnding(document)
     base: string = document.nodes[node].name if document.nodes[node].name != "" else (wanted if wanted != "" else strings.trim_prefix(entry.name, "Ui"))
-    style_name = styleNameFree(document, base)
+    style_name = styleNameFree(document, called if called != "" else base)
     literal: string = fmt.tprintf("%s%v{{%s}}", libraryName(document), entry.style, fields)
     if now := StyleFind(document, CallStyleName(&document.nodes[node])); now != nil { literal = SpanText(document, spanOf(now.literal.expr_base)) }
     // before the function, above its own comments and its tag

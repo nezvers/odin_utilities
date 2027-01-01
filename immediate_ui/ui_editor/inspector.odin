@@ -332,12 +332,21 @@ styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef
         }
     }
     if editor.shared { return }
+    group, _ := styleGroup(editor)
+    if len(group.nodes) > 1 && !group.same {
+        selected: int           // as the head of the inspector counts them, without conditions
+        for one in selectionAll(editor) { if editor.interpreter.document.nodes[one].call != nil { selected += 1 } }
+        whom: string = ui.UiFormat(ctx, "all %d", selected) if len(group.nodes) == selected else ui.UiFormat(ctx, "%d of the %d", len(group.nodes), selected)
+        if ui.UiButton(ctx, ui.UiFormat(ctx, "Use %s for %s##style_share", group.style_name, whom) if group.style_name != "" else ui.UiFormat(ctx, "One new style for %s##style_share", whom)) { RequestCommand(editor, .STYLE_SHARE) }
+        ui.UiTooltip(ctx, "They look the same and are changed together from then on. A style that nothing uses any more is taken out")
+    }
     if part.style_name != "" {
         uses: int
         for document in editor.project.documents { uses += StyleUses(document, part.style_name) }
         if uses > 1 {
             ui.UiLabelDim(ctx, ui.UiFormat(ctx, "%s is used by %d elements: they all change.", part.style_name, uses), .WORDS)
-            if ui.UiButton(ctx, "Make own style here") { RequestCommand(editor, .STYLE_OWN) }
+            // when all that have it are selected there is nothing to part them from
+            if len(group.alike) < uses && ui.UiButton(ctx, "Make own style here" if len(group.alike) < 2 else ui.UiFormat(ctx, "Make own style for these %d##Make own style here", len(group.alike))) { RequestCommand(editor, .STYLE_OWN) }
         }
     }
 }

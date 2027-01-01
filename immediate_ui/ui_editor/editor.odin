@@ -14,7 +14,7 @@ Command :: enum u8 {
     NONE,
     OPEN, RELOAD, RELOAD_NOW, SAVE, SAVE_ALL, SAVE_QUIT, SAVE_OPEN, PREFERENCES, PROJECT_SETTINGS, QUIT,
     UNDO, REDO, CUT, COPY, PASTE, DUPLICATE, DELETE,
-    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, THEME, THEME_APPLY, THEME_CLOSE,
+    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, STYLE_SHARE, THEME, THEME_APPLY, THEME_CLOSE,
     ZOOM_IN, ZOOM_OUT, ZOOM_FULL, ZOOM_FIT, INTERACT,
     BUILD, SHORTCUTS, ABOUT,
 }
@@ -786,7 +786,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .THEME_CLOSE: themeClose(editor); return
     case .UNDO: if !EditorUndo(editor) { say(editor, "Nothing to undo") }; return
     case .REDO: if !EditorRedo(editor) { say(editor, "Nothing to redo") }; return
-    case .CUT, .COPY, .PASTE, .DUPLICATE, .DELETE, .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX, .UNWRAP, .MOVE_UP, .MOVE_DOWN, .SELECT_PARENT, .STYLE_OWN:
+    case .CUT, .COPY, .PASTE, .DUPLICATE, .DELETE, .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX, .UNWRAP, .MOVE_UP, .MOVE_DOWN, .SELECT_PARENT, .STYLE_OWN, .STYLE_SHARE:
     }
     document: ^Document = editor.interpreter.document
     layout: ^LayoutFunction = layoutNow(editor)
@@ -798,6 +798,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     select: bool
     nodes: []int = SelectionNodes(editor)
     marks: int                                      // how many are selected afterwards, side by side
+    keeps: bool                                     // the elements stay where they are, and marked
     #partial switch command {
     case .SELECT_PARENT:
         if editor.theme_open {
@@ -853,10 +854,20 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
         error = NodesMoveBy(document, history, nodes, command == .MOVE_DOWN)
         select, marks = error == .NONE, len(nodes)
     case .STYLE_OWN:
-        _, error = NodeStyleOwn(document, history, layout, node)
-        editor.shared = false
+        // of the selected ones that have the same style: they keep sharing one
+        group, has := styleGroup(editor)
+        marksKeep(editor)
+        error = StyleSplit(editor, document, strings.clone(layout.name, context.temp_allocator), group.alike) if has else .NOT_POSSIBLE
+        editor.shared, keeps = false, true
+    case .STYLE_SHARE:
+        group, has := styleGroup(editor)
+        marksKeep(editor)
+        error = StyleShare(editor, document, strings.clone(layout.name, context.temp_allocator), group.nodes, group.style_name) if has && len(group.nodes) > 1 else .NOT_POSSIBLE
+        editor.shared, keeps = false, true
     }
+    first_step: int = editor.steps_done
     stepsNote(editor, before)
+    if keeps { for &step in editor.steps[first_step:editor.steps_done] { step.kept = true } }
     sayError(editor, error)
     if select {
         selectPlace(editor, history.place)
