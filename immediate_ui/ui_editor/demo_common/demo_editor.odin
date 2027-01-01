@@ -1243,6 +1243,22 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text("New field") }, "a switch of its own"),
     kit.ClickAt(&target), kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("    title_shown: bool,") && source("if s.title_shown {") && rectOf("title") != {} }, "is on, so the title stays there"),
+    // what is shown when it is off: a text to go on with, on the canvas although the switch is on
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Show something else") }, "nothing is shown otherwise"),
+    kit.ClickAt(&target), kit.Wait(6),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("        } else {") && selected("text") && rectOf("text") != {} && rectOf("title") == {} && text("Show it") }, "a text in the place of the title"),
+    kit.Capture("editor_else"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        document: ^editor_lib.Document = state.editor.interpreter.document
+        editor_lib.SelectNode(&state.editor, document.nodes[nodeFind("text")].parent)
+        state.editor.show_hidden = false
+        return true
+    }, "the else around it"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("title") != {} && text("Shown when this is false: s.title_shown.") && text("Select condition") }, "says what it is the other side of"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Shown when") && text("Select else") }, "and back to the condition"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("actions")); editor_lib.RequestCommand(&state.editor, .WRAP_FOR); return true }, "repeat it"),
