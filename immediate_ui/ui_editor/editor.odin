@@ -19,7 +19,7 @@ Command :: enum u8 {
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, STYLE, STYLE_RENAME, INSERT, ARGUMENT, ARGUMENT_RESET, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, STYLE, STYLE_RENAME, STYLE_DELETE, INSERT, ARGUMENT, ARGUMENT_RESET, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
 
 // A step of the undo of one file
 EditorStep :: struct {
@@ -453,6 +453,9 @@ RequestArgumentReset :: proc(editor: ^Editor, name: string) {
 RequestStyle :: proc(editor: ^Editor, name: string) { editor.edit = {kind = .STYLE, text = strings.clone(name, context.temp_allocator)} }
 
 // Another name for the style of the selected element, everywhere
+// Styles that nothing uses go, their names with spaces between them (styles.odin)
+RequestStyleDelete :: proc(editor: ^Editor, names: string) { editor.edit = {kind = .STYLE_DELETE, text = strings.clone(names, context.temp_allocator)} }
+
 RequestStyleRename :: proc(editor: ^Editor, name: string) { editor.edit = {kind = .STYLE_RENAME, text = strings.clone(name, context.temp_allocator)} }
 
 RequestReset :: proc(editor: ^Editor, field: string) {
@@ -578,6 +581,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .THEME, .THEME_RESET: if editor.theme_open { themeEdit(editor, ctx, &edit) }; return
     case .THEME_OPEN: ThemeShow(editor, "", edit.text); return
     case .THEME_COPY: themeWrite(editor, edit.text); return
+    case .STYLE_DELETE: styleDeleteRun(editor, edit.text); editor.gesture = 0; return
     case .STYLE_RENAME: styleRenameRun(editor, edit.text); editor.gesture = 0; return
     case .THEME_RENAME: themeRenameRun(editor, edit.text); return
     case .THEME_DELETE: themeDeleteRun(editor); return
@@ -618,7 +622,7 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     error: StructureError
     select: bool
     switch edit.kind {
-    case .NONE, .STYLE_RENAME, .THEME, .THEME_RESET, .THEME_OPEN, .THEME_COPY, .THEME_RENAME, .THEME_DELETE, .THEME_DEFAULT:
+    case .NONE, .STYLE_RENAME, .STYLE_DELETE, .THEME, .THEME_RESET, .THEME_OPEN, .THEME_COPY, .THEME_RENAME, .THEME_DELETE, .THEME_DEFAULT:
     case .THEME_SECTION:
         sectionApply(editor, document, history, layout_name, node, edit.text)
         editor.gesture = 0

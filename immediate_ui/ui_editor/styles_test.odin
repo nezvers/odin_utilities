@@ -145,3 +145,35 @@ test_a_style_is_chosen_and_renamed :: proc(t: ^testing.T) {
     testing.expect_value(t, StyleTakeOut(document, &editor.files[0].history, {node(document, "a"), node(document, "d")}), StructureError.NONE)
     testing.expect(t, strings.contains(document.source, `"A")`) && strings.contains(document.source, "FIRST := "), document.source)
 }
+
+@(test)
+test_styles_that_nothing_uses_are_deleted :: proc(t: ^testing.T) {
+    painter: ^ui_default.Painter = new(ui_default.Painter)
+    editor: ^Editor = new(Editor)
+    defer { EditorFree(editor); free(editor); free(painter) }
+    SPARE :: "package p\n\nimport ui \"../immediate_ui\"\n\n// SPARE is for later\n//ui:style\n@(rodata)\nSPARE := ui.TextStyle{size = 9}\n"
+    EditorInit(editor, painter)
+    EditorAdd(editor, "layout.odin", LAYOUT)
+    EditorAdd(editor, "styles.odin", STYLES + "\n//ui:style\n@(rodata)\nBOX := ui.BoxStyle{}\n\n//ui:style\n@(rodata)\nABROAD := ui.TextStyle{}\n")
+    EditorAdd(editor, "spare.odin", SPARE)
+    EditorAdd(editor, "program.odin", PROGRAM)
+    EditorAdd(editor, "other/main.odin", "package other\n\nimport p \"..\"\n\nBOX :: 1\nsize :: proc() -> f32 { return p.ABROAD.size }\n")
+    EditorOpened(editor)
+    document, _ := LayoutIn(&editor.project, nil, "L")
+    styles, _ := StyleIn(&editor.project, nil, "FAR")
+    spare, _ := StyleIn(&editor.project, nil, "SPARE")
+    before: string = strings.clone(styles.source, context.temp_allocator)
+    // a comment and the same name in another package are no uses; a call, the program and `p.ABROAD` are
+    testing.expect_value(t, strings.join(stylesUnused(editor, document, nil), " ", context.temp_allocator), "TEXT BOX SPARE")
+    testing.expect_value(t, strings.join(stylesUnused(editor, document, ui.TextStyle), " ", context.temp_allocator), "TEXT SPARE")
+
+    // one that is used is not deleted, whoever asks. The file that has nothing else loses its import: the compiler refuses one that is not used.
+    styleDeleteRun(editor, "FAR NAMED ABROAD")
+    testing.expect_value(t, editor.steps_done, 0)
+    styleDeleteRun(editor, "TEXT BOX SPARE")
+    testing.expect(t, !strings.contains(styles.source, "TEXT :=") && !strings.contains(styles.source, "BOX") && strings.contains(styles.source, "FAR := ") && strings.contains(styles.source, "ABROAD := "), styles.source)
+    testing.expect(t, !strings.contains(spare.source, "SPARE :=") && !strings.contains(spare.source, "import"), spare.source)
+    testing.expect(t, document.source == LAYOUT && len(stylesUnused(editor, document, nil)) == 0)
+    testing.expect(t, EditorUndo(editor) && editor.steps_done == 0, "one undo")
+    testing.expect(t, styles.source == before && spare.source == SPARE, styles.source)
+}

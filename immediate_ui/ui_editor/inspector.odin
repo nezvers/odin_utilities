@@ -11,6 +11,7 @@ import "core:fmt"
 import "core:math"
 import "core:odin/ast"
 import "core:reflect"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 
@@ -316,10 +317,21 @@ styleNameRow :: proc(editor: ^Editor, ctx: ^ui.Context, part: ^PartRef) {
         append(&options, now)
         selected = len(options) - 1
     }
+    // the open list says which ones nothing uses, and can take them away
+    unused: []string
+    values: []string = make([]string, len(options), context.temp_allocator)
+    copy(values, options[:])
+    if ui.stateGet(ctx, ui.UiId(ctx, "##style_name")).open {
+        unused = stylesUnused(editor, document, ProcedureOf(&document.nodes[SelectionNode(editor)]).style)
+        for &option in options { if slice.contains(unused, option) { option = ui.UiFormat(ctx, "%s (unused)", option) } }
+        if len(unused) > 0 { append(&options, ui.UiFormat(ctx, "Delete %s", counted(len(unused), "unused style"))) }
+    }
     naming: ui.Id = ui.IdFromString(now) if now != "" else 0
     opened: bool
     if row(ctx, "Name") {
-        if ui.UiDropdown(ctx, "##style_name", options[:], &selected, {ui.Grow(), {}}) { RequestStyle(editor, options[selected] if selected > 0 else "") }
+        if ui.UiDropdown(ctx, "##style_name", options[:], &selected, {ui.Grow(), {}}) {
+            if selected >= len(values) { RequestStyleDelete(editor, strings.join(unused, " ", context.temp_allocator)) } else { RequestStyle(editor, values[selected] if selected > 0 else "") }
+        }
         if ui.UiButton(ctx, "Rename...##style_rename", {}, now == "") {
             opened = editor.style_naming != naming
             editor.style_naming = naming if opened else 0

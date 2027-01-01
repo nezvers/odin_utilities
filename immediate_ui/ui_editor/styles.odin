@@ -128,7 +128,69 @@ styleDropUnused :: proc(editor: ^Editor, near: ^Document, style_name: string) {
     if named(holder.source[:style.span.start], style_name, qualified) || named(holder.source[style.span.end:], style_name, qualified) { return }
     for document in editor.project.documents { if document != holder && named(document.source, style_name, qualified) { return } }
     for file in editor.program { if named(file.source, style_name, qualified) { return } }
-    StyleRemove(holder, &editor.files[fileOf(editor, holder)].history, style_name)
+    styleTakeAway(editor, holder, style_name)
+}
+
+// The style, and an import that only it used
+@(private)
+styleTakeAway :: proc(editor: ^Editor, holder: ^Document, style_name: string) -> StructureError {
+    history: ^History = &editor.files[fileOf(editor, holder)].history
+    used: []string = importsUsed(holder)
+    if error := StyleRemove(holder, history, style_name); error != .NONE { return error }
+    return .NONE if importsDrop(holder, history, used) else .SOURCE
+}
+
+// Does nothing name the style but its declaration: no element, no other style or code of its package, the program included, and no other package (`login.CARD`)? A comment does not count.
+@(private)
+styleUnused :: proc(editor: ^Editor, holder: ^Document, style: ^StyleValue) -> bool {
+    if holder.failed { return false }
+    for document in editor.project.documents {
+        for word in wordsOf(document.source, style.name, !samePackage(document.path, holder.path)) {
+            if document != holder || word.start != style.span.start { return false }
+        }
+    }
+    for file in editor.program { if len(wordsOf(file.source, style.name, !samePackage(file.path, holder.path))) > 0 { return false } }
+    return true
+}
+
+// The styles of the package that nothing uses, of one kind or (nil) of all. Memory of the frame. It reads every source: for a list that is open, not for every frame.
+@(private)
+stylesUnused :: proc(editor: ^Editor, near: ^Document, type: typeid) -> []string {
+    names: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    wanted: string = fmt.tprint(type)
+    for document in editor.project.documents {
+        if !samePackage(document.path, near.path) { continue }
+        for &style in document.styles { if (type == nil || style.type == wanted) && styleUnused(editor, document, &style) { append(&names, style.name) } }
+    }
+    return names[:]
+}
+
+// Deletes styles that nothing uses, `names` with spaces between them: one step of the undo. One that is used by now stays.
+@(private)
+styleDeleteRun :: proc(editor: ^Editor, names: string) {
+    near: ^Document = editor.interpreter.document
+    if near == nil { return }
+    marksKeep(editor)
+    first_step: int = editor.steps_done
+    before: []int = stepsTake(editor)
+    starts: []int = historiesTake(editor)
+    error: StructureError
+    count: int
+    last: string
+    for name in strings.fields(names, context.temp_allocator) {
+        holder, style := StyleIn(&editor.project, near, name)
+        if style == nil || !samePackage(holder.path, near.path) || !styleUnused(editor, holder, style) { continue }
+        error = styleTakeAway(editor, holder, name)
+        if error != .NONE { break }
+        count += 1
+        last = name
+    }
+    historiesEnd(editor, starts, error)
+    stepsNote(editor, before)
+    sayError(editor, error)
+    if error != .NONE || count == 0 { return }
+    for &step in editor.steps[first_step:editor.steps_done] { step.kept = true }
+    if count == 1 { say(editor, "%s is deleted", last) } else { say(editor, "%d styles are deleted", count) }
 }
 
 // ------------------------------------------------------------------------------------------------------------------------

@@ -3269,6 +3269,7 @@ PopupCase :: struct {
     selected: int,
     top: f32,                   // where the box is: space above it
     left: f32,
+    width: f32,                 // of the box, 0: what its options need
     combo: bool,
 }
 
@@ -3289,7 +3290,7 @@ popupFrame :: proc(c: ^PopupCase, input: Input, screen: Vec2) {
         if c.combo {
             UiCombo(ctx, "Box", c.options, &c.selected, {}, 12)
         } else {
-            UiDropdown(ctx, "Box", c.options, &c.selected)
+            UiDropdown(ctx, "Box", c.options, &c.selected, {Fixed(c.width) if c.width > 0 else Fit(), {}})
         }
     }
     UiEnd(ctx)
@@ -3353,6 +3354,31 @@ test_a_dropdown_at_the_bottom_opens_upwards_inside_of_the_screen :: proc(t: ^tes
     testing.expect(t, found, "the popup is open")
     testing.expect(t, insideScreen(popup, screen), "inside of the screen")
     testing.expect(t, popup.y + popup.w <= box.y + 0.01, "above the box, which is at the bottom")
+}
+
+@(test)
+test_the_list_of_a_narrow_dropdown_is_as_wide_as_its_longest_option :: proc(t: ^testing.T) {
+    c: ^PopupCase = new(PopupCase)
+    defer free(c)
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [2]string = {"One", "One that needs a lot more room than its box"}
+    screen: Vec2 = {900, 300}
+    c^ = {harness = harness, options = options[:], width = 80}
+    box, popup, found := popupOpen(c, screen)
+    needed: f32 = textWidth(&harness.ctx, options[1]) + harness.ctx.style.metrics.padding.x * 2
+    testing.expect(t, found && near(box.z, 80) && popup.z >= needed, "the text is inside of the list")
+    // at the right edge it is pushed in, and it is never wider than the screen
+    harnessInit(harness)
+    c^ = {harness = harness, options = options[:], width = 80, left = 810}
+    _, popup, found = popupOpen(c, screen)
+    testing.expect(t, found && insideScreen(popup, screen))
+    // a box with room keeps its width
+    harnessInit(harness)
+    c^ = {harness = harness, options = options[:1], width = 200}
+    box, popup, found = popupOpen(c, screen)
+    testing.expect(t, found && near(popup.z, box.z))
 }
 
 @(test)
