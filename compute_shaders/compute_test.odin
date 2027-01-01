@@ -504,15 +504,23 @@ test_device_batcher_returns_each_jobs_own_result :: proc(t: ^testing.T) {
         _, ok := BatcherAdd(&b, graphs[i % 2], outputs[i % 2])
         testing.expect_value(t, ok, i < 4)
     }
+    // Four waiting jobs and two free slots: two batches of two, not one of four.
     testing.expect(t, BatcherPump(&b))
-    slot, batch, data, ready := BatcherPoll(&b, true)
-    testing.expect(t, ready)
-    testing.expect_value(t, batch, Batch{0, 4})
-    got := (cast([^]u32)raw_data(data))[:4 * 1024]
-    for j in 0 ..< 4 {
-        testing.expect_value(t, got[j * 1024 + 1023], u32(1023 * (j % 2 + 1)))
+    testing.expect_value(t, ring.in_use, 2)
+    slot: int
+    batch: Batch
+    data: []byte
+    ready: bool
+    for first in ([]int{0, 2}) {
+        slot, batch, data, ready = BatcherPoll(&b, true)
+        testing.expect(t, ready)
+        testing.expect_value(t, batch, Batch{first, 2})
+        got := (cast([^]u32)raw_data(data))[:2 * 1024]
+        for j in 0 ..< 2 {
+            testing.expect_value(t, got[j * 1024 + 1023], u32(1023 * ((first + j) % 2 + 1)))
+        }
+        BatcherRelease(&b, slot)
     }
-    BatcherRelease(&b, slot)
 
     // Busy GPU: a second batch waits for the budget (1 s here) unless it is full.
     _, _ = BatcherAdd(&b, graphs[0], outputs[0])

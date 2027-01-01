@@ -33,4 +33,4 @@ How to work on it: rules in `AGENTS.md`; every change keeps the test green and i
 - [ ] (low) The web: the same WGSL through `wgpu_js`, a page test (see the web item above).
 - [x] Throughput mode API: `Batcher` is done (`batcher.odin`, numbers in `docs/DESIGN.md`). Open on it: a Steam Deck run, and a Batcher of jobs with different result sizes or a result that stays on the GPU (no copy out).
 - [x] Batcher on the Steam Deck measured (`docs/DESIGN.md`): helps jobs much shorter than 50 microseconds of GPU time only; batches in flight 2 to 4 are equal.
-- [ ] (medium) A batcher that skips batching by itself when the jobs are GPU bound (keep the time of a batch from `Timer` and switch to one job a submission when the GPU time a job is over the submit cost), so callers need not choose.
+- [ ] (medium) Batcher on the Steam Deck again with the split over free slots and budget 0 (the first version lost to plain jobs at few waiting there; the PC now does not). A switch to plain jobs for GPU bound jobs is not needed unless that run still shows a loss.

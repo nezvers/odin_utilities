@@ -238,7 +238,8 @@ measureThroughput :: proc(d: ^compute.Device, p: compute.Primitives, sk: compute
         }
         // The batcher: jobs collected while the GPU is busy, a lone job goes at once. `outstanding` is how many jobs the caller has waiting.
         if w != .Sort_1M {
-            for in_flight in ([]int{2, 3, 4}) {
+            for budget in ([]f64{0}) {
+                in_flight := 2
                 for outstanding in ([]int{2, 4, 8, 16, 64}) {
                     max_jobs := 16
                     ring: compute.Ring
@@ -246,13 +247,13 @@ measureThroughput :: proc(d: ^compute.Device, p: compute.Primitives, sk: compute
                     assert(compute.RingInit(d, &ring, slots[:in_flight], bytes * u64(max_jobs)))
                     bsteps := make([]compute.Step, max_jobs * 16)
                     bt: compute.Batcher
-                    compute.BatcherInit(&bt, &ring, bsteps, bytes, max_jobs, 0.5, in_flight)
+                    compute.BatcherInit(&bt, &ring, bsteps, bytes, max_jobs, budget, in_flight)
                     njobs := max(jobs, 1000)
                     lat := make([]f64, njobs)
                     for _ in 0 ..< 5 { compute.BatcherRun(&bt, g, source, 64, outstanding, lat) }
                     r := compute.BatcherRun(&bt, g, source, njobs, outstanding, lat)
-                    fmt.printfln("[MEASURE] batcher %v, %d in flight, %d outstanding: %.0f jobs/s (%.3f ms a job), latency median %.3f p99 %.3f ms; efficiency %.2f",
-                        w, in_flight, outstanding, r.jobs_per_s, 1000 / r.jobs_per_s, r.latency.median, r.latency.p99, alone > 0 ? r.jobs_per_s * alone / 1000 : 0)
+                    fmt.printfln("[MEASURE] batcher %v, budget %.1f ms, %d outstanding: %.0f jobs/s (%.3f ms a job), latency median %.3f p99 %.3f ms; efficiency %.2f",
+                        w, budget, outstanding, r.jobs_per_s, 1000 / r.jobs_per_s, r.latency.median, r.latency.p99, alone > 0 ? r.jobs_per_s * alone / 1000 : 0)
                     delete(lat); delete(bsteps)
                     compute.RingFinit(&ring)
                 }
