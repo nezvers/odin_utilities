@@ -70,9 +70,21 @@
             }
         },
         {
+            "label": "Build ELF Version Tool",
+            "type": "shell",
+            "command": "odin build tool/elf_version -strict-style -vet -out:${config:project_name}_elf_version.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/elf_version -strict-style -vet -out:${config:project_name}_elf_version.bin"
+            },
+            "osx": {
+                "command": "odin build tool/elf_version -strict-style -vet -out:${config:project_name}_elf_version.bin"
+            }
+        },
+        {
             "label": "Check",
             "type": "shell",
-            "command": "odin check . -no-entry-point -strict-style -vet && odin check tool/references -strict-style -vet && odin check tool/wgpu_spike -strict-style -vet && odin check tool/vulkan_spike -strict-style -vet && odin check tool/measure -strict-style -vet",
+            "command": "odin check . -no-entry-point -strict-style -vet && odin check tool/references -strict-style -vet && odin check tool/wgpu_spike -strict-style -vet && odin check tool/vulkan_spike -strict-style -vet && odin check tool/measure -strict-style -vet && odin check tool/elf_version -strict-style -vet",
             "group": "test"
         }
     ]

@@ -27,7 +27,7 @@ What is decided, what is leaning, what is open. The facts under it are in `REFER
 
 What it says: the median round trip of a small kernel is 0.11 ms, so a 128 sample block at 48 kHz (2.67 ms) has 24 times the median, but the tail is the limit: 1 in 1 000 runs takes 2 to 3.3 ms (the block period itself), and the first run after an idle takes 0.95 ms (clocks ramp). Each extra dispatch in one pass costs about 2 to 2.5 microseconds, each extra submission about 25 microseconds, so a graph goes into one submission. The adapter reports subgroup support as a feature named `Subgroup` (not `Subgroups`) with sizes 0..0 in its info, timestamps, f16, cooperative matrix and 64 bit integers on this GPU; limits are the native ones (1 024 invocations, 48 KB workgroup memory, 2 GiB storage binding).
 
-The Steam Deck could not run it: the prebuilt wgpu-native Linux library (v29.0.1.1) is linked against libm symbols of glibc 2.43 and 2.44 (`cosh`, `sinh`, `acosf` ...), the Deck has glibc 2.43, the program failed to start (`version GLIBC_2.44 not found`). A Deck run needs wgpu-native built from source against the system glibc (Rust), or the native Vulkan backend.
+The Steam Deck could not start it at first: the prebuilt wgpu-native Linux library (v29.0.1.1) asks for `cosh` and `sinh` at `GLIBC_2.44`, the Deck has glibc 2.43 (`version GLIBC_2.44 not found`). `tool/elf_version` rewrites that need to `GLIBC_2.2.5` (the same functions) and the program runs; numbers below.
 
 ### Native Vulkan, same kernel (`tool/vulkan_spike`, 2027-01-01; host visible memory mapped once, no staging copy, command buffer recorded once; fence wait)
 | case (median / p99 / p99.9 ms) | PC, RTX 2070 SUPER (wgpu median in brackets) | Steam Deck (RADV) |
@@ -51,6 +51,28 @@ Reading: wgpu costs about 0.05 ms a round trip over native (0.114 against 0.065)
 | 512 at 48 kHz (10.7 ms) | 1.6 / 150 / 287 | 92 / 6 400 / 753 (the machine stalled: another program had the GPU or the cores) |
 
 Reading, with the warning that this PC is shared with other agents and a desktop (the tails are its load, the 512 row is a stall of seconds): with a period of 5 ms and more a first block after the wait costs 0.8 ms cold and 0.17 ms with a tiny job every 1 ms, so keep warm pays exactly where the GPU would idle long enough to drop its clocks; below 2 ms the median is the same and the extra submissions only add to the tail, so it stays off there. The misses at 64 samples and 48 kHz (8 of 1 000 cold) are single 2 to 4 ms stalls (the same tail as the spikes), which no block of a millisecond survives on this machine; a real time path must run on a device whose tail was measured, the Steam Deck's native Vulkan path had p99.9 0.13 ms. Decision open until wgpu runs on the Deck: which block sizes the wgpu path promises.
+
+### The Steam Deck through wgpu (2027-01-01; the library started after `tool/elf_version`, see AGENTS; Mesa radv, integrated GPU; `tool/wgpu_spike` and `tool/measure`; the six package tests pass there too)
+| case (median / p99 / p99.9 ms) | wgpu on the Deck | native Vulkan on the Deck | wgpu on the PC |
+|---|---|---|---|
+| round trip, 1 dispatch | 0.090 / 0.32 / 0.50 | 0.045 / 0.081 / 0.129 | 0.114 / 0.81 / 3.3 |
+| 8 dispatches, one submission | 0.120 / 0.66 / 1.0 | 0.059 / 0.13 / 0.18 | 0.121 / 0.32 / 1.9 |
+| 32 dispatches, one submission | 0.193 / 0.65 / 0.89 | 0.135 / 0.39 / 0.61 | 0.173 / 0.39 / 1.9 |
+| 32 dispatches, 32 submissions | 1.446 / 3.2 / 5.4 | 0.602 / 0.96 / 1.17 | 0.888 / 3.1 / 4.1 |
+| one round trip after 500 ms idle | 1.93 / 5.9 | 1.417 / 4.5 | 0.945 / 1.9 |
+
+Primitives on the Deck (GPU time by timestamps): reduce of 4 M words 0.235 ms (17 800 M/s), scan of 4 M 1.29 ms (3 245 M/s), sort of 1 M pairs 15.6 ms (67 Mkeys/s) and of 4 M pairs 53 ms (79 Mkeys/s), against 1.10 ms and 3.4 ms on the PC: the sort is the kernel to tune there (about 14 times slower than the desktop GPU, where reduce is 5 times slower), so the Deck is the machine to measure its speed-ups on.
+
+Real time mode on the Deck (wgpu, 1 000 blocks of a scan of one block, a miss is a latency over the period), keep warm off / every 0.25 ms:
+| block, rate (period) | off: median / p99.9 / missed | keep warm 0.25 ms: median / p99.9 / missed |
+|---|---|---|
+| 64 at 96 kHz (0.67 ms) | 0.149 / 0.64 / 0 | 0.126 / 1.42 / 13 |
+| 64 at 48 kHz (1.33 ms) | 0.244 / 1.70 / 1 | 0.148 / 0.84 / 0 |
+| 128 at 48 kHz (2.67 ms) | 0.566 / 2.05 / 0 | 0.155 / 0.81 / 0 |
+| 256 at 48 kHz (5.33 ms) | 1.588 / 2.12 / 0 | 0.141 / 0.96 / 0 |
+| 512 at 48 kHz (10.7 ms) | 1.708 / 6.5 / 0 | 0.151 / 0.75 / 0 |
+
+Reading: on the quiet Deck the tail is a fraction of the PC's (p99.9 under 1 ms warm against 2 to 5 ms), and keep warm pays from a period of about 1.3 ms and longer (the median latency drops 4 to 10 times, and the tail with it); at 0.67 ms the extra submissions of the warm job cost more than the idle, so it stays off there. wgpu adds about 0.045 ms to a round trip over native Vulkan and about 2.4 times to a chain of submissions; a native Vulkan backend is not needed for blocks of 64 samples at 48 kHz and longer, and at 64 samples and 96 kHz wgpu had no miss cold (0 of 1 000, latency p99.9 0.64 ms): decision taken, backend 1 stays wgpu, the native path is only for a kernel whose own time leaves no room.
 
 ## Open (each becomes a measurement in `TODO.md`)
 1. (answered on the PC above, the Deck waits for a library that starts there) How fast is a round trip through `vendor:wgpu` on this PC and on the Steam Deck: submit one small kernel, read 1 KB back, median and 99.9th percentile, with the GPU warm and after an idle? Against a native Vulkan path of the same kernel.
