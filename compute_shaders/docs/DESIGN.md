@@ -14,10 +14,25 @@ What is decided, what is leaning, what is open. The facts under it are in `REFER
 - Kernels are fused and one block is one submission (a few hundred microseconds of audio cannot pay for dozens of tiny dispatches); a recorded "graph" of passes replayed each block is the API for it.
 - Two modes: **throughput** (deep queues, several submissions in flight, results on a ring of readback buffers) and **realtime** (one block in flight, a fixed chain, the GPU kept warm, jitter recorded, a deadline miss is counted and reported, never hidden).
 
+## Measured (`tool/wgpu_spike`, 2027-01-01, desktop NVIDIA GPU, Vulkan through wgpu-native 29, kernel `c = a + b` over 1 024 floats, 2 000 runs, warm)
+| case | median | p99 | p99.9 | max |
+|---|---|---|---|---|
+| submit, copy to staging, `mapAsync`, `DevicePoll(wait)`, read | 0.114 ms | 0.81 | 3.3 | 4.0 |
+| submit + `DevicePoll(wait)` only | 0.106 | 0.32 | 2.0 | 2.0 |
+| 8 dispatches, one submission | 0.121 | 0.32 | 1.9 | 1.9 |
+| 8 dispatches, 8 submissions | 0.287 | 1.19 | 2.7 | 2.8 |
+| 32 dispatches, one submission | 0.173 | 0.39 | 1.9 | 2.2 |
+| 32 dispatches, 32 submissions | 0.888 | 3.1 | 4.1 | 4.6 |
+| one round trip after 500 ms idle (20 runs) | 0.945 | 1.9 | | 1.9 |
+
+What it says: the median round trip of a small kernel is 0.11 ms, so a 128 sample block at 48 kHz (2.67 ms) has 24 times the median, but the tail is the limit: 1 in 1 000 runs takes 2 to 3.3 ms (the block period itself), and the first run after an idle takes 0.95 ms (clocks ramp). Each extra dispatch in one pass costs about 2 to 2.5 microseconds, each extra submission about 25 microseconds, so a graph goes into one submission. The adapter reports subgroup support as a feature named `Subgroup` (not `Subgroups`) with sizes 0..0 in its info, timestamps, f16, cooperative matrix and 64 bit integers on this GPU; limits are the native ones (1 024 invocations, 48 KB workgroup memory, 2 GiB storage binding).
+
+The Steam Deck could not run it: the prebuilt wgpu-native Linux library (v29.0.1.1) is linked against libm symbols of glibc 2.43 and 2.44 (`cosh`, `sinh`, `acosf` ...), the Deck has glibc 2.43, the program failed to start (`version GLIBC_2.44 not found`). A Deck run needs wgpu-native built from source against the system glibc (Rust), or the native Vulkan backend.
+
 ## Open (each becomes a measurement in `TODO.md`)
-1. How fast is a round trip through `vendor:wgpu` on this PC and on the Steam Deck: submit one small kernel, read 1 KB back, median and 99.9th percentile, with the GPU warm and after an idle? Against a native Vulkan path of the same kernel.
-2. Does `wgpu` re-encode a command list each time (no pre recorded compute)? How much is that for a chain of 8 and of 32 kernels?
-3. Is `mapAsync` readback polling (`wgpuDevicePoll`) as fast as a fence wait, and what does the browser give?
+1. (answered on the PC above, the Deck waits for a library that starts there) How fast is a round trip through `vendor:wgpu` on this PC and on the Steam Deck: submit one small kernel, read 1 KB back, median and 99.9th percentile, with the GPU warm and after an idle? Against a native Vulkan path of the same kernel.
+2. (answered: one submission is cheap, 2 to 2.5 microseconds a dispatch, 25 microseconds a submission) Does `wgpu` re-encode a command list each time (no pre recorded compute)? How much is that for a chain of 8 and of 32 kernels?
+3. (polling with wait is the same 0.11 ms as submit alone: the map adds about 0.01 ms; the browser is not measured) Is `mapAsync` readback polling (`wgpuDevicePoll`) as fast as a fence wait, and what does the browser give?
 4. The deadline of the realtime mode: blocks of 64, 128, 256, 512 samples at 48 kHz against the measured round trip and its tail.
 5. Cooperative matrix through WebGPU: is the subgroup matrix extension there in `wgpu-native`, else a shared memory tiled matmul is the portable kernel and the cooperative one a native path later.
 6. Integration with `rendering`: a buffer shared with the renderer (lights, particles, skinning) without a copy, or through a texture; what `wgpu` and Karl2D (D3D11, GL) can share.
