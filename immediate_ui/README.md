@@ -212,7 +212,7 @@ No code of Baldr is in this library; the numbers come from its theme generator a
 ## Small widgets
 `widgets_extra.odin`, after the gallery of Baldr: `UiSwitch` (a toggle as a track with a knob that slides), `UiBadge` (a word in a pill, colored by a `Tone`), `UiChip` (a choice
 in a pill, with a check mark when it is on), `UiTag` (a pill with a cross: it tells whether the cross or the rest was clicked), `UiAvatar` (letters on a disc), `UiSegmented` (one of a
-few options in one track), `UiBreadcrumbs` (the parts of a path, the index of the one that was clicked), `UiSpinner`, `UiTitle`, `UiLabelDim`, `UiCard` (a panel with a title), and
+few options in one track), `UiBreadcrumbs` (the parts of a path, the index of the one that was clicked; with a width a long one wraps), `UiSpinner`, `UiTitle`, `UiLabelDim`, `UiCard` (a panel with a title), and
 `UiInteract` (the pointer and the keyboard for an element the program declares itself: a row of an icon and texts that can be clicked).
 
 ## Markdown

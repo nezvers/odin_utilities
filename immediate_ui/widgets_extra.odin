@@ -148,12 +148,12 @@ UiSegmented :: proc(ctx: ^Context, name: string, labels: []string, selected: ^in
 }
 
 // Breadcrumbs: the parts of a path with an arrow between them. The last one is where the user is; the ones before it can be clicked. The index of the part that
-// was clicked, -1 for none.
-UiBreadcrumbs :: proc(ctx: ^Context, name: string, parts: []string) -> (clicked: int) {
+// was clicked, -1 for none. With a width (`width = Grow()`) a path that is longer goes on in the next line.
+UiBreadcrumbs :: proc(ctx: ^Context, name: string, parts: []string, width: SizingAxis = {}) -> (clicked: int) {
     row: Id = UiId(ctx, name)
     metrics: ^Metrics = &ctx.style.metrics
     clicked = -1
-    ElementOpen(ctx, {id = row, layout = {size = {Fit(), Fit()}, direction = .LEFT_TO_RIGHT, gap = 2, align = {y = .CENTER}}})
+    ElementOpen(ctx, {id = row, layout = {size = {width if width != {} else Fit(), Fit()}, direction = .LEFT_TO_RIGHT, gap = 2, align = {y = .CENTER}, wrap = width != {}}})
     for part, i in parts {
         last: bool = i == len(parts) - 1
         if i > 0 { UiIcon(ctx, .CHEVRON_RIGHT, metrics.font_size * 0.9, {}) }

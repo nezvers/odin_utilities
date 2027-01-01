@@ -182,6 +182,8 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] A property is changed for all selected elements at once
 - [x] A frame drawn on the canvas selects what is in it; an element is dragged from the Add panel onto the canvas
 - [x] Several elements get one shared style, and some of them one of their own again
+- [x] A style is chosen from a list by its name, and renamed everywhere
+- [ ] The section Style for elements that are not on the canvas (their condition is false)
 - [ ] Direction and Alignment are hidden where they do nothing
 - [ ] A section starts from the light or the dark theme of the library
 - [ ] (low) An argument that is a pointer and left out (`alpha`, `checked`) is chosen from the fields of the state instead of typed

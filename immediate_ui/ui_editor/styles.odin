@@ -4,6 +4,7 @@ package ui_editor
 // elements that share one.
 
 import "core:fmt"
+import "core:odin/tokenizer"
 import "core:strings"
 
 // The selected elements that can have the same style as the one that is shown
@@ -50,9 +51,9 @@ styleIsOurs :: proc(project: ^Project, document: ^Document, node: int) -> bool {
     return style != nil
 }
 
-// Gives all of them the style `style_name`, "": a new one that is empty. The styles they had go when nothing names them any more. One step in each file.
+// Gives all of them the style `style_name`, "": a new one that is empty. With `drop` the styles they had go when nothing names them any more. One step in each file.
 @(private)
-StyleShare :: proc(editor: ^Editor, document: ^Document, layout_name: string, nodes: []int, style_name: string) -> StructureError {
+StyleShare :: proc(editor: ^Editor, document: ^Document, layout_name: string, nodes: []int, style_name: string, drop: bool = true) -> StructureError {
     starts: []int = historiesTake(editor)
     history: ^History = &editor.files[fileOf(editor, document)].history
     given: string = strings.clone(style_name, context.temp_allocator)       // the edits free the names of the source
@@ -64,7 +65,7 @@ StyleShare :: proc(editor: ^Editor, document: ^Document, layout_name: string, no
         given, error = NodeStyleOwn(document, history, LayoutFind(document, layout_name), nodes[0], called = styleNameApart(editor, document, strings.trim_prefix(ProcedureOf(&document.nodes[nodes[0]]).name, "Ui")))
     }
     if error == .NONE { error = styleGive(document, history, nodes, given) }
-    if error == .NONE { for name in had { styleDropUnused(editor, document, name) } }
+    if error == .NONE && drop { for name in had { styleDropUnused(editor, document, name) } }
     historiesEnd(editor, starts, error)
     return error
 }
@@ -128,6 +129,104 @@ styleDropUnused :: proc(editor: ^Editor, near: ^Document, style_name: string) {
     for document in editor.project.documents { if document != holder && named(document.source, style_name, qualified) { return } }
     for file in editor.program { if named(file.source, style_name, qualified) { return } }
     StyleRemove(holder, &editor.files[fileOf(editor, holder)].history, style_name)
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// Chosen by its name, and given another one
+
+// The styles an element can have: the ones of its kind in the package of its file, the file itself first. Memory of the frame.
+@(private)
+stylesFor :: proc(editor: ^Editor, near: ^Document, type: typeid) -> []string {
+    names: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    wanted: string = fmt.tprint(type)
+    take :: proc(names: ^[dynamic]string, document: ^Document, type: string) { for style in document.styles { if style.type == type { append(names, style.name) } } }
+    take(&names, near, wanted)
+    for document in editor.project.documents { if document != near && samePackage(document.path, near.path) { take(&names, document, wanted) } }
+    return names[:]
+}
+
+// The elements have no style of their own any more: they look as all of their kind
+@(private)
+StyleTakeOut :: proc(document: ^Document, history: ^History, nodes: []int) -> StructureError {
+    start: int = history.done
+    error: StructureError
+    for node in nodes {
+        if CallStyleName(&document.nodes[node]) == "" { continue }
+        error = ArgumentTakeOut(document, history, node, "style")
+        if error != .NONE { break }
+    }
+    if error == .NONE { stepJoin(history, start) } else { for history.done > start { Undo(document, history) } }
+    return error
+}
+
+// The name a typed text means: "primary button" is PRIMARY_BUTTON, a word with letters of both sizes stays as it is. "" when it cannot be a name.
+StyleNameOf :: proc(text: string) -> string {
+    trimmed: string = strings.trim_space(text)
+    if trimmed == "" || (trimmed[0] >= '0' && trimmed[0] <= '9') { return "" }
+    name: []u8 = make([]u8, len(trimmed), context.temp_allocator)
+    upper, apart: bool
+    for letter, i in transmute([]u8)trimmed {
+        switch letter {
+        case 'A' ..= 'Z': upper = true
+        case 'a' ..= 'z', '0' ..= '9', '_':
+        case ' ', '-': apart = true
+        case: return ""
+        }
+        name[i] = '_' if letter == ' ' || letter == '-' else letter
+    }
+    return string(name) if upper && !apart else strings.to_upper(string(name), context.temp_allocator)
+}
+
+// The first place that has the name of a style and is none of the forms a style is used in (`&CARD`, `CARD.gap`, its declaration): a field or a choice of an enum may have the same name
+@(private)
+styleWordApart :: proc(document: ^Document, name: string) -> (at: int, found: bool) {
+    last, word: tokenizer.Token
+    scanner: tokenizer.Tokenizer
+    tokenizer.init(&scanner, document.source, "", proc(pos: tokenizer.Pos, msg: string, args: ..any) {})
+    style: ^StyleValue = StyleFind(document, name)
+    for {
+        token: tokenizer.Token = tokenizer.scan(&scanner)
+        if word.text != "" && token.kind != .Period { return word.pos.offset, true }
+        if token.kind == .EOF { return }
+        word = {}
+        declaration: bool = style != nil && token.pos.offset == style.span.start
+        if token.kind == .Ident && token.text == name && last.kind != .And && last.kind != .Period && !declaration { word = token }
+        last = token
+    }
+}
+
+@(private)
+styleRenameRun :: proc(editor: ^Editor, typed: string) {
+    node: int = SelectionNode(editor)
+    if node == NODE_NONE { return }
+    name: string = strings.clone(CallStyleName(&editor.interpreter.document.nodes[node]), context.temp_allocator)
+    holder, style := StyleIn(&editor.project, editor.interpreter.document, name)
+    wanted: string = StyleNameOf(typed)
+    if style == nil || wanted == "" { return }
+    if wanted == name {
+        editor.style_naming = 0
+        return
+    }
+    // also as the name of something inside of a proc: it would hide the style there
+    for document in editor.project.documents { if samePackage(document.path, holder.path) && len(wordsOf(document.source, wanted)) > 0 { say(editor, "%s has a %s already", fileName(document.path), wanted, bad = true); return } }
+    for file in editor.program { if samePackage(file.path, holder.path) && len(wordsOf(file.source, wanted)) > 0 { say(editor, "%s has a %s already", fileName(file.path), wanted, bad = true); return } }
+    path, line, held := ThemeHeldBy(&editor.project, editor.program[:], holder, name, false)
+    if !held {
+        for document in editor.project.documents {
+            if document.failed || !samePackage(document.path, holder.path) { continue }
+            if at, apart := styleWordApart(document, name); apart { path, line, held = document.path, lineOf(document.source, at), true; break }
+        }
+    }
+    if held {
+        say(editor, "%s:%d names %s and is not changed from here: change it there first", fileName(path), line, name, bad = true)
+        return
+    }
+    marksKeep(editor)
+    first_step: int = editor.steps_done
+    if _, ok := themeEverywhere(editor, holder, name, wanted); !ok { return }
+    for &step in editor.steps[first_step:editor.steps_done] { step.kept = true }
+    say(editor, "%s is %s now", name, wanted)
+    editor.style_naming = 0
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
