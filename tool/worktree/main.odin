@@ -3,7 +3,8 @@
 //
 //     odin run tool/worktree -- new <name>       a worktree beside the checkout, `<checkout>.worktrees/<name>`, on a new branch agent/<name> from origin/main,
 //                                                with the setup that git does not keep linked from the main checkout (see SHARED)
-//                                                and the local settings of this machine copied (LOCAL_FILES: the display of the test windows)
+//                                                and the local settings of this machine copied (LOCAL_FILES: the display of the test windows);
+//                                                the SpacetimeDB server with its modules and the fetched captures and models come file by file (HANDED_FOLDERS)
 //     odin run tool/worktree -- new <name> <folder>...   a slim worktree: the folders of the task whole, what they import with its own files only
 //                                                (slim.odin: why not links), the rest of the repository not checked out
 //     odin run tool/worktree -- edit <folder>    in a slim worktree: the folder (and what it imports) is added to the checkout
@@ -43,6 +44,18 @@ NAME_MAX :: 40
 // Small files of this machine that git ignores and a tool in the worktree reads: copied, so that a change there stays there. Without the test settings the window tools
 // do not know the display of the test windows. An entry whose folder a slim worktree left out is not copied; `edit` copies it when the folder comes.
 LOCAL_FILES :: []string{"demo_kit/test_settings.txt"}
+
+// Folders whose files (only those directly in them that git ignores) a worktree gets one by one, since a link of the whole folder would share too much: a worktree that builds a game module
+// again would change it under the tests of every other one, and the asset folders also hold files of the repository. Without them the tests that need them are skipped, which
+// hid a broken test of the arena server (2027-01-01). A small file is copied; a big one (the captures: 1.3 GB) becomes a hard link, which takes no space and
+// survives on either side when the other deletes it. Nothing writes into such a file in place: a new version replaces it. A program is always copied: Windows deletes no name of a
+// file that runs under another one, so a server running elsewhere would keep the worktree from being removed (tried).
+HANDED_FOLDERS :: []string{
+    "spacetimedb/bin",
+    "assets/gaussian_splats",
+    "assets/gltf",
+}
+HARD_LINK_FROM :: 1024 * 1024       // bytes
 
 // The submodules a slim worktree links: Karl2D is what every window program needs
 SLIM_SUBMODULE_WANTED :: []string{"karl2d"}
@@ -258,6 +271,7 @@ worktreeNew :: proc(name: string, folders: []string) -> int {
         fmt.printfln("linked %s", entry)
     }
     localFilesCopy(main_checkout, path)
+    handedFoldersFill(main_checkout, path)
     fmt.printfln("%s on branch %s%s from origin/main\nwork and commit there; then: odin run tool/worktree -- sync, the tests, git push -u origin %s%s, gh pr create, gh pr merge N --merge, odin run tool/worktree -- remove %s",
         path, BRANCH_PREFIX, name, BRANCH_PREFIX, name, name)
     return 0
@@ -327,6 +341,58 @@ localFilesCopy :: proc(main_checkout, path: string) {
     }
 }
 
+// The files of HANDED_FOLDERS that the worktree lacks; a folder whose parent a slim worktree left out is left out too
+handedFoldersFill :: proc(main_checkout, path: string) {
+    for entry in HANDED_FOLDERS {
+        source: string = fmt.tprintf("%s/%s", main_checkout, entry)
+        target: string = fmt.tprintf("%s/%s", path, entry)
+        if !os.is_dir(source) || !os.is_dir(target[:strings.last_index_byte(target, '/')]) { continue }
+        code, listed := git(main_checkout, "ls-files", "--others", "--ignored", "--exclude-standard", "--", entry)
+        if code != 0 { continue }
+        if count: int = filesHand(source, target, filesDirectlyIn(listed, entry)); count > 0 { fmt.printfln("brought %d files of %s", count, entry) }
+    }
+}
+
+// Of a list of paths (one per line) the names of the files directly in `folder`
+filesDirectlyIn :: proc(listed, folder: string) -> []string {
+    names: [dynamic]string
+    names.allocator = context.temp_allocator
+    rest: string = listed
+    for line in strings.split_lines_iterator(&rest) {
+        if !strings.has_prefix(line, folder) || len(line) <= len(folder) + 1 || line[len(folder)] != '/' { continue }
+        name: string = line[len(folder) + 1:]
+        if !strings.contains(name, "/") { append(&names, name) }
+    }
+    return names[:]
+}
+
+// Copies or hard links the files that `target` lacks; returns how many
+filesHand :: proc(source, target: string, names: []string) -> (count: int) {
+    if len(names) == 0 { return 0 }
+    if !os.exists(target) && os.make_directory(target) != nil {
+        fmt.eprintfln("cannot make %s", target)
+        return 0
+    }
+    for name in names {
+        from: string = fmt.tprintf("%s/%s", source, name)
+        to: string = fmt.tprintf("%s/%s", target, name)
+        if os.exists(to) { continue }
+        info, info_error := os.stat(from, context.temp_allocator)
+        if info_error != nil { continue }
+        // a worktree folder on another disk cannot have hard links: a copy then
+        if info.size >= HARD_LINK_FROM && !strings.has_suffix(name, ".exe") && os.link(from, to) == nil {
+            count += 1
+            continue
+        }
+        if copy_error: os.Error = os.copy_file(to, from); copy_error != nil {
+            fmt.eprintfln("not copied: %s (%v)", from, copy_error)
+            continue
+        }
+        count += 1
+    }
+    return
+}
+
 worktreeSync :: proc() -> int {
     main_checkout: string = mainCheckout()
     submoduleWorktreeRepair(main_checkout)
@@ -334,6 +400,8 @@ worktreeSync :: proc() -> int {
     code, out := git(".", "rebase", "origin/main")
     fmt.println(out)
     if code != 0 { fmt.eprintln("the rebase stopped: resolve, `git rebase --continue` (or `git rebase --abort`)") }
+    // a worktree made before the main checkout had them (or by an older tool) gets them here
+    if path: string = gitOrFail(".", "rev-parse", "--show-toplevel"); path != main_checkout { handedFoldersFill(main_checkout, path) }
     return code
 }
 
@@ -792,4 +860,30 @@ test_local_files_are_copied_once_and_only_into_a_folder_that_is_there :: proc(t:
     testing.expect(t, string(data) == "monitor: Other\n", "the worktree keeps its own")
     localFilesCopy(main_checkout, fmt.tprintf("%s/slim", root))
     testing.expect(t, !os.exists(fmt.tprintf("%s/slim/demo_kit", root)), "no folder is made for it")
+}
+
+@(test)
+test_handed_files_are_copied_or_linked_and_stay_apart :: proc(t: ^testing.T) {
+    names: []string = filesDirectlyIn("lib/bin/capture.ply\nlib/bin/module.wasm\nlib/bin/build/deep/x.o\nlib/binary.exe\n", "lib/bin")
+    testing.expect_value(t, len(names), 2)
+    temp, temp_error := os.temp_dir(context.temp_allocator)
+    if !testing.expect(t, temp_error == nil && len(names) == 2) { return }
+    root: string = fmt.tprintf("%s/worktree_handed_%d", temp, os.get_pid())
+    defer os.remove_all(root)
+    source: string = fmt.tprintf("%s/main", root)
+    target: string = fmt.tprintf("%s/tree", root)
+    testing.expect(t, os.make_directory_all(source) == nil)
+    big: []byte = make([]byte, HARD_LINK_FROM, context.temp_allocator)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/capture.ply", source), big) == nil)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/module.wasm", source), "one") == nil)
+    testing.expect_value(t, filesHand(source, target, names), 2)
+    testing.expect_value(t, filesHand(source, target, names), 0)
+    // a module built again in the worktree is its own
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/module.wasm", target), "two") == nil)
+    data, _ := os.read_entire_file(fmt.tprintf("%s/module.wasm", source), context.temp_allocator)
+    testing.expect_value(t, string(data), "one")
+    // the big file stays when the worktree goes
+    testing.expect(t, os.remove_all(target) == nil)
+    info, info_error := os.stat(fmt.tprintf("%s/capture.ply", source), context.temp_allocator)
+    testing.expect(t, info_error == nil && info.size == HARD_LINK_FROM, "the file of the main checkout is still whole")
 }
