@@ -100,11 +100,11 @@ d3d12, dxgi, d3d_compiler, dxc), `vendor:OpenGL` (4.3 compute), `vendor:darwin` 
 | `onnxruntime` | `onnxruntime/core/providers/webgpu/math/*.wgsl.template`, `shader_helper.cc`, `buffer_manager.h`, `program.h` |
 | `VkFFT` | `vkFFT/vkFFT.h` and its documentation |
 | `wgpu_sort` | `src/radix_sort.wgsl` |
-| `vello` | the reduce and scan shaders of `vello_shaders` |
+| `vello` | `research/vello_shaders/shader` (reduce and scan, WGSL), `vello_gpu_shaders` |
 | `ncnn` | `src/layer/vulkan/shader/` |
 | `RTNeural` | the layers as the CPU baseline |
 | `kompute` | the `Manager`, `Tensor`, `Algorithm`, `Sequence` API and `examples` |
 | `GPUSorting` | OneSweep and DeviceRadixSort |
 | `webgpu-samples` | `sample/bitonicSort`, `sample/timestampQuery` |
-| `mesa_radix_sort` | `src/vulkan/runtime/radix_sort` |
+| `mesa_radix_sort` | `src/vulkan/runtime/radix_sort` (cloned from Fuchsia's mirror of Mesa; upstream Mesa has no such folder any more) |
 | `wgpu` | `naga`, the compute examples |
