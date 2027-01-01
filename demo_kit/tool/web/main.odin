@@ -53,6 +53,19 @@ SCRIPTS_MS :: 240_000
 // particles_gpu_2d 492 s -> 7 s). Prefer that to a longer time here.
 SLOW_SCRIPTS :: [0]struct { library: string, ms: int }{}
 SCRIPT_STEPS :: 4
+// Pages bound by fill rate get at most this many device pixels per CSS pixel (web_build max_pixel_ratio): a phone has 3, a canvas of 1080 x 1848, and box3d_physics took
+// 558 ms a frame there, 148 ms at 1.5 (2026-12-31). A screen with a ratio of 1 or 2 is not changed by it. Add a page when it is slow on the phone and the time follows the pixels
+// (`DEMO_PHONE_DPR`), not for CPU bound ones (`gaussian_splats` takes 860 ms at any ratio).
+PIXEL_RATIO_CAPS :: [?]struct { library: string, ratio: f32 }{
+    {"box3d_physics", 1.5},
+}
+
+pixelRatioCap :: proc(library: string) -> f32 {
+    for cap in PIXEL_RATIO_CAPS {
+        if cap.library == library { return cap.ratio }
+    }
+    return 0
+}
 
 main :: proc() {
     // the paths are relative to odin_utilities
@@ -443,6 +456,7 @@ hostWrite :: proc(library: string, odin_arguments: []string) -> web_build.WebBui
         imports_js = fmt.aprintf("{{ %s }}", imports),
         start_js = start,
         odin_arguments = odin_arguments,
+        max_pixel_ratio = pixelRatioCap(library),
     }
 }
 
@@ -456,6 +470,12 @@ relocate_paths_keeps_the_targets_at_any_depth :: proc(t: ^testing.T) {
         `import gp "../../particles/particles_gpu_2d"` + "\n" + `import k2 "../../karl2d"` + "\n" + `import demo_common "../../particles/particles_gpu_2d/demo_common"` + "\n" + `path :: "../../particles/particles_gpu_2d/"`)
     // a string that only starts with dots is no path, and text without paths stays as it was
     testing.expect_value(t, relocatePaths(`s := "...and more"`, "tilemap"), `s := "...and more"`)
+}
+
+@(test)
+a_page_in_the_cap_table_gets_its_ratio_and_others_none :: proc(t: ^testing.T) {
+    testing.expect_value(t, pixelRatioCap("box3d_physics"), 1.5)
+    testing.expect_value(t, pixelRatioCap("tilemap"), 0)
 }
 
 @(test)

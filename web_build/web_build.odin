@@ -31,6 +31,7 @@ WebBuildConfig :: struct {
     scripts: []string,          // names of copied files that index.html loads with <script> before odin.js
     imports_js: string,         // JavaScript expression of an object that is merged into the wasm imports. Empty - {}
     start_js: string,           // JavaScript statements that run once the wasm memory exists. `exports` is in scope
+    max_pixel_ratio: f32,       // above 0: the page draws with at most this many device pixels per CSS pixel (a phone has 3); a fill rate bound page gets its frame time back
 }
 
 WebBuildPaths :: struct {
@@ -79,6 +80,7 @@ WebBuildIndexHtml :: proc(config: WebBuildConfig, allocator := context.allocator
     html, _ := strings.replace_all(WEB_INDEX_TEMPLATE, "{{TITLE}}", title, context.temp_allocator)
     html, _ = strings.replace_all(html, "{{SCRIPTS}}", strings.to_string(scripts), context.temp_allocator)
     html, _ = strings.replace_all(html, "{{IMPORTS}}", imports, context.temp_allocator)
+    html, _ = strings.replace_all(html, "{{MAX_PIXEL_RATIO}}", fmt.tprintf("%v", config.max_pixel_ratio), context.temp_allocator)
     html, _ = strings.replace_all(html, "{{START}}", config.start_js, allocator)
     return html
 }
@@ -177,6 +179,10 @@ test_index_html_placeholders :: proc(t: ^testing.T) {
     testing.expect(t, strings.contains(extra, "...(audioImports)"))
     testing.expect(t, strings.contains(extra, "setAudioMemory(exports.memory);"))
     testing.expect(t, strings.contains(extra, "Web Build"), "default title")
+    testing.expect(t, strings.contains(plain, "const cap = 0;"), "no cap by default")
+    capped: string = WebBuildIndexHtml({max_pixel_ratio = 1.5}, context.temp_allocator)
+    testing.expect(t, strings.contains(capped, "const cap = 1.5;"))
+    testing.expect(t, strings.index(capped, "const cap") < strings.index(capped, "src=\"odin.js\""), "the cap is set before the runtime reads the ratio")
 }
 
 @(test)
