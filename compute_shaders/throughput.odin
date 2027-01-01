@@ -51,6 +51,7 @@ BatcherRun :: proc(b: ^Batcher, g: Graph, source: Buffer, jobs: int, outstanding
     base := b.next_job
     added, done: int
     begin := time.tick_now()
+    progress := begin
     for done < jobs {
         for added < jobs && added - done < outstanding {
             job, ok := BatcherAdd(b, g, source)
@@ -60,7 +61,12 @@ BatcherRun :: proc(b: ^Batcher, g: Graph, source: Buffer, jobs: int, outstanding
         }
         BatcherPump(b)
         slot, batch, _, ready := BatcherPoll(b, false)
-        if !ready { continue }
+        if !ready {
+            // The polling above never blocks, so the limit of `RingPoll` does not cover this loop.
+            assert(time.tick_since(progress) < RING_WAIT_LIMIT, "no batch came back within the wait limit")
+            continue
+        }
+        progress = time.tick_now()
         now := time.tick_now()
         for j in batch.first ..< batch.first + batch.count {
             latencies[j - base] = f64(time.tick_diff(starts[(j - base) % STARTS], now)) / 1e6

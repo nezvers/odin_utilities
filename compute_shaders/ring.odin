@@ -6,6 +6,8 @@ package compute
 // (`wait` blocks), `RingData` is that slot's bytes, `RingRelease` gives the slot back. A full ring refuses (false): the caller is
 // behind, and that is a deadline miss to count, not a queue that grows.
 
+import "core:fmt"
+import "core:time"
 import "vendor:wgpu"
 
 Slot :: struct {
@@ -13,6 +15,8 @@ Slot :: struct {
     state:   enum u8 { Free, In_Flight, Done, Failed },
     bytes:   u64,
 }
+
+RING_WAIT_LIMIT :: 30 * time.Second
 
 Ring :: struct {
     slots:    []Slot, // caller storage
@@ -81,9 +85,15 @@ RingSubmitMany :: proc(r: ^Ring, g: Graph, sources: []Buffer, bytes: u64) -> (sl
 RingPoll :: proc(r: ^Ring, wait: bool) -> (slot: int, ok: bool) {
     if r.in_use == 0 { return -1, false }
     s := &r.slots[r.oldest]
+    begin := time.tick_now()
     for s.state == .In_Flight {
         wgpu.DevicePoll(r.device.device, b32(wait && !r.spin))
         if !wait { break }
+        // A job that never comes back (a lost device, a GPU another program holds) would hang a test run for good; a message is better.
+        if time.tick_since(begin) > RING_WAIT_LIMIT {
+            errors, last := DeviceErrors(r.device)
+            panic(fmt.tprintf("a GPU job did not finish in %v (wgpu errors: %d, the last: %s)", RING_WAIT_LIMIT, errors, last))
+        }
     }
     switch s.state {
     case .Done:
