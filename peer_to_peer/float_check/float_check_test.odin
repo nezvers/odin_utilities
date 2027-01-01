@@ -7,7 +7,7 @@ import "core:testing"
 // Tests of the file of the same name: apart because core:testing does not build for js (the package is also built in a browser)
 
 @(test)
-FloatCheckTest :: proc(t: ^testing.T) {
+test_device_float_check_agrees_with_the_reference :: proc(t: ^testing.T) {
     groups := FloatChecks()
     again := FloatChecks()
     for group, index in groups {

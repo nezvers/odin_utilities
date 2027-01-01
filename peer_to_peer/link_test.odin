@@ -203,7 +203,7 @@ contains :: proc(haystack: []byte, needle: []byte) -> bool {
 }
 
 @(test)
-LinkPunchAndChatTest :: proc(t: ^testing.T) {
+test_device_two_links_punch_and_chat_over_udp :: proc(t: ^testing.T) {
     host := new(Link)
     defer free(host)
     guest := new(Link)
@@ -568,7 +568,7 @@ LinkPunchFailsWithoutAnswerTest :: proc(t: ^testing.T) {
 }
 
 @(test)
-LanAddressTest :: proc(t: ^testing.T) {
+test_device_the_lan_address_is_found :: proc(t: ^testing.T) {
     testing.expect(t, IsLanAddress(net.IP4_Address{192, 168, 1, 5}))
     testing.expect(t, IsLanAddress(net.IP4_Address{10, 0, 0, 1}))
     testing.expect(t, IsLanAddress(net.IP4_Address{172, 20, 0, 1}))

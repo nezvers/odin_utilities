@@ -240,7 +240,7 @@ LinkSocketExtraRead :: proc(link: ^Link, index: int) -> (length: int, from: net.
 }
 
 @(test)
-LinkLoopbackOnlyTest :: proc(t: ^testing.T) {
+test_device_a_link_bound_to_loopback_only :: proc(t: ^testing.T) {
     link: ^Link = new(Link)
     defer free(link)
     testing.expect(t, LinkInit(link, {loopback_only = true}))
@@ -255,7 +255,7 @@ LinkLoopbackOnlyTest :: proc(t: ^testing.T) {
 }
 
 @(test)
-LinkSocketExtraTest :: proc(t: ^testing.T) {
+test_device_link_socket_options :: proc(t: ^testing.T) {
     a: ^Link = new(Link)
     b: ^Link = new(Link)
     defer free(a)

@@ -2,7 +2,7 @@
 // LLVM intrinsics that call the platform's math library (different bits on Windows and Linux, peer_to_peer/SIMULATION_SYNC.md), while `sincos`, `atan2`, `atan`, `ln`
 // are written in Odin (Cephes, FreeBSD) with only + - * / and give the same bits everywhere. So for a simulation: use `math.sincos`, `math.atan2`, `math.ln`,
 // `math.sqrt` (IEEE exact) and these two, which Odin does not have in a form that is the same everywhere. `core:math/fixed` has fixed point + - * / but no trig, exp or ln:
-// not needed while f32 arithmetic is bit identical (peer_to_peer/float_check). `DetMathGoldenTest` hashes all of them, so a change in the standard library shows.
+// not needed while f32 arithmetic is bit identical (peer_to_peer/float_check). `test_device_det_math_gives_the_pinned_bits` hashes all of them, so a change in the standard library shows.
 // Limits: accuracy about 1e-5, inputs are clamped instead of producing NaN or infinity (a simulation must never see them).
 package det_math
 

@@ -37,7 +37,7 @@ DetMathEdgeTest :: proc(t: ^testing.T) {
 }
 
 @(test)
-DetMathGoldenTest :: proc(t: ^testing.T) {
+test_device_det_math_gives_the_pinned_bits :: proc(t: ^testing.T) {
     hash: u64 = DetMathHash()
     if GOLDEN_HASH == 0 {
         testing.expectf(t, false, "set GOLDEN_HASH :: u64(0x%x)", hash)
