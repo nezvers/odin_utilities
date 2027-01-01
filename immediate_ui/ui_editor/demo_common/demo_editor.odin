@@ -1793,4 +1793,35 @@ script: []kit.Step = {
     kit.Wait(5),
     // no picture of it: it shows times, which are others in every run
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("import ui_inspect \"../../widgets/inspect\"") && selected("inspector") && rectOf("inspector").w > 100 && state.editor.interpreter.problem == "" }, "it is on the canvas"),
+
+    // the pictures on the buttons of a question: a row for each of them
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editor_lib.SelectNode(&state.editor, nodeFind("sales"))
+        editor_lib.RequestInsert(&state.editor, "UiConfirm")
+        return true
+    }, "a question is added"),
+    kit.Wait(5),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected("confirm") && hasRow("Show it") }, "it is selected"),
+    kit.MoveTo({1080, 400}), kit.Wait(2), kit.Scroll(-6), kit.Wait(12),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Icons") }, "its icons are further down"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("  Cancel", 20) }, "each button has a row for its icon"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Close") }, "the icons to choose from"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`{"OK", "Cancel"}, icons = {.NONE, .CLOSE})`) && beside("  OK", 20) && state.editor.interpreter.problem == "" }, "the second has one, the first none"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Check") }, "another one"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("icons = {.CHECK, .CLOSE})") }, "for the first"),
+    kit.MoveTo({600, 700}), kit.Wait(3),
+    kit.Capture("editor_button_icons"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return beside("  Cancel", 20) }, "the second again"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("None") }, "has no icon"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("icons = {.CHECK})") && markIn("Icons", "reset") }, "an empty place at the end is not written"),
+    kit.ClickAt(&target), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source(`{"OK", "Cancel"})`) && !source("icons =") }, "reset takes the list out"),
 }

@@ -15,7 +15,7 @@ import "core:strings"
 argumentPoints :: proc(about: Argument) -> bool {
     #partial switch variant in reflect.type_info_base(type_info_of(about.type)).variant {
     case ^runtime.Type_Info_Pointer: return variant.elem != nil         // not a rawptr
-    case ^runtime.Type_Info_Slice: return true
+    case ^runtime.Type_Info_Slice: return about.type != []ui.Icon       // chosen one by one (icon_rows.odin)
     }
     return false
 }

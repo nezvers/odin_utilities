@@ -221,6 +221,7 @@ argumentRow :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int, about: A
     id: string = ui.UiFormat(ctx, "##argument_%s", about.name)
     title: string = titleOf(about.name)
     typed: ui.Id = ui.UiId(ctx, ui.UiFormat(ctx, "##source_%s", about.name))
+    if about.type == []ui.Icon && editor.argument_typed != typed && iconRows(editor, ctx, node_index, about, value) { return }
     // a list that is written out in the call is no place of the state
     if argumentPoints(about) && editor.argument_typed != typed && !strings.has_prefix(source, "{") {
         if row(ctx, title) {

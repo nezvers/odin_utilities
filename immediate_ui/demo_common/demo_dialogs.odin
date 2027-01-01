@@ -88,13 +88,13 @@ draw :: proc(ctx: ^kit.Context) {
             ui_shortcut.UiShortcutEditor(c, "Keys", state.commands[:], pressed, proc(key: u16) -> string { return reflect.enum_string(kit.Key(key)) }, state.filter[:], &state.filter_length, {ui.Grow(), ui.Grow()})
         }
     }
-    if answer := ui_picker.UiConfirm(c, "Save changes?", &state.confirm, "The project has changes that are not saved.", {"Save", "Don't save", "Cancel"}, icon = ui_default.LucideIcon(.TRIANGLE_ALERT)); answer >= 0 { state.answer = answer }
+    if answer := ui_picker.UiConfirm(c, "Save changes?", &state.confirm, "The project has changes that are not saved.", {"Save", "Don't save", "Cancel"}, icon = ui_default.LucideIcon(.TRIANGLE_ALERT), icons = {ui_default.LucideIcon(.SAVE), ui_default.LucideIcon(.TRASH), .CLOSE}); answer >= 0 { state.answer = answer }
     ui_picker.UiAboutDialog(c, "About", &state.about, {name = "Nota", version = "0.60.1", description = "A small DAW made with the ui library.", credits = "Layout from Clay, the look follows Baldr.", copyright = "2026", icon = ui_default.LucideIcon(.INFO)})
-    if action, recent := ui_picker.UiWelcome(c, "Welcome", &state.welcome, {headline = "Nota", tagline = "Pick up where you left off.", actions = ACTIONS[:], recent = RECENT[:]}); action >= 0 || recent >= 0 {
+    if action, recent := ui_picker.UiWelcome(c, "Welcome", &state.welcome, {headline = "Nota", tagline = "Pick up where you left off.", actions = ACTIONS[:], recent = RECENT[:]}, icons = {ui_default.LucideIcon(.FILE_PLUS), .FOLDER_OPEN}); action >= 0 || recent >= 0 {
         state.action, state.recent = action, recent
     }
     ui_picker.UiWhatsNew(c, "What is new", &state.news, RELEASES[:], ui_picker.WhatsNewUnseen(RELEASES[:], "0.60"))
-    if ui_picker.UiProgressDialog(c, "Exporting", &state.progress, "Writing the mix to disk...", state.fraction) { state.progress = false }
+    if ui_picker.UiProgressDialog(c, "Exporting", &state.progress, "Writing the mix to disk...", state.fraction, cancel_icon = .CLOSE) { state.progress = false }
     ui_demo_end(&state.app)
 }
 

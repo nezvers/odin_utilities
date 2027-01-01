@@ -244,9 +244,9 @@ FAMILY_PROCEDURES := [?]Procedure{
     },
     {
         family = "picker", name = "UiConfirm", named = true, template = "&%s, \"Are you sure?\", {\"OK\", \"Cancel\"}", field = "bool", result = true, results = "%s_clicked", more = {{"_clicked", "int"}},
-        signature = type_of(ui_picker.UiConfirm), defaults = {"380", "-1", ".NONE"}, run = proc(call: ^Call) {
+        signature = type_of(ui_picker.UiConfirm), defaults = {"380", "-1", ".NONE", "nil"}, run = proc(call: ^Call) {
             window: WindowShown = windowBegin(call)
-            call.results[0] = f64(ui_picker.UiConfirm(call.ctx, name(call), &window.open, argument(call, 3, "message", string), argumentTexts(call, 4, "buttons"), real(call, 5, "width", 380), whole(call, 6, "danger", -1), argument(call, 7, "icon", ui.Icon)))
+            call.results[0] = f64(ui_picker.UiConfirm(call.ctx, name(call), &window.open, argument(call, 3, "message", string), argumentTexts(call, 4, "buttons"), real(call, 5, "width", 380), whole(call, 6, "danger", -1), argument(call, 7, "icon", ui.Icon), argumentIcons(call, 8, "icons")))
             windowEnd(call, &window)
         },
     },
@@ -263,21 +263,21 @@ FAMILY_PROCEDURES := [?]Procedure{
     },
     {
         family = "picker", name = "UiWelcome", named = true, template = "&%s, {headline = \"Program\", tagline = \"Pick up where you left off.\", actions = {\"New\", \"Open...\"}, recent = %s_recent_files}", field = "bool", result = true,
-        results = "%s_action, %s_recent", more = {{"_recent_files", "[]string"}, {"_action", "int"}, {"_recent", "int"}}, signature = type_of(ui_picker.UiWelcome), defaults = {"460"}, run = proc(call: ^Call) {
+        results = "%s_action, %s_recent", more = {{"_recent_files", "[]string"}, {"_action", "int"}, {"_recent", "int"}}, signature = type_of(ui_picker.UiWelcome), defaults = {"460", "nil"}, run = proc(call: ^Call) {
             window: WindowShown = windowBegin(call)
             info: ui_picker.WelcomeInfo
             lent: [dynamic]Lent = make([dynamic]Lent, context.temp_allocator)
             lend(call, 3, "info", info, &lent)
-            action, recent := ui_picker.UiWelcome(call.ctx, name(call), &window.open, info, real(call, 4, "width", 460))
+            action, recent := ui_picker.UiWelcome(call.ctx, name(call), &window.open, info, real(call, 4, "width", 460), argumentIcons(call, 5, "icons"))
             call.results = {f64(action), f64(recent)}
             windowEnd(call, &window)
         },
     },
     {
         family = "picker", name = "UiProgressDialog", named = true, template = "&%s, \"Writing the file...\", %s_fraction", field = "bool", result = true, results = "%s_cancelled", more = {{"_fraction", "f32"}, {"_cancelled", "bool"}},
-        signature = type_of(ui_picker.UiProgressDialog), defaults = {"\"Cancel\"", "380"}, run = proc(call: ^Call) {
+        signature = type_of(ui_picker.UiProgressDialog), defaults = {"\"Cancel\"", "380", ".NONE"}, run = proc(call: ^Call) {
             window: WindowShown = windowBegin(call)
-            call.results[0] = ui_picker.UiProgressDialog(call.ctx, name(call), &window.open, argument(call, 3, "message", string), real(call, 4, "fraction"), argument(call, 5, "cancel_label", string, "Cancel"), real(call, 6, "width", 380))
+            call.results[0] = ui_picker.UiProgressDialog(call.ctx, name(call), &window.open, argument(call, 3, "message", string), real(call, 4, "fraction"), argument(call, 5, "cancel_label", string, "Cancel"), real(call, 6, "width", 380), argument(call, 7, "cancel_icon", ui.Icon))
             windowEnd(call, &window)
         },
     },
