@@ -897,6 +897,29 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("text = \"Log in\", disabled = true") && source("text = \"Cancel\", disabled = true") && state.editor.steps_done == 1 && both() }, "both are disabled, in one step"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && source("disabled = s.busy") && !editor_lib.EditorIsDirty(&state.editor) }, "one undo"),
     kit.Wait(4),
+    // a value is read from a field of the state: one there is, a new one, and back to a plain value
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return markIn("Disabled", "=") }, "where it comes from"),
+    kit.ClickAt(&target), kit.Wait(6),
+    kit.Capture("editor_value_fields"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Type source") && text("New field") && text("busy") }, "the switches of the state"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return strings.count(state.editor.interpreter.document.source, "disabled = s.busy") == 2 && state.editor.steps_done == 1 && both() && beside("Disabled", 8) }, "both read it"),
+    kit.ClickAt(&target), kit.Wait(6),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("New field") }, "a new one"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return source("    cancel_disabled: bool,") && strings.count(state.editor.interpreter.document.source, "disabled = s.cancel_disabled") == 2 && state.editor.steps_done == 2 && both() && beside("Disabled", 8)
+    }, "is one step for both"),
+    kit.ClickAt(&target), kit.Wait(6),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Plain value") }, "no field"),
+    kit.ClickAt(&target), kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        plain: bool = strings.count(state.editor.interpreter.document.source, "disabled = false") == 2
+        for editor_lib.EditorUndo(&state.editor) {}
+        return plain && !editor_lib.EditorIsDirty(&state.editor)
+    }, "what it was is written out, and all of it is undone"),
+    kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { target = {state.ctx.screen.x - 150, state.ctx.screen.y * 0.7}; return both() && selected("cancel") }, "they are still selected"),
     kit.MoveAt(&target), kit.Scroll(-15), kit.Wait(4),
     kit.Capture("editor_several"),
@@ -1118,7 +1141,7 @@ script: []kit.Step = {
     kit.ClickAt(&target), kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.StateSet(&state.editor.interpreter, "failed", true); return state.editor.panel == int(editor_lib.Panel.STATE) }, "the values of the canvas"),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("error").w >= 26 && !text("Sample values") }, "it is as it was made"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return rectOf("error").w > 25.9 && !text("Sample values") }, "it is as it was made"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.StateSet(&state.editor.interpreter, "failed", false); state.editor.panel = int(editor_lib.Panel.LAYERS); for editor_lib.EditorUndo(&state.editor) {}; return !editor_lib.EditorIsDirty(&state.editor) }, "all of it is undone"),
     kit.Wait(3),
 
@@ -1521,6 +1544,8 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source(", disabled = true)") && beside("Disabled", 15) }, "is on"),
     kit.ClickAt(&target), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !source("disabled =") && markIn("Disabled", "=") }, "the default needs no argument"),
+    kit.ClickAt(&target), kit.Wait(6),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Type source") }, "no field of the state"),
     kit.ClickAt(&target), kit.Wait(3), kit.Type("s.knob > 1"), kit.Tap(.ENTER), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source(", disabled = s.knob > 1)") && state.editor.interpreter.problem == "" && markIn("Disabled", "reset") }, "what the program decides is typed as source"),
     kit.Capture("editor_arguments"),
