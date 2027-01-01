@@ -8,6 +8,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:time"
 import compute "../.."
 
 main :: proc() {
@@ -17,6 +18,7 @@ main :: proc() {
     realtime := false
     throughput := false
     matmul := false
+    network := false
     any_case := false
     i := 1
     for i < len(os.args) {
@@ -35,6 +37,7 @@ main :: proc() {
         case "realtime": realtime, any_case = true, true
         case "throughput": throughput, any_case = true, true
         case "matmul": matmul, any_case = true, true
+        case "network": network, any_case = true, true
         case:
             fmt.eprintln("usage: measure [--runs N] [--sizes a,b,c] [reduce] [scan] [sort]")
             os.exit(2)
@@ -42,7 +45,7 @@ main :: proc() {
         i += 1
     }
     if !any_case { want = {true, true, true} }
-    if (realtime || throughput || matmul) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
+    if (realtime || throughput || matmul || network) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
 
     d: compute.Device
     if !compute.DeviceInit(&d) {
@@ -60,6 +63,7 @@ main :: proc() {
 
     if realtime { measureRealtime(&d, p, runs) }
     if throughput { measureThroughput(&d, p, sk, runs) }
+    if network { measureNetwork(&d, &timer, timed, runs) }
     if matmul { measureMatmul(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
     gpu := make([]f64, runs)
@@ -372,5 +376,80 @@ measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
         }
         compute.BufferFinit(&x); compute.BufferFinit(&w); compute.BufferFinit(&bias); compute.BufferFinit(&y)
         delete(host)
+    }
+}
+
+// A small network of three fully connected layers (Relu, Relu, none), one row through it, on the GPU as one graph of three GEMVs and on the CPU as
+// plain loops on one thread (the audio thread's budget). The CPU loop is the obvious one, not RTNeural's tuned code: it says where the GPU's round
+// trip stops mattering, not who wins against the best CPU library.
+measureNetwork :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    gk: compute.GemvKernel
+    assert(compute.GemvKernelInit(d, &gk))
+    defer compute.GemvKernelFinit(&gk)
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for width in ([]int{32, 64, 128, 256, 512, 1024, 2048}) {
+        LAYERS :: 3
+        weights: [LAYERS]compute.Buffer
+        biases: [LAYERS]compute.Buffer
+        acts: [LAYERS + 1]compute.Buffer // input, two hidden, output
+        host_w: [LAYERS][]f32
+        host_b: [LAYERS][]f32
+        v: u32 = 88172645
+        next := proc(v: ^u32) -> f32 { v^ ~= v^ << 13; v^ ~= v^ >> 17; v^ ~= v^ << 5; return f32(v^ % 2001) / 1000 - 1 }
+        scale := 1 / f32(width)
+        for l in 0 ..< LAYERS {
+            host_w[l] = make([]f32, width * width)
+            host_b[l] = make([]f32, width)
+            for &e in host_w[l] { e = next(&v) * scale * 2 }
+            for &e in host_b[l] { e = next(&v) * 0.1 }
+            weights[l], _ = compute.BufferInit(d, u64(width * width) * 4)
+            biases[l], _ = compute.BufferInit(d, u64(width) * 4)
+            compute.BufferWriteSlice(d, weights[l], 0, host_w[l])
+            compute.BufferWriteSlice(d, biases[l], 0, host_b[l])
+        }
+        for &a in acts { a, _ = compute.BufferInit(d, u64(width) * 4) }
+        input := make([]f32, width)
+        for &e in input { e = next(&v) }
+        compute.BufferWriteSlice(d, acts[0], 0, input)
+        gemvs: [LAYERS]compute.Gemv
+        steps: [2 * LAYERS]compute.Step
+        g: compute.Graph
+        compute.GraphInit(&g, steps[:])
+        for l in 0 ..< LAYERS {
+            act: compute.Activation = l < LAYERS - 1 ? .Relu : .None
+            assert(compute.GemvInit(d, &gemvs[l], gk, acts[l], weights[l], biases[l], acts[l + 1], 1, width, width, true, act) && compute.GemvAdd(&g, gemvs[l]))
+        }
+        compute.MeasureGraph(d, g, timed ? timer : nil, 20, wall, gpu)
+        ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+
+        // The CPU: y = relu(x * W + b) as an axpy per input, which the compiler vectorizes.
+        cpu := make([]f64, runs)
+        a, b := make([]f32, width), make([]f32, width)
+        for r in 0 ..< runs + 20 {
+            copy(a, input)
+            start := time.tick_now()
+            for l in 0 ..< LAYERS {
+                copy(b, host_b[l])
+                for kk in 0 ..< width {
+                    xk := a[kk]
+                    row := host_w[l][kk * width:(kk + 1) * width]
+                    for j in 0 ..< width { b[j] += xk * row[j] }
+                }
+                if l < LAYERS - 1 { for j in 0 ..< width { b[j] = max(b[j], 0) } }
+                a, b = b, a
+            }
+            if r >= 20 { cpu[r - 20] = f64(time.tick_since(start)) / 1e6 }
+        }
+        cs := compute.StatsOf(cpu)
+        fmt.printfln("[MEASURE] network 3 x %d x %d, one row: GPU %.4f ms, GPU round trip %.3f ms (p99 %.3f), CPU one thread %.4f ms (p99 %.4f); %s",
+            width, width, gs.median, ws.median, ws.p99, cs.median, cs.p99, ws.median < cs.median ? "GPU faster by the wall clock" : "CPU faster by the wall clock")
+        delete(cpu); delete(a); delete(b); delete(input)
+        for l in 0 ..< LAYERS {
+            compute.GemvFinit(&gemvs[l])
+            compute.BufferFinit(&weights[l]); compute.BufferFinit(&biases[l])
+            delete(host_w[l]); delete(host_b[l])
+        }
+        for &x in acts { compute.BufferFinit(&x) }
     }
 }
