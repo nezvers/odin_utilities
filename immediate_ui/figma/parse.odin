@@ -60,6 +60,7 @@ Node :: struct {
     primary_align: Align,
     wrap: bool,                 // layoutWrap WRAP: children without room start a new line
     line_spacing: f32,          // and the room between two lines
+    lines_between: bool,        // counterAxisAlignContent SPACE_BETWEEN: the first line at the start, the last at the end (without it they stand together where `counter_align` says)
     counter_align: Align,
     primary_auto: bool,         // primaryAxisSizingMode AUTO: the frame shrinks to its children along the layout
     counter_auto: bool,
@@ -204,6 +205,7 @@ nodeRead :: proc(value: json.Value, allocator := context.allocator) -> Node {
     node.counter_align = align_of(value, "counterAxisAlignItems")
     node.wrap = node.layout == .HORIZONTAL && text_of(value, "layoutWrap", context.temp_allocator) == "WRAP"
     node.line_spacing = number_of(value, "counterAxisSpacing")
+    node.lines_between = text_of(value, "counterAxisAlignContent", context.temp_allocator) == "SPACE_BETWEEN"
     node.primary_auto = text_of(value, "primaryAxisSizingMode", context.temp_allocator) == "AUTO"
     node.counter_auto = text_of(value, "counterAxisSizingMode", context.temp_allocator) == "AUTO"
     node.sizing_horizontal = sizing_of(value, "layoutSizingHorizontal")
