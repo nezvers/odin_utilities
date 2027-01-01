@@ -334,8 +334,8 @@ AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {})
     }
     defer os.remove(out)
     ran := Run(command[:], {working_dir = root, timeout = 1800 * time.Second, env = env[:]})
-    // Odin has no Box2D archive for Linux ARM64: the build runs again with a copy of Odin's folder that has one made by the NDK
-    if ran.code != 0 && strings.contains(ran.text, "Could not find the compiled box2d") {
+    // Odin has no Box2D, STB or Box3D archive for Android: the build runs again with a copy of Odin's folder that has them, made by the NDK
+    if ran.code != 0 && AndroidNeedsApkOdinRoot(ran.text) {
         odin_root, made := AndroidApkOdinRoot(ToolsDir(), NdkFind(chain.sdk))
         if made != "" { return "", "", fmt.tprintf("the APK needs Box2D for Android: %s", made) }
         append(&env, fmt.tprintf("ODIN_ROOT=%s", odin_root))
