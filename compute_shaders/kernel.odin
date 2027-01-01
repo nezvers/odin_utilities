@@ -97,8 +97,8 @@ GraphClear :: proc(g: ^Graph) {
 
 // Encodes the steps as one pass into `encoder`. Steps of one pass run in order, and wgpu puts the barriers between the ones that touch the same buffer.
 @(private)
-graphEncode :: proc(encoder: wgpu.CommandEncoder, g: Graph) {
-    pass := wgpu.CommandEncoderBeginComputePass(encoder)
+graphEncode :: proc(encoder: wgpu.CommandEncoder, g: Graph, writes: ^wgpu.PassTimestampWrites = nil) {
+    pass := wgpu.CommandEncoderBeginComputePass(encoder, &{timestampWrites = writes})
     for s in g.steps[:g.count] {
         wgpu.ComputePassEncoderSetPipeline(pass, s.pipeline)
         wgpu.ComputePassEncoderSetBindGroup(pass, 0, s.group)

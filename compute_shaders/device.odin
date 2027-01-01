@@ -73,7 +73,9 @@ DeviceInit :: proc(d: ^Device, high_performance: bool = true) -> bool {
     caps.max_storage_buffers = limits.maxStorageBuffersPerShaderStage
 
     // The adapter's own limits are asked for, so a kernel is not held to the WebGPU defaults (16 KB of workgroup memory, 128 MiB bindings).
+    features: [1]wgpu.FeatureName = {.TimestampQuery}
     descriptor := wgpu.DeviceDescriptor{requiredLimits = &limits, uncapturedErrorCallbackInfo = {callback = onError, userdata1 = d}}
+    if caps.timestamps { descriptor.requiredFeatureCount, descriptor.requiredFeatures = 1, raw_data(features[:]) }
     wgpu.AdapterRequestDevice(d.adapter, &descriptor, {mode = .AllowSpontaneos, callback = onDevice, userdata1 = d})
     if d.device == nil { DeviceFinit(d); return false }
     d.queue = wgpu.DeviceGetQueue(d.device)
