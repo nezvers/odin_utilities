@@ -167,13 +167,23 @@ layoutOrDefault :: proc(ctx: ^Context, layout: Layout) -> Layout {
     return result
 }
 
+// Written where it stays (elementTake)
+@(private)
+groupOpen :: proc(ctx: ^Context, #by_ptr layout: Layout, direction: LayoutDirection) -> bool {
+    element: ^Element = elementTake(ctx)
+    if element == nil { return false }
+    element.decl = {}
+    result: ^Layout = &element.decl.layout
+    result^ = layout
+    result.direction = direction
+    if layout.gap == 0 && !layout.exact { result.gap = ctx.style.metrics.gap }
+    return elementOpened(ctx, element)
+}
+
 // A group of widgets side by side, nothing drawn
 @(deferred_in = UiRowEnd)
 UiRow :: proc(ctx: ^Context, layout: Layout = {}) -> bool {
-    result: Layout = layout
-    result.direction = .LEFT_TO_RIGHT
-    if result.gap == 0 && !result.exact { result.gap = ctx.style.metrics.gap }
-    return ElementOpen(ctx, {layout = result})
+    return groupOpen(ctx, layout, .LEFT_TO_RIGHT)
 }
 
 UiRowEnd :: proc(ctx: ^Context, layout: Layout = {}) {
@@ -183,10 +193,7 @@ UiRowEnd :: proc(ctx: ^Context, layout: Layout = {}) {
 // A group of widgets one under the other, nothing drawn
 @(deferred_in = UiColumnEnd)
 UiColumn :: proc(ctx: ^Context, layout: Layout = {}) -> bool {
-    result: Layout = layout
-    result.direction = .TOP_TO_BOTTOM
-    if result.gap == 0 && !result.exact { result.gap = ctx.style.metrics.gap }
-    return ElementOpen(ctx, {layout = result})
+    return groupOpen(ctx, layout, .TOP_TO_BOTTOM)
 }
 
 UiColumnEnd :: proc(ctx: ^Context, layout: Layout = {}) {

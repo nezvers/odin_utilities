@@ -348,6 +348,16 @@ boxUneven :: #force_inline proc(style: ^ui.BoxStyle) -> bool {
     return (words[0] | words[1] | words[2] | words[3] | words[4] | words[5] | words[6] | words[7]) != 0
 }
 
+// Has a style no paint for any state? (Asked for a box that has none without a state.)
+@(private)
+boxStatesEmpty :: #force_inline proc(style: ^ui.BoxStyle) -> bool {
+    if style == nil { return true }
+    words: ^[size_of(style.states) / 4]u32 = cast(^[size_of(style.states) / 4]u32)&style.states
+    all: u32
+    for word in words { all |= word }
+    return all == 0
+}
+
 @(private)
 boxLook :: proc(part: ui.BoxPart) -> (look: BoxLook) {
     for over in ([2]^ui.BoxStyle{part.base, part.own}) {
@@ -393,6 +403,8 @@ DrawBox :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo, part: ui.BoxPart, flat: bo
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     style: BoxLook = boxLook(part)
+    // a part that only holds others, as half of the boxes of a slider do: nothing to draw
+    if style.fill == nil && style.border == nil && style.wash == nil && style.shadow == 0 && info.kind == .PART_BOX && boxStatesEmpty(part.base) && boxStatesEmpty(part.own) { return }
     radius: f32 = style.radius
     if radius < 0 || (radius == 0 && .RADIUS not_in style.zero) { radius = ThemeRadius(theme, info.rect, style.corner, radius) }
     border_width: f32 = style.border_width
