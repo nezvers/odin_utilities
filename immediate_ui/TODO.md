@@ -196,7 +196,7 @@ Tick an item when it is done and verified (tests pass, committed).
 - [x] A style is chosen from a list by its name, and renamed everywhere
 - [x] The section Style for elements that are not on the canvas (their condition is false)
 - [x] Show a hidden element on the canvas while it is selected, without changing the sample values
-- [ ] (low) Show it also opens a closed section or menu around the selected element
+- [x] Show it also opens a closed section or menu around the selected element
 - [x] Direction and Alignment are hidden where they do nothing (a box of a widget with one part in it or none)
-- [ ] A section starts from the light or the dark theme of the library
-- [ ] (low) An argument that is a pointer and left out (`alpha`, `checked`) is chosen from the fields of the state instead of typed
+- [x] A section starts from the light or the dark theme of the library
+- [x] An argument that is a pointer and left out (`alpha`, `checked`) is chosen from the fields of the state instead of typed
