@@ -8,6 +8,9 @@ import ui_audio "../widgets/audio"
 import ui_chart "../widgets/chart"
 import ui_color "../widgets/color"
 import ui_date "../widgets/date"
+import ui_dock "../widgets/dock"
+import ui_graph "../widgets/graph"
+import ui_inspect "../widgets/inspect"
 import ui_picker "../widgets/picker"
 import ui_rich "../widgets/rich"
 import ui_shortcut "../widgets/shortcut"
@@ -191,6 +194,35 @@ FAMILY_PROCEDURES := [?]Procedure{
         minutes: int = int(place(call, 2, "minutes", f64))
         call.results[0] = ui_date.UiTimeField(call.ctx, name(call), &minutes, whole(call, 3, "step", 30), argument(call, 4, "size", ui.Size), argument(call, 5, "disabled", bool))
         placeSet(call, 2, "minutes", f64(minutes))
+    }},
+    {
+        // what is in a panel is a proc of the program; the canvas shows which one it is
+        family = "dock", name = "UiDock", named = true, template = "&%s, %s_content, size = {ui.Grow(), ui.Fixed(240)}", field = "ui_dock.Dock", more = {{"_content", "ui_dock.DockContentProc"}},
+        signature = type_of(ui_dock.UiDock), defaults = {"nil", "{}"}, ignored = {"content", "user"}, run = proc(call: ^Call) {
+            dock: ^ui_dock.Dock = held(call, 2, "dock", ui_dock.Dock)
+            if dock != nil { ui_dock.UiDock(call.ctx, name(call), dock, sampleDockContent, nil, argument(call, 5, "size", ui.Size)) }
+        },
+    },
+    {
+        family = "graph", name = "UiGraphCanvas", named = true, template = "&%s, &%s_view, {ui.Grow(), ui.Fixed(240)}", field = "ui_graph.Graph", more = {{"_view", "ui_graph.GraphView"}},
+        signature = type_of(ui_graph.UiGraphCanvas), defaults = {"{}", "nil", "nil"}, ignored = {"content", "user"}, run = proc(call: ^Call) {
+            graph: ^ui_graph.Graph = held(call, 2, "graph", ui_graph.Graph)
+            view: ^ui_graph.GraphView = held(call, 3, "view", ui_graph.GraphView)
+            if graph != nil && view != nil { ui_graph.UiGraphCanvas(call.ctx, name(call), graph, view, argument(call, 4, "size", ui.Size)) }
+        },
+    },
+    {family = "graph", name = "UiGraphMinimap", named = true, template = "&%s, &%s_view", field = "ui_graph.Graph", more = {{"_view", "ui_graph.GraphView"}}, signature = type_of(ui_graph.UiGraphMinimap), defaults = {"{}"}, run = proc(call: ^Call) {
+        graph: ^ui_graph.Graph = held(call, 2, "graph", ui_graph.Graph)
+        view: ^ui_graph.GraphView = held(call, 3, "view", ui_graph.GraphView)
+        if graph != nil && view != nil { ui_graph.UiGraphMinimap(call.ctx, name(call), graph, view, argument(call, 4, "size", ui.Size)) }
+    }},
+    {family = "graph", name = "UiGraphHistory", named = true, template = "&%s, &%s_graph", field = "ui_graph.GraphHistory", more = {{"_graph", "ui_graph.Graph"}}, signature = type_of(ui_graph.UiGraphHistory), defaults = {"8", "{}"}, run = proc(call: ^Call) {
+        history: ^ui_graph.GraphHistory = held(call, 2, "history", ui_graph.GraphHistory)
+        graph: ^ui_graph.Graph = held(call, 3, "graph", ui_graph.Graph)
+        if history != nil && graph != nil { call.results[0] = ui_graph.UiGraphHistory(call.ctx, name(call), history, graph, whole(call, 4, "visible_rows", 8), argument(call, 5, "size", ui.Size)) }
+    }},
+    {family = "inspect", name = "UiInspector", named = true, template = "{ui.Grow(), ui.Fixed(300)}", signature = type_of(ui_inspect.UiInspector), defaults = {"{}"}, run = proc(call: ^Call) {
+        ui_inspect.UiInspector(call.ctx, name(call), argument(call, 2, "size", ui.Size))
     }},
     {
         family = "picker", name = "UiPicker", named = true, template = "&%s_open, %s, %s_query[:], &%s_query_length, %s_matches[:]", field = "[]ui_picker.PickerItem", result = true, results = "%s_chosen",
@@ -383,6 +415,22 @@ NATIVES := [?]NativeEntry{
     {"chart", "ChartView", ui_chart.ChartView, false, proc(value: rawptr) { ui_chart.ChartViewInit(cast(^ui_chart.ChartView)value) }},
     {"chart", "ChartHit", ui_chart.ChartHit, false, proc(value: rawptr) { (cast(^ui_chart.ChartHit)value).series = ui_chart.CHART_NONE }},
     {"date", "Date", ui_date.Date, false, proc(value: rawptr) { (cast(^ui_date.Date)value)^ = {2026, 1, 15} }},
+    {"dock", "Dock", ui_dock.Dock, false, proc(value: rawptr) {
+        dock: ^ui_dock.Dock = cast(^ui_dock.Dock)value
+        ui_dock.DockInit(dock)
+        view, _ := ui_dock.DockPanelAdd(dock, "View")
+        tools, _ := ui_dock.DockPanelAdd(dock, "Tools")
+        ui_dock.DockPanelAdd(dock, "Output")
+        ui_dock.DockPanelDock(dock, tools, ui_dock.DockLeafOf(dock, view), .LEFT)
+    }},
+    {"graph", "Graph", ui_graph.Graph, false, proc(value: rawptr) { sampleGraph(cast(^ui_graph.Graph)value) }},
+    {"graph", "GraphView", ui_graph.GraphView, false, nil},
+    {"graph", "GraphHistory", ui_graph.GraphHistory, false, proc(value: rawptr) {
+        // of a graph like the one of the sample beside it
+        graph: ^ui_graph.Graph = new(ui_graph.Graph)
+        sampleGraph(graph)
+        ui_graph.GraphHistoryInit(cast(^ui_graph.GraphHistory)value, make([]ui_graph.GraphState, 2), graph)
+    }},
     {"picker", "PickerItem", []ui_picker.PickerItem, true, proc(value: rawptr) {
         items: []ui_picker.PickerItem = make([]ui_picker.PickerItem, 5)
         copy(items, []ui_picker.PickerItem{{"Cutoff", "Filter"}, {"Resonance", "Filter"}, {"Attack", "Envelope"}, {"Release", "Envelope"}, {"Gain", "Output"}})
@@ -486,6 +534,23 @@ stateValue :: proc(interpreter: ^Interpreter, path: string) -> Value {
     }
     return nil
 }
+
+@(private)
+sampleGraph :: proc(graph: ^ui_graph.Graph) {
+    ui_graph.GraphInit(graph)
+    source, _ := ui_graph.GraphNodeAdd(graph, "Source", {20, 30})
+    effect, _ := ui_graph.GraphNodeAdd(graph, "Effect", {220, 90})
+    output, _ := ui_graph.GraphNodeAdd(graph, "Output", {420, 30})
+    from, _ := ui_graph.GraphPortAdd(graph, source, "out", .OUTPUT, 1)
+    into, _ := ui_graph.GraphPortAdd(graph, effect, "in", .INPUT, 1)
+    out, _ := ui_graph.GraphPortAdd(graph, effect, "out", .OUTPUT, 1)
+    last, _ := ui_graph.GraphPortAdd(graph, output, "in", .INPUT, 1)
+    ui_graph.GraphConnect(graph, from, into)
+    ui_graph.GraphConnect(graph, out, last)
+}
+
+@(private)
+sampleDockContent :: proc(ctx: ^ui.Context, dock: ^ui_dock.Dock, panel: int, user: rawptr) { ui.UiLabel(ctx, ui_dock.DockPanelName(dock, panel)) }
 
 // What the sample shortcuts call their keys: the number of a key is its letter
 @(private)

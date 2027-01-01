@@ -309,6 +309,7 @@ if ui_graph.UiGraph(&ctx, "Audio", &graph, &view) {                  // the canv
         }
     }
 }
+ui_graph.UiGraphCanvas(&ctx, "Audio", &graph, &view)                     // or all of the above in one call; `content` adds widgets to the nodes
 ui_graph.UiGraphMinimap(&ctx, "map", &graph, &view)                      // the content span (nodes and view together) and the view in it; press or drag to move the view
 ```
 - **Rules.** `GraphCanConnect` / `GraphConnect` answer with a `ConnectResult` (`OK`, `REPLACES`, `SAME_NODE`, `SAME_KIND`, `TYPE`, `DUPLICATE`, `FULL`, `CYCLE`). Defaults: an output goes to any

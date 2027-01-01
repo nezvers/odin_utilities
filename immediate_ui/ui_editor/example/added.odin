@@ -7,6 +7,9 @@ import ui_audio "../../widgets/audio"
 import ui_chart "../../widgets/chart"
 import ui_color "../../widgets/color"
 import ui_date "../../widgets/date"
+import ui_dock "../../widgets/dock"
+import ui_graph "../../widgets/graph"
+import ui_inspect "../../widgets/inspect"
 import ui_picker "../../widgets/picker"
 import ui_rich "../../widgets/rich"
 import ui_shortcut "../../widgets/shortcut"
@@ -46,6 +49,14 @@ AddedState :: struct {
     colorpicker: [3]f32,
     datefield: ui_date.Date,
     timefield: int,
+    dock: ui_dock.Dock,
+    dock_content: ui_dock.DockContentProc,
+    graphcanvas: ui_graph.Graph,
+    graphcanvas_view: ui_graph.GraphView,
+    graphminimap: ui_graph.Graph,
+    graphminimap_view: ui_graph.GraphView,
+    graphhistory: ui_graph.GraphHistory,
+    graphhistory_graph: ui_graph.Graph,
     picker: []ui_picker.PickerItem,
     picker_open: bool,
     picker_query: [64]u8,
@@ -108,6 +119,11 @@ AddedLayout :: proc(ctx: ^ui.Context, s: ^AddedState) {
         ui_color.UiColorPicker(ctx, "colorpicker", &s.colorpicker)
         ui_date.UiDateField(ctx, "datefield", &s.datefield)
         ui_date.UiTimeField(ctx, "timefield", &s.timefield)
+        ui_dock.UiDock(ctx, "dock", &s.dock, s.dock_content, size = {ui.Grow(), ui.Fixed(240)})
+        ui_graph.UiGraphCanvas(ctx, "graphcanvas", &s.graphcanvas, &s.graphcanvas_view, {ui.Grow(), ui.Fixed(240)})
+        ui_graph.UiGraphMinimap(ctx, "graphminimap", &s.graphminimap, &s.graphminimap_view)
+        ui_graph.UiGraphHistory(ctx, "graphhistory", &s.graphhistory, &s.graphhistory_graph)
+        ui_inspect.UiInspector(ctx, "inspector", {ui.Grow(), ui.Fixed(300)})
         s.picker_chosen = ui_picker.UiPicker(ctx, "picker", &s.picker_open, s.picker, s.picker_query[:], &s.picker_query_length, s.picker_matches[:])
         s.confirm_clicked = ui_picker.UiConfirm(ctx, "confirm", &s.confirm, "Are you sure?", {"OK", "Cancel"})
         ui_picker.UiAboutDialog(ctx, "aboutdialog", &s.aboutdialog, {name = "Program", version = "1.0", description = "What it does."})

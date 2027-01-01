@@ -745,6 +745,29 @@ UiGraphPin :: proc(ctx: ^ui.Context, graph: ^Graph, handle: PortHandle) {
     ui.ElementClose(ctx)
 }
 
+// What a program puts into the body of a node, above its pins
+GraphNodeContentProc :: #type proc(ctx: ^ui.Context, graph: ^Graph, node: NodeHandle, user: rawptr)
+
+// A whole graph in one call: the canvas with every node in view and all of their pins. `content` adds widgets of the program to the nodes. A program that wants the pins
+// elsewhere in the body, or something else on the canvas, declares the parts itself (UiGraph, UiGraphNode, UiGraphPin).
+UiGraphCanvas :: proc(ctx: ^ui.Context, name: string, graph: ^Graph, view: ^GraphView, size: ui.Size = {}, content: GraphNodeContentProc = nil, user: rawptr = nil) {
+    if UiGraph(ctx, name, graph, view, size) {
+        order: [GRAPH_NODES]NodeHandle
+        count: int = GraphNodesByDepth(graph, order[:], view)
+        for handle in order[:count] {
+            if UiGraphNode(ctx, graph, handle) {
+                node: ^Node = GraphNode(graph, handle)
+                if content != nil && !node.reroute { content(ctx, graph, handle, user) }
+                port: ^Port = GraphPort(graph, node.first_port)
+                for port != nil {
+                    UiGraphPin(ctx, graph, port.handle)
+                    port = GraphPort(graph, port.next_in_node)
+                }
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------------------------------------------------------------
 // After the layout: where the nodes and the pins are
 
