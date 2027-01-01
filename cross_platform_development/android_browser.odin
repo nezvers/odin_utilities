@@ -15,6 +15,7 @@ import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
+import dm "../device_monitoring"
 import web_serve "../web_file_server"
 
 FIREFOX_VERSION :: "162.0.2"
@@ -442,6 +443,8 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
     if uptime_after: f64 = AndroidUptime(adb, device); uptime_before > 0 && uptime_after > 0 && uptime_after < uptime_before {
         return false, fmt.tprintf("the phone restarted during the check (up %.0f s before, %.0f s after): %s", uptime_before, uptime_after, report), measured
     }
+    // a hot phone throttles: its frame times are worth less (device_monitoring)
+    report = fmt.tprintf("%s%s", report, AndroidWarmNote(adb, device))
     return
 }
 
@@ -449,14 +452,13 @@ AndroidPageCheck :: proc(adb: string, device: Android_Device, directory: string,
 AndroidUptime :: proc(adb: string, device: Android_Device) -> f64 {
     text, ok := AndroidRun(adb, device.serial, "shell", "cat", "/proc/uptime")
     if !ok { return 0 }
-    seconds, _ := strconv.parse_f64(strings.fields(text, context.temp_allocator)[0] if len(strings.fields(text, context.temp_allocator)) > 0 else "")
+    seconds, _ := dm.ParseUptime(text)
     return seconds
 }
 
 @(test)
 test_the_uptime_text_of_the_phone_is_one_number :: proc(t: ^testing.T) {
-    fields: []string = strings.fields("223847.21 700000.50\n", context.temp_allocator)
-    seconds, ok := strconv.parse_f64(fields[0])
+    seconds, ok := dm.ParseUptime("223847.21 700000.50\n")
     testing.expect(t, ok && seconds > 223847 && seconds < 223848)
 }
 
