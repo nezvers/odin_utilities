@@ -13,6 +13,8 @@ import noise "../.."
 
 when ODIN_OS == .Windows {
     foreign import fn "../../../references/FastNoise2/build_ref/Release/lib/FastNoise.lib"
+} else {
+    foreign import fn "system:FastNoise"        // an installed one (the local build is only made on Windows)
 }
 
 @(default_calling_convention = "c")

@@ -1,7 +1,9 @@
 #+build !js
 package impostor_gltf
 
+import "core:fmt"
 import "core:mem/virtual"
+import "core:os"
 import "core:testing"
 import im ".."
 import models3d "../../../rendering/gltf"
@@ -10,6 +12,11 @@ TREE_DIRECTORY :: #directory + "../../../assets/gltf/folliage"
 
 @(test)
 test_a_real_tree_bakes_with_leaf_holes_and_both_colors :: proc(t: ^testing.T) {
+    // the models are not in git (assets/gltf/README.md): a fresh clone has none
+    if !os.exists(TREE_DIRECTORY + "/CommonTree_1.gltf") {
+        fmt.println("SKIPPED: no tree model in assets/gltf/folliage")
+        return
+    }
     arena: virtual.Arena
     if virtual.arena_init_growing(&arena) != nil { return }
     defer virtual.arena_destroy(&arena)
