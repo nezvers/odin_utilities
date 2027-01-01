@@ -14,12 +14,12 @@ Command :: enum u8 {
     NONE,
     OPEN, RELOAD, RELOAD_NOW, SAVE, SAVE_ALL, SAVE_QUIT, SAVE_OPEN, PREFERENCES, PROJECT_SETTINGS, QUIT,
     UNDO, REDO, CUT, COPY, PASTE, DUPLICATE, DELETE,
-    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, STYLE_SHARE, THEME, THEME_APPLY, THEME_CLOSE,
+    WRAP_ROW, WRAP_COLUMN, WRAP_BOX, WRAP_IF, WRAP_FOR, UNWRAP, MOVE_UP, MOVE_DOWN, SELECT_PARENT, STYLE_OWN, STYLE_SHARE, THEME, THEME_APPLY, THEME_CLOSE,
     ZOOM_IN, ZOOM_OUT, ZOOM_FULL, ZOOM_FIT, INTERACT,
     BUILD, SHORTCUTS, ABOUT,
 }
 
-EditKind :: enum u8 { NONE, PROPERTY, RESET, STYLE, STYLE_RENAME, STYLE_DELETE, INSERT, ARGUMENT, ARGUMENT_RESET, ARGUMENT_FIELD, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
+EditKind :: enum u8 { NONE, PROPERTY, RESET, STYLE, STYLE_RENAME, STYLE_DELETE, INSERT, ARGUMENT, ARGUMENT_RESET, ARGUMENT_FIELD, FLOW, FLOW_FIELD, RENAME, MOVE, THEME, THEME_RESET, THEME_OPEN, THEME_COPY, THEME_RENAME, THEME_DELETE, THEME_DEFAULT, THEME_SECTION, WIDGET_LAYOUT }
 
 // A step of the undo of one file
 EditorStep :: struct {
@@ -34,7 +34,7 @@ Edit :: struct {
     field: string,              // memory of the frame, as `text`
     text: string,
     place: int,                 // ARGUMENT, ARGUMENT_FIELD: the place of the argument; MOVE, INSERT: the node it goes before
-    parent: int,                // MOVE, INSERT; ARGUMENT_FIELD: the loop whose element gets the field, NODE_NONE for the state
+    parent: int,                // MOVE, INSERT; ARGUMENT_FIELD, FLOW_FIELD: the loop whose element gets the field, NODE_NONE for the state
     refer: int,                 // ARGUMENT: the loop + 1 whose element the widget writes into
     at: bool,                   // INSERT: at `parent` and `place`, not at the selection
     side: int,                  // PROPERTY, ARGUMENT: the one side or corner that was changed + 1, 0: all of it is meant (several.odin)
@@ -121,6 +121,7 @@ Editor :: struct {
     command: Command,
     argument_typed: ui.Id,              // the argument that is typed as source though it has a control
     argument_focused: bool,             // its field got the keys
+    flow_made: bool,                    // a condition or a loop was just put around something: its list opens
     argument_fields: ui.Id,             // the list of the fields of the state that was opened for a plain value
     number_raw: f32,                    // of the number that is dragged, between two steps
     number_held: ui.Id,                 // the one that was pressed last
@@ -502,6 +503,7 @@ sayError :: proc(editor: ^Editor, error: StructureError) {
     case .WIDGET_STATE: say(editor, "The layout of a widget has no state for that: only containers, texts and pictures go into it", bad = true)
     case .OTHER_PACKAGE: say(editor, "The theme is in another package, whose names are not known here", bad = true)
     case .SIBLINGS: say(editor, "Only elements of the same container can do that together", bad = true)
+    case .UNKNOWN: say(editor, "The canvas cannot work that out: fields of the state, comparisons, && and ||, or a list or a range for a loop", bad = true)
     case .SOURCE: say(editor, "The source would not be valid, nothing was changed", bad = true)
     }
 }
@@ -657,6 +659,19 @@ editRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
             error = argumentApplyAll(editor, document, history, node, nodes, &edit)
             if error != .NONE { for history.done > before_all { Undo(document, history) } } else { stepJoin(history, before_all) }
         }
+    case .FLOW:
+        if node == NODE_NONE { break }
+        error = ConditionSet(document, history, node, edit.text) if document.nodes[node].kind == .BRANCH else LoopSet(document, history, layout_name, node, edit.text)
+    case .FLOW_FIELD:
+        if node == NODE_NONE { break }
+        if document.nodes[node].kind == .LOOP {
+            error = loopList(&editor.project, document, history, layout_name, node)
+            break
+        }
+        text: string
+        text, error = conditionField(&editor.project, document, history, layout_name, node, edit.parent)
+        // what was there stays on the canvas
+        if error == .NONE && edit.parent == NODE_NONE { StateSet(&editor.interpreter, text[strings.index_byte(text, '.') + 1:], true) }
     case .RENAME:
         error = NodeRename(document, history, node, edit.text)
     case .MOVE:
@@ -819,7 +834,7 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
     case .THEME_CLOSE: themeClose(editor); return
     case .UNDO: if !EditorUndo(editor) { say(editor, "Nothing to undo") }; return
     case .REDO: if !EditorRedo(editor) { say(editor, "Nothing to redo") }; return
-    case .CUT, .COPY, .PASTE, .DUPLICATE, .DELETE, .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX, .UNWRAP, .MOVE_UP, .MOVE_DOWN, .SELECT_PARENT, .STYLE_OWN, .STYLE_SHARE:
+    case .CUT, .COPY, .PASTE, .DUPLICATE, .DELETE, .WRAP_ROW, .WRAP_COLUMN, .WRAP_BOX, .WRAP_IF, .WRAP_FOR, .UNWRAP, .MOVE_UP, .MOVE_DOWN, .SELECT_PARENT, .STYLE_OWN, .STYLE_SHARE:
     }
     document: ^Document = editor.interpreter.document
     layout: ^LayoutFunction = layoutNow(editor)
@@ -871,6 +886,10 @@ commandRun :: proc(editor: ^Editor, ctx: ^ui.Context) {
             if error != .NONE { for history.done > done { Undo(document, history) } }
         }
         select = error == .NONE
+    case .WRAP_IF, .WRAP_FOR:
+        error = NodesWrap(document, history, nodes, "if true {}") if command == .WRAP_IF else NodesRepeat(document, history, strings.clone(layout.name, context.temp_allocator), nodes)
+        select = error == .NONE
+        editor.flow_made = select
     case .UNWRAP:
         start: int = history.done
         used: []string = importsUsed(document)

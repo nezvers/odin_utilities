@@ -91,6 +91,8 @@ elementCommands :: proc(editor: ^Editor, ctx: ^ui.Context) {
     menuCommand(editor, ctx, "Wrap in a row", .WRAP_ROW, selected)
     menuCommand(editor, ctx, "Wrap in a column", .WRAP_COLUMN, selected)
     menuCommand(editor, ctx, "Wrap in a box", .WRAP_BOX, selected)
+    menuCommand(editor, ctx, "Show only when...", .WRAP_IF, selected)
+    menuCommand(editor, ctx, "Repeat for each...", .WRAP_FOR, selected)
     menuCommand(editor, ctx, "Unwrap", .UNWRAP, single && (kind == .CONTAINER || kind == .BRANCH || kind == .LOOP))
     group, _ := styleGroup(editor)
     menuCommand(editor, ctx, "Share one style", .STYLE_SHARE, len(group.nodes) > 1 && !group.same)
