@@ -20,10 +20,12 @@ UiRenderRange :: proc(ctx: ^Context, from: int, to: int) {
     zoom_factor: f32 = 1
     zoom_pushed: bool
     fades: [UI_MAX_DEPTH]f32            // the opacity around each container that fades
+    grouped: [UI_MAX_DEPTH]f32          // and its own when it is one picture, else 0
     fade_count: int
     opacity: f32 = 1
     defer {
         // the end of one is missing when the commands were full
+        #reverse for own in grouped[:min(fade_count, len(grouped))] { if own > 0 { style.group(ctx, {}, own, false) } }
         if opacity != 1 && style.fade != nil { style.fade(ctx, 1) }
         if style.render_end != nil { style.render_end(ctx) }
     }
@@ -72,14 +74,32 @@ UiRenderRange :: proc(ctx: ^Context, from: int, to: int) {
             }
             zoom_pushed = false
         case .FADE_BEGIN:
-            if fade_count < len(fades) { fades[fade_count] = opacity }
+            if fade_count < len(fades) {
+                fades[fade_count], grouped[fade_count] = opacity, 0
+                // (one that is not seen needs no picture: its drawings are left out)
+                if own: f32 = command.info.value; own > 0 && own < 1 && style.group != nil {
+                    rect, several := groupBounds(ctx, i + 1, min(to, ctx.command_count))
+                    if clip_count > 0 { rect = RectIntersect(rect, clips[clip_count - 1]) }
+                    if several && style.group(ctx, rect, own, true) {
+                        grouped[fade_count] = own
+                        fade_count += 1
+                        continue
+                    }
+                }
+            }
             fade_count += 1
             opacity *= command.info.value
             if style.fade != nil { style.fade(ctx, opacity) }
         case .FADE_END:
             if fade_count == 0 { continue }
             fade_count -= 1
-            if fade_count < len(fades) { opacity = fades[fade_count] }
+            if fade_count < len(fades) {
+                if grouped[fade_count] > 0 {
+                    style.group(ctx, {}, grouped[fade_count], false)
+                    continue
+                }
+                opacity = fades[fade_count]
+            }
             if style.fade != nil { style.fade(ctx, opacity) }
         case .CLIP_END:
             if clip_count > 0 { clip_count -= 1 }
@@ -92,4 +112,46 @@ UiRenderRange :: proc(ctx: ^Context, from: int, to: int) {
             }
         }
     }
+}
+
+// How far a style draws out of the rectangle of a command: the shadow and the ring of the focus
+@(private)
+GROUP_MARGIN :: 16
+
+// A box that only places its children
+@(private)
+boxUnpainted :: proc(style: ^BoxStyle) -> bool {
+    return style == nil || (style.paint == {} && style.border_colors == {} && style.shadow == 0 && style.states == {})
+}
+
+// What holds all drawings of a container that fades, from its first command on. `several`: one text alone fades by itself as well.
+@(private)
+groupBounds :: proc(ctx: ^Context, from: int, to: int) -> (rect: Rect, several: bool) {
+    low, high: Vec2 = max(f32), min(f32)
+    depth: int = 1
+    count: int
+    only_text: bool = true
+    origin: Vec2
+    factor: f32 = 1
+    for i in from ..< to {
+        command: ^Command = &ctx.commands[i]
+        switch command.kind {
+        case .FADE_BEGIN: depth += 1
+        case .FADE_END: depth -= 1
+        case .ZOOM_BEGIN: origin, factor = {command.info.rect.x, command.info.rect.y}, command.info.rect.z
+        case .ZOOM_END: origin, factor = {}, 1
+        case .CLIP_BEGIN, .CLIP_END:
+        case .DRAW:
+            if command.info.kind == .PART_BOX && boxUnpainted((^BoxStyle)(command.info.part.own)) && boxUnpainted((^BoxStyle)(command.info.part.base)) { continue }
+            area: Rect = command.info.rect
+            corner: Vec2 = origin + (Vec2{area.x, area.y} - origin) * factor
+            low = {min(low.x, corner.x), min(low.y, corner.y)}
+            high = {max(high.x, corner.x + area.z * factor), max(high.y, corner.y + area.w * factor)}
+            count += 1
+            if command.info.kind != .LABEL && command.info.kind != .PART_TEXT { only_text = false }
+        }
+        if depth == 0 { break }
+    }
+    if count == 0 { return {}, false }
+    return {low.x - GROUP_MARGIN, low.y - GROUP_MARGIN, high.x - low.x + 2 * GROUP_MARGIN, high.y - low.y + 2 * GROUP_MARGIN}, count > 1 || !only_text
 }

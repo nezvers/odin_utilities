@@ -396,3 +396,25 @@ test_a_box_with_a_paint_for_one_state_is_drawn_in_it :: proc(t: ^testing.T) {
         testing.expect(t, drawn(scene, part[2], {flags = {.ON}}) > 0)
     }
 }
+
+// A painter that blends a group gets the full colors, with the fill under the border as ever
+@(test)
+test_a_group_is_drawn_as_if_it_did_not_fade :: proc(t: ^testing.T) {
+    scene: ^Scene = new(Scene)
+    defer free(scene)
+    scene.painter = tapePainter(&scene.tape, THEME_DARK)
+    @(static) opacity: f32
+    opacity = 0
+    scene.painter.group_begin = proc(painter: ^Painter, rect: ui.Rect) -> bool { return true }
+    scene.painter.group_end = proc(painter: ^Painter, group_opacity: f32) { opacity = group_opacity }
+    ui.UiInit(&scene.ctx, &scene.storage, Measure, &scene.painter)
+    style: ui.Style = StyleMake()
+    WHITE :: ui.Color{255, 255, 255, 255}
+    @(static, rodata) faded := ui.BoxStyle{opacity = 0.5, width = {kind = .FIXED, min = 100, max = 100}, height = {kind = .FIXED, min = 40, max = 40}, fill = {color = WHITE}, zero = {.RADIUS}}
+    ui.UiBegin(&scene.ctx, {}, 0.1, {200, 200}, &style)
+    if ui.UiContainer(&scene.ctx, "faded", &faded) {}
+    ui.UiEnd(&scene.ctx)
+    ui.UiRender(&scene.ctx)
+    testing.expect(t, opacity == 0.5 && scene.tape.count == 1 && scene.painter.fade == 0)
+    testing.expect_value(t, scene.tape.calls[0].color, WHITE)
+}

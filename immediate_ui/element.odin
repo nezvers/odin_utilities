@@ -141,7 +141,8 @@ Layout :: struct {
     align_self: AlignSelf,          // for this element alone, in place of `align` and `stretch` of its parent. Margins that are auto across the direction go before it
     stretch: bool,                  // the children take all the room across the direction, as with AlignSelf.STRETCH (`align-items: stretch`); the ones with a size of their own are placed by `align`
     fade: f32,                      // how much is missing of its opacity, 0: nothing, 1: it is not seen (`opacity: 1 - fade` of CSS). For the element with everything in it, not for a popup or a window
-                                    // that floats from it. It still takes the pointer. Every drawing in it is made fainter by itself, so what lies over another lets it shine through
+                                    // that floats from it. It still takes the pointer. It fades as one picture where the glue can do it (Painter.group_begin), else every drawing in it is
+                                    // made fainter by itself, and what lies over another lets it shine through
     narrow: bool,                   // the children do not keep it from getting narrower, they stick out then: the box of a widget that takes the width it is given, whatever its text is
 }
 
@@ -332,7 +333,7 @@ CommandKind :: enum u8 {
     CLIP_END,
     ZOOM_BEGIN,         // everything up to ZOOM_END is in the layout space of a zoomed container: `info.rect` is {origin.x, origin.y, factor, 0}; the style moves its painter (Style.zoom)
     ZOOM_END,
-    FADE_BEGIN,         // everything up to FADE_END is fainter: `info.value` is the opacity, times the one around it (Style.fade)
+    FADE_BEGIN,         // everything up to FADE_END is fainter: `info.value` is the opacity (Style.group, else Style.fade, times the one around it)
     FADE_END,
 }
 

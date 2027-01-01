@@ -174,7 +174,7 @@ A host is built once per library and its seeds run beside each other (`--jobs`).
 
 The kit and `glue_karl2d` build for `js_wasm32` too (`capture_js.odin` and `exit_js.odin` are the stubs: no golden images, no process exit), so a demo can be a web page: `kit.RunnerInit` + `kit.RunnerStep` per frame from a web_build `init/step/shutdown` (see `browser_extension/youtube_shorts/host_karl2d`).
 
-A new framework is one more backend: fill the `Backend` table (see `glue_raylib/raylib.odin`; `capture` may stay nil).
+A new framework is one more backend: fill the `Backend` table (see `glue_raylib/raylib.odin`; `capture` may stay nil, and `group_begin`/`group_end`, then what a ui fades gets fainter drawing by drawing).
 
 
 - In a scripted test (`-define:DEMO_TEST=true`) Escape does not close the window (`Runner.escape_exits` is off): a script can press Escape as input for the demo, like a dialog that closes with it. Outside of a test Escape ends the demo when the demo had no use for it: an open list, a dialog or a text field takes it first (a demo of your own says so with `ctx.escape_taken = true`). A program with unsaved work sets `Demo.closing`: it is called when the window is about to close (its close button, Alt+F4, or that Escape), and false keeps the window open; `kit.CloseWindow()` is the step that plays it.

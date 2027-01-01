@@ -180,6 +180,8 @@ PainterInit :: proc(painter: ^ui_default.Painter, font: ^karl2d.Font = nil) {
                 karl2d.set_scissor_rect(nil)
             }
         },
+        group_begin = proc(painter: ^ui_default.Painter, rect: ui.Rect) -> bool { return karl2d.begin_opacity_group(transmute(karl2d.Rect)ui_default.PaintRect(painter, rect)) },
+        group_end = proc(painter: ^ui_default.Painter, opacity: f32) { karl2d.end_opacity_group(opacity) },
     }
 }
 

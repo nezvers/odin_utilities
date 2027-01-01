@@ -237,6 +237,8 @@ Painter :: struct {
     measure_text: proc(painter: ^Painter, text: string, size: f32) -> ui.Vec2,
     draw_icon: proc(painter: ^Painter, icon: icons.Icon, rect: ui.Rect, color: ui.Color),      // a Lucide icon in a square; nil: the style draws what it can with rectangles and triangles
     clip: proc(painter: ^Painter, rect: ui.Rect, begin: bool),
+    group_begin: proc(painter: ^Painter, rect: ui.Rect) -> bool,      // what is drawn until group_end is blended as one picture, all of it is in `rect`; false: it cannot be done now. nil: each drawing of a container that fades gets fainter by itself
+    group_end: proc(painter: ^Painter, opacity: f32),
     draw_texture: proc(painter: ^Painter, texture: u32, source: ui.Rect, destination: ui.Rect, tint: ui.Color),    // a picture of the program's own (a glyph of a gamepad button); nil: the glyph is drawn from shapes
 }
 
@@ -313,6 +315,7 @@ StyleMake :: proc() -> ui.Style {
         metrics = ui.DEFAULT_METRICS,
         zoom = Zoom,
         fade = Fade,
+        group = Group,
         render_end = proc(ctx: ^ui.Context) {
             painter: ^Painter = painterOf(ctx)
             PainterFlush(painter)

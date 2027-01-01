@@ -24,6 +24,7 @@ import ui_default "../default_style"
 import font "../../vector_font"
 import font_raylib "../../vector_font/glue_raylib"
 import icons "../../icon_font"
+import "opacity_group"
 
 // The fonts of the default style as raylib fonts: Inter for text (the labels of controls in semibold), JetBrains Mono for numbers and code, Lucide for the icons.
 // The files are part of the program that calls FontsLoad (about 1.5 MB); their licenses (SIL Open Font License, ISC, MIT) ask for their notices to go with the program:
@@ -180,6 +181,8 @@ PainterInit :: proc(painter: ^ui_default.Painter, font: ^rl.Font = nil) {
                 rl.EndScissorMode()
             }
         },
+        group_begin = proc(painter: ^ui_default.Painter, rect: ui.Rect) -> bool { return opacity_group.Begin(transmute(rl.Rectangle)ui_default.PaintRect(painter, rect)) },
+        group_end = proc(painter: ^ui_default.Painter, opacity: f32) { opacity_group.End(opacity) },
     }
 }
 

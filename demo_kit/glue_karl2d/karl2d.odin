@@ -285,6 +285,8 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
         },
         clip_begin = proc(backend: ^kit.Backend, rect: kit.Rect) { karl2d.set_scissor_rect(transmute(karl2d.Rect)rect) },
         clip_end = proc(backend: ^kit.Backend) { karl2d.set_scissor_rect(nil) },
+        group_begin = proc(backend: ^kit.Backend, rect: kit.Rect) -> bool { return karl2d.begin_opacity_group(transmute(karl2d.Rect)rect) },
+        group_end = proc(backend: ^kit.Backend, opacity: f32) { karl2d.end_opacity_group(opacity) },
         capture = proc(backend: ^kit.Backend, allocator: runtime.Allocator) -> (rgba: []u8, width: int, height: int) {
             when kit.DEMO_CAPTURE {
                 pixels, w, h, ok := karl2d.r3d_read_pixels({}, allocator)

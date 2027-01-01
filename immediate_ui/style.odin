@@ -180,6 +180,9 @@ Style :: struct {
     zoom: proc(ctx: ^Context, origin: Vec2, factor: f32, begin: bool),
     // what is drawn from here on has this opacity (1: as it is), the one of all containers around it together. nil: containers do not fade.
     fade: proc(ctx: ^Context, opacity: f32),
+    // the same for a container with several drawings, as one picture: what is drawn in `rect` until the end (begin = false) is blended with `opacity` all at once, so a text hides the button it is on
+    // however faint both are. False: it cannot be done here, each drawing gets fainter by itself (`fade`). nil: as false.
+    group: proc(ctx: ^Context, rect: Rect, opacity: f32, begin: bool) -> bool,
     // called when UiRender has gone through its commands: a style that collects something (text for one draw call) draws it. nil: nothing to do.
     render_end: proc(ctx: ^Context),
     // called before every draw command (the procs of the table and custom draws): a style that draws by the tags of a command sets itself up here (the default style:

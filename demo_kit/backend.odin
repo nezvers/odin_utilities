@@ -93,6 +93,9 @@ Backend :: struct {
     camera_end: proc(backend: ^Backend),
     clip_begin: proc(backend: ^Backend, rect: Rect),
     clip_end: proc(backend: ^Backend),
+    // optional (nil: not supported, `GroupBegin` answers false): what is drawn between the two is blended as one picture
+    group_begin: proc(backend: ^Backend, rect: Rect) -> bool,
+    group_end: proc(backend: ^Backend, opacity: f32),
 
     // the pixels of the frame that was drawn (RGBA 8 bits, top left first), made with `allocator`. nil: the backend cannot (headless).
     // Called after the demo drew and before the frame is presented.
@@ -280,6 +283,16 @@ ClipBegin :: proc(ctx: ^Context, rect: Rect) {
 
 ClipEnd :: proc(ctx: ^Context) {
     ctx.backend.clip_end(ctx.backend)
+}
+
+// Everything drawn until GroupEnd is blended as one picture with the opacity given there: what lies over something else hides it, however faint both are. `rect` holds all of it. Groups nest.
+// False: the backend cannot do it (headless), GroupEnd is not called then.
+GroupBegin :: proc(ctx: ^Context, rect: Rect) -> bool {
+    return ctx.backend.group_begin != nil && ctx.backend.group_begin(ctx.backend, rect)
+}
+
+GroupEnd :: proc(ctx: ^Context, opacity: f32) {
+    ctx.backend.group_end(ctx.backend, opacity)
 }
 
 SoundLoad :: proc(ctx: ^Context, bytes: []u8) -> Sound {
