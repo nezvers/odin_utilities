@@ -169,7 +169,7 @@ BuildStamp :: proc(build: Linux_Build) {
 @(test)
 test_the_fingerprint_follows_content_and_the_files_of_a_folder :: proc(t: ^testing.T) {
     folder: string = fmt.tprintf("%s/cross_dev_fingerprint_test_%d", temp_dir(), os.get_pid())
-    os.make_directory_all(folder)
+    testing.expect(t, os.make_directory(folder) == nil) // one level: make_directory_all fails on a phone
     defer os.remove_all(folder)
     a: string = fmt.tprintf("%s/a.odin", folder)
     b: string = fmt.tprintf("%s/b.odin", folder)
