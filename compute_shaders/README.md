@@ -27,6 +27,7 @@ and latency both count: a network wants sustained speed, an audio block wants a 
 | `gemv.odin` | a few rows (1 to 8) through a layer, bandwidth bound: coalesced weights, k cut over the grid, a second dispatch adds the chunks and applies bias and activation |
 | `recurrent.odin` | a GRU over a block of samples, many independent streams at once (one workgroup a stream), with its weight packing (f32 or f16) and f64 CPU reference |
 | `lstm.odin` | an LSTM over a block of samples, built like the GRU (shared weight packing, f32 or f16), with its f64 CPU reference |
+| `normalize.odin` | softmax, layer norm and RMS norm over the rows of a matrix (one workgroup a row, short rows share one), with the f64 reference |
 | `throughput.odin` | the throughput mode: jobs in flight on the ring, jobs a second and latency per job |
 | `compute_test.odin` | the tests (a chain and a ring against the CPU reference) |
 | `tool/wgpu_spike`, `tool/vulkan_spike` | the latency measurements behind the design |

@@ -21,6 +21,7 @@ main :: proc() {
     matmul := false
     network := false
     recurrent := false
+    norm := false
     any_case := false
     i := 1
     for i < len(os.args) {
@@ -41,6 +42,7 @@ main :: proc() {
         case "matmul": matmul, any_case = true, true
         case "network": network, any_case = true, true
         case "recurrent": recurrent, any_case = true, true
+        case "norm": norm, any_case = true, true
         case:
             fmt.eprintln("usage: measure [--runs N] [--sizes a,b,c] [reduce] [scan] [sort]")
             os.exit(2)
@@ -48,7 +50,7 @@ main :: proc() {
         i += 1
     }
     if !any_case { want = {true, true, true} }
-    if (realtime || throughput || matmul || network || recurrent) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
+    if (realtime || throughput || matmul || network || recurrent || norm) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
 
     d: compute.Device
     if !compute.DeviceInit(&d) {
@@ -67,6 +69,7 @@ main :: proc() {
     if realtime { measureRealtime(&d, p, runs) }
     if throughput { measureThroughput(&d, p, sk, runs) }
     if recurrent { measureRecurrent(&d, &timer, timed, runs); measureLstm(&d, &timer, timed, runs) }
+    if norm { measureNorm(&d, &timer, timed, runs) }
     if network { measureNetwork(&d, &timer, timed, runs) }
     if matmul { measureMatmul(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
@@ -604,5 +607,44 @@ measureLstm :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
                 delete(host); delete(packed)
             }
         }
+    }
+}
+
+// Softmax, layer norm and RMS norm over [rows][n]: one workgroup a row. GB/s counts the row once read and once written (the extra passes over a row
+// come from the cache), so it is the lower bound of the traffic; 448 GB/s is the PC's memory.
+measureNorm :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    k: compute.NormKernel
+    assert(compute.NormKernelInit(d, &k))
+    defer compute.NormKernelFinit(&k)
+    Shape :: struct { rows, n: int }
+    shapes := []Shape{{1, 1024}, {1, 4096}, {64, 64}, {64, 1024}, {256, 256}, {1024, 1024}, {4096, 1024}, {4096, 4096}, {16384, 64}}
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for sh in shapes {
+        bytes := sh.rows * sh.n * 4
+        x, _ := compute.BufferInit(d, u64(bytes))
+        gamma, _ := compute.BufferInit(d, u64(sh.n) * 4)
+        beta, _ := compute.BufferInit(d, u64(sh.n) * 4)
+        y, _ := compute.BufferInit(d, u64(bytes))
+        host := make([]f32, sh.rows * sh.n)
+        v: u32 = 88172645
+        for &e in host { v ~= v << 13; v ~= v >> 17; v ~= v << 5; e = f32(v % 2001) / 1000 - 1 }
+        compute.BufferWriteSlice(d, x, 0, host)
+        compute.BufferWriteSlice(d, gamma, 0, host[:sh.n])
+        compute.BufferWriteSlice(d, beta, 0, host[:sh.n])
+        for mode in compute.NormMode {
+            steps: [1]compute.Step
+            g: compute.Graph
+            nm: compute.Norm
+            compute.GraphInit(&g, steps[:])
+            assert(compute.NormInit(d, &nm, k, mode, x, gamma, beta, y, sh.rows, sh.n, mode != .Softmax) && compute.NormAdd(&g, nm))
+            compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
+            ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+            ms := timed ? gs.median : ws.median
+            fmt.printfln("[MEASURE] norm %v %d x %d: %s %.4f ms = %.0f GB/s (read and write once), wall %.3f ms", mode, sh.rows, sh.n, timed ? "GPU" : "wall", ms, f64(2 * bytes) / ms / 1e6, ws.median)
+            compute.NormFinit(&nm)
+        }
+        compute.BufferFinit(&x); compute.BufferFinit(&gamma); compute.BufferFinit(&beta); compute.BufferFinit(&y)
+        delete(host)
     }
 }
