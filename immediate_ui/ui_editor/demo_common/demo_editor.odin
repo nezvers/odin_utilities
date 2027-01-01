@@ -266,6 +266,17 @@ enabled :: proc(name: string) -> bool {
     return false
 }
 
+// The theme of the first section of the canvas
+sectionTheme :: proc() -> ui_default.Theme {
+    canvas: ^ui.Context = &state.editor.canvas
+    for &element in canvas.elements[:canvas.element_count] {
+        if element.decl.draw.section == 0 { continue }
+        theme, _ := ui_default.SectionTheme(canvas, element.decl.draw.section)
+        return theme^
+    }
+    return {}
+}
+
 selected :: proc(name: string) -> bool {
     node: int = editor_lib.SelectionNode(&state.editor)
     return node != editor_lib.NODE_NONE && state.editor.interpreter.document.nodes[node].name == name
@@ -679,6 +690,20 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return source("    if ui_default.UiThemed(ctx, CardTheme) {") && source("//ui:theme") && source("CardTheme :: proc(") && state.editor.theme_open && state.editor.project.draft.name == "CardTheme" && len(state.editor.problems) == 0
     }, "the section and its theme are made, and the theme is open"),
+    // a light card in the dark program
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.theme_shown.dark && text("The theme around it") }, "it has what is around it"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return text("Built in, light") }, "the built in ones are offered"),
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return sectionTheme() == ui_default.THEME_LIGHT && !state.editor.canvas_light && !state.editor.theme_shown.dark && !source("THEME_LIGHT") && enabled("Apply") }, "the card is light at once, and nothing is written"),
+    // no picture here: the panel says the folder the project is in
+    kit.ClickAt(&target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("    theme^ = ui_default.THEME_LIGHT") && sectionTheme() == ui_default.THEME_LIGHT && len(state.editor.problems) == 0 && !enabled("Apply") }, "it is in the source"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor_lib.EditorUndo(&state.editor) && !source("THEME_LIGHT") }, "and taken back"),
+    kit.Wait(3),
     kit.Tap(.ESCAPE),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.theme_open && selected("card") }, "back at the card"),
