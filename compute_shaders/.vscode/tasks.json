@@ -16,9 +16,21 @@
             }
         },
         {
+            "label": "Build wgpu Spike",
+            "type": "shell",
+            "command": "odin build tool/wgpu_spike -strict-style -vet -o:speed -out:${config:project_name}_wgpu_spike.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/wgpu_spike -strict-style -vet -o:speed -out:${config:project_name}_wgpu_spike.bin"
+            },
+            "osx": {
+                "command": "odin build tool/wgpu_spike -strict-style -vet -o:speed -out:${config:project_name}_wgpu_spike.bin"
+            }
+        },
+        {
             "label": "Check",
             "type": "shell",
-            "command": "odin check tool/references -strict-style -vet",
+            "command": "odin check tool/references -strict-style -vet && odin check tool/wgpu_spike -strict-style -vet",
             "group": "test"
         }
     ]
