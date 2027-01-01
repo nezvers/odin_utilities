@@ -58,6 +58,23 @@ AndroidLink :: proc(tools: []Tool, dir: string, serial := "") -> (link: Termux_L
     return link, device, ""
 }
 
+// The phone without Termux: adb and a ready phone only. What is native (an APK of a Karl2D demo, a page in Firefox) needs no more; `AndroidLink` is this plus Termux's ssh.
+AndroidLinkAdb :: proc(tools: []Tool, dir: string, serial := "") -> (link: Termux_Link, device: Android_Device, problem: string) {
+    adb_folder: string
+    for tool in tools {
+        if tool.id != "adb" { continue }
+        adb_folder, problem = ToolEnsure(tool, dir)
+        if problem != "" { return }
+    }
+    if adb_folder == "" { return {}, {}, "this system has no adb download" }
+    adb: string = fmt.tprintf("%s/adb", adb_folder)
+    when ODIN_OS == .Windows { adb = fmt.tprintf("%s.exe", adb) }
+    device, problem = AndroidPick(AndroidList(adb), serial)
+    if problem != "" { return }
+    if device.state != .READY { return {}, device, AndroidAdvice(device.state) }
+    return {adb = adb, serial = device.serial, dir = dir}, device, ""
+}
+
 // Builds the tests of one package for Linux ARM64, copies them to the phone, runs them with grun (time limit in seconds, the last 40 lines are kept) and removes the program again.
 // The compiler runs on a copy of Odin's root that has the ARM64 libraries (AndroidOdinRoot: stb, Box2D, Box3D), and the static libraries the package's sources need are linked
 // (NativeArchives, searched in that copy's vendor folder and the library folders of the checkout), so packages with vendor or C code are tried too.

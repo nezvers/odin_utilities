@@ -378,7 +378,7 @@ AndroidApkRun :: proc(adb: string, device: Android_Device, root, dir, program_fo
     shot: string = fmt.tprintf("%s/cross_dev_apk_%d.png", temp_dir(), os.get_pid())
     defer os.remove(shot)
     if !phoneShot(adb, device, shot) { return "no screenshot of the phone" }
-    colors, _, counted := PagePictureStats(shot, 64)
+    colors, counted := PictureColorsWhole(shot, 64)
     if keyboard && counted && colors >= 2 {
         // the touch demo with its text field: a tap shows the system keyboard, the field rises above it, typing arrives, Back hides it (the same check as the web page has)
         keyed, said := AndroidTouchKeyboard(adb, device, shot)
