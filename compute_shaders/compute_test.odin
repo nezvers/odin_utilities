@@ -88,3 +88,87 @@ test_device_chain_and_ring_match_the_cpu_reference :: proc(t: ^testing.T) {
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
+
+// Fills `data` with small pseudo random values (a fixed seed: the same numbers on every run).
+@(private = "file")
+testValues :: proc(data: []u32, seed: u32) {
+    x := seed
+    for &v in data {
+        x = x * 1664525 + 1013904223
+        v = (x >> 16) % 1000
+    }
+}
+
+@(test)
+test_device_reduce_and_scan_match_the_cpu_reference :: proc(t: ^testing.T) {
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    p: Primitives
+    testing.expect(t, PrimitivesInit(&d, &p))
+    defer PrimitivesFinit(&p)
+
+    // Around the block size (512), the second level (513 .. 262 144) and the third (262 145 up).
+    for n in ([]int{1, 2, 5, 511, 512, 513, 1000, 1024, 100_000, 262_144, 262_145, 1 << 22 + 7}) {
+        input, output: Buffer
+        ok: bool
+        input, ok = BufferInit(&d, u64(n) * 4); testing.expect(t, ok)
+        output, ok = BufferInit(&d, u64(n) * 4); testing.expect(t, ok)
+        host := make([]u32, n)
+        want := make([]u32, n)
+        testValues(host, u32(n))
+        ScanExclusiveCpu(host, want)
+        want_sum := ReduceCpu(host)
+        BufferWriteSlice(&d, input, 0, host)
+
+        red: Reduce
+        scan: Scan
+        testing.expect(t, ReduceInit(&d, &red, p, input, n))
+        testing.expect(t, ScanInit(&d, &scan, p, input, output, n))
+        steps: [2 * LEVELS_MAX + LEVELS_MAX]Step
+        g: Graph
+        GraphInit(&g, steps[:])
+        testing.expect(t, ReduceAdd(&g, red))
+        testing.expect(t, ScanAdd(&g, scan))
+
+        // One ring for the sum (one word) and one for the scan (n words), both on the same submission.
+        ring_sum, ring_scan: Ring
+        slots_sum, slots_scan: [1]Slot
+        testing.expect(t, RingInit(&d, &ring_sum, slots_sum[:], 4))
+        testing.expect(t, RingInit(&d, &ring_scan, slots_scan[:], u64(n) * 4))
+        _, submitted := RingSubmit(&ring_sum, g, ReduceResult(red), 4)
+        testing.expect(t, submitted)
+        _, submitted = RingSubmit(&ring_scan, {}, output, u64(n) * 4)
+        testing.expect(t, submitted)
+        slot, ready := RingPoll(&ring_sum, true)
+        testing.expect(t, ready)
+        got_sum := (cast([^]u32)raw_data(RingData(&ring_sum, slot)))[0]
+        testing.expectf(t, got_sum == want_sum, "n = %d: sum %d, want %d", n, got_sum, want_sum)
+        slot, ready = RingPoll(&ring_scan, true)
+        testing.expect(t, ready)
+        got := (cast([^]u32)raw_data(RingData(&ring_scan, slot)))[:n]
+        wrong := 0
+        first := -1
+        for i in 0 ..< n {
+            if got[i] != want[i] {
+                wrong += 1
+                if first < 0 { first = i }
+            }
+        }
+        testing.expectf(t, wrong == 0, "n = %d: %d scan values differ, the first at %d (got %d, want %d)", n, wrong, first, first >= 0 ? got[first] : 0, first >= 0 ? want[first] : 0)
+
+        RingFinit(&ring_sum)
+        RingFinit(&ring_scan)
+        ReduceFinit(&red)
+        ScanFinit(&scan)
+        BufferFinit(&input)
+        BufferFinit(&output)
+        delete(host)
+        delete(want)
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
