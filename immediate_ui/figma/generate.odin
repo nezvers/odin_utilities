@@ -217,6 +217,22 @@ alignText :: proc(align: Align, horizontal: bool) -> string {
     return ".LEFT" if horizontal else ".TOP"
 }
 
+// Where the lines of a frame that wraps are. They share the room (what the layout does by itself) only when every child fills its line, else the alignment of the children is the one of the lines too.
+@(private)
+linesText :: proc(node: Node) -> string {
+    if node.lines_between { return ".BETWEEN" }
+    frame: Node = node
+    fills: bool = true
+    for child in node.children { if child.visible && sizingOf(child, &frame, .VERTICAL) != .FILL { fills = false } }
+    if fills { return "" }
+    switch node.counter_align {
+    case .MIN, .SPACE_BETWEEN: return ".START"
+    case .CENTER: return ".CENTER"
+    case .MAX: return ".END"
+    }
+    return ".START"
+}
+
 @(private)
 layoutText :: proc(g: ^Generator, node: Node, parent: ^Node) -> string {
     builder: strings.Builder = strings.builder_make(context.temp_allocator)
@@ -233,7 +249,13 @@ layoutText :: proc(g: ^Generator, node: Node, parent: ^Node) -> string {
     if node.layout != .NONE && node.primary_align == .SPACE_BETWEEN { fmt.sbprintf(&builder, ", spread = .BETWEEN") }
     if node.wrap {
         fmt.sbprintf(&builder, ", wrap = true")
-        if node.line_spacing != node.spacing { warn(g, "%q: its lines are %v apart, as its children are, not %v", node.name, node.spacing, node.line_spacing) }
+        // (lines that are spread have no gap of their own in Figma)
+        line_gap: f32 = 0 if node.lines_between else node.line_spacing
+        if line_gap != node.spacing { fmt.sbprintf(&builder, ", line_gap = %v", line_gap if line_gap > 0 else -1) }
+        // a frame as high as its lines has no room to place them in
+        if sizingOf(node, parent, .VERTICAL) != .HUG {
+            if lines: string = linesText(node); lines != "" { fmt.sbprintf(&builder, ", align_lines = %s", lines) }
+        }
     }
     fmt.sbprintf(&builder, ", exact = true}}")
     return strings.to_string(builder)

@@ -43,6 +43,7 @@ A real run: `fixtures/login.json` -> `fixtures/generated/login/login.odin` (comm
 | frame / group / component / instance with a fill, stroke or corner radius, and every top level frame | `UiPanel` |
 | frame without a look | `UiRow` (horizontal) / `UiColumn` (vertical, and frames without auto layout) |
 | auto layout: direction, item spacing, padding, primary and counter alignment | `Layout.direction`, `gap`, `padding`, `align` (always `exact = true`: the design's zeros are zeros) |
+| a frame that wraps: the spacing and the place of its lines | `Layout.wrap`, `line_gap`, `align_lines` (spread when the design spaces them between, shared when every child fills its line, else where the counter alignment is) |
 | fixed / hug / fill (`layoutSizing*`, or in older files `layoutGrow`, `layoutAlign STRETCH`, `*AxisSizingMode`) | `Fixed(n)` / `Fit()` / `Grow()` |
 | text | `UiLabel` (wrap words when the text has a fixed width; alignment kept), `UiLabelColored` with `--text-colors` |
 | rectangle | an empty `UiPanel` of that size |
@@ -58,7 +59,7 @@ A widget is recognised by the letters at the start of the name (or, when none st
 ## Limits
 
 - Colors, fonts, shadows, images, vectors, ellipses and boolean operations are not carried over: the style of the ui library draws, the generator keeps the structure. Text colors only with `--text-colors`.
-- Free positions (frames without auto layout) are lost: the children are stacked in a column (warning). The lines of a frame that wraps are as far apart as its children (warning when the design says otherwise). Clipping, min and max sizes, constraints, rotation and effects are ignored.
+- Free positions (frames without auto layout) are lost: the children are stacked in a column (warning). Clipping, min and max sizes, constraints, rotation and effects are ignored.
 - Hidden layers are left out. Variables, styles and component variants are not read; an instance is its own tree.
 - One top level frame is one procedure; nested components are inlined, not turned into procedures of their own.
 

@@ -58,6 +58,31 @@ test_text_colors_and_the_frame_filter :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_the_lines_of_a_frame_that_wraps_are_where_the_design_has_them :: proc(t: ^testing.T) {
+    FILLS :: `"layoutSizingVertical": "FILL"`
+    FIXED :: `"layoutSizingVertical": "FIXED"`
+    for entry in ([]struct { frame: string, child: string, wanted: string }{
+        {FIXED + `, "counterAxisSpacing": 4`, FIXED, "wrap = true, align_lines = .START, exact"},
+        {FIXED + `, "counterAxisSpacing": 12, "counterAxisAlignItems": "CENTER"`, FIXED, "wrap = true, line_gap = 12, align_lines = .CENTER, exact"},
+        {FIXED + `, "counterAxisSpacing": 4, "counterAxisAlignItems": "MAX"`, FIXED, "wrap = true, align_lines = .END, exact"},
+        {FIXED + `, "counterAxisSpacing": 12, "counterAxisAlignContent": "SPACE_BETWEEN"`, FIXED, "wrap = true, line_gap = -1, align_lines = .BETWEEN, exact"},
+        {FIXED, FIXED, "wrap = true, line_gap = -1, align_lines = .START, exact"},
+        // children that fill their line stretch the lines, and a frame as high as they are has no room for them
+        {FIXED + `, "counterAxisSpacing": 4, "counterAxisAlignContent": "AUTO"`, FILLS, "wrap = true, exact"},
+        {`"layoutSizingVertical": "HUG", "counterAxisSpacing": 4, "counterAxisAlignItems": "MAX"`, FIXED, "wrap = true, exact"},
+    }) {
+        text: string = strings.concatenate({`{"document": {"id": "0:0", "type": "DOCUMENT", "children": [{"id": "0:1", "type": "CANVAS", "children": [{"id": "1:2", "name": "Bar", "type": "FRAME", "layoutMode": "HORIZONTAL",
+            "layoutWrap": "WRAP", "itemSpacing": 4, "layoutSizingHorizontal": "FIXED", "absoluteBoundingBox": {"width": 200, "height": 90}, `, entry.frame, `, "children": [{"id": "1:3", "name": "Box", "type": "RECTANGLE",
+            "layoutSizingHorizontal": "FIXED", `, entry.child, `, "absoluteBoundingBox": {"width": 120, "height": 20}}]}]}]}}`}, context.temp_allocator)
+        document, parsed := Parse(transmute([]u8)text, context.temp_allocator)
+        testing.expect(t, parsed)
+        source, warnings := Generate(document, {}, context.temp_allocator)
+        testing.expectf(t, strings.contains(source, entry.wanted), "%s: %s", entry.frame, source)
+        testing.expect_value(t, len(warnings), 0)
+    }
+}
+
+@(test)
 test_a_nodes_answer_and_an_old_file_without_layout_sizing :: proc(t: ^testing.T) {
     text := `{"nodes": {"1:2": {"document": {"id": "1:2", "name": "Bar", "type": "FRAME", "layoutMode": "HORIZONTAL", "primaryAxisSizingMode": "AUTO", "counterAxisSizingMode": "FIXED",
         "primaryAxisAlignItems": "SPACE_BETWEEN", "layoutWrap": "WRAP", "itemSpacing": 4, "counterAxisSpacing": 6, "absoluteBoundingBox": {"width": 200, "height": 40},
@@ -65,8 +90,8 @@ test_a_nodes_answer_and_an_old_file_without_layout_sizing :: proc(t: ^testing.T)
     document, parsed := Parse(transmute([]u8)text, context.temp_allocator)
     testing.expect(t, parsed)
     source, warnings := Generate(document, {}, context.temp_allocator)
-    testing.expect(t, strings.contains(source, "direction = .LEFT_TO_RIGHT, spread = .BETWEEN, wrap = true"), source)
-    testing.expect(t, len(warnings) == 1 && strings.contains(warnings[0], "not 6"), "lines with a room of their own")
+    testing.expect(t, strings.contains(source, "direction = .LEFT_TO_RIGHT, spread = .BETWEEN, wrap = true, line_gap = 6, exact = true"), source)
+    testing.expect(t, len(warnings) == 0, "lines with a room of their own")
     testing.expect(t, strings.contains(source, "Bar :: proc(c: ^ui.Context)"), "no state struct without widgets")
     testing.expect(t, strings.contains(source, `size = ui.Size{width = ui.Fit(), height = ui.Fixed(40)}`), "automatic length along the layout")
     testing.expect(t, strings.contains(source, `size = ui.Size{width = ui.Grow(), height = ui.Grow()}`), "layoutGrow and STRETCH of old files")
