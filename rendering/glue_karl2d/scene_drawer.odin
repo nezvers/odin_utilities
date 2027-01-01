@@ -14,6 +14,7 @@ package render_karl2d
 // (`SceneInputs.models`, scene_models.odin), and the caller draws its own things after the opaque and after the transparent shapes
 // (`SceneInputs.hook`).
 
+import "core:fmt"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -150,6 +151,9 @@ SceneDrawer :: struct {
     tone:        ToneMap,                            // the float scene target and the tone map pass (not in a browser: per fragment there)
     tone_used:   bool,                                  // the last SceneDraw went through it
     msaa_used:   bool,                                  // and its float target was multisampled
+    govern:      bool,                                  // a frame over GOVERN_MS is made cheaper (Android: see `govern` below)
+    govern_level: int,                                  // 0: as asked, 1: without MSAA, 2: without MSAA and without the occlusion
+    govern_frames: int,
     prepass_used: bool,                                 // and the rasterized opaque shapes went depth only into its samples first
     model_shader: k2.R3d_Shader,                        // the models' shading (KIND_MODEL) and their depth (R_DEPTH_ONLY)
     model_depth:  k2.R3d_Shader,
@@ -162,6 +166,7 @@ SceneDrawer :: struct {
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
 SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
+    r.govern = ODIN_PLATFORM_SUBTARGET == .Android
     text: string = SHAPES_KARL2D_GLSL
     at: int = strings.index(text, SHAPES_MARKER)
     assert(at >= 0)
@@ -564,9 +569,35 @@ LIGHT_TILES_FLIP :: k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == 
 
 // Draws the scene of `inputs` into the drawer's render texture of `width` x `height` (made again when the size changes) over `background`
 // and answers its texture (row 0 on top).
+// A phone's GPU runs a frame of one job: the Mali-T830 of the test phone took 230 to 690 ms for the occlusion on a multisampled scene (9 ms without
+// either), and the kernel driver of that phone restarted the whole phone when the program was killed while such a job ran (2027-01-01). So on Android every
+// GOVERN_EVERY frames a frame is timed between two GPU waits, and one over GOVERN_MS takes a step down for good: no MSAA, then no occlusion.
+GOVERN_EVERY :: 16
+GOVERN_MS :: 50.0
+
 SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, background: k2.Color) -> ^k2.Texture {
     TargetFit(&r.target, width, height, .RGBA_8_Norm)
     frame: rscene.Frame = inputs.frame
+    governed: bool
+    govern_start: time.Tick
+    if r.govern {
+        if r.govern_level >= 1 { frame.msaa = false }
+        if r.govern_level >= 2 { frame.ao = false }
+        r.govern_frames += 1
+        if r.govern_level < 2 && r.govern_frames > 2 * GOVERN_EVERY && r.govern_frames % GOVERN_EVERY == 0 && (frame.msaa || frame.ao) {
+            GpuWait(&r.probe)
+            govern_start = time.tick_now()
+            governed = true
+        }
+    }
+    defer if governed {
+        GpuWait(&r.probe)
+        ms: f64 = time.duration_milliseconds(time.tick_since(govern_start))
+        if ms > GOVERN_MS {
+            r.govern_level += 1
+            fmt.eprintfln("the 3D scene took %.0f ms on this GPU: %v", ms, "no MSAA from now on" if r.govern_level == 1 else "no occlusion from now on")
+        }
+    }
     scene: ^rscene.Scene = inputs.scene
     if r.ibl == {} || r.ibl_version != frame.ibl_version {
         if r.ibl == {} { r.ibl = k2.create_texture(rscene.SKY_WIDTH, rscene.SKY_HEIGHT, .RGBA_32_Float) }
