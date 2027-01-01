@@ -236,6 +236,27 @@ measureThroughput :: proc(d: ^compute.Device, p: compute.Primitives, sk: compute
                 compute.RingFinit(&ring)
             }
         }
+        // The batcher: jobs collected while the GPU is busy, a lone job goes at once. `outstanding` is how many jobs the caller has waiting.
+        if w != .Sort_1M {
+            for max_jobs in ([]int{16, 64}) {
+                for outstanding in ([]int{1, 4, 16, 64}) {
+                    ring: compute.Ring
+                    slots: [2]compute.Slot
+                    assert(compute.RingInit(d, &ring, slots[:], bytes * u64(max_jobs)))
+                    bsteps := make([]compute.Step, max_jobs * 16)
+                    bt: compute.Batcher
+                    compute.BatcherInit(&bt, &ring, bsteps, bytes, max_jobs, 0.5)
+                    njobs := max(jobs, 1000)
+                    lat := make([]f64, njobs)
+                    for _ in 0 ..< 5 { compute.BatcherRun(&bt, g, source, 64, outstanding, lat) }
+                    r := compute.BatcherRun(&bt, g, source, njobs, outstanding, lat)
+                    fmt.printfln("[MEASURE] batcher %v, up to %d jobs, %d outstanding: %.0f jobs/s (%.3f ms a job), latency median %.3f p99 %.3f ms; efficiency %.2f",
+                        w, max_jobs, outstanding, r.jobs_per_s, 1000 / r.jobs_per_s, r.latency.median, r.latency.p99, alone > 0 ? r.jobs_per_s * alone / 1000 : 0)
+                    delete(lat); delete(bsteps)
+                    compute.RingFinit(&ring)
+                }
+            }
+        }
         delete(latencies); delete(wall); delete(gpu)
         compute.ScanFinit(&scan); compute.SortPairsFinit(&sort); compute.FftFinit(&fft)
         compute.BufferFinit(&a); compute.BufferFinit(&b)

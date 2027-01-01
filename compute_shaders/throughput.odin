@@ -41,3 +41,36 @@ ThroughputRun :: proc(ring: ^Ring, g: Graph, source: Buffer, bytes: u64, jobs: i
     result.latency = StatsOf(latencies[:jobs])
     return
 }
+
+// The throughput test through a `Batcher`: `jobs` jobs of `g` (result `source`), at most `outstanding` added and not yet back at a time (the
+// caller's own concurrency: a game's systems, audio blocks, requests). Latency is from the add to the batch's result in memory.
+BatcherRun :: proc(b: ^Batcher, g: Graph, source: Buffer, jobs: int, outstanding: int, latencies: []f64) -> (result: ThroughputResult) {
+    STARTS :: BATCH_JOBS_MAX * (IN_FLIGHT_MAX + 1)
+    assert(outstanding >= 1 && outstanding <= STARTS && len(latencies) >= jobs && jobs > 0 && b.count == 0 && b.ring.in_use == 0)
+    starts: [STARTS]time.Tick
+    base := b.next_job
+    added, done: int
+    begin := time.tick_now()
+    for done < jobs {
+        for added < jobs && added - done < outstanding {
+            job, ok := BatcherAdd(b, g, source)
+            if !ok { break }
+            starts[(job - base) % STARTS] = time.tick_now()
+            added += 1
+        }
+        BatcherPump(b)
+        slot, batch, _, ready := BatcherPoll(b, false)
+        if !ready { continue }
+        now := time.tick_now()
+        for j in batch.first ..< batch.first + batch.count {
+            latencies[j - base] = f64(time.tick_diff(starts[(j - base) % STARTS], now)) / 1e6
+        }
+        BatcherRelease(b, slot)
+        done += batch.count
+    }
+    result.jobs = jobs
+    result.total_ms = f64(time.tick_since(begin)) / 1e6
+    result.jobs_per_s = f64(jobs) / (result.total_ms / 1000)
+    result.latency = StatsOf(latencies[:jobs])
+    return
+}

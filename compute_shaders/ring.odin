@@ -49,19 +49,29 @@ RingFinit :: proc(r: ^Ring) {
 
 // Runs `g`, then copies the first `bytes` of `source` into a slot. Returns the slot, or false when every slot is in use.
 RingSubmit :: proc(r: ^Ring, g: Graph, source: Buffer, bytes: u64) -> (slot: int, ok: bool) {
-    assert(bytes <= r.size && bytes <= source.size && bytes % 4 == 0)
+    one := [1]Buffer{source}
+    return RingSubmitMany(r, g, one[:], bytes)
+}
+
+// As `RingSubmit` with one copy per source: the first `bytes` of `sources[i]` land at `i * bytes` of the slot (the `Batcher` does this, one result per job).
+RingSubmitMany :: proc(r: ^Ring, g: Graph, sources: []Buffer, bytes: u64) -> (slot: int, ok: bool) {
+    total := bytes * u64(len(sources))
+    assert(len(sources) > 0 && total <= r.size && bytes % 4 == 0)
     if r.in_use == len(r.slots) { return -1, false }
     slot = r.submit
     s := &r.slots[slot]
-    s.state, s.bytes = .In_Flight, bytes
+    s.state, s.bytes = .In_Flight, total
     encoder := wgpu.DeviceCreateCommandEncoder(r.device.device)
     graphEncode(encoder, g)
-    wgpu.CommandEncoderCopyBufferToBuffer(encoder, source.handle, 0, s.staging, 0, bytes)
+    for src, i in sources {
+        assert(bytes <= src.size)
+        wgpu.CommandEncoderCopyBufferToBuffer(encoder, src.handle, 0, s.staging, u64(i) * bytes, bytes)
+    }
     cb := wgpu.CommandEncoderFinish(encoder)
     wgpu.QueueSubmit(r.device.queue, {cb})
     wgpu.CommandBufferRelease(cb)
     wgpu.CommandEncoderRelease(encoder)
-    wgpu.BufferMapAsync(s.staging, {.Read}, 0, uint(bytes), {mode = .AllowSpontaneos, callback = onMap, userdata1 = s})
+    wgpu.BufferMapAsync(s.staging, {.Read}, 0, uint(total), {mode = .AllowSpontaneos, callback = onMap, userdata1 = s})
     r.submit = (r.submit + 1) % len(r.slots)
     r.in_use += 1
     return slot, true

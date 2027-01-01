@@ -462,3 +462,78 @@ test_device_throughput_run_finishes_every_job :: proc(t: ^testing.T) {
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
+
+@(test)
+test_device_batcher_returns_each_jobs_own_result :: proc(t: ^testing.T) {
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    p: Primitives
+    testing.expect(t, PrimitivesInit(&d, &p))
+    defer PrimitivesFinit(&p)
+    // Two jobs that differ: the exclusive scan of ones ends in 1023, of twos in 2046.
+    inputs, outputs: [2]Buffer
+    scans: [2]Scan
+    graphs: [2]Graph
+    storage: [2][2 * LEVELS_MAX]Step
+    fill: [1024]u32
+    for i in 0 ..< 2 {
+        inputs[i], _ = BufferInit(&d, 1024 * 4)
+        outputs[i], _ = BufferInit(&d, 1024 * 4)
+        for &v in fill { v = u32(i + 1) }
+        BufferWriteSlice(&d, inputs[i], 0, fill[:])
+        testing.expect(t, ScanInit(&d, &scans[i], p, inputs[i], outputs[i], 1024))
+        GraphInit(&graphs[i], storage[i][:])
+        testing.expect(t, ScanAdd(&graphs[i], scans[i]))
+    }
+    defer for i in 0 ..< 2 { ScanFinit(&scans[i]); BufferFinit(&inputs[i]); BufferFinit(&outputs[i]) }
+    ring: Ring
+    slots: [2]Slot
+    testing.expect(t, RingInit(&d, &ring, slots[:], 4 * 1024 * 4))
+    defer RingFinit(&ring)
+    steps: [4 * 2 * LEVELS_MAX]Step
+    b: Batcher
+    BatcherInit(&b, &ring, steps[:], 1024 * 4, 4, 1000)
+
+    // Idle GPU: a lone job goes at once, and a fifth job does not fit a batch of four.
+    for i in 0 ..< 5 {
+        _, ok := BatcherAdd(&b, graphs[i % 2], outputs[i % 2])
+        testing.expect_value(t, ok, i < 4)
+    }
+    testing.expect(t, BatcherPump(&b))
+    slot, batch, data, ready := BatcherPoll(&b, true)
+    testing.expect(t, ready)
+    testing.expect_value(t, batch, Batch{0, 4})
+    got := (cast([^]u32)raw_data(data))[:4 * 1024]
+    for j in 0 ..< 4 {
+        testing.expect_value(t, got[j * 1024 + 1023], u32(1023 * (j % 2 + 1)))
+    }
+    BatcherRelease(&b, slot)
+
+    // Busy GPU: a second batch waits for the budget (1 s here) unless it is full.
+    _, _ = BatcherAdd(&b, graphs[0], outputs[0])
+    testing.expect(t, BatcherPump(&b)) // idle: goes at once
+    _, _ = BatcherAdd(&b, graphs[1], outputs[1])
+    testing.expect(t, !BatcherPump(&b))
+    slot, _, _, ready = BatcherPoll(&b, true)
+    testing.expect(t, ready)
+    BatcherRelease(&b, slot)
+    testing.expect(t, BatcherPump(&b)) // idle again
+    slot, batch, data, ready = BatcherPoll(&b, true)
+    testing.expect_value(t, batch, Batch{5, 1})
+    testing.expect_value(t, (cast([^]u32)raw_data(data))[1023], 2046)
+    BatcherRelease(&b, slot)
+
+    latencies: [200]f64
+    for copies in ([]int{1, 2, 4}) {
+        r := BatcherRun(&b, graphs[0], outputs[0], 200, copies * 4, latencies[:])
+        testing.expect_value(t, r.latency.count, 200)
+        testing.expect_value(t, ring.in_use, 0)
+        testing.expect(t, r.jobs_per_s > 0 && r.latency.min > 0)
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
