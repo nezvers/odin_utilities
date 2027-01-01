@@ -22,13 +22,13 @@ REFERENCES :: [?]Reference{
     {"onnxruntime", "https://github.com/microsoft/onnxruntime.git", {"onnxruntime/core/providers/webgpu", "onnxruntime/contrib_ops/webgpu"}, "WGSL matmul, GEMV, subgroup matrix templates, shader and buffer management, MIT"},
     {"VkFFT", "https://github.com/DTolm/VkFFT.git", {}, "the portable FFT generator (Stockham, Bluestein), MIT"},
     {"wgpu_sort", "https://github.com/KeKsBoTer/wgpu_sort.git", {}, "a WGSL radix sort with key and value, BSD-2"},
-    {"vello", "https://github.com/linebender/vello.git", {"vello_shaders", "vello_gpu_shaders", "doc"}, "WGSL reduce and scan kernels that run on any WebGPU, Apache-2.0 or MIT"},
+    {"vello", "https://github.com/linebender/vello.git", {"research/vello_shaders", "vello_gpu_shaders"}, "WGSL reduce and scan kernels that run on any WebGPU, Apache-2.0 or MIT"},
     {"ncnn", "https://github.com/Tencent/ncnn.git", {"src/layer/vulkan/shader"}, "per layer Vulkan kernels: convolution, depthwise, fused activations, BSD-3"},
     {"RTNeural", "https://github.com/jatinchowdhury18/RTNeural.git", {}, "the CPU latency baseline for small real time audio models, BSD-3"},
     {"kompute", "https://github.com/KomputeProject/kompute.git", {"src", "examples", "docs"}, "the smallest buffer, kernel and sequence API of a compute layer, Apache-2.0"},
     {"GPUSorting", "https://github.com/b0nes164/GPUSorting.git", {}, "OneSweep and reduce then scan radix sort with decoupled look back in HLSL, MIT (not bb_segsort, LGPL)"},
     {"webgpu-samples", "https://github.com/webgpu/webgpu-samples.git", {"sample/bitonicSort", "sample/timestampQuery", "sample/visionTransformer", "sample/imageBlur"}, "WGSL compute samples, timestamp queries, a transformer, BSD-3"},
-    {"mesa_radix_sort", "https://gitlab.freedesktop.org/mesa/mesa.git", {"src/vulkan/runtime/radix_sort"}, "the subgroup radix sort of Google's Fuchsia compute library, tuned per GPU, MIT"},
+    {"mesa_radix_sort", "https://fuchsia.googlesource.com/third_party/mesa", {"src/vulkan/runtime/radix_sort"}, "the subgroup radix sort of Google's Fuchsia compute library, tuned per GPU (Fuchsia's mirror of Mesa; upstream Mesa no longer has the folder), MIT"},
     {"wgpu", "https://github.com/gfx-rs/wgpu.git", {"naga", "examples/features/src"}, "Naga (WGSL, SPIR-V, HLSL, MSL, GLSL translation) and the compute examples, MIT or Apache-2.0"},
 }
 
