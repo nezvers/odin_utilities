@@ -97,7 +97,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] toolchain [--setup] [--accept-licenses]|apk <karl2d program folder> [--keyboard] [build arguments]|release-key --keystore <file> [--alias <name>] [--dname <DN>]|aab <karl2d program folder> --keystore <file> [--alias <name>] [build arguments]|status|monitor [seconds] [interval]|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | fetch <tool> | android [--serial <serial>] toolchain [--setup] [--accept-licenses]|apk <karl2d program folder> [--keyboard|--script] [build arguments]|release-key --keystore <file> [--alias <name>] [--dname <DN>]|aab <karl2d program folder> --keystore <file> [--alias <name>] [build arguments]|status|monitor [seconds] [interval]|termux-install|firefox-install|page-check <built page folder> [picture.png]|termux-setup|termux-boot|x11-install|x11-check|native-libs|demo <package> [--script] [seconds]|test <package> ...|run <command in Termux>|put <local> <termux path>|shell <command>|push <local> <phone>|pull <phone> <local> | desktop [--check] | linux-build [--arch amd64|arm64] <package> [out folder] | linux-test [--arch amd64|arm64] [--verbose] <package> ... | linux-arm-root [folder] | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -195,14 +195,15 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         // `--keyboard` runs the keyboard check of the touch demo (build it with -define:DEMO_FIRST=touch: further arguments go to the build)
         if len(rest) < 2 { usage() }
         keyboard: bool
+        script_seconds: int
         extra: [dynamic]string
         extra.allocator = context.temp_allocator
         for argument in rest[2:] {
-            if argument == "--keyboard" { keyboard = true } else { append(&extra, argument) }
+            if argument == "--keyboard" { keyboard = true } else if argument == "--script" { script_seconds = 600 } else { append(&extra, argument) }
         }
         root: string = strings.trim_suffix(strings.trim_suffix(#directory, "/"), "\\")
         root, _ = filepath.abs(fmt.tprintf("%s/../../..", root), context.temp_allocator)
-        if failed := cross.AndroidApkRun(adb, device, root, dir, rest[1], &out, extra[:], keyboard); failed != "" {
+        if failed := cross.AndroidApkRun(adb, device, root, dir, rest[1], &out, extra[:], keyboard, script_seconds); failed != "" {
             fmt.print(strings.to_string(out))
             fmt.eprintln(failed)
             return 1

@@ -53,6 +53,7 @@ FIRA_CODE :: #load("../../assets/fonts/FiraCode-Regular.ttf")
 
 Run :: proc(title: string, demos: []kit.Demo, width: int = 1280, height: int = 720, options: karl2d.Init_Options = {window_mode = .Windowed_Resizable}) {
     kit.CloseOwnConsole()
+    when kit.DEMO_TEST { stdioToLog() }
     run_options: karl2d.Init_Options = options
     // reading the screen back is a function of the 3D layer of the fork, which needs the depth buffer
     when kit.DEMO_CAPTURE { run_options.depth_test = true }
