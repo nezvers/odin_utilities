@@ -14,15 +14,16 @@ import ui_rich "../rich"
 //
 //     UiWhatsNew(&ctx, "What is new", &open, releases[:], unseen = WhatsNewUnseen(releases[:], last_seen_version))
 //
-// Limits: one row of buttons (they do not wrap), texts wrap by words in a fixed width, one icon in a confirm and in the about window (no pictures, no icons on the buttons; a program that wants more uses `UiModal` itself), the
+// Limits: one row of buttons (they do not wrap), texts wrap by words in a fixed width, one icon in a confirm and in the about window (no pictures; a program that wants more uses `UiModal` itself), the Close buttons have no icon, the
 //     welcome screen shows at most WELCOME_RECENT (8) recent entries, preferences has no search and no "apply" (the program applies what the controls change at once), the progress dialog
 //     has one bar and one message, the what is new window shows releases newest first as markdown (no images, no "do not show again": the program keeps what version was seen).
 
 WELCOME_RECENT :: 8
 
 // The window with a question: a title (the name of the window, the text before "##"), a message and a row of buttons on the right. The index of the button that was clicked, -1 for none; the
-// window closes with a click. `danger`: the index of a button that is drawn as the destructive one (-1 for none). `icon`: a picture beside the message (a warning, a question).
-UiConfirm :: proc(ctx: ^ui.Context, name: string, open: ^bool, message: string, buttons: []string, width: f32 = 380, danger: int = -1, icon: ui.Icon = .NONE) -> (clicked: int) {
+// window closes with a click. `danger`: the index of a button that is drawn as the destructive one (-1 for none). `icon`: a picture beside the message (a warning, a question). `icons`: the
+// pictures on the buttons, in their order (NONE for one without); a shorter list leaves the last buttons without.
+UiConfirm :: proc(ctx: ^ui.Context, name: string, open: ^bool, message: string, buttons: []string, width: f32 = 380, danger: int = -1, icon: ui.Icon = .NONE, icons: []ui.Icon = nil) -> (clicked: int) {
     clicked = -1
     if ui.UiModal(ctx, name, open, {ui.Fixed(width), {}}) {
         ui.UiTitle(ctx, ui.IdSplitName(name))
@@ -38,14 +39,15 @@ UiConfirm :: proc(ctx: ^ui.Context, name: string, open: ^bool, message: string, 
         if ui.UiRow(ctx, {gap = 8, size = {ui.Grow(), {}}}) {
             ui.UiSpacer(ctx)
             for label, i in buttons {
+                picture: ui.Icon = icons[i] if i < len(icons) else .NONE
                 if i == danger {
                     if ui.UiTagged(ctx, "danger") {
-                        if ui.UiButton(ctx, label) { clicked = i }
+                        if ui.UiButton(ctx, label, icon = picture) { clicked = i }
                     }
                 } else if i < len(buttons) - 1 || len(buttons) == 1 {
-                    if ui.UiButton(ctx, label) { clicked = i }
+                    if ui.UiButton(ctx, label, icon = picture) { clicked = i }
                 } else if ui.UiTagged(ctx, "outline") {
-                    if ui.UiButton(ctx, label) { clicked = i }
+                    if ui.UiButton(ctx, label, icon = picture) { clicked = i }
                 }
             }
         }
@@ -95,15 +97,15 @@ WelcomeInfo :: struct {
 }
 
 // The welcome screen: the headline, the actions as buttons and the recent files as a list. Returns the action that was clicked and the recent file that was clicked (-1 for none); the window
-// closes on either.
-UiWelcome :: proc(ctx: ^ui.Context, name: string, open: ^bool, info: WelcomeInfo, width: f32 = 460) -> (action: int, recent: int) {
+// closes on either. `icons`: the pictures on the action buttons, in their order, as in UiConfirm.
+UiWelcome :: proc(ctx: ^ui.Context, name: string, open: ^bool, info: WelcomeInfo, width: f32 = 460, icons: []ui.Icon = nil) -> (action: int, recent: int) {
     action, recent = -1, -1
     if ui.UiModal(ctx, name, open, {ui.Fixed(width), {}}) {
         ui.UiTitle(ctx, info.headline, 1.8)
         if info.tagline != "" { ui.UiLabelDim(ctx, info.tagline, .WORDS) }
         if ui.UiRow(ctx, {gap = 8}) {
             for label, i in info.actions {
-                if ui.UiButton(ctx, label) { action = i }
+                if ui.UiButton(ctx, label, icon = icons[i] if i < len(icons) else .NONE) { action = i }
             }
         }
         if len(info.recent) > 0 {
@@ -125,14 +127,14 @@ UiWelcome :: proc(ctx: ^ui.Context, name: string, open: ^bool, info: WelcomeInfo
 
 // A window that shows how far a job is: `fraction` 0 .. 1 of the bar, a message above it and a Cancel button (`cancel_label` "" has none). True in the frame Cancel was clicked: the program
 // stops the job and closes the window (`open` is not changed, the job decides).
-UiProgressDialog :: proc(ctx: ^ui.Context, name: string, open: ^bool, message: string, fraction: f32, cancel_label: string = "Cancel", width: f32 = 380) -> (cancelled: bool) {
+UiProgressDialog :: proc(ctx: ^ui.Context, name: string, open: ^bool, message: string, fraction: f32, cancel_label: string = "Cancel", width: f32 = 380, cancel_icon: ui.Icon = .NONE) -> (cancelled: bool) {
     if ui.UiModal(ctx, name, open, {ui.Fixed(width), {}}) {
         ui.UiTitle(ctx, ui.IdSplitName(name))
         ui.UiLabel(ctx, message, .WORDS)
         ui.UiProgress(ctx, "##bar", clamp(fraction, 0, 1), 0, 1, {ui.Grow(), {}}, "%.0f")
         if ui.UiRow(ctx, {size = {ui.Grow(), {}}}) {
             ui.UiSpacer(ctx)
-            if cancel_label != "" && ui.UiButton(ctx, cancel_label) { cancelled = true }
+            if cancel_label != "" && ui.UiButton(ctx, cancel_label, icon = cancel_icon) { cancelled = true }
         }
     }
     return

@@ -223,6 +223,68 @@ L :: proc(ctx: ^ui.Context, s: ^S) {
 }
 `
 
+// The pictures on the buttons come from the list of the call; one the editor cannot read is said and leaves the others
+@(test)
+test_the_icons_of_the_buttons_of_a_window :: proc(t: ^testing.T) {
+    shown :: proc(t: ^testing.T, icons: string) -> (pictures: [2]ui.Icon, problem: string) {
+        source, _ := strings.replace(WINDOWS, `{"Yes", "No"}`, fmt.tprintf(`{{"Yes", "No"}}, icons = %s`, icons), 1, context.temp_allocator)
+        project: Project
+        defer ProjectFree(&project)
+        ProjectAdd(&project, "p.odin", source)
+        interpreter: Interpreter
+        testing.expect(t, InterpreterInit(&interpreter, &project, "L"))
+        defer InterpreterFree(&interpreter)
+        SampleMake(&interpreter)
+        StateSet(&interpreter, "sure", true)
+        bench: ^FamilyBench = familyBenchMake()
+        defer free(bench)
+        for _ in 0 ..< 2 {
+            ui.UiBegin(&bench.ctx, {}, 0.1, {800, 600}, &bench.style)
+            InterpreterRun(&interpreter, &bench.ctx)
+            ui.UiEnd(&bench.ctx)
+        }
+        for name, i in ([]string{"Yes", "No"}) {
+            button, found := ui.UiElementRect(&bench.ctx, ui.UiIdPath("box", "Sure?", name))
+            testing.expect(t, found, name)
+            for &element in bench.ctx.elements[:bench.ctx.element_count] {
+                if element.is_text || element.decl.draw.kind != .PART_ICON || !ui.RectContains(button, {element.rect.x + 1, element.rect.y + 1}) { continue }
+                pictures[i] = element.decl.draw.icon
+            }
+        }
+        return pictures, strings.clone(interpreter.problem, context.temp_allocator)
+    }
+    pictures, problem := shown(t, "{.CHECK, .CLOSE}")
+    testing.expect_value(t, pictures, [2]ui.Icon{.CHECK, .CLOSE})
+    testing.expect_value(t, problem, "")
+    pictures, problem = shown(t, "{.FILE}")
+    testing.expect_value(t, pictures, [2]ui.Icon{.FILE, .NONE})
+    testing.expect_value(t, problem, "")
+    pictures, problem = shown(t, "{MINE, .CLOSE}")
+    testing.expect_value(t, pictures, [2]ui.Icon{.NONE, .CLOSE})
+    testing.expect_value(t, problem, "MINE")
+}
+
+// The rows of the icons are those of the buttons, wherever the call has them
+@(test)
+test_the_buttons_of_a_window_are_known :: proc(t: ^testing.T) {
+    source, _ := strings.replace(WINDOWS, `s.clicked = ui_picker.UiConfirm(ctx, "Sure?", &s.sure, "Words", {"Yes", "No"})`, `ui_picker.UiWelcome(ctx, "Hello", &s.sure, {headline = "P", actions = {"New", "Open...", "Import"}})`, 1, context.temp_allocator)
+    for text, i in ([]string{WINDOWS, source}) {
+        editor: ^Editor = new(Editor)
+        defer free(editor)
+        defer ProjectFree(&editor.project)
+        document: ^Document = ProjectAdd(&editor.project, "p.odin", text)
+        testing.expect(t, InterpreterInit(&editor.interpreter, &editor.project, "L"))
+        defer InterpreterFree(&editor.interpreter)
+        box: int = NodePath(document, LayoutFind(document, "L"), "box")
+        buttons: []string = buttonsOf(editor, &document.nodes[document.nodes[document.nodes[box].first_child].next])
+        wanted: []string = {"New", "Open...", "Import"} if i == 1 else {"Yes", "No"}
+        if !testing.expect_value(t, len(buttons), len(wanted)) { continue }
+        for button, k in buttons { testing.expect_value(t, button, wanted[k]) }
+    }
+    testing.expect_value(t, shortened("Don't save", ICON_LABEL_MOST), "Don't save")
+    testing.expect_value(t, shortened("Save all and quit", ICON_LABEL_MOST), "Save all and...")
+}
+
 // A closed window is shown while it is selected, or something in it, and the state stays; what it is over can be picked beside it
 @(test)
 test_a_closed_window_is_shown_while_it_is_selected :: proc(t: ^testing.T) {

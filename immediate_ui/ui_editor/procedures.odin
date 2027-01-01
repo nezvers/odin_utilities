@@ -277,6 +277,23 @@ argumentTexts :: proc(call: ^Call, position: int, name: string) -> []string {
     return textsOf(call, expression, name) if expression != nil else nil
 }
 
+// The pictures of a row of buttons, a literal. One that only the program knows (an icon of its own) is not drawn, and the editor says so.
+@(private)
+argumentIcons :: proc(call: ^Call, position: int, name: string) -> []ui.Icon {
+    expression: ^ast.Expr = ArgumentFind(call.node.call, position, name)
+    if expression == nil || lastName(expression) == "nil" { return nil }
+    literal, is_literal := expression.derived_expr.(^ast.Comp_Lit)
+    if !is_literal {
+        problemSay(call.interpreter, SpanText(call.interpreter.now, spanOf(expression.expr_base)))
+        return nil
+    }
+    icons: []ui.Icon = make([]ui.Icon, len(literal.elems), context.temp_allocator)
+    for element, i in literal.elems {
+        if !LiteralInto(icons[i], element) { problemSay(call.interpreter, SpanText(call.interpreter.now, spanOf(element.expr_base))) }
+    }
+    return icons
+}
+
 @(private)
 textsOf :: proc(call: ^Call, expression: ^ast.Expr, name: string) -> []string {
     if literal, is_literal := expression.derived_expr.(^ast.Comp_Lit); is_literal {
