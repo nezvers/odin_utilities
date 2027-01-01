@@ -11,6 +11,7 @@ import "core:strings"
 import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 import kit ".."
+import "../../immediate_ui/glue_raylib/opacity_group"
 import font "../../vector_font"
 import font_raylib "../../vector_font/glue_raylib"
 
@@ -243,6 +244,8 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             rl.BeginScissorMode(i32(rect.x), i32(rect.y), i32(rect.z), i32(rect.w))
         },
         clip_end = proc(backend: ^kit.Backend) { rl.EndScissorMode() },
+        group_begin = proc(backend: ^kit.Backend, rect: kit.Rect) -> bool { return opacity_group.Begin(transmute(rl.Rectangle)rect) },
+        group_end = proc(backend: ^kit.Backend, opacity: f32) { opacity_group.End(opacity) },
         capture = proc(backend: ^kit.Backend, allocator: runtime.Allocator) -> (rgba: []u8, width: int, height: int) {
             // what the batch still holds goes to the screen first
             rlgl.DrawRenderBatchActive()
@@ -274,6 +277,7 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
 @(private)
 shutdown :: proc(backend: ^kit.Backend) {
     rl.CloseAudioDevice()
+    opacity_group.Unload()
     rl.CloseWindow()
 }
 

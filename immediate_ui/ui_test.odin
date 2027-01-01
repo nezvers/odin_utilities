@@ -4424,6 +4424,65 @@ test_containers_fade_with_what_is_in_them :: proc(t: ^testing.T) {
     testing.expect_value(t, heard[len(heard) - 1], f32(1))
 }
 
+// A container with several drawings is blended as one picture where the style can do it, in the rectangle that holds them all, and is not made fainter a second time
+@(test)
+test_a_container_that_fades_is_one_picture :: proc(t: ^testing.T) {
+    Heard :: struct { rect: Rect, opacity: f32, begin: bool }
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    @(static) groups: [dynamic; 16]Heard
+    @(static) fades: [dynamic; 16]f32
+    @(static) refuse: bool
+    clear(&groups)
+    clear(&fades)
+    refuse = false
+    harness.style.fade = proc(ctx: ^Context, opacity: f32) { append(&fades, opacity) }
+    harness.style.group = proc(ctx: ^Context, rect: Rect, opacity: f32, begin: bool) -> bool {
+        if begin && refuse { return false }
+        append(&groups, Heard{rect, opacity, begin})
+        return true
+    }
+    @(static, rodata) box := BoxStyle{width = {kind = .FIXED, min = 100, max = 100}, height = {kind = .FIXED, min = 40, max = 40}, fill = {role = .SURFACE}}
+    @(static, rodata) half := BoxStyle{opacity = 0.5}
+    @(static, rodata) fifth := BoxStyle{opacity = 0.2}
+    @(static, rodata) none := BoxStyle{zero = {.OPACITY}}
+    frame(harness, {})
+    ctx: ^Context = &harness.ctx
+    if UiContainer(ctx, "a", &half, &box) {
+        if UiContainer(ctx, "b", &fifth, &box) {}
+    }
+    if UiContainer(ctx, "unseen", &none, &box) {}
+    if UiContainer(ctx, "text", &half) { UiText(ctx, "words", "ab") }
+    UiEnd(ctx)
+    UiRender(ctx)
+    M :: GROUP_MARGIN
+    expected := []Heard{
+        {{-M, -M, 100 + 2 * M, 40 + 2 * M}, 0.5, true}, {{-M, -M, 100 + 2 * M, 40 + 2 * M}, 0.2, true}, {{}, 0.2, false}, {{}, 0.5, false},
+    }
+    testing.expect_value(t, len(groups), len(expected))
+    for wanted, i in expected[:min(len(groups), len(expected))] {
+        testing.expect(t, groups[i].rect == wanted.rect && groups[i].begin == wanted.begin && near(groups[i].opacity, wanted.opacity))
+    }
+    // not seen: left out; one text: fainter by itself
+    faint := []f32{0, 1, 0.5, 1}
+    testing.expect_value(t, len(fades), len(faint))
+    for wanted, i in faint[:min(len(fades), len(faint))] { testing.expect_value(t, fades[i], wanted) }
+    // both ends are missing
+    clear(&groups)
+    last: int
+    for command, i in UiCommands(ctx) { if command.kind == .FADE_END { last = i; break } }
+    UiRenderRange(ctx, 0, last)
+    testing.expect_value(t, len(groups), 4)
+    testing.expect(t, !groups[2].begin && near(groups[2].opacity, 0.2) && !groups[3].begin && groups[3].opacity == 0.5)
+    // it cannot be done: each drawing is fainter
+    clear(&groups)
+    clear(&fades)
+    refuse = true
+    UiRender(ctx)
+    testing.expect(t, len(groups) == 0 && len(fades) == 8 && fades[0] == 0.5 && near(fades[1], 0.1))
+}
+
 // One number for all sides and one for each: the style that is nearer wins, and in one style the four do
 @(test)
 test_a_border_is_one_width_or_four :: proc(t: ^testing.T) {

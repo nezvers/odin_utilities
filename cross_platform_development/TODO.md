@@ -43,3 +43,4 @@ Moved here from `immediate_ui/TODO.md` on 2027-01-01. What is there: `immediate_
 - [ ] (low) A scroll that reaches the end of an inner container goes on in the one around it.
 - [ ] (low) Still small for a finger: color swatches, the faders, pads and device headers of `ui_audio`, the pins of a graph, rows that a program draws with a size of its own.
 - [ ] (low) The raylib glue has no on-screen keyboard.
+- [ ] (medium) Look at the `fade` demo on the phone, page and APK (`-define:DEMO_FIRST=fade`): a faded container is blended with a copy of the screen (`karl2d.begin_opacity_group`), tried on Windows and in desktop browsers only. OpenGL ES refuses `glCopyTexSubImage2D` into a texture with alpha when the screen has none, and then the faint cards would stand on black: in that case the copy texture has to be RGB.

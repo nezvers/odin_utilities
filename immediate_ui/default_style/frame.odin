@@ -167,6 +167,17 @@ PaintFaded :: proc(painter: ^Painter, color: ui.Color) -> ui.Color {
     return {color.r, color.g, color.b, u8(f32(color.a) * (1 - painter.fade) + 0.5)}
 }
 
+// Style.group: the glue blends the container as one picture, when it can
+Group :: proc(ctx: ^ui.Context, rect: ui.Rect, opacity: f32, begin: bool) -> bool {
+    painter: ^Painter = painterOf(ctx)
+    if painter == nil || painter.group_begin == nil { return false }
+    // what was collected is under the group, or a part of it
+    PainterFlush(painter)
+    if begin { return painter.group_begin(painter, rect) }
+    painter.group_end(painter, opacity)
+    return true
+}
+
 // Style.fade: the draw procs of the painter are changed for ones that make the color fainter, so no style and no glue has to know, and without a container that fades nothing is slower
 Fade :: proc(ctx: ^ui.Context, opacity: f32) {
     painter: ^Painter = painterOf(ctx)

@@ -175,6 +175,8 @@ PainterInit :: proc(painter: ^ui_default.Painter) {
                 kit.ClipEnd(contextOf(painter))
             }
         },
+        group_begin = proc(painter: ^ui_default.Painter, rect: ui.Rect) -> bool { return kit.GroupBegin(contextOf(painter), kit.Rect(ui_default.PaintRect(painter, rect))) },
+        group_end = proc(painter: ^ui_default.Painter, opacity: f32) { kit.GroupEnd(contextOf(painter), opacity) },
     }
 }
 

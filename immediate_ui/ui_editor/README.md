@@ -75,6 +75,6 @@ A field with a type of a family (`sales: []ui_chart.ChartSeries`, `since: ui_dat
 - The parts a text field, a plot or a family of `widgets/` draws itself cannot be opened.
 - In `//ui:theme` one field is set per line, with a plain value, for both themes or inside of `if theme.dark` / `if !theme.dark`. Other lines are kept and named in the problems.
 - A theme and the layouts that name it have to be in one package. A theme that a file without layouts or themes names is not renamed or deleted: the file is named, to change it there first. A theme that starts from a built in one has nothing of the theme of the program but its measures (text size, gaps), unless it has that theme in it ("With all of"). One theme can be in another, not two; that one may have a third in it. A section paints no background: give a box in it one (a card has it).
-- A column that wraps and gets its height from its container (it grows, or is a percent) is as wide as its widest child, not as its lines: give it a width or let it grow. An opacity makes each drawing fainter by itself, not the box as one picture.
+- A column that wraps and gets its height from its container (it grows, or is a percent) is as wide as its widest child, not as its lines: give it a width or let it grow.
 - A file with a syntax error is not opened.
 - Desktop only.
