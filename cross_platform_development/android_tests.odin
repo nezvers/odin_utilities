@@ -63,16 +63,23 @@ AndroidLink :: proc(tools: []Tool, dir: string, serial := "") -> (link: Termux_L
 // (NativeArchives, searched in that copy's vendor folder and the library folders of the checkout), so packages with vendor or C code are tried too.
 // `files`: paths of the checkout the tests read (AndroidPutFiles). They are sent first and the tests run in the checkout's place on the phone (`inside`: in the folder of the package, as
 // tool/test runs a package that loads its files by relative paths), with a link `<drive>:` there so that a path made from `#directory` (an absolute path of this computer, `O:/...`) is found too.
-AndroidTestPackage :: proc(link: Termux_Link, package_: string, seconds := 600, files: []string = nil, inside := false) -> Android_Test {
+// `names`: only these tests run ("package.test_name", the runner's ODIN_TEST_NAMES); `build_only`: the tests are built for the phone and linked, not copied or run (the package builds
+// for the phone, which is all a package without a check of its own says about a device).
+AndroidTestPackage :: proc(link: Termux_Link, package_: string, seconds := 600, files: []string = nil, inside := false, names: []string = nil, build_only := false) -> Android_Test {
     tmp, _ := os.temp_dir(context.temp_allocator)
     root, root_problem := AndroidOdinRoot(link.dir, LinuxArmRoot(link.dir))
     if root_problem != "" { return {output = root_problem, summary = "no Odin root for ARM64"} }
     cwd, _ := os.get_working_directory(context.temp_allocator)
     started: time.Tick = time.tick_now()
-    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), tests = true, odin_flags = {"-strict-style", "-vet"}, odin_root = root, cache = true,
+    flags: [dynamic]string
+    flags.allocator = context.temp_allocator
+    append(&flags, "-strict-style", "-vet")
+    if len(names) > 0 { append(&flags, fmt.tprintf("-define:ODIN_TEST_NAMES=%s", strings.join(names, ",", context.temp_allocator))) }
+    path, text := LinuxBuild({package_ = package_, arch = .ARM64, arm_root = LinuxArmRoot(link.dir), tests = true, odin_flags = flags[:], odin_root = root, cache = true,
         archive_roots = {fmt.tprintf("%s/vendor", root), cwd}, out_dir = fmt.tprintf("%s/cross_dev_linux/%s_phone", tmp, ProjectName(package_))})
     if path == "" { return {output = text, summary = "does not build"} }
     built_at: time.Tick = time.tick_now()
+    if build_only { return {built = true, passed = true, summary = "builds for the phone", timing = fmt.tprintf("build %.1f s", time.duration_seconds(time.tick_diff(started, built_at)))} }
     remote: string = fmt.tprintf("%s/%s_test", ANDROID_TESTS_FOLDER, ProjectName(package_))
     if copied, ok := TermuxPut(link, path, remote); !ok { return {built = true, summary = "copy failed", output = copied} }
     command: string = fmt.tprintf("chmod +x %s && timeout %d grun ./%s 2>&1 | tail -n 40; rm -f %s", remote, seconds, remote, remote)

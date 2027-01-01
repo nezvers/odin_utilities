@@ -144,13 +144,10 @@ AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, scrip
         hint: string = "\nthe libraries of this repository for ARM64 are made by: odin run tool/cross_dev -- android native-libs" if strings.contains(text, "Could not find the compiled") else ""
         return {output = strings.concatenate({text, hint}, context.temp_allocator)}
     }
-    // a script that passed with this program, these files, on this phone, played this way: only `script` runs are taken as passes (a timed run says whether it still ran)
-    pass_key: string
-    if script {
-        folders: [2]string = {"assets", demoLibraryFolder(package_)}
-        pass_key = DemoPassKey(build, FilesFingerprint(strings.trim_right(strings.replace_all(cwd, "\\", "/", context.temp_allocator) or_else cwd, "/"), folders[:]), link.serial, fmt.tprintf("%d", seconds))
-        if !again && DemoPassRead(build, pass_key) { return {built = true, ran = true, kept = true, output = "unchanged since it passed on this phone"} }
-    }
+    // a run that passed with this program, these files, on this phone, played this way (a script to its end, or a start that was still running after `seconds`)
+    folders: [2]string = {"assets", demoLibraryFolder(package_)}
+    pass_key: string = DemoPassKey(build, FilesFingerprint(strings.trim_right(strings.replace_all(cwd, "\\", "/", context.temp_allocator) or_else cwd, "/"), folders[:]), link.serial, fmt.tprintf("%d %v", seconds, script))
+    if !again && DemoPassRead(build, pass_key) { return {built = true, ran = true, kept = true, output = "unchanged since it passed on this phone"} }
     AndroidX11Show(link)
     if started, ok := TermuxRun(link, X11StartScript(), 60 * time.Second); !ok { return {built = true, output = fmt.tprintf("the X server did not start:\n%s", started)} }
     if files_problem := AndroidPutDemoFiles(link, package_); files_problem != "" { return {built = true, output = files_problem} }
@@ -160,7 +157,7 @@ AndroidRunDemo :: proc(link: Termux_Link, package_: string, seconds := 15, scrip
         remote, remote, seconds, remote, remote)
     output, _ := TermuxRun(link, command, time.Duration(seconds + 90) * time.Second)
     passed: bool = strings.contains(output, "EXIT=0" if script else "EXIT=124")
-    if script { DemoPassWrite(build, pass_key, passed) }
+    DemoPassWrite(build, pass_key, passed)
     return {built = true, ran = passed, output = output}
 }
 

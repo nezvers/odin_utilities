@@ -23,7 +23,7 @@
 //                                           ("Compile time panic") or builds only for the web is said to be unchecked, not failed
 //     odin run tool/test -- --android       instead of the tests here: the tests of the selected packages on the Android phone on the cable (the library cross_platform_development makes adb, the phone and
 //                                           its Termux link ready; the tests are built for Linux ARM64, run there with glibc-runner and removed again). A package that builds only for the web or
-//                                           needs a vendor library other than stb, box2d and box3d (the phone's copy of Odin has those for ARM64) is said to be unchecked, as is one of tool/test/android_skip.txt (unless named). For a selected `<library>/demo_common` the script of its demo is played on the phone in Termux:X11 (`<library>/demo_raylib`, software OpenGL, 400 s at most; `tool/test/android_demo_skip.txt` lists the ones that are too slow; `--no-demos` leaves the step out, `--again` plays a script even when the demo and its files are those of its last pass on this phone (else it is not played again and the line says so), `--demos-only` (implies `--android`) plays only the demo scripts and leaves the unit tests out: the demos are most of the time of a full run). `--serial <serial>` names one phone when several are listed
+//                                           needs a vendor library other than stb, box2d and box3d (the phone's copy of Odin has those for ARM64) is said to be unchecked, as is one of tool/test/android_skip.txt (unless named). For a selected `<library>/demo_common` the script of its demo is played on the phone in Termux:X11 (`<library>/demo_raylib`, software OpenGL, 400 s at most; `tool/test/android_demo_skip.txt` lists the ones that are too slow; `--no-demos` leaves the step out, `--full` runs every test and plays every demo script (else only the `test_device_` tests run, a package without one is built for the phone, and a demo is started and has to be still running after 15 s), `--again` plays a script even when the demo and its files are those of its last pass on this phone (else it is not played again and the line says so), `--demos-only` (implies `--android`) plays only the demo scripts and leaves the unit tests out: the demos are most of the time of a full run). `--serial <serial>` names one phone when several are listed
 //                                           `web_build` gets the page step instead of its unit tests: a tiny page built here is loaded in Firefox on the phone (`cross_dev android firefox-install`; unchecked without it) (a selected `<library>/demo_common` also gets its web page loaded in Firefox on the phone: `demo_kit/tool/web -- <library> --phone`, held to the shares of `phone_pages.txt`)
 //     odin run tool/test -- --levels        also run the packages that use the `simd_dispatch` library once per instruction set level (SIMD_LEVEL=scalar, sse2, sse4.2, avx, avx2, avx512;
 //                                           a level above the CPU runs its best), so the kernels of the lower levels run on a machine that has more
@@ -81,7 +81,7 @@ main :: proc() {
     within: string                  // --within: only the selected packages inside this folder
     jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
     serial: string
-    all, list, verbose, levels, cross, android, no_demos, demos_only, again, browser, direct, update_goldens, check_goldens, captures_only, update_web, setup, committed: bool
+    all, list, verbose, levels, cross, android, no_demos, demos_only, again, full, browser, direct, update_goldens, check_goldens, captures_only, update_web, setup, committed: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -93,6 +93,7 @@ main :: proc() {
         case "--android": android = true
         case "--no-demos": no_demos = true
         case "--again": again = true
+        case "--full": full = true
         case "--demos-only": android = true; demos_only = true
         case "--serial":
             i += 1
@@ -253,7 +254,7 @@ main :: proc() {
     if local_bad { failures += 1 }
     if web_bad { failures += 1 }
     if android {
-        androidRun(order[:], packages, serial, len(explicit) > 0, start, !no_demos, demos_only, again)
+        androidRun(order[:], packages, serial, len(explicit) > 0, start, !no_demos, demos_only, again, full)
         return
     }
     if cross {

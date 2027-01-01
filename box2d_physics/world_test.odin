@@ -58,3 +58,35 @@ test_world_reports_sensor_events :: proc(t: ^testing.T) {
     for _ in 0 ..< 5 { WorldUpdate(&ctx, 1.0 / 60) }
     testing.expect_value(t, sensor_end_count, 1)
 }
+
+// The float results of the C library are bit for bit the same on every processor: a stack of boxes settles for 3 seconds and the positions are hashed. The pinned value was made on
+// x86 64; a phone (ARM64, another compiler flag set for the C code, fused multiply add) that differs shows it here, not in a game that needs its players to agree.
+PINNED_STACK_HASH :: 0x66b9b1ef
+
+@(test)
+test_device_a_stack_settles_to_the_same_bits_on_every_processor :: proc(t: ^testing.T) {
+    sync.guard(&test_box2d_lock)
+    ctx: WorldContext
+    WorldInit(&ctx, 1, {0, -10})
+    defer WorldFinit(&ctx)
+    ground: b2.BodyId = CreateBody(&ctx, {0, 0}, {200, 10}, .staticBody)
+    CreateShapeBox(ground, {200, 10}, 1)
+    bodies: [8]b2.BodyId
+    for i in 0 ..< len(bodies) {
+        bodies[i] = CreateBody(&ctx, {f32(i % 2) * 0.7, 12 + f32(i) * 11}, {10, 10}, .dynamicBody)
+        CreateShapeBox(bodies[i], {10, 10}, 1)
+    }
+    for _ in 0 ..< 180 { WorldUpdate(&ctx, 1.0 / 60) }
+    state: u32 = 2166136261
+    for body in bodies {
+        position: b2.Vec2 = b2.Body_GetPosition(body)
+        rotation: f32 = b2.Rot_GetAngle(b2.Body_GetRotation(body))
+        for value in ([3]f32{position.x, position.y, rotation}) {
+            bits: u32 = transmute(u32)value
+            for shift in ([4]u32{0, 8, 16, 24}) {
+                state = (state ~ ((bits >> shift) & 0xff)) * 16777619
+            }
+        }
+    }
+    testing.expect_value(t, state, u32(PINNED_STACK_HASH))
+}

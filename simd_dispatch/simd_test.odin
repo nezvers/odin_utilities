@@ -66,7 +66,7 @@ test_levels_go_down_the_ladder_and_are_limited_to_the_machine :: proc(t: ^testin
 }
 
 @(test)
-test_this_machine_is_found_and_the_levels_agree_with_it :: proc(t: ^testing.T) {
+test_device_this_machine_is_found_and_the_levels_agree_with_it :: proc(t: ^testing.T) {
     cpu: ^Cpu = CpuGet()
     testing.expect(t, cpu.level == LevelFromFeatures(cpu.features), "the level is the one the features give")
     testing.expect(t, cpu.forced <= cpu.level || LevelFamily(cpu.forced) != LevelFamily(cpu.level))
@@ -441,7 +441,7 @@ test_cache_sizes_can_be_overridden_and_say_so :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_this_machine_reports_its_caches :: proc(t: ^testing.T) {
+test_device_this_machine_reports_its_caches :: proc(t: ^testing.T) {
     caches: Caches = CpuCaches()
     when ODIN_ARCH == .amd64 || ODIN_ARCH == .i386 {
         // every x86-64 CPU this runs on reports a data cache through CPUID (a virtual machine that hides the leaves would fail here: that is worth knowing)
