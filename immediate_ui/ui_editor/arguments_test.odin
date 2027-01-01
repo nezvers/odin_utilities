@@ -320,7 +320,7 @@ test_the_fields_that_fit_an_argument :: proc(t: ^testing.T) {
         for place in 1 ..< ArgumentCount(entry) { if one := ArgumentAt(entry, place); one.name == name { about = one } }
         found: [dynamic]string = make([dynamic]string, context.temp_allocator)
         for field in StructFind(document, "State").type.fields.list {
-            for field_name in field.names { if source := fieldSource(document, about, field.type, "s", lastName(field_name)); source != "" { append(&found, source) } }
+            for field_name in field.names { if source := fieldSource(document, about, field.type, fmt.tprintf("s.%s", lastName(field_name))); source != "" { append(&found, source) } }
         }
         return strings.join(found[:], " ", context.temp_allocator)
     }
@@ -354,4 +354,95 @@ test_the_fields_that_fit_an_argument :: proc(t: ^testing.T) {
     for pair in ([]struct { value: Value, type: typeid, text: string }{{true, bool, "true"}, {nil, bool, "false"}, {f64(0.25), f32, "0.25"}, {f64(3), int, "3"}, {"a \"b\"", string, `"a \"b\""`}, {nil, string, `""`}, {nil, int, "0"}}) {
         testing.expect_value(t, valueText(pair.value, {type = pair.type}), pair.text)
     }
+}
+
+@(private = "file")
+LOOPS :: `package a
+import ui "../.."
+Part :: struct { label: string, on: bool }
+Track :: struct {
+    name: string,
+    mute: bool,
+    parts: [dynamic]Part,
+}
+Inner :: struct { tracks: []Track }
+State :: struct {
+    title: string,
+    names: []string,
+    inner: Inner,
+}
+//ui:layout
+L :: proc(ctx: ^ui.Context, s: ^State) {
+    for track, i in s.inner.tracks {
+        ui.UiText(ctx, "a", "A")
+        ui.UiToggle(ctx, "b", nil, text = "B")
+        for &part, i in track.parts {
+            ui.UiText(ctx, "c", "C")
+        }
+    }
+    for name in s.names {
+        ui.UiText(ctx, "d", "D")
+    }
+    for row in 0 ..< 3 {
+        ui.UiRadio(ctx, "e", nil, 0)
+    }
+    ui.UiText(ctx, "f", "F")
+}
+`
+
+// In a loop its element is offered first, where its name is known, and a widget that writes into it gets it by reference
+@(test)
+test_the_fields_of_the_element_of_a_loop :: proc(t: ^testing.T) {
+    project: Project
+    defer ProjectFree(&project)
+    document: ^Document = ProjectAdd(&project, "loops.odin", LOOPS)
+    history: History
+    defer HistoryFree(&history)
+    named :: proc(document: ^Document, name: string) -> int {
+        for &node, i in document.nodes { if node.name == name { return i } }
+        return NODE_NONE
+    }
+    argument :: proc(document: ^Document, node: int, name: string) -> Argument {
+        entry: ^Procedure = ProcedureOf(&document.nodes[node])
+        for place in 1 ..< ArgumentCount(entry) { if one := ArgumentAt(entry, place); one.name == name { return one } }
+        return {}
+    }
+    offered :: proc(project: ^Project, document: ^Document, name: string, about: string, others: ..string) -> string {
+        node: int = named(document, name)
+        nodes: [dynamic]int = make([dynamic]int, context.temp_allocator)
+        append(&nodes, node)
+        for other in others { append(&nodes, named(document, other)) }
+        options: [dynamic]FieldOption = make([dynamic]FieldOption, context.temp_allocator)
+        fieldsOffered(project, document, LayoutFind(document, "L"), node, nodes[:], argument(document, node, about), &options)
+        texts: [dynamic]string = make([dynamic]string, context.temp_allocator)
+        for option in options { append(&texts, option.label if option.adds else (fmt.tprintf("%s (by reference)", option.source) if option.refer else option.source)) }
+        return strings.join(texts[:], ", ", context.temp_allocator)
+    }
+    testing.expect_value(t, offered(&project, document, "a", "text"), "track.name, s.title, New field of track, New field")
+    testing.expect_value(t, offered(&project, document, "b", "value"), "&track.mute (by reference), New field of track, New field")
+    testing.expect_value(t, offered(&project, document, "c", "text"), "part.label, track.name, s.title, New field of part, New field of track, New field")
+    testing.expect_value(t, offered(&project, document, "d", "text"), "name, s.title, New field")
+    testing.expect_value(t, offered(&project, document, "e", "option"), "row, New field")
+    testing.expect_value(t, offered(&project, document, "f", "text"), "s.title, New field")
+    // a name of a loop only for what is all in it
+    testing.expect_value(t, offered(&project, document, "c", "text", "a"), "track.name, s.title, New field of track, New field")
+    testing.expect_value(t, offered(&project, document, "a", "text", "f"), "s.title, New field")
+    // where the sample value is
+    node: int = named(document, "c")
+    testing.expect_value(t, loopElement(&project, document, LayoutFind(document, "L"), document.nodes[node].parent).path, "inner.tracks[0].parts[0]")
+
+    // a new field in the element, and the loop gives it by reference: one step
+    node = named(document, "b")
+    text, error := ArgumentFieldAdd(&project, document, &history, "L", node, 2, document.nodes[node].parent)
+    testing.expect_value(t, error, StructureError.NONE)
+    testing.expect_value(t, text, "&track.b")
+    testing.expect(t, strings.contains(document.source, "    b: bool,\n}\nInner") && strings.contains(document.source, "for &track, i in s.inner.tracks") && strings.contains(document.source, `"b", &track.b, text`), document.source)
+    for &patch in history.patches[1:history.done] { testing.expect(t, patch.joined) }
+    testing.expect_value(t, offered(&project, document, "b", "value"), "&track.mute, &track.b, New field of track, New field")
+    for history.done > 0 { Undo(document, &history) }
+    testing.expect(t, document.source == LOOPS)
+    // one that is only read leaves the loop as it is
+    node = named(document, "a")
+    _, error = ArgumentFieldAdd(&project, document, &history, "L", node, 2, document.nodes[node].parent)
+    testing.expect(t, error == .NONE && strings.contains(document.source, "for track, i in") && strings.contains(document.source, `"a", track.a_text)`), document.source)
 }

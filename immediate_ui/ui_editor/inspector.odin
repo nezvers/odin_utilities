@@ -171,7 +171,7 @@ contentSection :: proc(editor: ^Editor, ctx: ^ui.Context, node_index: int) {
             if text, _, submitted := textEntry(editor, ctx, "##name", node.name, {ui.Grow(), {}}); submitted && text != node.name { RequestRename(editor, text) }
         }
     }
-    argumentRows(editor, ctx, node)
+    argumentRows(editor, ctx, node_index)
     for target, i in node.targets {
         if row(ctx, "Result" if i == 0 else ("Submitted" if node.procedure == "UiTextField" else "Result 2")) { ui.UiLabel(ctx, SpanText(document, spanOf(target.expr_base))) }
     }

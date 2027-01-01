@@ -41,6 +41,8 @@ Node :: struct {
     targets: []^ast.Expr,       // `s.login` of `s.login = ui.UiButton(...)`, two for a text field
     variables: [2]string,       // of a LOOP: the element, its index
     over: ^ast.Expr,            // what a LOOP goes over
+    variable_at: int,           // where the name of its element is
+    by_reference: bool,         // `for &item in`: a widget can write into the element
 }
 
 LayoutFunction :: struct {
@@ -337,7 +339,9 @@ statementRead :: proc(document: ^Document, parent: int, statement: ^ast.Stmt) {
         node: Node = {kind = .LOOP, span = span, over = value.expr}
         for variable, i in value.vals {
             name: ^ast.Expr = variable
-            if address, is_address := name.derived_expr.(^ast.Unary_Expr); is_address { name = address.expr }      // `for &item in s.items`
+            address, is_address := name.derived_expr.(^ast.Unary_Expr)
+            if is_address { name = address.expr }           // `for &item in s.items`
+            if i == 0 { node.variable_at, node.by_reference = name.pos.offset, is_address }
             node.variables[i] = lastName(name)
         }
         index: int = nodeAdd(document, parent, node)
