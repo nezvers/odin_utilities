@@ -199,7 +199,7 @@ android :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
         extra: [dynamic]string
         extra.allocator = context.temp_allocator
         for argument in rest[2:] {
-            if argument == "--keyboard" { keyboard = true } else if argument == "--script" { script_seconds = 600 } else { append(&extra, argument) }
+            if argument == "--keyboard" { keyboard = true } else if argument == "--script" { script_seconds = 600 } else if strings.has_prefix(argument, "--seconds:") { script_seconds, _ = strconv.parse_int(argument[len("--seconds:"):]) } else { append(&extra, argument) }
         }
         root: string = strings.trim_suffix(strings.trim_suffix(#directory, "/"), "\\")
         root, _ = filepath.abs(fmt.tprintf("%s/../../..", root), context.temp_allocator)

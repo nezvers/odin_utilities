@@ -2,4 +2,3 @@
 hot_reload/demo_common   its demo builds a game DLL with the Odin compiler, which is not on the phone
 openfx/demo_common   its demo builds plug-ins with the Odin compiler, which is not on the phone
 spacetimedb/arena/demo_common   its script starts a SpacetimeDB server, a program of the computer
-box3d_physics/demo_common#karl2d   its APK started with the GPU drawer of the 3D layer (OpenGL ES, Mali) and the phone restarted by itself within a minute of a plain start of it (2027-01-01, once; not proven to be the cause); the script with DEMO_SHORT passed once: not started until the cause is found (cross_platform_development/TODO.md)
