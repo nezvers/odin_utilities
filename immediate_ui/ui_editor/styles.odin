@@ -1,0 +1,152 @@
+package ui_editor
+
+// One style for several elements, as a class of a web page: they are changed together from then on, also when only one of them is selected. And the way back: a style of their own for some of the
+// elements that share one.
+
+import "core:fmt"
+import "core:strings"
+
+// The selected elements that can have the same style as the one that is shown
+@(private)
+StyleGroup :: struct {
+    nodes: []int,               // the shown one first
+    style_name: string,         // the one they would all get: of the shown one, else of the first that has one. "": none of them has one, a new one is made
+    same: bool,                 // they have it already
+    alike: []int,               // the ones that have the style of the shown one now, with it
+}
+
+// False when nothing of that kind is selected. Memory of the frame.
+@(private)
+styleGroup :: proc(editor: ^Editor) -> (group: StyleGroup, ok: bool) {
+    document: ^Document = editor.interpreter.document
+    shown: int = SelectionNode(editor)
+    if document == nil || shown == NODE_NONE { return }
+    entry: ^Procedure = ProcedureOf(&document.nodes[shown])
+    if entry == nil || entry.style == nil || !styleIsOurs(&editor.project, document, shown) { return }
+    mine: string = CallStyleName(&document.nodes[shown])
+    nodes: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    alike: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    append(&nodes, shown)
+    append(&alike, shown)
+    group.style_name, group.same = mine, mine != ""
+    for node in selectionAll(editor) {
+        other: ^Procedure = ProcedureOf(&document.nodes[node])
+        if node == shown || other == nil || other.style != entry.style || !styleIsOurs(&editor.project, document, node) { continue }
+        append(&nodes, node)
+        theirs: string = CallStyleName(&document.nodes[node])
+        if theirs == mine { append(&alike, node) } else { group.same = false }
+        if group.style_name == "" { group.style_name = theirs }
+    }
+    group.nodes, group.alike = nodes[:], alike[:]
+    return group, true
+}
+
+// Has the call no style, or one that is a constant of the source? What the program decides (`&s.look`) is not taken away.
+@(private)
+styleIsOurs :: proc(project: ^Project, document: ^Document, node: int) -> bool {
+    entry: ^Procedure = ProcedureOf(&document.nodes[node])
+    if ArgumentFind(document.nodes[node].call, entry.style_argument, "style") == nil { return true }
+    _, style := StyleIn(project, document, CallStyleName(&document.nodes[node]))
+    return style != nil
+}
+
+// Gives all of them the style `style_name`, "": a new one that is empty. The styles they had go when nothing names them any more. One step in each file.
+@(private)
+StyleShare :: proc(editor: ^Editor, document: ^Document, layout_name: string, nodes: []int, style_name: string) -> StructureError {
+    starts: []int = historiesTake(editor)
+    history: ^History = &editor.files[fileOf(editor, document)].history
+    given: string = strings.clone(style_name, context.temp_allocator)       // the edits free the names of the source
+    had: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    for node in nodes { if name := CallStyleName(&document.nodes[node]); name != "" && name != given { append(&had, strings.clone(name, context.temp_allocator)) } }
+    error: StructureError
+    if given == "" {
+        // not the name of one of them: it is of all
+        given, error = NodeStyleOwn(document, history, LayoutFind(document, layout_name), nodes[0], called = styleNameApart(editor, document, strings.trim_prefix(ProcedureOf(&document.nodes[nodes[0]]).name, "Ui")))
+    }
+    if error == .NONE { error = styleGive(document, history, nodes, given) }
+    if error == .NONE { for name in had { styleDropUnused(editor, document, name) } }
+    historiesEnd(editor, starts, error)
+    return error
+}
+
+// Gives them one new style, a copy of the one they have now
+@(private)
+StyleSplit :: proc(editor: ^Editor, document: ^Document, layout_name: string, nodes: []int) -> StructureError {
+    starts: []int = historiesTake(editor)
+    history: ^History = &editor.files[fileOf(editor, document)].history
+    fields: string
+    holder, now := StyleIn(&editor.project, document, CallStyleName(&document.nodes[nodes[0]]))
+    if now != nil && holder != document {
+        // what it says is written with the name the library has in that file
+        if libraryName(holder) != libraryName(document) { return .OTHER_FILE }
+        fields = strings.clone(holder.source[now.literal.open.offset + 1:now.literal.close.offset], context.temp_allocator)
+    }
+    first: ^Node = &document.nodes[nodes[0]]
+    called: string = styleNameApart(editor, document, first.name if first.name != "" else strings.trim_prefix(ProcedureOf(first).name, "Ui"))
+    style_name, error := NodeStyleOwn(document, history, LayoutFind(document, layout_name), nodes[0], fields, called = called)
+    if error == .NONE && len(nodes) > 1 { error = styleGive(document, history, nodes[1:], style_name) }
+    historiesEnd(editor, starts, error)
+    return error
+}
+
+// A name that no file has: the files of a package share their names
+@(private)
+styleNameApart :: proc(editor: ^Editor, document: ^Document, wanted: string) -> string {
+    first: string = styleNameFree(document, wanted)
+    candidate: string = first
+    taken :: proc(editor: ^Editor, name: string) -> bool {
+        for document in editor.project.documents { if wordIn(document.source, name) { return true } }
+        for file in editor.program { if wordIn(file.source, name) { return true } }
+        return false
+    }
+    for i := 2; taken(editor, candidate); i += 1 { candidate = fmt.tprintf("%s_%d", first, i) }
+    return candidate
+}
+
+@(private)
+styleGive :: proc(document: ^Document, history: ^History, nodes: []int, style_name: string) -> StructureError {
+    changes: [dynamic]Change = make([dynamic]Change, context.temp_allocator)
+    use: string = strings.concatenate({"&", style_name}, context.temp_allocator)
+    for node in nodes {
+        if CallStyleName(&document.nodes[node]) == style_name { continue }
+        change, ok := argumentChange(document, node, ProcedureOf(&document.nodes[node]).style_argument, "style", use)
+        if !ok { return .NOT_POSSIBLE }
+        append(&changes, change)
+    }
+    if len(changes) == 0 { return .NONE }
+    return .NONE if ChangesApply(document, history, changes[:]) else .SOURCE
+}
+
+// Takes a style out of the source when no call has it and no other code names it, the program included
+@(private)
+styleDropUnused :: proc(editor: ^Editor, near: ^Document, style_name: string) {
+    holder, style := StyleIn(&editor.project, near, style_name)
+    if style == nil { return }
+    qualified: string = strings.concatenate({".", style_name}, context.temp_allocator)      // from another package
+    named :: proc(source: string, name: string, qualified: string) -> bool { return wordIn(source, name) || strings.contains(source, qualified) }
+    if named(holder.source[:style.span.start], style_name, qualified) || named(holder.source[style.span.end:], style_name, qualified) { return }
+    for document in editor.project.documents { if document != holder && named(document.source, style_name, qualified) { return } }
+    for file in editor.program { if named(file.source, style_name, qualified) { return } }
+    StyleRemove(holder, &editor.files[fileOf(editor, holder)].history, style_name)
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// An edit that reaches into several files, all or nothing
+
+@(private)
+historiesTake :: proc(editor: ^Editor) -> []int {
+    starts: []int = make([]int, len(editor.files), context.temp_allocator)
+    for &file, i in editor.files { starts[i] = file.history.done }
+    return starts
+}
+
+@(private)
+historiesEnd :: proc(editor: ^Editor, starts: []int, error: StructureError) {
+    for &file, i in editor.files {
+        if error == .NONE {
+            stepJoin(&file.history, starts[i])
+        } else {
+            for file.history.done > starts[i] { Undo(editor.project.documents[i], &file.history) }
+        }
+    }
+}
