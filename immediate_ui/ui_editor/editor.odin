@@ -90,6 +90,7 @@ Editor :: struct {
 
     selection: Selection,
     shared: bool,                       // the inspector changes the shared style, not the one of the element
+    shared_only: bool,                  // because there is nothing else to change (sharedOnly)
     theme_open: bool,                   // the inspector shows the theme
     theme_shown: ui_default.Theme,      // the one that is edited, of this frame
     theme_metrics: ui.Metrics,
@@ -980,7 +981,7 @@ EditorFrame :: proc(editor: ^Editor, ctx: ^ui.Context) {
         canvasPainter(editor, ui_default.PainterOf(ctx))
         changedLayout(editor)
     }
-    if partOfKind(editor) { editor.shared = true }
+    sharedOnly(editor)
     treeSync(editor)
     // a right press closes it, and opens it again where there is an element
     if ctx.input.right_pressed && ctx.hover_root != ui.UiIdPath("element menu") { editor.element_menu = false }

@@ -1203,6 +1203,7 @@ script: []kit.Step = {
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text("none") && beside("Checked", 8) }, "its mark points at nothing"),
     kit.ClickAt(&target), kit.Wait(6),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return hasRow("Part") && !hasRow("Applies to") }, "a menu item has the parts of the style of all, and no style of its own"),
     kit.Capture("editor_field_choice"),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text("busy") && text("New field") }, "the fields that fit, and a new one"),
@@ -1758,8 +1759,31 @@ script: []kit.Step = {
     }, "a dock is added"),
     kit.Wait(5),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return source("dock_content: ui_dock.DockContentProc") && selected("dock") && rectOf("dock").w > 100 && state.editor.interpreter.problem == "" }, "it has sample panels"),
+    // it has no style of its own: what is said about all of them is the only choice, and its size is an argument
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.editor.shared && text("Every card panel has it: a change is one of all.") && !text("Applies to") && !text("none yet, a change makes one") }, "only the style of all is offered"),
     kit.Capture("editor_dock"),
     kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return element("dock", {1, 0.5}) }, "its right handle"),
+    kit.MoveAt(&target), kit.Wait(2), kit.MouseDownStep(), kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { target.x -= 75; return true }, "is dragged"),
+    kit.MoveAt(&target), kit.Wait(3), kit.MouseUpStep(), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("s.dock_content, size = {ui.Fixed(672), ui.Fixed(240)})") && rectOf("dock").z == 672 && !source("PANEL") }, "and the size in the call is changed"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("size = {ui.Grow(), ui.Fixed(240)})") && element("dock") }, "one undo brings it back"),
+    // together with its container, which has a style: a change is for that one
+    kit.Check(proc(ctx: ^kit.Context) -> bool { editor_lib.SelectNode(&state.editor, nodeFind("board")); return true }, "the board"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !state.editor.shared }, "has its own style to change"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.ClickAt(&target), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        both: int = len(editor_lib.SelectionNodes(&state.editor))
+        editor_lib.SelectNode(&state.editor, nodeFind("board"))
+        editor_lib.RequestProperty(&state.editor, "radius", f32(7))
+        return both == 1                // the one around the other
+    }, "the dock is marked too"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return source("radius = 7") && !state.editor.message_bad }, "the change is made"),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
     kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.Z), kit.KeyUpStep(.LEFT_CTRL), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         editor_lib.SelectNode(&state.editor, nodeFind("sales"))

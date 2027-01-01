@@ -19,10 +19,26 @@ INSPECTOR_WIDTH :: 380          // the widest row with its mark fits
 
 STATE_LABELS := [?]string{"Normal", "Hover", "Press", "Focus", "On", "Disabled", "Open"}
 
+// Has the call no place for a style of its own? A menu, a dock, a window: how it looks is said for all of them. A row becomes a box when it needs one (rowToBox).
+@(private)
+styleless :: proc(node: ^Node) -> bool {
+    entry: ^Procedure = ProcedureOf(node)
+    return entry != nil && entry.style == nil && node.procedure != "UiWidget" && !nodeIsRow(node)
+}
+
+// Where only the shared style can be changed it is what the inspector is about, until something else is selected
+@(private)
+sharedOnly :: proc(editor: ^Editor) {
+    index: int = SelectionNode(editor)
+    only: bool = partOfKind(editor) || (index != NODE_NONE && styleless(&editor.interpreter.document.nodes[index]))
+    if only { editor.shared = true } else if editor.shared_only { editor.shared = false }
+    editor.shared_only = only
+}
+
 // The style of a part when the shared style is what is edited: what the project sets is OWN, what the library has is SHARED ("built in" on the mark)
 @(private)
 inspectedPart :: proc(editor: ^Editor) -> (part: PartRef, ok: bool) {
-    if partOfKind(editor) { editor.shared = true }
+    sharedOnly(editor)
     part, ok = SelectedPart(editor)
     if !ok || !editor.shared { return }
     if part.shared == "" {
@@ -325,9 +341,10 @@ styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef
     if !editor.shared {
         if _, ours := styleGroup(editor); ours { styleNameRow(editor, ctx, part) } else if row(ctx, "Name") { if part.style_name != "" { ui.UiLabel(ctx, part.style_name) } else { ui.UiLabelDim(ctx, "none yet, a change makes one") } }
     }
-    // a part of the layout of a widget is an element of its own here, and always one of all of them
+    // a part of the layout of a widget is an element of its own here, and always one of all of them; a widget without a style of its own has only the one of all
     of_kind: bool = partOfKind(editor)
-    if of_kind { ui.UiLabelDim(ctx, ui.UiFormat(ctx, "Every %s has it: a change is one of all.", sharedTitle(part.shared)), .WORDS) }
+    only: bool = editor.shared_only
+    if only { ui.UiLabelDim(ctx, ui.UiFormat(ctx, "Every %s has it: a change is one of all.", sharedTitle(part.shared)), .WORDS) }
     if len(paths) > 1 && !of_kind {
         if row(ctx, "Part") {
             selected: int
@@ -339,7 +356,7 @@ styleHead :: proc(editor: ^Editor, ctx: ^ui.Context, node: ^Node, part: ^PartRef
             }
         }
     }
-    if part.shared != "" && !of_kind {
+    if part.shared != "" && !only {
         if row(ctx, "Applies to") {
             choice: int = 1 if editor.shared else 0
             if ui.UiSegmented(ctx, "##target", {"This one" if len(editor.others) == 0 else "Selected", ui.UiFormat(ctx, "All: %s", sharedTitle(part.shared))}, &choice) { editor.shared = choice == 1 }

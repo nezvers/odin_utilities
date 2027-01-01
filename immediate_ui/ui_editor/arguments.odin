@@ -345,11 +345,15 @@ argumentSize :: proc(editor: ^Editor, ctx: ^ui.Context, about: Argument, now: ui
             }
         }
     }
-    if changed > 0 {
-        argumentGive(editor, about, sizeSource(size, libraryName(editor.interpreter.document)))
-        editor.edit.side = changed
-        (cast(^ui.Size)&editor.edit.bytes)^ = size
-    }
+    if changed > 0 { argumentSizeGive(editor, about, size, changed) }
+}
+
+// A size of which one side (1 the width, 2 the height) was changed: the others that are selected keep their other side
+@(private)
+argumentSizeGive :: proc(editor: ^Editor, about: Argument, size: ui.Size, side: int) {
+    argumentGive(editor, about, sizeSource(size, libraryName(editor.interpreter.document)))
+    editor.edit.side = side
+    (cast(^ui.Size)&editor.edit.bytes)^ = size
 }
 
 // A value that was chosen. The default needs no argument.

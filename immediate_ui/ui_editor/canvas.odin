@@ -8,6 +8,7 @@ import ui_default "../default_style"
 import ui_tree "../widgets/tree"
 import "core:fmt"
 import "core:math"
+import "core:odin/ast"
 
 DragKind :: enum u8 { NONE, PENDING, MOVE, WIDTH, HEIGHT, SIZE, PAN, FRAME, ADD }
 
@@ -384,7 +385,10 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
             if moved != {} {
                 // one property is one edit: the corner takes the axis that moves more
                 wide: bool = drag.kind == .WIDTH || (drag.kind == .SIZE && abs(moved.x) >= abs(moved.y))
-                if wide { RequestProperty(editor, "width", ui.Fixed(size.x)) } else { RequestProperty(editor, "height", ui.Fixed(size.y)) }
+                if about, now, given := sizeArgument(editor); given {
+                    if wide { now.width = ui.Fixed(size.x) } else { now.height = ui.Fixed(size.y) }
+                    argumentSizeGive(editor, about, now, 1 if wide else 2)
+                } else if wide { RequestProperty(editor, "width", ui.Fixed(size.x)) } else { RequestProperty(editor, "height", ui.Fixed(size.y)) }
             }
         }
         if !ctx.input.mouse_down {
@@ -427,7 +431,27 @@ canvasPanel :: proc(editor: ^Editor, ctx: ^ui.Context) {
 handlesShown :: proc(editor: ^Editor) -> (width: bool, height: bool) {
     part, ok := SelectedPart(editor)
     if !ok || editor.interact || part.type != ui.BoxStyle || editor.selection.depth == 0 || len(SelectionNodes(editor)) > 1 { return }
+    if styleless(&editor.interpreter.document.nodes[SelectionNode(editor)]) {
+        _, _, given := sizeArgument(editor)
+        return given, given
+    }
     return true, true
+}
+
+// The size of a widget without a style of its own is an argument of the call. False when it has none, or the program decides it.
+@(private)
+sizeArgument :: proc(editor: ^Editor) -> (about: Argument, size: ui.Size, ok: bool) {
+    node: ^Node = &editor.interpreter.document.nodes[SelectionNode(editor)]
+    if !styleless(node) { return }
+    entry: ^Procedure = ProcedureOf(node)
+    for place in 1 ..< ArgumentCount(entry) {
+        about = ArgumentAt(entry, place)
+        if about.type != ui.Size { continue }
+        given: ^ast.Expr = ArgumentFind(node.call, place, about.name)
+        ok = given == nil || LiteralInto(size, given)
+        return
+    }
+    return
 }
 
 @(private)
