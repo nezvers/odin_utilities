@@ -54,7 +54,16 @@ GraphSubmitTimed :: proc(d: ^Device, g: Graph, t: ^Timer) {
 TimerRead :: proc(t: ^Timer) -> f64 {
     t.mapped = false
     wgpu.BufferMapAsync(t.staging, {.Read}, 0, 16, {mode = .AllowSpontaneos, callback = onTimerMap, userdata1 = t})
-    for !t.mapped { wgpu.DevicePoll(t.device.device, true) }
+    begin := time.tick_now()
+    for !t.mapped {
+        wgpu.DevicePoll(t.device.device, true)
+        // On Windows a blocking poll with nothing to wait for returns at once, so a read that never completes burns a core for good (two test
+        // threads did for 9 minutes): fail with the wgpu errors after the same limit as `RingPoll`.
+        if time.tick_since(begin) > RING_WAIT_LIMIT {
+            errors, last := DeviceErrors(t.device)
+            panic(fmt.tprintf("a timestamp read did not finish in %v (wgpu errors: %d, the last: %s)", RING_WAIT_LIMIT, errors, last))
+        }
+    }
     ticks := (cast([^]u64)raw_data(wgpu.BufferGetConstMappedRange(t.staging, 0, 16)))[:2]
     elapsed := ticks[1] - ticks[0]
     wgpu.BufferUnmap(t.staging)
