@@ -31,6 +31,6 @@ How to work on it: rules in `AGENTS.md`; every change keeps the test green and i
 - [ ] (medium) Uniformly partitioned convolution on top (a partition is one FFT of 2 B points; the partitions' spectra multiplied with a delay line of input spectra and accumulated, one inverse FFT a block): the user of the batched transform that the GPU can win, timed against the block deadline and against the CPU convolution of the audio DSP library.
 - [ ] (low) 2D transforms (rows, a transpose, columns) for the spectrogram and image users, when one of them exists.
 - [ ] (low) The web: the same WGSL through `wgpu_js`, a page test (see the web item above).
-- [x] Throughput mode API: `Batcher` is done (`batcher.odin`, numbers in `docs/DESIGN.md`). Open on it: a Steam Deck run, and a Batcher of jobs with different result sizes or a result that stays on the GPU (no copy out).
+- [x] Throughput mode API: `Batcher` is done (`batcher.odin`, numbers in `docs/DESIGN.md`). Results that stay on the GPU are done (`result_bytes` 0). Open on it: a Batcher of jobs with different result sizes.
 - [x] Batcher on the Steam Deck measured (`docs/DESIGN.md`): helps jobs much shorter than 50 microseconds of GPU time only; batches in flight 2 to 4 are equal.
 - [x] Batcher on the Steam Deck again with the split and budget 0: ahead of plain jobs from two to four waiting, no GPU bound switch needed (`docs/DESIGN.md`).
