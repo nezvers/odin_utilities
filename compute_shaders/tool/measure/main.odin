@@ -16,6 +16,7 @@ main :: proc() {
     want: [3]bool // reduce, scan, sort
     realtime := false
     throughput := false
+    matmul := false
     any_case := false
     i := 1
     for i < len(os.args) {
@@ -33,6 +34,7 @@ main :: proc() {
         case "sort": want[2], any_case = true, true
         case "realtime": realtime, any_case = true, true
         case "throughput": throughput, any_case = true, true
+        case "matmul": matmul, any_case = true, true
         case:
             fmt.eprintln("usage: measure [--runs N] [--sizes a,b,c] [reduce] [scan] [sort]")
             os.exit(2)
@@ -40,7 +42,7 @@ main :: proc() {
         i += 1
     }
     if !any_case { want = {true, true, true} }
-    if (realtime || throughput) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
+    if (realtime || throughput || matmul) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
 
     d: compute.Device
     if !compute.DeviceInit(&d) {
@@ -58,6 +60,7 @@ main :: proc() {
 
     if realtime { measureRealtime(&d, p, runs) }
     if throughput { measureThroughput(&d, p, sk, runs) }
+    if matmul { measureMatmul(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
     gpu := make([]f64, runs)
     for n in sizes {
@@ -281,5 +284,45 @@ measureThroughput :: proc(d: ^compute.Device, p: compute.Primitives, sk: compute
         compute.ScanFinit(&scan); compute.SortPairsFinit(&sort); compute.FftFinit(&fft)
         compute.BufferFinit(&a); compute.BufferFinit(&b)
         delete(steps); delete(host)
+    }
+}
+
+// Square sizes and the shapes of a network layer (a batch of 64 rows and one row through a 1024 wide layer), with the bias and Relu fused.
+measureMatmul :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    k: compute.MatmulKernel
+    assert(compute.MatmulKernelInit(d, &k))
+    defer compute.MatmulKernelFinit(&k)
+    Shape :: struct { m, n, k: int }
+    shapes := []Shape{{128, 128, 128}, {256, 256, 256}, {512, 512, 512}, {1024, 1024, 1024}, {2048, 2048, 2048}, {64, 1024, 1024}, {1, 1024, 1024}, {1, 256, 256}}
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for sh in shapes {
+        a, _ := compute.BufferInit(d, u64(sh.m * sh.k) * 4)
+        b, _ := compute.BufferInit(d, u64(sh.k * sh.n) * 4)
+        bias, _ := compute.BufferInit(d, u64(sh.n) * 4)
+        c, _ := compute.BufferInit(d, u64(sh.m * sh.n) * 4)
+        host := make([]f32, max(sh.m * sh.k, sh.k * sh.n))
+        x: u32 = 88172645
+        for &v in host { x ~= x << 13; x ~= x >> 17; x ~= x << 5; v = f32(x % 2001) / 1000 - 1 }
+        compute.BufferWriteSlice(d, a, 0, host[:sh.m * sh.k])
+        compute.BufferWriteSlice(d, b, 0, host[:sh.k * sh.n])
+        compute.BufferWriteSlice(d, bias, 0, host[:sh.n])
+        mm: compute.Matmul
+        assert(compute.MatmulInit(d, &mm, k, a, b, bias, c, sh.m, sh.n, sh.k, true, .Relu))
+        steps: [1]compute.Step
+        g: compute.Graph
+        compute.GraphInit(&g, steps[:])
+        assert(compute.MatmulAdd(&g, mm))
+        compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
+        flops := 2 * f64(sh.m) * f64(sh.n) * f64(sh.k)
+        ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+        if timed {
+            fmt.printfln("[MEASURE] matmul %d x %d x %d: GPU %.3f ms = %.0f GFLOP/s, wall %.3f ms = %.0f GFLOP/s, p99 wall %.3f ms", sh.m, sh.n, sh.k, gs.median, flops / gs.median / 1e6, ws.median, flops / ws.median / 1e6, ws.p99)
+        } else {
+            fmt.printfln("[MEASURE] matmul %d x %d x %d: wall %.3f ms = %.0f GFLOP/s, p99 %.3f ms", sh.m, sh.n, sh.k, ws.median, flops / ws.median / 1e6, ws.p99)
+        }
+        compute.MatmulFinit(&mm)
+        compute.BufferFinit(&a); compute.BufferFinit(&b); compute.BufferFinit(&bias); compute.BufferFinit(&c)
+        delete(host)
     }
 }

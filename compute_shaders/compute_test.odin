@@ -636,3 +636,67 @@ test_device_batcher_keeps_results_on_the_gpu_for_the_next_job :: proc(t: ^testin
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
+
+@(test)
+test_device_matmul_matches_the_cpu_reference :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    k: MatmulKernel
+    testing.expect(t, MatmulKernelInit(&d, &k))
+    defer MatmulKernelFinit(&k)
+    Case :: struct { m, n, k: int, bias: bool, act: Activation }
+    cases := []Case{
+        {64, 64, 16, false, .None}, {1, 1, 1, false, .None}, {3, 5, 7, true, .Relu}, {65, 130, 17, true, .None},
+        {100, 70, 33, true, .Gelu}, {128, 96, 200, false, .Tanh}, {1, 300, 64, true, .Relu}, {300, 1, 64, false, .None},
+    }
+    for cs in cases {
+        a, _ := BufferInit(&d, u64(cs.m * cs.k) * 4)
+        b, _ := BufferInit(&d, u64(cs.k * cs.n) * 4)
+        bias, _ := BufferInit(&d, u64(cs.n) * 4)
+        c, _ := BufferInit(&d, u64(cs.m * cs.n) * 4)
+        ha, hb, hbias := make([]f32, cs.m * cs.k), make([]f32, cs.k * cs.n), make([]f32, cs.n)
+        x: u32 = u32(cs.m * 31 + cs.n * 7 + cs.k) + 88172645
+        next := proc(x: ^u32) -> f32 { x^ ~= x^ << 13; x^ ~= x^ >> 17; x^ ~= x^ << 5; return f32(x^ % 2001) / 1000 - 1 }
+        for &v in ha { v = next(&x) }
+        for &v in hb { v = next(&x) }
+        for &v in hbias { v = next(&x) }
+        BufferWriteSlice(&d, a, 0, ha)
+        BufferWriteSlice(&d, b, 0, hb)
+        BufferWriteSlice(&d, bias, 0, hbias)
+        want := make([]f32, cs.m * cs.n)
+        MatmulCpu(ha, hb, hbias, want, cs.m, cs.n, cs.k, cs.bias, cs.act)
+        mm: Matmul
+        testing.expect(t, MatmulInit(&d, &mm, k, a, b, bias, c, cs.m, cs.n, cs.k, cs.bias, cs.act))
+        steps: [1]Step
+        g: Graph
+        GraphInit(&g, steps[:])
+        testing.expect(t, MatmulAdd(&g, mm))
+        ring: Ring
+        slots: [1]Slot
+        bytes := u64(cs.m * cs.n) * 4
+        testing.expect(t, RingInit(&d, &ring, slots[:], bytes))
+        _, submitted := RingSubmit(&ring, g, c, bytes)
+        testing.expect(t, submitted)
+        slot, ready := RingPoll(&ring, true)
+        testing.expect(t, ready)
+        got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:cs.m * cs.n]
+        // f32 sums of k products of values under 1: the error grows with k, so the tolerance does too.
+        tolerance := 1e-5 * f32(cs.k)
+        worst: f32
+        for i in 0 ..< len(want) { worst = max(worst, abs(got[i] - want[i])) }
+        testing.expectf(t, worst <= tolerance, "%d x %d x %d: largest difference %g over %g", cs.m, cs.n, cs.k, worst, tolerance)
+        RingRelease(&ring, slot)
+        RingFinit(&ring)
+        MatmulFinit(&mm)
+        BufferFinit(&a); BufferFinit(&b); BufferFinit(&bias); BufferFinit(&c)
+        delete(ha); delete(hb); delete(hbias); delete(want)
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
