@@ -35,20 +35,39 @@ Matmul :: struct {
     step:   Step,
 }
 
+// Batched and transposed products (attention: one Q x K^T per head, weights stored n x k): `batch` products in one dispatch, the batch index the
+// grid's z axis. A is m x k, or k x m stored when `trans_a`; B is k x n, or n x k stored when `trans_b`; a stride is the distance in floats between
+// the matrices of two batch entries (0: the matrices follow each other). The bias is one row for every entry. `alpha` multiplies the product before
+// the bias (the 1 / sqrt(d) of attention).
+MatmulOptions :: struct {
+    batch:    int,
+    trans_a:  bool,
+    trans_b:  bool,
+    stride_a: int,
+    stride_b: int,
+    stride_c: int,
+    alpha:    f32, // 0 means 1
+}
+
 // `bias` holds n floats; without `use_bias` it is not read and any buffer of the kernel's read kind will do (pass `a`). `c` must be a buffer of
 // its own: a dispatch never reads and writes one buffer.
-MatmulInit :: proc(d: ^Device, mm: ^Matmul, k: MatmulKernel, a, b, bias, c: Buffer, m, n, kk: int, use_bias: bool = false, act: Activation = .None) -> bool {
+MatmulInit :: proc(d: ^Device, mm: ^Matmul, k: MatmulKernel, a, b, bias, c: Buffer, m, n, kk: int, use_bias: bool = false, act: Activation = .None, opts: MatmulOptions = {}) -> bool {
     assert(m > 0 && n > 0 && kk > 0)
-    assert(a.size >= u64(m * kk) * 4 && b.size >= u64(kk * n) * 4 && c.size >= u64(m * n) * 4 && (!use_bias || bias.size >= u64(n) * 4))
+    batch := max(opts.batch, 1)
+    sa, sb, sc := opts.stride_a > 0 ? opts.stride_a : m * kk, opts.stride_b > 0 ? opts.stride_b : kk * n, opts.stride_c > 0 ? opts.stride_c : m * n
+    assert(a.size >= u64((batch - 1) * sa + m * kk) * 4 && b.size >= u64((batch - 1) * sb + kk * n) * 4 && c.size >= u64((batch - 1) * sc + m * n) * 4 && (!use_bias || bias.size >= u64(n) * 4))
+    assert(u32(batch) <= d.caps.max_workgroups, "the batch is over the dispatch limit")
     tiles_x, tiles_y := (n + MATMUL_TILE - 1) / MATMUL_TILE, (m + MATMUL_TILE - 1) / MATMUL_TILE
     assert(u32(tiles_x) <= d.caps.max_workgroups && u32(tiles_y) <= d.caps.max_workgroups, "the matrix is over the dispatch limit")
     mm^ = {}
     ok: bool
-    mm.params, ok = BufferInit(d, 32)
+    mm.params, ok = BufferInit(d, 48)
     if !ok { return false }
-    words := [8]u32{u32(m), u32(n), u32(kk), use_bias ? 1 : 0, u32(act), 0, 0, 0}
+    alpha := opts.alpha == 0 ? f32(1) : opts.alpha
+    words := [12]u32{u32(m), u32(n), u32(kk), use_bias ? 1 : 0, u32(act), u32(batch), u32(sa), u32(sb), u32(sc),
+        (opts.trans_a ? 1 : 0) | (opts.trans_b ? 2 : 0), transmute(u32)alpha, 0}
     BufferWriteSlice(d, mm.params, 0, words[:])
-    if !StepInit(d, &mm.step, k.kernel, {a, b, bias, c, mm.params}, u32(tiles_x), u32(tiles_y)) { MatmulFinit(mm); return false }
+    if !StepInit(d, &mm.step, k.kernel, {a, b, bias, c, mm.params}, u32(tiles_x), u32(tiles_y), u32(batch)) { MatmulFinit(mm); return false }
     return true
 }
 
@@ -63,12 +82,21 @@ MatmulAdd :: proc(g: ^Graph, mm: Matmul) -> bool {
 }
 
 // The reference: f64 accumulation.
-MatmulCpu :: proc(a, b, bias: []f32, c: []f32, m, n, kk: int, use_bias: bool = false, act: Activation = .None) {
-    assert(len(a) >= m * kk && len(b) >= kk * n && len(c) >= m * n)
+MatmulCpu :: proc(a, b, bias: []f32, c: []f32, m, n, kk: int, use_bias: bool = false, act: Activation = .None, opts: MatmulOptions = {}) {
+    batch := max(opts.batch, 1)
+    sa, sb, sc := opts.stride_a > 0 ? opts.stride_a : m * kk, opts.stride_b > 0 ? opts.stride_b : kk * n, opts.stride_c > 0 ? opts.stride_c : m * n
+    alpha := opts.alpha == 0 ? f64(1) : f64(opts.alpha)
+    assert(len(a) >= (batch - 1) * sa + m * kk && len(b) >= (batch - 1) * sb + kk * n && len(c) >= (batch - 1) * sc + m * n)
+    for z in 0 ..< batch {
     for i in 0 ..< m {
         for j in 0 ..< n {
             acc: f64
-            for p in 0 ..< kk { acc += f64(a[i * kk + p]) * f64(b[p * n + j]) }
+            for p in 0 ..< kk {
+                av := opts.trans_a ? a[z * sa + p * m + i] : a[z * sa + i * kk + p]
+                bv := opts.trans_b ? b[z * sb + j * kk + p] : b[z * sb + p * n + j]
+                acc += f64(av) * f64(bv)
+            }
+            acc *= alpha
             if use_bias { acc += f64(bias[j]) }
             switch act {
             case .None:
@@ -78,8 +106,9 @@ MatmulCpu :: proc(a, b, bias: []f32, c: []f32, m, n, kk: int, use_bias: bool = f
                 acc = 0.5 * acc * (1 + math.tanh(x))
             case .Tanh: acc = math.tanh(clamp(acc, -10, 10))
             }
-            c[i * n + j] = f32(acc)
+            c[z * sc + i * n + j] = f32(acc)
         }
+    }
     }
 }
 
@@ -99,23 +128,23 @@ fn activate(x: f32, mode: u32) -> f32 {
 
 @(private)
 MATMUL_WGSL :: ACTIVATION_WGSL + `
-struct Params { m: u32, n: u32, k: u32, use_bias: u32, act: u32 }
+struct Params { m: u32, n: u32, k: u32, use_bias: u32, act: u32, batch: u32, sa: u32, sb: u32, sc: u32, flags: u32, alpha: f32 }
 @group(0) @binding(0) var<storage, read> a: array<f32>;
 @group(0) @binding(1) var<storage, read> b: array<f32>;
 @group(0) @binding(2) var<storage, read> bias: array<f32>;
 @group(0) @binding(3) var<storage, read_write> c: array<f32>;
 @group(0) @binding(4) var<storage, read> p: Params;
 // a_tile[m][k] of the 64 x 16 tile of A, b_tile[k][n / 4] of the 16 x 64 tile of B as vec4 (a thread reads its four columns in one go).
-var<workgroup> a_tile: array<f32, 1024>;
-var<workgroup> b_tile: array<vec4<f32>, 256>;
-fn store_row(row: u32, col: u32, v: vec4<f32>) {
+var<workgroup> a_tile: array<f32, 1088>;
+var<workgroup> b_tile: array<vec4<f32>, 272>;
+fn store_row(row: u32, col: u32, v: vec4<f32>, oc: u32) {
     if (row >= p.m) { return; }
     for (var j = 0u; j < 4u; j++) {
         let gc = col + j;
         if (gc < p.n) {
-            var x = v[j];
+            var x = v[j] * p.alpha;
             if (p.use_bias != 0u) { x += bias[gc]; }
-            c[row * p.n + gc] = activate(x, p.act);
+            c[oc + row * p.n + gc] = activate(x, p.act);
         }
     }
 }
@@ -125,6 +154,11 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid
     let ty = lid.y;
     let t = ty * 16u + tx;
     let row0 = wid.y * 64u;
+    let oa = wid.z * p.sa;
+    let ob = wid.z * p.sb;
+    let oc = wid.z * p.sc;
+    let ta = (p.flags & 1u) != 0u;
+    let tb = (p.flags & 2u) != 0u;
     let col0 = wid.x * 64u;
     // The thread owns rows ty * 4 .. + 3 and columns tx * 4 .. + 3: four vec4 accumulators.
     var c0 = vec4<f32>(0.0);
@@ -134,29 +168,36 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid
     for (var k0 = 0u; k0 < p.k; k0 += 16u) {
         for (var r = 0u; r < 4u; r++) {
             let e = t + 256u * r;
-            let gr = row0 + e / 16u;
-            let gk = k0 + e % 16u;
-            a_tile[e] = select(0.0, a[gr * p.k + gk], gr < p.m && gk < p.k);
-            let bk = k0 + e / 64u;
-            let gc = col0 + e % 64u;
-            b_tile[e / 4u][e % 4u] = select(0.0, b[bk * p.n + gc], bk < p.k && gc < p.n);
+            // The fast index of a load runs along the stored row, so neighbouring threads read neighbouring words whichever way the matrix is stored.
+            let ar = select(e / 16u, e % 64u, ta);
+            let ak = select(e % 16u, e / 64u, ta);
+            let gr = row0 + ar;
+            let gk = k0 + ak;
+            let aidx = select(gr * p.k + gk, gk * p.m + gr, ta);
+            a_tile[ar * 17u + ak] = select(0.0, a[oa + aidx], gr < p.m && gk < p.k);
+            let bkk = select(e / 64u, e % 16u, tb);
+            let bcc = select(e % 64u, e / 16u, tb);
+            let bk = k0 + bkk;
+            let gc = col0 + bcc;
+            let bidx = select(bk * p.n + gc, gc * p.k + bk, tb);
+            b_tile[bkk * 17u + bcc / 4u][bcc % 4u] = select(0.0, b[ob + bidx], bk < p.k && gc < p.n);
         }
         workgroupBarrier();
         for (var kk = 0u; kk < 16u; kk++) {
-            let fb = b_tile[kk * 16u + tx];
-            let base = ty * 64u + kk;
+            let fb = b_tile[kk * 17u + tx];
+            let base = ty * 68u + kk;
             c0 += a_tile[base] * fb;
-            c1 += a_tile[base + 16u] * fb;
-            c2 += a_tile[base + 32u] * fb;
-            c3 += a_tile[base + 48u] * fb;
+            c1 += a_tile[base + 17u] * fb;
+            c2 += a_tile[base + 34u] * fb;
+            c3 += a_tile[base + 51u] * fb;
         }
         workgroupBarrier();
     }
     let gr = row0 + ty * 4u;
     let gc = col0 + tx * 4u;
-    store_row(gr, gc, c0);
-    store_row(gr + 1u, gc, c1);
-    store_row(gr + 2u, gc, c2);
-    store_row(gr + 3u, gc, c3);
+    store_row(gr, gc, c0, oc);
+    store_row(gr + 1u, gc, c1, oc);
+    store_row(gr + 2u, gc, c2, oc);
+    store_row(gr + 3u, gc, c3, oc);
 }
 `
