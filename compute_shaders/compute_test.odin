@@ -410,3 +410,55 @@ test_device_fft_matches_the_cpu_reference :: proc(t: ^testing.T) {
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
+
+@(test)
+test_device_throughput_run_finishes_every_job :: proc(t: ^testing.T) {
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    p: Primitives
+    testing.expect(t, PrimitivesInit(&d, &p))
+    defer PrimitivesFinit(&p)
+    input, output: Buffer
+    ok: bool
+    input, ok = BufferInit(&d, 1024 * 4); testing.expect(t, ok)
+    output, ok = BufferInit(&d, 1024 * 4); testing.expect(t, ok)
+    defer { BufferFinit(&input); BufferFinit(&output) }
+    ones: [1024]u32
+    for &v in ones { v = 1 }
+    BufferWriteSlice(&d, input, 0, ones[:])
+    scan: Scan
+    testing.expect(t, ScanInit(&d, &scan, p, input, output, 1024))
+    defer ScanFinit(&scan)
+    steps: [2 * LEVELS_MAX]Step
+    g: Graph
+    GraphInit(&g, steps[:])
+    testing.expect(t, ScanAdd(&g, scan))
+    latencies: [50]f64
+    for in_flight in 1 ..= 4 {
+        ring: Ring
+        slots: [4]Slot
+        testing.expect(t, RingInit(&d, &ring, slots[:in_flight], 1024 * 4))
+        r := ThroughputRun(&ring, g, output, 1024 * 4, 50, in_flight, latencies[:])
+        testing.expect_value(t, r.jobs, 50)
+        testing.expect_value(t, r.latency.count, 50)
+        testing.expect_value(t, ring.in_use, 0)
+        testing.expect(t, r.jobs_per_s > 0 && r.latency.min > 0)
+        RingFinit(&ring)
+    }
+    // The last result is a real one: the exclusive scan of ones is 0, 1, 2 ...
+    ring: Ring
+    slots: [1]Slot
+    testing.expect(t, RingInit(&d, &ring, slots[:], 1024 * 4))
+    defer RingFinit(&ring)
+    slot, submitted := RingSubmit(&ring, g, output, 1024 * 4)
+    testing.expect(t, submitted)
+    slot, _ = RingPoll(&ring, true)
+    got := (cast([^]u32)raw_data(RingData(&ring, slot)))[:1024]
+    testing.expect_value(t, got[1023], 1023)
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
