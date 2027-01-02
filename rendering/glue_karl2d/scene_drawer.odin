@@ -154,6 +154,9 @@ SceneDrawer :: struct {
     govern:      bool,                                  // a frame over GOVERN_MS is made cheaper (Android: see `govern` below)
     govern_level: int,                                  // 0: as asked, 1: without MSAA, 2: without MSAA and without the occlusion
     govern_frames: int,
+    stage_start: time.Tick,                             // RENDERING_STAGES: the clock of the last mark,
+    stage_ms:    [STAGE_COUNT]f64,                      // the sum of each stage since the last line,
+    stage_frames: int,
     prepass_used: bool,                                 // and the rasterized opaque shapes went depth only into its samples first
     model_shader: k2.R3d_Shader,                        // the models' shading (KIND_MODEL) and their depth (R_DEPTH_ONLY)
     model_depth:  k2.R3d_Shader,
@@ -574,6 +577,45 @@ LIGHT_TILES_FLIP :: k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == 
 // GOVERN_EVERY frames a frame is timed between two GPU waits, and one over GOVERN_MS takes a step down for good: no MSAA, then no occlusion.
 GOVERN_EVERY :: 16
 GOVERN_MS :: 50.0
+
+// `-define:RENDERING_STAGES=true`: every stage of a frame is timed between two exact GPU waits (`GpuWaitFor` on what the stage wrote), and the
+// mean of each over STAGE_EVERY frames is printed as a `[STAGES]` line. The waits make the frame slower than it is.
+STAGES :: #config(RENDERING_STAGES, false)
+STAGE_EVERY :: 30
+STAGE_NAMES :: [?]string{"occlusion", "light shadows", "sun shadows, shapes, sky, resolve", "tone map and the rest"}
+STAGE_COUNT :: len(STAGE_NAMES)
+
+// Ends stage `index`: waits for the GPU on `source` and adds the time since the last mark
+stageMark :: proc(r: ^SceneDrawer, index: int, source: ^RenderTarget) {
+    when STAGES {
+        if source.texture.render_target != k2.RENDER_TARGET_NONE { GpuWaitFor(&r.probe, source) }
+        now: time.Tick = time.tick_now()
+        r.stage_ms[index] += time.duration_milliseconds(time.tick_diff(r.stage_start, now))
+        r.stage_start = now
+    }
+}
+
+stageBegin :: proc(r: ^SceneDrawer) {
+    when STAGES {
+        GpuWaitFor(&r.probe, &r.target)
+        r.stage_start = time.tick_now()
+    }
+}
+
+stageEnd :: proc(r: ^SceneDrawer, width, height: int, frame: rscene.Frame) {
+    when STAGES {
+        r.stage_frames += 1
+        if r.stage_frames >= STAGE_EVERY {
+            names: [STAGE_COUNT]string = STAGE_NAMES
+            total: f64
+            for ms in r.stage_ms { total += ms }
+            fmt.printfln("[STAGES] %d x %d, ao %v, msaa %v, float target %v: %.1f ms a frame", width, height, frame.ao, frame.msaa, frame.float_target, total / STAGE_EVERY)
+            for name, i in names { fmt.printfln("[STAGES]   %-36s %7.1f ms", name, r.stage_ms[i] / STAGE_EVERY) }
+            r.stage_ms = {}
+            r.stage_frames = 0
+        }
+    }
+}
 GOVERN :: #config(RENDERING_GOVERN, true)   // false: a measurement of the cases the governor would step down from
 
 SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, background: k2.Color) -> ^k2.Texture {
@@ -670,6 +712,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     r.hook_view = {frame = frame, camera = camera, environment = environment, width = width, height = height}
     r.ao.result = {}
     depth_ok: bool = false
+    stageBegin(r)
     if (frame.ao || len(overlays) > 0 || len(edges) > 0 || (inputs.hook.draw != nil && inputs.hook.depth)) && r.ao_ok && AoFit(&r.ao, width, height) {
         depth_ok = true
         ao_frame: rscene.Frame = frame
@@ -686,6 +729,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
             sceneDrawOcclusion(r, scene, models, model_count, ao_frame, camera)
         }
     }
+    stageMark(r, 0, &r.ao.final)
     highlight = highlight && HighlightFit(&r.highlight, width, height)
     if highlight { sceneDrawHighlightDepth(r, scene, camera) }
     // the official renderer's order: the scene (transparent shapes blended in linear light) into a float target, tone mapped once; a
@@ -730,6 +774,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
             r.light_key, r.light_key_size, r.light_drawn, r.light_hook_version = key, r.light_atlas.size, drawn, r.hook.light_version
         }
     }
+    stageMark(r, 1, &r.light_atlas)
     k2.set_render_texture(r.tone.scene.texture if hdr else r.target.texture)
     // after the target is set: the layer fits the map to the aspect of the target (both are the size of the view)
     if environment.shadow.mode != .Off && !sceneDrawShadows(r, scene, models, model_count, camera, environment) { environment.shadow = {} }
@@ -773,6 +818,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     if hdr {
         k2.r3d_end_scene()
         ToneMapResolve(&r.tone)
+        stageMark(r, 2, &r.tone.scene)
         k2.set_render_texture(r.target.texture)
         k2.clear(background)
         k2.r3d_begin_scene(camera, k2.r3d_environment_default())
@@ -785,5 +831,7 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
     WorldTextDraw(&r.text, r.text.glyphs[:text_count])
     k2.r3d_end_scene()
     k2.set_render_texture(nil)
+    stageMark(r, 3, &r.target)
+    stageEnd(r, width, height, frame)
     return &r.target.texture.texture
 }
