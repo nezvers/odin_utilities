@@ -62,7 +62,7 @@ PartSwitch :: enum u8 { INHERIT, NO, YES }
 PartWrap :: PartSwitch                                  // a row or a column that starts a new line when there is no room for a child
 PartAlignLines :: enum u8 { INHERIT, STRETCH, START, CENTER, END, BETWEEN, AROUND, EVENLY }        // AlignLines
 PartTextWrap :: enum u8 { INHERIT, NO, WORDS, DOTS }     // a text without the room for it: goes on (a new line only where the text has one), breaks between words, or is one line that ends in "..."
-PartPlace :: enum u8 { INHERIT, FLOW, OVER }          // OVER: out of the flow, on its parent at `anchor`, drawn in the order it is declared
+PartPlace :: enum u8 { INHERIT, FLOW, OVER, ASIDE }   // OVER: out of the flow, on its parent at `anchor`, drawn in the order it is declared. ASIDE: in the flow, but its parent does not get wider for it and the others make room (Layout.aside)
 PartAnchor :: enum u8 { INHERIT, LEFT_TOP, LEFT_CENTER, LEFT_BOTTOM, CENTER_TOP, CENTER_CENTER, CENTER_BOTTOM, RIGHT_TOP, RIGHT_CENTER, RIGHT_BOTTOM }       // where on its parent a box that is OVER sits
 PartCorner :: enum u8 { INHERIT, CONTROL, PANEL }      // which radius of the theme a box without one of its own has
 PartRing :: enum u8 { INHERIT, OUTSIDE, INSIDE }       // where the ring of the focus is: inside when boxes touch each other (rows)
@@ -379,6 +379,7 @@ layoutOver :: proc(layout: ^Layout, over: ^BoxStyle) {
     if over.wrap != .INHERIT { layout.wrap = over.wrap == .YES }
     if over.align_lines != .INHERIT { layout.align_lines = AlignLines(int(over.align_lines) - 1) }
     if over.stretch != .INHERIT { layout.stretch = over.stretch == .YES }
+    if over.place != .INHERIT { layout.aside = over.place == .ASIDE }
     if over.align_self != .INHERIT { layout.align_self = alignSelfOf(over.align_self) }
     if over.auto_margin != {} || .AUTO_MARGIN in over.zero { layout.auto_margin = over.auto_margin }
     if over.width != {} || .WIDTH in over.zero { layout.size.width = over.width }

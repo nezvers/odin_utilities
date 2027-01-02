@@ -280,7 +280,7 @@ test_what_is_about_children_is_shown_where_it_does_something :: proc(t: ^testing
             for bench.history.done > start { Undo(bench.document, &bench.history) }
         }
     }
-    testing.expect_value(t, counted, [3]int{5, 12, 4})      // boxes with no, one and several children
+    testing.expect_value(t, counted, [3]int{5, 11, 5})      // boxes with no, one and several children
 }
 
 @(private = "file")

@@ -819,10 +819,13 @@ HELP_MARGIN :: "The free room around it, outside of its background and border. B
 @(private)
 childrenProperty :: proc(part: ^PartRef, field: string, children: BoxChildren) -> bool {
     if _, origin := PropertyRead(part, field); origin == .OWN { return true }
+    flow, _ := PropertyRead(part, "direction")
+    horizontal: bool = flow.(ui.PartFlow) == .HORIZONTAL
     switch field {
-    case "align_x": return children.place_x
-    case "align_y": return children.place_y
-    case "direction", "spread": return children.count > 1
+    case "align_x": return children.place_x && !(horizontal && children.auto_x)
+    case "align_y": return children.place_y && !(!horizontal && children.auto_y)
+    case "direction": return children.count > 1
+    case "spread": return children.count > 1 && !(children.auto_x if horizontal else children.auto_y)
     }
     return false
 }
