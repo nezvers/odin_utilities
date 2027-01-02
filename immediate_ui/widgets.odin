@@ -562,6 +562,8 @@ UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, max
         }
         slider: SliderState = sliderStateMake(ctx, widget, style)
         layoutOr(ctx.style.parts.layouts.slider, SliderLayout)(ctx, &slider)
+        // (`open`: textTruncate says so of the widget that holds the text)
+        if state.open && ctx.hover_info == id { cutNameNote(ctx, id, widget.name) }
         return
     }
     ElementOpen(ctx, {

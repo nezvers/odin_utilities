@@ -139,6 +139,8 @@ Context :: struct {
     last_press_time: f64,
     peak: Usage,                    // the highest use of each buffer so far (UiUsage)
     hover_info: Id,                 // the HOVER element under the pointer
+    tooltip_shown: bool,            // this frame has a tooltip: a name that was cut short does not put another one over it
+    cut_name: CutName,
     reveal_open: Id,                // the body of a header that was just opened: a scrolling container shows it (as much as fits) once it is laid out
     modal_root: Id,                 // the dialog that was open at the end of the last frame: navigation stays in it
     modal_next: Id,
@@ -221,6 +223,8 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.fold_count = 0
     ctx.cancel_pending = false
     ctx.dropdown_picked = 0
+    ctx.tooltip_shown = false
+    ctx.cut_name.text = ""
     // a container learns its new (shorter) size one frame late: the focused field is shown for a few frames after the keyboard's height changed
     if input.keyboard_height != ctx.keyboard_last { ctx.keyboard_reveal = 3 }
     ctx.reveal = ctx.reveal_next || ctx.keyboard_reveal > 0
@@ -266,6 +270,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
 
 // Ends the frame: the layout is calculated and the commands for UiRender are made. The input of the next UiBegin is tested against it.
 UiEnd :: proc(ctx: ^Context) {
+    cutNameShow(ctx)
     ElementClose(ctx)
     if ctx.open_count != 0 {
         if !ctx.overflow { ctx.problems += {.UNBALANCED} }        // after an overflow nothing is closed any more: that problem is reported already
