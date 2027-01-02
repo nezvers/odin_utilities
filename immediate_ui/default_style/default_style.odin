@@ -255,6 +255,7 @@ Painter :: struct {
     group_begin: proc(painter: ^Painter, rect: ui.Rect) -> bool,      // what is drawn until group_end is blended as one picture, all of it is in `rect`; false: it cannot be done now. nil: each drawing of a container that fades gets fainter by itself
     group_end: proc(painter: ^Painter, opacity: f32),
     draw_texture: proc(painter: ^Painter, texture: u32, source: ui.Rect, destination: ui.Rect, tint: ui.Color),    // a picture of the program's own (a glyph of a gamepad button); nil: the glyph is drawn from shapes
+    texture_size: proc(painter: ^Painter, texture: u32) -> ui.Vec2,      // how many pixels a picture has, for round corners (picture.odin); nil: one that is shown whole has square ones
 }
 
 // A style clips what it draws to a part of its widget: what the containers around it hide (a list that is scrolled) stays hidden, and their clip is back behind it

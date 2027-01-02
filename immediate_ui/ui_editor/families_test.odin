@@ -441,7 +441,7 @@ test_a_family_is_known_by_its_import :: proc(t: ^testing.T) {
 @(test)
 test_a_window_with_a_picture_of_the_program :: proc(t: ^testing.T) {
     wanted: []ui.Vec2 = {{160, 90}, {40, 20}, {}}
-    for image, i in ([]string{"s.preview", "{texture = s.number, size = {40, 20}}", `{size = {40, 20}, name = "a preview"}`}) {
+    for image, i in ([]string{"s.preview", "{texture = s.number, size = {40, 20}, corners = .RADIUS, radius = 6}", `{size = {40, 20}, name = "a preview"}`}) {
         call: string = fmt.tprintf(`{{"Yes", "No"}}, image = %s`, image)
         about: string = fmt.tprintf("    }\n    ui_picker.UiAboutDialog(ctx, \"About\", &s.prefs, {{name = \"P\", image = %s})\n}", image)
         source, _ := strings.replace(WINDOWS, `{"Yes", "No"}`, call, 1, context.temp_allocator)
@@ -467,6 +467,9 @@ test_a_window_with_a_picture_of_the_program :: proc(t: ^testing.T) {
             }
             drawn: ui.Vec2
             for command in ui.UiCommands(&bench.ctx) { if command.kind == .DRAW && command.info.kind == .IMAGE { drawn = {command.info.rect.z, command.info.rect.w} } }
+            if i == 1 {
+                for command in ui.UiCommands(&bench.ctx) { if command.kind == .DRAW && command.info.kind == .IMAGE { testing.expect(t, command.info.cursor == int(ui.ImageCorners.RADIUS) && command.info.actual == 6) } }
+            }
             size: ui.Vec2 = {72, 41} if i == 0 && window == "prefs" else {152, 86} if i == 0 else wanted[i]          // the room of each window
             testing.expectf(t, drawn == size, "%s with %s: %v", window, image, drawn)
             testing.expectf(t, interpreter.problem == "", "%s with %s: %s", window, image, interpreter.problem)

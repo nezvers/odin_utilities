@@ -251,6 +251,10 @@ PainterInit :: proc(painter: ^ui_default.Painter, font: ^karl2d.Font = nil) {
             }
             karl2d.draw_texture_fit(picture, transmute(karl2d.Rect)from, transmute(karl2d.Rect)ui_default.PaintRect(painter, destination), {}, 0, tint)
         },
+        texture_size = proc(painter: ^ui_default.Painter, texture: u32) -> ui.Vec2 {
+            if texture == 0 || int(texture) > texture_count || textures[texture - 1] == {} { return {} }
+            return karl2d.get_texture_size(textures[texture - 1])
+        },
         clip = proc(painter: ^ui_default.Painter, rect: ui.Rect, begin: bool) {
             ui_default.PainterFlush(painter)
             if begin {
