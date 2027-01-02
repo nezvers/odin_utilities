@@ -1071,3 +1071,61 @@ test_device_batched_and_transposed_matmul_match_the_cpu_reference :: proc(t: ^te
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
+
+@(test)
+test_device_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    k: AttentionKernel
+    testing.expect(t, AttentionKernelInit(&d, &k))
+    defer AttentionKernelFinit(&k)
+    Case :: struct { heads, tokens, dim: int }
+    for cs in ([]Case{{1, 1, 1}, {2, 7, 5}, {4, 64, 32}, {3, 100, 64}, {8, 129, 16}, {2, 300, 48}}) {
+        n := cs.heads * cs.tokens * cs.dim
+        q, _ := BufferInit(&d, u64(n) * 4)
+        kb, _ := BufferInit(&d, u64(n) * 4)
+        v, _ := BufferInit(&d, u64(n) * 4)
+        out, _ := BufferInit(&d, u64(n) * 4)
+        hq, hk, hv := make([]f32, n), make([]f32, n), make([]f32, n)
+        s: u32 = u32(cs.heads * 131 + cs.tokens * 7 + cs.dim) + 88172645
+        next := proc(s: ^u32) -> f32 { s^ ~= s^ << 13; s^ ~= s^ >> 17; s^ ~= s^ << 5; return f32(s^ % 2001) / 1000 - 1 }
+        for &e in hq { e = next(&s) * 2 }
+        for &e in hk { e = next(&s) * 2 }
+        for &e in hv { e = next(&s) }
+        BufferWriteSlice(&d, q, 0, hq)
+        BufferWriteSlice(&d, kb, 0, hk)
+        BufferWriteSlice(&d, v, 0, hv)
+        want := make([]f32, n)
+        AttentionCpu(hq, hk, hv, want, cs.heads, cs.tokens, cs.dim)
+        at: Attention
+        testing.expect(t, AttentionInit(&d, &at, k, q, kb, v, out, cs.heads, cs.tokens, cs.dim))
+        steps: [ATTENTION_STEPS]Step
+        g: Graph
+        GraphInit(&g, steps[:])
+        testing.expect(t, AttentionAdd(&g, at))
+        ring: Ring
+        slots: [1]Slot
+        testing.expect(t, RingInit(&d, &ring, slots[:], u64(n) * 4))
+        _, submitted := RingSubmit(&ring, g, out, u64(n) * 4)
+        testing.expect(t, submitted)
+        slot, ready := RingPoll(&ring, true)
+        testing.expect(t, ready)
+        got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:n]
+        worst: f32
+        for i in 0 ..< n { worst = max(worst, abs(got[i] - want[i])) }
+        testing.expectf(t, worst <= 2e-4, "%d heads x %d tokens x %d: largest difference %g", cs.heads, cs.tokens, cs.dim, worst)
+        RingRelease(&ring, slot)
+        RingFinit(&ring)
+        AttentionFinit(&at)
+        BufferFinit(&q); BufferFinit(&kb); BufferFinit(&v); BufferFinit(&out)
+        delete(hq); delete(hk); delete(hv); delete(want)
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
