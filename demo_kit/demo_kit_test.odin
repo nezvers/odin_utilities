@@ -264,6 +264,7 @@ test_png_round_trip_and_image_difference :: proc(t: ^testing.T) {
     testing.expect_value(t, different, 0)
     other[0] += 3                                   // under the tolerance
     other[8] += 100                                 // a pixel that differs
+    other[15] -= 100                                // alpha: nobody sees it
     different, biggest = ImageDifference(pixels, other)
     testing.expect_value(t, different, 1)
     testing.expect_value(t, biggest, 100)

@@ -121,7 +121,8 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
         screen_size = proc(backend: ^kit.Backend) -> kit.Vec2 { return {f32(karl2d.get_screen_width()), f32(karl2d.get_screen_height())} },
         clear = proc(backend: ^kit.Backend, color: kit.Color) { karl2d.clear(color) },
         draw_rect = proc(backend: ^kit.Backend, rect: kit.Rect, color: kit.Color) {
-            karl2d.draw_rect(transmute(karl2d.Rect)rect, color)
+            left, top: f32 = offCenter(rect.x), offCenter(rect.y)
+            karl2d.draw_rect({left, top, offCenter(rect.x + rect.z) - left, offCenter(rect.y + rect.w) - top}, color)
         },
         draw_rect_outline = proc(backend: ^kit.Backend, rect: kit.Rect, thickness: f32, color: kit.Color) {
             // under a camera that shrinks a line still has to be a screen pixel wide, or parts of it vanish
@@ -391,11 +392,21 @@ keys: [kit.Key]karl2d.Keyboard_Key = {
     .F1 = .F1, .F2 = .F2, .F3 = .F3, .F4 = .F4, .F5 = .F5, .F6 = .F6, .F7 = .F7, .F8 = .F8, .F9 = .F9, .F10 = .F10, .F11 = .F11, .F12 = .F12,
 }
 
+// An edge that lies on the center of a pixel (a line at y = 601.5, a centered icon) is a tie every graphics driver breaks its own way: it stood one pixel further on Linux (Mesa) than on Windows,
+// and the pictures of the captures differed. It is moved off the center by a part of a pixel nobody sees, to the side Direct3D takes.
+@(private)
+offCenter :: proc(edge: f32) -> f32 {
+    TIE :: 1.0 / 64
+    past: f32 = edge - math.floor(edge) - 0.5
+    if abs(past) > TIE { return edge }
+    return edge - past + (TIE * 2 if past > 0 else -TIE * 2)
+}
+
 // Text under a camera that shrinks is drawn on the screen at its final size: glyphs scaled down lose strokes
 @(private="file")
 drawText :: proc(state: ^State, text: string, position: kit.Vec2, size: f32, color: kit.Color, face: karl2d.Font) {
     if !state.shrinking {
-        karl2d.draw_text(text, position, size, color, face)
+        karl2d.draw_text(text, {offCenter(position.x), offCenter(position.y)}, size, color, face)
         return
     }
     place: kit.Vec2 = karl2d.camera_to_screen(position, state.camera)
