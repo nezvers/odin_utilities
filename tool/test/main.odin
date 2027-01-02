@@ -1192,6 +1192,12 @@ browserCheckMissing :: proc(command: []string, working_dir: string) -> string {
     if len(command) < 3 || command[0] != "odin" || command[1] != "run" { return "" }
     program: string = command[2] if working_dir == "" else fmt.tprintf("%s/%s", working_dir, command[2])
     if !os.exists(program) { return program }
+    // the golden check builds the pages of PICTURED (demo_kit/tool/web/main.odin): one missing library stops it
+    if slice.contains(command, "--goldens") {
+        for library in ([?]string{"vector_font", "first_person_controller", "reports", "tilemap"}) {
+            if !os.exists(library) { return library }
+        }
+    }
     for argument, at in command[3:] {
         if argument == "--" && at + 1 < len(command[3:]) {
             library: string = command[3:][at + 1]
