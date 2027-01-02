@@ -53,6 +53,21 @@ test_a_device_with_only_a_touch_screen_starts_with_the_sizes_of_a_finger :: proc
     testing.expect_value(t, ui_ctx.settings.touch_size, ui.TouchSize.NEVER)
 }
 
+// A phone draws at the density of its screen: the painter multiplies, a zoom keeps the density out of its own factor, and a program's scale is kept
+@(test)
+test_the_density_of_the_screen_multiplies_the_scale_of_the_painter :: proc(t: ^testing.T) {
+    painter: ui_default.Painter
+    testing.expect_value(t, ui_default.PainterScale(&painter), 1)
+    painter.density = 3
+    testing.expect_value(t, ui_default.PainterScale(&painter), 3)
+    painter.scale = 2                                   // the scale demo: its own choice on top of the density
+    testing.expect_value(t, ui_default.PainterScale(&painter), 6)
+    // the pointer and the screen the ui sees are in points: a finger at 330 pixels is at 110 points at the density 3
+    source: kit.Input
+    source.mouse_position = {330, 90}
+    testing.expect_value(t, InputFrom(&kit.Context{input = source}, 3).mouse_position, ui.Vec2{110, 30})
+}
+
 // One test: the table of the kit is a global
 @(test)
 test_the_default_hotkeys_are_the_keys_that_were_fixed_before_and_can_be_rebound :: proc(t: ^testing.T) {

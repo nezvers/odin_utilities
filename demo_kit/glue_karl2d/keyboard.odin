@@ -25,6 +25,7 @@ keyboardSync :: proc(backend: ^kit.Backend, input: ^kit.Input, screen_height: f3
     when KEYBOARD_WEB {
         // scripts click fixed places of the desktop look: a test window keeps those sizes
         backend.touch_only = keyboard_touch_only() != 0 && !kit.DEMO_TEST
+        backend.density = karl2d.get_window_scale() if backend.touch_only else 0
         keyboard_show(1 if backend.keyboard_wanted else 0)
         backend.keyboard_wanted = false
         input.keyboard_height = keyboard_height(screen_height)
@@ -34,6 +35,7 @@ keyboardSync :: proc(backend: ^kit.Backend, input: ^kit.Input, screen_height: f3
         // keyboard that went away while a field still wanted it is the same as `keyboard_hide`
         // scripts click fixed places of the desktop look: a test window keeps those sizes
         backend.touch_only = ODIN_PLATFORM_SUBTARGET == .Android && !kit.DEMO_TEST
+        backend.density = karl2d.get_window_scale() if backend.touch_only else 0
         wanted: bool = backend.keyboard_wanted
         backend.keyboard_wanted = false
         karl2d.set_soft_keyboard_visible(wanted)

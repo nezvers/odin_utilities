@@ -33,6 +33,7 @@ Stats :: struct {
 
 Backend :: struct {
     name: string,
+    density: f32,                           // pixels of the screen per point (0 is 1): the glue sets it on a phone (Android, a page on a coarse pointer) from the window scale, never under DEMO_TEST; a ui demo draws everything that many times bigger
     touch_only: bool,                       // the device has nothing but a touch screen (Android; a page whose main pointer is coarse): the glue sets it every frame, ui_kit.Begin gives the controls the size of a finger from the first frame
     keyboard_wanted: bool,                  // a gui has a text field in focus: the glue shows the on-screen keyboard of a touch device (ui_kit.Begin sets it every frame, the glue reads and clears it)
     // a second folder of pictures beside `name`'s (Karl2D on GL: "karl2d_gl"): a picture there is compared instead of the shared one, and

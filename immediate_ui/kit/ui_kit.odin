@@ -450,6 +450,8 @@ Begin :: proc(ui_ctx: ^ui.Context, painter: ^ui_default.Painter, style: ^ui.Styl
     kit_ctx.escape_taken ||= ui_ctx.active != 0
     if wanted, _ := ui.UiKeyboardWanted(ui_ctx); wanted { kit_ctx.backend.keyboard_wanted = true }
     fontsEnsure(painter, kit_ctx)
+    // a phone draws the ui at its physical size: the layout stays in points, the painter multiplies by the density of the screen
+    painter.density = kit_ctx.backend.density if kit_ctx.backend != nil else 0
     // a device with nothing but a touch screen starts with the sizes of a finger, so the page does not move at the first tap; a program that chose (ALWAYS, NEVER) keeps its choice
     TouchSizeShare(ui_ctx, kit_ctx)
     scale: f32 = ui_default.PainterScale(painter)
