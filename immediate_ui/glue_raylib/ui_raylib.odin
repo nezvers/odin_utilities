@@ -17,6 +17,7 @@ package ui_raylib
 //     ui.UiRender(&ctx)           // draws into the batch of raylib that is open: same one as the game
 //     rl.EndDrawing()
 
+import "base:runtime"
 import "core:math"
 import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
@@ -572,6 +573,20 @@ TEXTURE_SLOTS :: 32
 textures: [TEXTURE_SLOTS]rl.Texture2D
 @(private)
 texture_count: int
+
+// A texture for a picture that is shown much smaller than it is (immediate_ui/image_smooth.odin): with smaller copies of itself, blended, its edges clamped. `rgba` is 4 bytes per pixel, top row first.
+// The copies are made with `allocator` and given back before it returns. The texture is the program's: unload it after TextureUnregister. Its id is 0 when it cannot be made.
+TextureSmooth :: proc(rgba: []u8, width: int, height: int, allocator: runtime.Allocator = context.temp_allocator) -> rl.Texture2D {
+    buffer: []u8 = make([]u8, ui.ImageMipmapBytes(width, height), allocator)
+    defer delete(buffer, allocator)
+    count: int = ui.ImageMipmaps(rgba, width, height, buffer)
+    if count == 0 { return {} }
+    texture: rl.Texture2D = rl.LoadTextureFromImage({data = raw_data(buffer), width = i32(width), height = i32(height), mipmaps = i32(count), format = .UNCOMPRESSED_R8G8B8A8})
+    if texture.id == 0 { return {} }
+    rl.SetTextureFilter(texture, .TRILINEAR)
+    rl.SetTextureWrap(texture, .CLAMP)
+    return texture
+}
 
 // The number of a texture for `ui.Glyph.texture` and `ui.Image.texture` (0 when all TEXTURE_SLOTS are taken). The same texture gets the same number.
 TextureRegister :: proc(texture: rl.Texture2D) -> u32 {

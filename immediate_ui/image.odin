@@ -11,8 +11,8 @@ package ui
 // `texture` is a number the glue understands: `TextureRegister` of the raylib and Karl2D glue gives one, in the kit it is the `kit.Texture`. The texture stays the program's and has to live until
 // the frame is drawn.
 //
-// Limits: it is never shown bigger than `size` (give a bigger size for that); a picture that is shown much smaller than its texture is not smoothed, so give a preview about the size it is shown
-//     in; the four corners are alike; no border; not interactive; a painter without `draw_texture` shows an empty box.
+// Limits: it is never shown bigger than `size` (give a bigger size for that); a picture that is shown much smaller than its texture is smoothed only when the texture was made for it
+//     (`TextureSmooth` of the glue, image_smooth.odin); the four corners are alike; no border; not interactive; a painter without `draw_texture` shows an empty box.
 
 ImageCorners :: enum u8 {
     AUTO,               // square, or what the window it is shown in makes of it (a preview in a dialog is as round as the controls)

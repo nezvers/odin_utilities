@@ -21,7 +21,9 @@ package ui_karl2d
 //
 // Karl2D has no rounded rectangle: the painter does not set `fill_rounded`, so the default style fills the polygon of ui.RoundedPoints.
 
+import "base:runtime"
 import "core:math"
+import "core:slice"
 import "../../karl2d"
 import ui ".."
 import ui_default "../default_style"
@@ -468,6 +470,27 @@ TEXTURE_SLOTS :: 32
 textures: [TEXTURE_SLOTS]karl2d.Texture
 @(private)
 texture_count: int
+
+// A texture for a picture that is shown much smaller than it is (immediate_ui/image_smooth.odin): with smaller copies of itself, blended, its edges clamped. `rgba` is 4 bytes per pixel, top row first.
+// The copies are made with `allocator` and given back before it returns. The texture is the program's: unload it after TextureUnregister. TEXTURE_NONE when it cannot be made.
+TextureSmooth :: proc(rgba: []u8, width: int, height: int, allocator: runtime.Allocator = context.temp_allocator) -> karl2d.Texture {
+    buffer: []u8 = make([]u8, ui.ImageMipmapBytes(width, height), allocator)
+    defer delete(buffer, allocator)
+    count: int = ui.ImageMipmaps(rgba, width, height, buffer)
+    if count == 0 || count > ui.IMAGE_MIPMAPS { return karl2d.TEXTURE_NONE }
+    images: [ui.IMAGE_MIPMAPS]karl2d.Image
+    at: int = 0
+    for level in 0 ..< count {
+        size: [2]int = ui.ImageMipmapSize(width, height, level)
+        images[level] = {pixels = slice.reinterpret([]karl2d.Color, buffer[at:at + size.x * size.y * 4]), width = size.x, height = size.y}
+        at += size.x * size.y * 4
+    }
+    texture, ok := karl2d.load_texture_from_mipmap_images(images[:count])
+    if !ok { return karl2d.TEXTURE_NONE }
+    karl2d.set_texture_filter(texture, .Linear)
+    karl2d.set_texture_wrap(texture, .Clamp)
+    return texture
+}
 
 // The number of a texture for `ui.Glyph.texture` and `ui.Image.texture` (0 when all TEXTURE_SLOTS are taken). The same texture gets the same number.
 TextureRegister :: proc(texture: karl2d.Texture) -> u32 {
