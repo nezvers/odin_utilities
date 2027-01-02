@@ -58,13 +58,47 @@ Step :: struct {
     x, y, z:  u32, // workgroups
 }
 
+// A part of a buffer, so one buffer can hold many tensors or signals and a kernel works on a piece of it without a copy. `offset` is a multiple of
+// `Caps.storage_offset_align` (`StorageAlign` rounds a size up to one: lay the pieces out with it); `size` 0 means to the end of the buffer, else a multiple of 4.
+// The shader sees the piece as the whole array (`arrayLength` is the size of the view). A buffer bound for writing in a step cannot be bound for reading
+// in the same step, not even another part of it (wgpu's usage rule).
+BufferView :: struct {
+    buffer: Buffer,
+    offset: u64,
+    size:   u64,
+}
+
+View :: proc(b: Buffer, offset: u64 = 0, size: u64 = 0) -> BufferView {
+    return {b, offset, size == 0 ? b.size - offset : size}
+}
+
+// `bytes` rounded up to the offset alignment of the adapter: the offset of the next piece.
+StorageAlign :: proc(d: ^Device, bytes: u64) -> u64 {
+    a := u64(max(d.caps.storage_offset_align, 4))
+    return (bytes + a - 1) / a * a
+}
+
 // Binds `buffers` (the whole of each, in binding order) to the kernel. The step is valid while the kernel and the buffers live.
 StepInit :: proc(d: ^Device, s: ^Step, k: Kernel, buffers: []Buffer, x: u32, y: u32 = 1, z: u32 = 1) -> bool {
     assert(len(buffers) == k.bindings, "one buffer for each binding of the kernel")
+    views: [BINDINGS_MAX]BufferView
+    for b, i in buffers { views[i] = View(b) }
+    return StepInitViews(d, s, k, views[:len(buffers)], x, y, z)
+}
+
+// Like `StepInit` with a part of a buffer for each binding.
+StepInitViews :: proc(d: ^Device, s: ^Step, k: Kernel, views: []BufferView, x: u32, y: u32 = 1, z: u32 = 1) -> bool {
+    assert(len(views) == k.bindings, "one view for each binding of the kernel")
     assert(x <= d.caps.max_workgroups && y <= d.caps.max_workgroups && z <= d.caps.max_workgroups, "workgroup count over the limit")
     entries: [BINDINGS_MAX]wgpu.BindGroupEntry
-    for b, i in buffers { entries[i] = {binding = u32(i), buffer = b.handle, size = b.size} }
-    group := wgpu.DeviceCreateBindGroup(d.device, &{layout = k.layout, entryCount = uint(len(buffers)), entries = raw_data(entries[:])})
+    align := u64(max(d.caps.storage_offset_align, 1))
+    for v, i in views {
+        assert(v.size > 0 && v.offset + v.size <= v.buffer.size, "a view lies inside its buffer")
+        assert(v.offset % align == 0, "the offset of a view is a multiple of Caps.storage_offset_align")
+        assert(v.size <= d.caps.max_storage_binding, "a view is no bigger than a storage binding can be")
+        entries[i] = {binding = u32(i), buffer = v.buffer.handle, offset = v.offset, size = v.size}
+    }
+    group := wgpu.DeviceCreateBindGroup(d.device, &{layout = k.layout, entryCount = uint(len(views)), entries = raw_data(entries[:])})
     s^ = {k.pipeline, group, x, y, z}
     return group != nil
 }

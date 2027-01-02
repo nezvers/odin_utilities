@@ -104,6 +104,50 @@ testValues :: proc(data: []u32, seed: u32) {
 }
 
 @(test)
+test_device_buffer_views_bind_parts_of_one_buffer :: proc(t: ^testing.T) {
+    d: Device
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
+    k: Kernel
+    testing.expect(t, KernelInit(&d, &k, ADD_WGSL, "main", {.Read, .Read, .Read_Write}))
+    defer KernelFinit(&k)
+    N :: 1000 // the views are 4 000 bytes: not a multiple of any alignment, the shader's arrayLength is the size of the view
+    state: u32 = 88172645
+    ha, hb := TestRandom(&state, N), TestRandom(&state, N)
+    defer { delete(ha); delete(hb) }
+    // a at 0, b after it at the next aligned offset, both in one buffer; the sum goes to a piece of another buffer, not at its start.
+    at_b := StorageAlign(&d, N * 4)
+    inputs, ok := BufferInit(&d, at_b + N * 4)
+    testing.expect(t, ok)
+    defer BufferFinit(&inputs)
+    BufferWriteSlice(&d, inputs, 0, ha)
+    BufferWriteSlice(&d, inputs, at_b, hb)
+    at_c := StorageAlign(&d, 16)
+    output, ok2 := BufferInit(&d, at_c + N * 4 + 256)
+    testing.expect(t, ok2)
+    defer BufferFinit(&output)
+    s: Step
+    testing.expect(t, StepInitViews(&d, &s, k, {View(inputs, 0, N * 4), View(inputs, at_b, N * 4), View(output, at_c, N * 4)}, (N + 63) / 64))
+    defer StepFinit(&s)
+    steps: [1]Step
+    g: Graph
+    GraphInit(&g, steps[:])
+    testing.expect(t, GraphAdd(&g, s))
+    // Read back the whole output buffer up to the end of the piece: what lies before and after the view must stay untouched (zero).
+    floats := int(at_c) / 4 + N + 64
+    got := make([]f32, floats)
+    defer delete(got)
+    if TestRun(t, &d, g, output, got) {
+        want := make([]f32, N)
+        defer delete(want)
+        for i in 0 ..< N { want[i] = ha[i] + hb[i] }
+        TestNear(t, got[int(at_c) / 4:][:N], want, 0, "sum through views")
+        for v, i in got[:int(at_c) / 4] { testing.expectf(t, v == 0, "a word before the view was written (%d)", i) }
+        for v, i in got[int(at_c) / 4 + N:] { testing.expectf(t, v == 0, "a word after the view was written (%d)", i) }
+    }
+}
+
+@(test)
 test_device_reduce_and_scan_match_the_cpu_reference :: proc(t: ^testing.T) {
     d: Device
     if !TestBegin(&d) { return }

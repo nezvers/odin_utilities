@@ -29,6 +29,7 @@ Caps :: struct {
     max_storage_binding:  u64, // bytes one binding can see
     max_buffer:           u64,
     max_storage_buffers:  u32, // per stage
+    storage_offset_align: u32, // bytes: the offset of a `BufferView` is a multiple of it
 }
 
 Device :: struct {
@@ -73,6 +74,7 @@ DeviceInit :: proc(d: ^Device, high_performance: bool = true) -> bool {
     caps.max_storage_binding = limits.maxStorageBufferBindingSize
     caps.max_buffer = limits.maxBufferSize
     caps.max_storage_buffers = limits.maxStorageBuffersPerShaderStage
+    caps.storage_offset_align = limits.minStorageBufferOffsetAlignment
 
     // The adapter's own limits are asked for, so a kernel is not held to the WebGPU defaults (16 KB of workgroup memory, 128 MiB bindings).
     features: [2]wgpu.FeatureName = {.TimestampQuery, .TimestampQueryInsidePasses}
