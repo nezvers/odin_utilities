@@ -47,6 +47,10 @@ MatmulOptions :: struct {
     stride_b: int,
     stride_c: int,
     alpha:    f32, // 0 means 1
+    // Causal attention (m == n): `skip_upper_c` leaves the tiles of C that lie wholly above the diagonal unwritten (their values are never read: a
+    // causal softmax ignores them), `lower_a` says A is zero above the diagonal, so the k loop of a row tile stops at the diagonal.
+    skip_upper_c: bool,
+    lower_a:      bool,
 }
 
 // `bias` holds n floats; without `use_bias` it is not read and any buffer of the kernel's read kind will do (pass `a`). `c` must be a buffer of
@@ -65,7 +69,7 @@ MatmulInit :: proc(d: ^Device, mm: ^Matmul, k: MatmulKernel, a, b, bias, c: Buff
     if !ok { return false }
     alpha := opts.alpha == 0 ? f32(1) : opts.alpha
     words := [12]u32{u32(m), u32(n), u32(kk), use_bias ? 1 : 0, u32(act), u32(batch), u32(sa), u32(sb), u32(sc),
-        (opts.trans_a ? 1 : 0) | (opts.trans_b ? 2 : 0), transmute(u32)alpha, 0}
+        (opts.trans_a ? 1 : 0) | (opts.trans_b ? 2 : 0) | (opts.skip_upper_c ? 4 : 0) | (opts.lower_a ? 8 : 0), transmute(u32)alpha, 0}
     BufferWriteSlice(d, mm.params, 0, words[:])
     if !StepInit(d, &mm.step, k.kernel, {a, b, bias, c, mm.params}, u32(tiles_x), u32(tiles_y), u32(batch)) { MatmulFinit(mm); return false }
     return true
@@ -154,18 +158,24 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid
     let ty = lid.y;
     let t = ty * 16u + tx;
     let row0 = wid.y * 64u;
+    let col0 = wid.x * 64u;
+    let tb = (p.flags & 2u) != 0u;
     let oa = wid.z * p.sa;
     let ob = wid.z * p.sb;
     let oc = wid.z * p.sc;
     let ta = (p.flags & 1u) != 0u;
-    let tb = (p.flags & 2u) != 0u;
-    let col0 = wid.x * 64u;
+    // A tile wholly above the diagonal of a causal score matrix is never read: its k loop does not run and it stores nothing (no early return:
+    // the barriers must be reached by the whole workgroup).
+    let masked = (p.flags & 4u) != 0u && col0 > row0 + 63u;
+    var kend = p.k;
+    if ((p.flags & 8u) != 0u) { kend = min(p.k, row0 + 64u); }
+    if (masked) { kend = 0u; }
     // The thread owns rows ty * 4 .. + 3 and columns tx * 4 .. + 3: four vec4 accumulators.
     var c0 = vec4<f32>(0.0);
     var c1 = vec4<f32>(0.0);
     var c2 = vec4<f32>(0.0);
     var c3 = vec4<f32>(0.0);
-    for (var k0 = 0u; k0 < p.k; k0 += 16u) {
+    for (var k0 = 0u; k0 < kend; k0 += 16u) {
         for (var r = 0u; r < 4u; r++) {
             let e = t + 256u * r;
             // The fast index of a load runs along the stored row, so neighbouring threads read neighbouring words whichever way the matrix is stored.
@@ -195,9 +205,11 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid
     }
     let gr = row0 + ty * 4u;
     let gc = col0 + tx * 4u;
-    store_row(gr, gc, c0, oc);
-    store_row(gr + 1u, gc, c1, oc);
-    store_row(gr + 2u, gc, c2, oc);
-    store_row(gr + 3u, gc, c3, oc);
+    if (!masked) {
+        store_row(gr, gc, c0, oc);
+        store_row(gr + 1u, gc, c1, oc);
+        store_row(gr + 2u, gc, c2, oc);
+        store_row(gr + 3u, gc, c3, oc);
+    }
 }
 `

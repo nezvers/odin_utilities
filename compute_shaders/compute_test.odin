@@ -1087,6 +1087,7 @@ test_device_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
     defer AttentionKernelFinit(&k)
     Case :: struct { heads, tokens, dim: int }
     for cs in ([]Case{{1, 1, 1}, {2, 7, 5}, {4, 64, 32}, {3, 100, 64}, {8, 129, 16}, {2, 300, 48}}) {
+      for causal in ([]bool{false, true}) {
         n := cs.heads * cs.tokens * cs.dim
         q, _ := BufferInit(&d, u64(n) * 4)
         kb, _ := BufferInit(&d, u64(n) * 4)
@@ -1102,9 +1103,9 @@ test_device_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
         BufferWriteSlice(&d, kb, 0, hk)
         BufferWriteSlice(&d, v, 0, hv)
         want := make([]f32, n)
-        AttentionCpu(hq, hk, hv, want, cs.heads, cs.tokens, cs.dim)
+        AttentionCpu(hq, hk, hv, want, cs.heads, cs.tokens, cs.dim, causal)
         at: Attention
-        testing.expect(t, AttentionInit(&d, &at, k, q, kb, v, out, cs.heads, cs.tokens, cs.dim))
+        testing.expect(t, AttentionInit(&d, &at, k, q, kb, v, out, cs.heads, cs.tokens, cs.dim, causal))
         steps: [ATTENTION_STEPS]Step
         g: Graph
         GraphInit(&g, steps[:])
@@ -1119,12 +1120,13 @@ test_device_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
         got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:n]
         worst: f32
         for i in 0 ..< n { worst = max(worst, abs(got[i] - want[i])) }
-        testing.expectf(t, worst <= 2e-4, "%d heads x %d tokens x %d: largest difference %g", cs.heads, cs.tokens, cs.dim, worst)
+        testing.expectf(t, worst <= 2e-4, "%d heads x %d tokens x %d causal %v: largest difference %g", cs.heads, cs.tokens, cs.dim, causal, worst)
         RingRelease(&ring, slot)
         RingFinit(&ring)
         AttentionFinit(&at)
         BufferFinit(&q); BufferFinit(&kb); BufferFinit(&v); BufferFinit(&out)
         delete(hq); delete(hk); delete(hv); delete(want)
+      }
     }
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)

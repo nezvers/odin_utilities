@@ -706,6 +706,7 @@ measureAttention :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool,
     wall, gpu := make([]f64, runs), make([]f64, runs)
     defer { delete(wall); delete(gpu) }
     for sh in shapes {
+      for causal in ([]bool{false, true}) {
         n := sh.heads * sh.tokens * sh.dim
         q, _ := compute.BufferInit(d, u64(n) * 4)
         kb, _ := compute.BufferInit(d, u64(n) * 4)
@@ -718,7 +719,7 @@ measureAttention :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool,
         compute.BufferWriteSlice(d, kb, 0, host)
         compute.BufferWriteSlice(d, v, 0, host)
         at: compute.Attention
-        assert(compute.AttentionInit(d, &at, k, q, kb, v, out, sh.heads, sh.tokens, sh.dim))
+        assert(compute.AttentionInit(d, &at, k, q, kb, v, out, sh.heads, sh.tokens, sh.dim, causal))
         steps: [compute.ATTENTION_STEPS]compute.Step
         g: compute.Graph
         compute.GraphInit(&g, steps[:])
@@ -727,9 +728,10 @@ measureAttention :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool,
         ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
         ms := timed ? gs.median : ws.median
         flops := 4 * f64(sh.heads) * f64(sh.tokens) * f64(sh.tokens) * f64(sh.dim)
-        fmt.printfln("[MEASURE] attention %d heads x %d tokens x %d: %s %.4f ms = %.0f GFLOP/s, wall %.3f ms (p99 %.3f)", sh.heads, sh.tokens, sh.dim, timed ? "GPU" : "wall", ms, flops / ms / 1e6, ws.median, ws.p99)
+        fmt.printfln("[MEASURE] attention %d heads x %d tokens x %d%s: %s %.4f ms = %.0f GFLOP/s, wall %.3f ms (p99 %.3f)", sh.heads, sh.tokens, sh.dim, causal ? " causal" : "", timed ? "GPU" : "wall", ms, flops / ms / 1e6, ws.median, ws.p99)
         compute.AttentionFinit(&at)
         compute.BufferFinit(&q); compute.BufferFinit(&kb); compute.BufferFinit(&v); compute.BufferFinit(&out)
         delete(host)
+      }
     }
 }
