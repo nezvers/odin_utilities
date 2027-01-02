@@ -9,9 +9,15 @@ import "core:fmt"
 
 SkinFontsRead :: proc(fonts: ^SkinFonts, folder: string, bytes: ^SkinFontBytes, allocator := context.allocator) -> (read: int) {
     SkinFontBytesFree(bytes, allocator)
+    return skinFontsReadMissing(fonts, folder, bytes, allocator)
+}
+
+// The files of the faces that have no bytes yet
+@(private)
+skinFontsReadMissing :: proc(fonts: ^SkinFonts, folder: string, bytes: ^SkinFontBytes, allocator := context.allocator) -> (read: int) {
     for face in Face {
         file: string = SkinFontFile(fonts, face)
-        if file == "" { continue }
+        if file == "" || bytes[face] != nil { continue }
         path: string = file
         if !isAbsolute(file) && folder != "" { path = fmt.tprintf("%s/%s", folder, file) }
         data, err := os.read_entire_file(path, allocator)
@@ -20,13 +26,6 @@ SkinFontsRead :: proc(fonts: ^SkinFonts, folder: string, bytes: ^SkinFontBytes, 
         read += 1
     }
     return
-}
-
-SkinFontBytesFree :: proc(bytes: ^SkinFontBytes, allocator := context.allocator) {
-    for face in Face {
-        if bytes[face] != nil { delete(bytes[face], allocator) }
-        bytes[face] = nil
-    }
 }
 
 @(private)

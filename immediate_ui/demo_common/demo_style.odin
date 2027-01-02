@@ -43,10 +43,9 @@ demoStyleReady :: proc() {
     store: ui_default.StyleStore = ui_default.FileStyleStoreMake(&shared.file_store, STYLES_FOLDER)
     shared.theme = ui_default.THEME_DARK
     shared.found = store.load(&store, CURRENT_STYLE, &shared.theme)
-    if !shared.found || store.load_fonts == nil { return }
-    store.load_fonts(&store, CURRENT_STYLE, &shared.fonts)
+    if !shared.found { return }
+    store.load_font_bytes(&store, CURRENT_STYLE, &shared.fonts, &shared.font_bytes)
     if ui_default.SkinFontsCount(&shared.fonts) == 0 { return }
-    ui_default.SkinFontsRead(&shared.fonts, STYLES_FOLDER, &shared.font_bytes)
     ui_kit.UseSkinFonts(&shared.font_bytes)
 }
 
