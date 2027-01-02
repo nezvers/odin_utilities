@@ -49,9 +49,11 @@ TokenBlock :: struct {
     capacity:                                 int,
 }
 
+// `half`: wqkv, wo, w1 and w2 are packed by `GemvPackWeights` (two halves a word, half the bytes; the reference must use the rounded weights).
 // `x` and `y` are [d] (d = heads * dim); `y` is a buffer of its own. The cache holds `capacity` positions per head: [heads][capacity][dim].
-TokenInit :: proc(d: ^Device, tb: ^TokenBlock, k: TokenKernel, w: TokenWeights, x, y: Buffer, heads, dim, ff, capacity: int) -> bool {
+TokenInit :: proc(d: ^Device, tb: ^TokenBlock, k: TokenKernel, w: TokenWeights, x, y: Buffer, heads, dim, ff, capacity: int, half: bool = false) -> bool {
     assert(heads > 0 && dim > 0 && ff > 0 && capacity > 0 && dim % 4 == 0)
+    path: GemvPath = half ? .Half : .Auto
     model := heads * dim
     assert(x.size >= u64(model) * 4 && y.size >= u64(model) * 4)
     tb^ = {}
@@ -66,14 +68,14 @@ TokenInit :: proc(d: ^Device, tb: ^TokenBlock, k: TokenKernel, w: TokenWeights, 
     words := [4]u32{u32(heads), u32(capacity), u32(dim), 0}
     BufferWriteSlice(d, tb.params, 0, words[:])
     ok = NormInit(d, &tb.ln1, k.decode.norm, .Layer, x, w.ln1_gamma, w.ln1_beta, tb.h1, 1, model, true) &&
-        GemvInit(d, &tb.qkv_mv, k.gemv, tb.h1, w.wqkv, tb.h1, tb.qkv, 1, 3 * model, model) &&
+        GemvInit(d, &tb.qkv_mv, k.gemv, tb.h1, w.wqkv, tb.h1, tb.qkv, 1, 3 * model, model, false, .None, path) &&
         StepInit(d, &tb.put, k.cache_put, {tb.qkv, tb.q, tb.kcache, tb.vcache, tb.params}, u32((model + 63) / 64)) &&
         DecodeAttentionInit(d, &tb.attention, k.decode, tb.q, tb.kcache, tb.vcache, tb.att, heads, capacity, dim) &&
-        GemvInit(d, &tb.om, k.gemv, tb.att, w.wo, w.bo, tb.proj, 1, model, model, true) &&
+        GemvInit(d, &tb.om, k.gemv, tb.att, w.wo, w.bo, tb.proj, 1, model, model, true, .None, path) &&
         AddInit(d, &tb.add1, k.add, x, tb.proj, tb.x1, model) &&
         NormInit(d, &tb.ln2, k.decode.norm, .Layer, tb.x1, w.ln2_gamma, w.ln2_beta, tb.h2, 1, model, true) &&
-        GemvInit(d, &tb.mlp1, k.gemv, tb.h2, w.w1, w.b1, tb.m1, 1, ff, model, true, .Gelu) &&
-        GemvInit(d, &tb.mlp2, k.gemv, tb.m1, w.w2, w.b2, tb.m2, 1, model, ff, true) &&
+        GemvInit(d, &tb.mlp1, k.gemv, tb.h2, w.w1, w.b1, tb.m1, 1, ff, model, true, .Gelu, path) &&
+        GemvInit(d, &tb.mlp2, k.gemv, tb.m1, w.w2, w.b2, tb.m2, 1, model, ff, true, .None, path) &&
         AddInit(d, &tb.add2, k.add, tb.x1, tb.m2, y, model)
     if !ok { TokenFinit(tb); return false }
     TokenSetPosition(d, tb^, 0)
@@ -120,6 +122,48 @@ TokenPackWeights :: proc(wq, wk, wv: []f32, wqkv: []f32, heads, dim: int) {
             }
         }
     }
+}
+
+// Several blocks one after the other in one graph: the output of a block is the input of the next, every block has its own weights and cache.
+// The caller gives the storage: `blocks` and `weights` of one entry per layer, `mids` of one less (the buffers between the layers, made here).
+TokenStack :: struct {
+    blocks: []TokenBlock,
+    mids:   []Buffer,
+}
+
+TokenStackInit :: proc(d: ^Device, ts: ^TokenStack, k: TokenKernel, weights: []TokenWeights, blocks: []TokenBlock, mids: []Buffer, x, y: Buffer, heads, dim, ff, capacity: int, half: bool = false) -> bool {
+    layers := len(weights)
+    assert(layers > 0 && len(blocks) == layers && len(mids) == layers - 1)
+    ts^ = {blocks = blocks, mids = mids}
+    for &b in blocks { b = {} }
+    for &m in mids { m = {} }
+    for i in 0 ..< layers - 1 {
+        ok: bool
+        mids[i], ok = BufferInit(d, u64(heads * dim) * 4)
+        if !ok { TokenStackFinit(ts); return false }
+    }
+    for i in 0 ..< layers {
+        input := i == 0 ? x : mids[i - 1]
+        output := i == layers - 1 ? y : mids[i]
+        if !TokenInit(d, &blocks[i], k, weights[i], input, output, heads, dim, ff, capacity, half) { TokenStackFinit(ts); return false }
+    }
+    return true
+}
+
+TokenStackFinit :: proc(ts: ^TokenStack) {
+    for &b in ts.blocks { TokenFinit(&b) }
+    for &m in ts.mids { BufferFinit(&m) }
+    ts^ = {}
+}
+
+TokenStackSetPosition :: proc(d: ^Device, ts: TokenStack, pos: int) {
+    for b in ts.blocks { TokenSetPosition(d, b, pos) }
+}
+
+// A graph of a stack needs `len(blocks) * TOKEN_STEPS` steps.
+TokenStackAdd :: proc(g: ^Graph, ts: TokenStack) -> bool {
+    for b in ts.blocks { if !TokenAdd(g, b) { return false } }
+    return true
 }
 
 @(private)
