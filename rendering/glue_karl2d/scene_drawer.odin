@@ -152,7 +152,8 @@ SceneDrawer :: struct {
     tone_used:   bool,                                  // the last SceneDraw went through it
     msaa_used:   bool,                                  // and its float target was multisampled
     govern:      bool,                                  // a frame over GOVERN_MS is made cheaper (Android: see `govern` below)
-    govern_level: int,                                  // 0: as asked, 1: without MSAA, 2: without MSAA and without the occlusion
+    govern_level: int,                                  // 0: as asked, 1: at most GOVERN_SCALE, 2: and without MSAA, 3: and without the occlusion
+    scale:       f32,                                   // the side of the drawn picture over the view's (0: 1, RENDER_SCALE); the caller draws it at the view's size
     govern_frames: int,
     stage_start: time.Tick,                             // RENDERING_STAGES: the clock of the last mark,
     stage_ms:    [STAGE_COUNT]f64,                      // the sum of each stage since the last line,
@@ -170,6 +171,7 @@ SceneDrawer :: struct {
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
 SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
     r.govern = ODIN_PLATFORM_SUBTARGET == .Android && GOVERN
+    r.scale = clamp(f32(RENDER_SCALE), 0.25, 1)
     text: string = SHAPES_KARL2D_GLSL
     at: int = strings.index(text, SHAPES_MARKER)
     assert(at >= 0)
@@ -577,6 +579,13 @@ LIGHT_TILES_FLIP :: k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == 
 // GOVERN_EVERY frames a frame is timed between two GPU waits, and one over GOVERN_MS takes a step down for good: no MSAA, then no occlusion.
 GOVERN_EVERY :: 16
 GOVERN_MS :: 50.0
+GOVERN_SCALE :: 0.5    // the first step: a quarter of the pixels, every stage costs about a quarter (the phone's Mali: a frame of 1080p took 0.4 to 0.9 s)
+RENDER_SCALE :: #config(RENDERING_SCALE, 1.0)   // the scale a drawer starts with (a measurement, or a program that always draws smaller)
+
+// The side of the drawn picture over the view's, 0.25 to 1; the picture is then drawn stretched by the caller
+SceneDrawerScale :: proc(r: ^SceneDrawer, scale: f32) {
+    r.scale = clamp(scale, 0.25, 1)
+}
 
 // `-define:RENDERING_STAGES=true`: every stage of a frame is timed between two exact GPU waits (`GpuWaitFor` on what the stage wrote), and the
 // mean of each over STAGE_EVERY frames is printed as a `[STAGES]` line. The waits make the frame slower than it is.
@@ -618,16 +627,17 @@ stageEnd :: proc(r: ^SceneDrawer, width, height: int, frame: rscene.Frame) {
 }
 GOVERN :: #config(RENDERING_GOVERN, true)   // false: a measurement of the cases the governor would step down from
 
-SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, background: k2.Color) -> ^k2.Texture {
-    TargetFit(&r.target, width, height, .RGBA_8_Norm)
+SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, view_width, view_height: int, background: k2.Color) -> ^k2.Texture {
     frame: rscene.Frame = inputs.frame
+    scale: f32 = r.scale if r.scale > 0 else 1
     governed: bool
     govern_start: time.Tick
     if r.govern {
-        if r.govern_level >= 1 { frame.msaa = false }
-        if r.govern_level >= 2 { frame.ao = false }
+        if r.govern_level >= 1 { scale = min(scale, GOVERN_SCALE) }
+        if r.govern_level >= 2 { frame.msaa = false }
+        if r.govern_level >= 3 { frame.ao = false }
         r.govern_frames += 1
-        if r.govern_level < 2 && r.govern_frames > 2 * GOVERN_EVERY && r.govern_frames % GOVERN_EVERY == 0 && (frame.msaa || frame.ao) {
+        if r.govern_level < 3 && r.govern_frames > 2 * GOVERN_EVERY && r.govern_frames % GOVERN_EVERY == 0 && (frame.msaa || frame.ao) {
             GpuWait(&r.probe)
             govern_start = time.tick_now()
             governed = true
@@ -638,9 +648,13 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, back
         ms: f64 = time.duration_milliseconds(time.tick_since(govern_start))
         if ms > GOVERN_MS {
             r.govern_level += 1
-            fmt.eprintfln("the 3D scene took %.0f ms on this GPU: %v", ms, "no MSAA from now on" if r.govern_level == 1 else "no occlusion from now on")
+            fmt.eprintfln("the 3D scene took %.0f ms on this GPU: %v", ms, "half the side length from now on" if r.govern_level == 1 else "no MSAA from now on" if r.govern_level == 2 else "no occlusion from now on")
         }
     }
+    // everything below draws at the scaled size: the targets, the occlusion, the lights' tiles, the camera's aspect stay the view's
+    width: int = max(1, int(f32(view_width) * scale))
+    height: int = max(1, int(f32(view_height) * scale))
+    TargetFit(&r.target, width, height, .RGBA_8_Norm)
     scene: ^rscene.Scene = inputs.scene
     if r.ibl == {} || r.ibl_version != frame.ibl_version {
         if r.ibl == {} { r.ibl = k2.create_texture(rscene.SKY_WIDTH, rscene.SKY_HEIGHT, .RGBA_32_Float) }
