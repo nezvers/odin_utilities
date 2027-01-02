@@ -288,6 +288,54 @@ test_sort_pairs_cpu_is_a_stable_sort :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_device_step_timestamps_time_each_step :: proc(t: ^testing.T) {
+    sync.mutex_lock(&gpu_test_lock)
+    defer sync.mutex_unlock(&gpu_test_lock)
+    d: Device
+    if !DeviceInit(&d) {
+        fmt.println("SKIPPED: no GPU adapter")
+        return
+    }
+    defer DeviceFinit(&d)
+    st: StepTimer
+    if !StepTimerInit(&d, &st, 2 * LEVELS_MAX) {
+        fmt.println("SKIPPED: the adapter has no timestamp queries inside a pass")
+        return
+    }
+    defer StepTimerFinit(&st)
+    p: Primitives
+    testing.expect(t, PrimitivesInit(&d, &p))
+    defer PrimitivesFinit(&p)
+    N :: 1 << 20
+    input, _ := BufferInit(&d, N * 4)
+    output, _ := BufferInit(&d, N * 4)
+    defer { BufferFinit(&input); BufferFinit(&output) }
+    scan: Scan
+    testing.expect(t, ScanInit(&d, &scan, p, input, output, N))
+    defer ScanFinit(&scan)
+    steps: [2 * LEVELS_MAX]Step
+    g: Graph
+    GraphInit(&g, steps[:])
+    testing.expect(t, ScanAdd(&g, scan))
+    testing.expect(t, g.count > 1)
+    ms: [2 * LEVELS_MAX]f64
+    for _ in 0 ..< 3 {
+        GraphSubmitStepTimed(&d, g, &st)
+        count := StepTimerRead(&st, ms[:])
+        testing.expect_value(t, count, g.count)
+        total: f64
+        for i in 0 ..< count {
+            testing.expectf(t, ms[i] > 0 && ms[i] < 1000, "step %d took %v ms", i, ms[i])
+            total += ms[i]
+        }
+        // The scan reads and writes a million numbers: the first step is the big one, not a rounding error.
+        testing.expectf(t, total > 0.001, "the steps add up to %v ms", total)
+    }
+    errors, last := DeviceErrors(&d)
+    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
+}
+
+@(test)
 test_device_timestamps_measure_the_pass :: proc(t: ^testing.T) {
     sync.mutex_lock(&gpu_test_lock)
     defer sync.mutex_unlock(&gpu_test_lock)

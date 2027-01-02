@@ -75,6 +75,88 @@ onTimerMap :: proc "c" (status: wgpu.MapAsyncStatus, message: string, u1, u2: ra
     (cast(^Timer)u1).mapped = true
 }
 
+// A timestamp between every two steps of a graph: the GPU time of each step, to see where a graph's time goes (its total is not the time of
+// the graph in `Timer`: a timestamp between dispatches costs a little and a step's time includes the wait for the one before it). Needs
+// `Caps.step_timestamps`; `max_steps` is the longest graph it can time.
+StepTimer :: struct {
+    queries:   wgpu.QuerySet,
+    resolve:   wgpu.Buffer,
+    staging:   wgpu.Buffer,
+    period:    f32,
+    max_steps: int,
+    count:     int, // steps of the last submit
+    mapped:    bool,
+    device:    ^Device,
+}
+
+StepTimerInit :: proc(d: ^Device, t: ^StepTimer, max_steps: int) -> bool {
+    t^ = {}
+    if !d.caps.step_timestamps || max_steps < 1 { return false }
+    t.device, t.max_steps = d, max_steps
+    bytes := u64(max_steps + 1) * 8
+    t.queries = wgpu.DeviceCreateQuerySet(d.device, &{type = .Timestamp, count = u32(max_steps + 1)})
+    t.resolve = wgpu.DeviceCreateBuffer(d.device, &{usage = {.QueryResolve, .CopySrc}, size = bytes})
+    t.staging = wgpu.DeviceCreateBuffer(d.device, &{usage = {.MapRead, .CopyDst}, size = bytes})
+    t.period = wgpu.QueueGetTimestampPeriod(d.queue)
+    return t.queries != nil && t.resolve != nil && t.staging != nil
+}
+
+StepTimerFinit :: proc(t: ^StepTimer) {
+    if t.queries != nil { wgpu.QuerySetRelease(t.queries) }
+    if t.resolve != nil { wgpu.BufferRelease(t.resolve) }
+    if t.staging != nil { wgpu.BufferRelease(t.staging) }
+    t^ = {}
+}
+
+// Like `GraphSubmit` with a timestamp before the first step and after each one; `StepTimerRead` waits and gives the times.
+GraphSubmitStepTimed :: proc(d: ^Device, g: Graph, t: ^StepTimer) {
+    assert(g.count <= t.max_steps, "the graph has more steps than the step timer was made for")
+    t.count = g.count
+    encoder := wgpu.DeviceCreateCommandEncoder(d.device)
+    pass := wgpu.CommandEncoderBeginComputePass(encoder, &{})
+    wgpu.ComputePassEncoderWriteTimestamp(pass, t.queries, 0)
+    for s, i in g.steps[:g.count] {
+        wgpu.ComputePassEncoderSetPipeline(pass, s.pipeline)
+        wgpu.ComputePassEncoderSetBindGroup(pass, 0, s.group)
+        wgpu.ComputePassEncoderDispatchWorkgroups(pass, s.x, s.y, s.z)
+        wgpu.ComputePassEncoderWriteTimestamp(pass, t.queries, u32(i + 1))
+    }
+    wgpu.ComputePassEncoderEnd(pass)
+    wgpu.ComputePassEncoderRelease(pass)
+    bytes := u64(g.count + 1) * 8
+    wgpu.CommandEncoderResolveQuerySet(encoder, t.queries, 0, u32(g.count + 1), t.resolve, 0)
+    wgpu.CommandEncoderCopyBufferToBuffer(encoder, t.resolve, 0, t.staging, 0, bytes)
+    cb := wgpu.CommandEncoderFinish(encoder)
+    wgpu.QueueSubmit(d.queue, {cb})
+    wgpu.CommandBufferRelease(cb)
+    wgpu.CommandEncoderRelease(encoder)
+}
+
+// Waits for the submission and writes the milliseconds of each step into `ms` (at least as long as the graph); returns the number of steps.
+StepTimerRead :: proc(t: ^StepTimer, ms: []f64) -> int {
+    assert(len(ms) >= t.count)
+    bytes := u64(t.count + 1) * 8
+    t.mapped = false
+    wgpu.BufferMapAsync(t.staging, {.Read}, 0, uint(bytes), {mode = .AllowSpontaneos, callback = onStepTimerMap, userdata1 = t})
+    begin := time.tick_now()
+    for !t.mapped {
+        wgpu.DevicePoll(t.device.device, true)
+        if time.tick_since(begin) > RING_WAIT_LIMIT {
+            errors, last := DeviceErrors(t.device)
+            panic(fmt.tprintf("a step timestamp read did not finish in %v (wgpu errors: %d, the last: %s)", RING_WAIT_LIMIT, errors, last))
+        }
+    }
+    ticks := (cast([^]u64)raw_data(wgpu.BufferGetConstMappedRange(t.staging, 0, uint(bytes))))[:t.count + 1]
+    for i in 0 ..< t.count { ms[i] = f64(ticks[i + 1] - ticks[i]) * f64(t.period) / 1e6 }
+    wgpu.BufferUnmap(t.staging)
+    return t.count
+}
+
+@(private)
+onStepTimerMap :: proc "c" (status: wgpu.MapAsyncStatus, message: string, u1, u2: rawptr) {
+    (cast(^StepTimer)u1).mapped = true
+}
+
 Stats :: struct {
     min, median, p99, p999, max: f64,
     count:                       int,

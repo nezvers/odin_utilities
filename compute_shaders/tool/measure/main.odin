@@ -24,6 +24,7 @@ main :: proc() {
     norm := false
     attention := false
     transformer := false
+    steps := false
     any_case := false
     i := 1
     for i < len(os.args) {
@@ -47,6 +48,7 @@ main :: proc() {
         case "norm": norm, any_case = true, true
         case "attention": attention, any_case = true, true
         case "transformer": transformer, any_case = true, true
+        case "steps": steps, any_case = true, true
         case:
             fmt.eprintln("usage: measure [--runs N] [--sizes a,b,c] [reduce] [scan] [sort]")
             os.exit(2)
@@ -54,7 +56,7 @@ main :: proc() {
         i += 1
     }
     if !any_case { want = {true, true, true} }
-    if (realtime || throughput || matmul || network || recurrent || norm || attention || transformer) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
+    if (realtime || throughput || matmul || network || recurrent || norm || attention || transformer || steps) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
 
     d: compute.Device
     if !compute.DeviceInit(&d) {
@@ -76,6 +78,7 @@ main :: proc() {
     if norm { measureNorm(&d, &timer, timed, runs) }
     if attention { measureAttention(&d, &timer, timed, runs); measureAttentionDecode(&d, &timer, timed, runs) }
     if transformer { measureTransformer(&d, &timer, timed, runs); measureToken(&d, &timer, timed, runs) }
+    if steps { measureSteps(&d, &timer, timed, runs) }
     if network { measureNetwork(&d, &timer, timed, runs) }
     if matmul { measureMatmul(&d, &timer, timed, runs); measureMatmulVariants(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
@@ -950,5 +953,170 @@ measureTransformer :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: boo
         compute.TransformerFinit(&tf)
         for b in ([]^compute.Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wq, &w.wk, &w.wv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2, &x, &y}) { compute.BufferFinit(b) }
       }
+    }
+}
+
+// Where a graph's time goes, step by step (`steps`). Dispatch chains of a trivial kernel (4 workgroups of 64, one add) give the cost of a step as
+// the chain grows: dependent (each step reads what the last wrote), independent (all read one buffer, each writes its own), and write after write (all
+// read one buffer and write one). If wgpu put no barrier between independent steps they would cost less than dependent ones. Then a token block
+// step by step (`StepTimer`: a timestamp between the dispatches, so each time includes the wait for the step before it).
+measureSteps :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    if !timed {
+        fmt.println("steps needs timestamps")
+        return
+    }
+    SOURCE :: `
+@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read_write> b: array<f32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) g: vec3<u32>) { b[g.x] = a[g.x] + 1.0; }
+`
+    k: compute.Kernel
+    assert(compute.KernelInit(d, &k, SOURCE, "main", {.Read, .Read_Write}))
+    defer compute.KernelFinit(&k)
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    LENGTHS :: [5]int{1, 8, 32, 128, 512}
+    for kind in 0 ..< 3 {
+        for n in LENGTHS {
+            bufs := make([]compute.Buffer, n + 2)
+            steps := make([]compute.Step, n)
+            for &b in bufs { b, _ = compute.BufferInit(d, 1024) }
+            g: compute.Graph
+            compute.GraphInit(&g, steps)
+            for j in 0 ..< n {
+                in_b, out_b: compute.Buffer
+                switch kind {
+                case 0: in_b, out_b = bufs[j % 2], bufs[(j + 1) % 2]
+                case 1: in_b, out_b = bufs[0], bufs[2 + j % n]
+                case 2: in_b, out_b = bufs[0], bufs[1]
+                }
+                s: compute.Step
+                assert(compute.StepInit(d, &s, k, {in_b, out_b}, 4))
+                assert(compute.GraphAdd(&g, s))
+            }
+            compute.MeasureGraph(d, g, timer, 10, wall, gpu)
+            ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+            fmt.printfln("[MEASURE] chain %s %d steps: GPU %.4f ms = %.2f us a step, wall %.3f ms", kind == 0 ? "dependent" : kind == 1 ? "independent" : "write after write", n, gs.median, gs.median * 1000 / f64(n), ws.median)
+            for i in 0 ..< n { compute.StepFinit(&steps[i]) }
+            for &b in bufs { compute.BufferFinit(&b) }
+            delete(bufs); delete(steps)
+        }
+    }
+
+    // Several independent chains in one graph, their steps interleaved (step j of every chain, then step j + 1): a barrier waits for everything before it, so
+    // if the chains overlap the time grows slowly with their number.
+    for chains in ([]int{1, 2, 4, 8, 16, 32}) {
+        LEVELS :: 32
+        bufs := make([]compute.Buffer, chains * 2)
+        steps := make([]compute.Step, chains * LEVELS)
+        for &b in bufs { b, _ = compute.BufferInit(d, 1024) }
+        g: compute.Graph
+        compute.GraphInit(&g, steps)
+        for j in 0 ..< LEVELS {
+            for c in 0 ..< chains {
+                s: compute.Step
+                assert(compute.StepInit(d, &s, k, {bufs[c * 2 + j % 2], bufs[c * 2 + (j + 1) % 2]}, 4))
+                assert(compute.GraphAdd(&g, s))
+            }
+        }
+        compute.MeasureGraph(d, g, timer, 10, wall, gpu)
+        ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+        fmt.printfln("[MEASURE] %d interleaved chains of %d dependent steps: GPU %.4f ms = %.2f us a level, %.2f us a step, wall %.3f ms", chains, LEVELS, gs.median, gs.median * 1000 / LEVELS, gs.median * 1000 / f64(chains * LEVELS), ws.median)
+        for i in 0 ..< g.count { compute.StepFinit(&steps[i]) }
+        for &b in bufs { compute.BufferFinit(&b) }
+        delete(bufs); delete(steps)
+    }
+
+    // What a timestamp between dispatches costs: a dependent chain timed step by step, against the same chain in one pass.
+    if d.caps.step_timestamps {
+        bufs: [2]compute.Buffer
+        for &b in bufs { b, _ = compute.BufferInit(d, 1024) }
+        stp: [8]compute.Step
+        g: compute.Graph
+        compute.GraphInit(&g, stp[:])
+        for j in 0 ..< 8 {
+            s: compute.Step
+            assert(compute.StepInit(d, &s, k, {bufs[j % 2], bufs[(j + 1) % 2]}, 4))
+            assert(compute.GraphAdd(&g, s))
+        }
+        st: compute.StepTimer
+        assert(compute.StepTimerInit(d, &st, 8))
+        one: [8]f64
+        each := make([]f64, runs)
+        for _ in 0 ..< 10 { compute.GraphSubmitStepTimed(d, g, &st); compute.StepTimerRead(&st, one[:]) }
+        for r in 0 ..< runs {
+            compute.GraphSubmitStepTimed(d, g, &st)
+            compute.StepTimerRead(&st, one[:])
+            sum: f64
+            for e in one { sum += e }
+            each[r] = sum / 8
+        }
+        compute.MeasureGraph(d, g, timer, 10, wall, gpu)
+        fmt.printfln("[MEASURE] timestamp between dispatches: a trivial dependent step reads %.2f us with one, %.2f us in one pass without", compute.StatsOf(each).median * 1000, compute.StatsOf(gpu).median * 1000 / 8)
+        delete(each)
+        compute.StepTimerFinit(&st)
+        for i in 0 ..< 8 { compute.StepFinit(&stp[i]) }
+        for &b in bufs { compute.BufferFinit(&b) }
+    }
+
+    if !d.caps.step_timestamps {
+        fmt.println("no timestamps between dispatches on this adapter: the token block steps are not timed")
+        return
+    }
+    tk: compute.TokenKernel
+    assert(compute.TokenKernelInit(d, &tk))
+    defer compute.TokenKernelFinit(&tk)
+    NAMES := [compute.TOKEN_STEPS]string{"layer norm", "qkv partial", "qkv write q, k, v", "attention scores", "attention values", "attention sum", "out partial", "out residual + norm", "mlp1 partial", "mlp1 sum + gelu", "mlp2 partial", "mlp2 sum + residual"}
+    Case :: struct { name: string, heads, dim, ff, capacity: int }
+    for cs in ([]Case{{"small audio model", 4, 16, 256, 64}, {"d 256", 4, 64, 1024, 512}, {"base size", 12, 64, 3072, 1024}}) {
+        model := cs.heads * cs.dim
+        v: u32 = 88172645
+        rnd :: proc(d: ^compute.Device, v: ^u32, n: int, scale, offset: f32) -> compute.Buffer {
+            host := make([]f32, n)
+            defer delete(host)
+            for &e in host { v^ ~= v^ << 13; v^ ~= v^ >> 17; v^ ~= v^ << 5; e = (f32(v^ % 2001) / 1000 - 1) * scale + offset }
+            b, _ := compute.BufferInit(d, u64(n) * 4)
+            compute.BufferWriteSlice(d, b, 0, host)
+            return b
+        }
+        w := compute.TokenWeights{
+            ln1_gamma = rnd(d, &v, model, 0.2, 1), ln1_beta = rnd(d, &v, model, 0.1, 0), wqkv = rnd(d, &v, model * 3 * model, 2 / f32(model), 0),
+            wo = rnd(d, &v, model * model, 2 / f32(model), 0), bo = rnd(d, &v, model, 0.1, 0), ln2_gamma = rnd(d, &v, model, 0.2, 1), ln2_beta = rnd(d, &v, model, 0.1, 0),
+            w1 = rnd(d, &v, model * cs.ff, 2 / f32(model), 0), b1 = rnd(d, &v, cs.ff, 0.1, 0), w2 = rnd(d, &v, cs.ff * model, 2 / f32(cs.ff), 0), b2 = rnd(d, &v, model, 0.1, 0),
+        }
+        x := rnd(d, &v, model, 1, 0)
+        y, _ := compute.BufferInit(d, u64(model) * 4)
+        tb: compute.TokenBlock
+        assert(compute.TokenInit(d, &tb, tk, w, x, y, cs.heads, cs.dim, cs.ff, cs.capacity))
+        compute.TokenSetPosition(d, tb, cs.capacity / 2)
+        stp: [compute.TOKEN_STEPS]compute.Step
+        g: compute.Graph
+        compute.GraphInit(&g, stp[:])
+        assert(compute.TokenAdd(&g, tb) && g.count == compute.TOKEN_STEPS)
+        compute.MeasureGraph(d, g, timer, 10, wall, gpu)
+        total := compute.StatsOf(gpu).median
+        st: compute.StepTimer
+        assert(compute.StepTimerInit(d, &st, compute.TOKEN_STEPS))
+        each: [compute.TOKEN_STEPS][]f64
+        for &e in each { e = make([]f64, runs) }
+        one: [compute.TOKEN_STEPS]f64
+        for _ in 0 ..< 10 { compute.GraphSubmitStepTimed(d, g, &st); compute.StepTimerRead(&st, one[:]) }
+        for r in 0 ..< runs {
+            compute.GraphSubmitStepTimed(d, g, &st)
+            compute.StepTimerRead(&st, one[:])
+            for i in 0 ..< compute.TOKEN_STEPS { each[i][r] = one[i] }
+        }
+        sum: f64
+        for i in 0 ..< compute.TOKEN_STEPS {
+            med := compute.StatsOf(each[i]).median
+            sum += med
+            fmt.printfln("[MEASURE] token block %s, step %d %s: %.2f us", cs.name, i + 1, NAMES[i], med * 1000)
+        }
+        fmt.printfln("[MEASURE] token block %s: the steps add up to %.1f us, the pass as a whole (no timestamps between) takes %.1f us", cs.name, sum * 1000, total * 1000)
+        for &e in each { delete(e) }
+        compute.StepTimerFinit(&st)
+        compute.TokenFinit(&tb)
+        for b in ([]^compute.Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2, &x, &y}) { compute.BufferFinit(b) }
     }
 }
