@@ -1,28 +1,27 @@
 #+build !js
 package compute
 
-// Attention for one query per head over a key value cache (one token generated at a time), four steps of one graph: the scores q . k_j (a workgroup
-// takes 64 keys, four lanes a key), a softmax over the valid keys (`Norm`, its `limit`), the weighted sum of the values in pieces of the cache (a
-// workgroup takes one piece of keys, the lanes of a vec4 column each), and the sum of the pieces. `Attention` with one token does the same through
+// Attention for one query per head over a key value cache (one token generated at a time), three steps of one graph: the scores q . k_j (a workgroup
+// takes 64 keys, four lanes a key), the softmax and the weighted sum of the values in pieces of the cache (a workgroup takes one piece of keys, the
+// lanes of a vec4 column each; it finds the maximum and the sum of the valid scores itself, 16 KB of scores read again by every workgroup costs less
+// than a step), and the sum of the pieces. `Attention` with one token does the same through
 // the tile matmul, which at one row reads the cache at a small part of the memory's rate. q and the output are [heads][dim], K and V [heads][keys][dim]
 // (the layout `Attention` uses, so the caches are shared), dim a multiple of 4 and at most 1024. Only the first `visible` keys are read.
 
 import "core:math"
 
-DECODE_ATTENTION_STEPS :: 4
+DECODE_ATTENTION_STEPS :: 3
 DECODE_ATTENTION_TARGET_WORKGROUPS :: 256
 
 DecodeAttentionKernel :: struct {
-    norm:   NormKernel,
     scores: Kernel, // q (read), k (read), scores (read_write), params (read)
-    pv:     Kernel, // probs (read), v (read), partial (read_write), params (read)
+    pv:     Kernel, // scores (read), v (read), partial (read_write), params (read)
     reduce: Kernel, // partial (read), out (read_write), params (read)
 }
 
 DecodeAttentionKernelInit :: proc(d: ^Device, k: ^DecodeAttentionKernel) -> bool {
     assert(d.caps.max_invocations >= 256 && d.caps.max_workgroup_memory >= 4096, "the adapter is too small for the decode attention")
     k^ = {}
-    if !NormKernelInit(d, &k.norm) { return false }
     if !KernelInit(d, &k.scores, DECODE_SCORES_WGSL, "scores_main", {.Read, .Read, .Read_Write, .Read}) { DecodeAttentionKernelFinit(k); return false }
     if !KernelInit(d, &k.pv, DECODE_PV_WGSL, "pv_main", {.Read, .Read, .Read_Write, .Read}) { DecodeAttentionKernelFinit(k); return false }
     if !KernelInit(d, &k.reduce, DECODE_REDUCE_WGSL, "reduce_main", {.Read, .Read_Write, .Read}) { DecodeAttentionKernelFinit(k); return false }
@@ -30,7 +29,6 @@ DecodeAttentionKernelInit :: proc(d: ^Device, k: ^DecodeAttentionKernel) -> bool
 }
 
 DecodeAttentionKernelFinit :: proc(k: ^DecodeAttentionKernel) {
-    NormKernelFinit(&k.norm)
     KernelFinit(&k.scores)
     KernelFinit(&k.pv)
     KernelFinit(&k.reduce)
@@ -39,10 +37,8 @@ DecodeAttentionKernelFinit :: proc(k: ^DecodeAttentionKernel) {
 DecodeAttention :: struct {
     params:  Buffer,
     scores:  Buffer,
-    probs:   Buffer,
     partial: Buffer, // chunks * heads * dim floats
-    soft:    Norm,
-    steps:   [3]Step, // scores, pv, reduce
+    steps:   [3]Step, // scores, pv (with the softmax), reduce
     keys:    int,
 }
 
@@ -62,25 +58,20 @@ DecodeAttentionInit :: proc(d: ^Device, da: ^DecodeAttention, k: DecodeAttention
     if !ok { return false }
     da.scores, ok = BufferInit(d, u64(heads * keys) * 4)
     if !ok { DecodeAttentionFinit(da); return false }
-    da.probs, ok = BufferInit(d, u64(heads * keys) * 4)
-    if !ok { DecodeAttentionFinit(da); return false }
     da.partial, ok = BufferInit(d, u64(chunks * heads * dim) * 4)
     if !ok { DecodeAttentionFinit(da); return false }
     words := [8]u32{u32(heads), u32(keys), u32(d4), u32(keys), u32(chunk), u32(chunks), transmute(u32)(1 / math.sqrt(f32(dim))), 0}
     BufferWriteSlice(d, da.params, 0, words[:])
-    if !NormInit(d, &da.soft, k.norm, .Softmax, da.scores, da.scores, da.scores, da.probs, heads, keys) { DecodeAttentionFinit(da); return false }
     if !StepInit(d, &da.steps[0], k.scores, {q, kk, da.scores, da.params}, u32((keys + 63) / 64), u32(heads)) { DecodeAttentionFinit(da); return false }
-    if !StepInit(d, &da.steps[1], k.pv, {da.probs, v, da.partial, da.params}, u32(chunks), u32(heads)) { DecodeAttentionFinit(da); return false }
+    if !StepInit(d, &da.steps[1], k.pv, {da.scores, v, da.partial, da.params}, u32(chunks), u32(heads)) { DecodeAttentionFinit(da); return false }
     if !StepInit(d, &da.steps[2], k.reduce, {da.partial, out, da.params}, u32((heads * d4 + 63) / 64)) { DecodeAttentionFinit(da); return false }
     return true
 }
 
 DecodeAttentionFinit :: proc(da: ^DecodeAttention) {
     for &s in da.steps { StepFinit(&s) }
-    NormFinit(&da.soft)
     BufferFinit(&da.params)
     BufferFinit(&da.scores)
-    BufferFinit(&da.probs)
     BufferFinit(&da.partial)
     da^ = {}
 }
@@ -90,11 +81,10 @@ DecodeAttentionSetKeys :: proc(d: ^Device, da: DecodeAttention, count: int) {
     assert(count >= 0 && count <= da.keys)
     visible: [1]u32 = {u32(count == 0 ? da.keys : count)}
     BufferWriteSlice(d, da.params, 12, visible[:])
-    NormSetLimit(d, da.soft, count)
 }
 
 DecodeAttentionAdd :: proc(g: ^Graph, da: DecodeAttention) -> bool {
-    return GraphAdd(g, da.steps[0]) && NormAdd(g, da.soft) && GraphAdd(g, da.steps[1]) && GraphAdd(g, da.steps[2])
+    return GraphAdd(g, da.steps[0]) && GraphAdd(g, da.steps[1]) && GraphAdd(g, da.steps[2])
 }
 
 @(private)
@@ -130,18 +120,49 @@ fn scores_main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_
 }
 `
 
-// A workgroup takes one piece of the keys of one head: the thread owns one vec4 column and every (256 / d4) th key, the slices meet in workgroup memory.
+// A workgroup takes one piece of the keys of one head: first the maximum and the sum of exp over all valid scores of the head (every workgroup of
+// the head does it, so no step lies between), then the thread owns one vec4 column and every (256 / d4) th key, the slices meet in workgroup memory.
 @(private)
 DECODE_PV_WGSL :: DECODE_HEAD + `
-@group(0) @binding(0) var<storage, read> probs: array<f32>;
+@group(0) @binding(0) var<storage, read> sc: array<f32>;
 @group(0) @binding(1) var<storage, read> v: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> part: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> p: Params;
 var<workgroup> red: array<vec4<f32>, 256>;
+var<workgroup> rf: array<f32, 256>;
+fn bmax(x: f32, t: u32) -> f32 {
+    rf[t] = x;
+    workgroupBarrier();
+    for (var s = 128u; s > 0u; s = s >> 1u) {
+        if (t < s) { rf[t] = max(rf[t], rf[t + s]); }
+        workgroupBarrier();
+    }
+    let r = rf[0];
+    workgroupBarrier();
+    return r;
+}
+fn bsum(x: f32, t: u32) -> f32 {
+    rf[t] = x;
+    workgroupBarrier();
+    for (var s = 128u; s > 0u; s = s >> 1u) {
+        if (t < s) { rf[t] = rf[t] + rf[t + s]; }
+        workgroupBarrier();
+    }
+    let r = rf[0];
+    workgroupBarrier();
+    return r;
+}
 @compute @workgroup_size(256)
 fn pv_main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>) {
     let t = lid.x;
     let h = wid.y;
+    let sb = h * p.keys;
+    var mx = -3.0e38;
+    for (var key = t; key < p.visible; key += 256u) { mx = max(mx, sc[sb + key]); }
+    mx = bmax(mx, t);
+    var total = 0.0;
+    for (var key = t; key < p.visible; key += 256u) { total += exp(sc[sb + key] - mx); }
+    let inv = 1.0 / bsum(total, t);
     let c = t % p.d4;
     let sl = t / p.d4;
     let slices = 256u / p.d4;
@@ -149,7 +170,7 @@ fn pv_main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) 
     let kend = min(min(kbeg + p.chunk, p.keys), p.visible);
     var acc = vec4<f32>(0.0);
     if (sl < slices) {
-        for (var key = kbeg + sl; key < kend; key += slices) { acc += probs[h * p.keys + key] * v[(h * p.keys + key) * p.d4 + c]; }
+        for (var key = kbeg + sl; key < kend; key += slices) { acc += exp(sc[sb + key] - mx) * inv * v[(sb + key) * p.d4 + c]; }
     }
     red[t] = acc;
     workgroupBarrier();
