@@ -33,6 +33,7 @@ Stats :: struct {
 
 Backend :: struct {
     name: string,
+    touch_only: bool,                       // the device has nothing but a touch screen (Android; a page whose main pointer is coarse): the glue sets it every frame, ui_kit.Begin gives the controls the size of a finger from the first frame
     keyboard_wanted: bool,                  // a gui has a text field in focus: the glue shows the on-screen keyboard of a touch device (ui_kit.Begin sets it every frame, the glue reads and clears it)
     // a second folder of pictures beside `name`'s (Karl2D on GL: "karl2d_gl"): a picture there is compared instead of the shared one, and
     // an update writes one there only when this backend draws the picture differently (capture.odin)

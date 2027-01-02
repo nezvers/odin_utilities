@@ -128,6 +128,10 @@ const demoKitKeyboardJsImports = {
 			state.covered = covered;
 			return shown > 0 ? covered * logical_height / shown : 0;
 		},
+		// a phone or tablet: its main pointer is a finger (a laptop with a touch screen has a fine main pointer, the mouse or the pad, and keeps the small controls until a finger is used)
+		keyboard_touch_only: function () {
+			return window.matchMedia("(pointer: coarse)").matches ? 1 : 0;
+		},
 		keyboard_closed: function () {
 			const state = demoKitKeyboardState;
 			const closed = state.closed;

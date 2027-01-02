@@ -1177,9 +1177,35 @@ runBrowserChecks :: proc(data: rawptr) {
                 if dir == trigger { run = true }
             }
         }
+        if run {
+            missing: string = browserCheckMissing(check.command, check.working_dir)
+            // a slim worktree lacks the folders of libraries the task does not touch: their checks run on main after the merge
+            if missing != "" { fmt.printfln("skip browser %s: %s is not checked out", check.name, missing); continue }
+        }
         if run && !runBrowserCheck(check.name, check.command, check.working_dir) { run_all.failures += 1 }
     }
     runPageScripts(run_all)
+}
+
+// The folder a browser check needs that this checkout lacks, "" when it is all there: the program (`odin run <folder>`) and the library a page tool is asked about (`demo_kit/tool/web -- <library>`).
+browserCheckMissing :: proc(command: []string, working_dir: string) -> string {
+    if len(command) < 3 || command[0] != "odin" || command[1] != "run" { return "" }
+    program: string = command[2] if working_dir == "" else fmt.tprintf("%s/%s", working_dir, command[2])
+    if !os.exists(program) { return program }
+    // the golden check builds the pages of PICTURED (demo_kit/tool/web/main.odin): one missing library stops it
+    if slice.contains(command, "--goldens") {
+        for library in ([?]string{"vector_font", "first_person_controller", "reports", "tilemap"}) {
+            if !os.exists(library) { return library }
+        }
+    }
+    for argument, at in command[3:] {
+        if argument == "--" && at + 1 < len(command[3:]) {
+            library: string = command[3:][at + 1]
+            if !strings.has_prefix(library, "-") && !os.exists(library) { return library }
+            break
+        }
+    }
+    return ""
 }
 
 // A check that builds and loads a page is long and prints nothing while it runs: a thread says "still running" every QUIET_SECONDS
@@ -1330,4 +1356,14 @@ test_the_capture_cleanup_keeps_a_linked_folder :: proc(t: ^testing.T) {
     testing.expect(t, isActualPicture("tilemap/demo_common/captures/karl2d/a.actual.png"))
     testing.expect(t, !isActualPicture("karl2d/"))
     testing.expect(t, !isActualPicture("karl2d"))
+}
+
+@(test)
+test_a_browser_check_of_a_folder_that_is_not_checked_out_is_skipped :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    defer free_all(context.temp_allocator)
+    testing.expect(t, browserCheckMissing({"odin", "run", "no_such_library/demo_web/build_web", "--", "--check"}, "") == "no_such_library/demo_web/build_web")
+    testing.expect(t, browserCheckMissing({"odin", "run", "tool/test", "--", "no_such_library"}, "") == "no_such_library")
+    testing.expect(t, browserCheckMissing({"odin", "run", "tool/test", "--", "--flag"}, "") == "")
+    testing.expect(t, browserCheckMissing({"echo"}, "") == "")
 }

@@ -450,10 +450,17 @@ Begin :: proc(ui_ctx: ^ui.Context, painter: ^ui_default.Painter, style: ^ui.Styl
     kit_ctx.escape_taken ||= ui_ctx.active != 0
     if wanted, _ := ui.UiKeyboardWanted(ui_ctx); wanted { kit_ctx.backend.keyboard_wanted = true }
     fontsEnsure(painter, kit_ctx)
+    // a device with nothing but a touch screen starts with the sizes of a finger, so the page does not move at the first tap; a program that chose (ALWAYS, NEVER) keeps its choice
+    TouchSizeShare(ui_ctx, kit_ctx)
     scale: f32 = ui_default.PainterScale(painter)
     ui.UiMeasureCacheScale(ui_ctx, scale, skin_serial)
     ui.UiBegin(ui_ctx, InputFrom(kit_ctx, scale), kit_ctx.delta_time, kit_ctx.screen / scale, style)
     aimShare(ui_ctx, kit_ctx, scale)
+}
+
+// A device with nothing but a touch screen (`Backend.touch_only`) starts with the sizes of a finger, so the page does not move at the first tap; a program that chose ALWAYS or NEVER keeps its choice
+TouchSizeShare :: proc(ui_ctx: ^ui.Context, kit_ctx: ^kit.Context) {
+    if kit_ctx.backend != nil && kit_ctx.backend.touch_only && ui_ctx.settings.touch_size == .AUTO { ui_ctx.settings.touch_size = .ALWAYS }
 }
 
 // What could be pressed at the end of the last frame: random input aims at it
