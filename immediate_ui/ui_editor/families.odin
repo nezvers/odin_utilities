@@ -244,9 +244,9 @@ FAMILY_PROCEDURES := [?]Procedure{
     },
     {
         family = "picker", name = "UiConfirm", named = true, template = "&%s, \"Are you sure?\", {\"OK\", \"Cancel\"}", field = "bool", result = true, results = "%s_clicked", more = {{"_clicked", "int"}},
-        signature = type_of(ui_picker.UiConfirm), defaults = {"380", "-1", ".NONE", "nil"}, run = proc(call: ^Call) {
+        signature = type_of(ui_picker.UiConfirm), defaults = {"380", "-1", ".NONE", "nil", "{}"}, run = proc(call: ^Call) {
             window: WindowShown = windowBegin(call)
-            call.results[0] = f64(ui_picker.UiConfirm(call.ctx, name(call), &window.open, argument(call, 3, "message", string), argumentTexts(call, 4, "buttons"), real(call, 5, "width", 380), whole(call, 6, "danger", -1), argument(call, 7, "icon", ui.Icon), argumentIcons(call, 8, "icons")))
+            call.results[0] = f64(ui_picker.UiConfirm(call.ctx, name(call), &window.open, argument(call, 3, "message", string), argumentTexts(call, 4, "buttons"), real(call, 5, "width", 380), whole(call, 6, "danger", -1), argument(call, 7, "icon", ui.Icon), argumentIcons(call, 8, "icons"), argumentImage(call, 9, "image")))
             windowEnd(call, &window)
         },
     },
@@ -684,6 +684,7 @@ lend :: proc(call: ^Call, position: int, name: string, target: any, lent: ^[dyna
                 number: f64
                 number, ok = evaluate(interpreter, pair.value).(f64)
                 value = f32(number)
+            case ui.Image: value, ok = imageOf(call, pair.value)
             case []string:
                 value = textsOf(call, pair.value, lastName(pair.field))
                 ok = true

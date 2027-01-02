@@ -304,6 +304,41 @@ argumentIcons :: proc(call: ^Call, position: int, name: string) -> []ui.Icon {
     return icons
 }
 
+// A picture of the program (`ui.Image`). The editor does not have it: the canvas shows an empty box in its place (`canvasPainter` draws no textures), in the size the source says, else in one of its own.
+@(private)
+argumentImage :: proc(call: ^Call, position: int, name: string) -> ui.Image {
+    expression: ^ast.Expr = ArgumentFind(call.node.call, position, name)
+    if expression == nil { return {} }
+    image, ok := imageOf(call, expression)
+    if !ok { problemSay(call.interpreter, SpanText(call.interpreter.now, spanOf(expression.expr_base))) }
+    return image
+}
+
+@(private)
+IMAGE_UNKNOWN :: ui.Vec2{160, 90}
+
+@(private)
+imageOf :: proc(call: ^Call, expression: ^ast.Expr) -> (image: ui.Image, ok: bool) {
+    if _, is_place := statePath(call.interpreter, expression); is_place { return {texture = 1, size = IMAGE_UNKNOWN}, true }
+    literal, is_literal := expression.derived_expr.(^ast.Comp_Lit)
+    if !is_literal { return {}, false }
+    ok = true
+    for element in literal.elems {
+        pair, is_pair := element.derived_expr.(^ast.Field_Value)
+        if !is_pair { return {}, false }
+        _, is_place := statePath(call.interpreter, pair.value)
+        switch lastName(pair.field) {
+        case "texture": image.texture = 1
+        case "name": image.name, _ = evaluate(call.interpreter, pair.value).(string)
+        case "size": ok = ok && (LiteralInto(image.size, pair.value) || is_place)
+        case "source": ok = ok && (LiteralInto(image.source, pair.value) || is_place)
+        case: ok = false
+        }
+    }
+    if image.texture != 0 && ui.ImageSize(image) == {} { image.size = IMAGE_UNKNOWN }
+    return
+}
+
 @(private)
 textsOf :: proc(call: ^Call, expression: ^ast.Expr, name: string) -> []string {
     if literal, is_literal := expression.derived_expr.(^ast.Comp_Lit); is_literal {

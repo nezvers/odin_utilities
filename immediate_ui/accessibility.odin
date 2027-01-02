@@ -30,6 +30,7 @@ AccessRole :: enum u8 {
     SCROLLBAR,
     COLOR,              // a color square or bar of a picker, a swatch
     CANVAS,             // a timeline, a node graph, a minimap: a surface that is worked on with the pointer
+    IMAGE,              // a picture of the program that says what it shows
     OTHER,              // takes the pointer, and no better word
 }
 
@@ -68,6 +69,7 @@ AccessRoleName :: proc(role: AccessRole) -> string {
     case .SCROLLBAR: return "scrollbar"
     case .COLOR: return "color"
     case .CANVAS: return "canvas"
+    case .IMAGE: return "image"
     case .OTHER: return "other"
     }
     return "other"
@@ -97,6 +99,7 @@ accessRole :: proc(kind: StyleKind) -> (role: AccessRole, meaningful: bool) {
     case .TIMELINE, .GRAPH, .GRAPH_MINIMAP: return .CANVAS, true
     case .GRAPH_NODE: return .LIST_ITEM, true
     case .SEPARATOR_TEXT: return .TEXT, true
+    case .IMAGE: return .IMAGE, true
     case .PLOT: return .OTHER, true
     }
     return .OTHER, false
@@ -127,7 +130,7 @@ UiAccessNodes :: proc(ctx: ^Context, out: []AccessNode) -> (count: int) {
         if role == .TEXT {
             // a label has its text in `name` (the text of a line)
             if len(name) == 0 && len(text) == 0 { continue }
-        } else if role == .TITLE || role == .OPTION || role == .LIST_ITEM || role == .TAB {
+        } else if role == .TITLE || role == .OPTION || role == .LIST_ITEM || role == .TAB || role == .IMAGE {
             if len(name) == 0 && len(text) == 0 { continue }
         } else if !interactive && role != .METER && role != .CANVAS {
             continue                // a drawn thing that nobody can use (a swatch in a row, a plot, the bar of a scroll area that is only shown)

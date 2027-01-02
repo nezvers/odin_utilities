@@ -50,3 +50,13 @@ DrawGlyph :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         if info.text != "" { TextCentered(painter, info.text, rect, info.font_size, ink, .STRONG) }
     }
 }
+
+// A picture of the program (immediate_ui/image.odin). A painter that draws no textures shows where it is.
+DrawImage :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
+    painter: ^Painter = painterOf(ctx)
+    if painter.draw_texture != nil {
+        painter.draw_texture(painter, info.texture, info.source, info.rect, ui.Color{255, 255, 255, 255})
+    } else {
+        painter.fill_rect(painter, info.rect, painter.theme.track)
+    }
+}

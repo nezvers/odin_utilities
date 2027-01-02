@@ -436,3 +436,40 @@ test_a_family_is_known_by_its_import :: proc(t: ^testing.T) {
         testing.expect(t, importsDrop(document, &history, {"ui_date"}) && !strings.contains(document.source, "ui_date"), document.source)
     }
 }
+
+// A picture of the program is not there in the editor: the window has an empty box in its place, as big as the source says, and the call is understood
+@(test)
+test_a_window_with_a_picture_of_the_program :: proc(t: ^testing.T) {
+    wanted: []ui.Vec2 = {{160, 90}, {40, 20}, {}}
+    for image, i in ([]string{"s.preview", "{texture = s.number, size = {40, 20}}", `{size = {40, 20}, name = "a preview"}`}) {
+        call: string = fmt.tprintf(`{{"Yes", "No"}}, image = %s`, image)
+        about: string = fmt.tprintf("    }\n    ui_picker.UiAboutDialog(ctx, \"About\", &s.prefs, {{name = \"P\", image = %s})\n}", image)
+        source, _ := strings.replace(WINDOWS, `{"Yes", "No"}`, call, 1, context.temp_allocator)
+        source, _ = strings.replace(source, "page, clicked: int }", "page, clicked: int, preview: ui.Image, number: u32 }", 1, context.temp_allocator)
+        source, _ = strings.replace(source, "    }\n}", about, 1, context.temp_allocator)
+        project: Project
+        defer ProjectFree(&project)
+        document: ^Document = ProjectAdd(&project, "p.odin", source)
+        testing.expect(t, !document.failed, source)
+        interpreter: Interpreter
+        testing.expect(t, InterpreterInit(&interpreter, &project, "L"))
+        defer InterpreterFree(&interpreter)
+        SampleMake(&interpreter)
+        for window in ([]string{"sure", "prefs"}) {
+            StateSet(&interpreter, "sure", window == "sure")
+            StateSet(&interpreter, "prefs", window == "prefs")
+            bench: ^FamilyBench = familyBenchMake()
+            defer free(bench)
+            for _ in 0 ..< 2 {
+                ui.UiBegin(&bench.ctx, {}, 0.1, {800, 600}, &bench.style)
+                InterpreterRun(&interpreter, &bench.ctx)
+                ui.UiEnd(&bench.ctx)
+            }
+            drawn: ui.Vec2
+            for command in ui.UiCommands(&bench.ctx) { if command.kind == .DRAW && command.info.kind == .IMAGE { drawn = {command.info.rect.z, command.info.rect.w} } }
+            size: ui.Vec2 = {72, 41} if i == 0 && window == "prefs" else {152, 86} if i == 0 else wanted[i]          // the room of each window
+            testing.expectf(t, drawn == size, "%s with %s: %v", window, image, drawn)
+            testing.expectf(t, interpreter.problem == "", "%s with %s: %s", window, image, interpreter.problem)
+        }
+    }
+}

@@ -109,7 +109,7 @@ touchHitGrow :: proc(ctx: ^Context, rect: Rect, kind: StyleKind) -> Rect {
 touchTapKind :: proc(kind: StyleKind) -> bool {
     #partial switch kind {
     case .NONE, .PANEL, .LABEL, .BUTTON, .TOGGLE, .RADIO, .SELECTABLE, .TAB, .COLLAPSING, .DROPDOWN, .DROPDOWN_ITEM, .MENU_ITEM, .SWITCH, .CHIP, .SEGMENT, .BREADCRUMB,
-         .DATE_CELL, .SWATCH, .SCROLL_AREA, .SEPARATOR, .SEPARATOR_TEXT, .BADGE, .AVATAR, .ICON, .BULLET, .FILL, .PROGRESS, .SPINNER, .GLYPH:
+         .DATE_CELL, .SWATCH, .SCROLL_AREA, .SEPARATOR, .SEPARATOR_TEXT, .BADGE, .AVATAR, .ICON, .BULLET, .FILL, .PROGRESS, .SPINNER, .GLYPH, .IMAGE:
         return true
     }
     return false

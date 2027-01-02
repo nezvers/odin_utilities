@@ -175,3 +175,47 @@ test_an_anchored_picker_at_the_corner_stays_inside_of_the_screen :: proc(t: ^tes
     testing.expect(t, found && panel.z > 0, "the panel is open")
     testing.expect(t, th.insideScreen(panel, {400, 300}), "inside of the screen")
 }
+
+// A picture is shown in its own shape in the room a window has for it, takes the place of the icon, and one that is not loaded leaves the window as it was
+@(test)
+test_dialogs_show_a_picture_of_the_program :: proc(t: ^testing.T) {
+    harness: ^th.Harness = new(th.Harness)
+    defer free(harness)
+    th.harnessInit(harness)
+    shown :: proc(harness: ^th.Harness, image: ui.Image, which: int) -> (images: int, icons: int, rect: ui.Rect, window: ui.Rect) {
+        open: [3]bool
+        open[which] = true
+        for _ in 0 ..< 4 {
+            th.frame(harness, th.pointerAt({-100, -100}), {900, 700})
+            c: ^ui.Context = &harness.ctx
+            UiConfirm(c, "Sure?", &open[0], "Really?", {"Yes", "No"}, icon = .FILE, image = image)
+            UiAboutDialog(c, "About", &open[1], {name = "App", icon = .FILE, image = image})
+            UiWelcome(c, "Welcome", &open[2], {headline = "App", actions = {"New"}, image = image})
+            ui.UiEnd(c)
+            ui.UiRender(c)
+        }
+        for command in ui.UiCommands(&harness.ctx) {
+            if command.kind != .DRAW { continue }
+            if command.info.kind == .IMAGE { images += 1; rect = command.info.rect }
+            if command.info.kind == .ICON { icons += 1 }
+        }
+        names: [3]string = {"Sure?", "About", "Welcome"}
+        window, _ = ui.UiElementRect(&harness.ctx, ui.UiIdPath(names[which]))
+        return
+    }
+    picture: ui.Image = {texture = 3, size = {1000, 500}}
+    wanted: [3]ui.Vec2 = {{152, 76}, {72, 36}, {320, 160}}
+    for size, which in wanted {
+        images, icons, rect, window := shown(harness, picture, which)
+        testing.expect_value(t, images, 1)
+        testing.expect_value(t, icons, 0)
+        testing.expect_value(t, ui.Vec2{rect.z, rect.w}, size)
+        testing.expect(t, window.z > 0 && rect.x >= window.x && rect.x + rect.z <= window.x + window.z && rect.y >= window.y && rect.y + rect.w <= window.y + window.w, "it is inside of the window")
+        images, icons, _, _ = shown(harness, {size = {1000, 500}}, which)
+        testing.expect_value(t, images, 0)
+        testing.expect_value(t, icons, 0 if which == 2 else 1)
+    }
+    // a wide banner ends where the texts of the window end
+    _, _, rect, window := shown(harness, {texture = 3, size = {2000, 200}}, 2)
+    testing.expect(t, abs((rect.x - window.x) - (window.x + window.z - rect.x - rect.z)) < 1.5, "the same room on both sides")
+}
