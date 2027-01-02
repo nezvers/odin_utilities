@@ -1381,20 +1381,32 @@ test_device_token_stack_matches_the_causal_transformer :: proc(t: ^testing.T) {
         BufferWriteSlice(d, b, 0, h)
         return b
     }
-    pack := proc(d: ^Device, plain: []f32, n, kk: int, half: bool) -> Buffer {
+    pack := proc(d: ^Device, plain: []f32, n, kk: int, kind: TokenWeightKind, scales: ^Buffer) -> Buffer {
         src := plain
-        if half {
+        if kind == .Int8 {
+            // Bytes and a scale a column; `plain` is rounded to what the kernel sees.
+            packed, hs := make([]f32, n * kk / 4), make([]f32, n)
+            GemvPackInt8(plain, packed, hs, plain, n, kk)
+            scales^, _ = BufferInit(d, u64(n) * 4)
+            BufferWriteSlice(d, scales^, 0, hs)
+            b, _ := BufferInit(d, u64(len(packed)) * 4)
+            BufferWriteSlice(d, b, 0, packed)
+            delete(packed); delete(hs)
+            return b
+        }
+        if kind == .Half {
             packed := make([]f32, n * kk / 2)
             GemvPackWeights(plain, packed, n, kk)
             src = packed
         }
         b, _ := BufferInit(d, u64(len(src)) * 4)
         BufferWriteSlice(d, b, 0, src)
-        if half { delete(src) }
+        if kind == .Half { delete(src) }
         return b
     }
     for cs in ([]Case{{2, 4, 16, 6, 8, 1}, {4, 16, 64, 20, 32, 1}, {3, 8, 48, 33, 40, 1}, {2, 8, 32, 12, 16, 3}, {4, 16, 64, 10, 16, 4}}) {
-      for half in ([]bool{false, true}) {
+      for kind in ([]TokenWeightKind{.F32, .Half, .Int8}) {
+        half := kind == .Half
         model := cs.heads * cs.dim
         s: u32 = u32(model * 17 + cs.ff + cs.tokens + cs.layers) + 88172645
         hosts := make([]TransformerHost, cs.layers)
@@ -1414,9 +1426,21 @@ test_device_token_stack_matches_the_causal_transformer :: proc(t: ^testing.T) {
             }
             wqkv := make([]f32, model * 3 * model)
             TokenPackWeights(h.wq, h.wk, h.wv, wqkv, cs.heads, cs.dim)
+            sq, so, s1, s2: Buffer
             weights[l] = TokenWeights{
-                ln1_gamma = up(&d, h.ln1_gamma), ln1_beta = up(&d, h.ln1_beta), wqkv = pack(&d, wqkv, 3 * model, model, half), wo = pack(&d, h.wo, model, model, half), bo = up(&d, h.bo),
-                ln2_gamma = up(&d, h.ln2_gamma), ln2_beta = up(&d, h.ln2_beta), w1 = pack(&d, h.w1, cs.ff, model, half), b1 = up(&d, h.b1), w2 = pack(&d, h.w2, model, cs.ff, half), b2 = up(&d, h.b2),
+                ln1_gamma = up(&d, h.ln1_gamma), ln1_beta = up(&d, h.ln1_beta), wqkv = pack(&d, wqkv, 3 * model, model, kind, &sq), wo = pack(&d, h.wo, model, model, kind, &so), bo = up(&d, h.bo),
+                ln2_gamma = up(&d, h.ln2_gamma), ln2_beta = up(&d, h.ln2_beta), w1 = pack(&d, h.w1, cs.ff, model, kind, &s1), b1 = up(&d, h.b1), w2 = pack(&d, h.w2, model, cs.ff, kind, &s2), b2 = up(&d, h.b2),
+                scale_qkv = sq, scale_o = so, scale_1 = s1, scale_2 = s2,
+            }
+            if kind == .Int8 {
+                // wqkv was rounded in place: the reference takes the rounded values back into the per head layout.
+                for hd in 0 ..< cs.heads { for i in 0 ..< model { for e in 0 ..< cs.dim {
+                    at := hd * model * cs.dim + i * cs.dim + e
+                    col := hd * cs.dim + e
+                    h.wq[at] = wqkv[i * 3 * model + col]
+                    h.wk[at] = wqkv[i * 3 * model + model + col]
+                    h.wv[at] = wqkv[i * 3 * model + 2 * model + col]
+                } } }
             }
             delete(wqkv)
         }
@@ -1433,7 +1457,7 @@ test_device_token_stack_matches_the_causal_transformer :: proc(t: ^testing.T) {
         blocks := make([]TokenBlock, cs.layers)
         mids := make([]Buffer, cs.layers - 1)
         ts: TokenStack
-        testing.expect(t, TokenStackInit(&d, &ts, k, weights, blocks, mids, x, y, cs.heads, cs.dim, cs.ff, cs.capacity, half))
+        testing.expect(t, TokenStackInit(&d, &ts, k, weights, blocks, mids, x, y, cs.heads, cs.dim, cs.ff, cs.capacity, kind))
         steps := make([]Step, cs.layers * TOKEN_STEPS)
         g: Graph
         GraphInit(&g, steps)
@@ -1453,12 +1477,12 @@ test_device_token_stack_matches_the_causal_transformer :: proc(t: ^testing.T) {
             for i in 0 ..< model { worst = max(worst, abs(got[i] - want[pos * model + i])) }
             RingRelease(&ring, slot)
         }
-        testing.expectf(t, worst <= 2e-3, "%d heads x %d, ff %d, %d tokens, %d layers, half %v: largest difference %g", cs.heads, cs.dim, cs.ff, cs.tokens, cs.layers, half, worst)
+        testing.expectf(t, worst <= 2e-3, "%d heads x %d, ff %d, %d tokens, %d layers, %v: largest difference %g", cs.heads, cs.dim, cs.ff, cs.tokens, cs.layers, kind, worst)
         RingFinit(&ring)
         TokenStackFinit(&ts)
         BufferFinit(&x); BufferFinit(&y)
         for &w in weights {
-            for b in ([]^Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2}) { BufferFinit(b) }
+            for b in ([]^Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2, &w.scale_qkv, &w.scale_o, &w.scale_1, &w.scale_2}) { BufferFinit(b) }
         }
         for h in hosts { for m in ([][]f32{h.ln1_gamma, h.ln1_beta, h.wq, h.wk, h.wv, h.wo, h.bo, h.ln2_gamma, h.ln2_beta, h.w1, h.b1, h.w2, h.b2}) { delete(m) } }
         delete(hosts); delete(weights); delete(blocks); delete(mids); delete(steps); delete(xs); delete(want); delete(cur)

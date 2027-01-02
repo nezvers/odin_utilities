@@ -831,13 +831,23 @@ measureToken :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, run
     wall, gpu := make([]f64, runs), make([]f64, runs)
     defer { delete(wall); delete(gpu) }
     for cs in cases {
-      for half in ([]bool{false, true}) {
+      for kind in ([]compute.TokenWeightKind{.F32, .Half, .Int8}) {
         model := cs.heads * cs.dim
         v: u32 = u32(model * 31 + cs.capacity) + 88172645
-        fill :: proc(d: ^compute.Device, v: ^u32, n: int, scale, offset: f32, pack_n := 0, pack_k := 0) -> compute.Buffer {
+        fill :: proc(d: ^compute.Device, v: ^u32, n: int, scale, offset: f32, pack_n := 0, pack_k := 0, quant := compute.TokenWeightKind.Half, sc: ^compute.Buffer = nil) -> compute.Buffer {
             host := make([]f32, n)
             defer delete(host)
             for &e in host { v^ ~= v^ << 13; v^ ~= v^ >> 17; v^ ~= v^ << 5; e = (f32(v^ % 2001) / 1000 - 1) * scale + offset }
+            if pack_n > 0 && quant == .Int8 {
+                packed, hs := make([]f32, n / 4), make([]f32, pack_n)
+                defer { delete(packed); delete(hs) }
+                compute.GemvPackInt8(host, packed, hs, nil, pack_n, pack_k)
+                b, _ := compute.BufferInit(d, u64(n / 4) * 4)
+                compute.BufferWriteSlice(d, b, 0, packed)
+                sc^, _ = compute.BufferInit(d, u64(pack_n) * 4)
+                compute.BufferWriteSlice(d, sc^, 0, hs)
+                return b
+            }
             if pack_n > 0 {
                 packed := make([]f32, n / 2)
                 defer delete(packed)
@@ -855,22 +865,24 @@ measureToken :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, run
         mids := make([]compute.Buffer, cs.layers - 1)
         steps := make([]compute.Step, cs.layers * compute.TOKEN_STEPS)
         defer { delete(weights); delete(blocks); delete(mids); delete(steps) }
-        hn :: proc(half: bool, n, kk: int) -> (int, int) { return half ? n : 0, half ? kk : 0 }
+        hn :: proc(kind: compute.TokenWeightKind, n, kk: int) -> (int, int) { return kind != .F32 ? n : 0, kind != .F32 ? kk : 0 }
         for &w in weights {
-            a1, a2 := hn(half, 3 * model, model)
-            b1, b2 := hn(half, model, model)
-            c1, c2 := hn(half, cs.ff, model)
-            e1, e2 := hn(half, model, cs.ff)
+            a1, a2 := hn(kind, 3 * model, model)
+            b1, b2 := hn(kind, model, model)
+            c1, c2 := hn(kind, cs.ff, model)
+            e1, e2 := hn(kind, model, cs.ff)
+            sq, so, s1, s2: compute.Buffer
             w = compute.TokenWeights{
-                ln1_gamma = fill(d, &v, model, 0.2, 1), ln1_beta = fill(d, &v, model, 0.1, 0), wqkv = fill(d, &v, model * 3 * model, 2 / f32(model), 0, a1, a2),
-                wo = fill(d, &v, model * model, 2 / f32(model), 0, b1, b2), bo = fill(d, &v, model, 0.1, 0), ln2_gamma = fill(d, &v, model, 0.2, 1), ln2_beta = fill(d, &v, model, 0.1, 0),
-                w1 = fill(d, &v, model * cs.ff, 2 / f32(model), 0, c1, c2), b1 = fill(d, &v, cs.ff, 0.1, 0), w2 = fill(d, &v, cs.ff * model, 2 / f32(cs.ff), 0, e1, e2), b2 = fill(d, &v, model, 0.1, 0),
+                ln1_gamma = fill(d, &v, model, 0.2, 1), ln1_beta = fill(d, &v, model, 0.1, 0), wqkv = fill(d, &v, model * 3 * model, 2 / f32(model), 0, a1, a2, kind, &sq),
+                wo = fill(d, &v, model * model, 2 / f32(model), 0, b1, b2, kind, &so), bo = fill(d, &v, model, 0.1, 0), ln2_gamma = fill(d, &v, model, 0.2, 1), ln2_beta = fill(d, &v, model, 0.1, 0),
+                w1 = fill(d, &v, model * cs.ff, 2 / f32(model), 0, c1, c2, kind, &s1), b1 = fill(d, &v, cs.ff, 0.1, 0), w2 = fill(d, &v, cs.ff * model, 2 / f32(cs.ff), 0, e1, e2, kind, &s2), b2 = fill(d, &v, model, 0.1, 0),
+                scale_qkv = sq, scale_o = so, scale_1 = s1, scale_2 = s2,
             }
         }
         x := fill(d, &v, model, 1, 0)
         y, _ := compute.BufferInit(d, u64(model) * 4)
         ts: compute.TokenStack
-        assert(compute.TokenStackInit(d, &ts, k, weights, blocks, mids, x, y, cs.heads, cs.dim, cs.ff, cs.capacity, half))
+        assert(compute.TokenStackInit(d, &ts, k, weights, blocks, mids, x, y, cs.heads, cs.dim, cs.ff, cs.capacity, kind))
         compute.TokenStackSetPosition(d, ts, cs.capacity / 2)
         g: compute.Graph
         compute.GraphInit(&g, steps)
@@ -878,12 +890,12 @@ measureToken :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, run
         compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
         ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
         ms := timed ? gs.median : ws.median
-        bytes := (f64(4 * model * model + 2 * model * cs.ff) * (half ? 0.5 : 1) + f64(cs.heads * cs.capacity * cs.dim)) * 4 * f64(cs.layers)
-        fmt.printfln("[MEASURE] token stack %s x %d, %d heads x %d (d %d), ff %d, cache %d, %s weights: %s %.4f ms = %.0f GB/s, wall %.3f ms (p99 %.3f)", cs.name, cs.layers, cs.heads, cs.dim, model, cs.ff, cs.capacity, half ? "half" : "f32", timed ? "GPU" : "wall", ms, bytes / ms / 1e6, ws.median, ws.p99)
+        bytes := (f64(4 * model * model + 2 * model * cs.ff) * (kind == .Half ? 0.5 : kind == .Int8 ? 0.25 : 1) + f64(cs.heads * cs.capacity * cs.dim)) * 4 * f64(cs.layers)
+        fmt.printfln("[MEASURE] token stack %s x %d, %d heads x %d (d %d), ff %d, cache %d, %s weights: %s %.4f ms = %.0f GB/s, wall %.3f ms (p99 %.3f)", cs.name, cs.layers, cs.heads, cs.dim, model, cs.ff, cs.capacity, kind == .Half ? "half" : kind == .Int8 ? "int8" : "f32", timed ? "GPU" : "wall", ms, bytes / ms / 1e6, ws.median, ws.p99)
         compute.TokenStackFinit(&ts)
         compute.BufferFinit(&x); compute.BufferFinit(&y)
         for &w in weights {
-            for b in ([]^compute.Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2}) { compute.BufferFinit(b) }
+            for b in ([]^compute.Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2, &w.scale_qkv, &w.scale_o, &w.scale_1, &w.scale_2}) { compute.BufferFinit(b) }
         }
       }
     }
