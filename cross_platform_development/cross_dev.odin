@@ -168,7 +168,19 @@ ToolsDir :: proc(override := "", allocator := context.temp_allocator) -> string 
 }
 
 // The folder a person named once for a tool (`<tools>/folders.txt`, "id=folder" lines), "" when none
+// The per user cache folder, where the tools were kept until 2027-01-01, is asked when `dir` knows nothing of the tool (the Linux side root of the ARM64 tools is made once and lives
+// in the WSL home: the new folder has no reason to make it again).
 Remembered :: proc(dir, id: string, allocator := context.temp_allocator) -> string {
+    if found := rememberedIn(dir, id, allocator); found != "" { return found }
+    base, error := os.user_cache_dir(context.temp_allocator)
+    if error != nil { return "" }
+    old: string = fmt.tprintf("%s/odin_utilities/cross_dev", base)
+    if old == dir { return "" }
+    return rememberedIn(old, id, allocator)
+}
+
+@(private)
+rememberedIn :: proc(dir, id: string, allocator := context.temp_allocator) -> string {
     data, error := os.read_entire_file(fmt.tprintf("%s/folders.txt", dir), context.temp_allocator)
     if error != nil { return "" }
     rest: string = string(data)
