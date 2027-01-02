@@ -191,7 +191,8 @@ DrawTextCentered :: proc(ctx: ^Context, text: string, center: Vec2, size: f32, c
     DrawText(ctx, text, center - measured * 0.5, size, color)
 }
 
-// `size` is the size the glyphs are made in (draw at this size for a sharp text), glyph_count the number of unicode code points from `first_glyph` on. `bytes` have to stay
+// `size` is the size the glyphs are made in (draw at this size for a sharp text), glyph_count the number of unicode code points from `first_glyph` on (made at once; raylib and Karl2D make the other
+// characters of the font when a text has them). `bytes` have to stay
 // as long as the font is used. With -define:DEMO_VECTOR_TEXT the font is drawn from its outlines like the other text.
 FontLoad :: proc(ctx: ^Context, bytes: []u8, size: f32 = 32, glyph_count: int = 1280, first_glyph: int = 0) -> Font {
     return ctx.backend.font_load(ctx.backend, bytes, size, glyph_count, first_glyph)

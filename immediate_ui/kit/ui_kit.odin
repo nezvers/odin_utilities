@@ -8,6 +8,7 @@ import ui ".."
 import ui_default "../default_style"
 import kit "../../demo_kit"
 import icons "../../icon_font"
+import font "../../vector_font"
 
 // The fonts of the default style: Inter for text (the labels of controls in semibold), JetBrains Mono for numbers and code, Lucide for the icons. They are loaded into the
 // backend of the kit once (the first Begin) and stay for the run of the program: every demo of a program shares them.
@@ -26,6 +27,7 @@ Fonts :: struct {
     faces: [ui_default.Face]kit.Font,
     icons: kit.Font,
     skin_serial: u32,           // the skin the faces were made from
+    covers: [ui_default.Face]font.FontCover,       // what each face has characters for: the others are drawn in the fallback font of the skin
 }
 
 @(private)
@@ -66,15 +68,26 @@ fontsEnsure :: proc(painter: ^ui_default.Painter, ctx: ^kit.Context) {
 
 @(private)
 fontsLoadFaces :: proc(ctx: ^kit.Context) {
-    sources: [ui_default.Face][]u8 = {
+    sources: [ui_default.Face][]u8 = #partial {
         .REGULAR = INTER_REGULAR, .STRONG = INTER_SEMIBOLD, .ITALIC = INTER_ITALIC, .MONO = JETBRAINS_MONO, .MONO_STRONG = JETBRAINS_MONO_BOLD,
         .STRONG_ITALIC = INTER_SEMIBOLD_ITALIC, .MONO_ITALIC = JETBRAINS_MONO_ITALIC, .MONO_STRONG_ITALIC = JETBRAINS_MONO_BOLD_ITALIC,
     }
     for face in ui_default.Face {
+        if face == .FALLBACK { continue }
         bytes: []u8 = skin_bytes[face] if len(skin_bytes[face]) > 0 else sources[face]
         loaded: kit.Font = kit.FontLoad(ctx, bytes, 32, 1280)
-        if loaded == kit.FONT_DEFAULT && len(skin_bytes[face]) > 0 { loaded = kit.FontLoad(ctx, sources[face], 32, 1280) }       // a file that is no font: the built in one
+        if loaded == kit.FONT_DEFAULT && len(skin_bytes[face]) > 0 {
+            bytes = sources[face]           // a file that is no font: the built in one
+            loaded = kit.FontLoad(ctx, bytes, 32, 1280)
+        }
         fonts.faces[face] = loaded
+        fonts.covers[face], _ = font.FontCoverMake(bytes)
+    }
+    if len(skin_bytes[.FALLBACK]) > 0 {
+        cover, ok := font.FontCoverMake(skin_bytes[.FALLBACK])
+        // few glyphs to begin with: the ones of a text are made when it is drawn
+        if ok { fonts.faces[.FALLBACK] = kit.FontLoad(ctx, skin_bytes[.FALLBACK], 32, 128) }
+        if fonts.faces[.FALLBACK] != kit.FONT_DEFAULT { fonts.covers[.FALLBACK] = cover }
     }
     fonts.skin_serial = skin_serial
 }
@@ -85,6 +98,14 @@ FontsRelease :: proc(ctx: ^kit.Context) {
     for face in ui_default.Face { if fonts.faces[face] != kit.FONT_DEFAULT { kit.FontUnload(ctx, fonts.faces[face]) } }
     if fonts.icons != kit.FONT_DEFAULT { kit.FontUnload(ctx, fonts.icons) }
     fonts = {}
+}
+
+// What the face the painter is set to has characters for
+@(private)
+coverOf :: proc(painter: ^ui_default.Painter) -> font.FontCover {
+    face: ui_default.Face = painter.face
+    for painter.glue_fonts[face] == 0 && face != .REGULAR { face = ui_default.FaceFallback(face) }
+    return fonts.covers[face]
 }
 
 // The kit font of the face the painter is set to (the regular one for a face that could not be loaded, the font of the kit before the fonts are loaded)
@@ -145,10 +166,28 @@ PainterInit :: proc(painter: ^ui_default.Painter) {
         },
         draw_text = proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
             scale: f32 = ui_default.PainterScale(painter)
-            kit.DrawTextFont(contextOf(painter), fontOf(painter), text, ui_default.PaintPoint(painter, position), size * scale, kit.Color(color))
+            at: kit.Vec2 = ui_default.PaintPoint(painter, position)
+            if font.FallbackNeeded(coverOf(painter), fonts.covers[.FALLBACK], text) {
+                rest: string = text
+                for run in font.FallbackNext(coverOf(painter), fonts.covers[.FALLBACK], size * scale, &rest) {
+                    face: kit.Font = fonts.faces[.FALLBACK] if run.second else fontOf(painter)
+                    kit.DrawTextFont(contextOf(painter), face, run.text, {at.x, at.y + run.drop}, run.size, kit.Color(color))
+                    at.x += kit.MeasureTextFont(contextOf(painter), face, run.text, run.size).x
+                }
+                return
+            }
+            kit.DrawTextFont(contextOf(painter), fontOf(painter), text, at, size * scale, kit.Color(color))
         },
         measure_text = proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
             scale: f32 = ui_default.PainterScale(painter)
+            if font.FallbackNeeded(coverOf(painter), fonts.covers[.FALLBACK], text) {
+                width: f32
+                rest: string = text
+                for run in font.FallbackNext(coverOf(painter), fonts.covers[.FALLBACK], size * scale, &rest) {
+                    width += kit.MeasureTextFont(contextOf(painter), fonts.faces[.FALLBACK] if run.second else fontOf(painter), run.text, run.size).x
+                }
+                return {width / scale, size}
+            }
             return kit.MeasureTextFont(contextOf(painter), fontOf(painter), text, size * scale) / scale
         },
         draw_icon = proc(painter: ^ui_default.Painter, icon: icons.Icon, rect: ui.Rect, color: ui.Color) {
@@ -412,7 +451,7 @@ Begin :: proc(ui_ctx: ^ui.Context, painter: ^ui_default.Painter, style: ^ui.Styl
     if wanted, _ := ui.UiKeyboardWanted(ui_ctx); wanted { kit_ctx.backend.keyboard_wanted = true }
     fontsEnsure(painter, kit_ctx)
     scale: f32 = ui_default.PainterScale(painter)
-    ui.UiMeasureCacheScale(ui_ctx, scale)
+    ui.UiMeasureCacheScale(ui_ctx, scale, skin_serial)
     ui.UiBegin(ui_ctx, InputFrom(kit_ctx, scale), kit_ctx.delta_time, kit_ctx.screen / scale, style)
     aimShare(ui_ctx, kit_ctx, scale)
 }

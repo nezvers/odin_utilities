@@ -24,6 +24,7 @@ MeasureCache :: struct {
     hits: u64,
     misses: u64,
     scale: f32,             // the UI scale the entries were measured at
+    fonts: u32,             // the fonts they were measured in (UiMeasureCacheScale)
     epoch: u32,             // counts the times the table was cleared: what was found with the old sizes (the rows of a text area) is not valid
 }
 
@@ -87,11 +88,13 @@ UiMeasureCacheClear :: proc(ctx: ^Context) {
 
 // Tells the cache the UI scale of this frame (the painter's): a different one than before clears it, because a glue measures the text it draws, and the size of the same text
 // at another scale is not exactly the scale times the old size (the glyphs are rounded to pixels). Call it every frame before the widgets (ui_kit.Begin does).
-UiMeasureCacheScale :: proc(ctx: ^Context, scale: f32) {
-    if ctx.measure_cache.scale != scale {
+// `fonts` is a number that changes when the glue draws in other fonts (0 for a glue that never does).
+UiMeasureCacheScale :: proc(ctx: ^Context, scale: f32, fonts: u32 = 0) {
+    if ctx.measure_cache.scale != scale || ctx.measure_cache.fonts != fonts {
         ctx.measure_cache.entries = {}
         ctx.measure_cache.epoch += 1
         ctx.measure_cache.scale = scale
+        ctx.measure_cache.fonts = fonts
     }
 }
 

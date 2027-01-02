@@ -84,7 +84,7 @@ writeLine :: proc(builder: ^strings.Builder, line: string) {
     if !strings.has_suffix(line, "\n") { strings.write_byte(builder, '\n') }
 }
 
-FONT_LINES_SIZE :: 8 * (FONT_FILE_LENGTH + 40)
+FONT_LINES_SIZE :: len(Face) * (FONT_FILE_LENGTH + 40)
 
 @(private)
 fileLoadFonts :: proc(store: ^StyleStore, name: string, fonts: ^SkinFonts) -> bool {

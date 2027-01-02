@@ -146,6 +146,7 @@ Face :: enum u8 {
     STRONG_ITALIC,      // Inter SemiBold Italic
     MONO_ITALIC,        // JetBrains Mono Italic
     MONO_STRONG_ITALIC, // JetBrains Mono Bold Italic
+    FALLBACK,           // the characters a face lacks (another script), in any of the faces above. Not a face to draw in: there is no built in one, a skin names it (skin.odin)
 }
 
 // The face a glue draws in when it has no font for a face: the nearest one it has by taking away the italic, then the strength
@@ -154,7 +155,7 @@ FaceFallback :: proc(face: Face) -> Face {
     case .MONO_STRONG_ITALIC: return .MONO_STRONG
     case .MONO_STRONG, .MONO_ITALIC: return .MONO
     case .STRONG_ITALIC: return .STRONG
-    case .REGULAR, .STRONG, .ITALIC, .MONO: return .REGULAR
+    case .REGULAR, .STRONG, .ITALIC, .MONO, .FALLBACK: return .REGULAR
     }
     return .REGULAR
 }

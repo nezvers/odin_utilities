@@ -1,7 +1,7 @@
 package ui_default
 
 // A skin is a style (the `Theme`) and the fonts it is drawn in: one font file for each face of the painter (regular, strong, italic, mono, ...). A face with no file is the built in one (Inter and
-// JetBrains Mono), so a skin may change only the strong face, or all eight. The fonts are named in the same `<name>.style` file as the colors, as lines `font_<face> = <file>`; a relative file is
+// JetBrains Mono), so a skin may change only the strong face, or all of them. The fonts are named in the same `<name>.style` file as the colors, as lines `font_<face> = <file>`; a relative file is
 // read from the folder of the style (the program decides: see SkinFontsRead in skin_files.odin).
 //
 //     fonts: ui_default.SkinFonts
@@ -12,9 +12,12 @@ package ui_default
 // the files. `store.save_font_bytes` puts them in, `store.load_font_bytes` reads every face from the style, else from its file; `odin run immediate_ui/tool/styles -- --embed <file>` does it for a style
 // that is there. A program without files (a web page) takes the text of a style from `#load`: ThemeParse, SkinFontsParse, SkinFontsDecode.
 //
+// `.FALLBACK` is no face to draw in but the font of the characters the other faces lack: `font_fallback = NotoSansThai.ttf` shows Thai in every text of the ui. Inter and JetBrains Mono have latin,
+// greek and cyrillic letters. There is no built in fallback: a font for Chinese is ten times as big as this library. How the two fonts share a line: vector_font/fallback.odin.
+//
 // `ui_kit.UseSkinFonts` draws in them for the demos, `glue_karl2d.FontsLoad` and `glue_raylib.FontsLoad` take the bytes.
 //
-// Limits: the names of widgets that are not made of parts are measured in the regular face, so a strong face that is much wider than the regular one overflows them (give such a control a size); a font per face, not per size or script (a program that needs a fallback for other scripts uses the text system, see ui/font); the icons are always Lucide; a font in the style file makes it a third bigger than the font (whoever gets the style gets the font: its license has to allow that);
+// Limits: the names of widgets that are not made of parts are measured in the regular face, so a strong face that is much wider than the regular one overflows them (give such a control a size); a font per face, not per size; one fallback font for all the faces (its letters are not bold in a strong text), no right to left text and no joined letters; the icons are always Lucide; a font in the style file makes it a third bigger than the font (whoever gets the style gets the font: its license has to allow that);
 //     a file that cannot be read or is not a font leaves the built in face.
 
 import "core:encoding/base64"
@@ -43,6 +46,7 @@ FaceKey :: proc(face: Face) -> string {
     case .STRONG_ITALIC: return "strong_italic"
     case .MONO_ITALIC: return "mono_italic"
     case .MONO_STRONG_ITALIC: return "mono_strong_italic"
+    case .FALLBACK: return "fallback"
     }
     return ""
 }

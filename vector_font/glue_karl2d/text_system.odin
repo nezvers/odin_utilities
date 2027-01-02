@@ -49,6 +49,14 @@ TextSystemAddFace :: proc(system: ^TextSystem, index: int, bytes: []u8) -> bool 
     return font.AtlasAddFace(&system.atlas, index, face, system.face_slots[index - 1])
 }
 
+// Takes a face away (a program that changes its fonts while it runs): another font can have the place. Text that is collected but not drawn yet keeps its glyphs.
+TextSystemRemoveFace :: proc(system: ^TextSystem, index: int) {
+    if index < 1 || index >= font.ATLAS_FACES { return }
+    font.AtlasRemoveFace(&system.atlas, index)
+    delete(system.face_slots[index - 1], system.allocator)
+    system.face_slots[index - 1] = nil
+}
+
 // Loads an atlas that was baked ahead (font.AtlasWrite, `odin run vector_font/tool/bake`) so that the glyphs in it are not baked at run time. Call it before the first text; false when the bytes are not an
 // atlas of this font and method.
 TextSystemUsePrebaked :: proc(system: ^TextSystem, bytes: []u8) -> bool {

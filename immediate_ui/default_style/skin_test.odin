@@ -185,3 +185,21 @@ test_damaged_font_data_is_no_font :: proc(t: ^testing.T) {
         testing.expect_value(t, string(bytes[.REGULAR]), "\x01\x02\x03" if good else "")
     }
 }
+
+@(test)
+test_a_fallback_font_is_named_and_held_like_a_face :: proc(t: ^testing.T) {
+    fonts: SkinFonts
+    testing.expect_value(t, SkinFontsParse("font_fallback = Thai.ttf\n", &fonts), 1)
+    testing.expect_value(t, SkinFontFile(&fonts, .FALLBACK), "Thai.ttf")
+    buffer: [256]u8
+    testing.expect_value(t, SkinFontsText(&fonts, buffer[:]), "font_fallback = Thai.ttf\n")
+    data: [3]u8 = {7, 8, 9}
+    bytes: SkinFontBytes
+    bytes[.FALLBACK] = data[:]
+    text: string = SkinFontsEncode(&fonts, &bytes, context.temp_allocator)
+    read: SkinFontBytes
+    defer SkinFontBytesFree(&read)
+    testing.expect_value(t, SkinFontsDecode(text, &fonts, &read), 1)
+    testing.expect(t, string(read[.FALLBACK]) == string(data[:]))
+    testing.expect_value(t, FaceFallback(.FALLBACK), Face.REGULAR)
+}

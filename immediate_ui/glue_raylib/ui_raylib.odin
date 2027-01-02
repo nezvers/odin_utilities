@@ -39,6 +39,8 @@ Fonts :: struct {
     sized: [ui_default.Face][SIZED_FONTS]SizedFont,
     sized_count: [ui_default.Face]int,
     glyph_count: int,
+    covers: [ui_default.Face]font.FontCover,            // what each face has characters for: the others are drawn in the fallback font of the skin
+    late: [ui_default.Face]font_raylib.LateGlyphs,      // the glyphs of the characters after `glyph_count`, made when a text has them
 }
 
 SIZED_FONTS :: 12                // the sizes of one face that text was drawn at
@@ -68,7 +70,7 @@ FontsLoad :: proc(fonts: ^Fonts, size: i32 = 32, glyph_count: int = 1280, skin: 
         rl.SetTextureFilter(loaded.texture, .BILINEAR)
         return loaded
     }
-    sources: [ui_default.Face][]u8 = {
+    sources: [ui_default.Face][]u8 = #partial {
         .REGULAR = INTER_REGULAR, .STRONG = INTER_SEMIBOLD, .ITALIC = INTER_ITALIC, .MONO = JETBRAINS_MONO, .MONO_STRONG = JETBRAINS_MONO_BOLD,
         .STRONG_ITALIC = INTER_SEMIBOLD_ITALIC, .MONO_ITALIC = JETBRAINS_MONO_ITALIC, .MONO_STRONG_ITALIC = JETBRAINS_MONO_BOLD_ITALIC,
     }
@@ -77,11 +79,15 @@ FontsLoad :: proc(fonts: ^Fonts, size: i32 = 32, glyph_count: int = 1280, skin: 
             if len(skin[face]) > 0 { sources[face] = skin[face] }
         }
     }
-    for face in ui_default.Face { fonts.faces[face] = load(sources[face], size, codepoints[:glyph_count]) }
+    for face in ui_default.Face {
+        if len(sources[face]) == 0 { continue }         // the fallback font: there is no built in one
+        fonts.faces[face] = load(sources[face], size, codepoints[:glyph_count])
+    }
     fonts.glyph_count = glyph_count
     for face in ui_default.Face {
         fonts.source_bytes[face] = sources[face]
         fonts.source_ok[face] = font.FontInit(&fonts.sources[face], sources[face])
+        fonts.covers[face] = font.FontCoverOf(&fonts.sources[face])
     }
     // the icons without NONE, which has no glyph
     for i in 0 ..< len(icons.Icon) - 1 { codepoints[i] = icons.ICON_FIRST_CHARACTER + rune(i) }
@@ -89,7 +95,10 @@ FontsLoad :: proc(fonts: ^Fonts, size: i32 = 32, glyph_count: int = 1280, skin: 
 }
 
 FontsUnload :: proc(fonts: ^Fonts) {
-    for face in fonts.faces { rl.UnloadFont(face) }
+    for face in fonts.faces {
+        if face.texture.id != 0 { rl.UnloadFont(face) }
+    }
+    for face in ui_default.Face { font_raylib.LateGlyphsUnload(&fonts.late[face]) }
     for face in ui_default.Face {
         for i in 0 ..< fonts.sized_count[face] { rl.UnloadFont(fonts.sized[face][i].font) }
     }
@@ -114,14 +123,19 @@ PainterUseFonts :: proc(painter: ^ui_default.Painter, fonts: ^Fonts) {
 
 // The same for a painter that draws its text from outlines (PainterUseVectorText): the faces are added to the text system (their bytes are the ones of this package) and
 // the painter picks them. Call it after PainterUseVectorText. False when the system has no room for the faces.
-PainterUseVectorFonts :: proc(painter: ^ui_default.Painter, system: ^font_raylib.TextSystem) -> bool {
+// `fallback`: a font file for the characters those faces lack (another script); it has to live as long as the system.
+PainterUseVectorFonts :: proc(painter: ^ui_default.Painter, system: ^font_raylib.TextSystem, fallback: []u8 = nil) -> bool {
     FIRST_FACE :: font.ATLAS_FACES - 8          // the last eight faces of an atlas: the first ones are the family of the font the system was made with
     sources: [8][]u8 = {INTER_SEMIBOLD, INTER_ITALIC, INTER_SEMIBOLD_ITALIC, JETBRAINS_MONO, JETBRAINS_MONO_BOLD, JETBRAINS_MONO_ITALIC, JETBRAINS_MONO_BOLD_ITALIC, icons.LUCIDE_FONT}
     for bytes, i in sources {
         if !font_raylib.TextSystemAddFace(system, FIRST_FACE + i, bytes) { return false }
     }
-    painter.vector_faces = {.REGULAR = 0, .STRONG = FIRST_FACE, .ITALIC = FIRST_FACE + 1, .STRONG_ITALIC = FIRST_FACE + 2, .MONO = FIRST_FACE + 3, .MONO_STRONG = FIRST_FACE + 4, .MONO_ITALIC = FIRST_FACE + 5, .MONO_STRONG_ITALIC = FIRST_FACE + 6}
+    painter.vector_faces = #partial {.REGULAR = 0, .STRONG = FIRST_FACE, .ITALIC = FIRST_FACE + 1, .STRONG_ITALIC = FIRST_FACE + 2, .MONO = FIRST_FACE + 3, .MONO_STRONG = FIRST_FACE + 4, .MONO_ITALIC = FIRST_FACE + 5, .MONO_STRONG_ITALIC = FIRST_FACE + 6}
     painter.vector_icon_face = FIRST_FACE + 7
+    if len(fallback) > 0 {
+        if !font_raylib.TextSystemAddFace(system, FIRST_FACE - 1, fallback) { return false }
+        painter.vector_faces[.FALLBACK] = FIRST_FACE - 1
+    }
     painter.glue_fonts[.MONO] = 1
     painter.draw_icon = proc(painter: ^ui_default.Painter, icon: icons.Icon, rect: ui.Rect, color: ui.Color) {
         text, length := icons.IconText(icon)
@@ -153,14 +167,36 @@ PainterInit :: proc(painter: ^ui_default.Painter, font: ^rl.Font = nil) {
         draw_text = proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
             buffer: [TEXT_BUFFER_SIZE]u8
             scale: f32 = ui_default.PainterScale(painter)
-            if painter.fonts != nil && drawText(cast(^Fonts)painter.fonts, painter.face, text, ui_default.PaintPoint(painter, position), size * scale, color) { return }
+            if painter.fonts != nil {
+                fonts: ^Fonts = cast(^Fonts)painter.fonts
+                at: ui.Vec2 = ui_default.PaintPoint(painter, position)
+                if font.FallbackNeeded(fonts.covers[painter.face], fonts.covers[.FALLBACK], text) {
+                    rest: string = text
+                    for run in font.FallbackNext(fonts.covers[painter.face], fonts.covers[.FALLBACK], size * scale, &rest) {
+                        face: ui_default.Face = .FALLBACK if run.second else painter.face
+                        drawText(fonts, face, run.text, {at.x, at.y + run.drop}, run.size, color)
+                        at.x += measureText(fonts, face, run.text, run.size) or_else 0
+                    }
+                    return
+                }
+                if drawText(fonts, painter.face, text, at, size * scale, color) { return }
+            }
             rl.DrawTextEx(fontOf(painter), cstringInto(&buffer, text), ui_default.PaintPoint(painter, position), size * scale, spacingOf(painter, size * scale), rl.Color(color))
         },
         measure_text = proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
             buffer: [TEXT_BUFFER_SIZE]u8
             scale: f32 = ui_default.PainterScale(painter)
             if painter.fonts != nil {
-                if width, ok := measureText(cast(^Fonts)painter.fonts, painter.face, text, size * scale); ok { return {width, size * scale} / scale }
+                fonts: ^Fonts = cast(^Fonts)painter.fonts
+                if font.FallbackNeeded(fonts.covers[painter.face], fonts.covers[.FALLBACK], text) {
+                    width: f32
+                    rest: string = text
+                    for run in font.FallbackNext(fonts.covers[painter.face], fonts.covers[.FALLBACK], size * scale, &rest) {
+                        width += measureText(fonts, .FALLBACK if run.second else painter.face, run.text, run.size) or_else 0
+                    }
+                    return {width / scale, size}
+                }
+                if width, ok := measureText(fonts, painter.face, text, size * scale); ok { return {width, size * scale} / scale }
             }
             return rl.MeasureTextEx(fontOf(painter), cstringInto(&buffer, text), size * scale, spacingOf(painter, size * scale)) / scale
         },
@@ -197,12 +233,40 @@ PainterUseVectorText :: proc(painter: ^ui_default.Painter, system: ^font_raylib.
     }
     painter.draw_text = proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
         scale: f32 = ui_default.PainterScale(painter)
-        font_raylib.TextSystemDraw(cast(^font_raylib.TextSystem)painter.vector_text, text, ui_default.PaintPoint(painter, position), size * scale, rl.Color(color), {face = painter.vector_faces[painter.face]})
+        system: ^font_raylib.TextSystem = cast(^font_raylib.TextSystem)painter.vector_text
+        at: ui.Vec2 = ui_default.PaintPoint(painter, position)
+        if first, second := vectorCovers(painter, system); font.FallbackNeeded(first, second, text) {
+            rest: string = text
+            for run in font.FallbackNext(first, second, size * scale, &rest) {
+                face: u8 = painter.vector_faces[.FALLBACK if run.second else painter.face]
+                font_raylib.TextSystemDraw(system, run.text, {at.x, at.y + run.drop}, run.size, rl.Color(color), {face = face})
+                at.x += font_raylib.TextSystemMeasure(system, run.text, run.size, {face = face}).x
+            }
+            return
+        }
+        font_raylib.TextSystemDraw(system, text, at, size * scale, rl.Color(color), {face = painter.vector_faces[painter.face]})
     }
     painter.measure_text = proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
         scale: f32 = ui_default.PainterScale(painter)
-        return font_raylib.TextSystemMeasure(cast(^font_raylib.TextSystem)painter.vector_text, text, size * scale, {face = painter.vector_faces[painter.face]}) / scale
+        system: ^font_raylib.TextSystem = cast(^font_raylib.TextSystem)painter.vector_text
+        if first, second := vectorCovers(painter, system); font.FallbackNeeded(first, second, text) {
+            width: f32
+            rest: string = text
+            for run in font.FallbackNext(first, second, size * scale, &rest) {
+                width += font_raylib.TextSystemMeasure(system, run.text, run.size, {face = painter.vector_faces[.FALLBACK if run.second else painter.face]}).x
+            }
+            return {width / scale, size}
+        }
+        return font_raylib.TextSystemMeasure(system, text, size * scale, {face = painter.vector_faces[painter.face]}) / scale
     }
+}
+
+// What the face the painter is set to has characters for, and the fallback font (an empty cover without one)
+@(private)
+vectorCovers :: proc(painter: ^ui_default.Painter, system: ^font_raylib.TextSystem) -> (first: font.FontCover, second: font.FontCover) {
+    if painter.vector_faces[.FALLBACK] == 0 { return }
+    first = font.FontCoverOf(font.AtlasFace(&system.atlas, int(painter.vector_faces[painter.face])))
+    return first, font.FontCoverOf(font.AtlasFace(&system.atlas, int(painter.vector_faces[.FALLBACK])))
 }
 
 // raylib wants a C string: the text is copied into a buffer of the caller (on its stack) with a zero at the end, cut when too long.
@@ -270,11 +334,15 @@ drawText :: proc(fonts: ^Fonts, face: ui_default.Face, text: string, position: u
     if !ok { return false }
     source: ^font.Font = &fonts.sources[face]
     em: f32 = emPixels(source, size)
+    late: ^font_raylib.LateSize = font_raylib.LateGlyphsReserve(&fonts.late[face], source, text, 0, fonts.glyph_count, sized.baseSize)
     x: f32 = position.x
     for character in text {
         if character < 32 { continue }
         // a whole pixel for the glyph, the exact advance for the pen: the glyph is sharp and the spacing does not drift
-        rl.DrawTextCodepoint(sized, character, {math.round(x), math.round(position.y)}, size, rl.Color(color))
+        place: rl.Vector2 = {math.round(x), math.round(position.y)}
+        if late == nil || int(character) < fonts.glyph_count || !font_raylib.LateGlyphDraw(&fonts.late[face], late, character, place, size, rl.Color(color)) {
+            rl.DrawTextCodepoint(sized, character, place, size, rl.Color(color))
+        }
         x += font.FontAdvance(source, font.FontGlyph(source, character)) * em
     }
     return true
