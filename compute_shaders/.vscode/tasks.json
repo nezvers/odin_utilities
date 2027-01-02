@@ -70,6 +70,18 @@
             }
         },
         {
+            "label": "Build Fetch Tool",
+            "type": "shell",
+            "command": "odin build tool/fetch -strict-style -vet -out:${config:project_name}_fetch.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/fetch -strict-style -vet -out:${config:project_name}_fetch.bin"
+            },
+            "osx": {
+                "command": "odin build tool/fetch -strict-style -vet -out:${config:project_name}_fetch.bin"
+            }
+        },
+        {
             "label": "Build ELF Version Tool",
             "type": "shell",
             "command": "odin build tool/elf_version -strict-style -vet -out:${config:project_name}_elf_version.exe",
@@ -84,7 +96,7 @@
         {
             "label": "Check",
             "type": "shell",
-            "command": "odin check . -no-entry-point -strict-style -vet && odin check tool/references -strict-style -vet && odin check tool/wgpu_spike -strict-style -vet && odin check tool/vulkan_spike -strict-style -vet && odin check tool/measure -strict-style -vet && odin check tool/elf_version -strict-style -vet",
+            "command": "odin check . -no-entry-point -strict-style -vet && odin check tool/references -strict-style -vet && odin check tool/wgpu_spike -strict-style -vet && odin check tool/vulkan_spike -strict-style -vet && odin check tool/measure -strict-style -vet && odin check tool/elf_version -strict-style -vet && odin check tool/fetch -strict-style -vet",
             "group": "test"
         }
     ]

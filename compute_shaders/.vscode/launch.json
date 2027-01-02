@@ -105,6 +105,23 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_elf_version.bin"
             }
+        },
+        {
+            "name": "Run fetch",
+            "request": "launch",
+            "preLaunchTask": "Build Fetch Tool",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_fetch.exe",
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_fetch.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_fetch.bin"
+            }
         }
     ]
 }
