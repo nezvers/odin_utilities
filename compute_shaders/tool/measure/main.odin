@@ -977,11 +977,14 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) { b[g.x] = a[g.x] + 1.0; }
     wall, gpu := make([]f64, runs), make([]f64, runs)
     defer { delete(wall); delete(gpu) }
     LENGTHS :: [5]int{1, 8, 32, 128, 512}
-    for kind in 0 ..< 3 {
+    for kind in 0 ..< 4 {
         for n in LENGTHS {
             bufs := make([]compute.Buffer, n + 2)
             steps := make([]compute.Step, n)
             for &b in bufs { b, _ = compute.BufferInit(d, 1024) }
+            args, _ := compute.BufferInit(d, 16)
+            counts := [4]u32{4, 1, 1, 0}
+            compute.BufferWriteSlice(d, args, 0, counts[:])
             g: compute.Graph
             compute.GraphInit(&g, steps)
             for j in 0 ..< n {
@@ -990,16 +993,22 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) { b[g.x] = a[g.x] + 1.0; }
                 case 0: in_b, out_b = bufs[j % 2], bufs[(j + 1) % 2]
                 case 1: in_b, out_b = bufs[0], bufs[2 + j % n]
                 case 2: in_b, out_b = bufs[0], bufs[1]
+                case 3: in_b, out_b = bufs[j % 2], bufs[(j + 1) % 2]
                 }
                 s: compute.Step
-                assert(compute.StepInit(d, &s, k, {in_b, out_b}, 4))
+                if kind == 3 {
+                    assert(compute.StepInitIndirect(d, &s, k, {in_b, out_b}, args))
+                } else {
+                    assert(compute.StepInit(d, &s, k, {in_b, out_b}, 4))
+                }
                 assert(compute.GraphAdd(&g, s))
             }
             compute.MeasureGraph(d, g, timer, 10, wall, gpu)
             ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
-            fmt.printfln("[MEASURE] chain %s %d steps: GPU %.4f ms = %.2f us a step, wall %.3f ms", kind == 0 ? "dependent" : kind == 1 ? "independent" : "write after write", n, gs.median, gs.median * 1000 / f64(n), ws.median)
+            fmt.printfln("[MEASURE] chain %s %d steps: GPU %.4f ms = %.2f us a step, wall %.3f ms", kind == 0 ? "dependent" : kind == 1 ? "independent" : kind == 2 ? "write after write" : "dependent indirect", n, gs.median, gs.median * 1000 / f64(n), ws.median)
             for i in 0 ..< n { compute.StepFinit(&steps[i]) }
             for &b in bufs { compute.BufferFinit(&b) }
+            compute.BufferFinit(&args)
             delete(bufs); delete(steps)
         }
     }
