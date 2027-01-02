@@ -64,7 +64,7 @@ main :: proc() {
         os.exit(1)
     }
     defer compute.DeviceFinit(&d)
-    fmt.printfln("device: %s (%v, %v), timestamps %v", compute.DeviceName(&d), d.caps.backend, d.caps.adapter_type, d.caps.timestamps)
+    fmt.printfln("device: %s (%v, %v), timestamps %v, storage offset alignment %d bytes", compute.DeviceName(&d), d.caps.backend, d.caps.adapter_type, d.caps.timestamps, d.caps.storage_offset_align)
     timer: compute.Timer
     timed := compute.TimerInit(&d, &timer)
     defer if timed { compute.TimerFinit(&timer) }
