@@ -68,3 +68,17 @@ GpuWait :: proc(probe: ^RenderTarget) -> bool {
     k2.set_render_texture(nil)
     return ok
 }
+
+// `GpuWait` for a tile based GPU: it defers the work of a target until something reads it, so a 1x1 target that is only cleared waits for
+// nothing of the frame. Here the probe is drawn from `source` (the picture the frame ended in), so reading the probe waits for all of it.
+GpuWaitFor :: proc(probe: ^RenderTarget, source: ^RenderTarget) -> bool {
+    if source.texture.render_target == k2.RENDER_TARGET_NONE { return GpuWait(probe) }
+    if !TargetFit(probe, 1, 1, .RGBA_8_Norm) { return false }
+    k2.set_render_texture(probe.texture)
+    k2.clear({0, 0, 0, 0})
+    k2.draw_texture_fit(source.texture.texture, {0, 0, f32(source.size.x), f32(source.size.y)}, {0, 0, 1, 1})
+    pixel: [4]u8
+    ok: bool = TargetRead(probe, pixel[:])
+    k2.set_render_texture(nil)
+    return ok
+}

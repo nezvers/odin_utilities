@@ -166,7 +166,7 @@ SceneDrawer :: struct {
 
 // After the window opened and the layer started (`r3d_init`). False when a shader did not compile.
 SceneDrawerInit :: proc(r: ^SceneDrawer, config: SceneConfig) -> bool {
-    r.govern = ODIN_PLATFORM_SUBTARGET == .Android
+    r.govern = ODIN_PLATFORM_SUBTARGET == .Android && GOVERN
     text: string = SHAPES_KARL2D_GLSL
     at: int = strings.index(text, SHAPES_MARKER)
     assert(at >= 0)
@@ -452,7 +452,7 @@ SceneLightShadows :: proc(r: ^SceneDrawer) -> bool {
 
 // Waits until the GPU finished the frame sent before (for timing)
 SceneDrawerWait :: proc(r: ^SceneDrawer) {
-    GpuWait(&r.probe)
+    GpuWaitFor(&r.probe, &r.target)
 }
 
 // The last `SceneDraw` made the ambient occlusion
@@ -574,6 +574,7 @@ LIGHT_TILES_FLIP :: k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == 
 // GOVERN_EVERY frames a frame is timed between two GPU waits, and one over GOVERN_MS takes a step down for good: no MSAA, then no occlusion.
 GOVERN_EVERY :: 16
 GOVERN_MS :: 50.0
+GOVERN :: #config(RENDERING_GOVERN, true)   // false: a measurement of the cases the governor would step down from
 
 SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, width, height: int, background: k2.Color) -> ^k2.Texture {
     TargetFit(&r.target, width, height, .RGBA_8_Norm)
