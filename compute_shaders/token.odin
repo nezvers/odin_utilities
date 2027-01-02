@@ -1,8 +1,8 @@
 #+build !js
 package compute
 
-// One pre-norm transformer block for a single token with a key value cache (generating a sequence one token at a time), one graph of 12 steps:
-//   h1 = LayerNorm(x); qkv = h1 W_qkv; the new k and v rows go into the cache at `pos`; a = DecodeAttention(q, cache) over the positions 0 to pos;
+// One pre-norm transformer block for a single token with a key value cache (generating a sequence one token at a time), one graph of 11 steps:
+//   qkv = LayerNorm(x) W_qkv (the norm is inside the first step of the GEMV, `GemvNorm`); the new k and v rows go into the cache at `pos`; a = DecodeAttention(q, cache) over the positions 0 to pos;
 //   x1 = x + a W_o + b_o; h2 = LayerNorm(x1); y = x1 + gelu(h2 W_1 + b_1) W_2 + b_2.
 // The same block as `Transformer` (the test compares with `TransformerCpu`, causal, row by row), but every product is a GEMV of one row, and the
 // projections are one product: W_qkv is [d][3d], the columns q, k, v of all heads (`TokenPackWeights` makes it from the layout of `TransformerWeights`).
@@ -11,13 +11,12 @@ package compute
 // of a GEMV (sum of the partial sums) writes q, k and v to where they belong (q, and the cache rows), or adds the residual, and for the attention
 // output also normalises the row for the MLP (one workgroup takes the whole row, d at most `TOKEN_MODEL_MAX`); the softmax is inside the attention.
 
-TOKEN_STEPS :: 12
+TOKEN_STEPS :: 11
 TOKEN_MODEL_MAX :: 2048
 
 TokenKernel :: struct {
     gemv:         GemvKernel,
     decode:       DecodeAttentionKernel,
-    norm:         NormKernel,
     reduce_qkv:   Kernel, // partial (read), q (read_write), k cache (read_write), v cache (read_write), gemv params (read), block params (read)
     reduce_res_ln: Kernel, // partial, bias, residual (read), gamma, beta (read), x1 (read_write), h2 (read_write), gemv params (read)
     reduce_res:   Kernel, // partial, bias, residual (read), y (read_write), gemv params (read)
@@ -28,7 +27,6 @@ TokenKernelInit :: proc(d: ^Device, k: ^TokenKernel) -> bool {
     k^ = {}
     if !GemvKernelInit(d, &k.gemv) { return false }
     if !DecodeAttentionKernelInit(d, &k.decode) { TokenKernelFinit(k); return false }
-    if !NormKernelInit(d, &k.norm) { TokenKernelFinit(k); return false }
     if !KernelInit(d, &k.reduce_qkv, TOKEN_REDUCE_QKV_WGSL, "reduce_qkv_main", {.Read, .Read_Write, .Read_Write, .Read_Write, .Read, .Read}) { TokenKernelFinit(k); return false }
     if !KernelInit(d, &k.reduce_res_ln, TOKEN_REDUCE_LN_WGSL, "reduce_ln_main", {.Read, .Read, .Read, .Read, .Read, .Read_Write, .Read_Write, .Read}) { TokenKernelFinit(k); return false }
     if !KernelInit(d, &k.reduce_res, TOKEN_REDUCE_RES_WGSL, "reduce_res_main", {.Read, .Read, .Read, .Read_Write, .Read}) { TokenKernelFinit(k); return false }
@@ -38,7 +36,6 @@ TokenKernelInit :: proc(d: ^Device, k: ^TokenKernel) -> bool {
 TokenKernelFinit :: proc(k: ^TokenKernel) {
     GemvKernelFinit(&k.gemv)
     DecodeAttentionKernelFinit(&k.decode)
-    NormKernelFinit(&k.norm)
     KernelFinit(&k.reduce_qkv)
     KernelFinit(&k.reduce_res_ln)
     KernelFinit(&k.reduce_res)
@@ -55,8 +52,7 @@ TokenWeightKind :: enum { F32, Half, Int8 }
 
 TokenBlock :: struct {
     params:                                                Buffer,
-    h1, qkv, q, kcache, vcache, att, x1, h2, m1, m2:       Buffer,
-    ln1:                                                   Norm,
+    qkv, q, kcache, vcache, att, x1, h2, m1, m2:       Buffer,
     qkv_mv, om, mlp1, mlp2:                                Gemv,
     reduce_qkv, reduce_ln, reduce_out:                     Step,
     attention:                                             DecodeAttention,
@@ -75,8 +71,8 @@ TokenInit :: proc(d: ^Device, tb: ^TokenBlock, k: TokenKernel, w: TokenWeights, 
     tb^ = {}
     tb.capacity = capacity
     ok: bool
-    bufs := [11]^Buffer{&tb.params, &tb.h1, &tb.qkv, &tb.q, &tb.kcache, &tb.vcache, &tb.att, &tb.x1, &tb.h2, &tb.m1, &tb.m2}
-    sizes := [11]int{4, model, 3 * model, model, heads * capacity * dim, heads * capacity * dim, model, model, model, ff, model}
+    bufs := [10]^Buffer{&tb.params, &tb.qkv, &tb.q, &tb.kcache, &tb.vcache, &tb.att, &tb.x1, &tb.h2, &tb.m1, &tb.m2}
+    sizes := [10]int{4, 3 * model, model, heads * capacity * dim, heads * capacity * dim, model, model, model, ff, model}
     for b, i in bufs {
         b^, ok = BufferInit(d, u64(sizes[i]) * 4)
         if !ok { TokenFinit(tb); return false }
@@ -84,8 +80,7 @@ TokenInit :: proc(d: ^Device, tb: ^TokenBlock, k: TokenKernel, w: TokenWeights, 
     words := [4]u32{u32(heads), u32(capacity), u32(dim), 0}
     BufferWriteSlice(d, tb.params, 0, words[:])
     // The products are made with their own second step first (it is replaced below): GemvInit owns the partial buffer and the params.
-    ok = NormInit(d, &tb.ln1, k.norm, .Layer, x, w.ln1_gamma, w.ln1_beta, tb.h1, 1, model, true) &&
-        GemvInit(d, &tb.qkv_mv, k.gemv, tb.h1, w.wqkv, tb.h1, tb.qkv, 1, 3 * model, model, false, .None, path, w.scale_qkv) &&
+    ok = GemvInit(d, &tb.qkv_mv, k.gemv, x, w.wqkv, x, tb.qkv, 1, 3 * model, model, false, .None, path, w.scale_qkv, 0, GemvNorm{w.ln1_gamma, w.ln1_beta, 1e-5}) &&
         DecodeAttentionInit(d, &tb.attention, k.decode, tb.q, tb.kcache, tb.vcache, tb.att, heads, capacity, dim) &&
         GemvInit(d, &tb.om, k.gemv, tb.att, w.wo, w.bo, tb.x1, 1, model, model, true, .None, path, w.scale_o) &&
         GemvInit(d, &tb.mlp1, k.gemv, tb.h2, w.w1, w.b1, tb.m1, 1, ff, model, true, .Gelu, path, w.scale_1) &&
@@ -109,11 +104,10 @@ TokenStep :: proc(d: ^Device, k: Kernel, buffers: []Buffer, groups: u32) -> (s: 
 }
 
 TokenFinit :: proc(tb: ^TokenBlock) {
-    NormFinit(&tb.ln1)
     GemvFinit(&tb.qkv_mv); GemvFinit(&tb.om); GemvFinit(&tb.mlp1); GemvFinit(&tb.mlp2)
     StepFinit(&tb.reduce_qkv); StepFinit(&tb.reduce_ln); StepFinit(&tb.reduce_out)
     DecodeAttentionFinit(&tb.attention)
-    bufs := [11]^Buffer{&tb.params, &tb.h1, &tb.qkv, &tb.q, &tb.kcache, &tb.vcache, &tb.att, &tb.x1, &tb.h2, &tb.m1, &tb.m2}
+    bufs := [10]^Buffer{&tb.params, &tb.qkv, &tb.q, &tb.kcache, &tb.vcache, &tb.att, &tb.x1, &tb.h2, &tb.m1, &tb.m2}
     for b in bufs { BufferFinit(b) }
     tb^ = {}
 }
@@ -128,7 +122,7 @@ TokenSetPosition :: proc(d: ^Device, tb: TokenBlock, pos: int) {
 }
 
 TokenAdd :: proc(g: ^Graph, tb: TokenBlock) -> bool {
-    return NormAdd(g, tb.ln1) && GraphAdd(g, tb.qkv_mv.steps[0]) && GraphAdd(g, tb.reduce_qkv) && DecodeAttentionAdd(g, tb.attention) &&
+    return GraphAdd(g, tb.qkv_mv.steps[0]) && GraphAdd(g, tb.reduce_qkv) && DecodeAttentionAdd(g, tb.attention) &&
         GraphAdd(g, tb.om.steps[0]) && GraphAdd(g, tb.reduce_ln) && GemvAdd(g, tb.mlp1) && GraphAdd(g, tb.mlp2.steps[0]) && GraphAdd(g, tb.reduce_out)
 }
 
