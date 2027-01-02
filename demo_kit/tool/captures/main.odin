@@ -11,6 +11,7 @@
 //   odin run demo_kit/tool/captures -- --update immediate_ui   replace the stored pictures of a library with the current frames (look at them, commit what changed)
 //   odin run demo_kit/tool/captures -- --allow-new       a picture that did not exist is written as the new stored picture: that is fine
 //   odin run demo_kit/tool/captures -- --monitor dell    the windows open on the display whose name holds "dell" (without regard to case)
+//   odin run demo_kit/tool/captures -- --vector-text slug     the same for every library that stores such pictures
 //   odin run demo_kit/tool/captures -- --vector-text slug immediate_ui    the text is drawn by the font library (odin_utilities/font) with that method (slug or scanline); the pictures are in captures/raylib_slug and so on
 //
 //   odin run demo_kit/tool/captures -- --jobs 1          one library at a time (two are run side by side, so the lines come in the order the libraries finish)
@@ -141,6 +142,10 @@ main :: proc() {
     }
     if len(libraries) == 0 {
         find_libraries(".", 1, &libraries)
+        // vector text is checked where pictures of it are stored; name a library to begin with it there
+        for i := len(libraries) - 1; vector_text != "" && i >= 0; i -= 1 {
+            if !has_vector_pictures(libraries[i], vector_text) { ordered_remove(&libraries, i) }
+        }
     }
     if len(libraries) == 0 {
         fmt.eprintln("captures: no library with Capture steps found (run it from the odin_utilities folder)")
@@ -264,6 +269,16 @@ has_captures :: proc(library: string) -> bool {
             if !strings.has_suffix(file.name, ".odin") { continue }
             data, err := os.read_entire_file(fmt.tprintf("%s/%s/%s", library, demo, file.name), context.temp_allocator)
             if err == nil && (strings.contains(string(data), "Capture(\"") || strings.contains(string(data), "CaptureIn(\"")) { return true }
+        }
+    }
+    return false
+}
+
+// Does the library store pictures of its demos with vector text (`captures/raylib_slug`, `captures/karl2d_slug`)?
+has_vector_pictures :: proc(library: string, method: string) -> bool {
+    for demo in ([]string{"demo_common", "demo_raylib", "demo_karl2d"}) {
+        for backend in ([]string{"raylib", "karl2d"}) {
+            if os.is_directory(fmt.tprintf("%s/%s/captures/%s_%s", library, demo, backend, method)) { return true }
         }
     }
     return false
@@ -416,6 +431,18 @@ test_a_script_beside_its_program_is_found_too :: proc(t: ^testing.T) {
     find_libraries(root, 1, &found)
     testing.expect_value(t, len(found), 2)
     for library in found { testing.expect(t, strings.has_suffix(library, "/group/both") || strings.has_suffix(library, "/alone"), library) }
+}
+
+@(test)
+test_only_a_library_with_stored_pictures_is_drawn_with_vector_text :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    root: string = test_tree(t, "vector")
+    defer os.remove_all(root)
+    library: string = fmt.tprintf("%s/group/both", root)
+    testing.expect(t, !has_vector_pictures(library, "slug"))
+    testing.expect(t, os.make_directory_all(fmt.tprintf("%s/demo_common/captures/karl2d_slug", library)) == nil)
+    testing.expect(t, has_vector_pictures(library, "slug"))
+    testing.expect(t, !has_vector_pictures(library, "scanline"), "the other method has pictures of its own")
 }
 
 @(test)

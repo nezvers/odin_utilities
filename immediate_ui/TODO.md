@@ -168,7 +168,7 @@ What is left for the phone and for fingers is in `cross_platform_development/TOD
 - [x] Device card (header with switch and preset selector with arrows, tabs, sections divided by rules) and track header row (colour strip, M / S / R, value bar, pan, input)
 - [x] (medium) Clip bodies (`clip_body.odin`: notes, peaks, cells inside a clip), arrangement overview strip, `overview.odin` (sections are shown, and marked with Shift + drag when the program gives a buffer; parameter picker and command palette are done: `picker.odin`; range slider, XY pad, wheel, thin scroll bar, step grid and keyboard are done: `widgets_pads.odin`)
 - [x] Skins with fonts: a style names a font file for each face (`default_style/skin.odin`, the editor's Fonts section, the stores, `kit.UseSkinFonts`, `FontsLoad(..., skin)` of both glue packages)
-- [ ] (low) The stored pictures of the demos with vector text (`captures/raylib_slug`, `karl2d_slug`) are from 2026-12-31: 58 differ and 28 are missing; look through them and store them again, or drop them
+- [x] The stored pictures of the demos with vector text (`captures/raylib_slug`, `karl2d_slug`) are of today (2027-01-02, each compared with the picture of the ordinary text) and `tool/test -- --captures-only` checks them
 - [ ] (low) What is left of the windows (`dialogs.odin`; icons on the buttons are done): pictures; skins: a font per size, a size scale (fonts in the style file and a fallback font for other scripts: done 2027-01-02)
 
 ## Boxes as in CSS (`ui_editor` also makes static web page designs)

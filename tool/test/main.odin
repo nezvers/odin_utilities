@@ -10,7 +10,7 @@
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
 //     odin run tool/test -- --check-goldens    what --update-goldens would change: draws the pages again and tells, for each stored picture, the share of pixels that differ; the stored pictures are kept
-//     odin run tool/test -- --captures-only    only the window captures of every library, or of the libraries named after it (`--captures-only gaussian_splats`, raylib and Karl2D, on Windows Karl2D GL too, about 18 minutes for all before the GL pass); with --update-goldens it writes them again
+//     odin run tool/test -- --captures-only    only the window captures of every library, or of the libraries named after it (`--captures-only gaussian_splats`, raylib and Karl2D, on Windows Karl2D GL too, and with vector text the libraries that store pictures of it; about 18 minutes for all before the GL pass); with --update-goldens it writes them again
 //     odin run tool/test -- immediate_ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
@@ -1020,11 +1020,14 @@ isActualPicture :: proc(path: string) -> bool {
 // changed, is new or a program failed (the lines say which; the current frame is saved as `<name>.actual.png`, git ignored, removed again here). `update` writes the
 // current frames as the stored pictures instead. `libraries` limits the run to those (the captures tool takes the folder names). The windows open on the display of demo_kit/monitor.txt, as they always do. The arena of `spacetimedb` needs the server
 // of `spacetimedb/tool/setup`. On Windows Karl2D draws with D3D11, so a second run draws its demos with GL (`--gl`: the pictures GL draws differently are in
-// `captures/karl2d_gl`, an update writes only those, after the D3D11 run wrote the shared ones); elsewhere GL is Karl2D's own backend and the first run is it.
+// `captures/karl2d_gl`, an update writes only those, after the D3D11 run wrote the shared ones); elsewhere GL is Karl2D's own backend and the first run is it. The last runs draw the text from
+// outlines, for the libraries that store pictures of it (`captures/raylib_slug`...): nobody ran them for months, and they were old and hid a fault.
 runCaptures :: proc(update: bool, libraries: []string = nil) -> bool {
-    passes: [dynamic]string
-    append(&passes, "--karl2d")
-    when ODIN_OS == .Windows { append(&passes, "--gl") }
+    passes: [dynamic]CapturePass
+    append(&passes, CapturePass{"window captures", {"--karl2d"}, ""})
+    when ODIN_OS == .Windows { append(&passes, CapturePass{"window captures Karl2D GL", {"--gl"}, ""}) }
+    append(&passes, CapturePass{"window captures vector text (slug)", {"--karl2d", "--vector-text", "slug"}, "slug"})
+    append(&passes, CapturePass{"window captures vector text (scanline)", {"--karl2d", "--vector-text", "scanline"}, "scanline"})
     clean: bool = true
     for pass in passes {
         if !runCapturePass(pass, update, libraries) { clean = false }
@@ -1035,17 +1038,33 @@ runCaptures :: proc(update: bool, libraries: []string = nil) -> bool {
     return clean
 }
 
-// One run of the capture tool with `pass` (`--karl2d`: raylib and Karl2D, `--gl`: Karl2D on GL)
 @(private = "file")
-runCapturePass :: proc(pass: string, update: bool, libraries: []string) -> bool {
+CapturePass :: struct {
+    label: string,
+    options: []string,      // of the captures tool
+    vector_text: string,    // the method the text is drawn with, "": the text of the framework
+}
+
+// One run of the capture tool
+@(private = "file")
+runCapturePass :: proc(pass: CapturePass, update: bool, libraries: []string) -> bool {
     command: [dynamic]string
-    append(&command, "odin", "run", "demo_kit/tool/captures", "--", pass)
+    append(&command, "odin", "run", "demo_kit/tool/captures", "--")
+    append(&command, ..pass.options)
     // named libraries only (`--captures-only gaussian_splats`), else every library with Capture steps
-    if len(libraries) > 0 { append(&command, ..libraries) } else { append(&command, "--all") }
+    named: int
+    for library in libraries {
+        // a library that stores no pictures of vector text would get its first ones
+        if pass.vector_text != "" && !os.is_directory(fmt.tprintf("%s/demo_common/captures/raylib_%s", library, pass.vector_text)) &&
+            !os.is_directory(fmt.tprintf("%s/demo_common/captures/karl2d_%s", library, pass.vector_text)) { continue }
+        append(&command, library)
+        named += 1
+    }
+    if len(libraries) == 0 { append(&command, "--all") } else if named == 0 { return true }
     if update { append(&command, "--update", "--allow-new") }
-    label: string = "window captures" if pass == "--karl2d" else "window captures Karl2D GL"
+    label: string = pass.label
     start: time.Tick = time.tick_now()
-    exit_code, output, err := runToFile({command = command[:]}, "window_captures.log" if pass == "--karl2d" else "window_captures_gl.log")
+    exit_code, output, err := runToFile({command = command[:]}, fmt.tprintf("window_captures%s.log", "_gl" if pass.options[0] == "--gl" else fmt.tprintf("_%s", pass.vector_text) if pass.vector_text != "" else ""))
     if err != nil {
         fmt.printfln("FAIL %s: cannot start odin: %v", label, err)
         return false
