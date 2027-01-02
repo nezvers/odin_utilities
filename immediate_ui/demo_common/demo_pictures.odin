@@ -2,8 +2,9 @@
 package demo_common
 
 // Pictures of the program in the windows of immediate_ui/widgets/picker/dialogs.odin (`ui.Image`, immediate_ui/image.odin): a question with a preview of the file, an about window with a logo and a
-// welcome screen with a banner; then the corners a picture can have. The pictures are made in memory, so the demo needs no file.
+// welcome screen with a banner; then the corners a picture can have, and a large one that is shown small, as it is and smoothed. The pictures are made in memory, so the demo needs no file.
 
+import "core:math"
 import ui ".."
 import ui_picker "../widgets/picker"
 import kit "../../demo_kit"
@@ -21,6 +22,7 @@ demo_pictures: kit.Demo = {
 WIDTH :: 440
 HEIGHT :: 200
 LOGO :: 64
+LARGE :: 512                // the side of the badge, which is shown at 200 pixels and less
 
 State :: struct {
     app: UiDemo,
@@ -32,6 +34,9 @@ State :: struct {
     welcome: bool,
     answer: int,
     corners: bool,          // the page with the corners
+    small: bool,            // the page with the badge
+    badge: kit.Texture,
+    badge_smooth: kit.Texture,      // with smaller copies, when the framework gave it
 }
 
 state: State
@@ -51,9 +56,27 @@ init :: proc(ctx: ^kit.Context) {
     state.texture = kit.TextureFromPixels(ctx, WIDTH, HEIGHT + LOGO, pixels)
     state.picture = {texture = u32(state.texture), source = {0, 0, WIDTH, HEIGHT}, name = "Hills in the evening"}
     state.logo = {texture = u32(state.texture), source = {0, HEIGHT, LOGO, LOGO}, name = "The logo of Nota"}
+    large: []u8 = make([]u8, LARGE * LARGE * 4, context.temp_allocator)
+    for y in 0 ..< LARGE {
+        for x in 0 ..< LARGE {
+            color: [4]u8 = badge(f32(x), f32(y))
+            copy(large[(y * LARGE + x) * 4:], color[:])
+        }
+    }
+    state.badge = kit.TextureFromPixels(ctx, LARGE, LARGE, large)
+    if smooth_picture.load != nil {
+        if native: rawptr = smooth_picture.load(large, LARGE, LARGE); native != nil { state.badge_smooth = kit.TextureWrap(ctx, native) }
+    }
 }
 
-finit :: proc(ctx: ^kit.Context) { kit.TextureUnload(ctx, state.texture) }
+finit :: proc(ctx: ^kit.Context) {
+    kit.TextureUnload(ctx, state.texture)
+    kit.TextureUnload(ctx, state.badge)
+    if state.badge_smooth != kit.TEXTURE_NONE {
+        kit.TextureUnload(ctx, state.badge_smooth)
+        smooth_picture.unload()
+    }
+}
 
 // An evening sky, a sun and two rows of hills
 landscape :: proc(x: f32, y: f32) -> [4]u8 {
@@ -81,9 +104,31 @@ logo :: proc(x: f32, y: f32) -> [4]u8 {
     return {86, 120, 220, 255}
 }
 
+// Thin light rings and lines on a disc, black and transparent around it as in most files
+badge :: proc(x: f32, y: f32) -> [4]u8 {
+    from: ui.Vec2 = {x, y} - (LARGE - 1) * 0.5
+    away: f32 = math.sqrt(from.x * from.x + from.y * from.y)
+    if away > 250 { return {} }
+    ring: bool = int(away) % 50 >= 46
+    line: bool = min(abs(from.x), abs(from.y), abs(from.x - from.y) * 0.707, abs(from.x + from.y) * 0.707) < 2
+    return {255, 236, 190, 255} if ring || line else {196, 74, 62, 255}
+}
+
 draw :: proc(ctx: ^kit.Context) {
     ui_demo_begin(&state.app, ctx)
     c: ^ui.Context = &state.app.ctx
+    if state.small {
+        if ui.UiPanel(c, "small", {size = {ui.Fit(), ui.Fit()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(12), gap = 10}) {
+            for texture, i in ([2]kit.Texture{state.badge, state.badge_smooth if state.badge_smooth != kit.TEXTURE_NONE else state.badge}) {
+                ui.UiLabel(c, "512 pixels wide, as it is" if i == 0 else "with smaller copies of itself")
+                if ui.UiRow(c, {gap = 10, align = {y = .CENTER}}) {
+                    for side in ([]f32{200, 96, 64, 48, 32, 20}) { ui.UiImage(c, {texture = u32(texture), size = LARGE, name = "A badge"}, {side, side}) }
+                }
+            }
+        }
+        ui_demo_end(&state.app)
+        return
+    }
     if state.corners {
         if ui.UiPanel(c, "corners", {size = {ui.Fit(), ui.Fit()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(12), gap = 10}) {
             picture: ui.Image = state.picture
@@ -174,5 +219,13 @@ script: []kit.Step = {
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return shown() == {24, 24} }, "the smallest round picture is the last one"),
     kit.Capture("pictures_corners"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.small = true
+        return (state.badge_smooth != kit.TEXTURE_NONE) == (smooth_picture.load != nil)
+    }, "the framework made the smaller copies"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return shown() == {20, 20} }, "the smallest badge is the last one"),
+    kit.Capture("pictures_small"),
     kit.Wait(2),
 }

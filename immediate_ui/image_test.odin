@@ -49,3 +49,32 @@ test_a_picture_is_declared_when_there_is_one :: proc(t: ^testing.T) {
     }
     testing.expect_value(t, pictures, 1)
 }
+
+@(test)
+test_the_smaller_copies_of_a_picture_are_its_averages :: proc(t: ^testing.T) {
+    testing.expect_value(t, ImageMipmapCount(1, 1), 1)
+    testing.expect_value(t, ImageMipmapCount(5, 2), 3)
+    testing.expect_value(t, ImageMipmapBytes(5, 2), (10 + 2 + 1) * 4)
+    buffer: [64]u8
+    row: [20]u8          // five gray pixels: 0 100 200 50 250
+    for gray, i in ([5]u8{0, 100, 200, 50, 250}) { row[i * 4 + 0], row[i * 4 + 1], row[i * 4 + 2], row[i * 4 + 3] = gray, gray, gray, 255 }
+    testing.expect_value(t, ImageMipmaps(row[:], 5, 1, buffer[:]), 3)
+    testing.expect_value(t, buffer[20], u8(80))       // (0 + 100 + 200 / 2) / 2.5
+    testing.expect_value(t, buffer[24], u8(160))      // (200 / 2 + 50 + 250) / 2.5
+    testing.expect_value(t, buffer[28], u8(120))      // the average of all
+    testing.expect_value(t, buffer[31], u8(255))
+    testing.expect_value(t, ImageMipmaps(row[:], 5, 1, buffer[:31]), 0)
+    testing.expect_value(t, ImageMipmaps(row[:19], 5, 1, buffer[:]), 0)
+}
+
+@(test)
+test_pixels_that_are_not_seen_do_not_darken_a_smaller_copy :: proc(t: ^testing.T) {
+    rgba: [4 * 4 * 4]u8         // a red pixel in the corner, the others are black and transparent
+    rgba[0], rgba[3] = 200, 255
+    buffer: [(16 + 4 + 1) * 4]u8
+    testing.expect_value(t, ImageMipmaps(rgba[:], 4, 4, buffer[:]), 3)
+    testing.expect_value(t, [4]u8{buffer[64], buffer[65], buffer[66], buffer[67]}, [4]u8{200, 0, 0, 64})
+    testing.expect_value(t, [4]u8{buffer[80], buffer[81], buffer[82], buffer[83]}, [4]u8{200, 0, 0, 16})
+    for i in 0 ..< 21 { testing.expect_value(t, buffer[i * 4], u8(200)) }       // the hidden ones are red too, and still hidden
+    for i in 1 ..< 16 { testing.expect_value(t, buffer[i * 4 + 3], u8(0)) }
+}
