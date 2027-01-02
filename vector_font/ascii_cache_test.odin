@@ -153,3 +153,34 @@ test_a_bad_utf8_part_is_one_missing_character_in_the_layout :: proc(t: ^testing.
     three: Vec2 = TextMeasure(font, "a\x80\x80\x80z", 13)
     testing.expect(t, three.x > two.x)
 }
+
+@(test)
+test_a_pen_places_letters_by_their_pairs :: proc(t: ^testing.T) {
+    list := fonts()
+    defer release(list)
+    for font in list {
+        for text in ([]string{"AVATAR To We. 11:45", "Ünïcödé Ta Tö Aé", "漢 A漢V"}) {
+            pen: FontPen
+            width, expected: f32
+            previous: int
+            for character in text {
+                kerning, advance := FontPenStep(font, &pen, character)
+                width += kerning + advance
+                glyph: int = FontGlyph(font, character)
+                if previous != 0 { expected += FontKerning(font, previous, glyph) }
+                expected += FontAdvance(font, glyph)
+                previous = glyph
+            }
+            testing.expectf(t, abs(width - expected) < 0.0001, "%s: %v, expected %v", text, width, expected)
+        }
+    }
+    // the V leans into the A in Inter, a monospace font leaves it where it is
+    pen: FontPen
+    FontPenStep(list[0], &pen, 'A')
+    kerning, _ := FontPenStep(list[0], &pen, 'V')
+    testing.expect(t, kerning < -0.02)
+    pen = {}
+    FontPenStep(list[2], &pen, 'A')
+    kerning, _ = FontPenStep(list[2], &pen, 'V')
+    testing.expect_value(t, kerning, 0)
+}

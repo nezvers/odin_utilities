@@ -72,3 +72,23 @@ fontNext :: #force_inline proc(text: string, at: int) -> (character: rune, size:
     return su.Utf8Next(bytes, at)
 }
 
+// Places the letters of a line one after the other, for a program that draws the glyphs itself (raylib's own font atlas): it starts as {} for each text.
+FontPen :: struct {
+    character: rune,        // the letter before, 0: none
+    glyph: int,
+}
+
+// How far the letter stands from where the one before it ended (the kerning of the two, mostly 0 or less) and how far the pen moves after it, in em units. A character the font lacks is its
+// "missing glyph" (FontGlyph), as wide as the font says.
+FontPenStep :: proc(font: ^Font, pen: ^FontPen, character: rune) -> (kerning: f32, advance: f32) {
+    glyph: int
+    if u32(character) < 128 && int(font.ascii_glyph[character]) < font.glyph_count {
+        glyph, advance = int(font.ascii_glyph[character]), font.ascii_advance[character]
+    } else {
+        glyph = FontGlyph(font, character)
+        advance = FontAdvance(font, glyph)
+    }
+    if pen.character != 0 { kerning = fontPairKerning(font, pen.character, pen.glyph, character, glyph) }
+    pen^ = {character, glyph}
+    return
+}
