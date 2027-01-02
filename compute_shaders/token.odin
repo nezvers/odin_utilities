@@ -47,7 +47,11 @@ TokenKernelFinit :: proc(k: ^TokenKernel) {
 // f32 buffers: the norms and the output side as `TransformerWeights`; wqkv [d][3d] (input index first; columns q, then k, then v, each head after head).
 TokenWeights :: struct {
     ln1_gamma, ln1_beta, wqkv, wo, bo, ln2_gamma, ln2_beta, w1, b1, w2, b2: Buffer,
+    scale_qkv, scale_o, scale_1, scale_2: Buffer, // the scale of each column, only with `.Int8` (from `GemvPackInt8`)
 }
+
+// How the four big matrices (wqkv, wo, w1, w2) are stored: f32, halves (`GemvPackWeights`) or bytes with a scale for each column (`GemvPackInt8`).
+TokenWeightKind :: enum { F32, Half, Int8 }
 
 TokenBlock :: struct {
     params:                                                Buffer,
@@ -59,11 +63,12 @@ TokenBlock :: struct {
     capacity:                                              int,
 }
 
-// `half`: wqkv, wo, w1 and w2 are packed by `GemvPackWeights` (two halves a word, half the bytes; the reference must use the rounded weights).
+// `kind`: `.Half`: wqkv, wo, w1 and w2 are packed by `GemvPackWeights` (two halves a word, half the bytes); `.Int8`: by `GemvPackInt8`, with the scales in
+// `scale_qkv`, `scale_o`, `scale_1`, `scale_2` (a quarter of the bytes); the reference must use the rounded weights.
 // `x` and `y` are [d] (d = heads * dim); `y` is a buffer of its own. The cache holds `capacity` positions per head: [heads][capacity][dim].
-TokenInit :: proc(d: ^Device, tb: ^TokenBlock, k: TokenKernel, w: TokenWeights, x, y: Buffer, heads, dim, ff, capacity: int, half: bool = false) -> bool {
+TokenInit :: proc(d: ^Device, tb: ^TokenBlock, k: TokenKernel, w: TokenWeights, x, y: Buffer, heads, dim, ff, capacity: int, kind: TokenWeightKind = .F32) -> bool {
     assert(heads > 0 && dim > 0 && ff > 0 && capacity > 0 && dim % 4 == 0)
-    path: GemvPath = half ? .Half : .Auto
+    path: GemvPath = kind == .Half ? .Half : kind == .Int8 ? .Int8 : .Auto
     model := heads * dim
     assert(model <= TOKEN_MODEL_MAX, "the width of the model is over what one workgroup normalises")
     assert(x.size >= u64(model) * 4 && y.size >= u64(model) * 4)
@@ -80,11 +85,11 @@ TokenInit :: proc(d: ^Device, tb: ^TokenBlock, k: TokenKernel, w: TokenWeights, 
     BufferWriteSlice(d, tb.params, 0, words[:])
     // The products are made with their own second step first (it is replaced below): GemvInit owns the partial buffer and the params.
     ok = NormInit(d, &tb.ln1, k.norm, .Layer, x, w.ln1_gamma, w.ln1_beta, tb.h1, 1, model, true) &&
-        GemvInit(d, &tb.qkv_mv, k.gemv, tb.h1, w.wqkv, tb.h1, tb.qkv, 1, 3 * model, model, false, .None, path) &&
+        GemvInit(d, &tb.qkv_mv, k.gemv, tb.h1, w.wqkv, tb.h1, tb.qkv, 1, 3 * model, model, false, .None, path, w.scale_qkv) &&
         DecodeAttentionInit(d, &tb.attention, k.decode, tb.q, tb.kcache, tb.vcache, tb.att, heads, capacity, dim) &&
-        GemvInit(d, &tb.om, k.gemv, tb.att, w.wo, w.bo, tb.x1, 1, model, model, true, .None, path) &&
-        GemvInit(d, &tb.mlp1, k.gemv, tb.h2, w.w1, w.b1, tb.m1, 1, ff, model, true, .Gelu, path) &&
-        GemvInit(d, &tb.mlp2, k.gemv, tb.m1, w.w2, w.b2, tb.m2, 1, model, ff, true, .None, path)
+        GemvInit(d, &tb.om, k.gemv, tb.att, w.wo, w.bo, tb.x1, 1, model, model, true, .None, path, w.scale_o) &&
+        GemvInit(d, &tb.mlp1, k.gemv, tb.h2, w.w1, w.b1, tb.m1, 1, ff, model, true, .Gelu, path, w.scale_1) &&
+        GemvInit(d, &tb.mlp2, k.gemv, tb.m1, w.w2, w.b2, tb.m2, 1, model, ff, true, .None, path, w.scale_2)
     if !ok { TokenFinit(tb); return false }
     // Fused second steps: the first step of each GEMV stays, its partial sums are read by the fused step.
     tb.reduce_qkv, ok = TokenStep(d, k.reduce_qkv, {tb.qkv_mv.partial, tb.q, tb.kcache, tb.vcache, tb.qkv_mv.params, tb.params}, u32((3 * model + 63) / 64))
@@ -151,7 +156,7 @@ TokenStack :: struct {
     mids:   []Buffer,
 }
 
-TokenStackInit :: proc(d: ^Device, ts: ^TokenStack, k: TokenKernel, weights: []TokenWeights, blocks: []TokenBlock, mids: []Buffer, x, y: Buffer, heads, dim, ff, capacity: int, half: bool = false) -> bool {
+TokenStackInit :: proc(d: ^Device, ts: ^TokenStack, k: TokenKernel, weights: []TokenWeights, blocks: []TokenBlock, mids: []Buffer, x, y: Buffer, heads, dim, ff, capacity: int, kind: TokenWeightKind = .F32) -> bool {
     layers := len(weights)
     assert(layers > 0 && len(blocks) == layers && len(mids) == layers - 1)
     ts^ = {blocks = blocks, mids = mids}
@@ -165,7 +170,7 @@ TokenStackInit :: proc(d: ^Device, ts: ^TokenStack, k: TokenKernel, weights: []T
     for i in 0 ..< layers {
         input := i == 0 ? x : mids[i - 1]
         output := i == layers - 1 ? y : mids[i]
-        if !TokenInit(d, &blocks[i], k, weights[i], input, output, heads, dim, ff, capacity, half) { TokenStackFinit(ts); return false }
+        if !TokenInit(d, &blocks[i], k, weights[i], input, output, heads, dim, ff, capacity, kind) { TokenStackFinit(ts); return false }
     }
     return true
 }
