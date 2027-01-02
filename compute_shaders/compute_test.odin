@@ -712,68 +712,71 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
         return
     }
     defer DeviceFinit(&d)
+    // The kernels are generated for a number of rows a workgroup: the default and two others, every one against the same reference.
+    for rows in ([]int{GEMV_ROWS_GROUP, 4, 12}) {
     k: GemvKernel
-    testing.expect(t, GemvKernelInit(&d, &k))
-    defer GemvKernelFinit(&k)
-    Case :: struct { m, n, k: int, bias: bool, act: Activation }
-    cases := []Case{
-        {1, 1, 1, false, .None}, {1, 1024, 1024, true, .Relu}, {3, 33, 17, true, .None}, {4, 1000, 300, false, .Tanh},
-        {5, 64, 4096, true, .Gelu}, {8, 257, 513, true, .Relu}, {1, 5000, 64, false, .None}, {2, 32, 2048, true, .None},
-        {6, 128, 300, true, .Relu}, {7, 100, 33, false, .None}, {8, 4096, 257, true, .Tanh}, {2, 4, 5, true, .None},
-        {9, 100, 70, true, .Relu}, {16, 1024, 300, true, .None}, {17, 260, 129, false, .Tanh}, {24, 64, 1000, true, .Gelu}, {32, 2048, 256, true, .Relu}, {31, 33, 17, true, .None},
-    }
-    for cs in cases {
-      for path in ([]GemvPath{.Scalar, .Wide, .Half}) {
-        if path == .Half && cs.n % 4 != 0 { continue }
-        x, _ := BufferInit(&d, u64(cs.m * cs.k) * 4)
-        w, _ := BufferInit(&d, u64(cs.k * cs.n) * (path == .Half ? 2 : 4))
-        bias, _ := BufferInit(&d, u64(cs.n) * 4)
-        y, _ := BufferInit(&d, u64(cs.m * cs.n) * 4)
-        hx, hw, hbias := make([]f32, cs.m * cs.k), make([]f32, cs.k * cs.n), make([]f32, cs.n)
-        s: u32 = u32(cs.m * 31 + cs.n * 7 + cs.k) + 88172645
-        next := proc(s: ^u32) -> f32 { s^ ~= s^ << 13; s^ ~= s^ >> 17; s^ ~= s^ << 5; return f32(s^ % 2001) / 1000 - 1 }
-        for &v in hx { v = next(&s) }
-        for &v in hw { v = next(&s) }
-        for &v in hbias { v = next(&s) }
-        BufferWriteSlice(&d, x, 0, hx)
-        if path == .Half {
-            // The reference sees the weights the kernel sees: rounded to half precision.
-            for &v in hw { v = f32(f16(v)) }
-            packed := make([]f32, cs.k * cs.n / 2)
-            GemvPackWeights(hw, packed, cs.n, cs.k)
-            BufferWriteSlice(&d, w, 0, packed)
-            delete(packed)
-        } else {
-            BufferWriteSlice(&d, w, 0, hw)
+    testing.expect(t, GemvKernelInit(&d, &k, rows))
+        Case :: struct { m, n, k: int, bias: bool, act: Activation }
+        cases := []Case{
+            {1, 1, 1, false, .None}, {1, 1024, 1024, true, .Relu}, {3, 33, 17, true, .None}, {4, 1000, 300, false, .Tanh},
+            {5, 64, 4096, true, .Gelu}, {8, 257, 513, true, .Relu}, {1, 5000, 64, false, .None}, {2, 32, 2048, true, .None},
+            {6, 128, 300, true, .Relu}, {7, 100, 33, false, .None}, {8, 4096, 257, true, .Tanh}, {2, 4, 5, true, .None},
+            {9, 100, 70, true, .Relu}, {16, 1024, 300, true, .None}, {17, 260, 129, false, .Tanh}, {24, 64, 1000, true, .Gelu}, {32, 2048, 256, true, .Relu}, {31, 33, 17, true, .None},
         }
-        BufferWriteSlice(&d, bias, 0, hbias)
-        want := make([]f32, cs.m * cs.n)
-        MatmulCpu(hx, hw, hbias, want, cs.m, cs.n, cs.k, cs.bias, cs.act)
-        gv: Gemv
-        testing.expect(t, GemvInit(&d, &gv, k, x, w, bias, y, cs.m, cs.n, cs.k, cs.bias, cs.act, path))
-        steps: [2]Step
-        g: Graph
-        GraphInit(&g, steps[:])
-        testing.expect(t, GemvAdd(&g, gv))
-        ring: Ring
-        slots: [1]Slot
-        bytes := u64(cs.m * cs.n) * 4
-        testing.expect(t, RingInit(&d, &ring, slots[:], bytes))
-        _, submitted := RingSubmit(&ring, g, y, bytes)
-        testing.expect(t, submitted)
-        slot, ready := RingPoll(&ring, true)
-        testing.expect(t, ready)
-        got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:cs.m * cs.n]
-        tolerance := 1e-5 * f32(cs.k)
-        worst: f32
-        for i in 0 ..< len(want) { worst = max(worst, abs(got[i] - want[i])) }
-        testing.expectf(t, worst <= tolerance, "%v %d x %d x %d: largest difference %g over %g", path, cs.m, cs.n, cs.k, worst, tolerance)
-        RingRelease(&ring, slot)
-        RingFinit(&ring)
-        GemvFinit(&gv)
-        BufferFinit(&x); BufferFinit(&w); BufferFinit(&bias); BufferFinit(&y)
-        delete(hx); delete(hw); delete(hbias); delete(want)
-      }
+        for cs in cases {
+          for path in ([]GemvPath{.Scalar, .Wide, .Half}) {
+            if path == .Half && cs.n % 4 != 0 { continue }
+            x, _ := BufferInit(&d, u64(cs.m * cs.k) * 4)
+            w, _ := BufferInit(&d, u64(cs.k * cs.n) * (path == .Half ? 2 : 4))
+            bias, _ := BufferInit(&d, u64(cs.n) * 4)
+            y, _ := BufferInit(&d, u64(cs.m * cs.n) * 4)
+            hx, hw, hbias := make([]f32, cs.m * cs.k), make([]f32, cs.k * cs.n), make([]f32, cs.n)
+            s: u32 = u32(cs.m * 31 + cs.n * 7 + cs.k) + 88172645
+            next := proc(s: ^u32) -> f32 { s^ ~= s^ << 13; s^ ~= s^ >> 17; s^ ~= s^ << 5; return f32(s^ % 2001) / 1000 - 1 }
+            for &v in hx { v = next(&s) }
+            for &v in hw { v = next(&s) }
+            for &v in hbias { v = next(&s) }
+            BufferWriteSlice(&d, x, 0, hx)
+            if path == .Half {
+                // The reference sees the weights the kernel sees: rounded to half precision.
+                for &v in hw { v = f32(f16(v)) }
+                packed := make([]f32, cs.k * cs.n / 2)
+                GemvPackWeights(hw, packed, cs.n, cs.k)
+                BufferWriteSlice(&d, w, 0, packed)
+                delete(packed)
+            } else {
+                BufferWriteSlice(&d, w, 0, hw)
+            }
+            BufferWriteSlice(&d, bias, 0, hbias)
+            want := make([]f32, cs.m * cs.n)
+            MatmulCpu(hx, hw, hbias, want, cs.m, cs.n, cs.k, cs.bias, cs.act)
+            gv: Gemv
+            testing.expect(t, GemvInit(&d, &gv, k, x, w, bias, y, cs.m, cs.n, cs.k, cs.bias, cs.act, path))
+            steps: [2]Step
+            g: Graph
+            GraphInit(&g, steps[:])
+            testing.expect(t, GemvAdd(&g, gv))
+            ring: Ring
+            slots: [1]Slot
+            bytes := u64(cs.m * cs.n) * 4
+            testing.expect(t, RingInit(&d, &ring, slots[:], bytes))
+            _, submitted := RingSubmit(&ring, g, y, bytes)
+            testing.expect(t, submitted)
+            slot, ready := RingPoll(&ring, true)
+            testing.expect(t, ready)
+            got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:cs.m * cs.n]
+            tolerance := 1e-5 * f32(cs.k)
+            worst: f32
+            for i in 0 ..< len(want) { worst = max(worst, abs(got[i] - want[i])) }
+            testing.expectf(t, worst <= tolerance, "%v %d x %d x %d: largest difference %g over %g", path, cs.m, cs.n, cs.k, worst, tolerance)
+            RingRelease(&ring, slot)
+            RingFinit(&ring)
+            GemvFinit(&gv)
+            BufferFinit(&x); BufferFinit(&w); BufferFinit(&bias); BufferFinit(&y)
+            delete(hx); delete(hw); delete(hbias); delete(want)
+          }
+        }
+    GemvKernelFinit(&k)
     }
     errors, last := DeviceErrors(&d)
     testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
