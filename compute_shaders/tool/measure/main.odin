@@ -75,7 +75,7 @@ main :: proc() {
     if recurrent { measureRecurrent(&d, &timer, timed, runs); measureLstm(&d, &timer, timed, runs) }
     if norm { measureNorm(&d, &timer, timed, runs) }
     if attention { measureAttention(&d, &timer, timed, runs); measureAttentionDecode(&d, &timer, timed, runs) }
-    if transformer { measureTransformer(&d, &timer, timed, runs) }
+    if transformer { measureTransformer(&d, &timer, timed, runs); measureToken(&d, &timer, timed, runs) }
     if network { measureNetwork(&d, &timer, timed, runs) }
     if matmul { measureMatmul(&d, &timer, timed, runs); measureMatmulVariants(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
@@ -789,6 +789,53 @@ measureAttentionDecode :: proc(d: ^compute.Device, timer: ^compute.Timer, timed:
         compute.DecodeAttentionFinit(&da)
         compute.BufferFinit(&q); compute.BufferFinit(&kb); compute.BufferFinit(&v); compute.BufferFinit(&out)
         delete(host)
+    }
+}
+
+// One token through a block with a key value cache (17 steps, one graph, the position in the middle of the cache): the cost of a generated token
+// per block. GB/s counts the weights, which every token reads once (f32), and the valid half of the cache.
+measureToken :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    k: compute.TokenKernel
+    assert(compute.TokenKernelInit(d, &k))
+    defer compute.TokenKernelFinit(&k)
+    Case :: struct { name: string, heads, dim, ff, capacity: int }
+    cases := []Case{{"small audio model", 4, 16, 256, 64}, {"d 256", 4, 64, 1024, 512}, {"d 512", 8, 64, 2048, 1024}, {"base size", 12, 64, 3072, 1024}, {"base size", 12, 64, 3072, 4096}}
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for cs in cases {
+        model := cs.heads * cs.dim
+        v: u32 = u32(model * 31 + cs.capacity) + 88172645
+        fill :: proc(d: ^compute.Device, v: ^u32, n: int, scale, offset: f32) -> compute.Buffer {
+            host := make([]f32, n)
+            defer delete(host)
+            for &e in host { v^ ~= v^ << 13; v^ ~= v^ >> 17; v^ ~= v^ << 5; e = (f32(v^ % 2001) / 1000 - 1) * scale + offset }
+            b, _ := compute.BufferInit(d, u64(n) * 4)
+            compute.BufferWriteSlice(d, b, 0, host)
+            return b
+        }
+        w := compute.TokenWeights{
+            ln1_gamma = fill(d, &v, model, 0.2, 1), ln1_beta = fill(d, &v, model, 0.1, 0), wqkv = fill(d, &v, model * 3 * model, 2 / f32(model), 0),
+            wo = fill(d, &v, model * model, 2 / f32(model), 0), bo = fill(d, &v, model, 0.1, 0), ln2_gamma = fill(d, &v, model, 0.2, 1), ln2_beta = fill(d, &v, model, 0.1, 0),
+            w1 = fill(d, &v, model * cs.ff, 2 / f32(model), 0), b1 = fill(d, &v, cs.ff, 0.1, 0), w2 = fill(d, &v, cs.ff * model, 2 / f32(cs.ff), 0), b2 = fill(d, &v, model, 0.1, 0),
+        }
+        x := fill(d, &v, model, 1, 0)
+        y, _ := compute.BufferInit(d, u64(model) * 4)
+        tb: compute.TokenBlock
+        assert(compute.TokenInit(d, &tb, k, w, x, y, cs.heads, cs.dim, cs.ff, cs.capacity))
+        compute.TokenSetPosition(d, tb, cs.capacity / 2)
+        steps: [compute.TOKEN_STEPS]compute.Step
+        g: compute.Graph
+        compute.GraphInit(&g, steps[:])
+        assert(compute.TokenAdd(&g, tb))
+        compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
+        ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+        ms := timed ? gs.median : ws.median
+        bytes := (f64(4 * model * model + 2 * model * cs.ff) + f64(cs.heads * cs.capacity * cs.dim)) * 4
+        fmt.printfln("[MEASURE] token block %s, %d heads x %d (d %d), ff %d, cache %d: %s %.4f ms = %.0f GB/s, wall %.3f ms (p99 %.3f)", cs.name, cs.heads, cs.dim, model, cs.ff, cs.capacity, timed ? "GPU" : "wall", ms, bytes / ms / 1e6, ws.median, ws.p99)
+        compute.TokenFinit(&tb)
+        compute.BufferFinit(&x); compute.BufferFinit(&y)
+        wb := [11]^compute.Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wqkv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2}
+        for b in wb { compute.BufferFinit(b) }
     }
 }
 
