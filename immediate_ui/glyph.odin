@@ -14,7 +14,7 @@ package ui
 // reports (`pressed`) becomes the binding, Backspace takes it away, Escape lets go.
 //
 // Limits: strings of a glyph (labels) have to live until the frame is drawn (a literal, an enum name); a glyph is one picture (no "Ctrl + C" made of two caps: its label is the
-//     whole text); the texture path is only in the painters that have `draw_texture` (the kit; raylib and Karl2D glues draw the vector shapes); no animation; Backspace cannot be bound
+//     whole text); the texture path is only in the painters that have `draw_texture` (the kit, the raylib and the Karl2D glue); no animation; Backspace cannot be bound
 //     by a field; the field takes one input (a stick direction or a trigger axis has to be reported by the program as a button press)
 
 GlyphShape :: enum u8 {

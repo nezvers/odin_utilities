@@ -399,6 +399,7 @@ StyleMake :: proc() -> ui.Style {
     style.procs[.FILL] = DrawFill
     style.procs[.ICON] = DrawIcon
     style.procs[.GLYPH] = DrawGlyph
+    style.procs[.IMAGE] = DrawImage
     style.procs[.TEXT_SELECTION] = DrawTextSelection
     style.procs[.TEXT_CARET] = DrawTextCaret
     GraphStyleInstall(&style)

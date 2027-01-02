@@ -202,7 +202,7 @@ PainterInit :: proc(painter: ^ui_default.Painter, font: ^rl.Font = nil) {
             return rl.MeasureTextEx(fontOf(painter), cstringInto(&buffer, text), size * scale, spacingOf(painter, size * scale)) / scale
         },
         draw_texture = proc(painter: ^ui_default.Painter, texture: u32, source: ui.Rect, destination: ui.Rect, tint: ui.Color) {
-            if texture == 0 || int(texture) > texture_count { return }
+            if texture == 0 || int(texture) > texture_count || textures[texture - 1].id == 0 { return }
             ui_default.PainterFlush(painter)
             picture: rl.Texture2D = textures[texture - 1]
             from: ui.Rect = source
@@ -500,7 +500,7 @@ inputProbe :: proc(user: rawptr, device: ui.InputDevice, code: u16) -> bool {
     return false
 }
 
-// Pictures of the program's own for `ui.Glyph.texture` (a button of a pad): register a raylib texture and put the number it gives in the glyph. The textures stay the program's.
+// Pictures of the program's own for `ui.Glyph.texture` (a button of a pad) and `ui.Image.texture` (a preview, a logo): register a raylib texture and put the number it gives in there. The textures stay the program's.
 TEXTURE_SLOTS :: 32
 
 @(private)
@@ -508,15 +508,23 @@ textures: [TEXTURE_SLOTS]rl.Texture2D
 @(private)
 texture_count: int
 
-// The number of a texture for `ui.Glyph.texture` (0 when all TEXTURE_SLOTS are taken). The same texture gets the same number.
+// The number of a texture for `ui.Glyph.texture` and `ui.Image.texture` (0 when all TEXTURE_SLOTS are taken). The same texture gets the same number.
 TextureRegister :: proc(texture: rl.Texture2D) -> u32 {
     for i in 0 ..< texture_count {
         if textures[i].id == texture.id { return u32(i + 1) }
+    }
+    for i in 0 ..< texture_count {
+        if textures[i].id == 0 { textures[i] = texture; return u32(i + 1) }
     }
     if texture_count >= TEXTURE_SLOTS { return 0 }
     textures[texture_count] = texture
     texture_count += 1
     return u32(texture_count)
+}
+
+// Gives the number of a texture back before the program unloads it (previews that come and go): the next texture may get it. Nothing is unloaded here.
+TextureUnregister :: proc(number: u32) {
+    if number > 0 && int(number) <= texture_count { textures[number - 1] = {} }
 }
 
 @(private)

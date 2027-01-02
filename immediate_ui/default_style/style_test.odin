@@ -223,6 +223,7 @@ everythingFrame :: proc(e: ^Everything, input: ui.Input = {mouse_position = {-10
         ui.UiIcon(c, .FILE)
         ui.UiIcon(c, LucideIcon(.HEART))
         ui.UiIcon(c, .USER)                                 // an icon of the program: the style has no picture for it and draws nothing
+        ui.UiImage(c, {texture = 1, size = {40, 20}})       // this painter draws no textures: an empty box
         ui.UiColorButton(c, "swatch", {0.2, 0.6, 0.9})
         ui.UiPlotLines(c, "plot", e.plot[:])
         ui.UiPlotHistogram(c, "histogram", e.plot[:])

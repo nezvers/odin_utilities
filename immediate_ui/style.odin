@@ -91,6 +91,7 @@ StyleKind :: enum u8 {
     DATE_CELL,          // a day of the month a date field shows: name the number, SELECTED flag for the day of the date
     CHART,              // a chart: user is the ^ChartView (the series, the range of the axes, the hovered and the picked point); the style draws with ChartPlotRect, ChartPosition, ChartBarRect
     GLYPH,              // the picture of an input (glyph.odin): text the label, actual the GlyphShape, color (alpha 0: the theme's), texture + source: the program's picture
+    IMAGE,              // a picture of the program (image.odin): texture + source, name what it shows
     CUSTOM,             // DrawInfo.custom is called instead of a table entry
     FILL,               // a plain rectangle in `color` (the ground of a piece of text)
     EDIT_COVER,         // edit mode (edit.odin): a veil over the element under the pointer, rect = the element, flags SELECTED for the picked one; the last commands of the frame
@@ -141,8 +142,8 @@ DrawInfo :: struct {
     section: u8,            // the section of the ui with a theme of its own it was declared in (Context.section), 0: none
     values: []f32,          // plots: the numbers (they have to live until the frame is rendered)
     color: Color,           // swatches and colored text
-    texture: u32,           // GLYPH: the program's picture (a handle of the glue), 0: none
-    source: Rect,           // GLYPH: the part of the texture
+    texture: u32,           // GLYPH, IMAGE: the program's picture (a handle of the glue), 0: none
+    source: Rect,           // GLYPH, IMAGE: the part of the texture
     icon: Icon,             // buttons, chips: a picture before the name (NONE: no picture)
     custom: StyleProc,      // kind == .CUSTOM: the user's own draw proc
     user: rawptr,           // anything of the user: it is passed through to the style

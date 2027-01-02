@@ -115,6 +115,7 @@ canvasPainter :: proc(editor: ^Editor, painter: ^ui_default.Painter) {
     origin: ui.Vec2 = canvasOrigin(editor)
     canvas.scale = scale * editor.zoom
     canvas.density, canvas.theme.scale = 0, 1       // the density is in `scale` already; the scale of the theme that is edited is left out: the canvas has the sizes of the source, its zoom is the editor's
+    canvas.draw_texture = nil                       // a picture of the program is an empty box here (argumentImage): its number is none of the editor's
     canvas.offset = painter.offset + origin * scale
 }
 
