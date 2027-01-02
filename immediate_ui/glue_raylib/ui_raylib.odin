@@ -10,7 +10,8 @@ package ui_raylib
 //
 //     rl.BeginDrawing()
 //     ... the game ...
-//     ui.UiBegin(&ctx, ui_raylib.InputPoll(), rl.GetFrameTime(), ui_raylib.ScreenSize(), &style)
+//     scale: f32 = ui_default.PainterScale(&painter)        // of the painter and of its theme (a skin may have one)
+//     ui.UiBegin(&ctx, ui_raylib.InputPoll(scale), rl.GetFrameTime(), ui_raylib.ScreenSize(scale), &style)
 //     ... widgets ...
 //     ui.UiEnd(&ctx)
 //     ui.UiRender(&ctx)           // draws into the batch of raylib that is open: same one as the game

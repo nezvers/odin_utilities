@@ -62,7 +62,12 @@ Theme :: struct {
     max_radius: f32,                // pixels, 0: no limit
     panel_max_radius: f32,
     border_width: f32,
+    scale: f32,                     // how big the whole ui is, text, controls and spacing together: 1 (and 0) as it is, 1.25 a quarter bigger. Multiplied into PainterScale, so only the theme of the painter counts, not the one of a section
 }
+
+// A scale beyond these is taken as the nearest one: a wrong number in a style file must not leave a program whose ui cannot be read or reached
+THEME_SCALE_MIN :: 0.25
+THEME_SCALE_MAX :: 4
 
 THEME_DARK :: Theme{
     dark = true,
@@ -98,6 +103,7 @@ THEME_DARK :: Theme{
     max_radius = 8,
     panel_max_radius = 12,
     border_width = 1,
+    scale = 1,
 }
 
 THEME_LIGHT :: Theme{
@@ -134,6 +140,7 @@ THEME_LIGHT :: Theme{
     max_radius = 8,
     panel_max_radius = 12,
     border_width = 1,
+    scale = 1,
 }
 
 // The faces a style draws text in. A glue that has one font draws them all in it.
@@ -256,11 +263,12 @@ ClipInsideEnd :: proc(painter: ^Painter, rect: ui.Rect) {
     if painter.clip_held { painter.clip(painter, painter.clip_around, true) } else { painter.clip(painter, rect, false) }
 }
 
-// The scale of a painter, 1 when it was left at 0. For the glue: every coordinate and size that goes to the framework is multiplied by it, the size of a measured
+// The scale of a painter: its own, the one of its theme and the density of the screen multiplied, each 1 when it was left at 0. For the glue: every coordinate and size that goes to the framework is multiplied by it, the size of a measured
 // text is divided (text is measured at the size it is drawn at, so the layout gets the logical size of the pixels that are drawn).
 PainterScale :: proc(painter: ^Painter) -> f32 {
-    own: f32 = painter.scale if painter.scale > 0 else 1
-    return own * painter.density if painter.density > 0 else own
+    scale: f32 = painter.scale if painter.scale > 0 else 1
+    if painter.theme.scale > 0 { scale *= clamp(painter.theme.scale, THEME_SCALE_MIN, THEME_SCALE_MAX) }
+    return scale * painter.density if painter.density > 0 else scale
 }
 
 // What the glue draws: a rectangle or a point of the logical space on the screen (scale, then offset). Sizes (a radius, a text size) are only multiplied by PainterScale.
@@ -282,7 +290,7 @@ Zoom :: proc(ctx: ^ui.Context, origin: ui.Vec2, factor: f32, begin: bool) {
         scale: f32 = PainterScale(painter)
         painter.offset = painter.offset + origin * scale * (1 - factor)
         own: f32 = painter.scale if painter.scale > 0 else 1
-        painter.scale = own * factor     // the density stays out of it: PainterScale multiplies it in
+        painter.scale = own * factor     // the density and the scale of the theme stay out of it: PainterScale multiplies them in
     } else {
         painter.scale, painter.offset = painter.saved_scale, painter.saved_offset
     }

@@ -436,6 +436,7 @@ test_a_section_has_a_theme_of_its_own :: proc(t: ^testing.T) {
     }
     for dark in ([2]bool{true, false}) {
         test.painter.theme = THEME_DARK if dark else THEME_LIGHT
+        test.painter.theme.scale = 1.5
         text: ui.Color = test.painter.theme.text
         loud: ui.Color = {200, 10, 20, 255} if dark else {90, 10, 20, 255}
         for _ in 0 ..< 2 { frame(test) }
@@ -443,6 +444,8 @@ test_a_section_has_a_theme_of_its_own :: proc(t: ^testing.T) {
         testing.expect_value(t, test.height, [3]f32{28, 50, 28})
         testing.expect_value(t, test.ctx.section_count, 3)
         testing.expect_value(t, test.painter.sections[1].theme.text_dim, ui.Color{1, 2, 3, 255})
+        // the scale of the program is the one of every section, also of a whole theme with another one
+        for section in test.painter.sections[:3] { testing.expect_value(t, section.theme.scale, 1.5) }
         // after the frame the painter and the style have their own again
         testing.expect_value(t, test.painter.theme.text, text)
         testing.expect_value(t, test.style.metrics, ui.DEFAULT_METRICS)

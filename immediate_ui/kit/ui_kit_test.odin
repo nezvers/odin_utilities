@@ -62,6 +62,8 @@ test_the_density_of_the_screen_multiplies_the_scale_of_the_painter :: proc(t: ^t
     testing.expect_value(t, ui_default.PainterScale(&painter), 3)
     painter.scale = 2                                   // the scale demo: its own choice on top of the density
     testing.expect_value(t, ui_default.PainterScale(&painter), 6)
+    painter.theme.scale = 1.25                          // and the one of the skin
+    testing.expect_value(t, ui_default.PainterScale(&painter), 7.5)
     // the pointer and the screen the ui sees are in points: a finger at 330 pixels is at 110 points at the density 3
     source: kit.Input
     source.mouse_position = {330, 90}

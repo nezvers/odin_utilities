@@ -177,3 +177,17 @@ test_styles_that_nothing_uses_are_deleted :: proc(t: ^testing.T) {
     testing.expect(t, EditorUndo(editor) && editor.steps_done == 0, "one undo")
     testing.expect(t, styles.source == before && spare.source == SPARE, styles.source)
 }
+
+// The canvas has the sizes of the source: the scale of the editor's own theme makes it bigger with the rest of the editor, once, and the one of the theme that is edited does not
+@(test)
+test_the_canvas_has_the_scale_of_the_editor_once :: proc(t: ^testing.T) {
+    painter: ^ui_default.Painter = new(ui_default.Painter)
+    editor: ^Editor = new(Editor)
+    defer { EditorFree(editor); free(editor); free(painter) }
+    EditorInit(editor, painter)
+    canvasTheme(editor).scale = 3
+    editor.zoom = 1.5
+    painter.scale, painter.density, painter.theme.scale = 1, 2, 1.25
+    canvasPainter(editor, painter)
+    testing.expect_value(t, ui_default.PainterScale(&editor.canvas_painter), 2 * 1.25 * 1.5)
+}

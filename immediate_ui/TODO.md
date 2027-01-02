@@ -170,7 +170,8 @@ What is left for the phone and for fingers is in `cross_platform_development/TOD
 - [x] Skins with fonts: a style names a font file for each face (`default_style/skin.odin`, the editor's Fonts section, the stores, `kit.UseSkinFonts`, `FontsLoad(..., skin)` of both glue packages)
 - [x] The stored pictures of the demos with vector text (`captures/raylib_slug`, `karl2d_slug`) are of today (2027-01-02, each compared with the picture of the ordinary text) and `tool/test -- --captures-only` checks them
 - [x] The name of a slider ends in "..." before the number at its right end, which was drawn over the last letters (`place = .ASIDE`, `Layout.aside`: the number does not change the width of the slider; 2027-01-02)
-- [ ] (low) What is left of the windows (`dialogs.odin`; icons on the buttons are done): pictures; skins: a font per size, a size scale (fonts in the style file and a fallback font for other scripts: done 2027-01-02)
+- [x] A size for a skin: `scale = 1.25` in the style file makes the whole ui bigger (`Theme.scale`, multiplied into `PainterScale`; 2027-01-02)
+- [ ] (low) What is left of the windows (`dialogs.odin`; icons on the buttons are done): pictures; skins: a font per size (fonts in the style file and a fallback font for other scripts: done 2027-01-02)
 
 ## Boxes as in CSS (`ui_editor` also makes static web page designs)
 - [x] Margin of boxes, texts, pictures, lines and text fields, below zero too

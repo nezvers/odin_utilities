@@ -15,6 +15,8 @@ package ui_default
 // `.FALLBACK` is no face to draw in but the font of the characters the other faces lack: `font_fallback = NotoSansThai.ttf` shows Thai in every text of the ui. Inter and JetBrains Mono have latin,
 // greek and cyrillic letters. There is no built in fallback: a font for Chinese is ten times as big as this library. How the two fonts share a line: vector_font/fallback.odin.
 //
+// A style may also say how big the whole ui is: `scale = 1.25` is a quarter bigger, text, controls and spacing together (`Theme.scale`, a field of the theme like its colors).
+//
 // `ui_kit.UseSkinFonts` draws in them for the demos, `glue_karl2d.FontsLoad` and `glue_raylib.FontsLoad` take the bytes.
 //
 // Limits: the names of widgets that are not made of parts are measured in the regular face, so a strong face that is much wider than the regular one overflows them (give such a control a size); a font per face, not per size; one fallback font for all the faces (its letters are not bold in a strong text), no right to left text and no joined letters; the icons are always Lucide; a font in the style file makes it a third bigger than the font (whoever gets the style gets the font: its license has to allow that);

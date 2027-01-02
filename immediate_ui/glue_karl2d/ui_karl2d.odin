@@ -11,7 +11,8 @@ package ui_karl2d
 //     for karl2d.update() {
 //         karl2d.clear(...)
 //         ... the game ...
-//         ui.UiBegin(&ctx, ui_karl2d.InputPoll(), karl2d.get_frame_time(), ui_karl2d.ScreenSize(), &style)
+//         scale: f32 = ui_default.PainterScale(&painter)        // of the painter and of its theme (a skin may have one)
+//         ui.UiBegin(&ctx, ui_karl2d.InputPoll(scale), karl2d.get_frame_time(), ui_karl2d.ScreenSize(scale), &style)
 //         ... widgets ...
 //         ui.UiEnd(&ctx)
 //         ui.UiRender(&ctx)       // the style procs draw into the batch of Karl2D that is open: the one of the game
