@@ -724,10 +724,11 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
             {9, 100, 70, true, .Relu}, {16, 1024, 300, true, .None}, {17, 260, 129, false, .Tanh}, {24, 64, 1000, true, .Gelu}, {32, 2048, 256, true, .Relu}, {31, 33, 17, true, .None},
         }
         for cs in cases {
-          for path in ([]GemvPath{.Scalar, .Wide, .Half, .Int8}) {
-            if (path == .Half || path == .Int8) && cs.n % 4 != 0 { continue }
+          for path in ([]GemvPath{.Scalar, .Wide, .Half, .Int8, .Int4}) {
+            if (path == .Half || path == .Int8 || path == .Int4) && cs.n % 4 != 0 { continue }
+            if path == .Int4 && cs.k % 2 != 0 { continue }
             x, _ := BufferInit(&d, u64(cs.m * cs.k) * 4)
-            w, _ := BufferInit(&d, u64(cs.k * cs.n) * (path == .Int8 ? 1 : path == .Half ? 2 : 4))
+            w, _ := BufferInit(&d, path == .Int4 ? u64(cs.k * cs.n) / 2 : u64(cs.k * cs.n) * (path == .Int8 ? 1 : path == .Half ? 2 : 4))
             scales: Buffer
             bias, _ := BufferInit(&d, u64(cs.n) * 4)
             y, _ := BufferInit(&d, u64(cs.m * cs.n) * 4)
@@ -749,6 +750,13 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
                 // Bytes and a scale a column: the reference sees the weights the kernel sees.
                 packed, hs := make([]f32, cs.k * cs.n / 4), make([]f32, cs.n)
                 GemvPackInt8(hw, packed, hs, hw, cs.n, cs.k)
+                BufferWriteSlice(&d, w, 0, packed)
+                scales, _ = BufferInit(&d, u64(cs.n) * 4)
+                BufferWriteSlice(&d, scales, 0, hs)
+                delete(packed); delete(hs)
+            } else if path == .Int4 {
+                packed, hs := make([]f32, cs.k * cs.n / 8), make([]f32, cs.n)
+                GemvPackInt4(hw, packed, hs, hw, cs.n, cs.k)
                 BufferWriteSlice(&d, w, 0, packed)
                 scales, _ = BufferInit(&d, u64(cs.n) * 4)
                 BufferWriteSlice(&d, scales, 0, hs)
