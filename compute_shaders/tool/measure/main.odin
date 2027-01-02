@@ -23,6 +23,7 @@ main :: proc() {
     recurrent := false
     norm := false
     attention := false
+    transformer := false
     any_case := false
     i := 1
     for i < len(os.args) {
@@ -45,6 +46,7 @@ main :: proc() {
         case "recurrent": recurrent, any_case = true, true
         case "norm": norm, any_case = true, true
         case "attention": attention, any_case = true, true
+        case "transformer": transformer, any_case = true, true
         case:
             fmt.eprintln("usage: measure [--runs N] [--sizes a,b,c] [reduce] [scan] [sort]")
             os.exit(2)
@@ -52,7 +54,7 @@ main :: proc() {
         i += 1
     }
     if !any_case { want = {true, true, true} }
-    if (realtime || throughput || matmul || network || recurrent || norm || attention) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
+    if (realtime || throughput || matmul || network || recurrent || norm || attention || transformer) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
 
     d: compute.Device
     if !compute.DeviceInit(&d) {
@@ -73,6 +75,7 @@ main :: proc() {
     if recurrent { measureRecurrent(&d, &timer, timed, runs); measureLstm(&d, &timer, timed, runs) }
     if norm { measureNorm(&d, &timer, timed, runs) }
     if attention { measureAttention(&d, &timer, timed, runs) }
+    if transformer { measureTransformer(&d, &timer, timed, runs) }
     if network { measureNetwork(&d, &timer, timed, runs) }
     if matmul { measureMatmul(&d, &timer, timed, runs); measureMatmulVariants(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
@@ -733,5 +736,55 @@ measureAttention :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool,
         compute.BufferFinit(&q); compute.BufferFinit(&kb); compute.BufferFinit(&v); compute.BufferFinit(&out)
         delete(host)
       }
+    }
+}
+
+// One transformer block (14 steps, one graph) with random weights. GFLOP/s counts the matrix products: the q, k, v and output projections, the two
+// MLP layers and the two attention products.
+measureTransformer :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    k: compute.TransformerKernel
+    assert(compute.TransformerKernelInit(d, &k))
+    defer compute.TransformerKernelFinit(&k)
+    Case :: struct { name: string, heads, dim, ff, tokens: int, causal: bool }
+    cases := []Case{
+        {"small audio model", 4, 16, 256, 64, true}, {"d 256", 4, 64, 1024, 128, false}, {"d 256", 4, 64, 1024, 512, false},
+        {"d 512", 8, 64, 2048, 256, true}, {"base size", 12, 64, 3072, 128, false}, {"base size", 12, 64, 3072, 512, false}, {"base size causal", 12, 64, 3072, 512, true},
+    }
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for cs in cases {
+        model := cs.heads * cs.dim
+        v: u32 = u32(model * 31 + cs.tokens) + 88172645
+        fill :: proc(d: ^compute.Device, v: ^u32, n: int, scale, offset: f32) -> compute.Buffer {
+            host := make([]f32, n)
+            defer delete(host)
+            for &e in host { v^ ~= v^ << 13; v^ ~= v^ >> 17; v^ ~= v^ << 5; e = (f32(v^ % 2001) / 1000 - 1) * scale + offset }
+            b, _ := compute.BufferInit(d, u64(n) * 4)
+            compute.BufferWriteSlice(d, b, 0, host)
+            return b
+        }
+        ws := 1 / math.sqrt(f32(model))
+        w: compute.TransformerWeights
+        w.ln1_gamma, w.ln1_beta, w.ln2_gamma, w.ln2_beta = fill(d, &v, model, 0.1, 1), fill(d, &v, model, 0.1, 0), fill(d, &v, model, 0.1, 1), fill(d, &v, model, 0.1, 0)
+        w.wq, w.wk, w.wv = fill(d, &v, cs.heads * model * cs.dim, ws, 0), fill(d, &v, cs.heads * model * cs.dim, ws, 0), fill(d, &v, cs.heads * model * cs.dim, ws, 0)
+        w.wo, w.bo = fill(d, &v, model * model, ws, 0), fill(d, &v, model, 0.1, 0)
+        w.w1, w.b1 = fill(d, &v, model * cs.ff, ws, 0), fill(d, &v, cs.ff, 0.1, 0)
+        w.w2, w.b2 = fill(d, &v, cs.ff * model, 1 / math.sqrt(f32(cs.ff)), 0), fill(d, &v, model, 0.1, 0)
+        x := fill(d, &v, cs.tokens * model, 1, 0)
+        y, _ := compute.BufferInit(d, u64(cs.tokens * model) * 4)
+        tf: compute.Transformer
+        assert(compute.TransformerInit(d, &tf, k, w, x, y, cs.heads, cs.dim, cs.ff, cs.tokens, cs.causal))
+        steps: [compute.TRANSFORMER_STEPS]compute.Step
+        g: compute.Graph
+        compute.GraphInit(&g, steps[:])
+        assert(compute.TransformerAdd(&g, tf))
+        compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
+        ws2, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+        ms := timed ? gs.median : ws2.median
+        t, dm := f64(cs.tokens), f64(model)
+        flops := t * (8 * dm * dm + 4 * dm * f64(cs.ff)) + 4 * f64(cs.heads) * t * t * f64(cs.dim)
+        fmt.printfln("[MEASURE] transformer block %s, %d heads x %d (d %d), ff %d, %d tokens%s: %s %.4f ms = %.0f GFLOP/s, wall %.3f ms (p99 %.3f)", cs.name, cs.heads, cs.dim, model, cs.ff, cs.tokens, cs.causal ? " causal" : "", timed ? "GPU" : "wall", ms, flops / ms / 1e6, ws2.median, ws2.p99)
+        compute.TransformerFinit(&tf)
+        for b in ([]^compute.Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wq, &w.wk, &w.wv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2, &x, &y}) { compute.BufferFinit(b) }
     }
 }
