@@ -477,6 +477,76 @@ test_device_fft_matches_the_cpu_reference :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_device_fft_reads_and_writes_strided_views :: proc(t: ^testing.T) {
+    d: Device
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
+    k: FftKernel
+    testing.expect(t, FftKernelInit(&d, &k))
+    defer FftKernelFinit(&k)
+    N :: 64
+    BATCH :: 3
+    PITCH_SRC :: 80 // rows of a padded matrix
+    PITCH_DST :: 72
+    // Views start 4 complex values (32 bytes, the alignment every adapter has) into their buffers.
+    lead := int(StorageAlign(&d, 8) / 8)
+    src_values := lead + (BATCH - 1) * PITCH_SRC + N + 5
+    dst_values := lead + (BATCH - 1) * PITCH_DST + N + 5
+    src_host := make([][2]f32, src_values)
+    dst_host := make([][2]f32, dst_values)
+    defer delete(src_host)
+    defer delete(dst_host)
+    x: u32 = 12345
+    for &v in src_host {
+        x ~= x << 13; x ~= x >> 17; x ~= x << 5
+        v[0] = f32(x % 2001) / 1000 - 1
+        x ~= x << 13; x ~= x >> 17; x ~= x << 5
+        v[1] = f32(x % 2001) / 1000 - 1
+    }
+    for &v in dst_host { v = {7, 7} }
+    src, ok1 := BufferInit(&d, u64(src_values) * 8)
+    dst, ok2 := BufferInit(&d, u64(dst_values) * 8)
+    testing.expect(t, ok1 && ok2)
+    defer BufferFinit(&src)
+    defer BufferFinit(&dst)
+    BufferWriteSlice(&d, src, 0, src_host)
+    BufferWriteSlice(&d, dst, 0, dst_host)
+    f: Fft
+    testing.expect(t, FftInitViews(&d, &f, k, View(src, u64(lead) * 8), View(dst, u64(lead) * 8), N, BATCH, PITCH_SRC, PITCH_DST))
+    defer FftFinit(&f)
+    steps: [1]Step
+    g: Graph
+    GraphInit(&g, steps[:])
+    testing.expect(t, FftAdd(&g, f))
+    ring: Ring
+    slots: [1]Slot
+    testing.expect(t, RingInit(&d, &ring, slots[:], u64(dst_values) * 8))
+    defer RingFinit(&ring)
+    _, submitted := RingSubmit(&ring, g, dst, u64(dst_values) * 8)
+    testing.expect(t, submitted)
+    slot, ready := RingPoll(&ring, true)
+    testing.expect(t, ready)
+    got := (cast([^][2]f32)raw_data(RingData(&ring, slot)))[:dst_values]
+    // Each row matches the CPU transform of the matching source row; every other value of the destination is as it was.
+    touched := make([]bool, dst_values)
+    defer delete(touched)
+    for b in 0 ..< BATCH {
+        row := make([][2]f32, N)
+        defer delete(row)
+        copy(row, src_host[lead + b * PITCH_SRC:][:N])
+        FftCpu(row)
+        for i in 0 ..< N {
+            at := lead + b * PITCH_DST + i
+            touched[at] = true
+            testing.expectf(t, abs(got[at][0] - row[i][0]) < 1e-3 && abs(got[at][1] - row[i][1]) < 1e-3, "row %d value %d: %v, want %v", b, i, got[at], row[i])
+        }
+    }
+    for i in 0 ..< dst_values {
+        if !touched[i] { testing.expectf(t, got[i] == [2]f32{7, 7}, "value %d outside the rows was written: %v", i, got[i]) }
+    }
+}
+
+@(test)
 test_device_throughput_run_finishes_every_job :: proc(t: ^testing.T) {
     d: Device
     if !TestBegin(&d) { return }
