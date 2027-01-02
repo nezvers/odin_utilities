@@ -27,14 +27,9 @@ gpu_test_lock: sync.Mutex
 
 @(test)
 test_device_chain_and_ring_match_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     testing.expect(t, d.caps.max_invocations >= 64, "the adapter runs workgroups of 64")
 
     N :: 1000 // not a multiple of the workgroup size: the shader's bounds check is tested too
@@ -96,8 +91,6 @@ test_device_chain_and_ring_match_the_cpu_reference :: proc(t: ^testing.T) {
     }
     _, nothing := RingPoll(&ring, false)
     testing.expect(t, !nothing, "nothing left in flight")
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 // Fills `data` with small pseudo random values (a fixed seed: the same numbers on every run).
@@ -112,14 +105,9 @@ testValues :: proc(data: []u32, seed: u32) {
 
 @(test)
 test_device_reduce_and_scan_match_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     p: Primitives
     testing.expect(t, PrimitivesInit(&d, &p))
     defer PrimitivesFinit(&p)
@@ -182,20 +170,13 @@ test_device_reduce_and_scan_match_the_cpu_reference :: proc(t: ^testing.T) {
         delete(host)
         delete(want)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_radix_sort_is_stable_and_matches_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     p: Primitives
     testing.expect(t, PrimitivesInit(&d, &p))
     defer PrimitivesFinit(&p)
@@ -262,8 +243,6 @@ test_device_radix_sort_is_stable_and_matches_the_cpu_reference :: proc(t: ^testi
         delete(steps)
         delete(host_keys); delete(host_values); delete(scratch_keys); delete(scratch_values)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 // The CPU reference itself against the standard library's stable sort, so the GPU is not judged by a wrong judge.
@@ -289,14 +268,9 @@ test_sort_pairs_cpu_is_a_stable_sort :: proc(t: ^testing.T) {
 
 @(test)
 test_device_step_timestamps_time_each_step :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     st: StepTimer
     if !StepTimerInit(&d, &st, 2 * LEVELS_MAX) {
         fmt.println("SKIPPED: the adapter has no timestamp queries inside a pass")
@@ -331,20 +305,13 @@ test_device_step_timestamps_time_each_step :: proc(t: ^testing.T) {
         // The scan reads and writes a million numbers: the first step is the big one, not a rounding error.
         testing.expectf(t, total > 0.001, "the steps add up to %v ms", total)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_timestamps_measure_the_pass :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     timer: Timer
     if !TimerInit(&d, &timer) {
         fmt.println("SKIPPED: the adapter has no timestamp queries")
@@ -372,20 +339,13 @@ test_device_timestamps_measure_the_pass :: proc(t: ^testing.T) {
     w, s := StatsOf(wall[:]), StatsOf(gpu[:])
     // The GPU time is positive and cannot be longer than the wall time of the same runs (by more than a clock granule).
     testing.expectf(t, s.median > 0 && s.median <= w.median + 0.01, "GPU median %v ms, wall median %v ms", s.median, w.median)
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_realtime_run_counts_every_block :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     p: Primitives
     testing.expect(t, PrimitivesInit(&d, &p))
     defer PrimitivesFinit(&p)
@@ -418,14 +378,9 @@ test_device_realtime_run_counts_every_block :: proc(t: ^testing.T) {
 
 @(test)
 test_device_fft_matches_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     k: FftKernel
     testing.expect(t, FftKernelInit(&d, &k))
     defer FftKernelFinit(&k)
@@ -475,20 +430,13 @@ test_device_fft_matches_the_cpu_reference :: proc(t: ^testing.T) {
             delete(want)
         }
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_throughput_run_finishes_every_job :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     p: Primitives
     testing.expect(t, PrimitivesInit(&d, &p))
     defer PrimitivesFinit(&p)
@@ -529,20 +477,13 @@ test_device_throughput_run_finishes_every_job :: proc(t: ^testing.T) {
     slot, _ = RingPoll(&ring, true)
     got := (cast([^]u32)raw_data(RingData(&ring, slot)))[:1024]
     testing.expect_value(t, got[1023], 1023)
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_batcher_returns_each_jobs_own_result :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     p: Primitives
     testing.expect(t, PrimitivesInit(&d, &p))
     defer PrimitivesFinit(&p)
@@ -616,20 +557,13 @@ test_device_batcher_returns_each_jobs_own_result :: proc(t: ^testing.T) {
         testing.expect_value(t, ring.in_use, 0)
         testing.expect(t, r.jobs_per_s > 0 && r.latency.min > 0)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_batcher_keeps_results_on_the_gpu_for_the_next_job :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     p: Primitives
     testing.expect(t, PrimitivesInit(&d, &p))
     defer PrimitivesFinit(&p)
@@ -682,20 +616,13 @@ test_device_batcher_keeps_results_on_the_gpu_for_the_next_job :: proc(t: ^testin
     testing.expect_value(t, got[1023], u32(1023 * 1022 / 2))
     testing.expect_value(t, got[2], u32(1))
     RingRelease(&back, slot)
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_matmul_matches_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     k: MatmulKernel
     testing.expect(t, MatmulKernelInit(&d, &k))
     defer MatmulKernelFinit(&k)
@@ -705,20 +632,11 @@ test_device_matmul_matches_the_cpu_reference :: proc(t: ^testing.T) {
         {100, 70, 33, true, .Gelu}, {128, 96, 200, false, .Tanh}, {1, 300, 64, true, .Relu}, {300, 1, 64, false, .None},
     }
     for cs in cases {
-        a, _ := BufferInit(&d, u64(cs.m * cs.k) * 4)
-        b, _ := BufferInit(&d, u64(cs.k * cs.n) * 4)
-        bias, _ := BufferInit(&d, u64(cs.n) * 4)
-        c, _ := BufferInit(&d, u64(cs.m * cs.n) * 4)
-        ha, hb, hbias := make([]f32, cs.m * cs.k), make([]f32, cs.k * cs.n), make([]f32, cs.n)
         x: u32 = u32(cs.m * 31 + cs.n * 7 + cs.k) + 88172645
-        next := proc(x: ^u32) -> f32 { x^ ~= x^ << 13; x^ ~= x^ >> 17; x^ ~= x^ << 5; return f32(x^ % 2001) / 1000 - 1 }
-        for &v in ha { v = next(&x) }
-        for &v in hb { v = next(&x) }
-        for &v in hbias { v = next(&x) }
-        BufferWriteSlice(&d, a, 0, ha)
-        BufferWriteSlice(&d, b, 0, hb)
-        BufferWriteSlice(&d, bias, 0, hbias)
-        want := make([]f32, cs.m * cs.n)
+        ha, hb, hbias := TestRandom(&x, cs.m * cs.k), TestRandom(&x, cs.k * cs.n), TestRandom(&x, cs.n)
+        a, b, bias := TestUpload(&d, ha), TestUpload(&d, hb), TestUpload(&d, hbias)
+        c, _ := BufferInit(&d, u64(cs.m * cs.n) * 4)
+        want, got := make([]f32, cs.m * cs.n), make([]f32, cs.m * cs.n)
         MatmulCpu(ha, hb, hbias, want, cs.m, cs.n, cs.k, cs.bias, cs.act)
         mm: Matmul
         testing.expect(t, MatmulInit(&d, &mm, k, a, b, bias, c, cs.m, cs.n, cs.k, cs.bias, cs.act))
@@ -726,40 +644,21 @@ test_device_matmul_matches_the_cpu_reference :: proc(t: ^testing.T) {
         g: Graph
         GraphInit(&g, steps[:])
         testing.expect(t, MatmulAdd(&g, mm))
-        ring: Ring
-        slots: [1]Slot
-        bytes := u64(cs.m * cs.n) * 4
-        testing.expect(t, RingInit(&d, &ring, slots[:], bytes))
-        _, submitted := RingSubmit(&ring, g, c, bytes)
-        testing.expect(t, submitted)
-        slot, ready := RingPoll(&ring, true)
-        testing.expect(t, ready)
-        got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:cs.m * cs.n]
-        // f32 sums of k products of values under 1: the error grows with k, so the tolerance does too.
-        tolerance := 1e-5 * f32(cs.k)
-        worst: f32
-        for i in 0 ..< len(want) { worst = max(worst, abs(got[i] - want[i])) }
-        testing.expectf(t, worst <= tolerance, "%d x %d x %d: largest difference %g over %g", cs.m, cs.n, cs.k, worst, tolerance)
-        RingRelease(&ring, slot)
-        RingFinit(&ring)
+        if TestRun(t, &d, g, c, got) {
+            // f32 sums of k products of values under 1: the error grows with k, so the tolerance does too.
+            TestNear(t, got, want, 1e-5 * f32(cs.k), "%d x %d x %d", cs.m, cs.n, cs.k)
+        }
         MatmulFinit(&mm)
         BufferFinit(&a); BufferFinit(&b); BufferFinit(&bias); BufferFinit(&c)
-        delete(ha); delete(hb); delete(hbias); delete(want)
+        delete(ha); delete(hb); delete(hbias); delete(want); delete(got)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     // The kernels are generated for a number of rows a workgroup: the default and two others, every one against the same reference.
     for rows in ([]int{GEMV_ROWS_GROUP, 4, 12}) {
     k: GemvKernel
@@ -821,21 +720,9 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
             g: Graph
             GraphInit(&g, steps[:])
             testing.expect(t, GemvAdd(&g, gv))
-            ring: Ring
-            slots: [1]Slot
-            bytes := u64(cs.m * cs.n) * 4
-            testing.expect(t, RingInit(&d, &ring, slots[:], bytes))
-            _, submitted := RingSubmit(&ring, g, y, bytes)
-            testing.expect(t, submitted)
-            slot, ready := RingPoll(&ring, true)
-            testing.expect(t, ready)
-            got := (cast([^]f32)raw_data(RingData(&ring, slot)))[:cs.m * cs.n]
-            tolerance := 1e-5 * f32(cs.k)
-            worst: f32
-            for i in 0 ..< len(want) { worst = max(worst, abs(got[i] - want[i])) }
-            testing.expectf(t, worst <= tolerance, "%v %d x %d x %d: largest difference %g over %g", path, cs.m, cs.n, cs.k, worst, tolerance)
-            RingRelease(&ring, slot)
-            RingFinit(&ring)
+            got := make([]f32, cs.m * cs.n)
+            if TestRun(t, &d, g, y, got) { TestNear(t, got, want, 1e-5 * f32(cs.k), "%v %d x %d x %d", path, cs.m, cs.n, cs.k) }
+            delete(got)
             GemvFinit(&gv)
             BufferFinit(&x); BufferFinit(&w); BufferFinit(&bias); BufferFinit(&y); BufferFinit(&scales)
             delete(hx); delete(hw); delete(hbias); delete(want)
@@ -843,8 +730,6 @@ test_device_gemv_matches_the_cpu_reference :: proc(t: ^testing.T) {
         }
     GemvKernelFinit(&k)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 gruRun :: proc(t: ^testing.T, d: ^Device, weights: GruWeights) {
@@ -909,19 +794,12 @@ gruRun :: proc(t: ^testing.T, d: ^Device, weights: GruWeights) {
 
 @(test)
 test_device_gru_block_matches_the_cpu_reference_and_continues_across_blocks :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     for weights in GruWeights {
         gruRun(t, &d, weights)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 lstmRun :: proc(t: ^testing.T, d: ^Device, weights: GruWeights) {
@@ -986,31 +864,19 @@ lstmRun :: proc(t: ^testing.T, d: ^Device, weights: GruWeights) {
 
 @(test)
 test_device_lstm_block_matches_the_cpu_reference_and_continues_across_blocks :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     for weights in GruWeights {
         lstmRun(t, &d, weights)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_softmax_and_norms_match_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     k: NormKernel
     testing.expect(t, NormKernelInit(&d, &k))
     defer NormKernelFinit(&k)
@@ -1063,20 +929,13 @@ test_device_softmax_and_norms_match_the_cpu_reference :: proc(t: ^testing.T) {
             }
         }
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_batched_and_transposed_matmul_match_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     k: MatmulKernel
     testing.expect(t, MatmulKernelInit(&d, &k))
     defer MatmulKernelFinit(&k)
@@ -1141,20 +1000,13 @@ test_device_batched_and_transposed_matmul_match_the_cpu_reference :: proc(t: ^te
         BufferFinit(&a); BufferFinit(&b); BufferFinit(&bias); BufferFinit(&c)
         delete(ha); delete(hb); delete(hbias); delete(want)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     k: AttentionKernel
     testing.expect(t, AttentionKernelInit(&d, &k))
     defer AttentionKernelFinit(&k)
@@ -1201,21 +1053,14 @@ test_device_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
         delete(hq); delete(hk); delete(hv); delete(want)
       }
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 // Cross attention (other key count than queries) and a key value cache: one graph replayed while the number of valid keys grows.
 @(test)
 test_device_attention_with_keys_and_a_cache :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     k: AttentionKernel
     testing.expect(t, AttentionKernelInit(&d, &k))
     defer AttentionKernelFinit(&k)
@@ -1263,20 +1108,13 @@ test_device_attention_with_keys_and_a_cache :: proc(t: ^testing.T) {
         BufferFinit(&q); BufferFinit(&kb); BufferFinit(&v); BufferFinit(&out)
         delete(hq); delete(hk); delete(hv); delete(want)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_transformer_block_matches_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     k: TransformerKernel
     testing.expect(t, TransformerKernelInit(&d, &k))
     defer TransformerKernelFinit(&k)
@@ -1338,20 +1176,13 @@ test_device_transformer_block_matches_the_cpu_reference :: proc(t: ^testing.T) {
         for h in ([][]f32{host.ln1_gamma, host.ln1_beta, host.wq, host.wk, host.wv, host.wo, host.bo, host.ln2_gamma, host.ln2_beta, host.w1, host.b1, host.w2, host.b2, hx, want}) { delete(h) }
       }
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 @(test)
 test_device_decode_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     k: DecodeAttentionKernel
     testing.expect(t, DecodeAttentionKernelInit(&d, &k))
     defer DecodeAttentionKernelFinit(&k)
@@ -1399,22 +1230,15 @@ test_device_decode_attention_matches_the_cpu_reference :: proc(t: ^testing.T) {
         BufferFinit(&q); BufferFinit(&kb); BufferFinit(&v); BufferFinit(&out)
         delete(hq); delete(hk); delete(hv); delete(want)
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
 
 // A sequence one token at a time through a stack of blocks with caches equals the causal blocks over the whole sequence one after the other, row by row.
 // With half weights the reference sees the weights rounded to halves.
 @(test)
 test_device_token_stack_matches_the_causal_transformer :: proc(t: ^testing.T) {
-    sync.mutex_lock(&gpu_test_lock)
-    defer sync.mutex_unlock(&gpu_test_lock)
     d: Device
-    if !DeviceInit(&d) {
-        fmt.println("SKIPPED: no GPU adapter")
-        return
-    }
-    defer DeviceFinit(&d)
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
     k: TokenKernel
     testing.expect(t, TokenKernelInit(&d, &k))
     defer TokenKernelFinit(&k)
@@ -1536,6 +1360,4 @@ test_device_token_stack_matches_the_causal_transformer :: proc(t: ^testing.T) {
         delete(hosts); delete(weights); delete(blocks); delete(mids); delete(steps); delete(xs); delete(want); delete(cur)
       }
     }
-    errors, last := DeviceErrors(&d)
-    testing.expectf(t, errors == 0, "wgpu reported %d errors, the last: %s", errors, last)
 }
