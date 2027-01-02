@@ -358,6 +358,10 @@ beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, 
     }
     input.mouse_position = karl2d.get_mouse_position()
     input.touch = len(karl2d.get_touches()) > 0
+    if touches := karl2d.get_touches(); len(touches) > 0 {
+        input.touch_count = len(touches)
+        if len(touches) > 1 { input.touch_second = touches[1].position }
+    }
     keyboardSync(backend, input, f32(karl2d.get_screen_height()))
     input.mouse_delta = karl2d.get_mouse_delta()
     state.last_mouse = input.mouse_position

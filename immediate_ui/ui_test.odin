@@ -4949,3 +4949,145 @@ test_the_ui_lays_out_above_the_keyboard_and_shows_the_focused_field :: proc(t: ^
     testing.expect(t, found)
     testing.expectf(t, field.y + field.w <= 100.5 && field.y >= 0, "the field is above the keyboard: %v", field)
 }
+
+// Two fingers: `first` is the pointer, `second` the other one
+@(private = "file")
+twoFingers :: proc(harness: ^Harness, scene: ^TouchScene, first, second: Vec2, down: bool = true) -> Vec2 {
+    input: Input = pointerAt(first, down, false, !down)
+    input.touch_count, input.touch_second = 2 if down else 0, second
+    touchFrame(harness, scene, input)
+    return harness.ctx.input.wheel
+}
+
+@(test)
+test_two_fingers_pinch_as_the_wheel_and_scroll_as_one_finger_does :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: TouchScene
+    for _ in 0 ..< 3 { touchFrame(harness, &scene, pointerAt({60, 40})) }
+    // a pinch: the fingers move apart, the distance 60 -> 120 is about five notches of the wheel
+    wheel: f32
+    for i in 0 ..< 6 {
+        spread: f32 = f32(i) * 6
+        wheel += twoFingers(harness, &scene, {60 - spread, 60}, {120 + spread, 60}).y
+    }
+    testing.expect(t, wheel > 3 && wheel < 7, "the distance 60 -> 96 is four notches")
+    testing.expect_value(t, scene.clicks, 0)
+    testing.expect_value(t, touchScroll(harness), 0)        // a pinch does not scroll
+    // the fingers leave one after the other: what is left of the touch is no tap and no scroll
+    touchFrame(harness, &scene, pointerAt({24, 60}, true))
+    touchFrame(harness, &scene, pointerAt({24, 60}, false, false, true))
+    testing.expect_value(t, scene.clicks, 0)
+    // a two finger scroll: the middle moves down, the list follows it as it follows one finger
+    for _ in 0 ..< 3 { touchFrame(harness, &scene, pointerAt({500, 500})) }
+    moved: Vec2
+    for i in 0 ..< 8 {
+        down: f32 = f32(i) * 8
+        moved += twoFingers(harness, &scene, {40, 30 + down}, {100, 30 + down})
+    }
+    testing.expect_value(t, scene.clicks, 0)
+    testing.expect(t, moved.y > 1 && abs(moved.x) < 0.01, "the middle moved down: the wheel goes up by as much")
+}
+
+@(test)
+test_a_long_press_selects_the_word_of_a_text_and_the_release_asks_for_its_menu :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    buffer: [32]u8
+    length: int = copy(buffer[:], "hello brave world")
+    menu: bool
+    step :: proc(harness: ^Harness, buffer: []u8, length: ^int, menu: ^bool, input: Input) {
+        input: Input = input
+        input.touch = true
+        frame(harness, input)
+        menu^ ||= harness.ctx.input.right_pressed
+        _, _ = UiTextField(&harness.ctx, "field", buffer, length)
+        UiEnd(&harness.ctx)
+    }
+    for _ in 0 ..< 3 { step(harness, buffer[:], &length, &menu, pointerAt({500, 200})) }
+    rect, _ := UiElementRect(&harness.ctx, UiId(&harness.ctx, "field"))
+    at: Vec2 = {rect.x + 70, rect.y + rect.w / 2}         // inside "brave"
+    step(harness, buffer[:], &length, &menu, pointerAt(at, true, true))
+    for _ in 0 ..< 40 { step(harness, buffer[:], &length, &menu, pointerAt(at, true)) }
+    state: ^WidgetState = stateFind(&harness.ctx, UiId(&harness.ctx, "field"))
+    lo, hi: int = min(state.anchor, state.cursor), max(state.anchor, state.cursor)
+    testing.expect_value(t, string(buffer[lo:hi]), "brave")
+    testing.expect(t, !menu, "the menu waits for the release")
+    step(harness, buffer[:], &length, &menu, pointerAt(at, false, false, true))
+    testing.expect(t, menu, "the release asks for the menu")
+}
+
+@(test)
+test_a_finger_held_on_a_slider_still_drags_it :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    scene: TouchScene
+    for _ in 0 ..< 3 { touchFrame(harness, &scene, pointerAt({500, 500})) }
+    rect, _ := UiElementRect(&harness.ctx, UiId(&harness.ctx, "volume"))
+    at: Vec2 = {rect.x + 20, rect.y + rect.w / 2}
+    touchFrame(harness, &scene, pointerAt(at, true, true))
+    for _ in 0 ..< 40 { touchFrame(harness, &scene, pointerAt(at, true)) }      // held still for longer than a long press
+    for i in 1 ..= 20 { touchFrame(harness, &scene, pointerAt(at + {f32(i) * 3, 0}, true)) }
+    touchFrame(harness, &scene, pointerAt(at + {60, 0}, false, false, true))
+    testing.expect(t, !scene.right, "a held slider is no right click")
+    testing.expect(t, scene.slider > 0.3, "and it follows the finger after the wait")
+}
+
+@(test)
+test_a_finger_at_the_end_of_an_inner_list_goes_on_with_the_page_around_it :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    frames :: proc(harness: ^Harness, input: Input) {
+        input: Input = input
+        input.touch = true
+        frame(harness, input)
+        ctx: ^Context = &harness.ctx
+        if UiScroll(ctx, "page", {Fixed(200), Fixed(120)}) {
+            if UiScroll(ctx, "inner", {Fixed(180), Fixed(60)}) {
+                for i in 0 ..< 4 { _ = UiButton(ctx, fmt.tprintf("inner %d", i)) }
+            }
+            for i in 0 ..< 12 { _ = UiButton(ctx, fmt.tprintf("below %d", i)) }
+        }
+        UiEnd(ctx)
+    }
+    for _ in 0 ..< 3 { frames(harness, pointerAt({500, 500})) }
+    place, _ := UiElementRect(&harness.ctx, UiIdPath("page", "inner"))
+    x, y: f32 = place.x + 20, place.y + 20
+    frames(harness, pointerAt({x, y}, true, true))
+    // the finger goes up by 300 pixels in steps: the inner list (four rows in a window of 60, 154 to scroll) reaches its end first, then the page moves
+    for i in 1 ..= 60 { frames(harness, pointerAt({x, y - f32(i) * 5}, true)) }
+    inner: ^WidgetState = stateFind(&harness.ctx, UiIdPath("page", "inner"))
+    page: ^WidgetState = stateFind(&harness.ctx, UiId(&harness.ctx, "page"))
+    testing.expect(t, inner.scroll.y < 0, "the inner list moved first")
+    testing.expect(t, page.scroll.y < -5, "then the page around it")
+}
+
+@(test)
+test_a_small_swatch_takes_a_finger_from_as_far_as_a_finger_is_big :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    UiSettings(&harness.ctx).touch_size = .ALWAYS
+    clicks: int
+    step :: proc(harness: ^Harness, clicks: ^int, input: Input) {
+        input: Input = input
+        input.touch = true
+        frame(harness, input)
+        if UiColorButton(&harness.ctx, "color", {1, 0, 0}, 20) { clicks^ += 1 }
+        UiEnd(&harness.ctx)
+    }
+    for _ in 0 ..< 3 { step(harness, &clicks, pointerAt({300, 250})) }
+    place, _ := UiElementRect(&harness.ctx, UiId(&harness.ctx, "color"))
+    beside: Vec2 = {place.x + place.z + 8, place.y + place.w / 2}      // 8 pixels off the 20 pixel square: inside of the 44 of a finger
+    step(harness, &clicks, pointerAt(beside, true, true))
+    step(harness, &clicks, pointerAt(beside, false, false, true))
+    testing.expect_value(t, clicks, 1)
+    far: Vec2 = {place.x + place.z + 40, place.y + place.w / 2}
+    step(harness, &clicks, pointerAt(far, true, true))
+    step(harness, &clicks, pointerAt(far, false, false, true))
+    testing.expect_value(t, clicks, 1)
+}

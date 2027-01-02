@@ -239,6 +239,10 @@ UiTextArea :: proc(ctx: ^ui.Context, name: string, buffer: []u8, length: ^int, s
         state.cursor = cursor_at(ctx, text, lines, count, ctx.input.mouse_position, view, state.scroll.y, line_height, padding)
         if .SHIFT not_in ctx.input.modifiers { state.anchor = state.cursor }
         if interaction.double_clicked { state.anchor, state.cursor = ui.textWordAt(text, state.cursor) }
+    } else if interaction.pressed && ctx.input.mouse_down && !ctx.input.mouse_pressed && ctx.focus == id && ui.TouchSelectWord(ctx, id) {
+        state.anchor, state.cursor = ui.textWordAt(text, state.cursor)      // a long press of a finger selects the word
+    } else if interaction.pressed && ctx.input.mouse_down && !ctx.input.mouse_pressed && ctx.focus == id && ui.TouchWordHeld(ctx) {
+        // the finger stays on the word it selected
     } else if interaction.pressed && ctx.input.mouse_down && !ctx.input.mouse_pressed && ctx.focus == id {
         state.cursor = cursor_at(ctx, text, lines, count, ctx.input.mouse_position, view, state.scroll.y, line_height, padding)
     }

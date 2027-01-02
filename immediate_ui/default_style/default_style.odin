@@ -218,6 +218,7 @@ Painter :: struct {
     section_theme: Theme,           // and the theme of the painter meanwhile
     scale: f32,                     // UI scale (0 is 1): the layout and the styles work in logical units, the glue multiplies what it draws by this and divides the pointer by it
     offset: ui.Vec2,              // where the logical origin is on the screen: a zoomed container moves it (Style.zoom); the glue draws a point p at p * scale + offset
+    density: f32,                   // pixels of the screen per point (0 is 1): set by the kit on a phone, multiplied into PainterScale so a program that sets `scale` keeps its own choice
     saved_scale: f32,               // what a zoomed container found, put back when it ends
     saved_offset: ui.Vec2,
     fade: f32,                      // how much is missing of the opacity of what is drawn now (0: nothing): the draw procs below make their color fainter by it (frame.odin)
@@ -258,7 +259,8 @@ ClipInsideEnd :: proc(painter: ^Painter, rect: ui.Rect) {
 // The scale of a painter, 1 when it was left at 0. For the glue: every coordinate and size that goes to the framework is multiplied by it, the size of a measured
 // text is divided (text is measured at the size it is drawn at, so the layout gets the logical size of the pixels that are drawn).
 PainterScale :: proc(painter: ^Painter) -> f32 {
-    return painter.scale if painter.scale > 0 else 1
+    own: f32 = painter.scale if painter.scale > 0 else 1
+    return own * painter.density if painter.density > 0 else own
 }
 
 // What the glue draws: a rectangle or a point of the logical space on the screen (scale, then offset). Sizes (a radius, a text size) are only multiplied by PainterScale.
@@ -279,7 +281,8 @@ Zoom :: proc(ctx: ^ui.Context, origin: ui.Vec2, factor: f32, begin: bool) {
         painter.saved_scale, painter.saved_offset = painter.scale, painter.offset
         scale: f32 = PainterScale(painter)
         painter.offset = painter.offset + origin * scale * (1 - factor)
-        painter.scale = scale * factor
+        own: f32 = painter.scale if painter.scale > 0 else 1
+        painter.scale = own * factor     // the density stays out of it: PainterScale multiplies it in
     } else {
         painter.scale, painter.offset = painter.saved_scale, painter.saved_offset
     }
