@@ -350,8 +350,13 @@ measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
     mk: compute.MatmulKernel
     assert(compute.GemvKernelInit(d, &gk) && compute.MatmulKernelInit(d, &mk))
     defer { compute.GemvKernelFinit(&gk); compute.MatmulKernelFinit(&mk) }
+    // The same kernels with other row counts a workgroup (4, 12, 16), wide and half weights: rows 4 and 8 are the choice of `GemvKernelInit`.
+    row_choices := [3]int{4, 12, 16}
+    gks: [3]compute.GemvKernel
+    for rows, i in row_choices { assert(compute.GemvKernelInit(d, &gks[i], rows)) }
+    defer { for &g in gks { compute.GemvKernelFinit(&g) } }
     Shape :: struct { m, n, k: int }
-    shapes := []Shape{{1, 256, 256}, {1, 1024, 1024}, {1, 4096, 4096}, {1, 512, 2048}, {1, 2048, 512}, {4, 1024, 1024}, {8, 1024, 1024}, {8, 4096, 4096}, {1, 64, 64}, {1, 128, 128}, {1, 8192, 1024}, {16, 1024, 1024}, {32, 1024, 1024}, {16, 4096, 4096}, {32, 4096, 4096}}
+    shapes := []Shape{{1, 256, 256}, {1, 1024, 1024}, {1, 4096, 4096}, {1, 512, 2048}, {1, 2048, 512}, {4, 1024, 1024}, {8, 1024, 1024}, {8, 4096, 4096}, {1, 64, 64}, {1, 128, 128}, {1, 8192, 1024}, {16, 1024, 1024}, {32, 1024, 1024}, {16, 4096, 4096}, {32, 4096, 4096}, {4, 4096, 4096}, {12, 4096, 4096}, {24, 4096, 4096}}
     wall, gpu := make([]f64, runs), make([]f64, runs)
     defer { delete(wall); delete(gpu) }
     for sh in shapes {
@@ -375,22 +380,25 @@ measureGemv :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs
         gv: compute.Gemv
         mm: compute.Matmul
         bytes := f64(sh.k * sh.n) * 4
-        for which in 0 ..< 4 {
+        for which in 0 ..< 10 {
             compute.GraphInit(&g, steps[:])
-            if which < 3 {
+            if which >= 4 {
+                i := (which - 4) / 2
+                assert(compute.GemvInit(d, &gv, gks[i], x, which % 2 == 1 ? wh : w, bias, y, sh.m, sh.n, sh.k, true, .Relu, which % 2 == 1 ? .Half : .Wide) && compute.GemvAdd(&g, gv))
+            } else if which < 3 {
                 assert(compute.GemvInit(d, &gv, gk, x, which == 2 ? wh : w, bias, y, sh.m, sh.n, sh.k, true, .Relu, which == 0 ? .Scalar : which == 1 ? .Wide : .Half) && compute.GemvAdd(&g, gv))
             } else {
                 assert(compute.MatmulInit(d, &mm, mk, x, w, bias, y, sh.m, sh.n, sh.k, true, .Relu) && compute.MatmulAdd(&g, mm))
             }
             compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
             ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
-            name := which == 0 ? "gemv" : which == 1 ? "gemv4" : which == 2 ? "gemv16" : "tile"
+            name := which == 0 ? "gemv" : which == 1 ? "gemv4" : which == 2 ? "gemv16" : which == 3 ? "tile" : fmt.tprintf("%s rows %d", which % 2 == 1 ? "gemv16" : "gemv4", row_choices[(which - 4) / 2])
             if timed {
                 fmt.printfln("[MEASURE] %s %d x %d x %d: GPU %.4f ms = %.0f GB/s, wall %.3f ms, p99 wall %.3f ms", name, sh.m, sh.n, sh.k, gs.median, bytes / gs.median / 1e6, ws.median, ws.p99)
             } else {
                 fmt.printfln("[MEASURE] %s %d x %d x %d: wall %.3f ms = %.0f GB/s, p99 %.3f ms", name, sh.m, sh.n, sh.k, ws.median, bytes / ws.median / 1e6, ws.p99)
             }
-            if which < 3 { compute.GemvFinit(&gv) } else { compute.MatmulFinit(&mm) }
+            if which < 3 || which >= 4 { compute.GemvFinit(&gv) } else { compute.MatmulFinit(&mm) }
         }
         compute.BufferFinit(&x); compute.BufferFinit(&w); compute.BufferFinit(&wh); compute.BufferFinit(&bias); compute.BufferFinit(&y)
         delete(host)
