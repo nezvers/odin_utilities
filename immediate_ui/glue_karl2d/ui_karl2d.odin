@@ -20,6 +20,7 @@ package ui_karl2d
 //
 // Karl2D has no rounded rectangle: the painter does not set `fill_rounded`, so the default style fills the polygon of ui.RoundedPoints.
 
+import "core:math"
 import "../../karl2d"
 import ui ".."
 import ui_default "../default_style"
@@ -92,7 +93,7 @@ PainterUseFonts :: proc(painter: ^ui_default.Painter, fonts: ^Fonts) {
         ui_default.PainterFlush(painter)
         text, length := icons.IconText(icon)
         box: ui.Rect = ui_default.PaintRect(painter, rect)
-        karl2d.draw_text(icons.IconString(&text, length), {box.x, box.y}, min(box.z, box.w), color, (cast(^Fonts)painter.fonts).icons)
+        karl2d.draw_text(icons.IconString(&text, length), {offCenter(box.x), offCenter(box.y)}, min(box.z, box.w), color, (cast(^Fonts)painter.fonts).icons)
     }
 }
 
@@ -134,6 +135,16 @@ PainterUseVectorText :: proc(painter: ^ui_default.Painter, system: ^font_karl2d.
     }
 }
 
+// An edge that lies on the center of a pixel (a centered icon, a line at y = 10.5) is a tie every graphics driver breaks its own way: it stood one pixel further on Linux than on Windows. It is
+// moved off the center by a part of a pixel nobody sees, to the side Direct3D takes (demo_kit/glue_karl2d does the same for the demos, where the stored pictures check it).
+@(private)
+offCenter :: proc(edge: f32) -> f32 {
+    TIE :: 1.0 / 64
+    past: f32 = edge - math.floor(edge) - 0.5
+    if abs(past) > TIE { return edge }
+    return edge - past + (TIE * 2 if past > 0 else -TIE * 2)
+}
+
 // Fills a painter with Karl2D draw procs. `font` is the font of the text (the default font of Karl2D when left as it is).
 PainterInit :: proc(painter: ^ui_default.Painter, font: ^karl2d.Font = nil) {
     painter^ = {
@@ -141,7 +152,9 @@ PainterInit :: proc(painter: ^ui_default.Painter, font: ^karl2d.Font = nil) {
         theme = ui_default.THEME_DARK,
         fill_rect = proc(painter: ^ui_default.Painter, rect: ui.Rect, color: ui.Color) {
             ui_default.PainterFlush(painter)
-            karl2d.draw_rect(transmute(karl2d.Rect)ui_default.PaintRect(painter, rect), color)
+            box: ui.Rect = ui_default.PaintRect(painter, rect)
+            left, top: f32 = offCenter(box.x), offCenter(box.y)
+            karl2d.draw_rect({left, top, offCenter(box.x + box.z) - left, offCenter(box.y + box.w) - top}, color)
         },
         fill_polygon = proc(painter: ^ui_default.Painter, points: []ui.Vec2, color: ui.Color) {
             ui_default.PainterFlush(painter)
@@ -155,7 +168,8 @@ PainterInit :: proc(painter: ^ui_default.Painter, font: ^karl2d.Font = nil) {
         mesh = {vertices = meshStorage[:]},
         draw_text = proc(painter: ^ui_default.Painter, text: string, position: ui.Vec2, size: f32, color: ui.Color) {
             scale: f32 = ui_default.PainterScale(painter)
-            karl2d.draw_text(text, ui_default.PaintPoint(painter, position), size * scale, color, fontOf(painter))
+            point: ui.Vec2 = ui_default.PaintPoint(painter, position)
+            karl2d.draw_text(text, {offCenter(point.x), offCenter(point.y)}, size * scale, color, fontOf(painter))
         },
         measure_text = proc(painter: ^ui_default.Painter, text: string, size: f32) -> ui.Vec2 {
             scale: f32 = ui_default.PainterScale(painter)

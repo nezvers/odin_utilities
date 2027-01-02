@@ -4,6 +4,7 @@
 package atlas_packer
 
 import "core:fmt"
+import "core:slice"
 import stbrp "vendor:stb/rect_pack"
 stb_Rect:: stbrp.Rect
 
@@ -90,13 +91,33 @@ Pack :: proc(packer: ^AtlasPacker)->(ok:bool) {
         return false
     }
 
-    // Read packed positions
-    for i:int = 0; i < packer.length; i += 1 {
-        rect:^stb_Rect = &packer.stb_buffer[i]
-        // TODO: multi-texture support - check rect.was_packed
-        id:i32 = rect.id
-        tex_pos:[2]f32 = {cast(f32)rect.x, cast(f32)rect.y}
-        packer.buffer[id].xy = tex_pos
-    }
+    // TODO: multi-texture support - check rect.was_packed
+    readPositions(packer)
     return true
+}
+
+// Gives every requested rectangle its place. stb sorts with the qsort of the C library, which leaves rectangles of the same size in any order: the same
+// sprites stood elsewhere in the atlas on every system. The places of one size are interchangeable, so they are dealt out in the order of the requests.
+@(private)
+readPositions :: proc(packer: ^AtlasPacker) {
+    packed: []stb_Rect = packer.stb_buffer[:packer.length]
+    slice.sort_by(packed, proc(a: stb_Rect, b: stb_Rect) -> bool {
+        if a.h != b.h { return a.h < b.h }
+        if a.w != b.w { return a.w < b.w }
+        if a.y != b.y { return a.y < b.y }
+        return a.x < b.x
+    })
+    // the id is not needed any more: the first rectangle of a size counts there how many of its places are taken
+    for &rect in packed { rect.id = 0 }
+    for &rect in packer.buffer[:packer.length] {
+        width, height: stbrp.Coord = stbrp.Coord(rect.z), stbrp.Coord(rect.w)
+        first, end: int = 0, len(packed)
+        for first < end {
+            middle: int = (first + end) / 2
+            if packed[middle].h < height || (packed[middle].h == height && packed[middle].w < width) { first = middle + 1 } else { end = middle }
+        }
+        place: stb_Rect = packed[first + int(packed[first].id)]
+        packed[first].id += 1
+        rect.xy = {f32(place.x), f32(place.y)}
+    }
 }
