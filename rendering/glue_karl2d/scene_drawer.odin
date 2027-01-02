@@ -152,9 +152,8 @@ SceneDrawer :: struct {
     tone_used:   bool,                                  // the last SceneDraw went through it
     msaa_used:   bool,                                  // and its float target was multisampled
     govern:      bool,                                  // a frame over GOVERN_MS is made cheaper (Android: see `govern` below)
-    govern_level: int,                                  // 0: as asked, 1: at most GOVERN_SCALE, 2: and without MSAA, 3: and without the occlusion
+    gov:         Govern,                                // the governor's steps (governor.odin)
     scale:       f32,                                   // the side of the drawn picture over the view's (0: 1, RENDER_SCALE); the caller draws it at the view's size
-    govern_frames: int,
     stage_start: time.Tick,                             // RENDERING_STAGES: the clock of the last mark,
     stage_ms:    [STAGE_COUNT]f64,                      // the sum of each stage since the last line,
     stage_frames: int,
@@ -574,13 +573,14 @@ LIGHT_TILES_FLIP :: k2.RENDER_BACKEND_NAME == "gl" || k2.RENDER_BACKEND_NAME == 
 
 // Draws the scene of `inputs` into the drawer's render texture of `width` x `height` (made again when the size changes) over `background`
 // and answers its texture (row 0 on top).
-// A phone's GPU runs a frame of one job: the Mali-T830 of the test phone took 230 to 690 ms for the occlusion on a multisampled scene (9 ms without
-// either), and the kernel driver of that phone restarted the whole phone when the program was killed while such a job ran (2027-01-01). So on Android every
-// GOVERN_EVERY frames a frame is timed between two GPU waits, and one over GOVERN_MS takes a step down for good: no MSAA, then no occlusion.
-GOVERN_EVERY :: 16
-GOVERN_MS :: 50.0
-GOVERN_SCALE :: 0.5    // the first step: a quarter of the pixels, every stage costs about a quarter (the phone's Mali: a frame of 1080p took 0.4 to 0.9 s)
+// On Android the governor (governor.odin) keeps a slow GPU's frame short: see there.
 RENDER_SCALE :: #config(RENDERING_SCALE, 1.0)   // the scale a drawer starts with (a measurement, or a program that always draws smaller)
+
+// Turns the governor on or off (on by default on Android): a program whose checks read the picture at the view's size turns it off
+SceneDrawerGovern :: proc(r: ^SceneDrawer, on: bool) {
+    r.govern = on
+    r.gov = {}
+}
 
 // The side of the drawn picture over the view's, 0.25 to 1; the picture is then drawn stretched by the caller
 SceneDrawerScale :: proc(r: ^SceneDrawer, scale: f32) {
@@ -625,7 +625,10 @@ stageEnd :: proc(r: ^SceneDrawer, width, height: int, frame: rscene.Frame) {
         }
     }
 }
-GOVERN :: #config(RENDERING_GOVERN, true)   // false: a measurement of the cases the governor would step down from
+// A script run (`-define:DEMO_TEST=true`, the same define the demo kit reads) has the governor off: its checks read the picture at the view's size and
+// expect the features they test; `-define:RENDERING_GOVERN=true` turns it on there (to try the governor on a phone), `=false` off anywhere (a measurement)
+DEMO_TEST :: #config(DEMO_TEST, false)
+GOVERN :: #config(RENDERING_GOVERN, !DEMO_TEST)
 
 SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, view_width, view_height: int, background: k2.Color) -> ^k2.Texture {
     frame: rscene.Frame = inputs.frame
@@ -633,22 +636,22 @@ SceneDraw :: proc(r: ^SceneDrawer, inputs: SceneInputs, view_width, view_height:
     governed: bool
     govern_start: time.Tick
     if r.govern {
-        if r.govern_level >= 1 { scale = min(scale, GOVERN_SCALE) }
-        if r.govern_level >= 2 { frame.msaa = false }
-        if r.govern_level >= 3 { frame.ao = false }
-        r.govern_frames += 1
-        if r.govern_level < 3 && r.govern_frames > 2 * GOVERN_EVERY && r.govern_frames % GOVERN_EVERY == 0 && (frame.msaa || frame.ao) {
-            GpuWait(&r.probe)
+        scale = min(scale, GovernScale(&r.gov))
+        if r.gov.level >= 1 { frame.msaa = false }
+        if r.gov.level >= 2 { frame.ao = false }
+        if GovernFrame(&r.gov) {
+            // exact waits (`GpuWaitFor`): a tile based GPU defers a target's work until something reads it
+            GpuWaitFor(&r.probe, &r.target)
             govern_start = time.tick_now()
             governed = true
         }
     }
     defer if governed {
-        GpuWait(&r.probe)
+        GpuWaitFor(&r.probe, &r.target)
         ms: f64 = time.duration_milliseconds(time.tick_since(govern_start))
-        if ms > GOVERN_MS {
-            r.govern_level += 1
-            fmt.eprintfln("the 3D scene took %.0f ms on this GPU: %v", ms, "half the side length from now on" if r.govern_level == 1 else "no MSAA from now on" if r.govern_level == 2 else "no occlusion from now on")
+        if GovernDecide(&r.gov, ms) {
+            scales: [4]f32 = GOVERN_SCALES
+            fmt.eprintfln("the 3D scene took %.0f ms on this GPU: now %.0f %% of the side length%v%v", ms, scales[r.gov.step] * 100, ", no MSAA" if r.gov.level >= 1 else "", ", no occlusion" if r.gov.level >= 2 else "")
         }
     }
     // everything below draws at the scaled size: the targets, the occlusion, the lights' tiles, the camera's aspect stay the view's
