@@ -47,12 +47,13 @@ CaptureFrame :: proc(ctx: ^Context, allocator := context.allocator) -> (rgba: []
     return rgba, width, height, rgba != nil && width > 0 && height > 0
 }
 
-// How many pixels of two images of the same size differ by more than `tolerance` in a channel, and the biggest difference of a channel
+// How many pixels of two images of the same size differ by more than `tolerance` in a color channel, and the biggest difference of a channel. Alpha does not count: nobody sees the alpha of
+// a window, and it depends on the system (a window on Linux has no alpha bits and reads back as 255, on Windows it holds what blending left there).
 ImageDifference :: proc(a: []u8, b: []u8, tolerance: int = CAPTURE_TOLERANCE) -> (pixels: int, biggest: int) {
     assert(len(a) == len(b))
     for i := 0; i + 3 < len(a); i += 4 {
         worst: int = 0
-        for channel in 0 ..< 4 {
+        for channel in 0 ..< 3 {
             worst = max(worst, abs(int(a[i + channel]) - int(b[i + channel])))
         }
         biggest = max(biggest, worst)
