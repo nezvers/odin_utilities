@@ -46,12 +46,19 @@ NormInit :: proc(d: ^Device, nm: ^Norm, k: NormKernel, mode: NormMode, x, gamma,
     assert(x.size >= u64(rows * n) * 4 && y.size >= u64(rows * n) * 4 && (!affine || mode == .Softmax || (gamma.size >= u64(n) * 4 && (mode == .Rms || beta.size >= u64(n) * 4))))
     nm^ = {}
     ok: bool
-    nm.params, ok = BufferInit(d, 32)
+    nm.params, ok = BufferInit(d, 48)
     if !ok { return false }
-    words := [8]u32{u32(n), u32(rows), u32(mode), affine ? 1 : 0, transmute(u32)eps, transmute(u32)scale, u32(lanes), u32(causal_period)}
+    words := [9]u32{u32(n), u32(rows), u32(mode), affine ? 1 : 0, transmute(u32)eps, transmute(u32)scale, u32(lanes), u32(causal_period), 0}
     BufferWriteSlice(d, nm.params, 0, words[:])
     if !StepInit(d, &nm.step, k.kernel, {x, gamma, beta, y, nm.params}, u32(groups)) { NormFinit(nm); return false }
     return true
+}
+
+// A softmax reads only the first `limit` columns of every row (the rest come out 0); 0 is all of them. It is a value the host may change between
+// two runs of a graph, so a key value cache of fixed size serves a sequence that grows by a token at a time.
+NormSetLimit :: proc(d: ^Device, nm: Norm, limit: int) {
+    word := [1]u32{u32(limit)}
+    BufferWriteSlice(d, nm.params, 32, word[:])
 }
 
 NormFinit :: proc(nm: ^Norm) {
@@ -105,7 +112,7 @@ NormCpu :: proc(x, gamma, beta: []f32, y: []f32, rows, n: int, mode: NormMode, a
 
 @(private)
 NORM_WGSL :: `
-struct Params { n: u32, rows: u32, mode: u32, affine: u32, eps: f32, scale: f32, lanes: u32, period: u32 }
+struct Params { n: u32, rows: u32, mode: u32, affine: u32, eps: f32, scale: f32, lanes: u32, period: u32, limit: u32 }
 @group(0) @binding(0) var<storage, read> x: array<f32>;
 @group(0) @binding(1) var<storage, read> gamma: array<f32>;
 @group(0) @binding(2) var<storage, read> beta: array<f32>;
@@ -150,7 +157,8 @@ fn main(@builtin(local_invocation_id) lid: vec3<u32>, @builtin(workgroup_id) wid
     let nf = f32(p.n);
     if (p.mode == 0u) {
         // With a causal period only the first row % period + 1 columns are read; the rest are written as 0.
-        let seen = select(n, min(n, row % max(p.period, 1u) + 1u), p.period != 0u);
+        var seen = select(n, min(n, row % max(p.period, 1u) + 1u), p.period != 0u);
+        if (p.limit != 0u) { seen = min(seen, p.limit); }
         var m = -3.0e38;
         for (var j = l; j < seen; j += lanes) { m = max(m, x[base + j] * p.scale); }
         m = rmax(m, i);

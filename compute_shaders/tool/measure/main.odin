@@ -74,7 +74,7 @@ main :: proc() {
     if throughput { measureThroughput(&d, p, sk, runs) }
     if recurrent { measureRecurrent(&d, &timer, timed, runs); measureLstm(&d, &timer, timed, runs) }
     if norm { measureNorm(&d, &timer, timed, runs) }
-    if attention { measureAttention(&d, &timer, timed, runs) }
+    if attention { measureAttention(&d, &timer, timed, runs); measureAttentionDecode(&d, &timer, timed, runs) }
     if transformer { measureTransformer(&d, &timer, timed, runs) }
     if network { measureNetwork(&d, &timer, timed, runs) }
     if matmul { measureMatmul(&d, &timer, timed, runs); measureMatmulVariants(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
@@ -736,6 +736,43 @@ measureAttention :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool,
         compute.BufferFinit(&q); compute.BufferFinit(&kb); compute.BufferFinit(&v); compute.BufferFinit(&out)
         delete(host)
       }
+    }
+}
+
+// One token at a time: one query per head against a key value cache of a fixed capacity, `AttentionSetKeys` to the length so far. The graph
+// costs the same for every length (the products run over the capacity), so the row says what one generated token costs in attention.
+measureAttentionDecode :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    k: compute.AttentionKernel
+    assert(compute.AttentionKernelInit(d, &k))
+    defer compute.AttentionKernelFinit(&k)
+    Shape :: struct { heads, keys, dim: int }
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for sh in ([]Shape{{4, 256, 16}, {8, 512, 64}, {12, 1024, 64}, {12, 4096, 64}}) {
+        nq, nk := sh.heads * sh.dim, sh.heads * sh.keys * sh.dim
+        q, _ := compute.BufferInit(d, u64(nq) * 4)
+        kb, _ := compute.BufferInit(d, u64(nk) * 4)
+        v, _ := compute.BufferInit(d, u64(nk) * 4)
+        out, _ := compute.BufferInit(d, u64(nq) * 4)
+        host := make([]f32, nk)
+        x: u32 = 88172645
+        for &e in host { x ~= x << 13; x ~= x >> 17; x ~= x << 5; e = f32(x % 2001) / 1000 - 1 }
+        compute.BufferWriteSlice(d, q, 0, host[:nq])
+        compute.BufferWriteSlice(d, kb, 0, host)
+        compute.BufferWriteSlice(d, v, 0, host)
+        at: compute.Attention
+        assert(compute.AttentionInit(d, &at, k, q, kb, v, out, sh.heads, 1, sh.dim, false, sh.keys))
+        compute.AttentionSetKeys(d, at, sh.keys / 2)
+        steps: [compute.ATTENTION_STEPS]compute.Step
+        g: compute.Graph
+        compute.GraphInit(&g, steps[:])
+        assert(compute.AttentionAdd(&g, at))
+        compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
+        ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+        fmt.printfln("[MEASURE] attention decode %d heads x %d keys x %d: %s %.4f ms, wall %.3f ms (p99 %.3f)", sh.heads, sh.keys, sh.dim, timed ? "GPU" : "wall", timed ? gs.median : ws.median, ws.median, ws.p99)
+        compute.AttentionFinit(&at)
+        compute.BufferFinit(&q); compute.BufferFinit(&kb); compute.BufferFinit(&v); compute.BufferFinit(&out)
+        delete(host)
     }
 }
 
