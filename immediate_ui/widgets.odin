@@ -621,7 +621,12 @@ UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, siz
     state.cursor = clamp(state.cursor, 0, length^)
 
     state.anchor = clamp(state.anchor, 0, length^)
-    if interaction.hovered && ctx.input.mouse_pressed {
+    grab, grab_point := TouchHandleBegin(ctx, id, state.rect.w)
+    if grab != 0 {
+        // a finger holds a handle of the selection: that end follows it
+        at: int = textFieldCursorAt(ctx, string(buffer[:length^]), grab_point.x - state.rect.x - metrics.padding.x + state.scroll.x)
+        if grab == 1 { state.anchor = at } else { state.cursor = at }
+    } else if interaction.hovered && ctx.input.mouse_pressed {
         ctx.focus = id
         state.cursor = textFieldCursorAt(ctx, string(buffer[:length^]), ctx.input.mouse_position.x - state.rect.x - metrics.padding.x + state.scroll.x)
         if .SHIFT not_in ctx.input.modifiers { state.anchor = state.cursor }       // shift keeps the old end: the selection grows to the pointer
@@ -698,6 +703,17 @@ UiTextField :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, siz
         },
     })
     ElementClose(ctx)
+    if state.editing && !disabled && state.anchor != state.cursor {
+        text: string = string(buffer[:length^])
+        ends: [2]Vec2
+        shown: [2]bool
+        for end, k in ([2]int{state.anchor, state.cursor}) {
+            x: f32 = state.rect.x + metrics.padding.x + measureText(ctx, text[:end], metrics.font_size).x - state.scroll.x
+            ends[k] = {x, state.rect.y + state.rect.w}
+            shown[k] = x >= state.rect.x && x <= state.rect.x + state.rect.z
+        }
+        TouchHandlesDraw(ctx, id, ends, shown)
+    }
     return
 }
 

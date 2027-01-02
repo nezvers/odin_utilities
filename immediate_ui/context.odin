@@ -116,6 +116,7 @@ Context :: struct {
     hover_scroll_count: int,
     hover_kind: StyleKind,          // what the hovered element draws
     touch: Touch,                   // the finger: see touch.odin
+    grips: TouchGrips,              // the handles of a selection under a finger: see touch.odin
     tap_height: f32,                // the least height of what is tapped in this frame, 0 with a mouse (UiControlHeight)
     pointer_over_ui: bool,          // the pointer is over something of the ui: a game should not take the click
     active: Id,                     // the widget that holds the mouse press

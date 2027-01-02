@@ -624,7 +624,7 @@ ticked off in `TODO.md`. Look here before relying on a widget for something it m
 - **selection of read text** (`select.odin`):
   - one selection for the whole ui; a text outside of a list is a place by its index among the elements, right only while the texts before it stay the same
   - a list needs UiSelectRows and a row_text proc (at most UI_SELECT_GROUPS, 8, lists in a frame); a row has a cell for each selectable text and a copy has a tab between them (columns in column order for a table)
-  - a copy is cut at UI_SELECT_BYTES (4096); letters are runes (a mark or an emoji sequence is several); no right-to-left text, no menu; a finger selects like the mouse (no handles, no word selection by a long press); the end follows the pointer one frame behind
+  - a copy is cut at UI_SELECT_BYTES (4096); letters are runes (a mark or an emoji sequence is several); no right-to-left text, no menu; a finger selects like the mouse (a long press takes the word, and a round handle under each end of a selection moves that end: `TouchHandleBegin`, `TouchHandlesDraw`; no magnifier, no copy bar over the selection); the end follows the pointer one frame behind
   - no selection in an icon, an image or a text of a widget (a field has its own selection); Shift + arrows move the end of a selection by letters, lines and pages; a double click selects a word and a drag from it goes on by words, a triple click a paragraph and a drag from it by paragraphs
 - **UiComplete** (`widgets/text/complete.odin`):
   - one trigger character, ASCII letters only match without regard to case, one match of the word in an item (the first) and a ranking by where it is, not by how often an item

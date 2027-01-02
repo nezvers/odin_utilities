@@ -281,3 +281,32 @@ test_a_read_only_field_and_area_can_be_selected_and_copied_but_not_changed :: pr
         testing.expect_value(t, string(clip[:copied]), "DE")
     }
 }
+
+@(test)
+test_the_handles_of_a_selection_in_a_text_area_move_its_ends_under_a_finger :: proc(t: ^testing.T) {
+    harness: ^th.Harness = new(th.Harness)
+    defer free(harness)
+    th.harnessInit(harness)
+    buffer: [64]u8
+    length: int = copy(buffer[:], "one two three")
+    step :: proc(harness: ^th.Harness, input: ui.Input, buffer: []u8, length: ^int) {
+        input: ui.Input = input
+        input.touch = true
+        areaFrame(harness, input, buffer, length)
+    }
+    for _ in 0 ..< 3 { step(harness, th.pointerAt({500, 500}), buffer[:], &length) }
+    id: ui.Id = ui.UiIdPath("Notes")
+    state: ^ui.WidgetState = ui.stateFind(&harness.ctx, id)
+    harness.ctx.focus = id
+    state.anchor, state.cursor = 0, 3
+    for _ in 0 ..< 3 { step(harness, th.pointerAt({500, 500}), buffer[:], &length) }
+    grips: ^ui.TouchGrips = &harness.ctx.grips
+    testing.expect(t, grips.handle_shown[0] && grips.handle_shown[1], "both ends of the selection have a handle")
+    grip: ui.Vec2 = grips.handle_at[1]
+    step(harness, th.pointerAt(grip, true, true), buffer[:], &length)
+    testing.expect_value(t, grips.grab, 2)
+    for i in 1 ..= 10 { step(harness, th.pointerAt(grip + {f32(i) * 6, 0}, true), buffer[:], &length) }
+    step(harness, th.pointerAt(grip + {60, 0}, false, false, true), buffer[:], &length)
+    testing.expect_value(t, state.anchor, 0)
+    testing.expect(t, state.cursor > 3, "the end followed the finger along the row")
+}
