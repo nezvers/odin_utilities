@@ -46,6 +46,7 @@ State :: struct {
     source_count: [MAX_FONTS]int,
     sized: [MAX_FONTS][SIZED_FONTS]SizedFont,
     sized_count: [MAX_FONTS]int,
+    late: [MAX_FONTS]font_raylib.LateGlyphs,        // the glyphs of the characters outside of the range of a font, made when a text has them
     last_mouse: kit.Vec2,
     zoom: f32,                      // of the camera in use, 0 without one: text is made for the size it ends up at
     view_target: kit.Vec2,          // and what it looks at, to put glyphs on whole screen pixels
@@ -156,12 +157,14 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             state: ^State = cast(^State)backend.state
             if u32(font) == 0 || u32(font) > state.font_count || !state.font_used[font] { return }
             rl.UnloadFont(state.fonts[font])
+            when kit.DEMO_VECTOR_TEXT != "" { font_raylib.TextSystemRemoveFace(&state.vector_text, int(font) - 1) }
             state.fonts[font] = {}
             state.font_used[font] = false
             state.source_ok[font] = false
             // the copies of the font at other sizes belong to the slot: the next font in it must not draw with them
             for i in 0 ..< state.sized_count[font] { rl.UnloadFont(state.sized[font][i].font) }
             state.sized_count[font] = 0
+            font_raylib.LateGlyphsUnload(&state.late[font])
         },
         measure_text_font = proc(backend: ^kit.Backend, font: kit.Font, text: string, size: f32) -> kit.Vec2 {
             state: ^State = cast(^State)backend.state
@@ -449,6 +452,8 @@ drawText :: proc(state: ^State, font_id: kit.Font, text: string, position: kit.V
     }
     source: ^font.Font = &state.sources[id]
     em: f32 = emPixels(source, size)
+    first, last: int = state.source_first[id], state.source_first[id] + state.source_count[id]
+    late: ^font_raylib.LateSize = font_raylib.LateGlyphsReserve(&state.late[id], source, text, first, last - first, sized.baseSize)
     x: f32 = position.x
     for character in text {
         if character < 32 { continue }
@@ -460,7 +465,10 @@ drawText :: proc(state: ^State, font_id: kit.Font, text: string, position: kit.V
             place = {math.round((x - state.view_target.x) * state.zoom), math.round((position.y - state.view_target.y) * state.zoom)} / state.zoom + state.view_target
             drawn = f32(sized.baseSize) / state.zoom
         }
-        rl.DrawTextCodepoint(sized, character, place, drawn, rl.Color(color))
+        listed: bool = int(character) >= first && int(character) < last
+        if late == nil || listed || !font_raylib.LateGlyphDraw(&state.late[id], late, character, place, drawn, rl.Color(color)) {
+            rl.DrawTextCodepoint(sized, character, place, drawn, rl.Color(color))
+        }
         x += font.FontAdvance(source, font.FontGlyph(source, character)) * em
     }
 }

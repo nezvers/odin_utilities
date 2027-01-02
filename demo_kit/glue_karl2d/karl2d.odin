@@ -181,6 +181,7 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             state: ^State = cast(^State)backend.state
             if u32(font) == 0 || u32(font) > state.font_count || !state.font_used[font] { return }
             karl2d.destroy_font(state.fonts[font])
+            when kit.DEMO_VECTOR_TEXT != "" { font_karl2d.TextSystemRemoveFace(&state.vector_text, int(font)) }
             state.fonts[font] = {}
             state.font_used[font] = false
         },

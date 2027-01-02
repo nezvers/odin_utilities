@@ -17,6 +17,7 @@ Vector fonts from outlines, two GPU methods (`Method` = `.SLUG` or `.SCANLINE`).
 
 ## Text layout
 - `glyph.odin`: `GlyphInstance`, `EmitGlyph`, `EmitRect`. `layout.odin`: `TextQuads` (six vertices per glyph with slot and palette index), `TextOptions` (rotation, snap, wrap), `TextMeasure`.
+- `fallback.odin`: `FontCover` (24 bytes: character map and heights), `FallbackNeeded`, `FallbackNext`: a text in two fonts, draws nothing. `glue_raylib/late_glyphs.odin`: glyphs of raylib bitmap fonts made when a text has the character (used by `demo_kit` and `immediate_ui` glues).
 - `rich.odin`: `RichParse`, `RichLayout(&rich, &atlas.faces, ...)`, `RichDraw`: BBCode-like tags and effects; bold/italic faces via `AtlasAddFace`, struck/slanted when a face is missing.
 - `ascii_cache.odin`: ASCII tables (`ascii_glyph`, `ascii_advance`, `ascii_kern`) made on first use; a `Font` is 34 KB bigger, kerning rows are written when first used: call `FontKerningWarm` before sharing a font between threads. Layout loops read characters with `fontNext` (ASCII fast path, else `simd_utils.Utf8Next`) and use `fontMetrics`/`fontPairKerning`, never `utf8.decode_rune_in_string`. `tool/measure_bench`.
 

@@ -77,6 +77,13 @@ AtlasAddFace :: proc(atlas: ^Atlas, index: int, font: ^Font, slots: []i32) -> bo
     return true
 }
 
+// Takes a face away: its place is free for another font, and its slots are the caller's again. What was baked of it stays in the texture until the atlas is cleared.
+AtlasRemoveFace :: proc(atlas: ^Atlas, index: int) {
+    if index < 1 || index >= ATLAS_FACES { return }
+    atlas.faces[index] = nil
+    atlas.face_slots[index] = nil
+}
+
 // The font of a face (the regular one when the face is not there)
 AtlasFace :: proc(atlas: ^Atlas, face: int) -> ^Font {
     if face > 0 && face < ATLAS_FACES && atlas.faces[face] != nil { return atlas.faces[face] }

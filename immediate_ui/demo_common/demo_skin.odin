@@ -3,7 +3,7 @@
 package demo_common
 
 // A skin with fonts (immediate_ui/default_style/skin.odin): the script names a font file for the regular and the strong face, reads the files and tells the kit to draw in them, then names none and the built in
-// fonts come back. The pictures are the same page in both looks.
+// fonts come back. The pictures are the same page in both looks. The line in Thai and Georgian is in no built in font: a skin that names a fallback font shows it (`skin_fallback`).
 
 import ui ".."
 import ui_default "../default_style"
@@ -27,7 +27,12 @@ State :: struct {
     bytes: ui_default.SkinFontBytes,
     value: f32,
     on: bool,
+    width_before: f32,      // of a Thai word in the built in font (its missing glyphs)
+    scripts: bool,          // the page with the other scripts
 }
+
+// Inter has neither script, pixellocale has both
+SCRIPTS :: "Thai ทดลอง, Georgian ქართული, math ∑ → ✓"
 
 state: State
 
@@ -46,6 +51,16 @@ finit :: proc(ctx: ^kit.Context) {
 draw :: proc(ctx: ^kit.Context) {
     ui_demo_begin(&state.app, ctx)
     c: ^ui.Context = &state.app.ctx
+    if state.scripts {
+        if ui.UiPanel(c, "scripts", {size = {ui.Fit(), ui.Fit()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(12), gap = 8}) {
+            ui.UiTitle(c, "ทดลอง in a title")
+            ui.UiLabel(c, SCRIPTS)
+            ui.UiLabelDim(c, "only latin letters")
+            ui.UiButton(c, "ქართული button")
+        }
+        ui_demo_end(&state.app)
+        return
+    }
     if ui.UiPanel(c, "skin", {size = {ui.Fixed(420), ui.Fixed(230)}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(12), gap = 8}) {
         ui.UiTitle(c, "A page in a skin")
         ui.UiLabel(c, "The quick brown fox jumps over the lazy dog 0123456789", .WORDS)
@@ -98,4 +113,23 @@ script: []kit.Step = {
         return state.bytes[.REGULAR] == nil && state.bytes[.STRONG] == nil
     }, "no file and a missing file: the built in fonts"),
     kit.Wait(4),
+    // another script: the characters the faces lack come from the fallback font, in a label, a title and a button, and the boxes are as wide as the text
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.scripts = true
+        ui_default.SkinFontSet(&state.fonts, .STRONG, "")
+        ui_default.SkinFontSet(&state.fonts, .FALLBACK, "pixellocale-v-1-4.ttf")
+        before: f32 = state.app.painter.measure_text(&state.app.painter, "ทดลอง", 16).x
+        use()
+        state.width_before = before
+        return state.bytes[.FALLBACK] != nil && state.bytes[.REGULAR] == nil
+    }, "the file of the fallback font was read"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        painter: ^ui_default.Painter = &state.app.painter
+        whole: f32 = painter.measure_text(painter, "a ทดลอง b", 16).x
+        parts: f32 = painter.measure_text(painter, "a ", 16).x + painter.measure_text(painter, "ทดลอง", 16).x + painter.measure_text(painter, " b", 16).x
+        return abs(whole - parts) < 0.01 && painter.measure_text(painter, "ทดลอง", 16).x != state.width_before
+    }, "a text in two fonts is as wide as its parts, and the Thai is measured in the fallback font"),
+    kit.Capture("skin_fallback"),
+    kit.Wait(2),
 }
