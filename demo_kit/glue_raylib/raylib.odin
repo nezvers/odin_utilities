@@ -391,7 +391,7 @@ face :: proc(state: ^State, font: kit.Font) -> rl.Font {
 // raylib makes one bitmap of each font at the size it is loaded in and scales it: smaller text is a blurred copy, and its advances are whole pixels of the loading size,
 // so the letters crowd or drift apart. Karl2D makes the glyphs at the size they are drawn at and moves the pen by the exact advance. The same here: the glyphs of a size
 // are made once from the file (a cache of SIZED_FONTS sizes per font), each one is drawn on a whole pixel, and the pen moves by the advance of the file in em units, so
-// that the text measures the same at every size and the layout of the two frameworks agrees. Kerning pairs are not applied (the measure and the drawing agree).
+// that the text measures the same at every size and the layout of the two frameworks agrees. Pairs of letters are moved together as the font says ("AV"), as Karl2D does.
 
 // The font of `id` made for text of `size` pixels (the whole pixels are the size it is loaded in). False when there is no file or no room: the caller draws with the
 // atlas of the loading size then.
@@ -431,9 +431,11 @@ measureText :: proc(state: ^State, font_id: kit.Font, text: string, size: f32) -
     source: ^font.Font = &state.sources[id]
     em: f32 = emPixels(source, size)
     width: f32
+    pen: font.FontPen
     for character in text {
         if character < 32 { continue }
-        width += font.FontAdvance(source, font.FontGlyph(source, character)) * em
+        kerning, advance := font.FontPenStep(source, &pen, character)
+        width += (kerning + advance) * em
     }
     return {width, size}
 }
@@ -455,8 +457,11 @@ drawText :: proc(state: ^State, font_id: kit.Font, text: string, position: kit.V
     first, last: int = state.source_first[id], state.source_first[id] + state.source_count[id]
     late: ^font_raylib.LateSize = font_raylib.LateGlyphsReserve(&state.late[id], source, text, first, last - first, sized.baseSize)
     x: f32 = position.x
+    pen: font.FontPen
     for character in text {
         if character < 32 { continue }
+        kerning, advance := font.FontPenStep(source, &pen, character)
+        x += kerning * em
         // a whole pixel for the glyph, the exact advance for the pen: the glyph is sharp and the spacing does not drift
         place: kit.Vec2 = {math.round(x), math.round(position.y)}
         drawn: f32 = size
@@ -469,7 +474,7 @@ drawText :: proc(state: ^State, font_id: kit.Font, text: string, position: kit.V
         if late == nil || listed || !font_raylib.LateGlyphDraw(&state.late[id], late, character, place, drawn, rl.Color(color)) {
             rl.DrawTextCodepoint(sized, character, place, drawn, rl.Color(color))
         }
-        x += font.FontAdvance(source, font.FontGlyph(source, character)) * em
+        x += advance * em
     }
 }
 
