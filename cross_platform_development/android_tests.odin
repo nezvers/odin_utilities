@@ -47,6 +47,7 @@ AndroidLink :: proc(tools: []Tool, dir: string, serial := "") -> (link: Termux_L
     if problem != "" { return }
     if device.state != .READY { return {}, device, AndroidAdvice(device.state) }
     if problem = TermuxForward(adb, device.serial); problem != "" { return }
+    TermuxKeyMigrate(dir, TermuxOldKeyFolder())
     dumpsys, _ := AndroidRun(adb, device.serial, "shell", "dumpsys", "package", "com.termux")
     user: string = TermuxUserName(dumpsys)
     if user == "" { return {}, device, "Termux is not on the phone: odin run tool/cross_dev -- android termux-setup" }

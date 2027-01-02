@@ -33,6 +33,28 @@ TermuxHostsPath :: proc(dir: string) -> string {
     return fmt.tprintf("%s/android/known_hosts", dir)
 }
 
+// The folder the keys were kept in before the tools went to the compilers folder (2027-01-01): the per user cache. The phone trusts the key pair made there, so a run that looks for
+// it in the new place finds nothing and ssh answers "Permission denied" (shown as "Termux does not answer").
+TermuxOldKeyFolder :: proc() -> string {
+    base, error := os.user_cache_dir(context.temp_allocator)
+    if error != nil { return "" }
+    return fmt.tprintf("%s/odin_utilities/cross_dev/android", base)
+}
+
+// Brings the key pair and the known hosts of the old place (`old_folder`) to `dir` when `dir` has no key yet. true when something was copied.
+TermuxKeyMigrate :: proc(dir, old_folder: string) -> bool {
+    if old_folder == "" || os.exists(TermuxKeyPath(dir)) || !os.exists(fmt.tprintf("%s/id_ed25519", old_folder)) { return false }
+    folder: string = fmt.tprintf("%s/android", dir)
+    if !os.exists(folder) && os.make_directory_all(folder) != nil && !os.exists(folder) { return false }
+    copied: bool
+    for name in ([]string{"id_ed25519", "id_ed25519.pub", "known_hosts"}) {
+        data, error := os.read_entire_file(fmt.tprintf("%s/%s", old_folder, name), context.temp_allocator)
+        if error != nil { continue }
+        if os.write_entire_file(fmt.tprintf("%s/%s", folder, name), data) == nil { copied = true }
+    }
+    return copied
+}
+
 // `u0_a<n>` from the text of `dumpsys package com.termux` ("userId=10289"), "" when it is not there
 TermuxUserName :: proc(dumpsys: string) -> string {
     at: int = strings.index(dumpsys, "userId=")
@@ -70,13 +92,14 @@ TermuxType :: proc(adb, serial, line: string) -> string {
     return ""
 }
 
-// The ssh and scp options of one phone: key, own host key file, no questions, port
+// The ssh and scp options of one phone: key, own host key file, no questions, port. `-4`: adb forwards on 127.0.0.1 only, and Windows ssh takes `localhost` as ::1 first and stops at the
+// refusal ("banner exchange: Connection to UNKNOWN port -1") instead of trying the next address.
 TermuxOptions :: proc(link: Termux_Link, scp: bool) -> []string {
     options: [dynamic]string
     options.allocator = context.temp_allocator
     append(&options,
         "-i", TermuxKeyPath(link.dir), "-o", fmt.tprintf("UserKnownHostsFile=%s", TermuxHostsPath(link.dir)), "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-P" if scp else "-p", fmt.tprintf("%d", TERMUX_SSH_PORT),
+        "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-4", "-P" if scp else "-p", fmt.tprintf("%d", TERMUX_SSH_PORT),
     )
     return options[:]
 }
@@ -246,5 +269,24 @@ test_termux_pieces :: proc(t: ^testing.T) {
     boot: string = TermuxBootScript()
     testing.expect(t, strings.has_prefix(boot, "#!") && strings.contains(boot, "termux-wake-lock") && strings.contains(boot, "sshd"))
     link: Termux_Link = {dir = "d"}
-    testing.expect_value(t, strings.join(TermuxOptions(link, true), " ", context.temp_allocator), "-i d/android/id_ed25519 -o UserKnownHostsFile=d/android/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10 -P 8022")
+    testing.expect_value(t, strings.join(TermuxOptions(link, true), " ", context.temp_allocator), "-i d/android/id_ed25519 -o UserKnownHostsFile=d/android/known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10 -4 -P 8022")
+}
+
+@(test)
+test_a_key_of_the_old_place_is_brought_to_the_new_one :: proc(t: ^testing.T) {
+    root: string = fmt.tprintf("%s/cross_dev_key_migrate_%d", temp_dir(), os.get_pid())
+    defer os.remove_all(root)
+    old: string = fmt.tprintf("%s/old", root)
+    fresh: string = fmt.tprintf("%s/new", root)
+    testing.expect(t, os.make_directory_all(old) == nil || os.exists(old))
+    testing.expect(t, os.make_directory_all(fresh) == nil || os.exists(fresh))
+    testing.expect(t, !TermuxKeyMigrate(fresh, old), "nothing to bring when the old place has no key")
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/id_ed25519", old), "secret") == nil)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/known_hosts", old), "host") == nil)
+    testing.expect(t, TermuxKeyMigrate(fresh, old))
+    data, error := os.read_entire_file(TermuxKeyPath(fresh), context.temp_allocator)
+    testing.expect(t, error == nil && string(data) == "secret")
+    testing.expect(t, os.exists(TermuxHostsPath(fresh)))
+    testing.expect(t, os.write_entire_file(TermuxKeyPath(fresh), "mine") == nil)
+    testing.expect(t, !TermuxKeyMigrate(fresh, old), "a key that is there stays")
 }
