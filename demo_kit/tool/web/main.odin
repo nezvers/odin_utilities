@@ -7,7 +7,7 @@
 //   odin run demo_kit/tool/web -- --goldens            (the first screen of the pages of PICTURED has to look as the stored picture; --update-golden writes them)
 //   odin run demo_kit/tool/web -- meshoptimizer --chooser [--browser firefox]   (clicks the open button of a page in a browser and answers its file chooser; CHOOSERS)
 //   odin run demo_kit/tool/web -- --all --pictures web_demos/pictures      (checks, and saves <folder>/<library>.png of each page to look at)
-//   odin run demo_kit/tool/web -- --all --phone                         (loads each page in Firefox on the Android phone over the cable: it has to start and draw at least half of what phone_pages.txt stores; --update-phone writes that file; --scripts plays the scripts of every demo of the page on the phone; --touch also taps the demo menu of the page with a finger event and wants the list to open and the demo to change)
+//   odin run demo_kit/tool/web -- --all --phone                         (loads each page in Firefox on the Android phone over the cable: it has to start and draw at least half of what phone_pages.txt stores; --update-phone writes that file; --scripts plays the scripts of every demo of the page on the phone; --touch also taps the demo menu of the page with a finger event and wants the list to open and the demo to change; a page that passed and was built the same is not loaded again, --again loads it anyway)
 //
 // The desktop demo (demo_karl2d) runs its own loop, which a page cannot: this writes the small package with init, step and shutdown that web_build
 // needs into web_demos/<library>/ (git ignored) and builds it; the page is web_demos/<library>/bin/web, serve it with `odin run web_file_server/tool -- <that folder> --open`.
@@ -22,6 +22,7 @@
 package main
 
 import "core:fmt"
+import "core:hash"
 import "core:os"
 import "core:path/slashpath"
 import "core:slice"
@@ -72,7 +73,7 @@ main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     libraries: [dynamic]string
     odin_arguments: [dynamic]string
-    all, list, check, scripts, goldens, update_golden, chooser, phone, update_phone, touch: bool
+    all, list, check, scripts, goldens, update_golden, chooser, phone, update_phone, touch, again: bool
     browser: Maybe(browser_drive.Browser)
     pictures: string
     arguments: []string = os.args[1:]
@@ -86,6 +87,7 @@ main :: proc() {
         case "--phone": phone = true
         case "--touch": phone, touch = true, true
         case "--update-phone": phone, update_phone = true, true
+        case "--again": again = true
         case "--goldens": goldens, check = true, true
         case "--update-golden": goldens, check, update_golden = true, true, true
         case "--pictures":
@@ -187,13 +189,24 @@ main :: proc() {
             other_demo: bool
             for argument in odin_arguments { if strings.has_prefix(argument, "-define:DEMO_FIRST=") { other_demo = true } }
             if update_phone || other_demo { stored = {} } else { stored.share *= PHONE_SHARE_KEPT }
-            ok, report, share := cross.AndroidPageCheck(phone_link.adb, phone_device, web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory, stored = stored, touch = touch)
-            if ok {
-                fmt.printfln("ok   %-20s phone: %s", library, report)
-                if !other_demo { phoneShareSet(&phone_shares, flat_name, share) }
+            page_folder: string = web_build.WebBuildGetPaths(config, context.temp_allocator).output_directory
+            // the page as built, the phone and what it is held to are the same as at the last pass: loading it again would say the same (`--again` loads it anyway)
+            pass_key: string = pagePassKey(page_folder, phone_device.serial, touch, stored)
+            pass_file: string = fmt.tprintf("%s/phone.passed", config.source_directory)
+            kept: bool = !again && !update_phone && pagePassRead(pass_file, pass_key)
+            if kept {
+                fmt.printfln("ok   %-20s phone: unchanged since it passed on this phone (not loaded; --again loads it)", library)
             } else {
-                fmt.printfln("FAIL %-20s phone: %s", library, report)
-                failures += 1
+                ok, report, share := cross.AndroidPageCheck(phone_link.adb, phone_device, page_folder, stored = stored, touch = touch)
+                if ok {
+                    fmt.printfln("ok   %-20s phone: %s", library, report)
+                    if !other_demo { phoneShareSet(&phone_shares, flat_name, share) }
+                    pagePassWrite(pass_file, pass_key, true)
+                } else {
+                    fmt.printfln("FAIL %-20s phone: %s", library, report)
+                    pagePassWrite(pass_file, pass_key, false)
+                    failures += 1
+                }
             }
             if !check { continue }
         }
@@ -495,6 +508,42 @@ installs_takes_a_bare_call_only :: proc(t: ^testing.T) {
     testing.expect(t, !installs("()"))
 }
 
+// --- a page that passed on the phone is not loaded again while nothing changed: the key is the content of every file of the built page (the wasm, the scripts, the html), the phone, the touch
+// check and the values the page is held to. The file lives in the git ignored folder of the page's host package. Firefox on the phone is not in it: `--again` after updating it. ---
+pagePassKey :: proc(folder, serial: string, touch: bool, stored: cross.Page_Baseline) -> string {
+    state: u64 = 0xcbf29ce484222325
+    pageHash(&state, folder, "", 0)
+    return fmt.tprintf("%x|%s|%v|%v %x %v", state, serial, touch, stored.share, stored.cells, stored.frame_ms)
+}
+
+pageHash :: proc(state: ^u64, path, shown: string, depth: int) {
+    entries, error := os.read_all_directory_by_path(path, context.temp_allocator)
+    if error != nil || depth > 6 { return }
+    names: [dynamic]string
+    names.allocator = context.temp_allocator
+    for entry in entries { append(&names, entry.name) }
+    slice.sort(names[:])
+    for name in names {
+        full: string = fmt.tprintf("%s/%s", path, name)
+        label: string = fmt.tprintf("%s/%s", shown, name)
+        state^ = hash.fnv64a(transmute([]byte)label, state^)
+        if os.is_directory(full) {
+            pageHash(state, full, label, depth + 1)
+        } else if data, read_error := os.read_entire_file(full, context.temp_allocator); read_error == nil {
+            state^ = hash.fnv64a(data, state^)
+        }
+    }
+}
+
+pagePassRead :: proc(file, key: string) -> bool {
+    data, error := os.read_entire_file(file, context.temp_allocator)
+    return error == nil && strings.trim_space(string(data)) == key
+}
+
+pagePassWrite :: proc(file, key: string, passed: bool) {
+    if passed { _ = os.write_entire_file(file, key) } else { os.remove(file) }
+}
+
 // --- the phone: what a page drew when it was last stored (phone_pages.txt: `<page folder name> <share of the page area that is not background> <hex mask of the 8 x 8 cells that hold ink>`) ---
 
 PHONE_PAGES :: #load("phone_pages.txt", string)
@@ -557,4 +606,26 @@ test_the_stored_shares_are_read_and_replaced :: proc(t: ^testing.T) {
     testing.expect_value(t, len(shares), 1)
     testing.expect_value(t, phoneShareOf(shares[:], "tilemap"), cross.Page_Baseline{0.2, 0xf0, 12.5})
     testing.expect_value(t, phoneShareOf(shares[:], "other"), cross.Page_Baseline{})
+}
+
+@(test)
+test_a_pass_is_kept_only_for_the_same_page :: proc(t: ^testing.T) {
+    folder: string = fmt.tprintf("%s/web_pass_test_%d", os.get_env("TEMP", context.temp_allocator) if os.get_env("TEMP", context.temp_allocator) != "" else "/tmp", os.get_pid())
+    testing.expect(t, os.make_directory_all(folder) == nil || os.exists(folder))
+    defer os.remove_all(folder)
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/a.wasm", folder), "one") == nil)
+    stored: cross.Page_Baseline = {0.2, 0xf0, 12.5}
+    key: string = pagePassKey(folder, "phone", false, stored)
+    file: string = fmt.tprintf("%s.passed", folder)
+    defer os.remove(file)
+    testing.expect(t, !pagePassRead(file, key), "nothing passed yet")
+    pagePassWrite(file, key, true)
+    testing.expect(t, pagePassRead(file, key))
+    testing.expect(t, pagePassRead(file, pagePassKey(folder, "phone", false, stored)), "the pass file is beside the page, not in it")
+    testing.expect(t, !pagePassRead(file, pagePassKey(folder, "other phone", false, stored)))
+    testing.expect(t, !pagePassRead(file, pagePassKey(folder, "phone", true, stored)), "the touch check is another check")
+    testing.expect(t, os.write_entire_file(fmt.tprintf("%s/a.wasm", folder), "two") == nil)
+    testing.expect(t, !pagePassRead(file, pagePassKey(folder, "phone", false, stored)), "another build")
+    pagePassWrite(file, key, false)
+    testing.expect(t, !pagePassRead(file, key))
 }

@@ -223,7 +223,7 @@ androidWebList :: proc() -> []string {
 
 // The web page of the demo of a library, built here and loaded in Firefox on the phone: it has to start and draw at least half of what `demo_kit/tool/web/phone_pages.txt` stores
 // (`demo_kit/tool/web -- <library> --phone` does it; this runs it). A library without a web demo is not part of this step, and without Firefox on the phone it is unchecked.
-androidPlayWebDemo :: proc(link: cross.Termux_Link, dir: string, web_list: ^[]string, firefox: ^int) -> (passed, failed, unchecked: int) {
+androidPlayWebDemo :: proc(link: cross.Termux_Link, dir: string, web_list: ^[]string, firefox: ^int, again := false) -> (passed, failed, unchecked: int) {
     library: string = strings.trim_suffix(dir, "/demo_common")
     if web_list^ == nil { web_list^ = androidWebList() }
     listed: bool
@@ -239,6 +239,7 @@ androidPlayWebDemo :: proc(link: cross.Termux_Link, dir: string, web_list: ^[]st
     command: [dynamic]string
     command.allocator = context.temp_allocator
     append(&command, "odin", "run", "demo_kit/tool/web", "--", library, "--phone")
+    if again { append(&command, "--again") }
     // a page that has a finger test of its own starts with that demo and gets the touch checks (swipe over a list, drag, the demo menu): immediate_ui has the `touch` demo
     if library == "immediate_ui" { append(&command, "--touch", "-define:DEMO_FIRST=touch") }
     code, output, err := runToFile({command = command[:]}, "android_web_page.txt")
@@ -300,7 +301,7 @@ androidRun :: proc(order: []string, packages: map[string]^Package, serial: strin
                 ok, bad, skipped = androidPlayApk(link, device, dir, karl2d, full)
                 passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             }
-            ok, bad, skipped = androidPlayWebDemo(link, dir, &web_list, &firefox)
+            ok, bad, skipped = androidPlayWebDemo(link, dir, &web_list, &firefox, again)
             passed, failures, unchecked = passed + ok, failures + bad, unchecked + skipped
             continue
         }
