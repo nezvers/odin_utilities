@@ -5,6 +5,7 @@
 Run from this folder (`cd compute_shaders`).
 
 ```
+odin run tool/fetch                  # Linux and macOS: the prebuilt wgpu-native library into the Odin installation (Windows ships it); on an older glibc also `odin run tool/elf_version -- <program>`
 odin test . -strict-style -vet       # the kernels on this machine's GPU against their CPU references (SKIPPED without an adapter)
 odin run tool/references             # clones the reference sources into odin_utilities/references (shallow, sparse; -- --list says what; -- --update pulls)
 ```
@@ -21,6 +22,7 @@ and latency both count: a network wants sustained speed, an audio block wants a 
 | `sort.odin` | stable radix sort of u32 key and value pairs (4 bit digits, tile count, scan of the counts, scatter) and its CPU reference |
 | `timing.odin`, `tool/measure` | GPU timestamps, wall and GPU statistics per run, the `[MEASURE]` report; the tool times the primitives (`odin run tool/measure -o:speed`) |
 | `realtime.odin` | the real time mode: a job every block period, deadline misses counted, optional keep warm work |
+| `tool/fetch` | downloads the prebuilt wgpu-native library for this system into the Odin installation (size and SHA-256 checked) |
 | `tool/elf_version` | patches the glibc version a program asks of libm (the prebuilt Linux wgpu-native on an older glibc) |
 | `fft.odin` | complex FFT of 2 to 2 048 points, a batch at a time, in workgroup memory, with its weight packing (f32 or f16) and f64 CPU reference |
 | `matmul.odin` | matrix multiply C = act(A * B + bias), row major f32, 64 x 64 tiles, bias and Relu, Gelu or Tanh fused, with its weight packing (f32 or f16) and f64 CPU reference |
