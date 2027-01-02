@@ -55,6 +55,7 @@ webPages :: proc() -> []string {
 // One check per page, so that a failed line names its page
 runPageScripts :: proc(run_all: ^BrowserRun) {
     for library in pageScriptLibraries(run_all.changed, run_all.all) {
+        if !os.exists(library) { fmt.printfln("skip browser scripts %s: %s is not checked out", library, library); continue }
         if !runBrowserCheck(fmt.tprintf("scripts %s", library), {"odin", "run", "demo_kit/tool/web", "--", library, "--scripts"}, "") { run_all.failures += 1 }
     }
 }
