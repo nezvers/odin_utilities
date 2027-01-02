@@ -148,7 +148,7 @@ A host is built once per library and its seeds run beside each other (`--jobs`).
 (`odin run <lib>/demo_raylib -define:DEMO_TEST=true -define:DEMO_CAPTURE=true`), so `odin test` and normal runs ignore it.
 - A capture uses up no frame: input steps behind it (a tap, a click) are in the captured picture. Put `kit.Wait(1)` between them.
 - No golden image yet: the frame is written as the golden (look at it, commit it). Otherwise a pixel differs above `-define:DEMO_CAPTURE_TOLERANCE=8`
-  per channel, and the step fails when more than 0.2 percent of the pixels differ; the frame is saved as `<name>.actual.png` (git ignored) next to the golden.
+  per channel, and the step fails when more than 0.2 percent of the pixels differ, or when one small spot changed clearly (more than 44 of the 64 pixels of a square of 8 x 8 are off by more than 64; the message says where, `-define:DEMO_CAPTURE_SPOT_MAX=64` turns it off); the frame is saved as `<name>.actual.png` (git ignored) next to the golden.
 - `-define:DEMO_CAPTURE_UPDATE=true` replaces the golden images with the current frames (all of them: restore the files that did not change before committing).
 - **`odin run tool/captures`** runs the screenshot tests of every library that has `Capture` steps, in a window, two libraries side by side (`-- --jobs 1`: one at a time), and prints one line per library and framework when a library is done
   (`ui  raylib  12 compared, 0 new, 0 failed`, then a line per changed picture with the pixel count and the path of the `.actual.png`). `-- ui reports` limits it to those libraries, `-- --karl2d` runs the

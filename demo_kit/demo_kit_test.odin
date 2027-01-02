@@ -271,6 +271,50 @@ test_png_round_trip_and_image_difference :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_a_small_spot_that_changed_clearly_fails_a_picture_and_a_moved_line_does_not :: proc(t: ^testing.T) {
+    width, height: int = 203, 101                   // neither is a multiple of the square
+    golden: []u8 = make([]u8, width * height * 4)
+    defer delete(golden)
+    picture: []u8 = make([]u8, len(golden))
+    defer delete(picture)
+    paint :: proc(picture: []u8, width: int, x0, y0, x1, y1: int, value: u8) {
+        for y in y0 ..< y1 {
+            for x in x0 ..< x1 { picture[(y * width + x) * 4 + 1] = value }
+        }
+    }
+    MAX_BAD :: f32(0.01)                            // about 205 pixels: none of the changes below reaches it
+    defer free_all(context.temp_allocator)
+
+    // a filled square
+    paint(picture, width, 50, 30, 58, 38, 200)
+    difference: CaptureDifference = captureDifference(picture, golden, width, height, nil, MAX_BAD)
+    testing.expect(t, difference.bad, "a spot of 8 x 8 pixels")
+    testing.expect_value(t, difference.different, 64)
+    testing.expect_value(t, [3]int{difference.spot, difference.spot_x, difference.spot_y}, [3]int{64, 50, 30})
+    testing.expect(t, captureSpotText(difference) != "")
+
+    // the same square a little lighter: under the tolerance of a spot
+    paint(picture, width, 50, 30, 58, 38, 60)
+    testing.expect(t, !captureDifference(picture, golden, width, height, nil, MAX_BAD).bad, "a faint change")
+
+    // a line that rounds to the next pixel: two rows change, all along the picture's width
+    paint(picture, width, 50, 30, 58, 38, 0)
+    paint(picture, width, 10, 60, 110, 62, 255)
+    difference = captureDifference(picture, golden, width, height, nil, MAX_BAD)
+    testing.expect_value(t, difference.spot, 16)
+    testing.expect(t, !difference.bad, "a moved line")
+    testing.expect_value(t, captureSpotText(difference), "")
+
+    // the last pixels of a picture count as well
+    paint(picture, width, 10, 60, 110, 62, 0)
+    paint(picture, width, width - 7, height - 7, width, height, 255)
+    pixels, x, y := ImageSpot(picture, golden, width, height)
+    testing.expect_value(t, pixels, 49)
+    testing.expect_value(t, x, 195)
+    testing.expect_value(t, y, 93)
+}
+
+@(test)
 test_capture_is_skipped_on_the_headless_backend :: proc(t: ^testing.T) {
     state: HeadlessState
     backend: Backend
