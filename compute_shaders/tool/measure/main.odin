@@ -22,6 +22,7 @@ main :: proc() {
     network := false
     recurrent := false
     norm := false
+    attention := false
     any_case := false
     i := 1
     for i < len(os.args) {
@@ -43,6 +44,7 @@ main :: proc() {
         case "network": network, any_case = true, true
         case "recurrent": recurrent, any_case = true, true
         case "norm": norm, any_case = true, true
+        case "attention": attention, any_case = true, true
         case:
             fmt.eprintln("usage: measure [--runs N] [--sizes a,b,c] [reduce] [scan] [sort]")
             os.exit(2)
@@ -50,7 +52,7 @@ main :: proc() {
         i += 1
     }
     if !any_case { want = {true, true, true} }
-    if (realtime || throughput || matmul || network || recurrent || norm) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
+    if (realtime || throughput || matmul || network || recurrent || norm || attention) && !want[0] && !want[1] && !want[2] { sizes = sizes[:0] }
 
     d: compute.Device
     if !compute.DeviceInit(&d) {
@@ -70,6 +72,7 @@ main :: proc() {
     if throughput { measureThroughput(&d, p, sk, runs) }
     if recurrent { measureRecurrent(&d, &timer, timed, runs); measureLstm(&d, &timer, timed, runs) }
     if norm { measureNorm(&d, &timer, timed, runs) }
+    if attention { measureAttention(&d, &timer, timed, runs) }
     if network { measureNetwork(&d, &timer, timed, runs) }
     if matmul { measureMatmul(&d, &timer, timed, runs); measureMatmulVariants(&d, &timer, timed, runs); measureGemv(&d, &timer, timed, runs) }
     wall := make([]f64, runs)
@@ -688,6 +691,45 @@ measureMatmulVariants :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: 
         fmt.printfln("[MEASURE] matmul variant %s %d x %d x %d: %s %.4f ms = %.0f GFLOP/s", cs.name, cs.m, cs.n, cs.kk, timed ? "GPU" : "wall", ms, flops / ms / 1e6)
         compute.MatmulFinit(&mm)
         compute.BufferFinit(&a); compute.BufferFinit(&b); compute.BufferFinit(&bias); compute.BufferFinit(&c)
+        delete(host)
+    }
+}
+
+// Attention for several heads in one graph (Q K^T, softmax, times V). GFLOP/s counts the two products (4 heads tokens^2 dim); the softmax passes over
+// the scores are why it is under the matmul's rate.
+measureAttention :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: bool, runs: int) {
+    k: compute.AttentionKernel
+    assert(compute.AttentionKernelInit(d, &k))
+    defer compute.AttentionKernelFinit(&k)
+    Shape :: struct { heads, tokens, dim: int }
+    shapes := []Shape{{1, 64, 64}, {8, 64, 64}, {8, 128, 64}, {16, 256, 64}, {16, 512, 64}, {8, 1024, 64}, {12, 512, 64}, {4, 2048, 64}}
+    wall, gpu := make([]f64, runs), make([]f64, runs)
+    defer { delete(wall); delete(gpu) }
+    for sh in shapes {
+        n := sh.heads * sh.tokens * sh.dim
+        q, _ := compute.BufferInit(d, u64(n) * 4)
+        kb, _ := compute.BufferInit(d, u64(n) * 4)
+        v, _ := compute.BufferInit(d, u64(n) * 4)
+        out, _ := compute.BufferInit(d, u64(n) * 4)
+        host := make([]f32, n)
+        x: u32 = 88172645
+        for &e in host { x ~= x << 13; x ~= x >> 17; x ~= x << 5; e = f32(x % 2001) / 1000 - 1 }
+        compute.BufferWriteSlice(d, q, 0, host)
+        compute.BufferWriteSlice(d, kb, 0, host)
+        compute.BufferWriteSlice(d, v, 0, host)
+        at: compute.Attention
+        assert(compute.AttentionInit(d, &at, k, q, kb, v, out, sh.heads, sh.tokens, sh.dim))
+        steps: [compute.ATTENTION_STEPS]compute.Step
+        g: compute.Graph
+        compute.GraphInit(&g, steps[:])
+        assert(compute.AttentionAdd(&g, at))
+        compute.MeasureGraph(d, g, timed ? timer : nil, 10, wall, gpu)
+        ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
+        ms := timed ? gs.median : ws.median
+        flops := 4 * f64(sh.heads) * f64(sh.tokens) * f64(sh.tokens) * f64(sh.dim)
+        fmt.printfln("[MEASURE] attention %d heads x %d tokens x %d: %s %.4f ms = %.0f GFLOP/s, wall %.3f ms (p99 %.3f)", sh.heads, sh.tokens, sh.dim, timed ? "GPU" : "wall", ms, flops / ms / 1e6, ws.median, ws.p99)
+        compute.AttentionFinit(&at)
+        compute.BufferFinit(&q); compute.BufferFinit(&kb); compute.BufferFinit(&v); compute.BufferFinit(&out)
         delete(host)
     }
 }
