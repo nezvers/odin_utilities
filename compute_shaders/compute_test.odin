@@ -147,6 +147,82 @@ test_device_buffer_views_bind_parts_of_one_buffer :: proc(t: ^testing.T) {
     }
 }
 
+COUNT_WGSL :: `
+@group(0) @binding(0) var<storage, read> flags: array<u32>;
+@group(0) @binding(1) var<storage, read_write> args: array<u32>;
+@group(0) @binding(2) var<storage, read_write> cnt: array<u32>;
+var<workgroup> total: atomic<u32>;
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_id) lid: vec3<u32>) {
+    if (lid.x == 0u) { atomicStore(&total, 0u); }
+    workgroupBarrier();
+    var mine = 0u;
+    for (var i = lid.x; i < arrayLength(&flags); i += 256u) { mine += select(0u, 1u, flags[i] != 0u); }
+    atomicAdd(&total, mine);
+    workgroupBarrier();
+    if (lid.x == 0u) {
+        let c = atomicLoad(&total);
+        cnt[0] = c;
+        args[1] = (c + 63u) / 64u;
+        args[2] = 1u;
+        args[3] = 1u;
+    }
+}
+`
+
+MARK_WGSL :: `
+@group(0) @binding(0) var<storage, read> cnt: array<u32>;
+@group(0) @binding(1) var<storage, read_write> out: array<f32>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < cnt[0]) { out[id.x] = f32(id.x + 1u); }
+}
+`
+
+@(test)
+test_device_indirect_dispatch_follows_a_count_the_gpu_made :: proc(t: ^testing.T) {
+    d: Device
+    if !TestBegin(&d) { return }
+    defer TestEnd(t, &d)
+    count, mark: Kernel
+    testing.expect(t, KernelInit(&d, &count, COUNT_WGSL, "main", {.Read, .Read_Write, .Read_Write}))
+    testing.expect(t, KernelInit(&d, &mark, MARK_WGSL, "main", {.Read, .Read_Write}))
+    defer KernelFinit(&count)
+    defer KernelFinit(&mark)
+    N :: 1000
+    flags, ok1 := BufferInit(&d, N * 4)
+    args, ok2 := BufferInit(&d, 16) // counts at offset 4 (not the start of the buffer)
+    cnt, ok3 := BufferInit(&d, 16)
+    out, ok4 := BufferInit(&d, 1024 * 4)
+    testing.expect(t, ok1 && ok2 && ok3 && ok4)
+    defer { BufferFinit(&flags); BufferFinit(&args); BufferFinit(&cnt); BufferFinit(&out) }
+    a, b: Step
+    testing.expect(t, StepInit(&d, &a, count, {flags, args, cnt}, 1))
+    testing.expect(t, StepInitIndirect(&d, &b, mark, {cnt, out}, args, 4))
+    defer { StepFinit(&a); StepFinit(&b) }
+    steps: [2]Step
+    g: Graph
+    GraphInit(&g, steps[:])
+    testing.expect(t, GraphAdd(&g, a) && GraphAdd(&g, b))
+    // The same graph, submitted again with other data, gives other sizes: no step is rebuilt. 0 is a dispatch of no workgroups.
+    for flagged in ([]int{130, 0, 1000, 64, 1}) {
+        host := make([]u32, N)
+        defer delete(host)
+        for i in 0 ..< flagged { host[i * N / flagged] = 1 }
+        BufferWriteSlice(&d, flags, 0, host)
+        zeros := make([]u32, 1024)
+        defer delete(zeros)
+        BufferWriteSlice(&d, out, 0, zeros)
+        got := make([]f32, 1024)
+        defer delete(got)
+        if !TestRun(t, &d, g, out, got) { continue }
+        for v, i in got {
+            want := i < flagged ? f32(i + 1) : 0
+            if v != want { testing.expectf(t, false, "%d flagged: out[%d] = %v, want %v", flagged, i, v, want); break }
+        }
+    }
+}
+
 @(test)
 test_device_reduce_and_scan_match_the_cpu_reference :: proc(t: ^testing.T) {
     d: Device

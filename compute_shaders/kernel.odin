@@ -56,6 +56,8 @@ Step :: struct {
     pipeline: wgpu.ComputePipeline,
     group:    wgpu.BindGroup,
     x, y, z:  u32, // workgroups
+    args:     wgpu.Buffer, // not nil: the workgroup counts are three u32 in this buffer at `args_offset`, read when the step runs
+    args_offset: u64,
 }
 
 // A part of a buffer, so one buffer can hold many tensors or signals and a kernel works on a piece of it without a copy. `offset` is a multiple of
@@ -99,8 +101,31 @@ StepInitViews :: proc(d: ^Device, s: ^Step, k: Kernel, views: []BufferView, x: u
         entries[i] = {binding = u32(i), buffer = v.buffer.handle, offset = v.offset, size = v.size}
     }
     group := wgpu.DeviceCreateBindGroup(d.device, &{layout = k.layout, entryCount = uint(len(views)), entries = raw_data(entries[:])})
-    s^ = {k.pipeline, group, x, y, z}
+    s^ = {pipeline = k.pipeline, group = group, x = x, y = y, z = z}
     return group != nil
+}
+
+// A step whose workgroup counts (x, y, z as three u32, 12 bytes) are read from `args` at `offset` when it runs, so an earlier step of the graph
+// can decide how much work there is (after a compaction, for a count the GPU produced) with no round trip to the host. `offset` is a multiple
+// of 4. The counts must not exceed `Caps.max_workgroups` (wgpu validates and then runs nothing). The buffer is also a storage buffer: a kernel
+// writes the counts, and it must not be bound in the indirect step itself.
+StepInitIndirect :: proc(d: ^Device, s: ^Step, k: Kernel, buffers: []Buffer, args: Buffer, offset: u64 = 0) -> bool {
+    assert(offset % 4 == 0 && offset + 12 <= args.size, "the counts lie inside the args buffer, aligned to 4")
+    for b in buffers { assert(b.handle != args.handle, "the args buffer is not bound in the step that reads it") }
+    if !StepInit(d, s, k, buffers, 1) { return false }
+    s.args, s.args_offset = args.handle, offset
+    return true
+}
+
+@(private)
+stepDispatch :: proc(pass: wgpu.ComputePassEncoder, s: Step) {
+    wgpu.ComputePassEncoderSetPipeline(pass, s.pipeline)
+    wgpu.ComputePassEncoderSetBindGroup(pass, 0, s.group)
+    if s.args != nil {
+        wgpu.ComputePassEncoderDispatchWorkgroupsIndirect(pass, s.args, s.args_offset)
+    } else {
+        wgpu.ComputePassEncoderDispatchWorkgroups(pass, s.x, s.y, s.z)
+    }
 }
 
 StepFinit :: proc(s: ^Step) {
@@ -134,9 +159,7 @@ GraphClear :: proc(g: ^Graph) {
 graphEncode :: proc(encoder: wgpu.CommandEncoder, g: Graph, writes: ^wgpu.PassTimestampWrites = nil) {
     pass := wgpu.CommandEncoderBeginComputePass(encoder, &{timestampWrites = writes})
     for s in g.steps[:g.count] {
-        wgpu.ComputePassEncoderSetPipeline(pass, s.pipeline)
-        wgpu.ComputePassEncoderSetBindGroup(pass, 0, s.group)
-        wgpu.ComputePassEncoderDispatchWorkgroups(pass, s.x, s.y, s.z)
+        stepDispatch(pass, s)
     }
     wgpu.ComputePassEncoderEnd(pass)
     wgpu.ComputePassEncoderRelease(pass)

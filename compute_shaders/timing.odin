@@ -116,9 +116,7 @@ GraphSubmitStepTimed :: proc(d: ^Device, g: Graph, t: ^StepTimer) {
     pass := wgpu.CommandEncoderBeginComputePass(encoder, &{})
     wgpu.ComputePassEncoderWriteTimestamp(pass, t.queries, 0)
     for s, i in g.steps[:g.count] {
-        wgpu.ComputePassEncoderSetPipeline(pass, s.pipeline)
-        wgpu.ComputePassEncoderSetBindGroup(pass, 0, s.group)
-        wgpu.ComputePassEncoderDispatchWorkgroups(pass, s.x, s.y, s.z)
+        stepDispatch(pass, s)
         wgpu.ComputePassEncoderWriteTimestamp(pass, t.queries, u32(i + 1))
     }
     wgpu.ComputePassEncoderEnd(pass)

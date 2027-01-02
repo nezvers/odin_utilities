@@ -15,7 +15,7 @@ Buffer :: struct {
 BufferInit :: proc(d: ^Device, size: u64) -> (b: Buffer, ok: bool) {
     assert(size > 0 && size % 4 == 0, "a buffer size is a multiple of 4")
     if size > d.caps.max_buffer { return {}, false }
-    handle := wgpu.DeviceCreateBuffer(d.device, &{usage = {.Storage, .CopyDst, .CopySrc}, size = size})
+    handle := wgpu.DeviceCreateBuffer(d.device, &{usage = {.Storage, .CopyDst, .CopySrc, .Indirect}, size = size})
     return {handle, size}, handle != nil
 }
 
