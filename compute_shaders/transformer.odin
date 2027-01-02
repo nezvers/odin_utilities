@@ -1,7 +1,7 @@
 #+build !js
 package compute
 
-// One pre-norm transformer block as a single graph of 14 steps, built from the kernels of this package:
+// One pre-norm transformer block as a single graph of 14 to 20 steps, built from the kernels of this package:
 //   h1 = LayerNorm(x); q, k, v = h1 W_q, h1 W_k, h1 W_v per head; a = Attention(q, k, v) (optionally causal); x1 = x + merge(a) W_o + b_o;
 //   h2 = LayerNorm(x1); y = x1 + gelu(h2 W_1 + b_1) W_2 + b_2.
 // Sizes: `heads` heads of `dim` each, d = heads * dim the model width, `ff` the hidden width of the MLP, `tokens` the sequence length. The caller
@@ -11,7 +11,8 @@ package compute
 
 import "core:math"
 
-TRANSFORMER_STEPS :: 14
+// 14 steps, 6 more when the matrices are too small to fill the GPU and the products are split along k (`MatmulSplitFor`): the capacity a graph needs.
+TRANSFORMER_STEPS :: 20
 
 TransformerKernel :: struct {
     attention:   AttentionKernel,
@@ -44,7 +45,7 @@ Transformer :: struct {
 }
 
 // `x` and `y` are [tokens][d]; `y` is a buffer of its own.
-TransformerInit :: proc(d: ^Device, tf: ^Transformer, k: TransformerKernel, w: TransformerWeights, x, y: Buffer, heads, dim, ff, tokens: int, causal: bool = false) -> bool {
+TransformerInit :: proc(d: ^Device, tf: ^Transformer, k: TransformerKernel, w: TransformerWeights, x, y: Buffer, heads, dim, ff, tokens: int, causal: bool = false, split_k: bool = true) -> bool {
     assert(heads > 0 && dim > 0 && ff > 0 && tokens > 0)
     model := heads * dim
     assert(x.size >= u64(tokens * model) * 4 && y.size >= u64(tokens * model) * 4)
@@ -57,18 +58,21 @@ TransformerInit :: proc(d: ^Device, tf: ^Transformer, k: TransformerKernel, w: T
         if !ok { TransformerFinit(tf); return false }
     }
     mk := k.attention.matmul
-    per_head := MatmulOptions{batch = heads, share_a = true}
+    per_head := MatmulOptions{batch = heads, share_a = true, split_k = split_k ? MatmulSplitFor(tokens, dim, model, heads) : 0}
+    split := MatmulOptions{split_k = split_k ? MatmulSplitFor(tokens, model, model) : 0}
+    split_ff := MatmulOptions{split_k = split_k ? MatmulSplitFor(tokens, ff, model) : 0}
+    split_down := MatmulOptions{split_k = split_k ? MatmulSplitFor(tokens, model, ff) : 0}
     ok = NormInit(d, &tf.ln1, k.attention.norm, .Layer, x, w.ln1_gamma, w.ln1_beta, tf.h1, tokens, model, true) &&
         MatmulInit(d, &tf.qm, mk, tf.h1, w.wq, tf.h1, tf.q, tokens, dim, model, false, .None, per_head) &&
         MatmulInit(d, &tf.km, mk, tf.h1, w.wk, tf.h1, tf.k, tokens, dim, model, false, .None, per_head) &&
         MatmulInit(d, &tf.vm, mk, tf.h1, w.wv, tf.h1, tf.v, tokens, dim, model, false, .None, per_head) &&
         AttentionInit(d, &tf.attention, k.attention, tf.q, tf.k, tf.v, tf.att, heads, tokens, dim, causal) &&
         MergeHeadsInit(d, &tf.merge, k.elementwise, tf.att, tf.merged, heads, tokens, dim) &&
-        MatmulInit(d, &tf.om, mk, tf.merged, w.wo, w.bo, tf.proj, tokens, model, model, true) &&
+        MatmulInit(d, &tf.om, mk, tf.merged, w.wo, w.bo, tf.proj, tokens, model, model, true, .None, split) &&
         AddInit(d, &tf.add1, k.elementwise, x, tf.proj, tf.x1, tokens * model) &&
         NormInit(d, &tf.ln2, k.attention.norm, .Layer, tf.x1, w.ln2_gamma, w.ln2_beta, tf.h2, tokens, model, true) &&
-        MatmulInit(d, &tf.mlp1, mk, tf.h2, w.w1, w.b1, tf.m1, tokens, ff, model, true, .Gelu) &&
-        MatmulInit(d, &tf.mlp2, mk, tf.m1, w.w2, w.b2, tf.m2, tokens, model, ff, true) &&
+        MatmulInit(d, &tf.mlp1, mk, tf.h2, w.w1, w.b1, tf.m1, tokens, ff, model, true, .Gelu, split_ff) &&
+        MatmulInit(d, &tf.mlp2, mk, tf.m1, w.w2, w.b2, tf.m2, tokens, model, ff, true, .None, split_down) &&
         AddInit(d, &tf.add2, k.elementwise, tf.x1, tf.m2, y, tokens * model)
     if !ok { TransformerFinit(tf); return false }
     return true

@@ -753,6 +753,7 @@ measureTransformer :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: boo
     wall, gpu := make([]f64, runs), make([]f64, runs)
     defer { delete(wall); delete(gpu) }
     for cs in cases {
+      for split in ([]bool{false, true}) {
         model := cs.heads * cs.dim
         v: u32 = u32(model * 31 + cs.tokens) + 88172645
         fill :: proc(d: ^compute.Device, v: ^u32, n: int, scale, offset: f32) -> compute.Buffer {
@@ -773,7 +774,7 @@ measureTransformer :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: boo
         x := fill(d, &v, cs.tokens * model, 1, 0)
         y, _ := compute.BufferInit(d, u64(cs.tokens * model) * 4)
         tf: compute.Transformer
-        assert(compute.TransformerInit(d, &tf, k, w, x, y, cs.heads, cs.dim, cs.ff, cs.tokens, cs.causal))
+        assert(compute.TransformerInit(d, &tf, k, w, x, y, cs.heads, cs.dim, cs.ff, cs.tokens, cs.causal, split))
         steps: [compute.TRANSFORMER_STEPS]compute.Step
         g: compute.Graph
         compute.GraphInit(&g, steps[:])
@@ -783,8 +784,9 @@ measureTransformer :: proc(d: ^compute.Device, timer: ^compute.Timer, timed: boo
         ms := timed ? gs.median : ws2.median
         t, dm := f64(cs.tokens), f64(model)
         flops := t * (8 * dm * dm + 4 * dm * f64(cs.ff)) + 4 * f64(cs.heads) * t * t * f64(cs.dim)
-        fmt.printfln("[MEASURE] transformer block %s, %d heads x %d (d %d), ff %d, %d tokens%s: %s %.4f ms = %.0f GFLOP/s, wall %.3f ms (p99 %.3f)", cs.name, cs.heads, cs.dim, model, cs.ff, cs.tokens, cs.causal ? " causal" : "", timed ? "GPU" : "wall", ms, flops / ms / 1e6, ws2.median, ws2.p99)
+        fmt.printfln("[MEASURE] transformer block %s, %d heads x %d (d %d), ff %d, %d tokens%s%s: %s %.4f ms = %.0f GFLOP/s, wall %.3f ms (p99 %.3f)", cs.name, cs.heads, cs.dim, model, cs.ff, cs.tokens, cs.causal ? " causal" : "", split ? ", split k" : "", timed ? "GPU" : "wall", ms, flops / ms / 1e6, ws2.median, ws2.p99)
         compute.TransformerFinit(&tf)
         for b in ([]^compute.Buffer{&w.ln1_gamma, &w.ln1_beta, &w.wq, &w.wk, &w.wv, &w.wo, &w.bo, &w.ln2_gamma, &w.ln2_beta, &w.w1, &w.b1, &w.w2, &w.b2, &x, &y}) { compute.BufferFinit(b) }
+      }
     }
 }

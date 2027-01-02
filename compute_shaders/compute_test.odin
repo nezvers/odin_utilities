@@ -1020,6 +1020,10 @@ test_device_batched_and_transposed_matmul_match_the_cpu_reference :: proc(t: ^te
         {m = 64, n = 64, k = 64, opts = {batch = 8, trans_b = true, alpha = 0.125}},
         {m = 5, n = 9, k = 3, opts = {batch = 4, stride_a = 20, stride_b = 40, stride_c = 50, trans_a = true}, bias = true},
         {m = 128, n = 128, k = 32, opts = {batch = 2, trans_a = true, trans_b = true, alpha = 2}},
+        {m = 128, n = 96, k = 1000, opts = {split_k = 4}, bias = true},
+        {m = 7, n = 65, k = 333, opts = {split_k = 5, batch = 3, trans_b = true, alpha = 0.5}, bias = true},
+        {m = 64, n = 64, k = 2048, opts = {split_k = 16, trans_a = true}},
+        {m = 30, n = 20, k = 100, opts = {split_k = 64}},
     }
     for cs in cases {
         batch := max(cs.opts.batch, 1)
@@ -1042,7 +1046,7 @@ test_device_batched_and_transposed_matmul_match_the_cpu_reference :: proc(t: ^te
         MatmulCpu(ha, hb, hbias, want, cs.m, cs.n, cs.k, cs.bias, .None, cs.opts)
         mm: Matmul
         testing.expect(t, MatmulInit(&d, &mm, k, a, b, bias, c, cs.m, cs.n, cs.k, cs.bias, .None, cs.opts))
-        steps: [1]Step
+        steps: [2]Step
         g: Graph
         GraphInit(&g, steps[:])
         testing.expect(t, MatmulAdd(&g, mm))
