@@ -745,6 +745,9 @@ measureAttentionDecode :: proc(d: ^compute.Device, timer: ^compute.Timer, timed:
     k: compute.AttentionKernel
     assert(compute.AttentionKernelInit(d, &k))
     defer compute.AttentionKernelFinit(&k)
+    dk: compute.DecodeAttentionKernel
+    assert(compute.DecodeAttentionKernelInit(d, &dk))
+    defer compute.DecodeAttentionKernelFinit(&dk)
     Shape :: struct { heads, keys, dim: int }
     wall, gpu := make([]f64, runs), make([]f64, runs)
     defer { delete(wall); delete(gpu) }
@@ -771,6 +774,19 @@ measureAttentionDecode :: proc(d: ^compute.Device, timer: ^compute.Timer, timed:
         ws, gs := compute.StatsOf(wall), compute.StatsOf(gpu)
         fmt.printfln("[MEASURE] attention decode %d heads x %d keys x %d: %s %.4f ms, wall %.3f ms (p99 %.3f)", sh.heads, sh.keys, sh.dim, timed ? "GPU" : "wall", timed ? gs.median : ws.median, ws.median, ws.p99)
         compute.AttentionFinit(&at)
+        da: compute.DecodeAttention
+        assert(compute.DecodeAttentionInit(d, &da, dk, q, kb, v, out, sh.heads, sh.keys, sh.dim))
+        compute.DecodeAttentionSetKeys(d, da, sh.keys / 2)
+        dsteps: [compute.DECODE_ATTENTION_STEPS]compute.Step
+        dg: compute.Graph
+        compute.GraphInit(&dg, dsteps[:])
+        assert(compute.DecodeAttentionAdd(&dg, da))
+        compute.MeasureGraph(d, dg, timed ? timer : nil, 10, wall, gpu)
+        ws, gs = compute.StatsOf(wall), compute.StatsOf(gpu)
+        bytes := 2 * f64(sh.heads * sh.keys / 2 * sh.dim) * 4
+        ms := timed ? gs.median : ws.median
+        fmt.printfln("[MEASURE] attention decode kernel %d heads x %d keys x %d: %s %.4f ms = %.0f GB/s of the valid half, wall %.3f ms (p99 %.3f)", sh.heads, sh.keys, sh.dim, timed ? "GPU" : "wall", ms, bytes / ms / 1e6, ws.median, ws.p99)
+        compute.DecodeAttentionFinit(&da)
         compute.BufferFinit(&q); compute.BufferFinit(&kb); compute.BufferFinit(&v); compute.BufferFinit(&out)
         delete(host)
     }
