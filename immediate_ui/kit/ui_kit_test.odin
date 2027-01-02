@@ -36,6 +36,23 @@ test_a_focused_widget_of_the_ui_is_shared_as_the_focus_of_the_kit :: proc(t: ^te
     testing.expect(t, !kit_ctx.ui_focus_external, "and it is let go again")
 }
 
+@(test)
+test_a_device_with_only_a_touch_screen_starts_with_the_sizes_of_a_finger :: proc(t: ^testing.T) {
+    ui_ctx: ^ui.Context = new(ui.Context)             // too big for the stack
+    defer free(ui_ctx)
+    backend: kit.Backend
+    kit_ctx: kit.Context
+    kit_ctx.backend = &backend
+    TouchSizeShare(ui_ctx, &kit_ctx)
+    testing.expect_value(t, ui_ctx.settings.touch_size, ui.TouchSize.AUTO)        // a mouse and keyboard device grows its controls after the first touch
+    backend.touch_only = true
+    TouchSizeShare(ui_ctx, &kit_ctx)
+    testing.expect_value(t, ui_ctx.settings.touch_size, ui.TouchSize.ALWAYS)
+    ui_ctx.settings.touch_size = .NEVER                                          // the program chose
+    TouchSizeShare(ui_ctx, &kit_ctx)
+    testing.expect_value(t, ui_ctx.settings.touch_size, ui.TouchSize.NEVER)
+}
+
 // One test: the table of the kit is a global
 @(test)
 test_the_default_hotkeys_are_the_keys_that_were_fixed_before_and_can_be_rebound :: proc(t: ^testing.T) {

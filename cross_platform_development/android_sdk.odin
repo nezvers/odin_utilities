@@ -255,6 +255,15 @@ AndroidReleaseKeyMake :: proc(dir, keystore, alias, distinguished_name: string) 
     return ""
 }
 
+// A build that stops because folders are missing (a slim worktree keeps only the folders of its task) gets the command that brings them, first in the message:
+// the errors of the compiler came as a page of import lines and were filtered away by a reader that looked only for the result line.
+AndroidBuildHint :: proc(text: string) -> string {
+    if strings.contains(text, "Path does not exist") || strings.contains(text, "Failed finding directory") {
+        return " A folder is missing: in a slim worktree run `odin run tool/worktree -- edit <folder>` once for each folder named below (the folder of the program, then the packages it imports)."
+    }
+    return ""
+}
+
 // Builds the Karl2D program in `program_folder` as a signed Android App Bundle with the release key in `keystore` (alias `alias`, password in KEYSTORE_PASSWORD_VARIABLE), checks it
 // (`AndroidAabVerify`) and returns its path. `extra` goes to the build (`-define:...`, `-o:speed`, `-minimum-os-version:...`, `-abis:...`).
 AndroidAabBuild :: proc(root, dir, program_folder, keystore, alias: string, out: ^strings.Builder, extra: []string = {}) -> (aab, problem: string) {
@@ -305,6 +314,8 @@ findFile :: proc(root, name: string, depth: int) -> string {
 // Builds the Karl2D program in `program_folder` (a folder of Odin files for Karl2D, relative to the odin_utilities checkout that `karl2d/build_android` is in) as an APK with the
 // toolchain above and returns the path of the APK, and the package name. `root` is the checkout. "" in `problem` when it worked.
 AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {}) -> (apk, package_name, problem: string) {
+    // a slim worktree lacks most folders: say so before a build that would end in a page of compiler errors
+    if !os.exists(fmt.tprintf("%s/%s", root, program_folder)) { return "", "", fmt.tprintf("the program folder %s is not in %s.%s", program_folder, root, AndroidBuildHint("Path does not exist")) }
     chain: Android_Toolchain = AndroidToolchainFind(dir)
     if len(chain.missing) > 0 { return "", "", fmt.tprintf("the Android toolchain is not complete (%s missing): run `cross_dev android toolchain --setup`", strings.join(chain.missing[:], ", ", context.temp_allocator)) }
     jdk_bin: string = fmt.tprintf("%s/bin", chain.jdk)
@@ -353,7 +364,7 @@ AndroidApkBuild :: proc(root, dir, program_folder: string, extra: []string = {})
         if made.code != 0 { return "", "", fmt.tprintf("%s for Android was not built:\n%s", library.name, made.text) }
         ran = Run(command[:], {working_dir = root, timeout = 1800 * time.Second, env = env[:]})
     }
-    if ran.code != 0 { return "", "", fmt.tprintf("the APK did not build:\n%s", ran.text) }
+    if ran.code != 0 { return "", "", fmt.tprintf("the APK did not build:%s\n%s", AndroidBuildHint(ran.text), ran.text) }
     marker: string = "The aab is at `" if app_bundle else "The apk is at `"
     at: int = strings.index(ran.text, marker)
     if at < 0 { return "", "", fmt.tprintf("build_android gave no APK:\n%s", ran.text) }
@@ -531,6 +542,12 @@ AndroidApkScriptResult :: proc(adb: string, device: Android_Device, package_name
     if passed { return "" }
     if !finished { return fmt.tprintf("%s did not finish its scripts in %d s (no result in the log of demo_kit)", package_name, seconds) }
     return fmt.tprintf("%s: a script failed (the failed checks are listed below)", package_name)
+}
+
+@(test)
+test_a_build_that_lacks_folders_says_how_to_get_them :: proc(t: ^testing.T) {
+    testing.expect(t, strings.contains(AndroidBuildHint("x.odin(7:1) Syntax Error: Path does not exist: ../widgets/timeline"), "worktree -- edit"))
+    testing.expect(t, AndroidBuildHint("a real compile error") == "")
 }
 
 @(test)
