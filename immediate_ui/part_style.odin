@@ -649,6 +649,7 @@ UiWidget :: proc(ctx: ^Context, widget: ^WidgetPart, box: BoxPart) -> bool {
     layout.narrow = layout.size.width.kind == .GROW || layout.size.width.kind == .PERCENT
     decl.absolute = boxAbsolute(box)
     if !widget.disabled && !widget.passive { decl.hit = {.INTERACTIVE, .NO_FOCUS} if widget.no_focus else {.INTERACTIVE} }
+    if widget.kind == .SLIDER { decl.hit += {.HOVER} }          // its name may be cut short, also when it is disabled
     decl.cursor = widget.cursor
     draw: ^DrawInfo = &decl.draw
     draw.kind, draw.name, draw.text, draw.font_size, draw.flags = widget.kind, widget.name, widget.text, metrics.font_size, widget.flags

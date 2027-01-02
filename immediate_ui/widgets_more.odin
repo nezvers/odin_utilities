@@ -493,6 +493,7 @@ UiTooltip :: proc(ctx: ^Context, text: string) {
 
 @(private)
 tooltipBox :: proc(ctx: ^Context, text: string) {
+    ctx.tooltip_shown = true
     ElementOpen(ctx, {
         layout = {padding = PaddingXY(8, 5)},
         floating = {attach_to = .ROOT, offset = ctx.input.mouse_position + {14, 18}, z_index = 400, keep_inside_x = true},
@@ -500,6 +501,46 @@ tooltipBox :: proc(ctx: ^Context, text: string) {
     })
     TextOpen(ctx, text)
     ElementClose(ctx)
+}
+
+// How long the pointer is on a widget before its whole name is shown, when it was cut short (seconds). A tooltip of the program comes at once: it is asked for, this one is not, and the pointer
+// passes over many sliders on its way
+CUT_NAME_DELAY :: f32(0.4)
+
+// The widget under the pointer whose name ends in "...", told by the widget in every frame
+CutName :: struct {
+    text: string,       // "": none in this frame
+    id: Id,
+    section: u8,        // the theme of the widget
+    time: f32,          // since the pointer came to it, or since the button went up
+}
+
+@(private)
+cutNameNote :: proc(ctx: ^Context, id: Id, text: string) {
+    cut: ^CutName = &ctx.cut_name
+    if cut.id != id { cut.id, cut.time = id, 0 }
+    cut.text, cut.section = text, ctx.section
+}
+
+// At the end of the frame: only then it is known that the program has no tooltip of its own there
+@(private)
+cutNameShow :: proc(ctx: ^Context) {
+    cut: ^CutName = &ctx.cut_name
+    if cut.text == "" {
+        cut.id, cut.time = 0, 0
+        return
+    }
+    // not over a drag, and not at once behind it
+    if ctx.input.mouse_down || ctx.input.mouse_released {
+        cut.time = 0
+        return
+    }
+    cut.time += ctx.delta_time
+    if cut.time < CUT_NAME_DELAY || ctx.tooltip_shown || ctx.open_count != 1 { return }
+    section: u8 = ctx.section
+    ctx.section = cut.section
+    tooltipBox(ctx, cut.text)
+    ctx.section = section
 }
 
 // ------------------------------------------------------------------------------------------------------------------------

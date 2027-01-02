@@ -1173,6 +1173,11 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiIsOpen(&ui_context, foldId(0)) }, "a click opens the fold"),
     kit.Capture("effects_ntsc"),
     kit.Wait(1),
+    // the name of the slider at the top is too long for it: all of it is shown when the pointer stays there
+    kit.MoveTo({60, 148}),
+    kit.Wait(40),
+    kit.Capture("effects_long_name"),
+    kit.Wait(1),
     // A control inside of the open fold: the switch of the composite noise. The effect is noisy, so a changed picture alone would prove little: the same settings are rendered again first and
     // must give the same picture (the noise follows seed and frame, not the render), then the switch must move the picture by more than rounding.
     kit.Check(proc(ctx: ^kit.Context) -> bool { other_reference = output; rendered_key.slot = -1; return true }, "the picture of the NTSC plug-in is kept as the reference and rendered once more"),

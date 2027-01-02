@@ -214,6 +214,42 @@ test_the_long_name_of_a_slider_ends_before_its_number :: proc(t: ^testing.T) {
     }
 }
 
+// The whole name comes in a tooltip when the pointer stays on a slider that had to cut it
+@(test)
+test_the_whole_name_of_a_slider_is_shown_when_the_pointer_stays :: proc(t: ^testing.T) {
+    LONG :: "A name that is much too long for it"
+    Case :: struct { name: string, disabled, down, own: bool, frames: int, shown: string }
+    for it in ([]Case{
+        {LONG, false, false, false, 3, ""}, {LONG, false, false, false, 8, LONG}, {LONG, true, false, false, 8, LONG}, {LONG, false, true, false, 8, ""},
+        {"Gain", false, false, false, 8, ""}, {LONG, false, false, true, 8, "Own"},
+    }) {
+        scene: ^Scene = new(Scene)
+        defer free(scene)
+        style: ui.Style = StyleMake()
+        scene.painter = tapePainter(&scene.tape, THEME_DARK)
+        ctx: ^ui.Context = &scene.ctx
+        ui.UiInit(ctx, &scene.storage, Measure, &scene.painter)
+        value: f32
+        for step in 0 ..< it.frames {
+            ui.UiBegin(ctx, {mouse_position = {60, 10}, mouse_down = it.down && step > 1, mouse_pressed = it.down && step == 2}, 0.1, {800, 600}, &style)
+            ui.UiSlider(ctx, it.name, &value, size = {width = ui.Fixed(150)}, disabled = it.disabled)
+            if it.own { ui.UiTooltip(ctx, "Own") }
+            ui.UiEnd(ctx)
+            ui.UiRender(ctx)
+        }
+        tips: int
+        text: string
+        for &element, i in ctx.elements[:ctx.element_count] {
+            if element.decl.draw.name != "tooltip" { continue }
+            tips += 1
+            text = ctx.elements[i + 1].text.text
+        }
+        testing.expect_value(t, text, it.shown)
+        testing.expect_value(t, tips, 0 if it.shown == "" else 1)
+        testing.expect_value(t, ctx.problems, ui.Problems{})
+    }
+}
+
 // The thin slider has its handle where the pointer is, in the middle of its line
 @(test)
 test_the_handle_of_a_thin_slider_is_where_the_pointer_is :: proc(t: ^testing.T) {
