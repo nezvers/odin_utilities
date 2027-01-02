@@ -63,6 +63,7 @@ Theme :: struct {
     panel_max_radius: f32,
     border_width: f32,
     scale: f32,                     // how big the whole ui is, text, controls and spacing together: 1 (and 0) as it is, 1.25 a quarter bigger. Multiplied into PainterScale, so only the theme of the painter counts, not the one of a section
+    title_size: f32,                // a text this big or bigger is drawn in the title font of the skin when it has one (title_font.odin), 0: THEME_TITLE_SIZE. Like the scale the one of the painter
 }
 
 // A scale beyond these is taken as the nearest one: a wrong number in a style file must not leave a program whose ui cannot be read or reached
@@ -104,6 +105,7 @@ THEME_DARK :: Theme{
     panel_max_radius = 12,
     border_width = 1,
     scale = 1,
+    title_size = THEME_TITLE_SIZE,
 }
 
 THEME_LIGHT :: Theme{
@@ -141,6 +143,7 @@ THEME_LIGHT :: Theme{
     panel_max_radius = 12,
     border_width = 1,
     scale = 1,
+    title_size = THEME_TITLE_SIZE,
 }
 
 // The faces a style draws text in. A glue that has one font draws them all in it.
@@ -154,6 +157,7 @@ Face :: enum u8 {
     MONO_ITALIC,        // JetBrains Mono Italic
     MONO_STRONG_ITALIC, // JetBrains Mono Bold Italic
     FALLBACK,           // the characters a face lacks (another script), in any of the faces above. Not a face to draw in: there is no built in one, a skin names it (skin.odin)
+    TITLE,              // the large texts that are REGULAR or STRONG (title_font.odin). Like FALLBACK only a skin has it, and no style sets it: the glue takes it by the size
 }
 
 // The face a glue draws in when it has no font for a face: the nearest one it has by taking away the italic, then the strength
@@ -161,7 +165,7 @@ FaceFallback :: proc(face: Face) -> Face {
     switch face {
     case .MONO_STRONG_ITALIC: return .MONO_STRONG
     case .MONO_STRONG, .MONO_ITALIC: return .MONO
-    case .STRONG_ITALIC: return .STRONG
+    case .STRONG_ITALIC, .TITLE: return .STRONG
     case .REGULAR, .STRONG, .ITALIC, .MONO, .FALLBACK: return .REGULAR
     }
     return .REGULAR

@@ -94,7 +94,7 @@ canvasInput :: proc(editor: ^Editor, ctx: ^ui.Context) -> ui.Input {
 @(private)
 canvasLayout :: proc(editor: ^Editor, input: ui.Input, delta_time: f32) {
     if editor.interpreter.document == nil { return }
-    ui.UiMeasureCacheScale(&editor.canvas, ui_default.PainterScale(&editor.canvas_painter))
+    ui.UiMeasureCacheScale(&editor.canvas, ui_default.PainterScale(&editor.canvas_painter), ui_default.MeasureFontsNumber(&editor.canvas_painter))
     ui.UiBegin(&editor.canvas, input, delta_time, editor.canvas_size, &editor.canvas_style)
     editor.interpreter.forced = NODE_NONE
     if editor.show_hidden && !editor.interact {
