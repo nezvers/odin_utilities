@@ -176,6 +176,7 @@ ElementClose :: proc(ctx: ^Context) {
     count: int = int(element.children_count)
     first: int = ctx.child_buffer_count - count
     flow_count: int = 0                         // the children that are in the flow: an absolute one takes no room
+    aside_count: int = 0                        // the ones of them that the size does not count, only the smallest size
     if layout.direction == .LEFT_TO_RIGHT {
         element.size.x = padding_x
         element.min_size.x = padding_x
@@ -187,7 +188,7 @@ ElementClose :: proc(ctx: ^Context) {
             if child.decl.absolute.enabled { continue }
             flow_count += 1
             margin: Vec2 = marginOf(child)
-            element.size.x += child.size.x + margin.x
+            if child.decl.layout.aside { aside_count += 1 } else { element.size.x += child.size.x + margin.x }
             element.size.y = larger(element.size.y, child.size.y + margin.y + padding_y)
             // a clipping container can shrink, so what its children need does not count
             // (and in a row that wraps the widest child is enough)
@@ -195,7 +196,7 @@ ElementClose :: proc(ctx: ^Context) {
             if !clip_vertical { element.min_size.y = larger(element.min_size.y, child.min_size.y + margin.y + padding_y) }
         }
         gap: f32 = f32(max(flow_count - 1, 0)) * layout.gap
-        element.size.x += gap
+        element.size.x += gap if aside_count == 0 else f32(max(flow_count - aside_count - 1, 0)) * layout.gap
         if !clip_horizontal && !layout.wrap { element.min_size.x += gap }
     } else {
         element.size.y = padding_y
@@ -208,14 +209,14 @@ ElementClose :: proc(ctx: ^Context) {
             if child.decl.absolute.enabled { continue }
             flow_count += 1
             margin: Vec2 = marginOf(child)
-            element.size.y += child.size.y + margin.y
+            if child.decl.layout.aside { aside_count += 1 } else { element.size.y += child.size.y + margin.y }
             element.size.x = larger(element.size.x, child.size.x + margin.x + padding_x)
             // (and in a column that wraps the highest child is enough)
             if !clip_vertical { element.min_size.y = larger(element.min_size.y, child.min_size.y + margin.y + padding_y) if layout.wrap else element.min_size.y + child.min_size.y + margin.y }
             if !clip_horizontal { element.min_size.x = larger(element.min_size.x, child.min_size.x + margin.x + padding_x) }
         }
         gap: f32 = f32(max(flow_count - 1, 0)) * layout.gap
-        element.size.y += gap
+        element.size.y += gap if aside_count == 0 else f32(max(flow_count - aside_count - 1, 0)) * layout.gap
         if !clip_vertical && !layout.wrap { element.min_size.y += gap }
         // a column that wraps at a height it knows is as wide as its lines are, as far as the heights are known before the texts break
         if layout.wrap && layout.size.height.kind != .PERCENT && layout.size.height.max < element.size.y {
@@ -225,6 +226,8 @@ ElementClose :: proc(ctx: ^Context) {
     }
     ctx.child_buffer_count -= count
     element.flow_count = i32(flow_count)
+    // what stands aside has to fit next to the others at their smallest
+    if aside_count > 0 { element.size = {larger(element.size.x, element.min_size.x), larger(element.size.y, element.min_size.y)} }
 
     // the size limits of the declaration
     if layout.size.width.kind != .PERCENT {
@@ -846,7 +849,7 @@ sizeChildren :: proc(ctx: ^Context, parent_index: i32, $X_AXIS: bool) {
         }
         child_size: f32 = sizeAxisOf(child, X_AXIS)^
         margin: f32 = marginAxis(child, X_AXIS)
-        if sizing.kind != .PERCENT && sizing.kind != .FIXED && (!child.is_text || child.breaks || (!along_axis && stretches(layout, child, X_AXIS))) {
+        if sizing.kind != .PERCENT && sizing.kind != .FIXED && (!child.is_text || child.breaks || (!along_axis && stretches(layout, child, X_AXIS))) && !(along_axis && child.decl.layout.aside && sizing.kind != .GROW) {
             resizable[resizable_count] = child_index
             resizable_count += 1
         }

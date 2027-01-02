@@ -29,6 +29,7 @@ Boxes follow CSS where it has a word for it (the tests compare with the numbers 
 | `Layout` / `BoxStyle` | CSS |
 |---|---|
 | `spread = .BETWEEN`, `.AROUND`, `.EVENLY` | `justify-content: space-between`, `space-around`, `space-evenly`; without room that is left the children start at the start |
+| `place = .ASIDE` | `flex-shrink: 0` and a width that does not count for the container: the others make room. The number of a slider, before which the name ends in "..." |
 | `auto_margin = {.LEFT, .RIGHT}` | `margin: 0 auto`: the sides that take the room that is left. `margin` of such a side is the least it is |
 | `align_self = .CENTER`, `.START`, `.END`, `.STRETCH` | `align-self`: where one child sits across the direction, whatever `align` of the container says |
 | `stretch = true` (style: `.YES`) | `align-items: stretch` (what CSS does without a word, here it has to be said). A child with a fixed size stays as it is and is placed by `align`; a text that is stretched is aligned in the whole width |

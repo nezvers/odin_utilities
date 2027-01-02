@@ -144,6 +144,8 @@ Layout :: struct {
                                     // that floats from it. It still takes the pointer. It fades as one picture where the glue can do it (Painter.group_begin), else every drawing in it is
                                     // made fainter by itself, and what lies over another lets it shine through
     narrow: bool,                   // the children do not keep it from getting narrower, they stick out then: the box of a widget that takes the width it is given, whatever its text is
+    aside: bool,                    // a row that fits its content does not get wider for this child (a column not higher), and when the room runs short it keeps its size: the others get smaller. The number
+                                    // beside the name of a slider: another number does not change the slider, and the name ends in "..." before it is covered. Not in one that wraps
 }
 
 // Where on the parent / on the floating element the two are joined: (LEFT, BOTTOM) of the parent on (LEFT, TOP) of the element puts it under

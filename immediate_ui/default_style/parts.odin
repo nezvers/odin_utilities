@@ -106,8 +106,8 @@ DrawnAsParts :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) -> bool {
 
 // A label that is dim, not faded, while the widget is disabled
 @(private)
-labelLook :: proc(face: ui.PartFace) -> ui.TextStyle {
-    return {face = face, ink = {role = .TEXT}, states = #partial {.DISABLED = {role = .TEXT_DIM}}}
+labelLook :: proc(face: ui.PartFace, wrap: ui.PartTextWrap = .INHERIT) -> ui.TextStyle {
+    return {face = face, wrap = wrap, ink = {role = .TEXT}, states = #partial {.DISABLED = {role = .TEXT_DIM}}}
 }
 
 // The check box and the radio button: a mark, then the name. The mark has the focus ring, not the row.
@@ -167,8 +167,9 @@ sliderLook :: proc() -> (look: [ui.BarVariant]ui.SliderStyle) {
             width = ui.Fixed(18), height = ui.Fixed(18), radius = ROUND, border_width = 2, fill = {role = .ACCENT_SOFT}, border = {role = .ACCENT}, wash = {role = .ACCENT},
             states = #partial {.DISABLED = {fill = {role = .ACCENT_SOFT}, border = {role = .ACCENT}}},
         },
-        label = labelLook(.STRONG),
-        end = {place = .OVER, direction = .HORIZONTAL, align_x = .RIGHT, align_y = .CENTER, width = ui.Grow(), height = ui.Grow(), padding = {right = 10}},
+        // a name that is too long ends in "..." before the number: the slider is as wide as the name alone, so that it does not change its width with the number
+        label = labelLook(.STRONG, .DOTS),
+        end = {place = .ASIDE, direction = .HORIZONTAL, align_y = .CENTER, auto_margin = {.LEFT}, margin = {left = 8}},
         value = labelLook(.MONO),
     }
     // a line with a round handle, no texts

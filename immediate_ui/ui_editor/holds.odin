@@ -10,11 +10,12 @@ import "core:odin/ast"
 BoxChildren :: struct {
     count: int,                 // at most; 2 stands for several
     place_x, place_y: bool,     // one of them leaves room in the box: an alignment can be seen
+    auto_x, auto_y: bool,       // one of them has a margin that takes that room: nothing is left to align or to spread in the direction of the box
 }
 
 // Also for what the source does not say
 @(private)
-ANY_CHILDREN :: BoxChildren{2, true, true}
+ANY_CHILDREN :: BoxChildren{count = 2, place_x = true, place_y = true}
 
 // The children of a box of a widget; what lies over the box (`place = .OVER`) is not laid out in it. A container of a layout can always get more: ANY_CHILDREN.
 // `shared`: of all widgets of the kind, not only of this one.
@@ -119,11 +120,14 @@ childrenCount :: proc(holder: ^BoxHolder, parent: int) {
         case .LOOP, .LAYOUT, .LOCKED: children^ = ANY_CHILDREN
         case .WIDGET:
             if holder.no_icon && nodes[at].name == "icon" { continue }
-            children^ = {min(children.count + 1, 2), true, true}
+            children.count, children.place_x, children.place_y = min(children.count + 1, 2), true, true
         case .CONTAINER:
             part: string = boxPart(&nodes[at])
             if place, _ := styled(holder, part, "place").(ui.PartPlace); place == .OVER { continue }
             children.count = min(children.count + 1, 2)
+            margins, _ := styled(holder, part, "auto_margin").(ui.PartEdges)
+            if margins & {.LEFT, .RIGHT} != {} { children.auto_x = true }
+            if margins & {.TOP, .BOTTOM} != {} { children.auto_y = true }
             // one that takes all the room has no place in it
             if !grows(holder, part, "width") { children.place_x = true }
             if !grows(holder, part, "height") { children.place_y = true }

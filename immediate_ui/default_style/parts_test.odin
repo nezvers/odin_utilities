@@ -176,6 +176,44 @@ test_a_progress_bar_of_parts_looks_like_the_whole_one :: proc(t: ^testing.T) {
     })
 }
 
+// The number has its place, the name ends in "..." before it, and the slider is as wide with every number
+@(test)
+test_the_long_name_of_a_slider_ends_before_its_number :: proc(t: ^testing.T) {
+    scene: ^Scene = new(Scene)
+    defer free(scene)
+    style: ui.Style = StyleMake()
+    scene.painter = tapePainter(&scene.tape, THEME_DARK)
+    ctx: ^ui.Context = &scene.ctx
+    ui.UiInit(ctx, &scene.storage, Measure, &scene.painter)
+    Case :: struct { name: string, size: ui.Size, cut: bool }
+    LONG :: "A name that is much too long for it"
+    for it in ([]Case{{"Gain", {}, false}, {LONG, {}, true}, {LONG, {width = ui.Fixed(150)}, true}, {"Gain", {width = ui.Fixed(150)}, false}}) {
+        width: f32
+        for number in ([]f32{0, 50, 10000}) {
+            value: f32 = number
+            slider, end: ui.Id
+            ui.UiBegin(ctx, {mouse_position = {-1, -1}}, 1.0 / 30, {800, 600}, &style)
+            if ui.UiRow(ctx) { ui.UiSlider(ctx, it.name, &value, 0, 10000, it.size) }
+            ui.UiEnd(ctx)
+            for &element in ctx.elements[:ctx.element_count] {
+                if element.decl.draw.kind == .SLIDER { slider = element.id }
+                if element.decl.draw.kind == .PART_BOX && element.decl.draw.name == "end" { end = element.id }
+            }
+            box, box_found := ui.UiElementRect(ctx, slider)
+            place, place_found := ui.UiElementRect(ctx, end)
+            if !testing.expect(t, box_found && place_found) { return }
+            testing.expectf(t, abs(place.x + place.z - (box.x + box.z - 10)) < 0.01, "%s: the number ends at the right end", it.name)
+            if number == 0 { width = box.z } else { testing.expect_value(t, box.z, width) }
+            for &element in ctx.elements[:ctx.element_count] {
+                if !element.is_text || element.text.text != it.name { continue }
+                testing.expectf(t, element.rect.x + element.size.x <= place.x - 8 + 0.01, "%s at %v: the name ends before the number", it.name, number)
+                testing.expect_value(t, ctx.lines[element.text.line_start].ellipsis, it.cut)
+            }
+            ui.UiRender(ctx)
+        }
+    }
+}
+
 // The thin slider has its handle where the pointer is, in the middle of its line
 @(test)
 test_the_handle_of_a_thin_slider_is_where_the_pointer_is :: proc(t: ^testing.T) {
